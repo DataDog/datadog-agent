@@ -280,8 +280,8 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
 }
 
 // A ClientHello with a post-quantum key share is often longer than a segment. When its extensions continue in the
-// next segment, the parse resumes there at the next extension header, skipping the extension data in between, so no
-// bytes are buffered. The state is keyed by the normalized tuple, and FLAG_TLS_HELLO_CONTINUATION lets the
+// next segment, the parse resumes there: at the next extension header, skipping the extension data in between, or
+// in an extension header or supported_versions list that the boundary splits, carrying the few bytes read so far. The state is keyed by the normalized tuple, and FLAG_TLS_HELLO_CONTINUATION lets the
 // connection's next segments reach protocol_classifier_entrypoint_tls_hello_continuation.
 #define TLS_HELLO_MAX_CONTINUATION_SEGMENTS 3
 
@@ -312,18 +312,15 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
     }
     skb_info_t skb_info = classification_ctx->skb_info;
     __u16 sport = classification_ctx->tuple.sport;
-    tls_hello_resume_t resume = {0};
-    parse_tls_hello(skb, skb_info.data_off, skb_info.data_end, tls_info, true, &resume);
-    if (resume.remaining == 0) {
+    tls_hello_continuation_t pending = {
+        .expected_seq = skb_info.tcp_seq + (skb_info.data_end - skb_info.data_off),
+        .sport = sport,
+    };
+    parse_tls_hello(skb, skb_info.data_off, skb_info.data_end, tls_info, true, &pending.resume);
+    if (pending.resume.mode == TLS_HELLO_RESUME_NONE) {
         return;
     }
 
-    tls_hello_continuation_t pending = {
-        .expected_seq = skb_info.tcp_seq + (skb_info.data_end - skb_info.data_off),
-        .skip = resume.skip,
-        .remaining = resume.remaining,
-        .sport = sport,
-    };
     if (bpf_map_update_elem(&tls_hello_continuation, &normalized_tup, &pending, BPF_ANY) < 0) {
         increment_telemetry_count(tls_hello_truncated);
         return;
@@ -375,26 +372,77 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_he
     __u32 data_off = skb_info.data_off;
     __u32 data_end = skb_info.data_end;
     __u32 payload_length = data_end - data_off;
-    if (pending.skip >= payload_length) {
+    tls_hello_resume_t resume = pending.resume;
+    __u32 extensions_end = data_off + resume.remaining;
+    // Where the extension walk resumes, unless the parse resumes in supported_versions
+    __u32 walk_offset = data_off + resume.skip;
+    bool in_versions = resume.mode == TLS_HELLO_RESUME_SUPPORTED_VERSIONS;
+    __u32 versions_offset = data_off;
+    tls_versions_progress_t progress = {
+        .end = data_off + resume.versions_end,
+        .need_length = resume.versions_need_length,
+        .versions_read = resume.versions_read,
+        .has_carry = resume.versions_has_carry,
+        .carry = resume.versions_carry,
+    };
+
+    if (resume.mode == TLS_HELLO_RESUME_EXTENSION_HEADER) {
+        // The rest of the header starts the segment
+        __u8 header[MIN_EXTENSION_HEADER_LENGTH] = {0};
+        __u32 header_length = resume.header_length;
+        header[0] = resume.header[0];
+        header[1] = resume.header[1];
+        header[2] = resume.header[2];
+        #pragma unroll(MIN_EXTENSION_HEADER_LENGTH)
+        for (int i = 1; i < MIN_EXTENSION_HEADER_LENGTH; i++) {
+            if (i >= header_length && bpf_skb_load_bytes(skb, data_off + i - header_length, &header[i], 1) < 0) {
+                end_tls_hello_continuation(&normalized_tup, TLS_HELLO_TRUNCATED);
+                return;
+            }
+        }
+        __u16 extension_type = (__u16)header[0] << 8 | header[1];
+        __u32 extension_start = data_off + MIN_EXTENSION_HEADER_LENGTH - header_length;
+        __u32 extension_end = extension_start + ((__u16)header[2] << 8 | header[3]);
+        if (extension_end > extensions_end) {
+            end_tls_hello_continuation(&normalized_tup, TLS_HELLO_MALFORMED);
+            return;
+        }
+        if (extension_type == SUPPORTED_VERSIONS_EXTENSION) {
+            in_versions = true;
+            versions_offset = extension_start;
+            progress.end = extension_end;
+            progress.need_length = 1;
+        } else {
+            walk_offset = extension_end;
+        }
+    }
+
+    if (!in_versions && walk_offset >= data_end) {
         // The whole segment is extension data
         pending.expected_seq += payload_length;
-        pending.skip -= payload_length;
-        pending.remaining -= payload_length;
+        pending.resume.mode = TLS_HELLO_RESUME_EXTENSIONS;
+        pending.resume.skip = walk_offset - data_end;
+        pending.resume.remaining = extensions_end - data_end;
         bpf_map_update_elem(&tls_hello_continuation, &normalized_tup, &pending, BPF_EXIST);
         return;
     }
 
-    __u32 extensions_end = data_off + pending.remaining;
     tls_info_t found = {0};
-    bool supported_versions_found = false;
-    __u32 next_extension = 0;
-    tls_hello_status_t status = parse_tls_extensions(skb, data_off + pending.skip, extensions_end, data_end, &found, &supported_versions_found, true, &next_extension);
-    tls_hello_resume_t resume = {0};
-    tls_hello_resume_at(status, supported_versions_found, next_extension, extensions_end, data_end, &resume);
-    if (resume.remaining != 0) {
+    found.offered_versions = resume.offered_versions;
+    bool supported_versions_found = in_versions;
+    tls_hello_resume_t next = {0};
+    tls_hello_status_t status;
+    if (in_versions) {
+        status = parse_offered_versions(skb, versions_offset, data_end, &found, &progress);
+        if (status == TLS_HELLO_TRUNCATED) {
+            tls_hello_resume_versions(&progress, data_end, &found, &next);
+        }
+    } else {
+        status = parse_tls_extensions(skb, walk_offset, extensions_end, data_end, &found, &supported_versions_found, true, &next);
+    }
+    if (next.mode != TLS_HELLO_RESUME_NONE) {
         pending.expected_seq += payload_length;
-        pending.skip = resume.skip;
-        pending.remaining = resume.remaining;
+        pending.resume = next;
         bpf_map_update_elem(&tls_hello_continuation, &normalized_tup, &pending, BPF_EXIST);
         return;
     }

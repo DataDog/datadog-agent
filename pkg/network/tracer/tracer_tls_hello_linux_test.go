@@ -256,13 +256,43 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			counters:    []tlsTelemetryCounter{helloContinuedCounter, helloParsedCounter},
 		},
 		{
-			// A split inside an extension header can't resume, and the legacy version alone would wrongly report TLS 1.2
-			// only.
+			// The first bytes of the header are carried over.
+			name:        "ClientHello-Split-Inside-Key-Share-Header",
+			run:         rawSplitClientHello(pqClientHello, at(keyShareStart+2)),
+			singleHello: true,
+			validate:    expectTLS([]string{offeredTLS12, offeredTLS13}, nil, cipherAny),
+			counters:    []tlsTelemetryCounter{helloContinuedCounter, helloParsedCounter},
+		},
+		{
 			name:        "ClientHello-Split-Inside-Supported-Versions-Header",
 			run:         rawSplitClientHello(pqClientHello, at(supportedVersionsStart+2)),
 			singleHello: true,
-			validate:    expectTLS(nil, []string{offeredTLS12, offeredTLS13}, cipherAny),
-			counters:    []tlsTelemetryCounter{helloTruncatedCounter},
+			validate:    expectTLS([]string{offeredTLS12, offeredTLS13}, nil, cipherAny),
+			counters:    []tlsTelemetryCounter{helloContinuedCounter, helloParsedCounter},
+		},
+		{
+			// The next segment starts with the list length.
+			name:        "ClientHello-Split-After-Supported-Versions-Header",
+			run:         rawSplitClientHello(pqClientHello, at(supportedVersionsStart+4)),
+			singleHello: true,
+			validate:    expectTLS([]string{offeredTLS12, offeredTLS13}, nil, cipherAny),
+			counters:    []tlsTelemetryCounter{helloContinuedCounter, helloParsedCounter},
+		},
+		{
+			// The split falls inside the first version, after the list length.
+			name:        "ClientHello-Split-Inside-A-Supported-Version",
+			run:         rawSplitClientHello(pqClientHello, at(supportedVersionsStart+6)),
+			singleHello: true,
+			validate:    expectTLS([]string{offeredTLS12, offeredTLS13}, nil, cipherAny),
+			counters:    []tlsTelemetryCounter{helloContinuedCounter, helloParsedCounter},
+		},
+		{
+			// TLS 1.3 is read before the boundary and TLS 1.2 after it, inside the last version.
+			name:        "ClientHello-Split-Inside-The-Last-Supported-Version",
+			run:         rawSplitClientHello(pqClientHello, at(supportedVersionsStart+10)),
+			singleHello: true,
+			validate:    expectTLS([]string{offeredTLS12, offeredTLS13}, nil, cipherAny),
+			counters:    []tlsTelemetryCounter{helloContinuedCounter, helloParsedCounter},
 		},
 		{
 			// The legacy version alone would wrongly report TLS 1.2 for a TLS 1.3 connection.
