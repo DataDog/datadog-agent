@@ -210,13 +210,16 @@ func (adlc *ActivityDumpLoadConfig) MarshalBinary() ([]byte, error) {
 	return raw, nil
 }
 
-// MarshalBinary returns the binary representation of a path key
+// MarshalBinary returns the binary representation of a path leaf
 func (pl *PathLeaf) MarshalBinary() ([]byte, error) {
 	buff := make([]byte, PathLeafSize)
 
-	pl.Parent.Write(buff)
-	copy(buff[16:], pl.Name[:])
-	binary.NativeEndian.PutUint16(buff[16+len(pl.Name):], pl.Len)
+	pl.Key.Write(buff[0:16])
+	pl.Parent.Write(buff[16:32])
+	copy(buff[32:], pl.Name[:])
+	binary.NativeEndian.PutUint16(buff[32+len(pl.Name):], pl.Len)
+	binary.NativeEndian.PutUint16(buff[32+len(pl.Name)+2:], pl.Padding)
+	binary.NativeEndian.PutUint32(buff[32+len(pl.Name)+4:], pl.KeyTag)
 
 	return buff, nil
 }
