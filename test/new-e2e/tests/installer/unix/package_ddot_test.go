@@ -7,7 +7,6 @@ package installer
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,6 +17,7 @@ import (
 
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 	scenec2 "github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/ec2"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 
 	awshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client"
@@ -112,7 +112,7 @@ func (s *packageDDOTSuite) TestInstallDDOTLegacyPackageInstaller() {
 	}
 
 	// Install ddot
-	s.host.Run("sudo datadog-installer install oci://installtesting.datad0g.com/ddot-package:pipeline-" + os.Getenv("E2E_PIPELINE_ID"))
+	s.host.Run("sudo datadog-installer install oci://installtesting.datad0g.com/ddot-package:pipeline-" + packages.PipelineID())
 	s.host.AssertPackageInstalledByInstaller("datadog-agent-ddot")
 
 	// Check if datadog.yaml exists, if not return an error
@@ -141,7 +141,7 @@ func (s *packageDDOTSuite) TestInstallDDOTLegacyPackageInstaller() {
 }
 
 func (s *packageDDOTSuite) TestInstallDDOTWithoutDatadogYAML() {
-	testAPIKey := GetAPIKey()
+	testAPIKey := packages.APIKey()
 	testSite := "datadoghq.com"
 	defer s.Purge()
 
@@ -222,7 +222,7 @@ func (s *packageDDOTSuite) TestInstallDDOTSubcommand() {
 	}
 
 	// Install the ddot extension via the new datadog-agent otel subcommand.
-	agentPackageURL := "oci://installtesting.datad0g.com/agent-package:pipeline-" + os.Getenv("E2E_PIPELINE_ID")
+	agentPackageURL := "oci://installtesting.datad0g.com/agent-package:pipeline-" + packages.PipelineID()
 	s.host.Run("sudo datadog-agent otel install --url " + agentPackageURL)
 
 	if s.host.ProcmgrEnabled() {

@@ -8,7 +8,6 @@ package installer
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -20,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/host"
 )
 
@@ -56,7 +56,7 @@ func (s *upgradeScenarioSuite) testCatalog() daemon.Catalog {
 			{
 				Package: string(datadogAgent),
 				Version: s.pipelineAgentVersion,
-				URL:     "oci://installtesting.datad0g.com/agent-package:pipeline-" + os.Getenv("E2E_PIPELINE_ID"),
+				URL:     "oci://installtesting.datad0g.com/agent-package:pipeline-" + packages.PipelineID(),
 			},
 			{
 				Package: string(datadogApmInject),
@@ -133,7 +133,7 @@ func (s *upgradeScenarioSuite) TestFipsUpgradeFromDebRPM() {
 	defer s.Purge()
 	s.host.AssertPackageInstalledByPackageManager("datadog-fips-agent")
 	// The legacy install script does not forward the pipeline version to the DDOT download.
-	s.Env().RemoteHost.MustExecute("sudo datadog-installer extension install oci://installtesting.datad0g.com/agent-package:pipeline-" + os.Getenv("E2E_PIPELINE_ID") + " ddot")
+	s.Env().RemoteHost.MustExecute("sudo datadog-installer extension install oci://installtesting.datad0g.com/agent-package:pipeline-" + packages.PipelineID() + " ddot")
 	s.Env().RemoteHost.MustExecute(`printf '\nremote_updates: true\nremote_configuration:\n  enabled: true\ninstaller:\n  registry:\n    url: installtesting.datad0g.com\n' | sudo tee -a /etc/datadog-agent/datadog.yaml`)
 	s.Env().RemoteHost.MustExecute("sudo systemctl restart datadog-agent")
 	s.host.WaitForUnitActive(s.T(), agentUnit, installerUnit)

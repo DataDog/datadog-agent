@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/consts"
 
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
@@ -87,7 +88,7 @@ func (d *DatadogInstaller) SetBinaryPath(path string) {
 func (d *DatadogInstaller) execute(cmd string, options ...client.ExecuteOption) (string, error) {
 	// Ensure the API key and site are set for telemetry
 	envVars := map[string]string{
-		"DD_API_KEY": installer.GetAPIKey(),
+		"DD_API_KEY": packages.APIKey(),
 		"DD_SITE":    "datadoghq.com",
 	}
 

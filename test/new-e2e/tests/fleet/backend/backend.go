@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -22,6 +21,7 @@ import (
 	"time"
 
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/cenkalti/backoff/v7"
 	"github.com/google/go-containerregistry/pkg/crane"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
@@ -397,7 +397,7 @@ func LoadUpgradeHistoryCatalog(t *testing.T) *Catalog {
 func (b *Backend) getCatalog(upgradeHistory bool) (*Catalog, error) {
 	var catalog Catalog
 
-	urls := []string{"installtesting.datad0g.com/agent-package:pipeline-" + os.Getenv("E2E_PIPELINE_ID")}
+	urls := []string{"installtesting.datad0g.com/agent-package:pipeline-" + packages.PipelineID()}
 	var prodTags []string
 	err := b.retry(func() error {
 		var err error
