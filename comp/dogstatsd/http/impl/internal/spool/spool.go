@@ -134,7 +134,7 @@ func (s *Spool) recover() error {
 	var used uint64
 	closed := make(map[Timestamp]bool)
 	for _, area := range []string{areaCur, areaNew} {
-		entries, err := s.readDir(filepath.Join(area))
+		entries, err := s.readDir(area)
 		if err != nil {
 			return ioErr("recover", err)
 		}
@@ -506,7 +506,7 @@ func (s *Spool) listPayloads(dir string, prune bool) (payloads []Payload, bytes 
 
 // empty removes every entry of an area.
 func (s *Spool) empty(area string) error {
-	entries, err := s.readDir(filepath.Join(area))
+	entries, err := s.readDir(area)
 	if err != nil {
 		return ioErr("empty "+area, err)
 	}
