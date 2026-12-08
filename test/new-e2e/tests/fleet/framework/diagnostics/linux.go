@@ -88,10 +88,19 @@ func installerCommand(args string) string {
 	return fmt.Sprintf("datadog-installer %[1]s || DD_BUNDLED_AGENT=installer datadog-agent %[1]s", args)
 }
 
-// sudoShell runs script as root through sh, bounded in time and output size. script must not
-// contain single quotes.
+// sudoShell runs script as root through sh, bounded in time and output size, and exits with the
+// script's status (124 when the timeout kills it). script must not contain single quotes.
 func sudoShell(script string) string {
-	return fmt.Sprintf("sudo timeout %s sh -c '%s' 2>&1 | head -c %d", commandTimeout, script, commandOutputMaxBytes)
+	return boundedSudoShell(script, commandOutputMaxBytes)
+}
+
+// boundedSudoShell bounds the output through a temp file rather than a pipe into head: a pipeline
+// exits with head's status, and pipefail is not POSIX, while the login shell is not always bash.
+func boundedSudoShell(script string, maxBytes int) string {
+	return fmt.Sprintf(
+		`(out=$(mktemp) || exit 1; sudo timeout %s sh -c '%s' >"$out" 2>&1; status=$?; head -c %d "$out"; rm -f "$out"; exit $status)`,
+		commandTimeout, script, maxBytes,
+	)
 }
 
 // collectArchive packs the regular files of sourceDir smaller than maxFileKB into a tarball on the

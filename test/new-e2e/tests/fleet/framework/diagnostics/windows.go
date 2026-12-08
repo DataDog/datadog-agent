@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -112,9 +113,17 @@ func CollectAgentLogs(host *components.RemoteHost, outputDir string, logf Logf) 
 	return errors.Join(errs...)
 }
 
+type remoteFileReader interface {
+	ReadDir(path string) ([]fs.DirEntry, error)
+	GetFile(src string, dst string) error
+}
+
 // CollectInstallerTmpLogs downloads the files of the datadog-agent* directories the installer
-// leaves in its tmp folder (MSI and setup logs) into outputDir.
-func CollectInstallerTmpLogs(host *components.RemoteHost, outputDir string, logf Logf) error {
+// leaves in its tmp folder (MSI and setup logs) into one subdirectory of outputDir per tmp
+// directory. The installer reuses the same log names in each of them, and they persist across the
+// tests of a suite, so a flat layout would let an earlier test's log overwrite the failing test's.
+// base_suite.go still uses the flat layout; T3 switches it to this function.
+func CollectInstallerTmpLogs(host remoteFileReader, outputDir string, logf Logf) error {
 	logf("Collecting installer logs")
 	tmpEntries, err := host.ReadDir(installerTmpDir)
 	if err != nil {
@@ -131,10 +140,15 @@ func CollectInstallerTmpLogs(host *components.RemoteHost, outputDir string, logf
 			errs = append(errs, fmt.Errorf("reading logs folder %s: %w", logsFolder, err))
 			continue
 		}
+		destDir := filepath.Join(outputDir, entry.Name())
+		if err := os.MkdirAll(destDir, 0755); err != nil {
+			errs = append(errs, fmt.Errorf("creating %s: %w", destDir, err))
+			continue
+		}
 		for _, log := range logEntries {
-			logf("Found log file: %s", log.Name())
-			if err := host.GetFile(filepath.Join(logsFolder, log.Name()), filepath.Join(outputDir, log.Name())); err != nil {
-				errs = append(errs, fmt.Errorf("downloading %s: %w", log.Name(), err))
+			logf("Found log file: %s/%s", entry.Name(), log.Name())
+			if err := host.GetFile(filepath.Join(logsFolder, log.Name()), filepath.Join(destDir, log.Name())); err != nil {
+				errs = append(errs, fmt.Errorf("downloading %s/%s: %w", entry.Name(), log.Name(), err))
 			}
 		}
 	}
