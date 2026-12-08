@@ -49,6 +49,14 @@ bazel mod deps
 
 ### Remote cache (internal to Datadog)
 
+Linux GitLab CI uses `--config=cache:ci` to reach the datadog-agent frontend
+directly through Fabric DNS. This bypasses the shared internal-services-proxy
+gateway while retaining the same cache instance and bearer-token authentication.
+The direct frontend listener uses plaintext gRPC on port 443. macOS and Windows
+CI, local developer builds, and explicit `--config=rbe` builds retain the TLS
+gateway endpoint because direct Fabric DNS connectivity is not available in all
+of those environments.
+
 The `tools/bazel` wrapper auto-selects the Buildbarn remote cache on local
 builds. Behavior is controlled by `DD_BAZEL_REMOTE_CACHE`:
 

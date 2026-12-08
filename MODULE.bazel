@@ -110,7 +110,7 @@ bazel_dep(name = "rules_python", version = "2.5.2")
 bazel_dep(name = "rules_rs", version = "0.1.3")
 bazel_dep(name = "rules_shell", version = "0.10.0")
 bazel_dep(name = "rules_wine", version = "0.1.3")
-bazel_dep(name = "tar.bzl", version = "0.10.4")
+bazel_dep(name = "tar.bzl", version = "0.10.9")
 bazel_dep(name = "toml.bzl", version = "0.6.1")
 bazel_dep(name = "toolchains_msvc", version = "0.1.0")
 bazel_dep(name = "with_cfg.bzl", version = "1.1.0")
@@ -728,6 +728,9 @@ include("//deps/setuptools:setuptools.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/snmp_traps:snmp_traps.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/sqlite3:sqlite3.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/unixodbc:unixodbc.MODULE.bazel")
