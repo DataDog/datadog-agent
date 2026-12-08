@@ -7,6 +7,7 @@ _LINUX = ["@platforms//os:linux"]
 
 # Backend engines to compile in.
 _FEATURES = [
+    "engine-mongodb",
     "engine-mysql",
     "engine-postgres",
     "engine-sqlserver",
@@ -44,6 +45,7 @@ dd_rust_check(
         "@crates//:anyhow",
         "@crates//:dd-sensitive-data-scanner",
         "@crates//:libc",
+        "@crates//:mongodb",
         "@crates//:mysql",
         "@crates//:openssl",
         "@crates//:postgres",

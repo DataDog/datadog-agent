@@ -18,6 +18,9 @@ mod mysql;
 #[cfg(feature = "engine-sqlserver")]
 mod sqlserver;
 
+#[cfg(feature = "engine-mongodb")]
+mod mongodb;
+
 #[cfg(test)]
 pub(crate) mod mock;
 
@@ -57,6 +60,8 @@ fn engines() -> &'static [&'static dyn ScanEngine] {
         &mysql::ENGINE,
         #[cfg(feature = "engine-sqlserver")]
         &sqlserver::ENGINE,
+        #[cfg(feature = "engine-mongodb")]
+        &mongodb::ENGINE,
         #[cfg(test)]
         &mock::ENGINE,
     ]

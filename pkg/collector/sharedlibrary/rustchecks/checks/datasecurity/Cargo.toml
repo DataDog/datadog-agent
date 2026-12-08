@@ -7,7 +7,7 @@ rust-version.workspace = true
 build = "build.rs"
 
 [features]
-default = ["engine-mysql", "engine-postgres", "engine-sqlserver"]
+default = ["engine-mongodb", "engine-mysql", "engine-postgres", "engine-sqlserver"]
 # Each backend engine is gated behind its own feature so the set of compiled
 # engines is explicit. Add new engines as `engine-<name>` here.
 engine-postgres = [
@@ -20,6 +20,8 @@ engine-postgres = [
 engine-mysql = ["dep:mysql"]
 # DO NOT MERGE: size probe.
 engine-sqlserver = ["dep:tiberius", "dep:tokio", "dep:tokio-util"]
+# DO NOT MERGE: size probe.
+engine-mongodb = ["dep:mongodb", "dep:tokio"]
 
 [dependencies]
 anyhow.workspace = true
@@ -42,6 +44,8 @@ mysql = { workspace = true, optional = true }
 tiberius = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true, features = ["rt", "net"] }
 tokio-util = { workspace = true, optional = true }
+
+mongodb = { workspace = true, optional = true }
 
 [build-dependencies]
 prost-build.workspace = true

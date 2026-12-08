@@ -57,6 +57,7 @@ rustls-native-certs = { version = "0.8", default-features = false }
 rustls-pki-types = { version = "1", default-features = false, features = ["std"] }
 saluki-tls = { git = "https://github.com/DataDog/saluki", tag = "1.9.2" }
 openssl = { version = "0.10", default-features = false }
+mongodb = { version = "3.10", default-features = false, features = ["compat-3-0-0", "openssl-tls"] }
 tiberius = { version = "0.13", default-features = false, features = ["tds73", "native-tls"] }
 tokio-util = { version = "0.7", features = ["compat"] }
 mysql = { version = "28.0.2", default-features = false, features = ["minimal-rust", "native-tls"] }
