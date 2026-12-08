@@ -5492,6 +5492,39 @@ properties:
             node_type: setting
             type: number
             default: 5
+          scoped:
+            node_type: section
+            type: object
+            properties:
+              enabled:
+                node_type: setting
+                type: boolean
+                default: false
+                description: >
+                  Enables service-scoped anomaly scoring and scoped adaptive
+                  log sampling severity lookups.
+              idle_eviction_ttl:
+                node_type: setting
+                type: string
+                default: 1h
+                format: duration
+                description: >
+                  How long an idle service-scoped anomaly scorer stays alive
+                  after returning to low severity before being evicted.
+              max_scopes:
+                node_type: setting
+                type: integer
+                default: 128
+                description: >
+                  Maximum number of active service-scoped anomaly scorers
+                  retained before least-recently-used eviction.
+              per_service_telemetry:
+                node_type: setting
+                type: boolean
+                default: false
+                description: >
+                  Enables per-service EWMA and severity telemetry gauges on the
+                  scoped anomaly scorer.
           window:
             node_type: setting
             type: string
@@ -6747,7 +6780,9 @@ properties:
       enabled:
         node_type: setting
         type: boolean
-        default: false
+        platform_default:
+          aix: true
+          other: false
       experimental:
         node_type: section
         type: object
@@ -8769,6 +8804,14 @@ properties:
       Maximum number of logs_metadata entries reported per logs source name in the
       inventory checks payload; extra entries are dropped (sources in error first) and
       counted in logs_metadata_truncated. 0 or a negative value disables the cap.
+  temporary_disable_ipc_mtls_process_agent:
+    node_type: setting
+    type: boolean
+    default: false
+    description: |-
+      [INSECURE] Disables the client certificate requirement (mTLS) on the
+      process-agent API server, which then accepts requests authenticated with
+      the auth token only. Temporary rollback lever, to be removed.
   temporary_disable_ipc_mtls_security_agent:
     node_type: setting
     type: boolean
@@ -8794,7 +8837,7 @@ properties:
   inventories_first_run_delay:
     node_type: setting
     type: integer
-    default: 60
+    default: 0
     comment: Seconds to wait to sent metadata payload to the backend after startup
   inventories_max_interval:
     node_type: setting
