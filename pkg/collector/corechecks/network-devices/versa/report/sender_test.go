@@ -2568,30 +2568,35 @@ func TestSettleWindowResendsRecentlyClosedBuckets(t *testing.T) {
 }
 
 // The re-send is bounded on both sides: now-10m <= ClosedAt <= now. A close in the future,
-// from clock skew, or an unknown close (zero) is sent once only.
+// from clock skew, or an unknown close (zero) is not replayed.
 func TestSettleWindowBounds(t *testing.T) {
 	now := time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC)
 	setTimeNow(t, func() time.Time { return now })
 	pinDedupeClock(t, now)
 	for name, tc := range map[string]struct {
-		closedAt int64
-		resent   bool
+		timestamp int64 // zero means now-15m
+		closedAt  int64
+		resent    bool
 	}{
-		"closed exactly at the window start": {now.Add(-settleWindow).UnixMilli(), true},
-		"closed just before the window":      {now.Add(-settleWindow).UnixMilli() - 1, false},
-		"closed exactly now":                 {now.UnixMilli(), true},
-		"close in the future":                {now.Add(time.Minute).UnixMilli(), false},
-		"close unknown":                      {0, false},
+		"closed exactly at the window start": {closedAt: now.Add(-settleWindow).UnixMilli(), resent: true},
+		"closed just before the window":      {closedAt: now.Add(-settleWindow).UnixMilli() - 1, resent: false},
+		"closed exactly now":                 {closedAt: now.UnixMilli(), resent: true},
+		"close in the future":                {closedAt: now.Add(time.Minute).UnixMilli(), resent: false},
+		"close unknown":                      {closedAt: 0, resent: false},
 		// A sparse 15 minute series (12:00, 12:30) closes 12:00 at 12:30; at 12:33 it
 		// is re-sent. Deliberate: see client.seriesCadence.
-		"sparse series close": {now.Add(-3 * time.Minute).UnixMilli(), true},
+		"sparse series close": {timestamp: now.Add(-33 * time.Minute).UnixMilli(), closedAt: now.Add(-3 * time.Minute).UnixMilli(), resent: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			mockSender := mocksender.NewMockSender(t, "testID")
 			mockSender.On("GaugeWithTimestamp", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
 			mockSender.On("Commit").Return()
 			s := NewSender(mockSender, "default")
-			row := []client.LinkUsageMetrics{{DrillKey: "site-001", Site: "site-001", Timestamp: now.Add(-15 * time.Minute).UnixMilli(), ClosedAt: tc.closedAt}}
+			ts := tc.timestamp
+			if ts == 0 {
+				ts = now.Add(-15 * time.Minute).UnixMilli()
+			}
+			row := []client.LinkUsageMetrics{{DrillKey: "site-001", Site: "site-001", Timestamp: ts, ClosedAt: tc.closedAt}}
 			s.SendLinkUsageMetrics("tenant-1", row, nil)
 			s.Commit()
 			s.SendLinkUsageMetrics("tenant-1", row, nil)

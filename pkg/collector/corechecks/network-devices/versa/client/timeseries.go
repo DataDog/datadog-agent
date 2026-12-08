@@ -264,7 +264,9 @@ func flattenTimeseries(series []AnalyticsTimeseries, metrics []string, groupBy i
 
 // seriesCadence returns a series' bucket size in milliseconds: the smallest positive gap
 // between its point timestamps, null points included. Zero means the cadence is unknown,
-// for a series with fewer than two points; its buckets are sent once and never re-sent.
+// for a series with fewer than two points, which then provides no close. A row's close is
+// the latest inferred across its series; if none provides one, the bucket follows normal
+// deduplication without replay.
 //
 // An omitted point only widens one gap, so while any adjacent pair is one bucket apart
 // the cadence is exact. A sparse series where every pair skips a bucket (15 minute data

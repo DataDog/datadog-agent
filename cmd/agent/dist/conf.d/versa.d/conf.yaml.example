@@ -167,9 +167,9 @@ instances:
     ## the only one there is and nothing is published. As an exception to the deduplication,
     ## for 10 minutes after a bucket closes its gauges are re-submitted at the original
     ## bucket timestamp on every collection, so late Analytics data overwrites the earlier
-    ## value; outside that window, overlapping polls are deduplicated. A bucket whose
-    ## close cannot be determined, from a series with a single point, is sent once and
-    ## not re-sent.
+    ## value; outside that window, overlapping polls are deduplicated. The window uses the
+    ## latest close inferred across the entity's series; if none provides a close, the
+    ## bucket is deduplicated without replay.
     ##
     ## timeseries sends one request per endpoint rather than paging, so max_count must
     ## exceed the number of sites, paths or circuits in the tenant. A warning is logged if

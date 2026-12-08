@@ -27,8 +27,9 @@ features:
     is still accumulating. As an exception to the deduplication, during a 10-minute
     settling window after a bucket closes, the Agent re-submits its gauges at the original
     bucket timestamp on every collection, so late Analytics data overwrites the earlier
-    value; outside that window, overlapping polls are deduplicated. A bucket whose close
-    cannot be determined, from a series with a single point, is sent once and not re-sent. Set ``lookback_time_window_minutes`` to 45 or more on a
+    value; outside that window, overlapping polls are deduplicated. The window uses the
+    latest close inferred across the entity's series; if none provides a close, the
+    bucket is deduplicated without replay. Set ``lookback_time_window_minutes`` to 45 or more on a
     tenant with 15 minute buckets;
     the check logs a warning below 45, including the default of 30, when an enabled query
     uses timeseries. SLA, circuit QoS, interface, SDWAN link usage and DIA are validated
