@@ -11,6 +11,7 @@ import (
 	"context"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -1654,6 +1655,38 @@ func TestResetProcesses(t *testing.T) {
 			assert.Equal(t, test.expectedEvents, actualEvents)
 			processes := s.ListProcesses()
 			assert.ElementsMatch(t, processes, test.newProcesses)
+		})
+	}
+}
+
+func TestResetWithFullEventQueue(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		reset func(*workloadmeta, []wmdef.Entity, wmdef.Source)
+	}{
+		{name: "Reset", reset: (*workloadmeta).Reset},
+		{name: "ResetProcesses", reset: (*workloadmeta).ResetProcesses},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newWorkloadmetaObject(t)
+			synctest.Test(t, func(t *testing.T) {
+				s.eventCh = make(chan []wmdef.CollectorEvent, 1)
+				s.handleEvents([]wmdef.CollectorEvent{{Type: wmdef.EventTypeSet, Source: fooSource, Entity: &wmdef.Process{EntityID: wmdef.EntityID{Kind: wmdef.KindProcess, ID: "123"}}}})
+				s.eventCh <- nil // Fill the queue so the reset blocks in Notify
+
+				go tc.reset(s, nil, fooSource)
+				synctest.Wait()
+
+				// handleEvents needs the write lock to drain the queue.
+				if !s.storeMut.TryLock() {
+					<-s.eventCh // Free the blocked reset before failing the test
+					t.Fatal("reset holds the store lock while waiting for the event queue to drain")
+				}
+				s.storeMut.Unlock()
+				s.handleEvents(<-s.eventCh)
+				s.handleEvents(<-s.eventCh)
+				assert.Empty(t, s.ListProcesses())
+			})
 		})
 	}
 }
