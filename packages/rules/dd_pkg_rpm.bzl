@@ -36,10 +36,15 @@ def _rpm_package(name, srcs, tags, defines = None, **kwargs):
             "//conditions:default": "w5T8.xzdio",
         }),
         defines = merged_defines | select({
-            # rpmbuild otherwise uses the host's architecture in the header,
-            # which is wrong when cross-compiling. BuildArch can't be used for
-            # this, as rpmbuild rejects architectures the host can't build.
-            "@platforms//cpu:armv7": {"_target_cpu": "armv7hl"},
+            # rpmbuild otherwise uses the host's architecture in the header and
+            # in the name(isa) provide, which is wrong when cross-compiling.
+            # BuildArch can't be used for this, as rpmbuild rejects
+            # architectures the host can't build.
+            "@platforms//cpu:armv7": {
+                "_target_cpu": "armv7hl",
+                "__isa_bits": "32",
+                "__isa_name": "armv7hl",
+            },
             "//conditions:default": {},
         }),
         tags = (tags or []) + ["no-cache"],
