@@ -376,6 +376,7 @@ dd_agent_go_test(
             "//pkg/network",
             "//pkg/network/config",
             "//pkg/network/driver",
+            "//pkg/network/protocols/tls",
             "//pkg/network/testutil",
             "//pkg/network/tracer/testutil",
             "//pkg/network/tracer/testutil/testdns",
