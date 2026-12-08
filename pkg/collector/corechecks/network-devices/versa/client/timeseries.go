@@ -14,8 +14,9 @@ import (
 // that the positional parser for the endpoint can consume it unchanged.
 type timeseriesRow struct {
 	timestamp int64
-	// closedAt is when the bucket closed, its start plus the series' cadence, or zero
-	// when the cadence is unknown.
+	// closedAt is when the bucket closed: its start plus its series cadence (see
+	// seriesCadence), the latest among the row's series, or zero when no series of the
+	// row has a known cadence.
 	closedAt int64
 	row      []interface{}
 }
@@ -149,8 +150,8 @@ func flattenTimeseries(series []AnalyticsTimeseries, metrics []string, groupBy i
 	type bucket struct {
 		values []interface{}
 		filled int
-		// closedAt is the latest close among the bucket's series, zero when none has a
-		// known cadence.
+		// closedAt is the latest close among the bucket's series with a known cadence,
+		// zero when none has one. A singleton series does not clear a known close.
 		closedAt int64
 	}
 	buckets := make(map[string]map[int64]*bucket)
@@ -197,8 +198,11 @@ func flattenTimeseries(series []AnalyticsTimeseries, metrics []string, groupBy i
 			if b.values[index] == nil {
 				b.filled++
 			}
-			// Several series make one row; the latest close wins, since missing a
-			// correction is worse than an extra identical re-send.
+			// Several series make one row; the latest known close wins, and a series of
+			// unknown cadence leaves it unchanged. Both can only lengthen the re-send
+			// window, and an extra re-send is safe: it carries Versa's current value at
+			// the original timestamp, which the gauge overwrites. Missing a correction
+			// is the worse failure.
 			if cadence > 0 {
 				b.closedAt = max(b.closedAt, timestamp+cadence)
 			}
@@ -259,9 +263,15 @@ func flattenTimeseries(series []AnalyticsTimeseries, metrics []string, groupBy i
 }
 
 // seriesCadence returns a series' bucket size in milliseconds: the smallest positive gap
-// between its point timestamps, null points included. A gap in the series only widens a
-// delta, so it cannot make a bucket look like it closed later. Zero means the cadence is
-// unknown, for a series with fewer than two points.
+// between its point timestamps, null points included. Zero means the cadence is unknown,
+// for a series with fewer than two points; its buckets are sent once and never re-sent.
+//
+// An omitted point only widens one gap, so while any adjacent pair is one bucket apart
+// the cadence is exact. A sparse series where every pair skips a bucket (15 minute data
+// with only 12:00 and 12:30) overestimates it, so a bucket is re-sent for longer than
+// 10 minutes after its real close. That is accepted: an over-replay re-submits Versa's
+// current value at the original timestamp, which the gauge overwrites, so the data is
+// never wrong, whereas underestimating would miss a correction.
 func seriesCadence(points [][]interface{}) int64 {
 	var times []int64
 	for _, point := range points {

@@ -380,8 +380,9 @@ type SLAMetrics struct {
 	// Timestamp is the bucket time in epoch milliseconds for a timeseries query, and zero
 	// for a tableData query, which aggregates the whole lookback window into one row.
 	Timestamp int64
-	// ClosedAt is when the bucket closed, the start of the next bucket, in epoch
-	// milliseconds. Zero for a tableData query.
+	// ClosedAt is when the bucket closed, in epoch milliseconds: its start plus its
+	// series cadence (see seriesCadence). Zero when the close is unknown, for a series
+	// with a single point, and for a tableData query; such a bucket is never re-sent.
 	ClosedAt int64
 }
 
@@ -471,8 +472,9 @@ type LinkUsageMetrics struct {
 	// Timestamp is the bucket time in epoch milliseconds for a timeseries query, and zero
 	// for a tableData query, which aggregates the whole lookback window into one row.
 	Timestamp int64
-	// ClosedAt is when the bucket closed, the start of the next bucket, in epoch
-	// milliseconds. Zero for a tableData query.
+	// ClosedAt is when the bucket closed, in epoch milliseconds: its start plus its
+	// series cadence (see seriesCadence). Zero when the close is unknown, for a series
+	// with a single point, and for a tableData query; such a bucket is never re-sent.
 	ClosedAt int64
 }
 
@@ -493,8 +495,9 @@ type SiteMetrics struct {
 	// Timestamp is the bucket time in epoch milliseconds for a timeseries query, and zero
 	// for a tableData query, which aggregates the whole lookback window into one row.
 	Timestamp int64
-	// ClosedAt is when the bucket closed, the start of the next bucket, in epoch
-	// milliseconds. Zero for a tableData query.
+	// ClosedAt is when the bucket closed, in epoch milliseconds: its start plus its
+	// series cadence (see seriesCadence). Zero when the close is unknown, for a series
+	// with a single point, and for a tableData query; such a bucket is never re-sent.
 	ClosedAt int64
 }
 
@@ -509,8 +512,9 @@ type LinkStatusMetrics struct {
 	// Timestamp is the bucket time in epoch milliseconds for a timeseries query, and zero
 	// for a tableData query, which aggregates the whole lookback window into one row.
 	Timestamp int64
-	// ClosedAt is when the bucket closed, the start of the next bucket, in epoch
-	// milliseconds. Zero for a tableData query.
+	// ClosedAt is when the bucket closed, in epoch milliseconds: its start plus its
+	// series cadence (see seriesCadence). Zero when the close is unknown, for a series
+	// with a single point, and for a tableData query; such a bucket is never re-sent.
 	ClosedAt int64
 }
 
@@ -554,8 +558,9 @@ type TunnelMetrics struct {
 	// Timestamp is the bucket time in epoch milliseconds for a timeseries query, and zero
 	// for a tableData query, which aggregates the whole lookback window into one row.
 	Timestamp int64
-	// ClosedAt is when the bucket closed, the start of the next bucket, in epoch
-	// milliseconds. Zero for a tableData query.
+	// ClosedAt is when the bucket closed, in epoch milliseconds: its start plus its
+	// series cadence (see seriesCadence). Zero when the close is unknown, for a series
+	// with a single point, and for a tableData query; such a bucket is never re-sent.
 	ClosedAt int64
 }
 
@@ -588,8 +593,9 @@ type QoSMetrics struct {
 	// Timestamp is the bucket time in epoch milliseconds for a timeseries query, and zero
 	// for a tableData query, which aggregates the whole lookback window into one row.
 	Timestamp int64
-	// ClosedAt is when the bucket closed, the start of the next bucket, in epoch
-	// milliseconds. Zero for a tableData query.
+	// ClosedAt is when the bucket closed, in epoch milliseconds: its start plus its
+	// series cadence (see seriesCadence). Zero when the close is unknown, for a series
+	// with a single point, and for a tableData query; such a bucket is never re-sent.
 	ClosedAt int64
 }
 
@@ -623,8 +629,9 @@ type CircuitQoSMetrics struct {
 	// Timestamp is the bucket time in epoch milliseconds for a timeseries query, and zero
 	// for a tableData query, which aggregates the whole lookback window into one row.
 	Timestamp int64
-	// ClosedAt is when the bucket closed, the start of the next bucket, in epoch
-	// milliseconds. Zero for a tableData query.
+	// ClosedAt is when the bucket closed, in epoch milliseconds: its start plus its
+	// series cadence (see seriesCadence). Zero when the close is unknown, for a series
+	// with a single point, and for a tableData query; such a bucket is never re-sent.
 	ClosedAt int64
 }
 
@@ -643,8 +650,9 @@ type DIAMetrics struct {
 	// Timestamp is the bucket time in epoch milliseconds for a timeseries query, and zero
 	// for a tableData query, which aggregates the whole lookback window into one row.
 	Timestamp int64
-	// ClosedAt is when the bucket closed, the start of the next bucket, in epoch
-	// milliseconds. Zero for a tableData query.
+	// ClosedAt is when the bucket closed, in epoch milliseconds: its start plus its
+	// series cadence (see seriesCadence). Zero when the close is unknown, for a series
+	// with a single point, and for a tableData query; such a bucket is never re-sent.
 	ClosedAt int64
 }
 
@@ -667,8 +675,9 @@ type AnalyticsInterfaceMetrics struct {
 	// Timestamp is the bucket time in epoch milliseconds for a timeseries query, and zero
 	// for a tableData query, which aggregates the whole lookback window into one row.
 	Timestamp int64
-	// ClosedAt is when the bucket closed, the start of the next bucket, in epoch
-	// milliseconds. Zero for a tableData query.
+	// ClosedAt is when the bucket closed, in epoch milliseconds: its start plus its
+	// series cadence (see seriesCadence). Zero when the close is unknown, for a series
+	// with a single point, and for a tableData query; such a bucket is never re-sent.
 	ClosedAt int64
 }
 

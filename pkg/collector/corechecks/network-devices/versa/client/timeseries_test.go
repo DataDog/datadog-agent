@@ -285,6 +285,21 @@ func TestFlattenTimeseriesClosedAt(t *testing.T) {
 		got := closes(s("one", pt(t0, 1.0)), s("other", pt(t0, 1.0), pt(t0+15*m, 2.0)))
 		assert.Equal(t, map[int64]int64{t0: 0}, got["one"])
 	})
+	t.Run("sparse series overestimates", func(t *testing.T) {
+		// Deliberate (see seriesCadence): 15 minute data with only 12:00 and 12:30 gives
+		// a 30 minute cadence, so the 12:00 bucket closes at 12:30 instead of 12:15 and,
+		// at 12:33, is still re-sent. An extra re-send overwrites with the same value.
+		got := closes(s("a", pt(t0, 1.0), pt(t0+30*m, 2.0)))
+		assert.Equal(t, t0+30*m, got["a"][t0])
+	})
+	t.Run("singleton series keeps a row's known close", func(t *testing.T) {
+		rows, _ := flattenTimeseries([]AnalyticsTimeseries{
+			{Name: "a", Metric: "x", Data: [][]interface{}{pt(t0, 1.0), pt(t0+15*m, 2.0)}},
+			{Name: "a", Metric: "y", Data: [][]interface{}{pt(t0, 1.0)}},
+		}, []string{"x", "y"}, 1)
+		require.Len(t, rows, 1)
+		assert.Equal(t, t0+15*m, rows[0].closedAt)
+	})
 	t.Run("latest close across a row's series", func(t *testing.T) {
 		rows, _ := flattenTimeseries([]AnalyticsTimeseries{
 			{Name: "a", Metric: "x", Data: [][]interface{}{pt(t0, 1.0), pt(t0+5*m, 2.0)}},

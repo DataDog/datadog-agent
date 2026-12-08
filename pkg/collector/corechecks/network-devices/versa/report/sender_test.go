@@ -2582,6 +2582,9 @@ func TestSettleWindowBounds(t *testing.T) {
 		"closed exactly now":                 {now.UnixMilli(), true},
 		"close in the future":                {now.Add(time.Minute).UnixMilli(), false},
 		"close unknown":                      {0, false},
+		// A sparse 15 minute series (12:00, 12:30) closes 12:00 at 12:30; at 12:33 it
+		// is re-sent. Deliberate: see client.seriesCadence.
+		"sparse series close": {now.Add(-3 * time.Minute).UnixMilli(), true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			mockSender := mocksender.NewMockSender(t, "testID")
