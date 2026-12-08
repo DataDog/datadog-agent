@@ -51,6 +51,7 @@ const (
 )
 
 // Basename approver types — kept in sync with enum BASENAME_APPROVER_TYPE on the kernel side.
+// Each type needs a weight in basename.Weight, which panics on a type it doesn't know.
 const (
 	// leafBasename matches the event's own basename exactly.
 	leafBasename uint8 = iota
@@ -95,13 +96,21 @@ type basename struct {
 	key basenameApprover
 }
 
-// a parent-basename approver approves the files of every directory of that
-// name, it is weighed below the flags approvers
+// an affix approver approves every basename sharing 3 bytes with it, it is
+// weighed below an exact basename but above the flags approvers; a
+// parent-basename approver approves the files of every directory of that name,
+// it is weighed below the flags approvers
 func (a basename) Weight() int {
-	if a.key.kind == parentBasename {
+	switch a.key.kind {
+	case leafBasename:
+		return 300
+	case leafBasenamePrefix, leafBasenameSuffix:
+		return 200
+	case parentBasename:
 		return 20
+	default:
+		panic(fmt.Sprintf("basename approver kind %d has no weight", a.key.kind))
 	}
-	return 300
 }
 
 // bits approves the events whose flags have one of some bits set, the bits of a
@@ -267,6 +276,23 @@ func Basename(parent bool) rules.ApproverModel {
 		return approvers(basename{key: basenameApprover{kind: parentBasename, value: dir}})
 	})
 }
+
+// Extension approves the extensions of the files on the suffix of their
+// basename, an extension being everything from the basename's last '.'. Like the
+// rule comparison, it adds the leading dot a value may omit (`"yml"` is `".yml"`).
+var Extension = rules.ApproverModel(func(c rules.Comparison) ([]rules.Approver, bool) {
+	ext, ok := c.Equal()
+	if !ok {
+		return nil, false
+	}
+	if !strings.HasPrefix(ext, ".") {
+		ext = "." + ext
+	}
+	if len(ext) < patternAffixSize {
+		return nil, false
+	}
+	return approvers(basename{key: basenameApprover{kind: leafBasenameSuffix, value: ext[len(ext)-patternAffixSize:]}})
+})
 
 // Bits approves the flags having one of some bits set. With zero, it approves
 // the flags having none set, `field == 0`.

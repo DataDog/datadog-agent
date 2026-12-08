@@ -271,7 +271,7 @@ func TestApproverParentBasenameWeightVsFlags(t *testing.T) {
 
 // TestApproverLeafBasenameWeightVsFlags ensures that a precise leaf-basename path approver
 // still wins over a flags approver. The basename wildcard has a long enough prefix to be a
-// useful kernel approver, so the path field keeps its full weight (300) and is preferred
+// useful kernel approver, so the path field keeps the prefix weight (200) and is preferred
 // over open.flags (weight 100).
 func TestApproverLeafBasenameWeightVsFlags(t *testing.T) {
 	enabled := map[eval.EventType]bool{"*": true}
