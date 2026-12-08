@@ -683,13 +683,14 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 	alertTag := func(description byte) string { return fmt.Sprintf("%s0x%02X", ddtls.TagTLSAlert, description) }
 
 	// expectAlert checks that the connection is classified as TLS with the alert tag for description, or with no
-	// alert tag if description is 0.
+	// alert tag if description is 0. Over loopback both sockets share one TLS tags entry, and the first to close
+	// takes the tags, so the tags of both sides are checked.
 	expectAlert := func(description byte) func(t *testing.T, port uint16) {
 		return func(t *testing.T, port uint16) {
 			found := false
 			tags := make(map[string]struct{})
 			require.EventuallyWithT(t, func(ct *assert.CollectT) {
-				if connTags, ok := tlsConnectionTags(ct, tr, port); ok {
+				if connTags, ok := tlsLoopbackTags(ct, tr, port); ok {
 					found = true
 					maps.Copy(tags, connTags)
 				}
@@ -828,6 +829,21 @@ func tlsConnectionTags(ct *assert.CollectT, tr *Tracer, port uint16) (map[string
 		}
 	}
 	return nil, false
+}
+
+// tlsLoopbackTags returns the TLS tags of both sides of a loopback connection to port, if either is classified as TLS.
+func tlsLoopbackTags(ct *assert.CollectT, tr *Tracer, port uint16) (map[string]struct{}, bool) {
+	payload, cleanup := getConnections(ct, tr)
+	defer cleanup()
+	tags := make(map[string]struct{})
+	found := false
+	for _, c := range payload.Conns {
+		if (c.DPort == port || c.SPort == port) && c.ProtocolStack.Contains(protocols.TLS) {
+			found = true
+			maps.Copy(tags, c.TLSTags.GetDynamicTags())
+		}
+	}
+	return tags, found
 }
 
 func portOf(t *testing.T, addr string) uint16 {
