@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"path"
 	"slices"
 
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
@@ -103,7 +104,13 @@ func MokkaProfile(p *Platform) ([]byte, error) {
 		profile.NVLink.DeviceLinks = append(profile.NVLink.DeviceLinks, links)
 	}
 	for _, bdf := range slices.Sorted(maps.Keys(switches)) {
-		profile.NVLink.Switches = append(profile.NVLink.Switches, mokkaSwitch{BDF: bdf})
+		sw := mokkaSwitch{BDF: bdf}
+		if _, onPCI := p.Sys.Get(path.Join("bus/pci/devices", bdf)); onPCI {
+			// Setting a non-zero device_id tells Mokka (k8s-test-infra#1473) to
+			// return the switch's real PCI BDF instead of FFFFFFFF:FF:FF.0.
+			sw.DeviceID = 0x22a310de
+		}
+		profile.NVLink.Switches = append(profile.NVLink.Switches, sw)
 	}
 	return json.MarshalIndent(profile, "", "  ")
 }
@@ -186,7 +193,8 @@ type mokkaNVLink struct {
 }
 
 type mokkaSwitch struct {
-	BDF string `json:"bdf"`
+	BDF      string `json:"bdf"`
+	DeviceID uint32 `json:"device_id,omitempty"`
 }
 
 type mokkaDeviceLinks struct {
