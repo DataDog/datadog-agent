@@ -363,3 +363,38 @@ func TestScrubJSONScrubsKeySecretsAndMultipleENC(t *testing.T) {
 	assert.True(t, json.Valid(out), "ScrubJSON output must remain valid JSON: %s", string(out))
 	assert.NotContains(t, string(out), secret)
 }
+
+func TestScrubbedMapKeyCollisionsPreserved(t *testing.T) {
+	s := NewWithDefaults()
+
+	input := []byte(`{
+		"https://user:********@example.com": "existing",
+		"https://user:one@example.com": "first",
+		"https://user:two@example.com": "second"
+	}`)
+	out, err := s.ScrubJSON(input)
+	require.NoError(t, err)
+	require.True(t, json.Valid(out), "ScrubJSON output must remain valid JSON: %s", string(out))
+	assert.NotContains(t, string(out), "one")
+	assert.NotContains(t, string(out), "two")
+
+	var decoded map[string]string
+	require.NoError(t, json.Unmarshal(out, &decoded))
+	assert.Equal(t, map[string]string{
+		"https://user:********@example.com":   "existing",
+		"https://user:********@example.com_1": "first",
+		"https://user:********@example.com_2": "second",
+	}, decoded)
+
+	var hashObj interface{} = map[interface{}]interface{}{
+		"https://user:********@example.com": "existing",
+		"https://user:one@example.com":      "first",
+		"https://user:two@example.com":      "second",
+	}
+	s.ScrubDataObj(&hashObj)
+	assert.Equal(t, map[interface{}]interface{}{
+		"https://user:********@example.com":   "existing",
+		"https://user:********@example.com_1": "first",
+		"https://user:********@example.com_2": "second",
+	}, hashObj)
+}

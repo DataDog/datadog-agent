@@ -7,10 +7,12 @@ package scrubber
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -48,12 +50,25 @@ func (c *Scrubber) walkSlice(data []interface{}, prefix string, callback scrubCa
 	}
 }
 
-func (c *Scrubber) walkHash(data map[interface{}]interface{}, prefix string, callback scrubCallback) {
-	type keyRename struct {
-		oldKey string
-		newKey string
-		val    interface{}
+type keyRename struct {
+	oldKey string
+	newKey string
+	val    interface{}
+}
+
+func uniqueScrubbedKey(base string, exists func(string) bool) string {
+	if !exists(base) {
+		return base
 	}
+	for i := 1; ; i++ {
+		candidate := base + "_" + strconv.Itoa(i)
+		if !exists(candidate) {
+			return candidate
+		}
+	}
+}
+
+func (c *Scrubber) walkHash(data map[interface{}]interface{}, prefix string, callback scrubCallback) {
 	var renames []keyRename
 	for k, v := range data {
 		keyString, isString := k.(string)
@@ -88,20 +103,22 @@ func (c *Scrubber) walkHash(data map[interface{}]interface{}, prefix string, cal
 			renames = append(renames, keyRename{oldKey: keyString, newKey: scrubbedKey, val: data[keyString]})
 		}
 	}
+	slices.SortFunc(renames, func(a, b keyRename) int {
+		return cmp.Compare(a.oldKey, b.oldKey)
+	})
 	for _, r := range renames {
 		delete(data, r.oldKey)
 	}
 	for _, r := range renames {
-		data[r.newKey] = r.val
+		targetKey := uniqueScrubbedKey(r.newKey, func(k string) bool {
+			_, ok := data[k]
+			return ok
+		})
+		data[targetKey] = r.val
 	}
 }
 
 func (c *Scrubber) walkStringMap(data map[string]interface{}, prefix string, callback scrubCallback) {
-	type keyRename struct {
-		oldKey string
-		newKey string
-		val    interface{}
-	}
 	var renames []keyRename
 	for k, v := range data {
 		scrubbedKey := k
@@ -125,11 +142,18 @@ func (c *Scrubber) walkStringMap(data map[string]interface{}, prefix string, cal
 			renames = append(renames, keyRename{oldKey: k, newKey: scrubbedKey, val: data[k]})
 		}
 	}
+	slices.SortFunc(renames, func(a, b keyRename) int {
+		return cmp.Compare(a.oldKey, b.oldKey)
+	})
 	for _, r := range renames {
 		delete(data, r.oldKey)
 	}
 	for _, r := range renames {
-		data[r.newKey] = r.val
+		targetKey := uniqueScrubbedKey(r.newKey, func(k string) bool {
+			_, ok := data[k]
+			return ok
+		})
+		data[targetKey] = r.val
 	}
 }
 
