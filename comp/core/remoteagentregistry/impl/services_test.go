@@ -477,7 +477,7 @@ func TestGetTelemetryAuthoritativeEmitter(t *testing.T) {
 			{Name: proto.String("status"), Value: proto.String("ok")},
 		}
 
-		labelNames, labelValues := canonicalMetricLabels(incoming, "registered-agent")
+		labelNames, labelValues := canonicalMetricLabels(incoming, "registered-agent", "")
 		require.Equal(t, []string{emitterMetricTagName, "source", "status"}, labelNames)
 		require.Equal(t, []string{"registered-agent", "remote", "ok"}, labelValues)
 	})
@@ -518,6 +518,36 @@ authoritative_emitter_metric{` + testCase.labels + `} 1
 			require.Equal(t, testCase.expectedNonEmitter, actualNonEmitter)
 		})
 	}
+}
+
+func TestGetTelemetryReportsTheCoreAgentInstallMethod(t *testing.T) {
+	t.Setenv("DD_INSTALL_INFO_TOOL", "helm")
+	t.Setenv("DD_INSTALL_INFO_TOOL_VERSION", "Helm")
+	t.Setenv("DD_INSTALL_INFO_INSTALLER_VERSION", "datadog-3.279.2")
+	provides, lc, _, telemetryComp, ipcComp := buildComponent(t)
+	require.NoError(t, lc.Start(context.Background()))
+	t.Cleanup(func() {
+		require.NoError(t, lc.Stop(context.Background()))
+	})
+
+	promText := `# HELP install_method_metric A remotely emitted metric
+# TYPE install_method_metric gauge
+install_method_metric{install_method="docker",setting="log_level"} 1
+`
+	_ = buildAndRegisterRemoteAgent(t, ipcComp, provides.Comp, "registered-flavor", "Registered Agent", "123",
+		withTelemetryProvider(promText),
+	)
+
+	metrics, err := telemetryComp.Gather(telemetry.NoFilter)
+	require.NoError(t, err)
+	metricFamily := metricsToMap(metrics)["install_method_metric"]
+	require.NotNil(t, metricFamily)
+	require.Len(t, metricFamily.GetMetric(), 1)
+	labels := make(map[string]string)
+	for _, label := range metricFamily.GetMetric()[0].GetLabel() {
+		labels[label.GetName()] = label.GetValue()
+	}
+	require.Equal(t, map[string]string{emitterMetricTagName: "registered-agent", "install_method": "helm", "setting": "log_level"}, labels)
 }
 
 func TestRegistrationRejectsEmptyDisplayName(t *testing.T) {
