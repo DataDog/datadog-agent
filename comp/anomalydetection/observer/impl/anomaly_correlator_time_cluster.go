@@ -82,6 +82,8 @@ func NewTimeClusterCorrelator(config TimeClusterConfig) *TimeClusterCorrelator {
 	}
 }
 
+func (c *TimeClusterCorrelator) effectiveConfig() any { return c.config }
+
 // Name returns the correlator name.
 func (c *TimeClusterCorrelator) Name() string {
 	return "time_cluster_correlator"
