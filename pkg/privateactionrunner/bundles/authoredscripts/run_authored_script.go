@@ -67,12 +67,11 @@ type RunAuthoredScriptStructuredOutputs struct {
 
 // taskRequestsStructuredOutput reports whether the backend marked a managed-script
 // task for structured output through its signed system inputs.
-//
-// TODO: once private_actions.pb.go is regenerated with the ManagedScript system
-// input, return task.Data.Attributes.SystemInputs.GetManagedScript().GetStructuredOutput().
-// Until then no task is marked, so every task keeps the legacy output.
-func taskRequestsStructuredOutput(_ *types.Task) bool {
-	return false
+func taskRequestsStructuredOutput(task *types.Task) bool {
+	if task == nil || task.Data.Attributes == nil {
+		return false
+	}
+	return task.Data.Attributes.SystemInputs.GetManagedScript().GetStructuredOutput()
 }
 
 func (h *RunAuthoredScriptHandler) Run(

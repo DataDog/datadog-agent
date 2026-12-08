@@ -28,6 +28,7 @@ import (
 	authoredscriptssupport "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundle-support/authoredscripts"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/observability"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
+	privateactionspb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/privateactions"
 )
 
 const (
@@ -458,8 +459,47 @@ func TestRunAuthoredScriptLegacyOutputWithoutSchemaOrMarker(t *testing.T) {
 	}
 }
 
-func TestRunAuthoredScriptStructuredOutputIsNotRequestedYet(t *testing.T) {
-	task := &types.Task{}
-	task.Data.Attributes = &types.Attributes{}
-	assert.False(t, taskRequestsStructuredOutput(task))
+func TestTaskRequestsStructuredOutput(t *testing.T) {
+	tests := []struct {
+		name         string
+		systemInputs *privateactionspb.SystemInputs
+		want         bool
+	}{
+		{name: "no system inputs"},
+		{
+			name:         "remote action input",
+			systemInputs: &privateactionspb.SystemInputs{Input: &privateactionspb.SystemInputs_RemoteAction{RemoteAction: &privateactionspb.RemoteAction{}}},
+		},
+		{
+			name:         "managed script not marked",
+			systemInputs: &privateactionspb.SystemInputs{Input: &privateactionspb.SystemInputs_ManagedScript{ManagedScript: &privateactionspb.ManagedScript{}}},
+		},
+		{
+			name:         "managed script marked",
+			systemInputs: &privateactionspb.SystemInputs{Input: &privateactionspb.SystemInputs_ManagedScript{ManagedScript: &privateactionspb.ManagedScript{StructuredOutput: true}}},
+			want:         true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			task := &types.Task{}
+			task.Data.Attributes = &types.Attributes{SystemInputs: tt.systemInputs}
+			assert.Equal(t, tt.want, taskRequestsStructuredOutput(task))
+		})
+	}
+	assert.False(t, taskRequestsStructuredOutput(&types.Task{}))
+}
+
+func TestRunAuthoredScriptStructuredOutputFromSystemInputs(t *testing.T) {
+	handler, task := newStructuredTestHandler(t, &runTestMaterializer{outputSchema: structuredTestSchema}, false, `{"service":{"state":"running"}}`)
+	handler.structuredOutputRequested = nil
+	task.Data.Attributes.SystemInputs = &privateactionspb.SystemInputs{
+		Input: &privateactionspb.SystemInputs_ManagedScript{ManagedScript: &privateactionspb.ManagedScript{StructuredOutput: true}},
+	}
+
+	output, err := handler.Run(context.Background(), task, nil)
+
+	require.NoError(t, err)
+	require.IsType(t, &RunAuthoredScriptStructuredOutputs{}, output)
+	assert.Equal(t, map[string]any{"service": map[string]any{"state": "running"}}, output.(*RunAuthoredScriptStructuredOutputs).Result)
 }
