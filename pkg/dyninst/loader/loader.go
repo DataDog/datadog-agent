@@ -9,7 +9,6 @@
 package loader
 
 import (
-	"debug/elf"
 	"errors"
 	"fmt"
 	"os"
@@ -31,6 +30,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/ebpf/bytecode"
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
+	"github.com/DataDog/datadog-agent/pkg/util/safeelf"
 )
 
 // Loader is responsible for loading the eBPF, making it ready to attach.
@@ -109,7 +109,7 @@ func Preflight(opts ...Option) error {
 		return fmt.Errorf("failed to get eBPF object: %w", err)
 	}
 	defer obj.Close()
-	if _, err := elf.NewFile(obj); err != nil {
+	if _, err := safeelf.NewFile(obj); err != nil {
 		return fmt.Errorf("failed to read eBPF object headers: %w", err)
 	}
 	return nil
