@@ -528,13 +528,13 @@ copy_to_directory(
 )
 
 # CWS KMT functional test binary matching kmt_secagent_prepare (race=True, bundle_ebpf=False, libpcap).
+# Gazelle only updates tests_test and tags = ["manual"] skips this target in //...; keep deps in sync with tests_test.
 go_test(
     name = "tests_kmt_test",
     srcs = glob(
         ["*_test.go"],
         exclude = ["schemas_test.go"],
     ),
-    data = ["testdata/adv1.protobuf"],
     embed = [":tests"],
     embedsrcs = [
         ":syscall_tester_bin",
