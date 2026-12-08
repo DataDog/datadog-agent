@@ -1,7 +1,6 @@
 {
   "cmd/serverless-init/enhanced-metrics/collector_test.go": 2,
   "cmd/serverless-init/lifecycle/forwarder_test.go": 2,
-  "cmd/serverless-init/lifecycle/heartbeat_test.go": 1,
   "cmd/serverless-init/lifecycle/server_test.go": 2,
   "cmd/serverless-init/main_test.go": 1,
   "cmd/system-probe/modules/compliance_test.go": 1,
@@ -177,7 +176,6 @@
   "pkg/util/hostname/drift_test.go": 1,
   "pkg/util/http/client_test.go": 2,
   "pkg/util/http/helpers_test.go": 1,
-  "pkg/util/kubernetes/apiserver/resourcetypes_test.go": 1,
   "pkg/util/kubernetes/kubelet/kubelet_test.go": 1,
   "pkg/util/log/log_limit_test.go": 1,
   "pkg/util/log/slog/handlers/async_test.go": 2,
@@ -201,7 +199,6 @@
   "test/new-e2e/tests/containers/benchmarkeks_test.go": 1,
   "test/new-e2e/tests/cws/windows_test.go": 2,
   "test/new-e2e/tests/discovery/linux_test.go": 2,
-  "test/new-e2e/tests/fleet/upgrade_test.go": 1,
   "test/new-e2e/tests/installer/script/all_scripts_test.go": 1,
   "test/new-e2e/tests/installer/unix/all_packages_test.go": 1,
   "test/new-e2e/tests/installer/unix/package_apm_inject_reboot_test.go": 1,

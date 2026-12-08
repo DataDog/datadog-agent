@@ -117,10 +117,7 @@ pkg_filegroup(
         ":trace_loader",
         "//cmd/agent/dist:all_files",
         "//cmd/agent/dist:all_python_files",
-        "//deps/agent_integrations:integration_configuration_files",
-        "//deps/agent_integrations:integrations_bin_files",
-        "//deps/agent_integrations:integrations_runtime_files",
-        "//deps/agent_integrations:requirements_agent_release_file",
+        "//deps/agent_integrations:all_files",
         "//packages/agent/product:conf_dir_files",
         "//packages/agent/product:dirs",
         "//packages/agent/python-scripts:all_files",
@@ -133,7 +130,6 @@ pkg_filegroup(
         ":dependencies",
         ":product",
         "//packages/install_dir:embedded",
-        "//packages/install_dir:etc",
     ],
 )
 

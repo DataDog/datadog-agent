@@ -267,6 +267,58 @@ func TestFilterOpenBasenameSuffixApprover(t *testing.T) {
 	}
 }
 
+func TestFilterOpenExtensionApprover(t *testing.T) {
+	SkipIfNotAvailable(t)
+
+	// without the leading dot, which the rule comparison adds
+	rule := &rules.RuleDefinition{
+		ID:         "test_rule",
+		Expression: `open.file.extension == "yaml"`,
+	}
+
+	test, err := newTestModule(t, nil, []*rules.RuleDefinition{rule}, withDynamicOpts(dynamicTestOpts{disableBundledRules: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer test.CloseTest()
+
+	var fd1, fd2 int
+	var testFile1, testFile2 string
+
+	testFile1, _, err = test.Path("test-oea-1.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(testFile1)
+
+	if err := waitForOpenProbeEvent(test, func() error {
+		fd1, err = openTestFile(test, testFile1, syscall.O_CREAT)
+		if err != nil {
+			return err
+		}
+		return syscall.Close(fd1)
+	}, testFile1); err != nil {
+		t.Fatal(err)
+	}
+
+	testFile2, _, err = test.Path("test-oea-2.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(testFile2)
+
+	err = waitForOpenProbeEvent(test, func() error {
+		fd2, err = openTestFile(test, testFile2, syscall.O_CREAT)
+		if err != nil {
+			return err
+		}
+		return syscall.Close(fd2)
+	}, testFile2)
+	if _, ok := err.(ErrTimeout); !ok {
+		t.Fatalf("shouldn't get an event: %v", err)
+	}
+}
+
 func TestFilterOpenParentBasenameApprover(t *testing.T) {
 	SkipIfNotAvailable(t)
 
@@ -745,7 +797,7 @@ func TestFilterSavedByWorkloadProfileSampler(t *testing.T) {
 		},
 		{
 			ID:         "test_rule_sampler_bind",
-			Expression: `bind.addr.family == AF_INET6`,
+			Expression: `bind.addr.port == 4241`,
 		},
 		{
 			ID:         "test_rule_sampler_connect",
@@ -1320,6 +1372,87 @@ func TestFilterOpenAUIDDiscarderApproverOnly(t *testing.T) {
 		return open("/tmp/test-auid-other")
 	}, func(event *model.Event, _ *rules.Rule) {
 		assertFieldEqual(t, event, "open.file.path", "/tmp/test-auid-other")
+	}, "test_rule_auid")
+}
+
+// TestFilterOpenAUIDApproverOverBasename checks that an open approved both by a basename and by an auid approver
+// bypasses the leaf discarder of its file, which is discovered without the approver-only rule.
+func TestFilterOpenAUIDApproverOverBasename(t *testing.T) {
+	SkipIfNotAvailable(t)
+
+	// skip test that are about to be run on docker (to avoid trying spawning docker in docker)
+	if testEnvironment == DockerEnvironment {
+		t.Skip("Skip test spawning docker containers on docker")
+	}
+	if _, err := whichNonFatal("docker"); err != nil {
+		t.Skip("Skip test where docker is unavailable")
+	}
+
+	checkKernelCompatibility(t, "broken containerd support on Suse 12", func(kv *kernel.Version) bool {
+		return kv.IsSuse12Kernel()
+	})
+
+	ruleDefs := []*rules.RuleDefinition{
+		{
+			ID:         "test_rule_auid",
+			Expression: `open.file.path != "/tmp/test-auid-never" && process.auid == 1012`,
+		},
+		{
+			ID:         "test_rule_basename",
+			Expression: `open.file.path == "{{.Root}}/other/test-auid-basename"`,
+		},
+	}
+
+	test, err := newTestModule(t, nil, ruleDefs, withDynamicOpts(dynamicTestOpts{disableBundledRules: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer test.CloseTest()
+
+	goSyscallTester, err := loadSyscallTester(t, test, "syscall_go_tester")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// the test root is bind mounted in the container: the discarder and the opens have to be on the same mount
+	testFile, _, err := test.Path("test-auid-basename")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(testFile, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(testFile)
+
+	cmdWrapper, err := test.StartADocker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cmdWrapper.stop()
+
+	// an open approved by the basename, matching no rule: the leaf discarder of the file is discovered on it
+	if err := test.GetEventDiscarder(t, func() error {
+		return cmdWrapper.Command("cat", []string{testFile}, []string{}).Run()
+	}, func(event eval.Event, field eval.Field, eventType eval.EventType) bool {
+		if event == nil || eventType != "open" || field != "open.file.path" {
+			return false
+		}
+		v, _ := event.GetFieldValue("open.file.path")
+		return v == testFile
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	test.WaitSignalFromRule(t, func() error {
+		args := []string{
+			"-login-uid-test",
+			"-login-uid-event-type", "open",
+			"-login-uid-path", testFile,
+			"-login-uid-value", "1012",
+		}
+		return cmdWrapper.Command(goSyscallTester, args, []string{}).Run()
+	}, func(event *model.Event, _ *rules.Rule) {
+		assertFieldEqual(t, event, "open.file.path", testFile)
 	}, "test_rule_auid")
 }
 
@@ -2084,15 +2217,47 @@ func TestFilterBindAddrFamily(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = test.GetProbeEvent(func() error {
+	test.WaitSignalFromRule(t, func() error {
 		return runSyscallTesterFunc(
 			context.Background(),
 			t,
 			syscallTester,
 			"bind",
+			"AF_INET",
+			"any",
+			"tcp",
+			"4241",
+		)
+	}, func(event *model.Event, rule *rules.Rule) {
+		assertTriggeredRule(t, rule, "test_bind")
+		assert.False(t, event.IsSavedByActivityDumps(), "matching bind should be approved by port approver, not sampler")
+	}, "test_bind")
+
+	err = test.GetProbeEvent(func() error {
+		if err := runSyscallTesterFunc(
+			context.Background(),
+			t,
+			syscallTester,
+			"bind",
 			"AF_UNIX",
+		); err != nil {
+			return err
+		}
+		return runSyscallTesterFunc(
+			context.Background(),
+			t,
+			syscallTester,
+			"bind",
+			"AF_INET",
+			"any",
+			"tcp",
+			"4242",
 		)
 	}, func(event *model.Event) bool {
+		if event.IsSavedByActivityDumps() {
+			return false
+		}
+
 		addressFamilyIntf, err := event.GetFieldValue("bind.addr.family")
 		if !assert.NoError(t, err) {
 			return false
@@ -2102,6 +2267,16 @@ func TestFilterBindAddrFamily(t *testing.T) {
 			return false
 		}
 		assert.Containsf(t, []int{unix.AF_INET, unix.AF_INET6}, addressFamily, "should not get a bind event with address family other than AF_INET or AF_INET6")
+
+		portIntf, err := event.GetFieldValue("bind.addr.port")
+		if !assert.NoError(t, err) {
+			return false
+		}
+		port, ok := portIntf.(int)
+		if !assert.True(t, ok) {
+			return false
+		}
+		assert.Equalf(t, 4241, port, "should not get a bind event with port other than 4241")
 		return false
 	}, 2*time.Second, model.BindEventType)
 	if err != nil {

@@ -64,7 +64,7 @@ def _parse_top_level_namespace(text: str) -> dict:
     """Evaluate top-level scalar assignments from a MODULE.bazel file.
 
     Walks the assignments in source order so later variables can reference
-    earlier ones (e.g. ``sqlite_amalgamation`` references ``sqlite_ver``).
+    earlier ones (e.g. ``SQLITE3_AMALGAMATION`` references ``SQLITE3_VERSION``).
     Only simple expressions are evaluated — anything that raises is silently
     skipped so a complex assignment never blocks resolution of simpler ones.
 
