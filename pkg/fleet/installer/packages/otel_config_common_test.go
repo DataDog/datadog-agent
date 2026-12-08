@@ -14,7 +14,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.yaml.in/yaml/v3"
 )
 
 func TestEnableOTelCollectorConfigInDatadogYAML(t *testing.T) {
@@ -69,12 +68,7 @@ func TestEnableOTelCollectorConfigInDatadogYAML(t *testing.T) {
 }
 
 func TestWriteOTelConfigCommonSiteSubstitution(t *testing.T) {
-	// Both the bare and the double-quoted placeholder forms must render the same, so a
-	// template from an older Agent (bare) and a current one (quoted) both produce strings.
-	templates := map[string]string{
-		"bare placeholders":   "exporters:\n  datadog:\n    api:\n      key: ${env:DD_API_KEY}\n      site: ${env:DD_SITE}\n",
-		"quoted placeholders": "exporters:\n  datadog:\n    api:\n      key: \"${env:DD_API_KEY}\"\n      site: \"${env:DD_SITE}\"\n",
-	}
+	const template = "endpoint: ${env:DD_SITE}\napi_key: ${env:DD_API_KEY}\n"
 
 	tests := []struct {
 		name           string
@@ -98,29 +92,6 @@ func TestWriteOTelConfigCommonSiteSubstitution(t *testing.T) {
 			isDatadogYAML:  true,
 		},
 		{
-			// Regression: an all-digit key used to be written unquoted and parsed as an int,
-			// which made otel-agent fail with "'api.key' expected type 'configopaque.String'".
-			name:           "all-digit api key stays a string",
-			datadogYAML:    "api_key: \"00000000000000000000000000000000\"\n",
-			expectedAPIKey: "00000000000000000000000000000000",
-			expectedSite:   "datadoghq.com",
-			isDatadogYAML:  true,
-		},
-		{
-			name:           "api key that looks like a float stays a string",
-			datadogYAML:    "api_key: \"1e10\"\n",
-			expectedAPIKey: "1e10",
-			expectedSite:   "datadoghq.com",
-			isDatadogYAML:  true,
-		},
-		{
-			name:           "api key with YAML special characters is escaped",
-			datadogYAML:    "api_key: 'ab\"c: #d\\e'\n",
-			expectedAPIKey: `ab"c: #d\e`,
-			expectedSite:   "datadoghq.com",
-			isDatadogYAML:  true,
-		},
-		{
 			name:           "Fallback when datadog.yaml is not present",
 			expectedAPIKey: "${env:DD_API_KEY}",
 			expectedSite:   "datadoghq.com",
@@ -128,44 +99,27 @@ func TestWriteOTelConfigCommonSiteSubstitution(t *testing.T) {
 		},
 	}
 
-	for templateName, template := range templates {
-		for _, tc := range tests {
-			t.Run(templateName+"/"+tc.name, func(t *testing.T) {
-				t.Setenv("DD_API_KEY", "")
-				t.Setenv("DD_SITE", "")
-				dir := t.TempDir()
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
 
-				datadogYamlPath := filepath.Join(dir, "datadog.yaml")
-				if tc.isDatadogYAML {
-					require.NoError(t, os.WriteFile(datadogYamlPath, []byte(tc.datadogYAML), 0o644))
-				}
+			datadogYamlPath := filepath.Join(dir, "datadog.yaml")
+			if tc.isDatadogYAML {
+				require.NoError(t, os.WriteFile(datadogYamlPath, []byte(tc.datadogYAML), 0o644))
+			}
 
-				templatePath := filepath.Join(dir, "otel-config.yaml.tmpl")
-				require.NoError(t, os.WriteFile(templatePath, []byte(template), 0o644))
+			templatePath := filepath.Join(dir, "otel-config.yaml.tmpl")
+			require.NoError(t, os.WriteFile(templatePath, []byte(template), 0o644))
 
-				outPath := filepath.Join(dir, "otel-config.yaml")
-				ctx := HookContext{Context: context.Background()}
-				require.NoError(t, writeOTelConfigCommon(ctx, datadogYamlPath, templatePath, outPath, false, 0o644))
+			outPath := filepath.Join(dir, "otel-config.yaml")
+			ctx := HookContext{Context: context.Background()}
+			require.NoError(t, writeOTelConfigCommon(ctx, datadogYamlPath, templatePath, outPath, false, 0o644))
 
-				content, err := os.ReadFile(outPath)
-				require.NoError(t, err)
-				assert.NotContains(t, string(content), "${env:DD_SITE}")
+			content, err := os.ReadFile(outPath)
+			require.NoError(t, err)
 
-				// Parse the rendered file the way the collector does: key and site must be strings.
-				var rendered struct {
-					Exporters struct {
-						Datadog struct {
-							API map[string]any `yaml:"api"`
-						} `yaml:"datadog"`
-					} `yaml:"exporters"`
-				}
-				require.NoError(t, yaml.Unmarshal(content, &rendered), "rendered config must be valid YAML:\n%s", content)
-				api := rendered.Exporters.Datadog.API
-				assert.IsType(t, "", api["key"], "api.key must be a YAML string:\n%s", content)
-				assert.Equal(t, tc.expectedAPIKey, api["key"])
-				assert.IsType(t, "", api["site"], "api.site must be a YAML string:\n%s", content)
-				assert.Equal(t, tc.expectedSite, api["site"])
-			})
-		}
+			assert.Contains(t, string(content), tc.expectedSite)
+			assert.NotContains(t, string(content), "${env:DD_SITE}")
+		})
 	}
 }

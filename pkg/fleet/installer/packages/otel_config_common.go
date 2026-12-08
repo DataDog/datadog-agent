@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"runtime"
-	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -127,24 +126,12 @@ func writeOTelConfigCommon(ctx HookContext, datadogYamlPath, templatePath, outPa
 	}
 	content := string(templateData)
 	if apiKey != "" {
-		content = replaceYAMLStringPlaceholder(content, "${env:DD_API_KEY}", apiKey)
+		content = strings.ReplaceAll(content, "${env:DD_API_KEY}", apiKey)
 	}
 	// Set default site if unset
 	if site == "" {
 		site = "datadoghq.com"
 	}
-	content = replaceYAMLStringPlaceholder(content, "${env:DD_SITE}", site)
+	content = strings.ReplaceAll(content, "${env:DD_SITE}", site)
 	return os.WriteFile(outPath, []byte(content), mode)
-}
-
-// replaceYAMLStringPlaceholder replaces placeholder in a YAML template with value as a
-// double-quoted YAML string, so values such as an all-digit API key keep their string type
-// instead of being parsed as numbers. It accepts the placeholder both bare (`key: ${...}`) and
-// already double-quoted (`key: "${...}"`), so a template from any Agent version renders the same.
-// strconv.Quote only emits escapes that are also valid in YAML double-quoted scalars.
-// nolint:unused // Called only from platform-specific code/contexts
-func replaceYAMLStringPlaceholder(content, placeholder, value string) string {
-	quoted := strconv.Quote(value)
-	content = strings.ReplaceAll(content, `"`+placeholder+`"`, quoted)
-	return strings.ReplaceAll(content, placeholder, quoted)
 }
