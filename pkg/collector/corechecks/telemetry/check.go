@@ -56,6 +56,14 @@ var defaultMetrics = []allowlistedMetric{
 	// vie.
 	{name: "points__sent", sendAs: "point__sent"},
 	{name: "points__dropped", sendAs: "point__dropped"},
+
+	// Logs and bytes dropped by log quota enforcement, one series per enforcing quota (tagged quota_id).
+	//
+	// Lets customers see, in their own organization, how much each quota they configured is dropping. Only
+	// Agents with quota enforcement enabled and at least one enforcing quota have these series; a quota's series
+	// are removed when the quota is.
+	{name: "logs__quota_dropped_events"},
+	{name: "logs__quota_dropped_bytes"},
 }
 
 type checkImpl struct {
