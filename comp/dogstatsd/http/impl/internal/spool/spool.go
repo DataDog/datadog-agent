@@ -140,9 +140,12 @@ func (s *Spool) recover() error {
 		}
 		for _, e := range entries {
 			path := filepath.Join(area, e.Name())
-			ts, _, ok := parseCur(e.Name())
+			var ts Timestamp
+			var ok bool
 			if area == areaNew {
 				ts, ok = parseTS(e.Name())
+			} else {
+				ts, _, ok = parseCur(e.Name())
 			}
 			if !ok || !e.IsDir() || closed[ts] {
 				err = s.root.RemoveAll(path)
