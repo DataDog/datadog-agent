@@ -74,32 +74,12 @@ fi
 if [[ $# -gt 0 && ${#extra_args[@]} -gt 0 ]]; then
   args=()
   cmd=
-  skip_next=false
   for arg in "$@"; do
     args+=("$arg")
-    if [ -n "$cmd" ]; then
-      continue
+    if [[ -z "$cmd" && "$arg" != -* ]]; then
+      cmd=$arg
+      args+=("${extra_args[@]}")
     fi
-    if [ "$skip_next" = true ]; then
-      skip_next=false
-      continue
-    fi
-    # Unary startup flags (Bazel 9.3.3 RegisterUnaryStartupFlag) consume the next token when passed without '='.
-    case "$arg" in
-      --bazelrc | --command_port | --connect_timeout_secs | --local_startup_timeout_secs | \
-      --digest_function | --unix_digest_hash_attribute_name | --server_javabase | \
-      --host_jvm_args | --host_jvm_profile | --invocation_policy | --io_nice_level | \
-      --install_base | --macos_qos_class | --max_idle_secs | --output_base | \
-      --output_user_root | --server_jvm_out | --failure_detail_out | \
-      --experimental_cgroup_parent | --extra_classpath)
-        skip_next=true
-        ;;
-      -*) ;;
-      *)
-        cmd=$arg
-        args+=("${extra_args[@]}")
-        ;;
-    esac
   done
   set -- "${args[@]}"
 fi

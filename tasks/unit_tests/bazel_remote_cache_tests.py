@@ -309,20 +309,9 @@ class TestRemoteGrpcServiceConfig(unittest.TestCase):
         expected_flag = f"--remote_grpc_service_config={GRPC_SERVICE_CONFIG.resolve()}"
         self.assertTrue(GRPC_SERVICE_CONFIG.resolve().is_absolute())
         for cwd in (REPO_ROOT, REPO_ROOT / "pkg" / "util"):
-            args = self._run_wrapper(["build", "--config=rbe", "//pkg/util:all"], cwd=cwd)
-            self.assertEqual(args, ["build", expected_flag, "--config=rbe", "//pkg/util:all"])
-
-    def test_wrapper_handles_split_and_equals_startup_options(self):
-        expected_flag = f"--remote_grpc_service_config={GRPC_SERVICE_CONFIG.resolve()}"
-        for startup_args in (
-            ["--bazelrc", "/dev/null"],
-            ["--bazelrc=/dev/null"],
-            ["--output_base", "/tmp/x"],
-            ["--output_base=/tmp/x"],
-            ["--output_base", "/tmp/x", "--max_idle_secs", "600"],
-        ):
-            args = self._run_wrapper([*startup_args, "build", "//:t"])
-            self.assertEqual(args, [*startup_args, "build", expected_flag, "//:t"], msg=startup_args)
+            for user_flag in ("--config=rbe", "--remote_grpc_service_config="):
+                args = self._run_wrapper(["build", user_flag, "//pkg/util:all"], cwd=cwd)
+                self.assertEqual(args, ["build", expected_flag, user_flag, "//pkg/util:all"])
 
 
 if __name__ == "__main__":

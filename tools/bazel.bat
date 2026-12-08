@@ -116,71 +116,24 @@ exit /b 2
 exit /b 2
 
 :: "--startup cmd ..." -> "--startup cmd --config=ci ..."
-:: Track open quotes so quoted startup values with spaces (e.g. --output_base
-:: "C:\Bazel output") stay before the command without splitting '=' or ',' in
-:: post-command flags.
 :insert_extra_args
 set "startup_args="
 set "next_args=!args!"
-set "skip_next="
-set "in_quote="
 :parse_next_arg
 set "cmd="
-set "_raw="
-set "_rest="
 for /f "tokens=1* delims= " %%i in ("!next_args!") do (
-  set "_raw=%%i"
-  set "_rest=%%j"
-)
-if not defined _raw goto :parse_done
-set _unq=!_raw:"=!
-set "_is_flag="
-if defined _unq if "!_unq:~0,1!" equ "-" set "_is_flag=1"
-if defined in_quote (
-  set "startup_args=!startup_args! !_raw!"
-  set "next_args=!_rest!"
-  call :toggle_quotes
-) else if defined skip_next (
-  set "skip_next="
-  set "startup_args=!startup_args! !_raw!"
-  set "next_args=!_rest!"
-  call :toggle_quotes
-) else if defined _is_flag (
-  set "startup_args=!startup_args! !_raw!"
-  set "next_args=!_rest!"
-  call :toggle_quotes
-  :: Unary startup flags (Bazel 9.3.3 RegisterUnaryStartupFlag) consume the next token when passed without '='.
-  if not defined in_quote for %%u in (--bazelrc --command_port --connect_timeout_secs --local_startup_timeout_secs --digest_function --unix_digest_hash_attribute_name --server_javabase --host_jvm_args --host_jvm_profile --invocation_policy --io_nice_level --install_base --macos_qos_class --max_idle_secs --output_base --output_user_root --server_jvm_out --failure_detail_out --experimental_cgroup_parent --extra_classpath) do if "!_unq!" equ "%%u" set "skip_next=1"
-) else (
-  if defined startup_args set "startup_args=!startup_args:~1! "
-  set "cmd=!_raw!"
-  set "args=!startup_args!!cmd! !extra_args! !_rest!"
+  set "arg=%%~i"
+  if "!arg:~0,1!" equ "-" (
+    set "startup_args=!startup_args! %%i"
+    set "next_args=%%j"
+  ) else (
+    if defined startup_args set "startup_args=!startup_args:~1! "
+    set "cmd=%%i"
+    set "args=!startup_args!!cmd! !extra_args! %%j"
+  )
 )
 if not defined cmd if defined next_args goto :parse_next_arg
-:parse_done
-set "_raw="
-set "_rest="
-set "_unq="
-set "_is_flag="
-set "skip_next="
-set "in_quote="
 exit /b
-
-:toggle_quotes
-set "_q=!_raw!"
-:toggle_quotes_loop
-if not defined _q exit /b
-set _qt1=!_q:"=x!
-set _qt2=!_q:"=y!
-if "!_qt1!"=="!_qt2!" (
-  set "_q="
-  set "_qt1="
-  set "_qt2="
-  exit /b
-)
-set _q=!_q:*"=!
-if defined in_quote (set "in_quote=") else set "in_quote=1"
-goto :toggle_quotes_loop
 
 :: Buildbarn remote cache auto-selection. Policy via DD_BAZEL_REMOTE_CACHE:
 :: auto (default) | on | off. Appends --config=cache to extra_args when enabled.
