@@ -70,7 +70,8 @@ pull_test_dockers_arm64:
     # package all the dependencies
     - ls -la $DEPENDENCIES
     - pushd $CI_PROJECT_DIR/kmt-deps/ci/$ARCH
-    - tar czvf $ARCHIVE_NAME btfs
+    # Non-Bazel job: keep gzip -1 to avoid cold Bazel startup until pigz is in CI_IMAGE_LINUX
+    - tar -I 'gzip -1' -cvf $ARCHIVE_NAME btfs
     - popd
     # upload tests
     # Switch to new profile after the btfs have been downloaded. Switching before
@@ -149,8 +150,9 @@ kmt_setup_env_sysprobe_x64:
   script:
     # copy system probe tests
     - bazel run //internal/tools:install_gotestsum_linux_$ARCH -- --destdir=$CI_PROJECT_DIR/kmt-deps/ci/$ARCH/opt/testing-tools/go/bin
+    - bazel run //internal/tools:install_pigz -- --destdir=$CI_PROJECT_DIR/.kmt-tools/bin
     - pushd $CI_PROJECT_DIR/kmt-deps/ci/$ARCH
-    - tar czvf $TEST_ARCHIVE_NAME opt
+    - tar -I "$CI_PROJECT_DIR/.kmt-tools/bin/pigz -1 -p ${KUBERNETES_CPU_LIMIT:-8}" -cvf $TEST_ARCHIVE_NAME opt
     - popd
     # upload tests
     - !reference [.wait_for_instance]
@@ -208,6 +210,18 @@ upload_sysprobe_tests_arm64:
   timeout: 1h 30m
   variables:
     TEST_COMPONENT: system-probe
+  before_script:
+    - !reference [.kmt_run_tests, before_script]
+    - |
+      # Quarantine only the environments affected by the OOMs in PR #61068.
+      # The test runner forwards job_env.txt to the test binaries.
+      if [ "$ARCH" = "arm64" ] && [ "$TEST_SET" = "no_usm" ]; then
+        case "$TAG" in
+          centos_7.9|centos_8)
+            echo "IRGEN_SKIP_ALL_PROBES_SAMPLE=1" >> "$DD_AGENT_TESTING_DIR/job_env.txt"
+            ;;
+        esac
+      fi
 
 kmt_run_sysprobe_tests_x64:
   extends:

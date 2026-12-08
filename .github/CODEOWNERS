@@ -21,6 +21,7 @@
 /.claude/rules/bazel.md                         @DataDog/agent-build
 /.claude/rules/msi.md                           @DataDog/windows-products
 /.claude/rules/ndm-testing.md                   @DataDog/network-device-monitoring-core @DataDog/network-device-monitoring-integrations
+/.claude/rules/network-path-testing.md          @DataDog/network-path
 /.claude/rules/systemd.md                       @DataDog/agent-runtimes
 /.claude/rules/system-probe-testing.md          @DataDog/ebpf-platform @DataDog/cloud-network-monitoring
 /.cursor/rules/bazel-buildifier.mdc             @DataDog/agent-build
@@ -53,6 +54,7 @@
 /.agents/skills/review-pr-comments/             @DataDog/agent-devx
 /.agents/skills/run-e2e/                        @DataDog/agent-devx
 /.agents/skills/run-jira/                       @DataDog/agent-devx
+/.agents/skills/run-macos-e2e/                  @DataDog/windows-products
 /.agents/skills/run-windows-e2e/                @DataDog/windows-products
 /.agents/skills/update-3rd-party-libs           @DataDog/agent-build
 /.agents/skills/update-otel-deps/               @DataDog/opentelemetry-agent
@@ -93,6 +95,7 @@
 /Cargo.lock                                     @DataDog/agent-build @DataDog/agent-devx
 /datadog-agent.map                              @DataDog/agent-log-pipelines
 /flakes.yaml                                    @DataDog/agent-devx
+/test-groups.yaml                               @DataDog/agent-devx
 /k8s_versions.json                              @DataDog/container-integrations
 /modules.yml                                    @DataDog/agent-runtimes
 # if go.work changes then either .go-version or modules.yml changed too, so ASC might as well own it
@@ -359,6 +362,7 @@
 /cmd/agent/dist/assets/cpu/                            @DataDog/agent-runtimes
 /cmd/agent/dist/assets/cri/                            @DataDog/container-integrations
 /cmd/agent/dist/assets/file_handle/                    @DataDog/agent-runtimes
+/cmd/agent/dist/assets/io/                             @DataDog/agent-runtimes
 /cmd/agent/dist/assets/load/                           @DataDog/agent-runtimes
 /cmd/agent/dist/assets/network_path/                   @DataDog/network-path
 /cmd/agent/dist/assets/ntp/                            @DataDog/agent-runtimes
@@ -1023,6 +1027,7 @@
 /comp/core/workloadmeta/collectors/internal/process                   @DataDog/container-experiences
 /comp/core/workloadmeta/collectors/internal/remote/sbomcollector      @DataDog/agent-security
 /comp/core/workloadmeta/collectors/sbomutil                           @DataDog/agent-security
+/comp/core/workloadmeta/collectors/util/kube_object_entity*.go        @DataDog/container-platform @DataDog/container-integrations
 /comp/core/tagger/collectors                                          @DataDog/container-platform @DataDog/container-integrations
 /comp/core/tagger/types/entity_id.go                                  @DataDog/container-platform @DataDog/agent-data-plane
 /pkg/sbom/                                                            @DataDog/agent-security @DataDog/container-integrations
@@ -1044,6 +1049,7 @@
 /tasks/macos.py                                                 @DataDog/windows-products
 /tasks/msi.py                                                   @DataDog/windows-products
 /tasks/agent.py                                                 @DataDog/agent-runtimes
+/tasks/core_checks.py                                           @DataDog/agent-runtimes
 /tasks/bazel.py                                                 @DataDog/agent-build
 /tasks/bazel_parity.py                                          @DataDog/agent-build
 /tasks/libs/package/metadata.py                                 @DataDog/agent-build
@@ -1298,6 +1304,7 @@
 # Temporary during Bazel migration
 # This needs to go after all other rules that may include BUILD.bazel files, it otherwise gets overridden
 /**/*.bzl       @DataDog/agent-build
+/cmd/agent/dist/core_checks.bzl  @DataDog/agent-runtimes
 /tasks/agent_payload_version.bzl # do not notify anyone
 /bazel/go_tags/closure_tags.bzl  # do not notify anyone
 
