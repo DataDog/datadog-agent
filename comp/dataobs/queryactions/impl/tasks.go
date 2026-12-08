@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -45,7 +46,17 @@ import (
 // snapshot. Waiting tasks start oldest first.
 
 // taskConfigIDPattern matches the RC config IDs of one-off tasks: do-<platform>-once-<task_id>.
-var taskConfigIDPattern = regexp.MustCompile(`^do-[a-z]+-once-`)
+// Submatch 1 is the platform token (for example "mysql" or "postgres").
+var taskConfigIDPattern = regexp.MustCompile(`^do-([a-z]+)-once-`)
+
+// taskPlatformToIntegration maps the <platform> token in do-<platform>-once-<task_id> to the
+// Agent integration that implements one-off task mode. Task configs must not fall back to
+// integrationForConfigID's legacy "do-" -> "postgres" rule, which would misroute unknown platforms
+// such as do-oracle-once-* to PostgreSQL.
+var taskPlatformToIntegration = map[string]string{
+	"mysql":    "mysql",
+	"postgres": "postgres",
+}
 
 const (
 	// taskProviderName is the autodiscovery provider that delivers task check configs. It is separate
@@ -71,21 +82,33 @@ const (
 	taskRunSlack = time.Minute
 )
 
-// taskConnectionFields are the instance fields a task check copies from the matched user instance:
-// how to reach and authenticate to the database, and how the check identifies it. Everything else
-// (dbm, data_observability, custom_queries, collection settings...) is left out, so a task check
-// only ever runs its own statements. Secret handles (ENC[...]) are copied as-is and decrypted by
-// autodiscovery when the task config is scheduled.
-var taskConnectionFields = []string{
-	"host", "server", "port", "sock",
-	"username", "user", "password", "pass",
-	"defaults_file", "connect_timeout", "read_timeout", "charset", "ssl",
+// taskCommonConnectionFields are identity, cloud and tag fields copied for every task-enabled
+// integration. Everything else (dbm, data_observability, custom_queries, relations, collection
+// settings...) is left out, so a task check only ever runs its own statements. Secret handles
+// (ENC[...]) are copied as-is and decrypted by autodiscovery when the task config is scheduled.
+var taskCommonConnectionFields = []string{
+	"host", "port",
+	"username", "password",
 	"aws", "azure", "gcp",
 	"reported_hostname", "database_identifier", "exclude_hostname", "empty_default_hostname",
 	"disable_generic_tags", "enable_legacy_tags_normalization", "tags", "service",
 }
 
-var errTaskUnsupportedPlatform = errors.New("one-off tasks are only supported for mysql")
+// taskIntegrationConnectionFields are integration-specific connection, TLS and encoding fields
+// copied in addition to taskCommonConnectionFields.
+var taskIntegrationConnectionFields = map[string][]string{
+	"mysql": {
+		"server", "sock", "user", "pass",
+		"defaults_file", "connect_timeout", "read_timeout", "charset", "ssl",
+	},
+	"postgres": {
+		"dbname",
+		"ssl", "ssl_cert", "ssl_root_cert", "ssl_key", "ssl_password",
+		"application_name", "query_encodings", "managed_identity",
+	},
+}
+
+var errTaskUnsupportedPlatform = errors.New("one-off tasks are only supported for mysql and postgres")
 
 // taskPhase is where a task that the agent can run is in its lifecycle.
 type taskPhase int
@@ -133,6 +156,30 @@ type taskConfigUpdate struct {
 // isTaskConfigID reports whether an RC config ID belongs to a one-off task.
 func isTaskConfigID(configID string) bool {
 	return taskConfigIDPattern.MatchString(configID)
+}
+
+// taskIntegrationForConfigID parses the platform from do-<platform>-once-<task_id> and returns the
+// Agent integration name if that platform supports one-off tasks. For unsupported platforms, the
+// second return value is the platform token (or its known integration name) for error reporting.
+func taskIntegrationForConfigID(configID string) (string, string, bool) {
+	matches := taskConfigIDPattern.FindStringSubmatch(configID)
+	if len(matches) < 2 {
+		return "", "", false
+	}
+	platform := matches[1]
+	if integrationName, ok := taskPlatformToIntegration[platform]; ok {
+		return integrationName, integrationName, true
+	}
+	// Known non-task platforms map to their Agent integration name (e.g. mssql -> sqlserver);
+	// unknown platforms stay as their platform token rather than falling back to postgres.
+	switch platform {
+	case "mssql":
+		return "", "sqlserver", false
+	case "hana":
+		return "", "sap_hana", false
+	default:
+		return "", platform, false
+	}
 }
 
 // splitTaskUpdates separates one-off task configs from monitor configs so that each path only ever
@@ -357,18 +404,18 @@ func (c *component) startTask(configID string, raw state.RawConfig) *trackedTask
 		return failedTask(err)
 	}
 
-	integrationName, _ := integrationForConfigID(configID)
+	integrationName, dbType, supported := taskIntegrationForConfigID(configID)
 	if !c.now().Before(time.Unix(payload.Task.ExpiresAt, 0)) {
 		err := fmt.Errorf("task %s expired at %s before the agent could start it", payload.Task.TaskID, time.Unix(payload.Task.ExpiresAt, 0).UTC().Format(time.RFC3339))
 		c.log.Warnf("Not running task config %s: %v", configID, err)
-		c.sendTaskError(configID, &payload, integrationName, taskErrorKindExpired, err)
+		c.sendTaskError(configID, &payload, dbType, taskErrorKindExpired, err)
 		return failedTask(err)
 	}
 
-	if integrationName != "mysql" {
-		err := fmt.Errorf("%w, task config %s targets %s", errTaskUnsupportedPlatform, configID, integrationName)
+	if !supported {
+		err := fmt.Errorf("%w, task config %s targets %s", errTaskUnsupportedPlatform, configID, dbType)
 		c.log.Warnf("Not running task config %s: %v", configID, err)
-		c.sendTaskError(configID, &payload, integrationName, taskErrorKindNoMatchingInstance, err)
+		c.sendTaskError(configID, &payload, dbType, taskErrorKindNoMatchingInstance, err)
 		return failedTask(err)
 	}
 
@@ -397,12 +444,29 @@ func (c *component) startTask(configID string, raw state.RawConfig) *trackedTask
 }
 
 // taskDatabaseKey identifies the database server a task connects to, from the matched instance's
-// connection target. Tasks with the same key run one at a time.
+// connection target. Tasks with the same key share one per-database concurrency queue.
+// For PostgreSQL TCP hosts, an omitted port is normalized to 5432 so instances with and without an
+// explicit default port share the same queue; Unix socket paths live in host and stay distinct.
 func taskDatabaseKey(integrationName string, instance map[string]any) string {
 	hash := sha256.New()
 	hash.Write([]byte(integrationName))
-	for _, key := range []string{"host", "server", "port", "sock"} {
-		fmt.Fprintf(hash, "\x00%s=%v", key, instance[key])
+	host := instanceHost(instance)
+	portValue := instance["port"]
+	if port, ok := instancePort(instance); ok {
+		portValue = strconv.Itoa(port)
+	} else if integrationName == "postgres" && !strings.HasPrefix(host, "/") {
+		portValue = postgresPortFallback
+	}
+	for _, entry := range []struct {
+		key   string
+		value any
+	}{
+		{"host", instance["host"]},
+		{"server", instance["server"]},
+		{"port", portValue},
+		{"sock", instance["sock"]},
+	} {
+		fmt.Fprintf(hash, "\x00%s=%v", entry.key, entry.value)
 	}
 	return hex.EncodeToString(hash.Sum(nil))
 }
@@ -476,7 +540,7 @@ func (c *component) resolveTaskInstance(configID string, dbID *DBIdentifier) (*i
 	if dbID.Host == "" {
 		return nil, nil, errEmptyIdentifierHost
 	}
-	expectedIntegration, _ := integrationForConfigID(configID)
+	expectedIntegration, _, _ := taskIntegrationForConfigID(configID)
 
 	c.activeConfigsMu.Lock()
 	monitorIDs := make([]string, 0, len(c.activeConfigs))
@@ -507,8 +571,14 @@ func (c *component) resolveTaskInstance(configID string, dbID *DBIdentifier) (*i
 // connection fields of the matched instance plus the do_task block, which the integration runs
 // instead of its regular collection. The task ID inside do_task makes the digest unique per task.
 func buildTaskCheckConfig(configID string, payload *DOTaskPayload, baseCfg *integration.Config, instance map[string]any) (integration.Config, error) {
-	fields := make(map[string]any, len(taskConnectionFields)+2)
-	for _, key := range taskConnectionFields {
+	extraFields := taskIntegrationConnectionFields[baseCfg.Name]
+	fields := make(map[string]any, len(taskCommonConnectionFields)+len(extraFields)+2)
+	for _, key := range taskCommonConnectionFields {
+		if value, ok := instance[key]; ok {
+			fields[key] = value
+		}
+	}
+	for _, key := range extraFields {
 		if value, ok := instance[key]; ok {
 			fields[key] = value
 		}

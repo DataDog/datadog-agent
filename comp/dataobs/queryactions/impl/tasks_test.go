@@ -409,24 +409,42 @@ func TestOnTaskUpdate_NoMatchingInstanceFailsFast(t *testing.T) {
 }
 
 func TestOnTaskUpdate_UnsupportedPlatformFailsFast(t *testing.T) {
+	// Even with both a postgres and sqlserver instance on the same host, unsupported task platforms
+	// must fail fast and never fall through to postgres.
 	postgres := integration.Config{
 		Name:      "postgres",
 		Instances: []integration.Data{integration.Data("host: db.internal\nport: 5432\ndata_observability:\n  enabled: true\n")},
 	}
-	c, forwarder := newTaskTestComponent(t, []integration.Config{postgres})
-	payload := buildTaskPayload(testTaskID, testMySQLHost, testNow.Unix()+600)
-	payload.ConfigID = "do-postgres-once-" + testTaskID
-	path := rcPath(payload.ConfigID)
+	sqlserver := integration.Config{
+		Name:      "sqlserver",
+		Instances: []integration.Data{integration.Data("host: db.internal\ndata_observability:\n  enabled: true\n")},
+	}
+	for _, tc := range []struct {
+		name       string
+		configID   string
+		wantDBType string
+	}{
+		{name: "mssql", configID: "do-mssql-once-" + testTaskID, wantDBType: "sqlserver"},
+		{name: "hana", configID: "do-hana-once-" + testTaskID, wantDBType: "sap_hana"},
+		{name: "unknown platform does not fall back to postgres", configID: "do-oracle-once-" + testTaskID, wantDBType: "oracle"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, forwarder := newTaskTestComponent(t, []integration.Config{postgres, sqlserver})
+			payload := buildTaskPayload(testTaskID, testMySQLHost, testNow.Unix()+600)
+			payload.ConfigID = tc.configID
+			path := rcPath(payload.ConfigID)
 
-	statuses, _ := collectStatuses(c, map[string]state.RawConfig{path: taskRawConfig(t, payload)})
-	assert.Equal(t, state.ApplyStateError, statuses[path].State)
-	assert.Contains(t, statuses[path].Error, "only supported for mysql")
-	assert.True(t, isEmpty(drainTaskChanges(c)))
+			statuses, _ := collectStatuses(c, map[string]state.RawConfig{path: taskRawConfig(t, payload)})
+			assert.Equal(t, state.ApplyStateError, statuses[path].State)
+			assert.Contains(t, statuses[path].Error, "only supported for mysql and postgres")
+			assert.True(t, isEmpty(drainTaskChanges(c)))
 
-	events := forwarder.sent()
-	require.Len(t, events, 1)
-	assert.Equal(t, "no_matching_instance", events[0]["error_kind"])
-	assert.Equal(t, "postgres", events[0]["db_type"])
+			events := forwarder.sent()
+			require.Len(t, events, 1)
+			assert.Equal(t, "no_matching_instance", events[0]["error_kind"])
+			assert.Equal(t, tc.wantDBType, events[0]["db_type"])
+		})
+	}
 }
 
 func TestOnTaskUpdate_InvalidPayloadIsRejectedWithoutEvent(t *testing.T) {
@@ -1069,4 +1087,189 @@ func TestMergeConfigChanges(t *testing.T) {
 
 	assert.ElementsMatch(t, digests([]integration.Config{a, d}), digests(merged.Schedule), "a survives once, b is dropped")
 	assert.ElementsMatch(t, digests([]integration.Config{c, b}), digests(merged.Unschedule))
+}
+
+func postgresBaseConfig() integration.Config {
+	return integration.Config{
+		Name:       "postgres",
+		Provider:   "file",
+		Source:     "file:/etc/datadog-agent/conf.d/postgres.d/conf.yaml",
+		NodeName:   "node1",
+		InitConfig: integration.Data("service: shop-pg\n"),
+		Instances: []integration.Data{integration.Data(`host: pg.internal
+port: 5432
+username: datadog
+password: ENC[pg_password]
+dbname: app
+ssl: verify-full
+ssl_root_cert: /etc/ssl/root.crt
+ssl_cert: /etc/ssl/client.crt
+ssl_key: /etc/ssl/client.key
+ssl_password: ENC[pg_ssl_key_pw]
+application_name: dd-custom
+query_encodings:
+  - utf8
+  - latin1
+managed_identity:
+  client_id: az-client-123
+tags:
+  - env:prod
+dbm: true
+relations:
+  - orders
+database_autodiscovery:
+  enabled: true
+collect_schemas:
+  enabled: true
+custom_queries:
+  - query: SELECT 1
+    columns:
+      - name: one
+        type: gauge
+data_observability:
+  enabled: true
+`)},
+	}
+}
+
+func postgresTaskUpdate(t *testing.T, taskID, host string) (string, state.RawConfig) {
+	t.Helper()
+	payload := buildTaskPayload(taskID, host, testNow.Unix()+600)
+	payload.ConfigID = "do-postgres-once-" + taskID
+	return rcPath(payload.ConfigID), taskRawConfig(t, payload)
+}
+
+func TestTaskIntegrationForConfigID(t *testing.T) {
+	for _, tc := range []struct {
+		configID    string
+		wantName    string
+		wantDBType  string
+		wantSupport bool
+	}{
+		{"do-mysql-once-" + testTaskID, "mysql", "mysql", true},
+		{"do-postgres-once-" + testTaskID, "postgres", "postgres", true},
+		{"do-mssql-once-" + testTaskID, "", "sqlserver", false},
+		{"do-hana-once-" + testTaskID, "", "sap_hana", false},
+		{"do-oracle-once-" + testTaskID, "", "oracle", false},
+		{"do-mysql-0123456789abcdef", "", "", false},
+	} {
+		gotName, gotDBType, gotSupport := taskIntegrationForConfigID(tc.configID)
+		assert.Equal(t, tc.wantName, gotName, tc.configID)
+		assert.Equal(t, tc.wantDBType, gotDBType, tc.configID)
+		assert.Equal(t, tc.wantSupport, gotSupport, tc.configID)
+	}
+}
+
+func TestOnTaskUpdate_PostgresSchedulesAndCopiesConnectionFields(t *testing.T) {
+	c, forwarder := newTaskTestComponent(t, []integration.Config{postgresBaseConfig()})
+	path, raw := postgresTaskUpdate(t, testTaskID, "pg.internal")
+
+	statuses, monitorChanges := collectStatuses(c, map[string]state.RawConfig{path: raw})
+	assert.Equal(t, state.ApplyStateAcknowledged, statuses[path].State)
+	assert.True(t, monitorChanges.IsEmpty())
+	assert.Empty(t, forwarder.sent())
+
+	taskChanges := drainTaskChanges(c)
+	require.Len(t, taskChanges.Schedule, 1)
+	assert.Empty(t, taskChanges.Unschedule)
+
+	scheduled := taskChanges.Schedule[0]
+	assert.Equal(t, "postgres", scheduled.Name)
+	assert.Equal(t, taskCheckSource, scheduled.Source)
+	assert.Equal(t, taskProviderName, scheduled.Provider)
+	assert.Equal(t, integration.Data("service: shop-pg\n"), scheduled.InitConfig)
+
+	instance := parseInstance(t, scheduled)
+	assert.Equal(t, true, instance["run_once"])
+	assert.Equal(t, "pg.internal", instance["host"])
+	assert.Equal(t, 5432, instance["port"])
+	assert.Equal(t, "datadog", instance["username"])
+	assert.Equal(t, "ENC[pg_password]", instance["password"])
+	assert.Equal(t, "app", instance["dbname"])
+	assert.Equal(t, "verify-full", instance["ssl"])
+	assert.Equal(t, "/etc/ssl/root.crt", instance["ssl_root_cert"])
+	assert.Equal(t, "/etc/ssl/client.crt", instance["ssl_cert"])
+	assert.Equal(t, "/etc/ssl/client.key", instance["ssl_key"])
+	assert.Equal(t, "ENC[pg_ssl_key_pw]", instance["ssl_password"])
+	assert.Equal(t, "dd-custom", instance["application_name"])
+	assert.Equal(t, []any{"utf8", "latin1"}, instance["query_encodings"])
+	assert.Equal(t, map[string]any{"client_id": "az-client-123"}, instance["managed_identity"])
+	assert.Equal(t, []any{"env:prod"}, instance["tags"])
+
+	for _, forbidden := range []string{
+		"dbm", "relations", "database_autodiscovery", "collect_schemas", "custom_queries", "data_observability",
+	} {
+		assert.NotContains(t, instance, forbidden)
+	}
+
+	doTask, ok := instance["do_task"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "do-postgres-once-"+testTaskID, doTask["config_id"])
+	assert.Equal(t, testTaskID, doTask["task_id"])
+}
+
+func TestOnTaskUpdate_PostgresMonitorIsolationAndStoredBase(t *testing.T) {
+	base := postgresBaseConfig()
+	c, _ := newTaskTestComponent(t, []integration.Config{base})
+
+	pgMonitorID := "do-0123456789abcdef"
+	monBytes, err := json.Marshal(DOQueryPayload{
+		ConfigID:     pgMonitorID,
+		DBIdentifier: DBIdentifier{Type: "self-hosted", Host: "pg.internal"},
+		Queries:      []QuerySpec{{DBName: "app", MonitorID: 9, Type: "run_query", Query: "SELECT 1", IntervalSeconds: 60, TimeoutSeconds: 10}},
+	})
+	require.NoError(t, err)
+	monPath := rcPath(pgMonitorID)
+	monRaw := state.RawConfig{Config: monBytes, Metadata: state.Metadata{ID: pgMonitorID}}
+
+	_, applied := collectStatuses(c, map[string]state.RawConfig{monPath: monRaw})
+	require.Len(t, applied.Schedule, 1)
+	// Simulate autodiscovery now reporting only the monitor check (which has no InitConfig).
+	setUnresolvedConfigs(c, []integration.Config{applied.Schedule[0]})
+
+	taskPath, taskRaw := postgresTaskUpdate(t, testTaskID, "pg.internal")
+	statuses, monitorChanges := collectStatuses(c, map[string]state.RawConfig{monPath: monRaw, taskPath: taskRaw})
+	assert.True(t, monitorChanges.IsEmpty(), "monitor check must not restart when a Postgres task arrives")
+	assert.Equal(t, state.ApplyStateAcknowledged, statuses[taskPath].State)
+
+	taskChanges := drainTaskChanges(c)
+	require.Len(t, taskChanges.Schedule, 1)
+	assert.Equal(t, base.InitConfig, taskChanges.Schedule[0].InitConfig)
+}
+
+func TestTaskDatabaseKey_PostgresPortNormalizationAndConcurrentWithMySQL(t *testing.T) {
+	assert.Equal(
+		t,
+		taskDatabaseKey("postgres", map[string]any{"host": "pg.internal"}),
+		taskDatabaseKey("postgres", map[string]any{"host": "pg.internal", "port": 5432}),
+		"omitted postgres TCP port normalizes to 5432",
+	)
+	assert.Equal(
+		t,
+		taskDatabaseKey("postgres", map[string]any{"host": "pg.internal", "port": "5432"}),
+		taskDatabaseKey("postgres", map[string]any{"host": "pg.internal", "port": 5432}),
+	)
+	assert.NotEqual(
+		t,
+		taskDatabaseKey("postgres", map[string]any{"host": "/var/run/postgresql"}),
+		taskDatabaseKey("postgres", map[string]any{"host": "/var/run/postgresql", "port": 5432}),
+		"Unix socket postgres host does not assume TCP port 5432",
+	)
+	assert.NotEqual(
+		t,
+		taskDatabaseKey("postgres", map[string]any{"host": "db.internal", "port": 5432}),
+		taskDatabaseKey("mysql", map[string]any{"host": "db.internal", "port": 3306}),
+	)
+
+	// A Postgres task and a MySQL task on the same host run concurrently.
+	pgSameHost := postgresBaseConfig()
+	pgSameHost.Instances = []integration.Data{integration.Data("host: db.internal\nport: 5432\ndata_observability:\n  enabled: true\n")}
+	c, _ := newTaskTestComponent(t, []integration.Config{mysqlBaseConfig(), pgSameHost})
+
+	mysqlPath, mysqlRaw := taskUpdate(t, testTaskID, "db.internal")
+	pgPath, pgRaw := postgresTaskUpdate(t, testOtherTaskID, "db.internal")
+	statuses, _ := collectStatuses(c, map[string]state.RawConfig{mysqlPath: mysqlRaw, pgPath: pgRaw})
+	assert.Equal(t, state.ApplyStateAcknowledged, statuses[mysqlPath].State)
+	assert.Equal(t, state.ApplyStateAcknowledged, statuses[pgPath].State)
+	assert.Len(t, drainTaskChanges(c).Schedule, 2)
 }
