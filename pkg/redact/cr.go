@@ -95,6 +95,8 @@ func scrubValue(v interface{}, scrubber *DataScrubber) {
 
 // scrubMap recursively scrubs sensitive values in a map
 func scrubMap(m map[string]interface{}, scrubber *DataScrubber, parentSensitive bool) {
+	scrubEmbeddedContainers(m, scrubber)
+
 	for k, v := range m {
 		lowerK := strings.ToLower(k)
 		isSensitiveKey := scrubber.ContainsSensitiveWord(lowerK)
@@ -123,6 +125,26 @@ func scrubMap(m map[string]interface{}, scrubber *DataScrubber, parentSensitive 
 		case []interface{}:
 			scrubSlice(val, scrubber, shouldRedact)
 		}
+	}
+}
+
+// Custom resources may embed container lists at arbitrary depths, without a
+// recognized workload kind. Scrub commands and probes before generic traversal
+// masks sensitive flags and loses their association with the following value.
+func scrubEmbeddedContainers(m map[string]interface{}, scrubber *DataScrubber) {
+	for _, field := range []string{"containers", "initContainers", "ephemeralContainers"} {
+		containers, found := m[field].([]interface{})
+		if !found {
+			continue
+		}
+		// Limit typed decoding to the container list so unrelated custom-resource
+		// fields cannot prevent scrubbing. The helper preserves unknown fields.
+		spec := map[string]interface{}{field: containers}
+		if err := scrubPodTemplateMap(map[string]interface{}{"spec": spec}, scrubber); err != nil {
+			m[field] = redactedSecret
+			continue
+		}
+		m[field] = spec[field]
 	}
 }
 
