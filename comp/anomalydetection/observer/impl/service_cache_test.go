@@ -209,6 +209,36 @@ func TestServiceDecisionCacheRapidConflictsDoubleSizeAndWindowResets(t *testing.
 	assert.Equal(t, fakeNow.Load(), tableBefore.windowStart.Load())
 }
 
+func TestServiceDecisionCacheGrowthRehashesWithoutInvalidation(t *testing.T) {
+	var fakeNow atomic.Int64
+	fakeNow.Store(1000)
+
+	cache := serviceDecisionCache{nowUnix: fakeNow.Load}
+	cache.setFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
+	require.Equal(t, serviceCacheMinSize, cache.table.Load().totalSlots())
+
+	allowedSample := &countingTagsMetricView{tags: tagset.CompositeTagsFromSlice([]string{"service:api"})}
+	rejectedSample := &countingTagsMetricView{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}
+
+	// Seed keys before growth, then trigger doubling via rapid conflicts.
+	const allowedKey uint64 = 0x123456789ABCDEF0
+	const rejectedKey uint64 = 0x0FEDCBA987654321
+	assert.True(t, cache.isAllowedView(allowedSample, allowedKey))
+	assert.False(t, cache.isAllowedView(rejectedSample, rejectedKey))
+
+	// Drive conflicts on bucket 0 so allowedKey and rejectedKey are not evicted before growth.
+	for idx := uint64(1); idx <= 300; idx++ {
+		_ = cache.isAllowedView(rejectedSample, idx<<8)
+	}
+	require.Equal(t, serviceCacheMinSize*2, cache.table.Load().totalSlots())
+
+	// Keys cached before growth must still hit without reading tags.
+	allowedNoRead := &countingTagsMetricView{panicTags: true}
+	rejectedNoRead := &countingTagsMetricView{panicTags: true}
+	assert.True(t, cache.isAllowedView(allowedNoRead, allowedKey))
+	assert.False(t, cache.isAllowedView(rejectedNoRead, rejectedKey))
+}
+
 func TestServiceDecisionCacheHardCapAndReset(t *testing.T) {
 	var fakeNow atomic.Int64
 	fakeNow.Store(2000)

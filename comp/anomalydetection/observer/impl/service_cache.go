@@ -20,9 +20,10 @@ const (
 	serviceCacheWindowSec  = int64(60)
 	serviceCacheBucketWays = 4
 
-	serviceCacheEmpty    = uint64(0)
-	serviceCacheRejected = uint64(1)
-	serviceCacheAllowed  = uint64(2)
+	serviceCacheEmpty     = uint64(0)
+	serviceCacheRejected  = uint64(1)
+	serviceCacheAllowed   = uint64(2)
+	serviceCacheStateMask = uint64(3)
 )
 
 var serviceCacheEpoch = time.Now()
@@ -188,5 +189,33 @@ func (cache *serviceDecisionCache) maybeResize(table *serviceDecisionTable, thre
 		table.windowStart.Store(nowSec)
 		return
 	}
-	cache.table.Store(newServiceDecisionTable(table.filter, table.totalSlots()*2, nowSec))
+	cache.table.Store(rehashServiceDecisionTable(table, table.totalSlots()*2, nowSec))
+}
+
+func rehashServiceDecisionTable(oldTable *serviceDecisionTable, newTotalSlots int, nowSec int64) *serviceDecisionTable {
+	newTable := newServiceDecisionTable(oldTable.filter, newTotalSlots, nowSec)
+	for oldBucketIdx := range oldTable.buckets {
+		oldBucket := &oldTable.buckets[oldBucketIdx]
+		for way := range oldBucket.slots {
+			entry := oldBucket.slots[way].Load()
+			state := entry & serviceCacheStateMask
+			if state == serviceCacheEmpty {
+				continue
+			}
+			contextKey := (entry &^ oldTable.mask) | uint64(oldBucketIdx)
+			newBucket := &newTable.buckets[contextKey&newTable.mask]
+			newEntry := (contextKey &^ newTable.mask) | state
+			for newWay := range newBucket.slots {
+				existing := newBucket.slots[newWay].Load()
+				if existing == newEntry {
+					break
+				}
+				if existing == serviceCacheEmpty {
+					newBucket.slots[newWay].Store(newEntry)
+					break
+				}
+			}
+		}
+	}
+	return newTable
 }
