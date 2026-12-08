@@ -7,3 +7,6 @@ features:
     comma-separated ``DD_ADMISSION_CONTROLLER_EXCLUDED_CONTAINERS`` environment
     variable on the Cluster Agent. This reduces pod configuration size when
     sidecars do not need Datadog instrumentation.
+    Datadog's APM file-copy and preload init containers are automatically excluded
+    from application configuration and tag injection, while retaining the commands
+    and mounts required to prepare instrumentation.

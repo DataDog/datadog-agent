@@ -69,6 +69,38 @@ func TestInjectionContainerFilter(t *testing.T) {
 	}
 }
 
+func TestDatadogAPMInitContainersExcludedByDefault(t *testing.T) {
+	for _, name := range []string{
+		"datadog-init-apm-inject", "datadog-apm-inject-preload",
+		"datadog-lib-java-init", "datadog-lib-js-init", "datadog-lib-python-init",
+		"datadog-lib-dotnet-init", "datadog-lib-ruby-init", "datadog-lib-php-init", "datadog-lib-c-init",
+	} {
+		t.Run(name, func(t *testing.T) {
+			pod := FakePodSpec{Name: name, InitContainers: []corev1.Container{
+				{Name: name, Command: []string{"/copy"}, Env: []corev1.EnvVar{{Name: "BOOTSTRAP", Value: "keep"}},
+					VolumeMounts: []corev1.VolumeMount{{Name: "library", MountPath: "/library"}}},
+				{Name: "setup"}, {Name: "datadog-lib-custom-init"},
+			}}.Create()
+			originalHelper := pod.Spec.InitContainers[0].DeepCopy()
+			require.True(t, InjectEnv(pod, corev1.EnvVar{Name: "DD_SERVICE", Value: "app"}))
+			require.True(t, InjectDynamicEnv(pod, func(c *corev1.Container, init bool) (corev1.EnvVar, error) {
+				require.False(t, init && c.Name == name, "APM helpers must not reach the env builder")
+				return corev1.EnvVar{Name: "DD_EXTERNAL_ENV", Value: c.Name}, nil
+			}))
+			volume := corev1.Volume{Name: "socket", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}
+			mount := corev1.VolumeMount{Name: "socket", MountPath: "/socket"}
+			volumeAdded, mountAdded := InjectVolume(pod, volume, mount)
+			require.True(t, volumeAdded)
+			require.True(t, mountAdded)
+			require.Equal(t, *originalHelper, pod.Spec.InitContainers[0], "required helper configuration must remain unchanged")
+			for _, c := range append(pod.Spec.Containers, pod.Spec.InitContainers[1:]...) {
+				require.Len(t, c.Env, 2, "workload containers must still receive configuration, even with a helper's name")
+				require.Equal(t, []corev1.VolumeMount{mount}, c.VolumeMounts)
+			}
+		})
+	}
+}
+
 func TestMutate(t *testing.T) {
 	tests := []struct {
 		name    string

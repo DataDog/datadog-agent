@@ -3201,6 +3201,78 @@ func TestAutoinstrumentationExcludedContainers(t *testing.T) {
 	}
 }
 
+func TestAutoinstrumentationHelpersExcludedByDefault(t *testing.T) {
+	for _, mode := range []string{"init_container", "image_volume", "csi"} {
+		for _, target := range []bool{false, true} {
+			name := mode + "/library-config"
+			if target {
+				name = mode + "/target"
+			}
+			t.Run(name, func(t *testing.T) {
+				values := map[string]any{
+					"apm_config.instrumentation.enabled":                                true,
+					"apm_config.instrumentation.injection_mode":                         mode,
+					"admission_controller.auto_instrumentation.gradual_rollout.enabled": false,
+				}
+				annotations := map[string]string{
+					"admission.datadoghq.com/c-lib.version":     "0.43.0",
+					"admission.datadoghq.com/c-lib.config.v1":   `{"tracing_rate_limit":42}`,
+					"admission.datadoghq.com/all-lib.config.v1": `{"runtime_metrics_enabled":true}`,
+				}
+				if target {
+					annotations = nil
+					values["apm_config.instrumentation.targets"] = []autoinstrumentation.Target{{
+						Name: "training", TracerVersions: map[string]string{"c": "0.43.0"},
+						TracerConfigs: []autoinstrumentation.TracerConfig{{Name: "DD_INJECT_NATIVE", Value: "always"}},
+					}}
+				}
+				cfg := common.FakeConfigWithValues(t, values)
+				webhook, err := autoinstrumentation.NewAutoInstrumentation(cfg,
+					common.FakeStoreWithDeployment(t, defaultDeployments), &version.Info{GitVersion: "v1.35.0"}, false, nil, nil, nil)
+				require.NoError(t, err)
+				pod := common.FakePodSpec{
+					Name: "app", NS: defaultNamespace,
+					Labels:         map[string]string{admissioncommon.EnabledLabelKey: "true", "tags.datadoghq.com/env": "production"},
+					Annotations:    annotations,
+					InitContainers: []corev1.Container{{Name: "setup"}},
+				}.Create()
+				mutated, err := webhook.MutatePod(pod, pod.Namespace, fake.NewSimpleDynamicClient(runtime.NewScheme()))
+				require.NoError(t, err)
+				require.True(t, mutated)
+				wantEnvs := map[string]string{"DD_ENV": "production"}
+				if target {
+					wantEnvs["DD_INJECT_NATIVE"] = "always"
+				} else {
+					wantEnvs["DD_TRACE_RATE_LIMIT"] = "42"
+					wantEnvs["DD_RUNTIME_METRICS_ENABLED"] = "true"
+				}
+				validator := testutils.NewPodValidator(pod, testutils.InjectionModeAuto)
+				validator.RequireInjection(t, []string{"app"})
+				validator.RequireEnvs(t, wantEnvs, []string{"app"})
+				helpers := 0
+				for _, c := range pod.Spec.InitContainers {
+					if c.Name == "setup" {
+						testutils.NewContainerValidator(&c, nil).RequireEnvs(t, wantEnvs)
+						continue
+					}
+					helpers++
+					require.Empty(t, c.Env, "APM helper %s needs no application env, including target JSON", c.Name)
+					require.NotEmpty(t, c.Command, "helper must still prepare instrumentation")
+					require.NotEmpty(t, c.VolumeMounts, "helper must still access its bootstrap volumes")
+				}
+				switch mode {
+				case "init_container":
+					require.Equal(t, 2, helpers)
+				case "image_volume":
+					require.Equal(t, 1, helpers)
+				case "csi":
+					require.Zero(t, helpers)
+				}
+			})
+		}
+	}
+}
+
 func TestAutoinstrumentationAllContainersExcluded(t *testing.T) {
 	cfg := common.FakeConfigWithValues(t, map[string]any{
 		"apm_config.instrumentation.enabled":                                true,

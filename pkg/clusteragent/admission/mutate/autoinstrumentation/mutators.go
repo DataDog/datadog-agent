@@ -54,10 +54,14 @@ func (f podMutatorFunc) mutatePod(pod *corev1.Pod) error {
 }
 
 // mutatePodContainers applies a containerMutator to containers of a pod.
-// If includeInitContainers is true, it also applies to init containers.
+// If includeInitContainers is true, it also applies to workload init containers.
+// Datadog APM helper init containers keep only their required bootstrap configuration.
 func mutatePodContainers(pod *corev1.Pod, mutator containerMutator, includeInitContainers bool) error {
 	if includeInitContainers {
 		for idx, c := range pod.Spec.InitContainers {
+			if common.IsDatadogAPMInitContainer(c.Name) {
+				continue
+			}
 			if err := mutator.mutateContainer(&c); err != nil {
 				return err
 			}
