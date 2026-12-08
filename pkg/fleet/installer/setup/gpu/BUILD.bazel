@@ -3,10 +3,7 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "gpu",
-    srcs = [
-        "databricks_gpu.go",
-        "databricks_gpu_logs.go",
-    ],
+    srcs = ["databricks_gpu.go"],
     importpath = "github.com/DataDog/datadog-agent/pkg/fleet/installer/setup/gpu",
     visibility = ["//visibility:public"],
     deps = [
