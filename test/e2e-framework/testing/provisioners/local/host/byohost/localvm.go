@@ -208,19 +208,17 @@ func bridgeListener(t testing.TB, listener net.Listener, port uint32, bridges *s
 				return
 			}
 			defer local.Close()
-			done := make(chan struct{}, 2)
 			relay := func(from, to net.Conn) {
-				defer func() { done <- struct{}{} }()
 				// io.Copy swallows the EOF ending a direction; ErrClosed is the teardown closing
 				// the connections under us, not a relay failure
 				if _, err := io.Copy(to, from); err != nil && !errors.Is(err, net.ErrClosed) {
 					t.Logf("byohost: relaying %s -> %s: %v", from.RemoteAddr(), to.RemoteAddr(), err)
 				}
 			}
-			go relay(conn, local)
-			go relay(local, conn)
-			<-done
-			<-done
+			relays := &sync.WaitGroup{}
+			relays.Go(func() { relay(conn, local) })
+			relays.Go(func() { relay(local, conn) })
+			relays.Wait()
 		})
 	}
 }
