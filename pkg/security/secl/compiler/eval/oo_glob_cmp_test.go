@@ -7,6 +7,8 @@
 package eval
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -108,4 +110,30 @@ func TestOpOverridesFieldComparedOnce(t *testing.T) {
 		assert.Equal(t, 1, fieldEvals, test.value)
 		assert.LessOrEqual(t, extraEvals, 1, test.value)
 	}
+}
+
+// windowsPathModel is the test model with a Windows path, `open.filename`
+type windowsPathModel struct {
+	testModel
+}
+
+func (m *windowsPathModel) GetEvaluator(field Field, regID RegisterID, offset int) (Evaluator, error) {
+	if field == "open.filename" {
+		return &StringEvaluator{
+			EvalFnc:     func(ctx *Context) string { return ctx.Event.(*testEvent).open.filename },
+			Field:       field,
+			OpOverrides: []*OpOverrides{WindowsPathCmp},
+			Offset:      offset,
+		}, nil
+	}
+	return m.testModel.GetEvaluator(field, regID, offset)
+}
+
+// A glob is checked with the options of its field: the backslashes of a
+// Windows path separate its elements.
+func TestOpOverridesInvalidWindowsGlob(t *testing.T) {
+	expr := `open.filename in ["C:\foo", ~"C:\**\Temp\**"]`
+	_, err := parseRule(expr, &windowsPathModel{}, newOptsWithParams(nil, nil))
+	assert.ErrorContains(t, err, "invalid glob")
+	assert.ErrorContains(t, err, fmt.Sprintf("1:%d:", strings.Index(expr, `~"`)+1), "the error is at the glob")
 }

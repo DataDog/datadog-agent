@@ -13,8 +13,8 @@ import (
 // ResolveGlobs returns the pass turning the patterns compared with a glob field
 // into globs, a `*` of a glob not matching a `/`, once the names and the
 // matches are resolved (see ResolveFields and ResolveMatches). isGlob returns
-// whether a field is a glob field, and check the error of a glob that isn't
-// valid, positioned at its literal.
+// whether a field is a glob field, and check the error of a glob compared with
+// a field that isn't valid, positioned at its literal.
 //
 // A comparison of a glob field, on either side of it, compares globs:
 //   - `open.file.path == ~"/etc/*"`, and `!=`, compare the glob `/etc/*`;
@@ -27,7 +27,7 @@ import (
 //
 // A glob is kept: the pass can run over a tree it already ran over, the tree of
 // a macro being inserted in the trees of the rules referring to it.
-func ResolveGlobs(isGlob func(field string) bool, check func(glob *ast.Literal) error) Pass {
+func ResolveGlobs(isGlob func(field string) bool, check func(field string, glob *ast.Literal) error) Pass {
 	return func(node ast.Node) (ast.Node, error) {
 		// one resolver per tree, its error is the one of the tree
 		r := &globResolver{isGlob: isGlob, check: check}
@@ -39,7 +39,7 @@ func ResolveGlobs(isGlob func(field string) bool, check func(glob *ast.Literal) 
 // globResolver turns the patterns compared with a glob field into globs.
 type globResolver struct {
 	isGlob func(field string) bool
-	check  func(glob *ast.Literal) error
+	check  func(field string, glob *ast.Literal) error
 	// err is the first error met, the rest of the tree is left unchanged
 	err error
 }
@@ -68,10 +68,10 @@ func (r *globResolver) editScalarCompare(node *ast.ScalarCompareExpr) {
 	if node.Op != ast.ScalarEqual && node.Op != ast.ScalarNotEqual {
 		return
 	}
-	if r.isGlobRef(node.Left) {
-		r.globPattern(node.Right)
-	} else if r.isGlobRef(node.Right) {
-		r.globPattern(node.Left)
+	if field, ok := r.globRef(node.Left); ok {
+		r.globPattern(field, node.Right)
+	} else if field, ok := r.globRef(node.Right); ok {
+		r.globPattern(field, node.Left)
 	}
 }
 
@@ -79,46 +79,50 @@ func (r *globResolver) editScalarCompare(node *ast.ScalarCompareExpr) {
 // globs: the members of an array compared with a glob field, or a pattern
 // compared with the elements of a glob array field.
 func (r *globResolver) editArrayCompare(node *ast.ArrayCompareExpr) {
-	if r.isGlobRef(node.Left) {
-		r.globMembers(node.Right)
-	} else if r.isGlobRef(node.Right) {
-		r.globMembers(node.Left)
-		r.globPattern(node.Left)
+	if field, ok := r.globRef(node.Left); ok {
+		r.globMembers(field, node.Right)
+	} else if field, ok := r.globRef(node.Right); ok {
+		r.globMembers(field, node.Left)
+		r.globPattern(field, node.Left)
 	}
 }
 
-// isGlobRef returns whether a node is a reference to a glob field.
-func (r *globResolver) isGlobRef(node ast.Node) bool {
+// globRef returns the glob field a node refers to, if it refers to one.
+func (r *globResolver) globRef(node ast.Node) (string, bool) {
 	ref, ok := node.(*ast.FieldRef)
-	return ok && r.isGlob(ref.Name)
+	if !ok || !r.isGlob(ref.Name) {
+		return "", false
+	}
+	return ref.Name, true
 }
 
-// globPattern turns a pattern literal into a glob.
-func (r *globResolver) globPattern(node ast.Node) {
+// globPattern turns a pattern literal compared with a glob field into a glob.
+func (r *globResolver) globPattern(field string, node ast.Node) {
 	if literal, ok := node.(*ast.Literal); ok && literal.Value.Kind() == ast.Pattern {
-		r.glob(literal)
+		r.glob(field, literal)
 	}
 }
 
-// globMembers turns the pattern members of an array into globs.
-func (r *globResolver) globMembers(node ast.Node) {
+// globMembers turns the pattern members of an array compared with a glob field
+// into globs.
+func (r *globResolver) globMembers(field string, node ast.Node) {
 	array, ok := node.(*ast.Array)
 	if !ok {
 		return
 	}
 	for _, member := range array.Members {
-		r.globPattern(member)
+		r.globPattern(field, member)
 	}
 }
 
-// glob turns a pattern literal into a glob of the same text, the error of a
-// glob that isn't valid being recorded.
-func (r *globResolver) glob(literal *ast.Literal) {
+// glob turns a pattern literal compared with a glob field into a glob of the
+// same text, the error of a glob that isn't valid being recorded.
+func (r *globResolver) glob(field string, literal *ast.Literal) {
 	if r.err != nil {
 		return
 	}
 	glob := &ast.Literal{Meta: literal.Meta, Value: ast.MakeGlob(ast.StringVal(literal.Value))}
-	if err := r.check(glob); err != nil {
+	if err := r.check(field, glob); err != nil {
 		r.err = err
 		return
 	}

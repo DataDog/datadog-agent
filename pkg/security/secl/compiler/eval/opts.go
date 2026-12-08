@@ -149,30 +149,36 @@ func (o *Opts) passes(model Model) []pass.Pass {
 
 // resolveGlobs returns the pass turning the patterns compared with the glob
 // fields of the model into globs, a glob field being a field with an operator
-// override with GlobPatterns. A model that isn't known has no glob fields.
+// override with GlobPatterns. A model that isn't known has no glob fields. A
+// glob is checked with the comparison options of its field, the separators of
+// a Windows path being normalized.
 func resolveGlobs(model Model) pass.Pass {
-	isGlob := func(field Field) bool {
+	opOverrides := func(field Field) []*OpOverrides {
 		if model == nil {
-			return false
+			return nil
 		}
-		// a field the model doesn't know isn't a glob field, its compilation
+		// a field the model doesn't know has no overrides, its compilation
 		// reports it
 		evaluator, err := model.GetEvaluator(field, "", 0)
 		if err != nil {
-			return false
+			return nil
 		}
 		switch evaluator := evaluator.(type) {
 		case *StringEvaluator:
-			return globPatterns(evaluator.OpOverrides)
+			return evaluator.OpOverrides
 		case *StringArrayEvaluator:
-			return globPatterns(evaluator.OpOverrides)
+			return evaluator.OpOverrides
 		default:
-			return false
+			return nil
 		}
 	}
-	return pass.ResolveGlobs(isGlob, func(glob *ast.Literal) error {
+	isGlob := func(field Field) bool {
+		return globPatterns(opOverrides(field))
+	}
+	return pass.ResolveGlobs(isGlob, func(field Field, glob *ast.Literal) error {
+		opts := overridesCmpOpts(opOverrides(field))
 		pattern := ast.StringVal(glob.Value)
-		if _, err := NewGlob(pattern, false, false); err != nil {
+		if _, err := NewGlob(pattern, opts.CaseInsensitive, opts.PathSeparatorNormalize); err != nil {
 			return NewError(glob.Pos, "invalid glob `%s`: %s", pattern, err)
 		}
 		return nil
