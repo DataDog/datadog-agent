@@ -85,11 +85,13 @@ go_library(
         "//pkg/rshell/internal/interpoption",
         "//pkg/rshell/internal/systemd",
         "//pkg/rshell/internal/version",
+        "//pkg/rshell/internal/winservice",
         "@cc_mvdan_sh_v3//expand",
         "@cc_mvdan_sh_v3//syntax",
     ] + select({
         "@rules_go//go/platform:windows": [
             "//pkg/rshell/builtins/ntfsdu",
+            "//pkg/rshell/builtins/sc",
         ],
         "//conditions:default": [],
     }),

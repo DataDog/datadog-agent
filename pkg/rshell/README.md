@@ -185,6 +185,7 @@ Policy is layered and default-deny:
 | Environment | Empty; the host environment is not inherited | `Env` |
 | Writes and remediation commands | Disabled | `WithMode(ModeRemediation)` plus a matching `:rw` path or capability grant |
 | Systemd | All units and actions denied | Exact unit/action grants through `AllowedSystemServices`; `systemctl` also requires remediation mode |
+| Windows services | `sc` command denied; no per-service policy | Allow `rshell:sc`/`rshell:sc.exe`; reads work in read-only mode, mutations additionally require remediation mode and Windows ACLs |
 
 A terminal `:ro` or `:rw` on an `AllowedPaths` entry is always the access mode,
 never part of the directory name, on every platform: `/srv/app:rw` always means

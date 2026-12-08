@@ -10,10 +10,11 @@ package interp
 import (
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/ntfsdu"
+	"github.com/DataDog/datadog-agent/pkg/rshell/builtins/sc"
 )
 
 // platformBuiltins returns builtins that exist only on Windows and thus
 // listed by `help` and runnable only on Windows.
 func platformBuiltins() []builtins.Command {
-	return []builtins.Command{ntfsdu.Cmd}
+	return []builtins.Command{ntfsdu.Cmd, sc.Cmd, sc.Exe}
 }
