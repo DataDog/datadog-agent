@@ -331,11 +331,23 @@ class TestRemoteGrpcServiceConfig(unittest.TestCase):
             # Injected before user args so configs/flags passed by the user win.
             self.assertLess(args.index(flag), args.index("--config=my_rbe"))
 
+    def test_wrapper_handles_split_form_startup_options(self):
+        for startup_args in (
+            ["--bazelrc", "/dev/null"],
+            ["--output_base", "/tmp/x"],
+            ["--output_base", "/tmp/x", "--max_idle_secs", "600"],
+        ):
+            args, expected_cfg = self._run_wrapper([*startup_args, "build", "//:t"])
+            flag = f"--remote_grpc_service_config={expected_cfg}"
+            self.assertEqual(args, [*startup_args, "build", flag, "//:t"], msg=startup_args)
+
     def test_wrapper_skips_when_cli_sets_rbe_or_service_config(self):
         for argv in (
             ["build", "--config=rbe", "//:all"],
+            ["build", "--config", "rbe", "//:all"],
             ["build", "--remote_grpc_service_config=", "//:all"],
             ["build", "--remote_grpc_service_config=/tmp/custom.json", "//:all"],
+            ["build", "--remote_grpc_service_config", "/tmp/custom.json", "//:all"],
         ):
             args, _ = self._run_wrapper(argv)
             injected = [a for a in args if a == f"--remote_grpc_service_config={GRPC_SERVICE_CONFIG.resolve()}"]
@@ -346,26 +358,43 @@ class TestRemoteGrpcServiceConfig(unittest.TestCase):
         self.assertIn(f"--remote_grpc_service_config={expected_cfg}", args)
 
     def test_wrapper_respects_rc_rbe_and_service_config_overrides(self):
-        for rc_line in (
+        for rc_content in (
             "build --config=rbe\n",
             "common --config=rbe\n",
+            "build --config rbe\n",
+            "common --config rbe\n",
             "common --remote_grpc_service_config=\n",
             "build --remote_grpc_service_config=/tmp/custom.json\n",
+            "build --remote_grpc_service_config /tmp/custom.json\n",
+            "build:_my_rbe --config=rbe\nbuild --config=_my_rbe\n",
+            "build:a --config b\nbuild:b --config rbe\ncommon --config a\n",
+            "build:custom_grpc --remote_grpc_service_config /tmp/c.json\nbuild --config=custom_grpc\n",
         ):
-            args, _ = self._run_wrapper(["build", "//:all"], user_bazelrc=rc_line)
-            self.assertFalse(any(a.startswith("--remote_grpc_service_config=") for a in args), msg=rc_line)
+            args, _ = self._run_wrapper(["build", "//:all"], user_bazelrc=rc_content)
+            self.assertFalse(any(a.startswith("--remote_grpc_service_config=") for a in args), msg=rc_content)
 
-            args_home, _ = self._run_wrapper(["build", "//:all"], home_bazelrc=rc_line)
-            self.assertFalse(any(a.startswith("--remote_grpc_service_config=") for a in args_home), msg=rc_line)
+            args_home, _ = self._run_wrapper(["build", "//:all"], home_bazelrc=rc_content)
+            self.assertFalse(any(a.startswith("--remote_grpc_service_config=") for a in args_home), msg=rc_content)
 
-    def test_wrapper_ignores_commented_or_named_config_rbe_in_rc(self):
-        for rc_line in (
+        # Transitive alias split across ~/.bazelrc and user.bazelrc.
+        args_split, _ = self._run_wrapper(
+            ["build", "//:all"],
+            home_bazelrc="build:_my_rbe --config=rbe\n",
+            user_bazelrc="build --config=_my_rbe\n",
+        )
+        self.assertFalse(any(a.startswith("--remote_grpc_service_config=") for a in args_split))
+
+    def test_wrapper_ignores_comments_inline_comments_and_unactivated_configs_in_rc(self):
+        for rc_content in (
             "# build --config=rbe\n",
+            "build --foo # --config=rbe\n",
+            "common --verbose_failures # --remote_grpc_service_config=/tmp/x.json\n",
             "build:myrbe --config=rbe\n",
             "build --config=rbe_custom\n",
+            "build:a --config=b\nbuild:b --config=a\nbuild --config=a\n",
         ):
-            args, expected_cfg = self._run_wrapper(["build", "//:all"], user_bazelrc=rc_line)
-            self.assertIn(f"--remote_grpc_service_config={expected_cfg}", args, msg=rc_line)
+            args, expected_cfg = self._run_wrapper(["build", "//:all"], user_bazelrc=rc_content)
+            self.assertIn(f"--remote_grpc_service_config={expected_cfg}", args, msg=rc_content)
 
 
 if __name__ == "__main__":

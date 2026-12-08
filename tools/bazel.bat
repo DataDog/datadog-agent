@@ -131,20 +131,29 @@ if not defined cmd if defined next_args goto :parse_next_arg
 exit /b
 
 :: Inject absolute path to the gRPC service config unless a user rc file sets it
-:: or enables --config=rbe (CLI flags beat rc files).
+:: or activates --config=rbe (CLI flags come after extra_args, so CLI overrides
+:: win on their own, whereas CLI beats rc files).
 :add_grpc_service_config
-echo %* | findstr /C:"--config=rbe" /C:"--remote_grpc_service_config" >nul && goto :eof
 call :rc_overrides_grpc_config && goto :eof
 for %%i in ("%~dp0..\bazel\configs\remote_grpc_service_config.json") do set "_grpc_cfg=%%~fi"
 if defined extra_args (set extra_args=!extra_args! "--remote_grpc_service_config=!_grpc_cfg!") else set extra_args="--remote_grpc_service_config=!_grpc_cfg!"
 set "_grpc_cfg="
 goto :eof
 
+:: Match Bazel's Windows GetHomeDir preference (HOME before USERPROFILE), strip
+:: inline '#' comments, handle split-form flags, and follow transitive --config aliases.
 :rc_overrides_grpc_config
-for %%R in ("%~dp0..\user.bazelrc" "%USERPROFILE%\.bazelrc") do (
-  if exist "%%~R" findstr /R /C:"^[^#:]*--remote_grpc_service_config=" /C:"^[^#:]*--config=rbe$" /C:"^[^#:]*--config=rbe[ 	]" "%%~R" >nul 2>&1 && exit /b 0
+setlocal
+set "_RC1=%~dp0..\user.bazelrc"
+set "_RC2="
+if defined HOME (set "_RC2=%HOME%\.bazelrc") else if defined USERPROFILE (set "_RC2=%USERPROFILE%\.bazelrc")
+set "_maybe="
+for %%R in ("!_RC1!" "!_RC2!") do (
+  if not "%%~R"=="" if exist "%%~R" findstr /C:"remote_grpc_service_config" /C:"--config" "%%~R" >nul 2>&1 && set "_maybe=1"
 )
-exit /b 1
+if not defined _maybe exit /b 1
+powershell -NoProfile -Command "$cmds=@('always','common','build','test','run','coverage');$ov=@{'rbe'=$true};$act=@{};$ed=@{};foreach($p in @($env:_RC1,$env:_RC2)){if($p -and (Test-Path -LiteralPath $p)){foreach($ln in (Get-Content -LiteralPath $p)){$ln=($ln -replace '#.*','').Trim();if(-not $ln){continue};$tok=$ln -split '\s+';$c=$tok[0];$cfg='';$idx=$c.IndexOf(':');if($idx -ge 0){$cfg=$c.Substring($idx+1);$c=$c.Substring(0,$idx)};if($cmds -notcontains $c){continue};for($i=1;$i -lt $tok.Length;$i++){$t=$tok[$i];if($t -eq '--remote_grpc_service_config' -or $t -like '--remote_grpc_service_config=*'){if($t -eq '--remote_grpc_service_config'){$i++};if(-not $cfg){exit 0}else{$ov[$cfg]=$true}}elseif($t -eq '--config' -or $t -like '--config=*'){$v=if($t -eq '--config'){if($i+1 -lt $tok.Length){$i++;$tok[$i]}else{''}}else{$t.Substring(9)};if($v){if(-not $cfg){$act[$v]=$true}else{if(-not $ed.ContainsKey($cfg)){$ed[$cfg]=@()};$ed[$cfg]+=$v}}}}}}};$q=[System.Collections.Queue]::new();$seen=@{};foreach($k in $act.Keys){$q.Enqueue($k);$seen[$k]=$true};while($q.Count -gt 0){$cur=$q.Dequeue();if($ov.ContainsKey($cur)){exit 0};if($ed.ContainsKey($cur)){foreach($n in $ed[$cur]){if(-not $seen.ContainsKey($n)){$seen[$n]=$true;$q.Enqueue($n)}}}};exit 1" >nul 2>&1
+exit /b !errorlevel!
 
 :: Buildbarn remote cache auto-selection. Policy via DD_BAZEL_REMOTE_CACHE:
 :: auto (default) | on | off. Appends --config=cache to extra_args when enabled.

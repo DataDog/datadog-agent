@@ -59,9 +59,19 @@ fi
 # relative paths against CWD, so inject an absolute path unless CLI args or a
 # user rc file already set it or enable --config=rbe (CLI flags override rc files).
 _skip_grpc_config=false
+_prev_is_config=false
 for _arg in "$@"; do
+  if [ "$_prev_is_config" = true ]; then
+    _prev_is_config=false
+    if [ "$_arg" = rbe ]; then
+      _skip_grpc_config=true
+      break
+    fi
+    continue
+  fi
   case "$_arg" in
     --) break ;;
+    --config) _prev_is_config=true ;;
     --config=rbe | --remote_grpc_service_config | --remote_grpc_service_config=*)
       _skip_grpc_config=true
       break
@@ -69,17 +79,72 @@ for _arg in "$@"; do
   esac
 done
 if [ "$_skip_grpc_config" = false ]; then
+  _rc_files=()
   for _rc in "$repo_root/user.bazelrc" "${HOME:+$HOME/.bazelrc}"; do
-    if [ -n "$_rc" ] && [ -f "$_rc" ] && grep -Eq '^[[:space:]]*(always|common|build|test|run|coverage)[[:space:]].*(--remote_grpc_service_config=|--config=rbe([[:space:]]|$))' "$_rc"; then
-      _skip_grpc_config=true
-      break
-    fi
+    [ -n "$_rc" ] && [ -f "$_rc" ] && _rc_files+=("$_rc")
   done
+  if [ "${#_rc_files[@]}" -gt 0 ] && awk '
+    BEGIN {
+      cmds["always"] = cmds["common"] = cmds["build"] = cmds["test"] = cmds["run"] = cmds["coverage"] = 1
+      cfg_overrides["rbe"] = 1
+    }
+    {
+      sub(/\r$/, "")
+      sub(/#.*/, "")
+      if (NF < 2) next
+      cmd = $1
+      cfg = ""
+      colon = index(cmd, ":")
+      if (colon > 0) {
+        cfg = substr(cmd, colon + 1)
+        cmd = substr(cmd, 1, colon - 1)
+      }
+      if (!(cmd in cmds)) next
+      for (i = 2; i <= NF; i++) {
+        tok = $i
+        if (tok == "--remote_grpc_service_config" || tok ~ /^--remote_grpc_service_config=/) {
+          if (tok == "--remote_grpc_service_config") i++
+          if (cfg == "") direct_override = 1
+          else cfg_overrides[cfg] = 1
+        } else if (tok == "--config" || tok ~ /^--config=/) {
+          val = (tok == "--config") ? (i < NF ? $(++i) : "") : substr(tok, 10)
+          if (val != "") {
+            if (cfg == "") active[val] = 1
+            else edges[cfg, ++edge_count[cfg]] = val
+          }
+        }
+      }
+    }
+    END {
+      if (direct_override) exit 0
+      qhead = 1
+      qtail = 0
+      for (c in active) {
+        queue[++qtail] = c
+        seen[c] = 1
+      }
+      while (qhead <= qtail) {
+        cur = queue[qhead++]
+        if (cur in cfg_overrides) exit 0
+        for (k = 1; k <= edge_count[cur]; k++) {
+          nxt = edges[cur, k]
+          if (!(nxt in seen)) {
+            seen[nxt] = 1
+            queue[++qtail] = nxt
+          }
+        }
+      }
+      exit 1
+    }
+  ' "${_rc_files[@]}"; then
+    _skip_grpc_config=true
+  fi
+  unset _rc_files
 fi
 if [ "$_skip_grpc_config" = false ]; then
   extra_args+=(--remote_grpc_service_config="$repo_root/bazel/configs/remote_grpc_service_config.json")
 fi
-unset _arg _rc _skip_grpc_config
+unset _arg _prev_is_config _rc _skip_grpc_config
 
 # Local developer remote cache selection (CI selects its own endpoint above).
 if [ -z "${CI-}" ]; then
@@ -96,12 +161,32 @@ fi
 if [[ $# -gt 0 && ${#extra_args[@]} -gt 0 ]]; then
   args=()
   cmd=
+  skip_next=false
   for arg in "$@"; do
     args+=("$arg")
-    if [[ -z "$cmd" && "$arg" != -* ]]; then
-      cmd=$arg
-      args+=("${extra_args[@]}")
+    if [ -n "$cmd" ]; then
+      continue
     fi
+    if [ "$skip_next" = true ]; then
+      skip_next=false
+      continue
+    fi
+    # Unary startup flags (Bazel 9.3.3 RegisterUnaryStartupFlag) consume the next token when passed without '='.
+    case "$arg" in
+      --bazelrc | --command_port | --connect_timeout_secs | --local_startup_timeout_secs | \
+      --digest_function | --unix_digest_hash_attribute_name | --server_javabase | \
+      --host_jvm_args | --host_jvm_profile | --invocation_policy | --io_nice_level | \
+      --install_base | --macos_qos_class | --max_idle_secs | --output_base | \
+      --output_user_root | --server_jvm_out | --failure_detail_out | \
+      --experimental_cgroup_parent | --extra_classpath)
+        skip_next=true
+        ;;
+      -*) ;;
+      *)
+        cmd=$arg
+        args+=("${extra_args[@]}")
+        ;;
+    esac
   done
   set -- "${args[@]}"
 fi
