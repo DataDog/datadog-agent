@@ -51,14 +51,17 @@ pub(crate) fn build_sds_result(
         scanned_columns,
         scanned_row_count,
     } = outcome;
-    // One builder per platform. Every platform, including an unknown one (its
-    // sub task fails), reports a Postgres table until another engine adds its own.
-    let (resource, location) = postgres_table(sub_task, scanned_columns, scanned_row_count);
+    // One builder per platform. An unknown platform (its sub task fails) gets an
+    // empty resource and no scan location.
+    let (resource, scan_location) = match sub_task.entity.platform.as_str() {
+        "postgres" => postgres_table(sub_task, scanned_columns, scanned_row_count),
+        _ => unknown_table(),
+    };
 
     let scan_result = ScanResult {
         table_matches: matches,
         location: Some(proto::ScanLocation {
-            scan_location: Some(location),
+            scan_location,
             ..Default::default()
         }),
         duration: timing.duration.as_millis() as i64,
@@ -100,7 +103,7 @@ fn postgres_table(
     sub_task: &SubTask,
     scanned_columns: Vec<ScannedColumn>,
     scanned_row_count: i64,
-) -> (proto::Resource, proto::scan_location::ScanLocation) {
+) -> (proto::Resource, Option<proto::scan_location::ScanLocation>) {
     let entity = &sub_task.entity;
     let resource = proto::Resource {
         r#type: "postgres_table".to_string(),
@@ -129,7 +132,13 @@ fn postgres_table(
         // TODO(DSEC-227): populate table_row_count if possible.
         ..Default::default()
     });
-    (resource, location)
+    (resource, Some(location))
+}
+
+/// Resource of a sub task whose platform has no builder: empty (no type, no
+/// name), and no scan location.
+fn unknown_table() -> (proto::Resource, Option<proto::scan_location::ScanLocation>) {
+    (proto::Resource::default(), None)
 }
 
 /// Converts to a protobuf timestamp, clamped to the Unix epoch if earlier.
@@ -148,4 +157,60 @@ fn now_unix_millis() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Entity;
+
+    #[test]
+    fn unknown_platform_reports_empty_resource_without_location() {
+        let sub_task = SubTask {
+            sub_task_id: "sub-1".to_string(),
+            entity: Entity {
+                platform: "unknown".to_string(),
+                database_cluster_name: "cluster".to_string(),
+                database_instance_name: "inst".to_string(),
+                database: "shop".to_string(),
+                table: "users".to_string(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let config = CheckConfig {
+            task_id: "task-1".to_string(),
+            ..Default::default()
+        };
+        let timing = ScanTiming {
+            started_at: UNIX_EPOCH,
+            duration: Duration::ZERO,
+        };
+        let reason = r#"fetching sub task data: unsupported platform "unknown""#;
+        let payload = build_sds_result(
+            &config,
+            &sub_task,
+            Status::Error,
+            reason,
+            ScanOutcome::default(),
+            timing,
+        );
+
+        assert_eq!(payload.resource, Some(proto::Resource::default()));
+        let scan_result = &payload.scan_results[0];
+        assert_eq!(
+            scan_result.location,
+            Some(proto::ScanLocation::default()),
+            "the scan location oneof must be unset"
+        );
+        let metadata = scan_result
+            .scan_metadata
+            .as_ref()
+            .and_then(|m| m.scan_task_metadata.as_ref())
+            .expect("task metadata");
+        assert_eq!(metadata.status, Status::Error as i32);
+        assert_eq!(metadata.failure_reason.as_deref(), Some(reason));
+        assert_eq!(metadata.task_id, "task-1");
+        assert_eq!(metadata.sub_task_id, "sub-1");
+    }
 }
