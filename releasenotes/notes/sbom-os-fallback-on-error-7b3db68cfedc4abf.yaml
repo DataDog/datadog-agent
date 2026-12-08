@@ -7,4 +7,7 @@ enhancements:
     metadata property, when that rescan succeeds. A host scan that hits a
     broken mount, for example, still sends the OS packages of the host when
     its package database stays readable. The Agent logs a warning with the
-    error.
+    error, and retries the full scan on the backoff of a failure. After an
+    application scan that runs out of time, an image now keeps its OS
+    packages until it changes, where the Agent retried its scan, and a host
+    until its next periodic scan.

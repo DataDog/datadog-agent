@@ -239,9 +239,9 @@ func (s *Scanner) handleScanRequest(ctx context.Context, request sbom.ScanReques
 			return
 		}
 		// The collectors request scans of images whose SBOM is missing or
-		// pending, and the queue retries failed and OS-only scans, so a
-		// request for an image with its full SBOM is a stale retry or a
-		// duplicate.
+		// pending, and the queue retries the scans that failed or whose
+		// application scan failed, so a request for an image with its full
+		// SBOM is a stale retry or a duplicate.
 		if hasFullSBOM(imgMeta.SBOM) {
 			log.Debugf("skipping the SBOM scan of image %s, which has its full SBOM", request.ID())
 			s.scanQueue.Forget(request)
@@ -390,8 +390,10 @@ func (s *Scanner) PerformScan(ctx context.Context, request sbom.ScanRequest, col
 }
 
 // handleScanResult counts scanResult and retries request when it failed, or
-// when it lists the OS packages alone, as osFallback reports, for any target
-// but the host.
+// when it lists the OS packages alone, as osFallback reports, because its
+// application scan failed. A target whose application scan ran out of time
+// keeps its OS packages, since a retry would run out of time too: a host
+// until its periodic refresh, an image until it changes.
 func (s *Scanner) handleScanResult(scanResult *sbom.ScanResult, collector collectors.Collector, request sbom.ScanRequest, errorType string, osFallback bool) {
 	if scanResult == nil {
 		telemetry.SBOMFailures.Inc(request.Collector(), request.Type(), "nil_scan_result")
@@ -414,9 +416,7 @@ func (s *Scanner) handleScanResult(scanResult *sbom.ScanResult, collector collec
 	telemetry.SBOMGenerationDuration.Observe(scanResult.Duration.Seconds(), request.Collector(), request.Type())
 	if osFallback {
 		telemetry.SBOMOSFallbacks.Inc(request.Collector(), request.Type())
-		// Retry the full scan with the backoff of a failure. The host waits
-		// for its periodic refresh instead, which rescans it anyway.
-		if collector.Type() != collectors.HostScanType {
+		if !sbom.IsOSFallbackAfterTimeout(scanResult.Report) {
 			s.scanQueue.AddRateLimited(request)
 			return
 		}

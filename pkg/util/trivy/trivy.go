@@ -85,19 +85,19 @@ func getDefaultArtifactOption(scanOptions sbom.ScanOptions) artifact.Option {
 }
 
 // scanWithOSFallback runs scan with the artifact options for scanOptions and
-// reports whether the report lists the OS packages alone in place of the
-// application scan. Without a deadline, ddtrivy's walk and analyzer timeouts
+// reports why the report lists the OS packages alone in place of the
+// application scan, if it does. Without a deadline, ddtrivy's walk and analyzer timeouts
 // bound the scan. With one, the deadline alone does. A scan with application
 // analyzers then leaves the last sbom.OSFallbackTimeout before the deadline in
 // reserve. When it fails or runs out of its own time, scanWithOSFallback runs
 // scan again with the OS analyzers alone until the deadline, so target still
 // gets its OS packages. With the reserve or less left, as in a flare, the
 // application scan and the OS scan get half of that time each.
-func scanWithOSFallback(ctx context.Context, target string, scanOptions sbom.ScanOptions, scan func(context.Context, artifact.Option) (*types.Report, error)) (report *types.Report, osFallback bool, err error) {
+func scanWithOSFallback(ctx context.Context, target string, scanOptions sbom.ScanOptions, scan func(context.Context, artifact.Option) (*types.Report, error)) (report *types.Report, fb fallback, err error) {
 	deadline, ok := ctx.Deadline()
 	if !ok {
 		report, err = scan(ctx, getDefaultArtifactOption(scanOptions))
-		return report, false, err
+		return report, noFallback, err
 	}
 
 	deadlineOption := func(o sbom.ScanOptions) artifact.Option {
@@ -108,7 +108,7 @@ func scanWithOSFallback(ctx context.Context, target string, scanOptions sbom.Sca
 	}
 	if scanOptions.OSOnly() {
 		report, err = scan(ctx, deadlineOption(scanOptions))
-		return report, false, err
+		return report, noFallback, err
 	}
 
 	reserve := sbom.OSFallbackTimeout
@@ -119,20 +119,23 @@ func scanWithOSFallback(ctx context.Context, target string, scanOptions sbom.Sca
 	defer cancel()
 	report, err = scan(appCtx, deadlineOption(scanOptions))
 	if err == nil || ctx.Err() != nil {
-		return report, false, err
+		return report, noFallback, err
 	}
 
 	// Key on the deadline: a scan cut short can fail with an error that
 	// wraps no deadline error.
-	failure := "failed"
+	fb, failure := errorFallback, "failed"
 	if appCtx.Err() == context.DeadlineExceeded {
-		failure = "ran out of time"
+		fb, failure = timeoutFallback, "ran out of time"
 	}
 	log.Warnf("SBOM scan of %s with analyzers %v %s, scanning OS packages only: %v", target, scanOptions.Analyzers, failure, err)
 	osOptions := scanOptions
 	osOptions.Analyzers = []string{OSAnalyzers}
 	report, err = scan(ctx, deadlineOption(osOptions))
-	return report, err == nil, err
+	if err != nil {
+		return report, noFallback, err
+	}
+	return report, fb, nil
 }
 
 // NewCollector returns a new collector
@@ -179,35 +182,35 @@ func GetGlobalCollector(cfg config.Component) (*Collector, error) {
 	return globalCollector, nil
 }
 
-// scanFSTrivyReport scans path and reports whether the report lists the OS
-// packages alone because the application scan failed or ran out of time.
-func (c *Collector) scanFSTrivyReport(ctx context.Context, path string, scanOptions sbom.ScanOptions, removeLayers bool) (*types.Report, bool, error) {
+// scanFSTrivyReport scans path and reports why the report lists the OS
+// packages alone, if it does.
+func (c *Collector) scanFSTrivyReport(ctx context.Context, path string, scanOptions sbom.ScanOptions, removeLayers bool) (*types.Report, fallback, error) {
 	artifactType := ftypes.TypeContainerImage
 	if removeLayers {
 		artifactType = ftypes.TypeFilesystem
 	}
-	report, osFallback, err := scanWithOSFallback(ctx, path, scanOptions, func(ctx context.Context, artifactOption artifact.Option) (*types.Report, error) {
+	report, fb, err := scanWithOSFallback(ctx, path, scanOptions, func(ctx context.Context, artifactOption artifact.Option) (*types.Report, error) {
 		return ddtrivy.ScanRootFS(ctx, artifactOption, trivycache.NewMemoryCache(), path, artifactType)
 	})
 	if err != nil {
-		return nil, false, fmt.Errorf("unable to scan rootfs, err: %w", err)
+		return nil, noFallback, fmt.Errorf("unable to scan rootfs, err: %w", err)
 	}
 
-	return report, osFallback, nil
+	return report, fb, nil
 }
 
 // ScanFilesystem scans the specified directory and logs detailed scan steps.
 func (c *Collector) ScanFilesystem(ctx context.Context, path string, scanOptions sbom.ScanOptions, removeLayers bool) (*Report, error) {
-	trivyReport, osFallback, err := c.scanFSTrivyReport(ctx, path, scanOptions, removeLayers)
+	trivyReport, fb, err := c.scanFSTrivyReport(ctx, path, scanOptions, removeLayers)
 	if err != nil {
 		return nil, fmt.Errorf("unable to marshal report to sbom format, err: %w", err)
 	}
 
-	hash, err := reportHash(trivyReport.Results, osFallback)
+	hash, err := reportHash(trivyReport.Results, fb != noFallback)
 	if err != nil {
 		return nil, err
 	}
-	return c.buildReport(trivyReport, hash, osFallback)
+	return c.buildReport(trivyReport, hash, fb)
 }
 
 // reportHash returns the ID of a filesystem report listing results. The sbom
@@ -243,10 +246,9 @@ func (c *Collector) scan(ctx context.Context, artifact artifact.Artifact, applie
 	return &trivyReport, nil
 }
 
-// buildReport turns trivyReport into a Report with id. osFallback marks a
-// report that lists the OS packages alone because the application scan failed
-// or ran out of time.
-func (c *Collector) buildReport(trivyReport *types.Report, id string, osFallback bool) (*Report, error) {
+// buildReport turns trivyReport into a Report with id. fb tells why the report
+// lists the OS packages alone, if it does.
+func (c *Collector) buildReport(trivyReport *types.Report, id string, fb fallback) (*Report, error) {
 	log.Debugf("Found OS: %+v", trivyReport.Metadata.OS)
 	pkgCount := 0
 	for _, results := range trivyReport.Results {
@@ -257,6 +259,6 @@ func (c *Collector) buildReport(trivyReport *types.Report, id string, osFallback
 	return newReport(id, trivyReport, c.marshaler, reportOptions{
 		dependencies:    c.config.computeDependencies,
 		simplifyBomRefs: c.config.simplifyBomRefs,
-		osFallback:      osFallback,
+		fallback:        fb,
 	})
 }

@@ -91,9 +91,10 @@ func (s *scanRequest) ID() string {
 var _ sbom.ScanRequest = (*scanRequest)(nil)
 
 type mockReport struct {
-	id         string
-	tags       []string
-	osFallback bool
+	id                string
+	tags              []string
+	osFallback        bool
+	osFallbackTimeout bool
 }
 
 // ToCycloneDX returns a mock BOM
@@ -104,6 +105,12 @@ func (m mockReport) ToCycloneDX() *cyclonedx_v1_4.Bom {
 // OSFallback reports whether the report lists the OS packages alone
 func (m mockReport) OSFallback() bool {
 	return m.osFallback
+}
+
+// OSFallbackAfterTimeout reports whether the report lists the OS packages
+// alone because its application scan ran out of time
+func (m mockReport) OSFallbackAfterTimeout() bool {
+	return m.osFallbackTimeout
 }
 
 // ID returns the report ID
@@ -265,28 +272,22 @@ func TestRetryLogic_NotSupported(t *testing.T) {
 }
 
 // TestRetryLogic_OSFallback checks that a scan listing the OS packages alone
-// is delivered and then retried, except the host scan, which waits for its
-// periodic refresh.
+// is delivered, and retried when its application scan failed. One whose
+// application scan ran out of time keeps the OS packages, since a retry would
+// run out of time too.
 func TestRetryLogic_OSFallback(t *testing.T) {
 	for _, tt := range []struct {
 		name        string
 		st          collectors.ScanType
+		timeout     bool
 		wantRetried bool
 	}{
-		{
-			name:        "container image scan",
-			st:          collectors.ContainerImageScanType,
-			wantRetried: true,
-		},
-		{
-			name:        "procfs scan",
-			st:          collectors.ProcfsScanType,
-			wantRetried: true,
-		},
-		{
-			name: "host scan",
-			st:   collectors.HostScanType,
-		},
+		{name: "container image scan after an error", st: collectors.ContainerImageScanType, wantRetried: true},
+		{name: "container image scan after a timeout", st: collectors.ContainerImageScanType, timeout: true},
+		{name: "procfs scan after an error", st: collectors.ProcfsScanType, wantRetried: true},
+		{name: "procfs scan after a timeout", st: collectors.ProcfsScanType, timeout: true},
+		{name: "host scan after an error", st: collectors.HostScanType, wantRetried: true},
+		{name: "host scan after a timeout", st: collectors.HostScanType, timeout: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -317,7 +318,7 @@ func TestRetryLogic_OSFallback(t *testing.T) {
 				collName := "mock"
 				mockCollector := collectors.NewMockCollector()
 				resultCh := make(chan sbom.ScanResult, 1)
-				fallbackResult := sbom.ScanResult{Report: mockReport{id: imageID, osFallback: true}}
+				fallbackResult := sbom.ScanResult{Report: mockReport{id: imageID, osFallback: true, osFallbackTimeout: tt.timeout}}
 				fullResult := sbom.ScanResult{Report: mockReport{id: imageID}}
 				mockCollector.On("Options").Return(sbom.ScanOptions{})
 				mockCollector.On("Scan", mock.Anything, mock.Anything).Return(fallbackResult).Once()

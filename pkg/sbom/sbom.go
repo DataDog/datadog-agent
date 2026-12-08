@@ -144,6 +144,14 @@ func IsOSFallback(report Report) bool {
 	return ok && r.OSFallback()
 }
 
+// IsOSFallbackAfterTimeout reports whether report lists the OS packages alone
+// because its scan with application analyzers ran out of time, which a report
+// tells with an OSFallbackAfterTimeout method.
+func IsOSFallbackAfterTimeout(report Report) bool {
+	r, ok := report.(interface{ OSFallbackAfterTimeout() bool })
+	return ok && r.OSFallbackAfterTimeout()
+}
+
 // ScanOptionsFromConfigForContainers loads the scanning options from the configuration
 func ScanOptionsFromConfigForContainers(cfg config.Component) ScanOptions {
 	return ScanOptions{

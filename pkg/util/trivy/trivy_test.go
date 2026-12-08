@@ -227,7 +227,7 @@ func TestScanWithOSFallback(t *testing.T) {
 		cancel       bool          // cancel the context in the first call
 		scans        []func(context.Context) (*types.Report, error)
 		want         *types.Report
-		wantFallback bool
+		wantFallback fallback
 		wantErr      error
 		wantCalls    []call
 	}{
@@ -267,7 +267,7 @@ func TestScanWithOSFallback(t *testing.T) {
 			timeout:      12 * time.Minute,
 			scans:        []func(context.Context) (*types.Report, error){block, finish(osReport)},
 			want:         osReport,
-			wantFallback: true,
+			wantFallback: timeoutFallback,
 			wantCalls:    []call{{left: 10 * time.Minute, analyzers: app}, {left: 2 * time.Minute, analyzers: osOnly}},
 		},
 		{
@@ -276,7 +276,7 @@ func TestScanWithOSFallback(t *testing.T) {
 			timeout:      12 * time.Minute,
 			scans:        []func(context.Context) (*types.Report, error){blockFail, finish(osReport)},
 			want:         osReport,
-			wantFallback: true,
+			wantFallback: timeoutFallback,
 			wantCalls:    []call{{left: 10 * time.Minute, analyzers: app}, {left: 2 * time.Minute, analyzers: osOnly}},
 		},
 		{
@@ -293,7 +293,7 @@ func TestScanWithOSFallback(t *testing.T) {
 			timeout:      12 * time.Minute,
 			scans:        []func(context.Context) (*types.Report, error){fail(errScan), finish(osReport)},
 			want:         osReport,
-			wantFallback: true,
+			wantFallback: errorFallback,
 			wantCalls:    []call{{left: 10 * time.Minute, analyzers: app}, {left: 12 * time.Minute, analyzers: osOnly}},
 		},
 		{
@@ -327,7 +327,7 @@ func TestScanWithOSFallback(t *testing.T) {
 			timeout:      2*time.Minute + 10*time.Second,
 			scans:        []func(context.Context) (*types.Report, error){block, finish(osReport)},
 			want:         osReport,
-			wantFallback: true,
+			wantFallback: timeoutFallback,
 			wantCalls:    []call{{left: 10 * time.Second, analyzers: app}, {left: 2 * time.Minute, analyzers: osOnly}},
 		},
 		{
@@ -344,7 +344,7 @@ func TestScanWithOSFallback(t *testing.T) {
 			timeout:      2 * time.Minute,
 			scans:        []func(context.Context) (*types.Report, error){block, finish(osReport)},
 			want:         osReport,
-			wantFallback: true,
+			wantFallback: timeoutFallback,
 			wantCalls:    []call{{left: time.Minute, analyzers: app}, {left: time.Minute, analyzers: osOnly}},
 		},
 		{
@@ -361,7 +361,7 @@ func TestScanWithOSFallback(t *testing.T) {
 			timeout:      time.Minute,
 			scans:        []func(context.Context) (*types.Report, error){block, finish(osReport)},
 			want:         osReport,
-			wantFallback: true,
+			wantFallback: timeoutFallback,
 			wantCalls:    []call{{left: 30 * time.Second, analyzers: app}, {left: 30 * time.Second, analyzers: osOnly}},
 		},
 		{
@@ -370,7 +370,7 @@ func TestScanWithOSFallback(t *testing.T) {
 			timeout:      10 * time.Second,
 			scans:        []func(context.Context) (*types.Report, error){block, finish(osReport)},
 			want:         osReport,
-			wantFallback: true,
+			wantFallback: timeoutFallback,
 			wantCalls:    []call{{left: 5 * time.Second, analyzers: app}, {left: 5 * time.Second, analyzers: osOnly}},
 		},
 	}
@@ -387,7 +387,7 @@ func TestScanWithOSFallback(t *testing.T) {
 
 				var calls []call
 				var options []artifact.Option
-				report, osFallback, err := scanWithOSFallback(ctx, "target", sbom.ScanOptions{Analyzers: tt.analyzers}, func(ctx context.Context, option artifact.Option) (*types.Report, error) {
+				report, fb, err := scanWithOSFallback(ctx, "target", sbom.ScanOptions{Analyzers: tt.analyzers}, func(ctx context.Context, option artifact.Option) (*types.Report, error) {
 					var left time.Duration
 					if deadline, ok := ctx.Deadline(); ok {
 						left = time.Until(deadline)
@@ -404,7 +404,7 @@ func TestScanWithOSFallback(t *testing.T) {
 				})
 
 				assert.Equal(t, tt.want, report)
-				assert.Equal(t, tt.wantFallback, osFallback, "OS fallback")
+				assert.Equal(t, tt.wantFallback, fb, "OS fallback")
 				if tt.wantErr != nil {
 					assert.ErrorIs(t, err, tt.wantErr)
 				} else {
@@ -515,12 +515,13 @@ func TestReportHash(t *testing.T) {
 }
 
 // TestReportOSFallback checks that a report built from a fallback tells so,
-// and carries the metadata property for the readers of the SBOM.
+// and why, and carries the metadata property for the readers of the SBOM.
 func TestReportOSFallback(t *testing.T) {
-	for _, osFallback := range []bool{false, true} {
-		report, err := newReport("id", &types.Report{ArtifactName: "root", ArtifactType: ftypes.TypeFilesystem}, cyclonedx.NewMarshaler(""), reportOptions{osFallback: osFallback})
+	for _, fb := range []fallback{noFallback, errorFallback, timeoutFallback} {
+		report, err := newReport("id", &types.Report{ArtifactName: "root", ArtifactType: ftypes.TypeFilesystem}, cyclonedx.NewMarshaler(""), reportOptions{fallback: fb})
 		require.NoError(t, err)
-		assert.Equal(t, osFallback, report.OSFallback())
+		assert.Equal(t, fb != noFallback, report.OSFallback(), "fallback %d", fb)
+		assert.Equal(t, fb == timeoutFallback, report.OSFallbackAfterTimeout(), "fallback %d", fb)
 
 		var values []string
 		for _, property := range report.ToCycloneDX().GetMetadata().GetProperties() {
@@ -528,7 +529,7 @@ func TestReportOSFallback(t *testing.T) {
 				values = append(values, property.GetValue())
 			}
 		}
-		if osFallback {
+		if fb != noFallback {
 			assert.Equal(t, []string{"true"}, values)
 		} else {
 			assert.Empty(t, values)
