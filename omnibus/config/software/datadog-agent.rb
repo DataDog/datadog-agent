@@ -227,7 +227,7 @@ build do
   # System-probe
   if sysprobe_enabled? || osx_target? || (windows_target? && do_windows_sysprobe != "")
     if linux_target?
-      command "bazel run #{omnibazel_flags} #{host_distribution} --//bazel/rules/ebpf:package_minimized_btfs=true -- //packages/agent/product:install_system_probe_install_dir --destdir=#{install_dir}", env: env, :live_stream => Omnibus.logger.live_stream(:info)
+      command "bazel run #{omnibazel_flags} #{host_distribution} --//bazel/rules/ebpf:package_minimized_btfs=true //packages/agent/product:install_system_probe -- --destdir=\"#{install_dir}\"", env: env, :live_stream => Omnibus.logger.live_stream(:info)
       # //cmd/system-probe does not yet wire E2E coverage instrumentation (-cover / e2ecoverage).
       if ENV['E2E_COVERAGE_PIPELINE'] == 'true'
         # build-sysprobe-binary does not build the archive, the gitignored runtime files, or the embedded kernelbugs objects.
@@ -253,9 +253,8 @@ build do
       else
         copy "bin/system-probe/system-probe", "#{install_dir}/embedded/bin"
       end
+      command "bazel run #{omnibazel_flags} #{host_distribution} //packages/agent/product:install_system_probe -- --destdir=\"#{install_dir}\"", env: env
     end
-
-    command "bazel run #{omnibazel_flags} #{host_distribution} //packages/agent/product:install_system_probe -- --destdir=\"#{install_dir}\"", env: env
   end
 
   # sd-agent (service discovery agent)

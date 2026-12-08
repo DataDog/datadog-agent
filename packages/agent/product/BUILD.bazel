@@ -300,7 +300,11 @@ pkg_filegroup(
 # Temporary during omnibus migration.
 pkg_install(
     name = "install_system_probe",
-    srcs = [":system_probe_files"],
+    srcs = [":system_probe_files"] + select({
+        "@platforms//os:linux": [":system_probe_install_dir_files"],
+        "//conditions:default": [],
+    }),
+    destdir_flag = "//:install_dir",
     visibility = ["//visibility:public"],
 )
 
@@ -385,11 +389,4 @@ pkg_filegroup(
         "//bazel/rules/ebpf:package_minimized_btfs_linux": [":system_probe_minimized_btfs"],
         "//conditions:default": [],
     }),
-)
-
-pkg_install(
-    name = "install_system_probe_install_dir",
-    srcs = [":system_probe_install_dir_files"],
-    destdir_flag = "//:install_dir",
-    target_compatible_with = ["@platforms//os:linux"],
 )
