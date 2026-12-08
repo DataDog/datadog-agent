@@ -29,7 +29,10 @@ check configs. The check lives in `pkg/collector/sharedlibrary/rustchecks/checks
 ## RC scenarios
 
 Each file in `test/new-e2e/tests/data-security/fixtures/rc/scenarios/` is one scenario: the RC
-payload, the expected apply state and the flare checks. `TestDataSecurityPostgresScanRC` runs them.
+payload, the expected apply state and the flare checks. `TestDataSecurityPostgresScanRC` runs them
+against a `postgres` integration, and `TestDataSecurityMysqlScanRC` runs those in
+`fixtures/rc/mysql/scenarios/` against a `mysql` one. Both go through `runRCScenarios` in
+`scan_harness.go`. `apply_state: unsubscribed` records a host where the provider never subscribes.
 
 ## Validation
 
