@@ -37,14 +37,6 @@ type TestPackageConfig struct {
 // PackageOption is an optional function parameter type for the Datadog Installer
 type PackageOption func(*TestPackageConfig) error
 
-// WithAuthentication uses a specific authentication for a Registry to install the package.
-func WithAuthentication(auth string) PackageOption {
-	return func(params *TestPackageConfig) error {
-		params.Auth = auth
-		return nil
-	}
-}
-
 // WithRegistry uses a specific Registry from where to install the package.
 func WithRegistry(registryURL string) PackageOption {
 	return func(params *TestPackageConfig) error {
@@ -57,14 +49,6 @@ func WithRegistry(registryURL string) PackageOption {
 func WithVersion(version string) PackageOption {
 	return func(params *TestPackageConfig) error {
 		params.Version = version
-		return nil
-	}
-}
-
-// WithAlias specifies the package's alias.
-func WithAlias(alias string) PackageOption {
-	return func(params *TestPackageConfig) error {
-		params.Alias = alias
 		return nil
 	}
 }

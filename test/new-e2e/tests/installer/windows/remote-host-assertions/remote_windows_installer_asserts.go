@@ -64,13 +64,6 @@ type RemoteWindowsInstallerPackageAssertions struct {
 	name string
 }
 
-// WithStableVersionEqual verifies the stable version of a package matches what's expected.
-func (d *RemoteWindowsInstallerPackageAssertions) WithStableVersionEqual(version string) *RemoteWindowsInstallerPackageAssertions {
-	d.context.T().Helper()
-	d.require.Equal(version, d.status.Packages.States[d.name].Stable, "expected matching stable version for package %s", d.name)
-	return d
-}
-
 // WithExperimentVersionEqual verifies the experiment version of a package matches what's expected.
 func (d *RemoteWindowsInstallerPackageAssertions) WithExperimentVersionEqual(version string) *RemoteWindowsInstallerPackageAssertions {
 	d.context.T().Helper()

@@ -42,11 +42,9 @@ type DatadogInstallerRunner interface {
 	InstallPackage(packageName string, opts ...installer.PackageOption) (string, error)
 	InstallExperiment(packageName string, opts ...installer.PackageOption) (string, error)
 	RemovePackage(packageName string) (string, error)
-	RemoveExperiment(packageName string) (string, error)
 	Status() (string, error)
 	Purge() (string, error)
 	GarbageCollect() (string, error)
-	SetConfigExperiment(config ConfigExperiment) (string, error)
 	StartConfigExperiment(packageName string, config ConfigExperiment) (string, error)
 	PromoteConfigExperiment(packageName string) (string, error)
 	StopConfigExperiment(packageName string) (string, error)
@@ -221,11 +219,6 @@ func (d *DatadogInstaller) InstallExperiment(packageName string, opts ...install
 // RemovePackage requests that the Datadog Installer removes a package on the remote host.
 func (d *DatadogInstaller) RemovePackage(packageName string) (string, error) {
 	return d.execute("remove " + packageName)
-}
-
-// RemoveExperiment requests that the Datadog Installer removes a package on the remote host.
-func (d *DatadogInstaller) RemoveExperiment(packageName string) (string, error) {
-	return d.execute("remove-experiment " + packageName)
 }
 
 // Status returns the status provided by the running daemon
@@ -454,14 +447,6 @@ func WithName(name string) PackageOption {
 	}
 }
 
-// WithAuthentication uses a specific authentication for a Registry to install the package.
-func WithAuthentication(auth string) PackageOption {
-	return func(params *TestPackageConfig) error {
-		params.Auth = auth
-		return nil
-	}
-}
-
 // WithRegistry uses a specific Registry from where to install the package.
 func WithRegistry(registryURL string) PackageOption {
 	return func(params *TestPackageConfig) error {
@@ -474,14 +459,6 @@ func WithRegistry(registryURL string) PackageOption {
 func WithVersion(version string) PackageOption {
 	return func(params *TestPackageConfig) error {
 		params.Version = version
-		return nil
-	}
-}
-
-// WithAlias specifies the package's alias.
-func WithAlias(alias string) PackageOption {
-	return func(params *TestPackageConfig) error {
-		params.Alias = alias
 		return nil
 	}
 }
@@ -602,24 +579,6 @@ func WithDevEnvOverrides(prefix string) PackageOption {
 		}
 		return applyOCIEnvOverrides(prefix, params)
 	}
-}
-
-// SetConfigExperiment sets the config catalog for the Datadog Installer daemon.
-func (d *DatadogInstaller) SetConfigExperiment(config ConfigExperiment) (string, error) {
-	// Convert ConfigExperiment to installerConfig format
-	installerConfig := map[string]interface{}{
-		config.ID: map[string]interface{}{
-			"deployment_id":   config.ID,
-			"file_operations": convertFilesToOperations(config.Files),
-		},
-	}
-	serializedConfig, err := json.Marshal(installerConfig)
-	if err != nil {
-		return "", err
-	}
-	// Escape quotes in the JSON string to handle PowerShell quoting properly
-	configStr := strings.ReplaceAll(string(serializedConfig), `"`, `\"`)
-	return d.execute(fmt.Sprintf("daemon set-config-catalog '%s'", configStr))
 }
 
 // StartConfigExperiment starts a config experiment using the provided InstallerConfig through the daemon.

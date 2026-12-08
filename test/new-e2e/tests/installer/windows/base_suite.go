@@ -638,34 +638,6 @@ func (s *BaseSuite) collectProcdumps(ps *windowscommon.ProcdumpSession) {
 	}
 }
 
-// InstallWithXperf installs the MSI with xperf tracing to diagnose service startup issues.
-// This wraps the MSI installation with performance tracing and service status checking.
-//
-// Usage:
-//
-//	s.InstallWithXperf(
-//	    installerwindows.WithMSILogFile("install.log"),
-//	)
-//
-// The xperf trace will be collected automatically if the test fails.
-func (s *BaseSuite) InstallWithXperf(opts ...MsiOption) {
-	s.T().Helper()
-
-	s.T().Log("Starting xperf tracing")
-	s.startxperf()
-	defer s.collectxperf()
-
-	s.T().Log("Installing MSI")
-	err := s.Installer().Install(opts...)
-	s.Require().NoError(err, "MSI installation failed")
-
-	s.T().Log("Checking agent service status after MSI installation")
-	err = s.WaitForAgentService("Running")
-	s.Require().NoError(err, "Agent service status check failed")
-
-	s.T().Log("MSI installation and service startup completed successfully")
-}
-
 // InstallWithDiagnostics installs the MSI with comprehensive diagnostics collection:
 // - xperf tracing for system-wide performance analysis
 // - procdump collection to capture agent memory dump if it crashes during startup

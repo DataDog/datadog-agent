@@ -299,25 +299,6 @@ func (h *Host) WaitForProcessesRunning(t *testing.T, names ...string) {
 	}
 }
 
-// WaitForUnitActivating waits for a systemd unit to be activating
-func (h *Host) WaitForUnitActivating(t *testing.T, units ...string) {
-	for _, unit := range units {
-		assert.Eventually(t, func() bool {
-			_, err := h.remote.Execute(fmt.Sprintf("grep -q \"Active: activating\" <(sudo systemctl status %s)", unit))
-			return err == nil
-		},
-			time.Second*90,
-			time.Second*2,
-			"unit %s did not become activating. installer logs:\n%s\n\ninstaller exp logs:\n%sunit %s logs:\n%s",
-			unit,
-			h.remote.MustExecute("sudo journalctl -xeu datadog-installer"),
-			h.remote.MustExecute("sudo journalctl -xeu datadog-installer-exp"),
-			unit,
-			h.remote.MustExecute("sudo journalctl -xeu "+unit),
-		)
-	}
-}
-
 // WaitForUnitExited waits for a systemd unit to exit with a specific exit code
 func (h *Host) WaitForUnitExited(t *testing.T, exitCode int, units ...string) {
 	for _, unit := range units {
@@ -352,16 +333,6 @@ func (h *Host) WaitForTraceAgentSocketReady() {
 	}, 30*time.Second, 1*time.Second, "trace agent did not become ready")
 }
 
-// BootstrapperVersion returns the version of the bootstrapper on the host.
-func (h *Host) BootstrapperVersion() string {
-	return strings.TrimSpace(h.remote.MustExecute("sudo datadog-bootstrap version"))
-}
-
-// InstallerVersion returns the version of the installer on the host.
-func (h *Host) InstallerVersion() string {
-	return strings.TrimSpace(h.remote.MustExecute("sudo datadog-installer version"))
-}
-
 // AgentStableVersion returns the stable version of the agent on the host.
 func (h *Host) AgentStableVersion() string {
 	path := strings.TrimSpace(h.remote.MustExecute(`readlink /opt/datadog-packages/datadog-agent/stable`))
@@ -392,11 +363,6 @@ func (h *Host) AssertPackageNotInstalledByInstaller(pkgs ...string) {
 			}
 		}
 	}
-}
-
-// AgentRuntimeConfig returns the runtime agent config on the host.
-func (h *Host) AgentRuntimeConfig() (string, error) {
-	return h.remote.Execute("sudo -u dd-agent datadog-agent config --all")
 }
 
 // AssertPackageVersion checks if a package is installed with the correct version
@@ -816,22 +782,6 @@ func (s *State) AssertGroupExists(groupName string) {
 	assert.Fail(s.t, "group does not exist", groupName)
 }
 
-// AssertUserHasGroup asserts that a user has a group on the host.
-func (s *State) AssertUserHasGroup(userName, groupName string) {
-	for _, user := range s.Users {
-		if user.Username == userName {
-			for _, group := range s.Groups {
-				if group.Name == groupName {
-					if user.Gid == group.Gid {
-						return
-					}
-				}
-			}
-		}
-	}
-	assert.Fail(s.t, "user does not have group", userName, groupName)
-}
-
 // evalSymlinkPath resolves the absolute path, resolving symlinks
 func evalSymlinkPath(path string, fs map[string]FileInfo) string {
 	// Normalize the path to clean up any .. or .
@@ -1001,15 +951,6 @@ func (s *State) AssertUnitsNotLoaded(names ...string) {
 	}
 }
 
-// AssertUnitsNotEnabled asserts that a systemd unit is not enabled
-func (s *State) AssertUnitsNotEnabled(names ...string) {
-	for _, name := range names {
-		unit, ok := s.Units[name]
-		assert.True(s.t, ok, "unit %v is enabled", name)
-		assert.Equal(s.t, "disabled", unit.Enabled, "unit %v is enabled", name)
-	}
-}
-
 // AssertUnitsDead asserts that a systemd unit is not running.
 func (s *State) AssertUnitsDead(names ...string) {
 	for _, name := range names {
@@ -1031,35 +972,6 @@ func (s *State) AssertProcessesLoaded(names ...string) {
 		name := processName(name)
 		_, ok := s.Processes[name]
 		assert.True(s.t, ok, "process %v is not loaded", name)
-	}
-}
-
-// AssertProcessesNotLoaded asserts that processes are not loaded (registered) by procmgr.
-func (s *State) AssertProcessesNotLoaded(names ...string) {
-	for _, name := range names {
-		name := processName(name)
-		_, ok := s.Processes[name]
-		assert.False(s.t, ok, "process %v is loaded", name)
-	}
-}
-
-// AssertProcessesEnabled asserts that processes are configured to auto-start under procmgr.
-func (s *State) AssertProcessesEnabled(names ...string) {
-	for _, name := range names {
-		name := processName(name)
-		process, ok := s.Processes[name]
-		assert.True(s.t, ok, "process %v is not loaded", name)
-		assert.True(s.t, process.AutoStart, "process %v is not enabled (auto_start)", name)
-	}
-}
-
-// AssertProcessesNotEnabled asserts that processes are loaded but not configured to auto-start.
-func (s *State) AssertProcessesNotEnabled(names ...string) {
-	for _, name := range names {
-		name := processName(name)
-		process, ok := s.Processes[name]
-		assert.True(s.t, ok, "process %v is not loaded", name)
-		assert.False(s.t, process.AutoStart, "process %v is enabled (auto_start)", name)
 	}
 }
 
