@@ -37,6 +37,7 @@ typedef struct {
     __u16 chosen_version;
     __u16 cipher_suite;
     __u8  offered_versions;
+    __u8  _pad; // explicit padding so Go map decoding matches the C size
     // TLS 1.3 key exchange group from the ServerHello key_share extension
     __u16 key_exchange_group;
 } tls_info_t;
@@ -72,6 +73,7 @@ typedef struct {
     __u8 flags;
     __u8 direction;
     tls_info_t tls_tags;
+    __u8 _pad[2]; // explicit padding so Go map decoding matches the C size
     __u32 cert_id;
 } conn_stats_ts_t;
 

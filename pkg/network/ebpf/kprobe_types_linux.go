@@ -45,7 +45,7 @@ type ConnStats struct {
 	Flags          uint8
 	Direction      uint8
 	Tls_tags       TLSTags
-	Pad_cgo_0      [2]byte
+	X_pad          [2]uint8
 	Cert_id        uint32
 }
 type Conn struct {
@@ -113,7 +113,7 @@ type TLSTags struct {
 	Chosen_version     uint16
 	Cipher_suite       uint16
 	Offered_versions   uint8
-	Pad_cgo_0          [1]byte
+	X_pad              uint8
 	Key_exchange_group uint16
 }
 type TLSTagsWrapper struct {
