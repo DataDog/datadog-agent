@@ -60,6 +60,8 @@ type fakeObserverComponent struct {
 	scopedConfig      severityeventsdef.SeverityEventsConfiguration
 	scopedListener    severityeventsdef.ScopedSeverityEventListener
 	scopedInitial     []severityeventsdef.ScopedSeverityEvent
+	watchCalls        []severityeventsdef.ScopeKey
+	unwatchCalls      []severityeventsdef.ScopeKey
 }
 
 func (f *fakeObserverComponent) GetHandle(string) observerdef.Handle { return nil }
@@ -104,9 +106,13 @@ func (f *fakeObserverComponent) SubscribeScopedSeverityEvents(cfg severityevents
 	}, nil
 }
 
-func (f *fakeObserverComponent) WatchScope(_ severityeventsdef.ScopeKey) {}
+func (f *fakeObserverComponent) WatchScope(key severityeventsdef.ScopeKey) {
+	f.watchCalls = append(f.watchCalls, key)
+}
 
-func (f *fakeObserverComponent) UnwatchScope(_ severityeventsdef.ScopeKey) {}
+func (f *fakeObserverComponent) UnwatchScope(key severityeventsdef.ScopeKey) {
+	f.unwatchCalls = append(f.unwatchCalls, key)
+}
 
 func (f *fakeObserverComponent) advance(sec int64, level severityeventsdef.SeverityLevel) {
 	f.dispatcher.Advance(sec, level)
@@ -418,4 +424,58 @@ func BenchmarkCurrentForScopeActive(b *testing.B) {
 	for b.Loop() {
 		_, _ = comp.CurrentForScope(getScope)
 	}
+}
+
+func TestAcquireScopeRefCountingAndPreStartReplay(t *testing.T) {
+	lc := compdef.NewTestLifecycle(t)
+	obs := &fakeObserverComponent{}
+	cfg := config.NewMockWithOverrides(t, map[string]interface{}{
+		anomalydetectionconfig.SmartSeverityProfilesEnabledConfigKey:   true,
+		anomalydetectionconfig.SmartSeverityProfilesOptInOnlyConfigKey: true,
+	})
+	provides, err := NewComponent(Requires{
+		Lifecycle: lc,
+		Config:    cfg,
+		Observer:  option.New[observerdef.Component](obs),
+		Log:       noopLogComponent{},
+	})
+	require.NoError(t, err)
+
+	checkoutKey := severityeventsdef.ScopeKeyForService("checkout")
+	billingKey := severityeventsdef.ScopeKeyForService("billing")
+
+	// Key 0 is a no-op.
+	provides.Comp.AcquireScope(0)()
+	assert.Empty(t, obs.watchCalls)
+	assert.Empty(t, obs.unwatchCalls)
+
+	// Acquire before OnStart is replayed when OnStart runs.
+	releasePre := provides.Comp.AcquireScope(billingKey)
+	assert.Empty(t, obs.watchCalls)
+
+	require.NoError(t, lc.Start(context.Background()))
+	assert.Equal(t, []severityeventsdef.ScopeKey{billingKey}, obs.watchCalls)
+	assert.NotNil(t, obs.scopedListener, "opt_in_only should auto-enable scoped listener")
+
+	// Multiple containers for the same service share one WatchScope/UnwatchScope pair.
+	release1 := provides.Comp.AcquireScope(checkoutKey)
+	release2 := provides.Comp.AcquireScope(checkoutKey)
+	assert.Equal(t, []severityeventsdef.ScopeKey{billingKey, checkoutKey}, obs.watchCalls)
+
+	release1()
+	assert.Empty(t, obs.unwatchCalls)
+
+	// Double-release is idempotent and does not unwatch early or twice.
+	release1()
+	assert.Empty(t, obs.unwatchCalls)
+
+	release2()
+	assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey}, obs.unwatchCalls)
+	release2()
+	assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey}, obs.unwatchCalls)
+
+	releasePre()
+	assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey, billingKey}, obs.unwatchCalls)
+
+	require.NoError(t, lc.Stop(context.Background()))
 }
