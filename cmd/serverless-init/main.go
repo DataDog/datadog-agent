@@ -574,7 +574,7 @@ func setup(
 	}
 
 	traceTags := serverlessInitTag.MakeTraceAgentTags(tagConfig.Tags)
-	traceAgent := setupTraceAgent(traceTags, tagConfig.ConfiguredTags, tagger, origin)
+	traceAgent := setupTraceAgent(traceTags, tagConfig.FunctionTags, tagger, origin)
 
 	metricAgent := metrics.New(demux, metricTags)
 
@@ -633,6 +633,10 @@ func setup(
 type tagConfiguration struct {
 	ConfiguredTags []string // tags derived from DD_TAGS and DD_EXTRA_TAGS
 
+	// tags derived from DD_TAGS and DD_EXTRA_TAGS, plus env, service, and version, sorted.
+	// sent with traces as function tags, which usage attribution reads.
+	FunctionTags []string
+
 	// tags derived from DD_TAGS and DD_EXTRA_TAGS, service, env, version, and tags derived from cloud service.
 	// for use on dogstatsd metrics, legacy enhanced metrics, logs, and traces.
 	Tags                    map[string]string
@@ -651,6 +655,9 @@ func configureTags(cloudService cloudservice.CloudService) tagConfiguration {
 	cloudTags := cloudService.GetTags()
 
 	tags := serverlessTag.MergeWithOverwrite(baseTags, configuredTagsMap, cloudTags)
+
+	functionTags := serverlessTag.MapToArray(serverlessTag.MergeWithOverwrite(baseTags, configuredTagsMap))
+	slices.Sort(functionTags)
 
 	serverlessInitTag.SetVersionMode(tags, modeConf.TagVersionMode)
 
@@ -676,6 +683,7 @@ func configureTags(cloudService cloudservice.CloudService) tagConfiguration {
 
 	return tagConfiguration{
 		ConfiguredTags:          configuredTags,
+		FunctionTags:            functionTags,
 		Tags:                    tags,
 		EnhancedMetricTags:      enhancedMetricTags,
 		EnhancedUsageMetricTags: enhancedUsageMetricTags,
@@ -699,25 +707,7 @@ var serverlessProfileTags = []string{
 	"_dd.origin",
 }
 
-// withUnifiedServiceTags appends env, service, and version from DD_ENV, DD_SERVICE, and
-// DD_VERSION to the configured tags, unless DD_TAGS or DD_EXTRA_TAGS already set that key.
-// Usage attribution reads these as function tags, so without this a DD_ENV-only setup
-// shows up as untagged.
-func withUnifiedServiceTags(configuredTags []string, baseTags map[string]string) []string {
-	result := slices.Clone(configuredTags)
-	configuredMap := serverlessTag.ArrayToMap(configuredTags)
-	for _, key := range unifiedServiceTagKeys {
-		if _, ok := configuredMap[key]; ok {
-			continue
-		}
-		if value, ok := baseTags[key]; ok {
-			result = append(result, key+":"+value)
-		}
-	}
-	return result
-}
-
-func setupTraceAgent(tags map[string]string, configuredTags []string, tagger tagger.Component, origin string) trace.ServerlessTraceAgent {
+func setupTraceAgent(tags map[string]string, functionTagList []string, tagger tagger.Component, origin string) trace.ServerlessTraceAgent {
 	profileTags := make(map[string]string)
 	for _, serverlessProfileTag := range serverlessProfileTags {
 		if value, ok := tags[serverlessProfileTag]; ok {
@@ -742,7 +732,7 @@ func setupTraceAgent(tags map[string]string, configuredTags []string, tagger tag
 	// rather than here because the AAS extension shares the same gate but doesn't go
 	// through StartServerlessTraceAgent. Treat that block as serverless-only despite
 	// its location in shared trace-agent config code.
-	functionTags := strings.Join(withUnifiedServiceTags(configuredTags, serverlessInitTag.GetBaseTagsMap()), ",")
+	functionTags := strings.Join(functionTagList, ",")
 	traceAgent := trace.StartServerlessTraceAgent(trace.StartServerlessTraceAgentArgs{
 		Enabled:               pkgconfigsetup.Datadog().GetBool("apm_config.enabled"),
 		LoadConfig:            &trace.LoadConfig{Path: datadogConfigPath, Tagger: tagger},

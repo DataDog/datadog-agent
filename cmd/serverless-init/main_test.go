@@ -77,6 +77,10 @@ func TestTagsSetup(t *testing.T) {
 	assert.ElementsMatch(t, slices.Concat(tagConfig.ConfiguredTags, baseTags, serverlessTag.MapToArray(cloudServiceEnhancedMetricTags), enhancedMetricVersionTags), serverlessTag.MapToArray(tagConfig.EnhancedMetricTags))
 	// The usage metric gets env, service, and version, but not other configured tags.
 	assert.ElementsMatch(t, slices.Concat(baseTags, serverlessTag.MapToArray(cloudServiceEnhancedUsageMetricTags), enhancedMetricVersionTags), serverlessTag.MapToArray(tagConfig.EnhancedUsageMetricTags))
+	// Function tags on traces get configured tags plus env, service, and version, sorted.
+	expectedFunctionTags := slices.Concat(tagConfig.ConfiguredTags, baseTags)
+	slices.Sort(expectedFunctionTags)
+	assert.Equal(t, expectedFunctionTags, tagConfig.FunctionTags)
 }
 
 // TestApplyCloudServiceOverrides verifies that AWS Lambda MicroVM keeps the 1ms
@@ -294,23 +298,4 @@ func TestLoadEarlyConfigAppliesEnvProxy(t *testing.T) {
 	proxyURL, err = transport.Proxy(noProxyReq)
 	require.NoError(t, err)
 	assert.Nil(t, proxyURL, "hosts in DD_PROXY_NO_PROXY must bypass the proxy")
-}
-
-func TestWithUnifiedServiceTags(t *testing.T) {
-	base := map[string]string{"env": "prod", "service": "svc", "version": "1.0"}
-
-	t.Run("adds env, service, and version from base tags", func(t *testing.T) {
-		got := withUnifiedServiceTags([]string{"team:sre"}, base)
-		assert.ElementsMatch(t, []string{"team:sre", "env:prod", "service:svc", "version:1.0"}, got)
-	})
-
-	t.Run("configured tags take precedence", func(t *testing.T) {
-		got := withUnifiedServiceTags([]string{"env:staging", "team:sre"}, base)
-		assert.ElementsMatch(t, []string{"env:staging", "team:sre", "service:svc", "version:1.0"}, got)
-	})
-
-	t.Run("nothing to add", func(t *testing.T) {
-		got := withUnifiedServiceTags([]string{"team:sre"}, map[string]string{})
-		assert.Equal(t, []string{"team:sre"}, got)
-	})
 }
