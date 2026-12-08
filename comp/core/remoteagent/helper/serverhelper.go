@@ -64,6 +64,25 @@ type UnimplementedRemoteAgentServer struct {
 	queryTimeout           time.Duration
 }
 
+// processServer is this process's started remote agent server, whose RAR session other clients reuse.
+var (
+	processServerMu sync.RWMutex
+	processServer   *UnimplementedRemoteAgentServer
+)
+
+// ProcessSessionID returns this process's RAR session ID, "" while registering, and false without a server.
+func ProcessSessionID() (sessionID string, ok bool) {
+	processServerMu.RLock()
+	server := processServer
+	processServerMu.RUnlock()
+	if server == nil {
+		return "", false
+	}
+	server.sessionIDMutex.RLock()
+	defer server.sessionIDMutex.RUnlock()
+	return server.sessionID, true
+}
+
 // NewUnimplementedRemoteAgentServer creates a new unimplemented remote agent server
 func NewUnimplementedRemoteAgentServer(ipcComp ipc.Component, log log.Component, config config.Component, lc compdef.Lifecycle, agentIpcAddress string, agentFlavor string, displayName string) (*UnimplementedRemoteAgentServer, error) {
 	// Validate the agentFlavor and displayName
@@ -176,6 +195,10 @@ func NewUnimplementedRemoteAgentServer(ipcComp ipc.Component, log log.Component,
 func (s *UnimplementedRemoteAgentServer) Start() {
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 
+	processServerMu.Lock()
+	processServer = s
+	processServerMu.Unlock()
+
 	// Get the services from the gRPC server
 	for serviceName := range s.grpcServer.GetServiceInfo() {
 		s.services = append(s.services, serviceName)
@@ -259,6 +282,12 @@ func (s *UnimplementedRemoteAgentServer) Start() {
 }
 
 func (s *UnimplementedRemoteAgentServer) stop() {
+	processServerMu.Lock()
+	if processServer == s {
+		processServer = nil
+	}
+	processServerMu.Unlock()
+
 	s.cancel()
 	s.wg.Wait()
 	if s.cleanupSocketPath != "" {

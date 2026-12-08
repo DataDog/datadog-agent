@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -20,6 +21,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/api/security/cert"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/configstreambootstrap"
+	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 	pkglog "github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -173,7 +175,7 @@ func TestLoadIPCCertWaitsForCoreAgent(t *testing.T) {
 		_ = os.WriteFile(certPath, staged, 0600)
 	}()
 
-	clientTLS, err := loadIPCCert(certPath, 10*time.Second, 10*time.Millisecond, pkglog.NewWrapper(2))
+	clientTLS, err := loadIPCCert(context.Background(), certPath, 10*time.Second, 10*time.Millisecond, pkglog.NewWrapper(2))
 	<-done
 	require.NoError(t, err)
 	require.NotNil(t, clientTLS)
@@ -184,7 +186,7 @@ func TestLoadIPCCertTimesOut(t *testing.T) {
 	timeout := 100 * time.Millisecond
 
 	start := time.Now()
-	_, err := loadIPCCert(
+	_, err := loadIPCCert(context.Background(),
 		filepath.Join(dir, "absent_cert.pem"),
 		timeout, 10*time.Millisecond, pkglog.NewWrapper(2),
 	)
@@ -192,4 +194,44 @@ func TestLoadIPCCertTimesOut(t *testing.T) {
 	require.ErrorContains(t, err, "load IPC certificate")
 	// It waited rather than failing on the first read, which is what got containers restarted.
 	require.GreaterOrEqual(t, time.Since(start), timeout)
+}
+
+func TestWaitForIPCCertOutlastsACoreAgentThatStartsLate(t *testing.T) {
+	dir := t.TempDir()
+	certPath := filepath.Join(dir, "ipc_cert.pem")
+	staged := filepath.Join(t.TempDir(), "ipc_cert.pem")
+	writeIPCCert(t, staged)
+	cert, err := os.ReadFile(staged)
+	require.NoError(t, err)
+
+	synctest.Test(t, func(t *testing.T) {
+		// The core Agent writes the certificate only after several wait rounds have timed out.
+		go func() {
+			time.Sleep(5 * time.Minute)
+			_ = os.WriteFile(certPath, cert, 0600)
+		}()
+
+		clientTLS, err := waitForIPCCert(context.Background(), certPath, time.Minute, pkglog.NewWrapper(2))
+		require.NoError(t, err)
+		require.NotNil(t, clientTLS)
+	})
+}
+
+func TestUpdateWithoutASettingForcesAResyncInsteadOfPanicking(t *testing.T) {
+	configstreambootstrap.ResetGlobalConfig(t)
+	for _, shadow := range []bool{false, true} {
+		c := newTestConsumer(t)
+		c.shadow = shadow
+		c.lastSeqID.Store(5)
+		update := func(seqID int32) *pb.ConfigEvent {
+			return &pb.ConfigEvent{Event: &pb.ConfigEvent_Update{Update: &pb.ConfigUpdate{SequenceId: seqID}}}
+		}
+
+		// Stale: dropped like any stale update.
+		require.NoError(t, c.handleConfigEvent(update(5)), "shadow=%v", shadow)
+		// A sequence gap: the usual discontinuity error, which makes the stream resync.
+		require.ErrorContains(t, c.handleConfigEvent(update(9)), "seq_id discontinuity", "shadow=%v", shadow)
+		// In sequence but malformed: also an error, so the stream resyncs.
+		require.ErrorContains(t, c.handleConfigEvent(update(6)), "carries no setting", "shadow=%v", shadow)
+	}
 }
