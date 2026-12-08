@@ -8,12 +8,8 @@ applies that patch to the original raw Pod. Fields unknown to the Kubernetes cli
 are absent from both snapshots, so their absence alone does not generate removals.
 This covers fields from newer Kubernetes versions as well as custom Kubernetes forks.
 
-Init containers are reconciled separately by name. List changes use explicit
-insertions, moves, and removals, followed by typed field diffs for matched
-containers at their final indexes. This preserves the original raw elements,
-including unknown fields, when APM SSI or other webhooks prepend init containers.
-The init-container baseline is deep-copied before normalization and mutation so
-in-place changes remain visible in the field diff.
+Init containers also use the positional typed diff. Prepending them can cause
+unknown fields to be reassigned or removed; do not assume name-based reconciliation.
 
 This is not a general guarantee of unknown-field preservation. Other lists,
 including nested lists within init containers, still use a positional typed diff.
@@ -32,5 +28,4 @@ When changing list mutations:
   and verify unknown fields remain on the same logical element. Decoding the result
   only into `corev1.Pod` cannot detect their loss or reassignment.
 - Changes requiring preservation across other list edits need patch generation
-  that preserves element identity; init-container name matching does not extend
-  to their nested lists.
+  that preserves element identity; the current positional diff does not provide that guarantee.
