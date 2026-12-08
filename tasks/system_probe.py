@@ -668,6 +668,7 @@ def get_kernel_headers_flags(kernel_release=None, minimal_kernel_release=None, a
     ]
 
 
+@task
 def check_for_inline(ctx):
     print("checking for invalid inline usage...")
     src_dirs = ["pkg/ebpf/c/", "pkg/network/ebpf/c/", "pkg/security/ebpf/c/"]
@@ -1438,7 +1439,10 @@ def build_dyninst_test_programs(
     """Build fixtures, optionally filtering comma-separated toolchains and programs."""
     if not toolchains and not programs:
         bazel("build", _DYNINST_TESTPROGS_INSTALL_TARGET)
-        shutil.rmtree(Path(output_root) / "pkg/dyninst/testprogs/binaries", ignore_errors=True)
+        try:
+            shutil.rmtree(Path(output_root) / "pkg/dyninst/testprogs/binaries")
+        except FileNotFoundError:
+            pass
         destdir = os.path.join(os.path.abspath(output_root), "pkg/dyninst/testprogs")
         bazel("run", _DYNINST_TESTPROGS_INSTALL_TARGET, "--", f"--destdir={destdir}")
         return

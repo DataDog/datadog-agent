@@ -16,6 +16,8 @@
     - !reference [.retrieve_linux_go_deps]
   script:
     - bazel run //pkg/ebpf:install_object_files -- --destdir="$CI_PROJECT_DIR"
+    - dda inv -- -e system-probe.check-for-inline
+    - dda inv -- -e system-probe.validate-object-file-metadata
     - bazel run //pkg/discovery/module/rust:install_libs -- --destdir="$CI_PROJECT_DIR/pkg/discovery/module/rust"
     - dda inv -- -e linter.go --build system-probe-unit-tests --targets ./pkg
     - dda inv -- -e security-agent.run-ebpf-unit-tests --verbose
