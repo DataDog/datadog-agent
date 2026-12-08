@@ -13,10 +13,13 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//cmd/agent/command",
+        "//cmd/agent/subcommands/launchgui/guisource",
+        "//comp/api/api/apiimpl/observability",
         "//comp/core",
         "//comp/core/config",
         "//comp/core/ipc/def",
         "//comp/core/ipc/fx",
+        "//comp/core/ipc/httphelpers",
         "//comp/core/log/def",
         "//pkg/util/fxutil",
         "//pkg/util/system",
