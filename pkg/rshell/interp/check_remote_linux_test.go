@@ -97,10 +97,8 @@ func runRemoteNoIOHelper(mode string) {
 		fmt.Fprintln(os.Stderr, "runtime eventfd not found")
 		os.Exit(1)
 	}
-	// A garbage collection under the filters starts runtime threads, and the C allocator of a cgo build opens
-	// /sys/devices/system/cpu/online for a new thread's arena, which kills the helper. The helper is short-lived, so
-	// it runs without garbage collection rather than depend on how much the packages it links allocate at init. The
-	// memory limit goes too, as an inherited GOMEMLIMIT would still start a collection.
+	// A GC under the filters starts runtime threads; in a cgo build glibc's malloc then opens
+	// /sys/devices/system/cpu/online and the seccomp filter kills the helper. Disable GC and the memory limit.
 	debug.SetGCPercent(-1)
 	debug.SetMemoryLimit(math.MaxInt64)
 	// Keep each argument-filtered syscall in its own filter: the assembler does
