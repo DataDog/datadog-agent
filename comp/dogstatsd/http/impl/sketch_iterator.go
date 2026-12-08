@@ -14,11 +14,11 @@ import (
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/dogstatsdhttp"
 )
 
-// sketchData holds one sketch point's reader-provided columns and summary.
+// sketchData holds one sketch point's summary and the range of its bins in
+// the series' k and n.
 type sketchData struct {
 	ts                 int64
-	k                  []int32
-	n                  []uint32
+	lo, hi             int
 	cnt                int64
 	min, max, sum, avg float64
 }
@@ -26,6 +26,8 @@ type sketchData struct {
 type dogstatsdSketchSeries struct {
 	metrics.DistributionMetadata
 	Points []sketchData
+	k      []int32
+	n      []uint32
 }
 
 // GetName returns the metric name.
@@ -42,7 +44,7 @@ func (s *dogstatsdSketchSeries) WriteTo(w metrics.DistributionWriter) error {
 // GetDDSketchPoint returns the buffered sketch point at index i.
 func (s *dogstatsdSketchSeries) GetDDSketchPoint(i int) (ts, cnt int64, min, max, sum, avg float64, k []int32, n []uint32) {
 	p := s.Points[i]
-	return p.ts, p.cnt, p.min, p.max, p.sum, p.avg, p.k, p.n
+	return p.ts, p.cnt, p.min, p.max, p.sum, p.avg, s.k[p.lo:p.hi:p.hi], s.n[p.lo:p.hi:p.hi]
 }
 
 type sketchIterator struct {
@@ -87,9 +89,12 @@ func (it *sketchIterator) MoveNext() bool {
 	}
 
 	b.Points = b.Points[:0]
+	b.k, b.n = b.k[:0], b.n[:0]
 	for it.reader.NextPoint() {
 		sum, min, max, cnt := it.reader.SketchSummary()
-		k, n, err := it.reader.SketchCols(nil, nil)
+		lo := len(b.k)
+		var err error
+		b.k, b.n, err = it.reader.SketchCols(b.k, b.n)
 		if err != nil {
 			it.err = err
 			return false
@@ -101,8 +106,8 @@ func (it *sketchIterator) MoveNext() bool {
 		b.Points = append(b.Points,
 			sketchData{
 				ts:  it.reader.Timestamp(),
-				k:   k,
-				n:   n,
+				lo:  lo,
+				hi:  len(b.k),
 				cnt: cnt,
 				min: min,
 				max: max,

@@ -19,6 +19,11 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/tagset"
 )
 
+func sketchBins(s *dogstatsdSketchSeries, i int) ([]int32, []uint32) {
+	_, _, _, _, _, _, k, n := s.GetDDSketchPoint(i)
+	return k, n
+}
+
 func TestSketchIterator(t *testing.T) {
 	payload := &pb.Payload{
 		MetricData: &pb.MetricData{
@@ -56,8 +61,9 @@ func TestSketchIterator(t *testing.T) {
 
 	pt := s.Points[0]
 	require.Equal(t, int64(1000), pt.ts)
-	require.Equal(t, []int32{0, 2}, pt.k)
-	require.Equal(t, []uint32{1, 1}, pt.n)
+	k, n := sketchBins(s, 0)
+	require.Equal(t, []int32{0, 2}, k)
+	require.Equal(t, []uint32{1, 1}, n)
 	require.Equal(t, int64(2), pt.cnt)
 	require.Equal(t, 1.0, pt.min)
 	require.Equal(t, 3.0, pt.max)
@@ -66,8 +72,9 @@ func TestSketchIterator(t *testing.T) {
 
 	pt = s.Points[1]
 	require.Equal(t, int64(2000), pt.ts)
-	require.Equal(t, []int32{1}, pt.k)
-	require.Equal(t, []uint32{3}, pt.n)
+	k, n = sketchBins(s, 1)
+	require.Equal(t, []int32{1}, k)
+	require.Equal(t, []uint32{3}, n)
 	require.Equal(t, int64(3), pt.cnt)
 	require.Equal(t, 2.0, pt.min)
 	require.Equal(t, 4.0, pt.max)
@@ -82,8 +89,9 @@ func TestSketchIterator(t *testing.T) {
 
 	pt = s.Points[0]
 	require.Equal(t, int64(3000), pt.ts)
-	require.Empty(t, pt.k)
-	require.Empty(t, pt.n)
+	k, n = sketchBins(s, 0)
+	require.Empty(t, k)
+	require.Empty(t, n)
 	require.Equal(t, int64(5), pt.cnt)
 	require.Equal(t, 0.0, pt.min)
 	require.Equal(t, 0.0, pt.max)
@@ -128,8 +136,9 @@ func TestSketchIteratorFilterList(t *testing.T) {
 
 	pt := s.Points[0]
 	require.Equal(t, int64(3000), pt.ts)
-	require.Empty(t, pt.k)
-	require.Empty(t, pt.n)
+	k, n := sketchBins(s, 0)
+	require.Empty(t, k)
+	require.Empty(t, n)
 	require.Equal(t, int64(5), pt.cnt)
 
 	require.False(t, it.MoveNext())
