@@ -68,7 +68,7 @@ func NewComponent(reqs Requires) (Provides, error) {
 	// (notably the api_server__request_duration_seconds auth tag, to track mTLS vs token
 	// adoption among this agent's IPC clients).
 	pbcore.RegisterTelemetryProviderServer(remoteAgentServer.GetGRPCServer(),
-		helper.NewTelemetryProviderServer(reqs.Telemetry, coretelemetry.StaticMetricFilter(helper.APIServerRequestDurationMetric)))
+		helper.NewTelemetryProviderServer(reqs.Telemetry, coretelemetry.StaticMetricFilter(helper.DefaultForwardedMetrics()...)))
 
 	pbcore.RegisterFlareProviderServer(remoteAgentServer.GetGRPCServer(), remoteagentImpl)
 

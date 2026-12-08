@@ -695,9 +695,9 @@ func TestRun(t *testing.T) {
 
 	a.start()
 
-	// Default configuration has 8 jobs with different schedules:
+	// Default configuration has 9 jobs with different schedules:
 	fmt.Println(r.(*runnerMock).jobs)
-	assert.Equal(t, 8, len(r.(*runnerMock).jobs))
+	assert.Equal(t, 9, len(r.(*runnerMock).jobs))
 
 	// Verify we have the expected number of profiles across all jobs
 	totalProfiles := 0
@@ -705,10 +705,10 @@ func TestRun(t *testing.T) {
 		totalProfiles += len(job.profiles)
 	}
 	fmt.Println(totalProfiles)
-	// Default config has 25 profiles total (par-phone-home, checks, logs-and-metrics, intake-routing, database, synthetics, connectivity, forwarder_stats, csi-driver, agent-performance, service-discovery, runtime-started, runtime-running, hostname, rtloader, otlp, procmgr, gpu, cluster-agent, injector, ebpf, autodiscovery-discovery-probe, data-plane-preflight-mode, config-schema, troubleshooting).
+	// Default config has 26 profiles total (par-phone-home, checks, logs-and-metrics, intake-routing, database, synthetics, connectivity, forwarder_stats, csi-driver, agent-performance, service-discovery, runtime-started, runtime-running, hostname, rtloader, otlp, procmgr, gpu, cluster-agent, injector, ebpf, autodiscovery-discovery-probe, data-plane-preflight-mode, config-schema, configstream, troubleshooting).
 	// troubleshooting is scheduled like any other profile; it is skipped at
 	// collection time while its remote flag is off.
-	assert.Equal(t, 25, totalProfiles)
+	assert.Equal(t, 26, totalProfiles)
 }
 
 func TestReportMetricBasic(t *testing.T) {
@@ -3791,6 +3791,36 @@ func TestShippedIntakeRoutingProfile(t *testing.T) {
 		"intake_routing.rejected_answers":  {"telemetry_type": "logs", "reason": "invalid_host"},
 		"intake_routing.skipped_endpoints": {"telemetry_type": "logs", "reason": "private_address"},
 		"intake_routing.active_overrides":  {"telemetry_type": "logs"},
+	}, collected)
+}
+
+// TestShippedConfigstreamProfile checks that the shipped configstream profile collects the two
+// configstreamconsumer gauges a remote agent forwards, keeping the emitter the registry adds and their
+// own tags. The names and labels must match comp/core/configstreamconsumer/impl.
+func TestShippedConfigstreamProfile(t *testing.T) {
+	tel := makeTelMock(t)
+	tel.NewGauge("configstream_consumer", "shadow_config_diffs", []string{"emitter", "setting", "local_source", "install_method"}, "").Set(1, "trace-agent", "site", "file", "helm")
+	tel.NewGauge("configstream_consumer", "ignored_env_vars", []string{"emitter", "setting", "install_method"}, "").Set(1, "trace-agent", "site", "helm")
+
+	sndr := &senderMock{}
+	a := getTestAtel(t, tel, getCommonYAMLConfig(true, "foo.bar"), sndr, nil, nil)
+	require.True(t, a.enabled, "default profiles must parse and compile")
+
+	sndr.sentMetrics = nil
+	_, err := a.loadPayloads(a.atelCfg.Profiles)
+	require.NoError(t, err)
+
+	collected := make(map[string]map[string]string)
+	for _, m := range sndr.sentMetrics {
+		if !strings.HasPrefix(m.name, "configstream_consumer.") {
+			continue
+		}
+		require.Len(t, m.metrics, 1, m.name)
+		collected[m.name] = metricLabels(m.metrics[0])
+	}
+	assert.Equal(t, map[string]map[string]string{
+		"configstream_consumer.shadow_config_diffs": {"emitter": "trace-agent", "setting": "site", "local_source": "file", "install_method": "helm"},
+		"configstream_consumer.ignored_env_vars":    {"emitter": "trace-agent", "setting": "site", "install_method": "helm"},
 	}, collected)
 }
 
