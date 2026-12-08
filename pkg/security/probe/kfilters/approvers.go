@@ -50,6 +50,7 @@ const (
 )
 
 // Basename approver types — kept in sync with enum BASENAME_APPROVER_TYPE on the kernel side.
+// Each type needs a weight in basename.Weight, which panics on a type it doesn't know.
 const (
 	// leafBasename matches the event's own basename exactly.
 	leafBasename uint8 = iota
@@ -94,13 +95,21 @@ type basename struct {
 	key basenameApprover
 }
 
-// a parent-basename approver approves the files of every directory of that
-// name, it is weighed below the flags approvers
+// an affix approver approves every basename sharing 3 bytes with it, it is
+// weighed below an exact basename but above the flags approvers; a
+// parent-basename approver approves the files of every directory of that name,
+// it is weighed below the flags approvers
 func (a basename) Weight() int {
-	if a.key.kind == parentBasename {
+	switch a.key.kind {
+	case leafBasename:
+		return 300
+	case leafBasenamePrefix, leafBasenameSuffix:
+		return 200
+	case parentBasename:
 		return 20
+	default:
+		panic(fmt.Sprintf("basename approver kind %d has no weight", a.key.kind))
 	}
-	return 300
 }
 
 // bits approves the events whose flags have one of some bits set, the bits of a

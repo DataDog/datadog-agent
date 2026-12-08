@@ -69,6 +69,20 @@ func TestApproverBasenameSuffix(t *testing.T) {
 		assert.Equal(t, []basenameApprover{{kind: leafBasenamePrefix, value: "lib"}}, basenameKeys(t, approvers))
 	})
 
+	t.Run("leaf-wins-over-suffix", func(t *testing.T) {
+		approvers := openApprovers(t, `open.file.extension == ".php" && open.file.name == "index.php"`)
+
+		assert.NotContains(t, approvers, "open.file.extension")
+		assert.Equal(t, []basenameApprover{{kind: leafBasename, value: "index.php"}}, basenameKeys(t, approvers))
+	})
+
+	t.Run("leaf-wins-over-prefix", func(t *testing.T) {
+		approvers := openApprovers(t, `open.file.path =~ "/usr/lib/libdd*.so" && open.file.name == "libc.so.6"`)
+
+		assert.NotContains(t, approvers, "open.file.path")
+		assert.Equal(t, []basenameApprover{{kind: leafBasename, value: "libc.so.6"}}, basenameKeys(t, approvers))
+	})
+
 	t.Run("short-suffix-falls-back-to-flags", func(t *testing.T) {
 		approvers := openApprovers(t, `open.file.path =~ "/home/*/*rc" && open.flags & O_CREAT > 0`)
 
