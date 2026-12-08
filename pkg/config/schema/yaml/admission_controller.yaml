@@ -69,9 +69,7 @@ properties:
       Names are exact matches and apply to application and init containers in every namespace.
       Other containers in the pod can still receive injection, including shared pod volumes and init containers.
       This setting does not control Agent sidecar, CWS, or NCCL profiler injection.
-    example:
-    - envoy
-    - log-router
+    example: '["envoy", "log-router"]'
   port:
     node_type: setting
     type: integer
