@@ -53,8 +53,7 @@ common --nobuild_event_json_file_path_conversion # don't fail the build on a tra
 common --remote_instance_name=ci/datadog-agent # entries missing from datadog-agent will be searched in remote-caching
 common --remote_local_fallback # best-effort on transient connection errors (no such host)
 common --remote_retries=1
-common --remote_timeout=30s # HTTP cache and generated fallback; gRPC remote cache uses per-method deadlines below
-try-import %workspace%/.bazel-remote-grpc-service-config.rc
+common --remote_timeout=30s # HTTP cache and generated fallback; gRPC remote cache uses per-method deadlines via tools/bazel
 common --repo_contents_cache_gc_max_age=7d
 common --repo_env=CI_COMMIT_SHA # Keep in sync with env_vars in MODULE.bazel
 common --repo_env=DEPLOY_AGENT # Keep in sync with env_vars in MODULE.bazel
@@ -173,7 +172,7 @@ build:rbe --noremote_upload_local_results
 build:rbe --platforms=//bazel/platforms:linux_x86_64
 build:rbe --remote_download_minimal
 build:rbe --remote_executor=grpcs://buildbarn-frontend-datadog-agent.us1.ddbuild.io:443
-build:rbe --remote_grpc_service_config= # clear per-method cache deadlines so --remote_timeout=900 applies
+build:rbe --remote_grpc_service_config= # clear wrapper's per-method cache deadlines so --remote_timeout=900 applies
 build:rbe --remote_timeout=900
 
 # Explicit local-only config: disable the remote cache while keeping the

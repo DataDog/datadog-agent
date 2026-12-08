@@ -52,8 +52,11 @@ if defined XDG_CACHE_HOME (
   )
 )
 
-:: Materialize .bazel-remote-grpc-service-config.rc (try-imported by .bazelrc).
-call :ensure_grpc_service_config_rc
+:: Bazel 9.3.3 does not expand %workspace% on --remote_grpc_service_config and
+:: resolves relative paths against CWD, so inject an absolute path here.
+for %%i in ("%~dp0..\bazel\configs\remote_grpc_service_config.json") do set "_grpc_cfg=%%~fi"
+if defined extra_args (set extra_args=!extra_args! "--remote_grpc_service_config=!_grpc_cfg!") else set extra_args="--remote_grpc_service_config=!_grpc_cfg!"
+set "_grpc_cfg="
 
 :: Local developer remote cache selection (CI selects its own endpoint above).
 if not defined CI call :remote_cache_select
@@ -114,13 +117,20 @@ exit /b 2
 :insert_extra_args
 set "startup_args="
 set "next_args=!args!"
+set "skip_next="
 :parse_next_arg
 set "cmd="
 for /f "tokens=1* delims= " %%i in ("!next_args!") do (
   set "arg=%%~i"
-  if "!arg:~0,1!" equ "-" (
+  if defined skip_next (
+    set "skip_next="
     set "startup_args=!startup_args! %%i"
     set "next_args=%%j"
+  ) else if "!arg:~0,1!" equ "-" (
+    set "startup_args=!startup_args! %%i"
+    set "next_args=%%j"
+    :: Unary startup flags (Bazel 9.3.3 RegisterUnaryStartupFlag) consume the next token when passed without '='.
+    for %%u in (--bazelrc --command_port --connect_timeout_secs --local_startup_timeout_secs --digest_function --unix_digest_hash_attribute_name --server_javabase --host_jvm_args --host_jvm_profile --invocation_policy --io_nice_level --install_base --macos_qos_class --max_idle_secs --output_base --output_user_root --server_jvm_out --failure_detail_out --experimental_cgroup_parent --extra_classpath) do if "!arg!" equ "%%u" set "skip_next=1"
   ) else (
     if defined startup_args set "startup_args=!startup_args:~1! "
     set "cmd=%%i"
@@ -128,32 +138,8 @@ for /f "tokens=1* delims= " %%i in ("!next_args!") do (
   )
 )
 if not defined cmd if defined next_args goto :parse_next_arg
+set "skip_next="
 exit /b
-
-:: Write .bazel-remote-grpc-service-config.rc with forward slashes (Bazel's rc
-:: tokenizer treats '\' as an escape even inside quotes; Windows PathFragment
-:: accepts '/'). DisableDelayedExpansion avoids '!' corruption in paths.
-:ensure_grpc_service_config_rc
-setlocal DisableDelayedExpansion
-for %%i in ("%~dp0..") do set "_repo=%%~fi"
-set "_rc=%_repo%\.bazel-remote-grpc-service-config.rc"
-set "_cfg=%_repo%\bazel\configs\remote_grpc_service_config.json"
-set "_cfg_fwd=%_cfg:\=/%"
-if exist "%_rc%" (
-  for /f "usebackq tokens=1*" %%a in ("%_rc%") do (
-    if "%%a"=="common" if [%%b]==[--remote_grpc_service_config="%_cfg_fwd%"] exit /b 0
-  )
-)
-set "_tmp=%_rc%.%RANDOM%.%RANDOM%.tmp"
-(>"%_tmp%" echo common --remote_grpc_service_config="%_cfg_fwd%") 2>nul && move /y "%_tmp%" "%_rc%" >nul 2>&1 && exit /b 0
-if exist "%_tmp%" del /f /q "%_tmp%" >nul 2>&1
-:: If a stale rc file exists on a read-only checkout, override it via CLI.
-if not exist "%_rc%" exit /b 0
-endlocal
-for %%i in ("%~dp0..\bazel\configs\remote_grpc_service_config.json") do set "_grpc_cfg=%%~fi"
-if defined extra_args (set extra_args=!extra_args! "--remote_grpc_service_config=!_grpc_cfg!") else set extra_args="--remote_grpc_service_config=!_grpc_cfg!"
-set "_grpc_cfg="
-exit /b 0
 
 :: Buildbarn remote cache auto-selection. Policy via DD_BAZEL_REMOTE_CACHE:
 :: auto (default) | on | off. Appends --config=cache to extra_args when enabled.

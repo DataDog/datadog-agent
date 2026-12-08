@@ -55,33 +55,9 @@ else
   fi
 fi
 
-# Materialize an absolute path for --remote_grpc_service_config (Bazel does not
-# expand %workspace% on this flag and resolves relative paths against CWD).
-# .bazelrc try-imports this file before build:rbe and user.bazelrc so RBE, user
-# rc files, and CLI flags override it natively.
-_grpc_rc="$repo_root/.bazel-remote-grpc-service-config.rc"
-_grpc_cfg="$repo_root/bazel/configs/remote_grpc_service_config.json"
-_grpc_cfg_esc=${_grpc_cfg//\\/\\\\}
-_grpc_cfg_esc=${_grpc_cfg_esc//\"/\\\"}
-_grpc_rc_line="common --remote_grpc_service_config=\"$_grpc_cfg_esc\""
-if [ ! -f "$_grpc_rc" ] || [ ! -r "$_grpc_rc" ] || [ "$(<"$_grpc_rc")" != "$_grpc_rc_line" ]; then
-  if _grpc_tmp=$(mktemp "$_grpc_rc.XXXXXX" 2>/dev/null) \
-    && (printf '%s\n' "$_grpc_rc_line" >"$_grpc_tmp") 2>/dev/null \
-    && mv -f "$_grpc_tmp" "$_grpc_rc" 2>/dev/null; then
-    :
-  else
-    if [ -n "${_grpc_tmp-}" ]; then
-      rm -f "$_grpc_tmp" 2>/dev/null || :
-    fi
-    # A stale rc file on a read-only checkout (e.g. host tree mounted ro at a
-    # different path) would fail Bazel; override it via CLI only in that case.
-    if [ -e "$_grpc_rc" ]; then
-      extra_args+=(--remote_grpc_service_config="$_grpc_cfg")
-    fi
-  fi
-  unset _grpc_tmp
-fi
-unset _grpc_rc _grpc_cfg _grpc_cfg_esc _grpc_rc_line
+# Bazel 9.3.3 does not expand %workspace% on --remote_grpc_service_config and
+# resolves relative paths against CWD, so inject an absolute path here.
+extra_args+=(--remote_grpc_service_config="$repo_root/bazel/configs/remote_grpc_service_config.json")
 
 # Local developer remote cache selection (CI selects its own endpoint above).
 if [ -z "${CI-}" ]; then
@@ -98,12 +74,32 @@ fi
 if [[ $# -gt 0 && ${#extra_args[@]} -gt 0 ]]; then
   args=()
   cmd=
+  skip_next=false
   for arg in "$@"; do
     args+=("$arg")
-    if [[ -z "$cmd" && "$arg" != -* ]]; then
-      cmd=$arg
-      args+=("${extra_args[@]}")
+    if [ -n "$cmd" ]; then
+      continue
     fi
+    if [ "$skip_next" = true ]; then
+      skip_next=false
+      continue
+    fi
+    # Unary startup flags (Bazel 9.3.3 RegisterUnaryStartupFlag) consume the next token when passed without '='.
+    case "$arg" in
+      --bazelrc | --command_port | --connect_timeout_secs | --local_startup_timeout_secs | \
+      --digest_function | --unix_digest_hash_attribute_name | --server_javabase | \
+      --host_jvm_args | --host_jvm_profile | --invocation_policy | --io_nice_level | \
+      --install_base | --macos_qos_class | --max_idle_secs | --output_base | \
+      --output_user_root | --server_jvm_out | --failure_detail_out | \
+      --experimental_cgroup_parent | --extra_classpath)
+        skip_next=true
+        ;;
+      -*) ;;
+      *)
+        cmd=$arg
+        args+=("${extra_args[@]}")
+        ;;
+    esac
   done
   set -- "${args[@]}"
 fi
