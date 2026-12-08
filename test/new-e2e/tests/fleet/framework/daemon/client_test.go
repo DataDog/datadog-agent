@@ -594,3 +594,39 @@ func TestCheckNoRestart(t *testing.T) {
 		}))
 	}
 }
+
+func TestRestartBudgetLongerThanBackoffElapsedLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, _ := newTestClient(t, e2eos.LinuxFamily, map[string][]fakeResponse{
+			linuxPID:    {ok("100")},
+			linuxPIDExp: {ok("0")},
+		})
+		start := time.Now()
+		err := c.WaitForRestart(nil, WithRestartBudget(60, 30*time.Second))
+		require.ErrorContains(t, err, "error waiting for daemon to restart")
+		require.Equal(t, 59*30*time.Second, time.Since(start))
+	})
+}
+
+func TestInvalidRestartBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		maxTries int
+		interval time.Duration
+	}{
+		{name: "zero tries", maxTries: 0, interval: time.Second},
+		{name: "negative tries", maxTries: -1, interval: time.Second},
+		{name: "zero interval", maxTries: 5, interval: 0},
+		{name: "negative interval", maxTries: 5, interval: -time.Second},
+	} {
+		t.Run(tc.name, synctestRun(func(t *testing.T) {
+			c, host := newTestClient(t, e2eos.LinuxFamily, nil)
+			budget := WithRestartBudget(tc.maxTries, tc.interval)
+
+			require.ErrorContains(t, c.WaitForRestart(nil, budget), "invalid restart budget")
+			_, err := c.StopExperiment("datadog-agent", WithRestartWait(budget))
+			require.ErrorContains(t, err, "invalid restart budget")
+			require.Empty(t, host.calls, "nothing runs on the host with an invalid budget")
+		}))
+	}
+}

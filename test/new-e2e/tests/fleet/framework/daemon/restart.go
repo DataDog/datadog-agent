@@ -40,25 +40,28 @@ func (p DaemonProcess) Restarted(other DaemonProcess) bool {
 type RestartOption func(*restartBudget)
 
 type restartBudget struct {
-	maxTries uint
+	maxTries int
 	interval time.Duration
 }
 
 // WithRestartBudget polls the daemon up to maxTries times, interval apart, instead of 30 times
-// 15s apart.
+// 15s apart. Both must be positive.
 func WithRestartBudget(maxTries int, interval time.Duration) RestartOption {
 	return func(b *restartBudget) {
-		b.maxTries = uint(maxTries)
+		b.maxTries = maxTries
 		b.interval = interval
 	}
 }
 
-func buildRestartBudget(opts []RestartOption) restartBudget {
+func buildRestartBudget(opts []RestartOption) (restartBudget, error) {
 	budget := restartBudget{maxTries: restartTries, interval: restartInterval}
 	for _, opt := range opts {
 		opt(&budget)
 	}
-	return budget
+	if budget.maxTries <= 0 || budget.interval <= 0 {
+		return restartBudget{}, fmt.Errorf("invalid restart budget: %d tries %s apart, both must be positive", budget.maxTries, budget.interval)
+	}
+	return budget, nil
 }
 
 // restartTracker decides whether the daemon restarted since before, from successive observations.
@@ -89,12 +92,16 @@ func (c *Client) DaemonProcess() (DaemonProcess, error) {
 // WaitForRestart runs action, which may be nil, then waits until the daemon restarted: its PID or
 // Windows start time changed, or it was seen stopped.
 func (c *Client) WaitForRestart(action func(), opts ...RestartOption) error {
+	budget, err := buildRestartBudget(opts)
+	if err != nil {
+		return err
+	}
 	return c.aroundRestart(func() error {
 		if action != nil {
 			action()
 		}
 		return nil
-	}, buildRestartBudget(opts))
+	}, budget)
 }
 
 // CheckNoRestart runs action, then fails if the daemon is no longer the same run as before it.
@@ -149,7 +156,13 @@ func (c *Client) waitForRestart(before DaemonProcess, budget restartBudget) erro
 			return fmt.Errorf("daemon PID %d is still running and was never seen stopped", current.PID)
 		}
 		return nil
-	}, backoff.WithMaxTries(budget.maxTries), backoff.WithBackOff(backoff.NewConstantBackOff(budget.interval)))
+	},
+		backoff.WithMaxTries(uint(budget.maxTries)),
+		backoff.WithBackOff(backoff.NewConstantBackOff(budget.interval)),
+		// The budget is the number of polls alone: backoff's default 15 minute limit would cut
+		// longer budgets short.
+		backoff.WithMaxElapsedTime(0),
+	)
 }
 
 func (c *Client) daemonProcess() (DaemonProcess, error) {

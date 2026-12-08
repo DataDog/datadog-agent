@@ -173,12 +173,16 @@ func (c *Client) Run(command string, args []string, opts ...Option) (string, err
 	if !o.restartWait {
 		return c.run(command, args, o)
 	}
+	budget, err := buildRestartBudget(o.restartBudget)
+	if err != nil {
+		return "", err
+	}
 	var output string
-	err := c.aroundRestart(func() error {
+	err = c.aroundRestart(func() error {
 		var err error
 		output, err = c.run(command, args, o)
 		return err
-	}, buildRestartBudget(o.restartBudget))
+	}, budget)
 	if err != nil {
 		return "", err
 	}
