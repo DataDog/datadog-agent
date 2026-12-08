@@ -32,30 +32,18 @@ type Client struct {
 	osFamily  e2eos.Family
 	osFlavor  e2eos.Flavor
 	osVersion string
-	timing    timing
 }
 
-type timing struct {
-	pidReadTries        uint
-	pidReadInterval     time.Duration
-	restartTries        uint
-	restartInterval     time.Duration
-	downloadTries       uint
-	downloadInterval    time.Duration
-	legacyStatusTries   uint
-	legacyStatusBackoff time.Duration
-}
-
-var defaultTiming = timing{
-	pidReadTries:        10,
-	pidReadInterval:     time.Second,
-	restartTries:        30,
-	restartInterval:     15 * time.Second,
-	downloadTries:       3,
-	downloadInterval:    30 * time.Second,
-	legacyStatusTries:   30,
-	legacyStatusBackoff: time.Second,
-}
+const (
+	pidReadTries         = 10
+	pidReadInterval      = time.Second
+	restartTries         = 30
+	restartInterval      = 15 * time.Second
+	downloadTries        = 3
+	downloadInterval     = 30 * time.Second
+	legacyStatusTries    = 30
+	legacyStatusInterval = time.Second
+)
 
 // NewClient returns a Client for the installer daemon of host. t is called on every use so the
 // client follows the current test of a suite.
@@ -66,7 +54,6 @@ func NewClient(t func() *testing.T, host *components.RemoteHost) *Client {
 		osFamily:  host.OSFamily,
 		osFlavor:  host.OSFlavor,
 		osVersion: host.OSVersion,
-		timing:    defaultTiming,
 	}
 }
 
@@ -117,7 +104,7 @@ func (c *Client) StartExperiment(pkg, version string, opts ...Option) (string, e
 			return backoff.Permanent(err)
 		}
 		return err
-	}, backoff.WithMaxTries(c.timing.downloadTries), backoff.WithBackOff(backoff.NewConstantBackOff(c.timing.downloadInterval)))
+	}, backoff.WithMaxTries(downloadTries), backoff.WithBackOff(backoff.NewConstantBackOff(downloadInterval)))
 	return output, err
 }
 
@@ -149,7 +136,7 @@ func (c *Client) Run(command string, args []string, opts ...Option) (string, err
 		var err error
 		before, err = c.daemonProcess()
 		return err
-	}, backoff.WithMaxTries(c.timing.pidReadTries), backoff.WithBackOff(backoff.NewConstantBackOff(c.timing.pidReadInterval)))
+	}, backoff.WithMaxTries(pidReadTries), backoff.WithBackOff(backoff.NewConstantBackOff(pidReadInterval)))
 	if err != nil {
 		return "", err
 	}

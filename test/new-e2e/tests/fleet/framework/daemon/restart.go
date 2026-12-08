@@ -53,7 +53,7 @@ func (c *Client) waitForRestart(before daemonProcess) error {
 			return fmt.Errorf("daemon PID %d is still running and was never seen stopped", current.pid)
 		}
 		return nil
-	}, backoff.WithMaxTries(c.timing.restartTries), backoff.WithBackOff(backoff.NewConstantBackOff(c.timing.restartInterval)))
+	}, backoff.WithMaxTries(restartTries), backoff.WithBackOff(backoff.NewConstantBackOff(restartInterval)))
 }
 
 func (c *Client) daemonProcess() (daemonProcess, error) {

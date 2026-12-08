@@ -80,7 +80,7 @@ func (c *Client) legacyStatus() (InstallerStatus, error) {
 			legacyDaemonSocket,
 		))
 		return err
-	}, backoff.WithMaxTries(c.timing.legacyStatusTries), backoff.WithBackOff(backoff.NewConstantBackOff(c.timing.legacyStatusBackoff)))
+	}, backoff.WithMaxTries(legacyStatusTries), backoff.WithBackOff(backoff.NewConstantBackOff(legacyStatusInterval)))
 	if err != nil {
 		journal, _ := c.host.Execute("sudo journalctl -xeu datadog-agent-installer")
 		journalExp, _ := c.host.Execute("sudo journalctl -xeu datadog-agent-installer-exp")
