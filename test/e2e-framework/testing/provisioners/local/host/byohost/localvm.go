@@ -87,11 +87,12 @@ func WithLocalBridgedFakeintake() LocalVMOption {
 	return func(p *localVMParams) { p.bridgedFakeintake = true }
 }
 
-// LocalVMProvisioner returns a provisioner for the pre-existing macOS host named by the LOCAL_VM
+// LocalVMProvisioner returns a provisioner for the pre-existing host named by the LOCAL_VM
 // environment variable (a local machine or another box reachable over SSH), with a fakeintake
-// container started on it, or false when LOCAL_VM is unset. No Pulumi and no cloud provider are
-// involved. LOCAL_ARCH (default arm64) and LOCAL_USER (default $USER) describe the host; Docker
-// must already be installed and running there, e.g. through colima.
+// started on it, or false when LOCAL_VM is unset. No Pulumi and no cloud provider are
+// involved. LOCAL_ARCH (default arm64), LOCAL_USER (default $USER) and LOCAL_PORT (default 22)
+// describe the host; with the default fakeintake, Docker must already be installed and running
+// there, e.g. through colima.
 func LocalVMProvisioner(t *testing.T, opts ...LocalVMOption) (provisioners.Provisioner, bool) {
 	t.Helper()
 
