@@ -65,6 +65,7 @@ struct syscall_cache_t {
             struct path *path;
             struct file_t file;
             u64 pid_tgid;
+            u32 ancestor_depth; // of the file, from the walk of the ancestor approvers
         } open;
 
         struct {

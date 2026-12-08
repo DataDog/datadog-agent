@@ -649,9 +649,11 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(str
     return SAMPLED;
 }
 
-// ANCESTOR_MAX_LEVELS bounds the walk of the ancestor approvers: the folders above the file
-// plus the mounts crossed. A file whose ancestry doesn't fit is approved. The kprobe walk is
-// unrolled, and its program must fit in the 4096 instructions of the kernels before 5.2.
+// ANCESTOR_MAX_LEVELS bounds the walk of the ancestor approvers: the components of the path of
+// the file plus the mounts crossed. A file whose ancestry doesn't fit is approved. The kprobe walk is
+// unrolled, and its programs must fit in the 4096 instructions of the kernels before 5.2: each
+// level of the lookup costs about 160 instructions, 12 levels leave about 190 in the x86_64
+// syscall wrapper build.
 #ifdef USE_FENTRY
 #define ANCESTOR_MAX_LEVELS 16
 #else
@@ -729,14 +731,52 @@ static __always_inline u32 ancestor_approves(struct basename_t *key, u32 open_fl
     return 0;
 }
 
-// approve_open_by_ancestor approves an open on the name of a folder of the path of its file,
-// at a depth from the root: {ANCESTOR_BASENAME, 2, "pam.d"} approves the files under /etc/pam.d.
-// A first walk counts the depth of the file, a second one looks up its folders. An open whose
-// ancestry can't be read up to the root is approved, a folder of it could be one of a rule.
+// The ancestor approvers approve an open on the name of a folder of the path of its file, at a
+// depth from the root: {ANCESTOR_BASENAME, 2, "pam.d"} approves the files under /etc/pam.d.
+// A first walk counts the depth of the file, a second one looks up its folders. Each walk is a
+// tail call of its own: together they don't fit in the instruction budget of a kprobe program.
+// An open whose ancestry can't be read up to the root is approved, a folder of it could be one
+// of a rule.
 //
 // No branch depends on the value of the depth or of the distance: the verifier would track
 // their values exactly and couldn't prune the states of the walks.
-static __always_inline enum SYSCALL_STATE approve_open_by_ancestor(struct path *path, u32 open_flags) {
+
+// ancestor_depth returns the number of folders above the file of a path, from the root of its
+// mount namespace, or -1 if its ancestry can't be read up to the root
+static __always_inline int ancestor_depth(struct path *path) {
+    struct ancestor_walk_t walk = {};
+    if (path == NULL || ancestor_walk_init(&walk, path) < 0) {
+        return -1;
+    }
+
+    int depth = 0;
+#ifndef USE_FENTRY
+#pragma unroll
+#endif
+    for (int i = 0; i < ANCESTOR_MAX_LEVELS; i++) {
+        int step = ancestor_walk_step(&walk);
+        if (step == ANCESTOR_STEP_ROOT) {
+            return depth;
+        }
+        if (step == ANCESTOR_STEP_ERROR) {
+            return -1;
+        }
+        depth += step == ANCESTOR_STEP_FOLDER;
+    }
+    // the last level reached the root: tested here, not by a level of its own
+    if (walk.dentry != walk.mnt_root || get_mount_parent(walk.mnt) != walk.mnt) {
+        return -1;
+    }
+    return depth;
+}
+
+static __always_inline enum SYSCALL_STATE approve_open_by_ancestor_fallback() {
+    monitor_event_approved(EVENT_OPEN, ANCESTOR_FALLBACK_APPROVER_TYPE);
+    return APPROVED;
+}
+
+// approve_open_by_ancestor looks up the folders of the path of a file at the given depth
+static __always_inline enum SYSCALL_STATE approve_open_by_ancestor(struct path *path, u32 open_flags, u32 depth) {
     u32 zero = 0;
     u32 *max_depth = bpf_map_lookup_elem(&ancestor_approvers_max_depth, &zero);
     if (max_depth == NULL || path == NULL) {
@@ -745,28 +785,7 @@ static __always_inline enum SYSCALL_STATE approve_open_by_ancestor(struct path *
 
     struct ancestor_walk_t walk = {};
     if (ancestor_walk_init(&walk, path) < 0) {
-        goto fallback;
-    }
-
-    u32 depth = 0; // of the file
-#ifndef USE_FENTRY
-#pragma unroll
-#endif
-    for (int i = 0; i < ANCESTOR_MAX_LEVELS; i++) {
-        int step = ancestor_walk_step(&walk);
-        if (step == ANCESTOR_STEP_ROOT) {
-            goto walked;
-        }
-        if (step == ANCESTOR_STEP_ERROR) {
-            goto fallback;
-        }
-        depth += step == ANCESTOR_STEP_FOLDER;
-    }
-    goto fallback;
-
-walked:
-    if (ancestor_walk_init(&walk, path) < 0) {
-        goto fallback;
+        return approve_open_by_ancestor_fallback();
     }
 
     struct basename_t prefix = {};
@@ -797,7 +816,7 @@ walked:
         };
         long len = bpf_probe_read_str(key.value, sizeof(key.value), (void *)get_dentry_name_ptr(walk.dentry));
         if (len <= 1) {
-            goto fallback;
+            return approve_open_by_ancestor_fallback();
         }
         approver_type = ancestor_approves(&key, open_flags);
         if (approver_type) {
@@ -823,10 +842,6 @@ walked:
         return APPROVED;
     }
     return DISCARDED;
-
-fallback:
-    monitor_event_approved(EVENT_OPEN, ANCESTOR_FALLBACK_APPROVER_TYPE);
-    return APPROVED;
 }
 
 static enum SYSCALL_STATE __attribute__((always_inline)) open_approvers(struct syscall_cache_t *syscall) {

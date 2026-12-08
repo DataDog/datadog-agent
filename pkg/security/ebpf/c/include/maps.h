@@ -173,7 +173,7 @@ BPF_PROG_ARRAY(raw_packet_classifier_router_0, 32)
 BPF_PROG_ARRAY(raw_packet_classifier_router_1, 32)
 BPF_PROG_ARRAY(flush_network_stats_progs, 2)
 BPF_PROG_ARRAY(open_ret_progs, 1)
-BPF_PROG_ARRAY(open_ancestor_progs, 1)
+BPF_PROG_ARRAY(open_ancestor_progs, 2)
 BPF_PROG_ARRAY(cache_syscall_progs, 1)
 // Targets for the deferred span-context fill + send.
 BPF_PROG_ARRAY(span_fill_progs, 3)

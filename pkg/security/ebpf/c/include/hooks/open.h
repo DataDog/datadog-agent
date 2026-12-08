@@ -168,14 +168,32 @@ static __always_inline int handle_open(ctx_t *ctx, struct path *path) {
     return handle_open_approved(ctx, syscall);
 }
 
-// open_ancestor_approver tests the ancestor approvers on an open the other approvers rejected
+// open_ancestor_approver counts the depth of the file of an open the other approvers rejected,
+// for the ancestor approvers to look up its folders
 TAIL_CALL_FNC(open_ancestor_approver, ctx_t *ctx) {
     struct syscall_cache_t *syscall = peek_syscall(EVENT_OPEN);
     if (!syscall) {
         return 0;
     }
 
-    syscall->state = approve_open_by_ancestor(syscall->open.path, syscall->open.flags);
+    int depth = ancestor_depth(syscall->open.path);
+    if (depth >= 0) {
+        syscall->open.ancestor_depth = depth;
+        bpf_tail_call_compat(ctx, &open_ancestor_progs, 1);
+    }
+    // the ancestry can't be walked, or the tail call failed: the open could be one of an ancestor
+    syscall->state = approve_open_by_ancestor_fallback();
+    return handle_open_approved(ctx, syscall);
+}
+
+// open_ancestor_lookup tests the ancestor approvers on the folders of the file of an open
+TAIL_CALL_FNC(open_ancestor_lookup, ctx_t *ctx) {
+    struct syscall_cache_t *syscall = peek_syscall(EVENT_OPEN);
+    if (!syscall) {
+        return 0;
+    }
+
+    syscall->state = approve_open_by_ancestor(syscall->open.path, syscall->open.flags, syscall->open.ancestor_depth);
     return handle_open_approved(ctx, syscall);
 }
 
