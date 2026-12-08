@@ -20,6 +20,8 @@ code.cloudfoundry.org/bbs/format v1.22.0 h1:Z2ZvXQ7dU0Mwre0Y9VWDbrYykKIWTR6S1L2J
 code.cloudfoundry.org/bbs/format v1.22.0/go.mod h1:v6J0ihjTAbXN3eKrCKDNn4pUynI+GRchebCge+BBqD8=
 code.cloudfoundry.org/bbs/models v1.33.0 h1:bP/OMocSnvOac6r5LgWDjWSliyg0Q1QWngJp3LHz0gc=
 code.cloudfoundry.org/bbs/models v1.33.0/go.mod h1:g+5dx1jgyTI6r4yILvOFJ7NH4OqIQAEhFecUgQcFwik=
+code.cloudfoundry.org/bbs/models v1.34.0 h1:l/fH6Tb5+Bx/WiYfC4wxkSft9ucbvAWHjFULoxH/+78=
+code.cloudfoundry.org/bbs/models v1.34.0/go.mod h1:lBUKGr7qcHQWHVbTDDu8LnQvh4awE+dzuCXW+5xYVq0=
 code.cloudfoundry.org/cfhttp/v2 v2.99.0 h1:A2NuxCLW2MuT8Hsiiky3KE6PDvQZ8rkzPimcIs2/vCU=
 code.cloudfoundry.org/cfhttp/v2 v2.99.0/go.mod h1:xJ7XlnKyNnyR0+PGrIKARe0uBTqQK7T4BHMjVHnnb2k=
 code.cloudfoundry.org/garden v0.13.0 h1:Ys5mbgQT/x3NQgPX2HCF9hUVhNPzIJLyCbNB5TdQEOQ=
