@@ -24,7 +24,6 @@ func NewStorageClassHandlers(tagger tagger.Component) *StorageClassHandlers {
 	return common.NewModelHandlers(tagger, common.ModelSpec[*storagev1.StorageClass, *model.StorageClass]{
 		Extract: k8sTransformers.ExtractStorageClass,
 		Tags:    func(m *model.StorageClass) *[]string { return &m.Tags },
-		Entity:  common.ClusterMetadataEntity[*storagev1.StorageClass],
 		Message: func(h common.MessageHeader, models []*model.StorageClass) model.MessageBody {
 			return &model.CollectorStorageClass{
 				ClusterName:    h.ClusterName,

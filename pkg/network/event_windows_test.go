@@ -13,6 +13,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/network/driver"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols"
+	"github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
 	"github.com/DataDog/datadog-agent/pkg/network/types"
 	"github.com/DataDog/datadog-agent/pkg/process/util"
 
@@ -96,7 +97,7 @@ func TestFlowToConnStatWithIPv6TcpMonotonic(t *testing.T) {
 		ClassifyResponse:         21,
 		HttpUpgradeToH2Requested: 22,
 		HttpUpgradeToH2Accepted:  23,
-		Tls_versions_offered:     0x1 | 0x2 | 0x4,
+		Tls_versions_offered:     driver.TLSVersion12 | driver.TLSVersion13,
 		Tls_version_chosen:       0x0303,
 		Tls_alpn_requested:       26,
 		Tls_alpn_chosen:          27,
@@ -142,7 +143,7 @@ func TestFlowToConnStatWithIPv6TcpMonotonic(t *testing.T) {
 	assert.Equal(t, cs.SPortIsEphemeral, IsPortInEphemeralRange(cs.Family, cs.Type, cs.SPort))
 	assert.Equal(t, cs.Cookie, flow.FlowCookie)
 	assert.Equal(t, cs.TLSTags.ChosenVersion, flow.Tls_version_chosen)
-	assert.Equal(t, cs.TLSTags.OfferedVersions, uint8(flow.Tls_versions_offered))
+	assert.Equal(t, cs.TLSTags.OfferedVersions, tls.OfferedTLSVersion12|tls.OfferedTLSVersion13)
 	assert.Equal(t, cs.TLSTags.CipherSuite, flow.Tls_cipher_suite)
 
 	// TCP related stats.
@@ -195,6 +196,81 @@ func TestFlowToConnStatTCPFailureAlwaysSetsClosed(t *testing.T) {
 	}
 }
 
+// TestFlowToConnStatTLSVersions verifies that the driver's offered-version
+// bitmask (TLS_VERSION_1_2 and TLS_VERSION_1_3 bits from ddnpmapi.h) is
+// translated to the agent's own bitmask, so a client offering TLS 1.2 and 1.3
+// is not reported as offering TLS 1.0 and 1.1.
+func TestFlowToConnStatTLSVersions(t *testing.T) {
+	testCases := []struct {
+		name                string
+		offered             uint16
+		expectedOfferedBits uint8
+	}{
+		{
+			name:                "1.2 only",
+			offered:             driver.TLSVersion12,
+			expectedOfferedBits: tls.OfferedTLSVersion12,
+		},
+		{
+			name:                "1.2 and 1.3",
+			offered:             driver.TLSVersion12 | driver.TLSVersion13,
+			expectedOfferedBits: tls.OfferedTLSVersion12 | tls.OfferedTLSVersion13,
+		},
+		{
+			name:                "1.3 only",
+			offered:             driver.TLSVersion13,
+			expectedOfferedBits: tls.OfferedTLSVersion13,
+		},
+		{
+			// Bits the driver ABI does not define must not leak into the
+			// agent bitmask, which would report TLS 1.0 and 1.1.
+			name:                "undefined bits dropped",
+			offered:             driver.TLSVersion12 | driver.TLSVersion13 | 0x04 | 0x0100,
+			expectedOfferedBits: tls.OfferedTLSVersion12 | tls.OfferedTLSVersion13,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			flow := &driver.PerFlowData{
+				AddressFamily:        syscall.AF_INET,
+				Protocol:             syscall.IPPROTO_TCP,
+				Flags:                driver.FlowDirectionOutbound << driver.FlowDirectionBits,
+				Tls_versions_offered: tc.offered,
+				Tls_version_chosen:   0x0304,
+				Tls_cipher_suite:     0x1301,
+			}
+
+			cs := &ConnectionStats{}
+			FlowToConnStat(cs, flow, false)
+
+			expectedTags := tls.Tags{
+				ChosenVersion:   0x0304,
+				OfferedVersions: tc.expectedOfferedBits,
+				CipherSuite:     0x1301,
+			}
+			assert.Equal(t, expectedTags, cs.TLSTags)
+
+			expectedDynamic := map[string]struct{}{
+				"tls.version:tls_1.3":        {},
+				"tls.cipher_suite_id:0x1301": {},
+			}
+			for _, version := range []struct {
+				bit  uint8
+				name string
+			}{
+				{tls.OfferedTLSVersion12, "tls.client_version:tls_1.2"},
+				{tls.OfferedTLSVersion13, "tls.client_version:tls_1.3"},
+			} {
+				if tc.expectedOfferedBits&version.bit != 0 {
+					expectedDynamic[version.name] = struct{}{}
+				}
+			}
+			assert.Equal(t, expectedDynamic, cs.TLSTags.GetDynamicTags())
+		})
+	}
+}
+
 func TestFlowToConnStatWithIPv4UdpNoMonotonicc(t *testing.T) {
 	flow := &driver.PerFlowData{
 		FlowHandle:               1,
@@ -217,7 +293,7 @@ func TestFlowToConnStatWithIPv4UdpNoMonotonicc(t *testing.T) {
 		ClassifyResponse:         21,
 		HttpUpgradeToH2Requested: 22,
 		HttpUpgradeToH2Accepted:  23,
-		Tls_versions_offered:     0x1 | 0x2 | 0x4,
+		Tls_versions_offered:     driver.TLSVersion12 | driver.TLSVersion13,
 		Tls_version_chosen:       0x0301,
 		Tls_alpn_requested:       26,
 		Tls_alpn_chosen:          27,
@@ -248,6 +324,6 @@ func TestFlowToConnStatWithIPv4UdpNoMonotonicc(t *testing.T) {
 	assert.Equal(t, cs.SPortIsEphemeral, IsPortInEphemeralRange(cs.Family, cs.Type, cs.SPort))
 	assert.Equal(t, cs.Cookie, flow.FlowCookie)
 	assert.Equal(t, cs.TLSTags.ChosenVersion, flow.Tls_version_chosen)
-	assert.Equal(t, cs.TLSTags.OfferedVersions, uint8(flow.Tls_versions_offered))
+	assert.Equal(t, cs.TLSTags.OfferedVersions, tls.OfferedTLSVersion12|tls.OfferedTLSVersion13)
 	assert.Equal(t, cs.TLSTags.CipherSuite, flow.Tls_cipher_suite)
 }

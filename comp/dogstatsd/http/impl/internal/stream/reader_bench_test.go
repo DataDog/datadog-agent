@@ -13,7 +13,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/reader"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/dogstatsdhttp"
 )
 
@@ -27,7 +26,7 @@ const (
 )
 
 // benchPayload builds a series or sketches payload with n metrics, with every
-// per-metric column internal/reader requires.
+// per-metric column present.
 func benchPayload(n int, sketches bool, order tagsetOrder) []byte {
 	rng := rand.New(rand.NewSource(1))
 	const numNames, numTags = 200, 500
@@ -136,41 +135,8 @@ func benchPayload(n int, sketches bool, order tagsetOrder) []byte {
 
 var sink float64
 
-// runOld decodes body with internal/reader, reading every field.
-func runOld(b *testing.B, body []byte) {
-	for b.Loop() {
-		var p pb.Payload
-		if err := p.UnmarshalVT(body); err != nil {
-			b.Fatal(err)
-		}
-		r := reader.NewMetricDataReader(p.MetricData)
-		if err := r.Initialize(); err != nil {
-			b.Fatal(err)
-		}
-		for r.HaveMoreMetrics() {
-			if err := r.NextMetric(); err != nil {
-				b.Fatal(err)
-			}
-			sink += float64(len(r.Name()) + len(r.Tags()) + len(r.Resources()) + int(r.Interval()))
-			for r.HaveMorePoints() {
-				if err := r.NextPoint(); err != nil {
-					b.Fatal(err)
-				}
-				sink += float64(r.Timestamp())
-				if r.Type() == pb.MetricType_Sketch {
-					sum, min, max, cnt := r.SketchSummary()
-					k, n := r.SketchCols()
-					sink += sum + min + max + float64(cnt) + float64(len(k)+len(n))
-				} else {
-					sink += r.Value()
-				}
-			}
-		}
-	}
-}
-
-// runNew decodes body with Reader, reading every field, as the handler does.
-func runNew(b *testing.B, body []byte) {
+// runReader decodes body with Reader, reading every field, as the handler does.
+func runReader(b *testing.B, body []byte) {
 	for b.Loop() {
 		var r Reader
 		if err := r.ReadPayload(bufio.NewReader(bytes.NewReader(body)), unlimited); err != nil {
@@ -198,21 +164,16 @@ func runNew(b *testing.B, body []byte) {
 	}
 }
 
-// BenchmarkReader compares Reader with internal/reader on series and sketches
-// payloads, from the request body to every field read.
+// BenchmarkReader measures Reader on series and sketches payloads, from the
+// request body to every field read.
 func BenchmarkReader(b *testing.B) {
 	for _, kind := range []string{"series", "sketches"} {
 		for _, order := range []tagsetOrder{tagsetsRandom, tagsetsGrouped, tagsetsSingle} {
 			for _, n := range []int{1000, 20000} {
 				body := benchPayload(n, kind == "sketches", order)
-				name := fmt.Sprintf("%s/tagsets=%s/n=%d", kind, order, n)
-				b.Run(name+"/reader=old", func(b *testing.B) {
+				b.Run(fmt.Sprintf("%s/tagsets=%s/n=%d", kind, order, n), func(b *testing.B) {
 					b.SetBytes(int64(len(body)))
-					runOld(b, body)
-				})
-				b.Run(name+"/reader=new", func(b *testing.B) {
-					b.SetBytes(int64(len(body)))
-					runNew(b, body)
+					runReader(b, body)
 				})
 			}
 		}

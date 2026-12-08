@@ -77,11 +77,11 @@ dev_master-a7:
   parallel:
     matrix:
       - IMG_SOURCES: ${SRC_AGENT}:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}-7-amd64,${SRC_AGENT}:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}-7-arm64
-        IMG_DESTINATIONS: agent-dev:master-py3
+        IMG_DESTINATIONS: agent-dev:${DEV_TAG_PREFIX}master-py3
       - IMG_SOURCES: ${SRC_AGENT}:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}-7-jmx-amd64,${SRC_AGENT}:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}-7-jmx-arm64
-        IMG_DESTINATIONS: agent-dev:master-py3-jmx
+        IMG_DESTINATIONS: agent-dev:${DEV_TAG_PREFIX}master-py3-jmx
       - IMG_SOURCES: ${SRC_AGENT}:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}-7-full-amd64,${SRC_AGENT}:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}-7-full-arm64
-        IMG_DESTINATIONS: agent-dev:master-py3-full
+        IMG_DESTINATIONS: agent-dev:${DEV_TAG_PREFIX}master-py3-full
 
 dev_master-fips:
   extends: .docker_publish_job_definition
@@ -97,9 +97,9 @@ dev_master-fips:
   parallel:
     matrix:
       - IMG_SOURCES: ${SRC_AGENT}:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}-7-fips-amd64,${SRC_AGENT}:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}-7-fips-arm64
-        IMG_DESTINATIONS: agent-dev:master-fips
+        IMG_DESTINATIONS: agent-dev:${DEV_TAG_PREFIX}master-fips
       - IMG_SOURCES: ${SRC_AGENT}:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}-7-fips-jmx-amd64,${SRC_AGENT}:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}-7-fips-jmx-arm64
-        IMG_DESTINATIONS: agent-dev:master-fips-jmx
+        IMG_DESTINATIONS: agent-dev:${DEV_TAG_PREFIX}master-fips-jmx
 
 dev_master-dogstatsd:
   extends: .docker_publish_job_definition
@@ -111,7 +111,7 @@ dev_master-dogstatsd:
   variables:
     IMG_REGISTRIES: dev
     IMG_SOURCES: ${SRC_DSD}:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}-amd64,${SRC_DSD}:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}-arm64
-    IMG_DESTINATIONS: dogstatsd-dev:master
+    IMG_DESTINATIONS: dogstatsd-dev:${DEV_TAG_PREFIX}master
 
 dca_dev_branch:
   extends: .docker_publish_job_definition
@@ -135,7 +135,7 @@ dca_dev_master:
   variables:
     IMG_REGISTRIES: dev
     IMG_SOURCES: ${SRC_DCA}:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}-amd64,${SRC_DCA}:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}-arm64
-    IMG_DESTINATIONS: cluster-agent-dev:master
+    IMG_DESTINATIONS: cluster-agent-dev:${DEV_TAG_PREFIX}master
 
 cws_instrumentation_dev_branch_multiarch:
   extends: .docker_publish_job_definition

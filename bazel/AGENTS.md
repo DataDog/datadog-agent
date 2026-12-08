@@ -35,6 +35,15 @@ Datadog workspace: `ddtool auth login --datacenter us1.ddbuild.io`) or a token
 injected via the `BUILDBARN_ID_TOKEN` environment variable (minted on the host
 from Vault).
 
+Per-method gRPC remote cache deadlines live in `bazel/configs/remote_grpc_service_config.json`
+and are injected via `extra_args` by `tools/bazel` and `tools/bazel.bat` (Bazel 9.3.3 does not
+expand `%workspace%` on `--remote_grpc_service_config`). CLI `--config=rbe` and
+`--remote_grpc_service_config=` (which reverts to Bazel's generated defaults from
+`--remote_timeout`) override it natively; to load a custom JSON file, pass
+`--remote_grpc_service_config=<path>` on the CLI. Because CLI flags win over rc files, users
+enabling `--config=rbe` or a custom service config from `user.bazelrc` must pass the matching
+override on the CLI as well.
+
 The `.bazelrc` is managed by `@DataDog/agent-build`. Do not edit it without their review. Per-user options belong in
 `user.bazelrc`, which is `.gitignore`d and auto-imported via `try-import %workspace%/user.bazelrc`.
 

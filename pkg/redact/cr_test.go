@@ -547,3 +547,127 @@ func getCRScrubCases() map[string]struct {
 	}
 	return tests
 }
+
+func TestScrubUnstructured(t *testing.T) {
+	r := &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "example.com/v1",
+		"kind":       "Widget",
+		"metadata": map[string]interface{}{
+			"name": "app",
+			"annotations": map[string]interface{}{
+				kubectlLastAppliedConfigAnnotation: "applied",
+				"settings":                         `{"password":"sensitive-value"}`,
+			},
+			"labels": map[string]interface{}{consulOriginalPodAnnotation: "original", "app": "web"},
+		},
+		"spec": map[string]interface{}{"password": "sensitive-value", "port": "8080"},
+	}}
+	ScrubUnstructured(r, NewDefaultDataScrubber())
+	assert.Equal(t, "app", r.GetName())
+	assert.Equal(t, "Widget", r.GetKind())
+	assert.Equal(t, map[string]string{
+		kubectlLastAppliedConfigAnnotation: redactedAnnotationValue,
+		"settings":                         `{"password":"********"}`,
+	}, r.GetAnnotations())
+	assert.Equal(t, map[string]string{consulOriginalPodAnnotation: redactedAnnotationValue, "app": "web"}, r.GetLabels())
+	assert.Equal(t, map[string]interface{}{"password": redactedSecret, "port": "8080"}, r.Object["spec"])
+}
+
+func TestScrubUnstructuredWithoutMetadata(t *testing.T) {
+	r := &unstructured.Unstructured{Object: map[string]interface{}{"spec": map[string]interface{}{"port": "8080"}}}
+	ScrubUnstructured(r, NewDefaultDataScrubber())
+	assert.Equal(t, map[string]interface{}{"spec": map[string]interface{}{"port": "8080"}}, r.Object)
+}
+
+func TestScrubUnstructuredCronJobTemplateMetadata(t *testing.T) {
+	for _, withPodSpec := range []bool{false, true} {
+		name := "without pod spec"
+		if withPodSpec {
+			name = "with pod spec"
+		}
+		t.Run(name, func(t *testing.T) {
+			jobTemplate := map[string]interface{}{
+				"metadata": map[string]interface{}{
+					"name": "job",
+					"annotations": map[string]interface{}{
+						kubectlLastAppliedConfigAnnotation: "annotation-canary",
+						"settings":                         `{"password":"annotation-canary"}`,
+					},
+					"labels":  map[string]interface{}{consulOriginalPodAnnotation: "label-canary", "app": "web"},
+					"unknown": "preserved",
+				},
+			}
+			if withPodSpec {
+				jobTemplate["spec"] = map[string]interface{}{"template": map[string]interface{}{"spec": map[string]interface{}{}}}
+			}
+			r := &unstructured.Unstructured{Object: map[string]interface{}{
+				"apiVersion": "batch/v1",
+				"kind":       "CronJob",
+				"spec":       map[string]interface{}{"jobTemplate": jobTemplate},
+			}}
+
+			ScrubUnstructured(r, NewDefaultDataScrubber())
+
+			assert.Equal(t, map[string]interface{}{
+				"name": "job",
+				"annotations": map[string]interface{}{
+					kubectlLastAppliedConfigAnnotation: redactedAnnotationValue,
+					"settings":                         `{"password":"********"}`,
+				},
+				"labels":  map[string]interface{}{consulOriginalPodAnnotation: redactedAnnotationValue, "app": "web"},
+				"unknown": "preserved",
+			}, jobTemplate["metadata"])
+		})
+	}
+}
+
+func TestScrubUnstructuredPodSpecs(t *testing.T) {
+	for _, tc := range []struct {
+		apiVersion string
+		kind       string
+		path       []string
+	}{
+		{"v1", "Pod", nil},
+		{"v1", "PodTemplate", []string{"template"}},
+		{"v1", "ReplicationController", []string{"spec", "template"}},
+		{"apps/v1", "Deployment", []string{"spec", "template"}},
+		{"apps/v1", "DaemonSet", []string{"spec", "template"}},
+		{"apps/v1", "StatefulSet", []string{"spec", "template"}},
+		{"apps/v1", "ReplicaSet", []string{"spec", "template"}},
+		{"batch/v1", "Job", []string{"spec", "template"}},
+		{"batch/v1", "CronJob", []string{"spec", "jobTemplate", "spec", "template"}},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			header := map[string]interface{}{"name": "X-API-Key", "value": "header-canary"}
+			object := map[string]interface{}{"spec": map[string]interface{}{
+				"containers": []interface{}{map[string]interface{}{
+					"name":    "app",
+					"command": []interface{}{"app", "--password", "command-canary"},
+					"livenessProbe": map[string]interface{}{"httpGet": map[string]interface{}{
+						"httpHeaders": []interface{}{header},
+					}},
+				}},
+			}}
+			for i := len(tc.path) - 1; i >= 0; i-- {
+				object = map[string]interface{}{tc.path[i]: object}
+			}
+			r := &unstructured.Unstructured{Object: object}
+			r.SetAPIVersion(tc.apiVersion)
+			r.SetKind(tc.kind)
+
+			scrubber := NewDefaultDataScrubber()
+			scrubber.AddCustomSensitiveWords([]string{"api-key"})
+			ScrubUnstructured(r, scrubber)
+
+			containers, _, err := unstructured.NestedSlice(r.Object, append(tc.path, "spec", "containers")...)
+			if !assert.NoError(t, err) || !assert.Len(t, containers, 1) {
+				return
+			}
+			container := containers[0].(map[string]interface{})
+			assert.Equal(t, []interface{}{"app", redactedSecret, redactedSecret}, container["command"])
+			headers, _, err := unstructured.NestedSlice(container, "livenessProbe", "httpGet", "httpHeaders")
+			assert.NoError(t, err)
+			assert.Equal(t, []interface{}{map[string]interface{}{"name": "X-API-Key", "value": redactedSecret}}, headers)
+		})
+	}
+}

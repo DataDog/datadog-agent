@@ -54,6 +54,16 @@
 
 tests_linux-x64-py3:
   extends: [.bazel:runner:linux-amd64, .bazel:coverage:linux, .conduit_on_coverage]
+  artifacts:
+    paths:
+      - $RESULT_JSON
+      - test_output_unified.json
+      - junit-*.tgz
+      - bazel-bep.json
+      - coverage-bazel-*.out
+      - bazel-invocation.exec.zst
+      - bazel-invocation.profile.gz
+      - bazel-invocation.grpc.log
 
 tests_linux-arm64-py3:
   extends: [.bazel:runner:linux-arm64, .bazel:coverage:linux]
