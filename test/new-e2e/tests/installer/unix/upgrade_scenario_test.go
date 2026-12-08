@@ -79,7 +79,6 @@ func (s *upgradeScenarioSuite) TestUpgradeSuccessful() {
 	s.assertInstallerUnitRecords(false, "true")
 	s.Require().True(s.host.ProcmgrEnabled(), "process manager should be enabled on a default install")
 	s.host.WaitForUnitActive(s.T(), procmgrUnit)
-	s.host.WaitForFileExists(true, "/opt/datadog-packages/run/installer.sock")
 
 	s.setCatalog(s.testCatalog())
 	s.executeAgentGoldenPath()
@@ -104,7 +103,6 @@ func (s *upgradeScenarioSuite) TestUpgradeSuccessfulFromDebRPM() {
 		"datadog-agent-trace.service",
 		"datadog-agent-installer.service",
 	)
-	s.host.WaitForFileExists(true, "/opt/datadog-packages/run/installer.sock")
 
 	s.setCatalog(s.testCatalog())
 
@@ -173,8 +171,7 @@ func (s *upgradeScenarioSuite) TestFipsUpgradeFromDebRPM() {
 	s.setCatalog(s.testCatalog())
 	_, err = s.startExperiment(datadogAgent, s.pipelineAgentVersion)
 	require.Error(s.T(), err)
-	bootstrapLog := s.Env().RemoteHost.MustExecute("cat /tmp/start_experiment.log")
-	require.Contains(s.T(), bootstrapLog, "cannot set new experiment to the same version as")
+	require.ErrorContains(s.T(), err, "cannot set new experiment to the same version as")
 	s.host.WaitForUnitActive(s.T(), agentUnit, installerUnit)
 	status := s.Env().RemoteHost.MustExecute("sudo datadog-agent status")
 	require.Contains(s.T(), status, "FIPS Mode: enabled")
@@ -189,7 +186,6 @@ func (s *upgradeScenarioSuite) TestBackendFailure() {
 		"datadog-agent-trace.service",
 		"datadog-agent-installer.service",
 	)
-	s.host.WaitForFileExists(true, "/opt/datadog-packages/run/installer.sock")
 
 	s.setCatalog(s.testCatalog())
 
@@ -212,7 +208,6 @@ func (s *upgradeScenarioSuite) TestExperimentFailure() {
 		"datadog-agent-trace.service",
 		"datadog-agent-installer.service",
 	)
-	s.host.WaitForFileExists(true, "/opt/datadog-packages/run/installer.sock")
 
 	s.setCatalog(s.testCatalog())
 
@@ -237,7 +232,6 @@ func (s *upgradeScenarioSuite) TestExperimentCurrentVersion() {
 		"datadog-agent-trace.service",
 		"datadog-agent-installer.service",
 	)
-	s.host.WaitForFileExists(true, "/opt/datadog-packages/run/installer.sock")
 
 	// Temporary catalog to wait for the installer to be ready
 	s.setCatalog(s.testCatalog())
@@ -267,7 +261,6 @@ func (s *upgradeScenarioSuite) TestStopWithoutExperiment() {
 		"datadog-agent-trace.service",
 		"datadog-agent-installer.service",
 	)
-	s.host.WaitForFileExists(true, "/opt/datadog-packages/run/installer.sock")
 
 	s.setCatalog(s.testCatalog())
 	beforeStatus := s.getInstallerStatus()
@@ -286,7 +279,6 @@ func (s *upgradeScenarioSuite) TestPromoteWithoutExperiment() {
 		"datadog-agent-trace.service",
 		"datadog-agent-installer.service",
 	)
-	s.host.WaitForFileExists(true, "/opt/datadog-packages/run/installer.sock")
 
 	s.setCatalog(s.testCatalog())
 
@@ -330,7 +322,6 @@ func (s *upgradeScenarioSuite) TestUpgradeWithProxy() {
 		"datadog-agent.service",
 		"datadog-agent-installer.service",
 	)
-	s.host.WaitForFileExists(true, "/opt/datadog-packages/run/installer.sock")
 	s.setCatalog(s.testCatalog())
 
 	// Set host proxy setup
@@ -349,7 +340,6 @@ func (s *upgradeScenarioSuite) TestRemoteInstallUninstall() {
 		"datadog-agent-trace.service",
 		"datadog-agent-installer.service",
 	)
-	s.host.WaitForFileExists(true, "/opt/datadog-packages/run/installer.sock")
 
 	s.setCatalog(s.testCatalog())
 	s.mustInstallPackage(datadogApmInject, apmInjectVersion)
@@ -370,7 +360,6 @@ func (s *upgradeScenarioSuite) TestUpgradeAndUninstall() {
 		"datadog-agent-trace.service",
 		"datadog-agent-installer.service",
 	)
-	s.host.WaitForFileExists(true, "/opt/datadog-packages/run/installer.sock")
 
 	// 2. Perform remote upgrade (experiment + promote)
 	s.setCatalog(s.testCatalog())
@@ -413,17 +402,17 @@ func (s *upgradeScenarioSuite) TestUpgradeAndUninstall() {
 	// If directory doesn't exist at all, that's fine too
 }
 
+func (s *upgradeScenarioSuite) installerDaemon() *daemon.Client {
+	return daemon.NewClient(s.T, s.Env().RemoteHost)
+}
+
 func (s *upgradeScenarioSuite) installPackage(pkg packageName, version string) (string, error) {
-	s.host.WaitForFileExists(true, "/opt/datadog-packages/run/installer.sock")
-	cmd := fmt.Sprintf("sudo datadog-installer daemon install %s %s > /tmp/install_package.log 2>&1", pkg, version)
-	s.T().Logf("Running install command: %s", cmd)
-	return s.Env().RemoteHost.Execute(cmd)
+	return s.installerDaemon().Run("install", []string{string(pkg), version})
 }
 
 func (s *upgradeScenarioSuite) mustInstallPackage(pkg packageName, version string) string {
 	output, err := s.installPackage(pkg, version)
-	require.NoError(s.T(), err, "Failed to install package: %s\ndatadog-agent-installer journalctl:\n%s\ndatadog-agent-installer-exp journalctl:\n%s",
-		s.Env().RemoteHost.MustExecute("cat /tmp/install_package.log"),
+	require.NoError(s.T(), err, "Failed to install package\ndatadog-agent-installer journalctl:\n%s\ndatadog-agent-installer-exp journalctl:\n%s",
 		s.Env().RemoteHost.MustExecute("sudo journalctl -xeu datadog-agent-installer.service --no-pager"),
 		s.Env().RemoteHost.MustExecute("sudo journalctl -xeu datadog-agent-installer-exp.service --no-pager"),
 	)
@@ -431,17 +420,12 @@ func (s *upgradeScenarioSuite) mustInstallPackage(pkg packageName, version strin
 }
 
 func (s *upgradeScenarioSuite) removePackage(pkg packageName) (string, error) {
-	s.host.WaitForFileExists(true, "/opt/datadog-packages/run/installer.sock")
-	cmd := fmt.Sprintf("sudo datadog-installer daemon remove %s > /tmp/install_package.log 2>&1", pkg)
-
-	s.T().Logf("Running remove command: %s", cmd)
-	return s.Env().RemoteHost.Execute(cmd)
+	return s.installerDaemon().Run("remove", []string{string(pkg)})
 }
 
 func (s *upgradeScenarioSuite) mustRemovePackage(pkg packageName) string {
 	output, err := s.removePackage(pkg)
-	require.NoError(s.T(), err, "Failed to remove package: %s\ndatadog-agent-installer journalctl:\n%s\ndatadog-agent-installer-exp journalctl:\n%s",
-		s.Env().RemoteHost.MustExecute("cat /tmp/install_package.log"),
+	require.NoError(s.T(), err, "Failed to remove package\ndatadog-agent-installer journalctl:\n%s\ndatadog-agent-installer-exp journalctl:\n%s",
 		s.Env().RemoteHost.MustExecute("sudo journalctl -xeu datadog-agent-installer --no-pager"),
 		s.Env().RemoteHost.MustExecute("sudo journalctl -xeu datadog-agent-installer-exp --no-pager"),
 	)
@@ -449,64 +433,35 @@ func (s *upgradeScenarioSuite) mustRemovePackage(pkg packageName) string {
 }
 
 func (s *upgradeScenarioSuite) startExperiment(pkg packageName, version string) (string, error) {
-	s.host.WaitForFileExists(true, "/opt/datadog-packages/run/installer.sock")
-	cmd := fmt.Sprintf("sudo datadog-installer daemon start-experiment %s %s > /tmp/start_experiment.log 2>&1", pkg, version)
-	s.T().Logf("Running start command: %s", cmd)
-	return s.Env().RemoteHost.Execute(cmd)
+	return s.installerDaemon().StartExperiment(string(pkg), version)
 }
 
 func (s *upgradeScenarioSuite) promoteExperiment(pkg packageName) (string, error) {
-	s.host.WaitForFileExists(true, "/opt/datadog-packages/run/installer.sock")
-	cmd := fmt.Sprintf("sudo datadog-installer daemon promote-experiment %s > /tmp/promote_experiment.log 2>&1", pkg)
-	s.T().Logf("Running promote command: %s", cmd)
-	return s.Env().RemoteHost.Execute(cmd)
+	return s.installerDaemon().PromoteExperiment(string(pkg))
 }
 
 func (s *upgradeScenarioSuite) stopExperiment(pkg packageName) (string, error) {
-	s.host.WaitForFileExists(true, "/opt/datadog-packages/run/installer.sock")
-	cmd := fmt.Sprintf("sudo datadog-installer daemon stop-experiment %s > /tmp/stop_experiment.log 2>&1", pkg)
-	s.T().Logf("Running stop command: %s", cmd)
-	return s.Env().RemoteHost.Execute(cmd)
+	return s.installerDaemon().StopExperiment(string(pkg))
 }
 
 func (s *upgradeScenarioSuite) mustStartExperiment(pkg packageName, version string) {
 	_, err := s.startExperiment(pkg, version)
-	s.requireExperimentCommandSucceeded(err, "start", "/tmp/start_experiment.log")
+	require.NoError(s.T(), err, "Failed to start experiment")
 }
 
 func (s *upgradeScenarioSuite) mustPromoteExperiment(pkg packageName) {
 	_, err := s.promoteExperiment(pkg)
-	s.requireExperimentCommandSucceeded(err, "promote", "/tmp/promote_experiment.log")
+	require.NoError(s.T(), err, "Failed to promote experiment")
 }
 
 func (s *upgradeScenarioSuite) mustStopExperiment(pkg packageName) {
 	_, err := s.stopExperiment(pkg)
-	s.requireExperimentCommandSucceeded(err, "stop", "/tmp/stop_experiment.log")
-}
-
-func (s *upgradeScenarioSuite) requireExperimentCommandSucceeded(err error, operation string, logPath string) {
-	if err == nil {
-		return
-	}
-	commandLog, logErr := s.Env().RemoteHost.Execute("cat " + logPath)
-	if logErr != nil {
-		commandLog = fmt.Sprintf("could not read %s: %v", logPath, logErr)
-	}
-	require.NoError(s.T(), err, "Failed to %s experiment: %s", operation, commandLog)
+	require.NoError(s.T(), err, "Failed to stop experiment")
 }
 
 func (s *upgradeScenarioSuite) setCatalog(newCatalog daemon.Catalog) {
-	serializedCatalog, err := json.Marshal(newCatalog)
-	s.Require().NoError(err)
-	s.T().Logf("Running: daemon set-catalog '%s'", string(serializedCatalog))
-
-	require.Eventually(s.T(), func() bool {
-		_, err := s.Env().RemoteHost.Execute(fmt.Sprintf(
-			"sudo datadog-installer daemon set-catalog '%s'", serializedCatalog),
-		)
-
-		return err == nil
-	}, time.Second*30, time.Second*1)
+	_, err := s.installerDaemon().SetCatalog(newCatalog)
+	require.NoError(s.T(), err, "Failed to set catalog")
 }
 
 func (s *upgradeScenarioSuite) assertSuccessfulAgentStartExperiment(timestamp host.JournaldTimestamp, version string) {
@@ -566,77 +521,9 @@ func (s *upgradeScenarioSuite) assertSuccessfulAgentStopExperiment(timestamp hos
 	require.Equal(s.T(), "", installerStatus.Packages.States["datadog-agent"].Experiment)
 }
 
-// getInstallerStatusLegacy retrieves the status of older installers
-func (s *upgradeScenarioSuite) getInstallerStatusLegacy() daemon.InstallerStatus {
-	socketPath := "/opt/datadog-packages/run/installer.sock"
-
-	var response string
-	assert.Eventually(s.T(), func() bool {
-		var err error
-		requestHeader := " -H 'Content-Type: application/json' -H 'Accept: application/json' "
-		response, err = s.Env().RemoteHost.Execute(fmt.Sprintf(
-			"sudo curl -s --unix-socket %s %s http://daemon/status",
-			socketPath,
-			requestHeader,
-		))
-		return err == nil
-	}, time.Second*30, time.Second*1, "Failed to get installer status: %s\n\n%s",
-		s.Env().RemoteHost.MustExecute("sudo journalctl -xeu datadog-agent-installer"),
-		s.Env().RemoteHost.MustExecute("sudo journalctl -xeu datadog-agent-installer-exp"),
-	)
-
-	var statusLegacy daemon.InstallerStatusLegacy
-	err := json.Unmarshal([]byte(response), &statusLegacy)
-	s.Require().NoError(err)
-	// Legacy status handling
-	for k, pkg := range statusLegacy.Packages {
-		if pkg.LegacyVersionStable != "" || pkg.LegacyVersionExperiment != "" {
-			pkg.Version.Stable = pkg.LegacyVersionStable
-			pkg.Version.Experiment = pkg.LegacyVersionExperiment
-			statusLegacy.Packages[k] = pkg
-		}
-	}
-
-	// Convert to the new format
-	status := daemon.InstallerStatus{
-		Version: statusLegacy.Version,
-		Packages: daemon.PackageStatus{
-			States: make(map[string]daemon.StableExperimentStatus),
-		},
-	}
-
-	for k, pkg := range statusLegacy.Packages {
-		status.Packages.States[k] = daemon.StableExperimentStatus{
-			Stable:     pkg.Version.Stable,
-			Experiment: pkg.Version.Experiment,
-		}
-	}
-
-	return status
-}
-
-// getInstallerStatus retrieves the status of the installer as a JSON string
-func (s *upgradeScenarioSuite) getInstallerStatus() (status daemon.InstallerStatus) {
-	var err error
-
-	defer func() {
-		// Handle legacy installers
-		if err != nil {
-			status = s.getInstallerStatusLegacy()
-		}
-	}()
-
-	var response string
-	response, err = s.Env().RemoteHost.Execute("sudo datadog-installer status --json")
-	if err != nil {
-		s.T().Logf("Failed to get installer status, trying legacy format (err is %v)", err)
-		return
-	}
-	err = json.Unmarshal([]byte(response), &status)
-	if err != nil {
-		s.T().Logf("Failed to unmarshal installer status, trying legacy format (err is %v)", err)
-		return
-	}
+func (s *upgradeScenarioSuite) getInstallerStatus() daemon.InstallerStatus {
+	status, err := s.installerDaemon().Status()
+	require.NoError(s.T(), err, "Failed to get installer status")
 	return status
 }
 
@@ -662,7 +549,6 @@ func (s *upgradeScenarioSuite) TestUpgradeKeepsProcessManagerOptOut() {
 		"datadog-agent-trace.service",
 		"datadog-agent-installer.service",
 	)
-	s.host.WaitForFileExists(true, "/opt/datadog-packages/run/installer.sock")
 	s.assertProcessManagerOptOut(false)
 
 	s.setCatalog(s.testCatalog())

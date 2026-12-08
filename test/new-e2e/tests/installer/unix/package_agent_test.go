@@ -739,7 +739,6 @@ func (s *packageAgentSuite) TestFleetUpgradeAndReboot() {
 			"sudo ls -ldZ /opt/datadog-packages/datadog-agent/stable/run; sudo ls -lZ /opt/datadog-packages/datadog-agent/stable/run/",
 			"sudo datadog-installer status",
 			"sudo journalctl -b -u datadog-agent-installer-exp --no-pager -n 200",
-			"cat /tmp/start_experiment.log /tmp/promote_experiment.log",
 			"sudo ausearch -m AVC,USER_AVC -ts boot",
 		} {
 			output, err := remote.Execute(command)
@@ -762,7 +761,7 @@ func (s *packageAgentSuite) TestFleetUpgradeAndReboot() {
 		s.host.AssertUnitProperty(procmgrUnitXP, "KillMode", "mixed")
 	}
 	s.EventuallyWithT(func(c *assert.CollectT) {
-		_, err := remote.Execute("sudo datadog-installer daemon rc-status")
+		_, err := upgrade.installerDaemon().RemoteConfigStatus()
 		require.NoError(c, err)
 	}, time.Minute, time.Second)
 	_, err = upgrade.promoteExperiment(datadogAgent)
