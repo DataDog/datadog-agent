@@ -50,17 +50,9 @@
 
 bazel:package:linux-amd64:
   extends: [.bazel:runner:linux-amd64, .bazel:package:agent]
-  needs:
-    - "setup_agent_version"
-    - job: "rebuild_minimized_btfs_x64"
-      optional: true
 
 bazel:package:linux-arm64:
   extends: [.bazel:runner:linux-arm64, .bazel:package:agent]
-  needs:
-    - "setup_agent_version"
-    - job: "rebuild_minimized_btfs_arm64"
-      optional: true
 
 .bazel:package:agent:suse:
   extends: .bazel:package:agent
@@ -71,24 +63,12 @@ bazel:package:linux-arm64:
 
 bazel:package:suse-amd64:
   extends: [.bazel:runner:linux-amd64, .bazel:package:agent:suse]
-  needs:
-    - "setup_agent_version"
-    - job: "rebuild_minimized_btfs_x64"
-      optional: true
 
 bazel:package:suse-arm64:
   extends: [.bazel:runner:linux-arm64, .bazel:package:agent:suse]
-  needs:
-    - "setup_agent_version"
-    - job: "rebuild_minimized_btfs_arm64"
-      optional: true
 
 bazel:package:fips:linux-amd64:
   extends: [.bazel:runner:linux-amd64, .bazel:package:agent]
-  needs:
-    - "setup_agent_version"
-    - job: "rebuild_minimized_btfs_x64"
-      optional: true
   variables:
     BAZEL_PACKAGE_FLAGS: "--platforms=//bazel/platforms:linux_x86_64_fips"
 
