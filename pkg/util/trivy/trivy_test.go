@@ -185,7 +185,8 @@ func TestGetDefaultArtifactOption(t *testing.T) {
 }
 
 func TestScanWithOSFallback(t *testing.T) {
-	osReport := &types.Report{ArtifactName: "os"}
+	osReport := &types.Report{ArtifactName: "os", Metadata: types.Metadata{OS: &ftypes.OS{Family: "debian", Name: "12"}}}
+	noOSReport := &types.Report{ArtifactName: "scratch"}
 	appReport := &types.Report{ArtifactName: "app"}
 	errScan := errors.New("scan failed")
 	errOSScan := errors.New("OS scan failed")
@@ -295,6 +296,23 @@ func TestScanWithOSFallback(t *testing.T) {
 			want:         osReport,
 			wantFallback: errorFallback,
 			wantCalls:    []call{{left: 10 * time.Minute, analyzers: app}, {left: 12 * time.Minute, analyzers: osOnly}},
+		},
+		{
+			name:      "application scan fails on a target without an OS",
+			analyzers: app,
+			timeout:   12 * time.Minute,
+			scans:     []func(context.Context) (*types.Report, error){fail(errScan), finish(noOSReport)},
+			wantErr:   errScan,
+			wantCalls: []call{{left: 10 * time.Minute, analyzers: app}, {left: 12 * time.Minute, analyzers: osOnly}},
+		},
+		{
+			name:         "application scan runs out of time on a target without an OS",
+			analyzers:    app,
+			timeout:      12 * time.Minute,
+			scans:        []func(context.Context) (*types.Report, error){block, finish(noOSReport)},
+			want:         noOSReport,
+			wantFallback: timeoutFallback,
+			wantCalls:    []call{{left: 10 * time.Minute, analyzers: app}, {left: 2 * time.Minute, analyzers: osOnly}},
 		},
 		{
 			name:      "application scan and OS rescan fail",

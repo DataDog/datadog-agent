@@ -129,11 +129,17 @@ func scanWithOSFallback(ctx context.Context, target string, scanOptions sbom.Sca
 		fb, failure = timeoutFallback, "ran out of time"
 	}
 	log.Warnf("SBOM scan of %s with analyzers %v %s, scanning OS packages only: %v", target, scanOptions.Analyzers, failure, err)
+	appErr := err
 	osOptions := scanOptions
 	osOptions.Analyzers = []string{OSAnalyzers}
 	report, err = scan(ctx, deadlineOption(osOptions))
 	if err != nil {
 		return report, noFallback, err
+	}
+	// A target without an OS, such as an image built from scratch, holds
+	// application packages alone, which the error lost.
+	if fb == errorFallback && report.Metadata.OS == nil {
+		return nil, noFallback, appErr
 	}
 	return report, fb, nil
 }

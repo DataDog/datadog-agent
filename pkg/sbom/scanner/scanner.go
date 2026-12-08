@@ -415,8 +415,10 @@ func (s *Scanner) handleScanResult(scanResult *sbom.ScanResult, request sbom.Sca
 
 	telemetry.SBOMGenerationDuration.Observe(scanResult.Duration.Seconds(), request.Collector(), request.Type())
 	if osFallback {
-		telemetry.SBOMOSFallbacks.Inc(request.Collector(), request.Type())
-		if !sbom.IsOSFallbackAfterTimeout(scanResult.Report) {
+		if sbom.IsOSFallbackAfterTimeout(scanResult.Report) {
+			telemetry.SBOMOSFallbacks.Inc(request.Collector(), request.Type(), "timeout")
+		} else {
+			telemetry.SBOMOSFallbacks.Inc(request.Collector(), request.Type(), "error")
 			s.scanQueue.AddRateLimited(request)
 			return
 		}
