@@ -2003,7 +2003,7 @@ func TestFilterBpfCmd(t *testing.T) {
 		assertTriggeredRule(t, rule, "test_bpf_map_create")
 	}, "test_bpf_map_create")
 
-	err = test.GetProbeEvent(t.Context(), func() error {
+	err = test.GetProbeEvent(func() error {
 		if m.Update(uint32(0), uint32(1), ebpf.UpdateAny) != nil {
 			return err
 		}
@@ -2113,7 +2113,7 @@ func TestFilterConnectAddrFamily(t *testing.T) {
 
 	go listener.Accept()
 
-	err = test.GetProbeEvent(t.Context(), func() error {
+	err = test.GetProbeEvent(func() error {
 		return runSyscallTesterFunc(
 			t.Context(),
 			t,
@@ -2258,7 +2258,7 @@ func TestAuidDiscarder(t *testing.T) {
 
 	// 1. send first event not matching the rule to create a discarder.
 	// it's expected that we receive the event
-	err = test.GetProbeEvent(t.Context(), func() error {
+	err = test.GetProbeEvent(func() error {
 		fd, err := openTestFile(test, testFile, syscall.O_CREAT|syscall.O_RDONLY)
 		if err != nil {
 			return err
@@ -2277,7 +2277,7 @@ func TestAuidDiscarder(t *testing.T) {
 	}
 
 	// 2. Re-open testFile : event should be discarded now
-	err = test.GetProbeEvent(t.Context(), func() error {
+	err = test.GetProbeEvent(func() error {
 		fd, err := openTestFile(test, testFile, syscall.O_RDONLY)
 		if err != nil {
 			return err
