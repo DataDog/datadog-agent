@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "host",
@@ -79,4 +80,17 @@ go_library(
         ],
         "//conditions:default": [],
     }),
+)
+
+dd_agent_go_test(
+    name = "host_test",
+    srcs = ["flare_provider_test.go"],
+    embed = [":host"],
+    deps = [
+        "//comp/core/config",
+        "//comp/core/flare/helpers",
+        "//pkg/sbom",
+        "@com_github_datadog_agent_payload_v5//cyclonedx_v1_4",
+        "@com_github_stretchr_testify//require",
+    ],
 )
