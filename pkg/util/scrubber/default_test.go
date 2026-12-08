@@ -1044,6 +1044,27 @@ func TestAddStrippedKeysKeepsReplacersOfRunningScrub(t *testing.T) {
 	assertClean(t, `{"foobar":"baz"}`, `{"foobar":"********"}`)
 }
 
+func TestScrubbersShareDefaultRegexps(t *testing.T) {
+	first, second := NewWithDefaults(), NewWithDefaults()
+	for _, tc := range []struct {
+		name                                string
+		replacersOfFirst, replacersOfSecond []Replacer
+	}{
+		{"single line", first.singleLineReplacers, second.singleLineReplacers},
+		{"multi line", first.multiLineReplacers, second.multiLineReplacers},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Len(t, tc.replacersOfSecond, len(tc.replacersOfFirst))
+			for i := range tc.replacersOfFirst {
+				if tc.replacersOfFirst[i].Regex != tc.replacersOfSecond[i].Regex ||
+					tc.replacersOfFirst[i].YAMLKeyRegex != tc.replacersOfSecond[i].YAMLKeyRegex {
+					t.Errorf("replacer %d: each scrubber compiled its own regexps", i)
+				}
+			}
+		})
+	}
+}
+
 func TestScrubCommandsEnv(t *testing.T) {
 	testCases := []struct {
 		name     string

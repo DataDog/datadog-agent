@@ -245,6 +245,24 @@ func TestReceiverStats(t *testing.T) {
 		rs.PublishAndReset(statsclient)
 		assert.EqualValues(t, 45, len(statsclient.CountCalls))
 		assertStatsAreReset(t, rs)
+
+		// Each per-reason metric must carry the counter's value, not a
+		// re-read of the counter after it was reset.
+		want := testStats().Stats[tags]
+		for metric, wantValues := range map[string]map[string]int64{
+			"datadog.trace_agent.normalizer.traces_dropped":  want.TracesDropped.tagValues(),
+			"datadog.trace_agent.normalizer.spans_malformed": want.SpansMalformed.tagValues(),
+		} {
+			got := map[string]int64{}
+			for _, call := range statsclient.CountCalls {
+				if call.Name != metric {
+					continue
+				}
+				reason := strings.TrimPrefix(call.Tags[len(call.Tags)-1], "reason:")
+				got[reason] = int64(call.Value)
+			}
+			assert.Equal(t, wantValues, got, metric)
+		}
 	})
 
 	t.Run("update", func(t *testing.T) {

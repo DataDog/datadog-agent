@@ -39,25 +39,39 @@ var (
 	// defaultVersion is the first version of the agent scrubber.
 	// https://github.com/DataDog/datadog-agent/pull/9618
 	defaultVersion = parseVersion("7.33.0")
+
+	// sharedRegexps holds the regexps compiled by mustCompileShared, by pattern
+	sharedRegexps sync.Map
 )
 
 func init() {
 	AddDefaultReplacers(DefaultScrubber)
 }
 
+// mustCompileShared compiles pattern once per process. A Regexp is safe for concurrent use, so the scrubbers built
+// with AddDefaultReplacers share the regexps of their replacers instead of each compiling its own.
+func mustCompileShared(pattern string) *regexp.Regexp {
+	if re, ok := sharedRegexps.Load(pattern); ok {
+		return re.(*regexp.Regexp)
+	}
+	re, _ := sharedRegexps.LoadOrStore(pattern, regexp.MustCompile(pattern))
+	return re.(*regexp.Regexp)
+}
+
 // AddDefaultReplacers to a scrubber. This is called automatically for
 // DefaultScrubber, but can be used to initialize other, custom scrubbers with
-// the default replacers.
+// the default replacers. The replacers are built for each scrubber, as some of
+// them call back into it, but their regexps are compiled once per process.
 func AddDefaultReplacers(scrubber *Scrubber) {
 	delaFallbackReplacer := Replacer{
-		Regex:       regexp.MustCompile(`(?i)(\bfallback\s*=\s*)[^,\]]*`),
+		Regex:       mustCompileShared(`(?i)(\bfallback\s*=\s*)[^,\]]*`),
 		Hints:       []string{"DELA["},
 		Repl:        []byte(`${1}********`),
 		LastUpdated: parseVersion("7.84.0"),
 	}
 	hintedAPIKeyReplacer := Replacer{
 		// If hinted, mask the value regardless if it doesn't match 32-char hexadecimal string
-		Regex: regexp.MustCompile(`(api_?key=)\b[a-zA-Z0-9]+([a-zA-Z0-9]{4})\b`),
+		Regex: mustCompileShared(`(api_?key=)\b[a-zA-Z0-9]+([a-zA-Z0-9]{4})\b`),
 		Hints: []string{"api_key", "apikey"},
 		Repl:  []byte(`$1****************************$2`),
 
@@ -65,14 +79,14 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 	}
 	hintedAPPKeyReplacer := Replacer{
 		// If hinted, mask the value regardless if it doesn't match 40-char hexadecimal string
-		Regex: regexp.MustCompile(`(ap(?:p|plication)_?key=)\b[a-zA-Z0-9]+([a-zA-Z0-9]{4})\b`),
+		Regex: mustCompileShared(`(ap(?:p|plication)_?key=)\b[a-zA-Z0-9]+([a-zA-Z0-9]{4})\b`),
 		Hints: []string{"app_key", "appkey", "application_key"},
 		Repl:  []byte(`$1************************************$2`),
 
 		LastUpdated: defaultVersion,
 	}
 	prefixedAPPKeyReplacer := Replacer{
-		Regex: regexp.MustCompile(`ddapp_[a-zA-Z0-9_]{30}([a-zA-Z0-9_]{4})`),
+		Regex: mustCompileShared(`ddapp_[a-zA-Z0-9_]{30}([a-zA-Z0-9_]{4})`),
 		Hints: []string{"ddapp_"},
 		Repl:  []byte(`************************************$1`),
 
@@ -82,7 +96,7 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 	// Custom OIDC delegated-auth proof: "oidc-" + a JWS compact token (RFC 7515). Hostnames such as
 	// oidc-a.b.example.com share the shape, so only redact when the first part is a JWS header.
 	oidcProofReplacer := Replacer{
-		Regex:    regexp.MustCompile(`\boidc-[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]*`),
+		Regex:    mustCompileShared(`\boidc-[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]*`),
 		Hints:    []string{"oidc-"},
 		ReplFunc: scrubOIDCProof,
 
@@ -92,7 +106,7 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 	// replacers are check one by one in order. We first try to scrub 64 bytes token, keeping the last 5 digit. If
 	// the token has a different size we scrub it entirely.
 	hintedBearerReplacer := Replacer{
-		Regex: regexp.MustCompile(`\bBearer [a-fA-F0-9]{59}([a-fA-F0-9]{5})\b`),
+		Regex: mustCompileShared(`\bBearer [a-fA-F0-9]{59}([a-fA-F0-9]{5})\b`),
 		Hints: []string{"Bearer"},
 		Repl:  []byte(`Bearer ***********************************************************$1`),
 
@@ -101,7 +115,7 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 	}
 	// For this one we match any characters
 	hintedBearerInvalidReplacer := Replacer{
-		Regex: regexp.MustCompile(`\bBearer\s+[^*]+\b`),
+		Regex: mustCompileShared(`\bBearer\s+[^*]+\b`),
 		Hints: []string{"Bearer"},
 		Repl:  []byte("Bearer " + defaultReplacement),
 
@@ -110,33 +124,33 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 	}
 
 	apiKeyReplacerYAML := Replacer{
-		Regex: regexp.MustCompile(`(\-|\:|,|\[|\{)(\s+)?\b[a-fA-F0-9]{28}([a-fA-F0-9]{4})\b`),
+		Regex: mustCompileShared(`(\-|\:|,|\[|\{)(\s+)?\b[a-fA-F0-9]{28}([a-fA-F0-9]{4})\b`),
 		Repl:  []byte(`$1$2"****************************$3"`),
 
 		// https://github.com/DataDog/datadog-agent/pull/12605
 		LastUpdated: parseVersion("7.39.0"),
 	}
 	apiKeyReplacer := Replacer{
-		Regex: regexp.MustCompile(`\b[a-fA-F0-9]{28}([a-fA-F0-9]{4})\b`),
+		Regex: mustCompileShared(`\b[a-fA-F0-9]{28}([a-fA-F0-9]{4})\b`),
 		Repl:  []byte(`****************************$1`),
 
 		LastUpdated: defaultVersion,
 	}
 	appKeyReplacerYAML := Replacer{
-		Regex: regexp.MustCompile(`(\-|\:|,|\[|\{)(\s+)?\b[a-fA-F0-9]{36}([a-fA-F0-9]{4})\b`),
+		Regex: mustCompileShared(`(\-|\:|,|\[|\{)(\s+)?\b[a-fA-F0-9]{36}([a-fA-F0-9]{4})\b`),
 		Repl:  []byte(`$1$2"************************************$3"`),
 
 		// https://github.com/DataDog/datadog-agent/pull/12605
 		LastUpdated: parseVersion("7.39.0"),
 	}
 	appKeyReplacer := Replacer{
-		Regex: regexp.MustCompile(`\b[a-fA-F0-9]{36}([a-fA-F0-9]{4})\b`),
+		Regex: mustCompileShared(`\b[a-fA-F0-9]{36}([a-fA-F0-9]{4})\b`),
 		Repl:  []byte(`************************************$1`),
 
 		LastUpdated: defaultVersion,
 	}
 	rcAppKeyReplacer := Replacer{
-		Regex: regexp.MustCompile(`\bDDRCM_[A-Z0-9]+([A-Z0-9]{5})\b`),
+		Regex: mustCompileShared(`\bDDRCM_[A-Z0-9]+([A-Z0-9]{5})\b`),
 		Repl:  []byte(`***********************************$1`),
 
 		// https://github.com/DataDog/datadog-agent/pull/14681
@@ -147,7 +161,7 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 	// https://tools.ietf.org/html/rfc3986
 	uriPasswordReplacer := Replacer{
 		Hints: []string{"@"}, // regex cannot match without it, so skipping spares a backtracking scan
-		Regex: regexp.MustCompile(`(?i)([a-z][a-z0-9+-.]+://|\b)([^:\s]+):([^\s|"]+)@`),
+		Regex: mustCompileShared(`(?i)([a-z][a-z0-9+-.]+://|\b)([^:\s]+):([^\s|"]+)@`),
 		Repl:  []byte(`$1$2:********@`),
 
 		// https://github.com/DataDog/datadog-agent/pull/32503
@@ -165,7 +179,7 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 		// * key: case-insensitive, optionally quoted (pass | password | pswd | pwd), not anchored to match on args like --mysql_password= etc.
 		// * separator: (= or :) with optional opening quote we don't want to match as part of the password
 		// * password string: alphanum + special chars except quotes and semicolon
-		Regex: regexp.MustCompile(`(?i)([\"\']?(?:pass(?:word)?|pswd|pwd)[\"\']?)((?:=| = |: )[\"\']?)([0-9A-Za-z#!$%&()*+,\-./:<=>?@[\\\]^_{|}~]+)`),
+		Regex: mustCompileShared(`(?i)([\"\']?(?:pass(?:word)?|pswd|pwd)[\"\']?)((?:=| = |: )[\"\']?)([0-9A-Za-z#!$%&()*+,\-./:<=>?@[\\\]^_{|}~]+)`),
 		// replace the 3rd capture group (password string) with ********
 		Repl: []byte(`$1$2********`),
 
@@ -230,7 +244,7 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 
 	// Single-line YAML text, e.g. integration.Config.Dump in the scheduling trace log.
 	scanningRulesPatternReplacer := Replacer{
-		Regex:       regexp.MustCompile(`(\bpattern\s*:)\s+.+`),
+		Regex:       mustCompileShared(`(\bpattern\s*:)\s+.+`),
 		Hints:       []string{"scanning_rules"},
 		Repl:        []byte(`$1 "********"`),
 		LastUpdated: parseVersion("7.85.0"), // https://github.com/DataDog/datadog-agent/pull/56761
@@ -241,7 +255,7 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 		   Backreferences are not available in go, so we cannot verify
 		   here that the BEGIN label is the same as the END label.
 		*/
-		Regex: regexp.MustCompile(`-----BEGIN (?:.*)-----[A-Za-z0-9=\+\/\s]*-----END (?:.*)-----`),
+		Regex: mustCompileShared(`-----BEGIN (?:.*)-----[A-Za-z0-9=\+\/\s]*-----END (?:.*)-----`),
 		Hints: []string{"BEGIN"},
 		Repl:  []byte(`********`),
 
@@ -299,7 +313,7 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 	// (We have to manually recurse in the case of Format B because otherwise matching the top-level
 	//  additional-endpoints key would cause the YAML parser to skip all subnodes).
 	additionalEndpointsYaml := Replacer{
-		YAMLKeyRegex: regexp.MustCompile(`^(orchestrator_)?additional_endpoints$`),
+		YAMLKeyRegex: mustCompileShared(`^(orchestrator_)?additional_endpoints$`),
 		processValueAtPath: func(data any, path string) any {
 			switch data.(type) {
 			case map[string]interface{}, map[interface{}]interface{}:
@@ -315,7 +329,7 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 	}
 
 	privateActionRunnerYaml := Replacer{
-		YAMLKeyRegex: regexp.MustCompile(`^private_action_runner$`),
+		YAMLKeyRegex: mustCompileShared(`^private_action_runner$`),
 		processValueAtPath: func(data any, path string) any {
 			wrapped := data
 			scrubber.scrubDataObjAt(&wrapped, path)
@@ -383,7 +397,7 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 	//
 	// The value of a key that names an AWS secret is masked no matter what it looks like.
 	awsSecretKeyNameReplacer := Replacer{
-		Regex: regexp.MustCompile(`(?i)(` + awsSecretKeyNames + `[\\"']*\s*(?::|=>|=)\s*[\\"']*)[^\s"'\\,;]+`),
+		Regex: mustCompileShared(`(?i)(` + awsSecretKeyNames + `[\\"']*\s*(?::|=>|=)\s*[\\"']*)[^\s"'\\,;]+`),
 		// matched against the lowercased key of data objects, see compileYAMLKeyRegex
 		YAMLKeyRegex: compileYAMLKeyRegex(awsSecretKeyNames),
 		Hints:        []string{"ecret", "SECRET", "ession", "SESSION", "ecurity", "SECURITY"},
@@ -393,7 +407,7 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 	// Access key IDs are not actually secret, but they make the secret next to them easy to find and use. The
 	// prefix is retained to identify the key type, and the last 4 characters are kept to identify the key.
 	awsAccessKeyIDReplacer := Replacer{
-		Regex:       regexp.MustCompile(`\b(` + awsAccessKeyIDPrefixes + `)[A-Z2-7]{12}([A-Z2-7]{4})\b`),
+		Regex:       mustCompileShared(`\b(` + awsAccessKeyIDPrefixes + `)[A-Z2-7]{12}([A-Z2-7]{4})\b`),
 		Hints:       awsAccessKeyIDPrefixHints,
 		Repl:        []byte(`${1}************${2}`),
 		LastUpdated: parseVersion("7.88.0"),
@@ -492,12 +506,12 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 // compileYAMLKeyRegex lowercases pattern because data-object scrubbing matches YAMLKeyRegex against strings.ToLower(key).
 // Patterns must not rely on uppercase regexp syntax such as \S or \W.
 func compileYAMLKeyRegex(pattern string) *regexp.Regexp {
-	return regexp.MustCompile(strings.ToLower(pattern))
+	return mustCompileShared(strings.ToLower(pattern))
 }
 
 func matchYAMLKeyPart(part string, hints []string, repl []byte) Replacer {
 	return Replacer{
-		Regex:        regexp.MustCompile(fmt.Sprintf(`(\s*(\w|_|-)*%s(\w|_|-)*\s*:)\s+.+`, part)),
+		Regex:        mustCompileShared(fmt.Sprintf(`(\s*(\w|_|-)*%s(\w|_|-)*\s*:)\s+.+`, part)),
 		YAMLKeyRegex: compileYAMLKeyRegex(part),
 		Hints:        hints,
 		Repl:         repl,
@@ -507,7 +521,7 @@ func matchYAMLKeyPart(part string, hints []string, repl []byte) Replacer {
 
 func matchYAMLKey(key string, hints []string, repl []byte) Replacer {
 	return Replacer{
-		Regex:        regexp.MustCompile(fmt.Sprintf(`(\s*%s\s*:)\s+.+`, key)),
+		Regex:        mustCompileShared(fmt.Sprintf(`(\s*%s\s*:)\s+.+`, key)),
 		YAMLKeyRegex: compileYAMLKeyRegex(fmt.Sprintf(`^%s$`, key)),
 		Hints:        hints,
 		Repl:         repl,
@@ -517,7 +531,7 @@ func matchYAMLKey(key string, hints []string, repl []byte) Replacer {
 
 func matchYAMLKeyEnding(ending string, hints []string, repl []byte) Replacer {
 	return Replacer{
-		Regex:        regexp.MustCompile(fmt.Sprintf(`(^\s*(\w|_|-)*%s\s*:)\s+.+`, ending)),
+		Regex:        mustCompileShared(fmt.Sprintf(`(^\s*(\w|_|-)*%s\s*:)\s+.+`, ending)),
 		YAMLKeyRegex: compileYAMLKeyRegex(fmt.Sprintf(`^.*%s$`, ending)),
 		Hints:        hints,
 		Repl:         repl,
@@ -527,7 +541,7 @@ func matchYAMLKeyEnding(ending string, hints []string, repl []byte) Replacer {
 
 func matchYAMLKeyPrefixSuffix(prefix, suffix string, hints []string, repl []byte) Replacer {
 	return Replacer{
-		Regex:        regexp.MustCompile(fmt.Sprintf(`(\s*%s(\w|_|-)*%s\s*:)\s+.+`, prefix, suffix)),
+		Regex:        mustCompileShared(fmt.Sprintf(`(\s*%s(\w|_|-)*%s\s*:)\s+.+`, prefix, suffix)),
 		YAMLKeyRegex: compileYAMLKeyRegex(fmt.Sprintf(`^%s.*%s$`, prefix, suffix)),
 		Hints:        hints,
 		Repl:         repl,
@@ -555,7 +569,7 @@ const (
 
 func matchJSONKey(key string, hints []string) Replacer {
 	return Replacer{
-		Regex:       regexp.MustCompile(`(?:"(?:` + key + `)"|\\"(?:` + key + `)\\")\s*:\s*` + jsonValue),
+		Regex:       mustCompileShared(`(?:"(?:` + key + `)"|\\"(?:` + key + `)\\")\s*:\s*` + jsonValue),
 		Hints:       hints,
 		ReplFunc:    maskJSONValue,
 		LastUpdated: parseVersion("7.88.0"),
@@ -642,7 +656,7 @@ func matchYAMLKeyWithListValue(key string, hints string, repl []byte) Replacer {
 		  'pass2']
 	*/
 	return Replacer{
-		Regex: regexp.MustCompile(fmt.Sprintf(`(\s*%s\s*:)\s*(?:\n(?:\s+-\s+.*)*|\[(?:\n?.*?)*?\])`, key)),
+		Regex: mustCompileShared(fmt.Sprintf(`(\s*%s\s*:)\s*(?:\n(?:\s+-\s+.*)*|\[(?:\n?.*?)*?\])`, key)),
 		/*                                     -----------      ---------------  -------------
 		                                       match key(s)     |                |
 		                                                        match multiple   match anything

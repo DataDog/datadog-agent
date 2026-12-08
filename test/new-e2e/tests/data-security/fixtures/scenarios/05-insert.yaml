@@ -39,3 +39,4 @@ expected:
             taskId: e2e-datasec-postgres
             subTaskId: insert
             status: ERROR
+            failureReason: 'fetching sub task data: running postgres query: postgres server error: SQLSTATE 25006 - write attempted in a read-only transaction'
