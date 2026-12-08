@@ -13,7 +13,11 @@ import (
 	"encoding/xml"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // exportEventLogFixture writes a disposable .evtx with `wevtutil epl`, which
@@ -98,5 +102,43 @@ func TestFilterXmlFilePathIsNotOpened(t *testing.T) {
 	// Control: the service opens file:// despite EvtQueryChannelPath.
 	if n, err := countStructured(structuredQuery(t, "file://"+path)); n == 0 {
 		t.Logf("note: the Event Log service no longer opens file:// Paths in structured queries (err=%v)", err)
+	}
+}
+
+// These cases depend on Windows pathname cleanup semantics, so they must run
+// on Windows even though the XML parser itself is shared across platforms.
+func TestFilterXmlFilesAcceptsCanonicalPaths(t *testing.T) {
+	cases := []struct{ xml, want string }{
+		{filterXmlWithPath(`file://C:\logs\app.evtx`), `C:\logs\app.evtx`},
+		{filterXmlWithPath(`FILE://c:\logs\app.evtx`), `c:\logs\app.evtx`},
+		{filterXmlWithPath(`File://C:\Program Files\x y\app.evtx`), `C:\Program Files\x y\app.evtx`},
+		{filterXmlWithPath(`file://C:\PROGRA~1\app.evtx`), `C:\PROGRA~1\app.evtx`},
+		{filterXmlWithPath(`file&#58;//C:\logs\app.evtx`), `C:\logs\app.evtx`},
+		{`<QueryList><Query Id="0" Path="file://C:\a.evtx"><Select Path="file://C:\a.evtx">*</Select><Suppress Path="file://C:\b.evtx">*</Suppress></Query></QueryList>`, `C:\a.evtx|C:\b.evtx`},
+		{`<QueryList><Query Id="0"><Select path="file://C:\lower.evtx">*</Select></Query></QueryList>`, `C:\lower.evtx`},
+		{`<QueryList xmlns:x="urn:x"><Query Id="0"><Select x:Path="file://C:\ns.evtx" Path="System">*</Select></Query></QueryList>`, `C:\ns.evtx`},
+	}
+	for _, tc := range cases {
+		files, err := FilterXmlFiles(tc.xml)
+		require.NoError(t, err, tc.xml)
+		assert.Equal(t, tc.want, strings.Join(files, "|"), tc.xml)
+	}
+}
+
+func TestFilterXmlFilesRejectsNonCanonicalPaths(t *testing.T) {
+	for _, p := range []string{
+		`file://`, `file://C:`, `file://C:\`, `file://x.evtx`, `file://\x.evtx`, `file://C:x.evtx`,
+		`file:///C:/x.evtx`, `file://C:/x.evtx`, `file://localhost/C:/x.evtx`,
+		`file://C:\a\..\x.evtx`, `file://C:\.\x.evtx`, `file://C:\a\\x.evtx`, `file://C:\a\`,
+		`file://C:\x.evtx.`, `file://C:\x.evtx `, `file://C:\dir.\x.evtx`, `file://C:\dir \x.evtx`,
+		`file://\\?\C:\x.evtx`, `file://\\.\C:\x.evtx`, `file://\\server\share\x.evtx`,
+		`file://C:\x.evtx::$DATA`, `file://C:\x.evtx:s`,
+		`file://C:\NUL`, `file://C:\a\con.evtx`, `file://C:\COM1.evtx`, `file://C:\lpt9`, `file://C:\COM¹`, `file://C:\CONOUT$`,
+		`file://C:\a&#9;b.evtx`, `file://C:\a&#10;b.evtx`, `file://C:\*.evtx`, `file://C:\a?.evtx`, `file://C:\a&quot;b.evtx`,
+		`file://%SystemDrive%\x.evtx`,
+	} {
+		_, err := FilterXmlFiles(filterXmlWithPath(p))
+		require.Error(t, err, "Path %q must be rejected", p)
+		assert.Contains(t, err.Error(), "canonical absolute path", "Path %q", p)
 	}
 }
