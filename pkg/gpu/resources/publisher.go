@@ -30,6 +30,11 @@ const (
 	TypeGPUDevice = "gpu_device"
 	// PriorityGPUDevice is the default drain priority for gpu_device resources.
 	PriorityGPUDevice = 100
+
+	// TypeNVSwitch is the REDAPL generic resource type for NVSwitches.
+	TypeNVSwitch = "gpu_nvswitch"
+	// PriorityNVSwitch is the default drain priority for gpu_nvswitch resources.
+	PriorityNVSwitch = 90
 )
 
 // Submitter is the event-platform subset of the check sender.

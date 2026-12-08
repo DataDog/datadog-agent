@@ -53,9 +53,10 @@ func MokkaAnswers(p *Platform) *Platform {
 			remote := link.RemotePCI.Value
 			kind := link.RemoteType.Value
 			*link = Link{
-				State:      OK(nvml.FEATURE_DISABLED),
-				RemoteType: OK(nvml.IntNvLinkDeviceType(nvml.NVLINK_DEVICE_TYPE_UNKNOWN)),
-				Version:    OK(portVersion),
+				State:        OK(nvml.FEATURE_DISABLED),
+				RemoteType:   OK(nvml.IntNvLinkDeviceType(nvml.NVLINK_DEVICE_TYPE_UNKNOWN)),
+				RemoteLinkID: Fail[uint32](nvml.ERROR_NOT_SUPPORTED),
+				Version:      OK(portVersion),
 			}
 			if !declared {
 				continue
@@ -79,6 +80,7 @@ func MokkaAnswers(p *Platform) *Platform {
 			if enabled {
 				link.State = OK(nvml.FEATURE_ENABLED)
 				link.RemoteType = OK(kind)
+				link.RemoteLinkID = OK(uint32(0))
 				active++
 			}
 		}

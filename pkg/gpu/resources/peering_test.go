@@ -8,8 +8,11 @@
 package resources
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -19,14 +22,17 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/gpu/safenvml"
 	"github.com/DataDog/datadog-agent/pkg/gpu/testutil"
+	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 )
 
 type fakeRemote struct {
-	deviceType nvml.IntNvLinkDeviceType
-	pci        nvml.PciInfo
-	typeErr    error
-	pciErr     error
-	versionErr error
+	deviceType    nvml.IntNvLinkDeviceType
+	pci           nvml.PciInfo
+	remotePort    *int32
+	remotePortErr error
+	typeErr       error
+	pciErr        error
+	versionErr    error
 }
 
 type fakeP2P struct {
@@ -81,6 +87,29 @@ func (f *fakeLinkDevice) GetNvLinkVersion(link int) (int, error) {
 		return 0, unsupported("GetNvLinkVersion")
 	}
 	return f.version, nil
+}
+
+func (f *fakeLinkDevice) GetFieldValues(values []nvml.FieldValue) error {
+	f.count()
+	for i := range values {
+		if values[i].FieldId != nvml.FI_DEV_NVLINK_REMOTE_NVLINK_ID {
+			values[i].NvmlReturn = uint32(nvml.ERROR_NOT_SUPPORTED)
+			continue
+		}
+		remote, ok := f.remotes[int(values[i].ScopeId)]
+		if !ok || remote.remotePortErr != nil {
+			values[i].NvmlReturn = uint32(nvml.ERROR_NOT_SUPPORTED)
+			continue
+		}
+		if remote.remotePort == nil {
+			values[i].NvmlReturn = uint32(nvml.ERROR_NOT_SUPPORTED)
+			continue
+		}
+		values[i].NvmlReturn = uint32(nvml.SUCCESS)
+		values[i].ValueType = uint32(nvml.VALUE_TYPE_UNSIGNED_INT)
+		binary.LittleEndian.PutUint32(values[i].Value[:4], uint32(*remote.remotePort))
+	}
+	return nil
 }
 
 func (f *fakeLinkDevice) GetP2PStatus(peer safenvml.SafeDevice, index nvml.GpuP2PCapsIndex) (nvml.GpuP2PStatus, error) {
@@ -438,4 +467,81 @@ func TestPeeringThroughNVMLMock(t *testing.T) {
 	}}, p.GPUPeers)
 	require.Equal(t, []UnresolvedNVLink{{Port: 1, RemoteType: "switch", RemotePCIBusID: "0000:90:00.0", Version: "3.1"}}, p.UnresolvedNVLinks)
 	require.Empty(t, peering[strings.ToLower(uuids[2])].GPUPeers)
+}
+
+func TestPeeringSwitchConnectionsAndRemoteLinkIDMock(t *testing.T) {
+	uuids := testutil.GPUUUIDs[:1]
+	procRoot := t.TempDir()
+	infoPath := filepath.Join(procRoot, "driver/nvidia-nvswitch/devices/0000:cf:00.0/information")
+	require.NoError(t, os.MkdirAll(filepath.Dir(infoPath), 0o755))
+	require.NoError(t, os.WriteFile(infoPath, []byte(
+		"BIOS Version: 96.10.6d.00.01\nUUID: SWX-179F3529-BB47-9286-9084-5EFCD1CD5E00\nPhysical location ID: 0000\n",
+	), 0o644))
+	t.Cleanup(kernel.ResetProcSysRootCachesForTest)
+	kernel.WithFakeProcFS(t, procRoot)
+	kernel.ResetProcSysRootCachesForTest()
+
+	mockNvml := testutil.NewMockNVML(
+		testutil.WithPhysicalDeviceUUIDs(uuids),
+		testutil.WithDeviceOptions(0,
+			testutil.WithPCIInfo(nvml.PciInfo{Bus: 0x10}),
+			testutil.WithCapabilities(testutil.Capabilities{NvLinkGenerationSupported: 6, NvLinkLinkCount: 4}),
+			testutil.WithNVLinkRemotes(map[int]testutil.NVLinkRemote{
+				// Port 0: real switch BDF + remote link id 0 (legal port).
+				0: {Type: nvml.NVLINK_DEVICE_TYPE_SWITCH, PCI: nvml.PciInfo{Bus: 0xcf}},
+				// Port 1: NVLink-5 placeholder BDF + remote link id 0 (must NOT be trusted).
+				1: {Type: nvml.NVLINK_DEVICE_TYPE_SWITCH, PCI: nvml.PciInfo{Domain: 0xffffffff, Bus: 0xff, Device: 0xff}},
+				// Port 2: real switch BDF, remote link id NOT_SUPPORTED.
+				2: {Type: nvml.NVLINK_DEVICE_TYPE_SWITCH, PCI: nvml.PciInfo{Bus: 0xcf}},
+				// Port 3: real switch BDF, remote link id INVALID_ARGUMENT.
+				3: {Type: nvml.NVLINK_DEVICE_TYPE_SWITCH, PCI: nvml.PciInfo{Bus: 0xcf}},
+			}),
+			testutil.WithScopedFieldValues(map[uint32]map[uint32]testutil.MockFieldValue{
+				nvml.FI_DEV_NVLINK_REMOTE_NVLINK_ID: {
+					0: testutil.NewFieldValue(0),
+					1: testutil.NewFieldValue(0),
+					2: testutil.FieldError(nvml.ERROR_NOT_SUPPORTED),
+					3: testutil.FieldError(nvml.ERROR_INVALID_ARGUMENT),
+				},
+			}),
+		),
+	)
+	safenvml.WithMockNVML(t, mockNvml)
+	cache := safenvml.NewDeviceCache()
+	require.NoError(t, cache.Refresh())
+	all, err := cache.AllPhysicalDevices()
+	require.NoError(t, err)
+
+	peering := NewPeeringScanner(0).Scan(time.Unix(0, 0), all)
+	p := peering[strings.ToLower(uuids[0])]
+	portZero := int32(0)
+	require.Equal(t, []SwitchConnection{
+		{
+			Port:             0,
+			NVSwitchUUID:     "swx-179f3529-bb47-9286-9084-5efcd1cd5e00",
+			RemoteNVLinkPort: &portZero,
+			RemotePCIBusID:   "0000:cf:00.0",
+			Version:          "4.0",
+		},
+		{
+			Port:           2,
+			NVSwitchUUID:   "swx-179f3529-bb47-9286-9084-5efcd1cd5e00",
+			RemotePCIBusID: "0000:cf:00.0",
+			Version:        "4.0",
+		},
+		{
+			Port:           3,
+			NVSwitchUUID:   "swx-179f3529-bb47-9286-9084-5efcd1cd5e00",
+			RemotePCIBusID: "0000:cf:00.0",
+			Version:        "4.0",
+		},
+	}, p.SwitchConnections)
+	require.Equal(t, []UnresolvedNVLink{
+		{
+			Port:       1,
+			RemoteType: "switch",
+			RemotePort: nil,
+			Version:    "4.0",
+		},
+	}, p.UnresolvedNVLinks)
 }

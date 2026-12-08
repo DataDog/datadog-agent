@@ -47,6 +47,8 @@ func TestPublishedDeviceMatchesREDAPLSchema(t *testing.T) {
 	clique := uint32(math.MaxUint32)
 	zeroClique := uint32(0)
 	numa, slot, tray, module := 0, uint8(0), uint8(255), uint8(7)
+	remotePort := int32(0)
+	unresolvedRemotePort := int32(12)
 	yes, no := true, false
 	for _, tc := range []struct {
 		name   string
@@ -77,7 +79,11 @@ func TestPublishedDeviceMatchesREDAPLSchema(t *testing.T) {
 				P2PCapabilities: &P2PCapabilities{Read: &yes, Write: &no, Atomics: &yes, NVLink: &yes, PCI: &no},
 				DirectNVLinks:   []DirectNVLink{{Port: 0, RemotePCIBusID: "0000:19:00.0", Version: "3.1"}},
 			}},
-			UnresolvedNVLinks: []UnresolvedNVLink{{Port: math.MaxInt32, RemoteType: "switch", RemotePCIBusID: "0000:80:00.0", Version: "4.0"}},
+			SwitchConnections: []SwitchConnection{{
+				Port: 1, NVSwitchUUID: "swx-00000000-0000-0000-0000-000000000000",
+				RemoteNVLinkPort: &remotePort, RemotePCIBusID: "0000:cf:00.0", Version: "4.0",
+			}},
+			UnresolvedNVLinks: []UnresolvedNVLink{{Port: math.MaxInt32, RemoteType: "switch", RemotePCIBusID: "0000:80:00.0", RemotePort: &unresolvedRemotePort, Version: "4.0"}},
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -111,6 +117,59 @@ func TestPublishedDeviceMatchesREDAPLSchema(t *testing.T) {
 			requireMatchesContract(t, contract.Source, contract.Properties, fields)
 			require.JSONEq(t, strconv.Quote(event.Resource.Key), string(fields["gpu_uuid"]))
 			require.Equal(t, strings.ToLower(testUUID), event.Resource.Key)
+			require.JSONEq(t, `"canonical-host"`, string(fields[strings.TrimPrefix(contract.HostRelationship.Source, ".")]))
+		})
+	}
+}
+
+func TestPublishedNVSwitchMatchesREDAPLSchema(t *testing.T) {
+	data, err := os.ReadFile("testdata/gpu_nvswitch_contract.json")
+	require.NoError(t, err)
+	var contract struct {
+		Source           string `json:"source"`
+		ResourceType     string `json:"resource_type"`
+		HostRelationship struct {
+			Source string `json:"source"`
+		} `json:"host_relationship"`
+		Properties map[string]contractProperty `json:"properties"`
+	}
+	require.NoError(t, json.Unmarshal(data, &contract))
+
+	const testSwitchUUID = "SWX-179F3529-BB47-9286-9084-5EFCD1CD5E00"
+	for _, tc := range []struct {
+		name     string
+		nvswitch NVSwitch
+	}{
+		{name: "required fields", nvswitch: NVSwitch{UUID: testSwitchUUID}},
+		{name: "all collected fields", nvswitch: NVSwitch{
+			UUID:               testSwitchUUID,
+			PCIBusID:           "0000:cf:00.0",
+			BIOSVersion:        "96.10.6d.00.01",
+			PhysicalLocationID: "0000",
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sender := &recordingSender{}
+			sw := tc.nvswitch
+			sw.Hostname = "canonical-host"
+			sw.UUID = strings.ToLower(sw.UUID)
+			bp, err := NewBaseProvider[NVSwitch](TypeNVSwitch, Options{TTL: 15 * time.Minute, MaxPerRun: 64}, nil)
+			require.NoError(t, err)
+			require.NoError(t, bp.Submit([]NVSwitch{sw}, true))
+			pub := newTestPublisher(t)
+			pub.RegisterProvider(PriorityNVSwitch, bp)
+			require.NoError(t, pub.Publish(time.Unix(1700000000, 0), sender))
+			require.Len(t, sender.payloads, 1)
+			event, _ := decodeEvent(t, sender.payloads[0])
+			require.Equal(t, contract.ResourceType, event.Resource.Type)
+			var fields map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(event.Resource.FieldsJson, &fields))
+			if tc.name == "all collected fields" {
+				require.Len(t, fields, reflect.TypeOf(NVSwitch{}).NumField(), "exercise every published field")
+			}
+			requireMatchesContract(t, contract.Source, contract.Properties, fields)
+			require.JSONEq(t, strconv.Quote(event.Resource.Key), string(fields["nvswitch_uuid"]))
+			require.Equal(t, strings.ToLower(testSwitchUUID), event.Resource.Key)
 			require.JSONEq(t, `"canonical-host"`, string(fields[strings.TrimPrefix(contract.HostRelationship.Source, ".")]))
 		})
 	}
