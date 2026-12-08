@@ -172,20 +172,29 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
         is_tls_record = is_tls(skb, skb_info.data_off, skb_info.data_end, &tls_hdr);
     }
 
+    bool continues_tls_hello = false;
     if (encryption_layer_known) {
         // The socket filter can't see past the encryption layer (USM's uprobes classify the inner protocol on
         // decrypted data in a separate program), so the only thing left to do here is extract ClientHello/ServerHello
         // tags. Let those records through and skip everything else. Letting them through also lets a new connection
         // that reuses a leaked connection_protocol entry's tuple get its handshake parsed, as long as the stale entry
         // has no application layer set; otherwise the TLS block below is skipped and the stale tags remain.
-        // Alerts are let through too, to record a server rejecting the ClientHello.
+        // Alerts are let through too, to record a server rejecting the ClientHello, and so are the segments of a
+        // connection with a ClientHello that continues in a later segment.
         if (!is_tls_record || (tls_hdr.content_type != TLS_HANDSHAKE && tls_hdr.content_type != TLS_ALERT)) {
-            return;
+            if (!(stack.flags & FLAG_TLS_HELLO_CONTINUATION)) {
+                return;
+            }
+            continues_tls_hello = true;
         }
     }
 
     classification_context_t *classification_ctx = classification_context_init(skb, &skb_tup, &skb_info);
     if (!classification_ctx) {
+        return;
+    }
+    if (continues_tls_hello) {
+        bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_HELLO_CONTINUATION_PROG);
         return;
     }
 
@@ -270,16 +279,138 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
     classification_next_program(skb, classification_ctx);
 }
 
+// A ClientHello with a post-quantum key share is often longer than a segment. When its extensions continue in the
+// next segment, the parse resumes there at the next extension header, skipping the extension data in between, so no
+// bytes are buffered. The state is keyed by the normalized tuple, and FLAG_TLS_HELLO_CONTINUATION lets the
+// connection's next segments reach protocol_classifier_entrypoint_tls_hello_continuation.
+#define TLS_HELLO_MAX_CONTINUATION_SEGMENTS 3
+
+__maybe_unused static __always_inline void clear_tls_hello_continuation(conn_tuple_t *normalized_tup) {
+    bpf_map_delete_elem(&tls_hello_continuation, normalized_tup);
+    protocol_stack_t *stack = __get_protocol_stack_if_exists(normalized_tup);
+    if (stack) {
+        stack->flags &= ~(FLAG_TLS_HELLO_CONTINUATION);
+    }
+}
+
+// end_tls_hello_continuation counts the outcome of a continued ClientHello and drops its state.
+__maybe_unused static __always_inline void end_tls_hello_continuation(conn_tuple_t *normalized_tup, tls_hello_status_t status) {
+    count_tls_hello_status(status);
+    clear_tls_hello_continuation(normalized_tup);
+}
+
 __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_handshake_client(struct __sk_buff *skb) {
     classification_context_t *classification_ctx = classification_context(skb);
     if (!classification_ctx) {
         return;
     }
-    tls_info_t* tls_info = get_tls_enhanced_tags(&classification_ctx->tuple);
+    conn_tuple_t normalized_tup = classification_ctx->tuple;
+    normalize_tuple(&normalized_tup);
+    tls_info_t* tls_info = __get_tls_enhanced_tags(&normalized_tup);
     if (!tls_info) {
         return;
     }
-    parse_tls_hello(skb, classification_ctx->skb_info.data_off, classification_ctx->skb_info.data_end, tls_info, true);
+    skb_info_t skb_info = classification_ctx->skb_info;
+    __u16 sport = classification_ctx->tuple.sport;
+    tls_hello_resume_t resume = {0};
+    parse_tls_hello(skb, skb_info.data_off, skb_info.data_end, tls_info, true, &resume);
+    if (resume.remaining == 0) {
+        return;
+    }
+
+    tls_hello_continuation_t pending = {
+        .expected_seq = skb_info.tcp_seq + (skb_info.data_end - skb_info.data_off),
+        .skip = resume.skip,
+        .remaining = resume.remaining,
+        .sport = sport,
+    };
+    if (bpf_map_update_elem(&tls_hello_continuation, &normalized_tup, &pending, BPF_ANY) < 0) {
+        increment_telemetry_count(tls_hello_truncated);
+        return;
+    }
+    protocol_stack_t *stack = __get_protocol_stack_if_exists(&normalized_tup);
+    if (!stack) {
+        bpf_map_delete_elem(&tls_hello_continuation, &normalized_tup);
+        increment_telemetry_count(tls_hello_truncated);
+        return;
+    }
+    stack->flags |= FLAG_TLS_HELLO_CONTINUATION;
+}
+
+// protocol_classifier_entrypoint_tls_hello_continuation resumes the extension walk of a ClientHello in the segment
+// that follows it. Retransmits of earlier data are ignored. A missing segment, or more than
+// TLS_HELLO_MAX_CONTINUATION_SEGMENTS, ends the parse as truncated.
+__maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_hello_continuation(struct __sk_buff *skb) {
+    classification_context_t *classification_ctx = classification_context(skb);
+    if (!classification_ctx) {
+        return;
+    }
+    conn_tuple_t normalized_tup = classification_ctx->tuple;
+    normalize_tuple(&normalized_tup);
+    // Copied so that no map value pointer is held across the helper calls below, which older verifiers mishandle.
+    tls_hello_continuation_t pending = {0};
+    tls_hello_continuation_t *entry = bpf_map_lookup_elem(&tls_hello_continuation, &normalized_tup);
+    if (!entry) {
+        // Deleted when the connection closed
+        clear_tls_hello_continuation(&normalized_tup);
+        return;
+    }
+    pending = *entry;
+    if (pending.sport != classification_ctx->tuple.sport) {
+        // A segment from the server
+        return;
+    }
+
+    skb_info_t skb_info = classification_ctx->skb_info;
+    __s32 seq_delta = (__s32)(skb_info.tcp_seq - pending.expected_seq);
+    if (seq_delta < 0) {
+        return;
+    }
+    pending.segments++;
+    if (seq_delta > 0 || pending.segments > TLS_HELLO_MAX_CONTINUATION_SEGMENTS) {
+        end_tls_hello_continuation(&normalized_tup, TLS_HELLO_TRUNCATED);
+        return;
+    }
+
+    __u32 data_off = skb_info.data_off;
+    __u32 data_end = skb_info.data_end;
+    __u32 payload_length = data_end - data_off;
+    if (pending.skip >= payload_length) {
+        // The whole segment is extension data
+        pending.expected_seq += payload_length;
+        pending.skip -= payload_length;
+        pending.remaining -= payload_length;
+        bpf_map_update_elem(&tls_hello_continuation, &normalized_tup, &pending, BPF_EXIST);
+        return;
+    }
+
+    __u32 extensions_end = data_off + pending.remaining;
+    tls_info_t found = {0};
+    bool supported_versions_found = false;
+    __u32 next_extension = 0;
+    tls_hello_status_t status = parse_tls_extensions(skb, data_off + pending.skip, extensions_end, data_end, &found, &supported_versions_found, true, &next_extension);
+    tls_hello_resume_t resume = {0};
+    tls_hello_resume_at(status, supported_versions_found, next_extension, extensions_end, data_end, &resume);
+    if (resume.remaining != 0) {
+        pending.expected_seq += payload_length;
+        pending.skip = resume.skip;
+        pending.remaining = resume.remaining;
+        bpf_map_update_elem(&tls_hello_continuation, &normalized_tup, &pending, BPF_EXIST);
+        return;
+    }
+
+    // As in parse_client_hello: the walk only reaches the extensions of a ClientHello whose client_version is TLS 1.2.
+    bool partial_versions = status == TLS_HELLO_EXTENSION_LIMIT && supported_versions_found;
+    if (status == TLS_HELLO_PARSED || partial_versions) {
+        tls_info_t *tags = __get_tls_enhanced_tags(&normalized_tup);
+        if (tags) {
+            if (!supported_versions_found) {
+                set_tls_offered_version(&found, TLS_VERSION12);
+            }
+            tags->offered_versions |= found.offered_versions;
+        }
+    }
+    end_tls_hello_continuation(&normalized_tup, status);
 }
 
 __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_handshake_server(struct __sk_buff *skb) {
@@ -291,7 +422,8 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
     if (!tls_info) {
         return;
     }
-    parse_tls_hello(skb, classification_ctx->skb_info.data_off, classification_ctx->skb_info.data_end, tls_info, false);
+    tls_hello_resume_t resume = {0};
+    parse_tls_hello(skb, classification_ctx->skb_info.data_off, classification_ctx->skb_info.data_end, tls_info, false, &resume);
 }
 
 // The only API-layer program (gRPC) needs an HTTP2 application layer, which queues and dbs never set,

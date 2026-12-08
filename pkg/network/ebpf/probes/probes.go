@@ -31,6 +31,8 @@ const (
 	ProtocolClassifierTLSClientSocketFilter ProbeFuncName = "socket__classifier_tls_handshake_client"
 	// ProtocolClassifierTLSServerSocketFilter runs classification rules for the TLS server hello packet
 	ProtocolClassifierTLSServerSocketFilter ProbeFuncName = "socket__classifier_tls_handshake_server"
+	// ProtocolClassifierTLSHelloContinuationSocketFilter resumes parsing a TLS client hello that continues in a later segment
+	ProtocolClassifierTLSHelloContinuationSocketFilter ProbeFuncName = "socket__classifier_tls_hello_continuation"
 	// ProtocolClassifierQueuesSocketFilter runs a classification rules for Queue protocols.
 	ProtocolClassifierQueuesSocketFilter ProbeFuncName = "socket__classifier_queues"
 	// ProtocolClassifierDBsSocketFilter runs a classification rules for DB protocols.
@@ -258,6 +260,8 @@ const (
 	ConnectionTupleToSocketSKBConnMap BPFMapName = "conn_tuple_to_socket_skb_conn_tuple"
 	// EnhancedTLSTagsMap is the map storing additional tags for TLS connections (version, cipher, etc.)
 	EnhancedTLSTagsMap BPFMapName = "tls_enhanced_tags"
+	// TLSHelloContinuationMap is the map storing where to resume parsing TLS client hellos that continue in a later segment
+	TLSHelloContinuationMap BPFMapName = "tls_hello_continuation"
 	// ClassificationProgsMap is the map storing the programs to run on classification events
 	ClassificationProgsMap BPFMapName = "classification_progs"
 )

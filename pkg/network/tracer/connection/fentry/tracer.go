@@ -101,6 +101,14 @@ func protocolClassificationTailCalls() []manager.TailCallRoute {
 		},
 		{
 			ProgArrayName: probes.ClassificationProgsMap,
+			Key:           netebpf.ClassificationTLSHelloContinuation,
+			ProbeIdentificationPair: manager.ProbeIdentificationPair{
+				EBPFFuncName: protocolClassifierTLSHelloContinuation,
+				UID:          probeUID,
+			},
+		},
+		{
+			ProgArrayName: probes.ClassificationProgsMap,
 			Key:           netebpf.ClassificationQueues,
 			ProbeIdentificationPair: manager.ProbeIdentificationPair{
 				EBPFFuncName: protocolClassifierQueues,

@@ -48,6 +48,19 @@ typedef struct {
     tls_info_t info;
 } tls_info_wrapper_t;
 
+// A ClientHello whose extensions continue in a later segment, keyed by the normalized tuple
+typedef struct {
+    // Sequence number of the next segment from the client
+    __u32 expected_seq;
+    // Bytes before the next extension header, from the start of that segment
+    __u32 skip;
+    // Bytes before the end of the extensions, from the start of that segment
+    __u32 remaining;
+    // Source port of the client's segments, to ignore the server's
+    __u16 sport;
+    __u16 segments;
+} tls_hello_continuation_t;
+
 typedef struct {
     __u64 sent_bytes;
     __u64 recv_bytes;
@@ -151,6 +164,7 @@ typedef struct {
     __u64 tls_hello_extension_limit;
     __u64 tls_hello_malformed;
     __u64 tls_alert_before_server_hello;
+    __u64 tls_hello_continued;
 } telemetry_t;
 
 typedef struct {
