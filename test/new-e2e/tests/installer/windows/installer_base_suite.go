@@ -35,17 +35,6 @@ func (s *baseInstallerPackageSuite) freshInstall() {
 	s.requireRunning()
 }
 
-func (s *baseInstallerPackageSuite) startServiceWithConfigFile() {
-	// Arrange
-	s.Env().RemoteHost.CopyFileFromFS(fixturesFS, "fixtures/sample_config_enabled", consts.ConfigPath)
-
-	// Act
-	s.Require().NoError(common.StartService(s.Env().RemoteHost, consts.ServiceName))
-
-	// Assert
-	s.requireRunning()
-}
-
 func (s *baseInstallerPackageSuite) requireRunning() {
 	s.Require().NoError(s.WaitForInstallerService("Running"))
 	s.Require().Host(s.Env().RemoteHost).HasARunningDatadogInstallerService()

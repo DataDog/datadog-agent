@@ -137,7 +137,8 @@
     - !reference [.setup_ssh_config]
     - |
       if [ -d $DD_AGENT_TESTING_DIR/kmt-dockers-$ARCH ]; then
-        tar czvf $DD_AGENT_TESTING_DIR/kmt-dockers-$ARCH.tar.gz -C $DD_AGENT_TESTING_DIR kmt-dockers-$ARCH
+        # Non-Bazel job: keep gzip -1 to avoid cold Bazel startup until pigz is in CI_IMAGE_LINUX
+        tar -I 'gzip -1' -cvf $DD_AGENT_TESTING_DIR/kmt-dockers-$ARCH.tar.gz -C $DD_AGENT_TESTING_DIR kmt-dockers-$ARCH
         scp $DD_AGENT_TESTING_DIR/kmt-dockers-$ARCH.tar.gz metal_instance:/opt/kernel-version-testing
       fi
   after_script:

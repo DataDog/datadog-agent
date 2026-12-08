@@ -1,8 +1,8 @@
 ---
 .system-probe_build_common:
   extends: .bazel:defs:cache:progressive
-  # minimizing every kernel BTF without remote cache hits takes ~25m on its own
-  timeout: 1h
+  # cold BTF minimization takes ~5-10m; 35m leaves ~18m margin above the slowest observed job (~17m)
+  timeout: 35m
   rules:
     - when: on_success
   before_script:

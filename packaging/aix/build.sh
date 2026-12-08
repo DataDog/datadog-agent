@@ -89,6 +89,7 @@ STAGES="
 03-rtloader
 04-agent
 05-agent-data-plane
+05b-jmxfetch
 06-python-extensions
 07-pydantic
 08-checks-base
@@ -98,10 +99,14 @@ STAGES="
 "
 
 # ── Helper: run one stage script ──────────────────────────────────────────────
-
+# Tees stage output to the console and $BUILD_DIR/logs/<stage>.log.
+# The stage status goes through an rc file (POSIX sh has no pipefail).
 run_stage() {
-    _stage="$1"
-    _script="$SCRIPT_DIR/stages/${_stage}.sh"
+    _script="$1"
+    _stage=${_script##*/}
+    _stage=${_stage%.sh}
+    _log="$BUILD_DIR/logs/${_stage}.log"
+    _rc="$BUILD_DIR/logs/.${_stage}.rc"
 
     if [ ! -f "$_script" ]; then
         log "ERROR: stage script not found: $_script"
@@ -109,13 +114,23 @@ run_stage() {
     fi
 
     log "--- Starting stage: $_stage ---"
-    if sh "$_script"; then
-        log "--- Stage complete: $_stage ---"
-    else
-        log "ERROR: Stage failed: $_stage  (exit $?)"
-        log "Check log: $BUILD_DIR/logs/${_stage}.log"
+    rm -f "$_rc" || { log "ERROR: cannot remove stale $_rc"; return 1; }
+    # Fail closed: a missing rc file or a failed tee fails the stage.
+    ( sh "$_script"; echo $? >"$_rc" ) 2>&1 | tee "$_log"
+    _pipe=$?
+    _status=$(cat "$_rc" 2>/dev/null || true)
+    rm -f "$_rc"
+    if [ "$_pipe" -ne 0 ]; then
+        log "ERROR: Stage failed: $_stage  (tee exit $_pipe)"
+        log "Check log: $_log"
         return 1
     fi
+    if [ "$_status" != "0" ]; then
+        log "ERROR: Stage failed: $_stage  (exit ${_status:-unknown})"
+        log "Check log: $_log"
+        return 1
+    fi
+    log "--- Stage complete: $_stage ---"
 }
 
 # ── Main ──────────────────────────────────────────────────────────────────────
@@ -129,20 +144,11 @@ log "    BUILD_DIR     = $BUILD_DIR"
 log "    STAGING       = $STAGING"
 log "    Started at    = $BUILD_START"
 
-# Run all numbered stages in order
+# Run all numbered stages in order, then the final packaging step
 for stage in $STAGES; do
-    run_stage "$stage" || exit 1
+    run_stage "$SCRIPT_DIR/stages/${stage}.sh" || exit 1
 done
-
-# Run the final packaging step
-log "--- Starting stage: package ---"
-if sh "$SCRIPT_DIR/package.sh"; then
-    log "--- Stage complete: package ---"
-else
-    log "ERROR: Stage failed: package"
-    log "Check log: $BUILD_DIR/logs/package.log"
-    exit 1
-fi
+run_stage "$SCRIPT_DIR/package.sh" || exit 1
 
 # Report the output artifact
 BUILD_END=$(date '+%Y-%m-%dT%H:%M:%S')

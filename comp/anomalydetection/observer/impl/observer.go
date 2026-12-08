@@ -505,6 +505,11 @@ func logCountBucketConfigFromAgent(cfg config.Component) LogCountBucketConfig {
 	return config
 }
 
+const (
+	scopedAnomalyScorerEnabled                    = false
+	scopedAnomalyScorerPerServiceTelemetryEnabled = false
+)
+
 // disabledObserver is the zero-overhead stub returned when config is absent.
 // It allocates nothing and starts no goroutines.
 type disabledObserver struct{}
@@ -518,6 +523,10 @@ func (*disabledObserver) SubscribeSeverityEvents(_ severityeventsdef.SeverityEve
 
 func (*disabledObserver) SubscribeSeverityEventsReader(_ severityeventsdef.SeverityEventsConfiguration) (severityeventsdef.SeverityEventsReaderSubscription, error) {
 	return severityeventsdef.SeverityEventsReaderSubscription{}, errors.New("no active anomaly scorer")
+}
+
+func (*disabledObserver) SubscribeScopedSeverityEvents(_ severityeventsdef.SeverityEventsConfiguration, _ severityeventsdef.ScopedSeverityEventListener) (severityeventsdef.ScopedSeverityEventsSubscription, error) {
+	return severityeventsdef.ScopedSeverityEventsSubscription{}, errors.New("no active scoped anomaly scorer")
 }
 
 // NewComponent creates an observer.Component.
@@ -561,10 +570,21 @@ func NewComponent(deps Requires) (Provides, error) {
 	// enabled so the live observer gets full telemetry. Replay enables the same
 	// watcher with nil gauges when settings are reset below.
 	var scorer *anomalyScorer
+	var scopedScorer *scopedAnomalyScorer
 	if rawScorer != nil {
-		scorer = newAnomalyScorerWithTelemetry(rawScorer.config, obsTelemetry.scorerSeverity, obsTelemetry.scorerEwma, obsTelemetry.scorerEwmaFinalized)
+		scorer = newAnomalyScorerWithTelemetry(rawScorer.config, obsTelemetry.scorerGauges)
 		logging.Infof("anomaly scorer registered (logs=%v, correlation_events=%v, cooldown=%ds)",
 			scorer.config.Logs, scorer.config.CorrelationEvents, scorer.config.CooldownSecs)
+		if scopedAnomalyScorerEnabled && anomalydetectionconfig.SmartSeverityProfilesEnabled(cfg) {
+			scopedCfg := ScopedAnomalyScorerConfig{
+				Scorer:         rawScorer.config,
+				OnScopeEvicted: obsTelemetry.recordScopedScorerEvicted,
+			}
+			if scopedAnomalyScorerPerServiceTelemetryEnabled {
+				scopedCfg.Gauges = obsTelemetry.scopedScorerGauges
+			}
+			scopedScorer = newScopedAnomalyScorer(scopedCfg)
+		}
 	}
 
 	eng, err := newEngine(engineConfig{
@@ -574,6 +594,7 @@ func NewComponent(deps Requires) (Provides, error) {
 		correlators:     correlators,
 		metricFilter:    compiledMetricFilter,
 		scorer:          scorer,
+		scopedScorer:    scopedScorer,
 		scheduler:       &currentBehaviorPolicy{},
 		baseline:        settings.Baseline,
 		logCountBuckets: logCountBucketConfigFromAgent(cfg),
@@ -848,6 +869,8 @@ func (o *observerImpl) run() {
 	defer ticker.Stop()
 	o.engine.publishMetricKindTelemetry(o.telemetry)
 	defer o.engine.publishMetricKindTelemetry(o.telemetry)
+	o.engine.publishScopedScorerTelemetry(o.telemetry)
+	defer o.engine.publishScopedScorerTelemetry(o.telemetry)
 	for metricsCh != nil || logsCh != nil {
 		var obs observation
 		var ok bool
@@ -866,6 +889,7 @@ func (o *observerImpl) run() {
 			o.engine.flushFilteredMetrics()
 			o.publishSeriesFreshness()
 			o.engine.publishMetricKindTelemetry(o.telemetry)
+			o.engine.publishScopedScorerTelemetry(o.telemetry)
 			continue
 		}
 		if obs.flush != nil {
@@ -1213,6 +1237,17 @@ func (o *observerImpl) SubscribeSeverityEventsReader(cfg severityeventsdef.Sever
 	return scorer.SubscribeSeverityEventsReader(cfg)
 }
 
+// SubscribeScopedSeverityEvents registers listener for per-scope severity transitions.
+func (o *observerImpl) SubscribeScopedSeverityEvents(cfg severityeventsdef.SeverityEventsConfiguration, listener severityeventsdef.ScopedSeverityEventListener) (severityeventsdef.ScopedSeverityEventsSubscription, error) {
+	o.engine.mu.RLock()
+	scopedScorer := o.engine.scopedScorer
+	o.engine.mu.RUnlock()
+	if scopedScorer == nil {
+		return severityeventsdef.ScopedSeverityEventsSubscription{}, errors.New("no active scoped anomaly scorer")
+	}
+	return scopedScorer.SubscribeScopedSeverityEvents(cfg, listener)
+}
+
 // --- DebugView implementation ---
 
 // StateView returns a read-only window into engine state.
@@ -1278,7 +1313,7 @@ func (o *observerImpl) Reset(settings ComponentSettings, storageCfg StorageConfi
 		if storageCfg.TrackScorerHistory {
 			scorerCfg.MaxBuckets = math.MaxInt64
 		}
-		scorer = newAnomalyScorerWithTelemetry(scorerCfg, nil, nil, nil)
+		scorer = newAnomalyScorerWithTelemetry(scorerCfg, scorerGauges{})
 		if storageCfg.TrackScorerHistory {
 			scorer.enableHistory()
 		}

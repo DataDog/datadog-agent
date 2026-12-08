@@ -5,10 +5,10 @@
 
 package installer
 
-import "strings"
+import "regexp"
 
 // PackageVersion is a helper type to store both the version and the package version of a binary.
-// The package version has the "-1" suffix, whereas the binary's "version" command does not contain the "-1" suffix.
+// The package version has a "-<n>" revision suffix, whereas the binary's "version" command does not.
 type PackageVersion struct {
 	value        string
 	packageValue string
@@ -24,10 +24,12 @@ func (v PackageVersion) PackageVersion() string {
 	return v.packageValue
 }
 
+var packageRevisionSuffix = regexp.MustCompile(`-[0-9]+$`)
+
 // NewVersionFromPackageVersion creates a new PackageVersion from a package version string
 func NewVersionFromPackageVersion(packageVersion string) PackageVersion {
 	return PackageVersion{
-		value:        strings.TrimSuffix(packageVersion, "-1"),
+		value:        packageRevisionSuffix.ReplaceAllString(packageVersion, ""),
 		packageValue: packageVersion,
 	}
 }

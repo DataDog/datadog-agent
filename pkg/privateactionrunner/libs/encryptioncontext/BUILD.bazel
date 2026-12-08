@@ -5,6 +5,7 @@ go_library(
     name = "encryptioncontext",
     srcs = [
         "decrypt.go",
+        "encrypt.go",
         "store.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/encryptioncontext",
@@ -18,6 +19,7 @@ dd_agent_go_test(
     name = "encryptioncontext_test",
     srcs = [
         "decrypt_test.go",
+        "encrypt_test.go",
         "store_test.go",
     ],
     embed = [":encryptioncontext"],

@@ -26,6 +26,12 @@ properties:
     node_type: section
     type: object
     properties:
+      bypass_hard_limit:
+        node_type: setting
+        type: boolean
+        default: false
+        comment: |-
+          When true, custom resources are collected without a count limit, and max_count is ignored.
       max_count:
         node_type: setting
         type: integer

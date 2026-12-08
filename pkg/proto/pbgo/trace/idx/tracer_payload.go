@@ -173,19 +173,19 @@ func unmarshalStringTable(bts []byte, strings *StringTable) (o []byte, err error
 		err = msgp.WrapError(err, "Failed to read string list header")
 		return
 	}
-	for numStrings > 0 {
-		numStrings--
+	for i := uint32(0); i < numStrings; i++ {
 		var str string
-		str, o, err = readUTF8StringBytes(o)
+		str, o, err = msgp.ReadStringBytes(o)
 		if err != nil {
 			err = msgp.WrapError(err, "Failed to read string")
 			return
 		}
-		if str == "" {
-			continue // Skip empty strings, we already have an empty string at index 0
+		if i == 0 && str == "" {
+			continue // The table already holds "" at index 0
 		}
-		// The table arrives de-duplicated, but UTF-8 repair can make two entries equal.
-		strings.addWire(str)
+		if _, err = strings.addStreaming(str); err != nil {
+			return
+		}
 	}
 	return
 }

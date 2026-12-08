@@ -3,13 +3,12 @@ load("@@//compliance/rules:purl.bzl", "purl_for_generic")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_shared_library")
 load("@rules_license//rules:license.bzl", "license")
+load("@sqlite3_constants//:constants.bzl", "URL", "VERSION")
 
 package(
     default_package_metadata = [":package_metadata"],
     default_visibility = ["//visibility:private"],
 )
-
-VERSION = "3.54.1"
 
 package_metadata(
     name = "package_metadata",
@@ -17,7 +16,7 @@ package_metadata(
         ":license",
     ],
     purl = purl_for_generic(
-        download_url = "https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip",
+        download_url = URL,
         package = "sqlite",
         version = VERSION,
     ),

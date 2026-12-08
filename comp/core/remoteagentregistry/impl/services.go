@@ -9,6 +9,7 @@ package remoteagentregistryimpl
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
@@ -62,7 +63,14 @@ func (ra *remoteAgentRegistry) GetRegisteredAgentStatuses() []remoteagentregistr
 	return callAgentsForService(ra, StatusServiceName, client, processor)
 }
 
-func (ra *remoteAgentRegistry) fillFlare(_ context.Context, builder flarebuilder.FlareBuilder) error {
+// flareQueryTimeout is the budget for collecting remote agents' flare files:
+// they run their flare providers in parallel with flare_provider_timeout each,
+// so allow double.
+func (ra *remoteAgentRegistry) flareQueryTimeout(flarebuilder.FlareBuilder) time.Duration {
+	return 2 * ra.conf.GetDuration("flare_provider_timeout")
+}
+
+func (ra *remoteAgentRegistry) fillFlare(ctx context.Context, builder flarebuilder.FlareBuilder) error {
 	client := func(ctx context.Context, remoteAgent *remoteAgentClient, opts ...grpc.CallOption) (*pb.GetFlareFilesResponse, error) {
 		return remoteAgent.GetFlareFiles(ctx, &pb.GetFlareFilesRequest{}, opts...)
 	}
@@ -85,7 +93,7 @@ func (ra *remoteAgentRegistry) fillFlare(_ context.Context, builder flarebuilder
 	}
 
 	// We've collected all the flare data we can, so now we add it to the flare builder.
-	for _, flareData := range callAgentsForService(ra, FlareServiceName, client, processor) {
+	for _, flareData := range callAgentsForServiceWithTimeout(ctx, ra, FlareServiceName, ra.flareQueryTimeout(builder), client, processor) {
 		if flareData == nil {
 			continue
 		}
