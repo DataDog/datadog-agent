@@ -24,6 +24,10 @@ CONF_DIR = REPO_ROOT / "cmd" / "agent" / "dist" / "conf.d"
 PREAMBLE_FILE_NAME = "conf_preamble.txt"
 
 
+class SpecSyncError(Exception):
+    """Raised when a check's spec or preamble cannot be rendered."""
+
+
 @dataclass
 class SyncResult:
     """Outcome of a sync run over one or more checks.
@@ -89,19 +93,23 @@ def _render_spec_via_ddev(check: str, spec_path: Path) -> tuple[dict[str, str], 
     return rendered_files, errors
 
 
-def _preamble_or_none(preamble_path: Path) -> str | None:
-    """Return the check's preamble, or None when it has none.
+def _preamble(check: str, assets_dir: Path) -> str:
+    """Return the check's preamble, or an empty string when it has none.
 
-    Raises `ValueError` on a preamble containing anything other than whitespace or
-    YAML comments: a stray active line would either break the shipped YAML or
-    silently change the default configuration.
+    Raises `SpecSyncError` when the preamble cannot be read or contains anything
+    other than whitespace or YAML comments: a stray active line would either break
+    the shipped YAML or silently change the default configuration.
     """
+    preamble_path = assets_dir / check / PREAMBLE_FILE_NAME
     if not preamble_path.is_file():
-        return None
-    preamble = preamble_path.read_text(encoding="utf-8").rstrip("\n")
+        return ""
+    try:
+        preamble = preamble_path.read_text(encoding="utf-8").rstrip("\n")
+    except OSError as exc:
+        raise SpecSyncError(f"{preamble_path}: unable to read the check preamble: {exc}") from exc
     for line in preamble.splitlines():
         if line.strip() and not line.lstrip().startswith("#"):
-            raise ValueError(f"{preamble_path}: preambles may only contain YAML comments, found {line!r}")
+            raise SpecSyncError(f"{preamble_path}: preambles may only contain YAML comments, found {line!r}")
     return preamble
 
 
@@ -112,8 +120,8 @@ def _expected_content(check: str, assets_dir: Path, contents: str) -> str:
     cannot be expressed in the spec format (e.g. the "This file is overwritten upon
     Agent upgrade" banner or a description of the check behavior).
     """
-    preamble = _preamble_or_none(assets_dir / check / PREAMBLE_FILE_NAME)
-    if preamble is None:
+    preamble = _preamble(check, assets_dir)
+    if not preamble:
         return contents
     return f"{preamble}\n\n{contents}"
 
@@ -162,40 +170,34 @@ def sync_specs(
 
             try:
                 expected = _expected_content(check, assets_dir, contents)
-            except ValueError as exc:
+            except SpecSyncError as exc:
                 result.failures.append(str(exc))
-                continue
-            except OSError as exc:
-                result.failures.append(f"{target}: unable to read the check preamble: {exc}")
                 continue
 
             try:
-                if not target.is_file():
-                    if write:
+                current = target.read_text(encoding="utf-8") if target.is_file() else None
+
+                if write:
+                    if current != expected:
                         target.parent.mkdir(parents=True, exist_ok=True)
                         target.write_text(expected, encoding="utf-8")
-                        result.actions.append(f"Wrote {target}")
-                    else:
-                        result.failures.append(
-                            f"{target} is missing, run `dda inv checks.spec-sync --write` to create it"
+                        action = "Wrote" if current is None else "Updated"
+                        result.actions.append(f"{action} {target}")
+                elif current is None:
+                    result.failures.append(f"{target} is missing, run `dda inv checks.spec-sync --write` to create it")
+                elif current != expected:
+                    diff = "\n".join(
+                        difflib.unified_diff(
+                            current.splitlines(),
+                            expected.splitlines(),
+                            fromfile=str(target),
+                            tofile=f"rendered from {spec_path}",
+                            lineterm="",
                         )
-                elif target.read_text(encoding="utf-8") != expected:
-                    if write:
-                        target.write_text(expected, encoding="utf-8")
-                        result.actions.append(f"Updated {target}")
-                    else:
-                        diff = "\n".join(
-                            difflib.unified_diff(
-                                target.read_text(encoding="utf-8").splitlines(),
-                                expected.splitlines(),
-                                fromfile=str(target),
-                                tofile=f"rendered from {spec_path}",
-                                lineterm="",
-                            )
-                        )
-                        result.failures.append(
-                            f"{target} is not in sync with {spec_path}, run `dda inv checks.spec-sync --write`:\n{diff}"
-                        )
+                    )
+                    result.failures.append(
+                        f"{target} is not in sync with {spec_path}, run `dda inv checks.spec-sync --write`:\n{diff}"
+                    )
             except OSError as exc:
                 result.failures.append(f"{target}: unable to read or write the configuration file: {exc}")
     return result
