@@ -96,6 +96,40 @@ func (s *openShiftTestSuite) TestManifests() {
 	}
 }
 
+// TestContainerPaths checks that the node reports the files etcd, the
+// controller manager and the scheduler name by their paths in their
+// containers, as the files on the host that the static pods mount there, and
+// the files of the kubelet, which runs on the host, at their own paths.
+func (s *openShiftTestSuite) TestContainerPaths() {
+	pod, node := s.loadControlPlaneNode()
+
+	// The etcd static pod mounts /etc/kubernetes/static-pod-resources/etcd-certs
+	// at /etc/kubernetes/static-pod-certs.
+	etcd := node.Components.Etcd
+	require.NotNil(s.T(), etcd, "etcd missing from the node configuration")
+	require.NotNil(s.T(), etcd.KeyFile)
+	const certs = "/etc/kubernetes/static-pod-certs/"
+	require.True(s.T(), strings.HasPrefix(etcd.KeyFile.Path, certs), etcd.KeyFile.Path)
+	want := statFile(s.T(), s.Env(), pod, "/etc/kubernetes/static-pod-resources/etcd-certs/"+strings.TrimPrefix(etcd.KeyFile.Path, certs))
+	want.Path = etcd.KeyFile.Path
+	assertFileMeta(s.T(), want, etcd.KeyFile)
+
+	scheduler := node.Components.KubeScheduler
+	require.NotNil(s.T(), scheduler, "kube-scheduler missing from the node configuration")
+	require.NotNil(s.T(), scheduler.Config)
+	assert.Equal(s.T(), "KubeSchedulerConfiguration", scheduler.Config.Content["kind"])
+	assert.NotZero(s.T(), scheduler.Config.Mode)
+
+	kcm := node.Components.KubeControllerManager
+	require.NotNil(s.T(), kcm, "kube-controller-manager missing from the node configuration")
+	require.NotNil(s.T(), kcm.Kubeconfig)
+	assert.NotZero(s.T(), kcm.Kubeconfig.Mode)
+
+	kubelet := node.Components.Kubelet
+	require.NotNil(s.T(), kubelet, "kubelet missing from the node configuration")
+	assertFileMeta(s.T(), statFile(s.T(), s.Env(), pod, "/etc/kubernetes/kubelet.conf"), kubelet.Config)
+}
+
 // processIDs returns the PIDs of the processes of the node whose command line
 // starts with prefix, a basic regular expression, as /proc of the node lists
 // them in the security-agent container of pod.

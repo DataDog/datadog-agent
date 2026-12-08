@@ -44,6 +44,13 @@ type configDirMeta struct {
 	Files []*fileMeta `json:"files"`
 }
 
+// configFileMeta is a configuration file as the compliance loader reports it,
+// with its parsed content.
+type configFileMeta struct {
+	fileMeta
+	Content map[string]interface{} `json:"content"`
+}
+
 // nodeConfig holds the fields of the Kubernetes node configuration that the
 // tests check.
 type nodeConfig struct {
@@ -53,9 +60,20 @@ type nodeConfig struct {
 			ClientCertAuth     *bool             `json:"client-cert-auth"`
 			PeerClientCertAuth *bool             `json:"peer-client-cert-auth"`
 			CertFile           *fileMeta         `json:"cert-file"`
+			KeyFile            *fileMeta         `json:"key-file"`
 			SkippedFlags       map[string]string `json:"skippedFlags"`
 		} `json:"etcd"`
+		KubeControllerManager *struct {
+			Kubeconfig *fileMeta `json:"kubeconfig"`
+		} `json:"kubeControllerManager"`
+		KubeProxy *struct {
+			Config *configFileMeta `json:"config"`
+		} `json:"kubeProxy"`
+		KubeScheduler *struct {
+			Config *configFileMeta `json:"config"`
+		} `json:"kubeScheduler"`
 		Kubelet *struct {
+			Config    *fileMeta      `json:"config"`
 			ConfigDir *configDirMeta `json:"config-dir"`
 		} `json:"kubelet"`
 	} `json:"components"`
