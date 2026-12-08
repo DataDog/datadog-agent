@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 // SlowSaves controls the slow saves set up by SetSaveDelay.
@@ -31,7 +33,7 @@ func (s *SlowSaves) Started() int { return int(s.started.Load()) }
 // disk or an unreachable Cluster Agent with remote persistence. It changes package state, so it can't be used from a
 // parallel test.
 func SetSaveDelay(t testing.TB, delay time.Duration) *SlowSaves {
-	t.Setenv("DD_TEST_HEALTH_PLATFORM_SAVE_DELAY", delay.String()) // panics in a parallel test
+	t.Setenv("HEALTH_PLATFORM_TEST_SAVE_DELAY", delay.String()) // panics in a parallel test
 	saves := &SlowSaves{}
 	saves.slow.Store(true)
 	previous := wrapPersistence
@@ -114,4 +116,82 @@ func UseMemoryPersistence(t testing.TB) *MemoryPersistence {
 		wrapPersistence = previous
 	})
 	return mem
+}
+
+// WorkerGate holds the store's worker before it applies each change, while held. See GateWorker.
+type WorkerGate struct {
+	t           testing.TB
+	mu          sync.Mutex
+	held        chan struct{}
+	parked      chan struct{}
+	releaseOnce sync.Once
+}
+
+// Hold makes the worker wait before the next change it applies, so the changes made from then on queue up and a test
+// can fill the queue. A change the worker is applying already finishes. Call it once the store is created: it also
+// releases the worker when the test ends, before the store stops, which a held worker would never let finish.
+func (g *WorkerGate) Hold() {
+	g.releaseOnce.Do(func() { g.t.Cleanup(g.Release) })
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.held == nil {
+		g.held = make(chan struct{})
+		g.parked = make(chan struct{}, 1)
+	}
+}
+
+// WaitParked waits until the worker is held at the gate, after Hold and one more change. Until then the worker may
+// still take a queued change, freeing a slot, so a test filling the queue must call it first.
+func (g *WorkerGate) WaitParked(t testing.TB) {
+	t.Helper()
+	g.mu.Lock()
+	parked := g.parked
+	g.mu.Unlock()
+	require.NotNil(t, parked, "WaitParked called without Hold")
+	select {
+	case <-parked:
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "the worker never reached the gate: was a change made after Hold?")
+	}
+}
+
+// Release lets the worker apply the queued changes.
+func (g *WorkerGate) Release() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.held != nil {
+		close(g.held)
+		g.held = nil
+		g.parked = nil
+	}
+}
+
+func (g *WorkerGate) wait() {
+	g.mu.Lock()
+	held, parked := g.held, g.parked
+	g.mu.Unlock()
+	if held != nil {
+		select {
+		case parked <- struct{}{}:
+		default:
+		}
+		<-held
+	}
+}
+
+// GateWorker returns a gate on the worker of the stores created until the end of the test. Call it before creating
+// the store. It changes package state, so it can't be used from a parallel test.
+func GateWorker(t testing.TB) *WorkerGate {
+	t.Setenv("HEALTH_PLATFORM_TEST_GATE_WORKER", "set") // panics in a parallel test
+	gate := &WorkerGate{t: t}
+	previous := beforeApply
+	beforeApply = func() {
+		gate.wait()
+		previous()
+	}
+	t.Cleanup(func() {
+		gate.Release()
+		beforeApply = previous
+	})
+	return gate
 }

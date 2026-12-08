@@ -54,6 +54,7 @@ func TestDarwinPacketSourceInterfaceMatrix(t *testing.T) {
 		{name: "bridge0", eligible: false},
 		{name: "vlan0", eligible: false},
 		{name: "vmenet0", eligible: false},
+		{name: "pktap0", eligible: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.eligible, isEligibleInterface(net.Interface{Name: tc.name, Flags: tc.flags}))
@@ -361,6 +362,31 @@ func TestLibpcapSource_BufferPool_DefaultSnapLen(t *testing.T) {
 	buf2 := ps.getBuffer()
 	assert.Equal(t, defaultSnapLen, cap(buf2))
 	ps.putBuffer(buf2)
+}
+
+func TestCopyPacket(t *testing.T) {
+	const snapLen = 142 // snapLen at which the crash was observed
+
+	t.Run("fits", func(t *testing.T) {
+		data := make([]byte, 100)
+		out, truncated := copyPacket(make([]byte, snapLen), data)
+		assert.False(t, truncated)
+		assert.Len(t, out, 100)
+	})
+
+	t.Run("oversized capture is truncated instead of panicking", func(t *testing.T) {
+		// Lengths observed in production panics: [:143] [:151] [:245] [:986] with capacity 142.
+		for _, n := range []int{snapLen + 1, 151, 245, 986} {
+			data := make([]byte, n)
+			for i := range data {
+				data[i] = byte(i)
+			}
+			out, truncated := copyPacket(make([]byte, snapLen), data)
+			assert.True(t, truncated, "len %d", n)
+			require.Len(t, out, snapLen, "len %d", n)
+			assert.Equal(t, data[:snapLen], out, "len %d", n)
+		}
+	})
 }
 
 func TestLibpcapSourceCapturesInterfaceIndex(t *testing.T) {

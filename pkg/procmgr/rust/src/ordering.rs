@@ -17,6 +17,8 @@ pub struct ResolvedOrder {
     pub skipped: Vec<String>,
     /// Human-readable warnings (e.g. missing dependencies).
     pub warnings: Vec<String>,
+    /// Direct dependents of each index, including processes a cycle kept out of startup.
+    pub dependents: Vec<Vec<usize>>,
 }
 
 /// Resolve the startup order of processes using a topological sort on the
@@ -102,10 +104,20 @@ pub fn resolve_order(configs: &[ProcessDefinition]) -> ResolvedOrder {
         .map(|i| configs[i].name.clone())
         .collect();
 
+    let dependents = edges
+        .into_iter()
+        .map(|set| {
+            let mut v: Vec<usize> = set.into_iter().collect();
+            v.sort_unstable();
+            v
+        })
+        .collect();
+
     ResolvedOrder {
         order,
         skipped,
         warnings,
+        dependents,
     }
 }
 
@@ -150,11 +162,23 @@ mod tests {
     }
 
     #[test]
+    fn test_dependents_chain() {
+        let configs = vec![
+            np("a", &["b"], &[]),
+            np("b", &["c"], &[]),
+            np("c", &[], &[]),
+        ];
+        let result = resolve_order(&configs);
+        assert_eq!(result.dependents, vec![vec![], vec![0], vec![1]]);
+    }
+
+    #[test]
     fn test_after_constraint() {
         let configs = vec![np("api", &["db"], &[]), np("db", &[], &[])];
         let result = resolve_order(&configs);
         assert!(result.skipped.is_empty());
         assert_eq!(names_in_order(&configs, &result.order), vec!["db", "api"]);
+        assert_eq!(result.dependents, vec![vec![], vec![0]]);
     }
 
     #[test]
@@ -163,6 +187,7 @@ mod tests {
         let result = resolve_order(&configs);
         assert!(result.skipped.is_empty());
         assert_eq!(names_in_order(&configs, &result.order), vec!["db", "api"]);
+        assert_eq!(result.dependents, vec![vec![1], vec![]]);
     }
 
     #[test]

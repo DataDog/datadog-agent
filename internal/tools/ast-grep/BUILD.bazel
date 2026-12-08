@@ -1,0 +1,42 @@
+"""Hermetic ast-grep rule catalog and self-tests."""
+
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+exports_files(
+    ["sgconfig.yml"],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "rule_files",
+    srcs = glob([
+        "allowlists/*.json",
+        "rules/*.yml",
+        "tests/*.yml",
+    ]) + ["sgconfig.yml"],
+    visibility = ["//visibility:public"],
+)
+
+# `rules_test.sh` is a POSIX sh_test (uses `mktemp` and `cp -RL` to dereference
+# Bazel runfile symlinks). Windows `ast-grep.exe` is still provisioned in
+# `bazel/prebuilt_ast_grep.json` for Windows `dda inv linter.ast-grep`.
+_LINUX_OR_MACOS = select({
+    "@platforms//os:linux": [],
+    "@platforms//os:macos": [],
+    "//conditions:default": ["@platforms//:incompatible"],
+})
+
+sh_test(
+    name = "ast_grep_rules_test",
+    srcs = ["rules_test.sh"],
+    args = [
+        "$(rootpath //internal/tools:ast-grep)",
+        "$(rootpath :sgconfig.yml)",
+    ],
+    data = [
+        ":rule_files",
+        ":sgconfig.yml",
+        "//internal/tools:ast-grep",
+    ],
+    target_compatible_with = _LINUX_OR_MACOS,
+)
