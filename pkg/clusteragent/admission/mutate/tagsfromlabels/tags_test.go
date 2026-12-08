@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	kscheme "k8s.io/client-go/kubernetes/scheme"
 
@@ -19,6 +20,34 @@ import (
 )
 
 var scheme = kscheme.Scheme
+
+func TestTagsExcludedContainers(t *testing.T) {
+	datadogConfig := config.NewMock(t)
+	datadogConfig.SetInTest("admission_controller.excluded_containers", []string{"sidecar", "init-sidecar"})
+	filter, err := NewFilter(datadogConfig)
+	require.NoError(t, err)
+	mutator := NewMutator(NewMutatorConfig(datadogConfig), filter)
+	pod := common.FakePodSpec{
+		Name: "app",
+		Labels: map[string]string{
+			"admission.datadoghq.com/enabled": "true",
+			"tags.datadoghq.com/env":          "production", "tags.datadoghq.com/service": "my-app", "tags.datadoghq.com/version": "1.0",
+		},
+		Containers:     []corev1.Container{{Name: "sidecar"}},
+		InitContainers: []corev1.Container{{Name: "setup"}, {Name: "init-sidecar"}},
+	}.Create()
+	original := pod.DeepCopy()
+	injected, err := mutator.MutatePod(pod, pod.Namespace, nil)
+	require.NoError(t, err)
+	require.True(t, injected)
+	require.Equal(t, original.Spec.Containers[1], pod.Spec.Containers[1])
+	require.Equal(t, original.Spec.InitContainers[1], pod.Spec.InitContainers[1])
+	for _, c := range []corev1.Container{pod.Spec.Containers[0], pod.Spec.InitContainers[0]} {
+		require.ElementsMatch(t, []corev1.EnvVar{
+			{Name: "DD_ENV", Value: "production"}, {Name: "DD_SERVICE", Value: "my-app"}, {Name: "DD_VERSION", Value: "1.0"},
+		}, c.Env)
+	}
+}
 
 func Test_injectTagsFromLabels(t *testing.T) {
 	tests := []struct {

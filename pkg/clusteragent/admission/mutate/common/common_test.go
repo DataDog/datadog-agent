@@ -9,7 +9,9 @@ package common
 
 import (
 	"context"
+	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 
 	jsonpatch "github.com/evanphx/json-patch/v5"
@@ -18,6 +20,54 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/dynamic"
 )
+
+func TestNewContainerFilter(t *testing.T) {
+	t.Setenv("DD_ADMISSION_CONTROLLER_EXCLUDED_CONTAINERS", "envoy,log-router")
+	filter := NewContainerFilter(FakeConfigWithValues(t, nil))
+	for name, eligible := range map[string]bool{
+		"envoy": false, "log-router": false, "app": true, "envoy-helper": true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Equal(t, eligible, filter(&corev1.Container{Name: name}))
+		})
+	}
+}
+
+func TestInjectionContainerFilter(t *testing.T) {
+	for _, excluded := range [][]string{nil, {"sidecar"}, {"app", "sidecar"}} {
+		t.Run(fmt.Sprint(excluded), func(t *testing.T) {
+			filter := NewContainerFilter(FakeConfigWithValues(t, map[string]any{
+				"admission_controller.excluded_containers": excluded,
+			}))
+			pod := FakePodSpec{Name: "app", Containers: []corev1.Container{{Name: "sidecar"}},
+				InitContainers: []corev1.Container{{Name: "app"}, {Name: "sidecar"}},
+			}.Create()
+			original := pod.DeepCopy()
+			wantInjected := len(excluded) < 2
+			require.Equal(t, wantInjected, InjectEnv(pod, corev1.EnvVar{Name: "STATIC", Value: "value"}, filter))
+			require.Equal(t, wantInjected, InjectDynamicEnv(pod, func(c *corev1.Container, _ bool) (corev1.EnvVar, error) {
+				require.NotContains(t, excluded, c.Name, "excluded containers must not reach the env builder")
+				return corev1.EnvVar{Name: "DYNAMIC", Value: c.Name}, nil
+			}, filter))
+			volume := corev1.Volume{Name: "datadog", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}
+			mount := corev1.VolumeMount{Name: volume.Name, MountPath: "/datadog"}
+			volumeAdded, mountAdded := InjectVolume(pod, volume, mount, filter)
+			require.Equal(t, wantInjected, volumeAdded)
+			require.Equal(t, wantInjected, mountAdded)
+			for i, c := range append(pod.Spec.Containers, pod.Spec.InitContainers...) {
+				if slices.Contains(excluded, c.Name) {
+					require.Equal(t, append(original.Spec.Containers, original.Spec.InitContainers...)[i], c)
+				} else {
+					require.ElementsMatch(t, []corev1.EnvVar{{Name: "STATIC", Value: "value"}, {Name: "DYNAMIC", Value: c.Name}}, c.Env)
+					require.Equal(t, []corev1.VolumeMount{mount}, c.VolumeMounts)
+				}
+			}
+			if !wantInjected {
+				require.Equal(t, original, pod)
+			}
+		})
+	}
+}
 
 func TestMutate(t *testing.T) {
 	tests := []struct {

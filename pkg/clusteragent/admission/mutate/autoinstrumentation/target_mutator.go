@@ -164,6 +164,18 @@ func (m *TargetMutator) MutatePod(pod *corev1.Pod, ns string, _ dynamic.Interfac
 	if pod == nil {
 		return false, errors.New(metrics.InvalidInput)
 	}
+	// A pod with no eligible application containers needs no shared injection resources either.
+	hasEligibleContainer := false
+	for i := range pod.Spec.Containers {
+		if m.core.config.containerFilter == nil || m.core.config.containerFilter(&pod.Spec.Containers[i]) {
+			hasEligibleContainer = true
+			break
+		}
+	}
+	if !hasEligibleContainer {
+		return false, nil
+	}
+
 	if pod.Namespace == "" {
 		pod.Namespace = ns
 	}
@@ -301,6 +313,7 @@ func (m *TargetMutator) getTarget(pod *corev1.Pod) *injectionResolution {
 // without hiding an underlying SSI match. A veto turns the injection the next
 // decisive source would select into a skip.
 func (m *TargetMutator) resolveTarget(pod *corev1.Pod) *injectionResolution {
+
 	if _, disabled := m.disabledNamespaces[pod.Namespace]; disabled {
 		return nil
 	}

@@ -37,6 +37,7 @@ type MutatorConfig struct {
 	socketPath               string
 	typeSocketVolumes        bool
 	csiDriver                string
+	containerFilter          mutatecommon.ContainerFilter
 }
 
 const (
@@ -57,6 +58,7 @@ func NewMutatorConfig(datadogConfig config.Component) *MutatorConfig {
 		socketPath:               datadogConfig.GetString("admission_controller.inject_config.socket_path"),
 		typeSocketVolumes:        datadogConfig.GetBool("admission_controller.inject_config.type_socket_volumes"),
 		csiDriver:                datadogConfig.GetString("csi.driver"),
+		containerFilter:          mutatecommon.NewContainerFilter(datadogConfig),
 	}
 }
 
@@ -128,9 +130,9 @@ func (i *Mutator) MutatePod(pod *corev1.Pod, _ string, _ dynamic.Interface) (boo
 	mode := injectionMode(pod, i.config.mode, i.config.csiEnabled)
 	switch mode {
 	case hostIP:
-		injectedConfig = mutatecommon.InjectEnv(pod, agentHostIPEnvVar)
+		injectedConfig = mutatecommon.InjectEnv(pod, agentHostIPEnvVar, i.config.containerFilter)
 	case service:
-		injectedConfig = mutatecommon.InjectEnv(pod, agentHostServiceEnvVar)
+		injectedConfig = mutatecommon.InjectEnv(pod, agentHostServiceEnvVar, i.config.containerFilter)
 	case socket, csi:
 		useCSI := (mode == csi)
 		injectedVolumesOrVolumeMounts := i.injectSocketVolumes(pod, useCSI)
@@ -155,18 +157,18 @@ func (i *Mutator) MutatePod(pod *corev1.Pod, _ string, _ dynamic.Interface) (boo
 		traceURLSocketEnvVar.Value = "unix://" + apmMountBase + "/" + i.config.apmSocketFile
 		dogstatsdURLSocketEnvVar.Value = "unix://" + dsdMountBase + "/" + i.config.dsdSocketFile
 
-		injectedEnv := mutatecommon.InjectEnv(pod, traceURLSocketEnvVar)
-		injectedEnv = mutatecommon.InjectEnv(pod, dogstatsdURLSocketEnvVar) || injectedEnv
+		injectedEnv := mutatecommon.InjectEnv(pod, traceURLSocketEnvVar, i.config.containerFilter)
+		injectedEnv = mutatecommon.InjectEnv(pod, dogstatsdURLSocketEnvVar, i.config.containerFilter) || injectedEnv
 		injectedConfig = injectedVolumesOrVolumeMounts || injectedEnv
 	default:
 		log.Errorf("invalid injection mode %q", i.config.mode)
 		return false, errors.New(metrics.InvalidInput)
 	}
 
-	injectedEntity = mutatecommon.InjectEnv(pod, defaultDdEntityIDEnvVar)
+	injectedEntity = mutatecommon.InjectEnv(pod, defaultDdEntityIDEnvVar, i.config.containerFilter)
 
 	// Inject External Data Environment Variable
-	injectedExternalEnv = injectExternalDataEnvVar(pod)
+	injectedExternalEnv = injectExternalDataEnvVar(pod, i.config.containerFilter)
 
 	return injectedConfig || injectedEntity || injectedExternalEnv, nil
 }
@@ -215,7 +217,7 @@ func (i *Mutator) injectSocketVolumes(pod *corev1.Pod, withCSI bool) bool {
 				volume, volumeMount = buildHostPathVolume(volumeName, volumeProps.hostsocketpath, volumeProps.socketpath, corev1.HostPathSocket, true)
 			}
 			var injectedVol bool
-			injectedVol, injectedVolumeMount = mutatecommon.InjectVolume(pod, volume, volumeMount)
+			injectedVol, injectedVolumeMount = mutatecommon.InjectVolume(pod, volume, volumeMount, i.config.containerFilter)
 			if injectedVol {
 				injectedVolNames = append(injectedVolNames, volumeName)
 			}
@@ -303,7 +305,7 @@ func (i *Mutator) injectSocketVolumes(pod *corev1.Pod, withCSI bool) bool {
 
 		// Inject all planned volumes once.
 		for _, p := range mounts {
-			injected, mountAdded := mutatecommon.InjectVolume(pod, p.volume, p.volumeMount)
+			injected, mountAdded := mutatecommon.InjectVolume(pod, p.volume, p.volumeMount, i.config.containerFilter)
 			if injected {
 				injectedVolNames = append(injectedVolNames, p.name)
 			}
@@ -367,9 +369,9 @@ func buildExternalEnv(container *corev1.Container, init bool) (corev1.EnvVar, er
 
 // injectExternalDataEnvVar injects the External Data environment variable.
 // The format is: it-<init>,cn-<container_name>,pu-<pod_uid>
-func injectExternalDataEnvVar(pod *corev1.Pod) (injected bool) {
+func injectExternalDataEnvVar(pod *corev1.Pod, filters ...mutatecommon.ContainerFilter) (injected bool) {
 	// Inject External Data Environment Variable for the pod
-	injected = mutatecommon.InjectDynamicEnv(pod, buildExternalEnv)
+	injected = mutatecommon.InjectDynamicEnv(pod, buildExternalEnv, filters...)
 
 	// Inject Internal Pod UID
 	injected = mutatecommon.InjectEnv(pod, corev1.EnvVar{
@@ -379,7 +381,7 @@ func injectExternalDataEnvVar(pod *corev1.Pod) (injected bool) {
 				FieldPath: "metadata.uid",
 			},
 		},
-	}) || injected
+	}, filters...) || injected
 
 	return
 }

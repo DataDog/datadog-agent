@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/version"
 	"k8s.io/client-go/dynamic/fake"
 	"k8s.io/utils/ptr"
 
@@ -3128,6 +3129,96 @@ func TestAutoinstrumentation_LocalLibInjectionPerContainerOnlyMountsLibraryOnTar
 
 	require.True(t, hasLibraryMount(appCtr), "target container should have the library mount")
 	require.False(t, hasLibraryMount(app2Ctr), "non-target container should not have the library mount")
+}
+
+func TestAutoinstrumentationExcludedContainers(t *testing.T) {
+	for _, mode := range []string{"init_container", "image_volume", "csi"} {
+		for _, ssiEnabled := range []bool{false, true} {
+			name := mode + "/local"
+			if ssiEnabled {
+				name = mode + "/ssi"
+			}
+			t.Run(name, func(t *testing.T) {
+				cfg := common.FakeConfigWithValues(t, map[string]any{
+					"apm_config.instrumentation.enabled":                                ssiEnabled,
+					"apm_config.instrumentation.injection_mode":                         mode,
+					"admission_controller.excluded_containers":                          []string{"envoy", "log-router", "missing", "envoy"},
+					"admission_controller.auto_instrumentation.gradual_rollout.enabled": false,
+				})
+				webhook, err := autoinstrumentation.NewAutoInstrumentation(cfg,
+					common.FakeStoreWithDeployment(t, defaultDeployments), &version.Info{GitVersion: "v1.35.0"}, false, nil, nil, nil)
+				require.NoError(t, err)
+				pod := common.FakePodSpec{
+					Name: "app", NS: defaultNamespace,
+					Labels: map[string]string{
+						admissioncommon.EnabledLabelKey: "true",
+						"tags.datadoghq.com/env":        "production",
+						"tags.datadoghq.com/service":    "my-app",
+						"tags.datadoghq.com/version":    "1.0",
+					},
+					Annotations: map[string]string{
+						"admission.datadoghq.com/java-lib.version":   "v1",
+						"admission.datadoghq.com/java-lib.config.v1": `{"tracing_rate_limit":42}`,
+						"admission.datadoghq.com/all-lib.config.v1":  `{"runtime_metrics_enabled":true}`,
+					},
+					Containers: []corev1.Container{
+						{Name: "envoy", Env: []corev1.EnvVar{{Name: "DD_SERVICE", Value: "existing"}}},
+						{Name: "envoy-helper"},
+					},
+					InitContainers: []corev1.Container{
+						{Name: "log-router", RestartPolicy: ptr.To(corev1.ContainerRestartPolicyAlways),
+							VolumeMounts: []corev1.VolumeMount{{Name: "logs", MountPath: "/logs"}}},
+						{Name: "setup"},
+					},
+				}.Create()
+				pod.Spec.Volumes = []corev1.Volume{{Name: "logs", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
+				original := pod.DeepCopy()
+				mutated, err := webhook.MutatePod(pod, pod.Namespace, fake.NewSimpleDynamicClient(runtime.NewScheme()))
+				require.NoError(t, err)
+				require.True(t, mutated)
+				require.Equal(t, original.Spec.Containers[1], pod.Spec.Containers[1], "excluded sidecar must remain unchanged")
+				foundExcludedInit := false
+				for _, c := range pod.Spec.InitContainers {
+					if c.Name == "setup" {
+						testutils.NewContainerValidator(&c, nil).RequireEnvs(t, map[string]string{
+							"DD_ENV": "production", "DD_TRACE_RATE_LIMIT": "42",
+						})
+					}
+					if c.Name == "log-router" {
+						require.Equal(t, original.Spec.InitContainers[0], c, "excluded native sidecar must remain unchanged")
+						foundExcludedInit = true
+					}
+				}
+				require.True(t, foundExcludedInit)
+				validator := testutils.NewPodValidator(pod, testutils.InjectionModeAuto)
+				validator.RequireInjection(t, []string{"app", "envoy-helper"})
+				validator.RequireEnvs(t, map[string]string{
+					"DD_ENV": "production", "DD_SERVICE": "my-app", "DD_VERSION": "1.0",
+					"DD_TRACE_RATE_LIMIT": "42", "DD_RUNTIME_METRICS_ENABLED": "true",
+				}, []string{"app", "envoy-helper"})
+			})
+		}
+	}
+}
+
+func TestAutoinstrumentationAllContainersExcluded(t *testing.T) {
+	cfg := common.FakeConfigWithValues(t, map[string]any{
+		"apm_config.instrumentation.enabled":                                true,
+		"admission_controller.excluded_containers":                          []string{"app", "setup"},
+		"admission_controller.auto_instrumentation.gradual_rollout.enabled": false,
+	})
+	webhook, err := autoinstrumentation.NewAutoInstrumentation(cfg, common.FakeStoreWithDeployment(t, nil), nil, false, nil, nil, nil)
+	require.NoError(t, err)
+	pod := common.FakePodSpec{
+		Name: "app", NS: defaultNamespace,
+		Labels:         map[string]string{"tags.datadoghq.com/env": "production"},
+		InitContainers: []corev1.Container{{Name: "setup"}},
+	}.Create()
+	original := pod.DeepCopy()
+	mutated, err := webhook.MutatePod(pod, pod.Namespace, fake.NewSimpleDynamicClient(runtime.NewScheme()))
+	require.NoError(t, err)
+	require.False(t, mutated)
+	require.Equal(t, original, pod, "no init containers, volumes, or configuration are needed when all containers are excluded")
 }
 
 func TestEnvVarsAlreadySet(t *testing.T) {

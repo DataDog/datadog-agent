@@ -189,7 +189,7 @@ func newConfigEnvVarFromStringMutator(key string, val *string) envVar {
 // a container and returns true or false.
 //
 // Used by filteredContainerMutator.
-type containerFilter func(c *corev1.Container) bool
+type containerFilter = common.ContainerFilter
 
 // filteredContainerMutator applies a containerFilter to the given
 // containerMutator, producing a containerMutator.

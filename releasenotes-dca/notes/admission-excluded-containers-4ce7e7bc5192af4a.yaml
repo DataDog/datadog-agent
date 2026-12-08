@@ -1,0 +1,9 @@
+---
+features:
+  - |
+    Add ``admission_controller.excluded_containers`` to exclude exact container
+    names from APM library, connection configuration, and standard tag injection.
+    The setting also applies to init containers and can be configured with the
+    comma-separated ``DD_ADMISSION_CONTROLLER_EXCLUDED_CONTAINERS`` environment
+    variable on the Cluster Agent. This reduces pod configuration size when
+    sidecars do not need Datadog instrumentation.

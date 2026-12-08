@@ -56,6 +56,22 @@ properties:
     default: false
     visibility: public
     description: Enable injecting config without having the pod label admission.datadoghq.com/enabled="true".
+  excluded_containers:
+    node_type: setting
+    type: array
+    default: []
+    items:
+      type: string
+    env_parser: comma_separated
+    visibility: public
+    description: |-
+      Container names to exclude from APM library, connection configuration, and standard tag injection.
+      Names are exact matches and apply to application and init containers in every namespace.
+      Other containers in the pod can still receive injection, including shared pod volumes and init containers.
+      This setting does not control Agent sidecar, CWS, or NCCL profiler injection.
+    example:
+    - envoy
+    - log-router
   port:
     node_type: setting
     type: integer
