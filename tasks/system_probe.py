@@ -1423,6 +1423,9 @@ def collect_gpu_events(ctx, output_dir: str, pod_name: str, event_count: int = 1
     ctx.run(f"kubectl {ns_arg} cp {pod_name}:/tmp/gpu-events.ndjson -c system-probe {output_dir}/gpu-events.ndjson")
 
 
+_DYNINST_TESTPROGS_INSTALL_TARGET = "//pkg/dyninst/testprogs/progs:install_testprogs_binaries"
+
+
 @task
 def build_dyninst_test_programs(
     ctx: Context,
@@ -1433,6 +1436,13 @@ def build_dyninst_test_programs(
     programs: str = "",
 ):
     """Build fixtures, optionally filtering comma-separated toolchains and programs."""
+    if not toolchains and not programs:
+        bazel("build", _DYNINST_TESTPROGS_INSTALL_TARGET)
+        shutil.rmtree(Path(output_root) / "pkg/dyninst/testprogs/binaries", ignore_errors=True)
+        destdir = os.path.join(os.path.abspath(output_root), "pkg/dyninst/testprogs")
+        bazel("run", _DYNINST_TESTPROGS_INSTALL_TARGET, "--", f"--destdir={destdir}")
+        return
+
     nf_path = os.path.join(output_root, "system-probe-dyninst-test-programs.ninja")
     with open(nf_path, "w") as nf:
         nw = NinjaWriter(nf)
