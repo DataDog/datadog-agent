@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -122,6 +123,9 @@ const (
 
 func newShellHost(t *testing.T, sudoScript string) *shellHost {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a POSIX /bin/sh, like the Linux hosts these commands run on")
+	}
 	h := &shellHost{binDir: t.TempDir(), tmpDir: t.TempDir()}
 	require.NoError(t, os.WriteFile(filepath.Join(h.binDir, "sudo"), []byte("#!/bin/sh\n"+sudoScript+"\n"), 0755))
 	return h
@@ -327,8 +331,8 @@ func TestCollectInstallerTmpLogsKeepsEachTmpDirApart(t *testing.T) {
 			fakeDirEntry{name: "other-333", isDir: true},
 			fakeDirEntry{name: "datadog-agent.lock"},
 		},
-		installerTmpDir + "/datadog-agent-111": {fakeDirEntry{name: "setup_agent.log"}},
-		installerTmpDir + "/datadog-agent-222": {fakeDirEntry{name: "setup_agent.log"}},
+		filepath.Join(installerTmpDir, "datadog-agent-111"): {fakeDirEntry{name: "setup_agent.log"}},
+		filepath.Join(installerTmpDir, "datadog-agent-222"): {fakeDirEntry{name: "setup_agent.log"}},
 	}}
 	outputDir := t.TempDir()
 
@@ -338,7 +342,7 @@ func TestCollectInstallerTmpLogsKeepsEachTmpDirApart(t *testing.T) {
 	for _, dir := range []string{"datadog-agent-111", "datadog-agent-222"} {
 		content, err := os.ReadFile(filepath.Join(outputDir, dir, "setup_agent.log"))
 		require.NoError(t, err)
-		assert.Equal(t, installerTmpDir+"/"+dir+"/setup_agent.log", string(content))
+		assert.Equal(t, filepath.Join(installerTmpDir, dir, "setup_agent.log"), string(content))
 	}
 }
 
