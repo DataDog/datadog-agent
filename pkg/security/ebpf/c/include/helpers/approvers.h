@@ -650,10 +650,10 @@ static enum SYSCALL_STATE __attribute__((always_inline)) approve_open_sample(str
 }
 
 // ANCESTOR_MAX_LEVELS bounds the walk of the ancestor approvers: the components of the path of
-// the file plus the mounts crossed. A file whose ancestry doesn't fit is approved. The kprobe walk is
-// unrolled, and its programs must fit in the 4096 instructions of the kernels before 5.2: each
-// level of the lookup costs about 160 instructions, 12 levels leave about 190 in the x86_64
-// syscall wrapper build.
+// the file plus the mounts crossed, plus the root. A file whose ancestry doesn't fit is approved.
+// The kprobe walk is unrolled, and its programs must fit in the 4096 instructions of the kernels
+// before 5.2: each level of the lookup costs about 160 instructions, 12 levels leave about 220 in
+// the x86_64 syscall wrapper build.
 #ifdef USE_FENTRY
 #define ANCESTOR_MAX_LEVELS 16
 #else
@@ -763,11 +763,7 @@ static __always_inline int ancestor_depth(struct path *path) {
         }
         depth += step == ANCESTOR_STEP_FOLDER;
     }
-    // the last level reached the root: tested here, not by a level of its own
-    if (walk.dentry != walk.mnt_root || get_mount_parent(walk.mnt) != walk.mnt) {
-        return -1;
-    }
-    return depth;
+    return -1;
 }
 
 static __always_inline enum SYSCALL_STATE approve_open_by_ancestor_fallback() {
@@ -791,11 +787,12 @@ static __always_inline enum SYSCALL_STATE approve_open_by_ancestor(struct path *
     struct basename_t prefix = {};
     u32 approver_type = 0;
     u32 distance = 0; // from the file to the folder of the walk
+    int step = ANCESTOR_STEP_FOLDER;
 #ifndef USE_FENTRY
 #pragma unroll
 #endif
     for (int i = 0; i < ANCESTOR_MAX_LEVELS; i++) {
-        int step = ancestor_walk_step(&walk);
+        step = ancestor_walk_step(&walk);
         if (step != ANCESTOR_STEP_FOLDER && step != ANCESTOR_STEP_MOUNT) {
             break;
         }
@@ -840,6 +837,12 @@ static __always_inline enum SYSCALL_STATE approve_open_by_ancestor(struct path *
     if (approver_type) {
         monitor_event_approved(EVENT_OPEN, approver_type);
         return APPROVED;
+    }
+
+    // a rename between the two walks can move the file: its folders were looked up at the
+    // depths of its previous path
+    if (step != ANCESTOR_STEP_ROOT || distance != depth) {
+        return approve_open_by_ancestor_fallback();
     }
     return DISCARDED;
 }
