@@ -41,9 +41,9 @@ def _rpm_package(name, srcs, tags, defines = None, **kwargs):
             # BuildArch can't be used for this, as rpmbuild rejects
             # architectures the host can't build.
             "@platforms//cpu:armv7": {
-                "_target_cpu": "armv7hl",
                 "__isa_bits": "32",
                 "__isa_name": "armv7hl",
+                "_target_cpu": "armv7hl",
             },
             "//conditions:default": {},
         }),
