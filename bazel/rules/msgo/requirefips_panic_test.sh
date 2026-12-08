@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-fips_bin="$1"
-libcrypto="$(realpath "$2")"
+fips_bin="$(realpath -e "$1")"
+libcrypto="$(realpath -e "$2")"
+[[ -x "$fips_bin" ]] || { echo "FAIL: missing executable fixture: $fips_bin" >&2; exit 1; }
+[[ -f "$libcrypto" ]] || { echo "FAIL: missing libcrypto: $libcrypto" >&2; exit 1; }
 conf="$TEST_TMPDIR/openssl.cnf"
 cat >"$conf" <<'EOF'
 openssl_conf = openssl_init
