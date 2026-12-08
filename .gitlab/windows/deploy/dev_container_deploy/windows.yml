@@ -65,9 +65,14 @@
 dev_branch-a7-windows:
   extends: .dev_a7-windows-common
   rules:
-    !reference [.manual]
+    - if: $CI_PROJECT_NAMESPACE != "DataDog"
+      when: manual
+      allow_failure: true
+      variables:
+        DEV_TAG_PREFIX: "${CI_PROJECT_NAMESPACE_SLUG}-"
+    - !reference [.manual]
   variables:
-    IMG_DESTINATION_SLUG: ${CI_COMMIT_REF_SLUG}
+    IMG_DESTINATION_SLUG: ${DEV_TAG_PREFIX}${CI_COMMIT_REF_SLUG}
 
 dev_master-a7-windows:
   extends: .dev_a7-windows-common
@@ -105,9 +110,14 @@ dev_nightly-a7-windows:
 dev_branch-fips-a7-windows:
   extends: .dev_fips-a7-windows-common
   rules:
-    !reference [.manual]
+    - if: $CI_PROJECT_NAMESPACE != "DataDog"
+      when: manual
+      allow_failure: true
+      variables:
+        DEV_TAG_PREFIX: "${CI_PROJECT_NAMESPACE_SLUG}-"
+    - !reference [.manual]
   variables:
-    IMG_DESTINATION_SLUG: ${CI_COMMIT_REF_SLUG}
+    IMG_DESTINATION_SLUG: ${DEV_TAG_PREFIX}${CI_COMMIT_REF_SLUG}
 
 dev_master-fips-a7-windows:
   extends: .dev_fips-a7-windows-common
