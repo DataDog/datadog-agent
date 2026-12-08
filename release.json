@@ -1,12 +1,12 @@
 {
     "base_branch": "7.86.x",
-    "current_milestone": "7.86.1",
+    "current_milestone": "7.86.2",
     "dependencies": {
         "INTEGRATIONS_CORE_VERSION": "aad40f87dc74c06bee1cd25998c57ef0265e1be8",
         "INTEGRATIONS_WHEELS_STORAGE": "stable",
         "JMXFETCH_HASH": "3eb735171a3e41518c4101a6aee06fee8b93092d015769c2e470eecadb4bd11b",
         "JMXFETCH_VERSION": "0.52.0",
-        "OMNIBUS_RUBY_VERSION": "7.86.0",
+        "OMNIBUS_RUBY_VERSION": "7.86.1",
         "SECURITY_AGENT_POLICIES_SHA256": "57ce0e30465068e2ead377612d72406ffed347cb80c3cd8cab46dd3ed8db5efe",
         "SECURITY_AGENT_POLICIES_VERSION": "v0.86.1",
         "WINDOWS_DDNPM_DRIVER": "release-signed",
