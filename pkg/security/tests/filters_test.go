@@ -1005,13 +1005,11 @@ func testFilterDiscarderApplied(t *testing.T, test *testModule, eventType model.
 		t.Fatal(err)
 	}
 
-	err := waitForProbeEvent(test, action, eventType, eventKeyValueFilter{key: pathField, value: testFile})
-	if err == nil {
-		t.Fatal("shouldn't get an event")
-	}
-	if _, ok := err.(ErrTimeout); !ok {
-		t.Fatal(err)
-	}
+	// a reused inode ignores new discarders for probe.DiscardRetention after an unlink, and user space pushes them again on each event
+	assert.Eventually(t, func() bool {
+		_, discarded := waitForProbeEvent(test, action, eventType, eventKeyValueFilter{key: pathField, value: testFile}).(ErrTimeout)
+		return discarded
+	}, probe.DiscardRetention+2*getEventTimeout, time.Second, "shouldn't get an event")
 }
 
 // TestFilterDiscarderBeforeApproval checks that the kernel applies the discarders of the event types whose path is
@@ -1051,9 +1049,6 @@ func TestFilterDiscarderBeforeApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer test.CloseTest()
-
-	// let the retention of discarders on reused inodes expire, see TestFilterOpenLeafDiscarder
-	time.Sleep(probe.DiscardRetention)
 
 	// files are kept until the drive is released, so that no inode gets reused, and retained, during the test
 	createTestFile := func(t *testing.T, name string, content []byte) string {
