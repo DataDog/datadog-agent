@@ -534,7 +534,7 @@ go_test(
         ["*_test.go"],
         exclude = ["schemas_test.go"],
     ),
-    data = glob(["testdata/**"]),
+    data = ["testdata/adv1.protobuf"],
     embed = [":tests"],
     embedsrcs = [
         ":syscall_tester_bin",
