@@ -214,18 +214,6 @@ func List(host *components.RemoteHost, opts ...Option) ([]Process, error) {
 	return c.list()
 }
 
-// ProcmgrInstalled reports whether the dd-procmgr CLI is present on the host.
-func ProcmgrInstalled(t *testing.T, host *components.RemoteHost, opts ...Option) bool {
-	t.Helper()
-	cliPath, err := cliPath(host, newOptions(opts))
-	if err != nil {
-		return false
-	}
-	exists, err := host.FileExists(cliPath)
-	require.NoError(t, err)
-	return exists
-}
-
 // ProcmgrConfigured reports whether the stable Agent install has a processes.d directory, the
 // directory dd-procmgrd reads its process definitions from.
 func ProcmgrConfigured(t *testing.T, host *components.RemoteHost) bool {
