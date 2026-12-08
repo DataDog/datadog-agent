@@ -4556,11 +4556,12 @@ This is one of the biggest source of unreliability in e2e tests: DockerHub will 
 <p>Real examples to copy from:</p>
 <ul>
 <li><code>test/new-e2e/tests/containers/docker_test.go</code> — DockerHub, from a test</li>
-<li><code>test/new-e2e/tests/agent-platform/tests/install_script_test.go</code> — <code>ecr-public</code></li>
+<li><code>test/new-e2e/tests/agent-platform/tests/install_script_test.go</code> — <code>ecr-public</code> with local fallback</li>
 <li><code>test/e2e-framework/components/datadog/apps/etcd/k8s.go</code> — <code>quay</code>, from a Pulumi component</li>
-<li><code>test/new-e2e/tests/ndm/snmp/compose/snmpCompose.yaml</code> — a compose file with a rewritten <code>image:</code></li>
+<li><code>test/new-e2e/tests/agent-health/fixtures/docker-compose.busybox.yaml</code> — a compose file with a parameterized <code>${DD_REGISTRY:-docker.io}</code> <code>image:</code></li>
 <li><code>test/new-e2e/tests/installer/host/host.go</code> — the mirrored-with-upstream-fallback pair, for when you need both forms</li>
 </ul>
+<p>When a new test keeps a local-only <code>public.ecr.aws</code> fallback (for runs where <code>ImagePullRegistry</code> is unset), annotate that line with <code>// ast-grep-ignore: no-e2e-unproxied-registry-go -- local fallback when ImagePullRegistry is unset</code> so <code>dda inv linter.ast-grep</code> recognizes the deliberate exception.</p>
 </details>
 <h3 id="the-agents-own-image">The Agent's own image<a class="headerlink" href="#the-agents-own-image" title="Permanent link">&para;</a></h3>
 <p>You do not have to do anything for the images the framework itself deploys — the Agent, the
