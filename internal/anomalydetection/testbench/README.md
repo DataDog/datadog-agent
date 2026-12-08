@@ -37,7 +37,8 @@ dda inv anomalydetection.launch-testbench --headless-scenario <scenario> --confi
 The workflows are mutually exclusive. The pipeline owns its detector defaults;
 legacy detector toggles and parameters do not configure it. Baseline and scorer
 settings apply in both modes. Pipeline replays include the stable
-relative-change gate (5% default). Select the stable detector with a top-level
+relative-change gate (5% default) and route linear metrics to Holt residual with
+its constructor defaults. Select the stable detector with a top-level
 `stable` object: `scanmw` (default), `scanwelch`, or `bocpd`. At most one
 detector block is allowed, and omitted fields use the production stable
 defaults. The UI does not switch workflows.

@@ -88,6 +88,22 @@ func detectorNames(detectors []detectorRegistration) []string {
 	return names
 }
 
+// baselineDetectorNames gives each routed detector its own qualification window.
+// The outer pipeline name remains the workflow identity for diagnostics.
+func baselineDetectorNames(detectors []detectorRegistration) []string {
+	names := make([]string, 0, len(detectors))
+	for _, registration := range detectors {
+		if pipeline, ok := registration.detector.(*MetricPipeline); ok {
+			for _, route := range pipeline.registrations {
+				names = append(names, route.detector.Name())
+			}
+		} else {
+			names = append(names, registration.detector.Name())
+		}
+	}
+	return names
+}
+
 // start records the first analysis timestamp. Individual qualification windows
 // begin only when their detector reports that it is ready to score.
 func (b *baselineController) start(dataSec int64) {
