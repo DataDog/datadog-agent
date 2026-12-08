@@ -94,15 +94,13 @@ Release note content must follow these rules:
 
 ### Step 4: Verify
 
-Run the release note linter, replacing `PATH_TO_NOTE` with the path returned by reno:
+Run the release note linter to validate:
 
 ```bash
-dda inv linter.rst-releasenotes --files=PATH_TO_NOTE
+dda inv linter.releasenote
 ```
 
-The `linter.releasenote` task checks PR metadata in CI and skips outside a PR
-context; use `linter.rst-releasenotes` for local validation. Passing the note path
-also includes newly created files that have not been staged. This checks:
+This checks:
 - Valid YAML structure
 - Only known sections are used
 - No empty items

@@ -133,12 +133,6 @@ dda inv schema.lint
 
 If the change requires generated Go code or a configuration-example preview, consult the relevant workflow for [regenerating Go code](../../../doc/how-to/agent-schema/workflows.md#validate-changes-and-regenerate-go-code) or [generating configuration examples](../../../doc/how-to/agent-schema/workflows.md#generate-configuration-examples).
 
-The `example` keyword is rendered as text: use a string containing YAML, even for
-array or object settings (for example, `example: '["envoy", "log-router"]'`). When
-adding or changing an example, run `dda inv schema.template` for the affected
-build type with an output path outside the repository. Schema lint alone does
-not exercise template rendering.
-
 Do not commit changes to the generated `pkg/config/example/*.yaml.example` files:
 they are refreshed automatically after each release (see
 `pkg/config/example/README.md`). If `dda inv schema.template-all` rewrote them,
