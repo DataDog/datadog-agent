@@ -56,10 +56,7 @@ pkg_filegroup(
             ":installer_binary",
             ":system_probe_files",
             ":system_probe_install_dir_files",
-            "//deps/agent_integrations:integration_configuration_files",
-            "//deps/agent_integrations:integrations_bin_files",
-            "//deps/agent_integrations:integrations_runtime_files",
-            "//deps/agent_integrations:requirements_agent_release_file",
+            "//deps/agent_integrations:all_files",
             "//pkg/discovery/module/rust:all_files",
             "//pkg/procmgr/rust:all_files",
         ],
@@ -344,6 +341,17 @@ pkg_files(
     srcs = ["//pkg/ebpf:runtime_sources"],
     attributes = pkg_attributes(mode = "644"),
     prefix = "embedded/share/system-probe/ebpf/runtime",
+)
+
+# Temporary during omnibus migration.
+pkg_install(
+    name = "install_system_probe_ebpf",
+    srcs = [
+        ":system_probe_co_re_objects",
+        ":system_probe_ebpf_objects",
+        ":system_probe_runtime_sources",
+    ],
+    target_compatible_with = ["@platforms//os:linux"],
 )
 
 dd_strip_symbols(

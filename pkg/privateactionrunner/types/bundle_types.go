@@ -22,3 +22,8 @@ type Action interface {
 		credential *privateconnection.PrivateCredentials,
 	) (interface{}, error)
 }
+
+// WithCustomTimeout supplies a positive, constant execution timeout in seconds.
+type WithCustomTimeout interface {
+	CustomTimeoutSeconds() int32
+}

@@ -40,10 +40,6 @@
   - rm -f go_tools_bin_arm64.tar.zst modcache_tools_arm64.tar.zst
   - export PATH=$PATH:$go_bin
 
-.retrieve_linux_go_e2e_deps:
-  - mkdir -p $GOPATH/pkg/mod/cache && zstd -dc modcache_e2e.tar.zst | tar xf - -C $GOPATH/pkg/mod/cache
-  - rm -f modcache_e2e.tar.zst
-
 .cache:
   stage: deps_fetch
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
@@ -147,25 +143,3 @@ go_tools_deps_arm64:
       paths:
         - go_tools_bin_arm64.tar.zst
         - modcache_tools_arm64.tar.zst
-
-go_e2e_deps:
-  extends: .cache
-  tags: ["arch:amd64", "specific:true"]
-  script:
-    - |
-      if [ ! -f modcache_e2e.tar.zst ]; then
-        dda inv -- -e new-e2e-tests.deps
-        tar c -I "zstd -T${KUBERNETES_CPU_REQUEST}" -f $CI_PROJECT_DIR/modcache_e2e.tar.zst -C $GOPATH/pkg/mod/cache/ .
-      fi
-  artifacts:
-    expire_in: 1 day
-    paths:
-      - $CI_PROJECT_DIR/modcache_e2e.tar.zst
-  cache:
-    - key:
-        files:
-          - ./test/new-e2e/go.mod
-          - .gitlab/.pre/deps_fetch/deps_fetch.yml
-        prefix: "go_e2e_deps_modcache_zstd"
-      paths:
-        - modcache_e2e.tar.zst
