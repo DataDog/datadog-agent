@@ -98,9 +98,6 @@ pub(crate) fn build_sds_result(
     }
 }
 
-/// Schema reported for a Postgres sub task whose entity has none.
-const POSTGRES_DEFAULT_SCHEMA: &str = "public";
-
 /// Resource (type and name) and scan location of a Postgres table.
 fn postgres_table(
     sub_task: &SubTask,
@@ -108,7 +105,7 @@ fn postgres_table(
     scanned_row_count: i64,
 ) -> (proto::Resource, Option<proto::scan_location::ScanLocation>) {
     let entity = &sub_task.entity;
-    let schema = entity.schema.as_deref().unwrap_or(POSTGRES_DEFAULT_SCHEMA);
+    let schema = entity.schema.as_deref().unwrap_or_default();
     let resource = proto::Resource {
         r#type: "postgres_table".to_string(),
         // `<instance_name>.<database>.<schema>.<table>`
@@ -239,11 +236,14 @@ mod tests {
     }
 
     #[test]
-    fn postgres_schema_defaults_to_public() {
-        assert_eq!(
-            reported_schema(None),
-            ("inst.app.public.users".to_string(), "public".to_string())
-        );
+    fn postgres_schema_is_reported_as_given() {
+        // A missing schema is reported like an explicit empty one.
+        for schema in [None, Some("")] {
+            assert_eq!(
+                reported_schema(schema),
+                ("inst.app..users".to_string(), String::new())
+            );
+        }
         assert_eq!(
             reported_schema(Some("sales")),
             ("inst.app.sales.users".to_string(), "sales".to_string())
