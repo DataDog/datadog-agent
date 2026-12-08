@@ -492,7 +492,7 @@ func TestQuotaDrop(t *testing.T) {
 	p.processMessage(newMessage([]byte("a"), nginx, ""))
 	assert.Len(t, out, 1)
 
-	res := e.Update(map[string][]byte{"q": fmt.Appendf(nil, `{"quotas":[{"tags":["team:payments"],"expires_at":%d}]}`,
+	res := e.Update(map[string][]byte{"q": fmt.Appendf(nil, `{"quotas":[{"id":"q","tag_scope_query":"team:payments","expires_at":%d}]}`,
 		time.Now().Add(time.Hour).Unix())})
 	assert.NoError(t, res["q"])
 
@@ -510,8 +510,9 @@ func TestQuotaIgnoresFilteredTags(t *testing.T) {
 		nil, metrics.NewNoopPipelineMonitor("0"), "0")
 	e := quota.NewEnforcer()
 	p.SetQuotaEnforcer(e)
-	e.Update(map[string][]byte{"q": fmt.Appendf(nil, `{"quotas":[{"tags":["team:payments"],"expires_at":%d}]}`,
+	res := e.Update(map[string][]byte{"q": fmt.Appendf(nil, `{"quotas":[{"id":"q","tag_scope_query":"team:payments","expires_at":%d}]}`,
 		time.Now().Add(time.Hour).Unix())})
+	require.NoError(t, res["q"])
 
 	src := sources.NewLogSource("", &config.LogsConfig{Source: "nginx", Tags: []string{"team:payments"}})
 	p.processMessage(newMessage([]byte("a"), src, ""))
@@ -526,7 +527,7 @@ func TestQuotaEmptyTagsDropsAll(t *testing.T) {
 		nil, metrics.NewNoopPipelineMonitor("0"), "0")
 	e := quota.NewEnforcer()
 	p.SetQuotaEnforcer(e)
-	res := e.Update(map[string][]byte{"q": fmt.Appendf(nil, `{"quotas":[{"tags":[],"expires_at":%d}]}`,
+	res := e.Update(map[string][]byte{"q": fmt.Appendf(nil, `{"quotas":[{"id":"q","tag_scope_query":"","expires_at":%d}]}`,
 		time.Now().Add(time.Hour).Unix())})
 	require.NoError(t, res["q"])
 
@@ -747,6 +748,29 @@ func TestRemapSource_EscapedDotPath(t *testing.T) {
 	})
 }
 
+func TestQuotaMatchesRemappedSource(t *testing.T) {
+	for _, c := range []struct {
+		scope string
+		want  int
+	}{{"NOT source:pan", 1}, {"source:pan", 0}} {
+		out := make(chan *message.Message, 10)
+		p := New(nil, make(chan *message.Message), out, nil, nil, PassthroughEncoder, &diagnostic.NoopMessageReceiver{},
+			nil, metrics.NewNoopPipelineMonitor("0"), "0")
+		e := quota.NewEnforcer()
+		p.SetQuotaEnforcer(e)
+		res := e.Update(map[string][]byte{"q": fmt.Appendf(nil, `{"quotas":[{"id":"q","tag_scope_query":%q,"expires_at":%d}]}`, c.scope, time.Now().Add(time.Hour).Unix())})
+		require.NoError(t, res["q"])
+		src := sources.NewLogSource("", &config.LogsConfig{
+			Source: "syslog_fallback",
+			ProcessingRules: []*config.ProcessingRule{{Type: config.RemapSource, Name: "r",
+				Matching: []*config.SourceMatchEntry{{Attribute: "vendor", Value: "palo", NewSource: "pan"}}}},
+		})
+		sc := &message.BasicStructuredContent{Data: map[string]interface{}{"message": "x", "vendor": "palo"}}
+		p.processMessage(message.NewStructuredMessage(sc, message.NewOrigin(src), "", 0))
+		assert.Len(t, out, c.want, c.scope)
+	}
+}
+
 type routingTestEncoder struct {
 	calls int
 	err   error
@@ -806,28 +830,5 @@ func TestRoutingSelectionOwnsItsOutcomeAndPrecedesEncoding(t *testing.T) {
 			require.Equal(t, tc.losses, losses)
 			require.Len(t, output, tc.outputs)
 		})
-	}
-}
-
-func TestQuotaMatchesRemappedSource(t *testing.T) {
-	for _, c := range []struct {
-		scope string
-		want  int
-	}{{`"NOT source:pan"`, 1}, {`"source:pan"`, 0}} {
-		out := make(chan *message.Message, 10)
-		p := New(nil, make(chan *message.Message), out, nil, nil, PassthroughEncoder, &diagnostic.NoopMessageReceiver{},
-			nil, metrics.NewNoopPipelineMonitor("0"), "0")
-		e := quota.NewEnforcer()
-		p.SetQuotaEnforcer(e)
-		res := e.Update(map[string][]byte{"q": fmt.Appendf(nil, `{"quotas":[{"tags":[%s],"expires_at":%d}]}`, c.scope, time.Now().Add(time.Hour).Unix())})
-		require.NoError(t, res["q"])
-		src := sources.NewLogSource("", &config.LogsConfig{
-			Source: "syslog_fallback",
-			ProcessingRules: []*config.ProcessingRule{{Type: config.RemapSource, Name: "r",
-				Matching: []*config.SourceMatchEntry{{Attribute: "vendor", Value: "palo", NewSource: "pan"}}}},
-		})
-		sc := &message.BasicStructuredContent{Data: map[string]interface{}{"message": "x", "vendor": "palo"}}
-		p.processMessage(message.NewStructuredMessage(sc, message.NewOrigin(src), "", 0))
-		assert.Len(t, out, c.want, c.scope)
 	}
 }
