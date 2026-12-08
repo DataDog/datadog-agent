@@ -255,7 +255,7 @@ func (p *privateCredentialResolver) openSealedToken(ctx context.Context, sealed 
 	if p.keyring == nil {
 		return "", errors.New("secret is sealed to a runner encryption key, but this runner has no encryption key")
 	}
-	key, err := p.keyring.Lookup(ctx, sealed.GetEncryptionContextId())
+	key, err := p.keyring.Lookup(ctx, sealed.GetKeyId())
 	if err != nil {
 		return "", err
 	}

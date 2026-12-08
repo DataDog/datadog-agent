@@ -104,7 +104,7 @@ message ConnectionTokenV2 {
   // A secret Datadog holds, sealed to a key the runner registered.
   message Sealed {
     bytes encrypted_value = 1;        // HPKE single-shot ciphertext
-    string encryption_context_id = 2; // ID of the key it is sealed to (runner key ID)
+    string key_id = 2; // ID of the key it is sealed to
     KeyType key_type = 3;
     enum KeyType {
       KEY_TYPE_UNSPECIFIED = 0;

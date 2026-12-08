@@ -991,12 +991,12 @@ func (x *ConnectionTokenV2_RunnerCredential) GetKey() string {
 
 // A secret Datadog holds, sealed to a key the runner registered.
 type ConnectionTokenV2_Sealed struct {
-	state               protoimpl.MessageState           `protogen:"open.v1"`
-	EncryptedValue      []byte                           `protobuf:"bytes,1,opt,name=encrypted_value,json=encryptedValue,proto3" json:"encrypted_value,omitempty"`                  // HPKE single-shot ciphertext
-	EncryptionContextId string                           `protobuf:"bytes,2,opt,name=encryption_context_id,json=encryptionContextId,proto3" json:"encryption_context_id,omitempty"` // ID of the key it is sealed to (runner key ID)
-	KeyType             ConnectionTokenV2_Sealed_KeyType `protobuf:"varint,3,opt,name=key_type,json=keyType,proto3,enum=datadog.privateactionrunner.privateactions.ConnectionTokenV2_Sealed_KeyType" json:"key_type,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	state          protoimpl.MessageState           `protogen:"open.v1"`
+	EncryptedValue []byte                           `protobuf:"bytes,1,opt,name=encrypted_value,json=encryptedValue,proto3" json:"encrypted_value,omitempty"` // HPKE single-shot ciphertext
+	KeyId          string                           `protobuf:"bytes,2,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`                            // ID of the key it is sealed to
+	KeyType        ConnectionTokenV2_Sealed_KeyType `protobuf:"varint,3,opt,name=key_type,json=keyType,proto3,enum=datadog.privateactionrunner.privateactions.ConnectionTokenV2_Sealed_KeyType" json:"key_type,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ConnectionTokenV2_Sealed) Reset() {
@@ -1036,9 +1036,9 @@ func (x *ConnectionTokenV2_Sealed) GetEncryptedValue() []byte {
 	return nil
 }
 
-func (x *ConnectionTokenV2_Sealed) GetEncryptionContextId() string {
+func (x *ConnectionTokenV2_Sealed) GetKeyId() string {
 	if x != nil {
-		return x.EncryptionContextId
+		return x.KeyId
 	}
 	return ""
 }
@@ -1228,7 +1228,7 @@ const file_datadog_privateactionrunner_private_actions_proto_rawDesc = "" +
 	"\x06tokens\x18\x02 \x03(\v2;.datadog.privateactionrunner.privateactions.ConnectionTokenR\x06tokens\x12f\n" +
 	"\x10credentials_type\x18\x03 \x01(\x0e2;.datadog.privateactionrunner.privateactions.CredentialsTypeR\x0fcredentialsType\x12\x1b\n" +
 	"\trunner_id\x18\x04 \x01(\tR\brunnerId\x12Z\n" +
-	"\ttokens_v2\x18\x05 \x03(\v2=.datadog.privateactionrunner.privateactions.ConnectionTokenV2R\btokensV2\"\xf1\x05\n" +
+	"\ttokens_v2\x18\x05 \x03(\v2=.datadog.privateactionrunner.privateactions.ConnectionTokenV2R\btokensV2\"\xd4\x05\n" +
 	"\x11ConnectionTokenV2\x12#\n" +
 	"\rname_segments\x18\x01 \x03(\tR\fnameSegments\x12h\n" +
 	"\n" +
@@ -1238,10 +1238,10 @@ const file_datadog_privateactionrunner_private_actions_proto_rawDesc = "" +
 	"\tPlainText\x12\x14\n" +
 	"\x05value\x18\x01 \x01(\tR\x05value\x1a$\n" +
 	"\x10RunnerCredential\x12\x10\n" +
-	"\x03key\x18\x01 \x01(\tR\x03key\x1a\x8e\x02\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x1a\xf1\x01\n" +
 	"\x06Sealed\x12'\n" +
-	"\x0fencrypted_value\x18\x01 \x01(\fR\x0eencryptedValue\x122\n" +
-	"\x15encryption_context_id\x18\x02 \x01(\tR\x13encryptionContextId\x12g\n" +
+	"\x0fencrypted_value\x18\x01 \x01(\fR\x0eencryptedValue\x12\x15\n" +
+	"\x06key_id\x18\x02 \x01(\tR\x05keyId\x12g\n" +
 	"\bkey_type\x18\x03 \x01(\x0e2L.datadog.privateactionrunner.privateactions.ConnectionTokenV2.Sealed.KeyTypeR\akeyType\">\n" +
 	"\aKeyType\x12\x18\n" +
 	"\x14KEY_TYPE_UNSPECIFIED\x10\x00\x12\x19\n" +

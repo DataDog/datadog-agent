@@ -502,9 +502,9 @@ func TestResolveConnectionTokensV2FromSealed(t *testing.T) {
 	resolver, err := NewPrivateCredentialResolver(nil, runnerkey.NewKeyring(key, nil))
 	require.NoError(t, err)
 	conn := sealedConnection(&privateactionspb.ConnectionTokenV2_Sealed{
-		EncryptedValue:      sealToRunnerKey(t, key, "sealed-access-token"),
-		EncryptionContextId: key.ID(),
-		KeyType:             privateactionspb.ConnectionTokenV2_Sealed_RUNNER_ENCRYPTION_KEY,
+		EncryptedValue: sealToRunnerKey(t, key, "sealed-access-token"),
+		KeyId:          key.ID(),
+		KeyType:        privateactionspb.ConnectionTokenV2_Sealed_RUNNER_ENCRYPTION_KEY,
 	})
 
 	credentials, err := resolver.ResolveCredentials(context.Background(), credentialTask(conn, types.Attributes{}))
@@ -534,8 +534,8 @@ func TestResolveConnectionTokensV2RejectsInvalidSealed(t *testing.T) {
 			name:    "unspecified key type",
 			keyring: keyring,
 			sealed: &privateactionspb.ConnectionTokenV2_Sealed{
-				EncryptedValue:      ciphertext,
-				EncryptionContextId: key.ID(),
+				EncryptedValue: ciphertext,
+				KeyId:          key.ID(),
 			},
 			err: "unsupported sealed key type",
 		},
@@ -543,9 +543,9 @@ func TestResolveConnectionTokensV2RejectsInvalidSealed(t *testing.T) {
 			name:    "unknown key type",
 			keyring: keyring,
 			sealed: &privateactionspb.ConnectionTokenV2_Sealed{
-				EncryptedValue:      ciphertext,
-				EncryptionContextId: key.ID(),
-				KeyType:             privateactionspb.ConnectionTokenV2_Sealed_KeyType(42),
+				EncryptedValue: ciphertext,
+				KeyId:          key.ID(),
+				KeyType:        privateactionspb.ConnectionTokenV2_Sealed_KeyType(42),
 			},
 			err: "unsupported sealed key type",
 		},
@@ -553,9 +553,9 @@ func TestResolveConnectionTokensV2RejectsInvalidSealed(t *testing.T) {
 			name:    "unknown key ID",
 			keyring: keyring,
 			sealed: &privateactionspb.ConnectionTokenV2_Sealed{
-				EncryptedValue:      sealToRunnerKey(t, otherKey, "sealed-access-token"),
-				EncryptionContextId: otherKey.ID(),
-				KeyType:             privateactionspb.ConnectionTokenV2_Sealed_RUNNER_ENCRYPTION_KEY,
+				EncryptedValue: sealToRunnerKey(t, otherKey, "sealed-access-token"),
+				KeyId:          otherKey.ID(),
+				KeyType:        privateactionspb.ConnectionTokenV2_Sealed_RUNNER_ENCRYPTION_KEY,
 			},
 			err: "but this runner holds key",
 		},
@@ -563,9 +563,9 @@ func TestResolveConnectionTokensV2RejectsInvalidSealed(t *testing.T) {
 			name:    "nil keyring",
 			keyring: nil,
 			sealed: &privateactionspb.ConnectionTokenV2_Sealed{
-				EncryptedValue:      ciphertext,
-				EncryptionContextId: key.ID(),
-				KeyType:             privateactionspb.ConnectionTokenV2_Sealed_RUNNER_ENCRYPTION_KEY,
+				EncryptedValue: ciphertext,
+				KeyId:          key.ID(),
+				KeyType:        privateactionspb.ConnectionTokenV2_Sealed_RUNNER_ENCRYPTION_KEY,
 			},
 			err: "this runner has no encryption key",
 		},
@@ -573,9 +573,9 @@ func TestResolveConnectionTokensV2RejectsInvalidSealed(t *testing.T) {
 			name:    "tampered ciphertext",
 			keyring: keyring,
 			sealed: &privateactionspb.ConnectionTokenV2_Sealed{
-				EncryptedValue:      tampered,
-				EncryptionContextId: key.ID(),
-				KeyType:             privateactionspb.ConnectionTokenV2_Sealed_RUNNER_ENCRYPTION_KEY,
+				EncryptedValue: tampered,
+				KeyId:          key.ID(),
+				KeyType:        privateactionspb.ConnectionTokenV2_Sealed_RUNNER_ENCRYPTION_KEY,
 			},
 			err: "failed to open secret",
 		},
