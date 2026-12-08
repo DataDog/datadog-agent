@@ -12,7 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -248,66 +248,68 @@ func (b *blockingDiscovery) ServerGroupsAndResources() ([]*v1.APIGroup, []*v1.AP
 }
 
 func TestCacheRefreshOnMiss(t *testing.T) {
-	resetCache()
+	synctest.Test(t, func(t *testing.T) {
+		resetCache()
 
-	client := fakeclientset.NewClientset()
-	fakeDiscoveryClient := client.Discovery().(*fakediscovery.FakeDiscovery)
+		client := fakeclientset.NewClientset()
+		fakeDiscoveryClient := client.Discovery().(*fakediscovery.FakeDiscovery)
 
-	// Initial API resources (empty)
-	fakeDiscoveryClient.Resources = []*v1.APIResourceList{}
-	err := InitializeGlobalResourceTypeCache(fakeDiscoveryClient)
-	assert.NoError(t, err, "Initial cache setup should not fail")
+		// Initial API resources (empty)
+		fakeDiscoveryClient.Resources = []*v1.APIResourceList{}
+		err := InitializeGlobalResourceTypeCache(fakeDiscoveryClient)
+		assert.NoError(t, err, "Initial cache setup should not fail")
 
-	blockingFakeDiscovery := newBlockingDiscovery(fakeDiscoveryClient)
-	resourceCache.discoveryClient = blockingFakeDiscovery
+		blockingFakeDiscovery := newBlockingDiscovery(fakeDiscoveryClient)
+		resourceCache.discoveryClient = blockingFakeDiscovery
 
-	fakeDiscoveryClient.Resources = []*v1.APIResourceList{
-		{
-			GroupVersion: "v1",
-			APIResources: []v1.APIResource{
-				{Kind: "Pod", Name: "pods"},
+		fakeDiscoveryClient.Resources = []*v1.APIResourceList{
+			{
+				GroupVersion: "v1",
+				APIResources: []v1.APIResource{
+					{Kind: "Pod", Name: "pods"},
+				},
 			},
-		},
-	}
+		}
 
-	// fire many goroutines that all miss the cache at the same time
-	const goroutineCount = 25
-	start := make(chan struct{})
-	errCh := make(chan error, goroutineCount)
-	var wg sync.WaitGroup
-	wg.Add(goroutineCount)
+		// fire many goroutines that all miss the cache at the same time
+		const goroutineCount = 25
+		start := make(chan struct{})
+		errCh := make(chan error, goroutineCount)
+		var wg sync.WaitGroup
+		wg.Add(goroutineCount)
 
-	for i := 0; i < goroutineCount; i++ {
-		go func() {
-			defer wg.Done()
-			<-start // wait until all goroutines are ready
-			val, err := resourceCache.getResourceType("Pod", "")
-			if err != nil {
-				errCh <- fmt.Errorf("got unexpected error: %v", err)
-				return
-			}
-			if val != "pods" {
-				errCh <- fmt.Errorf("expected pods, got %q", val)
-				return
-			}
-		}()
-	}
+		for i := 0; i < goroutineCount; i++ {
+			go func() {
+				defer wg.Done()
+				<-start // wait until all goroutines are ready
+				val, err := resourceCache.getResourceType("Pod", "")
+				if err != nil {
+					errCh <- fmt.Errorf("got unexpected error: %v", err)
+					return
+				}
+				if val != "pods" {
+					errCh <- fmt.Errorf("expected pods, got %q", val)
+					return
+				}
+			}()
+		}
 
-	close(start)
-	// Give followers time to reach refreshCache() and start waiting on the leader.
-	time.Sleep(2 * time.Second)
-	close(blockingFakeDiscovery.gate)
+		close(start)
+		// Wait until the leader is blocked on the gate and every follower is
+		// blocked waiting for the leader.
+		synctest.Wait()
+		close(blockingFakeDiscovery.gate)
 
-	wg.Wait()
-	close(errCh)
+		wg.Wait()
+		close(errCh)
 
-	got := atomic.LoadInt32(&blockingFakeDiscovery.calls)
-	assert.Equal(t, int32(1), got, "expected exactly 1 discovery call")
+		got := atomic.LoadInt32(&blockingFakeDiscovery.calls)
+		assert.Equal(t, int32(1), got, "expected exactly 1 discovery call")
 
-	for e := range errCh {
-		assert.NoError(t, e)
-	}
-
+		for e := range errCh {
+			assert.NoError(t, e)
+		}
+	})
 }
 
 func resetCache() {

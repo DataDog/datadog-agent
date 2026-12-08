@@ -94,6 +94,10 @@ func (s *registryDurabilitySuite) TestRegistrySurvivesAbruptPowerLoss() {
 	s.waitForRegistryOffset()
 	s.seedLargeRegistry()
 
+	// Provisioned files such as the integration config are not flushed, and a hard stop can zero them.
+	_, err = host.Execute(`Write-VolumeCache -DriveLetter C`)
+	require.NoError(t, err, "failed to flush the system volume before power cycling")
+
 	ctx := t.Context()
 	awsCfg, err := awsconfig.LoadDefaultConfig(ctx)
 	require.NoError(t, err, "failed to load AWS configuration")

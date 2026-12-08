@@ -1,5 +1,7 @@
 import json
 import os
+import shlex
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,7 +10,8 @@ from unittest.mock import MagicMock, patch
 
 import invoke.exceptions as ie
 
-from tasks.kernel_matrix_testing import compiler, platforms, tool, vmconfig
+from tasks import kmt
+from tasks.kernel_matrix_testing import compiler, infra, platforms, tool, vmconfig
 from tasks.kernel_matrix_testing.vars import KMT_SUPPORTED_ARCHS
 from tasks.libs.types.arch import Arch
 
@@ -441,3 +444,74 @@ class TestAuthenticateSudo(unittest.TestCase):
         run.side_effect = [_proc(1), _proc(1)]
         with self.assertRaises(ie.Exit):
             tool.authenticate_sudo()
+
+
+class TestBuildTestExtraEnv(unittest.TestCase):
+    @patch("tasks.kmt.get_common_ancestor", return_value="deadbeef1234567890")
+    def test_security_agent_adds_git_ancestor(self, mock_ancestor):
+        ctx = MagicMock()
+        self.assertEqual(
+            kmt._build_test_extra_env(ctx, "security-agent", None),
+            "DD_CWS_GIT_ANCESTOR_ON_MAIN=deadbeef1234567890",
+        )
+        mock_ancestor.assert_called_once_with(ctx, "HEAD")
+
+    @patch("tasks.kmt.get_common_ancestor", return_value="deadbeef1234567890")
+    def test_security_agent_preserves_user_extra_env_override(self, _mock_ancestor):
+        ctx = MagicMock()
+        self.assertEqual(
+            kmt._build_test_extra_env(ctx, "security-agent", "FOO=1 DD_CWS_GIT_ANCESTOR_ON_MAIN=custom"),
+            "DD_CWS_GIT_ANCESTOR_ON_MAIN=deadbeef1234567890 FOO=1 DD_CWS_GIT_ANCESTOR_ON_MAIN=custom",
+        )
+
+    @patch("tasks.kmt.get_common_ancestor")
+    def test_system_probe_skips_git_ancestor(self, mock_ancestor):
+        ctx = MagicMock()
+        self.assertEqual(kmt._build_test_extra_env(ctx, "system-probe", None), "")
+        self.assertEqual(kmt._build_test_extra_env(ctx, "system-probe", "FOO=1"), "FOO=1")
+        mock_ancestor.assert_not_called()
+
+
+class TestLibvirtDomainRunCmdQuoting(unittest.TestCase):
+    def _run_ssh_command(self, user: str, remote_cmd: str, arch: str = "local") -> list[str]:
+        ctx = MagicMock()
+        ctx.run.return_value = MagicMock(ok=True)
+        instance = infra.HostInstance("127.0.0.1", arch, "/tmp/host_key")
+        domain = infra.LibvirtDomain("10.0.0.2", "vm-1", "ubuntu", [], "/tmp/key", arch, instance, user=user)
+
+        domain.run_cmd(ctx, remote_cmd)
+        ssh_cmd = ctx.run.call_args.args[0]
+
+        # Parse the local ssh command with a real POSIX shell and capture the remote command arg.
+        local_argv = shlex.split(ssh_cmd)
+        remote_shell_cmd = local_argv[-1]
+        if user != "root":
+            sudo_argv = shlex.split(remote_shell_cmd)
+            self.assertEqual(sudo_argv[:3], ["sudo", "bash", "-c"])
+            remote_shell_cmd = sudo_argv[3]
+
+        # Execute the remote command string under bash with a stub that prints argv as JSON.
+        script = "set -- " + remote_shell_cmd + '; python3 -c "import json, sys; print(json.dumps(sys.argv[1:]))" "$@"'
+        out = subprocess.check_output(["/bin/bash", "-c", script], text=True)
+        return json.loads(out)
+
+    @patch("tasks.libs.common.utils.is_windows", return_value=False)
+    def test_extra_env_with_spaces_survives_ssh_as_single_arg(self, _is_windows):
+        extra_env = "DD_CWS_GIT_ANCESTOR_ON_MAIN=deadbeef FOO=1"
+        init_cmd = infra.join_command(
+            ["/opt/micro-vm-init.sh", "-extra-env", extra_env, "-test-tools", "/opt/testing-tools"]
+        )
+
+        for user, arch in (("root", "local"), ("ubuntu", "local"), ("root", "x86_64")):
+            with self.subTest(user=user, arch=arch):
+                argv = self._run_ssh_command(user, init_cmd, arch=arch)
+                self.assertEqual(
+                    argv,
+                    ["/opt/micro-vm-init.sh", "-extra-env", extra_env, "-test-tools", "/opt/testing-tools"],
+                )
+
+    @patch("tasks.libs.common.utils.is_windows", return_value=False)
+    def test_braces_in_remote_cmd_survive_format_substitution(self, _is_windows):
+        remote_cmd = infra.join_command(["echo", "{literal}"])
+        argv = self._run_ssh_command("root", remote_cmd)
+        self.assertEqual(argv, ["echo", "{literal}"])
