@@ -31,7 +31,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/ebpf/probe/oomkill/model"
 	"github.com/DataDog/datadog-agent/pkg/ebpf"
-	ddbtf "github.com/DataDog/datadog-agent/pkg/ebpf/btf"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/bytecode"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/bytecode/runtime"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/features"
@@ -840,12 +839,7 @@ func pinningFeaturesSupported(progSpec *bpflib.ProgramSpec) bool {
 // fentryPinningSupported attaches a dummy fentry program to oom_kill_process, pins its link in a
 // temporary bpffs directory and reads the info of the link through the pin, then removes everything.
 func fentryPinningSupported() error {
-	kernelTypes, err := ddbtf.GetKernelSpec()
-	if err != nil {
-		return err
-	}
-
-	prog, err := bpflib.NewProgramWithOptions(&bpflib.ProgramSpec{
+	spec := &bpflib.ProgramSpec{
 		Type:       bpflib.Tracing,
 		AttachType: bpflib.AttachTraceFEntry,
 		AttachTo:   oomHookName,
@@ -854,14 +848,12 @@ func fentryPinningSupported() error {
 			asm.Return(),
 		},
 		License: "GPL",
-	}, bpflib.ProgramOptions{
-		KernelTypes: kernelTypes,
-		LogDisabled: true,
-	})
+	}
+	prog, closer, err := features.FeatureCheck(spec)
 	if err != nil {
 		return fmt.Errorf("load test program: %w", err)
 	}
-	defer prog.Close()
+	defer closer.Close()
 
 	l, err := link.AttachTracing(link.TracingOptions{Program: prog})
 	if err != nil {

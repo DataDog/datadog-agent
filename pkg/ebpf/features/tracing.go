@@ -47,7 +47,7 @@ func haveHelper(helper asm.BuiltinFunc, attachTo string, attachType ebpf.AttachT
 		},
 		License: "GPL",
 	}
-	_, closer, err := FeatureCheck(spec)
+	_, closer, err := FeatureCheckWithLog(spec)
 	if err == nil {
 		closer.Close()
 		return nil

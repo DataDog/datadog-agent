@@ -27,16 +27,26 @@ type Closer interface {
 }
 
 // FeatureCheck loads the provided program spec while reusing the kernel BTF cache.
-// TODO this can be changed to use ebpf.NewProgramWithOptions once it takes a *btf.Cache
 func FeatureCheck(spec *ebpf.ProgramSpec) (*ebpf.Program, Closer, error) {
+	return featureCheck(spec, ebpf.ProgramOptions{
+		LogDisabled: true,
+	})
+}
+
+// FeatureCheckWithLog loads the provided program spec while reusing the kernel BTF cache.
+// This variant retains the verifier log output.
+func FeatureCheckWithLog(spec *ebpf.ProgramSpec) (*ebpf.Program, Closer, error) {
+	return featureCheck(spec, ebpf.ProgramOptions{})
+}
+
+// TODO this can be changed to use ebpf.NewProgramWithOptions once it takes a *btf.Cache
+func featureCheck(spec *ebpf.ProgramSpec, progOpts ebpf.ProgramOptions) (*ebpf.Program, Closer, error) {
 	progName := "feature_check"
 	coll, err := ebpf.NewCollectionWithOptions(&ebpf.CollectionSpec{
 		Programs: map[string]*ebpf.ProgramSpec{progName: spec},
 	}, ebpf.CollectionOptions{
-		Programs: ebpf.ProgramOptions{
-			LogDisabled: true,
-		},
-		Cache: btf.Cache(),
+		Programs: progOpts,
+		Cache:    btf.Cache(),
 	})
 	if err != nil {
 		return nil, nil, err
