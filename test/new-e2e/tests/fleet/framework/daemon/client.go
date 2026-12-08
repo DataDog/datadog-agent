@@ -19,7 +19,10 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client"
 )
 
-const windowsInstallerBinary = `C:\Program Files\Datadog\Datadog Agent\bin\datadog-installer.exe`
+const (
+	linuxInstallerBinary   = "datadog-installer"
+	windowsInstallerBinary = `C:\Program Files\Datadog\Datadog Agent\bin\datadog-installer.exe`
+)
 
 type executor interface {
 	Execute(command string, options ...client.ExecuteOption) (string, error)
@@ -32,6 +35,8 @@ type Client struct {
 	osFamily  e2eos.Family
 	osFlavor  e2eos.Flavor
 	osVersion string
+	// installerBinary overrides the OS default installer binary when set.
+	installerBinary string
 }
 
 const (
@@ -45,15 +50,47 @@ const (
 	legacyStatusInterval = time.Second
 )
 
+// ClientOption changes how a Client reaches the installer.
+type ClientOption func(*Client)
+
+// WithInstallerBinary runs the installer from path instead of the default install location.
+func WithInstallerBinary(path string) ClientOption {
+	return func(c *Client) { c.installerBinary = path }
+}
+
 // NewClient returns a Client for the installer daemon of host. t is called on every use so the
 // client follows the current test of a suite.
-func NewClient(t func() *testing.T, host *components.RemoteHost) *Client {
-	return &Client{
+func NewClient(t func() *testing.T, host *components.RemoteHost, opts ...ClientOption) *Client {
+	c := &Client{
 		t:         t,
 		host:      host,
 		osFamily:  host.OSFamily,
 		osFlavor:  host.OSFlavor,
 		osVersion: host.OSVersion,
+	}
+	for _, opt := range opts {
+		opt(c)
+	}
+	return c
+}
+
+// installerCommand returns the command that starts the installer binary on the host.
+func (c *Client) installerCommand() (string, error) {
+	switch c.osFamily {
+	case e2eos.LinuxFamily:
+		binary := linuxInstallerBinary
+		if c.installerBinary != "" {
+			binary = c.installerBinary
+		}
+		return "sudo " + binary, nil
+	case e2eos.WindowsFamily:
+		binary := windowsInstallerBinary
+		if c.installerBinary != "" {
+			binary = c.installerBinary
+		}
+		return fmt.Sprintf(`& "%s"`, binary), nil
+	default:
+		return "", fmt.Errorf("unsupported OS family: %v", c.osFamily)
 	}
 }
 
@@ -177,22 +214,22 @@ func (c *Client) run(command string, args []string, o options) (string, error) {
 // daemonCommand returns the command prefix that reaches the daemon, and the quoting its
 // arguments need.
 func (c *Client) daemonCommand() (string, func(string) string, error) {
-	switch c.osFamily {
-	case e2eos.LinuxFamily:
-		baseCommand := "sudo datadog-installer daemon"
-		_, err := c.host.Execute(baseCommand + " --help")
-		if err != nil {
-			if !strings.Contains(err.Error(), "unknown command") {
-				return "", nil, err
-			}
-			baseCommand = "sudo DD_BUNDLED_AGENT=installer datadog-agent daemon"
-		}
-		return baseCommand, quotePOSIX, nil
-	case e2eos.WindowsFamily:
-		return fmt.Sprintf(`& "%s" daemon`, windowsInstallerBinary), quotePowerShellNative, nil
-	default:
-		return "", nil, fmt.Errorf("unsupported OS family: %v", c.osFamily)
+	installer, err := c.installerCommand()
+	if err != nil {
+		return "", nil, err
 	}
+	baseCommand := installer + " daemon"
+	if c.osFamily == e2eos.WindowsFamily {
+		return baseCommand, quotePowerShellNative, nil
+	}
+	_, err = c.host.Execute(baseCommand + " --help")
+	if err != nil {
+		if !strings.Contains(err.Error(), "unknown command") {
+			return "", nil, err
+		}
+		baseCommand = "sudo DD_BUNDLED_AGENT=installer datadog-agent daemon"
+	}
+	return baseCommand, quotePOSIX, nil
 }
 
 func (c *Client) retry(fn func() error, opts ...backoff.RetryOption) error {

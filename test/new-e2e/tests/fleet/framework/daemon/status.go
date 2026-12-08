@@ -47,15 +47,11 @@ func (c *Client) RemoteConfigStatusPackage(pkg string) (RemoteConfigStatePackage
 // Status returns `datadog-installer status --json`. On Linux, installers too old to support it
 // are read from the daemon's /status socket endpoint instead.
 func (c *Client) Status() (InstallerStatus, error) {
-	var command string
-	switch c.osFamily {
-	case e2eos.LinuxFamily:
-		command = "sudo datadog-installer status --json"
-	case e2eos.WindowsFamily:
-		command = fmt.Sprintf(`& "%s" status --json`, windowsInstallerBinary)
-	default:
-		return InstallerStatus{}, fmt.Errorf("unsupported OS family: %v", c.osFamily)
+	installer, err := c.installerCommand()
+	if err != nil {
+		return InstallerStatus{}, err
 	}
+	command := installer + " status --json"
 	var status InstallerStatus
 	response, err := c.host.Execute(command)
 	if err == nil {

@@ -391,3 +391,36 @@ func TestRemoteConfigStatusPackage(t *testing.T) {
 		require.ErrorContains(t, err, "package datadog-apm-inject not found")
 	})
 }
+
+func TestWithInstallerBinary(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, tc := range []struct {
+			family  e2eos.Family
+			binary  string
+			promote string
+			status  string
+		}{
+			{
+				family:  e2eos.LinuxFamily,
+				binary:  "/opt/custom/bin/datadog-installer",
+				promote: "sudo /opt/custom/bin/datadog-installer daemon promote-experiment 'datadog-agent'",
+				status:  "sudo /opt/custom/bin/datadog-installer status --json",
+			},
+			{
+				family:  e2eos.WindowsFamily,
+				binary:  `C:\ddinstall\bin\datadog-installer.exe`,
+				promote: `& "C:\ddinstall\bin\datadog-installer.exe" daemon promote-experiment '"datadog-agent"'`,
+				status:  `& "C:\ddinstall\bin\datadog-installer.exe" status --json`,
+			},
+		} {
+			c, host := newTestClient(t, tc.family, map[string][]fakeResponse{tc.status: {ok(`{"version":"7.70.0"}`)}})
+			WithInstallerBinary(tc.binary)(c)
+			_, err := c.PromoteExperiment("datadog-agent")
+			require.NoError(t, err)
+			require.Equal(t, 1, host.count(tc.promote))
+			status, err := c.Status()
+			require.NoError(t, err)
+			require.Equal(t, "7.70.0", status.Version)
+		}
+	})
+}
