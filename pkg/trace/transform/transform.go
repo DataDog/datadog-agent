@@ -566,7 +566,8 @@ func convertOTelSpanFull(
 	}
 
 	// Check for db.namespace and conditionally set db.name.
-	// db.namespace is a resource-level attribute; check resource attrs first, then span attrs.
+	// db.namespace is usually a resource-level attribute, but it is looked up in the span attributes
+	// first, then in the resource attributes, like the other semantic lookups.
 	if !spanMetaHasKey(ddspan, "db.name") {
 		if dbNamespace := LookupSemanticStringWithAccessor(spanAccessor, semantics.ConceptDBNamespace, false); dbNamespace != "" {
 			ddspan.setMeta("db.name", dbNamespace)
