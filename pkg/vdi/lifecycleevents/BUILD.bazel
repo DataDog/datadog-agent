@@ -1,0 +1,31 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "lifecycleevents",
+    srcs = [
+        "event.go",
+        "payload.go",
+        "submit.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/pkg/vdi/lifecycleevents",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//comp/forwarder/eventplatform/def",
+        "//pkg/logs/message",
+    ],
+)
+
+dd_agent_go_test(
+    name = "lifecycleevents_test",
+    srcs = ["lifecycleevents_test.go"],
+    data = glob(["testdata/**"]),
+    embed = [":lifecycleevents"],
+    deps = [
+        "//comp/forwarder/eventplatform/def",
+        "//comp/forwarder/eventplatform/impl",
+        "//pkg/logs/message",
+        "//pkg/util/log",
+        "@com_github_stretchr_testify//require",
+    ],
+)

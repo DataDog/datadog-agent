@@ -1915,6 +1915,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/pkg/util/winutil/winmem": ["test"],
     "github.com/DataDog/datadog-agent/pkg/util/workloadmeta": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/util/workqueue/telemetry": ["functionaltests", "serverless", "test"],
+    "github.com/DataDog/datadog-agent/pkg/vdi/lifecycleevents": ["clusterchecks", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/windowsdriver/ddinjector": ["functionaltests", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/windowsdriver/driver": ["test"],
     "github.com/DataDog/datadog-agent/pkg/windowsdriver/olreader": ["test"],
