@@ -1,0 +1,33 @@
+---
+enhancements:
+  - |
+    APM : In Azure App Service, ``serverless-init`` and the trace agent of the
+    Windows extension add the tag ``aas.site.slot``. The value is
+    ``production`` for the production slot, and the lowercase slot name for
+    each other deployment slot. The Agent gets the slot from
+    ``WEBSITE_DEFAULT_HOSTNAME`` and ``WEBSITE_SITE_NAME``. When these values
+    do not identify a slot, the Agent does not add the tag, and it logs a
+    warning with the values. ``serverless-init`` also adds ``aas.site.slot`` to
+    the enhanced metrics, with the value ``unknown`` when it does not find the
+    slot. The profiles from ``serverless-init`` get ``aas.site.name`` and
+    ``aas.site.slot``.
+upgrade:
+  - |
+    APM : In an Azure App Service deployment slot other than the production
+    slot, ``aas.resource.id`` now ends with ``/slots/<slot>``. This path has
+    the structure of the slot resource ID in the Azure integration. The
+    resource group and the site name keep their letter case from the
+    environment. In the production slot, ``aas.resource.id`` does not change.
+    Queries and monitors that filter on the ``aas.resource.id`` of the site no
+    longer match the telemetry of the other slots. To select all slots of a
+    site, filter on ``aas.site.name`` instead.
+issues:
+  - |
+    APM : In Azure App Service, the first label of a slot host name in the
+    ``<site>-<slot>.azurewebsites.net`` format has at most 59 characters. It
+    has the first 40 characters of the site name, a hyphen, and the slot
+    name. When these parts are longer, Azure cuts the end of the slot name in
+    the host name. The Agent cannot get the full slot name from the
+    environment. It uses the start of the name in ``aas.site.slot`` and in
+    ``aas.resource.id``, and it logs a warning. This ``aas.resource.id`` does
+    not match the slot resource ID in the Azure integration.

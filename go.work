@@ -157,6 +157,7 @@ use (
 	pkg/trace/stats
 	pkg/trace/traceutil
 	pkg/util/aws/creds
+	pkg/util/azureserverless
 	pkg/util/backoff
 	pkg/util/buf
 	pkg/util/cache
