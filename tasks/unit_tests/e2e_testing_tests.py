@@ -190,31 +190,31 @@ class TestCreateTestSelectionGotestRegex(unittest.TestCase):
         self.assertEqual(create_test_selection_gotest_regex([]), "")
 
     def test_single(self):
-        self.assertEqual(create_test_selection_gotest_regex(["TestFoo"]), '"^(?:TestFoo)$"')
+        self.assertEqual(create_test_selection_gotest_regex(["TestFoo"]), '^(?:TestFoo)$')
 
     def test_multiple_flat(self):
-        self.assertEqual(create_test_selection_gotest_regex(["TestFoo", "TestBar"]), '"^(?:TestBar|TestFoo)$"')
+        self.assertEqual(create_test_selection_gotest_regex(["TestFoo", "TestBar"]), '^(?:TestBar|TestFoo)$')
 
     def test_nested(self):
         self.assertEqual(
-            create_test_selection_gotest_regex(["TestFoo", "TestBar/Baz"]), '"^(?:TestBar|TestFoo)$/^(?:Baz)$"'
+            create_test_selection_gotest_regex(["TestFoo", "TestBar/Baz"]), '^(?:TestBar|TestFoo)$/^(?:Baz)$'
         )
 
     def test_multiple_nested(self):
         self.assertEqual(
             create_test_selection_gotest_regex(["TestFoo", "TestBar/Ba", "TestBar/Baz"]),
-            '"^(?:TestBar|TestFoo)$/^(?:Ba|Baz)$"',
+            '^(?:TestBar|TestFoo)$/^(?:Ba|Baz)$',
         )
 
     def test_deep_nesting(self):
         self.assertEqual(
             create_test_selection_gotest_regex(["TestA/B/C", "TestA/B/D", "TestX/Y"]),
-            '"^(?:TestA|TestX)$/^(?:B|Y)$/^(?:C|D)$"',
+            '^(?:TestA|TestX)$/^(?:B|Y)$/^(?:C|D)$',
         )
 
     def test_segments_with_overlap(self):
         self.assertEqual(
-            create_test_selection_gotest_regex(["TestA/B", "TestA/C", "TestB/B"]), '"^(?:TestA|TestB)$/^(?:B|C)$"'
+            create_test_selection_gotest_regex(["TestA/B", "TestA/C", "TestB/B"]), '^(?:TestA|TestB)$/^(?:B|C)$'
         )
 
 
@@ -230,14 +230,13 @@ class TestE2ERetries(unittest.TestCase):
         self.enterContext(patch("tasks.new_e2e_tests.running_in_ci", return_value=True))
         self.enterContext(patch("tasks.new_e2e_tests._stacks_cleaned_up_by_job", return_value=True))
         self.enterContext(patch("tasks.new_e2e_tests.tool.pulumi_env", return_value={}))
-        self.enterContext(patch("tasks.new_e2e_tests.tool.install_pulumi_plugins"))
-        self.enterContext(patch("tasks.new_e2e_tests._install_windows_testsuites"))
+        self.enterContext(patch("tasks.new_e2e_tests.tool.install_pulumi"))
         self.enterContext(patch("tasks.new_e2e_tests.schema_codegen"))
         self.enterContext(patch("tasks.new_e2e_tests.get_commit_sha", return_value="abcdef42"))
         self.enterContext(
             patch("tasks.new_e2e_tests.get_default_modules", return_value={"test/new-e2e": GoModule("test/new-e2e")})
         )
-        self.test_flavor = self.enterContext(patch("tasks.new_e2e_tests.test_flavor", side_effect=self._test_flavor))
+        self.test_flavor = self.enterContext(patch("tasks.new_e2e_tests._test_flavor", side_effect=self._test_flavor))
         self.process_result = self.enterContext(patch("tasks.new_e2e_tests.process_test_result"))
         self.pretty_print = self.enterContext(patch("tasks.new_e2e_tests.pretty_print_logs"))
 
@@ -252,19 +251,19 @@ class TestE2ERetries(unittest.TestCase):
     def _failure(self, output="install failed\n"):
         return [self._event("output", output), self._event("fail"), self._event("fail", test=None)]
 
-    def _test_flavor(self, ctx, **kwargs):
+    def _test_flavor(self, label, *args, env, gotestsum_format, result_junit, result_json):
         attempt = len(self.results)
-        self.selections.append((list(kwargs["modules"][0].test_targets), kwargs["args"]["run"]))
-        with open(kwargs["result_json"], "w") as f:
+        self.selections.append((label, args[args.index("-test.run") + 1] if "-test.run" in args else ""))
+        with open(result_json, "w") as f:
             for event in self.outputs[attempt]:
                 f.write(json.dumps(event) + "\n")
         result = TestResult(".")
-        result.result_json_path = kwargs["result_json"]
+        result.result_json_path = result_json
         result.failed = any(event["Action"] == "fail" for event in self.outputs[attempt])
         self.results.append(result)
         return result
 
-    def _run_e2e(self, outputs, *, success=False, max_retries=2):
+    def _run_e2e(self, outputs, *, success=False, max_retries=2, target="./tests/installer/script"):
         self.outputs = outputs
         self.results = []
         self.selections = []
@@ -273,7 +272,7 @@ class TestE2ERetries(unittest.TestCase):
         self.pretty_print.reset_mock()
         self.process_result.return_value = success
         kwargs = {
-            "targets": ["./tests/installer/script", "./tests/other"],
+            "targets": [target],
             "result_json": str(self.result_json),
             "junit_tar": "junit.tar.gz",
             "logs_post_processing": True,
@@ -361,7 +360,8 @@ class TestE2ERetries(unittest.TestCase):
                 )
                 self.assertEqual(self.test_flavor.call_count, 2)
                 self.assertEqual(
-                    self.selections[1], (["tests/installer/script"], '-test.run "^(?:TestInstall)$/^(?:Fail)$"')
+                    self.selections[1],
+                    ("@go_e2e//test/new-e2e/tests/installer/script", '^(?:TestInstall)$/^(?:Fail)$'),
                 )
 
     def test_other_failures_are_retried(self):
@@ -373,7 +373,8 @@ class TestE2ERetries(unittest.TestCase):
                 )
                 self.assertEqual(self.test_flavor.call_count, 2)
                 self.assertEqual(
-                    self.selections[1], (["tests/installer/script"], '-test.run "^(?:TestInstall)$/^(?:Fail)$"')
+                    self.selections[1],
+                    ("@go_e2e//test/new-e2e/tests/installer/script", '^(?:TestInstall)$/^(?:Fail)$'),
                 )
 
     def test_retry_limit_is_preserved(self):
@@ -387,6 +388,14 @@ class TestE2ERetries(unittest.TestCase):
     def test_timeout_without_retries_preserves_reports(self):
         self._run_e2e([self._failure("panic: test timed out after 10m0s\n")], max_retries=0)
         self.test_flavor.assert_called_once()
+
+    def test_recursive_target_runs_the_directory_runner(self):
+        self._run_e2e(
+            [[self._event("output", "install succeeded\n"), self._event("pass")]],
+            success=True,
+            target="./tests/installer/script/...",
+        )
+        self.assertEqual(self.selections, [("@go_e2e//test/new-e2e/tests/installer/script:recursive", "")])
 
 
 class TestComputeGoTestTimeout(unittest.TestCase):

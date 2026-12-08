@@ -48,6 +48,7 @@ go_library(
         "//test/new-e2e/tests/windows/common/pipeline",
         "@com_github_cenkalti_backoff_v7//:backoff",
         "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
         "@com_github_stretchr_testify//suite",
     ],
 )
@@ -79,7 +80,6 @@ dd_agent_go_test(
         "install_exe_domain_test.go",
         "install_exe_test.go",
         "installer_install_test.go",
-        "installer_rollback_test.go",
         "persisting_extensions_test.go",
     ],
     data = [

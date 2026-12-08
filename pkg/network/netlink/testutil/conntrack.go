@@ -12,12 +12,15 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	nettestutil "github.com/DataDog/datadog-agent/pkg/network/testutil"
 )
@@ -65,6 +68,24 @@ func SetupSNAT(t *testing.T) string {
 	nettestutil.RunCommands(t, cmds, false)
 
 	return linkName
+}
+
+// SetupSNATPortRewrite makes the SNAT set up by SetupSNAT also rewrite the source port of TCP connections, to one in
+// [firstPort, lastPort]. The kernel keeps a source port that is already in that range and free. It must be called
+// after SetupSNAT, and its rule is removed when t ends.
+func SetupSNATPortRewrite(t *testing.T, firstPort, lastPort uint16) {
+	// registered before IptablesSave's restore, so it runs after the rule is gone: connections from this test keep
+	// their rewritten ports in conntrack otherwise, and late packets, such as TIME_WAIT ACKs, would make new entries
+	// while the rule is still in place
+	t.Cleanup(func() {
+		nettestutil.RunCommands(t, []string{"conntrack -F"}, true)
+	})
+	nettestutil.IptablesSave(t)
+	cmds := []string{
+		// inserted, so it comes before SetupSNAT's rule
+		fmt.Sprintf("iptables -t nat -I POSTROUTING 1 -s 6.6.6.6/32 -p tcp -j SNAT --to-source 7.7.7.7:%d-%d", firstPort, lastPort),
+	}
+	nettestutil.RunCommands(t, cmds, false)
 }
 
 // addDummyLink creates a dummy interface named prefix plus a random number, and returns its name. A random name
@@ -159,9 +180,13 @@ func SetupVethPair(tb testing.TB) (ns string) {
 		fmt.Sprintf("ip -n %s address add 2.2.2.4/24 dev veth2", ns),
 		"ip link set veth1 up",
 		fmt.Sprintf("ip -n %s link set veth2 up", ns),
+		// nettestutil.StartServerTCPNs probes its server from inside the
+		// namespace, which needs lo to reach the namespace's own address
+		fmt.Sprintf("ip -n %s link set lo up", ns),
 		fmt.Sprintf("ip netns exec %s ip route add default via 2.2.2.3", ns),
 	}
 	nettestutil.RunCommands(tb, cmds, false)
+	waitReachableFromRoot(tb, "2.2.2.4")
 	return
 }
 
@@ -189,12 +214,36 @@ func SetupVeth6Pair(t *testing.T) (ns string) {
 		fmt.Sprintf("ip -n %s address add fd00::2/64 dev veth2", ns),
 		"ip link set veth1 up",
 		fmt.Sprintf("ip -n %s link set veth2 up", ns),
+		fmt.Sprintf("ip -n %s link set lo up", ns),
 		fmt.Sprintf("%s/testdata/wait_if.sh veth1 %s", curDir, ns),
 		fmt.Sprintf("%s/testdata/wait_if.sh veth2 %s", curDir, ns),
 		fmt.Sprintf("ip netns exec %s ip -6 route add default dev veth2", ns),
 	}
 	nettestutil.RunCommands(t, cmds, false)
+	waitReachableFromRoot(t, "fd00::2")
 	return
+}
+
+// waitReachableFromRoot waits until ip, the namespace's end of the veth pair,
+// answers a TCP SYN from the root namespace, where the tests' clients dial
+// from. Nothing listens on the port, so a RST shows that the link carries
+// traffic and the neighbor is resolved.
+func waitReachableFromRoot(tb testing.TB, ip string) {
+	tb.Helper()
+	addr := net.JoinHostPort(ip, "9")
+	var err error
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		var conn net.Conn
+		conn, err = net.DialTimeout("tcp", addr, 500*time.Millisecond)
+		if err == nil {
+			_ = conn.Close()
+			return
+		}
+		if errors.Is(err, syscall.ECONNREFUSED) {
+			return
+		}
+	}
+	tb.Fatalf("%s isn't reachable from the root namespace: %s", addr, err)
 }
 
 func teardownVeth6Pair(t *testing.T, _ns string) {

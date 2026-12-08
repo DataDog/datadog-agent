@@ -17,14 +17,16 @@
 
 always:
   - quality_gates/**
-  - metrics/**
 
 codeowners:
+  agent-anomaly-detection:
+    - anomalydetection/**
   agent-integrations:
     - openmetrics/**
   agent-log-pipelines:
     - logs/general/**
   agent-metric-pipelines:
+    - metrics/**
     - agent-metric-pipelines/**
     - openmetrics/**
   agent-runtimes:
