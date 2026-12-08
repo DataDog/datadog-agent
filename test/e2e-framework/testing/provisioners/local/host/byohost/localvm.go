@@ -189,6 +189,7 @@ func bridgeListener(listener net.Listener, port uint32) {
 			go func() { io.Copy(local, conn); done <- struct{}{} }()
 			go func() { io.Copy(conn, local); done <- struct{}{} }()
 			<-done
+			<-done
 		}(conn)
 	}
 }
