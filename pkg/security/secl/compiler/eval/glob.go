@@ -100,10 +100,6 @@ func (g *Glob) matchesPrefix(filename string) bool {
 		return true
 	}
 
-	if len(elf) == 0 && elp.pattern == "*" {
-		return true
-	}
-
 	return PatternMatchesWithSegments(elp, elf, g.caseInsensitive) && i+1 == len(g.prefix)
 }
 

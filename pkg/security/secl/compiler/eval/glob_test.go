@@ -332,6 +332,33 @@ func TestGlobMatchesPrefixSuffixOverlap(t *testing.T) {
 	}
 }
 
+func TestGlobMatchesStarEmptyLastSegment(t *testing.T) {
+	tests := []struct {
+		pattern  string
+		filename string
+		expected bool
+	}{
+		// a `*` matching the empty last segment must be the last element
+		{"/etc/*", "/etc/", true},
+		{"/etc/*/x", "/etc/", false},
+		{"/etc/*/x", "/etc/a/x", true},
+		{"/*/x", "/", false},
+		{"/*/bin/*", "/", false},
+		{"/*/bin/*", "/usr/bin/", true},
+		{"/*/bin/*", "/usr/bin/ls", true},
+	}
+
+	for _, test := range tests {
+		glob, err := NewGlob(test.pattern, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if matches := glob.Matches(test.filename); matches != test.expected {
+			t.Errorf("NewGlob(%q).Matches(%q) = %v, want %v", test.pattern, test.filename, matches, test.expected)
+		}
+	}
+}
+
 func FuzzGlob(f *testing.F) {
 	f.Add("**/cgroup", "/sys/fs/cgroup")
 	f.Add("**/fs/cgroup", "/sys/fs/cgroup")
@@ -347,6 +374,7 @@ func FuzzGlob(f *testing.F) {
 	f.Add("*/*/http*/*b*/test/**", "/var/log/httpd/abc/test/123")
 	f.Add("**", "/var/log/httpd/abc/test/123")
 	f.Add("/a/**/a/b", "/a/b")
+	f.Add("/etc/*/x", "/etc/")
 
 	f.Fuzz(func(_ *testing.T, pattern string, filename string) {
 		glob, err := NewGlob(pattern, false, false)
