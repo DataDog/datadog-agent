@@ -7,6 +7,8 @@
 package rules
 
 import (
+	"encoding/json"
+
 	"github.com/DataDog/datadog-agent/pkg/security/secl/compiler/eval"
 )
 
@@ -23,15 +25,32 @@ const (
 // FilterValues is a list of FilterValue
 type FilterValues []FilterValue
 
-// FilterValue is an approver of a field: the comparison it approves, its value
-// and its type, and the test the kernel approves events on.
+// FilterValue is an approver of a field: the value of the comparison it
+// approves, the first one for an intersection, and the test the kernel
+// approves events on.
 type FilterValue struct {
-	Field eval.Field          `json:"field"`
-	Value interface{}         `json:"value"`
-	Type  eval.FieldValueType `json:"type"`
-	Mode  FilterMode          `json:"mode"`
+	Field eval.Field  `json:"field"`
+	Value interface{} `json:"value"`
+	Mode  FilterMode  `json:"mode"`
 
 	Approver Approver `json:"-"`
+}
+
+// MarshalJSON returns the JSON encoding of the filter value, with the test and
+// the weight of its approver. Approvers are as selective as the lowest weight
+// of them, the higher the more selective, and the fewer for the same weight.
+func (fv FilterValue) MarshalJSON() ([]byte, error) {
+	type filterValue FilterValue
+	value := struct {
+		filterValue
+		Test   *ApproverTest `json:"test,omitempty"`
+		Weight *int          `json:"weight,omitempty"`
+	}{filterValue: filterValue(fv)}
+	if fv.Approver != nil {
+		test, weight := fv.Approver.Report(), fv.Approver.Weight()
+		value.Test, value.Weight = &test, &weight
+	}
+	return json.Marshal(value)
 }
 
 // Merge merges to FilterValues ensuring there is no duplicate value

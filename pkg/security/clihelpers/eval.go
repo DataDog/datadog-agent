@@ -16,10 +16,13 @@ import (
 	"maps"
 	"os"
 	"runtime"
+	"slices"
+	"strings"
 
 	pconfig "github.com/DataDog/datadog-agent/pkg/security/probe/config"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/kfilters"
 	"github.com/DataDog/datadog-agent/pkg/security/rules/filtermodel"
+	"github.com/DataDog/datadog-agent/pkg/security/rules/monitor"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/compiler/eval"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/rules"
@@ -485,8 +488,9 @@ func CheckPoliciesLocal(args CheckPoliciesLocalParams, writer io.Writer) error {
 		ruleSet = rules.NewRuleSet(&model.Model{}, newFakeEvent, ruleOpts, evalOpts)
 		ruleSet.SetFakeEventCtor(newFakeEvent)
 	}
-	if _, err := ruleSet.LoadPolicies(loader, loaderOpts); err.ErrorOrNil() != nil {
-		return err
+	filteredRules, loadErrs := ruleSet.LoadPolicies(loader, loaderOpts)
+	if loadErrs.ErrorOrNil() != nil {
+		return loadErrs
 	}
 
 	report, err := kfilters.ComputeFilters(cfg, ruleSet)
@@ -494,10 +498,32 @@ func CheckPoliciesLocal(args CheckPoliciesLocalParams, writer io.Writer) error {
 		return err
 	}
 
-	content, _ := json.MarshalIndent(report, "", "\t")
+	// the report of the ruleset_loaded event
+	output := struct {
+		*kfilters.FilterReport
+		Policies []*monitor.PolicyState `json:"policies"`
+	}{
+		FilterReport: report,
+		Policies:     monitor.NewPoliciesState(ruleSet, filteredRules, loadErrs, false, report),
+	}
+
+	content, err := json.MarshalIndent(output, "", "\t")
+	if err != nil {
+		return fmt.Errorf("unable to marshal the report: %w", err)
+	}
 	_, err = fmt.Fprintf(writer, "%s\n", string(content))
 	if err != nil {
 		return fmt.Errorf("unable to write out report: %w", err)
+	}
+
+	var reportErrs []string
+	for _, eventType := range slices.Sorted(maps.Keys(report.ApproverReports)) {
+		if reportErr := report.ApproverReports[eventType].ReportError; reportErr != "" {
+			reportErrs = append(reportErrs, eventType+": "+reportErr)
+		}
+	}
+	if len(reportErrs) > 0 {
+		return fmt.Errorf("unable to report the approvers: %s", strings.Join(reportErrs, "; "))
 	}
 
 	return nil

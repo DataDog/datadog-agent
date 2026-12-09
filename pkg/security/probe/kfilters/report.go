@@ -8,6 +8,7 @@ package kfilters
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 
 	"github.com/DataDog/datadog-agent/pkg/security/probe/config"
@@ -22,10 +23,14 @@ type AcceptModeRule struct {
 
 // ApproverReport describes the result of the kernel policy and the approvers for an event type
 type ApproverReport struct {
-	Mode            PolicyMode       `json:"mode"`
-	Approvers       rules.Approvers  `json:"approvers,omitempty"`
+	Mode       PolicyMode      `json:"mode"`
+	ModeReason ModeReason      `json:"mode_reason,omitempty"`
+	Approvers  rules.Approvers `json:"approvers,omitempty"`
+	// AcceptModeRules are the rules without approvers
 	AcceptModeRules []AcceptModeRule `json:"accept_mode_rules,omitempty"`
 	ApproversOnly   []eval.Field     `json:"approvers_only,omitempty"`
+	// ReportError is the error reporting the approvers of the rules
+	ReportError string `json:"report_error,omitempty"`
 }
 
 // FilterReport describes the event types and their associated policy policies
@@ -33,34 +38,54 @@ type FilterReport struct {
 	ApproverReports  map[eval.EventType]*ApproverReport `json:"approvers,omitempty"`
 	DiscardersReport *rules.DiscardersReport            `json:"discarders,omitempty"`
 	Stats            *rules.ApproverStats               `json:"stats,omitempty"`
+	// RuleApprovers are the approvers of the rules having some, of the event
+	// types the kernel approves
+	RuleApprovers map[eval.RuleID]rules.Approvers `json:"-"`
 }
 
-// MarshalJSON marshals the FilterReport to JSON
-func (r *FilterReport) MarshalJSON() ([]byte, error) {
-	approverReports := make(map[eval.EventType]json.RawMessage)
+// ruleApprovers are the approvers of a rule, nil if it has none
+type ruleApprovers struct {
+	rule      *rules.Rule
+	approvers rules.Approvers
+}
 
-	for eventType, report := range r.ApproverReports {
-		if (report.Mode == PolicyModeNoFilter || report.Mode == PolicyModeAccept) && len(report.AcceptModeRules) == 0 {
-			continue
+// getRuleApprovers returns the approvers of each rule of an event type, in the
+// order of the rules
+func getRuleApprovers(rs *rules.RuleSet, eventType eval.EventType, model rules.ApproverModel) (all []ruleApprovers, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			all, err = nil, fmt.Errorf("panic reporting the approvers of the rules of %s: %v", eventType, r)
 		}
-		raw, err := json.Marshal(report)
+	}()
+
+	bucket := rs.GetBucket(eventType)
+	if bucket == nil {
+		return nil, nil
+	}
+	for _, rule := range bucket.GetRules() {
+		// a rule the approvers of which fail has none, as for the event type
+		approvers, err := rs.GetRuleApprovers(rule, model)
 		if err != nil {
+			approvers = nil
+		}
+		if err := checkTests(rule, approvers); err != nil {
 			return nil, err
 		}
-		approverReports[eventType] = raw
+		all = append(all, ruleApprovers{rule: rule, approvers: approvers})
 	}
+	return all, nil
+}
 
-	report := struct {
-		ApproverReports  map[eval.EventType]json.RawMessage `json:"approvers,omitempty"`
-		DiscardersReport *rules.DiscardersReport            `json:"discarders,omitempty"`
-		Stats            *rules.ApproverStats               `json:"stats,omitempty"`
-	}{
-		ApproverReports:  approverReports,
-		DiscardersReport: r.DiscardersReport,
-		Stats:            r.Stats,
+// checkTests returns an error if an approver of a rule reports no test
+func checkTests(rule *rules.Rule, approvers rules.Approvers) error {
+	for field, values := range approvers {
+		for _, value := range values {
+			if value.Approver.Report().Op == "" {
+				return fmt.Errorf("approver %T of %s of rule %s reports no test", value.Approver, field, rule.ID)
+			}
+		}
 	}
-
-	return json.Marshal(report)
+	return nil
 }
 
 // String returns a JSON representation of the FilterReport
@@ -80,6 +105,7 @@ func computeApprovers(config *config.Config, rs *rules.RuleSet) (*FilterReport, 
 		ApproverReports:  make(map[eval.EventType]*ApproverReport),
 		DiscardersReport: &rules.DiscardersReport{},
 		Stats:            stats,
+		RuleApprovers:    make(map[eval.RuleID]rules.Approvers),
 	}
 
 	// generate the approver reports
@@ -89,20 +115,34 @@ func computeApprovers(config *config.Config, rs *rules.RuleSet) (*FilterReport, 
 
 		if !config.EnableKernelFilters {
 			report.Mode = PolicyModeNoFilter
+			report.ModeReason = ModeReasonKernelFiltersDisabled
 			continue
 		}
 
 		if !config.EnableApprovers {
 			report.Mode = PolicyModeAccept
+			report.ModeReason = ModeReasonApproversDisabled
 			continue
 		}
 
-		if _, exists := models[eventType]; !exists {
+		model, exists := models[eventType]
+		if !exists {
 			report.Mode = PolicyModeAccept
+			report.ModeReason = ModeReasonNoApproverModel
 			continue
+		}
+
+		// the approvers of each rule, for the report only: a reporting error
+		// is reported, it never fails the rule set
+		rulesApprovers, reportErr := getRuleApprovers(rs, eventType, model)
+		for _, ra := range rulesApprovers {
+			if ra.approvers != nil {
+				filterReport.RuleApprovers[ra.rule.ID] = ra.approvers
+			}
 		}
 
 		if values, exists := approvers[eventType]; exists {
+			report.ModeReason = ModeReasonApprovers
 			report.Approvers = values
 
 			// report approvers that are marked as approver only
@@ -114,11 +154,21 @@ func computeApprovers(config *config.Config, rs *rules.RuleSet) (*FilterReport, 
 			slices.Sort(report.ApproversOnly)
 		} else {
 			report.Mode = PolicyModeAccept
+			report.ModeReason = ModeReasonRulesWithoutApprovers
 			if rule := stats.AcceptModeRules[eventType]; rule != nil {
 				report.AcceptModeRules = append(report.AcceptModeRules, AcceptModeRule{
-					RuleID: rule.ID,
+					RuleID: rule.Def.ID,
 				})
 			}
+			for _, ra := range rulesApprovers {
+				if ra.approvers == nil && !slices.Contains(report.AcceptModeRules, AcceptModeRule{RuleID: ra.rule.Def.ID}) {
+					report.AcceptModeRules = append(report.AcceptModeRules, AcceptModeRule{RuleID: ra.rule.Def.ID})
+				}
+			}
+		}
+
+		if reportErr != nil {
+			report.ReportError = reportErr.Error()
 		}
 	}
 

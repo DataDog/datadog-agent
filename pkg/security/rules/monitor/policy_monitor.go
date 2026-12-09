@@ -177,6 +177,12 @@ type RuleState struct {
 	Actions                []RuleAction      `json:"actions,omitempty"`
 	ModifiedBy             []*PolicyMetadata `json:"modified_by,omitempty"`
 	Priority               int               `json:"priority,omitempty"`
+	// EventTypes are the event types of the rule, several for a rule on the
+	// fim fields
+	EventTypes []eval.EventType `json:"event_types,omitempty"`
+	// Approvers are the approvers of the rule per event type, the kernel
+	// approving its events on them when the event type is in deny mode
+	Approvers map[eval.EventType]rules.Approvers `json:"approvers,omitempty"`
 }
 
 // PolicyStatus defines the status of a policy
@@ -464,8 +470,9 @@ func RuleStateFromRule(rule *rules.PolicyRule, policy *rules.PolicyInfo, status 
 	return ruleState
 }
 
-// NewPoliciesState returns the states of policies and rules
-func NewPoliciesState(rs *rules.RuleSet, filteredRules []*rules.PolicyRule, err *multierror.Error, includeInternalPolicies bool) []*PolicyState {
+// NewPoliciesState returns the states of policies and rules, the loaded rules
+// having their event types and approvers when given the filter report
+func NewPoliciesState(rs *rules.RuleSet, filteredRules []*rules.PolicyRule, err *multierror.Error, includeInternalPolicies bool, filterReport *kfilters.FilterReport) []*PolicyState {
 	mp := make(map[string]*PolicyState)
 
 	var policyState *PolicyState
@@ -500,6 +507,32 @@ func NewPoliciesState(rs *rules.RuleSet, filteredRules []*rules.PolicyRule, err 
 		}
 	}
 
+	// the event types and approvers of the policy rules, a fim rule being
+	// expanded into a rule per event type
+	eventTypes := make(map[eval.RuleID][]eval.EventType)
+	ruleApprovers := make(map[eval.RuleID]map[eval.EventType]rules.Approvers)
+	if filterReport != nil {
+		for _, rule := range rs.GetRules() {
+			eventType, err := rule.GetEventType()
+			if err != nil {
+				continue
+			}
+			id := rule.Def.ID
+			if !slices.Contains(eventTypes[id], eventType) {
+				eventTypes[id] = append(eventTypes[id], eventType)
+			}
+			for field, values := range filterReport.RuleApprovers[rule.ID] {
+				if ruleApprovers[id] == nil {
+					ruleApprovers[id] = make(map[eval.EventType]rules.Approvers)
+				}
+				if ruleApprovers[id][eventType] == nil {
+					ruleApprovers[id][eventType] = make(rules.Approvers)
+				}
+				ruleApprovers[id][eventType][field] = append(ruleApprovers[id][eventType][field], values...)
+			}
+		}
+	}
+
 	ruleIDs := make(map[eval.RuleID]struct{})
 	for _, rule := range rs.GetRules() {
 		if _, found := ruleIDs[rule.Def.ID]; found {
@@ -512,7 +545,10 @@ func NewPoliciesState(rs *rules.RuleSet, filteredRules []*rules.PolicyRule, err 
 				policyState = NewPolicyState(pInfo.Name, pInfo.Source, pInfo.Version, pInfo.Type, pInfo.ReplacePolicyID, PolicyStatusLoaded, "")
 				mp[pInfo.Name] = policyState
 			}
-			addOrUpdateRuleState(policyState, RuleStateFromRule(rule.PolicyRule, pInfo, "loaded", "", actionErrors))
+			ruleState := RuleStateFromRule(rule.PolicyRule, pInfo, "loaded", "", actionErrors)
+			ruleState.EventTypes = eventTypes[rule.Def.ID]
+			ruleState.Approvers = ruleApprovers[rule.Def.ID]
+			addOrUpdateRuleState(policyState, ruleState)
 		}
 	}
 

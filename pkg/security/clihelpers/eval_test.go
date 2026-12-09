@@ -10,10 +10,17 @@ package clihelpers
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 
-	"github.com/DataDog/datadog-agent/pkg/security/secl/rules"
 	"github.com/hashicorp/go-multierror"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/DataDog/datadog-agent/pkg/security/secl/rules"
 )
 
 type fakeProvider struct {
@@ -201,4 +208,84 @@ rules:
 		}
 	})
 
+}
+
+func TestCheckPoliciesLocal(t *testing.T) {
+	dir := t.TempDir()
+	policy := `rules:
+  - id: open_passwd
+    expression: open.file.path == "/etc/passwd"
+  - id: open_creat
+    expression: open.flags & O_CREAT > 0
+  - id: exec_ls
+    expression: exec.file.path == "/bin/ls"
+  - id: fim_shadow
+    expression: fim.write.file.path == "/etc/shadow"
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "test.policy"), []byte(policy), 0o644))
+
+	var output bytes.Buffer
+	require.NoError(t, CheckPoliciesLocal(CheckPoliciesLocalParams{Dir: dir}, &output))
+
+	type test struct {
+		Of    string      `json:"of"`
+		Op    string      `json:"op"`
+		Value interface{} `json:"value"`
+	}
+	type filterValue struct {
+		Field  string      `json:"field"`
+		Value  interface{} `json:"value"`
+		Test   test        `json:"test"`
+		Weight int         `json:"weight"`
+	}
+	var report struct {
+		Approvers map[string]struct {
+			Mode       string                   `json:"mode"`
+			ModeReason string                   `json:"mode_reason"`
+			Approvers  map[string][]filterValue `json:"approvers"`
+		} `json:"approvers"`
+		Policies []struct {
+			Name  string `json:"name"`
+			Rules []struct {
+				ID         string                              `json:"id"`
+				Status     string                              `json:"status"`
+				EventTypes []string                            `json:"event_types"`
+				Approvers  map[string]map[string][]filterValue `json:"approvers"`
+			} `json:"rules"`
+		} `json:"policies"`
+	}
+	require.NoError(t, json.Unmarshal(output.Bytes(), &report), output.String())
+
+	open := report.Approvers["open"]
+	assert.Equal(t, "deny", open.Mode)
+	assert.Equal(t, "approvers", open.ModeReason)
+	assert.Contains(t, open.Approvers, "open.file.path")
+	assert.Contains(t, open.Approvers, "open.flags")
+
+	exec := report.Approvers["exec"]
+	assert.Equal(t, "accept", exec.Mode)
+	assert.Equal(t, "no_approver_model", exec.ModeReason)
+
+	require.Len(t, report.Policies, 1)
+	states := make(map[string]int)
+	for i, rule := range report.Policies[0].Rules {
+		states[rule.ID] = i
+		assert.Equal(t, "loaded", rule.Status, rule.ID)
+	}
+	passwd := report.Policies[0].Rules[states["open_passwd"]]
+	assert.Equal(t, []string{"open"}, passwd.EventTypes)
+	assert.Equal(t, []filterValue{{Field: "open.file.path", Value: "/etc/passwd", Test: test{Of: "basename", Op: "eq", Value: "passwd"}, Weight: 300}}, passwd.Approvers["open"]["open.file.path"])
+	ls := report.Policies[0].Rules[states["exec_ls"]]
+	assert.Equal(t, []string{"exec"}, ls.EventTypes)
+	assert.Empty(t, ls.Approvers)
+
+	// a fim rule is a rule per event type, two of them for rename
+	require.Len(t, report.Policies[0].Rules, 4)
+	shadow := report.Policies[0].Rules[states["fim_shadow"]]
+	assert.Equal(t, []string{"chmod", "chown", "link", "open", "rename", "unlink", "utimes"}, shadow.EventTypes)
+	assert.ElementsMatch(t, []string{"chmod", "chown", "link", "open", "rename", "unlink", "utimes"}, slices.Collect(maps.Keys(shadow.Approvers)))
+	shadowTest := test{Of: "basename", Op: "eq", Value: "shadow"}
+	assert.Equal(t, []filterValue{{Field: "open.file.path", Value: "/etc/shadow", Test: shadowTest, Weight: 300}}, shadow.Approvers["open"]["open.file.path"])
+	assert.Equal(t, []filterValue{{Field: "rename.file.path", Value: "/etc/shadow", Test: shadowTest, Weight: 300}}, shadow.Approvers["rename"]["rename.file.path"])
+	assert.Equal(t, []filterValue{{Field: "rename.file.destination.path", Value: "/etc/shadow", Test: shadowTest, Weight: 300}}, shadow.Approvers["rename"]["rename.file.destination.path"])
 }

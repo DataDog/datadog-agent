@@ -1,0 +1,18 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+enhancements:
+  - |
+    CWS: ``system-probe runtime policy check`` now describes the in-kernel
+    filtering of each event type: why it is in accept or deny mode
+    (``mode_reason``), all the rules without approvers, and the kernel test
+    and the weight of each approver. It also prints the state of the policies
+    and rules (``policies``), with the event types and approvers of each rule,
+    and exits with an error when the approvers can't be reported. Every event
+    type is listed, and the ``type`` of the approvers is replaced by their
+    kernel ``test``.

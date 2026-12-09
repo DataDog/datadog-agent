@@ -10,7 +10,12 @@ package kfilters
 
 import (
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 
 	"github.com/DataDog/datadog-agent/pkg/security/probe/config"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/compiler/eval"
@@ -151,5 +156,93 @@ func TestDiscarderReport(t *testing.T) {
 		if len(report.ApproverReports["open"].ApproversOnly) != 0 {
 			t.Errorf("expected 0 approvers only, got %+v", report.ApproverReports["open"].ApproversOnly)
 		}
+	})
+}
+
+var reportConfig = &config.Config{EnableKernelFilters: true, EnableApprovers: true}
+
+// newReportRuleSet returns a rule set of rules, "id:expression"
+func newReportRuleSet(t *testing.T, defs ...string) *rules.RuleSet {
+	t.Helper()
+	ruleOpts, evalOpts := rules.NewBothOpts(map[eval.EventType]bool{"*": true})
+	rs := rules.NewRuleSet(&model.Model{}, newFakeEvent, ruleOpts, evalOpts)
+	var policyRules []*rules.PolicyRule
+	for _, def := range defs {
+		id, expr, ok := strings.Cut(def, ":")
+		require.True(t, ok, def)
+		policyRules = append(policyRules, &rules.PolicyRule{Def: &rules.RuleDefinition{ID: id, Expression: expr, Tags: map[string]string{}}})
+	}
+	require.NoError(t, rs.AddRules(policyRules).ErrorOrNil())
+	return rs
+}
+
+func TestApproverReport(t *testing.T) {
+	t.Run("flag-approvers", func(t *testing.T) {
+		rs := newReportRuleSet(t, "creat:open.flags & O_CREAT > 0", "trunc:open.flags & O_TRUNC > 0")
+		report, err := ComputeFilters(reportConfig, rs)
+		require.NoError(t, err)
+
+		open := report.ApproverReports["open"]
+		assert.Equal(t, PolicyModeDeny, open.Mode)
+		assert.Equal(t, ModeReasonApprovers, open.ModeReason)
+		var tests []rules.ApproverTest
+		for _, value := range open.Approvers["open.flags"] {
+			tests = append(tests, value.Approver.Report())
+			assert.Equal(t, 100, value.Weight())
+		}
+		assert.ElementsMatch(t, []rules.ApproverTest{
+			{Op: rules.ApproverOpAnyBit, Value: unix.O_CREAT, Details: map[string]interface{}{"names": "O_CREAT"}},
+			{Op: rules.ApproverOpAnyBit, Value: unix.O_TRUNC, Details: map[string]interface{}{"names": "O_TRUNC"}},
+		}, tests)
+	})
+
+	t.Run("open-flag-names", func(t *testing.T) {
+		// both access mode bits, without O_ACCMODE
+		test := bits{bits: unix.O_WRONLY | unix.O_RDWR | unix.O_TRUNC, names: namedBy[model.OpenFlagBits]()}.Report()
+		assert.Equal(t, map[string]interface{}{"names": "O_WRONLY | O_RDWR | O_TRUNC"}, test.Details)
+	})
+
+	t.Run("truncated-basename", func(t *testing.T) {
+		name := "a_very_long_basename_longer_than_the_kernel_reads"
+		assert.Equal(t, rules.ApproverTest{
+			Of:      "basename",
+			Op:      rules.ApproverOpPrefix,
+			Value:   name[:BasenameFilterSize-1],
+			Details: map[string]interface{}{"kind": "leaf_basename", "truncated": true},
+		}, basename{key: basenameApprover{kind: leafBasename, value: name}}.Report())
+	})
+
+	t.Run("accept-mode-rules", func(t *testing.T) {
+		rs := newReportRuleSet(t, "passwd:open.file.path == \"/etc/passwd\"", "mode:open.mode == 0444", "group:open.file.name == \"group\"", "retval:open.retval == -1")
+		report, err := ComputeFilters(reportConfig, rs)
+		require.NoError(t, err)
+
+		_, stats, _, err := rs.GetApprovers(models)
+		require.NoError(t, err)
+
+		open := report.ApproverReports["open"]
+		assert.Equal(t, PolicyModeAccept, open.Mode)
+		assert.Equal(t, ModeReasonRulesWithoutApprovers, open.ModeReason)
+		assert.Equal(t, []AcceptModeRule{{RuleID: "mode"}, {RuleID: "retval"}}, open.AcceptModeRules)
+		assert.Equal(t, stats.AcceptModeRules["open"].Def.ID, open.AcceptModeRules[0].RuleID)
+		assert.Contains(t, report.RuleApprovers, "passwd")
+		assert.NotContains(t, report.RuleApprovers, "mode")
+	})
+
+	t.Run("accept-mode-fim-rule", func(t *testing.T) {
+		// a fim rule is expanded into a rule per event type, two of them for rename
+		rs := newReportRuleSet(t, "fim_uid:fim.write.file.uid == 0")
+		report, err := ComputeFilters(reportConfig, rs)
+		require.NoError(t, err)
+
+		for _, eventType := range []eval.EventType{"chmod", "chown", "link", "rename", "unlink", "utimes"} {
+			assert.Equal(t, []AcceptModeRule{{RuleID: "fim_uid"}}, report.ApproverReports[eventType].AcceptModeRules, eventType)
+		}
+	})
+
+	t.Run("no-test", func(t *testing.T) {
+		// a basename kind without a report
+		approvers := rules.Approvers{"open.file.path": {{Field: "open.file.path", Approver: basename{key: basenameApprover{kind: 99, value: "passwd"}}}}}
+		assert.ErrorContains(t, checkTests(&rules.Rule{Rule: &eval.Rule{ID: "rule"}}, approvers), "no test")
 	})
 }
