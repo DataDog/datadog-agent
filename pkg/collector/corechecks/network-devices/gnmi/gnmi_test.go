@@ -20,10 +20,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
+	gnmidef "github.com/DataDog/datadog-agent/comp/networkdevices/gnmi/def"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/internal/fakeserver"
-	gnmiStatus "github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/status"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/internal/gnmitest"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 )
 
@@ -70,7 +71,7 @@ min_collection_interval: 15
 use_tls: false
 `)
 
-	factoryOpt := gnmi.Factory(gnmiStatus.NewRegistry())
+	factoryOpt := gnmi.Factory(testComponent(t))
 	checkFactory, ok := factoryOpt.Get()
 	require.True(t, ok)
 	checkInstance := checkFactory()
@@ -154,13 +155,14 @@ min_collection_interval: 15
 use_tls: false
 `)
 
-	factoryOpt := gnmi.Factory(gnmiStatus.NewRegistry())
+	factoryOpt := gnmi.Factory(testComponent(t))
 	checkFactory, ok := factoryOpt.Get()
 	require.True(t, ok)
 	checkInstance := checkFactory()
 
 	mockSender := mocksender.NewMockSender(t, "")
 	mockSender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	mockSender.On("MonotonicCount", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
 	mockSender.On("Commit").Return()
 
 	err = checkInstance.Configure(mockSender.GetSenderManager(), integration.FakeConfigHash, rawInstance, []byte(""), "test", "test")
@@ -187,7 +189,13 @@ use_tls: false
 	mockSender.AssertCalled(t, "Gauge", "datadog.gnmi.reconnect_count", mock.Anything, "", mock.Anything)
 	mockSender.AssertCalled(t, "Gauge", "datadog.gnmi.received_samples", float64(0), "", mock.Anything)
 	mockSender.AssertCalled(t, "Gauge", "datadog.gnmi.sample_age_seconds", float64(0), "", mock.Anything)
-	mockSender.AssertNotCalled(t, "MonotonicCount", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+	mockSender.AssertCalled(t, "MonotonicCount", "datadog.gnmi.connection_attempts", mock.Anything, "", mock.Anything)
+	mockSender.AssertCalled(t, "MonotonicCount", "datadog.gnmi.connection_failures", mock.Anything, "", mock.Anything)
+	for _, call := range mockSender.Calls {
+		if call.Method == "MonotonicCount" {
+			assert.Contains(t, call.Arguments[0], "datadog.gnmi.connection_", "no profile metric without cached values")
+		}
+	}
 	mockSender.AssertCalled(t, "Commit")
 
 	checkInstance.Cancel()
@@ -214,4 +222,10 @@ func hostPort(addr string) (string, int, error) {
 		return "", 0, err
 	}
 	return host, port, nil
+}
+
+func testComponent(t *testing.T) gnmidef.Component {
+	t.Helper()
+	comp, _ := gnmitest.NewComponent(t)
+	return comp
 }

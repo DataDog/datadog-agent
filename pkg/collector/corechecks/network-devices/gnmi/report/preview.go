@@ -36,6 +36,8 @@ type PreviewClient interface {
 	Synchronized() bool
 	ReconnectAttempts() int
 	ReceivedSamples() int
+	// ConnectionCounters returns the monotonic connection attempt and failure counts.
+	ConnectionCounters() (attempts, failures uint64)
 }
 
 // PreviewCollection captures the same collection performed by the agent check,
@@ -91,11 +93,14 @@ func CollectSnapshot(
 	freshSnapshot := FilterStale(snapshot, DefaultStalenessThreshold(interval), now)
 
 	if opts.IncludeHealth {
+		attempts, failures := gnmiClient.ConnectionCounters()
 		stats := HealthStats{
-			StreamState:      gnmiClient.StreamState(),
-			ReconnectCount:   gnmiClient.ReconnectAttempts(),
-			ReceivedSamples:  gnmiClient.ReceivedSamples(),
-			SampleAgeSeconds: OldestSampleAgeSeconds(snapshot, now),
+			ConnectionAttempts: attempts,
+			ConnectionFailures: failures,
+			StreamState:        gnmiClient.StreamState(),
+			ReconnectCount:     gnmiClient.ReconnectAttempts(),
+			ReceivedSamples:    gnmiClient.ReceivedSamples(),
+			SampleAgeSeconds:   OldestSampleAgeSeconds(snapshot, now),
 		}
 		if err := ReportHealth(s, cfg, snapshot, stats); err != nil {
 			return lastMetadataReport, err

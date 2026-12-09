@@ -279,6 +279,10 @@ func (c *previewTestClient) ReceivedSamples() int {
 	return len(c.snapshot)
 }
 
+func (c *previewTestClient) ConnectionCounters() (attempts, failures uint64) {
+	return 0, 0
+}
+
 func TestPreviewExplicitOriginsIncludeMetadataAndTopology(t *testing.T) {
 	for _, origin := range []string{"openconfig", "native"} {
 		t.Run(origin, func(t *testing.T) {

@@ -1,0 +1,14 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "gnmitest",
+    srcs = ["gnmitest.go"],
+    importpath = "github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/internal/gnmitest",
+    visibility = ["//pkg/collector/corechecks/network-devices/gnmi:__subpackages__"],
+    deps = [
+        "//comp/def",
+        "//comp/networkdevices/gnmi/def",
+        "//comp/networkdevices/gnmi/impl",
+        "//pkg/collector/corechecks/network-devices/gnmi/status",
+    ],
+)

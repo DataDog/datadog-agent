@@ -579,7 +579,6 @@
 /comp/ndmconnectivitycheck @DataDog/network-device-monitoring-core
 /comp/ndmdiscovery @DataDog/network-device-monitoring-core
 /comp/networkconfigmanagement @DataDog/network-device-monitoring-integrations
-/comp/networkdevices @DataDog/network-device-monitoring-core
 /comp/networkdevices/gnmi @DataDog/network-device-monitoring-core
 /comp/networkpcap/uploader @DataDog/cloud-network-monitoring
 /comp/notableevents @DataDog/windows-products

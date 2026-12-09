@@ -142,6 +142,9 @@ func TestReportHealth(t *testing.T) {
 		ReconnectCount:   2,
 		ReceivedSamples:  4,
 		SampleAgeSeconds: 12.5,
+
+		ConnectionAttempts: 7,
+		ConnectionFailures: 3,
 	}
 	require.NoError(t, ReportHealth(mockSender, cfg, nil, stats))
 
@@ -149,6 +152,8 @@ func TestReportHealth(t *testing.T) {
 	mockSender.AssertMetric(t, "Gauge", metricReconnectCount, 2, "", baseTags)
 	mockSender.AssertMetric(t, "Gauge", metricReceivedSamples, 4, "", baseTags)
 	mockSender.AssertMetric(t, "Gauge", metricSampleAgeSeconds, 12.5, "", baseTags)
+	mockSender.AssertMetric(t, "MonotonicCount", metricConnectionAttempts, 7, "", baseTags)
+	mockSender.AssertMetric(t, "MonotonicCount", metricConnectionFailures, 3, "", baseTags)
 }
 
 func TestReportHealthValidation(t *testing.T) {

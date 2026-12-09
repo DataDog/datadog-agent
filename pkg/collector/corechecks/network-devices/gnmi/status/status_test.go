@@ -7,18 +7,27 @@ package status
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	corestatus "github.com/DataDog/datadog-agent/comp/core/status"
+	gnmidef "github.com/DataDog/datadog-agent/comp/networkdevices/gnmi/def"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/client"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func newTestProvider() (corestatus.Provider, *Registry) {
-	registry := NewRegistry()
-	return NewProvider(registry), registry
+type testDevices struct {
+	devices []gnmidef.DeviceStatus
+}
+
+func (d *testDevices) list() []gnmidef.DeviceStatus { return d.devices }
+
+func newTestProvider() (corestatus.Provider, *testDevices) {
+	devices := &testDevices{}
+	return NewProvider(devices.list), devices
 }
 
 func TestNewProvider(t *testing.T) {
@@ -31,20 +40,24 @@ func TestNewProvider(t *testing.T) {
 func TestStatusWithDevices(t *testing.T) {
 	provider, registry := newTestProvider()
 
-	registry.RegisterDevice("10.0.0.1", 57400, "interface-stats", true, []string{
-		"/openconfig/system/state/hostname",
-		"/openconfig/interfaces/interface/state/admin-status{interface=name}",
-	})
-	registry.UpdateDevice("10.0.0.1", 57400, func(device *DeviceState) {
-		device.Started = true
-		device.DeviceName = "router-1"
-		device.StreamState = "connected"
-		device.ReconnectCount = 2
-		device.ReceivedSamples = 42
-		device.MetricsCollected = 17
-		device.CachedPaths = 17
-		device.LastError = "start gNMI client failed: dial failed"
-	})
+	registry.devices = []gnmidef.DeviceStatus{{
+		Address:         "10.0.0.1",
+		Port:            57400,
+		ProfileName:     "interface-stats",
+		CollectTopology: true,
+		SubscriptionPaths: []string{
+			"/openconfig/system/state/hostname",
+			"/openconfig/interfaces/interface/state/admin-status{interface=name}",
+		},
+		Started:          true,
+		DeviceName:       "router-1",
+		StreamState:      client.StreamStateConnected,
+		ReconnectCount:   2,
+		ReceivedSamples:  42,
+		MetricsCollected: 17,
+		CachedPaths:      17,
+		LastError:        errors.New("start gNMI client failed: dial failed"),
+	}}
 
 	tests := []struct {
 		name       string
@@ -118,21 +131,23 @@ func TestStatusWithDevices(t *testing.T) {
 
 func TestRejectedSubscriptionsRemainVisibleAfterRecovery(t *testing.T) {
 	provider, registry := newTestProvider()
-	registry.RegisterDevice("127.0.0.1", 57400, "test", false, nil)
 	rejections := map[string]string{"/missing": "NotFound: <script>device error</script>"}
-	registry.UpdateDevice("127.0.0.1", 57400, func(device *DeviceState) {
-		device.StreamState = "connected"
-		device.RejectedSubscriptions = rejections
-	})
+	registry.devices = []gnmidef.DeviceStatus{{
+		Address:     "127.0.0.1",
+		Port:        57400,
+		ProfileName: "test",
+		StreamState: client.StreamStateConnected,
+		Paths:       []gnmidef.PathStatus{{Path: "/missing", State: gnmidef.PathRejected, Error: rejections["/missing"]}},
+	}}
 	rejections["/missing"] = "mutated"
-	devices := registry.listDevicesForDisplay()
+	devices := listDevicesForDisplay(registry.devices, time.Now())
 	require.Len(t, devices, 1)
 	require.Equal(t, statusLevelWarning, devices[0].StatusLevel)
 	require.Equal(t, "Connected (partial)", devices[0].StatusLabel)
 	require.Contains(t, devices[0].RejectedSubscriptions["/missing"], "NotFound")
 	require.Contains(t, devices[0].SearchText, "/missing")
 	devices[0].RejectedSubscriptions["/missing"] = "mutated again"
-	require.Contains(t, registry.listDevicesForDisplay()[0].RejectedSubscriptions["/missing"], "NotFound")
+	require.Contains(t, listDevicesForDisplay(registry.devices, time.Now())[0].RejectedSubscriptions["/missing"], "NotFound")
 	text := new(bytes.Buffer)
 	require.NoError(t, provider.Text(true, text))
 	require.Contains(t, text.String(), "Rejected subscriptions")
@@ -163,17 +178,19 @@ func TestStatusWithReconnectingDevice(t *testing.T) {
 	provider, registry := newTestProvider()
 
 	now := time.Now().UnixNano()
-	registry.RegisterDevice("10.0.0.3", 9339, "interface-stats", false, nil)
-	registry.UpdateDevice("10.0.0.3", 9339, func(device *DeviceState) {
-		device.Started = true
-		device.StreamState = "reconnecting"
-		device.ReconnectCount = 3
-		device.EverConnected = true
-		device.LastConnectedAt = now - int64(2*time.Minute)
-		device.LastError = "receive subscribe response: rpc error: code = Unavailable desc = connection reset"
-		device.LastErrorAt = now - int64(30*time.Second)
-		device.NextReconnectAt = now + int64(15*time.Second)
-	})
+	registry.devices = []gnmidef.DeviceStatus{{
+		Address:         "10.0.0.3",
+		Port:            9339,
+		ProfileName:     "interface-stats",
+		Started:         true,
+		StreamState:     client.StreamStateReconnecting,
+		ReconnectCount:  3,
+		EverConnected:   true,
+		LastConnectedAt: time.Unix(0, now-int64(2*time.Minute)),
+		LastError:       errors.New("receive subscribe response: rpc error: code = Unavailable desc = connection reset"),
+		LastErrorAt:     time.Unix(0, now-int64(30*time.Second)),
+		NextReconnectAt: time.Unix(0, now+int64(15*time.Second)),
+	}}
 
 	b := new(bytes.Buffer)
 	require.NoError(t, provider.Text(false, b))
@@ -189,47 +206,15 @@ func TestStatusWithReconnectingDevice(t *testing.T) {
 	assert.Contains(t, output, "Next reconnect:")
 }
 
-func TestUpdateDeviceUnknownDeviceIsIgnored(t *testing.T) {
-	_, registry := newTestProvider()
-
-	registry.UpdateDevice("10.0.0.9", 57400, func(device *DeviceState) {
-		device.Started = true
-	})
-
-	assert.Empty(t, registry.listDevices())
-}
-
-func TestUnregisterDevice(t *testing.T) {
-	_, registry := newTestProvider()
-
-	registry.RegisterDevice("10.0.0.2", 57400, "interface-stats", false, nil)
-	registry.UnregisterDevice("10.0.0.2", 57400)
-
-	assert.Empty(t, registry.listDevices())
-}
-
-func TestRegistriesAreIndependent(t *testing.T) {
-	_, first := newTestProvider()
-	_, second := newTestProvider()
-
-	first.RegisterDevice("10.0.0.1", 57400, "basic-interfaces", false, nil)
-
-	assert.Len(t, first.listDevices(), 1)
-	assert.Empty(t, second.listDevices())
-}
-
 func TestDeviceStatusLevel(t *testing.T) {
-	level, label := deviceStatusLevel(DeviceState{StreamState: "connected"})
+	level, label := deviceStatusLevel("connected", "", false)
 	assert.Equal(t, statusLevelOK, level)
 	assert.Equal(t, "Connected", label)
 
-	level, label = deviceStatusLevel(DeviceState{StreamState: "reconnecting"})
+	level, label = deviceStatusLevel("reconnecting", "", false)
 	assert.Equal(t, statusLevelWarning, level)
 	assert.Equal(t, "Reconnecting", label)
 
-	level, _ = deviceStatusLevel(DeviceState{
-		StreamState: "reconnecting",
-		LastError:   "boom",
-	})
+	level, _ = deviceStatusLevel("reconnecting", "boom", false)
 	assert.Equal(t, statusLevelError, level)
 }

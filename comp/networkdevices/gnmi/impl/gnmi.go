@@ -7,18 +7,33 @@
 package gnmiimpl
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"net"
+	"reflect"
+	"slices"
+	"strconv"
+	"sync"
+
 	corestatus "github.com/DataDog/datadog-agent/comp/core/status"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	gnmidef "github.com/DataDog/datadog-agent/comp/networkdevices/gnmi/def"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/client"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/report"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/status"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
-// Requires defines the dependencies for the gnmidef component.
+// Requires defines the dependencies of the gnmi component.
 type Requires struct {
 	compdef.In
+
+	Lifecycle compdef.Lifecycle
 }
 
-// Provides defines the output of the gnmidef component.
+// Provides defines the output of the gnmi component.
 type Provides struct {
 	compdef.Out
 
@@ -26,13 +41,244 @@ type Provides struct {
 	StatusProvider corestatus.InformationProvider
 }
 
-// NewComponent creates the gNMI status registry component. The registry is
-// shared by the Comp and StatusProvider outputs, so devices registered by the
-// gNMI check appear in the agent status output.
-func NewComponent(_ Requires) Provides {
-	registry := status.NewRegistry()
-	return Provides{
-		Comp:           registry,
-		StatusProvider: corestatus.NewInformationProvider(status.NewProvider(registry)),
+type component struct {
+	// ctx is the parent of every device client. It is cancelled on stop.
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	mu      sync.Mutex
+	devices map[string]*device
+}
+
+type device struct {
+	cfg    gnmidef.DeviceConfig
+	client *client.Client
+}
+
+// NewComponent creates the gnmi component. Device clients run until they are
+// unregistered or the component stops.
+func NewComponent(reqs Requires) Provides {
+	ctx, cancel := context.WithCancel(context.Background())
+	comp := &component{
+		ctx:     ctx,
+		cancel:  cancel,
+		devices: make(map[string]*device),
 	}
+	reqs.Lifecycle.Append(compdef.Hook{OnStop: func(context.Context) error {
+		comp.stop()
+		return nil
+	}})
+	return Provides{
+		Comp:           comp,
+		StatusProvider: corestatus.NewInformationProvider(status.NewProvider(comp.statuses)),
+	}
+}
+
+func deviceKey(address string, port int) string {
+	return net.JoinHostPort(address, strconv.Itoa(port))
+}
+
+// Register implements gnmidef.Component.
+func (c *component) Register(cfg gnmidef.DeviceConfig) (gnmidef.Device, error) {
+	key := deviceKey(cfg.Address, cfg.Port)
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.ctx.Err() != nil {
+		return nil, errors.New("gNMI component is stopped")
+	}
+	if existing, ok := c.devices[key]; ok {
+		if reflect.DeepEqual(existing.cfg, cfg) {
+			return existing, nil
+		}
+	}
+
+	gnmiClient, err := client.New(clientConfig(cfg))
+	if err != nil {
+		return nil, fmt.Errorf("create gNMI client failed: %w", err)
+	}
+	if err := gnmiClient.Start(c.ctx); err != nil {
+		return nil, fmt.Errorf("start gNMI client failed: %w", err)
+	}
+
+	if previous, ok := c.devices[key]; ok {
+		closeClient(previous.client)
+	}
+	dev := &device{cfg: cfg, client: gnmiClient}
+	c.devices[key] = dev
+	return dev, nil
+}
+
+// Device implements gnmidef.Component.
+func (c *component) Device(address string, port int) (gnmidef.Device, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	dev, ok := c.devices[deviceKey(address, port)]
+	if !ok {
+		return nil, false
+	}
+	return dev, true
+}
+
+// Unregister implements gnmidef.Component.
+func (c *component) Unregister(address string, port int) {
+	key := deviceKey(address, port)
+
+	c.mu.Lock()
+	dev, ok := c.devices[key]
+	delete(c.devices, key)
+	c.mu.Unlock()
+
+	if ok {
+		closeClient(dev.client)
+	}
+}
+
+// Connection implements gnmidef.Component.
+func (c *component) Connection(address string, port int) (gnmidef.ConnectionConfig, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	dev, ok := c.devices[deviceKey(address, port)]
+	if !ok {
+		return gnmidef.ConnectionConfig{}, false
+	}
+	return dev.cfg.ConnectionConfig, true
+}
+
+func (c *component) stop() {
+	c.cancel()
+
+	c.mu.Lock()
+	devices := c.devices
+	c.devices = make(map[string]*device)
+	c.mu.Unlock()
+
+	for _, dev := range devices {
+		closeClient(dev.client)
+	}
+}
+
+func (c *component) statuses() []gnmidef.DeviceStatus {
+	c.mu.Lock()
+	devices := make([]*device, 0, len(c.devices))
+	for _, dev := range c.devices {
+		devices = append(devices, dev)
+	}
+	c.mu.Unlock()
+
+	statuses := make([]gnmidef.DeviceStatus, 0, len(devices))
+	for _, dev := range devices {
+		statuses = append(statuses, dev.Status())
+	}
+	return statuses
+}
+
+func closeClient(gnmiClient *client.Client) {
+	if err := gnmiClient.Close(); err != nil {
+		log.Warnf("error closing gNMI client: %s", err)
+	}
+}
+
+func clientConfig(cfg gnmidef.DeviceConfig) client.Config {
+	return client.Config{
+		Address:            cfg.Address,
+		Port:               cfg.Port,
+		Username:           cfg.Username,
+		Password:           cfg.Password,
+		Profile:            cfg.Profile,
+		CollectTopology:    cfg.CollectTopology,
+		UseTLS:             cfg.UseTLS,
+		InsecureSkipVerify: cfg.InsecureSkipVerify,
+		SampleInterval:     cfg.SampleInterval,
+		Encoding:           cfg.Encoding,
+	}
+}
+
+// Snapshot implements gnmidef.Device.
+func (d *device) Snapshot() gnmidef.Snapshot {
+	return d.client.Snapshot()
+}
+
+// Status implements gnmidef.Device. All fields are derived from the client at
+// call time; nothing is stored.
+func (d *device) Status() gnmidef.DeviceStatus {
+	snapshot := d.client.Snapshot()
+	streamState := d.client.StreamState()
+	conn := d.client.ConnectionStatus()
+	specs := client.SubscriptionPaths(clientConfig(d.cfg))
+
+	st := gnmidef.DeviceStatus{
+		Address:             d.cfg.Address,
+		Port:                d.cfg.Port,
+		Connected:           streamState == client.StreamStateConnected,
+		LastUpdate:          conn.LastUpdate,
+		ConsecutiveFailures: conn.ConsecutiveFailures,
+		AttemptsTotal:       conn.AttemptsTotal,
+		FailuresTotal:       conn.FailuresTotal,
+		ProfileName:         d.cfg.ProfileName,
+		DeviceName:          report.ResolveDeviceHostname(snapshot, d.cfg.Profile.Metadata),
+		CollectTopology:     d.cfg.CollectTopology,
+		Started:             true,
+		Synchronized:        d.client.Synchronized(),
+		StreamState:         streamState,
+		Transport:           string(d.client.TransportMode()),
+		ReconnectCount:      d.client.ReconnectAttempts(),
+		ReceivedSamples:     d.client.ReceivedSamples(),
+		CachedPaths:         len(snapshot),
+		MetricsCollected:    countProfileMetricValues(d.cfg, snapshot),
+		EverConnected:       conn.EverConnected,
+		LastConnectedAt:     conn.LastConnectedAt,
+	}
+	// A connected stream clears the connection error and reconnect schedule.
+	if !st.Connected {
+		if conn.LastError != "" {
+			st.LastError = errors.New(conn.LastError)
+		}
+		st.LastErrorAt = conn.LastErrorAt
+		st.NextReconnectAt = conn.NextReconnectAt
+	}
+
+	st.SubscriptionPaths = make([]string, 0, len(specs))
+	for _, spec := range specs {
+		label := spec.String()
+		st.SubscriptionPaths = append(st.SubscriptionPaths, label)
+		if _, rejected := conn.RejectedSubscriptions[label]; rejected {
+			continue
+		}
+		state := gnmidef.PathPending
+		if st.Connected {
+			state = gnmidef.PathActive
+		}
+		st.Paths = append(st.Paths, gnmidef.PathStatus{Path: label, State: state})
+	}
+	rejectedPaths := slices.Sorted(maps.Keys(conn.RejectedSubscriptions))
+	for _, path := range rejectedPaths {
+		st.Paths = append(st.Paths, gnmidef.PathStatus{Path: path, State: gnmidef.PathRejected, Error: conn.RejectedSubscriptions[path]})
+	}
+	return st
+}
+
+func countProfileMetricValues(cfg gnmidef.DeviceConfig, snapshot gnmidef.Snapshot) int {
+	if len(cfg.Profile.Metrics) == 0 || len(snapshot) == 0 {
+		return 0
+	}
+
+	byPath := make(map[string]int, len(snapshot))
+	for _, item := range snapshot {
+		byPath[item.Key.Path]++
+	}
+
+	total := 0
+	for _, metric := range cfg.Profile.Metrics {
+		path := metric.Path
+		if path == "" {
+			continue
+		}
+		if path[0] != '/' {
+			path = "/" + path
+		}
+		total += byPath[path]
+	}
+	return total
 }

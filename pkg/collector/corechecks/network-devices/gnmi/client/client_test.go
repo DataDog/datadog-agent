@@ -787,3 +787,56 @@ func TestRejectedQualifiedPathKeepsHealthyHostname(t *testing.T) {
 		})
 	}
 }
+
+func TestConnectionCountersAreMonotonic(t *testing.T) {
+	server := startServer(t)
+	c := newTestClient(t, server)
+	startClient(t, c)
+
+	first := waitSubscribeEvent(t, server)
+	require.Eventually(t, func() bool {
+		return c.StreamState() == client.StreamStateConnected
+	}, 5*time.Second, time.Millisecond)
+	status := c.ConnectionStatus()
+	assert.Equal(t, uint64(1), status.AttemptsTotal)
+	assert.Zero(t, status.FailuresTotal)
+	assert.Zero(t, status.ConsecutiveFailures)
+
+	require.NoError(t, server.SendUpdate(first.StreamID, fakeserver.InterfaceInOctetsUpdate("eth0", 1)))
+	require.Eventually(t, func() bool {
+		return !c.ConnectionStatus().LastUpdate.IsZero()
+	}, 5*time.Second, time.Millisecond)
+
+	// Breaking a synchronized stream is a failed attempt, but the streak is
+	// reset because that attempt reached the initial sync.
+	require.NoError(t, server.CloseStream(first.StreamID))
+	waitSubscribeEvent(t, server)
+	require.Eventually(t, func() bool {
+		return c.ConnectionStatus().FailuresTotal == 1 && c.ConnectionStatus().AttemptsTotal >= 2
+	}, 5*time.Second, time.Millisecond)
+	assert.Zero(t, c.ConnectionStatus().ConsecutiveFailures)
+	attempts, failures := c.ConnectionCounters()
+	assert.GreaterOrEqual(t, attempts, uint64(2))
+	assert.Equal(t, uint64(1), failures)
+}
+
+func TestAttemptTimesOutWithoutInitialSync(t *testing.T) {
+	server := startServer(t)
+	server.SetDelaySync(true)
+	c := newTestClient(t, server, client.WithAttemptTimeout(100*time.Millisecond))
+	startClient(t, c)
+
+	waitSubscribeEvent(t, server)
+	require.Eventually(t, func() bool {
+		return c.ConnectionStatus().FailuresTotal >= 1
+	}, 5*time.Second, time.Millisecond)
+	status := c.ConnectionStatus()
+	assert.Contains(t, status.LastError, "waiting for initial sync")
+	assert.GreaterOrEqual(t, status.ConsecutiveFailures, 1)
+	assert.Equal(t, client.StreamStateNotReady, c.StreamState())
+}
+
+func TestNewRejectsNonPositiveAttemptTimeout(t *testing.T) {
+	_, err := client.New(client.Config{Address: "127.0.0.1", Port: 1, Username: "u", Password: "p", Profile: testProfile()}, client.WithAttemptTimeout(0))
+	require.ErrorContains(t, err, "attempt timeout")
+}

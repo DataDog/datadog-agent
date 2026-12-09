@@ -22,11 +22,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers"
+	gnmidef "github.com/DataDog/datadog-agent/comp/networkdevices/gnmi/def"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/internal/fakeserver"
-	gnmiStatus "github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/status"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/internal/gnmitest"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	devicemetadata "github.com/DataDog/datadog-agent/pkg/networkdevice/metadata"
 )
@@ -72,7 +73,7 @@ func TestGNMICheckLoadsFromConfDAndReportsThroughSender(t *testing.T) {
 	assert.Equal(t, gnmi.CheckName, integrationConfig.Name)
 
 	core.WithTestCatalog(t)
-	core.RegisterCheck(gnmi.CheckName, gnmi.Factory(gnmiStatus.NewRegistry()))
+	core.RegisterCheck(gnmi.CheckName, gnmi.Factory(testComponent(t)))
 
 	loader, err := core.NewGoCheckLoader()
 	require.NoError(t, err)
@@ -337,4 +338,10 @@ func hostPort(addr string) (string, int, error) {
 		return "", 0, err
 	}
 	return host, port, nil
+}
+
+func testComponent(t *testing.T) gnmidef.Component {
+	t.Helper()
+	comp, _ := gnmitest.NewComponent(t)
+	return comp
 }

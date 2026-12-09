@@ -10,7 +10,10 @@ go_library(
         "//comp/core/status",
         "//comp/def",
         "//comp/networkdevices/gnmi/def",
+        "//pkg/collector/corechecks/network-devices/gnmi/client",
+        "//pkg/collector/corechecks/network-devices/gnmi/report",
         "//pkg/collector/corechecks/network-devices/gnmi/status",
+        "//pkg/util/log",
     ],
 )
 
@@ -19,6 +22,9 @@ dd_agent_go_test(
     srcs = ["gnmi_test.go"],
     embed = [":impl"],
     deps = [
+        "//comp/def",
+        "//comp/networkdevices/gnmi/def",
+        "//pkg/collector/corechecks/network-devices/gnmi/config",
         "//pkg/collector/corechecks/network-devices/gnmi/status",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",

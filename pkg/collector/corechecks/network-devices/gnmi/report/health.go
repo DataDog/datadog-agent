@@ -18,6 +18,9 @@ const (
 	metricReconnectCount   = "datadog.gnmi.reconnect_count"
 	metricReceivedSamples  = "datadog.gnmi.received_samples"
 	metricSampleAgeSeconds = "datadog.gnmi.sample_age_seconds"
+	// Monotonic counts of connection attempts and failures since the client started.
+	metricConnectionAttempts = "datadog.gnmi.connection_attempts"
+	metricConnectionFailures = "datadog.gnmi.connection_failures"
 )
 
 const (
@@ -32,6 +35,9 @@ type HealthStats struct {
 	ReconnectCount   int
 	ReceivedSamples  int
 	SampleAgeSeconds float64
+	// ConnectionAttempts and ConnectionFailures are monotonic since client start.
+	ConnectionAttempts uint64
+	ConnectionFailures uint64
 }
 
 // DefaultStalenessThreshold returns the default maximum sample age before suppression.
@@ -101,6 +107,8 @@ func ReportHealth(s Sender, cfg *config.CheckConfig, snapshot []client.CachedVal
 	s.Gauge(metricReconnectCount, float64(stats.ReconnectCount), "", tags)
 	s.Gauge(metricReceivedSamples, float64(stats.ReceivedSamples), "", tags)
 	s.Gauge(metricSampleAgeSeconds, stats.SampleAgeSeconds, "", tags)
+	s.MonotonicCount(metricConnectionAttempts, float64(stats.ConnectionAttempts), "", tags)
+	s.MonotonicCount(metricConnectionFailures, float64(stats.ConnectionFailures), "", tags)
 	return nil
 }
 
