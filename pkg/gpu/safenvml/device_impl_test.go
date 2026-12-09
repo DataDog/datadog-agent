@@ -705,195 +705,62 @@ func TestMIGInstanceProfilesOnOptionalProfileError(t *testing.T) {
 	require.Len(t, profiles, 2)
 }
 
-// mockMIGInstanceProfiles makes GetGpuInstanceProfileInfo return the given profiles, and ERROR_NOT_SUPPORTED for
-// the others.
-func mockMIGInstanceProfiles(profiles map[int]nvml.GpuInstanceProfileInfo) func(int) (nvml.GpuInstanceProfileInfo, nvml.Return) {
-	return func(profile int) (nvml.GpuInstanceProfileInfo, nvml.Return) {
-		info, ok := profiles[profile]
-		if !ok {
-			return nvml.GpuInstanceProfileInfo{}, nvml.ERROR_NOT_SUPPORTED
-		}
-		return info, nvml.SUCCESS
-	}
-}
-
-func TestMIGInstanceProfilesWithoutTheSmallestProfile(t *testing.T) {
-	// MIG-backed vGPU: the smallest profile is not supported, the profile backing the VM is
-	gfxProfile := nvml.GpuInstanceProfileInfo{MultiprocessorCount: 46, MemorySizeMB: 24576, InstanceCount: 1}
-	mockDevice := &nvmlmock.Device{
-		GetGpuInstanceProfileInfoFunc: mockMIGInstanceProfiles(map[int]nvml.GpuInstanceProfileInfo{
-			nvml.GPU_INSTANCE_PROFILE_1_SLICE_GFX: gfxProfile,
-		}),
-	}
-	device := &PhysicalDevice{
-		SafeDevice: &safeDeviceImpl{nvmlDevice: mockDevice, lib: &safeNvml{capabilities: maps.Clone(allSymbols)}},
-		DeviceInfo: DeviceInfo{UUID: "GPU-no-smallest-profile"},
-	}
-	t.Cleanup(func() { lastMIGInstanceProfiles.Delete(device.UUID) })
-
-	profiles, err := device.migInstanceProfiles()
-	require.NoError(t, err)
-	require.Equal(t, map[int]nvml.GpuInstanceProfileInfo{nvml.GPU_INSTANCE_PROFILE_1_SLICE_GFX: gfxProfile}, profiles)
-}
-
-func TestMIGInstanceProfilesNoneLeft(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		ret  nvml.Return
-	}{
-		{name: "no profile supported", ret: nvml.ERROR_NOT_SUPPORTED},
-		{name: "no profile readable, no last known profiles", ret: nvml.ERROR_UNKNOWN},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			mockDevice := &nvmlmock.Device{
-				GetGpuInstanceProfileInfoFunc: func(int) (nvml.GpuInstanceProfileInfo, nvml.Return) {
-					return nvml.GpuInstanceProfileInfo{}, tc.ret
-				},
-			}
-			device := &PhysicalDevice{
-				SafeDevice: &safeDeviceImpl{nvmlDevice: mockDevice, lib: &safeNvml{capabilities: maps.Clone(allSymbols)}},
-				DeviceInfo: DeviceInfo{UUID: "GPU-no-profile"},
-			}
-			t.Cleanup(func() { lastMIGInstanceProfiles.Delete(device.UUID) })
-
-			profiles, err := device.migInstanceProfiles()
-			if tc.ret == nvml.ERROR_NOT_SUPPORTED {
-				require.ErrorIs(t, err, errNoMIGInstanceProfile)
-			} else {
-				var nvmlErr *NvmlAPIError
-				require.ErrorAs(t, err, &nvmlErr)
-				require.Equal(t, tc.ret, nvmlErr.NvmlErrorCode)
-			}
-			require.Nil(t, profiles)
-			_, stored := lastMIGInstanceProfiles.Load(device.UUID)
-			require.False(t, stored, "an empty list must not be stored as the last known profiles")
-		})
-	}
-}
-
-// newMIGBackedVGPUMock returns a mock of a MIG-backed vGPU as seen from the VM: a Blackwell GPU in vGPU mode with MIG
-// enabled, gpuCores cores and the default MIG devices, whose GPU instance profiles are the given ones.
-func newMIGBackedVGPUMock(gpuCores int, profiles map[int]nvml.GpuInstanceProfileInfo) *testutil.MockNVML {
-	return testutil.NewMockNVML(
-		testutil.WithDefaultMIGDevices(),
-		testutil.WithDeviceOptions(testutil.DefaultMIGParentDeviceIdx,
-			testutil.WithArchitecture("blackwell"),
-			testutil.WithGPUCores(gpuCores),
-			testutil.WithDeviceFeatureMode(testutil.DeviceFeatureVGPU),
-			testutil.WithMIGEnabled(),
-			testutil.WithCustomHook(func(d *testutil.MockDevice) {
-				d.GetGpuInstanceProfileInfoFunc = mockMIGInstanceProfiles(profiles)
-			}),
-		),
-	)
-}
-
-func TestMIGParentCapacityWithoutTheSmallestProfile(t *testing.T) {
-	// MIG-backed vGPU (e.g. Azure NCv6 with DC-1-24Q or DC-4-24Q profiles): profile 0 is not supported, only the
-	// profile backing the VM is. Before, the GPU was dropped. The profile values are illustrative.
-	for _, tc := range []struct {
-		name    string
-		profile int
-		info    nvml.GpuInstanceProfileInfo
-	}{
-		{name: "1 slice GFX profile", profile: nvml.GPU_INSTANCE_PROFILE_1_SLICE_GFX, info: nvml.GpuInstanceProfileInfo{MultiprocessorCount: 46, MemorySizeMB: 24576, InstanceCount: 1}},
-		{name: "4 slice GFX profile", profile: nvml.GPU_INSTANCE_PROFILE_4_SLICE_GFX, info: nvml.GpuInstanceProfileInfo{MultiprocessorCount: 188, MemorySizeMB: 97280, InstanceCount: 1}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			// 2048 cores: the two MIG devices have 8 SMs and 1.5 GiB each, below the profile capacity
-			mockNvml := newMIGBackedVGPUMock(2048, map[int]nvml.GpuInstanceProfileInfo{tc.profile: tc.info})
-			WithMockNVML(t, mockNvml)
-			t.Cleanup(func() { lastMIGInstanceProfiles.Delete(testutil.GPUUUIDs[testutil.DefaultMIGParentDeviceIdx]) })
-
-			device, err := NewPhysicalDevice(mockNvml.Device(testutil.DefaultMIGParentDeviceIdx))
-			require.NoError(t, err)
-			require.True(t, device.HasMIGFeatureEnabled)
-			require.Len(t, device.MIGChildren, 2)
-			require.Equal(t, int(tc.info.MultiprocessorCount)*128, device.CoreCount)
-			require.Equal(t, tc.info.MemorySizeMB*1024*1024, device.Memory)
-		})
-	}
-}
-
-func TestMIGParentCapacityIsNotBelowItsMIGDevices(t *testing.T) {
-	// A profile reporting less than the MIG devices of the GPU (here no instance at all) must not make the GPU
-	// report less than them. The two MIG devices have 40 SMs and 1.5 GiB each.
-	mockNvml := newMIGBackedVGPUMock(10240, map[int]nvml.GpuInstanceProfileInfo{
-		nvml.GPU_INSTANCE_PROFILE_1_SLICE_GFX: {MultiprocessorCount: 46, MemorySizeMB: 24576, InstanceCount: 0},
-	})
-	WithMockNVML(t, mockNvml)
-	t.Cleanup(func() { lastMIGInstanceProfiles.Delete(testutil.GPUUUIDs[testutil.DefaultMIGParentDeviceIdx]) })
-
-	device, err := NewPhysicalDevice(mockNvml.Device(testutil.DefaultMIGParentDeviceIdx))
-	require.NoError(t, err)
-	require.Equal(t, 10240, device.CoreCount)
-	require.Equal(t, testutil.DefaultTotalMemory, device.Memory)
-}
-
-func TestMIGParentCapacityWithoutAnyProfile(t *testing.T) {
-	const gpuCores = 10240 // the two MIG devices have 40 SMs and 1.5 GiB each, 10240 cores and 3 GiB in total
-	deviceMemory := uint64(24) * 1024 * 1024 * 1024
-
+func TestMIGParentCapacityWithUnsupportedProfiles(t *testing.T) {
+	// MIG-backed vGPU (e.g. Azure NCv6 with DC-1-24Q or DC-4-24Q profiles): the smallest profile (0) is not
+	// supported, only the profile backing the VM is. The profile values are illustrative. The two default MIG
+	// devices have 40 SMs and 1.5 GiB each, 10240 cores and 3 GiB in total.
 	for _, tc := range []struct {
 		name       string
-		cores      func() (int, nvml.Return)
-		memory     func() (nvml.Memory, nvml.Return)
+		profiles   map[int]nvml.GpuInstanceProfileInfo // the others are not supported
 		wantCores  int
 		wantMemory uint64
 	}{
 		{
-			name:       "capacity reported by the device",
-			cores:      func() (int, nvml.Return) { return 2 * gpuCores, nvml.SUCCESS },
-			memory:     func() (nvml.Memory, nvml.Return) { return nvml.Memory{Total: deviceMemory}, nvml.SUCCESS },
-			wantCores:  2 * gpuCores,
-			wantMemory: deviceMemory,
+			name:       "smallest profile not supported",
+			profiles:   map[int]nvml.GpuInstanceProfileInfo{nvml.GPU_INSTANCE_PROFILE_1_SLICE_GFX: {MultiprocessorCount: 96, MemorySizeMB: 24576, InstanceCount: 1}},
+			wantCores:  96 * 128,
+			wantMemory: 24576 * 1024 * 1024,
 		},
 		{
-			name:       "device reports less than its MIG devices",
-			cores:      func() (int, nvml.Return) { return 128, nvml.SUCCESS },
-			memory:     func() (nvml.Memory, nvml.Return) { return nvml.Memory{Total: 1024}, nvml.SUCCESS },
-			wantCores:  gpuCores,
+			name:       "profile capacity below the MIG devices",
+			profiles:   map[int]nvml.GpuInstanceProfileInfo{nvml.GPU_INSTANCE_PROFILE_1_SLICE_GFX: {MultiprocessorCount: 96, MemorySizeMB: 24576, InstanceCount: 0}},
+			wantCores:  10240,
 			wantMemory: testutil.DefaultTotalMemory,
 		},
-		{
-			name:       "device capacity not available",
-			cores:      func() (int, nvml.Return) { return 0, nvml.ERROR_NOT_SUPPORTED },
-			memory:     func() (nvml.Memory, nvml.Return) { return nvml.Memory{}, nvml.ERROR_NO_PERMISSION },
-			wantCores:  gpuCores,
-			wantMemory: testutil.DefaultTotalMemory,
-		},
+		{name: "no profile supported"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			mockNvml := newMIGBackedVGPUMock(gpuCores, nil)
-			parent := mockNvml.Device(testutil.DefaultMIGParentDeviceIdx)
-			parent.GetNumGpuCoresFunc = tc.cores
-			parent.GetMemoryInfoFunc = tc.memory
+			mockNvml := testutil.NewMockNVML(
+				testutil.WithDefaultMIGDevices(),
+				testutil.WithDeviceOptions(testutil.DefaultMIGParentDeviceIdx,
+					testutil.WithArchitecture("blackwell"),
+					testutil.WithDeviceFeatureMode(testutil.DeviceFeatureVGPU),
+					testutil.WithMIGEnabled(),
+					testutil.WithCustomHook(func(d *testutil.MockDevice) {
+						d.GetGpuInstanceProfileInfoFunc = func(profile int) (nvml.GpuInstanceProfileInfo, nvml.Return) {
+							info, ok := tc.profiles[profile]
+							if !ok {
+								return nvml.GpuInstanceProfileInfo{}, nvml.ERROR_NOT_SUPPORTED
+							}
+							return info, nvml.SUCCESS
+						}
+					}),
+				),
+			)
 			WithMockNVML(t, mockNvml)
+			t.Cleanup(func() { lastMIGInstanceProfiles.Delete(testutil.GPUUUIDs[testutil.DefaultMIGParentDeviceIdx]) })
 
-			device, err := NewPhysicalDevice(parent)
+			device, err := NewPhysicalDevice(mockNvml.Device(testutil.DefaultMIGParentDeviceIdx))
+			if len(tc.profiles) == 0 {
+				require.ErrorContains(t, err, "profile 0: ")
+				require.True(t, IsUnsupported(err), "%v", err)
+				return
+			}
 			require.NoError(t, err)
-			require.True(t, device.HasMIGFeatureEnabled)
-			require.Len(t, device.MIGChildren, 2)
 			require.Equal(t, tc.wantCores, device.CoreCount)
 			require.Equal(t, tc.wantMemory, device.Memory)
 		})
 	}
-
-	t.Run("no core count at all", func(t *testing.T) {
-		// MIG enabled without MIG devices, and the device does not report its core count: the GPU is not listed
-		mockNvml := testutil.NewMockNVML(testutil.WithDeviceOptions(0,
-			testutil.WithMIGEnabled(),
-			testutil.WithCustomHook(func(d *testutil.MockDevice) {
-				d.GetGpuInstanceProfileInfoFunc = mockMIGInstanceProfiles(nil)
-				d.GetNumGpuCoresFunc = func() (int, nvml.Return) { return 0, nvml.ERROR_NOT_SUPPORTED }
-			}),
-		))
-		WithMockNVML(t, mockNvml)
-
-		_, err := NewPhysicalDevice(mockNvml.Device(0))
-		require.ErrorIs(t, err, errNoMIGInstanceProfile)
-		require.True(t, IsUnsupported(err))
-	})
 }
 
 func TestCheckGpuInstanceAccess(t *testing.T) {

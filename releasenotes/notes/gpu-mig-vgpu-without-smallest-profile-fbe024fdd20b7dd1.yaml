@@ -5,5 +5,4 @@ fixes:
     VMs, where NVML reports the smallest GPU instance profile as not supported. Before, the
     Agent dropped the GPU and reported no GPU metrics. The Agent now skips any profile that is
     not supported, and computes ``gpu.memory.limit`` and ``gpu.core.limit`` of the GPU from the
-    profiles that are. If no profile is supported, it uses the memory and core count reported
-    by the GPU. In both cases, the GPU never reports less than the MIG devices it hosts.
+    profiles that are, never below the total of the MIG devices it hosts.
