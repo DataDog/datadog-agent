@@ -1,3 +1,4 @@
+load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@rules_go//go:def.bzl", "go_library")
 load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 load("//bazel/rules/go:go_binary.bzl", "unstripped_go_binary")
@@ -55,6 +56,17 @@ unstripped_go_binary(
     pure = "on",
     race = "off",
     target_compatible_with = ["@platforms//os:linux"],
+    visibility = ["//bazel/kmt:__subpackages__"],
+)
+
+# Stage at a stable path independent of with_cfg/rules_go wrapper directory nesting.
+copy_file(
+    name = "pclntab_fixture_testdata",
+    src = ":pclntab_fixture",
+    out = "testdata/pclntab_fixture",
+    is_executable = True,
+    target_compatible_with = ["@platforms//os:linux"],
+    visibility = ["//bazel/kmt:__subpackages__"],
 )
 
 dd_agent_go_test(
@@ -64,12 +76,12 @@ dd_agent_go_test(
         "symbols_test.go",
     ],
     data = [
-        ":pclntab_fixture",
+        ":pclntab_fixture_testdata",
         "//pkg/network/usm/testdata/site-packages/ddtrace:testdata",
     ],
     embed = [":bininspect"],
     env = {
-        "BININSPECT_PCLNTAB_FIXTURE": "$(rlocationpath :pclntab_fixture)",
+        "BININSPECT_PCLNTAB_FIXTURE": "$(rlocationpath :pclntab_fixture_testdata)",
     },
     target_compatible_with = ["@platforms//os:linux"],
     deps = select({

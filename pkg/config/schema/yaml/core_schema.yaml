@@ -5725,6 +5725,55 @@ properties:
                 node_type: setting
                 type: integer
                 default: 80
+      ingest:
+        node_type: section
+        type: object
+        properties:
+          allowed_services:
+            node_type: setting
+            type: array
+            default: []
+            items:
+              type: string
+            description: >
+              Service names allowed for anomaly detection ingestion when
+              default_service_policy is "block". Matches service:<name> tags on
+              external metrics and logs; log-derived virtual metrics bypass this
+              filter.
+          blocked_services:
+            node_type: setting
+            type: array
+            default: []
+            items:
+              type: string
+            description: >
+              Service names blocked from anomaly detection ingestion when
+              default_service_policy is "allow". Matches service:<name> tags on
+              external metrics and logs; log-derived virtual metrics bypass this
+              filter.
+          default_service_policy:
+            node_type: setting
+            type: string
+            default: allow
+            enum:
+            - allow
+            - block
+            description: >
+              Default ingest policy for tagged services: "allow" ingests all
+              services except blocked_services; "block" ingests only
+              allowed_services.
+          untagged_policy:
+            node_type: setting
+            type: string
+            default: inherit
+            enum:
+            - inherit
+            - allow
+            - block
+            description: >
+              Ingest policy for telemetry without a service:<name> tag:
+              "inherit" follows default_service_policy; "allow" always ingests
+              untagged telemetry; "block" always rejects untagged telemetry.
       logs:
         node_type: section
         type: object

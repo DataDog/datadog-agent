@@ -20,6 +20,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/agent"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/backend"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
 	fleethost "github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/host"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/suite"
 )
@@ -450,7 +451,7 @@ func (s *configSuite) TestConfigRollbackDeploymentID() {
 	require.NoError(s.T(), err)
 
 	// Find the datadog-agent package state
-	var initialAgentState *backend.RemoteConfigStatePackage
+	var initialAgentState *daemon.RemoteConfigStatePackage
 	for i, pkg := range initialState.Packages {
 		if pkg.Package == "datadog-agent" {
 			initialAgentState = &initialState.Packages[i]
@@ -479,7 +480,7 @@ func (s *configSuite) TestConfigRollbackDeploymentID() {
 	experimentState, err := s.Backend.RemoteConfigStatus()
 	require.NoError(s.T(), err)
 
-	var agentStateAfterStart *backend.RemoteConfigStatePackage
+	var agentStateAfterStart *daemon.RemoteConfigStatePackage
 	for i, pkg := range experimentState.Packages {
 		if pkg.Package == "datadog-agent" {
 			agentStateAfterStart = &experimentState.Packages[i]
@@ -505,7 +506,7 @@ func (s *configSuite) TestConfigRollbackDeploymentID() {
 	rollbackState, err := s.Backend.RemoteConfigStatus()
 	require.NoError(s.T(), err)
 
-	var agentStateAfterRollback *backend.RemoteConfigStatePackage
+	var agentStateAfterRollback *daemon.RemoteConfigStatePackage
 	for i, pkg := range rollbackState.Packages {
 		if pkg.Package == "datadog-agent" {
 			agentStateAfterRollback = &rollbackState.Packages[i]
