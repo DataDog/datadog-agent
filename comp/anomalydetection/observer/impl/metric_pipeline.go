@@ -89,9 +89,10 @@ func newMetricPipeline(
 	return p, nil
 }
 
-// newDefaultMetricPipeline builds the stable and linear kind-routed composition.
-// stableCfg may be nil to select the default stable pipeline configuration.
-func newDefaultMetricPipeline(stableCfg *StablePipelineConfig, anomalyCutoff bool) (*MetricPipeline, error) {
+// newDefaultMetricPipeline builds the kind-routed metric composition.
+// stableCfg and linearCfg may be nil to select their defaults (stable enabled,
+// linear disabled).
+func newDefaultMetricPipeline(stableCfg *StablePipelineConfig, linearCfg *LinearPipelineConfig, anomalyCutoff bool) (*MetricPipeline, error) {
 	stableConfig := DefaultStablePipelineConfig()
 	if stableCfg != nil {
 		stableConfig = *stableCfg
@@ -103,6 +104,13 @@ func newDefaultMetricPipeline(stableCfg *StablePipelineConfig, anomalyCutoff boo
 	stable, err := newStablePipeline(detector, stableConfig)
 	if err != nil {
 		return nil, fmt.Errorf("build stable pipeline: %w", err)
+	}
+	linearConfig := DefaultLinearPipelineConfig()
+	if linearCfg != nil {
+		linearConfig = *linearCfg
+	}
+	if err := validateLinearPipelineConfig(linearConfig); err != nil {
+		return nil, fmt.Errorf("validate linear pipeline: %w", err)
 	}
 	metricAggregations := map[metrics.MetricType]observer.Aggregate{
 		metrics.GaugeType:          observer.AggregateAverage,
@@ -116,11 +124,21 @@ func newDefaultMetricPipeline(stableCfg *StablePipelineConfig, anomalyCutoff boo
 			detector:           stable,
 			metricAggregations: metricAggregations,
 		},
-		{
+	}
+	if linearConfig.Enabled {
+		linearDetector, err := newLinearDetector(linearConfig)
+		if err != nil {
+			return nil, fmt.Errorf("select linear detector: %w", err)
+		}
+		linear, err := newLinearPipeline(linearDetector, linearConfig)
+		if err != nil {
+			return nil, fmt.Errorf("build linear pipeline: %w", err)
+		}
+		registrations = append(registrations, pipelineRegistration{
 			kind:               observer.LINEAR,
-			detector:           NewHoltResidualDetector(DefaultHoltResidualConfig()),
+			detector:           linear,
 			metricAggregations: metricAggregations,
-		},
+		})
 	}
 	p, err := newMetricPipeline(registrations, NewMetricKindMatcher(DefaultMetricKindMatcherConfig()))
 	if err != nil {
