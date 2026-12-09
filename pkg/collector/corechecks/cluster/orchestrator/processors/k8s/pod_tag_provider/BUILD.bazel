@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "pod_tag_provider",
@@ -14,10 +15,33 @@ go_library(
         "//comp/core/tagger/collectors",
         "//comp/core/tagger/def",
         "//comp/core/tagger/types",
+        "//comp/core/tagger/utils",
         "//comp/core/workloadmeta/collectors/util/kubernetes_resource_parsers",
         "//comp/core/workloadmeta/def",
         "//pkg/config/helper",
         "//pkg/config/setup",
         "@io_k8s_api//core/v1:core",
+    ],
+)
+
+dd_agent_go_test(
+    name = "pod_tag_provider_test",
+    srcs = ["provider_test.go"],
+    embed = [":pod_tag_provider"],
+    gotags_sets = [[
+        "cel",
+        "clusterchecks",
+        "kubeapiserver",
+        "kubelet",
+    ]],
+    include_default = False,
+    deps = [
+        "//comp/core/tagger/types",
+        "//pkg/collector/corechecks/cluster/orchestrator/processorstest",
+        "//pkg/config/mock",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@io_k8s_api//core/v1:core",
+        "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
     ],
 )
