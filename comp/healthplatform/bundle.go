@@ -94,13 +94,11 @@ func Bundle(options ...Option) fxutil.BundleOptions {
 	)
 }
 
-// autodiscoveryNewIssueLimit bounds the pending new issues of each Autodiscovery issue type. Autodiscovery reports one
-// issue per misconfigured pod or template, so its issues grow with the workload: hosts reported up to 110 at once, at
-// 7.87, where every other reporter had 7 at most.
+// autodiscoveryNewIssueLimit bounds the pending new issues of each Autodiscovery issue type, which has one issue per
+// misconfigured pod or template: hosts reported up to 110 at once, where other reporters had at most 7.
 const autodiscoveryNewIssueLimit = 1000
 
-// newIssueLimits raises the store's bound on pending new issues for the reporters whose number of distinct issues
-// grows with the workload.
+// newIssueLimits raises the bound on pending new issues for reporters whose issues grow with the workload.
 func newIssueLimits() storedef.NewIssueLimitsProvider {
 	return storedef.NewIssueLimitsProvider{Limits: storedef.NewIssueLimits{
 		admisconfig.AnnotationIssueType: autodiscoveryNewIssueLimit,

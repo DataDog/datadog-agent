@@ -551,13 +551,8 @@ func (h *healthPlatformImpl) notifyResolved(resolved *healthplatform.Issue) {
 // population), including issue.IssueType, which tags its telemetry.
 // issue.IssueName is the issue-type key for persistence.
 //
-// It only validates and records the issue: the worker enriches and stores it
-// shortly after. An error means either the issue is invalid (nil, empty ID,
-// missing IssueName, or an IssueName or IssueType that isn't valid UTF-8) or, with ErrQueueFull,
-// that the report was dropped: the
-// store is stopping, or the issue is new to it and its IssueType, or the store,
-// has too many new issues pending. A report of an issue the store holds is
-// only dropped when the store is stopping.
+// It validates and records the issue; the worker enriches and stores it. See
+// healthplatformdef.Component.ReportIssue for the errors.
 func (h *healthPlatformImpl) ReportIssue(issue *healthplatform.Issue) error {
 	if issue == nil {
 		return errors.New("issue cannot be nil")
@@ -669,12 +664,8 @@ func hydrateIssue(issue *healthplatform.Issue, stored *storedIssue) {
 // Clear Methods
 // ============================================================================
 
-// ResolveIssue records that the issue is to be marked resolved and removed
-// from the active set, without waiting for the worker to apply it. However
-// many changes are pending, the resolution of an issue the store holds or has
-// pending is kept: it returns ErrQueueFull only when the store is stopping,
-// or for an issue it neither holds nor has pending, when too many such
-// resolutions are pending.
+// ResolveIssue records the resolution without waiting for the worker. See
+// healthplatformdef.ErrQueueFull for when it is dropped.
 func (h *healthPlatformImpl) ResolveIssue(issueID string) error {
 	if issueID == "" {
 		return nil
