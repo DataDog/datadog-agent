@@ -4133,6 +4133,11 @@ func echoRawTCP(t *testing.T, fd int, payload []byte) {
 	buf := make([]byte, len(payload))
 	for read := 0; read < len(buf); {
 		n, err := unix.Read(fd, buf[read:])
+		if errors.Is(err, unix.EINTR) {
+			// With SO_RCVTIMEO set, the kernel does not restart a read interrupted by a signal
+			// (see signal(7)), and the Go runtime sends SIGURG to preempt goroutines.
+			continue
+		}
 		require.NoError(t, err)
 		require.NotZero(t, n, "server closed before echoing")
 		read += n
