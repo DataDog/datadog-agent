@@ -800,7 +800,7 @@ func TestFilterSavedByWorkloadProfileSampler(t *testing.T) {
 		},
 		{
 			ID:         "test_rule_sampler_connect",
-			Expression: `connect.addr.family == AF_INET6`,
+			Expression: `connect.addr.port == 4241`,
 		},
 	}
 	test, err := newTestModule(t, nil, ruleDefs)
@@ -2303,8 +2303,24 @@ func TestFilterConnectAddrFamily(t *testing.T) {
 
 	go listener.Accept()
 
-	err = test.GetProbeEvent(t.Context(), func() error {
+	test.WaitSignalFromRule(t, func() error {
 		return runSyscallTesterFunc(
+			t.Context(),
+			t,
+			syscallTester,
+			"connect",
+			"AF_INET",
+			"any",
+			"udp",
+			"4241",
+		)
+	}, func(event *model.Event, rule *rules.Rule) {
+		assertTriggeredRule(t, rule, "test_connect")
+		assert.False(t, event.IsSavedByActivityDumps(), "matching connect should be approved by port approver, not sampler")
+	}, "test_connect")
+
+	err = test.GetProbeEvent(t.Context(), func() error {
+		if err := runSyscallTesterFunc(
 			t.Context(),
 			t,
 			syscallTester,
@@ -2313,8 +2329,24 @@ func TestFilterConnectAddrFamily(t *testing.T) {
 			socketPath,
 			"tcp",
 			"4241",
+		); err != nil {
+			return err
+		}
+		return runSyscallTesterFunc(
+			t.Context(),
+			t,
+			syscallTester,
+			"connect",
+			"AF_INET",
+			"any",
+			"udp",
+			"4242",
 		)
 	}, func(event *model.Event) bool {
+		if event.IsSavedByActivityDumps() {
+			return false
+		}
+
 		addressFamilyIntf, err := event.GetFieldValue("connect.addr.family")
 		if !assert.NoError(t, err) {
 			return false
@@ -2324,6 +2356,16 @@ func TestFilterConnectAddrFamily(t *testing.T) {
 			return false
 		}
 		assert.Containsf(t, []int{unix.AF_INET, unix.AF_INET6}, addressFamily, "should not get a connect event with address family other than AF_INET or AF_INET6")
+
+		portIntf, err := event.GetFieldValue("connect.addr.port")
+		if !assert.NoError(t, err) {
+			return false
+		}
+		port, ok := portIntf.(int)
+		if !assert.True(t, ok) {
+			return false
+		}
+		assert.Equalf(t, 4241, port, "should not get a connect event with port other than 4241")
 		return false
 	}, 2*time.Second, model.ConnectEventType)
 	if err != nil {
