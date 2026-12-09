@@ -561,6 +561,11 @@ func (t *ebpfTracer) Start(callback func(*network.ConnectionStats)) (err error) 
 
 	if t.quicMonitor != nil {
 		t.quicMonitor.Start()
+	} else if quicLoaded(t.ebpfTracerType, t.config) {
+		// the monitor failed to open, so nothing would read what the QUIC program copies
+		if err := quic.RemoveTailCall(t.m.Manager); err != nil {
+			log.Warnf("removing the QUIC tail call: %s", err)
+		}
 	}
 
 	return nil

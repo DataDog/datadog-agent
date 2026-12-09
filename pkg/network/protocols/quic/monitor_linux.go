@@ -174,22 +174,25 @@ type Monitor struct {
 	started    bool
 }
 
-// NewMonitor opens the QUIC perf buffer of a loaded tracer.
-func NewMonitor(m *manager.Manager, c *config.Config) (*Monitor, error) {
-	mon, err := newMonitor(m, c)
+// RemoveTailCall clears the QUIC program's tail-call slot, so a tracer without a Monitor doesn't copy datagrams nobody
+// reads. The manager installs tail calls in Start, so this must run after it.
+func RemoveTailCall(m *manager.Manager) error {
+	progs, ok, err := m.GetMap(probes.ClassificationProgsMap)
 	if err != nil {
-		// without a reader, the program would only copy datagrams nobody reads
-		if progs, ok, _ := m.GetMap(probes.ClassificationProgsMap); ok {
-			_ = progs.Delete(uint32(netebpf.ClassificationQUIC))
-		}
+		return fmt.Errorf("getting %s: %w", probes.ClassificationProgsMap, err)
+	} else if !ok {
+		return fmt.Errorf("%s not found", probes.ClassificationProgsMap)
 	}
-	return mon, err
+	return progs.Delete(uint32(netebpf.ClassificationQUIC))
 }
 
-func newMonitor(m *manager.Manager, c *config.Config) (*Monitor, error) {
+// NewMonitor opens the QUIC perf buffer of a loaded tracer.
+func NewMonitor(m *manager.Manager, c *config.Config) (*Monitor, error) {
 	events, ok, err := m.GetMap(probes.QUICInitialEventsMap)
-	if err != nil || !ok {
-		return nil, fmt.Errorf("getting %s: %v", probes.QUICInitialEventsMap, err)
+	if err != nil {
+		return nil, fmt.Errorf("getting %s: %w", probes.QUICInitialEventsMap, err)
+	} else if !ok {
+		return nil, fmt.Errorf("%s not found", probes.QUICInitialEventsMap)
 	}
 	tags, err := maps.GetMap[netebpf.ConnTuple, netebpf.TLSTagsWrapper](m, probes.EnhancedTLSTagsMap)
 	if err != nil {
@@ -200,8 +203,10 @@ func newMonitor(m *manager.Manager, c *config.Config) (*Monitor, error) {
 		return nil, err
 	}
 	budgetMap, ok, err := m.GetMap(probes.QUICFlowBudgetMap)
-	if err != nil || !ok {
-		return nil, fmt.Errorf("getting %s: %v", probes.QUICFlowBudgetMap, err)
+	if err != nil {
+		return nil, fmt.Errorf("getting %s: %w", probes.QUICFlowBudgetMap, err)
+	} else if !ok {
+		return nil, fmt.Errorf("%s not found", probes.QUICFlowBudgetMap)
 	}
 	budget, err := maps.Map[netebpf.ConnTuple, netebpf.QUICFlowBudget](budgetMap)
 	if err != nil {

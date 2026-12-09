@@ -87,9 +87,25 @@ const (
 	maxStashBytes = 6 << 10
 )
 
+// rejection counts a key's failed starts. A client's later Initials all address the server's connection ID, so each
+// destination connection ID counts once, and one that already failed isn't tried again.
 type rejection struct {
-	n  uint8
-	at time.Time
+	n     uint8
+	at    time.Time
+	dcids [maxRejections]struct {
+		set bool
+		n   uint8
+		b   [20]byte
+	}
+}
+
+func (r *rejection) tried(dcid []byte) bool {
+	for i := range r.dcids {
+		if d := &r.dcids[i]; d.set && bytes.Equal(d.b[:d.n], dcid) {
+			return true
+		}
+	}
+	return false
 }
 
 // maxRejections is how many datagrams may fail to start a flow before it is given up. A client's later datagrams read
@@ -179,7 +195,7 @@ func (t *Tracker[K]) Datagram(key K, fromClient bool, payload []byte, now time.T
 	}
 	if err != nil {
 		if started {
-			return t.reject(key, now)
+			return t.reject(key, nil, now)
 		}
 		return Result{}
 	}
@@ -191,9 +207,14 @@ func (t *Tracker[K]) Datagram(key K, fromClient bool, payload []byte, now time.T
 			// a copy of one already tried, seen on another interface
 			return Result{}
 		}
+		if r, ok := t.rejected[key]; ok && r.tried(h.dcid) {
+			t.hold(key, true, payload, now)
+			return Result{}
+		}
 		f = &flow{keys: make(map[uint32][2]*initialKeys), started: now}
 		t.flows[key] = f
 	}
+	startDCID := h.dcid
 	f.lastSeen = now
 
 	var res Result
@@ -204,7 +225,7 @@ func (t *Tracker[K]) Datagram(key K, fromClient bool, payload []byte, now time.T
 			// Initial read before the first, so it is held with the rest.
 			delete(t.flows, key)
 			t.hold(key, true, payload, now)
-			return t.reject(key, now)
+			return t.reject(key, startDCID, now)
 		}
 		delete(t.rejected, key)
 		held := t.held[key]
@@ -266,15 +287,19 @@ func (t *Tracker[K]) feed(f *flow, fromClient bool, rest []byte, res *Result) {
 
 // reject counts a datagram that failed to start the flow key, and gives the flow up once maxRejections did, so the
 // copies the kernel already queued don't each cost a key derivation.
-func (t *Tracker[K]) reject(key K, now time.Time) Result {
+func (t *Tracker[K]) reject(key K, dcid []byte, now time.Time) Result {
 	r := t.rejected[key]
+	if dcid != nil && int(r.n) < len(r.dcids) {
+		d := &r.dcids[r.n]
+		d.set, d.n = true, uint8(copy(d.b[:], dcid))
+	}
 	r.n++
 	r.at = now
 	if r.n >= maxRejections {
 		t.finish(key, now)
 		return Result{Rejected: true}
 	}
-	if len(t.rejected) < 4*t.maxFlows {
+	if _, ok := t.rejected[key]; ok || len(t.rejected) < 4*t.maxFlows {
 		t.rejected[key] = r
 	}
 	return Result{}

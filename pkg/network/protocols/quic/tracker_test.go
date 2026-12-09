@@ -120,12 +120,15 @@ func TestTrackerDropsUndecryptableStart(t *testing.T) {
 	tr := NewTracker[flowKey](16, time.Minute)
 	// the server addresses the client's connection ID, so keys derived from it don't open the packet
 	serverFirst := sealInitial(t, versionV1, sk, scid, dcid, 0, 0, []byte{handshakeServerHello, 0, 0, 0}, minClientInitial)
-	// the first rejection keeps the flow's slot open; copies of a tried datagram don't count
+	// the first rejection keeps the flow's slot open; copies, and other datagrams to the same connection ID, don't count
 	require.Equal(t, Result{}, tr.Datagram(flowKey{"a", "b"}, true, serverFirst, time.Now()))
 	require.Equal(t, Result{}, tr.Datagram(flowKey{"a", "b"}, true, serverFirst, time.Now()))
-	for i := 2; i <= maxRejections; i++ {
-		// retransmissions differ
+	for i := range 2 * maxRejections {
 		serverFirst[len(serverFirst)-1] = byte(i)
+		require.Equal(t, Result{}, tr.Datagram(flowKey{"a", "b"}, true, serverFirst, time.Now()))
+	}
+	for i := 2; i <= maxRejections; i++ {
+		serverFirst = sealInitial(t, versionV1, sk, []byte{9, 9, 9, byte(i)}, dcid, 0, 0, []byte{handshakeServerHello, 0, 0, 0}, minClientInitial)
 		res := tr.Datagram(flowKey{"a", "b"}, true, serverFirst, time.Now())
 		require.False(t, res.Updated)
 		require.Equal(t, i == maxRejections, res.Rejected, i)
@@ -348,8 +351,11 @@ func TestTrackerRejectsJunkStartCheaply(t *testing.T) {
 	require.Less(t, allocs, 150.0, "one key derivation costs about 90 allocations")
 
 	// a flow is given up once maxRejections datagrams failed to start it, so the rest of its copies cost nothing
+	junk[len(junk)-1] = 1
+	allocs = testing.AllocsPerRun(10, func() { res := tr.Datagram(n, true, junk, time.Now()); _ = res })
+	require.Zero(t, allocs, "another datagram to a connection ID that failed isn't tried")
 	for i := 2; i <= maxRejections; i++ {
-		junk[len(junk)-1] = byte(i)
+		junk[6] = byte(0x80 + i)
 		require.Equal(t, i == maxRejections, tr.Datagram(n, true, junk, time.Now()).Rejected, i)
 	}
 	var res Result
@@ -621,4 +627,19 @@ func TestTrackerStashPrefersServer(t *testing.T) {
 	f.stashPacket(false, rawInitial(3000, 0xfd))
 	require.Equal(t, 3, len(f.stash), "the byte limit drops as many client Initials as needed")
 	require.Equal(t, 5400, f.stashBytes)
+}
+
+// A key already counted keeps counting when the rejection map is full, so it is still given up after maxRejections.
+func TestTrackerRejectionsCountWhenFull(t *testing.T) {
+	tr := NewTracker[int](4, time.Minute)
+	now := time.Now()
+	for k := range 4 * tr.maxFlows {
+		tr.reject(k, []byte{byte(k)}, now)
+	}
+	require.Equal(t, Result{}, tr.reject(4*tr.maxFlows, []byte{1}, now))
+	require.NotContains(t, tr.rejected, 4*tr.maxFlows, "a new key isn't counted when full")
+	for i := 2; i < maxRejections; i++ {
+		require.Equal(t, Result{}, tr.reject(0, []byte{0xff, byte(i)}, now))
+	}
+	require.Equal(t, Result{Rejected: true}, tr.reject(0, []byte{0xfe}, now))
 }

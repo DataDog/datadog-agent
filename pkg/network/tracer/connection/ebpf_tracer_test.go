@@ -24,6 +24,7 @@ import (
 	ddebpf "github.com/DataDog/datadog-agent/pkg/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/perf"
 	ebpftelemetry "github.com/DataDog/datadog-agent/pkg/ebpf/telemetry"
+	"github.com/DataDog/datadog-agent/pkg/network"
 	"github.com/DataDog/datadog-agent/pkg/network/config"
 	netebpf "github.com/DataDog/datadog-agent/pkg/network/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/network/ebpf/probes"
@@ -474,4 +475,38 @@ func TestQUICRejectionLoadsWithoutQUIC(t *testing.T) {
 	_, _, _, err = loadFentryOrKprobeTracer(cfg, manager.Options{}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"fentry quic=true", "kprobe quic=true"}, loads)
+}
+
+// The manager installs tail calls in Start, so a tracer whose QUIC monitor failed must clear the QUIC slot after it.
+func TestQUICTailCallRemovedWithoutMonitor(t *testing.T) {
+	quicSlot := func(t *testing.T, dropMonitor bool) bool {
+		cfg := config.New()
+		cfg.EnableQUICTLSTags = true
+		tr, err := newEbpfTracer(cfg, nil, options{})
+		require.NoError(t, err)
+		et := tr.(*ebpfTracer)
+		if !quicLoaded(et.ebpfTracerType, et.config) {
+			tr.Stop()
+			t.Skip("QUIC isn't supported by this tracer")
+		}
+		require.NotNil(t, et.quicMonitor)
+		if dropMonitor {
+			et.quicMonitor.Stop()
+			et.quicMonitor = nil
+		}
+		require.NoError(t, tr.Start(func(*network.ConnectionStats) {}))
+		defer tr.Stop()
+		progs, ok, err := et.m.GetMap(probes.ClassificationProgsMap)
+		require.NoError(t, err)
+		require.True(t, ok)
+		var fd uint32
+		err = progs.Lookup(uint32(netebpf.ClassificationQUIC), &fd)
+		if errors.Is(err, ebpf.ErrKeyNotExist) {
+			return false
+		}
+		require.NoError(t, err)
+		return true
+	}
+	require.True(t, quicSlot(t, false), "the QUIC tail call is installed with a monitor")
+	require.False(t, quicSlot(t, true), "the QUIC tail call is removed without one")
 }
