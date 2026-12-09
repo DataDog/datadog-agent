@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cenkalti/backoff/v7"
+	"github.com/stretchr/testify/assert"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
@@ -35,7 +36,10 @@ func TestSystemProbeConfig(t *testing.T) {
 }
 
 func (s *testSystemProbeConfig) AfterTest(suiteName, testName string) {
+	// Collect logs and crash dumps before cleaning up, otherwise a failing test
+	// loses the agent and installer logs under C:\ProgramData\Datadog.
 	s.BaseSuite.AfterTest(suiteName, testName)
+
 	s.Installer().Purge()
 	// Purge does not remove config files; wipe the config directory so that
 	// leftover system-probe.yaml does not leak between tests.
@@ -71,6 +75,19 @@ func (s *testSystemProbeConfig) TestStandaloneInstallDoesNotStartSystemProbe() {
 	if s.NoError(err) {
 		fmt.Printf("%s\n", output)
 	}
+
+	// dd-procmgrd reads the system-probe config gate once, during its boot pass. Wait for
+	// that pass to leave datadog-agent-sysprobe in Skipped before installing apm-inject,
+	// which enables windows_crash_detection. Otherwise the write can land first and the
+	// gate opens at boot.
+	s.Require().EventuallyWithT(func(c *assert.CollectT) {
+		state, err := windowsCommon.ProcmgrDescribeField(s.Env().RemoteHost, s.procmgrCLIPath(), sysprobeProcmgrProcess, "State")
+		if !assert.NoError(c, err) {
+			return
+		}
+		assert.Equal(c, "Skipped", state)
+	}, 2*time.Minute, 2*time.Second,
+		"dd-procmgrd should finish its boot pass with %s in Skipped", sysprobeProcmgrProcess)
 
 	// Install apm-inject package separately
 	pkgOutput, err := s.Installer().InstallPackage("apm-inject-package",
