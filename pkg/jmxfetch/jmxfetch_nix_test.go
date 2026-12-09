@@ -8,17 +8,14 @@
 package jmxfetch
 
 import (
-	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 )
 
@@ -57,42 +54,4 @@ func TestGetPreferredDSDEndpointNix(t *testing.T) {
 		j := NewJMXFetch(nil, nil)
 		assert.Equal(t, "statsd:localhost:8125", j.getPreferredDSDEndpoint())
 	})
-}
-
-type captureLogger struct{ errors chan string }
-
-func (l captureLogger) JMXInfo(...interface{})          {}
-func (l captureLogger) JMXError(v ...interface{}) error { l.errors <- fmt.Sprint(v...); return nil }
-func (l captureLogger) Flush()                          {}
-
-type tokenIPC struct{ ipc.Component }
-
-func (tokenIPC) GetAuthToken() string { return "token" }
-
-func TestStartEscapesProcessOutput(t *testing.T) {
-	cfg := configmock.New(t)
-	cfg.SetInTest("run_path", t.TempDir())
-
-	java := filepath.Join(t.TempDir(), "java")
-	script := "#!/bin/sh\nprintf 'out \\033[2Jtext\\rmore\\n'\nprintf 'err \\033[2Jtext\\rmore\\n' >&2\n"
-	require.NoError(t, os.WriteFile(java, []byte(script), 0o755))
-
-	logger := captureLogger{errors: make(chan string, 1)}
-	stdout := make(chan string, 1)
-	j := NewJMXFetch(logger, tokenIPC{})
-	j.JavaBinPath = java
-	j.Reporter = ReporterConsole
-	j.Output = func(v ...interface{}) { stdout <- fmt.Sprint(v...) }
-	require.NoError(t, j.Start(false))
-
-	for name, lines := range map[string]chan string{"stdout": stdout, "stderr": logger.errors} {
-		select {
-		case line := <-lines:
-			assert.Contains(t, line, `text\u000dmore`, name)
-			assert.Contains(t, line, `\u001b[2J`, name)
-		case <-time.After(30 * time.Second):
-			t.Fatalf("no %s line received", name)
-		}
-	}
-	require.NoError(t, j.Wait())
 }

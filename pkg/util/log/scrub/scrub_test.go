@@ -46,6 +46,28 @@ func TestScrubHandler(t *testing.T) {
 	assert.Equal(t, "password=********", inner.records[0].Message)
 }
 
+func TestScrubHandlerEscapesControlChars(t *testing.T) {
+	inner := newMockInnerHandler()
+	handler := NewHandler(inner)
+
+	record := slog.NewRecord(time.Now(), slog.LevelWarn, "open /tmp/a\x1b[2J\rb: no such file\n\tdetail", 0)
+	require.NoError(t, handler.Handle(context.Background(), record))
+
+	require.Len(t, inner.records, 1)
+	assert.Equal(t, "open /tmp/a\\u001b[2J\\u000db: no such file\n\tdetail", inner.records[0].Message)
+}
+
+func TestScrubHandlerScrubsBeforeEscaping(t *testing.T) {
+	inner := newMockInnerHandler()
+	handler := NewHandler(inner)
+
+	record := slog.NewRecord(time.Now(), slog.LevelInfo, "received\raaaaaaaaaaaaaaaaaaaaaaaaaaaabbbb", 0)
+	require.NoError(t, handler.Handle(context.Background(), record))
+
+	require.Len(t, inner.records, 1)
+	assert.Equal(t, `received\u000d****************************bbbb`, inner.records[0].Message)
+}
+
 func TestScrubHandlerFailsClosed(t *testing.T) {
 	inner := newMockInnerHandler()
 	handler := &scrubHandler{

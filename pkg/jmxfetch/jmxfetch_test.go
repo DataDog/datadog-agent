@@ -8,9 +8,6 @@
 package jmxfetch
 
 import (
-	"encoding/json"
-	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -112,57 +109,4 @@ func TestGetPreferredDSDEndpoint(t *testing.T) {
 		j := NewJMXFetch(nil, nil)
 		assert.Equal(t, "statsd:127.0.0.2:9125", j.getPreferredDSDEndpoint())
 	})
-}
-
-func TestEscapeControlChars(t *testing.T) {
-	tests := []struct {
-		name string
-		in   string
-		want string
-	}{
-		{"plain line", `2026-01-01 00:00:00 UTC | JMX | INFO | App | C:\jmx\conf.yaml`, `2026-01-01 00:00:00 UTC | JMX | INFO | App | C:\jmx\conf.yaml`},
-		{"tab kept", "\tat org.datadog.jmxfetch.App.main(App.java:1)", "\tat org.datadog.jmxfetch.App.main(App.java:1)"},
-		{"non-ASCII kept", "caf\u00e9 \u65e5\u672c \U0001F600", "caf\u00e9 \u65e5\u672c \U0001F600"},
-		{"invalid UTF-8 kept", "caf\xe9 \xff", "caf\xe9 \xff"},
-		{"escape sequence", "bean \x1b[2Jname\x1b]0;title\x07", `bean \u001b[2Jname\u001b]0;title\u0007`},
-		{"carriage return", "first\rsecond", `first\u000dsecond`},
-		{"nul and del", "a\x00b\x7fc", `a\u0000b\u007fc`},
-		{"C1 encoded", "a\u009b2Jb\u0085c", `a\u009b2Jb\u0085c`},
-		{"Windows-1252 text kept", "price \x80 5 \x93quoted\x94 it\x92s", "price \x80 5 \x93quoted\x94 it\x92s"},
-		{"only control", "\x1b", `\u001b`},
-		{"bidi formatting", "a\u202eb\u2066c\u200fd", `a\u202eb\u2066c\u200fd`},
-		{"right-to-left text kept", "\u05e9\u05dc\u05d5\u05dd \u0645\u0631\u062d\u0628\u0627", "\u05e9\u05dc\u05d5\u05dd \u0645\u0631\u062d\u0628\u0627"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, escapeControlChars(tt.in))
-		})
-	}
-}
-
-func TestForwardOutput(t *testing.T) {
-	long := strings.Repeat("x", 70*1024)
-	input := "INFO | first \x1b[31mred\x1b[0m\r\n" +
-		"\tat Foo.bar(Foo.java:1)\n" +
-		`{"name":"bean\u0001","value":"a` + "\x7f" + `b"}` + "\n" +
-		long + "\n" +
-		"after long line\n"
-
-	var got []string
-	forwardOutput(strings.NewReader(input), func(v ...interface{}) {
-		got = append(got, fmt.Sprint(v...))
-	})
-
-	require.GreaterOrEqual(t, len(got), 4)
-	assert.Equal(t, `INFO | first \u001b[31mred\u001b[0m`, got[0])
-	assert.Equal(t, "\tat Foo.bar(Foo.java:1)", got[1])
-	assert.Equal(t, `{"name":"bean\u0001","value":"a\u007fb"}`, got[2])
-	var decoded map[string]string
-	require.NoError(t, json.Unmarshal([]byte(got[2]), &decoded))
-	assert.Equal(t, "a\x7fb", decoded["value"])
-	assert.Equal(t, "after long line", got[len(got)-1])
-	for _, line := range got {
-		assert.NotContains(t, line, "\x1b")
-		assert.NotContains(t, line, "\r")
-	}
 }
