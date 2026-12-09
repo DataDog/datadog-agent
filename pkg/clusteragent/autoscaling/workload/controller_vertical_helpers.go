@@ -793,10 +793,7 @@ func isDisruptiveResize(pod *workloadmeta.KubernetesPod, recommendation *model.V
 	if recommendation == nil {
 		return false
 	}
-	recoByName := make(map[string]datadoghqcommon.DatadogPodAutoscalerContainerResources, len(recommendation.ContainerResources))
-	for _, cr := range recommendation.ContainerResources {
-		recoByName[cr.Name] = cr
-	}
+	recoByName := recommendationsByContainer(recommendation)
 	for c := range resizableContainers(pod) {
 		cr, ok := recoByName[c.Name]
 		if !ok {
@@ -808,6 +805,96 @@ func isDisruptiveResize(pod *workloadmeta.KubernetesPod, recommendation *model.V
 		if c.ResizePolicy.MemoryRestartPolicy == string(corev1.RestartContainer) && memoryChanging(c.Resources, cr) {
 			return true
 		}
+	}
+	return false
+}
+
+// recommendationsByContainer indexes the [datadoghqcommon.DatadogPodAutoscalerContainerResources] of a
+// [model.VerticalScalingValues] by container name.
+func recommendationsByContainer(recommendation *model.VerticalScalingValues) map[string]datadoghqcommon.DatadogPodAutoscalerContainerResources {
+	recoByName := make(map[string]datadoghqcommon.DatadogPodAutoscalerContainerResources, len(recommendation.ContainerResources))
+	for _, cr := range recommendation.ContainerResources {
+		recoByName[cr.Name] = cr
+	}
+	return recoByName
+}
+
+// disruptionStabilizationPeriod returns how long after a container restarted a resize may restart it again. Zero disables the delay.
+// It is the setting autoscaling.workload.in_place_vertical_scaling.disruption_stabilization_period.
+func disruptionStabilizationPeriod() time.Duration {
+	return pkgconfigsetup.Datadog().GetDuration("autoscaling.workload.in_place_vertical_scaling.disruption_stabilization_period")
+}
+
+// restartingResizeDelay returns how long the resize of the pod must wait, so that a container is restarted
+// by a resize at most once per period and the kubelet does not back off its restarts.
+//
+// A container waits for the period after its previous instance terminated. A container that never terminated does not wait:
+// the kubelet backs off only the restarts that follow a termination, so the first one is cheap.
+// The status of a container lags behind a resize that restarts it, so a resize that is in progress counts as a termination.
+// A container does not wait either when it was OOMKilled and the resize raises its memory.
+func restartingResizeDelay(pod *workloadmeta.KubernetesPod, recommendation *model.VerticalScalingValues, now time.Time, period time.Duration) time.Duration {
+	recoByName := recommendationsByContainer(recommendation)
+	resizeStartedAt := resizeInProgressSince(pod)
+	var delay time.Duration
+	for c := range resizableContainers(pod) {
+		cr, ok := recoByName[c.Name]
+		if !ok {
+			continue
+		}
+		restartedAt := c.LastTerminatedFinishedAt
+		if resizeStartedAt.After(restartedAt) {
+			restartedAt = resizeStartedAt
+		}
+		if restartedAt.IsZero() {
+			continue
+		}
+		cpuRestarts := c.ResizePolicy.CPURestartPolicy == string(corev1.RestartContainer) && cpuChanging(c.Resources, cr)
+		memoryRestarts := c.ResizePolicy.MemoryRestartPolicy == string(corev1.RestartContainer) && memoryChanging(c.Resources, cr)
+		if !cpuRestarts && !memoryRestarts {
+			continue
+		}
+		// The recommendation that raises the memory of an OOMKilled container is the answer to the kill, so it does not wait.
+		// It does not matter whether the memory or the CPU restarts the container: the raise is in the same resize.
+		if c.LastTerminatedReason == "OOMKilled" && memoryIncreasing(c.Resources, cr) {
+			continue
+		}
+		delay = max(delay, restartedAt.Add(period).Sub(now))
+	}
+	return delay
+}
+
+// resizeInProgressSince returns when the kubelet began the resize of the pod that is in progress, or zero when there is none.
+// A resize that failed is not in progress.
+// The kubelet sets one condition, but the API server does not forbid more: the latest one counts.
+func resizeInProgressSince(pod *workloadmeta.KubernetesPod) time.Time {
+	var since time.Time
+	for _, condition := range pod.Conditions {
+		if condition.Type == kubePodConditionResizeInProgress && condition.Reason != kubePodConditionResizeInProgressReasonError &&
+			condition.LastTransitionTime.After(since) {
+			since = condition.LastTransitionTime
+		}
+	}
+	return since
+}
+
+// memoryIncreasing reports whether reco raises the container's memory request or limit.
+//
+// Either counts, and not only the limit, because the kernel kills a container with the reason OOMKilled in two cases:
+// when it uses more memory than its limit, and when the node runs out of memory, whatever its limit is.
+// A higher limit answers the first, and a higher request answers the second, as the kernel is less likely to kill
+// a container the more memory that it requests. The status of the container does not say which of them killed it,
+// so each of them lets the resize go ahead.
+func memoryIncreasing(current workloadmeta.ContainerResources, reco datadoghqcommon.DatadogPodAutoscalerContainerResources) bool {
+	raised := func(currentBytes *uint64, recoBytes int64) bool {
+		return currentBytes != nil && recoBytes > int64(*currentBytes)
+	}
+	// A container without a memory request has none to raise, but a request is more memory than none: the kernel kills
+	// first the containers that request the least. A container without a limit is not limited, so a limit is less memory.
+	if q, ok := reco.Requests[corev1.ResourceMemory]; ok && (raised(current.MemoryRequest, q.Value()) || (current.MemoryRequest == nil && q.Sign() > 0)) {
+		return true
+	}
+	if q, ok := reco.Limits[corev1.ResourceMemory]; ok && raised(current.MemoryLimit, q.Value()) {
+		return true
 	}
 	return false
 }

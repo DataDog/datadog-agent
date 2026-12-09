@@ -217,7 +217,7 @@ func (u *verticalController) syncInternal(
 	// below succeed) and reset the eviction counter for this cycle.
 	var toEvictOnPatchFailure []classifiedPod
 	var patchForbidden bool
-	var disruptionDeferred int
+	var deferredByTolerance, deferredByStabilization int
 	if needsPatch := podsByResizeStatus[PodResizeStatusNeedsPatch]; len(needsPatch) > 0 {
 		lastAction := autoscalerInternal.VerticalLastAction()
 		if lastAction == nil || lastAction.Version != recommendationID {
@@ -242,6 +242,25 @@ func (u *verticalController) syncInternal(
 			}
 		}
 
+		// A container restarts for a resize at most once per stabilization period: a pod waits until that long after
+		// its containers last restarted, and then gets the latest recommendation. The pod stays in NeedsPatch,
+		// and the next requeue checks it again.
+		period := disruptionStabilizationPeriod()
+		if len(disruptive) > 0 && period > 0 {
+			now := u.clock.Now()
+			ready := make([]classifiedPod, 0, len(disruptive))
+			for _, cp := range disruptive {
+				if delay := restartingResizeDelay(cp.pod, recommendation, now, period); delay > 0 {
+					log.Debugf("Delaying the resize of pod %s/%s of autoscaler %s that restarts a container by %s, as a container restarted less than %s ago",
+						cp.pod.Namespace, cp.pod.Name, autoscalerInternal.ID(), delay.Round(time.Second), period)
+					continue
+				}
+				ready = append(ready, cp)
+			}
+			deferredByStabilization = len(disruptive) - len(ready)
+			disruptive = ready
+		}
+
 		// Unavailable and in-flight resizes count as disrupted. Sort by UID so the subset is deterministic.
 		configured := len(pods)
 		if cr := autoscalerInternal.CurrentReplicas(); cr != nil && int(*cr) > configured {
@@ -250,7 +269,7 @@ func (u *verticalController) syncInternal(
 		allowed := allowedDisruptions(configured, countDisruptedPods(podsByResizeStatus))
 		sort.Slice(disruptive, func(i, j int) bool { return disruptive[i].pod.EntityID.ID < disruptive[j].pod.EntityID.ID })
 		if len(disruptive) > allowed {
-			disruptionDeferred = len(disruptive) - allowed
+			deferredByTolerance = len(disruptive) - allowed
 			disruptive = disruptive[:allowed]
 		}
 		toPatch = append(toPatch, disruptive...)
@@ -274,10 +293,11 @@ func (u *verticalController) syncInternal(
 		}
 	}
 
-	// Deferred resizes stay in NeedsPatch and retry on the next requeue; the count is surfaced in
-	// the in-place summary event below and tracked for telemetry.
-	if disruptionDeferred > 0 {
-		autoscalerInternal.InPlaceDisruptionThrottledAdd(uint(disruptionDeferred))
+	// Deferred resizes stay in NeedsPatch and retry on the next requeue. The in-place summary event below reports
+	// how many there are for each cause, and the telemetry tracks their total, as both causes reduce
+	// the disruptive resizes that are done at once.
+	if deferred := deferredByTolerance + deferredByStabilization; deferred > 0 {
+		autoscalerInternal.InPlaceDisruptionThrottledAdd(uint(deferred))
 	}
 
 	// Build the list of pods to evict: pods with unresolvable conditions, plus any
@@ -351,7 +371,7 @@ func (u *verticalController) syncInternal(
 	autoscalerInternal.AddEvictedReplicas(evictedThisSync)
 
 	// Emit a summary of this sync's in-place resize activity: pods evicted as a fallback, plus any
-	// disruptive resizes deferred to stay within the disruption tolerance.
+	// disruptive resizes deferred to stay within the disruption tolerance or the stabilization period.
 	if evictedThisSync > 0 || failedEvictions > 0 || pdbBlocked {
 		parts := make([]string, 0, 4)
 		if evictedThisSync > 0 {
@@ -363,8 +383,11 @@ func (u *verticalController) syncInternal(
 		if pdbBlocked {
 			parts = append(parts, "PDB blocked further evictions")
 		}
-		if disruptionDeferred > 0 {
-			parts = append(parts, fmt.Sprintf("%d deferred to respect the disruption tolerance", disruptionDeferred))
+		if deferredByTolerance > 0 {
+			parts = append(parts, fmt.Sprintf("%d deferred to respect the disruption tolerance", deferredByTolerance))
+		}
+		if deferredByStabilization > 0 {
+			parts = append(parts, fmt.Sprintf("%d deferred to respect the disruption stabilization period", deferredByStabilization))
 		}
 		eventType := corev1.EventTypeNormal
 		reason := model.InPlaceEvictedEventReason

@@ -6361,6 +6361,19 @@ properties:
             node_type: section
             type: object
             properties:
+              disruption_stabilization_period:
+                node_type: setting
+                type: string
+                default: 5m
+                format: duration
+                description: |-
+                  The Cluster Agent restarts a container on resize when the container uses the RestartContainer resize policy.
+                  To avoid frequent restarts, it waits until this long after the container last restarted before it resizes the container.
+                  A container that has not restarted does not wait.
+                  It does not wait when the container was OOMKilled and the resize raises its memory.
+                  The value is a duration with a unit, for example 5m. Set it to 0 to disable the delay.
+                tags:
+                - golang_type:duration
               disruption_tolerance_percent:
                 node_type: setting
                 type: integer

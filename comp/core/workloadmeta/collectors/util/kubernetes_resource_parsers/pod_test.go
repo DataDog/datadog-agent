@@ -192,6 +192,68 @@ func TestPodParser_ParseInitContainers(t *testing.T) {
 	assert.Empty(t, parsed.InitContainers[1].RestartPolicy)
 }
 
+func TestPodParser_ParseContainerStates(t *testing.T) {
+	parser, err := NewPodParser(nil)
+	require.NoError(t, err)
+
+	finishedAt := time.Date(2026, 10, 19, 19, 0, 0, 0, time.UTC)
+	running := corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(finishedAt)}}
+	oomKilled := corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "OOMKilled", ExitCode: 137, FinishedAt: metav1.NewTime(finishedAt)}}
+	restartOnResize := []corev1.ContainerResizePolicy{{ResourceName: corev1.ResourceMemory, RestartPolicy: corev1.RestartContainer}}
+	inPlace := []corev1.ContainerResizePolicy{{ResourceName: corev1.ResourceMemory, RestartPolicy: corev1.NotRequired}}
+
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "states-pod", UID: "uid-1"},
+		Spec: corev1.PodSpec{
+			InitContainers: []corev1.Container{
+				{Name: "sidecar", ResizePolicy: restartOnResize},
+			},
+			Containers: []corev1.Container{
+				{Name: "restarts-running", ResizePolicy: restartOnResize},
+				{Name: "restarts-waiting", ResizePolicy: restartOnResize},
+				{Name: "restarts-no-status", ResizePolicy: restartOnResize},
+				{Name: "in-place", ResizePolicy: inPlace},
+			},
+		},
+		Status: corev1.PodStatus{
+			InitContainerStatuses: []corev1.ContainerStatus{
+				{Name: "sidecar", State: running},
+			},
+			ContainerStatuses: []corev1.ContainerStatus{
+				{Name: "restarts-running", State: running, LastTerminationState: oomKilled},
+				{Name: "restarts-waiting", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}}, LastTerminationState: oomKilled},
+				{Name: "in-place", State: running, LastTerminationState: oomKilled},
+			},
+		},
+	}
+
+	parsed := parser.Parse(pod).(*workloadmeta.KubernetesPod)
+
+	type state struct {
+		LastTerminatedFinishedAt time.Time
+		LastTerminatedReason     string
+	}
+	states := func(containers []workloadmeta.OrchestratorContainer) map[string]state {
+		m := make(map[string]state, len(containers))
+		for _, c := range containers {
+			m[c.Name] = state{c.LastTerminatedFinishedAt, c.LastTerminatedReason}
+		}
+		return m
+	}
+
+	assert.Equal(t, map[string]state{
+		// The container never terminated.
+		"sidecar": {},
+	}, states(parsed.InitContainers))
+	assert.Equal(t, map[string]state{
+		"restarts-running":   {LastTerminatedFinishedAt: finishedAt, LastTerminatedReason: "OOMKilled"},
+		"restarts-waiting":   {LastTerminatedFinishedAt: finishedAt, LastTerminatedReason: "OOMKilled"},
+		"restarts-no-status": {},
+		// The container is not restarted by a resize, so the state that changes at each restart is not recorded.
+		"in-place": {},
+	}, states(parsed.Containers))
+}
+
 func TestResizeConditionsFromPodConditions(t *testing.T) {
 	transition := metav1.NewTime(time.Date(2026, 10, 19, 19, 28, 50, 0, time.UTC))
 

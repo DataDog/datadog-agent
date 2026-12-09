@@ -1,0 +1,16 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    The Cluster Agent prevents frequent resizes of containers with ``resizePolicy: RestartContainer`` to avoid a potential ``CrashLoopBackOff``.
+    It waits until ``autoscaling.workload.in_place_vertical_scaling.disruption_stabilization_period`` (5 minutes by default) has passed since the container last restarted before it resizes the container.
+    A container that has not restarted does not wait.
+    It does not wait when the container was ``OOMKilled`` and the resize raises its memory.
+    Set the setting to ``0`` to disable the delay.
+    The metric ``datadog.cluster_agent.autoscaling.workload.vertical_inplace.disruption_throttled`` also counts the resizes that this setting defers.

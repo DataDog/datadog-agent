@@ -326,6 +326,49 @@ func podWithRevLimit(name, recID, ownerKind, owner, rev string, cpu float64) *wo
 	return p
 }
 
+var (
+	// restartOnResize is the resize policy of a container that a resize restarts, and resizeInPlace the one of a container
+	// that a resize does not restart.
+	restartOnResize = workloadmeta.ContainerResizePolicy{CPURestartPolicy: string(corev1.RestartContainer), MemoryRestartPolicy: string(corev1.RestartContainer)}
+	resizeInPlace   = workloadmeta.ContainerResizePolicy{CPURestartPolicy: string(corev1.NotRequired), MemoryRestartPolicy: string(corev1.NotRequired)}
+)
+
+// resources returns the resources of a container. A resource that is nil is one that the container does not have.
+func resources(cpuRequest, cpuLimit *float64, memoryRequest, memoryLimit *uint64) workloadmeta.ContainerResources {
+	return workloadmeta.ContainerResources{CPURequest: cpuRequest, CPULimit: cpuLimit, MemoryRequest: memoryRequest, MemoryLimit: memoryLimit}
+}
+
+// defaultResources are 500m of CPU (50, as a percent of one CPU, which is how workloadmeta has it) and 256Mi of memory
+// (in bytes), as requests and limits.
+func defaultResources() workloadmeta.ContainerResources {
+	return resources(new(50.0), new(50.0), new(uint64(256<<20)), new(uint64(256<<20)))
+}
+
+// podWithContainers is a ready pod, with the containers, that does not have the recommendation yet.
+func podWithContainers(name string, containers ...workloadmeta.OrchestratorContainer) *workloadmeta.KubernetesPod {
+	p := pod(name, "old", kubernetes.ReplicaSetKind, "rs1")
+	p.Ready = true
+	p.Containers = containers
+	return p
+}
+
+// withInitContainers sets the init containers of a pod.
+func withInitContainers(p *workloadmeta.KubernetesPod, containers ...workloadmeta.OrchestratorContainer) *workloadmeta.KubernetesPod {
+	p.InitContainers = containers
+	return p
+}
+
+// withConditions sets the conditions of a pod.
+func withConditions(p *workloadmeta.KubernetesPod, conditions ...workloadmeta.KubernetesPodCondition) *workloadmeta.KubernetesPod {
+	p.Conditions = conditions
+	return p
+}
+
+// resizeInProgress is the condition of a pod that the kubelet has been resizing since the time.
+func resizeInProgress(since time.Time) workloadmeta.KubernetesPodCondition {
+	return workloadmeta.KubernetesPodCondition{Type: kubePodConditionResizeInProgress, Status: "True", LastTransitionTime: since}
+}
+
 // podWithResizeCondition creates a pod with a given pod condition type and reason.
 func podWithResizeCondition(name, recID, ownerKind, owner, conditionType, reason string) *workloadmeta.KubernetesPod {
 	return podWithResizeConditionAt(name, recID, ownerKind, owner, conditionType, reason, time.Time{})
