@@ -63,15 +63,12 @@ func (c *OutputSchemaCache) Get(digest string, outputSchema map[string]any) (*Ou
 	return schema, nil
 }
 
-// ParseOutput turns the stdout of an authored script into its structured result.
-// A non-zero exit code yields a nil result without reading stdout. Otherwise
-// stdout must hold exactly one JSON document that satisfies schema. Numbers are
+// ParseOutput turns the stdout of a successful authored-script run into its
+// structured result. stdout must hold exactly one JSON document that satisfies
+// schema. Numbers are
 // kept as json.Number so integers keep their precision. Errors never include
 // stdout content, which may contain secrets.
-func ParseOutput(schema *OutputSchema, exitCode int, stdout string) (any, error) {
-	if exitCode != 0 {
-		return nil, nil
-	}
+func ParseOutput(schema *OutputSchema, stdout string) (any, error) {
 	if schema == nil {
 		return nil, errors.New("authored-script output schema is not configured")
 	}

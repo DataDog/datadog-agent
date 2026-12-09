@@ -399,13 +399,6 @@ func TestRunAuthoredScriptStructuredOutputNonZeroExitStillFailsTask(t *testing.T
 	assert.NotContains(t, err.Error(), "not valid JSON")
 }
 
-func TestRunAuthoredScriptStructuredOutputsSerializesNullResult(t *testing.T) {
-	encoded, err := json.Marshal(&RunAuthoredScriptStructuredOutputs{ExitCode: 3, Stderr: "boom", DurationMillis: 7})
-
-	require.NoError(t, err)
-	assert.JSONEq(t, `{"result":null,"exitCode":3,"stderr":"boom","durationMillis":7}`, string(encoded))
-}
-
 func TestRunAuthoredScriptStructuredOutputFailures(t *testing.T) {
 	const secret = "s3cret-from-stdout"
 	tests := []struct {

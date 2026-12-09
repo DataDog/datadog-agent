@@ -47,7 +47,7 @@ func compileTestSchema(t *testing.T, schema map[string]any) *OutputSchema {
 func TestParseOutput_Valid(t *testing.T) {
 	schema := compileTestSchema(t, restartServiceSchema)
 
-	result, err := ParseOutput(schema, 0, `{"service":"nginx","before":{"active":"failed"},"after":{"active":"active"}}`+"\n")
+	result, err := ParseOutput(schema, `{"service":"nginx","before":{"active":"failed"},"after":{"active":"active"}}`+"\n")
 
 	require.NoError(t, err)
 	assert.Equal(t, map[string]any{
@@ -57,19 +57,10 @@ func TestParseOutput_Valid(t *testing.T) {
 	}, result)
 }
 
-func TestParseOutput_NonZeroExitIgnoresStdout(t *testing.T) {
-	schema := compileTestSchema(t, restartServiceSchema)
-
-	result, err := ParseOutput(schema, 3, "not json at all")
-
-	require.NoError(t, err)
-	assert.Nil(t, result)
-}
-
 func TestParseOutput_KeepsLargeIntegerPrecision(t *testing.T) {
 	schema := compileTestSchema(t, restartServiceSchema)
 
-	result, err := ParseOutput(schema, 0, `{"service":"x","after":{"active":"active"},"pid":9007199254740993}`)
+	result, err := ParseOutput(schema, `{"service":"x","after":{"active":"active"},"pid":9007199254740993}`)
 
 	require.NoError(t, err)
 	assert.Equal(t, json.Number("9007199254740993"), result.(map[string]any)["pid"])
@@ -97,7 +88,7 @@ func TestParseOutput_Errors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result, err := ParseOutput(schema, 0, tt.stdout)
+			result, err := ParseOutput(schema, tt.stdout)
 
 			require.Error(t, err)
 			assert.Nil(t, result)

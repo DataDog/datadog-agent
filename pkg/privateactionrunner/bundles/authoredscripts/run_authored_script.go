@@ -56,8 +56,9 @@ type RunAuthoredScriptOutputs struct {
 
 // RunAuthoredScriptStructuredOutputs is returned instead of RunAuthoredScriptOutputs
 // when the package declares an outputSchema and the task requests structured
-// output. Result holds stdout parsed and validated against the schema, and is
-// null when the script exits with a non-zero code. Stdout itself is not returned.
+// output. Result holds stdout parsed and validated against the schema; stdout
+// itself is not returned. A non-zero exit fails the task instead, as for
+// RunAuthoredScriptOutputs.
 type RunAuthoredScriptStructuredOutputs struct {
 	Result         any    `json:"result"`
 	ExitCode       int    `json:"exitCode"`
@@ -170,7 +171,7 @@ func (h *RunAuthoredScriptHandler) run(ctx context.Context, task *types.Task, au
 		if err != nil {
 			return nil, err
 		}
-		parsed, err := authoredscriptssupport.ParseOutput(schema, result.ExitCode, result.Stdout)
+		parsed, err := authoredscriptssupport.ParseOutput(schema, result.Stdout)
 		if err != nil {
 			return nil, err
 		}
