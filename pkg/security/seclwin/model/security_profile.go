@@ -26,6 +26,9 @@ const (
 	WorkloadWarmup
 )
 
+// AllEventFilteringProfileState is the list of all EventFilteringProfileState
+var AllEventFilteringProfileState = []EventFilteringProfileState{NoProfile, ProfileAtMaxSize, UnstableEventType, StableEventType, AutoLearning, WorkloadWarmup}
+
 // String returns the string representation of the EventFilteringProfileState
 func (efr EventFilteringProfileState) String() string {
 	switch efr {
@@ -43,4 +46,9 @@ func (efr EventFilteringProfileState) String() string {
 		return "workload_warmup"
 	}
 	return ""
+}
+
+// ToTag returns the tag representation of the EventFilteringProfileState
+func (efr EventFilteringProfileState) ToTag() string {
+	return "profile_state:" + efr.String()
 }
