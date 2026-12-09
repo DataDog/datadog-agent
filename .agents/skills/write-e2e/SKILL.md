@@ -82,7 +82,7 @@ Read any `AGENTS.md` inside the target directory first (`ls test/new-e2e/tests/<
 | ECS or Fargate task behavior | `environments.ECS` | `.../aws/ecs` |
 | Two hosts, or a host plus a separate workload | custom struct | `e2e.WithPulumiProvisioner[Env]` |
 
-Ordinary Windows behavior does not need `WindowsHost`. Suites like `tests/agent-subcommands/config_win_test.go` run on plain `environments.Host` with `ec2.WithOS(e2eos.WindowsServerDefault)`, which is also what the cross-OS split in `references/templates.md` produces — so a Windows test can extend an existing suite instead of provisioning a new one. Move up to `WindowsHost` only for the scenario components it carries.
+Ordinary Windows behavior does not need `WindowsHost`. Suites like `tests/agent-subcommands/config/config_win_test.go` run on plain `environments.Host` with `ec2.WithOS(e2eos.WindowsServerDefault)`, which is also what the cross-OS split in `references/templates.md` produces — so a Windows test can extend an existing suite instead of provisioning a new one. Move up to `WindowsHost` only for the scenario components it carries.
 
 Cloud: use the cloud the feature is specific to, and AWS otherwise. Windows included — the Windows CI templates depend on AWS-side MSI artifacts. Azure has a working Windows provisioner and reportedly boots Windows faster, but no test uses it and no CI job wires it, so choosing it means solving both problems yourself.
 
