@@ -305,7 +305,7 @@ func (m *Monitor) handle(sample []byte, now time.Time) {
 	}
 	datagramsRead.Inc()
 	key := event.Tup
-	res := m.tracker.Datagram(key, event.Client != 0, data[event.Off:event.Len], now)
+	res := m.tracker.Datagram(key, event.Client != 0, event.Flipped != 0, data[event.Off:event.Len], now)
 	if res.Evicted {
 		flowsEvicted.Inc()
 	}

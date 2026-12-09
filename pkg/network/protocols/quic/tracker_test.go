@@ -51,14 +51,14 @@ func TestTrackerHandshake(t *testing.T) {
 			now := time.Now()
 			var res Result
 			for _, d := range initials(t, tt.version, ck, dcid, scid, ch, 1100, minClientInitial) {
-				res = tr.Datagram(key, true, d, now)
+				res = tr.Datagram(key, true, false, d, now)
 			}
 			require.True(t, res.Updated)
 			require.Equal(t, tls.OfferedTLSVersion13, res.Tags.OfferedVersions)
 			require.False(t, res.Done)
 
 			for _, d := range initials(t, tt.version, sk, scid, dcid, sh, 1100, 0) {
-				res = tr.Datagram(key, false, d, now)
+				res = tr.Datagram(key, false, true, d, now)
 			}
 			require.True(t, res.Done)
 			require.Equal(t, uint16(gotls.VersionTLS13), res.Tags.ChosenVersion)
@@ -80,9 +80,9 @@ func TestTrackerMergedDatagrams(t *testing.T) {
 
 	tr := NewTracker[flowKey](16, time.Minute)
 	key := flowKey{"client", "server"}
-	res := tr.Datagram(key, true, bytes.Join(cd, nil), time.Now())
+	res := tr.Datagram(key, true, false, bytes.Join(cd, nil), time.Now())
 	require.True(t, res.Updated)
-	res = tr.Datagram(key, false, bytes.Join(initials(t, versionV1, sk, nil, dcid, sh, 1100, 0), nil), time.Now())
+	res = tr.Datagram(key, false, true, bytes.Join(initials(t, versionV1, sk, nil, dcid, sh, 1100, 0), nil), time.Now())
 	require.True(t, res.Done)
 	require.Equal(t, uint16(gotls.X25519MLKEM768), res.Tags.KeyExchangeGroup)
 }
@@ -95,14 +95,14 @@ func TestTrackerIgnoresNonInitialStart(t *testing.T) {
 
 	// too short to be a client's first datagram
 	small := sealInitial(t, versionV1, ck, dcid, nil, 0, 0, []byte{handshakeClientHello, 0, 0, 0}, 0)
-	require.False(t, tr.Datagram(flowKey{"a", "b"}, true, small, time.Now()).Updated)
+	require.False(t, tr.Datagram(flowKey{"a", "b"}, true, false, small, time.Now()).Updated)
 	require.Zero(t, tr.Len())
 
 	// past the flow limit, the flow that started first is forgotten
 	big := sealInitial(t, versionV1, ck, dcid, nil, 0, 0, []byte{handshakeClientHello, 0, 0, 0}, minClientInitial)
 	start := time.Now()
-	require.False(t, tr.Datagram(flowKey{"a", "b"}, true, big, start).Evicted)
-	require.True(t, tr.Datagram(flowKey{"c", "d"}, true, big, start.Add(time.Second)).Evicted)
+	require.False(t, tr.Datagram(flowKey{"a", "b"}, true, false, big, start).Evicted)
+	require.True(t, tr.Datagram(flowKey{"c", "d"}, true, false, big, start.Add(time.Second)).Evicted)
 	require.Equal(t, 1, tr.Len())
 	_, ok := tr.flows[flowKey{"c", "d"}]
 	require.True(t, ok, "the newer flow is kept")
@@ -121,15 +121,15 @@ func TestTrackerDropsUndecryptableStart(t *testing.T) {
 	// the server addresses the client's connection ID, so keys derived from it don't open the packet
 	serverFirst := sealInitial(t, versionV1, sk, scid, dcid, 0, 0, []byte{handshakeServerHello, 0, 0, 0}, minClientInitial)
 	// the first rejection keeps the flow's slot open; copies, and other datagrams to the same connection ID, don't count
-	require.Equal(t, Result{}, tr.Datagram(flowKey{"a", "b"}, true, serverFirst, time.Now()))
-	require.Equal(t, Result{}, tr.Datagram(flowKey{"a", "b"}, true, serverFirst, time.Now()))
+	require.Equal(t, Result{}, tr.Datagram(flowKey{"a", "b"}, true, false, serverFirst, time.Now()))
+	require.Equal(t, Result{}, tr.Datagram(flowKey{"a", "b"}, true, false, serverFirst, time.Now()))
 	for i := range 2 * maxRejections {
 		serverFirst[len(serverFirst)-1] = byte(i)
-		require.Equal(t, Result{}, tr.Datagram(flowKey{"a", "b"}, true, serverFirst, time.Now()))
+		require.Equal(t, Result{}, tr.Datagram(flowKey{"a", "b"}, true, false, serverFirst, time.Now()))
 	}
 	for i := 2; i <= maxRejections; i++ {
 		serverFirst = sealInitial(t, versionV1, sk, []byte{9, 9, 9, byte(i)}, dcid, 0, 0, []byte{handshakeServerHello, 0, 0, 0}, minClientInitial)
-		res := tr.Datagram(flowKey{"a", "b"}, true, serverFirst, time.Now())
+		res := tr.Datagram(flowKey{"a", "b"}, true, false, serverFirst, time.Now())
 		require.False(t, res.Updated)
 		require.Equal(t, i == maxRejections, res.Rejected, i)
 		require.False(t, res.Started)
@@ -148,18 +148,18 @@ func TestTrackerDoneNeedsClientHello(t *testing.T) {
 	now := time.Now()
 
 	// the first datagram's ClientHello is truncated, as if its other half was lost
-	res := tr.Datagram(key, true, sealInitial(t, versionV1, ck, dcid, scid, 0, 0, ch[:len(ch)/2], minClientInitial), now)
+	res := tr.Datagram(key, true, false, sealInitial(t, versionV1, ck, dcid, scid, 0, 0, ch[:len(ch)/2], minClientInitial), now)
 	require.False(t, res.Updated)
 	require.True(t, res.Started)
 	require.False(t, res.Rejected)
-	res = tr.Datagram(key, false, sealInitial(t, versionV1, sk, scid, dcid, 0, 0, sh, 0), now)
+	res = tr.Datagram(key, false, true, sealInitial(t, versionV1, sk, scid, dcid, 0, 0, sh, 0), now)
 	require.True(t, res.Updated)
 	require.False(t, res.Done)
 	require.False(t, res.Started)
 	require.Equal(t, 1, tr.Len())
 
 	// the rest of the ClientHello completes the handshake
-	res = tr.Datagram(key, true, sealInitial(t, versionV1, ck, dcid, scid, 1, uint64(len(ch)/2), ch[len(ch)/2:], minClientInitial), now)
+	res = tr.Datagram(key, true, false, sealInitial(t, versionV1, ck, dcid, scid, 1, uint64(len(ch)/2), ch[len(ch)/2:], minClientInitial), now)
 	require.True(t, res.Done)
 	require.Equal(t, tls.OfferedTLSVersion13, res.Tags.OfferedVersions&tls.OfferedTLSVersion13)
 	require.Equal(t, uint16(gotls.VersionTLS13), res.Tags.ChosenVersion)
@@ -207,7 +207,7 @@ func testTrackerRetry(t *testing.T, version uint32, rscid []byte) {
 		key := flowKey{"client", "server"}
 		var done Result
 		for _, d := range order {
-			if res := tr.Datagram(key, d.fromClient, d.b, time.Now()); res.Done {
+			if res := tr.Datagram(key, d.fromClient, !d.fromClient, d.b, time.Now()); res.Done {
 				done = res
 			}
 		}
@@ -257,10 +257,10 @@ func TestTrackerIgnoresSpoofedRetry(t *testing.T) {
 	tr := NewTracker[flowKey](16, time.Minute)
 	key := flowKey{"client", "server"}
 	now := time.Now()
-	tr.Datagram(key, true, sealPacket(versionV1, ck, odcid, cscid, nil, 0, encodeCryptoFrame(0, ch), minClientInitial), now)
+	tr.Datagram(key, true, false, sealPacket(versionV1, ck, odcid, cscid, nil, 0, encodeCryptoFrame(0, ch), minClientInitial), now)
 	spoofed := retryPacket(versionV1, []byte{9, 9, 9, 9, 9, 9, 9, 9}, cscid, []byte{0xee, 0xee}, []byte("token"))
-	tr.Datagram(key, false, spoofed, now)
-	res := tr.Datagram(key, false, sealPacket(versionV1, sk, cscid, []byte{5, 5, 5, 5}, nil, 0, encodeCryptoFrame(0, sh), 0), now)
+	tr.Datagram(key, false, true, spoofed, now)
+	res := tr.Datagram(key, false, true, sealPacket(versionV1, sk, cscid, []byte{5, 5, 5, 5}, nil, 0, encodeCryptoFrame(0, sh), 0), now)
 	require.True(t, res.Done)
 }
 
@@ -277,9 +277,9 @@ func TestTrackerNewTokenKeepsKeys(t *testing.T) {
 	token := []byte("new-token")
 	half := len(ch) / 2
 
-	require.True(t, tr.Datagram(key, true, sealPacket(versionV1, ck, odcid, cscid, token, 0, encodeCryptoFrame(0, ch[:half]), minClientInitial), now).Started)
-	require.True(t, tr.Datagram(key, false, sealPacket(versionV1, sk, cscid, sscid, nil, 0, encodeCryptoFrame(0, sh), 0), now).Updated)
-	res := tr.Datagram(key, true, sealPacket(versionV1, ck, sscid, cscid, token, 1, encodeCryptoFrame(uint64(half), ch[half:]), minClientInitial), now)
+	require.True(t, tr.Datagram(key, true, false, sealPacket(versionV1, ck, odcid, cscid, token, 0, encodeCryptoFrame(0, ch[:half]), minClientInitial), now).Started)
+	require.True(t, tr.Datagram(key, false, true, sealPacket(versionV1, sk, cscid, sscid, nil, 0, encodeCryptoFrame(0, sh), 0), now).Updated)
+	res := tr.Datagram(key, true, false, sealPacket(versionV1, ck, sscid, cscid, token, 1, encodeCryptoFrame(uint64(half), ch[half:]), minClientInitial), now)
 	require.True(t, res.Done)
 	require.Equal(t, tls.OfferedTLSVersion13, res.Tags.OfferedVersions&tls.OfferedTLSVersion13)
 }
@@ -295,10 +295,10 @@ func TestTrackerRejectedStartKeepsHeld(t *testing.T) {
 	key := flowKey{"client", "server"}
 	now := time.Now()
 
-	tr.Datagram(key, false, sealPacket(versionV1, sk, cscid, sscid, nil, 0, encodeCryptoFrame(0, sh), 0), now)
+	tr.Datagram(key, false, true, sealPacket(versionV1, sk, cscid, sscid, nil, 0, encodeCryptoFrame(0, sh), 0), now)
 	// the client's second flight is addressed to the server's connection ID, so it can't start the flow
-	require.False(t, tr.Datagram(key, true, sealPacket(versionV1, ck, sscid, cscid, nil, 1, encodeCryptoFrame(0, []byte{0}), minClientInitial), now).Started)
-	res := tr.Datagram(key, true, sealPacket(versionV1, ck, odcid, cscid, nil, 0, encodeCryptoFrame(0, ch), minClientInitial), now)
+	require.False(t, tr.Datagram(key, true, false, sealPacket(versionV1, ck, sscid, cscid, nil, 1, encodeCryptoFrame(0, []byte{0}), minClientInitial), now).Started)
+	res := tr.Datagram(key, true, false, sealPacket(versionV1, ck, odcid, cscid, nil, 0, encodeCryptoFrame(0, ch), minClientInitial), now)
 	require.True(t, res.Started)
 	require.True(t, res.Done)
 }
@@ -307,7 +307,7 @@ func TestTrackerRejectedStartKeepsHeld(t *testing.T) {
 func TestTrackerIgnoresEarlyNonInitial(t *testing.T) {
 	tr := NewTracker[flowKey](16, time.Minute)
 	zeroRTT := append([]byte{0xd0, 0, 0, 0, 1, 8, 1, 2, 3, 4, 5, 6, 7, 8, 0, 0x40, 20}, make([]byte, 1200)...)
-	require.Equal(t, Result{}, tr.Datagram(flowKey{"a", "b"}, true, zeroRTT, time.Now()))
+	require.Equal(t, Result{}, tr.Datagram(flowKey{"a", "b"}, true, false, zeroRTT, time.Now()))
 }
 
 // Client Initials that follow a Retry read later are kept until it is, even once a decoy used up the one try at
@@ -324,12 +324,12 @@ func TestTrackerStashesClientInitialsBeforeRetry(t *testing.T) {
 	key := flowKey{"client", "server"}
 	now := time.Now()
 
-	require.True(t, tr.Datagram(key, true, sealPacket(versionV1, ck, odcid, cscid, nil, 0, encodeCryptoFrame(0, ch[:len(ch)/2]), minClientInitial), now).Started)
+	require.True(t, tr.Datagram(key, true, false, sealPacket(versionV1, ck, odcid, cscid, nil, 0, encodeCryptoFrame(0, ch[:len(ch)/2]), minClientInitial), now).Started)
 	// a later client Initial, already on the server's connection ID, is read before the Retry
-	tr.Datagram(key, true, sealPacket(versionV1, ck2, sscid, cscid, token, 2, encodeCryptoFrame(0, ch), minClientInitial), now)
-	tr.Datagram(key, true, sealPacket(versionV1, ck2, rscid, cscid, token, 1, encodeCryptoFrame(0, ch), minClientInitial), now)
-	tr.Datagram(key, false, sealPacket(versionV1, sk2, cscid, sscid, nil, 0, encodeCryptoFrame(0, sh), 0), now)
-	res := tr.Datagram(key, false, retryPacket(versionV1, odcid, cscid, rscid, token), now)
+	tr.Datagram(key, true, false, sealPacket(versionV1, ck2, sscid, cscid, token, 2, encodeCryptoFrame(0, ch), minClientInitial), now)
+	tr.Datagram(key, true, false, sealPacket(versionV1, ck2, rscid, cscid, token, 1, encodeCryptoFrame(0, ch), minClientInitial), now)
+	tr.Datagram(key, false, true, sealPacket(versionV1, sk2, cscid, sscid, nil, 0, encodeCryptoFrame(0, sh), 0), now)
+	res := tr.Datagram(key, false, true, retryPacket(versionV1, odcid, cscid, rscid, token), now)
 	require.True(t, res.Done)
 	require.Equal(t, tls.OfferedTLSVersion13, res.Tags.OfferedVersions&tls.OfferedTLSVersion13)
 }
@@ -346,20 +346,20 @@ func TestTrackerRejectsJunkStartCheaply(t *testing.T) {
 	n := 0
 	allocs := testing.AllocsPerRun(10, func() {
 		n++
-		require.False(t, tr.Datagram(n, true, junk, time.Now()).Started)
+		require.False(t, tr.Datagram(n, true, false, junk, time.Now()).Started)
 	})
 	require.Less(t, allocs, 150.0, "one key derivation costs about 90 allocations")
 
 	// a flow is given up once maxRejections datagrams failed to start it, so the rest of its copies cost nothing
 	junk[len(junk)-1] = 1
-	allocs = testing.AllocsPerRun(10, func() { res := tr.Datagram(n, true, junk, time.Now()); _ = res })
+	allocs = testing.AllocsPerRun(10, func() { res := tr.Datagram(n, true, false, junk, time.Now()); _ = res })
 	require.Zero(t, allocs, "another datagram to a connection ID that failed isn't tried")
 	for i := 2; i <= maxRejections; i++ {
 		junk[6] = byte(0x80 + i)
-		require.Equal(t, i == maxRejections, tr.Datagram(n, true, junk, time.Now()).Rejected, i)
+		require.Equal(t, i == maxRejections, tr.Datagram(n, true, false, junk, time.Now()).Rejected, i)
 	}
 	var res Result
-	allocs = testing.AllocsPerRun(10, func() { res = tr.Datagram(n, true, junk, time.Now()) })
+	allocs = testing.AllocsPerRun(10, func() { res = tr.Datagram(n, true, false, junk, time.Now()) })
 	require.Equal(t, Result{}, res)
 	require.Zero(t, allocs)
 }
@@ -381,11 +381,11 @@ func TestTrackerRetryMidClientHello(t *testing.T) {
 		return sealPacket(versionV1, ck, odcid, cscid, nil, pn, encodeCryptoFrame(uint64(from), ch[from:to]), minClientInitial)
 	}
 
-	require.True(t, tr.Datagram(key, true, part(0, 0, third), now).Started)
-	tr.Datagram(key, false, retryPacket(versionV1, odcid, cscid, rscid, []byte("token")), now)
-	tr.Datagram(key, true, part(1, third, 2*third), now)
-	tr.Datagram(key, true, part(2, 2*third, len(ch)), now)
-	res := tr.Datagram(key, false, sealPacket(versionV1, sk2, cscid, rscid, nil, 0, encodeCryptoFrame(0, sh), 0), now)
+	require.True(t, tr.Datagram(key, true, false, part(0, 0, third), now).Started)
+	tr.Datagram(key, false, true, retryPacket(versionV1, odcid, cscid, rscid, []byte("token")), now)
+	tr.Datagram(key, true, false, part(1, third, 2*third), now)
+	tr.Datagram(key, true, false, part(2, 2*third, len(ch)), now)
+	res := tr.Datagram(key, false, true, sealPacket(versionV1, sk2, cscid, rscid, nil, 0, encodeCryptoFrame(0, sh), 0), now)
 	require.True(t, res.Done)
 	require.Equal(t, tls.OfferedTLSVersion13, res.Tags.OfferedVersions&tls.OfferedTLSVersion13)
 }
@@ -402,15 +402,15 @@ func TestTrackerIgnoresFinishedCopies(t *testing.T) {
 	key := flowKey{"client", "server"}
 	now := time.Now()
 
-	require.True(t, tr.Datagram(key, true, client, now).Started)
-	require.True(t, tr.Datagram(key, false, server, now).Done)
-	require.Equal(t, Result{}, tr.Datagram(key, true, client, now))
-	require.Equal(t, Result{}, tr.Datagram(key, false, server, now))
+	require.True(t, tr.Datagram(key, true, false, client, now).Started)
+	require.True(t, tr.Datagram(key, false, true, server, now).Done)
+	require.Equal(t, Result{}, tr.Datagram(key, true, false, client, now))
+	require.Equal(t, Result{}, tr.Datagram(key, false, true, server, now))
 	require.Zero(t, tr.Len())
 	require.Empty(t, tr.held)
 
 	tr.Expire(now.Add(2 * finishedIdle))
-	require.True(t, tr.Datagram(key, true, client, now).Started, "a later connection on the same tuple starts")
+	require.True(t, tr.Datagram(key, true, false, client, now).Started, "a later connection on the same tuple starts")
 }
 
 // Client Initials with a token on a new connection ID cost one key derivation per flow, however many arrive.
@@ -421,7 +421,7 @@ func TestTrackerTriesRetryOnce(t *testing.T) {
 	require.NoError(t, err)
 	tr := NewTracker[flowKey](16, time.Minute)
 	key := flowKey{"client", "server"}
-	require.True(t, tr.Datagram(key, true, sealInitial(t, versionV1, ck, dcid, scid, 0, 0, ch[:len(ch)/2], minClientInitial), time.Now()).Started)
+	require.True(t, tr.Datagram(key, true, false, sealInitial(t, versionV1, ck, dcid, scid, 0, 0, ch[:len(ch)/2], minClientInitial), time.Now()).Started)
 
 	// 32 coalesced Initials with junk ciphertext, each on its own connection ID
 	var junk []byte
@@ -429,7 +429,7 @@ func TestTrackerTriesRetryOnce(t *testing.T) {
 		p := []byte{0xc0, 0, 0, 0, 1, 8, byte(i), 2, 3, 4, 5, 6, 7, 8, 0, 1, 't', 0x40, 24}
 		junk = append(junk, append(p, make([]byte, 24)...)...)
 	}
-	allocs := testing.AllocsPerRun(10, func() { tr.Datagram(key, true, junk, time.Now()) })
+	allocs := testing.AllocsPerRun(10, func() { tr.Datagram(key, true, false, junk, time.Now()) })
 	require.Less(t, allocs, 50.0, "a key derivation costs about 90 allocations")
 	require.True(t, tr.flows[key].retryTried)
 }
@@ -445,11 +445,11 @@ func TestTrackerHoldsEarlyServerDatagrams(t *testing.T) {
 	key := flowKey{"client", "server"}
 	now := time.Now()
 
-	res := tr.Datagram(key, false, sealInitial(t, versionV1, sk, scid, dcid, 0, 0, sh, 0), now)
+	res := tr.Datagram(key, false, true, sealInitial(t, versionV1, sk, scid, dcid, 0, 0, sh, 0), now)
 	require.Equal(t, Result{}, res)
 	require.Zero(t, tr.Len())
 
-	res = tr.Datagram(key, true, sealInitial(t, versionV1, ck, dcid, scid, 0, 0, ch, minClientInitial), now)
+	res = tr.Datagram(key, true, false, sealInitial(t, versionV1, ck, dcid, scid, 0, 0, ch, minClientInitial), now)
 	require.True(t, res.Started)
 	require.True(t, res.Done)
 	require.Equal(t, uint16(gotls.VersionTLS13), res.Tags.ChosenVersion)
@@ -462,22 +462,22 @@ func TestTrackerBoundsHeldDatagrams(t *testing.T) {
 	tr := NewTracker[int](16, time.Minute)
 	now := time.Now()
 	d := rawInitial(1200, 0)
-	tr.Datagram(0, false, d, now)
-	tr.Datagram(0, false, d, now)
+	tr.Datagram(0, false, true, d, now)
+	tr.Datagram(0, false, true, d, now)
 	require.Len(t, tr.held[0].datagrams, 1, "a copy of a held datagram isn't held again")
 	for i := range 2 * maxHeldDatagrams {
-		tr.Datagram(0, false, rawInitial(1200, byte(i+1)), now)
+		tr.Datagram(0, false, true, rawInitial(1200, byte(i+1)), now)
 	}
 	require.Len(t, tr.held[0].datagrams, maxHeldDatagrams)
-	tr.Datagram(1, false, rawInitial(maxHeldBytes+1, 0), now)
+	tr.Datagram(1, false, true, rawInitial(maxHeldBytes+1, 0), now)
 	require.Empty(t, tr.held[1].datagrams, "a datagram over the byte limit isn't held")
-	tr.Datagram(2, false, make([]byte, 1200), now)
+	tr.Datagram(2, false, true, make([]byte, 1200), now)
 	require.NotContains(t, tr.held, 2, "a short header isn't held")
-	tr.Datagram(3, false, append([]byte{0xe0, 0, 0, 0, 1, 0, 0, 0x44, 0xb0}, make([]byte, 1200)...), now)
+	tr.Datagram(3, false, true, append([]byte{0xe0, 0, 0, 0, 1, 0, 0, 0x44, 0xb0}, make([]byte, 1200)...), now)
 	require.NotContains(t, tr.held, 3, "a Handshake packet isn't held")
 
 	for k := range 2 * tr.maxHeld {
-		tr.Datagram(k, false, d, now.Add(time.Duration(k)*time.Millisecond))
+		tr.Datagram(k, false, true, d, now.Add(time.Duration(k)*time.Millisecond))
 	}
 	require.Len(t, tr.held, tr.maxHeld)
 	_, ok := tr.held[2*tr.maxHeld-1]
@@ -581,7 +581,7 @@ func TestTrackerFailsHopelessStream(t *testing.T) {
 		"too long":          {handshakeClientHello, 0xff, 0xff, 0xff},
 	} {
 		tr := NewTracker[flowKey](16, time.Minute)
-		res := tr.Datagram(flowKey{"a", "b"}, true, sealInitial(t, versionV1, ck, dcid, scid, 0, 0, msg, minClientInitial), time.Now())
+		res := tr.Datagram(flowKey{"a", "b"}, true, false, sealInitial(t, versionV1, ck, dcid, scid, 0, 0, msg, minClientInitial), time.Now())
 		require.True(t, res.Failed, name)
 		require.False(t, res.Started, name)
 		require.Zero(t, tr.Len(), name)
@@ -595,7 +595,7 @@ func TestTrackerRejectsJunkStart(t *testing.T) {
 	for key, b := range [][]byte{{0x40, 1, 2, 3, 4, 5, 6, 7}, make([]byte, minClientInitial)} {
 		// copies of one malformed datagram count once
 		for range 2 * maxRejections {
-			require.Equal(t, Result{}, tr.Datagram(key, true, b, time.Now()))
+			require.Equal(t, Result{}, tr.Datagram(key, true, false, b, time.Now()))
 		}
 		require.Zero(t, tr.Len())
 		require.EqualValues(t, 1, tr.rejected[key].n)
@@ -658,35 +658,55 @@ func TestTrackerCorruptedFirstInitial(t *testing.T) {
 	first := sealInitial(t, versionV1, ck, dcid, scid, 0, 0, ch, minClientInitial)
 	corrupted := bytes.Clone(first)
 	corrupted[len(corrupted)-1] ^= 0xff
-	require.Equal(t, Result{}, tr.Datagram(key, true, corrupted, time.Now()))
-	require.True(t, tr.Datagram(key, true, first, time.Now()).Started)
+	require.Equal(t, Result{}, tr.Datagram(key, true, false, corrupted, time.Now()))
+	require.True(t, tr.Datagram(key, true, false, first, time.Now()).Started)
 }
 
-// A flow whose kernel budget entry the server's padded Initial started has its sides swapped, in either read order.
+// A flow whose kernel budget entry the server's padded Initial started has its sides swapped, in either read order,
+// though the server sends one Initial datagram.
 func TestTrackerServerStartedFlow(t *testing.T) {
 	dcid, scid := []byte{1, 2, 3, 4, 5, 6, 7, 8}, []byte{9, 9, 9, 9, 9, 9, 9, 9}
 	ch, sh := handshakeInitials(t, nil, nil)
 	ck, sk, err := deriveInitialKeys(versionV1, dcid)
 	require.NoError(t, err)
 	client := sealInitial(t, versionV1, ck, dcid, scid, 0, 0, ch, minClientInitial)
-	server := sealInitial(t, versionV1, sk, scid, dcid, 0, 0, sh, minClientInitial)
-	serverRetransmit := sealInitial(t, versionV1, sk, scid, dcid, 1, 0, sh, minClientInitial)
-	for _, clientFirst := range []bool{false, true} {
+	// the server may keep the client's first connection ID or choose its own
+	servers := [][]byte{
+		sealInitial(t, versionV1, sk, scid, dcid, 0, 0, sh, minClientInitial),
+		sealInitial(t, versionV1, sk, scid, []byte{5, 5, 5, 5, 5, 5, 5, 5}, 0, 0, sh, minClientInitial),
+	}
+	for i := range 4 {
+		clientFirst, server := i%2 == 1, servers[i/2]
 		tr := NewTracker[flowKey](16, time.Minute)
 		key := flowKey{"client", "server"}
+		// the kernel calls the server the client; the client sends with the tuple flipped
 		var res Result
 		if clientFirst {
-			require.Equal(t, Result{}, tr.Datagram(key, false, client, time.Now()))
-		}
-		// the kernel calls the server the client
-		require.Equal(t, Result{}, tr.Datagram(key, true, server, time.Now()))
-		res = tr.Datagram(key, true, serverRetransmit, time.Now())
-		if !clientFirst {
-			require.Equal(t, Result{}, res)
-			res = tr.Datagram(key, false, client, time.Now())
+			require.Equal(t, Result{}, tr.Datagram(key, false, true, client, time.Now()))
+			res = tr.Datagram(key, true, false, server, time.Now())
+		} else {
+			require.Equal(t, Result{}, tr.Datagram(key, true, false, server, time.Now()))
+			res = tr.Datagram(key, false, true, client, time.Now())
 		}
 		require.True(t, res.Started, clientFirst)
 		require.True(t, res.Done, clientFirst)
 		require.Equal(t, uint16(gotls.VersionTLS13), res.Tags.ChosenVersion)
 	}
+}
+
+// When the kernel's budget entry is evicted and the server's Initial starts it again, the kernel's labels invert, but
+// the tuple direction keeps each datagram's side.
+func TestTrackerKernelLabelsInvert(t *testing.T) {
+	dcid, scid := []byte{1, 2, 3, 4, 5, 6, 7, 8}, []byte{9, 9, 9, 9, 9, 9, 9, 9}
+	ch, sh := handshakeInitials(t, nil, nil)
+	ck, sk, err := deriveInitialKeys(versionV1, dcid)
+	require.NoError(t, err)
+	tr := NewTracker[flowKey](16, time.Minute)
+	key := flowKey{"client", "server"}
+	res := tr.Datagram(key, true, false, sealInitial(t, versionV1, ck, dcid, scid, 0, 0, ch, minClientInitial), time.Now())
+	require.True(t, res.Started)
+	require.False(t, res.Done)
+	res = tr.Datagram(key, true, true, sealInitial(t, versionV1, sk, scid, dcid, 0, 0, sh, minClientInitial), time.Now())
+	require.True(t, res.Done)
+	require.Equal(t, uint16(gotls.VersionTLS13), res.Tags.ChosenVersion)
 }

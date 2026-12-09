@@ -98,9 +98,17 @@ static __always_inline void quic_copy_initials(struct __sk_buff *skb) {
     quic_flow_budget_t *budget = bpf_map_lookup_elem(&quic_flow_budget, &normalized);
     bool from_client = true;
     if (!budget) {
-        // Only a padded Initial starts a flow. A server pads its Initials too, and may use connection IDs as long as a
-        // client's, so userspace swaps the sides when the other side's Initial is the one that decrypts as the client's.
-        if (!initial || payload_len < QUIC_MIN_CLIENT_INITIAL || dcid_len < QUIC_MIN_CLIENT_DCID || !quic_new_flow_allowed(now)) {
+        // Only a padded Initial starts a flow, and not one that looks like a server's reply, which would spend a token
+        // on a flow whose first Initial was missed. A server pads its Initials too, and may use connection IDs as long
+        // as a client's, so userspace swaps the sides when the other side's Initial is the one that decrypts as the
+        // client's.
+        if (!initial || payload_len < QUIC_MIN_CLIENT_INITIAL || dcid_len < QUIC_MIN_CLIENT_DCID) {
+            return;
+        }
+        if (!is_ephemeral_port(tup.sport) && is_ephemeral_port(tup.dport)) {
+            return;
+        }
+        if (!quic_new_flow_allowed(now)) {
             return;
         }
         quic_flow_budget_t fresh = { .updated = now, .client_count = 1, .client_flipped = flipped };

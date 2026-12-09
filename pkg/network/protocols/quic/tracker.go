@@ -7,6 +7,7 @@ package quic
 
 import (
 	"bytes"
+	"slices"
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
@@ -16,11 +17,12 @@ import (
 const minClientInitial = 1200
 
 type flow struct {
-	// the kernel's budget entry was started by the server's Initial, so its sides are swapped
-	swapped bool
-	keyDCID []byte // the client's first DCID, or the Retry's SCID
-	keyed   bool   // keyDCID is set; a Retry may give an empty one
-	retried bool
+	// the tuple direction the client sends in, which the kernel's per-datagram label may not keep: its budget entry can
+	// be started by the server's Initial, or evicted and started again by either side's
+	clientFlipped bool
+	keyDCID       []byte // the client's first DCID, or the Retry's SCID
+	keyed         bool   // keyDCID is set; a Retry may give an empty one
+	retried       bool
 	// after a Retry, the client's Initials still on its first connection ID open with that ID's keys
 	preRetryDCID []byte
 	preRetryKeys map[uint32]*initialKeys
@@ -44,6 +46,7 @@ type flow struct {
 
 type stashed struct {
 	fromClient bool
+	flipped    bool // the tuple direction it was sent in, kept for held datagrams
 	packet     []byte
 }
 
@@ -96,8 +99,9 @@ type rejection struct {
 	n     uint8
 	at    time.Time
 	dcids [maxRejections]triedDCID
-	// the other side's padded Initial was tried as the client's, for a flow the server's Initial started
-	swapTried bool
+	// the other side's padded Initials tried as the client's, for a flow the server's Initial started
+	swapTries uint8
+	swapDCID  triedDCID
 }
 
 type triedDCID struct {
@@ -123,6 +127,9 @@ func (r *rejection) exhausted(dcid []byte) bool {
 	d := r.find(dcid)
 	return d != nil && d.tries >= triesPerDCID
 }
+
+// maxSwapTries bounds the key derivations spent trying the other side's Initials as the client's.
+const maxSwapTries = 2
 
 // minClientDCID is the shortest destination connection ID a client's first Initial may use (RFC 9000 Section 7.2), and
 // the kernel's too.
@@ -194,21 +201,22 @@ func (t *Tracker[K]) Expire(now time.Time) {
 	}
 }
 
-// Datagram processes one UDP payload of the flow key. fromClient reports whether the side that sent the flow's first
-// datagram sent it.
-func (t *Tracker[K]) Datagram(key K, fromClient bool, payload []byte, now time.Time) Result {
-	return t.datagram(key, fromClient, payload, now, false)
+// Datagram processes one UDP payload of the flow key, sent in the tuple direction flipped. fromClient is the kernel's
+// label: whether the side whose padded Initial started the flow's budget entry sent it. That side is usually the
+// client, so the label picks the datagrams that may start a flow; once one has, flipped gives each datagram's side.
+func (t *Tracker[K]) Datagram(key K, fromClient, flipped bool, payload []byte, now time.Time) Result {
+	return t.datagram(key, fromClient, flipped, payload, now, false)
 }
 
 // datagram is Datagram, or with swap, an attempt to start the flow from a datagram the kernel saw from the server side.
-func (t *Tracker[K]) datagram(key K, fromClient bool, payload []byte, now time.Time, swap bool) Result {
+func (t *Tracker[K]) datagram(key K, fromClient, flipped bool, payload []byte, now time.Time, swap bool) Result {
 	f := t.flows[key]
 	if f == nil {
 		if _, ok := t.finished[key]; ok {
 			return Result{}
 		}
-	} else if f.swapped {
-		fromClient = !fromClient
+	} else {
+		fromClient = flipped == f.clientFlipped
 	}
 	h := &t.scratch.header
 	rest, err := h.parse(payload)
@@ -216,8 +224,8 @@ func (t *Tracker[K]) datagram(key K, fromClient bool, payload []byte, now time.T
 	if started && !fromClient {
 		// only Initial and Retry packets lead, so nothing else is worth a held slot
 		if err == nil && (h.typ == packetInitial || h.typ == packetRetry) {
-			t.hold(key, false, payload, now)
-			if r, ok := t.rejected[key]; ok && r.n == 1 && r.dcids[0].tries >= triesPerDCID {
+			t.hold(key, false, flipped, payload, now)
+			if r, ok := t.rejected[key]; ok && r.n == 1 {
 				return t.trySwapped(key, now)
 			}
 		}
@@ -241,10 +249,10 @@ func (t *Tracker[K]) datagram(key K, fromClient bool, payload []byte, now time.T
 			return Result{}
 		}
 		if r, ok := t.rejected[key]; ok && !swap && r.exhausted(h.dcid) {
-			t.hold(key, true, payload, now)
+			t.hold(key, true, flipped, payload, now)
 			return Result{}
 		}
-		f = &flow{keys: make(map[uint32][2]*initialKeys), started: now, swapped: swap}
+		f = &flow{keys: make(map[uint32][2]*initialKeys), started: now, clientFlipped: flipped}
 		t.flows[key] = f
 	}
 	startDCID := h.dcid
@@ -260,9 +268,9 @@ func (t *Tracker[K]) datagram(key K, fromClient bool, payload []byte, now time.T
 			}
 			// A client Initial for keys we never saw would only hold a slot until it expired. It may be a later client
 			// Initial read before the first, so it is held with the rest.
-			t.hold(key, true, payload, now)
+			t.hold(key, true, flipped, payload, now)
 			res := t.reject(key, startDCID, now)
-			if r, ok := t.rejected[key]; ok && !res.Rejected && r.n == 1 && r.dcids[0].tries >= triesPerDCID {
+			if r, ok := t.rejected[key]; ok && !res.Rejected && r.n == 1 {
 				return t.trySwapped(key, now)
 			}
 			return res
@@ -277,7 +285,7 @@ func (t *Tracker[K]) datagram(key K, fromClient bool, payload []byte, now time.T
 					break
 				}
 				if rest, err := h.parse(d.packet); err == nil {
-					t.feed(f, d.fromClient != f.swapped, rest, &res)
+					t.feed(f, d.flipped == f.clientFlipped, rest, &res)
 				}
 			}
 		}
@@ -325,29 +333,56 @@ func (t *Tracker[K]) feed(f *flow, fromClient bool, rest []byte, res *Result) {
 	}
 }
 
-// trySwapped starts a flow whose budget entry the server's Initial started: the kernel then calls the server the
-// client, every Initial from that side addresses the one connection ID the client chose, and that ID has failed. The
-// other side's first padded Initial is tried as the client's, once per key.
+// trySwapped starts a flow whose budget entry the server's Initial started, so the kernel calls the server the client
+// and every Initial from that side fails on the one connection ID the client chose. The other side's first padded
+// Initial that doesn't answer that side is tried as the client's, once per key.
 func (t *Tracker[K]) trySwapped(key K, now time.Time) Result {
 	r := t.rejected[key]
 	held := t.held[key]
-	if r.swapTried || held == nil {
+	if r.swapTries >= maxSwapTries || held == nil {
 		return Result{}
 	}
 	var h longHeader
+	// An Initial to a connection ID the kernel's client side chose answers that side, so it is tried only when nothing
+	// else is: a server may also choose the client's first connection ID as its own.
+	var answered [][]byte
 	for _, d := range held.datagrams {
+		if _, err := h.parse(d.packet); err == nil && d.fromClient {
+			answered = append(answered, h.scid)
+		}
+	}
+	var pick *stashed
+	pickAnswers := false
+	for i := range held.datagrams {
+		d := &held.datagrams[i]
 		if d.fromClient || len(d.packet) < minClientInitial {
 			continue
 		}
 		if _, err := h.parse(d.packet); err != nil || h.typ != packetInitial || len(h.dcid) < minClientDCID {
 			continue
 		}
-		r.swapTried = true
-		t.rejected[key] = r
-		// a failure leaves the flow as it was: it may be a client's later Initials waiting for its first
-		return t.datagram(key, true, d.packet, now, true)
+		if r.swapTries > 0 && bytes.Equal(r.swapDCID.b[:r.swapDCID.n], h.dcid) {
+			continue
+		}
+		answers := slices.ContainsFunc(answered, func(scid []byte) bool { return bytes.Equal(scid, h.dcid) })
+		if pick == nil || (pickAnswers && !answers) {
+			pick, pickAnswers = d, answers
+		}
+		if !answers {
+			break
+		}
 	}
-	return Result{}
+	if pick == nil {
+		return Result{}
+	}
+	_, _ = h.parse(pick.packet)
+	r.swapTries++
+	r.swapDCID.n = uint8(copy(r.swapDCID.b[:], h.dcid))
+	if _, ok := t.rejected[key]; ok || len(t.rejected) < 4*t.maxFlows {
+		t.rejected[key] = r
+	}
+	// a failure leaves the flow as it was: it may be a client's later Initials waiting for its first
+	return t.datagram(key, true, pick.flipped, pick.packet, now, true)
 }
 
 // reject counts a datagram that failed to start the flow key, and gives the flow up once maxRejections did, so the
@@ -376,7 +411,7 @@ func (t *Tracker[K]) reject(key K, dcid []byte, now time.Time) Result {
 
 // hold keeps a copy of a datagram whose flow hasn't started. When full, it forgets the flow held longest, since a
 // datagram read out of order waits only until the other perf buffers are read.
-func (t *Tracker[K]) hold(key K, fromClient bool, payload []byte, now time.Time) {
+func (t *Tracker[K]) hold(key K, fromClient, flipped bool, payload []byte, now time.Time) {
 	if len(payload) == 0 || payload[0]&0x80 == 0 {
 		return
 	}
@@ -395,7 +430,7 @@ func (t *Tracker[K]) hold(key K, fromClient bool, payload []byte, now time.Time)
 	if t.holds(key, payload) {
 		return
 	}
-	held.datagrams = append(held.datagrams, stashed{fromClient: fromClient, packet: bytes.Clone(payload)})
+	held.datagrams = append(held.datagrams, stashed{fromClient: fromClient, flipped: flipped, packet: bytes.Clone(payload)})
 	held.bytes += len(payload)
 }
 

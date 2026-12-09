@@ -19,8 +19,8 @@ func FuzzDatagram(f *testing.F) {
 	f.Fuzz(func(_ *testing.T, b []byte) {
 		tr := NewTracker[int](4, time.Minute)
 		now := time.Now()
-		tr.Datagram(1, true, append(append([]byte(nil), b...), make([]byte, minClientInitial)...), now)
-		tr.Datagram(1, false, b, now)
+		tr.Datagram(1, true, false, append(append([]byte(nil), b...), make([]byte, minClientInitial)...), now)
+		tr.Datagram(1, false, true, b, now)
 		if h, _, err := parseLongHeader(b); err == nil {
 			if c, s, err := deriveInitialKeys(h.version, h.dcid); err == nil {
 				_, _ = h.decrypt(c)
@@ -46,10 +46,10 @@ func FuzzFrames(f *testing.F) {
 		}
 		tr := NewTracker[int](4, time.Minute)
 		now := time.Now()
-		tr.Datagram(1, true, sealPacket(version, ck, dcid, scid, nil, 0, clientFrames, minClientInitial), now)
-		tr.Datagram(1, false, sealPacket(version, sk, scid, dcid, nil, 0, serverFrames, 0), now)
-		tr.Datagram(1, true, sealPacket(version, ck, dcid, scid, nil, 1, serverFrames, 0), now)
-		tr.Datagram(1, false, sealPacket(version, sk, scid, dcid, nil, 1, clientFrames, 0), now)
+		tr.Datagram(1, true, false, sealPacket(version, ck, dcid, scid, nil, 0, clientFrames, minClientInitial), now)
+		tr.Datagram(1, false, true, sealPacket(version, sk, scid, dcid, nil, 0, serverFrames, 0), now)
+		tr.Datagram(1, true, false, sealPacket(version, ck, dcid, scid, nil, 1, serverFrames, 0), now)
+		tr.Datagram(1, false, true, sealPacket(version, sk, scid, dcid, nil, 1, clientFrames, 0), now)
 	})
 }
 
