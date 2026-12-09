@@ -9,6 +9,7 @@ import (
 	"context"
 	"math/rand"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -55,27 +56,30 @@ func TestBufferedChanContext(t *testing.T) {
 }
 
 func TestBufferedChanThreadSafety(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	c := NewBufferedChan(ctx, 10, 3)
-	go func() {
-		random := rand.New(rand.NewSource(42))
-		for n := 0; n < 3000; n++ {
-			require.True(t, c.Put(n))
-			time.Sleep(time.Microsecond * time.Duration(random.Int31n(1000)))
-		}
-		c.Close()
-	}()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		c := NewBufferedChan(ctx, 10, 3)
+		go func() {
+			random := rand.New(rand.NewSource(42))
+			for n := 0; n < 3000; n++ {
+				require.True(t, c.Put(n))
+				time.Sleep(time.Microsecond * time.Duration(random.Int31n(1000)))
+			}
+			c.Close()
+		}()
 
-	r := require.New(t)
-	n := 0
-	random := rand.New(rand.NewSource(42))
-	for v, ok := c.Get(); ok; v, ok = c.Get() {
-		r.Equal(n, v)
-		time.Sleep(time.Microsecond * time.Duration(random.Int31n(1000)))
-		n++
-	}
-	r.Equal(3000, n)
+		r := require.New(t)
+		n := 0
+		random := rand.New(rand.NewSource(42))
+		for v, ok := c.Get(); ok; v, ok = c.Get() {
+			r.Equal(n, v)
+			time.Sleep(time.Microsecond * time.Duration(random.Int31n(1000)))
+			n++
+		}
+		r.Equal(3000, n)
+
+	})
 }
 
 func TestBufferedChanWaitForValueTrue(t *testing.T) {
