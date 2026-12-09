@@ -76,6 +76,15 @@ def main() -> None:
     ext_arcname = f"cryptography/hazmat/bindings/{args.extension_name}"
     entries.append((ext_arcname, args.extension.read_bytes(), 0o755))
 
+    if args.platform_tag.startswith("win"):
+        # Mirror omnibus's add-dll-directory.pth so CPython 3.8+'s restricted DLL search
+        # finds Agent's libssl/libcrypto in embedded3/DLLs when loading _rust.pyd.
+        pth_bytes = (
+            b'import os, sys; _d = os.path.join(sys.base_prefix, "DLLs"); '
+            b"os.path.isdir(_d) and os.add_dll_directory(_d)\n"
+        )
+        entries.append(("_cryptography_openssl_dlls.pth", pth_bytes, 0o644))
+
     if args.pkg_info and args.pkg_info.is_file():
         metadata_bytes = args.pkg_info.read_bytes()
     else:

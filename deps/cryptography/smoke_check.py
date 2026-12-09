@@ -50,10 +50,8 @@ def main() -> None:
 
     if expect_fips:
         try:
-            md5 = hashes.Hash(hashes.MD5())
-            md5.update(b"not-allowed-in-fips")
-            md5.finalize()
-        except (UnsupportedAlgorithm, ValueError):
+            hashes.Hash(hashes.MD5())
+        except UnsupportedAlgorithm:
             pass
         except InternalError as exc:
             assert "unsupported" in str(exc).lower(), f"unexpected InternalError for MD5 in FIPS mode: {exc}"

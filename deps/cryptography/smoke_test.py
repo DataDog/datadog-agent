@@ -138,54 +138,37 @@ class CryptographySmokeTest(unittest.TestCase):
     def test_wheel_and_runtime(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            if self.system == "Windows":
-                embedded = root / "embedded3"
-                site_packages = embedded / "Lib" / "site-packages"
-                openssl_dir = embedded / "bin"
-                ext_name = "_rust.pyd"
-            else:
-                embedded = root / "embedded"
-                site_packages = embedded / "lib" / f"python{self.py_major_minor}" / "site-packages"
-                openssl_dir = embedded / "lib"
-                ext_name = "_rust.abi3.so"
-
-            site_packages.mkdir(parents=True)
-            openssl_dir.mkdir(parents=True, exist_ok=True)
-
-            self._unpack_wheel(self.wheel, site_packages)
-            self._unpack_wheel(self.cffi_wheel, site_packages)
-
-            ext_path = site_packages / "cryptography" / "hazmat" / "bindings" / ext_name
-            self.assertTrue(ext_path.is_file(), f"extension missing from wheel: {ext_path}")
-
-            if self.system == "Linux":
-                self._check_linux_binary(ext_path)
-            elif self.system == "Darwin":
-                self._check_macos_binary(ext_path)
-            elif self.system == "Windows":
-                self._check_windows_binary(ext_path)
-
-            # Stage Agent's OpenSSL shared libraries ONLY in embedded/lib (Unix) or embedded3/bin (Windows)
-            # so Unix dynamic loading exercises the extension's own RPATH and Windows exercises os.add_dll_directory.
-            shutil.copy2(self.libssl, openssl_dir / self.libssl.name)
-            shutil.copy2(self.libcrypto, openssl_dir / self.libcrypto.name)
-
             env = dict(os.environ)
-            env["PYTHONPATH"] = str(site_packages)
             env["EXPECTED_CRYPTOGRAPHY_VERSION"] = os.environ["EXPECTED_CRYPTOGRAPHY_VERSION"]
             env["EXPECTED_OPENSSL_VERSION"] = os.environ["EXPECTED_OPENSSL_VERSION"]
             env["EXPECT_FIPS"] = "1" if self.expect_fips else "0"
 
             if self.system == "Windows":
+                # Stage the real embedded3 tree (python.exe + DLLs/libssl-3-x64.dll + DLLs/libcrypto-3-x64.dll)
+                # so importing _rust.pyd exercises the wheel's own DLL lookup without test hooks or PATH.
                 python_home = pathlib.Path(self.r.Rlocation(os.environ["PYTHON_HOME_WIN"]))
-                python_bin = python_home / "python.exe"
-                # CPython 3.13 loads .pyd extensions with LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, which
-                # ignores PATH; mirror deps/cpython/build_python.bat's sitecustomize.py registration.
-                (site_packages / "sitecustomize.py").write_text(
-                    f"import os\nos.add_dll_directory({str(openssl_dir)!r})\n",
-                    encoding="utf-8",
-                )
+                embedded = root / "embedded3"
+                shutil.copytree(python_home, embedded)
+                site_packages = embedded / "Lib" / "site-packages"
+                site_packages.mkdir(parents=True, exist_ok=True)
+                ext_name = "_rust.pyd"
+                python_bin = embedded / "python.exe"
+                self.assertTrue((embedded / "DLLs" / self.libssl.name).is_file())
+                self.assertTrue((embedded / "DLLs" / self.libcrypto.name).is_file())
+                env.pop("PYTHONPATH", None)
+                env.pop("PYTHONHOME", None)
             else:
+                embedded = root / "embedded"
+                site_packages = embedded / "lib" / f"python{self.py_major_minor}" / "site-packages"
+                openssl_dir = embedded / "lib"
+                ext_name = "_rust.abi3.so"
+                site_packages.mkdir(parents=True)
+                openssl_dir.mkdir(parents=True, exist_ok=True)
+                # Stage Agent's OpenSSL shared libraries ONLY in embedded/lib so dynamic loading
+                # exercises the extension's own relative RPATH.
+                shutil.copy2(self.libssl, openssl_dir / self.libssl.name)
+                shutil.copy2(self.libcrypto, openssl_dir / self.libcrypto.name)
+                env["PYTHONPATH"] = str(site_packages)
                 python_bin = pathlib.Path(self.r.Rlocation(os.environ["PYTHON"]))
                 # Copy only non-OpenSSL CPython runtime shared libs (e.g. libpython) into a
                 # separate directory so LD_LIBRARY_PATH / DYLD_LIBRARY_PATH cannot mask a broken RPATH.
@@ -204,6 +187,19 @@ class CryptographySmokeTest(unittest.TestCase):
                 env["LD_LIBRARY_PATH"] = str(py_lib_dir)
                 env["DYLD_LIBRARY_PATH"] = str(py_lib_dir)
 
+            self._unpack_wheel(self.wheel, site_packages)
+            self._unpack_wheel(self.cffi_wheel, site_packages)
+
+            ext_path = site_packages / "cryptography" / "hazmat" / "bindings" / ext_name
+            self.assertTrue(ext_path.is_file(), f"extension missing from wheel: {ext_path}")
+
+            if self.system == "Linux":
+                self._check_linux_binary(ext_path)
+            elif self.system == "Darwin":
+                self._check_macos_binary(ext_path)
+            elif self.system == "Windows":
+                self._check_windows_binary(ext_path)
+
             if self.expect_fips:
                 ssl_dir = embedded / "ssl"
                 ossl_modules = embedded / "lib" / "ossl-modules"
@@ -212,7 +208,12 @@ class CryptographySmokeTest(unittest.TestCase):
 
                 openssl_bin = pathlib.Path(self.r.Rlocation(os.environ["OPENSSL_BIN"]))
                 if self.system == "Windows":
-                    staged_openssl = openssl_dir / openssl_bin.name
+                    # Mirror @openssl//:windows_pkg (_openssl_bin_win): openssl.exe and its DLLs in embedded3/bin.
+                    bin_dir = embedded / "bin"
+                    bin_dir.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(self.libssl, bin_dir / self.libssl.name)
+                    shutil.copy2(self.libcrypto, bin_dir / self.libcrypto.name)
+                    staged_openssl = bin_dir / openssl_bin.name
                     shutil.copy2(openssl_bin, staged_openssl)
                     openssl_bin = staged_openssl
                 fips_src = pathlib.Path(self.r.Rlocation(os.environ["FIPS_PROVIDER"]))
