@@ -128,11 +128,11 @@ type QUICFlowBudget struct {
 	X_pad   uint32
 }
 type QUICInitialEvent struct {
-	Tup      ConnTuple
-	Data_off uint32
-	Len      uint32
-	Flipped  uint8
-	X_pad    [7]uint8
+	Tup     ConnTuple
+	Off     uint32
+	Len     uint32
+	Flipped uint8
+	X_pad   [7]uint8
 }
 type CertItem struct {
 	Timestamp uint64

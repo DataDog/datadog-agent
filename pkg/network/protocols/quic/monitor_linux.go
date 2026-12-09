@@ -181,12 +181,12 @@ func (m *Monitor) handle(sample []byte, now time.Time) {
 	}
 	event := (*netebpf.QUICInitialEvent)(unsafe.Pointer(&sample[0]))
 	data := sample[netebpf.SizeofQUICInitialEvent:]
-	if event.Data_off > event.Len || int(event.Len) > len(data) {
+	if event.Off > event.Len || int(event.Len) > len(data) {
 		return
 	}
 	datagramsRead.Inc()
 	key := event.Tup
-	res := m.tracker.Datagram(key, event.Flipped == 0, data[event.Data_off:event.Len], now)
+	res := m.tracker.Datagram(key, event.Flipped == 0, data[event.Off:event.Len], now)
 	if !res.Updated {
 		return
 	}
