@@ -13,10 +13,29 @@ import "unicode/utf8"
 // Bytes that are not valid UTF-8 are left unchanged: text in a legacy code page such as
 // Windows-1252 uses 0x80-0x9f for printable characters.
 func EscapeControlChars(s string) string {
+	start := plainASCIIPrefix(s)
+	if start == len(s) {
+		return s
+	}
+	return escapeControlChars(s, start)
+}
+
+// plainASCIIPrefix returns the length of the prefix of s holding only printable ASCII, tab and newline.
+func plainASCIIPrefix(s string) int {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; (c < 0x20 && c != '\t' && c != '\n') || c >= 0x7f {
+			return i
+		}
+	}
+	return len(s)
+}
+
+// escapeControlChars escapes s from byte offset start, which must begin a character.
+func escapeControlChars(s string, start int) string {
 	const hex = "0123456789abcdef"
 	var buf []byte
 	last := 0
-	for i := 0; i < len(s); {
+	for i := start; i < len(s); {
 		r, size := rune(s[i]), 1
 		if r >= utf8.RuneSelf {
 			r, size = utf8.DecodeRuneInString(s[i:])

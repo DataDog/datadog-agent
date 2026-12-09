@@ -29,6 +29,7 @@ func TestEscapeControlChars(t *testing.T) {
 		{"C1 encoded", "a\u009b2Jb\u0085c", `a\u009b2Jb\u0085c`},
 		{"Windows-1252 text kept", "price \x80 5 \x93quoted\x94 it\x92s", "price \x80 5 \x93quoted\x94 it\x92s"},
 		{"only control", "\x1b", `\u001b`},
+		{"control after non-ASCII", "caf\u00e9 \x1b[2J", "caf\u00e9 \\u001b[2J"},
 		{"bidi formatting", "a\u202eb\u2066c\u200fd", `a\u202eb\u2066c\u200fd`},
 		{"right-to-left text kept", "\u05e9\u05dc\u05d5\u05dd \u0645\u0631\u062d\u0628\u0627", "\u05e9\u05dc\u05d5\u05dd \u0645\u0631\u062d\u0628\u0627"},
 	}
@@ -46,4 +47,19 @@ func TestEscapeControlCharsKeepsJSONValid(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(got), &decoded))
 	assert.Equal(t, "bean\x01", decoded["name"])
 	assert.Equal(t, "a\x7fb", decoded["value"])
+}
+
+var benchSink string
+
+func BenchmarkEscapeControlChars(b *testing.B) {
+	for name, s := range map[string]string{
+		"ascii":    "2026-12-09 14:00:00 UTC | CORE | INFO | (pkg/collector/runner.go:123 in work) | check:cpu | Done running check, next run in 15s",
+		"nonascii": "open /var/lib/datadog/caf\u00e9/\u65e5\u672c.yaml: no such file or directory",
+	} {
+		b.Run(name, func(b *testing.B) {
+			for i := 0; i < b.N; i++ {
+				benchSink = EscapeControlChars(s)
+			}
+		})
+	}
 }
