@@ -78,8 +78,8 @@ type staticConfig struct {
 	// whether or not given pod containers should be mutated by
 	// this webhook.
 	//
-	// Combines admission_controller.excluded_containers with [[excludedContainerNames]].
-	// See [[excludedContainerNamesContainerFilter]].
+	// Uses admission_controller.auto_instrumentation.excluded_containers via
+	// [[excludedContainerNamesContainerFilter]].
 	//
 	// This should be used in conjunction with containerMutators
 	// via [[filteredContainerMutator]] and [[mutatePodContainers]]
@@ -117,13 +117,14 @@ type runtimeConfig struct {
 	isOpenShift bool
 }
 
-var excludedContainerNames = map[string]bool{
-	"istio-proxy": true, // https://datadoghq.atlassian.net/browse/INPLAT-454
-}
-
-func excludedContainerNamesContainerFilter(c *corev1.Container) bool {
-	_, exclude := excludedContainerNames[c.Name]
-	return !exclude
+func excludedContainerNamesContainerFilter(names []string) containerFilter {
+	excludedContainerNames := make(map[string]bool, len(names))
+	for _, name := range names {
+		excludedContainerNames[name] = true
+	}
+	return func(c *corev1.Container) bool {
+		return !excludedContainerNames[c.Name]
+	}
 }
 
 // NewConfig creates a new Config from the datadog config. It returns an error if the configuration is invalid.
@@ -153,8 +154,6 @@ func NewConfig(datadogConfig config.Component) (*Config, error) {
 	defaultDDRegistries := datadogConfig.GetStringSlice("admission_controller.auto_instrumentation.default_dd_registries")
 	mutateUnlabelled := datadogConfig.GetBool("admission_controller.mutate_unlabelled")
 
-	configuredContainerFilter := mutatecommon.NewContainerFilter(datadogConfig)
-
 	return &Config{
 		staticConfig: staticConfig{
 			Webhook:                       NewWebhookConfig(datadogConfig),
@@ -171,9 +170,8 @@ func NewConfig(datadogConfig config.Component) (*Config, error) {
 			defaultResourceRequirements:   defaultResourceRequirements,
 			securityClientLibraryMutator:  securityClientLibraryConfigMutators(datadogConfig),
 			profilingClientLibraryMutator: profilingClientLibraryConfigMutators(datadogConfig),
-			containerFilter: func(c *corev1.Container) bool {
-				return excludedContainerNamesContainerFilter(c) && configuredContainerFilter(c)
-			},
+			containerFilter: excludedContainerNamesContainerFilter(
+				datadogConfig.GetStringSlice("admission_controller.auto_instrumentation.excluded_containers")),
 			podMetaAsTags: getPodMetaAsTags(datadogConfig),
 		},
 	}, nil

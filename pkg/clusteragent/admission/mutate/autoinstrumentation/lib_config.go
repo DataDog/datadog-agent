@@ -70,7 +70,9 @@ func (l *libConfigInjector) podMutator(lang language) podMutator {
 		}
 
 		for _, env := range c.ToEnvs() {
-			_ = mutatecommon.InjectEnv(pod, env, l.containerFilter)
+			if err := mutatePodContainers(pod, filteredContainerMutator(l.containerFilter, envVarMutator(env)), true); err != nil {
+				return err
+			}
 		}
 
 		return nil

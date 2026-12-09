@@ -109,6 +109,7 @@ dd_agent_go_test(
         "//pkg/clusteragent/admission/mutate/autoinstrumentation/imageresolver",
         "//pkg/clusteragent/admission/mutate/autoinstrumentation/libraryinjection",
         "//pkg/clusteragent/admission/mutate/common",
+        "//pkg/clusteragent/admission/mutate/config",
         "//pkg/clusteragent/instrumentation/handlers",
         "//pkg/config/mock",
         "//pkg/config/model",

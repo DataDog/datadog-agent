@@ -26,7 +26,6 @@ go_library(
         "//pkg/config/model",
         "//pkg/config/setup",
         "//pkg/languagedetection/languagemodels",
-        "//pkg/ssi",
         "//pkg/util/fxutil",
         "//pkg/util/kubernetes/apiserver/common/namespace",
         "//pkg/util/log",

@@ -1,12 +1,9 @@
 ---
 features:
   - |
-    Add ``admission_controller.excluded_containers`` to exclude exact container
-    names from APM library, connection configuration, and standard tag injection.
-    The setting also applies to init containers and can be configured with the
-    comma-separated ``DD_ADMISSION_CONTROLLER_EXCLUDED_CONTAINERS`` environment
-    variable on the Cluster Agent. This reduces pod configuration size when
-    sidecars do not need Datadog instrumentation.
-    Datadog's APM file-copy and preload init containers are automatically excluded
-    from application configuration and tag injection, while retaining the commands
-    and mounts required to prepare instrumentation.
+    Add ``admission_controller.auto_instrumentation.excluded_containers`` to
+    configure the APM container exclusion list, which defaults to ``istio-proxy``.
+    Exact-name matches skip library and tracing configuration injection while
+    preserving Agent connection settings, socket mounts, and standard tags.
+    The comma-separated environment variable is
+    ``DD_ADMISSION_CONTROLLER_AUTO_INSTRUMENTATION_EXCLUDED_CONTAINERS``.

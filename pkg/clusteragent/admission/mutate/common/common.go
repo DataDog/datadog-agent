@@ -24,7 +24,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/metrics"
-	"github.com/DataDog/datadog-agent/pkg/ssi"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -115,53 +114,13 @@ func contains(envs []corev1.EnvVar, name string) bool {
 	return false
 }
 
-// ContainerFilter returns true for containers eligible for injection. A nil filter includes all containers.
-type ContainerFilter func(*corev1.Container) bool
-
-// NewContainerFilter builds an exact-name filter from the admission controller configuration.
-func NewContainerFilter(datadogConfig config.Component) ContainerFilter {
-	excluded := make(map[string]struct{})
-	for _, name := range datadogConfig.GetStringSlice("admission_controller.excluded_containers") {
-		excluded[name] = struct{}{}
-	}
-	return func(c *corev1.Container) bool {
-		_, found := excluded[c.Name]
-		return !found
-	}
-}
-
-func matchesContainerFilters(c *corev1.Container, filters []ContainerFilter) bool {
-	for _, filter := range filters {
-		if filter != nil && !filter(c) {
-			return false
-		}
-	}
-	return true
-}
-
-// IsDatadogAPMInitContainer identifies the file-copy and preload helpers created
-// by APM library injection. Only use this for init containers: application
-// containers with the same names must still receive instrumentation.
-func IsDatadogAPMInitContainer(name string) bool {
-	if name == "datadog-init-apm-inject" || name == "datadog-apm-inject-preload" {
-		return true
-	}
-	language, ok := strings.CutPrefix(name, "datadog-lib-")
-	if !ok {
-		return false
-	}
-	language, ok = strings.CutSuffix(language, "-init")
-	return ok && ssi.IsLanguageSupported(language)
-}
-
-// InjectEnv injects an env var into containers matching all supplied filters.
-// Datadog APM helper init containers are always skipped.
-func InjectEnv(pod *corev1.Pod, env corev1.EnvVar, filters ...ContainerFilter) (injected bool) {
+// InjectEnv injects an env var into a pod template.
+func InjectEnv(pod *corev1.Pod, env corev1.EnvVar) (injected bool) {
 	log.Debugf("Injecting env var '%s' into pod %s", env.Name, PodString(pod))
 
 	return InjectDynamicEnv(pod, func(_ *corev1.Container, _ bool) (corev1.EnvVar, error) {
 		return env, nil
-	}, filters...)
+	})
 }
 
 // AddAnnotation adds an annotation to a pod if it doesn't already exist.
@@ -196,21 +155,17 @@ func injectEnvInContainer(container *corev1.Container, env corev1.EnvVar) (injec
 // BuildEnvVarFunc is a function that builds a dynamic env var.
 type BuildEnvVarFunc func(container *corev1.Container, init bool) (corev1.EnvVar, error)
 
-// InjectDynamicEnv injects a dynamic env var into application and init containers matching all supplied filters.
-// Datadog APM helper init containers are always skipped.
-func InjectDynamicEnv(pod *corev1.Pod, fn BuildEnvVarFunc, filters ...ContainerFilter) (injected bool) {
+// InjectDynamicEnv injects a dynamic env var into a pod template.
+func InjectDynamicEnv(pod *corev1.Pod, fn BuildEnvVarFunc) (injected bool) {
 	log.Debugf("Injecting env var into pod %s", PodString(pod))
-	injected = injectDynamicEnvInContainers(pod.Spec.Containers, fn, false, filters...)
-	injected = injectDynamicEnvInContainers(pod.Spec.InitContainers, fn, true, filters...) || injected
+	injected = injectDynamicEnvInContainers(pod.Spec.Containers, fn, false)
+	injected = injectDynamicEnvInContainers(pod.Spec.InitContainers, fn, true) || injected
 	return
 }
 
 // injectDynamicEnvInContainers injects a dynamic env var into a list of containers.
-func injectDynamicEnvInContainers(containers []corev1.Container, fn BuildEnvVarFunc, init bool, filters ...ContainerFilter) (injected bool) {
+func injectDynamicEnvInContainers(containers []corev1.Container, fn BuildEnvVarFunc, init bool) (injected bool) {
 	for i := range containers {
-		if (init && IsDatadogAPMInitContainer(containers[i].Name)) || !matchesContainerFilters(&containers[i], filters) {
-			continue
-		}
 		env, err := fn(&containers[i], init)
 		if err != nil {
 			log.Errorf("Error building env var: %v", err)
@@ -222,19 +177,14 @@ func injectDynamicEnvInContainers(containers []corev1.Container, fn BuildEnvVarF
 	return injected
 }
 
-// InjectVolume mounts a volume in application and init containers matching all supplied filters.
-// Datadog APM helper init containers are always skipped.
-// It adds the pod volume only when a mount was added and the volume does not already exist.
+// InjectVolume injects a volume into a pod template if it doesn't exist
 // Returns 2 boolean flags respectively indicating if a volume was injected and whether a volume mount was added
-func InjectVolume(pod *corev1.Pod, volume corev1.Volume, volumeMount corev1.VolumeMount, filters ...ContainerFilter) (volumeInjected bool, volumeMountsInjected bool) {
+func InjectVolume(pod *corev1.Pod, volume corev1.Volume, volumeMount corev1.VolumeMount) (volumeInjected bool, volumeMountsInjected bool) {
 	podStr := PodString(pod)
 
 	injectedVolumeMount := false
 
 	for i, container := range pod.Spec.Containers {
-		if !matchesContainerFilters(&container, filters) {
-			continue
-		}
 		if containsVolumeMount(container.VolumeMounts, volumeMount) {
 			// Ensure volume mount name and path uniqueness
 			log.Debugf("Ignoring container %q in pod %q: a volume mount with name %q or path %q already exists", container.Name, podStr, volumeMount.Name, volumeMount.MountPath)
@@ -244,9 +194,6 @@ func InjectVolume(pod *corev1.Pod, volume corev1.Volume, volumeMount corev1.Volu
 		injectedVolumeMount = true
 	}
 	for i, container := range pod.Spec.InitContainers {
-		if IsDatadogAPMInitContainer(container.Name) || !matchesContainerFilters(&container, filters) {
-			continue
-		}
 		if containsVolumeMount(container.VolumeMounts, volumeMount) {
 			// Ensure volume mount name and path uniqueness
 			log.Debugf("Ignoring init container %q in pod %q: a volume mount with name %q or path %q already exists", container.Name, podStr, volumeMount.Name, volumeMount.MountPath)

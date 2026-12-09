@@ -10,7 +10,6 @@ package config
 import (
 	"encoding/json"
 	"os"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -81,50 +80,6 @@ func Test_injectionMode(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.want, injectionMode(tt.pod, tt.globalMode, tt.csiEnabled))
 		})
-	}
-}
-
-func TestConfigExcludedContainers(t *testing.T) {
-	for _, mode := range []string{hostIP, service, socket, csi} {
-		for _, socketFiles := range []bool{false, true} {
-			t.Run(mode+"/socketFiles="+strconv.FormatBool(socketFiles), func(t *testing.T) {
-				datadogConfig := config.NewMock(t)
-				datadogConfig.SetInTest("admission_controller.excluded_containers", []string{"sidecar", "init-sidecar"})
-				datadogConfig.SetInTest("admission_controller.inject_config.mode", mode)
-				datadogConfig.SetInTest("admission_controller.inject_config.type_socket_volumes", socketFiles)
-				datadogConfig.SetInTest("csi.enabled", true)
-				filter, err := NewFilter(datadogConfig)
-				require.NoError(t, err)
-				mutator := NewMutator(NewMutatorConfig(datadogConfig), filter)
-				pod := mutatecommon.FakePodSpec{
-					Name: "app", Labels: map[string]string{admCommon.EnabledLabelKey: "true"},
-					Containers:     []corev1.Container{{Name: "sidecar"}},
-					InitContainers: []corev1.Container{{Name: "setup"}, {Name: "init-sidecar"}},
-				}.Create()
-				original := pod.DeepCopy()
-				injected, err := mutator.MutatePod(pod, pod.Namespace, nil)
-				require.NoError(t, err)
-				require.True(t, injected)
-				require.Equal(t, original.Spec.Containers[1], pod.Spec.Containers[1])
-				require.Equal(t, original.Spec.InitContainers[1], pod.Spec.InitContainers[1])
-				for _, c := range []corev1.Container{pod.Spec.Containers[0], pod.Spec.InitContainers[0]} {
-					envs := make(map[string]corev1.EnvVar)
-					for _, env := range c.Env {
-						envs[env.Name] = env
-					}
-					require.Contains(t, envs, ddEntityIDEnvVarName)
-					require.Contains(t, envs, podUIDEnvVarName)
-					require.Contains(t, envs, ddExternalDataEnvVarName)
-					if mode == hostIP || mode == service {
-						require.Contains(t, envs, agentHostEnvVarName)
-					} else {
-						require.Contains(t, envs, traceURLEnvVarName)
-						require.Contains(t, envs, dogstatsdURLEnvVarName)
-						require.NotEmpty(t, c.VolumeMounts)
-					}
-				}
-			})
-		}
 	}
 }
 

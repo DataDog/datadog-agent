@@ -29,15 +29,13 @@ var labelsToEnv = map[string]string{
 
 // MutatorConfig holds the settings required for the tags mutator.
 type MutatorConfig struct {
-	ownerCacheTTL   time.Duration
-	containerFilter mutatecommon.ContainerFilter
+	ownerCacheTTL time.Duration
 }
 
 // NewMutatorConfig instantiates the required settings for the tags mutator from the datadog config.
 func NewMutatorConfig(datadogConfig config.Component) *MutatorConfig {
 	return &MutatorConfig{
-		ownerCacheTTL:   ownerCacheTTL(datadogConfig),
-		containerFilter: mutatecommon.NewContainerFilter(datadogConfig),
+		ownerCacheTTL: ownerCacheTTL(datadogConfig),
 	}
 }
 
@@ -70,7 +68,7 @@ func (i *Mutator) MutatePod(pod *corev1.Pod, ns string, dc dynamic.Interface) (b
 	}
 
 	var found bool
-	if found, injected = injectTagsFromLabels(pod.GetLabels(), pod, i.config.containerFilter); found {
+	if found, injected = injectTagsFromLabels(pod.GetLabels(), pod); found {
 		// Standard labels found in the pod's labels
 		// No need to lookup the pod's owner
 		return injected, nil
@@ -97,13 +95,13 @@ func (i *Mutator) MutatePod(pod *corev1.Pod, ns string, dc dynamic.Interface) (b
 	}
 
 	log.Debugf("Looking for standard labels on '%s/%s' - kind '%s' owner of pod %s", owner.namespace, owner.name, owner.kind, mutatecommon.PodString(pod))
-	_, injected = injectTagsFromLabels(owner.labels, pod, i.config.containerFilter)
+	_, injected = injectTagsFromLabels(owner.labels, pod)
 
 	return injected, nil
 }
 
 // injectTagsFromLabels looks for standard tags in pod labels and injects them as environment variables if found
-func injectTagsFromLabels(labels map[string]string, pod *corev1.Pod, filters ...mutatecommon.ContainerFilter) (bool, bool) {
+func injectTagsFromLabels(labels map[string]string, pod *corev1.Pod) (bool, bool) {
 	found := false
 	injectedAtLeastOnce := false
 	for l, envName := range labelsToEnv {
@@ -112,7 +110,7 @@ func injectTagsFromLabels(labels map[string]string, pod *corev1.Pod, filters ...
 				Name:  envName,
 				Value: tagValue,
 			}
-			if injected := mutatecommon.InjectEnv(pod, env, filters...); injected {
+			if injected := mutatecommon.InjectEnv(pod, env); injected {
 				injectedAtLeastOnce = true
 			}
 			found = true
