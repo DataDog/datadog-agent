@@ -41,12 +41,12 @@ def _go_library_tags_transition_impl(settings, attr):
 
     kept = sorted([t for t in tags if t in _KEPT])
 
-    # non_go_transition restores `before` on cdeps and data. Leaving it unset when it is empty lets
-    # the library share the configuration of a tag-free or stdlib-tags-only root.
+    # non_go_transition restores `before` on cdeps, data, srcs, and embedsrcs, falling back to
+    # settings[_TAGS] when _ORIGINAL_TAGS is empty. Only clear _ORIGINAL_TAGS when `before == kept`
+    # so non-Go edges still restore `before` (including "[]" when a root replaced empty CLI tags)
+    # while sharing a root whose tags are already `kept`.
     before = json.decode(original) if original else tags
-    new_original = json.encode(before) if before else ""
-    if kept == tags:
-        return {_TAGS: tags, _ORIGINAL_TAGS: new_original} if original else unchanged
+    new_original = "" if before == kept else json.encode(before)
     return {_TAGS: kept, _ORIGINAL_TAGS: new_original}
 
 go_library_tags_transition = transition(

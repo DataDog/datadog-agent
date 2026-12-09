@@ -493,8 +493,9 @@ short suffix for the combination to `_TAG_SET_SUFFIX_ALIASES` in
 A `go_library` does not always inherit the tags of the test or binary above it. A patched-in
 incoming transition (`//bazel/go_tags:transition.bzl`) drops all non-stdlib root tags when its
 transitive closure reads none of them in `//go:build` lines, keeping only any stdlib-affecting tags
-(such as `netcgo`, `netgo`, `osusergo`). Tag-insensitive libraries therefore share one configuration
-per stdlib tag set instead of one per root `gotags` set. A library that reads any non-stdlib root
+(such as `netcgo`, `netgo`, `osusergo`). Tag-insensitive libraries therefore share a configuration across root `gotags` sets with the same
+stdlib tag subset whenever the rest of the configuration (including any saved original tags needed
+by non-Go dependency edges) also matches. A library that reads any non-stdlib root
 tag keeps all of them: arbitrary subsets would multiply configurations and repeat toolchain
 resolution. The per-import-path tag lists live in the generated
 `bazel/go_tags/closure_tags.bzl`, which lists only the packages whose closure reads a root tag (or
