@@ -37,11 +37,14 @@
 
 load("@@//bazel/rules/dd_packaging:dd_cc_packaged.bzl", "dd_cc_packaged")
 load("@@//compliance/rules:purl.bzl", "purl_for_generic")
+
+# This is the BUILD file of the zlib module (see zlib.MODULE.bazel), which cannot
+# see the root module's repos by apparent name, so use the canonical name.
+load("@@+constants_repo+zlib_constants//:constants.bzl", "URL", "VERSION")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_shared_library")
 load("@rules_license//rules:license.bzl", "license")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup", "pkg_files")
-load("@zlib_constants//:constants.bzl", "URL", "VERSION")
 
 package(
     default_package_metadata = [":package_metadata"],

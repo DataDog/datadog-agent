@@ -1,5 +1,3 @@
-http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
-
 constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
 
 ZLIB_VERSION = "1.3.2"
@@ -15,9 +13,16 @@ constants_repo(
     },
 )
 
-http_archive(
-    name = "zlib",
-    build_file = "//deps/zlib:zlib.BUILD.bazel",
+# zlib is a module, not a plain repo, so that BCR modules which depend on
+# zlib (protobuf, pigz, libarchive, rules_java) use this zlib too, and the
+# build has only one version of it.
+bazel_dep(name = "zlib", version = ZLIB_VERSION)
+archive_override(
+    module_name = "zlib",
+    files = {
+        "BUILD.bazel": "//deps/zlib:zlib.BUILD.bazel",
+        "MODULE.bazel": "//deps/zlib:overlay.MODULE.bazel",
+    },
     sha256 = "bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16",
     strip_prefix = "zlib-{}".format(ZLIB_VERSION),
     urls = [
