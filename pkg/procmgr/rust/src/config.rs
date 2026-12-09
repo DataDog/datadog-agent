@@ -448,8 +448,7 @@ where
             Ok(config) => processes.push(ProcessDefinition { name, config }),
             Err(e) => {
                 let error = truncate_config_error(&format!("{e:#}"), STORED_CONFIG_ERROR_MAX_CHARS);
-                // The parse error can quote a value from the file (a token in `args`, say), and
-                // the log is copied into flares without scrubbing, so the log names the file only.
+                // The parse error can quote a value from the file, so the log names the file only.
                 warn!(
                     "[{name}] skipping config {}: failed to parse",
                     path.display()

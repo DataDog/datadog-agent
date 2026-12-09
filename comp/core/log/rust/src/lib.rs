@@ -89,15 +89,8 @@ fn open_append(path: &Path) -> std::io::Result<File> {
     Ok(file)
 }
 
-/// Checks that `path` still names the file that was just opened, and that it is a single
-/// regular file. Checking the descriptor alone is not enough: a directory writer can hard-link
-/// a protected file at the log path and then remove the link after the open, which leaves the
-/// descriptor with one link while the writes still land in the protected file. The pathname is
-/// therefore stat'd without following links and must match the descriptor's device and inode,
-/// with one link of its own. The link count is read on both sides because a link can be
-/// removed and put back between the two stats.
-///
-/// Run on every open, and before every write (see `LogFile::ensure_named`).
+/// Checks that `path` still names the opened file: one regular file with one link, the same
+/// device and inode on both sides, and the pathname's own link count read as well.
 #[cfg(unix)]
 fn confirm_named(file: &File, path: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::MetadataExt;
@@ -168,10 +161,7 @@ impl LogFile {
         })
     }
 
-    /// Makes sure the open handle still names the log path. A file deleted or replaced under
-    /// the daemon is no longer where the logs are read from, so the handle is dropped and the
-    /// path is opened again through the same checks. Without this, records written to an
-    /// unlinked file would count as written while nothing can read them.
+    /// Drops the handle when it no longer names the log path, so the next open checks it again.
     #[cfg(unix)]
     fn ensure_named(&mut self) {
         if let Some(file) = self.file.as_ref()
@@ -197,7 +187,7 @@ impl LogFile {
         if self.file.is_none() {
             self.file = open_append(&self.path).ok();
             if let Some(file) = self.file.as_ref() {
-                // The count is of the new file, not of the one that was deleted.
+                // The new file's length, not the deleted one's.
                 self.size = file.metadata().map_or(0, |m| m.len());
             }
         }
@@ -775,8 +765,7 @@ mod tests {
         assert!(LogFile::open(PathBuf::from("/dev/null"), None).is_err());
     }
 
-    /// The Copilot case: the log name is a hard link to another file, and the link is removed
-    /// after the open. The descriptor then has one link, so only the pathname check can tell.
+    /// A hard link removed after the open leaves one link: only the pathname check catches it.
     #[cfg(unix)]
     #[test]
     fn test_a_hard_link_removed_after_the_open_is_refused() {
@@ -791,8 +780,7 @@ mod tests {
         assert!(confirm_named(&file, &log).is_err());
     }
 
-    /// The name is replaced after the open with a different file: the descriptor is not what
-    /// the path names any more.
+    /// A different file at the path after the open is refused.
     #[cfg(unix)]
     #[test]
     fn test_a_path_swapped_after_the_open_is_refused() {
@@ -823,8 +811,7 @@ mod tests {
         assert!(confirm_named(&file, &log).is_ok());
     }
 
-    /// The log file is deleted under the daemon with the console off. The write must reach a
-    /// file the logs can be read from, not count as written to the unlinked one.
+    /// A deleted log file is reopened on the next write, not written to unlinked.
     #[cfg(unix)]
     #[test]
     fn test_a_log_file_deleted_while_open_is_reopened_on_the_next_write() {
@@ -839,8 +826,7 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"second\n");
     }
 
-    /// The log path is replaced with a symlink after the file was deleted: the write is
-    /// refused and the link's target is not written to, so the caller falls back to stdout.
+    /// A symlink at the log path after a delete is refused, and its target is untouched.
     #[cfg(unix)]
     #[test]
     fn test_a_log_path_replaced_by_a_symlink_while_open_is_refused_and_not_followed() {
