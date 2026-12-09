@@ -52,6 +52,11 @@ var netnsAttributionTelemetry = struct {
 	trackedNetNS   telemetryComponent.Gauge
 	owners         telemetryComponent.Gauge
 	pendingReads   telemetryComponent.Gauge
+
+	multiContainerMatched        telemetryComponent.Counter
+	multiContainerAmbiguous      telemetryComponent.Counter
+	multiContainerNoCandidate    telemetryComponent.Counter
+	multiContainerPooledConflict telemetryComponent.Counter
 }{
 	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "reattributed", nil, "Connections attributed to the container owning their network namespace"),
 	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "unknown_netns", nil, "Owner-allowlisted connections in a network namespace with no known container"),
@@ -60,6 +65,11 @@ var netnsAttributionTelemetry = struct {
 	telemetryimpl.GetCompatComponent().NewGauge(netnsAttributionModuleName, "tracked_netns", nil, "Number of network namespaces mapped to containers"),
 	telemetryimpl.GetCompatComponent().NewGauge(netnsAttributionModuleName, "owner_containers", nil, "Number of tracked containers running an allowlisted owner image; zero means nothing can be reattributed"),
 	telemetryimpl.GetCompatComponent().NewGauge(netnsAttributionModuleName, "pending_netns_reads", nil, "Running containers whose network namespace couldn't be read yet"),
+
+	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "multi_container_matched", nil, "Tunnel sockets in a multi-container network namespace attributed to the one container whose connections their streams carry"),
+	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "multi_container_ambiguous", nil, "Tunnel sockets in a multi-container network namespace left unchanged because their streams carry several containers' connections"),
+	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "multi_container_no_candidate", nil, "Tunnel sockets in a multi-container network namespace left unchanged because no stream matched a container's connection"),
+	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "multi_container_pooled_conflict", nil, "Pooled tunnel sockets returned to the proxy after carrying a second container's connections"),
 }
 
 // netnsContainerResolver maps network namespaces to the containers that live in them, so a socket
@@ -82,6 +92,11 @@ type netnsContainerResolver struct {
 	byNetNS    map[uint32]map[*intern.Value]netnsMember
 	// pending holds running containers whose namespace read failed, retried every netnsRetryInterval
 	pending map[*intern.Value]*workloadmeta.Container
+
+	// tunnelMtx guards pinnedTunnels, the containers pooled tunnel sockets in multi-container namespaces were
+	// attributed to by attributeTunnels
+	tunnelMtx     sync.Mutex
+	pinnedTunnels map[tunnelSocketKey]*pinnedTunnel
 }
 
 type trackedContainer struct {

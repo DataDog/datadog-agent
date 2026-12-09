@@ -605,6 +605,11 @@ func (t *Tracer) GetActiveConnections(clientID string) (*network.Connections, fu
 	if t.meshStitcher != nil {
 		t.meshStitcher.DrainInto(conns)
 	}
+	if r := t.netnsResolver.Load(); r != nil {
+		// tunnel sockets in multi-container namespaces are matched to their container through the decoded HBONE
+		// streams they carry, so this runs after the mesh drain
+		r.attributeTunnels(conns.Conns, conns.ProxyTunnels)
+	}
 	t.lastCheck.Store(time.Now().Unix())
 
 	return conns, cleanup, nil
