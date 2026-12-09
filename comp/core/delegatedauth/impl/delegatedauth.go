@@ -13,6 +13,9 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -50,6 +53,9 @@ const (
 	// minSharedRefreshInterval floors the shortened interval an instance takes after reusing a
 	// nearly-expired shared key, so anchoring can never spin the refresh loop.
 	minSharedRefreshInterval = time.Minute
+	// maxSharedExchangeAttempts bounds how many times an instance re-enters a shared exchange
+	// after the leader it was waiting on had its own context cancelled.
+	maxSharedExchangeAttempts = 3
 )
 
 var (
@@ -107,34 +113,44 @@ type credentialKey struct {
 	fingerprint string
 }
 
-// credentialCell is the shared result of one exchange. The gate serializes the exchange itself,
-// so instances that wake together produce one request rather than one each.
+// credentialCell holds one group's key and the exchange currently producing the next one.
 //
-// It is a one-slot channel rather than a sync.Mutex because the holder keeps it across a network
-// call: a sibling parked on a mutex cannot observe its context being cancelled, which would tie
-// an instance's shutdown — and so replaceInstance, which waits for it — to an unrelated
-// instance's in-flight request. apiKey and fetchedAt are only read or written while holding it.
+// Instances that wake together share a single request: the first becomes the leader and the rest
+// wait on its result rather than queuing their own attempts behind it. Sharing the outcome, and
+// not just the slot, is what keeps a failing endpoint from turning N concurrent refreshes into N
+// sequential ones - at a 30s HTTP timeout, twenty directives queued one behind another would put
+// the last instance ten minutes past due for no extra chance of success.
+//
+// mu guards every field and is never held across the exchange itself.
 type credentialCell struct {
-	gate      chan struct{}
+	mu        sync.Mutex
+	inflight  *exchangeAttempt
 	apiKey    string
 	fetchedAt time.Time
 }
 
-func newCredentialCell() *credentialCell {
-	return &credentialCell{gate: make(chan struct{}, 1)}
+// exchangeAttempt is one in-flight exchange, and the result every instance waiting on it receives.
+// Its fields are written once, before done is closed, and only read afterwards.
+type exchangeAttempt struct {
+	done      chan struct{}
+	apiKey    string
+	fetchedAt time.Time
+	err       error
 }
 
-// acquire takes the cell's exchange slot, giving up if ctx is done first.
-func (c *credentialCell) acquire(ctx context.Context) error {
+// wait blocks until the attempt finishes, giving up if ctx is done first.
+func (a *exchangeAttempt) wait(ctx context.Context) error {
 	select {
-	case c.gate <- struct{}{}:
+	case <-a.done:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 }
 
-func (c *credentialCell) release() { <-c.gate }
+func newCredentialCell() *credentialCell {
+	return &credentialCell{}
+}
 
 // providerFingerprint identifies a provider configuration for credential sharing, and returns
 // "" for a configuration that must not share.
@@ -168,9 +184,34 @@ func (d *delegatedAuthComponent) credentialKeyFor(instance *authInstance) (crede
 	}
 	return credentialKey{
 		orgUUID:     instance.orgUUID,
-		exchangeURL: exchangeURL,
+		exchangeURL: normalizeExchangeURL(exchangeURL),
 		fingerprint: instance.credentialFingerprint,
 	}, true
+}
+
+// normalizeExchangeURL canonicalizes a resolved exchange URL for use as a grouping identity, so
+// that two spellings of one endpoint land on one cell. It is never used for the request itself.
+//
+// An instance registered from a bare DELA[...] directive has no target site, so its URL comes
+// from GetInfraEndpoint, which returns well-known sites in FQDN form with a trailing dot
+// (convert_dd_site_fqdn, on by default). An additional_endpoints instance carries the domain from
+// config, which has no trailing dot. Without this, the agent's primary api_key directive and an
+// additional_endpoints directive for the same org never share - which is the case this whole
+// mechanism exists for.
+func normalizeExchangeURL(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" {
+		return raw
+	}
+	host := strings.ToLower(parsed.Host)
+	if bare, port, splitErr := net.SplitHostPort(host); splitErr == nil {
+		host = net.JoinHostPort(strings.TrimSuffix(bare, "."), port)
+	} else {
+		host = strings.TrimSuffix(host, ".")
+	}
+	parsed.Scheme = strings.ToLower(parsed.Scheme)
+	parsed.Host = host
+	return parsed.String()
 }
 
 type startupRecovery struct {
@@ -273,6 +314,10 @@ type delegatedAuthComponent struct {
 	addInstanceAttempt func(context.Context, delegatedauth.InstanceParams) error
 	// exchangeAPIKey is a seam for tests, which cannot reach the real intake-key endpoint.
 	exchangeAPIKey func(context.Context, *authInstance) (*string, error)
+	// onSharedExchangeWait, when set, is called just before an instance parks on a sibling's
+	// in-flight exchange. A seam for tests that need every waiter queued before releasing the
+	// leader, so they can assert on the join path without sleeping.
+	onSharedExchangeWait func()
 }
 
 // Provides list the provided interfaces from the delegatedauth Component
@@ -836,7 +881,7 @@ func (d *delegatedAuthComponent) fetchSharedAPIKey(ctx context.Context, instance
 	cell := d.credentialCellFor(instance)
 	if cell == nil {
 		// This provider must not share; exchange for this instance alone, as before.
-		return d.exchangeInto(ctx, instance, nil)
+		return d.exchangeAlone(ctx, instance)
 	}
 
 	d.mu.RLock()
@@ -844,30 +889,67 @@ func (d *delegatedAuthComponent) fetchSharedAPIKey(ctx context.Context, instance
 	refreshInterval := instance.refreshInterval
 	d.mu.RUnlock()
 
-	if err := cell.acquire(ctx); err != nil {
-		return "", time.Time{}, err
+	// A leader whose own context is cancelled mid-exchange hands its waiters an error that says
+	// nothing about the endpoint. Rather than charge them a failure for a sibling being removed,
+	// let them take another turn; each pass needs a fresh cancellation, so this cannot spin.
+	for attempt := 0; attempt < maxSharedExchangeAttempts; attempt++ {
+		apiKey, fetchedAt, err, retry := d.exchangeOnceShared(ctx, instance, cell, held, refreshInterval)
+		if !retry {
+			return apiKey, fetchedAt, err
+		}
 	}
-	defer cell.release()
-
-	// Waiting for the gate can take as long as a sibling's request, so re-check cancellation
-	// rather than returning a result this caller no longer wants.
-	if err := ctx.Err(); err != nil {
-		return "", time.Time{}, err
-	}
-
-	// Read while holding the gate: a sibling may have exchanged while this call waited for it.
-	if d.cellSupersedes(cell, held, refreshInterval) {
-		log.Debugf("Reusing delegated API key exchanged %v ago for '%s'",
-			d.componentClock().Now().Sub(cell.fetchedAt), instance.apiKeyConfigKey)
-		return cell.apiKey, cell.fetchedAt, nil
-	}
-
-	return d.exchangeInto(ctx, instance, cell)
+	return "", time.Time{}, errors.New("delegated auth exchange abandoned: shared exchange kept being cancelled")
 }
 
-// exchangeInto performs the exchange and, when cell is non-nil, publishes the result to the
-// group. The caller must hold the cell's gate.
-func (d *delegatedAuthComponent) exchangeInto(ctx context.Context, instance *authInstance, cell *credentialCell) (string, time.Time, error) {
+// exchangeOnceShared performs one pass at obtaining the group's key: reuse what the cell holds,
+// join an exchange already in flight, or lead a new one. retry is true only when a leader's
+// exchange was abandoned because that leader's own context was cancelled.
+func (d *delegatedAuthComponent) exchangeOnceShared(ctx context.Context, instance *authInstance, cell *credentialCell, held time.Time, refreshInterval time.Duration) (apiKey string, fetchedAt time.Time, err error, retry bool) {
+	cell.mu.Lock()
+	if d.cellSupersedes(cell, held, refreshInterval) {
+		key, at := cell.apiKey, cell.fetchedAt
+		cell.mu.Unlock()
+		log.Debugf("Reusing delegated API key exchanged %v ago for '%s'",
+			d.componentClock().Now().Sub(at), instance.apiKeyConfigKey)
+		return key, at, nil, false
+	}
+	if joined := cell.inflight; joined != nil {
+		cell.mu.Unlock()
+		log.Debugf("Waiting on a sibling's in-flight delegated auth exchange for '%s'", instance.apiKeyConfigKey)
+		if d.onSharedExchangeWait != nil {
+			d.onSharedExchangeWait()
+		}
+		if waitErr := joined.wait(ctx); waitErr != nil {
+			return "", time.Time{}, waitErr, false
+		}
+		if joined.err != nil {
+			// Distinguish "the endpoint rejected us", which is this instance's failure too, from
+			// "the leader went away", which is not.
+			return "", time.Time{}, joined.err, ctx.Err() == nil && errors.Is(joined.err, context.Canceled)
+		}
+		return joined.apiKey, joined.fetchedAt, nil, false
+	}
+	lead := &exchangeAttempt{done: make(chan struct{})}
+	cell.inflight = lead
+	cell.mu.Unlock()
+
+	key, at, exchangeErr := d.exchangeAlone(ctx, instance)
+
+	cell.mu.Lock()
+	cell.inflight = nil
+	if exchangeErr == nil {
+		cell.apiKey, cell.fetchedAt = key, at
+	}
+	cell.mu.Unlock()
+
+	lead.apiKey, lead.fetchedAt, lead.err = key, at, exchangeErr
+	close(lead.done)
+
+	return key, at, exchangeErr, false
+}
+
+// exchangeAlone performs the exchange itself, without touching any cell.
+func (d *delegatedAuthComponent) exchangeAlone(ctx context.Context, instance *authInstance) (string, time.Time, error) {
 	apiKey, err := d.exchange(ctx, instance)
 	if err != nil {
 		return "", time.Time{}, err
@@ -875,12 +957,7 @@ func (d *delegatedAuthComponent) exchangeInto(ctx context.Context, instance *aut
 	if apiKey == nil {
 		return "", time.Time{}, errors.New("delegated auth exchange returned no API key")
 	}
-	fetchedAt := d.componentClock().Now()
-	if cell != nil {
-		cell.apiKey = *apiKey
-		cell.fetchedAt = fetchedAt
-	}
-	return *apiKey, fetchedAt, nil
+	return *apiKey, d.componentClock().Now(), nil
 }
 
 // cellSupersedes reports whether the group's key is both newer than the one this instance
@@ -967,16 +1044,19 @@ func (d *delegatedAuthComponent) refreshAndWriteAPIKey(ctx context.Context, inst
 // initialKeyAge is the age of the key the instance already holds, so the first scheduled
 // refresh is anchored the same way later ones are.
 func (d *delegatedAuthComponent) startBackgroundRefresh(instance *authInstance, initialKeyAge time.Duration) {
+	clk := d.componentClock()
+	d.mu.Lock()
+	nextInterval := anchoredInterval(instance.backoff.NextBackOff(), initialKeyAge)
+	instance.nextRefresh = clk.Now().Add(nextInterval)
+	d.mu.Unlock()
+
+	// Driven by the component clock, not time.NewTicker, so the cadence this schedules is
+	// observable in a test alongside the nextRefresh it stamps. Created before the goroutine
+	// starts so that a caller holding a mock clock cannot advance it past the first tick.
+	ticker := clk.Ticker(nextInterval)
+
 	go func() {
 		defer close(instance.done)
-
-		clk := d.componentClock()
-		d.mu.Lock()
-		nextInterval := anchoredInterval(instance.backoff.NextBackOff(), initialKeyAge)
-		instance.nextRefresh = clk.Now().Add(nextInterval)
-		d.mu.Unlock()
-
-		ticker := time.NewTicker(nextInterval)
 		defer ticker.Stop()
 
 		for {

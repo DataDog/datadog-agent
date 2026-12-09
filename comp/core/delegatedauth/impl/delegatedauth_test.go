@@ -2797,50 +2797,109 @@ func TestSharedCredentialStillWritesBackToEveryInstanceSlot(t *testing.T) {
 	assert.Equal(t, "key-1", mockConfig.GetString("apm_config.api_key"))
 }
 
-func TestSharedCredentialConcurrentSiblingsExchangeOnce(t *testing.T) {
-	comp, _, calls := newSharedCredentialComponent(t)
+// runSiblingsAgainstHeldExchange starts one leader whose exchange blocks, parks siblings-1
+// waiters on it, and only then releases the leader. It returns the number of exchanges actually
+// performed plus each caller's key and error, ordered by slot. Every waiter is queued before the
+// leader returns, so the result says something about the join path rather than about goroutine
+// scheduling.
+func runSiblingsAgainstHeldExchange(t *testing.T, comp *delegatedAuthComponent, siblings int, result func(*authInstance) (*string, error)) (int, []string, []error) {
+	t.Helper()
 	awsConfig := awsTestConfig()
 
+	entered := make(chan struct{})
 	release := make(chan struct{})
-	entered := make(chan struct{}, 1)
-	exchange := comp.exchangeAPIKey
-	comp.exchangeAPIKey = func(ctx context.Context, instance *authInstance) (*string, error) {
-		select {
-		case entered <- struct{}{}:
-			<-release // hold the gate until every sibling is queued behind it
-		default:
-		}
-		return exchange(ctx, instance)
+	var once sync.Once
+	var callMu sync.Mutex
+	calls := 0
+	comp.exchangeAPIKey = func(_ context.Context, instance *authInstance) (*string, error) {
+		callMu.Lock()
+		calls++
+		callMu.Unlock()
+		once.Do(func() { close(entered) })
+		<-release
+		return result(instance)
 	}
 
-	const siblings = 8
+	var queued sync.WaitGroup
+	queued.Add(siblings - 1)
+	comp.onSharedExchangeWait = queued.Done
+
 	keys := make([]string, siblings)
+	errs := make([]error, siblings)
 	var wg sync.WaitGroup
-	for i := range siblings {
+
+	leader := sharedTestInstance("slot-0", awsConfig, "org-a", sharedTestSite)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		keys[0], _, errs[0] = comp.fetchSharedAPIKey(context.Background(), leader)
+	}()
+	<-entered // the leader is inside the exchange, so the rest must join it
+
+	for i := 1; i < siblings; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			instance := sharedTestInstance(fmt.Sprintf("slot-%d", i), awsConfig, "org-a", sharedTestSite)
-			key, _, err := comp.fetchSharedAPIKey(context.Background(), instance)
-			assert.NoError(t, err)
-			keys[i] = key
+			keys[i], _, errs[i] = comp.fetchSharedAPIKey(context.Background(), instance)
 		}()
 	}
 
-	<-entered
+	queued.Wait() // every waiter is parked on the leader's attempt
 	close(release)
 	wg.Wait()
 
-	assert.Equal(t, 1, *calls, "siblings racing on the cell must produce one request, not one each")
+	callMu.Lock()
+	defer callMu.Unlock()
+	return calls, keys, errs
+}
+
+func TestSharedCredentialConcurrentSiblingsExchangeOnce(t *testing.T) {
+	comp, _, _ := newSharedCredentialComponent(t)
+
+	const siblings = 8
+	calls, keys, errs := runSiblingsAgainstHeldExchange(t, comp, siblings, func(*authInstance) (*string, error) {
+		key := "key-1"
+		return &key, nil
+	})
+
+	assert.Equal(t, 1, calls, "siblings racing on the cell must produce one request, not one each")
 	for i := range siblings {
-		assert.Equal(t, "key-1", keys[i])
+		require.NoError(t, errs[i])
+		assert.Equal(t, "key-1", keys[i], "every sibling receives the leader's key")
+	}
+}
+
+func TestSharedCredentialSiblingsShareOneFailedExchange(t *testing.T) {
+	// Failures are not cached, so a waiter cannot fall back on a stored key. If waiters queued
+	// for their own turn instead of sharing the leader's outcome, an intake outage would turn N
+	// concurrent refreshes into N sequential requests - at a 30s timeout, the last of twenty
+	// instances would finish ten minutes past due, for no extra chance of success.
+	comp, _, _ := newSharedCredentialComponent(t)
+	intakeDown := errors.New("intake unavailable")
+
+	const siblings = 8
+	calls, _, errs := runSiblingsAgainstHeldExchange(t, comp, siblings, func(*authInstance) (*string, error) {
+		return nil, intakeDown
+	})
+
+	assert.Equal(t, 1, calls, "a failing exchange must be shared, not retried once per sibling")
+	for i := range siblings {
+		assert.ErrorIs(t, errs[i], intakeDown, "every sibling learns the exchange failed")
+	}
+
+	comp.credentialsMu.Lock()
+	defer comp.credentialsMu.Unlock()
+	for _, cell := range comp.credentials {
+		assert.Empty(t, cell.apiKey, "a failed exchange must not populate the cell")
+		assert.Nil(t, cell.inflight, "the attempt must be cleared once it finishes")
 	}
 }
 
 func TestSharedCredentialWaitHonoursContextCancellation(t *testing.T) {
-	// The gate is held across the network exchange, so a sibling can wait on it for as long as
-	// that request takes. It must still observe its own context being cancelled, otherwise an
-	// instance being replaced would block on an unrelated instance's in-flight request.
+	// A waiter can be parked on the leader's exchange for as long as that request takes. It must
+	// still observe its own context being cancelled, otherwise an instance being replaced would
+	// block on an unrelated instance's in-flight request.
 	comp, _, _ := newSharedCredentialComponent(t)
 	awsConfig := awsTestConfig()
 
@@ -2946,4 +3005,86 @@ func TestSharedCredentialRejectsAnExchangeThatReturnsNoKey(t *testing.T) {
 	_, _, err := comp.fetchSharedAPIKey(context.Background(),
 		sharedTestInstance("a", awsTestConfig(), "org-a", sharedTestSite))
 	require.ErrorContains(t, err, "no API key")
+}
+
+func TestNormalizeExchangeURL(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{
+			// GetInfraEndpoint returns well-known sites as FQDNs; an additional_endpoints
+			// domain never has the trailing dot. Both name the same endpoint.
+			"FQDN trailing dot is dropped",
+			"https://api.datadoghq.com./api/v2/intake-key",
+			"https://api.datadoghq.com/api/v2/intake-key",
+		},
+		{"bare host is unchanged", "https://api.datadoghq.com/api/v2/intake-key", "https://api.datadoghq.com/api/v2/intake-key"},
+		{"host case is folded", "https://API.Datadoghq.COM/api/v2/intake-key", "https://api.datadoghq.com/api/v2/intake-key"},
+		{"port is preserved while the dot goes", "https://api.datadoghq.com.:8443/api/v2/intake-key", "https://api.datadoghq.com:8443/api/v2/intake-key"},
+		{"a value that is not a URL is passed through", "not-a-url", "not-a-url"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, normalizeExchangeURL(tc.raw))
+		})
+	}
+}
+
+func TestSharedCredentialGroupsFQDNAndBareHostForOneSite(t *testing.T) {
+	// An agent dual-shipping to one org registers its primary api_key directive with no target
+	// site, so that instance's URL comes from GetInfraEndpoint in FQDN form, while every
+	// additional_endpoints directive carries the dotless domain from config. Grouping on the raw
+	// resolved URL would put them in separate cells and collapse nothing at all.
+	comp, _, calls := newSharedCredentialComponent(t)
+	awsConfig := awsTestConfig()
+
+	for _, target := range []string{
+		"https://agent.datadoghq.com.",
+		"https://agent.datadoghq.com",
+	} {
+		key, _, err := comp.fetchSharedAPIKey(context.Background(),
+			sharedTestInstance(target, awsConfig, "org-a", target))
+		require.NoError(t, err)
+		assert.Equal(t, "key-1", key)
+	}
+
+	assert.Equal(t, 1, *calls, "a trailing-dot FQDN and its bare host are the same endpoint")
+	assert.Len(t, comp.credentials, 1)
+}
+
+func TestStartBackgroundRefreshFiresOnTheAnchoredInterval(t *testing.T) {
+	// The refresh loop is driven by the component clock, so the interval it actually waits can
+	// be asserted rather than inferred from anchoredInterval in isolation. An instance holding a
+	// 50-minute-old key must come due ~10 minutes out (the jittered hour, less the key's age);
+	// unanchored it would wait the full 54-66 minutes and let the key reach nearly two hours.
+	comp, mockClock, _ := newSharedCredentialComponent(t)
+	exchanged := make(chan struct{}, 1)
+	comp.exchangeAPIKey = func(context.Context, *authInstance) (*string, error) {
+		key := "key-refreshed"
+		select {
+		case exchanged <- struct{}{}:
+		default:
+		}
+		return &key, nil
+	}
+
+	instance := sharedTestInstance("api_key", awsTestConfig(), "org-a", sharedTestSite)
+	instance.refreshCtx, instance.refreshCancel = context.WithCancel(context.Background())
+	defer instance.refreshCancel()
+
+	comp.startBackgroundRefresh(instance, 50*time.Minute)
+
+	comp.mu.RLock()
+	firstRefresh := instance.nextRefresh.Sub(mockClock.Now())
+	comp.mu.RUnlock()
+	assert.Greater(t, firstRefresh, 3*time.Minute, "jitter floor: 54m interval less a 50m key")
+	assert.Less(t, firstRefresh, 17*time.Minute, "jitter ceiling: 66m interval less a 50m key")
+
+	mockClock.Add(20 * time.Minute)
+	select {
+	case <-exchanged:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the anchored refresh did not fire within 20 minutes of mock time")
+	}
 }
