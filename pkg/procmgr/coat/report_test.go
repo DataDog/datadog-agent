@@ -93,22 +93,24 @@ func TestReportSetsDaemonServiceStateWhenConnectFails(t *testing.T) {
 
 // The notes are the only thing in the report that tells a reader where to look when a process will
 // not start, so they must not name an artifact this platform never produces. The daemon writes its
-// own log to logs/dd-procmgr.log on every platform, which the flare collects when the Agent logs to
-// its default directory. Its stdout, and the output of the processes it supervises, goes to
-// logs/launchd_procmgr.log on macOS and to the journal on Linux. The flare cannot read the journal
-// as dd-agent, so the journal is named as a command to run.
+// own log to logs/dd-procmgr.log on Linux, which the flare collects when the Agent logs to its
+// default directory. On macOS it writes no file by default: its stdout, and the output of the
+// processes it supervises, goes to logs/launchd_procmgr.log. The flare cannot read the journal as
+// dd-agent, so the journal is named as a command to run.
 func TestReportNotesPointAtALogThisPlatformActuallyHas(t *testing.T) {
 	notes := strings.Join(reportNotes(), "\n")
 
 	require.Contains(t, notes, daemonLogLocation(),
 		"the notes must name where the daemon log can be read on this platform")
-	assert.Contains(t, notes, "dd-procmgr.log",
-		"the daemon writes this file on every platform")
 
 	if runtime.GOOS == "darwin" {
 		assert.Contains(t, notes, "launchd_procmgr.log",
-			"the LaunchDaemon captures the daemon's stdout, which is where the reason is if the file could not be opened")
+			"the LaunchDaemon captures the daemon's own log, since the daemon writes no file on macOS")
+		assert.NotContains(t, notes, "dd-procmgr.log",
+			"the daemon writes no dd-procmgr.log on macOS, so naming it sends support to a missing file")
 	} else {
+		assert.Contains(t, notes, "dd-procmgr.log",
+			"the daemon writes this file on Linux")
 		assert.NotContains(t, notes, "launchd_procmgr.log",
 			"there is no LaunchDaemon on this platform, so pointing support at its log sends them nowhere")
 	}

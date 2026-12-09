@@ -24,13 +24,12 @@ func procmgrConfigPath(installRoot, configFile string) string {
 
 // daemonLogLocation names where dd-procmgrd's own log can be read.
 //
-// Like the Windows service, the Unix daemon appends its own log lines to dd-procmgr.log in the
-// Agent's default log directory (/var/log/datadog on Linux, the install directory's logs on
-// macOS). The flare's log directory sweep collects the directories the Agent logs to, so the file
-// is in the flare only when the Agent logs to the default one: a custom log_file or
-// DD_COMMON_ROOT leaves it out, which the note says rather than promise it. The file is also absent
-// when disable_file_logging is set, and elsewhere when DD_PM_LOG_FILE moves it, which the note says
-// too.
+// On Linux the Unix daemon appends its own log lines to dd-procmgr.log in /var/log/datadog. The
+// flare's log directory sweep collects the directories the Agent logs to, so the file is in the
+// flare only when the Agent logs to the default one: a custom log_file or DD_COMMON_ROOT leaves it
+// out, which the note says rather than promise it. The file is also absent when disable_file_logging
+// is set, and when DD_PM_LOG_FILE moves it, which the note says too. On macOS the daemon writes no
+// file by default, so its lines go to the LaunchDaemon's stdout (see below).
 //
 // The daemon's stdout is a different stream. The daemon still writes its lines there unless
 // log_to_console is off, and always when the file could not be used. The output of the processes it
@@ -45,12 +44,12 @@ func procmgrConfigPath(installRoot, configFile string) string {
 // or a permission error, which misleads a reader as surely as a path that does not exist. There is
 // no journal on macOS, so only the files are named there.
 func daemonLogLocation() string {
-	const file = "logs/dd-procmgr.log for the daemon's own log (in this flare when the Agent logs to its default directory, and absent when disable_file_logging is set or, elsewhere, when DD_PM_LOG_FILE moves it)"
+	const file = "logs/dd-procmgr.log for the daemon's own log (in this flare when the Agent logs to its default directory, and absent when disable_file_logging is set or when DD_PM_LOG_FILE moves it)"
 	switch runtime.GOOS {
 	case "linux":
 		return file + ", and, on systemd hosts, the journal for the output of the supervised processes and any fallback output, via: journalctl -u datadog-agent-procmgr (or -exp for the experiment unit)"
 	case "darwin":
-		return file + ", and logs/launchd_procmgr.log for the output of the supervised processes and any fallback output"
+		return "logs/launchd_procmgr.log for the daemon's own log, the output of the supervised processes and any fallback output"
 	}
 	return file
 }
