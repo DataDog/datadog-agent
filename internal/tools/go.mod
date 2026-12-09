@@ -203,7 +203,7 @@ require (
 	github.com/nishanths/exhaustive v0.15.0 // indirect
 	github.com/nishanths/predeclared v0.3.0 // indirect
 	github.com/nunnatsa/ginkgolinter v0.24.0 // indirect
-	github.com/onsi/ginkgo/v2 v2.34.0 // indirect
+	github.com/onsi/ginkgo/v2 v2.35.0 // indirect
 	github.com/onsi/gomega v1.44.0 // indirect
 	github.com/otiai10/copy v1.14.1 // indirect
 	github.com/pandatix/go-abnf v0.5.5 // indirect

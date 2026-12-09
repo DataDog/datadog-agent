@@ -27,6 +27,9 @@ func RunProviders(ctx context.Context, logger log.Component, fb flarebuilder.Fla
 	var wg sync.WaitGroup
 
 	for _, p := range providers {
+		if p == nil {
+			continue
+		}
 		timeout := max(providerTimeout, p.Timeout(fb))
 		providerName := runtime.FuncForPC(reflect.ValueOf(p.Callback).Pointer()).Name()
 		logger.Infof("Running flare provider %s with timeout %s", providerName, timeout)
