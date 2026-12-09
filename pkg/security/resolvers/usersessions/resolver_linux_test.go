@@ -9,6 +9,8 @@
 package usersessions
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	lru "github.com/hashicorp/golang-lru/v2"
@@ -146,5 +148,103 @@ func Test_SSHSessionUnresolved(t *testing.T) {
 		assert.False(t, resolver.IsSSHSessionUnresolved(key), "a parsed session must not be flagged anymore")
 		_, ok = resolver.GetSSHSession(key)
 		assert.True(t, ok, "a parsed session must be resolved")
+	})
+}
+
+var errSegmentNotFound = errors.New("segment not found")
+
+// fakeSessionsMap mimics the user_sessions eBPF map and records the cursors read
+type fakeSessionsMap struct {
+	segments map[UserSessionKey][]byte
+	cursors  []byte
+}
+
+func newFakeSessionsMap() *fakeSessionsMap {
+	return &fakeSessionsMap{segments: make(map[UserSessionKey][]byte)}
+}
+
+func (m *fakeSessionsMap) add(id uint64, cursor byte, payload string) {
+	data := make([]byte, 256)
+	data[0] = byte(usersession.UserSessionTypeK8S)
+	copy(data[1:240], payload)
+	m.segments[UserSessionKey{ID: id, Cursor: cursor}] = data
+}
+
+func (m *fakeSessionsMap) Lookup(key, valueOut interface{}) error {
+	// keep the test finite if the reader never stops on its own
+	if len(m.cursors) >= 1024 {
+		return errSegmentNotFound
+	}
+	k := *key.(*UserSessionKey)
+	m.cursors = append(m.cursors, k.Cursor)
+	data, ok := m.segments[k]
+	if !ok {
+		return errSegmentNotFound
+	}
+	return valueOut.(*UserSessionData).UnmarshalBinary(data)
+}
+
+func newTestK8SResolver(t *testing.T, m *fakeSessionsMap) *Resolver {
+	resolver, err := NewResolver(64, false)
+	require.NoError(t, err)
+	resolver.userSessionsMap = m
+	return resolver
+}
+
+func Test_ResolveK8SUserSession(t *testing.T) {
+	const id = uint64(42)
+
+	t.Run("segments are concatenated", func(t *testing.T) {
+		m := newFakeSessionsMap()
+		m.add(id, 1, `{"username":"ali`)
+		m.add(id, 2, `ce","uid":"1234","gro`)
+		m.add(id, 3, `ups":["dev","ops"]}`)
+		resolver := newTestK8SResolver(t, m)
+
+		ctx := resolver.ResolveK8SUserSession(id)
+		require.NotNil(t, ctx)
+		assert.Equal(t, "alice", ctx.K8SUsername)
+		assert.Equal(t, "1234", ctx.K8SUID)
+		assert.Equal(t, []string{"dev", "ops"}, ctx.K8SGroups)
+		assert.True(t, ctx.K8SResolved)
+		assert.Equal(t, []byte{1, 2, 3, 4}, m.cursors)
+
+		assert.Same(t, ctx, resolver.ResolveK8SUserSession(id), "resolved session must be cached")
+		assert.Len(t, m.cursors, 4, "cached session must not be read again")
+	})
+
+	t.Run("unknown session", func(t *testing.T) {
+		m := newFakeSessionsMap()
+		resolver := newTestK8SResolver(t, m)
+
+		assert.Nil(t, resolver.ResolveK8SUserSession(id))
+		assert.Equal(t, []byte{1}, m.cursors)
+	})
+
+	t.Run("every cursor value present", func(t *testing.T) {
+		m := newFakeSessionsMap()
+		for cursor := 0; cursor <= 255; cursor++ {
+			m.add(id, byte(cursor), strings.Repeat("A", 239))
+		}
+		resolver := newTestK8SResolver(t, m)
+
+		assert.Nil(t, resolver.ResolveK8SUserSession(id))
+		assert.Len(t, m.cursors, 255, "each cursor from 1 to 255 must be read once")
+		assert.NotContains(t, m.cursors, byte(0))
+	})
+
+	t.Run("last segment at cursor 255", func(t *testing.T) {
+		m := newFakeSessionsMap()
+		m.add(id, 0, `"unexpected"`)
+		for cursor := 1; cursor < 255; cursor++ {
+			m.add(id, byte(cursor), " ")
+		}
+		m.add(id, 255, `{"username":"alice"}`)
+		resolver := newTestK8SResolver(t, m)
+
+		ctx := resolver.ResolveK8SUserSession(id)
+		require.NotNil(t, ctx)
+		assert.Equal(t, "alice", ctx.K8SUsername)
+		assert.Len(t, m.cursors, 255)
 	})
 }

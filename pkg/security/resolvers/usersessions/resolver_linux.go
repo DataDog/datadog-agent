@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"math/rand/v2"
 	"net"
 	"os"
@@ -23,7 +24,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/cilium/ebpf"
 	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/hashicorp/golang-lru/v2/simplelru"
 
@@ -99,12 +99,16 @@ type SSHSessionValue struct {
 	unresolved bool
 }
 
+type sessionsMap interface {
+	Lookup(key, valueOut interface{}) error
+}
+
 // Resolver is used to resolve the user sessions context
 type Resolver struct {
 	sync.RWMutex
 	k8suserSessions *simplelru.LRU[uint64, *model.K8SSessionContext]
 
-	userSessionsMap *ebpf.Map
+	userSessionsMap sessionsMap
 
 	sshEnabled       bool
 	sshLogReader     *incrementalFileReader
@@ -169,30 +173,35 @@ func (r *Resolver) ResolveK8SUserSession(id uint64) *model.K8SSessionContext {
 	}
 
 	// lookup the session in kernel space
-	key := UserSessionKey{
-		ID:     id,
-		Cursor: 1,
+	var (
+		rawData     strings.Builder
+		sessionType usersession.Type
+		found       bool
+	)
+	key := UserSessionKey{ID: id}
+	// stop before the cursor wraps around so that each segment is read at most once
+	for cursor := 1; cursor <= math.MaxUint8; cursor++ {
+		key.Cursor = byte(cursor)
+		var segment UserSessionData
+		if err := r.userSessionsMap.Lookup(&key, &segment); err != nil {
+			break
+		}
+		found = true
+		sessionType = segment.SessionType
+		rawData.WriteString(segment.RawData)
 	}
-
-	value := UserSessionData{}
-	err := r.userSessionsMap.Lookup(&key, &value)
-	for err == nil {
-		key.Cursor++
-		err = r.userSessionsMap.Lookup(&key, &value)
-	}
-	if key.Cursor == 1 && err != nil {
+	if !found {
 		// the session doesn't exist, leave now
 		return nil
 	}
-	sessionType := int(value.SessionType)
-	if sessionType != int(usersession.UserSessionTypeK8S) {
+	if sessionType != usersession.UserSessionTypeK8S {
 		seclog.Debugf("session %d is not a k8s session: %v", id, sessionType)
 	}
 	ctx := &model.K8SSessionContext{
 		K8SSessionID: id,
 	}
 	// parse the content of the user session context
-	err = json.Unmarshal([]byte(value.RawData), ctx)
+	err := json.Unmarshal([]byte(rawData.String()), ctx)
 	if err != nil {
 		seclog.Debugf("failed to parse user session data: %v", err)
 		return nil
