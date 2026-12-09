@@ -24,6 +24,7 @@ copy_to_directory(
     include_external_repositories = ["*"],
     root_paths = ["build"],
     target_compatible_with = ["@platforms//os:windows"],
+    visibility = ["//deps/cryptography:__pkg__"],
 )
 
 py_test(
