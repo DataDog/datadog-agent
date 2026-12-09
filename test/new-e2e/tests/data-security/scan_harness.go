@@ -6,16 +6,20 @@
 package datasecurity
 
 import (
+	"encoding/json"
+	"fmt"
 	"io/fs"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/sds"
+	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/testcommon/check"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client/agentclient"
@@ -188,4 +192,104 @@ func comparableSDSResult(p *sds.SdsResultPayload) *sds.SdsResultPayload {
 		}
 	}
 	return out
+}
+
+// rcSuite is a provisioned Remote Config suite.
+type rcSuite interface {
+	scanSuite
+	Run(name string, subtest func()) bool
+}
+
+// clearRCConfigs drops RC configs left by a previous run (reused stack).
+func clearRCConfigs(t *testing.T, fakeintake *components.FakeIntake) {
+	fi := fakeintake.Client()
+	configs, err := fi.RCListConfigs()
+	require.NoError(t, err)
+	for _, c := range configs {
+		require.NoError(t, fi.RCDeleteConfig(fmt.Sprintf("%s/%s/%s/%s", c.OrgID, c.Product, c.ConfigID, c.ConfigName)))
+	}
+}
+
+// runRCScenarios pushes each scenario through Remote Config and checks the apply state the
+// agent reports and the SDS results that reach fakeintake.
+func runRCScenarios(s rcSuite, engine scanEngine) {
+	t := s.T()
+	agent, fakeintake := s.scanTargets()
+	fi := fakeintake.Client()
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		assert.NoError(c, fi.GetServerHealth())
+	}, 5*time.Minute, 20*time.Second, "timed out waiting for fakeintake to be healthy")
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		assert.True(c, agent.Client.IsReady())
+	}, 2*time.Minute, 5*time.Second, "timed out waiting for the agent to be ready")
+
+	// The provider subscribes to the product only once a postgres integration is configured.
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		assert.Contains(c, agent.Client.RemoteConfig(), fmt.Sprintf("products:%q", state.ProductDataSecurityDBScanTasks))
+	}, 2*time.Minute, 5*time.Second, "timed out waiting for the agent to subscribe to the data security RC product")
+
+	// Polls is cumulative on a reused stack: wait for it to grow instead of for it to be non-zero.
+	before, err := fi.RCStats()
+	require.NoError(t, err)
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		stats, err := fi.RCStats()
+		require.NoError(c, err)
+		assert.Greater(c, stats.Polls, before.Polls, "agent did not poll fakeintake Remote Config")
+	}, 2*time.Minute, 5*time.Second, "timed out waiting for the agent to poll Remote Config")
+
+	for _, sc := range loadRCScenarios(t, engine) {
+		s.Run(sc.Name, func() {
+			t := s.T()
+			payload, err := json.Marshal(sc.RC)
+			require.NoError(t, err)
+			applyState, ok := rcApplyStates[sc.ApplyState]
+			require.True(t, ok, "unknown apply_state %q", sc.ApplyState)
+
+			id := fmt.Sprintf("e2e-datasec-%s-%s", sc.Name, uuid.NewString())
+			require.NoError(t, fi.RCAddConfig("", state.ProductDataSecurityDBScanTasks, id, "scan-task", payload))
+
+			pattern := fmt.Sprintf(`config_states:\{id:%q[^}]*apply_state:%d`, id, applyState)
+			if sc.ApplyError != "" {
+				pattern += `[^}]*apply_error:".*` + sc.ApplyError
+			}
+			assert.EventuallyWithT(t, func(c *assert.CollectT) {
+				assert.Regexp(c, pattern, agent.Client.RemoteConfig())
+			}, 3*time.Minute, 5*time.Second)
+
+			if len(sc.Expected) == 0 {
+				return // rejected task: nothing is scanned
+			}
+			assert.EventuallyWithT(t, func(c *assert.CollectT) {
+				payloads, err := fi.GetSDSResults()
+				require.NoError(c, err)
+				got := sdsResultsBySubTask(aggregatorSDSResults(payloads))
+				for subTaskID, want := range sdsResultsBySubTask(sc.expectedResults(t)) {
+					assertSDSResultsEqual(c, sc.Name, subTaskID, want, got[subTaskID])
+				}
+			}, 3*time.Minute, 10*time.Second)
+			if sc.Flare != nil {
+				assertFlareScrubbed(t, agent, fakeintake, *sc.Flare)
+			}
+		})
+	}
+}
+
+func assertFlareScrubbed(t *testing.T, agent *components.RemoteHostAgent, fakeintake *components.FakeIntake, expected flareExpectation) {
+	_, err := agent.Client.FlareWithError(
+		agentclient.WithArgs([]string{"--email", "e2e@test.com", "--send"}),
+	)
+	require.NoError(t, err)
+
+	flare, err := fakeintake.Client().GetLatestFlare()
+	require.NoError(t, err)
+	configCheck, err := flare.GetFileContent("config-check.log")
+	require.NoError(t, err)
+	for _, value := range expected.Absent {
+		assert.NotContains(t, configCheck, value)
+	}
+	for _, value := range expected.Present {
+		assert.Contains(t, configCheck, value)
+	}
 }

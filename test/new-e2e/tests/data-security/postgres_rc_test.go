@@ -6,19 +6,11 @@
 package datasecurity
 
 import (
-	"encoding/json"
-	"fmt"
 	"testing"
-	"time"
 
-	"github.com/google/uuid"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
-
-	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agentparams"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client/agentclient"
 )
 
 // The scan task carries no connection: the provider resolves it from the postgres integration
@@ -46,93 +38,14 @@ func TestDataSecurityPostgresScanRC(t *testing.T) {
 // SetupSuite drops RC configs left by a previous run (reused stack).
 func (s *postgresRCSuite) SetupSuite() {
 	s.BaseSuite.SetupSuite()
-	fi := s.Env().FakeIntake.Client()
-	configs, err := fi.RCListConfigs()
-	require.NoError(s.T(), err)
-	for _, c := range configs {
-		require.NoError(s.T(), fi.RCDeleteConfig(fmt.Sprintf("%s/%s/%s/%s", c.OrgID, c.Product, c.ConfigID, c.ConfigName)))
-	}
+	clearRCConfigs(s.T(), s.Env().FakeIntake)
 }
 
-// TestRCScenarios pushes each scenario through Remote Config and checks the apply state the
-// agent reports and the SDS results that reach fakeintake.
+// TestRCScenarios runs the scenarios in fixtures/postgres/rc/scenarios.
 func (s *postgresRCSuite) TestRCScenarios() {
-	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
-		assert.NoError(c, s.Env().FakeIntake.Client().GetServerHealth())
-	}, 5*time.Minute, 20*time.Second, "timed out waiting for fakeintake to be healthy")
-
-	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
-		assert.True(c, s.Env().Agent.Client.IsReady())
-	}, 2*time.Minute, 5*time.Second, "timed out waiting for the agent to be ready")
-
-	// The provider subscribes to the product only once a postgres integration is configured.
-	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
-		assert.Contains(c, s.Env().Agent.Client.RemoteConfig(), fmt.Sprintf("products:%q", state.ProductDataSecurityDBScanTasks))
-	}, 2*time.Minute, 5*time.Second, "timed out waiting for the agent to subscribe to the data security RC product")
-
-	// Polls is cumulative on a reused stack: wait for it to grow instead of for it to be non-zero.
-	before, err := s.Env().FakeIntake.Client().RCStats()
-	require.NoError(s.T(), err)
-	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
-		stats, err := s.Env().FakeIntake.Client().RCStats()
-		require.NoError(c, err)
-		assert.Greater(c, stats.Polls, before.Polls, "agent did not poll fakeintake Remote Config")
-	}, 2*time.Minute, 5*time.Second, "timed out waiting for the agent to poll Remote Config")
-
-	for _, sc := range loadRCScenarios(s.T(), postgresEngine) {
-		s.Run(sc.Name, func() {
-			payload, err := json.Marshal(sc.RC)
-			require.NoError(s.T(), err)
-			applyState, ok := rcApplyStates[sc.ApplyState]
-			require.True(s.T(), ok, "unknown apply_state %q", sc.ApplyState)
-
-			id := fmt.Sprintf("e2e-datasec-%s-%s", sc.Name, uuid.NewString())
-			fi := s.Env().FakeIntake.Client()
-			require.NoError(s.T(), fi.RCAddConfig("", state.ProductDataSecurityDBScanTasks, id, "scan-task", payload))
-
-			pattern := fmt.Sprintf(`config_states:\{id:%q[^}]*apply_state:%d`, id, applyState)
-			if sc.ApplyError != "" {
-				pattern += `[^}]*apply_error:".*` + sc.ApplyError
-			}
-			s.EventuallyWithT(func(c *assert.CollectT) {
-				assert.Regexp(c, pattern, s.Env().Agent.Client.RemoteConfig())
-			}, 3*time.Minute, 5*time.Second)
-
-			if len(sc.Expected) == 0 {
-				return // rejected task: nothing is scanned
-			}
-			s.EventuallyWithT(func(c *assert.CollectT) {
-				payloads, err := fi.GetSDSResults()
-				require.NoError(c, err)
-				got := sdsResultsBySubTask(aggregatorSDSResults(payloads))
-				for subTaskID, want := range sdsResultsBySubTask(sc.expectedResults(s.T())) {
-					assertSDSResultsEqual(c, sc.Name, subTaskID, want, got[subTaskID])
-				}
-			}, 3*time.Minute, 10*time.Second)
-			if sc.Flare != nil {
-				s.assertFlareScrubbed(*sc.Flare)
-			}
-		})
-	}
+	runRCScenarios(s, postgresEngine)
 }
 
-func (s *postgresRCSuite) assertFlareScrubbed(expected flareExpectation) {
-	t := s.T()
-	fi := s.Env().FakeIntake.Client()
-
-	_, err := s.Env().Agent.Client.FlareWithError(
-		agentclient.WithArgs([]string{"--email", "e2e@test.com", "--send"}),
-	)
-	require.NoError(t, err)
-
-	flare, err := fi.GetLatestFlare()
-	require.NoError(t, err)
-	configCheck, err := flare.GetFileContent("config-check.log")
-	require.NoError(t, err)
-	for _, value := range expected.Absent {
-		assert.NotContains(t, configCheck, value)
-	}
-	for _, value := range expected.Present {
-		assert.Contains(t, configCheck, value)
-	}
+func (s *postgresRCSuite) scanTargets() (*components.RemoteHostAgent, *components.FakeIntake) {
+	return s.Env().Agent, s.Env().FakeIntake
 }
