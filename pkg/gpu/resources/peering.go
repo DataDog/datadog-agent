@@ -9,6 +9,7 @@ package resources
 
 import (
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
 
 	"github.com/DataDog/datadog-agent/pkg/gpu/safenvml"
+	"github.com/DataDog/datadog-agent/pkg/gpu/topology/nvswitchproc"
 	gpuutil "github.com/DataDog/datadog-agent/pkg/util/gpu"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
@@ -23,6 +25,7 @@ import (
 // Peering is the NVLink and P2P peering of one GPU, in the shape published in gpu_device.
 type Peering struct {
 	GPUPeers          []GPUPeer
+	SwitchConnections []SwitchConnection
 	UnresolvedNVLinks []UnresolvedNVLink
 }
 
@@ -31,6 +34,7 @@ type nvlinkPort struct {
 	link       int
 	remoteType string // gpu, switch, other or unknown, as in the contract
 	remoteBDF  string // normalized; a locator, never an identity
+	remotePort *int32 // switch-side port; trusted only when remoteBDF is non-empty
 	version    string
 }
 
@@ -38,14 +42,18 @@ type nvlinkPort struct {
 // Peering is static, so the scan is O(ports*GPUs + GPUs²) NVML calls that run at most once per
 // interval, or when the set of GPUs changes, never on every collection.
 type PeeringScanner struct {
-	interval time.Duration
-	lastScan time.Time
-	scanned  map[string]Peering // by lowercase UUID; one entry per GPU of the last scan
+	interval   time.Duration
+	lastScan   time.Time
+	scanned    map[string]Peering // by lowercase UUID; one entry per GPU of the last scan
+	switchesFn func() ([]nvswitchproc.Switch, error)
 }
 
 // NewPeeringScanner creates a scanner that rescans at most once per interval.
 func NewPeeringScanner(interval time.Duration) *PeeringScanner {
-	return &PeeringScanner{interval: interval}
+	return &PeeringScanner{
+		interval:   interval,
+		switchesFn: nvswitchproc.Read,
+	}
 }
 
 // Scan returns the peering of each physical GPU, keyed by lowercase UUID. It returns the
@@ -67,11 +75,25 @@ func (s *PeeringScanner) Scan(now time.Time, devices []safenvml.Device) map[stri
 	if !sameGPUs || now.Sub(s.lastScan) >= s.interval {
 		scanned := make(map[string]Peering, len(physical))
 		var failed []error
+		var switchByBDF map[string]string
+		if s.switchesFn != nil {
+			switches, err := s.switchesFn()
+			if err != nil {
+				failed = append(failed, err)
+			} else {
+				switchByBDF = make(map[string]string, len(switches))
+				for _, sw := range switches {
+					if sw.PCIBusID != "" && sw.UUID != "" {
+						switchByBDF[strings.ToLower(sw.PCIBusID)] = strings.ToLower(sw.UUID)
+					}
+				}
+			}
+		}
 		for _, device := range physical {
 			uuid := strings.ToLower(device.UUID)
 			ports, portErrs := scanPorts(device)
 			p2p, p2pErrs := scanP2P(device, physical)
-			scanned[uuid] = buildPeering(uuid, ports, p2p, byBDF)
+			scanned[uuid] = buildPeering(uuid, ports, p2p, byBDF, switchByBDF)
 			failed = append(append(failed, portErrs...), p2pErrs...)
 		}
 		s.scanned, s.lastScan = scanned, now
@@ -109,6 +131,7 @@ func failure(errs []error, err error) []error {
 func scanPorts(device *safenvml.PhysicalDevice) ([]nvlinkPort, []error) {
 	var ports []nvlinkPort
 	var errs []error
+	var withRemoteBDF []int
 	for link := range device.NVLinkLinkCount {
 		deviceType, err := device.GetNvLinkRemoteDeviceType(link)
 		if err != nil {
@@ -128,9 +151,55 @@ func scanPorts(device *safenvml.PhysicalDevice) ([]nvlinkPort, []error) {
 		} else {
 			errs = failure(errs, err)
 		}
+		if port.remoteBDF != "" {
+			withRemoteBDF = append(withRemoteBDF, len(ports))
+		}
 		ports = append(ports, port)
 	}
+	if len(withRemoteBDF) > 0 {
+		errs = append(errs, scanRemoteLinkIDs(device, ports, withRemoteBDF)...)
+	}
 	return ports, errs
+}
+
+const remoteLinkIDBatchSize = 16
+
+// scanRemoteLinkIDs queries FI_DEV_NVLINK_REMOTE_NVLINK_ID (field 146) for ports
+// that have a real remote PCI BDF. NVLink-5 placeholder replies carry remote link id 0,
+// and 0 is a legal port, so field 146 must never be trusted when remoteBDF is empty.
+func scanRemoteLinkIDs(device *safenvml.PhysicalDevice, ports []nvlinkPort, indices []int) []error {
+	var errs []error
+	for start := 0; start < len(indices); start += remoteLinkIDBatchSize {
+		end := min(start+remoteLinkIDBatchSize, len(indices))
+		chunk := indices[start:end]
+		fields := make([]nvml.FieldValue, len(chunk))
+		for i, portIdx := range chunk {
+			fields[i] = nvml.FieldValue{
+				FieldId: nvml.FI_DEV_NVLINK_REMOTE_NVLINK_ID,
+				ScopeId: uint32(ports[portIdx].link),
+			}
+		}
+		if err := device.GetFieldValues(fields); err != nil {
+			errs = failure(errs, err)
+			continue
+		}
+		for i, fv := range fields {
+			if ret := nvml.Return(fv.NvmlReturn); ret != nvml.SUCCESS {
+				errs = failure(errs, safenvml.NewNvmlAPIErrorOrNil("GetFieldValues", ret))
+				continue
+			}
+			val, err := safenvml.FieldValueToInt(fv)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if val >= 0 && val <= math.MaxInt32 {
+				port := int32(val)
+				ports[chunk[i]].remotePort = &port
+			}
+		}
+	}
+	return errs
 }
 
 var p2pQueries = []struct {
@@ -172,10 +241,11 @@ func scanP2P(device *safenvml.PhysicalDevice, all []*safenvml.PhysicalDevice) (m
 }
 
 // buildPeering places every observed port in exactly one array: ports whose remote GPU
-// resolves by BDF to another GPU of this host become direct links of that peer, the rest are
-// unresolved. A peer is published only when directly attached or when at least one P2P
+// resolves by BDF to another GPU of this host become direct links of that peer, ports whose
+// remote switch resolves by BDF to an identified NVSwitch become switch_connections, and the
+// rest are unresolved. A peer is published only when directly attached or when at least one P2P
 // capability towards it is supported.
-func buildPeering(self string, ports []nvlinkPort, p2p map[string]P2PCapabilities, byBDF map[string]string) Peering {
+func buildPeering(self string, ports []nvlinkPort, p2p map[string]P2PCapabilities, byBDF, switchByBDF map[string]string) Peering {
 	peers := make(map[string]*GPUPeer)
 	peer := func(uuid string) *GPUPeer {
 		if peers[uuid] == nil {
@@ -187,7 +257,7 @@ func buildPeering(self string, ports []nvlinkPort, p2p map[string]P2PCapabilitie
 	var result Peering
 	for _, port := range ports {
 		// An empty remote address resolves to no peer: a port NVML would not name cannot be
-		// matched to a GPU of this host, so it stays unresolved.
+		// matched to a GPU or switch of this host, so it stays unresolved.
 		if peerUUID, ok := byBDF[port.remoteBDF]; ok && port.remoteBDF != "" && port.remoteType == nvlinkRemoteGPU && peerUUID != self {
 			p := peer(peerUUID)
 			p.DirectNVLinks = append(p.DirectNVLinks, DirectNVLink{
@@ -195,8 +265,18 @@ func buildPeering(self string, ports []nvlinkPort, p2p map[string]P2PCapabilitie
 			})
 			continue
 		}
+		if switchUUID, ok := switchByBDF[port.remoteBDF]; ok && port.remoteBDF != "" && port.remoteType == nvlinkRemoteSwitch {
+			result.SwitchConnections = append(result.SwitchConnections, SwitchConnection{
+				Port:             int32(port.link),
+				NVSwitchUUID:     switchUUID,
+				RemoteNVLinkPort: port.remotePort,
+				RemotePCIBusID:   port.remoteBDF,
+				Version:          port.version,
+			})
+			continue
+		}
 		result.UnresolvedNVLinks = append(result.UnresolvedNVLinks, UnresolvedNVLink{
-			Port: int32(port.link), RemoteType: port.remoteType, RemotePCIBusID: port.remoteBDF, Version: port.version,
+			Port: int32(port.link), RemoteType: port.remoteType, RemotePCIBusID: port.remoteBDF, RemotePort: port.remotePort, Version: port.version,
 		})
 	}
 	for uuid, caps := range p2p {

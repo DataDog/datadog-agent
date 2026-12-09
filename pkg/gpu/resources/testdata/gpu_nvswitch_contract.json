@@ -1,0 +1,29 @@
+{
+  "source": "AXT-185 / AXT-198 proposed gpu_nvswitch contract (pending REDAPL schema merge)",
+  "resource_type": "gpu_nvswitch",
+  "host_relationship": {
+    "references": "host_v2",
+    "type": "contains",
+    "direction": "inbound",
+    "source": ".hostname"
+  },
+  "properties": {
+    "hostname": {
+      "type": "string",
+      "required": true
+    },
+    "nvswitch_uuid": {
+      "type": "string",
+      "required": true
+    },
+    "pci_bus_id": {
+      "type": "string"
+    },
+    "bios_version": {
+      "type": "string"
+    },
+    "physical_location_id": {
+      "type": "string"
+    }
+  }
+}

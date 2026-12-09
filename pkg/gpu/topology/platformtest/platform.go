@@ -83,10 +83,11 @@ type GPU struct {
 
 // Link is what NVML answers for one local NVLink port.
 type Link struct {
-	State      Answer[nvml.EnableState]
-	RemoteType Answer[nvml.IntNvLinkDeviceType]
-	RemotePCI  Answer[nvml.PciInfo]
-	Version    Answer[uint32]
+	State        Answer[nvml.EnableState]
+	RemoteType   Answer[nvml.IntNvLinkDeviceType]
+	RemotePCI    Answer[nvml.PciInfo]
+	RemoteLinkID Answer[uint32]
+	Version      Answer[uint32]
 }
 
 // PairKey is an ordered pair of NVML device indices.

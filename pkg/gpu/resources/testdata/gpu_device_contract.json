@@ -201,7 +201,29 @@
       }
     },
     "switch_connections": {
-      "type": "array"
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "nvlink_port": {
+            "type": "int32",
+            "required": true
+          },
+          "nvswitch_uuid": {
+            "type": "string",
+            "required": true
+          },
+          "remote_nvlink_port": {
+            "type": "int32"
+          },
+          "remote_pci_bus_id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      }
     },
     "unresolved_nvlinks": {
       "type": "array",

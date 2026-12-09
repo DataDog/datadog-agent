@@ -43,6 +43,11 @@ func (c *Check) configureResources() error {
 		return fmt.Errorf("create GPU device resource provider: %w", err)
 	}
 	publisher.RegisterProvider(gpuresources.PriorityGPUDevice, deviceProvider)
+	nvswitchProvider, err := gpuresources.NewNVSwitchProvider(options)
+	if err != nil {
+		return fmt.Errorf("create NVSwitch resource provider: %w", err)
+	}
+	publisher.RegisterProvider(gpuresources.PriorityNVSwitch, nvswitchProvider)
 	c.resourcePublisher = publisher
 	return nil
 }
