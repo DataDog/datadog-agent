@@ -17,6 +17,11 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/redact"
 )
 
+// customResourceMetadata holds derived tags for the resource's manifest.
+type customResourceMetadata struct {
+	Tags []string
+}
+
 // CRHandlers implements the Handlers interface for Kubernetes custom resources and generic resources.
 type CRHandlers struct {
 	common.TypedHandlers[*unstructured.Unstructured]
@@ -62,8 +67,17 @@ func (cr *CRHandlers) BuildManifestMessageBody(ctx processors.ProcessorContext, 
 // ExtractResource is a handler called to extract the resource model out of a raw resource.
 //
 //nolint:revive // TODO(CAPP) Fix revive linter
-func (cr *CRHandlers) ExtractResource(ctx processors.ProcessorContext, resource interface{}) (resourceModel interface{}) {
-	return nil
+func (cr *CRHandlers) ExtractResource(_ processors.ProcessorContext, _ interface{}) interface{} {
+	return &customResourceMetadata{}
+}
+
+// EnrichModel adds derived tags to the metadata carried with the resource's manifest.
+// For custom resources, GetAutoscalerTags currently supports only Argo Rollouts
+// (API group argoproj.io, kind Rollout); other custom resources get no additional tags.
+func (cr *CRHandlers) EnrichModel(ctx processors.ProcessorContext, resource, resourceModel interface{}) bool {
+	m := resourceModel.(*customResourceMetadata)
+	m.Tags = processors.GetAutoscalerTags(ctx.(*processors.K8sProcessorContext).Tagger, resource)
+	return false
 }
 
 // ResourceList is a handler called to convert a list passed as a generic
@@ -78,7 +92,11 @@ func (cr *CRHandlers) ResourceList(_ processors.ProcessorContext, list interface
 //
 //nolint:revive // TODO(CAPP) Fix revive linter
 func (cr *CRHandlers) GetMetadataTags(ctx processors.ProcessorContext, resourceMetadataModel interface{}) []string {
-	return nil
+	m, ok := resourceMetadataModel.(*customResourceMetadata)
+	if !ok {
+		return nil
+	}
+	return m.Tags
 }
 
 // ScrubBeforeExtraction is a handler called to redact the raw resource before
