@@ -111,6 +111,7 @@ type healthPlatformImpl struct {
 
 	// Persistence: lifecycle state only — proto payload is not stored here.
 	persistedIssues map[string]*PersistedIssue // IssueID → lifecycle state
+	activeCounts    map[activeGaugeKey]int     // active persisted issues per active_issues series; issuesMux guards it
 	persistence     issuesPersistence
 	unsavedChanges  atomic.Bool // persistedIssues changed since the last save
 	persistInterval time.Duration
@@ -378,6 +379,7 @@ func newHealthPlatform(
 		dropLogLimit: pkglog.NewLogLimit(10, 10*time.Minute),
 
 		persistedIssues: make(map[string]*PersistedIssue),
+		activeCounts:    make(map[activeGaugeKey]int),
 		persistence:     persistence,
 		persistInterval: persistInterval,
 		persisterStop:   make(chan struct{}),
@@ -694,13 +696,14 @@ func (h *healthPlatformImpl) resolveIssue(issueID string) {
 
 	if persisted := h.persistedIssues[issueID]; persisted != nil {
 		h.issuesByName[persisted.IssueType] = removeID(h.issuesByName[persisted.IssueType], issueID)
+		before, wasActive := activeKeyOf(persisted)
 		if persisted.State != IssueStateResolved {
 			persisted.State = IssueStateResolved
 			persisted.ResolvedAt = time.Now().Format(time.RFC3339)
 			h.recordResolution(persisted)
 			stateChanged = true
 		}
-		h.setActiveGauge(gaugeKeyOf(persisted))
+		h.updateActive(before, wasActive, persisted)
 		resolvedAt = parseResolvedAt(persisted)
 
 		resolved = &healthplatform.Issue{
@@ -726,7 +729,7 @@ func (h *healthPlatformImpl) resolveIssue(issueID string) {
 
 // activeGaugeKey identifies one active_issues series.
 type activeGaugeKey struct {
-	issueType string // proto IssueType
+	issueType string // proto IssueType, as tagged: see metricIssueType
 	severity  string // IssueSeverity enum name
 }
 
@@ -738,18 +741,41 @@ func gaugeKeyOf(p *PersistedIssue) activeGaugeKey {
 	if severity == "" {
 		severity = healthplatform.IssueSeverity_ISSUE_SEVERITY_UNSPECIFIED.String()
 	}
-	return activeGaugeKey{issueType: p.ProtoIssueType, severity: severity}
+	return activeGaugeKey{issueType: metricIssueType(p.ProtoIssueType), severity: severity}
 }
 
-// setActiveGauge counts persisted active instances by proto type and severity while issuesMux is held.
-func (h *healthPlatformImpl) setActiveGauge(key activeGaugeKey) {
-	count := 0
-	for _, persisted := range h.persistedIssues {
-		if persisted != nil && persisted.IssueType != "" && persisted.State != IssueStateResolved && gaugeKeyOf(persisted) == key {
-			count++
-		}
+// activeKeyOf returns the active_issues series of p, and whether p counts in it: it is active and has an IssueName.
+func activeKeyOf(p *PersistedIssue) (activeGaugeKey, bool) {
+	if p == nil || p.IssueType == "" || p.State == IssueStateResolved {
+		return activeGaugeKey{}, false
 	}
-	h.metrics.activeIssues.Set(float64(count), metricIssueType(key.issueType), key.severity)
+	return gaugeKeyOf(p), true
+}
+
+// updateActive moves a persisted issue between active_issues series once it changed, given the series it counted in
+// before, if any, so that the gauge doesn't rescan every issue on each change. issuesMux must be held.
+func (h *healthPlatformImpl) updateActive(before activeGaugeKey, wasActive bool, p *PersistedIssue) {
+	after, isActive := activeKeyOf(p)
+	if wasActive == isActive && before == after {
+		return
+	}
+	if wasActive {
+		h.addActive(before, -1)
+	}
+	if isActive {
+		h.addActive(after, 1)
+	}
+}
+
+// addActive adds delta to the active issues of key, and sets its gauge. issuesMux must be held.
+func (h *healthPlatformImpl) addActive(key activeGaugeKey, delta int) {
+	count := max(h.activeCounts[key]+delta, 0)
+	if count == 0 {
+		delete(h.activeCounts, key)
+	} else {
+		h.activeCounts[key] = count
+	}
+	h.metrics.activeIssues.Set(float64(count), key.issueType, key.severity)
 }
 
 // metricIssueType keeps telemetry tags non-empty for issues reported without a proto IssueType.
@@ -780,15 +806,15 @@ func (h *healthPlatformImpl) resolveAllIssues() {
 	now := time.Now().Format(time.RFC3339)
 	var resolved []*healthplatform.Issue
 	resolvedAt := make(map[string]time.Time)
-	activeKeys := make(map[activeGaugeKey]struct{})
 
 	for _, persisted := range h.persistedIssues {
 		if persisted != nil && persisted.State != IssueStateResolved {
+			before, wasActive := activeKeyOf(persisted)
 			persisted.State = IssueStateResolved
 			persisted.ResolvedAt = now
 			h.recordResolution(persisted)
 			resolvedAt[persisted.IssueID] = parseResolvedAt(persisted)
-			activeKeys[gaugeKeyOf(persisted)] = struct{}{}
+			h.updateActive(before, wasActive, persisted)
 			resolved = append(resolved, &healthplatform.Issue{
 				Id:             persisted.IssueID,
 				IssueName:      persisted.IssueType,
@@ -801,9 +827,6 @@ func (h *healthPlatformImpl) resolveAllIssues() {
 
 	h.issues = make(map[string]*storedIssue)
 	h.issuesByName = make(map[string][]string)
-	for key := range activeKeys {
-		h.setActiveGauge(key)
-	}
 	h.log.Info("Cleared all issues")
 
 	h.issuesMux.Unlock()
@@ -927,10 +950,7 @@ func (h *healthPlatformImpl) storeIssue(issueType string, issue *healthplatform.
 
 	existing := h.persistedIssues[issueID]
 	severity := issue.Severity.String()
-	previousKey := activeGaugeKey{issueType: issue.IssueType, severity: severity}
-	if existing != nil {
-		previousKey = gaugeKeyOf(existing)
-	}
+	before, wasActive := activeKeyOf(existing)
 	if existing == nil {
 		h.persistedIssues[issueID] = &PersistedIssue{
 			IssueID:   issueID,
@@ -961,10 +981,7 @@ func (h *healthPlatformImpl) storeIssue(issueType string, issue *healthplatform.
 	persisted.ProtoIssueType = issue.IssueType
 	persisted.Category = issue.Category
 	persisted.Severity = severity
-	h.setActiveGauge(gaugeKeyOf(persisted))
-	if previousKey != gaugeKeyOf(persisted) {
-		h.setActiveGauge(previousKey)
-	}
+	h.updateActive(before, wasActive, persisted)
 
 	// Serialize Extra/Remediation to raw JSON and strip them from the stored
 	// issue so that structpb heap allocations are not retained for the process lifetime.
@@ -1028,14 +1045,15 @@ func (h *healthPlatformImpl) restorePersistedState(state *PersistedState) error 
 	var resolvedIssues []*healthplatform.Issue
 	activeIDs := make(map[string]string)
 	resolvedIDs := make(map[string]time.Time)
-	activeKeys := make(map[activeGaugeKey]struct{})
 
 	for issueID, persisted := range state.Issues {
 		if persisted == nil {
 			continue
 		}
 		persisted.IssueID = issueID
+		before, wasActive := activeKeyOf(h.persistedIssues[issueID])
 		h.persistedIssues[issueID] = persisted
+		h.updateActive(before, wasActive, persisted)
 
 		if persisted.State != IssueStateResolved {
 			// resolveIssue resolves it, whether it has an IssueType or not.
@@ -1058,11 +1076,7 @@ func (h *healthPlatformImpl) restorePersistedState(state *PersistedState) error 
 		}
 
 		h.issuesByName[persisted.IssueType] = append(h.issuesByName[persisted.IssueType], issueID)
-		activeKeys[gaugeKeyOf(persisted)] = struct{}{}
 		activeCount++
-	}
-	for key := range activeKeys {
-		h.setActiveGauge(key)
 	}
 
 	h.issuesMux.Unlock()

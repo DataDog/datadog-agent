@@ -110,7 +110,16 @@ typedef struct {
 typedef struct {
     __u64 updated;
     protocol_stack_t stack;
+    // Packets left in which the socket filter still looks for a TLS handshake after a plaintext exchange that may
+    // be followed by one (an HTTP CONNECT, a MySQL server greeting). It uses the struct's padding, so the map value
+    // size doesn't change; it lives here rather than in protocol_stack_t so conn_stats_t doesn't grow.
+    __u8 tls_upgrade_budget;
 } protocol_stack_wrapper_t;
+
+// The number of packets after the plaintext exchange in which a TLS handshake is still looked for. The socket filter
+// can see each packet once per interface it crosses (for example a veth and its bridge), and a MySQL client sends an
+// SSL request before its ClientHello, so this leaves room for a few duplicates.
+#define TLS_UPGRADE_BUDGET 8
 
 typedef enum {
     CLASSIFICATION_PROG_UNKNOWN = 0,
