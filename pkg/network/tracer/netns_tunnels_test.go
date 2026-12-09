@@ -225,6 +225,14 @@ func TestAttributeTunnelsFallsBackToRedirectedDestination(t *testing.T) {
 	}
 	r.attributeTunnels(conns, []network.ProxyTunnel{outboundStream(sock, 1, "10.96.0.10:80", "")})
 	assertAttributed(t, conns[2], tunnelTestAppA)
+
+	t.Run("a forwarded caller missing from the cycle isn't replaced by a destination match", func(t *testing.T) {
+		// app-a's short call has already gone; app-b has a redirected connection to the same destination
+		sock := hboneSocket(40001, "10.2.0.9")
+		conns := []network.ConnectionStats{appConn(tunnelTestAppB, 52000, "10.96.0.10", 80), sock}
+		r.attributeTunnels(conns, []network.ProxyTunnel{outboundStream(sock, 1, "10.96.0.10:80", "10.1.0.7:51000")})
+		assertUnchanged(t, conns[1])
+	})
 }
 
 func TestAttributeTunnelsInboundListener(t *testing.T) {

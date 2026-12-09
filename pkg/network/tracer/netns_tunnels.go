@@ -122,7 +122,7 @@ func (r *netnsContainerResolver) multiContainerMembers(netns uint32, ownerContai
 // matched in this cycle comes from one container.
 //
 //   - Outbound (the proxy sent the CONNECT): the stream's forwarded for= address is the application connection's
-//     own source ip:port, which names it exactly. Without it, the stream's :authority is compared with the
+//     own source ip:port, which names it exactly. Only a stream without one has its :authority compared with the
 //     original destination of the namespace's connections that conntrack shows were redirected to the proxy's
 //     capture port.
 //   - Inbound (the proxy received the CONNECT): the container whose accepted connections use the :authority's port
@@ -202,11 +202,10 @@ func (r *netnsContainerResolver) attributeTunnels(conns []network.ConnectionStat
 		switch t.Direction {
 		case network.OUTGOING:
 			if src, ok := parseHostPort(t.OriginalSource); ok {
-				if found = bySource[endpointKey{t.NetNS, src.Addr(), src.Port()}]; len(found) > 0 {
-					break
-				}
-			}
-			if dst, ok := parseHostPort(t.TunnelDestination); ok {
+				// the forwarded address names the caller exactly; when its connection isn't in this cycle, another
+				// container's connection to the same destination must not stand in for it
+				found = bySource[endpointKey{t.NetNS, src.Addr(), src.Port()}]
+			} else if dst, ok := parseHostPort(t.TunnelDestination); ok {
 				found = byRedirectedDest[endpointKey{t.NetNS, dst.Addr(), dst.Port()}]
 			}
 		case network.INCOMING:
