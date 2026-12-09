@@ -28,17 +28,25 @@ filegroup(
 
 filegroup(
     name = "c_sources",
-    srcs = glob(
+    srcs = glob([
+        "*.c",
+        "*.h",
+        "conntrack/*.h",
+        "protocols/*.h",
+        "protocols/*/*.h",
+        "protocols/tls/tls-certs-tests/*.c",
+        "shared-libraries/*.h",
+        "tracer/*.h",
+    ]) + glob(
         [
-            "**/*.c",
-            "**/*.h",
+            "conntrack/*.c",
+            "protocols/*.c",
+            "protocols/*/*.c",
+            "protocols/tls/tls-certs-tests/*.h",
+            "shared-libraries/*.c",
+            "tracer/*.c",
         ],
-        exclude = [
-            "prebuilt/**",
-            "co-re/**",
-            "runtime/**",
-            "sk/**",
-        ],
+        allow_empty = True,
     ),
     visibility = ["//pkg/ebpf:__pkg__"],
 )
