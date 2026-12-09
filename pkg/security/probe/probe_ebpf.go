@@ -1864,10 +1864,9 @@ func (p *EBPFProbe) handleRegularEvent(event *model.Event, offset int, dataLen u
 			return false
 		}
 
-		// handle cgroup v2 creation
-		fs := p.fieldHandlers.ResolveFileFilesystem(event, &event.Open.File)
-
-		if fs == "cgroup2" && event.Open.File.PathKey.Inode != 0 && event.Open.File.FileFields.IsDir() {
+		// handle cgroup v2 creation; test IsDir() first so the filesystem is only resolved for directories
+		if event.Open.File.PathKey.Inode != 0 && event.Open.File.FileFields.IsDir() &&
+			p.fieldHandlers.ResolveFileFilesystem(event, &event.Open.File) == "cgroup2" {
 			if event.Open.Retval >= 0 && event.PIDContext.Pid != p.pid {
 				cgroupContext := model.CGroupContext{
 					CGroupPathKey: event.Open.File.PathKey,
@@ -1893,9 +1892,9 @@ func (p *EBPFProbe) handleRegularEvent(event *model.Event, offset int, dataLen u
 			return false
 		}
 
-		// handle cgroup v2 deletion
-		fs := p.fieldHandlers.ResolveFileFilesystem(event, &event.Rmdir.File)
-		if fs == "cgroup2" && event.Rmdir.File.PathKey.Inode != 0 && event.Rmdir.File.IsDir() {
+		// handle cgroup v2 deletion; test IsDir() first so the filesystem is only resolved for directories
+		if event.Rmdir.File.PathKey.Inode != 0 && event.Rmdir.File.IsDir() &&
+			p.fieldHandlers.ResolveFileFilesystem(event, &event.Rmdir.File) == "cgroup2" {
 			if event.Rmdir.Retval == 0 && event.PIDContext.Pid != p.pid {
 				p.Resolvers.CGroupResolver.Delete(event.Rmdir.File.PathKey.Inode)
 			}
@@ -1912,9 +1911,9 @@ func (p *EBPFProbe) handleRegularEvent(event *model.Event, offset int, dataLen u
 			return false
 		}
 
-		// handle cgroup v2 deletion
-		fs := p.fieldHandlers.ResolveFileFilesystem(event, &event.Unlink.File)
-		if fs == "cgroup2" && event.Unlink.File.PathKey.Inode != 0 && event.Unlink.File.IsDir() {
+		// handle cgroup v2 deletion; test IsDir() first so the filesystem is only resolved for directories
+		if event.Unlink.File.PathKey.Inode != 0 && event.Unlink.File.IsDir() &&
+			p.fieldHandlers.ResolveFileFilesystem(event, &event.Unlink.File) == "cgroup2" {
 			if event.Unlink.Retval == 0 && event.PIDContext.Pid != p.pid {
 				p.Resolvers.CGroupResolver.Delete(event.Unlink.File.PathKey.Inode)
 			}
