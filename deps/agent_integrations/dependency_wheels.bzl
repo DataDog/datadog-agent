@@ -15,8 +15,15 @@ def _lockfile_name(os, arch, python_version):
 
 _HEX_DIGITS = "0123456789abcdefABCDEF"
 
-def _is_full_commit_hash(ref):
-    """Returns whether ref is a 40-character Git commit hash."""
+def is_full_commit_hash(ref):
+    """Returns whether ref is a 40-character Git commit hash.
+
+    Args:
+      ref: Git ref string to inspect.
+
+    Returns:
+      True if ref is a 40-character hexadecimal commit hash.
+    """
     if len(ref) != 40:
         return False
 
@@ -65,8 +72,15 @@ def _parse_lockfile(content, wheels_storage):
 
     return wheels
 
-def _normalize_package_name(name):
-    """Normalizes a Python package name per PEP 503."""
+def normalize_pep503_name(name):
+    """Normalizes a Python package name per PEP 503.
+
+    Args:
+      name: Python distribution name string.
+
+    Returns:
+      Lowercase name with runs of '-', '_', and '.' collapsed to '-'.
+    """
     parts = []
     in_sep = False
     for ch in name.lower().elems():
@@ -91,8 +105,8 @@ def filter_excluded_wheels(wheels, exclude_packages):
     """
     if not exclude_packages:
         return wheels
-    excluded = {_normalize_package_name(pkg): True for pkg in exclude_packages}
-    return [w for w in wheels if _normalize_package_name(w.name) not in excluded]
+    excluded = {normalize_pep503_name(pkg): True for pkg in exclude_packages}
+    return [w for w in wheels if normalize_pep503_name(w.name) not in excluded]
 
 _LIB_EXTENSIONS = (".a", ".bundle", ".dll", ".dylib", ".pyd")
 
@@ -217,7 +231,7 @@ def _integration_dependency_wheels_impl(rctx):
     release_info = read_effective_release_json(rctx, rctx.attr._release_info)
 
     commit = release_info["dependencies"]["INTEGRATIONS_CORE_VERSION"]
-    reproducible = _is_full_commit_hash(commit)
+    reproducible = is_full_commit_hash(commit)
     rctx.download(
         url = "{base_url}/raw/{commit}/.deps/resolved/{lockfile_name}".format(
             base_url = rctx.attr.base_url,

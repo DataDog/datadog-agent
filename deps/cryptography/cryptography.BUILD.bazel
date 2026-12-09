@@ -198,13 +198,9 @@ rust_library(
 cc_library(
     name = "platform_linkopts",
     linkopts = select({
-        "@platforms//os:linux": [
-            "-Wl,-rpath,$$ORIGIN/../../../../..",
-        ],
         "@platforms//os:macos": [
             "-Wl,-install_name,@rpath/_rust.abi3.so",
             "-Wl,-undefined,dynamic_lookup",
-            "-Wl,-rpath,@loader_path/../../../../..",
             "-Wl,-headerpad_max_install_names",
         ],
         "//conditions:default": [],

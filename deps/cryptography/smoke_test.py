@@ -94,9 +94,10 @@ class CryptographySmokeTest(unittest.TestCase):
             f"unexpected libpython in NEEDED: {needed}",
         )
         rpaths = re.findall(r"\((?:RPATH|RUNPATH)\)\s+Library (?:rpath|runpath): \[([^\]]+)\]", out)
-        self.assertTrue(
-            any("$ORIGIN/../../../../.." in entry for entry in rpaths),
-            f"expected $ORIGIN/../../../../.. in RPATH/RUNPATH, got: {rpaths}\n{out}",
+        self.assertEqual(
+            rpaths,
+            ["$ORIGIN/../../../../.."],
+            f"expected sole RPATH/RUNPATH '$ORIGIN/../../../../..', got: {rpaths}\n{out}",
         )
         self._assert_no_sandbox_paths(ext_path)
 
@@ -109,7 +110,12 @@ class CryptographySmokeTest(unittest.TestCase):
             self.assertNotIn(forbidden, otool_libs)
 
         otool_load = subprocess.check_output(["otool", "-l", str(ext_path)], text=True)
-        self.assertIn("path @loader_path/../../../../..", otool_load)
+        lc_rpaths = re.findall(r"cmd LC_RPATH\s+cmdsize \d+\s+path (\S+)", otool_load)
+        self.assertEqual(
+            lc_rpaths,
+            ["@loader_path/../../../../.."],
+            f"expected sole LC_RPATH '@loader_path/../../../../..', got: {lc_rpaths}",
+        )
 
         sign_res = subprocess.run(
             ["codesign", "-v", "--strict", str(ext_path)],
@@ -135,7 +141,7 @@ class CryptographySmokeTest(unittest.TestCase):
             if self.system == "Windows":
                 embedded = root / "embedded3"
                 site_packages = embedded / "Lib" / "site-packages"
-                openssl_dir = embedded
+                openssl_dir = embedded / "bin"
                 ext_name = "_rust.pyd"
             else:
                 embedded = root / "embedded"
@@ -159,8 +165,8 @@ class CryptographySmokeTest(unittest.TestCase):
             elif self.system == "Windows":
                 self._check_windows_binary(ext_path)
 
-            # Stage Agent's OpenSSL shared libraries ONLY in embedded/lib (Unix) or embedded3/ (Windows)
-            # so Unix dynamic loading exercises the extension's own RPATH.
+            # Stage Agent's OpenSSL shared libraries ONLY in embedded/lib (Unix) or embedded3/bin (Windows)
+            # so Unix dynamic loading exercises the extension's own RPATH and Windows exercises os.add_dll_directory.
             shutil.copy2(self.libssl, openssl_dir / self.libssl.name)
             shutil.copy2(self.libcrypto, openssl_dir / self.libcrypto.name)
 
@@ -173,7 +179,12 @@ class CryptographySmokeTest(unittest.TestCase):
             if self.system == "Windows":
                 python_home = pathlib.Path(self.r.Rlocation(os.environ["PYTHON_HOME_WIN"]))
                 python_bin = python_home / "python.exe"
-                env["PATH"] = str(openssl_dir) + os.pathsep + env.get("PATH", "")
+                # CPython 3.13 loads .pyd extensions with LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, which
+                # ignores PATH; mirror deps/cpython/build_python.bat's sitecustomize.py registration.
+                (site_packages / "sitecustomize.py").write_text(
+                    f"import os\nos.add_dll_directory({str(openssl_dir)!r})\n",
+                    encoding="utf-8",
+                )
             else:
                 python_bin = pathlib.Path(self.r.Rlocation(os.environ["PYTHON"]))
                 # Copy only non-OpenSSL CPython runtime shared libs (e.g. libpython) into a
@@ -200,6 +211,10 @@ class CryptographySmokeTest(unittest.TestCase):
                 ossl_modules.mkdir(parents=True, exist_ok=True)
 
                 openssl_bin = pathlib.Path(self.r.Rlocation(os.environ["OPENSSL_BIN"]))
+                if self.system == "Windows":
+                    staged_openssl = openssl_dir / openssl_bin.name
+                    shutil.copy2(openssl_bin, staged_openssl)
+                    openssl_bin = staged_openssl
                 fips_src = pathlib.Path(self.r.Rlocation(os.environ["FIPS_PROVIDER"]))
                 cnf_tmpl = pathlib.Path(self.r.Rlocation(os.environ["OPENSSL_CNF_TMP"]))
 

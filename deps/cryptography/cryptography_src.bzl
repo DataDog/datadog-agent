@@ -2,29 +2,7 @@
 
 load("@cpython_versions//:constants.bzl", "PYTHON_MAJOR_MINOR")
 load("//bazel/repo:release_json.bzl", "read_effective_release_json")
-
-_HEX_DIGITS = "0123456789abcdefABCDEF"
-
-def _is_full_commit_hash(ref):
-    if len(ref) != 40:
-        return False
-    for char in ref.elems():
-        if char not in _HEX_DIGITS:
-            return False
-    return True
-
-def _normalize_pep503(name):
-    parts = []
-    in_sep = False
-    for ch in name.lower().elems():
-        if ch in ("-", "_", "."):
-            if not in_sep:
-                parts.append("-")
-                in_sep = True
-        else:
-            parts.append(ch)
-            in_sep = False
-    return "".join(parts)
+load("//deps/agent_integrations:dependency_wheels.bzl", "is_full_commit_hash", "normalize_pep503_name")
 
 def _extract_cryptography_version(lockfile_content):
     for raw_line in lockfile_content.splitlines():
@@ -34,7 +12,7 @@ def _extract_cryptography_version(lockfile_content):
         parts = line.split(" @ ", 1)
         if len(parts) != 2:
             continue
-        if _normalize_pep503(parts[0].strip()) != "cryptography":
+        if normalize_pep503_name(parts[0].strip()) != "cryptography":
             continue
         url = parts[1].strip().split("#", 1)[0]
         filename = url.split("/")[-1]
@@ -67,19 +45,22 @@ def _cryptography_src_impl(rctx):
     rctx.delete("_lockfile.txt")
 
     pypi_url = "https://files.pythonhosted.org/packages/source/c/cryptography/cryptography-{}.tar.gz".format(version)
-    github_url = "https://github.com/pyca/cryptography/archive/refs/tags/{}.tar.gz".format(version)
-
     sha256 = rctx.attr.known_sha256s.get(version, "")
-    download_kwargs = {
-        "stripPrefix": "cryptography-{}".format(version),
-    }
-    if sha256:
-        download_kwargs["url"] = pypi_url
-        download_kwargs["sha256"] = sha256
-    else:
-        download_kwargs["url"] = [pypi_url, github_url]
+    if not sha256:
+        fail(
+            ("Missing pinned SHA-256 for cryptography=={version} in known_sha256s " +
+             "(deps/cryptography/cryptography.MODULE.bazel). " +
+             "Add the SHA-256 of {url} before building.").format(
+                version = version,
+                url = pypi_url,
+            ),
+        )
 
-    rctx.download_and_extract(**download_kwargs)
+    rctx.download_and_extract(
+        url = pypi_url,
+        sha256 = sha256,
+        stripPrefix = "cryptography-{}".format(version),
+    )
 
     rctx.file(
         "constants.bzl",
@@ -87,8 +68,7 @@ def _cryptography_src_impl(rctx):
     )
     rctx.file("BUILD.bazel", rctx.read(rctx.attr.build_file))
 
-    reproducible = _is_full_commit_hash(commit) and bool(sha256)
-    return rctx.repo_metadata(reproducible = reproducible)
+    return rctx.repo_metadata(reproducible = is_full_commit_hash(commit))
 
 cryptography_src = repository_rule(
     implementation = _cryptography_src_impl,
@@ -104,7 +84,7 @@ cryptography_src = repository_rule(
         ),
         "known_sha256s": attr.string_dict(
             default = {},
-            doc = "Optional map of cryptography version to PyPI sdist sha256 for reproducible fetches.",
+            doc = "Map of cryptography version to PyPI sdist sha256; every resolved version must be pinned here.",
         ),
         "python_version": attr.string(
             default = PYTHON_MAJOR_MINOR,

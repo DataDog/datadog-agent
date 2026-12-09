@@ -4,6 +4,7 @@ import os
 import sys
 
 import cryptography
+from cryptography.exceptions import InternalError, UnsupportedAlgorithm
 from cryptography.hazmat.bindings._rust import openssl as rust_openssl
 from cryptography.hazmat.bindings.openssl.binding import Binding
 from cryptography.hazmat.primitives import hashes
@@ -52,8 +53,10 @@ def main() -> None:
             md5 = hashes.Hash(hashes.MD5())
             md5.update(b"not-allowed-in-fips")
             md5.finalize()
-        except Exception:
+        except (UnsupportedAlgorithm, ValueError):
             pass
+        except InternalError as exc:
+            assert "unsupported" in str(exc).lower(), f"unexpected InternalError for MD5 in FIPS mode: {exc}"
         else:
             raise AssertionError("MD5 unexpectedly succeeded in FIPS mode")
 

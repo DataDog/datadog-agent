@@ -5,6 +5,7 @@ load("@openssl_constants//:constants.bzl", OPENSSL_VERSION = "VERSION")
 load("@py_agent_integrations_tool_requirements//:requirements.bzl", "requirement")
 load("@rules_python//python:py_binary.bzl", "py_binary")
 load("@rules_python//python:py_test.bzl", "py_test")
+load("//bazel/rules/rewrite_rpath:rewrite_rpath.bzl", "rewrite_rpath")
 load(":wheel.bzl", "cryptography_wheel")
 
 package(default_visibility = ["//visibility:public"])
@@ -49,15 +50,23 @@ py_binary(
     main = "build_wheel.py",
 )
 
+rewrite_rpath(
+    name = "rust_extension",
+    destination = "{install_dir}/embedded/lib/python" + PYTHON_MAJOR_MINOR + "/site-packages/cryptography/hazmat/bindings",
+    inputs = ["@cryptography_src//:rust_extension"],
+    rpath = "{install_dir}/embedded/lib",
+    use_relative_rpaths = True,
+)
+
 cryptography_wheel(
     name = "wheel",
     srcs = ["@cryptography_src//:python_srcs"],
-    extension = "@cryptography_src//:rust_extension",
+    extension = ":rust_extension",
     license_files = ["@cryptography_src//:license_files"],
     pkg_info = "@cryptography_src//:PKG-INFO",
     platform_tag = select({
-        "//:linux_x86_64": "manylinux_2_17_x86_64",
-        "//:linux_arm64": "manylinux_2_17_aarch64",
+        "//:linux_x86_64": "linux_x86_64",
+        "//:linux_arm64": "linux_aarch64",
         "//:macos_x86_64": "macosx_12_0_x86_64",
         "//:macos_arm64": "macosx_12_0_arm64",
         "//:windows_x86_64": "win_amd64",
