@@ -8,15 +8,14 @@ load("@rules_pkg//pkg:install.bzl", "pkg_install")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup", "pkg_files")
 load("@util-linux_constants//:constants.bzl", "URL", "VERSION")
 
-package(
-    default_package_metadata = [":package_metadata"],
-    default_visibility = ["//packages:__subpackages__"],
-)
+package(default_visibility = ["//packages:__subpackages__"])
 
+# util-linux is not under a single license. libblkid is LGPL-2.1-or-later, but the shared helper
+# code in lib/ that it is built with is GPL-2.0-or-later by default (see README.licensing).
 package_metadata(
-    name = "package_metadata",
+    name = "libblkid_package_metadata",
     attributes = [
-        ":license",
+        ":libblkid_license",
     ],
     purl = purl_for_generic(
         download_url = URL,
@@ -25,11 +24,29 @@ package_metadata(
     ),
 )
 
-# The shipped libraries are libblkid and its helpers, which are LGPL-2.1-or-later.
+package_metadata(
+    name = "libcommon_package_metadata",
+    attributes = [
+        ":libcommon_license",
+    ],
+    purl = purl_for_generic(
+        download_url = URL,
+        package = "util-linux",
+        version = VERSION,
+    ),
+)
+
 license(
-    name = "license",
+    name = "libblkid_license",
     license_kinds = ["@rules_license//licenses/spdx:LGPL-2.1-or-later"],
     license_text = "libblkid/COPYING",
+    visibility = ["//visibility:public"],
+)
+
+license(
+    name = "libcommon_license",
+    license_kinds = ["@rules_license//licenses/spdx:GPL-2.0-or-later"],
+    license_text = "COPYING",
     visibility = ["//visibility:public"],
 )
 
@@ -100,6 +117,7 @@ cc_library(
     local_defines = [
         "_GNU_SOURCE",
     ],
+    package_metadata = [":libcommon_package_metadata"],
     visibility = ["//visibility:private"],
 )
 
@@ -125,6 +143,7 @@ cc_library(
     local_defines = [
         "_GNU_SOURCE",
     ],
+    package_metadata = [":libblkid_package_metadata"],
     visibility = ["//visibility:public"],
     deps = [":libcommon"],
 )
