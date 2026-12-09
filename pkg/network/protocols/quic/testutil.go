@@ -44,6 +44,10 @@ func HandshakeDatagrams(t testing.TB, version uint32, dcid, scid []byte, clientC
 // sends at the Initial level: the ClientHello, and the ServerHello (after any HelloRetryRequest).
 func handshakeInitials(t testing.TB, clientCurves, serverCurves []gotls.CurveID) (client, server []byte) {
 	t.Helper()
+	// the module's godebug settings turn the ML-KEM hybrids off
+	if tt, ok := t.(interface{ Setenv(string, string) }); ok {
+		tt.Setenv("GODEBUG", "tlsmlkem=1")
+	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "quic.test"}, DNSNames: []string{"quic.test"},

@@ -86,7 +86,15 @@ func (s *TracerSuite) TestQUICTLSTags() {
 				fmt.Sprintf("%s0x%04X", ddtls.TagTLSCipherSuiteID, tls.TLS_AES_128_GCM_SHA256),
 				fmt.Sprintf("%s0x%04X", ddtls.TagTLSKeyExchangeGroup, uint16(tt.group)),
 			}
+			// The tags reach the connection stats on the flow's next packet, as the 1-RTT packets that follow a real
+			// handshake do. A short-header datagram doesn't go to the QUIC program.
+			oneRTT := make([]byte, 64)
+			oneRTT[0] = 0x40
 			require.EventuallyWithT(t, func(ct *assert.CollectT) {
+				_, err := client.Write(oneRTT)
+				require.NoError(ct, err)
+				_, _, err = server.ReadFromUDP(buf)
+				require.NoError(ct, err)
 				tags := udpConnectionTags(ct, tr, port)
 				for _, tag := range want {
 					assert.Contains(ct, tags, tag)
