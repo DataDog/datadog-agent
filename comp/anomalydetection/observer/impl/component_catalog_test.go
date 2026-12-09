@@ -17,6 +17,7 @@ import (
 
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	"github.com/DataDog/datadog-agent/pkg/metrics"
 	pkglog "github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -98,6 +99,34 @@ func TestDetectorWorkflowSelection(t *testing.T) {
 	}
 }
 
+func TestMetricPipelineOwnsDefaultHolt(t *testing.T) {
+	settings, err := ParseTestbenchSettingsFromJSON(map[string]json.RawMessage{
+		"holt_residual": json.RawMessage(`{"enabled":false,"alpha":0.9,"warmup_points":6,"residual_window":18}`),
+	})
+	require.NoError(t, err)
+	settings.UseMetricPipeline = true
+
+	detectors, _, _, _, _ := instantiateForTest(t, defaultCatalog(), settings)
+	pipeline := detectors[0].detector.(*MetricPipeline)
+	require.Len(t, pipeline.registrations, 2)
+	registration := pipeline.registrations[pipeline.byKind[observerdef.LINEAR]]
+	holt, ok := registration.detector.(*HoltResidualDetector)
+	require.True(t, ok)
+	require.Equal(t, DefaultHoltResidualConfig(), holt.config,
+		"legacy enablement and testbench overrides must not configure the linear route")
+	require.Equal(t, map[metrics.MetricType]observerdef.Aggregate{
+		metrics.GaugeType:          observerdef.AggregateAverage,
+		metrics.CountType:          observerdef.AggregateSum,
+		metrics.CounterType:        observerdef.AggregateSum,
+		metrics.MonotonicCountType: observerdef.AggregateSum,
+	}, registration.metricAggregations)
+
+	other, _, _, _, _ := instantiateForTest(t, defaultCatalog(), settings)
+	otherPipeline := other[0].detector.(*MetricPipeline)
+	require.NotSame(t, holt, otherPipeline.registrations[otherPipeline.byKind[observerdef.LINEAR]].detector,
+		"each composition owns its detector state")
+}
+
 func TestSettingsFromAgentConfigWorkflow(t *testing.T) {
 	cfg := configmock.NewFromYAML(t, `
 anomaly_detection:
@@ -128,7 +157,7 @@ anomaly_detection:
 	require.Equal(t, []string{"stable_pipeline:scanmw"}, detectorNames(detectors))
 	pipeline := detectors[0].detector.(*MetricPipeline)
 	stable := pipeline.registrations[0].detector.(*StablePipeline)
-	require.Equal(t, observerdef.DetectorPointWindow{MinPoints: 30, MaxPoints: 120}, pipeline.DetectorPointWindow())
+	require.Equal(t, observerdef.DetectorPointWindow{MinPoints: 24, MaxPoints: 120}, pipeline.DetectorPointWindow())
 	require.NotNil(t, stable.gate, "absent stable config selects the default gate")
 	require.True(t, pipeline.anomalyCutoff)
 }

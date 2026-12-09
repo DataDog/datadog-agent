@@ -615,9 +615,10 @@ func (w *workloadmeta) ResetProcesses(newProcesses []wmdef.Entity, source wmdef.
 	newProcessEntities := classifyByKindAndID(newProcesses)[wmdef.KindProcess]
 
 	processStore := w.store[wmdef.KindProcess]
-	// Remove outdated stored processes
+	// Remove processes that are no longer present. Changed processes are
+	// updated by their set event below, so they must not be unset first.
 	for ID, storedProcess := range processStore {
-		if newP, found := newProcessEntities[ID]; !found || storedProcess.cached != newP {
+		if _, found := newProcessEntities[ID]; !found {
 			events = append(events, wmdef.CollectorEvent{
 				Type:   wmdef.EventTypeUnset,
 				Source: source,

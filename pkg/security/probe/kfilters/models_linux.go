@@ -12,16 +12,17 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/secl/rules"
 )
 
-// fileApprovers approves the paths and the names of the files of an event type
-// on their basename, and the paths on the basename of their parent directory
-// with parent.
+// fileApprovers approves the paths, the names and the extensions of the files of
+// an event type on their basename, and the paths on the basename of their parent
+// directory with parent.
 func fileApprovers(event model.EventType, parent bool, files ...string) rules.ApproverModel {
 	var models []rules.ApproverModel
 	for _, file := range files {
 		prefix := event.String() + "." + file
 		models = append(models,
 			rules.On(Basename(parent), prefix+".path"),
-			rules.On(Basename(false), prefix+".name"))
+			rules.On(Basename(false), prefix+".name"),
+			rules.On(Extension, prefix+".extension"))
 	}
 	return rules.Any(models...)
 }
@@ -73,11 +74,12 @@ func init() {
 	)
 	models["connect"] = rules.Any(
 		rules.On(Enum("connect_addr_family_approvers", 0, 50), "connect.addr.family"),
-		rules.On(InetFamily("connect_addr_family_approvers"),
-			"connect.addr.port", "connect.addr.ip", "connect.addr.is_public", "connect.addr.hostname"),
+		rules.On(Port("connect_port_approvers", "connect_addr_family_approvers", 100), "connect.addr.port"),
+		rules.On(InetFamily("connect_addr_family_approvers"), "connect.addr.ip", "connect.addr.is_public", "connect.addr.hostname"),
 	)
 	models["bind"] = rules.Any(
 		rules.On(Enum("bind_addr_family_approvers", 0, 50), "bind.addr.family"),
-		rules.On(InetFamily("bind_addr_family_approvers"), "bind.addr.port", "bind.addr.ip", "bind.addr.is_public"),
+		rules.On(Port("bind_port_approvers", "bind_addr_family_approvers", 100), "bind.addr.port"),
+		rules.On(InetFamily("bind_addr_family_approvers"), "bind.addr.ip", "bind.addr.is_public"),
 	)
 }

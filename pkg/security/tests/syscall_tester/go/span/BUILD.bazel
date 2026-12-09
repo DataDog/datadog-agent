@@ -13,6 +13,8 @@ go_binary(
     # dd-trace-go dlopens libddwaf, and the go_labels reader expects the TLS layout of a
     # cgo-linked dynamic binary.
     pure = "off",
+    # Isolate from parent go_test(race = "on") transitions so the embedded helper stays uninstrumented.
+    race = "off",
     static = "off",
     target_compatible_with = ["@platforms//os:linux"],
     visibility = ["//visibility:public"],

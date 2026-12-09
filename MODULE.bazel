@@ -134,6 +134,10 @@ single_version_override(
         # Additional -L directory so -static links find real glibc archives; upstream proposal pending
         "//bazel/patches:llvm/0001-glibc-additional-library-search-directory.patch",
         "//bazel/patches:llvm/0002-fpu-vfpv3-d16.patch",  # hermeticbuild/hermetic-llvm#1003, drop on the next release
+        # Avoid DT_NEEDED libunwind.so.1 on Linux dynamic links; drop once hermetic-llvm#758 (llvm-libgcc) lands
+        "//bazel/patches:llvm/0003-use-static-libunwind-in-dynamic-runtime-lib.patch",
+        # Avoid unused DT_NEEDED entries (e.g. libstdc++.so.6 on pure C binaries) on Linux dynamic links
+        "//bazel/patches:llvm/0004-link-linux-as-needed.patch",
     ],
     version = "0.8.27",
 )
@@ -166,6 +170,8 @@ single_version_override(
         "//bazel/patches:rules_go-test2json-output.patch",
         # Local only: loads //bazel/go_tags:transition.bzl from the main repository.
         "//bazel/patches:rules_go-project-library-tags.patch",
+        # Microsoft Go stdlib FIPS tags (requirefips, ms_skipfipscheck) are not in upstream Go.
+        "//bazel/patches:rules_go-msgo-fips-stdlib-tags.patch",
     ],
 )
 
@@ -644,6 +650,9 @@ include("//deps/bzip2:bzip2.MODULE.bazel")
 include("//deps/cacerts:cacerts.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/checkpolicy:checkpolicy.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/compile_policy:compile_policy.MODULE.bazel")
 
 # buildifier: leave-alone
@@ -654,6 +663,9 @@ include("//deps/curl:curl.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/dbus:dbus.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/dyninst_go_sdks:dyninst_go_sdks.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/freetds:freetds.MODULE.bazel")
@@ -686,6 +698,9 @@ include("//deps/libselinux:libselinux.MODULE.bazel")
 include("//deps/libsepol:libsepol.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/libxslt:libxslt.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/lua:lua.MODULE.bazel")
 
 # buildifier: leave-alone
@@ -696,6 +711,9 @@ include("//deps/musl_i686:musl_i686.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/nfsiostat:nfsiostat.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/nghttp2:nghttp2.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/openscap:openscap.MODULE.bazel")
@@ -732,6 +750,9 @@ include("//deps/s6_overlay:s6_overlay.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/security_agent_policies:security_agent_policies.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/semodule_utils:semodule_utils.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/setuptools:setuptools.MODULE.bazel")
