@@ -13,6 +13,7 @@ dd_agent_go_test(
         "sysprobe_procmgr_win_test.go",
         "trace_procmgr_win_test.go",
     ],
+    embedsrcs = ["fixtures/secret-backend.ps1"],
     tags = ["manual"],
     deps = [
         "//pkg/fleet/installer/packages/embedded",
@@ -33,5 +34,6 @@ dd_agent_go_test(
         "@com_github_pulumi_pulumi_sdk_v3//go/pulumi",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
+        "@in_yaml_go_yaml_v3//:yaml",
     ],
 )

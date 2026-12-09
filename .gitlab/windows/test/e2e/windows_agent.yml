@@ -23,6 +23,8 @@ new-e2e-agent-runtimes-windows:
           - pkg/fleet/installer/packages/processmanager/*_windows.go
           - pkg/fleet/installer/packages/datadog_agent_windows.go
           - cmd/agent/subcommands/run/dependent_services_windows.go
+          - comp/core/secrets/**/*
+          - pkg/util/filesystem/rights_windows.go
           - test/new-e2e/tests/agent-runtimes/**/*
         compare_to: $COMPARE_TO_BRANCH
     # TestProcmgrSmokeWindowsSuite starts ADP; the ADP 1.5.0 bump regressed it (#54505).

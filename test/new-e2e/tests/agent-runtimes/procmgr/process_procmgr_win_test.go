@@ -6,6 +6,7 @@
 package procmgr
 
 import (
+	_ "embed"
 	"encoding/base64"
 	"fmt"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agentparams"
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
@@ -23,6 +25,9 @@ import (
 	awshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host"
 	windowsagent "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common/agent"
 )
+
+//go:embed fixtures/secret-backend.ps1
+var processSecretBackendScript string
 
 const (
 	processProcessName           = "datadog-agent-process"
@@ -372,6 +377,66 @@ func (s *processProcmgrWindowsSuite) TestProcessAgentPrivilegedSpawnRejectsYamlM
 
 	require.NoError(s.T(), restore())
 	_ = waitProcmgrRunning(s.T(), host, cli, processProcessName, 2*time.Minute)
+}
+
+// Exercise the shipped config-stream default rather than this suite's explicit
+// opt-in. The child must read ENC[] locally and launch the backend as the Agent
+// user even though procmgr starts process-agent as SYSTEM.
+func (s *processProcmgrWindowsSuite) TestProcessAgentResolvesSecretsWithDefaultConfigstream() {
+	t := s.T()
+	host := s.Env().RemoteHost
+	configRoot, err := windowsagent.GetConfigRootFromRegistry(host)
+	require.NoError(t, err)
+	configPath := joinWindowsPath(configRoot, "datadog.yaml")
+	backendDir := joinWindowsPath(configRoot, "procmgr-secret-e2e")
+	backendPath := joinWindowsPath(backendDir, "secret-backend.exe")
+
+	original, err := host.Execute(psReadFileBase64(configPath))
+	require.NoError(t, err)
+	original = strings.TrimSpace(original)
+	configBytes, err := base64.StdEncoding.DecodeString(original)
+	require.NoError(t, err)
+	var config map[string]interface{}
+	require.NoError(t, yaml.Unmarshal(configBytes, &config))
+	// The stream setting is read directly from YAML before normal config loading.
+	// Remove the suite's override entirely so a changed default is also exercised.
+	if remote, ok := config["remote_agent"].(map[string]interface{}); ok {
+		delete(remote, "configstream")
+	}
+	config["api_key"] = "ENC[procmgr_api_key]"
+	config["secret_backend_command"] = backendPath
+	configBytes, err = yaml.Marshal(config)
+	require.NoError(t, err)
+
+	t.Cleanup(func() {
+		if _, err := host.Execute(psWriteFileBase64(configPath, original)); err != nil {
+			t.Errorf("restore datadog.yaml: %v", err)
+			return
+		}
+		restoreProcmgrRunning(t, host, s.cli, processProcessName, 2*time.Minute)
+		if _, err := host.Execute("& {\n" + processSecretBackendScript + "\n} -Directory " + psSingleQuote(backendDir) + " -Cleanup"); err != nil {
+			t.Errorf("remove secret backend fixture: %v", err)
+		}
+	})
+	serviceSID, err := host.Execute("& {\n" + processSecretBackendScript + "\n} -Directory " + psSingleQuote(backendDir))
+	require.NoError(t, err)
+	serviceSID = strings.TrimSpace(serviceSID)
+	_, err = host.Execute(psWriteFileBase64(configPath, base64.StdEncoding.EncodeToString(configBytes)))
+	require.NoError(t, err)
+	respawnProcmgrRunning(t, host, s.cli, processProcessName, 2*time.Minute)
+	pid := waitProcmgrRunning(t, host, s.cli, processProcessName, 2*time.Minute)
+	owner, err := windowsProcessOwnerByPID(host, pid)
+	require.NoError(t, err)
+	require.Equal(t, "NT AUTHORITY/SYSTEM", owner)
+
+	// Tie the successful backend invocation to this exact process-agent PID. A
+	// streamed snapshot or a core-Agent invocation cannot satisfy this assertion.
+	s.EventuallyWithT(func(c *assert.CollectT) {
+		calls, err := host.ReadFile(joinWindowsPath(backendDir, "calls.log"))
+		require.NoError(c, err)
+		require.Contains(c, string(calls), "user="+serviceSID+" parent="+pid+":process-agent.exe")
+	}, 30*time.Second, 2*time.Second)
+	requireSupervisedOnlyByProcmgr(t, host, s.cli, processProcessName, pid, processLegacySCMServiceName, 2*time.Minute)
 }
 
 func procmgrCmd(cli, args string) string {
