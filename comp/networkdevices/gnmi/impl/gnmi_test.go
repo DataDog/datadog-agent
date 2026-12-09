@@ -8,6 +8,8 @@ package gnmiimpl
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -32,7 +34,7 @@ func newTestComponent(t *testing.T) (Provides, func()) {
 // to connect, which is enough to exercise registration and failure counters.
 func testConfig(port int) gnmidef.DeviceConfig {
 	return gnmidef.DeviceConfig{
-		ConnectionConfig: gnmidef.ConnectionConfig{Address: "127.0.0.1", Port: port, Username: "user", Password: "pass"},
+		ConnectionConfig: gnmidef.ConnectionConfig{Address: "127.0.0.1", Port: port, Credentials: gnmidef.InlineCredentials("user", "pass")},
 		ProfileName:      "basic-interfaces",
 		Profile:          config.ProfileDefinition{Metrics: []config.MetricConfig{{Path: "/system/state/uptime", Metric: "snmp.sysUpTime"}}},
 	}
@@ -42,9 +44,9 @@ func TestRegisterSameConfigReturnsExistingDevice(t *testing.T) {
 	provides, stop := newTestComponent(t)
 	defer stop()
 
-	first, err := provides.Comp.Register(testConfig(1))
+	first, err := provides.Comp.Register(context.Background(), testConfig(1))
 	require.NoError(t, err)
-	second, err := provides.Comp.Register(testConfig(1))
+	second, err := provides.Comp.Register(context.Background(), testConfig(1))
 	require.NoError(t, err)
 	assert.Same(t, first, second)
 
@@ -57,17 +59,21 @@ func TestRegisterDifferentConfigReplacesDevice(t *testing.T) {
 	provides, stop := newTestComponent(t)
 	defer stop()
 
-	first, err := provides.Comp.Register(testConfig(1))
+	first, err := provides.Comp.Register(context.Background(), testConfig(1))
 	require.NoError(t, err)
 	changed := testConfig(1)
-	changed.Password = "other"
-	second, err := provides.Comp.Register(changed)
+	changed.Credentials = gnmidef.InlineCredentials("user", "other")
+	second, err := provides.Comp.Register(context.Background(), changed)
 	require.NoError(t, err)
 	assert.NotSame(t, first, second)
 
 	connection, ok := provides.Comp.Connection("127.0.0.1", 1)
 	require.True(t, ok)
-	assert.Equal(t, "other", connection.Password)
+	username, password, err := connection.Credentials.Credentials(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, "user", username)
+	assert.Equal(t, "other", password)
+	assert.NotContains(t, connection.String(), "other")
 }
 
 func TestRegisterInvalidConfigFails(t *testing.T) {
@@ -75,8 +81,8 @@ func TestRegisterInvalidConfigFails(t *testing.T) {
 	defer stop()
 
 	cfg := testConfig(1)
-	cfg.Username = ""
-	_, err := provides.Comp.Register(cfg)
+	cfg.Credentials = gnmidef.InlineCredentials("", "pass")
+	_, err := provides.Comp.Register(context.Background(), cfg)
 	require.Error(t, err)
 	_, ok := provides.Comp.Device("127.0.0.1", 1)
 	assert.False(t, ok)
@@ -86,7 +92,7 @@ func TestUnregisterRemovesDevice(t *testing.T) {
 	provides, stop := newTestComponent(t)
 	defer stop()
 
-	_, err := provides.Comp.Register(testConfig(1))
+	_, err := provides.Comp.Register(context.Background(), testConfig(1))
 	require.NoError(t, err)
 	provides.Comp.Unregister("127.0.0.1", 1)
 
@@ -100,14 +106,14 @@ func TestUnregisterRemovesDevice(t *testing.T) {
 
 func TestStopRejectsRegistration(t *testing.T) {
 	provides, stop := newTestComponent(t)
-	_, err := provides.Comp.Register(testConfig(1))
+	_, err := provides.Comp.Register(context.Background(), testConfig(1))
 	require.NoError(t, err)
 
 	stop()
 
 	_, ok := provides.Comp.Device("127.0.0.1", 1)
 	assert.False(t, ok)
-	_, err = provides.Comp.Register(testConfig(1))
+	_, err = provides.Comp.Register(context.Background(), testConfig(1))
 	require.Error(t, err)
 }
 
@@ -115,7 +121,7 @@ func TestStatusIsDerivedFromClient(t *testing.T) {
 	provides, stop := newTestComponent(t)
 	defer stop()
 
-	device, err := provides.Comp.Register(testConfig(1))
+	device, err := provides.Comp.Register(context.Background(), testConfig(1))
 	require.NoError(t, err)
 
 	require.Eventually(t, func() bool {
@@ -141,4 +147,45 @@ func TestStatusIsDerivedFromClient(t *testing.T) {
 	require.Len(t, devices, 1)
 	assert.Equal(t, "127.0.0.1", devices[0].Address)
 	assert.Equal(t, "error", devices[0].StatusLevel)
+}
+
+type failingCredentials struct{}
+
+func (failingCredentials) Credentials(context.Context) (string, string, error) {
+	return "", "", errors.New("vault unavailable")
+}
+
+func TestRegisterFailsWhenCredentialsCannotBeResolved(t *testing.T) {
+	provides, stop := newTestComponent(t)
+	defer stop()
+
+	cfg := testConfig(1)
+	cfg.Credentials = failingCredentials{}
+	_, err := provides.Comp.Register(context.Background(), cfg)
+	require.ErrorContains(t, err, "vault unavailable")
+
+	cfg.Credentials = nil
+	_, err = provides.Comp.Register(context.Background(), cfg)
+	require.ErrorContains(t, err, "credentials are required")
+	assert.Empty(t, provides.Comp.Devices())
+}
+
+func TestRegisterContextIsNotRetained(t *testing.T) {
+	provides, stop := newTestComponent(t)
+	defer stop()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	device, err := provides.Comp.Register(ctx, testConfig(1))
+	require.NoError(t, err)
+	cancel()
+
+	// The stream keeps running after the registering caller's context ends.
+	require.Eventually(t, func() bool { return device.Status().AttemptsTotal >= 2 }, 10*time.Second, 20*time.Millisecond)
+	require.Len(t, provides.Comp.Devices(), 1)
+}
+
+func TestDeviceConfigStringRedactsPassword(t *testing.T) {
+	cfg := testConfig(1)
+	cfg.Credentials = gnmidef.InlineCredentials("user", "s3cret")
+	assert.NotContains(t, fmt.Sprintf("%v %+v %#v %s", cfg, cfg, cfg, cfg), "s3cret")
 }

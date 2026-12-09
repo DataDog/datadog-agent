@@ -7,6 +7,8 @@ package client
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,7 +16,7 @@ import (
 )
 
 func TestPassCredMetadata(t *testing.T) {
-	cred := newPassCred("admin", "admin123", false)
+	cred := newPassCred(InlineCredentials{Username: "admin", Password: "admin123"}, false)
 	md, err := cred.GetRequestMetadata(context.Background())
 	require.NoError(t, err)
 
@@ -23,6 +25,23 @@ func TestPassCredMetadata(t *testing.T) {
 	_, hasAuthorization := md["authorization"]
 	assert.False(t, hasAuthorization, "credentials are sent only as gNMI metadata")
 	assert.False(t, cred.RequireTransportSecurity())
+}
+
+func TestInlineCredentialsRedactPassword(t *testing.T) {
+	cred := InlineCredentials{Username: "admin", Password: "admin123"}
+	assert.NotContains(t, cred.String(), "admin123")
+	assert.NotContains(t, fmt.Sprintf("%v %+v %#v", cred, cred, cred), "admin123")
+}
+
+type failingCredentials struct{}
+
+func (failingCredentials) Credentials(context.Context) (string, string, error) {
+	return "", "", errors.New("vault unavailable")
+}
+
+func TestPassCredPropagatesProviderError(t *testing.T) {
+	_, err := newPassCred(failingCredentials{}, true).GetRequestMetadata(context.Background())
+	require.ErrorContains(t, err, "vault unavailable")
 }
 
 func TestTransportConfig(t *testing.T) {

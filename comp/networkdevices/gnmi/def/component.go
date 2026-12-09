@@ -12,6 +12,8 @@ package gnmi
 // team: network-device-monitoring-core
 
 import (
+	"context"
+	"fmt"
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/client"
@@ -21,15 +23,34 @@ import (
 // Snapshot is a copy of the latest cached value of every subscribed path.
 type Snapshot = []client.CachedValue
 
+// CredentialProvider supplies the username and password for a device. Nothing
+// should assume the values are inline in the instance config.
+type CredentialProvider = client.CredentialProvider
+
+// InlineCredentials returns a CredentialProvider for values already resolved
+// from the instance config (including ENC[] secrets). Its formatted form never
+// includes the password.
+func InlineCredentials(username, password string) CredentialProvider {
+	return client.InlineCredentials{Username: username, Password: password}
+}
+
 // ConnectionConfig holds the settings needed to reach a device.
 type ConnectionConfig struct {
 	Address            string
 	Port               int
-	Username           string
-	Password           string
 	UseTLS             bool
 	InsecureSkipVerify bool
+	Credentials        CredentialProvider
 }
+
+// String returns the connection settings without credential values.
+func (c ConnectionConfig) String() string {
+	return fmt.Sprintf("ConnectionConfig{Address=`%s`, Port=`%d`, UseTLS=`%t`, InsecureSkipVerify=`%t`, Credentials=`%v`}",
+		c.Address, c.Port, c.UseTLS, c.InsecureSkipVerify, c.Credentials)
+}
+
+// GoString keeps %#v from printing credential values.
+func (c ConnectionConfig) GoString() string { return c.String() }
 
 // DeviceConfig describes a device to monitor: how to reach it and what to
 // subscribe to.
@@ -43,6 +64,15 @@ type DeviceConfig struct {
 	SampleInterval time.Duration
 	Encoding       config.Encoding
 }
+
+// String returns the device settings without credential values or the profile body.
+func (c DeviceConfig) String() string {
+	return fmt.Sprintf("DeviceConfig{%s, Profile=`%s`, CollectTopology=`%t`, SampleInterval=`%s`}",
+		c.ConnectionConfig, c.ProfileName, c.CollectTopology, c.SampleInterval)
+}
+
+// GoString keeps %#v from printing credential values.
+func (c DeviceConfig) GoString() string { return c.String() }
 
 // PathState is the subscription state of one path.
 type PathState int
@@ -126,8 +156,13 @@ type Device interface {
 type Component interface {
 	// Register starts monitoring a device. Registering the same configuration
 	// again returns the existing device; a different configuration for the
-	// same address and port replaces it.
-	Register(cfg DeviceConfig) (Device, error)
+	// same address and port replaces it. ctx only scopes the registration
+	// call (such as resolving credentials) and is not retained: the stream
+	// runs on a context owned by the component.
+	Register(ctx context.Context, cfg DeviceConfig) (Device, error)
+
+	// Devices lists the registered devices with their status.
+	Devices() []DeviceStatus
 
 	// Device returns a registered device.
 	Device(address string, port int) (Device, bool)

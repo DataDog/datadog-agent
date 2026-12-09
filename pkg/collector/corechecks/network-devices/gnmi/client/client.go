@@ -42,8 +42,11 @@ const (
 
 // Config holds the connection and subscription settings for a gNMI client.
 type Config struct {
-	Address            string
-	Port               int
+	Address string
+	Port    int
+	// Credentials supplies the username and password per request. When nil,
+	// Username and Password are used.
+	Credentials        CredentialProvider
 	Username           string
 	Password           string
 	Profile            config.ProfileDefinition
@@ -179,11 +182,16 @@ func New(cfg Config, opts ...Option) (*Client, error) {
 	if cfg.Port <= 0 || cfg.Port > 65535 {
 		return nil, fmt.Errorf("invalid port %d", cfg.Port)
 	}
-	if cfg.Username == "" {
-		return nil, errors.New("username is required")
-	}
-	if cfg.Password == "" {
-		return nil, errors.New("password is required")
+	if cfg.Credentials == nil {
+		if cfg.Username == "" {
+			return nil, errors.New("username is required")
+		}
+		if cfg.Password == "" {
+			return nil, errors.New("password is required")
+		}
+		cfg.Credentials = InlineCredentials{Username: cfg.Username, Password: cfg.Password}
+		// The provider now owns the secret; do not keep a second copy.
+		cfg.Username, cfg.Password = "", ""
 	}
 	if len(cfg.Profile.Metrics) == 0 {
 		return nil, errors.New("profile must define at least one metric")
@@ -591,7 +599,7 @@ func (c *Client) dial(ctx context.Context) (*grpc.ClientConn, error) {
 		ctx,
 		target,
 		grpc.WithTransportCredentials(c.transport.transportCredentials()),
-		grpc.WithPerRPCCredentials(newPassCred(c.cfg.Username, c.cfg.Password, c.transport.UseTLS)),
+		grpc.WithPerRPCCredentials(newPassCred(c.cfg.Credentials, c.transport.UseTLS)),
 	)
 	if err != nil {
 		admission.Gate().Release()

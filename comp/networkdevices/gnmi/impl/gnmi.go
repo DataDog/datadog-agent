@@ -79,7 +79,19 @@ func deviceKey(address string, port int) string {
 }
 
 // Register implements gnmidef.Component.
-func (c *component) Register(cfg gnmidef.DeviceConfig) (gnmidef.Device, error) {
+func (c *component) Register(ctx context.Context, cfg gnmidef.DeviceConfig) (gnmidef.Device, error) {
+	if cfg.Credentials == nil {
+		return nil, errors.New("credentials are required")
+	}
+	// Fail fast on unusable credentials; the registration ctx is not retained.
+	username, password, err := cfg.Credentials.Credentials(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("resolve credentials failed: %w", err)
+	}
+	if username == "" || password == "" {
+		return nil, errors.New("username and password are required")
+	}
+
 	key := deviceKey(cfg.Address, cfg.Port)
 
 	c.mu.Lock()
@@ -94,6 +106,9 @@ func (c *component) Register(cfg gnmidef.DeviceConfig) (gnmidef.Device, error) {
 		}
 	}
 
+	if !cfg.UseTLS {
+		log.Warnf("gNMI device %s:%d: TLS is disabled, credentials are sent in clear text", cfg.Address, cfg.Port)
+	}
 	gnmiClient, err := client.New(clientConfig(cfg))
 	if err != nil {
 		return nil, fmt.Errorf("create gNMI client failed: %w", err)
@@ -159,6 +174,11 @@ func (c *component) stop() {
 	}
 }
 
+// Devices implements gnmidef.Component.
+func (c *component) Devices() []gnmidef.DeviceStatus {
+	return c.statuses()
+}
+
 func (c *component) statuses() []gnmidef.DeviceStatus {
 	c.mu.Lock()
 	devices := make([]*device, 0, len(c.devices))
@@ -184,8 +204,7 @@ func clientConfig(cfg gnmidef.DeviceConfig) client.Config {
 	return client.Config{
 		Address:            cfg.Address,
 		Port:               cfg.Port,
-		Username:           cfg.Username,
-		Password:           cfg.Password,
+		Credentials:        cfg.Credentials,
 		Profile:            cfg.Profile,
 		CollectTopology:    cfg.CollectTopology,
 		UseTLS:             cfg.UseTLS,

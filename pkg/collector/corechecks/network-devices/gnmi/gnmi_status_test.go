@@ -8,6 +8,7 @@
 package gnmi
 
 import (
+	"context"
 	"net"
 	"os"
 	"path/filepath"
@@ -61,8 +62,8 @@ func TestStatusIsDerivedFromComponentClient(t *testing.T) {
 	}
 
 	comp, statusJSON := gnmitest.NewComponent(t)
-	device, err := comp.Register(gnmidef.DeviceConfig{
-		ConnectionConfig: gnmidef.ConnectionConfig{Address: host, Port: port, Username: "test", Password: "test"},
+	device, err := comp.Register(context.Background(), gnmidef.DeviceConfig{
+		ConnectionConfig: gnmidef.ConnectionConfig{Address: host, Port: port, Credentials: gnmidef.InlineCredentials("test", "test")},
 		ProfileName:      "test",
 		Profile:          profile,
 	})

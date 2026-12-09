@@ -9,6 +9,7 @@
 package gnmi
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -84,12 +85,11 @@ func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigD
 		return fmt.Errorf("resolve encoding failed: %w", err)
 	}
 
-	device, err := c.devices.Register(gnmidef.DeviceConfig{
+	device, err := c.devices.Register(context.Background(), gnmidef.DeviceConfig{
 		ConnectionConfig: gnmidef.ConnectionConfig{
 			Address:            checkConfig.Instance.Address,
 			Port:               checkConfig.Instance.Port,
-			Username:           checkConfig.Instance.Username,
-			Password:           checkConfig.Instance.Password,
+			Credentials:        gnmidef.InlineCredentials(checkConfig.Instance.Username, checkConfig.Instance.Password),
 			UseTLS:             checkConfig.Instance.UseTLS,
 			InsecureSkipVerify: checkConfig.Instance.InsecureSkipVerify,
 		},
