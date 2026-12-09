@@ -277,10 +277,7 @@ func runRCScenarios(s rcSuite, engine scanEngine) {
 			assert.EventuallyWithT(t, func(c *assert.CollectT) {
 				payloads, err := fi.GetSDSResults()
 				require.NoError(c, err)
-				got := sdsResultsBySubTask(aggregatorSDSResults(payloads))
-				for subTaskID, want := range sdsResultsBySubTask(sc.expectedResults(t)) {
-					assertSDSResultsEqual(c, sc.Name, subTaskID, want, got[subTaskID])
-				}
+				assertSDSResults(c, []scanScenario{sc.scanScenario(t)}, aggregatorSDSResults(payloads))
 			}, 3*time.Minute, 10*time.Second)
 			if sc.Flare != nil {
 				assertFlareScrubbed(t, agent, fakeintake, *sc.Flare)

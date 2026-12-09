@@ -150,6 +150,12 @@ var rcApplyStates = map[string]state.ApplyState{
 	"error":        state.ApplyStateError,
 }
 
+// scanScenario is the scenario's name and expected results, for the comparison
+// the static scan scenarios use.
+func (sc rcScenario) scanScenario(t *testing.T) scanScenario {
+	return scanScenario{name: sc.Name, expected: sc.expectedResults(t)}
+}
+
 func (sc rcScenario) expectedResults(t *testing.T) []*sds.SdsResultPayload {
 	t.Helper()
 	out := make([]*sds.SdsResultPayload, 0, len(sc.Expected))
