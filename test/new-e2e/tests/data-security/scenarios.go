@@ -6,19 +6,28 @@
 package datasecurity
 
 import (
+	"embed"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"regexp"
 	"sort"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/sds"
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 )
+
+// fixturesFS holds the shared Agent config and each engine's fixtures, under fixtures/<engine>/.
+//
+//go:embed fixtures
+var fixturesFS embed.FS
 
 type scanScenario struct {
 	name     string
@@ -32,9 +41,9 @@ type scenarioFile struct {
 	Expected []map[string]any `yaml:"expected"`
 }
 
-func datasecurityCheckYAML() string {
+func datasecurityCheckYAML(checkYAML string, scenarios []scanScenario) string {
 	scanData := make([]map[string]any, 0)
-	for _, scenario := range postgresScanScenarios {
+	for _, scenario := range scenarios {
 		scanData = append(scanData, scenario.scanData...)
 	}
 
@@ -42,7 +51,7 @@ func datasecurityCheckYAML() string {
 		InitConfig map[string]any   `yaml:"init_config"`
 		Instances  []map[string]any `yaml:"instances"`
 	}
-	if err := yaml.Unmarshal([]byte(datasecurityYAML), &doc); err != nil {
+	if err := yaml.Unmarshal([]byte(checkYAML), &doc); err != nil {
 		panic("datasecurity.yaml: " + err.Error())
 	}
 	if len(doc.Instances) != 1 {
@@ -56,8 +65,8 @@ func datasecurityCheckYAML() string {
 	return string(body)
 }
 
-func loadPostgresScanScenarios() []scanScenario {
-	files := mustReadScenarioFiles()
+func loadScanScenarios(fsys fs.FS, dir string) []scanScenario {
+	files := mustReadScenarioFiles(fsys, dir)
 	scenarios := make([]scanScenario, 0, len(files))
 	for _, file := range files {
 		expected := make([]*sds.SdsResultPayload, 0, len(file.Expected))
@@ -73,10 +82,10 @@ func loadPostgresScanScenarios() []scanScenario {
 	return scenarios
 }
 
-func mustReadScenarioFiles() []scenarioFile {
-	entries, err := fs.ReadDir(scenarioFS, "fixtures/scenarios")
+func mustReadScenarioFiles(fsys fs.FS, dir string) []scenarioFile {
+	entries, err := fs.ReadDir(fsys, dir)
 	if err != nil {
-		panic("fixtures/scenarios: " + err.Error())
+		panic(dir + ": " + err.Error())
 	}
 	names := make([]string, 0, len(entries))
 	for _, entry := range entries {
@@ -89,8 +98,8 @@ func mustReadScenarioFiles() []scenarioFile {
 
 	files := make([]scenarioFile, 0, len(names))
 	for _, name := range names {
-		path := "fixtures/scenarios/" + name
-		raw, err := scenarioFS.ReadFile(path)
+		path := dir + "/" + name
+		raw, err := fs.ReadFile(fsys, path)
 		if err != nil {
 			panic(path + ": " + err.Error())
 		}
@@ -148,4 +157,49 @@ func (sc rcScenario) expectedResults(t *testing.T) []*sds.SdsResultPayload {
 		out = append(out, mustSDSResult(sc.Name, raw))
 	}
 	return out
+}
+
+// loadRCScenarios reads the engine's RC scenarios and fails the test if they do not parse.
+func loadRCScenarios(t *testing.T, engine scanEngine) []rcScenario {
+	t.Helper()
+	scenarios, err := parseRCScenarios(engine)
+	require.NoError(t, err)
+	return scenarios
+}
+
+// parseRCScenarios reads the engine's RC scenarios, giving each ID placeholder a fresh UUID so a
+// reused stack never sees the same task twice.
+func parseRCScenarios(engine scanEngine) ([]rcScenario, error) {
+	dir := engine.rcScenarioDir
+	entries, err := fixturesFS.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	scenarios := make([]rcScenario, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		raw, err := fixturesFS.ReadFile(dir + "/" + entry.Name())
+		if err != nil {
+			return nil, err
+		}
+		ids := make(map[string]string)
+		raw = rcIDPlaceholder.ReplaceAllFunc(raw, func(placeholder []byte) []byte {
+			key := string(placeholder)
+			if _, found := ids[key]; !found {
+				ids[key] = uuid.NewString()
+			}
+			return []byte(ids[key])
+		})
+		if strings.Contains(string(raw), "${") {
+			return nil, fmt.Errorf("%s: unresolved ID placeholder", entry.Name())
+		}
+		var sc rcScenario
+		if err := yaml.Unmarshal(raw, &sc); err != nil {
+			return nil, fmt.Errorf("%s: %w", entry.Name(), err)
+		}
+		scenarios = append(scenarios, sc)
+	}
+	return scenarios, nil
 }

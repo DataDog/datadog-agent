@@ -6,7 +6,6 @@
 package datasecurity
 
 import (
-	"embed"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -15,7 +14,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.yaml.in/yaml/v3"
 
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agentparams"
@@ -34,9 +32,6 @@ instances:
     username: postgres
     password: postgres_admin_pw
 `
-
-//go:embed fixtures/rc/scenarios/*.yaml
-var rcScenarioFS embed.FS
 
 type postgresRCSuite struct {
 	e2e.BaseSuite[scanEnv]
@@ -84,7 +79,7 @@ func (s *postgresRCSuite) TestRCScenarios() {
 		assert.Greater(c, stats.Polls, before.Polls, "agent did not poll fakeintake Remote Config")
 	}, 2*time.Minute, 5*time.Second, "timed out waiting for the agent to poll Remote Config")
 
-	for _, sc := range loadRCScenarios(s.T()) {
+	for _, sc := range loadRCScenarios(s.T(), postgresEngine) {
 		s.Run(sc.Name, func() {
 			payload, err := json.Marshal(sc.RC)
 			require.NoError(s.T(), err)
@@ -140,28 +135,4 @@ func (s *postgresRCSuite) assertFlareScrubbed(expected flareExpectation) {
 	for _, value := range expected.Present {
 		assert.Contains(t, configCheck, value)
 	}
-}
-
-func loadRCScenarios(t *testing.T) []rcScenario {
-	t.Helper()
-	entries, err := rcScenarioFS.ReadDir("fixtures/rc/scenarios")
-	require.NoError(t, err)
-	scenarios := make([]rcScenario, 0, len(entries))
-	for _, entry := range entries {
-		raw, err := rcScenarioFS.ReadFile("fixtures/rc/scenarios/" + entry.Name())
-		require.NoError(t, err)
-		ids := make(map[string]string)
-		raw = rcIDPlaceholder.ReplaceAllFunc(raw, func(placeholder []byte) []byte {
-			key := string(placeholder)
-			if _, found := ids[key]; !found {
-				ids[key] = uuid.NewString()
-			}
-			return []byte(ids[key])
-		})
-		require.NotContains(t, string(raw), "${", "%s: unresolved ID placeholder", entry.Name())
-		var sc rcScenario
-		require.NoError(t, yaml.Unmarshal(raw, &sc), entry.Name())
-		scenarios = append(scenarios, sc)
-	}
-	return scenarios
 }

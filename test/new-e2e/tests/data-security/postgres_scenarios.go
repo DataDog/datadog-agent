@@ -5,12 +5,4 @@
 
 package datasecurity
 
-import "embed"
-
-//go:embed fixtures/datasecurity.yaml
-var datasecurityYAML string
-
-//go:embed fixtures/scenarios/*.yaml
-var scenarioFS embed.FS
-
-var postgresScanScenarios = loadPostgresScanScenarios()
+var postgresEngine = newScanEngine("postgres")

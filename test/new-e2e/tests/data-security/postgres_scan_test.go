@@ -40,9 +40,9 @@ type postgresScanSuite struct {
 }
 
 func TestPostgresScanFixtures(t *testing.T) {
-	require.NotEmpty(t, datasecurityCheckYAML())
-	require.NotEmpty(t, postgresScanScenarios)
-	for _, sc := range postgresScanScenarios {
+	require.NotEmpty(t, postgresEngine.checkConfig())
+	require.NotEmpty(t, postgresEngine.scenarios)
+	for _, sc := range postgresEngine.scenarios {
 		require.NotEmpty(t, sc.expected, sc.name)
 		for _, want := range sc.expected {
 			require.NotEmpty(t, sdsSubTaskID(want), sc.name)
@@ -53,7 +53,7 @@ func TestPostgresScanFixtures(t *testing.T) {
 func TestDataSecurityPostgresScan(t *testing.T) {
 	t.Parallel()
 	e2e.Run(t, &postgresScanSuite{}, e2e.WithPulumiProvisioner(
-		postgresScanProvisioner(agentparams.WithIntegration("datasecurity.d", datasecurityCheckYAML())), nil))
+		postgresScanProvisioner(agentparams.WithIntegration("datasecurity.d", postgresEngine.checkConfig())), nil))
 }
 
 func (s *postgresScanSuite) TestPackagedCheckLoadsAndEmitsSDSResult() {
@@ -78,7 +78,7 @@ func (s *postgresScanSuite) TestPackagedCheckLoadsAndEmitsSDSResult() {
 		payloads, err := fakeintake.GetSDSResults()
 		require.NoError(c, err)
 		got := sdsResultsBySubTask(aggregatorSDSResults(payloads))
-		for _, sc := range postgresScanScenarios {
+		for _, sc := range postgresEngine.scenarios {
 			for id, want := range sdsResultsBySubTask(sc.expected) {
 				assertSDSResultsEqual(c, sc.name, id, want, got[id])
 			}
