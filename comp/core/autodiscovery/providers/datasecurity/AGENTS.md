@@ -28,7 +28,7 @@ check configs. The check lives in `pkg/collector/sharedlibrary/rustchecks/checks
 
 ## RC scenarios
 
-Each file in `test/new-e2e/tests/data-security/fixtures/rc/scenarios/` is one scenario: the RC
+Each file in `test/new-e2e/tests/data-security/fixtures/postgres/rc/scenarios/` is one scenario: the RC
 payload, the expected apply state and the flare checks. `TestDataSecurityPostgresScanRC` runs them.
 
 ## Validation
