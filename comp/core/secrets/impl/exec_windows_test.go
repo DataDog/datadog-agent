@@ -27,6 +27,9 @@ import (
 
 func secretHelperCommand(ctx context.Context, executable, action string, token windows.Token) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, executable, action)
+	// An explicit environment also preserves coverage settings when Windows
+	// creates the child with a token instead of inheriting the process environment.
+	cmd.Env = os.Environ()
 	if token != 0 {
 		cmd.SysProcAttr = &syscall.SysProcAttr{Token: syscall.Token(token)}
 	}
@@ -34,6 +37,11 @@ func secretHelperCommand(ctx context.Context, executable, action string, token w
 }
 
 func TestRunCommandWindows(t *testing.T) {
+	// Instrumented helper binaries need a writable coverage directory before
+	// their runtime initializes, otherwise it adds a warning to stderr.
+	if os.Getenv("GOCOVERDIR") == "" {
+		t.Setenv("GOCOVERDIR", t.TempDir())
+	}
 	executable, cleanup := getBackendCommandBinary(t)
 	defer cleanup()
 
