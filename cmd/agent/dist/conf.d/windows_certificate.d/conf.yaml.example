@@ -120,7 +120,7 @@ instances:
     ## - https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certverifycertificatechainpolicy
     #
     # cert_chain_validation:
-    #   enabled: true
+    #   enabled: false
     #   policy_validation_flags:
     #   - CERT_CHAIN_POLICY_IGNORE_ALL_NOT_TIME_VALID_FLAGS
     #   - CERT_CHAIN_POLICY_IGNORE_ALL_REV_UNKNOWN_FLAGS
@@ -182,20 +182,26 @@ instances:
     ## with no tag for a given include key fails that rule and is excluded.
     ## `exclude`: a certificate is dropped if ANY exclude rule matches one of its tag values.
     ## When both are specified, include is evaluated first, then exclude.
-    ## `certificate_store` and `server` are not supported as filter keys.
+    ## `certificate_store` and `server` are not supported as filter keys; use the
+    ## `certificate_store` / `certificate_store_regex` and `server` options instead.
     ##
     ## Examples:
+    ##   # Report only certificates with a specific thumbprint:
     ##   filters:
     ##     include:
     ##       certificate_thumbprint: "^3a7b9c"
+    ##
+    ##   # Exclude internal-only certificates by CN:
     ##   filters:
     ##     exclude:
     ##       subject_CN: "internal\\.example\\.com$"
+    ##
+    ##   # Scope to IIS certificates and exclude staging:
     ##   filters:
     ##     include:
-    ##       certificate_thumbprint: "^3a7b9c"
+    ##       certificate_template_name: "WebServer"
     ##     exclude:
-    ##       subject_CN: "internal\\.example\\.com$"
+    ##       subject_CN: "staging"
     ##
     ## Supported filter keys:
     ##   certificate_thumbprint     SHA-1 hex thumbprint
@@ -215,6 +221,8 @@ instances:
     # filters:
     #   include:
     #     certificate_thumbprint: ^3a7b9c
+    #   exclude:
+    #     subject_CN: staging
 
     ## @param tags - list of strings - optional
     ## A list of tags to attach to every metric and service check emitted by this instance.
