@@ -407,6 +407,7 @@ func TestTrackerIgnoresFinishedCopies(t *testing.T) {
 	require.Equal(t, Result{}, tr.Datagram(key, true, false, client, now))
 	require.Equal(t, Result{}, tr.Datagram(key, false, true, server, now))
 	require.Equal(t, Result{Finished: true}, tr.Datagram(key, true, false, client, now.Add(finishedRecopy)), "the kernel copies again")
+	require.Equal(t, Result{}, tr.Datagram(key, false, true, server, now.Add(finishedRecopy)), "marked done once per interval")
 	require.Zero(t, tr.Len())
 	require.Empty(t, tr.held)
 

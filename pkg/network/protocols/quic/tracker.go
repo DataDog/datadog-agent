@@ -74,8 +74,8 @@ type Result struct {
 	Rejected bool
 	// Failed is set when the flow was forgotten because a side's handshake stream can't start with its hello.
 	Failed bool
-	// Finished is set when a datagram of a flow that finished a while ago was read, so the kernel is copying its datagrams
-	// again.
+	// Finished is set when a datagram of a flow that finished a while ago was read, so the kernel may be copying its
+	// datagrams again.
 	Finished bool
 }
 
@@ -219,8 +219,12 @@ func (t *Tracker[K]) datagram(key K, fromClient, flipped bool, payload []byte, n
 	f := t.flows[key]
 	if f == nil {
 		if at, ok := t.finished[key]; ok {
-			// the copies queued when it finished are expected; a datagram well after means the kernel copies again
-			return Result{Finished: now.Sub(at) >= finishedRecopy}
+			// the copies queued when it finished are expected; a datagram well after may mean the kernel copies again
+			if now.Sub(at) < finishedRecopy {
+				return Result{}
+			}
+			t.finished[key] = now
+			return Result{Finished: true}
 		}
 	} else {
 		fromClient = flipped == f.clientFlipped
@@ -232,7 +236,7 @@ func (t *Tracker[K]) datagram(key K, fromClient, flipped bool, payload []byte, n
 		// only Initial and Retry packets lead, so nothing else is worth a held slot
 		if err == nil && (h.typ == packetInitial || h.typ == packetRetry) {
 			t.hold(key, false, flipped, payload, now)
-			if r, ok := t.rejected[key]; ok && r.n < maxRejections {
+			if _, ok := t.rejected[key]; ok {
 				return t.trySwapped(key, now)
 			}
 		}
