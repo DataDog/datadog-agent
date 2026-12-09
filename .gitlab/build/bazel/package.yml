@@ -13,6 +13,7 @@
     - PACKAGE_VERSION="$(dda inv -- agent.version --url-safe)" || exit $?
     - export PACKAGE_VERSION
     - if [ "${E2E_COVERAGE_PIPELINE:-}" = "true" ]; then BAZEL_PACKAGE_FLAGS="$BAZEL_PACKAGE_FLAGS --config=e2e-coverage"; fi
+    - if [ "${DEPLOY_AGENT:-}" = "true" ] || [ -n "${DDR_WORKFLOW_ID:-}" ]; then BAZEL_PACKAGE_FLAGS="$BAZEL_PACKAGE_FLAGS --config=release"; fi
     - bazel build --//:install_stripped_binaries --//bazel/rules/ebpf:package_minimized_btfs $BAZEL_PACKAGE_FLAGS $BAZEL_PACKAGE_TARGETS
     - mkdir -p "$BAZEL_PACKAGE_DIR"
     - EXECUTION_ROOT="$(bazel info execution_root)"

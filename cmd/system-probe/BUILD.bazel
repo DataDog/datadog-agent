@@ -1,9 +1,21 @@
+load("@package_metadata//purl:purl.bzl", "purl")
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_go//go:def.bzl", "go_library")
 load("//bazel/rules/check_elf:check_elf.bzl", "FORBID_RPATH_NON_FIPS", "LINUX_MAX_GLIBC", "check_elf_test")
 load("//bazel/rules/go:go_binary.bzl", "dd_agent_go_binary")
 load("//tasks:build_tags.bzl", "SYSTEM_PROBE_TAGS")
 
-package(default_package_metadata = ["//:package_metadata"])
+package(default_package_metadata = [":package_metadata"])
+
+package_metadata(
+    name = "package_metadata",
+    attributes = ["//:license"],
+    purl = purl.builder()
+        .type("golang")
+        .namespace("github.com/DataDog")
+        .name("datadog-agent")
+        .build(),
+)
 
 go_library(
     name = "system-probe_lib",
