@@ -14,7 +14,7 @@ constants_repo(
 )
 
 # zlib is a module, not a plain repo, so that BCR modules which depend on
-# zlib (protobuf, pigz, libarchive, rules_java) use this zlib too, and the
+# zlib (protobuf and others) use this zlib too, and the
 # build has only one version of it.
 bazel_dep(name = "zlib", version = ZLIB_VERSION)
 archive_override(
