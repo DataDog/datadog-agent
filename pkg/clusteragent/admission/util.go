@@ -51,9 +51,26 @@ func discoverAPIServerFeatures(stopCh <-chan struct{}, discoveryCl discovery.Dis
 		return true, nil
 	})
 	if lastErr != nil {
-		return features, lastErr
+		return features, &APIDiscoveryError{err: lastErr}
 	}
-	return features, err
+	if err != nil {
+		return features, &APIDiscoveryError{err: err}
+	}
+	return features, nil
+}
+
+// APIDiscoveryError is returned by StartControllers when it fails before
+// starting any admission controller.
+type APIDiscoveryError struct {
+	err error
+}
+
+func (e *APIDiscoveryError) Error() string {
+	return "cannot discover the API server features needed by the admission controller: " + e.err.Error()
+}
+
+func (e *APIDiscoveryError) Unwrap() error {
+	return e.err
 }
 
 func getAPIServerFeatures(discoveryCl discovery.DiscoveryInterface) (apiServerFeatures, error) {

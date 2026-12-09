@@ -8,12 +8,14 @@
 ---
 fixes:
   - |
-    The Cluster Agent no longer keeps running without an admission controller
-    when the admission controller fails to start. It now retries the API server
-    discovery it needs at startup. If the admission controller still can't
-    start, the Cluster Agent reports itself as not live so that Kubernetes
-    restarts it. Before, such a replica could become leader with no controller
-    to renew the webhook certificate, so the certificate expired.
+    The Cluster Agent now retries the API server discovery that the admission
+    controller needs at startup. If that discovery still fails, the Cluster
+    Agent reports itself as not live so that Kubernetes restarts it. Before,
+    such a replica kept running with no admission controller and could become
+    leader with no controller to renew the webhook certificate, so the
+    certificate expired. If the failure is permanent, the Cluster Agent now
+    restarts repeatedly, including its other features such as cluster checks
+    and the external metrics server, so that the problem is visible.
   - |
     The ``admission_webhooks.certificate_expiry`` metric is now refreshed every
     minute on every Cluster Agent replica, from the certificate that replica

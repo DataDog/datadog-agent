@@ -780,10 +780,16 @@ func start(log log.Component,
 		// Ignore the error if it's related to the validatingwebhookconfigurations.
 		var syncInformerError *apiserver.SyncInformersError
 		if err != nil && !(errors.As(err, &syncInformerError) && syncInformerError.Name == apiserver.ValidatingWebhooksInformer) {
-			pkglog.Errorf("Could not start admission controller, reporting the Cluster Agent as not live so it restarts: %v", err)
-			// Never read, so liveness fails. Otherwise this replica keeps running
-			// and can become leader with no controller to rotate the certificate.
-			_ = health.RegisterLiveness("admission-controller")
+			var discoveryErr *admissionpkg.APIDiscoveryError
+			if errors.As(err, &discoveryErr) {
+				pkglog.Errorf("Could not start admission controller, reporting the Cluster Agent as not live so it restarts: %v", err)
+				// Never read, so liveness fails. No admission controller was started,
+				// and this replica could otherwise become leader with nothing to
+				// rotate the certificate.
+				_ = health.RegisterLiveness("admission-controller")
+			} else {
+				pkglog.Errorf("Could not start admission controller: %v", err)
+			}
 		} else {
 			if err != nil {
 				pkglog.Warnf("Admission controller started with errors: %v", err)

@@ -210,6 +210,10 @@ func TestReportCertificateExpiryOnFollower(t *testing.T) {
 	stopCh := make(chan struct{})
 	defer close(stopCh)
 
+	// The gauge is global: drop the value left by earlier tests.
+	metrics.CertificateDuration.Delete()
+	t.Cleanup(func() { metrics.CertificateDuration.Delete() })
+
 	f := newFixture(t)
 	data, err := certificate.GenerateSecretData(time.Now(), time.Now().Add(365*24*time.Hour), generateDNSNames(cfg.GetNs(), cfg.GetSvc()))
 	if err != nil {

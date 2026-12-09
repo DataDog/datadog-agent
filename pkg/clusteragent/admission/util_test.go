@@ -57,6 +57,8 @@ func Test_discoverAPIServerFeatures(t *testing.T) {
 			assert.Equal(t, tt.wantAttempt, attempts)
 			if tt.wantErr {
 				require.ErrorContains(t, err, "apiserver unavailable")
+				var discoveryErr *APIDiscoveryError
+				assert.ErrorAs(t, err, &discoveryErr)
 				return
 			}
 			require.NoError(t, err)
