@@ -40,24 +40,6 @@ func (r *RemoteWindowsBinaryAssertions) WithSignature(expectedSignatures map[str
 	return r
 }
 
-// WithVersionEqual verifies the version of a binary matches what's expected by calling "version" on it.
-// Obviously the binary must support the "version" command, which is normally the case for most Agent binaries.
-func (r *RemoteWindowsBinaryAssertions) WithVersionEqual(expected string) *RemoteWindowsBinaryAssertions {
-	r.context.T().Helper()
-	return r.WithVersionMatchPredicate(func(actual string) {
-		r.require.Equal(expected, actual, "version should be equal")
-	})
-}
-
-// WithVersionNotEqual verifies the version of a binary NOT match the expected by calling "version" on it.
-// Obviously the binary must support the "version" command, which is normally the case for most Agent binaries.
-func (r *RemoteWindowsBinaryAssertions) WithVersionNotEqual(expected string) *RemoteWindowsBinaryAssertions {
-	r.context.T().Helper()
-	return r.WithVersionMatchPredicate(func(actual string) {
-		r.require.NotEqual(expected, actual, "version should not be equal")
-	})
-}
-
 // WithVersionMatchPredicate obtains the binary version by calling "version" and uses the predicate to verify
 // if the version match the expectations.
 func (r *RemoteWindowsBinaryAssertions) WithVersionMatchPredicate(predicate func(version string)) *RemoteWindowsBinaryAssertions {
