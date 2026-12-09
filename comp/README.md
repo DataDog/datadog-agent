@@ -1067,3 +1067,9 @@ network tests based on remote config.
 *Datadog Team*: injection-platform
 
 Package workloadselection listens to Remote Config to receive & apply workload selection configuration
+
+### [comp/workspaceslifecycle](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/workspaceslifecycle)
+
+*Datadog Team*: windows-products
+
+Package workspaceslifecycle defines the WorkSpaces Personal session event component.

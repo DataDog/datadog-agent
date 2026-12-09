@@ -1,0 +1,178 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2026-present Datadog, Inc.
+
+//go:build windows
+
+package workspaceslifecycleimpl
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/windows"
+
+	config "github.com/DataDog/datadog-agent/comp/core/config"
+	hostname "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
+	log "github.com/DataDog/datadog-agent/comp/core/log/def"
+	compdef "github.com/DataDog/datadog-agent/comp/def"
+	eventplatform "github.com/DataDog/datadog-agent/comp/forwarder/eventplatform/def"
+	eventplatformimpl "github.com/DataDog/datadog-agent/comp/forwarder/eventplatform/impl"
+	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	"github.com/DataDog/datadog-agent/pkg/logs/message"
+	"github.com/DataDog/datadog-agent/pkg/persistentcache"
+	eventlogtest "github.com/DataDog/datadog-agent/pkg/util/winutil/eventlog/test"
+)
+
+type hooks []compdef.Hook
+
+func (h *hooks) Append(hook compdef.Hook) { *h = append(*h, hook) }
+
+type testConfig struct {
+	config.Component
+	enabled bool
+}
+
+func (c testConfig) GetBool(key string) bool { return key == enabledKey && c.enabled }
+
+type testHostname struct{ hostname.Component }
+
+func (testHostname) Get(context.Context) (string, error) { return "fixture-host", nil }
+
+type testPlatform struct{ forwarder eventplatform.Forwarder }
+
+func (p testPlatform) Get() (eventplatform.Forwarder, bool) { return p.forwarder, true }
+
+type testLog struct {
+	log.Component
+	warnings []string
+}
+
+func (l *testLog) Warn(args ...any) error {
+	l.warnings = append(l.warnings, fmt.Sprint(args...))
+	return nil
+}
+
+func (l *testLog) Warnf(format string, args ...any) error {
+	return l.Warn(fmt.Sprintf(format, args...))
+}
+
+func TestDisabled(t *testing.T) {
+	var lc hooks
+	forwarder := eventplatformimpl.NewNoopEventPlatformForwarder(nil)
+	reqs := Requires{Config: testConfig{}, Lc: &lc, EventPlatform: testPlatform{forwarder}}
+	newComponent(reqs, nil, nil)
+	require.Empty(t, lc)
+	require.Empty(t, forwarder.Purge()[eventplatform.EventTypeEventManagement])
+}
+
+type dropFirst struct {
+	eventplatform.Forwarder
+	attempts int
+}
+
+func (f *dropFirst) SendEventPlatformEvent(msg *message.Message, eventType string) error {
+	f.attempts++
+	if f.attempts == 1 {
+		return errors.New("forwarder-private-fixture-marker")
+	}
+	return f.Forwarder.SendEventPlatformEvent(msg, eventType)
+}
+
+func TestComponentCheckpointAndDrop(t *testing.T) {
+	configmock.New(t).SetInTest("run_path", t.TempDir())
+	var lc hooks
+	logger := &testLog{}
+	fwd := &dropFirst{Forwarder: eventplatformimpl.NewNoopEventPlatformForwarder(nil)}
+	reqs := Requires{
+		Config: testConfig{enabled: true}, Lc: &lc, EventPlatform: testPlatform{fwd}, Hostname: testHostname{}, Log: logger,
+	}
+	processed := make(chan error, 1)
+	source := func(ctx context.Context, visit func([]byte) error, _ func()) {
+		for _, record := range []struct {
+			id  int
+			seq int
+		}{{21, 1}, {23, 2}} {
+			raw := fmt.Sprintf(`<Event><System>
+<Provider Name="Microsoft-Windows-TerminalServices-LocalSessionManager"/>
+<EventID>%d</EventID><EventRecordID>%d</EventRecordID>
+<TimeCreated SystemTime="2026-01-15T08:00:0%dZ"/>
+</System><UserData><EventXML><SessionID>7</SessionID></EventXML></UserData></Event>`,
+				record.id, record.seq, record.seq)
+			if err := visit([]byte(raw)); err != nil {
+				processed <- err
+				return
+			}
+		}
+		processed <- nil
+		<-ctx.Done()
+	}
+	boot := func() (uint64, error) { return uint64(time.Date(2026, 1, 15, 8, 0, 0, 0, time.UTC).Unix()), nil }
+	newComponent(reqs, boot, source)
+	require.Len(t, lc, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	require.NoError(t, lc[0].OnStart(ctx))
+	t.Cleanup(func() { require.NoError(t, lc[0].OnStop(context.Background())) })
+	select {
+	case err := <-processed:
+		require.NoError(t, err)
+	case <-ctx.Done():
+		t.Fatal("fake source did not finish")
+	}
+	require.NoError(t, lc[0].OnStop(ctx))
+	data, err := persistentcache.Read(stateKey)
+	require.NoError(t, err)
+	require.Contains(t, data, `"last_record":2`)
+	msgs := fwd.Purge()[eventplatform.EventTypeEventManagement]
+	require.Len(t, msgs, 1)
+	body := string(msgs[0].GetContent())
+	require.Contains(t, body, `"event_type":"session.ended"`)
+	require.Contains(t, body, `"coverage_status":"partial"`)
+	require.NotContains(t, body, `"user"`)
+	require.Equal(t, []string{"WorkSpaces lifecycle events: could not enqueue session.started; event dropped"}, logger.warnings)
+}
+
+func TestWindowsSubscriptionSavesBookmarkAfterVisit(t *testing.T) {
+	if !slices.Contains(eventlogtest.GetEnabledAPITesters(), "Windows") {
+		t.Skip("requires opt-in Windows Event Log tester")
+	}
+	ti := eventlogtest.GetAPITesterByName("Windows", t)
+	api := ti.API()
+	channel, provider := "dd-test-workspaces-lifecycle", "dd-test-workspaces-source"
+	require.NoError(t, ti.InstallChannel(channel))
+	t.Cleanup(func() { require.NoError(t, ti.RemoveChannel(channel)) })
+	require.NoError(t, api.EvtClearLog(channel))
+	require.NoError(t, ti.InstallSource(channel, provider))
+	t.Cleanup(func() { require.NoError(t, ti.RemoveSource(channel, provider)) })
+	configmock.New(t).SetInTest("run_path", t.TempDir())
+	handle, err := api.RegisterEventSource(provider)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, api.DeregisterEventSource(handle)) })
+	require.NoError(t, api.ReportEvent(handle, windows.EVENTLOG_INFORMATION_TYPE, 0, 1000, nil, nil, nil))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var rendered bool
+	var before string
+	var readErr error
+	query := fmt.Sprintf("*[System[Provider[@Name='%s'] and EventID=1000]]", provider)
+	eventLogSource(api, channel, query)(ctx, func(raw []byte) error {
+		rendered = len(raw) != 0
+		before, readErr = persistentcache.Read(bookmarkKey)
+		cancel()
+		return nil
+	}, func() {})
+	require.True(t, rendered, "oldest matching test event must be rendered")
+	require.NoError(t, readErr)
+	require.Empty(t, before)
+	after, err := persistentcache.Read(bookmarkKey)
+	require.NoError(t, err)
+	require.Contains(t, after, "BookmarkList")
+}

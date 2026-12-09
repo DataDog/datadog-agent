@@ -1,0 +1,165 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2026-present Datadog, Inc.
+
+//go:build windows
+
+// Package workspaceslifecycleimpl collects Windows session events for WorkSpaces Personal.
+package workspaceslifecycleimpl
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/shirou/gopsutil/v4/host"
+	"golang.org/x/time/rate"
+
+	config "github.com/DataDog/datadog-agent/comp/core/config"
+	hostname "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
+	log "github.com/DataDog/datadog-agent/comp/core/log/def"
+	compdef "github.com/DataDog/datadog-agent/comp/def"
+	eventplatform "github.com/DataDog/datadog-agent/comp/forwarder/eventplatform/def"
+	workspaceslifecycle "github.com/DataDog/datadog-agent/comp/workspaceslifecycle/def"
+	"github.com/DataDog/datadog-agent/pkg/persistentcache"
+	"github.com/DataDog/datadog-agent/pkg/vdi/lifecycleevents"
+	"github.com/DataDog/datadog-agent/pkg/vdi/workspaces"
+)
+
+const (
+	enabledKey = "workspaces_lifecycle_events.enabled"
+	stateKey   = "workspaces_lifecycle:state"
+)
+
+// Requires defines the component dependencies.
+type Requires struct {
+	Lc            compdef.Lifecycle
+	Config        config.Component
+	Log           log.Component
+	EventPlatform eventplatform.Component
+	Hostname      hostname.Component
+}
+
+// Provides defines the component result.
+type Provides struct {
+	Comp workspaceslifecycle.Component
+}
+
+type observationSource func(ctx context.Context, visit func([]byte) error, gap func())
+
+type component struct{}
+
+// NewComponent registers the opt-in session collector.
+func NewComponent(reqs Requires) Provides {
+	return newComponent(reqs, host.BootTime, localSessionEventLog())
+}
+
+func newComponent(reqs Requires, bootTime func() (uint64, error), source observationSource) Provides {
+	result := Provides{Comp: &component{}}
+	if !reqs.Config.GetBool(enabledKey) {
+		return result
+	}
+	fwd, ok := reqs.EventPlatform.Get()
+	if !ok {
+		reqs.Log.Warn("WorkSpaces lifecycle events: event forwarder unavailable")
+		return result
+	}
+
+	var cancel context.CancelFunc
+	done := make(chan struct{})
+	reqs.Lc.Append(compdef.Hook{
+		OnStart: func(context.Context) error {
+			var ctx context.Context
+			ctx, cancel = context.WithCancel(context.Background())
+			go func() {
+				defer close(done)
+				run(ctx, reqs, bootTime, source, fwd)
+			}()
+			return nil
+		},
+		OnStop: func(ctx context.Context) error {
+			cancel()
+			select {
+			case <-done:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+	})
+	return result
+}
+
+func run(ctx context.Context, reqs Requires, bootTime func() (uint64, error), source observationSource, fwd eventplatform.Forwarder) {
+	hostname, err := reqs.Hostname.Get(ctx)
+	if err != nil || hostname == "" {
+		reqs.Log.Warn("WorkSpaces lifecycle events: hostname unavailable")
+		return
+	}
+	boot, err := bootTime()
+	if err != nil || boot == 0 {
+		reqs.Log.Warn("WorkSpaces lifecycle events: boot time unavailable")
+		return
+	}
+	cached, err := persistentcache.Read(stateKey)
+	if err != nil {
+		reqs.Log.Warn("WorkSpaces lifecycle events: could not read checkpoint")
+		return
+	}
+	tracker, err := workspaces.Restore(cached, time.Unix(int64(boot), 0), time.Now)
+	if err != nil {
+		reqs.Log.Warn("WorkSpaces lifecycle events: invalid checkpoint")
+		return
+	}
+	lastSaved := cached
+	save := func() error {
+		data, err := tracker.Checkpoint()
+		if err != nil || data == lastSaved {
+			return err
+		}
+		if err := persistentcache.WriteAtomic(stateKey, data); err != nil {
+			return err
+		}
+		lastSaved = data
+		return nil
+	}
+	// Persist the identity before sending anything so a crash cannot change replay IDs.
+	if err := save(); err != nil {
+		reqs.Log.Warn("WorkSpaces lifecycle events: could not initialize checkpoint")
+		return
+	}
+	checkpointWarnings := rate.NewLimiter(rate.Every(time.Minute), 1)
+	sourceWarnings := rate.NewLimiter(rate.Every(time.Minute), 1)
+	dropWarnings := rate.NewLimiter(rate.Every(time.Minute), 1)
+	gap := func() {
+		tracker.MarkGap()
+		if sourceWarnings.Allow() {
+			reqs.Log.Warn("WorkSpaces lifecycle events: Event Log coverage is partial")
+		}
+	}
+	visit := func(raw []byte) error {
+		o, err := workspaces.ParseLocalSessionManagerXML(raw)
+		switch {
+		case err == nil:
+			eventType, err := tracker.Process(o, func(ev lifecycleevents.Event) error {
+				return lifecycleevents.Submit(fwd, hostname, ev)
+			})
+			if err != nil && dropWarnings.Allow() {
+				reqs.Log.Warnf("WorkSpaces lifecycle events: could not enqueue %s; event dropped", eventType)
+			}
+		case !errors.Is(err, workspaces.ErrIgnoredEvent):
+			gap()
+		}
+		// The collector advances its bookmark only after this callback succeeds.
+		err = save()
+		if err != nil && checkpointWarnings.Allow() {
+			reqs.Log.Warn("WorkSpaces lifecycle events: could not save checkpoint")
+		}
+		return err
+	}
+	source(ctx, visit, gap)
+	if err := save(); err != nil && checkpointWarnings.Allow() {
+		reqs.Log.Warn("WorkSpaces lifecycle events: could not save checkpoint on shutdown")
+	}
+}
