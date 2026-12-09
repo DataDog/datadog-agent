@@ -10,7 +10,6 @@
   "comp/core/autodiscovery/impl/configmgr_discovery_test.go": 2,
   "comp/core/autodiscovery/providers/config_reader_test.go": 2,
   "comp/core/configstreamconsumer/impl/consumer_test.go": 1,
-  "comp/core/delegatedauth/impl/delegatedauth_test.go": 3,
   "comp/core/flare/flare_test.go": 1,
   "comp/core/flare/helpers/send_flare_test.go": 1,
   "comp/core/remoteagent/helper/serverhelper_test.go": 2,
