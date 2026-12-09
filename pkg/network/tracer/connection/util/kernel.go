@@ -61,12 +61,6 @@ func RetryWithoutTPBTF(progName string, load func() error) error {
 	return load()
 }
 
-// VerifierRejected reports whether err is the verifier rejecting progName.
-func VerifierRejected(err error, progName string) bool {
-	_, ok := tpBTFRejection(err, progName)
-	return ok
-}
-
 // errENOTSUPP is the kernel-internal ENOTSUPP (524), which golang.org/x/sys/unix does not define.
 const errENOTSUPP = syscall.Errno(524)
 

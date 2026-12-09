@@ -268,7 +268,7 @@ const (
 	QUICInitialEventsMap BPFMapName = "quic_initial_events"
 	// QUICFlowBudgetMap counts the datagrams copied per QUIC flow
 	QUICFlowBudgetMap BPFMapName = "quic_flow_budget"
-	// QUICRateLimitMap limits how many new QUIC flows are copied per second on each CPU
+	// QUICRateLimitMap limits how many new QUIC flows are copied per second
 	QUICRateLimitMap BPFMapName = "quic_rate_limit"
 	// ClassificationProgsMap is the map storing the programs to run on classification events
 	ClassificationProgsMap BPFMapName = "classification_progs"

@@ -449,13 +449,18 @@ func TestQUICRejectionLoadsWithoutQUIC(t *testing.T) {
 	assert.False(t, loaded.EnableQUICTLSTags)
 	assert.True(t, cfg.EnableQUICTLSTags, "the caller's config was changed")
 
-	// any other failure is returned as is
-	loads = nil
-	kprobeTracerLoader = func(*config.Config, manager.Options, *perf.EventHandler) (*ddebpf.Manager, func(), kprobe.TracerType, error) {
-		loads = append(loads, true)
+	// a failure without QUIC is returned, and is only tried once with the flag off
+	kprobeTracerLoader = func(c *config.Config, _ manager.Options, _ *perf.EventHandler) (*ddebpf.Manager, func(), kprobe.TracerType, error) {
+		loads = append(loads, c.EnableQUICTLSTags)
 		return nil, nil, kprobe.TracerTypeCORE, assert.AnError
 	}
+	loads = nil
 	_, _, _, _, err = loadTracerWithoutRejectedQUIC(cfg, manager.Options{}, nil)
 	require.ErrorIs(t, err, assert.AnError)
-	assert.Len(t, loads, 1)
+	assert.Equal(t, []bool{true, false}, loads)
+
+	loads = nil
+	_, _, _, _, err = loadTracerWithoutRejectedQUIC(&config.Config{}, manager.Options{}, nil)
+	require.ErrorIs(t, err, assert.AnError)
+	assert.Equal(t, []bool{false}, loads)
 }

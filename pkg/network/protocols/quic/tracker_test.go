@@ -109,7 +109,8 @@ func TestTrackerIgnoresNonInitialStart(t *testing.T) {
 	require.Zero(t, tr.Len())
 }
 
-// A datagram that doesn't decrypt as a client Initial, such as the server's Initial seen first, doesn't hold a slot.
+// A first datagram that doesn't decrypt as a client Initial, such as a server Initial when the client's was missed,
+// doesn't hold a slot.
 func TestTrackerDropsUndecryptableStart(t *testing.T) {
 	dcid, scid := []byte{1, 2, 3, 4, 5, 6, 7, 8}, []byte{9, 9, 9, 9}
 	_, sk, err := deriveInitialKeys(versionV1, dcid)
@@ -117,7 +118,7 @@ func TestTrackerDropsUndecryptableStart(t *testing.T) {
 	tr := NewTracker[flowKey](16, time.Minute)
 	// the server addresses the client's connection ID, so keys derived from it don't open the packet
 	serverFirst := sealInitial(t, versionV1, sk, scid, dcid, 0, 0, []byte{handshakeServerHello, 0, 0, 0}, minClientInitial)
-	res := tr.Datagram(flowKey{"a", "b"}, false, serverFirst, time.Now())
+	res := tr.Datagram(flowKey{"a", "b"}, true, serverFirst, time.Now())
 	require.False(t, res.Updated)
 	require.True(t, res.Rejected)
 	require.False(t, res.Started)
@@ -164,40 +165,103 @@ func TestTrackerRetry(t *testing.T) {
 }
 
 func testTrackerRetry(t *testing.T, version uint32, rscid []byte) {
-	{
-		odcid, cscid := []byte{1, 2, 3, 4, 5, 6, 7, 8}, []byte{7, 7}
-		ch, sh := handshakeInitials(t, nil, nil)
-		ck, _, err := deriveInitialKeys(version, odcid)
-		require.NoError(t, err)
+	odcid, cscid := []byte{1, 2, 3, 4, 5, 6, 7, 8}, []byte{7, 7}
+	ch, sh := handshakeInitials(t, nil, nil)
+	ck, _, err := deriveInitialKeys(version, odcid)
+	require.NoError(t, err)
+	ck2, sk2, err := deriveInitialKeys(version, rscid)
+	require.NoError(t, err)
+	token := []byte("retry-token")
+	first := sealPacket(version, ck, odcid, cscid, nil, 0, encodeCryptoFrame(0, ch), minClientInitial)
+	retry := retryPacket(version, cscid, rscid, token)
+	again := sealPacket(version, ck2, rscid, cscid, token, 1, encodeCryptoFrame(0, ch), minClientInitial)
+	serverHello := sealPacket(version, sk2, cscid, rscid, nil, 0, encodeCryptoFrame(0, sh), 0)
+
+	type datagram struct {
+		fromClient bool
+		b          []byte
+	}
+	for name, order := range map[string][]datagram{
+		"in order":   {{true, first}, {false, retry}, {true, again}, {false, serverHello}},
+		"retry late": {{true, first}, {true, again}, {false, serverHello}, {false, retry}},
+		// a second Retry is ignored, so it can't move the keys again
+		"second retry": {{true, first}, {false, retry}, {false, retryPacket(version, cscid, []byte{1}, token)}, {true, again}, {false, serverHello}},
+	} {
 		tr := NewTracker[flowKey](16, time.Minute)
 		key := flowKey{"client", "server"}
-		now := time.Now()
-		token := []byte("retry-token")
-
-		require.True(t, tr.Datagram(key, true, sealPacket(version, ck, odcid, cscid, nil, 0, encodeCryptoFrame(0, ch), minClientInitial), now).Updated)
-
-		retryBits := byte(3)
-		if version == versionV2 {
-			retryBits = 0
+		var done Result
+		for _, d := range order {
+			if res := tr.Datagram(key, d.fromClient, d.b, time.Now()); res.Done {
+				done = res
+			}
 		}
-		retry := []byte{0xc0 | retryBits<<4}
-		retry = binary.BigEndian.AppendUint32(retry, version)
-		retry = append(retry, byte(len(cscid)))
-		retry = append(retry, cscid...)
-		retry = append(retry, byte(len(rscid)))
-		retry = append(retry, rscid...)
-		retry = append(retry, token...)
-		retry = append(retry, make([]byte, 16)...) // integrity tag
-		tr.Datagram(key, false, retry, now)
-
-		ck2, sk2, err := deriveInitialKeys(version, rscid)
-		require.NoError(t, err)
-		tr.Datagram(key, true, sealPacket(version, ck2, rscid, cscid, token, 1, encodeCryptoFrame(0, ch), minClientInitial), now)
-		res := tr.Datagram(key, false, sealPacket(version, sk2, cscid, rscid, nil, 0, encodeCryptoFrame(0, sh), 0), now)
-		require.True(t, res.Done, "version %#x, retry scid %x", version, rscid)
-		require.Equal(t, uint16(gotls.VersionTLS13), res.Tags.ChosenVersion)
-		require.Equal(t, tls.OfferedTLSVersion13, res.Tags.OfferedVersions&tls.OfferedTLSVersion13)
+		require.True(t, done.Done, "%s: version %#x, retry scid %x", name, version, rscid)
+		require.Equal(t, uint16(gotls.VersionTLS13), done.Tags.ChosenVersion)
+		require.Equal(t, tls.OfferedTLSVersion13, done.Tags.OfferedVersions&tls.OfferedTLSVersion13)
 	}
+}
+
+func retryPacket(version uint32, dcid, scid, token []byte) []byte {
+	retryBits := byte(3)
+	if version == versionV2 {
+		retryBits = 0
+	}
+	retry := []byte{0xc0 | retryBits<<4}
+	retry = binary.BigEndian.AppendUint32(retry, version)
+	retry = append(retry, byte(len(dcid)))
+	retry = append(retry, dcid...)
+	retry = append(retry, byte(len(scid)))
+	retry = append(retry, scid...)
+	retry = append(retry, token...)
+	return append(retry, make([]byte, 16)...) // integrity tag
+}
+
+// The perf buffers are read one CPU at a time, so a server datagram can be read before the client Initial that started
+// its flow. It is held until that Initial is read.
+func TestTrackerHoldsEarlyServerDatagrams(t *testing.T) {
+	dcid, scid := []byte{1, 2, 3, 4, 5, 6, 7, 8}, []byte{9, 9, 9, 9}
+	ch, sh := handshakeInitials(t, nil, nil)
+	ck, sk, err := deriveInitialKeys(versionV1, dcid)
+	require.NoError(t, err)
+	tr := NewTracker[flowKey](16, time.Minute)
+	key := flowKey{"client", "server"}
+	now := time.Now()
+
+	res := tr.Datagram(key, false, sealInitial(t, versionV1, sk, scid, dcid, 0, 0, sh, 0), now)
+	require.Equal(t, Result{}, res)
+	require.Zero(t, tr.Len())
+
+	res = tr.Datagram(key, true, sealInitial(t, versionV1, ck, dcid, scid, 0, 0, ch, minClientInitial), now)
+	require.True(t, res.Started)
+	require.True(t, res.Done)
+	require.Equal(t, uint16(gotls.VersionTLS13), res.Tags.ChosenVersion)
+	require.Equal(t, tls.OfferedTLSVersion13, res.Tags.OfferedVersions&tls.OfferedTLSVersion13)
+	require.Empty(t, tr.held)
+}
+
+// Held datagrams are bounded per flow and across flows, and expire.
+func TestTrackerBoundsHeldDatagrams(t *testing.T) {
+	tr := NewTracker[int](16, time.Minute)
+	now := time.Now()
+	d := append([]byte{0xc0}, make([]byte, 1199)...)
+	for range 2 * maxHeldDatagrams {
+		tr.Datagram(0, false, d, now)
+	}
+	require.Len(t, tr.held[0].datagrams, maxHeldDatagrams)
+	tr.Datagram(1, false, append([]byte{0xc0}, make([]byte, maxHeldBytes)...), now)
+	require.Empty(t, tr.held[1].datagrams, "a datagram over the byte limit isn't held")
+	tr.Datagram(2, false, make([]byte, 1200), now)
+	require.NotContains(t, tr.held, 2, "a short header isn't held")
+
+	for k := range 2 * tr.maxHeld {
+		tr.Datagram(k, false, d, now.Add(time.Duration(k)*time.Millisecond))
+	}
+	require.Len(t, tr.held, tr.maxHeld)
+	_, ok := tr.held[2*tr.maxHeld-1]
+	require.True(t, ok, "the newest flow is kept")
+
+	tr.Expire(now.Add(time.Minute))
+	require.Empty(t, tr.held)
 }
 
 // CRYPTO frames at far offsets only cost the bytes they carry.

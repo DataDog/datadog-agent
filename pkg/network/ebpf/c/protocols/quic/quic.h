@@ -34,14 +34,16 @@ static __always_inline bool quic_new_flow_allowed(__u64 now) {
     if (!rl) {
         return false;
     }
-    if (now - rl->window_start > QUIC_RATE_WINDOW_NS) {
+    // CPUs share the entry. Racing resets only let a few extra flows through, and the signed difference keeps a CPU
+    // whose clock read trails another's from resetting the window again.
+    if ((__s64)(now - rl->window_start) > (__s64)QUIC_RATE_WINDOW_NS) {
         rl->window_start = now;
         rl->new_flows = 0;
     }
     if (rl->new_flows >= limit) {
         return false;
     }
-    rl->new_flows++;
+    __sync_fetch_and_add(&rl->new_flows, 1);
     return true;
 }
 
@@ -89,9 +91,10 @@ static __always_inline void quic_copy_initials(struct __sk_buff *skb) {
 
     __u64 now = bpf_ktime_get_ns();
     quic_flow_budget_t *budget = bpf_map_lookup_elem(&quic_flow_budget, &normalized);
+    bool from_client = true;
     if (!budget) {
         // Only a padded Initial starts a flow. A server pads its Initials too, so userspace marks a flow done when its
-        // first datagram doesn't decrypt as a client Initial.
+        // first datagrams don't decrypt as a client Initial.
         if (!initial || payload_len < QUIC_MIN_CLIENT_INITIAL || !quic_new_flow_allowed(now)) {
             return;
         }
@@ -100,7 +103,8 @@ static __always_inline void quic_copy_initials(struct __sk_buff *skb) {
             return;
         }
     } else {
-        if (flipped == budget->client_flipped) {
+        from_client = flipped == budget->client_flipped;
+        if (from_client) {
             if (budget->client_count >= QUIC_MAX_DATAGRAMS) {
                 return;
             }
@@ -119,6 +123,7 @@ static __always_inline void quic_copy_initials(struct __sk_buff *skb) {
         .off = skb_info.data_off,
         .len = skb_info.data_end,
         .flipped = flipped,
+        .from_client = from_client,
     };
     if (event.len > skb_info.data_off + QUIC_MAX_COPY) {
         event.len = skb_info.data_off + QUIC_MAX_COPY;

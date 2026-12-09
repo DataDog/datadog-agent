@@ -134,7 +134,8 @@ type QUICInitialEvent struct {
 	Off     uint32
 	Len     uint32
 	Flipped uint8
-	X_pad   [7]uint8
+	Client  uint8
+	X_pad   [6]uint8
 }
 type CertItem struct {
 	Timestamp uint64

@@ -36,7 +36,7 @@ const (
 	telemetryModule = "network_tracer__quic"
 	// flowDone matches QUIC_FLOW_DONE: the kernel stops copying a flow's datagrams
 	flowDone = 0xff
-	// NewFlowsPerSecond is the host-wide limit on new QUIC flows copied to userspace, split across CPUs
+	// NewFlowsPerSecond is the host-wide limit on new QUIC flows copied to userspace
 	NewFlowsPerSecond = 1000
 	maxFlows          = 1024
 	flowIdle          = 30 * time.Second
@@ -92,17 +92,15 @@ func AddConstants(o *manager.Options, c *config.Config) {
 		EditorFlag: manager.EditType | manager.EditMaxEntries,
 	}
 	o.ConstantEditors = append(o.ConstantEditors,
-		manager.ConstantEditor{Name: "quic_new_flows_per_second", Value: newFlowsPerCPU(c.MaxTrackedConnections)},
+		manager.ConstantEditor{Name: "quic_new_flows_per_second", Value: newFlowsPerSecond(c.MaxTrackedConnections)},
 		manager.ConstantEditor{Name: "quic_tls_tags_enabled", Value: uint64(1)},
 	)
 }
 
-// newFlowsPerCPU splits the host-wide limit across the online CPUs, since the kernel counts new flows per CPU. The
-// limit is lowered for small connection maps, so the entries written for QUIC flows within sharedEntryTTL plus
-// purgeInterval stay about a tenth of them.
-func newFlowsPerCPU(maxTrackedConnections uint32) uint64 {
-	perSecond := min(NewFlowsPerSecond, int(maxTrackedConnections/64))
-	return uint64(max(perSecond/onlineCPUs(), 1))
+// newFlowsPerSecond lowers the limit for small connection maps, so the entries written for QUIC flows within
+// sharedEntryTTL plus purgeInterval stay about a tenth of them.
+func newFlowsPerSecond(maxTrackedConnections uint32) uint64 {
+	return uint64(max(min(NewFlowsPerSecond, maxTrackedConnections/64), 1))
 }
 
 func onlineCPUs() int {
@@ -267,7 +265,7 @@ func (m *Monitor) handle(sample []byte, now time.Time) {
 	}
 	datagramsRead.Inc()
 	key := event.Tup
-	res := m.tracker.Datagram(key, event.Flipped == 0, data[event.Off:event.Len], now)
+	res := m.tracker.Datagram(key, event.Client != 0, data[event.Off:event.Len], now)
 	if res.Evicted {
 		flowsEvicted.Inc()
 	}
@@ -279,8 +277,8 @@ func (m *Monitor) handle(sample []byte, now time.Time) {
 		return
 	}
 	if res.Rejected {
-		// The perf buffers are per CPU, so the server's first datagram can be read before the client Initial that
-		// started the flow. Stop copying a flow only once a second datagram fails to start it.
+		// The perf buffers are per CPU, so a client's later datagram can be read before the Initial that started the
+		// flow. Stop copying a flow only once a second datagram fails to start it.
 		if _, ok := m.rejected[key]; ok || len(m.rejected) >= m.maxWritten {
 			delete(m.rejected, key)
 			m.markDone(&key, ts)

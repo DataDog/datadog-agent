@@ -161,15 +161,16 @@ type ebpfTracer struct {
 	initialPortBindingIter *manager.Probe
 }
 
-// loadTracerWithoutRejectedQUIC is loadFentryOrKprobeTracer, loading again without the QUIC program if the verifier
-// rejects it: the program is optional, so a kernel that rejects it shouldn't cost the whole tracer. It returns the
-// config the tracer loaded with.
+// loadTracerWithoutRejectedQUIC is loadFentryOrKprobeTracer, loading again without QUIC TLS tags if the tracer fails
+// to load with them: they are optional, so a kernel that rejects their programs shouldn't cost the whole tracer. Any
+// failure retries, since the error returned is the last fallback's and may not name the program a verifier rejected.
+// It returns the config the tracer loaded with.
 func loadTracerWithoutRejectedQUIC(cfg *config.Config, mgrOptions manager.Options, connCloseEventHandler *perf.EventHandler) (*ddebpf.Manager, func(), TracerType, *config.Config, error) {
 	m, closeFn, tracerType, err := loadFentryOrKprobeTracer(cfg, mgrOptions, connCloseEventHandler)
-	if err == nil || !cfg.EnableQUICTLSTags || !util.VerifierRejected(err, string(probes.ProtocolClassifierQUICSocketFilter)) {
+	if err == nil || !cfg.EnableQUICTLSTags {
 		return m, closeFn, tracerType, cfg, err
 	}
-	log.Warnf("verifier rejected the QUIC program, loading without QUIC TLS tags: %s", err)
+	log.Warnf("tracer failed to load with QUIC TLS tags, loading without them: %s", err)
 	withoutQUIC := *cfg
 	withoutQUIC.EnableQUICTLSTags = false
 	m, closeFn, tracerType, err = loadFentryOrKprobeTracer(&withoutQUIC, mgrOptions, connCloseEventHandler)

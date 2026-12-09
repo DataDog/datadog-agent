@@ -16,19 +16,25 @@ import (
 const minClientInitial = 1200
 
 type flow struct {
-	clientIsSaddr bool
-	keyDCID       []byte // the client's first DCID, or the DCID it used after a Retry
-	keyed         bool   // keyDCID is set; a Retry may give an empty one
-	failed        bool   // a stream can't hold the hello it should start with
-	retryPending  bool
-	keys          map[uint32][2]*initialKeys // client and server keys for each version seen
-	client        cryptoStream
-	server        cryptoStream
-	tags          tls.Tags
-	sawClient     bool
-	decrypted     bool // a client Initial decrypted with keys from its own connection ID
-	started       time.Time
-	lastSeen      time.Time
+	keyDCID   []byte // the client's first DCID, or the Retry's SCID
+	keyed     bool   // keyDCID is set; a Retry may give an empty one
+	retried   bool
+	failed    bool                       // a stream can't hold the hello it should start with
+	keys      map[uint32][2]*initialKeys // client and server keys for each version seen
+	client    cryptoStream
+	server    cryptoStream
+	tags      tls.Tags
+	sawClient bool
+	decrypted bool // a client Initial decrypted with keys from its own connection ID
+	started   time.Time
+	lastSeen  time.Time
+}
+
+// heldDatagrams are server datagrams read before the client Initial that starts their flow.
+type heldDatagrams struct {
+	datagrams [][]byte
+	bytes     int
+	since     time.Time
 }
 
 // Result is what a datagram added to its flow's tags.
@@ -53,10 +59,20 @@ type Result struct {
 // holds a few datagrams of up to a few packets each.
 const maxPacketsPerDatagram = 32
 
+// The perf buffers are per CPU and are read one at a time, so a server's datagrams can be read before the client
+// Initial that started their flow. They are held briefly, enough for a server's first flight.
+const (
+	maxHeldDatagrams = 4
+	maxHeldBytes     = 16 << 10
+	heldIdle         = time.Second
+)
+
 // Tracker reads the TLS handshake of QUIC flows from their Initial datagrams. It is not safe for concurrent use.
 type Tracker[K comparable] struct {
 	flows    map[K]*flow
+	held     map[K]*heldDatagrams
 	maxFlows int
+	maxHeld  int
 	idle     time.Duration
 	scratch  scratch
 }
@@ -65,7 +81,13 @@ type Tracker[K comparable] struct {
 // idle. When full, it forgets the flow that started first, so a flood of handshakes that never finish can't keep new
 // ones out for longer than it takes maxFlows more to start.
 func NewTracker[K comparable](maxFlows int, idle time.Duration) *Tracker[K] {
-	return &Tracker[K]{flows: make(map[K]*flow), maxFlows: maxFlows, idle: idle}
+	return &Tracker[K]{
+		flows:    make(map[K]*flow),
+		held:     make(map[K]*heldDatagrams),
+		maxFlows: maxFlows,
+		maxHeld:  max(maxFlows/4, 1),
+		idle:     idle,
+	}
 }
 
 // Len returns the number of handshakes in progress.
@@ -80,14 +102,23 @@ func (t *Tracker[K]) Expire(now time.Time) {
 			delete(t.flows, k)
 		}
 	}
+	for k, h := range t.held {
+		if now.Sub(h.since) > heldIdle {
+			delete(t.held, k)
+		}
+	}
 }
 
-// Datagram processes one UDP payload of the flow key. fromSaddr reports whether it was sent by the side the key
-// calls the source.
-func (t *Tracker[K]) Datagram(key K, fromSaddr bool, payload []byte, now time.Time) Result {
+// Datagram processes one UDP payload of the flow key. fromClient reports whether the side that sent the flow's first
+// datagram sent it.
+func (t *Tracker[K]) Datagram(key K, fromClient bool, payload []byte, now time.Time) Result {
+	f := t.flows[key]
+	if f == nil && !fromClient {
+		t.hold(key, payload, now)
+		return Result{}
+	}
 	h := &t.scratch.header
 	rest, err := h.parse(payload)
-	f := t.flows[key]
 	started := f == nil
 	if err != nil {
 		return Result{Rejected: started}
@@ -96,39 +127,39 @@ func (t *Tracker[K]) Datagram(key K, fromSaddr bool, payload []byte, now time.Ti
 		if h.typ != packetInitial || payload[0]&0x40 == 0 || len(payload) < minClientInitial {
 			return Result{Rejected: true}
 		}
-		f = &flow{clientIsSaddr: fromSaddr, keys: make(map[uint32][2]*initialKeys), started: now}
-	}
-	f.lastSeen = now
-	fromClient := fromSaddr == f.clientIsSaddr
-
-	var res Result
-	if started {
+		f = &flow{keys: make(map[uint32][2]*initialKeys), started: now}
 		t.flows[key] = f
 	}
-	for n := 1; ; n++ {
-		if f.packet(fromClient, h, &res, &t.scratch) {
+	f.lastSeen = now
+
+	var res Result
+	t.feed(f, fromClient, rest, &res)
+	if started {
+		held := t.held[key]
+		delete(t.held, key)
+		if !f.decrypted {
+			// a client Initial for keys we never saw would only hold a slot until it expired
 			delete(t.flows, key)
-			res.Done = true
-			break
+			return Result{Rejected: true}
 		}
-		if f.failed || n == maxPacketsPerDatagram || len(rest) == 0 || rest[0]&0x80 == 0 {
-			break
-		}
-		if rest, err = h.parse(rest); err != nil {
-			break
+		res.Started = true
+		if held != nil {
+			for _, d := range held.datagrams {
+				if res.Done || f.failed {
+					break
+				}
+				if rest, err := h.parse(d); err == nil {
+					t.feed(f, false, rest, &res)
+				}
+			}
 		}
 	}
-	if started && !f.decrypted {
-		// a server Initial, or a client Initial for keys we never saw, would only hold a slot until it expired
+	if res.Done {
 		delete(t.flows, key)
-		return Result{Rejected: true}
-	}
-	if f.failed {
+	} else if f.failed {
 		delete(t.flows, key)
 		return Result{Failed: true}
-	}
-	res.Started = started
-	if started && len(t.flows) > t.maxFlows {
+	} else if started && len(t.flows) > t.maxFlows {
 		t.evictOldest(key)
 		res.Evicted = true
 	}
@@ -136,9 +167,64 @@ func (t *Tracker[K]) Datagram(key K, fromSaddr bool, payload []byte, now time.Ti
 	return res
 }
 
+// feed handles the long-header packets of a datagram, the first of which is parsed into the scratch header and rest
+// holds the ones coalesced after it.
+func (t *Tracker[K]) feed(f *flow, fromClient bool, rest []byte, res *Result) {
+	h := &t.scratch.header
+	for n := 1; ; n++ {
+		if f.packet(fromClient, h, res, &t.scratch) {
+			res.Done = true
+			return
+		}
+		if f.failed || n == maxPacketsPerDatagram || len(rest) == 0 || rest[0]&0x80 == 0 {
+			return
+		}
+		var err error
+		if rest, err = h.parse(rest); err != nil {
+			return
+		}
+	}
+}
+
+// hold keeps a copy of a server datagram whose flow hasn't started. When full, it forgets the flow held longest, since
+// a datagram read out of order waits only until the other perf buffers are read.
+func (t *Tracker[K]) hold(key K, payload []byte, now time.Time) {
+	if len(payload) == 0 || payload[0]&0x80 == 0 {
+		return
+	}
+	held := t.held[key]
+	if held == nil {
+		if len(t.held) >= t.maxHeld {
+			t.forgetOldestHeld()
+		}
+		held = &heldDatagrams{since: now}
+		t.held[key] = held
+	}
+	if len(held.datagrams) == maxHeldDatagrams || held.bytes+len(payload) > maxHeldBytes {
+		return
+	}
+	held.datagrams = append(held.datagrams, bytes.Clone(payload))
+	held.bytes += len(payload)
+}
+
+func (t *Tracker[K]) forgetOldestHeld() {
+	var oldest K
+	var oldestSince time.Time
+	first := true
+	for k, h := range t.held {
+		if first || h.since.Before(oldestSince) {
+			oldest, oldestSince, first = k, h.since, false
+		}
+	}
+	if !first {
+		delete(t.held, oldest)
+	}
+}
+
 // Forget forgets the flow key.
 func (t *Tracker[K]) Forget(key K) {
 	delete(t.flows, key)
+	delete(t.held, key)
 }
 
 // evictOldest forgets the flow that started first, other than keep.
@@ -163,8 +249,9 @@ func (t *Tracker[K]) evictOldest(keep K) {
 func (f *flow) packet(fromClient bool, h *longHeader, res *Result, sc *scratch) bool {
 	switch h.typ {
 	case packetRetry:
-		if !fromClient {
-			f.retryPending = true
+		// only one Retry is allowed, and none once the server has sent its Initial (RFC 9000 Section 17.2.5.2)
+		if !fromClient && f.keyed && !f.retried && f.tags.ChosenVersion == 0 {
+			f.rekey(h.scid)
 		}
 		return false
 	case packetInitial:
@@ -172,15 +259,12 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result, sc *scratch) 
 		return false // Handshake and 0-RTT packets need the handshake's own keys
 	}
 
-	if fromClient && (!f.keyed || (f.retryPending && len(h.token) > 0 && !bytes.Equal(h.dcid, f.keyDCID))) {
-		// after a Retry the client starts over with the Retry's connection ID
-		if f.keyed {
-			f.client, f.server = cryptoStream{}, cryptoStream{}
-			clear(f.keys)
-		}
+	if fromClient && !f.keyed {
 		f.keyDCID = append([]byte(nil), h.dcid...)
 		f.keyed = true
-		f.retryPending = false
+	} else if fromClient && !f.retried && len(h.token) > 0 && !bytes.Equal(h.dcid, f.keyDCID) {
+		// the client starts over with the Retry's connection ID, and the Retry itself may be read later
+		f.rekey(h.dcid)
 	}
 	if !f.keyed {
 		return false
@@ -225,7 +309,7 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result, sc *scratch) 
 			}
 			ch, err := parseClientHello(m.body)
 			if err != nil {
-				return false
+				continue
 			}
 			f.sawClient = true
 			f.client = cryptoStream{}
@@ -259,6 +343,14 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result, sc *scratch) 
 		return f.sawClient
 	}
 	return false
+}
+
+// rekey starts the handshake over with keys from a Retry's connection ID. The ClientHello it resends is the same one.
+func (f *flow) rekey(dcid []byte) {
+	f.keyDCID = append(f.keyDCID[:0], dcid...)
+	f.retried = true
+	f.client, f.server = cryptoStream{}, cryptoStream{}
+	clear(f.keys)
 }
 
 func offeredVersions(versions []uint16) uint8 {
