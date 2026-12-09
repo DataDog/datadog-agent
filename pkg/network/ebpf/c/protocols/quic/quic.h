@@ -73,7 +73,7 @@ static __always_inline void quic_copy_initials(struct __sk_buff *skb) {
         return;
     }
     // data_end comes from the IP header, which a packet socket sees before the kernel checks it
-    if (skb_info.data_end <= skb_info.data_off) {
+    if (skb_info.data_end <= skb_info.data_off || skb_info.data_end > skb->len) {
         return;
     }
     __u32 payload_len = skb_info.data_end - skb_info.data_off;

@@ -50,6 +50,7 @@ type Tracker[K comparable] struct {
 	flows    map[K]*flow
 	maxFlows int
 	idle     time.Duration
+	scratch  scratch
 }
 
 // NewTracker returns a Tracker that follows at most maxFlows handshakes at once and forgets one idle for longer than
@@ -76,7 +77,8 @@ func (t *Tracker[K]) Expire(now time.Time) {
 // Datagram processes one UDP payload of the flow key. fromSaddr reports whether it was sent by the side the key
 // calls the source.
 func (t *Tracker[K]) Datagram(key K, fromSaddr bool, payload []byte, now time.Time) Result {
-	h, rest, err := parseLongHeader(payload)
+	h := &t.scratch.header
+	rest, err := h.parse(payload)
 	if err != nil {
 		return Result{}
 	}
@@ -95,8 +97,8 @@ func (t *Tracker[K]) Datagram(key K, fromSaddr bool, payload []byte, now time.Ti
 	if started {
 		t.flows[key] = f
 	}
-	for h != nil {
-		if f.packet(fromClient, h, &res) {
+	for {
+		if f.packet(fromClient, h, &res, &t.scratch) {
 			delete(t.flows, key)
 			res.Done = true
 			break
@@ -104,7 +106,7 @@ func (t *Tracker[K]) Datagram(key K, fromSaddr bool, payload []byte, now time.Ti
 		if len(rest) == 0 || rest[0]&0x80 == 0 {
 			break
 		}
-		if h, rest, err = parseLongHeader(rest); err != nil {
+		if rest, err = h.parse(rest); err != nil {
 			break
 		}
 	}
@@ -141,7 +143,7 @@ func (t *Tracker[K]) evictOldest(keep K) {
 }
 
 // packet handles one long-header packet and reports whether the handshake tags are complete.
-func (f *flow) packet(fromClient bool, h *longHeader, res *Result) bool {
+func (f *flow) packet(fromClient bool, h *longHeader, res *Result, sc *scratch) bool {
 	switch h.typ {
 	case packetRetry:
 		if !fromClient {
@@ -165,6 +167,10 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result) bool {
 	if f.keyDCID == nil {
 		return false
 	}
+	// a side whose hello was read needs no more decrypting, and its stream was dropped
+	if (fromClient && f.sawClient) || (!fromClient && f.tags.ChosenVersion != 0) {
+		return false
+	}
 
 	keys, ok := f.keys[h.version]
 	if !ok {
@@ -179,20 +185,18 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result) bool {
 	if fromClient {
 		k = keys[0]
 	}
-	payload, err := h.decrypt(k)
+	payload, err := h.decryptInto(sc, k)
 	if err != nil {
 		return false
 	}
 	if fromClient {
 		f.decrypted = true
 	}
-	frames, _ := cryptoFrames(payload)
+	frames, _ := appendCryptoFrames(sc.frames[:0], payload)
+	sc.frames = frames[:0]
 
 	if fromClient {
 		f.client.add(frames)
-		if f.sawClient {
-			return false
-		}
 		for _, m := range f.client.messages() {
 			if m.typ != handshakeClientHello {
 				continue
@@ -202,6 +206,7 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result) bool {
 				return false
 			}
 			f.sawClient = true
+			f.client = cryptoStream{}
 			f.tags.OfferedVersions = offeredVersions(ch.offeredVersions)
 			res.Updated = true
 			// the ServerHello may have been read first
@@ -222,6 +227,7 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result) bool {
 		f.tags.ChosenVersion = sh.version
 		f.tags.CipherSuite = sh.cipher
 		f.tags.KeyExchangeGroup = sh.group
+		f.server = cryptoStream{}
 		res.Updated = true
 		// without the ClientHello, keep the flow so a retransmitted one can still add the offered versions
 		return f.sawClient

@@ -382,7 +382,7 @@ func newEbpfTracer(config *config.Config, _ telemetryComponent.Component, opts o
 	tr.setupMapCleaners(m.Manager)
 
 	if quicLoaded(tracerType, config) {
-		if tr.quicMonitor, err = quic.NewMonitor(m.Manager); err != nil {
+		if tr.quicMonitor, err = quic.NewMonitor(m.Manager, config); err != nil {
 			log.Warnf("QUIC TLS tags disabled: %s", err)
 		}
 	} else if config.EnableQUICTLSTags {

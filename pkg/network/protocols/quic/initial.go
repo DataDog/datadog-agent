@@ -152,42 +152,52 @@ func packetType(version uint32, bits uint8) uint8 {
 
 // parseLongHeader parses the first packet in a datagram and returns it with whatever is coalesced after it.
 func parseLongHeader(datagram []byte) (*longHeader, []byte, error) {
-	if len(datagram) < 7 || datagram[0]&0x80 == 0 {
-		return nil, nil, errNotLongHeader
+	h := new(longHeader)
+	rest, err := h.parse(datagram)
+	if err != nil {
+		return nil, nil, err
 	}
-	h := &longHeader{version: binary.BigEndian.Uint32(datagram[1:5])}
+	return h, rest, nil
+}
+
+// parse is parseLongHeader into h, which it overwrites.
+func (h *longHeader) parse(datagram []byte) ([]byte, error) {
+	if len(datagram) < 7 || datagram[0]&0x80 == 0 {
+		return nil, errNotLongHeader
+	}
+	*h = longHeader{version: binary.BigEndian.Uint32(datagram[1:5])}
 	if h.version != versionV1 && h.version != versionV2 {
-		return nil, nil, fmt.Errorf("unsupported QUIC version %#x", h.version)
+		return nil, fmt.Errorf("unsupported QUIC version %#x", h.version)
 	}
 	h.typ = packetType(h.version, (datagram[0]>>4)&0x3)
 	off := 5
 	dl := int(datagram[off])
 	off++
 	if dl > 20 || off+dl+1 > len(datagram) {
-		return nil, nil, errors.New("bad dcid")
+		return nil, errors.New("bad dcid")
 	}
 	h.dcid = datagram[off : off+dl]
 	off += dl
 	sl := int(datagram[off])
 	off++
 	if sl > 20 || off+sl > len(datagram) {
-		return nil, nil, errors.New("bad scid")
+		return nil, errors.New("bad scid")
 	}
 	h.scid = datagram[off : off+sl]
 	off += sl
 	if h.typ == packetRetry {
 		// the token runs to the 16-byte integrity tag
 		if len(datagram) < off+16 {
-			return nil, nil, errors.New("short retry")
+			return nil, errors.New("short retry")
 		}
 		h.token = datagram[off : len(datagram)-16]
 		h.packet = datagram
-		return h, nil, nil
+		return nil, nil
 	}
 	if h.typ == packetInitial {
 		tl, n, ok := readVarint(datagram[off:])
 		if !ok || tl > uint64(len(datagram)) || off+n+int(tl) > len(datagram) {
-			return nil, nil, errors.New("bad token")
+			return nil, errors.New("bad token")
 		}
 		off += n
 		h.token = datagram[off : off+int(tl)]
@@ -195,26 +205,45 @@ func parseLongHeader(datagram []byte) (*longHeader, []byte, error) {
 	}
 	length, n, ok := readVarint(datagram[off:])
 	if !ok || length > uint64(len(datagram)) {
-		return nil, nil, errors.New("bad length")
+		return nil, errors.New("bad length")
 	}
 	off += n
 	end := off + int(length)
 	if end > len(datagram) {
-		return nil, nil, fmt.Errorf("length %d past datagram end", length)
+		return nil, fmt.Errorf("length %d past datagram end", length)
 	}
 	h.pnOffset = off
 	h.packet = datagram[:end]
-	return h, datagram[end:], nil
+	return datagram[end:], nil
 }
 
 // decrypt removes header protection and decrypts h with keys, returning its frames.
 func (h *longHeader) decrypt(keys *initialKeys) ([]byte, error) {
-	pkt := append([]byte(nil), h.packet...)
+	var sc scratch
+	return h.decryptInto(&sc, keys)
+}
+
+// scratch holds buffers reused across packets. Nothing read from them outlives the packet.
+type scratch struct {
+	header longHeader
+	packet []byte
+	frames []cryptoFrame
+	mask   [16]byte
+	nonce  [12]byte
+}
+
+// errShortSample is static so a flood of short packets doesn't allocate errors.
+var errShortSample = errors.New("packet too short to sample")
+
+// decryptInto is decrypt working in sc. The payload is only valid until sc is used again.
+func (h *longHeader) decryptInto(sc *scratch, keys *initialKeys) ([]byte, error) {
+	pkt := append(sc.packet[:0], h.packet...)
+	sc.packet = pkt
 	sampleOff := h.pnOffset + 4
 	if sampleOff+16 > len(pkt) {
-		return nil, errors.New("packet too short to sample")
+		return nil, errShortSample
 	}
-	var mask [16]byte
+	mask := &sc.mask
 	keys.hp.Encrypt(mask[:], pkt[sampleOff:sampleOff+16])
 	pkt[0] ^= mask[0] & 0x0f
 	pnLen := int(pkt[0]&0x03) + 1
@@ -224,12 +253,14 @@ func (h *longHeader) decrypt(keys *initialKeys) ([]byte, error) {
 		pn = pn<<8 | uint64(pkt[h.pnOffset+i])
 	}
 	// The truncated packet number stands in for the full one: Initial packet numbers start at 0 and stay small.
-	nonce := append([]byte(nil), keys.iv...)
+	nonce := &sc.nonce
+	copy(nonce[:], keys.iv)
 	for i := 0; i < 8; i++ {
 		nonce[len(nonce)-1-i] ^= byte(pn >> (8 * i))
 	}
 	hdr := pkt[:h.pnOffset+pnLen]
-	return keys.aead.Open(nil, nonce, pkt[h.pnOffset+pnLen:], hdr)
+	ct := pkt[h.pnOffset+pnLen:]
+	return keys.aead.Open(ct[:0], nonce[:], ct, hdr)
 }
 
 // cryptoFrame is the data of one CRYPTO frame at its offset in the handshake stream.
@@ -240,7 +271,11 @@ type cryptoFrame struct {
 
 // cryptoFrames returns the CRYPTO frames in a decrypted Initial payload.
 func cryptoFrames(payload []byte) ([]cryptoFrame, error) {
-	var out []cryptoFrame
+	return appendCryptoFrames(nil, payload)
+}
+
+// appendCryptoFrames appends the CRYPTO frames in a decrypted Initial payload to out.
+func appendCryptoFrames(out []cryptoFrame, payload []byte) ([]cryptoFrame, error) {
 	for i := 0; i < len(payload); {
 		typ, n, ok := readVarint(payload[i:])
 		if !ok {
@@ -297,8 +332,8 @@ func cryptoFrames(payload []byte) ([]cryptoFrame, error) {
 }
 
 const (
-	// maxCryptoStream bounds the CRYPTO offsets kept per direction. A post-quantum ClientHello, sent again after a
-	// HelloRetryRequest, fits well within it.
+	// maxCryptoStream bounds the CRYPTO offsets kept per direction, and the bytes held for them. A post-quantum
+	// ClientHello, sent again after a HelloRetryRequest, fits well within it.
 	maxCryptoStream = 8 * 1024
 	// maxPendingFrames bounds the frames held ahead of a gap. Stacks that shuffle a ClientHello's CRYPTO frames send
 	// a handful per packet.
@@ -328,7 +363,7 @@ func (s *cryptoStream) add(frames []cryptoFrame) {
 			s.extend(f.offset, data)
 			continue
 		}
-		if len(s.pending) >= maxPendingFrames || s.held+len(data) > maxCryptoStream {
+		if len(s.pending) >= maxPendingFrames || len(s.buf)+s.held+len(data) > maxCryptoStream {
 			continue
 		}
 		i := sort.Search(len(s.pending), func(i int) bool { return s.pending[i].offset > f.offset })

@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"runtime"
 	"sync"
 	"time"
 	"unsafe"
@@ -29,6 +28,7 @@ import (
 	netebpf "github.com/DataDog/datadog-agent/pkg/network/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/network/ebpf/probes"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols"
+	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -38,8 +38,6 @@ const (
 	flowDone = 0xff
 	// NewFlowsPerSecond is the host-wide limit on new QUIC flows copied to userspace, split across CPUs
 	NewFlowsPerSecond = 1000
-	// minNewFlowsPerCPU keeps a burst of handshakes from one CPU possible on hosts with many CPUs
-	minNewFlowsPerCPU = 4
 	maxFlows          = 1024
 	flowIdle          = 30 * time.Second
 	budgetTTL         = 3 * time.Minute
@@ -48,8 +46,10 @@ const (
 	// The connection stats copy a flow's protocol stack and tags on its next packet, so the shared map entries are
 	// deleted soon after they are written. Nothing else deletes UDP entries before connProtoTTL, and they share
 	// maps sized for TCP.
-	sharedEntryTTL    = 10 * time.Second
-	purgeInterval     = 5 * time.Second
+	sharedEntryTTL = 5 * time.Second
+	purgeInterval  = 2 * time.Second
+	// minBudgetEntries sizes the budget map. The LRU keeps a free list per CPU, so it is sized up on hosts with many.
+	minBudgetEntries  = 4096
 	perCPUBufferPages = 16
 )
 
@@ -58,6 +58,7 @@ var (
 	datagramsLost  = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "datagrams_lost", []string{}, "Counter measuring the QUIC datagrams lost in the perf buffer")
 	handshakesRead = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "handshakes", []string{}, "Counter measuring the QUIC handshakes whose TLS tags were read")
 	flowsEvicted   = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "flows_evicted", []string{}, "Counter measuring the QUIC handshakes forgotten to make room for newer ones")
+	sharedMapsFull = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "shared_maps_full", []string{}, "Counter measuring the QUIC flows not tagged because they already hold their share of the connection maps")
 	mapErrors      = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "map_errors", []string{"map"}, "Counter measuring failed writes to the QUIC tags and budget maps")
 
 	supportedOnce sync.Once
@@ -82,8 +83,14 @@ func Supported(c *config.Config) bool {
 	return supportedErr == nil
 }
 
-// AddConstants sets the eBPF constants the QUIC program reads.
+// AddConstants sets the eBPF constants the QUIC program reads, and sizes its budget map.
 func AddConstants(o *manager.Options, c *config.Config) {
+	if cpus, err := ebpf.PossibleCPU(); err == nil && 256*cpus > minBudgetEntries {
+		o.MapSpecEditors[probes.QUICFlowBudgetMap] = manager.MapSpecEditor{
+			MaxEntries: uint32(256 * cpus),
+			EditorFlag: manager.EditMaxEntries,
+		}
+	}
 	o.ConstantEditors = append(o.ConstantEditors,
 		manager.ConstantEditor{Name: "quic_new_flows_per_second", Value: newFlowsPerCPU(c.MaxTrackedConnections)},
 		manager.ConstantEditor{Name: "quic_tls_tags_enabled", Value: uint64(1)},
@@ -92,11 +99,14 @@ func AddConstants(o *manager.Options, c *config.Config) {
 
 // newFlowsPerCPU splits the host-wide limit across the online CPUs, since the kernel counts new flows per CPU. The
 // limit is lowered for small connection maps, so the entries written for QUIC flows within sharedEntryTTL plus
-// purgeInterval stay a small share of them.
+// purgeInterval stay about a tenth of them.
 func newFlowsPerCPU(maxTrackedConnections uint32) uint64 {
 	perSecond := min(NewFlowsPerSecond, int(maxTrackedConnections/64))
-	cpus := max(runtime.NumCPU(), 1)
-	return uint64(max(perSecond/cpus, minNewFlowsPerCPU))
+	cpus := 1
+	if online, err := kernel.OnlineCPUs(); err == nil && len(online) > 0 {
+		cpus = len(online)
+	}
+	return uint64(max(perSecond/cpus, 1))
 }
 
 // ShrinkMaps sizes the QUIC maps down for a tracer that doesn't load the QUIC program. The budget map becomes a plain
@@ -128,16 +138,17 @@ type Monitor struct {
 	tags      *maps.GenericMap[netebpf.ConnTuple, netebpf.TLSTagsWrapper]
 	protocols *maps.GenericMap[netebpf.ConnTuple, netebpf.ProtocolStackWrapper]
 	// written holds when each flow's shared map entries were last written
-	written map[netebpf.ConnTuple]time.Time
-	budget  *maps.GenericMap[netebpf.ConnTuple, netebpf.QUICFlowBudget]
-	cleaner *ddebpf.MapCleaner[netebpf.ConnTuple, netebpf.QUICFlowBudget]
-	tracker *Tracker[netebpf.ConnTuple]
-	wg      sync.WaitGroup
-	started bool
+	written    map[netebpf.ConnTuple]time.Time
+	maxWritten int
+	budget     *maps.GenericMap[netebpf.ConnTuple, netebpf.QUICFlowBudget]
+	cleaner    *ddebpf.MapCleaner[netebpf.ConnTuple, netebpf.QUICFlowBudget]
+	tracker    *Tracker[netebpf.ConnTuple]
+	wg         sync.WaitGroup
+	started    bool
 }
 
 // NewMonitor opens the QUIC perf buffer of a loaded tracer.
-func NewMonitor(m *manager.Manager) (*Monitor, error) {
+func NewMonitor(m *manager.Manager, c *config.Config) (*Monitor, error) {
 	events, ok, err := m.GetMap(probes.QUICInitialEventsMap)
 	if err != nil || !ok {
 		return nil, fmt.Errorf("getting %s: %v", probes.QUICInitialEventsMap, err)
@@ -171,9 +182,11 @@ func NewMonitor(m *manager.Manager) (*Monitor, error) {
 		tags:      tags,
 		protocols: protocols,
 		written:   make(map[netebpf.ConnTuple]time.Time),
-		budget:    budget,
-		cleaner:   cleaner,
-		tracker:   NewTracker[netebpf.ConnTuple](maxFlows, flowIdle),
+		// the kernel's rate limit keeps it far lower; this only guards the shared maps
+		maxWritten: int(c.MaxTrackedConnections / 8),
+		budget:     budget,
+		cleaner:    cleaner,
+		tracker:    NewTracker[netebpf.ConnTuple](maxFlows, flowIdle),
 	}, nil
 }
 
@@ -208,7 +221,7 @@ func (m *Monitor) Stop() {
 }
 
 func (m *Monitor) run() {
-	lastExpire, lastPurge := time.Now(), time.Now()
+	lastPurge := time.Now()
 	var rec perf.Record
 	for {
 		// the deadline wakes the reader so idle flows expire when no datagrams arrive
@@ -217,11 +230,8 @@ func (m *Monitor) run() {
 		now := time.Now()
 		if now.Sub(lastPurge) >= purgeInterval {
 			m.purge(now)
-			lastPurge = now
-		}
-		if now.Sub(lastExpire) >= flowIdle {
 			m.tracker.Expire(now)
-			lastExpire = now
+			lastPurge = now
 		}
 		if err != nil {
 			if errors.Is(err, perf.ErrClosed) {
@@ -264,6 +274,11 @@ func (m *Monitor) handle(sample []byte, now time.Time) {
 	}
 	if res.Rejected {
 		// stop copying a flow that isn't QUIC we can read
+		m.markDone(&key, ts)
+		return
+	}
+	if _, ok := m.written[key]; !ok && len(m.written) >= m.maxWritten {
+		sharedMapsFull.Inc()
 		m.markDone(&key, ts)
 		return
 	}
