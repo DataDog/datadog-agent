@@ -50,9 +50,16 @@ func (i TypedInformer[L]) Lister() L {
 	return i.lister
 }
 
-// NewTypedInformer returns the informer of a built-in resource from a dynamic informer factory. It converts each object
-// to its Go type before storing it, then applies the given transforms.
+// NewTypedInformer returns the informer of a built-in resource from a dynamic informer factory, with a typed lister over
+// its store. See NewTypedSharedInformer.
 func NewTypedInformer[L any](factory dynamicinformer.DynamicSharedInformerFactory, gvr schema.GroupVersionResource, newLister func(cache.Indexer) L, transforms ...cache.TransformFunc) TypedInformer[L] {
+	informer := NewTypedSharedInformer(factory, gvr, transforms...)
+	return TypedInformer[L]{informer: informer, lister: newLister(informer.GetIndexer())}
+}
+
+// NewTypedSharedInformer returns the shared informer of a built-in resource from a dynamic informer factory, without
+// any code for the resource. It converts each object to its Go type before storing it, then applies the transforms.
+func NewTypedSharedInformer(factory dynamicinformer.DynamicSharedInformerFactory, gvr schema.GroupVersionResource, transforms ...cache.TransformFunc) cache.SharedIndexInformer {
 	informer := factory.ForResource(gvr).Informer()
 	transform := func(obj interface{}) (interface{}, error) {
 		obj, err := toTyped(obj)
@@ -68,7 +75,7 @@ func NewTypedInformer[L any](factory dynamicinformer.DynamicSharedInformerFactor
 	if err := informer.SetTransform(transform); err != nil {
 		log.Debugf("Unable to set the transform of the %s informer: %v", gvr, err)
 	}
-	return TypedInformer[L]{informer: informer, lister: newLister(informer.GetIndexer())}
+	return informer
 }
 
 // toTyped converts an unstructured object to its Go type. It clears the type metadata, as typed clients do.

@@ -16,6 +16,9 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/client-go/dynamic/dynamicinformer"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/tools/cache"
 	"k8s.io/utils/ptr"
 )
 
@@ -36,6 +39,28 @@ func TestToTyped(t *testing.T) {
 		Spec:       appsv1.DeploymentSpec{Replicas: ptr.To[int32](3)},
 	}
 	assert.Empty(t, cmp.Diff(expected, typed))
+}
+
+func TestNewTypedSharedInformer(t *testing.T) {
+	deployment := &appsv1.Deployment{
+		TypeMeta:   metav1.TypeMeta{APIVersion: "apps/v1", Kind: "Deployment"},
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", UID: "uid-1"},
+		Spec:       appsv1.DeploymentSpec{Replicas: ptr.To[int32](3)},
+	}
+	client := dynamicfake.NewSimpleDynamicClient(NewTypedScheme(), deployment)
+	factory := dynamicinformer.NewDynamicSharedInformerFactory(client, 0)
+
+	informer := NewTypedSharedInformer(factory, appsv1.SchemeGroupVersion.WithResource("deployments"))
+	stopCh := make(chan struct{})
+	defer close(stopCh)
+	factory.Start(stopCh)
+	require.True(t, cache.WaitForCacheSync(stopCh, informer.HasSynced))
+
+	expected := []interface{}{&appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", UID: "uid-1"},
+		Spec:       appsv1.DeploymentSpec{Replicas: ptr.To[int32](3)},
+	}}
+	assert.Empty(t, cmp.Diff(expected, informer.GetStore().List()))
 }
 
 func TestToTypedKeepsTypedObjects(t *testing.T) {
