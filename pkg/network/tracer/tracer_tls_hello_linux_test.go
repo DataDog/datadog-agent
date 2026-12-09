@@ -893,7 +893,11 @@ func sameHandshakeViewWithFewerTags(t *testing.T, tr *Tracer) uint16 {
 	// Let the connection take the full tags before the view loses some.
 	_, err = tlsConn.Write([]byte("ping"))
 	require.NoError(t, err)
-	time.Sleep(100 * time.Millisecond)
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		tags, ok := tlsConnectionTags(ct, tr, port)
+		require.True(ct, ok, "connection not reported")
+		require.Contains(ct, tags, ddtls.VersionTags[tls.VersionTLS12])
+	}, 3*time.Second, 100*time.Millisecond, "the connection didn't take the full tags")
 
 	view.Info.Chosen_version = 0
 	view.Info.Cipher_suite = 0
