@@ -42,6 +42,7 @@ AGENT_CORECHECKS = [
     "versa",
     "network_config_management",
     "cloud_hostinfo",
+    "gnmi",
 ]
 
 AIX_CORECHECKS = [
