@@ -6,6 +6,7 @@
 package observer
 
 import (
+	"math"
 	"testing"
 
 	"github.com/DataDog/datadog-agent/pkg/tagset"
@@ -35,8 +36,10 @@ func TestFormatAnomaly(t *testing.T) {
 			"BOCPD changepoint detected: cpu.user:avg", "cpu.user:avg changepoint probability 0.60 exceeded threshold 0.50 (cp=0.60, short-run<=3 mass=0.20)"},
 		{"bocpd short run", Anomaly{Source: series, DetectorName: "bocpd", DebugInfo: &AnomalyDebugInfo{Threshold: 0.5, BOCPDTrigger: BOCPDTriggerShortRunMass, BOCPDChangePointProb: 0.2, BOCPDShortRunMass: 0.7, BOCPDShortRunLength: 3}},
 			"BOCPD changepoint detected: cpu.user:avg", "cpu.user:avg short-run posterior mass 0.70 exceeded threshold 0.50 (cp=0.20, short-run<=3 mass=0.70)"},
-		{"holt", Anomaly{Source: series, DetectorName: "holt_residual", DebugInfo: &AnomalyDebugInfo{CurrentValue: 25, Forecast: 12, Residual: 13, DeviationSigma: 4.2, HoltLevel: 11, HoltTrend: 1, ValueMADs: 5}},
-			"Holt residual: cpu.user:avg", "cpu.user:avg deviated from forecast (observed=25.0000, forecast=12.0000, residual=13.0000, |z|=4.20, level=11.0000, trend=1.0000, 5.0 valueMADs)"},
+		{"holt", Anomaly{Source: series, DetectorName: "holt_residual", DebugInfo: &AnomalyDebugInfo{CurrentValue: 25, Forecast: 12, Residual: 13, DeviationSigma: 4.2, HoltLevel: 11, HoltTrend: 1, RelativeChange: 1.0833}},
+			"Holt residual: cpu.user:avg", "cpu.user:avg deviated from forecast (observed=25.0000, forecast=12.0000, residual=13.0000, |z|=4.20, level=11.0000, trend=1.0000, rel_change=108.3%)"},
+		{"holt zero forecast", Anomaly{Source: series, DetectorName: "holt_residual", DebugInfo: &AnomalyDebugInfo{CurrentValue: 5, Forecast: 0, Residual: 5, DeviationSigma: 9.0, HoltLevel: 1, HoltTrend: 0, RelativeChange: math.Inf(1)}},
+			"Holt residual: cpu.user:avg", "cpu.user:avg deviated from forecast (observed=5.0000, forecast=0.0000, residual=5.0000, |z|=9.00, level=1.0000, trend=0.0000, rel_change=n/a)"},
 		{"tukey down", Anomaly{Source: series, DetectorName: "tukey_biweight", DebugInfo: &AnomalyDebugInfo{BaselineMedian: 10, BaselineMAD: 0.5, TukeyBiweightZScore: -5, TukeyBiweightSampleCount: 80}},
 			"Tukey biweight: cpu.user:avg", "below biweight baseline (z=-5.00, mu=10.0000, sigma=0.5000, n=80)"},
 		{"tukey up no aggregate", Anomaly{Source: SeriesDescriptor{Name: "requests"}, DetectorName: "tukey_biweight", DebugInfo: &AnomalyDebugInfo{BaselineMedian: 10, BaselineMAD: 0.5, TukeyBiweightZScore: 5, TukeyBiweightSampleCount: 80}},

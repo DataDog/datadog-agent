@@ -5,7 +5,10 @@
 
 package observer
 
-import "fmt"
+import (
+	"fmt"
+	"math"
+)
 
 // FormatAnomaly constructs detector text from the source descriptor and the
 // evidence captured when the anomaly was emitted. Call it only for output.
@@ -54,9 +57,13 @@ func FormatAnomaly(a Anomaly) (title, description string) {
 			fmt.Sprintf("%s %s %.2f exceeded threshold %.2f (cp=%.2f, short-run<=%d mass=%.2f)",
 				source, triggerType, triggerValue, debug.Threshold, debug.BOCPDChangePointProb, debug.BOCPDShortRunLength, debug.BOCPDShortRunMass)
 	case "holt_residual":
+		relChange := "n/a"
+		if !math.IsNaN(debug.RelativeChange) && !math.IsInf(debug.RelativeChange, 0) {
+			relChange = fmt.Sprintf("%.1f%%", debug.RelativeChange*100)
+		}
 		return "Holt residual: " + source,
-			fmt.Sprintf("%s deviated from forecast (observed=%.4f, forecast=%.4f, residual=%.4f, |z|=%.2f, level=%.4f, trend=%.4f, %.1f valueMADs)",
-				source, debug.CurrentValue, debug.Forecast, debug.Residual, debug.DeviationSigma, debug.HoltLevel, debug.HoltTrend, debug.ValueMADs)
+			fmt.Sprintf("%s deviated from forecast (observed=%.4f, forecast=%.4f, residual=%.4f, |z|=%.2f, level=%.4f, trend=%.4f, rel_change=%s)",
+				source, debug.CurrentValue, debug.Forecast, debug.Residual, debug.DeviationSigma, debug.HoltLevel, debug.HoltTrend, relChange)
 	case "tukey_biweight":
 		direction := "above"
 		if debug.TukeyBiweightZScore < 0 {

@@ -299,7 +299,9 @@ func (a Anomaly) DetectorAlgorithm() string {
 }
 
 // LevelChangeEvidence holds the two levels of a detected change, in source
-// series units. Scan detectors set both to the medians around their split.
+// series units. Scan detectors set both to the medians around their split;
+// HoltResidualDetector sets BeforeMedian to the one-step forecast and
+// AfterMedian to the observed value.
 type LevelChangeEvidence struct {
 	// BeforeMedian is the level of the pre-change segment.
 	BeforeMedian float64
@@ -339,12 +341,12 @@ type AnomalyDebugInfo struct {
 	BOCPDShortRunMass    float64      `json:"-"`
 	BOCPDShortRunLength  int          `json:"-"`
 
-	// Holt residual model values captured before detector state is updated.
-	Forecast  float64 `json:"-"`
-	Residual  float64 `json:"-"`
-	HoltLevel float64 `json:"-"`
-	HoltTrend float64 `json:"-"`
-	ValueMADs float64 `json:"-"`
+	// Holt residual model values captured at detection time.
+	Forecast       float64 `json:"-"`
+	Residual       float64 `json:"-"`
+	HoltLevel      float64 `json:"-"`
+	HoltTrend      float64 `json:"-"`
+	RelativeChange float64 `json:"-"`
 
 	// TukeyBiweightSampleCount is the baseline window size used by the Tukey
 	// biweight detector.

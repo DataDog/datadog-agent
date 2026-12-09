@@ -18,32 +18,34 @@ import (
 // state (level + trend) plus a rolling window of one-step forecast residuals.
 // Each new point is forecast as L_{t-1} + T_{t-1}; an anomaly fires when the
 // MAD-standardised residual |z_t| crosses the threshold AND the same sign
-// repeats for ConfirmM consecutive points AND the raw deviation
-// |x_t - L_{t-1}| / MAD(values) clears the effect-size gate. A short
-// refractory period suppresses repeat fires while the smoother adapts to
+// repeats for ConfirmM consecutive points AND the forecast-relative deviation
+// |x_t - forecast| / |forecast| clears the MinRelativeChange gate. Confirmed
+// anomalies are timestamped at the first breach of the confirmation streak. A
+// short refractory period suppresses repeat fires while the smoother adapts to
 // the new regime.
 //
 // This complements level-shift scans and the Bayesian changepoint detector:
 // the HW residual gate operates on a forecast that adapts to drifting /
-// trending baselines, so a slow ramp punctuated by a jump produces a small
-// forecast residual on the ramp itself and a large one on the jump.
+// trending baselines, so a slow ramp punctuated by a jump or slope shift
+// produces a small forecast residual on the ramp itself and a large one on the
+// change.
 //
 // Memory per (series, aggregation): scalar warmup accumulators, a 60-residual
-// MAD window, a 60-value MAD window, plus scalars — ~1.1 KB.
+// MAD window, plus scalars — ~600 B.
 // Per-tick cost: O(1) smoother update + O(W log W) MAD recompute (W=60),
-// dominated by the two sort.Float64s calls inside detectorMAD.
+// dominated by the sort.Float64s calls inside medianMAD.
 
 // Holt's tunable defaults. The gates are conservative: a residual must repeat
-// with the same sign and clear a raw effect-size check before firing.
+// with the same sign and clear a forecast-relative effect-size check before firing.
 const (
-	holtAlpha           = 0.2
-	holtBeta            = 0.05
-	holtWarmupPoints    = 24
-	holtResidualWindow  = 60
-	holtZThreshold      = 4.5
-	holtConfirmM        = 2
-	holtMinDeviationMAD = 3.0
-	holtRefractory      = 20
+	holtAlpha             = 0.2
+	holtBeta              = 0.05
+	holtWarmupPoints      = 24
+	holtResidualWindow    = 60
+	holtZThreshold        = 4.5
+	holtConfirmM          = 2
+	holtMinRelativeChange = 0.05
+	holtRefractory        = 20
 	// holtTimestampRing keeps the last N point timestamps for sampling-interval
 	// estimation — sized to match the warmup buffer for cheap reuse.
 	holtTimestampRing = 16
@@ -63,9 +65,9 @@ type holtStateKey struct {
 //
 // The lifecycle is warmup → smoothing. During warmup, scalar half-window sums
 // accumulate until WarmupPoints points have been seen; at that boundary the
-// level and trend are seeded and warmedUp flips to true. From then on the
-// recurrences run on every ingested point; a separate residual window and
-// a raw-value window feed the two MAD-based gates.
+// level and trend are seeded at the end of warmup and warmedUp flips to true.
+// From then on the recurrences run on every ingested point and a rolling
+// residual window feeds the MAD-standardised z gate.
 type holtSeriesState struct {
 	// Cursor over visible storage buckets plus in-place write generation.
 	lastProcessedCount int
@@ -85,15 +87,14 @@ type holtSeriesState struct {
 	level float64
 	trend float64
 
-	// FIFO rolling windows; cap = ResidualWindow. resWin holds the last
-	// W one-step forecast residuals; valWin holds the last W raw values
-	// — used for the σ_value gate (effect size).
+	// FIFO rolling window; cap = ResidualWindow. Holds the last W one-step
+	// forecast residuals for the MAD-standardised z gate.
 	resWin []float64
-	valWin []float64
 
 	// detection counters
 	consecutivePos      int
 	consecutiveNeg      int
+	firstBreachTime     int64
 	refractoryRemaining int
 
 	// recentTimestamps is a small ring of the most recently ingested point
@@ -106,8 +107,9 @@ type holtSeriesState struct {
 
 // HoltResidualDetector detects confirmed, MAD-scaled forecast residuals.
 type HoltResidualDetector struct {
-	ready  bool
-	config HoltResidualConfig
+	ready           bool
+	config          HoltResidualConfig
+	gatedRejections uint64
 
 	// per-series state keyed by ref+agg
 	series map[holtStateKey]*holtSeriesState
@@ -128,14 +130,14 @@ type HoltResidualConfig struct {
 	Beta float64 `json:"beta"`
 	// WarmupPoints seeds level and trend from two half-window means.
 	WarmupPoints int `json:"warmup_points"`
-	// ResidualWindow is the rolling FIFO size for residual MAD and value MAD.
+	// ResidualWindow is the rolling FIFO size for residual MAD.
 	ResidualWindow int `json:"residual_window"`
 	// ZThreshold is the standardised-residual gate.
 	ZThreshold float64 `json:"z_threshold"`
 	// ConfirmM is the required consecutive same-sign threshold breaches.
 	ConfirmM int `json:"confirm_m"`
-	// MinDeviationMAD is the minimum |x_t - L_{t-1}| / MAD(values).
-	MinDeviationMAD float64 `json:"min_deviation_mad"`
+	// MinRelativeChange is the minimum |x_t - forecast| / |forecast|.
+	MinRelativeChange float64 `json:"min_relative_change"`
 	// Refractory suppresses this many points after a fire.
 	Refractory int `json:"refractory"`
 }
@@ -143,19 +145,23 @@ type HoltResidualConfig struct {
 // DefaultHoltResidualConfig returns the production/testbench defaults.
 func DefaultHoltResidualConfig() HoltResidualConfig {
 	return HoltResidualConfig{
-		Alpha:           holtAlpha,
-		Beta:            holtBeta,
-		WarmupPoints:    holtWarmupPoints,
-		ResidualWindow:  holtResidualWindow,
-		ZThreshold:      holtZThreshold,
-		ConfirmM:        holtConfirmM,
-		MinDeviationMAD: holtMinDeviationMAD,
-		Refractory:      holtRefractory,
+		Alpha:             holtAlpha,
+		Beta:              holtBeta,
+		WarmupPoints:      holtWarmupPoints,
+		ResidualWindow:    holtResidualWindow,
+		ZThreshold:        holtZThreshold,
+		ConfirmM:          holtConfirmM,
+		MinRelativeChange: holtMinRelativeChange,
+		Refractory:        holtRefractory,
 	}
 }
 
 // NewHoltResidualDetector normalizes and copies configuration once at construction.
 func NewHoltResidualDetector(cfg HoltResidualConfig) *HoltResidualDetector {
+	return newHoltResidualDetector(cfg, false)
+}
+
+func newHoltResidualDetector(cfg HoltResidualConfig, disableRelativeChangeGate bool) *HoltResidualDetector {
 	defaults := DefaultHoltResidualConfig()
 	if cfg.Alpha <= 0 {
 		cfg.Alpha = defaults.Alpha
@@ -175,8 +181,10 @@ func NewHoltResidualDetector(cfg HoltResidualConfig) *HoltResidualDetector {
 	if cfg.ConfirmM <= 0 {
 		cfg.ConfirmM = defaults.ConfirmM
 	}
-	if cfg.MinDeviationMAD <= 0 {
-		cfg.MinDeviationMAD = defaults.MinDeviationMAD
+	if disableRelativeChangeGate {
+		cfg.MinRelativeChange = 0
+	} else if cfg.MinRelativeChange <= 0 {
+		cfg.MinRelativeChange = defaults.MinRelativeChange
 	}
 	if cfg.Refractory <= 0 {
 		cfg.Refractory = defaults.Refractory
@@ -206,6 +214,15 @@ func (d *HoltResidualDetector) Reset() {
 	d.selection = detectorSeriesSelection{}
 	d.scratch = d.scratch[:0]
 	d.ready = false
+	d.gatedRejections = 0
+}
+
+// drainGatedRejections returns and clears candidates muted by the
+// relative-change gate since the last drain.
+func (d *HoltResidualDetector) drainGatedRejections() uint64 {
+	count := d.gatedRejections
+	d.gatedRejections = 0
+	return count
 }
 
 // RemoveSeries drops per-series state for refs that storage has freed. Each
@@ -299,7 +316,6 @@ func (d *HoltResidualDetector) Detect(storage observer.StorageReader, dataTime i
 func (d *HoltResidualDetector) newState() *holtSeriesState {
 	return &holtSeriesState{
 		resWin:           make([]float64, 0, d.config.ResidualWindow),
-		valWin:           make([]float64, 0, d.config.ResidualWindow),
 		recentTimestamps: make([]int64, 0, holtTimestampRing),
 	}
 }
@@ -358,7 +374,7 @@ func (d *HoltResidualDetector) ingestNewPoints(
 		}
 
 		anomaly, hasFire := d.processPoint(state, s, p, agg, allowFire)
-		if len(state.resWin) >= d.config.ResidualWindow && len(state.valWin) >= d.config.ResidualWindow {
+		if len(state.resWin) >= d.config.ResidualWindow {
 			d.ready = true
 		}
 
@@ -419,33 +435,42 @@ func (d *HoltResidualDetector) processPoint(
 	sigmaResidual = floorSigma(sigmaResidual, state.resWin)
 	z := (residual - medianResidual) / sigmaResidual
 
-	// σ_value gate denominator: rolling MAD over raw values. Same window
-	// size, same scaleToSigma=true → MAD ≈ σ. Uses the same range-based
-	// floor for the same bimodal-distribution reason.
-	_, sigmaValue := d.medianMAD(state.valWin)
-	sigmaValue = floorSigma(sigmaValue, state.valWin)
-	devMAD := math.Abs(p.Value-state.level) / sigmaValue
-
-	// 3. Update consecutive counters only after both baseline windows are
-	// representative. Under-filled windows collapse sigma to the floor and can
-	// otherwise pre-arm confirmation before the gate is meaningful.
-	windowsReady := len(state.resWin) >= d.config.ResidualWindow && len(state.valWin) >= d.config.ResidualWindow
+	// 3. Update consecutive counters only after the residual baseline window is
+	// representative. An under-filled window collapses sigma to the floor and
+	// can otherwise pre-arm confirmation before the gate is meaningful.
+	windowsReady := len(state.resWin) >= d.config.ResidualWindow
 	zMagPasses := windowsReady && math.Abs(z) >= d.config.ZThreshold
 	if zMagPasses {
 		if z > 0 {
 			state.consecutivePos++
 			state.consecutiveNeg = 0
+			if state.consecutivePos == 1 {
+				state.firstBreachTime = p.Timestamp
+			}
 		} else {
 			state.consecutiveNeg++
 			state.consecutivePos = 0
+			if state.consecutiveNeg == 1 {
+				state.firstBreachTime = p.Timestamp
+			}
 		}
 	} else {
 		state.consecutivePos = 0
 		state.consecutiveNeg = 0
+		state.firstBreachTime = 0
 	}
 
 	confirmed := state.consecutivePos >= d.config.ConfirmM || state.consecutiveNeg >= d.config.ConfirmM
-	gateOK := windowsReady && zMagPasses && confirmed && devMAD >= d.config.MinDeviationMAD
+	relChangePasses := meetsRelativeChange(forecast, p.Value, d.config.MinRelativeChange)
+	if windowsReady && zMagPasses && confirmed && !relChangePasses {
+		if allowFire && state.refractoryRemaining == 0 {
+			d.gatedRejections++
+		}
+		state.consecutivePos = 0
+		state.consecutiveNeg = 0
+		state.firstBreachTime = 0
+	}
+	gateOK := windowsReady && zMagPasses && confirmed && relChangePasses
 
 	// 4. Smoother update — runs on every post-warmup ingest, regardless of
 	// fire / refractory. This is what lets the model adapt through and
@@ -468,13 +493,26 @@ func (d *HoltResidualDetector) processPoint(
 		residualForWindow = d.medianOfTail(state.resWin, holtPostFireSampleN)
 	}
 	pushFIFO(&state.resWin, d.config.ResidualWindow, residualForWindow)
-	pushFIFO(&state.valWin, d.config.ResidualWindow, p.Value)
 
 	if !fire {
 		return observer.Anomaly{}, false
 	}
 
 	// 7. Build the anomaly using the common metric-detector anomaly shape.
+	// Timestamp uses the first breach of the confirmation streak so onset aligns
+	// with ScanMW changepoint semantics.
+	timestamp := state.firstBreachTime
+	if timestamp == 0 {
+		timestamp = p.Timestamp
+	}
+	relChange := 0.0
+	if forecast == 0 {
+		if p.Value != 0 {
+			relChange = math.Inf(1)
+		}
+	} else {
+		relChange = math.Abs(p.Value-forecast) / math.Abs(forecast)
+	}
 	score := math.Abs(z)
 	anomaly := observer.Anomaly{
 		Type: observer.AnomalyTypeMetric,
@@ -486,9 +524,13 @@ func (d *HoltResidualDetector) processPoint(
 			Aggregate: agg,
 		},
 		DetectorName:        d.Name(),
-		Timestamp:           state.lastSeenTimestamp,
+		Timestamp:           timestamp,
 		Score:               &score,
 		SamplingIntervalSec: medianTimestampInterval(state.recentTimestamps),
+		LevelChange: &observer.LevelChangeEvidence{
+			BeforeMedian: forecast,
+			AfterMedian:  p.Value,
+		},
 		DebugInfo: &observer.AnomalyDebugInfo{
 			BaselineMedian: medianResidual,
 			BaselineMAD:    sigmaResidual,
@@ -499,13 +541,14 @@ func (d *HoltResidualDetector) processPoint(
 			Residual:       residual,
 			HoltLevel:      state.level,
 			HoltTrend:      state.trend,
-			ValueMADs:      devMAD,
+			RelativeChange: relChange,
 		},
 	}
 
 	// 8. Reset confirmation counters and arm refractory.
 	state.consecutivePos = 0
 	state.consecutiveNeg = 0
+	state.firstBreachTime = 0
 	state.refractoryRemaining = d.config.Refractory
 
 	return anomaly, true
@@ -561,10 +604,15 @@ func (d *HoltResidualDetector) medianOfTail(buf []float64, n int) float64 {
 	return d.scratch[n/2]
 }
 
-// seedLevelTrend bootstraps the smoother from warmup aggregates using the
-// classic two-half average:
+// seedLevelTrend bootstraps the smoother at the end of warmup from two
+// half-window means (indices 1..half and (n-half+1)..n):
 //
-//	L_0 = mean(first half), T_0 = (mean(last half) - mean(first half)) / half.
+//	T_0 = (mean(last half) - mean(first half)) / (n - half)
+//	L_n = mean(last half) + ((half - 1) / 2) * T_0
+//
+// For any exact linear series y_k = a + b*k (n >= 2, even or odd), this yields
+// T_0 = b and L_n = y_n so the first post-warmup forecast L_n + T_0 = y_{n+1}
+// has zero startup lag.
 func seedLevelTrend(state *holtSeriesState, n int) {
 	half := n / 2
 	if half < 1 {
@@ -577,8 +625,9 @@ func seedLevelTrend(state *holtSeriesState, n int) {
 	}
 	meanFirst := state.warmupFirstSum / float64(half)
 	meanLast := state.warmupLastSum / float64(half)
-	state.level = meanFirst
-	state.trend = (meanLast - meanFirst) / float64(half)
+	trend := (meanLast - meanFirst) / float64(n-half)
+	state.trend = trend
+	state.level = meanLast + 0.5*float64(half-1)*trend
 }
 
 // floorSigma returns sigma if it is already meaningful, or a range-based

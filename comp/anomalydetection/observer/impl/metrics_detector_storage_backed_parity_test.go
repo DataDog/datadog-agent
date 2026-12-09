@@ -116,8 +116,9 @@ func TestStorageBackedScanDetectors_OneShotMatchesIncremental(t *testing.T) {
 }
 
 // TestHoltResidual_WarmupSeedsFromScalarHalves verifies that scalar warmup
-// aggregation preserves the previous two-half initialization, including the
-// deliberate omission of the middle point for odd-sized windows.
+// aggregation seeds trend over the center-to-center distance (n - half) and
+// projects level to the end of the warmup window, while omitting the middle
+// point for odd-sized windows.
 func TestHoltResidual_WarmupSeedsFromScalarHalves(t *testing.T) {
 	tests := []struct {
 		name                 string
@@ -125,8 +126,8 @@ func TestHoltResidual_WarmupSeedsFromScalarHalves(t *testing.T) {
 		values               []float64
 		wantLevel, wantTrend float64
 	}{
-		{"even", 4, []float64{2, 4, 10, 14}, 3, 4.5},
-		{"odd", 5, []float64{2, 4, 100, 10, 14}, 3, 4.5},
+		{"even", 4, []float64{2, 4, 10, 14}, 14.25, 4.5},
+		{"odd", 5, []float64{2, 4, 100, 10, 14}, 13.5, 3},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

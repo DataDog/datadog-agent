@@ -6,6 +6,7 @@
 package observerimpl
 
 import (
+	"math"
 	"math/rand"
 	"testing"
 
@@ -110,9 +111,12 @@ func TestHoltResidual_RampWithSpike_FiresOnce(t *testing.T) {
 	assert.NotZero(t, a.DebugInfo.Forecast)
 	assert.NotZero(t, a.DebugInfo.Residual)
 	assert.NotZero(t, a.DebugInfo.HoltLevel)
-	assert.NotZero(t, a.DebugInfo.ValueMADs)
-	// Fire timestamp lands on the second spike point (M=2 confirmation).
-	assert.Equal(t, spikeStart+spikeLen-1, a.Timestamp)
+	assert.Greater(t, a.DebugInfo.RelativeChange, 0.05)
+	require.NotNil(t, a.LevelChange, "LevelChange must be populated for scorer calibration")
+	assert.InDelta(t, a.DebugInfo.Forecast, a.LevelChange.BeforeMedian, 1e-12)
+	assert.InDelta(t, a.DebugInfo.CurrentValue, a.LevelChange.AfterMedian, 1e-12)
+	// Fire timestamp is backdated to the first breach of the confirmation streak.
+	assert.Equal(t, spikeStart, a.Timestamp)
 }
 
 // TestHoltResidual_RampWithGaussianNoise_AtMostOne feeds a noisy linear
@@ -173,15 +177,14 @@ func TestHoltResidual_StepChange_FiresAndAdapts(t *testing.T) {
 // again. Both halves run on a single fresh detector to avoid coupling.
 func TestHoltResidual_Refractory_BlocksNearbySpike(t *testing.T) {
 	t.Run("configured_window_is_not_consumed_by_firing_point", func(t *testing.T) {
-		d := NewHoltResidualDetector(HoltResidualConfig{
-			Alpha:           0.01,
-			Beta:            0.01,
-			ResidualWindow:  4,
-			ZThreshold:      0.5,
-			ConfirmM:        1,
-			MinDeviationMAD: 0,
-			Refractory:      1,
-		})
+		d := newHoltResidualDetector(HoltResidualConfig{
+			Alpha:          0.01,
+			Beta:           0.01,
+			ResidualWindow: 4,
+			ZThreshold:     0.5,
+			ConfirmM:       1,
+			Refractory:     1,
+		}, true)
 		storage := newDetectorTestStorage()
 		addConstant(t, storage, "metric", 28, 1, 0)
 		addConstant(t, storage, "metric", 2, 29, 100)
@@ -195,9 +198,9 @@ func TestHoltResidual_Refractory_BlocksNearbySpike(t *testing.T) {
 		d := testHoltResidualDetector()
 		storage := newDetectorTestStorage()
 
-		// 99 baseline points (to give resWin/valWin time to fill).
+		// 99 baseline points (to give resWin time to fill).
 		addConstant(t, storage, "metric", 99, 1, 0.0)
-		// Spike A: 2 points at ts 100,101 — fires at 101.
+		// Spike A: 2 points at ts 100,101 — confirms at 101, stamped at onset 100.
 		addConstant(t, storage, "metric", 2, 100, 20.0)
 		// Gap of 4 baseline points.
 		addConstant(t, storage, "metric", 4, 102, 0.0)
@@ -208,7 +211,7 @@ func TestHoltResidual_Refractory_BlocksNearbySpike(t *testing.T) {
 
 		result := d.Detect(storage, 158, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
 		require.Len(t, result.Anomalies, 1, "refractory must suppress the second spike when 5 points apart")
-		assert.Equal(t, int64(101), result.Anomalies[0].Timestamp)
+		assert.Equal(t, int64(100), result.Anomalies[0].Timestamp)
 	})
 
 	t.Run("distant_spike_fires_again", func(t *testing.T) {
@@ -217,16 +220,16 @@ func TestHoltResidual_Refractory_BlocksNearbySpike(t *testing.T) {
 
 		addConstant(t, storage, "metric", 99, 1, 0.0)
 		addConstant(t, storage, "metric", 2, 100, 20.0)
-		// Gap of 24 baseline points puts the second spike's fire at
-		// t=127 — well past the 20-point refractory window armed at t=101.
+		// Gap of 24 baseline points puts the second spike's confirmation at
+		// t=127 (onset t=126) — well past the 20-point refractory armed at t=101.
 		addConstant(t, storage, "metric", 24, 102, 0.0)
 		addConstant(t, storage, "metric", 2, 126, 20.0)
 		addConstant(t, storage, "metric", 50, 128, 0.0)
 
 		result := d.Detect(storage, 178, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
 		require.Len(t, result.Anomalies, 2, "two spikes 25 points apart must both fire")
-		assert.Equal(t, int64(101), result.Anomalies[0].Timestamp)
-		assert.Equal(t, int64(127), result.Anomalies[1].Timestamp)
+		assert.Equal(t, int64(100), result.Anomalies[0].Timestamp)
+		assert.Equal(t, int64(126), result.Anomalies[1].Timestamp)
 	})
 }
 
@@ -277,7 +280,7 @@ func TestHoltResidual_DefaultsApplied(t *testing.T) {
 	assert.Equal(t, 60, d.config.ResidualWindow)
 	assert.Equal(t, 4.5, d.config.ZThreshold)
 	assert.Equal(t, 2, d.config.ConfirmM)
-	assert.Equal(t, 3.0, d.config.MinDeviationMAD)
+	assert.InDelta(t, 0.05, d.config.MinRelativeChange, 1e-12)
 	assert.Equal(t, 20, d.config.Refractory)
 	assert.NotNil(t, d.series)
 }
@@ -489,18 +492,17 @@ func TestHoltResidual_ContinuesAfterRetentionDropsBelowWarmup(t *testing.T) {
 func TestHoltResidual_ConfirmationStartsAfterWindowsReady(t *testing.T) {
 	// Isolate confirmation from the effect-size and refractory gates.
 	d := &HoltResidualDetector{config: HoltResidualConfig{
-		Alpha:           0.01,
-		Beta:            0.01,
-		ResidualWindow:  4,
-		ZThreshold:      0.5,
-		ConfirmM:        2,
-		MinDeviationMAD: 0,
-		Refractory:      0,
+		Alpha:             0.01,
+		Beta:              0.01,
+		ResidualWindow:    4,
+		ZThreshold:        0.5,
+		ConfirmM:          2,
+		MinRelativeChange: 0,
+		Refractory:        0,
 	}}
 	state := &holtSeriesState{
 		warmedUp: true,
 		resWin:   []float64{0, 0, 0},
-		valWin:   []float64{0, 0, 0},
 	}
 
 	series := &observer.Series{Name: "metric"}
@@ -514,8 +516,9 @@ func TestHoltResidual_ConfirmationStartsAfterWindowsReady(t *testing.T) {
 	assert.Equal(t, 1, state.consecutivePos)
 	assert.Zero(t, state.consecutiveNeg)
 
-	_, fired = d.processPoint(state, series, observer.Point{Timestamp: 3, Value: 100}, observer.AggregateAverage, true)
+	anomaly, fired := d.processPoint(state, series, observer.Point{Timestamp: 3, Value: 100}, observer.AggregateAverage, true)
 	require.True(t, fired, "second ready-window breach should satisfy ConfirmM")
+	assert.Equal(t, int64(2), anomaly.Timestamp, "confirmed anomaly must stamp first breach timestamp")
 }
 
 func anomalyTimestamps(anomalies []observer.Anomaly) []int64 {
@@ -536,4 +539,176 @@ func TestHoltResidualConfig(t *testing.T) {
 	require.Equal(t, want, d.config, "constructor owns its configuration")
 	d.Reset()
 	require.Equal(t, want, d.config, "reset preserves configuration")
+}
+
+func TestHoltResidual_SeedLevelTrend_ExactLinearEvenAndOdd(t *testing.T) {
+	for _, warmup := range []int{2, 3, 15, 24} {
+		t.Run(
+			func() string {
+				if warmup%2 == 0 {
+					return "even"
+				}
+				return "odd"
+			}()+"_"+string(rune('0'+warmup/10))+string(rune('0'+warmup%10)),
+			func(t *testing.T) {
+				cfg := DefaultHoltResidualConfig()
+				cfg.WarmupPoints = warmup
+				cfg.ResidualWindow = 5
+				d := NewHoltResidualDetector(cfg)
+				storage := newDetectorTestStorage()
+				const intercept = 10.0
+				const slope = 2.5
+				for k := 1; k <= warmup; k++ {
+					storage.Add("ns", "metric", intercept+slope*float64(k), int64(k), nil)
+				}
+				d.Detect(storage, int64(warmup), observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+				ref := storage.ListSeries(observer.WorkloadSeriesFilter())[0].Ref
+				state := d.series[holtStateKey{ref: ref, agg: observer.AggregateAverage}]
+				require.NotNil(t, state)
+				require.True(t, state.warmedUp)
+				assert.InDelta(t, slope, state.trend, 1e-12, "seeded trend must match true slope")
+				assert.InDelta(t, intercept+slope*float64(warmup), state.level, 1e-12, "seeded level must land at end of warmup")
+
+				// Next point must have zero forecast residual (no startup lag).
+				storage.Add("ns", "metric", intercept+slope*float64(warmup+1), int64(warmup+1), nil)
+				d.Detect(storage, int64(warmup+1), observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+				require.Len(t, state.resWin, 1)
+				assert.InDelta(t, 0.0, state.resWin[0], 1e-12)
+			},
+		)
+	}
+}
+
+func TestHoltResidual_FirstBreachTimestampAndSignFlip(t *testing.T) {
+	cfg := DefaultHoltResidualConfig()
+	cfg.ConfirmM = 3
+	d := NewHoltResidualDetector(cfg)
+	storage := newDetectorTestStorage()
+
+	// Warmup + residual window of clean ramp.
+	for ts := int64(1); ts <= 100; ts++ {
+		storage.Add("ns", "metric", 100.0+0.5*float64(ts), ts, nil)
+	}
+	// Single positive spike at 101, then sign flip to 3 negative spikes at 102..104.
+	storage.Add("ns", "metric", 250.0, 101, nil)
+	storage.Add("ns", "metric", 50.0, 102, nil)
+	storage.Add("ns", "metric", 50.0, 103, nil)
+	storage.Add("ns", "metric", 50.0, 104, nil)
+
+	res := d.Detect(storage, 104, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	require.Len(t, res.Anomalies, 1)
+	assert.Equal(t, int64(102), res.Anomalies[0].Timestamp, "sign flip must reset firstBreachTime to the negative streak start")
+}
+
+func TestHoltResidual_RelativeChangeGate_SuppressesTinyBumpWithoutArmingRefractory(t *testing.T) {
+	d := testHoltResidualDetector()
+	storage := newDetectorTestStorage()
+
+	// Tight linear gauge around 10,000.
+	for ts := int64(1); ts <= 100; ts++ {
+		storage.Add("ns", "metric", 10000.0+1.0*float64(ts), ts, nil)
+	}
+	// Tiny 0.5% bump (+50) at ts=101..102: huge |z|, below 5% MinRelativeChange.
+	storage.Add("ns", "metric", 10151.0, 101, nil)
+	storage.Add("ns", "metric", 10152.0, 102, nil)
+	for ts := int64(103); ts <= 106; ts++ {
+		storage.Add("ns", "metric", 10000.0+1.0*float64(ts), ts, nil)
+	}
+	res := d.Detect(storage, 106, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	assert.Empty(t, res.Anomalies, "0.5% bump must be suppressed by relative-change gate")
+	assert.Positive(t, d.drainGatedRejections())
+
+	ref := storage.ListSeries(observer.WorkloadSeriesFilter())[0].Ref
+	state := d.series[holtStateKey{ref: ref, agg: observer.AggregateAverage}]
+	require.NotNil(t, state)
+	assert.Zero(t, state.refractoryRemaining, "muted candidate must not arm refractory")
+
+	// Real 10% jump 5 ticks later must fire immediately without being blocked by refractory.
+	storage.Add("ns", "metric", 11107.0, 107, nil)
+	storage.Add("ns", "metric", 11108.0, 108, nil)
+	res = d.Detect(storage, 108, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	require.Len(t, res.Anomalies, 1)
+	assert.Equal(t, int64(107), res.Anomalies[0].Timestamp)
+}
+
+func TestHoltResidual_RelativeChangeGate_ResetsStaleOnset(t *testing.T) {
+	d := testHoltResidualDetector()
+	storage := newDetectorTestStorage()
+
+	for ts := int64(1); ts <= 100; ts++ {
+		storage.Add("ns", "metric", 10000.0+100.0*float64(ts), ts, nil)
+	}
+	// Prolonged sub-threshold drift (<5% relative change) with huge |z| from ts=101..179.
+	for ts := int64(101); ts < 180; ts++ {
+		v := 10000.0 + 100.0*float64(ts) + 0.001*math.Exp(0.1*float64(ts-100))
+		storage.Add("ns", "metric", v, ts, nil)
+	}
+	// Fresh large jump at ts=180..181 must not be backdated to ts=101.
+	storage.Add("ns", "metric", 20000.0+100.0*180.0, 180, nil)
+	storage.Add("ns", "metric", 20000.0+100.0*181.0, 181, nil)
+
+	res := d.Detect(storage, 181, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	require.Len(t, res.Anomalies, 1)
+	assert.GreaterOrEqual(t, res.Anomalies[0].Timestamp, int64(179), "rejected sub-threshold streak must not backdate a later real jump")
+	assert.Positive(t, d.drainGatedRejections())
+}
+
+func TestHoltResidual_SlopeChange_DetectsAccelerationDecoupledFromWindow(t *testing.T) {
+	// With the old raw-value MAD(valWin) gate, a 60-point window required ~67 steps
+	// of drift before firing. The forecast-relative gate detects a 10x slope jump
+	// regardless of ResidualWindow length.
+	for _, resWin := range []int{25, 60} {
+		cfg := DefaultHoltResidualConfig()
+		cfg.ResidualWindow = resWin
+		d := NewHoltResidualDetector(cfg)
+		storage := newDetectorTestStorage()
+		changeTs := int64(cfg.WarmupPoints + resWin + 10)
+		for ts := int64(1); ts <= changeTs+20; ts++ {
+			var v float64
+			if ts < changeTs {
+				v = 10.0 + 1.0*float64(ts)
+			} else {
+				base := 10.0 + 1.0*float64(changeTs-1)
+				v = base + 10.0*float64(ts-changeTs+1)
+			}
+			storage.Add("ns", "metric", v, ts, nil)
+		}
+		res := d.Detect(storage, changeTs+20, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+		require.NotEmpty(t, res.Anomalies, "slope acceleration must fire for ResidualWindow=%d", resWin)
+		assert.Equal(t, changeTs, res.Anomalies[0].Timestamp)
+	}
+}
+
+func TestHoltResidual_LevelChangeAndScorerCalibration(t *testing.T) {
+	scorerCfg := DefaultAnomalyScorerConfig().AnomalyScorerConfig
+
+	// Tiny 1% bump (with gate disabled) has huge |z| but must NOT reach XHigh.
+	ungated := newHoltResidualDetector(DefaultHoltResidualConfig(), true)
+	storage := newDetectorTestStorage()
+	for ts := int64(1); ts <= 100; ts++ {
+		storage.Add("ns", "metric", 10000.0+1.0*float64(ts), ts, nil)
+	}
+	storage.Add("ns", "metric", 10201.0, 101, nil) // +1%
+	storage.Add("ns", "metric", 10202.0, 102, nil)
+	res := ungated.Detect(storage, 102, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	require.Len(t, res.Anomalies, 1)
+	tiny := res.Anomalies[0]
+	require.NotNil(t, tiny.LevelChange)
+	assert.LessOrEqual(t, anomalyLevel(tiny, scorerCfg), 1, "1% bump must not get XHigh weight despite huge |z|")
+
+	// Large >50% deviation at confirmation gets XHigh weight.
+	gated := testHoltResidualDetector()
+	bigStorage := newDetectorTestStorage()
+	for ts := int64(1); ts <= 100; ts++ {
+		bigStorage.Add("ns", "metric", 100.0+1.0*float64(ts), ts, nil)
+	}
+	bigStorage.Add("ns", "metric", 400.0, 101, nil)
+	bigStorage.Add("ns", "metric", 401.0, 102, nil)
+	bigRes := gated.Detect(bigStorage, 102, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	require.Len(t, bigRes.Anomalies, 1)
+	big := bigRes.Anomalies[0]
+	require.NotNil(t, big.LevelChange)
+	assert.Equal(t, 4, anomalyLevel(big, scorerCfg))
+	assert.Equal(t, levelWeights[4], contributorWeight(big, scorerCfg))
+	assert.False(t, math.IsNaN(big.DebugInfo.RelativeChange))
 }
