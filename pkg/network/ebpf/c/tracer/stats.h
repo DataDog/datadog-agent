@@ -86,6 +86,25 @@ static __always_inline void merge_tls_info(tls_info_t *this, tls_info_t *that) {
     this->offered_versions |= that->offered_versions;
 }
 
+// take_tls_tags updates the connection's TLS tags from a tuple's view of a handshake. A view of a handshake the
+// connection has no tags from, told by its ClientHello random, replaces them: a new connection on a reused tuple must
+// not keep the previous one's tags. A view of the same handshake, such as the NAT'd tuple's, or one without a
+// ClientHello, only fills what the connection lacks, so tags the connection already reported are not lost when another
+// view has fewer. Both are copied to the stack, as old verifiers (4.4) reject the pointers into map values that clang
+// computes for a merge of two map values.
+static __always_inline void take_tls_tags(conn_stats_ts_t *stats, tls_info_wrapper_t *view) {
+    tls_info_t view_tags = view->info;
+    __u32 client_random = view->client_random;
+    if (client_random != 0 && client_random != stats->tls_client_random) {
+        stats->tls_tags = view_tags;
+        stats->tls_client_random = client_random;
+        return;
+    }
+    tls_info_t tags = stats->tls_tags;
+    merge_tls_info(&tags, &view_tags);
+    stats->tls_tags = tags;
+}
+
 static __always_inline conn_stats_ts_t *get_conn_stats(conn_tuple_t *t, struct sock *sk) {
     conn_stats_ts_t *cs = bpf_map_lookup_elem(&conn_stats, t);
     if (cs) {
@@ -162,7 +181,8 @@ static __always_inline void mark_protocol_direction(bool flipped, protocol_stack
 }
 
 static __always_inline void update_protocol_classification_information(conn_tuple_t *t, conn_stats_ts_t *stats) {
-    if (is_fully_classified(&stats->protocol_stack)) {
+    const bool fully_classified = is_fully_classified(&stats->protocol_stack);
+    if (fully_classified && !is_protocol_layer_known(&stats->protocol_stack, LAYER_ENCRYPTION)) {
         return;
     }
 
@@ -173,17 +193,26 @@ static __always_inline void update_protocol_classification_information(conn_tupl
     conn_tuple_copy.pid = 0;
     bool flipped = normalize_tuple(&conn_tuple_copy);
 
+    if (fully_classified) {
+        // The stack is final, but a TLS connection's tags are not: a new connection on a leaked entry's tuple takes a
+        // fully classified stack at once, and its handshake comes after. Only the socket tuple's view is read, to keep
+        // this path to one lookup.
+        tls_info_wrapper_t *tls_wrapper = __get_tls_enhanced_tags_wrapper(&conn_tuple_copy);
+        if (tls_wrapper) {
+            take_tls_tags(stats, tls_wrapper);
+        }
+        return;
+    }
+
     // Using __get_protocol_stack_if_exists and __get_tls_enhanced_tags_wrapper as `conn_tuple_copy` is already normalized.
     protocol_stack_t *protocol_stack = __get_protocol_stack_if_exists(&conn_tuple_copy);
     set_protocol_flag(protocol_stack, FLAG_NPM_ENABLED);
     mark_protocol_direction(flipped, protocol_stack);
     merge_protocol_stacks(&stats->protocol_stack, protocol_stack);
 
-    // A tuple's TLS tags entry holds the tags of the latest handshake on it, which a new ClientHello resets, so it
-    // replaces what the connection holds: a new connection on a reused tuple must not keep the previous one's tags.
     tls_info_wrapper_t *tls_wrapper = __get_tls_enhanced_tags_wrapper(&conn_tuple_copy);
     if (tls_wrapper) {
-        stats->tls_tags = tls_wrapper->info;
+        take_tls_tags(stats, tls_wrapper);
     }
 
     conn_tuple_t skb_tup;
@@ -197,22 +226,11 @@ static __always_inline void update_protocol_classification_information(conn_tupl
     mark_protocol_direction(flipped, protocol_stack);
     merge_protocol_stacks(&stats->protocol_stack, protocol_stack);
 
-    // The NAT'd tuple is another view of the same handshake: it fills what the socket tuple's view lacks, or replaces
-    // the connection's tags if there is no such view. Looking the socket tuple's view up again here, rather than
-    // keeping a flag from above, keeps the verifier's paths down on old kernels. The tags are merged on the stack, as
-    // old verifiers (4.4) reject the pointers into map values that clang computes for a merge of two map values.
+    // Using __get_tls_enhanced_tags_wrapper as `skb_tup` is already normalized.
     tls_wrapper = __get_tls_enhanced_tags_wrapper(&skb_tup);
-    if (!tls_wrapper) {
-        return;
+    if (tls_wrapper) {
+        take_tls_tags(stats, tls_wrapper);
     }
-    tls_info_t tls_tags = tls_wrapper->info;
-    tls_info_wrapper_t *sock_tls_wrapper = bpf_map_lookup_elem(&tls_enhanced_tags, &conn_tuple_copy);
-    if (sock_tls_wrapper) {
-        tls_info_t sock_tls_tags = sock_tls_wrapper->info;
-        merge_tls_info(&sock_tls_tags, &tls_tags);
-        tls_tags = sock_tls_tags;
-    }
-    stats->tls_tags = tls_tags;
 }
 
 static __always_inline void determine_connection_direction(conn_tuple_t *t, conn_stats_ts_t *conn_stats) {

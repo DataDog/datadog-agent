@@ -159,11 +159,13 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
         tls_upgrade_budget = stack_entry->tls_upgrade_budget;
     }
 
-    if (is_fully_classified(&stack)) {
+    const bool encryption_layer_known = is_protocol_layer_known(&stack, LAYER_ENCRYPTION);
+    // A fully classified stack has nothing left to classify, but if it is TLS, its handshake records still go through
+    // below: a new connection that reuses a leaked entry's tuple must get its own handshake parsed.
+    if (is_fully_classified(&stack) && !encryption_layer_known) {
         return;
     }
 
-    const bool encryption_layer_known = is_protocol_layer_known(&stack, LAYER_ENCRYPTION);
     protocol_t app_layer_proto = get_protocol_from_stack(&stack, LAYER_APPLICATION);
     // A budget means the application layer was classified on a plaintext exchange that TLS may follow in the same
     // connection (an HTTP CONNECT, a MySQL server greeting).

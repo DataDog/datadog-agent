@@ -627,15 +627,15 @@ static __always_inline void parse_tls_hello(struct __sk_buff *skb, __u32 record_
     if (is_client_hello) {
         // is_valid_tls_hello checked that the random is in the packet. Its first bytes can be a timestamp in TLS 1.2
         // and earlier (RFC 5246 Section 7.4.1.2), so its last ones tell handshakes apart.
-        __u16 random_tail;
-        if (bpf_skb_load_bytes(skb, offset + PROTOCOL_VERSION_LENGTH + RANDOM_LENGTH - sizeof(random_tail), &random_tail, sizeof(random_tail)) < 0) {
+        __u32 client_random;
+        if (bpf_skb_load_bytes(skb, offset + PROTOCOL_VERSION_LENGTH + RANDOM_LENGTH - sizeof(client_random), &client_random, sizeof(client_random)) < 0) {
             return;
         }
-        if (random_tail != wrapper->client_random_tail) {
+        if (client_random != wrapper->client_random) {
             wrapper->info.chosen_version = 0;
             wrapper->info.cipher_suite = 0;
             wrapper->info.offered_versions = 0;
-            wrapper->client_random_tail = random_tail;
+            wrapper->client_random = client_random;
         }
         status = parse_client_hello(skb, offset, hello_end, data_end, &wrapper->info);
     } else {
