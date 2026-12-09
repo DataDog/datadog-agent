@@ -1,3 +1,8 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2026-present Datadog, Inc.
+
 use std::time::{Instant, SystemTime};
 
 use anyhow::{Context, Result, anyhow};
@@ -163,7 +168,7 @@ scan_data:
       host: mock
       dbname: app
     entity:
-      platform: mock
+      platform: postgres
       database_cluster_name: cluster
       database_instance_name: inst
       database: app

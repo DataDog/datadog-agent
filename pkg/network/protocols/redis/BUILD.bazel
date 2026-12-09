@@ -91,6 +91,18 @@ go_library(
     }),
 )
 
+filegroup(
+    name = "testdata",
+    srcs = [
+        "testdata/docker-compose.yml",
+        "testdata/runner.sh",
+    ],
+    visibility = [
+        "//bazel/kmt:__subpackages__",
+        "//pkg/network/usm:__subpackages__",
+    ],
+)
+
 dd_agent_go_test(
     name = "redis_test",
     srcs = [
@@ -98,10 +110,7 @@ dd_agent_go_test(
         "statskeeper_test.go",
         "types_linux_test.go",
     ],
-    data = glob(
-        ["testdata/**"],
-        allow_empty = True,
-    ),
+    data = [":testdata"],
     embed = [":redis"],
     gotags_sets = [["bpf"]],
     deps = select({

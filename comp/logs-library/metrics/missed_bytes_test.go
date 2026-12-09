@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
@@ -118,33 +119,37 @@ func TestMissedBytesWindowExpiry(t *testing.T) {
 // collectAndPrune only runs when the health check is scheduled, so record has to
 // hold the line alone when health_platform.enabled is false.
 func TestMissedBytesBoundedWithoutCollect(t *testing.T) {
-	tr, clk := newTestMissedBytesTracker()
+	synctest.Test(t, func(t *testing.T) {
 
-	bucketsPerWindow := int(missedBytesWindow / missedBytesBucketSize)
-	steady := missedBytesKey{source: "nginx", service: "web"}
+		tr, clk := newTestMissedBytesTracker()
 
-	// Ten windows of hourly rotations: one steady tuple plus a fresh one each hour to
-	// push against the key cap. collectAndPrune is never called in the loop.
-	for hour := 0; hour < 10*bucketsPerWindow; hour++ {
-		tr.record(steady.source, steady.service, 1)
-		tr.record(fmt.Sprintf("churn-%03d", hour), "svc", 1)
-		clk.Add(missedBytesBucketSize)
+		bucketsPerWindow := int(missedBytesWindow / missedBytesBucketSize)
+		steady := missedBytesKey{source: "nginx", service: "web"}
 
-		require.LessOrEqual(t, len(tr.entries), missedBytesMaxKeys+1,
-			"tracked tuples must stay capped at hour %d", hour)
-		for key, entry := range tr.entries {
-			require.LessOrEqual(t, len(entry.buckets), missedBytesMaxBuckets,
-				"%s:%s held more than one window of buckets at hour %d", key.source, key.service, hour)
+		// Ten windows of hourly rotations: one steady tuple plus a fresh one each hour to
+		// push against the key cap. collectAndPrune is never called in the loop.
+		for hour := 0; hour < 10*bucketsPerWindow; hour++ {
+			tr.record(steady.source, steady.service, 1)
+			tr.record(fmt.Sprintf("churn-%03d", hour), "svc", 1)
+			clk.Add(missedBytesBucketSize)
+
+			require.LessOrEqual(t, len(tr.entries), missedBytesMaxKeys+1,
+				"tracked tuples must stay capped at hour %d", hour)
+			for key, entry := range tr.entries {
+				require.LessOrEqual(t, len(entry.buckets), missedBytesMaxBuckets,
+					"%s:%s held more than one window of buckets at hour %d", key.source, key.service, hour)
+			}
 		}
-	}
 
-	assert.Len(t, tr.entries[steady].buckets, missedBytesMaxBuckets,
-		"a continuously losing tuple must settle at exactly one window of buckets")
+		assert.Len(t, tr.entries[steady].buckets, missedBytesMaxBuckets,
+			"a continuously losing tuple must settle at exactly one window of buckets")
 
-	// record's pruning drops only what aged out, so a reader still sees a full window
-	// summed across every bucket in it.
-	assert.Equal(t, int64(bucketsPerWindow), findMissedBytes(t, tr.collectAndPrune(),
-		steady.source, steady.service).Bytes)
+		// record's pruning drops only what aged out, so a reader still sees a full window
+		// summed across every bucket in it.
+		assert.Equal(t, int64(bucketsPerWindow), findMissedBytes(t, tr.collectAndPrune(),
+			steady.source, steady.service).Bytes)
+
+	})
 }
 
 func TestMissedBytesOverflowFoldsIntoSharedKey(t *testing.T) {

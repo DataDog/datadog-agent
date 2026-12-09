@@ -16,22 +16,28 @@ import (
 )
 
 // Compile runs the compilation passes over a node, and builds its evaluator, of a
-// concrete type depending on the node.
-func Compile(node ast.Node, opts *Opts, state *State) (interface{}, ast.Position, error) {
+// concrete type depending on the node. It returns the tree it compiled, the
+// passes run over it.
+func Compile(node ast.Node, opts *Opts, state *State) (interface{}, ast.Node, ast.Position, error) {
 	pos := node.Position()
-	node, err := pass.Run(node, opts.passes()...)
+	node, err := pass.Run(node, opts.passes(state.model)...)
 	if err != nil {
-		return nil, pos, err
+		return nil, nil, pos, err
 	}
 
-	switch node := node.(type) {
+	root := node
+	switch n := node.(type) {
 	case *ast.Rule:
-		return compileExpr(node.Root, opts, state)
+		root = n.Root
 	case *ast.Macro:
-		return compileExpr(node.Root, opts, state)
+		root = n.Root
 	}
 
-	return compileExpr(node, opts, state)
+	evaluator, pos, err := compileExpr(root, opts, state)
+	if err != nil {
+		return nil, nil, pos, err
+	}
+	return evaluator, node, pos, nil
 }
 
 // compileExpr compiles the root of a rule or a macro, or an operand of `&&`/`||`.
@@ -165,10 +171,10 @@ func compileNode(node ast.Node, opts *Opts, state *State) (interface{}, ast.Posi
 	return nil, ast.Position{}, NewError(ast.Position{}, "unknown entity '%s'", reflect.TypeOf(node))
 }
 
-// indexToEvaluator compiles an index in an array, `process.argv[0]`: the array
-// and the index are compiled, the index being a constant integer.
+// indexToEvaluator compiles the subscript ending a name: an index in an array,
+// `process.argv[0]`, or a key in a dictionary, `process.env["PATH"]`.
 func indexToEvaluator(node *ast.Index, opts *Opts, state *State) (interface{}, ast.Position, error) {
-	array, pos, err := compileNode(node.Base, opts, state)
+	container, pos, err := compileNode(node.Base, opts, state)
 	if err != nil {
 		return nil, pos, err
 	}
@@ -177,20 +183,49 @@ func indexToEvaluator(node *ast.Index, opts *Opts, state *State) (interface{}, a
 	if err != nil {
 		return nil, pos, err
 	}
-	indexInt, ok := index.(*IntEvaluator)
-	if !ok || indexInt.EvalFnc != nil {
-		return nil, pos, NewError(pos, "an index is a constant integer")
+
+	var (
+		key      *StringEvaluator
+		indexInt *IntEvaluator
+	)
+	switch index := index.(type) {
+	case *StringEvaluator:
+		if index.ValueType != PatternValueType && index.ValueType != RegexpValueType && index.ValueType != GlobValueType {
+			key = index
+		}
+	case *IntEvaluator:
+		if !index.isDuration {
+			indexInt = index
+		}
+	}
+	if key == nil && indexInt == nil {
+		return nil, pos, NewError(pos, "a subscript is an integer or a string")
 	}
 
-	arrayEvaluator, ok := array.(Evaluator)
+	containerEvaluator, ok := container.(Evaluator)
 	if !ok {
-		return nil, node.Pos, NewError(node.Pos, "`%s` isn't an array", ast.Sprint(node.Base))
+		return nil, node.Pos, NewError(node.Pos, "`%s` isn't an array or a dictionary", ast.Sprint(node.Base))
 	}
-	evaluator, err := wrapEvaluatorWithArrayIndex(arrayEvaluator, indexInt.Value, arrayEvaluator.GetField())
+
+	if key != nil {
+		evaluator, err := wrapEvaluatorWithKey(containerEvaluator, key, containerEvaluator.GetField())
+		if err != nil {
+			return nil, node.Pos, NewError(node.Pos, "%s", err)
+		}
+		return evaluator, node.Pos, nil
+	}
+
+	evaluator, err := wrapEvaluatorWithArrayIndex(containerEvaluator, indexInt, containerEvaluator.GetField())
 	if err != nil {
 		return nil, node.Pos, NewError(node.Pos, "failed to create array index accessor: %v", err)
 	}
 	return evaluator, node.Pos, nil
+}
+
+// newDictionaryError returns the error of a dictionary compared whole, while it
+// is read at a key
+func newDictionaryError(pos ast.Position, field Field) error {
+	return NewError(pos, "dictionary field '%s' is read at a key: %s[\"KEY\"]", field, field)
 }
 
 // interpolationToEvaluator compiles a string with interpolations: its parts
@@ -296,6 +331,14 @@ func literalToEvaluator(node *ast.Literal) (interface{}, ast.Position, error) {
 		return &StringEvaluator{
 			Value:     ast.StringVal(node.Value),
 			ValueType: PatternValueType,
+			Weight:    PatternWeight,
+			Offset:    node.Pos.Offset,
+		}, node.Pos, nil
+
+	case ast.Glob:
+		return &StringEvaluator{
+			Value:     ast.StringVal(node.Value),
+			ValueType: GlobValueType,
 			Weight:    PatternWeight,
 			Offset:    node.Pos.Offset,
 		}, node.Pos, nil
@@ -546,6 +589,16 @@ func compileArrayCompare(node *ast.ArrayCompareExpr, opts *Opts, state *State) (
 		return nil, pos, err
 	}
 
+	if boolEvaluator, ok, err := dictContains(left, right, node.Op == ast.ArrayAllIn, node.Left.Position()); ok {
+		if err != nil {
+			return nil, node.Left.Position(), err
+		}
+		if node.Op == ast.ArrayNotIn {
+			return Not(boolEvaluator, state), node.Pos, nil
+		}
+		return boolEvaluator, node.Pos, nil
+	}
+
 	switch left := left.(type) {
 	case *BoolEvaluator:
 		switch rightBool := right.(type) {
@@ -763,6 +816,8 @@ func compileArrayCompare(node *ast.ArrayCompareExpr, opts *Opts, state *State) (
 	case *BoolArrayEvaluator:
 		leftPos := node.Left.Position()
 		return nil, leftPos, NewTypeError(leftPos, reflect.Bool)
+	case *StringMapEvaluator, *StringMapArrayEvaluator:
+		return nil, node.Left.Position(), newDictionaryError(node.Left.Position(), left.(Evaluator).GetField())
 	default:
 		return nil, pos, NewTypeError(pos, reflect.Array)
 	}
@@ -837,37 +892,11 @@ func compileScalarCompare(node *ast.ScalarCompareExpr, opts *Opts, state *State)
 				return nil, node.Pos, err
 			}
 			return Not(boolEvaluator, state), node.Pos, nil
-		case ast.ScalarNotMatch:
-			if rightString.EvalFnc != nil {
-				return nil, node.Pos, &ErrNonStaticPattern{Field: rightString.Field}
-			}
-
-			// force pattern if needed
-			if rightString.ValueType == ScalarValueType {
-				rightString.ValueType = PatternValueType
-			}
-
-			boolEvaluator, err = StringEqualsWrapper(left, rightString, state)
-			if err != nil {
-				return nil, node.Pos, err
-			}
-			return Not(boolEvaluator, state), node.Pos, nil
+		case ast.ScalarMatch, ast.ScalarNotMatch:
+			// a match with a literal is an equality (see pass.ResolveMatches), the
+			// pattern of the others isn't static
+			return nil, node.Pos, &ErrNonStaticPattern{Field: rightString.Field}
 		case ast.ScalarEqual:
-			boolEvaluator, err = StringEqualsWrapper(left, rightString, state)
-			if err != nil {
-				return nil, node.Pos, err
-			}
-			return boolEvaluator, node.Pos, nil
-		case ast.ScalarMatch:
-			if rightString.EvalFnc != nil {
-				return nil, node.Pos, &ErrNonStaticPattern{Field: rightString.Field}
-			}
-
-			// force pattern if needed
-			if rightString.ValueType == ScalarValueType {
-				rightString.ValueType = PatternValueType
-			}
-
 			boolEvaluator, err = StringEqualsWrapper(left, rightString, state)
 			if err != nil {
 				return nil, node.Pos, err
@@ -937,36 +966,10 @@ func compileScalarCompare(node *ast.ScalarCompareExpr, opts *Opts, state *State)
 				return nil, node.Pos, err
 			}
 			return boolEvaluator, node.Pos, nil
-		case ast.ScalarNotMatch:
-			if rightString.EvalFnc != nil {
-				return nil, node.Pos, &ErrNonStaticPattern{Field: rightString.Field}
-			}
-
-			// force pattern if needed
-			if rightString.ValueType == ScalarValueType {
-				rightString.ValueType = PatternValueType
-			}
-
-			boolEvaluator, err = StringArrayContainsWrapper(rightString, left, state)
-			if err != nil {
-				return nil, node.Pos, err
-			}
-			return Not(boolEvaluator, state), node.Pos, nil
-		case ast.ScalarMatch:
-			if rightString.EvalFnc != nil {
-				return nil, node.Pos, &ErrNonStaticPattern{Field: rightString.Field}
-			}
-
-			// force pattern if needed
-			if rightString.ValueType == ScalarValueType {
-				rightString.ValueType = PatternValueType
-			}
-
-			boolEvaluator, err = StringArrayContainsWrapper(rightString, left, state)
-			if err != nil {
-				return nil, node.Pos, err
-			}
-			return boolEvaluator, node.Pos, nil
+		case ast.ScalarMatch, ast.ScalarNotMatch:
+			// a match with a literal is an equality (see pass.ResolveMatches), the
+			// pattern of the others isn't static
+			return nil, node.Pos, &ErrNonStaticPattern{Field: rightString.Field}
 		}
 	case *IntEvaluator:
 		switch rightInt := right.(type) {
@@ -1205,6 +1208,8 @@ func compileScalarCompare(node *ast.ScalarCompareExpr, opts *Opts, state *State)
 	case *CIDRValuesEvaluator:
 		leftPos := node.Left.Position()
 		return nil, leftPos, NewTypeError(leftPos, familyKinds[ast.IPFamily])
+	case *StringMapEvaluator, *StringMapArrayEvaluator:
+		return nil, node.Left.Position(), newDictionaryError(node.Left.Position(), left.(Evaluator).GetField())
 	}
 
 	return nil, ast.Position{}, NewError(ast.Position{}, "unknown entity '%s'", reflect.TypeOf(node))

@@ -7,18 +7,21 @@ package installer
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 	scenec2 "github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/ec2"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 
 	awshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/procmgr"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/host"
 )
 
@@ -109,7 +112,7 @@ func (s *packageDDOTSuite) TestInstallDDOTLegacyPackageInstaller() {
 	}
 
 	// Install ddot
-	s.host.Run("sudo datadog-installer install oci://installtesting.datad0g.com.internal.dda-testing.com/ddot-package:pipeline-" + os.Getenv("E2E_PIPELINE_ID"))
+	s.host.Run("sudo datadog-installer install oci://installtesting.datad0g.com/ddot-package:pipeline-" + packages.PipelineID())
 	s.host.AssertPackageInstalledByInstaller("datadog-agent-ddot")
 
 	// Check if datadog.yaml exists, if not return an error
@@ -138,7 +141,7 @@ func (s *packageDDOTSuite) TestInstallDDOTLegacyPackageInstaller() {
 }
 
 func (s *packageDDOTSuite) TestInstallDDOTWithoutDatadogYAML() {
-	testAPIKey := GetAPIKey()
+	testAPIKey := packages.APIKey()
 	testSite := "datadoghq.com"
 	defer s.Purge()
 
@@ -197,15 +200,20 @@ func (s *packageDDOTSuite) TestInstallDDOTWithoutDatadogYAML() {
 	s.Env().RemoteHost.MustExecute("sudo systemctl restart datadog-agent.service")
 
 	// Step 8: verify the agent and ddot are both running.
-	s.host.WaitForUnitActive(s.T(), agentUnit)
+	if s.host.ProcmgrEnabled() {
+		s.host.WaitForUnitActive(s.T(), agentUnit, procmgrUnit)
+		s.host.WaitForProcessesRunning(s.T(), ddotProcess)
+	} else {
+		s.host.WaitForUnitActive(s.T(), agentUnit, ddotUnit)
+	}
 	state = s.host.State()
 	s.assertCoreUnits(state, true, true)
 }
 
 func (s *packageDDOTSuite) TestInstallDDOTSubcommand() {
 	// Install the base agent without DDOT.
-	s.RunInstallScript()
 	defer s.Purge()
+	s.RunInstallScript()
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 	if s.host.ProcmgrEnabled() {
 		s.host.WaitForUnitActive(s.T(), agentUnit, traceUnit, procmgrUnit)
@@ -214,7 +222,7 @@ func (s *packageDDOTSuite) TestInstallDDOTSubcommand() {
 	}
 
 	// Install the ddot extension via the new datadog-agent otel subcommand.
-	agentPackageURL := "oci://installtesting.datad0g.com.internal.dda-testing.com/agent-package:pipeline-" + os.Getenv("E2E_PIPELINE_ID")
+	agentPackageURL := "oci://installtesting.datad0g.com/agent-package:pipeline-" + packages.PipelineID()
 	s.host.Run("sudo datadog-agent otel install --url " + agentPackageURL)
 
 	if s.host.ProcmgrEnabled() {
@@ -226,7 +234,7 @@ func (s *packageDDOTSuite) TestInstallDDOTSubcommand() {
 	state := s.host.State()
 	s.assertCoreUnits(state, true, true)
 	if s.host.ProcmgrEnabled() {
-		s.host.AssertProcmgrTelemetry(s.T(), "ddot", "datadog-agent-ddot")
+		procmgr.AssertTelemetry(s.T(), s.Env().RemoteHost, "ddot", "datadog-agent-ddot")
 	}
 	state.AssertFileExists("/etc/datadog-agent/datadog.yaml", 0640, "dd-agent", "dd-agent")
 	state.AssertFileExists("/etc/datadog-agent/otel-config.yaml", 0640, "dd-agent", "dd-agent")
@@ -235,8 +243,14 @@ func (s *packageDDOTSuite) TestInstallDDOTSubcommand() {
 	// Remove the ddot extension and verify the service stops.
 	s.host.Run("sudo datadog-agent otel remove")
 	s.host.WaitForUnitActive(s.T(), agentUnit)
+	s.EventuallyWithT(func(c *assert.CollectT) {
+		// The bracket keeps pgrep from matching the remote shell that runs it.
+		_, err := s.Env().RemoteHost.Execute("pgrep -f '[e]xt/ddot/embedded/bin/otel-agent'")
+		assert.Error(c, err, "DDOT is still running after otel remove")
+	}, 2*time.Minute, 5*time.Second)
 	state = s.host.State()
 	s.assertCoreUnits(state, true, false)
+	state.AssertPathDoesNotExist("/opt/datadog-packages/datadog-agent/stable/ext/ddot")
 }
 
 func (s *packageDDOTSuite) assertCoreUnits(state host.State, oldUnits bool, ddot bool) {

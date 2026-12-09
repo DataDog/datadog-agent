@@ -421,7 +421,6 @@
   ],
   "new-e2e-discovery": [
     "TestConfigDiscoverySuite",
-    "TestConfigFilesDiscoveryDockerSuite",
     "TestDockerTestSuite",
     "TestK8sTestSuite",
     "TestLinuxTestSuite",
@@ -448,20 +447,22 @@
   "new-e2e-fleet-extensions: [linux, --run \"TestFleetExtensions$\"]": [
     "TestFleetExtensions"
   ],
-  "new-e2e-fleet-extensions: [windows, --run \"TestFleetExtensions$\" --skip \"TestFleetExtensions$/.+/(TestExtensionInstallAndRemove|TestExtensionSurvivesExperiment|TestExtensionSurvivesExperimentManagedByProcmgr)$\"]": [
+  "new-e2e-fleet-extensions: [windows, --run \"TestFleetExtensions$\" --skip \"TestFleetExtensions$/.+/(TestExtensionInstallAndRemove|TestExtensionSurvivesExperiment)$\"]": [
     "TestFleetExtensions"
   ],
-  "new-e2e-fleet-extensions: [windows, --run \"TestFleetExtensions$/.+/(TestExtensionInstallAndRemove|TestExtensionSurvivesExperiment|TestExtensionSurvivesExperimentManagedByProcmgr)$\"]": [
+  "new-e2e-fleet-extensions: [windows, --run \"TestFleetExtensions$/.+/(TestExtensionInstallAndRemove|TestExtensionSurvivesExperiment)$\"]": [
     "TestFleetExtensions"
   ],
-  "new-e2e-fleet-upgrade: [linux, --run \"TestFleetUpgrade$|TestFleetIntegrationPreservation$\"]": [
-    "TestFleetIntegrationPreservation",
+  "new-e2e-fleet-upgrade: [linux, --run \"TestFleetIntegrationPreservation$\"]": [
+    "TestFleetIntegrationPreservation"
+  ],
+  "new-e2e-fleet-upgrade: [linux, --run \"TestFleetUpgrade$\"]": [
     "TestFleetUpgrade"
   ],
-  "new-e2e-fleet-upgrade: [windows, --run \"TestFleetUpgrade$\" --skip \"TestFleetUpgrade$/.+/(TestUpgrade|TestIntegrationPreservationDebToOCI|TestUpgradeFailureHealth)$\"]": [
+  "new-e2e-fleet-upgrade: [windows, --run \"TestFleetUpgrade$\" --skip \"TestFleetUpgrade$/.+/(TestUpgrade|TestIntegrationPreservationDebToOCI|TestUpgradeFailureHealth|TestPARScriptConfigPreservedOnUpgrade)$\"]": [
     "TestFleetUpgrade"
   ],
-  "new-e2e-fleet-upgrade: [windows, --run \"TestFleetUpgrade$/.+/(TestUpgrade|TestIntegrationPreservationDebToOCI|TestUpgradeFailureHealth)$\"]": [
+  "new-e2e-fleet-upgrade: [windows, --run \"TestFleetUpgrade$/.+/(TestUpgrade|TestIntegrationPreservationDebToOCI|TestUpgradeFailureHealth|TestPARScriptConfigPreservedOnUpgrade)$\"]": [
     "TestFleetUpgrade"
   ],
   "new-e2e-gpu: [--run TestGPUHostSuiteUbuntu1804Driver430]": [
@@ -494,7 +495,10 @@
   "new-e2e-installer-script": [
     "TestScripts"
   ],
-  "new-e2e-installer-windows: [--run \"TestAPMInjectInstall/TestInstallUninstallAPMInjectPackage$\"]": [
+  "new-e2e-installer-windows: [--run \"TestAPMInjectInstalls$/TestExperiment$\"]": [
+    "TestAPMInjectInstalls"
+  ],
+  "new-e2e-installer-windows: [--run \"TestAPMInjectInstalls$/TestStopExperiment$\"]": [
     "TestAPMInjectInstalls"
   ],
   "new-e2e-installer-windows: [--run \"TestAgentConfig$/TestApplicationMonitoringGlobalRead$\"]": [
@@ -519,9 +523,6 @@
     "TestAgentConfig"
   ],
   "new-e2e-installer-windows: [--run \"TestAgentConfig$/TestConfigUpgradeSuccessful$\"]": [
-    "TestAgentConfig"
-  ],
-  "new-e2e-installer-windows: [--run \"TestAgentConfig$/TestManagedConfigActiveAfterUpgrade$\"]": [
     "TestAgentConfig"
   ],
   "new-e2e-installer-windows: [--run \"TestAgentConfig$/TestRevertsConfigExperimentWhenServiceDies$\"]": [
@@ -563,6 +564,9 @@
   "new-e2e-installer-windows: [--run \"TestAgentMSIInstallsDotnetLibrary/TestMSIPurge$\"]": [
     "TestAgentMSIInstallsDotnetLibrary"
   ],
+  "new-e2e-installer-windows: [--run \"TestAgentMSIInstallsDotnetLibrary/TestMSIPurgeDisabled$\"]": [
+    "TestAgentMSIInstallsDotnetLibrary"
+  ],
   "new-e2e-installer-windows: [--run \"TestAgentMSIInstallsDotnetLibrary/TestMSIRollbackRemovesLibrary$\"]": [
     "TestAgentMSIInstallsDotnetLibrary"
   ],
@@ -585,9 +589,6 @@
     "TestAgentScriptInstallsDotnetLibrary"
   ],
   "new-e2e-installer-windows: [--run \"TestAgentUpgrades$/TestDowngradeAgentPackage$\"]": [
-    "TestAgentUpgrades"
-  ],
-  "new-e2e-installer-windows: [--run \"TestAgentUpgrades$/TestDowngradeWithMissingInstallSource$\"]": [
     "TestAgentUpgrades"
   ],
   "new-e2e-installer-windows: [--run \"TestAgentUpgrades$/TestExperimentCurrentVersionFails$\"]": [
@@ -695,6 +696,9 @@
   "new-e2e-installer-windows: [--run \"TestInstallExe$/TestReinstallAfterMSIUninstall$\"]": [
     "TestInstallExe"
   ],
+  "new-e2e-installer-windows: [--run \"TestInstallExe$/TestSetupHandoffToStableVersion$\"]": [
+    "TestInstallExe"
+  ],
   "new-e2e-installer-windows: [--run \"TestInstallExeWithAgentUser$/TestInstallExeChangesAgentUser$\"]": [
     "TestInstallExeWithAgentUser"
   ],
@@ -722,7 +726,7 @@
   "new-e2e-installer: [--run \"TestPackages/agent_\"]": [
     "TestPackages"
   ],
-  "new-e2e-installer: [--run \"TestPackages/apm_inject_\"]": [
+  "new-e2e-installer: [--run \"TestPackages/apm_inject_\" --extra-flags=-test.parallel=8]": [
     "TestPackages"
   ],
   "new-e2e-installer: [--run \"TestPackages/ddot_\"]": [
@@ -1052,6 +1056,9 @@
   ],
   "new-e2e-windows-ddot-package-a7-x86_64: [--run \"TestDDOTExtensionViaSubcommand$/TestInstallDDOTSubcommand$\"]": [
     "TestDDOTExtensionViaSubcommand"
+  ],
+  "new-e2e-windows-ddot-package-a7-x86_64: [--run \"TestDDOTExtensionViaSubcommandProcessManagerDisabled$/TestInstallSkipsFleetProcmgrConfigAndUsesLegacySCM$\"]": [
+    "TestDDOTExtensionViaSubcommandProcessManagerDisabled"
   ],
   "new-e2e-windows-eudm-package-a7-x86_64: [--run \"TestEUDMExtensionViaMSI$/TestInstallAndUninstallEUDMExtension$\"]": [
     "TestEUDMExtensionViaMSI"
