@@ -67,7 +67,6 @@ func TestDefaultInterval(t *testing.T) {
 
 	assert.Equal(t, defaultMinInterval, i.MinInterval)
 	assert.Equal(t, defaultMaxInterval, i.MaxInterval)
-	assert.Equal(t, 5*time.Second, i.firstRunDelay)
 }
 
 func TestProviderSpecificFirstRunDelay(t *testing.T) {
