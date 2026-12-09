@@ -144,6 +144,54 @@ func TestIdentityIsolationAndUnmatchedEnd(t *testing.T) {
 	require.Equal(t, unmatched, applyAll(t, newTracker(t, initial, fixtureBoot), logoff)[0])
 }
 
+func TestUnmatchedLogoffAfterCachedClosure(t *testing.T) {
+	records := fixtures(t)
+	tracker := newTracker(t, "", fixtureBoot)
+	first := applyAll(t, tracker, records[0], records[3])
+	require.Len(t, first, 2)
+	cached := snapshot(t, tracker)
+	tracker = newTracker(t, cached, fixtureBoot)
+	require.Empty(t, applyAll(t, tracker, records[3]))
+	stale := records[3]
+	stale.RecordID++
+	require.Empty(t, applyAll(t, tracker, stale))
+
+	later := stale
+	later.RecordID++
+	later.OccurredAt += time.Second.Milliseconds()
+	ended := applyAll(t, tracker, later)
+	require.Len(t, ended, 1)
+	require.Equal(t, "session.ended", ended[0].EventType)
+	require.Equal(t, "partial", ended[0].CoverageStatus)
+	require.Nil(t, ended[0].StartedAt)
+	require.Equal(t, later.OccurredAt, *ended[0].EndedAt)
+	require.NotEqual(t, first[1].SessionUID, ended[0].SessionUID)
+	require.Equal(t, ended, applyAll(t, newTracker(t, cached, fixtureBoot), later))
+	require.Empty(t, applyAll(t, newTracker(t, snapshot(t, tracker), fixtureBoot), later))
+}
+
+func TestGapCoverageDoesNotCarryIntoLaterSession(t *testing.T) {
+	records := fixtures(t)
+	tracker := newTracker(t, "", fixtureBoot)
+	require.Len(t, applyAll(t, tracker, records[0]), 1)
+	tracker.MarkGap()
+	tracker = newTracker(t, snapshot(t, tracker), fixtureBoot)
+	overlapping := applyAll(t, tracker, records[3])
+	require.Len(t, overlapping, 1)
+	require.Equal(t, "partial", overlapping[0].CoverageStatus)
+
+	start, end := records[0], records[3]
+	start.RecordID, end.RecordID = 5, 6
+	start.OccurredAt += time.Minute.Milliseconds()
+	end.OccurredAt += time.Minute.Milliseconds()
+	later := applyAll(t, tracker, start, end)
+	require.Len(t, later, 2)
+	require.Equal(t, "session.started", later[0].EventType)
+	require.Equal(t, "session.ended", later[1].EventType)
+	require.Equal(t, "unavailable", later[0].CoverageStatus)
+	require.Equal(t, "unavailable", later[1].CoverageStatus)
+}
+
 type boundedForwarder struct {
 	eventplatform.Forwarder
 	queue chan *message.Message

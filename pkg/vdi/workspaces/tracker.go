@@ -21,9 +21,12 @@ type Tracker struct {
 	now     func() time.Time
 }
 
-// MarkGap records incomplete source coverage without implying any session transition.
+// MarkGap marks currently open lifetimes partial without ending them.
 func (t *Tracker) MarkGap() {
-	t.state.Partial = true
+	for id, s := range t.state.Open {
+		s.Partial = true
+		t.state.Open[id] = s
+	}
 }
 
 // Process applies an observation and attempts to enqueue its event, if any.
@@ -89,9 +92,6 @@ func (t *Tracker) apply(o Observation) (lifecycleevents.Event, bool) {
 		key = strconv.FormatUint(o.RecordID, 10)
 	case Logoff:
 		if !open {
-			if ended {
-				return lifecycleevents.Event{}, false
-			}
 			s = lifetime{
 				UID:     uid("ses_", t.state.Incarnation, t.bootUID, strconv.FormatUint(uint64(id), 10), "unmatched", strconv.FormatUint(o.RecordID, 10)),
 				Partial: true,
@@ -109,11 +109,11 @@ func (t *Tracker) apply(o Observation) (lifecycleevents.Event, bool) {
 	if o.Kind == Logoff {
 		delete(t.state.Open, id)
 		keepNewest(t.state.Closed, id, s)
-	} else if keepNewest(t.state.Open, id, s) {
-		t.MarkGap()
+	} else {
+		keepNewest(t.state.Open, id, s)
 	}
 	fields.CoverageStatus = "unavailable"
-	if s.Partial || t.state.Partial {
+	if s.Partial {
 		fields.CoverageStatus = "partial"
 	}
 	observed := t.now().UnixMilli()

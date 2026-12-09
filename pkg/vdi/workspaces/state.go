@@ -25,7 +25,6 @@ type checkpoint struct {
 	Open        map[uint32]lifetime `json:"open"`
 	Closed      map[uint32]lifetime `json:"closed"`
 	Seen        []string            `json:"seen"`
-	Partial     bool                `json:"partial"`
 }
 
 type lifetime struct {
@@ -74,10 +73,10 @@ func (t *Tracker) Checkpoint() (string, error) {
 	return string(data), err
 }
 
-func keepNewest(sessions map[uint32]lifetime, id uint32, s lifetime) bool {
+func keepNewest(sessions map[uint32]lifetime, id uint32, s lifetime) {
 	sessions[id] = s
 	if len(sessions) <= maxSessions {
-		return false
+		return
 	}
 	oldest := id
 	for candidate, entry := range sessions {
@@ -86,5 +85,4 @@ func keepNewest(sessions map[uint32]lifetime, id uint32, s lifetime) bool {
 		}
 	}
 	delete(sessions, oldest)
-	return true
 }
