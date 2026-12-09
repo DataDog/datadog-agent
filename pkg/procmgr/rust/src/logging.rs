@@ -80,13 +80,15 @@ const DEFAULT_CONFIG_PATH: &str = crate::env::AGENT_CONFIG_PATH;
 /// Initializes the process logger with the configured level and rotation.
 ///
 /// `log_file` is the file to append to besides stdout, `None` for stdout only. Rotation
-/// applies to that file, so it has no effect without one.
+/// applies to that file, so it has no effect without one. At `log_level: off` the file is
+/// not opened.
 pub fn init(log_file: Option<PathBuf>) -> Result<(), log::SetLoggerError> {
     init_from(&agent_config_path(), log_file)
 }
 
 fn init_from(config_path: &Path, log_file: Option<PathBuf>) -> Result<(), log::SetLoggerError> {
     let (settings, problems) = resolve(config_path);
+    let log_file = log_file_for(settings.level, log_file);
     let rotates = log_file.is_some();
     dd_agent_log::init(dd_agent_log::LogConfig {
         logger_name: "PROCMGR",
@@ -127,6 +129,17 @@ fn init_from(config_path: &Path, log_file: Option<PathBuf>) -> Result<(), log::S
         log::debug!("logging configured: level {}", settings.level);
     }
     Ok(())
+}
+
+/// The log file to hand the logger. `off` asked for silence, so the file is not opened: a
+/// failed open is reported on stderr by `dd_agent_log`, outside the logger, so the level
+/// filter cannot hide it.
+fn log_file_for(level: LevelFilter, log_file: Option<PathBuf>) -> Option<PathBuf> {
+    if level == LevelFilter::Off {
+        None
+    } else {
+        log_file
+    }
 }
 
 /// The messages to report once the logger is up. `off` asked for silence, so it gets none.
@@ -544,6 +557,24 @@ mod tests {
             "loud,./pkg=debug",
         ] {
             assert_eq!(parse_level(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn off_does_not_open_the_log_file() {
+        let path = PathBuf::from("dd-procmgr.log");
+
+        assert_eq!(log_file_for(LevelFilter::Off, Some(path.clone())), None);
+        assert_eq!(log_file_for(LevelFilter::Off, None), None);
+        for level in [
+            LevelFilter::Error,
+            LevelFilter::Warn,
+            LevelFilter::Info,
+            LevelFilter::Debug,
+            LevelFilter::Trace,
+        ] {
+            assert_eq!(log_file_for(level, Some(path.clone())), Some(path.clone()));
+            assert_eq!(log_file_for(level, None), None);
         }
     }
 

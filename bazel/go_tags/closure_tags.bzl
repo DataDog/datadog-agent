@@ -2101,6 +2101,8 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/agent": ["grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/backend": ["grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/diagnostics": ["grpcnotrace", "test"],
+    "github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages": ["grpcnotrace", "test"],
+    "github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/procmgr": ["grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/host": ["grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/installer": ["grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/suite": ["datadog.no_waf", "grpcnotrace", "test"],
