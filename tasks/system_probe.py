@@ -668,7 +668,6 @@ def get_kernel_headers_flags(kernel_release=None, minimal_kernel_release=None, a
     ]
 
 
-@task
 def check_for_inline(ctx):
     print("checking for invalid inline usage...")
     src_dirs = ["pkg/ebpf/c/", "pkg/network/ebpf/c/", "pkg/security/ebpf/c/"]
