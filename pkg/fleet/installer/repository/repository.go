@@ -293,6 +293,13 @@ func (r *Repository) PromoteExperiment(ctx context.Context) error {
 // 2. Sets the experiment link to the stable link.
 // 3. Cleanup the repository to remove the previous experiment package.
 func (r *Repository) DeleteExperiment(ctx context.Context) error {
+	// On AIX the agent is not installed through the OCI layout: there is no
+	// repository and no package experiment to delete.
+	if runtime.GOOS == "aix" {
+		if _, err := os.Stat(r.rootPath); os.IsNotExist(err) {
+			return nil
+		}
+	}
 	repository, err := readRepository(r.rootPath, r.preRemoveHooks)
 	if err != nil {
 		return err

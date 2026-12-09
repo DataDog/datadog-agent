@@ -61,7 +61,7 @@ func (i *InstallerExec) newInstallerCmdCustomPathDetached(ctx context.Context, c
 	cmd.Stdin = nil
 	cmd.Stdout = nil
 	cmd.Stderr = nil
-	return i.setupInstallerCmd(ctx, span, cmd)
+	return i.setupInstallerCmd(ctx, span, cmd, true)
 }
 
 func (i *InstallerExec) newInstallerCmdCustomPath(ctx context.Context, command string, path string, args ...string) *installerCmd {
@@ -70,15 +70,15 @@ func (i *InstallerExec) newInstallerCmdCustomPath(ctx context.Context, command s
 	cmd := exec.CommandContext(ctx, path, append(strings.Fields(command), args...)...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	return i.setupInstallerCmd(ctx, span, cmd)
+	return i.setupInstallerCmd(ctx, span, cmd, false)
 }
 
-func (i *InstallerExec) setupInstallerCmd(ctx context.Context, span *telemetry.Span, cmd *exec.Cmd) *installerCmd {
+func (i *InstallerExec) setupInstallerCmd(ctx context.Context, span *telemetry.Span, cmd *exec.Cmd, detached bool) *installerCmd {
 	env := i.env.ToEnv()
 	env = append(os.Environ(), env...)
 	env = append(env, telemetry.EnvFromContext(ctx)...)
 	cmd.Env = env
-	cmd = i.newInstallerCmdPlatform(cmd)
+	cmd = i.newInstallerCmdPlatform(cmd, detached)
 	return &installerCmd{
 		Cmd:  cmd,
 		span: span,
