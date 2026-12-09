@@ -2,32 +2,6 @@
 
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
-http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
-
-sqlite_ver = ("3", "54", "01")
-
-sqlite_amalgamation = "sqlite-amalgamation-{}00".format("".join(sqlite_ver))
-
-http_archive(
-    name = "sqlite3",
-    files = {
-        "BUILD.bazel": "//deps:sqlite3.BUILD.bazel",
-        "LICENSE.md": "@sqlite3_license//file:LICENSE.md",
-    },
-    sha256 = "0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9",
-    strip_prefix = sqlite_amalgamation,
-    url = "https://www.sqlite.org/2026/{}.zip".format(sqlite_amalgamation),
-)
-
-http_file(
-    name = "sqlite3_license",
-    downloaded_file_path = "LICENSE.md",
-    sha256 = "ee6af51062b30d532991face5164136ae6f84e265ecf8abe89dc69dac45ca1e7",
-    urls = [url.format(".".join([str(int(v)) for v in sqlite_ver])) for url in (
-        "https://raw.githubusercontent.com/sqlite/sqlite/version-{}/LICENSE.md",
-    )],
-)
-
 register_toolchains(
     "@rules_foreign_cc//toolchains:preinstalled_cmake_toolchain",
     "@rules_foreign_cc//toolchains:preinstalled_make_toolchain",
@@ -37,21 +11,6 @@ register_toolchains(
     "@rules_foreign_cc//toolchains:preinstalled_automake_toolchain",
     "@rules_foreign_cc//toolchains:preinstalled_m4_toolchain",
     "@rules_foreign_cc//toolchains:preinstalled_pkgconfig_toolchain",
-)
-
-# PCRE2 has native bazel support.
-# They expose a :pcre2 label for the main library
-http_archive(
-    name = "pcre2",
-    files = {
-        # We still need to vendor the build file as long as we need .pc files
-        "BUILD.bazel": "//deps:pcre2.BUILD.bazel",
-    },
-    sha256 = "53c156e1ba416a20da8e65395daa132da0d80e76910424caca3fcdae7831d384",
-    strip_prefix = "pcre2-10.49",
-    urls = [
-        "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.49/pcre2-10.49.tar.bz2",
-    ],
 )
 
 http_archive(
@@ -101,16 +60,6 @@ http_archive(
 )
 
 http_archive(
-    name = "zstd",
-    build_file = "//deps:zstd.BUILD.bazel",
-    sha256 = "eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3",
-    strip_prefix = "zstd-1.5.7",
-    urls = [
-        "https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz",
-    ],
-)
-
-http_archive(
     name = "libxslt",
     files = {
         "config-linux-x86_64.h": "//deps:libxslt/config-linux-x86_64.h",
@@ -121,16 +70,6 @@ http_archive(
     strip_prefix = "libxslt-1.1.45",
     urls = [
         "https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.45.tar.xz",
-    ],
-)
-
-http_archive(
-    name = "libpgpr",
-    build_file = "//deps:libpgpr.BUILD.bazel",
-    sha256 = "b894a18f7f7b607d4ceb1e2e09b8eb15e06fc4ab4d9087ef85249e8218392055",
-    strip_prefix = "libpgpr-1.3",
-    urls = [
-        "https://github.com/rpm-software-management/libpgpr/archive/refs/tags/1.3.tar.gz",
     ],
 )
 

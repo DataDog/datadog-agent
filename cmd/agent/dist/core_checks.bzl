@@ -52,6 +52,7 @@ AIX_CORECHECKS = [
     "disk",
     "discovery",
     "io",
+    "jmx",
     "load",
     "memory",
     "network",
