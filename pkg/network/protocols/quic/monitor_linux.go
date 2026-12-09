@@ -39,13 +39,17 @@ const (
 	maxFlows          = 4096
 	flowIdle          = 30 * time.Second
 	budgetTTL         = 3 * time.Minute
-	perCPUBufferPages = 64
+	// a finished flow's entry only needs to outlast the handshake's retransmitted Initials
+	doneBudgetTTL     = 30 * time.Second
+	perCPUBufferPages = 16
 )
 
 var (
 	datagramsRead  = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "datagrams", []string{}, "Counter measuring the QUIC datagrams copied to userspace")
 	datagramsLost  = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "datagrams_lost", []string{}, "Counter measuring the QUIC datagrams lost in the perf buffer")
 	handshakesRead = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "handshakes", []string{}, "Counter measuring the QUIC handshakes whose TLS tags were read")
+	flowsDropped   = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "flows_dropped", []string{}, "Counter measuring the QUIC flows not followed because the tracker was full")
+	mapErrors      = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "map_errors", []string{"map"}, "Counter measuring failed writes to the QUIC tags and budget maps")
 
 	supportedOnce sync.Once
 	supportedErr  error
@@ -68,10 +72,18 @@ func Supported(c *config.Config) bool {
 
 // AddConstants sets the eBPF constants the QUIC program reads.
 func AddConstants(o *manager.Options) {
-	o.ConstantEditors = append(o.ConstantEditors, manager.ConstantEditor{Name: "quic_new_flows_per_second", Value: uint64(NewFlowsPerSecond)})
+	o.ConstantEditors = append(o.ConstantEditors,
+		manager.ConstantEditor{Name: "quic_new_flows_per_second", Value: uint64(NewFlowsPerSecond)},
+		manager.ConstantEditor{Name: "quic_tls_tags_enabled", Value: uint64(1)},
+	)
 }
 
 // TailCall returns the classifier route to the QUIC program.
+// ShrinkMaps sizes the QUIC maps down for a tracer that doesn't load the QUIC program.
+func ShrinkMaps(o *manager.Options) {
+	o.MapSpecEditors[probes.QUICFlowBudgetMap] = manager.MapSpecEditor{MaxEntries: 1, EditorFlag: manager.EditMaxEntries}
+}
+
 func TailCall(uid string) manager.TailCallRoute {
 	return manager.TailCallRoute{
 		ProgArrayName: probes.ClassificationProgsMap,
@@ -92,6 +104,7 @@ type Monitor struct {
 	cleaner *ddebpf.MapCleaner[netebpf.ConnTuple, netebpf.QUICFlowBudget]
 	tracker *Tracker[netebpf.ConnTuple]
 	wg      sync.WaitGroup
+	started bool
 }
 
 // NewMonitor opens the QUIC perf buffer of a loaded tracer.
@@ -131,9 +144,14 @@ func NewMonitor(m *manager.Manager) (*Monitor, error) {
 
 // Start reads datagrams until Stop is called.
 func (m *Monitor) Start() {
-	m.cleaner.Start(time.Minute, nil, nil, func(now int64, _ netebpf.ConnTuple, v netebpf.QUICFlowBudget) bool {
-		return now-int64(v.Updated) > budgetTTL.Nanoseconds()
+	m.cleaner.Start(10*time.Second, nil, nil, func(now int64, _ netebpf.ConnTuple, v netebpf.QUICFlowBudget) bool {
+		ttl := budgetTTL
+		if v.Client_count == flowDone && v.Server_count == flowDone {
+			ttl = doneBudgetTTL
+		}
+		return now-int64(v.Updated) > ttl.Nanoseconds()
 	})
+	m.started = true
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
@@ -148,30 +166,38 @@ func (m *Monitor) Stop() {
 	}
 	_ = m.reader.Close()
 	m.wg.Wait()
-	m.cleaner.Stop()
+	if m.started {
+		// the cleaner's Stop blocks unless Start ran
+		m.cleaner.Stop()
+	}
 }
 
 func (m *Monitor) run() {
 	lastExpire := time.Now()
 	var rec perf.Record
 	for {
-		if err := m.reader.ReadInto(&rec); err != nil {
+		// the deadline wakes the reader so idle flows expire when no datagrams arrive
+		m.reader.SetDeadline(lastExpire.Add(flowIdle))
+		err := m.reader.ReadInto(&rec)
+		now := time.Now()
+		if now.Sub(lastExpire) >= flowIdle {
+			m.tracker.Expire(now)
+			lastExpire = now
+		}
+		if err != nil {
 			if errors.Is(err, perf.ErrClosed) {
 				return
 			}
-			log.Debugf("reading QUIC perf buffer: %s", err)
+			if !errors.Is(err, os.ErrDeadlineExceeded) {
+				log.Debugf("reading QUIC perf buffer: %s", err)
+			}
 			continue
 		}
 		if rec.LostSamples > 0 {
 			datagramsLost.Add(float64(rec.LostSamples))
 			continue
 		}
-		now := time.Now()
 		m.handle(rec.RawSample, now)
-		if now.Sub(lastExpire) > flowIdle {
-			m.tracker.Expire(now)
-			lastExpire = now
-		}
 	}
 }
 
@@ -187,6 +213,9 @@ func (m *Monitor) handle(sample []byte, now time.Time) {
 	datagramsRead.Inc()
 	key := event.Tup
 	res := m.tracker.Datagram(key, event.Flipped == 0, data[event.Off:event.Len], now)
+	if res.Full {
+		flowsDropped.Inc()
+	}
 	if !res.Updated {
 		return
 	}
@@ -204,12 +233,16 @@ func (m *Monitor) handle(sample []byte, now time.Time) {
 		},
 	}
 	if err := m.tags.Put(&key, &wrapper); err != nil {
+		mapErrors.Inc(probes.EnhancedTLSTagsMap)
 		log.Debugf("writing QUIC TLS tags: %s", err)
 		return
 	}
 	if res.Done {
 		handshakesRead.Inc()
 		done := netebpf.QUICFlowBudget{Updated: uint64(ts), Client_count: flowDone, Server_count: flowDone}
-		_ = m.budget.Put(&key, &done)
+		if err := m.budget.Put(&key, &done); err != nil {
+			mapErrors.Inc(probes.QUICFlowBudgetMap)
+			log.Debugf("marking QUIC flow done: %s", err)
+		}
 	}
 }

@@ -177,6 +177,9 @@ func loadTracerFromAsset(buf bytecode.AssetReader, runtimeTracer, coreTracer boo
 	util.AddBoolConst(&mgrOpts, "cert_collection_enabled", config.EnableCertCollection)
 	var tailCallsIdentifiersSet map[manager.ProbeIdentificationPair]struct{}
 
+	if !classificationSupported || !quic.Supported(config) {
+		quic.ShrinkMaps(&mgrOpts)
+	}
 	if classificationSupported {
 		pcTailCalls := protocolClassificationTailCalls()
 		if quic.Supported(config) {

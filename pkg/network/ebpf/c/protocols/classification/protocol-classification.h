@@ -140,9 +140,11 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
 
     if (!is_tcp(&skb_tup)) {
         // A UDP payload that starts like a QUIC long header goes to the QUIC program, which copies a flow's Initials
-        // to userspace. The tail call does nothing when that program isn't loaded.
+        // to userspace.
+        __u64 quic_enabled = 0;
+        LOAD_CONSTANT("quic_tls_tags_enabled", quic_enabled);
         __u8 first = 0;
-        if (!is_payload_empty(&skb_info) && bpf_skb_load_bytes(skb, skb_info.data_off, &first, 1) == 0 &&
+        if (quic_enabled && !is_payload_empty(&skb_info) && bpf_skb_load_bytes(skb, skb_info.data_off, &first, 1) == 0 &&
             (first & QUIC_LONG_HEADER_FIXED) == QUIC_LONG_HEADER_FIXED) {
             bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_QUIC_PROG);
         }

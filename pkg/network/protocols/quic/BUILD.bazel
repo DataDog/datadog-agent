@@ -51,6 +51,7 @@ go_library(
 dd_agent_go_test(
     name = "quic_test",
     srcs = [
+        "fuzz_test.go",
         "initial_test.go",
         "tracker_test.go",
     ],

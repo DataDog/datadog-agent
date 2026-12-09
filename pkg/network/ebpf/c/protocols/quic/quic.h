@@ -3,10 +3,13 @@
 
 #include "ktypes.h"
 #include "bpf_helpers.h"
+#include "bpf_telemetry.h"
 #include "ip.h"
 #include "port_range.h"
 #include "tracer/maps.h"
 #include "tracer/tracer.h"
+#include "protocols/classification/shared-tracer-maps.h"
+#include "protocols/classification/stack-helpers.h"
 
 // QUIC Initial packets are encrypted with keys derived from the client's first Destination Connection ID, so
 // userspace can decrypt them and read the ClientHello and ServerHello (RFC 9001 Section 5.2). This program copies the
@@ -84,12 +87,18 @@ static __always_inline void quic_copy_initials(struct __sk_buff *skb) {
     __u64 now = bpf_ktime_get_ns();
     quic_flow_budget_t *budget = bpf_map_lookup_elem(&quic_flow_budget, &normalized);
     if (!budget) {
-        // Only a client Initial starts a flow
-        if (!initial || payload_len < QUIC_MIN_CLIENT_INITIAL || !quic_new_flow_allowed(now)) {
+        // Only a padded Initial starts a flow. A server pads its Initials too, so userspace drops a flow whose first
+        // datagram doesn't decrypt as a client Initial.
+        if (!initial || payload_len < QUIC_MIN_CLIENT_INITIAL) {
+            return;
+        }
+        // QUIC always runs TLS 1.3, so the flow is encrypted whether or not its handshake is read
+        set_protocol(__get_or_create_protocol_stack(&normalized), PROTOCOL_TLS);
+        if (!quic_new_flow_allowed(now)) {
             return;
         }
         quic_flow_budget_t fresh = { .updated = now, .client_count = 1, .client_flipped = flipped };
-        if (bpf_map_update_elem(&quic_flow_budget, &normalized, &fresh, BPF_NOEXIST) < 0) {
+        if (bpf_map_update_with_telemetry(quic_flow_budget, &normalized, &fresh, BPF_NOEXIST, -EEXIST) < 0) {
             return;
         }
     } else {

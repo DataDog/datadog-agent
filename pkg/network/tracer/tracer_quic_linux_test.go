@@ -20,8 +20,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/network"
+	"github.com/DataDog/datadog-agent/pkg/network/protocols"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/quic"
 	ddtls "github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
+	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/kprobe"
 )
 
@@ -35,6 +37,9 @@ func (s *TracerSuite) TestQUICTLSTags() {
 		t.Skip("QUIC TLS tags not supported")
 	}
 	tr := setupTracer(t, cfg)
+	if tr.ebpfTracer.Type() == connection.TracerTypeSK {
+		t.Skip("the SK tracer doesn't load the QUIC program")
+	}
 
 	tests := []struct {
 		name         string
@@ -95,24 +100,27 @@ func (s *TracerSuite) TestQUICTLSTags() {
 				require.NoError(ct, err)
 				_, _, err = server.ReadFromUDP(buf)
 				require.NoError(ct, err)
-				tags := udpConnectionTags(ct, tr, port)
+				tags, encrypted := udpConnectionTags(ct, tr, port)
 				for _, tag := range want {
 					assert.Contains(ct, tags, tag)
 				}
+				assert.True(ct, encrypted, "QUIC flow isn't classified as TLS")
 			}, 3*time.Second, 100*time.Millisecond)
 		})
 	}
 }
 
-// udpConnectionTags returns the TLS tags of the UDP connections to or from port.
-func udpConnectionTags(ct *assert.CollectT, tr *Tracer, port uint16) map[string]struct{} {
+// udpConnectionTags returns the TLS tags of the UDP connections to or from port, and whether one is classified as TLS.
+func udpConnectionTags(ct *assert.CollectT, tr *Tracer, port uint16) (map[string]struct{}, bool) {
 	payload, cleanup := getConnections(ct, tr)
 	defer cleanup()
 	tags := make(map[string]struct{})
+	encrypted := false
 	for _, c := range payload.Conns {
 		if c.Type == network.UDP && (c.DPort == port || c.SPort == port) {
 			maps.Copy(tags, c.TLSTags.GetDynamicTags())
+			encrypted = encrypted || c.ProtocolStack.Contains(protocols.TLS)
 		}
 	}
-	return tags
+	return tags, encrypted
 }

@@ -113,12 +113,19 @@ func appendVarint(b []byte, v uint64) []byte {
 // sealInitial builds a protected Initial packet carrying one CRYPTO frame, padded to at least minLen bytes.
 func sealInitial(t testing.TB, version uint32, keys *initialKeys, dcid, scid []byte, pn uint32, offset uint64, data []byte, minLen int) []byte {
 	t.Helper()
-	var frames []byte
-	frames = append(frames, 0x06)
-	frames = appendVarint(frames, offset)
-	frames = appendVarint(frames, uint64(len(data)))
-	frames = append(frames, data...)
+	return sealPacket(version, keys, dcid, scid, nil, pn, encodeCryptoFrame(offset, data), minLen)
+}
 
+// encodeCryptoFrame encodes a CRYPTO frame.
+func encodeCryptoFrame(offset uint64, data []byte) []byte {
+	f := []byte{0x06}
+	f = appendVarint(f, offset)
+	f = appendVarint(f, uint64(len(data)))
+	return append(f, data...)
+}
+
+// sealPacket builds a protected Initial packet carrying frames, padded to at least minLen bytes.
+func sealPacket(version uint32, keys *initialKeys, dcid, scid, token []byte, pn uint32, frames []byte, minLen int) []byte {
 	typeBits := byte(0)
 	if version == versionV2 {
 		typeBits = 1
@@ -129,10 +136,16 @@ func sealInitial(t testing.TB, version uint32, keys *initialKeys, dcid, scid []b
 	hdr = append(hdr, dcid...)
 	hdr = append(hdr, byte(len(scid)))
 	hdr = append(hdr, scid...)
-	hdr = append(hdr, 0) // no token
+	hdr = appendVarint(hdr, uint64(len(token)))
+	hdr = append(hdr, token...)
+	frames = append([]byte(nil), frames...)
 	overhead := len(hdr) + 2 + 4 + keys.aead.Overhead()
 	if pad := minLen - overhead - len(frames); pad > 0 {
 		frames = append(frames, make([]byte, pad)...)
+	}
+	// header protection samples 16 bytes starting 4 bytes after the packet number
+	if len(frames) < 4 {
+		frames = append(frames, make([]byte, 4-len(frames))...)
 	}
 	hdr = binary.BigEndian.AppendUint16(hdr, uint16(4+len(frames)+keys.aead.Overhead())|0x4000)
 	pnOffset := len(hdr)

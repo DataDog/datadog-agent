@@ -381,7 +381,7 @@ func newEbpfTracer(config *config.Config, _ telemetryComponent.Component, opts o
 
 	tr.setupMapCleaners(m.Manager)
 
-	if tracerType != TracerTypeSK && quic.Supported(config) {
+	if quicLoaded(tracerType, config) {
 		if tr.quicMonitor, err = quic.NewMonitor(m.Manager); err != nil {
 			log.Warnf("QUIC TLS tags disabled: %s", err)
 		}
@@ -595,11 +595,12 @@ func (t *ebpfTracer) Stop() {
 		if t.sslProgram != nil {
 			t.sslProgram.Stop()
 		}
+		// the QUIC monitor writes to the manager's maps, so it stops first
+		t.quicMonitor.Stop()
 		_ = t.m.Stop(manager.CleanAll)
 		t.closeConsumer.Stop()
 		t.ongoingConnectCleaner.Stop()
 		t.TLSTagsCleaner.Stop()
-		t.quicMonitor.Stop()
 		if t.closeTracer != nil {
 			t.closeTracer()
 		}
@@ -1236,4 +1237,16 @@ func (t *ebpfTracer) setupTLSTagsMapCleaner(m *manager.Manager) {
 	})
 
 	t.TLSTagsCleaner = TLSTagsMapCleaner
+}
+
+// quicLoaded reports whether the tracer loaded the QUIC program, which rides on protocol classification.
+func quicLoaded(tracerType TracerType, config *config.Config) bool {
+	switch tracerType {
+	case TracerTypeSK:
+		return false
+	case TracerTypeFentry:
+		return fentry.ClassificationSupported(config) && quic.Supported(config)
+	default:
+		return kprobe.ClassificationSupported(config) && quic.Supported(config)
+	}
 }

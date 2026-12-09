@@ -24,6 +24,7 @@ type flow struct {
 	server        cryptoStream
 	tags          tls.Tags
 	sawClient     bool
+	decrypted     bool // a client Initial decrypted with keys from its own connection ID
 	lastSeen      time.Time
 }
 
@@ -33,8 +34,10 @@ type Result struct {
 	Tags tls.Tags
 	// Updated is set when the datagram added a tag.
 	Updated bool
-	// Done is set once the ServerHello was read, after which the flow is forgotten.
+	// Done is set once the ClientHello and ServerHello were read, after which the flow is forgotten.
 	Done bool
+	// Full is set when the datagram could have started a flow but the tracker was at capacity.
+	Full bool
 }
 
 // Tracker reads the TLS handshake of QUIC flows from their Initial datagrams. It is not safe for concurrent use.
@@ -72,9 +75,13 @@ func (t *Tracker[K]) Datagram(key K, fromSaddr bool, payload []byte, now time.Ti
 		return Result{}
 	}
 	f := t.flows[key]
-	if f == nil {
-		if h.typ != packetInitial || payload[0]&0x40 == 0 || len(payload) < minClientInitial || len(t.flows) >= t.maxFlows {
+	started := f == nil
+	if started {
+		if h.typ != packetInitial || payload[0]&0x40 == 0 || len(payload) < minClientInitial {
 			return Result{}
+		}
+		if len(t.flows) >= t.maxFlows {
+			return Result{Full: true}
 		}
 		f = &flow{clientIsSaddr: fromSaddr, keys: make(map[uint32][2]*initialKeys)}
 		t.flows[key] = f
@@ -95,6 +102,11 @@ func (t *Tracker[K]) Datagram(key K, fromSaddr bool, payload []byte, now time.Ti
 		if h, rest, err = parseLongHeader(rest); err != nil {
 			break
 		}
+	}
+	if started && !f.decrypted {
+		// a server Initial, or a client Initial for keys we never saw, would only hold a slot until it expired
+		delete(t.flows, key)
+		return Result{}
 	}
 	res.Tags = f.tags
 	return res
@@ -143,6 +155,9 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result) bool {
 	if err != nil {
 		return false
 	}
+	if fromClient {
+		f.decrypted = true
+	}
 	frames, _ := cryptoFrames(payload)
 
 	if fromClient {
@@ -179,7 +194,8 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result) bool {
 		f.tags.CipherSuite = sh.cipher
 		f.tags.KeyExchangeGroup = sh.group
 		res.Updated = true
-		return true
+		// without the ClientHello, keep the flow so a retransmitted one can still add the offered versions
+		return f.sawClient
 	}
 	return false
 }

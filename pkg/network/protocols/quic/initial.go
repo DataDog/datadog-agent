@@ -293,43 +293,59 @@ func cryptoFrames(payload []byte) ([]cryptoFrame, error) {
 	return out, nil
 }
 
-// maxCryptoStream bounds how much handshake data is kept per direction. A post-quantum ClientHello fits in a few KB.
-const maxCryptoStream = 16 * 1024
+// maxCryptoStream bounds the CRYPTO offsets kept per direction. A post-quantum ClientHello, sent again after a
+// HelloRetryRequest, fits well within it.
+const maxCryptoStream = 8 * 1024
 
-// cryptoStream reassembles a direction's CRYPTO data by offset.
+// cryptoStream reassembles a direction's CRYPTO data by offset. It keeps the bytes contiguous from offset 0 and holds
+// frames that arrive ahead of a gap, so its memory follows the bytes received rather than the offsets claimed.
 type cryptoStream struct {
-	buf    []byte
-	filled []bool
+	buf     []byte
+	pending []cryptoFrame
+	held    int // bytes in pending
 }
 
 func (s *cryptoStream) add(frames []cryptoFrame) {
 	for _, f := range frames {
-		if f.offset >= maxCryptoStream {
+		if f.offset >= maxCryptoStream || len(f.data) == 0 {
 			continue
 		}
-		end := f.offset + uint64(len(f.data))
-		if end > maxCryptoStream {
-			end = maxCryptoStream
+		data := f.data
+		if end := f.offset + uint64(len(data)); end > maxCryptoStream {
+			data = data[:maxCryptoStream-f.offset]
 		}
-		if int(end) > len(s.buf) {
-			s.buf = append(s.buf, make([]byte, int(end)-len(s.buf))...)
-			s.filled = append(s.filled, make([]bool, int(end)-len(s.filled))...)
+		if f.offset <= uint64(len(s.buf)) {
+			s.extend(f.offset, data)
+			continue
 		}
-		copy(s.buf[f.offset:end], f.data)
-		for i := f.offset; i < end; i++ {
-			s.filled[i] = true
+		if s.held+len(data) > maxCryptoStream {
+			continue
+		}
+		s.pending = append(s.pending, cryptoFrame{offset: f.offset, data: append([]byte(nil), data...)})
+		s.held += len(data)
+	}
+	// a frame that filled a gap may let pending frames follow it
+	for progress := true; progress; {
+		progress = false
+		for i := 0; i < len(s.pending); i++ {
+			f := s.pending[i]
+			if f.offset > uint64(len(s.buf)) {
+				continue
+			}
+			s.extend(f.offset, f.data)
+			s.held -= len(f.data)
+			s.pending = append(s.pending[:i], s.pending[i+1:]...)
+			i--
+			progress = true
 		}
 	}
 }
 
-// contiguous returns the bytes available from offset 0 without gaps.
-func (s *cryptoStream) contiguous() []byte {
-	for i, ok := range s.filled {
-		if !ok {
-			return s.buf[:i]
-		}
+// extend appends the part of data, which starts at offset, that lies past the contiguous bytes.
+func (s *cryptoStream) extend(offset uint64, data []byte) {
+	if skip := uint64(len(s.buf)) - offset; skip < uint64(len(data)) {
+		s.buf = append(s.buf, data[skip:]...)
 	}
-	return s.buf
 }
 
 type handshakeMessage struct {
@@ -339,7 +355,7 @@ type handshakeMessage struct {
 
 // messages returns every complete handshake message available from offset 0.
 func (s *cryptoStream) messages() []handshakeMessage {
-	b := s.contiguous()
+	b := s.buf
 	var out []handshakeMessage
 	for len(b) >= 4 {
 		l := int(b[1])<<16 | int(b[2])<<8 | int(b[3])
