@@ -82,8 +82,8 @@ const (
 
 var (
 	allowedToken = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-	// Match DNS labels before a quad without treating a numeric label as a prefix.
-	ipv4Token     = regexp.MustCompile(`(^|[^0-9.])(?:[A-Za-z0-9-]*[A-Za-z][A-Za-z0-9-]*\.)*(?:` + ipv4Octet + `\.){3}` + ipv4Octet + `([^0-9]|$)`)
+	// Require whole octets even when a dot separates the address from surrounding text.
+	ipv4Token     = regexp.MustCompile(`(^|[^0-9])(?:` + ipv4Octet + `\.){3}` + ipv4Octet + `([^0-9]|$)`)
 	sidToken      = regexp.MustCompile(`(?i)(^|[^a-z0-9])s-1-[0-9]+(?:-[0-9]+)+`)
 	brokerToken   = regexp.MustCompile(`(?i)prod-[a-z0-9-]+-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}`)
 	clientVersion = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+){1,3}$`)

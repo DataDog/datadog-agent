@@ -273,6 +273,8 @@ func TestRejectRawValuesInTextFields(t *testing.T) {
 		{"IPv4 with DNS suffix", "gateway-192.0.2.42.local"},
 		{"IPv4 in wildcard DNS name", "192.0.2.42.nip.io"},
 		{"IPv4 between DNS labels", "ip.10.0.0.5.example"},
+		{"IPv4 after a numeric DNS label", "rack.2026.192.0.2.42.example"},
+		{"IPv4 after repeated dots", "edge..192.0.2.42"},
 		{"IPv4 with trailing dot", "192.0.2.42."},
 		{"IPv4 with numeric suffix", "build-192.0.2.42.1"},
 		{"embedded IPv6", "gateway-2001:db8::42-suffix"},
