@@ -186,36 +186,12 @@ func enableProgram(enabled map[string]struct{}, name string) {
 
 // ClassificationSupported returns true if protocol classification is supported.
 // Note: fentry requires kernel 5.8+ which is well above the 4.11 minimum for
-// bpf_skb_load_bytes in socket filters, so no kernel version check is needed
-// for that. However, RHEL 9+ has a known issue with protocol classification.
+// bpf_skb_load_bytes in socket filters, so no kernel version check is needed.
 func ClassificationSupported(c *config.Config) bool {
 	if !c.ProtocolClassificationEnabled {
 		return false
 	}
-	if !c.CollectTCPv4Conns && !c.CollectTCPv6Conns {
-		return false
-	}
-
-	// TODO: fix protocol classification is not supported on RHEL 9+
-	family, err := kernel.Family()
-	if err != nil {
-		log.Warnf("could not determine OS family: %s", err)
-		return false
-	}
-
-	kv, err := kernel.HostVersion()
-	if err != nil {
-		log.Warn("could not determine the current kernel version. classification monitoring disabled.")
-		return false
-	}
-
-	rhel9KernelVersion := kernel.VersionCode(5, 14, 0)
-	if family == "rhel" && kv >= rhel9KernelVersion {
-		log.Warn("protocol classification is currently not supported on RHEL 9+")
-		return false
-	}
-
-	return true
+	return c.CollectTCPv4Conns || c.CollectTCPv6Conns
 }
 
 // enabledPrograms returns the programs to attach. With natFromConntrack, the eBPF conntracker's map supplies NAT'd
