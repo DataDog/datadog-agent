@@ -54,7 +54,8 @@ func TestDebugStatsSpike(t *testing.T) {
 		clk := clock.NewMock()
 		d.clock = clk
 
-		// stop the debug loop so a failed assertion can't leave it alive in the bubble
+		// A failed assertion must not leave the debug loop goroutine alive:
+		// it would keep the synctest bubble from exiting.
 		t.Cleanup(func() { d.SetMetricStatsEnabled(false) })
 
 		d.SetMetricStatsEnabled(true)
