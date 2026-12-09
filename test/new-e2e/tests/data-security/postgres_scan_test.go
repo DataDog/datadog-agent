@@ -51,21 +51,16 @@ func TestDataSecurityPostgresScan(t *testing.T) {
 }
 
 func (s *postgresScanSuite) TestPackagedCheckLoadsAndEmitsSDSResult() {
-	before := s.fetchAccounts()
-	require.NotEmpty(s.T(), before, "accounts should be seeded before the scan")
 	runScanScenarios(s, postgresEngine)
-	s.assertAccountsUnchanged(before)
 }
 
 func (s *postgresScanSuite) scanTargets() (*components.RemoteHostAgent, *components.FakeIntake) {
 	return s.Env().Agent, s.Env().FakeIntake
 }
 
-// assertAccountsUnchanged queries Postgres on the host (not via SDS) so a
-// mutation that ran and then failed later still fails the test.
-func (s *postgresScanSuite) assertAccountsUnchanged(before []accountRow) {
-	after := s.fetchAccounts()
-	require.Equal(s.T(), before, after, "accounts rows changed; a scan query mutated the table")
+// dbState is the accounts rows, read over SSH.
+func (s *postgresScanSuite) dbState() any {
+	return s.fetchAccounts()
 }
 
 func (s *postgresScanSuite) fetchAccounts() []accountRow {

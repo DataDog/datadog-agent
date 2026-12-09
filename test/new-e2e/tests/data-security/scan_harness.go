@@ -66,12 +66,23 @@ type scanSuite interface {
 	scanTargets() (*components.RemoteHostAgent, *components.FakeIntake)
 }
 
+// staticScanSuite is a scan suite that can read the scanned database directly.
+type staticScanSuite interface {
+	scanSuite
+	// dbState reads the database on the host, not through SDS, so a mutation
+	// that ran and then failed later still changes it.
+	dbState() any
+}
+
 // runScanScenarios runs the deployed datasecurity check once and waits for
 // fakeintake to hold exactly the SDS results the engine's scenarios expect.
-// A sub task failure is reported in its payload, not as a check error.
-func runScanScenarios(s scanSuite, engine scanEngine) {
+// A sub task failure is reported in its payload, not as a check error. The
+// database must be in the same state before and after the run.
+func runScanScenarios(s staticScanSuite, engine scanEngine) {
 	t := s.T()
 	agent, fakeintake := s.scanTargets()
+	before := s.dbState()
+	require.NotEmpty(t, before, "%s: the database should be seeded before the scan", engine.name)
 
 	// The packaged check loads and runs without error. Parse the check output
 	// with the shared testcommon helper — no manual struct parsing.
@@ -89,6 +100,8 @@ func runScanScenarios(s scanSuite, engine scanEngine) {
 		require.NoError(c, err)
 		assertSDSResults(c, engine.scenarios, aggregatorSDSResults(payloads))
 	}, 2*time.Minute, 10*time.Second)
+
+	require.Equal(t, before, s.dbState(), "%s: the database changed; a scan query mutated it", engine.name)
 }
 
 // assertSDSResults matches the received payloads to each scenario's sub tasks
