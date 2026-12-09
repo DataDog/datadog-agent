@@ -138,7 +138,10 @@ new-e2e-sbom-host:
   variables:
     TARGETS: ./tests/sbom
     TEAM: csm-threats-agent
-    EXTRA_PARAMS: --run "TestSBOMHostInstallUsageSuite"
+  parallel:
+    matrix:
+      - EXTRA_PARAMS: --run "TestSBOMHostInstallUsageSuite"
+      - EXTRA_PARAMS: --run "TestSBOMHostApplicationsSuite"
 
 new-e2e-cspm:
   extends: .new_e2e_template
