@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/metrics"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/certificate"
 
 	"github.com/stretchr/testify/assert"
@@ -171,15 +170,11 @@ func newFixture(t *testing.T) *fixture {
 }
 
 func (f *fixture) run(stopCh <-chan struct{}) *Controller {
-	return f.runWithLeadership(stopCh, true)
-}
-
-func (f *fixture) runWithLeadership(stopCh <-chan struct{}, isLeader bool) *Controller {
 	factory := informers.NewSharedInformerFactory(f.client, time.Duration(0))
 	c := NewController(
 		f.client,
 		factory.Core().V1().Secrets(),
-		func() bool { return isLeader },
+		func() bool { return true },
 		make(<-chan struct{}),
 		cfg,
 	)
@@ -204,39 +199,6 @@ func buildSecret(data map[string][]byte) *corev1.Secret {
 		},
 		Data: data,
 	}
-}
-
-func TestReportCertificateExpiryOnFollower(t *testing.T) {
-	stopCh := make(chan struct{})
-	defer close(stopCh)
-
-	// The gauge is global: drop the value left by earlier tests.
-	metrics.CertificateDuration.Delete()
-	t.Cleanup(func() { metrics.CertificateDuration.Delete() })
-
-	f := newFixture(t)
-	data, err := certificate.GenerateSecretData(time.Now(), time.Now().Add(365*24*time.Hour), generateDNSNames(cfg.GetNs(), cfg.GetSvc()))
-	if err != nil {
-		t.Fatalf("Failed to create the Secret: %v", err)
-	}
-	f.populateCache(buildSecret(data))
-
-	c := f.runWithLeadership(stopCh, false)
-
-	assert.Eventually(t, func() bool {
-		return metrics.CertificateDuration.WithValues().Get() > 364*24
-	}, waitFor, tick, "The certificate expiry wasn't reported by a follower")
-
-	if err := f.client.CoreV1().Secrets(cfg.GetNs()).Delete(context.TODO(), cfg.GetName(), metav1.DeleteOptions{}); err != nil {
-		t.Fatalf("Failed to delete the Secret: %v", err)
-	}
-	assert.Eventually(t, func() bool {
-		_, err := c.secretsLister.Secrets(cfg.GetNs()).Get(cfg.GetName())
-		return err != nil
-	}, waitFor, tick, "The secret is still in the cache")
-
-	c.reportCertificateExpiry()
-	assert.Zero(t, metrics.CertificateDuration.WithValues().Get(), "A stale certificate expiry is still reported")
 }
 
 func TestDigestDNSNames(t *testing.T) {

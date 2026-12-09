@@ -16,9 +16,3 @@ fixes:
     certificate expired. If the failure is permanent, the Cluster Agent now
     restarts repeatedly, including its other features such as cluster checks
     and the external metrics server, so that the problem is visible.
-  - |
-    The ``admission_webhooks.certificate_expiry`` metric is now refreshed every
-    minute on every Cluster Agent replica, from the certificate that replica
-    serves. Before, it was only updated when the leader reconciled the secret,
-    so followers reported a stale value indefinitely. The metric is no longer
-    reported while the certificate secret is missing or can't be parsed.
