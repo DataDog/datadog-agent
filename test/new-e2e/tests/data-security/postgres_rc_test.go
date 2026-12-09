@@ -8,6 +8,8 @@ package datasecurity
 import (
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agentparams"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
@@ -35,8 +37,9 @@ func TestDataSecurityPostgresScanRC(t *testing.T) {
 		postgresScanProvisioner(agentparams.WithIntegration("postgres.d", rcPostgresYAML)), nil))
 }
 
-// SetupSuite drops RC configs left by a previous run (reused stack).
+// SetupSuite checks the fixtures, then drops RC configs left by a previous run (reused stack).
 func (s *postgresRCSuite) SetupSuite() {
+	require.NoError(s.T(), postgresEngine.validate())
 	s.BaseSuite.SetupSuite()
 	clearRCConfigs(s.T(), s.Env().FakeIntake)
 }

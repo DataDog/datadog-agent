@@ -7,8 +7,10 @@ package datasecurity
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
+	"regexp"
 	"slices"
 	"testing"
 	"time"
@@ -73,6 +75,84 @@ type staticScanSuite interface {
 	// dbState reads the database on the host, not through SDS, so a mutation
 	// that ran and then failed later still changes it.
 	dbState() any
+}
+
+// validate checks the engine's fixtures: the static scenarios parse into a check config and each
+// expected payload names its sub task, and the RC scenarios parse and are consistent. Suites call
+// it in SetupSuite, so a broken fixture fails before anything is provisioned.
+func (e scanEngine) validate() error {
+	if e.checkConfig() == "" {
+		return fmt.Errorf("%s: empty check config", e.name)
+	}
+	if len(e.scenarios) == 0 {
+		return fmt.Errorf("%s: no scan scenarios", e.name)
+	}
+	for _, sc := range e.scenarios {
+		if len(sc.expected) == 0 {
+			return fmt.Errorf("%s: no expected results", sc.name)
+		}
+		for _, want := range sc.expected {
+			if sdsSubTaskID(want) == "" {
+				return fmt.Errorf("%s: an expected result names no sub task", sc.name)
+			}
+		}
+	}
+	scenarios, err := parseRCScenarios(e)
+	if err != nil {
+		return err
+	}
+	if len(scenarios) == 0 {
+		return fmt.Errorf("%s: no RC scenarios in %s", e.name, e.rcScenarioDir)
+	}
+	for _, sc := range scenarios {
+		if err := sc.validate(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validate checks the fields an RC scenario sets agree with its delivery.
+func (sc rcScenario) validate() error {
+	if sc.Name == "" {
+		return errors.New("an RC scenario has no name")
+	}
+	if len(sc.RC) == 0 {
+		return fmt.Errorf("%s: no rc payload", sc.Name)
+	}
+	switch sc.Delivery {
+	case "", rcReceived:
+		if _, ok := rcApplyStates[sc.ApplyState]; !ok {
+			return fmt.Errorf("%s: unknown apply_state %q", sc.Name, sc.ApplyState)
+		}
+		if sc.ApplyError != "" {
+			if sc.ApplyState != "error" {
+				return fmt.Errorf("%s: apply_error needs apply_state: error", sc.Name)
+			}
+			if _, err := regexp.Compile(sc.ApplyError); err != nil {
+				return fmt.Errorf("%s: %w", sc.Name, err)
+			}
+		}
+		for _, raw := range sc.Expected {
+			if sdsSubTaskID(mustSDSResult(sc.Name, raw)) == "" {
+				return fmt.Errorf("%s: an expected result names no sub task", sc.Name)
+			}
+		}
+	case rcNotReceived:
+		switch {
+		case sc.ApplyState != "":
+			return fmt.Errorf("%s: a task that is not received has no apply_state", sc.Name)
+		case sc.ApplyError != "":
+			return fmt.Errorf("%s: a task that is not received has no apply_error", sc.Name)
+		case len(sc.Expected) != 0:
+			return fmt.Errorf("%s: a task that is not received is never scanned", sc.Name)
+		case sc.Flare != nil:
+			return fmt.Errorf("%s: a task that is not received has no flare", sc.Name)
+		}
+	default:
+		return fmt.Errorf("%s: unknown delivery %q", sc.Name, sc.Delivery)
+	}
+	return nil
 }
 
 // runScanScenarios runs the deployed datasecurity check once and waits for

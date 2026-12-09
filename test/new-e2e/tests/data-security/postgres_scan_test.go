@@ -33,21 +33,16 @@ type postgresScanSuite struct {
 	e2e.BaseSuite[scanEnv]
 }
 
-func TestPostgresScanFixtures(t *testing.T) {
-	require.NotEmpty(t, postgresEngine.checkConfig())
-	require.NotEmpty(t, postgresEngine.scenarios)
-	for _, sc := range postgresEngine.scenarios {
-		require.NotEmpty(t, sc.expected, sc.name)
-		for _, want := range sc.expected {
-			require.NotEmpty(t, sdsSubTaskID(want), sc.name)
-		}
-	}
-}
-
 func TestDataSecurityPostgresScan(t *testing.T) {
 	t.Parallel()
 	e2e.Run(t, &postgresScanSuite{}, e2e.WithPulumiProvisioner(
 		postgresScanProvisioner(agentparams.WithIntegration("datasecurity.d", postgresEngine.checkConfig())), nil))
+}
+
+// SetupSuite checks the fixtures before provisioning.
+func (s *postgresScanSuite) SetupSuite() {
+	require.NoError(s.T(), postgresEngine.validate())
+	s.BaseSuite.SetupSuite()
 }
 
 func (s *postgresScanSuite) TestPackagedCheckLoadsAndEmitsSDSResult() {
