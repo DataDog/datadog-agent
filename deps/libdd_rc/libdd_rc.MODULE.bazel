@@ -56,7 +56,7 @@ crate.annotation(
     crate = "rc-x509-client",
     gen_build_script = "off",
     repositories = ["libdd_rc_crates"],
-    rustc_env = {"BUILD_GIT_COMMIT_HASH": "fc0359b68e854bebc6ed1198918047369068c811"},
+    rustc_env = {"BUILD_GIT_COMMIT_HASH": "6eda38d2b2ff8a166a8f5519dac81ae856286dcd"},
 )
 
 # AWS-LC is built into librc_x509_ffi.a; the Agent's package metadata rule
@@ -73,12 +73,12 @@ exports_files(["LICENSE"], visibility = ["//visibility:public"])
 )
 use_repo(crate, "libdd_rc_crates")
 
-# libdd-rc release v0.2.0-2026-11-09.fc0359b. Its Go module is tagged
-# ffi-hosts/go/v0.1.0 on the same commit; keep go.mod in sync.
+# libdd-rc release v0.2.0-2026-12-09.6eda38d. Its Go module is tagged
+# ffi-hosts/go/v0.3.1 on the same commit; keep go.mod in sync.
 http_archive(
     name = "libdd_rc_source",
     build_file = "//deps/libdd_rc:libdd_rc.BUILD.bazel",
-    sha256 = "bf9c30c8ad78a6d5df70998ae07aa0d7564acfd9bce88aa5a4963682f18bd525",
-    strip_prefix = "libdd-rc-fc0359b68e854bebc6ed1198918047369068c811",
-    urls = ["https://github.com/DataDog/libdd-rc/archive/fc0359b68e854bebc6ed1198918047369068c811.tar.gz"],
+    sha256 = "cd749c57f731f9cfe5a7cd457304f52fdfe46a61499575131bdecbaaed8bf4a0",
+    strip_prefix = "libdd-rc-6eda38d2b2ff8a166a8f5519dac81ae856286dcd",
+    urls = ["https://github.com/DataDog/libdd-rc/archive/6eda38d2b2ff8a166a8f5519dac81ae856286dcd.tar.gz"],
 )

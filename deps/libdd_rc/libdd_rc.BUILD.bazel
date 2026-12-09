@@ -25,7 +25,7 @@ package_metadata(
     purl = purl_for_generic(
         download_url = "https://github.com/DataDog/libdd-rc/archive/{version}.tar.gz",
         package = "libdd-rc",
-        version = "fc0359b68e854bebc6ed1198918047369068c811",
+        version = "6eda38d2b2ff8a166a8f5519dac81ae856286dcd",
     ),
 )
 
@@ -84,6 +84,7 @@ proto_library(
     deps = [
         ":magic_tunnel_proto",
         ":signature_proto",
+        "@protobuf//:any_proto",
     ],
 )
 
