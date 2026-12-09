@@ -36,7 +36,9 @@ import (
 	sysprobeConfigFetcher "github.com/DataDog/datadog-agent/pkg/config/fetcher/sysprobe"
 	"github.com/DataDog/datadog-agent/pkg/config/fetcher/tracers"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
+	configutils "github.com/DataDog/datadog-agent/pkg/config/utils"
 	"github.com/DataDog/datadog-agent/pkg/fips"
+	pkgremoteflags "github.com/DataDog/datadog-agent/pkg/remoteflags"
 	"github.com/DataDog/datadog-agent/pkg/serializer"
 	"github.com/DataDog/datadog-agent/pkg/serializer/marshaler"
 	ecsmeta "github.com/DataDog/datadog-agent/pkg/util/ecs/metadata"
@@ -88,6 +90,8 @@ type Provides struct {
 	FlareProvider        flaretypes.Provider
 	StatusHeaderProvider status.HeaderInformationProvider
 	Endpoint             api.AgentEndpointProvider
+	// Subscriber registers the remote flag handler dropping full_configuration.
+	Subscriber pkgremoteflags.RemoteFlagSubscriber `group:"remoteFlagSubscriber"`
 }
 
 // NewComponent creates a new inventoryagent component
@@ -114,6 +118,7 @@ func NewComponent(deps Requires) Provides {
 		FlareProvider:        ia.FlareProvider(),
 		StatusHeaderProvider: status.NewHeaderInformationProvider(ia),
 		Endpoint:             api.NewAgentEndpointProvider(ia.writePayloadAsJSON, "/metadata/inventory-agent", "GET"),
+		Subscriber:           newFullConfigFlagHandler(deps.Config, deps.Log),
 	}
 }
 
@@ -183,10 +188,11 @@ func (ia *inventoryagent) fetchCoreAgentMetadata() {
 	ia.data.Set("feature_logs_enabled", ia.conf.GetBool("logs_enabled"))
 	ia.data.Set("feature_private_action_runner_enabled", ia.conf.GetBool("private_action_runner.enabled") && ia.conf.GetBool("private_action_runner.split_enabled"))
 	ia.data.Set("feature_imdsv2_enabled", ia.conf.GetBool("ec2_prefer_imdsv2"))
-	ia.data.Set("feature_remote_configuration_enabled", ia.conf.GetBool("remote_configuration.enabled"))
+	ia.data.Set("feature_remote_configuration_enabled", configutils.IsRemoteConfigEnabled(ia.conf))
 	ia.data.Set("feature_remote_updates_enabled", ia.conf.GetBool("remote_updates"))
 	ia.data.Set("feature_infra_enabled", ia.conf.GetBool("enable_payloads.series"))
 	ia.data.Set("feature_autoscaling_cluster_enabled", ia.conf.GetBool("autoscaling.cluster.enabled"))
+	ia.data.Set("feature_data_plane_enabled", ia.conf.GetBool("data_plane.enabled"))
 	ia.data.Set("feature_container_images_enabled", ia.conf.GetBool("container_image.enabled"))
 	ia.data.Set("feature_network_path_remote_config_enabled", ia.conf.GetBool("network_path.remote_config.enabled"))
 	ia.data.Set("feature_network_path_connections_monitoring_enabled", ia.conf.GetBool("network_path.connections_monitoring.enabled"))

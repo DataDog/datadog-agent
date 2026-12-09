@@ -50,7 +50,18 @@ exports_files(glob(
     allow_empty = True,
 ))
 
-exports_files(["go.mod"])
+exports_files([
+    "go.mod",
+    "LICENSE-3rdparty.csv",
+])
+
+exports_files(
+    [
+        ".github/CODEOWNERS",
+        "flakes.yaml",
+    ],
+    visibility = ["//bazel/kmt:__subpackages__"],
+)
 
 # Puts datadog-agent.map among the inputs of the Go link action, for binaries
 # passing "-Wl,--version-script=datadog-agent.map" through -extldflags.

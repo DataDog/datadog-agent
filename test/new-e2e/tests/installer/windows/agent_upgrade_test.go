@@ -25,6 +25,7 @@ import (
 	"testing"
 
 	"github.com/cenkalti/backoff/v7"
+	"github.com/stretchr/testify/assert"
 )
 
 type testAgentUpgradeSuite struct {
@@ -552,11 +553,35 @@ func (s *testAgentUpgradeSuite) TestUpgradeWithHostNameChange() {
 	s.setAgentConfig()
 	s.installPreviousAgentVersion()
 
+	// The rename reboots the host. The Datadog Installer service is delayed-auto-start,
+	// so SCM launches it while the freshly booted host is still busy, and its Go runtime
+	// and component init can exceed the default 30s SCM startup timeout
+	// (ServicesPipeTimeout) before reaching StartServiceCtrlDispatcher. SCM then leaves
+	// the service Stopped and never retries. Raise the timeout, which SCM reads at boot.
+	host := s.Env().RemoteHost
+	const scmControlKey = `HKLM:\SYSTEM\CurrentControlSet\Control`
+	originalPipeTimeout, err := host.Execute(fmt.Sprintf("(Get-ItemProperty -Path '%s').ServicesPipeTimeout", scmControlKey))
+	s.Require().NoError(err, "should read SCM ServicesPipeTimeout")
+	originalPipeTimeout = strings.TrimSpace(originalPipeTimeout)
+	err = windowscommon.SetRegistryDWORDValue(host, scmControlKey, "ServicesPipeTimeout", 120000)
+	s.Require().NoError(err, "should increase SCM ServicesPipeTimeout")
+	// Restore the original value so later boots of this host, such as a same-host retry, use it.
+	// The running SCM keeps the raised value until the next boot; no other test depends on the default.
+	// Capture this test's T: testify restores the suite's parent T before cleanups run.
+	t := s.T()
+	t.Cleanup(func() {
+		if originalPipeTimeout == "" {
+			assert.NoError(t, windowscommon.DeleteRegistryValue(host, scmControlKey, "ServicesPipeTimeout"))
+			return
+		}
+		assert.NoError(t, windowscommon.SetTypedRegistryValue(host, scmControlKey, "ServicesPipeTimeout", originalPipeTimeout, "DWORD"))
+	})
+
 	// Act
 	// change the host name
 	newHostname := s.getNewHostname()
 	// this also deals with retries as it will always make it a new hostname
-	err := windowscommon.RenameComputer(s.Env().RemoteHost, newHostname)
+	err = windowscommon.RenameComputer(s.Env().RemoteHost, newHostname)
 	s.Require().NoError(err)
 
 	// Assert
@@ -643,29 +668,6 @@ func (s *testAgentUpgradeSuite) TestUpgradeWithLocalSystemUser() {
 		WithValueEqual("installedUser", agentUserExpected).
 		HasAService("datadogagent").
 		WithIdentity(identity)
-}
-
-// TestDowngradeWithMissingInstallSource tests that a downgrade will succeed even if the original install source is missing
-func (s *testAgentUpgradeSuite) TestDowngradeWithMissingInstallSource() {
-	s.T().Skip("Skipping test due to removal of update install source custom action")
-	// Arrange
-	s.setAgentConfig()
-	s.installCurrentAgentVersion()
-	s.removeWindowsInstallerCache()
-
-	// Act
-	s.MustStartExperimentPreviousVersion()
-	s.AssertSuccessfulAgentStartExperiment(s.StableAgentVersion().PackageVersion())
-	_, err := s.Installer().PromoteExperiment(consts.AgentPackage)
-	s.Require().NoError(err, "daemon should respond to request")
-	s.AssertSuccessfulAgentPromoteExperiment(s.StableAgentVersion().PackageVersion())
-
-	// Assert
-	s.Require().Host(s.Env().RemoteHost).
-		HasDatadogInstaller().
-		WithVersionMatchPredicate(func(version string) {
-			s.Require().Contains(version, s.StableAgentVersion().Version())
-		})
 }
 
 func (s *testAgentUpgradeSuite) setWatchdogTimeout(timeout int) {
@@ -943,35 +945,4 @@ func (s *testAgentUpgradeSuite) waitForAgentMSIInstalledState() error {
 func (s *testAgentUpgradeSuite) setExperimentMSIArgs(args []string) {
 	err := windowscommon.SetRegistryMultiString(s.Env().RemoteHost, `HKLM:SOFTWARE\Datadog\Datadog Agent`, "StartExperimentMSIArgs", args)
 	s.Require().NoError(err)
-}
-
-// removeWindowsInstallerCache clears the Windows Installer cache and install sources
-func (s *testAgentUpgradeSuite) removeWindowsInstallerCache() {
-	_, err := s.Env().RemoteHost.Execute("Remove-Item -Path C:\\Windows\\Installer\\* -Recurse -Force")
-	s.Require().NoError(err)
-	s.T().Logf("Removed Windows Installer cache")
-
-	// Remove the MSI URL Install Source
-	compressedProductCode, err := s.Env().RemoteHost.Execute("(@(Get-ChildItem -Path 'HKLM:SOFTWARE\\Classes\\Installer\\Products' -Recurse) | Where {$_.GetValue('ProductName') -like 'Datadog Agent' }).PSChildName")
-	s.Require().NoError(err)
-	s.T().Logf("Compressed Product Code: %s", compressedProductCode)
-
-	registryKey := "Registry::HKEY_CLASSES_ROOT\\Installer\\Products\\" + compressedProductCode + "\\SourceList\\URL"
-	s.T().Logf("Registry Key: %s", registryKey)
-	exists, err := windowscommon.RegistryKeyExists(s.Env().RemoteHost, registryKey)
-	s.Require().NoError(err)
-	if exists {
-		{
-			err = windowscommon.DeleteRegistryKey(s.Env().RemoteHost, registryKey)
-			s.Require().NoError(err)
-			s.T().Logf("Removed MSI URL Install Source")
-		}
-
-	}
-
-	registryKey = "Registry::HKEY_CLASSES_ROOT\\Installer\\Products\\" + compressedProductCode + "\\SourceList\\Net"
-	err = windowscommon.SetTypedRegistryValue(s.Env().RemoteHost, registryKey, "2", "C:\\Windows\\FakePath", "ExpandString")
-	s.Require().NoError(err)
-	s.T().Logf("Set Fake MSI Install Source")
-
 }

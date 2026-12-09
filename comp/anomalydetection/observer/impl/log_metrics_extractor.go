@@ -115,37 +115,23 @@ func (a *LogMetricsExtractor) SetObserverTelemetry(t *observerTelemetry) {
 	}
 }
 
-func logMetricsGroup(log observer.LogView) logsignature.Group {
-	var group logsignature.Group
-	for _, tag := range log.Tags() {
-		key, value, ok := strings.Cut(tag, ":")
-		if !ok {
-			continue
-		}
-		switch key {
-		case "source":
-			group.Source = value
-		case "service":
-			group.Service = value
-		case "env":
-			group.Env = value
-		case "host":
-			group.Host = value
-		}
-	}
-	if group.Host == "" {
-		group.Host = log.GetHostname()
-	}
-	return group
-}
-
 func (a *LogMetricsExtractor) Name() string { return LogMetricsExtractorName }
 
 func (a *LogMetricsExtractor) ProcessLog(log observer.LogView) observer.LogMetricsExtractorOutput {
+	return a.processLogWithGroup(log, resolveLogGroup(log))
+}
+
+func (a *LogMetricsExtractor) processLogWithGroup(log observer.LogView, groupKey TagGroupByKey) observer.LogMetricsExtractorOutput {
 	content := log.GetContent()
+	group := logsignature.Group{
+		Source:  groupKey.Source,
+		Service: groupKey.Service,
+		Env:     groupKey.Env,
+		Host:    groupKey.Host,
+	}
 	tags := tagset.CompositeTagsFromSlice(log.Tags())
 
-	pattern, evicted := a.patterns.Match(logMetricsGroup(log), content, log.GetTimestampUnixMilli()/1000)
+	pattern, evicted := a.patterns.Match(group, content, log.GetTimestampUnixMilli()/1000)
 	if a.telemetry != nil {
 		a.telemetry.setLogMetricsPatternCount(a.patterns.Len())
 	}
@@ -163,12 +149,13 @@ func (a *LogMetricsExtractor) ProcessLog(log observer.LogView) observer.LogMetri
 			Pattern: pattern.Signature,
 			Example: content,
 			Source:  "log_metrics_extractor",
+			Service: group.Service,
 		},
 	}}
 
 	// For JSON logs, also extract numeric field metrics
 	if isJSONObject(content) {
-		metrics = append(metrics, a.extractJSONFieldMetrics(content, tags)...)
+		metrics = append(metrics, a.extractJSONFieldMetrics(content, tags, group.Service)...)
 	}
 
 	return observer.LogMetricsExtractorOutput{Metrics: metrics, EvictedMetricNames: evicted}
@@ -180,7 +167,7 @@ func isJSONObject(s string) bool {
 }
 
 // extractJSONFieldMetrics extracts numeric field metrics from JSON content.
-func (a *LogMetricsExtractor) extractJSONFieldMetrics(content string, tags tagset.CompositeTags) []observer.MetricOutput {
+func (a *LogMetricsExtractor) extractJSONFieldMetrics(content string, tags tagset.CompositeTags, service string) []observer.MetricOutput {
 	dec := json.NewDecoder(strings.NewReader(content))
 	dec.UseNumber()
 
@@ -218,6 +205,7 @@ func (a *LogMetricsExtractor) extractJSONFieldMetrics(content string, tags tagse
 				Pattern: k,
 				Example: example,
 				Source:  "log_metrics_extractor",
+				Service: service,
 			},
 		})
 	}

@@ -39,3 +39,4 @@ expected:
             taskId: e2e-datasec-postgres
             subTaskId: multi-statement
             status: ERROR
+            failureReason: 'fetching sub task data: preparing postgres query: postgres server error: SQLSTATE 42601 - invalid query'
