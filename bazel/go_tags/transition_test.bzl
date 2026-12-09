@@ -85,13 +85,13 @@ def _test_netcgo_only_restores_empty_original(name):
         expected_non_go_tags = [],
     )
 
-def _test_docker_only_drops_all_and_restores_empty(name):
+def _test_cli_docker_netcgo_saves_original_for_non_go_edge(name):
     _make_transition_test(
         name = name,
-        in_tags = ["docker"],
-        in_original = "[]",
-        expected_tags = [],
-        expected_non_go_tags = [],
+        in_tags = ["docker", "netcgo"],
+        in_original = "",
+        expected_tags = ["netcgo"],
+        expected_non_go_tags = ["docker", "netcgo"],
     )
 
 def _test_docker_netcgo_restores_nonempty_original(name):
@@ -118,7 +118,7 @@ def go_library_tags_transition_test_suite(name):
         tests = [
             _test_docker_netcgo_restores_empty_original,
             _test_netcgo_only_restores_empty_original,
-            _test_docker_only_drops_all_and_restores_empty,
+            _test_cli_docker_netcgo_saves_original_for_non_go_edge,
             _test_docker_netcgo_restores_nonempty_original,
             _test_cli_netcgo_preserved_on_non_go_edge,
         ],
