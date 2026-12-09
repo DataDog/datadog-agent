@@ -47,7 +47,7 @@ require (
 	github.com/pulumi/pulumi-aws/sdk/v7 v7.55.0
 	github.com/pulumi/pulumi-awsx/sdk/v3 v3.15.0
 	github.com/pulumi/pulumi-kubernetes/sdk/v4 v4.35.0
-	github.com/pulumi/pulumi/sdk/v3 v3.278.0
+	github.com/pulumi/pulumi/sdk/v3 v3.279.0
 	github.com/samber/lo v1.53.0
 	github.com/spf13/cobra v1.10.2
 	github.com/stretchr/testify v1.12.1
@@ -307,13 +307,13 @@ require (
 	github.com/pulumi/pulumi-azure-native-sdk/managedidentity/v3 v3.32.0 // indirect
 	github.com/pulumi/pulumi-azure-native-sdk/network/v3 v3.32.0 // indirect
 	github.com/pulumi/pulumi-azure-native-sdk/v3 v3.32.0 // indirect
-	github.com/pulumi/pulumi-cloud-sdk/go v1.20261104.0 // indirect
+	github.com/pulumi/pulumi-cloud-sdk/go v1.20261125.0 // indirect
 	github.com/pulumi/pulumi-command/sdk v1.3.0 // indirect
 	github.com/pulumi/pulumi-docker-build/sdk/go/dockerbuild v0.0.3 // indirect
 	github.com/pulumi/pulumi-docker/sdk/v4 v4.11.2 // indirect
 	github.com/pulumi/pulumi-docker/sdk/v5 v5.3.0 // indirect
 	github.com/pulumi/pulumi-eks/sdk/v4 v4.6.0 // indirect
-	github.com/pulumi/pulumi-gcp/sdk/v10 v10.5.0 // indirect
+	github.com/pulumi/pulumi-gcp/sdk/v10 v10.6.0 // indirect
 	github.com/pulumi/pulumi-libvirt/sdk v0.5.4 // indirect
 	github.com/pulumi/pulumi-random/sdk/v4 v4.21.6 // indirect
 	github.com/pulumi/pulumi-tls/sdk/v5 v5.6.3 // indirect
