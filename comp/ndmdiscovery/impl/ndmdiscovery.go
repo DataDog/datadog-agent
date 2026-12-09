@@ -181,7 +181,9 @@ func (d *ndmDiscovery) Schedule(ranges []ndmdiscovery.Range) map[string]error {
 
 	var rejected []rejectedRange
 	scheduled := make(map[string]struct{}, len(ranges))
+	configured := make(map[string]struct{}, len(ranges))
 	for _, r := range ranges {
+		configured[r.ID] = struct{}{}
 		cfg, err := parseRange(r, d.defaults, d.log)
 		if err == nil {
 			err = d.sched.set(cfg)
@@ -190,6 +192,8 @@ func (d *ndmDiscovery) Schedule(ranges []ndmdiscovery.Range) map[string]error {
 			errs[r.ID] = err
 			rejected = append(rejected, rejectedRange{ID: r.ID, NetworkAddress: r.NetworkAddress, Error: err.Error()})
 			d.log.Warnf("ndmdiscovery: rejected range %s (%s): %v", r.ID, r.NetworkAddress, err)
+			// No sweep starts for it, so its retirement mark is cleared here.
+			d.sched.sweeper.clearUnscheduled(r.ID)
 			continue
 		}
 		scheduled[cfg.AutodiscoveryID] = struct{}{}
@@ -205,6 +209,7 @@ func (d *ndmDiscovery) Schedule(ranges []ndmdiscovery.Range) map[string]error {
 			d.log.Infof("ndmdiscovery: stopped sweeping range %s", id)
 		}
 	}
+	d.sched.retireCursors(configured)
 	return errs
 }
 
