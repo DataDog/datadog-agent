@@ -10,6 +10,7 @@ package profile
 
 import (
 	"bytes"
+	"compress/gzip"
 	"errors"
 	"fmt"
 	"io"
@@ -323,17 +324,12 @@ func (p *Profile) Encode(format config.StorageFormat) (*bytes.Buffer, error) {
 	}
 }
 
-// Decode decodes an activity dump from a file
+// Decode decodes an activity dump from a file; a ".gz" file is decompressed in memory.
 func (p *Profile) Decode(inputFile string) error {
-	var err error
 	ext := filepath.Ext(inputFile)
-
-	if ext == ".gz" {
-		inputFile, err = unzip(inputFile, ext)
-		if err != nil {
-			return err
-		}
-		ext = filepath.Ext(inputFile)
+	compressed := ext == ".gz"
+	if compressed {
+		ext = filepath.Ext(strings.TrimSuffix(inputFile, ext))
 	}
 
 	format, err := config.ParseStorageFormat(ext)
@@ -347,7 +343,17 @@ func (p *Profile) Decode(inputFile string) error {
 	}
 	defer f.Close()
 
-	return p.DecodeFromReader(f, format)
+	if !compressed {
+		return p.DecodeFromReader(f, format)
+	}
+
+	gzipReader, err := gzip.NewReader(f)
+	if err != nil {
+		return fmt.Errorf("couldn't create gzip reader: %w", err)
+	}
+	defer gzipReader.Close()
+
+	return p.DecodeFromReader(gzipReader, format)
 }
 
 // DecodeFromReader decodes an activity dump from a reader with the provided format

@@ -4,7 +4,7 @@ load("@rules_go//go:def.bzl", "go_binary", "go_library")
 # gazelle:exclude testdata/c
 
 load("@bazel_lib//lib:expand_template.bzl", "expand_template")
-load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_files")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_filegroup", "pkg_files")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//bazel/rules/ebpf:ebpf.bzl", "ebpf_core_objects", "ebpf_minimized_btfs")
 load("//bazel/rules/ebpf:platform_install.bzl", "ebpf_pkg_install")
@@ -345,6 +345,7 @@ filegroup(
         "//pkg/ebpf/bytecode:offsetguess-test_flat",
         "//pkg/ebpf/bytecode:skb-parse-test_flat",
     ],
+    visibility = ["//bazel/kmt:__subpackages__"],
 )
 
 # Convenience: build every eBPF program (.o) and runtime bundle (.c) at once.
@@ -399,6 +400,7 @@ pkg_files(
         ":ebpf_aarch64": "pkg/ebpf/bytecode/build/arm64",
         "//conditions:default": "pkg/ebpf/bytecode/build/x86_64",
     }),
+    visibility = ["//bazel/kmt:__subpackages__"],
 )
 
 pkg_files(
@@ -409,6 +411,7 @@ pkg_files(
         ":ebpf_aarch64": "pkg/ebpf/bytecode/build/arm64/co-re",
         "//conditions:default": "pkg/ebpf/bytecode/build/x86_64/co-re",
     }),
+    visibility = ["//bazel/kmt:__subpackages__"],
 )
 
 pkg_files(
@@ -416,6 +419,7 @@ pkg_files(
     srcs = [":runtime_sources"],
     attributes = pkg_attributes(mode = "644"),
     prefix = "pkg/ebpf/bytecode/build/runtime",
+    visibility = ["//bazel/kmt:__subpackages__"],
 )
 
 pkg_files(
@@ -552,6 +556,7 @@ pkg_files(
         ":ebpf_aarch64": "pkg/ebpf/bytecode/build/arm64",
         "//conditions:default": "pkg/ebpf/bytecode/build/x86_64",
     }),
+    visibility = ["//bazel/kmt:__subpackages__"],
 )
 
 pkg_files(
@@ -565,6 +570,7 @@ pkg_files(
         ":ebpf_aarch64": "pkg/ebpf/bytecode/build/arm64/co-re",
         "//conditions:default": "pkg/ebpf/bytecode/build/x86_64/co-re",
     }),
+    visibility = ["//bazel/kmt:__subpackages__"],
 )
 
 pkg_files(
@@ -572,6 +578,41 @@ pkg_files(
     srcs = [":runtime_test_sources"],
     attributes = pkg_attributes(mode = "644"),
     prefix = "pkg/ebpf/bytecode/build/runtime",
+    visibility = ["//bazel/kmt:__subpackages__"],
+)
+
+pkg_files(
+    name = "install_cws_prebuilt_objects",
+    srcs = [
+        "//pkg/security/ebpf/c/prebuilt:runtime-security.stripped",
+        "//pkg/security/ebpf/c/prebuilt:runtime-security-fentry.stripped",
+        "//pkg/security/ebpf/c/prebuilt:runtime-security-offset-guesser.stripped",
+        "//pkg/security/ebpf/c/prebuilt:runtime-security-syscall-wrapper.stripped",
+    ],
+    attributes = pkg_attributes(mode = "644"),
+    prefix = select({
+        ":ebpf_aarch64": "pkg/ebpf/bytecode/build/arm64",
+        "//conditions:default": "pkg/ebpf/bytecode/build/x86_64",
+    }),
+)
+
+pkg_files(
+    name = "install_cws_runtime_sources",
+    srcs = ["//pkg/ebpf/bytecode:runtime-security_flat"],
+    attributes = pkg_attributes(mode = "644"),
+    prefix = select({
+        ":ebpf_aarch64": "pkg/ebpf/bytecode/build/arm64/runtime",
+        "//conditions:default": "pkg/ebpf/bytecode/build/x86_64/runtime",
+    }),
+)
+
+pkg_filegroup(
+    name = "install_cws_ebpf_files",
+    srcs = [
+        ":install_cws_prebuilt_objects",
+        ":install_cws_runtime_sources",
+    ],
+    visibility = ["//bazel/kmt:__subpackages__"],
 )
 
 ebpf_pkg_install(

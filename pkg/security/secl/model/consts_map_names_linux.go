@@ -34,6 +34,7 @@ var bpfMapNames = []string{
 	"cgroup_tracing_",
 	"cgroup_wait_lis",
 	"connect_addr_fa",
+	"connect_port_ap",
 	"connect_samples",
 	"conntrack",
 	"credential_endp",

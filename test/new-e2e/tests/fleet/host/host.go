@@ -134,27 +134,6 @@ func (h *Host) procmgrExec(cli, args string) (string, error) {
 	}
 }
 
-// ProcmgrEnabled reports whether dd-procmgr is the active service manager on the host, i.e.
-// whether the dd-procmgr CLI is present under the current datadog-agent install. This is a
-// presence check, not an opt-out check: hosts running an agent version or install method that
-// predates procmgr correctly report false here.
-func (h *Host) ProcmgrEnabled(installDir string) bool {
-	cli, err := h.procmgrCLI(installDir)
-	if err != nil {
-		return false
-	}
-	switch h.RemoteHost.OSFamily {
-	case e2eos.LinuxFamily:
-		_, err = h.RemoteHost.Execute("test -x " + cli)
-	case e2eos.WindowsFamily:
-		escaped := strings.ReplaceAll(cli, "'", "''")
-		_, err = h.RemoteHost.Execute(fmt.Sprintf(`if (-not (Test-Path -LiteralPath '%s')) { exit 1 }`, escaped))
-	default:
-		return false
-	}
-	return err == nil
-}
-
 // ProcmgrProcess is the state of a single process supervised by dd-procmgrd, as reported by
 // `dd-procmgr describe --json`.
 type ProcmgrProcess struct {
@@ -231,16 +210,6 @@ func (h *Host) AssertProcessRunning(t *testing.T, name, installDir string) {
 	}, 2*time.Minute, 5*time.Second)
 }
 
-// AssertProcessNotLoaded fails the test unless dd-procmgrd no longer has name registered.
-func (h *Host) AssertProcessNotLoaded(t *testing.T, name, installDir string) {
-	t.Helper()
-	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		_, ok, err := h.DescribeProcess(name, installDir)
-		require.NoError(c, err)
-		assert.False(c, ok, "process %s is still loaded by dd-procmgrd", name)
-	}, 2*time.Minute, 5*time.Second)
-}
-
 // AssertProcessNotRunning fails the test unless dd-procmgrd reports name as not running. A process
 // that is not registered at all also counts as not running: on Windows the DDOT processes.d entry
 // is deleted on extension removal, while on Linux that entry belongs to the agent package's static
@@ -275,104 +244,4 @@ func (h *Host) AssertWindowsServiceNotRunning(t *testing.T, serviceName string) 
 	_, err := h.RemoteHost.Execute(
 		`$s = Get-Service -Name '` + serviceName + `' -ErrorAction SilentlyContinue; if ($null -eq $s) { exit 0 }; if ($s.Status -eq 'Running') { exit 1 }; exit 0`)
 	require.NoError(t, err, "%s Windows service must not be Running", serviceName)
-}
-
-// procmgr COAT telemetry gauge names, reported via `datadog-agent diagnose show-metadata agent-full-telemetry`.
-const (
-	metricProcmgrDaemonReachable        = "runtime__procmgr_daemon_reachable"
-	metricProcmgrDaemonReady            = "runtime__procmgr_daemon_ready"
-	metricProcmgrDaemonServiceState     = "runtime__procmgr_daemon_service_state"
-	metricProcmgrProcessRunning         = "runtime__procmgr_process_running"
-	metricProcmgrProcessState           = "runtime__procmgr_process_state"
-	metricAgentServiceInstalled         = "runtime__agent_service_installed"
-	metricAgentServiceProcmgrConfigured = "runtime__agent_service_procmgr_configured"
-	metricAgentServiceManagementMode    = "runtime__agent_service_management_mode"
-	metricAgentServiceRunning           = "runtime__agent_service_running"
-	procmgrManagementModeProcmgr        = "procmgr"
-	procmgrProcessStateRunning          = "running"
-)
-
-// AssertProcmgrTelemetry verifies the agent's COAT gauges report serviceID/processName as managed
-// by dd-procmgrd. Linux only. Call AssertProcessRunning first so procmgr is reachable and the
-// process is running.
-func (h *Host) AssertProcmgrTelemetry(t *testing.T, serviceID, processName string) {
-	t.Helper()
-
-	// The procmgr reporter refreshes every 5 minutes; poll until gauges reflect the state already
-	// confirmed by AssertProcessRunning.
-	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		out, err := h.RemoteHost.Execute("sudo datadog-agent diagnose show-metadata agent-full-telemetry")
-		require.NoError(c, err)
-
-		assertTelemetryGaugeTrue(c, out, metricProcmgrDaemonReachable, nil)
-		assertTelemetryGaugeTrue(c, out, metricProcmgrDaemonReady, nil)
-		// Reachable and ready come from the gRPC socket. This one comes from the systemd unit, so
-		// it stays reported when the daemon stops answering.
-		assertTelemetryGaugeTrue(c, out, metricProcmgrDaemonServiceState, map[string]string{
-			"state": procmgrProcessStateRunning,
-		})
-		assertTelemetryGaugeTrue(c, out, metricProcmgrProcessRunning, map[string]string{
-			"process": processName,
-		})
-		assertTelemetryGaugeTrue(c, out, metricProcmgrProcessState, map[string]string{
-			"process": processName,
-			"state":   procmgrProcessStateRunning,
-		})
-		assertTelemetryGaugeTrue(c, out, metricAgentServiceInstalled, map[string]string{
-			"service": serviceID,
-		})
-		assertTelemetryGaugeTrue(c, out, metricAgentServiceProcmgrConfigured, map[string]string{
-			"service": serviceID,
-		})
-		assertTelemetryGaugeTrue(c, out, metricAgentServiceManagementMode, map[string]string{
-			"service": serviceID,
-			"mode":    procmgrManagementModeProcmgr,
-		})
-		assertTelemetryGaugeTrue(c, out, metricAgentServiceRunning, map[string]string{
-			"service":    serviceID,
-			"supervisor": procmgrManagementModeProcmgr,
-		})
-	}, 7*time.Minute, 10*time.Second, "procmgr telemetry gauges should be emitted")
-}
-
-func assertTelemetryGaugeTrue(c *assert.CollectT, output, metric string, labels map[string]string) {
-	c.Helper()
-
-	for _, line := range strings.Split(output, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-		if !strings.HasPrefix(trimmed, metric) {
-			continue
-		}
-
-		fields := strings.Fields(trimmed)
-		if len(fields) < 2 {
-			continue
-		}
-		value := fields[len(fields)-1]
-		if value != "1" && value != "1.0" {
-			continue
-		}
-
-		missingLabel := false
-		for key, val := range labels {
-			if !strings.Contains(trimmed, key+`="`+val+`"`) {
-				missingLabel = true
-				break
-			}
-		}
-		if missingLabel {
-			continue
-		}
-
-		return
-	}
-
-	if len(labels) == 0 {
-		assert.Failf(c, "telemetry gauge not found", "expected %s with value 1", metric)
-		return
-	}
-	assert.Failf(c, "telemetry gauge not found", "expected %s with labels %v and value 1", metric, labels)
 }

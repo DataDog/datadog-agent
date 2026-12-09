@@ -106,7 +106,10 @@ def dd_agent_go_test(
         kwargs["importpath"] = importpath  # for CI Visibility's module-identity parity
         if "manual" in user_tags:
             test_kind = _e2e_go_test
-    visibility = ["//test/new-e2e/tests:__subpackages__"]  # for e2e suites running test binaries remotely
+    visibility = [
+        "//bazel/kmt:__subpackages__",
+        "//test/new-e2e/tests:__subpackages__",
+    ]  # for KMT and e2e suites running test binaries remotely
 
     tests = []
     if include_default:

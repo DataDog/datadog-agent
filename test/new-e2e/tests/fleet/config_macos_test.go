@@ -31,6 +31,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/fakeintake/client"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/agent"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/backend"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
 	fleethost "github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/host"
 )
 
@@ -251,15 +252,15 @@ type updaterTaskData struct {
 
 // tryReadStatus reads the installer daemon's local API /status, for use inside polling loops
 // where a transient failure should be retried, not fail the test outright.
-func (s *configMacOSSuite) tryReadStatus() (backend.RemoteConfigState, error) {
+func (s *configMacOSSuite) tryReadStatus() (daemon.RemoteConfigState, error) {
 	out, err := s.Env().RemoteHost.Execute(
 		`sudo curl -sS -H 'Content-Type: application/json' --unix-socket /opt/datadog-agent/run/installer.sock http://installer/status`)
 	if err != nil {
-		return backend.RemoteConfigState{}, err
+		return daemon.RemoteConfigState{}, err
 	}
-	var status backend.RemoteConfigState
+	var status daemon.RemoteConfigState
 	if err := json.Unmarshal([]byte(out), &status); err != nil {
-		return backend.RemoteConfigState{}, fmt.Errorf("unmarshal /status output %q: %w", out, err)
+		return daemon.RemoteConfigState{}, fmt.Errorf("unmarshal /status output %q: %w", out, err)
 	}
 	return status, nil
 }
@@ -279,8 +280,8 @@ func (s *configMacOSSuite) waitForDaemon() {
 // It retries until the daemon answers: a start, stop or promote swaps the installer daemon between
 // its stable and experiment jobs shortly after reporting the outcome, and for the ExitTimeOut of
 // the job it leaves no daemon is listening on the socket.
-func (s *configMacOSSuite) readStatus() backend.RemoteConfigState {
-	var status backend.RemoteConfigState
+func (s *configMacOSSuite) readStatus() daemon.RemoteConfigState {
+	var status daemon.RemoteConfigState
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
 		var err error
 		status, err = s.tryReadStatus()
@@ -289,7 +290,7 @@ func (s *configMacOSSuite) readStatus() backend.RemoteConfigState {
 	return status
 }
 
-func (s *configMacOSSuite) packageState(status backend.RemoteConfigState) backend.RemoteConfigStatePackage {
+func (s *configMacOSSuite) packageState(status daemon.RemoteConfigState) daemon.RemoteConfigStatePackage {
 	require.Len(s.T(), status.Packages, 1, "expected exactly one package in remote config state")
 	return status.Packages[0]
 }
@@ -344,19 +345,19 @@ func (s *configMacOSSuite) pushTask(method string, expected expectedState, param
 // It re-pushes under a fresh id for the same reason pushTaskUntil does: a task that arrives before
 // its INSTALLER_CONFIG fails with "not found in available configs", which is the push race and not
 // an outcome of the task itself.
-func (s *configMacOSSuite) pushTaskUntilExecuted(method string, params *experimentTaskParams, description string) backend.RemoteConfigStateTask {
+func (s *configMacOSSuite) pushTaskUntilExecuted(method string, params *experimentTaskParams, description string) daemon.RemoteConfigStateTask {
 	const (
 		attempts = 3
 		perTry   = 25 * time.Second
 	)
 	for attempt := 1; attempt <= attempts; attempt++ {
 		taskID := s.pushTask(method, s.currentExpectedState(), params)
-		var task *backend.RemoteConfigStateTask
-		s.waitForPackageState(func(pkg backend.RemoteConfigStatePackage) bool {
+		var task *daemon.RemoteConfigStateTask
+		s.waitForPackageState(func(pkg daemon.RemoteConfigStatePackage) bool {
 			if pkg.Task == nil || pkg.Task.ID != taskID {
 				return false
 			}
-			if pkg.Task.State != backend.TaskStateDone && pkg.Task.State != backend.TaskStateError {
+			if pkg.Task.State != daemon.TaskStateDone && pkg.Task.State != daemon.TaskStateError {
 				return false
 			}
 			task = pkg.Task
@@ -373,13 +374,13 @@ func (s *configMacOSSuite) pushTaskUntilExecuted(method string, params *experime
 		}
 	}
 	require.FailNow(s.T(), description+": the daemon never finished executing the task")
-	return backend.RemoteConfigStateTask{}
+	return daemon.RemoteConfigStateTask{}
 }
 
 // pushTaskExpectingFailure is pushTaskUntilExecuted for a task the daemon is expected to fail.
-func (s *configMacOSSuite) pushTaskExpectingFailure(method string, params *experimentTaskParams, description string) backend.RemoteConfigStateTask {
+func (s *configMacOSSuite) pushTaskExpectingFailure(method string, params *experimentTaskParams, description string) daemon.RemoteConfigStateTask {
 	task := s.pushTaskUntilExecuted(method, params, description)
-	require.Equal(s.T(), backend.TaskStateError, task.State, "%s: the task succeeded, but it was expected to fail", description)
+	require.Equal(s.T(), daemon.TaskStateError, task.State, "%s: the task succeeded, but it was expected to fail", description)
 	return task
 }
 
@@ -397,7 +398,7 @@ func (s *configMacOSSuite) pushTaskExpectingFailure(method string, params *exper
 // The expected_state is rebuilt per attempt, since a refused task leaves the state untouched but a
 // partially applied one does not.
 func (s *configMacOSSuite) pushTaskUntil(method string, params *experimentTaskParams,
-	applied func(backend.RemoteConfigStatePackage) bool, description string) {
+	applied func(daemon.RemoteConfigStatePackage) bool, description string) {
 	const (
 		attempts = 3
 		perTry   = 25 * time.Second
@@ -437,7 +438,7 @@ func pollUntil(timeout, interval time.Duration, done func() bool) bool {
 // waitForPackageState polls the daemon's /status until applied accepts the package state, and
 // reports whether it did. It is deliberately non-fatal: pushTaskUntil treats a timeout as a reason
 // to push again, not as a test failure.
-func (s *configMacOSSuite) waitForPackageState(applied func(backend.RemoteConfigStatePackage) bool, timeout time.Duration) bool {
+func (s *configMacOSSuite) waitForPackageState(applied func(daemon.RemoteConfigStatePackage) bool, timeout time.Duration) bool {
 	return pollUntil(timeout, 2*time.Second, func() bool {
 		// /status is read straight through rather than via packageState, whose require.Len would turn
 		// a transient read into a failure in the middle of a poll loop.
@@ -472,13 +473,13 @@ func (s *configMacOSSuite) startConfigExperimentRC(deploymentID string, fileOps 
 	s.pushInstallerConfig(deploymentID, fileOps)
 	s.pushTaskUntil("start_experiment_config",
 		&experimentTaskParams{Version: deploymentID, EncryptedSecrets: encryptedSecrets},
-		func(pkg backend.RemoteConfigStatePackage) bool { return pkg.ExperimentConfigVersion == deploymentID },
+		func(pkg daemon.RemoteConfigStatePackage) bool { return pkg.ExperimentConfigVersion == deploymentID },
 		"start_experiment_config "+deploymentID)
 }
 
 func (s *configMacOSSuite) promoteConfigExperimentRC() {
 	before := s.currentExpectedState()
-	s.pushTaskUntil("promote_experiment_config", nil, func(pkg backend.RemoteConfigStatePackage) bool {
+	s.pushTaskUntil("promote_experiment_config", nil, func(pkg daemon.RemoteConfigStatePackage) bool {
 		// The promoted experiment becomes the stable configuration, and nothing is left deployed.
 		return pkg.StableConfigVersion == before.ExperimentConfig && pkg.ExperimentConfigVersion == ""
 	}, "promote_experiment_config "+before.ExperimentConfig)
@@ -486,7 +487,7 @@ func (s *configMacOSSuite) promoteConfigExperimentRC() {
 
 func (s *configMacOSSuite) stopConfigExperimentRC() {
 	before := s.currentExpectedState()
-	s.pushTaskUntil("stop_experiment_config", nil, func(pkg backend.RemoteConfigStatePackage) bool {
+	s.pushTaskUntil("stop_experiment_config", nil, func(pkg daemon.RemoteConfigStatePackage) bool {
 		// A stop rolls the experiment back, so the stable configuration is the one it already was.
 		return pkg.StableConfigVersion == before.StableConfig && pkg.ExperimentConfigVersion == ""
 	}, "stop_experiment_config "+before.ExperimentConfig)
@@ -1059,7 +1060,7 @@ func (s *configMacOSSuite) TestConfigPromoteLifecycleMacOS() {
 	require.False(s.T(), s.etcExpResting(), "etc-exp should be a real directory during the experiment")
 	s.requireInstallerDaemon(installerDaemonExperimentLabel, installerDaemonLabel)
 	// installer-exp runs on etc-exp, whose config_id is the deployment.
-	require.True(s.T(), s.waitForPackageState(func(pkg backend.RemoteConfigStatePackage) bool {
+	require.True(s.T(), s.waitForPackageState(func(pkg daemon.RemoteConfigStatePackage) bool {
 		return pkg.RunningConfigVersion == deploymentID
 	}, 60*time.Second), "the experiment daemon should report the experiment as the running configuration")
 	s.requireSingleSupervisor()
@@ -1079,7 +1080,7 @@ func (s *configMacOSSuite) TestConfigPromoteLifecycleMacOS() {
 	require.NotEqual(s.T(), stableDaemonPID, s.jobPID(installerDaemonLabel), "the stable daemon should have been restarted")
 	require.False(s.T(), s.pathExists(experimentPlistPath(installerDaemonLabel)), "the experiment daemon's definition should be removed")
 	// The stable daemon now runs on the promoted configuration.
-	require.True(s.T(), s.waitForPackageState(func(pkg backend.RemoteConfigStatePackage) bool {
+	require.True(s.T(), s.waitForPackageState(func(pkg daemon.RemoteConfigStatePackage) bool {
 		return pkg.RunningConfigVersion == deploymentID
 	}, 60*time.Second), "the stable daemon should report the promoted configuration as running")
 	require.Equal(s.T(), deploymentID, s.packageState(s.readStatus()).StableConfigVersion,
@@ -1129,7 +1130,7 @@ func (s *configMacOSSuite) TestConfigStopRollbackMacOS() {
 	require.True(s.T(), s.etcExpResting(), "etc-exp should be a symlink again after the stop")
 	require.Equal(s.T(), initialStableConfigVersion, s.packageState(s.readStatus()).StableConfigVersion,
 		"stable_config_version must be back to its prior value after the stop")
-	require.True(s.T(), s.waitForPackageState(func(pkg backend.RemoteConfigStatePackage) bool {
+	require.True(s.T(), s.waitForPackageState(func(pkg daemon.RemoteConfigStatePackage) bool {
 		return pkg.RunningConfigVersion != deploymentID
 	}, 60*time.Second), "the stable daemon should report the stable configuration as running after the stop")
 	require.Equal(s.T(), stableFingerprint, s.stableConfigFingerprint(), "stop must leave the stable configuration untouched")
@@ -1918,7 +1919,7 @@ func (s *configMacOSSuite) TestStopEdgeCasesMacOS() {
 		s.requireInstallerDaemon(installerDaemonExperimentLabel, installerDaemonLabel)
 		s.requireSingleSupervisor()
 		// The experiment daemon has just been swapped in; wait for its own report before pushing.
-		require.True(s.T(), s.waitForPackageState(func(pkg backend.RemoteConfigStatePackage) bool {
+		require.True(s.T(), s.waitForPackageState(func(pkg daemon.RemoteConfigStatePackage) bool {
 			return pkg.ExperimentConfigVersion == deploymentID && pkg.RunningConfigVersion == deploymentID
 		}, 60*time.Second), "the experiment daemon should report the experiment as running")
 
