@@ -10,6 +10,9 @@ package fentry
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+
+	"github.com/cilium/ebpf/btf"
 
 	ddbtf "github.com/DataDog/datadog-agent/pkg/ebpf/btf"
 	ddfeatures "github.com/DataDog/datadog-agent/pkg/ebpf/features"
@@ -206,17 +209,9 @@ func enabledPrograms(c *config.Config, isClassificationSupported, natFromConntra
 	hasSendPage := util.HasTCPSendPage(kv)
 
 	if c.CollectTCPv4Conns || c.CollectTCPv6Conns {
-		// Count from the running kernel's BTF, which the fexit program is
-		// attached to and verified against. The CO-RE KernelTypes is usually
-		// the same spec, but it is a configured btf_path when one is set,
-		// which might not match the running kernel.
-		spec, err := ddbtf.GetKernelSpec()
+		n, err := vmlinuxFuncArgCount("tcp_recvmsg")
 		if err != nil {
-			return nil, fmt.Errorf("error loading kernel BTF: %w", err)
-		}
-		n, err := ddbtf.GetKernelFuncArgCount(spec, "tcp_recvmsg")
-		if err != nil {
-			return nil, fmt.Errorf("could not determine tcp_recvmsg signature: %w", err)
+			return nil, fmt.Errorf("%w: could not determine tcp_recvmsg signature: %w", ErrorUnsupported, err)
 		}
 		tcpRecvMsgProbe, err := selectTCPRecvMsgReturn(n)
 		if err != nil {
@@ -228,9 +223,9 @@ func enabledPrograms(c *config.Config, isClassificationSupported, natFromConntra
 		enableProgram(enabled, tcpCloseReturn)
 		enableProgram(enabled, tcpConnect)
 		enableProgram(enabled, tcpFinishConnect)
-		n, err = ddbtf.GetKernelFuncArgCount(spec, "inet_csk_accept")
+		n, err = vmlinuxFuncArgCount("inet_csk_accept")
 		if err != nil {
-			return nil, fmt.Errorf("could not determine inet_csk_accept signature: %w", err)
+			return nil, fmt.Errorf("%w: could not determine inet_csk_accept signature: %w", ErrorUnsupported, err)
 		}
 		inetCskAcceptProbe, err := selectInetCskAcceptReturn(n)
 		if err != nil {
@@ -275,7 +270,7 @@ func enabledPrograms(c *config.Config, isClassificationSupported, natFromConntra
 		enableProgram(enabled, udpDestroySock)
 		enableProgram(enabled, inetBind)
 		enableProgram(enabled, inetBindRet)
-		entry, exit, err := selectUDPRecvMsg("udp_recvmsg", kv,
+		entry, exit, err := selectUDPRecvMsg("udp_recvmsg", "", kv,
 			udpRecvMsgVariants{udpRecvMsg, udpRecvMsgReturn},
 			udpRecvMsgVariants{udpRecvMsgPre5190, udpRecvMsgPre5190Return})
 		if err != nil {
@@ -291,7 +286,7 @@ func enabledPrograms(c *config.Config, isClassificationSupported, natFromConntra
 		enableProgram(enabled, udpv6DestroySock)
 		enableProgram(enabled, inet6Bind)
 		enableProgram(enabled, inet6BindRet)
-		entry, exit, err := selectUDPRecvMsg("udpv6_recvmsg", kv,
+		entry, exit, err := selectUDPRecvMsg("udpv6_recvmsg", "ipv6", kv,
 			udpRecvMsgVariants{udpv6RecvMsg, udpv6RecvMsgReturn},
 			udpRecvMsgVariants{udpv6RecvMsgPre5190, udpv6RecvMsgPre5190Return})
 		if err != nil {
@@ -377,12 +372,17 @@ type udpRecvMsgVariants struct {
 
 // selectUDPRecvMsg picks the udp_recvmsg or udpv6_recvmsg programs matching the kernel's signature, given the
 // function's parameter count from the kernel BTF: 5.19 dropped the noblock argument, and distributions backport such
-// changes. When the BTF has no entry for the function (udpv6_recvmsg is in a module when IPv6 isn't built in), the
-// kernel version decides, as it did before.
-func selectUDPRecvMsg(funcName string, kv kernel.Version, current, pre5190 udpRecvMsgVariants) (string, string, error) {
-	n, err := kernelFuncArgCount(funcName)
+// changes. When the BTF has no entry for the function (udpv6_recvmsg is in the ipv6 module when IPv6 isn't built in,
+// and module BTF is searched too), the kernel version decides, as it did before. Any other lookup failure returns
+// ErrorUnsupported rather than deciding by version: it isn't evidence the function is missing, and the version-based
+// choice may pick a variant the kernel's signature rejects.
+func selectUDPRecvMsg(funcName, moduleName string, kv kernel.Version, current, pre5190 udpRecvMsgVariants) (string, string, error) {
+	n, err := kernelFuncArgCount(funcName, moduleName)
 	if err != nil {
-		log.Debugf("could not read %s from the kernel BTF, selecting its programs by kernel version: %s", funcName, err)
+		if !errors.Is(err, btf.ErrNotFound) {
+			return "", "", fmt.Errorf("%w: could not determine %s signature: %w", ErrorUnsupported, funcName, err)
+		}
+		log.Debugf("no BTF entry for %s, selecting its programs by kernel version: %s", funcName, err)
 		if kv < kernel.VersionCode(5, 19, 0) {
 			return pre5190.entry, pre5190.exit, nil
 		}
@@ -398,11 +398,48 @@ func selectUDPRecvMsg(funcName string, kv kernel.Version, current, pre5190 udpRe
 	}
 }
 
-// kernelFuncArgCount returns the parameter count of funcName in the running kernel's BTF.
-var kernelFuncArgCount = func(funcName string) (int, error) {
+// vmlinuxFuncArgCount returns the parameter count of funcName in the running kernel's vmlinux
+// BTF, which the fentry/fexit programs are attached to and verified against. The CO-RE
+// KernelTypes is usually the same spec, but it is a configured btf_path when one is set, which
+// might not match the running kernel. It is a var for mocking in tests.
+var vmlinuxFuncArgCount = func(funcName string) (int, error) {
 	spec, err := ddbtf.GetKernelSpec()
 	if err != nil {
 		return 0, err
 	}
 	return ddbtf.GetKernelFuncArgCount(spec, funcName)
+}
+
+// moduleFuncArgCount returns the parameter count of funcName in the named kernel module's BTF.
+// It is a var for mocking in tests.
+var moduleFuncArgCount = func(moduleName, funcName string) (int, error) {
+	spec, err := ddbtf.Cache().Module(moduleName)
+	if err != nil {
+		return 0, err
+	}
+	return ddbtf.GetKernelFuncArgCount(spec, funcName)
+}
+
+// kernelFuncArgCount returns the parameter count of funcName in the running kernel's BTF,
+// searching the vmlinux spec and then the named kernel module's ("" for none): a function can
+// live in a module's BTF (udpv6_recvmsg is in ipv6 when IPv6 isn't built into the kernel,
+// CONFIG_IPV6=m), which is what the fentry/fexit programs are attached to and verified against.
+// It is a var for mocking in tests.
+var kernelFuncArgCount = func(funcName, moduleName string) (int, error) {
+	n, err := vmlinuxFuncArgCount(funcName)
+	if err == nil || moduleName == "" || !errors.Is(err, btf.ErrNotFound) {
+		return n, err
+	}
+	moduleN, moduleErr := moduleFuncArgCount(moduleName, funcName)
+	switch {
+	case moduleErr == nil:
+		return moduleN, nil
+	case errors.Is(moduleErr, btf.ErrNotFound), errors.Is(moduleErr, fs.ErrNotExist):
+		// the function is in neither spec, or the module isn't loaded: report the vmlinux
+		// ErrNotFound so the caller decides by kernel version, as it did before this
+		// lookup existed
+		return n, err
+	default:
+		return 0, moduleErr
+	}
 }
