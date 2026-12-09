@@ -27,16 +27,18 @@ eBPF changes).
   `__get_tcp_failure`). So the `*_btf` readers in `sock.h`, `netns.h`, `skb.h` and `tracer/stats.h`
   must exist in every CO-RE object, gated by `COMPILE_CORE` only. The `handle_*_btf` wrappers in
   `tracer/stats.h` are also gated by `SOCK_PTR_IS_BTF`, which only `co-re/tracer-fentry.c` defines.
-  Choose the variant per call site: the kprobe, `raw_tracepoint` and socket-filter programs in
-  `tracer-fentry.c` keep probe reads.
+  Choose the variant per call site, not per object: the kprobe, `raw_tracepoint` and socket-filter
+  programs in `tracer-fentry.c` keep probe reads, while the kprobe CO-RE tracer's
+  `tp_btf/net_dev_queue` in `tracer.c` uses the `*_btf` readers.
 - **A wrong direct load fails at load time, not build time.** The verifier rejects the fentry tracer.
   With `network_config.allow_kprobe_fallback` (on by default), system-probe loads the kprobe tracer
   instead, so the mistake shows up only as lost performance; with it off, the network tracer fails to
   start. Load the fentry tracer on a real kernel to check.
 - **When only fentry paths change, prove the other objects didn't.** The kprobe tracer (prebuilt,
   runtime-compiled and CO-RE), the SK tracer and USM should disassemble identically
-  (`llvm-objdump -d`) before and after. Refactors that look neutral can still shuffle clang's stack
-  slots and branch order.
+  (`llvm-objdump -d`) before and after; a changed `*_btf` reader also changes the kprobe CO-RE
+  tracer's `tp_btf` program. Refactors that look neutral can still shuffle clang's stack slots and
+  branch order.
 
 ## Performance claims
 
