@@ -6,6 +6,7 @@
 package uptane
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 	"github.com/DataDog/go-tuf/data"
 	"github.com/DataDog/go-tuf/pkg/keys"
 	"github.com/DataDog/go-tuf/sign"
+	"github.com/DataDog/go-tuf/util"
 	"github.com/DataDog/go-tuf/verify"
 	"github.com/stretchr/testify/assert"
 
@@ -377,7 +379,7 @@ func TestConfigTargetsVersionSkipAccepted(t *testing.T) {
 	assert.NoError(t, err)
 	assertMetaVersion(t, state.ConfigState, "targets.json", 101)
 
-	repo = repo.withConfigTargetsVersion(158)
+	repo = repo.withConfigTargets(158, nil)
 	assert.NoError(t, client.Update(repo.toUpdate()))
 
 	state, err = client.State()
@@ -395,13 +397,73 @@ func TestConfigTargetsVersionDecreaseRejected(t *testing.T) {
 	assert.NoError(t, client.Update(repo.toUpdate()))
 
 	current := repo.configTargetsVersion
-	repo = repo.withConfigTargetsVersion(current - 1)
+	repo = repo.withConfigTargets(current-1, nil)
 	var lowVersion verify.ErrLowVersion
 	assert.ErrorAs(t, client.Update(repo.toUpdate()), &lowVersion)
 
 	state, err := client.State()
 	assert.NoError(t, err)
 	assertMetaVersion(t, state.ConfigState, "targets.json", uint64(current))
+}
+
+// TestConfigTargetsSameVersionDifferentContentAccepted asserts that a config
+// repository top-level targets with the same version but different content
+// replaces the stored one, as the snapshot lists its hash.
+func TestConfigTargetsSameVersionDifferentContentAccepted(t *testing.T) {
+	repo := newTestRepository(2, 1, nil, nil, nil)
+	ts := getTestTransactionalStore(t)
+	client, err := newTestClient(ts, newTestConfig(t, repo))
+	assert.NoError(t, err)
+	assert.NoError(t, client.Update(repo.toUpdate()))
+
+	state, err := client.State()
+	assert.NoError(t, err)
+	assertMetaVersion(t, state.ConfigState, "targets.json", 101)
+	oldHash := metaHash(repo.configTargets)
+	assert.Equal(t, oldHash, state.ConfigState["targets.json"].Hash)
+
+	_, target := generateTarget()
+	repo = repo.withConfigTargets(101, data.TargetFiles{"datadog/2/APM_SAMPLING/id/1": target})
+	newHash := metaHash(repo.configTargets)
+	assert.NotEqual(t, oldHash, newHash)
+	assert.NoError(t, client.Update(repo.toUpdate()))
+
+	state, err = client.State()
+	assert.NoError(t, err)
+	assertMetaVersion(t, state.ConfigState, "targets.json", 101)
+	assert.Equal(t, newHash, state.ConfigState["targets.json"].Hash)
+}
+
+// TestConfigTargetsSameVersionDifferentContentAcceptedAfterDCSwitch simulates a
+// switch to another DC: the destination, serves the next root versions, lower snapshot and timestamp versions, and the source DC top-level targets version with different content. The config repo targets key is the same for all DCs so it is not revoked
+func TestConfigTargetsSameVersionDifferentContentAcceptedAfterDCSwitch(t *testing.T) {
+	repo := newTestRepository(2, 1, nil, nil, nil)
+	ts := getTestTransactionalStore(t)
+	client, err := newTestClient(ts, newTestConfig(t, repo))
+	assert.NoError(t, err)
+	assert.NoError(t, client.Update(repo.toUpdate()))
+
+	state, err := client.State()
+	assert.NoError(t, err)
+	assert.Equal(t, uint64(1), state.ConfigRootVersion())
+	assert.Equal(t, uint64(1), state.DirectorRootVersion())
+	assertMetaVersion(t, state.ConfigState, "timestamp.json", 11)
+	assertMetaVersion(t, state.ConfigState, "snapshot.json", 1001)
+	assertMetaVersion(t, state.ConfigState, "targets.json", 101)
+	assert.Equal(t, metaHash(repo.configTargets), state.ConfigState["targets.json"].Hash)
+
+	_, target := generateTarget()
+	repo = repo.withDCSwitch(5, 101, data.TargetFiles{"datadog/2/APM_SAMPLING/id/1": target})
+	assert.NoError(t, client.Update(repo.toUpdate()))
+
+	state, err = client.State()
+	assert.NoError(t, err)
+	assert.Equal(t, uint64(2), state.ConfigRootVersion())
+	assert.Equal(t, uint64(2), state.DirectorRootVersion())
+	assertMetaVersion(t, state.ConfigState, "timestamp.json", 5)
+	assertMetaVersion(t, state.ConfigState, "snapshot.json", 5)
+	assertMetaVersion(t, state.ConfigState, "targets.json", 101)
+	assert.Equal(t, metaHash(repo.configTargets), state.ConfigState["targets.json"].Hash)
 }
 
 // TestKeyRotationRollback asserts that we can rotate signing keys to recover from a fast-forward attack
@@ -510,17 +572,56 @@ func (r testRepositories) incrementalChange(configTargetFiles data.TargetFiles, 
 	return r
 }
 
-// withConfigTargetsVersion re-signs the config repository top-level targets at
-// the given version, keeping the director repository unchanged.
-func (r testRepositories) withConfigTargetsVersion(version int64) testRepositories {
+// withConfigTargets re-signs the config repository top-level targets at the
+// given version with the given targets, keeping the director repository
+// unchanged. Like rc-signer, the snapshot lists the targets length and hashes.
+func (r testRepositories) withConfigTargets(version int64, targets data.TargetFiles) testRepositories {
 	r.configTimestampVersion++
 	r.configSnapshotVersion++
 	r.configTargetsVersion = version
+	return r.signConfigTargets(targets)
+}
 
-	r.configTargets = generateTargets(r.configTargetsKey, r.configTargetsVersion, nil, nil)
-	r.configSnapshot = generateSnapshot(r.snapshotOrgID, r.configSnapshotKey, r.configSnapshotVersion, r.configTargetsVersion, nil)
+// signConfigTargets signs the config repository top-level targets, snapshot
+// and timestamp at their current versions.
+func (r testRepositories) signConfigTargets(targets data.TargetFiles) testRepositories {
+	r.configTargets = generateTargets(r.configTargetsKey, r.configTargetsVersion, targets, nil)
+	targetsMeta, _ := util.GenerateSnapshotFileMeta(bytes.NewReader(r.configTargets), "sha256")
+	r.configSnapshot = generateSnapshotWithMeta(r.snapshotOrgID, r.configSnapshotKey, r.configSnapshotVersion, targetsMeta, nil)
 	r.configTimestamp = generateTimestamp(r.configTimestampKey, r.configTimestampVersion, r.configSnapshotVersion, r.configSnapshot, nil)
 	return r
+}
+
+// withDCSwitch serves the repositories of another DC, in the production key
+// layout: both roots go one version up and keep their root keys, the config
+// top-level targets key is shared by every DC, while the config snapshot and
+// timestamp keys and the director online key are per DC. The config snapshot
+// and timestamp are signed at snapshotVersion (rc-signer gives the timestamp
+// the snapshot version), and the config top-level targets at targetsVersion
+// with the given targets. The director repository is re-signed with no targets.
+func (r testRepositories) withDCSwitch(snapshotVersion int64, targetsVersion int64, targets data.TargetFiles) testRepositories {
+	r.configRootVersion++
+	r.configTimestampKey = generateKey()
+	r.configSnapshotKey = generateKey()
+	r.configRoot = generateRoot(r.configRootKey, r.configRootVersion, r.configTimestampKey, r.configTargetsKey, r.configSnapshotKey, nil, nil)
+	r.configTimestampVersion = snapshotVersion
+	r.configSnapshotVersion = snapshotVersion
+	r.configTargetsVersion = targetsVersion
+
+	r.directorRootVersion++
+	r.directorTimestampVersion++
+	r.directorTargetsVersion++
+	r.directorSnapshotVersion++
+	directorKey := generateKey()
+	r.directorTimestampKey = directorKey
+	r.directorTargetsKey = directorKey
+	r.directorSnapshotKey = directorKey
+	r.directorRoot = generateRoot(r.directorRootKey, r.directorRootVersion, r.directorTimestampKey, r.directorTargetsKey, r.directorSnapshotKey, nil, nil)
+	r.directorTargets = generateTargets(r.directorTargetsKey, r.directorTargetsVersion, nil, nil)
+	r.directorSnapshot = generateSnapshot(r.snapshotOrgID, r.directorSnapshotKey, r.directorSnapshotVersion, r.directorTargetsVersion, nil)
+	r.directorTimestamp = generateTimestamp(r.directorTimestampKey, r.directorTimestampVersion, r.directorSnapshotVersion, r.directorSnapshot, nil)
+
+	return r.signConfigTargets(targets)
 }
 
 func (r testRepositories) incrementalChangeWithKeyRotation(configTargetFiles data.TargetFiles, directorTargetFiles data.TargetFiles, targetFiles []*pbgo.File, version int64) testRepositories {
@@ -742,13 +843,17 @@ func generateTargets(key keys.Signer, version int64, targets data.TargetFiles, e
 }
 
 func generateSnapshot(orgID int, key keys.Signer, version int64, targetsVersion int64, expires *time.Time) []byte {
+	return generateSnapshotWithMeta(orgID, key, version, data.SnapshotFileMeta{Version: targetsVersion}, expires)
+}
+
+func generateSnapshotWithMeta(orgID int, key keys.Signer, version int64, targetsMeta data.SnapshotFileMeta, expires *time.Time) []byte {
 	meta := data.NewSnapshot()
 	meta.Expires = time.Now().Add(1 * time.Hour)
 	if expires != nil {
 		meta.Expires = *expires
 	}
 	meta.Version = version
-	meta.Meta["targets.json"] = data.SnapshotFileMeta{Version: targetsVersion}
+	meta.Meta["targets.json"] = targetsMeta
 
 	if orgID != 0 {
 		uuid := getTestOrgUUIDFromID(orgID)
