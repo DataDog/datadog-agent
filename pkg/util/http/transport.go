@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -60,6 +61,36 @@ func minTLSVersionFromConfig(cfg pkgconfigmodel.Reader) uint16 {
 	return min
 }
 
+// policyTLSCipherSuites lists the TLS 1.2 cipher suites the Agent offers on its
+// outbound connections: ECDHE key exchange with an AEAD cipher only. Go's default
+// list also offers ECDHE suites with AES-CBC and HMAC-SHA1, which are left out.
+// TLS 1.3 suites are not configurable in Go and are not affected.
+// In FIPS builds, Go further keeps only the FIPS-approved (AES-GCM) suites from this list.
+var policyTLSCipherSuites = []uint16{
+	tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+	tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+	tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+	tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+	tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
+	tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+}
+
+// TLSCipherSuites returns the TLS 1.2 cipher suites to set in the `CipherSuites`
+// field of a client `tls.Config`.
+//
+// If `allowLegacy` is true it returns nil, so Go's default list is used.
+func TLSCipherSuites(allowLegacy bool) []uint16 {
+	if allowLegacy {
+		return nil
+	}
+	return slices.Clone(policyTLSCipherSuites)
+}
+
+// tlsCipherSuitesFromConfig returns the TLS 1.2 cipher suites defined by the given config.
+func tlsCipherSuitesFromConfig(cfg pkgconfigmodel.Reader) []uint16 {
+	return TLSCipherSuites(cfg.GetBool("allow_legacy_tls_cipher_suites"))
+}
+
 // CreateHTTPTransport creates an *http.Transport for use in the agent
 func CreateHTTPTransport(cfg pkgconfigmodel.Reader, transportOptions ...func(*http.Transport)) *http.Transport {
 	// It’s OK to reuse the same file for all the http.Transport objects we create
@@ -82,6 +113,7 @@ func CreateHTTPTransport(cfg pkgconfigmodel.Reader, transportOptions ...func(*ht
 	}
 
 	tlsConfig.MinVersion = minTLSVersionFromConfig(cfg)
+	tlsConfig.CipherSuites = tlsCipherSuitesFromConfig(cfg)
 
 	// Most of the following timeouts are a copy of Golang http.DefaultTransport
 	// They are mostly used to act as safeguards in case we forget to add a general

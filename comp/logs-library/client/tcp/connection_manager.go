@@ -22,6 +22,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	"github.com/DataDog/datadog-agent/pkg/logs/status/statusinterface"
+	httputils "github.com/DataDog/datadog-agent/pkg/util/http"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -111,7 +112,8 @@ func (cm *ConnectionManager) NewConnection(ctx context.Context) (net.Conn, error
 
 		if cm.endpoint.UseSSL() {
 			sslConn := tls.Client(conn, &tls.Config{
-				ServerName: cm.endpoint.Host,
+				ServerName:   cm.endpoint.Host,
+				CipherSuites: httputils.TLSCipherSuites(cm.endpoint.AllowLegacyTLSCipherSuites()),
 			})
 			err = cm.handshakeWithTimeout(sslConn, connectionTimeout)
 			if err != nil {

@@ -6,12 +6,16 @@
 package tcp
 
 import (
+	"context"
+	"crypto/tls"
+	"errors"
 	"net"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/comp/logs-library/client"
 	"github.com/DataDog/datadog-agent/comp/logs-library/client/mock"
@@ -19,6 +23,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/logs/sources"
 	"github.com/DataDog/datadog-agent/pkg/logs/status/statusinterface"
 	"github.com/DataDog/datadog-agent/pkg/logs/util/testutils"
+	httputils "github.com/DataDog/datadog-agent/pkg/util/http"
 )
 
 func newConnectionManagerForAddr(addr net.Addr) *ConnectionManager {
@@ -88,4 +93,58 @@ func TestShouldResetDisabled(t *testing.T) {
 
 	assert.False(t, connManager.ShouldReset(time.Now().Add(-time.Duration(5)*time.Second)))
 	assert.False(t, connManager.ShouldReset(time.Now().Add(-time.Duration(20)*time.Second)))
+}
+
+func TestNewConnectionTLSCipherSuites(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer listener.Close()
+
+	offered := make(chan []uint16, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		// Record the ClientHello, then abort the handshake.
+		_ = tls.Server(conn, &tls.Config{
+			GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+				offered <- hello.CipherSuites
+				return nil, errors.New("ClientHello recorded")
+			},
+		}).Handshake()
+	}()
+
+	host, port := AddrToHostPort(listener.Addr())
+	endpoint := config.NewEndpoint("", "", host, port, config.EmptyPathPrefix, true)
+	connManager := NewConnectionManager(endpoint, statusinterface.NewStatusProviderMock())
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = connManager.NewConnection(ctx)
+	}()
+
+	var suites []uint16
+	select {
+	case suites = <-offered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no ClientHello received")
+	}
+	cancel()
+	<-done
+
+	var tls12Suites []uint16
+	for _, suite := range suites {
+		// TLS 1.3 suites (0x13xx) are not configurable and always offered.
+		if suite>>8 != 0x13 {
+			tls12Suites = append(tls12Suites, suite)
+		}
+	}
+	require.NotEmpty(t, tls12Suites)
+	assert.Subset(t, httputils.TLSCipherSuites(false), tls12Suites)
+	assert.NotContains(t, tls12Suites, tls.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA)
+	assert.NotContains(t, tls12Suites, tls.TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA)
 }

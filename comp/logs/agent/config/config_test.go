@@ -684,6 +684,31 @@ func (suite *ConfigTestSuite) TestMultipleTCPEndpointsInConf() {
 	suite.compareEndpoints(expectedEndpoints, endpoints)
 }
 
+func (suite *ConfigTestSuite) TestTCPEndpointsAllowLegacyTLSCipherSuites() {
+	suite.config.SetInTest("api_key", "123")
+	suite.config.SetInTest("logs_config.additional_endpoints", []map[string]interface{}{
+		{"api_key": "456", "host": "additional.endpoint", "port": 1234},
+	})
+	suite.config.SetInTest("multi_region_failover.enabled", true)
+	suite.config.SetInTest("multi_region_failover.dd_url", "mrf.endpoint:10516")
+	suite.config.SetInTest("multi_region_failover.api_key", "789")
+
+	endpoints, err := buildTCPEndpoints(suite.config, defaultLogsConfigKeys(suite.config), false)
+	suite.Require().NoError(err)
+	suite.Require().Len(endpoints.Endpoints, 3)
+	for _, e := range endpoints.Endpoints {
+		suite.False(e.AllowLegacyTLSCipherSuites(), e.Host)
+	}
+
+	suite.config.SetInTest("allow_legacy_tls_cipher_suites", true)
+	endpoints, err = buildTCPEndpoints(suite.config, defaultLogsConfigKeys(suite.config), false)
+	suite.Require().NoError(err)
+	suite.Require().Len(endpoints.Endpoints, 3)
+	for _, e := range endpoints.Endpoints {
+		suite.True(e.AllowLegacyTLSCipherSuites(), e.Host)
+	}
+}
+
 func (suite *ConfigTestSuite) TestEndpointsSetLogsDDUrl() {
 	expectedHost := "my-proxy"
 	expectedPort := 8888

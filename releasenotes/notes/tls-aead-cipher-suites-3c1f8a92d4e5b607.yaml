@@ -1,0 +1,27 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+upgrade:
+  - |
+    The Agent no longer offers the TLS 1.2 ECDHE AES-CBC cipher suites
+    (``TLS_ECDHE_*_WITH_AES_128_CBC_SHA`` and ``TLS_ECDHE_*_WITH_AES_256_CBC_SHA``)
+    on its outbound connections that use the shared HTTP transport, such as
+    the ones to the Datadog intake and to a proxy over HTTPS, nor on
+    logs connections in TCP mode. It offers only ECDHE suites with AES-GCM or
+    ChaCha20-Poly1305. TLS 1.3 connections are not affected.
+    If a proxy that inspects TLS traffic between the Agent and Datadog only
+    supports AES-CBC suites, the Agent fails to connect through it. To restore
+    the previous cipher suites, set ``allow_legacy_tls_cipher_suites: true``
+    in ``datadog.yaml`` or ``DD_ALLOW_LEGACY_TLS_CIPHER_SUITES=true``.
+security:
+  - |
+    The Agent offers only TLS 1.2 cipher suites with ECDHE key exchange and
+    AES-GCM or ChaCha20-Poly1305 encryption on its outbound connections that
+    use the shared HTTP transport and on logs connections in TCP mode. The new
+    ``allow_legacy_tls_cipher_suites`` setting restores Go's default list,
+    which also includes ECDHE AES-CBC suites with HMAC-SHA1.

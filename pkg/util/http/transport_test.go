@@ -6,8 +6,11 @@
 package http
 
 import (
+	"crypto/fips140"
 	"crypto/tls"
 	"net/http"
+	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -268,4 +271,86 @@ func TestMinTLSVersionFromConfig(t *testing.T) {
 				require.Equal(t, test.expect, got)
 			})
 	}
+}
+
+func TestTLSCipherSuites(t *testing.T) {
+	assert.ElementsMatch(t, []uint16{
+		tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+		tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+		tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+		tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+		tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
+		tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+	}, TLSCipherSuites(false))
+	assert.Nil(t, TLSCipherSuites(true))
+
+	// callers must not be able to change the shared list
+	suites := TLSCipherSuites(false)
+	suites[0] = tls.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA
+	assert.NotContains(t, TLSCipherSuites(false), tls.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA)
+}
+
+func TestCreateHTTPTransportCipherSuites(t *testing.T) {
+	c := configmock.New(t)
+	assert.Equal(t, TLSCipherSuites(false), CreateHTTPTransport(c).TLSClientConfig.CipherSuites)
+
+	c.SetInTest("allow_legacy_tls_cipher_suites", true)
+	assert.Nil(t, CreateHTTPTransport(c).TLSClientConfig.CipherSuites)
+}
+
+// offeredTLS12CipherSuites returns the TLS 1.0-1.2 cipher suites in the ClientHello
+// that the transport sends to a TLS server.
+func offeredTLS12CipherSuites(t *testing.T, transport *http.Transport) []uint16 {
+	offered := make(chan []uint16, 1)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	server.TLS = &tls.Config{
+		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+			select {
+			case offered <- slices.Clone(hello.CipherSuites):
+			default:
+			}
+			return nil, nil
+		},
+	}
+	server.StartTLS()
+	defer server.Close()
+
+	transport.TLSClientConfig.InsecureSkipVerify = true
+	resp, err := (&http.Client{Transport: transport}).Get(server.URL)
+	require.NoError(t, err)
+	resp.Body.Close()
+
+	// TLS 1.3 suites (0x13xx) are not configurable and always offered.
+	return slices.DeleteFunc(<-offered, func(id uint16) bool { return id>>8 == 0x13 })
+}
+
+func TestCreateHTTPTransportOfferedCipherSuites(t *testing.T) {
+	cbcSuites := []uint16{
+		tls.TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA,
+		tls.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA,
+		tls.TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA,
+		tls.TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,
+		tls.TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256,
+		tls.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256,
+	}
+
+	t.Run("default", func(t *testing.T) {
+		c := configmock.New(t)
+		offered := offeredTLS12CipherSuites(t, CreateHTTPTransport(c))
+		require.NotEmpty(t, offered)
+		assert.Subset(t, TLSCipherSuites(false), offered)
+		for _, suite := range cbcSuites {
+			assert.NotContains(t, offered, suite, tls.CipherSuiteName(suite))
+		}
+	})
+
+	t.Run("allow_legacy_tls_cipher_suites", func(t *testing.T) {
+		if fips140.Enabled() {
+			t.Skip("FIPS mode never offers the AES-CBC-SHA suites")
+		}
+		c := configmock.New(t)
+		c.SetInTest("allow_legacy_tls_cipher_suites", true)
+		offered := offeredTLS12CipherSuites(t, CreateHTTPTransport(c))
+		assert.Contains(t, offered, tls.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA)
+	})
 }
