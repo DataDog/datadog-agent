@@ -814,3 +814,47 @@ fn staging_dir_is_left_alone_when_only_the_path_is_set() {
             .is_file()
     );
 }
+
+/// With only `DD_PM_CLEANUP_DIR` set and no token, a surviving process-group member must not delay
+/// shutdown for the group-exit deadline; the daemon logs the missing token and exits at once.
+#[cfg(unix)]
+#[test]
+fn staging_path_without_token_does_not_wait_for_surviving_member() {
+    let env = TestEnv::new().with_process("staging_leader");
+    let staging = make_staging_dir(&env);
+    let staging_str = staging.display().to_string();
+    let mut procmgr = env
+        .with_daemon_env(&[("DD_PM_CLEANUP_DIR", staging_str.as_str())])
+        .start();
+    procmgr.assert_process_state_within("staging_leader", ProcessExpect::Exited);
+    wait_for_file(&procmgr.env_root().join("staging-member-ready"));
+
+    let status = procmgr.stop_daemon();
+    assert_eq!(
+        status.code(),
+        Some(0),
+        "daemon should exit cleanly: {status:?}"
+    );
+    procmgr.assert_daemon_log_line_contains(&["no cleanup token", staging_str.as_str()]);
+    assert_eq!(
+        procmgr
+            .daemon()
+            .count_log_matches("staging cleanup waiting"),
+        0,
+        "missing token must not trigger the group-exit wait"
+    );
+    assert!(
+        staging.exists(),
+        "without DD_PM_CLEANUP_TOKEN the staging directory must stay in place"
+    );
+    release_member(&procmgr);
+    let record = procmgr.env_root().join("staging-member-record");
+    wait_for_file(&record);
+    assert_eq!(
+        std::fs::read_to_string(&record)
+            .expect("the member's record should be readable")
+            .trim(),
+        "present",
+        "the member should still see the staging directory"
+    );
+}

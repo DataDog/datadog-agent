@@ -48,8 +48,8 @@ pub(crate) fn staging_cleanup_requested() -> bool {
 
 /// Windows has no process groups to wait for, so there is nothing to hold cleanup back.
 #[cfg(not(unix))]
-pub(crate) fn process_groups_exited(_pids: &[u32]) -> bool {
-    true
+pub(crate) fn remaining_process_groups(_pids: &[u32]) -> Vec<u32> {
+    Vec::new()
 }
 
 /// Windows has no process groups, so the ledger records nothing and shutdown waits on nothing.

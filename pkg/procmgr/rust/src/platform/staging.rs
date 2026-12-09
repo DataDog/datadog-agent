@@ -48,10 +48,12 @@ const STAGING_MAX_HELD_ENTRIES: usize = 16_384;
 /// period. The removal keeps running on its helper thread, which the process exit ends.
 const STAGING_CLEANUP_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Whether the entrypoint asked for staging cleanup, by setting `DD_PM_CLEANUP_DIR`. The token is
-/// checked later, by the removal itself.
+/// Whether the entrypoint asked for staging cleanup by setting both `DD_PM_CLEANUP_DIR` and
+/// `DD_PM_CLEANUP_TOKEN` to non-empty UTF-8 values. The token's format and match against the
+/// directory are checked later, by the removal itself.
 pub(crate) fn staging_cleanup_requested() -> bool {
-    std::env::var_os("DD_PM_CLEANUP_DIR").is_some_and(|raw| !raw.is_empty())
+    std::env::var("DD_PM_CLEANUP_DIR").is_ok_and(|raw| !raw.is_empty())
+        && std::env::var("DD_PM_CLEANUP_TOKEN").is_ok_and(|token| !token.is_empty())
 }
 
 /// Remove `DD_PM_CLEANUP_DIR` after the children have stopped. The entrypoint sets it,
@@ -64,12 +66,15 @@ pub fn remove_startup_staging_dir() {
         return;
     }
     let path = Path::new(&raw);
-    let Ok(token) = std::env::var("DD_PM_CLEANUP_TOKEN") else {
-        log::warn!(
-            "not removing DD_PM_CLEANUP_DIR {}: no cleanup token",
-            path.display()
-        );
-        return;
+    let token = match std::env::var("DD_PM_CLEANUP_TOKEN") {
+        Ok(token) if !token.is_empty() => token,
+        _ => {
+            log::warn!(
+                "not removing DD_PM_CLEANUP_DIR {}: no cleanup token",
+                path.display()
+            );
+            return;
+        }
     };
     if let Err(err) = remove_checked_staging_dir(path, &token) {
         log::warn!(
