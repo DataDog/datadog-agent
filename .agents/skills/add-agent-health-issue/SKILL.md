@@ -95,6 +95,10 @@ Tie the tests to the chosen path: a **built-in or template-only module** needs `
 
 The runner only runs when `health_platform.enabled` is true.
 
+## Step 7: QA
+
+When the PR build exists, run `/fr:verify-agent-health-issue` from the `fr` plugin. It runs the staging QA from [QA: Verify Each Hop](https://datadoghq.atlassian.net/wiki/spaces/~712020a8f446c3e04945b6b2e7083f203d1f50/pages/7445480972/QA+Verify+Each+Hop): it reads the issue back on the served surfaces, then tests the lifecycle, false positives and false negatives, and the AI prompt. Pass it this PR's CI pipeline id, so the test environment installs your build. It writes Artifact A for this PR. Step 6 proves the code builds and its tests pass; QA proves the issue is served, calibrated and fixable.
+
 ## Worked example
 
 Request: *"Report a periodic Agent Health issue when the Agent cannot write to its logs directory on this node."*
@@ -115,6 +119,7 @@ Request: *"Report a periodic Agent Health issue when the Agent cannot write to i
 - [ ] If you added a package, it has its `BUILD.bazel` targets (`bazel run //:gazelle`, or `dda inv tidy` with `bazel` on PATH); bundle lifecycle re-run if registration changed.
 - [ ] dd-source catalog template added for the `issue_type` — or, if you lack dd-source access, a follow-up filed/linked (see Report back).
 - [ ] AGENTS.md "Code review checklist for AI agents" walked.
+- [ ] QA run with `/fr:verify-agent-health-issue`; Artifact A attached to this PR.
 
 ## Report back
 
