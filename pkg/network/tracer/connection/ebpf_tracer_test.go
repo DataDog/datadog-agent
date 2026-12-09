@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"maps"
 	"testing"
+	"time"
 	"unsafe"
 
 	manager "github.com/DataDog/ebpf-manager"
@@ -416,4 +417,61 @@ func TestConntrackNATMapUnsharedBeforeKprobeFallback(t *testing.T) {
 			assert.Equal(t, tt.wantType, tracerType)
 		})
 	}
+}
+
+// tcpStatsFallbackLen returns the number of tcp_stats_fallback entries according to tcp_stats_fallback_len: eBPF's
+// count minus userspace's.
+func tcpStatsFallbackLen(t *testing.T, fallbackLen *ebpf.Map) int64 {
+	var counts [2]int64
+	for i := range counts {
+		idx := uint32(i)
+		require.NoError(t, fallbackLen.Lookup(&idx, &counts[i]))
+	}
+	return counts[0] - counts[1]
+}
+
+func TestReconcileTCPStatsFallback(t *testing.T) {
+	fallback, err := ebpf.NewMap(&ebpf.MapSpec{
+		Type:       ebpf.Hash,
+		KeySize:    uint32(unsafe.Sizeof(netebpf.ConnTuple{})),
+		ValueSize:  uint32(unsafe.Sizeof(netebpf.TCPStatsFallback{})),
+		MaxEntries: 8,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { fallback.Close() })
+	fallbackLen, err := ebpf.NewMap(&ebpf.MapSpec{Type: ebpf.Array, KeySize: 4, ValueSize: 8, MaxEntries: 2})
+	require.NoError(t, err)
+	t.Cleanup(func() { fallbackLen.Close() })
+
+	const ttl = time.Minute
+	now, err := ddebpf.NowNanoseconds()
+	require.NoError(t, err)
+	stale := netebpf.ConnTuple{Sport: 1, Dport: 9}
+	fresh := netebpf.ConnTuple{Sport: 2, Dport: 9}
+	require.NoError(t, fallback.Put(&stale, &netebpf.TCPStatsFallback{Updated: uint64(now - 2*ttl.Nanoseconds())}))
+	require.NoError(t, fallback.Put(&fresh, &netebpf.TCPStatsFallback{Updated: uint64(now)}))
+	// eBPF counts its two inserts.
+	bpfIdx := uint32(0)
+	require.NoError(t, fallbackLen.Put(&bpfIdx, int64(2)))
+
+	deleted, left, err := reconcileTCPStatsFallback(fallback, fallbackLen, ttl)
+	require.NoError(t, err)
+	assert.Equal(t, 1, deleted)
+	assert.Equal(t, int64(1), left, "entries left, reported by the tcp_stats_fallback_entries gauge")
+	var val netebpf.TCPStatsFallback
+	assert.ErrorIs(t, fallback.Lookup(&stale, &val), ebpf.ErrKeyNotExist, "idle entry not expired")
+	assert.NoError(t, fallback.Lookup(&fresh, &val), "recently written entry expired")
+	assert.Equal(t, int64(1), tcpStatsFallbackLen(t, fallbackLen), "count doesn't match the entries left")
+
+	// eBPF's own count is never written by userspace: an eBPF delete racing the scan stays counted exactly.
+	// Once the last entry is gone the count must be 0, so the eBPF paths stop checking the map.
+	require.NoError(t, fallback.Put(&fresh, &netebpf.TCPStatsFallback{Updated: uint64(now - 2*ttl.Nanoseconds())}))
+	deleted, left, err = reconcileTCPStatsFallback(fallback, fallbackLen, ttl)
+	require.NoError(t, err)
+	assert.Equal(t, 1, deleted)
+	assert.Equal(t, int64(0), left)
+	assert.Equal(t, int64(0), tcpStatsFallbackLen(t, fallbackLen))
+	var bpfCount int64
+	require.NoError(t, fallbackLen.Lookup(&bpfIdx, &bpfCount))
+	assert.Equal(t, int64(2), bpfCount, "userspace wrote eBPF's count")
 }

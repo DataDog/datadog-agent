@@ -19,6 +19,10 @@ type TCPEventStats struct {
 	Recovery_count uint32
 	Probe0_count   uint32
 }
+type TCPNoPIDStats struct {
+	Retransmits uint32
+	Events      TCPEventStats
+}
 type TCPStats struct {
 	Rtt               uint32
 	Rtt_var           uint32
@@ -52,6 +56,14 @@ type Conn struct {
 	Tup        ConnTuple
 	Tcp_stats  TCPStats
 	Conn_stats ConnStats
+}
+type ConnStatsEntry struct {
+	Tcp_stats  TCPStats
+	Conn_stats ConnStats
+}
+type TCPStatsFallback struct {
+	Stats   TCPStats
+	Updated uint64
 }
 type SkpConn struct {
 	Sk  uint64
