@@ -13,12 +13,13 @@ path = "lib.rs"
 # Direct dependencies of rc-x509-ffi, built with rc-crypto's non-FIPS AWS-LC
 # backend. The x509 client is not built into FIPS-flavor Agents yet.
 #
-# Pinned to the libdd-rc release commit (v0.2.0-2026-12-09.6eda38d). Keep the
-# rev in sync with the libdd_rc_source pin in libdd_rc.MODULE.bazel.
+# The crates.io versions released from LIBDD_RC_COMMIT in libdd_rc.MODULE.bazel
+# (v0.2.0-2026-12-09.6eda38d), pinned exactly: rc-x509-ffi is built from that
+# commit's source archive against these crates, so they must match it.
 [dependencies]
 futures = "0.3.32"
-rc-x509-client = { git = "https://github.com/DataDog/libdd-rc", rev = "6eda38d2b2ff8a166a8f5519dac81ae856286dcd", default-features = false, features = ["non-fips"] }
-rc-x509-proto = { git = "https://github.com/DataDog/libdd-rc", rev = "6eda38d2b2ff8a166a8f5519dac81ae856286dcd" }
+rc-x509-client = { version = "=0.6.0", default-features = false, features = ["non-fips"] }
+rc-x509-proto = "=0.6.0"
 tokio = { version = "1.52.3", features = ["macros", "parking_lot", "rt", "sync", "time"] }
 tokio-stream = "0.1.18"
 tokio-util = "0.7.18"

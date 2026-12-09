@@ -987,7 +987,8 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 [[package]]
 name = "rc-crypto"
 version = "0.2.0"
-source = "git+https://github.com/DataDog/libdd-rc?rev=6eda38d2b2ff8a166a8f5519dac81ae856286dcd#6eda38d2b2ff8a166a8f5519dac81ae856286dcd"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c506bf81a5d462f7ec5c5faf33dbe1f29588bee12dcc7831a4a6a7307d46a0dd"
 dependencies = [
  "aws-lc-rs",
  "bytes",
@@ -1006,7 +1007,8 @@ dependencies = [
 [[package]]
 name = "rc-x509-client"
 version = "0.6.0"
-source = "git+https://github.com/DataDog/libdd-rc?rev=6eda38d2b2ff8a166a8f5519dac81ae856286dcd#6eda38d2b2ff8a166a8f5519dac81ae856286dcd"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2eb6c275de725352acd4d68a1e08d1a3d143be2429cd450cad010542b8e7f54c"
 dependencies = [
  "futures",
  "hashbrown 0.17.1",
@@ -1026,7 +1028,8 @@ dependencies = [
 [[package]]
 name = "rc-x509-proto"
 version = "0.6.0"
-source = "git+https://github.com/DataDog/libdd-rc?rev=6eda38d2b2ff8a166a8f5519dac81ae856286dcd#6eda38d2b2ff8a166a8f5519dac81ae856286dcd"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dcd5cefcabe5b980b0f14cf257e7ad4ddf448763421238785c34ea60ccf10a25"
 dependencies = [
  "bytes",
  "glob",
@@ -1042,7 +1045,8 @@ dependencies = [
 [[package]]
 name = "rc-x509-proto-helpers"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/libdd-rc?rev=6eda38d2b2ff8a166a8f5519dac81ae856286dcd#6eda38d2b2ff8a166a8f5519dac81ae856286dcd"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0898c77206ebf22547a7c8a055393783e550ed12f53d2874a01be67da187ceb3"
 dependencies = [
  "rc-crypto",
  "rc-x509-proto",
@@ -1054,7 +1058,8 @@ dependencies = [
 [[package]]
 name = "rc-x509-roots"
 version = "2.0.0"
-source = "git+https://github.com/DataDog/libdd-rc?rev=6eda38d2b2ff8a166a8f5519dac81ae856286dcd#6eda38d2b2ff8a166a8f5519dac81ae856286dcd"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "12c772397b99d96db40310280d44a5acf2909f3a9fb721bf143669cebadb8dda"
 dependencies = [
  "rc-crypto",
 ]
@@ -1062,7 +1067,8 @@ dependencies = [
 [[package]]
 name = "rc-x509-trust"
 version = "0.4.0"
-source = "git+https://github.com/DataDog/libdd-rc?rev=6eda38d2b2ff8a166a8f5519dac81ae856286dcd#6eda38d2b2ff8a166a8f5519dac81ae856286dcd"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f472b8f8e97b9d73474aa5cc9e3ddd6507e559595d2f1a5baff8812dbde32be9"
 dependencies = [
  "bytes",
  "mini-moka",
