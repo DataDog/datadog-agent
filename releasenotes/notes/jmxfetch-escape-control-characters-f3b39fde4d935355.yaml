@@ -8,8 +8,9 @@
 ---
 fixes:
   - |
-    Control characters other than tab and newline in Agent log messages, such
-    as terminal escape sequences and carriage returns, and bidirectional
-    formatting characters are now written as ``\uXXXX`` escapes in log files,
-    console and syslog output. This includes JMXFetch output and the output of
-    the ``agent jmx`` and ``agent check`` commands for JMX checks.
+    Control characters in Agent log messages, such as terminal escape
+    sequences and carriage returns, and bidirectional formatting characters
+    are now written as ``\uXXXX`` escapes in log files, console and syslog
+    output. This includes JMXFetch output and the output of the ``agent jmx``
+    and ``agent check`` commands for JMX checks. Tabs, newlines and carriage
+    returns that end a line are kept.

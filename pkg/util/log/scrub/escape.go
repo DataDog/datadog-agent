@@ -5,55 +5,53 @@
 
 package scrub
 
-import "unicode/utf8"
+import (
+	"fmt"
+	"unicode"
+	"unicode/utf8"
+)
 
-// EscapeControlChars rewrites C0 controls other than tab and newline, DEL, C1 controls and
-// bidirectional formatting characters as \uXXXX, so displaying the text can neither drive a
-// terminal nor reorder it. \uXXXX is a valid JSON escape, so escaped JSON stays parseable.
-// Bytes that are not valid UTF-8 are left unchanged: text in a legacy code page such as
+// EscapeControlChars rewrites control characters other than tab, newline and a carriage return
+// that ends a line, and bidirectional formatting characters, as \uXXXX, so displaying the text can
+// neither drive a terminal nor reorder it. \uXXXX is a valid JSON escape, so escaped JSON stays
+// parseable. Bytes that are not valid UTF-8 are left unchanged: text in a legacy code page such as
 // Windows-1252 uses 0x80-0x9f for printable characters.
 func EscapeControlChars(s string) string {
-	start := plainASCIIPrefix(s)
-	if start == len(s) {
+	if isPlainASCII(s) {
 		return s
 	}
-	return escapeControlChars(s, start)
-}
-
-// plainASCIIPrefix returns the length of the prefix of s holding only printable ASCII, tab and newline.
-func plainASCIIPrefix(s string) int {
-	for i := 0; i < len(s); i++ {
-		if c := s[i]; (c < 0x20 && c != '\t' && c != '\n') || c >= 0x7f {
-			return i
-		}
-	}
-	return len(s)
-}
-
-// escapeControlChars escapes s from byte offset start, which must begin a character.
-func escapeControlChars(s string, start int) string {
-	const hex = "0123456789abcdef"
 	var buf []byte
 	last := 0
-	for i := start; i < len(s); {
-		r, size := rune(s[i]), 1
-		if r >= utf8.RuneSelf {
-			r, size = utf8.DecodeRuneInString(s[i:])
-		}
-		switch {
-		case r < 0x20 && r != '\t' && r != '\n', r >= 0x7f && r <= 0x9f,
-			r == 0x061c, r == 0x200e, r == 0x200f, r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
-			if buf == nil {
-				buf = make([]byte, 0, len(s)+16)
+	for i, r := range s {
+		if r < utf8.RuneSelf {
+			if (r >= 0x20 && r != 0x7f) || isLineSpace(s, i) {
+				continue
 			}
-			buf = append(buf, s[last:i]...)
-			buf = append(buf, '\\', 'u', hex[r>>12&0xf], hex[r>>8&0xf], hex[r>>4&0xf], hex[r&0xf])
-			last = i + size
+		} else if !unicode.IsControl(r) && !unicode.Is(unicode.Bidi_Control, r) {
+			continue
 		}
-		i += size
+		buf = append(buf, s[last:i]...)
+		buf = fmt.Appendf(buf, `\u%04x`, r)
+		last = i + utf8.RuneLen(r)
 	}
 	if buf == nil {
 		return s
 	}
 	return string(append(buf, s[last:]...))
+}
+
+// isPlainASCII reports whether s holds only printable ASCII, tabs and line endings.
+func isPlainASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; (c < 0x20 || c >= 0x7f) && !isLineSpace(s, i) {
+			return false
+		}
+	}
+	return true
+}
+
+// isLineSpace reports whether s[i] is a tab, a newline, or a carriage return followed by a newline.
+func isLineSpace(s string, i int) bool {
+	c := s[i]
+	return c == '\t' || c == '\n' || (c == '\r' && i+1 < len(s) && s[i+1] == '\n')
 }
