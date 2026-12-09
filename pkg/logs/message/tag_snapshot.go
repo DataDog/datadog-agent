@@ -25,7 +25,11 @@ type TagSnapshot struct {
 	dynamic        []string
 
 	cache atomic.Pointer[any]
+	// transportLen is the TransportTagsLen share of these tags once the source's tag filter is resolved.
+	transportLen atomic.Pointer[tagsLen]
 }
+
+type tagsLen struct{ n, count int }
 
 func newTagSnapshot(source *sources.LogSource, static, dynamic []string) *TagSnapshot {
 	return &TagSnapshot{

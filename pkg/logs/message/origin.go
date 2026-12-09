@@ -103,6 +103,58 @@ func (o *Origin) TransportTags() []string {
 	return f.Keep(o.tagsToStringArray())
 }
 
+// TransportTagsLen returns len(strings.Join(o.TransportTags(), ",")) with each tag measured by tagLen, without
+// allocating. The snapshot's share is cached on it, so tagLen must be the same on every call.
+func (o *Origin) TransportTagsLen(tagLen func(string) int) int {
+	if o == nil || o.LogSource == nil {
+		return 0
+	}
+	f, resolved := o.LogSource.TagFilter()
+	var total tagsLen
+	if shared, messageTags, _, ok := o.TagSnapshot(); ok {
+		if c := shared.transportLen.Load(); c != nil {
+			total = *c
+		} else {
+			total = sharedTagsLen(f, tagLen, shared.sourceCategory, shared.static, shared.dynamic, shared.configTags)
+			if resolved {
+				cached := total
+				shared.transportLen.Store(&cached)
+			}
+		}
+		total.add(f, tagLen, messageTags)
+	} else {
+		total = sharedTagsLen(f, tagLen, o.LogSource.Config.SourceCategory, o.tags, o.LogSource.Config.Tags)
+	}
+	if total.count > 1 {
+		total.n += total.count - 1
+	}
+	return total.n
+}
+
+func sharedTagsLen(f sources.TagFilter, tagLen func(string) int, sourceCategory string, groups ...[]string) tagsLen {
+	var l tagsLen
+	for _, g := range groups {
+		l.add(f, tagLen, g)
+	}
+	if sourceCategory != "" && (f == nil || f.RetainsTag("sourcecategory", sourceCategory)) {
+		l.n += tagLen("sourcecategory:") + tagLen(sourceCategory)
+		l.count++
+	}
+	return l
+}
+
+func (l *tagsLen) add(f sources.TagFilter, tagLen func(string) int, tags []string) {
+	for _, t := range tags {
+		if f != nil {
+			if key, value, ok := strings.Cut(t, ":"); ok && !f.RetainsTag(key, value) {
+				continue
+			}
+		}
+		l.n += tagLen(t)
+		l.count++
+	}
+}
+
 // TagsPayload returns the raw tag payload of the origin.
 func (o *Origin) TagsPayload(processingTags []string) []byte {
 	return o.tagsPayload(nil, processingTags)

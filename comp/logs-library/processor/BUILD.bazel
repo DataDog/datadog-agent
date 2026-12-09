@@ -11,6 +11,7 @@ go_library(
         "processor.go",
         "proto.go",
         "raw.go",
+        "sent_size.go",
         "sync_processor.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/comp/logs-library/processor",
@@ -36,6 +37,7 @@ dd_agent_go_test(
     srcs = [
         "encoder_test.go",
         "processor_test.go",
+        "sent_size_test.go",
         "sync_processor_test.go",
         "transport_tags_test.go",
     ],
