@@ -8,6 +8,8 @@ go_library(
         "test_progs.go",
         "toolchains.go",
     ],
+    # Force the SDK extension's schema validation for focused Go test builds too.
+    data = ["@dyninst_go_sdks//:toolchains.json"],
     embedsrcs = ["toolchains.json"],
     importpath = "github.com/DataDog/datadog-agent/pkg/dyninst/testprogs",
     tags = ["manual"],

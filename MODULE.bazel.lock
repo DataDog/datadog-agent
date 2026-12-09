@@ -893,6 +893,100 @@
         ]
       }
     },
+    "//deps/dyninst_go_sdks:extension.bzl%dyninst_go_sdks": {
+      "sdks": {
+        "go1.23.11": {
+          "darwin_amd64": [
+            "go1.23.11.darwin-amd64.tar.gz",
+            "804538b068ebf449789e060d221c7be94d92d5f3e86842071cc70148d677f84d"
+          ],
+          "darwin_arm64": [
+            "go1.23.11.darwin-arm64.tar.gz",
+            "d3c2c69a79eb3e2a06e5d8bbca692c9166b27421f7251ccbafcada0ba35a05ee"
+          ],
+          "linux_amd64": [
+            "go1.23.11.linux-amd64.tar.gz",
+            "80899df77459e0b551d2eb8800ad6eb47023b99cccbf8129e7b5786770b948c5"
+          ],
+          "linux_arm64": [
+            "go1.23.11.linux-arm64.tar.gz",
+            "1085c6ff805ec1f4893fa92013d16e58f74aeac830b1b9919b6908f3ed1a85c5"
+          ]
+        },
+        "go1.24.3": {
+          "darwin_amd64": [
+            "go1.24.3.darwin-amd64.tar.gz",
+            "13e6fe3fcf65689d77d40e633de1e31c6febbdbcb846eb05fc2434ed2213e92b"
+          ],
+          "darwin_arm64": [
+            "go1.24.3.darwin-arm64.tar.gz",
+            "64a3fa22142f627e78fac3018ce3d4aeace68b743eff0afda8aae0411df5e4fb"
+          ],
+          "linux_amd64": [
+            "go1.24.3.linux-amd64.tar.gz",
+            "3333f6ea53afa971e9078895eaa4ac7204a8c6b5c68c10e6bc9a33e8e391bdd8"
+          ],
+          "linux_arm64": [
+            "go1.24.3.linux-arm64.tar.gz",
+            "a463cb59382bd7ae7d8f4c68846e73c4d589f223c589ac76871b66811ded7836"
+          ]
+        },
+        "go1.25.0": {
+          "darwin_amd64": [
+            "go1.25.0.darwin-amd64.tar.gz",
+            "5bd60e823037062c2307c71e8111809865116714d6f6b410597cf5075dfd80ef"
+          ],
+          "darwin_arm64": [
+            "go1.25.0.darwin-arm64.tar.gz",
+            "544932844156d8172f7a28f77f2ac9c15a23046698b6243f633b0a0b00c0749c"
+          ],
+          "linux_amd64": [
+            "go1.25.0.linux-amd64.tar.gz",
+            "2852af0cb20a13139b3448992e69b868e50ed0f8a1e5940ee1de9e19a123b613"
+          ],
+          "linux_arm64": [
+            "go1.25.0.linux-arm64.tar.gz",
+            "05de75d6994a2783699815ee553bd5a9327d8b79991de36e38b66862782f54ae"
+          ]
+        },
+        "go1.26rc1": {
+          "darwin_amd64": [
+            "go1.26rc1.darwin-amd64.tar.gz",
+            "c76b80ef28866b653f94525c79425e8dd19b9afbca54fffa7e02ecb1c49d465b"
+          ],
+          "darwin_arm64": [
+            "go1.26rc1.darwin-arm64.tar.gz",
+            "f5b40648e5a1a6d1b078628d63f1feb928b76d8f43b78166532c03f53715ff4d"
+          ],
+          "linux_amd64": [
+            "go1.26rc1.linux-amd64.tar.gz",
+            "b395b5d51d45cf2a19e61855edd7bafaa2dfeaafaf8d9649cb3262fd8b81a96a"
+          ],
+          "linux_arm64": [
+            "go1.26rc1.linux-arm64.tar.gz",
+            "b254925e2bc55467595e9d9b15a4f61a9102d763a92a972c853e471f0e8365a9"
+          ]
+        },
+        "go1.27.3": {
+          "darwin_amd64": [
+            "go1.27.3.darwin-amd64.tar.gz",
+            "b6f8e931e4ab497fcde6da8ae4499a58f9d258e55c8a80824a516eae5950a750"
+          ],
+          "darwin_arm64": [
+            "go1.27.3.darwin-arm64.tar.gz",
+            "dd3908cf20959d798c1e06ebe5b72213f0505ce01373b40ce3110975a6cd99c2"
+          ],
+          "linux_amd64": [
+            "go1.27.3.linux-amd64.tar.gz",
+            "65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40"
+          ],
+          "linux_arm64": [
+            "go1.27.3.linux-arm64.tar.gz",
+            "a06e99309dbcbdca1a8ccd2282c3ee146e55930886e26b4f1193269587165f49"
+          ]
+        }
+      }
+    },
     "//deps/pulumi:extension.bzl%pulumi": {
       "https://github.com/pulumi/pulumi-aws/releases/download/v7.55.0/pulumi-aws_7.55.0_checksums.txt": {
         "pulumi-resource-aws-v7.55.0-darwin-amd64.tar.gz": "sha1-Gs2pYXprlQ1Zp6H/wzbbGONNfug=",

@@ -7,33 +7,53 @@ compiler used to build the Agent itself.
 Each entry has:
 
 - `version`: the Go toolchain name, including the `go` prefix.
-- `default`: whether Invoke/Ninja (including KMT preparation) and Bazel build
-  fixtures for this version by default.
+- `default`: whether the fixture builders include this version by default.
 - `module_metadata`: `"optional"` or `"required"` to include the version in
   `symdb.TestModuleMetadataCompatibility`, or `""` to exclude it. Optional
   fixtures are skipped when absent; required fixtures must be built by default.
 
-The Invoke builder reads the manifest directly. The Bazel module extension in
-`deps/dyninst_go_sdks/extension.bzl` reads it to declare SDK downloads and generate
-the default fixture matrix. The Go compatibility test reads an embedded copy.
-There are no generated version lists to maintain manually.
+The Bazel module extension in `deps/dyninst_go_sdks/extension.bzl` validates the
+manifest and declares SDK downloads and the fixture matrix. Exact SDK archive
+filenames and SHA-256 checksums are pinned in `MODULE.bazel.lock` as extension
+facts. Existing facts are reused without fetching Go's release index; adding a
+compiler fetches its metadata once and records the new pins. Commit the lockfile
+changes alongside a matrix update.
 
-Build the default matrix (both Linux amd64 and arm64):
+Invoke and KMT both call the Bazel builder and copy its outputs into their usual
+`pkg/dyninst/testprogs/binaries/arch=...,toolchain=.../` directories. There is no
+separate Python matrix reader or Ninja fixture builder. The Go compatibility test
+reads an embedded manifest; its Bazel library explicitly depends on the extension
+so focused test builds also run the same schema validation.
+
+## Building
+
+Build the default matrix (Linux amd64 and arm64 applications, from a Linux or
+macOS amd64/arm64 host; requires Bazel):
 
 ```sh
 dda inv system-probe.build-dyninst-test-programs
 ```
 
-To build an optional regression version, or try a version before adding it to the
-manifest:
+To build an optional regression version, or try a published version before adding
+it to the manifest:
 
 ```sh
 dda inv system-probe.build-dyninst-test-programs \
   --programs=simple --toolchains=<comma-separated Go toolchain names>
 ```
 
+`--output-root` chooses the staging root, including when KMT calls the builder.
 Filtered builds preserve other existing fixtures. Tests discover configurations
 from the fixture directories, so a filtered build is not an isolated matrix run.
+The legacy `--debug` and `--ci` flags remain accepted; Bazel manages build logging,
+parallelism, and caching.
+
+Direct Bazel users can build `//pkg/dyninst/testprogs/progs:testprogs_binaries_files`
+or a per-program group such as `:testprogs_binaries_simple`. Select an explicit
+compiler list with `--repo_env=DYNINST_GO_TOOLCHAINS=go1.27.3`; omit the flag (or
+supply an empty value) for the defaults. This changes only fixture compilers, not
+the Agent toolchain. Archive pins for explicitly requested versions are cached in
+the lockfile too.
 
 When changing the default matrix, review and add the corresponding golden
 snapshots in `gotype`, `irgen`, `compiler`, and `symdb`. Version-specific regression

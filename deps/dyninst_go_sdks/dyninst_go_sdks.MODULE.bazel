@@ -1,4 +1,4 @@
-"""Pinned Linux Go SDKs for building dyninst fixtures; versions live in toolchains.json."""
+"""Pinned Go SDKs for building Linux dyninst fixtures; versions live in toolchains.json."""
 
 dyninst_progs_gomodcache = use_repo_rule("//deps/dyninst_go_sdks:gomodcache.bzl", "dyninst_progs_gomodcache")
 
@@ -10,3 +10,9 @@ dyninst_progs_gomodcache(
 
 dyninst_go_sdks = use_extension("//deps/dyninst_go_sdks:extension.bzl", "dyninst_go_sdks")
 use_repo(dyninst_go_sdks, "dyninst_go_sdks")
+
+# SDK BUILD files still use rules_go's historical repository name.
+inject_repo(
+    dyninst_go_sdks,
+    io_bazel_rules_go = "rules_go",
+)
