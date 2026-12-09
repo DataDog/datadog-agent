@@ -1,0 +1,16 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    Fixed unbounded growth of the Agent's own Prometheus telemetry in system-probe: the gRPC
+    metrics interceptor tagged its self-telemetry series with the ephemeral Kata microVM context
+    ID of each vsock peer, so every short-lived microVM left a permanent series behind and
+    crowded out other system-probe self-telemetry metrics. The interceptor now normalizes all
+    vsock peer addresses to the fixed label ``vsock`` so that the Agent's own telemetry series
+    count stays bounded regardless of microVM churn.
