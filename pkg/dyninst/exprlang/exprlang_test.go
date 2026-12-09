@@ -185,6 +185,7 @@ type exprResult struct {
 	Argument  json.RawMessage `json:"argument,omitempty"` // Raw json argument (used for unsupported expressions)
 	Left      *exprResult     `json:"left,omitempty"`     // Left operand (used for eq expressions)
 	Right     *exprResult     `json:"right,omitempty"`    // Right operand (used for eq expressions)
+	End       *exprResult     `json:"end,omitempty"`      // Substring end operand
 	Value     any             `json:"value,omitempty"`    // Literal value
 	Error     string          `json:"error"`
 }
@@ -236,6 +237,12 @@ func exprToResult(expr Expr, err error) exprResult {
 		base := exprToResult(e.Base, nil)
 		index := exprToResult(e.Index, nil)
 		return exprResult{Type: "index", Left: &base, Right: &index}
+	case *StringPredicateExpr:
+		base, pattern := exprToResult(e.Base, nil), exprToResult(e.Pattern, nil)
+		return exprResult{Type: e.Operation, Left: &base, Right: &pattern}
+	case *SubstringExpr:
+		base, start, end := exprToResult(e.Base, nil), exprToResult(e.Start, nil), exprToResult(e.End, nil)
+		return exprResult{Type: "substring", Left: &base, Right: &start, End: &end}
 	case *ContainsExpr:
 		base := exprToResult(e.Base, nil)
 		key := exprToResult(e.Key, nil)
@@ -380,7 +387,7 @@ func TestParse(t *testing.T) {
 				actualJSON, _ := json.Marshal(actualResult)
 				expectedJSON, _ := json.Marshal(expectedResult)
 				require.JSONEq(t, string(expectedJSON), string(actualJSON), "comparison expression mismatch")
-			case *AnyExpr, *AllExpr, *FilterExpr:
+			case *AnyExpr, *AllExpr, *FilterExpr, *StringPredicateExpr, *SubstringExpr:
 				actualJSON, _ := json.Marshal(actualResult)
 				expectedJSON, _ := json.Marshal(expectedResult)
 				require.JSONEq(t, string(expectedJSON), string(actualJSON), "any/all/filter expression mismatch")

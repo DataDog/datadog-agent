@@ -113,6 +113,22 @@ type ContainsExpr struct {
 
 func (ce *ContainsExpr) expr() {}
 
+// StringPredicateExpr tests a string using startsWith, endsWith, or matches.
+// Contains uses ContainsExpr because it also accepts collections.
+type StringPredicateExpr struct {
+	Operation     string
+	Base, Pattern Expr
+}
+
+func (*StringPredicateExpr) expr() {}
+
+// SubstringExpr selects the byte range [Start, End) of a string.
+type SubstringExpr struct {
+	Base, Start, End Expr
+}
+
+func (*SubstringExpr) expr() {}
+
 // IndexExpr represents an index access expression (e.g., arr[0]).
 type IndexExpr struct {
 	Base  Expr
@@ -282,6 +298,20 @@ func Rewrite(root Expr, f func(Expr) Expr) Expr {
 		newKey := Rewrite(e.Key, f)
 		if newBase != e.Base || newKey != e.Key {
 			result = &ContainsExpr{Base: newBase, Key: newKey}
+		} else {
+			result = root
+		}
+	case *StringPredicateExpr:
+		base, pattern := Rewrite(e.Base, f), Rewrite(e.Pattern, f)
+		if base != e.Base || pattern != e.Pattern {
+			result = &StringPredicateExpr{Operation: e.Operation, Base: base, Pattern: pattern}
+		} else {
+			result = root
+		}
+	case *SubstringExpr:
+		base, start, end := Rewrite(e.Base, f), Rewrite(e.Start, f), Rewrite(e.End, f)
+		if base != e.Base || start != e.Start || end != e.End {
+			result = &SubstringExpr{Base: base, Start: start, End: end}
 		} else {
 			result = root
 		}
@@ -693,6 +723,44 @@ func Parse(dslJSON []byte) (Expr, error) {
 		}
 
 		return &ContainsExpr{Base: base, Key: key}, nil
+
+	case "startsWith", "endsWith", "matches":
+		base, pattern, err := parseBinaryOperands(operation, dec)
+		if err != nil {
+			return nil, err
+		}
+		if err := readClosingBrace(); err != nil {
+			return nil, err
+		}
+		return &StringPredicateExpr{Operation: operation, Base: base, Pattern: pattern}, nil
+
+	case "substring":
+		var args [3]Expr
+		tok, err := dec.ReadToken()
+		if err != nil || tok.Kind() != '[' {
+			return nil, errors.New("parse error: substring expects an array of three operands")
+		}
+		for i := range args {
+			if dec.PeekKind() == ']' {
+				return nil, errors.New("parse error: substring expects exactly three operands")
+			}
+			raw, err := dec.ReadValue()
+			if err != nil {
+				return nil, err
+			}
+			args[i], err = Parse(raw)
+			if err != nil {
+				return nil, err
+			}
+		}
+		tok, err = dec.ReadToken()
+		if err != nil || tok.Kind() != ']' {
+			return nil, errors.New("parse error: substring expects exactly three operands")
+		}
+		if err := readClosingBrace(); err != nil {
+			return nil, err
+		}
+		return &SubstringExpr{Base: args[0], Start: args[1], End: args[2]}, nil
 
 	case "len", "isEmpty":
 		// Read the argument value and parse it recursively.

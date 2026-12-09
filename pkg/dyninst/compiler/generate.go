@@ -604,6 +604,14 @@ func (g *generator) appendConditionOps(
 			})
 		case *ir.ExprCmpStringOp:
 			ops = append(ops, ExprCmpStringOp{Op: op.Op})
+		case *ir.ExprStringPredicateOp:
+			ops = append(ops, ExprStringPredicateOp{Kind: op.Kind, Data: op.Data, ExprStatusIdx: exprStatusIdxNone})
+		case *ir.ExprSubstringOp:
+			ops = append(ops, ExprSubstringOp{Start: op.Start, End: op.End, ExprStatusIdx: exprStatusIdxNone})
+		case *ir.ExprSaveStringLHSOp:
+			ops = append(ops, ExprSaveStringLHSOp{})
+		case *ir.ExprCmpDynamicStringOp:
+			ops = append(ops, ExprCmpDynamicStringOp{Op: op.Op, ExprStatusIdx: exprStatusIdxNone})
 		case *ir.SliceBoundsCheckOp:
 			ops = append(ops, ExprSliceBoundsCheckOp{
 				Index:         op.Index,
@@ -773,6 +781,17 @@ func (g *generator) addExpressionHandler(injectionPC uint64, rootType *ir.EventR
 			})
 		case *ir.ExprCmpStringOp:
 			ops = append(ops, ExprCmpStringOp{Op: op.Op})
+		case *ir.ExprSaveStringLHSOp:
+			ops = append(ops, ExprSaveStringLHSOp{})
+		case *ir.ExprCmpDynamicStringOp:
+			lastOpSize = 1
+			ops = append(ops, ExprCmpDynamicStringOp{Op: op.Op, ExprStatusIdx: exprIdx})
+		case *ir.ExprStringPredicateOp:
+			lastOpSize = 1
+			ops = append(ops, ExprStringPredicateOp{Kind: op.Kind, Data: op.Data, ExprStatusIdx: exprIdx})
+		case *ir.ExprSubstringOp:
+			lastOpSize = 16
+			ops = append(ops, ExprSubstringOp{Start: op.Start, End: op.End, ExprStatusIdx: exprIdx})
 		case *ir.SliceBoundsCheckOp:
 			// After the bounds check, the scratch still starts with the
 			// data pointer (8 bytes). Update lastOpSize so the following
@@ -1753,6 +1772,15 @@ func lowerExpressionOps(
 		case *ir.CondLabelOp:
 			ops = append(ops, CondLabelOp{ID: op.ID})
 
+		case *ir.ExprStringPredicateOp:
+			ops = append(ops, ExprStringPredicateOp{Kind: op.Kind, Data: op.Data, ExprStatusIdx: exprStatusIdxNone})
+		case *ir.ExprSubstringOp:
+			ops = append(ops, ExprSubstringOp{Start: op.Start, End: op.End, ExprStatusIdx: exprStatusIdxNone})
+		case *ir.ExprSaveStringLHSOp:
+			ops = append(ops, ExprSaveStringLHSOp{})
+		case *ir.ExprCmpDynamicStringOp:
+			ops = append(ops, ExprCmpDynamicStringOp{Op: op.Op, ExprStatusIdx: exprStatusIdxNone})
+
 		// Filter-specific ops.
 		case *ir.InitFilterSliceLoopOp:
 			ops = append(ops, InitFilterSliceLoopOp{
@@ -1882,6 +1910,15 @@ func lowerMapFilterEnqueueOps(
 			ops = append(ops, CondJumpOp{Cond: op.Cond, Label: op.Target})
 		case *ir.CondLabelOp:
 			ops = append(ops, CondLabelOp{ID: op.ID})
+
+		case *ir.ExprStringPredicateOp:
+			ops = append(ops, ExprStringPredicateOp{Kind: op.Kind, Data: op.Data, ExprStatusIdx: exprStatusIdxNone})
+		case *ir.ExprSubstringOp:
+			ops = append(ops, ExprSubstringOp{Start: op.Start, End: op.End, ExprStatusIdx: exprStatusIdxNone})
+		case *ir.ExprSaveStringLHSOp:
+			ops = append(ops, ExprSaveStringLHSOp{})
+		case *ir.ExprCmpDynamicStringOp:
+			ops = append(ops, ExprCmpDynamicStringOp{Op: op.Op, ExprStatusIdx: exprStatusIdxNone})
 
 		// Filter-specific map ops.
 		case *ir.InitFilterMapLoopOp:

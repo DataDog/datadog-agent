@@ -1,11 +1,17 @@
 {
-  "type": "unsupported",
-  "operation": "endsWith",
-  "argument": [
-    {
-      "ref": "local_string"
-    },
-    "world!"
-  ],
+  "type": "endsWith",
+  "operation": "",
+  "left": {
+    "type": "ref",
+    "ref": "local_string",
+    "operation": "",
+    "error": ""
+  },
+  "right": {
+    "type": "literal",
+    "operation": "",
+    "value": "world!",
+    "error": ""
+  },
   "error": ""
 }

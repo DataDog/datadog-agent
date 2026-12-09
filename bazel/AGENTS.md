@@ -329,6 +329,10 @@ without `manual` is part of `//...`, so the Linux and macOS jobs and the Windows
 jobs do not provision the cloud hosts a suite needs. The GitLab e2e jobs run the suites.
 `--config=no-dd-agent-go-tests` filters `dd_agent_go_test` out; it is not what keeps a suite from running.
 
+The custom `dd_agent_go_test` extension also does not merge `embedsrcs`. When adding
+files matched by a test's `//go:embed`, update its `embedsrcs` explicitly (or use an
+appropriate existing glob); a successful Gazelle run alone will not add them.
+
 Gazelle does not manage `tags` (see above), so it keeps `tags = ["manual"]` and does not add it. The extension adds
 `manual` on its own only when a test's sources match no supported build-tag set, which is not the e2e case: suite
 files carry no `//go:build` constraint. After `bazel run //:gazelle -- <suite>`, add `tags = ["manual"]` on the new

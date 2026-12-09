@@ -1,12 +1,23 @@
 {
-  "type": "unsupported",
-  "operation": "substring",
-  "argument": [
-    {
-      "ref": "s"
-    },
-    -5,
-    -1
-  ],
+  "type": "substring",
+  "operation": "",
+  "left": {
+    "type": "ref",
+    "ref": "s",
+    "operation": "",
+    "error": ""
+  },
+  "right": {
+    "type": "literal",
+    "operation": "",
+    "value": -5,
+    "error": ""
+  },
+  "end": {
+    "type": "literal",
+    "operation": "",
+    "value": -1,
+    "error": ""
+  },
   "error": ""
 }
