@@ -354,9 +354,16 @@ func TestBoundedMemoryEviction(t *testing.T) {
 	assert.Equal(t, 2, dec.Stats().PendingBindHandles)
 	assert.Equal(t, uint64(1), dec.Stats().PreBindEvicted)
 
-	// Idle stream TTL eviction on Drain
-	dec.Drain(1000 + uint64((20 * time.Second).Nanoseconds()))
-	assert.Equal(t, 0, dec.Stats().ActiveStreams)
+	// Idle stream TTL eviction on Drain: idle by the caller's clock alone is not enough while
+	// the decoder has seen no newer traffic.
+	later := 1000 + uint64((20 * time.Second).Nanoseconds())
+	dec.Drain(later)
+	assert.Equal(t, 1, dec.Stats().ActiveStreams)
+	// Traffic on another connection 20s later: the first stream is now idle by both clocks.
+	tuple2 := makeTuple("100.64.69.246", 40626, "100.64.132.19", 15008, 1)
+	dec.HandleEvent(dataEvent(tuple2, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 2, later, h2Preface, true))
+	dec.Drain(later)
+	assert.Equal(t, 1, dec.Stats().ActiveStreams, "only the stream still seeing frames remains")
 	assert.GreaterOrEqual(t, dec.Stats().StreamEvictions, uint64(1))
 }
 
@@ -1096,4 +1103,112 @@ func TestPreBindLossMidStreamNeverAttributesWrongFields(t *testing.T) {
 			t.Fatalf("stream 5 attributed from a desynced table: %+v", r)
 		}
 	}
+}
+
+func dataFrame(t *testing.T, streamID uint32, data string) []byte {
+	t.Helper()
+	return buildH2Frames(t, func(fr *http2.Framer) { require.NoError(t, fr.WriteData(streamID, false, []byte(data))) })
+}
+
+// Event timestamps are bpf_ktime_get_ns (time since boot). A Drain given wall-clock time used
+// to see every stream as idle and evict all of them each cycle, so pooled HBONE connections
+// restarted with a fresh HPACK decoder mid-connection and desynced on the next CONNECT.
+func TestPooledConnectionSurvivesDrainWithForeignClock(t *testing.T) {
+	dec := New(DefaultConfig())
+	tuple := makeTuple("100.64.69.245", 40800, "100.64.132.19", 15008, 4026532672)
+	var hbuf bytes.Buffer
+	henc := hpack.NewEncoder(&hbuf)
+
+	ts := uint64(5_000 * time.Second) // ~83 minutes of uptime
+	wire := append(append([]byte(nil), h2Preface...), headersFrame(t, 1, hboneConnect(t, henc, &hbuf, "100.64.131.20:8080", "sb2-client"))...)
+	dec.HandleEvent(dataEvent(tuple, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x100, ts, wire, true))
+
+	sid := uint32(3)
+	for cycle := 0; cycle < 10; cycle++ {
+		dec.Drain(uint64(time.Now().UnixNano()))
+		ts += uint64(30 * time.Second)
+		dec.HandleEvent(dataEvent(tuple, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x100, ts,
+			headersFrame(t, sid, hboneConnect(t, henc, &hbuf, "100.64.131.20:8080", "sb2-client")), true))
+		sid += 2
+	}
+
+	st := dec.Stats()
+	assert.Zero(t, st.StreamEvictions)
+	assert.Zero(t, st.H2HPACKResets)
+	assert.Zero(t, st.H2HPACKDesyncs)
+	assert.Equal(t, uint64(11), st.TunnelOpens)
+}
+
+// A busy pooled connection must keep its HPACK state when short-lived connections push the
+// stream table past its cap: the least recently active stream goes first.
+func TestPooledConnectionPastStreamCap(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.MaxTrackedStreams = 2
+	dec := New(cfg)
+	pooled := makeTuple("100.64.69.245", 40900, "100.64.132.19", 15008, 4026532672)
+	var hbuf bytes.Buffer
+	henc := hpack.NewEncoder(&hbuf)
+
+	wire := append(append([]byte(nil), h2Preface...), headersFrame(t, 1, hboneConnect(t, henc, &hbuf, "100.64.131.20:8080", "sb2-client"))...)
+	dec.HandleEvent(dataEvent(pooled, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x100, 1000, wire, true))
+
+	ts := uint64(2000)
+	for i := 0; i < 10; i++ {
+		other := makeTuple("100.64.69.250", uint16(41000+i), "100.64.132.19", 15008, 4026532672)
+		dec.HandleEvent(dataEvent(other, mesh.ProxyTypeZtunnel, mesh.DirectionTX, uint64(0x200+i), ts, h2Preface, true))
+		dec.HandleEvent(dataEvent(pooled, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x100, ts+1, dataFrame(t, 1, "keepalive"), true))
+		ts += 10
+	}
+	dec.HandleEvent(dataEvent(pooled, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x100, ts,
+		headersFrame(t, 3, hboneConnect(t, henc, &hbuf, "100.64.131.20:8080", "sb2-client")), true))
+
+	st := dec.Stats()
+	assert.GreaterOrEqual(t, st.StreamEvictions, uint64(9))
+	assert.Zero(t, st.H2HPACKResets)
+	assert.Zero(t, st.H2HPACKDesyncs)
+	byStream := tunnelsByStream(dec.Snapshot())
+	assert.Equal(t, "100.64.131.20:8080", byStream[3].TunnelDestination)
+	assert.Equal(t, "sb2-client", byStream[3].SourceWorkload)
+}
+
+// If a still-open connection's stream state is evicted anyway (idle past the TTL), the peer's
+// dynamic table outlives it. The recreated stream starts desynced: later CONNECTs that
+// reference the table are skipped and counted, with no reset loop. Close clears the mark.
+func TestEvictedLiveConnectionRestartsDesynced(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.IdleStreamTTL = 10 * time.Second
+	dec := New(cfg)
+	pooled := makeTuple("100.64.69.245", 41100, "100.64.132.19", 15008, 4026532672)
+	var hbuf bytes.Buffer
+	henc := hpack.NewEncoder(&hbuf)
+
+	t0 := uint64(1000 * time.Second)
+	wire := append(append([]byte(nil), h2Preface...), headersFrame(t, 1, hboneConnect(t, henc, &hbuf, "100.64.131.20:8080", "sb2-client"))...)
+	dec.HandleEvent(dataEvent(pooled, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x100, t0, wire, true))
+
+	t1 := t0 + uint64(20*time.Second)
+	other := makeTuple("100.64.69.250", 41200, "100.64.132.19", 15008, 4026532672)
+	dec.HandleEvent(dataEvent(other, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x200, t1, h2Preface, true))
+	dec.Drain(t1)
+	require.Equal(t, uint64(1), dec.Stats().StreamEvictions)
+
+	for i, sid := range []uint32{3, 5, 7} {
+		dec.HandleEvent(dataEvent(pooled, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x100, t1+uint64(i+1),
+			headersFrame(t, sid, hboneConnect(t, henc, &hbuf, "100.64.131.20:8080", "sb2-client")), true))
+	}
+	st := dec.Stats()
+	assert.Equal(t, uint64(1), st.H2StreamsRecreatedDesynced)
+	assert.Equal(t, uint64(1), st.H2HPACKDesyncs)
+	assert.Zero(t, st.H2HPACKResets)
+	assert.Equal(t, uint64(3), st.H2HPACKDesyncSkipped)
+	assert.Equal(t, uint64(1), st.TunnelOpens)
+
+	// Evicted again while idle, then closed: the close clears the mark for that connection.
+	t2 := t1 + uint64(30*time.Second)
+	dec.HandleEvent(dataEvent(other, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x200, t2, dataFrame(t, 1, "x"), true))
+	dec.Drain(t2)
+	require.Len(t, dec.evictedH2, 1)
+	dec.HandleEvent(mesh.Event{Header: mesh.EventHeader{TsNs: t2 + 1, Tuple: pooled, HandlePtr: 0x100, Pid: 9729,
+		EventType: mesh.EventTypeClose, ProxyType: mesh.ProxyTypeZtunnel, Dir: mesh.DirectionTX, Flags: mesh.FlagTupleBound | mesh.FlagCloseNotify}})
+	assert.Empty(t, dec.evictedH2)
 }

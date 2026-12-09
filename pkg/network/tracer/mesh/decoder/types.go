@@ -58,7 +58,7 @@ type Config struct {
 	MaxPendingPerHandle int           // default 32: unbound events buffered per handle (oldest dropped first)
 	MaxPendingBytes     int           // default 4 MiB: unbound payload bytes buffered across all handles
 	MaxStreamBufBytes   int           // default 256 KiB
-	IdleStreamTTL       time.Duration // default 5m
+	IdleStreamTTL       time.Duration // default 5m, against the bpf_ktime_get_ns clock and the newest event seen
 	EnableInnerL7       bool          // default true: inspect HTTP/1.1 & HTTP/2 inside Envoy HBONE DATA frames
 }
 
@@ -155,36 +155,37 @@ type DrainResult struct {
 
 // Stats tracks decoder throughput, health, and memory-cap telemetry.
 type Stats struct {
-	EventsReceived        uint64 `json:"events_received"`
-	BytesProcessed        uint64 `json:"bytes_processed"`
-	BindEvents            uint64 `json:"bind_events"`
-	PreBindBuffered       uint64 `json:"pre_bind_buffered"` // unbound data events buffered (any proxy, any direction)
-	PreBindReplayed       uint64 `json:"pre_bind_replayed"` // buffered events replayed once their handle was bound
-	PreBindEvicted        uint64 `json:"pre_bind_evicted"`  // handles whose buffered events were evicted unreplayed
-	PreBindOverflow       uint64 `json:"pre_bind_overflow"` // oldest buffered events dropped by the per-handle cap
-	PreBindLossReplays    uint64 `json:"pre_bind_loss_replays"`
-	UnboundDropped        uint64 `json:"unbound_dropped"` // unbound events never decoded (overflow + eviction)
-	CloseEvents           uint64 `json:"close_events"`
-	H2Frames              uint64 `json:"h2_frames"`
-	H2HeadersFrames       uint64 `json:"h2_headers_frames"`
-	H2Resyncs             uint64 `json:"h2_resyncs"`
-	H2HPACKResets         uint64 `json:"h2_hpack_resets"`
-	H2HPACKDesyncs        uint64 `json:"h2_hpack_desyncs"`        // streams that entered HPACK desync mode
-	H2HPACKDesyncSkipped  uint64 `json:"h2_hpack_desync_skipped"` // header blocks skipped while desynced
-	H2HPACKResyncs        uint64 `json:"h2_hpack_resyncs"`        // desynced streams recovered in place (table size update to 0)
-	H2StreamAbandons      uint64 `json:"h2_stream_abandons"`
-	TunnelOpens           uint64 `json:"tunnel_opens"`
-	TunnelCloses          uint64 `json:"tunnel_closes"`
-	TunnelEvictions       uint64 `json:"tunnel_evictions"`
-	StreamEvictions       uint64 `json:"stream_evictions"`
-	L7RecordsDecoded      uint64 `json:"l7_records_decoded"`
-	L7RecordsEvicted      uint64 `json:"l7_records_evicted"`
-	InnerL7Decoded        uint64 `json:"inner_l7_decoded"`
-	HTTP1ResponsesMatched uint64 `json:"http1_responses_matched"`
-	WaypointL4Pairs       uint64 `json:"waypoint_l4_pairs"`
-	WaypointL7Pairs       uint64 `json:"waypoint_l7_pairs"`
-	OpaqueTCPBypassed     uint64 `json:"opaque_tcp_bypassed"`
-	ActiveStreams         int    `json:"active_streams"`
-	ActiveTunnels         int    `json:"active_tunnels"`
-	PendingBindHandles    int    `json:"pending_bind_handles"`
+	EventsReceived             uint64 `json:"events_received"`
+	BytesProcessed             uint64 `json:"bytes_processed"`
+	BindEvents                 uint64 `json:"bind_events"`
+	PreBindBuffered            uint64 `json:"pre_bind_buffered"` // unbound data events buffered (any proxy, any direction)
+	PreBindReplayed            uint64 `json:"pre_bind_replayed"` // buffered events replayed once their handle was bound
+	PreBindEvicted             uint64 `json:"pre_bind_evicted"`  // handles whose buffered events were evicted unreplayed
+	PreBindOverflow            uint64 `json:"pre_bind_overflow"` // oldest buffered events dropped by the per-handle cap
+	PreBindLossReplays         uint64 `json:"pre_bind_loss_replays"`
+	UnboundDropped             uint64 `json:"unbound_dropped"` // unbound events never decoded (overflow + eviction)
+	CloseEvents                uint64 `json:"close_events"`
+	H2Frames                   uint64 `json:"h2_frames"`
+	H2HeadersFrames            uint64 `json:"h2_headers_frames"`
+	H2Resyncs                  uint64 `json:"h2_resyncs"`
+	H2HPACKResets              uint64 `json:"h2_hpack_resets"`
+	H2HPACKDesyncs             uint64 `json:"h2_hpack_desyncs"`              // streams that entered HPACK desync mode
+	H2HPACKDesyncSkipped       uint64 `json:"h2_hpack_desync_skipped"`       // header blocks skipped while desynced
+	H2HPACKResyncs             uint64 `json:"h2_hpack_resyncs"`              // desynced streams recovered in place (table size update to 0)
+	H2StreamsRecreatedDesynced uint64 `json:"h2_streams_recreated_desynced"` // evicted live connections whose stream restarted desynced
+	H2StreamAbandons           uint64 `json:"h2_stream_abandons"`
+	TunnelOpens                uint64 `json:"tunnel_opens"`
+	TunnelCloses               uint64 `json:"tunnel_closes"`
+	TunnelEvictions            uint64 `json:"tunnel_evictions"`
+	StreamEvictions            uint64 `json:"stream_evictions"`
+	L7RecordsDecoded           uint64 `json:"l7_records_decoded"`
+	L7RecordsEvicted           uint64 `json:"l7_records_evicted"`
+	InnerL7Decoded             uint64 `json:"inner_l7_decoded"`
+	HTTP1ResponsesMatched      uint64 `json:"http1_responses_matched"`
+	WaypointL4Pairs            uint64 `json:"waypoint_l4_pairs"`
+	WaypointL7Pairs            uint64 `json:"waypoint_l7_pairs"`
+	OpaqueTCPBypassed          uint64 `json:"opaque_tcp_bypassed"`
+	ActiveStreams              int    `json:"active_streams"`
+	ActiveTunnels              int    `json:"active_tunnels"`
+	PendingBindHandles         int    `json:"pending_bind_handles"`
 }

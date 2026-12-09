@@ -68,12 +68,16 @@ type http1ParserState struct {
 }
 
 type streamState struct {
-	key        streamKey
-	proto      Protocol
-	lastTsNs   uint64
-	h2         *h2Stream
-	http1      http1ParserState
-	probeBytes int // bytes seen before deciding opaque TCP
+	key       streamKey
+	proto     Protocol
+	lastTsNs  uint64
+	orderTsNs uint64 // lastTsNs when the key was (re)queued in streamOrder, for second-chance eviction
+	h2        *h2Stream
+	// startDesynced is set when this connection's HPACK state was evicted while the connection
+	// was still open: the peer's dynamic table carries on, so a fresh decoder would be out of step.
+	startDesynced bool
+	http1         http1ParserState
+	probeBytes    int // bytes seen before deciding opaque TCP
 }
 
 type tunnelState struct {
@@ -110,6 +114,11 @@ type Decoder struct {
 	// Keying by ConnKey makes TLS 1.3 KeyUpdate ctx rotations completely transparent.
 	streams     map[streamKey]*streamState
 	streamOrder []streamKey
+	// Streams whose HPACK state was evicted before their connection closed. Bounded FIFO.
+	evictedH2      map[streamKey]struct{}
+	evictedH2Order []streamKey
+	// Newest event timestamp seen (bpf_ktime_get_ns domain), the reference for idle eviction.
+	maxEventTsNs uint64
 
 	// Tracked HBONE tunnels keyed by (ConnKey, StreamID) so TX and RX DATA bytes
 	// accumulate onto the same tunnel record.
@@ -140,6 +149,7 @@ func New(cfg Config) *Decoder {
 		cfg:           cfg,
 		pending:       make(map[handleKey]*pendingHandle),
 		streams:       make(map[streamKey]*streamState),
+		evictedH2:     make(map[streamKey]struct{}),
 		tunnels:       make(map[tunnelKey]*tunnelState),
 		http1InFlight: make(map[http1QueueKey][]*L7Record),
 		h2L7InFlight:  make(map[h2L7Key]*L7Record),
@@ -155,6 +165,9 @@ func (d *Decoder) HandleEvent(ev mesh.Event) {
 
 	d.stats.EventsReceived++
 	d.stats.BytesProcessed += uint64(len(ev.Payload))
+	if ev.Header.TsNs > d.maxEventTsNs {
+		d.maxEventTsNs = ev.Header.TsNs
+	}
 
 	switch ev.Header.EventType {
 	case mesh.EventTypeBind:
@@ -225,11 +238,13 @@ func (d *Decoder) handleCloseLocked(hdr mesh.EventHeader) {
 	d.flushConnInFlightL7Locked(ck)
 
 	// Clean up unidirectional stream buffers for this connection.
-	if hdr.Dir != 0 {
-		delete(d.streams, streamKey{conn: ck, proxyType: hdr.ProxyType, dir: hdr.Dir})
-	} else {
-		delete(d.streams, streamKey{conn: ck, proxyType: hdr.ProxyType, dir: mesh.DirectionTX})
-		delete(d.streams, streamKey{conn: ck, proxyType: hdr.ProxyType, dir: mesh.DirectionRX})
+	for _, dir := range []mesh.Direction{mesh.DirectionTX, mesh.DirectionRX} {
+		if hdr.Dir != 0 && hdr.Dir != dir {
+			continue
+		}
+		sk := streamKey{conn: ck, proxyType: hdr.ProxyType, dir: dir}
+		delete(d.streams, sk)
+		delete(d.evictedH2, sk)
 	}
 }
 
@@ -352,13 +367,18 @@ func (d *Decoder) getOrCreateStreamLocked(ck mesh.ConnKey, hdr mesh.EventHeader)
 	}
 
 	st := &streamState{
-		key:      sk,
-		lastTsNs: hdr.TsNs,
+		key:       sk,
+		lastTsNs:  hdr.TsNs,
+		orderTsNs: hdr.TsNs,
+	}
+	if _, ok := d.evictedH2[sk]; ok {
+		delete(d.evictedH2, sk)
+		st.startDesynced = true
 	}
 	// ztunnel port 15008 is always HBONE HTTP/2.
 	if hdr.ProxyType == mesh.ProxyTypeZtunnel {
 		st.proto = ProtocolHBONE
-		st.h2 = newH2Stream(d.cfg.MaxStreamBufBytes)
+		d.initStreamH2Locked(st)
 	}
 	d.streams[sk] = st
 	d.streamOrder = append(d.streamOrder, sk)
@@ -375,17 +395,66 @@ func (d *Decoder) getOrCreateStreamLocked(ck mesh.ConnKey, hdr mesh.EventHeader)
 	return st
 }
 
+// initStreamH2Locked gives st its HTTP/2 parser. A connection whose HPACK state was
+// evicted while it stayed open starts desynced rather than with a falsely fresh table.
+func (d *Decoder) initStreamH2Locked(st *streamState) {
+	st.h2 = newH2Stream(d.cfg.MaxStreamBufBytes)
+	if st.startDesynced {
+		st.startDesynced = false
+		st.h2.desynced = true
+		d.stats.H2HPACKDesyncs++
+		d.stats.H2StreamsRecreatedDesynced++
+	}
+}
+
+// evictOldestStreamLocked evicts the least recently active stream (second-chance order):
+// a stream that saw frames since it was queued is requeued instead of evicted, so the cap
+// never drops the state of a busy long-lived pooled connection ahead of idle ones.
 func (d *Decoder) evictOldestStreamLocked() bool {
 	for len(d.streamOrder) > 0 {
 		k := d.streamOrder[0]
 		d.streamOrder = d.streamOrder[1:]
-		if _, ok := d.streams[k]; ok {
-			delete(d.streams, k)
-			d.stats.StreamEvictions++
-			return true
+		st, ok := d.streams[k]
+		if !ok {
+			continue
 		}
+		if st.lastTsNs > st.orderTsNs {
+			st.orderTsNs = st.lastTsNs
+			d.streamOrder = append(d.streamOrder, k)
+			continue
+		}
+		d.removeStreamLocked(k, st)
+		return true
 	}
 	return false
+}
+
+// removeStreamLocked evicts a stream before its connection closed. If it held HPACK state,
+// remember it so a recreated stream on the same connection starts desynced.
+func (d *Decoder) removeStreamLocked(k streamKey, st *streamState) {
+	delete(d.streams, k)
+	d.stats.StreamEvictions++
+	if st.h2 == nil || (!st.h2.inserts && !st.h2.desynced) {
+		return
+	}
+	if _, ok := d.evictedH2[k]; ok {
+		return
+	}
+	for len(d.evictedH2) >= d.cfg.MaxTrackedStreams && len(d.evictedH2Order) > 0 {
+		delete(d.evictedH2, d.evictedH2Order[0])
+		d.evictedH2Order = d.evictedH2Order[1:]
+	}
+	d.evictedH2[k] = struct{}{}
+	d.evictedH2Order = append(d.evictedH2Order, k)
+	if len(d.evictedH2Order) > orderCompactBase && len(d.evictedH2Order) > 2*len(d.evictedH2) {
+		kept := d.evictedH2Order[:0]
+		for _, ek := range d.evictedH2Order {
+			if _, ok := d.evictedH2[ek]; ok {
+				kept = append(kept, ek)
+			}
+		}
+		d.evictedH2Order = kept
+	}
 }
 
 func connDstHostPort(ck mesh.ConnKey) string {
@@ -420,7 +489,7 @@ func (d *Decoder) processBoundDataLocked(ck mesh.ConnKey, hdr mesh.EventHeader, 
 
 	case ProtocolHBONE, ProtocolHTTP2:
 		if st.h2 == nil {
-			st.h2 = newH2Stream(d.cfg.MaxStreamBufBytes)
+			d.initStreamH2Locked(st)
 		}
 		st.h2.feed(payload, &d.stats, h2Callbacks{
 			onHeaders: func(streamID uint32, fields []hpack.HeaderField, endStream bool) {
@@ -450,13 +519,13 @@ func (d *Decoder) classifyEnvoyStreamLocked(st *streamState, ck mesh.ConnKey, pa
 	// HBONE port 15008 on Envoy (waypoint) is always HTTP/2 HBONE.
 	if !isPlaintextLeg1 && (ck.Sport == mesh.DefaultHBONEPort || ck.Dport == mesh.DefaultHBONEPort) {
 		st.proto = ProtocolHBONE
-		st.h2 = newH2Stream(d.cfg.MaxStreamBufBytes)
+		d.initStreamH2Locked(st)
 		return
 	}
 
 	if looksLikeH2(payload) {
 		st.proto = ProtocolHTTP2
-		st.h2 = newH2Stream(d.cfg.MaxStreamBufBytes)
+		d.initStreamH2Locked(st)
 		return
 	}
 
@@ -551,7 +620,7 @@ func (d *Decoder) processEnvoyPlaintextLeg1Locked(st *streamState, ck mesh.ConnK
 
 	case ProtocolHTTP2:
 		if st.h2 == nil {
-			st.h2 = newH2Stream(d.cfg.MaxStreamBufBytes)
+			d.initStreamH2Locked(st)
 		}
 		st.h2.feed(payload, &d.stats, h2Callbacks{
 			onHeaders: func(_ uint32, fields []hpack.HeaderField, _ bool) {
@@ -1277,13 +1346,18 @@ func (d *Decoder) Drain(nowNs uint64) DrainResult {
 	copy(l7, d.l7Records)
 	d.l7Records = d.l7Records[:0]
 
-	// Evict idle stream reassembly buffers.
+	// Evict idle stream reassembly buffers. Event timestamps come from bpf_ktime_get_ns
+	// (CLOCK_MONOTONIC), so nowNs must be in that domain. A stream is idle only if it is also
+	// older than the TTL relative to the newest event seen: a nowNs from another clock (e.g.
+	// wall time) must never evict connections that are still seeing frames, because dropping
+	// a live connection's HPACK state desyncs it.
 	if nowNs > 0 && d.cfg.IdleStreamTTL > 0 {
 		ttlNs := uint64(d.cfg.IdleStreamTTL.Nanoseconds())
 		for sk, st := range d.streams {
-			if nowNs > st.lastTsNs && nowNs-st.lastTsNs > ttlNs {
-				delete(d.streams, sk)
-				d.stats.StreamEvictions++
+			idleNow := nowNs > st.lastTsNs && nowNs-st.lastTsNs > ttlNs
+			idleTraffic := d.maxEventTsNs > st.lastTsNs && d.maxEventTsNs-st.lastTsNs > ttlNs
+			if idleNow && idleTraffic {
+				d.removeStreamLocked(sk, st)
 			}
 		}
 	}
