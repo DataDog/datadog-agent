@@ -15,6 +15,7 @@ import (
 
 	"go.uber.org/atomic"
 
+	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	haagent "github.com/DataDog/datadog-agent/comp/haagent/def"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/sender"
 	"github.com/DataDog/datadog-agent/pkg/collector/check"
@@ -38,6 +39,38 @@ var (
 	// Atomic incrementing variables for generating globally unique runner and worker object IDs
 	runnerIDGenerator = atomic.NewUint64(0)
 	workerIDGenerator = atomic.NewUint64(0)
+)
+
+// Pool-wide utilization telemetry. These are deliberately untagged: they are
+// aggregates over the whole worker pool, and the per-worker breakdown is
+// already available through the collector__worker_utilization gauge and the
+// status page. Keeping them untagged also keeps them cheap to ship as agent
+// telemetry, where every distinct tag set costs an extra payload.
+//
+// All three describe the same population: the workers that are actually
+// available to schedule checks on. Workers excluded from the aggregate (shadow
+// workers, and workers pinned to a long-running check) are not counted.
+var (
+	workerUtilizationAvg = telemetryimpl.GetCompatComponent().NewGauge(
+		"collector",
+		"worker_utilization_avg",
+		nil,
+		"Average utilization across the check runner workers, between 0 and 1",
+	)
+
+	workerUtilizationMax = telemetryimpl.GetCompatComponent().NewGauge(
+		"collector",
+		"worker_utilization_max",
+		nil,
+		"Utilization of the most loaded check runner worker, between 0 and 1",
+	)
+
+	workerCount = telemetryimpl.GetCompatComponent().NewGauge(
+		"collector",
+		"workers",
+		nil,
+		"Number of check runner workers available to schedule checks on",
+	)
 )
 
 // Runner is the object in charge of running all the checks
@@ -362,6 +395,13 @@ func (r *Runner) logWorkerUtilization() {
 		log.Warnf("Error getting worker utilization data: %v", err)
 		return
 	}
+
+	// Report the pool-wide numbers even when there is nothing to average over:
+	// a worker count of 0 is what tells a consumer that the utilization values
+	// carry no information for this interval.
+	workerCount.Set(float64(overview.TotalWorkers))
+	workerUtilizationAvg.Set(overview.AverageUtilization)
+	workerUtilizationMax.Set(overview.MaxUtilization)
 
 	averageUtilization := fmt.Sprintf("%.3f", overview.AverageUtilization)
 	log.Debugf("Average worker utilization: %v", averageUtilization)

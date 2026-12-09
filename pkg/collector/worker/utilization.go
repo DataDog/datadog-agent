@@ -13,12 +13,18 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/collector/runner/expvars"
 )
 
-// OverviewData - a summary of the workers in the system
+// OverviewData - a summary of the workers in the system.
+// All of the fields describe the non-excluded workers only (see
+// expvars.WorkerStats.Excluded), so they reflect the pool that is actually
+// available to schedule checks on.
 type OverviewData struct {
 	TotalWorkers         int
 	Threshold            float64
 	WorkersOverThreshold []string
 	AverageUtilization   float64
+	// MaxUtilization is the utilization of the most loaded worker, or 0 when
+	// there are no workers to report on.
+	MaxUtilization float64
 }
 
 // UtilizationMonitor - manages the checking of the worker utilization
@@ -87,6 +93,7 @@ func (m *UtilizationMonitor) GetWorkerOverview() (OverviewData, error) {
 		Threshold:            m.Threshold,
 		WorkersOverThreshold: make([]string, 0),
 		AverageUtilization:   0.0,
+		MaxUtilization:       0.0,
 	}
 
 	utilizations, err := m.GetAllWorkerUtilizations()
@@ -99,6 +106,9 @@ func (m *UtilizationMonitor) GetWorkerOverview() (OverviewData, error) {
 
 	for workerName, utilization := range utilizations {
 		totalUtilization += utilization
+		if utilization > overview.MaxUtilization {
+			overview.MaxUtilization = utilization
+		}
 		if utilization >= m.Threshold {
 			overview.WorkersOverThreshold = append(overview.WorkersOverThreshold, workerName)
 		}

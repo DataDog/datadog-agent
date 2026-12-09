@@ -732,3 +732,31 @@ profiles:
     start_after: 30
     iterations: 0
     period: 900
+- name: collector-workers
+  metric:
+    exclude:
+      # Unlike most profiles, zeros are kept here. An idle Agent is exactly the
+      # population these metrics exist to measure, and collector.workers is the
+      # signal that says whether the other two mean anything at all — dropping
+      # zeros would make "idle" and "not reporting" indistinguishable.
+      zero_metric: false
+    metrics:
+      # All three are untagged, so they are one context each and merge into
+      # payloads that this schedule already emits.
+      - name: collector.worker_utilization_avg
+      - name: collector.worker_utilization_max
+      - name: collector.workers
+  schedule:
+    # Deliberately identical to the `connectivity` schedule. Profiles sharing an
+    # identical schedule are grouped into a single job and session, so these
+    # metrics ride along in payloads that are already being sent rather than
+    # creating their own. Changing any of these three values splits this profile
+    # into a session of its own and makes it considerably more expensive.
+    #
+    # Four hours is coarse for debugging a single Agent, but these are inputs to
+    # fleet-wide sizing questions (is the default worker count right? is
+    # utilization bimodal?), which are answered from the distribution across
+    # Agents rather than from any one Agent's timeline.
+    start_after: 600
+    iterations: 0
+    period: 14400

@@ -704,10 +704,10 @@ func TestRun(t *testing.T) {
 		totalProfiles += len(job.profiles)
 	}
 	fmt.Println(totalProfiles)
-	// Default config has 22 profiles total (checks, logs-and-metrics, database, synthetics, connectivity, csi-driver, agent-performance, service-discovery, runtime-started, runtime-running, hostname, rtloader, otlp, procmgr, trace-agent, gpu, cluster-agent, injector, ebpf, autodiscovery-discovery-probe, data-plane-preflight-mode, troubleshooting).
+	// Default config has 23 profiles total (checks, logs-and-metrics, database, synthetics, connectivity, csi-driver, agent-performance, service-discovery, runtime-started, runtime-running, hostname, rtloader, otlp, procmgr, trace-agent, gpu, cluster-agent, injector, ebpf, autodiscovery-discovery-probe, data-plane-preflight-mode, troubleshooting, collector-workers).
 	// troubleshooting is scheduled like any other profile; it is skipped at
 	// collection time while its remote flag is off.
-	assert.Equal(t, 22, totalProfiles)
+	assert.Equal(t, 23, totalProfiles)
 }
 
 func TestReportMetricBasic(t *testing.T) {
@@ -3157,6 +3157,72 @@ func TestDataPlanePreflightModeProfile(t *testing.T) {
 	require.NotNil(t, profile.Metric.Exclude.ZeroMetric)
 	assert.True(t, *profile.Metric.Exclude.ZeroMetric,
 		"zero_metric exclusion is what keeps the recurring schedule from re-shipping the same run")
+}
+
+// TestCollectorWorkersProfile guards the check runner worker utilization metrics.
+//
+// Two properties are load-bearing and easy to undo by accident:
+//
+//   - The metrics are untagged. Agent telemetry cannot aggregate several tag sets into one
+//     payload, so each distinct tag set of a metric costs an additional payload on every
+//     flush, from every Agent in the fleet. Adding preserve_tags here (worker_name being the
+//     tempting one) would multiply this profile's payload count by the worker count.
+//   - The schedule is shared with at least one other profile. Profiles whose Schedule values
+//     are equal are grouped into a single job and session and reuse the same payloads, so
+//     these metrics ride along in payloads that are already being sent. Changing any schedule
+//     field would strand this profile in a session of its own, which costs a whole payload
+//     per flush instead of a few dozen bytes.
+//
+// zero_metric is off on purpose and guarded too: an idle Agent is part of the population
+// these metrics measure, and collector.workers is what distinguishes "no workers to report
+// on" from "not reporting". Excluding zeros would silently drop both.
+func TestCollectorWorkersProfile(t *testing.T) {
+	cfg := configmock.NewFromYAML(t, defaultProfiles)
+	atCfg, err := parseConfig(cfg)
+	require.NoError(t, err)
+
+	var profile *Profile
+	for _, p := range atCfg.Profiles {
+		if p.Name == "collector-workers" {
+			profile = p
+			break
+		}
+	}
+	require.NotNil(t, profile, "the collector-workers profile is missing")
+	require.NotNil(t, profile.Metric)
+
+	wantMetrics := []string{
+		"collector.worker_utilization_avg",
+		"collector.worker_utilization_max",
+		"collector.workers",
+	}
+
+	got := make(map[string][]string, len(profile.Metric.Metrics))
+	for _, m := range profile.Metric.Metrics {
+		got[m.Name] = m.PreserveTags
+	}
+
+	for _, name := range wantMetrics {
+		preserved, ok := got[name]
+		require.Truef(t, ok, "%s is not allowlisted, so it would never be sent", name)
+		assert.Emptyf(t, preserved, "%s must stay untagged: every extra tag set costs a payload", name)
+	}
+
+	require.NotNil(t, profile.Metric.Exclude)
+	require.NotNil(t, profile.Metric.Exclude.ZeroMetric)
+	assert.False(t, *profile.Metric.Exclude.ZeroMetric,
+		"zeros carry information here: an idle worker pool is what these metrics exist to report")
+
+	require.NotNil(t, profile.Schedule)
+
+	sharedWith := make([]string, 0)
+	for _, p := range atCfg.schedule[*profile.Schedule] {
+		if p.Name != profile.Name {
+			sharedWith = append(sharedWith, p.Name)
+		}
+	}
+	assert.NotEmpty(t, sharedWith,
+		"collector-workers must share its schedule with another profile so it reuses that session's payloads")
 }
 
 func TestAgentTelemetryParseDefaultConfiguration(t *testing.T) {

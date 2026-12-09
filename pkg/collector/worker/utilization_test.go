@@ -105,6 +105,7 @@ func TestExpvarUtilizationMonitor_GetWorkerOverview(t *testing.T) {
 	assert.Equal(t, 0, overview.TotalWorkers)
 	assert.Equal(t, 0.8, overview.Threshold)
 	assert.Equal(t, 0.0, overview.AverageUtilization)
+	assert.Equal(t, 0.0, overview.MaxUtilization)
 	assert.Empty(t, overview.WorkersOverThreshold)
 
 	// Add some workers and their stats
@@ -125,6 +126,7 @@ func TestExpvarUtilizationMonitor_GetWorkerOverview(t *testing.T) {
 	assert.Equal(t, 4, overview.TotalWorkers)
 	assert.InEpsilon(t, 0.8, overview.Threshold, Epsilon)
 	assert.InEpsilon(t, 0.7, overview.AverageUtilization, Epsilon) // (0.5 + 0.8 + 0.6 + 0.9) = 2.8 / 4 = 0.7
+	assert.InEpsilon(t, 0.9, overview.MaxUtilization, Epsilon)
 	assert.Len(t, overview.WorkersOverThreshold, 2)
 	assert.Contains(t, overview.WorkersOverThreshold, "worker-2")
 	assert.Contains(t, overview.WorkersOverThreshold, "worker-4")
@@ -150,6 +152,49 @@ func TestExpvarUtilizationMonitor_EdgeCases(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, overview.TotalWorkers)
 	assert.InEpsilon(t, 1.0, overview.AverageUtilization, Epsilon)
+	assert.InEpsilon(t, 1.0, overview.MaxUtilization, Epsilon)
 	assert.Len(t, overview.WorkersOverThreshold, 1)
 	assert.Contains(t, overview.WorkersOverThreshold, "busy-worker")
+}
+
+func TestExpvarUtilizationMonitor_GetWorkerOverviewSkipsExcludedWorkers(t *testing.T) {
+	// Reset expvars before test
+	expvars.Reset()
+
+	monitor := NewUtilizationMonitor(0.8)
+
+	// An excluded worker pinned at full utilization must not show up in any of
+	// the overview fields, otherwise a single long-running check would make the
+	// whole pool look saturated.
+	expvars.SetWorkerStats("worker-1", &expvars.WorkerStats{Utilization: 0.2})
+	expvars.SetWorkerStats("worker-2", &expvars.WorkerStats{Utilization: 0.4})
+	expvars.SetWorkerStats("worker-3", &expvars.WorkerStats{Utilization: 1.0, Excluded: true})
+
+	overview, err := monitor.GetWorkerOverview()
+	require.NoError(t, err)
+
+	assert.Equal(t, 2, overview.TotalWorkers)
+	assert.InEpsilon(t, 0.3, overview.AverageUtilization, Epsilon)
+	assert.InEpsilon(t, 0.4, overview.MaxUtilization, Epsilon)
+	assert.Empty(t, overview.WorkersOverThreshold)
+}
+
+func TestExpvarUtilizationMonitor_GetWorkerOverviewAllWorkersExcluded(t *testing.T) {
+	// Reset expvars before test
+	expvars.Reset()
+
+	monitor := NewUtilizationMonitor(0.8)
+
+	expvars.SetWorkerStats("worker-1", &expvars.WorkerStats{Utilization: 1.0, Excluded: true})
+	expvars.SetWorkerStats("worker-2", &expvars.WorkerStats{Utilization: 1.0, Excluded: true})
+
+	overview, err := monitor.GetWorkerOverview()
+	require.NoError(t, err)
+
+	// There is nothing to average over, so the utilization values stay at zero
+	// and TotalWorkers is what tells a consumer they carry no information.
+	assert.Equal(t, 0, overview.TotalWorkers)
+	assert.Equal(t, 0.0, overview.AverageUtilization)
+	assert.Equal(t, 0.0, overview.MaxUtilization)
+	assert.Empty(t, overview.WorkersOverThreshold)
 }

@@ -18,6 +18,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/atomic"
 
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	haagentmock "github.com/DataDog/datadog-agent/comp/haagent/mock"
 	"github.com/DataDog/datadog-agent/pkg/aggregator"
 	"github.com/DataDog/datadog-agent/pkg/collector/check"
@@ -25,10 +27,12 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/collector/check/stub"
 	"github.com/DataDog/datadog-agent/pkg/collector/runner/expvars"
 	"github.com/DataDog/datadog-agent/pkg/collector/scheduler"
+	"github.com/DataDog/datadog-agent/pkg/collector/worker"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/config/setup/constants"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 const Epsilon = 0.001 // Used for floating point comparisons
@@ -659,4 +663,71 @@ func syncTestRunnerShouldAddCheckStats(t *testing.T) {
 	sched.Enter(testCheck)
 	// If there's a scheduler with scheduled check, add the stats
 	require.True(t, r.ShouldAddCheckStats(testCheck.ID()))
+}
+
+// getUntaggedGaugeValue returns the value of an untagged telemetry gauge, and
+// fails the test if no series has been published for it yet.
+func getUntaggedGaugeValue(t *testing.T, metricName string) float64 {
+	t.Helper()
+
+	families, err := telemetryimpl.GetCompatComponent().Gather(telemetry.NoFilter)
+	require.NoError(t, err)
+
+	for _, family := range families {
+		if family.GetName() != metricName {
+			continue
+		}
+
+		metrics := family.GetMetric()
+		require.Len(t, metrics, 1, "expected a single untagged series for %s", metricName)
+
+		return metrics[0].GetGauge().GetValue()
+	}
+
+	require.Fail(t, "no telemetry series found", "metric: %s", metricName)
+	return 0
+}
+
+func TestRunnerLogWorkerUtilizationPublishesTelemetry(t *testing.T) {
+	testSetUp(t)
+	expvars.Reset()
+
+	// logWorkerUtilization only reaches for these two fields, so build the
+	// Runner directly rather than standing up real workers that would publish
+	// over the expvars seeded below.
+	r := &Runner{
+		utilizationMonitor:  worker.NewUtilizationMonitor(0.8),
+		utilizationLogLimit: log.NewLogLimit(1, time.Minute),
+	}
+
+	// Two schedulable workers plus one excluded worker pinned at full
+	// utilization, which must not reach any of the three gauges.
+	expvars.SetWorkerStats("worker_1", &expvars.WorkerStats{Utilization: 0.2})
+	expvars.SetWorkerStats("worker_2", &expvars.WorkerStats{Utilization: 0.6})
+	expvars.SetWorkerStats("worker_3", &expvars.WorkerStats{Utilization: 1.0, Excluded: true})
+
+	r.logWorkerUtilization()
+
+	// The metric names are spelled out rather than derived, because they are
+	// half of a coupling that nothing else checks: agent telemetry ships these
+	// under the names listed in comp/core/agenttelemetry/impl/defaultProfiles.yaml,
+	// which normalizes "collector__worker_utilization_avg" to the profile's
+	// "collector.worker_utilization_avg". Renaming a gauge without renaming its
+	// profile entry drops it from the payload silently, so both ends are pinned
+	// (see TestCollectorWorkersProfile for the other end).
+	assert.InEpsilon(t, 2, getUntaggedGaugeValue(t, "collector__workers"), Epsilon)
+	assert.InEpsilon(t, 0.4, getUntaggedGaugeValue(t, "collector__worker_utilization_avg"), Epsilon)
+	assert.InEpsilon(t, 0.6, getUntaggedGaugeValue(t, "collector__worker_utilization_max"), Epsilon)
+
+	// With nothing left to average over, the utilization gauges must fall back
+	// to zero rather than holding the previous interval's values, and the
+	// worker count is what marks them as uninformative.
+	expvars.Reset()
+	expvars.SetWorkerStats("worker_1", &expvars.WorkerStats{Utilization: 1.0, Excluded: true})
+
+	r.logWorkerUtilization()
+
+	assert.Zero(t, getUntaggedGaugeValue(t, "collector__workers"))
+	assert.Zero(t, getUntaggedGaugeValue(t, "collector__worker_utilization_avg"))
+	assert.Zero(t, getUntaggedGaugeValue(t, "collector__worker_utilization_max"))
 }
