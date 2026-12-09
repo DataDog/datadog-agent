@@ -28,16 +28,16 @@ using System.Security.Principal;
 
 class SecretBackend {
     static void Main() {
-        Console.In.ReadToEnd();
+        string request = Console.In.ReadToEnd();
         int me = System.Diagnostics.Process.GetCurrentProcess().Id;
         foreach (ManagementObject process in new ManagementObjectSearcher("SELECT ParentProcessId FROM Win32_Process WHERE ProcessId=" + me).Get()) {
             uint parent = (uint)process["ParentProcessId"];
             foreach (ManagementObject p in new ManagementObjectSearcher("SELECT Name FROM Win32_Process WHERE ProcessId=" + parent).Get()) {
                 string log = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "calls.log");
-                File.AppendAllText(log, "user=" + WindowsIdentity.GetCurrent().User.Value + " parent=" + parent + ":" + p["Name"] + Environment.NewLine);
+                File.AppendAllText(log, "user=" + WindowsIdentity.GetCurrent().User.Value + " parent=" + parent + ":" + p["Name"] + " request=" + request + Environment.NewLine);
             }
         }
-        Console.Write("{\"procmgr_api_key\":{\"value\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}}");
+        Console.Write("{\"privileged_hostname\":{\"value\":\"secret-resolved.example\"}}");
     }
 }
 '@
