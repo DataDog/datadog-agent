@@ -178,15 +178,15 @@ func TestKernelFuncArgCount(t *testing.T) {
 	moduleNotLoaded := fmt.Errorf("open /sys/kernel/btf/ipv6: %w", fs.ErrNotExist)
 
 	tests := []struct {
-		name         string
-		module       string
-		vmlinuxN     int
-		vmlinuxErr   error
-		moduleN      int
-		moduleErr    error
-		wantN        int
-		wantErrIs    error
-		wantModule   bool // whether the module spec must be searched
+		name       string
+		module     string
+		vmlinuxN   int
+		vmlinuxErr error
+		moduleN    int
+		moduleErr  error
+		wantN      int
+		wantErrIs  error
+		wantModule bool // whether the module spec must be searched
 	}{
 		{name: "in vmlinux", vmlinuxN: 5, wantN: 5},
 		// CONFIG_IPV6=m: the function lives in the ipv6 module's BTF, which the fexit
