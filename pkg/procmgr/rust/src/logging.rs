@@ -145,14 +145,38 @@ fn resolve(config_path: &Path) -> (LogSettings, Vec<String>) {
         &config_path.to_string_lossy(),
         ["log_level", "log_file_max_size", "log_file_max_rolls"],
     );
-    let (settings, mut problems) = settings_from(level, max_size, max_rolls);
-    problems.splice(
-        0..0,
-        file_problems
-            .into_iter()
-            .map(|problem| format!("{problem}, so its logging settings were not applied")),
-    );
+    let mut malformed = Vec::new();
+    let level = setting_text("log_level", level, &mut malformed);
+    let max_size = setting_text("log_file_max_size", max_size, &mut malformed);
+    let max_rolls = setting_text("log_file_max_rolls", max_rolls, &mut malformed);
+
+    let (settings, problems) = settings_from(level, max_size, max_rolls);
+    let problems = file_problems
+        .into_iter()
+        .map(|problem| format!("{problem}, so its logging settings were not applied"))
+        .chain(malformed)
+        .chain(problems)
+        .collect();
     (settings, problems)
+}
+
+/// The text of a setting, or `None` to use its default. A mapping or sequence is reported
+/// here: it is not a value, and the lower-priority sources were not consulted for it.
+fn setting_text(
+    key: &str,
+    setting: config_gate::StringSetting,
+    problems: &mut Vec<String>,
+) -> Option<String> {
+    match setting {
+        config_gate::StringSetting::Unset => None,
+        config_gate::StringSetting::Set(text) => Some(text),
+        config_gate::StringSetting::Malformed => {
+            problems.push(format!(
+                "{key} must be a single value, not a mapping or list, using its default"
+            ));
+            None
+        }
+    }
 }
 
 fn settings_from(
@@ -429,6 +453,43 @@ mod tests {
         std::fs::write(&path, "log_level: \"off\"\n").unwrap();
 
         assert_eq!(resolve(&path).0.level, LevelFilter::Off);
+    }
+
+    #[test]
+    fn a_malformed_fleet_value_uses_the_default_and_does_not_fall_through() {
+        let _env = config_gate::test_env_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("datadog.yaml");
+        std::fs::write(&path, "log_file_max_size: 2MB\n").unwrap();
+        let fleet = dir.path().join("fleet");
+        std::fs::create_dir(&fleet).unwrap();
+        std::fs::write(fleet.join("datadog.yaml"), "log_file_max_size: [10Mb]\n").unwrap();
+        // SAFETY: the env guard is held, and it clears the name again on drop.
+        unsafe { std::env::set_var("DD_FLEET_POLICIES_DIR", &fleet) };
+        config_gate::set_test_agent_service_env(Some(
+            [("DD_LOG_FILE_MAX_SIZE".to_owned(), "0".to_owned())].into(),
+        ));
+
+        let (settings, problems) = resolve(&path);
+        config_gate::set_test_agent_service_env(None);
+
+        assert_eq!(settings.rotation.max_size, DEFAULT_MAX_SIZE);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("log_file_max_size"), "{problems:?}");
+    }
+
+    #[test]
+    fn a_malformed_file_value_uses_the_default_and_does_not_fall_through() {
+        let _env = config_gate::test_env_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("datadog.yaml");
+        std::fs::write(&path, "log_level: {debug: true}\n").unwrap();
+
+        let (settings, problems) = resolve(&path);
+
+        assert_eq!(settings.level, LevelFilter::Info);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("log_level"), "{problems:?}");
     }
 
     #[test]
