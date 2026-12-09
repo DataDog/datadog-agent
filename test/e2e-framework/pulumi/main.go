@@ -31,8 +31,11 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	if project, ok := os.LookupEnv("E2E_PULUMI_PROJECT"); ok {
+		args = append([]string{"--cwd", filepath.Join(pulumiHome, project)}, args...)
+	}
 	cmd := exec.Command(filepath.Join(pulumiHome, "bin", "pulumi"), args...)
-	cmd.Dir = pulumiHome
+	cmd.Dir = os.Getenv("BUILD_WORKING_DIRECTORY")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd.Run()
 }

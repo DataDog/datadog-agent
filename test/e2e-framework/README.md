@@ -87,7 +87,9 @@ In Pulumi, `Stack` objects represent your actual deployment:
 - A `Stack` references a `Project` (a folder with a `Pulumi.yaml`): running a `pulumi_project` target, for instance
   `//test/e2e-framework/run:e2elocal`, links its `Pulumi.yaml` into `pulumi/projects/e2elocal` in Bazel's output base,
   and runs Pulumi from there
-- A `Stack` references a configuration file called `Pulumi.<stack_name>.yaml`, in the `Project` folder
+- A `Stack` references a configuration file called `Pulumi.<stack_name>.yaml`, in the same `Project` folder.
+  Pulumi ignores those left in their former location in the worktree (`test/e2e-framework/run` and `test/new-e2e/run`),
+  unless moved there.
   This file holds your `Stack` configuration.
   If it does not exist, it will be created.
   If it exists and you input some settings through the command line, using `-c`, it will update the `Stack` file.
@@ -136,7 +138,8 @@ To do this, we'll use the `destroy` operation referencing our `Stack` file:
 bazel run //test/e2e-framework/run:e2elocal -- destroy -s <your_name>-ecs-test
 ```
 
-Note that we don't need to use `-c` again as the configuration values were put into the `Stack` file.
+Note that we don't need to use `-c` again as the configuration values were put into the `Stack` file, unless it was
+removed or left out of the project folder.
 This will destroy all cloud resources associated to the Stack, but the state itself (mostly empty) will still be there.
 To remove the stack state:
 

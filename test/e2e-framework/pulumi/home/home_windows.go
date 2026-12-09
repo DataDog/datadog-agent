@@ -6,6 +6,7 @@
 package home
 
 import (
+	"fmt"
 	"os"
 
 	"golang.org/x/sys/windows"
@@ -22,6 +23,9 @@ func realPath(path string) (string, error) {
 	n, err := windows.GetFinalPathNameByHandle(windows.Handle(f.Fd()), &buf[0], uint32(len(buf)), 0)
 	if err != nil {
 		return "", err
+	}
+	if n >= uint32(len(buf)) {
+		return "", fmt.Errorf("final path of %s: got %d characters, want at most %d", path, n, len(buf)) // NUL included
 	}
 	return windows.UTF16ToString(buf[:n]), nil
 }

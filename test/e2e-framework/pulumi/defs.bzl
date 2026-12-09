@@ -35,8 +35,8 @@ config:
     native_binary(
         name = name,
         src = _launcher,
-        args = ["--cwd", dir],
         data = [":{}_home".format(name)],
+        env = {"E2E_PULUMI_PROJECT": dir},
         visibility = visibility,
     )
 
