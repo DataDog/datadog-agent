@@ -204,7 +204,13 @@ func convertToEvent(container *podman.Container, rootDir string) workloadmeta.Co
 	}
 	image, err := workloadmeta.NewContainerImage(container.Config.ContainerRootFSConfig.RootfsImageID, imageName)
 	if err != nil {
-		log.Warnf("Could not get image for container %s", containerID)
+		if imageName == "" {
+			// Containers created from a rootfs, like the infra container of
+			// a pod with no infra image, have no image.
+			log.Debugf("Container %s has no image", containerID)
+		} else {
+			log.Warnf("Could not get image for container %s", containerID)
+		}
 	}
 
 	var ports []workloadmeta.ContainerPort

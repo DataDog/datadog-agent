@@ -8,6 +8,7 @@
 package podman
 
 import (
+	"bytes"
 	"context"
 	"net"
 	"testing"
@@ -567,4 +568,56 @@ func TestNetworkIPS(t *testing.T) {
 			assert.Equal(t, test.expectedNetworkIPs, networkIPs(&test.container))
 		})
 	}
+}
+
+// TestPullContainerWithoutImage checks that a container with no image, like
+// the infra container of a pod created without an infra image, is reported
+// without logging a warning on every poll.
+func TestPullContainerWithoutImage(t *testing.T) {
+	var output bytes.Buffer
+	logger, err := pkglog.LoggerFromWriterWithMinLevelAndLvlMsgFormat(&output, pkglog.WarnLvl)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		pkglog.SetupLogger(pkglog.Default(), pkglog.InfoStr)
+		logger.Close()
+	})
+	pkglog.SetupLogger(logger, pkglog.WarnStr)
+
+	containers := []podman.Container{
+		{
+			Config: &podman.ContainerConfig{
+				Spec: &specs.Spec{
+					Process: &specs.Process{
+						Env: []string{},
+					},
+				},
+				ID:   "infra",
+				Name: "mypod-infra",
+			},
+			State: &podman.ContainerState{
+				State:       podman.ContainerStateRunning,
+				StartedTime: time.Now(),
+			},
+		},
+	}
+	client := fakePodmanClient{
+		mockGetAllContainers: func() ([]podman.Container, error) {
+			return containers, nil
+		},
+	}
+	workloadmetaStore := fakeWorkloadmetaStore{}
+	podmanCollector := collector{
+		clients: []podmanDBClient{{client: &client}},
+		store:   &workloadmetaStore,
+		seen:    make(map[workloadmeta.EntityID]struct{}),
+	}
+
+	require.NoError(t, podmanCollector.Pull(context.TODO()))
+	require.Len(t, workloadmetaStore.notifiedEvents, 1)
+	ctr, ok := workloadmetaStore.notifiedEvents[0].Entity.(*workloadmeta.Container)
+	require.True(t, ok)
+	assert.Equal(t, "", ctr.Image.RawName)
+
+	logger.Flush()
+	assert.Empty(t, output.String())
 }
