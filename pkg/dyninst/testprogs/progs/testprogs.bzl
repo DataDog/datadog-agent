@@ -1,39 +1,7 @@
 """Starlark rule and macro for building pkg/dyninst/testprogs/progs across Go toolchains and Linux arches."""
 
+load("@dyninst_go_sdks//:toolchains.bzl", _TOOLCHAINS = "TOOLCHAINS")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_files", "strip_prefix")
-
-_TOOLCHAINS = [
-    struct(
-        version = "go1.23.11",
-        key = "go1_23_11",
-        go_bin = "//deps/dyninst_go_sdks:go1_23_11_bin",
-        go_sdk_files = "//deps/dyninst_go_sdks:go1_23_11_files",
-    ),
-    struct(
-        version = "go1.24.3",
-        key = "go1_24_3",
-        go_bin = "//deps/dyninst_go_sdks:go1_24_3_bin",
-        go_sdk_files = "//deps/dyninst_go_sdks:go1_24_3_files",
-    ),
-    struct(
-        version = "go1.25.0",
-        key = "go1_25_0",
-        go_bin = "//deps/dyninst_go_sdks:go1_25_0_bin",
-        go_sdk_files = "//deps/dyninst_go_sdks:go1_25_0_files",
-    ),
-    struct(
-        version = "go1.26rc1",
-        key = "go1_26rc1",
-        go_bin = "//deps/dyninst_go_sdks:go1_26rc1_bin",
-        go_sdk_files = "//deps/dyninst_go_sdks:go1_26rc1_files",
-    ),
-    struct(
-        version = "go1.27.3",
-        key = "go1_27_3",
-        go_bin = "//deps/dyninst_go_sdks:go1_27_3_bin",
-        go_sdk_files = "//deps/dyninst_go_sdks:go1_27_3_files",
-    ),
-]
 
 _ARCHS = ["amd64", "arm64"]
 
@@ -140,7 +108,7 @@ def dyninst_testprogs_binaries(
         go_sum = ":go.sum",
         gomodcache_tar = "@dyninst_testprogs_gomodcache//:gomodcache.tar.gz",
         visibility = ["//visibility:public"]):
-    """Declares 80 manual dyninst testprog build targets and packages them in a manual pkg_files target.
+    """Declares the default dyninst fixture matrix and packages it in a manual pkg_files target.
 
     Args:
       name: Name of the public pkg_files target.
