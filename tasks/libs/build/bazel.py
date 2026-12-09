@@ -284,6 +284,7 @@ def build_binary_with_bazel(
     bin_path: str = None,
     embedded_path: str | None = None,
     fips_backend: FipsBackend = FipsBackend.none,
+    require_pdb: bool = False,
 ) -> None:
     """Build a Bazel target and copy its output to bin_path.
 
@@ -295,12 +296,18 @@ def build_binary_with_bazel(
         against.
         When set, rewrites the copied binary's RPATH to point there instead of
         Bazel's sandbox paths.
+        require_pdb: fail if the sibling .pdb output is missing before copying bin_path.
     """
     args = args or []
     bazel("build", target, *args, fips_backend=fips_backend)
     src = _bazel_output_path(target, args, fips_backend)
 
     if bin_path:
+        pdb_src = f"{src}.pdb"
+        has_pdb = os.path.isfile(pdb_src)
+        if require_pdb and not has_pdb:
+            raise SystemExit(f"Expected PDB output file not found: {pdb_src}")
+
         os.makedirs(os.path.dirname(bin_path), exist_ok=True)
         shutil.copy2(src, bin_path)
         os.chmod(bin_path, 0o755)
@@ -309,8 +316,7 @@ def build_binary_with_bazel(
         if uid != "-1" and gid != "-1":
             os.chown(bin_path, int(uid), int(gid))
 
-        pdb_src = f"{src}.pdb"
-        if os.path.isfile(pdb_src):
+        if has_pdb:
             pdb_dest = f"{bin_path}.pdb"
             shutil.copy2(pdb_src, pdb_dest)
             os.chmod(pdb_dest, 0o644)
