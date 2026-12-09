@@ -447,3 +447,51 @@ func TestSymlinkedImportAndFindSnapshots(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, found, 1)
 }
+
+func TestLoadAcceptsNoneReturnAndDumpP2PStatus(t *testing.T) {
+	p, ok := Get("hgx-h100")
+	require.True(t, ok)
+
+	dir := t.TempDir()
+	require.NoError(t, Export(p, dir, testManifest))
+
+	// Remove raw/nvml-pairs.json and move P2P answers into raw/nvml.json under
+	// mokka-capture dump's GetP2PStatus(peer=<to>,cap=<cap>) keys, alongside a
+	// Handler[T] method with "ret": "NONE".
+	require.NoError(t, os.Remove(filepath.Join(dir, NVMLPairsFile)))
+	rawDump, err := os.ReadFile(filepath.Join(dir, NVMLDumpFile))
+	require.NoError(t, err)
+	var dump NVMLDump
+	require.NoError(t, json.Unmarshal(rawDump, &dump))
+
+	dump.Devices[0].Calls["GetTemperatureV"] = DumpCall{Ret: "NONE", Value: json.RawMessage(`{"temperature":42}`)}
+	dump.Devices[0].Calls["GetP2PStatus(peer=1,cap=0)"] = DumpCall{Ret: "SUCCESS", Value: json.RawMessage(`0`)}
+	dump.Devices[0].Calls["GetP2PStatus(peer=1,cap=4)"] = DumpCall{Ret: "SUCCESS", Value: json.RawMessage(`1`)}
+	require.NoError(t, writeJSON(filepath.Join(dir, NVMLDumpFile), dump))
+
+	snap, err := Load(dir)
+	require.NoError(t, err)
+	got, err := snap.Platform()
+	require.NoError(t, err)
+	assert.Equal(t, OK(nvml.P2P_STATUS_OK), got.Pairs[PairKey{From: 0, To: 1}].P2P[nvml.P2P_CAPS_INDEX_READ])
+	assert.Equal(t, OK(nvml.P2P_STATUS_CHIPSET_NOT_SUPPORTED), got.Pairs[PairKey{From: 0, To: 1}].P2P[nvml.P2P_CAPS_INDEX_PCI])
+
+	t.Run("rejects self peer in dump P2P", func(t *testing.T) {
+		badDir := t.TempDir()
+		require.NoError(t, copyDir(dir, badDir))
+		dump.Devices[0].Calls["GetP2PStatus(peer=0,cap=0)"] = DumpCall{Ret: "SUCCESS", Value: json.RawMessage(`0`)}
+		require.NoError(t, writeJSON(filepath.Join(badDir, NVMLDumpFile), dump))
+		_, err := Load(badDir)
+		require.ErrorContains(t, err, "distinct recorded device")
+	})
+
+	t.Run("rejects out-of-range peer in dump P2P", func(t *testing.T) {
+		badDir := t.TempDir()
+		require.NoError(t, copyDir(dir, badDir))
+		delete(dump.Devices[0].Calls, "GetP2PStatus(peer=0,cap=0)")
+		dump.Devices[0].Calls["GetP2PStatus(peer=99,cap=0)"] = DumpCall{Ret: "SUCCESS", Value: json.RawMessage(`0`)}
+		require.NoError(t, writeJSON(filepath.Join(badDir, NVMLDumpFile), dump))
+		_, err := Load(badDir)
+		require.ErrorContains(t, err, "distinct recorded device")
+	})
+}

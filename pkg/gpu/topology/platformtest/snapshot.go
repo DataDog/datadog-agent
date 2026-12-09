@@ -228,6 +228,19 @@ func (b *Snapshot) Validate() error {
 			}
 		}
 		errs = append(errs, checkReturns(fmt.Sprintf("device %d", i), dev.Calls)...)
+		for _, name := range slices.Sorted(maps.Keys(dev.Calls)) {
+			peer, _, ok, err := parseDumpP2PKey(name)
+			if !ok {
+				continue
+			}
+			if err != nil {
+				errs = append(errs, fmt.Errorf("device %d: %s: %w", i, name, err))
+				continue
+			}
+			if peer == dev.Index || !b.hasDevice(peer) {
+				errs = append(errs, fmt.Errorf("device %d: %s does not name a distinct recorded device", i, name))
+			}
+		}
 	}
 	seen := map[PairKey]bool{}
 	for _, pair := range b.Pairs.Pairs {
@@ -278,6 +291,11 @@ func checkReturns(where string, calls map[string]DumpCall) []error {
 	var errs []error
 	for _, name := range slices.Sorted(maps.Keys(calls)) {
 		ret := calls[name].Ret
+		// mokka-capture dump writes "NONE" for go-nvml Handler[T] methods that
+		// have no nvml.Return; decoded getters still reject it in recordedReturn.
+		if ret == "NONE" {
+			continue
+		}
 		if _, err := recordedReturn(ret); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %s: %w", where, name, err))
 		}
@@ -307,9 +325,35 @@ func (b *Snapshot) Platform() (*Platform, error) {
 			errs = append(errs, fmt.Errorf("device %d: %w", dev.Index, err))
 		}
 		p.GPUs = append(p.GPUs, gpu)
+		for _, name := range slices.Sorted(maps.Keys(dev.Calls)) {
+			peer, capability, ok, err := parseDumpP2PKey(name)
+			if !ok {
+				continue
+			}
+			if err != nil {
+				errs = append(errs, fmt.Errorf("device %d: %s: %w", dev.Index, name, err))
+				continue
+			}
+			answer, err := decode[nvml.GpuP2PStatus](dev.Calls[name])
+			if err != nil {
+				errs = append(errs, fmt.Errorf("device %d: %s: %w", dev.Index, name, err))
+				continue
+			}
+			key := PairKey{From: dev.Index, To: peer}
+			pair, exists := p.Pairs[key]
+			if !exists {
+				pair = Pair{P2P: map[nvml.GpuP2PCapsIndex]Answer[nvml.GpuP2PStatus]{}}
+			}
+			pair.P2P[capability] = answer
+			p.Pairs[key] = pair
+		}
 	}
 	for _, pair := range b.Pairs.Pairs {
-		decoded := Pair{P2P: map[nvml.GpuP2PCapsIndex]Answer[nvml.GpuP2PStatus]{}}
+		key := PairKey{From: pair.From, To: pair.To}
+		decoded, exists := p.Pairs[key]
+		if !exists {
+			decoded = Pair{P2P: map[nvml.GpuP2PCapsIndex]Answer[nvml.GpuP2PStatus]{}}
+		}
 		for _, capability := range P2PCapabilities {
 			call, ok := pair.Calls[p2pKey(capability)]
 			if !ok {
@@ -321,7 +365,7 @@ func (b *Snapshot) Platform() (*Platform, error) {
 			}
 			decoded.P2P[capability] = answer
 		}
-		p.Pairs[PairKey{From: pair.From, To: pair.To}] = decoded
+		p.Pairs[key] = decoded
 	}
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
@@ -381,6 +425,28 @@ func decodeGPU(calls map[string]DumpCall) (GPU, error) {
 		get(names[3], into(&link.Version))
 	}
 	return gpu, errors.Join(errs...)
+}
+
+// parseDumpP2PKey parses mokka-capture dump's "GetP2PStatus(peer=<to>,cap=<cap>)" key.
+func parseDumpP2PKey(name string) (int, nvml.GpuP2PCapsIndex, bool, error) {
+	const prefix = "GetP2PStatus(peer="
+	if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, ")") {
+		return 0, 0, false, nil
+	}
+	inner := strings.TrimSuffix(strings.TrimPrefix(name, prefix), ")")
+	peerStr, capStr, found := strings.Cut(inner, ",cap=")
+	if !found {
+		return 0, 0, true, errors.New("expected GetP2PStatus(peer=<idx>,cap=<cap>)")
+	}
+	peer, err := strconv.Atoi(peerStr)
+	if err != nil {
+		return 0, 0, true, fmt.Errorf("peer %q: %w", peerStr, err)
+	}
+	capVal, err := strconv.Atoi(capStr)
+	if err != nil || capVal < 0 {
+		return 0, 0, true, fmt.Errorf("cap %q is not a valid capability index", capStr)
+	}
+	return peer, nvml.GpuP2PCapsIndex(capVal), true, nil
 }
 
 // recordedReturn parses a recorded return code. dump records a getter that
