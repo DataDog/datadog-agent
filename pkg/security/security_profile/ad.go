@@ -11,6 +11,7 @@ package securityprofile
 import (
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/cilium/ebpf"
@@ -114,27 +115,14 @@ func (m *Manager) getExpiredDumps() []*dump.ActivityDump {
 func (m *Manager) cleanup() {
 	// fetch expired dumps
 	dumps := m.getExpiredDumps()
+	resolveClusterID := sync.OnceValue(m.resolveClusterID)
 
 	for _, ad := range dumps {
 		m.FinalizeKernelEventCollection(ad, true)
 
 		seclog.Infof("tracing stopped for [%s]", ad.GetSelectorStr())
 
-		// persist dump if not empty
-		if !ad.Profile.IsEmpty() && ad.Profile.GetWorkloadSelector() != nil {
-			if err := m.persist(ad.Profile, m.configuredStorageRequests); err != nil {
-				seclog.Errorf("couldn't persist dump [%s]: %v", ad.GetSelectorStr(), err)
-			} else if m.config.RuntimeSecurity.SecurityProfileEnabled {
-				select {
-				case m.newProfiles <- ad.Profile:
-				default:
-					// drop the profile and log error if the channel is full
-					seclog.Warnf("couldn't send new profile to the manager: channel is full")
-				}
-			}
-		} else {
-			m.emptyDropped.Inc()
-		}
+		m.persistActivityDump(ad, resolveClusterID)
 	}
 
 	// cleanup cgroup_wait_list map
@@ -211,6 +199,23 @@ func (m *Manager) insertActivityDump(newDump *dump.ActivityDump) error {
 
 	seclog.Infof("tracing started for [%s]", newDump.GetSelectorStr())
 	return nil
+}
+
+func (m *Manager) persistActivityDump(ad *dump.ActivityDump, resolveClusterID func() string) {
+	if !ad.Profile.IsEmpty() && ad.Profile.GetWorkloadSelector() != nil {
+		if err := m.persist(ad.Profile, m.configuredStorageRequests, resolveClusterID); err != nil {
+			seclog.Errorf("couldn't persist dump [%s]: %v", ad.GetSelectorStr(), err)
+		} else if m.config.RuntimeSecurity.SecurityProfileEnabled {
+			select {
+			case m.newProfiles <- ad.Profile:
+			default:
+				// drop the profile and log error if the channel is full
+				seclog.Warnf("couldn't send new profile to the manager: channel is full")
+			}
+		}
+	} else {
+		m.emptyDropped.Inc()
+	}
 }
 
 // resolveTags thread unsafe version ot ResolveTags
