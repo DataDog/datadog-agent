@@ -21,6 +21,7 @@
 /.claude/rules/bazel.md                         @DataDog/agent-build
 /.claude/rules/msi.md                           @DataDog/windows-products
 /.claude/rules/ndm-testing.md                   @DataDog/network-device-monitoring-core @DataDog/network-device-monitoring-integrations
+/.claude/rules/network-path-testing.md          @DataDog/network-path
 /.claude/rules/systemd.md                       @DataDog/agent-runtimes
 /.claude/rules/system-probe-testing.md          @DataDog/ebpf-platform @DataDog/cloud-network-monitoring
 /.cursor/rules/bazel-buildifier.mdc             @DataDog/agent-build
@@ -249,6 +250,8 @@
 /.gitlab/deploy/network_device_build/                                     @DataDog/agent-delivery
 /.gitlab/test/benchmarks/benchmarks.yml                                   @DataDog/agent-apm
 /.gitlab/test/functional_test/regression_detector.yml                     @DataDog/single-machine-performance
+/.gitlab/test/functional_test/kjob.yml                                    @DataDog/single-machine-performance
+/.gitlab/childs/smp-kjob-child-pipeline.yml                               @DataDog/single-machine-performance
 /.gitlab/childs/smp-regression-child-pipeline.yml                         @DataDog/single-machine-performance
 
 /chocolatey/ @DataDog/windows-products
@@ -361,6 +364,7 @@
 /cmd/agent/dist/assets/cpu/                            @DataDog/agent-runtimes
 /cmd/agent/dist/assets/cri/                            @DataDog/container-integrations
 /cmd/agent/dist/assets/file_handle/                    @DataDog/agent-runtimes
+/cmd/agent/dist/assets/io/                             @DataDog/agent-runtimes
 /cmd/agent/dist/assets/load/                           @DataDog/agent-runtimes
 /cmd/agent/dist/assets/network_path/                   @DataDog/network-path
 /cmd/agent/dist/assets/ntp/                            @DataDog/agent-runtimes
@@ -525,7 +529,6 @@
 /comp/core/agenttelemetry @DataDog/fleet-remediation
 /comp/core/autodiscovery @DataDog/container-platform
 /comp/core/config @DataDog/fleet-automation
-/comp/core/configfilesdiscovery @DataDog/agent-discovery
 /comp/core/configstream @DataDog/fleet-automation
 /comp/core/configstreamconsumer @DataDog/fleet-automation
 /comp/core/configsync @DataDog/fleet-automation
@@ -599,7 +602,6 @@
 # Per-team ownership of individual event platform pipeline descriptor files.
 # Each file holds the passthroughPipelineDesc entries for one owning team so
 # that teams can merge pipeline config changes without Logs team review.
-/comp/forwarder/eventplatform/impl/pipelines_agentdiscovery.go    @DataDog/agent-discovery
 /comp/forwarder/eventplatform/impl/pipelines_dbm.go               @DataDog/database-monitoring
 /comp/forwarder/eventplatform/impl/pipelines_ndm_core.go          @DataDog/network-device-monitoring-core
 /comp/forwarder/eventplatform/impl/pipelines_ndm_integrations.go  @DataDog/network-device-monitoring-integrations
@@ -1047,6 +1049,7 @@
 /tasks/macos.py                                                 @DataDog/windows-products
 /tasks/msi.py                                                   @DataDog/windows-products
 /tasks/agent.py                                                 @DataDog/agent-runtimes
+/tasks/core_checks.py                                           @DataDog/agent-runtimes
 /tasks/bazel.py                                                 @DataDog/agent-build
 /tasks/bazel_parity.py                                          @DataDog/agent-build
 /tasks/libs/package/metadata.py                                 @DataDog/agent-build
@@ -1301,6 +1304,7 @@
 # Temporary during Bazel migration
 # This needs to go after all other rules that may include BUILD.bazel files, it otherwise gets overridden
 /**/*.bzl       @DataDog/agent-build
+/cmd/agent/dist/core_checks.bzl  @DataDog/agent-runtimes
 /tasks/agent_payload_version.bzl # do not notify anyone
 /bazel/go_tags/closure_tags.bzl  # do not notify anyone
 

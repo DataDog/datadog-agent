@@ -1,0 +1,27 @@
+Preserve Microsoft Go FIPS build tags in rules_go's stdlib transition.
+
+rules_go filters //go/config:tags passed to GoStdlib against _TAG_AFFECTS_STDLIB,
+which is generated from upstream Go and omits Microsoft Go's FIPS tags
+(requirefips, ms_skipfipscheck). Without requirefips in _TAG_AFFECTS_STDLIB,
+GoStdlib compiles crypto/internal/backend/fips140/norequirefips.go instead of
+isrequirefips.go, causing FIPS binaries to silently start in non-FIPS mode when
+a FIPS-capable OpenSSL provider is unavailable instead of panicking.
+
+--- a/go/private/rules/transition.bzl
++++ b/go/private/rules/transition.bzl
+@@ -495,6 +495,7 @@
+     "libfuzzer": None,
+     "m68k": None,
+     "math_big_pure_go": None,
++    "ms_skipfipscheck": None,  # Microsoft Go
+     "msan": None,
+     "netcgo": None,
+     "netgo": None,
+@@ -504,6 +505,7 @@
+     "osusergo": None,
+     "purego": None,
+     "race": None,
++    "requirefips": None,  # Microsoft Go
+     "sh": None,
+     "shbe": None,
+     "static": None,  # Added in Go 1.21

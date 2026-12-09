@@ -35,7 +35,7 @@ func NewMacro(id, expression string, model Model, parsingContext *parser.Parsing
 		return nil, fmt.Errorf("syntax error: %w", err)
 	}
 
-	tree, err := pass.Run(astMacro, opts.passes()...)
+	tree, err := pass.Run(astMacro, opts.passes(model)...)
 	if err != nil {
 		return nil, fmt.Errorf("compilation error: macro compilation error: %w", err)
 	}
