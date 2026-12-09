@@ -99,7 +99,7 @@ static __always_inline void quic_copy_initials(struct __sk_buff *skb) {
     bool from_client = true;
     if (!budget) {
         // Only a padded Initial starts a flow. A server pads its Initials too, and may use connection IDs as long as a
-        // client's, so userspace marks a flow done when its first datagrams don't decrypt as a client Initial.
+        // client's, so userspace swaps the sides when the other side's Initial is the one that decrypts as the client's.
         if (!initial || payload_len < QUIC_MIN_CLIENT_INITIAL || dcid_len < QUIC_MIN_CLIENT_DCID || !quic_new_flow_allowed(now)) {
             return;
         }

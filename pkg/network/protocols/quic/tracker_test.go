@@ -661,3 +661,32 @@ func TestTrackerCorruptedFirstInitial(t *testing.T) {
 	require.Equal(t, Result{}, tr.Datagram(key, true, corrupted, time.Now()))
 	require.True(t, tr.Datagram(key, true, first, time.Now()).Started)
 }
+
+// A flow whose kernel budget entry the server's padded Initial started has its sides swapped, in either read order.
+func TestTrackerServerStartedFlow(t *testing.T) {
+	dcid, scid := []byte{1, 2, 3, 4, 5, 6, 7, 8}, []byte{9, 9, 9, 9, 9, 9, 9, 9}
+	ch, sh := handshakeInitials(t, nil, nil)
+	ck, sk, err := deriveInitialKeys(versionV1, dcid)
+	require.NoError(t, err)
+	client := sealInitial(t, versionV1, ck, dcid, scid, 0, 0, ch, minClientInitial)
+	server := sealInitial(t, versionV1, sk, scid, dcid, 0, 0, sh, minClientInitial)
+	serverRetransmit := sealInitial(t, versionV1, sk, scid, dcid, 1, 0, sh, minClientInitial)
+	for _, clientFirst := range []bool{false, true} {
+		tr := NewTracker[flowKey](16, time.Minute)
+		key := flowKey{"client", "server"}
+		var res Result
+		if clientFirst {
+			require.Equal(t, Result{}, tr.Datagram(key, false, client, time.Now()))
+		}
+		// the kernel calls the server the client
+		require.Equal(t, Result{}, tr.Datagram(key, true, server, time.Now()))
+		res = tr.Datagram(key, true, serverRetransmit, time.Now())
+		if !clientFirst {
+			require.Equal(t, Result{}, res)
+			res = tr.Datagram(key, false, client, time.Now())
+		}
+		require.True(t, res.Started, clientFirst)
+		require.True(t, res.Done, clientFirst)
+		require.Equal(t, uint16(gotls.VersionTLS13), res.Tags.ChosenVersion)
+	}
+}
