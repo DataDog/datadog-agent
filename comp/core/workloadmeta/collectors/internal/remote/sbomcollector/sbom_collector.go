@@ -38,6 +38,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	grpcutil "github.com/DataDog/datadog-agent/pkg/util/grpc"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
+	"github.com/DataDog/datadog-agent/pkg/util/system/socket"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -108,6 +109,7 @@ type streamHandler struct {
 	systemProbeConfig model.Reader
 	pending           *pendingReports
 	usage             *sbompkg.UsageStream
+	ipc               ipc.Component
 }
 
 // errNotReady marks a report that arrived before its container, its image or
@@ -488,7 +490,7 @@ func forgetRemovedImages(ctx context.Context, store workloadmeta.Component) {
 func NewCollector(ipc ipc.Component) (workloadmeta.CollectorProvider, error) {
 	cfg := pkgconfigsetup.Datadog() //nolint:depguard
 	// TODO(components): make sure StreamHandler uses the config component not pkg/config
-	handler := &streamHandler{agentConfig: cfg, systemProbeConfig: pkgconfigsetup.SystemProbe(), usage: sbompkg.Usage()}
+	handler := &streamHandler{agentConfig: cfg, systemProbeConfig: pkgconfigsetup.SystemProbe(), usage: sbompkg.Usage(), ipc: ipc}
 	// A report waits only for an image SBOM that the runtime collectors scan.
 	if cfg.GetBool("container_image.enabled") && cfg.GetBool("sbom.container_image.enabled") {
 		handler.pending = newPendingReports()
@@ -534,6 +536,12 @@ func (s *streamHandler) Address() string {
 }
 
 func (s *streamHandler) Credentials() credentials.TransportCredentials {
+	// system-probe requires TLS on a TCP command socket, a unix socket is protected by its permissions
+	if address := s.Address(); address != "" && s.ipc != nil {
+		if family, _ := socket.GetSocketAddress(address); family == "tcp" {
+			return credentials.NewTLS(s.ipc.GetTLSClientConfig())
+		}
+	}
 	return insecure.NewCredentials()
 }
 

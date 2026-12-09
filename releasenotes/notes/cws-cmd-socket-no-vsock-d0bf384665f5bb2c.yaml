@@ -9,4 +9,5 @@ security:
 fixes:
   - |
     The core Agent SBOM collector now uses the same command socket as system-probe
-    when ``runtime_security_config.socket`` is not a unix socket path.
+    when ``runtime_security_config.socket`` is not a unix socket path, and connects
+    to a TCP command socket with TLS, as system-probe requires.
