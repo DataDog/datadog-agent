@@ -386,6 +386,16 @@ func (s *cryptoStream) extend(offset uint64, data []byte) {
 	}
 }
 
+// hopeless reports whether the stream can't start with a complete message of type want: a direction's first Initial
+// message is its hello (a HelloRetryRequest is a ServerHello too), and a hello must fit within maxCryptoStream.
+func (s *cryptoStream) hopeless(want uint8) bool {
+	if len(s.buf) < 4 {
+		return false
+	}
+	l := int(s.buf[1])<<16 | int(s.buf[2])<<8 | int(s.buf[3])
+	return s.buf[0] != want || 4+l > maxCryptoStream
+}
+
 type handshakeMessage struct {
 	typ  uint8
 	body []byte

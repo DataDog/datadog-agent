@@ -19,6 +19,7 @@ import (
 	"github.com/cilium/ebpf"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 
 	ddebpf "github.com/DataDog/datadog-agent/pkg/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/perf"
@@ -416,4 +417,45 @@ func TestConntrackNATMapUnsharedBeforeKprobeFallback(t *testing.T) {
 			assert.Equal(t, tt.wantType, tracerType)
 		})
 	}
+}
+
+// A kernel whose verifier rejects the QUIC program still gets the tracer, loaded without it.
+func TestQUICRejectionLoadsWithoutQUIC(t *testing.T) {
+	prevFentryLoader := fentryTracerLoader
+	prevKprobeLoader := kprobeTracerLoader
+	t.Cleanup(func() {
+		fentryTracerLoader = prevFentryLoader
+		kprobeTracerLoader = prevKprobeLoader
+	})
+
+	rejection := fmt.Errorf("program %s: %w", probes.ProtocolClassifierQUICSocketFilter, &ebpf.VerifierError{Cause: unix.EINVAL})
+	fentryTracerLoader = func(*config.Config, manager.Options, *perf.EventHandler) (*ddebpf.Manager, func(), error) {
+		return nil, nil, fentry.ErrorDisabled
+	}
+	var loads []bool
+	kprobeTracerLoader = func(c *config.Config, _ manager.Options, _ *perf.EventHandler) (*ddebpf.Manager, func(), kprobe.TracerType, error) {
+		loads = append(loads, c.EnableQUICTLSTags)
+		if c.EnableQUICTLSTags {
+			return nil, nil, kprobe.TracerTypeCORE, rejection
+		}
+		return &ddebpf.Manager{}, func() {}, kprobe.TracerTypeCORE, nil
+	}
+
+	cfg := &config.Config{EnableQUICTLSTags: true}
+	m, _, _, loaded, err := loadTracerWithoutRejectedQUIC(cfg, manager.Options{}, nil)
+	require.NoError(t, err)
+	require.NotNil(t, m)
+	assert.Equal(t, []bool{true, false}, loads)
+	assert.False(t, loaded.EnableQUICTLSTags)
+	assert.True(t, cfg.EnableQUICTLSTags, "the caller's config was changed")
+
+	// any other failure is returned as is
+	loads = nil
+	kprobeTracerLoader = func(*config.Config, manager.Options, *perf.EventHandler) (*ddebpf.Manager, func(), kprobe.TracerType, error) {
+		loads = append(loads, true)
+		return nil, nil, kprobe.TracerTypeCORE, assert.AnError
+	}
+	_, _, _, _, err = loadTracerWithoutRejectedQUIC(cfg, manager.Options{}, nil)
+	require.ErrorIs(t, err, assert.AnError)
+	assert.Len(t, loads, 1)
 }

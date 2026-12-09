@@ -18,6 +18,8 @@ const minClientInitial = 1200
 type flow struct {
 	clientIsSaddr bool
 	keyDCID       []byte // the client's first DCID, or the DCID it used after a Retry
+	keyed         bool   // keyDCID is set; a Retry may give an empty one
+	failed        bool   // a stream can't hold the hello it should start with
 	retryPending  bool
 	keys          map[uint32][2]*initialKeys // client and server keys for each version seen
 	client        cryptoStream
@@ -43,7 +45,13 @@ type Result struct {
 	Started bool
 	// Rejected is set when the datagram would have started a flow but held no client Initial that decrypted.
 	Rejected bool
+	// Failed is set when the flow was forgotten because a side's handshake stream can't start with its hello.
+	Failed bool
 }
+
+// maxPacketsPerDatagram bounds the coalesced long-header packets read from one datagram. A GSO batch of a first flight
+// holds a few datagrams of up to a few packets each.
+const maxPacketsPerDatagram = 32
 
 // Tracker reads the TLS handshake of QUIC flows from their Initial datagrams. It is not safe for concurrent use.
 type Tracker[K comparable] struct {
@@ -79,14 +87,14 @@ func (t *Tracker[K]) Expire(now time.Time) {
 func (t *Tracker[K]) Datagram(key K, fromSaddr bool, payload []byte, now time.Time) Result {
 	h := &t.scratch.header
 	rest, err := h.parse(payload)
-	if err != nil {
-		return Result{}
-	}
 	f := t.flows[key]
 	started := f == nil
+	if err != nil {
+		return Result{Rejected: started}
+	}
 	if started {
 		if h.typ != packetInitial || payload[0]&0x40 == 0 || len(payload) < minClientInitial {
-			return Result{}
+			return Result{Rejected: true}
 		}
 		f = &flow{clientIsSaddr: fromSaddr, keys: make(map[uint32][2]*initialKeys), started: now}
 	}
@@ -97,13 +105,13 @@ func (t *Tracker[K]) Datagram(key K, fromSaddr bool, payload []byte, now time.Ti
 	if started {
 		t.flows[key] = f
 	}
-	for {
+	for n := 1; ; n++ {
 		if f.packet(fromClient, h, &res, &t.scratch) {
 			delete(t.flows, key)
 			res.Done = true
 			break
 		}
-		if len(rest) == 0 || rest[0]&0x80 == 0 {
+		if f.failed || n == maxPacketsPerDatagram || len(rest) == 0 || rest[0]&0x80 == 0 {
 			break
 		}
 		if rest, err = h.parse(rest); err != nil {
@@ -115,6 +123,10 @@ func (t *Tracker[K]) Datagram(key K, fromSaddr bool, payload []byte, now time.Ti
 		delete(t.flows, key)
 		return Result{Rejected: true}
 	}
+	if f.failed {
+		delete(t.flows, key)
+		return Result{Failed: true}
+	}
 	res.Started = started
 	if started && len(t.flows) > t.maxFlows {
 		t.evictOldest(key)
@@ -122,6 +134,11 @@ func (t *Tracker[K]) Datagram(key K, fromSaddr bool, payload []byte, now time.Ti
 	}
 	res.Tags = f.tags
 	return res
+}
+
+// Forget forgets the flow key.
+func (t *Tracker[K]) Forget(key K) {
+	delete(t.flows, key)
 }
 
 // evictOldest forgets the flow that started first, other than keep.
@@ -155,16 +172,17 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result, sc *scratch) 
 		return false // Handshake and 0-RTT packets need the handshake's own keys
 	}
 
-	if fromClient && (f.keyDCID == nil || (f.retryPending && len(h.token) > 0 && !bytes.Equal(h.dcid, f.keyDCID))) {
+	if fromClient && (!f.keyed || (f.retryPending && len(h.token) > 0 && !bytes.Equal(h.dcid, f.keyDCID))) {
 		// after a Retry the client starts over with the Retry's connection ID
-		if f.keyDCID != nil {
+		if f.keyed {
 			f.client, f.server = cryptoStream{}, cryptoStream{}
 			clear(f.keys)
 		}
 		f.keyDCID = append([]byte(nil), h.dcid...)
+		f.keyed = true
 		f.retryPending = false
 	}
-	if f.keyDCID == nil {
+	if !f.keyed {
 		return false
 	}
 	// a side whose hello was read needs no more decrypting, and its stream was dropped
@@ -197,6 +215,10 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result, sc *scratch) 
 
 	if fromClient {
 		f.client.add(frames)
+		if f.client.hopeless(handshakeClientHello) {
+			f.failed = true
+			return false
+		}
 		for _, m := range f.client.messages() {
 			if m.typ != handshakeClientHello {
 				continue
@@ -216,6 +238,10 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result, sc *scratch) 
 	}
 
 	f.server.add(frames)
+	if f.server.hopeless(handshakeServerHello) {
+		f.failed = true
+		return false
+	}
 	for _, m := range f.server.messages() {
 		if m.typ != handshakeServerHello {
 			continue

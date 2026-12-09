@@ -85,11 +85,11 @@ func Supported(c *config.Config) bool {
 
 // AddConstants sets the eBPF constants the QUIC program reads, and sizes its budget map.
 func AddConstants(o *manager.Options, c *config.Config) {
-	if cpus, err := ebpf.PossibleCPU(); err == nil && 256*cpus > minBudgetEntries {
-		o.MapSpecEditors[probes.QUICFlowBudgetMap] = manager.MapSpecEditor{
-			MaxEntries: uint32(256 * cpus),
-			EditorFlag: manager.EditMaxEntries,
-		}
+	// Always written, since the editors are shared by each loader attempt and an earlier one may have shrunk the map.
+	o.MapSpecEditors[probes.QUICFlowBudgetMap] = manager.MapSpecEditor{
+		Type:       ebpf.LRUHash,
+		MaxEntries: uint32(max(minBudgetEntries, 256*onlineCPUs())),
+		EditorFlag: manager.EditType | manager.EditMaxEntries,
 	}
 	o.ConstantEditors = append(o.ConstantEditors,
 		manager.ConstantEditor{Name: "quic_new_flows_per_second", Value: newFlowsPerCPU(c.MaxTrackedConnections)},
@@ -102,11 +102,14 @@ func AddConstants(o *manager.Options, c *config.Config) {
 // purgeInterval stay about a tenth of them.
 func newFlowsPerCPU(maxTrackedConnections uint32) uint64 {
 	perSecond := min(NewFlowsPerSecond, int(maxTrackedConnections/64))
-	cpus := 1
+	return uint64(max(perSecond/onlineCPUs(), 1))
+}
+
+func onlineCPUs() int {
 	if online, err := kernel.OnlineCPUs(); err == nil && len(online) > 0 {
-		cpus = len(online)
+		return len(online)
 	}
-	return uint64(max(perSecond/cpus, 1))
+	return 1
 }
 
 // ShrinkMaps sizes the QUIC maps down for a tracer that doesn't load the QUIC program. The budget map becomes a plain
@@ -140,11 +143,13 @@ type Monitor struct {
 	// written holds when each flow's shared map entries were last written
 	written    map[netebpf.ConnTuple]time.Time
 	maxWritten int
-	budget     *maps.GenericMap[netebpf.ConnTuple, netebpf.QUICFlowBudget]
-	cleaner    *ddebpf.MapCleaner[netebpf.ConnTuple, netebpf.QUICFlowBudget]
-	tracker    *Tracker[netebpf.ConnTuple]
-	wg         sync.WaitGroup
-	started    bool
+	// rejected holds when a flow's datagram last failed to start it
+	rejected map[netebpf.ConnTuple]time.Time
+	budget   *maps.GenericMap[netebpf.ConnTuple, netebpf.QUICFlowBudget]
+	cleaner  *ddebpf.MapCleaner[netebpf.ConnTuple, netebpf.QUICFlowBudget]
+	tracker  *Tracker[netebpf.ConnTuple]
+	wg       sync.WaitGroup
+	started  bool
 }
 
 // NewMonitor opens the QUIC perf buffer of a loaded tracer.
@@ -183,7 +188,8 @@ func NewMonitor(m *manager.Manager, c *config.Config) (*Monitor, error) {
 		protocols: protocols,
 		written:   make(map[netebpf.ConnTuple]time.Time),
 		// the kernel's rate limit keeps it far lower; this only guards the shared maps
-		maxWritten: int(c.MaxTrackedConnections / 8),
+		maxWritten: max(int(c.MaxTrackedConnections/8), 1),
+		rejected:   make(map[netebpf.ConnTuple]time.Time),
 		budget:     budget,
 		cleaner:    cleaner,
 		tracker:    NewTracker[netebpf.ConnTuple](maxFlows, flowIdle),
@@ -265,7 +271,7 @@ func (m *Monitor) handle(sample []byte, now time.Time) {
 	if res.Evicted {
 		flowsEvicted.Inc()
 	}
-	if !res.Rejected && !res.Started && !res.Done {
+	if !res.Rejected && !res.Failed && !res.Started && !res.Done {
 		return
 	}
 	ts, err := ddebpf.NowNanoseconds()
@@ -273,12 +279,24 @@ func (m *Monitor) handle(sample []byte, now time.Time) {
 		return
 	}
 	if res.Rejected {
-		// stop copying a flow that isn't QUIC we can read
+		// The perf buffers are per CPU, so the server's first datagram can be read before the client Initial that
+		// started the flow. Stop copying a flow only once a second datagram fails to start it.
+		if _, ok := m.rejected[key]; ok || len(m.rejected) >= m.maxWritten {
+			delete(m.rejected, key)
+			m.markDone(&key, ts)
+		} else {
+			m.rejected[key] = now
+		}
+		return
+	}
+	delete(m.rejected, key)
+	if res.Failed {
 		m.markDone(&key, ts)
 		return
 	}
 	if _, ok := m.written[key]; !ok && len(m.written) >= m.maxWritten {
 		sharedMapsFull.Inc()
+		m.tracker.Forget(key)
 		m.markDone(&key, ts)
 		return
 	}
@@ -344,6 +362,11 @@ func (m *Monitor) purge(now time.Time) {
 		_ = m.protocols.Delete(&k)
 		_ = m.tags.Delete(&k)
 		delete(m.written, k)
+	}
+	for k, at := range m.rejected {
+		if now.Sub(at) >= sharedEntryTTL {
+			delete(m.rejected, k)
+		}
 	}
 }
 

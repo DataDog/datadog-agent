@@ -155,8 +155,17 @@ func TestTrackerDoneNeedsClientHello(t *testing.T) {
 
 // After a Retry, the client starts over on the Retry's connection ID and the server's Initials use keys from it.
 func TestTrackerRetry(t *testing.T) {
-	for _, version := range []uint32{versionV1, versionV2} {
-		odcid, cscid, rscid := []byte{1, 2, 3, 4, 5, 6, 7, 8}, []byte{7, 7}, []byte{0xaa, 0xbb, 0xcc, 0xdd}
+	// a Retry may give an empty connection ID
+	for _, rscid := range [][]byte{{0xaa, 0xbb, 0xcc, 0xdd}, {}} {
+		for _, version := range []uint32{versionV1, versionV2} {
+			testTrackerRetry(t, version, rscid)
+		}
+	}
+}
+
+func testTrackerRetry(t *testing.T, version uint32, rscid []byte) {
+	{
+		odcid, cscid := []byte{1, 2, 3, 4, 5, 6, 7, 8}, []byte{7, 7}
 		ch, sh := handshakeInitials(t, nil, nil)
 		ck, _, err := deriveInitialKeys(version, odcid)
 		require.NoError(t, err)
@@ -185,7 +194,7 @@ func TestTrackerRetry(t *testing.T) {
 		require.NoError(t, err)
 		tr.Datagram(key, true, sealPacket(version, ck2, rscid, cscid, token, 1, encodeCryptoFrame(0, ch), minClientInitial), now)
 		res := tr.Datagram(key, false, sealPacket(version, sk2, cscid, rscid, nil, 0, encodeCryptoFrame(0, sh), 0), now)
-		require.True(t, res.Done, "version %#x", version)
+		require.True(t, res.Done, "version %#x, retry scid %x", version, rscid)
 		require.Equal(t, uint16(gotls.VersionTLS13), res.Tags.ChosenVersion)
 		require.Equal(t, tls.OfferedTLSVersion13, res.Tags.OfferedVersions&tls.OfferedTLSVersion13)
 	}
@@ -263,5 +272,30 @@ func TestRFCServerInitials(t *testing.T) {
 			require.Equal(t, uint16(gotls.TLS_AES_128_GCM_SHA256), sh.cipher)
 			require.Equal(t, uint16(gotls.X25519), sh.group)
 		})
+	}
+}
+
+// A stream that doesn't start with its hello can never produce tags, so the flow is given up.
+func TestTrackerFailsHopelessStream(t *testing.T) {
+	dcid, scid := []byte{1, 2, 3, 4, 5, 6, 7, 8}, []byte{9, 9, 9, 9}
+	ck, _, err := deriveInitialKeys(versionV1, dcid)
+	require.NoError(t, err)
+	for name, msg := range map[string][]byte{
+		"not a ClientHello": {handshakeServerHello, 0, 0, 1, 0},
+		"too long":          {handshakeClientHello, 0xff, 0xff, 0xff},
+	} {
+		tr := NewTracker[flowKey](16, time.Minute)
+		res := tr.Datagram(flowKey{"a", "b"}, true, sealInitial(t, versionV1, ck, dcid, scid, 0, 0, msg, minClientInitial), time.Now())
+		require.True(t, res.Failed, name)
+		require.False(t, res.Started, name)
+		require.Zero(t, tr.Len(), name)
+	}
+}
+
+// A datagram that can't start a flow is reported, so the kernel can stop copying the flow.
+func TestTrackerRejectsJunkStart(t *testing.T) {
+	tr := NewTracker[flowKey](16, time.Minute)
+	for _, b := range [][]byte{{0x40, 1, 2, 3, 4, 5, 6, 7}, make([]byte, minClientInitial)} {
+		require.True(t, tr.Datagram(flowKey{"a", "b"}, true, b, time.Now()).Rejected)
 	}
 }

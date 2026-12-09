@@ -161,6 +161,21 @@ type ebpfTracer struct {
 	initialPortBindingIter *manager.Probe
 }
 
+// loadTracerWithoutRejectedQUIC is loadFentryOrKprobeTracer, loading again without the QUIC program if the verifier
+// rejects it: the program is optional, so a kernel that rejects it shouldn't cost the whole tracer. It returns the
+// config the tracer loaded with.
+func loadTracerWithoutRejectedQUIC(cfg *config.Config, mgrOptions manager.Options, connCloseEventHandler *perf.EventHandler) (*ddebpf.Manager, func(), TracerType, *config.Config, error) {
+	m, closeFn, tracerType, err := loadFentryOrKprobeTracer(cfg, mgrOptions, connCloseEventHandler)
+	if err == nil || !cfg.EnableQUICTLSTags || !util.VerifierRejected(err, string(probes.ProtocolClassifierQUICSocketFilter)) {
+		return m, closeFn, tracerType, cfg, err
+	}
+	log.Warnf("verifier rejected the QUIC program, loading without QUIC TLS tags: %s", err)
+	withoutQUIC := *cfg
+	withoutQUIC.EnableQUICTLSTags = false
+	m, closeFn, tracerType, err = loadFentryOrKprobeTracer(&withoutQUIC, mgrOptions, connCloseEventHandler)
+	return m, closeFn, tracerType, &withoutQUIC, err
+}
+
 // loadFentryOrKprobeTracer attempts to load the fentry tracer, falling back to the kprobe
 // tracer if it fails to load and config.AllowKprobeFallback allows it. This includes a
 // verifier error: verifier rejections have been observed to be kernel-version or
@@ -342,7 +357,7 @@ func newEbpfTracer(config *config.Config, _ telemetryComponent.Component, opts o
 		if opts.conntrackNATMap != nil {
 			shareConntrackNATMap(&mgrOptions, opts.conntrackNATMap)
 		}
-		m, closeTracerFn, tracerType, err = loadFentryOrKprobeTracer(config, mgrOptions, connCloseEventHandler)
+		m, closeTracerFn, tracerType, config, err = loadTracerWithoutRejectedQUIC(config, mgrOptions, connCloseEventHandler)
 		if err != nil {
 			return nil, err
 		}
