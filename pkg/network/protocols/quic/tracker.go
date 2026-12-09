@@ -74,6 +74,9 @@ type Result struct {
 	Rejected bool
 	// Failed is set when the flow was forgotten because a side's handshake stream can't start with its hello.
 	Failed bool
+	// Finished is set when a datagram of a flow that finished a while ago was read, so the kernel is copying its datagrams
+	// again.
+	Finished bool
 }
 
 // maxPacketsPerDatagram bounds the coalesced long-header packets read from one datagram. A GSO batch of a first flight
@@ -144,6 +147,9 @@ const maxRejections = 4
 // flow is done.
 const finishedIdle = 2 * time.Second
 
+// finishedRecopy is how long after a flow finished its datagrams mean the kernel restarted its budget entry.
+const finishedRecopy = 100 * time.Millisecond
+
 // Tracker reads the TLS handshake of QUIC flows from their Initial datagrams. It is not safe for concurrent use.
 type Tracker[K comparable] struct {
 	flows    map[K]*flow
@@ -212,8 +218,9 @@ func (t *Tracker[K]) Datagram(key K, fromClient, flipped bool, payload []byte, n
 func (t *Tracker[K]) datagram(key K, fromClient, flipped bool, payload []byte, now time.Time, swap bool) Result {
 	f := t.flows[key]
 	if f == nil {
-		if _, ok := t.finished[key]; ok {
-			return Result{}
+		if at, ok := t.finished[key]; ok {
+			// the copies queued when it finished are expected; a datagram well after means the kernel copies again
+			return Result{Finished: now.Sub(at) >= finishedRecopy}
 		}
 	} else {
 		fromClient = flipped == f.clientFlipped
@@ -225,7 +232,7 @@ func (t *Tracker[K]) datagram(key K, fromClient, flipped bool, payload []byte, n
 		// only Initial and Retry packets lead, so nothing else is worth a held slot
 		if err == nil && (h.typ == packetInitial || h.typ == packetRetry) {
 			t.hold(key, false, flipped, payload, now)
-			if r, ok := t.rejected[key]; ok && r.n == 1 {
+			if r, ok := t.rejected[key]; ok && r.n < maxRejections {
 				return t.trySwapped(key, now)
 			}
 		}
@@ -241,6 +248,11 @@ func (t *Tracker[K]) datagram(key K, fromClient, flipped bool, payload []byte, n
 		return Result{}
 	}
 	if started {
+		if h.typ == packetRetry {
+			// the server's, when its Initial started the budget entry
+			t.hold(key, true, flipped, payload, now)
+			return Result{}
+		}
 		if h.typ != packetInitial || payload[0]&0x40 == 0 || len(payload) < minClientInitial {
 			return Result{}
 		}
@@ -270,7 +282,7 @@ func (t *Tracker[K]) datagram(key K, fromClient, flipped bool, payload []byte, n
 			// Initial read before the first, so it is held with the rest.
 			t.hold(key, true, flipped, payload, now)
 			res := t.reject(key, startDCID, now)
-			if r, ok := t.rejected[key]; ok && !res.Rejected && r.n == 1 {
+			if _, ok := t.rejected[key]; ok && !res.Rejected {
 				return t.trySwapped(key, now)
 			}
 			return res
@@ -335,7 +347,7 @@ func (t *Tracker[K]) feed(f *flow, fromClient bool, rest []byte, res *Result) {
 
 // trySwapped starts a flow whose budget entry the server's Initial started, so the kernel calls the server the client
 // and every Initial from that side fails on the one connection ID the client chose. The other side's first padded
-// Initial that doesn't answer that side is tried as the client's, once per key.
+// Initial that doesn't answer that side is tried as the client's, up to maxSwapTries times per key.
 func (t *Tracker[K]) trySwapped(key K, now time.Time) Result {
 	r := t.rejected[key]
 	held := t.held[key]
@@ -347,7 +359,7 @@ func (t *Tracker[K]) trySwapped(key K, now time.Time) Result {
 	// else is: a server may also choose the client's first connection ID as its own.
 	var answered [][]byte
 	for _, d := range held.datagrams {
-		if _, err := h.parse(d.packet); err == nil && d.fromClient {
+		if _, err := h.parse(d.packet); err == nil && d.fromClient && h.typ == packetInitial {
 			answered = append(answered, h.scid)
 		}
 	}

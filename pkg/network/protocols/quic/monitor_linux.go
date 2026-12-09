@@ -309,14 +309,15 @@ func (m *Monitor) handle(sample []byte, now time.Time) {
 	if res.Evicted {
 		flowsEvicted.Inc()
 	}
-	if !res.Rejected && !res.Failed && !res.Started && !res.Done {
+	if !res.Rejected && !res.Failed && !res.Started && !res.Done && !res.Finished {
 		return
 	}
 	ts, err := ddebpf.NowNanoseconds()
 	if err != nil {
 		return
 	}
-	if res.Rejected || res.Failed {
+	if res.Rejected || res.Failed || res.Finished {
+		// a finished flow's budget entry may have been evicted and restarted
 		m.markDone(&key, ts)
 		return
 	}

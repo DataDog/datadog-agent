@@ -406,6 +406,7 @@ func TestTrackerIgnoresFinishedCopies(t *testing.T) {
 	require.True(t, tr.Datagram(key, false, true, server, now).Done)
 	require.Equal(t, Result{}, tr.Datagram(key, true, false, client, now))
 	require.Equal(t, Result{}, tr.Datagram(key, false, true, server, now))
+	require.Equal(t, Result{Finished: true}, tr.Datagram(key, true, false, client, now.Add(finishedRecopy)), "the kernel copies again")
 	require.Zero(t, tr.Len())
 	require.Empty(t, tr.held)
 
@@ -707,6 +708,61 @@ func TestTrackerKernelLabelsInvert(t *testing.T) {
 	require.True(t, res.Started)
 	require.False(t, res.Done)
 	res = tr.Datagram(key, true, true, sealInitial(t, versionV1, sk, scid, dcid, 0, 0, sh, minClientInitial), time.Now())
+	require.True(t, res.Done)
+	require.Equal(t, uint16(gotls.VersionTLS13), res.Tags.ChosenVersion)
+}
+
+// When the server's Initial started the kernel's budget entry, its Retry carries the client label and is still read.
+func TestTrackerServerStartedRetry(t *testing.T) {
+	odcid, cscid := []byte{1, 2, 3, 4, 5, 6, 7, 8}, []byte{7, 7, 7, 7, 7, 7, 7, 7}
+	rscid, sscid := []byte{3, 3, 3, 3, 3, 3, 3, 3}, []byte{4, 4, 4, 4, 4, 4, 4, 4}
+	ch, sh := handshakeInitials(t, nil, nil)
+	ck, _, err := deriveInitialKeys(versionV1, odcid)
+	require.NoError(t, err)
+	ck2, sk2, err := deriveInitialKeys(versionV1, rscid)
+	require.NoError(t, err)
+	token := []byte("retry-token")
+	retry := retryPacket(versionV1, odcid, cscid, rscid, token)
+	first := sealPacket(versionV1, ck, odcid, cscid, nil, 0, encodeCryptoFrame(0, ch[:len(ch)/2]), minClientInitial)
+	again := sealPacket(versionV1, ck2, rscid, cscid, token, 1, encodeCryptoFrame(0, ch[:len(ch)/2]), minClientInitial)
+	// the client's later Initials go to the server's connection ID, under the keys from the Retry's
+	ack := sealPacket(versionV1, ck2, sscid, cscid, token, 2, []byte{0x02, 0, 0, 0, 0}, minClientInitial)
+	rest := sealPacket(versionV1, ck2, sscid, cscid, token, 3, encodeCryptoFrame(uint64(len(ch)/2), ch[len(ch)/2:]), minClientInitial)
+	serverHello := sealPacket(versionV1, sk2, cscid, sscid, nil, 0, encodeCryptoFrame(0, sh), minClientInitial)
+
+	tr := NewTracker[flowKey](16, time.Minute)
+	key := flowKey{"client", "server"}
+	// the kernel calls the server the client; the client sends with the tuple flipped
+	var done Result
+	for _, d := range []struct {
+		fromServer bool
+		b          []byte
+	}{{true, retry}, {false, ack}, {false, first}, {true, serverHello}, {false, again}, {false, rest}} {
+		if res := tr.Datagram(key, d.fromServer, d.fromServer, d.b, time.Now()); res.Done {
+			done = res
+		}
+	}
+	require.True(t, done.Done)
+	require.Equal(t, uint16(gotls.VersionTLS13), done.Tags.ChosenVersion)
+}
+
+// When the budget entry is restarted mid-handshake, the kernel's client side can hold Initials from both sides, on two
+// connection IDs, before the client's first Initial is read with the server label.
+func TestTrackerSwapAfterTwoRejections(t *testing.T) {
+	dcid, cscid, sscid := []byte{1, 2, 3, 4, 5, 6, 7, 8}, []byte{7, 7, 7, 7, 7, 7, 7, 7}, []byte{4, 4, 4, 4, 4, 4, 4, 4}
+	ch, sh := handshakeInitials(t, nil, nil)
+	ck, sk, err := deriveInitialKeys(versionV1, dcid)
+	require.NoError(t, err)
+	first := sealInitial(t, versionV1, ck, dcid, cscid, 0, 0, ch, minClientInitial)
+	ack := sealPacket(versionV1, ck, sscid, cscid, nil, 1, []byte{0x02, 0, 0, 0, 0}, minClientInitial)
+	serverHello := sealInitial(t, versionV1, sk, cscid, sscid, 0, 0, sh, minClientInitial)
+
+	tr := NewTracker[flowKey](16, time.Minute)
+	key := flowKey{"client", "server"}
+	require.Equal(t, Result{}, tr.Datagram(key, true, true, serverHello, time.Now()))
+	require.Equal(t, Result{}, tr.Datagram(key, true, false, ack, time.Now()))
+	require.Equal(t, uint8(2), tr.rejected[key].n)
+	res := tr.Datagram(key, false, false, first, time.Now())
 	require.True(t, res.Done)
 	require.Equal(t, uint16(gotls.VersionTLS13), res.Tags.ChosenVersion)
 }
