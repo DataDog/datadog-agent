@@ -128,6 +128,36 @@ type longHeader struct {
 
 var errNotLongHeader = errors.New("not a long-header packet")
 
+// Retry integrity keys (RFC 9001 Section 5.8, RFC 9369 Section 3.3.3)
+var (
+	retryKeyV1   = []byte{0xbe, 0x0c, 0x69, 0x0b, 0x9f, 0x66, 0x57, 0x5a, 0x1d, 0x76, 0x6b, 0x54, 0xe3, 0x68, 0xc8, 0x4e}
+	retryNonceV1 = []byte{0x46, 0x15, 0x99, 0xd3, 0x5d, 0x63, 0x2b, 0xf2, 0x23, 0x98, 0x25, 0xbb}
+	retryKeyV2   = []byte{0x8f, 0xb4, 0xb0, 0x1b, 0x56, 0xac, 0x48, 0xe2, 0x60, 0xfb, 0xcb, 0xce, 0xad, 0x7c, 0xcc, 0x92}
+	retryNonceV2 = []byte{0xd8, 0x69, 0x69, 0xbc, 0x2d, 0x7c, 0x6d, 0x99, 0x90, 0xef, 0xb0, 0x4a}
+)
+
+// retryAuthentic reports whether a Retry packet's integrity tag matches the client's original DCID, as a client checks
+// before acting on it.
+func retryAuthentic(version uint32, odcid, packet []byte) bool {
+	key, nonce := retryKeyV1, retryNonceV1
+	if version == versionV2 {
+		key, nonce = retryKeyV2, retryNonceV2
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return false
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return false
+	}
+	tagAt := len(packet) - 16
+	pseudo := make([]byte, 0, 1+len(odcid)+tagAt)
+	pseudo = append(append(append(pseudo, byte(len(odcid))), odcid...), packet[:tagAt]...)
+	_, err = aead.Open(nil, nonce, packet[tagAt:], pseudo)
+	return err == nil
+}
+
 func readVarint(b []byte) (uint64, int, bool) {
 	if len(b) == 0 {
 		return 0, 0, false
@@ -332,9 +362,12 @@ func appendCryptoFrames(out []cryptoFrame, payload []byte) ([]cryptoFrame, error
 }
 
 const (
-	// maxCryptoStream bounds the CRYPTO offsets kept per direction, and the bytes held for them. A post-quantum
+	// maxCryptoStream bounds the client's CRYPTO offsets kept, and the bytes held for them. A post-quantum
 	// ClientHello, sent again after a HelloRetryRequest, fits well within it.
 	maxCryptoStream = 8 * 1024
+	// maxServerStream bounds the server's: its Initials carry only a ServerHello, after a HelloRetryRequest if it
+	// sent one, and a post-quantum ServerHello is about 1.2 KB.
+	maxServerStream = 3 * 1024
 	// maxPendingFrames bounds the frames held ahead of a gap. Stacks that shuffle a ClientHello's CRYPTO frames send
 	// a handful per packet.
 	maxPendingFrames = 64
@@ -350,20 +383,20 @@ type cryptoStream struct {
 	parsed  int // bytes of buf already returned as messages
 }
 
-func (s *cryptoStream) add(frames []cryptoFrame) {
+func (s *cryptoStream) add(frames []cryptoFrame, limit int) {
 	for _, f := range frames {
-		if f.offset >= maxCryptoStream || len(f.data) == 0 {
+		if f.offset >= uint64(limit) || len(f.data) == 0 {
 			continue
 		}
 		data := f.data
-		if end := f.offset + uint64(len(data)); end > maxCryptoStream {
-			data = data[:maxCryptoStream-f.offset]
+		if end := f.offset + uint64(len(data)); end > uint64(limit) {
+			data = data[:uint64(limit)-f.offset]
 		}
 		if f.offset <= uint64(len(s.buf)) {
 			s.extend(f.offset, data)
 			continue
 		}
-		if len(s.pending) >= maxPendingFrames || len(s.buf)+s.held+len(data) > maxCryptoStream {
+		if len(s.pending) >= maxPendingFrames || len(s.buf)+s.held+len(data) > limit {
 			continue
 		}
 		i := sort.Search(len(s.pending), func(i int) bool { return s.pending[i].offset > f.offset })
@@ -387,13 +420,13 @@ func (s *cryptoStream) extend(offset uint64, data []byte) {
 }
 
 // hopeless reports whether the stream can't start with a complete message of type want: a direction's first Initial
-// message is its hello (a HelloRetryRequest is a ServerHello too), and a hello must fit within maxCryptoStream.
-func (s *cryptoStream) hopeless(want uint8) bool {
+// message is its hello (a HelloRetryRequest is a ServerHello too), and a hello must fit within the stream's limit.
+func (s *cryptoStream) hopeless(want uint8, limit int) bool {
 	if len(s.buf) < 4 {
 		return false
 	}
 	l := int(s.buf[1])<<16 | int(s.buf[2])<<8 | int(s.buf[3])
-	return s.buf[0] != want || 4+l > maxCryptoStream
+	return s.buf[0] != want || 4+l > limit
 }
 
 type handshakeMessage struct {

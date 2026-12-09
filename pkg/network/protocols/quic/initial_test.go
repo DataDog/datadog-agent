@@ -55,9 +55,9 @@ func TestPacketTypeV2(t *testing.T) {
 func TestCryptoStreamOutOfOrder(t *testing.T) {
 	var s cryptoStream
 	msg := []byte{handshakeClientHello, 0, 0, 3, 'a', 'b', 'c'}
-	s.add([]cryptoFrame{{offset: 4, data: msg[4:]}})
+	s.add([]cryptoFrame{{offset: 4, data: msg[4:]}}, maxCryptoStream)
 	require.Empty(t, s.messages())
-	s.add([]cryptoFrame{{offset: 0, data: msg[:4]}, {offset: 4, data: msg[4:]}})
+	s.add([]cryptoFrame{{offset: 0, data: msg[:4]}, {offset: 4, data: msg[4:]}}, maxCryptoStream)
 	m := s.messages()
 	require.Len(t, m, 1)
 	require.Equal(t, []byte("abc"), m[0].body)
@@ -65,12 +65,12 @@ func TestCryptoStreamOutOfOrder(t *testing.T) {
 
 func TestCryptoStreamParsesOnce(t *testing.T) {
 	var s cryptoStream
-	s.add([]cryptoFrame{{offset: 0, data: make([]byte, 4*100)}})
+	s.add([]cryptoFrame{{offset: 0, data: make([]byte, 4*100)}}, maxCryptoStream)
 	require.Len(t, s.messages(), 100)
 	require.Empty(t, s.messages())
-	s.add([]cryptoFrame{{offset: 400, data: []byte{handshakeClientHello, 0, 0, 1}}})
+	s.add([]cryptoFrame{{offset: 400, data: []byte{handshakeClientHello, 0, 0, 1}}}, maxCryptoStream)
 	require.Empty(t, s.messages())
-	s.add([]cryptoFrame{{offset: 404, data: []byte{'x'}}})
+	s.add([]cryptoFrame{{offset: 404, data: []byte{'x'}}}, maxCryptoStream)
 	m := s.messages()
 	require.Len(t, m, 1)
 	require.Equal(t, uint8(handshakeClientHello), m[0].typ)

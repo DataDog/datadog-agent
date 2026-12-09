@@ -138,8 +138,8 @@ type Monitor struct {
 	reader    *perf.Reader
 	tags      *maps.GenericMap[netebpf.ConnTuple, netebpf.TLSTagsWrapper]
 	protocols *maps.GenericMap[netebpf.ConnTuple, netebpf.ProtocolStackWrapper]
-	// written holds when each flow's shared map entries were last written
-	written    map[netebpf.ConnTuple]time.Time
+	// written holds the shared map entries each flow wrote
+	written    map[netebpf.ConnTuple]sharedEntries
 	maxWritten int
 	// rejected holds when a flow's datagram last failed to start it
 	rejected map[netebpf.ConnTuple]time.Time
@@ -172,19 +172,20 @@ func NewMonitor(m *manager.Manager, c *config.Config) (*Monitor, error) {
 	if err != nil {
 		return nil, err
 	}
-	cleaner, err := ddebpf.NewMapCleaner[netebpf.ConnTuple, netebpf.QUICFlowBudget](budgetMap, 1024, probes.QUICFlowBudgetMap, "npm_tracer")
-	if err != nil {
-		return nil, err
-	}
 	reader, err := perf.NewReader(events, perCPUBufferPages*os.Getpagesize())
 	if err != nil {
 		return nil, fmt.Errorf("opening QUIC perf reader: %w", err)
+	}
+	cleaner, err := ddebpf.NewMapCleaner[netebpf.ConnTuple, netebpf.QUICFlowBudget](budgetMap, 1024, probes.QUICFlowBudgetMap, "npm_tracer")
+	if err != nil {
+		reader.Close()
+		return nil, err
 	}
 	return &Monitor{
 		reader:    reader,
 		tags:      tags,
 		protocols: protocols,
-		written:   make(map[netebpf.ConnTuple]time.Time),
+		written:   make(map[netebpf.ConnTuple]sharedEntries),
 		// the kernel's rate limit keeps it far lower; this only guards the shared maps
 		maxWritten: max(int(c.MaxTrackedConnections/8), 1),
 		rejected:   make(map[netebpf.ConnTuple]time.Time),
@@ -313,7 +314,8 @@ func (m *Monitor) handle(sample []byte, now time.Time) {
 	}
 	// a handshake read again, such as from a retransmitted ClientHello, only fills fields still missing
 	var existing netebpf.TLSTagsWrapper
-	if err := m.tags.Lookup(&key, &existing); err == nil {
+	merged := m.tags.Lookup(&key, &existing) == nil
+	if merged {
 		mergeTags(&info, &existing.Info)
 	}
 	wrapper := netebpf.TLSTagsWrapper{Updated: uint64(ts), Info: info}
@@ -322,7 +324,9 @@ func (m *Monitor) handle(sample []byte, now time.Time) {
 		log.Debugf("writing QUIC TLS tags: %s", err)
 		return
 	}
-	m.written[key] = now
+	w := m.written[key]
+	w.at, w.tags = now, w.tags || !merged
+	m.written[key] = w
 	handshakesRead.Inc()
 	m.markDone(&key, ts)
 }
@@ -340,7 +344,7 @@ func (m *Monitor) markDone(key *netebpf.ConnTuple, ts int64) {
 // read.
 func (m *Monitor) markEncrypted(key *netebpf.ConnTuple, ts int64, now time.Time) {
 	var w netebpf.ProtocolStackWrapper
-	_ = m.protocols.Lookup(key, &w)
+	merged := m.protocols.Lookup(key, &w) == nil
 	w.Stack.Encryption = protocols.FromProtocolType(protocols.TLS)
 	w.Updated = uint64(ts)
 	if err := m.protocols.Put(key, &w); err != nil {
@@ -348,17 +352,31 @@ func (m *Monitor) markEncrypted(key *netebpf.ConnTuple, ts int64, now time.Time)
 		log.Debugf("writing QUIC protocol stack: %s", err)
 		return
 	}
-	m.written[*key] = now
+	e := m.written[*key]
+	e.at, e.protocols = now, e.protocols || !merged
+	m.written[*key] = e
 }
 
-// purge deletes the shared map entries written more than sharedEntryTTL ago.
+// sharedEntries records when a flow last wrote the shared maps, and which entries it created. An entry it only added
+// to belongs to whoever created it, so it isn't deleted.
+type sharedEntries struct {
+	at        time.Time
+	protocols bool
+	tags      bool
+}
+
+// purge deletes the shared map entries the monitor created, once sharedEntryTTL has passed since they were last written.
 func (m *Monitor) purge(now time.Time) {
-	for k, at := range m.written {
-		if now.Sub(at) < sharedEntryTTL {
+	for k, e := range m.written {
+		if now.Sub(e.at) < sharedEntryTTL {
 			continue
 		}
-		_ = m.protocols.Delete(&k)
-		_ = m.tags.Delete(&k)
+		if e.protocols {
+			_ = m.protocols.Delete(&k)
+		}
+		if e.tags {
+			_ = m.tags.Delete(&k)
+		}
 		delete(m.written, k)
 	}
 	for k, at := range m.rejected {

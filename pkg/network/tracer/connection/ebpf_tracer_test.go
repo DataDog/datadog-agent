@@ -267,7 +267,7 @@ func TestFentryKprobeFallback(t *testing.T) {
 				return kprobeMgr, func() { kprobeClosed = true }, kprobe.TracerTypeCORE, nil
 			}
 
-			m, closeFn, tracerType, err := loadFentryOrKprobeTracer(&config.Config{AllowKprobeFallback: tt.allowFallback}, manager.Options{}, nil)
+			m, closeFn, tracerType, _, err := loadFentryOrKprobeTracer(&config.Config{AllowKprobeFallback: tt.allowFallback}, manager.Options{}, nil)
 			assert.Equal(t, tt.wantKprobe, kprobeCalled, "whether the kprobe loader was called")
 
 			if len(tt.wantErrIs) > 0 {
@@ -407,7 +407,7 @@ func TestConntrackNATMapUnsharedBeforeKprobeFallback(t *testing.T) {
 			setNATLookupMode(&o, natLookupSKBCache)
 			// the loaders are fakes, so the map is never used
 			shareConntrackNATMap(&o, &ebpf.Map{})
-			_, _, tracerType, err := loadFentryOrKprobeTracer(cfg, o, nil)
+			_, _, tracerType, _, err := loadFentryOrKprobeTracer(cfg, o, nil)
 			assert.Equal(t, tt.wantCalls, calls)
 			if tt.wantErr {
 				require.Error(t, err)
@@ -429,38 +429,59 @@ func TestQUICRejectionLoadsWithoutQUIC(t *testing.T) {
 	})
 
 	rejection := fmt.Errorf("program %s: %w", probes.ProtocolClassifierQUICSocketFilter, &ebpf.VerifierError{Cause: unix.EINVAL})
-	fentryTracerLoader = func(*config.Config, manager.Options, *perf.EventHandler) (*ddebpf.Manager, func(), error) {
-		return nil, nil, fentry.ErrorDisabled
+	var loads []string
+	fentryOK, kprobeOK := func(*config.Config) error { return nil }, func(*config.Config) error { return nil }
+	fentryTracerLoader = func(c *config.Config, _ manager.Options, _ *perf.EventHandler) (*ddebpf.Manager, func(), error) {
+		loads = append(loads, fmt.Sprintf("fentry quic=%t", c.EnableQUICTLSTags))
+		if err := fentryOK(c); err != nil {
+			return nil, nil, err
+		}
+		return &ddebpf.Manager{}, func() {}, nil
 	}
-	var loads []bool
 	kprobeTracerLoader = func(c *config.Config, _ manager.Options, _ *perf.EventHandler) (*ddebpf.Manager, func(), kprobe.TracerType, error) {
-		loads = append(loads, c.EnableQUICTLSTags)
-		if c.EnableQUICTLSTags {
-			return nil, nil, kprobe.TracerTypeCORE, rejection
+		loads = append(loads, fmt.Sprintf("kprobe quic=%t", c.EnableQUICTLSTags))
+		if err := kprobeOK(c); err != nil {
+			return nil, nil, kprobe.TracerTypeCORE, err
 		}
 		return &ddebpf.Manager{}, func() {}, kprobe.TracerTypeCORE, nil
 	}
+	rejectQUIC := func(c *config.Config) error {
+		if c.EnableQUICTLSTags {
+			return rejection
+		}
+		return nil
+	}
+	cfg := &config.Config{EnableQUICTLSTags: true, AllowKprobeFallback: true}
 
-	cfg := &config.Config{EnableQUICTLSTags: true}
-	m, _, _, loaded, err := loadTracerWithoutRejectedQUIC(cfg, manager.Options{}, nil)
+	// fentry stays the tracer type, without QUIC
+	loads = nil
+	fentryOK = rejectQUIC
+	_, _, tracerType, loaded, err := loadFentryOrKprobeTracer(cfg, manager.Options{}, nil)
 	require.NoError(t, err)
-	require.NotNil(t, m)
-	assert.Equal(t, []bool{true, false}, loads)
+	assert.Equal(t, TracerTypeFentry, tracerType)
+	assert.Equal(t, []string{"fentry quic=true", "fentry quic=false"}, loads)
 	assert.False(t, loaded.EnableQUICTLSTags)
 	assert.True(t, cfg.EnableQUICTLSTags, "the caller's config was changed")
 
-	// a failure without QUIC is returned, and is only tried once with the flag off
-	kprobeTracerLoader = func(c *config.Config, _ manager.Options, _ *perf.EventHandler) (*ddebpf.Manager, func(), kprobe.TracerType, error) {
-		loads = append(loads, c.EnableQUICTLSTags)
-		return nil, nil, kprobe.TracerTypeCORE, assert.AnError
-	}
+	// a kprobe tracer that rejects QUIC loads without it
 	loads = nil
-	_, _, _, _, err = loadTracerWithoutRejectedQUIC(cfg, manager.Options{}, nil)
+	fentryOK = func(*config.Config) error { return fentry.ErrorDisabled }
+	kprobeOK = rejectQUIC
+	_, _, tracerType, loaded, err = loadFentryOrKprobeTracer(cfg, manager.Options{}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, TracerType(kprobe.TracerTypeCORE), tracerType)
+	assert.Equal(t, []string{"fentry quic=true", "kprobe quic=true", "kprobe quic=false"}, loads)
+	assert.False(t, loaded.EnableQUICTLSTags)
+
+	// a failure without QUIC returns both errors, and the flag off loads once
+	loads = nil
+	kprobeOK = func(*config.Config) error { return assert.AnError }
+	_, _, _, _, err = loadFentryOrKprobeTracer(cfg, manager.Options{}, nil)
 	require.ErrorIs(t, err, assert.AnError)
-	assert.Equal(t, []bool{true, false}, loads)
+	assert.Equal(t, []string{"fentry quic=true", "kprobe quic=true", "kprobe quic=false"}, loads)
 
 	loads = nil
-	_, _, _, _, err = loadTracerWithoutRejectedQUIC(&config.Config{}, manager.Options{}, nil)
+	_, _, _, _, err = loadFentryOrKprobeTracer(&config.Config{}, manager.Options{}, nil)
 	require.ErrorIs(t, err, assert.AnError)
-	assert.Equal(t, []bool{false}, loads)
+	assert.Equal(t, []string{"fentry quic=false", "kprobe quic=false"}, loads)
 }

@@ -125,7 +125,8 @@ func (t *Tracker[K]) Datagram(key K, fromClient bool, payload []byte, now time.T
 	}
 	if started {
 		if h.typ != packetInitial || payload[0]&0x40 == 0 || len(payload) < minClientInitial {
-			return Result{Rejected: true}
+			// a client's later datagrams can be read before its first one from another CPU's buffer
+			return Result{}
 		}
 		f = &flow{keys: make(map[uint32][2]*initialKeys), started: now}
 		t.flows[key] = f
@@ -135,13 +136,14 @@ func (t *Tracker[K]) Datagram(key K, fromClient bool, payload []byte, now time.T
 	var res Result
 	t.feed(f, fromClient, rest, &res)
 	if started {
-		held := t.held[key]
-		delete(t.held, key)
 		if !f.decrypted {
-			// a client Initial for keys we never saw would only hold a slot until it expired
+			// A client Initial for keys we never saw would only hold a slot until it expired. The held datagrams are
+			// kept, since this can be a later client Initial read before the first.
 			delete(t.flows, key)
 			return Result{Rejected: true}
 		}
+		held := t.held[key]
+		delete(t.held, key)
 		res.Started = true
 		if held != nil {
 			for _, d := range held.datagrams {
@@ -250,7 +252,7 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result, sc *scratch) 
 	switch h.typ {
 	case packetRetry:
 		// only one Retry is allowed, and none once the server has sent its Initial (RFC 9000 Section 17.2.5.2)
-		if !fromClient && f.keyed && !f.retried && f.tags.ChosenVersion == 0 {
+		if !fromClient && f.keyed && !f.retried && f.tags.ChosenVersion == 0 && retryAuthentic(h.version, f.keyDCID, h.packet) {
 			f.rekey(h.scid)
 		}
 		return false
@@ -262,15 +264,15 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result, sc *scratch) 
 	if fromClient && !f.keyed {
 		f.keyDCID = append([]byte(nil), h.dcid...)
 		f.keyed = true
-	} else if fromClient && !f.retried && len(h.token) > 0 && !bytes.Equal(h.dcid, f.keyDCID) {
-		// the client starts over with the Retry's connection ID, and the Retry itself may be read later
-		f.rekey(h.dcid)
 	}
 	if !f.keyed {
 		return false
 	}
+	// A client Initial with a token on a new connection ID may follow a Retry read later, or carry a NEW_TOKEN token
+	// on the DCID the server chose, which keeps the keys.
+	afterRetry := fromClient && !f.retried && len(h.token) > 0 && !bytes.Equal(h.dcid, f.keyDCID)
 	// a side whose hello was read needs no more decrypting, and its stream was dropped
-	if (fromClient && f.sawClient) || (!fromClient && f.tags.ChosenVersion != 0) {
+	if (fromClient && f.sawClient && !afterRetry) || (!fromClient && f.tags.ChosenVersion != 0) {
 		return false
 	}
 
@@ -289,6 +291,20 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result, sc *scratch) 
 	}
 	payload, err := h.decryptInto(sc, k)
 	if err != nil {
+		if !afterRetry {
+			return false
+		}
+		c, s, err := deriveInitialKeys(h.version, h.dcid)
+		if err != nil {
+			return false
+		}
+		if payload, err = h.decryptInto(sc, c); err != nil {
+			return false
+		}
+		f.rekey(h.dcid)
+		f.keys[h.version] = [2]*initialKeys{c, s}
+	}
+	if fromClient && f.sawClient {
 		return false
 	}
 	if fromClient {
@@ -298,8 +314,8 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result, sc *scratch) 
 	sc.frames = frames[:0]
 
 	if fromClient {
-		f.client.add(frames)
-		if f.client.hopeless(handshakeClientHello) {
+		f.client.add(frames, maxCryptoStream)
+		if f.client.hopeless(handshakeClientHello, maxCryptoStream) {
 			f.failed = true
 			return false
 		}
@@ -321,8 +337,8 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result, sc *scratch) 
 		return false
 	}
 
-	f.server.add(frames)
-	if f.server.hopeless(handshakeServerHello) {
+	f.server.add(frames, maxServerStream)
+	if f.server.hopeless(handshakeServerHello, maxServerStream) {
 		f.failed = true
 		return false
 	}

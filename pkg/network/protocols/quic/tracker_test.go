@@ -9,6 +9,8 @@ package quic
 
 import (
 	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
 	gotls "crypto/tls"
 	"encoding/binary"
 	"encoding/hex"
@@ -173,7 +175,7 @@ func testTrackerRetry(t *testing.T, version uint32, rscid []byte) {
 	require.NoError(t, err)
 	token := []byte("retry-token")
 	first := sealPacket(version, ck, odcid, cscid, nil, 0, encodeCryptoFrame(0, ch), minClientInitial)
-	retry := retryPacket(version, cscid, rscid, token)
+	retry := retryPacket(version, odcid, cscid, rscid, token)
 	again := sealPacket(version, ck2, rscid, cscid, token, 1, encodeCryptoFrame(0, ch), minClientInitial)
 	serverHello := sealPacket(version, sk2, cscid, rscid, nil, 0, encodeCryptoFrame(0, sh), 0)
 
@@ -185,7 +187,9 @@ func testTrackerRetry(t *testing.T, version uint32, rscid []byte) {
 		"in order":   {{true, first}, {false, retry}, {true, again}, {false, serverHello}},
 		"retry late": {{true, first}, {true, again}, {false, serverHello}, {false, retry}},
 		// a second Retry is ignored, so it can't move the keys again
-		"second retry": {{true, first}, {false, retry}, {false, retryPacket(version, cscid, []byte{1}, token)}, {true, again}, {false, serverHello}},
+		"second retry": {{true, first}, {false, retry}, {false, retryPacket(version, odcid, cscid, []byte{1}, token)}, {true, again}, {false, serverHello}},
+		// the server's Initial can be read before the client's, once the Retry was
+		"server first": {{true, first}, {false, retry}, {false, serverHello}, {true, again}},
 	} {
 		tr := NewTracker[flowKey](16, time.Minute)
 		key := flowKey{"client", "server"}
@@ -201,10 +205,12 @@ func testTrackerRetry(t *testing.T, version uint32, rscid []byte) {
 	}
 }
 
-func retryPacket(version uint32, dcid, scid, token []byte) []byte {
+func retryPacket(version uint32, odcid, dcid, scid, token []byte) []byte {
 	retryBits := byte(3)
+	key, nonce := retryKeyV1, retryNonceV1
 	if version == versionV2 {
 		retryBits = 0
+		key, nonce = retryKeyV2, retryNonceV2
 	}
 	retry := []byte{0xc0 | retryBits<<4}
 	retry = binary.BigEndian.AppendUint32(retry, version)
@@ -213,7 +219,83 @@ func retryPacket(version uint32, dcid, scid, token []byte) []byte {
 	retry = append(retry, byte(len(scid)))
 	retry = append(retry, scid...)
 	retry = append(retry, token...)
-	return append(retry, make([]byte, 16)...) // integrity tag
+	block, _ := aes.NewCipher(key)
+	aead, _ := cipher.NewGCM(block)
+	pseudo := append(append([]byte{byte(len(odcid))}, odcid...), retry...)
+	return aead.Seal(retry, nonce, nil, pseudo)
+}
+
+// The integrity tags of RFC 9001 Appendix A.4 and RFC 9369 Appendix A.4.
+func TestRetryAuthentic(t *testing.T) {
+	odcid, _ := hex.DecodeString("8394c8f03e515708")
+	v1, _ := hex.DecodeString("ff000000010008f067a5502a4262b5746f6b656e04a265ba2eff4d829058fb3f0f2496ba")
+	v2, _ := hex.DecodeString("cf6b3343cf0008f067a5502a4262b5746f6b656ec8646ce8bfe33952d955543665dcc7b6")
+	require.True(t, retryAuthentic(versionV1, odcid, v1))
+	require.True(t, retryAuthentic(versionV2, odcid, v2))
+	require.False(t, retryAuthentic(versionV1, odcid[1:], v1))
+	require.False(t, retryAuthentic(versionV2, odcid, v1))
+}
+
+// A Retry whose integrity tag doesn't match the client's DCID, as a spoofed one, leaves the keys alone.
+func TestTrackerIgnoresSpoofedRetry(t *testing.T) {
+	odcid, cscid := []byte{1, 2, 3, 4, 5, 6, 7, 8}, []byte{7, 7}
+	ch, sh := handshakeInitials(t, nil, nil)
+	ck, sk, err := deriveInitialKeys(versionV1, odcid)
+	require.NoError(t, err)
+	tr := NewTracker[flowKey](16, time.Minute)
+	key := flowKey{"client", "server"}
+	now := time.Now()
+	tr.Datagram(key, true, sealPacket(versionV1, ck, odcid, cscid, nil, 0, encodeCryptoFrame(0, ch), minClientInitial), now)
+	spoofed := retryPacket(versionV1, []byte{9, 9, 9, 9, 9, 9, 9, 9}, cscid, []byte{0xee, 0xee}, []byte("token"))
+	tr.Datagram(key, false, spoofed, now)
+	res := tr.Datagram(key, false, sealPacket(versionV1, sk, cscid, []byte{5, 5, 5, 5}, nil, 0, encodeCryptoFrame(0, sh), 0), now)
+	require.True(t, res.Done)
+}
+
+// A client resuming with a NEW_TOKEN token sends it in every Initial, including after it moves to the server's
+// connection ID, and keeps its keys.
+func TestTrackerNewTokenKeepsKeys(t *testing.T) {
+	odcid, cscid, sscid := []byte{1, 2, 3, 4, 5, 6, 7, 8}, []byte{7, 7}, []byte{5, 5, 5, 5}
+	ch, sh := handshakeInitials(t, nil, nil)
+	ck, sk, err := deriveInitialKeys(versionV1, odcid)
+	require.NoError(t, err)
+	tr := NewTracker[flowKey](16, time.Minute)
+	key := flowKey{"client", "server"}
+	now := time.Now()
+	token := []byte("new-token")
+	half := len(ch) / 2
+
+	require.True(t, tr.Datagram(key, true, sealPacket(versionV1, ck, odcid, cscid, token, 0, encodeCryptoFrame(0, ch[:half]), minClientInitial), now).Started)
+	require.True(t, tr.Datagram(key, false, sealPacket(versionV1, sk, cscid, sscid, nil, 0, encodeCryptoFrame(0, sh), 0), now).Updated)
+	res := tr.Datagram(key, true, sealPacket(versionV1, ck, sscid, cscid, token, 1, encodeCryptoFrame(uint64(half), ch[half:]), minClientInitial), now)
+	require.True(t, res.Done)
+	require.Equal(t, tls.OfferedTLSVersion13, res.Tags.OfferedVersions&tls.OfferedTLSVersion13)
+}
+
+// A client Initial that doesn't start the flow, such as one on the server's connection ID read before the first,
+// keeps the server datagrams held for it.
+func TestTrackerRejectedStartKeepsHeld(t *testing.T) {
+	odcid, cscid, sscid := []byte{1, 2, 3, 4, 5, 6, 7, 8}, []byte{7, 7}, []byte{5, 5, 5, 5}
+	ch, sh := handshakeInitials(t, nil, nil)
+	ck, sk, err := deriveInitialKeys(versionV1, odcid)
+	require.NoError(t, err)
+	tr := NewTracker[flowKey](16, time.Minute)
+	key := flowKey{"client", "server"}
+	now := time.Now()
+
+	tr.Datagram(key, false, sealPacket(versionV1, sk, cscid, sscid, nil, 0, encodeCryptoFrame(0, sh), 0), now)
+	// the client's second flight is addressed to the server's connection ID, so it can't start the flow
+	require.True(t, tr.Datagram(key, true, sealPacket(versionV1, ck, sscid, cscid, nil, 1, encodeCryptoFrame(0, []byte{0}), minClientInitial), now).Rejected)
+	res := tr.Datagram(key, true, sealPacket(versionV1, ck, odcid, cscid, nil, 0, encodeCryptoFrame(0, ch), minClientInitial), now)
+	require.True(t, res.Started)
+	require.True(t, res.Done)
+}
+
+// Non-Initial client datagrams read before the flow's first don't count against it.
+func TestTrackerIgnoresEarlyNonInitial(t *testing.T) {
+	tr := NewTracker[flowKey](16, time.Minute)
+	zeroRTT := append([]byte{0xd0, 0, 0, 0, 1, 8, 1, 2, 3, 4, 5, 6, 7, 8, 0, 0x40, 20}, make([]byte, 1200)...)
+	require.Equal(t, Result{}, tr.Datagram(flowKey{"a", "b"}, true, zeroRTT, time.Now()))
 }
 
 // The perf buffers are read one CPU at a time, so a server datagram can be read before the client Initial that started
@@ -267,12 +349,12 @@ func TestTrackerBoundsHeldDatagrams(t *testing.T) {
 // CRYPTO frames at far offsets only cost the bytes they carry.
 func TestCryptoStreamBoundsMemory(t *testing.T) {
 	var s cryptoStream
-	s.add([]cryptoFrame{{offset: maxCryptoStream - 1, data: []byte{0xaa}}})
+	s.add([]cryptoFrame{{offset: maxCryptoStream - 1, data: []byte{0xaa}}}, maxCryptoStream)
 	require.Empty(t, s.buf)
 	require.Equal(t, 1, s.held)
 
 	for off := uint64(1); off < maxCryptoStream; off += 2 {
-		s.add([]cryptoFrame{{offset: off, data: []byte{0xbb}}})
+		s.add([]cryptoFrame{{offset: off, data: []byte{0xbb}}}, maxCryptoStream)
 	}
 	require.LessOrEqual(t, s.held, maxCryptoStream)
 	require.Empty(t, s.buf)
@@ -281,9 +363,9 @@ func TestCryptoStreamBoundsMemory(t *testing.T) {
 	require.Len(t, s.pending, maxPendingFrames)
 
 	// filling offset 0 joins every frame that follows without a gap
-	s.add([]cryptoFrame{{offset: 0, data: []byte{0x01}}})
+	s.add([]cryptoFrame{{offset: 0, data: []byte{0x01}}}, maxCryptoStream)
 	require.Equal(t, []byte{0x01, 0xbb}, s.buf)
-	s.add([]cryptoFrame{{offset: 1, data: []byte{0xcc, 0xdd}}})
+	s.add([]cryptoFrame{{offset: 1, data: []byte{0xcc, 0xdd}}}, maxCryptoStream)
 	require.Equal(t, []byte{0x01, 0xbb, 0xdd, 0xbb}, s.buf, "bytes already received are kept")
 }
 
@@ -292,7 +374,7 @@ func TestCryptoStreamReverseOrder(t *testing.T) {
 	var s cryptoStream
 	data := []byte("0123456789")
 	for i := len(data) - 2; i >= 0; i -= 2 {
-		s.add([]cryptoFrame{{offset: uint64(i), data: data[i : i+2]}})
+		s.add([]cryptoFrame{{offset: uint64(i), data: data[i : i+2]}}, maxCryptoStream)
 	}
 	require.Equal(t, data, s.buf)
 	require.Empty(t, s.pending)
@@ -327,7 +409,7 @@ func TestRFCServerInitials(t *testing.T) {
 			frames, err := cryptoFrames(payload)
 			require.NoError(t, err)
 			var s cryptoStream
-			s.add(frames)
+			s.add(frames, maxCryptoStream)
 			msgs := s.messages()
 			require.Len(t, msgs, 1)
 			sh, err := parseServerHello(msgs[0].body)

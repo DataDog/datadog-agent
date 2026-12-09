@@ -18,6 +18,8 @@
 #define QUIC_V2 0x6b3343cf
 // RFC 9000 Section 14.1: a client pads every datagram that carries an Initial to at least 1200 bytes
 #define QUIC_MIN_CLIENT_INITIAL 1200
+// RFC 9000 Section 7.2: a client's first Destination Connection ID is at least 8 bytes
+#define QUIC_MIN_CLIENT_DCID 8
 // Per side. The socket filter sees a datagram once per interface it crosses, twice on loopback and three or more times
 // across veth and a bridge, and a post-quantum ClientHello can take 3 Initials.
 #define QUIC_MAX_DATAGRAMS 12
@@ -47,9 +49,10 @@ static __always_inline bool quic_new_flow_allowed(__u64 now) {
     return true;
 }
 
-// is_quic_long_header matches a QUIC v1 or v2 long-header packet and reports whether it is an Initial.
-static __always_inline bool is_quic_long_header(struct __sk_buff *skb, __u32 off, bool *initial) {
-    __u8 hdr[5] = {0};
+// is_quic_long_header matches a QUIC v1 or v2 long-header packet and reports whether it is an Initial, and its
+// Destination Connection ID length.
+static __always_inline bool is_quic_long_header(struct __sk_buff *skb, __u32 off, bool *initial, __u8 *dcid_len) {
+    __u8 hdr[6] = {0};
     if (bpf_skb_load_bytes(skb, off, hdr, sizeof(hdr)) < 0) {
         return false;
     }
@@ -65,6 +68,7 @@ static __always_inline bool is_quic_long_header(struct __sk_buff *skb, __u32 off
     } else {
         return false;
     }
+    *dcid_len = hdr[5];
     return true;
 }
 
@@ -80,7 +84,8 @@ static __always_inline void quic_copy_initials(struct __sk_buff *skb) {
     }
     __u32 payload_len = skb_info.data_end - skb_info.data_off;
     bool initial = false;
-    if (!is_quic_long_header(skb, skb_info.data_off, &initial)) {
+    __u8 dcid_len = 0;
+    if (!is_quic_long_header(skb, skb_info.data_off, &initial, &dcid_len)) {
         return;
     }
 
@@ -93,9 +98,9 @@ static __always_inline void quic_copy_initials(struct __sk_buff *skb) {
     quic_flow_budget_t *budget = bpf_map_lookup_elem(&quic_flow_budget, &normalized);
     bool from_client = true;
     if (!budget) {
-        // Only a padded Initial starts a flow. A server pads its Initials too, so userspace marks a flow done when its
-        // first datagrams don't decrypt as a client Initial.
-        if (!initial || payload_len < QUIC_MIN_CLIENT_INITIAL || !quic_new_flow_allowed(now)) {
+        // Only a padded Initial starts a flow. A server pads its Initials too, and may use connection IDs as long as a
+        // client's, so userspace marks a flow done when its first datagrams don't decrypt as a client Initial.
+        if (!initial || payload_len < QUIC_MIN_CLIENT_INITIAL || dcid_len < QUIC_MIN_CLIENT_DCID || !quic_new_flow_allowed(now)) {
             return;
         }
         quic_flow_budget_t fresh = { .updated = now, .client_count = 1, .client_flipped = flipped };
@@ -123,7 +128,7 @@ static __always_inline void quic_copy_initials(struct __sk_buff *skb) {
         .off = skb_info.data_off,
         .len = skb_info.data_end,
         .flipped = flipped,
-        .from_client = from_client,
+        .client = from_client,
     };
     if (event.len > skb_info.data_off + QUIC_MAX_COPY) {
         event.len = skb_info.data_off + QUIC_MAX_COPY;

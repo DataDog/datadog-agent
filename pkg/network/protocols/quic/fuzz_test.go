@@ -60,7 +60,7 @@ func FuzzHellos(f *testing.F) {
 		_, _ = parseClientHello(b)
 		_, _ = parseServerHello(b)
 		var s cryptoStream
-		s.add([]cryptoFrame{{offset: 0, data: b}})
+		s.add([]cryptoFrame{{offset: 0, data: b}}, maxCryptoStream)
 		s.messages()
 		_, _ = cryptoFrames(b)
 	})

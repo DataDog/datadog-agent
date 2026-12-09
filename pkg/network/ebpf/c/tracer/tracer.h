@@ -109,7 +109,7 @@ typedef struct {
     __u32 off; // where the UDP payload starts
     __u32 len;
     __u8 flipped; // the packet's source is the tuple's destination
-    __u8 from_client; // the packet's source is the side whose Initial started the flow
+    __u8 client; // the packet's source is the side whose Initial started the flow
     __u8 _pad[6];
 } quic_initial_event_t;
 
