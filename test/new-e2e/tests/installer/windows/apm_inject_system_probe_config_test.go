@@ -36,14 +36,20 @@ func TestSystemProbeConfig(t *testing.T) {
 }
 
 func (s *testSystemProbeConfig) AfterTest(suiteName, testName string) {
+	defer func() {
+		if out, err := s.Installer().Purge(); err != nil {
+			s.T().Logf("Purge failed: %v\n%s", err, out)
+		}
+		// Purge does not remove config files; wipe the config directory so that
+		// leftover system-probe.yaml does not leak between tests.
+		if out, err := s.Env().RemoteHost.Execute(`Remove-Item -Path 'C:\ProgramData\Datadog\*' -Recurse -Force`); err != nil {
+			s.T().Logf("Failed to clean C:\\ProgramData\\Datadog: %v\n%s", err, out)
+		}
+	}()
+
 	// Collect logs and crash dumps before cleaning up, otherwise a failing test
 	// loses the agent and installer logs under C:\ProgramData\Datadog.
-	s.BaseSuite.AfterTest(suiteName, testName)
-
-	s.Installer().Purge()
-	// Purge does not remove config files; wipe the config directory so that
-	// leftover system-probe.yaml does not leak between tests.
-	_, _ = s.Env().RemoteHost.Execute(`Remove-Item -Path 'C:\ProgramData\Datadog\*' -Recurse -Force`)
+	s.baseAPMInjectSuite.AfterTest(suiteName, testName)
 }
 
 func (s *testSystemProbeConfig) TestInstallScriptStartsSystemProbe() {
@@ -72,22 +78,31 @@ func (s *testSystemProbeConfig) TestInstallScriptStartsSystemProbe() {
 func (s *testSystemProbeConfig) TestStandaloneInstallDoesNotStartSystemProbe() {
 	// Install agent without APM inject
 	output, err := s.InstallScript().Run()
-	if s.NoError(err) {
-		fmt.Printf("%s\n", output)
-	}
+	s.Require().NoErrorf(err, "failed to run the install script: %s", output)
+	fmt.Printf("%s\n", output)
 
-	// dd-procmgrd reads the system-probe config gate once, during its boot pass. Wait for
-	// that pass to leave datadog-agent-sysprobe in Skipped before installing apm-inject,
-	// which enables windows_crash_detection. Otherwise the write can land first and the
-	// gate opens at boot.
+	// dd-procmgrd evaluates the system-probe config gate during its boot pass (and again on
+	// reload or restart). Standalone apm-inject installation triggers neither, so wait for
+	// the boot pass to settle datadog-agent-sysprobe before installing apm-inject and
+	// writing windows_crash_detection.enabled.
+	cli := s.procmgrCLIPath()
+	var state, describeOut string
 	s.Require().EventuallyWithT(func(c *assert.CollectT) {
-		state, err := windowsCommon.ProcmgrDescribeField(s.Env().RemoteHost, s.procmgrCLIPath(), sysprobeProcmgrProcess, "State")
+		fields, out, err := windowsCommon.ProcmgrDescribe(s.Env().RemoteHost, cli, sysprobeProcmgrProcess)
 		if !assert.NoError(c, err) {
 			return
 		}
-		assert.Equal(c, "Skipped", state)
+		var ok bool
+		state, ok = fields["State"]
+		describeOut = out
+		if !assert.Truef(c, ok, "State field missing in dd-procmgr describe %s output:\n%s", sysprobeProcmgrProcess, out) {
+			return
+		}
+		assert.NotEqualf(c, "Created", state, "dd-procmgr describe %s:\n%s", sysprobeProcmgrProcess, out)
 	}, 2*time.Minute, 2*time.Second,
-		"dd-procmgrd should finish its boot pass with %s in Skipped", sysprobeProcmgrProcess)
+		"dd-procmgrd should finish its boot pass for %s", sysprobeProcmgrProcess)
+	s.Require().Equalf("Skipped", state,
+		"dd-procmgrd should finish its boot pass with %s in Skipped:\n%s", sysprobeProcmgrProcess, describeOut)
 
 	// Install apm-inject package separately
 	pkgOutput, err := s.Installer().InstallPackage("apm-inject-package",
