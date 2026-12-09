@@ -49,8 +49,9 @@ const (
 	sharedEntryTTL = 5 * time.Second
 	purgeInterval  = 2 * time.Second
 	// minBudgetEntries sizes the budget map. The LRU keeps a free list per CPU, so it is sized up on hosts with many.
-	minBudgetEntries  = 4096
-	perCPUBufferPages = 16
+	minBudgetEntries = 4096
+	// perCPUBufferBytes is rounded up to whole pages, which are 64 KiB on some arm64 kernels
+	perCPUBufferBytes = 64 << 10
 )
 
 var (
@@ -166,13 +167,11 @@ type Monitor struct {
 	// written holds the shared map entries each flow wrote
 	written    map[netebpf.ConnTuple]sharedEntries
 	maxWritten int
-	// rejected holds when a flow's datagram last failed to start it
-	rejected map[netebpf.ConnTuple]time.Time
-	budget   *maps.GenericMap[netebpf.ConnTuple, netebpf.QUICFlowBudget]
-	cleaner  *ddebpf.MapCleaner[netebpf.ConnTuple, netebpf.QUICFlowBudget]
-	tracker  *Tracker[netebpf.ConnTuple]
-	wg       sync.WaitGroup
-	started  bool
+	budget     *maps.GenericMap[netebpf.ConnTuple, netebpf.QUICFlowBudget]
+	cleaner    *ddebpf.MapCleaner[netebpf.ConnTuple, netebpf.QUICFlowBudget]
+	tracker    *Tracker[netebpf.ConnTuple]
+	wg         sync.WaitGroup
+	started    bool
 }
 
 // NewMonitor opens the QUIC perf buffer of a loaded tracer.
@@ -208,7 +207,7 @@ func newMonitor(m *manager.Manager, c *config.Config) (*Monitor, error) {
 	if err != nil {
 		return nil, err
 	}
-	reader, err := perf.NewReader(events, perCPUBufferPages*os.Getpagesize())
+	reader, err := perf.NewReader(events, max(perCPUBufferBytes/os.Getpagesize(), 1)*os.Getpagesize())
 	if err != nil {
 		return nil, fmt.Errorf("opening QUIC perf reader: %w", err)
 	}
@@ -224,7 +223,6 @@ func newMonitor(m *manager.Manager, c *config.Config) (*Monitor, error) {
 		written:   make(map[netebpf.ConnTuple]sharedEntries),
 		// the kernel's rate limit keeps it far lower; this only guards the shared maps
 		maxWritten: max(int(c.MaxTrackedConnections/8), 1),
-		rejected:   make(map[netebpf.ConnTuple]time.Time),
 		budget:     budget,
 		cleaner:    cleaner,
 		tracker:    NewTracker[netebpf.ConnTuple](maxFlows, flowIdle),
@@ -313,19 +311,7 @@ func (m *Monitor) handle(sample []byte, now time.Time) {
 	if err != nil {
 		return
 	}
-	if res.Rejected {
-		// The perf buffers are per CPU, so a client's later datagram can be read before the Initial that started the
-		// flow. Stop copying a flow only once a second datagram fails to start it.
-		if _, ok := m.rejected[key]; ok || len(m.rejected) >= m.maxWritten {
-			delete(m.rejected, key)
-			m.markDone(&key, ts)
-		} else {
-			m.rejected[key] = now
-		}
-		return
-	}
-	delete(m.rejected, key)
-	if res.Failed {
+	if res.Rejected || res.Failed {
 		m.markDone(&key, ts)
 		return
 	}
@@ -414,11 +400,6 @@ func (m *Monitor) purge(now time.Time) {
 			_ = m.tags.Delete(&k)
 		}
 		delete(m.written, k)
-	}
-	for k, at := range m.rejected {
-		if now.Sub(at) >= sharedEntryTTL {
-			delete(m.rejected, k)
-		}
 	}
 }
 

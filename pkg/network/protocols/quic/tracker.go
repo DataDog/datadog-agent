@@ -19,6 +19,9 @@ type flow struct {
 	keyDCID []byte // the client's first DCID, or the Retry's SCID
 	keyed   bool   // keyDCID is set; a Retry may give an empty one
 	retried bool
+	// after a Retry, the client's Initials still on its first connection ID open with that ID's keys
+	preRetryDCID []byte
+	preRetryKeys map[uint32]*initialKeys
 	// a client Initial on a new connection ID was tried as following a Retry; only one is, since each costs a key
 	// derivation
 	retryTried bool
@@ -42,9 +45,9 @@ type stashed struct {
 	packet     []byte
 }
 
-// heldDatagrams are server datagrams read before the client Initial that starts their flow.
+// heldDatagrams are datagrams read before the client Initial that starts their flow.
 type heldDatagrams struct {
-	datagrams [][]byte
+	datagrams []stashed
 	bytes     int
 	since     time.Time
 }
@@ -61,7 +64,8 @@ type Result struct {
 	Evicted bool
 	// Started is set when the datagram started a flow with a client Initial that decrypted.
 	Started bool
-	// Rejected is set when the datagram would have started a flow but held no client Initial that decrypted.
+	// Rejected is set when the flow was given up because the datagrams that would have started it held no client
+	// Initial that decrypted.
 	Rejected bool
 	// Failed is set when the flow was forgotten because a side's handshake stream can't start with its hello.
 	Failed bool
@@ -72,15 +76,25 @@ type Result struct {
 const maxPacketsPerDatagram = 32
 
 // The perf buffers are per CPU and are read one at a time, so a server's datagrams can be read before the client
-// Initial that started their flow. They are held briefly, enough for a server's first flight.
+// Initial that started their flow, and so can a client's own later datagrams when it sends from several CPUs. They are
+// held briefly, enough for a first flight.
 const (
-	maxHeldDatagrams = 4
+	maxHeldDatagrams = 12
 	maxHeldBytes     = 16 << 10
 	heldIdle         = time.Second
 	// a Retry's flow may need a post-quantum ClientHello's two Initials and the server's
 	maxStashed    = 4
 	maxStashBytes = 6 << 10
 )
+
+type rejection struct {
+	n  uint8
+	at time.Time
+}
+
+// maxRejections is how many datagrams may fail to start a flow before it is given up. A client's later datagrams read
+// before its first count, so it allows a post-quantum first flight's worth.
+const maxRejections = 4
 
 // A finished flow's key is remembered briefly, so copies of its datagrams read after it finished don't start it again:
 // the socket filter sees a datagram once per interface it crosses, and the kernel keeps copying until it reads the
@@ -92,6 +106,8 @@ type Tracker[K comparable] struct {
 	flows    map[K]*flow
 	held     map[K]*heldDatagrams
 	finished map[K]time.Time
+	// rejected counts the datagrams that failed to start each flow
+	rejected map[K]rejection
 	maxFlows int
 	maxHeld  int
 	idle     time.Duration
@@ -106,6 +122,7 @@ func NewTracker[K comparable](maxFlows int, idle time.Duration) *Tracker[K] {
 		flows:    make(map[K]*flow),
 		held:     make(map[K]*heldDatagrams),
 		finished: make(map[K]time.Time),
+		rejected: make(map[K]rejection),
 		maxFlows: maxFlows,
 		maxHeld:  max(maxFlows/8, 1),
 		idle:     idle,
@@ -134,6 +151,11 @@ func (t *Tracker[K]) Expire(now time.Time) {
 			delete(t.finished, k)
 		}
 	}
+	for k, r := range t.rejected {
+		if now.Sub(r.at) > finishedIdle {
+			delete(t.rejected, k)
+		}
+	}
 }
 
 // Datagram processes one UDP payload of the flow key. fromClient reports whether the side that sent the flow's first
@@ -145,19 +167,28 @@ func (t *Tracker[K]) Datagram(key K, fromClient bool, payload []byte, now time.T
 			return Result{}
 		}
 	}
-	if f == nil && !fromClient {
-		t.hold(key, payload, now)
-		return Result{}
-	}
 	h := &t.scratch.header
 	rest, err := h.parse(payload)
 	started := f == nil
+	if started && !fromClient {
+		// only Initial and Retry packets lead, so nothing else is worth a held slot
+		if err == nil && (h.typ == packetInitial || h.typ == packetRetry) {
+			t.hold(key, false, payload, now)
+		}
+		return Result{}
+	}
 	if err != nil {
-		return Result{Rejected: started}
+		if started {
+			return t.reject(key, now)
+		}
+		return Result{}
 	}
 	if started {
 		if h.typ != packetInitial || payload[0]&0x40 == 0 || len(payload) < minClientInitial {
-			// a client's later datagrams can be read before its first one from another CPU's buffer
+			return Result{}
+		}
+		if t.holds(key, payload) {
+			// a copy of one already tried, seen on another interface
 			return Result{}
 		}
 		f = &flow{keys: make(map[uint32][2]*initialKeys), started: now}
@@ -169,11 +200,13 @@ func (t *Tracker[K]) Datagram(key K, fromClient bool, payload []byte, now time.T
 	t.feed(f, fromClient, rest, &res)
 	if started {
 		if !f.decrypted {
-			// A client Initial for keys we never saw would only hold a slot until it expired. The held datagrams are
-			// kept, since this can be a later client Initial read before the first.
+			// A client Initial for keys we never saw would only hold a slot until it expired. It may be a later client
+			// Initial read before the first, so it is held with the rest.
 			delete(t.flows, key)
-			return Result{Rejected: true}
+			t.hold(key, true, payload, now)
+			return t.reject(key, now)
 		}
+		delete(t.rejected, key)
 		held := t.held[key]
 		delete(t.held, key)
 		res.Started = true
@@ -182,8 +215,8 @@ func (t *Tracker[K]) Datagram(key K, fromClient bool, payload []byte, now time.T
 				if res.Done || f.failed {
 					break
 				}
-				if rest, err := h.parse(d); err == nil {
-					t.feed(f, false, rest, &res)
+				if rest, err := h.parse(d.packet); err == nil {
+					t.feed(f, d.fromClient, rest, &res)
 				}
 			}
 		}
@@ -231,9 +264,25 @@ func (t *Tracker[K]) feed(f *flow, fromClient bool, rest []byte, res *Result) {
 	}
 }
 
-// hold keeps a copy of a server datagram whose flow hasn't started. When full, it forgets the flow held longest, since
-// a datagram read out of order waits only until the other perf buffers are read.
-func (t *Tracker[K]) hold(key K, payload []byte, now time.Time) {
+// reject counts a datagram that failed to start the flow key, and gives the flow up once maxRejections did, so the
+// copies the kernel already queued don't each cost a key derivation.
+func (t *Tracker[K]) reject(key K, now time.Time) Result {
+	r := t.rejected[key]
+	r.n++
+	r.at = now
+	if r.n >= maxRejections {
+		t.finish(key, now)
+		return Result{Rejected: true}
+	}
+	if len(t.rejected) < 4*t.maxFlows {
+		t.rejected[key] = r
+	}
+	return Result{}
+}
+
+// hold keeps a copy of a datagram whose flow hasn't started. When full, it forgets the flow held longest, since a
+// datagram read out of order waits only until the other perf buffers are read.
+func (t *Tracker[K]) hold(key K, fromClient bool, payload []byte, now time.Time) {
 	if len(payload) == 0 || payload[0]&0x80 == 0 {
 		return
 	}
@@ -249,13 +298,22 @@ func (t *Tracker[K]) hold(key K, payload []byte, now time.Time) {
 		return
 	}
 	// loopback and veth deliver a datagram more than once
-	for _, d := range held.datagrams {
-		if bytes.Equal(d, payload) {
-			return
+	if t.holds(key, payload) {
+		return
+	}
+	held.datagrams = append(held.datagrams, stashed{fromClient: fromClient, packet: bytes.Clone(payload)})
+	held.bytes += len(payload)
+}
+
+func (t *Tracker[K]) holds(key K, payload []byte) bool {
+	if held := t.held[key]; held != nil {
+		for _, d := range held.datagrams {
+			if bytes.Equal(d.packet, payload) {
+				return true
+			}
 		}
 	}
-	held.datagrams = append(held.datagrams, bytes.Clone(payload))
-	held.bytes += len(payload)
+	return false
 }
 
 func (t *Tracker[K]) forgetOldestHeld() {
@@ -281,6 +339,7 @@ func (t *Tracker[K]) Forget(key K) {
 func (t *Tracker[K]) finish(key K, now time.Time) {
 	delete(t.flows, key)
 	delete(t.held, key)
+	delete(t.rejected, key)
 	// the kernel's rate limit keeps this far smaller; when full, a late copy only starts a flow that finishes again
 	if len(t.finished) < 4*t.maxFlows {
 		t.finished[key] = now
@@ -348,6 +407,11 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result, sc *scratch) 
 		k = keys[0]
 	}
 	payload, err := h.decryptInto(sc, k)
+	if err != nil && fromClient && f.retried && bytes.Equal(h.dcid, f.preRetryDCID) {
+		if pk := f.preRetryKeys[h.version]; pk != nil {
+			payload, err = h.decryptInto(sc, pk)
+		}
+	}
 	if err != nil {
 		if !afterRetry {
 			f.stashPacket(fromClient, h.packet)
@@ -423,9 +487,11 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result, sc *scratch) 
 	return false
 }
 
-// stashPacket keeps an Initial that didn't decrypt until a Retry is read, once the flow started.
+// stashPacket keeps an Initial that didn't decrypt until a Retry is read, once the flow started. The server's Initials
+// can't be read again, while the client's resend a ClientHello the flow may already hold, so a server packet makes room
+// by dropping client ones.
 func (f *flow) stashPacket(fromClient bool, p []byte) {
-	if f.retried || !f.decrypted || len(f.stash) == maxStashed || f.stashBytes+len(p) > maxStashBytes {
+	if f.retried || !f.decrypted || len(p) > maxStashBytes {
 		return
 	}
 	for _, s := range f.stash {
@@ -433,16 +499,52 @@ func (f *flow) stashPacket(fromClient bool, p []byte) {
 			return
 		}
 	}
+	n := len(f.stash)
+	full := func() bool { return n == maxStashed || f.stashBytes+len(p) > maxStashBytes }
+	if full() && !fromClient && f.roomWithoutClient(len(p)) {
+		kept := f.stash[:0]
+		for _, s := range f.stash {
+			if s.fromClient && full() {
+				f.stashBytes -= len(s.packet)
+				n--
+				continue
+			}
+			kept = append(kept, s)
+		}
+		clear(f.stash[len(kept):])
+		f.stash = kept
+	}
+	if full() {
+		return
+	}
 	f.stash = append(f.stash, stashed{fromClient: fromClient, packet: bytes.Clone(p)})
 	f.stashBytes += len(p)
 }
 
-// rekey starts the handshake over with keys from a Retry's connection ID. The ClientHello it resends is the same one.
+// roomWithoutClient reports whether the stash has room for n more bytes once its client Initials are dropped.
+func (f *flow) roomWithoutClient(n int) bool {
+	count, size := 0, 0
+	for _, s := range f.stash {
+		if !s.fromClient {
+			count++
+			size += len(s.packet)
+		}
+	}
+	return count < maxStashed && size+n <= maxStashBytes
+}
+
+// rekey moves the handshake to keys from a Retry's connection ID. The client resends the same ClientHello at the same
+// offsets, so its stream is kept, and so are its keys for Initials sent before the Retry and read after it.
 func (f *flow) rekey(dcid []byte) {
-	f.keyDCID = append(f.keyDCID[:0], dcid...)
+	f.preRetryDCID = f.keyDCID
+	f.preRetryKeys = make(map[uint32]*initialKeys, len(f.keys))
+	for v, k := range f.keys {
+		f.preRetryKeys[v] = k[0]
+	}
+	f.keyDCID = append([]byte(nil), dcid...)
 	f.retried = true
-	f.client, f.server = cryptoStream{}, cryptoStream{}
-	clear(f.keys)
+	f.server = cryptoStream{}
+	f.keys = make(map[uint32][2]*initialKeys)
 }
 
 func offeredVersions(versions []uint16) uint8 {

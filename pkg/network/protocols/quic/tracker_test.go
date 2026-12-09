@@ -111,8 +111,8 @@ func TestTrackerIgnoresNonInitialStart(t *testing.T) {
 	require.Zero(t, tr.Len())
 }
 
-// A first datagram that doesn't decrypt as a client Initial, such as a server Initial when the client's was missed,
-// doesn't hold a slot.
+// First datagrams that don't decrypt as a client Initial, such as server Initials when the client's was missed, don't
+// hold a slot, and the flow is given up once maxRejections of them were read.
 func TestTrackerDropsUndecryptableStart(t *testing.T) {
 	dcid, scid := []byte{1, 2, 3, 4, 5, 6, 7, 8}, []byte{9, 9, 9, 9}
 	_, sk, err := deriveInitialKeys(versionV1, dcid)
@@ -120,11 +120,18 @@ func TestTrackerDropsUndecryptableStart(t *testing.T) {
 	tr := NewTracker[flowKey](16, time.Minute)
 	// the server addresses the client's connection ID, so keys derived from it don't open the packet
 	serverFirst := sealInitial(t, versionV1, sk, scid, dcid, 0, 0, []byte{handshakeServerHello, 0, 0, 0}, minClientInitial)
-	res := tr.Datagram(flowKey{"a", "b"}, true, serverFirst, time.Now())
-	require.False(t, res.Updated)
-	require.True(t, res.Rejected)
-	require.False(t, res.Started)
-	require.Zero(t, tr.Len())
+	// the first rejection keeps the flow's slot open; copies of a tried datagram don't count
+	require.Equal(t, Result{}, tr.Datagram(flowKey{"a", "b"}, true, serverFirst, time.Now()))
+	require.Equal(t, Result{}, tr.Datagram(flowKey{"a", "b"}, true, serverFirst, time.Now()))
+	for i := 2; i <= maxRejections; i++ {
+		// retransmissions differ
+		serverFirst[len(serverFirst)-1] = byte(i)
+		res := tr.Datagram(flowKey{"a", "b"}, true, serverFirst, time.Now())
+		require.False(t, res.Updated)
+		require.Equal(t, i == maxRejections, res.Rejected, i)
+		require.False(t, res.Started)
+		require.Zero(t, tr.Len())
+	}
 }
 
 // A ServerHello without the ClientHello leaves the flow open, so the offered versions can still be read.
@@ -287,7 +294,7 @@ func TestTrackerRejectedStartKeepsHeld(t *testing.T) {
 
 	tr.Datagram(key, false, sealPacket(versionV1, sk, cscid, sscid, nil, 0, encodeCryptoFrame(0, sh), 0), now)
 	// the client's second flight is addressed to the server's connection ID, so it can't start the flow
-	require.True(t, tr.Datagram(key, true, sealPacket(versionV1, ck, sscid, cscid, nil, 1, encodeCryptoFrame(0, []byte{0}), minClientInitial), now).Rejected)
+	require.False(t, tr.Datagram(key, true, sealPacket(versionV1, ck, sscid, cscid, nil, 1, encodeCryptoFrame(0, []byte{0}), minClientInitial), now).Started)
 	res := tr.Datagram(key, true, sealPacket(versionV1, ck, odcid, cscid, nil, 0, encodeCryptoFrame(0, ch), minClientInitial), now)
 	require.True(t, res.Started)
 	require.True(t, res.Done)
@@ -332,11 +339,49 @@ func TestTrackerRejectsJunkStartCheaply(t *testing.T) {
 		junk = append(junk, append(p, make([]byte, 24)...)...)
 	}
 	junk = append(junk, make([]byte, minClientInitial)...)
-	tr := NewTracker[flowKey](16, time.Minute)
+	tr := NewTracker[int](16, time.Minute)
+	n := 0
 	allocs := testing.AllocsPerRun(10, func() {
-		require.True(t, tr.Datagram(flowKey{"a", "b"}, true, junk, time.Now()).Rejected)
+		n++
+		require.False(t, tr.Datagram(n, true, junk, time.Now()).Started)
 	})
 	require.Less(t, allocs, 150.0, "one key derivation costs about 90 allocations")
+
+	// a flow is given up once maxRejections datagrams failed to start it, so the rest of its copies cost nothing
+	for i := 2; i <= maxRejections; i++ {
+		junk[len(junk)-1] = byte(i)
+		require.Equal(t, i == maxRejections, tr.Datagram(n, true, junk, time.Now()).Rejected, i)
+	}
+	var res Result
+	allocs = testing.AllocsPerRun(10, func() { res = tr.Datagram(n, true, junk, time.Now()) })
+	require.Equal(t, Result{}, res)
+	require.Zero(t, allocs)
+}
+
+// A Retry read in the middle of a ClientHello sent in several Initials keeps what was read, and the Initials sent
+// before it still open with the first connection ID's keys.
+func TestTrackerRetryMidClientHello(t *testing.T) {
+	odcid, cscid, rscid := []byte{1, 2, 3, 4, 5, 6, 7, 8}, []byte{7, 7}, []byte{0xaa, 0xbb, 0xcc, 0xdd}
+	ch, sh := handshakeInitials(t, nil, nil)
+	ck, _, err := deriveInitialKeys(versionV1, odcid)
+	require.NoError(t, err)
+	_, sk2, err := deriveInitialKeys(versionV1, rscid)
+	require.NoError(t, err)
+	tr := NewTracker[flowKey](16, time.Minute)
+	key := flowKey{"client", "server"}
+	now := time.Now()
+	third := len(ch) / 3
+	part := func(pn uint32, from, to int) []byte {
+		return sealPacket(versionV1, ck, odcid, cscid, nil, pn, encodeCryptoFrame(uint64(from), ch[from:to]), minClientInitial)
+	}
+
+	require.True(t, tr.Datagram(key, true, part(0, 0, third), now).Started)
+	tr.Datagram(key, false, retryPacket(versionV1, odcid, cscid, rscid, []byte("token")), now)
+	tr.Datagram(key, true, part(1, third, 2*third), now)
+	tr.Datagram(key, true, part(2, 2*third, len(ch)), now)
+	res := tr.Datagram(key, false, sealPacket(versionV1, sk2, cscid, rscid, nil, 0, encodeCryptoFrame(0, sh), 0), now)
+	require.True(t, res.Done)
+	require.Equal(t, tls.OfferedTLSVersion13, res.Tags.OfferedVersions&tls.OfferedTLSVersion13)
 }
 
 // Copies of a finished flow's datagrams, as from the other interfaces a datagram crosses, don't start it again.
@@ -410,18 +455,20 @@ func TestTrackerHoldsEarlyServerDatagrams(t *testing.T) {
 func TestTrackerBoundsHeldDatagrams(t *testing.T) {
 	tr := NewTracker[int](16, time.Minute)
 	now := time.Now()
-	d := append([]byte{0xc0}, make([]byte, 1199)...)
+	d := rawInitial(1200, 0)
 	tr.Datagram(0, false, d, now)
 	tr.Datagram(0, false, d, now)
 	require.Len(t, tr.held[0].datagrams, 1, "a copy of a held datagram isn't held again")
 	for i := range 2 * maxHeldDatagrams {
-		tr.Datagram(0, false, append([]byte{0xc0, byte(i + 1)}, make([]byte, 1198)...), now)
+		tr.Datagram(0, false, rawInitial(1200, byte(i+1)), now)
 	}
 	require.Len(t, tr.held[0].datagrams, maxHeldDatagrams)
-	tr.Datagram(1, false, append([]byte{0xc0}, make([]byte, maxHeldBytes)...), now)
+	tr.Datagram(1, false, rawInitial(maxHeldBytes+1, 0), now)
 	require.Empty(t, tr.held[1].datagrams, "a datagram over the byte limit isn't held")
 	tr.Datagram(2, false, make([]byte, 1200), now)
 	require.NotContains(t, tr.held, 2, "a short header isn't held")
+	tr.Datagram(3, false, append([]byte{0xe0, 0, 0, 0, 1, 0, 0, 0x44, 0xb0}, make([]byte, 1200)...), now)
+	require.NotContains(t, tr.held, 3, "a Handshake packet isn't held")
 
 	for k := range 2 * tr.maxHeld {
 		tr.Datagram(k, false, d, now.Add(time.Duration(k)*time.Millisecond))
@@ -535,10 +582,43 @@ func TestTrackerFailsHopelessStream(t *testing.T) {
 	}
 }
 
-// A datagram that can't start a flow is reported, so the kernel can stop copying the flow.
+// Datagrams that can't start a flow are reported once there are maxRejections of them, so the kernel can stop copying
+// the flow.
 func TestTrackerRejectsJunkStart(t *testing.T) {
-	tr := NewTracker[flowKey](16, time.Minute)
-	for _, b := range [][]byte{{0x40, 1, 2, 3, 4, 5, 6, 7}, make([]byte, minClientInitial)} {
-		require.True(t, tr.Datagram(flowKey{"a", "b"}, true, b, time.Now()).Rejected)
+	tr := NewTracker[int](16, time.Minute)
+	for key, b := range [][]byte{{0x40, 1, 2, 3, 4, 5, 6, 7}, make([]byte, minClientInitial)} {
+		for i := 1; i <= maxRejections; i++ {
+			require.Equal(t, i == maxRejections, tr.Datagram(key, true, b, time.Now()).Rejected, i)
+		}
 	}
+}
+
+// rawInitial is a v1 Initial header of size bytes with an undecryptable payload that starts with tag.
+func rawInitial(size int, tag byte) []byte {
+	l := size - 10
+	return append([]byte{0xc0, 0, 0, 0, 1, 0, 0, 0, 0x40 | byte(l>>8), byte(l), tag}, make([]byte, l-1)...)
+}
+
+// A server Initial stashed before a Retry makes room by dropping only as many client Initials as it needs.
+func TestTrackerStashPrefersServer(t *testing.T) {
+	f := &flow{decrypted: true}
+	for i := range maxStashed + 1 {
+		f.stashPacket(true, rawInitial(1200, byte(i)))
+	}
+	require.Equal(t, maxStashed, len(f.stash))
+	f.stashPacket(false, rawInitial(1200, 0xff))
+	require.Equal(t, maxStashed, len(f.stash))
+	var tags []byte
+	for _, s := range f.stash {
+		require.Equal(t, s.packet[10] != 0xff, s.fromClient)
+		tags = append(tags, s.packet[10])
+	}
+	require.Equal(t, []byte{1, 2, 3, 0xff}[4-maxStashed:], tags, "the oldest client Initial is dropped")
+	f.stashPacket(true, rawInitial(1200, 0xfe))
+	require.Equal(t, maxStashed, len(f.stash), "a client Initial doesn't drop a server one")
+	f.stashPacket(false, rawInitial(maxStashBytes-1100, 0xfd))
+	require.Equal(t, maxStashed, len(f.stash), "client Initials aren't dropped for a server Initial that won't fit anyway")
+	f.stashPacket(false, rawInitial(3000, 0xfd))
+	require.Equal(t, 3, len(f.stash), "the byte limit drops as many client Initials as needed")
+	require.Equal(t, 5400, f.stashBytes)
 }

@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"sync"
 )
 
 const (
@@ -136,25 +137,30 @@ var (
 	retryNonceV2 = []byte{0xd8, 0x69, 0x69, 0xbc, 0x2d, 0x7c, 0x6d, 0x99, 0x90, 0xef, 0xb0, 0x4a}
 )
 
+var retryAEADs = sync.OnceValue(func() (aeads [2]cipher.AEAD) {
+	for i, key := range [][]byte{retryKeyV1, retryKeyV2} {
+		if block, err := aes.NewCipher(key); err == nil {
+			aeads[i], _ = cipher.NewGCM(block)
+		}
+	}
+	return aeads
+})
+
 // retryAuthentic reports whether a Retry packet's integrity tag matches the client's original DCID, as a client checks
 // before acting on it.
 func retryAuthentic(version uint32, odcid, packet []byte) bool {
-	key, nonce := retryKeyV1, retryNonceV1
+	aeads := retryAEADs()
+	aead, nonce := aeads[0], retryNonceV1
 	if version == versionV2 {
-		key, nonce = retryKeyV2, retryNonceV2
+		aead, nonce = aeads[1], retryNonceV2
 	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return false
-	}
-	aead, err := cipher.NewGCM(block)
-	if err != nil {
+	if aead == nil {
 		return false
 	}
 	tagAt := len(packet) - 16
 	pseudo := make([]byte, 0, 1+len(odcid)+tagAt)
 	pseudo = append(append(append(pseudo, byte(len(odcid))), odcid...), packet[:tagAt]...)
-	_, err = aead.Open(nil, nonce, packet[tagAt:], pseudo)
+	_, err := aead.Open(nil, nonce, packet[tagAt:], pseudo)
 	return err == nil
 }
 
