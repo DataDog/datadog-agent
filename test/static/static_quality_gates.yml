@@ -1,51 +1,51 @@
 static_quality_gate_agent_deb_amd64:
-  max_on_disk_size: 777.02 MiB
-  max_on_wire_size: 187.5 MiB
+  max_on_disk_size: 777.06 MiB
+  max_on_wire_size: 187.57 MiB
 static_quality_gate_agent_deb_amd64_fips:
-  max_on_disk_size: 704.32 MiB
-  max_on_wire_size: 168.29 MiB
+  max_on_disk_size: 704.29 MiB
+  max_on_wire_size: 168.27 MiB
 static_quality_gate_agent_heroku_amd64:
-  max_on_disk_size: 329.48 MiB
-  max_on_wire_size: 80.59 MiB
+  max_on_disk_size: 329.51 MiB
+  max_on_wire_size: 80.64 MiB
 static_quality_gate_agent_msi:
-  max_on_disk_size: 677.46 MiB
-  max_on_wire_size: 159.87 MiB
+  max_on_disk_size: 677.49 MiB
+  max_on_wire_size: 159.98 MiB
 static_quality_gate_agent_rpm_amd64:
-  max_on_disk_size: 777.0 MiB
-  max_on_wire_size: 188.58 MiB
+  max_on_disk_size: 777.04 MiB
+  max_on_wire_size: 188.7 MiB
 static_quality_gate_agent_rpm_amd64_fips:
-  max_on_disk_size: 704.3 MiB
+  max_on_disk_size: 704.27 MiB
   max_on_wire_size: 170.69 MiB
 static_quality_gate_agent_rpm_arm64:
-  max_on_disk_size: 745.62 MiB
-  max_on_wire_size: 169.65 MiB
+  max_on_disk_size: 745.63 MiB
+  max_on_wire_size: 169.69 MiB
 static_quality_gate_agent_rpm_arm64_fips:
   max_on_disk_size: 679.76 MiB
   max_on_wire_size: 153.48 MiB
 static_quality_gate_agent_suse_amd64:
-  max_on_disk_size: 777.0 MiB
-  max_on_wire_size: 188.56 MiB
+  max_on_disk_size: 777.04 MiB
+  max_on_wire_size: 188.69 MiB
 static_quality_gate_agent_suse_amd64_fips:
-  max_on_disk_size: 704.3 MiB
+  max_on_disk_size: 704.27 MiB
   max_on_wire_size: 170.7 MiB
 static_quality_gate_agent_suse_arm64:
-  max_on_disk_size: 745.62 MiB
-  max_on_wire_size: 169.68 MiB
+  max_on_disk_size: 745.63 MiB
+  max_on_wire_size: 169.69 MiB
 static_quality_gate_agent_suse_arm64_fips:
   max_on_disk_size: 679.76 MiB
   max_on_wire_size: 153.38 MiB
 static_quality_gate_docker_agent_amd64:
-  max_on_disk_size: 833.01 MiB
-  max_on_wire_size: 279.81 MiB
+  max_on_disk_size: 833.05 MiB
+  max_on_wire_size: 279.87 MiB
 static_quality_gate_docker_agent_arm64:
-  max_on_disk_size: 826.3 MiB
-  max_on_wire_size: 265.31 MiB
+  max_on_disk_size: 826.31 MiB
+  max_on_wire_size: 265.37 MiB
 static_quality_gate_docker_agent_jmx_amd64:
-  max_on_disk_size: 1023.88 MiB
-  max_on_wire_size: 348.48 MiB
+  max_on_disk_size: 1023.92 MiB
+  max_on_wire_size: 348.54 MiB
 static_quality_gate_docker_agent_jmx_arm64:
-  max_on_disk_size: 1005.95 MiB
-  max_on_wire_size: 330.0 MiB
+  max_on_disk_size: 1005.96 MiB
+  max_on_wire_size: 330.04 MiB
 static_quality_gate_docker_cws_instrumentation_amd64:
   max_on_disk_size: 10.4 MiB
   max_on_wire_size: 4.78 MiB
@@ -57,7 +57,7 @@ static_quality_gate_docker_dogstatsd_amd64:
   max_on_wire_size: 16.28 MiB
 static_quality_gate_docker_dogstatsd_arm64:
   max_on_disk_size: 38.77 MiB
-  max_on_wire_size: 16.01 MiB
+  max_on_wire_size: 16.02 MiB
 static_quality_gate_docker_host_profiler_amd64:
   max_on_disk_size: 316.34 MiB
   max_on_wire_size: 115.55 MiB
@@ -80,8 +80,8 @@ static_quality_gate_iot_agent_deb_amd64:
   max_on_disk_size: 48.52 MiB
   max_on_wire_size: 13.76 MiB
 static_quality_gate_iot_agent_deb_arm64:
-  max_on_disk_size: 44.91 MiB
-  max_on_wire_size: 11.89 MiB
+  max_on_disk_size: 44.87 MiB
+  max_on_wire_size: 11.88 MiB
 static_quality_gate_iot_agent_deb_armhf:
   max_on_disk_size: 45.86 MiB
   max_on_wire_size: 12.19 MiB
