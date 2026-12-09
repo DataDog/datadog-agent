@@ -88,24 +88,36 @@ const (
 )
 
 // rejection counts a key's failed starts. A client's later Initials all address the server's connection ID, so each
-// destination connection ID counts once, and one that already failed isn't tried again.
+// destination connection ID counts once. One is tried twice, so a corrupted copy read before the real Initial doesn't
+// lose the flow, and then no more.
 type rejection struct {
 	n     uint8
 	at    time.Time
-	dcids [maxRejections]struct {
-		set bool
-		n   uint8
-		b   [20]byte
-	}
+	dcids [maxRejections]triedDCID
 }
 
-func (r *rejection) tried(dcid []byte) bool {
-	for i := range r.dcids {
-		if d := &r.dcids[i]; d.set && bytes.Equal(d.b[:d.n], dcid) {
-			return true
+type triedDCID struct {
+	tries uint8
+	n     uint8
+	b     [20]byte
+}
+
+// triesPerDCID is how many datagrams to one destination connection ID are tried before the rest are only held.
+const triesPerDCID = 2
+
+// find returns the entry for dcid, or nil. A parse failure uses an empty dcid.
+func (r *rejection) find(dcid []byte) *triedDCID {
+	for i := range r.dcids[:min(int(r.n), len(r.dcids))] {
+		if d := &r.dcids[i]; bytes.Equal(d.b[:d.n], dcid) {
+			return d
 		}
 	}
-	return false
+	return nil
+}
+
+func (r *rejection) exhausted(dcid []byte) bool {
+	d := r.find(dcid)
+	return d != nil && d.tries >= triesPerDCID
 }
 
 // maxRejections is how many datagrams may fail to start a flow before it is given up. A client's later datagrams read
@@ -195,6 +207,9 @@ func (t *Tracker[K]) Datagram(key K, fromClient bool, payload []byte, now time.T
 	}
 	if err != nil {
 		if started {
+			if r, ok := t.rejected[key]; ok && r.exhausted(nil) {
+				return Result{}
+			}
 			return t.reject(key, nil, now)
 		}
 		return Result{}
@@ -207,7 +222,7 @@ func (t *Tracker[K]) Datagram(key K, fromClient bool, payload []byte, now time.T
 			// a copy of one already tried, seen on another interface
 			return Result{}
 		}
-		if r, ok := t.rejected[key]; ok && r.tried(h.dcid) {
+		if r, ok := t.rejected[key]; ok && r.exhausted(h.dcid) {
 			t.hold(key, true, payload, now)
 			return Result{}
 		}
@@ -289,12 +304,16 @@ func (t *Tracker[K]) feed(f *flow, fromClient bool, rest []byte, res *Result) {
 // copies the kernel already queued don't each cost a key derivation.
 func (t *Tracker[K]) reject(key K, dcid []byte, now time.Time) Result {
 	r := t.rejected[key]
-	if dcid != nil && int(r.n) < len(r.dcids) {
-		d := &r.dcids[r.n]
-		d.set, d.n = true, uint8(copy(d.b[:], dcid))
-	}
-	r.n++
 	r.at = now
+	if d := r.find(dcid); d != nil {
+		d.tries++
+	} else {
+		if int(r.n) < len(r.dcids) {
+			d := &r.dcids[r.n]
+			d.tries, d.n = 1, uint8(copy(d.b[:], dcid))
+		}
+		r.n++
+	}
 	if r.n >= maxRejections {
 		t.finish(key, now)
 		return Result{Rejected: true}

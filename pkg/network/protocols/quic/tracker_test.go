@@ -588,14 +588,17 @@ func TestTrackerFailsHopelessStream(t *testing.T) {
 	}
 }
 
-// Datagrams that can't start a flow are reported once there are maxRejections of them, so the kernel can stop copying
-// the flow.
+// Datagrams that can't start a flow count once per connection ID, so copies of one malformed datagram don't give the
+// flow up.
 func TestTrackerRejectsJunkStart(t *testing.T) {
 	tr := NewTracker[int](16, time.Minute)
 	for key, b := range [][]byte{{0x40, 1, 2, 3, 4, 5, 6, 7}, make([]byte, minClientInitial)} {
-		for i := 1; i <= maxRejections; i++ {
-			require.Equal(t, i == maxRejections, tr.Datagram(key, true, b, time.Now()).Rejected, i)
+		// copies of one malformed datagram count once
+		for range 2 * maxRejections {
+			require.Equal(t, Result{}, tr.Datagram(key, true, b, time.Now()))
 		}
+		require.Zero(t, tr.Len())
+		require.EqualValues(t, 1, tr.rejected[key].n)
 	}
 }
 
@@ -642,4 +645,19 @@ func TestTrackerRejectionsCountWhenFull(t *testing.T) {
 		require.Equal(t, Result{}, tr.reject(0, []byte{0xff, byte(i)}, now))
 	}
 	require.Equal(t, Result{Rejected: true}, tr.reject(0, []byte{0xfe}, now))
+}
+
+// A corrupted copy of the first client Initial read before the real one doesn't lose the flow.
+func TestTrackerCorruptedFirstInitial(t *testing.T) {
+	dcid, scid := []byte{1, 2, 3, 4, 5, 6, 7, 8}, []byte{9, 9, 9, 9}
+	ch, _ := handshakeInitials(t, nil, nil)
+	ck, _, err := deriveInitialKeys(versionV1, dcid)
+	require.NoError(t, err)
+	tr := NewTracker[flowKey](16, time.Minute)
+	key := flowKey{"client", "server"}
+	first := sealInitial(t, versionV1, ck, dcid, scid, 0, 0, ch, minClientInitial)
+	corrupted := bytes.Clone(first)
+	corrupted[len(corrupted)-1] ^= 0xff
+	require.Equal(t, Result{}, tr.Datagram(key, true, corrupted, time.Now()))
+	require.True(t, tr.Datagram(key, true, first, time.Now()).Started)
 }

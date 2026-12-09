@@ -125,7 +125,7 @@ func LoadFallingBack(c *config.Config, name string, load func() (*ddebpf.Manager
 			return m, closeFn, err
 		}
 	}
-	log.Warnf("%s tracer failed to load with QUIC TLS tags, loading without them: %s", name, err)
+	log.Warnf("%s tracer failed to load with QUIC TLS tags, loading without them until system-probe restarts: %s", name, err)
 	c.EnableQUICTLSTags = false
 	m, closeFn, retryErr := load()
 	if retryErr != nil {
