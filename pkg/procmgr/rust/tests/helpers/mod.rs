@@ -747,10 +747,10 @@ impl DaemonHandle {
         cmd.env("DD_CONF_DIR", isolated_dir.path())
             .env("DD_FLEET_POLICIES_DIR", isolated_dir.path());
         cmd.env("DD_LOG_LEVEL", "info");
-        // On Linux and macOS the daemon logs to `/var/log/datadog` or the install dir by
-        // default, which a test must not write to. It logs to a file in the isolated directory
-        // instead, which `isolated_log_file` names. Windows ignores the variable, since the
-        // service names its own file.
+        // On Linux the daemon logs to `/var/log/datadog` by default, which a test must not
+        // write to. It logs to a file in the isolated directory instead, which `isolated_log_file`
+        // names. macOS and Windows ignore the variable: macOS writes no file, and the Windows
+        // service names its own.
         cmd.env("DD_PM_LOG_FILE", isolated_dir.path().join("dd-procmgr.log"));
         for (k, v) in extra_env {
             cmd.env(k, v);
@@ -779,8 +779,8 @@ impl DaemonHandle {
         }
     }
 
-    /// The file the daemon logs to unless the test set `DD_PM_LOG_FILE` itself. Only Linux and
-    /// macOS write it.
+    /// The file the daemon logs to unless the test set `DD_PM_LOG_FILE` itself. Only Linux
+    /// writes it.
     pub fn isolated_log_file(&self) -> std::path::PathBuf {
         self.isolated_dir.path().join("dd-procmgr.log")
     }

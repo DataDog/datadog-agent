@@ -97,9 +97,7 @@ func macosReadRemoteFile(t require.TestingT, client *common.MacOSTestClient, pat
 }
 
 // macosLogLaunchDaemonDiagnostics logs what is needed to understand a LaunchDaemon failure: the
-// tail of the postinstall log, of the launchd output of dd-procmgrd (its stdout and the output of
-// the processes it supervises, which is also where the daemon's own log goes), the job definitions
-// on disk and launchd's view of each job.
+// tail of the postinstall and procmgr logs, the job definitions on disk and launchd's view of each job.
 func macosLogLaunchDaemonDiagnostics(t *testing.T, client *common.MacOSTestClient) {
 	out, _ := client.Execute("sudo tail -n 100 " + macosPostinstallLogPath + " 2>&1")
 	t.Logf("tail of %s:\n%s", macosPostinstallLogPath, out)

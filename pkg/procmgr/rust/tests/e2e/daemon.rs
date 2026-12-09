@@ -118,9 +118,9 @@ fn log_level_debug_from_datadog_yaml_shows_debug_lines() {
     );
 }
 
-/// On Linux and macOS the daemon logs to a file as well as to stdout. The harness points the
+/// On Linux the daemon logs to a file as well as to stdout. The harness points the
 /// file into the daemon's isolated directory, so no test writes to `/var/log/datadog`.
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 #[test]
 fn daemon_logs_to_its_file_and_to_stdout_by_default() {
     let env = TestEnv::new().start();
@@ -139,7 +139,7 @@ fn daemon_logs_to_its_file_and_to_stdout_by_default() {
 }
 
 /// `log_to_console: false` moves the logs out of stdout once the file has them.
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 #[test]
 fn log_to_console_false_logs_only_to_the_file() {
     let mut env = TestEnv::new()
@@ -186,7 +186,7 @@ fn disable_file_logging_writes_no_log_file() {
 
 /// With the console off the file is the only place the logs go, so a file that cannot be
 /// opened must not take the logs with it.
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 #[test]
 fn an_unopenable_log_file_falls_back_to_stdout_even_with_the_console_off() {
     let env = TestEnv::new();
@@ -220,7 +220,7 @@ fn an_unopenable_log_file_falls_back_to_stdout_even_with_the_console_off() {
 /// `log_file_max_size` rolls the daemon's file over. Each startup record is over 100 bytes, so a
 /// few of them go past 200 and the file rolls to `dd-procmgr.log.1`. Which record the roll holds
 /// depends on how many the daemon has logged by then, so any record counts.
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 #[test]
 fn the_log_file_rolls_over_at_log_file_max_size() {
     let env = TestEnv::new()
