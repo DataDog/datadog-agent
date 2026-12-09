@@ -619,8 +619,12 @@ const CapturesEnv = "GPU_TOPOLOGY_CAPTURES"
 // FindSnapshots returns the snapshot directories under root: every directory that
 // holds a manifest.json.
 func FindSnapshots(root string) ([]string, error) {
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
+	}
 	var dirs []string
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+	err = filepath.WalkDir(resolved, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -669,7 +673,7 @@ func Import(src, capturesDir string) (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(staging)
-	if err := copyDir(src, staging); err != nil {
+	if err := copyDir(resolvedSrc, staging); err != nil {
 		return "", err
 	}
 	if err := os.Rename(staging, dst); err != nil {
@@ -753,6 +757,17 @@ func copyDir(src, dst string) error {
 		case d.IsDir():
 			return os.MkdirAll(target, 0o755)
 		case d.Type()&os.ModeSymlink != 0:
+			// Materialize symlinked metadata files so Import does not copy a
+			// relative link that breaks at the destination; sys/proc symlinks
+			// are preserved verbatim.
+			switch filepath.ToSlash(rel) {
+			case ManifestFile, NVMLDumpFile, NVMLPairsFile:
+				data, err := os.ReadFile(path)
+				if err != nil {
+					return err
+				}
+				return os.WriteFile(target, data, 0o644)
+			}
 			link, err := os.Readlink(path)
 			if err != nil {
 				return err

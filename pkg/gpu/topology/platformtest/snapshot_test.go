@@ -407,3 +407,43 @@ func capturesInTestdata(root string) ([]string, error) {
 	})
 	return found, err
 }
+
+func TestSymlinkedImportAndFindSnapshots(t *testing.T) {
+	p, ok := Get("hgx-h100")
+	require.True(t, ok)
+
+	root := t.TempDir()
+	realSrc := filepath.Join(root, "real-src")
+	require.NoError(t, Export(p, realSrc, testManifest))
+
+	// Replace manifest.json with a symlink pointing outside realSrc, and import
+	// through a symlinked source directory into a symlinked captures root.
+	outsideManifest := filepath.Join(root, "manifest.json")
+	manifestBytes, err := os.ReadFile(filepath.Join(realSrc, ManifestFile))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(outsideManifest, manifestBytes, 0o644))
+	require.NoError(t, os.Remove(filepath.Join(realSrc, ManifestFile)))
+	require.NoError(t, os.Symlink("../manifest.json", filepath.Join(realSrc, ManifestFile)))
+
+	srcLink := filepath.Join(root, "src-link")
+	require.NoError(t, os.Symlink(realSrc, srcLink))
+	realCaptures := filepath.Join(root, "real-captures")
+	require.NoError(t, os.MkdirAll(realCaptures, 0o755))
+	capturesLink := filepath.Join(root, "captures-link")
+	require.NoError(t, os.Symlink(realCaptures, capturesLink))
+
+	dst, err := Import(srcLink, capturesLink)
+	require.NoError(t, err)
+
+	// Imported snapshot must load even though the source manifest was a relative symlink.
+	snap, err := Load(dst)
+	require.NoError(t, err)
+	got, err := snap.Platform()
+	require.NoError(t, err)
+	assert.Equal(t, p, got)
+
+	// FindSnapshots must follow a symlinked root.
+	found, err := FindSnapshots(capturesLink)
+	require.NoError(t, err)
+	assert.Len(t, found, 1)
+}
