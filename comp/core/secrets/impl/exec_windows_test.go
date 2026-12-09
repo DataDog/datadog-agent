@@ -11,8 +11,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,33 +25,8 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/filesystem"
 )
 
-func TestSecretCommandHelperProcess(t *testing.T) {
-	if os.Getenv("DD_SECRET_COMMAND_HELPER") != "1" {
-		return
-	}
-	switch os.Args[len(os.Args)-1] {
-	case "protocol":
-		input, err := io.ReadAll(os.Stdin)
-		if err != nil {
-			os.Exit(2)
-		}
-		fmt.Printf("received: %s", input)
-		fmt.Fprint(os.Stderr, "backend diagnostic")
-	case "exit":
-		os.Exit(23)
-	case "wait":
-		fmt.Print("ready")
-		_, _ = io.Copy(io.Discard, os.Stdin)
-	}
-	os.Exit(0)
-}
-
-func secretHelperCommand(t *testing.T, ctx context.Context, action string, token windows.Token) *exec.Cmd {
-	t.Helper()
-	executable, err := os.Executable()
-	require.NoError(t, err)
-	cmd := exec.CommandContext(ctx, executable, "-test.run=^TestSecretCommandHelperProcess$", "--", action)
-	cmd.Env = append(os.Environ(), "DD_SECRET_COMMAND_HELPER=1")
+func secretHelperCommand(ctx context.Context, executable, action string, token windows.Token) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, executable, action)
 	if token != 0 {
 		cmd.SysProcAttr = &syscall.SysProcAttr{Token: syscall.Token(token)}
 	}
@@ -61,6 +34,9 @@ func secretHelperCommand(t *testing.T, ctx context.Context, action string, token
 }
 
 func TestRunCommandWindows(t *testing.T) {
+	executable, cleanup := getBackendCommandBinary(t)
+	defer cleanup()
+
 	var token windows.Token
 	require.NoError(t, windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ASSIGN_PRIMARY|windows.TOKEN_DUPLICATE|windows.TOKEN_QUERY, &token))
 	t.Cleanup(func() { require.NoError(t, token.Close()) })
@@ -74,7 +50,7 @@ func TestRunCommandWindows(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Run("stdin stdout stderr", func(t *testing.T) {
-				cmd := secretHelperCommand(t, context.Background(), "protocol", tc.token)
+				cmd := secretHelperCommand(context.Background(), executable, "stdio", tc.token)
 				cmd.Stdin = strings.NewReader("secret request")
 				var stdout, stderr bytes.Buffer
 				cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -88,7 +64,7 @@ func TestRunCommandWindows(t *testing.T) {
 				require.True(t, cmd.ProcessState.Success())
 			})
 			t.Run("exit error", func(t *testing.T) {
-				cmd := secretHelperCommand(t, context.Background(), "exit", tc.token)
+				cmd := secretHelperCommand(context.Background(), executable, "exit23", tc.token)
 				err := runCommand(cmd)
 				if errors.Is(err, windows.ERROR_PRIVILEGE_NOT_HELD) {
 					t.Skip("CreateProcessAsUser privileges unavailable")
@@ -108,7 +84,7 @@ func TestRunCommandWindows(t *testing.T) {
 			t.Run("context cancellation", func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 				defer cancel()
-				cmd := secretHelperCommand(t, ctx, "wait", tc.token)
+				cmd := secretHelperCommand(ctx, executable, "wait_stdin", tc.token)
 				input, writer, err := os.Pipe()
 				require.NoError(t, err)
 				defer input.Close()
@@ -154,7 +130,7 @@ func (w secretReadyWriter) Write(p []byte) (int, error) {
 }
 
 func TestRunCommandInvalidToken(t *testing.T) {
-	cmd := secretHelperCommand(t, context.Background(), "protocol", windows.Token(0xdeadbeef))
+	cmd := secretHelperCommand(context.Background(), filepath.Join(t.TempDir(), "unused.exe"), "stdio", windows.Token(0xdeadbeef))
 	require.ErrorContains(t, runCommand(cmd), "could not duplicate secret backend impersonation token")
 	require.Nil(t, cmd.Process, "must not fall back to executing as SYSTEM")
 }
