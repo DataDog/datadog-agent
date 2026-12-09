@@ -56,19 +56,14 @@ func TestBufferedChanContext(t *testing.T) {
 func TestBufferedChanThreadSafety(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
-		// If an assertion fails while the producer is blocked on a full channel,
-		// cancel so Put returns false and the goroutine can exit the bubble.
+		// cancel unblocks a producer stuck on a full channel if an assertion fails
 		defer cancel()
 		c := NewBufferedChan(ctx, 10, 3)
 		go func() {
-			// The producer has no sleeps: it runs ahead of the consumer, fills
-			// the 10 channel slots (~33 values) and then blocks in Put until the
-			// consumer drains — the backpressure path runs on every execution,
-			// not by scheduling luck.
+			// sleep-less producer: fills the channel and blocks in Put until the
+			// consumer drains, so the backpressure path runs on every execution
 			for n := 0; n < 3000; n++ {
 				if !c.Put(n) {
-					// The context was canceled (a consumer assertion failed
-					// first); stop producing so the bubble can exit.
 					return
 				}
 			}
@@ -81,7 +76,6 @@ func TestBufferedChanThreadSafety(t *testing.T) {
 			r.True(ok)
 			r.Equal(n, v)
 		}
-		// The channel is closed and fully drained: Get reports the end of the stream.
 		v, ok := c.Get()
 		r.False(ok)
 		r.Nil(v)
