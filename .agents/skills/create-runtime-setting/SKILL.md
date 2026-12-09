@@ -38,8 +38,8 @@ Use `AskUserQuestion` to collect the following. If `$ARGUMENTS` provides the set
    - Core Agent (`cmd/agent/subcommands/run/command.go`)
    - Cluster Agent (`cmd/cluster-agent/subcommands/start/command.go`)
    - Trace Agent (`cmd/trace-agent/subcommands/run/command.go`)
-   - Process Agent (`cmd/process-agent/subcommands/run/command.go`)
-   - Security Agent (`cmd/security-agent/subcommands/runtime/command.go`)
+   - Process Agent (`cmd/process-agent/command/main_common.go`)
+   - Security Agent (`cmd/security-agent/subcommands/start/command.go`)
    - System Probe (`cmd/system-probe/subcommands/run/command.go`)
    - DogStatsD (`cmd/dogstatsd/subcommands/start/command.go`)
 
@@ -47,7 +47,7 @@ Use `AskUserQuestion` to collect the following. If `$ARGUMENTS` provides the set
 
 Before writing any code, read the appropriate reference files to follow existing patterns exactly.
 
-1. **Read the interface** defined in `comp/core/settings/component.go` to understand the `RuntimeSetting` methods.
+1. **Read the interface** defined in `comp/core/settings/def/component.go` to understand the `RuntimeSetting` methods.
 
 2. **Read an existing implementation** matching the chosen value type. Use `Glob` with pattern `pkg/config/settings/runtime_setting_*.go` to list available examples, then read one that matches the desired type (boolean, integer, string, etc.).
 
@@ -106,7 +106,7 @@ Find the `settings.Params` provider in the appropriate `command.go` file(s) for 
 
 ## Important Notes
 
-- The `RuntimeSetting` interface is defined in `comp/core/settings/component.go`
+- The `RuntimeSetting` interface is defined in `comp/core/settings/def/component.go`
 - Helper functions `GetBool` and `GetInt` are in `pkg/config/settings/runtime_setting.go`
 - All `Set` methods receive a `model.Source` parameter for config source tracking — always pass it through to `config.Set()`
 - Settings are exposed via HTTP at `/config/{setting_name}` (GET to read, POST to write) and via the CLI: `agent config get <setting>`, `agent config set <setting> <value>`, `agent config list-runtime`
