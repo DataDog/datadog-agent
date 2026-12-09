@@ -88,7 +88,7 @@ bazel_dep(name = "bazel_lib", version = "3.9.0")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
 bazel_dep(name = "buildozer", version = "10.1.0.bcr.1")
 bazel_dep(name = "gawk", version = "5.4.0.bcr.5")
-bazel_dep(name = "gazelle", version = "0.54.0")
+bazel_dep(name = "gazelle", version = "0.55.0")
 bazel_dep(name = "gcc_toolchain", version = "0.12.1")
 bazel_dep(name = "libarchive", version = "3.8.1.bcr.3")
 bazel_dep(name = "llvm", version = "0.8.27")
@@ -808,4 +808,11 @@ third_party_licenses = use_repo_rule(
 third_party_licenses(
     name = "third_party_licenses",
     manifest = "//compliance:LICENSE-3rdparty-names.txt",
+)
+
+# TMP: until bazelbuild/bazel-central-registry#12292 publishes gazelle 0.55.0
+archive_override(
+    module_name = "gazelle",
+    integrity = "sha256-Lzdo0cJX7mgCaAOX/63T2Eu38O46WUS5qBAYG6duUt8=",
+    urls = ["https://github.com/bazel-contrib/bazel-gazelle/releases/download/v0.55.0/bazel-gazelle-v0.55.0.tar.gz"],
 )
