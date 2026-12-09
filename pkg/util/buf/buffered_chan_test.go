@@ -7,10 +7,8 @@ package buf
 
 import (
 	"context"
-	"math/rand"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -58,26 +56,35 @@ func TestBufferedChanContext(t *testing.T) {
 func TestBufferedChanThreadSafety(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
+		// If an assertion fails while the producer is blocked on a full channel,
+		// cancel so Put returns false and the goroutine can exit the bubble.
 		defer cancel()
 		c := NewBufferedChan(ctx, 10, 3)
 		go func() {
-			random := rand.New(rand.NewSource(42))
+			// The producer has no sleeps: it runs ahead of the consumer, fills
+			// the 10 channel slots (~33 values) and then blocks in Put until the
+			// consumer drains — the backpressure path runs on every execution,
+			// not by scheduling luck.
 			for n := 0; n < 3000; n++ {
-				require.True(t, c.Put(n))
-				time.Sleep(time.Microsecond * time.Duration(random.Int31n(1000)))
+				if !c.Put(n) {
+					// The context was canceled (a consumer assertion failed
+					// first); stop producing so the bubble can exit.
+					return
+				}
 			}
 			c.Close()
 		}()
 
 		r := require.New(t)
-		n := 0
-		random := rand.New(rand.NewSource(42))
-		for v, ok := c.Get(); ok; v, ok = c.Get() {
+		for n := 0; n < 3000; n++ {
+			v, ok := c.Get()
+			r.True(ok)
 			r.Equal(n, v)
-			time.Sleep(time.Microsecond * time.Duration(random.Int31n(1000)))
-			n++
 		}
-		r.Equal(3000, n)
+		// The channel is closed and fully drained: Get reports the end of the stream.
+		v, ok := c.Get()
+		r.False(ok)
+		r.Nil(v)
 
 	})
 }
