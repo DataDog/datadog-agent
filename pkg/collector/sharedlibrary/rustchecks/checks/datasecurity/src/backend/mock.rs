@@ -3,7 +3,8 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-//! Test-only scan engine (`platform: mock`) returning caller-controlled data.
+//! Test-only scan engine returning caller-controlled data. It stands in for
+//! Postgres (`platform: postgres`) so check tests get the Postgres result.
 
 use std::cell::RefCell;
 
@@ -26,7 +27,7 @@ pub(super) const ENGINE: MockEngine = MockEngine;
 
 impl ScanEngine for MockEngine {
     fn name(&self) -> &'static str {
-        "mock"
+        "postgres"
     }
 
     fn fetch_data(&self, _sub_task: &SubTask) -> Result<ScanData> {
