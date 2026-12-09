@@ -148,9 +148,15 @@ typedef struct {
 
 typedef struct {
     struct sock *sk;
+    struct sk_buff *skb;
     int segs;
-    __u32 retrans_out_pre;
 } tcp_retransmit_skb_args_t;
+
+typedef struct {
+    __u64 pid_tgid;
+    __u32 cpu;
+    __u32 pad;
+} pending_retransmit_key_t;
 
 typedef struct {
     __u32 netns;
@@ -181,6 +187,8 @@ typedef struct {
     conn_tuple_t tup;
     conn_tuple_t skb_tup;
     __u8 has_skb_tup;
+    // whether the close was marked FLAG_LOCAL_NAT_PEER_OPEN, so userspace defers its conntrack delete
+    __u8 local_peer_open;
 } tcp_close_args_t;
 
 typedef struct {

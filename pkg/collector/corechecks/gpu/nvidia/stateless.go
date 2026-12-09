@@ -478,6 +478,16 @@ func fabricHealthToSamples(info nvml.GpuFabricInfo_v3) []Sample {
 func pcieLinkMetrics(device ddnvml.Device) ([]Sample, uint64, error) {
 	var samplesOut []Sample
 
+	// On Grace Hopper and Grace Blackwell the GPU reaches its host CPU over NVLink-C2C
+	// and the PCIe link is only a sideband, which the driver negotiates down by design
+	// (Gen4 x1 of x16 max on GB200). Comparing current against max there reports every
+	// GPU as permanently degraded, hiding real PCIe degradations elsewhere, so the
+	// verdict is only given for GPUs attached over PCIe. An unknown C2C state counts as
+	// PCIe, like the host_link protocol fact. The current and max values are reported
+	// unchanged either way: only the degradation verdict differs.
+	c2c := device.GetDeviceInfo().HostLink.C2CEnabled
+	overPCIe := c2c == nil || !*c2c
+
 	currentWidth, err := device.GetCurrPcieLinkWidth()
 	if err != nil {
 		return samplesOut, 0, fmt.Errorf("get current PCIe link width: %w", err)
@@ -489,7 +499,7 @@ func pcieLinkMetrics(device ddnvml.Device) ([]Sample, uint64, error) {
 		return samplesOut, 0, fmt.Errorf("get max PCIe link width: %w", err)
 	}
 	samplesOut = append(samplesOut, &Metric{Name: "pci.link.width.max", Value: float64(maxWidth), Type: metrics.GaugeType})
-	samplesOut = append(samplesOut, &Metric{Name: "pci.link.width.degraded", Value: boolToFloat(currentWidth < maxWidth), Type: metrics.GaugeType})
+	samplesOut = append(samplesOut, &Metric{Name: "pci.link.width.degraded", Value: boolToFloat(overPCIe && currentWidth < maxWidth), Type: metrics.GaugeType})
 
 	currentGeneration, err := device.GetCurrPcieLinkGeneration()
 	if err != nil {
@@ -510,7 +520,7 @@ func pcieLinkMetrics(device ddnvml.Device) ([]Sample, uint64, error) {
 		return samplesOut, 0, fmt.Errorf("compute max PCIe link speed: %w", err)
 	}
 	samplesOut = append(samplesOut, &Metric{Name: "pci.link.speed.max", Value: maxSpeed, Type: metrics.GaugeType})
-	samplesOut = append(samplesOut, &Metric{Name: "pci.link.speed.degraded", Value: boolToFloat(currentSpeed < maxSpeed), Type: metrics.GaugeType})
+	samplesOut = append(samplesOut, &Metric{Name: "pci.link.speed.degraded", Value: boolToFloat(overPCIe && currentSpeed < maxSpeed), Type: metrics.GaugeType})
 	return samplesOut, 0, nil
 }
 
@@ -1016,6 +1026,25 @@ func createStatelessAPIs(deps *CollectorDependencies) []apiCallInfo {
 			}
 		}
 	}
+
+	// The sampling collector reports core.limit with the per-process utilization, which NVML does not support on
+	// MIG devices nor on GPUs in MIG mode, so report their static core count here. With the Low priority, the
+	// eBPF collector's value (with the process tags) still wins when it is enabled.
+	apis = append(apis, apiCallInfo{
+		Name: "mig_core_limit",
+		Handler: func(device ddnvml.Device, _ uint64) ([]Sample, uint64, error) {
+			cores := device.GetDeviceInfo().CoreCount
+			if slicingModeTag(device) == "none" || cores <= 0 {
+				return nil, 0, errUnsupportedDevice
+			}
+			return []Sample{&Metric{
+				baseSample: baseSample{priority: Low},
+				Name:       "core.limit",
+				Value:      float64(cores),
+				Type:       metrics.GaugeType,
+			}}, 0, nil
+		},
+	})
 
 	apis = append(apis, apiCallInfo{
 		Name: "device_unavailable",
