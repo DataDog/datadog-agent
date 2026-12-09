@@ -27,26 +27,23 @@ fn group_has_members(pid: u32) -> bool {
 }
 
 /// Wait until every process group in `pids` has no members, or until `deadline` passes. Returns
-/// whether all of them emptied. The shutdown path must not remove files that a surviving
-/// descendant may still read.
-fn wait_for_groups_to_exit(pids: &[u32], deadline: Duration) -> bool {
+/// the group IDs that still had members when `deadline` expired (empty when all groups exited).
+/// The shutdown path must not remove files that a surviving descendant may still read.
+fn wait_for_groups_to_exit(pids: &[u32], deadline: Duration) -> Vec<u32> {
     let started = Instant::now();
     let mut busy = pids.to_vec();
     loop {
         busy.retain(|&pid| group_has_members(pid));
-        if busy.is_empty() {
-            return true;
-        }
-        if started.elapsed() >= deadline {
-            return false;
+        if busy.is_empty() || started.elapsed() >= deadline {
+            return busy;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
 }
 
 /// Wait for the children's process groups to empty, as shutdown needs before it removes staged
-/// files.
-pub(crate) fn process_groups_exited(pids: &[u32]) -> bool {
+/// files. Returns any group IDs that still had members when the deadline expired.
+pub(crate) fn remaining_process_groups(pids: &[u32]) -> Vec<u32> {
     wait_for_groups_to_exit(pids, GROUP_EXIT_DEADLINE)
 }
 
@@ -152,14 +149,15 @@ mod tests {
         drop(leader.stdin.take());
         leader.wait().unwrap();
 
-        assert!(
-            !wait_for_groups_to_exit(&[pid], Duration::from_millis(200)),
+        assert_eq!(
+            wait_for_groups_to_exit(&[pid], Duration::from_millis(200)),
+            vec![pid],
             "the group must stay busy while the member runs"
         );
 
         drop(member);
         assert!(
-            wait_for_groups_to_exit(&[pid], Duration::from_secs(5)),
+            wait_for_groups_to_exit(&[pid], Duration::from_secs(5)).is_empty(),
             "the group should empty once the member is killed"
         );
     }
@@ -205,6 +203,6 @@ mod tests {
         let pid = leader.id();
         leader.wait().unwrap();
 
-        assert!(wait_for_groups_to_exit(&[pid], Duration::from_millis(200)));
+        assert!(wait_for_groups_to_exit(&[pid], Duration::from_millis(200)).is_empty());
     }
 }

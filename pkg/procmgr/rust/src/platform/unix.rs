@@ -13,7 +13,7 @@ use nix::unistd::Pid;
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 
-pub(crate) use group::{GroupLedger, process_groups_exited};
+pub(crate) use group::{GroupLedger, remaining_process_groups};
 pub use reaper::{Reaper, start as start_reaper};
 pub(crate) use reaper::{SupervisedPid, spawn_registered};
 

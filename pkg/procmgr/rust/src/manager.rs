@@ -266,38 +266,41 @@ impl ProcessManager {
             }
         };
 
-        // Only when staging cleanup is requested, take the groups the manager has launched. The
-        // ledger belongs to the manager, not to each process, so a config reload that removed a
-        // process cannot drop its group. A group's ID is its leader's PID, so a descendant that
-        // stays in the group after its leader exits keeps the group, and the staged files it may
-        // still read, alive.
-        let cleanup = platform::staging_cleanup_requested();
         self.shutdown().await;
-        // Taken after shutdown, so the groups are the ones still busy once every child has stopped.
-        // No child is launched during shutdown, so nothing is missed.
-        let groups: Vec<u32> = if cleanup {
-            self.launched_groups.snapshot()
-        } else {
-            Vec::new()
-        };
-        if cleanup {
+        if platform::staging_cleanup_requested() {
+            // Taken after shutdown, so the groups are the ones still busy once every child has
+            // stopped. No child is launched during shutdown, so nothing is missed. The ledger
+            // belongs to the manager, not to each process, so a config reload that removed a
+            // process cannot drop its group. A group's ID is its leader's PID, so a descendant
+            // that stays in the group after its leader exits keeps the group, and the staged files
+            // it may still read, alive.
+            let groups = self.launched_groups.snapshot();
             // The path is the one directory this start created, never a glob of the volume. The
             // wait and the removal can block for their deadlines, so keep them off the runtime
             // workers. It is best effort: a panic in them must not stop the shutdown.
             let _ = tokio::task::spawn_blocking(move || {
-                info!(
-                    "staging cleanup waiting for {} process group(s) to empty",
-                    groups.len()
-                );
-                if platform::process_groups_exited(&groups) {
+                let remaining = if groups.is_empty() {
+                    Vec::new()
+                } else {
+                    info!(
+                        "staging cleanup waiting for {} process group(s) to empty",
+                        groups.len()
+                    );
+                    platform::remaining_process_groups(&groups)
+                };
+                if remaining.is_empty() {
                     platform::remove_startup_staging_dir();
                 } else {
                     warn!(
-                        "staging cleanup skipped: a child's process group still had members after shutdown"
+                        "staging cleanup skipped: process group(s) {remaining:?} still had members after shutdown"
                     );
                 }
             })
             .await;
+        } else {
+            // If DD_PM_CLEANUP_DIR was set without DD_PM_CLEANUP_TOKEN, emit the missing-token
+            // warning immediately without waiting on process groups.
+            platform::remove_startup_staging_dir();
         }
         if let Some(cleanup) = socket_cleanup {
             cleanup.wait().await;
