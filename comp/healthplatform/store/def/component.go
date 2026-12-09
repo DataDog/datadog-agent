@@ -18,10 +18,8 @@ import (
 	"go.uber.org/fx"
 )
 
-// NewIssueLimits maps an IssueType to how many reports of new issues of that
-// type can be pending, whatever their ID, in place of the store's small
-// default. Use it for reporters whose issues grow with the workload, such as
-// one per pod. The store's total bound still applies.
+// NewIssueLimits overrides the default limit of 100 pending `ReportIssue` of new issues per IssueType.
+// The store's total bound still applies.
 type NewIssueLimits map[string]int
 
 // NewIssueLimitsProvider provides NewIssueLimits from an fx constructor. When
@@ -67,8 +65,8 @@ type Component interface {
 	// resolved.
 	//
 	// ReportIssue never blocks: it records the report, which applies in call
-	// order, so a query right after it may not see it yet. A report replaces
-	// the issue's pending one, so only the latest is applied and logged. An
+	// order, so a query to the store right after it may not see it yet.
+	// A report replaces the issue id's pending one, so only the latest is applied and logged. An
 	// unknown severity is stored as ISSUE_SEVERITY_UNSPECIFIED. Returns an
 	// error on invalid input (including non-UTF-8 IssueName or IssueType), or
 	// ErrQueueFull.

@@ -109,9 +109,9 @@ func TestHealthIssueRPCsDoNotWaitForSlowStore(t *testing.T) {
 	})
 }
 
-// TestHealthIssueRPCsUnderLoad checks how the real store's limits reach remote reporters, such as system-probe: once
-// an IssueName has too many new issues pending, ReportHealthIssue returns ResourceExhausted for its next new issue
-// rather than success, while ResolveHealthIssue is still admitted and applied.
+// TestHealthIssueRPCsUnderLoad checks how the real store's limits reach remote reporters: once
+// an IssueType has too many new issues pending, ReportHealthIssue returns ResourceExhausted
+// for its next new issue rather than success, while ResolveHealthIssue is still admitted and applied.
 func TestHealthIssueRPCsUnderLoad(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		gate := storeimpl.GateWorker(t)

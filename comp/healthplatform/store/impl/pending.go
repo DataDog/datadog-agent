@@ -48,21 +48,22 @@ type pendingChange struct {
 // pendingState holds the changes the worker has yet to apply, in call order, and what admission decides on. pendingMu
 // guards it, so that callers never wait for the worker or issuesMux.
 //
-// Changes apply in call order. A report replaces the issue's pending report with the same IssueName, until the
+// Changes apply in call order. A report replaces the pending report with the same IssueId and IssueName, until the
 // worker takes it. Resolutions and changes to held issues are always admitted while the store runs; only reports of
 // new issues are bounded, per IssueType and in total. A report under another IssueName counts as new, as the store
 // starts a new lifecycle then. Resolutions that may change nothing have a bound of their own.
 type pendingState struct {
 	changes []*pendingChange
-	// last maps an issue to its latest pending change, to spot repeats. ResolveAllIssues clears it.
+	// last maps an issue id to its latest pending change, to spot repeats. ResolveAllIssues clears it.
 	last map[string]*pendingChange
-	// known maps the issues active once the pending changes apply to their IssueName, which keys their lifecycle.
-	// Admission checks it instead of the store.
-	known map[string]string
-	// resolveAllPending keeps restored issues out of known while a ResolveAllIssues is pending.
+	// activeAfterPending maps all active issues ids to their names, including pending issues.
+	// It allows seeing the status of the store while the queue is pending, without waiting on the store lock.
+	activeAfterPending map[string]string
+	// resolveAllPending keeps restored issues out of activeAfterPending while a ResolveAllIssues is pending.
 	resolveAllPending bool
-	// started tells that the store restored its saved issues. Until then known lacks them.
-	started bool
+	// restoreSavedIssuesCompleted tells that the store restored its saved issues.
+	// Until then activeAfterPending lacks them.
+	restoreSavedIssuesCompleted bool
 	// newPerType and newTotal count the pending reports of new issues; issues without an IssueType share "".
 	newPerType map[string]int
 	newTotal   int
@@ -78,10 +79,10 @@ type pendingState struct {
 
 func newPendingState() pendingState {
 	return pendingState{
-		last:       make(map[string]*pendingChange),
-		known:      make(map[string]string),
-		newPerType: make(map[string]int),
-		resolved:   make(map[string]time.Time),
+		last:               make(map[string]*pendingChange),
+		activeAfterPending: make(map[string]string),
+		newPerType:         make(map[string]int),
+		resolved:           make(map[string]time.Time),
 	}
 }
 
@@ -182,7 +183,7 @@ func (h *healthPlatformImpl) admitReport(issue *healthplatform.Issue) bool {
 		h.wakeWorker()
 		return true
 	}
-	if knownName, ok := s.known[issue.Id]; !ok || knownName != issue.IssueName {
+	if activeName, ok := s.activeAfterPending[issue.Id]; !ok || activeName != issue.IssueName {
 		// New, or under another IssueName, which starts a new lifecycle.
 		issueType := issue.IssueType
 		if s.newPerType[issueType] >= s.newIssueLimit(issueType) || s.newTotal >= maxPendingNewIssues {
@@ -192,13 +193,13 @@ func (h *healthPlatformImpl) admitReport(issue *healthplatform.Issue) bool {
 		s.newTotal++
 		change := &pendingChange{kind: pendingReport, issue: issue, issueID: issue.Id, counted: true, newType: issueType}
 		s.push(change)
-		s.known[issue.Id] = issue.IssueName
+		s.activeAfterPending[issue.Id] = issue.IssueName
 		delete(s.resolved, issue.Id) // reported again: a later resolution is not a retry
 		h.wakeWorker()
 		return true
 	}
 	s.push(&pendingChange{kind: pendingReport, issue: issue, issueID: issue.Id})
-	s.known[issue.Id] = issue.IssueName
+	s.activeAfterPending[issue.Id] = issue.IssueName
 	delete(s.resolved, issue.Id)
 	h.wakeWorker()
 	return true
@@ -215,26 +216,26 @@ func (h *healthPlatformImpl) admitResolution(issueID string) bool {
 	}
 	s := &h.pendingState
 	last := s.last[issueID]
-	_, known := s.known[issueID]
+	_, active := s.activeAfterPending[issueID]
 	now := time.Now()
 	// While a ResolveAllIssues is pending, a retry counts, so that alternating both can't grow without bound.
-	retry := !known && last == nil && !s.resolveAllPending && s.recentlyResolved(issueID, now)
+	retry := !active && last == nil && !s.resolveAllPending && s.recentlyResolved(issueID, now)
 	change := &pendingChange{kind: pendingResolve, issueID: issueID}
 	repeat := last != nil && last.kind == pendingResolve
-	if !s.started && repeat {
+	if !s.restoreSavedIssuesCompleted && repeat {
 		// Before restore, the first resolution hasn't applied yet, so a repeat adds nothing.
 		return true
 	}
 	// Unknown, or a repeat after restore (which resends the notification): it may change nothing, so it is bounded.
-	// Before restore, known lacks saved issues, so their resolutions count here too.
-	if (!known && last == nil && !retry) || (s.started && repeat) {
+	// Before restore, activeAfterPending lacks saved issues, so their resolutions count here too.
+	if (!active && last == nil && !retry) || (s.restoreSavedIssuesCompleted && repeat) {
 		if s.unknownResolutions >= maxPendingUnknownResolutions {
 			return false
 		}
 		s.unknownResolutions++
 		change.unknown = true
 	}
-	delete(s.known, issueID)
+	delete(s.activeAfterPending, issueID)
 	s.push(change)
 	h.wakeWorker()
 	return true
@@ -252,13 +253,13 @@ func (h *healthPlatformImpl) admitResolveAll() bool {
 		s.push(&pendingChange{kind: pendingResolveAll})
 	}
 	s.last = make(map[string]*pendingChange)
-	s.known = make(map[string]string) // every issue will be resolved; a later report adds it again
+	s.activeAfterPending = make(map[string]string) // every issue will be resolved; a later report adds it again
 	s.resolveAllPending = true
 	h.wakeWorker()
 	return true
 }
 
-// markRestored adds the restored issues to known and resolved, except those with a pending change, which already
+// markRestored adds the restored issues to activeAfterPending and resolved, except those with a pending change, which already
 // decided their state, and the active ones when a ResolveAllIssues is pending.
 func (h *healthPlatformImpl) markRestored(active map[string]string, resolved map[string]time.Time) {
 	h.pendingMu.Lock()
@@ -274,7 +275,7 @@ func (h *healthPlatformImpl) markRestored(active map[string]string, resolved map
 	}
 	for id, name := range active {
 		if s.last[id] == nil {
-			s.known[id] = name
+			s.activeAfterPending[id] = name
 		}
 	}
 }
@@ -283,7 +284,7 @@ func (h *healthPlatformImpl) markRestored(active map[string]string, resolved map
 func (h *healthPlatformImpl) markStarted() {
 	h.pendingMu.Lock()
 	defer h.pendingMu.Unlock()
-	h.pendingState.started = true
+	h.pendingState.restoreSavedIssuesCompleted = true
 }
 
 // afterPendingApplied runs fn once the worker applied every change admitted before it. Only tests use it.
