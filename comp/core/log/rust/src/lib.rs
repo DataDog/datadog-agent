@@ -78,21 +78,39 @@ struct LogFile {
 /// check. It has no effect on a regular file.
 #[cfg(unix)]
 fn open_append(path: &Path) -> std::io::Result<File> {
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    use std::os::unix::fs::OpenOptionsExt;
 
     let file = OpenOptions::new()
         .append(true)
         .create(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
-    let meta = file.metadata()?;
-    if !meta.is_file() || meta.nlink() != 1 {
+    confirm_named(&file, path)?;
+    Ok(file)
+}
+
+/// Checks that `path` still names the file that was just opened, and that it is a single
+/// regular file. Checking the descriptor alone is not enough: a directory writer can hard-link
+/// a protected file at the log path and then remove the link after the open, which leaves the
+/// descriptor with one link while the writes still land in the protected file. The pathname is
+/// therefore stat'd without following links and must match the descriptor's device and inode.
+#[cfg(unix)]
+fn confirm_named(file: &File, path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+
+    let opened = file.metadata()?;
+    let named = std::fs::symlink_metadata(path)?;
+    if !opened.is_file()
+        || opened.nlink() != 1
+        || named.dev() != opened.dev()
+        || named.ino() != opened.ino()
+    {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
-            "refusing to log to a non-regular file or a file with several hard links",
+            "refusing to log to a file that is not the one at the log path, or has several hard links",
         ));
     }
-    Ok(file)
+    Ok(())
 }
 
 #[cfg(not(unix))]
@@ -729,6 +747,54 @@ mod tests {
     #[test]
     fn test_a_device_is_refused() {
         assert!(LogFile::open(PathBuf::from("/dev/null"), None).is_err());
+    }
+
+    /// The Copilot case: the log name is a hard link to another file, and the link is removed
+    /// after the open. The descriptor then has one link, so only the pathname check can tell.
+    #[cfg(unix)]
+    #[test]
+    fn test_a_hard_link_removed_after_the_open_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = dir.path().join("other");
+        std::fs::write(&other, b"untouched\n").unwrap();
+        let log = dir.path().join("dd.log");
+        std::fs::hard_link(&other, &log).unwrap();
+        let file = OpenOptions::new().append(true).open(&log).unwrap();
+        std::fs::remove_file(&log).unwrap();
+
+        assert!(confirm_named(&file, &log).is_err());
+    }
+
+    /// The name is replaced after the open with a different file: the descriptor is not what
+    /// the path names any more.
+    #[cfg(unix)]
+    #[test]
+    fn test_a_path_swapped_after_the_open_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("dd.log");
+        let file = OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(&log)
+            .unwrap();
+        std::fs::remove_file(&log).unwrap();
+        std::fs::write(&log, b"other\n").unwrap();
+
+        assert!(confirm_named(&file, &log).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_an_unchanged_regular_file_passes_the_pathname_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("dd.log");
+        let file = OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(&log)
+            .unwrap();
+
+        assert!(confirm_named(&file, &log).is_ok());
     }
 
     macro_rules! log_record {
