@@ -30,6 +30,9 @@ func TestObserverTelemetry_NoopsDoNotPanic(_ *testing.T) {
 	tel.recordLogAccepted("internal", 256)
 	tel.recordFilteredLog()
 	tel.recordMetricAccepted("dogstatsd")
+	tel.recordMetricsAccepted("dogstatsd", 0)
+	tel.recordMetricsAccepted("dogstatsd", 1)
+	tel.recordMetricsAccepted("dogstatsd", 3)
 	tel.recordFilteredMetric("dogstatsd")
 	tel.incrementLogsInFlight("internal")
 	tel.decrementLogsInFlight("internal")
@@ -533,4 +536,22 @@ func TestMetricPipelineGatedTelemetry(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, stable.drainGatedRejections(), "drain must clear pending rejections")
 	require.Len(t, before, len(after), "an idle drain must not publish new gated samples")
+}
+
+func TestObserverTelemetry_RecordMetricsAccepted(t *testing.T) {
+	telComp := telemetryimpl.NewMock(t)
+	tel := newObserverTelemetry(telComp)
+
+	tel.recordMetricsAccepted("dogstatsd", 0)
+	families, err := telComp.Gather(telemetry.NoFilter)
+	require.NoError(t, err)
+	for _, family := range families {
+		assert.NotEqual(t, "observer__"+telemetryObservationsAccepted, family.GetName())
+	}
+
+	tel.recordMetricsAccepted("dogstatsd", 1)
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": "dogstatsd"}).GetCounter().GetValue())
+
+	tel.recordMetricsAccepted("dogstatsd", 4)
+	assert.Equal(t, 5.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": "dogstatsd"}).GetCounter().GetValue())
 }

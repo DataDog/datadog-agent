@@ -294,7 +294,18 @@ func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry 
 }
 
 func (t *observerTelemetry) recordObservationAccepted(kind, source string) {
-	t.observationsAccepted.Add(1, kind, source)
+	t.observationsAccepted.Inc(kind, source)
+}
+
+func (t *observerTelemetry) recordObservationsAccepted(kind, source string, count uint64) {
+	if count == 0 {
+		return
+	}
+	if count == 1 {
+		t.observationsAccepted.Inc(kind, source)
+		return
+	}
+	t.observationsAccepted.Add(float64(count), kind, source)
 }
 
 func (t *observerTelemetry) recordObservationDropped(kind, source string) {
@@ -323,6 +334,10 @@ func (t *observerTelemetry) recordLogAccepted(source string, sizeBytes int) {
 
 func (t *observerTelemetry) recordMetricAccepted(source string) {
 	t.recordObservationAccepted("metrics", source)
+}
+
+func (t *observerTelemetry) recordMetricsAccepted(source string, count uint64) {
+	t.recordObservationsAccepted("metrics", source, count)
 }
 
 func (t *observerTelemetry) recordFilteredLog() {
