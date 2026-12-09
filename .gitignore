@@ -175,7 +175,7 @@ integrations-core/
 pkg/network/netlink/testdata/message_dump*
 
 # GPU topology captures hold host identity and are never committed
-# (see pkg/gpu/topology/platformtest/bundle.go)
+# (see pkg/gpu/topology/platformtest/snapshot.go)
 pkg/gpu/topology/**/testdata/*capture*
 pkg/gpu/topology/**/testdata/**/manifest.json
 pkg/gpu/topology/**/testdata/**/raw/
