@@ -555,3 +555,92 @@ func TestObserverTelemetry_RecordMetricsAccepted(t *testing.T) {
 	tel.recordMetricsAccepted("dogstatsd", 4)
 	assert.Equal(t, 5.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": "dogstatsd"}).GetCounter().GetValue())
 }
+
+func TestPendingAcceptedMetrics(t *testing.T) {
+	t.Run("flushes known and custom sources then resets", func(t *testing.T) {
+		telComp := telemetryimpl.NewMock(t)
+		tel := newObserverTelemetry(telComp)
+
+		var pending pendingAcceptedMetrics
+		pending.add("dogstatsd")
+		pending.add("dogstatsd")
+		pending.add("check")
+		pending.add(observer.AgentNamespace)
+		pending.add("custom")
+		pending.add("custom")
+		pending.add("custom")
+		pending.flush(tel)
+
+		assert.Equal(t, 2.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": "dogstatsd"}).GetCounter().GetValue())
+		assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": "check"}).GetCounter().GetValue())
+		assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": observer.AgentNamespace}).GetCounter().GetValue())
+		assert.Equal(t, 3.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": "custom"}).GetCounter().GetValue())
+
+		pending.flush(tel)
+		assert.Equal(t, 2.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": "dogstatsd"}).GetCounter().GetValue())
+		assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": "check"}).GetCounter().GetValue())
+		assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": observer.AgentNamespace}).GetCounter().GetValue())
+		assert.Equal(t, 3.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": "custom"}).GetCounter().GetValue())
+	})
+
+	t.Run("unused sources do not emit zero series and nil telemetry resets", func(t *testing.T) {
+		telComp := telemetryimpl.NewMock(t)
+		tel := newObserverTelemetry(telComp)
+
+		var pending pendingAcceptedMetrics
+		pending.add("dogstatsd")
+		pending.flush(nil)
+		pending.flush(tel)
+
+		families, err := telComp.Gather(telemetry.NoFilter)
+		require.NoError(t, err)
+		for _, family := range families {
+			assert.NotEqual(t, "observer__"+telemetryObservationsAccepted, family.GetName())
+		}
+
+		pending.add("dogstatsd")
+		pending.flush(tel)
+		families, err = telComp.Gather(telemetry.NoFilter)
+		require.NoError(t, err)
+		var metricSeries int
+		for _, family := range families {
+			if family.GetName() == "observer__"+telemetryObservationsAccepted {
+				metricSeries = len(family.GetMetric())
+			}
+		}
+		assert.Equal(t, 1, metricSeries)
+	})
+}
+
+func TestPendingAcceptedMetrics_ObserverRunFlushAndDrain(t *testing.T) {
+	telComp := telemetryimpl.NewMock(t)
+	obs := &observerImpl{
+		engine:               mustNewEngine(engineConfig{storage: newTimeSeriesStorage()}),
+		metricsCh:            make(chan observation, 8),
+		logsCh:               make(chan observation, 1),
+		telemetry:            newObserverTelemetry(telComp),
+		ingestMetricsEnabled: true,
+		metricFilter:         &metricsFilterRules{},
+	}
+	obs.handleFunc = obs.innerHandle
+
+	done := make(chan struct{})
+	go func() {
+		obs.run()
+		close(done)
+	}()
+
+	h := obs.GetHandle("dogstatsd")
+	h.ObserveMetric(&metricObs{name: "system.cpu.user", value: 1, timestamp: 1000}, 1)
+	h.ObserveMetric(&metricObs{name: "system.cpu.user", value: 2, timestamp: 1001}, 1)
+	obs.Flush()
+
+	assert.Equal(t, 2.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": "dogstatsd"}).GetCounter().GetValue())
+
+	h.ObserveMetric(&metricObs{name: "system.cpu.user", value: 3, timestamp: 1002}, 1)
+	close(obs.metricsCh)
+	close(obs.logsCh)
+	<-done
+
+	assert.Equal(t, 3.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": "dogstatsd"}).GetCounter().GetValue())
+}
