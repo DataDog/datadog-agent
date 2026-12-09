@@ -613,3 +613,33 @@ func BenchmarkServiceAllowlist_ObserveMetric(b *testing.B) {
 		<-done
 	})
 }
+
+func BenchmarkAcceptedMetricTelemetry(b *testing.B) {
+	b.Run("direct_inc", func(b *testing.B) {
+		tel := newObserverTelemetry(telemetryimpl.NewMock(b))
+		tel.recordMetricAccepted("dogstatsd")
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			tel.recordMetricAccepted("dogstatsd")
+		}
+	})
+
+	b.Run("batched_1024", func(b *testing.B) {
+		tel := newObserverTelemetry(telemetryimpl.NewMock(b))
+		var pending pendingAcceptedMetrics
+		pending.add("dogstatsd")
+		pending.flush(tel)
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			pending.add("dogstatsd")
+			if i&1023 == 1023 {
+				pending.flush(tel)
+			}
+		}
+		pending.flush(tel)
+	})
+}
