@@ -1,6 +1,6 @@
 ---
 name: update-otel-deps
-description: Use when a user asks to update, bump, or troubleshoot OpenTelemetry Collector dependencies in datadog-agent, including OCB build failures, ddflareextension golden files, static quality gates, or OTel transitive dependency conflicts.
+description: Use when a user asks to update, bump, or troubleshoot OpenTelemetry Collector dependencies in datadog-agent, including ddflareextension golden files, static quality gates, or OTel transitive dependency conflicts.
 argument-hint: "[target-version]"
 allowed-tools: Bash, Read, Write, Edit, Glob, Grep, AskUserQuestion
 ---
@@ -55,7 +55,7 @@ gh workflow run collector-generate-and-update.yml --ref main
 gh run watch
 ```
 
-If the workflow infrastructure succeeds but the resulting changes break CI (golden file mismatches, OCB build errors, etc.), that means the OTel version bump itself needs manual fixes. Proceed to Manual Step 2 using the auto-generated PR's branch as your working branch — don't start a new branch from scratch.
+If the workflow infrastructure succeeds but the resulting changes break CI (golden file mismatches, etc.), that means the OTel version bump itself needs manual fixes. Proceed to Manual Step 2 using the auto-generated PR's branch as your working branch — don't start a new branch from scratch.
 
 ### 0c — Find and review the auto-generated PR
 
@@ -137,29 +137,7 @@ The failure output shows exactly which lines differ. Apply the diffs to the gold
 
 ---
 
-## Manual Step 3 — Fix OCB build test failures
-
-The CI job `datadog_otel_components_ocb_build` verifies OTel modules can be built with OCB (OTel Collector Builder). Run it locally:
-
-```bash
-test/otel/testdata/ocb_build_script.sh
-# or find the CI definition:
-rg "ocb_build" .gitlab/ -g "*.yml" -l
-```
-
-Check logs under `/tmp/otel-ci/` for the exact error.
-
-**Common causes and fixes:**
-
-| Cause | Fix |
-|---|---|
-| Breaking changes in OTel core collector API | Update the affected Agent OTel modules to adapt (e.g. `comp/otelcol/`) |
-| Incompatible changes between Agent and upstream `datadogexporter`/`datadogconnector` | 1. Open a PR in `opentelemetry-collector-contrib` to point the upstream exporter at a commit version of Agent packages. 2. After merge, add `replace` statements in `ocb_build_script.sh` pointing to the contrib HEAD commit. |
-| Missing OCB artifacts during collector release (transient) | Wait for upstream release artifacts to appear, or temporarily disable the CI job after discussing in [#opentelemetry-agent](https://dd.enterprise.slack.com/archives/C086Z7E2A0Y). |
-
----
-
-## Manual Step 4 — Fix static quality gate failures
+## Manual Step 3 — Fix static quality gate failures
 
 OTel upgrades often increase binary sizes (e.g. via gRPC version bumps in transitive deps). OTel upgrade PRs have a standing exemption from the binary size gates. To fix:
 
@@ -169,7 +147,7 @@ OTel upgrades often increase binary sizes (e.g. via gRPC version bumps in transi
 
 ---
 
-## Manual Step 5 — Fix conflicting transitive dependencies
+## Manual Step 4 — Fix conflicting transitive dependencies
 
 OTel collector updates dependencies more aggressively than datadog-agent. A version bump may force a newer version of a transitive dep (commonly `docker` or `k8s` packages) that has breaking API changes.
 
@@ -185,7 +163,7 @@ Then run `dda inv tidy` again. Use this only when upgrading the Agent code is no
 
 ---
 
-## Manual Step 6 — Validate and open a PR
+## Manual Step 5 — Validate and open a PR
 
 ```bash
 dda inv linter.go --targets=./comp/otelcol/...                                        # lint the changed OTel components
@@ -240,6 +218,5 @@ Once the PR is open, run `/dd:ci:fix` to automatically fetch, analyze, and fix a
 - [ ] Separate OTel Go modules linted individually with `--module=` (not just `--targets=./comp/otelcol/...`)
 - [ ] `test/fakeintake/version/VERSION` bumped if `tidy` touched `test/fakeintake/go.mod`
 - [ ] Release note added under `releasenotes/notes/` (or `changelog/no-changelog` applied)
-- [ ] OCB build script succeeds (or known issue tracked)
 - [ ] Static quality gate limits raised if breached (exemption approved)
 - [ ] Draft PR open and CI green (use `/dd:ci:fix` for any remaining failures)
