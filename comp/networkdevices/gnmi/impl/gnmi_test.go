@@ -189,3 +189,20 @@ func TestDeviceConfigStringRedactsPassword(t *testing.T) {
 	cfg.Credentials = gnmidef.InlineCredentials("user", "s3cret")
 	assert.NotContains(t, fmt.Sprintf("%v %+v %#v %s", cfg, cfg, cfg, cfg), "s3cret")
 }
+
+type fakeProfiles struct{}
+
+func (fakeProfiles) Get(name string) (*config.ProfileDefinition, error) {
+	return &config.ProfileDefinition{Name: name}, nil
+}
+
+func TestProfileUsesProvider(t *testing.T) {
+	provides, stop := newTestComponent(t)
+	defer stop()
+	comp := provides.Comp.(*component)
+	comp.profiles = fakeProfiles{}
+
+	profile, err := comp.Profile("custom")
+	require.NoError(t, err)
+	assert.Equal(t, "custom", profile.Name)
+}

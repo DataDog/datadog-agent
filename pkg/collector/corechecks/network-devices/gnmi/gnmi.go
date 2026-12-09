@@ -63,10 +63,15 @@ func newCheck(devices gnmidef.Component) check.Check {
 // Configure parses instance configuration and registers the device with the
 // gNMI component, which owns its client.
 func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigDigest uint64, rawInstance integration.Data, rawInitConfig integration.Data, source string, provider string) error {
-	checkConfig, err := config.NewCheckConfig(rawInstance)
+	instance, err := config.ParseInstanceConfig(rawInstance)
 	if err != nil {
 		return fmt.Errorf("build config failed: %w", err)
 	}
+	profile, err := c.devices.Profile(instance.Profile)
+	if err != nil {
+		return fmt.Errorf("build config failed: %w", err)
+	}
+	checkConfig := &config.CheckConfig{Instance: *instance, Profile: *profile}
 	log.Debugf("gNMI configuration: %s", checkConfig.String())
 
 	instanceName := fmt.Sprintf("%s:%d", checkConfig.Instance.Address, checkConfig.Instance.Port)

@@ -172,4 +172,8 @@ type Component interface {
 
 	// Connection returns the connection settings of a registered device.
 	Connection(address string, port int) (ConnectionConfig, bool)
+
+	// Profile returns the profile with this name or path from the component's
+	// profile provider.
+	Profile(name string) (*config.ProfileDefinition, error)
 }

@@ -20,7 +20,9 @@ import (
 	corestatus "github.com/DataDog/datadog-agent/comp/core/status"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	gnmidef "github.com/DataDog/datadog-agent/comp/networkdevices/gnmi/def"
+	"github.com/DataDog/datadog-agent/comp/networkdevices/gnmi/impl/profile"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/client"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/config"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/report"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/status"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -46,6 +48,9 @@ type component struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
+	// profiles is the source of device profiles.
+	profiles profile.Provider
+
 	mu      sync.Mutex
 	devices map[string]*device
 }
@@ -60,9 +65,10 @@ type device struct {
 func NewComponent(reqs Requires) Provides {
 	ctx, cancel := context.WithCancel(context.Background())
 	comp := &component{
-		ctx:     ctx,
-		cancel:  cancel,
-		devices: make(map[string]*device),
+		ctx:      ctx,
+		cancel:   cancel,
+		profiles: profile.NewEmbeddedProvider(),
+		devices:  make(map[string]*device),
 	}
 	reqs.Lifecycle.Append(compdef.Hook{OnStop: func(context.Context) error {
 		comp.stop()
@@ -148,6 +154,11 @@ func (c *component) Unregister(address string, port int) {
 	if ok {
 		closeClient(dev.client)
 	}
+}
+
+// Profile implements gnmidef.Component.
+func (c *component) Profile(name string) (*config.ProfileDefinition, error) {
+	return c.profiles.Get(name)
 }
 
 // Connection implements gnmidef.Component.
