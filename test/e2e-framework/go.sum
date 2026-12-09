@@ -561,8 +561,6 @@ github.com/pulumi/pulumi-azure-native-sdk/network/v3 v3.32.0 h1:nYV1+paeMHDYswQB
 github.com/pulumi/pulumi-azure-native-sdk/network/v3 v3.32.0/go.mod h1:qAqRKQo907Dlt1DHtRGY/tlPWktK0sDCj9d1pw2md1Q=
 github.com/pulumi/pulumi-azure-native-sdk/v3 v3.32.0 h1:n4u/Pn01Xv6SbqeIZIySSFUEPYUNd0IoeIPMnPy4sto=
 github.com/pulumi/pulumi-azure-native-sdk/v3 v3.32.0/go.mod h1:uama5sNC6cETJlZo8yeAQYoNl/LXe5LifboTthg9+Wo=
-github.com/pulumi/pulumi-cloud-sdk/go v1.20261104.0 h1:mK5CX2LbIOL+hBJhWxu/F75mhBP9L9n3bBYDC4xr+eo=
-github.com/pulumi/pulumi-cloud-sdk/go v1.20261104.0/go.mod h1:NPA79X6Wmyr5zNKd+N+RiVJN8duwIrRmIaed8HCL9EM=
 github.com/pulumi/pulumi-cloud-sdk/go v1.20261125.0 h1:2/3+TlWgJyzi+jiq1EoaQ37i7AqVbmyDBtVV6r+hwoc=
 github.com/pulumi/pulumi-cloud-sdk/go v1.20261125.0/go.mod h1:aMwd3130zrFnJzpXi0X+Jd9DidPGT2I5zwGOhqqQ/GA=
 github.com/pulumi/pulumi-command/sdk v1.3.0 h1:LFE58guWswO5CS8vKUf0xm+WSn+1P0eNDFwKJ1rXn9Q=
@@ -575,8 +573,6 @@ github.com/pulumi/pulumi-docker/sdk/v5 v5.3.0 h1:0eu0s03FHn6kdLAZxGEQBW/NGvh0VNa
 github.com/pulumi/pulumi-docker/sdk/v5 v5.3.0/go.mod h1:kUMbxRc+j4IW55sdaX6HsPLUzHrSe+BV+pU7xxo6fvg=
 github.com/pulumi/pulumi-eks/sdk/v4 v4.6.0 h1:6JLhTXNyTmMFXg/1R+DSZK9OqKWmQ7ExPQBYLE4wX38=
 github.com/pulumi/pulumi-eks/sdk/v4 v4.6.0/go.mod h1:W/jRMGvQSKB15Mi+ln4TnV0viqwSWFw8Urq8+AgYqKc=
-github.com/pulumi/pulumi-gcp/sdk/v10 v10.5.0 h1:gx1HqA8dMJdEIxrRZrRwO/MWQoNivW+NV2UEDv39TxA=
-github.com/pulumi/pulumi-gcp/sdk/v10 v10.5.0/go.mod h1:JfEHD9pMb2aL+6eS+4UI3GcE0KbaBV8djr5j+vYoktI=
 github.com/pulumi/pulumi-gcp/sdk/v10 v10.6.0 h1:4TxPXlK21kcIEufX5ZnIl7mOhHJcBPT5wRKKukFTD6k=
 github.com/pulumi/pulumi-gcp/sdk/v10 v10.6.0/go.mod h1:rHpwwnN7FjT7wWCYOuPEUlo92EOIBrjxSZteGIxgyRw=
 github.com/pulumi/pulumi-kubernetes/sdk/v4 v4.35.0 h1:j8AXoFbwYDS4DqeQ8bg9f733GLFI3eITcXckku87qkk=
@@ -587,8 +583,6 @@ github.com/pulumi/pulumi-random/sdk/v4 v4.21.6 h1:BJwl6OVO9rVhHeiqJaujCOG7R4ZXBr
 github.com/pulumi/pulumi-random/sdk/v4 v4.21.6/go.mod h1:DEp9uhlSMfmPZZ1qFBzUUv9K2fWZa9bB+e0bpjsE5IY=
 github.com/pulumi/pulumi-tls/sdk/v5 v5.6.3 h1:u1vhOzJ+RyiHhjF+XY3QLDUO9dtU+LH6NTZ31J5RRb4=
 github.com/pulumi/pulumi-tls/sdk/v5 v5.6.3/go.mod h1:4TsIx6Z2fZlhidjfQ1l3P7Hq2Whx5Aqaas6VQb2ykHE=
-github.com/pulumi/pulumi/sdk/v3 v3.278.0 h1:3g6PvXmGc+0xA77g6pCCeT0iRltc8/pycwIDs7t2quo=
-github.com/pulumi/pulumi/sdk/v3 v3.278.0/go.mod h1:19B7NrlAk0Cw7kN0uzoQPa5Sn90xSxEqOVu2WWLuQFo=
 github.com/pulumi/pulumi/sdk/v3 v3.279.0 h1:m9kWGlr/vIzYsJqGahBVw/se6Wobru8xjBeOpP9k9Yo=
 github.com/pulumi/pulumi/sdk/v3 v3.279.0/go.mod h1:Hv5HOcBS2lpdiTZCn+cWsx0rbpUre8LJBvdXYLhr/BA=
 github.com/pulumiverse/pulumi-time/sdk v0.1.0 h1:xfi9HKDgV+GgDxQ23oSv9KxC3DQqViGTcMrJICRgJv0=
