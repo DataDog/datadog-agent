@@ -1,3 +1,4 @@
+load("@@//deps/cryptography:wheel.bzl", "cdylib_output")
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
 load("@rules_cc//cc:defs.bzl", "cc_library")
@@ -252,15 +253,20 @@ rust_shared_library(
     ],
 )
 
+cdylib_output(
+    name = "cryptography_rust_lib",
+    src = ":cryptography_rust",
+)
+
 copy_file(
     name = "_rust_abi3_so",
-    src = ":cryptography_rust",
+    src = ":cryptography_rust_lib",
     out = "_rust.abi3.so",
 )
 
 copy_file(
     name = "_rust_pyd",
-    src = ":cryptography_rust",
+    src = ":cryptography_rust_lib",
     out = "_rust.pyd",
 )
 

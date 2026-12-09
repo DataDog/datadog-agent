@@ -1,4 +1,22 @@
-"""Rule to package cryptography into a PEP 427 wheel with a platform-tagged filename."""
+"""Rules for packaging cryptography into a PEP 427 wheel."""
+
+def _cdylib_output_impl(ctx):
+    libs = [f for f in ctx.files.src if f.extension in ("so", "dylib", "dll")]
+    if len(libs) != 1:
+        fail("expected one shared library from {}, got {}".format(
+            ctx.attr.src.label,
+            [f.basename for f in ctx.files.src],
+        ))
+    return [DefaultInfo(files = depset(libs))]
+
+# rust_shared_library emits both the .dll and its .dll.lib import library in
+# DefaultInfo on Windows; filter to the single runtime shared library.
+cdylib_output = rule(
+    implementation = _cdylib_output_impl,
+    attrs = {
+        "src": attr.label(mandatory = True),
+    },
+)
 
 def _cryptography_wheel_impl(ctx):
     wheel = ctx.actions.declare_file(
