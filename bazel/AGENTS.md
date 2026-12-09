@@ -1150,6 +1150,13 @@ bazel test --test_tag_filters= //pkg/util/kernel/headers:headers_test_bpf
 
 Check the reported executed test count; building a filtered target does not run it.
 
+### Debugging Go tests
+
+`dd_agent_go_test` links test binaries with `-s -w`, so they carry no symbol table or DWARF. To debug one (e.g. with
+delve), keep the symbols with `--//bazel/rules/go:keep_test_symbols` (or add it to `user.bazelrc`). It only changes the
+test link actions, so library compiles still hit the remote cache. `-c dbg` and `--@rules_go//go/config:debug` also
+keep the symbols, but rebuild everything without remote cache hits.
+
 ### Testing rules (Starlark unit tests)
 
 Use `bazel-skylib`'s `unittest.bzl` to test rule analysis behavior (providers, actions) without running a full build:
