@@ -12,7 +12,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/testutil/flake"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	winawshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host/windows"
-	unixinstaller "github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/unix"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/consts"
 
 	"testing"
@@ -404,7 +404,7 @@ func (s *testAgentMSIInstallsDotnetLibrary) installPreviousAgentVersion(opts ...
 	options := []MsiOption{
 		WithOption(WithInstallerURL(s.StableAgentVersion().MSIPackage().URL)),
 		WithMSILogFile("install-previous-version.log"),
-		WithMSIArg("APIKEY=" + unixinstaller.GetAPIKey()),
+		WithMSIArg("APIKEY=" + packages.APIKey()),
 		WithMSIArg("SITE=datadoghq.com"),
 	}
 	options = append(options, opts...)
@@ -425,7 +425,7 @@ func (s *testAgentMSIInstallsDotnetLibrary) installCurrentAgentVersion(opts ...M
 	options := []MsiOption{
 		WithOption(WithInstallerURL(s.CurrentAgentVersion().MSIPackage().URL)),
 		WithMSILogFile("install-current-version.log"),
-		WithMSIArg("APIKEY=" + unixinstaller.GetAPIKey()),
+		WithMSIArg("APIKEY=" + packages.APIKey()),
 		WithMSIArg("SITE=datadoghq.com"),
 	}
 	options = append(options, opts...)
