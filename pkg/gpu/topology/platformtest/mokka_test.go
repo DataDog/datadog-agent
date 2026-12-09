@@ -14,24 +14,56 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
 	"github.com/bazelbuild/rules_go/go/runfiles"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/DataDog/datadog-agent/pkg/gpu/resources"
 	"github.com/DataDog/datadog-agent/pkg/gpu/safenvml"
 )
 
 const (
 	// mokkaLibEnv is the runfiles path of Mokka's library, set by BUILD.bazel.
 	mokkaLibEnv = "PLATFORMTEST_MOKKA_LIB"
-	// mokkaPlatformEnv and mokkaShapeEnv tell TestMokkaChild which platform
-	// to replay and where to write what the readers derived.
+	// mokkaPlatformEnv and mokkaObservedEnv tell TestMokkaChild which platform
+	// to replay and where to write what the readers observed.
 	mokkaPlatformEnv = "PLATFORMTEST_MOKKA_PLATFORM"
 	mokkaVariantEnv  = "PLATFORMTEST_MOKKA_VARIANT"
-	mokkaShapeEnv    = "PLATFORMTEST_MOKKA_SHAPE"
+	mokkaObservedEnv = "PLATFORMTEST_MOKKA_OBSERVED"
 )
+
+type mokkaObserved struct {
+	Devices  []mokkaDeviceObserved        `json:"devices"`
+	Peerings map[string]resources.Peering `json:"peerings"`
+}
+
+type mokkaDeviceObserved struct {
+	Index           int    `json:"index"`
+	UUID            string `json:"uuid"`
+	NVLinkLinkCount int    `json:"nvlink_link_count"`
+}
+
+func observeDevices(devices []safenvml.Device) mokkaObserved {
+	obs := mokkaObserved{
+		Peerings: resources.NewPeeringScanner(time.Hour).Scan(time.Now(), devices),
+	}
+	for _, dev := range devices {
+		info := dev.GetDeviceInfo()
+		nvlinkCount := 0
+		if phys, ok := dev.(*safenvml.PhysicalDevice); ok {
+			nvlinkCount = phys.NVLinkLinkCount
+		}
+		obs.Devices = append(obs.Devices, mokkaDeviceObserved{
+			Index:           info.Index,
+			UUID:            info.UUID,
+			NVLinkLinkCount: nvlinkCount,
+		})
+	}
+	return obs
+}
 
 // mokkaVariants are the mutations of p TestMokka replays, by name.
 func mokkaVariants(p *Platform) map[string][]Mutator {
@@ -62,9 +94,9 @@ func mokkaVariant(t *testing.T, name, variant string) *Platform {
 }
 
 // TestMokka checks that every platform round-trips builder -> Mokka profile
-// -> Mokka's libnvidia-ml.so -> readers: what the readers derive from Mokka
-// is what they derive from SetupMockNVML replaying MokkaAnswers. Each
-// platform runs in a child process, which loads the library once.
+// -> Mokka's libnvidia-ml.so -> readers: what the readers observe from Mokka
+// matches SetupMockNVML replaying MokkaAnswers. Each platform runs in a child
+// process, which loads the library once.
 func TestMokka(t *testing.T) {
 	lib := mokkaLibrary(t)
 	for name, p := range All() {
@@ -76,7 +108,7 @@ func TestMokka(t *testing.T) {
 				require.NoError(t, err)
 				profilePath := filepath.Join(dir, "profile.yaml")
 				require.NoError(t, os.WriteFile(profilePath, profile, 0o644))
-				shapePath := filepath.Join(dir, "shape.json")
+				obsPath := filepath.Join(dir, "observed.json")
 				cmd := exec.Command(os.Args[0], "-test.run=^TestMokkaChild$", "-test.v")
 				cmd.Env = append(os.Environ(),
 					"MOCK_NVML_DEBUG=1",
@@ -84,15 +116,15 @@ func TestMokka(t *testing.T) {
 					mokkaLibEnv+"="+lib,
 					mokkaPlatformEnv+"="+name,
 					mokkaVariantEnv+"="+variant,
-					mokkaShapeEnv+"="+shapePath,
+					mokkaObservedEnv+"="+obsPath,
 				)
 				output, err := cmd.CombinedOutput()
 				require.NoError(t, err, "replaying through Mokka:\n%s", output)
-				got, err := os.ReadFile(shapePath)
+				got, err := os.ReadFile(obsPath)
 				require.NoError(t, err, "child output:\n%s", output)
 
 				_, devices := replayedDevices(t, MokkaAnswers(p))
-				want, err := json.Marshal(Derive(devices))
+				want, err := json.Marshal(observeDevices(devices))
 				require.NoError(t, err)
 				assert.JSONEq(t, string(want), string(got), "child output:\n%s", output)
 			})
@@ -115,9 +147,9 @@ func TestMokkaChild(t *testing.T) {
 	slices.SortFunc(devices, func(a, b safenvml.Device) int {
 		return a.GetDeviceInfo().Index - b.GetDeviceInfo().Index
 	})
-	shape, err := json.Marshal(Derive(devices))
+	obs, err := json.Marshal(observeDevices(devices))
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(os.Getenv(mokkaShapeEnv), shape, 0o644))
+	require.NoError(t, os.WriteFile(os.Getenv(mokkaObservedEnv), obs, 0o644))
 }
 
 // mokkaLibrary returns the path of the library //deps/mokka builds.
