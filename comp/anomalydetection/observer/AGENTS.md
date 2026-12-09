@@ -10,10 +10,11 @@ Handle → Storage → Detect → Correlate → Report
 ```
 
 Data enters through lightweight **Handles** (non-blocking scalar snapshot on
-send). Metric handles reject name/source/host-only processing rules before
+send). Metric handles evaluate `anomaly_detection.ingest.*` service/untagged
+filtering (cached by `contextKey`) and name/source/host-only rules before
 enqueueing, retain immutable resolved-tag views, and defer tag-dependent
-filtering, muting, and context-key generation when needed to the dispatch
-goroutine; log handles reject conclusive source-only rules and below-threshold
+processing-rule filtering, muting, and context-key generation when needed to the
+dispatch goroutine; log handles reject conclusive source-only rules and below-threshold
 severities before snapshotting scalar fields and retaining immutable tags,
 then defer tag-based `processing_rules`, per-source priority rate limiting,
 and log recording to the dispatch goroutine.
@@ -269,10 +270,14 @@ After reactivation to a supported kind, only anomalies after the cutoff are
 emitted; suppressed candidates are not retained. Direct `UNSET` assignments are
 not gated. Engine resets clear kinds, and series eviction clears pipeline state.
 
-The stable pipeline uses one detector for `GaugeType`, `CountType`, `CounterType`,
-and `MonotonicCountType`, with a type-to-aggregation policy and one registration per kind.
-Classification and detection read gauge averages and counter sums;
-`AggregateCount` counts submissions rather than event values. Other types remain unrouted.
+The default pipeline routes `STABLE` series to the configured stable pipeline
+and `LINEAR` series to a Holt residual detector (constructor defaults, no extra
+pipeline gate; Holt's own gates apply). Each kind has one registration sharing
+the same type-to-aggregation policy for `GaugeType` (average) and `CountType`,
+`CounterType`, and `MonotonicCountType` (sum); `AggregateCount` counts
+submissions rather than event values. Other types remain unrouted.
+Each route starts baseline qualification when its own detector becomes ready;
+one route's readiness does not qualify another or wait for an absent kind.
 
 With the pipeline enabled, storage converts `MonotonicCount` to increments before
 bucketing. First readings and resets seed a baseline without a point; unchanged
