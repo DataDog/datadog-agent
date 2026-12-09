@@ -147,14 +147,22 @@ func newHostView(quotas []*quota, hostname string, hostTags []string) *hostView 
 	return hv
 }
 
+// defaultSeriesGrace is how long a removed quota's telemetry series outlive it. It spans several runs of the
+// telemetry check (every 15s by default), so the drops counted since its last run are still sent.
+const defaultSeriesGrace = time.Minute
+
 // Enforcer holds the active quotas. Check is safe to call concurrently with Update.
 type Enforcer struct {
-	mu       sync.Mutex
-	configs  map[string]*configEntry
-	stats    map[string]*quotaStats
-	lastSync time.Time
-	hostname string
-	hostTags []string
+	mu      sync.Mutex
+	configs map[string]*configEntry
+	stats   map[string]*quotaStats
+	// retired holds the stats of quotas no config has any more, with when they were removed, until their
+	// telemetry series are deleted. A quota that comes back in that time takes its stats back.
+	retired     map[string]retiredStats
+	seriesGrace time.Duration
+	lastSync    time.Time
+	hostname    string
+	hostTags    []string
 
 	now func() time.Time
 	// tickEvery is how often the clock advances while quotas are active, or 0 to advance it only in tick.
@@ -165,13 +173,20 @@ type Enforcer struct {
 	clock  atomic.Int64
 }
 
+type retiredStats struct {
+	stats   *quotaStats
+	removed time.Time
+}
+
 // NewEnforcer returns an enforcer with no active quotas.
 func NewEnforcer() *Enforcer {
 	return &Enforcer{
-		configs:   map[string]*configEntry{},
-		stats:     map[string]*quotaStats{},
-		now:       time.Now,
-		tickEvery: time.Second,
+		configs:     map[string]*configEntry{},
+		stats:       map[string]*quotaStats{},
+		retired:     map[string]retiredStats{},
+		seriesGrace: defaultSeriesGrace,
+		now:         time.Now,
+		tickEvery:   time.Second,
 	}
 }
 
@@ -215,6 +230,10 @@ func (e *Enforcer) update(configs map[string][]byte) map[string]error {
 		for _, q := range e.configs[path].quotas {
 			if stats[q.id] == nil {
 				stats[q.id] = e.stats[q.id]
+				if r, ok := e.retired[q.id]; ok && stats[q.id] == nil {
+					stats[q.id] = r.stats
+					delete(e.retired, q.id)
+				}
 				if stats[q.id] == nil {
 					stats[q.id] = &quotaStats{
 						tlmEvents: metrics.TlmQuotaDroppedEvents.WithValues(q.id),
@@ -226,10 +245,10 @@ func (e *Enforcer) update(configs map[string][]byte) map[string]error {
 			quotas = append(quotas, q)
 		}
 	}
-	for k := range e.stats {
+	// Keep a removed quota's series until the telemetry check has sent its last drops; advance deletes them.
+	for k, st := range e.stats {
 		if stats[k] == nil {
-			metrics.TlmQuotaDroppedEvents.Delete(k)
-			metrics.TlmQuotaDroppedBytes.Delete(k)
+			e.retired[k] = retiredStats{stats: st, removed: e.lastSync}
 		}
 	}
 	e.stats = stats
@@ -300,7 +319,8 @@ func (e *Enforcer) tick() bool {
 	return true
 }
 
-// advance sets the clock to now, drops expired quotas, and reports whether any remain. e.mu must be held.
+// advance sets the clock to now, drops expired quotas, deletes the series of quotas removed more than
+// seriesGrace ago, and reports whether any quota or retired series remain. e.mu must be held.
 func (e *Enforcer) advance(now time.Time) bool {
 	e.clock.Store(now.Unix())
 	rs := e.active.Load()
@@ -308,16 +328,24 @@ func (e *Enforcer) advance(now time.Time) bool {
 		rs = newRuleSet(rs.quotas, now, e.hostname, e.hostTags)
 		e.active.Store(rs)
 	}
-	return len(rs.quotas) > 0
+	for k, r := range e.retired {
+		if now.Sub(r.removed) >= e.seriesGrace {
+			metrics.TlmQuotaDroppedEvents.Delete(k)
+			metrics.TlmQuotaDroppedBytes.Delete(k)
+			delete(e.retired, k)
+		}
+	}
+	return len(rs.quotas) > 0 || len(e.retired) > 0
 }
 
-// Check reports whether msg should be dropped.
+// Check reports whether msg should be dropped, counting msg.Size() bytes when it is.
 func (e *Enforcer) Check(msg *message.Message) bool {
-	return e.CheckAs(msg, msg.Hostname)
+	return e.CheckAs(msg, msg.Hostname, msg.Size)
 }
 
-// CheckAs reports whether msg, sent with hostname, should be dropped.
-func (e *Enforcer) CheckAs(msg *message.Message, hostname string) bool {
+// CheckAs reports whether msg, sent with hostname, should be dropped. When it is, size is called once for the
+// bytes to count: the processor passes the uncompressed size msg would have been sent with.
+func (e *Enforcer) CheckAs(msg *message.Message, hostname string, size func() int64) bool {
 	rs := e.active.Load()
 	if rs == nil || len(rs.quotas) == 0 {
 		return false
@@ -326,12 +354,12 @@ func (e *Enforcer) CheckAs(msg *message.Message, hostname string) bool {
 	if q == nil {
 		return false
 	}
-	size := msg.Size()
+	n := size()
 	q.stats.droppedEvents.Add(1)
-	q.stats.droppedBytes.Add(size)
+	q.stats.droppedBytes.Add(n)
 	q.stats.lastDrop.Store(e.clock.Load())
 	q.stats.tlmEvents.Inc()
-	q.stats.tlmBytes.Add(float64(size))
+	q.stats.tlmBytes.Add(float64(n))
 	return true
 }
 

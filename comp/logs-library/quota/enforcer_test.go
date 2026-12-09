@@ -194,7 +194,44 @@ func TestTelemetrySeriesRemovedWithQuota(t *testing.T) {
 	assert.EqualValues(t, 1, metrics.TlmQuotaDroppedEvents.WithValues("tlm-id").Get())
 
 	e.Update(map[string][]byte{})
+	assert.EqualValues(t, 1, metrics.TlmQuotaDroppedEvents.WithValues("tlm-id").Get(), "kept for the telemetry check's next run")
+
+	now = now.Add(defaultSeriesGrace)
+	assert.False(t, e.tick(), "the clock stops once no quota or series is left")
 	assert.Zero(t, metrics.TlmQuotaDroppedEvents.WithValues("tlm-id").Get())
+}
+
+// Drops since the telemetry check last ran must still be sent when a config update removes the quota.
+func TestTelemetrySeriesOutliveRemovedQuota(t *testing.T) {
+	now := t0
+	e := newTestEnforcer(&now)
+	cfg := map[string][]byte{"c": []byte(`{"quotas":[{"id":"grace-id","tag_scope_query":"team:x","expires_at":` +
+		strconv.FormatInt(t0.Add(time.Hour).Unix(), 10) + `}]}`)}
+	e.Update(cfg)
+	e.Check(newMsg("team:x"))
+	lastRun := metrics.TlmQuotaDroppedEvents.WithValues("grace-id").Get()
+	for range 4 {
+		e.Check(newMsg("team:x"))
+	}
+
+	now = now.Add(5 * time.Second)
+	e.Update(map[string][]byte{})
+	now = now.Add(defaultSeriesGrace - time.Second)
+	assert.True(t, e.tick(), "the clock runs until the removed quota's series is deleted")
+	assert.EqualValues(t, 4, metrics.TlmQuotaDroppedEvents.WithValues("grace-id").Get()-lastRun, "drops since the last run are still readable")
+
+	// A quota that comes back before its series is deleted keeps counting from where it was.
+	e.Update(cfg)
+	e.Check(newMsg("team:x"))
+	assert.EqualValues(t, 6, metrics.TlmQuotaDroppedEvents.WithValues("grace-id").Get())
+	assert.EqualValues(t, 6*len("hello"), metrics.TlmQuotaDroppedBytes.WithValues("grace-id").Get())
+
+	now = now.Add(time.Hour)
+	e.Update(map[string][]byte{})
+	now = now.Add(defaultSeriesGrace)
+	e.tick()
+	assert.Zero(t, metrics.TlmQuotaDroppedEvents.WithValues("grace-id").Get())
+	assert.Empty(t, e.retired)
 }
 
 func TestUpdateReplacesConfigs(t *testing.T) {

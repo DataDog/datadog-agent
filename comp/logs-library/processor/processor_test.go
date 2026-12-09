@@ -803,6 +803,42 @@ func TestQuotaUsesRawRFC5424Hostname(t *testing.T) {
 	}
 }
 
+// A dropped log counts the uncompressed bytes it would have been sent with, not its raw source bytes.
+func TestQuotaDroppedBytesAreSentSize(t *testing.T) {
+	dockerLine := `{"log":"password=hunter2 hello\n","stream":"stdout","time":"2026-12-09T10:00:00.000000000Z"}` + "\n"
+	mask := &config.ProcessingRule{Type: config.MaskSequences, Name: "m", Pattern: `password=\S+`, ReplacePlaceholder: "password=***"}
+	require.NoError(t, config.CompileProcessingRules([]*config.ProcessingRule{mask}))
+	src := sources.NewLogSource("", &config.LogsConfig{Source: "nginx", ProcessingRules: []*config.ProcessingRule{mask}})
+	// What the docker parser hands the processor: the content without its wrapper, RawDataLen the framed line.
+	newDockerMsg := func() *message.Message {
+		msg := message.NewMessageWithSource([]byte("password=hunter2 hello"), message.StatusInfo, src, 0)
+		msg.RawDataLen = len(dockerLine)
+		return msg
+	}
+	for name, encoder := range map[string]Encoder{"json": NewJSONEncoder(false), "raw": NewRawEncoder(false), "proto": ProtoEncoder} {
+		t.Run(name, func(t *testing.T) {
+			sent := New(nil, nil, make(chan *message.Message, 1), nil, nil, encoder, &diagnostic.NoopMessageReceiver{},
+				nil, metrics.NewNoopPipelineMonitor("0"), "0")
+			sent.processMessage(newDockerMsg())
+			want := len((<-sent.outputChan).GetContent())
+
+			e := quota.NewEnforcer()
+			res := e.Update(map[string][]byte{"q": fmt.Appendf(nil, `{"quotas":[{"id":"sent-size-%s","tag_scope_query":"source:nginx","expires_at":%d}]}`,
+				name, time.Now().Add(time.Hour).Unix())})
+			require.NoError(t, res["q"])
+			p := New(nil, nil, make(chan *message.Message, 1), nil, nil, encoder, &diagnostic.NoopMessageReceiver{},
+				nil, metrics.NewNoopPipelineMonitor("0"), "0")
+			p.SetQuotaEnforcer(e)
+			p.processMessage(newDockerMsg())
+			require.Empty(t, p.outputChan)
+
+			_, configs := e.Status()
+			assert.EqualValues(t, want, configs[0].Quotas[0].DroppedBytes)
+			assert.NotEqualValues(t, len(dockerLine), configs[0].Quotas[0].DroppedBytes)
+		})
+	}
+}
+
 func TestRFC5424Hostname(t *testing.T) {
 	for line, want := range map[string]string{
 		"<14>1 2026-12-08T00:00:00Z origin-host app - - - hello": "origin-host",

@@ -61,7 +61,7 @@ var defaultMetrics = []allowlistedMetric{
 	//
 	// Lets customers see, in their own organization, how much each quota they configured is dropping. Only
 	// Agents with quota enforcement enabled and at least one enforcing quota have these series; a quota's series
-	// are removed when the quota is.
+	// are removed a minute after the quota is, so the drops counted since the last run are still sent.
 	{name: "logs__quota_dropped_events"},
 	{name: "logs__quota_dropped_bytes"},
 }
