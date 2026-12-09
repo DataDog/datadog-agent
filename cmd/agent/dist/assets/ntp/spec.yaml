@@ -92,7 +92,7 @@ files:
         /etc/ntpd.conf, /etc/openntpd/ntpd.conf, /etc/systemd/timesyncd.conf, and *.conf files in
         /etc/systemd/timesyncd.conf.d, /run/systemd/timesyncd.conf.d,
         /usr/local/lib/systemd/timesyncd.conf.d, and /usr/lib/systemd/timesyncd.conf.d.
-        Windows: reads HKLM\\SYSTEM\\CurrentControlSet\\Services\\W32Time\\Parameters\\NtpServer.
+        Windows: reads HKLM\SYSTEM\CurrentControlSet\Services\W32Time\Parameters\NtpServer.
     - name: tags
       fleet_configurable: true
       required: false
