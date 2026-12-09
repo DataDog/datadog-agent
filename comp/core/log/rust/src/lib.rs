@@ -93,7 +93,11 @@ fn open_append(path: &Path) -> std::io::Result<File> {
 /// regular file. Checking the descriptor alone is not enough: a directory writer can hard-link
 /// a protected file at the log path and then remove the link after the open, which leaves the
 /// descriptor with one link while the writes still land in the protected file. The pathname is
-/// therefore stat'd without following links and must match the descriptor's device and inode.
+/// therefore stat'd without following links and must match the descriptor's device and inode,
+/// with one link of its own. The link count is read on both sides because a link can be
+/// removed and put back between the two stats.
+///
+/// Run on every open, and before every write (see `LogFile::ensure_named`).
 #[cfg(unix)]
 fn confirm_named(file: &File, path: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::MetadataExt;
@@ -102,6 +106,7 @@ fn confirm_named(file: &File, path: &Path) -> std::io::Result<()> {
     let named = std::fs::symlink_metadata(path)?;
     if !opened.is_file()
         || opened.nlink() != 1
+        || named.nlink() != 1
         || named.dev() != opened.dev()
         || named.ino() != opened.ino()
     {
@@ -163,6 +168,22 @@ impl LogFile {
         })
     }
 
+    /// Makes sure the open handle still names the log path. A file deleted or replaced under
+    /// the daemon is no longer where the logs are read from, so the handle is dropped and the
+    /// path is opened again through the same checks. Without this, records written to an
+    /// unlinked file would count as written while nothing can read them.
+    #[cfg(unix)]
+    fn ensure_named(&mut self) {
+        if let Some(file) = self.file.as_ref()
+            && confirm_named(file, &self.path).is_err()
+        {
+            self.file = None;
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn ensure_named(&mut self) {}
+
     /// Appends `bytes`, rolling first when that is due. Returns whether the file took them.
     fn write(&mut self, bytes: &[u8]) -> bool {
         if let Some(rotation) = self.rotation
@@ -172,8 +193,13 @@ impl LogFile {
         {
             self.rotate(rotation);
         }
+        self.ensure_named();
         if self.file.is_none() {
             self.file = open_append(&self.path).ok();
+            if let Some(file) = self.file.as_ref() {
+                // The count is of the new file, not of the one that was deleted.
+                self.size = file.metadata().map_or(0, |m| m.len());
+            }
         }
         if let Some(file) = self.file.as_mut()
             && file.write_all(bytes).is_ok()
@@ -795,6 +821,40 @@ mod tests {
             .unwrap();
 
         assert!(confirm_named(&file, &log).is_ok());
+    }
+
+    /// The log file is deleted under the daemon with the console off. The write must reach a
+    /// file the logs can be read from, not count as written to the unlinked one.
+    #[cfg(unix)]
+    #[test]
+    fn test_a_log_file_deleted_while_open_is_reopened_on_the_next_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dd.log");
+        let mut file = LogFile::open(path.clone(), None).unwrap();
+        assert!(file.write(b"first\n"));
+        std::fs::remove_file(&path).unwrap();
+
+        assert!(file.write(b"second\n"));
+
+        assert_eq!(std::fs::read(&path).unwrap(), b"second\n");
+    }
+
+    /// The log path is replaced with a symlink after the file was deleted: the write is
+    /// refused and the link's target is not written to, so the caller falls back to stdout.
+    #[cfg(unix)]
+    #[test]
+    fn test_a_log_path_replaced_by_a_symlink_while_open_is_refused_and_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dd.log");
+        let target = dir.path().join("target");
+        std::fs::write(&target, b"untouched\n").unwrap();
+        let mut file = LogFile::open(path.clone(), None).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+
+        assert!(!file.write(b"after\n"));
+
+        assert_eq!(std::fs::read(&target).unwrap(), b"untouched\n");
     }
 
     macro_rules! log_record {
