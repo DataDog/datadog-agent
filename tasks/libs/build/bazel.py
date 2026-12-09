@@ -309,6 +309,12 @@ def build_binary_with_bazel(
         if uid != "-1" and gid != "-1":
             os.chown(bin_path, int(uid), int(gid))
 
+        pdb_src = f"{src}.pdb"
+        if os.path.isfile(pdb_src):
+            pdb_dest = f"{bin_path}.pdb"
+            shutil.copy2(pdb_src, pdb_dest)
+            os.chmod(pdb_dest, 0o644)
+
         if embedded_path:
             # `bazel run` executes with the execution root as cwd, not the caller's cwd,
             # so bin_path must be absolute for the tool to find it.

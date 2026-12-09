@@ -172,7 +172,7 @@ single_version_override(
         "//bazel/patches:rules_go-project-library-tags.patch",
         # Microsoft Go stdlib FIPS tags (requirefips, ms_skipfipscheck) are not in upstream Go.
         "//bazel/patches:rules_go-msgo-fips-stdlib-tags.patch",
-        # Local only: opt-in Windows PDB output group via GNU ld --pdb.
+        # https://github.com/bazel-contrib/rules_go/issues/4838
         "//bazel/patches:rules_go-windows-pdb.patch",
     ],
 )
