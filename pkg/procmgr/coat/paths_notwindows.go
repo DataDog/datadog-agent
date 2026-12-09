@@ -28,30 +28,23 @@ func procmgrConfigPath(installRoot, configFile string) string {
 // flare's log directory sweep collects the directories the Agent logs to, so the file is in the
 // flare only when the Agent logs to the default one: a custom log_file or DD_COMMON_ROOT leaves it
 // out, which the note says rather than promise it. The file is also absent when disable_file_logging
-// is set, and when DD_PM_LOG_FILE moves it, which the note says too. On macOS the daemon writes no
-// file by default, so its lines go to the LaunchDaemon's stdout (see below).
+// is set, and when DD_PM_LOG_FILE moves it, which the note says too.
 //
 // The daemon's stdout is a different stream. The daemon still writes its lines there unless
 // log_to_console is off, and always when the file could not be used. The output of the processes it
 // supervises goes there too, because they inherit the daemon's stdio by default, and that output
-// has not moved to the file. On a systemd host the unit sends stdout to the journal. On macOS the
-// LaunchDaemon sends it to logs/launchd_procmgr.log, which the flare collects like the rest of the
-// log directory.
+// has not moved to the file. On a systemd host the unit sends stdout to the journal.
 //
 // The journal is named as a command to run rather than collected into the flare on purpose. The
 // provider runs inside the core agent, which systemd starts as User=dd-agent, and packaging does
 // not put that user in systemd-journal or adm. Collecting it here would usually yield an empty file
-// or a permission error, which misleads a reader as surely as a path that does not exist. There is
-// no journal on macOS, so only the files are named there.
+// or a permission error, which misleads a reader as surely as a path that does not exist.
 func daemonLogLocation() string {
-	const file = "logs/dd-procmgr.log for the daemon's own log (in this flare when the Agent logs to its default directory, and absent when disable_file_logging is set or when DD_PM_LOG_FILE moves it)"
-	switch runtime.GOOS {
-	case "linux":
-		return file + ", and, on systemd hosts, the journal for the output of the supervised processes and any fallback output, via: journalctl -u datadog-agent-procmgr (or -exp for the experiment unit)"
-	case "darwin":
-		return "logs/launchd_procmgr.log for the daemon's own log, the output of the supervised processes and any fallback output"
+	const journal = "the journal, via: journalctl -u datadog-agent-procmgr (or -exp for the experiment unit)"
+	if runtime.GOOS != "linux" {
+		return journal
 	}
-	return file
+	return "logs/dd-procmgr.log for the daemon's own log (in this flare when the Agent logs to its default directory, and absent when disable_file_logging is set or when DD_PM_LOG_FILE moves it), and, on systemd hosts, " + journal + " for the output of the supervised processes and any fallback output"
 }
 
 // installMarkerPaths returns paths to check for an installed payload on !windows.

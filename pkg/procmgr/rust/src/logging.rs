@@ -21,17 +21,17 @@
 //!   Agent, a scalar value that is not a boolean is not read as `false`: it is reported and
 //!   the default is used, since `false` would hide the logs. A value that is not a scalar (a
 //!   list or a map) is treated as unset, like for every other setting here.
-//! * `disable_file_logging`: on Linux and macOS, `true` leaves stdout as the only output, and
-//!   wins over `DD_PM_LOG_FILE`. Same reading of a bad value as `log_to_console`: reported, and
-//!   the file stays on. Windows ignores it (an invalid value is still reported there).
+//! * `disable_file_logging`: on Linux, `true` leaves stdout as the only output, and wins over
+//!   `DD_PM_LOG_FILE`. Same reading of a bad value as `log_to_console`: reported, and the file
+//!   stays on. macOS has no file to turn off, and Windows ignores it (an invalid value is still
+//!   reported on both).
 //!
 //! On Linux the file is `/var/log/datadog/dd-procmgr.log`, in the default log directory of the
 //! Agent (see `unix_log_file`). It is a fixed path: it does not follow a custom `log_file` or
 //! `DD_COMMON_ROOT`, so a flare, which collects the directories the Agent logs to, only
-//! includes it when the Agent logs to the default one. On macOS there is no file by default:
-//! the LaunchDaemon's stdout goes to `logs/launchd_procmgr.log`. `DD_PM_LOG_FILE` replaces the
-//! path on either platform, and an empty value turns the file off. On Windows the service
-//! passes its own path.
+//! includes it when the Agent logs to the default one. `DD_PM_LOG_FILE` replaces the path, and
+//! an empty value turns the file off. macOS writes no file and ignores `DD_PM_LOG_FILE`. On
+//! Windows the service passes its own path.
 //!
 //! The settings are read once at startup. Logging is not up yet while they are read, so a
 //! value that cannot be used, and a file that cannot be read or parsed, are held and
@@ -56,7 +56,7 @@ pub(crate) struct LogSettings {
     pub level: LevelFilter,
     pub rotation: dd_agent_log::Rotation,
     pub console: bool,
-    /// `false` when `disable_file_logging` is set: no log file on Linux and macOS.
+    /// `false` when `disable_file_logging` is set: no log file on Linux.
     pub file_logging: bool,
 }
 
@@ -101,17 +101,19 @@ const DEFAULT_CONFIG_PATH: &str = "/opt/datadog-agent/etc/datadog.yaml";
 #[cfg(all(not(windows), not(target_os = "macos")))]
 const DEFAULT_CONFIG_PATH: &str = crate::env::AGENT_CONFIG_PATH;
 
-/// The file dd-procmgrd appends its logs to on Linux, `/var/log/datadog/dd-procmgr.log`. On
-/// macOS there is none by default: the LaunchDaemon's stdout goes to `logs/launchd_procmgr.log`,
-/// because the daemon runs as root and the Agent account can write to the log directory.
+/// The file dd-procmgrd appends its logs to on Linux, `/var/log/datadog/dd-procmgr.log`. macOS
+/// has no file here: its daemon output stays on stdout, and `DD_PM_LOG_FILE` is ignored there.
 ///
-/// `DD_PM_LOG_FILE` is a supported override on both platforms: it replaces the path, and an
-/// empty value turns the file off, leaving stdout only. A path that cannot be opened (or that is
-/// a symbolic link or has several hard links, which the logger refuses because the daemon can
-/// run as root) is reported on stderr and the daemon carries on with stdout only. Windows does
-/// not use this: the service names its own file.
+/// `DD_PM_LOG_FILE` replaces the path on Linux, and an empty value turns the file off, leaving
+/// stdout only. A path that cannot be opened (or that is a symbolic link or has several hard
+/// links, which the logger refuses because the daemon can run as root) is reported on stderr and
+/// the daemon carries on with stdout only. Windows does not use this: the service names its own
+/// file.
 #[cfg(not(windows))]
 pub fn unix_log_file() -> Option<PathBuf> {
+    if cfg!(target_os = "macos") {
+        return None;
+    }
     log_file_in(std::env::var_os("DD_PM_LOG_FILE").as_deref())
 }
 
@@ -120,19 +122,8 @@ fn log_file_in(override_path: Option<&OsStr>) -> Option<PathBuf> {
     match override_path {
         Some(path) if path.is_empty() => None,
         Some(path) => Some(PathBuf::from(path)),
-        None => default_log_file(),
+        None => Some(PathBuf::from("/var/log/datadog/dd-procmgr.log")),
     }
-}
-
-/// `None` on macOS, see `unix_log_file`.
-#[cfg(target_os = "macos")]
-fn default_log_file() -> Option<PathBuf> {
-    None
-}
-
-#[cfg(all(not(windows), not(target_os = "macos")))]
-fn default_log_file() -> Option<PathBuf> {
-    Some(PathBuf::from("/var/log/datadog/dd-procmgr.log"))
 }
 
 /// Initializes the process logger with the configured level, rotation and console output.
@@ -798,19 +789,21 @@ mod tests {
 
     #[cfg(not(windows))]
     #[test]
-    fn the_default_unix_log_file_is_on_linux_only() {
-        #[cfg(target_os = "macos")]
-        {
-            // The LaunchDaemon's stdout is the log on macOS.
-            assert_eq!(log_file_in(None), None);
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            assert_eq!(
-                log_file_in(None),
-                Some(PathBuf::from("/var/log/datadog/dd-procmgr.log"))
-            );
-        }
+    fn the_default_unix_log_file_is_on_linux() {
+        assert_eq!(
+            log_file_in(None),
+            Some(PathBuf::from("/var/log/datadog/dd-procmgr.log"))
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_has_no_unix_log_file_even_with_dd_pm_log_file_set() {
+        let _env = config_gate::test_env_guard();
+        // SAFETY: the env guard is held, and it clears the name again on drop.
+        unsafe { std::env::set_var("DD_PM_LOG_FILE", "/tmp/pm.log") };
+
+        assert_eq!(unix_log_file(), None);
     }
 
     #[cfg(not(windows))]

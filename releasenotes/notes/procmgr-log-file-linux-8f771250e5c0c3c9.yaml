@@ -10,6 +10,5 @@ enhancements:
     ``dd-procmgrd`` now honors ``log_to_console`` (or ``DD_LOG_TO_CONSOLE``) on every platform.
     ``false`` keeps logs off stdout while the log file works, with stdout as the fallback. Where
     the service already sets ``DD_LOG_TO_CONSOLE=false`` (Upstart jobs), its logs move to
-    ``dd-procmgr.log``, and ``datadog.yaml`` cannot turn the console back on. The macOS
-    LaunchDaemon no longer sets it, so its logs are kept in ``logs/launchd_procmgr.log`` and
-    ``datadog.yaml`` controls them. On SysV init hosts, its logs are now kept.
+    ``dd-procmgr.log``, and ``datadog.yaml`` cannot turn the console back on. On SysV init
+    hosts, its logs are now kept.
