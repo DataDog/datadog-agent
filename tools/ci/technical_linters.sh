@@ -23,7 +23,7 @@ set -ue
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo=$(cd "${script_dir}/../../" ; /bin/pwd)
-runner_target="${RUN_ACTIONS:-@better_gitlab//run_actions:run_actions}"
+runner_target="@better_gitlab//run_actions:run_actions"
 passthrough=()
 
 while [[ $# -gt 0 ]]; do

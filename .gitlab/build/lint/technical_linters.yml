@@ -9,11 +9,6 @@ lint_licenses:
   script:
     - dda inv -- -e lint-licenses
 
-lint_rust_licenses:
-  extends: [.lint, .rust_internal_registry]
-  script:
-    - dda inv -- -e lint-rust-licenses
-
 lint_most:
   stage: lint
   extends: [.bazel:runner:linux-amd64]
@@ -22,8 +17,8 @@ lint_most:
   script:
     - DD_API_KEY=$($CI_PROJECT_DIR/tools/ci/fetch_secret.sh $AGENT_API_KEY_ORG2 token) || exit $?; export DD_API_KEY
     - tools/ci/technical_linters.sh --ddci --junit_xml=junit-${CI_JOB_ID}.xml
-    - tar czf junit-${CI_JOB_NAME}.tgz junit-${CI_JOB_ID}.xml
   after_script:
+    - tar czf junit-${CI_JOB_NAME}.tgz junit-${CI_JOB_ID}.xml
     - !reference [.upload_junit_source]
 
 check_modules_replace:
