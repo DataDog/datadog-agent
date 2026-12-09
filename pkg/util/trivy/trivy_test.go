@@ -224,6 +224,7 @@ func TestScanWithOSFallback(t *testing.T) {
 	tests := []struct {
 		name         string
 		analyzers    []string
+		afterTimeout bool          // stand in for an application scan that ran out of time
 		timeout      time.Duration // 0 for no deadline
 		cancel       bool          // cancel the context in the first call
 		scans        []func(context.Context) (*types.Report, error)
@@ -246,6 +247,25 @@ func TestScanWithOSFallback(t *testing.T) {
 			scans:     []func(context.Context) (*types.Report, error){finish(osReport)},
 			want:      osReport,
 			wantCalls: []call{{analyzers: osOnly}},
+		},
+		{
+			name:         "after a timeout",
+			analyzers:    app,
+			afterTimeout: true,
+			timeout:      12 * time.Minute,
+			scans:        []func(context.Context) (*types.Report, error){finish(osReport)},
+			want:         osReport,
+			wantFallback: timeoutFallback,
+			wantCalls:    []call{{left: 12 * time.Minute, analyzers: osOnly}},
+		},
+		{
+			name:         "after a timeout, the OS scan fails",
+			analyzers:    app,
+			afterTimeout: true,
+			timeout:      12 * time.Minute,
+			scans:        []func(context.Context) (*types.Report, error){fail(errOSScan)},
+			wantErr:      errOSScan,
+			wantCalls:    []call{{left: 12 * time.Minute, analyzers: osOnly}},
 		},
 		{
 			name:      "no deadline",
@@ -405,7 +425,7 @@ func TestScanWithOSFallback(t *testing.T) {
 
 				var calls []call
 				var options []artifact.Option
-				report, fb, err := scanWithOSFallback(ctx, "target", sbom.ScanOptions{Analyzers: tt.analyzers}, func(ctx context.Context, option artifact.Option) (*types.Report, error) {
+				report, fb, err := scanWithOSFallback(ctx, "target", sbom.ScanOptions{Analyzers: tt.analyzers, AfterTimeout: tt.afterTimeout}, func(ctx context.Context, option artifact.Option) (*types.Report, error) {
 					var left time.Duration
 					if deadline, ok := ctx.Deadline(); ok {
 						left = time.Until(deadline)

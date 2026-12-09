@@ -875,3 +875,59 @@ func TestScanLeavesReportUnbuilt(t *testing.T) {
 	}
 	assert.Zero(t, calls.Load())
 }
+
+// osOnlyCollector is a mock collector that tells whether the scanner asked it
+// to scan the OS packages of its target alone.
+type osOnlyCollector struct {
+	*collectors.MockCollector
+	osOnly chan struct{}
+}
+
+func (c osOnlyCollector) ScanOSOnly() { c.osOnly <- struct{}{} }
+
+// TestScanOSOnlyAfterTimeout checks that the scanner asks a collector to scan
+// the OS packages of its target alone once its application scan ran out of
+// time, and leaves it be after an error.
+func TestScanOSOnlyAfterTimeout(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		timeout    bool
+		wantOSOnly bool
+	}{
+		{name: "after a timeout", timeout: true, wantOSOnly: true},
+		{name: "after an error"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				cfg := configmock.New(t)
+				cfg.Set("sbom.scan_queue.base_backoff", "200ms", model.SourceAgentRuntime)
+				cfg.Set("sbom.scan_queue.max_backoff", "600ms", model.SourceAgentRuntime)
+
+				mockCollector := collectors.NewMockCollector()
+				collector := osOnlyCollector{MockCollector: mockCollector, osOnly: make(chan struct{}, 2)}
+				resultCh := make(chan sbom.ScanResult, 2)
+				fallbackResult := sbom.ScanResult{Report: mockReport{id: "/", osFallback: true, osFallbackTimeout: tt.timeout}}
+				mockCollector.On("Options").Return(sbom.ScanOptions{})
+				mockCollector.On("Scan", mock.Anything, mock.Anything).Return(fallbackResult).Once()
+				mockCollector.On("Scan", mock.Anything, mock.Anything).Return(sbom.ScanResult{Report: mockReport{id: "/"}}).Once()
+				mockCollector.On("Channel").Return(resultCh)
+				mockCollector.On("Shutdown")
+				mockCollector.On("Type").Return(collectors.HostScanType)
+
+				scanner := NewScanner(cfg, map[string]collectors.Collector{"mock": collector}, option.None[workloadmeta.Component]())
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				scanner.Start(ctx)
+
+				require.NoError(t, scanner.Scan(&scanRequest{collectorName: "mock", id: "/", scanRequestType: sbom.ScanFilesystemType}))
+				receiveScanResult(t, resultCh, "fallback scan")
+				select {
+				case <-collector.osOnly:
+					assert.True(t, tt.wantOSOnly, "OS-only scans asked after an error")
+				case <-time.After(5 * time.Second):
+					assert.False(t, tt.wantOSOnly, "OS-only scans not asked after a timeout")
+				}
+			})
+		})
+	}
+}

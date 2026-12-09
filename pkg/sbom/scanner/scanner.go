@@ -316,7 +316,7 @@ func (s *Scanner) processScan(ctx context.Context, request sbom.ScanRequest, img
 		return
 	}
 	sendResult(ctx, request.ID(), result, collector)
-	s.handleScanResult(result, request, errorType, osFallback)
+	s.handleScanResult(result, collector, request, errorType, osFallback)
 }
 
 // keepPublishedSBOM reports whether the image SBOM workloadmeta holds lists
@@ -392,9 +392,10 @@ func (s *Scanner) PerformScan(ctx context.Context, request sbom.ScanRequest, col
 // handleScanResult counts scanResult and retries request when it failed, or
 // when it lists the OS packages alone, as osFallback reports, because its
 // application scan failed. A target whose application scan ran out of time
-// keeps its OS packages, since a retry would run out of time too: a host
-// until its periodic refresh, an image until it changes.
-func (s *Scanner) handleScanResult(scanResult *sbom.ScanResult, request sbom.ScanRequest, errorType string, osFallback bool) {
+// keeps its OS packages until the Agent restarts, since a retry would run out
+// of time too: the queue drops the request, and a collector that can scan the
+// OS packages of its target alone, as the host one, does so from then on.
+func (s *Scanner) handleScanResult(scanResult *sbom.ScanResult, collector collectors.Collector, request sbom.ScanRequest, errorType string, osFallback bool) {
 	if scanResult == nil {
 		telemetry.SBOMFailures.Inc(request.Collector(), request.Type(), "nil_scan_result")
 		log.Errorf("nil scan result for '%s'", request.ID())
@@ -417,6 +418,9 @@ func (s *Scanner) handleScanResult(scanResult *sbom.ScanResult, request sbom.Sca
 	if osFallback {
 		if sbom.IsOSFallbackAfterTimeout(scanResult.Report) {
 			telemetry.SBOMOSFallbacks.Inc(request.Collector(), request.Type(), "timeout")
+			if c, ok := collector.(collectors.OSOnlyScanner); ok {
+				c.ScanOSOnly()
+			}
 		} else {
 			telemetry.SBOMOSFallbacks.Inc(request.Collector(), request.Type(), "error")
 			s.scanQueue.AddRateLimited(request)

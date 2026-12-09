@@ -92,8 +92,21 @@ func getDefaultArtifactOption(scanOptions sbom.ScanOptions) artifact.Option {
 // reserve. When it fails or runs out of its own time, scanWithOSFallback runs
 // scan again with the OS analyzers alone until the deadline, so target still
 // gets its OS packages. With the reserve or less left, as in a flare, the
-// application scan and the OS scan get half of that time each.
+// application scan and the OS scan get half of that time each. With
+// scanOptions.AfterTimeout, it scans the OS packages alone and reports them
+// as the fallback of a timeout.
 func scanWithOSFallback(ctx context.Context, target string, scanOptions sbom.ScanOptions, scan func(context.Context, artifact.Option) (*types.Report, error)) (report *types.Report, fb fallback, err error) {
+	if scanOptions.AfterTimeout && !scanOptions.OSOnly() {
+		osOptions := scanOptions
+		osOptions.Analyzers = []string{OSAnalyzers}
+		osOptions.AfterTimeout = false
+		report, _, err = scanWithOSFallback(ctx, target, osOptions, scan)
+		if err != nil {
+			return report, noFallback, err
+		}
+		return report, timeoutFallback, nil
+	}
+
 	deadline, ok := ctx.Deadline()
 	if !ok {
 		report, err = scan(ctx, getDefaultArtifactOption(scanOptions))
