@@ -62,6 +62,9 @@ func (w *workloadmeta) start(ctx context.Context) {
 				telemetry.PendingEventBundles.Dec()
 				w.handleEvents(evs)
 
+			case source := <-w.unexpectedSourceCh:
+				w.stopExpectingSource(source)
+
 			case <-ctx.Done():
 				err := health.Deregister()
 				if err != nil {
@@ -762,20 +765,9 @@ func (w *workloadmeta) startCandidatesWithRetry(ctx context.Context) error {
 }
 
 func (w *workloadmeta) startCandidates(ctx context.Context) bool {
-	done, failed := w.tryStartCandidates(ctx)
-	for _, id := range failed {
-		if source, ok := collectorSources[id]; ok {
-			w.stopExpectingSource(source)
-		}
-	}
-	return done
-}
-
-func (w *workloadmeta) tryStartCandidates(ctx context.Context) (bool, []string) {
 	w.collectorMut.Lock()
 	defer w.collectorMut.Unlock()
 
-	var failed []string
 	for id, c := range w.candidates {
 		err := c.Start(ctx, w)
 
@@ -800,7 +792,9 @@ func (w *workloadmeta) tryStartCandidates(ctx context.Context) (bool, []string) 
 			})
 		} else {
 			w.log.Infof("workloadmeta collector %q could not start. error: %s", id, err)
-			failed = append(failed, id)
+			if source, ok := collectorSources[id]; ok {
+				w.unexpectedSourceCh <- source
+			}
 		}
 
 		// Remove non-retriable and successfully started collectors
@@ -811,11 +805,12 @@ func (w *workloadmeta) tryStartCandidates(ctx context.Context) (bool, []string) 
 	if w.collectorsInitialized == wmdef.CollectorsNotStarted {
 		w.collectorsInitialized = wmdef.CollectorsStarting
 	}
-	return len(w.candidates) == 0, failed
+	return len(w.candidates) == 0
 }
 
 // stopExpectingSource removes a source from the expected sources and notifies
 // subscribers about the cached entities that become complete as a result.
+// It must run on the event loop, like handleEvents.
 func (w *workloadmeta) stopExpectingSource(source wmdef.Source) {
 	w.storeMut.Lock()
 	w.subscribersMut.Lock()
