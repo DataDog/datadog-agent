@@ -139,6 +139,14 @@ BPF_HASH_MAP(tls_enhanced_tags, conn_tuple_t, tls_info_wrapper_t, 0)
 // connection closes.
 BPF_HASH_MAP(tls_hello_continuation, conn_tuple_t, tls_hello_continuation_t, 1024)
 
+// QUIC Initial datagrams for userspace to decrypt (CLASSIFICATION_QUIC_PROG)
+BPF_PERF_EVENT_ARRAY_MAP(quic_initial_events, __u32)
+
+// Per-flow count of QUIC Initial datagrams copied to userspace, keyed like tls_enhanced_tags
+BPF_HASH_MAP(quic_flow_budget, conn_tuple_t, quic_flow_budget_t, 4096)
+
+BPF_PERCPU_ARRAY_MAP(quic_rate_limit, quic_rate_limit_t, 1)
+
 // Map to store telemetry for TCP failures [code -> count]
 BPF_HASH_MAP(tcp_failure_telemetry, int, __u64, 1024)
 

@@ -1,0 +1,202 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2026-present Datadog, Inc.
+
+package quic
+
+import (
+	"bytes"
+	"time"
+
+	"github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
+)
+
+// minClientInitial is the smallest datagram a client may send an Initial in (RFC 9000 Section 14.1)
+const minClientInitial = 1200
+
+type flow struct {
+	clientIsSaddr bool
+	keyDCID       []byte // the client's first DCID, or the DCID it used after a Retry
+	retryPending  bool
+	keys          map[uint32][2]*initialKeys // client and server keys for each version seen
+	client        cryptoStream
+	server        cryptoStream
+	tags          tls.Tags
+	sawClient     bool
+	lastSeen      time.Time
+}
+
+// Result is what a datagram added to its flow's tags.
+type Result struct {
+	// Tags holds every tag read so far. It is only meaningful when Updated is set.
+	Tags tls.Tags
+	// Updated is set when the datagram added a tag.
+	Updated bool
+	// Done is set once the ServerHello was read, after which the flow is forgotten.
+	Done bool
+}
+
+// Tracker reads the TLS handshake of QUIC flows from their Initial datagrams. It is not safe for concurrent use.
+type Tracker[K comparable] struct {
+	flows    map[K]*flow
+	maxFlows int
+	idle     time.Duration
+}
+
+// NewTracker returns a Tracker that follows at most maxFlows handshakes at once and forgets one idle for longer than
+// idle.
+func NewTracker[K comparable](maxFlows int, idle time.Duration) *Tracker[K] {
+	return &Tracker[K]{flows: make(map[K]*flow), maxFlows: maxFlows, idle: idle}
+}
+
+// Len returns the number of handshakes in progress.
+func (t *Tracker[K]) Len() int {
+	return len(t.flows)
+}
+
+// Expire forgets the flows that have been idle for longer than the tracker's idle timeout.
+func (t *Tracker[K]) Expire(now time.Time) {
+	for k, f := range t.flows {
+		if now.Sub(f.lastSeen) > t.idle {
+			delete(t.flows, k)
+		}
+	}
+}
+
+// Datagram processes one UDP payload of the flow key. fromSaddr reports whether it was sent by the side the key
+// calls the source.
+func (t *Tracker[K]) Datagram(key K, fromSaddr bool, payload []byte, now time.Time) Result {
+	h, rest, err := parseLongHeader(payload)
+	if err != nil {
+		return Result{}
+	}
+	f := t.flows[key]
+	if f == nil {
+		if h.typ != packetInitial || payload[0]&0x40 == 0 || len(payload) < minClientInitial || len(t.flows) >= t.maxFlows {
+			return Result{}
+		}
+		f = &flow{clientIsSaddr: fromSaddr, keys: make(map[uint32][2]*initialKeys)}
+		t.flows[key] = f
+	}
+	f.lastSeen = now
+	fromClient := fromSaddr == f.clientIsSaddr
+
+	var res Result
+	for h != nil {
+		if f.packet(fromClient, h, &res) {
+			delete(t.flows, key)
+			res.Done = true
+			break
+		}
+		if len(rest) == 0 || rest[0]&0x80 == 0 {
+			break
+		}
+		if h, rest, err = parseLongHeader(rest); err != nil {
+			break
+		}
+	}
+	res.Tags = f.tags
+	return res
+}
+
+// packet handles one long-header packet and reports whether the handshake tags are complete.
+func (f *flow) packet(fromClient bool, h *longHeader, res *Result) bool {
+	switch h.typ {
+	case packetRetry:
+		if !fromClient {
+			f.retryPending = true
+		}
+		return false
+	case packetInitial:
+	default:
+		return false // Handshake and 0-RTT packets need the handshake's own keys
+	}
+
+	if fromClient && (f.keyDCID == nil || (f.retryPending && len(h.token) > 0 && !bytes.Equal(h.dcid, f.keyDCID))) {
+		// after a Retry the client starts over with the Retry's connection ID
+		if f.keyDCID != nil {
+			f.client, f.server = cryptoStream{}, cryptoStream{}
+			clear(f.keys)
+		}
+		f.keyDCID = append([]byte(nil), h.dcid...)
+		f.retryPending = false
+	}
+	if f.keyDCID == nil {
+		return false
+	}
+
+	keys, ok := f.keys[h.version]
+	if !ok {
+		c, s, err := deriveInitialKeys(h.version, f.keyDCID)
+		if err != nil {
+			return false
+		}
+		keys = [2]*initialKeys{c, s}
+		f.keys[h.version] = keys
+	}
+	k := keys[1]
+	if fromClient {
+		k = keys[0]
+	}
+	payload, err := h.decrypt(k)
+	if err != nil {
+		return false
+	}
+	frames, _ := cryptoFrames(payload)
+
+	if fromClient {
+		f.client.add(frames)
+		if f.sawClient {
+			return false
+		}
+		for _, m := range f.client.messages() {
+			if m.typ != handshakeClientHello {
+				continue
+			}
+			ch, err := parseClientHello(m.body)
+			if err != nil {
+				return false
+			}
+			f.sawClient = true
+			f.tags.OfferedVersions = offeredVersions(ch.offeredVersions)
+			res.Updated = true
+			break
+		}
+		return false
+	}
+
+	f.server.add(frames)
+	for _, m := range f.server.messages() {
+		if m.typ != handshakeServerHello {
+			continue
+		}
+		sh, err := parseServerHello(m.body)
+		if err != nil || sh.isHRR {
+			continue
+		}
+		f.tags.ChosenVersion = sh.version
+		f.tags.CipherSuite = sh.cipher
+		f.tags.KeyExchangeGroup = sh.group
+		res.Updated = true
+		return true
+	}
+	return false
+}
+
+func offeredVersions(versions []uint16) uint8 {
+	var mask uint8
+	for _, v := range versions {
+		switch v {
+		case 0x0301:
+			mask |= tls.OfferedTLSVersion10
+		case 0x0302:
+			mask |= tls.OfferedTLSVersion11
+		case 0x0303:
+			mask |= tls.OfferedTLSVersion12
+		case 0x0304:
+			mask |= tls.OfferedTLSVersion13
+		}
+	}
+	return mask
+}

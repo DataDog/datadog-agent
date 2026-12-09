@@ -36,6 +36,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network/config"
 	netebpf "github.com/DataDog/datadog-agent/pkg/network/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/network/ebpf/probes"
+	"github.com/DataDog/datadog-agent/pkg/network/protocols/quic"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/fentry"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/kprobe"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/sk"
@@ -143,6 +144,8 @@ type ebpfTracer struct {
 	ongoingConnectCleaner *ddebpf.MapCleaner[netebpf.SkpConn, netebpf.PidTs]
 	// periodically clean the enhanced TLS tags map
 	TLSTagsCleaner *ddebpf.MapCleaner[netebpf.ConnTuple, netebpf.TLSTagsWrapper]
+
+	quicMonitor *quic.Monitor
 
 	removeTuple *netebpf.ConnTuple
 
@@ -378,6 +381,12 @@ func newEbpfTracer(config *config.Config, _ telemetryComponent.Component, opts o
 
 	tr.setupMapCleaners(m.Manager)
 
+	if tracerType != TracerTypeSK && quic.Supported(config) {
+		if tr.quicMonitor, err = quic.NewMonitor(m.Manager); err != nil {
+			log.Warnf("QUIC TLS tags disabled: %s", err)
+		}
+	}
+
 	if tracerType == TracerTypeSK {
 		var ok bool
 		tr.socketDumpIter, ok = m.Manager.GetProbe(manager.ProbeIdentificationPair{
@@ -542,6 +551,10 @@ func (t *ebpfTracer) Start(callback func(*network.ConnectionStats)) (err error) 
 
 	ddebpf.AddProbeFDMappings(t.m.Manager)
 
+	if t.quicMonitor != nil {
+		t.quicMonitor.Start()
+	}
+
 	return nil
 }
 
@@ -586,6 +599,7 @@ func (t *ebpfTracer) Stop() {
 		t.closeConsumer.Stop()
 		t.ongoingConnectCleaner.Stop()
 		t.TLSTagsCleaner.Stop()
+		t.quicMonitor.Stop()
 		if t.closeTracer != nil {
 			t.closeTracer()
 		}

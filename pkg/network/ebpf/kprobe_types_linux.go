@@ -122,6 +122,18 @@ type TLSTagsWrapper struct {
 	Updated uint64
 	Info    TLSTags
 }
+type QUICFlowBudget struct {
+	Updated uint64
+	Count   uint32
+	X_pad   uint32
+}
+type QUICInitialEvent struct {
+	Tup      ConnTuple
+	Data_off uint32
+	Len      uint32
+	Flipped  uint8
+	X_pad    [7]uint8
+}
 type CertItem struct {
 	Timestamp uint64
 	Serial    CertSerial
@@ -168,6 +180,8 @@ const (
 
 const SizeofConn = 0xa0
 
+const SizeofQUICInitialEvent = 0x40
+
 type ClassificationProgram = uint32
 type ClassificationTLSProgram = uint32
 
@@ -175,6 +189,7 @@ const (
 	ClassificationTLSClient            ClassificationTLSProgram = 0x0
 	ClassificationTLSServer            ClassificationTLSProgram = 0x1
 	ClassificationTLSHelloContinuation ClassificationTLSProgram = 0x4
+	ClassificationQUIC                 ClassificationTLSProgram = 0x6
 	ClassificationQueues               ClassificationProgram    = 0x2
 	ClassificationDBs                  ClassificationProgram    = 0x3
 	ClassificationGRPC                 ClassificationProgram    = 0x5

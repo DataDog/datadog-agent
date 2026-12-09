@@ -1,0 +1,353 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2026-present Datadog, Inc.
+
+// Package quic reads the TLS handshake of QUIC connections from their Initial packets, whose keys are derived from
+// a value sent in the clear (RFC 9001 Section 5.2), and turns it into the same TLS tags the TCP classifier produces.
+package quic
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hkdf"
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"fmt"
+)
+
+const (
+	versionV1 uint32 = 0x00000001
+	versionV2 uint32 = 0x6b3343cf
+)
+
+// Version-independent packet types; v2 puts them on the wire in a different order (RFC 9369 Section 3.2)
+const (
+	packetInitial   uint8 = 0
+	packetZeroRTT   uint8 = 1
+	packetHandshake uint8 = 2
+	packetRetry     uint8 = 3
+)
+
+// Initial salts: RFC 9001 Section 5.2 (v1) and RFC 9369 Section 3.3.1 (v2)
+var (
+	saltV1 = []byte{0x38, 0x76, 0x2c, 0xf7, 0xf5, 0x59, 0x34, 0xb3, 0x4d, 0x17, 0x9a, 0xe6, 0xa4, 0xc8, 0x0c, 0xad, 0xcc, 0xbb, 0x7f, 0x0a}
+	saltV2 = []byte{0x0d, 0xed, 0xe3, 0xde, 0xf7, 0x00, 0xa6, 0xdb, 0x81, 0x93, 0x81, 0xbe, 0x6e, 0x26, 0x9d, 0xcb, 0xf9, 0xbd, 0x2e, 0xd9}
+)
+
+type initialKeys struct {
+	aead cipher.AEAD
+	iv   []byte
+	hp   cipher.Block
+}
+
+func hkdfExpandLabel(secret []byte, label string, length int) ([]byte, error) {
+	full := "tls13 " + label
+	info := make([]byte, 0, 4+len(full))
+	info = binary.BigEndian.AppendUint16(info, uint16(length))
+	info = append(info, byte(len(full)))
+	info = append(info, full...)
+	info = append(info, 0) // empty context
+	return hkdf.Expand(sha256.New, secret, string(info), length)
+}
+
+// deriveInitialKeys returns the client and server Initial keys for a connection whose client chose dcid as its first
+// Destination Connection ID.
+func deriveInitialKeys(version uint32, dcid []byte) (client, server *initialKeys, err error) {
+	salt, prefix := saltV1, "quic "
+	switch version {
+	case versionV1:
+	case versionV2:
+		salt, prefix = saltV2, "quicv2 "
+	default:
+		return nil, nil, fmt.Errorf("unsupported QUIC version %#x", version)
+	}
+	initial, err := hkdf.Extract(sha256.New, dcid, salt)
+	if err != nil {
+		return nil, nil, err
+	}
+	if client, err = newInitialKeys(initial, "client in", prefix); err != nil {
+		return nil, nil, err
+	}
+	if server, err = newInitialKeys(initial, "server in", prefix); err != nil {
+		return nil, nil, err
+	}
+	return client, server, nil
+}
+
+func newInitialKeys(initial []byte, label, prefix string) (*initialKeys, error) {
+	key, iv, hpKey, err := initialKeyMaterial(initial, label, prefix)
+	if err != nil {
+		return nil, err
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	hp, err := aes.NewCipher(hpKey)
+	if err != nil {
+		return nil, err
+	}
+	return &initialKeys{aead: aead, iv: iv, hp: hp}, nil
+}
+
+func initialKeyMaterial(initial []byte, label, prefix string) (key, iv, hp []byte, err error) {
+	secret, err := hkdfExpandLabel(initial, label, 32)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if key, err = hkdfExpandLabel(secret, prefix+"key", 16); err != nil {
+		return nil, nil, nil, err
+	}
+	if iv, err = hkdfExpandLabel(secret, prefix+"iv", 12); err != nil {
+		return nil, nil, nil, err
+	}
+	if hp, err = hkdfExpandLabel(secret, prefix+"hp", 16); err != nil {
+		return nil, nil, nil, err
+	}
+	return key, iv, hp, nil
+}
+
+// longHeader is a parsed QUIC long-header packet whose payload is still protected.
+type longHeader struct {
+	version  uint32
+	typ      uint8
+	dcid     []byte
+	scid     []byte
+	token    []byte
+	pnOffset int
+	packet   []byte // this packet only, without any coalesced packets after it
+}
+
+var errNotLongHeader = errors.New("not a long-header packet")
+
+func readVarint(b []byte) (uint64, int, bool) {
+	if len(b) == 0 {
+		return 0, 0, false
+	}
+	n := 1 << (b[0] >> 6)
+	if len(b) < n {
+		return 0, 0, false
+	}
+	v := uint64(b[0] & 0x3f)
+	for i := 1; i < n; i++ {
+		v = v<<8 | uint64(b[i])
+	}
+	return v, n, true
+}
+
+func packetType(version uint32, bits uint8) uint8 {
+	if version == versionV2 {
+		return (bits + 3) % 4
+	}
+	return bits
+}
+
+// parseLongHeader parses the first packet in a datagram and returns it with whatever is coalesced after it.
+func parseLongHeader(datagram []byte) (*longHeader, []byte, error) {
+	if len(datagram) < 7 || datagram[0]&0x80 == 0 {
+		return nil, nil, errNotLongHeader
+	}
+	h := &longHeader{version: binary.BigEndian.Uint32(datagram[1:5])}
+	if h.version != versionV1 && h.version != versionV2 {
+		return nil, nil, fmt.Errorf("unsupported QUIC version %#x", h.version)
+	}
+	h.typ = packetType(h.version, (datagram[0]>>4)&0x3)
+	off := 5
+	dl := int(datagram[off])
+	off++
+	if dl > 20 || off+dl+1 > len(datagram) {
+		return nil, nil, errors.New("bad dcid")
+	}
+	h.dcid = datagram[off : off+dl]
+	off += dl
+	sl := int(datagram[off])
+	off++
+	if sl > 20 || off+sl > len(datagram) {
+		return nil, nil, errors.New("bad scid")
+	}
+	h.scid = datagram[off : off+sl]
+	off += sl
+	if h.typ == packetRetry {
+		// the token runs to the 16-byte integrity tag
+		if len(datagram) < off+16 {
+			return nil, nil, errors.New("short retry")
+		}
+		h.token = datagram[off : len(datagram)-16]
+		h.packet = datagram
+		return h, nil, nil
+	}
+	if h.typ == packetInitial {
+		tl, n, ok := readVarint(datagram[off:])
+		if !ok || tl > uint64(len(datagram)) || off+n+int(tl) > len(datagram) {
+			return nil, nil, errors.New("bad token")
+		}
+		off += n
+		h.token = datagram[off : off+int(tl)]
+		off += int(tl)
+	}
+	length, n, ok := readVarint(datagram[off:])
+	if !ok || length > uint64(len(datagram)) {
+		return nil, nil, errors.New("bad length")
+	}
+	off += n
+	end := off + int(length)
+	if end > len(datagram) {
+		return nil, nil, fmt.Errorf("length %d past datagram end", length)
+	}
+	h.pnOffset = off
+	h.packet = datagram[:end]
+	return h, datagram[end:], nil
+}
+
+// decrypt removes header protection and decrypts h with keys, returning its frames.
+func (h *longHeader) decrypt(keys *initialKeys) ([]byte, error) {
+	pkt := append([]byte(nil), h.packet...)
+	sampleOff := h.pnOffset + 4
+	if sampleOff+16 > len(pkt) {
+		return nil, errors.New("packet too short to sample")
+	}
+	var mask [16]byte
+	keys.hp.Encrypt(mask[:], pkt[sampleOff:sampleOff+16])
+	pkt[0] ^= mask[0] & 0x0f
+	pnLen := int(pkt[0]&0x03) + 1
+	var pn uint64
+	for i := 0; i < pnLen; i++ {
+		pkt[h.pnOffset+i] ^= mask[1+i]
+		pn = pn<<8 | uint64(pkt[h.pnOffset+i])
+	}
+	nonce := append([]byte(nil), keys.iv...)
+	for i := 0; i < 8; i++ {
+		nonce[len(nonce)-1-i] ^= byte(pn >> (8 * i))
+	}
+	hdr := pkt[:h.pnOffset+pnLen]
+	return keys.aead.Open(nil, nonce, pkt[h.pnOffset+pnLen:], hdr)
+}
+
+// cryptoFrame is the data of one CRYPTO frame at its offset in the handshake stream.
+type cryptoFrame struct {
+	offset uint64
+	data   []byte
+}
+
+// cryptoFrames returns the CRYPTO frames in a decrypted Initial payload.
+func cryptoFrames(payload []byte) ([]cryptoFrame, error) {
+	var out []cryptoFrame
+	for i := 0; i < len(payload); {
+		typ, n, ok := readVarint(payload[i:])
+		if !ok {
+			return out, errors.New("bad frame type")
+		}
+		i += n
+		switch typ {
+		case 0x00, 0x01: // PADDING, PING
+		case 0x02, 0x03: // ACK, ACK with ECN counts
+			// largest acknowledged, delay, range count, first range, then a gap and length per range
+			fields := 4
+			for k := 0; k < fields; k++ {
+				v, n, ok := readVarint(payload[i:])
+				if !ok {
+					return out, errors.New("bad ack")
+				}
+				i += n
+				if k == 2 {
+					if v > uint64(len(payload)) {
+						return out, errors.New("bad ack range count")
+					}
+					fields += 2 * int(v)
+				}
+			}
+			if typ == 0x03 {
+				for k := 0; k < 3; k++ {
+					_, n, ok := readVarint(payload[i:])
+					if !ok {
+						return out, errors.New("bad ack ecn")
+					}
+					i += n
+				}
+			}
+		case 0x06: // CRYPTO
+			offset, n, ok := readVarint(payload[i:])
+			if !ok {
+				return out, errors.New("bad crypto offset")
+			}
+			i += n
+			length, n, ok := readVarint(payload[i:])
+			if !ok || length > uint64(len(payload)) || i+n+int(length) > len(payload) {
+				return out, errors.New("bad crypto length")
+			}
+			i += n
+			out = append(out, cryptoFrame{offset: offset, data: payload[i : i+int(length)]})
+			i += int(length)
+		case 0x1c, 0x1d: // CONNECTION_CLOSE ends the packet's useful content
+			return out, nil
+		default:
+			return out, fmt.Errorf("unexpected frame type %#x in Initial", typ)
+		}
+	}
+	return out, nil
+}
+
+// maxCryptoStream bounds how much handshake data is kept per direction. A post-quantum ClientHello fits in a few KB.
+const maxCryptoStream = 16 * 1024
+
+// cryptoStream reassembles a direction's CRYPTO data by offset.
+type cryptoStream struct {
+	buf    []byte
+	filled []bool
+}
+
+func (s *cryptoStream) add(frames []cryptoFrame) {
+	for _, f := range frames {
+		if f.offset >= maxCryptoStream {
+			continue
+		}
+		end := f.offset + uint64(len(f.data))
+		if end > maxCryptoStream {
+			end = maxCryptoStream
+		}
+		if int(end) > len(s.buf) {
+			s.buf = append(s.buf, make([]byte, int(end)-len(s.buf))...)
+			s.filled = append(s.filled, make([]bool, int(end)-len(s.filled))...)
+		}
+		copy(s.buf[f.offset:end], f.data)
+		for i := f.offset; i < end; i++ {
+			s.filled[i] = true
+		}
+	}
+}
+
+// contiguous returns the bytes available from offset 0 without gaps.
+func (s *cryptoStream) contiguous() []byte {
+	for i, ok := range s.filled {
+		if !ok {
+			return s.buf[:i]
+		}
+	}
+	return s.buf
+}
+
+type handshakeMessage struct {
+	typ  uint8
+	body []byte
+}
+
+// messages returns every complete handshake message available from offset 0.
+func (s *cryptoStream) messages() []handshakeMessage {
+	b := s.contiguous()
+	var out []handshakeMessage
+	for len(b) >= 4 {
+		l := int(b[1])<<16 | int(b[2])<<8 | int(b[3])
+		if len(b) < 4+l {
+			break
+		}
+		out = append(out, handshakeMessage{typ: b[0], body: b[4 : 4+l]})
+		b = b[4+l:]
+	}
+	return out
+}

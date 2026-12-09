@@ -18,6 +18,7 @@
 #include "protocols/grpc/helpers.h"
 #include "protocols/http/classification-helpers.h"
 #include "protocols/http2/helpers.h"
+#include "protocols/quic/quic.h"
 #include "protocols/kafka/kafka-classification.h"
 #include "protocols/mongo/helpers.h"
 #include "protocols/mysql/helpers.h"
@@ -137,8 +138,19 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
         return;
     }
 
+    if (!is_tcp(&skb_tup)) {
+        // A UDP payload that starts like a QUIC long header goes to the QUIC program, which copies a flow's Initials
+        // to userspace. The tail call does nothing when that program isn't loaded.
+        __u8 first = 0;
+        if (!is_payload_empty(&skb_info) && bpf_skb_load_bytes(skb, skb_info.data_off, &first, 1) == 0 &&
+            (first & QUIC_LONG_HEADER_FIXED) == QUIC_LONG_HEADER_FIXED) {
+            bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_QUIC_PROG);
+        }
+        return;
+    }
+
     // We support non empty TCP payloads for classification at the moment.
-    if (!is_tcp(&skb_tup) || is_payload_empty(&skb_info)) {
+    if (is_payload_empty(&skb_info)) {
         return;
     }
 
