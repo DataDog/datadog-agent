@@ -1163,11 +1163,32 @@ func easyjson6151911dDecodeGithubComDataDogDatadogAgentPkgSecurityRulesMonitor1(
 			} else {
 				out.Priority = int(in.Int())
 			}
-		case "event_type":
+		case "event_types":
 			if in.IsNull() {
 				in.Skip()
+				out.EventTypes = nil
 			} else {
-				out.EventType = string(in.String())
+				in.Delim('[')
+				if out.EventTypes == nil {
+					if !in.IsDelim(']') {
+						out.EventTypes = make([]string, 0, 4)
+					} else {
+						out.EventTypes = []string{}
+					}
+				} else {
+					out.EventTypes = (out.EventTypes)[:0]
+				}
+				for !in.IsDelim(']') {
+					var v33 string
+					if in.IsNull() {
+						in.Skip()
+					} else {
+						v33 = string(in.String())
+					}
+					out.EventTypes = append(out.EventTypes, v33)
+					in.WantComma()
+				}
+				in.Delim(']')
 			}
 		case "approvers":
 			if in.IsNull() {
@@ -1175,37 +1196,55 @@ func easyjson6151911dDecodeGithubComDataDogDatadogAgentPkgSecurityRulesMonitor1(
 			} else {
 				in.Delim('{')
 				if !in.IsDelim('}') {
-					out.Approvers = make(rules.Approvers)
+					out.Approvers = make(map[string]rules.Approvers)
 				} else {
 					out.Approvers = nil
 				}
 				for !in.IsDelim('}') {
 					key := string(in.String())
 					in.WantColon()
-					var v33 rules.FilterValues
+					var v34 rules.Approvers
 					if in.IsNull() {
 						in.Skip()
-						v33 = nil
 					} else {
-						in.Delim('[')
-						if v33 == nil {
-							if !in.IsDelim(']') {
-								v33 = make(rules.FilterValues, 0, 1)
-							} else {
-								v33 = rules.FilterValues{}
-							}
+						in.Delim('{')
+						if !in.IsDelim('}') {
+							v34 = make(rules.Approvers)
 						} else {
-							v33 = (v33)[:0]
+							v34 = nil
 						}
-						for !in.IsDelim(']') {
-							var v34 rules.FilterValue
-							easyjson6151911dDecodeGithubComDataDogDatadogAgentPkgSecuritySeclRules3(in, &v34)
-							v33 = append(v33, v34)
+						for !in.IsDelim('}') {
+							key := string(in.String())
+							in.WantColon()
+							var v35 rules.FilterValues
+							if in.IsNull() {
+								in.Skip()
+								v35 = nil
+							} else {
+								in.Delim('[')
+								if v35 == nil {
+									if !in.IsDelim(']') {
+										v35 = make(rules.FilterValues, 0, 1)
+									} else {
+										v35 = rules.FilterValues{}
+									}
+								} else {
+									v35 = (v35)[:0]
+								}
+								for !in.IsDelim(']') {
+									var v36 rules.FilterValue
+									easyjson6151911dDecodeGithubComDataDogDatadogAgentPkgSecuritySeclRules3(in, &v36)
+									v35 = append(v35, v36)
+									in.WantComma()
+								}
+								in.Delim(']')
+							}
+							(v34)[key] = v35
 							in.WantComma()
 						}
-						in.Delim(']')
+						in.Delim('}')
 					}
-					(out.Approvers)[key] = v33
+					(out.Approvers)[key] = v34
 					in.WantComma()
 				}
 				in.Delim('}')
@@ -1264,11 +1303,11 @@ func easyjson6151911dEncodeGithubComDataDogDatadogAgentPkgSecurityRulesMonitor1(
 		out.RawString(prefix)
 		{
 			out.RawByte('[')
-			for v35, v36 := range in.Filters {
-				if v35 > 0 {
+			for v37, v38 := range in.Filters {
+				if v37 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v36))
+				out.String(string(v38))
 			}
 			out.RawByte(']')
 		}
@@ -1278,16 +1317,16 @@ func easyjson6151911dEncodeGithubComDataDogDatadogAgentPkgSecurityRulesMonitor1(
 		out.RawString(prefix)
 		{
 			out.RawByte('{')
-			v37First := true
-			for v37Name, v37Value := range in.Tags {
-				if v37First {
-					v37First = false
+			v39First := true
+			for v39Name, v39Value := range in.Tags {
+				if v39First {
+					v39First = false
 				} else {
 					out.RawByte(',')
 				}
-				out.String(string(v37Name))
+				out.String(string(v39Name))
 				out.RawByte(':')
-				out.String(string(v37Value))
+				out.String(string(v39Value))
 			}
 			out.RawByte('}')
 		}
@@ -1297,11 +1336,11 @@ func easyjson6151911dEncodeGithubComDataDogDatadogAgentPkgSecurityRulesMonitor1(
 		out.RawString(prefix)
 		{
 			out.RawByte('[')
-			for v38, v39 := range in.ProductTags {
-				if v38 > 0 {
+			for v40, v41 := range in.ProductTags {
+				if v40 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v39))
+				out.String(string(v41))
 			}
 			out.RawByte(']')
 		}
@@ -1311,11 +1350,11 @@ func easyjson6151911dEncodeGithubComDataDogDatadogAgentPkgSecurityRulesMonitor1(
 		out.RawString(prefix)
 		{
 			out.RawByte('[')
-			for v40, v41 := range in.Actions {
-				if v40 > 0 {
+			for v42, v43 := range in.Actions {
+				if v42 > 0 {
 					out.RawByte(',')
 				}
-				(v41).MarshalEasyJSON(out)
+				(v43).MarshalEasyJSON(out)
 			}
 			out.RawByte(']')
 		}
@@ -1325,14 +1364,14 @@ func easyjson6151911dEncodeGithubComDataDogDatadogAgentPkgSecurityRulesMonitor1(
 		out.RawString(prefix)
 		{
 			out.RawByte('[')
-			for v42, v43 := range in.ModifiedBy {
-				if v42 > 0 {
+			for v44, v45 := range in.ModifiedBy {
+				if v44 > 0 {
 					out.RawByte(',')
 				}
-				if v43 == nil {
+				if v45 == nil {
 					out.RawString("null")
 				} else {
-					easyjson6151911dEncodeGithubComDataDogDatadogAgentPkgSecurityRulesMonitor2(out, *v43)
+					easyjson6151911dEncodeGithubComDataDogDatadogAgentPkgSecurityRulesMonitor2(out, *v45)
 				}
 			}
 			out.RawByte(']')
@@ -1343,36 +1382,61 @@ func easyjson6151911dEncodeGithubComDataDogDatadogAgentPkgSecurityRulesMonitor1(
 		out.RawString(prefix)
 		out.Int(int(in.Priority))
 	}
-	if in.EventType != "" {
-		const prefix string = ",\"event_type\":"
+	if len(in.EventTypes) != 0 {
+		const prefix string = ",\"event_types\":"
 		out.RawString(prefix)
-		out.String(string(in.EventType))
+		{
+			out.RawByte('[')
+			for v46, v47 := range in.EventTypes {
+				if v46 > 0 {
+					out.RawByte(',')
+				}
+				out.String(string(v47))
+			}
+			out.RawByte(']')
+		}
 	}
 	if len(in.Approvers) != 0 {
 		const prefix string = ",\"approvers\":"
 		out.RawString(prefix)
 		{
 			out.RawByte('{')
-			v44First := true
-			for v44Name, v44Value := range in.Approvers {
-				if v44First {
-					v44First = false
+			v48First := true
+			for v48Name, v48Value := range in.Approvers {
+				if v48First {
+					v48First = false
 				} else {
 					out.RawByte(',')
 				}
-				out.String(string(v44Name))
+				out.String(string(v48Name))
 				out.RawByte(':')
-				if v44Value == nil && (out.Flags&jwriter.NilSliceAsEmpty) == 0 {
-					out.RawString("null")
+				if v48Value == nil && (out.Flags&jwriter.NilMapAsEmpty) == 0 {
+					out.RawString(`null`)
 				} else {
-					out.RawByte('[')
-					for v45, v46 := range v44Value {
-						if v45 > 0 {
+					out.RawByte('{')
+					v49First := true
+					for v49Name, v49Value := range v48Value {
+						if v49First {
+							v49First = false
+						} else {
 							out.RawByte(',')
 						}
-						out.Raw((v46).MarshalJSON())
+						out.String(string(v49Name))
+						out.RawByte(':')
+						if v49Value == nil && (out.Flags&jwriter.NilSliceAsEmpty) == 0 {
+							out.RawString("null")
+						} else {
+							out.RawByte('[')
+							for v50, v51 := range v49Value {
+								if v50 > 0 {
+									out.RawByte(',')
+								}
+								out.Raw((v51).MarshalJSON())
+							}
+							out.RawByte(']')
+						}
 					}
-					out.RawByte(']')
+					out.RawByte('}')
 				}
 			}
 			out.RawByte('}')
@@ -2040,21 +2104,21 @@ func easyjson6151911dDecodeGithubComDataDogDatadogAgentPkgSecurityRulesMonitor6(
 					out.Rules = (out.Rules)[:0]
 				}
 				for !in.IsDelim(']') {
-					var v47 *RuleState
+					var v52 *RuleState
 					if in.IsNull() {
 						in.Skip()
-						v47 = nil
+						v52 = nil
 					} else {
-						if v47 == nil {
-							v47 = new(RuleState)
+						if v52 == nil {
+							v52 = new(RuleState)
 						}
 						if in.IsNull() {
 							in.Skip()
 						} else {
-							(*v47).UnmarshalEasyJSON(in)
+							(*v52).UnmarshalEasyJSON(in)
 						}
 					}
-					out.Rules = append(out.Rules, v47)
+					out.Rules = append(out.Rules, v52)
 					in.WantComma()
 				}
 				in.Delim(']')
@@ -2118,14 +2182,14 @@ func easyjson6151911dEncodeGithubComDataDogDatadogAgentPkgSecurityRulesMonitor6(
 		out.RawString(prefix)
 		{
 			out.RawByte('[')
-			for v48, v49 := range in.Rules {
-				if v48 > 0 {
+			for v53, v54 := range in.Rules {
+				if v53 > 0 {
 					out.RawByte(',')
 				}
-				if v49 == nil {
+				if v54 == nil {
 					out.RawString("null")
 				} else {
-					(*v49).MarshalEasyJSON(out)
+					(*v54).MarshalEasyJSON(out)
 				}
 			}
 			out.RawByte(']')
