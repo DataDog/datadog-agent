@@ -19,6 +19,18 @@ facts. Existing facts are reused without fetching Go's release index; adding a
 compiler fetches its metadata once and records the new pins. Commit the lockfile
 changes alongside a matrix update.
 
+Fixtures are native `go_binary` targets. The matrix selects registered SDKs by
+`@rules_go//go/toolchain:sdk_name` and uses `go_cross_binary` for Linux amd64 and
+arm64. Only the fixture dependency graph is transitioned: the Agent keeps its
+usual compiler. Fixture builds stay optimized, unstripped, and cgo-free, with the
+`test,bpf` build tags, regardless of the inspecting test's debug/race settings.
+A small staging rule preserves the existing binary paths; it does not run `go`.
+
+The applications' own `go.mod` and `go.sum` feed an isolated Gazelle `go_deps`
+usage. The fixture targets and their dependencies therefore retain their pinned
+versions instead of inheriting the Agent's newer dependencies. No pre-downloaded
+module-cache archive or custom Go compiler wrapper is used.
+
 Invoke and KMT both call the Bazel builder and copy its outputs into their usual
 `pkg/dyninst/testprogs/binaries/arch=...,toolchain=.../` directories. There is no
 separate Python matrix reader or Ninja fixture builder. The Go compatibility test

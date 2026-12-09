@@ -98,7 +98,7 @@ func TestModuleMetadataCompatibility(t *testing.T) {
 				}
 				info, err := buildinfo.ReadFile(binaryPath)
 				require.NoError(t, err)
-				t.Logf("fixture compiler: %s", info.GoVersion)
+				require.Equal(t, toolchain.Version, info.GoVersion, "fixture must use its requested compiler")
 				obj, err := object.OpenElfFileWithDwarf(binaryPath)
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, obj.Close()) })

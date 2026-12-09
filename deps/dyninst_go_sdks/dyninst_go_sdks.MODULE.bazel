@@ -1,12 +1,4 @@
-"""Pinned Go SDKs for building Linux dyninst fixtures; versions live in toolchains.json."""
-
-dyninst_progs_gomodcache = use_repo_rule("//deps/dyninst_go_sdks:gomodcache.bzl", "dyninst_progs_gomodcache")
-
-dyninst_progs_gomodcache(
-    name = "dyninst_testprogs_gomodcache",
-    go_mod = "//pkg/dyninst/testprogs/progs:go.mod",
-    go_sum = "//pkg/dyninst/testprogs/progs:go.sum",
-)
+"""Pinned, named Go toolchains and separate module dependencies for dyninst fixtures."""
 
 dyninst_go_sdks = use_extension("//deps/dyninst_go_sdks:extension.bzl", "dyninst_go_sdks")
 use_repo(dyninst_go_sdks, "dyninst_go_sdks")
@@ -15,4 +7,19 @@ use_repo(dyninst_go_sdks, "dyninst_go_sdks")
 inject_repo(
     dyninst_go_sdks,
     io_bazel_rules_go = "rules_go",
+)
+
+# These toolchains match only an explicit fixture SDK name, never the Agent's
+# default SDK selection (including the exec configuration of build tools).
+register_toolchains("@dyninst_go_sdks//:all")
+
+# These applications deliberately keep their older dependency graph so that the
+# oldest fixture compiler need not build the Agent's current dependencies.
+dyninst_go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps", isolate = True)
+dyninst_go_deps.from_file(go_mod = "//pkg/dyninst/testprogs/progs:go.mod")
+use_repo(
+    dyninst_go_deps,
+    dyninst_com_github_datadog_dd_trace_go_contrib_net_http_v2 = "com_github_datadog_dd_trace_go_contrib_net_http_v2",
+    dyninst_com_github_datadog_dd_trace_go_v2 = "com_github_datadog_dd_trace_go_v2",
+    dyninst_in_gopkg_datadog_dd_trace_go_v1 = "in_gopkg_datadog_dd_trace_go_v1",
 )

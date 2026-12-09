@@ -1,7 +1,5 @@
-"""Derive the dyninst fixture matrix and pinned SDK downloads from one manifest."""
+"""Derive the dyninst fixture matrix and named, pinned Go toolchains from one manifest."""
 
-# As in //bazel/rules/msgo:extension.bzl, only download SDKs; do not register
-# Agent Go toolchains or create unused toolchain repositories.
 load("@rules_go//go/private:sdk.bzl", "fetch_sdks_by_version", "go_download_sdk_rule")  # buildifier: disable=bzl-visibility
 load(":toolchains.bzl", "parse_toolchains", "select_toolchains")
 
@@ -9,41 +7,47 @@ _MANIFEST = Label("//pkg/dyninst/testprogs:toolchains.json")
 _HOST_PLATFORMS = ["linux_amd64", "linux_arm64", "darwin_amd64", "darwin_arm64"]
 
 def _matrix_repo_impl(rctx):
-    # The SDK repos and this hub share the extension's repository mapping.
-    aliases = ["package(default_visibility = [\"//visibility:public\"])\n"]
-    for platform in _HOST_PLATFORMS:
-        goos, goarch = platform.split("_")
-        aliases.append("""config_setting(
-    name = {name},
-    constraint_values = [{os}, {cpu}],
-)
-""".format(
-            name = repr(platform),
-            os = repr("@platforms//os:" + ("macos" if goos == "darwin" else goos)),
-            cpu = repr("@platforms//cpu:" + ("aarch64" if goarch == "arm64" else "x86_64")),
-        ))
+    build = ["""package(default_visibility = ["//visibility:public"])
+
+exports_files(["toolchains.json"])
+"""]
     toolchains = []
     for version in rctx.attr.versions:
         key = version.replace(".", "_")
-        toolchains.append("struct(version = {version}, key = {key}, go_bin = Label({bin}), go_sdk_files = Label({files}))".format(
+        sdk_name = "dyninst_" + key
+        toolchains.append("struct(version = {version}, key = {key}, sdk_name = {sdk_name})".format(
             version = repr(version),
             key = repr(key),
-            bin = repr(":" + key + "_bin"),
-            files = repr(":" + key + "_files"),
+            sdk_name = repr(sdk_name),
         ))
-        for suffix, target in [("bin", "bin/go"), ("files", "files")]:
-            actual = {
-                ":" + platform: "@dyninst_go_sdk_{}_{}//:{}".format(key, platform, target)
-                for platform in _HOST_PLATFORMS
-            }
-            aliases.append("""alias(
+
+        # Unlike declare_bazel_toolchains, never match an empty sdk_name: these
+        # SDKs must not become fallback compilers for the Agent or build tools.
+        build.append("""config_setting(
     name = {name},
-    actual = select({actual}, no_match_error = "dyninst Go SDKs require Linux or macOS on x86_64 or arm64"),
-    tags = ["manual"],
+    flag_values = {{"@rules_go//go/toolchain:sdk_name": {sdk_name}}},
 )
-""".format(name = repr(key + "_" + suffix), actual = repr(actual)))
-    aliases.append("exports_files([\"toolchains.json\"])\n")
-    rctx.file("BUILD.bazel", "\n".join(aliases))
+""".format(name = repr(key + "_selected"), sdk_name = repr(sdk_name)))
+        for platform in _HOST_PLATFORMS:
+            goos, goarch = platform.split("_")
+            for arch in ["amd64", "arm64"]:
+                build.append("""toolchain(
+    name = {name},
+    toolchain_type = "@rules_go//go:toolchain",
+    exec_compatible_with = [{exec_os}, {exec_cpu}],
+    target_compatible_with = ["@platforms//os:linux", {target_cpu}],
+    target_settings = [{selected}],
+    toolchain = {implementation},
+)
+""".format(
+                    name = repr("{}_{}_linux_{}".format(key, platform, arch)),
+                    exec_os = repr("@platforms//os:" + ("macos" if goos == "darwin" else goos)),
+                    exec_cpu = repr("@platforms//cpu:" + ("aarch64" if goarch == "arm64" else "x86_64")),
+                    target_cpu = repr("@platforms//cpu:" + ("aarch64" if arch == "arm64" else "x86_64")),
+                    selected = repr(":" + key + "_selected"),
+                    implementation = repr("@dyninst_go_sdk_{}_{}//:go_linux_{}-impl".format(key, platform, arch)),
+                ))
+    rctx.file("BUILD.bazel", "\n".join(build))
     rctx.file("toolchains.bzl", "TOOLCHAINS = [\n    " + ",\n    ".join(toolchains) + ",\n]\n")
     rctx.file("toolchains.json", rctx.attr.manifest)
 

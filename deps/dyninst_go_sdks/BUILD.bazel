@@ -1,9 +1,5 @@
-# gazelle:exclude _pack_tar.go
-
 load(":toolchains_test.bzl", "toolchains_test_suite")
 
 package(default_visibility = ["//pkg/dyninst/testprogs/progs:__pkg__"])
-
-exports_files(["_pack_tar.go"])
 
 toolchains_test_suite(name = "toolchains_test")
