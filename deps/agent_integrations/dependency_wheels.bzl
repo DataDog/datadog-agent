@@ -65,6 +65,35 @@ def _parse_lockfile(content, wheels_storage):
 
     return wheels
 
+def _normalize_package_name(name):
+    """Normalizes a Python package name per PEP 503."""
+    parts = []
+    in_sep = False
+    for ch in name.lower().elems():
+        if ch in ("-", "_", "."):
+            if not in_sep:
+                parts.append("-")
+                in_sep = True
+        else:
+            parts.append(ch)
+            in_sep = False
+    return "".join(parts)
+
+def filter_excluded_wheels(wheels, exclude_packages):
+    """Filters lockfile wheel structs whose PEP 503-normalized name is in exclude_packages.
+
+    Args:
+      wheels: list of lockfile wheel structs with a name field.
+      exclude_packages: list of package names to exclude (PEP 503 normalized).
+
+    Returns:
+      Filtered list of wheel structs.
+    """
+    if not exclude_packages:
+        return wheels
+    excluded = {_normalize_package_name(pkg): True for pkg in exclude_packages}
+    return [w for w in wheels if _normalize_package_name(w.name) not in excluded]
+
 _LIB_EXTENSIONS = (".a", ".bundle", ".dll", ".dylib", ".pyd")
 
 def _is_shared_lib(path):
@@ -200,6 +229,7 @@ def _integration_dependency_wheels_impl(rctx):
 
     lockfile_content = rctx.read(lockfile_name)
     wheels = _parse_lockfile(lockfile_content, release_info["dependencies"]["INTEGRATIONS_WHEELS_STORAGE"])
+    wheels = filter_excluded_wheels(wheels, rctx.attr.exclude_packages)
 
     for wheel in wheels:
         rctx.download(
@@ -246,6 +276,10 @@ integration_dependency_wheels = repository_rule(
         "arch": attr.string(
             mandatory = True,
             doc = "Target architecture used to select the platform lockfile: x86_64 or aarch64",
+        ),
+        "exclude_packages": attr.string_list(
+            default = [],
+            doc = "Package names (PEP 503 normalized) to exclude from the lockfile.",
         ),
         "python_version": attr.string(
             default = PYTHON_MAJOR_MINOR,
