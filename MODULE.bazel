@@ -170,6 +170,8 @@ single_version_override(
         "//bazel/patches:rules_go-test2json-output.patch",
         # Local only: loads //bazel/go_tags:transition.bzl from the main repository.
         "//bazel/patches:rules_go-project-library-tags.patch",
+        # Microsoft Go stdlib FIPS tags (requirefips, ms_skipfipscheck) are not in upstream Go.
+        "//bazel/patches:rules_go-msgo-fips-stdlib-tags.patch",
         # Local only: opt-in Windows PDB output group via GNU ld --pdb.
         "//bazel/patches:rules_go-windows-pdb.patch",
     ],

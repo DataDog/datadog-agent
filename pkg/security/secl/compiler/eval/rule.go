@@ -210,7 +210,7 @@ func (r *Rule) GetResolvedAst() *ast.Rule {
 // normalization rewrites the operators and folds away the operands of
 // `|| true`, a field of the rule can be missing from the kept tree.
 func NewRuleEvaluator(rule *ast.Rule, model Model, opts *Opts) (*RuleEvaluator, error) {
-	node, err := pass.Run(rule, opts.passes()...)
+	node, err := pass.Run(rule, opts.passes(model)...)
 	if err != nil {
 		return nil, err
 	}
