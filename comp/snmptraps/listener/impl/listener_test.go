@@ -7,6 +7,9 @@ package listenerimpl
 
 import (
 	"errors"
+	"net"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,8 +101,48 @@ func TestServerV2BadCredentials(t *testing.T) {
 	_, err2 := receivePacket(s, defaultTimeout)
 	require.EqualError(t, err2, "invalid packet")
 
-	s.Sender.AssertMetric(t, "Count", "datadog.snmp_traps.received", 1, "", []string{"snmp_device:127.0.0.1", "device_namespace:totoro", "snmp_version:2"})
-	s.Sender.AssertMetric(t, "Count", "datadog.snmp_traps.invalid_packet", 1, "", []string{"snmp_device:127.0.0.1", "device_namespace:totoro", "snmp_version:2", "reason:unknown_community_string"})
+	s.Sender.AssertMetric(t, "Count", "datadog.snmp_traps.received", 1, "", []string{"device_namespace:totoro", "snmp_version:2"})
+	s.Sender.AssertMetric(t, "Count", "datadog.snmp_traps.invalid_packet", 1, "", []string{"device_namespace:totoro", "snmp_version:2", "reason:unknown_community_string"})
+	assertNoDeviceTag(t, s.Sender)
+}
+
+func TestInvalidPacketsFromManySourcesUseFixedTags(t *testing.T) {
+	port := ndmtestutils.UniqueTestPort(t.Name())
+	cfg := &config.TrapsConfig{Port: port, BindHost: "127.0.0.1", CommunityStrings: []string{"public"}, Namespace: "totoro"}
+	s := listenerTestSetup(t, cfg)
+	l := s.Listener.(*trapListener)
+
+	const sources = 50
+	for i := 1; i <= sources; i++ {
+		l.receiveTrap(&gosnmp.SnmpPacket{Version: gosnmp.Version2c, Community: "wrong-community"}, &net.UDPAddr{IP: net.IPv4(127, 0, 1, byte(i)), Port: 162})
+	}
+
+	tagSets := map[string]struct{}{}
+	for _, call := range s.Sender.Calls {
+		if call.Method != "Count" {
+			continue
+		}
+		tags := slices.Sorted(slices.Values(call.Arguments.Get(3).([]string)))
+		tagSets[call.Arguments.String(0)+"|"+strings.Join(tags, ",")] = struct{}{}
+	}
+	assert.Len(t, tagSets, 2, "expected one tag set each for received and invalid_packet")
+	assertNoDeviceTag(t, s.Sender)
+	assert.Equal(t, int64(sources), s.Status.GetTrapsPacketsUnknownCommunityString())
+	assertNoPacketReceived(t, s.Listener)
+}
+
+func TestValidPacketKeepsDeviceTag(t *testing.T) {
+	port := ndmtestutils.UniqueTestPort(t.Name())
+	cfg := &config.TrapsConfig{Port: port, BindHost: "127.0.0.1", CommunityStrings: []string{"public"}, Namespace: "totoro"}
+	s := listenerTestSetup(t, cfg)
+	l := s.Listener.(*trapListener)
+
+	l.receiveTrap(&gosnmp.SnmpPacket{Version: gosnmp.Version2c, Community: "public"}, &net.UDPAddr{IP: net.IPv4(127, 0, 1, 7), Port: 162})
+
+	s.Sender.AssertMetric(t, "Count", "datadog.snmp_traps.received", 1, "", []string{"snmp_device:127.0.1.7", "device_namespace:totoro", "snmp_version:2"})
+	packet, err := receivePacket(s, defaultTimeout)
+	require.NoError(t, err)
+	assert.Equal(t, "127.0.1.7", packet.Addr.IP.String())
 }
 
 func TestServerV3(t *testing.T) {
@@ -276,10 +319,10 @@ func TestListenerCustomTagsOnInvalidPacketMetric(t *testing.T) {
 	s.Sender.AssertMetric(t, "Count", "datadog.snmp_traps.invalid_packet", 1, "", []string{
 		"snmp_version:2",
 		"device_namespace:totoro",
-		"snmp_device:127.0.0.1",
 		"application:my-app",
 		"reason:unknown_community_string",
 	})
+	assertNoDeviceTag(t, s.Sender)
 }
 
 func receivePacket(s *services, timeoutDuration time.Duration) (*packetModule.SnmpPacket, error) {
@@ -298,6 +341,18 @@ func receivePacket(s *services, timeoutDuration time.Duration) (*packetModule.Sn
 				// invalid packet/bad credentials
 				return nil, errors.New("invalid packet")
 			}
+		}
+	}
+}
+
+func assertNoDeviceTag(t *testing.T, sender *mocksender.MockSender) {
+	t.Helper()
+	for _, call := range sender.Calls {
+		if call.Method != "Count" {
+			continue
+		}
+		for _, tag := range call.Arguments.Get(3).([]string) {
+			assert.False(t, strings.HasPrefix(tag, "snmp_device:"), "metric %s has tag %s", call.Arguments.String(0), tag)
 		}
 	}
 }
