@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    CWS: ``name:`` rules in ``runtime_security_config.container_include`` and
+    ``runtime_security_config.container_exclude`` now apply to Kubernetes
+    containers. The filter read the ``container_name`` tag, which is not part of
+    the orchestrator cardinality tags CWS resolves, so ``name:`` rules never
+    matched and events, security profiles and anomaly detection were not
+    filtered. The filter now falls back to the ``kube_container_name`` tag.

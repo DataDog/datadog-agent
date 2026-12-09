@@ -116,6 +116,30 @@ tags:
     regex: "^(cordoned|not_ready|[a-z0-9._/-]+:[a-z0-9._-]+)$"
     optional: true
 
+  # GPUDirect Storage (gds.*) tags.
+  gds_error_type:
+    regex: "^(cpu_gpu_pages|sg_ext|dma_map|dma_ref)$"
+  gds_op:
+    regex: "^(read|write|batch)$"
+  gds_version:
+    # Absent when the driver does not print the corresponding header.
+    regex: "^[0-9][0-9.]*$"
+    optional: true
+  nvfs_driver_version:
+    # Absent when the driver does not print the corresponding header.
+    regex: "^[0-9][0-9.]*$"
+    optional: true
+  nvfs_stats_version:
+    # Absent when the driver does not print the corresponding header.
+    regex: "^[0-9][0-9.]*$"
+    optional: true
+  rw_stats_enabled:
+    regex: "^(true|false)$"
+  peer_stats_enabled:
+    # Absent when it cannot be determined (no "IO stats" header and no GPU line).
+    regex: "^(true|false)$"
+    optional: true
+
 tagsets:
   container:
     workload_only: true
