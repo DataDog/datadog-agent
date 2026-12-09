@@ -54,6 +54,7 @@ type ConnectionFields struct {
 }
 
 // Client contains only the normalized parts of DCV client attribution.
+// Version must come from the parsed client version, never from an address field.
 type Client struct {
 	Application string `json:"application,omitempty"`
 	Version     string `json:"version,omitempty"`
@@ -74,12 +75,18 @@ type User struct {
 	Verified bool   `json:"-"`
 }
 
-const ipv4Octet = `(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])`
+const (
+	maxTokenLength = 255
+	ipv4Octet      = `(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])`
+)
 
 var (
 	allowedToken = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-	ipv4Token    = regexp.MustCompile(`(?:` + ipv4Octet + `\.){3}` + ipv4Octet)
-	brokerToken  = regexp.MustCompile(`(?i)prod-[a-z0-9-]+-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}`)
+	// Match DNS labels before a quad without treating a numeric label as a prefix.
+	ipv4Token     = regexp.MustCompile(`(^|[^0-9.])(?:[A-Za-z0-9-]*[A-Za-z][A-Za-z0-9-]*\.)*(?:` + ipv4Octet + `\.){3}` + ipv4Octet + `([^0-9]|$)`)
+	sidToken      = regexp.MustCompile(`(?i)(^|[^a-z0-9])s-1-[0-9]+(?:-[0-9]+)+`)
+	brokerToken   = regexp.MustCompile(`(?i)prod-[a-z0-9-]+-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}`)
+	clientVersion = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+){1,3}$`)
 )
 
 func validateToken(field, value string, required bool) error {
@@ -87,8 +94,8 @@ func validateToken(field, value string, required bool) error {
 		return nil
 	}
 	// The allowed alphabet already excludes the colons in any IPv6 address.
-	if len(value) > 255 || !allowedToken.MatchString(value) || ipv4Token.MatchString(value) ||
-		strings.Contains(strings.ToUpper(value), "S-1-") || brokerToken.MatchString(value) {
+	if len(value) > maxTokenLength || !allowedToken.MatchString(value) || ipv4Token.MatchString(value) ||
+		sidToken.MatchString(value) || brokerToken.MatchString(value) {
 		return fmt.Errorf("invalid %s", field)
 	}
 	return nil
@@ -210,8 +217,8 @@ func (c ConnectionFields) validate() error {
 		if err := validateToken("client.application", c.Client.Application, false); err != nil {
 			return err
 		}
-		if err := validateToken("client.version", c.Client.Version, false); err != nil {
-			return err
+		if version := c.Client.Version; version != "" && (len(version) > maxTokenLength || !clientVersion.MatchString(version)) {
+			return errors.New("invalid client.version")
 		}
 		if err := validateToken("client.os", c.Client.OS, false); err != nil {
 			return err

@@ -256,6 +256,7 @@ func TestRejectInvalidEvents(t *testing.T) {
 }
 
 const (
+	fixtureIPv4         = "192.0.2.42"
 	embeddedFixtureIPv4 = "gateway-192.0.2.42"
 	embeddedFixtureSID  = "s-S-1-5-21-000-000-000-000"
 )
@@ -265,12 +266,18 @@ func TestRejectRawValuesInTextFields(t *testing.T) {
 	for _, tc := range []struct{ name, value string }{
 		{"SID", "S-1-5-21-000-000-000-000"},
 		{"user agent", "Mozilla/5.0 (fixture-client)"},
-		{"IPv4", "192.0.2.42"},
+		{"IPv4", fixtureIPv4},
 		{"IPv6", "2001:db8::42"},
 		{"embedded IPv4", embeddedFixtureIPv4},
 		{"embedded IPv4 without separators", "gateway192.0.2.42suffix"},
+		{"IPv4 with DNS suffix", "gateway-192.0.2.42.local"},
+		{"IPv4 in wildcard DNS name", "192.0.2.42.nip.io"},
+		{"IPv4 between DNS labels", "ip.10.0.0.5.example"},
+		{"IPv4 with trailing dot", "192.0.2.42."},
+		{"IPv4 with numeric suffix", "build-192.0.2.42.1"},
 		{"embedded IPv6", "gateway-2001:db8::42-suffix"},
 		{"embedded SID", embeddedFixtureSID},
+		{"embedded lowercase SID", "session-s-1-5-21-000-000-000-000"},
 		{"host and port", "fixture-host:123"},
 		{"email", "fixture-user@example.invalid"},
 		{"broker token", "prod-fixture-region-00000000-0000-0000-0000-000000000000"},
@@ -289,6 +296,10 @@ func TestRejectRawValuesInTextFields(t *testing.T) {
 				"user.name":          func(e *Event) *string { return &e.User.Name },
 				"user.domain":        func(e *Event) *string { return &e.User.Domain },
 			} {
+				// A bare dotted quad is also a valid normalized client version.
+				if name == "client.version" && tc.value == fixtureIPv4 {
+					continue
+				}
 				ev := fixtures[1].Event
 				value := field(&ev)
 				original := *value
@@ -301,6 +312,39 @@ func TestRejectRawValuesInTextFields(t *testing.T) {
 			_, err := BuildPayload(tc.value, fixtures[1].Event)
 			require.ErrorContains(t, err, "invalid host")
 			require.NotContains(t, err.Error(), tc.value)
+		})
+	}
+}
+
+func TestAcceptNormalizedTextFields(t *testing.T) {
+	fixtures, _ := loadFixtures(t)
+	for _, tc := range []struct {
+		name, value   string
+		clientVersion bool
+	}{
+		{"four-part version with long build number", "2.2.0.2580", true},
+		{"four-part version shaped like IPv4", "1.2.3.4", true},
+		{"three-part client version", "2026.0.11738", true},
+		{"workspaces hostname", "workspaces-1-west", false},
+		{"SID-like text without boundary", "workspaces-1-5-21", false},
+		{"session token", "ws-1a2b3c4d5", false},
+		{"long first octet is not IPv4", "build-9192.0.2.42", false},
+		{"long last octet is not IPv4", "build-2.2.0.2580", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ev := fixtures[1].Event
+			host := fixtureHost
+			if tc.clientVersion {
+				connection := *ev.ConnectionFields
+				client := *connection.Client
+				client.Version = tc.value
+				connection.Client = &client
+				ev.ConnectionFields = &connection
+			} else {
+				host, ev.SessionUID = tc.value, tc.value
+			}
+			_, err := BuildPayload(host, ev)
+			require.NoError(t, err)
 		})
 	}
 }
