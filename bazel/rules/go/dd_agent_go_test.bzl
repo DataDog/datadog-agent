@@ -98,7 +98,11 @@ def dd_agent_go_test(
         user_tags = user_tags + ["resources:memory:6144"]
     user_tcw = [] if target_compatible_with == None else target_compatible_with
     kwargs["gc_linkopts"] = kwargs.get("gc_linkopts", []) + selects.with_or({
-        (Label("//bazel/rules/go:keep_test_symbols_enabled"), Label("//bazel/rules/go:compilation_mode_dbg")): [],
+        (
+            Label("//bazel/rules/go:keep_test_symbols_enabled"),
+            Label("//bazel/rules/go:compilation_mode_dbg"),
+            Label("//bazel/rules/go:rules_go_debug"),
+        ): [],
         "//conditions:default": ["-s", "-w"],
     })
 

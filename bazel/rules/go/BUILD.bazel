@@ -20,6 +20,11 @@ config_setting(
     values = {"compilation_mode": "dbg"},
 )
 
+config_setting(
+    name = "rules_go_debug",
+    flag_values = {"@rules_go//go/config:debug": "True"},
+)
+
 # strip the leading _ solely meant to prevent `go mod tidy` from adding @gazelle deps to the root go.mod
 copy_file(
     name = "gazelle_extension_src",
