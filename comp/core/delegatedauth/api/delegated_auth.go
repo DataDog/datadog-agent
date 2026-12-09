@@ -192,9 +192,12 @@ func GetAPIKey(ctx context.Context, cfg pkgconfigmodel.Reader, delegatedAuthProo
 		Transport: transport,
 		Timeout:   httpClientTimeout,
 	}
-	if targetSite != "" {
-		client.CheckRedirect = checkDelegatedAuthRedirect
-	}
+	// Applied whatever the target. It used to be set only for an explicit targetSite, which left
+	// the primary site on Go's default policy and so willing to follow an https->http redirect.
+	// Since instances sharing one exchange no longer each send their own request, that would have
+	// made the policy depend on which instance happened to lead; the strict one is correct for
+	// both, and a delegated auth exchange has no reason to accept a downgrade.
+	client.CheckRedirect = checkDelegatedAuthRedirect
 	if isBearerProof(delegatedAuthProof) {
 		if err := hardenForBearerProof(url, transport, client); err != nil {
 			return nil, err

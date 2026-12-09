@@ -523,3 +523,30 @@ func TestErrorDetail(t *testing.T) {
 		})
 	}
 }
+
+func TestGetAPIKeyRefusesAnHTTPSToHTTPRedirectForEveryTarget(t *testing.T) {
+	// The strict redirect policy used to apply only to an explicit target site, leaving the
+	// primary site on Go's default, which follows a downgrade to plaintext. Instances sharing
+	// one exchange no longer each send their own request, so the policy would otherwise depend
+	// on which instance happened to lead.
+	var downgraded atomic.Int32
+	plaintext := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { downgraded.Add(1) }))
+	defer plaintext.Close()
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plaintext.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	defer server.Close()
+
+	config := mock.New(t)
+	config.SetInTest("dd_url", server.URL)
+	config.SetInTest("skip_ssl_validation", true)
+
+	for name, targetSite := range map[string]string{"primary site": "", "explicit target site": server.URL} {
+		t.Run(name, func(t *testing.T) {
+			_, err := GetAPIKey(context.Background(), config, "aws-sigv4-proof", targetSite)
+
+			require.ErrorContains(t, err, "must use HTTPS")
+			assert.Zero(t, downgraded.Load(), "the exchange must never reach a plaintext endpoint")
+		})
+	}
+}

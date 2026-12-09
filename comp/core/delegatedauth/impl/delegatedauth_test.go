@@ -2820,9 +2820,12 @@ func runSiblingsAgainstHeldExchange(t *testing.T, comp *delegatedAuthComponent, 
 		return result(instance)
 	}
 
-	var queued sync.WaitGroup
-	queued.Add(siblings - 1)
-	comp.onSharedExchangeWait = queued.Done
+	// Counted rather than a WaitGroup: if sharing regresses so that siblings lead instead of
+	// joining, this reports which assertion the test was waiting on instead of hanging until the
+	// suite times out. A surplus park (a retry inside the window) is likewise visible, not a
+	// "negative counter" panic.
+	parked := make(chan struct{}, siblings)
+	comp.onSharedExchangeWait = func() { parked <- struct{}{} }
 
 	keys := make([]string, siblings)
 	errs := make([]error, siblings)
@@ -2845,7 +2848,13 @@ func runSiblingsAgainstHeldExchange(t *testing.T, comp *delegatedAuthComponent, 
 		}()
 	}
 
-	queued.Wait() // every waiter is parked on the leader's attempt
+	for i := 1; i < siblings; i++ {
+		select {
+		case <-parked:
+		case <-time.After(30 * time.Second):
+			t.Fatalf("only %d of %d siblings joined the leader's exchange; the rest are not sharing it", i-1, siblings-1)
+		}
+	}
 	close(release)
 	wg.Wait()
 
@@ -3050,7 +3059,30 @@ func TestSharedCredentialGroupsFQDNAndBareHostForOneSite(t *testing.T) {
 	}
 
 	assert.Equal(t, 1, *calls, "a trailing-dot FQDN and its bare host are the same endpoint")
+
+	comp.credentialsMu.Lock()
+	defer comp.credentialsMu.Unlock()
 	assert.Len(t, comp.credentials, 1)
+}
+
+func TestSharedCredentialGroupsPrimarySiteWithAdditionalEndpoint(t *testing.T) {
+	// The real shape of the motivating config: the bare api_key directive registers with no
+	// target site, so its URL is resolved from the primary site, while an additional_endpoints
+	// directive for the same org carries its domain. Whatever form GetInfraEndpoint returns the
+	// primary site in, the two must land on one cell.
+	comp, _, calls := newSharedCredentialComponent(t)
+	awsConfig := awsTestConfig()
+
+	primary := sharedTestInstance("api_key", awsConfig, "org-a", "")
+	additional := sharedTestInstance("logs_config.additional_endpoints[0][org-a]", awsConfig, "org-a", "https://agent.datadoghq.com")
+
+	primaryKey, _, err := comp.fetchSharedAPIKey(context.Background(), primary)
+	require.NoError(t, err)
+	additionalKey, _, err := comp.fetchSharedAPIKey(context.Background(), additional)
+	require.NoError(t, err)
+
+	assert.Equal(t, 1, *calls, "the primary directive and an additional endpoint for one org share an exchange")
+	assert.Equal(t, primaryKey, additionalKey)
 }
 
 func TestStartBackgroundRefreshFiresOnTheAnchoredInterval(t *testing.T) {
@@ -3071,7 +3103,16 @@ func TestStartBackgroundRefreshFiresOnTheAnchoredInterval(t *testing.T) {
 
 	instance := sharedTestInstance("api_key", awsTestConfig(), "org-a", sharedTestSite)
 	instance.refreshCtx, instance.refreshCancel = context.WithCancel(context.Background())
-	defer instance.refreshCancel()
+	// Wait the goroutine out, not just cancel it: it writes to the config mock, which must not
+	// happen after the test function has returned.
+	defer func() {
+		instance.refreshCancel()
+		select {
+		case <-instance.done:
+		case <-time.After(10 * time.Second):
+			t.Error("the refresh goroutine did not exit after its context was cancelled")
+		}
+	}()
 
 	comp.startBackgroundRefresh(instance, 50*time.Minute)
 
@@ -3086,5 +3127,69 @@ func TestStartBackgroundRefreshFiresOnTheAnchoredInterval(t *testing.T) {
 	case <-exchanged:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the anchored refresh did not fire within 20 minutes of mock time")
+	}
+}
+
+func TestSharedCredentialRecoversFromAPanickingLeader(t *testing.T) {
+	// The leader holds the cell's in-flight slot across the exchange. If a panic unwound past
+	// the publish, the slot would stay occupied and every sibling would park on a result that
+	// is never delivered - wedging their refresh goroutines, and the shutdown that waits on them.
+	comp, _, _ := newSharedCredentialComponent(t)
+	awsConfig := awsTestConfig()
+
+	panicking := true
+	comp.exchangeAPIKey = func(context.Context, *authInstance) (*string, error) {
+		if panicking {
+			panic("exchange blew up")
+		}
+		key := "key-after-panic"
+		return &key, nil
+	}
+
+	func() {
+		defer func() { assert.NotNil(t, recover(), "the leader's panic should propagate to its caller") }()
+		_, _, _ = comp.fetchSharedAPIKey(context.Background(), sharedTestInstance("a", awsConfig, "org-a", sharedTestSite))
+	}()
+
+	comp.credentialsMu.Lock()
+	for _, cell := range comp.credentials {
+		cell.mu.Lock()
+		assert.Nil(t, cell.inflight, "the abandoned attempt must be cleared")
+		assert.Empty(t, cell.apiKey, "a panicking exchange must not publish a key")
+		cell.mu.Unlock()
+	}
+	comp.credentialsMu.Unlock()
+
+	panicking = false
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		key, _, err := comp.fetchSharedAPIKey(context.Background(), sharedTestInstance("b", awsConfig, "org-a", sharedTestSite))
+		assert.NoError(t, err)
+		assert.Equal(t, "key-after-panic", key)
+	}()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("a sibling is still parked on the panicking leader's attempt")
+	}
+}
+
+func TestSharedCredentialDoesNotRetryATransportErrorWrappingCancellation(t *testing.T) {
+	// A server that hangs up mid-request surfaces as a transport error wrapping
+	// context.Canceled. That is the endpoint failing, not a leader being removed, so waiters
+	// must adopt it rather than each taking another turn - which would reintroduce exactly the
+	// sequential retries that sharing the outcome exists to prevent.
+	comp, _, _ := newSharedCredentialComponent(t)
+	hangup := fmt.Errorf("Post \"https://api.datadoghq.com/api/v2/intake-key\": %w", context.Canceled)
+
+	const siblings = 4
+	calls, _, errs := runSiblingsAgainstHeldExchange(t, comp, siblings, func(*authInstance) (*string, error) {
+		return nil, hangup
+	})
+
+	assert.Equal(t, 1, calls, "an endpoint error that happens to wrap context.Canceled must not be retried")
+	for i := range siblings {
+		assert.ErrorIs(t, errs[i], hangup)
 	}
 }

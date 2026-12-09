@@ -53,8 +53,8 @@ const (
 	// minSharedRefreshInterval floors the shortened interval an instance takes after reusing a
 	// nearly-expired shared key, so anchoring can never spin the refresh loop.
 	minSharedRefreshInterval = time.Minute
-	// maxSharedExchangeAttempts bounds how many times an instance re-enters a shared exchange
-	// after the leader it was waiting on had its own context cancelled.
+	// maxSharedExchangeAttempts bounds the passes an instance makes at a shared exchange,
+	// counting the first: it re-enters only when the leader it waited on abandoned its attempt.
 	maxSharedExchangeAttempts = 3
 )
 
@@ -136,7 +136,14 @@ type exchangeAttempt struct {
 	apiKey    string
 	fetchedAt time.Time
 	err       error
+	// abandoned means the leader stopped because its own context ended, so err describes the
+	// leader's lifecycle rather than the endpoint and a live waiter should try again itself.
+	abandoned bool
 }
+
+// errExchangeInterrupted is what waiters see if the leader never reached the end of its exchange,
+// which outside a panic should not happen.
+var errExchangeInterrupted = errors.New("delegated auth exchange did not complete")
 
 // wait blocks until the attempt finishes, giving up if ctx is done first.
 func (a *exchangeAttempt) wait(ctx context.Context) error {
@@ -889,29 +896,33 @@ func (d *delegatedAuthComponent) fetchSharedAPIKey(ctx context.Context, instance
 	refreshInterval := instance.refreshInterval
 	d.mu.RUnlock()
 
-	// A leader whose own context is cancelled mid-exchange hands its waiters an error that says
+	// A leader that gives up because its own context ended hands its waiters an error that says
 	// nothing about the endpoint. Rather than charge them a failure for a sibling being removed,
-	// let them take another turn; each pass needs a fresh cancellation, so this cannot spin.
+	// let them take another turn. Bounded, because a leader that is merely slow is waited on
+	// rather than retried, so each extra pass costs a real abandonment.
+	var lastErr error
 	for attempt := 0; attempt < maxSharedExchangeAttempts; attempt++ {
-		apiKey, fetchedAt, err, retry := d.exchangeOnceShared(ctx, instance, cell, held, refreshInterval)
+		apiKey, fetchedAt, retry, err := d.exchangeOnceShared(ctx, instance, cell, held, refreshInterval)
 		if !retry {
 			return apiKey, fetchedAt, err
 		}
+		lastErr = err
 	}
-	return "", time.Time{}, errors.New("delegated auth exchange abandoned: shared exchange kept being cancelled")
+	return "", time.Time{}, fmt.Errorf("delegated auth exchange abandoned after %d attempts: %w", maxSharedExchangeAttempts, lastErr)
 }
 
 // exchangeOnceShared performs one pass at obtaining the group's key: reuse what the cell holds,
-// join an exchange already in flight, or lead a new one. retry is true only when a leader's
-// exchange was abandoned because that leader's own context was cancelled.
-func (d *delegatedAuthComponent) exchangeOnceShared(ctx context.Context, instance *authInstance, cell *credentialCell, held time.Time, refreshInterval time.Duration) (apiKey string, fetchedAt time.Time, err error, retry bool) {
+// join an exchange already in flight, or lead a new one. retry is true only when the leader
+// abandoned its exchange because its own context ended, which says nothing about the endpoint
+// and so must not be charged to a waiter that is still live.
+func (d *delegatedAuthComponent) exchangeOnceShared(ctx context.Context, instance *authInstance, cell *credentialCell, held time.Time, refreshInterval time.Duration) (apiKey string, fetchedAt time.Time, retry bool, err error) {
 	cell.mu.Lock()
 	if d.cellSupersedes(cell, held, refreshInterval) {
 		key, at := cell.apiKey, cell.fetchedAt
 		cell.mu.Unlock()
 		log.Debugf("Reusing delegated API key exchanged %v ago for '%s'",
 			d.componentClock().Now().Sub(at), instance.apiKeyConfigKey)
-		return key, at, nil, false
+		return key, at, false, nil
 	}
 	if joined := cell.inflight; joined != nil {
 		cell.mu.Unlock()
@@ -920,32 +931,39 @@ func (d *delegatedAuthComponent) exchangeOnceShared(ctx context.Context, instanc
 			d.onSharedExchangeWait()
 		}
 		if waitErr := joined.wait(ctx); waitErr != nil {
-			return "", time.Time{}, waitErr, false
+			return "", time.Time{}, false, waitErr
 		}
 		if joined.err != nil {
-			// Distinguish "the endpoint rejected us", which is this instance's failure too, from
-			// "the leader went away", which is not.
-			return "", time.Time{}, joined.err, ctx.Err() == nil && errors.Is(joined.err, context.Canceled)
+			// abandoned is recorded by the leader from its own context, not inferred from the
+			// error: a transport error can wrap context.Canceled when the server hangs up, and
+			// treating that as an abandonment would retry against an endpoint already failing.
+			return "", time.Time{}, joined.abandoned && ctx.Err() == nil, joined.err
 		}
-		return joined.apiKey, joined.fetchedAt, nil, false
+		return joined.apiKey, joined.fetchedAt, false, nil
 	}
-	lead := &exchangeAttempt{done: make(chan struct{})}
+
+	// Pre-set to the interrupted state so that a panic unwinding through the deferred publish
+	// leaves the cell usable: waiters are woken with an error, see an abandonment, and one of
+	// them leads the next attempt. The old gate self-healed via defer; this must too.
+	lead := &exchangeAttempt{done: make(chan struct{}), err: errExchangeInterrupted, abandoned: true}
 	cell.inflight = lead
 	cell.mu.Unlock()
 
+	defer func() {
+		cell.mu.Lock()
+		cell.inflight = nil
+		if lead.err == nil {
+			cell.apiKey, cell.fetchedAt = lead.apiKey, lead.fetchedAt
+		}
+		cell.mu.Unlock()
+		close(lead.done)
+	}()
+
 	key, at, exchangeErr := d.exchangeAlone(ctx, instance)
-
-	cell.mu.Lock()
-	cell.inflight = nil
-	if exchangeErr == nil {
-		cell.apiKey, cell.fetchedAt = key, at
-	}
-	cell.mu.Unlock()
-
 	lead.apiKey, lead.fetchedAt, lead.err = key, at, exchangeErr
-	close(lead.done)
+	lead.abandoned = exchangeErr != nil && ctx.Err() != nil
 
-	return key, at, exchangeErr, false
+	return key, at, false, exchangeErr
 }
 
 // exchangeAlone performs the exchange itself, without touching any cell.
