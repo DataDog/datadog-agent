@@ -69,15 +69,20 @@ func (c *client) StreamEntities(ctx context.Context) (remote.Stream, error) {
 		c.usage.OpenFailed(time.Now())
 		return nil, err
 	}
-	return &stream{cl: streamcl, usage: c.usage}, nil
+	c.usage.Opened()
+	return &stream{cl: streamcl, ctx: ctx, usage: c.usage}, nil
 }
 
 type stream struct {
-	cl    sbompb.SBOMCollector_GetSBOMStreamClient
+	cl sbompb.SBOMCollector_GetSBOMStreamClient
+	// ctx is the context of the stream, which the collector cancels as it
+	// gives up on the stream.
+	ctx   context.Context
 	usage *sbompkg.UsageStream
 	// served is set once a report arrived, which shows the server took the
 	// stream: the server answers the call at the first Recv alone.
 	served bool
+	ended  bool // an error of Recv ended the stream
 }
 
 // Recv returns the next report of the stream. A server without the usage
@@ -89,17 +94,22 @@ type stream struct {
 func (s *stream) Recv() (interface{}, error) {
 	log.Trace("calling stream recv")
 	msg, err := s.cl.Recv()
-	switch {
-	case err == nil:
+	if err == nil {
 		s.served = true
 		s.usage.Reported()
-	case status.Code(err) == codes.Unimplemented:
-		if s.usage.Unserved() {
-			log.Warnf("system-probe serves no runtime usage of packages, SBOMs go out without waiting for it: %v", err)
-		}
-	case !s.served:
-		s.usage.OpenFailed(time.Now())
+		return msg, nil
 	}
+	if s.ended {
+		return msg, err
+	}
+	s.ended = true
+	code := status.Code(err)
+	if code == codes.Unimplemented && s.usage.Unserved() {
+		log.Warnf("system-probe serves no runtime usage of packages, SBOMs go out without waiting for it: %v", err)
+	}
+	// The collector cancels a stream it gives up on, which says nothing of the
+	// server.
+	s.usage.Ended(time.Now(), !s.served && code != codes.Unimplemented && s.ctx.Err() == nil)
 	return msg, err
 }
 

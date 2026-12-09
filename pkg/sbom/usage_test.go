@@ -37,6 +37,20 @@ func TestUsageStream(t *testing.T) {
 		assert.True(t, s.Available(start.Add(2*wait-time.Second), wait), "new failures count from the first of them")
 	})
 
+	t.Run("an open stream keeps usage coming", func(t *testing.T) {
+		var s UsageStream
+		s.OpenFailed(start)
+		s.Opened()
+		assert.True(t, s.Available(start.Add(wait), wait), "a stream opened after the failures")
+
+		s.Ended(start.Add(wait), false)
+		assert.False(t, s.Available(start.Add(wait), wait), "the failures count again once no stream is open")
+
+		s.Opened()
+		s.Ended(start.Add(wait), true)
+		assert.False(t, s.Available(start.Add(wait), wait), "a stream that ended unserved is a failed open")
+	})
+
 	t.Run("an answer without the service stops usage", func(t *testing.T) {
 		var s UsageStream
 		assert.True(t, s.Unserved(), "the first answer is news")

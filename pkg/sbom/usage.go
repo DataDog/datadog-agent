@@ -17,6 +17,7 @@ import (
 type UsageStream struct {
 	mu           sync.Mutex
 	unserved     bool      // system-probe answered without the usage service
+	open         int       // streams open, on which usage can come
 	failingSince time.Time // first failed attempt, in a row, to open a stream
 }
 
@@ -24,6 +25,29 @@ type UsageStream struct {
 func (s *UsageStream) OpenFailed(now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.failed(now)
+}
+
+// Opened records that a stream opened, which Ended records the end of.
+func (s *UsageStream) Opened() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.open++
+}
+
+// Ended records that a stream that opened ended at now, as a failed attempt
+// to open one when failed is set.
+func (s *UsageStream) Ended(now time.Time, failed bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.open--
+	if failed {
+		s.failed(now)
+	}
+}
+
+// failed records a failed attempt to open a stream at now. s.mu must be held.
+func (s *UsageStream) failed(now time.Time) {
 	if s.failingSince.IsZero() {
 		s.failingSince = now
 	}
@@ -49,11 +73,12 @@ func (s *UsageStream) Reported() {
 
 // Available reports whether usage can still come at now. It stops once
 // system-probe answers without the usage service, until a report arrives, or
-// once the attempts to open a stream have failed for wait in a row.
+// once the attempts to open a stream have failed for wait in a row with no
+// stream open.
 func (s *UsageStream) Available(now time.Time, wait time.Duration) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	failing := !s.failingSince.IsZero() && now.Sub(s.failingSince) >= wait
+	failing := s.open == 0 && !s.failingSince.IsZero() && now.Sub(s.failingSince) >= wait
 	return !s.unserved && !failing
 }
 

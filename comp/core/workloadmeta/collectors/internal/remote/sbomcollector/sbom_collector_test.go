@@ -938,14 +938,26 @@ func (fakeSBOMCollector) GetSBOMStream(_ *sbompb.SBOMStreamParams, stream sbompb
 	return nil
 }
 
-// rejectingSBOMCollector rejects each stream before its first report, as a
-// server rejects the credentials of a client.
-type rejectingSBOMCollector struct {
+// silentSBOMCollector takes each stream and sends nothing on it, as
+// system-probe does before it records any usage.
+type silentSBOMCollector struct {
 	sbompb.UnimplementedSBOMCollectorServer
 }
 
-func (rejectingSBOMCollector) GetSBOMStream(*sbompb.SBOMStreamParams, sbompb.SBOMCollector_GetSBOMStreamServer) error {
-	return status.Error(codes.Unauthenticated, "invalid token")
+func (silentSBOMCollector) GetSBOMStream(_ *sbompb.SBOMStreamParams, stream sbompb.SBOMCollector_GetSBOMStreamServer) error {
+	<-stream.Context().Done()
+	return nil
+}
+
+// rejectingSBOMCollector ends each stream with code before its first report,
+// as a server rejects the credentials of a client.
+type rejectingSBOMCollector struct {
+	sbompb.UnimplementedSBOMCollectorServer
+	code codes.Code
+}
+
+func (c rejectingSBOMCollector) GetSBOMStream(*sbompb.SBOMStreamParams, sbompb.SBOMCollector_GetSBOMStreamServer) error {
+	return status.Error(c.code, "stream rejected")
 }
 
 // usageSocket returns the path of a unix socket in a directory of its own, short
@@ -1001,6 +1013,37 @@ func TestUsageStream(t *testing.T) {
 		assert.False(t, usage.Available(now.Add(wait), wait))
 	})
 
+	t.Run("silent after failed opens", func(t *testing.T) {
+		path := usageSocket(t)
+		usage := &sbompkg.UsageStream{}
+		handler := &streamHandler{usage: usage}
+		dial := func() *grpc.ClientConn {
+			conn, err := grpc.NewClient("unix://"+path, grpc.WithTransportCredentials(insecure.NewCredentials()))
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, conn.Close()) })
+			return conn
+		}
+
+		_, err := handler.NewClient(dial()).StreamEntities(t.Context())
+		require.Equal(t, codes.Unavailable, status.Code(err))
+		failedAt := time.Now()
+
+		serveUsage(t, path, silentSBOMCollector{})
+		ctx, cancel := context.WithCancel(t.Context())
+		stream, err := handler.NewClient(dial()).StreamEntities(ctx)
+		require.NoError(t, err)
+		recvd := make(chan error, 1)
+		go func() {
+			_, err := stream.Recv()
+			recvd <- err
+		}()
+		assert.True(t, usage.Available(failedAt.Add(wait), wait), "an open stream keeps usage coming")
+
+		cancel()
+		assert.Equal(t, codes.Canceled, status.Code(<-recvd))
+		assert.False(t, usage.Available(failedAt.Add(wait), wait), "the failures count again once no stream is open")
+	})
+
 	t.Run("without the usage service", func(t *testing.T) {
 		path := usageSocket(t)
 		serveUsage(t, path, nil)
@@ -1012,18 +1055,22 @@ func TestUsageStream(t *testing.T) {
 		assert.False(t, usage.Available(time.Now(), wait))
 	})
 
-	t.Run("rejected", func(t *testing.T) {
-		path := usageSocket(t)
-		serveUsage(t, path, rejectingSBOMCollector{})
+	// A server that cancels a stream fails the attempt to open it, as one
+	// that rejects the client does.
+	for _, code := range []codes.Code{codes.Unauthenticated, codes.Canceled} {
+		t.Run("rejected with "+code.String(), func(t *testing.T) {
+			path := usageSocket(t)
+			serveUsage(t, path, rejectingSBOMCollector{code: code})
 
-		usage, stream, err := open(t, path)
-		require.NoError(t, err, "the server answers the call at the first Recv")
-		_, err = stream.Recv()
-		assert.Equal(t, codes.Unauthenticated, status.Code(err))
-		now := time.Now()
-		assert.True(t, usage.Available(now, wait), "usage can come for a while")
-		assert.False(t, usage.Available(now.Add(wait), wait))
-	})
+			usage, stream, err := open(t, path)
+			require.NoError(t, err, "the server answers the call at the first Recv")
+			_, err = stream.Recv()
+			assert.Equal(t, code, status.Code(err))
+			now := time.Now()
+			assert.True(t, usage.Available(now, wait), "usage can come for a while")
+			assert.False(t, usage.Available(now.Add(wait), wait))
+		})
+	}
 
 	t.Run("with the usage service", func(t *testing.T) {
 		path := usageSocket(t)
