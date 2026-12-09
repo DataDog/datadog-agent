@@ -54,8 +54,9 @@ type Config struct {
 	MaxTrackedTunnels   int           // default 65536
 	MaxTrackedStreams   int           // default 16384
 	MaxTrackedL7Records int           // default 65536
-	MaxPendingHandles   int           // default 1024
-	MaxPendingPerHandle int           // default 4
+	MaxPendingHandles   int           // default 1024: handles holding unbound events awaiting their tuple
+	MaxPendingPerHandle int           // default 32: unbound events buffered per handle (oldest dropped first)
+	MaxPendingBytes     int           // default 4 MiB: unbound payload bytes buffered across all handles
 	MaxStreamBufBytes   int           // default 256 KiB
 	IdleStreamTTL       time.Duration // default 5m
 	EnableInnerL7       bool          // default true: inspect HTTP/1.1 & HTTP/2 inside Envoy HBONE DATA frames
@@ -75,7 +76,10 @@ func (c *Config) setDefaults() {
 		c.MaxPendingHandles = 1024
 	}
 	if c.MaxPendingPerHandle <= 0 {
-		c.MaxPendingPerHandle = 4
+		c.MaxPendingPerHandle = 32
+	}
+	if c.MaxPendingBytes <= 0 {
+		c.MaxPendingBytes = 4 * 1024 * 1024
 	}
 	if c.MaxStreamBufBytes <= 0 {
 		c.MaxStreamBufBytes = 256 * 1024
@@ -154,15 +158,20 @@ type Stats struct {
 	EventsReceived        uint64 `json:"events_received"`
 	BytesProcessed        uint64 `json:"bytes_processed"`
 	BindEvents            uint64 `json:"bind_events"`
-	PreBindBuffered       uint64 `json:"pre_bind_buffered"`
-	PreBindReplayed       uint64 `json:"pre_bind_replayed"`
-	PreBindEvicted        uint64 `json:"pre_bind_evicted"`
-	UnboundDropped        uint64 `json:"unbound_dropped"`
+	PreBindBuffered       uint64 `json:"pre_bind_buffered"` // unbound data events buffered (any proxy, any direction)
+	PreBindReplayed       uint64 `json:"pre_bind_replayed"` // buffered events replayed once their handle was bound
+	PreBindEvicted        uint64 `json:"pre_bind_evicted"`  // handles whose buffered events were evicted unreplayed
+	PreBindOverflow       uint64 `json:"pre_bind_overflow"` // oldest buffered events dropped by the per-handle cap
+	PreBindLossReplays    uint64 `json:"pre_bind_loss_replays"`
+	UnboundDropped        uint64 `json:"unbound_dropped"` // unbound events never decoded (overflow + eviction)
 	CloseEvents           uint64 `json:"close_events"`
 	H2Frames              uint64 `json:"h2_frames"`
 	H2HeadersFrames       uint64 `json:"h2_headers_frames"`
 	H2Resyncs             uint64 `json:"h2_resyncs"`
 	H2HPACKResets         uint64 `json:"h2_hpack_resets"`
+	H2HPACKDesyncs        uint64 `json:"h2_hpack_desyncs"`        // streams that entered HPACK desync mode
+	H2HPACKDesyncSkipped  uint64 `json:"h2_hpack_desync_skipped"` // header blocks skipped while desynced
+	H2HPACKResyncs        uint64 `json:"h2_hpack_resyncs"`        // desynced streams recovered in place (table size update to 0)
 	H2StreamAbandons      uint64 `json:"h2_stream_abandons"`
 	TunnelOpens           uint64 `json:"tunnel_opens"`
 	TunnelCloses          uint64 `json:"tunnel_closes"`

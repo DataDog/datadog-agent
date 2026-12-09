@@ -860,3 +860,240 @@ func TestReplayRawBin(t *testing.T) {
 		assert.NotEmpty(t, tun.TunnelDestination)
 	}
 }
+
+// hboneConnect encodes a ztunnel/waypoint-style CONNECT header block with enc, so repeated
+// calls for the same client reuse (and reference) the encoder's dynamic table entries.
+func hboneConnect(t *testing.T, enc *hpack.Encoder, buf *bytes.Buffer, authority, workload string) []byte {
+	t.Helper()
+	return encodeHPACK(t, enc, buf,
+		[2]string{":method", "CONNECT"},
+		[2]string{":authority", authority},
+		[2]string{"forwarded", `for="100.64.69.245:51000";host=sb2-server.sb2-servers.svc.cluster.local`},
+		[2]string{"baggage", "k8s.namespace.name=sb2-clients,k8s.workload.name=" + workload},
+	)
+}
+
+func headersFrame(t *testing.T, streamID uint32, block []byte) []byte {
+	t.Helper()
+	return buildH2Frames(t, func(fr *http2.Framer) {
+		require.NoError(t, fr.WriteHeaders(http2.HeadersFrameParam{StreamID: streamID, BlockFragment: block, EndHeaders: true}))
+	})
+}
+
+func tunnelsByStream(res DrainResult) map[uint32]TunnelRecord {
+	m := map[uint32]TunnelRecord{}
+	for _, r := range res.Tunnels {
+		m[r.StreamID] = r
+	}
+	return m
+}
+
+// A pooled waypoint HBONE connection whose first HEADERS (with dynamic-table inserts) is read
+// and written before the SSL* is bound to its tuple. The unbound events used to be dropped,
+// after which every later CONNECT on the connection failed to decode and reset HPACK.
+func TestEnvoyUnboundHeadersBufferedAndReplayedOnBind(t *testing.T) {
+	dec := New(DefaultConfig())
+	tuple := makeTuple("100.64.132.19", 52290, "100.64.131.20", 15008, 4026532516)
+	const handle = 0x5000
+
+	var hbuf bytes.Buffer
+	henc := hpack.NewEncoder(&hbuf)
+	var rbuf bytes.Buffer
+	renc := hpack.NewEncoder(&rbuf)
+
+	first := append(append([]byte(nil), h2Preface...), buildH2Frames(t, func(fr *http2.Framer) {
+		require.NoError(t, fr.WriteSettings())
+	})...)
+	first = append(first, headersFrame(t, 1, hboneConnect(t, henc, &hbuf, "100.64.131.21:8080", "sb2-client"))...)
+	resp := headersFrame(t, 1, encodeHPACK(t, renc, &rbuf, [2]string{":status", "200"}, [2]string{"server", "envoy"}))
+
+	// Both directions of the SSL* arrive before it is bound.
+	dec.HandleEvent(dataEvent(mesh.RawConnTuple{}, mesh.ProxyTypeEnvoy, mesh.DirectionTX, handle, 1000, first, false))
+	dec.HandleEvent(dataEvent(mesh.RawConnTuple{}, mesh.ProxyTypeEnvoy, mesh.DirectionRX, handle, 1100, resp, false))
+	assert.Equal(t, 1, dec.Stats().PendingBindHandles)
+	assert.Empty(t, dec.Snapshot().Tunnels)
+
+	// Envoy has no bind event: the first bound event of the handle replays the buffer first.
+	var later []byte
+	for _, sid := range []uint32{3, 5, 7} {
+		later = append(later, headersFrame(t, sid, hboneConnect(t, henc, &hbuf, "100.64.131.21:8080", "sb2-client"))...)
+	}
+	dec.HandleEvent(dataEvent(tuple, mesh.ProxyTypeEnvoy, mesh.DirectionTX, handle, 2000, later, true))
+
+	st := dec.Stats()
+	assert.Equal(t, 0, st.PendingBindHandles)
+	assert.Equal(t, uint64(2), st.PreBindReplayed)
+	assert.Zero(t, st.UnboundDropped)
+	assert.Zero(t, st.H2HPACKResets)
+	assert.Zero(t, st.H2HPACKDesyncs)
+	assert.Equal(t, uint64(4), st.TunnelOpens)
+
+	byStream := tunnelsByStream(dec.Snapshot())
+	require.Len(t, byStream, 4)
+	for _, sid := range []uint32{1, 3, 5, 7} {
+		assert.Equal(t, "100.64.131.21:8080", byStream[sid].TunnelDestination, "stream %d", sid)
+		assert.Equal(t, "sb2-client", byStream[sid].SourceWorkload, "stream %d", sid)
+		assert.Equal(t, "100.64.69.245:51000", byStream[sid].OriginalSource, "stream %d", sid)
+	}
+}
+
+// The per-handle cap drops the oldest unbound events so what is replayed is a contiguous suffix.
+func TestPreBindBufferBounds(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.MaxPendingPerHandle = 2
+	cfg.MaxPendingBytes = 10
+	dec := New(cfg)
+
+	for i := 0; i < 3; i++ {
+		dec.HandleEvent(dataEvent(mesh.RawConnTuple{}, mesh.ProxyTypeEnvoy, mesh.DirectionRX, 0x10, uint64(i), []byte("abcd"), false))
+	}
+	st := dec.Stats()
+	assert.Equal(t, uint64(3), st.PreBindBuffered)
+	assert.Equal(t, uint64(1), st.PreBindOverflow)
+	assert.Equal(t, uint64(1), st.UnboundDropped)
+	assert.Equal(t, 1, st.PendingBindHandles)
+
+	// A second handle pushes the total past MaxPendingBytes: the oldest handle is evicted.
+	dec.HandleEvent(dataEvent(mesh.RawConnTuple{}, mesh.ProxyTypeEnvoy, mesh.DirectionRX, 0x20, 10, []byte("abcd"), false))
+	st = dec.Stats()
+	assert.Equal(t, uint64(1), st.PreBindEvicted)
+	assert.Equal(t, uint64(3), st.UnboundDropped)
+	assert.Equal(t, 1, st.PendingBindHandles)
+	assert.Equal(t, 4, dec.pendingBytes)
+
+	// An unbound close discards the handle's buffer.
+	dec.HandleEvent(mesh.Event{Header: mesh.EventHeader{Pid: 9729, HandlePtr: 0x20, EventType: mesh.EventTypeClose, ProxyType: mesh.ProxyTypeEnvoy}})
+	assert.Equal(t, 0, dec.Stats().PendingBindHandles)
+	assert.Equal(t, 0, dec.pendingBytes)
+}
+
+// When the HEADERS frame that inserted dynamic-table entries is lost for good, later CONNECTs
+// that reference those entries cannot decode. Instead of resetting HPACK on every frame, the
+// stream goes desynced, skips and counts those blocks, and recovers when the peer clears its
+// table; a new connection decodes from the start.
+func TestHPACKDesyncSkipsInsteadOfResetLoopAndRecovers(t *testing.T) {
+	dec := New(DefaultConfig())
+	tuple := makeTuple("100.64.69.245", 40700, "100.64.132.19", 15008, 4026532672)
+
+	var hbuf bytes.Buffer
+	henc := hpack.NewEncoder(&hbuf)
+
+	// Lost: the preface and the first CONNECT, which inserts :method, :authority, forwarded, baggage.
+	_ = hboneConnect(t, henc, &hbuf, "100.64.131.20:8080", "sb2-client")
+
+	const later = 50
+	sid := uint32(3)
+	for i := 0; i < later; i++ {
+		block := hboneConnect(t, henc, &hbuf, "100.64.131.20:8080", "sb2-client")
+		dec.HandleEvent(dataEvent(tuple, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x100, uint64(1000+i), headersFrame(t, sid, block), true))
+		sid += 2
+	}
+
+	st := dec.Stats()
+	assert.Equal(t, uint64(hpackDesyncThreshold-1), st.H2HPACKResets, "resets stop once the stream is desynced")
+	assert.Equal(t, uint64(1), st.H2HPACKDesyncs)
+	assert.Equal(t, uint64(later-hpackDesyncThreshold), st.H2HPACKDesyncSkipped)
+	assert.Zero(t, st.TunnelOpens, "no CONNECT may be attributed from an out-of-step table")
+	assert.Empty(t, dec.Snapshot().Tunnels)
+
+	// The peer shrinks its table to 0 and back (e.g. after SETTINGS_HEADER_TABLE_SIZE): the next
+	// block starts with a size update to 0, after which both tables agree again.
+	henc.SetMaxDynamicTableSize(0)
+	henc.SetMaxDynamicTableSize(4096)
+	recovered := []uint32{sid, sid + 2}
+	for i, s := range recovered {
+		block := hboneConnect(t, henc, &hbuf, "100.64.131.22:9090", "sb3-client")
+		dec.HandleEvent(dataEvent(tuple, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x100, uint64(5000+i), headersFrame(t, s, block), true))
+	}
+	st = dec.Stats()
+	assert.Equal(t, uint64(1), st.H2HPACKResyncs)
+	assert.Equal(t, uint64(2), st.TunnelOpens)
+	byStream := tunnelsByStream(dec.Snapshot())
+	for _, s := range recovered {
+		assert.Equal(t, "100.64.131.22:9090", byStream[s].TunnelDestination)
+		assert.Equal(t, "sb3-client", byStream[s].SourceWorkload)
+	}
+
+	// Desync again, then the connection closes; the next connection from the same ztunnel decodes.
+	for i := 0; i < hpackDesyncThreshold; i++ {
+		dec.HandleEvent(dataEvent(tuple, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x100, 6000, headersFrame(t, 1001+uint32(2*i), []byte{0xbf, 0x7f}), true))
+	}
+	assert.Equal(t, uint64(2), dec.Stats().H2HPACKDesyncs)
+	dec.HandleEvent(mesh.Event{Header: mesh.EventHeader{TsNs: 7000, Tuple: tuple, HandlePtr: 0x100, Pid: 9729,
+		EventType: mesh.EventTypeClose, ProxyType: mesh.ProxyTypeZtunnel, Dir: mesh.DirectionTX, Flags: mesh.FlagTupleBound | mesh.FlagCloseNotify}})
+
+	tuple2 := makeTuple("100.64.69.245", 40702, "100.64.132.19", 15008, 4026532672)
+	var hbuf2 bytes.Buffer
+	henc2 := hpack.NewEncoder(&hbuf2)
+	wire := append(append([]byte(nil), h2Preface...), headersFrame(t, 1, hboneConnect(t, henc2, &hbuf2, "100.64.131.23:8080", "sb4-client"))...)
+	wire = append(wire, headersFrame(t, 3, hboneConnect(t, henc2, &hbuf2, "100.64.131.23:8080", "sb4-client"))...)
+	dec.HandleEvent(dataEvent(tuple2, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x200, 8000, wire, true))
+	res := dec.Drain(9000)
+	open := 0
+	for _, r := range res.Tunnels {
+		if r.Conn == tuple2.ToConnKey() {
+			open++
+			assert.Equal(t, "100.64.131.23:8080", r.TunnelDestination)
+			assert.Equal(t, "sb4-client", r.SourceWorkload)
+		}
+	}
+	assert.Equal(t, 2, open)
+}
+
+// A gap in the middle of a connection's HPACK history (older pre-bind events dropped after the
+// stream already decoded HEADERS) shifts dynamic-table indices: decoding on would attribute
+// wrong values. The replay of a lossy buffer resets HPACK so those references fail instead.
+func TestPreBindLossMidStreamNeverAttributesWrongFields(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.MaxPendingPerHandle = 2
+	dec := New(cfg)
+	tuple := makeTuple("100.64.69.246", 47600, "100.64.132.19", 15008, 4026532744)
+
+	var hbuf bytes.Buffer
+	henc := hpack.NewEncoder(&hbuf)
+	// :method is never-indexed so that every later reference is to a shifted entry still in range.
+	method := hpack.HeaderField{Name: ":method", Value: "CONNECT", Sensitive: true}
+	block := func(fields ...hpack.HeaderField) []byte {
+		hbuf.Reset()
+		require.NoError(t, henc.WriteField(method))
+		for _, f := range fields {
+			require.NoError(t, henc.WriteField(f))
+		}
+		return append([]byte(nil), hbuf.Bytes()...)
+	}
+	authX := hpack.HeaderField{Name: ":authority", Value: "10.1.1.1:8080"}
+	authY := hpack.HeaderField{Name: ":authority", Value: "10.2.2.2:8080"}
+	fwd := hpack.HeaderField{Name: "forwarded", Value: `for="10.9.9.9:1234"`}
+	bag := hpack.HeaderField{Name: "baggage", Value: "k8s.workload.name=client-a"}
+	tp1 := hpack.HeaderField{Name: "traceparent", Value: "00-11111111111111111111111111111111-1111111111111111-01"}
+	tp2 := hpack.HeaderField{Name: "traceparent", Value: "00-22222222222222222222222222222222-2222222222222222-01"}
+
+	// Bound TX on ctx 0x1: decoded; inserts authX, fwd, bag, tp1.
+	wire := append(append([]byte(nil), h2Preface...), headersFrame(t, 1, block(authX, fwd, bag, tp1))...)
+	dec.HandleEvent(dataEvent(tuple, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x1, 1000, wire, true))
+	require.Equal(t, uint64(1), dec.Stats().TunnelOpens)
+
+	// TLS KeyUpdate: new ctx 0x2 starts unbound. Its first record (inserting authY, tp2) is
+	// pushed out of the per-handle buffer by two DATA records before the bind arrives.
+	dec.HandleEvent(dataEvent(mesh.RawConnTuple{}, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x2, 2000, headersFrame(t, 3, block(authY, tp2)), false))
+	for i := 0; i < 2; i++ {
+		data := buildH2Frames(t, func(fr *http2.Framer) { require.NoError(t, fr.WriteData(3, false, []byte("payload"))) })
+		dec.HandleEvent(dataEvent(mesh.RawConnTuple{}, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x2, uint64(2100+i), data, false))
+	}
+	dec.HandleEvent(mesh.Event{Header: mesh.EventHeader{TsNs: 2500, Tuple: tuple, HandlePtr: 0x2, Pid: 9729,
+		EventType: mesh.EventTypeBind, ProxyType: mesh.ProxyTypeZtunnel, Dir: mesh.DirectionTX, Flags: mesh.FlagTupleBound}})
+	assert.Equal(t, uint64(1), dec.Stats().PreBindLossReplays)
+
+	// Peer table: tp2 62, authY 63, tp1 64, bag 65, fwd 66, authX 67. Stale table: tp1 62, bag 63,
+	// fwd 64, authX 65. The peer references authY 63, tp1 64, bag 65; without the reset the stale
+	// table decodes them as bag, fwd, authX: a CONNECT to the wrong :authority.
+	dec.HandleEvent(dataEvent(tuple, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x2, 3000, headersFrame(t, 5, block(authY, tp1, bag)), true))
+
+	st := dec.Stats()
+	assert.Equal(t, uint64(1), st.TunnelOpens, "stream 5 must be dropped, not mis-attributed")
+	for _, r := range dec.Snapshot().Tunnels {
+		if r.StreamID == 5 {
+			t.Fatalf("stream 5 attributed from a desynced table: %+v", r)
+		}
+	}
+}

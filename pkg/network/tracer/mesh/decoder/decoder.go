@@ -55,6 +55,13 @@ type bufferedEvent struct {
 	payload []byte
 }
 
+// pendingHandle holds the unbound data events of one (pid, handle) in arrival order.
+type pendingHandle struct {
+	events []bufferedEvent
+	bytes  int
+	lost   bool // older events were dropped by the cap, so the replay starts after a gap
+}
+
 type http1ParserState struct {
 	buf           []byte
 	bodyRemaining int64 // > 0 when skipping remaining fixed Content-Length body across chunks
@@ -90,9 +97,14 @@ type Decoder struct {
 	cfg Config
 	mu  sync.Mutex
 
-	// Pre-bind buffer for ztunnel TX call #1 (emitted before kprobe/tcp_sendmsg binds ctx -> tuple).
-	pending      map[handleKey][]bufferedEvent
+	// Pre-bind buffer for data events emitted before their handle is bound to a tuple:
+	// ztunnel TX call #1 (bound by EventTypeBind from kprobe/tcp_sendmsg), and Envoy SSL*
+	// reads and writes that precede the tcp_sendmsg/tcp_recvmsg bind (Envoy has no bind
+	// event; its next bound data event for the same handle triggers the replay). Losing
+	// these would lose HPACK dynamic-table inserts and desync the connection.
+	pending      map[handleKey]*pendingHandle
 	pendingOrder []handleKey
+	pendingBytes int
 
 	// Unidirectional stream parsers keyed by (ConnKey, ProxyType, Dir).
 	// Keying by ConnKey makes TLS 1.3 KeyUpdate ctx rotations completely transparent.
@@ -126,7 +138,7 @@ func New(cfg Config) *Decoder {
 	cfg.setDefaults()
 	return &Decoder{
 		cfg:           cfg,
-		pending:       make(map[handleKey][]bufferedEvent),
+		pending:       make(map[handleKey]*pendingHandle),
 		streams:       make(map[streamKey]*streamState),
 		tunnels:       make(map[tunnelKey]*tunnelState),
 		http1InFlight: make(map[http1QueueKey][]*L7Record),
@@ -157,29 +169,52 @@ func (d *Decoder) HandleEvent(ev mesh.Event) {
 }
 
 func (d *Decoder) handleBindLocked(hdr mesh.EventHeader) {
-	hk := handleKey{pid: hdr.Pid, handlePtr: hdr.HandlePtr}
-	bufs, ok := d.pending[hk]
+	d.replayPendingLocked(handleKey{pid: hdr.Pid, handlePtr: hdr.HandlePtr}, hdr.Tuple)
+}
+
+// replayPendingLocked feeds the buffered unbound events of hk, in order, as bound to tuple.
+func (d *Decoder) replayPendingLocked(hk handleKey, tuple mesh.RawConnTuple) {
+	ph, ok := d.pending[hk]
 	if !ok {
 		return
 	}
-	delete(d.pending, hk)
+	d.removePendingLocked(hk)
 
-	ck := hdr.Tuple.ToConnKey()
-	for _, bev := range bufs {
-		bev.hdr.Tuple = hdr.Tuple
+	ck := tuple.ToConnKey()
+	if ph.lost {
+		// Events before these were dropped. If the connection's streams already decoded
+		// HEADERS, that gap sits in the middle of their HPACK history.
+		d.stats.PreBindLossReplays++
+		for _, bev := range ph.events {
+			sk := streamKey{conn: ck, proxyType: bev.hdr.ProxyType, dir: bev.hdr.Dir}
+			if st, ok := d.streams[sk]; ok && st.h2 != nil {
+				st.h2.noteLoss(&d.stats)
+			}
+		}
+	}
+	for _, bev := range ph.events {
+		bev.hdr.Tuple = tuple
 		bev.hdr.Flags |= mesh.FlagTupleBound
 		d.stats.PreBindReplayed++
 		d.processBoundDataLocked(ck, bev.hdr, bev.payload)
 	}
 }
 
+func (d *Decoder) removePendingLocked(hk handleKey) {
+	if ph, ok := d.pending[hk]; ok {
+		d.pendingBytes -= ph.bytes
+		delete(d.pending, hk)
+	}
+}
+
 func (d *Decoder) handleCloseLocked(hdr mesh.EventHeader) {
 	hk := handleKey{pid: hdr.Pid, handlePtr: hdr.HandlePtr}
-	delete(d.pending, hk)
-
 	if (hdr.Flags & mesh.FlagTupleBound) == 0 {
+		d.removePendingLocked(hk)
 		return
 	}
+	// Decode whatever was still waiting for this handle before tearing the connection down.
+	d.replayPendingLocked(hk, hdr.Tuple)
 	ck := hdr.Tuple.ToConnKey()
 	reason := CloseReasonSSLShutdown
 	if (hdr.Flags & mesh.FlagCloseNotify) != 0 {
@@ -221,39 +256,51 @@ func (d *Decoder) handleDataLocked(hdr mesh.EventHeader, payload []byte) {
 	}
 
 	if (hdr.Flags & mesh.FlagTupleBound) == 0 {
-		// Unbound ztunnel TX call #1: buffer briefly until EventTypeBind arrives
-		// from kprobe/tcp_sendmsg. Unbound Envoy or ztunnel RX events are dropped.
-		if hdr.ProxyType == mesh.ProxyTypeZtunnel && hdr.Dir == mesh.DirectionTX {
-			d.bufferPreBindLocked(hdr, payload)
-		} else {
-			d.stats.UnboundDropped++
-		}
+		// Unbound: buffer until the handle is bound (EventTypeBind for ztunnel TX, or the
+		// handle's next bound data event), then replay in order so no HEADERS frame and
+		// none of its HPACK dynamic-table inserts are lost.
+		d.bufferPreBindLocked(hdr, payload)
 		return
 	}
 
+	if len(d.pending) > 0 {
+		d.replayPendingLocked(handleKey{pid: hdr.Pid, handlePtr: hdr.HandlePtr}, hdr.Tuple)
+	}
 	ck := hdr.Tuple.ToConnKey()
 	d.processBoundDataLocked(ck, hdr, payload)
 }
 
 func (d *Decoder) bufferPreBindLocked(hdr mesh.EventHeader, payload []byte) {
 	hk := handleKey{pid: hdr.Pid, handlePtr: hdr.HandlePtr}
-	existing := d.pending[hk]
-	if len(existing) == 0 {
+	ph, ok := d.pending[hk]
+	if !ok {
 		for len(d.pending) >= d.cfg.MaxPendingHandles {
 			if !d.evictOldestPendingLocked() {
 				break
 			}
 		}
+		ph = &pendingHandle{}
+		d.pending[hk] = ph
 		d.pendingOrder = append(d.pendingOrder, hk)
 	}
-	if len(existing) >= d.cfg.MaxPendingPerHandle {
-		// Likely non-HBONE control plane traffic (e.g., istiod:15012); stop buffering.
-		d.stats.UnboundDropped++
-		return
-	}
+
 	cp := append([]byte(nil), payload...)
-	d.pending[hk] = append(existing, bufferedEvent{hdr: hdr, payload: cp})
+	ph.events = append(ph.events, bufferedEvent{hdr: hdr, payload: cp})
+	ph.bytes += len(cp)
+	d.pendingBytes += len(cp)
 	d.stats.PreBindBuffered++
+
+	// Drop the oldest events past the per-handle cap so the replay stays a contiguous
+	// suffix: a gap at the start of a connection's history is safe for HPACK, one in the
+	// middle is not. Handles that never bind (e.g., istiod:15012 control plane) cycle here.
+	for len(ph.events) > d.cfg.MaxPendingPerHandle {
+		d.dropOldestPendingEventLocked(ph)
+	}
+	for d.pendingBytes > d.cfg.MaxPendingBytes {
+		if !d.evictOldestPendingLocked() {
+			break
+		}
+	}
 
 	if len(d.pendingOrder) > orderCompactBase && len(d.pendingOrder) > 2*len(d.pending) {
 		kept := d.pendingOrder[:0]
@@ -266,12 +313,24 @@ func (d *Decoder) bufferPreBindLocked(hdr mesh.EventHeader, payload []byte) {
 	}
 }
 
+func (d *Decoder) dropOldestPendingEventLocked(ph *pendingHandle) {
+	n := len(ph.events[0].payload)
+	ph.events[0] = bufferedEvent{}
+	ph.events = ph.events[1:]
+	ph.bytes -= n
+	d.pendingBytes -= n
+	ph.lost = true
+	d.stats.PreBindOverflow++
+	d.stats.UnboundDropped++
+}
+
 func (d *Decoder) evictOldestPendingLocked() bool {
 	for len(d.pendingOrder) > 0 {
 		k := d.pendingOrder[0]
 		d.pendingOrder = d.pendingOrder[1:]
-		if _, ok := d.pending[k]; ok {
-			delete(d.pending, k)
+		if ph, ok := d.pending[k]; ok {
+			d.stats.UnboundDropped += uint64(len(ph.events))
+			d.removePendingLocked(k)
 			d.stats.PreBindEvicted++
 			return true
 		}
