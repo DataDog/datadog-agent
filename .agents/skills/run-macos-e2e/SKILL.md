@@ -24,7 +24,7 @@ Load the references only when a step calls for them:
 |---|---|---|
 | install | `TestMacosInstallScript` (15 tests as of 2026-11, LaunchDaemons ones included, ~4.5 min) | `./tests/agent-platform/tests` |
 | upgrade | `TestMacosInstallScriptUpgradeFromStable` (1 test, ~1.5 min) | `./tests/agent-platform/tests` |
-| config | `TestFleetConfigMacOS` (14 tests, several with subtests, as of 2026-11; the longest suite) | `./tests/fleet` |
+| config | `TestFleetConfigMacOS` (several tests with subtests; the longest suite) | `./tests/fleet` |
 
 The install suite's tests live in `macos_install_test.go` and
 `macos_launchdaemons_test.go`. The LaunchDaemons tests re-run the postinstall
