@@ -29,6 +29,7 @@ go_library(
         "event.go",
         "field.go",
         "glob.go",
+        "glob_automaton.go",
         "labels.go",
         "macro.go",
         "model.go",
@@ -78,6 +79,7 @@ dd_agent_go_test(
     name = "eval_test",
     srcs = [
         "eval_test.go",
+        "glob_automaton_test.go",
         "glob_test.go",
         "labels_test.go",
         "model_test.go",

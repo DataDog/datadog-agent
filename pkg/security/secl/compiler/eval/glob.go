@@ -66,7 +66,7 @@ func (g *Glob) isPrefix(filename string, elements []patternElement) bool {
 
 func (g *Glob) matchesPrefix(filename string) bool {
 	// normalize */ == /*/
-	if g.prefix[0].pattern == "*" {
+	if g.dropsFirstChar() {
 		filename = filename[1:]
 
 		if len(filename) == 0 && len(g.prefix) > 1 {
@@ -177,22 +177,19 @@ func (g *Glob) Matches(filename string) bool {
 	return len(g.prefix) > 0 || len(g.suffix) > 0
 }
 
-// literalPrefix returns the leading path elements of the glob that hold no
-// wildcard, each followed by a `/` in any path the glob matches. It is empty
-// for a case-insensitive glob, whose elements don't match a path exactly.
-func (g *Glob) literalPrefix() []string {
-	if g.caseInsensitive {
-		return nil
-	}
+// dropsFirstChar returns whether the glob starts with a `*` element, matched
+// against the value without its first character: `*/` is normalized to `/*/`
+func (g *Glob) dropsFirstChar() bool {
+	return len(g.prefix) > 0 && g.prefix[0].pattern == "*"
+}
 
-	var literals []string
-	for _, el := range g.prefix {
-		if strings.Contains(el.pattern, "*") {
-			return literals
-		}
-		literals = append(literals, el.pattern)
+// elements returns the elements of the glob before its `**` and after it, all
+// of them before it for a glob without `**`, and whether it has one
+func (g *Glob) elements() (prefix []patternElement, suffix []patternElement, doubleStar bool) {
+	if len(g.suffix) == 0 {
+		return g.prefix, nil, false
 	}
-	return literals
+	return g.prefix[:len(g.prefix)-1], g.suffix[1:], true
 }
 
 // NewGlob returns a new glob object from the given pattern

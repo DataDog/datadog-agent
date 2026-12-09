@@ -71,7 +71,7 @@ type Context struct {
 	resolvedFields   []string
 	matchingSubExprs []MatchingSubExpr
 
-	// PROTOTYPE: walks of the label tries, indexed by field
+	// PROTOTYPE: walks of the labelled fields, indexed by field
 	labelWalks []labelWalks
 }
 

@@ -13,33 +13,32 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/secl/compiler/ast"
 )
 
-// PROTOTYPE: label tries.
+// PROTOTYPE: labels.
 //
 // A leaf comparing a string field against static values, `open.file.path in
 // [...]` or `open.file.path == "..."`, is given a label. Identical leaves of the
 // rules of a rule set share their label. All the values of all the leaves of a
-// field are merged in one trie: a glob is inserted under its leading literal
-// path segments, the other values are exact strings or are inserted at the
-// root.
+// field are merged: the exact strings in a map, the globs in an automaton, see
+// globAutomaton, the patterns and regexps in a list of matchers.
 //
-// Evaluating a value against the trie, a walk, is done once per value: it looks
-// the value up in the exact strings and descends the trie along the path
-// segments of the value, map lookups only. Evaluating a label then runs, with
-// their usual matchers, only the values of the label sitting in the nodes the
-// walk reached, and stops at the first one that matches. The result of a
-// matcher is kept in the walk, a value shared by several labels is matched at
-// most once.
+// Evaluating a value of the field, a walk, is done once per value: it looks the
+// value up in the exact strings and matches it against the automaton, setting
+// the globs it matches. Evaluating a label then reads the exact strings and the
+// globs of the label in the walk, and runs its patterns and regexps only if
+// none matched. The result of a matcher is kept in the walk, a pattern shared
+// by several labels is matched at most once.
 //
-// The result is the one of StringValues.Matches by construction: the trie only
-// skips the globs whose literal prefix is not the one of the value, which can't
-// match it.
+// The result is the one of StringValues.Matches, except for the globs whose
+// elements before and after `**` overlap in the value, `/a/**/a/b` and `/a/b`,
+// and for a value ending with a `/` where the glob has a `*` element followed
+// by others, `/a/*/b` and `/a/`, which Glob.Matches wrongly matches.
 //
 // A walk depends on the value only, it is cached by value: the overrides
 // evaluating the same leaves against another value of the field, the overlayfs
-// one strips the mount point of the path for example, share the trie and reuse
-// the walk when the values are equal.
+// one strips the mount point of the path for example, share the store and
+// reuse the walk when the values are equal.
 
-// forceLabels enables the label tries for every rule set, to run the existing
+// forceLabels enables the labels for every rule set, to run the existing
 // tests against them
 var forceLabels = os.Getenv("SECL_LABELS") == "1"
 
@@ -48,7 +47,7 @@ var forceLabels = os.Getenv("SECL_LABELS") == "1"
 // the executed file, and the overlayfs path
 const labelWalksPerField = 4
 
-// LabelStore holds the label tries of the fields of a rule set
+// LabelStore holds the labels of the fields of a rule set
 type LabelStore struct {
 	fields map[Field]*labelField
 }
@@ -60,44 +59,42 @@ func NewLabelStore() *LabelStore {
 	}
 }
 
-// labelField is the trie of the values of all the leaves of a field
+// labelField holds the values of all the leaves of a field
 type labelField struct {
 	id    int
 	field Field
 
 	// leaves maps the key of a leaf, its values, to its label
 	leaves map[string]int
-	// labels holds, for every label, its values that are matched
-	labels   [][]labelEntry
-	nLabels  int
-	matchers []*labelMatcher
+	// labels holds, for every label, its values that aren't exact strings
+	labels  []labelMatchers
+	nLabels int
 	// version is bumped every time a label is added, invalidating the walks
 	// cached in the contexts
 	version int
 
 	exact map[string][]int
-	root  *labelNode
+	// globs maps a glob to its index in the automaton
+	globs     map[string]int
+	automaton *globAutomaton
+	// matchers holds the patterns and regexps
+	matchers []*labelMatcher
 
 	// PROTOTYPE debugging
 	walks, runs int
 }
 
-type labelNode struct {
-	depth    int
-	children map[string]*labelNode
+// labelMatchers holds the values of a label that aren't exact strings: the
+// indexes of its globs in the automaton, its patterns and regexps
+type labelMatchers struct {
+	globs    []int
+	matchers []*labelMatcher
 }
 
 type labelMatcher struct {
 	id      int
 	matcher StringMatcher
 	value   ast.Value
-}
-
-// labelEntry is a value of a label that is matched: the matcher, and the node
-// under which it is inserted
-type labelEntry struct {
-	node    *labelNode
-	matcher *labelMatcher
 }
 
 const (
@@ -113,8 +110,8 @@ type labelWalk struct {
 	value   string
 	// exact holds the labels whose exact strings hold the value
 	exact []uint64
-	// path holds the nodes reached, indexed by depth
-	path []*labelNode
+	// globs holds the globs matching the value
+	globs globWalk
 	// results holds the results of the matchers already run
 	results []uint8
 	// labels holds the results of the labels already evaluated, and matched
@@ -127,31 +124,30 @@ func (w *labelWalk) isExact(label int) bool {
 	return w.exact[label>>6]&(1<<(label&63)) != 0
 }
 
-func (w *labelWalk) reached(node *labelNode) bool {
-	return node.depth < len(w.path) && w.path[node.depth] == node
-}
-
-func (n *labelNode) child(segment string) *labelNode {
-	if n.children == nil {
-		n.children = make(map[string]*labelNode)
-	}
-	child, ok := n.children[segment]
-	if !ok {
-		child = &labelNode{depth: n.depth + 1}
-		n.children[segment] = child
-	}
-	return child
-}
-
-// matcherTypes are the types of the matchers of the kinds of values that are
-// not compared for equality
+// matcherTypes are the types of the matchers of the patterns and regexps
 var matcherTypes = map[ast.Kind]FieldValueType{
 	ast.Pattern: PatternValueType,
-	ast.Glob:    GlobValueType,
 	ast.Regexp:  RegexpValueType,
 }
 
-// matcher returns the matcher of a value, shared by all the labels holding it
+// glob returns the index of a glob in the automaton, shared by all the labels
+// holding it
+func (f *labelField) glob(pattern string) (int, error) {
+	if id, ok := f.globs[pattern]; ok {
+		return id, nil
+	}
+
+	glob, err := NewGlob(pattern, false, false)
+	if err != nil {
+		return 0, err
+	}
+	id := f.automaton.add(glob)
+	f.globs[pattern] = id
+	return id, nil
+}
+
+// matcher returns the matcher of a pattern or a regexp, shared by all the
+// labels holding it
 func (f *labelField) matcher(value ast.Value) (*labelMatcher, error) {
 	for _, m := range f.matchers {
 		if m.value == value {
@@ -169,16 +165,14 @@ func (f *labelField) matcher(value ast.Value) (*labelMatcher, error) {
 }
 
 func (f *labelField) add(values []ast.Value, label int) error {
-	var entries []labelEntry
+	var lv labelMatchers
 
 	for _, value := range values {
 		str := ast.StringVal(value)
 
-		node := f.root
 		switch value.Kind() {
 		case ast.String:
 			f.exact[str] = append(f.exact[str], label)
-			continue
 		case ast.Glob:
 			// a glob without wildcard is compared for equality, the empty one
 			// matches nothing
@@ -188,28 +182,25 @@ func (f *labelField) add(values []ast.Value, label int) error {
 				}
 				continue
 			}
-		}
-
-		m, err := f.matcher(value)
-		if err != nil {
-			return err
-		}
-
-		// a glob is inserted under its literal prefix, patterns and regexps are
-		// not path aware and stay at the root
-		if glob, ok := m.matcher.(*GlobStringMatcher); ok {
-			for _, segment := range glob.glob.literalPrefix() {
-				node = node.child(segment)
+			id, err := f.glob(str)
+			if err != nil {
+				return err
 			}
+			lv.globs = append(lv.globs, id)
+		default:
+			m, err := f.matcher(value)
+			if err != nil {
+				return err
+			}
+			lv.matchers = append(lv.matchers, m)
 		}
-		entries = append(entries, labelEntry{node: node, matcher: m})
 	}
 
-	f.labels = append(f.labels, entries)
+	f.labels = append(f.labels, lv)
 	return nil
 }
 
-// walk looks value up in the exact strings and descends the trie along it
+// walk looks value up in the exact strings and matches it against the globs
 func (f *labelField) walk(value string, walk *labelWalk) {
 	f.walks++
 
@@ -242,22 +233,7 @@ func (f *labelField) walk(value string, walk *labelWalk) {
 		walk.exact[label>>6] |= 1 << (label & 63)
 	}
 
-	node := f.root
-	walk.path = append(walk.path[:0], node)
-
-	start := 0
-	for end := 0; end < len(value); end++ {
-		if value[end] != '/' {
-			continue
-		}
-		child := node.children[value[start:end]]
-		if child == nil {
-			return
-		}
-		node = child
-		walk.path = append(walk.path, node)
-		start = end + 1
-	}
+	f.automaton.match(value, &walk.globs)
 }
 
 // eval returns whether label matches the value of walk, and the value that
@@ -285,22 +261,25 @@ func (f *labelField) evalLabel(label int, walk *labelWalk) (bool, string) {
 		return true, walk.value
 	}
 
-	for _, entry := range f.labels[label] {
-		if !walk.reached(entry.node) {
-			continue
+	lv := &f.labels[label]
+	for _, id := range lv.globs {
+		if walk.globs.isMatched(id) {
+			return true, f.automaton.globs[id].glob.pattern
 		}
+	}
 
-		result := walk.results[entry.matcher.id]
+	for _, m := range lv.matchers {
+		result := walk.results[m.id]
 		if result == labelUnknown {
 			f.runs++
 			result = labelFalse
-			if entry.matcher.matcher.Matches(walk.value) {
+			if m.matcher.Matches(walk.value) {
 				result = labelTrue
 			}
-			walk.results[entry.matcher.id] = result
+			walk.results[m.id] = result
 		}
 		if result == labelTrue {
-			return true, entry.matcher.matcher.String()
+			return true, m.matcher.String()
 		}
 	}
 
@@ -366,17 +345,18 @@ func labelEligible(a *StringEvaluator, state *State) bool {
 	return state.labels != nil && a.Field != "" && a.EvalFnc != nil && a.StringCmpOpts.IsDefault()
 }
 
-// label returns the trie of the field of a and the label of the leaf comparing
+// label returns the values of the field of a and the label of the leaf comparing
 // it against values, adding them to the store if needed
 func (s *LabelStore) label(a *StringEvaluator, values []ast.Value) (*labelField, int, error) {
 	f, ok := s.fields[a.Field]
 	if !ok {
 		f = &labelField{
-			id:     len(s.fields),
-			field:  a.Field,
-			leaves: make(map[string]int),
-			exact:  make(map[string][]int),
-			root:   &labelNode{},
+			id:        len(s.fields),
+			field:     a.Field,
+			leaves:    make(map[string]int),
+			exact:     make(map[string][]int),
+			globs:     make(map[string]int),
+			automaton: newGlobAutomaton(),
 		}
 		s.fields[a.Field] = f
 	}
@@ -403,7 +383,7 @@ type labelWalks struct {
 	next  int
 }
 
-// labelWalk returns the walk of value for the field f, walking its trie unless
+// labelWalk returns the walk of value for the field f, walking it unless
 // a walk of the same value is cached
 func (c *Context) labelWalk(f *labelField, value string) *labelWalk {
 	if len(c.labelWalks) <= f.id {
@@ -447,39 +427,32 @@ func labelLeaf(a *StringEvaluator, values []ast.Value, offset int, weight int, s
 	}, nil
 }
 
-// LabelFieldStats describes the trie of a field, PROTOTYPE debugging
+// LabelFieldStats describes the labels of a field, PROTOTYPE debugging
 type LabelFieldStats struct {
 	Field    Field
 	Labels   int
 	Exact    int
-	Root     int
+	Globs    int
+	States   int
 	Matchers int
-	Nodes    int
 	Walks    int
 	Runs     int
 }
 
-// Stats returns the statistics of the tries, PROTOTYPE debugging
+// Stats returns the statistics of the labels, PROTOTYPE debugging
 func (s *LabelStore) Stats() []LabelFieldStats {
 	var stats []LabelFieldStats
 	for _, f := range s.fields {
-		st := LabelFieldStats{Field: f.field, Labels: f.nLabels, Exact: len(f.exact), Matchers: len(f.matchers), Walks: f.walks, Runs: f.runs}
-		for _, entries := range f.labels {
-			for _, entry := range entries {
-				if entry.node == f.root {
-					st.Root++
-				}
-			}
-		}
-		var visit func(n *labelNode)
-		visit = func(n *labelNode) {
-			st.Nodes++
-			for _, c := range n.children {
-				visit(c)
-			}
-		}
-		visit(f.root)
-		stats = append(stats, st)
+		stats = append(stats, LabelFieldStats{
+			Field:    f.field,
+			Labels:   f.nLabels,
+			Exact:    len(f.exact),
+			Globs:    len(f.automaton.globs),
+			States:   f.automaton.states(),
+			Matchers: len(f.matchers),
+			Walks:    f.walks,
+			Runs:     f.runs,
+		})
 	}
 	return stats
 }
