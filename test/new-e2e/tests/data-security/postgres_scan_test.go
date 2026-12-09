@@ -21,7 +21,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/sds"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agentparams"
 	pgcomp "github.com/DataDog/datadog-agent/test/e2e-framework/components/integration/postgres"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/testcommon/check"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client/agentclient"
@@ -36,16 +35,8 @@ type accountRow struct {
 	Owner string
 }
 
-// postgresScanEnv is a host Agent plus a Dockerized PostgreSQL workload on the same VM.
-type postgresScanEnv struct {
-	RemoteHost *components.RemoteHost
-	Agent      *components.RemoteHostAgent
-	FakeIntake *components.FakeIntake
-	Docker     *components.RemoteHostDocker
-}
-
 type postgresScanSuite struct {
-	e2e.BaseSuite[postgresScanEnv]
+	e2e.BaseSuite[scanEnv]
 }
 
 func TestPostgresScanFixtures(t *testing.T) {
