@@ -1228,11 +1228,13 @@ anomaly_detection:
 	telComp := telemetryimpl.NewMock(t)
 	storage := newTimeSeriesStorage()
 	connErrExtractor := &ConnectionErrorExtractor{}
+	lmeCfg := DefaultLogMetricsExtractorConfig()
+	lmeCfg.MinClusterSizeBeforeEmit = 1
 	eng := mustNewEngine(engineConfig{
 		storage:      storage,
 		metricFilter: filter,
 		extractors: []observerdef.LogMetricsExtractor{
-			NewLogMetricsExtractor(DefaultLogMetricsExtractorConfig()),
+			NewLogMetricsExtractor(lmeCfg),
 			NewLogPatternExtractor(DefaultLogPatternExtractorConfig()),
 			connErrExtractor,
 		},

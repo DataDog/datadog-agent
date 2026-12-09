@@ -113,6 +113,11 @@ const (
 	storageInactiveSeriesCheckIntervalSeconds = 5 * 60
 )
 
+type seriesMetricKey struct {
+	namespace string
+	name      string
+}
+
 // timeSeriesStorage is an internal storage for time series data.
 type timeSeriesStorage struct {
 	cfg    StorageConfig
@@ -127,7 +132,10 @@ type timeSeriesStorage struct {
 	// removed from the map and never reused, keeping this index bounded by live
 	// series instead of cumulative series churn.
 	seriesIDStats map[observer.SeriesRef]*seriesStats
-	nextSeriesRef observer.SeriesRef
+	// seriesByMetricName indexes live series by (namespace, name) for O(k)
+	// removal on extractor pattern eviction without scanning seriesIDStats.
+	seriesByMetricName map[seriesMetricKey][]*seriesStats
+	nextSeriesRef      observer.SeriesRef
 
 	// liveSeriesCount is the number of non-telemetry series in the catalog.
 	// It is updated under mu whenever a non-telemetry series is added or removed.
@@ -212,6 +220,7 @@ type seriesStats struct {
 	// Zero means this series owns its original composite view directly.
 	tagInternFingerprint uint64
 	ref                  observer.SeriesRef      // compact numeric ID assigned on creation
+	metricNameIdx        int                     // slot index in timeSeriesStorage.seriesByMetricName
 	context              *observer.MetricContext // optional; set by extractors for anomaly enrichment
 	// supportedAggregations is a bit mask. Zero means all aggregations are
 	// supported; materialized log count buckets set Average and Sum because each
@@ -368,6 +377,7 @@ func newTimeSeriesStorageWith(cfg StorageConfig) *timeSeriesStorage {
 		cfg:                   cfg,
 		series:                make(map[uint64]*seriesStats),
 		seriesIDStats:         make(map[observer.SeriesRef]*seriesStats),
+		seriesByMetricName:    make(map[seriesMetricKey][]*seriesStats),
 		observationTimestamps: make(map[int64]struct{}),
 		tagIntern:             make(map[uint64]*tagInternEntry),
 		tagInternKeyGenerator: NewSliceKeyGenerator(),
@@ -449,6 +459,10 @@ func (s *timeSeriesStorage) addWithKeyAndHost(namespace, name, host string, valu
 		}
 		s.series[key] = stats
 		s.seriesIDStats[id] = stats
+		mk := seriesMetricKey{namespace: namespace, name: name}
+		bucket := s.seriesByMetricName[mk]
+		stats.metricNameIdx = len(bucket)
+		s.seriesByMetricName[mk] = append(bucket, stats)
 		if namespace != observer.TelemetryNamespace {
 			s.liveSeriesCount++
 		}
@@ -1122,6 +1136,26 @@ func (s *timeSeriesStorage) removeSeries(stats *seriesStats) bool {
 	}
 	s.releaseTagIntern(stats.tagInternFingerprint)
 	delete(s.seriesIDStats, stats.ref)
+	mk := seriesMetricKey{namespace: stats.Namespace, name: stats.Name}
+	if bucket := s.seriesByMetricName[mk]; len(bucket) > 0 {
+		idx := stats.metricNameIdx
+		if idx >= 0 && idx < len(bucket) && bucket[idx] == stats {
+			last := len(bucket) - 1
+			if idx != last {
+				moved := bucket[last]
+				bucket[idx] = moved
+				moved.metricNameIdx = idx
+			}
+			bucket[last] = nil
+			bucket = bucket[:last]
+			if len(bucket) == 0 {
+				delete(s.seriesByMetricName, mk)
+			} else {
+				s.seriesByMetricName[mk] = bucket
+			}
+		}
+	}
+	stats.metricNameIdx = -1
 	if stats.Namespace != observer.TelemetryNamespace {
 		s.liveSeriesCount--
 	}
@@ -1225,14 +1259,19 @@ func (s *timeSeriesStorage) RemoveSeriesByMetricName(namespace, name string) []o
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var removed []observer.SeriesRef
-	for _, stats := range s.seriesIDStats {
-		if stats == nil || stats.Namespace != namespace || stats.Name != name {
-			continue
+	mk := seriesMetricKey{namespace: namespace, name: name}
+	bucket := s.seriesByMetricName[mk]
+	if len(bucket) == 0 {
+		return nil
+	}
+	removed := make([]observer.SeriesRef, 0, len(bucket))
+	for len(bucket) > 0 {
+		stats := bucket[len(bucket)-1]
+		if !s.removeSeries(stats) {
+			break
 		}
-		if s.removeSeries(stats) {
-			removed = append(removed, stats.ref)
-		}
+		removed = append(removed, stats.ref)
+		bucket = s.seriesByMetricName[mk]
 	}
 	if len(removed) > 0 {
 		s.seriesGen++

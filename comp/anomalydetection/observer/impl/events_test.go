@@ -345,7 +345,7 @@ func TestEnrichAnomalyWithRealLogPatternExtractorUsesStoredSeriesTags(t *testing
 }
 
 func TestAdvance_LogMetricAnomalyIsEnrichedViaMatchingSeriesIdentity(t *testing.T) {
-	extractor := NewLogMetricsExtractor(LogMetricsExtractorConfig{})
+	extractor := NewLogMetricsExtractor(LogMetricsExtractorConfig{MinClusterSizeBeforeEmit: 1})
 	detector := newSeriesDetectorAdapter(&emitOnSeriesDetector{name: "test_series_detector"})
 	e := mustNewEngine(engineConfig{
 		storage:    newTimeSeriesStorage(),
@@ -1033,9 +1033,11 @@ func (d *firstSeriesAnomalyDetector) Detect(storage observerdef.StorageReader, d
 }
 
 func TestIngestLogPreservesServiceOnEmittedAnomalyContext(t *testing.T) {
+	cfg := DefaultLogMetricsExtractorConfig()
+	cfg.MinClusterSizeBeforeEmit = 1
 	e := mustNewEngine(engineConfig{
 		storage:    newTimeSeriesStorage(),
-		extractors: []observerdef.LogMetricsExtractor{NewLogMetricsExtractor(DefaultLogMetricsExtractorConfig())},
+		extractors: []observerdef.LogMetricsExtractor{NewLogMetricsExtractor(cfg)},
 		detectors:  []detectorRegistration{{detector: &firstSeriesAnomalyDetector{}}},
 	})
 
@@ -1061,10 +1063,12 @@ func TestIngestLogSeparatesFixedNameMetricsAcrossOriginServices(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			storage := newTimeSeriesStorage()
+			lmeCfg := DefaultLogMetricsExtractorConfig()
+			lmeCfg.MinClusterSizeBeforeEmit = 1
 			e := mustNewEngine(engineConfig{
 				storage: storage,
 				extractors: []observerdef.LogMetricsExtractor{
-					NewLogMetricsExtractor(DefaultLogMetricsExtractorConfig()),
+					NewLogMetricsExtractor(lmeCfg),
 					&ConnectionErrorExtractor{},
 				},
 				logCountBuckets: bucketCfg,
@@ -1110,10 +1114,12 @@ func TestIngestLogSeparatesFixedNameMetricsAcrossOriginServices(t *testing.T) {
 
 	t.Run("origin_overrides_shared_tag_service_key", func(t *testing.T) {
 		storage := newTimeSeriesStorage()
+		lmeCfg := DefaultLogMetricsExtractorConfig()
+		lmeCfg.MinClusterSizeBeforeEmit = 1
 		e := mustNewEngine(engineConfig{
 			storage: storage,
 			extractors: []observerdef.LogMetricsExtractor{
-				NewLogMetricsExtractor(DefaultLogMetricsExtractorConfig()),
+				NewLogMetricsExtractor(lmeCfg),
 				&ConnectionErrorExtractor{},
 			},
 		})
@@ -1146,10 +1152,12 @@ func TestIngestLogSeparatesFixedNameMetricsAcrossOriginServices(t *testing.T) {
 
 	t.Run("matching_tag_and_origin_merge", func(t *testing.T) {
 		storage := newTimeSeriesStorage()
+		lmeCfg := DefaultLogMetricsExtractorConfig()
+		lmeCfg.MinClusterSizeBeforeEmit = 1
 		e := mustNewEngine(engineConfig{
 			storage: storage,
 			extractors: []observerdef.LogMetricsExtractor{
-				NewLogMetricsExtractor(DefaultLogMetricsExtractorConfig()),
+				NewLogMetricsExtractor(lmeCfg),
 				&ConnectionErrorExtractor{},
 			},
 		})

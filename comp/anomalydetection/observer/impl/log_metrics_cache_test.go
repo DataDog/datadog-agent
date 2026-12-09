@@ -15,6 +15,7 @@ import (
 func TestEngine_LogMetricsPatternLRUEvictionFreesStorage(t *testing.T) {
 	cfg := DefaultLogMetricsExtractorConfig()
 	cfg.MinTokenMatchRatio = 0.9
+	cfg.MinClusterSizeBeforeEmit = 1
 	cfg.maxPatternsPerGroup = 2
 	extractor := NewLogMetricsExtractor(cfg)
 
@@ -56,6 +57,7 @@ func TestEngine_LogMetricsPatternLRUEvictionFreesStorage(t *testing.T) {
 func TestEngine_LogMetricsPatternLRUEvictionFreesDetectorState(t *testing.T) {
 	cfg := DefaultLogMetricsExtractorConfig()
 	cfg.MinTokenMatchRatio = 0.9
+	cfg.MinClusterSizeBeforeEmit = 1
 	cfg.maxPatternsPerGroup = 2
 	extractor := NewLogMetricsExtractor(cfg)
 
