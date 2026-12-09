@@ -22,6 +22,7 @@ from tasks.bazel import bazel_build_with_bindir
 from tasks.build_tags import UNIT_TEST_TAGS, get_default_build_tags
 from tasks.flavor import FipsBackend
 from tasks.libs.build.bazel import bazel, build_binary_with_bazel
+from tasks.libs.build.dyninst import default_toolchains
 from tasks.libs.build.ninja import NinjaWriter
 from tasks.libs.common.color import color_message
 from tasks.libs.common.go import go_build
@@ -1499,9 +1500,7 @@ def ninja_add_dyninst_test_programs(
             deps = (d for d in deps.split(" ") if d.startswith(progs_prefix))
             pkg_deps[pkg] = {d.removeprefix(progs_prefix) for d in deps}
 
-    go_versions = (
-        toolchains.split(",") if toolchains else ["go1.23.11", "go1.24.3", "go1.25.0", "go1.26rc1", "go1.27.3"]
-    )
+    go_versions = toolchains.split(",") if toolchains else default_toolchains()
     if programs:
         selected = programs.split(",")
         unknown = set(selected) - pkg_deps.keys()
