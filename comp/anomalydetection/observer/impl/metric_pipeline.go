@@ -89,9 +89,9 @@ func newMetricPipeline(
 	return p, nil
 }
 
-// newStableMetricPipeline builds the initial kind-routed composition.
+// newDefaultMetricPipeline builds the stable and linear kind-routed composition.
 // stableCfg may be nil to select the default stable pipeline configuration.
-func newStableMetricPipeline(stableCfg *StablePipelineConfig, anomalyCutoff bool) (*MetricPipeline, error) {
+func newDefaultMetricPipeline(stableCfg *StablePipelineConfig, anomalyCutoff bool) (*MetricPipeline, error) {
 	stableConfig := DefaultStablePipelineConfig()
 	if stableCfg != nil {
 		stableConfig = *stableCfg
@@ -104,15 +104,25 @@ func newStableMetricPipeline(stableCfg *StablePipelineConfig, anomalyCutoff bool
 	if err != nil {
 		return nil, fmt.Errorf("build stable pipeline: %w", err)
 	}
-	p, err := newMetricPipeline([]pipelineRegistration{{
-		kind: observer.STABLE, detector: stable,
-		metricAggregations: map[metrics.MetricType]observer.Aggregate{
-			metrics.GaugeType:          observer.AggregateAverage,
-			metrics.CountType:          observer.AggregateSum,
-			metrics.CounterType:        observer.AggregateSum,
-			metrics.MonotonicCountType: observer.AggregateSum,
+	metricAggregations := map[metrics.MetricType]observer.Aggregate{
+		metrics.GaugeType:          observer.AggregateAverage,
+		metrics.CountType:          observer.AggregateSum,
+		metrics.CounterType:        observer.AggregateSum,
+		metrics.MonotonicCountType: observer.AggregateSum,
+	}
+	registrations := []pipelineRegistration{
+		{
+			kind:               observer.STABLE,
+			detector:           stable,
+			metricAggregations: metricAggregations,
 		},
-	}}, NewMetricKindMatcher(DefaultMetricKindMatcherConfig()))
+		{
+			kind:               observer.LINEAR,
+			detector:           NewHoltResidualDetector(DefaultHoltResidualConfig()),
+			metricAggregations: metricAggregations,
+		},
+	}
+	p, err := newMetricPipeline(registrations, NewMetricKindMatcher(DefaultMetricKindMatcherConfig()))
 	if err != nil {
 		return nil, err
 	}
@@ -136,10 +146,12 @@ func pipelineExpandWindow(window *observer.DetectorPointWindow, detector observe
 	}
 }
 
-// Name preserves the routed algorithm identity for diagnostics and selection.
+// Name preserves the first route's identity for workflow diagnostics and selection.
+// Each routed anomaly carries its own detector name.
 func (p *MetricPipeline) Name() string { return p.name }
 
-// Ready reports whether any routed detector is ready.
+// Ready reports workflow readiness when any routed detector is ready.
+// Baseline qualification uses each route's readiness independently.
 func (p *MetricPipeline) Ready() bool {
 	for i := range p.registrations {
 		if p.registrations[i].detector.Ready() {

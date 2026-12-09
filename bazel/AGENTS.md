@@ -35,6 +35,15 @@ Datadog workspace: `ddtool auth login --datacenter us1.ddbuild.io`) or a token
 injected via the `BUILDBARN_ID_TOKEN` environment variable (minted on the host
 from Vault).
 
+Per-method gRPC remote cache deadlines live in `bazel/configs/remote_grpc_service_config.json`
+and are injected via `extra_args` by `tools/bazel` and `tools/bazel.bat` (Bazel 9.3.3 does not
+expand `%workspace%` on `--remote_grpc_service_config`). CLI `--config=rbe` and
+`--remote_grpc_service_config=` (which reverts to Bazel's generated defaults from
+`--remote_timeout`) override it natively; to load a custom JSON file, pass
+`--remote_grpc_service_config=<path>` on the CLI. Because CLI flags win over rc files, users
+enabling `--config=rbe` or a custom service config from `user.bazelrc` must pass the matching
+override on the CLI as well.
+
 The `.bazelrc` is managed by `@DataDog/agent-build`. Do not edit it without their review. Per-user options belong in
 `user.bazelrc`, which is `.gitignore`d and auto-imported via `try-import %workspace%/user.bazelrc`.
 
@@ -198,7 +207,7 @@ This repo uses **Bzlmod** (MODULE.bazel). WORKSPACE is fully removed in Bazel 9 
 - Keep `use_repo(...)` lists accurate. Run `bazel mod tidy` after extension changes to update them automatically.
 - `bazel mod explain <module>` shows why a version is selected. `bazel mod graph` visualises the full dependency graph.
 - CI checks lock freshness with `bazel mod deps --lockfile_mode=refresh` followed by `git diff --exit-code`
-  (see `.gitlab/build/bazel/lint.yml`). Prefer that over `--lockfile_mode=error`, which can miss stale cached
+  (see `tools/ci/bazel_lint.py`, invoked by `.gitlab/build/bazel/lint.yml`). Prefer that over `--lockfile_mode=error`, which can miss stale cached
   repository checks and does not report discrepancies exhaustively. Only `registryFileHashes` sections are safe
   to resolve manually in merge conflicts.
 
@@ -381,8 +390,8 @@ case-sensitive filesystem — Docker Desktop can expose the two as the same inod
 ### Formatting and structure
 
 - `buildifier` is mandatory. When a change touches `BUILD`, `BUILD.bazel`, `*.bzl`, `MODULE.bazel`,
-  or `*.bazelrc`, run `bazel run //bazel/buildifier:test` before committing. That is what
-  `bazel:run-buildifier-test` runs. If it fails, `bazel run //bazel/buildifier` and re-run the test.
+  or `*.bazelrc`, run `bazel run //bazel/buildifier:test` before committing. That is part of what
+  `bazel:lint` runs. If it fails, `bazel run //bazel/buildifier` and re-run the test.
   Do not debate style in code review.
 - File structure order: package description comment → `load()` statements → `package()` → rules (leaves first).
 - Standalone comments (not attached to a specific rule) require an empty line after them; attached comments do not.
@@ -492,7 +501,7 @@ contains a generated source it can't scan, `None`: keep all tags). A package mis
 treated as reading no root tag, so a stale manifest silently drops tags: a new package gated on
 `//go:build docker` compiles without those files, and its tests may pass vacuously. Run
 `dda inv go.write-tag-manifest` (or `dda inv tidy`) after adding a package or changing a build
-constraint or a dependency; the `go-mod-tidy` pre-push hook does it too, and `bazel:run-gazelle`
+constraint or a dependency; the `go-mod-tidy` pre-push hook does it too, and `bazel:lint`
 fails on a stale manifest. Resolve merge conflicts in the file by rerunning the command.
 
 ## Starlark language
