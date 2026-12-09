@@ -3,11 +3,14 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
+// Package testprogs provides target-application fixtures and their shared Go
+// toolchain matrix for dyninst tests.
 package testprogs
 
 import (
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go/version"
 )
@@ -51,7 +54,7 @@ func parseToolchains(data []byte) ([]Toolchain, error) {
 		}
 	}
 	if !haveDefault || !haveMetadata {
-		return nil, fmt.Errorf("dyninst toolchains must include default and module-metadata entries")
+		return nil, errors.New("dyninst toolchains must include default and module-metadata entries")
 	}
 	return entries, nil
 }
