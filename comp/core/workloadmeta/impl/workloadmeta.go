@@ -111,6 +111,12 @@ func NewComponent(deps Dependencies) Provider {
 		completeness:          newCompletenessTracker(deps.Params.AgentType, deps.Config),
 	}
 
+	for id, source := range collectorSources {
+		if _, ok := candidates[id]; !ok {
+			wm.completeness.removeSource(source)
+		}
+	}
+
 	deps.Lc.Append(compdef.Hook{OnStart: func(_ context.Context) error {
 		var err error
 

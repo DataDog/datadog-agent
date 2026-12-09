@@ -762,9 +762,20 @@ func (w *workloadmeta) startCandidatesWithRetry(ctx context.Context) error {
 }
 
 func (w *workloadmeta) startCandidates(ctx context.Context) bool {
+	done, failed := w.tryStartCandidates(ctx)
+	for _, id := range failed {
+		if source, ok := collectorSources[id]; ok {
+			w.stopExpectingSource(source)
+		}
+	}
+	return done
+}
+
+func (w *workloadmeta) tryStartCandidates(ctx context.Context) (bool, []string) {
 	w.collectorMut.Lock()
 	defer w.collectorMut.Unlock()
 
+	var failed []string
 	for id, c := range w.candidates {
 		err := c.Start(ctx, w)
 
@@ -789,6 +800,7 @@ func (w *workloadmeta) startCandidates(ctx context.Context) bool {
 			})
 		} else {
 			w.log.Infof("workloadmeta collector %q could not start. error: %s", id, err)
+			failed = append(failed, id)
 		}
 
 		// Remove non-retriable and successfully started collectors
@@ -799,7 +811,50 @@ func (w *workloadmeta) startCandidates(ctx context.Context) bool {
 	if w.collectorsInitialized == wmdef.CollectorsNotStarted {
 		w.collectorsInitialized = wmdef.CollectorsStarting
 	}
-	return len(w.candidates) == 0
+	return len(w.candidates) == 0, failed
+}
+
+// stopExpectingSource removes a source from the expected sources and notifies
+// subscribers about the cached entities that become complete as a result.
+func (w *workloadmeta) stopExpectingSource(source wmdef.Source) {
+	w.storeMut.Lock()
+	w.subscribersMut.Lock()
+	defer w.subscribersMut.Unlock()
+
+	filteredEvents := make(map[subscriber][]wmdef.Event, len(w.subscribers))
+	for _, kind := range w.completeness.removeSource(source) {
+		for _, cachedEntity := range w.store[kind] {
+			reportedSources := cachedEntity.reportedSources()
+			if slices.Contains(reportedSources, source) || !w.completeness.isComplete(kind, reportedSources) {
+				continue
+			}
+
+			for _, sub := range w.subscribers {
+				if !sub.filter.MatchKind(kind) || !sub.filter.MatchEventType(wmdef.EventTypeSet) {
+					continue
+				}
+
+				entity := cachedEntity.get(sub.filter.Source())
+				if entity == nil || !sub.filter.MatchEntity(entity) {
+					continue
+				}
+
+				filteredEvents[sub] = append(filteredEvents[sub], wmdef.Event{
+					Type:       wmdef.EventTypeSet,
+					Entity:     entity,
+					IsComplete: true,
+				})
+			}
+		}
+	}
+
+	w.storeMut.Unlock()
+
+	for _, sub := range w.subscribers {
+		if evs := filteredEvents[sub]; len(evs) > 0 {
+			w.notifyChannel(sub.name, sub.ch, evs, true)
+		}
+	}
 }
 
 func (w *workloadmeta) updateCollectorStatus(status wmdef.CollectorStatus) {
