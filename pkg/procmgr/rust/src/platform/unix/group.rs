@@ -60,7 +60,8 @@ impl GroupLedger {
     pub(crate) fn record(&self, pid: u32) {
         let mut groups = self.lock();
         prune(&mut groups);
-        // A reused PID can already be listed, so keep one entry per group.
+        // Defensive: prune has already dropped the emptied groups, and a busy group's ID is not
+        // handed to a new child, so this only keeps one entry per group.
         if !groups.contains(&pid) {
             groups.push(pid);
         }
