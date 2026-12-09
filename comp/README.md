@@ -990,12 +990,13 @@ Package networkconfigmanagement provides the component for retrieving network de
 
 Package uploader sends network packet captures to the networkpcap intake as streamed multipart uploads
 
-### [comp/networkdevices/gnmistatus](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/networkdevices/gnmistatus)
+### [comp/networkdevices/gnmi](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/networkdevices/gnmi)
 
 *Datadog Team*: network-device-monitoring-core
 
-Package gnmistatus provides the gNMI device status registry shared between
-the gNMI check instances and the agent status output.
+Package gnmi provides the gNMI device component. For now it holds the device
+status registry shared between the gNMI check instances and the agent status
+output.
 
 ### [comp/notableevents](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/notableevents)
 

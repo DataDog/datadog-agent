@@ -3,26 +3,26 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-// Package gnmistatusimpl implements the gnmistatus component interface.
-package gnmistatusimpl
+// Package gnmiimpl implements the gnmi component interface.
+package gnmiimpl
 
 import (
 	corestatus "github.com/DataDog/datadog-agent/comp/core/status"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
-	gnmistatus "github.com/DataDog/datadog-agent/comp/networkdevices/gnmistatus/def"
+	gnmidef "github.com/DataDog/datadog-agent/comp/networkdevices/gnmi/def"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/status"
 )
 
-// Requires defines the dependencies for the gnmistatus component.
+// Requires defines the dependencies for the gnmidef component.
 type Requires struct {
 	compdef.In
 }
 
-// Provides defines the output of the gnmistatus component.
+// Provides defines the output of the gnmidef component.
 type Provides struct {
 	compdef.Out
 
-	Comp           gnmistatus.Component
+	Comp           gnmidef.Component
 	StatusProvider corestatus.InformationProvider
 }
 

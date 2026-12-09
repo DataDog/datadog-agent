@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
-	gnmistatus "github.com/DataDog/datadog-agent/comp/networkdevices/gnmistatus/def"
+	gnmidef "github.com/DataDog/datadog-agent/comp/networkdevices/gnmi/def"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/sender"
 	"github.com/DataDog/datadog-agent/pkg/collector/check"
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
@@ -44,16 +44,16 @@ type Check struct {
 	started                 bool
 	lastMetadataReport      time.Time
 	interfaceBandwidthState report.BandwidthState
-	status                  gnmistatus.Component
+	status                  gnmidef.Component
 }
 
 // Factory creates a new check factory. The statusRegistry records device
 // state rendered in the agent status output.
-func Factory(statusRegistry gnmistatus.Component) option.Option[func() check.Check] {
+func Factory(statusRegistry gnmidef.Component) option.Option[func() check.Check] {
 	return option.New(func() check.Check { return newCheck(statusRegistry) })
 }
 
-func newCheck(statusRegistry gnmistatus.Component) check.Check {
+func newCheck(statusRegistry gnmidef.Component) check.Check {
 	return &Check{
 		CheckBase:               core.NewCheckBase(CheckName),
 		interval:                time.Duration(config.DefaultMinCollectionInterval) * time.Second,

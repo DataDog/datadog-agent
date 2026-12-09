@@ -39,7 +39,7 @@ type DeviceState struct {
 }
 
 // Registry holds the runtime status of configured gNMI devices.
-// It is owned by the gnmistatus component and shared between the gNMI check
+// It is owned by the gnmi component and shared between the gNMI check
 // instances, which record device state, and the agent status provider, which
 // renders it.
 type Registry struct {

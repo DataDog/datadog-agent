@@ -3,11 +3,11 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-// Package fx provides the fx module for the gnmistatus component.
+// Package fx provides the fx module for the gnmi component.
 package fx
 
 import (
-	gnmistatusimpl "github.com/DataDog/datadog-agent/comp/networkdevices/gnmistatus/impl"
+	gnmiimpl "github.com/DataDog/datadog-agent/comp/networkdevices/gnmi/impl"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
 
@@ -15,7 +15,7 @@ import (
 func Module() fxutil.Module {
 	return fxutil.Component(
 		fxutil.ProvideComponentConstructor(
-			gnmistatusimpl.NewComponent,
+			gnmiimpl.NewComponent,
 		),
 	)
 }

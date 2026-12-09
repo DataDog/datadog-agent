@@ -72,8 +72,8 @@ import (
 	inventorychecks "github.com/DataDog/datadog-agent/comp/metadata/inventorychecks/def"
 	inventorychecksfx "github.com/DataDog/datadog-agent/comp/metadata/inventorychecks/fx"
 	networkconfigmanagement "github.com/DataDog/datadog-agent/comp/networkconfigmanagement/def"
-	gnmistatusdef "github.com/DataDog/datadog-agent/comp/networkdevices/gnmistatus/def"
-	gnmistatusfx "github.com/DataDog/datadog-agent/comp/networkdevices/gnmistatus/fx"
+	gnmidef "github.com/DataDog/datadog-agent/comp/networkdevices/gnmi/def"
+	gnmifx "github.com/DataDog/datadog-agent/comp/networkdevices/gnmi/fx"
 	traceroute "github.com/DataDog/datadog-agent/comp/networkpath/traceroute/def"
 	remotetraceroute "github.com/DataDog/datadog-agent/comp/networkpath/traceroute/fx-remote"
 	logscompression "github.com/DataDog/datadog-agent/comp/serializer/logscompression/fx"
@@ -200,7 +200,7 @@ func MakeCommand(globalParamsGetter func() GlobalParams, wmCatalog fx.Option) *c
 				workloadfilterfx.Module(),
 				adfx.Module(),
 				healthplatform.Bundle(),
-				gnmistatusfx.Module(),
+				gnmifx.Module(),
 				defaultforwardernoop.Module(),
 				inventorychecksfx.Module(),
 				logscompression.Module(),
@@ -295,7 +295,7 @@ func run(
 	traceroute traceroute.Component,
 	ncmComp option.Option[networkconfigmanagement.Component],
 	healthPlatform healthplatformdef.Component,
-	gnmiStatus gnmistatusdef.Component,
+	gnmiStatus gnmidef.Component,
 ) error {
 	if err := coredump.Setup(config); err != nil {
 		logger.Warnf("Can't setup core dumps: %v, core dumps might not be available after a crash", err)

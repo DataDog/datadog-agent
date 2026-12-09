@@ -3,9 +3,10 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-// Package gnmistatus provides the gNMI device status registry shared between
-// the gNMI check instances and the agent status output.
-package gnmistatus
+// Package gnmi provides the gNMI device component. For now it holds the device
+// status registry shared between the gNMI check instances and the agent status
+// output.
+package gnmi
 
 // team: network-device-monitoring-core
 
