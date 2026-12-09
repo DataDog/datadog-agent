@@ -94,9 +94,9 @@ such as package size, gets no verdict: name the check that owns it.
    binary tests), identify the failure modes and real boundaries that only the
    E2E test preserves. If nearly all material assertions are covered lower down
    and no meaningful E2E-only boundary remains, recommend removing the E2E
-   test — for assertions replaced by binary tests, note that matching E2E
-   assertions are removed only after the binary-test replacements have been
-   green on `main` for a few weeks. Weigh its residual value against runtime,
+   test — after proving coverage equivalence with a failure probe (for any
+   downgrade) and, during the initial binary-test rollout, confirming the
+   replacement is stable and flake-free in the dedicated `main` CI job. Weigh its residual value against runtime,
    provisioning, flakiness, and maintenance cost; do not assume all cost is
    paid only once at suite setup.
 8. When reviewing several suites, briefly note redundant provisioners or
