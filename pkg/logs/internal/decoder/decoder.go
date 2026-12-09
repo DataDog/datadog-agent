@@ -716,9 +716,23 @@ func buildLineHandler(source *sources.ReplaceableSource, multiLinePattern *regex
 	maxContentSize := config.MaxMessageSizeBytes(pkgconfigsetup.Datadog())
 	flushTimeout := config.AggregationTimeout(pkgconfigsetup.Datadog())
 
+	// directOutputFn is used by legacy handlers that bypass the Preprocessor.
+	directOutputFn := func(msg *message.Message) { outputChan <- msg }
+
+	sourceConfig := source.Config()
+	hasMultiLineRule := false
+	for _, rule := range sourceConfig.ProcessingRules {
+		if rule.Type == config.MultiLine {
+			hasMultiLineRule = true
+			break
+		}
+	}
+	if !hasMultiLineRule && sourceConfig.LegacyAutoMultiLineEnabled(pkgconfigsetup.Datadog()) {
+		return getLegacyAutoMultilineHandler(directOutputFn, multiLinePattern, maxContentSize, source, detectedPattern, tailerInfo), nil
+	}
+
 	var sampler preprocessor.Sampler
 	var releaseScope func()
-	sourceConfig := source.Config()
 	switch resolveSamplerMode(sourceConfig.ExperimentalAdaptiveSampling, sourceConfig.ExperimentalNoisyLogDetection) {
 	case samplerAdaptiveSampling:
 		cfg := resolveAdaptiveSamplerConfigForService(sourceConfig.ExperimentalAdaptiveSampling, tok, sourceConfig.Service, adaptiveSamplingSourceDetails(source.UnderlyingSource()))
@@ -733,9 +747,6 @@ func buildLineHandler(source *sources.ReplaceableSource, multiLinePattern *regex
 	default:
 		sampler = preprocessor.NewNoopSampler()
 	}
-
-	// directOutputFn is used by legacy handlers that bypass the Preprocessor.
-	directOutputFn := func(msg *message.Message) { outputChan <- msg }
 
 	// User-configured multiline regex — each line is matched against the regex to detect group
 	// boundaries; completed groups are emitted as a single combined message.
@@ -753,12 +764,9 @@ func buildLineHandler(source *sources.ReplaceableSource, multiLinePattern *regex
 	}
 
 	// Priority order when no user-configured regex rule was set:
-	// 1. Legacy auto multiline (bypasses Preprocessor; outputs directly to outputChan)
-	// 2. Auto multiline with aggregation — combines detected groups into one message
-	// 3. Pass-through — tokenizes and samples every line individually
-	if source.Config().LegacyAutoMultiLineEnabled(pkgconfigsetup.Datadog()) {
-		return getLegacyAutoMultilineHandler(directOutputFn, multiLinePattern, maxContentSize, source, detectedPattern, tailerInfo), releaseScope
-	} else if source.Config().AutoMultiLineEnabled(pkgconfigsetup.Datadog()) {
+	// 1. Auto multiline with aggregation — combines detected groups into one message
+	// 2. Pass-through — tokenizes and samples every line individually
+	if source.Config().AutoMultiLineEnabled(pkgconfigsetup.Datadog()) {
 		labeler := buildAutoMultilineLabeler(source.Config().AutoMultiLineOptions, source.Config().AutoMultiLineSamples, tailerInfo)
 		combiningAggregator := preprocessor.NewCombiningAggregator(maxContentSize,
 			pkgconfigsetup.Datadog().GetBool("logs_config.tag_truncated_logs"),

@@ -2110,7 +2110,7 @@ func TestSmartSeverityProfilesServiceListsInDecoder(t *testing.T) {
 	})
 
 	t.Run("opt_in_only=false with block_services", func(t *testing.T) {
-		setup(t, true, false, []string{"checkout"}, []string{"billing"})
+		acquired, released := setup(t, true, false, []string{"checkout"}, []string{"billing"})
 
 		gotBilling := resolveAdaptiveSamplerConfigForService(nil, preprocessor.NewTokenizer(0), "billing")
 		assert.False(t, gotBilling.SmartSeverityProfilesEnabled)
@@ -2126,6 +2126,32 @@ func TestSmartSeverityProfilesServiceListsInDecoder(t *testing.T) {
 		gotCheckout := resolveAdaptiveSamplerConfigForService(nil, preprocessor.NewTokenizer(0), "checkout")
 		assert.True(t, gotCheckout.SmartSeverityProfilesEnabled)
 		assert.NotNil(t, gotCheckout.SeverityProvider)
+
+		src := sources.NewReplaceableSource(sources.NewLogSource("app", &config.LogsConfig{Service: "billing"}))
+		d := NewDecoderWithFraming(src, kubernetes.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		d.Start()
+		d.Stop()
+		for range d.OutputChan() {
+		}
+		assert.Empty(t, *acquired)
+		assert.Empty(t, *released)
+	})
+
+	t.Run("legacy auto multiline skips scope acquisition", func(t *testing.T) {
+		acquired, released := setup(t, true, true, []string{"checkout"}, nil)
+		legacyEnabled := true
+		src := sources.NewReplaceableSource(sources.NewLogSource("app", &config.LogsConfig{
+			Service:                 "checkout",
+			AutoMultiLine:           &legacyEnabled,
+			AutoMultiLineSampleSize: 500,
+		}))
+		d := NewDecoderWithFraming(src, kubernetes.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		d.Start()
+		d.Stop()
+		for range d.OutputChan() {
+		}
+		assert.Empty(t, *acquired)
+		assert.Empty(t, *released)
 	})
 
 	t.Run("empty service never matches allow_services or block_services", func(t *testing.T) {

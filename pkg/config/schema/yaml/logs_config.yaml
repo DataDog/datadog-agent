@@ -604,7 +604,7 @@ properties:
             default: []
             items:
               type: string
-            description: >-
+            comment: >-
               Services opted in to smart severity profiles when
               smart_severity_profiles.enabled is true and opt_in_only is true.
               Overridable per source via smart_severity_profiles.enabled.
@@ -614,7 +614,7 @@ properties:
             default: []
             items:
               type: string
-            description: >-
+            comment: >-
               Services opted out of smart severity profiles when
               smart_severity_profiles.enabled is true and opt_in_only is false.
               Overridable per source via smart_severity_profiles.enabled.
@@ -662,7 +662,7 @@ properties:
             node_type: setting
             type: boolean
             default: false
-            description: >-
+            comment: >-
               When true alongside smart_severity_profiles.enabled, only sources
               with smart_severity_profiles.enabled: true use smart severity
               profiles and only their services are scored by scopedAnomalyScorer.
