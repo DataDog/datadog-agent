@@ -1,7 +1,7 @@
 ---
 enhancements:
   - |
-    On Linux and macOS, ``dd-procmgrd`` now writes its logs to ``dd-procmgr.log`` in the Agent's
+    On Linux, ``dd-procmgrd`` now writes its logs to ``dd-procmgr.log`` in the Agent's
     default log directory, rotated by ``log_file_max_size`` and ``log_file_max_rolls``. The file
     is included in flares when the Agent logs to its default directory. The daemon falls back to
     stdout for symbolic links, non-regular files, or files with several hard links.
@@ -9,6 +9,7 @@ enhancements:
   - |
     ``dd-procmgrd`` now honors ``log_to_console`` (or ``DD_LOG_TO_CONSOLE``) on every platform.
     ``false`` keeps logs off stdout while the log file works, with stdout as the fallback. Where
-    the service already sets ``DD_LOG_TO_CONSOLE=false`` (macOS LaunchDaemon, Upstart jobs), its
-    logs move to ``dd-procmgr.log``, and ``datadog.yaml`` cannot turn the console back on. On SysV
-    init hosts, its logs are now kept.
+    the service already sets ``DD_LOG_TO_CONSOLE=false`` (Upstart jobs), its logs move to
+    ``dd-procmgr.log``, and ``datadog.yaml`` cannot turn the console back on. The macOS
+    LaunchDaemon no longer sets it, so its logs are kept in ``logs/launchd_procmgr.log`` and
+    ``datadog.yaml`` controls them. On SysV init hosts, its logs are now kept.

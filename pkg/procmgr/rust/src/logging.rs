@@ -25,11 +25,13 @@
 //!   wins over `DD_PM_LOG_FILE`. Same reading of a bad value as `log_to_console`: reported, and
 //!   the file stays on. Windows ignores it (an invalid value is still reported there).
 //!
-//! On Linux and macOS the file is `dd-procmgr.log` in the default log directory of the Agent
-//! (see `unix_log_file`). It is a fixed path: it does not follow a custom `log_file` or
+//! On Linux the file is `/var/log/datadog/dd-procmgr.log`, in the default log directory of the
+//! Agent (see `unix_log_file`). It is a fixed path: it does not follow a custom `log_file` or
 //! `DD_COMMON_ROOT`, so a flare, which collects the directories the Agent logs to, only
-//! includes it when the Agent logs to the default one. `DD_PM_LOG_FILE` replaces the path, and
-//! an empty value turns the file off. On Windows the service passes its own path.
+//! includes it when the Agent logs to the default one. On macOS there is no file by default:
+//! the LaunchDaemon's stdout goes to `logs/launchd_procmgr.log`. `DD_PM_LOG_FILE` replaces the
+//! path on either platform, and an empty value turns the file off. On Windows the service
+//! passes its own path.
 //!
 //! The settings are read once at startup. Logging is not up yet while they are read, so a
 //! value that cannot be used, and a file that cannot be read or parsed, are held and
@@ -99,43 +101,38 @@ const DEFAULT_CONFIG_PATH: &str = "/opt/datadog-agent/etc/datadog.yaml";
 #[cfg(all(not(windows), not(target_os = "macos")))]
 const DEFAULT_CONFIG_PATH: &str = crate::env::AGENT_CONFIG_PATH;
 
-/// The file dd-procmgrd appends its logs to on Linux and macOS, in the Agent's default log
-/// directory: `/var/log/datadog/dd-procmgr.log` on Linux and `<install dir>/logs/dd-procmgr.log`
-/// on macOS (the launchd plist sets `DD_INSTALL_DIR`, and `/opt/datadog-agent` is the default).
+/// The file dd-procmgrd appends its logs to on Linux, `/var/log/datadog/dd-procmgr.log`. On
+/// macOS there is none by default: the LaunchDaemon's stdout goes to `logs/launchd_procmgr.log`,
+/// because the daemon runs as root and the Agent account can write to the log directory.
 ///
-/// `DD_PM_LOG_FILE` is a supported override: it replaces the path, and an empty value turns
-/// the file off, leaving stdout only. A path that cannot be opened (or that is a symbolic link
-/// or has several hard links, which the logger refuses because the daemon can run as root) is
-/// reported on stderr and the daemon carries on with stdout only. Windows does not use this:
-/// the service names its own file.
+/// `DD_PM_LOG_FILE` is a supported override on both platforms: it replaces the path, and an
+/// empty value turns the file off, leaving stdout only. A path that cannot be opened (or that is
+/// a symbolic link or has several hard links, which the logger refuses because the daemon can
+/// run as root) is reported on stderr and the daemon carries on with stdout only. Windows does
+/// not use this: the service names its own file.
 #[cfg(not(windows))]
 pub fn unix_log_file() -> Option<PathBuf> {
-    log_file_in(
-        std::env::var_os("DD_PM_LOG_FILE").as_deref(),
-        std::env::var_os("DD_INSTALL_DIR").as_deref(),
-    )
+    log_file_in(std::env::var_os("DD_PM_LOG_FILE").as_deref())
 }
 
 #[cfg(not(windows))]
-fn log_file_in(override_path: Option<&OsStr>, install_dir: Option<&OsStr>) -> Option<PathBuf> {
+fn log_file_in(override_path: Option<&OsStr>) -> Option<PathBuf> {
     match override_path {
         Some(path) if path.is_empty() => None,
         Some(path) => Some(PathBuf::from(path)),
-        None => Some(default_log_file_in(install_dir)),
+        None => default_log_file(),
     }
 }
 
+/// `None` on macOS, see `unix_log_file`.
 #[cfg(target_os = "macos")]
-fn default_log_file_in(install_dir: Option<&OsStr>) -> PathBuf {
-    let dir = install_dir
-        .filter(|dir| !dir.is_empty())
-        .unwrap_or(OsStr::new("/opt/datadog-agent"));
-    Path::new(dir).join("logs").join("dd-procmgr.log")
+fn default_log_file() -> Option<PathBuf> {
+    None
 }
 
 #[cfg(all(not(windows), not(target_os = "macos")))]
-fn default_log_file_in(_install_dir: Option<&OsStr>) -> PathBuf {
-    PathBuf::from("/var/log/datadog/dd-procmgr.log")
+fn default_log_file() -> Option<PathBuf> {
+    Some(PathBuf::from("/var/log/datadog/dd-procmgr.log"))
 }
 
 /// Initializes the process logger with the configured level, rotation and console output.
@@ -801,38 +798,29 @@ mod tests {
 
     #[cfg(not(windows))]
     #[test]
-    fn the_unix_log_file_is_next_to_the_agents_logs() {
+    fn the_default_unix_log_file_is_on_linux_only() {
         #[cfg(target_os = "macos")]
         {
-            let default = Some(PathBuf::from("/opt/datadog-agent/logs/dd-procmgr.log"));
-            assert_eq!(log_file_in(None, None), default);
-            assert_eq!(log_file_in(None, Some(OsStr::new(""))), default);
-            assert_eq!(
-                log_file_in(None, Some(OsStr::new("/Applications/datadog"))),
-                Some(PathBuf::from("/Applications/datadog/logs/dd-procmgr.log"))
-            );
+            // The LaunchDaemon's stdout is the log on macOS.
+            assert_eq!(log_file_in(None), None);
         }
         #[cfg(not(target_os = "macos"))]
         {
-            // Linux does not look at the install dir: the logs are under /var/log/datadog.
-            for install_dir in [None, Some(""), Some("/opt/datadog-agent")] {
-                assert_eq!(
-                    log_file_in(None, install_dir.map(OsStr::new)),
-                    Some(PathBuf::from("/var/log/datadog/dd-procmgr.log"))
-                );
-            }
+            assert_eq!(
+                log_file_in(None),
+                Some(PathBuf::from("/var/log/datadog/dd-procmgr.log"))
+            );
         }
     }
 
     #[cfg(not(windows))]
     #[test]
     fn dd_pm_log_file_replaces_the_default_and_an_empty_one_turns_the_file_off() {
-        let install_dir = Some(OsStr::new("/opt/datadog-agent"));
         assert_eq!(
-            log_file_in(Some(OsStr::new("/tmp/pm.log")), install_dir),
+            log_file_in(Some(OsStr::new("/tmp/pm.log"))),
             Some(PathBuf::from("/tmp/pm.log"))
         );
-        assert_eq!(log_file_in(Some(OsStr::new("")), install_dir), None);
+        assert_eq!(log_file_in(Some(OsStr::new(""))), None);
     }
 
     /// A path that is not UTF-8 is still a path: it must not fall back to the default.
@@ -842,7 +830,7 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
         let path = OsStr::from_bytes(b"/tmp/pm-\xff.log");
 
-        assert_eq!(log_file_in(Some(path), None), Some(PathBuf::from(path)));
+        assert_eq!(log_file_in(Some(path)), Some(PathBuf::from(path)));
     }
 
     #[test]
