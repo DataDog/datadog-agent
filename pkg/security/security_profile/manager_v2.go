@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -160,6 +161,8 @@ type ManagerV2 struct {
 	beforeAnomalyClaim func()
 
 	hostname string
+	// hostTag is the precomputed "host:<hostname>" tag, to avoid an allocation per event. See getHostTag.
+	hostTag string
 
 	startTimeMono int64
 
@@ -363,6 +366,7 @@ func NewManagerV2(cfg *config.Config, statsdClient statsd.ClientInterface, ebpfM
 		remoteStorage:               remoteStorage,
 		configuredStorageRequests:   perFormatStorageRequests(configuredStorageRequests),
 		hostname:                    hostname,
+		hostTag:                     buildHostTag(hostname),
 		startTimeMono:               resolvers.TimeResolver.ComputeMonotonicTimestamp(startTime),
 		sendAnomalyDetection:        sendAnomalyDetection,
 		triggerNopEvent:             triggerNopEvent,
@@ -771,6 +775,10 @@ func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool
 	if p.ActivityTree != nil {
 		p.ActivityTree.FinalizePatterns()
 		m.retargetSampleCookies(p, p.ActivityTree.Stats.TakeMovedNodes())
+	}
+	// the intake derives the host-level tags of a profile from its host
+	if p.Header.Host == "" {
+		p.Header.Host = m.hostname
 	}
 	p.Unlock()
 
@@ -2100,6 +2108,8 @@ func (m *ManagerV2) loadProfileFromStorage(selector cgroupModel.WorkloadSelector
 	secprof.ActivityTree.ComputeActivityTreeStats()
 	secprof.SetTreeType(secprof, "security_profile")
 
+	m.setAgentContext(secprof)
+
 	// Update metadata with current event context for proper matching
 	secprof.Metadata.ContainerID = event.ProcessContext.Process.ContainerContext.ContainerID
 	secprof.Metadata.CGroupContext = event.ProcessContext.Process.CGroup
@@ -2146,11 +2156,6 @@ func (m *ManagerV2) createNewProfile(selector cgroupModel.WorkloadSelector, even
 
 	// Initialize metadata
 	secprof.Metadata = mtdt.Metadata{
-		AgentVersion:      version.AgentVersion,
-		AgentCommit:       version.Commit,
-		KernelVersion:     m.kernelVersion.Code.String(),
-		LinuxDistribution: m.kernelVersion.OsRelease["PRETTY_NAME"],
-		Arch:              utils.RuntimeArch(),
 		Name:              "activity-dump-" + utils.RandString(10),
 		ProtobufVersion:   profile.ProtobufVersion,
 		DifferentiateArgs: m.config.RuntimeSecurity.ActivityDumpCgroupDifferentiateArgs,
@@ -2159,11 +2164,26 @@ func (m *ManagerV2) createNewProfile(selector cgroupModel.WorkloadSelector, even
 		Start:             eventTime,
 		End:               eventTime,
 	}
+	m.setAgentContext(secprof)
 	m.resolveAndSaveSecurityContext(secprof, event.ProcessContext.Process.ContainerContext.ContainerID)
+
+	return secprof
+}
+
+// setAgentContext sets the header and the metadata of the profile that describe the agent and the host
+// running it. The local storage format doesn't hold the header, so it must also be set on the profiles
+// loaded from local storage, or they would be sent without host.
+func (m *ManagerV2) setAgentContext(secprof *profile.Profile) {
 	secprof.Header.Host = m.hostname
 	secprof.Header.Source = ActivityDumpSource
 
-	return secprof
+	secprof.Metadata.AgentVersion = version.AgentVersion
+	secprof.Metadata.AgentCommit = version.Commit
+	secprof.Metadata.Arch = utils.RuntimeArch()
+	if m.kernelVersion != nil {
+		secprof.Metadata.KernelVersion = m.kernelVersion.Code.String()
+		secprof.Metadata.LinuxDistribution = m.kernelVersion.OsRelease["PRETTY_NAME"]
+	}
 }
 
 // resolveAndSaveSecurityContext resolves the container's declared SecurityContext
@@ -2190,11 +2210,41 @@ func (m *ManagerV2) resolveAndSaveSecurityContext(secprof *profile.Profile, id c
 	secprof.SaveSecurityContext(key, sc)
 }
 
+// buildHostTag returns the "host:<hostname>" tag, or an empty string if the hostname is unknown
+func buildHostTag(hostname string) string {
+	if hostname == "" {
+		return ""
+	}
+	return "host:" + hostname
+}
+
+// getHostTag returns the "host:<hostname>" tag. It is precomputed in NewManagerV2, and recomputed if
+// m.hostname was set directly afterwards (tests), so that the steady state doesn't allocate.
+func (m *ManagerV2) getHostTag() string {
+	if m.hostname == "" {
+		return ""
+	}
+	if strings.HasPrefix(m.hostTag, "host:") && m.hostTag[len("host:"):] == m.hostname {
+		return m.hostTag
+	}
+	return buildHostTag(m.hostname)
+}
+
 // ensureVersionContext creates or refreshes a version context and evicts surplus versions.
-// The tags of the workload that the version context doesn't hold yet are added to it.
+// The tags of the workload that the version context doesn't hold yet are added to it, and so is the
+// "host:<hostname>" tag when the hostname is known. These tags are then the dump tags of the profile
+// and the tags of the security profile context of the events of this version.
 func (m *ManagerV2) ensureVersionContext(secprof *profile.Profile, tag string, workloadTags []string) {
 	nowNano := uint64(m.resolvers.TimeResolver.ComputeMonotonicTimestamp(time.Now()))
-	evictedVersions := secprof.PrepareNewVersion(tag, workloadTags, m.config.RuntimeSecurity.SecurityProfileMaxImageTags, nowNano)
+	// the host is also a tag of the profile: the tags of the version contexts are the dump tags sent with it
+	// (it is passed as a variadic argument, which PrepareNewVersion doesn't retain, so it doesn't escape)
+	maxImageTags := m.config.RuntimeSecurity.SecurityProfileMaxImageTags
+	var evictedVersions []string
+	if hostTag := m.getHostTag(); hostTag != "" {
+		evictedVersions = secprof.PrepareNewVersion(tag, workloadTags, maxImageTags, nowNano, hostTag)
+	} else {
+		evictedVersions = secprof.PrepareNewVersion(tag, workloadTags, maxImageTags, nowNano)
+	}
 	if len(evictedVersions) > 0 {
 		m.purgeCookiesForProfile(secprof, evictedVersions...)
 	}
