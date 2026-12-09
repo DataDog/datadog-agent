@@ -97,7 +97,7 @@ The runner only runs when `health_platform.enabled` is true.
 
 ## Step 7: QA
 
-When the PR build exists, run `/fr:verify-agent-health-issue` from the `fr` plugin. It runs the staging QA from [QA: Verify Each Hop](https://datadoghq.atlassian.net/wiki/spaces/~712020a8f446c3e04945b6b2e7083f203d1f50/pages/7445480972/QA+Verify+Each+Hop): it reads the issue back on the served surfaces, then tests the lifecycle, false positives and false negatives, and the AI prompt. Pass it this PR's CI pipeline id, so the test environment installs your build. It writes Artifact A for this PR. Step 6 proves the code builds and its tests pass; QA proves the issue is served, calibrated and fixable.
+When the PR build exists, run `/fr:verify-agent-health-issue` from the `fr` plugin. It runs the staging QA from [QA: Verify Each Hop](https://datadoghq.atlassian.net/wiki/spaces/FRM/pages/7445480972/QA+Verify+Each+Hop): it reads the issue back on the served surfaces, then tests the lifecycle, false positives and false negatives, and the AI prompt. Pass it this PR's CI pipeline id, so the test environment installs your build. It writes Artifact A for this PR. Step 6 proves the code builds and its tests pass; QA proves the issue is served, calibrated and fixable.
 
 ## Worked example
 
