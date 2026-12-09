@@ -25,6 +25,9 @@ import (
 )
 
 func TestDownloadKernelHeaders(t *testing.T) {
+	if os.Getenv("DD_TEST_DOWNLOAD_KERNEL_HEADERS") != "1" {
+		t.Skip("set DD_TEST_DOWNLOAD_KERNEL_HEADERS=1 to run live repository header download test")
+	}
 	flake.Mark(t) // flaky because it reaches out to real package repos
 	ebpftest.LogLevel(t, "debug")
 	t.Cleanup(func() { HeaderProvider = nil })

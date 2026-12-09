@@ -227,6 +227,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/comp/anomalydetection/config": ["test"],
     "github.com/DataDog/datadog-agent/comp/anomalydetection/internal/logging": ["test"],
     "github.com/DataDog/datadog-agent/comp/anomalydetection/internal/logsfilter": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
+    "github.com/DataDog/datadog-agent/comp/anomalydetection/internal/servicefilter": ["test"],
     "github.com/DataDog/datadog-agent/comp/anomalydetection/logssource/fx": ["cel", "clusterchecks", "docker", "ec2", "fargateprocess", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "python", "requirefips", "serverless", "systemd", "test"],
     "github.com/DataDog/datadog-agent/comp/anomalydetection/logssource/impl": ["cel", "clusterchecks", "docker", "ec2", "fargateprocess", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "systemd", "test"],
     "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
