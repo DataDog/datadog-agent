@@ -118,9 +118,9 @@ type TLSTags struct {
 }
 type TLSTagsWrapper struct {
 	Updated   uint64
-	Info      TLSTags
 	Random    uint32
-	Pad_cgo_0 [4]byte
+	Info      TLSTags
+	Pad_cgo_0 [6]byte
 }
 type CertItem struct {
 	Timestamp uint64

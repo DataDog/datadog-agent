@@ -41,10 +41,10 @@ typedef struct {
 
 typedef struct {
     __u64 updated;
-    tls_info_t info;
     // The last 4 bytes of the random of the ClientHello that started the handshake in info, or 0 if none was seen.
-    // Two handshakes share it with a probability of 1 in 2^32.
+    // Two handshakes share it with a probability of 1 in 2^32. Placed before info to avoid an interior hole.
     __u32 client_random;
+    tls_info_t info;
 } tls_info_wrapper_t;
 
 typedef struct {
