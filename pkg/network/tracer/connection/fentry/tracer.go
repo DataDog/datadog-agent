@@ -191,7 +191,7 @@ func initFentryTracer(ar bytecode.AssetReader, o manager.Options, config *config
 		pcTailCalls := protocolClassificationTailCalls()
 		if quic.Supported(config) {
 			pcTailCalls = append(pcTailCalls, quic.TailCall(probeUID))
-			quic.AddConstants(&o)
+			quic.AddConstants(&o, config)
 		}
 		tailCallsIdentifiersSet = make(map[manager.ProbeIdentificationPair]struct{}, len(pcTailCalls))
 		for _, tailCall := range pcTailCalls {

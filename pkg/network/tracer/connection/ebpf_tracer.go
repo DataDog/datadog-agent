@@ -385,6 +385,8 @@ func newEbpfTracer(config *config.Config, _ telemetryComponent.Component, opts o
 		if tr.quicMonitor, err = quic.NewMonitor(m.Manager); err != nil {
 			log.Warnf("QUIC TLS tags disabled: %s", err)
 		}
+	} else if config.EnableQUICTLSTags {
+		log.Warn("QUIC TLS tags are enabled but not supported by this tracer or kernel")
 	}
 
 	if tracerType == TracerTypeSK {

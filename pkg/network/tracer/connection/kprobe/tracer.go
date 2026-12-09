@@ -184,7 +184,7 @@ func loadTracerFromAsset(buf bytecode.AssetReader, runtimeTracer, coreTracer boo
 		pcTailCalls := protocolClassificationTailCalls()
 		if quic.Supported(config) {
 			pcTailCalls = append(pcTailCalls, quic.TailCall(probeUID))
-			quic.AddConstants(&mgrOpts)
+			quic.AddConstants(&mgrOpts, config)
 		}
 		tailCallsIdentifiersSet = make(map[manager.ProbeIdentificationPair]struct{}, len(pcTailCalls))
 		for _, tailCall := range pcTailCalls {

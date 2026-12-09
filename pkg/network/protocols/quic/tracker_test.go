@@ -117,7 +117,10 @@ func TestTrackerDropsUndecryptableStart(t *testing.T) {
 	tr := NewTracker[flowKey](16, time.Minute)
 	// the server addresses the client's connection ID, so keys derived from it don't open the packet
 	serverFirst := sealInitial(t, versionV1, sk, scid, dcid, 0, 0, []byte{handshakeServerHello, 0, 0, 0}, minClientInitial)
-	require.False(t, tr.Datagram(flowKey{"a", "b"}, false, serverFirst, time.Now()).Updated)
+	res := tr.Datagram(flowKey{"a", "b"}, false, serverFirst, time.Now())
+	require.False(t, res.Updated)
+	require.True(t, res.Rejected)
+	require.False(t, res.Started)
 	require.Zero(t, tr.Len())
 }
 
@@ -134,9 +137,12 @@ func TestTrackerDoneNeedsClientHello(t *testing.T) {
 	// the first datagram's ClientHello is truncated, as if its other half was lost
 	res := tr.Datagram(key, true, sealInitial(t, versionV1, ck, dcid, scid, 0, 0, ch[:len(ch)/2], minClientInitial), now)
 	require.False(t, res.Updated)
+	require.True(t, res.Started)
+	require.False(t, res.Rejected)
 	res = tr.Datagram(key, false, sealInitial(t, versionV1, sk, scid, dcid, 0, 0, sh, 0), now)
 	require.True(t, res.Updated)
 	require.False(t, res.Done)
+	require.False(t, res.Started)
 	require.Equal(t, 1, tr.Len())
 
 	// the rest of the ClientHello completes the handshake

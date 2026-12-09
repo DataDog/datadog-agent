@@ -8,8 +8,6 @@
 #include "port_range.h"
 #include "tracer/maps.h"
 #include "tracer/tracer.h"
-#include "protocols/classification/shared-tracer-maps.h"
-#include "protocols/classification/stack-helpers.h"
 
 // QUIC Initial packets are encrypted with keys derived from the client's first Destination Connection ID, so
 // userspace can decrypt them and read the ClientHello and ServerHello (RFC 9001 Section 5.2). This program copies the
@@ -20,8 +18,9 @@
 #define QUIC_V2 0x6b3343cf
 // RFC 9000 Section 14.1: a client pads every datagram that carries an Initial to at least 1200 bytes
 #define QUIC_MIN_CLIENT_INITIAL 1200
-// Per side: enough for a post-quantum ClientHello in 3 Initials sent again after a Retry, or seen twice on loopback
-#define QUIC_MAX_DATAGRAMS 6
+// Per side. The socket filter sees a datagram once per interface it crosses, twice on loopback and three or more times
+// across veth and a bridge, and a post-quantum ClientHello can take 3 Initials.
+#define QUIC_MAX_DATAGRAMS 12
 #define QUIC_FLOW_DONE 0xff
 // A GSO batch reaches the socket filter unsplit on loopback and veth; copy the first few datagrams' worth
 #define QUIC_MAX_COPY 8192
@@ -91,13 +90,11 @@ static __always_inline void quic_copy_initials(struct __sk_buff *skb) {
     __u64 now = bpf_ktime_get_ns();
     quic_flow_budget_t *budget = bpf_map_lookup_elem(&quic_flow_budget, &normalized);
     if (!budget) {
-        // Only a padded Initial starts a flow. A server pads its Initials too, so userspace drops a flow whose first
-        // datagram doesn't decrypt as a client Initial.
+        // Only a padded Initial starts a flow. A server pads its Initials too, so userspace marks a flow done when its
+        // first datagram doesn't decrypt as a client Initial.
         if (!initial || payload_len < QUIC_MIN_CLIENT_INITIAL || !quic_new_flow_allowed(now)) {
             return;
         }
-        // QUIC always runs TLS 1.3, so the flow is encrypted whether or not its handshake is read
-        set_protocol(__get_or_create_protocol_stack(&normalized), PROTOCOL_TLS);
         quic_flow_budget_t fresh = { .updated = now, .client_count = 1, .client_flipped = flipped };
         if (bpf_map_update_with_telemetry(quic_flow_budget, &normalized, &fresh, BPF_NOEXIST, -EEXIST) < 0) {
             return;

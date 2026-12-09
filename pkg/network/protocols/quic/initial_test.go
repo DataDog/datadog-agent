@@ -63,6 +63,19 @@ func TestCryptoStreamOutOfOrder(t *testing.T) {
 	require.Equal(t, []byte("abc"), m[0].body)
 }
 
+func TestCryptoStreamParsesOnce(t *testing.T) {
+	var s cryptoStream
+	s.add([]cryptoFrame{{offset: 0, data: make([]byte, 4*100)}})
+	require.Len(t, s.messages(), 100)
+	require.Empty(t, s.messages())
+	s.add([]cryptoFrame{{offset: 400, data: []byte{handshakeClientHello, 0, 0, 1}}})
+	require.Empty(t, s.messages())
+	s.add([]cryptoFrame{{offset: 404, data: []byte{'x'}}})
+	m := s.messages()
+	require.Len(t, m, 1)
+	require.Equal(t, uint8(handshakeClientHello), m[0].typ)
+}
+
 func TestParseLongHeaderRejectsGarbage(t *testing.T) {
 	for _, b := range [][]byte{
 		nil,

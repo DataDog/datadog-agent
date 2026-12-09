@@ -39,6 +39,10 @@ type Result struct {
 	Done bool
 	// Evicted is set when the tracker was full and forgot its oldest flow to follow this one.
 	Evicted bool
+	// Started is set when the datagram started a flow with a client Initial that decrypted.
+	Started bool
+	// Rejected is set when the datagram would have started a flow but held no client Initial that decrypted.
+	Rejected bool
 }
 
 // Tracker reads the TLS handshake of QUIC flows from their Initial datagrams. It is not safe for concurrent use.
@@ -107,8 +111,9 @@ func (t *Tracker[K]) Datagram(key K, fromSaddr bool, payload []byte, now time.Ti
 	if started && !f.decrypted {
 		// a server Initial, or a client Initial for keys we never saw, would only hold a slot until it expired
 		delete(t.flows, key)
-		return Result{}
+		return Result{Rejected: true}
 	}
+	res.Started = started
 	if started && len(t.flows) > t.maxFlows {
 		t.evictOldest(key)
 		res.Evicted = true

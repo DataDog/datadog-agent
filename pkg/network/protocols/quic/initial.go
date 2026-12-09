@@ -312,6 +312,7 @@ type cryptoStream struct {
 	buf     []byte
 	pending []cryptoFrame
 	held    int // bytes in pending
+	parsed  int // bytes of buf already returned as messages
 }
 
 func (s *cryptoStream) add(frames []cryptoFrame) {
@@ -355,17 +356,16 @@ type handshakeMessage struct {
 	body []byte
 }
 
-// messages returns every complete handshake message available from offset 0.
+// messages returns the complete handshake messages not returned by an earlier call, so each byte is parsed once.
 func (s *cryptoStream) messages() []handshakeMessage {
-	b := s.buf
 	var out []handshakeMessage
-	for len(b) >= 4 {
+	for b := s.buf[s.parsed:]; len(b) >= 4; b = s.buf[s.parsed:] {
 		l := int(b[1])<<16 | int(b[2])<<8 | int(b[3])
 		if len(b) < 4+l {
 			break
 		}
 		out = append(out, handshakeMessage{typ: b[0], body: b[4 : 4+l]})
-		b = b[4+l:]
+		s.parsed += 4 + l
 	}
 	return out
 }

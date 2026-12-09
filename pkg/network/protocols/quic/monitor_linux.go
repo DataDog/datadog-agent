@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"sync"
 	"time"
 	"unsafe"
@@ -27,6 +28,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network/config"
 	netebpf "github.com/DataDog/datadog-agent/pkg/network/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/network/ebpf/probes"
+	"github.com/DataDog/datadog-agent/pkg/network/protocols"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -37,12 +39,17 @@ const (
 	// NewFlowsPerSecond is the host-wide limit on new QUIC flows copied to userspace, split across CPUs
 	NewFlowsPerSecond = 1000
 	// minNewFlowsPerCPU keeps a burst of handshakes from one CPU possible on hosts with many CPUs
-	minNewFlowsPerCPU = 20
+	minNewFlowsPerCPU = 4
 	maxFlows          = 1024
 	flowIdle          = 30 * time.Second
 	budgetTTL         = 3 * time.Minute
 	// a finished flow's entry only needs to outlast the handshake's retransmitted Initials
-	doneBudgetTTL     = 30 * time.Second
+	doneBudgetTTL = 30 * time.Second
+	// The connection stats copy a flow's protocol stack and tags on its next packet, so the shared map entries are
+	// deleted soon after they are written. Nothing else deletes UDP entries before connProtoTTL, and they share
+	// maps sized for TCP.
+	sharedEntryTTL    = 10 * time.Second
+	purgeInterval     = 5 * time.Second
 	perCPUBufferPages = 16
 )
 
@@ -76,20 +83,20 @@ func Supported(c *config.Config) bool {
 }
 
 // AddConstants sets the eBPF constants the QUIC program reads.
-func AddConstants(o *manager.Options) {
+func AddConstants(o *manager.Options, c *config.Config) {
 	o.ConstantEditors = append(o.ConstantEditors,
-		manager.ConstantEditor{Name: "quic_new_flows_per_second", Value: newFlowsPerCPU()},
+		manager.ConstantEditor{Name: "quic_new_flows_per_second", Value: newFlowsPerCPU(c.MaxTrackedConnections)},
 		manager.ConstantEditor{Name: "quic_tls_tags_enabled", Value: uint64(1)},
 	)
 }
 
-// newFlowsPerCPU splits NewFlowsPerSecond across the CPUs, since the kernel counts new flows per CPU.
-func newFlowsPerCPU() uint64 {
-	cpus, err := ebpf.PossibleCPU()
-	if err != nil || cpus < 1 {
-		cpus = 1
-	}
-	return uint64(max(NewFlowsPerSecond/cpus, minNewFlowsPerCPU))
+// newFlowsPerCPU splits the host-wide limit across the online CPUs, since the kernel counts new flows per CPU. The
+// limit is lowered for small connection maps, so the entries written for QUIC flows within sharedEntryTTL plus
+// purgeInterval stay a small share of them.
+func newFlowsPerCPU(maxTrackedConnections uint32) uint64 {
+	perSecond := min(NewFlowsPerSecond, int(maxTrackedConnections/64))
+	cpus := max(runtime.NumCPU(), 1)
+	return uint64(max(perSecond/cpus, minNewFlowsPerCPU))
 }
 
 // ShrinkMaps sizes the QUIC maps down for a tracer that doesn't load the QUIC program. The budget map becomes a plain
@@ -117,8 +124,11 @@ func TailCall(uid string) manager.TailCallRoute {
 // Monitor reads the QUIC datagrams the kernel copies, and writes each flow's TLS tags to the map the connection
 // stats read them from.
 type Monitor struct {
-	reader  *perf.Reader
-	tags    *maps.GenericMap[netebpf.ConnTuple, netebpf.TLSTagsWrapper]
+	reader    *perf.Reader
+	tags      *maps.GenericMap[netebpf.ConnTuple, netebpf.TLSTagsWrapper]
+	protocols *maps.GenericMap[netebpf.ConnTuple, netebpf.ProtocolStackWrapper]
+	// written holds when each flow's shared map entries were last written
+	written map[netebpf.ConnTuple]time.Time
 	budget  *maps.GenericMap[netebpf.ConnTuple, netebpf.QUICFlowBudget]
 	cleaner *ddebpf.MapCleaner[netebpf.ConnTuple, netebpf.QUICFlowBudget]
 	tracker *Tracker[netebpf.ConnTuple]
@@ -133,6 +143,10 @@ func NewMonitor(m *manager.Manager) (*Monitor, error) {
 		return nil, fmt.Errorf("getting %s: %v", probes.QUICInitialEventsMap, err)
 	}
 	tags, err := maps.GetMap[netebpf.ConnTuple, netebpf.TLSTagsWrapper](m, probes.EnhancedTLSTagsMap)
+	if err != nil {
+		return nil, err
+	}
+	protocols, err := maps.GetMap[netebpf.ConnTuple, netebpf.ProtocolStackWrapper](m, probes.ConnectionProtocolMap)
 	if err != nil {
 		return nil, err
 	}
@@ -153,11 +167,13 @@ func NewMonitor(m *manager.Manager) (*Monitor, error) {
 		return nil, fmt.Errorf("opening QUIC perf reader: %w", err)
 	}
 	return &Monitor{
-		reader:  reader,
-		tags:    tags,
-		budget:  budget,
-		cleaner: cleaner,
-		tracker: NewTracker[netebpf.ConnTuple](maxFlows, flowIdle),
+		reader:    reader,
+		tags:      tags,
+		protocols: protocols,
+		written:   make(map[netebpf.ConnTuple]time.Time),
+		budget:    budget,
+		cleaner:   cleaner,
+		tracker:   NewTracker[netebpf.ConnTuple](maxFlows, flowIdle),
 	}, nil
 }
 
@@ -192,13 +208,17 @@ func (m *Monitor) Stop() {
 }
 
 func (m *Monitor) run() {
-	lastExpire := time.Now()
+	lastExpire, lastPurge := time.Now(), time.Now()
 	var rec perf.Record
 	for {
 		// the deadline wakes the reader so idle flows expire when no datagrams arrive
-		m.reader.SetDeadline(lastExpire.Add(flowIdle))
+		m.reader.SetDeadline(lastPurge.Add(purgeInterval))
 		err := m.reader.ReadInto(&rec)
 		now := time.Now()
+		if now.Sub(lastPurge) >= purgeInterval {
+			m.purge(now)
+			lastPurge = now
+		}
 		if now.Sub(lastExpire) >= flowIdle {
 			m.tracker.Expire(now)
 			lastExpire = now
@@ -235,13 +255,23 @@ func (m *Monitor) handle(sample []byte, now time.Time) {
 	if res.Evicted {
 		flowsEvicted.Inc()
 	}
-	// Tags are written once both hellos were read, so datagrams from one side alone never write the map
-	if !res.Done {
+	if !res.Rejected && !res.Started && !res.Done {
 		return
 	}
-	handshakesRead.Inc()
 	ts, err := ddebpf.NowNanoseconds()
 	if err != nil {
+		return
+	}
+	if res.Rejected {
+		// stop copying a flow that isn't QUIC we can read
+		m.markDone(&key, ts)
+		return
+	}
+	if res.Started {
+		m.markEncrypted(&key, ts, now)
+	}
+	// Tags are written once both hellos were read, so datagrams from one side alone never write the map
+	if !res.Done {
 		return
 	}
 	info := netebpf.TLSTags{
@@ -261,10 +291,44 @@ func (m *Monitor) handle(sample []byte, now time.Time) {
 		log.Debugf("writing QUIC TLS tags: %s", err)
 		return
 	}
+	m.written[key] = now
+	handshakesRead.Inc()
+	m.markDone(&key, ts)
+}
+
+// markDone stops the kernel copying the flow's datagrams.
+func (m *Monitor) markDone(key *netebpf.ConnTuple, ts int64) {
 	done := netebpf.QUICFlowBudget{Updated: uint64(ts), Client_count: flowDone, Server_count: flowDone}
-	if err := m.budget.Put(&key, &done); err != nil {
+	if err := m.budget.Put(key, &done); err != nil {
 		mapErrors.Inc(probes.QUICFlowBudgetMap)
 		log.Debugf("marking QUIC flow done: %s", err)
+	}
+}
+
+// markEncrypted adds TLS to the flow's protocol stack, since QUIC always runs TLS 1.3 whether or not its handshake is
+// read.
+func (m *Monitor) markEncrypted(key *netebpf.ConnTuple, ts int64, now time.Time) {
+	var w netebpf.ProtocolStackWrapper
+	_ = m.protocols.Lookup(key, &w)
+	w.Stack.Encryption = protocols.FromProtocolType(protocols.TLS)
+	w.Updated = uint64(ts)
+	if err := m.protocols.Put(key, &w); err != nil {
+		mapErrors.Inc(probes.ConnectionProtocolMap)
+		log.Debugf("writing QUIC protocol stack: %s", err)
+		return
+	}
+	m.written[*key] = now
+}
+
+// purge deletes the shared map entries written more than sharedEntryTTL ago.
+func (m *Monitor) purge(now time.Time) {
+	for k, at := range m.written {
+		if now.Sub(at) < sharedEntryTTL {
+			continue
+		}
+		_ = m.protocols.Delete(&k)
+		_ = m.tags.Delete(&k)
+		delete(m.written, k)
 	}
 }
 
