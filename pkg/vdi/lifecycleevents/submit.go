@@ -13,7 +13,9 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/logs/message"
 )
 
-// Submit enqueues an event without waiting for capacity or intake acknowledgment.
+// Submit uses a non-blocking enqueue to the Event Management input queue.
+// The shared forwarder can block on its diagnostic receiver before enqueueing.
+// Keep live callers off the Windows logon path.
 func Submit(fwd eventplatform.Forwarder, host string, ev Event) error {
 	body, err := BuildPayload(host, ev)
 	if err != nil {

@@ -9,7 +9,6 @@ package lifecycleevents
 import (
 	"errors"
 	"fmt"
-	"net/netip"
 	"regexp"
 	"slices"
 	"strings"
@@ -75,8 +74,11 @@ type User struct {
 	Verified bool   `json:"-"`
 }
 
+const ipv4Octet = `(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])`
+
 var (
 	allowedToken = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	ipv4Token    = regexp.MustCompile(`(?:` + ipv4Octet + `\.){3}` + ipv4Octet)
 	brokerToken  = regexp.MustCompile(`(?i)prod-[a-z0-9-]+-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}`)
 )
 
@@ -84,9 +86,9 @@ func validateToken(field, value string, required bool) error {
 	if value == "" && !required {
 		return nil
 	}
-	_, ipErr := netip.ParseAddr(value)
-	if len(value) > 255 || !allowedToken.MatchString(value) || ipErr == nil ||
-		strings.HasPrefix(strings.ToUpper(value), "S-1-") || brokerToken.MatchString(value) {
+	// The allowed alphabet already excludes the colons in any IPv6 address.
+	if len(value) > 255 || !allowedToken.MatchString(value) || ipv4Token.MatchString(value) ||
+		strings.Contains(strings.ToUpper(value), "S-1-") || brokerToken.MatchString(value) {
 		return fmt.Errorf("invalid %s", field)
 	}
 	return nil

@@ -255,6 +255,11 @@ func TestRejectInvalidEvents(t *testing.T) {
 	}
 }
 
+const (
+	embeddedFixtureIPv4 = "gateway-192.0.2.42"
+	embeddedFixtureSID  = "s-S-1-5-21-000-000-000-000"
+)
+
 func TestRejectRawValuesInTextFields(t *testing.T) {
 	fixtures, _ := loadFixtures(t)
 	for _, tc := range []struct{ name, value string }{
@@ -262,6 +267,10 @@ func TestRejectRawValuesInTextFields(t *testing.T) {
 		{"user agent", "Mozilla/5.0 (fixture-client)"},
 		{"IPv4", "192.0.2.42"},
 		{"IPv6", "2001:db8::42"},
+		{"embedded IPv4", embeddedFixtureIPv4},
+		{"embedded IPv4 without separators", "gateway192.0.2.42suffix"},
+		{"embedded IPv6", "gateway-2001:db8::42-suffix"},
+		{"embedded SID", embeddedFixtureSID},
 		{"host and port", "fixture-host:123"},
 		{"email", "fixture-user@example.invalid"},
 		{"broker token", "prod-fixture-region-00000000-0000-0000-0000-000000000000"},
@@ -292,6 +301,24 @@ func TestRejectRawValuesInTextFields(t *testing.T) {
 			_, err := BuildPayload(tc.value, fixtures[1].Event)
 			require.ErrorContains(t, err, "invalid host")
 			require.NotContains(t, err.Error(), tc.value)
+		})
+	}
+}
+
+func TestSubmitRejectsEmbeddedIdentifiers(t *testing.T) {
+	fixtures, _ := loadFixtures(t)
+	for _, tc := range []struct{ name, value string }{
+		{"IPv4", embeddedFixtureIPv4},
+		{"SID", embeddedFixtureSID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ev := fixtures[0].Event
+			ev.SessionUID = tc.value
+			fwd := &recordingForwarder{}
+			err := Submit(fwd, fixtureHost, ev)
+			require.Zero(t, fwd.calls)
+			require.Zero(t, fwd.blockingCalls)
+			require.EqualError(t, err, "build VDI lifecycle event: invalid session_uid")
 		})
 	}
 }
@@ -348,7 +375,7 @@ func (f *recordingForwarder) SendEventPlatformEventBlocking(_ *message.Message, 
 
 func (*recordingForwarder) Purge() map[string][]*message.Message { return nil }
 
-func TestSubmitSurfacesForwarderErrorWithoutBlocking(t *testing.T) {
+func TestSubmitSurfacesForwarderErrorViaNonBlockingEnqueue(t *testing.T) {
 	fixtures, _ := loadFixtures(t)
 	fwd := &recordingForwarder{err: errors.New("fixture send failure")}
 	require.ErrorIs(t, Submit(fwd, fixtureHost, fixtures[0].Event), fwd.err)
