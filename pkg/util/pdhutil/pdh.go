@@ -192,8 +192,9 @@ type PDH_FMT_COUNTERVALUE_ITEM_DOUBLE struct {
 
 //revive:enable:var-naming (type)
 
-// ErrPdhNotAvailable is returned when pdh.dll or its procedures are missing, as on Windows Nano Server.
-var ErrPdhNotAvailable = errors.New("Windows PDH API is not available (pdh.dll or PdhOpenQuery missing; unsupported on Windows Nano Server)")
+// ErrPdhNotAvailable is returned when pdh.dll or its procedures are missing. PDH might not be
+// supported on Windows Nano servers such as ltsc2025.
+var ErrPdhNotAvailable = errors.New("Windows PDH API is not available (pdh.dll or PdhOpenQuery missing; might not be supported on Windows Nano servers such as ltsc2025)")
 
 // PdhOpenQuery Creates a new query that is used to manage the collection of performance data.
 /*

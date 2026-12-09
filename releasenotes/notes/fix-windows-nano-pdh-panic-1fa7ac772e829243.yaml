@@ -3,6 +3,6 @@ fixes:
   - |
     Fix a crash in the Windows Nano Server Agent container when PDH-based checks
     such as ``cpu`` or ``memory`` are configured. These checks now fail gracefully
-    with a clear error message while the Agent continues running. Because Windows
-    Nano Server does not include the PDH API, use the Windows Server Core image
-    (``-servercore``) to run PDH-based checks.
+    with a clear error message while the Agent continues running. PDH might not be
+    supported on Windows Nano servers such as ltsc2025, so use the Windows Server Core
+    image (``-servercore``) to run PDH-based checks.
