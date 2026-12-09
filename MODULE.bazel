@@ -209,15 +209,11 @@ single_version_override(
     version = "0.1.3",
 )
 
-# BCR zlib omits HAVE_UNISTD_H=1 on Unix, relying on -Wno-implicit-function-declaration
-# which .bazelrc overrides with -Werror=implicit-function-declaration for external C files.
-single_version_override(
+# some modules (e.g. protobuf) depend on zlib as a BCR module. Point
+# it at a shim that forwards to our own zlib (//deps/zlib:zlib.MODULE.bazel).
+local_path_override(
     module_name = "zlib",
-    patch_strip = 1,
-    patches = [
-        "//bazel/patches:zlib-have-unistd-h.patch",
-    ],
-    version = "1.3.1.bcr.8",
+    path = "deps/zlib/bcr_shim",
 )
 
 ##########################################
