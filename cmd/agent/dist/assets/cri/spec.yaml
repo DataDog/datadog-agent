@@ -1,4 +1,4 @@
-name: cri
+name: CRI
 fleet_configurable: true
 version: 1.0.0
 files:

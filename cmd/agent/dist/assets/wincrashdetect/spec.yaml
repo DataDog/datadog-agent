@@ -1,4 +1,4 @@
-name: wincrashdetect
+name: Windows Crash Detection
 fleet_configurable: true
 version: 1.0.0
 files:

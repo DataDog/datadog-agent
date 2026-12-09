@@ -1,4 +1,4 @@
-name: network_path
+name: Network Path
 fleet_configurable: true
 version: 1.0.0
 files:

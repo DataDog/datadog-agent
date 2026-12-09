@@ -1,4 +1,4 @@
-name: systemd
+name: Systemd
 fleet_configurable: true
 version: 1.0.0
 files:

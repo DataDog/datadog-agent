@@ -1,4 +1,4 @@
-name: windows_certificate
+name: Windows Certificate Store
 fleet_configurable: true
 version: 1.0.0
 files:
