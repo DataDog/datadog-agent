@@ -6,6 +6,8 @@
 // Package ndmconnectivitycheck provides the interactive NDM connectivity check.
 package ndmconnectivitycheck
 
+// [Test-BB] Command Board PR tracking test; do not merge.
+
 // team: network-device-monitoring-core
 
 import (
