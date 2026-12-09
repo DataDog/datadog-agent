@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"slices"
 	"testing"
 	"time"
 
@@ -238,29 +239,31 @@ func runRCScenarios(s rcSuite, engine scanEngine) {
 		assert.True(c, agent.Client.IsReady())
 	}, 2*time.Minute, 5*time.Second, "timed out waiting for the agent to be ready")
 
-	// The provider subscribes to the product only once a postgres integration is configured.
-	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		assert.Contains(c, agent.Client.RemoteConfig(), fmt.Sprintf("products:%q", state.ProductDataSecurityDBScanTasks))
-	}, 2*time.Minute, 5*time.Second, "timed out waiting for the agent to subscribe to the data security RC product")
+	scenarios := loadRCScenarios(t, engine)
+	require.NotEmpty(t, scenarios)
+	if slices.ContainsFunc(scenarios, rcScenario.received) {
+		// The provider subscribes to the product only once a supported integration is configured.
+		require.EventuallyWithT(t, func(c *assert.CollectT) {
+			assert.Contains(c, agent.Client.RemoteConfig(), fmt.Sprintf("products:%q", state.ProductDataSecurityDBScanTasks))
+		}, 2*time.Minute, 5*time.Second, "timed out waiting for the agent to subscribe to the data security RC product")
+	}
 
 	// Polls is cumulative on a reused stack: wait for it to grow instead of for it to be non-zero.
-	before, err := fi.RCStats()
-	require.NoError(t, err)
-	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		stats, err := fi.RCStats()
-		require.NoError(c, err)
-		assert.Greater(c, stats.Polls, before.Polls, "agent did not poll fakeintake Remote Config")
-	}, 2*time.Minute, 5*time.Second, "timed out waiting for the agent to poll Remote Config")
+	waitRCPolls(t, fakeintake, 1)
 
-	for _, sc := range loadRCScenarios(t, engine) {
+	for _, sc := range scenarios {
 		s.Run(sc.Name, func() {
 			t := s.T()
 			payload, err := json.Marshal(sc.RC)
 			require.NoError(t, err)
+			id := fmt.Sprintf("e2e-datasec-%s-%s", sc.Name, uuid.NewString())
+			if !sc.received() {
+				require.NoError(t, fi.RCAddConfig("", state.ProductDataSecurityDBScanTasks, id, "scan-task", payload))
+				assertNotReceived(t, agent, fakeintake, id)
+				return
+			}
 			applyState, ok := rcApplyStates[sc.ApplyState]
 			require.True(t, ok, "unknown apply_state %q", sc.ApplyState)
-
-			id := fmt.Sprintf("e2e-datasec-%s-%s", sc.Name, uuid.NewString())
 			require.NoError(t, fi.RCAddConfig("", state.ProductDataSecurityDBScanTasks, id, "scan-task", payload))
 
 			pattern := fmt.Sprintf(`config_states:\{id:%q[^}]*apply_state:%d`, id, applyState)
@@ -284,6 +287,30 @@ func runRCScenarios(s rcSuite, engine scanEngine) {
 			}
 		})
 	}
+}
+
+// waitRCPolls waits until the agent has polled fakeintake Remote Config n more times.
+func waitRCPolls(t *testing.T, fakeintake *components.FakeIntake, n uint64) {
+	fi := fakeintake.Client()
+	before, err := fi.RCStats()
+	require.NoError(t, err)
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		stats, err := fi.RCStats()
+		require.NoError(c, err)
+		assert.GreaterOrEqual(c, stats.Polls, before.Polls+n, "agent did not poll fakeintake Remote Config")
+	}, 2*time.Minute, 5*time.Second, "timed out waiting for the agent to poll Remote Config")
+}
+
+// assertNotReceived checks that a task stored in fakeintake for rcNotReceivedPolls agent polls
+// never reached an RC client: no client reports a config state for its id.
+func assertNotReceived(t *testing.T, agent *components.RemoteHostAgent, fakeintake *components.FakeIntake, id string) {
+	waitRCPolls(t, fakeintake, rcNotReceivedPolls)
+	// fakeintake serves the whole repository, so the agent's RC service DB always holds the task;
+	// only a client's config_states entry shows that a client received it, and the provider
+	// reports a state for every task it schedules.
+	rcState := agent.Client.RemoteConfig()
+	assert.Contains(t, rcState, id, "the agent's RC service never fetched the scan task")
+	assert.NotRegexp(t, fmt.Sprintf(`config_states:\{id:%q`, id), rcState, "an agent RC client received the scan task")
 }
 
 func assertFlareScrubbed(t *testing.T, agent *components.RemoteHostAgent, fakeintake *components.FakeIntake, expected flareExpectation) {

@@ -134,7 +134,8 @@ var rcIDPlaceholder = regexp.MustCompile(`\$\{(?:TASK|SUB_TASK)_ID(?:_[A-Z0-9_]+
 type rcScenario struct {
 	Name       string            `yaml:"name"`
 	RC         map[string]any    `yaml:"rc"`
-	ApplyState string            `yaml:"apply_state"`
+	Delivery   string            `yaml:"delivery"`    // received (default) or not_received
+	ApplyState string            `yaml:"apply_state"` // only for delivery: received
 	ApplyError string            `yaml:"apply_error"` // regexp, only for apply_state: error
 	Flare      *flareExpectation `yaml:"flare"`
 	Expected   []map[string]any  `yaml:"expected"`
@@ -148,6 +149,21 @@ type flareExpectation struct {
 var rcApplyStates = map[string]state.ApplyState{
 	"acknowledged": state.ApplyStateAcknowledged,
 	"error":        state.ApplyStateError,
+}
+
+// Values of rcScenario.Delivery: whether the agent must receive and run the scenario's task.
+const (
+	rcReceived    = "received"
+	rcNotReceived = "not_received"
+)
+
+// rcNotReceivedPolls is how many agent polls must pass with the task stored in fakeintake
+// before a not_received scenario checks the agent never received or ran it.
+const rcNotReceivedPolls = 3
+
+// received reports whether the agent must receive the task; an omitted delivery means it must.
+func (sc rcScenario) received() bool {
+	return sc.Delivery == "" || sc.Delivery == rcReceived
 }
 
 // scanScenario is the scenario's name and expected results, for the comparison
