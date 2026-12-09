@@ -45,9 +45,17 @@ var (
 		e2eos.AmazonLinux2,
 		e2eos.Suse15,
 	}
+	// Databricks clusters only run Ubuntu
+	databricksSkippedFlavors = []e2eos.Descriptor{
+		e2eos.AmazonLinux2,
+		e2eos.Debian12,
+		e2eos.RedHat9,
+		e2eos.CentOS7,
+		e2eos.Suse15,
+	}
 	scriptTestsWithSkippedFlavors = []installerScriptTestsWithSkippedFlavors{
-		{t: testDatabricksScript},
-		{t: testDatabricksGPUScript},
+		{t: testDatabricksScript, skippedFlavors: databricksSkippedFlavors},
+		{t: testDatabricksGPUScript, skippedFlavors: databricksSkippedFlavors},
 		{t: testDefaultScript, skippedFlavors: []e2eos.Descriptor{e2eos.CentOS7}},
 		{t: testSSIScript},
 	}
