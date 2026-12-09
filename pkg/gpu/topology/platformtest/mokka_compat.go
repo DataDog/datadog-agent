@@ -13,7 +13,7 @@ package platformtest
 // TestMokka can compare Mokka against SetupMockNVML. This file is temporary
 // until Mokka returns ERROR_NOT_SUPPORTED on inactive/unconnected ports
 // (AXT-203) and supports per-pair P2P, at which point this file can be
-// deleted and TestMokka can compare directly against modelShape(t, p).
+// deleted and TestMokka can compare directly against Replay(t, p).
 
 import (
 	"path"
