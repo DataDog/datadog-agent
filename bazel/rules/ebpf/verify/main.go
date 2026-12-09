@@ -144,6 +144,9 @@ func run(rawArgs []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected positional arguments: %v", fs.Args())
+	}
 	if stampPath == "" {
 		return errors.New("--stamp is required")
 	}
