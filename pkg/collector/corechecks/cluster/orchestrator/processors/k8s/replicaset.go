@@ -26,7 +26,6 @@ func NewReplicaSetHandlers(tagger tagger.Component) *ReplicaSetHandlers {
 		Extract: k8sTransformers.ExtractReplicaSet,
 		Tags:    func(m *model.ReplicaSet) *[]string { return &m.Tags },
 		YAML:    func(m *model.ReplicaSet) *[]byte { return &m.Yaml },
-		Entity:  common.MetadataEntity[*appsv1.ReplicaSet],
 		Scrub:   func(r *appsv1.ReplicaSet, s *redact.DataScrubber) { redact.ScrubPodTemplateSpec(&r.Spec.Template, s) },
 		Message: func(h common.MessageHeader, models []*model.ReplicaSet) model.MessageBody {
 			return &model.CollectorReplicaSet{

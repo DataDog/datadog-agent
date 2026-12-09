@@ -25,7 +25,6 @@ func NewPersistentVolumeHandlers(tagger tagger.Component) *PersistentVolumeHandl
 		Extract: k8sTransformers.ExtractPersistentVolume,
 		Tags:    func(m *model.PersistentVolume) *[]string { return &m.Tags },
 		YAML:    func(m *model.PersistentVolume) *[]byte { return &m.Yaml },
-		Entity:  common.ClusterMetadataEntity[*corev1.PersistentVolume],
 		Message: func(h common.MessageHeader, models []*model.PersistentVolume) model.MessageBody {
 			return &model.CollectorPersistentVolume{
 				ClusterName:       h.ClusterName,
