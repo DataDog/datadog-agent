@@ -333,6 +333,9 @@ func applyDatadogConfig(c *config.AgentConfig, core corecompcfg.Component) error
 	if core.IsConfigured("skip_ssl_validation") {
 		c.SkipSSLValidation = core.GetBool("skip_ssl_validation")
 	}
+	// Only used by the default transport, when HTTPTransportFunc is nil; the shared
+	// transport set in prepareConfig reads this setting itself.
+	c.AllowLegacyTLSCipherSuites = core.GetBool("allow_legacy_tls_cipher_suites")
 	// apm_config.enabled always has a default value, so this must not be gated
 	// on IsConfigured (which is false for default/SourceDefault values). The
 	// otel-agent enables its embedded trace-agent by setting apm_config.enabled
