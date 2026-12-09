@@ -455,7 +455,8 @@ func TestDistributionsTooManyTags(t *testing.T) {
 
 				s.On("AreSeriesEnabled").Return(true)
 				s.On("AreSketchesEnabled").Return(true)
-				// Stop's final flush re-sends the agent-up service check
+				// The demux.Stop() cleanup performs a final flush, which re-sends
+				// the agent-up service check.
 				s.On("SendServiceChecks", mock.Anything).Return(nil).Times(2)
 				s.On("SendIterableSeries", mock.Anything).Return(nil).Times(1)
 				s.On("SendSketch", mock.Anything).Return(nil).Times(1)
@@ -539,7 +540,9 @@ func TestRecurrentSeries(t *testing.T) {
 		}}
 
 		// Check only the name for `datadog.agent.up` as the timestamp may not be the same.
-		// captured before Stop: AssertExpectations re-runs the matcher afterwards
+		// Capture the hostname up front: Stop() clears the demultiplexer's
+		// aggregator, but AssertExpectations re-evaluates this matcher against
+		// the recorded calls after Stop.
 		aggregatorHostname := demux.Aggregator().hostname
 		agentUpMatcher := mock.MatchedBy(func(m servicecheck.ServiceChecks) bool {
 			require.Equal(t, 1, len(m))
@@ -551,8 +554,12 @@ func TestRecurrentSeries(t *testing.T) {
 			return true
 		})
 
-		// Stop in a cleanup so the demux goroutines cannot outlive the bubble;
-		// its final flush re-sends the agent-up check, so allow it unboundedly.
+		// The demultiplexer's goroutines must not outlive the bubble. Stop is
+		// not safe to call twice, so guard it for the failed-assertion path.
+		// Stop's final flush re-sends the agent-up service check: register an
+		// unbounded expectation alongside the call, so a failed assertion that
+		// aborts the test early cannot panic on the exhausted Times(1)
+		// expectations during the cleanup.
 		stop := sync.OnceFunc(func() {
 			s.On("SendServiceChecks", agentUpMatcher).Return(nil)
 			demux.Stop()
@@ -576,7 +583,8 @@ func TestRecurrentSeries(t *testing.T) {
 
 		s.AssertNotCalled(t, "SendEvents")
 		s.AssertNotCalled(t, "SendSketch")
-		// Stop waits for the final flush, so no async sends are in flight below
+		// Stopping the demultiplexer waits for its final flush to complete, so
+		// no async sends are in flight for the expectations below.
 		stop()
 		s.AssertExpectations(t)
 
