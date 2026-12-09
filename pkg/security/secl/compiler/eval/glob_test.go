@@ -297,6 +297,41 @@ func TestGlobMatches(t *testing.T) {
 	}
 }
 
+func TestGlobMatchesPrefixSuffixOverlap(t *testing.T) {
+	tests := []struct {
+		pattern  string
+		filename string
+		expected bool
+	}{
+		// `**` matches zero or more segments, so the prefix and the suffix must not share one
+		{"/a/**/a/b", "/a/b", false},
+		{"/a/**/a/b", "/a/a/b", true},
+		{"/a/**/a/b", "/a/x/a/b", true},
+		{"/a/**/a/b", "/a/c/b", false},
+		{"/a/b/**/b/c", "/a/b/c", false},
+		{"/a/b/**/b/c", "/a/b/b/c", true},
+		{"/a/**/a", "/a", false},
+		{"/a/**/a", "/a/a", true},
+		{"*/a/**/a", "/a", false},
+		{"*/a/**/a", "/a/a", false},
+		{"*/a/**/a", "/x/a", false},
+		{"*/a/**/a", "/x/a/a", true},
+		{"*/a/**/a", "/x/a/y/a", true},
+		{"*/**/a", "/a", false},
+		{"*/**/a", "/x/a", true},
+	}
+
+	for _, test := range tests {
+		glob, err := NewGlob(test.pattern, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if matches := glob.Matches(test.filename); matches != test.expected {
+			t.Errorf("NewGlob(%q).Matches(%q) = %v, want %v", test.pattern, test.filename, matches, test.expected)
+		}
+	}
+}
+
 func FuzzGlob(f *testing.F) {
 	f.Add("**/cgroup", "/sys/fs/cgroup")
 	f.Add("**/fs/cgroup", "/sys/fs/cgroup")
@@ -311,6 +346,7 @@ func FuzzGlob(f *testing.F) {
 	f.Add("/sys/fs*", "/sys/fsa")
 	f.Add("*/*/http*/*b*/test/**", "/var/log/httpd/abc/test/123")
 	f.Add("**", "/var/log/httpd/abc/test/123")
+	f.Add("/a/**/a/b", "/a/b")
 
 	f.Fuzz(func(_ *testing.T, pattern string, filename string) {
 		glob, err := NewGlob(pattern, false, false)
