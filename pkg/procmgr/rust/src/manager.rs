@@ -1530,12 +1530,27 @@ mod tests {
 
     #[tokio::test]
     async fn a_refused_reload_keeps_the_running_catalog() {
-        let loader = Arc::new(RefusedReloads(StaticConfigLoader::new(vec![sleep_def(
-            "svc-a",
-        )])));
+        let catalog = LoadedCatalog {
+            processes: vec![sleep_def("svc-a")],
+            invalid: vec![InvalidConfigEntry {
+                name: "broken".to_string(),
+                path: PathBuf::from("/tmp/broken.yaml"),
+                error: "bad yaml".to_string(),
+            }],
+        };
+        let loader = Arc::new(RefusedReloads(StaticConfigLoader::with_catalog(catalog)));
         let mgr = ProcessManager::new(loader, uuid_gen());
         let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
         mgr.start(&exit_tx).await;
+
+        let (pid_before, uuid_before) = {
+            let processes = mgr.processes().await;
+            (
+                processes[0].pid().expect("running process has a pid"),
+                processes[0].uuid().to_owned(),
+            )
+        };
+        let invalid_uuid_before = mgr.invalid_configs().await[0].uuid.clone();
 
         let status = mgr
             .handle_reload_config(&exit_tx)
@@ -1552,7 +1567,14 @@ mod tests {
         let processes = mgr.processes().await;
         assert_eq!(processes.len(), 1, "the catalog must be kept");
         assert_eq!(processes[0].state(), ProcessState::Running);
+        assert_eq!(processes[0].pid(), Some(pid_before));
+        assert_eq!(processes[0].uuid(), uuid_before);
         drop(processes);
+        let invalid = mgr.invalid_configs().await;
+        assert_eq!(invalid.len(), 1, "invalid entries must be kept");
+        assert_eq!(invalid[0].name, "broken");
+        assert_eq!(invalid[0].uuid, invalid_uuid_before);
+        drop(invalid);
         cleanup_first_process(&mgr).await;
     }
 
