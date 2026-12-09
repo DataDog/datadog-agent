@@ -148,3 +148,21 @@ func TestDecodeErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestIngest(t *testing.T) {
+	origin := fakeOrigin{pb.TagCardinality_Low: {"o"}, pb.TagCardinality_High: {"o", "p"}}
+	var p payload
+	require.NoError(t, p.ingest(read(t, clientPayload(), nil), origin.get))
+
+	var tags [][]string
+	for _, h := range p.headers {
+		tags = append(tags, tagsOf(p.tags, p.tagsets.combinedTags(int(h.tagset))))
+	}
+	// the gauge has no resources, so it precedes the count with the same tags
+	require.Equal(t, []uint32{1, 0, 2, 3}, values(p.headers))
+	require.Equal(t, [][]string{{"a", "o"}, {"a", "o"}, {"a", "o", "p"}, {"a", "b", "o", "p"}}, tags)
+
+	md := clientPayload()
+	md.Intervals = []uint64{10, 10, 10, 10}
+	require.ErrorIs(t, p.ingest(read(t, md, nil), origin.get), stream.ErrMalformed)
+}

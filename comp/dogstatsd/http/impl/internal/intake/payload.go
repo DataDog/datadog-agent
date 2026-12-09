@@ -65,6 +65,17 @@ type payload struct {
 	tagsets  tagsetDict
 }
 
+// ingest reads a client payload from r, performs initial processing
+// and prepares it to be consumed by the aggregator.
+func (p *payload) ingest(r *stream.Reader, originTags OriginTags) error {
+	if err := p.decode(r); err != nil {
+		return err
+	}
+	p.buildTagsets(r, originTags)
+	p.sort(r)
+	return nil
+}
+
 func (p *payload) decode(r *stream.Reader) error {
 	// Every entry has one point, for the window of the payload. The tagger
 	// tagset column belongs to the spool format.
