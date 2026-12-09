@@ -1,14 +1,19 @@
 # SPDX-FileCopyrightText: 2026-present Datadog, Inc. <dev@datadoghq.com>
 #
 # SPDX-License-Identifier: MIT
-"""Build the selectors that resolve to a set of configuration jobs up front (`--team`, ...)."""
+"""Build the selectors that resolve to a set of configuration jobs up front (`--team`, `--group`)."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+
+import yaml
 from utils.jobowners import JobOwners, normalize_team
 
 from ci_trigger.gitlab_config import GitlabConfig
-from ci_trigger.plan import Selector
+from ci_trigger.plan import Selector, glob_match
+
+GROUPS_PATH = "test-groups.yaml"
 
 # Stages holding test jobs, of any kind. Setup (`e2e_init`, `kernel_matrix_testing_prepare`, deploy stages) and
 # cleanup jobs are not tests: they are started as dependencies when a selected test needs them.
@@ -43,3 +48,75 @@ def team_selector(team: str, owners: JobOwners, config: GitlabConfig) -> Selecto
         raise SelectionError(f"--team {team}: no job of .gitlab/JOBOWNERS is owned by {normalized}")
     jobs = frozenset(name for name in select_test_jobs(config) if owners.owns(team, name))
     return Selector("team", team, jobs=jobs)
+
+
+@dataclass(frozen=True)
+class Group:
+    name: str
+    description: str = ""
+    jobs: tuple[str, ...] = ()
+    exclude: tuple[str, ...] = ()
+    groups: tuple[str, ...] = ()
+
+
+@dataclass
+class Groups:
+    groups: dict[str, Group] = field(default_factory=dict)
+
+    @classmethod
+    def parse(cls, text: str) -> Groups:
+        try:
+            data = yaml.safe_load(text) or {}
+        except yaml.YAMLError as e:
+            raise SelectionError(f"{GROUPS_PATH} is not valid YAML: {e}") from e
+        raw = data.get("groups") if isinstance(data, dict) else None
+        if not isinstance(raw, dict):
+            raise SelectionError(f"{GROUPS_PATH}: expected a top-level `groups` mapping")
+        groups = {}
+        for name, value in raw.items():
+            if not isinstance(value, dict):
+                raise SelectionError(f"{GROUPS_PATH}: group {name!r} must be a mapping")
+            unknown = set(value) - {"description", "jobs", "exclude", "groups"}
+            if unknown:
+                raise SelectionError(f"{GROUPS_PATH}: group {name!r} has unknown keys: {', '.join(sorted(unknown))}")
+            groups[name] = Group(
+                name=name,
+                description=str(value.get("description", "")),
+                jobs=_strings(name, value, "jobs"),
+                exclude=_strings(name, value, "exclude"),
+                groups=_strings(name, value, "groups"),
+            )
+        return cls(groups)
+
+    def resolve(self, name: str, test_jobs: list[str], stack: tuple[str, ...] = ()) -> set[str]:
+        """The test jobs of `name`: its patterns minus its exclusions, plus the jobs of the groups it includes."""
+        if name in stack:
+            raise SelectionError(f"{GROUPS_PATH}: group cycle {' -> '.join((*stack, name))}")
+        group = self.groups.get(name)
+        if group is None:
+            known = ", ".join(sorted(self.groups)) or "none"
+            where = f" (included by {stack[-1]})" if stack else ""
+            raise SelectionError(f"unknown group {name!r}{where}; groups in {GROUPS_PATH}: {known}")
+        jobs = {
+            job
+            for job in test_jobs
+            if any(glob_match(job, p) for p in group.jobs) and not any(glob_match(job, p) for p in group.exclude)
+        }
+        for child in group.groups:
+            jobs |= self.resolve(child, test_jobs, (*stack, name))
+        return jobs
+
+
+def _strings(group: str, value: dict, key: str) -> tuple[str, ...]:
+    """A list of strings; a scalar would otherwise be read character by character (`*` matches every job)."""
+    items = value.get(key)
+    if items is None:
+        return ()
+    if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
+        raise SelectionError(f"{GROUPS_PATH}: `{key}` of group {group!r} must be a list of strings")
+    return tuple(items)
+
+
+def group_selector(name: str, groups: Groups, config: GitlabConfig) -> Selector:
+    """The test jobs of a group of `test-groups.yaml`."""
+    return Selector("group", name, jobs=frozenset(groups.resolve(name, select_test_jobs(config))))

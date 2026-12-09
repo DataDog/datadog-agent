@@ -413,6 +413,18 @@ agree, so `TestOTTLStringJSONCompatibility` no longer special-cases the
 `small exponent` row, and the exponent difference described above no longer
 applies.
 
+## Moving the encoder patch to OTTL v1.5.0 (2026-12-08)
+
+The Agent and DDOT use OTTL v1.5.0 with Collector v0.166.0. The OTTL
+replacement in both `go.mod` files carries forward the standard-library JSON
+encoder change on the v1.5.0 base. The copied OTTL functions are identical in
+v1.4.1 and v1.5.0.
+
+A Linux ARM64 release build of the Agent at `160f6359adc` was 1,944,736 bytes
+larger after packaging stripped the binary when it used the upstream encoder.
+The comparison used identical build flags and varied only the core OTTL JSON
+encoder. Verify package sizes on the final merge candidate.
+
 ## Configuration schema: `ottl` field on existing rules (2026-11-24)
 
 Following review (r4496711352), OTTL no longer adds rule types. The existing

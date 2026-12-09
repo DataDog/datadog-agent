@@ -20,9 +20,8 @@ import (
 	"go.opentelemetry.io/collector/pdata/pcommon"
 )
 
-// The pinned OTTL fork reuses encoding/json in all build paths. Compare its
-// observable result with the encoder used by unmodified OTTL. Since
-// goccy/go-json v0.12.0 both spell small negative exponents the same way (1e-9).
+// Check that the patched OTTL core agrees with the upstream encoder. Since
+// goccy/go-json v0.12.0, both spell small negative exponents as 1e-9.
 func TestOTTLStringJSONCompatibility(t *testing.T) {
 	object := map[string]any{
 		"z":       nil,

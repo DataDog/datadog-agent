@@ -25,7 +25,6 @@ func NewClusterRoleBindingHandlers(tagger tagger.Component) *ClusterRoleBindingH
 		Extract: k8sTransformers.ExtractClusterRoleBinding,
 		Tags:    func(m *model.ClusterRoleBinding) *[]string { return &m.Tags },
 		YAML:    func(m *model.ClusterRoleBinding) *[]byte { return &m.Yaml },
-		Entity:  common.ClusterMetadataEntity[*rbacv1.ClusterRoleBinding],
 		Message: func(h common.MessageHeader, models []*model.ClusterRoleBinding) model.MessageBody {
 			return &model.CollectorClusterRoleBinding{
 				ClusterName:         h.ClusterName,
