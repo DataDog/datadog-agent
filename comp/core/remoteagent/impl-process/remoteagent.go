@@ -11,9 +11,11 @@ import (
 	"net"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
+	flaretypes "github.com/DataDog/datadog-agent/comp/core/flare/types"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	remoteagent "github.com/DataDog/datadog-agent/comp/core/remoteagent/def"
+	"github.com/DataDog/datadog-agent/comp/core/remoteagent/flare"
 	"github.com/DataDog/datadog-agent/comp/core/remoteagent/helper"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
@@ -28,6 +30,10 @@ type Requires struct {
 	IPC       ipc.Component
 	Config    config.Component
 	Telemetry telemetry.Component
+
+	// Flare providers of this agent's fx graph, run by the core agent's flares
+	// through the remote-agent registry.
+	FlareProviders []*flaretypes.FlareFiller `group:"flare"`
 }
 
 // Provides defines the output of the remoteagent component
@@ -55,11 +61,12 @@ func NewComponent(reqs Requires) (Provides, error) {
 		ipc:               reqs.IPC,
 		cfg:               reqs.Config,
 		telemetry:         reqs.Telemetry,
+		flareProviders:    reqs.FlareProviders,
 		remoteAgentServer: remoteAgentServer,
 	}
 
-	// Add your gRPC services implementations here:
 	pbcore.RegisterTelemetryProviderServer(remoteAgentServer.GetGRPCServer(), remoteagentImpl)
+	pbcore.RegisterFlareProviderServer(remoteAgentServer.GetGRPCServer(), remoteagentImpl)
 
 	remoteAgentServer.Start()
 
@@ -75,8 +82,11 @@ type remoteagentImpl struct {
 	cfg       config.Component
 	telemetry telemetry.Component
 
+	flareProviders []*flaretypes.FlareFiller
+
 	remoteAgentServer *helper.UnimplementedRemoteAgentServer
 	pbcore.UnimplementedTelemetryProviderServer
+	pbcore.UnimplementedFlareProviderServer
 }
 
 func (r *remoteagentImpl) GetTelemetry(_ context.Context, _ *pbcore.GetTelemetryRequest) (*pbcore.GetTelemetryResponse, error) {
@@ -94,5 +104,18 @@ func (r *remoteagentImpl) GetTelemetry(_ context.Context, _ *pbcore.GetTelemetry
 		Payload: &pbcore.GetTelemetryResponse_PromText{
 			PromText: prometheusText,
 		},
+	}, nil
+}
+
+// GetFlareFiles runs this agent's flare providers and returns the files they
+// produced.
+func (r *remoteagentImpl) GetFlareFiles(ctx context.Context, _ *pbcore.GetFlareFilesRequest) (*pbcore.GetFlareFilesResponse, error) {
+	files, err := flare.Collect(ctx, r.log, r.flareProviders, r.cfg.GetDuration("flare_provider_timeout"))
+	if err != nil {
+		return nil, err
+	}
+
+	return &pbcore.GetFlareFilesResponse{
+		Files: files,
 	}, nil
 }

@@ -41,6 +41,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/sk"
 	ssluprobes "github.com/DataDog/datadog-agent/pkg/network/tracer/connection/ssl-uprobes"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/util"
+	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	ddslices "github.com/DataDog/datadog-agent/pkg/util/slices"
 	ddsync "github.com/DataDog/datadog-agent/pkg/util/sync"
@@ -76,6 +77,12 @@ type EbpfTracerTelemetryData struct {
 	tcpCloseConnectionFlush     *prometheus.Desc
 	tcpFailedConnections        *prometheus.Desc
 	tcpSynRetransmit            *prometheus.Desc
+	tlsHelloParsed              *prometheus.Desc
+	tlsHelloMultiMessage        *prometheus.Desc
+	tlsHelloRecordLongerThanSkb *prometheus.Desc
+	tlsHelloTruncated           *prometheus.Desc
+	tlsHelloExtensionLimit      *prometheus.Desc
+	tlsHelloMalformed           *prometheus.Desc
 	ongoingConnectPidCleaned    telemetryComponent.Counter
 	PidCollisions               *telemetryComponent.StatCounterWrapper
 	iterationDups               telemetryComponent.Counter
@@ -99,6 +106,12 @@ var EbpfTracerTelemetry = EbpfTracerTelemetryData{
 	prometheus.NewDesc(connTracerModuleName+"__tcp_close_connection_flush", "Counter measuring the number of connection flushes performed in tcp_close", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tcp_failed_connections", "Counter measuring the number of unsupported failed TCP connections", []string{"errno"}, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tcp_syn_retransmit", "Counter measuring the number of tcp retransmits of syn packets", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tls_hello_parsed", "Counter measuring the number of TLS Client/Server Hellos the socket filter parsed without error", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tls_hello_multi_message", "Counter measuring the number of TLS hellos sharing their handshake record with other handshake messages", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tls_hello_record_longer_than_skb", "Counter measuring the number of TLS hellos whose handshake record continues past the end of the packet", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tls_hello_truncated", "Counter measuring the number of TLS hellos that continue in a later packet before the socket filter could read their versions", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tls_hello_extension_limit", "Counter measuring the number of TLS hellos with too many extensions before supported_versions, whose versions were not read, or with too many supported versions, whose versions read may be incomplete", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tls_hello_malformed", "Counter measuring the number of TLS hellos with inconsistent length fields", nil, nil),
 	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "ongoing_connect_pid_cleaned", []string{}, "Counter measuring the number of tcp_ongoing_connect_pid entries cleaned in userspace"),
 	telemetryComponent.NewStatCounterWrapper(telemetryimpl.GetCompatComponent(), connTracerModuleName, "pid_collisions", []string{}, "Counter measuring number of process collisions"),
 	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "iteration_dups", []string{}, "Counter measuring the number of connections iterated more than once"),
@@ -847,6 +860,12 @@ func (t *ebpfTracer) Describe(ch chan<- *prometheus.Desc) {
 	ch <- EbpfTracerTelemetry.tcpDoneConnectionFlush
 	ch <- EbpfTracerTelemetry.tcpCloseConnectionFlush
 	ch <- EbpfTracerTelemetry.tcpSynRetransmit
+	ch <- EbpfTracerTelemetry.tlsHelloParsed
+	ch <- EbpfTracerTelemetry.tlsHelloMultiMessage
+	ch <- EbpfTracerTelemetry.tlsHelloRecordLongerThanSkb
+	ch <- EbpfTracerTelemetry.tlsHelloTruncated
+	ch <- EbpfTracerTelemetry.tlsHelloExtensionLimit
+	ch <- EbpfTracerTelemetry.tlsHelloMalformed
 	ch <- EbpfTracerTelemetry.tcpFailedConnections
 }
 
@@ -881,6 +900,12 @@ func (t *ebpfTracer) Collect(ch chan<- prometheus.Metric) {
 		{EbpfTracerTelemetry.tcpDoneConnectionFlush, ebpfTelemetry.Tcp_done_connection_flush},
 		{EbpfTracerTelemetry.tcpCloseConnectionFlush, ebpfTelemetry.Tcp_close_connection_flush},
 		{EbpfTracerTelemetry.tcpSynRetransmit, ebpfTelemetry.Tcp_syn_retransmit},
+		{EbpfTracerTelemetry.tlsHelloParsed, ebpfTelemetry.Tls_hello_parsed},
+		{EbpfTracerTelemetry.tlsHelloMultiMessage, ebpfTelemetry.Tls_hello_multi_message},
+		{EbpfTracerTelemetry.tlsHelloRecordLongerThanSkb, ebpfTelemetry.Tls_hello_record_longer_than_skb},
+		{EbpfTracerTelemetry.tlsHelloTruncated, ebpfTelemetry.Tls_hello_truncated},
+		{EbpfTracerTelemetry.tlsHelloExtensionLimit, ebpfTelemetry.Tls_hello_extension_limit},
+		{EbpfTracerTelemetry.tlsHelloMalformed, ebpfTelemetry.Tls_hello_malformed},
 	} {
 		ch <- prometheus.MustNewConstMetric(c.desc, prometheus.CounterValue, float64(c.value))
 	}
@@ -971,7 +996,9 @@ func (t *ebpfTracer) initializePortBindingMaps() error {
 		return nil
 	}
 
-	tcpPorts, err := network.ReadListeningPorts(t.config.ProcRoot, network.TCP, t.config.CollectTCPv6Conns)
+	// Read tcp6 whenever the host has IPv6: dual-stack listeners accept IPv4 connections,
+	// which are tracked even when TCPv6 collection is off
+	tcpPorts, err := network.ReadListeningPorts(t.config.ProcRoot, network.TCP, t.config.CollectTCPv6Conns || kernel.IsIPv6Enabled())
 	if err != nil {
 		return fmt.Errorf("failed to read initial TCP pid->port mapping: %s", err)
 	}

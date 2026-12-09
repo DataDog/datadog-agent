@@ -80,13 +80,15 @@ const DEFAULT_CONFIG_PATH: &str = crate::env::AGENT_CONFIG_PATH;
 /// Initializes the process logger with the configured level and rotation.
 ///
 /// `log_file` is the file to append to besides stdout, `None` for stdout only. Rotation
-/// applies to that file, so it has no effect without one.
+/// applies to that file, so it has no effect without one. At `log_level: off` the file is
+/// not opened.
 pub fn init(log_file: Option<PathBuf>) -> Result<(), log::SetLoggerError> {
     init_from(&agent_config_path(), log_file)
 }
 
 fn init_from(config_path: &Path, log_file: Option<PathBuf>) -> Result<(), log::SetLoggerError> {
     let (settings, problems) = resolve(config_path);
+    let log_file = log_file_for(settings.level, log_file);
     let rotates = log_file.is_some();
     dd_agent_log::init(dd_agent_log::LogConfig {
         logger_name: "PROCMGR",
@@ -129,6 +131,17 @@ fn init_from(config_path: &Path, log_file: Option<PathBuf>) -> Result<(), log::S
     Ok(())
 }
 
+/// The log file to hand the logger. `off` asked for silence, so the file is not opened: a
+/// failed open is reported on stderr by `dd_agent_log`, outside the logger, so the level
+/// filter cannot hide it.
+fn log_file_for(level: LevelFilter, log_file: Option<PathBuf>) -> Option<PathBuf> {
+    if level == LevelFilter::Off {
+        None
+    } else {
+        log_file
+    }
+}
+
 /// The messages to report once the logger is up. `off` asked for silence, so it gets none.
 fn deferred_warnings(level: LevelFilter, problems: Vec<String>) -> Vec<String> {
     if level == LevelFilter::Off {
@@ -145,14 +158,38 @@ fn resolve(config_path: &Path) -> (LogSettings, Vec<String>) {
         &config_path.to_string_lossy(),
         ["log_level", "log_file_max_size", "log_file_max_rolls"],
     );
-    let (settings, mut problems) = settings_from(level, max_size, max_rolls);
-    problems.splice(
-        0..0,
-        file_problems
-            .into_iter()
-            .map(|problem| format!("{problem}, so its logging settings were not applied")),
-    );
+    let mut malformed = Vec::new();
+    let level = setting_text("log_level", level, &mut malformed);
+    let max_size = setting_text("log_file_max_size", max_size, &mut malformed);
+    let max_rolls = setting_text("log_file_max_rolls", max_rolls, &mut malformed);
+
+    let (settings, problems) = settings_from(level, max_size, max_rolls);
+    let problems = file_problems
+        .into_iter()
+        .map(|problem| format!("{problem}, so its logging settings were not applied"))
+        .chain(malformed)
+        .chain(problems)
+        .collect();
     (settings, problems)
+}
+
+/// The text of a setting, or `None` to use its default. A mapping or sequence is reported
+/// here: it is not a value, and the lower-priority sources were not consulted for it.
+fn setting_text(
+    key: &str,
+    setting: config_gate::StringSetting,
+    problems: &mut Vec<String>,
+) -> Option<String> {
+    match setting {
+        config_gate::StringSetting::Unset => None,
+        config_gate::StringSetting::Set(text) => Some(text),
+        config_gate::StringSetting::Malformed => {
+            problems.push(format!(
+                "{key} must be a single value, not a mapping or list, using its default"
+            ));
+            None
+        }
+    }
 }
 
 fn settings_from(
@@ -432,6 +469,43 @@ mod tests {
     }
 
     #[test]
+    fn a_malformed_fleet_value_uses_the_default_and_does_not_fall_through() {
+        let _env = config_gate::test_env_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("datadog.yaml");
+        std::fs::write(&path, "log_file_max_size: 2MB\n").unwrap();
+        let fleet = dir.path().join("fleet");
+        std::fs::create_dir(&fleet).unwrap();
+        std::fs::write(fleet.join("datadog.yaml"), "log_file_max_size: [10Mb]\n").unwrap();
+        // SAFETY: the env guard is held, and it clears the name again on drop.
+        unsafe { std::env::set_var("DD_FLEET_POLICIES_DIR", &fleet) };
+        config_gate::set_test_agent_service_env(Some(
+            [("DD_LOG_FILE_MAX_SIZE".to_owned(), "0".to_owned())].into(),
+        ));
+
+        let (settings, problems) = resolve(&path);
+        config_gate::set_test_agent_service_env(None);
+
+        assert_eq!(settings.rotation.max_size, DEFAULT_MAX_SIZE);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("log_file_max_size"), "{problems:?}");
+    }
+
+    #[test]
+    fn a_malformed_file_value_uses_the_default_and_does_not_fall_through() {
+        let _env = config_gate::test_env_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("datadog.yaml");
+        std::fs::write(&path, "log_level: {debug: true}\n").unwrap();
+
+        let (settings, problems) = resolve(&path);
+
+        assert_eq!(settings.level, LevelFilter::Info);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("log_level"), "{problems:?}");
+    }
+
+    #[test]
     fn a_missing_or_unparseable_config_uses_defaults() {
         let _env = config_gate::test_env_guard();
         let dir = tempfile::tempdir().unwrap();
@@ -544,6 +618,24 @@ mod tests {
             "loud,./pkg=debug",
         ] {
             assert_eq!(parse_level(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn off_does_not_open_the_log_file() {
+        let path = PathBuf::from("dd-procmgr.log");
+
+        assert_eq!(log_file_for(LevelFilter::Off, Some(path.clone())), None);
+        assert_eq!(log_file_for(LevelFilter::Off, None), None);
+        for level in [
+            LevelFilter::Error,
+            LevelFilter::Warn,
+            LevelFilter::Info,
+            LevelFilter::Debug,
+            LevelFilter::Trace,
+        ] {
+            assert_eq!(log_file_for(level, Some(path.clone())), Some(path.clone()));
+            assert_eq!(log_file_for(level, None), None);
         }
     }
 
