@@ -131,7 +131,7 @@ func findKernelFuncs(ksymsReader io.Reader, writeKsym func(string, uint64), chec
 				continue
 			}
 
-			if idx, found := slices.BinarySearchFunc(check, fields[2], bytes.Compare); found {
+			if idx, found := searchSorted(check, fields[2]); found {
 				s, err := strconv.ParseUint(string(fields[0]), 16, 64)
 				if err != nil {
 					return fmt.Errorf("failed to parse kallsyms address for symbol %s: %w", string(fields[2]), err)
@@ -151,4 +151,9 @@ func findKernelFuncs(ksymsReader io.Reader, writeKsym func(string, uint64), chec
 	}
 
 	return nil
+}
+
+// searchSorted returns the index of name in sorted, which must be sorted with bytes.Compare.
+func searchSorted(sorted [][]byte, name []byte) (int, bool) {
+	return slices.BinarySearchFunc(sorted, name, bytes.Compare)
 }
