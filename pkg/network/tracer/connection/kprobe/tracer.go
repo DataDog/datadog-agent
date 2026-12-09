@@ -117,7 +117,9 @@ func LoadTracer(cfg *config.Config, mgrOpts manager.Options, connCloseEventHandl
 		var m *ddebpf.Manager
 		var closeFn func()
 		if err == nil {
-			m, closeFn, err = coreTracerLoader(cfg, mgrOpts, connCloseEventHandler)
+			m, closeFn, err = quic.LoadFallingBack(cfg, "CO-RE", func() (*ddebpf.Manager, func(), error) {
+				return coreTracerLoader(cfg, mgrOpts, connCloseEventHandler)
+			})
 			// if it is a verifier error, bail always regardless of
 			// whether a fallback is enabled in config
 			var ve *ebpf.VerifierError
@@ -138,7 +140,9 @@ func LoadTracer(cfg *config.Config, mgrOpts manager.Options, connCloseEventHandl
 	}
 
 	if cfg.EnableRuntimeCompiler && (!cfg.EnableCORETracer || cfg.AllowRuntimeCompiledFallback) {
-		m, closeFn, err := rcTracerLoader(cfg, mgrOpts, connCloseEventHandler)
+		m, closeFn, err := quic.LoadFallingBack(cfg, "runtime compiled", func() (*ddebpf.Manager, func(), error) {
+			return rcTracerLoader(cfg, mgrOpts, connCloseEventHandler)
+		})
 		if err == nil {
 			return m, closeFn, TracerTypeRuntimeCompiled, err
 		}
@@ -161,7 +165,9 @@ func LoadTracer(cfg *config.Config, mgrOpts manager.Options, connCloseEventHandl
 
 	mgrOpts.ConstantEditors = append(mgrOpts.ConstantEditors, offsets...)
 
-	m, closeFn, err := prebuiltTracerLoader(cfg, mgrOpts, connCloseEventHandler)
+	m, closeFn, err := quic.LoadFallingBack(cfg, "prebuilt", func() (*ddebpf.Manager, func(), error) {
+		return prebuiltTracerLoader(cfg, mgrOpts, connCloseEventHandler)
+	})
 	return m, closeFn, TracerTypePrebuilt, err
 }
 

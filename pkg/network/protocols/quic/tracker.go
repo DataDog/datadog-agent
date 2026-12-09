@@ -16,18 +16,24 @@ import (
 const minClientInitial = 1200
 
 type flow struct {
-	keyDCID   []byte // the client's first DCID, or the Retry's SCID
-	keyed     bool   // keyDCID is set; a Retry may give an empty one
-	retried   bool
-	failed    bool                       // a stream can't hold the hello it should start with
-	keys      map[uint32][2]*initialKeys // client and server keys for each version seen
-	client    cryptoStream
-	server    cryptoStream
-	tags      tls.Tags
-	sawClient bool
-	decrypted bool // a client Initial decrypted with keys from its own connection ID
-	started   time.Time
-	lastSeen  time.Time
+	keyDCID []byte // the client's first DCID, or the Retry's SCID
+	keyed   bool   // keyDCID is set; a Retry may give an empty one
+	retried bool
+	// a client Initial on a new connection ID was tried as following a Retry; only one is, since each costs a key
+	// derivation
+	retryTried bool
+	// server Initials that didn't decrypt before a Retry was read, since they may follow it
+	stash      [][]byte
+	stashBytes int
+	failed     bool                       // a stream can't hold the hello it should start with
+	keys       map[uint32][2]*initialKeys // client and server keys for each version seen
+	client     cryptoStream
+	server     cryptoStream
+	tags       tls.Tags
+	sawClient  bool
+	decrypted  bool // a client Initial decrypted with keys from its own connection ID
+	started    time.Time
+	lastSeen   time.Time
 }
 
 // heldDatagrams are server datagrams read before the client Initial that starts their flow.
@@ -65,12 +71,19 @@ const (
 	maxHeldDatagrams = 4
 	maxHeldBytes     = 16 << 10
 	heldIdle         = time.Second
+	maxStashed       = 2
 )
+
+// A finished flow's key is remembered briefly, so copies of its datagrams read after it finished don't start it again:
+// the socket filter sees a datagram once per interface it crosses, and the kernel keeps copying until it reads the
+// flow is done.
+const finishedIdle = 2 * time.Second
 
 // Tracker reads the TLS handshake of QUIC flows from their Initial datagrams. It is not safe for concurrent use.
 type Tracker[K comparable] struct {
 	flows    map[K]*flow
 	held     map[K]*heldDatagrams
+	finished map[K]time.Time
 	maxFlows int
 	maxHeld  int
 	idle     time.Duration
@@ -84,6 +97,7 @@ func NewTracker[K comparable](maxFlows int, idle time.Duration) *Tracker[K] {
 	return &Tracker[K]{
 		flows:    make(map[K]*flow),
 		held:     make(map[K]*heldDatagrams),
+		finished: make(map[K]time.Time),
 		maxFlows: maxFlows,
 		maxHeld:  max(maxFlows/4, 1),
 		idle:     idle,
@@ -107,12 +121,22 @@ func (t *Tracker[K]) Expire(now time.Time) {
 			delete(t.held, k)
 		}
 	}
+	for k, at := range t.finished {
+		if now.Sub(at) > finishedIdle {
+			delete(t.finished, k)
+		}
+	}
 }
 
 // Datagram processes one UDP payload of the flow key. fromClient reports whether the side that sent the flow's first
 // datagram sent it.
 func (t *Tracker[K]) Datagram(key K, fromClient bool, payload []byte, now time.Time) Result {
 	f := t.flows[key]
+	if f == nil {
+		if _, ok := t.finished[key]; ok {
+			return Result{}
+		}
+	}
 	if f == nil && !fromClient {
 		t.hold(key, payload, now)
 		return Result{}
@@ -156,10 +180,20 @@ func (t *Tracker[K]) Datagram(key K, fromClient bool, payload []byte, now time.T
 			}
 		}
 	}
+	if f.retried && len(f.stash) > 0 && !res.Done && !f.failed {
+		stash := f.stash
+		f.stash = nil
+		for _, p := range stash {
+			if _, err := h.parse(p); err == nil && f.packet(false, h, &res, &t.scratch) {
+				res.Done = true
+				break
+			}
+		}
+	}
 	if res.Done {
-		delete(t.flows, key)
+		t.finish(key, now)
 	} else if f.failed {
-		delete(t.flows, key)
+		t.finish(key, now)
 		return Result{Failed: true}
 	} else if started && len(t.flows) > t.maxFlows {
 		t.evictOldest(key)
@@ -225,8 +259,17 @@ func (t *Tracker[K]) forgetOldestHeld() {
 
 // Forget forgets the flow key.
 func (t *Tracker[K]) Forget(key K) {
+	t.finish(key, time.Now())
+}
+
+// finish forgets the flow key, and remembers it finished.
+func (t *Tracker[K]) finish(key K, now time.Time) {
 	delete(t.flows, key)
 	delete(t.held, key)
+	// the kernel's rate limit keeps this far smaller; when full, a late copy only starts a flow that finishes again
+	if len(t.finished) < 4*t.maxFlows {
+		t.finished[key] = now
+	}
 }
 
 // evictOldest forgets the flow that started first, other than keep.
@@ -270,7 +313,7 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result, sc *scratch) 
 	}
 	// A client Initial with a token on a new connection ID may follow a Retry read later, or carry a NEW_TOKEN token
 	// on the DCID the server chose, which keeps the keys.
-	afterRetry := fromClient && !f.retried && len(h.token) > 0 && !bytes.Equal(h.dcid, f.keyDCID)
+	afterRetry := fromClient && !f.retried && !f.retryTried && len(h.token) > 0 && !bytes.Equal(h.dcid, f.keyDCID)
 	// a side whose hello was read needs no more decrypting, and its stream was dropped
 	if (fromClient && f.sawClient && !afterRetry) || (!fromClient && f.tags.ChosenVersion != 0) {
 		return false
@@ -291,9 +334,13 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result, sc *scratch) 
 	}
 	payload, err := h.decryptInto(sc, k)
 	if err != nil {
+		if !fromClient && !f.retried {
+			f.stashPacket(h.packet)
+		}
 		if !afterRetry {
 			return false
 		}
+		f.retryTried = true
 		c, s, err := deriveInitialKeys(h.version, h.dcid)
 		if err != nil {
 			return false
@@ -359,6 +406,14 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result, sc *scratch) 
 		return f.sawClient
 	}
 	return false
+}
+
+func (f *flow) stashPacket(p []byte) {
+	if len(f.stash) == maxStashed || f.stashBytes+len(p) > maxServerStream {
+		return
+	}
+	f.stash = append(f.stash, bytes.Clone(p))
+	f.stashBytes += len(p)
 }
 
 // rekey starts the handshake over with keys from a Retry's connection ID. The ClientHello it resends is the same one.

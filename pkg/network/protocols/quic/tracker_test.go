@@ -190,6 +190,8 @@ func testTrackerRetry(t *testing.T, version uint32, rscid []byte) {
 		"second retry": {{true, first}, {false, retry}, {false, retryPacket(version, odcid, cscid, []byte{1}, token)}, {true, again}, {false, serverHello}},
 		// the server's Initial can be read before the client's, once the Retry was
 		"server first": {{true, first}, {false, retry}, {false, serverHello}, {true, again}},
+		// or before the Retry itself
+		"server before retry": {{true, first}, {false, serverHello}, {false, retry}, {true, again}},
 	} {
 		tr := NewTracker[flowKey](16, time.Minute)
 		key := flowKey{"client", "server"}
@@ -296,6 +298,50 @@ func TestTrackerIgnoresEarlyNonInitial(t *testing.T) {
 	tr := NewTracker[flowKey](16, time.Minute)
 	zeroRTT := append([]byte{0xd0, 0, 0, 0, 1, 8, 1, 2, 3, 4, 5, 6, 7, 8, 0, 0x40, 20}, make([]byte, 1200)...)
 	require.Equal(t, Result{}, tr.Datagram(flowKey{"a", "b"}, true, zeroRTT, time.Now()))
+}
+
+// Copies of a finished flow's datagrams, as from the other interfaces a datagram crosses, don't start it again.
+func TestTrackerIgnoresFinishedCopies(t *testing.T) {
+	dcid, scid := []byte{1, 2, 3, 4, 5, 6, 7, 8}, []byte{9, 9, 9, 9}
+	ch, sh := handshakeInitials(t, nil, nil)
+	ck, sk, err := deriveInitialKeys(versionV1, dcid)
+	require.NoError(t, err)
+	client := sealInitial(t, versionV1, ck, dcid, scid, 0, 0, ch, minClientInitial)
+	server := sealInitial(t, versionV1, sk, scid, dcid, 0, 0, sh, 0)
+	tr := NewTracker[flowKey](16, time.Minute)
+	key := flowKey{"client", "server"}
+	now := time.Now()
+
+	require.True(t, tr.Datagram(key, true, client, now).Started)
+	require.True(t, tr.Datagram(key, false, server, now).Done)
+	require.Equal(t, Result{}, tr.Datagram(key, true, client, now))
+	require.Equal(t, Result{}, tr.Datagram(key, false, server, now))
+	require.Zero(t, tr.Len())
+	require.Empty(t, tr.held)
+
+	tr.Expire(now.Add(2 * finishedIdle))
+	require.True(t, tr.Datagram(key, true, client, now).Started, "a later connection on the same tuple starts")
+}
+
+// Client Initials with a token on a new connection ID cost one key derivation per flow, however many arrive.
+func TestTrackerTriesRetryOnce(t *testing.T) {
+	dcid, scid := []byte{1, 2, 3, 4, 5, 6, 7, 8}, []byte{9, 9, 9, 9}
+	ch, _ := handshakeInitials(t, nil, nil)
+	ck, _, err := deriveInitialKeys(versionV1, dcid)
+	require.NoError(t, err)
+	tr := NewTracker[flowKey](16, time.Minute)
+	key := flowKey{"client", "server"}
+	require.True(t, tr.Datagram(key, true, sealInitial(t, versionV1, ck, dcid, scid, 0, 0, ch[:len(ch)/2], minClientInitial), time.Now()).Started)
+
+	// 32 coalesced Initials with junk ciphertext, each on its own connection ID
+	var junk []byte
+	for i := range maxPacketsPerDatagram {
+		p := []byte{0xc0, 0, 0, 0, 1, 8, byte(i), 2, 3, 4, 5, 6, 7, 8, 0, 1, 't', 0x40, 24}
+		junk = append(junk, append(p, make([]byte, 24)...)...)
+	}
+	allocs := testing.AllocsPerRun(10, func() { tr.Datagram(key, true, junk, time.Now()) })
+	require.Less(t, allocs, 50.0, "a key derivation costs about 90 allocations")
+	require.True(t, tr.flows[key].retryTried)
 }
 
 // The perf buffers are read one CPU at a time, so a server datagram can be read before the client Initial that started

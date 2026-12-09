@@ -110,6 +110,30 @@ func onlineCPUs() int {
 	return 1
 }
 
+// LoadFallingBack runs load, and when it fails with QUIC TLS tags on, turns them off in c and runs it again. They are
+// optional, so a kernel that rejects their programs shouldn't cost the tracer or move it to another tracer type. Any
+// failure other than unavailable retries, since an error may not name the program a verifier rejected. If load fails
+// without them too, they are turned back on for the next tracer type to try.
+func LoadFallingBack(c *config.Config, name string, load func() (*ddebpf.Manager, func(), error), unavailable ...error) (*ddebpf.Manager, func(), error) {
+	m, closeFn, err := load()
+	if err == nil || !c.EnableQUICTLSTags {
+		return m, closeFn, err
+	}
+	for _, u := range unavailable {
+		if errors.Is(err, u) {
+			return m, closeFn, err
+		}
+	}
+	log.Warnf("%s tracer failed to load with QUIC TLS tags, loading without them: %s", name, err)
+	c.EnableQUICTLSTags = false
+	m, closeFn, retryErr := load()
+	if retryErr != nil {
+		c.EnableQUICTLSTags = true
+		return nil, nil, fmt.Errorf("%w (with QUIC TLS tags: %w)", retryErr, err)
+	}
+	return m, closeFn, nil
+}
+
 // ShrinkMaps sizes the QUIC maps down for a tracer that doesn't load the QUIC program. The budget map becomes a plain
 // hash, because kernels before 4.10 can't create an LRU map and every map in the object is created.
 func ShrinkMaps(o *manager.Options) {
@@ -152,6 +176,17 @@ type Monitor struct {
 
 // NewMonitor opens the QUIC perf buffer of a loaded tracer.
 func NewMonitor(m *manager.Manager, c *config.Config) (*Monitor, error) {
+	mon, err := newMonitor(m, c)
+	if err != nil {
+		// without a reader, the program would only copy datagrams nobody reads
+		if progs, ok, _ := m.GetMap(probes.ClassificationProgsMap); ok {
+			_ = progs.Delete(uint32(netebpf.ClassificationQUIC))
+		}
+	}
+	return mon, err
+}
+
+func newMonitor(m *manager.Manager, c *config.Config) (*Monitor, error) {
 	events, ok, err := m.GetMap(probes.QUICInitialEventsMap)
 	if err != nil || !ok {
 		return nil, fmt.Errorf("getting %s: %v", probes.QUICInitialEventsMap, err)

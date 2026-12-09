@@ -167,21 +167,21 @@ type ebpfTracer struct {
 // compiler-dependent rather than evidence of a broken program, so they're treated the same
 // as any other load failure rather than exempted from the fallback setting.
 // The returned TracerType is only meaningful when the error is nil.
-func loadFentryOrKprobeTracer(cfg *config.Config, mgrOptions manager.Options, connCloseEventHandler *perf.EventHandler) (*ddebpf.Manager, func(), TracerType, *config.Config, error) {
-	m, closeTracerFn, loaded, err := withoutQUICOnFailure(cfg, "fentry", func(c *config.Config) (*ddebpf.Manager, func(), error) {
-		return loadUnsharingOnFailure(c, &mgrOptions, "fentry", func(o manager.Options) (*ddebpf.Manager, func(), error) {
-			return fentryTracerLoader(c, o, connCloseEventHandler)
-		})
+func loadFentryOrKprobeTracer(config *config.Config, mgrOptions manager.Options, connCloseEventHandler *perf.EventHandler) (*ddebpf.Manager, func(), TracerType, error) {
+	m, closeTracerFn, err := loadUnsharingOnFailure(config, &mgrOptions, "fentry", func(o manager.Options) (*ddebpf.Manager, func(), error) {
+		return quic.LoadFallingBack(config, "fentry", func() (*ddebpf.Manager, func(), error) {
+			return fentryTracerLoader(config, o, connCloseEventHandler)
+		}, fentry.ErrorDisabled, fentry.ErrorUnsupported)
 	})
 	if err == nil {
 		log.Info("fentry tracer loaded successfully")
-		return m, closeTracerFn, TracerTypeFentry, loaded, nil
+		return m, closeTracerFn, TracerTypeFentry, nil
 	}
 
 	var fentryErr error
 	if !errors.Is(err, fentry.ErrorDisabled) {
-		if !cfg.AllowKprobeFallback {
-			return nil, nil, 0, cfg, fmt.Errorf("fentry tracer failed to load: %w", err)
+		if !config.AllowKprobeFallback {
+			return nil, nil, 0, fmt.Errorf("fentry tracer failed to load: %w", err)
 		}
 		// unsupported is an expected, known kernel limitation (e.g. the tasks_rcu_exit_srcu
 		// deadlock), not a load error
@@ -194,42 +194,21 @@ func loadFentryOrKprobeTracer(cfg *config.Config, mgrOptions manager.Options, co
 	}
 
 	var kprobeTracerType kprobe.TracerType
-	m, closeTracerFn, loaded, err = withoutQUICOnFailure(cfg, "kprobe", func(c *config.Config) (*ddebpf.Manager, func(), error) {
-		return loadUnsharingOnFailure(c, &mgrOptions, "kprobe", func(o manager.Options) (*ddebpf.Manager, func(), error) {
-			var m *ddebpf.Manager
-			var closeFn func()
-			var err error
-			m, closeFn, kprobeTracerType, err = kprobeTracerLoader(c, o, connCloseEventHandler)
-			return m, closeFn, err
-		})
+	m, closeTracerFn, err = loadUnsharingOnFailure(config, &mgrOptions, "kprobe", func(o manager.Options) (*ddebpf.Manager, func(), error) {
+		var m *ddebpf.Manager
+		var closeFn func()
+		var err error
+		m, closeFn, kprobeTracerType, err = kprobeTracerLoader(config, o, connCloseEventHandler)
+		return m, closeFn, err
 	})
 	if err != nil {
 		if fentryErr != nil {
-			return nil, nil, 0, cfg, fmt.Errorf("kprobe tracer failed to load: %w (after fentry tracer failed to load: %w)", err, fentryErr)
+			return nil, nil, 0, fmt.Errorf("kprobe tracer failed to load: %w (after fentry tracer failed to load: %w)", err, fentryErr)
 		}
-		return nil, nil, 0, cfg, fmt.Errorf("kprobe tracer failed to load: %w", err)
+		return nil, nil, 0, fmt.Errorf("kprobe tracer failed to load: %w", err)
 	}
 	log.Info("kprobe tracer loaded successfully")
-	return m, closeTracerFn, TracerType(kprobeTracerType), loaded, nil
-}
-
-// withoutQUICOnFailure runs load, and runs it again with QUIC TLS tags off if it fails with them on. They are
-// optional, so a kernel that rejects their programs shouldn't cost the tracer or move it to another tracer type. Any
-// failure retries, since a fallback's error may not name the program a verifier rejected. It returns the config that
-// loaded.
-func withoutQUICOnFailure(cfg *config.Config, name string, load func(*config.Config) (*ddebpf.Manager, func(), error)) (*ddebpf.Manager, func(), *config.Config, error) {
-	m, closeFn, err := load(cfg)
-	if err == nil || !cfg.EnableQUICTLSTags || errors.Is(err, fentry.ErrorDisabled) || errors.Is(err, fentry.ErrorUnsupported) {
-		return m, closeFn, cfg, err
-	}
-	log.Warnf("%s tracer failed to load with QUIC TLS tags, loading without them: %s", name, err)
-	withoutQUIC := *cfg
-	withoutQUIC.EnableQUICTLSTags = false
-	m, closeFn, retryErr := load(&withoutQUIC)
-	if retryErr != nil {
-		return nil, nil, cfg, fmt.Errorf("%w (with QUIC TLS tags: %w)", retryErr, err)
-	}
-	return m, closeFn, &withoutQUIC, nil
+	return m, closeTracerFn, TracerType(kprobeTracerType), nil
 }
 
 // shareConntrackNATMap makes the tracer use the eBPF conntracker's map of NAT'd connections in place of its
@@ -365,7 +344,7 @@ func newEbpfTracer(config *config.Config, _ telemetryComponent.Component, opts o
 		if opts.conntrackNATMap != nil {
 			shareConntrackNATMap(&mgrOptions, opts.conntrackNATMap)
 		}
-		m, closeTracerFn, tracerType, config, err = loadFentryOrKprobeTracer(config, mgrOptions, connCloseEventHandler)
+		m, closeTracerFn, tracerType, err = loadFentryOrKprobeTracer(config, mgrOptions, connCloseEventHandler)
 		if err != nil {
 			return nil, err
 		}
