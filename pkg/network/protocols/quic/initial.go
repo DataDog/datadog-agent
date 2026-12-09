@@ -15,6 +15,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
+	"sort"
 )
 
 const (
@@ -221,6 +223,7 @@ func (h *longHeader) decrypt(keys *initialKeys) ([]byte, error) {
 		pkt[h.pnOffset+i] ^= mask[1+i]
 		pn = pn<<8 | uint64(pkt[h.pnOffset+i])
 	}
+	// The truncated packet number stands in for the full one: Initial packet numbers start at 0 and stay small.
 	nonce := append([]byte(nil), keys.iv...)
 	for i := 0; i < 8; i++ {
 		nonce[len(nonce)-1-i] ^= byte(pn >> (8 * i))
@@ -293,12 +296,18 @@ func cryptoFrames(payload []byte) ([]cryptoFrame, error) {
 	return out, nil
 }
 
-// maxCryptoStream bounds the CRYPTO offsets kept per direction. A post-quantum ClientHello, sent again after a
-// HelloRetryRequest, fits well within it.
-const maxCryptoStream = 8 * 1024
+const (
+	// maxCryptoStream bounds the CRYPTO offsets kept per direction. A post-quantum ClientHello, sent again after a
+	// HelloRetryRequest, fits well within it.
+	maxCryptoStream = 8 * 1024
+	// maxPendingFrames bounds the frames held ahead of a gap. Stacks that shuffle a ClientHello's CRYPTO frames send
+	// a handful per packet.
+	maxPendingFrames = 64
+)
 
-// cryptoStream reassembles a direction's CRYPTO data by offset. It keeps the bytes contiguous from offset 0 and holds
-// frames that arrive ahead of a gap, so its memory follows the bytes received rather than the offsets claimed.
+// cryptoStream reassembles a direction's CRYPTO data by offset. It keeps the bytes contiguous from offset 0, and holds
+// frames that arrive ahead of a gap sorted by offset, so its memory follows the bytes received rather than the offsets
+// claimed.
 type cryptoStream struct {
 	buf     []byte
 	pending []cryptoFrame
@@ -318,27 +327,20 @@ func (s *cryptoStream) add(frames []cryptoFrame) {
 			s.extend(f.offset, data)
 			continue
 		}
-		if s.held+len(data) > maxCryptoStream {
+		if len(s.pending) >= maxPendingFrames || s.held+len(data) > maxCryptoStream {
 			continue
 		}
-		s.pending = append(s.pending, cryptoFrame{offset: f.offset, data: append([]byte(nil), data...)})
+		i := sort.Search(len(s.pending), func(i int) bool { return s.pending[i].offset > f.offset })
+		s.pending = slices.Insert(s.pending, i, cryptoFrame{offset: f.offset, data: append([]byte(nil), data...)})
 		s.held += len(data)
 	}
-	// a frame that filled a gap may let pending frames follow it
-	for progress := true; progress; {
-		progress = false
-		for i := 0; i < len(s.pending); i++ {
-			f := s.pending[i]
-			if f.offset > uint64(len(s.buf)) {
-				continue
-			}
-			s.extend(f.offset, f.data)
-			s.held -= len(f.data)
-			s.pending = append(s.pending[:i], s.pending[i+1:]...)
-			i--
-			progress = true
-		}
+	// pending is sorted, so the frames a filled gap lets through are at its front
+	n := 0
+	for ; n < len(s.pending) && s.pending[n].offset <= uint64(len(s.buf)); n++ {
+		s.extend(s.pending[n].offset, s.pending[n].data)
+		s.held -= len(s.pending[n].data)
 	}
+	s.pending = s.pending[n:]
 }
 
 // extend appends the part of data, which starts at offset, that lies past the contiguous bytes.

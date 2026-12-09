@@ -1,0 +1,7 @@
+---
+features:
+  - |
+    Cloud Network Monitoring on Linux can tag QUIC (HTTP/3) connections with the same TLS tags as TCP:
+    version, client offered versions, cipher suite, and key exchange group, read from the QUIC
+    Initial packets. The connections are also classified as TLS. Enable it with
+    ``network_config.enable_quic_tls_tags``; it is off by default.

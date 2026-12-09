@@ -11,6 +11,7 @@ import (
 	"bytes"
 	gotls "crypto/tls"
 	"encoding/binary"
+	"encoding/hex"
 	"testing"
 	"time"
 
@@ -95,11 +96,14 @@ func TestTrackerIgnoresNonInitialStart(t *testing.T) {
 	require.False(t, tr.Datagram(flowKey{"a", "b"}, true, small, time.Now()).Updated)
 	require.Zero(t, tr.Len())
 
-	// past the flow limit
+	// past the flow limit, the flow that started first is forgotten
 	big := sealInitial(t, versionV1, ck, dcid, nil, 0, 0, []byte{handshakeClientHello, 0, 0, 0}, minClientInitial)
-	tr.Datagram(flowKey{"a", "b"}, true, big, time.Now())
-	require.True(t, tr.Datagram(flowKey{"c", "d"}, true, big, time.Now()).Full)
+	start := time.Now()
+	require.False(t, tr.Datagram(flowKey{"a", "b"}, true, big, start).Evicted)
+	require.True(t, tr.Datagram(flowKey{"c", "d"}, true, big, start.Add(time.Second)).Evicted)
 	require.Equal(t, 1, tr.Len())
+	_, ok := tr.flows[flowKey{"c", "d"}]
+	require.True(t, ok, "the newer flow is kept")
 
 	tr.Expire(time.Now().Add(2 * time.Minute))
 	require.Zero(t, tr.Len())
@@ -135,11 +139,12 @@ func TestTrackerDoneNeedsClientHello(t *testing.T) {
 	require.False(t, res.Done)
 	require.Equal(t, 1, tr.Len())
 
+	// the rest of the ClientHello completes the handshake
 	res = tr.Datagram(key, true, sealInitial(t, versionV1, ck, dcid, scid, 1, uint64(len(ch)/2), ch[len(ch)/2:], minClientInitial), now)
-	require.True(t, res.Updated)
-	require.Equal(t, tls.OfferedTLSVersion13, res.Tags.OfferedVersions&tls.OfferedTLSVersion13)
-	res = tr.Datagram(key, false, sealInitial(t, versionV1, sk, scid, dcid, 1, uint64(len(sh)), nil, 0), now)
 	require.True(t, res.Done)
+	require.Equal(t, tls.OfferedTLSVersion13, res.Tags.OfferedVersions&tls.OfferedTLSVersion13)
+	require.Equal(t, uint16(gotls.VersionTLS13), res.Tags.ChosenVersion)
+	require.Zero(t, tr.Len())
 }
 
 // After a Retry, the client starts over on the Retry's connection ID and the server's Initials use keys from it.
@@ -193,9 +198,64 @@ func TestCryptoStreamBoundsMemory(t *testing.T) {
 	require.LessOrEqual(t, s.held, maxCryptoStream)
 	require.Empty(t, s.buf)
 
+	// past the frame limit, further frames ahead of the gap are dropped
+	require.Len(t, s.pending, maxPendingFrames)
+
 	// filling offset 0 joins every frame that follows without a gap
 	s.add([]cryptoFrame{{offset: 0, data: []byte{0x01}}})
 	require.Equal(t, []byte{0x01, 0xbb}, s.buf)
 	s.add([]cryptoFrame{{offset: 1, data: []byte{0xcc, 0xdd}}})
 	require.Equal(t, []byte{0x01, 0xbb, 0xdd, 0xbb}, s.buf, "bytes already received are kept")
+}
+
+// Frames that arrive in reverse order are joined as each gap closes.
+func TestCryptoStreamReverseOrder(t *testing.T) {
+	var s cryptoStream
+	data := []byte("0123456789")
+	for i := len(data) - 2; i >= 0; i -= 2 {
+		s.add([]cryptoFrame{{offset: uint64(i), data: data[i : i+2]}})
+	}
+	require.Equal(t, data, s.buf)
+	require.Empty(t, s.pending)
+	require.Zero(t, s.held)
+}
+
+// The RFC 9001 A.3 and RFC 9369 A.3 server Initials, which a real stack sealed with a 2-byte packet number.
+func TestRFCServerInitials(t *testing.T) {
+	dcid := []byte{0x83, 0x94, 0xc8, 0xf0, 0x3e, 0x51, 0x57, 0x08}
+	for name, packet := range map[string]string{
+		"v1": "cf000000010008f067a5502a4262b5004075c0d95a482cd0991cd25b0aac406a" +
+			"5816b6394100f37a1c69797554780bb38cc5a99f5ede4cf73c3ec2493a1839b3" +
+			"dbcba3f6ea46c5b7684df3548e7ddeb9c3bf9c73cc3f3bded74b562bfb19fb84" +
+			"022f8ef4cdd93795d77d06edbb7aaf2f58891850abbdca3d20398c276456cbc4" +
+			"2158407dd074ee",
+		"v2": "dc6b3343cf0008f067a5502a4262b5004075d92faaf16f05d8a4398c47089698" +
+			"baeea26b91eb761d9b89237bbf87263017915358230035f7fd3945d88965cf17" +
+			"f9af6e16886c61bfc703106fbaf3cb4cfa52382dd16a393e42757507698075b2" +
+			"c984c707f0a0812d8cd5a6881eaf21ceda98f4bd23f6fe1a3e2c43edd9ce7ca8" +
+			"4bed8521e2e140",
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, err := hex.DecodeString(packet)
+			require.NoError(t, err)
+			h, _, err := parseLongHeader(b)
+			require.NoError(t, err)
+			require.Equal(t, packetInitial, h.typ)
+			_, sk, err := deriveInitialKeys(h.version, dcid)
+			require.NoError(t, err)
+			payload, err := h.decrypt(sk)
+			require.NoError(t, err)
+			frames, err := cryptoFrames(payload)
+			require.NoError(t, err)
+			var s cryptoStream
+			s.add(frames)
+			msgs := s.messages()
+			require.Len(t, msgs, 1)
+			sh, err := parseServerHello(msgs[0].body)
+			require.NoError(t, err)
+			require.Equal(t, uint16(gotls.VersionTLS13), sh.version)
+			require.Equal(t, uint16(gotls.TLS_AES_128_GCM_SHA256), sh.cipher)
+			require.Equal(t, uint16(gotls.X25519), sh.group)
+		})
+	}
 }

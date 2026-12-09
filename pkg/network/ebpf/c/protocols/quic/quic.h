@@ -73,6 +73,10 @@ static __always_inline void quic_copy_initials(struct __sk_buff *skb) {
     if (!read_conn_tuple_skb(skb, &skb_info, &tup)) {
         return;
     }
+    // data_end comes from the IP header, which a packet socket sees before the kernel checks it
+    if (skb_info.data_end <= skb_info.data_off) {
+        return;
+    }
     __u32 payload_len = skb_info.data_end - skb_info.data_off;
     bool initial = false;
     if (!is_quic_long_header(skb, skb_info.data_off, &initial)) {
@@ -89,14 +93,11 @@ static __always_inline void quic_copy_initials(struct __sk_buff *skb) {
     if (!budget) {
         // Only a padded Initial starts a flow. A server pads its Initials too, so userspace drops a flow whose first
         // datagram doesn't decrypt as a client Initial.
-        if (!initial || payload_len < QUIC_MIN_CLIENT_INITIAL) {
+        if (!initial || payload_len < QUIC_MIN_CLIENT_INITIAL || !quic_new_flow_allowed(now)) {
             return;
         }
         // QUIC always runs TLS 1.3, so the flow is encrypted whether or not its handshake is read
         set_protocol(__get_or_create_protocol_stack(&normalized), PROTOCOL_TLS);
-        if (!quic_new_flow_allowed(now)) {
-            return;
-        }
         quic_flow_budget_t fresh = { .updated = now, .client_count = 1, .client_flipped = flipped };
         if (bpf_map_update_with_telemetry(quic_flow_budget, &normalized, &fresh, BPF_NOEXIST, -EEXIST) < 0) {
             return;

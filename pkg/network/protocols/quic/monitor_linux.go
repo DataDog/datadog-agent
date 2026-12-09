@@ -34,9 +34,11 @@ const (
 	telemetryModule = "network_tracer__quic"
 	// flowDone matches QUIC_FLOW_DONE: the kernel stops copying a flow's datagrams
 	flowDone = 0xff
-	// NewFlowsPerSecond is the default per-CPU limit on new QUIC flows copied to userspace
-	NewFlowsPerSecond = 200
-	maxFlows          = 4096
+	// NewFlowsPerSecond is the host-wide limit on new QUIC flows copied to userspace, split across CPUs
+	NewFlowsPerSecond = 1000
+	// minNewFlowsPerCPU keeps a burst of handshakes from one CPU possible on hosts with many CPUs
+	minNewFlowsPerCPU = 20
+	maxFlows          = 1024
 	flowIdle          = 30 * time.Second
 	budgetTTL         = 3 * time.Minute
 	// a finished flow's entry only needs to outlast the handshake's retransmitted Initials
@@ -48,7 +50,7 @@ var (
 	datagramsRead  = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "datagrams", []string{}, "Counter measuring the QUIC datagrams copied to userspace")
 	datagramsLost  = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "datagrams_lost", []string{}, "Counter measuring the QUIC datagrams lost in the perf buffer")
 	handshakesRead = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "handshakes", []string{}, "Counter measuring the QUIC handshakes whose TLS tags were read")
-	flowsDropped   = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "flows_dropped", []string{}, "Counter measuring the QUIC flows not followed because the tracker was full")
+	flowsEvicted   = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "flows_evicted", []string{}, "Counter measuring the QUIC handshakes forgotten to make room for newer ones")
 	mapErrors      = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "map_errors", []string{"map"}, "Counter measuring failed writes to the QUIC tags and budget maps")
 
 	supportedOnce sync.Once
@@ -63,6 +65,9 @@ func Supported(c *config.Config) bool {
 	}
 	supportedOnce.Do(func() {
 		supportedErr = features.HaveProgramHelper(ebpf.SocketFilter, asm.FnPerfEventOutput)
+		if supportedErr == nil {
+			supportedErr = features.HaveMapType(ebpf.LRUHash)
+		}
 		if supportedErr != nil {
 			log.Warnf("QUIC TLS tags are not supported on this kernel: %s", supportedErr)
 		}
@@ -73,17 +78,31 @@ func Supported(c *config.Config) bool {
 // AddConstants sets the eBPF constants the QUIC program reads.
 func AddConstants(o *manager.Options) {
 	o.ConstantEditors = append(o.ConstantEditors,
-		manager.ConstantEditor{Name: "quic_new_flows_per_second", Value: uint64(NewFlowsPerSecond)},
+		manager.ConstantEditor{Name: "quic_new_flows_per_second", Value: newFlowsPerCPU()},
 		manager.ConstantEditor{Name: "quic_tls_tags_enabled", Value: uint64(1)},
 	)
 }
 
-// TailCall returns the classifier route to the QUIC program.
-// ShrinkMaps sizes the QUIC maps down for a tracer that doesn't load the QUIC program.
-func ShrinkMaps(o *manager.Options) {
-	o.MapSpecEditors[probes.QUICFlowBudgetMap] = manager.MapSpecEditor{MaxEntries: 1, EditorFlag: manager.EditMaxEntries}
+// newFlowsPerCPU splits NewFlowsPerSecond across the CPUs, since the kernel counts new flows per CPU.
+func newFlowsPerCPU() uint64 {
+	cpus, err := ebpf.PossibleCPU()
+	if err != nil || cpus < 1 {
+		cpus = 1
+	}
+	return uint64(max(NewFlowsPerSecond/cpus, minNewFlowsPerCPU))
 }
 
+// ShrinkMaps sizes the QUIC maps down for a tracer that doesn't load the QUIC program. The budget map becomes a plain
+// hash, because kernels before 4.10 can't create an LRU map and every map in the object is created.
+func ShrinkMaps(o *manager.Options) {
+	o.MapSpecEditors[probes.QUICFlowBudgetMap] = manager.MapSpecEditor{
+		Type:       ebpf.Hash,
+		MaxEntries: 1,
+		EditorFlag: manager.EditType | manager.EditMaxEntries,
+	}
+}
+
+// TailCall returns the classifier route to the QUIC program.
 func TailCall(uid string) manager.TailCallRoute {
 	return manager.TailCallRoute{
 		ProgArrayName: probes.ClassificationProgsMap,
@@ -213,36 +232,57 @@ func (m *Monitor) handle(sample []byte, now time.Time) {
 	datagramsRead.Inc()
 	key := event.Tup
 	res := m.tracker.Datagram(key, event.Flipped == 0, data[event.Off:event.Len], now)
-	if res.Full {
-		flowsDropped.Inc()
+	if res.Evicted {
+		flowsEvicted.Inc()
 	}
-	if !res.Updated {
+	// Tags are written once both hellos were read, so datagrams from one side alone never write the map
+	if !res.Done {
 		return
 	}
+	handshakesRead.Inc()
 	ts, err := ddebpf.NowNanoseconds()
 	if err != nil {
 		return
 	}
-	wrapper := netebpf.TLSTagsWrapper{
-		Updated: uint64(ts),
-		Info: netebpf.TLSTags{
-			Chosen_version:     res.Tags.ChosenVersion,
-			Cipher_suite:       res.Tags.CipherSuite,
-			Offered_versions:   res.Tags.OfferedVersions,
-			Key_exchange_group: res.Tags.KeyExchangeGroup,
-		},
+	info := netebpf.TLSTags{
+		Chosen_version:     res.Tags.ChosenVersion,
+		Cipher_suite:       res.Tags.CipherSuite,
+		Offered_versions:   res.Tags.OfferedVersions,
+		Key_exchange_group: res.Tags.KeyExchangeGroup,
 	}
+	// a handshake read again, such as from a retransmitted ClientHello, only fills fields still missing
+	var existing netebpf.TLSTagsWrapper
+	if err := m.tags.Lookup(&key, &existing); err == nil {
+		mergeTags(&info, &existing.Info)
+	}
+	wrapper := netebpf.TLSTagsWrapper{Updated: uint64(ts), Info: info}
 	if err := m.tags.Put(&key, &wrapper); err != nil {
 		mapErrors.Inc(probes.EnhancedTLSTagsMap)
 		log.Debugf("writing QUIC TLS tags: %s", err)
 		return
 	}
-	if res.Done {
-		handshakesRead.Inc()
-		done := netebpf.QUICFlowBudget{Updated: uint64(ts), Client_count: flowDone, Server_count: flowDone}
-		if err := m.budget.Put(&key, &done); err != nil {
-			mapErrors.Inc(probes.QUICFlowBudgetMap)
-			log.Debugf("marking QUIC flow done: %s", err)
-		}
+	done := netebpf.QUICFlowBudget{Updated: uint64(ts), Client_count: flowDone, Server_count: flowDone}
+	if err := m.budget.Put(&key, &done); err != nil {
+		mapErrors.Inc(probes.QUICFlowBudgetMap)
+		log.Debugf("marking QUIC flow done: %s", err)
+	}
+}
+
+// mergeTags keeps the fields already in existing, and takes the rest from info.
+func mergeTags(info, existing *netebpf.TLSTags) {
+	if existing.Chosen_version != 0 {
+		info.Chosen_version = existing.Chosen_version
+	}
+	if existing.Cipher_suite != 0 {
+		info.Cipher_suite = existing.Cipher_suite
+	}
+	if existing.Offered_versions != 0 {
+		info.Offered_versions = existing.Offered_versions
+	}
+	if existing.Key_exchange_group != 0 {
+		info.Key_exchange_group = existing.Key_exchange_group
+	}
+	if existing.Alert_description != 0 {
+		info.Alert_description = existing.Alert_description
 	}
 }

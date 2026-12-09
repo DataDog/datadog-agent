@@ -25,6 +25,7 @@ type flow struct {
 	tags          tls.Tags
 	sawClient     bool
 	decrypted     bool // a client Initial decrypted with keys from its own connection ID
+	started       time.Time
 	lastSeen      time.Time
 }
 
@@ -36,8 +37,8 @@ type Result struct {
 	Updated bool
 	// Done is set once the ClientHello and ServerHello were read, after which the flow is forgotten.
 	Done bool
-	// Full is set when the datagram could have started a flow but the tracker was at capacity.
-	Full bool
+	// Evicted is set when the tracker was full and forgot its oldest flow to follow this one.
+	Evicted bool
 }
 
 // Tracker reads the TLS handshake of QUIC flows from their Initial datagrams. It is not safe for concurrent use.
@@ -48,7 +49,8 @@ type Tracker[K comparable] struct {
 }
 
 // NewTracker returns a Tracker that follows at most maxFlows handshakes at once and forgets one idle for longer than
-// idle.
+// idle. When full, it forgets the flow that started first, so a flood of handshakes that never finish can't keep new
+// ones out for longer than it takes maxFlows more to start.
 func NewTracker[K comparable](maxFlows int, idle time.Duration) *Tracker[K] {
 	return &Tracker[K]{flows: make(map[K]*flow), maxFlows: maxFlows, idle: idle}
 }
@@ -80,16 +82,15 @@ func (t *Tracker[K]) Datagram(key K, fromSaddr bool, payload []byte, now time.Ti
 		if h.typ != packetInitial || payload[0]&0x40 == 0 || len(payload) < minClientInitial {
 			return Result{}
 		}
-		if len(t.flows) >= t.maxFlows {
-			return Result{Full: true}
-		}
-		f = &flow{clientIsSaddr: fromSaddr, keys: make(map[uint32][2]*initialKeys)}
-		t.flows[key] = f
+		f = &flow{clientIsSaddr: fromSaddr, keys: make(map[uint32][2]*initialKeys), started: now}
 	}
 	f.lastSeen = now
 	fromClient := fromSaddr == f.clientIsSaddr
 
 	var res Result
+	if started {
+		t.flows[key] = f
+	}
 	for h != nil {
 		if f.packet(fromClient, h, &res) {
 			delete(t.flows, key)
@@ -108,8 +109,30 @@ func (t *Tracker[K]) Datagram(key K, fromSaddr bool, payload []byte, now time.Ti
 		delete(t.flows, key)
 		return Result{}
 	}
+	if started && len(t.flows) > t.maxFlows {
+		t.evictOldest(key)
+		res.Evicted = true
+	}
 	res.Tags = f.tags
 	return res
+}
+
+// evictOldest forgets the flow that started first, other than keep.
+func (t *Tracker[K]) evictOldest(keep K) {
+	var oldest K
+	var oldestStart time.Time
+	first := true
+	for k, f := range t.flows {
+		if k == keep {
+			continue
+		}
+		if first || f.started.Before(oldestStart) {
+			oldest, oldestStart, first = k, f.started, false
+		}
+	}
+	if !first {
+		delete(t.flows, oldest)
+	}
 }
 
 // packet handles one long-header packet and reports whether the handshake tags are complete.
@@ -176,7 +199,8 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result) bool {
 			f.sawClient = true
 			f.tags.OfferedVersions = offeredVersions(ch.offeredVersions)
 			res.Updated = true
-			break
+			// the ServerHello may have been read first
+			return f.tags.ChosenVersion != 0
 		}
 		return false
 	}

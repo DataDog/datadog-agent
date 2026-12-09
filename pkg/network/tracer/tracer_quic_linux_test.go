@@ -54,7 +54,6 @@ func (s *TracerSuite) TestQUICTLSTags() {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("GODEBUG", "tlsmlkem=1")
 			dcid, scid := make([]byte, 8), make([]byte, 8)
 			_, _ = rand.Read(dcid)
 			_, _ = rand.Read(scid)
@@ -123,4 +122,50 @@ func udpConnectionTags(ct *assert.CollectT, tr *Tracer, port uint16) (map[string
 		}
 	}
 	return tags, encrypted
+}
+
+// TestQUICTLSTagsIgnoresOtherUDP checks that a UDP flow whose first byte looks like a QUIC long header, but whose version
+// isn't QUIC's, is neither tagged nor classified as TLS.
+func (s *TracerSuite) TestQUICTLSTagsIgnoresOtherUDP() {
+	t := s.T()
+	cfg := testConfig()
+	cfg.EnableQUICTLSTags = true
+	if !kprobe.ClassificationSupported(cfg) || !quic.Supported(cfg) {
+		t.Skip("QUIC TLS tags not supported")
+	}
+	tr := setupTracer(t, cfg)
+	if tr.ebpfTracer.Type() == connection.TracerTypeSK {
+		t.Skip("the SK tracer doesn't load the QUIC program")
+	}
+
+	server, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	require.NoError(t, err)
+	defer server.Close()
+	client, err := net.DialUDP("udp4", nil, server.LocalAddr().(*net.UDPAddr))
+	require.NoError(t, err)
+	defer client.Close()
+	require.NoError(t, server.SetDeadline(time.Now().Add(5*time.Second)))
+
+	// a long-header first byte and padding like a client Initial, with an unknown version
+	payload := make([]byte, 1200)
+	copy(payload, []byte{0xc3, 0x0a, 0x0a, 0x0a, 0x0a})
+	buf := make([]byte, 2048)
+	port := uint16(server.LocalAddr().(*net.UDPAddr).Port)
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		_, err := client.Write(payload)
+		require.NoError(ct, err)
+		_, _, err = server.ReadFromUDP(buf)
+		require.NoError(ct, err)
+		conns, cleanup := getConnections(ct, tr)
+		defer cleanup()
+		found := false
+		for _, c := range conns.Conns {
+			if c.Type == network.UDP && (c.DPort == port || c.SPort == port) {
+				found = true
+				assert.False(ct, c.ProtocolStack.Contains(protocols.TLS), "non-QUIC UDP classified as TLS")
+				assert.True(ct, c.TLSTags.IsEmpty(), "non-QUIC UDP got TLS tags")
+			}
+		}
+		assert.True(ct, found, "UDP connection not found")
+	}, 3*time.Second, 100*time.Millisecond)
 }
