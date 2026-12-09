@@ -871,34 +871,34 @@
   },
   "facts": {
     "//bazel/rules/msgo:extension.bzl%msgo": {
-      "1.26.11-1": {
+      "1.27.5-1": {
         "darwin_amd64": [
-          "https://download.visualstudio.microsoft.com/download/pr/54cd6c58-3476-493c-8076-398285e69f34/1e23967d2ecbed85f60568e05acbc493/go1.26.11-20261110.4.darwin-amd64.tar.gz",
-          "c129112bfa7b9d52e58f4689ca1ba6fb98a7ef4300ba3a71e2ae0b4b206d7ca0"
+          "https://download.visualstudio.microsoft.com/download/pr/971fdf43-2559-46d0-a95a-0934e911eaf2/1da74d17a50d300911cb3387f27be157/go1.27.5-20261208.1.darwin-amd64.tar.gz",
+          "22ad4acf60cbf400997e038072f821dbf0e7dbb2009554c4c5c623030f9233cf"
         ],
         "darwin_arm64": [
-          "https://download.visualstudio.microsoft.com/download/pr/54cd6c58-3476-493c-8076-398285e69f34/747f1b636324e209e55c19ba8a04e668/go1.26.11-20261110.4.darwin-arm64.tar.gz",
-          "692eb12ca2e2539a674ba7b174eaa796b6adf01594175f8e7a679ee7086f621a"
+          "https://download.visualstudio.microsoft.com/download/pr/971fdf43-2559-46d0-a95a-0934e911eaf2/0e25ba928fd6de13edc93b8ae815ec0d/go1.27.5-20261208.1.darwin-arm64.tar.gz",
+          "2cc524a1b34ed30697c2b7aba0738034965c2f0793546e523e8167f0508dda29"
         ],
         "linux_amd64": [
-          "https://download.visualstudio.microsoft.com/download/pr/54cd6c58-3476-493c-8076-398285e69f34/ea9353fcf64a4653a95954f8aace37c5/go1.26.11-20261110.4.linux-amd64.tar.gz",
-          "6d91a8577474f1318d01a2d03e41bc5b43fedb4c4971a3d4967d7ddf052ccc0f"
+          "https://download.visualstudio.microsoft.com/download/pr/971fdf43-2559-46d0-a95a-0934e911eaf2/1091eb85a2b65c3e12351da75ff1b9cf/go1.27.5-20261208.1.linux-amd64.tar.gz",
+          "189cf0e2b974c60675c9a6922d67fd960886c17170991289f953abbb9fd20c14"
         ],
         "linux_arm": [
-          "https://download.visualstudio.microsoft.com/download/pr/54cd6c58-3476-493c-8076-398285e69f34/9f91cae3f0e27e31b1cb1170cedd10ee/go1.26.11-20261110.4.linux-armv6l.tar.gz",
-          "3a826585cccf0b98ad52f4225477339d3abe39539005ea761d561e1514720911"
+          "https://download.visualstudio.microsoft.com/download/pr/971fdf43-2559-46d0-a95a-0934e911eaf2/a9d0409017ac8a27cfe97bebf2f95d17/go1.27.5-20261208.1.linux-armv6l.tar.gz",
+          "075c5ac5aafb56fd84767bf8c3a0a2fc669f93070f3e673037abced04c1e1147"
         ],
         "linux_arm64": [
-          "https://download.visualstudio.microsoft.com/download/pr/54cd6c58-3476-493c-8076-398285e69f34/f5772b3fb456c9e831f3cc1cc5486687/go1.26.11-20261110.4.linux-arm64.tar.gz",
-          "8a172f6279aca03e4a001262eee5e8d90ee79d9dcb8f55f539fcec11fee0029f"
+          "https://download.visualstudio.microsoft.com/download/pr/971fdf43-2559-46d0-a95a-0934e911eaf2/8fcfb060ba914b0d1d64d855a98b3fef/go1.27.5-20261208.1.linux-arm64.tar.gz",
+          "42a6032381c0c0cbe083016fb1a8f05f0813bf2b4cbb546d73817301d7887701"
         ],
         "windows_amd64": [
-          "https://download.visualstudio.microsoft.com/download/pr/54cd6c58-3476-493c-8076-398285e69f34/6c5d46bb6574989355a329eb8cd7c3ca/go1.26.11-20261110.4.windows-amd64.zip",
-          "3c9631a1f934f44b17ec43ffafa8691cb3966206203b84e50fc67439979263a6"
+          "https://download.visualstudio.microsoft.com/download/pr/971fdf43-2559-46d0-a95a-0934e911eaf2/4d387c98571f022133c03a7987ab988f/go1.27.5-20261208.1.windows-amd64.zip",
+          "2cca236d1a76520af9558f9876f1cefe8a38c122b175c1f96221eb1cec43e4c5"
         ],
         "windows_arm64": [
-          "https://download.visualstudio.microsoft.com/download/pr/54cd6c58-3476-493c-8076-398285e69f34/6e74bc805dc7d4c89560223c88adcd76/go1.26.11-20261110.4.windows-arm64.zip",
-          "26ec73ea50073e8f54a4016fac2eb688f8821f486aaad944515cb0259bac7acc"
+          "https://download.visualstudio.microsoft.com/download/pr/971fdf43-2559-46d0-a95a-0934e911eaf2/8bdb44702b4d6133f8cffec47c660d30/go1.27.5-20261208.1.windows-arm64.zip",
+          "106c9cb7a9b1b2ca184fa1b7692ac8dfad20a4b5d5fe93c159aa55b18ab0ef37"
         ]
       }
     },
@@ -1119,6 +1119,1021 @@
           "importpath": "google.golang.org/genproto/googleapis/bytestream",
           "sum": "h1:1rCb7UcLgaXHxOmqxuvVtMlfaN0JVCJjBNLBgcd5054=",
           "version": "v0.0.0-20261118221215-c8830f628b3f"
+        },
+        {
+          "importpath": "cloud.google.com/go/accessapproval",
+          "sum": "h1:axlU03FRiXDNupsmPG7LKzuS4Enk1gf598M62lWVB74=",
+          "version": "v1.8.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/accesscontextmanager",
+          "sum": "h1:8zVoeiBa4erMCLEXltOcqVEsZhS26JZ5/Vrgs59eQiI=",
+          "version": "v1.9.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/aiplatform",
+          "sum": "h1:0nZLMFDhco+Swl6+hFuyVm9ipwM9dtpjuUIHHmW83og=",
+          "version": "v1.127.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/analytics",
+          "sum": "h1:hX6JAsNbXd2uVjqjIuMcKpmhIybKrEunBiGxK4SwEFI=",
+          "version": "v0.25.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/apigateway",
+          "sum": "h1:Mn7cC5iWJz+cSMS/Hb+N2410CpZ6c8XpJKaexBl0Gxs=",
+          "version": "v1.7.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/apigeeconnect",
+          "sum": "h1:Wlr+30Tha0SMCvQYZKdrh+HkpOyl0CQFSlzeY/Gg1gs=",
+          "version": "v1.7.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/apigeeregistry",
+          "sum": "h1:j9CJg/oC884OX5cDpiwNt1ZlDXNV6Zb9Mp1YmRrOG0k=",
+          "version": "v0.9.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/appengine",
+          "sum": "h1:Bk9KUJ2CsRQ6hMhdCn5Dwd9wAswbcXz4g4oNLJr8zuA=",
+          "version": "v1.17.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/area120",
+          "sum": "h1:dPQ07rW4eku8OgNWDOaQaVGcE4+XfhH8BSbVwdVQ+wU=",
+          "version": "v0.9.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/artifactregistry",
+          "sum": "h1:ZNXGB6+T7VmWdf6//VqxLdZ/sk0no8W0ujanHeJwDRw=",
+          "version": "v1.16.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/asset",
+          "sum": "h1:6oNgjcs5KCPGBD71G0IccK6TfeFsEtBTyQ3Q+Dn09bs=",
+          "version": "v1.20.4"
+        },
+        {
+          "importpath": "cloud.google.com/go/assuredworkloads",
+          "sum": "h1:RU1WhF1zMggdXAZ+ezYTn4Eh/FdiX7sz8lLXGERn4Po=",
+          "version": "v1.12.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/automl",
+          "sum": "h1:vkD+hQ75SMINMgJBT/KDpFYvfQLzJbtIQZdw0AWq8Rs=",
+          "version": "v1.14.4"
+        },
+        {
+          "importpath": "cloud.google.com/go/baremetalsolution",
+          "sum": "h1:OL+KT+wCumdDhG44aeqGAdkwdT8Wa4Lh+o4INM+CQjw=",
+          "version": "v1.3.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/batch",
+          "sum": "h1:TLfFZJXu+89CGbDK2mMql8f6HHFXarr8uUsaQ6wKatU=",
+          "version": "v1.11.5"
+        },
+        {
+          "importpath": "cloud.google.com/go/beyondcorp",
+          "sum": "h1:ezavJc0Gzh4N8zBskO/DnUVMWPa8lqH/tmQSyaknmCA=",
+          "version": "v1.1.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/bigquery",
+          "sum": "h1:myB248FQospbsii+8RWgZZu2hTB4RRITATBPS0xGGcg=",
+          "version": "v1.86.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/bigtable",
+          "sum": "h1:eIgi3QLcN4aq8p6n9U/zPgmHeBP34sm9FiKq4ik/ZoY=",
+          "version": "v1.34.0"
+        },
+        {
+          "importpath": "cloud.google.com/go/billing",
+          "sum": "h1:xMlO3hc5BI0s23tRB40bL40xSpxUR1x3E07Y5/VWcjU=",
+          "version": "v1.20.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/binaryauthorization",
+          "sum": "h1:X8JRfmk0/vyRqLusEyAPr0nZCK6RKae9omB4lrit0XI=",
+          "version": "v1.9.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/certificatemanager",
+          "sum": "h1:2UP31fg7b+y3F0OmNbPHOKPEJ+6LOMfxAXX4p8xGCy4=",
+          "version": "v1.9.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/channel",
+          "sum": "h1:oHyO3QAZ6kdf6SwqnUTBz50ND6Nk2rxZtboUiF4dgLE=",
+          "version": "v1.19.2"
+        },
+        {
+          "importpath": "cloud.google.com/go/cloudbuild",
+          "sum": "h1:fYsJweKNT1b9cCQHoE3499n1Olr+7z50Ep7jnA+szDs=",
+          "version": "v1.19.2"
+        },
+        {
+          "importpath": "cloud.google.com/go/clouddms",
+          "sum": "h1:T/rkkKE0KhQFMcO3+QWL82xakA9kRumLXY1lq5adIts=",
+          "version": "v1.8.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/cloudtasks",
+          "sum": "h1:1lmHhUXtVKfgTl3VQ9zRqZWttOraVKnevyqGSsKojmM=",
+          "version": "v1.21.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/contactcenterinsights",
+          "sum": "h1:xJoZbX0HM1zht8KxAB38hs2v4Hcl+vXGLo454LrdwxA=",
+          "version": "v1.17.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/container",
+          "sum": "h1:qhXiBO+eV5nX8Bkdwnp7173QtupzrZGi8YpBdi5K2BI=",
+          "version": "v1.56.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/containeranalysis",
+          "sum": "h1:mz3R+r3LBlUtoe8pb8XEiLm4Qht3LiWKHEkWkET+29U=",
+          "version": "v0.21.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/datacatalog",
+          "sum": "h1:d8EQMdqf4bTYFhU0Nh+rEh/RVmR24CMUFPgdse2Hg6M=",
+          "version": "v1.35.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/dataflow",
+          "sum": "h1:cKEYNXuYpTcA137jASOic2Y/2Zx+NYV0l7Nm7fT8n1g=",
+          "version": "v0.18.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/dataform",
+          "sum": "h1:ZpGkZV8OyhUhvN/tfLffU2ki5ERTtqOunkIaiVAhmw0=",
+          "version": "v0.10.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/datafusion",
+          "sum": "h1:FTMtsf2nfGGlDCuE84/RvVaCcTIYE7WQSB0noeO0cwI=",
+          "version": "v1.8.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/datalabeling",
+          "sum": "h1:PqoA3gnOWaLcHCnqoZe4jh3jmiv6+Z7W2xUUkw/j4jE=",
+          "version": "v0.9.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/dataplex",
+          "sum": "h1:oswf105Cr2EwHrW2n7wk3nRZQf7hCe3apE/GqJ8yjvY=",
+          "version": "v1.21.0"
+        },
+        {
+          "importpath": "cloud.google.com/go/dataproc/v2",
+          "sum": "h1:0AlNQBHE3v3ySsNdwo5wPeqh5AAQpFOiJe/+0zKw43Q=",
+          "version": "v2.28.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/dataqna",
+          "sum": "h1:lGUj2FYs650EUPDMV6plWBAoh8qH9Bu1KCz1PUYF2VY=",
+          "version": "v0.9.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/datastream",
+          "sum": "h1:j5cIRYJHjx/058aHa4Slip7fl62UTGHCJc4GL9bxQLQ=",
+          "version": "v1.12.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/deploy",
+          "sum": "h1:Hm3pXBzMFJFPOdwtDkg5e/LP53bXqIpwQpjwsVasjhU=",
+          "version": "v1.26.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/dialogflow",
+          "sum": "h1:6fU4IKLpvgpXqiUCE8gUp8eV5u629SCtiyXMudXtZSg=",
+          "version": "v1.64.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/dlp",
+          "sum": "h1:qAEGTTtC97zuDm6YPBozNvy4BLBszVCJah3efNytl3g=",
+          "version": "v1.20.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/documentai",
+          "sum": "h1:xqxFDxcAl05szrFYBodTNGJOwvMUXsCOkJvvbPEpcHk=",
+          "version": "v1.52.0"
+        },
+        {
+          "importpath": "cloud.google.com/go/domains",
+          "sum": "h1:FNnUyY7FNTUo5nRTOZDIMm1ASql0+ev8qpSu04GLWCU=",
+          "version": "v0.18.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/edgecontainer",
+          "sum": "h1:SwQuHQiheVfL7b5ar/AXDberiaqr/yiue8X55AdWnZU=",
+          "version": "v1.4.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/essentialcontacts",
+          "sum": "h1:Paw495vxVyKuAgcQ2NQk09iRZBhPYRytknydEnvzcv4=",
+          "version": "v1.7.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/eventarc",
+          "sum": "h1:RMymT7R87LaxKugOKwooOoheWXUm1NMeOfh3CVU9g54=",
+          "version": "v1.15.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/filestore",
+          "sum": "h1:vTXQI5qYKZ8dmCyHN+zVfaMyXCYbyZNM0CkPzpPUn7Q=",
+          "version": "v1.9.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/functions",
+          "sum": "h1:V0vCHSgFTUqKn57+PUXp1UfQY0/aMkveAw7wXeM3Lq0=",
+          "version": "v1.19.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/gkebackup",
+          "sum": "h1:djdExe/QgoKdp1gnIO1G5BoO1o/yGQOQJJEZ4QKTEXQ=",
+          "version": "v1.6.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/gkeconnect",
+          "sum": "h1:YVpR0vlHSP/wD74PXEbKua4Aamud+wiYm4TiewNjD3M=",
+          "version": "v0.12.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/gkehub",
+          "sum": "h1:yZ6lNJ9rNIoQmWrG14dB3+BFjS/EIRBf7Bo6jc5QWlE=",
+          "version": "v0.15.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/gkemulticloud",
+          "sum": "h1:8Z1rWFbnNGgB3KMFbg8OCiIiw2Hl1nxZWwZGU740XRs=",
+          "version": "v1.5.0"
+        },
+        {
+          "importpath": "cloud.google.com/go/gsuiteaddons",
+          "sum": "h1:QafYhVhyFGpidBUUlVhy6lUHFogFOycVYm9DV7MinhA=",
+          "version": "v1.7.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/iam",
+          "sum": "h1:i6EXLKyIi0Sh72p+5+Fz0PfnzB63bkneVpaBCGrjlWs=",
+          "version": "v1.15.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/iap",
+          "sum": "h1:OWNYFHPyIBNHEAEFdVKOltYWe0g3izSrpFJW6Iidovk=",
+          "version": "v1.10.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/ids",
+          "sum": "h1:wbFF7twu0XScFr+dtsVxTTttbFIRYt/SJjZiHFidtYE=",
+          "version": "v1.5.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/iot",
+          "sum": "h1:aPWYQ+A1NX6ou/5U0nFAiXWdVT8OBxZYVZt2fBl2gWA=",
+          "version": "v1.8.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/kms",
+          "sum": "h1:aQQ8esAIVZ1atdJRxihhdxGQ64/zEbJoJnCz/ydSmKg=",
+          "version": "v1.20.5"
+        },
+        {
+          "importpath": "cloud.google.com/go/language",
+          "sum": "h1:d4FHDvdbqS3TsvASLPpYfMDMkpJYCtqDzv1CStrqwbw=",
+          "version": "v1.20.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/lifesciences",
+          "sum": "h1:Z05C+Ui953f0EQx9hJ1la6+QQl8ADrIs3iNwP5Elkpg=",
+          "version": "v0.10.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/logging",
+          "sum": "h1:fvlcl/l7d4b0f3T5Y7u37GeDEPeDEKXN/y/Xs+KluUE=",
+          "version": "v1.21.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/longrunning",
+          "sum": "h1:aGonu6LHQl38DyozLs2jxGieI4Ixk+7GTnmHVcHt8zA=",
+          "version": "v1.5.0"
+        },
+        {
+          "importpath": "cloud.google.com/go/managedidentities",
+          "sum": "h1:b9xGs24BIjfyvLgCtJoClOZpPi8d8owPgWe5JEINgaY=",
+          "version": "v1.7.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/maps",
+          "sum": "h1:u7U/DieTxYYMDyvHQ00la5ayXLjDImTfnhdAsyPZXyY=",
+          "version": "v1.17.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/mediatranslation",
+          "sum": "h1:nRBjeaMLipw05Br+qDAlSCcCQAAlat4mvpafztbEVgc=",
+          "version": "v0.9.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/memcache",
+          "sum": "h1:XH/qT3GbbSH//R0JTqR77lRpBxaa0N9sHgAzfwbTrv0=",
+          "version": "v1.11.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/metastore",
+          "sum": "h1:jDqeCw6NGDRAPT9+2Y/EjnWAB0BfCcUfmPLOyhB0eHs=",
+          "version": "v1.14.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/monitoring",
+          "sum": "h1:r/d+JUbyKmJ8b07iznuKfzVzrIXTWxHQ3lBRm3x2LlY=",
+          "version": "v1.30.0"
+        },
+        {
+          "importpath": "cloud.google.com/go/networkconnectivity",
+          "sum": "h1:YsVhG71ZC4FkqCP2oCI55x/JeGFyd7738Lt8iNTrzJw=",
+          "version": "v1.16.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/networkmanagement",
+          "sum": "h1:nnOEtE8HGt5zm0SZ0TUTAKAqSQaLdqALW56/0yBoyAg=",
+          "version": "v1.17.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/networksecurity",
+          "sum": "h1:JLJBFbxc8D7/OS81MyRoKhc2OvnVJxy5VMoQqqAhA7k=",
+          "version": "v0.10.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/notebooks",
+          "sum": "h1:+9DrGJcZhCu6B2t0JJorekjIUBvg/KvBmXJYGmfvVvA=",
+          "version": "v1.12.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/optimization",
+          "sum": "h1:JwQjjoBZJpsoMQe/3mhVBMVZuSdagHg2pGOnwh2Jk+E=",
+          "version": "v1.7.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/orchestration",
+          "sum": "h1:ug13kXJRdaZO94IgACVF4JwItuVnU0WFbHcJ5Z6ioNs=",
+          "version": "v1.11.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/orgpolicy",
+          "sum": "h1:WFvgmjq/FO5GiXlhebltA9N14KdbLMcgG88ME+SWeBo=",
+          "version": "v1.14.2"
+        },
+        {
+          "importpath": "cloud.google.com/go/osconfig",
+          "sum": "h1:cyf1PMK5c2/WOIr5r2lxjH/XBJMA9P4zC8Tm10i0z3M=",
+          "version": "v1.14.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/oslogin",
+          "sum": "h1:yomxnFPk+ye0zd0mJ15nn9fH4Ns7ex4xA3ll+u2q59A=",
+          "version": "v1.14.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/phishingprotection",
+          "sum": "h1:T5mGFV0ggBKg3qt9myFRiGJu+nIUucuHLAtVpAuQ08I=",
+          "version": "v0.9.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/policytroubleshooter",
+          "sum": "h1:ekIWI8JbKkpOfrgH/THGamQE/D16tcVBYJyrkseVcYI=",
+          "version": "v1.11.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/privatecatalog",
+          "sum": "h1:fu2LABMi7CgZORQ2oNGbc0hoZ0FTqLkjGqIgAV/Kc7U=",
+          "version": "v0.10.4"
+        },
+        {
+          "importpath": "cloud.google.com/go/pubsub",
+          "sum": "h1:prYj8EEAAAwkp6WNoGTE4ahe0DgHoyJd5Pbop931zow=",
+          "version": "v1.45.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/recaptchaenterprise/v2",
+          "sum": "h1:8tyxuDlUnyNsLd3Pf2qfdj6pjwE5UxQCLJdmPX8NIpk=",
+          "version": "v2.19.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/recommendationengine",
+          "sum": "h1:kBpcYPx4ys4lrDGKp4OhP2uy8h7UjlmLW/qoO5Xb2bY=",
+          "version": "v0.9.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/recommender",
+          "sum": "h1:Q9gPfxeba3YoltEIKhWtTIbjA8G71AqJ3DWwxjoKL7k=",
+          "version": "v1.21.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/redis",
+          "sum": "h1:ROQXi5dCDSJCVezt/2nD1g+Ym0T6sio3DIzZ56NgMZI=",
+          "version": "v1.17.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/resourcemanager",
+          "sum": "h1:SHOMw0kX0xWratC5Vb5VULBeWiGlPYAs82kiZqNtWpM=",
+          "version": "v1.10.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/retail",
+          "sum": "h1:PT6CUlazIFIOLLJnV+bPBtiSH8iusKZ+FZRzZYFt2vk=",
+          "version": "v1.19.2"
+        },
+        {
+          "importpath": "cloud.google.com/go/run",
+          "sum": "h1:aeVLygw0BGLH+Zbj8v3K3nEHvKlgoq+j8fcRJaYZtxY=",
+          "version": "v1.8.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/scheduler",
+          "sum": "h1:p6+h8BoYJC+TvUijGBfORN6nuhOvJ3EwZ2H84CZ1ZEU=",
+          "version": "v1.11.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/secretmanager",
+          "sum": "h1:XVGHbcXEsbrgi4XHzgK5np81l1eO7O72WOXHhXUemrM=",
+          "version": "v1.14.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/security",
+          "sum": "h1:ya9gfY1ign6Yy25VMMMgZ9xy7D/TczDB0ElXcyWmEVE=",
+          "version": "v1.18.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/securitycenter",
+          "sum": "h1:vCc/0Wz3H4dV/wZsHaO77xe8kq70EWXPFAv+OtSbJQU=",
+          "version": "v1.49.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/servicedirectory",
+          "sum": "h1:M54w5qtEe4F5kVRuVB+YP/N6uDMZrxFDQY07115pMkE=",
+          "version": "v1.19.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/shell",
+          "sum": "h1:mjYgUsOtV3jl9xvDmcvlRRmA64deEPf52zOfuc68b/g=",
+          "version": "v1.8.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/spanner",
+          "sum": "h1:cvrlbFmxR/b27SHyRWgwaF6WbtiNceFZo5zwIoZ66nQ=",
+          "version": "v1.96.2"
+        },
+        {
+          "importpath": "cloud.google.com/go/speech",
+          "sum": "h1:qvURtJs7BQzQhbxWxwai0pT79S8KLVKJ/4W8igVkt1Y=",
+          "version": "v1.26.0"
+        },
+        {
+          "importpath": "cloud.google.com/go/storage",
+          "sum": "h1:LQNHn0rRF94jVFfF3e416IzdQqIufa5GfF6HilQxb80=",
+          "version": "v1.70.0"
+        },
+        {
+          "importpath": "cloud.google.com/go/storagetransfer",
+          "sum": "h1:W3v9A7MGBN7H9sAFstyciwP/1XEQhUhZfrjclmDnpMs=",
+          "version": "v1.12.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/talent",
+          "sum": "h1:olv+s2g+LGXeJi+MYF1wI44/TwHaVnO0N7PiucVf5ZQ=",
+          "version": "v1.8.0"
+        },
+        {
+          "importpath": "cloud.google.com/go/texttospeech",
+          "sum": "h1:YF/RdNb+jUEp22cIZCvqiFjfA5OxGE+Dxss3mhXU7oQ=",
+          "version": "v1.11.0"
+        },
+        {
+          "importpath": "cloud.google.com/go/tpu",
+          "sum": "h1:PszqG+pvC7u/cv51GWQIN9M++jciIBr5vVn6/MWzU8I=",
+          "version": "v1.7.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/trace",
+          "sum": "h1:CALS1loyxJMnRiCwZSpdf8ac7iCsjreMxFD2WGxzzHU=",
+          "version": "v1.11.5"
+        },
+        {
+          "importpath": "cloud.google.com/go/translate",
+          "sum": "h1:XJ7LipYJi80BCgVk2lx1fwc7DIYM6oV2qx1G4IAGQ5w=",
+          "version": "v1.12.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/video",
+          "sum": "h1:NbX2lE8fI+M0sJ0VwGhoE/Ry2hhWDI/wpCqEqs7roB0=",
+          "version": "v1.36.0"
+        },
+        {
+          "importpath": "cloud.google.com/go/videointelligence",
+          "sum": "h1:ORaY3U8KptmWHxJ9q3hQdvfcVtnl/ti6M1W/3xjCPfo=",
+          "version": "v1.19.1"
+        },
+        {
+          "importpath": "cloud.google.com/go/vision/v2",
+          "sum": "h1:dPvfDuPqPH+Yscf0f2f1RprvKkoo+N/j0a+IbLYX7Cs=",
+          "version": "v2.9.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/vmmigration",
+          "sum": "h1:dpCQq3pj2HnKdbvGTftdWymm3r4ovF7JW5z8xBcO2x4=",
+          "version": "v1.8.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/vmwareengine",
+          "sum": "h1:TfuQr5j7qriINulUMotaC/+27SQaW2thIkF3Gb6VJ38=",
+          "version": "v1.3.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/vpcaccess",
+          "sum": "h1:vxVaoFM64M/ht619c4wZNF0iq0QPaMWElOh7Ns4r41A=",
+          "version": "v1.8.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/webrisk",
+          "sum": "h1:yh0v/5n49VO4/i9pYfDm1gLJUj1Ph3Xzegn8WvK9YRA=",
+          "version": "v1.10.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/websecurityscanner",
+          "sum": "h1:/uxhVCWKXzPw5pVfnBOVjaSiQ6Bm0tDExDOCLV40thw=",
+          "version": "v1.7.3"
+        },
+        {
+          "importpath": "cloud.google.com/go/workflows",
+          "sum": "h1:lNFDMranJymDEB7cTI7DI9czbc1WU0RWY9KCEv9zuDY=",
+          "version": "v1.13.3"
+        },
+        {
+          "importpath": "github.com/Azure/azure-sdk-for-go/sdk/storage/azblob",
+          "sum": "h1:lhZdRq7TIx0GJQvSyX2Si406vrYsov2FXGp/RnSEtcs=",
+          "version": "v1.6.1"
+        },
+        {
+          "importpath": "github.com/GoogleCloudPlatform/opentelemetry-operations-go/exporter/metric",
+          "sum": "h1:jLdiS1vO+XJFyDSWRHBx56r4s/NNtcl5J6KyCcWUX/w=",
+          "version": "v0.57.0"
+        },
+        {
+          "importpath": "github.com/GoogleCloudPlatform/opentelemetry-operations-go/internal/resourcemapping",
+          "sum": "h1:RoO5+d7uCmDqovLrHCr2/BuViUXvdcrNxyNM1pN9dDQ=",
+          "version": "v0.57.0"
+        },
+        {
+          "importpath": "github.com/KimMachineGun/automemlimit",
+          "sum": "h1:+MqlvDE/pkJNjk1rU+O14QsH8k10nJAD0frB0lsxyvw=",
+          "version": "v1.0.0"
+        },
+        {
+          "importpath": "github.com/Microsoft/cosesign1go",
+          "sum": "h1:uf/zRnSzfZaCjqgw9e+wwsqbe9J1sLZZEsEjs5SSLW0=",
+          "version": "v1.7.0"
+        },
+        {
+          "importpath": "github.com/PuerkitoBio/goquery",
+          "sum": "h1:pAcL4g3WRXekcB9AU/y1mbKez2dbY2AajVhtkO8RIBo=",
+          "version": "v1.12.0"
+        },
+        {
+          "importpath": "github.com/VividCortex/ewma",
+          "sum": "h1:f58SaIzcDXrSy3kWaHNvuJgJ3Nmz59Zji6XoJR/q1ow=",
+          "version": "v1.2.0"
+        },
+        {
+          "importpath": "github.com/acomagu/bufpipe",
+          "sum": "h1:fxAGrHZTgQ9w5QqVItgzwj235/uYZYgbXitB+dLupOk=",
+          "version": "v1.0.3"
+        },
+        {
+          "importpath": "github.com/andybalholm/cascadia",
+          "sum": "h1:AG2YHrzJIm4BZ19iwJ/DAua6Btl3IwJX+VI4kktS1LM=",
+          "version": "v1.3.3"
+        },
+        {
+          "importpath": "github.com/apparentlymart/go-cidr",
+          "sum": "h1:oEEk8CE0HP0YpHxsegk/TaOtR2FLHdWv4p3eM4ceUwg=",
+          "version": "v1.1.1"
+        },
+        {
+          "importpath": "github.com/aws/aws-sdk-go-v2/service/sns",
+          "sum": "h1:sG8S3cdfG2+Shse+h8YWTKTrv4sj+48yASyin+YoQHM=",
+          "version": "v1.42.2"
+        },
+        {
+          "importpath": "github.com/bwesterb/go-ristretto",
+          "sum": "h1:8HUl/bYdUaLakTdT2mfYomzPego+qjs5dOrYgAo3+J0=",
+          "version": "v1.2.4"
+        },
+        {
+          "importpath": "github.com/bytedance/sonic",
+          "sum": "h1:/PXeWFaR5ElNcVE84U0dOHjiMHQOwNIx3K4ymzh/uSE=",
+          "version": "v1.15.0"
+        },
+        {
+          "importpath": "github.com/bytedance/sonic/loader",
+          "sum": "h1:gXH3KVnatgY7loH5/TkeVyXPfESoqSBSBEiDd5VjlgE=",
+          "version": "v0.5.0"
+        },
+        {
+          "importpath": "github.com/c9s/goprocinfo",
+          "sum": "h1:SjZ2GvvOononHOpK84APFuMvxqsk3tEIaKH/z4Rpu3g=",
+          "version": "v0.0.0-20210130143923-c95fcf8c64a8"
+        },
+        {
+          "importpath": "github.com/census-instrumentation/opencensus-proto",
+          "sum": "h1:iKLQ0xPNFxR/2hzXZMrBo8f1j86j5WHzznCCQxV/b8g=",
+          "version": "v0.4.1"
+        },
+        {
+          "importpath": "github.com/charmbracelet/x/exp/golden",
+          "sum": "h1:pk6gmGpCE7F3FcjaOEKYriCvpmIN4+6OS/RD0vm4uIA=",
+          "version": "v0.0.0-20250806222409-83e3a29d542f"
+        },
+        {
+          "importpath": "github.com/cheggaaa/pb/v3",
+          "sum": "h1:aprZbFRG+B7+ug76S8QZ6Y1PW168UHzOmbC3wa+aU6I=",
+          "version": "v3.2.1"
+        },
+        {
+          "importpath": "github.com/chzyer/logex",
+          "sum": "h1:XHDu3E6q+gdHgsdTPH6ImJMIp436vR6MPtH8gP05QzM=",
+          "version": "v1.2.1"
+        },
+        {
+          "importpath": "github.com/chzyer/test",
+          "sum": "h1:p3BQDXSxOhOG0P9z6/hGnII4LGiEPOYBhs8asl/fC04=",
+          "version": "v1.0.0"
+        },
+        {
+          "importpath": "github.com/cloudwego/base64x",
+          "sum": "h1:t11wG9AECkCDk5fMSoxmufanudBtJ+/HemLstXDLI2M=",
+          "version": "v0.1.6"
+        },
+        {
+          "importpath": "github.com/containerd/console",
+          "sum": "h1:R0ymNeydRqH2DmakFNdmjR2k0t7UPuiOV/N/27/qqsc=",
+          "version": "v1.0.5"
+        },
+        {
+          "importpath": "github.com/containerd/go-cni",
+          "sum": "h1:jcFWauA5ED2wUHgCdvPB/IyvOtBcXzmgj8LprJ8nJH0=",
+          "version": "v1.1.14"
+        },
+        {
+          "importpath": "github.com/containerd/go-runc",
+          "sum": "h1:TAnah92bVA7dYDZ7Mm9FrOoFQvnLZdL3z3xT7BS19kA=",
+          "version": "v1.2.1"
+        },
+        {
+          "importpath": "github.com/containerd/nri",
+          "sum": "h1:sPYUCT4fRbshF0ewiIaFXv2n6+tLIwY0kKII9ycMszY=",
+          "version": "v0.12.5"
+        },
+        {
+          "importpath": "github.com/containers/image/v5",
+          "sum": "h1:GcxYQyAHRF/pLqR4p4RpvKllnNL8mOBn0eZnqJbfTwk=",
+          "version": "v5.36.2"
+        },
+        {
+          "importpath": "github.com/containers/ocicrypt",
+          "sum": "h1:MuqHSfiPpGzoAQdgDSX85FgixSgIm9mSDXTLTgugY5E=",
+          "version": "v1.3.2"
+        },
+        {
+          "importpath": "github.com/containers/storage",
+          "sum": "h1:11Zu68MXsEQGBBd+GadPrHPpWeqjKS8hJDGiAHgIqDs=",
+          "version": "v1.59.1"
+        },
+        {
+          "importpath": "github.com/coreos/go-iptables",
+          "sum": "h1:MPc2P89IhuVpLI7ETL/2tx3XZ61VeICZjYqDEgNsPRc=",
+          "version": "v0.8.0"
+        },
+        {
+          "importpath": "github.com/coreos/go-oidc",
+          "sum": "h1:6W0vGJR3Tu0r0PwfmjOrRZSlfxeEln8dsejt3ZWIvwo=",
+          "version": "v2.5.0+incompatible"
+        },
+        {
+          "importpath": "github.com/denisenkom/go-mssqldb",
+          "sum": "h1:RSohk2RsiZqLZ0zCjtfn3S4Gp4exhpBWHyQ7D0yGjAk=",
+          "version": "v0.9.0"
+        },
+        {
+          "importpath": "github.com/emersion/go-sasl",
+          "sum": "h1:oP4q0fw+fOSWn3DfFi4EXdT+B+gTtzx8GC9xsc26Znk=",
+          "version": "v0.0.0-20241020182733-b788ff22d5a6"
+        },
+        {
+          "importpath": "github.com/emersion/go-smtp",
+          "sum": "h1:g6AfoF140mvW0vLNPD/LuCBLEAdlxOjIXqbIkJIS6Wk=",
+          "version": "v0.24.0"
+        },
+        {
+          "importpath": "github.com/envoyproxy/go-control-plane/contrib",
+          "sum": "h1:VszH+75Lfplgo/ZDOe79HOGnLHAgPHWqFjMl7AdQEWw=",
+          "version": "v1.36.1-0.20260409050421-3f47accd6e14"
+        },
+        {
+          "importpath": "github.com/envoyproxy/go-control-plane/ratelimit",
+          "sum": "h1:128xSbKG9xp2W6JAyfb2Q2pDrEC5bhtUcfYpJZf6OdA=",
+          "version": "v0.1.1-0.20260409050421-3f47accd6e14"
+        },
+        {
+          "importpath": "github.com/envoyproxy/ratelimit",
+          "sum": "h1:nEi1OH2qhE8NtcuBgO/uKpTw/P0nVu4i8mZvL6oD9CQ=",
+          "version": "v1.4.1-0.20260122083618-3fb702589d36"
+        },
+        {
+          "importpath": "github.com/gabriel-vasile/mimetype",
+          "sum": "h1:e9hWvmLYvtp846tLHam2o++qitpguFiYCKbn0w9jyqw=",
+          "version": "v1.4.12"
+        },
+        {
+          "importpath": "github.com/gin-contrib/sse",
+          "sum": "h1:n0w2GMuUpWDVp7qSpvze6fAu9iRxJY4Hmj6AmBOU05w=",
+          "version": "v1.1.0"
+        },
+        {
+          "importpath": "github.com/gin-gonic/gin",
+          "sum": "h1:T0ujvqyCSqRopADpgPgiTT63DUQVSfojyME59Ei63pQ=",
+          "version": "v1.10.1"
+        },
+        {
+          "importpath": "github.com/go-asn1-ber/asn1-ber",
+          "sum": "h1:DTX+lbVTWaTw1hQ+PbZPlnDZPEIs0SS/GCZAl535dDk=",
+          "version": "v1.5.7"
+        },
+        {
+          "importpath": "github.com/go-playground/validator/v10",
+          "sum": "h1:f3zDSN/zOma+w6+1Wswgd9fLkdwy06ntQJp0BBvFG0w=",
+          "version": "v10.30.1"
+        },
+        {
+          "importpath": "github.com/goccmack/gocc",
+          "sum": "h1:PHv20lcM1Erz+kovS+c07DnDFp6X5cvghndtTXuEyfE=",
+          "version": "v1.0.2"
+        },
+        {
+          "importpath": "github.com/google/addlicense",
+          "sum": "h1:W+DP4A639JGkcwBGMDvjSurZHvaq2FN0pP7se9czsKA=",
+          "version": "v1.2.0"
+        },
+        {
+          "importpath": "github.com/google/go-configfs-tsm",
+          "sum": "h1:SG12DWUUM5igxm+//YX5Yq4vhdoRnOG9HkCodkOn+YU=",
+          "version": "v0.3.3-0.20240919001351-b4b5b84fdcbc"
+        },
+        {
+          "importpath": "github.com/google/licenseclassifier",
+          "sum": "h1:8THAWyz8RWzYr1KHeDWUTxx4Sl2kIzKDRDxhcr4lhww=",
+          "version": "v0.0.0-20250213175939-b5d1a3369749"
+        },
+        {
+          "importpath": "github.com/gookit/color",
+          "sum": "h1:KoTnDxJPRgrL0SoX0f8rCFg2zI0t4E3GZZBMo2nN8LU=",
+          "version": "v1.6.1"
+        },
+        {
+          "importpath": "github.com/intel/goresctrl",
+          "sum": "h1:5fhKjNq4V5MYDFHa//6M6x0jP6Iq5EXwZc6/eYxdEtQ=",
+          "version": "v0.13.0"
+        },
+        {
+          "importpath": "github.com/konsorten/go-windows-terminal-sequences",
+          "sum": "h1:DB17ag19krx9CFsz4o3enTrPXyIXCl+2iCXH/aMAp9s=",
+          "version": "v1.0.2"
+        },
+        {
+          "importpath": "github.com/labstack/echo/v4",
+          "sum": "h1:S9keusg26gZpjMmPqB5hOEvNKnmd1lNmcHrbbH2lnFs=",
+          "version": "v4.15.1"
+        },
+        {
+          "importpath": "github.com/labstack/gommon",
+          "sum": "h1:F8qTUNXgG1+6WQmqoUWnz8WiEU60mXVVw0P4ht1WRA0=",
+          "version": "v0.4.2"
+        },
+        {
+          "importpath": "github.com/leodido/go-urn",
+          "sum": "h1:WT9HwE9SGECu3lg4d/dIA+jxlljEa1/ffXKmRjqdmIQ=",
+          "version": "v1.4.0"
+        },
+        {
+          "importpath": "github.com/linuxkit/virtsock",
+          "sum": "h1:XvRuyDDRvi+UDxHN/M4MW4HxjmNVMmUKQj/+AbgsYgk=",
+          "version": "v0.0.0-20241009230534-cb6a20cc0422"
+        },
+        {
+          "importpath": "github.com/lyft/gostats",
+          "sum": "h1:xmP4yMfDvEKtlNZEcS2sYz0cvnps1ri337ZEEbw3ab8=",
+          "version": "v0.4.14"
+        },
+        {
+          "importpath": "github.com/lyft/protoc-gen-star/v2",
+          "sum": "h1:JDlNKttNIRd68AAIychs0AqEpO8/I/WYi01OQ7Raw6Q=",
+          "version": "v2.0.4"
+        },
+        {
+          "importpath": "github.com/masahiro331/go-ebs-file",
+          "sum": "h1:IrxbYTVKTDTckgMf7DZz2LZ+izZZpidH2mDP4D7GUt4=",
+          "version": "v0.0.0-20260422020928-9d24e29aac27"
+        },
+        {
+          "importpath": "github.com/masahiro331/go-vmdk-parser",
+          "sum": "h1:38MMtiCO8na0qZ8MAD3d1z6JVt15RTx8Z2EA/txYnkQ=",
+          "version": "v0.0.0-20260423020818-08305fa668d2"
+        },
+        {
+          "importpath": "github.com/microcosm-cc/bluemonday",
+          "sum": "h1:xbqSvqzQMeEHCqMi64VAs4d8uy6Mequs3rQ0k/Khz58=",
+          "version": "v1.0.26"
+        },
+        {
+          "importpath": "github.com/miekg/pkcs11",
+          "sum": "h1:/VxmeAX5qU6Q3EwafypogwWbYryHFmF2RpkJmw3m4MQ=",
+          "version": "v1.1.2"
+        },
+        {
+          "importpath": "github.com/moby/sys/symlink",
+          "sum": "h1:GZX89mEZ9u53f97npBy4Rc3vJKj7JBDj/PN2I22GrNU=",
+          "version": "v0.3.0"
+        },
+        {
+          "importpath": "github.com/mozilla/tls-observatory",
+          "sum": "h1:gOlpekCwR+xjqedQsHo1c7aUSixaQUIe3sAcEeDCMLc=",
+          "version": "v0.0.0-20250923143331-eef96233227e"
+        },
+        {
+          "importpath": "github.com/ncw/swift",
+          "sum": "h1:luHjjTNtekIEvHg5KdAFIBaH7bWfNkefwFnpDffSIks=",
+          "version": "v1.0.53"
+        },
+        {
+          "importpath": "github.com/nsf/jsondiff",
+          "sum": "h1:4YV96Dzy2csSnhzl14/Qk5YsSrKAQusGsIADDn/4/g8=",
+          "version": "v0.0.0-20260207060731-8e8d90c4c0ac"
+        },
+        {
+          "importpath": "github.com/ohler55/ojg",
+          "sum": "h1:HjWBhdvw0o0yrgiVE+qzlK0awPeH1V6S1bLHE7wV4H8=",
+          "version": "v1.28.2"
+        },
+        {
+          "importpath": "github.com/opencontainers/runc",
+          "sum": "h1:/bq84roxG30xEICkFodXzMEVQFs7kzo4lCiZME1uKxI=",
+          "version": "v1.4.3"
+        },
+        {
+          "importpath": "github.com/openshift/build-machinery-go",
+          "sum": "h1:+Sp5GGnjHDhT/a/nQ1xdp43UscBMr7G5wxsYotyhzJ4=",
+          "version": "v0.0.0-20250530140348-dc5b2804eeee"
+        },
+        {
+          "importpath": "github.com/oschwald/geoip2-golang",
+          "sum": "h1:uvD3O6fXAXs+usU+UGExshpdP13GAqp4GBrzN7IgKZc=",
+          "version": "v1.9.0"
+        },
+        {
+          "importpath": "github.com/oschwald/maxminddb-golang",
+          "sum": "h1:aSXMqYR/EPNjGE8epgqwDay+P30hCBZIveY0WZbAWh0=",
+          "version": "v1.11.0"
+        },
+        {
+          "importpath": "github.com/replicatedhq/troubleshoot",
+          "sum": "h1:lun2B6y4ELZrqSfvy9o1VDhIRIlHLNgn0TiLiYLdoO0=",
+          "version": "v0.131.1"
+        },
+        {
+          "importpath": "github.com/segmentio/asm",
+          "sum": "h1:DTNbBqs57ioxAD4PrArqftgypG4/qNpXoJx8TVXxPR0=",
+          "version": "v1.2.1"
+        },
+        {
+          "importpath": "github.com/segmentio/encoding",
+          "sum": "h1:OW1VRern8Nw6ITAtwSZ7Idrl3MXCFwXHPgqESYfvNt0=",
+          "version": "v0.5.4"
+        },
+        {
+          "importpath": "github.com/spiffe/go-spiffe/v2",
+          "sum": "h1:eXZMLsu+3MLEPJyGJkolqtVrteZfQdUpOWj6LTiDl/E=",
+          "version": "v2.8.1"
+        },
+        {
+          "importpath": "github.com/tetratelabs/func-e",
+          "sum": "h1:TlTVVCSX/I+SBg6NWtU8On7EjrGz2/kxHQUtOo5tl1U=",
+          "version": "v1.6.0"
+        },
+        {
+          "importpath": "github.com/tidwall/btree",
+          "sum": "h1:27ehoXvm5AG/g+1VxLS1SD3vRhp/H7LuEfwNvddEdmA=",
+          "version": "v1.8.1"
+        },
+        {
+          "importpath": "github.com/tsaarni/certyaml",
+          "sum": "h1:qpiXKPCGZvQaYf3ParnvLcxMZmWqBIeU4XDAywfQUHw=",
+          "version": "v0.11.0"
+        },
+        {
+          "importpath": "github.com/tsaarni/x500dn",
+          "sum": "h1:+rgqGj7LQEkdIIRLsYJm5S6M2dDBscb6/xiEcGW678s=",
+          "version": "v1.1.0"
+        },
+        {
+          "importpath": "github.com/urfave/cli",
+          "sum": "h1:SYzXoiPfQjHBbkYxbew5prZHS1TOLT3ierW8SYLqtVQ=",
+          "version": "v1.22.17"
+        },
+        {
+          "importpath": "github.com/vektah/gqlparser/v2",
+          "sum": "h1:CN9mKVHgMkc+XftdOWIhb4HEL8wKSYkFAqhf8booa7s=",
+          "version": "v2.5.36"
+        },
+        {
+          "importpath": "github.com/veraison/go-cose",
+          "sum": "h1:2/H5w8kdSpQJyVtIhx8gmwPJ2uSz1PkyWFx0idbd7rk=",
+          "version": "v1.3.0"
+        },
+        {
+          "importpath": "github.com/yuin/goldmark",
+          "sum": "h1:fVcFKWvrslecOb/tg+Cc05dkeYx540o0FuFt3nUVDoE=",
+          "version": "v1.4.13"
+        },
+        {
+          "importpath": "go.elastic.co/go-licence-detector",
+          "sum": "h1:B/SQPnz1gFJMcqogZPhgmq9RSOrHPnlQ0csxjUZnsW0=",
+          "version": "v0.10.0"
+        },
+        {
+          "importpath": "gocloud.dev",
+          "sum": "h1:qBKd9jZkBKEghYbP/uThpomhedK5s2Gy6Lz7h/zYYrM=",
+          "version": "v0.41.0"
+        },
+        {
+          "importpath": "golang.org/x/image",
+          "sum": "h1:mLChjE2MV6g1S7oqbXC0/UcKijjm5fnJLUYKIYrLESA=",
+          "version": "v0.31.0"
+        },
+        {
+          "importpath": "helm.sh/helm/v3",
+          "sum": "h1:wkamdwI3liEkW6wI1l9aGqQZGxcTKyt8kx0qJLPcmCg=",
+          "version": "v3.21.3"
+        },
+        {
+          "importpath": "k8s.io/code-generator",
+          "sum": "h1:aMwkdIF08QAY4ySYVi4dvzHo+2yumVEEVrkvgzPLzoo=",
+          "version": "v0.37.3"
+        },
+        {
+          "importpath": "k8s.io/gengo/v2",
+          "sum": "h1:3L6PNkMLXkU/pz3jWzaaIUz0Rs2V9h+5O51AeRC7poc=",
+          "version": "v2.0.0-20260408192533-25e2208e0dc3"
+        },
+        {
+          "importpath": "modernc.org/ccgo/v3",
+          "sum": "h1:KbDR3ZAVU+wiLyMESPtbtE/Add4elztFyfsWoNTgxS0=",
+          "version": "v3.16.15"
+        },
+        {
+          "importpath": "periph.io/x/host/v3",
+          "sum": "h1:g4g5xE1XZtDiGl1UAJaUur1aT7uNiFLMkyMEiZ7IHII=",
+          "version": "v3.8.5"
+        },
+        {
+          "importpath": "sigs.k8s.io/kubectl-validate",
+          "sum": "h1:JQbPOwLjSztom+aSDQIi6UZq8V0Gbv7BjAlYQSgycCI=",
+          "version": "v0.0.5-0.20250915070809-d2f2d68fba09"
+        },
+        {
+          "importpath": "sigs.k8s.io/kustomize/kustomize/v5",
+          "sum": "h1:Pgsg5psubpVEy7Nf6S89PARg5VmmWUC1l9dC6Dl4PG0=",
+          "version": "v5.8.1"
+        },
+        {
+          "importpath": "sigs.k8s.io/mcs-api",
+          "sum": "h1:N+vrRiCIb0WJ0dxbBo7VfNv2WJigOHEo4gsLXpffVs8=",
+          "version": "v0.5.2"
+        },
+        {
+          "importpath": "tags.cncf.io/container-device-interface",
+          "sum": "h1:YPwQz4xg8PlQ0yT/baR0BtLpTQROe4l6M1yuRgAu1vc=",
+          "version": "v1.1.1"
+        },
+        {
+          "importpath": "tags.cncf.io/container-device-interface/specs-go",
+          "sum": "h1:3xjaytilFeCBVFJsJTaT9uOFahoqJMVuYG7gYqi2+NY=",
+          "version": "v1.1.1"
         }
       ],
       "required_mod_files_v1": [
@@ -9452,164 +10467,6 @@
           "27bab004c72b3d7bd05a69b6ec0fc54a309b4b78cc569dd963d8b3ec28bfdb8c"
         ]
       },
-      "1.26.11": {
-        "aix_ppc64": [
-          "go1.26.11.aix-ppc64.tar.gz",
-          "ee574ab57ad2d44c5b796d6e4b45f1227a862b9c28146a9d2c8edae9570a1474"
-        ],
-        "darwin_amd64": [
-          "go1.26.11.darwin-amd64.tar.gz",
-          "394baae971332f2bc783d6e2004ae57101479bd3b06ed8209a3fe3570d4ce498"
-        ],
-        "darwin_arm64": [
-          "go1.26.11.darwin-arm64.tar.gz",
-          "e3a42e67a7a8acf450ebada2b074c7ca863000ca514907b7185b45e8f5cdff57"
-        ],
-        "dragonfly_amd64": [
-          "go1.26.11.dragonfly-amd64.tar.gz",
-          "e551a41aa5651ea9a0dddb0672918dbe208dd889e27dfc81db30bcbbd37f8a80"
-        ],
-        "freebsd_386": [
-          "go1.26.11.freebsd-386.tar.gz",
-          "327d83b11eea2bfef749f701d5862e85299bf98239a8a2b7a29bc2f6eea693cf"
-        ],
-        "freebsd_amd64": [
-          "go1.26.11.freebsd-amd64.tar.gz",
-          "4e04c98d485bc363da3e0ef5c3d99eb0e2432bd3481680007296ef4fd99ee6da"
-        ],
-        "freebsd_arm": [
-          "go1.26.11.freebsd-arm.tar.gz",
-          "4fd92b8b7f4e1a707490f4ec9b29bdc2417e7e7cb215fe8a983452e9889c3d16"
-        ],
-        "freebsd_arm64": [
-          "go1.26.11.freebsd-arm64.tar.gz",
-          "1bc322acf967bace76ddb391444b0a1237c38d61451e6fb05f707476e2f849ef"
-        ],
-        "illumos_amd64": [
-          "go1.26.11.illumos-amd64.tar.gz",
-          "c914c5671deb4fc28783469b028051544d0c065bb3fce1d5b6c0534b30c68687"
-        ],
-        "linux_386": [
-          "go1.26.11.linux-386.tar.gz",
-          "e1d145019e9fef787d1e1aaa089bfd0f211fcc75a47b83253b30355c4e30d64b"
-        ],
-        "linux_amd64": [
-          "go1.26.11.linux-amd64.tar.gz",
-          "9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec"
-        ],
-        "linux_arm64": [
-          "go1.26.11.linux-arm64.tar.gz",
-          "6c2f29b458b5add0835f18b776f69c8881a6d88428f1484a6da55755e620757e"
-        ],
-        "linux_armv6l": [
-          "go1.26.11.linux-armv6l.tar.gz",
-          "257f2826168ae0eb763eff74d83227dcef0ab9ed16fbf32e21c2678c7e436db5"
-        ],
-        "linux_loong64": [
-          "go1.26.11.linux-loong64.tar.gz",
-          "60a6eda4a7b270e6eecce43a864bc4d4b3cd677424e382c81015b1d1b188607e"
-        ],
-        "linux_mips": [
-          "go1.26.11.linux-mips.tar.gz",
-          "d2dadac585bb855d70877f29f8798c3fc2c3e9d06fe0817afbd50a969f17db22"
-        ],
-        "linux_mips64": [
-          "go1.26.11.linux-mips64.tar.gz",
-          "451add02c47c6e5b4faaa0a9ecb94303db05551d1d6727861e45efaec5122b53"
-        ],
-        "linux_mips64le": [
-          "go1.26.11.linux-mips64le.tar.gz",
-          "03d451459bf6159a7270d26afb2fb752a10d338032a562ae6af6c7185042f93c"
-        ],
-        "linux_mipsle": [
-          "go1.26.11.linux-mipsle.tar.gz",
-          "245eb03dac35e64273eaea9418227e77f33c3069e911129aafd06aa0dde24797"
-        ],
-        "linux_ppc64": [
-          "go1.26.11.linux-ppc64.tar.gz",
-          "5f9d1f53ce9e7e1bd7e477eb7e53c7f73884c3002d1b48ed5838f600cd042cb1"
-        ],
-        "linux_ppc64le": [
-          "go1.26.11.linux-ppc64le.tar.gz",
-          "d0e8ef5248235b37c8eeac5af51b6cf114db3640226ed82b44d4af0d6341a490"
-        ],
-        "linux_riscv64": [
-          "go1.26.11.linux-riscv64.tar.gz",
-          "5cb341646244a349bdfb0cc7d92f38ed1841b15c49feb50587046fff266b3a64"
-        ],
-        "linux_s390x": [
-          "go1.26.11.linux-s390x.tar.gz",
-          "7d991c350ab49393c4c66e2ddb33c60e5c32bb1446d270afc810efcd275563ac"
-        ],
-        "netbsd_386": [
-          "go1.26.11.netbsd-386.tar.gz",
-          "33b53975d4c5531f926ae33e5a5eb3c06618afb9790922f61d5157f9da2ccd89"
-        ],
-        "netbsd_amd64": [
-          "go1.26.11.netbsd-amd64.tar.gz",
-          "24458a5ea587665f40a5c3a324dde30759b3b16fcc75ca5075e1f91398a53f63"
-        ],
-        "netbsd_arm": [
-          "go1.26.11.netbsd-arm.tar.gz",
-          "10eac5235c33f000da0c9f96953ea9d187f60fc1cc48aefb2793cd0c838e16d4"
-        ],
-        "netbsd_arm64": [
-          "go1.26.11.netbsd-arm64.tar.gz",
-          "3725ceaa31899b7988abea70bfb054953eafd8a1514c4fb62287a16f15990d5b"
-        ],
-        "openbsd_386": [
-          "go1.26.11.openbsd-386.tar.gz",
-          "1ca61451fdd7af1d35fc7586432c414fcf17cf69eb521265baa3601a75bbabbb"
-        ],
-        "openbsd_amd64": [
-          "go1.26.11.openbsd-amd64.tar.gz",
-          "c5dab5912ecf9360e43a8160716d820e8bc4b7c939aa25ef0f5ce363a5815093"
-        ],
-        "openbsd_arm": [
-          "go1.26.11.openbsd-arm.tar.gz",
-          "f59f90fe4d21088519e0a89c3c78fbd114a1356341a038a16bfc1349c1bbe01b"
-        ],
-        "openbsd_arm64": [
-          "go1.26.11.openbsd-arm64.tar.gz",
-          "673c81fc9fbe80d8089bcaaa775b8de5b20b2f3053da1ddf40fac863cd991ece"
-        ],
-        "openbsd_ppc64": [
-          "go1.26.11.openbsd-ppc64.tar.gz",
-          "3024406c3be776b1142544d220ddace8393ce1aa19d178cc2829a49eb478844f"
-        ],
-        "openbsd_riscv64": [
-          "go1.26.11.openbsd-riscv64.tar.gz",
-          "f8350bac9e403945103f3982cb00157ed3e481c824ef584691026b8308e77a53"
-        ],
-        "plan9_386": [
-          "go1.26.11.plan9-386.tar.gz",
-          "a570f4e825e5d2052e9a8436b2c33f9d1ebfc29940021cd9edeff0a2734659d7"
-        ],
-        "plan9_amd64": [
-          "go1.26.11.plan9-amd64.tar.gz",
-          "37d63cd6da51e51fdab25e977692249049c1eec75dd1adb282a87ec88ea637dd"
-        ],
-        "plan9_arm": [
-          "go1.26.11.plan9-arm.tar.gz",
-          "d844454e3b26d919462bf238b8fa2468b6ef0d0a2e5a20c687397c6fc5a81156"
-        ],
-        "solaris_amd64": [
-          "go1.26.11.solaris-amd64.tar.gz",
-          "f9fc69f13383a594d4992e98832faed421b34292593f7460d921117677bbb9a1"
-        ],
-        "windows_386": [
-          "go1.26.11.windows-386.zip",
-          "d09b412a788d32c1c2225e98f74a428dba6132bfe23dd5b95beb37412c0c3a64"
-        ],
-        "windows_amd64": [
-          "go1.26.11.windows-amd64.zip",
-          "71ae086f0137e665f855a811cc119152b6a783e0bbc1b906e709f46d80141eb0"
-        ],
-        "windows_arm64": [
-          "go1.26.11.windows-arm64.zip",
-          "a4c7e96d431ad186392a25e00db525839c6ee3840e80385e3c187e41e4f1f8d2"
-        ]
-      },
       "1.26.7": {
         "aix_ppc64": [
           "go1.26.7.aix-ppc64.tar.gz",
@@ -10082,6 +10939,164 @@
         "windows_arm64": [
           "go1.27.3.windows-arm64.zip",
           "c507872ff21f8a7cd3c1c217b059c6f7271a4a9d8e692810ef9dd3e1f601197c"
+        ]
+      },
+      "1.27.5": {
+        "aix_ppc64": [
+          "go1.27.5.aix-ppc64.tar.gz",
+          "0ee01aca447191c33a35ccd7e9b79d258ec09ea8837df5da7e74efbde79de890"
+        ],
+        "darwin_amd64": [
+          "go1.27.5.darwin-amd64.tar.gz",
+          "830cfc7aa9cac957f03908131bee2a0e0e5d5b22f1596e2b5dcdd8740e1ee597"
+        ],
+        "darwin_arm64": [
+          "go1.27.5.darwin-arm64.tar.gz",
+          "fc3e42ad253316ca380b8c79650e5949a2070035240bcba14020400eef19d2b0"
+        ],
+        "dragonfly_amd64": [
+          "go1.27.5.dragonfly-amd64.tar.gz",
+          "16261c72051ff883f7e9b979fbeeabb8b92049727e07bf08b6bc1b19b40673ae"
+        ],
+        "freebsd_386": [
+          "go1.27.5.freebsd-386.tar.gz",
+          "047308bd5196167b2ef6609a5b2eda4e0a6be529b3487c7a1cd427c08c263068"
+        ],
+        "freebsd_amd64": [
+          "go1.27.5.freebsd-amd64.tar.gz",
+          "b1df1ca97048c895fd50b3948847fc48a291f7dad477067d2f2ef612411ae368"
+        ],
+        "freebsd_arm": [
+          "go1.27.5.freebsd-arm.tar.gz",
+          "41c894d43ba39cf0a378c5ecbccb44def2a592c83614408ce68f89c10971f248"
+        ],
+        "freebsd_arm64": [
+          "go1.27.5.freebsd-arm64.tar.gz",
+          "0e1a965b7762d59a0d4dc76d0b67a22a28ee22d019831d80650df9598714a557"
+        ],
+        "illumos_amd64": [
+          "go1.27.5.illumos-amd64.tar.gz",
+          "6e8eec1971af0563e7e38d1b919dde002fbecb730ea95eb021f41b54cde3ed26"
+        ],
+        "linux_386": [
+          "go1.27.5.linux-386.tar.gz",
+          "55e419f43a03c4e560658ffc0ba28b4c7c1e0b7b609305bfc3afebf0f996e1c1"
+        ],
+        "linux_amd64": [
+          "go1.27.5.linux-amd64.tar.gz",
+          "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91"
+        ],
+        "linux_arm64": [
+          "go1.27.5.linux-arm64.tar.gz",
+          "6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb"
+        ],
+        "linux_armv6l": [
+          "go1.27.5.linux-armv6l.tar.gz",
+          "405cb7f96e3be002c3751cff0ee4ac18a64358e3bb7c4a33321e91efbaca8b66"
+        ],
+        "linux_loong64": [
+          "go1.27.5.linux-loong64.tar.gz",
+          "c0adcc7dac98c56e33c4f988a740fe25e87366ea7d4954a489da968238910cae"
+        ],
+        "linux_mips": [
+          "go1.27.5.linux-mips.tar.gz",
+          "7cd9ad7d0ac0a5b825c8f88fe9abe6a6209d2de461c8d10d7d20bd0537fe2ae8"
+        ],
+        "linux_mips64": [
+          "go1.27.5.linux-mips64.tar.gz",
+          "be44d656f71c79e821faabf0f71a480821e7f4ede3d94b98646f5c27b5ddff7a"
+        ],
+        "linux_mips64le": [
+          "go1.27.5.linux-mips64le.tar.gz",
+          "d420635ce9d176801db296f4fc4e9d46d6aea5acefa07fa7371411fc2d527002"
+        ],
+        "linux_mipsle": [
+          "go1.27.5.linux-mipsle.tar.gz",
+          "8b0bb6eb0aec692d07da0cec224264c434bb17b1589aeabcb1452ba1b83e27ca"
+        ],
+        "linux_ppc64": [
+          "go1.27.5.linux-ppc64.tar.gz",
+          "7a357bf9f8f20fca2a4b50c25ae7396702e77b0bb34f178b44a036f7b23a603b"
+        ],
+        "linux_ppc64le": [
+          "go1.27.5.linux-ppc64le.tar.gz",
+          "2583e61e6f328806a95eada232b016ef845e8ee0623c71d796873a6da2fe4085"
+        ],
+        "linux_riscv64": [
+          "go1.27.5.linux-riscv64.tar.gz",
+          "ee1248d3a7674e01d2d28845a7a81c7e8b00d7ce5552043c2ed51363fdb27097"
+        ],
+        "linux_s390x": [
+          "go1.27.5.linux-s390x.tar.gz",
+          "8c5e9f9734743ec4a34ff91fd3fb6a86343b889d3f28fda409917f1c6e946fa3"
+        ],
+        "netbsd_386": [
+          "go1.27.5.netbsd-386.tar.gz",
+          "2fa877a1ca5c5081566346da6543d261b8daeeb40eeda7d4aa4c88a0e3f8ba9b"
+        ],
+        "netbsd_amd64": [
+          "go1.27.5.netbsd-amd64.tar.gz",
+          "52108252eb31e4042110a16e28d336ad0762f59bef331ebc3f8a60961bd157c4"
+        ],
+        "netbsd_arm": [
+          "go1.27.5.netbsd-arm.tar.gz",
+          "b20798ab561a9349b91653d3d459720ccc89b7a6603feacfe0daa254595e5e15"
+        ],
+        "netbsd_arm64": [
+          "go1.27.5.netbsd-arm64.tar.gz",
+          "e6d02f7457de25775bac973b88e16b2bce65028db150d2ffc14312d068a8d8cc"
+        ],
+        "openbsd_386": [
+          "go1.27.5.openbsd-386.tar.gz",
+          "ae9a923ec247638a8d5c6a7afbd7a04f30816b8d7f2778bbcf0deab7a06e96c1"
+        ],
+        "openbsd_amd64": [
+          "go1.27.5.openbsd-amd64.tar.gz",
+          "5232f04604393d07e1935d9cfc4a501e01b24cf622a01a200e3e768714859d30"
+        ],
+        "openbsd_arm": [
+          "go1.27.5.openbsd-arm.tar.gz",
+          "5f8ce9e1bbac33c664a5f08557124c4971fcfa9c6262e9496bd03f508dec6344"
+        ],
+        "openbsd_arm64": [
+          "go1.27.5.openbsd-arm64.tar.gz",
+          "5fb52ce3b0d120a9ac9ffdab7983eb36bd55b223ce7c40b8b874839941138e49"
+        ],
+        "openbsd_ppc64": [
+          "go1.27.5.openbsd-ppc64.tar.gz",
+          "ad448586e4642c333c16fd36c1a88419a772e834ef1559a07bcfefc9ccbf5e27"
+        ],
+        "openbsd_riscv64": [
+          "go1.27.5.openbsd-riscv64.tar.gz",
+          "3f28ea19e9889688740eff7242dcfb847a0e9ca5339e7ae9c6320271fe49638b"
+        ],
+        "plan9_386": [
+          "go1.27.5.plan9-386.tar.gz",
+          "9279a35b74baefdde5a4057a7d5e2633f664fe227079f91e0ed819bf13f0a968"
+        ],
+        "plan9_amd64": [
+          "go1.27.5.plan9-amd64.tar.gz",
+          "4e68221ac2e0e83fef074519599b887984846bcb774f2c60cf97bfd2e8fe6c6a"
+        ],
+        "plan9_arm": [
+          "go1.27.5.plan9-arm.tar.gz",
+          "d712d37204797344572ec2dda916dc2c58dd672c34eee0765c73210d26128195"
+        ],
+        "solaris_amd64": [
+          "go1.27.5.solaris-amd64.tar.gz",
+          "23819e5fe8916ba9708985708a89f28fe9187e22af4cb9c4fe1687e3bda64598"
+        ],
+        "windows_386": [
+          "go1.27.5.windows-386.zip",
+          "7c9012d8203902d3298d1a9ec9a619a25c49fd98721fdd2fe5e657cfd72684aa"
+        ],
+        "windows_amd64": [
+          "go1.27.5.windows-amd64.zip",
+          "d32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847"
+        ],
+        "windows_arm64": [
+          "go1.27.5.windows-arm64.zip",
+          "b7e41817ec8dac63a69df507c489b0ea4d958e7fd14fd16e2cf3656b14abf2ef"
         ]
       }
     },

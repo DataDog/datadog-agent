@@ -92,7 +92,7 @@ class TestGoBuild(unittest.TestCase):
             "-trimpath",
             "main.go",
             capture_stderr=False,
-            env={"CGO_ENABLED": "0", "GOEXPERIMENT": "ms_nocgo_opensslcrypto"},
+            env={"CGO_ENABLED": "0"},
             fips_backend=FipsBackend.msgo,
         )
 

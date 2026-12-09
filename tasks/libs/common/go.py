@@ -219,8 +219,6 @@ def go_build(
 
     if fips_backend == FipsBackend.boringcrypto:
         env = env | {"GOEXPERIMENT": "boringcrypto"}
-    elif fips_backend == FipsBackend.msgo and target_os == "linux":
-        env = env | {"GOEXPERIMENT": "ms_nocgo_opensslcrypto"}  # TODO(agent-build): remove with Go 1.27
 
     if with_bazel:
         stderr = bazel(
