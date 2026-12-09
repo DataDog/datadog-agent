@@ -129,7 +129,8 @@ func LoadFallingBack(c *config.Config, name string, load func() (*ddebpf.Manager
 	m, closeFn, retryErr := load()
 	if retryErr != nil {
 		c.EnableQUICTLSTags = true
-		return nil, nil, fmt.Errorf("%w (with QUIC TLS tags: %w)", retryErr, err)
+		// the first error isn't wrapped: a verifier rejection of the QUIC program would stop the next fallback
+		return nil, nil, fmt.Errorf("%w (with QUIC TLS tags: %v)", retryErr, err)
 	}
 	return m, closeFn, nil
 }

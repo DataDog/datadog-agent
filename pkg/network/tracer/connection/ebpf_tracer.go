@@ -541,7 +541,11 @@ func (t *ebpfTracer) Start(callback func(*network.ConnectionStats)) (err error) 
 		if classifierAttachENOMEM(t.m.Manager) {
 			// Attaching a socket filter charges the program's size after verification (and JIT constant blinding,
 			// if net.core.bpf_jit_harden is set) against net.core.optmem_max, and fails with ENOMEM if it doesn't fit.
-			return fmt.Errorf("could not start ebpf manager: %w: not enough memory to attach protocol classification ebpf socket filter. please consider raising the limit via sysctl -w net.core.optmem_max=<LIMIT>, or disabling protocol classification (network_config.enable_protocol_classification: false / DD_ENABLE_PROTOCOL_CLASSIFICATION=false)", err)
+			var quicHint string
+			if t.config.EnableQUICTLSTags {
+				quicHint = ". QUIC TLS tags add to the socket filter's size, so disabling them (network_config.enable_quic_tls_tags: false) may also help"
+			}
+			return fmt.Errorf("could not start ebpf manager: %w: not enough memory to attach protocol classification ebpf socket filter. please consider raising the limit via sysctl -w net.core.optmem_max=<LIMIT>, or disabling protocol classification (network_config.enable_protocol_classification: false / DD_ENABLE_PROTOCOL_CLASSIFICATION=false)%s", err, quicHint)
 		}
 		return fmt.Errorf("could not start ebpf manager: %s", err)
 	}

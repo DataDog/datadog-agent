@@ -22,8 +22,8 @@ type flow struct {
 	// a client Initial on a new connection ID was tried as following a Retry; only one is, since each costs a key
 	// derivation
 	retryTried bool
-	// server Initials that didn't decrypt before a Retry was read, since they may follow it
-	stash      [][]byte
+	// Initials that didn't decrypt before a Retry was read, since they may follow it
+	stash      []stashed
 	stashBytes int
 	failed     bool                       // a stream can't hold the hello it should start with
 	keys       map[uint32][2]*initialKeys // client and server keys for each version seen
@@ -31,9 +31,15 @@ type flow struct {
 	server     cryptoStream
 	tags       tls.Tags
 	sawClient  bool
+	sawServer  bool
 	decrypted  bool // a client Initial decrypted with keys from its own connection ID
 	started    time.Time
 	lastSeen   time.Time
+}
+
+type stashed struct {
+	fromClient bool
+	packet     []byte
 }
 
 // heldDatagrams are server datagrams read before the client Initial that starts their flow.
@@ -71,7 +77,9 @@ const (
 	maxHeldDatagrams = 4
 	maxHeldBytes     = 16 << 10
 	heldIdle         = time.Second
-	maxStashed       = 2
+	// a Retry's flow may need a post-quantum ClientHello's two Initials and the server's
+	maxStashed    = 4
+	maxStashBytes = 6 << 10
 )
 
 // A finished flow's key is remembered briefly, so copies of its datagrams read after it finished don't start it again:
@@ -99,7 +107,7 @@ func NewTracker[K comparable](maxFlows int, idle time.Duration) *Tracker[K] {
 		held:     make(map[K]*heldDatagrams),
 		finished: make(map[K]time.Time),
 		maxFlows: maxFlows,
-		maxHeld:  max(maxFlows/4, 1),
+		maxHeld:  max(maxFlows/8, 1),
 		idle:     idle,
 	}
 }
@@ -184,7 +192,7 @@ func (t *Tracker[K]) Datagram(key K, fromClient bool, payload []byte, now time.T
 		stash := f.stash
 		f.stash = nil
 		for _, p := range stash {
-			if _, err := h.parse(p); err == nil && f.packet(false, h, &res, &t.scratch) {
+			if _, err := h.parse(p.packet); err == nil && f.packet(p.fromClient, h, &res, &t.scratch) {
 				res.Done = true
 				break
 			}
@@ -212,7 +220,8 @@ func (t *Tracker[K]) feed(f *flow, fromClient bool, rest []byte, res *Result) {
 			res.Done = true
 			return
 		}
-		if f.failed || n == maxPacketsPerDatagram || len(rest) == 0 || rest[0]&0x80 == 0 {
+		// a client datagram's coalesced Initials share its first one's keys, so one that didn't start the flow is junk
+		if f.failed || (fromClient && !f.decrypted) || n == maxPacketsPerDatagram || len(rest) == 0 || rest[0]&0x80 == 0 {
 			return
 		}
 		var err error
@@ -238,6 +247,12 @@ func (t *Tracker[K]) hold(key K, payload []byte, now time.Time) {
 	}
 	if len(held.datagrams) == maxHeldDatagrams || held.bytes+len(payload) > maxHeldBytes {
 		return
+	}
+	// loopback and veth deliver a datagram more than once
+	for _, d := range held.datagrams {
+		if bytes.Equal(d, payload) {
+			return
+		}
 	}
 	held.datagrams = append(held.datagrams, bytes.Clone(payload))
 	held.bytes += len(payload)
@@ -295,7 +310,7 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result, sc *scratch) 
 	switch h.typ {
 	case packetRetry:
 		// only one Retry is allowed, and none once the server has sent its Initial (RFC 9000 Section 17.2.5.2)
-		if !fromClient && f.keyed && !f.retried && f.tags.ChosenVersion == 0 && retryAuthentic(h.version, f.keyDCID, h.packet) {
+		if !fromClient && f.keyed && !f.retried && !f.sawServer && retryAuthentic(h.version, f.keyDCID, h.packet) {
 			f.rekey(h.scid)
 		}
 		return false
@@ -313,9 +328,9 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result, sc *scratch) 
 	}
 	// A client Initial with a token on a new connection ID may follow a Retry read later, or carry a NEW_TOKEN token
 	// on the DCID the server chose, which keeps the keys.
-	afterRetry := fromClient && !f.retried && !f.retryTried && len(h.token) > 0 && !bytes.Equal(h.dcid, f.keyDCID)
+	afterRetry := fromClient && f.decrypted && !f.retried && !f.retryTried && len(h.token) > 0 && !bytes.Equal(h.dcid, f.keyDCID)
 	// a side whose hello was read needs no more decrypting, and its stream was dropped
-	if (fromClient && f.sawClient && !afterRetry) || (!fromClient && f.tags.ChosenVersion != 0) {
+	if (fromClient && f.sawClient && !afterRetry) || (!fromClient && f.sawServer) {
 		return false
 	}
 
@@ -334,10 +349,8 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result, sc *scratch) 
 	}
 	payload, err := h.decryptInto(sc, k)
 	if err != nil {
-		if !fromClient && !f.retried {
-			f.stashPacket(h.packet)
-		}
 		if !afterRetry {
+			f.stashPacket(fromClient, h.packet)
 			return false
 		}
 		f.retryTried = true
@@ -346,6 +359,7 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result, sc *scratch) 
 			return false
 		}
 		if payload, err = h.decryptInto(sc, c); err != nil {
+			f.stashPacket(fromClient, h.packet)
 			return false
 		}
 		f.rekey(h.dcid)
@@ -379,7 +393,7 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result, sc *scratch) 
 			f.tags.OfferedVersions = offeredVersions(ch.offeredVersions)
 			res.Updated = true
 			// the ServerHello may have been read first
-			return f.tags.ChosenVersion != 0
+			return f.sawServer
 		}
 		return false
 	}
@@ -397,6 +411,7 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result, sc *scratch) 
 		if err != nil || sh.isHRR {
 			continue
 		}
+		f.sawServer = true
 		f.tags.ChosenVersion = sh.version
 		f.tags.CipherSuite = sh.cipher
 		f.tags.KeyExchangeGroup = sh.group
@@ -408,11 +423,17 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result, sc *scratch) 
 	return false
 }
 
-func (f *flow) stashPacket(p []byte) {
-	if len(f.stash) == maxStashed || f.stashBytes+len(p) > maxServerStream {
+// stashPacket keeps an Initial that didn't decrypt until a Retry is read, once the flow started.
+func (f *flow) stashPacket(fromClient bool, p []byte) {
+	if f.retried || !f.decrypted || len(f.stash) == maxStashed || f.stashBytes+len(p) > maxStashBytes {
 		return
 	}
-	f.stash = append(f.stash, bytes.Clone(p))
+	for _, s := range f.stash {
+		if bytes.Equal(s.packet, p) {
+			return
+		}
+	}
+	f.stash = append(f.stash, stashed{fromClient: fromClient, packet: bytes.Clone(p)})
 	f.stashBytes += len(p)
 }
 

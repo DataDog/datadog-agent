@@ -300,6 +300,45 @@ func TestTrackerIgnoresEarlyNonInitial(t *testing.T) {
 	require.Equal(t, Result{}, tr.Datagram(flowKey{"a", "b"}, true, zeroRTT, time.Now()))
 }
 
+// Client Initials that follow a Retry read later are kept until it is, even once a decoy used up the one try at
+// rekeying from a client Initial.
+func TestTrackerStashesClientInitialsBeforeRetry(t *testing.T) {
+	odcid, cscid, rscid, sscid := []byte{1, 2, 3, 4, 5, 6, 7, 8}, []byte{7, 7}, []byte{0xaa, 0xbb, 0xcc, 0xdd}, []byte{5, 5, 5, 5}
+	ch, sh := handshakeInitials(t, nil, nil)
+	ck, _, err := deriveInitialKeys(versionV1, odcid)
+	require.NoError(t, err)
+	ck2, sk2, err := deriveInitialKeys(versionV1, rscid)
+	require.NoError(t, err)
+	token := []byte("retry-token")
+	tr := NewTracker[flowKey](16, time.Minute)
+	key := flowKey{"client", "server"}
+	now := time.Now()
+
+	require.True(t, tr.Datagram(key, true, sealPacket(versionV1, ck, odcid, cscid, nil, 0, encodeCryptoFrame(0, ch[:len(ch)/2]), minClientInitial), now).Started)
+	// a later client Initial, already on the server's connection ID, is read before the Retry
+	tr.Datagram(key, true, sealPacket(versionV1, ck2, sscid, cscid, token, 2, encodeCryptoFrame(0, ch), minClientInitial), now)
+	tr.Datagram(key, true, sealPacket(versionV1, ck2, rscid, cscid, token, 1, encodeCryptoFrame(0, ch), minClientInitial), now)
+	tr.Datagram(key, false, sealPacket(versionV1, sk2, cscid, sscid, nil, 0, encodeCryptoFrame(0, sh), 0), now)
+	res := tr.Datagram(key, false, retryPacket(versionV1, odcid, cscid, rscid, token), now)
+	require.True(t, res.Done)
+	require.Equal(t, tls.OfferedTLSVersion13, res.Tags.OfferedVersions&tls.OfferedTLSVersion13)
+}
+
+// A start datagram of coalesced junk Initials stops at the first that doesn't decrypt.
+func TestTrackerRejectsJunkStartCheaply(t *testing.T) {
+	var junk []byte
+	for i := range maxPacketsPerDatagram {
+		p := []byte{0xc0, 0, 0, 0, 1, 8, byte(i), 2, 3, 4, 5, 6, 7, 8, 0, 1, 't', 0x40, 24}
+		junk = append(junk, append(p, make([]byte, 24)...)...)
+	}
+	junk = append(junk, make([]byte, minClientInitial)...)
+	tr := NewTracker[flowKey](16, time.Minute)
+	allocs := testing.AllocsPerRun(10, func() {
+		require.True(t, tr.Datagram(flowKey{"a", "b"}, true, junk, time.Now()).Rejected)
+	})
+	require.Less(t, allocs, 150.0, "one key derivation costs about 90 allocations")
+}
+
 // Copies of a finished flow's datagrams, as from the other interfaces a datagram crosses, don't start it again.
 func TestTrackerIgnoresFinishedCopies(t *testing.T) {
 	dcid, scid := []byte{1, 2, 3, 4, 5, 6, 7, 8}, []byte{9, 9, 9, 9}
@@ -372,8 +411,11 @@ func TestTrackerBoundsHeldDatagrams(t *testing.T) {
 	tr := NewTracker[int](16, time.Minute)
 	now := time.Now()
 	d := append([]byte{0xc0}, make([]byte, 1199)...)
-	for range 2 * maxHeldDatagrams {
-		tr.Datagram(0, false, d, now)
+	tr.Datagram(0, false, d, now)
+	tr.Datagram(0, false, d, now)
+	require.Len(t, tr.held[0].datagrams, 1, "a copy of a held datagram isn't held again")
+	for i := range 2 * maxHeldDatagrams {
+		tr.Datagram(0, false, append([]byte{0xc0, byte(i + 1)}, make([]byte, 1198)...), now)
 	}
 	require.Len(t, tr.held[0].datagrams, maxHeldDatagrams)
 	tr.Datagram(1, false, append([]byte{0xc0}, make([]byte, maxHeldBytes)...), now)
@@ -390,6 +432,15 @@ func TestTrackerBoundsHeldDatagrams(t *testing.T) {
 
 	tr.Expire(now.Add(time.Minute))
 	require.Empty(t, tr.held)
+}
+
+// A stream's buffer grows no larger than its limit.
+func TestCryptoStreamGrowthBounded(t *testing.T) {
+	var s cryptoStream
+	for off := 0; off < maxCryptoStream-100; off += 100 {
+		s.add([]cryptoFrame{{offset: uint64(off), data: make([]byte, 100)}}, maxCryptoStream)
+	}
+	require.LessOrEqual(t, cap(s.buf), maxCryptoStream)
 }
 
 // CRYPTO frames at far offsets only cost the bytes they carry.

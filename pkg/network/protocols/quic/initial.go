@@ -393,7 +393,7 @@ func (s *cryptoStream) add(frames []cryptoFrame, limit int) {
 			data = data[:uint64(limit)-f.offset]
 		}
 		if f.offset <= uint64(len(s.buf)) {
-			s.extend(f.offset, data)
+			s.extend(f.offset, data, limit)
 			continue
 		}
 		if len(s.pending) >= maxPendingFrames || len(s.buf)+s.held+len(data) > limit {
@@ -406,17 +406,26 @@ func (s *cryptoStream) add(frames []cryptoFrame, limit int) {
 	// pending is sorted, so the frames a filled gap lets through are at its front
 	n := 0
 	for ; n < len(s.pending) && s.pending[n].offset <= uint64(len(s.buf)); n++ {
-		s.extend(s.pending[n].offset, s.pending[n].data)
+		s.extend(s.pending[n].offset, s.pending[n].data, limit)
 		s.held -= len(s.pending[n].data)
 	}
 	s.pending = s.pending[n:]
 }
 
 // extend appends the part of data, which starts at offset, that lies past the contiguous bytes.
-func (s *cryptoStream) extend(offset uint64, data []byte) {
-	if skip := uint64(len(s.buf)) - offset; skip < uint64(len(data)) {
-		s.buf = append(s.buf, data[skip:]...)
+// The buffer grows no larger than limit, which add keeps the stream within.
+func (s *cryptoStream) extend(offset uint64, data []byte, limit int) {
+	skip := uint64(len(s.buf)) - offset
+	if skip >= uint64(len(data)) {
+		return
 	}
+	data = data[skip:]
+	if n := len(s.buf) + len(data); n > cap(s.buf) {
+		grown := make([]byte, len(s.buf), min(max(2*cap(s.buf), n), max(limit, n)))
+		copy(grown, s.buf)
+		s.buf = grown
+	}
+	s.buf = append(s.buf, data...)
 }
 
 // hopeless reports whether the stream can't start with a complete message of type want: a direction's first Initial
