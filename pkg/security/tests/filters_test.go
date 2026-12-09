@@ -266,6 +266,58 @@ func TestFilterOpenBasenameSuffixApprover(t *testing.T) {
 	}
 }
 
+func TestFilterOpenExtensionApprover(t *testing.T) {
+	SkipIfNotAvailable(t)
+
+	// without the leading dot, which the rule comparison adds
+	rule := &rules.RuleDefinition{
+		ID:         "test_rule",
+		Expression: `open.file.extension == "yaml"`,
+	}
+
+	test, err := newTestModule(t, nil, []*rules.RuleDefinition{rule}, withDynamicOpts(dynamicTestOpts{disableBundledRules: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer test.CloseTest()
+
+	var fd1, fd2 int
+	var testFile1, testFile2 string
+
+	testFile1, _, err = test.Path("test-oea-1.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(testFile1)
+
+	if err := waitForOpenProbeEvent(test, func() error {
+		fd1, err = openTestFile(test, testFile1, syscall.O_CREAT)
+		if err != nil {
+			return err
+		}
+		return syscall.Close(fd1)
+	}, testFile1); err != nil {
+		t.Fatal(err)
+	}
+
+	testFile2, _, err = test.Path("test-oea-2.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(testFile2)
+
+	err = waitForOpenProbeEvent(test, func() error {
+		fd2, err = openTestFile(test, testFile2, syscall.O_CREAT)
+		if err != nil {
+			return err
+		}
+		return syscall.Close(fd2)
+	}, testFile2)
+	if _, ok := err.(ErrTimeout); !ok {
+		t.Fatalf("shouldn't get an event: %v", err)
+	}
+}
+
 func TestFilterOpenParentBasenameApprover(t *testing.T) {
 	SkipIfNotAvailable(t)
 
@@ -989,6 +1041,144 @@ func TestFilterOpenGrandParentDiscarder(t *testing.T) {
 	SkipIfNotAvailable(t)
 
 	testFilterOpenParentDiscarder(t, "grandparent", "parent")
+}
+
+func testFilterDiscarderApplied(t *testing.T, test *testModule, eventType model.EventType, testFile string, action func() error) {
+	pathField := eventType.String() + ".file.path"
+
+	if err := test.GetEventDiscarder(t, action, func(event eval.Event, _ eval.Field, discarderEventType eval.EventType) bool {
+		if event == nil || discarderEventType != eventType.String() {
+			return false
+		}
+		v, _ := event.GetFieldValue(pathField)
+		return v == testFile
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// a reused inode ignores new discarders for probe.DiscardRetention after an unlink, and user space pushes them again on each event
+	assert.Eventually(t, func() bool {
+		_, discarded := waitForProbeEvent(test, action, eventType, eventKeyValueFilter{key: pathField, value: testFile}).(ErrTimeout)
+		return discarded
+	}, probe.DiscardRetention+2*getEventTimeout, time.Second, "shouldn't get an event")
+}
+
+// TestFilterDiscarderBeforeApproval checks that the kernel applies the discarders of the event types whose path is
+// resolved before their approvers run, or that have no approver.
+func TestFilterDiscarderBeforeApproval(t *testing.T) {
+	SkipIfNotAvailable(t)
+
+	ruleDefs := []*rules.RuleDefinition{
+		{
+			ID:         "test_rule_setxattr",
+			Expression: `setxattr.file.path == "{{.Root}}/test-dba-match"`,
+		},
+		{
+			ID:         "test_rule_removexattr",
+			Expression: `removexattr.file.path == "{{.Root}}/test-dba-match"`,
+		},
+		{
+			// neither a basename nor a parent basename approver, so that the events below reach user space through the flags approvers
+			ID:         "test_rule_mmap",
+			Expression: `mmap.file.path =~ "/**/*-no-approver-*" && mmap.flags & MAP_POPULATE > 0`,
+		},
+		{
+			ID:         "test_rule_splice",
+			Expression: `splice.file.path =~ "/**/*-no-approver-*" && splice.pipe_entry_flag & PIPE_BUF_FLAG_CAN_MERGE > 0`,
+		},
+	}
+
+	// tmpfs only supports user xattrs on recent kernels
+	testDrive, err := newTestDrive(t, "xfs", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testDrive.Close()
+
+	test, err := newTestModule(t, nil, ruleDefs, withDynamicOpts(dynamicTestOpts{testDir: testDrive.Root(), disableBundledRules: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer test.CloseTest()
+
+	// files are kept until the drive is released, so that no inode gets reused, and retained, during the test
+	createTestFile := func(t *testing.T, name string, content []byte) string {
+		testFile, _, err := test.Path(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(testFile, content, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return testFile
+	}
+
+	t.Run("setxattr", func(t *testing.T) {
+		testFile := createTestFile(t, "test-dba-setxattr", nil)
+
+		testFilterDiscarderApplied(t, test, model.FileSetXAttrEventType, testFile, func() error {
+			return unix.Setxattr(testFile, "user.test_xattr", []byte("value"), 0)
+		})
+	})
+
+	t.Run("removexattr", func(t *testing.T) {
+		testFile := createTestFile(t, "test-dba-removexattr", nil)
+
+		testFilterDiscarderApplied(t, test, model.FileRemoveXAttrEventType, testFile, func() error {
+			if err := unix.Setxattr(testFile, "user.test_xattr", []byte("value"), 0); err != nil {
+				return err
+			}
+			return unix.Removexattr(testFile, "user.test_xattr")
+		})
+	})
+
+	t.Run("mmap", func(t *testing.T) {
+		testFile := createTestFile(t, "test-dba-mmap", make([]byte, os.Getpagesize()))
+
+		testFilterDiscarderApplied(t, test, model.MMapEventType, testFile, func() error {
+			f, err := os.Open(testFile)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+
+			data, err := unix.Mmap(int(f.Fd()), 0, os.Getpagesize(), unix.PROT_READ, unix.MAP_SHARED|unix.MAP_POPULATE)
+			if err != nil {
+				return err
+			}
+			return unix.Munmap(data)
+		})
+	})
+
+	t.Run("splice", func(t *testing.T) {
+		checkKernelCompatibility(t, "PIPE_BUF_FLAG_CAN_MERGE needs Linux 5.8", func(kv *kernel.Version) bool {
+			return kv.Code < kernel.Kernel5_8
+		})
+
+		testFile := createTestFile(t, "test-dba-splice", []byte("splice me\n"))
+
+		testFilterDiscarderApplied(t, test, model.SpliceEventType, testFile, func() error {
+			fd, err := unix.Open(testFile, unix.O_RDONLY, 0)
+			if err != nil {
+				return err
+			}
+			defer unix.Close(fd)
+
+			var p [2]int
+			if err := unix.Pipe(p[:]); err != nil {
+				return err
+			}
+			defer unix.Close(p[0])
+			defer unix.Close(p[1])
+
+			// the buffer of a pipe write can merge, which is what the entry flag approver matches
+			if _, err := unix.Write(p[1], []byte{0}); err != nil {
+				return err
+			}
+			_, err = unix.Splice(fd, nil, p[1], nil, 10, 0)
+			return err
+		})
+	})
 }
 
 func runAUIDTest(t *testing.T, test *testModule, goSyscallTester string, eventType model.EventType, field eval.Field, path string, auidOK, auidKO string) {
@@ -2003,7 +2193,7 @@ func TestFilterBpfCmd(t *testing.T) {
 		assertTriggeredRule(t, rule, "test_bpf_map_create")
 	}, "test_bpf_map_create")
 
-	err = test.GetProbeEvent(func() error {
+	err = test.GetProbeEvent(t.Context(), func() error {
 		if m.Update(uint32(0), uint32(1), ebpf.UpdateAny) != nil {
 			return err
 		}
@@ -2113,7 +2303,7 @@ func TestFilterConnectAddrFamily(t *testing.T) {
 
 	go listener.Accept()
 
-	err = test.GetProbeEvent(func() error {
+	err = test.GetProbeEvent(t.Context(), func() error {
 		return runSyscallTesterFunc(
 			t.Context(),
 			t,
@@ -2180,7 +2370,7 @@ func TestFilterBindAddrFamily(t *testing.T) {
 		assert.False(t, event.IsSavedByActivityDumps(), "matching bind should be approved by port approver, not sampler")
 	}, "test_bind")
 
-	err = test.GetProbeEvent(func() error {
+	err = test.GetProbeEvent(t.Context(), func() error {
 		if err := runSyscallTesterFunc(
 			t.Context(),
 			t,
@@ -2258,7 +2448,7 @@ func TestAuidDiscarder(t *testing.T) {
 
 	// 1. send first event not matching the rule to create a discarder.
 	// it's expected that we receive the event
-	err = test.GetProbeEvent(func() error {
+	err = test.GetProbeEvent(t.Context(), func() error {
 		fd, err := openTestFile(test, testFile, syscall.O_CREAT|syscall.O_RDONLY)
 		if err != nil {
 			return err
@@ -2277,7 +2467,7 @@ func TestAuidDiscarder(t *testing.T) {
 	}
 
 	// 2. Re-open testFile : event should be discarded now
-	err = test.GetProbeEvent(func() error {
+	err = test.GetProbeEvent(t.Context(), func() error {
 		fd, err := openTestFile(test, testFile, syscall.O_RDONLY)
 		if err != nil {
 			return err

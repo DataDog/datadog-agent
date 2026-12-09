@@ -213,8 +213,11 @@ upload_sysprobe_tests_arm64:
   before_script:
     - !reference [.kmt_run_tests, before_script]
     - |
-      # Quarantine only the environments affected by the OOMs in PR #61068.
       # The test runner forwards job_env.txt to the test binaries.
+      if [ "$TEST_SET" = "no_usm" ]; then
+        echo "DD_TEST_DOWNLOAD_KERNEL_HEADERS=1" >> "$DD_AGENT_TESTING_DIR/job_env.txt"
+      fi
+      # Quarantine only the environments affected by the OOMs in PR #61068.
       if [ "$ARCH" = "arm64" ] && [ "$TEST_SET" = "no_usm" ]; then
         case "$TAG" in
           centos_7.9|centos_8)

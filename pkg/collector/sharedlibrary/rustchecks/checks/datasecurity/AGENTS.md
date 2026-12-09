@@ -23,8 +23,10 @@ the Agent callbacks in `AgentCheck`. One run goes through these files:
 
 `src/backend/` is where database integrations live. To support another database (for example
 MySQL), add `src/backend/<db>.rs` implementing `ScanEngine`, declare an `engine-<db>` feature in
-`[features]` of `Cargo.toml`, and register the engine in `engines()` behind that feature. The
-section below says when the feature goes into `default` and `_FEATURES`.
+`[features]` of `Cargo.toml`, and register the engine in `engines()` behind that feature. The engine
+applies its own default port when `connection.port` is unset. In `src/result.rs`, add one arm + one
+method: a `"<db>" => <db>_table(..)` arm in `build_sds_result` and the `<db>_table` builder next to
+`postgres_table`. The section below says when the feature goes into `default` and `_FEATURES`.
 
 ### New database engine and its feature flag
 
