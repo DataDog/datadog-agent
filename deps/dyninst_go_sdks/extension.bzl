@@ -1,13 +1,27 @@
-"""Derive the dyninst fixture matrix and its SDK repositories from one manifest."""
+"""Derive the dyninst fixture matrix and pinned SDK downloads from one manifest."""
 
-load("@rules_go//go:deps.bzl", "go_download_sdk")
+# As in //bazel/rules/msgo:extension.bzl, only download SDKs; do not register
+# Agent Go toolchains or create unused toolchain repositories.
+load("@rules_go//go/private:sdk.bzl", "fetch_sdks_by_version", "go_download_sdk_rule")  # buildifier: disable=bzl-visibility
+load(":toolchains.bzl", "parse_toolchains", "select_toolchains")
 
 _MANIFEST = Label("//pkg/dyninst/testprogs:toolchains.json")
-_ARCHS = ["amd64", "arm64"]
+_HOST_PLATFORMS = ["linux_amd64", "linux_arm64", "darwin_amd64", "darwin_arm64"]
 
 def _matrix_repo_impl(rctx):
     # The SDK repos and this hub share the extension's repository mapping.
     aliases = ["package(default_visibility = [\"//visibility:public\"])\n"]
+    for platform in _HOST_PLATFORMS:
+        goos, goarch = platform.split("_")
+        aliases.append("""config_setting(
+    name = {name},
+    constraint_values = [{os}, {cpu}],
+)
+""".format(
+            name = repr(platform),
+            os = repr("@platforms//os:" + ("macos" if goos == "darwin" else goos)),
+            cpu = repr("@platforms//cpu:" + ("aarch64" if goarch == "arm64" else "x86_64")),
+        ))
     toolchains = []
     for version in rctx.attr.versions:
         key = version.replace(".", "_")
@@ -18,52 +32,64 @@ def _matrix_repo_impl(rctx):
             files = repr(":" + key + "_files"),
         ))
         for suffix, target in [("bin", "bin/go"), ("files", "files")]:
+            actual = {
+                ":" + platform: "@dyninst_go_sdk_{}_{}//:{}".format(key, platform, target)
+                for platform in _HOST_PLATFORMS
+            }
             aliases.append("""alias(
     name = {name},
-    actual = select({{
-        "@platforms//cpu:aarch64": "@dyninst_go_sdk_{key}_linux_arm64//:{target}",
-        "@platforms//cpu:x86_64": "@dyninst_go_sdk_{key}_linux_amd64//:{target}",
-    }}, no_match_error = "dyninst Go SDKs require Linux x86_64 or arm64"),
+    actual = select({actual}, no_match_error = "dyninst Go SDKs require Linux or macOS on x86_64 or arm64"),
     tags = ["manual"],
-    target_compatible_with = ["@platforms//os:linux"],
 )
-""".format(name = repr(key + "_" + suffix), key = key, target = target))
+""".format(name = repr(key + "_" + suffix), actual = repr(actual)))
+    aliases.append("exports_files([\"toolchains.json\"])\n")
     rctx.file("BUILD.bazel", "\n".join(aliases))
     rctx.file("toolchains.bzl", "TOOLCHAINS = [\n    " + ",\n    ".join(toolchains) + ",\n]\n")
+    rctx.file("toolchains.json", rctx.attr.manifest)
 
 _matrix_repo = repository_rule(
     implementation = _matrix_repo_impl,
-    attrs = {"versions": attr.string_list(mandatory = True)},
+    attrs = {
+        "manifest": attr.string(mandatory = True),
+        "versions": attr.string_list(mandatory = True),
+    },
 )
 
 def _dyninst_go_sdks_impl(mctx):
-    entries = json.decode(mctx.read(_MANIFEST))
-    versions = []
-    seen = {}
-    for entry in entries:
-        version = entry["version"]
-        if not version.startswith("go1.") or version in seen:
-            fail("Invalid or duplicate dyninst toolchain: " + version)
-        seen[version] = True
-        if not entry["default"]:
-            continue
-        versions.append(version)
+    manifest = mctx.read(_MANIFEST)
+    entries = parse_toolchains(manifest)
+    versions = select_toolchains(entries, mctx.getenv("DYNINST_GO_TOOLCHAINS", ""))
+
+    # Facts lock the exact archives, not just version names. Retain previously
+    # pinned versions when experimenting with --repo_env=DYNINST_GO_TOOLCHAINS.
+    facts = dict(mctx.facts.get("sdks", {}))
+    release_metadata = None
+    for version in versions:
+        sdks = facts.get(version)
+        if sdks == None:
+            if release_metadata == None:
+                release_metadata = fetch_sdks_by_version(mctx)
+            available = release_metadata.get(version.removeprefix("go"), {})
+            if any([platform not in available for platform in _HOST_PLATFORMS]):
+                fail("Missing dyninst Go SDK archives for " + version)
+            sdks = {platform: available[platform] for platform in _HOST_PLATFORMS}
+            facts[version] = sdks
         key = version.replace(".", "_")
-        for arch in _ARCHS:
-            go_download_sdk(
-                name = "dyninst_go_sdk_{}_linux_{}".format(key, arch),
-                goarch = arch,
-                goos = "linux",
-                register_toolchains = False,
+        for platform in _HOST_PLATFORMS:
+            goos, goarch = platform.split("_")
+            go_download_sdk_rule(
+                name = "dyninst_go_sdk_{}_{}".format(key, platform),
+                goarch = goarch,
+                goos = goos,
+                sdks = sdks,
                 version = version.removeprefix("go"),
             )
-    if not versions:
-        fail("The dyninst default toolchain matrix must not be empty")
-    _matrix_repo(name = "dyninst_go_sdks", versions = versions)
+    _matrix_repo(name = "dyninst_go_sdks", manifest = manifest, versions = versions)
     return mctx.extension_metadata(
         root_module_direct_deps = ["dyninst_go_sdks"],
         root_module_direct_dev_deps = [],
         reproducible = True,
+        facts = {"sdks": facts},
     )
 
 dyninst_go_sdks = module_extension(implementation = _dyninst_go_sdks_impl)

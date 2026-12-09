@@ -10,9 +10,7 @@ package testprogs
 import (
 	_ "embed"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"go/version"
 )
 
 //go:embed toolchains.json
@@ -26,35 +24,14 @@ type Toolchain struct {
 	ModuleMetadata string `json:"module_metadata"`
 }
 
-// Toolchains returns the matrix shared with the Invoke and Bazel fixture builders.
+// Toolchains returns the matrix shared with the Bazel fixture builder.
 // Non-default entries are optional fixtures for focused compatibility tests.
+// The Bazel SDK extension validates the schema; this package depends on its
+// validated manifest so even focused Go test builds run that validation.
 func Toolchains() ([]Toolchain, error) {
-	return parseToolchains(toolchainsJSON)
-}
-
-func parseToolchains(data []byte) ([]Toolchain, error) {
 	var entries []Toolchain
-	if err := json.Unmarshal(data, &entries); err != nil {
+	if err := json.Unmarshal(toolchainsJSON, &entries); err != nil {
 		return nil, fmt.Errorf("parsing dyninst toolchains: %w", err)
-	}
-	seen := make(map[string]bool)
-	var haveDefault, haveMetadata bool
-	for _, entry := range entries {
-		if !version.IsValid(entry.Version) || seen[entry.Version] {
-			return nil, fmt.Errorf("invalid or duplicate dyninst toolchain: %q", entry.Version)
-		}
-		seen[entry.Version] = true
-		haveDefault = haveDefault || entry.Default
-		switch entry.ModuleMetadata {
-		case "":
-		case "optional", "required":
-			haveMetadata = true
-		default:
-			return nil, fmt.Errorf("invalid module_metadata policy for %s: %q", entry.Version, entry.ModuleMetadata)
-		}
-	}
-	if !haveDefault || !haveMetadata {
-		return nil, errors.New("dyninst toolchains must include default and module-metadata entries")
 	}
 	return entries, nil
 }

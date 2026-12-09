@@ -122,6 +122,7 @@ def dyninst_testprogs_binaries(
     generated_targets = []
     for prog, srcs in sorted(progs.items()):
         modcache = gomodcache_tar if prog in gomodcache_progs else None
+        program_targets = []
         for arch in _ARCHS:
             for tc in _TOOLCHAINS:
                 target_name = "{}_{}_{}_{}".format(name, prog, arch, tc.key)
@@ -136,18 +137,29 @@ def dyninst_testprogs_binaries(
                     prog = prog,
                     srcs = srcs,
                     tags = ["manual"],
-                    target_compatible_with = ["@platforms//os:linux"],
                     toolchain_version = tc.version,
                     visibility = ["//visibility:private"],
                 )
-                generated_targets.append(":" + target_name)
+                program_targets.append(":" + target_name)
+        native.filegroup(
+            name = name + "_" + prog,
+            srcs = program_targets,
+            tags = ["manual"],
+            visibility = visibility,
+        )
+        generated_targets.extend(program_targets)
 
+    native.filegroup(
+        name = name + "_files",
+        srcs = generated_targets,
+        tags = ["manual"],
+        visibility = visibility,
+    )
     pkg_files(
         name = name,
         srcs = generated_targets,
         attributes = pkg_attributes(mode = "0755"),
         strip_prefix = strip_prefix.from_pkg(),
         tags = ["manual"],
-        target_compatible_with = ["@platforms//os:linux"],
         visibility = visibility,
     )

@@ -11,9 +11,11 @@ package main
 import (
 	"archive/tar"
 	"compress/gzip"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -78,12 +80,18 @@ func run(goBin, outPath, progsDir, prog, goarch, modcacheTar string) error {
 		}
 	}
 
+	overlay, err := sdkOverlay(absGoroot, workDir)
+	if err != nil {
+		return fmt.Errorf("create SDK overlay: %w", err)
+	}
+
 	cmd := exec.Command(
 		absGoBin,
 		"build",
 		"-C", absProgsDir,
 		"-o", absOut,
 		"-trimpath",
+		"-overlay", overlay,
 		"-buildvcs=false",
 		"-mod=readonly",
 		"-tags", "test,bpf",
@@ -107,6 +115,34 @@ func run(goBin, outPath, progsDir, prog, goarch, modcacheTar string) error {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
+}
+
+// sdkOverlay maps SDK source files to themselves. The Go overlay filesystem
+// stats through symlinks, unlike the older go:embed loader: this lets SDKs such
+// as Go 1.23 read embedded stdlib data staged as Bazel sandbox symlinks, without
+// changing compiler bytes or escaping the declared sandbox inputs.
+func sdkOverlay(goroot, workDir string) (string, error) {
+	replacements := make(map[string]string)
+	if err := filepath.WalkDir(filepath.Join(goroot, "src"), func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() {
+			replacements[path] = path
+		}
+		return nil
+	}); err != nil {
+		return "", err
+	}
+	data, err := json.Marshal(struct{ Replace map[string]string }{Replace: replacements})
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(workDir, "sdk-overlay.json")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return "", err
+	}
+	return path, nil
 }
 
 func extractTarGz(archivePath, destDir string) error {
