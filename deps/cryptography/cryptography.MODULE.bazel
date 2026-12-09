@@ -87,7 +87,7 @@ _CFFI_WHEELS = {
 
 [
     http_file(
-        name = "cryptography_smoke_cffi_" + plat,
+        name = "cryptography_smoke_cffi_{}".format(plat),
         downloaded_file_path = filename,
         sha256 = sha256,
         urls = [url],
