@@ -25,7 +25,6 @@ func NewClusterRoleHandlers(tagger tagger.Component) *ClusterRoleHandlers {
 		Extract: k8sTransformers.ExtractClusterRole,
 		Tags:    func(m *model.ClusterRole) *[]string { return &m.Tags },
 		YAML:    func(m *model.ClusterRole) *[]byte { return &m.Yaml },
-		Entity:  common.ClusterMetadataEntity[*rbacv1.ClusterRole],
 		Message: func(h common.MessageHeader, models []*model.ClusterRole) model.MessageBody {
 			return &model.CollectorClusterRole{
 				ClusterName:  h.ClusterName,
