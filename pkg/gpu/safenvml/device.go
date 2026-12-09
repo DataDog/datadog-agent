@@ -418,19 +418,25 @@ func NewPhysicalDevice(dev nvml.Device) (*PhysicalDevice, error) {
 		// 7g.141gb instance has 132 SMs and 140 GiB and a 1g.35gb instance
 		// has 26 SMs. Take the largest capacity any profile provides, so that
 		// no MIG device reports more memory or cores than the GPU hosting it.
-		profiles, err := device.migInstanceProfiles()
-		if err != nil {
+		// For the same reason, the capacity is never below the total of the
+		// MIG devices, in case the profiles report less (e.g. on vGPU).
+		childrenMemory, childrenCores := device.migChildrenCapacity()
+		profiles, profilesErr := device.migInstanceProfiles()
+		if profilesErr == nil {
+			var multiprocessors, memoryMB uint64
+			for _, info := range profiles {
+				profileMultiprocessors, profileMemoryMB := migProfileCapacity(info)
+				multiprocessors = max(multiprocessors, profileMultiprocessors)
+				memoryMB = max(memoryMB, profileMemoryMB)
+			}
+
+			device.Memory = max(memoryMB*1024*1024, childrenMemory)
+			device.CoreCount = max(int(multiprocessors)*coresPerMultiprocessor(device.Architecture), childrenCores)
+		} else if err := device.fillMIGCapacityWithoutProfiles(profilesErr, childrenMemory, childrenCores); err != nil {
+			// No profile to compute the capacity from, which can happen on
+			// MIG-backed vGPU, and no core count reported by the device either.
 			return nil, err
 		}
-		var multiprocessors, memoryMB uint64
-		for _, info := range profiles {
-			profileMultiprocessors, profileMemoryMB := migProfileCapacity(info)
-			multiprocessors = max(multiprocessors, profileMultiprocessors)
-			memoryMB = max(memoryMB, profileMemoryMB)
-		}
-
-		device.Memory = memoryMB * 1024 * 1024
-		device.CoreCount = int(multiprocessors) * coresPerMultiprocessor(device.Architecture)
 	} else {
 		cores, err := device.SafeDevice.GetNumGpuCores()
 		if err != nil {
@@ -452,27 +458,30 @@ func NewPhysicalDevice(dev nvml.Device) (*PhysicalDevice, error) {
 }
 
 // lastMIGInstanceProfiles holds the last complete list of GPU instance profiles of each GPU, by GPU UUID, used when
-// an optional profile cannot be queried. The profiles of a GPU do not change while it is in MIG mode.
+// a profile cannot be queried. The profiles of a GPU do not change while it is in MIG mode.
 var lastMIGInstanceProfiles sync.Map
 
 // migInstanceProfiles returns the GPU instance profiles that the GPU supports, by profile index
-// (nvml.GPU_INSTANCE_PROFILE_*). The first profile is required. The others are skipped when the GPU does not
-// support them; on any other error, the last complete list of the GPU is used, so that a transient failure neither
-// reports a smaller capacity nor drops the GPU, and the profile is skipped if there is none.
+// (nvml.GPU_INSTANCE_PROFILE_*). Profiles that the GPU does not support are skipped, including the smallest one
+// (profile 0), which MIG-backed vGPU can report as not supported while the profile backing the VM works. On any other
+// error, the last complete list of the GPU is used, so that a transient failure neither reports a smaller capacity
+// nor drops the GPU, and the profile is skipped if there is none. It returns an error when no profile is left.
 func (d *PhysicalDevice) migInstanceProfiles() (map[int]nvml.GpuInstanceProfileInfo, error) {
 	profiles := make(map[int]nvml.GpuInstanceProfileInfo)
 	complete := true
+	var firstErr error
 	for profile := 0; profile < nvml.GPU_INSTANCE_PROFILE_COUNT; profile++ {
 		info, err := d.SafeDevice.GetGpuInstanceProfileInfo(profile)
 		switch {
 		case err == nil:
 			profiles[profile] = info
-		case profile == nvml.GPU_INSTANCE_PROFILE_1_SLICE:
-			return nil, fmt.Errorf("error getting MIG device profile info: %w", err)
 		case isUnsupportedMIGProfile(err):
 			// profile not supported by this GPU
 		default:
 			complete = false
+			if firstErr == nil {
+				firstErr = err
+			}
 			if last, ok := lastMIGInstanceProfiles.Load(d.UUID); ok {
 				singleton.logDeviceWarning(d.UUID, "cannot get the info of MIG profile %d, using the last known profiles: %v", profile, err)
 				return last.(map[int]nvml.GpuInstanceProfileInfo), nil
@@ -480,10 +489,56 @@ func (d *PhysicalDevice) migInstanceProfiles() (map[int]nvml.GpuInstanceProfileI
 			singleton.logDeviceWarning(d.UUID, "cannot get the info of MIG profile %d, skipping it: %v", profile, err)
 		}
 	}
+	if len(profiles) == 0 {
+		if firstErr != nil {
+			return nil, fmt.Errorf("error getting MIG device profile info: %w", firstErr)
+		}
+		return nil, errNoMIGInstanceProfile
+	}
 	if complete && d.UUID != "" {
 		lastMIGInstanceProfiles.Store(d.UUID, profiles)
 	}
 	return profiles, nil
+}
+
+// errNoMIGInstanceProfile is returned by migInstanceProfiles when the GPU supports none of the GPU instance profiles.
+var errNoMIGInstanceProfile = errors.New("error getting MIG device profile info: the GPU supports no GPU instance profile")
+
+// migChildrenCapacity returns the total memory, in bytes, and the total core count of the MIG devices of the GPU.
+func (d *PhysicalDevice) migChildrenCapacity() (memory uint64, cores int) {
+	for _, child := range d.MIGChildren {
+		memory += child.Memory
+		cores += child.CoreCount
+	}
+	return memory, cores
+}
+
+// fillMIGCapacityWithoutProfiles sets the memory and core count of a GPU in MIG mode whose GPU instance profiles
+// cannot be read (profilesErr). It uses the values that the GPU reports itself, as for a GPU not in MIG mode, and
+// raises them to the total of its MIG devices (childrenMemory, in bytes, and childrenCores), so that the GPU never
+// reports less than the MIG devices it hosts. It returns an error, and the GPU is not listed, only when no core
+// count is known.
+func (d *PhysicalDevice) fillMIGCapacityWithoutProfiles(profilesErr error, childrenMemory uint64, childrenCores int) error {
+	cores, coresErr := d.SafeDevice.GetNumGpuCores()
+	d.CoreCount = childrenCores
+	if coresErr == nil {
+		d.CoreCount = max(cores, childrenCores)
+	}
+	if d.CoreCount <= 0 {
+		if coresErr != nil {
+			return fmt.Errorf("%w; cannot get the core count of the device either: %w", profilesErr, coresErr)
+		}
+		return fmt.Errorf("%w; the device reports no cores either", profilesErr)
+	}
+
+	// Zero denotes unavailable device-local memory, as for a GPU not in MIG mode
+	if memInfo, err := d.SafeDevice.GetMemoryInfo(); err == nil {
+		d.Memory = memInfo.Total
+	}
+	d.Memory = max(d.Memory, childrenMemory)
+
+	singleton.logDeviceWarning(d.UUID, "cannot compute the capacity of the GPU in MIG mode from its GPU instance profiles, using the memory (%d bytes) and core count (%d) of the device and its MIG devices: %v", d.Memory, d.CoreCount, profilesErr)
+	return nil
 }
 
 // isUnsupportedMIGProfile returns true for the errors NVML returns for a GPU instance profile the GPU does not have.
