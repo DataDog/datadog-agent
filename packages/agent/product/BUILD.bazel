@@ -12,6 +12,7 @@ load(
     "pkg_files",
     "pkg_mkdirs",
 )
+load("//bazel/rules/check_elf:check_elf.bzl", "check_elf_gate")
 load("//bazel/rules/dd_packaging:agent_binary.bzl", "agent_binary_for_package")
 load("//bazel/rules/dd_strip:dd_strip.bzl", "dd_strip_symbols")
 load("//packages/rules:agent_path.bzl", "ETC_DIR_SELECTOR", "etc_dir")
@@ -305,9 +306,23 @@ pkg_install(
 )
 
 agent_binary_for_package(
-    name = "system_probe_binary",
+    name = "system_probe_binary_unvalidated",
     prefix = "embedded/bin",
     target = "//cmd/system-probe",
+    visibility = ["//visibility:private"],
+)
+
+# embedded/lib is owned by dd-agent while system-probe runs as root, so
+# non-FIPS builds must not carry DT_RPATH/DT_RUNPATH. FIPS builds keep it
+# to dlopen the embedded OpenSSL.
+check_elf_gate(
+    name = "system_probe_binary",
+    srcs = ":system_probe_binary_unvalidated",
+    forbid_rpath = select({
+        "//packages/agent:linux_fips": False,
+        "//conditions:default": True,
+    }),
+    max_glibc = "2.17",
 )
 
 pkg_files(
