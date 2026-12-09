@@ -16,6 +16,7 @@ dd_agent_go_test(
     name = "fx_test",
     srcs = ["fx_test.go"],
     embed = [":fx"],
+    gotags_sets = [["bpf"]],  # keep: transitive bpf dep in closure_tags.bzl
     deps = [
         "//comp/core/config",
         "//comp/core/hostname/hostnameimpl",
