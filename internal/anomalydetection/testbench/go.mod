@@ -1,6 +1,6 @@
 module github.com/DataDog/datadog-agent/internal/anomalydetection/testbench
 
-go 1.26.0
+go 1.26.5
 
 replace github.com/DataDog/datadog-agent => ../../../
 
