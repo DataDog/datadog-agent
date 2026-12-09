@@ -1,0 +1,9 @@
+---
+enhancements:
+  - |
+    SBOM: ``sbom.host.analyzers`` and ``sbom.container_image.analyzers`` now
+    default to ``["os", "languages"]``, so host and container image SBOMs
+    include application (language) packages in addition to OS packages.
+    To keep only OS packages, set the analyzers back to ``["os"]``, for
+    example with ``DD_SBOM_HOST_ANALYZERS=os`` and
+    ``DD_SBOM_CONTAINER_IMAGE_ANALYZERS=os``.
