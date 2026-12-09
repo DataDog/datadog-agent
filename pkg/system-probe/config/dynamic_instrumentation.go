@@ -10,7 +10,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/system-probe/config/types"
 )
 
-func enableAutomaticDynamicInstrumentation(cfg, coreCfg model.Reader, c *types.Config, supported bool) {
+func enableAutomaticDynamicInstrumentation(cfg model.Config, coreCfg model.Reader, c *types.Config, supported bool) {
 	if cfg.IsConfigured(diNS("enabled")) || c.ModuleIsEnabled(types.DynamicInstrumentationModule) ||
 		len(c.EnabledModules) == 0 || c.ExternalSystemProbe ||
 		cfg.GetBool(netNS("enable_ebpfless")) ||
@@ -29,6 +29,7 @@ func enableAutomaticDynamicInstrumentation(cfg, coreCfg model.Reader, c *types.C
 	}
 	c.EnabledModules[types.DynamicInstrumentationModule] = struct{}{}
 	c.DynamicInstrumentationAutoEnabled = true
-	// Do not Set(enabled): a derived value must not look like an explicit user
-	// setting on subsequent config loads. EnabledModules reports the attempt.
+	// Publish effective enablement, not successful startup. load clears this
+	// derived source before recomputing selection on subsequent config loads.
+	cfg.Set(diNS("enabled"), true, model.SourceAgentRuntime)
 }

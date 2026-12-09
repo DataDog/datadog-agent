@@ -32,9 +32,6 @@ var DynamicInstrumentation = &module.Factory{
 		if err := dynamicInstrumentationIPCReady(deps); err != nil {
 			return nil, err
 		}
-		if agentConfiguration != nil && agentConfiguration.DynamicInstrumentationAutoEnabled && !deps.CoreConfig.GetBool("remote_configuration.enabled") {
-			return nil, errors.New("automatic DI requires core-Agent remote_configuration.enabled")
-		}
 		config, err := dimod.NewConfig(agentConfiguration)
 		if err != nil {
 			return nil, fmt.Errorf("invalid dynamic instrumentation module configuration: %w", err)

@@ -158,7 +158,7 @@ The payload is a JSON dict with the following fields
     `feature_usm_go_tls_enabled` are reported as false.
   - `feature_gpu_monitoring_enabled` - **bool**: True if GPU monitoring is enabled (see: `gpu.enabled` config option in
     `datadog.yaml` or `gpu_monitoring.enabled` config option in `system-probe.yaml`).
-  - `feature_dynamic_instrumentation_enabled` - **bool**: True if dynamic instrumentation module is enabled (see: `dynamic_instrumentation.enabled` config option in `system-probe.yaml`).
+  - `feature_dynamic_instrumentation_enabled` - **bool**: True if dynamic instrumentation is explicitly enabled (`dynamic_instrumentation.enabled` in `system-probe.yaml`) or automatically selected in system-probe's effective configuration. Reports enablement intent, not successful module initialization.
   - `feature_logs_enabled` - **bool**: True if the logs collection is enabled (see: `logs_enabled` config option).
   - `feature_private_action_runner_enabled` - **bool**: True if the Private Action Runner is enabled in split deployment mode (see: `private_action_runner.enabled` and `private_action_runner.split_enabled` config options).
   - `feature_cspm_enabled` - **bool**: True if the Cloud Security Posture Management is enabled (see:

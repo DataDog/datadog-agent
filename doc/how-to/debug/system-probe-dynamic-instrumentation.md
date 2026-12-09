@@ -30,15 +30,18 @@ dynamic_instrumentation:
 ```
 
 `DD_DYNAMIC_INSTRUMENTATION_ENABLED=false` is also an opt-out. Configuration and
-fleet-policy precedence are unchanged. The module list records the automatic
-attempt; the raw setting is not rewritten into an explicit user request.
+fleet-policy precedence are unchanged. Automatic selection publishes
+`dynamic_instrumentation.enabled: true` with the `agent-runtime` source for
+inventory and diagnostics. That derived value is cleared before each config
+reload, so selection is recomputed and explicit opt-outs still take precedence.
 
-Agent inventory's `feature_dynamic_instrumentation_enabled` reports whether DI
-actually loaded, using the live `loaded_modules` registry in system-probe's
-`/debug/stats` response. It does not treat an automatic attempt or explicit
-`enabled: true` as proof of successful initialization. Unavailable runtime status
-(including older system-probe versions without the registry) reports false and is
-retried on the next inventory refresh.
+Agent inventory's `feature_dynamic_instrumentation_enabled` reports enablement
+intent, like the other inventory feature flags: explicit enablement or automatic
+selection in system-probe's effective configuration. It does not prove that
+DI initialized successfully. If the system-probe configuration cannot be fetched,
+inventory falls back to local configuration, not to runtime load status. Use the
+live `loaded_modules` registry in system-probe's `/debug/stats` response to check
+whether the module actually loaded.
 
 If shared eBPF setup fails and only automatic DI needed it, DI is skipped and the
 original modules still start. If an originally enabled module requires eBPF
@@ -159,7 +162,7 @@ and checks the selected object's ELF headers. These preflight checks catch basic
 permission, capability, and missing-object failures; they do **not** guarantee
 that full-sized allocation, collection validation, or program loading will
 succeed. Those failures are reported through the normal probe-error diagnostics
-when a probe is requested. A loaded module in inventory means startup preflight
+when a probe is requested. A loaded module in `/debug/stats` means startup preflight
 succeeded, not that a probe has successfully loaded.
 
 The metric-probe reporter starts its ticker only when metric probes are

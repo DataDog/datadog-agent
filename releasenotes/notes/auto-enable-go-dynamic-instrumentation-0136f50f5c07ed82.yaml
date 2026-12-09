@@ -17,10 +17,10 @@ fixes:
     while waiting for the core Agent's initial subscription response. Once the
     connection is ready, it tracks only processes that are still running.
   - |
-    Agent inventory reports whether Go Dynamic Instrumentation actually loaded,
-    including automatic enablement, rather than inferring success from the
-    explicit configuration setting. If system-probe runtime status cannot be
-    obtained, the feature is reported as disabled until a later refresh succeeds.
+    Agent inventory includes automatic Go Dynamic Instrumentation selection in
+    its enablement flag. Like the other inventory feature flags, this reports
+    enablement intent, not successful module initialization. Unavailable
+    system-probe configuration falls back to local configuration.
   - |
     Go Dynamic Instrumentation now validates secure writable storage before
     initialization for both automatic and explicit enablement. Default state and

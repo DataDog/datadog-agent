@@ -41,8 +41,6 @@ import (
 	pkgremoteflags "github.com/DataDog/datadog-agent/pkg/remoteflags"
 	"github.com/DataDog/datadog-agent/pkg/serializer"
 	"github.com/DataDog/datadog-agent/pkg/serializer/marshaler"
-	sysprobeclient "github.com/DataDog/datadog-agent/pkg/system-probe/api/client"
-	sysprobetypes "github.com/DataDog/datadog-agent/pkg/system-probe/config/types"
 	ecsmeta "github.com/DataDog/datadog-agent/pkg/util/ecs/metadata"
 	httputils "github.com/DataDog/datadog-agent/pkg/util/http"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
@@ -56,10 +54,9 @@ var (
 	fetchProcessConfig  = func(cfg model.Reader, client ipc.HTTPClient) (string, error) {
 		return configFetcher.ProcessAgentConfig(cfg, client, true)
 	}
-	fetchTraceConfig             = configFetcher.TraceAgentConfig
-	fetchSystemProbeConfig       = sysprobeConfigFetcher.SystemProbeConfig
-	fetchSystemProbeFilename     = getSystemProbeFilename
-	fetchSystemProbeModuleLoaded = sysprobeclient.ModuleIsLoaded
+	fetchTraceConfig         = configFetcher.TraceAgentConfig
+	fetchSystemProbeConfig   = sysprobeConfigFetcher.SystemProbeConfig
+	fetchSystemProbeFilename = getSystemProbeFilename
 )
 
 type inventoryagent struct {
@@ -251,23 +248,11 @@ func (ia *inventoryagent) fetchProcessAgentMetadata() {
 
 func (ia *inventoryagent) fetchSystemProbeMetadata() {
 	var sysProbeConf configGetter
-	diLoaded := false
 	localSysProbeConf, isSet := ia.sysprobeConf.Get()
 	if isSet {
 		// If we can fetch the configuration from the system-probe process, we use it. If not we fallback on the
 		// local instance.
 		sysProbeConf = ia.getCorrectConfig("system-probe", localSysProbeConf, fetchSystemProbeConfig)
-		// Configuration records intent, not successful startup. In particular,
-		// automatic DI leaves enabled unset and can fail its prerequisites.
-		// Missing or unavailable runtime status must not claim that DI loaded.
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		loaded, err := fetchSystemProbeModuleLoaded(ctx,
-			sysprobeclient.Get(localSysProbeConf.GetString("system_probe_config.sysprobe_socket")),
-			sysprobetypes.DynamicInstrumentationModule)
-		cancel()
-		if err == nil {
-			diLoaded = loaded
-		}
 	} else {
 		// If the system-probe configuration is not loaded we fallback on zero value for all metadata
 		sysProbeConf = &zeroConfigGetter{}
@@ -332,7 +317,7 @@ func (ia *inventoryagent) fetchSystemProbeMetadata() {
 	ia.data.Set("feature_tcp_queue_length_enabled", sysProbeConf.GetBool("system_probe_config.enable_tcp_queue_length"))
 	ia.data.Set("feature_oom_kill_enabled", sysProbeConf.GetBool("system_probe_config.enable_oom_kill"))
 	ia.data.Set("feature_windows_crash_detection_enabled", sysProbeConf.GetBool("windows_crash_detection.enabled"))
-	ia.data.Set("feature_dynamic_instrumentation_enabled", diLoaded)
+	ia.data.Set("feature_dynamic_instrumentation_enabled", sysProbeConf.GetBool("dynamic_instrumentation.enabled"))
 
 	ia.data.Set("system_probe_core_enabled", sysProbeConf.GetBool("system_probe_config.enable_co_re"))
 	ia.data.Set("system_probe_runtime_compilation_enabled", sysProbeConf.GetBool("system_probe_config.enable_runtime_compiler"))

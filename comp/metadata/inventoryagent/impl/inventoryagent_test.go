@@ -52,7 +52,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/serializer/marshaler"
 	serializermock "github.com/DataDog/datadog-agent/pkg/serializer/mocks"
 	sysprobecfg "github.com/DataDog/datadog-agent/pkg/system-probe/config"
-	sysprobetypes "github.com/DataDog/datadog-agent/pkg/system-probe/config/types"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
@@ -89,7 +88,6 @@ func makeRequires(deps testDeps) Requires {
 
 func getProvides(t *testing.T, confOverrides map[string]any, sysprobeConfOverrides map[string]any, options ...fx.Option) Provides {
 	// Unit tests must not query a locally running system-probe.
-	stubSystemProbeModuleLoaded(t, false, nil)
 	sysprobeConf := sysprobeconfigmock.NewMockWithOverrides(t, sysprobeConfOverrides)
 	return NewComponent(
 		makeRequires(fxutil.Test[testDeps](
@@ -105,15 +103,6 @@ func getProvides(t *testing.T, confOverrides map[string]any, sysprobeConfOverrid
 			fx.Options(options...),
 		)),
 	)
-}
-
-func stubSystemProbeModuleLoaded(t *testing.T, loaded bool, err error) {
-	t.Helper()
-	original := fetchSystemProbeModuleLoaded
-	t.Cleanup(func() { fetchSystemProbeModuleLoaded = original })
-	fetchSystemProbeModuleLoaded = func(context.Context, *http.Client, sysprobetypes.ModuleName) (bool, error) {
-		return loaded, err
-	}
 }
 
 func getTestInventoryPayload(t *testing.T, confOverrides map[string]any, sysprobeConfOverrides map[string]any) *inventoryagent {
@@ -352,7 +341,6 @@ func TestInitData(t *testing.T) {
 		"infrastructure_mode":                         "basic",
 	}
 	ia := getTestInventoryPayload(t, overrides, sysprobeOverrides)
-	stubSystemProbeModuleLoaded(t, true, nil)
 	ia.refreshMetadata()
 	isFips, err := fips.Enabled()
 	assert.Nil(t, err)
@@ -844,7 +832,6 @@ gpu_monitoring:
 	}
 
 	ia = getTestInventoryPayload(t, nil, nil)
-	stubSystemProbeModuleLoaded(t, true, nil)
 	ia.fetchSystemProbeMetadata()
 
 	assert.True(t, ia.Get()["feature_cws_enabled"].(bool))

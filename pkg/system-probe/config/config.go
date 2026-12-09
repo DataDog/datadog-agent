@@ -105,6 +105,10 @@ func load() (*types.Config, error) {
 	cfg := pkgconfigsetup.GlobalSystemProbeConfigBuilder()
 	coreCfg := pkgconfigsetup.Datadog()
 
+	// Automatic DI publishes effective enablement for inventory and diagnostics.
+	// Recompute it on every load so it cannot become an explicit opt-in, mask a
+	// new opt-out, or keep DI enabled after its prerequisites change.
+	cfg.UnsetForSource(diNS("enabled"), pkgconfigmodel.SourceAgentRuntime)
 	Adjust(cfg)
 
 	c := &types.Config{
