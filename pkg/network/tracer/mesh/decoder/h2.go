@@ -8,6 +8,7 @@ package decoder
 import (
 	"bytes"
 	"io"
+	"strconv"
 
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/hpack"
@@ -23,6 +24,13 @@ type h2Callbacks struct {
 	onRSTStream func(streamID uint32)
 	onGoAway    func(lastStreamID uint32)
 }
+
+// hpackDefaultTableSize is the RFC 7541 initial dynamic table size (SETTINGS_HEADER_TABLE_SIZE default).
+const hpackDefaultTableSize = 4096
+
+// maxDesyncModelEntries bounds the inserts a desynced stream remembers. Forgetting the oldest
+// is always safe: references to them then count as unresolvable and the block is skipped.
+const maxDesyncModelEntries = 1024
 
 // hpackDesyncThreshold is the number of consecutive HPACK failures after which an
 // h2Stream stops trying to decode dynamic-table references and enters desync mode.
@@ -44,10 +52,11 @@ const hpackMaxAllowedTableSize = 64 * 1024
 // HPACK state handling: a decoder that has missed only a prefix of the peer's history
 // is safe (the entries it holds sit at the same indices as on the peer, and references
 // to entries it lacks fail), so a fresh decoder never produces wrong fields. After
-// hpackDesyncThreshold consecutive failures the stream is marked desynced: header blocks
-// that reference the dynamic table are skipped and counted instead of decoded-and-reset,
-// until the peer clears its table (dynamic table size update to 0) or the connection
-// closes (the stream state is then discarded, and a new connection starts fresh).
+// hpackDesyncThreshold consecutive failures the stream is marked desynced: instead of
+// decode-and-reset per block, it tracks the peer's inserts from then on (desyncModel) and
+// emits only fields that resolve to them, leaving out the rest. It returns to a normal
+// decoder once the tracked inserts account for the peer's whole table, when the peer
+// clears its table (dynamic table size update to 0), or when the connection closes.
 type h2Stream struct {
 	aligned          bool
 	buf              []byte
@@ -62,12 +71,32 @@ type h2Stream struct {
 	desynced   bool // peer references dynamic-table entries this decoder never saw
 	failStreak int  // consecutive HPACK failures while not desynced
 	inserts    bool // the decoder's dynamic table may hold entries (a known gap then needs a reset)
+
+	model         desyncModel // inserts seen since the stream desynced
+	peerTableSize uint64      // the peer encoder's dynamic table size, from size updates seen
 }
 
 func newH2Stream(maxBufBytes int) *h2Stream {
-	s := &h2Stream{maxBufBytes: maxBufBytes}
+	s := &h2Stream{maxBufBytes: maxBufBytes, peerTableSize: hpackDefaultTableSize}
 	s.resetHPACK()
 	return s
+}
+
+func (s *h2Stream) newDecoder(tableSize uint32) *hpack.Decoder {
+	dec := hpack.NewDecoder(tableSize, func(hf hpack.HeaderField) {
+		s.pending = append(s.pending, hf)
+	})
+	dec.SetAllowedMaxDynamicTableSize(hpackMaxAllowedTableSize)
+	return dec
+}
+
+// markDesynced enters desync mode with an empty insert model: everything the peer inserted
+// before this point is unknown.
+func (s *h2Stream) markDesynced(stats *Stats) {
+	s.desynced = true
+	s.failStreak = 0
+	s.model.reset()
+	stats.H2HPACKDesyncs++
 }
 
 // resetHPACK discards the header block in progress and starts a fresh HPACK decoder.
@@ -79,10 +108,7 @@ func (s *h2Stream) resetHPACK() {
 	s.headerStreamID = 0
 	s.endStreamPending = false
 	s.inserts = false
-	s.dec = hpack.NewDecoder(4096, func(hf hpack.HeaderField) {
-		s.pending = append(s.pending, hf)
-	})
-	s.dec.SetAllowedMaxDynamicTableSize(hpackMaxAllowedTableSize)
+	s.dec = s.newDecoder(hpackDefaultTableSize)
 }
 
 // noteLoss records that bytes of this stream were lost after it may have decoded HEADERS
@@ -95,7 +121,12 @@ func (s *h2Stream) noteLoss(stats *Stats) {
 		s.inHeaderBlock = false
 		s.endStreamPending = false
 	}
-	if !s.inserts || s.desynced {
+	if s.desynced {
+		// Lost blocks may have inserted entries: the model's indices can no longer be trusted.
+		s.model.reset()
+		return
+	}
+	if !s.inserts {
 		return
 	}
 	stats.H2HPACKResets++
@@ -105,15 +136,14 @@ func (s *h2Stream) noteLoss(stats *Stats) {
 // hpackFailure handles a header block that could not be decoded.
 func (s *h2Stream) hpackFailure(stats *Stats) {
 	if s.desynced {
+		// Malformed block: its inserts are unknown, so forget the model (cheap and rare).
 		stats.H2HPACKDesyncSkipped++
-		s.resetHPACK() // drop any partial decoder state; cheap and rare (malformed block)
+		s.model.reset()
 		return
 	}
 	s.failStreak++
 	if s.failStreak >= hpackDesyncThreshold {
-		s.desynced = true
-		s.failStreak = 0
-		stats.H2HPACKDesyncs++
+		s.markDesynced(stats)
 		s.resetHPACK()
 		return
 	}
@@ -135,19 +165,21 @@ func (s *h2Stream) finishHeaderBlock(stats *Stats, cb h2Callbacks) {
 		s.hpackFailure(stats)
 		return
 	}
+	if info.sizeUpdate && info.lastSize <= hpackMaxAllowedTableSize {
+		// Larger updates are rejected by the decoder; ignoring them keeps resync reachable.
+		s.peerTableSize = info.lastSize
+	}
 	if s.desynced {
-		switch {
-		case info.tableCleared:
-			// The peer emptied its dynamic table: both sides agree again from here on.
-			s.desynced = false
-			s.failStreak = 0
-			stats.H2HPACKResyncs++
-			s.resetHPACK()
-		case info.dynamicRefs:
-			stats.H2HPACKDesyncSkipped++
+		if !info.tableCleared {
+			s.finishDesyncedBlock(block, streamID, endStream, info, stats, cb)
 			return
 		}
-		// Static-table and literal-only blocks decode correctly with any table state.
+		// The peer emptied its dynamic table: both sides agree again from here on.
+		s.desynced = false
+		s.failStreak = 0
+		s.model.reset()
+		stats.H2HPACKResyncs++
+		s.resetHPACK()
 	}
 
 	s.pending = nil
@@ -178,6 +210,8 @@ type hpackBlockInfo struct {
 	dynamicRefs  bool // an indexed field or indexed name references the dynamic table
 	inserts      bool // a literal with incremental indexing adds a dynamic-table entry
 	tableCleared bool // a leading dynamic table size update sets the size to 0
+	sizeUpdate   bool // the block carries a dynamic table size update
+	lastSize     uint64
 }
 
 // scanHPACKBlock walks the representations of a complete header block without decoding
@@ -205,6 +239,8 @@ func scanHPACKBlock(b []byte) (info hpackBlockInfo, ok bool) {
 			if size == 0 {
 				info.tableCleared = true
 			}
+			info.sizeUpdate = true
+			info.lastSize = size
 			b = rest
 		default: // literal: 01 incremental indexing (6-bit), 0000 without / 0001 never indexed (4-bit)
 			prefix := uint8(4)
@@ -458,3 +494,257 @@ func (s *h2Stream) feed(payload []byte, stats *Stats, cb h2Callbacks) {
 		}
 	}
 }
+
+// finishDesyncedBlock handles a header block on a desynced stream. It records the block's
+// inserts in the model and emits the fields that resolve to known entries. A field whose
+// entry (or name) predates the desync is omitted, never guessed: that can drop metadata but
+// cannot attribute a wrong value. A block in which nothing resolves is skipped. The stream
+// returns to normal decoding once the peer's table is fully known.
+func (s *h2Stream) finishDesyncedBlock(block []byte, streamID uint32, endStream bool, info hpackBlockInfo, stats *Stats, cb h2Callbacks) {
+	fields, resolved, ok := s.model.decodeBlock(block)
+	if !ok {
+		s.hpackFailure(stats)
+		return
+	}
+	s.maybeResync(stats)
+	switch {
+	case len(fields) == 0:
+		stats.H2HPACKDesyncSkipped++
+		return
+	case !resolved:
+		stats.H2HPACKDesyncPartial++
+	case info.dynamicRefs:
+		stats.H2HPACKDesyncDecoded++
+	}
+	if cb.onHeaders != nil {
+		cb.onHeaders(streamID, fields, endStream)
+	}
+}
+
+// maybeResync leaves desync mode once the newest entries the peer inserted are all known
+// and already fill its table: no older (unknown) entry can still be in it. A fresh decoder
+// seeded with those entries then matches the peer's table exactly. If peerTableSize is
+// wrong, the seeded decoder only lacks or keeps extra entries, which fails references to
+// them instead of decoding wrong values.
+func (s *h2Stream) maybeResync(stats *Stats) {
+	ents := s.model.ents
+	var size uint64
+	n := 0
+	full := false
+	for i := len(ents) - 1; i >= 0; i-- {
+		e := ents[i]
+		if !e.known {
+			return
+		}
+		size += uint64(len(e.name) + len(e.value) + 32)
+		n++
+		// Every entry costs at least 32 octets: an older one no longer fits beside these.
+		if size+32 > s.peerTableSize {
+			full = true
+			break
+		}
+	}
+	if !full || s.peerTableSize > hpackMaxAllowedTableSize {
+		return
+	}
+	seed := make([]byte, 0, size)
+	for _, e := range ents[len(ents)-n:] {
+		seed = append(seed, 0x40) // literal with incremental indexing, literal name
+		seed = hpackAppendString(seed, e.name)
+		seed = hpackAppendString(seed, e.value)
+	}
+	dec := s.newDecoder(uint32(s.peerTableSize))
+	s.pending = nil
+	if _, err := dec.Write(seed); err != nil {
+		return
+	}
+	if err := dec.Close(); err != nil {
+		return
+	}
+	s.pending = nil
+	s.dec = dec
+	s.desynced = false
+	s.failStreak = 0
+	s.inserts = true
+	s.model.reset()
+	stats.H2HPACKResyncs++
+}
+
+// hpackEntry is a dynamic-table entry the peer inserted; known is false when its name came
+// from an entry this stream never saw.
+type hpackEntry struct {
+	name, value string
+	known       bool
+}
+
+// desyncModel records, in order, every dynamic-table insert the peer made since the stream
+// desynced. HPACK indices count from the newest entry and eviction only drops the oldest,
+// so index 62+k is the k-th newest insert whatever the peer's table size, as long as no
+// insert since desync was missed (lost bytes reset the model). References beyond the model,
+// or to entries with an unknown name, are unresolvable.
+type desyncModel struct {
+	ents  []hpackEntry // oldest first
+	bytes int          // sum of entrySize over ents
+}
+
+// maxDesyncModelBytes bounds the model's memory. The peer's table never exceeds the largest
+// size update we accept, so older entries cannot be referenced anyway; dropping is always safe.
+const maxDesyncModelBytes = hpackMaxAllowedTableSize
+
+func entrySize(e hpackEntry) int { return len(e.name) + len(e.value) + 32 }
+
+func (m *desyncModel) reset() {
+	clear(m.ents)
+	m.ents = m.ents[:0]
+	m.bytes = 0
+}
+
+func (m *desyncModel) insert(e hpackEntry) {
+	m.ents = append(m.ents, e)
+	m.bytes += entrySize(e)
+	drop := 0
+	for len(m.ents)-drop > maxDesyncModelEntries || (m.bytes > maxDesyncModelBytes && len(m.ents)-drop > 1) {
+		m.bytes -= entrySize(m.ents[drop])
+		drop++
+	}
+	if drop > 0 {
+		n := copy(m.ents, m.ents[drop:])
+		clear(m.ents[n:])
+		m.ents = m.ents[:n]
+	}
+}
+
+// field resolves an HPACK index (1-based; static table first).
+func (m *desyncModel) field(idx uint64) (hpack.HeaderField, bool) {
+	if idx == 0 {
+		return hpack.HeaderField{}, false
+	}
+	if idx <= hpackStaticTableLen {
+		return hpackStaticTable[idx], true
+	}
+	k := idx - hpackStaticTableLen - 1 // 0 = newest
+	if k >= uint64(len(m.ents)) {
+		return hpack.HeaderField{}, false
+	}
+	e := m.ents[len(m.ents)-1-int(k)]
+	return hpack.HeaderField{Name: e.name, Value: e.value}, e.known
+}
+
+// decodeBlock decodes a header block against the static table and the model, recording its
+// inserts. Fields that reference an unknown entry are left out and resolved is false; ok is
+// false when the block is malformed (the caller then resets the model). Consumers read each
+// header's last occurrence and ignore blocks without :method or :status, so a left-out
+// field leaves that record's field empty, or the block unused.
+func (m *desyncModel) decodeBlock(b []byte) (fields []hpack.HeaderField, resolved bool, ok bool) {
+	resolved = true
+	for len(b) > 0 {
+		c := b[0]
+		switch {
+		case c&0x80 != 0: // indexed header field
+			idx, rest, ok := hpackReadVarInt(b, 7)
+			if !ok || idx == 0 {
+				return nil, false, false
+			}
+			b = rest
+			if hf, known := m.field(idx); known {
+				fields = append(fields, hf)
+			} else {
+				resolved = false
+			}
+		case c&0xe0 == 0x20: // dynamic table size update: eviction never shifts indices
+			_, rest, ok := hpackReadVarInt(b, 5)
+			if !ok {
+				return nil, false, false
+			}
+			b = rest
+		default:
+			incremental := c&0xc0 == 0x40
+			prefix := uint8(4)
+			if incremental {
+				prefix = 6
+			}
+			idx, rest, ok := hpackReadVarInt(b, prefix)
+			if !ok {
+				return nil, false, false
+			}
+			b = rest
+			var name string
+			nameKnown := true
+			if idx == 0 {
+				if name, b, ok = hpackReadString(b); !ok {
+					return nil, false, false
+				}
+			} else if hf, known := m.field(idx); known {
+				name = hf.Name
+			} else {
+				nameKnown = false
+			}
+			var value string
+			if value, b, ok = hpackReadString(b); !ok {
+				return nil, false, false
+			}
+			if incremental {
+				m.insert(hpackEntry{name: name, value: value, known: nameKnown})
+			}
+			if nameKnown {
+				fields = append(fields, hpack.HeaderField{Name: name, Value: value, Sensitive: c&0xf0 == 0x10})
+			} else {
+				resolved = false
+			}
+		}
+	}
+	return fields, resolved, true
+}
+
+// hpackReadString decodes an RFC 7541 §5.2 string literal (Huffman or raw).
+func hpackReadString(b []byte) (string, []byte, bool) {
+	if len(b) == 0 {
+		return "", b, false
+	}
+	huffman := b[0]&0x80 != 0
+	ln, rest, ok := hpackReadVarInt(b, 7)
+	if !ok || ln > uint64(len(rest)) {
+		return "", b, false
+	}
+	raw := rest[:ln]
+	rest = rest[ln:]
+	if !huffman {
+		return string(raw), rest, true
+	}
+	str, err := hpack.HuffmanDecodeToString(raw)
+	if err != nil {
+		return "", b, false
+	}
+	return str, rest, true
+}
+
+// hpackAppendString appends a raw (non-Huffman) RFC 7541 string literal.
+func hpackAppendString(dst []byte, str string) []byte {
+	n := uint64(len(str))
+	if n < 127 {
+		dst = append(dst, byte(n))
+	} else {
+		dst = append(dst, 127)
+		n -= 127
+		for n >= 128 {
+			dst = append(dst, byte(n&0x7f|0x80))
+			n >>= 7
+		}
+		dst = append(dst, byte(n))
+	}
+	return append(dst, str...)
+}
+
+// hpackStaticTable is the RFC 7541 Appendix A static table, indexed 1..61, read back from
+// the hpack package so it cannot drift.
+var hpackStaticTable = func() (t [hpackStaticTableLen + 1]hpack.HeaderField) {
+	dec := hpack.NewDecoder(hpackDefaultTableSize, nil)
+	for i := 1; i <= hpackStaticTableLen; i++ {
+		fields, err := dec.DecodeFull([]byte{0x80 | byte(i)})
+		if err != nil || len(fields) != 1 {
+			panic("hpack static table entry " + strconv.Itoa(i))
+		}
+		t[i] = fields[0]
+	}
+	return t
+}()

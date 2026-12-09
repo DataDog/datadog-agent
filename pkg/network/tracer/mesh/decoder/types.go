@@ -170,8 +170,10 @@ type Stats struct {
 	H2Resyncs                  uint64 `json:"h2_resyncs"`
 	H2HPACKResets              uint64 `json:"h2_hpack_resets"`
 	H2HPACKDesyncs             uint64 `json:"h2_hpack_desyncs"`              // streams that entered HPACK desync mode
-	H2HPACKDesyncSkipped       uint64 `json:"h2_hpack_desync_skipped"`       // header blocks skipped while desynced
-	H2HPACKResyncs             uint64 `json:"h2_hpack_resyncs"`              // desynced streams recovered in place (table size update to 0)
+	H2HPACKDesyncSkipped       uint64 `json:"h2_hpack_desync_skipped"`       // header blocks skipped while desynced (nothing in them resolved)
+	H2HPACKDesyncDecoded       uint64 `json:"h2_hpack_desync_decoded"`       // header blocks with dynamic-table references decoded from inserts tracked while desynced
+	H2HPACKDesyncPartial       uint64 `json:"h2_hpack_desync_partial"`       // blocks emitted while desynced with fields of unknown entries left out
+	H2HPACKResyncs             uint64 `json:"h2_hpack_resyncs"`              // desynced streams back on a normal decoder (table cleared, or fully re-learned from tracked inserts)
 	H2StreamsRecreatedDesynced uint64 `json:"h2_streams_recreated_desynced"` // evicted live connections whose stream restarted desynced
 	H2StreamAbandons           uint64 `json:"h2_stream_abandons"`
 	TunnelOpens                uint64 `json:"tunnel_opens"`

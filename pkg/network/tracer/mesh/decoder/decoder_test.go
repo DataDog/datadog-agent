@@ -8,8 +8,11 @@ package decoder
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
+	"math/rand"
 	"net/netip"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -1211,4 +1214,221 @@ func TestEvictedLiveConnectionRestartsDesynced(t *testing.T) {
 	dec.HandleEvent(mesh.Event{Header: mesh.EventHeader{TsNs: t2 + 1, Tuple: pooled, HandlePtr: 0x100, Pid: 9729,
 		EventType: mesh.EventTypeClose, ProxyType: mesh.ProxyTypeZtunnel, Dir: mesh.DirectionTX, Flags: mesh.FlagTupleBound | mesh.FlagCloseNotify}})
 	assert.Empty(t, dec.evictedH2)
+}
+
+// Randomized safety check for desync recovery: a peer encoder emits header blocks drawn from a
+// small pool (repeats become dynamic-table references) plus unique values (inserts that turn
+// the table over), with occasional table size changes. The decoder attaches after the first
+// blocks, so it starts out of step. Every block it emits must match what was encoded, and it
+// must get back to decoding.
+func TestDesyncRecoveryNeverEmitsWrongFields(t *testing.T) {
+	for _, seed := range []int64{1, 2, 3, 4, 5} {
+		rng := rand.New(rand.NewSource(seed))
+		var hbuf bytes.Buffer
+		enc := hpack.NewEncoder(&hbuf)
+		names := []string{":authority", "forwarded", "baggage", "traceparent", "x-envoy-peer", "x-request-id"}
+		pool := []string{"a", "bb", "ccc", "10.0.0.1:8080", "k8s.workload.name=client", `for="10.9.9.9:1"`}
+
+		const blocks, lost = 3000, 25
+		truth := map[uint32][]hpack.HeaderField{}
+		var wire [][]byte
+		for i := 0; i < blocks; i++ {
+			if rng.Intn(200) == 0 {
+				enc.SetMaxDynamicTableSize(uint32(256 + rng.Intn(3841)))
+			}
+			hbuf.Reset()
+			var fields []hpack.HeaderField
+			for j, n := 0, 2+rng.Intn(5); j < n; j++ {
+				v := pool[rng.Intn(len(pool))]
+				if rng.Intn(3) == 0 {
+					v = fmt.Sprintf("unique-%d-%d-%s", i, j, strings.Repeat("x", rng.Intn(60)))
+				}
+				hf := hpack.HeaderField{Name: names[rng.Intn(len(names))], Value: v, Sensitive: rng.Intn(20) == 0}
+				require.NoError(t, enc.WriteField(hf))
+				fields = append(fields, hpack.HeaderField{Name: hf.Name, Value: hf.Value})
+			}
+			sid := uint32(2*i + 1)
+			truth[sid] = fields
+			wire = append(wire, headersFrame(t, sid, append([]byte(nil), hbuf.Bytes()...)))
+		}
+
+		var stats Stats
+		s := newH2Stream(256 * 1024)
+		emitted := 0
+		emittedWhileDesynced := 0
+		for _, w := range wire[lost:] {
+			desyncedBefore := s.desynced
+			s.feed(w, &stats, h2Callbacks{onHeaders: func(sid uint32, got []hpack.HeaderField, _ bool) {
+				emitted++
+				if desyncedBefore {
+					emittedWhileDesynced++
+				}
+				// Every emitted field must be one the peer sent, in order (a desynced block may
+				// leave out fields whose entry predates the desync, never alter one).
+				want := truth[sid]
+				k := 0
+				for _, g := range got {
+					for k < len(want) && (want[k].Name != g.Name || want[k].Value != g.Value) {
+						if !desyncedBefore {
+							t.Fatalf("seed %d stream %d: in-sync decode differs: got %v want %v", seed, sid, got, want)
+						}
+						k++
+					}
+					require.Less(t, k, len(want), "seed %d stream %d: emitted %v not in %v", seed, sid, got, want)
+					k++
+				}
+				if !desyncedBefore {
+					require.Len(t, got, len(want), "seed %d stream %d", seed, sid)
+				}
+			}})
+		}
+		assert.NotZero(t, stats.H2HPACKDesyncs, "seed %d", seed)
+		assert.NotZero(t, stats.H2HPACKResyncs, "seed %d: never recovered", seed)
+		assert.NotZero(t, emittedWhileDesynced, "seed %d", seed)
+		assert.Greater(t, emitted, blocks/2, "seed %d", seed)
+		t.Logf("seed %d: emitted %d/%d, while desynced %d, %+v", seed, emitted, blocks-lost, emittedWhileDesynced,
+			[]uint64{stats.H2HPACKResets, stats.H2HPACKDesyncs, stats.H2HPACKDesyncSkipped, stats.H2HPACKDesyncDecoded, stats.H2HPACKResyncs})
+	}
+}
+
+// A pooled HBONE connection that desynced at attach (its first CONNECT was never seen) used
+// to stay dark for as long as the pool kept it open. The stream now learns the peer's inserts
+// as they happen and decodes what resolves. Headers whose every new value is inserted under a
+// reference to the previous entry's name (here a per-tunnel forwarded and traceparent) keep a
+// name the stream never saw, so they are left out; the rest of the CONNECT is reported.
+func TestDesyncedPooledStreamRecovers(t *testing.T) {
+	dec := New(DefaultConfig())
+	tuple := makeTuple("100.64.69.245", 41300, "100.64.132.19", 15008, 4026532672)
+	var hbuf bytes.Buffer
+	henc := hpack.NewEncoder(&hbuf)
+	connect := func(i int) []byte {
+		return encodeHPACK(t, henc, &hbuf,
+			[2]string{":method", "CONNECT"},
+			[2]string{":authority", fmt.Sprintf("100.64.131.%d:8080", 20+i%3)},
+			[2]string{"forwarded", fmt.Sprintf(`for="100.64.69.245:%d";host=sb2-server.sb2-servers.svc.cluster.local`, 50000+i)},
+			[2]string{"baggage", "k8s.namespace.name=sb2-clients,k8s.workload.name=sb2-client"},
+			[2]string{"traceparent", fmt.Sprintf("00-%032x-%016x-01", i+1, i+1)},
+		)
+	}
+	_ = connect(0) // lost: inserted before the probes attached
+
+	const total = 200
+	for i := 1; i <= total; i++ {
+		dec.HandleEvent(dataEvent(tuple, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x100, uint64(1000+i), headersFrame(t, uint32(2*i+1), connect(i)), true))
+	}
+
+	st := dec.Stats()
+	assert.Equal(t, uint64(1), st.H2HPACKDesyncs)
+	assert.Equal(t, uint64(hpackDesyncThreshold-1), st.H2HPACKResets, "no reset loop")
+	assert.Greater(t, st.TunnelOpens, uint64(total-60), "most CONNECTs are reported again")
+	assert.NotZero(t, st.H2HPACKDesyncPartial)
+	for _, r := range dec.Snapshot().Tunnels {
+		i := int(r.StreamID-1) / 2
+		assert.Equal(t, fmt.Sprintf("100.64.131.%d:8080", 20+i%3), r.TunnelDestination, "stream %d", r.StreamID)
+		assert.Equal(t, "sb2-client", r.SourceWorkload, "stream %d", r.StreamID)
+		// Left out (unknown name) or exact: never another tunnel's value.
+		if r.Traceparent != "" {
+			assert.Equal(t, fmt.Sprintf("00-%032x-%016x-01", i+1, i+1), r.Traceparent, "stream %d", r.StreamID)
+		}
+		if r.OriginalSource != "" {
+			assert.Equal(t, fmt.Sprintf("100.64.69.245:%d", 50000+i), r.OriginalSource, "stream %d", r.StreamID)
+		}
+	}
+	t.Logf("resets=%d desyncs=%d skipped=%d decoded=%d partial=%d resyncs=%d opens=%d", st.H2HPACKResets, st.H2HPACKDesyncs,
+		st.H2HPACKDesyncSkipped, st.H2HPACKDesyncDecoded, st.H2HPACKDesyncPartial, st.H2HPACKResyncs, st.TunnelOpens)
+}
+
+// When every header the peer re-inserts after the desync carries a literal or static name,
+// the stream re-learns the whole table and returns to the normal decoder.
+func TestDesyncedPooledStreamResyncsFromTrackedInserts(t *testing.T) {
+	dec := New(DefaultConfig())
+	tuple := makeTuple("100.64.69.245", 41400, "100.64.132.19", 15008, 4026532672)
+	var hbuf bytes.Buffer
+	henc := hpack.NewEncoder(&hbuf)
+	connect := func(i int) []byte {
+		// :authority and :path have static names; the rest repeat exact values, so once the
+		// peer evicts the lost entries it re-inserts them under literal names.
+		return encodeHPACK(t, henc, &hbuf,
+			[2]string{":method", "CONNECT"},
+			[2]string{":authority", fmt.Sprintf("100.64.131.%d:%d", i%250, 8000+i)},
+			[2]string{":path", fmt.Sprintf("/%064d", i)},
+			[2]string{"baggage", "k8s.namespace.name=sb2-clients,k8s.workload.name=sb2-client"},
+		)
+	}
+	_ = connect(0) // lost
+
+	const total = 120
+	for i := 1; i <= total; i++ {
+		dec.HandleEvent(dataEvent(tuple, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x100, uint64(1000+i), headersFrame(t, uint32(2*i+1), connect(i)), true))
+	}
+	st := dec.Stats()
+	require.Equal(t, uint64(1), st.H2HPACKDesyncs)
+	require.Equal(t, uint64(1), st.H2HPACKResyncs, "the stream must return to the normal decoder")
+	for _, r := range dec.Snapshot().Tunnels {
+		i := int(r.StreamID-1) / 2
+		assert.Equal(t, fmt.Sprintf("100.64.131.%d:%d", i%250, 8000+i), r.TunnelDestination, "stream %d", r.StreamID)
+		if r.SourceWorkload != "" {
+			assert.Equal(t, "sb2-client", r.SourceWorkload, "stream %d", r.StreamID)
+		}
+	}
+
+	// After the resync nothing is skipped or partial, and later CONNECTs decode in full.
+	skipped, partial, opens := st.H2HPACKDesyncSkipped, st.H2HPACKDesyncPartial, st.TunnelOpens
+	for i := total + 1; i <= total+20; i++ {
+		dec.HandleEvent(dataEvent(tuple, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x100, uint64(1000+i), headersFrame(t, uint32(2*i+1), connect(i)), true))
+	}
+	st = dec.Stats()
+	assert.Equal(t, skipped, st.H2HPACKDesyncSkipped)
+	assert.Equal(t, partial, st.H2HPACKDesyncPartial)
+	assert.Equal(t, opens+20, st.TunnelOpens)
+	assert.Equal(t, uint64(hpackDesyncThreshold-1), st.H2HPACKResets)
+	byStream := tunnelsByStream(dec.Snapshot())
+	for i := total + 1; i <= total+20; i++ {
+		assert.Equal(t, "sb2-client", byStream[uint32(2*i+1)].SourceWorkload)
+	}
+}
+
+// A known loss on a desynced stream (here a HEADERS frame whose CONTINUATION still arrives)
+// may have hidden inserts, which would shift every tracked index: the stream must forget the
+// inserts it tracked rather than resolve references against them.
+func TestDesyncModelForgetsInsertsOnLoss(t *testing.T) {
+	var stats Stats
+	s := newH2Stream(256 * 1024)
+	s.markDesynced(&stats)
+	var hbuf bytes.Buffer
+	enc := hpack.NewEncoder(&hbuf)
+	var got [][]hpack.HeaderField
+	cb := h2Callbacks{onHeaders: func(_ uint32, f []hpack.HeaderField, _ bool) { got = append(got, f) }}
+
+	s.feed(headersFrame(t, 1, encodeHPACK(t, enc, &hbuf, [2]string{"x-peer", "one"})), &stats, cb)
+	require.Len(t, got, 1, "a literal-name insert decodes while desynced")
+
+	// Lost: HEADERS inserting x-peer=two (named after the tracked entry). Only its CONTINUATION arrives.
+	_ = encodeHPACK(t, enc, &hbuf, [2]string{"x-peer", "two"})
+	s.feed(buildH2Frames(t, func(fr *http2.Framer) { require.NoError(t, fr.WriteContinuation(3, true, nil)) }), &stats, cb)
+
+	// x-peer=two is now the newest entry on the peer; the stale model would resolve it to "one".
+	s.feed(headersFrame(t, 5, encodeHPACK(t, enc, &hbuf, [2]string{"x-peer", "two"})), &stats, cb)
+	assert.Len(t, got, 1, "the reference must not resolve: %v", got)
+	assert.Equal(t, uint64(1), stats.H2HPACKDesyncSkipped)
+}
+
+// The desync model's memory is bounded by bytes as well as entries; dropped (oldest) entries
+// only become unresolvable.
+func TestDesyncModelBounds(t *testing.T) {
+	var m desyncModel
+	big := strings.Repeat("v", 8*1024)
+	for i := 0; i < 100; i++ {
+		m.insert(hpackEntry{name: "x-big", value: big, known: true})
+	}
+	assert.LessOrEqual(t, m.bytes, maxDesyncModelBytes)
+	assert.Less(t, len(m.ents), 10)
+	_, ok := m.field(hpackStaticTableLen + 1 + uint64(len(m.ents)))
+	assert.False(t, ok, "entries past the model are unresolvable")
+
+	for i := 0; i < 3*maxDesyncModelEntries; i++ {
+		m.insert(hpackEntry{name: "a", value: "b", known: true})
+	}
+	assert.Equal(t, maxDesyncModelEntries, len(m.ents))
+	assert.Equal(t, maxDesyncModelEntries*(2+32), m.bytes)
 }
