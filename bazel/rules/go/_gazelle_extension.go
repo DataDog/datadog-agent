@@ -19,6 +19,7 @@ package dd_agent_go_test
 
 import (
 	"bufio"
+	"context"
 	"go/build"
 	"go/build/constraint"
 	"maps"
@@ -29,13 +30,14 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/bazelbuild/bazel-gazelle/config"
-	"github.com/bazelbuild/bazel-gazelle/label"
-	"github.com/bazelbuild/bazel-gazelle/language"
+	"github.com/bazel-contrib/bazel-gazelle/v2/compat"
+	"github.com/bazel-contrib/bazel-gazelle/v2/config"
+	"github.com/bazel-contrib/bazel-gazelle/v2/label"
+	"github.com/bazel-contrib/bazel-gazelle/v2/language"
+	"github.com/bazel-contrib/bazel-gazelle/v2/resolve"
+	"github.com/bazel-contrib/bazel-gazelle/v2/rule"
+	languagev1 "github.com/bazelbuild/bazel-gazelle/language"
 	goLanguage "github.com/bazelbuild/bazel-gazelle/language/go"
-	"github.com/bazelbuild/bazel-gazelle/repo"
-	"github.com/bazelbuild/bazel-gazelle/resolve"
-	"github.com/bazelbuild/bazel-gazelle/rule"
 )
 
 const extName = "dd_agent_go_test"
@@ -51,67 +53,78 @@ type ddAgentGoTestConfig struct {
 	tagSets [][]string
 }
 
+// goExtension is every interface the built-in Go extension implements, so that lang forwards
+// the ones it does not override.
+type goExtension interface {
+	language.Language
+	config.Configurer
+	compat.FlagConfigurer
+	language.Generator
+	language.Fixer
+	language.OnFinisher
+	resolve.Indexer
+	resolve.Resolver
+	languagev1.RepoUpdater
+	languagev1.RepoImporter
+}
+
 type lang struct {
-	language.Language // embedded Go extension handles all non-test Go rules
+	goExtension // embedded Go extension handles all non-test Go rules
 }
 
-// NewLanguage returns a Gazelle language extension that wraps the built-in Go extension.
-func NewLanguage() language.Language {
-	return &lang{Language: goLanguage.NewLanguage()}
+var (
+	_ goExtension = (*lang)(nil)
+)
+
+// NewV2 returns a Gazelle language extension that wraps the built-in Go extension.
+func NewV2() language.Language {
+	return &lang{goExtension: goLanguage.NewV2().(goExtension)}
 }
 
-// Kinds extends the Go extension's kinds with dd_agent_go_test.
-func (l *lang) Kinds() map[string]rule.KindInfo {
-	kinds := make(map[string]rule.KindInfo, len(l.Language.Kinds())+1)
-	for k, v := range l.Language.Kinds() {
-		kinds[k] = v
-	}
-	kinds["dd_agent_go_test"] = rule.KindInfo{
-		NonEmptyAttrs: map[string]bool{"embed": true},
-		MergeableAttrs: map[string]bool{
-			"gotags":          true,
-			"include_default": true,
-			"srcs":            true,
-			"gotags_sets":     true,
+// Kinds extends the Go extension's kinds with dd_agent_go_test and go_source.
+func (l *lang) Kinds() []rule.KindInfo {
+	kinds := l.goExtension.Kinds()
+	return append(slices.Clone(kinds),
+		rule.KindInfo{
+			Name:          "dd_agent_go_test",
+			LoadedFrom:    label.New("", "bazel/rules/go", "dd_agent_go_test.bzl"),
+			NonEmptyAttrs: map[string]bool{"embed": true},
+			MergeableAttrs: map[string]bool{
+				"gotags":          true,
+				"include_default": true,
+				"srcs":            true,
+				"gotags_sets":     true,
+			},
+			ResolveAttrs: map[string]bool{"deps": true},
 		},
-		ResolveAttrs: map[string]bool{"deps": true},
-	}
-	kinds["go_source"] = rule.KindInfo{
-		NonEmptyAttrs:  map[string]bool{"srcs": true},
-		MergeableAttrs: map[string]bool{"srcs": true},
-		ResolveAttrs:   map[string]bool{"deps": true},
-	}
-	return kinds
+		rule.KindInfo{
+			Name:           "go_source",
+			LoadedFrom:     kindInfo(kinds, "go_library").LoadedFrom,
+			NonEmptyAttrs:  map[string]bool{"srcs": true},
+			MergeableAttrs: map[string]bool{"srcs": true},
+			ResolveAttrs:   map[string]bool{"deps": true},
+		},
+	)
 }
 
-// ApparentLoads extends the Go extension's load statements with the dd_agent_go_test load.
-// The Go extension implements ModuleAwareLanguage; Gazelle calls ApparentLoads when
-// the interface is satisfied and never falls back to the deprecated Loads().
-func (l *lang) ApparentLoads(moduleToApparentName func(string) string) []rule.LoadInfo {
-	var base []rule.LoadInfo
-	if mal, ok := l.Language.(language.ModuleAwareLanguage); ok {
-		base = mal.ApparentLoads(moduleToApparentName)
+func kindInfo(kinds []rule.KindInfo, name string) rule.KindInfo {
+	if i := slices.IndexFunc(kinds, func(k rule.KindInfo) bool { return k.Name == name }); i >= 0 {
+		return kinds[i]
 	}
-	for i := range base {
-		if strings.HasSuffix(base[i].Name, "//go:def.bzl") {
-			base[i].Symbols = append(slices.Clone(base[i].Symbols), "go_source")
-		}
-	}
-	return append(base, rule.LoadInfo{
-		Name:    "//bazel/rules/go:dd_agent_go_test.bzl",
-		Symbols: []string{"dd_agent_go_test"},
-		After:   []string{"go_test"},
-	})
+	return rule.KindInfo{}
 }
 
 // KnownDirectives registers this extension's directives alongside Go's.
 func (l *lang) KnownDirectives() []string {
-	return append(l.Language.KnownDirectives(), extName, canonicalTagSetDirective, splitGeneratedDirective)
+	return append(l.goExtension.KnownDirectives(), extName, canonicalTagSetDirective, splitGeneratedDirective)
 }
 
 // Configure reads the inheritable test conversion and canonical tag-set directives.
-func (l *lang) Configure(c *config.Config, rel string, f *rule.File) {
-	l.Language.Configure(c, rel, f)
+func (l *lang) Configure(ctx context.Context, args config.ConfigureArgs) error {
+	if err := l.goExtension.Configure(ctx, args); err != nil {
+		return err
+	}
+	c, f := args.Config, args.File
 	// Disabled by default: the conversion is opt-in per subtree via
 	// "# gazelle:dd_agent_go_test on" while the repo migrates (ABLD-474).
 	cfg := ddAgentGoTestConfig{enabled: false}
@@ -131,13 +144,17 @@ func (l *lang) Configure(c *config.Config, rel string, f *rule.File) {
 		}
 	}
 	c.Exts[extName] = cfg
+	return nil
 }
 
-// GenerateRules calls the Go extension's GenerateRules and replaces each go_test
+// Generate calls the Go extension's Generate and replaces each go_test
 // rule in the result with a dd_agent_go_test macro call. The Imports slice is kept in
 // sync so the resolver can still add deps to each dd_agent_go_test.
-func (l *lang) GenerateRules(args language.GenerateArgs) language.GenerateResult {
-	result := l.Language.GenerateRules(args)
+func (l *lang) Generate(ctx context.Context, args language.GenerateArgs) (language.GenerateResult, error) {
+	result, err := l.goExtension.Generate(ctx, args)
+	if err != nil {
+		return result, err
+	}
 	if shouldReplace(args.Config) {
 		result = l.replaceGoTests(result, args.File, args.Dir, configuredTagSets(args.Config))
 	} else {
@@ -152,7 +169,7 @@ func (l *lang) GenerateRules(args language.GenerateArgs) language.GenerateResult
 	}
 	// After the go_test conversion, which reads the library's full srcs to pick
 	// test tag sets.
-	return splitGenerated(result, splitPattern(args.File))
+	return splitGenerated(result, splitPattern(args.File)), nil
 }
 
 func splitPattern(f *rule.File) string {
@@ -238,10 +255,10 @@ func configuredTagSets(c *config.Config) [][]string {
 // must be carried over.
 func (l *lang) replaceGoTests(result language.GenerateResult, file *rule.File, pkgDir string, configuredTagSets [][]string) language.GenerateResult {
 	managed := make(map[string]bool)
-	for attr := range l.Language.Kinds()["go_test"].MergeableAttrs {
+	for attr := range kindInfo(l.goExtension.Kinds(), "go_test").MergeableAttrs {
 		managed[attr] = true
 	}
-	for attr := range l.Kinds()["dd_agent_go_test"].MergeableAttrs {
+	for attr := range kindInfo(l.Kinds(), "dd_agent_go_test").MergeableAttrs {
 		managed[attr] = true
 	}
 
@@ -321,9 +338,10 @@ func (l *lang) replaceGoTests(result language.GenerateResult, file *rule.File, p
 	}
 
 	return language.GenerateResult{
-		Gen:     gen,
-		Empty:   append(result.Empty, empty...),
-		Imports: imports,
+		Gen:         gen,
+		Empty:       append(result.Empty, empty...),
+		Imports:     imports,
+		RelsToIndex: result.RelsToIndex,
 	}
 }
 
@@ -358,16 +376,20 @@ func (l *lang) revertDdAgentGoTests(result language.GenerateResult, file *rule.F
 // Resolve delegates to the Go extension's resolver. For dd_agent_go_test rules it
 // proxies through a temporary go_test rule so the Go extension can resolve imports
 // to deps, then copies the resolved deps back.
-func (l *lang) Resolve(c *config.Config, ix *resolve.RuleIndex, rc *repo.RemoteCache, r *rule.Rule, imports interface{}, from label.Label) {
+func (l *lang) Resolve(ctx context.Context, args resolve.ResolveArgs) error {
+	r := args.Rule
 	if r.Kind() != "dd_agent_go_test" {
-		l.Language.Resolve(c, ix, rc, r, imports, from)
-		return
+		return l.goExtension.Resolve(ctx, args)
 	}
 	tmp := rule.NewRule("go_test", r.Name())
 	copyAttr(r, tmp, "srcs")
 	copyAttr(r, tmp, "embed")
-	l.Language.Resolve(c, ix, rc, tmp, imports, from)
+	args.Rule = tmp
+	if err := l.goExtension.Resolve(ctx, args); err != nil {
+		return err
+	}
 	copyAttr(tmp, r, "deps")
+	return nil
 }
 
 func copyAttr(src, dst *rule.Rule, attr string) {
