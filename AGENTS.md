@@ -74,7 +74,6 @@ See [Bazel's ADMS guidance](bazel/AGENTS.md#adms-dependency-mirror) for a local 
 dda inv install-tools                                 # one-time: install dev tooling
 dda inv agent.build --build-exclude=systemd           # build the main agent
 dda inv <component>.build                             # build a component (dogstatsd, trace-agent, system-probe, …)
-dda inv linter.all                                    # run all linters
 ./bin/agent/agent run -c bin/agent/dist/datadog.yaml  # run the built agent
 ```
 
