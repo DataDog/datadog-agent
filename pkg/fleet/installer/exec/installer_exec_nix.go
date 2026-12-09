@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"syscall"
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/repository"
@@ -25,7 +26,11 @@ const (
 	defaultGetStatesWaitDelay = 15 * time.Second
 )
 
-func (i *InstallerExec) newInstallerCmdPlatform(cmd *exec.Cmd) *exec.Cmd {
+func (i *InstallerExec) newInstallerCmdPlatform(cmd *exec.Cmd, detached bool) *exec.Cmd {
+	if detached {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		return cmd
+	}
 	// os.Interrupt is not support on Windows
 	// It gives " run failed: exec: canceling Cmd: not supported by windows"
 	cmd.Cancel = func() error {
