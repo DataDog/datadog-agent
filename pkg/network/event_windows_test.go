@@ -101,6 +101,7 @@ func TestFlowToConnStatWithIPv6TcpMonotonic(t *testing.T) {
 		Tls_alpn_requested:       26,
 		Tls_alpn_chosen:          27,
 		Tls_cipher_suite:         0x1301,
+		Tls_alert:                0x46,
 	}
 
 	tcpData := &driver.TCPFlowData{
@@ -144,6 +145,7 @@ func TestFlowToConnStatWithIPv6TcpMonotonic(t *testing.T) {
 	assert.Equal(t, cs.TLSTags.ChosenVersion, flow.Tls_version_chosen)
 	assert.Equal(t, cs.TLSTags.OfferedVersions, uint8(flow.Tls_versions_offered))
 	assert.Equal(t, cs.TLSTags.CipherSuite, flow.Tls_cipher_suite)
+	assert.Equal(t, cs.TLSTags.AlertDescription, flow.Tls_alert)
 
 	// TCP related stats.
 	assert.Equal(t, cs.Monotonic.Retransmits, uint32(tcpData.RetransmitCount))

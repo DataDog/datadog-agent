@@ -121,9 +121,10 @@ func FlowToConnStat(cs *ConnectionStats, flow *driver.PerFlowData, enableMonoton
 
 	// The driver doesn't report the key exchange group yet, so it stays zero.
 	cs.TLSTags = tls.Tags{
-		ChosenVersion:   flow.Tls_version_chosen,
-		OfferedVersions: uint8(flow.Tls_versions_offered),
-		CipherSuite:     flow.Tls_cipher_suite,
+		ChosenVersion:    flow.Tls_version_chosen,
+		OfferedVersions:  uint8(flow.Tls_versions_offered),
+		CipherSuite:      flow.Tls_cipher_suite,
+		AlertDescription: flow.Tls_alert,
 	}
 
 	if connectionType == TCP {
