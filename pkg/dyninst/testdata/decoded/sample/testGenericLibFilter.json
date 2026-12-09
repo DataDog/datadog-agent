@@ -74,8 +74,7 @@
                 ]
               },
               "pred": {
-                "type": "func(float64) bool",
-                "notCapturedReason": "unimplemented"
+                "type": "func(float64) bool"
               }
             }
           },
@@ -194,8 +193,7 @@
                 ]
               },
               "pred": {
-                "type": "func(int) bool",
-                "notCapturedReason": "unimplemented"
+                "type": "func(int) bool"
               }
             }
           },

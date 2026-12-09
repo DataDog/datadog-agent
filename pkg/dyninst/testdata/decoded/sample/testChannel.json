@@ -56,8 +56,7 @@
           "entry": {
             "arguments": {
               "c": {
-                "type": "chan bool",
-                "notCapturedReason": "unimplemented"
+                "type": "chan bool"
               }
             }
           }
