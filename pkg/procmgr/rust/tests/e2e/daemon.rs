@@ -515,15 +515,7 @@ fn make_staging_dir(env: &TestEnv) -> std::path::PathBuf {
 /// Wait until the probe has installed its SIGTERM handler, so the stop exercises the handler.
 #[cfg(unix)]
 fn wait_for_probe_ready(env: &TestEnv) {
-    let ready = env.env_root().join("staging-probe-ready");
-    let deadline = Instant::now() + PROBE_TIMEOUT;
-    while !ready.exists() {
-        assert!(
-            Instant::now() < deadline,
-            "staging_probe never reported ready"
-        );
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    wait_for_file(&env.env_root().join("staging-probe-ready"));
 }
 
 /// What the probe saw when it was told to stop, written before it exited.
@@ -763,6 +755,13 @@ fn staging_dir_is_left_alone_without_the_opt_in() {
         "daemon should exit cleanly: {status:?}"
     );
     assert_eq!(read_probe_record(&procmgr), "at_stop=true after_wait=true");
+    assert_eq!(
+        procmgr
+            .daemon()
+            .count_log_matches("staging cleanup waiting"),
+        0,
+        "without the opt-in the daemon must not wait on process groups"
+    );
     assert!(
         // The name must match STAGING_TOKEN_FILE in src/platform/staging.rs.
         staging.join(".dd-procmgr-cleanup").is_file(),
