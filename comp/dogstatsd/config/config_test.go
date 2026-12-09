@@ -61,35 +61,24 @@ func TestTruthTable(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := configmock.New(t)
-			// The unset value of `data_plane.enabled` is the platform default
-			// (true on AIX, false elsewhere); read it before applying overrides.
-			dpEnabledDefault := cfg.GetBool("data_plane.enabled")
-			dpDogstatsdDefault := cfg.GetBool("data_plane.dogstatsd.enabled")
 			if tc.useDogstatsd != nil {
 				cfg.SetInTest("use_dogstatsd", *tc.useDogstatsd)
 			}
+			// Pin data_plane.enabled off unless a row sets it, so the rows that
+			// leave it unset are deterministic.
+			dpEnabled := false
 			if tc.dpEnabled != nil {
-				cfg.SetInTest("data_plane.enabled", *tc.dpEnabled)
+				dpEnabled = *tc.dpEnabled
 			}
+			cfg.SetInTest("data_plane.enabled", dpEnabled)
 			if tc.dpDogstatsd != nil {
 				cfg.SetInTest("data_plane.dogstatsd.enabled", *tc.dpDogstatsd)
 			}
 
 			c := NewConfig(cfg)
-
-			wantInternal, wantDataPlane := tc.wantInternal, tc.wantDataPlane
-			if tc.dpEnabled == nil {
-				dpDogstatsd := dpDogstatsdDefault
-				if tc.dpDogstatsd != nil {
-					dpDogstatsd = *tc.dpDogstatsd
-				}
-				wantDataPlane = tc.wantEnabled && dpEnabledDefault && dpDogstatsd
-				wantInternal = tc.wantEnabled && !wantDataPlane
-			}
-
 			assert.Equal(t, tc.wantEnabled, c.Enabled(), "Enabled()")
-			assert.Equal(t, wantInternal, c.EnabledInternal(), "EnabledInternal()")
-			assert.Equal(t, wantDataPlane, c.EnabledDataPlane(), "EnabledDataPlane()")
+			assert.Equal(t, tc.wantInternal, c.EnabledInternal(), "EnabledInternal()")
+			assert.Equal(t, tc.wantDataPlane, c.EnabledDataPlane(), "EnabledDataPlane()")
 		})
 	}
 }

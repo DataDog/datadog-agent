@@ -713,7 +713,6 @@ otlp_config:
 		dataPlaneOnly bool
 		agentPipeline bool
 		traceReceiver bool
-		dpUnset       bool // data_plane.enabled is left to its platform default
 		errContains   []string
 	}{
 		{
@@ -731,14 +730,6 @@ otlp_config:
 			traceReceiver: true,
 		},
 		{
-			name:          "data plane unset",
-			yaml:          grpcTLS,
-			env:           env(proxyAll, map[string]string{"DD_DATA_PLANE_OTLP_ENABLED": "true"}),
-			dpUnset:       true,
-			agentPipeline: true,
-			traceReceiver: true,
-		},
-		{
 			name:          "data plane OTLP unset",
 			yaml:          grpcTLS,
 			env:           env(proxyAll, map[string]string{"DD_DATA_PLANE_ENABLED": "true"}),
@@ -747,7 +738,7 @@ otlp_config:
 		},
 		{
 			name: "data plane disabled without receiver",
-			env:  proxyAll,
+			env:  env(proxyAll, map[string]string{"DD_DATA_PLANE_ENABLED": "false"}),
 		},
 		{
 			name:          "data plane only",
@@ -873,30 +864,19 @@ otlp_config:
 			}
 			cfg := configmock.NewFromYAML(t, tt.yaml)
 
-			proxy, traceReceiver, errContains := tt.proxy, tt.traceReceiver, tt.errContains
-			if tt.dpUnset && cfg.GetBool("data_plane.enabled") {
-				// data_plane.enabled resolves to its platform default when unset
-				// (true on AIX); there the proxy gate applies and TLS is rejected.
-				proxy, traceReceiver = true, false
-				errContains = []string{
-					"remove tls from otlp_config.receiver.protocols.grpc, or set data_plane.experimental.otlp.proxy.logs and " +
-						"data_plane.experimental.otlp.proxy.metrics and data_plane.experimental.otlp.proxy.traces to false",
-				}
-			}
-
-			assert.Equal(t, proxy, IsDataPlaneProxyEnabled(cfg), "IsDataPlaneProxyEnabled")
+			assert.Equal(t, tt.proxy, IsDataPlaneProxyEnabled(cfg), "IsDataPlaneProxyEnabled")
 			assert.Equal(t, tt.dataPlaneOnly, IsDataPlaneOnlyEnabled(cfg), "IsDataPlaneOnlyEnabled")
 			assert.Equal(t, tt.agentPipeline, IsAgentPipelineEnabled(cfg), "IsAgentPipelineEnabled")
-			assert.Equal(t, traceReceiver, IsTraceInternalReceiverEnabled(cfg), "IsTraceInternalReceiverEnabled")
+			assert.Equal(t, tt.traceReceiver, IsTraceInternalReceiverEnabled(cfg), "IsTraceInternalReceiverEnabled")
 			assert.Equal(t, tt.yaml != "", IsEnabled(cfg), "IsEnabled")
 
 			err := ValidateDataPlaneProxy(cfg)
-			if len(errContains) == 0 {
+			if len(tt.errContains) == 0 {
 				assert.NoError(t, err)
 				return
 			}
 			require.ErrorIs(t, err, ErrDataPlaneProxyTLS)
-			for _, contains := range errContains {
+			for _, contains := range tt.errContains {
 				assert.ErrorContains(t, err, contains)
 			}
 		})

@@ -8,6 +8,7 @@
 package serverimpl
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -95,14 +96,18 @@ func fulfillDepsWithServerlessConfigOverride(t testing.TB, overrides map[string]
 
 func fulfillDepsWithParamsAndConfigOverride(t testing.TB, params server.Params, overrides map[string]interface{}) serverDeps {
 	// These tests exercise the internal (core Agent) DogStatsD server, which
-	// only starts when the data plane does not own DogStatsD. It is enabled by
-	// default on AIX, so disable it unless the test overrides it.
-	if _, found := overrides["data_plane.enabled"]; !found {
-		overrides["data_plane.enabled"] = false
+	// only runs when the data plane does not own DogStatsD; disable it unless
+	// the test overrides it.
+	merged := maps.Clone(overrides)
+	if merged == nil {
+		merged = map[string]interface{}{}
+	}
+	if _, found := merged["data_plane.enabled"]; !found {
+		merged["data_plane.enabled"] = false
 	}
 	return fxutil.Test[serverDeps](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
-		fx.Provide(func() configComponent.Component { return configComponent.NewMockWithOverrides(t, overrides) }),
+		fx.Provide(func() configComponent.Component { return configComponent.NewMockWithOverrides(t, merged) }),
 		mocktelemetry.Module(),
 		hostnameimpl.MockModule(),
 		serverdebugmock.MockModule(),
@@ -125,8 +130,8 @@ func fulfillDepsWithConfigYaml(t testing.TB, yaml string) serverDeps {
 		fx.Provide(func(t testing.TB) log.Component { return logmock.New(t) }),
 		fx.Provide(func(t testing.TB) configComponent.Component {
 			cfg := configComponent.NewMockFromYAML(t, yaml)
-			// See fulfillDepsWithParamsAndConfigOverride: keep the internal
-			// DogStatsD server enabled even where the data plane defaults on.
+			// Keep the internal DogStatsD server on; see
+			// fulfillDepsWithParamsAndConfigOverride.
 			if cfg.GetSource("data_plane.enabled") == configmodel.SourceDefault {
 				cfg.SetInTest("data_plane.enabled", false)
 			}
