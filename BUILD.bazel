@@ -149,7 +149,7 @@ go_shim(
 # bazel run //:go -- ...
 alias(
     name = "go",
-    actual = "@go_fast",  #TODO(agent-build): move back to "@rules_go//go" when golang/go#77889 is addressed
+    actual = "@rules_go//go",
 )
 
 # bazel run //:llvm -- <tool> ...
