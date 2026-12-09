@@ -66,7 +66,7 @@
   "pkg/collector/corechecks/gpu/integrationtests/value_validation_test.go": 1,
   "pkg/collector/corechecks/gpu/nvidia/device_events_test.go": 2,
   "pkg/collector/corechecks/oracle/tablespaces_test.go": 1,
-  "pkg/collector/corechecks/snmp/internal/discovery/discovery_test.go": 2,
+  "pkg/collector/corechecks/snmp/internal/discovery/discovery_test.go": 1,
   "pkg/collector/corechecks/system/disk/diskv2/disk_test.go": 1,
   "pkg/collector/corechecks/system/wincrashdetect/wincrashdetect_windows_test.go": 2,
   "pkg/collector/runner/runner_test.go": 1,
