@@ -276,9 +276,6 @@ func secDumpProtoToProfile(p *Profile, ad *adprotov1.SecDump) {
 	p.Metadata = mtdt.ProtoMetadataToMetadata(ad.Metadata)
 	p.SecurityContexts = protoToSecurityContexts(ad.SecurityContexts)
 
-	p.tags = make([]string, len(ad.Tags))
-	copy(p.tags, ad.Tags)
-
 	activity_tree.ProtoDecodeActivityTree(p.ActivityTree, ad.Tree)
 	activity_tree.ProtoDecodeMounts(p.ActivityTree, ad.Mounts)
 	activity_tree.ProtoDecodeUnattributedActivity(p.ActivityTree, ad.UnattributedActivity)

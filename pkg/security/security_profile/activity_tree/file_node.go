@@ -15,7 +15,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 	"unsafe"
 
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers"
@@ -278,13 +277,6 @@ func (fn *FileNode) InsertFileEvent(fileEvent *model.FileEvent, event *model.Eve
 		currentRawPath = currentRawPath[nextRawParentIndex:]
 	}
 	return newEntry, &currentFn.NodeBase
-}
-
-func (fn *FileNode) tagAllNodes(imageTagID uint64, timestamp time.Time) {
-	fn.AppendImageTagID(imageTagID, timestamp)
-	for _, child := range fn.Children {
-		child.tagAllNodes(imageTagID, timestamp)
-	}
 }
 
 func (fn *FileNode) evictImageTag(imageTagID uint64) (bool, int64) {

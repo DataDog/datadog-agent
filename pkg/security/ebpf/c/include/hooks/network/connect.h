@@ -74,7 +74,7 @@ static __always_inline int sys_connect_ret_impl(void *ctx, int retval, enum TAIL
     event->family = syscall->connect.family;
     event->port = syscall->connect.port;
     event->protocol = syscall->connect.protocol;
-    event->event.flags = (syscall->resolver.flags & RESOLVER_FLAG_SAVED_BY_ACTIVITY_DUMP ? (EVENT_FLAGS_SAVED_BY_AD | EVENT_FLAGS_ACTIVITY_DUMP_SAMPLE) : 0);
+    event->event.flags = (syscall->resolver.flags & RESOLVER_FLAG_SAVED_BY_ACTIVITY_DUMP ? EVENT_FLAGS_SAVED_BY_AD : 0);
     event->sample_cookie = syscall->sample_cookie;
 
     struct proc_cache_t *entry;
@@ -86,14 +86,6 @@ static __always_inline int sys_connect_ret_impl(void *ctx, int retval, enum TAIL
 
     pop_syscall(EVENT_CONNECT);
     fill_cgroup_context(entry, &event->cgroup);
-
-    // v1: check if this PID is traced by an activity dump
-    struct activity_dump_config *config = lookup_or_delete_traced_pid(event->process.pid, bpf_ktime_get_ns(), NULL);
-    if (config) {
-        if (mask_has_event(config->event_mask, EVENT_CONNECT)) {
-            event->event.flags |= EVENT_FLAGS_ACTIVITY_DUMP_SAMPLE;
-        }
-    }
 
     span_fill_tail_call(ctx, prog_type);
 
