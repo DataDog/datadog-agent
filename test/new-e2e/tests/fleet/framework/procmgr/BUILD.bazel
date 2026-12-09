@@ -1,0 +1,13 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "procmgr",
+    srcs = ["telemetry.go"],
+    importpath = "github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/procmgr",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//test/e2e-framework/testing/components",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)

@@ -46,6 +46,11 @@ CONFIRM_THRESHOLD = 50
 @click.option("--wait/--no-wait", default=True, help="Wait until every selected job has started (default).")
 @click.option("--timeout", type=int, default=120, show_default=True, help="Minutes to wait at most.")
 @click.option("--interval", type=int, default=60, show_default=True, help="Seconds between checks.")
+@click.option(
+    "--comment/--no-comment",
+    default=True,
+    help="Add the started jobs to the summary comment on the PR (default; not on --dry-run).",
+)
 @click.option("--yes", "-y", is_flag=True, help=f"Do not ask for confirmation above {CONFIRM_THRESHOLD} jobs.")
 @click.option("--json", "as_json", is_flag=True, help="Print one JSON document on stdout; progress goes to stderr.")
 @pass_app
@@ -62,6 +67,7 @@ def cmd(
     wait: bool,
     timeout: int,
     interval: int,
+    comment: bool,
     yes: bool,
     as_json: bool,
 ) -> None:
@@ -233,6 +239,14 @@ def cmd(
 
     result = trigger.to_dict()
     result["pull_request"] = {"url": pr.url, "number": pr.number, "head_sha": pr.head_sha}
+    played = [j for j in trigger.started if j.role == "selected" and j.state == "played"]
+    if comment and not dry_run and played:
+        try:
+            with app.status("Updating the summary comment on the PR"):
+                result["comment"] = _update_summary_comment(pr, trigger, selectors, played)
+            app.display_info(f"Summary: {result['comment']}")
+        except PullRequestError as e:
+            app.display_warning(f"Could not update the summary comment on the PR: {e}")
     if as_json:
         app.output(json.dumps(result, indent=2), markup=False)
     code = trigger.exit_code()
@@ -283,3 +297,42 @@ def _list_groups(app: Application, as_json: bool) -> None:
         )
     else:
         app.display_table({name: g.description for name, g in groups.groups.items()}, stderr=False)
+
+
+def _update_summary_comment(pr, trigger, selectors, played) -> str:
+    """Merge this run into the PR's summary comment; returns the comment URL."""
+    from datetime import UTC, datetime
+
+    from ci_trigger.comment import MARKER, Run, StartedTest, job_url, merge, parse, render
+    from ci_trigger.pr import current_user, find_comment, upsert_comment
+
+    by = current_user()
+    run = Run(
+        at=datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
+        by=by,
+        actor=_actor(),
+        selections=[str(s) for s in selectors],
+        started=len(played),
+    )
+    jobs = [
+        StartedTest(name=j.name, url=job_url(j.project_path or pr.slug, j.native_id), selected_by=j.selected_by, by=by)
+        for j in played
+    ]
+    existing = find_comment(pr, MARKER)
+    summary = merge(
+        parse(existing.body) if existing else None,
+        commit=pr.head_sha,
+        pipeline_url=trigger.request.ui_url if trigger.request else "",
+        run=run,
+        jobs=jobs,
+    )
+    return upsert_comment(pr, existing, render(summary, pr.number))
+
+
+def _actor() -> str:
+    """`human`, or the coding agent running the command (`claude-cli`, `codex`, ...), as dda's telemetry sees it."""
+    try:
+        from dda.telemetry.metadata.execution import detect_actor, detect_medium
+    except ImportError:  # dda older than its actor detection
+        return "unknown"
+    return detect_actor(detect_medium())

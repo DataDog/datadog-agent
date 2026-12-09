@@ -1,0 +1,27 @@
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+NGHTTP2_VERSION = "1.70.0"
+
+NGHTTP2_URL = "https://github.com/nghttp2/nghttp2/releases/download/v{0}/nghttp2-{0}.tar.gz".format(NGHTTP2_VERSION)
+
+# Read by the overlay BUILD file for the package_metadata purl.
+constants_repo(
+    name = "nghttp2_constants",
+    items = {
+        "URL": NGHTTP2_URL,
+        "VERSION": NGHTTP2_VERSION,
+    },
+)
+
+http_archive(
+    name = "nghttp2",
+    files = {
+        "BUILD.bazel": "//deps/nghttp2:nghttp2.BUILD.bazel",
+        "config.h": "//deps/nghttp2:config.h",
+    },
+    sha256 = "aa317e2cf9dca6afa0aed68f8fad6ff303ec6982e25a78c75c0b65e2b9b3ded5",
+    strip_prefix = "nghttp2-{}".format(NGHTTP2_VERSION),
+    urls = [NGHTTP2_URL],
+)

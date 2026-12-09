@@ -20,6 +20,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/common"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/consts"
 	suiteasserts "github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/suite-assertions"
 	windowscommon "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common"
@@ -449,8 +450,8 @@ func (s *BaseSuite) SetCatalogWithCustomPackage(opts ...PackageOption) (TestPack
 	s.Require().NoError(err)
 
 	// Set catalog so daemon can find the package
-	_, err = s.Installer().SetCatalog(Catalog{
-		Packages: []PackageEntry{
+	_, err = s.Installer().SetCatalog(daemon.Catalog{
+		Packages: []daemon.PackageEntry{
 			{
 				Package: packageConfig.Name,
 				Version: packageConfig.Version,
@@ -635,34 +636,6 @@ func (s *BaseSuite) collectProcdumps(ps *windowscommon.ProcdumpSession) {
 	} else {
 		s.T().Logf("Downloaded procdumps to: %s", outDir)
 	}
-}
-
-// InstallWithXperf installs the MSI with xperf tracing to diagnose service startup issues.
-// This wraps the MSI installation with performance tracing and service status checking.
-//
-// Usage:
-//
-//	s.InstallWithXperf(
-//	    installerwindows.WithMSILogFile("install.log"),
-//	)
-//
-// The xperf trace will be collected automatically if the test fails.
-func (s *BaseSuite) InstallWithXperf(opts ...MsiOption) {
-	s.T().Helper()
-
-	s.T().Log("Starting xperf tracing")
-	s.startxperf()
-	defer s.collectxperf()
-
-	s.T().Log("Installing MSI")
-	err := s.Installer().Install(opts...)
-	s.Require().NoError(err, "MSI installation failed")
-
-	s.T().Log("Checking agent service status after MSI installation")
-	err = s.WaitForAgentService("Running")
-	s.Require().NoError(err, "Agent service status check failed")
-
-	s.T().Log("MSI installation and service startup completed successfully")
 }
 
 // InstallWithDiagnostics installs the MSI with comprehensive diagnostics collection:

@@ -55,6 +55,14 @@ exports_files([
     "LICENSE-3rdparty.csv",
 ])
 
+exports_files(
+    [
+        ".github/CODEOWNERS",
+        "flakes.yaml",
+    ],
+    visibility = ["//bazel/kmt:__subpackages__"],
+)
+
 # Puts datadog-agent.map among the inputs of the Go link action, for binaries
 # passing "-Wl,--version-script=datadog-agent.map" through -extldflags.
 # rules_go drops cdeps linkopts when the binary itself has no cgo sources, so
