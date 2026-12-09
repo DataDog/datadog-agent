@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.Reflection;
 using System.Security.Principal;
 using CustomActions.Tests.Helpers;
 using FluentAssertions;
@@ -28,6 +29,24 @@ namespace CustomActions.Tests.ConfigureUserCustomActions
                     It.IsAny<SecurityIdentifier>(),
                     It.Is<SecurityIdentifier>(sid => sid.Value == "S-1-5-32-573")),
                 times);
+        }
+
+        [ElevatedFact]
+        public void LocalSystemOnDomainControllerSkipsAllGroupWrites()
+        {
+            Test.NativeMethods.Setup(n => n.IsDomainController()).Returns(true);
+            Test.NativeMethods.Setup(n => n.IsReadOnlyDomainController()).Returns(false);
+            Test.NativeMethods
+                .Setup(n => n.AddToGroup(It.IsAny<SecurityIdentifier>(), It.IsAny<WellKnownSidType>()))
+                .Throws(new Win32Exception(8203));
+            var customActions = Test.Create();
+            typeof(Datadog.CustomActions.ConfigureUserCustomActions)
+                .GetField("_ddAgentUserSID", BindingFlags.NonPublic | BindingFlags.Instance)
+                .SetValue(customActions, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null));
+
+            customActions.ConfigureUserGroups();
+
+            VerifyAllGroupWrites(Times.Never());
         }
 
         [ElevatedFact]

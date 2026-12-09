@@ -781,7 +781,7 @@ api_key:
 #     # Set to true to report which GPU each KAI Scheduler fractional workload
 #     # is using, the fraction of it assigned to the workload and the memory
 #     # of that fraction (`gpu.device.sharing_fraction`,
-#     # `gpu.device.sharing_memory`, `gpu_sharing_mode:kai_fraction`).
+#     # `gpu.device.sharing_memory`, `gpu_sharing_mode:kai-fraction`).
 #
 #     enabled: false
 
@@ -5046,14 +5046,6 @@ api_key:
 #   # Set to false to disable these default actions.
 #
 #   default_actions_enabled: true
-
-#   # @param kubernetes_remediations_enabled - boolean - optional - default: false
-#   # @env DD_PRIVATE_ACTION_RUNNER_KUBERNETES_REMEDIATIONS_ENABLED - boolean - optional - default: false
-#   # Add a predefined set of Kubernetes remediation actions to the runner's
-#   # effective allowlist independently of default_actions_enabled.
-#   # Requires the corresponding Kubernetes RBAC permissions.
-#
-#   kubernetes_remediations_enabled: false
 
 #   # @param credentials - custom object - optional
 #   # Named credentials available to Private Action Runner tasks.
