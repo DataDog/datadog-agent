@@ -17,8 +17,8 @@
 #define QUIC_V2 0x6b3343cf
 // RFC 9000 Section 14.1: a client pads every datagram that carries an Initial to at least 1200 bytes
 #define QUIC_MIN_CLIENT_INITIAL 1200
-// Enough for a post-quantum ClientHello in 3 Initials, a Retry, and the server's Initials
-#define QUIC_MAX_DATAGRAMS 8
+// Per side: enough for a post-quantum ClientHello in 3 Initials sent again after a Retry, or seen twice on loopback
+#define QUIC_MAX_DATAGRAMS 6
 #define QUIC_FLOW_DONE 0xff
 // A GSO batch reaches the socket filter unsplit on loopback and veth; copy the first few datagrams' worth
 #define QUIC_MAX_COPY 8192
@@ -88,21 +88,28 @@ static __always_inline void quic_copy_initials(struct __sk_buff *skb) {
         if (!initial || payload_len < QUIC_MIN_CLIENT_INITIAL || !quic_new_flow_allowed(now)) {
             return;
         }
-        quic_flow_budget_t fresh = { .updated = now, .count = 1 };
+        quic_flow_budget_t fresh = { .updated = now, .client_count = 1, .client_flipped = flipped };
         if (bpf_map_update_elem(&quic_flow_budget, &normalized, &fresh, BPF_NOEXIST) < 0) {
             return;
         }
     } else {
-        if (budget->count >= QUIC_MAX_DATAGRAMS) {
-            return;
+        if (flipped == budget->client_flipped) {
+            if (budget->client_count >= QUIC_MAX_DATAGRAMS) {
+                return;
+            }
+            __sync_fetch_and_add(&budget->client_count, 1);
+        } else {
+            if (budget->server_count >= QUIC_MAX_DATAGRAMS) {
+                return;
+            }
+            __sync_fetch_and_add(&budget->server_count, 1);
         }
-        __sync_fetch_and_add(&budget->count, 1);
         budget->updated = now;
     }
 
     quic_initial_event_t event = {
         .tup = normalized,
-        .data_off = skb_info.data_off,
+        .off = skb_info.data_off,
         .len = skb_info.data_end,
         .flipped = flipped,
     };

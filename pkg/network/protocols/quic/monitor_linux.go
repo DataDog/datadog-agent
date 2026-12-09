@@ -209,7 +209,7 @@ func (m *Monitor) handle(sample []byte, now time.Time) {
 	}
 	if res.Done {
 		handshakesRead.Inc()
-		done := netebpf.QUICFlowBudget{Updated: uint64(ts), Count: flowDone}
+		done := netebpf.QUICFlowBudget{Updated: uint64(ts), Client_count: flowDone, Server_count: flowDone}
 		_ = m.budget.Put(&key, &done)
 	}
 }

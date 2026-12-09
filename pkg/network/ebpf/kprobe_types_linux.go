@@ -123,9 +123,11 @@ type TLSTagsWrapper struct {
 	Info    TLSTags
 }
 type QUICFlowBudget struct {
-	Updated uint64
-	Count   uint32
-	X_pad   uint32
+	Updated        uint64
+	Client_count   uint32
+	Server_count   uint32
+	Client_flipped uint8
+	X_pad          [7]uint8
 }
 type QUICInitialEvent struct {
 	Tup     ConnTuple

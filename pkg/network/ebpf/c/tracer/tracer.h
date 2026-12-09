@@ -91,19 +91,22 @@ typedef struct {
     tls_hello_resume_t resume;
 } tls_hello_continuation_t;
 
-// How many QUIC Initial datagrams of a UDP flow have been copied to userspace. Userspace sets count to
+// How many QUIC long-header datagrams each side of a UDP flow has had copied to userspace. Counting the sides apart
+// keeps client retransmits from using up the datagrams the ServerHello needs. Userspace sets both counts to
 // QUIC_FLOW_DONE once it has parsed the handshake, and expires entries by updated.
 typedef struct {
     __u64 updated;
-    __u32 count;
-    __u32 _pad;
+    __u32 client_count;
+    __u32 server_count;
+    __u8 client_flipped; // the flipped value of the client's packets
+    __u8 _pad[7];
 } quic_flow_budget_t;
 
 // A QUIC long-header datagram sent to userspace. The packet bytes from offset 0 up to len follow it in the same
-// perf sample; the UDP payload starts at data_off.
+// perf sample.
 typedef struct {
     conn_tuple_t tup; // normalized, with pid and netns zeroed: the tls_enhanced_tags key
-    __u32 data_off;
+    __u32 off; // where the UDP payload starts
     __u32 len;
     __u8 flipped; // the packet's source is the tuple's destination
     __u8 _pad[7];
