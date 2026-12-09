@@ -237,8 +237,8 @@ func (b *Snapshot) Validate() error {
 				errs = append(errs, fmt.Errorf("device %d: %s: %w", i, name, err))
 				continue
 			}
-			if peer == dev.Index || !b.hasDevice(peer) {
-				errs = append(errs, fmt.Errorf("device %d: %s does not name a distinct recorded device", i, name))
+			if !b.hasDevice(peer) {
+				errs = append(errs, fmt.Errorf("device %d: %s does not name a recorded device", i, name))
 			}
 		}
 	}
@@ -332,6 +332,9 @@ func (b *Snapshot) Platform() (*Platform, error) {
 			}
 			if err != nil {
 				errs = append(errs, fmt.Errorf("device %d: %s: %w", dev.Index, name, err))
+				continue
+			}
+			if peer == dev.Index {
 				continue
 			}
 			answer, err := decode[nvml.GpuP2PStatus](dev.Calls[name])
