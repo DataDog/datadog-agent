@@ -99,6 +99,16 @@ func (s *BaseSuite) assertNotRunningUnderProcmgr(processName string) {
 		"%s should never have been started by dd-procmgrd", processName)
 }
 
+func (s *BaseSuite) waitForProcmgrStartPass(processName string) {
+	s.T().Helper()
+	s.Require().EventuallyWithT(func(c *assert.CollectT) {
+		state, err := windowscommon.ProcmgrDescribeField(s.Env().RemoteHost, s.procmgrCLIPath(), processName, "State")
+		if assert.NoError(c, err) {
+			assert.NotEqual(c, "Created", state)
+		}
+	}, 2*time.Minute, 5*time.Second, "dd-procmgrd should have run its start pass for %s", processName)
+}
+
 // assertNoProcmgrConfig verifies processes.d has no config for processName.
 func (s *BaseSuite) assertNoProcmgrConfig(processName string) {
 	s.T().Helper()

@@ -71,6 +71,8 @@ func (s *testSystemProbeConfig) TestStandaloneInstallDoesNotStartSystemProbe() {
 	if s.NoError(err) {
 		fmt.Printf("%s\n", output)
 	}
+	s.waitForProcmgrStartPass(sysprobeProcmgrProcess)
+	s.assertNotRunningUnderProcmgr(sysprobeProcmgrProcess)
 
 	// Install apm-inject package separately
 	pkgOutput, err := s.Installer().InstallPackage("apm-inject-package",
