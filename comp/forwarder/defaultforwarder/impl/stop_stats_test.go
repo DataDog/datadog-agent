@@ -115,6 +115,31 @@ func TestDomainForwarderStopCountsRetryQueueNotPersisted(t *testing.T) {
 	assert.Equal(t, []stopDrop{{Endpoint: "test-endpoint", Reason: dropReasonRetryQueueNotPersisted, Count: 2}}, forwarder.stopDrops.seal())
 }
 
+func TestDomainForwarderStopCountsRetryQueueEvictions(t *testing.T) {
+	oldFlushInterval := flushInterval
+	defer func() { flushInterval = oldFlushInterval }()
+	flushInterval = time.Hour
+
+	// Room for one test transaction (13 bytes): the second one added evicts the first.
+	retryQueue := retry.NewTransactionRetryQueue(nil, 20, 0,
+		retry.NewTransactionRetryQueueTelemetry("domain"), retry.NewPointCountTelemetryMock())
+	mockConfig := mock.New(t)
+	forwarder := newDomainForwarder(mockConfig, logmock.New(t), secretsmock.New(t), "test", false, false, retryQueue,
+		newTestConcurrencyDomain(1, 1), 0, retry.NewPointCountTelemetry("domain"), nil)
+	forwarder.stopDrops = newStopDropCounter()
+	forwarder.Start()
+	forwarder.workers[0].Stop(false)
+	forwarder.workers = nil
+
+	forwarder.lowPrio <- newTestHTTPTransaction("http://test", 1)
+	forwarder.lowPrio <- newTestHTTPTransaction("http://test", 1)
+
+	forwarder.Stop(false)
+
+	// One evicted while draining lowPrio, one left in memory by the flush.
+	assert.Equal(t, []stopDrop{{Endpoint: "test-endpoint", Reason: dropReasonRetryQueueNotPersisted, Count: 2}}, forwarder.stopDrops.seal())
+}
+
 func newStopStatsTestForwarder(t *testing.T, mockConfig pkgconfigmodel.Config, persist bool) *DefaultForwarder {
 	r, err := resolver.NewSingleDomainResolvers(monoKeysDomains)
 	require.NoError(t, err)

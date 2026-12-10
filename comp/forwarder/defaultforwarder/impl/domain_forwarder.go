@@ -151,13 +151,16 @@ func (f *domainForwarder) addToTransactionRetryQueue(t transaction.Transaction) 
 	return dropCount
 }
 
-func (f *domainForwarder) requeueTransaction(t transaction.Transaction) {
-	f.addToTransactionRetryQueue(t)
+// requeueTransaction adds t to the retry queue and returns how many queued
+// transactions were dropped to make room for it.
+func (f *domainForwarder) requeueTransaction(t transaction.Transaction) int {
+	dropCount := f.addToTransactionRetryQueue(t)
 	retryQueueSize := f.retryQueue.GetTransactionCount()
 	transactionsRequeuedByEndpoint.Add(t.GetEndpointName(), 1)
 	transactionsRequeued.Add(1)
 	transactionsRetryQueueSize.Set(int64(retryQueueSize))
 	tlmTxRetryQueueSize.Set(float64(retryQueueSize), f.domain)
+	return dropCount
 }
 
 func (f *domainForwarder) handleFailedTransactions() {
@@ -314,11 +317,13 @@ func (f *domainForwarder) Stop(purgeHighPrio bool) {
 	close(f.lowPrio)
 	close(f.requeuedTransaction)
 
+	// The retry queue does not expose which transactions it evicts, so
+	// evictions are counted under the endpoint of the transaction added.
 	for t := range f.requeuedTransaction {
-		f.requeueTransaction(t)
+		f.stopDrops.add(t.GetEndpointName(), dropReasonRetryQueueNotPersisted, f.requeueTransaction(t))
 	}
 	for t := range f.lowPrio {
-		f.requeueTransaction(t)
+		f.stopDrops.add(t.GetEndpointName(), dropReasonRetryQueueNotPersisted, f.requeueTransaction(t))
 	}
 	f.stopDrops.domainFlushing(f.domain, f.retryQueue.GetTransactionCount())
 	notPersisted, err := f.retryQueue.FlushToDisk()
