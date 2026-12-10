@@ -52,6 +52,7 @@ exports_files(glob(
 
 exports_files([
     "go.mod",
+    "LICENSE",
     "LICENSE-3rdparty.csv",
 ])
 

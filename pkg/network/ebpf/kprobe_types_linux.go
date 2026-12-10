@@ -34,18 +34,20 @@ type TCPStats struct {
 	X_pad2            uint32
 }
 type ConnStats struct {
-	Sent_bytes     uint64
-	Recv_bytes     uint64
-	Sent_packets   uint32
-	Recv_packets   uint32
-	Timestamp      uint64
-	Duration       uint64
-	Cookie         uint32
-	Protocol_stack ProtocolStack
-	Flags          uint8
-	Direction      uint8
-	Tls_tags       TLSTags
-	Cert_id        uint32
+	Sent_bytes        uint64
+	Recv_bytes        uint64
+	Sent_packets      uint32
+	Recv_packets      uint32
+	Timestamp         uint64
+	Duration          uint64
+	Cookie            uint32
+	Protocol_stack    ProtocolStack
+	Flags             uint8
+	Direction         uint8
+	Tls_tags          TLSTags
+	Cert_id           uint32
+	Tls_client_random uint32
+	Pad_cgo_0         [4]byte
 }
 type Conn struct {
 	Tup        ConnTuple
@@ -128,8 +130,9 @@ type TLSTags struct {
 }
 type TLSTagsWrapper struct {
 	Updated   uint64
+	Random    uint32
 	Info      TLSTags
-	Pad_cgo_0 [6]byte
+	Pad_cgo_0 [2]byte
 }
 type CertItem struct {
 	Timestamp uint64
@@ -175,7 +178,7 @@ const (
 	Assured ConnFlags = 0x4
 )
 
-const SizeofConn = 0xa0
+const SizeofConn = 0xa8
 
 type ClassificationProgram = uint32
 type ClassificationTLSProgram = uint32
