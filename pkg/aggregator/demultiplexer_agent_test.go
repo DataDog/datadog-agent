@@ -929,7 +929,7 @@ func TestTagFilterListMergesAcrossCheckInstances(t *testing.T) {
 }
 
 func TestTagFilterListStopSendsHeldPoints(t *testing.T) {
-	// The stop flush is forced with dogstatsd_flush_incomplete_buckets, and isn't by default: both send what's held.
+	// The stop flush is forced with dogstatsd_flush_incomplete_buckets (on by default) and isn't when it is off: both send what's held.
 	for _, flushIncompleteBuckets := range []bool{false, true} {
 		t.Run(fmt.Sprintf("dogstatsd_flush_incomplete_buckets=%v", flushIncompleteBuckets), func(t *testing.T) {
 			demux, s := startTagFilterDemux(t, "openmetrics:pod-a")
