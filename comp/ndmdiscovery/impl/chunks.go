@@ -27,9 +27,8 @@ type chunkPlan struct {
 	ignored map[netip.Addr]struct{}
 }
 
-// newChunkPlan builds a plan for cidr, leaving out the ignored addresses. A range
-// larger than maxAddresses is rejected.
-func newChunkPlan(cidr string, ignored []string, maxAddresses int) (*chunkPlan, error) {
+// newChunkPlan builds a plan for cidr, leaving out the ignored addresses.
+func newChunkPlan(cidr string, ignored []string) (*chunkPlan, error) {
 	prefix, err := netip.ParsePrefix(cidr)
 	if err != nil {
 		return nil, fmt.Errorf("invalid CIDR %q: %w", cidr, err)
@@ -39,14 +38,9 @@ func newChunkPlan(cidr string, ignored []string, maxAddresses int) (*chunkPlan, 
 	}
 	prefix = prefix.Masked()
 
-	total := int64(1) << (32 - prefix.Bits())
-	if total > int64(maxAddresses) {
-		return nil, fmt.Errorf("range %q holds %d addresses, which exceeds the maximum of %d", cidr, total, maxAddresses)
-	}
-
 	p := &chunkPlan{
 		prefix:  prefix,
-		total:   int(total),
+		total:   1 << (32 - prefix.Bits()),
 		ignored: make(map[netip.Addr]struct{}, len(ignored)),
 	}
 	for _, raw := range ignored {
