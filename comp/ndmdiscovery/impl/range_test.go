@@ -19,7 +19,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/networkdevice/probe/pingprobe"
 )
 
-var testDefaults = rangeDefaults{Namespace: "default", IntervalSec: 3600, MaxAddresses: 65536}
+var testDefaults = rangeDefaults{Namespace: "default", IntervalSec: 3600}
 
 func testProbes() map[string]json.RawMessage {
 	return map[string]json.RawMessage{"snmp": json.RawMessage(`{"cred_ids":["cred-a"]}`)}
@@ -84,7 +84,7 @@ func TestParseRangeValidation(t *testing.T) {
 		{"missing id", ndmdiscovery.Range{NetworkAddress: "10.0.0.0/24", Probes: testProbes()}, "id"},
 		{"missing cidr", ndmdiscovery.Range{ID: "a", Probes: testProbes()}, "network_address"},
 		{"bad cidr", ndmdiscovery.Range{ID: "a", NetworkAddress: "nope", Probes: testProbes()}, "invalid CIDR"},
-		{"range too large", ndmdiscovery.Range{ID: "a", NetworkAddress: "10.0.0.0/12", Probes: testProbes()}, "exceeds the maximum"},
+		{"ipv6 cidr", ndmdiscovery.Range{ID: "a", NetworkAddress: "2001:db8::/64", Probes: testProbes()}, "IPv4"},
 		{"no probes", ndmdiscovery.Range{ID: "a", NetworkAddress: "10.0.0.0/24"}, "probes"},
 		{"empty probes", ndmdiscovery.Range{ID: "a", NetworkAddress: "10.0.0.0/24", Probes: map[string]json.RawMessage{}}, "probes"},
 	}
