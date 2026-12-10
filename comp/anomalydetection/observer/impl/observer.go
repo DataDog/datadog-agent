@@ -936,7 +936,6 @@ func (o *observerImpl) run() {
 				continue
 			}
 		case <-ticker.C:
-			o.engine.flushFilteredMetrics()
 			acceptedMetrics.flush(o.telemetry)
 			o.replayMu.Lock()
 			o.telemetry.flush()
@@ -1215,6 +1214,7 @@ func (o *observerImpl) GetHandle(name string) observerdef.Handle {
 // ObserveLog calls still pass through.
 func (o *observerImpl) innerHandle(name string) observerdef.Handle {
 	h := &handle{metricsCh: o.metricsCh, logsCh: o.logsCh, source: name, telemetry: o.telemetry, filter: o.metricFilter, logFilter: o.logFilter}
+	h.initTelemetryHandles()
 	o.engine.registerHandle(h)
 	var out observerdef.Handle = h
 	if !o.ingestMetricsEnabled {
@@ -1244,8 +1244,10 @@ func (m *metricDropHandle) ObserveMetricAndReportDrop(_ observerdef.MetricView, 
 // Used when analysis is disabled so the analysis pipeline is not started.
 func (o *observerImpl) noopHandle(name string) observerdef.Handle {
 	if o.recorder != nil {
+		h := &handle{metricsCh: o.metricsCh, logsCh: o.logsCh, source: name, telemetry: o.telemetry, logFilter: o.logFilter}
+		h.initTelemetryHandles()
 		return &noopObserveHandle{
-			logHandle: &handle{metricsCh: o.metricsCh, logsCh: o.logsCh, source: name, telemetry: o.telemetry, logFilter: o.logFilter},
+			logHandle: h,
 		}
 	}
 	return &noopObserveHandle{}
@@ -1357,7 +1359,6 @@ func (o *observerImpl) flushCtx(ctx context.Context) error {
 			return ctx.Err()
 		}
 	}
-	o.engine.flushFilteredMetrics()
 	return nil
 }
 
@@ -1727,15 +1728,6 @@ func (o *observerImpl) IngestMetricSync(source string, sample observerdef.Metric
 	o.replayMu.Unlock()
 }
 
-const filteredMetricShards = 16
-
-type filteredMetricShard struct {
-	source atomic.Uint64
-	agent  atomic.Uint64
-	// Pad to 64 bytes so concurrent workers do not share a cache line.
-	_ [48]byte
-}
-
 // handle is the lightweight observation interface passed to other components.
 // It enforces the service filter and name/source/host prechecks before enqueueing;
 // processing_rules tag matching and baseline muting happen in the observer.
@@ -1748,15 +1740,49 @@ type handle struct {
 	filter    *metricsFilterRules
 	logFilter *logAdmissionFilter
 
-	// Pending filtered counts publish at most once per second; idle/shutdown tails may remain.
-	pendingFilteredShards [filteredMetricShards]filteredMetricShard
-	lastFilteredPublish   atomic.Int64
+	filteredSource        *shardedAtomicCounter
+	filteredAgent         *shardedAtomicCounter
+	filteredLogs          *shardedAtomicCounter
+	droppedMetricsSource  *shardedAtomicCounter
+	droppedMetricsAgent   *shardedAtomicCounter
+	droppedLogsInternal   *shardedAtomicCounter
+	droppedLogsKubelet    *shardedAtomicCounter
+	droppedLogsContainers *shardedAtomicCounter
 }
 
-// filteredMetricEpoch is monotonic; callers add 1ns so zero means never published.
-var filteredMetricEpoch = time.Now()
-
 const filteredMetricPublishInterval = time.Second
+
+func (h *handle) initTelemetryHandles() {
+	if h.telemetry == nil || h.telemetry.batch == nil {
+		return
+	}
+	tel := h.telemetry
+	source := h.source
+	h.filteredSource = newShardedAtomicCounter(tel.batch, func() telemetry.SimpleCounter {
+		return tel.filteredMetrics.WithValues(source)
+	})
+	h.filteredAgent = newShardedAtomicCounter(tel.batch, func() telemetry.SimpleCounter {
+		return tel.filteredMetrics.WithValues(observerdef.AgentNamespace)
+	})
+	h.filteredLogs = newShardedAtomicCounter(tel.batch, func() telemetry.SimpleCounter {
+		return tel.filteredLogs
+	})
+	h.droppedMetricsSource = newShardedAtomicCounter(tel.batch, func() telemetry.SimpleCounter {
+		return tel.observationsDropped.WithValues("metrics", source)
+	})
+	h.droppedMetricsAgent = newShardedAtomicCounter(tel.batch, func() telemetry.SimpleCounter {
+		return tel.observationsDropped.WithValues("metrics", observerdef.AgentNamespace)
+	})
+	h.droppedLogsInternal = newShardedAtomicCounter(tel.batch, func() telemetry.SimpleCounter {
+		return tel.observationsDropped.WithValues("logs", "internal")
+	})
+	h.droppedLogsKubelet = newShardedAtomicCounter(tel.batch, func() telemetry.SimpleCounter {
+		return tel.observationsDropped.WithValues("logs", "kubelet")
+	})
+	h.droppedLogsContainers = newShardedAtomicCounter(tel.batch, func() telemetry.SimpleCounter {
+		return tel.observationsDropped.WithValues("logs", "containers")
+	})
+}
 
 // ObserveMetric observes a metric with its metrics-pipeline context key, or
 // requests key derivation on the preprocessing goroutine when contextKey is zero.
@@ -1810,62 +1836,49 @@ func (h *handle) observeMetricAndReportDrop(sample observerdef.MetricView, conte
 		return false
 	default:
 		h.dropCount.Add(1)
-		if h.telemetry != nil {
-			h.telemetry.recordObservationDropped("metrics", source)
-		}
+		h.recordDroppedMetric(source, contextKey)
 		return true
 	}
 }
 
 func (h *handle) recordFilteredMetric(source string, contextKey uint64) {
-	shard := &h.pendingFilteredShards[contextKey&(filteredMetricShards-1)]
 	if source == observerdef.AgentNamespace {
-		shard.agent.Add(1)
-	} else {
-		shard.source.Add(1)
-	}
-
-	h.publishFilteredMetricsIfDue(
-		time.Since(filteredMetricEpoch).Nanoseconds() + 1,
-	)
-}
-
-// publishFilteredMetricsIfDue claims publication by timestamp CAS and swaps each pending count exactly once.
-func (h *handle) publishFilteredMetricsIfDue(now int64) {
-	last := h.lastFilteredPublish.Load()
-	if last != 0 && now-last < int64(filteredMetricPublishInterval) {
+		if h.filteredAgent != nil {
+			h.filteredAgent.Add(contextKey, 1)
+		}
 		return
 	}
-	if !h.lastFilteredPublish.CompareAndSwap(last, now) {
+	if h.filteredSource != nil {
+		h.filteredSource.Add(contextKey, 1)
+	}
+}
+
+func (h *handle) recordDroppedMetric(source string, contextKey uint64) {
+	if source == observerdef.AgentNamespace {
+		if h.droppedMetricsAgent != nil {
+			h.droppedMetricsAgent.Add(contextKey, 1)
+		}
 		return
 	}
-
-	h.publishFilteredMetricShards()
+	if h.droppedMetricsSource != nil {
+		h.droppedMetricsSource.Add(contextKey, 1)
+	}
 }
 
-func (h *handle) flushFilteredMetrics() {
-	h.forcePublishFilteredMetrics()
-}
-
-func (h *handle) forcePublishFilteredMetrics() {
-	h.publishFilteredMetricShards()
-}
-
-func (h *handle) publishFilteredMetricShards() {
-	if h.telemetry == nil {
-		return
-	}
-	var sourceTotal uint64
-	var agentTotal uint64
-	for idx := range h.pendingFilteredShards {
-		sourceTotal += h.pendingFilteredShards[idx].source.Swap(0)
-		agentTotal += h.pendingFilteredShards[idx].agent.Swap(0)
-	}
-	if sourceTotal != 0 {
-		h.telemetry.filteredMetrics.Add(float64(sourceTotal), h.source)
-	}
-	if agentTotal != 0 {
-		h.telemetry.filteredMetrics.Add(float64(agentTotal), observerdef.AgentNamespace)
+func (h *handle) recordDroppedLog(logSource string, shardKey uint64) {
+	switch logSource {
+	case "internal":
+		if h.droppedLogsInternal != nil {
+			h.droppedLogsInternal.Add(shardKey, 1)
+		}
+	case "kubelet":
+		if h.droppedLogsKubelet != nil {
+			h.droppedLogsKubelet.Add(shardKey, 1)
+		}
+	default:
+		if h.droppedLogsContainers != nil {
+			h.droppedLogsContainers.Add(shardKey, 1)
+		}
 	}
 }
 
@@ -1873,8 +1886,8 @@ func (h *handle) publishFilteredMetricShards() {
 func (h *handle) ObserveLog(msg observerdef.LogView) {
 	rawSource := msg.GetSource()
 	if h.logFilter != nil && !h.logFilter.mayAllowSource(rawSource) {
-		if h.telemetry != nil {
-			h.telemetry.recordFilteredLog()
+		if h.filteredLogs != nil {
+			h.filteredLogs.Add(fnv64aString(rawSource), 1)
 		}
 		return
 	}
@@ -1939,7 +1952,7 @@ func (h *handle) ObserveLog(msg observerdef.LogView) {
 		if h.telemetry != nil {
 			// Roll back pre-enqueue in-flight increment for dropped logs.
 			h.telemetry.decrementLogsInFlight(logSource)
-			h.telemetry.recordObservationDropped("logs", logSource)
+			h.recordDroppedLog(logSource, uint64(timestampMs))
 		}
 	}
 }

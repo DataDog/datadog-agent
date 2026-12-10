@@ -73,6 +73,7 @@ func TestObserverTelemetry_EmitsNewMetrics(t *testing.T) {
 	tel.setLogMetricsPatternCount(7)
 	tel.recordFreshSeries(2)
 	tel.scorerGauges.record("anomaly_scorer", 0, severityeventsdef.SeverityHigh, 3, true)
+	tel.flush()
 
 	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "logs", "source": "kubelet"}).GetCounter().GetValue())
 	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": "dogstatsd"}).GetCounter().GetValue())

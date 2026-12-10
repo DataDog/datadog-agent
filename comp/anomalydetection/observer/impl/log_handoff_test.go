@@ -60,15 +60,18 @@ func TestLogHandoffRejectsSourceOnlyAndMinSeverityBeforeSnapshot(t *testing.T) {
 
 	ch := make(chan observation, 1)
 	h := &handle{logsCh: ch, source: "logs", telemetry: tel, logFilter: filter}
+	h.initTelemetryHandles()
 
 	// Conclusive source-only exclusion rejects before reading status, tags, or content.
 	h.ObserveLog(&sourceOnlyPrecheckLogView{source: "containerd"})
 	assert.Empty(t, ch)
+	tel.flush()
 	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryFilteredLogs, nil).GetCounter().GetValue())
 
 	// Below min_severity rejects before reading tags or content.
 	h.ObserveLog(&precheckOnlyLogView{source: "docker", status: "info"})
 	assert.Empty(t, ch)
+	tel.flush()
 	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryFilteredLogs, nil).GetCounter().GetValue())
 }
 
@@ -253,6 +256,7 @@ func TestLogHandoffBackpressureDropsWithoutRecordingOrRateCharge(t *testing.T) {
 	ch := make(chan observation, 1)
 	ch <- observation{} // Fill channel
 	h := &handle{logsCh: ch, source: "logs", telemetry: tel, logFilter: filter}
+	h.initTelemetryHandles()
 
 	h.ObserveLog(&logObs{
 		source:      "containerd",
@@ -263,6 +267,7 @@ func TestLogHandoffBackpressureDropsWithoutRecordingOrRateCharge(t *testing.T) {
 	})
 
 	assert.Equal(t, int64(1), h.dropCount.Load())
+	tel.flush()
 	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryObservationsDropped, map[string]string{"kind": "logs", "source": "containers"}).GetCounter().GetValue())
 	assert.Equal(t, 0.0, observerMetric(t, telComp, telemetryLogsInFlightCount, map[string]string{"log_source": "containers"}).GetGauge().GetValue())
 

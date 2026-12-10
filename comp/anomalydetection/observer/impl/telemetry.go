@@ -126,7 +126,7 @@ type observerTelemetry struct {
 	logMetricsPatternCount telemetry.Gauge
 
 	logsAcceptedBytes         telemetry.Counter
-	filteredLogs              telemetry.Counter
+	filteredLogs              telemetry.SimpleCounter
 	filteredMetrics           telemetry.Counter
 	seriesCount               telemetry.Gauge
 	seriesFresh               telemetry.Counter
@@ -145,14 +145,46 @@ type observerTelemetry struct {
 	scopedAnomalies           telemetry.Counter
 	scopedScorerGauges        scorerGauges
 
-	inFlightInternal   atomic.Int64
-	inFlightKubelet    atomic.Int64
-	inFlightContainers atomic.Int64
+	filteredLogsBatch         *batchedSimpleCounter
+	inputRateLimiterDropBatch *batchedTaggedCounter[rateLimiterDropKey]
+
+	inFlightInternal   paddedAtomicInt64
+	inFlightKubelet    paddedAtomicInt64
+	inFlightContainers paddedAtomicInt64
+}
+
+type paddedAtomicInt64 struct {
+	value atomic.Int64
+	_     [56]byte
+}
+
+type rateLimiterDropKey struct {
+	source   string
+	priority string
 }
 
 func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry {
-	return &observerTelemetry{
-		batch:                 &telemetryBatcher{},
+	batch := &telemetryBatcher{}
+	filteredLogs := telemetryComp.NewSimpleCounter(
+		"observer",
+		telemetryFilteredLogs,
+		"Logs filtered out by processing rules before or during observer admission",
+	)
+	logsInFlight := telemetryComp.NewGauge(
+		"observer",
+		telemetryLogsInFlightCount,
+		[]string{"log_source"},
+		"Number of logs currently in flight in the observer queue",
+	)
+	inputRateLimiterDrop := telemetryComp.NewCounter(
+		"observer",
+		telemetryLogsInputRateLimiterDropped,
+		[]string{"source", "priority"},
+		"Logs dropped by the observer ingress rate limiter before reaching the observer",
+	)
+
+	tel := &observerTelemetry{
+		batch:                 batch,
 		metricKindTransitions: telemetryComp.NewCounter("observer", telemetryMetricKindTransitions, []string{"from", "to"}, "Confirmed metric kind transitions"),
 		metricKindSeriesCount: telemetryComp.NewGauge("observer", telemetryMetricKindSeriesCount, []string{"kind"}, "Non-telemetry routable series by committed kind"),
 		kindEmissions:         telemetryComp.NewCounter("observer", telemetryKindEmissions, []string{"detector", "kind", "severity"}, "Accepted detector emissions by registration kind and severity"),
@@ -189,12 +221,7 @@ func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry 
 			[]string{"source"},
 			"Log content bytes accepted into the observer admission boundary",
 		),
-		filteredLogs: telemetryComp.NewCounter(
-			"observer",
-			telemetryFilteredLogs,
-			nil,
-			"Logs filtered out by processing rules before or during observer admission",
-		),
+		filteredLogs: filteredLogs,
 		filteredMetrics: telemetryComp.NewCounter(
 			"observer",
 			telemetryFilteredMetrics,
@@ -213,12 +240,7 @@ func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry 
 			nil,
 			"Number of non-telemetry series whose latest bucket visible at the sampled cutoff is newer than the previous cutoff",
 		),
-		logsInFlight: telemetryComp.NewGauge(
-			"observer",
-			telemetryLogsInFlightCount,
-			[]string{"log_source"},
-			"Number of logs currently in flight in the observer queue",
-		),
+		logsInFlight: logsInFlight,
 		storageEvicted: telemetryComp.NewCounter(
 			"observer",
 			telemetryStorageSeriesEvicted,
@@ -247,12 +269,7 @@ func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry 
 			[]string{"reason"},
 			"Number of skipped advance requests by trigger reason",
 		),
-		inputRateLimiterDrop: telemetryComp.NewCounter(
-			"observer",
-			telemetryLogsInputRateLimiterDropped,
-			[]string{"source", "priority"},
-			"Logs dropped by the observer ingress rate limiter before reaching the observer",
-		),
+		inputRateLimiterDrop: inputRateLimiterDrop,
 		processingTime: telemetryComp.NewGauge(
 			"observer",
 			telemetryDetectorProcessingTimeNs,
@@ -293,7 +310,23 @@ func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry 
 			telemetryScopedScorerSeverity,
 			"service",
 		),
+		filteredLogsBatch: newBatchedSimpleCounter(batch, filteredLogs),
+		inputRateLimiterDropBatch: newBatchedTaggedCounter(batch, inputRateLimiterDrop, func(key rateLimiterDropKey) []string {
+			return []string{key.source, key.priority}
+		}),
 	}
+
+	newPullGauge(batch, logsInFlight.WithValues("internal"), func() float64 {
+		return float64(tel.inFlightInternal.value.Load())
+	})
+	newPullGauge(batch, logsInFlight.WithValues("kubelet"), func() float64 {
+		return float64(tel.inFlightKubelet.value.Load())
+	})
+	newPullGauge(batch, logsInFlight.WithValues("containers"), func() float64 {
+		return float64(tel.inFlightContainers.value.Load())
+	})
+
+	return tel
 }
 
 func (t *observerTelemetry) flush() {
@@ -351,7 +384,7 @@ func (t *observerTelemetry) recordMetricsAccepted(source string, count uint64) {
 }
 
 func (t *observerTelemetry) recordFilteredLog() {
-	t.filteredLogs.Add(1)
+	t.filteredLogsBatch.Add(1)
 }
 
 func (t *observerTelemetry) recordFilteredMetric(source string) {
@@ -359,8 +392,7 @@ func (t *observerTelemetry) recordFilteredMetric(source string) {
 }
 
 func (t *observerTelemetry) incrementLogsInFlight(logSource string) {
-	inFlight := t.inFlightCounter(logSource).Add(1)
-	t.logsInFlight.Set(float64(inFlight), logSource)
+	t.inFlightCounter(logSource).Add(1)
 }
 
 func (t *observerTelemetry) decrementLogsInFlight(logSource string) {
@@ -368,9 +400,7 @@ func (t *observerTelemetry) decrementLogsInFlight(logSource string) {
 	inFlight := counter.Add(-1)
 	if inFlight < 0 {
 		counter.Store(0)
-		inFlight = 0
 	}
-	t.logsInFlight.Set(float64(inFlight), logSource)
 }
 
 func (t *observerTelemetry) initLogsInFlight() {
@@ -413,7 +443,7 @@ func (t *observerTelemetry) recordAdvanceSkipped(reason string) {
 }
 
 func (t *observerTelemetry) recordInputRateLimiterDropped(source, priority string) {
-	t.inputRateLimiterDrop.Add(1, source, priority)
+	t.inputRateLimiterDropBatch.Add(rateLimiterDropKey{source: source, priority: priority}, 1)
 }
 
 func (t *observerTelemetry) recordDetectorEmission(detector, kind, severity string, count uint64) {
@@ -431,11 +461,11 @@ func (t *observerTelemetry) recordGatedDetections(detector, kind, gate string, c
 func (t *observerTelemetry) inFlightCounter(logSource string) *atomic.Int64 {
 	switch logSource {
 	case "internal":
-		return &t.inFlightInternal
+		return &t.inFlightInternal.value
 	case "kubelet":
-		return &t.inFlightKubelet
+		return &t.inFlightKubelet.value
 	default:
-		return &t.inFlightContainers
+		return &t.inFlightContainers.value
 	}
 }
 
