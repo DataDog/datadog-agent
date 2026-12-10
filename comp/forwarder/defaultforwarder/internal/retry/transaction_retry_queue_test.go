@@ -157,16 +157,16 @@ func TestTransactionRetryQueueAddReportsLostByEndpoint(t *testing.T) {
 			a := assert.New(t)
 			container := NewTransactionRetryQueue(storage, 20, 0.5, NewTransactionRetryQueueTelemetry("domain"), NewPointCountTelemetryMock())
 			for _, tr := range []*transaction.HTTPTransaction{createNamedTransaction("a", 9), createNamedTransaction("b", 10)} {
-				lost, _ := container.AddReportingLost(tr)
+				lost, _ := container.Add(tr)
 				a.Empty(lost)
 			}
 
 			// Adding 11 bytes removes the two older transactions, which are lost.
-			lost, _ := container.AddReportingLost(createNamedTransaction("c", 11))
+			lost, _ := container.Add(createNamedTransaction("c", 11))
 			a.Equal(map[string]int{"a": 1, "b": 1}, lost)
 
-			dropCount, _ := container.Add(createNamedTransaction("d", 12))
-			a.Equal(1, dropCount, "Add returns the total lost")
+			dropCount, _ := addCount(container, createNamedTransaction("d", 12))
+			a.Equal(1, dropCount)
 		})
 	}
 }
@@ -181,7 +181,7 @@ func TestTransactionRetryQueueAddReportsNotStorableAsLost(t *testing.T) {
 	container.Add(createNamedTransaction("b", 10))
 
 	// Adding 11 bytes flushes a and b to disk, where a is skipped.
-	lost, err := container.AddReportingLost(createNamedTransaction("c", 11))
+	lost, err := container.Add(createNamedTransaction("c", 11))
 	a.NoError(err)
 	a.Equal(map[string]int{"a": 1}, lost)
 	a.Equal(1, q.getFilesCount())
@@ -193,13 +193,13 @@ func TestTransactionRetryQueueNoTransactionStorage(t *testing.T) {
 	container := NewTransactionRetryQueue(nil, 50, 0.1, NewTransactionRetryQueueTelemetry("domain"), NewPointCountTelemetryMock())
 
 	for _, payloadSize := range []int{9, 10, 11} {
-		dropCount, err := container.Add(createTransactionWithPayloadSize(payloadSize))
+		dropCount, err := addCount(container, createTransactionWithPayloadSize(payloadSize))
 		a.Equal(0, dropCount)
 		a.NoError(err)
 	}
 
 	// Drop when adding `30`
-	dropCount, err := container.Add(createTransactionWithPayloadSize(30))
+	dropCount, err := addCount(container, createTransactionWithPayloadSize(30))
 	a.Equal(2, dropCount)
 	a.NoError(err)
 	a.Equal(pointDropped+2, transactionContainerPointDroppedCountTelemetry.expvar.Value())
@@ -217,13 +217,13 @@ func TestTransactionRetryQueueZeroMaxMemSizeInBytes(t *testing.T) {
 	pointDropped := transactionContainerPointDroppedCountTelemetry.expvar.Value()
 	container := NewTransactionRetryQueue(q, maxMemSizeInBytes, 0.1, NewTransactionRetryQueueTelemetry("domain"), NewPointCountTelemetryMock())
 
-	inMemTrDropped, err := container.Add(createTransactionWithPayloadSize(10))
+	inMemTrDropped, err := addCount(container, createTransactionWithPayloadSize(10))
 	a.NoError(err)
 	a.Equal(0, inMemTrDropped)
 	a.Equal(pointDropped, transactionContainerPointDroppedCountTelemetry.expvar.Value())
 
 	// `extractTransactionsForDisk` does not behave the same when there is a existing transaction.
-	inMemTrDropped, err = container.Add(createTransactionWithPayloadSize(10))
+	inMemTrDropped, err = addCount(container, createTransactionWithPayloadSize(10))
 	a.NoError(err)
 	a.Equal(1, inMemTrDropped)
 	a.Equal(pointDropped+1, transactionContainerPointDroppedCountTelemetry.expvar.Value())
@@ -253,7 +253,7 @@ func TestTransactionRetryQueueDropsNormalPriorityBeforeHigh(t *testing.T) {
 	// (5 bytes) should be dropped; the high-priority one should survive.
 	newTx := createTransactionWithPayloadSize(10)
 	newTx.Priority = transaction.TransactionPriorityNormal
-	dropCount, err := container.Add(newTx)
+	dropCount, err := addCount(container, newTx)
 	a.NoError(err)
 	a.Equal(1, dropCount)
 
@@ -288,7 +288,7 @@ func TestTransactionRetryQueueDropsOldestFirst(t *testing.T) {
 	_, _ = container.Add(old)
 
 	// Adding `recent` overflows by 5: (20+10)-25=5. Should drop `old` (oldest, 10 bytes >= 5).
-	dropCount, err := container.Add(recent)
+	dropCount, err := addCount(container, recent)
 	a.NoError(err)
 	a.Equal(1, dropCount)
 
@@ -330,7 +330,7 @@ func TestTransactionRetryQueueDropTelemetryPerEndpoint(t *testing.T) {
 	a.NoError(err)
 
 	// (5+6+20)-20=11 bytes to free: both queued transactions are evicted.
-	dropCount, err := container.Add(newTx("drop_test_c", 20))
+	dropCount, err := addCount(container, newTx("drop_test_c", 20))
 	a.NoError(err)
 	a.Equal(2, dropCount)
 
@@ -390,4 +390,14 @@ func newOnDiskRetryQueueTest(t *testing.T, a *assert.Assertions) *onDiskRetryQue
 		NewPointCountTelemetryMock())
 	a.NoError(err)
 	return q
+}
+
+// addCount adds t and returns the total number of transactions lost.
+func addCount(container *TransactionRetryQueue, t transaction.Transaction) (int, error) {
+	lost, err := container.Add(t)
+	total := 0
+	for _, n := range lost {
+		total += n
+	}
+	return total, err
 }

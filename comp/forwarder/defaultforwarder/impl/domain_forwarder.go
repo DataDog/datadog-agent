@@ -150,30 +150,29 @@ func (f *domainForwarder) retryTransactions(_ time.Time) {
 	}
 }
 
-// addToTransactionRetryQueue adds t to the retry queue and returns how many
-// transactions were lost. Losses while stopping are counted as stop drops.
-func (f *domainForwarder) addToTransactionRetryQueue(t transaction.Transaction) int {
-	lost, err := f.retryQueue.AddReportingLost(t)
+// addToRetryQueue adds t to the retry queue and returns the transactions lost, by endpoint name.
+func (f *domainForwarder) addToRetryQueue(t transaction.Transaction) map[string]int {
+	lost, err := f.retryQueue.Add(t)
 	if err != nil {
 		f.log.Errorf("Error when adding a transaction to the retry queue: %v", err)
 	}
+	return lost
+}
+
+// addToTransactionRetryQueue adds t to the retry queue and returns how many
+// transactions were lost. Losses while stopping are counted as stop drops.
+func (f *domainForwarder) addToTransactionRetryQueue(t transaction.Transaction) int {
+	lost := f.addToRetryQueue(t)
 	if f.stopDrops.isStopping() {
 		f.stopDrops.addAll(dropReasonRetryQueueNotPersisted, lost)
 	}
-	dropCount := 0
-	for _, n := range lost {
-		dropCount += n
-	}
-	return dropCount
+	return sumCounts(lost)
 }
 
 // requeueTransaction adds t to the retry queue and returns the transactions it
 // lost, by endpoint name.
 func (f *domainForwarder) requeueTransaction(t transaction.Transaction) map[string]int {
-	lost, err := f.retryQueue.AddReportingLost(t)
-	if err != nil {
-		f.log.Errorf("Error when adding a transaction to the retry queue: %v", err)
-	}
+	lost := f.addToRetryQueue(t)
 	retryQueueSize := f.retryQueue.GetTransactionCount()
 	transactionsRequeuedByEndpoint.Add(t.GetEndpointName(), 1)
 	transactionsRequeued.Add(1)

@@ -17,11 +17,8 @@ import (
 
 const (
 	stopStatsFileName = "forwarder_stop_stats.json"
-	// stopStatsCarryWindow is how long the forwarder must run after loading the
-	// previous stop stats for them to be considered reported. It matches the
-	// start_after of the forwarder-stop agent telemetry profile: if the
-	// forwarder stops sooner, the stats are merged into the ones written at
-	// that stop instead of being lost.
+	// stopStatsCarryWindow matches the forwarder-stop profile start_after: stats loaded
+	// less than this before a Stop are unreported, so that Stop writes them again.
 	stopStatsCarryWindow = 30 * time.Second
 
 	dropReasonCancelledInflight      = "cancelled_inflight"
@@ -63,11 +60,24 @@ func (s stopStats) merge(prev stopStats) stopStats {
 	for _, d := range append(s.Dropped, prev.Dropped...) {
 		counts[stopDropKey{d.Endpoint, d.Reason}] += d.Count
 	}
-	s.Dropped = make([]stopDrop, 0, len(counts))
-	for k, n := range counts {
-		s.Dropped = append(s.Dropped, stopDrop{Endpoint: k.endpoint, Reason: k.reason, Count: n})
-	}
+	s.Dropped = dropsFromCounts(counts)
 	return s
+}
+
+func dropsFromCounts(counts map[stopDropKey]int) []stopDrop {
+	drops := make([]stopDrop, 0, len(counts))
+	for k, n := range counts {
+		drops = append(drops, stopDrop{Endpoint: k.endpoint, Reason: k.reason, Count: n})
+	}
+	return drops
+}
+
+func sumCounts(counts map[string]int) int {
+	total := 0
+	for _, n := range counts {
+		total += n
+	}
+	return total
 }
 
 // writeStopStats atomically writes stats to path.
@@ -134,7 +144,7 @@ type stopDropCounter struct {
 	// final flush, since the flush empties the queue before its disk I/O ends.
 	flushing map[string]int
 	sealed   bool
-	stopping atomic.Bool // set for the duration of a Stop
+	stopping atomic.Bool // set once Stop begins
 }
 
 func newStopDropCounter() *stopDropCounter {
@@ -176,6 +186,10 @@ func (c *stopDropCounter) addAll(reason string, counts map[string]int) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.addAllLocked(reason, counts)
+}
+
+func (c *stopDropCounter) addAllLocked(reason string, counts map[string]int) {
 	for endpoint, n := range counts {
 		c.addLocked(endpoint, reason, n)
 	}
@@ -190,17 +204,12 @@ func (c *stopDropCounter) domainStopped(domain string, notPersisted map[string]i
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for endpoint, n := range notPersisted {
-		c.addLocked(endpoint, dropReasonRetryQueueNotPersisted, n)
-	}
+	c.addAllLocked(dropReasonRetryQueueNotPersisted, notPersisted)
 	c.stoppedDomains[domain] = struct{}{}
 }
 
-// sealOnTimeout seals the counter and returns an estimate of the transactions
-// queued or in flight in the domain forwarders that have not stopped. They are
-// not counted as dropped: the domain forwarders keep running and may still send
-// or persist some of them before exit, but what they drop from now on is not
-// counted. It never waits for a retry queue lock.
+// sealOnTimeout seals the counter and returns, without waiting for any retry queue lock, an
+// estimate of the work still pending in unstopped domain forwarders (not counted as dropped).
 func (c *stopDropCounter) sealOnTimeout(dfs map[string]*domainForwarder) int {
 	if c == nil {
 		return 0
@@ -249,9 +258,5 @@ func (c *stopDropCounter) seal() []stopDrop {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.sealed = true
-	drops := make([]stopDrop, 0, len(c.counts))
-	for k, n := range c.counts {
-		drops = append(drops, stopDrop{Endpoint: k.endpoint, Reason: k.reason, Count: n})
-	}
-	return drops
+	return dropsFromCounts(c.counts)
 }

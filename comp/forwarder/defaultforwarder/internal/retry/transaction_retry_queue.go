@@ -96,22 +96,18 @@ func NewTransactionRetryQueue(
 // The first 3 transactions are flushed to the disk as 10 + 20 + 30 >= 60
 // If disk serialization failed or is not enabled, remove old transactions such as
 // `currentMemSizeInBytes` <= `maxMemSizeInBytes`
-// It returns the number of transactions lost: dropped from memory or not stored on disk.
-func (tc *TransactionRetryQueue) Add(t transaction.Transaction) (int, error) {
-	lost, err := tc.AddReportingLost(t)
-	total := 0
-	for _, n := range lost {
-		total += n
-	}
-	return total, err
-}
-
-// AddReportingLost is Add, returning the transactions lost by endpoint name.
-func (tc *TransactionRetryQueue) AddReportingLost(t transaction.Transaction) (map[string]int, error) {
+// It returns the transactions lost (dropped from memory or not stored on disk) by endpoint name.
+func (tc *TransactionRetryQueue) Add(t transaction.Transaction) (map[string]int, error) {
 	tc.mutex.Lock()
 	defer tc.mutex.Unlock()
 
-	lost := map[string]int{}
+	var lost map[string]int
+	addLost := func(tr transaction.Transaction) {
+		if lost == nil {
+			lost = map[string]int{}
+		}
+		lost[tr.GetEndpointName()]++
+	}
 	var diskErr error
 	payloadSize := t.GetPayloadSize()
 	if tc.optionalStorage != nil {
@@ -124,14 +120,14 @@ func (tc *TransactionRetryQueue) AddReportingLost(t transaction.Transaction) (ma
 				pointCountDroppped := 0
 				for _, payload := range payloads {
 					pointCountDroppped += payload.GetPointCount()
-					lost[payload.GetEndpointName()]++
+					addLost(payload)
 				}
 				tc.onDropPoints(pointCountDroppped)
 			} else {
 				// Store skips transactions that are not storable on disk.
 				for _, payload := range payloads {
 					if !transaction.IsStorableOnDisk(payload) {
-						lost[payload.GetEndpointName()]++
+						addLost(payload)
 					}
 				}
 			}
@@ -150,7 +146,7 @@ func (tc *TransactionRetryQueue) AddReportingLost(t transaction.Transaction) (ma
 		pointCountDroppped := 0
 		for _, tr := range transactions {
 			pointCountDroppped += tr.GetPointCount()
-			lost[tr.GetEndpointName()]++
+			addLost(tr)
 		}
 		tc.onDropPoints(pointCountDroppped)
 		tc.telemetry.addTransactionsDropped(transactions)

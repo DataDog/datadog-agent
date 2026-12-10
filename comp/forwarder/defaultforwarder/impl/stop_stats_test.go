@@ -132,14 +132,8 @@ func TestDomainForwarderStopCountsRetryQueueEvictions(t *testing.T) {
 	forwarder.workers[0].Stop(false)
 	forwarder.workers = nil
 
-	older := newTestHTTPTransaction("http://test", 1)
-	older.Endpoint.Name = "older"
-	older.CreatedAt = time.Unix(1, 0)
-	newer := newTestHTTPTransaction("http://test", 1)
-	newer.Endpoint.Name = "newer"
-	newer.CreatedAt = time.Unix(2, 0)
-	forwarder.lowPrio <- older
-	forwarder.lowPrio <- newer
+	forwarder.lowPrio <- namedTestTransaction("older", 1)
+	forwarder.lowPrio <- namedTestTransaction("newer", 2)
 
 	forwarder.Stop(false)
 
