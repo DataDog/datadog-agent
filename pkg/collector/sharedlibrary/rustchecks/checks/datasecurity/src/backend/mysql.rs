@@ -391,6 +391,25 @@ mod tests {
     }
 
     #[test]
+    fn skips_numeric_and_json_types() {
+        use ColumnType::*;
+        let columns: Vec<Column> = [
+            MYSQL_TYPE_TINY,
+            MYSQL_TYPE_SHORT,
+            MYSQL_TYPE_INT24,
+            MYSQL_TYPE_LONG,
+            MYSQL_TYPE_LONGLONG,
+            MYSQL_TYPE_FLOAT,
+            MYSQL_TYPE_DOUBLE,
+            MYSQL_TYPE_JSON,
+        ]
+        .iter()
+        .map(|&ty| column(ty, BINARY))
+        .collect();
+        assert!(scanned_columns(&columns).1.is_empty());
+    }
+
+    #[test]
     fn skips_unsupported_types_and_keeps_nulls() {
         use ColumnType::*;
         let skipped = [
