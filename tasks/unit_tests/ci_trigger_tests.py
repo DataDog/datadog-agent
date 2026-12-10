@@ -10,6 +10,8 @@ from unittest import mock
 # The library lives in the dda extension path, which is not importable from invoke tasks by default.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / ".dda" / "extend" / "pythonpath"))
 
+from ci_trigger import comment as summary_comment  # noqa: E402
+from ci_trigger import pr as pr_module  # noqa: E402
 from ci_trigger.ddci import (  # noqa: E402
     DdciClient,
     DdciRequest,
@@ -26,9 +28,16 @@ from ci_trigger.gitlab_config import (  # noqa: E402
     file_reader,
 )
 from ci_trigger.http import CiApiError, CiAuthError, ddtool_token, urllib_transport  # noqa: E402
-from ci_trigger.plan import ExitCode, Selector, Snapshot, Trigger  # noqa: E402
+from ci_trigger.plan import ExitCode, Selector, Snapshot, Trigger, glob_match  # noqa: E402
 from ci_trigger.pr import PullRequestError, parse_pr_reference, resolve_pull_request  # noqa: E402
-from ci_trigger.selection import SelectionError, team_selector  # noqa: E402
+from ci_trigger.selection import (  # noqa: E402
+    GROUPS_PATH,
+    Groups,
+    SelectionError,
+    group_selector,
+    select_test_jobs,
+    team_selector,
+)
 from utils.jobowners import JobOwners, normalize_team  # noqa: E402
 
 
@@ -802,6 +811,191 @@ class TestTeams(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         owners = JobOwners((root / ".gitlab" / "JOBOWNERS").read_text())
         self.assertIn("@DataDog/ebpf-platform", owners.owners_of("kmt_run_sysprobe_tests_x64"))
+
+
+GROUP_PIPELINE = {
+    ".gitlab-ci.yml": "".join(
+        f"{name}:\n  stage: {stage}\n  script: [true]\n"
+        for name, stage in [
+            ("build_windows", "build"),
+            ("new-e2e-windows-service", "e2e"),
+            ("new-e2e-agent-runtimes-windows", "e2e"),
+            ("new-e2e-containers", "e2e"),
+            ("new-e2e-containers-benchmarkeks", "e2e"),
+            ("kmt_run_sysprobe_tests_x64", "kernel_matrix_testing_system_probe"),
+            ("kmt_run_secagent_tests_x64", "kernel_matrix_testing_security_agent"),
+        ]
+    ),
+}
+GROUPS = """
+groups:
+  windows:
+    jobs: ["*windows*"]
+  containers:
+    jobs: [new-e2e-containers*]
+    exclude: [new-e2e-containers-benchmarkeks*]
+  kmt-sysprobe:
+    jobs: [kmt_run_sysprobe_tests_*]
+  kmt:
+    jobs: [kmt_run_secagent_tests_*]
+    groups: [kmt-sysprobe, containers]
+"""
+
+
+class TestGroups(unittest.TestCase):
+    config = load_config(GROUP_PIPELINE)
+    groups = Groups.parse(GROUPS)
+
+    def jobs(self, name):
+        return group_selector(name, self.groups, self.config).jobs
+
+    def test_patterns_match_test_jobs_only(self):
+        self.assertEqual(self.jobs("windows"), {"new-e2e-windows-service", "new-e2e-agent-runtimes-windows"})
+
+    def test_exclude(self):
+        self.assertEqual(self.jobs("containers"), {"new-e2e-containers"})
+
+    def test_included_groups_keep_their_own_exclusions(self):
+        self.assertEqual(
+            self.jobs("kmt"), {"kmt_run_secagent_tests_x64", "kmt_run_sysprobe_tests_x64", "new-e2e-containers"}
+        )
+
+    def test_errors(self):
+        with self.assertRaisesRegex(SelectionError, "unknown group 'nope'.*containers"):
+            group_selector("nope", self.groups, self.config)
+        with self.assertRaisesRegex(SelectionError, "group cycle a -> b -> a"):
+            Groups.parse("groups:\n  a: {groups: [b]}\n  b: {groups: [a]}\n").resolve("a", [])
+        with self.assertRaisesRegex(SelectionError, "included by a"):
+            Groups.parse("groups:\n  a: {groups: [missing]}\n").resolve("a", [])
+        with self.assertRaisesRegex(SelectionError, "unknown keys: job"):
+            Groups.parse("groups:\n  a: {job: [x]}\n")
+        with self.assertRaisesRegex(SelectionError, "top-level `groups`"):
+            Groups.parse("- a\n")
+        with self.assertRaisesRegex(SelectionError, "must be a list of strings"):
+            Groups.parse("groups:\n  a: {jobs: 'new-e2e-windows*'}\n")
+        with self.assertRaisesRegex(SelectionError, "must be a list of strings"):
+            Groups.parse("groups:\n  a: {jobs: [new-e2e-x, 3]}\n")
+        with self.assertRaisesRegex(SelectionError, "not valid YAML"):
+            Groups.parse("groups:\n  a: [unclosed\n")
+
+    def test_repository_groups(self):
+        """Every group of test-groups.yaml resolves to test jobs, and every pattern still matches one."""
+        root = Path(__file__).resolve().parents[2]
+        config = GitlabConfig.load(file_reader(root), file_lister(root))
+        groups = Groups.parse((root / GROUPS_PATH).read_text())
+        tests = select_test_jobs(config)
+        self.assertTrue(groups.groups)
+        for name, group in groups.groups.items():
+            self.assertTrue(groups.resolve(name, tests), f"group {name} selects no test job")
+            for pattern in group.jobs + group.exclude:
+                self.assertTrue(
+                    any(glob_match(job, pattern) for job in tests), f"{GROUPS_PATH}: {name}: {pattern} matches nothing"
+                )
+
+
+def summary_run(by="alice", selections=("--team ebpf-platform",), started=1, actor="human"):
+    return summary_comment.Run(
+        at="2026-12-02 10:00 UTC", by=by, actor=actor, selections=list(selections), started=started
+    )
+
+
+def started_test(name, job_id="1", selected_by=("--team ebpf-platform",), by="alice"):
+    return summary_comment.StartedTest(
+        name=name,
+        url=summary_comment.job_url("DataDog/datadog-agent", job_id),
+        selected_by=list(selected_by),
+        by=by,
+    )
+
+
+class TestSummaryComment(unittest.TestCase):
+    def test_render_and_parse_round_trip(self):
+        summary = summary_comment.merge(
+            None,
+            commit="a" * 40,
+            pipeline_url="https://mosaic/pipeline",
+            run=summary_run(),
+            jobs=[started_test("kmt_run_sysprobe_tests_x64: [ubuntu_22.04, only_usm]", "7")],
+        )
+        body = summary_comment.render(summary, 61650)
+        self.assertTrue(body.startswith(summary_comment.MARKER))
+        self.assertIn("https://gitlab.ddbuild.io/DataDog/datadog-agent/-/jobs/7", body)
+        self.assertIn("dda test trigger --pr 61650", body)
+        self.assertNotIn("@alice", body)  # never notify anyone
+        parsed = summary_comment.parse(body)
+        self.assertEqual(parsed.commit, "a" * 40)
+        self.assertEqual(list(parsed.jobs), ["kmt_run_sysprobe_tests_x64: [ubuntu_22.04, only_usm]"])
+
+    def test_state_survives_html_comment_terminators(self):
+        summary = summary_comment.merge(
+            None, commit="a" * 40, pipeline_url="", run=summary_run(selections=["--job x-->y--"]), jobs=[]
+        )
+        body = summary_comment.render(summary, 1)
+        state = body[body.index("dda-test-trigger-state") :]
+        self.assertEqual(state.count("-->"), 1)
+        self.assertEqual(summary_comment.parse(body).runs[0].selections, ["--job x-->y--"])
+
+    def test_runs_on_the_same_commit_merge(self):
+        first = summary_comment.merge(
+            None, commit="a" * 40, pipeline_url="", run=summary_run(), jobs=[started_test("t1")]
+        )
+        second = summary_comment.merge(
+            summary_comment.parse(summary_comment.render(first, 1)),
+            commit="a" * 40,
+            pipeline_url="",
+            run=summary_run(by="bob", selections=["--job t*"], actor="claude-cli"),
+            jobs=[started_test("t1", selected_by=["--job t*"], by="bob"), started_test("t2", "2", ["--job t*"], "bob")],
+        )
+        self.assertEqual(sorted(second.jobs), ["t1", "t2"])
+        self.assertEqual(second.jobs["t1"].selected_by, ["--team ebpf-platform", "--job t*"])
+        self.assertEqual(second.jobs["t1"].by, "alice")
+        self.assertEqual([r.by for r in second.runs], ["alice", "bob"])
+        self.assertIn("`bob` (claude-cli)", summary_comment.render(second, 1))
+
+    def test_new_commit_starts_a_new_summary(self):
+        first = summary_comment.merge(
+            None, commit="a" * 40, pipeline_url="", run=summary_run(), jobs=[started_test("t1")]
+        )
+        second = summary_comment.merge(
+            first, commit="b" * 40, pipeline_url="", run=summary_run(), jobs=[started_test("t2")]
+        )
+        self.assertEqual(list(second.jobs), ["t2"])
+        self.assertEqual(second.previous, [{"commit": "a" * 40, "jobs": 1}])
+        self.assertIn("Earlier commits: `aaaaaaaaaa` (1 job(s))", summary_comment.render(second, 1))
+
+    def test_unreadable_state_is_ignored(self):
+        self.assertIsNone(summary_comment.parse("<!-- dda-test-trigger-state {not json} -->"))
+        self.assertIsNone(summary_comment.parse("no state"))
+
+
+class TestCommentUpsert(unittest.TestCase):
+    pr = pr_module.PullRequest(
+        owner="DataDog", repo="datadog-agent", number=5, head_sha="a" * 40, head_ref="b", url="u"
+    )
+
+    def test_find_newest_marked_comment(self):
+        lines = "\n".join(
+            json.dumps({"id": i, "body": body, "user": "x", "html_url": f"https://c/{i}"})
+            for i, body in [(1, "hello"), (2, summary_comment.MARKER + " old"), (3, summary_comment.MARKER + " new")]
+        )
+        with mock.patch.object(pr_module, "_gh", return_value=lines):
+            found = pr_module.find_comment(self.pr, summary_comment.MARKER)
+        self.assertEqual(found.id, 3)
+
+    def test_edit_refused_creates_a_new_comment(self):
+        calls = []
+
+        def gh(args, stdin=None):
+            calls.append(args[:3])
+            if "PATCH" in args:
+                raise pr_module.PullRequestError("403")
+            return json.dumps({"html_url": "https://c/new"})
+
+        existing = pr_module.Comment(1, summary_comment.MARKER, "someone-else", "https://c/1")
+        with mock.patch.object(pr_module, "_gh", side_effect=gh):
+            url = pr_module.upsert_comment(self.pr, existing, "body")
+        self.assertEqual(url, "https://c/new")
+        self.assertEqual([c[2] for c in calls], ["PATCH", "POST"])
 
 
 if __name__ == "__main__":

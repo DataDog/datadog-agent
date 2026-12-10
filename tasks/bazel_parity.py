@@ -79,6 +79,14 @@ PRODUCTS = {
             'arm64': Build('bazel:package:dogstatsd:linux-arm64', ('dogstatsd_deb-arm64',), formats=('deb',)),
         },
     ),
+    'ddot': Product(
+        'datadog-agent-ddot',
+        '//packages/ddot',
+        builds={
+            'amd64': Build('bazel:package:ddot:linux-amd64', ('ddot_deb-x64', 'ddot_rpm-x64')),
+            'arm64': Build('bazel:package:ddot:linux-arm64', ('ddot_deb-arm64', 'ddot_rpm-arm64')),
+        },
+    ),
 }
 ARCHITECTURES = {'amd64': {'deb': 'amd64', 'rpm': 'x86_64'}, 'arm64': {'deb': 'arm64', 'rpm': 'aarch64'}}
 FORMATS = {'deb': read_deb_metadata, 'rpm': read_rpm_metadata}
