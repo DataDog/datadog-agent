@@ -6,7 +6,6 @@
 package fleet
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,6 +19,8 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/agent"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/backend"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/procmgr"
 	fleethost "github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/host"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/suite"
 
@@ -212,15 +213,12 @@ func (s *extensionsSuite) assertDDOTManagedByProcmgrOnLinux(installDir string) {
 	}
 	s.Host.AssertSystemdUnitNotActive(s.T(), ddotSystemdUnit, ddotSystemdUnitExp)
 	s.Host.AssertProcessRunning(s.T(), ddotProcessName, installDir)
-	s.Host.AssertProcmgrTelemetry(s.T(), ddotServiceID, ddotProcessName)
+	procmgr.AssertTelemetry(s.T(), s.Env().RemoteHost, ddotServiceID, ddotProcessName)
 }
 
 // TestExtensionRestoredAfterExperimentRollback verifies that extensions are
 // restored to their stable state when an experiment is stopped (rolled back).
 func (s *extensionsSuite) TestExtensionRestoredAfterExperimentRollback() {
-	if s.Env().RemoteHost.OSFamily == e2eos.WindowsFamily {
-		s.T().Skip("Skipping test on Windows -- incident-50789")
-	}
 	s.Agent.MustInstall(agent.WithStagingPackages(stagingAgentVersion))
 	defer s.Agent.MustUninstall()
 
@@ -350,7 +348,7 @@ func (s *extensionsSuite) getStagingAgentPackageURL() string {
 func getAgentPackageURL(t *testing.T, version string) string {
 	if version == "" {
 		// Use pipeline-specific URL for E2E tests
-		version = os.Getenv("E2E_PIPELINE_ID")
+		version = packages.PipelineID()
 		if version == "" {
 			require.FailNow(t, "E2E_PIPELINE_ID environment variable not set")
 		}

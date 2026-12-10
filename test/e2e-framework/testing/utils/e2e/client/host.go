@@ -295,8 +295,8 @@ func (h *Host) FileExists(path string) (bool, error) {
 
 // EnsureFileIsReadable add readable rights to a remote file
 func (h *Host) EnsureFileIsReadable(path string) error {
-	// ensure the file is readable on the remote host
-	if h.osFamily != oscomp.WindowsFamily {
+	// ensure the file is readable on the remote host (AIX sessions run as root)
+	if h.osFamily != oscomp.WindowsFamily && h.osFamily != oscomp.AIXFamily {
 		_, err := h.Execute("sudo chmod +r " + path)
 		if err != nil {
 			return fmt.Errorf("failed to make file readable: %w", err)
@@ -420,6 +420,13 @@ func (h *Host) FindFiles(name string) ([]string, error) {
 			return nil, err
 		}
 		return strings.Split(out, "\n"), nil
+	case oscomp.AIXFamily:
+		// running as root on the AIX CI host, no sudo
+		out, err := h.Execute("find / -name " + name)
+		if err != nil {
+			return nil, err
+		}
+		return strings.Split(out, "\n"), nil
 	default:
 		return nil, errors.ErrUnsupported
 	}
@@ -497,7 +504,7 @@ func (h *Host) GetTmpFolder() (string, error) {
 			return out, err
 		}
 		return strings.TrimSpace(out), nil
-	case oscomp.LinuxFamily:
+	case oscomp.LinuxFamily, oscomp.MacOSFamily, oscomp.AIXFamily:
 		return "/tmp", nil
 	default:
 		return "", errors.ErrUnsupported
@@ -513,7 +520,7 @@ func (h *Host) GetAgentConfigFolder() (string, error) {
 			return out, err
 		}
 		return strings.TrimSpace(out) + "\\Datadog", nil
-	case oscomp.LinuxFamily:
+	case oscomp.LinuxFamily, oscomp.AIXFamily:
 		return "/etc/datadog-agent", nil
 	case oscomp.MacOSFamily:
 		return "/opt/datadog-agent/etc", nil
@@ -527,7 +534,7 @@ func (h *Host) GetLogsFolder() (string, error) {
 	switch h.osFamily {
 	case oscomp.WindowsFamily:
 		return `C:\ProgramData\Datadog\logs`, nil
-	case oscomp.LinuxFamily:
+	case oscomp.LinuxFamily, oscomp.AIXFamily:
 		return "/var/log/datadog/", nil
 	case oscomp.MacOSFamily:
 		return "/opt/datadog-agent/logs", nil

@@ -35,6 +35,15 @@ Datadog workspace: `ddtool auth login --datacenter us1.ddbuild.io`) or a token
 injected via the `BUILDBARN_ID_TOKEN` environment variable (minted on the host
 from Vault).
 
+Per-method gRPC remote cache deadlines live in `bazel/configs/remote_grpc_service_config.json`
+and are injected via `extra_args` by `tools/bazel` and `tools/bazel.bat` (Bazel 9.3.3 does not
+expand `%workspace%` on `--remote_grpc_service_config`). CLI `--config=rbe` and
+`--remote_grpc_service_config=` (which reverts to Bazel's generated defaults from
+`--remote_timeout`) override it natively; to load a custom JSON file, pass
+`--remote_grpc_service_config=<path>` on the CLI. Because CLI flags win over rc files, users
+enabling `--config=rbe` or a custom service config from `user.bazelrc` must pass the matching
+override on the CLI as well.
+
 The `.bazelrc` is managed by `@DataDog/agent-build`. Do not edit it without their review. Per-user options belong in
 `user.bazelrc`, which is `.gitignore`d and auto-imported via `try-import %workspace%/user.bazelrc`.
 
@@ -198,7 +207,7 @@ This repo uses **Bzlmod** (MODULE.bazel). WORKSPACE is fully removed in Bazel 9 
 - Keep `use_repo(...)` lists accurate. Run `bazel mod tidy` after extension changes to update them automatically.
 - `bazel mod explain <module>` shows why a version is selected. `bazel mod graph` visualises the full dependency graph.
 - CI checks lock freshness with `bazel mod deps --lockfile_mode=refresh` followed by `git diff --exit-code`
-  (see `.gitlab/build/bazel/lint.yml`). Prefer that over `--lockfile_mode=error`, which can miss stale cached
+  (see `tools/ci/bazel_lint.py`, invoked by `.gitlab/build/bazel/lint.yml`). Prefer that over `--lockfile_mode=error`, which can miss stale cached
   repository checks and does not report discrepancies exhaustively. Only `registryFileHashes` sections are safe
   to resolve manually in merge conflicts.
 
@@ -381,8 +390,8 @@ case-sensitive filesystem — Docker Desktop can expose the two as the same inod
 ### Formatting and structure
 
 - `buildifier` is mandatory. When a change touches `BUILD`, `BUILD.bazel`, `*.bzl`, `MODULE.bazel`,
-  or `*.bazelrc`, run `bazel run //bazel/buildifier:test` before committing. That is what
-  `bazel:run-buildifier-test` runs. If it fails, `bazel run //bazel/buildifier` and re-run the test.
+  or `*.bazelrc`, run `bazel run //bazel/buildifier:test` before committing. That is part of what
+  `bazel:lint` runs. If it fails, `bazel run //bazel/buildifier` and re-run the test.
   Do not debate style in code review.
 - File structure order: package description comment → `load()` statements → `package()` → rules (leaves first).
 - Standalone comments (not attached to a specific rule) require an empty line after them; attached comments do not.
@@ -482,17 +491,19 @@ short suffix for the combination to `_TAG_SET_SUFFIX_ALIASES` in
 `//bazel/rules/go:dd_agent_go_test.bzl`.
 
 A `go_library` does not always inherit the tags of the test or binary above it. A patched-in
-incoming transition (`//bazel/go_tags:transition.bzl`) drops all of them when its transitive closure
-reads none in `//go:build` lines and none affects the standard library, so tag-insensitive
-libraries are configured once. A library that reads any of them keeps them all: a subset would
-create a configuration no root has, and every configuration repeats toolchain resolution and costs
-analysis memory. The per-import-path tag lists live in the generated
+incoming transition (`//bazel/go_tags:transition.bzl`) drops all non-stdlib root tags when its
+transitive closure reads none of them in `//go:build` lines, keeping only any stdlib-affecting tags
+(such as `netcgo`, `netgo`, `osusergo`). Tag-insensitive libraries therefore share a configuration across root `gotags` sets with the same
+stdlib tag subset whenever the rest of the configuration (including any saved original tags needed
+by non-Go dependency edges) also matches. A library that reads any non-stdlib root
+tag keeps all of them: arbitrary subsets would multiply configurations and repeat toolchain
+resolution. The per-import-path tag lists live in the generated
 `bazel/go_tags/closure_tags.bzl`, which lists only the packages whose closure reads a root tag (or
 contains a generated source it can't scan, `None`: keep all tags). A package missing from it is
 treated as reading no root tag, so a stale manifest silently drops tags: a new package gated on
 `//go:build docker` compiles without those files, and its tests may pass vacuously. Run
 `dda inv go.write-tag-manifest` (or `dda inv tidy`) after adding a package or changing a build
-constraint or a dependency; the `go-mod-tidy` pre-push hook does it too, and `bazel:run-gazelle`
+constraint or a dependency; the `go-mod-tidy` pre-push hook does it too, and `bazel:lint`
 fails on a stale manifest. Resolve merge conflicts in the file by rerunning the command.
 
 ## Starlark language
@@ -1139,6 +1150,13 @@ bazel test --test_tag_filters= //pkg/util/kernel/headers:headers_test_bpf
 
 Check the reported executed test count; building a filtered target does not run it.
 
+### Debugging Go tests
+
+`dd_agent_go_test` links test binaries with `-s -w`, so they carry no symbol table or DWARF. To debug one (e.g. with
+delve), keep the symbols with `--//bazel/rules/go:keep_test_symbols` (or add it to `user.bazelrc`). It only changes the
+test link actions, so library compiles still hit the remote cache. `-c dbg` and `--@rules_go//go/config:debug` also
+keep the symbols, but rebuild everything without remote cache hits.
+
 ### Testing rules (Starlark unit tests)
 
 Use `bazel-skylib`'s `unittest.bzl` to test rule analysis behavior (providers, actions) without running a full build:
@@ -1262,6 +1280,12 @@ bazel build //pkg/ebpf:debug_ebpf_programs
 # skipped automatically via target_compatible_with.
 bazel test //pkg/ebpf:verify_generated_files
 ```
+
+`dda inv system-probe.object-files` stages only the shipped objects and runtime
+sources into `pkg/ebpf/bytecode/build/` (`//pkg/ebpf:install_object_files`). Pass
+`--tests` to also stage the test-only ones (`install_test_object_files`), and
+`--debug` for the `-debug` variants (`install_debug_object_files`). A run without
+a flag removes the matching stale files. `system-probe.test` and KMT pass `--tests`.
 
 When a `verify_generated_files` test fails, run the corresponding
 `write_source_file` target to update the committed file:

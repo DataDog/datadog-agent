@@ -49,7 +49,8 @@ files:
       fleet_configurable: true
       value:
         type: integer
-        example: "<PORT>"
+        example: 443
+        display_default: null
       description: |
         Port of the target endpoint to monitor via Network Path.
         For UDP, we do not recommend setting the port since it can make probes less reliable.
@@ -57,9 +58,9 @@ files:
       required: false
     - name: protocol
       fleet_configurable: true
-      enum: ["UDP", "TCP", "ICMP", "udp", "tcp", "icmp"]
       value:
         type: string
+        enum: ["UDP", "TCP", "ICMP", "udp", "tcp", "icmp"]
         example: "<PROTOCOL>"
         default: "UDP"
       description: |
@@ -70,7 +71,7 @@ files:
       fleet_configurable: true
       value:
         type: integer
-        example: "<PORT>"
+        example: 30
         default: 30
       description: |
         Specifies the maximum number of hops (max time-to-live value) traceroute will probe.

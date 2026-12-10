@@ -15,6 +15,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/modes"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/httpdomain"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/runnerkey"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/observability"
 	"github.com/DataDog/datadog-go/v5/statsd"
 	"github.com/gobwas/glob"
@@ -44,6 +45,11 @@ type Config struct {
 	Urn                                string
 	Tags                               []observability.Tag
 
+	// EncryptionKeyring holds the runner's HPKE encryption key. Nil when the identity
+	// comes from config, since such runners have nowhere to store one, or when the
+	// stored key is invalid.
+	EncryptionKeyring *runnerkey.Keyring
+
 	// RemoteConfig related fields
 	DatadogSite string
 
@@ -59,7 +65,8 @@ type Config struct {
 	HttpServerReadTimeout      int32
 	HttpServerWriteTimeout     int32
 	HTTPTimeout                time.Duration
-	TaskTimeoutSeconds         *int32
+	MaxTaskTimeoutSeconds      *int32
+	TaskTimeoutSeconds         int32
 	RunnerAccessTokenHeader    string
 	RunnerAccessTokenIdHeader  string
 	Port                       int32

@@ -34,7 +34,10 @@
 
 #define TCP_SKB_CB(__skb)	((struct tcp_skb_cb *)&((__skb)->cb[0]))
 
-BPF_PERCPU_HASH_MAP(udp_send_skb_args, u64, conn_tuple_t, 1024)
+// Plain hash: a per-CPU hash insert initializes a value for every possible
+// CPU, an O(CPUs) cost on every UDP send. Entry and exit run in the same task,
+// so the key needs no per-CPU slot.
+BPF_HASH_MAP(udp_send_skb_args, u64, conn_tuple_t, 1024)
 
 static __always_inline int read_conn_tuple_partial_from_flowi4(conn_tuple_t *t, struct flowi4 *fl4, u64 pid_tgid, metadata_mask_t type) {
     t->pid = GET_USER_MODE_PID(pid_tgid);
@@ -69,14 +72,13 @@ static __always_inline int read_conn_tuple_partial_from_flowi6(conn_tuple_t *t, 
     t->pid = GET_USER_MODE_PID(pid_tgid);
     t->metadata = type;
 
-    if (t->saddr_l == 0 || t->saddr_h == 0) {
-        struct in6_addr addr = fl6->saddr;
-        copy_in6_addr_from_stack(&t->saddr_h, &t->saddr_l, &addr);
-    }
-    if (t->daddr_l == 0 || t->daddr_h == 0) {
-        struct in6_addr addr = fl6->daddr;
-        copy_in6_addr_from_stack(&t->daddr_h, &t->daddr_l, &addr);
-    }
+    // fl6 holds what the kernel actually sends with. The failed socket read may
+    // have left the bound source, which a per-send override (IPV6_PKTINFO)
+    // replaced, so take everything from fl6.
+    struct in6_addr saddr = fl6->saddr;
+    copy_in6_addr_from_stack(&t->saddr_h, &t->saddr_l, &saddr);
+    struct in6_addr daddr = fl6->daddr;
+    copy_in6_addr_from_stack(&t->daddr_h, &t->daddr_l, &daddr);
 
     if (!(t->saddr_h || t->saddr_l)) {
         log_debug("ERR(fl6): src addr not set src_l:%llu,src_h:%llu", t->saddr_l, t->saddr_h);
@@ -98,12 +100,8 @@ static __always_inline int read_conn_tuple_partial_from_flowi6(conn_tuple_t *t, 
         t->metadata |= CONN_V6;
     }
 
-    if (t->sport == 0) {
-        t->sport = bpf_ntohs(fl6->fl6_sport);
-    }
-    if (t->dport == 0) {
-        t->dport = bpf_ntohs(fl6->fl6_dport);
-    }
+    t->sport = bpf_ntohs(fl6->fl6_sport);
+    t->dport = bpf_ntohs(fl6->fl6_dport);
 
     if (t->sport == 0 || t->dport == 0) {
         log_debug("ERR(fl6): src/dst port not set: src:%d, dst:%d", t->sport, t->dport);
@@ -247,9 +245,10 @@ int BPF_PROG(tcp_close, struct sock *sk, long timeout) {
     skp_conn_tuple_t skp_conn = {.sk = sk, .tup = t};
     skp_conn.tup.pid = 0;
 
-    bpf_map_delete_elem(&tcp_ongoing_connect_pid, &skp_conn);
-
-    handle_tcp_failure_btf(sk, &t);
+    // tcp_done already reported the failure of a connection it claimed (see claim_tcp_ongoing_connect_for_done)
+    if (remove_tcp_ongoing_connect(&skp_conn) != TCP_ONGOING_CONNECT_DONE) {
+        handle_tcp_failure_btf(sk, &t);
+    }
 
     if (cleanup_conn(ctx, &t, sk) == 0) {
         increment_telemetry_count(tcp_close_connection_flush);
@@ -271,7 +270,7 @@ int BPF_PROG(tcp_disconnect, struct sock *sk, int flags) {
     }
     skp_conn_tuple_t skp_conn = {.sk = sk, .tup = t};
     skp_conn.tup.pid = 0;
-    if (bpf_map_delete_elem(&tcp_ongoing_connect_pid, &skp_conn) == 0) {
+    if (remove_tcp_ongoing_connect(&skp_conn) == TCP_ONGOING_CONNECT_REMOVED) {
         handle_tcp_failure_btf(sk, &t);
     }
 
@@ -318,7 +317,9 @@ int BPF_PROG(tcp_done, struct sock *sk) {
         // read the pid before deleting: preallocated elements are reused without an RCU grace
         // period, so this narrows (but doesn't close) the race with a concurrent delete
         t.pid = GET_USER_MODE_PID(failed_conn_pid->pid_tgid);
-        bpf_map_delete_elem(&tcp_ongoing_connect_pid, &skp_conn);
+        if (!claim_tcp_ongoing_connect_for_done(&skp_conn)) {
+            return 0;
+        }
     } else {
         increment_telemetry_count(tcp_done_missing_pid);
         return 0;
