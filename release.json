@@ -1,12 +1,12 @@
 {
     "base_branch": "main",
-    "current_milestone": "7.87.0",
+    "current_milestone": "7.88.0",
     "dependencies": {
-        "INTEGRATIONS_CORE_VERSION": "74d9a45c93db5e083e598aaf877f302cb8168a41",
+        "INTEGRATIONS_CORE_VERSION": "e130c84e2acb71cc66c99b6076ccba2e5dfa6974",
         "INTEGRATIONS_WHEELS_STORAGE": "stable",
-        "OMNIBUS_RUBY_VERSION": "564a6f11686c655771da48765ae65a11c479d625",
-        "SECURITY_AGENT_POLICIES_SHA256": "57ce0e30465068e2ead377612d72406ffed347cb80c3cd8cab46dd3ed8db5efe",
-        "SECURITY_AGENT_POLICIES_VERSION": "v0.86.1",
+        "OMNIBUS_RUBY_VERSION": "18e9f69d8003f97cf792ab83a731e7ce78ddb735",
+        "SECURITY_AGENT_POLICIES_SHA256": "3c3c092f77f251e2310ed170c1b641d35638ce6e61206b2ef31e86462de7a270",
+        "SECURITY_AGENT_POLICIES_VERSION": "v0.87.0",
         "WINDOWS_DDNPM_DRIVER": "release-signed",
         "WINDOWS_DDNPM_SHASUM": "4943c83e548d1a49ee3eb1c045d6be2f3888fee343961533c2958bdc8e5002c7",
         "WINDOWS_DDNPM_VERSION": "2.14.0",
@@ -16,6 +16,6 @@
     },
     "last_stable": {
         "6": "6.53.1",
-        "7": "7.85.4"
+        "7": "7.86.1"
     }
 }

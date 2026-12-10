@@ -24,6 +24,8 @@ pub fn setup_process_group(cmd: &mut tokio::process::Command) {
 /// Negate a PID to produce the process group ID for `kill(2)`.
 /// Sending a signal to `-pgid` targets every process in the group.
 pub(crate) fn process_group_id(pid: u32) -> Result<Pid> {
+    // PID 0 and PID 1 would make `kill` target our own group or every process we may signal.
+    anyhow::ensure!(pid > 1, "refusing process group for PID {pid}");
     let raw = i32::try_from(pid).context("PID overflows i32")?;
     Ok(Pid::from_raw(-raw))
 }
@@ -86,14 +88,56 @@ pub fn stderr_inheritable() -> bool {
     true
 }
 
-/// Wait for a shutdown trigger (SIGTERM or SIGINT).
-pub async fn shutdown_signal() {
+/// Installs SIGTERM and SIGINT handlers that only record the stop request. Call it first in
+/// `main`. As PID 1 an unhandled SIGTERM is discarded, and tokio chains to this handler.
+pub fn install_early_stop_handler() {
+    extern "C" fn on_stop(signal: nix::libc::c_int) {
+        crate::stop::request_stop(signal);
+    }
+    let action = nix::sys::signal::SigAction::new(
+        nix::sys::signal::SigHandler::Handler(on_stop),
+        nix::sys::signal::SaFlags::SA_RESTART,
+        nix::sys::signal::SigSet::empty(),
+    );
+    for sig in [Signal::SIGTERM, Signal::SIGINT] {
+        // SAFETY: the handler only performs lock-free atomic operations, which are async-signal-safe.
+        if let Err(err) = unsafe { nix::sys::signal::sigaction(sig, &action) } {
+            // The logger is not set up yet this early.
+            eprintln!("dd-procmgrd: failed to install early {sig} handler: {err}");
+        }
+    }
+}
+
+/// Waits for SIGTERM or SIGINT. Handlers install on this call, not on the first poll. Call it
+/// inside the tokio runtime. A stop recorded before this call resolves the future on the watcher
+/// task, so a caller that polls once must also check the stop flag.
+pub fn shutdown_signal() -> impl std::future::Future<Output = ()> {
     use tokio::signal::unix::{SignalKind, signal};
     let mut sigterm = signal(SignalKind::terminate()).expect("failed to register SIGTERM handler");
     let mut sigint = signal(SignalKind::interrupt()).expect("failed to register SIGINT handler");
-    tokio::select! {
-        _ = sigterm.recv() => { log::info!("received SIGTERM"); }
-        _ = sigint.recv() => { log::info!("received SIGINT"); }
+    // On a multi-thread runtime the watcher can log while the main thread is blocked.
+    let (mut done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(async move {
+        let name = match crate::stop::recorded_stop() {
+            // A stop recorded before shutdown_signal registers the streams never reaches them.
+            Some(name) => name,
+            None => {
+                let by_stream = tokio::select! {
+                    biased;
+                    _ = sigterm.recv() => "SIGTERM",
+                    _ = sigint.recv() => "SIGINT",
+                    // The returned future was dropped. Nobody waits for this signal.
+                    _ = done_tx.closed() => return,
+                };
+                // The early handler records the first signal, which can differ from the stream that won.
+                crate::stop::recorded_stop().unwrap_or(by_stream)
+            }
+        };
+        crate::stop::log_received(name);
+        let _ = done_tx.send(());
+    });
+    async move {
+        let _ = done_rx.await;
     }
 }
 
@@ -199,6 +243,20 @@ mod runtime_user_tests {
         let status = "Name:\tsleep\nUid:\t1000\t0\t0\t0\n";
         let reader = Cursor::new(status.as_bytes());
         assert_eq!(parse_effective_uid(reader).expect("effective uid"), 0);
+    }
+}
+
+#[cfg(test)]
+mod process_group_id_tests {
+    use super::*;
+
+    /// PIDs 0 and 1 would name our own group or every process we may signal, so they never become
+    /// a group ID.
+    #[test]
+    fn process_group_id_refuses_pids_that_name_many_processes() {
+        assert!(process_group_id(0).is_err());
+        assert!(process_group_id(1).is_err());
+        assert_eq!(process_group_id(2).unwrap(), Pid::from_raw(-2));
     }
 }
 

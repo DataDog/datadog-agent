@@ -173,3 +173,34 @@ py_test(
     target_compatible_with = _LINUX_ONLY,
     deps = ["//bazel/tools/healthcheck:lib"],
 )
+
+filegroup(
+    name = "dummybad_object",
+    srcs = [":dummybad_lib"],
+    output_group = "compilation_outputs",
+    target_compatible_with = _LINUX_ONLY,
+)
+
+py_test(
+    name = "fips_test",
+    srcs = ["fips_test.py"],
+    args = [
+        "$(rootpath @go_work_sdk//:bin/go)",
+        "$(rootpath //bazel/tools/healthcheck/tests/gofixture:plain)",
+        "$(rootpath //bazel/tools/healthcheck/tests/gofixture:fips_tagged)",
+        "$(rootpath :libdummybad)",
+        "$(rootpath //bazel/tools:readelf)",
+        "$(rootpath :dummybad_object)",
+    ],
+    data = [
+        ":dummybad_object",
+        ":libdummybad",
+        "//bazel/tools:readelf",
+        "//bazel/tools/healthcheck/tests/gofixture:fips_tagged",
+        "//bazel/tools/healthcheck/tests/gofixture:plain",
+        "@go_work_sdk//:ROOT",
+        "@go_work_sdk//:bin/go",
+    ],
+    target_compatible_with = _LINUX_ONLY,
+    deps = ["//bazel/tools/healthcheck:lib"],
+)

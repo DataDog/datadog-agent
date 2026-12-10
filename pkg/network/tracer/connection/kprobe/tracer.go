@@ -59,8 +59,6 @@ var (
 	tracerOffsetGuesserRunner = offsetguess.TracerOffsets.Offsets
 
 	errCORETracerNotSupported = errors.New("CO-RE tracer not supported on this platform")
-
-	rhel9KernelVersion = kernel.VersionCode(5, 14, 0)
 )
 
 // ClassificationSupported returns true if the current kernel version supports the classification feature.
@@ -79,23 +77,7 @@ func ClassificationSupported(config *config.Config) bool {
 		return false
 	}
 
-	if currentKernelVersion < classificationMinimumKernel {
-		return false
-	}
-
-	// TODO: fix protocol classification is not supported on RHEL 9+
-	family, err := kernel.Family()
-	if err != nil {
-		log.Warnf("could not determine OS family: %s", err)
-		return false
-	}
-
-	if family == "rhel" && currentKernelVersion >= rhel9KernelVersion {
-		log.Warn("protocol classification is currently not supported on RHEL 9+")
-		return false
-	}
-
-	return true
+	return currentKernelVersion >= classificationMinimumKernel
 }
 
 // LoadTracer loads the co-re/prebuilt/runtime compiled network tracer, depending on config
@@ -271,7 +253,7 @@ func loadTracerFromAsset(buf bytecode.AssetReader, runtimeTracer, coreTracer boo
 func loadCORETracer(config *config.Config, mgrOpts manager.Options, connCloseEventHandler *perf.EventHandler) (*ddebpf.Manager, func(), error) {
 	var m *ddebpf.Manager
 	var closeFn func()
-	err := ddebpf.LoadCOREAsset(netebpf.ModuleFileName("tracer", config.BPFDebug), func(ar bytecode.AssetReader, o manager.Options) error {
+	err := ddebpf.LoadCOREAsset("tracer.o", func(ar bytecode.AssetReader, o manager.Options) error {
 		o.RemoveRlimit = mgrOpts.RemoveRlimit
 		o.MapSpecEditors = mgrOpts.MapSpecEditors
 		o.MapEditors = mgrOpts.MapEditors
@@ -301,7 +283,7 @@ func loadRuntimeCompiledTracer(config *config.Config, mgrOpts manager.Options, c
 }
 
 func loadPrebuiltTracer(config *config.Config, mgrOpts manager.Options, connCloseEventHandler *perf.EventHandler) (*ddebpf.Manager, func(), error) {
-	buf, err := netebpf.ReadBPFModule(config.BPFDir, config.BPFDebug)
+	buf, err := netebpf.ReadBPFModule(config.BPFDir)
 	if err != nil {
 		return nil, nil, fmt.Errorf("could not read bpf module: %w", err)
 	}

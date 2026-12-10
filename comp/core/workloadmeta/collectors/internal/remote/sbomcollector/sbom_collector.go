@@ -13,15 +13,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
+	"time"
 
 	"github.com/hashicorp/golang-lru/v2/simplelru"
 	"go.uber.org/fx"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/grpclog"
+	"google.golang.org/grpc/status"
 
 	"github.com/DataDog/agent-payload/v5/cyclonedx_v1_4"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
@@ -32,9 +34,11 @@ import (
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup" //nolint:depguard
 	sbompb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/sbom"
 	sbompkg "github.com/DataDog/datadog-agent/pkg/sbom"
+	"github.com/DataDog/datadog-agent/pkg/security/common"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	grpcutil "github.com/DataDog/datadog-agent/pkg/util/grpc"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
+	"github.com/DataDog/datadog-agent/pkg/util/system/socket"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -52,7 +56,8 @@ const (
 )
 
 type client struct {
-	cl sbompb.SBOMCollectorClient
+	cl    sbompb.SBOMCollectorClient
+	usage *sbompkg.UsageStream
 }
 
 func (c *client) StreamEntities(ctx context.Context) (remote.Stream, error) {
@@ -62,24 +67,49 @@ func (c *client) StreamEntities(ctx context.Context) (remote.Stream, error) {
 		&sbompb.SBOMStreamParams{},
 	)
 	if err != nil {
+		c.usage.OpenFailed(time.Now())
 		return nil, err
 	}
-	return &stream{cl: streamcl}, nil
+	return &stream{cl: streamcl, usage: c.usage}, nil
 }
 
 type stream struct {
-	cl sbompb.SBOMCollector_GetSBOMStreamClient
+	cl    sbompb.SBOMCollector_GetSBOMStreamClient
+	usage *sbompkg.UsageStream
+	// served is set once a report arrived, which shows the server took the
+	// stream: the server answers the call at the first Recv alone.
+	served bool
 }
 
+// Recv returns the next report of the stream. A server without the usage
+// service ends the stream at once with codes.Unimplemented. A server that ends
+// the stream before its first report, as one that rejects the credentials of
+// the client does, fails the attempt to open it. The other errors end one
+// stream, and the next attempt to open one tells whether system-probe is still
+// out of reach.
 func (s *stream) Recv() (interface{}, error) {
 	log.Trace("calling stream recv")
-	return s.cl.Recv()
+	msg, err := s.cl.Recv()
+	switch {
+	case err == nil:
+		s.served = true
+		s.usage.Reported()
+	case status.Code(err) == codes.Unimplemented:
+		if s.usage.Unserved() {
+			log.Warnf("system-probe serves no runtime usage of packages, SBOMs go out without waiting for it: %v", err)
+		}
+	case !s.served:
+		s.usage.OpenFailed(time.Now())
+	}
+	return msg, err
 }
 
 type streamHandler struct {
 	agentConfig       model.Reader
 	systemProbeConfig model.Reader
 	pending           *pendingReports
+	usage             *sbompkg.UsageStream
+	ipc               ipc.Component
 }
 
 // errNotReady marks a report that arrived before its container, its image or
@@ -460,7 +490,7 @@ func forgetRemovedImages(ctx context.Context, store workloadmeta.Component) {
 func NewCollector(ipc ipc.Component) (workloadmeta.CollectorProvider, error) {
 	cfg := pkgconfigsetup.Datadog() //nolint:depguard
 	// TODO(components): make sure StreamHandler uses the config component not pkg/config
-	handler := &streamHandler{agentConfig: cfg, systemProbeConfig: pkgconfigsetup.SystemProbe()}
+	handler := &streamHandler{agentConfig: cfg, systemProbeConfig: pkgconfigsetup.SystemProbe(), usage: sbompkg.Usage(), ipc: ipc}
 	// A report waits only for an image SBOM that the runtime collectors scan.
 	if cfg.GetBool("container_image.enabled") && cfg.GetBool("sbom.container_image.enabled") {
 		handler.pending = newPendingReports()
@@ -494,28 +524,24 @@ func (s *streamHandler) Port() int {
 
 func (s *streamHandler) Address() string {
 	// SBOM collector service is on the command socket, not the main runtime security socket
-	cmdSocket := s.systemProbeConfig.GetString("runtime_security_config.cmd_socket")
-	if cmdSocket != "" {
-		return cmdSocket
-	}
-
-	// If cmd_socket not explicitly set, derive it from main socket (adds "cmd-" prefix)
-	mainSocket := s.systemProbeConfig.GetString("runtime_security_config.socket")
-	if mainSocket == "" {
+	cmdSocket, err := common.GetCmdSocketPath(
+		s.systemProbeConfig.GetString("runtime_security_config.socket"),
+		s.systemProbeConfig.GetString("runtime_security_config.cmd_socket"),
+	)
+	if err != nil {
+		log.Debugf("unable to get the runtime security cmd socket: %v", err)
 		return ""
 	}
-
-	// Derive command socket path (same logic as server)
-	// For unix sockets: /path/to/runtime-security.sock -> /path/to/cmd-runtime-security.sock
-	if dir := mainSocket[:strings.LastIndex(mainSocket, "/")+1]; dir != "" {
-		filename := mainSocket[strings.LastIndex(mainSocket, "/")+1:]
-		return dir + "cmd-" + filename
-	}
-
-	return mainSocket
+	return cmdSocket
 }
 
 func (s *streamHandler) Credentials() credentials.TransportCredentials {
+	// system-probe requires TLS on a TCP command socket, a unix socket is protected by its permissions
+	if address := s.Address(); address != "" && s.ipc != nil {
+		if family, _ := socket.GetSocketAddress(address); family == "tcp" {
+			return credentials.NewTLS(s.ipc.GetTLSClientConfig())
+		}
+	}
 	return insecure.NewCredentials()
 }
 
@@ -531,7 +557,7 @@ func (s *streamHandler) IsEnabled() bool {
 func (s *streamHandler) NewClient(cc grpc.ClientConnInterface) remote.GrpcClient {
 	log.Debug("creating grpc client")
 
-	return &client{cl: sbompb.NewSBOMCollectorClient(cc)}
+	return &client{cl: sbompb.NewSBOMCollectorClient(cc), usage: s.usage}
 }
 
 func (s *streamHandler) HandleResponse(store workloadmeta.Component, resp interface{}) ([]workloadmeta.CollectorEvent, error) {

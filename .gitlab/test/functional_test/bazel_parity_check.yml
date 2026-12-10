@@ -1,7 +1,7 @@
 bazel_parity_check:
   stage: functional_test
   rules:
-    - !reference [.except_mergequeue]
+    - !reference [.except_light_pipeline]
     - when: on_success
   extends: .bazel:runner:linux-amd64
   variables:
@@ -12,7 +12,32 @@ bazel_parity_check:
   needs:
     - agent_deb-x64-a7
     - agent_rpm-x64-a7
+    - agent_deb-arm64-a7
+    - agent_rpm-arm64-a7
+    - agent_deb-x64-a7-fips
+    - agent_rpm-x64-a7-fips
+    - agent_heroku_deb-x64-a7
     - bazel:package:linux-amd64
+    - bazel:package:linux-arm64
+    - bazel:package:fips:linux-amd64
+    - iot_agent_deb-x64
+    - iot_agent_rpm-x64
+    - iot_agent_deb-arm64
+    - iot_agent_rpm-arm64
+    - bazel:package:iot:linux-amd64
+    - bazel:package:iot:linux-arm64
+    - bazel:package:heroku:linux-amd64
+    - dogstatsd_deb-x64
+    - dogstatsd_rpm-x64
+    - dogstatsd_deb-arm64
+    - bazel:package:dogstatsd:linux-amd64
+    - bazel:package:dogstatsd:linux-arm64
+    - ddot_deb-x64
+    - ddot_rpm-x64
+    - ddot_deb-arm64
+    - ddot_rpm-arm64
+    - bazel:package:ddot:linux-amd64
+    - bazel:package:ddot:linux-arm64
   script:
     - |
       if [ "$CI_COMMIT_BRANCH" = main ] || [ "$BAZEL_PARITY_SUBMIT" = true ]; then

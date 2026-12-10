@@ -174,6 +174,15 @@ static __always_inline void read_daddr_v6(struct sock *skp, u64 *addr_h, u64 *ad
     copy_in6_addr_from_stack(addr_h, addr_l, &in6);
 }
 
+// prebuilt reads IPv6 addresses through a guessed offset, which may be missing when IPv6 collection is off
+static __always_inline bool can_read_v6_addrs() {
+#ifdef COMPILE_PREBUILT
+    return is_ipv6_addr_offset_known();
+#else
+    return true;
+#endif
+}
+
 static __always_inline u16 _sk_family(struct sock *skp) {
     u16 family = 0;
 #ifdef COMPILE_PREBUILT
@@ -185,7 +194,7 @@ static __always_inline u16 _sk_family(struct sock *skp) {
 }
 
 #ifdef COMPILE_CORE
-// Readers for a BTF-typed sock pointer (a tp_btf argument): the verifier turns the sock_common
+// Readers for a BTF-typed sock pointer (a fentry/fexit/tp_btf argument): the verifier turns the sock_common
 // accesses into BPF_PROBE_MEM loads. inet_sk() fields lie past struct sock, where the verifier
 // rejects direct loads through a struct sock pointer, so those fallbacks stay probe reads.
 static __always_inline u16 read_sport_btf(struct sock *skp) {
@@ -253,7 +262,7 @@ static __always_inline int __read_conn_tuple_partial(conn_tuple_t* t, struct soc
     // Retrieve network namespace id first since addresses and ports may not be available for unconnected UDP
     // sends
     if (read_netns) {
-        t->netns = get_netns_from_sock(skp);
+        t->netns = BTF_OR_PROBE_READ(btf, get_netns_from_sock, skp);
     }
     u16 family = BTF_OR_PROBE_READ(btf, _sk_family, skp);
     // Retrieve addresses
@@ -271,7 +280,9 @@ static __always_inline int __read_conn_tuple_partial(conn_tuple_t* t, struct soc
             err = 1;
         }
     } else if (family == AF_INET6) {
-        if (!is_tcpv6_enabled() && !is_udpv6_enabled()) {
+        // with IPv6 collection off, UDP drops AF_INET6 sockets here as before, while TCP
+        // reads them, when it can, so that IPv4-mapped tuples are kept below
+        if (!is_tcpv6_enabled() && !is_udpv6_enabled() && (!(type & CONN_TYPE_TCP) || !can_read_v6_addrs())) {
             return 0;
         }
 
@@ -304,6 +315,10 @@ static __always_inline int __read_conn_tuple_partial(conn_tuple_t* t, struct soc
             t->saddr_l = (__u32)(t->saddr_l >> 32);
             t->daddr_l = (__u32)(t->daddr_l >> 32);
         } else {
+            // only real IPv6 tuples depend on IPv6 collection; IPv4-mapped ones are handled above
+            if (!is_tcpv6_enabled() && !is_udpv6_enabled()) {
+                return 0;
+            }
             t->metadata |= CONN_V6;
         }
     } else {
@@ -346,6 +361,13 @@ static __maybe_unused __always_inline int read_conn_tuple_no_netns(conn_tuple_t*
 }
 
 #ifdef COMPILE_CORE
+// read_conn_tuple for a BTF-typed sock pointer: a fentry/fexit/tp_btf argument or return value, or a
+// pointer loaded directly from one. Pointers loaded from maps or with probe reads aren't BTF-typed.
+static __maybe_unused __always_inline int read_conn_tuple_btf(conn_tuple_t* t, struct sock* skp, u64 pid_tgid, metadata_mask_t type) {
+    bpf_memset(t, 0, sizeof(conn_tuple_t));
+    return __read_conn_tuple_partial(t, skp, pid_tgid, type, true, true);
+}
+
 // read_conn_tuple_no_netns for a BTF-typed sock pointer.
 static __maybe_unused __always_inline int read_conn_tuple_no_netns_btf(conn_tuple_t* t, struct sock* skp, u64 pid_tgid, metadata_mask_t type) {
     bpf_memset(t, 0, sizeof(conn_tuple_t));

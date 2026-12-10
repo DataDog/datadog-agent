@@ -10,6 +10,7 @@ package profile
 
 import (
 	"bytes"
+	"compress/gzip"
 	"errors"
 	"fmt"
 	"io"
@@ -77,6 +78,8 @@ type activityTreeOpts struct {
 	differentiateArgs bool
 	dnsMatchMaxDepth  int
 	pathPatterns      activity_tree.PathPatternConfig
+
+	unattributedActivity bool
 }
 
 // Profile represents a security profile
@@ -95,6 +98,9 @@ type Profile struct {
 	tags             []string
 
 	versionContexts map[string]*VersionContext
+	// shortImage is the first workload short_image learned from version-context tags.
+	// It does not change for the life of the profile, so later tags are not scanned again.
+	shortImage string
 
 	eventTypes []model.EventType
 
@@ -166,6 +172,7 @@ func (p *Profile) Disable() {
 func (p *Profile) resetActivityTreeLocked() {
 	p.ActivityTree = activity_tree.NewActivityTree(p, p.treeOpts.pathsReducer, "security_profile")
 	p.ActivityTree.DNSMatchMaxDepth = p.treeOpts.dnsMatchMaxDepth
+	p.ActivityTree.KeepUnattributedActivity = p.treeOpts.unattributedActivity
 	if p.treeOpts.differentiateArgs {
 		p.ActivityTree.DifferentiateArgs()
 	}
@@ -203,6 +210,13 @@ func WithEventTypes(eventTypes []model.EventType) Opts {
 func WithObservedRollups() Opts {
 	return func(p *Profile) {
 		p.observedRollups = true
+	}
+}
+
+// WithUnattributedActivity keeps the activity of the processes that can't be placed in the activity tree
+func WithUnattributedActivity() Opts {
+	return func(p *Profile) {
+		p.treeOpts.unattributedActivity = true
 	}
 }
 
@@ -255,6 +269,7 @@ func New(opts ...Opts) *Profile {
 
 	p.ActivityTree = activity_tree.NewActivityTree(p, p.treeOpts.pathsReducer, "security_profile")
 	p.ActivityTree.DNSMatchMaxDepth = p.treeOpts.dnsMatchMaxDepth
+	p.ActivityTree.KeepUnattributedActivity = p.treeOpts.unattributedActivity
 	if p.treeOpts.differentiateArgs {
 		p.ActivityTree.DifferentiateArgs()
 	}
@@ -309,17 +324,12 @@ func (p *Profile) Encode(format config.StorageFormat) (*bytes.Buffer, error) {
 	}
 }
 
-// Decode decodes an activity dump from a file
+// Decode decodes an activity dump from a file; a ".gz" file is decompressed in memory.
 func (p *Profile) Decode(inputFile string) error {
-	var err error
 	ext := filepath.Ext(inputFile)
-
-	if ext == ".gz" {
-		inputFile, err = unzip(inputFile, ext)
-		if err != nil {
-			return err
-		}
-		ext = filepath.Ext(inputFile)
+	compressed := ext == ".gz"
+	if compressed {
+		ext = filepath.Ext(strings.TrimSuffix(inputFile, ext))
 	}
 
 	format, err := config.ParseStorageFormat(ext)
@@ -333,7 +343,17 @@ func (p *Profile) Decode(inputFile string) error {
 	}
 	defer f.Close()
 
-	return p.DecodeFromReader(f, format)
+	if !compressed {
+		return p.DecodeFromReader(f, format)
+	}
+
+	gzipReader, err := gzip.NewReader(f)
+	if err != nil {
+		return fmt.Errorf("couldn't create gzip reader: %w", err)
+	}
+	defer gzipReader.Close()
+
+	return p.DecodeFromReader(gzipReader, format)
 }
 
 // DecodeFromReader decodes an activity dump from a reader with the provided format
@@ -370,8 +390,9 @@ func (p *Profile) InsertAndGetSize(event *model.Event, insertMissingProcesses bo
 	return ok, p.ActivityTree.Stats.ApproximateSize(), nil
 }
 
-// Insert inserts an event in the profile and returns the matched/created process node and event node
-func (p *Profile) Insert(event *model.Event, insertMissingProcesses bool, imageTag string, generationType activity_tree.NodeGenerationType, resolvers *resolvers.EBPFResolvers) (bool, *activity_tree.ProcessNode, *activity_tree.NodeBase, error) {
+// Insert inserts an event in the profile and returns the matched or created process node
+// and the activity nodes that correspond to the event.
+func (p *Profile) Insert(event *model.Event, insertMissingProcesses bool, imageTag string, generationType activity_tree.NodeGenerationType, resolvers *resolvers.EBPFResolvers) (bool, *activity_tree.ProcessNode, []*activity_tree.NodeBase, error) {
 	p.Lock()
 	defer p.Unlock()
 
@@ -379,7 +400,7 @@ func (p *Profile) Insert(event *model.Event, insertMissingProcesses bool, imageT
 }
 
 // InsertLocked inserts an event in the profile while the caller already holds p's lock
-func (p *Profile) InsertLocked(event *model.Event, insertMissingProcesses bool, imageTag string, generationType activity_tree.NodeGenerationType, resolvers *resolvers.EBPFResolvers) (bool, *activity_tree.ProcessNode, *activity_tree.NodeBase, error) {
+func (p *Profile) InsertLocked(event *model.Event, insertMissingProcesses bool, imageTag string, generationType activity_tree.NodeGenerationType, resolvers *resolvers.EBPFResolvers) (bool, *activity_tree.ProcessNode, []*activity_tree.NodeBase, error) {
 	if p.observedRollups && event != nil && event.ProcessCacheEntry != nil {
 		if id := event.ProcessCacheEntry.ContainerContext.ContainerID; id != "" {
 			p.insertingContainerID = id
@@ -589,6 +610,8 @@ func (p *Profile) GetWorkloadSelector() *cgroupModel.WorkloadSelector {
 		if err != nil {
 			return nil
 		}
+	} else {
+		return nil
 	}
 
 	p.selector = selector
@@ -598,12 +621,12 @@ func (p *Profile) GetWorkloadSelector() *cgroupModel.WorkloadSelector {
 	return &p.selector
 }
 
-// SendStats sends stats for this profile's activity tree
-func (p *Profile) SendStats(statsdClient statsd.ClientInterface) error {
+// SendStats sends stats for this profile's activity tree. extraTags are added to the per-profile v2 metrics.
+func (p *Profile) SendStats(statsdClient statsd.ClientInterface, extraTags ...string) error {
 	p.Lock()
 	defer p.Unlock()
 
-	return p.ActivityTree.SendStats(statsdClient)
+	return p.ActivityTree.SendStats(statsdClient, extraTags...)
 }
 
 // AddSnapshotAncestors adds the given process branch to the profile, calling the callback for each process cache entry which resulted in a new node insertion
@@ -716,6 +739,24 @@ func (p *Profile) GetVersionContextTags(imageTag string) ([]string, bool) {
 	return ctx.Tags, true
 }
 
+// ShortImage returns the cached workload short_image, or empty if none was learned.
+// It is not part of the profile selector.
+func (p *Profile) ShortImage() string {
+	p.Lock()
+	defer p.Unlock()
+	return p.shortImage
+}
+
+// learnShortImage keeps the first short_image found in tags. The caller must hold p.Lock.
+func (p *Profile) learnShortImage(tags []string) {
+	if p.shortImage != "" {
+		return
+	}
+	if shortImage := utils.GetTagValue("short_image", tags); shortImage != "" {
+		p.shortImage = shortImage
+	}
+}
+
 // UpdateVersionContextLastSeen refreshes an existing version's last seen timestamp.
 // It returns false if the version has already been evicted.
 func (p *Profile) UpdateVersionContextLastSeen(imageTag string, nowTimestamp uint64) bool {
@@ -804,6 +845,7 @@ func (p *Profile) PrepareNewVersion(imageTag string, tags []string, maxImageTags
 		p.versionContexts[imageTag] = ctx
 	}
 	ctx.AddTags(tags)
+	p.learnShortImage(tags)
 	ctx.LastSeenNano = nowTimestamp
 
 	// Also trim profiles loaded from disk with more versions than the current limit.
@@ -820,6 +862,9 @@ func (p *Profile) AddVersionContext(version string, ctx *VersionContext) {
 	defer p.Unlock()
 
 	p.versionContexts[version] = ctx
+	if ctx != nil {
+		p.learnShortImage(ctx.Tags)
+	}
 }
 
 func (p *Profile) evictProfileVersion(retainedImageTag string) string {
@@ -866,6 +911,7 @@ func (p *Profile) LoadFromNewProfile(newProfile *Profile) {
 	if p.treeOpts.pathPatterns.Enabled {
 		p.ActivityTree.Stats.SetPathPatternConfig(p.treeOpts.pathPatterns)
 	}
+	p.ActivityTree.KeepUnattributedActivity = p.treeOpts.unattributedActivity
 	p.Header = newProfile.Header
 	p.tags = newProfile.tags
 	p.versionContexts = newProfile.versionContexts

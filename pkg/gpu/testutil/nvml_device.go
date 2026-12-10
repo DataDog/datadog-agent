@@ -24,6 +24,7 @@ type deviceOptions struct {
 	migChildIndex           *int
 	migComputeInstanceIndex *int
 	minorNumber             *int
+	gpuCores                *int
 	uuid                    *string
 	archSet                 bool
 	architecture            nvml.DeviceArchitecture
@@ -39,6 +40,9 @@ type deviceOptions struct {
 	scopedFieldValues       map[uint32]map[uint32]MockFieldValue
 	nvlinkStates            []nvml.EnableState
 	nvlinkStateErrors       map[int]nvml.Return
+	nvlinkRemotes           map[int]NVLinkRemote
+	p2pStatuses             map[string]map[nvml.GpuP2PCapsIndex]MockP2PStatus
+	pciInfo                 *nvml.PciInfo
 	migChildUUIDs           map[int]string
 	gridFeatures            *nvml.GridLicensableFeatures
 	gridFeaturesReturn      *nvml.Return
@@ -108,6 +112,13 @@ func (o deviceOptions) effectiveUUID() string {
 	return *o.uuid
 }
 
+func (o deviceOptions) effectiveGPUCores(deviceIdx int) int {
+	if o.gpuCores != nil {
+		return *o.gpuCores
+	}
+	return gpuCores(deviceIdx)
+}
+
 func (o deviceOptions) migDeviceCount(deviceIdx int) int {
 	if o.migDeviceCountFunc != nil {
 		return o.migDeviceCountFunc(deviceIdx)
@@ -161,7 +172,7 @@ func configureDeviceMock(mock *MockDevice, deviceIdx int, opts deviceOptions, mi
 
 	mock.Device = nvmlmock.Device{
 		GetNumGpuCoresFunc: func() (int, nvml.Return) {
-			return GPUCores[deviceIdx], nvml.SUCCESS
+			return opts.effectiveGPUCores(deviceIdx), nvml.SUCCESS
 		},
 		GetCudaComputeCapabilityFunc: func() (int, int, nvml.Return) {
 			if opts.isMIGChild() {
@@ -184,9 +195,6 @@ func configureDeviceMock(mock *MockDevice, deviceIdx int, opts deviceOptions, mi
 		GetSerialFunc: func() (string, nvml.Return) {
 			return "", nvml.ERROR_NOT_SUPPORTED
 		},
-		GetNumaNodeIdFunc: func() (int, nvml.Return) {
-			return 0, nvml.ERROR_NOT_SUPPORTED
-		},
 		GetNameFunc: func() (string, nvml.Return) {
 			if opts.isMIGChild() {
 				return DefaultGPUName + " MIG 3g.40gb", nvml.SUCCESS
@@ -205,7 +213,7 @@ func configureDeviceMock(mock *MockDevice, deviceIdx int, opts deviceOptions, mi
 					return nvml.DeviceAttributes{}, nvml.ERROR_NOT_SUPPORTED
 				}
 
-				profileInfo := getGpuInstanceProfileInfo(deviceIdx, len(deviceMigChildren))
+				profileInfo := getGpuInstanceProfileInfo(opts.effectiveGPUCores(deviceIdx), len(deviceMigChildren))
 				return nvml.DeviceAttributes{
 					MultiprocessorCount: profileInfo.MultiprocessorCount,
 					MemorySizeMB:        profileInfo.MemorySizeMB,
@@ -342,6 +350,15 @@ func configureDeviceMock(mock *MockDevice, deviceIdx int, opts deviceOptions, mi
 			}
 			return 4, nvml.SUCCESS
 		},
+		GetGpuMaxPcieLinkGenerationFunc: func() (int, nvml.Return) {
+			if isMIGChildOrVGPUUnsupported {
+				return 0, nvml.ERROR_NOT_SUPPORTED
+			}
+			return 4, nvml.SUCCESS
+		},
+		GetBoardPartNumberFunc: func() (string, nvml.Return) {
+			return "", nvml.ERROR_NOT_SUPPORTED
+		},
 		GetCurrPcieLinkWidthFunc: func() (int, nvml.Return) {
 			if isMIGChildOrVGPUUnsupported {
 				return 0, nvml.ERROR_NOT_SUPPORTED
@@ -355,6 +372,9 @@ func configureDeviceMock(mock *MockDevice, deviceIdx int, opts deviceOptions, mi
 			return 16, nvml.SUCCESS
 		},
 		GetPciInfoFunc: func() (nvml.PciInfo, nvml.Return) {
+			if opts.pciInfo != nil {
+				return *opts.pciInfo, nvml.SUCCESS
+			}
 			return DefaultPCIBusIDFields, nvml.SUCCESS
 		},
 		GetRemappedRowsFunc: func() (int, int, bool, bool, nvml.Return) {
@@ -409,6 +429,34 @@ func configureDeviceMock(mock *MockDevice, deviceIdx int, opts deviceOptions, mi
 				return 0, nvml.ERROR_NOT_SUPPORTED
 			}
 			return uint32(opts.nvlinkGeneration), nvml.SUCCESS
+		},
+		GetNvLinkRemoteDeviceTypeFunc: func(link int) (nvml.IntNvLinkDeviceType, nvml.Return) {
+			remote, ok := opts.nvlinkRemotes[link]
+			if isMIGChildOrVGPUUnsupported || !opts.nvlinkSupported() || !ok {
+				return 0, nvml.ERROR_NOT_SUPPORTED
+			}
+			return remote.Type, remote.TypeReturn
+		},
+		GetNvLinkRemotePciInfoFunc: func(link int) (nvml.PciInfo, nvml.Return) {
+			remote, ok := opts.nvlinkRemotes[link]
+			if isMIGChildOrVGPUUnsupported || !opts.nvlinkSupported() || !ok {
+				return nvml.PciInfo{}, nvml.ERROR_NOT_SUPPORTED
+			}
+			return remote.PCI, remote.PCIReturn
+		},
+		GetP2PStatusFunc: func(peer nvml.Device, index nvml.GpuP2PCapsIndex) (nvml.GpuP2PStatus, nvml.Return) {
+			if isMIGChildOrVGPUUnsupported {
+				return 0, nvml.ERROR_NOT_SUPPORTED
+			}
+			peerUUID, ret := peer.GetUUID()
+			if ret != nvml.SUCCESS {
+				return 0, ret
+			}
+			status, ok := opts.p2pStatuses[peerUUID][index]
+			if !ok {
+				return 0, nvml.ERROR_NOT_SUPPORTED
+			}
+			return status.Status, status.Return
 		},
 		GetNvLinkUtilizationCounterFunc: func(_, _ int) (uint64, uint64, nvml.Return) {
 			if isMIGChildOrVGPUUnsupported || !opts.nvlinkSupported() || opts.nvlinkLinkCount == 0 {
@@ -604,7 +652,7 @@ func configureDeviceMock(mock *MockDevice, deviceIdx int, opts deviceOptions, mi
 			if profile != 0 {
 				return nvml.GpuInstanceProfileInfo{}, nvml.ERROR_INVALID_ARGUMENT
 			}
-			return getGpuInstanceProfileInfo(deviceIdx, max(1, len(deviceMigChildren))), nvml.SUCCESS
+			return getGpuInstanceProfileInfo(opts.effectiveGPUCores(deviceIdx), max(1, len(deviceMigChildren))), nvml.SUCCESS
 		},
 		ReadWritePRM_v1Func: func(buffer *nvml.PRMTLV_v1) nvml.Return {
 			if opts.isVGPU() || opts.isMIGMode() || arch < nvml.DEVICE_ARCH_BLACKWELL {
@@ -659,12 +707,12 @@ func fillMockPLRPRMResponse(buffer *nvml.PRMTLV_v1) {
 	}
 }
 
-func getGpuInstanceProfileInfo(deviceIdx int, migChildCount int) nvml.GpuInstanceProfileInfo {
+func getGpuInstanceProfileInfo(cores int, migChildCount int) nvml.GpuInstanceProfileInfo {
 	// build a profile info consistent with the number of cores per multiprocessor
 	// and the mig children count for this device
 	// Hopper has 128 cores per multiprocessor, and that's the default arch we have.
 	// If this is wrong, unit tests will fail as they ensure the core count is correct.
-	parentMultiprocessorCount := uint32(GPUCores[deviceIdx]) / 128
+	parentMultiprocessorCount := uint32(cores) / 128
 	parentMemorySizeMB := DefaultTotalMemory / 1024 / 1024
 
 	return nvml.GpuInstanceProfileInfo{

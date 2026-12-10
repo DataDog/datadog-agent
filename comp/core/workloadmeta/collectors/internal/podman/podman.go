@@ -204,7 +204,10 @@ func convertToEvent(container *podman.Container, rootDir string) workloadmeta.Co
 	}
 	image, err := workloadmeta.NewContainerImage(container.Config.ContainerRootFSConfig.RootfsImageID, imageName)
 	if err != nil {
-		log.Warnf("Could not get image for container %s", containerID)
+		// Not a warning: pod infra containers without an infra image and
+		// containers created from a rootfs legitimately have no image name,
+		// and this runs on every poll. Matches the containerd and crio collectors.
+		log.Debugf("cannot split image name %q for container %s (infra: %t): %v", imageName, containerID, container.Config.IsInfra, err)
 	}
 
 	var ports []workloadmeta.ContainerPort

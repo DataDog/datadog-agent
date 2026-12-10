@@ -73,6 +73,8 @@ type Host struct {
 	osFamily             oscomp.Family
 	// as per the documentation of http.Transport: "Transports should be reused instead of created as needed."
 	httpTransport *http.Transport
+	// presents the host's IPC certificate to agent servers that ask for it
+	ipcCert *ipcCertProvider
 }
 
 // NewHost creates a new ssh client to connect to a remote host with
@@ -123,6 +125,7 @@ func NewHost(context Context, hostOutput remote.HostOutput) (*Host, error) {
 		osFamily:             hostOutput.OSFamily,
 	}
 
+	host.ipcCert = newIPCCertProvider(host.fetchIPCCert, host.context.Logf)
 	host.httpTransport = host.newHTTPTransport()
 
 	err = host.Reconnect()
@@ -292,8 +295,8 @@ func (h *Host) FileExists(path string) (bool, error) {
 
 // EnsureFileIsReadable add readable rights to a remote file
 func (h *Host) EnsureFileIsReadable(path string) error {
-	// ensure the file is readable on the remote host
-	if h.osFamily != oscomp.WindowsFamily {
+	// ensure the file is readable on the remote host (AIX sessions run as root)
+	if h.osFamily != oscomp.WindowsFamily && h.osFamily != oscomp.AIXFamily {
 		_, err := h.Execute("sudo chmod +r " + path)
 		if err != nil {
 			return fmt.Errorf("failed to make file readable: %w", err)
@@ -417,6 +420,13 @@ func (h *Host) FindFiles(name string) ([]string, error) {
 			return nil, err
 		}
 		return strings.Split(out, "\n"), nil
+	case oscomp.AIXFamily:
+		// running as root on the AIX CI host, no sudo
+		out, err := h.Execute("find / -name " + name)
+		if err != nil {
+			return nil, err
+		}
+		return strings.Split(out, "\n"), nil
 	default:
 		return nil, errors.ErrUnsupported
 	}
@@ -494,7 +504,7 @@ func (h *Host) GetTmpFolder() (string, error) {
 			return out, err
 		}
 		return strings.TrimSpace(out), nil
-	case oscomp.LinuxFamily:
+	case oscomp.LinuxFamily, oscomp.MacOSFamily, oscomp.AIXFamily:
 		return "/tmp", nil
 	default:
 		return "", errors.ErrUnsupported
@@ -510,7 +520,7 @@ func (h *Host) GetAgentConfigFolder() (string, error) {
 			return out, err
 		}
 		return strings.TrimSpace(out) + "\\Datadog", nil
-	case oscomp.LinuxFamily:
+	case oscomp.LinuxFamily, oscomp.AIXFamily:
 		return "/etc/datadog-agent", nil
 	case oscomp.MacOSFamily:
 		return "/opt/datadog-agent/etc", nil
@@ -524,7 +534,7 @@ func (h *Host) GetLogsFolder() (string, error) {
 	switch h.osFamily {
 	case oscomp.WindowsFamily:
 		return `C:\ProgramData\Datadog\logs`, nil
-	case oscomp.LinuxFamily:
+	case oscomp.LinuxFamily, oscomp.AIXFamily:
 		return "/var/log/datadog/", nil
 	case oscomp.MacOSFamily:
 		return "/opt/datadog-agent/logs", nil
@@ -653,8 +663,12 @@ func (h *Host) newHTTPTransport() *http.Transport {
 			}
 			return h.DialPort(uint16(portInt))
 		},
-		// skip verify like we do when reaching out to the agent
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+		// skip verify like we do when reaching out to the agent; present the
+		// host's IPC certificate when agent servers ask for it
+		TLSClientConfig: &tls.Config{
+			InsecureSkipVerify:   true,
+			GetClientCertificate: h.ipcCert.getCertificate,
+		},
 		// from http.DefaultTransport
 		Proxy:                 http.ProxyFromEnvironment,
 		ForceAttemptHTTP2:     true,
