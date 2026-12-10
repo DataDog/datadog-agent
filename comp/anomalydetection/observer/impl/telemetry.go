@@ -132,8 +132,8 @@ type observerTelemetry struct {
 	seriesFresh               telemetry.Counter
 	logsInFlight              telemetry.Gauge
 	storageEvicted            telemetry.Counter
-	storageCapHit             telemetry.Counter
-	errorCountCapacityDropped telemetry.Counter
+	storageCapHit             telemetry.SimpleCounter
+	errorCountCapacityDropped telemetry.SimpleCounter
 	anomalyDedupEvicted       telemetry.Counter
 	advanceSkipped            telemetry.Counter
 	inputRateLimiterDrop      telemetry.Counter
@@ -147,6 +147,12 @@ type observerTelemetry struct {
 
 	filteredLogsBatch         *batchedSimpleCounter
 	inputRateLimiterDropBatch *batchedTaggedCounter[rateLimiterDropKey]
+	logsAcceptedBatch         *batchedTaggedCounter[string]
+	logsAcceptedBytesBatch    *batchedTaggedCounter[string]
+	filteredMetricsBatch      *batchedTaggedCounter[string]
+	storageEvictedBatch       *batchedTaggedCounter[string]
+	storageCapHitBatch        *batchedSimpleCounter
+	errorCountCapacityBatch   *batchedSimpleCounter
 
 	inFlightInternal   paddedAtomicInt64
 	inFlightKubelet    paddedAtomicInt64
@@ -195,6 +201,40 @@ func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry 
 		telemetryLogMetricsExtractorPatternCount,
 		"Current number of patterns held by the log metrics extractor",
 	)
+	observationsAccepted := telemetryComp.NewCounter(
+		"observer",
+		telemetryObservationsAccepted,
+		[]string{"kind", "source"},
+		"Observations accepted into the observer admission boundary, tagged by kind and source",
+	)
+	logsAcceptedBytes := telemetryComp.NewCounter(
+		"observer",
+		telemetryLogsAcceptedBytes,
+		[]string{"source"},
+		"Log content bytes accepted into the observer admission boundary",
+	)
+	filteredMetrics := telemetryComp.NewCounter(
+		"observer",
+		telemetryFilteredMetrics,
+		[]string{"source"},
+		"Metrics filtered out before observer ingest, tagged by normalized source",
+	)
+	storageEvicted := telemetryComp.NewCounter(
+		"observer",
+		telemetryStorageSeriesEvicted,
+		[]string{"reason"},
+		"Number of storage series evicted by reason",
+	)
+	storageCapHit := telemetryComp.NewSimpleCounter(
+		"observer",
+		telemetryStorageCapacityHit,
+		"Number of times storage capacity eviction was triggered",
+	)
+	errorCountCapacityDropped := telemetryComp.NewSimpleCounter(
+		"observer",
+		telemetryErrorCountCapacityDropped,
+		"Error-count contributions dropped because pending series or buckets reached capacity",
+	)
 
 	tel := &observerTelemetry{
 		batch:                 batch,
@@ -204,12 +244,7 @@ func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry 
 		gatedDetections:       telemetryComp.NewCounter("observer", telemetryGatedDetections, []string{"detector", "kind", "gate"}, "Detector candidates muted by output gates"),
 		kindProcessingTime:    telemetryComp.NewGauge("observer", telemetryKindProcessingTimeNs, []string{"detector", "kind"}, "Mean detector call duration in nanoseconds over the publication interval"),
 		kindProcessingCalls:   telemetryComp.NewCounter("observer", telemetryKindProcessingCalls, []string{"detector", "kind"}, "Detector calls by registration kind"),
-		observationsAccepted: telemetryComp.NewCounter(
-			"observer",
-			telemetryObservationsAccepted,
-			[]string{"kind", "source"},
-			"Observations accepted into the observer admission boundary, tagged by kind and source",
-		),
+		observationsAccepted:  observationsAccepted,
 		observationsDropped: telemetryComp.NewCounter(
 			"observer",
 			telemetryObservationsDropped,
@@ -218,19 +253,9 @@ func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry 
 		),
 		logPatternCount:        logPatternCount,
 		logMetricsPatternCount: logMetricsPatternCount,
-		logsAcceptedBytes: telemetryComp.NewCounter(
-			"observer",
-			telemetryLogsAcceptedBytes,
-			[]string{"source"},
-			"Log content bytes accepted into the observer admission boundary",
-		),
-		filteredLogs: filteredLogs,
-		filteredMetrics: telemetryComp.NewCounter(
-			"observer",
-			telemetryFilteredMetrics,
-			[]string{"source"},
-			"Metrics filtered out before observer ingest, tagged by normalized source",
-		),
+		logsAcceptedBytes:      logsAcceptedBytes,
+		filteredLogs:           filteredLogs,
+		filteredMetrics:        filteredMetrics,
 		seriesCount: telemetryComp.NewGauge(
 			"observer",
 			telemetrySeriesCount,
@@ -243,23 +268,10 @@ func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry 
 			nil,
 			"Number of non-telemetry series whose latest bucket visible at the sampled cutoff is newer than the previous cutoff",
 		),
-		logsInFlight: logsInFlight,
-		storageEvicted: telemetryComp.NewCounter(
-			"observer",
-			telemetryStorageSeriesEvicted,
-			[]string{"reason"},
-			"Number of storage series evicted by reason",
-		),
-		errorCountCapacityDropped: telemetryComp.NewCounter(
-			"observer", telemetryErrorCountCapacityDropped, nil,
-			"Error-count contributions dropped because pending series or buckets reached capacity",
-		),
-		storageCapHit: telemetryComp.NewCounter(
-			"observer",
-			telemetryStorageCapacityHit,
-			nil,
-			"Number of times storage capacity eviction was triggered",
-		),
+		logsInFlight:              logsInFlight,
+		storageEvicted:            storageEvicted,
+		errorCountCapacityDropped: errorCountCapacityDropped,
+		storageCapHit:             storageCapHit,
 		anomalyDedupEvicted: telemetryComp.NewCounter(
 			"observer",
 			telemetryAnomalyDedupEvicted,
@@ -317,6 +329,20 @@ func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry 
 		inputRateLimiterDropBatch: newBatchedTaggedCounter(batch, inputRateLimiterDrop, func(key rateLimiterDropKey) []string {
 			return []string{key.source, key.priority}
 		}),
+		logsAcceptedBatch: newBatchedTaggedCounter(batch, observationsAccepted, func(source string) []string {
+			return []string{"logs", source}
+		}),
+		logsAcceptedBytesBatch: newBatchedTaggedCounter(batch, logsAcceptedBytes, func(source string) []string {
+			return []string{source}
+		}),
+		filteredMetricsBatch: newBatchedTaggedCounter(batch, filteredMetrics, func(source string) []string {
+			return []string{source}
+		}),
+		storageEvictedBatch: newBatchedTaggedCounter(batch, storageEvicted, func(reason string) []string {
+			return []string{reason}
+		}),
+		storageCapHitBatch:      newBatchedSimpleCounter(batch, storageCapHit),
+		errorCountCapacityBatch: newBatchedSimpleCounter(batch, errorCountCapacityDropped),
 	}
 
 	newPullGauge(batch, logsInFlight.WithValues("internal"), func() float64 {
@@ -380,11 +406,24 @@ func (t *observerTelemetry) setLogMetricsPatternCount(count int) {
 }
 
 func (t *observerTelemetry) recordLogAccepted(source string, sizeBytes int) {
+	t.logsAcceptedBatch.Add(source, 1)
+	if sizeBytes > 0 {
+		t.logsAcceptedBytesBatch.Add(source, uint64(sizeBytes))
+	}
+}
+
+func (t *observerTelemetry) recordLogAcceptedDirect(source string, sizeBytes int) {
 	t.recordObservationAccepted("logs", source)
-	t.logsAcceptedBytes.Add(float64(sizeBytes), source)
+	if sizeBytes > 0 {
+		t.logsAcceptedBytes.Add(float64(sizeBytes), source)
+	}
 }
 
 func (t *observerTelemetry) recordMetricAccepted(source string) {
+	t.recordObservationAccepted("metrics", source)
+}
+
+func (t *observerTelemetry) recordMetricAcceptedDirect(source string) {
 	t.recordObservationAccepted("metrics", source)
 }
 
@@ -397,6 +436,10 @@ func (t *observerTelemetry) recordFilteredLog() {
 }
 
 func (t *observerTelemetry) recordFilteredMetric(source string) {
+	t.filteredMetricsBatch.Add(source, 1)
+}
+
+func (t *observerTelemetry) recordFilteredMetricDirect(source string) {
 	t.filteredMetrics.Add(1, source)
 }
 
@@ -433,11 +476,11 @@ func (t *observerTelemetry) recordStorageSeriesEvicted(reason string, count int)
 	if count <= 0 {
 		return
 	}
-	t.storageEvicted.Add(float64(count), reason)
+	t.storageEvictedBatch.Add(reason, uint64(count))
 }
 
 func (t *observerTelemetry) recordStorageCapacityHit() {
-	t.storageCapHit.Add(1)
+	t.storageCapHitBatch.Add(1)
 }
 
 func (t *observerTelemetry) recordAnomalyDedupEvicted(reason string, count int) {
@@ -535,6 +578,6 @@ func (t *observerTelemetry) recordScopedScorerAnomalies(status string, count uin
 
 func (t *observerTelemetry) recordErrorCountCapacityHit() {
 	if t != nil {
-		t.errorCountCapacityDropped.Add(1)
+		t.errorCountCapacityBatch.Add(1)
 	}
 }

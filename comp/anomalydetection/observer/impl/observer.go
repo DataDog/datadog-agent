@@ -1544,7 +1544,7 @@ func (o *observerImpl) IngestLogForReplay(source string, msg observerdef.LogView
 	_ = o.engine.IngestLog(source, lo)
 	o.engine.storage.RecordObservationTime(lo.timestampMs / 1000)
 	if o.telemetry != nil {
-		o.telemetry.recordLogAccepted(classifyLogSource(source, lo.tags), len(lo.content))
+		o.telemetry.recordLogAcceptedDirect(classifyLogSource(source, lo.tags), len(lo.content))
 	}
 	o.replayMu.Unlock()
 }
@@ -1561,7 +1561,7 @@ func (o *observerImpl) IngestLogAndAdvance(source string, msg observerdef.LogVie
 	}
 	o.engine.replayAnomalies.Store(int64(o.engine.TotalAnomalyCount()))
 	if o.telemetry != nil {
-		o.telemetry.recordLogAccepted(classifyLogSource(source, lo.tags), len(lo.content))
+		o.telemetry.recordLogAcceptedDirect(classifyLogSource(source, lo.tags), len(lo.content))
 	}
 	if len(requests) > 0 {
 		o.publishSeriesCount()
@@ -1703,7 +1703,7 @@ func (o *observerImpl) IngestMetricSync(source string, sample observerdef.Metric
 	decision := prepareMetricIngest(source, contextKey, sample, o.metricFilter)
 	if decision.metric == nil {
 		if o.telemetry != nil && decision.source != "" {
-			o.telemetry.recordFilteredMetric(decision.source)
+			o.telemetry.recordFilteredMetricDirect(decision.source)
 		}
 		return
 	}
@@ -1720,7 +1720,7 @@ func (o *observerImpl) IngestMetricSync(source string, sample observerdef.Metric
 	}
 	o.engine.replayAnomalies.Store(int64(o.engine.TotalAnomalyCount()))
 	if o.telemetry != nil {
-		o.telemetry.recordMetricAccepted(decision.source)
+		o.telemetry.recordMetricAcceptedDirect(decision.source)
 	}
 	if len(requests) > 0 {
 		o.publishSeriesCount()

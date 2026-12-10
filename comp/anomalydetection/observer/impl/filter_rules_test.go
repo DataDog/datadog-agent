@@ -1057,6 +1057,7 @@ func TestNameOnlyFilteredMetricDoesNotConsumeFullChannel(t *testing.T) {
 		timestamp: 1000,
 	}))
 
+	h.telemetry.flush()
 	requireNoCounterMetricForNameBySource(t, telemetryObservationsDropped, "dogstatsd", telComp)
 	requireCounterMetricValueBySource(t, "dogstatsd", 1.0, telComp)
 }
@@ -1144,11 +1145,11 @@ func TestFilteredMetricTelemetryFlushDrainsIdleTail(t *testing.T) {
 	h, ok := obs.GetHandle("dogstatsd").(*handle)
 	require.True(t, ok)
 	h.recordFilteredMetric("dogstatsd", 0)
-	requireCounterMetricValueBySource(t, "dogstatsd", 1.0, telComp)
+	requireNoCounterMetricForNameBySource(t, telemetryFilteredMetrics, "dogstatsd", telComp)
 
 	// A second rejection inside the interval stays pending until flush.
 	h.recordFilteredMetric("dogstatsd", 0)
-	requireCounterMetricValueBySource(t, "dogstatsd", 1.0, telComp)
+	requireNoCounterMetricForNameBySource(t, telemetryFilteredMetrics, "dogstatsd", telComp)
 
 	obs.Flush()
 	requireCounterMetricValueBySource(t, "dogstatsd", 2.0, telComp)

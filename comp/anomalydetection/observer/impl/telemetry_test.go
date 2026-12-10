@@ -95,6 +95,29 @@ func TestObserverTelemetry_EmitsNewMetrics(t *testing.T) {
 	assert.Equal(t, 3.0, observerMetric(t, telComp, telemetryScorerEWMAFinalized, map[string]string{"scorer": "anomaly_scorer"}).GetGauge().GetValue())
 }
 
+func TestObserverTelemetry_DirectReplayAndBatchedStorage(t *testing.T) {
+	telComp := telemetryimpl.NewMock(t)
+	tel := newObserverTelemetry(telComp)
+
+	tel.recordMetricAcceptedDirect("dogstatsd")
+	tel.recordLogAcceptedDirect("kubelet", 64)
+	tel.recordFilteredMetricDirect("check")
+
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": "dogstatsd"}).GetCounter().GetValue())
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "logs", "source": "kubelet"}).GetCounter().GetValue())
+	assert.Equal(t, 64.0, observerMetric(t, telComp, telemetryLogsAcceptedBytes, map[string]string{"source": "kubelet"}).GetCounter().GetValue())
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryFilteredMetrics, map[string]string{"source": "check"}).GetCounter().GetValue())
+
+	tel.recordStorageCapacityHit()
+	tel.recordStorageSeriesEvicted("capacity", 3)
+	tel.recordErrorCountCapacityHit()
+	tel.flush()
+
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryStorageCapacityHit, nil).GetCounter().GetValue())
+	assert.Equal(t, 3.0, observerMetric(t, telComp, telemetryStorageSeriesEvicted, map[string]string{"reason": "capacity"}).GetCounter().GetValue())
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryErrorCountCapacityDropped, nil).GetCounter().GetValue())
+}
+
 func TestObserverTelemetry_ScopedScorerMetrics(t *testing.T) {
 	telComp := telemetryimpl.NewMock(t)
 	tel := newObserverTelemetry(telComp)
