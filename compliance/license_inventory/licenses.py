@@ -238,7 +238,7 @@ def _gpl_family_ids(norm):
             continue
         after = m.end() + vm.end()
         later = _LATER_RE.search(norm[after : after + 100])
-        found.append("%s-%s%s" % (family, version, "-or-later" if later else "-only"))
+        found.append("{}-{}{}".format(family, version, "-or-later" if later else "-only"))
     return found
 
 

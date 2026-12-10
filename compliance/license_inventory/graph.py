@@ -154,7 +154,7 @@ class Graph:
         roots = [normalize_label(r) for r in roots]
         missing = [r for r in roots if r not in self.target_rules]
         if missing:
-            raise ValueError("roots not found in cquery output: %s" % ", ".join(missing))
+            raise ValueError("roots not found in cquery output: {}".format(", ".join(missing)))
         edges = {}
         files = {}
         todo = list(roots)

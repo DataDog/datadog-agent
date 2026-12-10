@@ -122,16 +122,16 @@ def _license_pills(expr):
     for part in expr.split(", "):
         cat = licenses.classify(part)
         cls = {licenses.STRONG_COPYLEFT: "strong", licenses.WEAK_COPYLEFT: "weak"}.get(cat, "other")
-        out.append('<span class="pill %s">%s</span>' % (cls, _e(part)))
+        out.append(f'<span class="pill {cls}">{_e(part)}</span>')
     return "".join(out)
 
 
 def _list_or_details(items, noun):
     items = sorted(items)
     if len(items) == 1:
-        return '<code>%s</code>' % _e(items[0])
-    lis = "".join("<li><code>%s</code></li>" % _e(i) for i in items)
-    return "<details><summary>%d %s</summary><ul>%s</ul></details>" % (len(items), noun, lis)
+        return f'<code>{_e(items[0])}</code>'
+    lis = "".join(f"<li><code>{_e(i)}</code></li>" for i in items)
+    return f"<details><summary>{len(items)} {noun}</summary><ul>{lis}</ul></details>"
 
 
 def _group_rows(rows):
@@ -158,7 +158,7 @@ def render(roots, units, rows, unscanned, generated):
         '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?'
         'family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;600&display=swap">'
     )
-    out.append("<style>%s</style>" % _STYLE)
+    out.append(f"<style>{_STYLE}</style>")
     out.append('<div class="page">')
     out.append("<header>")
     out.append("<h1>Copyleft licenses in external dependencies</h1>")
@@ -168,7 +168,7 @@ def render(roots, units, rows, unscanned, generated):
         "of its repository. Code used only as a build tool is left out. This is an inventory, not a legal "
         "opinion.</p>"
     )
-    out.append('<p class="roots">%s · generated %s</p>' % (" ".join(_e(r) for r in roots), _e(generated)))
+    out.append('<p class="roots">{} · generated {}</p>'.format(" ".join(_e(r) for r in roots), _e(generated)))
     out.append("</header>")
 
     out.append('<dl class="stats">')
@@ -179,7 +179,7 @@ def render(roots, units, rows, unscanned, generated):
         ("Weak copyleft targets", len(targets_by_cat[licenses.WEAK_COPYLEFT]), "weak"),
         ("Unscanned binary targets", len(unscanned), ""),
     ):
-        out.append('<div class="stat %s"><dt>%s</dt><dd>%s</dd></div>' % (cls, _e(label), f"{value:,}"))
+        out.append('<div class="stat {}"><dt>{}</dt><dd>{}</dd></div>'.format(cls, _e(label), f"{value:,}"))
     out.append("</dl>")
 
     out.append(
@@ -191,29 +191,30 @@ def render(roots, units, rows, unscanned, generated):
         groups = _group_rows([r for r in rows if r["category"] == cat])
         out.append("<section>")
         out.append(
-            '<h2>%s <span class="count" data-count-for="t-%s" data-total="%d">%d rows</span></h2>'
-            % (_e(title), slug, len(groups), len(groups))
+            f'<h2>{_e(title)} <span class="count" data-count-for="t-{slug}" data-total="{len(groups)}">'
+            f"{len(groups)} rows</span></h2>"
         )
         if not groups:
             out.append('<p class="empty">None found.</p></section>')
             continue
-        out.append('<div class="table-wrap"><table id="t-%s"><thead><tr>' % slug)
+        out.append(f'<div class="table-wrap"><table id="t-{slug}"><thead><tr>')
         out.append(
             "<th>External target</th><th>Licenses found</th><th>Files</th><th>Evidence</th><th>Lowest in-repo targets</th>"
         )
         out.append("</tr></thead><tbody>")
         for (target, expr, files, evidence), includers in groups.items():
             out.append(
-                '<tr><td class="target mono">%s</td><td>%s</td><td class="files mono">%s</td>'
-                '<td class="evidence">%s</td><td>%s</td></tr>'
-                % (_e(target), _license_pills(expr), _e(files), _e(evidence), _list_or_details(includers, "targets"))
+                '<tr><td class="target mono">{}</td><td>{}</td><td class="files mono">{}</td>'
+                '<td class="evidence">{}</td><td>{}</td></tr>'.format(
+                    _e(target), _license_pills(expr), _e(files), _e(evidence), _list_or_details(includers, "targets")
+                )
             )
         out.append("</tbody></table></div></section>")
 
     out.append("<section>")
     out.append(
-        '<h2>Binary inputs not scanned <span class="count" data-count-for="t-binary" data-total="%d">%d rows</span></h2>'
-        % (len(unscanned), len(unscanned))
+        '<h2>Binary inputs not scanned <span class="count" data-count-for="t-binary" '
+        f'data-total="{len(unscanned)}">{len(unscanned)} rows</span></h2>'
     )
     if not unscanned:
         out.append('<p class="empty">None.</p>')
@@ -223,8 +224,8 @@ def render(roots, units, rows, unscanned, generated):
         out.append("<th>External target</th><th>Files</th><th>Lowest in-repo target</th></tr></thead><tbody>")
         for r in unscanned:
             out.append(
-                '<tr><td class="target mono">%s</td><td>%d</td><td><code>%s</code></td></tr>'
-                % (_e(r["external_target"]), r["files"], _e(r["in_repo_target"]))
+                f'<tr><td class="target mono">{_e(r["external_target"])}</td><td>{r["files"]}</td>'
+                f'<td><code>{_e(r["in_repo_target"])}</code></td></tr>'
             )
         out.append("</tbody></table></div>")
     out.append("</section>")
@@ -235,5 +236,5 @@ def render(roots, units, rows, unscanned, generated):
         "inherits it from a license file in its repository.</footer>"
     )
     out.append("</div>")
-    out.append("<script>%s</script>" % _SCRIPT)
+    out.append(f"<script>{_SCRIPT}</script>")
     return "\n".join(out) + "\n"

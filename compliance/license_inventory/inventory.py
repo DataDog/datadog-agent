@@ -149,7 +149,7 @@ def repo_relative_path(label):
     """'@zlib//a/b:c.h' -> 'a/b/c.h'."""
     package = graph_lib.package_of(label)
     name = label.split(":", 1)[1] if ":" in label else os.path.basename(package)
-    return "%s/%s" % (package, name) if package else name
+    return f"{package}/{name}" if package else name
 
 
 def license_groups(unit):
@@ -195,11 +195,11 @@ def report_rows(edges, units):
             else:
                 evidence = "declared in file"
             if len(files) == total:
-                where = "all %d files" % total
+                where = f"all {total} files"
             elif len(files) <= MAX_LISTED_FILES:
                 where = " ".join(repo_relative_path(f) for f in files)
             else:
-                where = "%d of %d files" % (len(files), total)
+                where = f"{len(files)} of {total} files"
             for includer in sorted(includers[name]) or ["(none)"]:
                 rows.append(
                     {
@@ -273,7 +273,7 @@ def write_outputs(out_dir, roots, edges, units, generated=None):
 def render_markdown(roots, units, rows, unscanned):
     out = []
     out.append("# Non-permissive licenses in external dependencies\n")
-    out.append("Roots: %s\n" % ", ".join("`%s`" % r for r in roots))
+    out.append("Roots: {}\n".format(", ".join(f"`{r}`" for r in roots)))
     out.append(
         "This lists what the source files of external dependencies declare. "
         "A file with no license statement inherits the nearest LICENSE/COPYING file of its repository. "
@@ -286,15 +286,15 @@ def render_markdown(roots, units, rows, unscanned):
     for cat, targets in targets_by_cat.items():
         by_cat[cat] = len(targets)
     out.append("| | count |\n|---|---|")
-    out.append("| external targets scanned | %d |" % len(units))
-    out.append("| files scanned | %d |" % sum(len(u["files"]) for u in units.values()))
-    out.append("| targets with strong copyleft files | %d |" % by_cat[licenses.STRONG_COPYLEFT])
-    out.append("| targets with weak copyleft files | %d |" % by_cat[licenses.WEAK_COPYLEFT])
-    out.append("| targets with unscanned binary files | %d |\n" % len(unscanned))
+    out.append(f"| external targets scanned | {len(units)} |")
+    out.append(f"| files scanned | {sum(len(u['files']) for u in units.values())} |")
+    out.append(f"| targets with strong copyleft files | {by_cat[licenses.STRONG_COPYLEFT]} |")
+    out.append(f"| targets with weak copyleft files | {by_cat[licenses.WEAK_COPYLEFT]} |")
+    out.append(f"| targets with unscanned binary files | {len(unscanned)} |\n")
 
     for cat, title in ((licenses.STRONG_COPYLEFT, "Strong copyleft"), (licenses.WEAK_COPYLEFT, "Weak copyleft")):
         cat_rows = [r for r in rows if r["category"] == cat]
-        out.append("## %s\n" % title)
+        out.append(f"## {title}\n")
         if not cat_rows:
             out.append("None found.\n")
             continue
@@ -303,8 +303,9 @@ def render_markdown(roots, units, rows, unscanned):
         )
         for r in cat_rows:
             out.append(
-                "| `%s` | %s | %s | %s | `%s` |"
-                % (r["external_target"], r["license"], r["files"], r["evidence"], r["in_repo_target"])
+                "| `{}` | {} | {} | {} | `{}` |".format(
+                    r["external_target"], r["license"], r["files"], r["evidence"], r["in_repo_target"]
+                )
             )
         out.append("")
 
@@ -315,13 +316,13 @@ def render_markdown(roots, units, rows, unscanned):
         out.append("Prebuilt or archived inputs. Their licenses must come from elsewhere.\n")
         out.append("| external target | files | lowest in-repo target |\n|---|---|---|")
         for r in unscanned:
-            out.append("| `%s` | %d | `%s` |" % (r["external_target"], r["files"], r["in_repo_target"]))
+            out.append(f"| `{r['external_target']}` | {r['files']} | `{r['in_repo_target']}` |")
         out.append("")
     return "\n".join(out)
 
 
 def run_cquery(roots, bazel, bazel_args, out_path):
-    query = "deps(%s)" % " + ".join(roots)
+    query = "deps({})".format(" + ".join(roots))
     cmd = [bazel, "cquery", query] + graph_lib.CQUERY_FLAGS + bazel_args
     cwd = os.environ.get("BUILD_WORKSPACE_DIRECTORY") or os.getcwd()
     print("Running: " + " ".join(cmd), file=sys.stderr)
@@ -358,14 +359,14 @@ def main(argv=None):
         run_cquery(roots, args.bazel, bazel_args, cquery_output)
 
     graph = graph_lib.Graph.from_cquery_file(cquery_output)
+    exec_attributes = ", ".join(f"{cls}.{attr}" for cls, attr in sorted(graph.exec_attributes)) or "none"
     print(
-        "exec attributes: %s; %d source files in them dropped"
-        % (", ".join("%s.%s" % a for a in sorted(graph.exec_attributes)) or "none", len(graph.dropped_exec_files)),
+        f"exec attributes: {exec_attributes}; {len(graph.dropped_exec_files)} source files in them dropped",
         file=sys.stderr,
     )
     edges, units = scan(graph, roots)
     rows = write_outputs(out_dir, roots, edges, units)
-    print("%d external targets, %d report rows, written to %s" % (len(units), len(rows), out_dir), file=sys.stderr)
+    print(f"{len(units)} external targets, {len(rows)} report rows, written to {out_dir}", file=sys.stderr)
 
 
 if __name__ == "__main__":

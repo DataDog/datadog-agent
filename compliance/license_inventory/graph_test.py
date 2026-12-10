@@ -22,7 +22,7 @@ class _Result:
         ct = self.result.results.add()
         ct.target.type = build_pb2.Target.SOURCE_FILE
         ct.target.source_file.name = label
-        ct.target.source_file.location = "/ob/external/%s:1:1" % label
+        ct.target.source_file.location = f"/ob/external/{label}:1:1"
         return self
 
     def rule(self, label, rule_class="genrule", attrs=None, deps=(), config=TARGET):
