@@ -836,6 +836,25 @@ func TestAttemptTimesOutWithoutInitialSync(t *testing.T) {
 	assert.Equal(t, client.StreamStateNotReady, c.StreamState())
 }
 
+func TestConsecutiveFailuresClearOnRecoveryWhileConnected(t *testing.T) {
+	server := startServer(t)
+	server.SetDelaySync(true)
+	c := newTestClient(t, server, client.WithAttemptTimeout(100*time.Millisecond))
+	startClient(t, c)
+
+	require.Eventually(t, func() bool {
+		return c.ConnectionStatus().ConsecutiveFailures >= 1
+	}, 5*time.Second, time.Millisecond)
+
+	server.SetDelaySync(false)
+	require.Eventually(t, func() bool {
+		return c.StreamState() == client.StreamStateConnected
+	}, 5*time.Second, time.Millisecond)
+	// The stream is still up: the streak must already be cleared.
+	assert.Zero(t, c.ConnectionStatus().ConsecutiveFailures)
+	assert.GreaterOrEqual(t, c.ConnectionStatus().FailuresTotal, uint64(1))
+}
+
 func TestNewRejectsNonPositiveAttemptTimeout(t *testing.T) {
 	_, err := client.New(client.Config{Address: "127.0.0.1", Port: 1, Username: "u", Password: "p", Profile: testProfile()}, client.WithAttemptTimeout(0))
 	require.ErrorContains(t, err, "attempt timeout")

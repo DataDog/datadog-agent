@@ -148,6 +148,9 @@ type DeviceStatus struct {
 type Device interface {
 	// Snapshot returns the latest cached values.
 	Snapshot() Snapshot
+	// SnapshotAndStatus returns the cached values and the status derived from
+	// that same snapshot.
+	SnapshotAndStatus() (Snapshot, DeviceStatus)
 	// Status returns the current derived status.
 	Status() DeviceStatus
 }
@@ -155,8 +158,9 @@ type Device interface {
 // Component manages gNMI devices.
 type Component interface {
 	// Register starts monitoring a device. Registering the same configuration
-	// again returns the existing device; a different configuration for the
-	// same address and port replaces it. ctx only scopes the registration
+	// again returns the existing device and adds a reference to it; a
+	// different configuration for the same address and port replaces it, and
+	// the replaced device keeps running until its holders release it. ctx only scopes the registration
 	// call (such as resolving credentials) and is not retained: the stream
 	// runs on a context owned by the component.
 	Register(ctx context.Context, cfg DeviceConfig) (Device, error)
@@ -167,8 +171,10 @@ type Component interface {
 	// Device returns a registered device.
 	Device(address string, port int) (Device, bool)
 
-	// Unregister stops monitoring a device and closes its client.
-	Unregister(address string, port int)
+	// Unregister releases a device returned by Register. The client is closed
+	// when the last holder releases it. Releasing a device that was already
+	// replaced or released does not affect the current registration.
+	Unregister(dev Device)
 
 	// Connection returns the connection settings of a registered device.
 	Connection(address string, port int) (ConnectionConfig, bool)

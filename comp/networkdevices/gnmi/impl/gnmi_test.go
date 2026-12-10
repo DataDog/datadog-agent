@@ -92,16 +92,52 @@ func TestUnregisterRemovesDevice(t *testing.T) {
 	provides, stop := newTestComponent(t)
 	defer stop()
 
-	_, err := provides.Comp.Register(context.Background(), testConfig(1))
+	dev, err := provides.Comp.Register(context.Background(), testConfig(1))
 	require.NoError(t, err)
-	provides.Comp.Unregister("127.0.0.1", 1)
+	provides.Comp.Unregister(dev)
 
 	_, ok := provides.Comp.Device("127.0.0.1", 1)
 	assert.False(t, ok)
 	_, ok = provides.Comp.Connection("127.0.0.1", 1)
 	assert.False(t, ok)
-	// Unregistering an unknown device is a no-op.
-	provides.Comp.Unregister("127.0.0.1", 1)
+	// Releasing an already released device is a no-op.
+	provides.Comp.Unregister(dev)
+}
+
+func TestUnregisterKeepsSharedDeviceUntilLastRelease(t *testing.T) {
+	provides, stop := newTestComponent(t)
+	defer stop()
+
+	first, err := provides.Comp.Register(context.Background(), testConfig(1))
+	require.NoError(t, err)
+	second, err := provides.Comp.Register(context.Background(), testConfig(1))
+	require.NoError(t, err)
+	require.Same(t, first, second)
+
+	provides.Comp.Unregister(first)
+	found, ok := provides.Comp.Device("127.0.0.1", 1)
+	require.True(t, ok)
+	assert.Same(t, second, found)
+	provides.Comp.Unregister(second)
+	_, ok = provides.Comp.Device("127.0.0.1", 1)
+	assert.False(t, ok)
+}
+
+func TestUnregisterReplacedDeviceKeepsReplacement(t *testing.T) {
+	provides, stop := newTestComponent(t)
+	defer stop()
+
+	old, err := provides.Comp.Register(context.Background(), testConfig(1))
+	require.NoError(t, err)
+	changed := testConfig(1)
+	changed.Credentials = gnmidef.InlineCredentials("user", "other")
+	replacement, err := provides.Comp.Register(context.Background(), changed)
+	require.NoError(t, err)
+
+	provides.Comp.Unregister(old)
+	found, ok := provides.Comp.Device("127.0.0.1", 1)
+	require.True(t, ok)
+	assert.Same(t, replacement, found)
 }
 
 func TestStopRejectsRegistration(t *testing.T) {

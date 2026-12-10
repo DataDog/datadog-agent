@@ -117,7 +117,7 @@ func TestCancelUnregistersDevice(t *testing.T) {
 	c := newCheck(comp).(*Check)
 	mockSender := mocksender.NewMockSender(t, "")
 	rawInstance := []byte("address: " + host + "\nport: " + portText + "\nusername: user\npassword: pass\nprofile: interface-stats\n")
-	require.NoError(t, c.Configure(mockSender.GetSenderManager(), integration.FakeConfigHash, rawInstance, []byte(""), "test", "test"))
+	require.NoError(t, c.Configure(mockSender.GetSenderManager(), integration.FakeConfigHash, rawInstance, []byte(""), "test", "file"))
 	require.Len(t, gnmitest.Devices(t, statusJSON), 1)
 	_, ok := comp.Device(host, port)
 	require.True(t, ok)

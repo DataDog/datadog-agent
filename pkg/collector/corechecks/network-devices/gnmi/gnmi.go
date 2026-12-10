@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
+	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/names"
 	gnmidef "github.com/DataDog/datadog-agent/comp/networkdevices/gnmi/def"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/sender"
 	"github.com/DataDog/datadog-agent/pkg/collector/check"
@@ -66,6 +67,13 @@ func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigD
 	instance, err := config.ParseInstanceConfig(rawInstance)
 	if err != nil {
 		return fmt.Errorf("build config failed: %w", err)
+	}
+	if instance.PasswordSecret != "" && provider != names.File {
+		// The secrets backend restricts handles by the Kubernetes namespace and
+		// image of the config, which this check cannot supply. Only accept
+		// operator-written configuration files, never pod, service or other
+		// dynamically discovered configurations.
+		return fmt.Errorf("password_secret is only supported in configuration files, not in configurations from provider %q", provider)
 	}
 	profile, err := c.devices.Profile(instance.Profile)
 	if err != nil {
@@ -166,20 +174,15 @@ func (c *Check) Run() error {
 // Cancel unregisters the device, which stops its client.
 func (c *Check) Cancel() {
 	c.mu.Lock()
-	var address string
-	var port int
-	if c.config != nil {
-		address = c.config.Instance.Address
-		port = c.config.Instance.Port
-	}
+	device := c.device
 	c.device = nil
 	c.config = nil
 	c.lastMetadataReport = time.Time{}
 	c.interfaceBandwidthState = nil
 	c.mu.Unlock()
 
-	if address != "" {
-		c.devices.Unregister(address, port)
+	if device != nil {
+		c.devices.Unregister(device)
 	}
 }
 
@@ -206,7 +209,8 @@ type deviceView struct {
 }
 
 func newDeviceView(device gnmidef.Device) *deviceView {
-	return &deviceView{snapshot: device.Snapshot(), status: device.Status()}
+	snapshot, status := device.SnapshotAndStatus()
+	return &deviceView{snapshot: snapshot, status: status}
 }
 
 func (v *deviceView) Snapshot() []client.CachedValue  { return v.snapshot }

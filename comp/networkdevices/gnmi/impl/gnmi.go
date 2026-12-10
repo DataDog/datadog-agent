@@ -62,6 +62,8 @@ type component struct {
 type device struct {
 	cfg    gnmidef.DeviceConfig
 	client *client.Client
+	// refs counts the holders returned by Register; guarded by component.mu.
+	refs int
 }
 
 // NewComponent creates the gnmi component. Device clients run until they are
@@ -113,6 +115,7 @@ func (c *component) Register(ctx context.Context, cfg gnmidef.DeviceConfig) (gnm
 	}
 	if existing, ok := c.devices[key]; ok {
 		if reflect.DeepEqual(existing.cfg, cfg) {
+			existing.refs++
 			return existing, nil
 		}
 	}
@@ -128,10 +131,8 @@ func (c *component) Register(ctx context.Context, cfg gnmidef.DeviceConfig) (gnm
 		return nil, fmt.Errorf("start gNMI client failed: %w", err)
 	}
 
-	if previous, ok := c.devices[key]; ok {
-		closeClient(previous.client)
-	}
-	dev := &device{cfg: cfg, client: gnmiClient}
+	// The replaced device keeps running until its holders release it.
+	dev := &device{cfg: cfg, client: gnmiClient, refs: 1}
 	c.devices[key] = dev
 	return dev, nil
 }
@@ -148,15 +149,26 @@ func (c *component) Device(address string, port int) (gnmidef.Device, bool) {
 }
 
 // Unregister implements gnmidef.Component.
-func (c *component) Unregister(address string, port int) {
-	key := deviceKey(address, port)
+func (c *component) Unregister(handle gnmidef.Device) {
+	dev, ok := handle.(*device)
+	if !ok || dev == nil {
+		return
+	}
+	key := deviceKey(dev.cfg.Address, dev.cfg.Port)
 
 	c.mu.Lock()
-	dev, ok := c.devices[key]
-	delete(c.devices, key)
+	if dev.refs <= 0 {
+		c.mu.Unlock()
+		return
+	}
+	dev.refs--
+	last := dev.refs == 0
+	if last && c.devices[key] == dev {
+		delete(c.devices, key)
+	}
 	c.mu.Unlock()
 
-	if ok {
+	if last {
 		closeClient(dev.client)
 	}
 }
@@ -238,6 +250,13 @@ func (d *device) Snapshot() gnmidef.Snapshot {
 // Status implements gnmidef.Device. All fields are derived from the client at
 // call time; nothing is stored.
 func (d *device) Status() gnmidef.DeviceStatus {
+	_, st := d.SnapshotAndStatus()
+	return st
+}
+
+// SnapshotAndStatus implements gnmidef.Device. The status is derived from the
+// returned snapshot.
+func (d *device) SnapshotAndStatus() (gnmidef.Snapshot, gnmidef.DeviceStatus) {
 	snapshot := d.client.Snapshot()
 	streamState := d.client.StreamState()
 	conn := d.client.ConnectionStatus()
@@ -291,7 +310,7 @@ func (d *device) Status() gnmidef.DeviceStatus {
 	for _, path := range rejectedPaths {
 		st.Paths = append(st.Paths, gnmidef.PathStatus{Path: path, State: gnmidef.PathRejected, Error: conn.RejectedSubscriptions[path]})
 	}
-	return st
+	return snapshot, st
 }
 
 func countProfileMetricValues(cfg gnmidef.DeviceConfig, snapshot gnmidef.Snapshot) int {

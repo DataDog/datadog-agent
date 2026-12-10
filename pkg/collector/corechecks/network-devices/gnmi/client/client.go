@@ -577,6 +577,7 @@ func (c *Client) receiveSubscriptions(ctx context.Context, conn *grpc.ClientConn
 			now := c.opt.clock.Now()
 			c.mu.Lock()
 			c.reconnectAttempts = 0
+			c.consecutiveFailures = 0
 			c.everConnected = true
 			c.lastConnectedAt = now
 			c.streamState = StreamStateConnected
