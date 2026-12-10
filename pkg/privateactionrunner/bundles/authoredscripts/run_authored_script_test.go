@@ -9,6 +9,7 @@ package com_datadoghq_authoredscripts
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -61,6 +62,8 @@ type runTestMaterializer struct {
 	mu           sync.Mutex
 	materializes int
 	fail         bool
+	// manifestFields are appended to the manifest's top-level object as raw JSON.
+	manifestFields string
 }
 
 func (*runTestMaterializer) MaterializationID() string {
@@ -80,6 +83,10 @@ func (m *runTestMaterializer) Materialize(_ context.Context, descriptor authored
 	if m.fail {
 		script += "\nprintf secret-stderr >&2\nexit 3\n"
 	}
+	manifestFields := ""
+	if m.manifestFields != "" {
+		manifestFields = ",\n  " + m.manifestFields
+	}
 	manifest := fmt.Sprintf(`{
   "schema-version": "v1",
   "version": %q,
@@ -87,9 +94,9 @@ func (m *runTestMaterializer) Materialize(_ context.Context, descriptor authored
   "command": {"entrypoint": "run.sh"},
   "parameterEnvMapping": {"message": "PAR_ENV_MESSAGE"},
   "allowedEnvVars": ["PAR_AUDIT_TEST_SECRET"],
-  "parameterSchema": {"type":"object","properties":{"message":{"type":"string"}}}
+  "parameterSchema": {"type":"object","properties":{"message":{"type":"string"}}}%s
 }
-`, descriptor.Version, descriptor.FQN)
+`, descriptor.Version, descriptor.FQN, manifestFields)
 	if err := os.WriteFile(filepath.Join(scriptDir, "metadata.json"), []byte(manifest), 0o600); err != nil {
 		return err
 	}
@@ -308,6 +315,115 @@ func TestRunAuthoredScriptAuditReporting(t *testing.T) {
 			} else {
 				require.Equal(t, tc.exitCode, fields["exit_code"])
 			}
+		})
+	}
+}
+
+const (
+	jsonOutputFields      = `"outputFormat": "json", "outputSchema": {"type": "object"}`
+	schemaOnlyOutputField = `"outputSchema": {"type": "object"}`
+)
+
+func runStructuredTestTask(t *testing.T, materializer *runTestMaterializer, message string) (interface{}, error) {
+	t.Helper()
+	handler, task := newStructuredTestHandler(t, materializer, message)
+	return handler.Run(context.Background(), task, nil)
+}
+
+func newStructuredTestHandler(t *testing.T, materializer *runTestMaterializer, message string) (*RunAuthoredScriptHandler, *types.Task) {
+	t.Helper()
+	descriptor := authoredscriptssupport.Descriptor{
+		FQN:     testActionFQN,
+		Package: testActionFQN,
+		Version: "1.2.3",
+		URL:     "oci://registry.example.test/authored-script@sha256:" + testActionDigest,
+		SHA256:  testActionDigest,
+	}
+	resolver, err := authoredscriptssupport.NewArtifactResolver(filepath.Join(t.TempDir(), "cache"), materializer)
+	require.NoError(t, err)
+	handler := &RunAuthoredScriptHandler{
+		catalog:          runTestCatalog{descriptor: descriptor},
+		artifactResolver: resolver,
+	}
+	task := &types.Task{}
+	task.Data.Attributes = &types.Attributes{
+		BundleID: "com.datadoghq.authoredscripts",
+		Name:     "test",
+		Inputs:   map[string]interface{}{"message": message},
+	}
+	return handler, task
+}
+
+func TestRunAuthoredScriptStructuredOutput(t *testing.T) {
+	output, err := runStructuredTestTask(t, &runTestMaterializer{manifestFields: jsonOutputFields},
+		`{"service":{"state":"running"},"bytes":9007199254740993}`)
+
+	require.NoError(t, err)
+	// The script's object is the whole output, and large integers keep their exact digits.
+	encoded, err := json.Marshal(output)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"service":{"state":"running"},"bytes":9007199254740993}`, string(encoded))
+	assert.Contains(t, string(encoded), "9007199254740993")
+}
+
+func TestRunAuthoredScriptStructuredOutputNonZeroExitStillFailsTask(t *testing.T) {
+	// A non-zero exit fails the task before stdout is parsed, as for the legacy output.
+	output, err := runStructuredTestTask(t, &runTestMaterializer{manifestFields: jsonOutputFields, fail: true}, "not json")
+
+	require.Error(t, err)
+	assert.Nil(t, output)
+	assert.Contains(t, err.Error(), "exit code 3")
+	assert.NotContains(t, err.Error(), "error parsing managed script output")
+}
+
+func TestRunAuthoredScriptStructuredOutputFailures(t *testing.T) {
+	const secret = "s3cret-from-stdout"
+	tests := []struct {
+		name      string
+		stdout    string
+		errSubstr string
+	}{
+		{name: "not JSON", stdout: secret, errSubstr: "invalid JSON"},
+		{name: "trailing data", stdout: `{"service":{"state":"running"}} ` + secret, errSubstr: "found data after the JSON document"},
+		{name: "not an object", stdout: `["` + secret + `"]`, errSubstr: "expected a JSON object"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			handler, task := newStructuredTestHandler(t, &runTestMaterializer{manifestFields: jsonOutputFields}, tt.stdout)
+			logger := &auditLogger{}
+			ctx, details := observability.WithExecutionDetails(log.ContextWithLogger(context.Background(), logger))
+			start := time.Now()
+			output, err := handler.Run(ctx, task, nil)
+
+			require.Error(t, err)
+			assert.Nil(t, output)
+			assert.Contains(t, err.Error(), tt.errSubstr)
+			assert.NotContains(t, err.Error(), secret)
+			observability.ReportExecutionCompleted(&statsd.NoOpClient{}, task.Data.Attributes.Client, task.GetFQN(), task.Data.ID, start, err, logger, details)
+			require.Len(t, logger.entries, 1)
+			assert.Equal(t, "output_parsing", logger.entries[0]["failure_stage"])
+			assert.Equal(t, 0, logger.entries[0]["exit_code"])
+			assert.NotContains(t, fmt.Sprint(logger.entries[0]), secret)
+		})
+	}
+}
+
+func TestRunAuthoredScriptLegacyOutputWithoutOutputFormat(t *testing.T) {
+	const stdout = `{"service":{"state":"running"}}`
+	tests := []struct {
+		name           string
+		manifestFields string
+	}{
+		{name: "no output fields"},
+		{name: "schema without output format", manifestFields: schemaOnlyOutputField},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			output, err := runStructuredTestTask(t, &runTestMaterializer{manifestFields: tt.manifestFields}, stdout)
+
+			require.NoError(t, err)
+			require.IsType(t, &RunAuthoredScriptOutputs{}, output)
+			assert.Equal(t, stdout, output.(*RunAuthoredScriptOutputs).Stdout)
 		})
 	}
 }

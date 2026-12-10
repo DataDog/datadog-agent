@@ -27,6 +27,7 @@ import (
 
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/trace"
 	"github.com/DataDog/datadog-agent/pkg/trace/config"
+	"github.com/DataDog/datadog-agent/pkg/trace/traceutil"
 	normalizeutil "github.com/DataDog/datadog-agent/pkg/trace/traceutil/normalize"
 )
 
@@ -57,11 +58,11 @@ func TestCopyOTelAttributeTags(t *testing.T) {
 	}, want)
 
 	peer := map[string]string{}
-	copyOTelAttributeTags(sattr, rattr, NewOTelSpanTagKeys(keys, nil).peer, peer)
+	copyOTelAttributeTags(sattr, rattr, NewOTelSpanTagKeys(keys, nil).peer, mapMetaSink(peer))
 	assert.Equal(t, want, peer)
 
 	primary := map[string]string{}
-	copyOTelAttributeTags(sattr, rattr, NewOTelSpanTagKeys(nil, keys).primary, primary)
+	copyOTelAttributeTags(sattr, rattr, NewOTelSpanTagKeys(nil, keys).primary, mapMetaSink(primary))
 	assert.Equal(t, want, primary)
 }
 
@@ -2293,4 +2294,29 @@ func TestOtelSpanToDDSpanSpanAttributePrecedence(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestSinkMetricKeysMatchTraceutil checks that the _top_level and _dd.measured keys that the
+// conversion writes through its span sink are the ones traceutil.SetTopLevel and
+// traceutil.SetMeasured use.
+func TestSinkMetricKeysMatchTraceutil(t *testing.T) {
+	topLevel := &pb.Span{}
+	traceutil.SetTopLevel(topLevel, true)
+	assert.Equal(t, map[string]float64{keyTopLevel: 1}, topLevel.Metrics)
+
+	measured := &pb.Span{}
+	traceutil.SetMeasured(measured, true)
+	assert.Equal(t, map[string]float64{keyMeasured: 1}, measured.Metrics)
+}
+
+// TestSetOTLPIfEmptyNilMaps checks that SetMetaOTLPIfEmpty and SetMetricOTLPIfEmpty create the
+// Meta and Metrics maps of a span that has none, instead of panicking.
+func TestSetOTLPIfEmptyNilMaps(t *testing.T) {
+	span := &pb.Span{}
+	SetMetaOTLPIfEmpty(span, "custom.tag", "value")
+	assert.Equal(t, map[string]string{"custom.tag": "value"}, span.Meta)
+
+	span = &pb.Span{}
+	SetMetricOTLPIfEmpty(span, "sampling.priority", 2)
+	assert.Equal(t, map[string]float64{"_sampling_priority_v1": 2}, span.Metrics)
 }

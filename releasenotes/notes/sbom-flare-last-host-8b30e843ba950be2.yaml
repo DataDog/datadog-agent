@@ -1,0 +1,9 @@
+---
+enhancements:
+  - |
+    On Linux, a flare now carries the outcome of the Agent's last host scan,
+    which runs at startup and every hour: its SBOM, or its error. It scanned
+    the host again within 10 seconds, which with application analyzers such
+    as ``languages`` mostly gave the OS packages alone, and no SBOM while a
+    host scan ran. Before the first host scan ends, the flare still scans
+    the host itself.
