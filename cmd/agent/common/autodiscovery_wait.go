@@ -17,6 +17,7 @@ import (
 	adtypes "github.com/DataDog/datadog-agent/comp/core/autodiscovery/common/types"
 	autodiscovery "github.com/DataDog/datadog-agent/comp/core/autodiscovery/def"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
+	workloadfilter "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
 	"github.com/DataDog/datadog-agent/pkg/util/jsonquery"
 )
 
@@ -35,6 +36,11 @@ func (sf schedulerFunc) Unschedule(_ []integration.Config) {
 
 // Stop implements scheduler.Scheduler#Stop.
 func (sf schedulerFunc) Stop() {
+}
+
+// ExclusionScopes implements scheduler.Scheduler#ExclusionScopes.
+func (sf schedulerFunc) ExclusionScopes() []workloadfilter.Scope {
+	return nil
 }
 
 // WaitForConfigsFromAD waits until a count of discoveryMinInstances configs

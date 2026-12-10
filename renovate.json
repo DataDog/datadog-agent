@@ -37,13 +37,8 @@
         "enabled": false
       },
       {
-        "matchDepNames": ["linux-images"],
-        "maxMajorIncrement": 0,
-        "changelogUrl": "https://github.com/DataDog/datadog-agent-buildimages/commits/main",
-        "schedule": ["* 2-6 * * 1-5"]
-      },
-      {
-        "matchDepNames": ["linux-images-devcontainer"],
+        "matchDepNames": ["linux-images", "linux-images-devcontainer"],
+        "branchTopic": "{{{depNameSanitized}}}",
         "maxMajorIncrement": 0,
         "changelogUrl": "https://github.com/DataDog/datadog-agent-buildimages/commits/main",
         "schedule": ["* 2-6 * * 1-5"]

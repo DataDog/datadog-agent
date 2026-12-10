@@ -143,6 +143,9 @@ common:windows --repo_env=USERPROFILE # used by MSYS2 bash to emulate HOME, need
 common:windows --run_env=__COMPAT_LAYER=RunAsInvoker # install*.exe may otherwise fail claiming unneeded admin elevation
 common:windows --test_env=__COMPAT_LAYER=RunAsInvoker # same, for bazel test
 common:windows --shell_executable=C:/tools/msys64/usr/bin/bash.exe
+# Materialize opt-in Windows PDBs on build; exclude from cquery (which inherits build:) so --output=files stays single-file.
+build:windows --output_groups=+pdb
+cquery:windows --output_groups=-pdb
 
 # Remote cache config --------------------------------------------------------------------------------------------------
 # Developer and off-cluster clients use the TLS gateway endpoint.
@@ -197,6 +200,16 @@ common:ci --remote_download_regex=.*/test\.outputs/test2json\.json$ # force-down
 # Project/Language configs --------------------------------------------------------------------------------------
 import %workspace%/bazel/configs/go_tests.bazelrc
 import %workspace%/bazel/configs/rust.bazelrc
+
+# E2E coverage config --------------------------------------------------------------------------------------------------
+# Build Go agent binaries with Go 1.20+ covdata instrumentation (GOCOVERDIR / runtime/coverage) and the e2ecoverage
+# build tag. Restrict instrumentation to first-party Go packages (disabling C/C++ gcov and excluding Rust targets).
+common:e2e-coverage --collect_code_coverage
+common:e2e-coverage --features=-coverage
+common:e2e-coverage --@rules_go//go/config:cover_format=go_cover
+common:e2e-coverage --@rules_go//go/config:standalone_cover_binary=True
+common:e2e-coverage --//bazel/rules/go:e2e_coverage=True
+common:e2e-coverage --instrumentation_filter=^//(cmd|comp|pkg)/,-/rust([/:]|$),-^//pkg/collector/sharedlibrary/rustchecks[/:],-^//pkg/privateactionrunner/par-control[/:],-^//cmd/ai_prompt_logger[/:],-^//pkg/proto/datadog/
 
 # Release config -------------------------------------------------------------------------------------------------------
 # Opt in with --config=release for builds meant to be released as a product. Optimizations do not depend on it (see

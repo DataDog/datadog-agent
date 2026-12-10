@@ -96,7 +96,7 @@ class TestBazel(unittest.TestCase):
 
     @patch("tasks.libs.build.bazel._run_command")
     @patch("tasks.libs.build.bazel.shutil.which", return_value="/bzlx")
-    @patch.dict(os.environ, {"AGENT_FLAVOR": "fips", "INSTALL_DIR": "/opt"})
+    @patch.dict(os.environ, {"AGENT_FLAVOR": "fips", "INSTALL_DIR": "/opt"}, clear=True)
     def test_inserted_omnibazel_flags(self, _, run_command):
         run_command.return_value = subprocess.CompletedProcess(
             "/bzlx --max_idle_secs=5 run --platforms=//bazel/platforms:linux_x86_64_fips --//:install_dir=/opt --//:output_config_dir= //:go",
@@ -156,6 +156,19 @@ class TestBazel(unittest.TestCase):
             run_command.call_args.args[0],
             ("/bzlx", "build", "--platforms=//bazel/platforms:linux_arm64_fips", "//:go"),
         )
+
+    @patch("tasks.libs.build.bazel._run_command")
+    @patch("tasks.libs.build.bazel.shutil.which", return_value="/bzlx")
+    def test_e2e_coverage_flag(self, _, run_command):
+        run_command.return_value = subprocess.CompletedProcess("", 0, "", "")
+        with patch.dict(os.environ, {"E2E_COVERAGE_PIPELINE": "true"}, clear=True):
+            for cmd in ("build", "cquery", "run", "query", "info"):
+                bazel(cmd, "//:go")
+                self.assertEqual(run_command.call_args.args[0], ("/bzlx", cmd, "--config=e2e-coverage", "//:go"))
+        for env in ({}, {"E2E_COVERAGE_PIPELINE": "false"}):
+            with patch.dict(os.environ, env, clear=True):
+                bazel("build", "//:go")
+                self.assertEqual(run_command.call_args.args[0], ("/bzlx", "build", "//:go"))
 
     @patch("tasks.libs.build.bazel._run_command")
     @patch("tasks.libs.build.bazel.shutil.which", return_value="/bzlx")
