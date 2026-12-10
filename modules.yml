@@ -347,6 +347,8 @@ modules:
     used_by_otel: true
   pkg/util/http:
     used_by_otel: true
+  pkg/util/installinfo:
+    used_by_otel: true
   pkg/util/json:
     used_by_otel: true
   pkg/util/jsonquery:

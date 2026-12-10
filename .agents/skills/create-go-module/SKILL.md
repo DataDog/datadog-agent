@@ -1,6 +1,6 @@
 ---
 name: create-go-module
-description: Create a new Go module in the agent repository
+description: Use this skill when asked to create a Go submodule in the Datadog Agent repository, split an existing package into its own `go.mod`, or register and wire up a new module in `modules.yml` and `go.work`. Component scaffolding is handled by `create-component`, which delegates module creation to this skill.
 allowed-tools: Bash, Read, Write, Edit, Glob, Grep, AskUserQuestion
 argument-hint: "[module-path]"
 model: sonnet
@@ -35,7 +35,23 @@ This task automatically:
 - Runs `tidy` across all modules
 - Runs linters (`internal-deps-checker`, `check-mod-tidy`, `check-go-mod-replaces`)
 
-### Step 4: Adjust modules.yml if needed
+### Step 4: Add the module to go.work
+
+`create-module` does not update `go.work`. Run:
+
+```bash
+dda inv modules.go-work
+```
+
+Expected result: `go.work` gains a `./<module-path>` line in its `use (...)` block, and every module that imported
+the package when `create-module` ran has a `replace github.com/DataDog/datadog-agent/<module-path> => <relative path>`
+directive, so it resolves the new module from the local tree after tidy.
+
+If another module starts importing the new module later, run `dda inv modules.add-all-replace` then `dda inv tidy`.
+Without that `replace`, the module resolves the package from the root module and `go mod tidy` fails with
+"ambiguous import".
+
+### Step 5: Adjust modules.yml if needed
 
 Read `modules.yml` and review the new entry. The task sets `independent: true` by default. Adjust if needed:
 
@@ -49,14 +65,24 @@ Read `modules.yml` and review the new entry. The task sets `independent: true` b
 
 Most modules use `default` (no special config) or just set `used_by_otel: true`.
 
-### Step 5: Report results
+### Step 6: Review generated Bazel changes
+
+`create-module` runs `tidy`, which deliberately updates `deps/go.MODULE.bazel` (`use_repo` declarations for the
+module's external dependencies) and regenerates `BUILD.bazel` files. When its `bazel query` fails (for example on
+nested worktrees) it also rewrites many unrelated files. Review `git diff` instead of reverting everything:
+
+- `deps/go.MODULE.bazel`: keep added `use_repo` entries for dependencies the new module needs; revert removals and
+  reorderings unrelated to the change. Gazelle cannot restore these declarations.
+- `BUILD.bazel`: revert changes in packages you did not touch, then run `bazel run //:gazelle -- <dirs>` on the
+  packages you changed.
+
+### Step 7: Report results
 
 Report whether the task succeeded or failed. If it failed, read the error output and help fix the issue.
 
 ## Important Notes
 
 - All changes must be committed before running `create-module` — the task may restore files on failure.
-- After creation, the module is automatically added to `go.work` and all necessary `replace` directives are set up.
 - To see the current module list: `modules.yml` or `dda inv modules.show`.
 
 ## Usage

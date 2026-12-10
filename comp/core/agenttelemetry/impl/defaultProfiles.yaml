@@ -381,6 +381,13 @@ profiles:
       zero_metric: true
     metrics:
       - name: runtime.running
+      # Reported by every process embedding agent telemetry (see process_telemetry.go): the process is the emitter.
+      # `version` is the build version and `install_method` / `install_method_version` come from install_info.
+      - name: runtime.process_running
+        preserve_tags:
+          - version
+          - install_method
+          - install_method_version
 - name: hostname
   metric:
     exclude:
