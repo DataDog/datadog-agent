@@ -261,6 +261,7 @@ func (is *installScriptSuiteSysVInit) TestInstallAgent() {
 	host := is.Env().RemoteHost
 	client := common.NewDockerTestClient(host, containerName)
 
+	// ast-grep-ignore: no-e2e-unproxied-registry-go -- local fallback when ImagePullRegistry is unset
 	ubuntuImage := "public.ecr.aws/ubuntu/ubuntu:22.04_stable"
 	if reg, _ := runner.GetProfile().ParamStore().GetWithDefault(parameters.ImagePullRegistry, ""); reg != "" {
 		ubuntuImage = strings.SplitN(reg, ",", 2)[0] + "/ecr-public/ubuntu/ubuntu:22.04_stable"

@@ -11,9 +11,12 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//comp/core/config",
+        "//comp/core/flare/builder",
+        "//comp/core/flare/types",
         "//comp/core/ipc/def",
         "//comp/core/log/def",
         "//comp/core/remoteagent/def",
+        "//comp/core/remoteagent/flare",
         "//comp/core/remoteagent/helper",
         "//comp/core/sysprobeconfig/def",
         "//comp/core/telemetry/def",

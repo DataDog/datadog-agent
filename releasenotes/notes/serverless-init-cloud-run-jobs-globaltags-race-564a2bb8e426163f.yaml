@@ -1,0 +1,15 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    Fix ``serverless-init`` occasionally crashing with ``fatal error: concurrent map
+    iteration and map write`` in Google Cloud Run jobs when several traced processes
+    flush traces at the same time. The Cloud Run job span no longer shares its tags
+    with the trace agent's global tags, so user spans also no longer pick up the job
+    span's ``_dd.p.tid``, ``error.msg`` and ``exit_code`` tags.

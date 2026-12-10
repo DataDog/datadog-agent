@@ -39,6 +39,11 @@ func TestResolveIdents(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, `(in open.flags [64 128])`, ast.Sprint(resolved))
 	require.Equal(t, original, ast.Sprint(rule), "the parsed tree is left unchanged")
+
+	// each value is positioned at the identifier it replaces
+	array := resolved.(*ast.Rule).Root.(*ast.ArrayCompareExpr).Right.(*ast.Array)
+	require.Equal(t, ast.Position{Offset: 15, Line: 1, Column: 16}, array.Members[0].Position())
+	require.Equal(t, ast.Position{Offset: 24, Line: 1, Column: 25}, array.Members[1].Position())
 }
 
 // The root of a name is a field, the identifiers inside its subscripts are

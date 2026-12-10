@@ -14,6 +14,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/def"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/proto"
+	workloadfilter "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 	"github.com/DataDog/datadog-agent/pkg/util/grpc"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -53,6 +54,12 @@ func (s *scheduler) Schedule(config []integration.Config) {
 
 func (s *scheduler) Unschedule(configs []integration.Config) {
 	s.handleEvent(configs, pb.ConfigEventType_UNSCHEDULE)
+}
+
+// ExclusionScopes implements scheduler.Scheduler#ExclusionScopes. Subscribers
+// receive both exclusion flags, so they need every exclusion change.
+func (s *scheduler) ExclusionScopes() []workloadfilter.Scope {
+	return []workloadfilter.Scope{workloadfilter.MetricsFilter, workloadfilter.LogsFilter}
 }
 
 func (s *scheduler) Stop() {

@@ -20,6 +20,8 @@ mod tls;
 use error::PostgresError;
 use text::TextCell;
 
+const DEFAULT_PORT: u16 = 5432;
+
 pub struct PostgresEngine;
 pub const ENGINE: PostgresEngine = PostgresEngine;
 
@@ -64,7 +66,7 @@ fn connect(sub_task: &SubTask) -> Result<Client> {
 
     let mut config = Config::new();
     config
-        .port(conn.port)
+        .port(conn.port.unwrap_or(DEFAULT_PORT))
         .dbname(&conn.dbname)
         .user(&conn.username)
         .password(&conn.password)
