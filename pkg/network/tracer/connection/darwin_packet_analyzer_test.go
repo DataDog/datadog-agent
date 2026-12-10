@@ -225,7 +225,7 @@ func TestClassifyDarwinTLSClientOfferedPQGroups(t *testing.T) {
 	for _, tt := range []struct {
 		name       string
 		extensions [][]byte
-		offered    uint16
+		offered    uint8
 	}{
 		{
 			name:       "X25519MLKEM768-Before-Supported-Versions",

@@ -115,7 +115,8 @@ type TLSTags struct {
 	Offered_versions   uint8
 	X_pad              uint8
 	Key_exchange_group uint16
-	Offered_pq_groups  uint16
+	Dhe_prime_size     uint8
+	Offered_pq_groups  uint8
 }
 type TLSTagsWrapper struct {
 	Updated   uint64

@@ -177,7 +177,7 @@ func TestTagsKeyExchangeGroup(t *testing.T) {
 func TestClientOfferedGroupTags(t *testing.T) {
 	tests := []struct {
 		name     string
-		offered  uint16
+		offered  uint8
 		expected []string
 	}{
 		{
@@ -212,7 +212,7 @@ func TestClientOfferedGroupTags(t *testing.T) {
 		},
 		{
 			name:     "Undefined_Bits_Ignored",
-			offered:  0xFF80 | OfferedPQGroupMLKEM1024,
+			offered:  0x80 | OfferedPQGroupMLKEM1024,
 			expected: []string{"tls.client_offered_group:0x0202"},
 		},
 	}
@@ -254,7 +254,7 @@ func TestTagsOfferedPQGroups(t *testing.T) {
 }
 
 func TestOfferedPQGroupBit(t *testing.T) {
-	for group, bit := range map[uint16]uint16{
+	for group, bit := range map[uint16]uint8{
 		0x11EC: OfferedPQGroupX25519MLKEM768,
 		0x11EB: OfferedPQGroupSecP256r1MLKEM768,
 		0x11ED: OfferedPQGroupSecP384r1MLKEM1024,

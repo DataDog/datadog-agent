@@ -32,19 +32,19 @@ const MaxClientOfferedGroupTags = 4
 
 // Bitmask constants for OfferedPQGroups matching kernelspace definitions (TLS_PQ_GROUP_*_BIT)
 const (
-	OfferedPQGroupSecP256r1MLKEM768     uint16 = 1 << 0
-	OfferedPQGroupX25519MLKEM768        uint16 = 1 << 1
-	OfferedPQGroupSecP384r1MLKEM1024    uint16 = 1 << 2
-	OfferedPQGroupMLKEM512              uint16 = 1 << 3
-	OfferedPQGroupMLKEM768              uint16 = 1 << 4
-	OfferedPQGroupMLKEM1024             uint16 = 1 << 5
-	OfferedPQGroupX25519Kyber768Draft00 uint16 = 1 << 6
+	OfferedPQGroupSecP256r1MLKEM768     uint8 = 1 << 0
+	OfferedPQGroupX25519MLKEM768        uint8 = 1 << 1
+	OfferedPQGroupSecP384r1MLKEM1024    uint8 = 1 << 2
+	OfferedPQGroupMLKEM512              uint8 = 1 << 3
+	OfferedPQGroupMLKEM768              uint8 = 1 << 4
+	OfferedPQGroupMLKEM1024             uint8 = 1 << 5
+	OfferedPQGroupX25519Kyber768Draft00 uint8 = 1 << 6
 )
 
 // PQGroups maps each OfferedPQGroups bit to its NamedGroup code point, in the order the tags are reported in,
 // most widely deployed first.
 var PQGroups = []struct {
-	Bit   uint16
+	Bit   uint8
 	Group uint16
 }{
 	{OfferedPQGroupX25519MLKEM768, 0x11EC},
@@ -57,7 +57,7 @@ var PQGroups = []struct {
 }
 
 // OfferedPQGroupBit returns the OfferedPQGroups bit of a post-quantum or hybrid group, or 0 for any other group.
-func OfferedPQGroupBit(group uint16) uint16 {
+func OfferedPQGroupBit(group uint16) uint8 {
 	for _, g := range PQGroups {
 		if g.Group == group {
 			return g.Bit
@@ -111,7 +111,7 @@ type Tags struct {
 	KeyExchangeGroup uint16
 	// OfferedPQGroups holds the post-quantum and hybrid groups of the ClientHello supported_groups extension, as
 	// OfferedPQGroup* bits
-	OfferedPQGroups uint16
+	OfferedPQGroups uint8
 }
 
 // MergeWith merges the tags from another Tags struct into this one

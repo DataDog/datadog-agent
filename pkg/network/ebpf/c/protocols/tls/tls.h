@@ -148,7 +148,7 @@ static __always_inline void set_tls_offered_version(tls_info_t *tls_info, __u16 
 
 // tls_pq_group_bit returns the offered_pq_groups bit of a post-quantum or hybrid group, or 0 for any other group.
 // It runs for every group a ClientHello lists, so it uses range checks rather than a switch.
-static __always_inline __u16 tls_pq_group_bit(__u16 group) {
+static __always_inline __u8 tls_pq_group_bit(__u16 group) {
     __u16 index = group - TLS_GROUP_SECP256R1_MLKEM768;
     if (index <= TLS_GROUP_SECP384R1_MLKEM1024 - TLS_GROUP_SECP256R1_MLKEM768) {
         return TLS_PQ_GROUP_SECP256R1_MLKEM768_BIT << index;
@@ -428,7 +428,7 @@ static __always_inline tls_hello_status_t parse_supported_groups_extension(struc
         return TLS_HELLO_TRUNCATED;
     }
 
-    __u16 groups = 0;
+    __u8 groups = 0;
     #pragma unroll(MAX_SUPPORTED_GROUPS)
     for (int i = 0; i < MAX_SUPPORTED_GROUPS; i++) {
         if (offset >= read_end) {
