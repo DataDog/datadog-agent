@@ -20,8 +20,39 @@ import (
 	gocache "github.com/patrickmn/go-cache"
 )
 
+// cacheNamespace identifies the OTLP metric type that owns a cache entry.
+type cacheNamespace byte
+
+const (
+	sumNamespace cacheNamespace = iota
+	histogramNamespace
+	exponentialHistogramNamespace
+	summaryNamespace
+)
+
+// keyKind separates entries holding different value types within a namespace.
+type keyKind byte
+
+const (
+	counterKey keyKind = iota
+	extremaKey
+)
+
 type ttlCache struct {
 	cache keyHashCache
+	ns    cacheNamespace
+}
+
+// withNamespace returns a view over the same underlying cache using a distinct key namespace.
+func (t *ttlCache) withNamespace(ns cacheNamespace) *ttlCache {
+	if t == nil {
+		return nil
+	}
+	return &ttlCache{cache: t.cache, ns: ns}
+}
+
+func (t *ttlCache) computeKey(kind keyKind, dimensions *Dimensions) keyHashCacheKey {
+	return t.cache.computeKey(byte(t.ns)<<1|byte(kind), dimensions.String())
 }
 
 // numberCounter keeps the value of a number
@@ -94,7 +125,7 @@ func (t *ttlCache) putAndGetMonotonic(
 	// assume it's first point before cache check.
 	firstPoint = true
 
-	key := t.cache.computeKey(counterKey, dimensions.String())
+	key := t.computeKey(counterKey, dimensions)
 	if cnt, found := getCached[numberCounter](t, key); found {
 		if cnt.ts >= ts {
 			// We were given a point with a timestamp older or equal to the one in the cache. This point
@@ -128,7 +159,7 @@ func (t *ttlCache) putAndGetDiff(
 	startTs, ts uint64,
 	val float64,
 ) (dx float64, ok bool) {
-	key := t.cache.computeKey(counterKey, dimensions.String())
+	key := t.computeKey(counterKey, dimensions)
 	if cnt, found := getCached[numberCounter](t, key); found {
 		if cnt.ts > ts {
 			// We were given a point older than the one in memory so we drop it
@@ -165,7 +196,7 @@ func (t *ttlCache) putAndCheckExtrema(
 	curExtrema float64,
 	min bool,
 ) (assumeFromLastWindow bool) {
-	key := t.cache.computeKey(extremaKey, dimensions.String())
+	key := t.computeKey(extremaKey, dimensions)
 	if cnt, found := getCached[extrema](t, key); found {
 		if cnt.ts > ts {
 			// We were given a point older than the one in memory so we drop it
