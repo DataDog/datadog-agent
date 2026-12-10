@@ -127,7 +127,7 @@ func (p statusProvider) rangeStatus(snap rangeSnapshot, now time.Time) rangeStat
 		Issues:         snap.issues,
 	}
 
-	if plan, err := newChunkPlan(cfg.NetworkAddress, cfg.IgnoredIPAddresses, p.d.sched.opts.MaxAddresses); err == nil {
+	if plan, err := newChunkPlan(cfg.NetworkAddress, cfg.IgnoredIPAddresses); err == nil {
 		rs.Total = int64(plan.totalAddresses())
 	}
 

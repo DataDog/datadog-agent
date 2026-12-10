@@ -180,6 +180,10 @@ ENV \
 # Copy agent from extract stage
 COPY --from=extract /output/ /
 
+# COPY --chmod=644 also sets the processes.d directories to 0644, which a non-root user cannot
+# traverse. Set them after the copy above so nothing can reset them.
+RUN find /opt/datadog-agent/processes.d -type d -exec chmod 0755 {} +
+
 # Prepare for running without root
 # - Create a dd-agent:root user and give it permissions on relevant folders
 # - Remove the /var/run -> /run symlink and create a legit /var/run folder

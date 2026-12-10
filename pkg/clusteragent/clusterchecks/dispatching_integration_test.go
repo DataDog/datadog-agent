@@ -460,6 +460,10 @@ func (s *recordingScheduler) Unschedule(configs []integration.Config) {
 
 func (*recordingScheduler) Stop() {}
 
+func (*recordingScheduler) ExclusionScopes() []workloadfilter.Scope {
+	return nil
+}
+
 func (s *recordingScheduler) instances() []string {
 	s.m.Lock()
 	defer s.m.Unlock()
