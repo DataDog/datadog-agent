@@ -28,6 +28,7 @@ type Config struct {
 	DomainAllowlist                    []string
 	AllowIMDSEndpoint                  bool
 	KubernetesAllowedCustomResources   []string
+	ManagedScriptsMaxCacheBytes        int64
 	RShellAllowedPaths                 []string
 	RShellAllowedCommands              []string
 	RShellAllowedSystemServices        map[string][]string

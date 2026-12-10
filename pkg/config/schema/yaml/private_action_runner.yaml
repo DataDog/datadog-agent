@@ -284,6 +284,18 @@ properties:
     node_type: setting
     type: string
     default: ${log_path}/private-action-runner.log
+  managed_scripts:
+    node_type: section
+    type: object
+    properties:
+      max_cache_size_mib:
+        node_type: setting
+        type: integer
+        default: 4096
+        description: |-
+          Approximate maximum disk size in MiB for the managed-script artifact cache.
+          When exceeded after a download, idle artifacts are evicted least recently used first.
+          Zero or negative values disable eviction.
   opms_extra_headers:
     node_type: setting
     sensitive: true

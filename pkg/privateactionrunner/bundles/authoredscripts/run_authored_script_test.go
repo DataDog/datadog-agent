@@ -111,7 +111,7 @@ func TestRunAuthoredScriptUsesInjectedArtifactResolver(t *testing.T) {
 		SHA256:  testActionDigest,
 	}
 	materializer := &runTestMaterializer{}
-	resolver, err := authoredscriptssupport.NewArtifactResolver(filepath.Join(t.TempDir(), "cache"), materializer)
+	resolver, err := authoredscriptssupport.NewArtifactResolver(filepath.Join(t.TempDir(), "cache"), materializer, 0)
 	require.NoError(t, err)
 	handler := &RunAuthoredScriptHandler{
 		catalog:          runTestCatalog{descriptor: descriptor},
@@ -151,7 +151,7 @@ func TestRunAuthoredScriptUsesExecutionFQNForPackageIdentity(t *testing.T) {
 		URL:     "oci://registry.example.test/authored-script@sha256:" + testActionDigest,
 		SHA256:  testActionDigest,
 	}
-	resolver, err := authoredscriptssupport.NewArtifactResolver(filepath.Join(t.TempDir(), "cache"), &runTestMaterializer{})
+	resolver, err := authoredscriptssupport.NewArtifactResolver(filepath.Join(t.TempDir(), "cache"), &runTestMaterializer{}, 0)
 	require.NoError(t, err)
 	handler := &RunAuthoredScriptHandler{
 		catalog:          runTestCatalog{key: executionFQN, descriptor: descriptor},
@@ -258,7 +258,7 @@ func TestRunAuthoredScriptAuditReporting(t *testing.T) {
 				FQN: testActionFQN, Package: testActionFQN, Version: "1.2.3",
 				URL: "oci://registry.example.test/script@sha256:" + testActionDigest, SHA256: testActionDigest,
 			}
-			resolver, err := authoredscriptssupport.NewArtifactResolver(t.TempDir(), &runTestMaterializer{fail: tc.processFailure})
+			resolver, err := authoredscriptssupport.NewArtifactResolver(t.TempDir(), &runTestMaterializer{fail: tc.processFailure}, 0)
 			require.NoError(t, err)
 			handler := &RunAuthoredScriptHandler{catalog: runTestCatalog{descriptor: descriptor, readyErr: tc.catalogErr}, artifactResolver: resolver}
 			if tc.cleanupFailure {

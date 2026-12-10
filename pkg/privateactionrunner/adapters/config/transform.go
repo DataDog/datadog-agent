@@ -8,6 +8,7 @@ package config
 import (
 	"crypto/ecdsa"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"strings"
@@ -82,6 +83,10 @@ func FromDDConfig(config config.Component, metricsClient statsd.ClientInterface)
 	if v := config.GetInt32(par.HTTPTimeoutSeconds); v != 0 {
 		httpTimeout = time.Duration(v) * time.Second
 	}
+	maxCacheBytes, err := managedScriptsMaxCacheBytes(config)
+	if err != nil {
+		return nil, err
+	}
 	agentHTTPClient := &http.Client{
 		Transport: httputils.CreateHTTPTransport(config),
 	}
@@ -100,6 +105,7 @@ func FromDDConfig(config config.Component, metricsClient statsd.ClientInterface)
 		HTTPTimeout:                        httpTimeout,
 		MaxTaskTimeoutSeconds:              maxTaskTimeoutSeconds,
 		TaskTimeoutSeconds:                 taskTimeoutSeconds,
+		ManagedScriptsMaxCacheBytes:        maxCacheBytes,
 		RunnerAccessTokenHeader:            runnerAccessTokenHeader,
 		RunnerAccessTokenIdHeader:          runnerAccessTokenIDHeader,
 		Port:                               defaultPort,
@@ -132,6 +138,20 @@ func FromDDConfig(config config.Component, metricsClient statsd.ClientInterface)
 		Urn:                                urn,
 		DatadogSite:                        ddSite,
 	}, nil
+}
+
+// managedScriptsMaxCacheBytes converts the configured MiB budget to bytes.
+// Zero or negative values return 0, which disables eviction.
+func managedScriptsMaxCacheBytes(config config.Component) (int64, error) {
+	const bytesPerMiB = int64(1 << 20)
+	maxMiB := config.GetInt64(par.ManagedScriptsMaxCacheSizeMiB)
+	if maxMiB <= 0 {
+		return 0, nil
+	}
+	if maxMiB > math.MaxInt64/bytesPerMiB {
+		return 0, fmt.Errorf("%s (%d MiB) overflows int64 bytes", par.ManagedScriptsMaxCacheSizeMiB, maxMiB)
+	}
+	return maxMiB * bytesPerMiB, nil
 }
 
 // kubernetesAllowedCustomResources preserves nil for an unset allowlist so custom
