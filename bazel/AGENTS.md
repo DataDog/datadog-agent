@@ -515,6 +515,11 @@ treated as reading no root tag, so a stale manifest silently drops tags: a new p
 constraint or a dependency; the `go-mod-tidy` pre-push hook does it too, and `bazel:lint`
 fails on a stale manifest. Resolve merge conflicts in the file by rerunning the command.
 
+The manifest is keyed by import path, not repository or module version. When isolated dependency graphs contain
+multiple versions of a package, the generator must propagate their merged tag requirements back to every
+version's dependents until stable. Merging only the final entries can let a parent drop tags that its dependency
+retains, configuring the same package twice and causing duplicate-package linker errors.
+
 ## Starlark language
 
 Starlark is Python-like but with deliberate restrictions for hermeticity and parallelism. Key divergences:
