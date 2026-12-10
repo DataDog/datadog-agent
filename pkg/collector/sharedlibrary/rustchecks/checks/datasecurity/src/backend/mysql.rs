@@ -164,6 +164,14 @@ fn data_type(column: &Column) -> Option<&'static str> {
         return None;
     }
     let name = match column.column_type() {
+        MYSQL_TYPE_TINY => "tinyint",
+        MYSQL_TYPE_SHORT => "smallint",
+        MYSQL_TYPE_INT24 => "mediumint",
+        MYSQL_TYPE_LONG => "int",
+        MYSQL_TYPE_LONGLONG => "bigint",
+        MYSQL_TYPE_FLOAT => "float",
+        MYSQL_TYPE_DOUBLE => "double",
+        MYSQL_TYPE_JSON => "json",
         MYSQL_TYPE_VARCHAR | MYSQL_TYPE_VAR_STRING => "varchar",
         MYSQL_TYPE_STRING => "char",
         MYSQL_TYPE_TINY_BLOB | MYSQL_TYPE_MEDIUM_BLOB | MYSQL_TYPE_LONG_BLOB | MYSQL_TYPE_BLOB => {
@@ -391,22 +399,31 @@ mod tests {
     }
 
     #[test]
-    fn skips_numeric_and_json_types() {
+    fn reads_numeric_and_json_types() {
         use ColumnType::*;
-        let columns: Vec<Column> = [
-            MYSQL_TYPE_TINY,
-            MYSQL_TYPE_SHORT,
-            MYSQL_TYPE_INT24,
-            MYSQL_TYPE_LONG,
-            MYSQL_TYPE_LONGLONG,
-            MYSQL_TYPE_FLOAT,
-            MYSQL_TYPE_DOUBLE,
-            MYSQL_TYPE_JSON,
-        ]
-        .iter()
-        .map(|&ty| column(ty, BINARY))
-        .collect();
-        assert!(scanned_columns(&columns).1.is_empty());
+        let cases = [
+            (MYSQL_TYPE_TINY, Value::Int(-1), "tinyint", "-1"),
+            (MYSQL_TYPE_SHORT, Value::Int(300), "smallint", "300"),
+            (MYSQL_TYPE_INT24, Value::Int(70000), "mediumint", "70000"),
+            (MYSQL_TYPE_LONG, Value::Int(7), "int", "7"),
+            (
+                MYSQL_TYPE_LONGLONG,
+                Value::UInt(u64::MAX),
+                "bigint",
+                "18446744073709551615",
+            ),
+            (MYSQL_TYPE_FLOAT, Value::Float(1.5), "float", "1.5"),
+            (MYSQL_TYPE_DOUBLE, Value::Double(-0.25), "double", "-0.25"),
+            (
+                MYSQL_TYPE_JSON,
+                Value::Bytes(br#"{"email":"a@b.io"}"#.to_vec()),
+                "json",
+                r#"{"email":"a@b.io"}"#,
+            ),
+        ];
+        for (ty, value, data_type, text) in cases {
+            expect(column(ty, BINARY), value, data_type, text);
+        }
     }
 
     #[test]
