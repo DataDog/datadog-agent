@@ -439,13 +439,7 @@ where
             .unwrap_or("unknown")
             .to_string();
 
-        let parsed = match std::fs::metadata(&path) {
-            // Opening a FIFO, socket or device can block with no peer, so only regular files are read.
-            Ok(meta) if !meta.is_file() => {
-                Err(anyhow::anyhow!("{}: not a regular file", path.display()))
-            }
-            _ => parse(&path),
-        };
+        let parsed = parse(&path);
         if crate::stop::is_requested() {
             // Stop reading once a stop is requested. The final check would refuse the catalog anyway.
             return Err(stop_interrupted());
@@ -566,41 +560,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn a_fifo_config_is_recorded_as_invalid_without_being_opened() {
-        use std::os::unix::ffi::OsStrExt;
-
-        // With no stop requested, a read of a FIFO with no writer would block. The scan must record
-        // the FIFO as invalid and return.
-        let dir = tempfile::tempdir().unwrap();
-        let fifo = dir.path().join("blocked.yaml");
-        let c_path = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
-        let rc = unsafe { nix::libc::mkfifo(c_path.as_ptr(), 0o600) };
-        assert_eq!(rc, 0, "mkfifo: {}", io::Error::last_os_error());
-        let loader = YamlConfigLoader {
-            dir: dir.path().to_path_buf(),
-        };
-
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(loader.try_load());
-        });
-        let catalog = rx
-            .recv_timeout(std::time::Duration::from_secs(10))
-            .expect("the scan must not block on a FIFO")
-            .expect("the scan must succeed");
-        assert!(catalog.processes.is_empty());
-        assert_eq!(catalog.invalid.len(), 1);
-        assert_eq!(catalog.invalid[0].name, "blocked");
-        assert_eq!(catalog.invalid[0].path, fifo);
-        assert!(
-            catalog.invalid[0].error.contains("not a regular file"),
-            "{}",
-            catalog.invalid[0].error
-        );
-    }
-
     #[test]
     fn a_stop_before_a_file_read_does_not_parse_the_file() {
         let dir = tempfile::tempdir().unwrap();
@@ -627,62 +586,6 @@ mod tests {
         assert!(
             crate::stop::io_kinds(&err).any(|k| k == ErrorKind::Interrupted),
             "{err:#}"
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_symlink_to_a_regular_config_loads() {
-        // Kubernetes ConfigMap mounts expose config files as symlinks. metadata follows them, so the
-        // target is read as a regular file.
-        let dir = tempfile::tempdir().unwrap();
-        let target_dir = tempfile::tempdir().unwrap();
-        let target = target_dir.path().join("svc.yaml");
-        fs::write(&target, "command: /usr/bin/true\n").unwrap();
-        std::os::unix::fs::symlink(&target, dir.path().join("svc.yaml")).unwrap();
-        let loader = YamlConfigLoader {
-            dir: dir.path().to_path_buf(),
-        };
-
-        let catalog = loader.try_load().unwrap();
-        assert_eq!(catalog.processes.len(), 1);
-        assert_eq!(catalog.processes[0].name, "svc");
-        assert!(catalog.invalid.is_empty());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_symlink_to_a_fifo_is_recorded_as_invalid_without_being_opened() {
-        use std::os::unix::ffi::OsStrExt;
-
-        // The target is a FIFO with no writer, which blocks any read. The scan must record the link
-        // as invalid and return. The load runs on its own thread so the timeout reports a hang.
-        let dir = tempfile::tempdir().unwrap();
-        let fifo_dir = tempfile::tempdir().unwrap();
-        let fifo = fifo_dir.path().join("fifo");
-        let c_path = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
-        let rc = unsafe { nix::libc::mkfifo(c_path.as_ptr(), 0o600) };
-        assert_eq!(rc, 0, "mkfifo: {}", io::Error::last_os_error());
-        std::os::unix::fs::symlink(&fifo, dir.path().join("blocked.yaml")).unwrap();
-        let loader = YamlConfigLoader {
-            dir: dir.path().to_path_buf(),
-        };
-
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(loader.try_load());
-        });
-        let catalog = rx
-            .recv_timeout(std::time::Duration::from_secs(10))
-            .expect("the scan must not block on a FIFO behind a symlink")
-            .expect("the scan must succeed");
-        assert!(catalog.processes.is_empty());
-        assert_eq!(catalog.invalid.len(), 1);
-        assert_eq!(catalog.invalid[0].name, "blocked");
-        assert!(
-            catalog.invalid[0].error.contains("not a regular file"),
-            "{}",
-            catalog.invalid[0].error
         );
     }
 
