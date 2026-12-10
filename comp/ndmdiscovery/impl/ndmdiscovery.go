@@ -31,7 +31,6 @@ const (
 	enabledConfigKey         = "network_devices.discovery.enabled"
 	workersConfigKey         = "network_devices.discovery.workers"
 	defaultIntervalConfigKey = "network_devices.discovery.default_interval_sec"
-	maxAddressesConfigKey    = "network_devices.discovery.max_range_addresses"
 	namespaceConfigKey       = "network_devices.discovery.default_namespace"
 )
 
@@ -110,9 +109,8 @@ func NewComponent(reqs Requires) (Provides, error) {
 		workers = 1
 	}
 	defaults := rangeDefaults{
-		Namespace:    reqs.Config.GetString(namespaceConfigKey),
-		IntervalSec:  reqs.Config.GetInt(defaultIntervalConfigKey),
-		MaxAddresses: reqs.Config.GetInt(maxAddressesConfigKey),
+		Namespace:   reqs.Config.GetString(namespaceConfigKey),
+		IntervalSec: reqs.Config.GetInt(defaultIntervalConfigKey),
 	}
 
 	comp.enabled = true
@@ -128,9 +126,8 @@ func NewComponent(reqs Requires) (Provides, error) {
 		),
 		reqs.Log,
 		schedulerOptions{
-			MaxAddresses: defaults.MaxAddresses,
-			Defaults:     defaults,
-			Credentials:  credentials.NewStore(reqs.Config),
+			Defaults:    defaults,
+			Credentials: credentials.NewStore(reqs.Config),
 		},
 	)
 
