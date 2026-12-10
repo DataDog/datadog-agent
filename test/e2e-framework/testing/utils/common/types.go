@@ -26,6 +26,17 @@ type Diagnosable interface {
 	Diagnose(outputDir string) (string, error)
 }
 
+// FinalDiagnosable is implemented by environments whose diagnostics can disrupt the tests that follow
+// them. For example, generating an agent flare raises the memory usage of the agent container, which
+// can then exceed its limit and be OOM killed. BaseSuite calls FinalDiagnose once, at the end of a
+// suite in which a test failed, before the stack is destroyed, while Diagnose runs after each failure
+// and should then only collect what cannot disrupt the next tests. FinalDiagnose must report errors
+// rather than call require or FailNow: the runtime.Goexit they trigger cannot be recovered and would
+// skip the stack destroy.
+type FinalDiagnosable interface {
+	FinalDiagnose(outputDir string) (string, error)
+}
+
 // Coverageable defines the interface for an environment that can generage coverage information about the agent under test
 // and store files in an output directory
 type Coverageable interface {
