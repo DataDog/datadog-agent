@@ -126,6 +126,11 @@ func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigD
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	// Configuring again replaces the registration; release the earlier one
+	// after taking the new one so an identical device is not closed.
+	if c.device != nil {
+		c.devices.Unregister(c.device)
+	}
 	c.config = checkConfig
 	c.interval = time.Duration(checkConfig.Instance.MinCollectionInterval) * time.Second
 	c.device = device

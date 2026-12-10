@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	secretsmock "github.com/DataDog/datadog-agent/comp/core/secrets/mock"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	gnmidef "github.com/DataDog/datadog-agent/comp/networkdevices/gnmi/def"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/config"
@@ -241,4 +242,57 @@ func TestProfileUsesProvider(t *testing.T) {
 	profile, err := comp.Profile("custom")
 	require.NoError(t, err)
 	assert.Equal(t, "custom", profile.Name)
+}
+
+func TestReplacedDeviceStaysListedUntilReleased(t *testing.T) {
+	provides, stop := newTestComponent(t)
+	defer stop()
+
+	old, err := provides.Comp.Register(context.Background(), testConfig(1))
+	require.NoError(t, err)
+	changed := testConfig(1)
+	changed.Credentials = gnmidef.InlineCredentials("user", "other")
+	replacement, err := provides.Comp.Register(context.Background(), changed)
+	require.NoError(t, err)
+	assert.Len(t, provides.Comp.Devices(), 2)
+
+	provides.Comp.Unregister(old)
+	assert.Len(t, provides.Comp.Devices(), 1)
+	provides.Comp.Unregister(replacement)
+	assert.Empty(t, provides.Comp.Devices())
+}
+
+func TestStopClosesReplacedDevices(t *testing.T) {
+	provides, stop := newTestComponent(t)
+
+	_, err := provides.Comp.Register(context.Background(), testConfig(1))
+	require.NoError(t, err)
+	changed := testConfig(1)
+	changed.Credentials = gnmidef.InlineCredentials("user", "other")
+	_, err = provides.Comp.Register(context.Background(), changed)
+	require.NoError(t, err)
+
+	stop()
+	c := provides.Comp.(*component)
+	assert.Empty(t, c.live)
+	assert.Empty(t, c.devices)
+}
+
+func TestRegisterSameSecretConfigReturnsExistingDevice(t *testing.T) {
+	resolver := secretsmock.New(t)
+	resolver.SetSecrets(map[string]string{"pw": "s3cret"})
+	lifecycle := compdef.NewTestLifecycle(t)
+	provides := NewComponent(Requires{Lifecycle: lifecycle, Secrets: resolver})
+	defer func() { require.NoError(t, lifecycle.Stop(context.Background())) }()
+
+	cfg := func() gnmidef.DeviceConfig {
+		c := testConfig(1)
+		c.Credentials = provides.Comp.SecretCredentials("user", "pw")
+		return c
+	}
+	first, err := provides.Comp.Register(context.Background(), cfg())
+	require.NoError(t, err)
+	second, err := provides.Comp.Register(context.Background(), cfg())
+	require.NoError(t, err)
+	assert.Same(t, first, second)
 }

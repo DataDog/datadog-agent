@@ -55,8 +55,12 @@ type component struct {
 	// profiles is the source of device profiles.
 	profiles profile.Provider
 
-	mu      sync.Mutex
+	mu sync.Mutex
+	// devices indexes the current registration by address and port.
 	devices map[string]*device
+	// live holds every device with a running client, including replaced
+	// devices that are still held.
+	live map[*device]struct{}
 }
 
 type device struct {
@@ -76,6 +80,7 @@ func NewComponent(reqs Requires) Provides {
 		secrets:  reqs.Secrets,
 		profiles: profile.NewEmbeddedProvider(),
 		devices:  make(map[string]*device),
+		live:     make(map[*device]struct{}),
 	}
 	reqs.Lifecycle.Append(compdef.Hook{OnStop: func(context.Context) error {
 		comp.stop()
@@ -134,6 +139,7 @@ func (c *component) Register(ctx context.Context, cfg gnmidef.DeviceConfig) (gnm
 	// The replaced device keeps running until its holders release it.
 	dev := &device{cfg: cfg, client: gnmiClient, refs: 1}
 	c.devices[key] = dev
+	c.live[dev] = struct{}{}
 	return dev, nil
 }
 
@@ -163,8 +169,11 @@ func (c *component) Unregister(handle gnmidef.Device) {
 	}
 	dev.refs--
 	last := dev.refs == 0
-	if last && c.devices[key] == dev {
-		delete(c.devices, key)
+	if last {
+		delete(c.live, dev)
+		if c.devices[key] == dev {
+			delete(c.devices, key)
+		}
 	}
 	c.mu.Unlock()
 
@@ -193,11 +202,12 @@ func (c *component) stop() {
 	c.cancel()
 
 	c.mu.Lock()
-	devices := c.devices
+	devices := c.live
 	c.devices = make(map[string]*device)
+	c.live = make(map[*device]struct{})
 	c.mu.Unlock()
 
-	for _, dev := range devices {
+	for dev := range devices {
 		closeClient(dev.client)
 	}
 }
@@ -209,8 +219,8 @@ func (c *component) Devices() []gnmidef.DeviceStatus {
 
 func (c *component) statuses() []gnmidef.DeviceStatus {
 	c.mu.Lock()
-	devices := make([]*device, 0, len(c.devices))
-	for _, dev := range c.devices {
+	devices := make([]*device, 0, len(c.live))
+	for dev := range c.live {
 		devices = append(devices, dev)
 	}
 	c.mu.Unlock()

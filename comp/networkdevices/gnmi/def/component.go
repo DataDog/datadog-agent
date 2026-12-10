@@ -160,15 +160,18 @@ type Component interface {
 	// Register starts monitoring a device. Registering the same configuration
 	// again returns the existing device and adds a reference to it; a
 	// different configuration for the same address and port replaces it, and
-	// the replaced device keeps running until its holders release it. ctx only scopes the registration
-	// call (such as resolving credentials) and is not retained: the stream
-	// runs on a context owned by the component.
+	// the replaced device keeps running, and stays listed by Devices, until
+	// its holders release it. ctx only scopes the registration call (such as
+	// resolving credentials) and is not retained: the stream runs on a context
+	// owned by the component.
 	Register(ctx context.Context, cfg DeviceConfig) (Device, error)
 
 	// Devices lists the registered devices with their status.
 	Devices() []DeviceStatus
 
-	// Device returns a registered device.
+	// Device returns the device currently registered for an address and port.
+	// The handle is for reading only: it carries no reference and must not be
+	// passed to Unregister.
 	Device(address string, port int) (Device, bool)
 
 	// Unregister releases a device returned by Register. The client is closed
