@@ -163,9 +163,9 @@ func (s *testAgentConfigSuite) TestApplicationMonitoringGlobalReadAfterRollback(
 		NoFileExists(appMonitoringPath)
 
 	s.WaitForDaemonToStop(func() {
-		_, err := s.Installer().StopConfigExperiment(consts.AgentPackage)
+		err := s.Daemon().StopConfigExperiment(consts.AgentPackage)
 		s.Require().NoError(err, "daemon should respond to request")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, 10, 30*time.Second)
 	s.AssertSuccessfulConfigStopExperiment()
 
 	// Assert
@@ -211,9 +211,9 @@ func (s *testAgentConfigSuite) TestConfigUpgradeFailure() {
 
 	// Start config experiment, block until services stop
 	s.WaitForDaemonToStop(func() {
-		_, err := s.Installer().StartConfigExperiment(consts.AgentPackage, config)
+		err := s.Daemon().StartConfigExperiment(consts.AgentPackage, config.operations(), nil)
 		s.Require().NoError(err, "daemon should stop cleanly")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, 10, 30*time.Second)
 
 	// Wait for watchdog to restart the services with the stable config
 	s.WaitForServicesWithBackoff("Running", []string{consts.ServiceName, "datadogagent"},
@@ -229,9 +229,9 @@ func (s *testAgentConfigSuite) TestConfigUpgradeFailure() {
 
 	// backend will send stop experiment now
 	s.WaitForDaemonToStop(func() {
-		_, err := s.Installer().StopConfigExperiment(consts.AgentPackage)
+		err := s.Daemon().StopConfigExperiment(consts.AgentPackage)
 		s.Require().NoError(err, "daemon should stop cleanly")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, 10, 30*time.Second)
 	s.AssertSuccessfulConfigStopExperiment()
 
 	// assert that the config dir permissions have not changed
@@ -349,9 +349,9 @@ func (s *testAgentConfigSuite) TestRevertsConfigExperimentWhenServiceDies() {
 
 	// backend will send stop experiment now
 	s.WaitForDaemonToStop(func() {
-		_, err := s.Installer().StopConfigExperiment(consts.AgentPackage)
+		err := s.Daemon().StopConfigExperiment(consts.AgentPackage)
 		s.Require().NoError(err, "daemon should respond to request")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, 10, 30*time.Second)
 	s.AssertSuccessfulConfigStopExperiment()
 }
 
@@ -383,7 +383,7 @@ func (s *testAgentConfigSuite) TestRevertsConfigExperimentWhenTimeout() {
 		WithValueEqual("log_to_console", false)
 
 	// wait for the timeout
-	s.WaitForDaemonToStop(func() {}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	s.WaitForDaemonToStop(func() {}, 10, 30*time.Second)
 
 	// Assert
 	s.AssertSuccessfulConfigStopExperiment()
@@ -395,9 +395,9 @@ func (s *testAgentConfigSuite) TestRevertsConfigExperimentWhenTimeout() {
 
 	// backend will send stop experiment now
 	s.WaitForDaemonToStop(func() {
-		_, err := s.Installer().StopConfigExperiment(consts.AgentPackage)
+		err := s.Daemon().StopConfigExperiment(consts.AgentPackage)
 		s.Require().NoError(err, "daemon should respond to request")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, 10, 30*time.Second)
 	s.AssertSuccessfulConfigStopExperiment()
 }
 
@@ -535,7 +535,7 @@ func (s *testAgentConfigSuite) TestFailedConfigWriteRollsBack() {
 			},
 		},
 	}
-	_, err := s.Installer().StartConfigExperiment(consts.AgentPackage, failedConfig)
+	err := s.Daemon().StartConfigExperiment(consts.AgentPackage, failedConfig.operations(), nil)
 	s.Require().Error(err, "config experiment with a failing operation should not start")
 
 	// Assert
@@ -723,27 +723,27 @@ func (s *testAgentConfigSuite) TestConfigCustomUserAndAltDir() {
 
 func (s *testAgentConfigSuite) mustStartConfigExperiment(config ConfigExperiment) {
 	s.WaitForDaemonToStop(func() {
-		_, err := s.Installer().StartConfigExperiment(consts.AgentPackage, config)
+		err := s.Daemon().StartConfigExperiment(consts.AgentPackage, config.operations(), nil)
 		s.Require().NoError(err, "daemon should stop cleanly")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, 10, 30*time.Second)
 
 	s.AssertSuccessfulConfigStartExperiment(config.ID)
 }
 
 func (s *testAgentConfigSuite) mustPromoteConfigExperiment(config ConfigExperiment) {
 	s.WaitForDaemonToStop(func() {
-		_, err := s.Installer().PromoteConfigExperiment(consts.AgentPackage)
+		err := s.Daemon().PromoteConfigExperiment(consts.AgentPackage)
 		s.Require().NoError(err, "daemon should stop cleanly")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, 10, 30*time.Second)
 
 	s.AssertSuccessfulConfigPromoteExperiment(config.ID)
 }
 
 func (s *testAgentConfigSuite) mustStopConfigExperiment() {
 	s.WaitForDaemonToStop(func() {
-		_, err := s.Installer().StopConfigExperiment(consts.AgentPackage)
+		err := s.Daemon().StopConfigExperiment(consts.AgentPackage)
 		s.Require().NoError(err, "daemon should respond to request")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, 10, 30*time.Second)
 
 	s.AssertSuccessfulConfigStopExperiment()
 }

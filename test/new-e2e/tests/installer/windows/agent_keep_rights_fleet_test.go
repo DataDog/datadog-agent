@@ -100,7 +100,7 @@ func (s *testAgentKeepRightsFleetSuite) TestKeepRightsSurvivesFleetUpgrade() {
 	// Fleet-upgrade without passing DDAGENTUSER_KEEP_RIGHTS again.
 	s.MustStartExperimentCurrentVersion()
 	s.AssertSuccessfulAgentStartExperiment(s.CurrentAgentVersion().PackageVersion())
-	_, err = s.Installer().PromoteExperiment(consts.AgentPackage)
+	err = s.Daemon().PromoteExperiment(consts.AgentPackage)
 	s.Require().NoError(err, "daemon should respond to request")
 	s.AssertSuccessfulAgentPromoteExperiment(s.CurrentAgentVersion().PackageVersion())
 
@@ -142,7 +142,7 @@ func (s *testAgentKeepRightsFleetSuite) TestKeepRightsExplicitArgWinsOnFleetUpgr
 
 	s.MustStartExperimentCurrentVersion()
 	s.AssertSuccessfulAgentStartExperiment(s.CurrentAgentVersion().PackageVersion())
-	_, err = s.Installer().PromoteExperiment(consts.AgentPackage)
+	err = s.Daemon().PromoteExperiment(consts.AgentPackage)
 	s.Require().NoError(err, "daemon should respond to request")
 	s.AssertSuccessfulAgentPromoteExperiment(s.CurrentAgentVersion().PackageVersion())
 

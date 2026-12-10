@@ -6,6 +6,7 @@
 package daemon
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -30,17 +31,43 @@ type executor interface {
 
 // Client runs `datadog-installer daemon` commands on a remote Linux or Windows host.
 type Client struct {
-	t         func() *testing.T
-	host      executor
-	osFamily  e2eos.Family
-	osFlavor  e2eos.Flavor
-	osVersion string
+	t               func() *testing.T
+	host            executor
+	osFamily        e2eos.Family
+	osFlavor        e2eos.Flavor
+	osVersion       string
+	installerBinary string
+	executeOptions  []client.ExecuteOption
+	ignoreEOF       bool
 }
 
 // NewClient returns a Client for host. t is called on every use so the client follows the
 // current test of a suite.
-func NewClient(t func() *testing.T, host *components.RemoteHost) *Client {
-	return &Client{t: t, host: host, osFamily: host.OSFamily, osFlavor: host.OSFlavor, osVersion: host.OSVersion}
+func NewClient(t func() *testing.T, host *components.RemoteHost, opts ...ClientOption) *Client {
+	c := &Client{t: t, host: host, osFamily: host.OSFamily, osFlavor: host.OSFlavor, osVersion: host.OSVersion}
+	for _, opt := range opts {
+		opt(c)
+	}
+	return c
+}
+
+// ClientOption changes how a Client reaches the daemon.
+type ClientOption func(*Client)
+
+// WithInstallerBinary runs the installer from path instead of its default install location.
+func WithInstallerBinary(path string) ClientOption {
+	return func(c *Client) { c.installerBinary = path }
+}
+
+// WithEnv sets environment variables on every daemon command. sudo drops them on Linux.
+func WithEnv(env map[string]string) ClientOption {
+	return func(c *Client) { c.executeOptions = append(c.executeOptions, client.WithEnvVariables(env)) }
+}
+
+// WithIgnoreEOF treats an EOF from the daemon as success. Installers before 7.68 close the
+// connection, instead of answering, on commands that restart the daemon.
+func WithIgnoreEOF() ClientOption {
+	return func(c *Client) { c.ignoreEOF = true }
 }
 
 // Option changes how a single daemon command runs.
@@ -187,7 +214,7 @@ func (c *Client) run(command string, args []string) (string, error) {
 		return "", err
 	}
 	err = c.retry(func() error {
-		_, err := c.host.Execute(baseCommand + " rc-status")
+		_, err := c.host.Execute(baseCommand+" rc-status", c.executeOptions...)
 		return err
 	}, backoff.WithMaxTries(10))
 	if err != nil {
@@ -197,23 +224,31 @@ func (c *Client) run(command string, args []string) (string, error) {
 	for _, arg := range args {
 		quotedArgs = append(quotedArgs, quote(arg))
 	}
-	return c.host.Execute(fmt.Sprintf("%s %s %s", baseCommand, command, strings.Join(quotedArgs, " ")))
+	output, err := c.host.Execute(fmt.Sprintf("%s %s %s", baseCommand, command, strings.Join(quotedArgs, " ")), c.executeOptions...)
+	if err != nil && c.ignoreEOF && strings.Contains(err.Error(), "EOF") {
+		c.t().Logf("Ignoring EOF from daemon %s: %v", command, err)
+		return output, nil
+	}
+	return output, err
 }
 
 func (c *Client) daemonCommand() (string, func(string) string, error) {
 	switch c.osFamily {
 	case e2eos.LinuxFamily:
-		baseCommand := "sudo datadog-installer daemon"
+		baseCommand := fmt.Sprintf("sudo %s daemon", cmp.Or(c.installerBinary, "datadog-installer"))
 		_, err := c.host.Execute(baseCommand + " --help")
 		if err != nil {
 			if !strings.Contains(err.Error(), "unknown command") {
 				return "", nil, err
 			}
+			if c.installerBinary != "" {
+				return "", nil, fmt.Errorf("installer binary %s has no daemon command: %w", c.installerBinary, err)
+			}
 			baseCommand = "sudo DD_BUNDLED_AGENT=installer datadog-agent daemon"
 		}
 		return baseCommand, quotePOSIX, nil
 	case e2eos.WindowsFamily:
-		return `& "C:\Program Files\Datadog\Datadog Agent\bin\datadog-installer.exe" daemon`, quotePowerShellNative, nil
+		return fmt.Sprintf(`& "%s" daemon`, cmp.Or(c.installerBinary, `C:\Program Files\Datadog\Datadog Agent\bin\datadog-installer.exe`)), quotePowerShellNative, nil
 	default:
 		return "", nil, fmt.Errorf("unsupported OS family: %v", c.osFamily)
 	}
@@ -252,6 +287,86 @@ func (c *Client) aroundRestart(command func() error) error {
 		return fmt.Errorf("error waiting for daemon to restart: %w", err)
 	}
 	return nil
+}
+
+// WaitForStop runs action, then polls the daemon up to tries times, interval apart, until it is
+// seen stopped or another process runs it. It does not wait for the daemon to run again.
+func (c *Client) WaitForStop(action func(), tries int, interval time.Duration) error {
+	if tries <= 0 || interval <= 0 {
+		return fmt.Errorf("invalid stop wait budget: %d tries %s apart, both must be positive", tries, interval)
+	}
+	before, err := c.daemonProcess()
+	if err != nil {
+		return err
+	}
+	action()
+	err = c.retry(func() error {
+		stopped, err := c.stoppedOrReplaced(before)
+		if err == nil && !stopped {
+			err = fmt.Errorf("daemon PID %d is still running", before.pid)
+		}
+		return err
+	}, backoff.WithMaxTries(uint(tries)), backoff.WithBackOff(backoff.NewConstantBackOff(interval)), backoff.WithMaxElapsedTime(0))
+	if err != nil {
+		return fmt.Errorf("error waiting for daemon to stop: %w", err)
+	}
+	return nil
+}
+
+// CheckNoRestart runs action, then fails unless the process that ran the daemon before it still does.
+func (c *Client) CheckNoRestart(action func()) error {
+	before, err := c.daemonProcess()
+	if err != nil {
+		return err
+	}
+	action()
+	stopped, err := c.stoppedOrReplaced(before)
+	if err != nil {
+		return err
+	}
+	if stopped {
+		return fmt.Errorf("daemon restarted: PID %d started at %d no longer runs it", before.pid, before.startTime)
+	}
+	return nil
+}
+
+// daemonProcess identifies one run of the daemon. Windows promptly reuses freed PIDs, so there the
+// start time tells a restarted daemon from the original one.
+type daemonProcess struct {
+	pid       int
+	startTime int64
+}
+
+func (c *Client) daemonProcess() (daemonProcess, error) {
+	pid, err := c.daemonPID()
+	if err != nil {
+		return daemonProcess{}, err
+	}
+	startTime, err := c.processStartTime(pid)
+	return daemonProcess{pid: pid, startTime: startTime}, err
+}
+
+func (c *Client) stoppedOrReplaced(before daemonProcess) (bool, error) {
+	pid, err := c.daemonPID()
+	if errors.Is(err, errDaemonNotRunning) {
+		return true, nil
+	}
+	if err != nil || pid != before.pid {
+		return err == nil, err
+	}
+	startTime, err := c.processStartTime(pid)
+	return startTime != before.startTime, err
+}
+
+func (c *Client) processStartTime(pid int) (int64, error) {
+	if c.osFamily != e2eos.WindowsFamily {
+		return 0, nil
+	}
+	output, err := c.host.Execute(fmt.Sprintf("(Get-Process -Id %d).StartTime.ToFileTimeUtc()", pid))
+	if err != nil {
+		return 0, err
+	}
+	return strconv.ParseInt(strings.TrimSpace(output), 10, 64)
 }
 
 var errDaemonNotRunning = errors.New("daemon is not running")

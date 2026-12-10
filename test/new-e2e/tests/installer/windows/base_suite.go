@@ -64,6 +64,8 @@ type BaseSuite struct {
 	CreateCurrentAgent func() (*AgentVersionManager, error)
 	CreateStableAgent  func() (*AgentVersionManager, error)
 	dumpFolder         string
+	// startsFromGAInstaller makes agent experiments use the 7.65 GA installer's commands.
+	startsFromGAInstaller bool
 }
 
 // Installer The Datadog Installer for testing.
@@ -83,10 +85,13 @@ func (s *BaseSuite) SetInstallScriptImpl(impl InstallScriptRunner) {
 	s.installScriptImpl = impl
 }
 
-// SetInstaller sets a custom installer implementation.
-// Use this in your test suite's SetupSuite to override the default implementation.
-func (s *BaseSuite) SetInstaller(impl DatadogInstallerRunner) {
-	s.installer = impl
+// Daemon returns a client for the installer daemon, run through the suite's installer binary.
+func (s *BaseSuite) Daemon() *daemon.Client {
+	opts := []daemon.ClientOption{daemon.WithInstallerBinary(s.Installer().BinaryPath()), daemon.WithEnv(telemetryEnv())}
+	if s.startsFromGAInstaller {
+		opts = append(opts, daemon.WithIgnoreEOF())
+	}
+	return daemon.NewClient(s.T, s.Env().RemoteHost, opts...)
 }
 
 // Require instantiates a suiteAssertions for the current suite.
@@ -450,7 +455,7 @@ func (s *BaseSuite) SetCatalogWithCustomPackage(opts ...PackageOption) (TestPack
 	s.Require().NoError(err)
 
 	// Set catalog so daemon can find the package
-	_, err = s.Installer().SetCatalog(daemon.Catalog{
+	err = s.Daemon().SetCatalog(daemon.Catalog{
 		Packages: []daemon.PackageEntry{
 			{
 				Package: packageConfig.Name,
@@ -462,13 +467,22 @@ func (s *BaseSuite) SetCatalogWithCustomPackage(opts ...PackageOption) (TestPack
 	return packageConfig, err
 }
 
-func (s *BaseSuite) startExperimentWithCustomPackage(opts ...PackageOption) (string, error) {
+func (s *BaseSuite) startExperimentWithCustomPackage(opts ...PackageOption) error {
 	packageConfig, err := s.SetCatalogWithCustomPackage(opts...)
 	s.Require().NoError(err)
-	return s.Installer().StartExperiment(consts.AgentPackage, packageConfig.Version)
+	if s.startsFromGAInstaller {
+		version, err := s.Installer().Version()
+		if err != nil {
+			return err
+		}
+		if strings.HasPrefix(version, "7.65.") {
+			return s.Daemon().Run("start-installer-experiment", []string{consts.AgentPackage, packageConfig.Version})
+		}
+	}
+	return s.Daemon().StartExperiment(consts.AgentPackage, packageConfig.Version)
 }
 
-func (s *BaseSuite) startExperimentPreviousVersion() (string, error) {
+func (s *BaseSuite) startExperimentPreviousVersion() error {
 	return s.startExperimentWithCustomPackage(WithName(consts.AgentPackage),
 		WithPackage(s.StableAgentVersion().OCIPackage()),
 	)
@@ -488,9 +502,8 @@ func (s *BaseSuite) MustStartExperimentPreviousVersion() {
 
 	// Act
 	s.WaitForDaemonToStop(func() {
-		_, err := s.startExperimentPreviousVersion()
-		s.Require().NoError(err, "daemon should stop cleanly")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+		s.Require().NoError(s.startExperimentPreviousVersion(), "daemon should stop cleanly")
+	}, 10, 30*time.Second)
 
 	// Assert
 	// have to wait for experiment to finish installing
@@ -504,7 +517,7 @@ func (s *BaseSuite) MustStartExperimentPreviousVersion() {
 }
 
 // StartExperimentCurrentVersion starts an experiment of current agent version
-func (s *BaseSuite) StartExperimentCurrentVersion() (string, error) {
+func (s *BaseSuite) StartExperimentCurrentVersion() error {
 	return s.startExperimentWithCustomPackage(WithName(consts.AgentPackage),
 		WithPackage(s.CurrentAgentVersion().OCIPackage()),
 	)
@@ -685,9 +698,8 @@ func (s *BaseSuite) mustStartExperimentCurrentVersion() {
 
 	// Act
 	s.WaitForDaemonToStop(func() {
-		_, err := s.StartExperimentCurrentVersion()
-		s.Require().NoError(err, "daemon should stop cleanly")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+		s.Require().NoError(s.StartExperimentCurrentVersion(), "daemon should stop cleanly")
+	}, 10, 30*time.Second)
 
 	// Assert
 	// have to wait for experiment to finish installing
@@ -807,8 +819,10 @@ func (s *BaseSuite) AssertSuccessfulConfigStopExperiment() {
 	}, 15*time.Minute, 30*time.Second, "config experiment should be rolled back and services running")
 }
 
-// WaitForDaemonToStop waits for the daemon service PID or start time to change after the function is called.
-func (s *BaseSuite) WaitForDaemonToStop(f func(), opts ...backoff.RetryOption) {
+// WaitForDaemonToStop runs f, then waits up to tries polls, interval apart, until the daemon service
+// is seen stopped or another process runs it. It does not wait for the service to run again:
+// callers that need it running wait for that separately, since an MSI install or rollback can take longer.
+func (s *BaseSuite) WaitForDaemonToStop(f func(), tries int, interval time.Duration) {
 	s.T().Helper()
 
 	// service must be running before we can get the PID
@@ -816,34 +830,5 @@ func (s *BaseSuite) WaitForDaemonToStop(f func(), opts ...backoff.RetryOption) {
 	// in others and it keeps causing flakes.
 	s.Require().NoError(s.WaitForInstallerService("Running"))
 
-	originalPID, err := windowscommon.GetServicePID(s.Env().RemoteHost, consts.ServiceName)
-	s.Require().NoError(err)
-	s.Require().Greater(originalPID, 0)
-
-	originalStartTime, err := windowscommon.GetProcessStartTimeAsFileTimeUtc(s.Env().RemoteHost, originalPID)
-	s.Require().NoError(err)
-
-	f()
-
-	_, err = backoff.Retry(context.Background(), func() (any, error) {
-		newPID, err := windowscommon.GetServicePID(s.Env().RemoteHost, consts.ServiceName)
-		if err != nil {
-			return nil, err
-		}
-		if newPID != originalPID {
-			// PID changed, the daemon has restarted
-			return nil, nil
-		}
-		// PID is the same, check if start time changed (in case of PID reuse)
-		newStartTime, err := windowscommon.GetProcessStartTimeAsFileTimeUtc(s.Env().RemoteHost, newPID)
-		if err != nil {
-			return nil, err
-		}
-		if newStartTime != originalStartTime {
-			// Start time changed, the daemon has restarted with the same PID
-			return nil, nil
-		}
-		return nil, fmt.Errorf("daemon PID %d with start time %d is still running", newPID, newStartTime)
-	}, opts...)
-	s.Require().NoError(err)
+	s.Require().NoError(s.Daemon().WaitForStop(f, tries, interval))
 }

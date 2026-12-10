@@ -92,8 +92,12 @@ after a failed upgrade.
 
 **`DatadogInstallerRunner`** (interface in `installer.go`) — wraps
 `datadog-installer.exe` subcommands executed on the remote host:
-`InstallPackage`, `StartExperiment`, `Status`, etc. plus `Install`/`Uninstall` for the MSI itself.
+`InstallPackage`, `Status`, etc. plus `Install`/`Uninstall` for the MSI itself.
 Access via `s.Installer()`.
+
+**`daemon.Client`** (from `tests/fleet/framework/daemon`) — runs `daemon`
+subcommands (catalog, package and config experiments) through the suite's
+installer binary, and waits for the daemon to stop. Access via `s.Daemon()`.
 
 **`DatadogInstallExe`** (in `install_script.go`) — runs `datadog-installer.exe
 setup` on the remote host. Access via `s.InstallScript()`.
@@ -176,7 +180,7 @@ have specific `needs` for the OCI artifacts they require.
    `deploy_*_oci` job to the `needs` list.
 
 4. **Use existing helpers.** Use `s.Installer()` for `datadog-installer.exe`
-   commands, `s.InstallScript()` for setup scripts, and the fluent assertions
+   commands, `s.Daemon()` for its `daemon` commands, `s.InstallScript()` for setup scripts, and the fluent assertions
    from `remote-host-assertions/` and `suite-assertions/`. Check
    `tests/windows/common/` for Go wrappers before writing one-off
    PowerShell commands.
