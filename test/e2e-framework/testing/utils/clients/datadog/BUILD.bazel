@@ -1,0 +1,13 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "datadog",
+    srcs = ["datadog.go"],
+    importpath = "github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/clients/datadog",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//test/e2e-framework/testing/runner",
+        "//test/e2e-framework/testing/runner/parameters",
+        "@in_gopkg_zorkian_go_datadog_api_v2//:go-datadog-api_v2",
+    ],
+)
