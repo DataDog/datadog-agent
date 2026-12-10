@@ -22,20 +22,18 @@ const (
 	codeInvalidKey          = "invalid_key"
 	codeUnsupportedWildcard = "unsupported_wildcard"
 	codeInvalidValue        = "invalid_value"
-	codeTermTooLong         = "term_too_long"
 	codeTooManyTerms        = "too_many_terms"
 	codeTooDeep             = "too_deep"
 )
 
 var codeRank = map[string]int{
 	codeTooLong: 0, codeEmpty: 1, codeInvalidCharacter: 2, codeSyntax: 3, codeNotKeyValue: 4, codeInvalidKey: 5,
-	codeUnsupportedWildcard: 6, codeInvalidValue: 7, codeTermTooLong: 8, codeTooManyTerms: 9, codeTooDeep: 10,
+	codeUnsupportedWildcard: 6, codeInvalidValue: 7, codeTooManyTerms: 8, codeTooDeep: 9,
 }
 
 const (
-	maxScopeBytes = 2048
-	maxTermBytes  = 200
-	maxTerms      = 10
+	maxScopeChars = 200
+	maxTerms      = 20
 	maxDepth      = 4
 )
 
@@ -174,7 +172,7 @@ func normalize(n *scopeNode) *scopeNode {
 
 func checkLimits(n *scopeNode) error {
 	if c := n.terms(); c > maxTerms {
-		return errScope(codeTooManyTerms, "more than 10 filters")
+		return errScope(codeTooManyTerms, "more than 20 filters")
 	}
 	if n.depth() > maxDepth {
 		return errScope(codeTooDeep, "nested more than 4 levels")
@@ -339,9 +337,6 @@ func checkFilter(f string) string {
 		strings.IndexFunc(lit, func(r rune) bool { return !validWordRune(r) }) >= 0) {
 		return codeInvalidValue
 	}
-	if len(f) > maxTermBytes {
-		return codeTermTooLong
-	}
 	if prefix {
 		return codeUnsupportedWildcard
 	}
@@ -362,8 +357,8 @@ func checkFilters(n *scopeNode) string {
 }
 
 func parseScope(s string) (*scopeNode, error) {
-	if len(s) > maxScopeBytes {
-		return nil, errScope(codeTooLong, "longer than 2048 bytes")
+	if utf8.RuneCountInString(s) > maxScopeChars {
+		return nil, errScope(codeTooLong, "longer than 200 characters")
 	}
 	if strings.Trim(s, " ") == "" {
 		return nil, errScope(codeEmpty, "")

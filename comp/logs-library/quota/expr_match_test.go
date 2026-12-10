@@ -55,16 +55,16 @@ func TestExpressionMixedElements(t *testing.T) {
 func TestScopeRejectsNonFilterTerms(t *testing.T) {
 	now := t0
 	e := newTestEnforcer(&now)
-	twelve := make([]string, 12)
-	for i := range twelve {
-		twelve[i] = "k" + strconv.Itoa(i) + ":v"
+	many := make([]string, maxTerms+1)
+	for i := range many {
+		many[i] = "k" + strconv.Itoa(i) + ":v"
 	}
-	res := e.Update(map[string][]byte{"c": snap(t0.Add(time.Hour), []string{"image:nginx:1.25"}, []string{"bare"}, twelve)})
+	res := e.Update(map[string][]byte{"c": snap(t0.Add(time.Hour), []string{"image:nginx:1.25"}, []string{"bare"}, many)})
 	require.Error(t, res["c"])
 	for _, code := range []string{codeInvalidValue, codeNotKeyValue, codeTooManyTerms} {
 		assert.ErrorContains(t, res["c"], code)
 	}
-	assert.False(t, e.Check(newMsg(append(twelve, "image:nginx:1.25", "bare")...)))
+	assert.False(t, e.Check(newMsg(append(many, "image:nginx:1.25", "bare")...)))
 }
 
 func TestPlainWildcardRejected(t *testing.T) {
