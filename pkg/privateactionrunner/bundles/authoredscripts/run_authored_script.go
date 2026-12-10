@@ -144,6 +144,12 @@ func (h *RunAuthoredScriptHandler) run(ctx context.Context, task *types.Task, au
 		return nil, err
 	}
 
+	// With outputFormat "json" the script's JSON object is the action output, as for other actions.
+	if scriptPackage.Manifest.OutputFormat == authoredscriptssupport.OutputFormatJSON {
+		audit.Stage = "output_parsing"
+		return authoredscriptssupport.ParseOutput(result.Stdout)
+	}
+
 	return &RunAuthoredScriptOutputs{
 		ExitCode:       result.ExitCode,
 		Stdout:         result.Stdout,

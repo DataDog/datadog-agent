@@ -29,8 +29,6 @@ import (
 const (
 	tlsContentChangeCipherSpec = 0x14
 	tlsContentAlert            = 0x15
-	// SSL 3.0's record version; crypto/tls.VersionSSL30 is deprecated.
-	sslVersion30 = 0x0300
 )
 
 // TestTLSVersionFromRecordHeader checks which record headers the socket filter takes a TLS version from: application
@@ -58,19 +56,10 @@ func (s *TracerSuite) TestTLSVersionFromRecordHeader() {
 		{"TLS11-Application-Data", [][]byte{tlsRecord(tlsContentApplicationData, tls.VersionTLS11, 32)}, tls11},
 		// TLS 1.2 and 1.3 both write 0x0303, so it says nothing.
 		{"TLS12-Application-Data", [][]byte{tlsRecord(tlsContentApplicationData, tls.VersionTLS12, 32)}, ""},
-		{"SSL30-Application-Data", [][]byte{tlsRecord(tlsContentApplicationData, sslVersion30, 32)}, ""},
+		{"SSL30-Application-Data", [][]byte{tlsRecord(tlsContentApplicationData, tls.VersionSSL30, 32)}, ""}, //nolint:staticcheck // SA1019: the test covers an SSL 3.0 record version on purpose
 		// Only application data carries the negotiated version.
 		{"TLS10-Alert", [][]byte{tlsRecord(tlsContentAlert, tls.VersionTLS10, 2)}, ""},
 		{"TLS10-Change-Cipher-Spec", [][]byte{tlsRecord(tlsContentChangeCipherSpec, tls.VersionTLS10, 1)}, ""},
-		{
-			// Once the connection is TLS, a later record still sets the version.
-			name: "TLS10-After-TLS12-Record",
-			records: [][]byte{
-				tlsRecord(tlsContentApplicationData, tls.VersionTLS12, 32),
-				tlsRecord(tlsContentApplicationData, tls.VersionTLS10, 32),
-			},
-			version: tls10,
-		},
 		{
 			// A version from a hello is never replaced.
 			name:    "ServerHello-Then-TLS10-Application-Data",

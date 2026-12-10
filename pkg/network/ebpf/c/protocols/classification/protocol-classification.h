@@ -181,15 +181,14 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
 
     if (encryption_layer_known) {
         // The socket filter can't see past the encryption layer (USM's uprobes classify the inner protocol on
-        // decrypted data in a separate program), so the only things left to do here are to extract
-        // ClientHello/ServerHello tags and to read the version of other records. Let hellos through and skip
-        // everything else, whatever the application layer: a new connection that reuses a leaked connection_protocol
-        // entry's tuple must get its own handshake parsed.
-        if (!is_tls_record) {
+        // decrypted data in a separate program), so the only thing left to do here is extract ClientHello/ServerHello
+        // tags. Let those records through and skip everything else, whatever the application layer: a new connection
+        // that reuses a leaked connection_protocol entry's tuple must get its own handshake parsed.
+        // Plaintext alerts are let through too, to record a server rejecting the ClientHello. Encrypted alerts, such
+        // as the close_notify that ends a TLS 1.2 connection, are longer and skipped here.
+        if (!is_tls_record || (tls_hdr.content_type != TLS_HANDSHAKE &&
+                               !(tls_hdr.content_type == TLS_ALERT && tls_hdr.length == TLS_ALERT_LENGTH))) {
             return;
-        }
-        if (tls_hdr.content_type != TLS_HANDSHAKE) {
-            goto record_version;
         }
     } else if (tls_upgrade_budget > 0 && (!is_tls_record || tls_hdr.content_type != TLS_HANDSHAKE)) {
         // The application layer is known and only a TLS handshake is still looked for. The upgrade starts with a
@@ -247,9 +246,21 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
             barrier();
             unmark_as_fully_classified(protocol_stack);
         }
+        if (tls_hdr.content_type == TLS_ALERT) {
+            tls_info_t *alert_tags = __get_tls_enhanced_tags(&normalized_tup);
+            if (alert_tags) {
+                parse_tls_alert(skb, classification_ctx->skb_info.data_off + sizeof(tls_record_header_t), classification_ctx->skb_info.data_end, &tls_hdr, alert_tags);
+            }
+            return;
+        }
         if (tls_hdr.content_type != TLS_HANDSHAKE) {
-            // There are no handshake tags to extract, but the record header may still show the version.
-            goto record_version;
+            // There are no handshake tags to extract, but the header of a TLS 1.0 or 1.1 application data record shows
+            // the version. The server program records it, to keep this program within its size budget (see
+            // TestProtocolClassifierEntrySize).
+            if (tls_version_from_record(&tls_hdr) != 0) {
+                bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_SERVER_PROG);
+            }
+            return;
         }
 
         // Parse TLS handshake payload
@@ -310,31 +321,18 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
 
  next_program:
     classification_next_program(skb, classification_ctx);
-    return;
+}
 
-    // One call site for both TLS paths above, to keep a single inlined copy. A connection whose handshake predates
-    // system-probe gets its version here if it is TLS 1.0 or 1.1. A version from a hello is never replaced. Such a
-    // connection is never fully classified (that needs gRPC, which needs TLS 1.2 or later), so the stats merge in
-    // update_protocol_classification_information still picks the version up.
- record_version: {
-        const __u16 version = tls_version_from_record(&tls_hdr);
-        if (version == 0) {
-            return;
-        }
-        tls_info_t *tags = __get_tls_enhanced_tags(&normalized_tup);
-        if (tags) {
-            if (tags->chosen_version == 0) {
-                tags->chosen_version = version;
-            }
-            return;
-        }
-        // Insert the entry with its version rather than use __get_or_create_tls_enhanced_tags, which is larger: this
-        // program is near its size budget (see TestProtocolClassifierEntrySize). BPF_NOEXIST keeps an entry that a
-        // hello on another CPU created since the lookup.
-        tls_info_wrapper_t wrapper = {0};
-        wrapper.updated = bpf_ktime_get_ns();
-        wrapper.info.chosen_version = version;
-        bpf_map_update_elem(&tls_enhanced_tags, &normalized_tup, &wrapper, BPF_NOEXIST);
+// set_tls_version_from_record records the version that the header of a TLS 1.0 or 1.1 application data record shows,
+// unless a hello already set one. This tags a connection whose handshake predates system-probe: the record that first
+// classifies it as TLS is application data. Such a connection is never fully classified (that needs gRPC, which needs
+// TLS 1.2 or later), so the stats merge in update_protocol_classification_information still picks the version up.
+__maybe_unused static __always_inline void set_tls_version_from_record(classification_context_t *classification_ctx, __u16 version) {
+    conn_tuple_t normalized_tup = classification_ctx->tuple;
+    normalize_tuple(&normalized_tup);
+    tls_info_t *tags = __get_or_create_tls_enhanced_tags(&normalized_tup);
+    if (tags && tags->chosen_version == 0) {
+        tags->chosen_version = version;
     }
 }
 
@@ -354,6 +352,15 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
     classification_context_t *classification_ctx = classification_context(skb);
     if (!classification_ctx) {
         return;
+    }
+    // The entry program also sends TLS 1.0 and 1.1 application data records here.
+    tls_record_header_t tls_hdr;
+    if (read_tls_record_header(skb, classification_ctx->skb_info.data_off, classification_ctx->skb_info.data_end, &tls_hdr)) {
+        const __u16 version = tls_version_from_record(&tls_hdr);
+        if (version != 0) {
+            set_tls_version_from_record(classification_ctx, version);
+            return;
+        }
     }
     tls_info_wrapper_t* tls_info = get_tls_enhanced_tags_wrapper(&classification_ctx->tuple);
     if (!tls_info) {

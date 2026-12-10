@@ -31,7 +31,6 @@
   "comp/healthplatform/egress/impl/egress_test.go": 1,
   "comp/healthplatform/invalidconfig_payload_integration_test.go": 1,
   "comp/healthplatform/issueregistry/utils/selfident/selfident_test.go": 2,
-  "comp/host-profiler/symboluploader/pipeline/pipeline_test.go": 2,
   "comp/logs-library/pipeline/provider_failover_integration_test.go": 3,
   "comp/logs-library/pipeline/provider_failover_test.go": 2,
   "comp/logs-library/utils/tls/certreloader/cert_reloader_test.go": 1,
