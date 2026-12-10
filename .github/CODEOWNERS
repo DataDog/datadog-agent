@@ -125,6 +125,7 @@
 /.github/CODEOWNERS                                  # do not notify anyone
 /.github/*_TEMPLATE.md                               @DataDog/agent-devx
 /.github/chainguard/**                               @DataDog/agent-devx
+/.github/workflows/agenttelemetry-metric-reminder.yml @DataDog/fleet-remediation
 /.github/workflows/cws-btfhub-sync.yml               @DataDog/agent-security @DataDog/agent-devx
 /.github/workflows/gohai.yml                         @DataDog/fleet-automation @DataDog/agent-devx
 /.github/workflows/go-update-commenter.yml           @DataDog/agent-runtimes @DataDog/agent-devx
@@ -1049,6 +1050,7 @@
 /tasks/macos.py                                                 @DataDog/windows-products
 /tasks/msi.py                                                   @DataDog/windows-products
 /tasks/agent.py                                                 @DataDog/agent-runtimes
+/tasks/checks.py                                               @DataDog/agent-runtimes
 /tasks/core_checks.py                                           @DataDog/agent-runtimes
 /tasks/bazel.py                                                 @DataDog/agent-build
 /tasks/bazel_parity.py                                          @DataDog/agent-build

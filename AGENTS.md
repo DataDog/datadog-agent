@@ -213,6 +213,10 @@ derives the keypair name from the container username; use the host instead.
 - Python: various linters via `dda inv linter.python`
 - YAML: yamllint
 - Shell: shellcheck
+- Core check config specs: `dda inv checks.spec-sync` — the `conf.yaml.default` / `conf.yaml.example`
+  files in `cmd/agent/dist/conf.d/` are rendered from `cmd/agent/dist/assets/<check>/spec.yaml` with
+  datadog-checks-dev (as in integrations-core's `ddev validate config`); regenerate with `--write`.
+  Free-form banner comments that the spec cannot express live in `conf_preamble.txt` next to the spec.
 - Bazel: when the change touches `BUILD`, `BUILD.bazel`, `*.bzl`, `MODULE.bazel`, or `*.bazelrc`,
   run `bazel run //bazel/buildifier:test`. If it fails, `bazel run //bazel/buildifier` and re-run
   the test.

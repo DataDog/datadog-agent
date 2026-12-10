@@ -42,8 +42,8 @@ func (s *testAgentScriptInstallsDotnetLibrary) SetupSuite() {
 }
 
 func (s *testAgentScriptInstallsDotnetLibrary) AfterTest(suiteName, testName string) {
-	s.Installer().Purge()
 	s.baseIISSuite.AfterTest(suiteName, testName)
+	s.Installer().Purge()
 }
 
 // TestInstallFromScript tests the Agent script can install the dotnet library OCI package
