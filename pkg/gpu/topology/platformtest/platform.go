@@ -10,7 +10,8 @@
 // A Platform is what the topology readers observe on one host: the NVML answers
 // (values and return codes, never derived values), the pairwise P2P answers, and
 // the sysfs and /proc trees. Synthetic platforms are written with a Builder (see
-// hgx_h100.go) and committed; captures of real hosts are never committed.
+// hgx_h100.go) and committed; captures of real hosts are imported with Load
+// and never committed (see snapshot.go).
 // Replay serves a Platform through the seams the readers already have:
 // safenvml/testutil.SetupMockNVML for NVML, and fixture roots behind HOST_SYS
 // and HOST_PROC for the files.
