@@ -187,7 +187,6 @@ func TestManagerV2_SendStats_reportsProfileCount(t *testing.T) {
 		m.tagResolutionCgroupsExpired = atomic.NewUint64(0)
 		m.tagResolutionCappedCgroup = atomic.NewUint64(0)
 		m.tagResolutionCappedTotal = atomic.NewUint64(0)
-		m.cleanupProfilesRemoved = atomic.NewUint64(0)
 		m.evictionRuns = atomic.NewUint64(0)
 		m.evictionNodesEvicted = atomic.NewUint64(0)
 		return m, recorder
@@ -591,7 +590,7 @@ func (fh *monotonicFieldHandlers) ResolveEventTime(ev *model.Event, _ *model.Bas
 	return ev.Timestamp
 }
 
-// gaugeRecorder records the values and tags sent through Gauge.
+// gaugeRecorder records the values and tags sent through Gauge and Count, keyed by metric name.
 type gaugeRecorder struct {
 	statsd.NoOpClient
 	values map[string][]float64
@@ -602,6 +601,10 @@ func (r *gaugeRecorder) Gauge(name string, value float64, tags []string, _ float
 	r.values[name] = append(r.values[name], value)
 	r.tags[name] = append(r.tags[name], tags)
 	return nil
+}
+
+func (r *gaugeRecorder) Count(name string, value int64, tags []string, rate float64) error {
+	return r.Gauge(name, float64(value), tags, rate)
 }
 
 // distributionRecorder records the values sent through Distribution.
@@ -758,7 +761,6 @@ func newInsertionTestManagerV2(t *testing.T) (*ManagerV2, *[]*model.Event) {
 		sampleRefreshReceived:     atomic.NewUint64(0),
 		sampleRefreshHits:         atomic.NewUint64(0),
 		sampleRefreshMisses:       atomic.NewUint64(0),
-		cleanupProfilesRemoved:    atomic.NewUint64(0),
 		imageExcluder:             imgExcluder,
 		sendAnomalyDetection: func(event *model.Event) {
 			anomalies = append(anomalies, event)
@@ -1350,6 +1352,8 @@ func TestManagerV2_cleanupPendingProfiles(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			m, _ := newInsertionTestManagerV2(t)
 			m.config.RuntimeSecurity.SecurityProfileCleanupDelay = cleanupDelay
+			recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
+			m.statsdClient = recorder
 
 			p := profile.New(profile.WithWorkloadSelector(testSelector))
 			if tt.hasInstance {
@@ -1364,7 +1368,15 @@ func TestManagerV2_cleanupPendingProfiles(t *testing.T) {
 			assert.Equal(t, !tt.expectRemoved, present)
 			if tt.expectRemoved {
 				assert.NotContains(t, m.pendingProfileRemovals, testSelector)
-				assert.Equal(t, uint64(1), m.cleanupProfilesRemoved.Load())
+				// One removal, tagged with the selector and status of the removed profile (enabled: profile.New default).
+				assert.Equal(t, []float64{1}, recorder.values[metrics.MetricSecurityProfileV2CleanupProfilesRemoved])
+				assert.Equal(t, [][]string{{
+					"profile_image_name:" + testSelector.Image,
+					"profile_image_tag:" + testSelector.Tag,
+					"status:enabled",
+				}}, recorder.tags[metrics.MetricSecurityProfileV2CleanupProfilesRemoved])
+			} else {
+				assert.Empty(t, recorder.values[metrics.MetricSecurityProfileV2CleanupProfilesRemoved])
 			}
 		})
 	}

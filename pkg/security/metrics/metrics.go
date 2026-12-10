@@ -674,7 +674,7 @@ var (
 	// Profile cleanup metrics
 
 	// MetricSecurityProfileV2CleanupProfilesRemoved is the name of the metric used to report profiles removed after cleanup delay
-	// Tags: -
+	// Tags: profile_image_name, profile_image_tag, status (enabled|disabled), profile_short_image (omitted when unknown)
 	MetricSecurityProfileV2CleanupProfilesRemoved = newRuntimeMetric(".security_profile_v2.cleanup.profiles_removed")
 
 	// Sample refresh metrics (cookie-based dedup refresh)

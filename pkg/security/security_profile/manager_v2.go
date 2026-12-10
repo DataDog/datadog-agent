@@ -206,7 +206,6 @@ type ManagerV2 struct {
 	tagResolutionCgroupsExpired *atomic.Uint64
 	tagResolutionCappedCgroup   *atomic.Uint64
 	tagResolutionCappedTotal    *atomic.Uint64
-	cleanupProfilesRemoved      *atomic.Uint64
 	evictionRuns                *atomic.Uint64
 	evictionNodesEvicted        *atomic.Uint64
 
@@ -378,7 +377,6 @@ func NewManagerV2(cfg *config.Config, statsdClient statsd.ClientInterface, ebpfM
 		tagResolutionCgroupsExpired: atomic.NewUint64(0),
 		tagResolutionCappedCgroup:   atomic.NewUint64(0),
 		tagResolutionCappedTotal:    atomic.NewUint64(0),
-		cleanupProfilesRemoved:      atomic.NewUint64(0),
 		evictionRuns:                atomic.NewUint64(0),
 		evictionNodesEvicted:        atomic.NewUint64(0),
 		containerFilters:            containerFilter,
@@ -684,11 +682,10 @@ func (m *ManagerV2) cleanupPendingProfiles() {
 
 	now := time.Now()
 
-	m.profilesLock.Lock()
-	defer m.profilesLock.Unlock()
+	var removed []removedProfile
 
+	m.profilesLock.Lock()
 	m.pendingProfileRemovalsLock.Lock()
-	defer m.pendingProfileRemovalsLock.Unlock()
 
 	for selector, queuedAt := range m.pendingProfileRemovals {
 		if now.Sub(queuedAt) < cleanupDelay {
@@ -711,8 +708,39 @@ func (m *ManagerV2) cleanupPendingProfiles() {
 		delete(m.profiles, selector)
 		delete(m.pendingProfileRemovals, selector)
 
-		// Accumulate removed profiles count; flushed in SendStats
-		m.cleanupProfilesRemoved.Inc()
+		removed = append(removed, removedProfile{selector: selector, prof: prof})
+	}
+
+	m.pendingProfileRemovalsLock.Unlock()
+	m.profilesLock.Unlock()
+
+	for i := range removed {
+		r := &removed[i]
+		r.shortImage = r.prof.ShortImage()
+		r.enabled = r.prof.IsEnabled()
+		m.sendCleanupProfileRemoved(*r)
+	}
+}
+
+// removedProfile is the state of a profile as it leaves m.profiles. selector and prof are
+// collected under profilesLock; shortImage and enabled are read after profilesLock is released
+// because ShortImage and IsEnabled acquire the profile's own lock.
+type removedProfile struct {
+	selector   cgroupModel.WorkloadSelector
+	prof       *profile.Profile
+	shortImage string
+	enabled    bool
+}
+
+// sendCleanupProfileRemoved emits one cleanup.profiles_removed count from a snapshot taken outside profilesLock.
+func (m *ManagerV2) sendCleanupProfileRemoved(removed removedProfile) {
+	tags := metrics.WithProfileShortImage([]string{
+		"profile_image_name:" + removed.selector.Image,
+		"profile_image_tag:" + removed.selector.Tag,
+		profileStatusTag(removed.enabled),
+	}, removed.shortImage)
+	if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2CleanupProfilesRemoved, 1, tags, 1.0); err != nil {
+		seclog.Debugf("failed to send %s: %v", metrics.MetricSecurityProfileV2CleanupProfilesRemoved, err)
 	}
 }
 
@@ -1482,11 +1510,6 @@ func (m *ManagerV2) SendStats() error {
 	}
 	if value := m.tagResolutionCappedTotal.Swap(0); value > 0 {
 		if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2TagResolutionEventsCapped, int64(value), []string{"limit:total"}, 1.0); err != nil {
-			return err
-		}
-	}
-	if value := m.cleanupProfilesRemoved.Swap(0); value > 0 {
-		if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2CleanupProfilesRemoved, int64(value), []string{}, 1.0); err != nil {
 			return err
 		}
 	}
