@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "kindprovisioner",
@@ -17,5 +18,16 @@ go_library(
         "//test/e2e-framework/testing/provisioners/local/kubernetes",
         "//test/e2e-framework/testing/runner",
         "//test/e2e-framework/testing/runner/parameters",
+    ],
+)
+
+dd_agent_go_test(
+    name = "kindprovisioner_test",
+    srcs = ["provisioner_test.go"],
+    embed = [":kindprovisioner"],
+    deps = [
+        "//test/e2e-framework/testing/runner",
+        "//test/e2e-framework/testing/runner/parameters",
+        "@com_github_stretchr_testify//require",
     ],
 )

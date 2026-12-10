@@ -6,8 +6,6 @@
 package ssi
 
 import (
-	"strings"
-
 	"github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
@@ -22,8 +20,6 @@ import (
 	provgke "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/gcp/kubernetes"
 	provopenshift "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/gcp/kubernetes/openshiftvm"
 	provlocal "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/local/kubernetes"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner/parameters"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/ssi/kindprovisioner"
 )
 
@@ -35,9 +31,9 @@ type PreAgentHook func(e config.Env, kubeProvider *kubernetes.Provider) error
 
 const (
 	// ProvisionerKindAWS uses Kind running on an AWS VM (default).
-	ProvisionerKindAWS ProvisionerType = "kind"
+	ProvisionerKindAWS ProvisionerType = kindprovisioner.ProvisionerAWS
 	// ProvisionerKindLocal uses Kind running locally.
-	ProvisionerKindLocal ProvisionerType = "kind-local"
+	ProvisionerKindLocal ProvisionerType = kindprovisioner.ProvisionerLocal
 	// ProvisionerEKS uses Amazon EKS.
 	ProvisionerEKS ProvisionerType = "eks"
 	// ProvisionerAKS uses Azure Kubernetes Service.
@@ -95,20 +91,14 @@ func Provisioner(opts ProvisionerOptions) provisioners.TypedProvisioner[environm
 
 // getProvisionerType returns the provisioner type from E2E_PROVISIONER parameter or E2E_DEV_LOCAL.
 func getProvisionerType() ProvisionerType {
-	name := "kind"
-
-	// Check E2E_PROVISIONER first (via env var or config file).
-	provisioner, err := runner.GetProfile().ParamStore().GetWithDefault(parameters.Provisioner, "")
-	if err == nil && provisioner != "" {
-		name = strings.ToLower(provisioner)
-	}
+	name, devLocal := kindprovisioner.SelectedProvisioner()
 
 	// Check E2E_DEV_LOCAL for compatible provisioners
-	if kindprovisioner.IsLocalMode() {
+	if devLocal {
 		switch name {
-		case "kind":
+		case kindprovisioner.ProvisionerAWS:
 			return ProvisionerKindLocal
-		case "openshift":
+		case string(ProvisionerOpenShift):
 			return ProvisionerOpenShiftLocal
 		}
 	}

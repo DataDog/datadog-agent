@@ -24,8 +24,6 @@ go_library(
         "//test/e2e-framework/testing/provisioners/gcp/kubernetes",
         "//test/e2e-framework/testing/provisioners/gcp/kubernetes/openshiftvm",
         "//test/e2e-framework/testing/provisioners/local/kubernetes",
-        "//test/e2e-framework/testing/runner",
-        "//test/e2e-framework/testing/runner/parameters",
         "//test/fakeintake/client",
         "//test/new-e2e/tests/ssi/kindprovisioner",
         "@com_github_pulumi_pulumi_kubernetes_sdk_v4//go/kubernetes",

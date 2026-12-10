@@ -9,6 +9,7 @@ package kindprovisioner
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
@@ -24,6 +25,13 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner/parameters"
 )
 
+const (
+	// ProvisionerAWS uses KinD running on an AWS VM (default).
+	ProvisionerAWS = "kind"
+	// ProvisionerLocal uses KinD running locally.
+	ProvisionerLocal = "kind-local"
+)
+
 // Options contains the common options for KinD Kubernetes provisioners.
 type Options struct {
 	AgentOptions                  []kubernetesagentparams.Option
@@ -31,36 +39,57 @@ type Options struct {
 	AgentDependentWorkloadAppFunc kubeComp.AgentDependentWorkloadAppFunc
 }
 
+// SelectedProvisioner returns the normalized E2E_PROVISIONER name (defaulting to "kind"
+// when unset or empty) and whether E2E_DEV_LOCAL is enabled.
+func SelectedProvisioner() (string, bool) {
+	return selectedProvisioner(runner.GetProfile().ParamStore())
+}
+
+func selectedProvisioner(store parameters.Store) (string, bool) {
+	name := ProvisionerAWS
+	if provisioner, err := store.GetWithDefault(parameters.Provisioner, ""); err == nil {
+		if trimmed := strings.ToLower(strings.TrimSpace(provisioner)); trimmed != "" {
+			name = trimmed
+		}
+	}
+
+	devLocal, err := store.GetBoolWithDefault(parameters.DevLocal, false)
+	if err != nil {
+		devLocal = false
+	}
+
+	return name, devLocal
+}
+
 // Provisioner returns a KinD Kubernetes provisioner based on E2E_PROVISIONER and E2E_DEV_LOCAL parameters.
 // Supported provisioners: "kind" (default, AWS KinD VM) and "kind-local" (local KinD).
 // E2E_DEV_LOCAL=true is a shortcut for E2E_PROVISIONER=kind-local.
+// Panics if an explicit unsupported E2E_PROVISIONER value is configured.
 func Provisioner(opts Options) provisioners.TypedProvisioner[environments.Kubernetes] {
-	if useLocalKind() {
-		return LocalProvisioner(opts)
-	}
-	return AWSProvisioner(opts)
+	return provisionerForStore(opts, runner.GetProfile().ParamStore())
 }
 
-// IsLocalMode returns true if E2E_DEV_LOCAL is set to "true" (via env var or config file).
-func IsLocalMode() bool {
-	devLocal, err := runner.GetProfile().ParamStore().GetBoolWithDefault(parameters.DevLocal, false)
-	if err != nil {
-		return false
+func provisionerForStore(opts Options, store parameters.Store) provisioners.TypedProvisioner[environments.Kubernetes] {
+	name, devLocal := selectedProvisioner(store)
+	switch name {
+	case ProvisionerAWS:
+		if devLocal {
+			return localProvisionerForStore(opts, store)
+		}
+		return AWSProvisioner(opts)
+	case ProvisionerLocal:
+		return localProvisionerForStore(opts, store)
+	default:
+		panic(fmt.Errorf("unsupported E2E_PROVISIONER %q for KinD-only provisioner (supported: %q, %q)", name, ProvisionerAWS, ProvisionerLocal))
 	}
-	return devLocal
-}
-
-func useLocalKind() bool {
-	name := "kind"
-	provisioner, err := runner.GetProfile().ParamStore().GetWithDefault(parameters.Provisioner, "")
-	if err == nil && provisioner != "" {
-		name = strings.ToLower(provisioner)
-	}
-	return name == "kind-local" || (name == "kind" && IsLocalMode())
 }
 
 // LocalProvisioner returns a local KinD provisioner.
 func LocalProvisioner(opts Options) provisioners.TypedProvisioner[environments.Kubernetes] {
+	return localProvisionerForStore(opts, runner.GetProfile().ParamStore())
+}
+
+func localProvisionerForStore(opts Options, store parameters.Store) provisioners.TypedProvisioner[environments.Kubernetes] {
 	var localOpts []provlocal.ProvisionerOption
 	if len(opts.AgentOptions) > 0 {
 		localOpts = append(localOpts, provlocal.WithAgentOptions(opts.AgentOptions...))
@@ -71,14 +100,14 @@ func LocalProvisioner(opts Options) provisioners.TypedProvisioner[environments.K
 	if opts.AgentDependentWorkloadAppFunc != nil {
 		localOpts = append(localOpts, provlocal.WithAgentDependentWorkloadApp(opts.AgentDependentWorkloadAppFunc))
 	}
-	for _, image := range localAgentImagesFromStackParams() {
+	for _, image := range localAgentImagesFromStackParams(store) {
 		localOpts = append(localOpts, provlocal.WithKindLoadImage(image))
 	}
 	return provlocal.Provisioner(localOpts...)
 }
 
-func localAgentImagesFromStackParams() []string {
-	raw, err := runner.GetProfile().ParamStore().GetWithDefault(parameters.StackParameters, "")
+func localAgentImagesFromStackParams(store parameters.Store) []string {
+	raw, err := store.GetWithDefault(parameters.StackParameters, "")
 	if err != nil || raw == "" {
 		return nil
 	}
