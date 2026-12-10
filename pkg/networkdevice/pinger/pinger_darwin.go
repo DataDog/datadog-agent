@@ -7,6 +7,8 @@
 
 package pinger
 
+import "context"
+
 // MacPinger implements the Pinger interface for
 // macOS users
 type MacPinger struct {
@@ -27,6 +29,6 @@ func New(cfg Config) (Pinger, error) {
 // Ping takes a host and depending on the config will either
 // directly ping the host sending packets over a UDP socket
 // or a raw socket
-func (p *MacPinger) Ping(host string) (*Result, error) {
-	return RunPing(&p.cfg, host)
+func (p *MacPinger) Ping(ctx context.Context, host string) (*Result, error) {
+	return RunPingContext(ctx, &p.cfg, host)
 }
