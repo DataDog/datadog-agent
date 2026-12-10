@@ -452,3 +452,75 @@ func TestConnLifetime(t *testing.T) {
 	assert.False(t, lifetimeOf(&inconsistent).known)
 	assert.False(t, lifetimeOf(&outgoing).known, "no timestamps")
 }
+
+func streamContainers(tunnels []network.ProxyTunnel) []string {
+	out := make([]string, len(tunnels))
+	for i := range tunnels {
+		out[i] = tunnels[i].SourceContainerID
+	}
+	return out
+}
+
+func TestAttributeStreamsPooledSocketCarryingTwoContainers(t *testing.T) {
+	r := newTunnelTestResolver(t)
+	before := readTunnelCounters()
+
+	// like client-two-apps: one pooled HBONE socket to a direct server carries both containers' streams in pairs
+	sock := hboneSocket(40000, "10.3.0.4")
+	conns := []network.ConnectionStats{
+		openSince(appConn(tunnelTestAppA, 51000, "10.96.0.30", 80), 1000*sec, 1001*sec),
+		openSince(appConn(tunnelTestAppB, 52000, "10.96.0.30", 80), 1000*sec, 1001*sec),
+		sock,
+	}
+	tunnels := []network.ProxyTunnel{
+		streamAt(outboundStream(sock, 1, "10.3.0.4:8080", "10.1.0.7:51000"), 1000*sec+1),
+		streamAt(outboundStream(sock, 3, "10.3.0.4:8080", "10.1.0.7:52000"), 1000*sec+2),
+	}
+	r.attributeTunnels(conns, tunnels)
+
+	assert.Equal(t, []string{"tunnel-app-a", "tunnel-app-b"}, streamContainers(tunnels))
+	assertUnchanged(t, conns[2])
+	assert.Equal(t, tunnelCounters{ambiguous: 1}, readTunnelCounters().since(before), "the socket decision is unchanged")
+}
+
+func TestAttributeStreamsSingleContainerPod(t *testing.T) {
+	r := newTunnelTestResolver(t)
+	// the single-container path already attributed the socket; the stream still gets its own container
+	sock := tcpConn(tunnelTestSoloNS, "10.1.0.8", 40000, "10.3.0.4", 15008, network.OUTGOING, tunnelTestSolo)
+	sock.NetNSOriginalContainerID = tunnelTestZtunnel
+	conns := []network.ConnectionStats{
+		tcpConn(tunnelTestSoloNS, "10.1.0.8", 51000, "10.96.0.10", 80, network.OUTGOING, tunnelTestSolo),
+		// ztunnel's own socket in the pod's namespace with the same source port never counts
+		tcpConn(tunnelTestSoloNS, "10.1.0.8", 51000, "10.3.0.9", 15008, network.OUTGOING, tunnelTestZtunnel),
+		sock,
+	}
+	tunnels := []network.ProxyTunnel{outboundStream(sock, 1, "10.3.0.4:8080", "10.1.0.8:51000")}
+	r.attributeTunnels(conns, tunnels)
+	assert.Equal(t, []string{"tunnel-solo"}, streamContainers(tunnels))
+	assert.Equal(t, tunnelTestSolo, conns[2].ContainerID.Source)
+}
+
+func TestAttributeStreamsLeavesUnprovenStreamsEmpty(t *testing.T) {
+	r := newTunnelTestResolver(t)
+	sock := hboneSocket(40000, "10.2.0.9")
+	conns := []network.ConnectionStats{
+		closedAt(appConn(tunnelTestAppA, 51000, "10.96.0.10", 80), 5*sec, 1004*sec),
+		openSince(appConn(tunnelTestAppB, 51000, "10.96.0.20", 80), 1001*sec, 1003*sec),
+		sock,
+	}
+	tunnels := []network.ProxyTunnel{
+		// no forwarded address: the destination fallback would name app-a, but it's an inference
+		outboundStream(sock, 1, "10.96.0.10:80", ""),
+		// both containers' connections with this source port were open at the stream's open time
+		streamAt(outboundStream(sock, 3, "10.3.0.4:8080", "10.1.0.7:51000"), 1002*sec),
+		// no container's connection has this source
+		outboundStream(sock, 5, "10.3.0.4:8080", "10.1.0.7:59999"),
+		// inbound streams and other proxies' streams aren't attributed
+		{Source: sock.Source, Dest: sock.Dest, SPort: sock.SPort, DPort: sock.DPort, NetNS: sock.NetNS,
+			ProxyType: network.ProxyTypeZtunnel, Direction: network.INCOMING, OriginalSource: "10.1.0.7:51000"},
+		{Source: sock.Source, Dest: sock.Dest, SPort: sock.SPort, DPort: sock.DPort, NetNS: sock.NetNS,
+			ProxyType: network.ProxyTypeEnvoy, Direction: network.OUTGOING, OriginalSource: "10.1.0.7:51000", SourceContainerID: "stale"},
+	}
+	r.attributeTunnels(conns, tunnels)
+	assert.Equal(t, []string{"", "", "", "", ""}, streamContainers(tunnels))
+}

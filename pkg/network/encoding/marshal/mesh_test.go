@@ -47,6 +47,7 @@ func TestMarshalConnectionsMeshAttributionRoundTrip(t *testing.T) {
 				LastBytesReceived:  63246,
 				PeerDestination:    "100.64.131.20:8078",
 				PeerStreamID:       7,
+				SourceContainerID:  "c0ffee",
 			},
 		},
 		ProxyL7Requests: []network.ProxyL7Request{
@@ -116,6 +117,7 @@ func TestMarshalConnectionsMeshAttributionRoundTrip(t *testing.T) {
 	assert.Equal(t, uint64(63246), pt.LastBytesReceived)
 	assert.Equal(t, "100.64.131.20:8078", pt.PeerDestination)
 	assert.Equal(t, uint32(7), pt.PeerStreamId)
+	assert.Equal(t, "c0ffee", pt.SourceContainerId)
 
 	require.Len(t, decoded.ProxyL7Requests, 1)
 	l7 := decoded.ProxyL7Requests[0]

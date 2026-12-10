@@ -216,7 +216,8 @@ func (r *netnsContainerResolver) attributeTunnels(conns []network.ConnectionStat
 		matched containerSet
 	}
 	var candidates []candidate
-	candidateNS := make(map[uint32]struct{})
+	// the namespaces whose connections are indexed: the candidates', then the attributable streams'
+	indexNS := make(map[uint32]struct{})
 	for i := range conns {
 		c := &conns[i]
 		if c.NetNSOriginalContainerID != nil || !r.onTunnel(c.SPort, c.DPort) {
@@ -227,8 +228,21 @@ func (r *netnsContainerResolver) attributeTunnels(conns []network.ConnectionStat
 			continue
 		}
 		candidates = append(candidates, candidate{idx: i, members: members})
-		candidateNS[c.NetNS] = struct{}{}
+		indexNS[c.NetNS] = struct{}{}
 	}
+
+	// every outbound proxy stream with a forwarded address gets its own container, whatever the socket's
+	for ti := range tunnels {
+		if t := &tunnels[ti]; isAttributableStream(t) {
+			indexNS[t.NetNS] = struct{}{}
+		}
+	}
+	if len(indexNS) == 0 {
+		return
+	}
+	idx := newAppConnIndex(conns, indexNS)
+	r.attributeStreams(tunnels, idx)
+
 	if len(candidates) == 0 {
 		return
 	}
@@ -238,33 +252,6 @@ func (r *netnsContainerResolver) attributeTunnels(conns []network.ConnectionStat
 		c := &conns[cand.idx]
 		bySocket[tunnelKeyOf(c.NetNS, c.Source, c.Dest, c.SPort, c.DPort)] = ci
 		bySocket[tunnelKeyOf(c.NetNS, c.Dest, c.Source, c.DPort, c.SPort)] = ci
-	}
-
-	// index the application connections of the candidates' namespaces
-	// a pod's containers share its IP, and Linux reuses an ephemeral port for connections to different destinations,
-	// so a source ip:port can name connections of several containers in one cycle; their lifetimes tell them apart
-	bySource := make(map[endpointKey][]appConnRef)
-	byRedirectedDest := make(map[endpointKey][]appConnRef)
-	byListenPort := make(map[portKey]containerSet)
-	for i := range conns {
-		c := &conns[i]
-		if _, ok := candidateNS[c.NetNS]; !ok || c.ContainerID.Source == nil || c.Type != network.TCP {
-			continue
-		}
-		cid := c.ContainerID.Source
-		ref := appConnRef{container: cid, lifetime: lifetimeOf(c)}
-		sk := endpointKey{c.NetNS, c.Source.Addr.Unmap(), c.SPort}
-		bySource[sk] = append(bySource[sk], ref)
-		switch c.Direction {
-		case network.OUTGOING:
-			if c.IPTranslation != nil && c.IPTranslation.ReplSrcPort == ztunnelOutboundCapturePort {
-				k := endpointKey{c.NetNS, c.Dest.Addr.Unmap(), c.DPort}
-				byRedirectedDest[k] = append(byRedirectedDest[k], ref)
-			}
-		case network.INCOMING:
-			k := portKey{c.NetNS, c.SPort}
-			byListenPort[k] = byListenPort[k].add(cid)
-		}
 	}
 
 	for ti := range tunnels {
@@ -281,16 +268,17 @@ func (r *netnsContainerResolver) attributeTunnels(conns []network.ConnectionStat
 			if src, ok := parseHostPort(t.OriginalSource); ok {
 				// the forwarded address names the caller exactly; when its connection isn't in this cycle, another
 				// container's connection to the same destination must not stand in for it
-				found, excluded = containersOpenAt(bySource[endpointKey{t.NetNS, src.Addr(), src.Port()}], t.OpenTimestampNs)
+				// (attributeStreams already counted its lifetime exclusions)
+				found, _ = containersOpenAt(idx.bySource[endpointKey{t.NetNS, src.Addr(), src.Port()}], t.OpenTimestampNs)
 			} else if dst, ok := parseHostPort(t.TunnelDestination); ok {
-				found, excluded = containersOpenAt(byRedirectedDest[endpointKey{t.NetNS, dst.Addr(), dst.Port()}], t.OpenTimestampNs)
-			}
-			if excluded {
-				netnsAttributionTelemetry.multiContainerLifetimeExcluded.Inc()
+				found, excluded = containersOpenAt(idx.byRedirectedDest[endpointKey{t.NetNS, dst.Addr(), dst.Port()}], t.OpenTimestampNs)
+				if excluded {
+					netnsAttributionTelemetry.multiContainerLifetimeExcluded.Inc()
+				}
 			}
 		case network.INCOMING:
 			if port, ok := authorityPort(t.TunnelDestination); ok {
-				found = byListenPort[portKey{t.NetNS, port}]
+				found = idx.byListenPort[portKey{t.NetNS, port}]
 			}
 		}
 		for _, cid := range found {
@@ -353,6 +341,116 @@ func (r *netnsContainerResolver) attributeTunnels(conns []network.ConnectionStat
 		// the process tags (service, env, version) describe the proxy, not the pod
 		c.Tags = nil
 	}
+}
+
+// appConnIndex indexes the TCP connections of some network namespaces by what an HBONE stream can name them by.
+type appConnIndex struct {
+	// a pod's containers share its IP, and Linux reuses an ephemeral port for connections to different destinations,
+	// so a source ip:port can name connections of several containers in one cycle; their lifetimes tell them apart
+	bySource         map[endpointKey][]appConnRef
+	byRedirectedDest map[endpointKey][]appConnRef
+	byListenPort     map[portKey]containerSet
+}
+
+func newAppConnIndex(conns []network.ConnectionStats, netns map[uint32]struct{}) *appConnIndex {
+	idx := &appConnIndex{
+		bySource:         make(map[endpointKey][]appConnRef),
+		byRedirectedDest: make(map[endpointKey][]appConnRef),
+		byListenPort:     make(map[portKey]containerSet),
+	}
+	for i := range conns {
+		c := &conns[i]
+		if _, ok := netns[c.NetNS]; !ok || c.ContainerID.Source == nil || c.Type != network.TCP {
+			continue
+		}
+		cid := c.ContainerID.Source
+		ref := appConnRef{container: cid, lifetime: lifetimeOf(c)}
+		sk := endpointKey{c.NetNS, c.Source.Addr.Unmap(), c.SPort}
+		idx.bySource[sk] = append(idx.bySource[sk], ref)
+		switch c.Direction {
+		case network.OUTGOING:
+			if c.IPTranslation != nil && c.IPTranslation.ReplSrcPort == ztunnelOutboundCapturePort {
+				k := endpointKey{c.NetNS, c.Dest.Addr.Unmap(), c.DPort}
+				idx.byRedirectedDest[k] = append(idx.byRedirectedDest[k], ref)
+			}
+		case network.INCOMING:
+			k := portKey{c.NetNS, c.SPort}
+			idx.byListenPort[k] = idx.byListenPort[k].add(cid)
+		}
+	}
+	return idx
+}
+
+// isAttributableStream reports whether a decoded stream is one attributeStreams can name a container for: an
+// outbound ztunnel stream carrying a forwarded address.
+func isAttributableStream(t *network.ProxyTunnel) bool {
+	return t.ProxyType == network.ProxyTypeZtunnel && t.Direction == network.OUTGOING && t.OriginalSource != ""
+}
+
+// attributeStreams sets SourceContainerID on each outbound ztunnel stream whose forwarded for= address names
+// exactly one container's connection that was open when the stream opened, in any pod, so the backend can attribute
+// each stream of a pooled socket on its own. It never guesses: a stream with no forwarded address, or whose address
+// matches no container, or several, is left empty, and the destination fallback, an inference, isn't used.
+func (r *netnsContainerResolver) attributeStreams(tunnels []network.ProxyTunnel, idx *appConnIndex) {
+	members := make(map[uint32]map[*intern.Value]struct{})
+	for ti := range tunnels {
+		t := &tunnels[ti]
+		t.SourceContainerID = ""
+		if !isAttributableStream(t) {
+			continue
+		}
+		src, ok := parseHostPort(t.OriginalSource)
+		if !ok {
+			netnsAttributionTelemetry.streamNoCandidate.Inc()
+			continue
+		}
+		nsMembers, ok := members[t.NetNS]
+		if !ok {
+			nsMembers = r.streamMembers(t.NetNS)
+			members[t.NetNS] = nsMembers
+		}
+		found, excluded := containersOpenAt(idx.bySource[endpointKey{t.NetNS, src.Addr(), src.Port()}], t.OpenTimestampNs)
+		if excluded {
+			netnsAttributionTelemetry.multiContainerLifetimeExcluded.Inc()
+		}
+		var matched containerSet
+		for _, cid := range found {
+			// only the namespace's own containers count; this drops the proxy's own sockets
+			if _, member := nsMembers[cid]; member {
+				matched = matched.add(cid)
+			}
+		}
+		switch len(matched) {
+		case 0:
+			netnsAttributionTelemetry.streamNoCandidate.Inc()
+		case 1:
+			if id, ok := matched[0].Get().(string); ok {
+				t.SourceContainerID = id
+				netnsAttributionTelemetry.streamMatched.Inc()
+			}
+		default:
+			netnsAttributionTelemetry.streamAmbiguous.Inc()
+		}
+	}
+}
+
+// streamMembers returns the containers of a pod's network namespace that a stream's connection may belong to:
+// every live application and helper container, never an allowlisted proxy.
+func (r *netnsContainerResolver) streamMembers(netns uint32) map[*intern.Value]struct{} {
+	if netns == 0 || netns == r.rootNetNS {
+		return nil
+	}
+	r.mtx.RLock()
+	defer r.mtx.RUnlock()
+	now := r.now()
+	out := make(map[*intern.Value]struct{}, len(r.byNetNS[netns]))
+	for id, m := range r.byNetNS[netns] {
+		if m.expired(now) || r.containers[id].owner {
+			continue
+		}
+		out[id] = struct{}{}
+	}
+	return out
 }
 
 // purgePinnedTunnels forgets pooled sockets no check cycle has reported for removedContainerGrace.
