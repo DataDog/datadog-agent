@@ -4,6 +4,7 @@ import os
 import re
 from collections.abc import Iterable
 from datetime import datetime, timedelta
+from string import Template
 
 import requests
 from invoke import Context
@@ -71,6 +72,9 @@ def get_ci_api_url(default="https://api.github.com"):
 
 
 RELEASE_BRANCH_PATTERN = re.compile(r"^\d+\.\d+\.x$")
+TEMPLATED_TEAM_QUERY = Template(
+    '{ organization(login: "$organization") { team(slug: "$team")  { members(membership: IMMEDIATE) { nodes { login } } } } }'
+)
 
 
 class GithubAPI:
@@ -318,7 +322,7 @@ class GithubAPI:
     def get_pr_for_branch(self, head_branch_name=None, base_branch_name=None):
         query_params = {"state": "open"}
         if head_branch_name:
-            query_params["head"] = f'DataDog:{head_branch_name}'
+            query_params["head"] = f'{self._organization}:{head_branch_name}'
         if base_branch_name:
             query_params["base"] = base_branch_name
         return self._repository.get_pulls(**query_params)
@@ -632,9 +636,10 @@ class GithubAPI:
         return actors
 
     def get_direct_team_members(self, team):
-        query = '{ organization(login: "datadog") { team(slug: "TEAM")  { members(membership: IMMEDIATE) { nodes { login } } } } }'.replace(
-            "TEAM", team
-        )
+        # Template.substitute applies in a single pass: a value containing another
+        # placeholder (e.g. a team slug with the organization name) cannot be
+        # rewritten by a later replace().
+        query = TEMPLATED_TEAM_QUERY.substitute(organization=self._organization, team=team)
         data = self.graphql(query)
         return [member["login"] for member in data["data"]["organization"]["team"]["members"]["nodes"]]
 
