@@ -1,0 +1,27 @@
+---
+bazel:build:aix-ppc64:
+  extends: .bazel:runner:linux-amd64
+  stage: binary_build
+  rules:
+    - when: on_success
+  needs: ["setup_agent_version"]
+  # The AIX link can hit a TOC overflow: report it without blocking the pipeline.
+  allow_failure:
+    exit_codes: [42]
+  script:
+    - PACKAGE_VERSION="$(dda inv -- agent.version --url-safe)" || exit $?
+    - export PACKAGE_VERSION
+    - |
+      bazel build --noskip_incompatible_explicit_targets --platforms=//bazel/platforms:aix_ppc64 //cmd/agent //cmd/trace-agent 2>&1 | tee bazel-build.log
+      status=${PIPESTATUS[0]}
+      if [ "$status" -ne 0 ] && grep -qi "toc overflow" bazel-build.log; then
+        exit 42
+      fi
+      exit "$status"
+  artifacts:
+    when: on_failure
+    expire_in: 2 weeks
+    paths:
+      - bazel-build.log
+      - bazel-invocation.exec.zst
+      - bazel-invocation.profile.gz
