@@ -32,6 +32,7 @@ enum telemetry_counter {
     tls_hello_truncated,
     tls_hello_extension_limit,
     tls_hello_malformed,
+    tls_alert_before_server_hello,
 };
 
 static __always_inline void __increment_telemetry_count(enum telemetry_counter counter_name, int times) {
@@ -93,6 +94,9 @@ static __always_inline void __increment_telemetry_count(enum telemetry_counter c
         break;
     case tls_hello_malformed:
         __sync_fetch_and_add(&val->tls_hello_malformed, times);
+        break;
+    case tls_alert_before_server_hello:
+        __sync_fetch_and_add(&val->tls_alert_before_server_hello, times);
         break;
     }
 }

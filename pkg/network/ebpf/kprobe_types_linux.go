@@ -82,6 +82,7 @@ type Telemetry struct {
 	Tls_hello_truncated              uint64
 	Tls_hello_extension_limit        uint64
 	Tls_hello_malformed              uint64
+	Tls_alert_before_server_hello    uint64
 }
 type PortBinding struct {
 	Netns     uint32
@@ -116,7 +117,7 @@ type TLSTags struct {
 	Chosen_version     uint16
 	Cipher_suite       uint16
 	Offered_versions   uint8
-	X_pad              uint8
+	Alert_description  uint8
 	Key_exchange_group uint16
 }
 type TLSTagsWrapper struct {

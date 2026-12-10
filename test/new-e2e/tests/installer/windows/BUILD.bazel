@@ -41,6 +41,7 @@ go_library(
         "//test/e2e-framework/testing/utils/optional",
         "//test/new-e2e/tests/fleet/framework/daemon",
         "//test/new-e2e/tests/fleet/framework/packages",
+        "//test/new-e2e/tests/fleet/framework/procmgr",
         "//test/new-e2e/tests/installer/unix",
         "//test/new-e2e/tests/installer/windows/consts",
         "//test/new-e2e/tests/installer/windows/suite-assertions",
