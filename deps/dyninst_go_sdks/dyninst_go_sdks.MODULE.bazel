@@ -17,6 +17,11 @@ register_toolchains("@dyninst_go_sdks//:all")
 # oldest fixture compiler need not build the Agent's current dependencies.
 dyninst_go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps", isolate = True)
 dyninst_go_deps.from_file(go_mod = "//pkg/dyninst/testprogs/progs:go.mod")
+dyninst_go_deps.gazelle_default_attributes(
+    build_file_generation = "auto",
+    # Match go build: use each dependency's checked-in generated protobuf code.
+    directives = ["gazelle:proto disable"],
+)
 use_repo(
     dyninst_go_deps,
     dyninst_com_github_datadog_dd_trace_go_contrib_net_http_v2 = "com_github_datadog_dd_trace_go_contrib_net_http_v2",

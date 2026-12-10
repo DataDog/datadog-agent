@@ -27,7 +27,7 @@ _default_sdk_test = analysistest.make(_default_sdk_test_impl)
 def _fixture_test_impl(ctx):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
-    mode = target[GoArchive].mode
+    mode = target[GoArchive].source.mode
     asserts.equals(env, "linux", mode.goos)
     asserts.equals(env, ctx.attr.arch, mode.goarch)
     asserts.true(env, mode.pure)
