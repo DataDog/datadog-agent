@@ -179,6 +179,7 @@ impl ProcessManager {
         // Poll once: a stop during the catalog load returns before anything is bound or spawned.
         if stop_requested(&mut shutdown, true).await {
             info!("stop requested before startup, not starting processes");
+            let _ = tokio::task::spawn_blocking(platform::remove_startup_staging_dir).await;
             info!("dd-procmgrd stopped (exit code 0)");
             return Ok(0);
         }
@@ -3684,5 +3685,53 @@ mod tests {
             );
             Ok(())
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_pre_startup_stop_removes_staging_dir() -> anyhow::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct StagingEnvGuard {
+            _env: crate::config_gate::TestEnvGuard,
+        }
+        impl Drop for StagingEnvGuard {
+            fn drop(&mut self) {
+                // SAFETY: serialized by TestEnvGuard's process-wide ENV_LOCK.
+                unsafe {
+                    std::env::remove_var("DD_PM_CLEANUP_DIR");
+                    std::env::remove_var("DD_PM_CLEANUP_TOKEN");
+                }
+            }
+        }
+
+        let _guard = StagingEnvGuard {
+            _env: crate::config_gate::test_env_guard(),
+        };
+        let parent = tempfile::tempdir()?;
+        std::fs::set_permissions(parent.path(), std::fs::Permissions::from_mode(0o700))?;
+        let staged = parent
+            .path()
+            .canonicalize()?
+            .join("procmgr-processes.d.test01");
+        std::fs::create_dir(&staged)?;
+        let token = "0123456789abcdef0123456789abcdef";
+        std::fs::write(staged.join(".dd-procmgr-cleanup"), format!("{token}\n"))?;
+        std::fs::write(staged.join("unit.yaml"), "name: x\n")?;
+
+        // SAFETY: serialized by TestEnvGuard's process-wide ENV_LOCK.
+        unsafe {
+            std::env::set_var("DD_PM_CLEANUP_DIR", &staged);
+            std::env::set_var("DD_PM_CLEANUP_TOKEN", token);
+        }
+
+        let mgr = ProcessManager::new(loader(vec![]), uuid_gen());
+        let code = mgr.run_with_shutdown(std::future::ready(())).await?;
+        assert_eq!(code, 0);
+        assert!(
+            !staged.exists(),
+            "staging dir should be removed when stop is requested before startup"
+        );
+        Ok(())
     }
 }
