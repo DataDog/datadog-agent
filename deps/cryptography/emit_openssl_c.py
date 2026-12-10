@@ -27,7 +27,9 @@ def _from_win32_extended_path(path: str) -> str:
     if path[: len(_WIN_EXTENDED_UNC_PREFIX)].upper() == _WIN_EXTENDED_UNC_PREFIX:
         return "\\\\" + path[len(_WIN_EXTENDED_UNC_PREFIX) :]
     if path.startswith(_WIN_EXTENDED_PREFIX):
-        return path[len(_WIN_EXTENDED_PREFIX) :]
+        rest = path[len(_WIN_EXTENDED_PREFIX) :]
+        if len(rest) >= 3 and rest[0].isascii() and rest[0].isalpha() and rest[1:3] == ":\\":
+            return rest
     return path
 
 
@@ -39,9 +41,10 @@ def _preload_cffi_backend_win32() -> None:
 
     extended_origin = _to_win32_extended_path(os.path.abspath(spec.origin))
     origin = _from_win32_extended_path(os.path.realpath(extended_origin))
-    if len(origin) >= _WIN_MAX_PATH:
+    utf16_units = len(origin.encode("utf-16-le")) // 2
+    if utf16_units >= _WIN_MAX_PATH:
         raise RuntimeError(
-            f"resolved _cffi_backend path ({len(origin)} chars) exceeds Windows MAX_PATH ({_WIN_MAX_PATH}): {origin}"
+            f"resolved _cffi_backend path ({utf16_units} UTF-16 units) exceeds Windows MAX_PATH ({_WIN_MAX_PATH}): {origin}"
         )
 
     short_spec = importlib.util.spec_from_file_location("_cffi_backend", origin)
