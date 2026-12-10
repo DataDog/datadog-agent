@@ -23,6 +23,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agentparams"
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/ec2"
+	awsfakeintake "github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/fakeintake"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
@@ -161,6 +162,8 @@ func (s *preflightModeSuite) suiteOptions() []e2e.SuiteOption {
 				awshost.WithRunOptions(
 					ec2.WithEC2InstanceOptions(ec2.WithOS(s.descriptor)),
 					ec2.WithAgentOptions(s.agentOptions()...),
+					// ADP (Saluki) does not preserve path prefixes in dd_url.
+					ec2.WithFakeIntakeOptions(awsfakeintake.WithoutPathPrefix()),
 				),
 			),
 		),

@@ -222,8 +222,11 @@ func withIntakeHostname(url pulumi.StringInput, shouldSkipSSLValidation pulumi.B
 			"DD_SERVICE_DISCOVERY_FORWARDER_LOGS_DD_URL": pulumi.Sprintf("%s", url),
 			// Host and container image SBOMs ship through the event platform
 			// forwarder; redirect those endpoints to the fakeintake as well.
-			"DD_SBOM_DD_URL":            pulumi.Sprintf("%s", url),
-			"DD_CONTAINER_IMAGE_DD_URL": pulumi.Sprintf("%s", url),
+			// Use *_LOGS_DD_URL (not *_DD_URL) so the path prefix in url is preserved.
+			"DD_SBOM_LOGS_DD_URL":            pulumi.Sprintf("%s", url),
+			"DD_SBOM_LOGS_NO_SSL":            shouldSkipSSLValidation,
+			"DD_CONTAINER_IMAGE_LOGS_DD_URL": pulumi.Sprintf("%s", url),
+			"DD_CONTAINER_IMAGE_LOGS_NO_SSL": shouldSkipSSLValidation,
 			// Compliance findings ride the logs pipeline through a dedicated endpoint.
 			// Redirect it too so a containerized agent's findings reach the fakeintake,
 			// mirroring the host provisioner (agentparams withIntakeHostname).

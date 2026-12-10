@@ -181,6 +181,9 @@ func fargateSvcLB(e aws.Environment, namer namer.Namer, taskDef *awsxEcs.Fargate
 		IpAddressType: pulumi.String("ipv4"),
 		VpcId:         pulumi.StringPtr(e.DefaultVPCID()),
 		Name:          e.CommonNamer().DisplayName(32, pulumi.String("fakeintake")),
+		HealthCheck: &clb.TargetGroupHealthCheckArgs{
+			Path: pulumi.String("/fakeintake/health"),
+		},
 	}, utils.MergeOptions(opts, e.WithProviders(config.ProviderAWS))...)
 	if err != nil {
 		return err
