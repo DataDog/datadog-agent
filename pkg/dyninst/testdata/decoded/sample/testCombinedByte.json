@@ -69,14 +69,14 @@
         "evaluationErrors": [
           {
             "expr": "y",
-            "message": "failed to resolve reference \"y\""
+            "message": "cannot evaluate \"y\": reading floating-point registers is not supported"
           }
         ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
-    "message": "2, 3, {failed to resolve reference \"y\"}",
+    "message": "2, 3, {cannot evaluate \"y\": reading floating-point registers is not supported}",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   }
 ]
