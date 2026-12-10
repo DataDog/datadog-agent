@@ -74,6 +74,7 @@ dd_agent_go_test(
         "//comp/forwarder/defaultforwarder/impl",
         "//comp/metadata/internal/agentmetadata",
         "//comp/serializer/metricscompression/impl",
+        "//pkg/config/create",
         "//pkg/config/fetcher",
         "//pkg/config/fetcher/sysprobe",
         "//pkg/config/mock",

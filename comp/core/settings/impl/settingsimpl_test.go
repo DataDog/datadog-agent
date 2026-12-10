@@ -413,3 +413,46 @@ func TestRuntimeSettings(t *testing.T) {
 		})
 	}
 }
+
+func TestGetValueServesOnlyBooleansAndNumbers(t *testing.T) {
+	cfg := config.NewMock(t)
+	cfg.Set("logs_enabled", true, model.SourceFile)
+	cfg.Set("api_key", "0123456789abcdef0123456789abcdef", model.SourceFile)
+	cfg.Set("proxy.https", "https://user:password@proxy.example.com", model.SourceFile)
+
+	comp := NewComponent(Requires{
+		Log:    logmock.New(t),
+		Params: settings.Params{Config: cfg, Settings: map[string]settings.RuntimeSetting{}},
+	}).Comp
+
+	router := http.NewServeMux()
+	router.HandleFunc("GET /config/{setting}", comp.GetValue)
+	ts := httptest.NewServer(router)
+	defer ts.Close()
+
+	get := func(setting string) (int, string) {
+		resp, err := ts.Client().Get(ts.URL + "/config/" + setting)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return resp.StatusCode, string(body)
+	}
+
+	for setting, expected := range map[string]string{
+		"logs_enabled":   `{"value":true}`,
+		"server_timeout": `{"value":30}`,
+	} {
+		status, body := get(setting)
+		assert.Equal(t, 200, status, setting)
+		assert.JSONEq(t, expected, body, setting)
+	}
+
+	// Strings, lists and maps can hold credentials and are never served unscrubbed
+	for _, setting := range []string{"api_key", "proxy.https", "proxy", "dd_url", "non_existing"} {
+		status, body := get(setting)
+		assert.Equal(t, 400, status, setting)
+		assert.NotContains(t, body, "0123456789abcdef", setting)
+		assert.NotContains(t, body, "password", setting)
+	}
+}

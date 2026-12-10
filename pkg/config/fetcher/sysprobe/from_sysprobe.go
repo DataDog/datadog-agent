@@ -30,3 +30,12 @@ func SystemProbeConfigBySource(config config.Reader, _ ipc.HTTPClient) (string, 
 	c := settingshttp.NewHTTPClient(hc, "http://localhost/config", "system-probe", settingshttp.NewHTTPClientOptions(settingshttp.CloseConnection))
 	return c.FullConfigBySource()
 }
+
+// SystemProbeSetting fetch the value of a single setting from the system-probe process by querying its API.
+// Only runtime settings, booleans and numbers are served.
+func SystemProbeSetting(config config.Reader, _ ipc.HTTPClient, key string) (interface{}, error) {
+	hc := client.Get(config.GetString("system_probe_config.sysprobe_socket"))
+
+	c := settingshttp.NewHTTPClient(hc, "http://localhost/config", "system-probe", settingshttp.NewHTTPClientOptions(settingshttp.CloseConnection))
+	return c.Get(key)
+}

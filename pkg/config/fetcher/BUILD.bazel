@@ -10,6 +10,7 @@ go_library(
         "//comp/core/ipc/def",
         "//comp/core/ipc/httphelpers",
         "//pkg/config/helper",
+        "//pkg/config/settings",
         "//pkg/config/settings/http",
     ],
 )

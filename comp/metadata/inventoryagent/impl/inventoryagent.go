@@ -50,12 +50,10 @@ import (
 
 var (
 	// for testing
-	fetchSecurityConfig = configFetcher.SecurityAgentConfig
-	fetchProcessConfig  = func(cfg model.Reader, client ipc.HTTPClient) (string, error) {
-		return configFetcher.ProcessAgentConfig(cfg, client, true)
-	}
+	fetchSecuritySetting     = configFetcher.SecurityAgentSetting
+	fetchProcessSetting      = configFetcher.ProcessAgentSetting
 	fetchTraceConfig         = configFetcher.TraceAgentConfig
-	fetchSystemProbeConfig   = sysprobeConfigFetcher.SystemProbeConfig
+	fetchSystemProbeSetting  = sysprobeConfigFetcher.SystemProbeSetting
 	fetchSystemProbeFilename = getSystemProbeFilename
 )
 
@@ -141,6 +139,61 @@ func (z *zeroConfigGetter) GetBool(string) bool     { return false }
 func (z *zeroConfigGetter) GetInt(string) int       { return 0 }
 func (z *zeroConfigGetter) GetString(string) string { return "" }
 
+// remoteSettings reads booleans and numbers one at a time from another agent process, which serves them without
+// building, serializing and scrubbing its whole configuration. Strings are always read from the local configuration.
+// A failed request falls back to the local configuration for that value. When the very first request fails, the
+// process is considered unreachable and every value is read locally, so a process that isn't running costs a single
+// request.
+type remoteSettings struct {
+	fetch       func(key string) (interface{}, error)
+	local       configGetter
+	reached     bool
+	unreachable bool
+}
+
+func (ia *inventoryagent) newRemoteSettings(localConf model.Reader, settingFetcher func(model.Reader, ipc.HTTPClient, string) (interface{}, error)) *remoteSettings {
+	return &remoteSettings{
+		fetch: func(key string) (interface{}, error) { return settingFetcher(localConf, ia.client, key) },
+		local: localConf,
+	}
+}
+
+func (r *remoteSettings) get(key string) (interface{}, bool) {
+	if r.unreachable {
+		return nil, false
+	}
+	value, err := r.fetch(key)
+	if err != nil {
+		r.unreachable = !r.reached
+		return nil, false
+	}
+	r.reached = true
+	return value, true
+}
+
+func (r *remoteSettings) GetBool(key string) bool {
+	if value, ok := r.get(key); ok {
+		if b, isBool := value.(bool); isBool {
+			return b
+		}
+	}
+	return r.local.GetBool(key)
+}
+
+func (r *remoteSettings) GetInt(key string) int {
+	if value, ok := r.get(key); ok {
+		// JSON numbers are decoded as float64
+		if f, isNumber := value.(float64); isNumber {
+			return int(f)
+		}
+	}
+	return r.local.GetInt(key)
+}
+
+func (r *remoteSettings) GetString(key string) string {
+	return r.local.GetString(key)
+}
+
 // getCorrectConfig tries to fetch the configuration from another process. It returns a new
 // configuration object on success and the local config upon failure.
 func (ia *inventoryagent) getCorrectConfig(name string, localConf model.Reader, configFetcher func(config model.Reader, client ipc.HTTPClient) (string, error)) configGetter {
@@ -225,7 +278,7 @@ func (ia *inventoryagent) fetchCoreAgentMetadata() {
 }
 
 func (ia *inventoryagent) fetchSecurityAgentMetadata() {
-	securityCfg := ia.getCorrectConfig("security-agent", ia.conf, fetchSecurityConfig)
+	securityCfg := ia.newRemoteSettings(ia.conf, fetchSecuritySetting)
 
 	ia.data.Set("feature_cspm_enabled", securityCfg.GetBool("compliance_config.enabled"))
 	ia.data.Set("feature_cspm_host_benchmarks_enabled", securityCfg.GetBool("compliance_config.enabled") && securityCfg.GetBool("compliance_config.host_benchmarks.enabled"))
@@ -239,7 +292,7 @@ func (ia *inventoryagent) fetchTraceAgentMetadata() {
 }
 
 func (ia *inventoryagent) fetchProcessAgentMetadata() {
-	processCfg := ia.getCorrectConfig("process-agent", ia.conf, fetchProcessConfig)
+	processCfg := ia.newRemoteSettings(ia.conf, fetchProcessSetting)
 
 	ia.data.Set("feature_process_enabled", processCfg.GetBool("process_config.process_collection.enabled"))
 	ia.data.Set("feature_processes_container_enabled", processCfg.GetBool("process_config.container_collection.enabled"))
@@ -252,7 +305,7 @@ func (ia *inventoryagent) fetchSystemProbeMetadata() {
 	if isSet {
 		// If we can fetch the configuration from the system-probe process, we use it. If not we fallback on the
 		// local instance.
-		sysProbeConf = ia.getCorrectConfig("system-probe", localSysProbeConf, fetchSystemProbeConfig)
+		sysProbeConf = ia.newRemoteSettings(localSysProbeConf, fetchSystemProbeSetting)
 	} else {
 		// If the system-probe configuration is not loaded we fallback on zero value for all metadata
 		sysProbeConf = &zeroConfigGetter{}
