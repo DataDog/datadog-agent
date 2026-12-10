@@ -17,9 +17,9 @@ const _CmpKind_name = "UintInt"
 var _CmpKind_index = [...]uint8{0, 4, 7}
 
 func (i CmpKind) String() string {
-	idx := int(i) - 0
-	if i < 0 || idx >= len(_CmpKind_index)-1 {
+	if i < 0 || i > 1 {
 		return "CmpKind(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
+	idx := uint64(i) - 0
 	return _CmpKind_name[_CmpKind_index[idx]:_CmpKind_index[idx+1]]
 }
