@@ -37,7 +37,11 @@ if [ -n "${XDG_CACHE_HOME-}" ]; then
       >&2 echo "🔴 BUILDBARN_ID_TOKEN must be populated in CI!"
       exit 2
     fi
-    extra_args+=(--config=ci --config=cache:frontend)
+    if [ "$(uname -s)" = Linux ] && [ -n "${KUBERNETES_SERVICE_HOST-}" ]; then
+      extra_args+=(--config=ci --config=cache:fabric)
+    else
+      extra_args+=(--config=ci --config=cache:frontend)
+    fi
   fi
 else
   # Without `XDG_CACHE_HOME`, fall back Go caches to official defaults so Go repo rules work under strict repo_env

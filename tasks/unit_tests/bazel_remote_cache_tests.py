@@ -9,6 +9,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).parent.parent.parent
 SELECT_SH = REPO_ROOT / "bazel" / "tools" / "remote-cache-select.sh"
+BAZEL_WRAPPER = REPO_ROOT / "tools" / "bazel"
+BUILDBARN_HOST = "buildbarn-frontend-datadog-agent-cdc.us1.ddbuild.io"
 BASH = shutil.which("bash") or "/bin/bash"
 _COREUTILS = ("id", "mkdir", "chmod", "stat", "date", "cat", "grep")
 
@@ -40,7 +42,7 @@ class TestRemoteCacheSelect(unittest.TestCase):
     """
 
     def _probe_path(self, tmpdir: Path) -> Path:
-        return tmpdir / f"datadog-agent-{os.getuid()}" / "remote-cache-probe"
+        return tmpdir / f"datadog-agent-{os.getuid()}" / f"remote-cache-probe-{BUILDBARN_HOST}"
 
     def _run(
         self,
@@ -246,6 +248,70 @@ class TestRemoteCacheSelect(unittest.TestCase):
                 check=False,
             )
             self.assertNotIn("unbound variable", res.stderr)
+
+
+class TestBazelWrapperCICache(unittest.TestCase):
+    """Exercise CI cache config routing in tools/bazel with stubbed BAZEL_REAL and uname."""
+
+    def _run_wrapper(self, *, uname_os: str, k8s_host: str | None) -> list[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            xdg = tmp_path / "xdg"
+            xdg.mkdir()
+            bin_dir = tmp_path / "bin"
+            bin_dir.mkdir()
+
+            uname_stub = bin_dir / "uname"
+            uname_stub.write_text(f"#!/bin/sh\necho {uname_os}\n")
+            uname_stub.chmod(0o755)
+
+            bazel_stub = tmp_path / "bazel-real"
+            bazel_stub.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
+            bazel_stub.chmod(0o755)
+
+            env = {
+                "PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                "BAZEL_REAL": str(bazel_stub),
+                "BAZELISK_SKIP_WRAPPER": "true",
+                "XDG_CACHE_HOME": str(xdg),
+                "CI": "1",
+                "BUILDBARN_ID_TOKEN": "dummy-token",
+            }
+            if k8s_host is not None:
+                env["KUBERNETES_SERVICE_HOST"] = k8s_host
+
+            res = subprocess.run(
+                [str(BAZEL_WRAPPER), "build", "//:all"],
+                capture_output=True,
+                text=True,
+                env=env,
+                check=True,
+            )
+            return res.stdout.strip().splitlines()
+
+    def test_linux_k8s_ci_uses_fabric(self):
+        args = self._run_wrapper(uname_os="Linux", k8s_host="10.0.0.1")
+        self.assertIn("--config=ci", args)
+        self.assertIn("--config=cache:fabric", args)
+        self.assertNotIn("--config=cache:frontend", args)
+
+    def test_linux_non_k8s_ci_uses_frontend(self):
+        args = self._run_wrapper(uname_os="Linux", k8s_host=None)
+        self.assertIn("--config=ci", args)
+        self.assertIn("--config=cache:frontend", args)
+        self.assertNotIn("--config=cache:fabric", args)
+
+    def test_macos_ci_with_k8s_host_uses_frontend(self):
+        args = self._run_wrapper(uname_os="Darwin", k8s_host="10.0.0.1")
+        self.assertIn("--config=ci", args)
+        self.assertIn("--config=cache:frontend", args)
+        self.assertNotIn("--config=cache:fabric", args)
+
+    def test_macos_ci_without_k8s_host_uses_frontend(self):
+        args = self._run_wrapper(uname_os="Darwin", k8s_host=None)
+        self.assertIn("--config=ci", args)
+        self.assertIn("--config=cache:frontend", args)
+        self.assertNotIn("--config=cache:fabric", args)
 
 
 if __name__ == "__main__":
