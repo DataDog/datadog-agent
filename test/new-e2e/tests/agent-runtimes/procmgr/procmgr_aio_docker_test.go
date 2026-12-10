@@ -248,8 +248,9 @@ func (s *procmgrAIODockerSuite) TestCoreAgentInheritsCustomPATH() {
 	image := s.agentImage(s.T())
 	name := fmt.Sprintf("aio-custom-path-%d", time.Now().UnixNano())
 	t := s.T()
+	// --pid=host matches the main container, so the PID that describe reports is visible to docker exec.
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker create --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e PATH=%s %s",
+		"docker create --pid=host --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e PATH=%s %s",
 		shSingleQuote(name),
 		shSingleQuote(aioThrowawayAPIKey),
 		shSingleQuote(customPath),
