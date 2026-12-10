@@ -1,0 +1,239 @@
+diff --git a/go/private/actions/binary.bzl b/go/private/actions/binary.bzl
+index 11a264f..703bf46 100644
+--- a/go/private/actions/binary.bzl
++++ b/go/private/actions/binary.bzl
+@@ -37,7 +37,8 @@ def emit_binary(
+         executable = None,
+         link_exec_group = None,
+         buildinfo_main_package_path = None,
+-        buildinfo_module_metadata = None):
++        buildinfo_module_metadata = None,
++        pdb = None):
+     """See go/toolchains.rst#binary for full documentation."""
+ 
+     if name == "" and executable == None:
+@@ -71,6 +72,7 @@ def emit_binary(
+         version_file = version_file,
+         info_file = info_file,
+         exec_group = link_exec_group,
++        pdb = pdb,
+     )
+     cgo_dynamic_deps = [
+         d
+diff --git a/go/private/actions/link.bzl b/go/private/actions/link.bzl
+index c33a9d4..3510b30 100644
+--- a/go/private/actions/link.bzl
++++ b/go/private/actions/link.bzl
+@@ -64,7 +64,8 @@ def emit_link(
+         info_file = None,
+         exec_group = None,
+         buildinfo_main_package_path = None,
+-        buildinfo_module_metadata = None):
++        buildinfo_module_metadata = None,
++        pdb = None):
+     """See go/toolchains.rst#link for full documentation."""
+ 
+     if archive == None:
+@@ -101,13 +102,18 @@ def emit_link(
+         tool_args.add("-msan")
+ 
+     if go.mode.pure:
++        if pdb:
++            fail("emit_pdb requires cgo and external linking (cannot be used in pure mode)")
+         tool_args.add("-linkmode", "internal")
+     else:
+         extld = extld_from_cc_toolchain(go)
+         tool_args.add_all(extld)
++        if pdb and not extld:
++            fail("emit_pdb requires a C/C++ toolchain for external linking")
+         if extld and (go.static_link or
+                       go.mode.race or
+                       go.mode.linkmode != LINKMODE_NORMAL or
++                      pdb or
+                       go.mode.goos == "windows" and go.mode.msan):
+             # Force external linking for the following conditions:
+             # * Mode is static but not pure: -static must be passed to the C
+@@ -198,6 +204,8 @@ def emit_link(
+         builder_args.add_all(stamp_inputs, before_each = "-stamp")
+ 
+     builder_args.add("-o", executable)
++    if pdb:
++        builder_args.add("-pdb", pdb)
+     builder_args.add("-main", archive.data.file)
+     builder_args.add("-main_package_path", buildinfo_main_package_path)
+     builder_args.add("-main_imports", archive.data._imports)
+@@ -234,7 +242,7 @@ def emit_link(
+ 
+     go.actions.run(
+         inputs = inputs,
+-        outputs = [executable],
++        outputs = [executable] + ([pdb] if pdb else []),
+         mnemonic = "GoLink",
+         executable = go.toolchain._builder,
+         arguments = [builder_args, "--", tool_args],
+diff --git a/go/private/rules/binary.bzl b/go/private/rules/binary.bzl
+index 1619351..e2e4426 100644
+--- a/go/private/rules/binary.bzl
++++ b/go/private/rules/binary.bzl
+@@ -22,6 +22,8 @@ load(
+     "asm_exts",
+     "cgo_exts",
+     "go_exts",
++    "goos_to_extension",
++    "goos_to_shared_extension",
+     "syso_exts",
+ )
+ load(
+@@ -169,6 +171,20 @@ def _go_binary_impl(ctx):
+         # directly, Bazel warns them not to use the same name as the rule, which is
+         # the common case with go_binary.
+         executable = ctx.actions.declare_file(ctx.attr.out)
++    pdb = None
++    if ctx.attr.emit_pdb and go.mode.goos == "windows" and go.mode.linkmode != LINKMODE_C_ARCHIVE:
++        if not executable:
++            if go.mode.linkmode == LINKMODE_C_SHARED:
++                exec_name = "lib" + name
++                extension = goos_to_shared_extension(go.mode.goos)
++            elif go.mode.linkmode == LINKMODE_PLUGIN:
++                exec_name = name
++                extension = goos_to_shared_extension(go.mode.goos)
++            else:
++                exec_name = name
++                extension = goos_to_extension(go.mode.goos)
++            executable = go.declare_file(go, path = exec_name, ext = extension)
++        pdb = ctx.actions.declare_file(executable.basename + ".pdb", sibling = executable)
+     archive, executable, runfiles = go.binary(
+         go,
+         name = name,
+@@ -178,6 +194,7 @@ def _go_binary_impl(ctx):
+         info_file = ctx.info_file,
+         link_exec_group = "go_link",
+         executable = executable,
++        pdb = pdb,
+     )
+     validation_output = archive.data._validation_output
+     nogo_diagnostics = archive.data._nogo_diagnostics
+@@ -188,6 +205,7 @@ def _go_binary_impl(ctx):
+             cgo_exports = archive.cgo_exports,
+             compilation_outputs = [archive.data.file],
+             nogo_fix = [nogo_diagnostics] if nogo_diagnostics else [],
++            pdb = depset([pdb]) if pdb else depset(),
+             _validation = [validation_output] if validation_output else [],
+         ),
+     ]
+@@ -347,6 +365,13 @@ def _go_binary_kwargs(go_cc_aspects = []):
+                 basename may also be platform-dependent: on Windows, we add an .exe extension.
+                 """,
+             ),
++            "emit_pdb": attr.bool(
++                default = False,
++                doc = """If `True` and targeting Windows, asks the external linker to emit a
++                sibling `.pdb` debug symbol file alongside the output binary and exposes it in
++                the `pdb` output group. Ignored on non-Windows targets.
++                """,
++            ),
+             "out": attr.string(
+                 doc = """Sets the output filename for the generated executable. When set, `go_binary`
+                 will write this file without mode-specific directory prefixes, without
+diff --git a/go/tools/builders/link.go b/go/tools/builders/link.go
+index 45378a0..b1028ed 100644
+--- a/go/tools/builders/link.go
++++ b/go/tools/builders/link.go
+@@ -60,6 +60,7 @@ func link(args []string) error {
+ 	cover := flags.Bool("cover", false, "Whether coverage instrumentation is enabled.")
+ 	packagePath := flags.String("p", "", "Package path of the main archive.")
+ 	outFile := flags.String("o", "", "Path to output file.")
++	pdbFile := flags.String("pdb", "", "Path to output PDB file (Windows external linker).")
+ 	flags.Var(&archives, "arc", "Label, package path, and file name of a dependency, separated by '='")
+ 	flags.Var(&packageMetadataFiles, "package_metadata", "Package path and path of a package_metadata JSON file, separated by '=' (repeated).")
+ 	flags.Var(&importsFiles, "imports", "Package path and path of an imports manifest, separated by '=' (repeated).")
+@@ -201,6 +202,14 @@ func link(args []string) error {
+ 	//
+ 	//    [1]: https://cs.opensource.google/go/go/+/ad7f736d8f51ea03166b698256385c869968ae3e:src/cmd/link/internal/ld/lib.go;l=1739
+ 	//    [2]: https://cs.opensource.google/go/go/+/master:src/cmd/link/internal/ld/lib.go;drc=c6531fae589cf3f9475f3567a5beffb4336fe1d6;l=1429?q=linkerFlagSupported&ss=go%2Fgo
++	if *pdbFile != "" {
++		var err error
++		toolArgs, err = appendPDBLinkFlags(toolArgs, abs(*pdbFile))
++		if err != nil {
++			return err
++		}
++	}
++
+ 	linkerCleanup, err := absCCLinker(toolArgs)
+ 	if err != nil {
+ 		return err
+@@ -251,3 +260,74 @@ func onVersion(version int) (bool, error) {
+ 
+ 	return mv >= version, nil
+ }
++
++func appendPDBLinkFlags(toolArgs []string, pdbPath string) ([]string, error) {
++	pdbArg := "--pdb=" + pdbPath
++	if strings.ContainsAny(pdbArg, " \t'\"") {
++		if !strings.ContainsRune(pdbArg, '\'') {
++			pdbArg = "'" + pdbArg + "'"
++		} else if !strings.ContainsRune(pdbArg, '"') {
++			pdbArg = `"` + pdbArg + `"`
++		} else {
++			return nil, fmt.Errorf("cannot quote -pdb path %q for -extldflags", pdbPath)
++		}
++	}
++	pdbFlags := "-Xlinker " + pdbArg
++
++	linkmode := ""
++	extldflagsIdx := -1
++	extldflagsEq := false
++	for i := 0; i < len(toolArgs); i++ {
++		arg := toolArgs[i]
++		if arg == "--" {
++			break
++		}
++		var name string
++		if strings.HasPrefix(arg, "--") {
++			name = arg[2:]
++		} else if strings.HasPrefix(arg, "-") {
++			name = arg[1:]
++		} else {
++			continue
++		}
++		switch {
++		case name == "linkmode" && i+1 < len(toolArgs):
++			linkmode = toolArgs[i+1]
++			i++
++		case strings.HasPrefix(name, "linkmode="):
++			linkmode = strings.TrimPrefix(name, "linkmode=")
++		case name == "extldflags" && i+1 < len(toolArgs):
++			extldflagsIdx = i + 1
++			extldflagsEq = false
++			i++
++		case strings.HasPrefix(name, "extldflags="):
++			extldflagsIdx = i
++			extldflagsEq = true
++		}
++	}
++	if linkmode != "" && linkmode != "external" {
++		return nil, fmt.Errorf("-pdb requires -linkmode=external, got %q", linkmode)
++	}
++
++	out := append([]string(nil), toolArgs...)
++	if linkmode == "" {
++		out = append(out, "-linkmode", "external")
++	}
++	if extldflagsIdx >= 0 {
++		if extldflagsEq {
++			prefix, val, _ := strings.Cut(out[extldflagsIdx], "=")
++			if val == "" {
++				out[extldflagsIdx] = prefix + "=" + pdbFlags
++			} else {
++				out[extldflagsIdx] = prefix + "=" + val + " " + pdbFlags
++			}
++		} else if out[extldflagsIdx] == "" {
++			out[extldflagsIdx] = pdbFlags
++		} else {
++			out[extldflagsIdx] = out[extldflagsIdx] + " " + pdbFlags
++		}
++	} else {
++		out = append(out, "-extldflags", pdbFlags)
++	}
++	return out, nil
++}
