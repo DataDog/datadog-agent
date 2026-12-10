@@ -26,11 +26,12 @@
 #define TLS_HANDSHAKE_CLIENT_HELLO 0x01
 #define TLS_HANDSHAKE_SERVER_HELLO 0x02
 
-// Bitmask constants for offered versions
+// Bitmask constants for offered versions, mirrored in pkg/network/protocols/tls/tags.go
 #define TLS_VERSION10_BIT 1 << 0
 #define TLS_VERSION11_BIT 1 << 1
 #define TLS_VERSION12_BIT 1 << 2
 #define TLS_VERSION13_BIT 1 << 3
+#define SSL_VERSION30_BIT 1 << 4
 
 // Maximum number of extensions to walk when looking for SUPPORTED_VERSIONS_EXTENSION and KEY_SHARE_EXTENSION.
 // Browsers shuffle their extensions and add GREASE and padding entries, so supported_versions can come well after
@@ -107,6 +108,9 @@ static __always_inline bool is_valid_tls_version(__u16 version) {
 // set_tls_offered_version sets the bit corresponding to the offered version in the offered_versions field of tls_info
 static __always_inline void set_tls_offered_version(tls_info_t *tls_info, __u16 version) {
     switch (version) {
+        case SSL_VERSION30:
+            tls_info->offered_versions |= SSL_VERSION30_BIT;
+            break;
         case TLS_VERSION10:
             tls_info->offered_versions |= TLS_VERSION10_BIT;
             break;
@@ -680,8 +684,12 @@ static __always_inline tls_hello_status_t parse_server_hello(struct __sk_buff *s
 }
 
 // parse_tls_hello parses the ClientHello or ServerHello that starts the handshake record at record_offset, which
-// is_tls has already accepted, populates tags, and counts the outcome.
-static __always_inline void parse_tls_hello(struct __sk_buff *skb, __u32 record_offset, __u32 data_end, tls_info_t *tags, bool is_client_hello) {
+// is_tls has already accepted, populates the tags in wrapper, and counts the outcome.
+// A ClientHello with a new random starts a new handshake, so it clears the tags of the previous one, which a new
+// connection on a reused tuple would otherwise inherit. A retransmitted ClientHello, or the one that answers a
+// HelloRetryRequest, has the same random (RFC 8446 Section 4.1.2) and keeps them. A ServerHello overwrites the version,
+// cipher suite and key exchange group.
+static __always_inline void parse_tls_hello(struct __sk_buff *skb, __u32 record_offset, __u32 data_end, tls_info_wrapper_t *wrapper, bool is_client_hello) {
     tls_record_header_t record_header;
     if (bpf_skb_load_bytes(skb, record_offset, &record_header, sizeof(record_header)) < 0) {
         return;
@@ -710,9 +718,22 @@ static __always_inline void parse_tls_hello(struct __sk_buff *skb, __u32 record_
 
     tls_hello_status_t status;
     if (is_client_hello) {
-        status = parse_client_hello(skb, offset, hello_end, data_end, tags);
+        // is_valid_tls_hello checked that the random is in the packet. Its first bytes can be a timestamp in TLS 1.2
+        // and earlier (RFC 5246 Section 7.4.1.2), so its last ones tell handshakes apart.
+        __u32 client_random;
+        if (bpf_skb_load_bytes(skb, offset + PROTOCOL_VERSION_LENGTH + RANDOM_LENGTH - sizeof(client_random), &client_random, sizeof(client_random)) < 0) {
+            return;
+        }
+        if (client_random != wrapper->client_random) {
+            wrapper->info.chosen_version = 0;
+            wrapper->info.cipher_suite = 0;
+            wrapper->info.offered_versions = 0;
+            wrapper->info.key_exchange_group = 0;
+            wrapper->client_random = client_random;
+        }
+        status = parse_client_hello(skb, offset, hello_end, data_end, &wrapper->info);
     } else {
-        status = parse_server_hello(skb, offset, hello_end, data_end, tags);
+        status = parse_server_hello(skb, offset, hello_end, data_end, &wrapper->info);
     }
 
     switch (status) {
