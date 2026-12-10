@@ -8,7 +8,6 @@
 package procfilestats
 
 // GetProcessFileStats returns the number of file handles the Agent process has open
-// ErrNotImplemented is defined in process_file_stats.go (platform-agnostic).
 func GetProcessFileStats() (*ProcessFileStats, error) {
 	return nil, ErrNotImplemented
 }
