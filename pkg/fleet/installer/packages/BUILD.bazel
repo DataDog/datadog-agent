@@ -114,7 +114,6 @@ go_library(
 dd_agent_go_test(
     name = "packages_test",
     srcs = [
-        "apm_inject_linux_test.go",
         "apm_inject_windows_test.go",
         "apm_library_iis_rum_windows_test.go",
         "config_experiment_darwin_test.go",

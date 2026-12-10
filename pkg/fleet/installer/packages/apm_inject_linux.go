@@ -7,10 +7,6 @@ package packages
 
 import (
 	"context"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"syscall"
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/apminject"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/packagemanager"
@@ -59,35 +55,7 @@ func postInstallAPMInjector(ctx HookContext) (err error) {
 	defer func() { span.Finish(err) }()
 	installer := apminject.NewInstaller()
 	defer func() { installer.Finish(err) }()
-	if err = installer.Setup(ctx); err != nil {
-		return err
-	}
-	startInstallScan(ctx.PackagePath)
-	return nil
-}
-
-// installScanBinary is an optional one-shot binary shipped in the injector package. It reports
-// processes that were already running before the injector was installed, which the injector
-// itself never sees because it only loads into processes started afterwards.
-const installScanBinary = "inject/listener_scan"
-
-// startInstallScan starts the package's install scan, if present, detached from the installer
-// so it can wait for the Agent to come up without delaying or failing the install.
-func startInstallScan(packagePath string) {
-	if packagePath == "" {
-		return
-	}
-	path := filepath.Join(packagePath, installScanBinary)
-	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
-		return
-	}
-	cmd := exec.Command(path)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
-		log.Warnf("failed to start install scan %s: %v", path, err)
-		return
-	}
-	_ = cmd.Process.Release()
+	return installer.Setup(ctx)
 }
 
 // postStartExperimentAPMInjector restores the SELinux labels of the experiment payload.
