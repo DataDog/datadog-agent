@@ -101,7 +101,10 @@ type stopDropCounter struct {
 	mu             sync.Mutex
 	counts         map[stopDropKey]int
 	stoppedDomains map[string]struct{}
-	sealed         bool
+	// flushing holds, per domain, the retry queue size read just before the
+	// final flush, since the flush empties the queue before its disk I/O ends.
+	flushing map[string]int
+	sealed   bool
 }
 
 func newStopDropCounter() *stopDropCounter {
@@ -126,6 +129,16 @@ func (c *stopDropCounter) addLocked(endpoint, reason string, n int) {
 	c.counts[stopDropKey{endpoint, reason}] += n
 }
 
+// domainFlushing records the retry queue size of a domain about to flush it.
+func (c *stopDropCounter) domainFlushing(domain string, retryQueueSize int) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.flushing[domain] = retryQueueSize
+}
+
 // domainStopped counts the transactions a domain forwarder did not persist,
 // by endpoint, and marks it as stopped, in one step so that sealOnTimeout
 // counts them at most once.
@@ -141,8 +154,10 @@ func (c *stopDropCounter) domainStopped(domain string, notPersisted map[string]i
 	c.stoppedDomains[domain] = struct{}{}
 }
 
-// sealOnTimeout counts the transactions still pending in the domain forwarders
-// that have not stopped as one lower-bound stop_timeout drop, then seals.
+// sealOnTimeout counts the transactions pending at the timeout in the domain
+// forwarders that have not stopped as one stop_timeout drop, then seals. The
+// count is an estimate: the domain forwarders keep running and may still send
+// or persist some of them. It never waits for a retry queue lock.
 func (c *stopDropCounter) sealOnTimeout(dfs map[string]*domainForwarder) {
 	if c == nil {
 		return
@@ -156,7 +171,12 @@ func (c *stopDropCounter) sealOnTimeout(dfs map[string]*domainForwarder) {
 			continue
 		}
 		c.stoppedDomains[df.domain] = struct{}{}
-		count += df.pendingCount()
+		// The channels are already drained when the final flush starts.
+		if n, ok := c.flushing[df.domain]; ok {
+			count += n
+		} else {
+			count += df.pendingCount()
+		}
 	}
 	c.addLocked("unknown", dropReasonStopTimeout, count)
 	c.sealed = true
@@ -167,6 +187,7 @@ func (c *stopDropCounter) reset() {
 	defer c.mu.Unlock()
 	c.counts = map[stopDropKey]int{}
 	c.stoppedDomains = map[string]struct{}{}
+	c.flushing = map[string]int{}
 	c.sealed = false
 }
 

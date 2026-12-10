@@ -383,9 +383,16 @@ func (t *HTTPTransaction) Process(ctx context.Context, config config.Component, 
 	if t.Retryable {
 		return err
 	}
+	if errors.Is(err, context.Canceled) {
+		return ErrCancelledNotRetried
+	}
 
 	return nil
 }
+
+// ErrCancelledNotRetried is returned by Process when a non-retryable transaction
+// was not sent because its context was cancelled. The transaction is dropped.
+var ErrCancelledNotRetried = errors.New("transaction cancelled and not retried")
 
 // internalProcess does the  work of actually sending the http request to the specified domain
 // This will return  (http status code, response body, error).

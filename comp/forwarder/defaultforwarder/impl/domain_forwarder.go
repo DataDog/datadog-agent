@@ -320,6 +320,7 @@ func (f *domainForwarder) Stop(purgeHighPrio bool) {
 	for t := range f.lowPrio {
 		f.requeueTransaction(t)
 	}
+	f.stopDrops.domainFlushing(f.domain, f.retryQueue.GetTransactionCount())
 	notPersisted, err := f.retryQueue.FlushToDisk()
 	if err != nil {
 		f.log.Errorf("Error when flushing the retry queue to disk: %v", err)
@@ -330,12 +331,12 @@ func (f *domainForwarder) Stop(purgeHighPrio bool) {
 	f.internalState = Stopped
 }
 
-// pendingCount returns a lower bound of the transactions not yet sent or
-// persisted. It is safe to call while Stop runs.
+// pendingCount returns the number of transactions queued and not yet sent or
+// persisted. It does not block, so it is safe to call while Stop runs.
 func (f *domainForwarder) pendingCount() int {
 	// Read the retry queue first: a transaction moving from a channel to the
 	// retry queue is then missed rather than counted twice.
-	count := f.retryQueue.GetTransactionCount()
+	count := f.retryQueue.GetTransactionCountNonBlocking()
 	return count + len(f.highPrio) + len(f.lowPrio) + len(f.requeuedTransaction)
 }
 
@@ -382,7 +383,8 @@ func (f *domainForwarder) sendHTTPTransactionDirect(ctx context.Context, t *tran
 		}
 	}
 
-	if err := t.Process(ctx, f.config, f.log, f.secrets, f.Client.GetClient(), f.pointCountTelemetry); err != nil {
+	// completionErr reports the cancellation of a non-retryable transaction.
+	if err := t.Process(ctx, f.config, f.log, f.secrets, f.Client.GetClient(), f.pointCountTelemetry); err != nil && !errors.Is(err, transaction.ErrCancelledNotRetried) {
 		f.blockedList.close(target, time.Now())
 		return err
 	}

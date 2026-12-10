@@ -8,6 +8,7 @@
 package defaultforwarderimpl
 
 import (
+	"context"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -174,6 +175,75 @@ func TestDefaultForwarderStopTimeoutRecordsSingleSnapshot(t *testing.T) {
 	close(blocking.release)
 	require.Eventually(t, func() bool { return df.State() == Stopped }, 10*time.Second, 10*time.Millisecond)
 	assert.Equal(t, want.Dropped, f.stopDrops.seal())
+}
+
+// blockingDiskStorage blocks Store until release is closed.
+type blockingDiskStorage struct {
+	mockDiskStorage
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingDiskStorage) Store(ts []transaction.Transaction) error {
+	close(b.entered)
+	<-b.release
+	return b.mockDiskStorage.Store(ts)
+}
+
+func TestDefaultForwarderStopTimeoutDuringSlowFlush(t *testing.T) {
+	runPath := t.TempDir()
+	mockConfig := mock.New(t)
+	mockConfig.SetInTest("run_path", runPath)
+	mockConfig.SetInTest("forwarder_stop_timeout", 1)
+
+	f := newStopStatsTestForwarder(t, mockConfig, true)
+	require.Len(t, f.domainForwarders, 1)
+	var df *domainForwarder
+	for _, d := range f.domainForwarders {
+		df = d
+	}
+	storage := &blockingDiskStorage{entered: make(chan struct{}), release: make(chan struct{})}
+	df.retryQueue = retry.NewTransactionRetryQueue(storage, 1000, 0,
+		retry.NewTransactionRetryQueueTelemetry("domain"), retry.NewPointCountTelemetryMock())
+	require.NoError(t, f.Start())
+	for range 3 {
+		_, err := df.retryQueue.Add(newTestHTTPTransaction("http://test", 1))
+		require.NoError(t, err)
+	}
+
+	start := time.Now()
+	f.Stop()
+	elapsed := time.Since(start)
+	<-storage.entered
+
+	// Stop returns at the timeout although the flush still holds the retry queue lock.
+	assert.Less(t, elapsed, 3*time.Second)
+	got := readStopStatsFile(t, filepath.Join(runPath, stopStatsFileName))
+	assert.True(t, got.TimedOut)
+	assert.Equal(t, []stopDrop{{Endpoint: "unknown", Reason: dropReasonStopTimeout, Count: 3}}, got.Dropped)
+
+	close(storage.release)
+	require.Eventually(t, func() bool { return df.State() == Stopped }, 10*time.Second, 10*time.Millisecond)
+	assert.Equal(t, got.Dropped, f.stopDrops.seal())
+}
+
+func TestWorkerRequeueDropCountedWhenCancelled(t *testing.T) {
+	requeue := make(chan transaction.Transaction, 1)
+	requeue <- newTestTransaction()
+	mockConfig := mock.New(t)
+	log := logmock.New(t)
+	concurrency := newTestConcurrencyDomain(1, 1)
+	w := NewWorker(mockConfig, log, secretsmock.New(t), nil, nil, requeue,
+		newBlockedEndpoints(mockConfig, log), &PointSuccessfullySentMock{},
+		NewSharedConnection(log, false, concurrency, mockConfig, nil), concurrency)
+	w.stopDrops = newStopDropCounter()
+
+	w.requeue(context.Background(), newTestHTTPTransaction("http://test", 1))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	w.requeue(ctx, newTestHTTPTransaction("http://test", 1))
+
+	assert.Equal(t, []stopDrop{{Endpoint: "test-endpoint", Reason: dropReasonCancelledInflight, Count: 1}}, w.stopDrops.seal())
 }
 
 func TestDefaultForwarderStopStatsRoundTrip(t *testing.T) {

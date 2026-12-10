@@ -240,7 +240,7 @@ func (w *Worker) callProcess(t transaction.Transaction) error {
 	// Block here if we are already sending too many requests
 	err := w.acquireRequestSemaphore(ctx)
 	if err != nil {
-		w.requeue(t)
+		w.requeue(ctx, t)
 		return err
 	}
 
@@ -260,11 +260,18 @@ func (w *Worker) process(ctx context.Context, t transaction.Transaction) {
 	// Run the endpoint through our blockedEndpoints circuit breaker
 	target := t.GetTarget()
 	if w.blockedList.isBlockForSend(target, time.Now()) {
-		w.requeue(t)
+		w.requeue(ctx, t)
 		w.log.Warnf("Too many errors for endpoint '%s': retrying later", target)
 		return
 	}
 	if err := t.Process(ctx, w.config, w.log, w.secrets, w.Client.GetClient(), w.pointCountTelemetry); err != nil {
+		// A non-retryable transaction cancelled mid-send is dropped. Only Stop
+		// cancels the worker context, and with forwarder_stop_wait_for_inflight it
+		// does so after in-flight requests finish, so this never happens then.
+		if errors.Is(err, transaction.ErrCancelledNotRetried) {
+			w.stopDrops.add(t.GetEndpointName(), dropReasonCancelledInflight, 1)
+			return
+		}
 		// Context cancellation during shutdown means the Agent stopped waiting for a
 		// response, not that the endpoint is unhealthy. Requeue the transaction so it
 		// can be retried or persisted, but do not set the endpoint block list.
@@ -274,21 +281,21 @@ func (w *Worker) process(ctx context.Context, t transaction.Transaction) {
 			w.blockedList.close(target, time.Now())
 			w.log.Errorf("Error while processing transaction: %v", err)
 		}
-		w.requeue(t)
+		w.requeue(ctx, t)
 	} else {
-		// Non-retryable transactions report no error when cancelled, so they are
-		// dropped. Only Stop cancels the worker context.
-		if errors.Is(ctx.Err(), context.Canceled) {
-			w.stopDrops.add(t.GetEndpointName(), dropReasonCancelledInflight, 1)
-		}
 		w.blockedList.recover(target, time.Now())
 	}
 }
 
-func (w *Worker) requeue(t transaction.Transaction) {
+// requeue sends t back to the domain forwarder, dropping it if the requeue
+// channel is full. ctx is the worker context t was processed with.
+func (w *Worker) requeue(ctx context.Context, t transaction.Transaction) {
 	select {
 	case w.RequeueChan <- t:
 	default:
+		if errors.Is(ctx.Err(), context.Canceled) {
+			w.stopDrops.add(t.GetEndpointName(), dropReasonCancelledInflight, 1)
+		}
 		w.pointCountTelemetry.OnPointDropped(t.GetPointCount())
 		w.log.Errorf("dropping transaction because the retry goroutine is too busy to handle another one")
 	}

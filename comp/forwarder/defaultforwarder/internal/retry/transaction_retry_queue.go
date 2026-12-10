@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	"github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/resolver"
@@ -33,6 +34,8 @@ type TransactionRetryQueue struct {
 	telemetry             TransactionRetryQueueTelemetry
 	pointCountTelemetry   *PointCountTelemetry
 	mutex                 sync.RWMutex
+	// inMemoryCount mirrors len(transactions) so it can be read without the lock.
+	inMemoryCount atomic.Int64
 }
 
 // BuildTransactionRetryQueue builds a new instance of TransactionRetryQueue
@@ -135,6 +138,7 @@ func (tc *TransactionRetryQueue) Add(t transaction.Transaction) (int, error) {
 	}
 
 	tc.transactions = append(tc.transactions, t)
+	tc.inMemoryCount.Store(int64(len(tc.transactions)))
 	tc.currentMemSizeInBytes += payloadSize
 	tc.telemetry.setCurrentMemSizeInBytes(tc.currentMemSizeInBytes)
 	tc.telemetry.setTransactionsCount(len(tc.transactions))
@@ -160,6 +164,7 @@ func (tc *TransactionRetryQueue) ExtractTransactions() ([]transaction.Transactio
 	if len(tc.transactions) > 0 {
 		transactions = tc.transactions
 		tc.transactions = nil
+		tc.inMemoryCount.Store(0)
 	} else if tc.optionalStorage != nil {
 		transactions, err = tc.optionalStorage.ExtractLast()
 		if err != nil {
@@ -179,6 +184,12 @@ func (tc *TransactionRetryQueue) GetTransactionCount() int {
 	defer tc.mutex.RUnlock()
 
 	return len(tc.transactions)
+}
+
+// GetTransactionCountNonBlocking returns the number of transactions in memory without
+// waiting for the lock, which disk I/O can hold for long.
+func (tc *TransactionRetryQueue) GetTransactionCountNonBlocking() int {
+	return int(tc.inMemoryCount.Load())
 }
 
 // GetMaxMemSizeInBytes gets the maximum memory usage for storing transactions
@@ -263,6 +274,7 @@ func (tc *TransactionRetryQueue) extractTransactionsFromMemory(payloadSizeInByte
 	}
 
 	tc.transactions = tc.transactions[:i+1]
+	tc.inMemoryCount.Store(int64(len(tc.transactions)))
 	tc.currentMemSizeInBytes -= sizeInBytesExtracted
 	return transactionsExtracted
 }
