@@ -120,7 +120,7 @@ func TestTransactionRetryQueueFlushToDiskReportsNotPersisted(t *testing.T) {
 
 	notPersisted, err := container.FlushToDisk()
 	a.NoError(err)
-	a.Equal([]transaction.Transaction{notStorable}, notPersisted)
+	a.Equal(map[string]int{"": 1}, notPersisted)
 	a.Equal(0, container.GetTransactionCount())
 	a.Equal(1, q.getFilesCount())
 }
@@ -134,7 +134,7 @@ func TestTransactionRetryQueueFlushToDiskWithoutStorage(t *testing.T) {
 
 	notPersisted, err := container.FlushToDisk()
 	a.NoError(err)
-	a.Len(notPersisted, 3)
+	a.Equal(map[string]int{"": 3}, notPersisted)
 	a.Equal(3, container.GetTransactionCount())
 }
 

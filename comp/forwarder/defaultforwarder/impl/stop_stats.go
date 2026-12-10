@@ -11,9 +11,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
-
-	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
-	"github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/transaction"
 )
 
 const (
@@ -22,13 +19,6 @@ const (
 	dropReasonCancelledInflight      = "cancelled_inflight"
 	dropReasonRetryQueueNotPersisted = "retry_queue_not_persisted"
 	dropReasonStopTimeout            = "stop_timeout"
-)
-
-var (
-	tlmTxDroppedOnStop = telemetryimpl.GetCompatComponent().NewCounter("transactions", "dropped_on_stop",
-		[]string{"endpoint", "reason"}, "Transactions dropped while the forwarder was stopping")
-	tlmStopDuration = telemetryimpl.GetCompatComponent().NewGauge("transactions", "stop_duration_seconds",
-		[]string{"timed_out"}, "Time the forwarder took to stop")
 )
 
 type stopDrop struct {
@@ -61,20 +51,16 @@ func writeStopStats(path string, s stopStats) error {
 	if err != nil {
 		return err
 	}
+	// No-op once renamed.
+	defer os.Remove(tmp.Name())
 	if _, err = tmp.Write(data); err != nil {
 		_ = tmp.Close()
-		_ = os.Remove(tmp.Name())
 		return err
 	}
 	if err = tmp.Close(); err != nil {
-		_ = os.Remove(tmp.Name())
 		return err
 	}
-	if err = os.Rename(tmp.Name(), path); err != nil {
-		_ = os.Remove(tmp.Name())
-		return err
-	}
-	return nil
+	return os.Rename(tmp.Name(), path)
 }
 
 // readStopStats reads and removes the stats file left by the previous Stop.
@@ -92,10 +78,14 @@ func readStopStats(path string) (stopStats, bool, error) {
 	if err := os.Remove(path); err != nil {
 		return s, false, err
 	}
-	if err := json.Unmarshal(data, &s); err != nil {
-		return s, false, err
-	}
-	return s, true, nil
+	s, err = decodeStopStats(data)
+	return s, err == nil, err
+}
+
+func decodeStopStats(data []byte) (stopStats, error) {
+	var s stopStats
+	err := json.Unmarshal(data, &s)
+	return s, err
 }
 
 type stopDropKey struct {
@@ -110,8 +100,14 @@ type stopDropKey struct {
 type stopDropCounter struct {
 	mu             sync.Mutex
 	counts         map[stopDropKey]int
-	stoppedDomains map[*domainForwarder]struct{}
+	stoppedDomains map[string]struct{}
 	sealed         bool
+}
+
+func newStopDropCounter() *stopDropCounter {
+	c := &stopDropCounter{}
+	c.reset()
+	return c
 }
 
 func (c *stopDropCounter) add(endpoint, reason string, n int) {
@@ -127,52 +123,40 @@ func (c *stopDropCounter) addLocked(endpoint, reason string, n int) {
 	if c.sealed || n <= 0 {
 		return
 	}
-	if c.counts == nil {
-		c.counts = map[stopDropKey]int{}
-	}
 	c.counts[stopDropKey{endpoint, reason}] += n
 }
 
-// domainStopped counts the transactions df did not persist and marks df as
-// stopped, in one step so that sealOnTimeout counts them at most once.
-func (c *stopDropCounter) domainStopped(df *domainForwarder, notPersisted []transaction.Transaction) {
+// domainStopped counts the transactions a domain forwarder did not persist,
+// by endpoint, and marks it as stopped, in one step so that sealOnTimeout
+// counts them at most once.
+func (c *stopDropCounter) domainStopped(domain string, notPersisted map[string]int) {
 	if c == nil {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.sealed {
-		return
+	for endpoint, n := range notPersisted {
+		c.addLocked(endpoint, dropReasonRetryQueueNotPersisted, n)
 	}
-	for _, t := range notPersisted {
-		c.addLocked(t.GetEndpointName(), dropReasonRetryQueueNotPersisted, 1)
-	}
-	if c.stoppedDomains == nil {
-		c.stoppedDomains = map[*domainForwarder]struct{}{}
-	}
-	c.stoppedDomains[df] = struct{}{}
+	c.stoppedDomains[domain] = struct{}{}
 }
 
-// sealOnTimeout counts the transactions still queued in the domain forwarders
-// that have not stopped as one lower-bound stop_timeout drop, then seals. It
-// only reads values that are safe to read while domainForwarder.Stop runs.
+// sealOnTimeout counts the transactions still pending in the domain forwarders
+// that have not stopped as one lower-bound stop_timeout drop, then seals.
 func (c *stopDropCounter) sealOnTimeout(dfs map[string]*domainForwarder) {
+	if c == nil {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.stoppedDomains == nil {
-		c.stoppedDomains = map[*domainForwarder]struct{}{}
-	}
 	count := 0
 	for _, df := range dfs {
 		// Skip stopped domain forwarders, and alternate domains sharing one.
-		if _, ok := c.stoppedDomains[df]; ok {
+		if _, ok := c.stoppedDomains[df.domain]; ok {
 			continue
 		}
-		c.stoppedDomains[df] = struct{}{}
-		// Read the retry queue first: a transaction moving from a channel to the
-		// retry queue is then missed rather than counted twice.
-		count += df.retryQueue.GetTransactionCount()
-		count += len(df.highPrio) + len(df.lowPrio) + len(df.requeuedTransaction)
+		c.stoppedDomains[df.domain] = struct{}{}
+		count += df.pendingCount()
 	}
 	c.addLocked("unknown", dropReasonStopTimeout, count)
 	c.sealed = true
@@ -181,8 +165,8 @@ func (c *stopDropCounter) sealOnTimeout(dfs map[string]*domainForwarder) {
 func (c *stopDropCounter) reset() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.counts = nil
-	c.stoppedDomains = nil
+	c.counts = map[stopDropKey]int{}
+	c.stoppedDomains = map[string]struct{}{}
 	c.sealed = false
 }
 

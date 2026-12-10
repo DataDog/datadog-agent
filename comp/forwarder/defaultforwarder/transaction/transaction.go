@@ -516,9 +516,15 @@ func (t *HTTPTransaction) internalProcess(ctx context.Context, config config.Com
 	return resp.StatusCode, body, nil
 }
 
+// IsStorableOnDisk reports whether t is written to disk when the retry queue is persisted.
+func IsStorableOnDisk(t Transaction) bool {
+	ht, ok := t.(*HTTPTransaction)
+	return !ok || ht.StorableOnDisk
+}
+
 // SerializeTo serializes the transaction using TransactionsSerializer
 func (t *HTTPTransaction) SerializeTo(log log.Component, serializer TransactionsSerializer) error {
-	if t.StorableOnDisk {
+	if IsStorableOnDisk(t) {
 		return serializer.Add(t)
 	}
 	log.Trace("The transaction is not stored on disk because `storableOnDisk` is false.")

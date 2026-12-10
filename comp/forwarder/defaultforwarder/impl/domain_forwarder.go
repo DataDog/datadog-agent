@@ -324,10 +324,19 @@ func (f *domainForwarder) Stop(purgeHighPrio bool) {
 	if err != nil {
 		f.log.Errorf("Error when flushing the retry queue to disk: %v", err)
 	}
-	f.stopDrops.domainStopped(f, notPersisted)
+	f.stopDrops.domainStopped(f.domain, notPersisted)
 
 	f.log.Info("domainForwarder stopped")
 	f.internalState = Stopped
+}
+
+// pendingCount returns a lower bound of the transactions not yet sent or
+// persisted. It is safe to call while Stop runs.
+func (f *domainForwarder) pendingCount() int {
+	// Read the retry queue first: a transaction moving from a channel to the
+	// retry queue is then missed rather than counted twice.
+	count := f.retryQueue.GetTransactionCount()
+	return count + len(f.highPrio) + len(f.lowPrio) + len(f.requeuedTransaction)
 }
 
 func (f *domainForwarder) State() uint32 {

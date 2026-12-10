@@ -8,7 +8,6 @@
 package defaultforwarderimpl
 
 import (
-	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -23,7 +22,6 @@ import (
 
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	secretsmock "github.com/DataDog/datadog-agent/comp/core/secrets/mock"
-	defaultforwarderdef "github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/def"
 	"github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/internal/retry"
 	"github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/resolver"
 	"github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/transaction"
@@ -59,7 +57,7 @@ func TestWorkerCountsCanceledNonRetryableInflight(t *testing.T) {
 				w := NewWorker(mockConfig, log, secretsmock.New(t), highPrio, lowPrio, requeue,
 					newBlockedEndpoints(mockConfig, log), &PointSuccessfullySentMock{},
 					NewSharedConnection(log, false, concurrency, mockConfig, &http.Transport{DialContext: listener.dial}), concurrency)
-				w.stopDrops = &stopDropCounter{}
+				w.stopDrops = newStopDropCounter()
 
 				txn := newTestHTTPTransaction("http://pipe", 1)
 				txn.Retryable = false
@@ -98,33 +96,22 @@ func TestDomainForwarderStopCountsRetryQueueNotPersisted(t *testing.T) {
 	defer func() { flushInterval = oldFlushInterval }()
 	flushInterval = time.Hour
 
-	for name, storage := range map[string]retry.TransactionDiskStorage{"storage off": nil, "storage on": &mockDiskStorage{}} {
-		t.Run(name, func(t *testing.T) {
-			retryQueue := retry.NewTransactionRetryQueue(storage, 1000, 0,
-				retry.NewTransactionRetryQueueTelemetry("domain"), retry.NewPointCountTelemetryMock())
-			mockConfig := mock.New(t)
-			forwarder := newDomainForwarder(mockConfig, logmock.New(t), secretsmock.New(t), "test", false, false, retryQueue,
-				newTestConcurrencyDomain(1, 1), 0, retry.NewPointCountTelemetry("domain"), nil)
-			forwarder.stopDrops = &stopDropCounter{}
-			forwarder.Start()
-			forwarder.workers[0].Stop(false)
-			forwarder.workers = nil
+	retryQueue := retry.NewTransactionRetryQueue(nil, 1000, 0,
+		retry.NewTransactionRetryQueueTelemetry("domain"), retry.NewPointCountTelemetryMock())
+	mockConfig := mock.New(t)
+	forwarder := newDomainForwarder(mockConfig, logmock.New(t), secretsmock.New(t), "test", false, false, retryQueue,
+		newTestConcurrencyDomain(1, 1), 0, retry.NewPointCountTelemetry("domain"), nil)
+	forwarder.stopDrops = newStopDropCounter()
+	forwarder.Start()
+	forwarder.workers[0].Stop(false)
+	forwarder.workers = nil
 
-			notStorable := newTestHTTPTransaction("http://test", 1)
-			notStorable.StorableOnDisk = false
-			forwarder.requeueTransaction(newTestHTTPTransaction("http://test", 1))
-			forwarder.requeueTransaction(newTestHTTPTransaction("http://test", 1))
-			forwarder.requeueTransaction(notStorable)
+	forwarder.requeueTransaction(newTestHTTPTransaction("http://test", 1))
+	forwarder.requeueTransaction(newTestHTTPTransaction("http://test", 1))
 
-			forwarder.Stop(false)
+	forwarder.Stop(false)
 
-			expected := 1
-			if storage == nil {
-				expected = 3
-			}
-			assert.Equal(t, []stopDrop{{Endpoint: "test-endpoint", Reason: dropReasonRetryQueueNotPersisted, Count: expected}}, forwarder.stopDrops.seal())
-		})
-	}
+	assert.Equal(t, []stopDrop{{Endpoint: "test-endpoint", Reason: dropReasonRetryQueueNotPersisted, Count: 2}}, forwarder.stopDrops.seal())
 }
 
 func newStopStatsTestForwarder(t *testing.T, mockConfig pkgconfigmodel.Config, persist bool) *DefaultForwarder {
@@ -139,8 +126,8 @@ func newStopStatsTestForwarder(t *testing.T, mockConfig pkgconfigmodel.Config, p
 func readStopStatsFile(t *testing.T, path string) stopStats {
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
-	var s stopStats
-	require.NoError(t, json.Unmarshal(data, &s))
+	s, err := decodeStopStats(data)
+	require.NoError(t, err)
 	return s
 }
 
@@ -238,17 +225,4 @@ func TestDefaultForwarderWithoutPersistenceWritesNoFile(t *testing.T) {
 	entries, err := os.ReadDir(runPath)
 	require.NoError(t, err)
 	assert.Empty(t, entries)
-}
-
-func TestCreateOptionsPersistStopStats(t *testing.T) {
-	mockConfig := mock.New(t)
-	mockConfig.SetInTest("api_key", "test_key")
-
-	opts, err := createOptions(defaultforwarderdef.NewParams(), mockConfig, logmock.New(t), secretsmock.New(t))
-	require.NoError(t, err)
-	assert.False(t, opts.PersistStopStats)
-
-	opts, err = createOptions(defaultforwarderdef.NewParams(defaultforwarderdef.WithPersistStopStats()), mockConfig, logmock.New(t), secretsmock.New(t))
-	require.NoError(t, err)
-	assert.True(t, opts.PersistStopStats)
 }

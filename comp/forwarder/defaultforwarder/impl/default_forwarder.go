@@ -280,8 +280,8 @@ type DefaultForwarder struct {
 	queueDurationCapacity           *retry.QueueDurationCapacity
 	retryQueueDurationCapacityMutex sync.Mutex
 
-	stopDrops     *stopDropCounter
-	stopStatsPath string // empty unless Options.PersistStopStats is set
+	stopDrops     *stopDropCounter // nil unless stop stats are persisted
+	stopStatsPath string
 }
 
 // NewDefaultForwarder returns a new DefaultForwarder.
@@ -309,7 +309,6 @@ func NewDefaultForwarder(config config.Component, log log.Component, options *Op
 		},
 		agentName:      agentName,
 		localForwarder: nil,
-		stopDrops:      &stopDropCounter{},
 	}
 	if options.PersistStopStats {
 		f.loadStopStats()
@@ -472,7 +471,9 @@ func (f *DefaultForwarder) Stop() {
 
 	start := time.Now()
 	timedOut := false
-	f.stopDrops.reset()
+	if f.stopDrops != nil {
+		f.stopDrops.reset()
+	}
 
 	purgeTimeout := f.config.GetDuration("forwarder_stop_timeout") * time.Second
 	if purgeTimeout > 0 {
@@ -510,33 +511,27 @@ func (f *DefaultForwarder) Stop() {
 
 	f.healthChecker = nil
 	f.domainForwarders = map[string]*domainForwarder{}
-	f.recordStopStats(stopStats{
-		DurationSeconds: time.Since(start).Seconds(),
-		TimedOut:        timedOut,
-		Dropped:         f.stopDrops.seal(),
-	})
-}
-
-// recordStopStats saves s for the next start when persistence is enabled, and
-// reports it right away otherwise.
-func (f *DefaultForwarder) recordStopStats(s stopStats) {
-	if f.stopStatsPath == "" {
-		s.report()
-		return
-	}
-	if err := writeStopStats(f.stopStatsPath, s); err != nil {
-		f.log.Warnf("Could not save forwarder stop telemetry: %v", err)
+	if f.stopDrops != nil {
+		s := stopStats{
+			DurationSeconds: time.Since(start).Seconds(),
+			TimedOut:        timedOut,
+			Dropped:         f.stopDrops.seal(),
+		}
+		if err := writeStopStats(f.stopStatsPath, s); err != nil {
+			f.log.Warnf("Could not save forwarder stop telemetry: %v", err)
+		}
 	}
 }
 
 // loadStopStats reports the stats saved by the previous Stop, if any, and
-// enables saving them at the next Stop.
+// enables counting and saving them at the next Stop.
 func (f *DefaultForwarder) loadStopStats() {
 	runPath := f.config.GetString("run_path")
 	if runPath == "" {
 		return
 	}
 	f.stopStatsPath = filepath.Join(runPath, stopStatsFileName)
+	f.stopDrops = newStopDropCounter()
 	s, ok, err := readStopStats(f.stopStatsPath)
 	if err != nil {
 		f.log.Warnf("Ignoring forwarder stop telemetry from the previous run: %v", err)
