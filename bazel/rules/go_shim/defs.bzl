@@ -16,7 +16,6 @@ _GO_TOOLCHAIN = "@rules_go//go:toolchain"
 def _impl(ctx):
     sdk = ctx.toolchains[_GO_TOOLCHAIN].sdk
     go_dir = paths.dirname(sdk.go.short_path)
-    goroot = paths.dirname(sdk.root_file.short_path)
     is_windows = ctx.target_platform_has_constraint(ctx.attr._windows_constraint[platform_common.ConstraintValueInfo])
     template = ctx.file._template_bat if is_windows else ctx.file._template_sh
     tool = ctx.executable.tool.short_path
@@ -26,7 +25,6 @@ def _impl(ctx):
         output = wrapper,
         substitutions = {
             "{{go_dir}}": go_dir.replace("/", "\\") if is_windows else go_dir,
-            "{{goroot}}": goroot.replace("/", "\\") if is_windows else goroot,
             "{{tool}}": tool.replace("/", "\\") if is_windows else tool,
         },
         template = template,
