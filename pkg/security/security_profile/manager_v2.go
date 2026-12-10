@@ -1379,6 +1379,13 @@ func (m *ManagerV2) onEventTagsResolved(event *model.Event) {
 	}
 }
 
+func profileStatusTag(enabled bool) string {
+	if enabled {
+		return "status:enabled"
+	}
+	return "status:disabled"
+}
+
 func (m *ManagerV2) SendStats() error {
 	// Tag resolution gauges
 	if err := m.statsdClient.Gauge(metrics.MetricSecurityProfileV2TagResolutionEventsQueued, float64(m.queueSize.Load()), []string{}, 1.0); err != nil {
@@ -1402,6 +1409,7 @@ func (m *ManagerV2) SendStats() error {
 		selector   cgroupModel.WorkloadSelector
 		prof       *profile.Profile
 		shortImage string
+		enabled    bool
 	}
 
 	m.profilesLock.Lock()
@@ -1417,22 +1425,15 @@ func (m *ManagerV2) SendStats() error {
 		}
 	}
 
-	// Read the short images outside profilesLock: ShortImage takes the profile lock.
-	// Disabled profiles are also broken out per image and tag.
+	// Read the short images and status outside profilesLock: both take the profile lock.
 	for i := range tracked {
 		tp := &tracked[i]
 		tp.shortImage = tp.prof.ShortImage()
+		tp.enabled = tp.prof.IsEnabled()
 		if err := m.statsdClient.Gauge(metrics.MetricSecurityProfileProfiles, 1, metrics.WithProfileShortImage([]string{
 			"profile_image_name:" + tp.selector.Image,
-		}, tp.shortImage), 1.0); err != nil {
-			return err
-		}
-		if tp.prof.IsEnabled() {
-			continue
-		}
-		if err := m.statsdClient.Gauge(metrics.MetricSecurityProfileV2DisabledProfiles, 1, metrics.WithProfileShortImage([]string{
-			"profile_image_name:" + tp.selector.Image,
 			"profile_image_tag:" + tp.selector.Tag,
+			profileStatusTag(tp.enabled),
 		}, tp.shortImage), 1.0); err != nil {
 			return err
 		}
