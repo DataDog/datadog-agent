@@ -58,7 +58,13 @@ message PrivateActionTask {
 message SystemInputs {
   oneof input {
     RemoteAction remote_action = 1;
+    ManagedScript managed_script = 2;
   }
+}
+
+message ManagedScript {
+  // When true, a package that declares outputSchema returns {result, exitCode, stderr, durationMillis}.
+  bool structured_output = 1 [json_name = "structured_output"];
 }
 
 message RemoteAction {

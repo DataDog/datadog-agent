@@ -433,6 +433,7 @@ type SystemInputs struct {
 	// Types that are valid to be assigned to Input:
 	//
 	//	*SystemInputs_RemoteAction
+	//	*SystemInputs_ManagedScript
 	Input         isSystemInputs_Input `protobuf_oneof:"input"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -484,6 +485,15 @@ func (x *SystemInputs) GetRemoteAction() *RemoteAction {
 	return nil
 }
 
+func (x *SystemInputs) GetManagedScript() *ManagedScript {
+	if x != nil {
+		if x, ok := x.Input.(*SystemInputs_ManagedScript); ok {
+			return x.ManagedScript
+		}
+	}
+	return nil
+}
+
 type isSystemInputs_Input interface {
 	isSystemInputs_Input()
 }
@@ -492,7 +502,58 @@ type SystemInputs_RemoteAction struct {
 	RemoteAction *RemoteAction `protobuf:"bytes,1,opt,name=remote_action,json=remoteAction,proto3,oneof"`
 }
 
+type SystemInputs_ManagedScript struct {
+	ManagedScript *ManagedScript `protobuf:"bytes,2,opt,name=managed_script,json=managedScript,proto3,oneof"`
+}
+
 func (*SystemInputs_RemoteAction) isSystemInputs_Input() {}
+
+func (*SystemInputs_ManagedScript) isSystemInputs_Input() {}
+
+type ManagedScript struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// When true, a package that declares outputSchema returns {result, exitCode, stderr, durationMillis}.
+	StructuredOutput bool `protobuf:"varint,1,opt,name=structured_output,proto3" json:"structured_output,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *ManagedScript) Reset() {
+	*x = ManagedScript{}
+	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ManagedScript) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ManagedScript) ProtoMessage() {}
+
+func (x *ManagedScript) ProtoReflect() protoreflect.Message {
+	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ManagedScript.ProtoReflect.Descriptor instead.
+func (*ManagedScript) Descriptor() ([]byte, []int) {
+	return file_datadog_privateactionrunner_private_actions_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *ManagedScript) GetStructuredOutput() bool {
+	if x != nil {
+		return x.StructuredOutput
+	}
+	return false
+}
 
 type RemoteAction struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -510,7 +571,7 @@ type RemoteAction struct {
 
 func (x *RemoteAction) Reset() {
 	*x = RemoteAction{}
-	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[4]
+	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -522,7 +583,7 @@ func (x *RemoteAction) String() string {
 func (*RemoteAction) ProtoMessage() {}
 
 func (x *RemoteAction) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[4]
+	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -535,7 +596,7 @@ func (x *RemoteAction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoteAction.ProtoReflect.Descriptor instead.
 func (*RemoteAction) Descriptor() ([]byte, []int) {
-	return file_datadog_privateactionrunner_private_actions_proto_rawDescGZIP(), []int{4}
+	return file_datadog_privateactionrunner_private_actions_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *RemoteAction) GetAllowedCommands() []string {
@@ -573,7 +634,7 @@ type ConnectionInfo struct {
 
 func (x *ConnectionInfo) Reset() {
 	*x = ConnectionInfo{}
-	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[5]
+	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -585,7 +646,7 @@ func (x *ConnectionInfo) String() string {
 func (*ConnectionInfo) ProtoMessage() {}
 
 func (x *ConnectionInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[5]
+	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -598,7 +659,7 @@ func (x *ConnectionInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectionInfo.ProtoReflect.Descriptor instead.
 func (*ConnectionInfo) Descriptor() ([]byte, []int) {
-	return file_datadog_privateactionrunner_private_actions_proto_rawDescGZIP(), []int{5}
+	return file_datadog_privateactionrunner_private_actions_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ConnectionInfo) GetConnectionId() string {
@@ -650,7 +711,7 @@ type ConnectionTokenV2 struct {
 
 func (x *ConnectionTokenV2) Reset() {
 	*x = ConnectionTokenV2{}
-	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[6]
+	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -662,7 +723,7 @@ func (x *ConnectionTokenV2) String() string {
 func (*ConnectionTokenV2) ProtoMessage() {}
 
 func (x *ConnectionTokenV2) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[6]
+	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -675,7 +736,7 @@ func (x *ConnectionTokenV2) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectionTokenV2.ProtoReflect.Descriptor instead.
 func (*ConnectionTokenV2) Descriptor() ([]byte, []int) {
-	return file_datadog_privateactionrunner_private_actions_proto_rawDescGZIP(), []int{6}
+	return file_datadog_privateactionrunner_private_actions_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ConnectionTokenV2) GetNameSegments() []string {
@@ -747,7 +808,7 @@ type ConnectionToken struct {
 
 func (x *ConnectionToken) Reset() {
 	*x = ConnectionToken{}
-	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[7]
+	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -759,7 +820,7 @@ func (x *ConnectionToken) String() string {
 func (*ConnectionToken) ProtoMessage() {}
 
 func (x *ConnectionToken) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[7]
+	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -772,7 +833,7 @@ func (x *ConnectionToken) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectionToken.ProtoReflect.Descriptor instead.
 func (*ConnectionToken) Descriptor() ([]byte, []int) {
-	return file_datadog_privateactionrunner_private_actions_proto_rawDescGZIP(), []int{7}
+	return file_datadog_privateactionrunner_private_actions_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ConnectionToken) GetNameSegments() []string {
@@ -847,7 +908,7 @@ type ConnectionTokenV2_PlainText struct {
 
 func (x *ConnectionTokenV2_PlainText) Reset() {
 	*x = ConnectionTokenV2_PlainText{}
-	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[9]
+	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -859,7 +920,7 @@ func (x *ConnectionTokenV2_PlainText) String() string {
 func (*ConnectionTokenV2_PlainText) ProtoMessage() {}
 
 func (x *ConnectionTokenV2_PlainText) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[9]
+	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -872,7 +933,7 @@ func (x *ConnectionTokenV2_PlainText) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectionTokenV2_PlainText.ProtoReflect.Descriptor instead.
 func (*ConnectionTokenV2_PlainText) Descriptor() ([]byte, []int) {
-	return file_datadog_privateactionrunner_private_actions_proto_rawDescGZIP(), []int{6, 0}
+	return file_datadog_privateactionrunner_private_actions_proto_rawDescGZIP(), []int{7, 0}
 }
 
 func (x *ConnectionTokenV2_PlainText) GetValue() string {
@@ -892,7 +953,7 @@ type ConnectionTokenV2_RunnerCredential struct {
 
 func (x *ConnectionTokenV2_RunnerCredential) Reset() {
 	*x = ConnectionTokenV2_RunnerCredential{}
-	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[10]
+	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -904,7 +965,7 @@ func (x *ConnectionTokenV2_RunnerCredential) String() string {
 func (*ConnectionTokenV2_RunnerCredential) ProtoMessage() {}
 
 func (x *ConnectionTokenV2_RunnerCredential) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[10]
+	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -917,7 +978,7 @@ func (x *ConnectionTokenV2_RunnerCredential) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use ConnectionTokenV2_RunnerCredential.ProtoReflect.Descriptor instead.
 func (*ConnectionTokenV2_RunnerCredential) Descriptor() ([]byte, []int) {
-	return file_datadog_privateactionrunner_private_actions_proto_rawDescGZIP(), []int{6, 1}
+	return file_datadog_privateactionrunner_private_actions_proto_rawDescGZIP(), []int{7, 1}
 }
 
 func (x *ConnectionTokenV2_RunnerCredential) GetKey() string {
@@ -936,7 +997,7 @@ type ConnectionToken_PlainText struct {
 
 func (x *ConnectionToken_PlainText) Reset() {
 	*x = ConnectionToken_PlainText{}
-	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[11]
+	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -948,7 +1009,7 @@ func (x *ConnectionToken_PlainText) String() string {
 func (*ConnectionToken_PlainText) ProtoMessage() {}
 
 func (x *ConnectionToken_PlainText) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[11]
+	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -961,7 +1022,7 @@ func (x *ConnectionToken_PlainText) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectionToken_PlainText.ProtoReflect.Descriptor instead.
 func (*ConnectionToken_PlainText) Descriptor() ([]byte, []int) {
-	return file_datadog_privateactionrunner_private_actions_proto_rawDescGZIP(), []int{7, 0}
+	return file_datadog_privateactionrunner_private_actions_proto_rawDescGZIP(), []int{8, 0}
 }
 
 func (x *ConnectionToken_PlainText) GetValue() string {
@@ -980,7 +1041,7 @@ type ConnectionToken_FileSecret struct {
 
 func (x *ConnectionToken_FileSecret) Reset() {
 	*x = ConnectionToken_FileSecret{}
-	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[12]
+	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -992,7 +1053,7 @@ func (x *ConnectionToken_FileSecret) String() string {
 func (*ConnectionToken_FileSecret) ProtoMessage() {}
 
 func (x *ConnectionToken_FileSecret) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[12]
+	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1005,7 +1066,7 @@ func (x *ConnectionToken_FileSecret) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectionToken_FileSecret.ProtoReflect.Descriptor instead.
 func (*ConnectionToken_FileSecret) Descriptor() ([]byte, []int) {
-	return file_datadog_privateactionrunner_private_actions_proto_rawDescGZIP(), []int{7, 1}
+	return file_datadog_privateactionrunner_private_actions_proto_rawDescGZIP(), []int{8, 1}
 }
 
 func (x *ConnectionToken_FileSecret) GetPath() string {
@@ -1024,7 +1085,7 @@ type ConnectionToken_YamlFile struct {
 
 func (x *ConnectionToken_YamlFile) Reset() {
 	*x = ConnectionToken_YamlFile{}
-	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[13]
+	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1036,7 +1097,7 @@ func (x *ConnectionToken_YamlFile) String() string {
 func (*ConnectionToken_YamlFile) ProtoMessage() {}
 
 func (x *ConnectionToken_YamlFile) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[13]
+	mi := &file_datadog_privateactionrunner_private_actions_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1049,7 +1110,7 @@ func (x *ConnectionToken_YamlFile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectionToken_YamlFile.ProtoReflect.Descriptor instead.
 func (*ConnectionToken_YamlFile) Descriptor() ([]byte, []int) {
-	return file_datadog_privateactionrunner_private_actions_proto_rawDescGZIP(), []int{7, 2}
+	return file_datadog_privateactionrunner_private_actions_proto_rawDescGZIP(), []int{8, 2}
 }
 
 func (x *ConnectionToken_YamlFile) GetPath() string {
@@ -1089,10 +1150,13 @@ const file_datadog_privateactionrunner_private_actions_proto_rawDesc = "" +
 	"\x06client\x18\f \x01(\x0e21.datadog.privateactionrunner.actionsclient.ClientR\x06client\x12]\n" +
 	"\rsystem_inputs\x18\r \x01(\v28.datadog.privateactionrunner.privateactions.SystemInputsR\fsystemInputs\x12#\n" +
 	"\rexecution_fqn\x18\x0e \x01(\tR\fexecutionFqnJ\x04\b\a\x10\bJ\x04\b\b\x10\tJ\x04\b\t\x10\n" +
-	"\"x\n" +
+	"\"\xdc\x01\n" +
 	"\fSystemInputs\x12_\n" +
-	"\rremote_action\x18\x01 \x01(\v28.datadog.privateactionrunner.privateactions.RemoteActionH\x00R\fremoteActionB\a\n" +
-	"\x05input\"\xb5\x02\n" +
+	"\rremote_action\x18\x01 \x01(\v28.datadog.privateactionrunner.privateactions.RemoteActionH\x00R\fremoteAction\x12b\n" +
+	"\x0emanaged_script\x18\x02 \x01(\v29.datadog.privateactionrunner.privateactions.ManagedScriptH\x00R\rmanagedScriptB\a\n" +
+	"\x05input\"=\n" +
+	"\rManagedScript\x12,\n" +
+	"\x11structured_output\x18\x01 \x01(\bR\x11structured_output\"\xb5\x02\n" +
 	"\fRemoteAction\x12)\n" +
 	"\x10allowed_commands\x18\x01 \x03(\tR\x0fallowedCommands\x12#\n" +
 	"\rallowed_paths\x18\x02 \x03(\tR\fallowedPaths\x12v\n" +
@@ -1162,7 +1226,7 @@ func file_datadog_privateactionrunner_private_actions_proto_rawDescGZIP() []byte
 }
 
 var file_datadog_privateactionrunner_private_actions_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_datadog_privateactionrunner_private_actions_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_datadog_privateactionrunner_private_actions_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_datadog_privateactionrunner_private_actions_proto_goTypes = []any{
 	(KeyType)(0),                               // 0: datadog.privateactionrunner.privateactions.KeyType
 	(HashType)(0),                              // 1: datadog.privateactionrunner.privateactions.HashType
@@ -1171,47 +1235,49 @@ var file_datadog_privateactionrunner_private_actions_proto_goTypes = []any{
 	(*Signature)(nil),                          // 4: datadog.privateactionrunner.privateactions.Signature
 	(*PrivateActionTask)(nil),                  // 5: datadog.privateactionrunner.privateactions.PrivateActionTask
 	(*SystemInputs)(nil),                       // 6: datadog.privateactionrunner.privateactions.SystemInputs
-	(*RemoteAction)(nil),                       // 7: datadog.privateactionrunner.privateactions.RemoteAction
-	(*ConnectionInfo)(nil),                     // 8: datadog.privateactionrunner.privateactions.ConnectionInfo
-	(*ConnectionTokenV2)(nil),                  // 9: datadog.privateactionrunner.privateactions.ConnectionTokenV2
-	(*ConnectionToken)(nil),                    // 10: datadog.privateactionrunner.privateactions.ConnectionToken
-	nil,                                        // 11: datadog.privateactionrunner.privateactions.RemoteAction.SystemServicesEntry
-	(*ConnectionTokenV2_PlainText)(nil),        // 12: datadog.privateactionrunner.privateactions.ConnectionTokenV2.PlainText
-	(*ConnectionTokenV2_RunnerCredential)(nil), // 13: datadog.privateactionrunner.privateactions.ConnectionTokenV2.RunnerCredential
-	(*ConnectionToken_PlainText)(nil),          // 14: datadog.privateactionrunner.privateactions.ConnectionToken.PlainText
-	(*ConnectionToken_FileSecret)(nil),         // 15: datadog.privateactionrunner.privateactions.ConnectionToken.FileSecret
-	(*ConnectionToken_YamlFile)(nil),           // 16: datadog.privateactionrunner.privateactions.ConnectionToken.YamlFile
-	(*timestamppb.Timestamp)(nil),              // 17: google.protobuf.Timestamp
-	(*structpb.Struct)(nil),                    // 18: google.protobuf.Struct
-	(actionsclient.Client)(0),                  // 19: datadog.privateactionrunner.actionsclient.Client
-	(*structpb.ListValue)(nil),                 // 20: google.protobuf.ListValue
+	(*ManagedScript)(nil),                      // 7: datadog.privateactionrunner.privateactions.ManagedScript
+	(*RemoteAction)(nil),                       // 8: datadog.privateactionrunner.privateactions.RemoteAction
+	(*ConnectionInfo)(nil),                     // 9: datadog.privateactionrunner.privateactions.ConnectionInfo
+	(*ConnectionTokenV2)(nil),                  // 10: datadog.privateactionrunner.privateactions.ConnectionTokenV2
+	(*ConnectionToken)(nil),                    // 11: datadog.privateactionrunner.privateactions.ConnectionToken
+	nil,                                        // 12: datadog.privateactionrunner.privateactions.RemoteAction.SystemServicesEntry
+	(*ConnectionTokenV2_PlainText)(nil),        // 13: datadog.privateactionrunner.privateactions.ConnectionTokenV2.PlainText
+	(*ConnectionTokenV2_RunnerCredential)(nil), // 14: datadog.privateactionrunner.privateactions.ConnectionTokenV2.RunnerCredential
+	(*ConnectionToken_PlainText)(nil),          // 15: datadog.privateactionrunner.privateactions.ConnectionToken.PlainText
+	(*ConnectionToken_FileSecret)(nil),         // 16: datadog.privateactionrunner.privateactions.ConnectionToken.FileSecret
+	(*ConnectionToken_YamlFile)(nil),           // 17: datadog.privateactionrunner.privateactions.ConnectionToken.YamlFile
+	(*timestamppb.Timestamp)(nil),              // 18: google.protobuf.Timestamp
+	(*structpb.Struct)(nil),                    // 19: google.protobuf.Struct
+	(actionsclient.Client)(0),                  // 20: datadog.privateactionrunner.actionsclient.Client
+	(*structpb.ListValue)(nil),                 // 21: google.protobuf.ListValue
 }
 var file_datadog_privateactionrunner_private_actions_proto_depIdxs = []int32{
 	1,  // 0: datadog.privateactionrunner.privateactions.RemoteConfigSignatureEnvelope.hash_type:type_name -> datadog.privateactionrunner.privateactions.HashType
-	17, // 1: datadog.privateactionrunner.privateactions.RemoteConfigSignatureEnvelope.expiration_time:type_name -> google.protobuf.Timestamp
+	18, // 1: datadog.privateactionrunner.privateactions.RemoteConfigSignatureEnvelope.expiration_time:type_name -> google.protobuf.Timestamp
 	4,  // 2: datadog.privateactionrunner.privateactions.RemoteConfigSignatureEnvelope.signatures:type_name -> datadog.privateactionrunner.privateactions.Signature
 	0,  // 3: datadog.privateactionrunner.privateactions.Signature.key_type:type_name -> datadog.privateactionrunner.privateactions.KeyType
-	18, // 4: datadog.privateactionrunner.privateactions.PrivateActionTask.inputs:type_name -> google.protobuf.Struct
-	8,  // 5: datadog.privateactionrunner.privateactions.PrivateActionTask.connection_info:type_name -> datadog.privateactionrunner.privateactions.ConnectionInfo
-	17, // 6: datadog.privateactionrunner.privateactions.PrivateActionTask.expiration_time:type_name -> google.protobuf.Timestamp
-	19, // 7: datadog.privateactionrunner.privateactions.PrivateActionTask.client:type_name -> datadog.privateactionrunner.actionsclient.Client
+	19, // 4: datadog.privateactionrunner.privateactions.PrivateActionTask.inputs:type_name -> google.protobuf.Struct
+	9,  // 5: datadog.privateactionrunner.privateactions.PrivateActionTask.connection_info:type_name -> datadog.privateactionrunner.privateactions.ConnectionInfo
+	18, // 6: datadog.privateactionrunner.privateactions.PrivateActionTask.expiration_time:type_name -> google.protobuf.Timestamp
+	20, // 7: datadog.privateactionrunner.privateactions.PrivateActionTask.client:type_name -> datadog.privateactionrunner.actionsclient.Client
 	6,  // 8: datadog.privateactionrunner.privateactions.PrivateActionTask.system_inputs:type_name -> datadog.privateactionrunner.privateactions.SystemInputs
-	7,  // 9: datadog.privateactionrunner.privateactions.SystemInputs.remote_action:type_name -> datadog.privateactionrunner.privateactions.RemoteAction
-	11, // 10: datadog.privateactionrunner.privateactions.RemoteAction.system_services:type_name -> datadog.privateactionrunner.privateactions.RemoteAction.SystemServicesEntry
-	10, // 11: datadog.privateactionrunner.privateactions.ConnectionInfo.tokens:type_name -> datadog.privateactionrunner.privateactions.ConnectionToken
-	2,  // 12: datadog.privateactionrunner.privateactions.ConnectionInfo.credentials_type:type_name -> datadog.privateactionrunner.privateactions.CredentialsType
-	9,  // 13: datadog.privateactionrunner.privateactions.ConnectionInfo.tokens_v2:type_name -> datadog.privateactionrunner.privateactions.ConnectionTokenV2
-	12, // 14: datadog.privateactionrunner.privateactions.ConnectionTokenV2.plain_text:type_name -> datadog.privateactionrunner.privateactions.ConnectionTokenV2.PlainText
-	13, // 15: datadog.privateactionrunner.privateactions.ConnectionTokenV2.runner_credential:type_name -> datadog.privateactionrunner.privateactions.ConnectionTokenV2.RunnerCredential
-	14, // 16: datadog.privateactionrunner.privateactions.ConnectionToken.plain_text:type_name -> datadog.privateactionrunner.privateactions.ConnectionToken.PlainText
-	15, // 17: datadog.privateactionrunner.privateactions.ConnectionToken.file_secret:type_name -> datadog.privateactionrunner.privateactions.ConnectionToken.FileSecret
-	16, // 18: datadog.privateactionrunner.privateactions.ConnectionToken.yaml_file:type_name -> datadog.privateactionrunner.privateactions.ConnectionToken.YamlFile
-	20, // 19: datadog.privateactionrunner.privateactions.RemoteAction.SystemServicesEntry.value:type_name -> google.protobuf.ListValue
-	20, // [20:20] is the sub-list for method output_type
-	20, // [20:20] is the sub-list for method input_type
-	20, // [20:20] is the sub-list for extension type_name
-	20, // [20:20] is the sub-list for extension extendee
-	0,  // [0:20] is the sub-list for field type_name
+	8,  // 9: datadog.privateactionrunner.privateactions.SystemInputs.remote_action:type_name -> datadog.privateactionrunner.privateactions.RemoteAction
+	7,  // 10: datadog.privateactionrunner.privateactions.SystemInputs.managed_script:type_name -> datadog.privateactionrunner.privateactions.ManagedScript
+	12, // 11: datadog.privateactionrunner.privateactions.RemoteAction.system_services:type_name -> datadog.privateactionrunner.privateactions.RemoteAction.SystemServicesEntry
+	11, // 12: datadog.privateactionrunner.privateactions.ConnectionInfo.tokens:type_name -> datadog.privateactionrunner.privateactions.ConnectionToken
+	2,  // 13: datadog.privateactionrunner.privateactions.ConnectionInfo.credentials_type:type_name -> datadog.privateactionrunner.privateactions.CredentialsType
+	10, // 14: datadog.privateactionrunner.privateactions.ConnectionInfo.tokens_v2:type_name -> datadog.privateactionrunner.privateactions.ConnectionTokenV2
+	13, // 15: datadog.privateactionrunner.privateactions.ConnectionTokenV2.plain_text:type_name -> datadog.privateactionrunner.privateactions.ConnectionTokenV2.PlainText
+	14, // 16: datadog.privateactionrunner.privateactions.ConnectionTokenV2.runner_credential:type_name -> datadog.privateactionrunner.privateactions.ConnectionTokenV2.RunnerCredential
+	15, // 17: datadog.privateactionrunner.privateactions.ConnectionToken.plain_text:type_name -> datadog.privateactionrunner.privateactions.ConnectionToken.PlainText
+	16, // 18: datadog.privateactionrunner.privateactions.ConnectionToken.file_secret:type_name -> datadog.privateactionrunner.privateactions.ConnectionToken.FileSecret
+	17, // 19: datadog.privateactionrunner.privateactions.ConnectionToken.yaml_file:type_name -> datadog.privateactionrunner.privateactions.ConnectionToken.YamlFile
+	21, // 20: datadog.privateactionrunner.privateactions.RemoteAction.SystemServicesEntry.value:type_name -> google.protobuf.ListValue
+	21, // [21:21] is the sub-list for method output_type
+	21, // [21:21] is the sub-list for method input_type
+	21, // [21:21] is the sub-list for extension type_name
+	21, // [21:21] is the sub-list for extension extendee
+	0,  // [0:21] is the sub-list for field type_name
 }
 
 func init() { file_datadog_privateactionrunner_private_actions_proto_init() }
@@ -1221,12 +1287,13 @@ func file_datadog_privateactionrunner_private_actions_proto_init() {
 	}
 	file_datadog_privateactionrunner_private_actions_proto_msgTypes[3].OneofWrappers = []any{
 		(*SystemInputs_RemoteAction)(nil),
+		(*SystemInputs_ManagedScript)(nil),
 	}
-	file_datadog_privateactionrunner_private_actions_proto_msgTypes[6].OneofWrappers = []any{
+	file_datadog_privateactionrunner_private_actions_proto_msgTypes[7].OneofWrappers = []any{
 		(*ConnectionTokenV2_PlainText_)(nil),
 		(*ConnectionTokenV2_RunnerCredential_)(nil),
 	}
-	file_datadog_privateactionrunner_private_actions_proto_msgTypes[7].OneofWrappers = []any{
+	file_datadog_privateactionrunner_private_actions_proto_msgTypes[8].OneofWrappers = []any{
 		(*ConnectionToken_PlainText_)(nil),
 		(*ConnectionToken_FileSecret_)(nil),
 		(*ConnectionToken_YamlFile_)(nil),
@@ -1237,7 +1304,7 @@ func file_datadog_privateactionrunner_private_actions_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_datadog_privateactionrunner_private_actions_proto_rawDesc), len(file_datadog_privateactionrunner_private_actions_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   14,
+			NumMessages:   15,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
