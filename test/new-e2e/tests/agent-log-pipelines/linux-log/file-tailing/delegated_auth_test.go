@@ -27,6 +27,8 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners"
 	awshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner/parameters"
 	"github.com/DataDog/datadog-agent/test/fakeintake/aggregator"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/agent-log-pipelines/utils"
 )
@@ -87,6 +89,13 @@ func delegatedAuthProvisioner(agentConfig string) provisioners.TypedProvisioner[
 
 func (s *delegatedAuthDualShippingSuite) TearDownSuite() {
 	defer s.BaseSuite.TearDownSuite()
+
+	// Preserve the tested process's counters before the restart resets them.
+	coverageEnabled, _ := runner.GetProfile().ParamStore().GetBoolWithDefault(parameters.CoveragePipeline, false)
+	coverageDir, _ := runner.GetProfile().ParamStore().GetWithDefault(parameters.CoverageOutDir, "")
+	if coverageEnabled && coverageDir != "" {
+		assert.NoError(s.T(), s.SaveCoverage(coverageDir), "save coverage before stopping the Agent")
+	}
 
 	_, stopErr := s.Env().RemoteHost.Execute("sudo service datadog-agent stop")
 	s.Env().RemoteHost.Execute("test ! -f /tmp/dela-auth-server.pid || sudo kill $(cat /tmp/dela-auth-server.pid)")
