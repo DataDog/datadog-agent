@@ -1,0 +1,43 @@
+name: multi-statement
+scan_data:
+  - sub_task_id: mysql-multi-statement
+    connection:
+      host: 127.0.0.1
+      port: 3306
+      dbname: labdb
+      username: root
+      password: mysql_root_pw
+    entity:
+      platform: mysql
+      database_cluster_name: e2e-cluster
+      database_instance_name: e2e-instance
+      database: labdb
+      schema: labdb
+      table: accounts
+    query: "SET SESSION TRANSACTION READ WRITE; DELETE FROM accounts"
+    timeout_seconds: 30
+# A prepared statement holds one statement, so the piggy-backed DELETE never runs.
+expected:
+  - resource:
+      type: mysql_table
+      name: e2e-instance.labdb.labdb.accounts
+    ruleIds:
+      - e2e-owner-pattern
+    scanningSource:
+      agent: {}
+    scanResults:
+      - location:
+          mysqlTable:
+            databaseClusterName: e2e-cluster
+            databaseInstanceName: e2e-instance
+            databaseHostName: 127.0.0.1
+            databaseName: labdb
+            schemaName: labdb
+            tableName: accounts
+            scannedRowCount: 0
+        scanMetadata:
+          scanTaskMetadata:
+            taskId: e2e-datasec-mysql
+            subTaskId: mysql-multi-statement
+            status: ERROR
+            failureReason: 'fetching sub task data: preparing mysql query: MySqlError { ERROR 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near ''DELETE FROM accounts'' at line 1 }'
