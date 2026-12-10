@@ -193,7 +193,7 @@ func (ts *TagStats) publishAndReset(statsd statsd.ClientInterface, sendAllStats 
 		count := counter.Swap(0)
 		if count > 0 {
 			_ = statsd.Count("datadog.trace_agent.normalizer.spans_malformed",
-				counter.Swap(0), append(tags, "reason:"+reason), 1)
+				count, append(tags, "reason:"+reason), 1)
 		}
 	}
 
