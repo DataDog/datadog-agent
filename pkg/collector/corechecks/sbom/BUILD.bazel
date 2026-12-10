@@ -33,7 +33,6 @@ go_library(
             "//pkg/sbom/bomconvert",
             "//pkg/sbom/collectors",
             "//pkg/sbom/collectors/host",
-            "//pkg/sbom/collectors/procfs",
             "//pkg/sbom/scanner",
             "//pkg/sbom/telemetry",
             "//pkg/util/aggregatingqueue",
@@ -576,7 +575,7 @@ go_library(
             "@org_golang_google_protobuf//types/known/timestamppb",
         ],
         "//conditions:default": [],
-    }),
+    }),  # keep: procfs pulls in containerd, which doesn't build for AIX
 )
 
 dd_agent_go_test(
