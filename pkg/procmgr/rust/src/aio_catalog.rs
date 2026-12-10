@@ -653,7 +653,7 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
             .unwrap_or_else(|| panic!("missing line: {needle}"))
     };
     let mapfile_line =
-        r#"mapfile -d '' inits < <(printf '%s\0' "$cont_init_dir"/* | LC_ALL=C sort -z)"#;
+        r#"mapfile -d '' inits < <(printf '%s\0' /etc/cont-init.d/* | LC_ALL=C sort -z)"#;
     let lc_all: Vec<_> = code_lines
         .iter()
         .copied()
@@ -688,10 +688,7 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         r#"trap 'trap "" TERM INT; if [[ -n "$cleanup_dir" ]]; then remove_tree "$cleanup_dir" 2>/dev/null || true; fi' EXIT"#,
         "copy_dir=",
         r#"for parent in "${TMPDIR:-/tmp}" /var/run/s6 /opt/datadog-agent/run; do"#,
-        r#"cont_init_dir="${DD_PM_CONT_INIT_DIR:-/etc/cont-init.d}""#,
-        r#"if [[ -n "${DD_PM_CONT_INIT_DIR:-}" && ! -d "$cont_init_dir" ]]; then"#,
-        r#"echo "DD_PM_CONT_INIT_DIR is not a directory: $cont_init_dir" >&2"#,
-        r#"echo "cannot stage $cont_init_dir: no writable executable directory in ${TMPDIR:-/tmp}, /var/run/s6, or /opt/datadog-agent/run" >&2"#,
+        r#"echo "cannot stage /etc/cont-init.d: no writable executable directory in ${TMPDIR:-/tmp}, /var/run/s6, or /opt/datadog-agent/run" >&2"#,
         r#"printf '===== STAGING cont-init in %s =====\n' "$copy_dir""#,
         mapfile_line,
         r#"wait "$!""#,
@@ -902,8 +899,20 @@ fn procmgr_all_in_one_entrypoint_cleans_up_staging_on_failing_hook() {
     fs::create_dir(&staging_parent).expect("create staging parent");
     fs::create_dir(&cont_init_dir).expect("create cont-init.d");
 
+    // The shipped script reads /etc/cont-init.d. Run a copy that reads the temp hook directory
+    // instead. Only that one glob changes, so the rest of the script runs as shipped.
+    let shipped_glob = "printf '%s\\0' /etc/cont-init.d/*";
+    assert_eq!(
+        ENTRYPOINT_PROCMGR_ALL_IN_ONE.matches(shipped_glob).count(),
+        1,
+        "the hook glob must appear exactly once for the test to redirect it"
+    );
+    // The directory reaches bash through an environment variable, so no path text is spliced
+    // into the script, whatever characters TMPDIR contains.
+    let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE
+        .replace(shipped_glob, "printf '%s\\0' \"$TEST_CONT_INIT_DIR\"/*");
     let entrypoint = root.path().join("procmgr-all-in-one");
-    fs::write(&entrypoint, ENTRYPOINT_PROCMGR_ALL_IN_ONE).expect("write entrypoint");
+    fs::write(&entrypoint, script).expect("write entrypoint");
 
     // Non-executable on purpose: the entrypoint must stage an executable copy before running it.
     let hook = cont_init_dir.join("90-fail");
@@ -914,7 +923,7 @@ fn procmgr_all_in_one_entrypoint_cleans_up_staging_on_failing_hook() {
         .env_remove("BASH_ENV")
         .env_remove("ENV")
         .env("TMPDIR", &staging_parent)
-        .env("DD_PM_CONT_INIT_DIR", &cont_init_dir)
+        .env("TEST_CONT_INIT_DIR", &cont_init_dir)
         .output()
         .expect("run procmgr-all-in-one");
 
