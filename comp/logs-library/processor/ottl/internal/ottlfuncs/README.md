@@ -8,6 +8,9 @@ are preserved; the upstream license is included in `LICENSE`. The canonical pack
 the Agent context exposes JSON/body values and cannot return those wrappers.
 Native JSON and pcommon container handling is retained.
 
+`func_replace_match.go` checks the target before evaluating a dynamic glob so
+missing and non-string targets remain no-ops even when the glob is invalid.
+
 The Agent registers 13 converters and three masking editors. Importing even one
 factory from the upstream `ottlfuncs` package brings in initialization code and
 data from unrelated XML, grok, and user-agent parsers. A reduced registry alone
@@ -29,7 +32,7 @@ When changing the OTTL dependency version:
 1. Compare each `func_*.go` and `regex_helpers.go` here with the corresponding
    upstream file at the selected module version. Recopy upstream changes,
    removing the canonical package import comment and retaining the documented
-   Agent-context adaptations in `IsList` and `Len`. Update `LICENSE`.
+   Agent adaptations above. Update `LICENSE`.
 2. Update the version in this file.
 3. Run `TestOTTLFunctionsMatchUpstream` with the logs runtime package's normal
    tests. It compares compilation, evaluation, errors, and masking output with

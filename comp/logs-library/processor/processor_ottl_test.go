@@ -263,6 +263,9 @@ func TestOTTLMaskProcessingErrors(t *testing.T) {
 		{"invalid UTF-8 is replaced, not dropped", `set(attributes["m"], "***")`, "{\"n\":\"caf\xe9\",\"m\":\"s\"}", "{\"n\":\"caf\uFFFD\",\"m\":\"***\"}", true, true, ""},
 		{"raw body masks", `replace_pattern(body, "secret", "***")`, "secret text", "*** text", true, true, ""},
 		{"no match", `replace_pattern(attributes["message"], "secret", "***")`, ` { "message": "safe" } `, ` { "message": "safe" } `, true, false, ""},
+		{"invalid glob with missing target", `replace_match(attributes["value"], attributes["glob"], "***")`, `{"glob":"["}`, `{"glob":"["}`, true, false, ""},
+		{"invalid glob with non-string target", `replace_match(attributes["value"], attributes["glob"], "***")`, `{"value":42,"glob":"["}`, `{"value":42,"glob":"["}`, true, false, ""},
+		{"invalid glob with string target drops", `replace_match(attributes["value"], attributes["glob"], "***")`, `{"value":"secret","glob":"["}`, "", false, false, "evaluation error"},
 		{"false condition", `set(attributes["message"], "***") where false`, ` { "message": "secret" } `, ` { "message": "secret" } `, true, false, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {

@@ -52,6 +52,16 @@ func replaceMatch[K any](target ottl.GetSetter[K], pattern, replacement ottl.Str
 		}
 	}
 	return func(ctx context.Context, tCtx K) (any, error) {
+		val, err := target.Get(ctx, tCtx)
+		if err != nil {
+			return nil, err
+		}
+		// A missing or non-string target is a no-op even if the dynamic glob is invalid.
+		valStr, ok := val.(string)
+		if !ok {
+			return nil, nil
+		}
+
 		cp := compiledPattern
 		if cp == nil {
 			patternVal, err := pattern.Get(ctx, tCtx)
@@ -63,11 +73,7 @@ func replaceMatch[K any](target ottl.GetSetter[K], pattern, replacement ottl.Str
 				return nil, fmt.Errorf(invalidRegexErrMsg, "replace_all_matches", patternVal, err)
 			}
 		}
-		val, err := target.Get(ctx, tCtx)
 		var replacementVal string
-		if err != nil {
-			return nil, err
-		}
 		if fn.IsEmpty() {
 			replacementVal, err = replacement.Get(ctx, tCtx)
 			if err != nil {
@@ -92,19 +98,8 @@ func replaceMatch[K any](target ottl.GetSetter[K], pattern, replacement ottl.Str
 				return nil, err
 			}
 		}
-		if err != nil {
-			return nil, err
-		}
-		if val == nil {
-			return nil, nil
-		}
-		if valStr, ok := val.(string); ok {
-			if cp.Match(valStr) {
-				err = target.Set(ctx, tCtx, replacementVal)
-				if err != nil {
-					return nil, err
-				}
-			}
+		if cp.Match(valStr) {
+			return nil, target.Set(ctx, tCtx, replacementVal)
 		}
 		return nil, nil
 	}, nil

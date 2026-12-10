@@ -155,8 +155,9 @@ and differs from filtering's pass-through behavior. Errors include malformed
 JSON (including unpaired surrogate escapes) when a JSON field is accessed, a
 directly read number outside the double range, invalid parent types or array indexes, and
 unsupported computed assignment types. Missing or non-string targets for
-`replace_pattern` and `replace_match` are no-ops. A false `where`
-condition leaves the message unchanged. Body-only statements can mask plain text
+`replace_pattern` and `replace_match` are no-ops. `replace_match` only evaluates
+a dynamic glob when the target is a string. A false `where` condition leaves
+the message unchanged. Body-only statements can mask plain text
 without parsing it as JSON. Verbose Agent status and the Agent log report each
 drop; see [Global rules and non-JSON logs](#global-rules-and-non-json-logs).
 
