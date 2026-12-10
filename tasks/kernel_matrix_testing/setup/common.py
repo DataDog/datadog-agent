@@ -1,10 +1,13 @@
 import getpass
 import importlib
+import os
 import re
 import shutil
+import sys
 from pathlib import Path
 
 from invoke.context import Context
+from invoke.exceptions import CommandTimedOut
 
 from tasks.libs.build.bazel import bazel
 from tasks.libs.common.status import Status
@@ -15,7 +18,7 @@ from ..compiler import CompilerImage
 from ..kmt_os import get_kmt_os
 from ..vars import AWS_ACCOUNT
 from .requirement import Requirement, RequirementState
-from .utils import check_directories
+from .utils import MacosPackageManager, check_directories
 
 
 def get_requirements() -> list[Requirement]:
@@ -206,12 +209,74 @@ class KMTSSHKey(Requirement):
 
 
 class Docker(Requirement):
+    @staticmethod
+    def _docker_info(ctx: Context):
+        return ctx.run("docker info", warn=True, hide=True, timeout=10)
+
     def check(self, ctx: Context, fix: bool) -> RequirementState:
         if shutil.which("docker") is None:
-            return RequirementState(
-                Status.FAIL,
-                "docker is not installed, check https://docs.docker.com/engine/install/ for installation instructions.",
-            )
+            if sys.platform == "darwin":
+                if not fix:
+                    return RequirementState(
+                        Status.FAIL,
+                        "docker is not installed. On macOS, install docker and Colima with 'brew install docker colima' and start it with 'colima start'.",
+                        fixable=True,
+                    )
+                pkg_state = MacosPackageManager(ctx).check(["docker", "colima"], fix=True)
+                if pkg_state.state != Status.OK:
+                    return pkg_state
+            else:
+                return RequirementState(
+                    Status.FAIL,
+                    "docker is not installed, check https://docs.docker.com/engine/install/ for installation instructions.",
+                )
+
+        if sys.platform == "darwin":
+            colima_hint = "Start Colima with 'colima start' (and run 'docker context use colima' if needed)."
+            try:
+                res = self._docker_info(ctx)
+            except CommandTimedOut:
+                if not fix:
+                    return RequirementState(
+                        Status.FAIL, f"docker daemon check timed out after 10s. {colima_hint}", fixable=True
+                    )
+                res = None
+
+            if res is None or not res.ok:
+                detail = (res.stderr.strip() or res.stdout.strip()) if res is not None else ""
+                env_overrides = [
+                    f"{var}={os.environ[var]}" for var in ("DOCKER_HOST", "DOCKER_CONTEXT") if os.environ.get(var)
+                ]
+                if env_overrides:
+                    override_vars = " ".join(v.split("=", 1)[0] for v in env_overrides)
+                    msg = (
+                        f"docker daemon is not reachable with {', '.join(env_overrides)} set. "
+                        f"Unset it with 'unset {override_vars}' (or update it to point to a running daemon) before retrying."
+                    )
+                    return RequirementState(Status.FAIL, f"{msg}\n\t{detail}" if detail else msg)
+
+                if not fix:
+                    msg = f"docker daemon is not reachable. {colima_hint}"
+                    return RequirementState(Status.FAIL, f"{msg}\n\t{detail}" if detail else msg, fixable=True)
+
+                if shutil.which("colima") is None:
+                    pkg_state = MacosPackageManager(ctx).check(["colima"], fix=True)
+                    if pkg_state.state != Status.OK:
+                        return pkg_state
+
+                ctx.run("colima start", warn=True)
+                ctx.run("docker context use colima", warn=True, hide=True)
+
+                try:
+                    res = self._docker_info(ctx)
+                except CommandTimedOut:
+                    return RequirementState(Status.FAIL, f"docker daemon check timed out after 10s. {colima_hint}")
+                if res is None or not res.ok:
+                    detail = (res.stderr.strip() or res.stdout.strip()) if res is not None else ""
+                    msg = f"docker daemon is not reachable. {colima_hint}"
+                    return RequirementState(Status.FAIL, f"{msg}\n\t{detail}" if detail else msg)
+
+            return RequirementState(Status.OK, "docker is installed and running.")
 
         return RequirementState(Status.OK, "docker is installed.")
 

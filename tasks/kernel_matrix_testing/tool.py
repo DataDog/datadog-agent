@@ -54,7 +54,8 @@ def ensure_sudo_privileges(ctx: Context, reason: str):
     """
     On macOS, users may not be allowed to sudo unless they are temporarily granted admin
     rights through the Privileges app. If the app is installed and the user is not currently
-    an admin, request privileges so that subsequent sudo calls work. No-op everywhere else.
+    an admin, request privileges so that subsequent sudo calls work. Authenticates sudo on
+    all non-root paths; no-op when running as root.
     """
     if is_root():
         return

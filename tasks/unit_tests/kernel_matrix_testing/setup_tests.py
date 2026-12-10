@@ -188,4 +188,4 @@ class TestCheckRequirementsSudoRefresh(unittest.TestCase):
         ctx = MagicMock()
         ctx.config = {"run": {"hide": False}}
         self.assertFalse(check_requirements(ctx, [Req(), Req()], fix=True, echo=False))
-        self.assertEqual(calls, ["auth", "auth", "check", "auth", "check"])
+        self.assertEqual(calls, ["auth", "check", "auth", "check"])
