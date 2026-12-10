@@ -32,7 +32,7 @@ var Prepare = sync.OnceValues(func() (string, error) {
 	var home string
 	var err error
 	if tmpdir := os.Getenv("TEST_TMPDIR"); tmpdir != "" { // called from `bazel test`
-		home = filepath.Join(tmpdir, "pulumi")
+		home = tmpdir
 		err = fromRunfiles(home)
 	} else if execroot := os.Getenv("BUILD_EXECROOT"); execroot != "" { // called from `bazel run`
 		home = filepath.Join(filepath.Dir(filepath.Dir(execroot)), "pulumi")
@@ -50,20 +50,21 @@ var Prepare = sync.OnceValues(func() (string, error) {
 	})
 })
 
-// SetTestEnv, under `bazel test`, puts the Pulumi backend, unless set, and temporary directories in
-// TEST_TMPDIR.
+// SetTestEnv, under `bazel test`, puts temporary directories in TEST_TMPDIR.
+// It also defaults the Pulumi backend to HOME, as `pulumi login --local` does.
 var SetTestEnv = sync.OnceValue(func() error {
 	tmpdir := os.Getenv("TEST_TMPDIR")
 	if tmpdir == "" {
 		return nil
 	}
+	home := os.Getenv("HOME")
 	vars := map[string]string{}
 	if _, ok := os.LookupEnv("PULUMI_BACKEND_URL"); !ok {
-		vars["PULUMI_BACKEND_URL"] = "file://" + filepath.ToSlash(filepath.Join(tmpdir, "pulumi"))
+		vars["PULUMI_BACKEND_URL"] = "file://" + filepath.ToSlash(home)
 	}
 	if runtime.GOOS == "windows" {
 		vars["TEMP"], vars["TMP"] = tmpdir, tmpdir
-		vars["USERPROFILE"] = os.Getenv("HOME") // Bazel sets HOME but os.UserHomeDir uses USERPROFILE
+		vars["USERPROFILE"] = home // Bazel sets HOME but os.UserHomeDir uses USERPROFILE
 	} else {
 		vars["TMPDIR"] = tmpdir
 	}
