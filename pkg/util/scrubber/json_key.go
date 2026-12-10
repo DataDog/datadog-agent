@@ -7,6 +7,7 @@ package scrubber
 
 import (
 	"bytes"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -53,6 +54,29 @@ func (k jsonKeyNames) holds(key []byte) bool {
 // the regexps it replaces matched, in the same places.
 type jsonKeyMatcher struct {
 	keys jsonKeyNames
+	// A long among list is indexed: a key without quote, backslash or U+FFFD is the text up to the next quote or
+	// backslash, found in one lookup, with its position in among; the positions of the other keys are tried in order.
+	plainKeyPositions map[string]int
+	otherKeyPositions []int
+}
+
+// indexedKeysFrom is the length from which an among list is indexed, rather than tried key by key at every quote
+const indexedKeysFrom = 16
+
+func newJSONKeyMatcher(keys jsonKeyNames) *jsonKeyMatcher {
+	m := &jsonKeyMatcher{keys: keys}
+	if len(keys.among) < indexedKeysFrom {
+		return m
+	}
+	m.plainKeyPositions = make(map[string]int, len(keys.among))
+	for i, key := range keys.among {
+		if strings.ContainsAny(key, "\"\\\uFFFD") {
+			m.otherKeyPositions = append(m.otherKeyPositions, i)
+		} else if _, seen := m.plainKeyPositions[key]; !seen {
+			m.plainKeyPositions[key] = i
+		}
+	}
+	return m
 }
 
 // ReplaceAllFunc works like regexp.Regexp.ReplaceAllFunc, but returns src itself when nothing matches
@@ -100,17 +124,8 @@ func (m *jsonKeyMatcher) matchAt(src []byte, start int) int {
 	if src[start] == '\\' {
 		keyStart, closing = start+2, []byte(`\"`)
 	}
-	// a key of among may be a prefix of another, so each is tried, in order
-	for _, key := range m.keys.among {
-		keyEnd := runePrefixEnd(src, keyStart, key)
-		if keyEnd >= 0 && bytes.HasPrefix(src[keyEnd:], closing) {
-			if end := valueEnd(src, keyEnd+len(closing)); end >= 0 {
-				return end
-			}
-		}
-	}
 	if len(m.keys.among) > 0 {
-		return -1
+		return m.amongMatchEnd(src, keyStart, closing)
 	}
 	keyLength := bytes.IndexAny(src[keyStart:], `"\`)
 	if keyLength < 0 {
@@ -118,6 +133,50 @@ func (m *jsonKeyMatcher) matchAt(src []byte, start int) int {
 	}
 	keyEnd := keyStart + keyLength
 	if !bytes.HasPrefix(src[keyEnd:], closing) || !m.keys.holds(src[keyStart:keyEnd]) {
+		return -1
+	}
+	return valueEnd(src, keyEnd+len(closing))
+}
+
+// amongMatchEnd returns the end of the match of a key of among and its value at keyStart, or -1. A key may be a
+// prefix of another, so they are tried in the order of among, like the alternation of a regexp.
+func (m *jsonKeyMatcher) amongMatchEnd(src []byte, keyStart int, closing []byte) int {
+	if m.plainKeyPositions == nil {
+		for _, key := range m.keys.among {
+			if end := keyAndValueEnd(src, keyStart, key, closing); end >= 0 {
+				return end
+			}
+		}
+		return -1
+	}
+	plain := -1
+	if keyLength := bytes.IndexAny(src[keyStart:], `"\`); keyLength >= 0 {
+		if position, ok := m.plainKeyPositions[string(src[keyStart:keyStart+keyLength])]; ok {
+			plain = position
+		}
+	}
+	plainTried := plain < 0
+	for _, position := range m.otherKeyPositions {
+		if !plainTried && position > plain {
+			plainTried = true
+			if end := keyAndValueEnd(src, keyStart, m.keys.among[plain], closing); end >= 0 {
+				return end
+			}
+		}
+		if end := keyAndValueEnd(src, keyStart, m.keys.among[position], closing); end >= 0 {
+			return end
+		}
+	}
+	if !plainTried {
+		return keyAndValueEnd(src, keyStart, m.keys.among[plain], closing)
+	}
+	return -1
+}
+
+// keyAndValueEnd returns the end of key, its closing quote and its value at keyStart, or -1
+func keyAndValueEnd(src []byte, keyStart int, key string, closing []byte) int {
+	keyEnd := runePrefixEnd(src, keyStart, key)
+	if keyEnd < 0 || !bytes.HasPrefix(src[keyEnd:], closing) {
 		return -1
 	}
 	return valueEnd(src, keyEnd+len(closing))

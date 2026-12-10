@@ -567,7 +567,7 @@ func matchYAMLKeyPrefixSuffix(prefix, suffix string, hints []string, repl []byte
 
 func matchJSONKey(keys jsonKeyNames, hints []string) Replacer {
 	return Replacer{
-		jsonMatcher: &jsonKeyMatcher{keys: keys},
+		jsonMatcher: newJSONKeyMatcher(keys),
 		Hints:       hints,
 		ReplFunc:    maskJSONValue,
 		LastUpdated: parseVersion("7.88.0"),

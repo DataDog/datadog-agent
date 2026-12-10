@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"math/rand/v2"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -47,6 +48,16 @@ var mainJSONKeyPatterns = []string{
 // strippedTestKeys are keys AddStrippedKeys may get, including ones with characters the other rules never hold
 var strippedTestKeys = []string{"foobar", `a"b`, `a\b`, "", "x\xffy", "pa.ss", "\uFFFDz"}
 
+// manyStrippedTestKeys are enough keys for the matcher to index them. A key with a quote comes before the plain key it
+// starts with, another after: the alternation order picks the first that matches.
+var manyStrippedTestKeys = append([]string{`a": "b`, "a", "c", `c": "d`, "foobar", "foobar"}, strippedTestKeys...)
+
+func init() {
+	for i := range 20 {
+		manyStrippedTestKeys = append(manyStrippedTestKeys, "key_"+strconv.Itoa(i))
+	}
+}
+
 // jsonKeyRule pairs a Go matcher with the regexp of main it replaces
 type jsonKeyRule struct {
 	name    string
@@ -72,17 +83,25 @@ func jsonKeyRules(t testing.TB) []jsonKeyRule {
 		require.NotNil(t, r.jsonMatcher, "JSON replacer %d has no Go matcher", i)
 		rules = append(rules, jsonKeyRule{mainJSONKeyPatterns[i], r.jsonMatcher, mainJSONKeyRegexp(mainJSONKeyPatterns[i])})
 	}
-	validKeys := make([]string, len(strippedTestKeys))
-	quotedKeys := make([]string, len(strippedTestKeys))
-	for i, key := range strippedTestKeys {
+	few, many := strippedKeysRule("stripped keys", strippedTestKeys), strippedKeysRule("many stripped keys", manyStrippedTestKeys)
+	require.Nil(t, few.matcher.plainKeyPositions, "a short list is tried key by key")
+	require.NotNil(t, many.matcher.plainKeyPositions, "a long list is indexed")
+	return append(rules, few, many)
+}
+
+// strippedKeysRule is the JSON key rule AddStrippedKeys builds for keys, with its regexp of main
+func strippedKeysRule(name string, keys []string) jsonKeyRule {
+	validKeys := make([]string, len(keys))
+	quotedKeys := make([]string, len(keys))
+	for i, key := range keys {
 		validKeys[i] = strings.ToValidUTF8(key, "\uFFFD")
 		quotedKeys[i] = regexp.QuoteMeta(validKeys[i])
 	}
-	return append(rules, jsonKeyRule{
-		"stripped keys",
-		&jsonKeyMatcher{keys: jsonKeysAmong(validKeys...)},
+	return jsonKeyRule{
+		name,
+		newJSONKeyMatcher(jsonKeysAmong(validKeys...)),
 		mainJSONKeyRegexp(`(?:(` + strings.Join(quotedKeys, "|") + `))`),
-	})
+	}
 }
 
 // markMatch wraps a match, so that equal outputs mean equal match spans
@@ -123,7 +142,9 @@ func TestJSONKeyMatchersMatchLikeTheRegexps(t *testing.T) {
 		`{"value":"{\"password\":\"p\",\"k\":{\"token\":\"t\"}}"}`,
 		`"password":"a""password":"b"\"password\":\"c\"`,
 		"\"pass\xffword\": \"v\", \"password\": \"\xff\", \"password\": \"\\\xff\"",
-		"\"x\xffy\": \"u\", \"x�y\": \"u\", \"x\xff\xffy\": \"u\", \\\"x\xffy\\\": 1",
+		"\"x\xffy\": \"u\", \"x\uFFFDy\": \"u\", \"x\xff\xffy\": \"u\", \\\"x\xffy\\\": 1",
+		// keys of the indexed list: the one with a quote wins over the plain key it starts with only when it comes first
+		`"a": "b": 1, "c": "d": 1, "a": 1, "c": 2, "key_7": 1, "key_70": 2, \"key_19\": \"v\", "": 1, "foobar": 3`,
 	} {
 		assertSameAsRegexp(t, rules, []byte(in))
 	}
@@ -145,7 +166,7 @@ var jsonKeyTestTokens = []string{
 	"password", "pass", "pwd", "pw", "my_token", "jwt", "tokens", "_secret", "_secret_id", "secret_ids",
 	"access_key", "private_key", "consumer_key", "token_id", "auth_Key", "authKey", "community", "Authorization",
 	"x-", "x-api-key", "x-key", "x-token", "x-auth", "x-secret", "cookie", "Cookie", "session_token", "foobar",
-	`a"b`, `a\b`, "x\uFFFDy", "pa.ss",
+	`a"b`, `a\b`, "x\uFFFDy", "pa.ss", "c", `a": "b`, "key_7", "key_19",
 }
 
 func generateJSONKeyTestInput(rng *rand.Rand) []byte {
