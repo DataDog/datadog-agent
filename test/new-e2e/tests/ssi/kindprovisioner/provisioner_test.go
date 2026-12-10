@@ -117,6 +117,11 @@ func TestProvisionerSelection(t *testing.T) {
 			wantPanicSub:   `unsupported E2E_PROVISIONER "openshift-local"`,
 		},
 		{
+			name:           "whitespace-only provisioner panics",
+			provisionerEnv: ptr(" "),
+			wantPanicSub:   `unsupported E2E_PROVISIONER " "`,
+		},
+		{
 			name:           "unknown provisioner panics",
 			provisionerEnv: ptr("unknown"),
 			wantPanicSub:   `unsupported E2E_PROVISIONER "unknown"`,

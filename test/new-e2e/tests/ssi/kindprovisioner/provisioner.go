@@ -47,10 +47,8 @@ func SelectedProvisioner() (string, bool) {
 
 func selectedProvisioner(store parameters.Store) (string, bool) {
 	name := ProvisionerAWS
-	if provisioner, err := store.GetWithDefault(parameters.Provisioner, ""); err == nil {
-		if trimmed := strings.ToLower(strings.TrimSpace(provisioner)); trimmed != "" {
-			name = trimmed
-		}
+	if provisioner, err := store.GetWithDefault(parameters.Provisioner, ""); err == nil && provisioner != "" {
+		name = strings.ToLower(provisioner)
 	}
 
 	devLocal, err := store.GetBoolWithDefault(parameters.DevLocal, false)
