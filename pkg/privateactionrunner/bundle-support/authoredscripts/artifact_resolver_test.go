@@ -71,13 +71,13 @@ func (m *testPackageMaterializer) materializationCount() int {
 
 func TestNewArtifactResolver(t *testing.T) {
 	t.Run("requires materializer", func(t *testing.T) {
-		resolver, err := NewArtifactResolver(t.TempDir(), nil)
+		resolver, err := NewArtifactResolver(t.TempDir(), nil, 0)
 		require.ErrorContains(t, err, "materializer is required")
 		assert.Nil(t, resolver)
 	})
 
 	t.Run("requires materialization ID", func(t *testing.T) {
-		resolver, err := NewArtifactResolver(t.TempDir(), &testPackageMaterializer{})
+		resolver, err := NewArtifactResolver(t.TempDir(), &testPackageMaterializer{}, 0)
 		require.ErrorContains(t, err, "materialization ID is required")
 		assert.Nil(t, resolver)
 	})
@@ -86,7 +86,7 @@ func TestNewArtifactResolver(t *testing.T) {
 func TestArtifactResolverResolveReusesValidArtifact(t *testing.T) {
 	materializer := &testPackageMaterializer{materializationID: "test-linux-amd64"}
 	cacheRoot := filepath.Join(t.TempDir(), "cache")
-	resolver, err := NewArtifactResolver(cacheRoot, materializer)
+	resolver, err := NewArtifactResolver(cacheRoot, materializer, 0)
 	require.NoError(t, err)
 	descriptor := testArtifactDescriptor()
 
@@ -104,7 +104,7 @@ func TestArtifactResolverResolveReusesValidArtifact(t *testing.T) {
 
 func TestArtifactResolverResolveRepairsInvalidArtifact(t *testing.T) {
 	materializer := &testPackageMaterializer{materializationID: "test-linux-amd64"}
-	resolver, err := NewArtifactResolver(filepath.Join(t.TempDir(), "cache"), materializer)
+	resolver, err := NewArtifactResolver(filepath.Join(t.TempDir(), "cache"), materializer, 0)
 	require.NoError(t, err)
 	descriptor := testArtifactDescriptor()
 
@@ -126,7 +126,7 @@ func TestArtifactResolverFollowsRemoteCatalogSelection(t *testing.T) {
 	catalog, err := NewRemoteCatalog(client, testCatalogProduct)
 	require.NoError(t, err)
 	materializer := &testPackageMaterializer{materializationID: "test-layout"}
-	resolver, err := NewArtifactResolver(t.TempDir(), materializer)
+	resolver, err := NewArtifactResolver(t.TempDir(), materializer, 0)
 	require.NoError(t, err)
 
 	older := remotePackageVersion("0.0.1", testCatalogDigest)
@@ -176,7 +176,7 @@ func TestArtifactResolverFollowsRemoteCatalogSelection(t *testing.T) {
 
 func TestArtifactResolverResolveTreatsFQNCaseInsensitively(t *testing.T) {
 	materializer := &testPackageMaterializer{materializationID: "test-linux-amd64"}
-	resolver, err := NewArtifactResolver(filepath.Join(t.TempDir(), "cache"), materializer)
+	resolver, err := NewArtifactResolver(filepath.Join(t.TempDir(), "cache"), materializer, 0)
 	require.NoError(t, err)
 	descriptor := testArtifactDescriptor()
 
@@ -196,7 +196,7 @@ func TestArtifactResolverResolveTreatsFQNCaseInsensitively(t *testing.T) {
 func TestArtifactResolverResolveDoesNotPublishFailedMaterialization(t *testing.T) {
 	materializeErr := errors.New("download failed")
 	materializer := &testPackageMaterializer{materializationID: "test-linux-amd64", materializeErr: materializeErr}
-	resolver, err := NewArtifactResolver(filepath.Join(t.TempDir(), "cache"), materializer)
+	resolver, err := NewArtifactResolver(filepath.Join(t.TempDir(), "cache"), materializer, 0)
 	require.NoError(t, err)
 
 	artifact, err := resolver.Resolve(context.Background(), testArtifactDescriptor())
@@ -206,7 +206,7 @@ func TestArtifactResolverResolveDoesNotPublishFailedMaterialization(t *testing.T
 
 func TestArtifactResolverResolveValidatesDescriptor(t *testing.T) {
 	materializer := &testPackageMaterializer{materializationID: "test-linux-amd64"}
-	resolver, err := NewArtifactResolver(filepath.Join(t.TempDir(), "cache"), materializer)
+	resolver, err := NewArtifactResolver(filepath.Join(t.TempDir(), "cache"), materializer, 0)
 	require.NoError(t, err)
 
 	_, err = resolver.Resolve(context.Background(), Descriptor{FQN: "com.datadoghq.authoredscripts.testAction"})
@@ -216,7 +216,7 @@ func TestArtifactResolverResolveValidatesDescriptor(t *testing.T) {
 
 func TestArtifactResolverEvictsLeastRecentlyUsedAfterDownload(t *testing.T) {
 	materializer := &testPackageMaterializer{materializationID: "test-linux-amd64"}
-	resolver, err := NewArtifactResolver(filepath.Join(t.TempDir(), "cache"), materializer)
+	resolver, err := NewArtifactResolver(filepath.Join(t.TempDir(), "cache"), materializer, 4<<30)
 	require.NoError(t, err)
 
 	first, err := resolver.Resolve(context.Background(), testArtifactDescriptor())
@@ -258,6 +258,48 @@ func TestDefaultArtifactStoreRootOnClusterAgent(t *testing.T) {
 		root, err := defaultArtifactStoreRoot()
 		require.NoError(t, err)
 		assert.Equal(t, filepath.Join(cacheDir, datadogAgentCacheDirectory, authoredScriptCacheDirectory), root)
+	})
+}
+
+func TestArtifactResolverMaxCacheBytes(t *testing.T) {
+	materializer := &testPackageMaterializer{materializationID: "test-linux-amd64"}
+
+	t.Run("zero disables eviction", func(t *testing.T) {
+		resolver, err := NewArtifactResolver(filepath.Join(t.TempDir(), "cache"), materializer, 0)
+		require.NoError(t, err)
+		assert.Equal(t, int64(0), resolver.maxCacheBytes)
+
+		first, err := resolver.Resolve(context.Background(), testArtifactDescriptor())
+		require.NoError(t, err)
+		require.NoError(t, first.Release())
+
+		second, err := resolver.Resolve(context.Background(), secondArtifactDescriptor())
+		require.NoError(t, err)
+		defer func() { require.NoError(t, second.Release()) }()
+
+		_, err = os.Stat(first.Directory)
+		assert.NoError(t, err)
+		_, err = os.Stat(second.Directory)
+		assert.NoError(t, err)
+	})
+
+	t.Run("tiny positive budget evicts idle artifact", func(t *testing.T) {
+		resolver, err := NewArtifactResolver(filepath.Join(t.TempDir(), "cache"), materializer, 1)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), resolver.maxCacheBytes)
+
+		first, err := resolver.Resolve(context.Background(), testArtifactDescriptor())
+		require.NoError(t, err)
+		require.NoError(t, first.Release())
+
+		second, err := resolver.Resolve(context.Background(), secondArtifactDescriptor())
+		require.NoError(t, err)
+		defer func() { require.NoError(t, second.Release()) }()
+
+		_, err = os.Stat(first.Directory)
+		assert.ErrorIs(t, err, os.ErrNotExist)
+		_, err = os.Stat(second.Directory)
+		assert.NoError(t, err)
 	})
 }
 
