@@ -35,7 +35,7 @@ from tasks.libs.common.utils import (
     _resolve_target_platform,
     bin_name,
     get_build_flags,
-    get_embedded_path,
+    get_rc_x509_build_path,
     get_version,
     gitlab_section,
 )
@@ -55,7 +55,8 @@ BIN_PATH = os.path.join(BIN_DIR, "agent")
 AGENT_TAG = "datadog/agent:master"
 RC_X509_INSTALL_TARGET = "@libdd_rc_source//:install_rc_x509_ffi_build_files"
 # The (target_platform, Arch.bazel_cpu) pairs that libdd-rc's native library
-# is built for.
+# is built for. Mirrors the build constraint in comp/remote-config/rcx509client/fx.
+# TODO(agent-build): drop with the invoke build once the Agent builds with Bazel.
 RC_X509_INSTALL_PLATFORMS = {
     ("linux", "arm64"),
     ("linux", "x86_64"),
@@ -79,8 +80,8 @@ def needs_rc_x509_build_files(flavor, target_platform, arch, enable_bazel):
     )
 
 
-def install_rc_x509_build_files(embedded_path, target_platform, arch):
-    """Install the rc-x509 header and static library into embedded_path's include/ and lib/.
+def install_rc_x509_build_files(target_platform, arch):
+    """Stage the rc-x509 header and static library under get_rc_x509_build_path().
 
     The installer builds the library for the host, so a cross-compiled Agent
     fails here, before anything is staged, rather than linking the wrong one.
@@ -91,7 +92,7 @@ def install_rc_x509_build_files(embedded_path, target_platform, arch):
             f"build the {target_platform}/{arch.name} Agent on that platform",
             code=1,
         )
-    bazel("run", RC_X509_INSTALL_TARGET, "--", f"--destdir={embedded_path}")
+    bazel("run", RC_X509_INSTALL_TARGET, "--", f"--destdir={get_rc_x509_build_path()}")
 
 
 @task
@@ -168,10 +169,8 @@ def build(
     target_arch = Arch.from_str(os.getenv("GOARCH") or "local")
     include_rc_x509 = needs_rc_x509_build_files(flavor, target_platform, target_arch, enable_bazel)
     if include_rc_x509:
-        if embedded_path is None:
-            embedded_path = get_embedded_path()
         with gitlab_section("Install rc-x509 native build inputs", collapsed=True):
-            install_rc_x509_build_files(embedded_path, target_platform, target_arch)
+            install_rc_x509_build_files(target_platform, target_arch)
 
     if enable_bazel:
         if exclude_rtloader:

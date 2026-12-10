@@ -15,15 +15,16 @@ from tasks.libs.types.arch import ARCH_AMD64, ARCH_ARM64
 @patch("tasks.agent.sys.platform", "linux")
 @patch("tasks.libs.types.arch.Arch.local", return_value=ARCH_AMD64)
 class TestRCX509BuildInputs(unittest.TestCase):
+    @patch("tasks.agent.get_rc_x509_build_path", return_value="/src/datadog-agent/dev/rc-x509")
     @patch("tasks.agent.bazel")
-    def test_installs_into_the_embedded_path(self, bazel, _local):
-        install_rc_x509_build_files("/opt/datadog-agent/embedded", "linux", ARCH_AMD64)
+    def test_stages_into_the_build_directory(self, bazel, _build_path, _local):
+        install_rc_x509_build_files("linux", ARCH_AMD64)
 
         bazel.assert_called_once_with(
             "run",
             "@libdd_rc_source//:install_rc_x509_ffi_build_files",
             "--",
-            "--destdir=/opt/datadog-agent/embedded",
+            "--destdir=/src/datadog-agent/dev/rc-x509",
         )
 
     @patch("tasks.agent.bazel")
@@ -37,7 +38,7 @@ class TestRCX509BuildInputs(unittest.TestCase):
         ):
             with self.subTest(target_platform=target_platform, arch=arch.name):
                 with self.assertRaisesRegex(Exit, "only built for the host"):
-                    install_rc_x509_build_files("/opt/datadog-agent/embedded", target_platform, arch)
+                    install_rc_x509_build_files(target_platform, arch)
         bazel.assert_not_called()
 
     def test_needs_build_files_for_the_agent_flavors_on_supported_targets(self, _local):

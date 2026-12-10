@@ -28,7 +28,7 @@ from tasks.libs.common.git import check_uncommitted_changes
 from tasks.libs.common.go import download_go_dependencies
 from tasks.libs.common.gomodules import Configuration, GoModule, get_default_modules
 from tasks.libs.common.user_interactions import yes_no_question
-from tasks.libs.common.utils import TimedOperationResult, get_build_flags, get_embedded_path, timed
+from tasks.libs.common.utils import TimedOperationResult, get_build_flags, get_rc_x509_build_path, timed
 from tasks.licenses import get_licenses_list
 from tasks.modules import generate_dummy_package
 from tasks.schema.generate import GENERATED_SETTINGS_DIR, schema_codegen
@@ -133,7 +133,7 @@ def run_golangci_lint(
     # FIPS builds exclude the module.
     include_rc_x509 = "requirefips" not in tags
     if include_rc_x509:
-        bazel("run", RC_X509_HEADER_INSTALL_TARGET, "--", f"--destdir={get_embedded_path()}")
+        bazel("run", RC_X509_HEADER_INSTALL_TARGET, "--", f"--destdir={get_rc_x509_build_path()}")
 
     _, _, env = get_build_flags(
         ctx,
