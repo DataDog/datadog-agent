@@ -52,6 +52,8 @@ fn engines() -> &'static [&'static dyn ScanEngine] {
         &mock::ENGINE,
         #[cfg(feature = "engine-postgres")]
         &postgres::ENGINE,
+        #[cfg(feature = "engine-mysql")]
+        &mysql::ENGINE,
     ]
 }
 
