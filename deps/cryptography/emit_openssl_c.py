@@ -12,7 +12,7 @@ _WIN_SAFE_PATH_LEN = 220
 _WIN_EXTENDED_PREFIX = "\\\\?\\"
 
 
-def _preload_cffi_backend_win32(temp_dir: str) -> None:
+def _preload_cffi_backend_win32() -> None:
     """Load _cffi_backend from a path under Windows MAX_PATH before importing cffi."""
     spec = importlib.util.find_spec("_cffi_backend")
     if spec is None or not spec.origin:
@@ -22,6 +22,8 @@ def _preload_cffi_backend_win32(temp_dir: str) -> None:
     extended_origin = abs_origin if abs_origin.startswith(_WIN_EXTENDED_PREFIX) else _WIN_EXTENDED_PREFIX + abs_origin
     origin = os.path.realpath(extended_origin).removeprefix(_WIN_EXTENDED_PREFIX)
     if len(origin) >= _WIN_SAFE_PATH_LEN:
+        # Leave the copied .pyd in Bazel's action temp dir; Windows keeps mapped DLLs locked until process exit.
+        temp_dir = tempfile.mkdtemp(prefix="cffi_backend_")
         dst = os.path.join(temp_dir, os.path.basename(origin))
         shutil.copy2(extended_origin, dst)
         origin = dst
@@ -44,10 +46,9 @@ def main() -> None:
 
     os.environ["OUT_DIR"] = str(output_path.parent)
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
-        if sys.platform == "win32":
-            _preload_cffi_backend_win32(temp_dir)
-        runpy.run_path(script_path, run_name="__main__")
+    if sys.platform == "win32":
+        _preload_cffi_backend_win32()
+    runpy.run_path(script_path, run_name="__main__")
 
     generated = output_path.parent / "_openssl.c"
     if not generated.is_file():

@@ -53,7 +53,11 @@ cc_library(
         "-Wno-unused-parameter",
         "-Wno-sign-conversion",
         "-Wno-deprecated-declarations",
-    ],
+    ] + select({
+        # MinGW toolchain omits -fdebug-compilation-dir, so -g embeds the execroot in _openssl.o and trips rules_rust's working-dir check.
+        "@platforms//os:windows": ["-fdebug-compilation-dir=."],
+        "//conditions:default": [],
+    }),
     local_defines = [
         "Py_LIMITED_API=0x030900f0",
     ] + select({
