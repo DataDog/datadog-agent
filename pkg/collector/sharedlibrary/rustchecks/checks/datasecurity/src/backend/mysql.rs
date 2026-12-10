@@ -184,3 +184,164 @@ fn cell(value: &Value) -> Option<String> {
     };
     Some(text)
 }
+
+#[cfg(test)]
+mod tests {
+    use mysql::Opts;
+
+    use super::*;
+
+    fn sub_task(timeout: Duration) -> SubTask {
+        SubTask {
+            connection: Connection {
+                host: "db.local".to_string(),
+                application_name: "datadog-agent".to_string(),
+                ..Default::default()
+            },
+            timeout,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn connection_opts_bound_the_client_timeouts() {
+        let opts = Opts::from(connection_opts(&sub_task(Duration::from_secs(30))).unwrap());
+        assert_eq!(opts.get_ip_or_hostname(), "db.local");
+        assert_eq!(opts.get_tcp_port(), DEFAULT_PORT);
+        assert!(!opts.get_prefer_socket());
+        assert_eq!(opts.get_tcp_connect_timeout(), Some(MAX_CONNECT_TIMEOUT));
+        assert_eq!(opts.get_read_timeout(), Some(&Duration::from_secs(35)));
+        assert_eq!(opts.get_write_timeout(), Some(&Duration::from_secs(35)));
+        assert_eq!(
+            opts.get_connect_attrs(),
+            Some(&HashMap::from([(
+                "program_name".to_string(),
+                "datadog-agent".to_string()
+            )]))
+        );
+
+        let opts = Opts::from(connection_opts(&sub_task(Duration::from_secs(2))).unwrap());
+        assert_eq!(opts.get_tcp_connect_timeout(), Some(Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn connection_opts_require_a_host() {
+        let mut sub_task = sub_task(Duration::from_secs(30));
+        sub_task.connection.host.clear();
+        assert_eq!(
+            connection_opts(&sub_task).err().unwrap().to_string(),
+            "mysql connection host is required"
+        );
+    }
+
+    #[test]
+    fn init_statements_set_the_statement_timeout() {
+        assert_eq!(
+            init_statements(Duration::from_secs(30)),
+            ["SET SESSION max_execution_time = 30000"]
+        );
+    }
+
+    #[test]
+    fn ssl_modes_without_tls_only() {
+        let connection = |ssl| Connection {
+            ssl,
+            ..Default::default()
+        };
+        for mode in [SslMode::Disable, SslMode::Allow] {
+            assert!(ssl_opts(&connection(mode)).unwrap().is_none(), "{mode:?}");
+        }
+        for mode in [
+            SslMode::Prefer,
+            SslMode::Require,
+            SslMode::VerifyCa,
+            SslMode::VerifyFull,
+        ] {
+            assert!(ssl_opts(&connection(mode)).is_err(), "{mode:?}");
+        }
+    }
+
+    const UTF8MB4: u16 = 255;
+    const BINARY: u16 = 63;
+
+    fn column(ty: ColumnType, character_set: u16) -> Column {
+        Column::new(ty)
+            .with_name(b"c")
+            .with_character_set(character_set)
+    }
+
+    /// Data type reported for `column`, and the text of `value` read from it.
+    fn scan(column: Column, value: Value) -> (String, Option<String>) {
+        let data = rows_to_scan_data(&[column], vec![vec![value]]);
+        assert_eq!(data.scanned_columns.len(), 1, "column skipped");
+        (
+            data.scanned_columns[0].data_type.clone(),
+            data.rows[0][0].clone(),
+        )
+    }
+
+    fn expect(column: Column, value: Value, data_type: &str, text: &str) {
+        assert_eq!(
+            scan(column, value),
+            (data_type.to_string(), Some(text.to_string()))
+        );
+    }
+
+    #[test]
+    fn reads_strings_by_wire_type() {
+        use ColumnType::*;
+        let bytes = |s: &[u8]| Value::Bytes(s.to_vec());
+        let cases = [
+            (MYSQL_TYPE_VAR_STRING, "varchar"),
+            (MYSQL_TYPE_VARCHAR, "varchar"),
+            (MYSQL_TYPE_STRING, "char"),
+            (MYSQL_TYPE_TINY_BLOB, "text"),
+            (MYSQL_TYPE_BLOB, "text"),
+            (MYSQL_TYPE_MEDIUM_BLOB, "text"),
+            (MYSQL_TYPE_LONG_BLOB, "text"),
+        ];
+        for (ty, data_type) in cases {
+            expect(column(ty, UTF8MB4), bytes(b"owner_1"), data_type, "owner_1");
+            // Binary strings and blobs: invalid UTF-8 is replaced.
+            expect(column(ty, BINARY), bytes(b"\xffa"), data_type, "\u{fffd}a");
+        }
+    }
+
+    #[test]
+    fn skips_unsupported_types_and_keeps_nulls() {
+        use ColumnType::*;
+        let skipped = [
+            MYSQL_TYPE_DECIMAL,
+            MYSQL_TYPE_NEWDECIMAL,
+            MYSQL_TYPE_YEAR,
+            MYSQL_TYPE_DATE,
+            MYSQL_TYPE_NEWDATE,
+            MYSQL_TYPE_TIME,
+            MYSQL_TYPE_TIME2,
+            MYSQL_TYPE_DATETIME,
+            MYSQL_TYPE_DATETIME2,
+            MYSQL_TYPE_TIMESTAMP,
+            MYSQL_TYPE_TIMESTAMP2,
+            MYSQL_TYPE_ENUM,
+            MYSQL_TYPE_SET,
+            MYSQL_TYPE_BIT,
+            MYSQL_TYPE_GEOMETRY,
+        ];
+        let mut columns: Vec<Column> = skipped.iter().map(|&ty| column(ty, BINARY)).collect();
+        // `enum` and `set` as the server sends them: strings with a flag.
+        for flag in [ColumnFlags::ENUM_FLAG, ColumnFlags::SET_FLAG] {
+            columns.push(column(MYSQL_TYPE_STRING, UTF8MB4).with_flags(flag));
+        }
+        columns.push(column(MYSQL_TYPE_VAR_STRING, UTF8MB4));
+
+        let data = rows_to_scan_data(&columns, vec![vec![Value::NULL; columns.len()]]);
+
+        let types: Vec<&str> = data
+            .scanned_columns
+            .iter()
+            .map(|c| c.data_type.as_str())
+            .collect();
+        assert_eq!(types, ["varchar"]);
+        assert_eq!(data.rows, [vec![None]]);
+    }
+}
