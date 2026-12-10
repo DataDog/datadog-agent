@@ -138,6 +138,8 @@ nav:
     - Builders: reference/images/builders.md
   - Agent buildables:
     - Agent components: reference/builds/components.md
+  - Dynamic Instrumentation:
+    - String expressions: reference/dynamic-instrumentation/string-expressions.md
   - Developer docs: reference/docs.md
 - Architecture:
   - Home: architecture/index.md

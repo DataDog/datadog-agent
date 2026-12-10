@@ -3,7 +3,10 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "exprlang",
-    srcs = ["exprlang.go"],
+    srcs = [
+        "exprlang.go",
+        "regex.go",
+    ],
     importpath = "github.com/DataDog/datadog-agent/pkg/dyninst/exprlang",
     tags = ["manual"],
     visibility = ["//visibility:public"],
@@ -20,7 +23,10 @@ go_library(
 
 dd_agent_go_test(
     name = "exprlang_test",
-    srcs = ["exprlang_test.go"],
+    srcs = [
+        "exprlang_test.go",
+        "string_expressions_test.go",
+    ],
     data = glob(["testdata/**"]),
     embed = [":exprlang"],
     embedsrcs = [

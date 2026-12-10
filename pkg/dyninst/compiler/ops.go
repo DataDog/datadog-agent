@@ -275,6 +275,27 @@ type ExprLoadLiteralOp struct {
 	Data []byte
 }
 
+type ExprStringPredicateOp struct {
+	baseOp
+	Kind          ir.StringPredicate
+	Data          []byte
+	ExprStatusIdx uint32
+}
+
+type ExprSaveStringLHSOp struct{ baseOp }
+
+type ExprCmpDynamicStringOp struct {
+	baseOp
+	Op            ir.CmpOp
+	ExprStatusIdx uint32
+}
+
+type ExprSubstringOp struct {
+	baseOp
+	Start, End    uint32
+	ExprStatusIdx uint32
+}
+
 type ExprReadStringOp struct {
 	baseOp
 	MaxLen uint16

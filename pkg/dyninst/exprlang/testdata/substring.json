@@ -1,12 +1,23 @@
 {
-  "type": "unsupported",
-  "operation": "substring",
-  "argument": [
-    {
-      "ref": "payload"
-    },
-    4,
-    7
-  ],
+  "type": "substring",
+  "operation": "",
+  "left": {
+    "type": "ref",
+    "ref": "payload",
+    "operation": "",
+    "error": ""
+  },
+  "right": {
+    "type": "literal",
+    "operation": "",
+    "value": 4,
+    "error": ""
+  },
+  "end": {
+    "type": "literal",
+    "operation": "",
+    "value": 7,
+    "error": ""
+  },
   "error": ""
 }

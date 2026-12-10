@@ -933,10 +933,9 @@ func analyzeCondition(
 	}
 
 	// If any leaf references @return, rewrite the entire condition tree
-	// to replace @return refs with concrete return-variable refs. Each
-	// leaf enforces "at most one @return.rN field" via rewriteReturnRefs,
-	// but distinct leaves may reference different fields — this is what
-	// makes compound conditions useful over multi-return functions.
+	// to replace @return refs with concrete return-variable refs. String
+	// comparisons may reference distinct return fields on the two sides;
+	// each reference is rewritten independently.
 	//
 	// After rewriting we re-collect the leaves so every subsequent step
 	// uses the post-rewrite nodes; mixing pre- and post-rewrite leaves
@@ -947,9 +946,13 @@ func analyzeCondition(
 			sub, _ := conditionLeafSubExpr(leaf)
 			rootVarName, ok := extractRootVariableName(sub)
 			if !ok || rootVarName != "@return" {
-				continue
+				rhs := comparisonRight(leaf)
+				name, _ := extractRootVariableName(rhs)
+				if name != "@return" {
+					continue
+				}
 			}
-			_, rewrittenLeaf, errMsg := rewriteReturnRefs(
+			rewrittenLeaf, errMsg := rewriteConditionReturnRefs(
 				leaf, returnVars, returnDisplayNames,
 			)
 			if errMsg != "" {
@@ -1097,6 +1100,8 @@ func checkConditionLHS(expr exprlang.Expr) error {
 		return checkConditionLHS(e.Base)
 	case *exprlang.IndexExpr:
 		return checkConditionLHS(e.Base)
+	case *exprlang.SubstringExpr:
+		return checkConditionLHS(e.Base)
 	case *exprlang.LenExpr:
 		return checkConditionLHS(e.Operand)
 	case *exprlang.IsEmptyExpr:
@@ -1164,6 +1169,8 @@ func conditionLeafSubExpr(leaf exprlang.Expr) (exprlang.Expr, bool) {
 		return l.Left, true
 	case *exprlang.GeExpr:
 		return l.Left, true
+	case *exprlang.StringPredicateExpr:
+		return l.Base, true
 	case *exprlang.IsEmptyExpr:
 		return l.Operand, true
 	case *exprlang.ContainsExpr:
@@ -1274,6 +1281,10 @@ func extractRootVariableName(expr exprlang.Expr) (string, bool) {
 		case *exprlang.IsEmptyExpr:
 			expr = e.Operand
 		case *exprlang.IndexExpr:
+			expr = e.Base
+		case *exprlang.StringPredicateExpr:
+			expr = e.Base
+		case *exprlang.SubstringExpr:
 			expr = e.Base
 		case *exprlang.ContainsExpr:
 			expr = e.Base
@@ -1810,6 +1821,23 @@ func analyzeAllProbes(
 				}
 			}
 
+			// Bind all referenced variables, not just the leftmost root. A leaf
+			// cannot compare values from different events: entry bytes are not
+			// retained as arbitrary operands for the return-side evaluator.
+			bind := func(e exprlang.Expr, event ir.EventKind) {
+				if err := bindExpressionVariables(e, event, varByName, conditionEventKind, tc, addRoot, budget); err != nil {
+					ap.conditionIssue = ir.Issue{Kind: ir.IssueKindConditionVariableUnavailable, Message: err.Error()}
+				}
+			}
+			for _, expr := range ap.expressions {
+				bind(expr.expr, expr.eventKind)
+			}
+			if cond := ap.condition; cond != nil {
+				for _, leaf := range conditionLeafExprs(cond.expr) {
+					bind(leaf, cond.leafEventKind[leaf])
+				}
+			}
+
 			// Mark unmatched segments as invalid.
 			for name, segs := range segmentRefs {
 				for _, seg := range segs {
@@ -1883,6 +1911,8 @@ func newTemplate(td ir.TemplateDefinition) *ir.Template {
 				case *exprlang.LenExpr:
 				case *exprlang.IsEmptyExpr:
 				case *exprlang.ContainsExpr:
+				case *exprlang.StringPredicateExpr:
+				case *exprlang.SubstringExpr:
 				case *exprlang.EqExpr:
 				case *exprlang.NeExpr:
 				case *exprlang.LtExpr:
@@ -4678,6 +4708,11 @@ func exploreTypesForExpressions(
 					ap.condition = nil
 					break
 				}
+				if rhs := comparisonRight(leaf); rhs != nil {
+					if _, literal := rhs.(*exprlang.LiteralExpr); !literal {
+						sub = leaf // Explore both operands of a string-to-string comparison.
+					}
+				}
 				if _, err := exploreExpressionTypes(
 					sub, rootVar.Type, tc, "", red,
 				); err != nil {
@@ -4734,7 +4769,9 @@ func exploreExpressionTypesImpl(
 ) (ir.Type, error) {
 	switch e := expr.(type) {
 	case *exprlang.RefExpr:
-		// Base case: nothing to do for simple refs.
+		if v := tc.expressionVariables[e]; v != nil {
+			return v.Type, nil
+		}
 		return currentType, nil
 
 	case *exprlang.GetMemberExpr:
@@ -4930,6 +4967,25 @@ func exploreExpressionTypesImpl(
 
 	case *exprlang.IndexExpr:
 		return exploreIndexExprTypes(e, currentType, tc, exprPath, red)
+
+	case *exprlang.StringPredicateExpr:
+		if _, err := exploreStringSource(e.Base, currentType, tc, exprPath, red); err != nil {
+			return nil, err
+		}
+		if _, _, err := stringPredicateData(e.Operation, e.Pattern); err != nil {
+			return nil, err
+		}
+		return tc.typesByID[tc.boolType], nil
+
+	case *exprlang.SubstringExpr:
+		t, err := exploreStringSource(e.Base, currentType, tc, exprPath, red)
+		if err != nil {
+			return nil, err
+		}
+		if _, _, err := substringBounds(e); err != nil {
+			return nil, err
+		}
+		return t, nil
 
 	case *exprlang.AnyExpr:
 		return exploreAnyAllTypes(e.Base, e.Pred, currentType, tc, exprPath, red)
@@ -5127,7 +5183,12 @@ func exploreComparisonExprTypes(
 		return nil, err
 	}
 	if _, ok := right.(*exprlang.LiteralExpr); !ok {
-		return nil, fmt.Errorf("right expression is not a literal: %T", right)
+		if _, err := exploreStringSource(left, currentType, tc, exprPath, red); err != nil {
+			return nil, err
+		}
+		if _, err := exploreStringSource(right, currentType, tc, exprPath, red); err != nil {
+			return nil, err
+		}
 	}
 	if tc.boolType == 0 {
 		return nil, errors.New("bool type not found")
@@ -5585,6 +5646,11 @@ func resolveExpression(
 ) (ir.Expression, error) {
 	switch e := expr.(type) {
 	case *exprlang.RefExpr:
+		if v := tc.expressionVariables[e]; v != nil {
+			rootVar = v
+		} else if e.Ref != rootVar.Name && e.Ref != "@it" && e.Ref != "@key" && e.Ref != "@value" {
+			return ir.Expression{}, fmt.Errorf("unresolved expression variable %q", e.Ref)
+		}
 		variableSize := rootVar.Type.GetByteSize()
 		return ir.Expression{
 			Type: rootVar.Type,
@@ -5614,6 +5680,12 @@ func resolveExpression(
 
 	case *exprlang.IndexExpr:
 		return resolveIndexExpression(e, rootVar, tc)
+
+	case *exprlang.StringPredicateExpr:
+		return resolveStringPredicate(e.Operation, e.Base, e.Pattern, rootVar, tc)
+
+	case *exprlang.SubstringExpr:
+		return resolveSubstring(e, rootVar, tc)
 
 	case *exprlang.LenExpr:
 		return resolveLenExpression(e.Operand, rootVar, tc)
@@ -5719,23 +5791,18 @@ func resolveAnyAllExpression(
 	}, nil
 }
 
-// checkContainsStringBase validates the key literal for a `contains` call
-// whose base is a Go string. Substring containment is a recognised feature
-// we have not implemented yet — when the key is a string literal we return
-// an *unsupportedFeatureError so the surrounding probe surfaces an
-// IssueKindUnsupportedFeature. Other literal kinds (null, int, float, bool)
-// are reported as a type mismatch via the default
-// IssueKindConditionExpressionUnresolvable path.
+// checkContainsStringBase validates the literal needle for a string contains.
 func checkContainsStringBase(litExpr *exprlang.LiteralExpr) error {
 	if litExpr.Value == nil {
 		return errors.New(
 			"contains: substring search expects a string literal; got null",
 		)
 	}
-	if _, ok := litExpr.Value.(string); ok {
-		return &unsupportedFeatureError{
-			message: "contains: substring containment on a string base is not yet supported",
+	if s, ok := litExpr.Value.(string); ok {
+		if len(s) > ir.MaxStringLiteralLength {
+			return fmt.Errorf("contains: string literal too long (%d bytes, max %d)", len(s), ir.MaxStringLiteralLength)
 		}
+		return nil
 	}
 	return fmt.Errorf(
 		"contains: substring search expects a string literal; got %T (value %v)",
@@ -5782,7 +5849,7 @@ func resolveContainsExpression(
 				"contains: key must be a literal, got %T", e.Key,
 			)
 		}
-		return ir.Expression{}, checkContainsStringBase(litExpr)
+		return resolveStringPredicate("contains", e.Base, litExpr, rootVar, tc)
 	}
 	mapType, ok := canonical.(*ir.GoMapType)
 	if !ok {
@@ -5818,10 +5885,7 @@ func resolveComparisonExpression(
 ) (ir.Expression, error) {
 	litExpr, ok := right.(*exprlang.LiteralExpr)
 	if !ok {
-		return ir.Expression{}, fmt.Errorf(
-			"unsupported %s RHS type: %T (only literals are supported)",
-			op, right,
-		)
+		return resolveDynamicStringComparison(op, left, right, rootVar, tc)
 	}
 	lhsExpr, err := resolveComparisonLHS(left, litExpr, rootVar, tc)
 	if err != nil {
@@ -6316,6 +6380,12 @@ func resolveLenExpression(
 		case *ir.DereferenceOp:
 			op.Bias += f.Offset
 			op.ByteSize = f.Type.GetByteSize()
+		case *ir.ExprSubstringOp:
+			// Keep the runtime bounds check, then replace the header with
+			// the statically known length of the selected byte range.
+			operations = append(operations, &ir.ExprLoadLiteralOp{
+				Data: binary.LittleEndian.AppendUint64(nil, uint64(op.End-op.Start)),
+			})
 		}
 	}
 
@@ -7176,6 +7246,9 @@ func emitCondition(
 		return emitIsEmptyLeaf(e, leafRoots[e], tc)
 	case *exprlang.ContainsExpr:
 		return emitContainsLeaf(e, leafRoots[e], tc, la)
+	case *exprlang.StringPredicateExpr:
+		expr, err := resolveStringPredicate(e.Operation, e.Base, e.Pattern, leafRoots[e], tc)
+		return expr.Operations, err
 	case *exprlang.AnyExpr:
 		return emitAnyAllLoop(e.Base, e.Pred, ir.QuantifierAny, leafRoots[e], tc, la)
 	case *exprlang.AllExpr:
@@ -7232,18 +7305,7 @@ func emitComparisonLeaf(
 	if rootVar == nil {
 		return nil, errors.New("condition leaf has no resolved root variable")
 	}
-	litExpr, ok := right.(*exprlang.LiteralExpr)
-	if !ok {
-		return nil, fmt.Errorf(
-			"unsupported condition RHS type: %T (only literals are supported)",
-			right,
-		)
-	}
-	lhsExpr, err := resolveComparisonLHS(left, litExpr, rootVar, tc)
-	if err != nil {
-		return nil, fmt.Errorf("failed to resolve condition LHS: %w", err)
-	}
-	expr, err := resolveComparison(op, lhsExpr, litExpr, tc)
+	expr, err := resolveComparisonExpression(op, left, right, rootVar, tc)
 	if err != nil {
 		return nil, err
 	}
@@ -7307,7 +7369,8 @@ func emitContainsLeaf(
 				"contains: key must be a literal, got %T", ce.Key,
 			)
 		}
-		return nil, checkContainsStringBase(litExpr)
+		expr, err := resolveStringPredicate("contains", ce.Base, litExpr, rootVar, tc)
+		return expr.Operations, err
 	}
 	expr, err := resolveContainsExpression(ce, rootVar, tc)
 	if err != nil {
@@ -7828,6 +7891,12 @@ func predicateBodyScratchBudget(bodyOps []ir.ExpressionOp, elemSize, emitPayload
 			budget += uint32(o.ByteSize)
 		case *ir.ExprCmpStringOp:
 			budget++
+		case *ir.ExprCmpDynamicStringOp:
+			budget += 530
+		case *ir.ExprStringPredicateOp:
+			budget += 530
+		case *ir.ExprSubstringOp:
+			budget += 16
 		default:
 			// Conservative fallback: assume the op writes up to 32 bytes
 			// past the current offset. Most expression ops write nothing

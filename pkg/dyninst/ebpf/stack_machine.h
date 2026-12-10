@@ -1292,6 +1292,8 @@ static __always_inline bool cmp_ord_to_bool(cmp_ord_result_t ord, cmp_op_t op) {
   }
 }
 
+#include "string_expressions.h"
+
 // ---------------------------------------------------------------------------
 // Swiss map lookup: O(1) hash-based key lookup in Go swisstable maps.
 // See pkg/dyninst/irgen/go_swiss_maps.md for the algorithm specification.
@@ -4021,6 +4023,134 @@ static long sm_loop(__maybe_unused unsigned long i, void* _ctx) {
       return 1;
     }
     sm->pc += byte_size;
+  } break;
+
+  case SM_OP_EXPR_SAVE_STRING_LHS: {
+    sm->dynamic_string_lhs_offset = sm->offset;
+    sm->offset += 16;
+  } break;
+
+  case SM_OP_EXPR_CMP_DYNAMIC_STRING: {
+    cmp_op_t op = (cmp_op_t)sm_read_program_uint8(sm);
+    uint32_t status_idx = sm_read_program_uint32(sm);
+    buf_offset_t lhs = sm->dynamic_string_lhs_offset;
+    if (!scratch_buf_bounds_check(&lhs, 16) || !scratch_buf_bounds_check(&sm->offset, 530)) return 1;
+    uint64_t lp = *(uint64_t*)(&(*buf)[lhs]);
+    uint64_t ll = *(uint64_t*)(&(*buf)[lhs + 8]);
+    uint64_t rp = *(uint64_t*)(&(*buf)[sm->offset]);
+    uint64_t rl = *(uint64_t*)(&(*buf)[sm->offset + 8]);
+    bool equality = op == CMP_EQ || op == CMP_NE;
+    cmp_ord_result_t ord = CMP_ORD_EQ;
+    if (equality && ll != rl) {
+      ord = CMP_ORD_LT; // Only equality matters on this path.
+    } else if (lp != rp) {
+      uint64_t common = ll < rl ? ll : rl;
+      uint32_t n = common > STRING_EXPR_MAX_BYTES ? STRING_EXPR_MAX_BYTES : (uint32_t)common;
+      buf_offset_t lb = sm->offset + 16, rb = sm->offset + 275;
+      if (!scratch_buf_bounds_check(&lb, 255) || !scratch_buf_bounds_check(&rb, 255)) return 1;
+      if (n && (bpf_probe_read_user(&(*buf)[lb], n & 0xff, (void*)lp) ||
+                bpf_probe_read_user(&(*buf)[rb], n & 0xff, (void*)rp))) {
+        return string_expr_abort(sm, buf, status_idx, EXPR_STATUS_ABSENT);
+      }
+      ord = sm_cmp_ord_bytes(buf, lb, rb, n, 0);
+      if (ord == CMP_ORD_EQ && common > STRING_EXPR_MAX_BYTES) {
+        return string_expr_abort(sm, buf, status_idx, EXPR_STATUS_ABSENT);
+      }
+    }
+    if (ord == CMP_ORD_EQ) {
+      if (ll < rl) ord = CMP_ORD_LT;
+      else if (ll > rl) ord = CMP_ORD_GT;
+    }
+    bool result = equality ? (op == CMP_EQ ? ord == CMP_ORD_EQ : ord != CMP_ORD_EQ) : cmp_ord_to_bool(ord, op);
+    if (!scratch_buf_bounds_check(&sm->offset, 1)) return 1;
+    (*buf)[sm->offset] = result ? 1 : 0;
+  } break;
+
+  case SM_OP_EXPR_SUBSTRING: {
+    uint32_t start = sm_read_program_uint32(sm);
+    uint32_t end = sm_read_program_uint32(sm);
+    uint32_t status_idx = sm_read_program_uint32(sm);
+    // Scratch-map writes invalidate bounds on reloaded map state. Keep the
+    // checked offset in a local across both header writes.
+    buf_offset_t offset = sm->offset;
+    if (!scratch_buf_bounds_check(&offset, 16)) return 1;
+    uint64_t ptr = *(uint64_t*)(&(*buf)[offset]);
+    uint64_t len = *(uint64_t*)(&(*buf)[offset + 8]);
+    if (start > end || end > len || ptr + start < ptr) {
+      return string_expr_abort(sm, buf, status_idx, EXPR_STATUS_OOB);
+    }
+    *(uint64_t*)(&(*buf)[offset]) = ptr + start;
+    *(uint64_t*)(&(*buf)[offset + 8]) = end - start;
+  } break;
+
+  case SM_OP_EXPR_STRING_PREDICATE: {
+    uint8_t kind = sm_read_program_uint8(sm);
+    uint32_t status_idx = sm_read_program_uint32(sm);
+    uint32_t data_len = sm_read_program_uint16(sm);
+    uint32_t data_pc = sm->pc;
+    if (data_pc > stack_machine_code_len || data_len > stack_machine_code_len - data_pc) return 1;
+    sm->pc += data_len;
+    if (kind < 1 || kind > 4) return 1;
+    if (!scratch_buf_bounds_check(&sm->offset, 530)) return 1;
+    uint64_t ptr = *(uint64_t*)(&(*buf)[sm->offset]);
+    uint64_t len = *(uint64_t*)(&(*buf)[sm->offset + 8]);
+    bool matched = false;
+    if (kind != 4) {
+      if (data_len > STRING_EXPR_MAX_BYTES) return 1;
+      if (data_len == 0) { (*buf)[sm->offset] = 1; break; }
+      if (len < data_len) { (*buf)[sm->offset] = 0; break; }
+    }
+    uint32_t copy_len;
+    if (kind == 1 || kind == 2) {
+      copy_len = data_len;
+      if (kind == 2) {
+        if (ptr + len - data_len < ptr) return string_expr_abort(sm, buf, status_idx, EXPR_STATUS_ABSENT);
+        ptr += len - data_len;
+      }
+    } else {
+      // Never turn a truncated search into a false result (or, under not,
+      // a false positive). A whole-string search over the budget is an error.
+      if (len > STRING_EXPR_MAX_BYTES) return string_expr_abort(sm, buf, status_idx, EXPR_STATUS_ABSENT);
+      copy_len = (uint32_t)len;
+    }
+    buf_offset_t source = sm->offset + 16;
+    if (!scratch_buf_bounds_check(&source, 259)) return 1;
+    if (copy_len && bpf_probe_read_user(&(*buf)[source], copy_len & 0xff, (void*)ptr)) {
+      return string_expr_abort(sm, buf, status_idx, EXPR_STATUS_ABSENT);
+    }
+    if (kind == 4) {
+      uint32_t zero = 0;
+      uint8_t* code = bpf_map_lookup_elem(&stack_machine_code, &zero);
+      uint64_t header = data_pc;
+      uint32_t code_len = stack_machine_code_len;
+      // Bound the offset used by the load, not a derived header+4 register.
+      if (!code || data_len < 4 || code_len < 4 || header > code_len - 4) return 1;
+      uint32_t classes = read_uint16(&code[header]);
+      uint32_t states = read_uint16(&code[header + 2]);
+      if (!classes || classes > STRING_REGEX_MAX_CLASSES || !states || states > STRING_REGEX_MAX_STATES ||
+          4 + classes * 4 + states * (classes + 1) != data_len) return 1;
+      string_regex_ctx_t regex = {
+        .buf = buf, .source = source, .len = copy_len,
+        .table = data_pc, .table_end = data_pc + data_len,
+        .classes = classes, .states = states,
+      };
+      if (!string_regex_match(&regex)) return string_expr_abort(sm, buf, status_idx, EXPR_STATUS_ABSENT);
+      matched = regex.matched;
+    } else {
+      buf_offset_t needle = sm->offset + 275;
+      if (!sm_copy_from_code(buf, needle, data_pc, data_len)) return 1;
+      if (kind == 3) {
+        string_contains_ctx_t contains = {
+          .buf = buf, .source = source, .needle = needle, .needle_len = data_len,
+        };
+        bpf_loop(copy_len - data_len + 1, string_contains_loop, &contains, 0);
+        matched = contains.matched;
+      } else {
+        matched = sm_cmp_eq_bytes(buf, source, needle, data_len);
+      }
+    }
+    if (!scratch_buf_bounds_check(&sm->offset, 1)) return 1;
+    (*buf)[sm->offset] = matched ? 1 : 0;
   } break;
 
   case SM_OP_EXPR_READ_STRING: {

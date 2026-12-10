@@ -305,6 +305,10 @@ typedef enum sm_opcode {
   // compiler.MetricUpdateOp.
   SM_OP_METRIC_COND_ERROR_CHECK = 68,
   SM_OP_METRIC_UPDATE = 69,
+  SM_OP_EXPR_STRING_PREDICATE = 70,
+  SM_OP_EXPR_SUBSTRING = 71,
+  SM_OP_EXPR_CMP_DYNAMIC_STRING = 72,
+  SM_OP_EXPR_SAVE_STRING_LHS = 73,
 } sm_opcode_t;
 
 // cmp_op_t identifies which comparison SM_OP_EXPR_CMP_BASE /
@@ -437,6 +441,14 @@ static const char* op_code_name(sm_opcode_t op_code) {
     return "METRIC_COND_ERROR_CHECK";
   case SM_OP_METRIC_UPDATE:
     return "METRIC_UPDATE";
+  case SM_OP_EXPR_STRING_PREDICATE:
+    return "EXPR_STRING_PREDICATE";
+  case SM_OP_EXPR_SAVE_STRING_LHS:
+    return "EXPR_SAVE_STRING_LHS";
+  case SM_OP_EXPR_CMP_DYNAMIC_STRING:
+    return "EXPR_CMP_DYNAMIC_STRING";
+  case SM_OP_EXPR_SUBSTRING:
+    return "EXPR_SUBSTRING";
   default:
     break;
   }
