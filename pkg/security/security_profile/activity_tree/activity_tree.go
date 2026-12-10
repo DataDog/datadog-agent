@@ -599,6 +599,7 @@ func (at *ActivityTree) Insert(event *model.Event, insertMissingProcesses bool, 
 	freshTag := at.GetImageTagID(imageTag) == 0
 	imageTagID := at.GetOrInsertImageTag(imageTag)
 
+	at.Stats.tagAdded = false
 	at.Stats.recordTaggedNodes = true
 	newEntry, node, activityNodes, err := at.insertEvent(event, false /* !dryRun */, insertMissingProcesses, imageTagID, generationType, resolvers)
 	at.Stats.recordTaggedNodes = false
@@ -606,7 +607,7 @@ func (at *ActivityTree) Insert(event *model.Event, insertMissingProcesses bool, 
 	// clear the pointers before reusing the backing array, so that it doesn't keep evicted nodes alive
 	clear(at.Stats.taggedNodes)
 	at.Stats.taggedNodes = at.Stats.taggedNodes[:0]
-	if newEntry {
+	if newEntry || at.Stats.tagAdded {
 		at.Stats.counts[event.GetEventType()].addedCount[generationType].Inc()
 	}
 
@@ -985,7 +986,8 @@ func (at *ActivityTree) createProcessNode(entry *model.ProcessCacheEntry, imageT
 		return nil, false, err
 	}
 	if quickMatch != nil && !dryRun {
-		quickMatch.refreshLineage(imageTagID, timestamp, at.Stats)
+		added := quickMatch.refreshLineage(imageTagID, timestamp, at.Stats)
+		at.Stats.counts[model.ExecEventType].addedCount[generationType].Add(uint64(added))
 	}
 	if quickMatch != nil && len(branchToInsert) == 0 {
 		// we can return immediately, we've found a direct hit from the cookie of the input entry
@@ -1051,14 +1053,17 @@ func (at *ActivityTree) insertBranch(parent ProcessNodeParent, branchToInsert []
 			parent = matchingNode
 		}
 
-		// if we reach this point, we can safely return the last inserted entry and indicate that the tree was modified
-		matchingNode.refreshLineage(imageTagID, timestamp, at.Stats)
+		// if we reach this point, we can safely return the last inserted entry and indicate that the tree was modified.
+		// The new nodes are already counted as added above: count the existing ancestors that gain the image tag.
+		added := matchingNode.refreshLineage(imageTagID, timestamp, at.Stats) - (i + 1)
+		at.Stats.counts[model.ExecEventType].addedCount[generationType].Add(uint64(added))
 		return matchingNode, true, nil
 	}
 
 	// if we reach this point, we've successfully found the matching node in the tree without modifying the tree
 	if matchingNode != nil && !dryRun {
-		matchingNode.refreshLineage(imageTagID, timestamp, at.Stats)
+		added := matchingNode.refreshLineage(imageTagID, timestamp, at.Stats)
+		at.Stats.counts[model.ExecEventType].addedCount[generationType].Add(uint64(added))
 	}
 	return matchingNode, newNode, nil
 }
