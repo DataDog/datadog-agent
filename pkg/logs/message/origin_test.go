@@ -63,8 +63,11 @@ func TestHasTag(t *testing.T) {
 	cfg = &config.LogsConfig{Service: "MyService", SourceCategory: "Cat", Tags: []string{"Env:Prod"}}
 	origin = NewOrigin(sources.NewLogSource("", cfg))
 	origin.SetTags([]string{"Team:A"})
-	for _, tag := range []string{"env:prod", "team:a", "service:myservice", "sourcecategory:cat"} {
+	for _, tag := range []string{"Env:Prod", "Team:A", "service:MyService", "sourcecategory:Cat"} {
 		assert.True(t, origin.HasTag(tag), tag)
+	}
+	for _, tag := range []string{"env:prod", "team:a", "service:myservice", "sourcecategory:cat"} {
+		assert.False(t, origin.HasTag(tag), tag)
 	}
 }
 

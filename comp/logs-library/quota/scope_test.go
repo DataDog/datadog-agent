@@ -20,7 +20,7 @@ import (
 func TestParseScope(t *testing.T) {
 	for in, want := range map[string]string{
 		"team:a":                                "team:a",
-		"Team:A":                                "team:a",
+		"Team:A":                                "Team:A",
 		"team:a AND env:prod":                   "team:a AND env:prod",
 		"team:a OR team:b AND env:prod":         "team:a OR (team:b AND env:prod)",
 		"(team:a OR team:b) AND env:prod":       "(team:a OR team:b) AND env:prod",
@@ -154,7 +154,7 @@ func compileScope(s string) (*expr, error) {
 func maskOf(x *expr, tags []string) uint16 {
 	var m uint16
 	for i, l := range x.leaves {
-		if slices.ContainsFunc(tags, func(t string) bool { return equalFold(t, l) }) {
+		if slices.Contains(tags, l) {
 			m |= 1 << i
 		}
 	}
@@ -206,9 +206,6 @@ func TestScopeCorpus(t *testing.T) {
 		}
 		x := newExpr(n)
 		for name, want := range c.Matches {
-			if name == "uppercase" {
-				continue
-			}
 			assert.Equal(t, want, x.eval(maskOf(x, corpus.TagSets[name])), "%s on %s", c.ID, name)
 		}
 	}

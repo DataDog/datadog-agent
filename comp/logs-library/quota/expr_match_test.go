@@ -32,7 +32,8 @@ func exprEnforcer(t *testing.T, tagLists ...[]string) *Enforcer {
 func TestExpressionOr(t *testing.T) {
 	e := exprEnforcer(t, []string{"team:a OR team:b"})
 	assert.True(t, e.Check(newMsg("team:a")))
-	assert.True(t, e.Check(newMsg("Team:B")))
+	assert.True(t, e.Check(newMsg("team:b")))
+	assert.False(t, e.Check(newMsg("Team:B")))
 	assert.False(t, e.Check(newMsg("team:c")))
 }
 
@@ -199,7 +200,7 @@ func TestStatusShowsExpressionPath(t *testing.T) {
 
 func TestSourceMatches(t *testing.T) {
 	src := newSnapshotSource(nil, []string{"team:a"}, "")
-	src.source.Config.Source = "Nginx"
+	src.source.Config.Source = "nginx"
 	for _, c := range []struct {
 		quota []string
 		want  bool
@@ -231,20 +232,22 @@ func TestHostMatchesAgentHostname(t *testing.T) {
 	} {
 		now := t0
 		e := newTestEnforcer(&now)
-		e.SetHostTags(nil, "Web-1")
+		e.SetHostTags(nil, "web-1")
 		e.Update(map[string][]byte{"c": snap(t0.Add(time.Hour), c.quota)})
 		assert.Equal(t, c.want, e.Check(src.msg(nil, nil)), "snapshot %v", c.quota)
 		assert.Equal(t, c.want, e.Check(src.fallbackMsg(nil, nil)), "fallback %v", c.quota)
 	}
 }
 
-func TestExpressionScopeIgnoresCase(t *testing.T) {
+func TestExpressionScopeIsCaseSensitive(t *testing.T) {
 	e := exprEnforcer(t, []string{"Service:A OR env:b"}, []string{"service:a OR ENV:B"})
 	require.True(t, e.Check(newMsg("env:b")))
+	assert.False(t, e.Check(newMsg("ENV:b")))
 	_, configs := e.Status()
-	assert.Equal(t, configs[0].Quotas[0].Scope, configs[0].Quotas[1].Scope)
+	assert.Equal(t, "Service:A OR env:b", configs[0].Quotas[0].Scope)
+	assert.Equal(t, "service:a OR ENV:B", configs[0].Quotas[1].Scope)
 	assert.EqualValues(t, 1, configs[0].Quotas[0].DroppedEvents)
-	assert.EqualValues(t, 0, configs[0].Quotas[1].DroppedEvents, "stats are kept per quota id")
+	assert.EqualValues(t, 0, configs[0].Quotas[1].DroppedEvents)
 }
 
 func TestStatusHostTagsSkipNegatedLeaves(t *testing.T) {
@@ -281,7 +284,7 @@ func randomScope(rng *rand.Rand, depth int) string {
 // referenceMatch is the matching rule written out directly: a leaf is present if it is a host tag on a
 // local log, or one of the log's transport tags, payload attribute tags or service.
 func referenceMatch(rs *ruleSet, o *message.Origin, logHostname, agentHostname string, hostTags []string) *quota {
-	local := len(hostTags) > 0 && (logHostname == "" || strings.EqualFold(logHostname, agentHostname))
+	local := len(hostTags) > 0 && (logHostname == "" || logHostname == agentHostname)
 	have := o.TransportTags()
 	if service := o.Service(); service != "" {
 		have = append(have, "service:"+service)
@@ -294,10 +297,10 @@ func referenceMatch(rs *ruleSet, o *message.Origin, logHostname, agentHostname s
 		have = append(have, "host:"+hostname)
 	}
 	present := func(t string) bool {
-		if local && slices.ContainsFunc(hostTags, func(h string) bool { return strings.EqualFold(h, t) }) {
+		if local && slices.Contains(hostTags, t) {
 			return true
 		}
-		return slices.ContainsFunc(have, func(h string) bool { return strings.EqualFold(h, t) })
+		return slices.Contains(have, t)
 	}
 	for _, q := range rs.quotas {
 		if q.expr == nil {
@@ -471,7 +474,8 @@ func TestExpressionAnchors(t *testing.T) {
 	}{
 		{nil, 2},
 		{[]string{"stream:stderr"}, 2},
-		{[]string{"Stream:STDOUT"}, 3},
+		{[]string{"stream:stdout"}, 3},
+		{[]string{"Stream:STDOUT"}, 2},
 		{[]string{"stream:stdout", "team:q1"}, 1},
 		{[]string{"team:q0", "stream:stdout"}, 0},
 		{[]string{"team:q0"}, 2},
@@ -520,7 +524,7 @@ func TestRequiredLeaves(t *testing.T) {
 		{[]string{"scase:s07 AND NOT env:dev"}, []string{"scase:s07"}},
 		{[]string{"env:prod", "team:a OR team:b"}, []string{"env:prod"}},
 		{[]string{"a:1 AND (b:2 AND c:3)"}, []string{"a:1", "b:2", "c:3"}},
-		{[]string{"Team:A"}, []string{"team:a"}},
+		{[]string{"Team:A"}, []string{"Team:A"}},
 		{[]string{"env:prod OR team:web"}, nil},
 		{[]string{"NOT env:dev"}, nil},
 		{[]string{"NOT (env:dev AND team:a)"}, nil},
@@ -569,10 +573,10 @@ func TestPlanFixesExpressionsMessagesCannotChange(t *testing.T) {
 	}{
 		{"apache", nil, 2},
 		{"nginx", nil, 1},
-		{"NGINX", nil, 1},
+		{"NGINX", nil, 2},
 		{"apache", []string{"stream:stdout"}, 2},
 		{"apache", []string{"stream:stderr"}, 0},
-		{"apache", []string{"Stream:STDERR"}, 0},
+		{"apache", []string{"Stream:STDERR"}, 2},
 	} {
 		assert.Same(t, rs.quotas[c.want], rs.match(msg(c.source, c.msgTags...), ""), "source %q tags %v", c.source, c.msgTags)
 	}

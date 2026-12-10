@@ -79,9 +79,10 @@ func TestMatchTags(t *testing.T) {
 		{"no tags drops everything", nil, newMsg(), true},
 		{"top-level service", []string{"service:web"}, newMsg("env:prod"), true},
 		{"top-level service mismatch", []string{"service:api"}, newMsg("env:prod"), false},
-		{"quota uppercase", []string{"Env:PROD"}, newMsg("env:prod"), true},
-		{"message uppercase", []string{"env:prod"}, newMsg("ENV:Prod"), true},
-		{"service uppercase", []string{"SERVICE:Web"}, newMsg(), true},
+		{"quota case differs", []string{"Env:PROD"}, newMsg("env:prod"), false},
+		{"message case differs", []string{"env:prod"}, newMsg("ENV:Prod"), false},
+		{"service case differs", []string{"SERVICE:Web"}, newMsg(), false},
+		{"same mixed case", []string{"Env:PROD"}, newMsg("Env:PROD"), true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -334,7 +335,7 @@ func BenchmarkCheck(b *testing.B) {
 			e.Check(m)
 		}
 	})
-	b.Run("tag hit+filter+uppercase", func(b *testing.B) {
+	b.Run("tag hit+filter+mixed case", func(b *testing.B) {
 		e := NewEnforcer()
 		e.Update(map[string][]byte{"c": snap(time.Now().Add(time.Hour), []string{"Env:prod", "Team:search"})})
 		m := filtered("Env:prod", "Team:search")

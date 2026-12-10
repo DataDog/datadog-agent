@@ -50,7 +50,7 @@ type ruleSet struct {
 	local      *hostView // nil when no host tags are known
 	// hostname is the agent's, which the encoder sends with every log that has no hostname of its own.
 	hostname string
-	// hostTag is host:<hostname>, lowercase.
+	// hostTag is host:<hostname>.
 	hostTag    string
 	usesSource bool
 	usesHost   bool // a quota names host:
@@ -98,7 +98,7 @@ func newRuleSet(quotas []*quota, now time.Time, hostname string, hostTags []stri
 	}
 	rs.hostname = hostname
 	if hostname != "" {
-		rs.hostTag = "host:" + asciiLower(hostname)
+		rs.hostTag = "host:" + hostname
 	}
 	return rs
 }
@@ -106,14 +106,14 @@ func newRuleSet(quotas []*quota, now time.Time, hostname string, hostTags []stri
 // namesLeaf reports whether any of tags is a leaf of an expression quota.
 func (rs *ruleSet) namesLeaf(tags []string) bool {
 	for _, t := range tags {
-		if lookupLower(rs.exprLeaves, t) {
+		if rs.exprLeaves[t] {
 			return true
 		}
 	}
 	return false
 }
 
-// newHostView expects hostTags sorted and lowercase.
+// newHostView expects hostTags sorted.
 func newHostView(quotas []*quota, hostname string, hostTags []string) *hostView {
 	n := 0
 	for _, q := range quotas {
@@ -278,7 +278,7 @@ func normalizeHostTags(tags []string) []string {
 	norm := make([]string, 0, len(tags))
 	for _, t := range tags {
 		if t = strings.TrimSpace(t); t != "" {
-			norm = append(norm, asciiLower(t))
+			norm = append(norm, t)
 		}
 	}
 	slices.Sort(norm)

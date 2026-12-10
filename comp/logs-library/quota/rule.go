@@ -26,7 +26,7 @@ type entry struct {
 	ExpiresAt     int64   `json:"expires_at"`
 }
 
-// quota drops every log carrying all of its lowercase tags, or matching its expression, ignoring ASCII case, until its deadline.
+// quota drops every log carrying all of its tags, or matching its expression, until its deadline.
 type quota struct {
 	id       string
 	tags     []string

@@ -361,15 +361,6 @@ func checkFilters(n *scopeNode) string {
 	return worst
 }
 
-func lowerLeaves(n *scopeNode) {
-	if n.op == opLeaf {
-		n.tag = asciiLower(n.tag)
-	}
-	for _, k := range n.kids {
-		lowerLeaves(k)
-	}
-}
-
 func parseScope(s string) (*scopeNode, error) {
 	if len(s) > maxScopeBytes {
 		return nil, errScope(codeTooLong, "longer than 2048 bytes")
@@ -391,7 +382,6 @@ func parseScope(s string) (*scopeNode, error) {
 	if code := checkFilters(n); code != "" {
 		return nil, errScope(code, "")
 	}
-	lowerLeaves(n)
 	n = normalize(n)
 	if err := checkLimits(n); err != nil {
 		return nil, err

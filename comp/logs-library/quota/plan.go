@@ -7,6 +7,7 @@ package quota
 
 import (
 	"math/bits"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -109,7 +110,7 @@ func (b *planBuilder) classify(t string) (kind leafKind, attr bool) {
 	case "service":
 		if !b.snap.HasService() {
 			attr = true
-		} else if equalFold(value, b.snap.Service()) {
+		} else if value == b.snap.Service() {
 			return leafKnown, false
 		}
 	case "source":
@@ -117,7 +118,7 @@ func (b *planBuilder) classify(t string) (kind leafKind, attr bool) {
 	case "host":
 		if b.remote {
 			attr = true
-		} else if b.rs.hostTag != "" && equalFold(t, b.rs.hostTag) {
+		} else if b.rs.hostTag != "" && t == b.rs.hostTag {
 			return leafKnown, false
 		}
 	}
@@ -133,7 +134,7 @@ func (b *planBuilder) classify(t string) (kind leafKind, attr bool) {
 func newPlan(rs *ruleSet, snap *message.TagSnapshot, f sources.TagFilter, remote bool) *plan {
 	b := &planBuilder{rs: rs, snap: snap, filter: f, remote: remote, have: map[string]struct{}{}}
 	for t := range snap.All() {
-		b.have[asciiLower(t)] = struct{}{}
+		b.have[t] = struct{}{}
 	}
 	local := rs.local != nil && !remote
 	p := &plan{rs: rs, filter: f, remote: remote, full: len(rs.quotas), anchors: map[string][]int{}, exprFixed: len(rs.quotas)}
@@ -300,7 +301,7 @@ func (p *plan) matchExpr(best int, msgTags []string, a attrs) int {
 		best = p.matchAttr(best, a)
 	}
 	for _, t := range msgTags {
-		if candidates := lookupLower(p.exprAnchors, t); len(candidates) > 0 {
+		if candidates := p.exprAnchors[t]; len(candidates) > 0 {
 			best = p.firstExpr(candidates, best, msgTags, a)
 		}
 	}
@@ -312,7 +313,7 @@ func (p *plan) namesLoose(msgTags []string) bool {
 		return false
 	}
 	for _, t := range msgTags {
-		if lookupLower(p.looseLeaves, t) {
+		if p.looseLeaves[t] {
 			return true
 		}
 	}
@@ -387,18 +388,18 @@ func (p *plan) match(msgTags []string, a attrs) int {
 		return best
 	}
 	for _, t := range msgTags {
-		if candidates := lookupLower(p.anchors, t); len(candidates) > 0 {
+		if candidates := p.anchors[t]; len(candidates) > 0 {
 			best = p.first(candidates, best, msgTags, a)
 		}
 	}
 	if a.service != "" && len(p.serviceAnchors) > 0 {
-		best = p.first(lookupLower(p.serviceAnchors, a.service), best, msgTags, a)
+		best = p.first(p.serviceAnchors[a.service], best, msgTags, a)
 	}
 	if a.source != "" && len(p.sourceAnchors) > 0 {
-		best = p.first(lookupLower(p.sourceAnchors, a.source), best, msgTags, a)
+		best = p.first(p.sourceAnchors[a.source], best, msgTags, a)
 	}
 	if a.host != "" && len(p.hostAnchors) > 0 {
-		best = p.first(lookupLower(p.hostAnchors, a.host), best, msgTags, a)
+		best = p.first(p.hostAnchors[a.host], best, msgTags, a)
 	}
 	return best
 }
@@ -435,16 +436,7 @@ func hasAllAttrs(a attrs, want []string) bool {
 }
 
 func msgHas(msgTags []string, a attrs, t string) bool {
-	return containsFold(msgTags, t) || a.has(t)
-}
-
-func containsFold(tags []string, tag string) bool {
-	for _, t := range tags {
-		if equalFold(t, tag) {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(msgTags, t) || a.has(t)
 }
 
 func isValue(tag, prefix, value string) bool {
@@ -452,52 +444,7 @@ func isValue(tag, prefix, value string) bool {
 		return false
 	}
 	v, ok := strings.CutPrefix(tag, prefix)
-	return ok && equalFold(v, value)
-}
-
-// lookupLower returns m[asciiLower(k)], folding short keys on the stack instead of allocating.
-func lookupLower[V any](m map[string]V, k string) V {
-	var buf [128]byte
-	if len(k) > len(buf) {
-		return m[asciiLower(k)]
-	}
-	for i := 0; i < len(k); i++ {
-		buf[i] = lowerASCII(k[i])
-	}
-	return m[string(buf[:len(k)])]
-}
-
-// equalFold is strings.EqualFold restricted to ASCII, matching how tag filters fold.
-func equalFold(a, b string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := 0; i < len(a); i++ {
-		if a[i] != b[i] && lowerASCII(a[i]) != lowerASCII(b[i]) {
-			return false
-		}
-	}
-	return true
-}
-
-func asciiLower(s string) string {
-	for i := 0; i < len(s); i++ {
-		if 'A' <= s[i] && s[i] <= 'Z' {
-			b := []byte(s)
-			for j := i; j < len(b); j++ {
-				b[j] = lowerASCII(b[j])
-			}
-			return string(b)
-		}
-	}
-	return s
-}
-
-func lowerASCII(c byte) byte {
-	if 'A' <= c && c <= 'Z' {
-		return c + 'a' - 'A'
-	}
-	return c
+	return ok && v == value
 }
 
 func (rs *ruleSet) planFor(snap *message.TagSnapshot, f sources.TagFilter, remote bool) *plan {
@@ -522,7 +469,7 @@ func (rs *ruleSet) planFor(snap *message.TagSnapshot, f sources.TagFilter, remot
 // tags, comes from the host for local logs, or names the service, source or hostname (the message's own, else the
 // agent's) that o is sent with.
 func (rs *ruleSet) match(o *message.Origin, hostname string) *quota {
-	remote := hostname != "" && !equalFold(hostname, rs.hostname)
+	remote := hostname != "" && hostname != rs.hostname
 	var hv *hostView
 	if rs.local != nil && !remote {
 		if hv = rs.local; hv.full == 0 {

@@ -73,7 +73,7 @@ func transportMatch(rs *ruleSet, o *message.Origin) *quota {
 	}
 	for _, q := range rs.quotas {
 		if !slices.ContainsFunc(q.tags, func(t string) bool {
-			return !slices.ContainsFunc(tags, func(have string) bool { return equalFold(have, t) })
+			return !slices.Contains(tags, t)
 		}) {
 			return q
 		}
@@ -156,7 +156,7 @@ func TestFilteredSnapshotTagSkipsQuota(t *testing.T) {
 }
 
 func TestPayloadAttributeTagsStillMatch(t *testing.T) {
-	quotas, _, err := parseSnapshot(snap(t0.Add(time.Hour), []string{"service:web", "team:a"}, []string{"Host:a"}))
+	quotas, _, err := parseSnapshot(snap(t0.Add(time.Hour), []string{"service:web", "team:a"}, []string{"host:a"}))
 	require.NoError(t, err)
 	rs := newRuleSet(quotas, t0, "a", nil)
 	src := newServiceSource(nil, []string{"service:web", "team:a", "Host:a"}, "", "web")
@@ -410,7 +410,8 @@ func TestRemoteHostnamesShareSnapshot(t *testing.T) {
 	rs := newRuleSet(quotas, t0, "agent-host", nil)
 	src := newSnapshotSource(nil, []string{"env:prod"}, "")
 	assert.Same(t, rs.quotas[0], rs.match(src.msg(nil, nil).Origin, "web-1"))
-	assert.Same(t, rs.quotas[1], rs.match(src.msg(nil, nil).Origin, "WEB-2"))
+	assert.Same(t, rs.quotas[1], rs.match(src.msg(nil, nil).Origin, "web-2"))
+	assert.Nil(t, rs.match(src.msg(nil, nil).Origin, "WEB-2"))
 	assert.Nil(t, rs.match(src.msg(nil, nil).Origin, "web-3"))
 	assert.Nil(t, rs.match(src.msg(nil, nil).Origin, ""))
 	assert.Same(t, rs.quotas[0], rs.match(src.msg(nil, nil).Origin, "web-1"))

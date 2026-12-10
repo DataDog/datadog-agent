@@ -125,7 +125,7 @@ func TestQuotaHostTagsFromConfig(t *testing.T) {
 
 	hostname, tags := m.enforcer.HostTags()
 	assert.Equal(t, "my-host", hostname)
-	assert.Equal(t, []string{"env:prod", "extra:x", "team:env-var"}, tags, "DD_TAGS overrides tags")
+	assert.Equal(t, []string{"env:Prod", "extra:x", "team:env-var"}, tags, "DD_TAGS overrides tags")
 }
 
 func TestQuotaHostTagsRefreshedBeforeRCUpdate(t *testing.T) {

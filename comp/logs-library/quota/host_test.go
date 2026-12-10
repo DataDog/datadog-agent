@@ -11,7 +11,6 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -51,13 +50,14 @@ func TestHostTagsDocExample(t *testing.T) {
 	cart := sources.NewLogSource("", &config.LogsConfig{Service: "cart"})
 
 	assert.True(t, e.Check(checkout("")))
-	assert.True(t, e.Check(checkout("WEB-1")))
+	assert.True(t, e.Check(checkout("web-1")))
+	assert.False(t, e.Check(checkout("WEB-1")))
 	assert.False(t, e.Check(checkout("router-7")))
 	assert.False(t, e.Check(message.NewMessageWithSource([]byte("x"), "", cart, 0)))
 }
 
 func TestHostTagMatching(t *testing.T) {
-	host := []string{"Env:Prod", "team:payments", "team:payments", "region:us"}
+	host := []string{"env:prod", "team:payments", "team:payments", "region:us"}
 	tests := []struct {
 		name     string
 		quotas   [][]string
@@ -67,10 +67,11 @@ func TestHostTagMatching(t *testing.T) {
 		want     int
 	}{
 		{"host-only quota", [][]string{{"env:prod"}}, nil, "", nil, 0},
-		{"host-only, case-insensitive", [][]string{{"ENV:prod", "Team:Payments"}}, nil, "", nil, 0},
+		{"host-only, case differs", [][]string{{"ENV:prod", "Team:Payments"}}, nil, "", nil, -1},
 		{"host-only, foreign host", [][]string{{"env:prod"}}, nil, "other", nil, -1},
 		{"foreign host uses its own tags", [][]string{{"env:prod"}}, []string{"env:prod"}, "other", nil, 0},
-		{"host-only, local hostname", [][]string{{"env:prod"}}, nil, "My-Host", nil, 0},
+		{"host-only, local hostname", [][]string{{"env:prod"}}, nil, "my-host", nil, 0},
+		{"host-only, hostname case differs", [][]string{{"env:prod"}}, nil, "My-Host", nil, -1},
 		{"partial, log supplies the rest", [][]string{{"env:prod", "app:x"}}, []string{"app:x"}, "", nil, 0},
 		{"partial, log lacks the rest", [][]string{{"env:prod", "app:x"}}, []string{"app:y"}, "", nil, -1},
 		{"disjoint", [][]string{{"env:staging"}}, nil, "", nil, -1},
@@ -119,7 +120,7 @@ func TestHostViewFull(t *testing.T) {
 // hostReference is the matching rule written out directly: every quota tag is a host tag on a local
 // log, or one of the log's transport tags, payload attribute tags or service.
 func hostReference(rs *ruleSet, o *message.Origin, logHostname, agentHostname string, hostTags []string) *quota {
-	local := len(hostTags) > 0 && (logHostname == "" || strings.EqualFold(logHostname, agentHostname))
+	local := len(hostTags) > 0 && (logHostname == "" || logHostname == agentHostname)
 	have := o.TransportTags()
 	if service := o.Service(); service != "" {
 		have = append(have, "service:"+service)
@@ -133,10 +134,10 @@ func hostReference(rs *ruleSet, o *message.Origin, logHostname, agentHostname st
 	}
 	for _, q := range rs.quotas {
 		if !slices.ContainsFunc(q.tags, func(t string) bool {
-			if local && slices.ContainsFunc(hostTags, func(h string) bool { return strings.EqualFold(h, t) }) {
+			if local && slices.Contains(hostTags, t) {
 				return false
 			}
-			return !slices.ContainsFunc(have, func(h string) bool { return strings.EqualFold(h, t) })
+			return !slices.Contains(have, t)
 		}) {
 			return q
 		}
@@ -217,7 +218,7 @@ func TestSetHostTagsRebuildsOnlyOnChange(t *testing.T) {
 	rs := e.active.Load()
 	assert.True(t, e.Check(msg))
 
-	e.SetHostTags([]string{"TEAM:a", "team:a"}, "h")
+	e.SetHostTags([]string{"team:a", "team:a"}, "h")
 	assert.Same(t, rs, e.active.Load(), "equivalent tags keep the rule set and its plans")
 
 	e.SetHostTags(nil, "h")
@@ -225,7 +226,7 @@ func TestSetHostTagsRebuildsOnlyOnChange(t *testing.T) {
 	assert.False(t, e.Check(msg), "removed host tags stop matching")
 
 	e.SetHostTags([]string{"team:a"}, "h")
-	assert.True(t, e.Check(withHostname(src.msg(nil, nil), "H")))
+	assert.True(t, e.Check(withHostname(src.msg(nil, nil), "h")))
 	e.SetHostTags([]string{"team:a"}, "renamed")
 	assert.False(t, e.Check(withHostname(src.msg(nil, nil), "h")), "a hostname change moves which logs are local")
 }
@@ -243,7 +244,7 @@ func TestUpdateWithHostTags(t *testing.T) {
 	e.Update(map[string][]byte{"c": snap(t0.Add(time.Hour), []string{"team:a"})})
 	old := e.active.Load()
 
-	e.UpdateWithHostTags(map[string][]byte{"c": snap(t0.Add(time.Hour), []string{"team:b"})}, []string{"Team:B"}, "h")
+	e.UpdateWithHostTags(map[string][]byte{"c": snap(t0.Add(time.Hour), []string{"team:b"})}, []string{"team:b"}, "h")
 	rs := e.active.Load()
 	assert.NotSame(t, old, rs)
 	hostname, tags := e.HostTags()
@@ -271,7 +272,7 @@ func TestHostTagsSurviveUpdateAndExpiry(t *testing.T) {
 func TestStatusHostTags(t *testing.T) {
 	now := t0
 	e := newTestEnforcer(&now)
-	e.SetHostTags([]string{"Team:Payments", "env:prod"}, "h")
+	e.SetHostTags([]string{"team:payments", "env:prod"}, "h")
 	e.Update(map[string][]byte{"c": snap(t0.Add(time.Hour), []string{"env:prod", "service:checkout"}, []string{"env:dev"})})
 
 	hostname, tags := e.HostTags()
