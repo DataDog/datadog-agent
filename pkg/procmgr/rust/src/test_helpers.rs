@@ -568,3 +568,82 @@ impl Drop for EnvGuard {
         }
     }
 }
+
+#[cfg(test)]
+pub(crate) use captured_logs::capture_logs;
+
+#[cfg(test)]
+mod captured_logs {
+    use std::cell::RefCell;
+    use std::marker::PhantomData;
+    use std::sync::OnceLock;
+
+    thread_local! {
+        /// Records logged on this thread while a [`CapturedLogs`] guard is alive.
+        static CAPTURED: RefCell<Option<Vec<(log::Level, String)>>> = const { RefCell::new(None) };
+    }
+
+    struct CaptureLogger;
+
+    impl log::Log for CaptureLogger {
+        fn enabled(&self, _metadata: &log::Metadata) -> bool {
+            CAPTURED.with(|captured| captured.borrow().is_some())
+        }
+
+        fn log(&self, record: &log::Record) {
+            if !self.enabled(record.metadata()) {
+                return;
+            }
+            CAPTURED.with(|captured| {
+                if let Some(records) = captured.borrow_mut().as_mut() {
+                    records.push((record.level(), record.args().to_string()));
+                }
+            });
+        }
+
+        fn flush(&self) {}
+    }
+
+    /// Records the log records this thread emits until it drops. Thread-local, so tests running
+    /// beside this one do not add to it.
+    #[must_use = "capturing stops when the guard drops"]
+    pub(crate) struct CapturedLogs {
+        previous: Option<Vec<(log::Level, String)>>,
+        _not_send: PhantomData<*const ()>,
+    }
+
+    impl CapturedLogs {
+        /// Messages logged at `level` so far, in order.
+        pub(crate) fn at(&self, level: log::Level) -> Vec<String> {
+            CAPTURED.with(|captured| {
+                captured
+                    .borrow()
+                    .iter()
+                    .flatten()
+                    .filter(|(l, _)| *l == level)
+                    .map(|(_, message)| message.clone())
+                    .collect()
+            })
+        }
+    }
+
+    impl Drop for CapturedLogs {
+        fn drop(&mut self) {
+            let previous = self.previous.take();
+            CAPTURED.with(|captured| *captured.borrow_mut() = previous);
+        }
+    }
+
+    pub(crate) fn capture_logs() -> CapturedLogs {
+        static INSTALLED: OnceLock<()> = OnceLock::new();
+        INSTALLED.get_or_init(|| {
+            log::set_logger(&CaptureLogger).expect("no other logger in the library tests");
+            log::set_max_level(log::LevelFilter::Trace);
+        });
+        let previous = CAPTURED.with(|captured| captured.borrow_mut().replace(Vec::new()));
+        CapturedLogs {
+            previous,
+            _not_send: PhantomData,
+        }
+    }
+}
