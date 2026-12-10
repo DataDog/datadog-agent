@@ -157,7 +157,7 @@ func testSweepRequestWithOptions(t *testing.T, cidr string, ignored []string, op
 		NetworkAddress:     cidr,
 		IgnoredIPAddresses: ignored,
 	}
-	plan, err := newChunkPlan(cidr, ignored, 65536)
+	plan, err := newChunkPlan(cidr, ignored)
 	require.NoError(t, err)
 
 	return sweepRequest{

@@ -92,6 +92,20 @@ class TestFiles(unittest.TestCase):
         self.assertEqual(marker_stat.st_gid, dd_agent.pw_gid)
         self.assertEqual(stat.S_IMODE(marker_stat.st_mode), 0o440)
 
+    def test_processes_d_is_traversable_and_readable(self):
+        root = "/opt/datadog-agent/processes.d"
+        yaml_files = 0
+        for current, dirs, files in os.walk(root, onerror=self.fail):
+            mode = stat.S_IMODE(os.stat(current).st_mode)
+            self.assertEqual(mode, 0o755, current)
+            for name in files:
+                if name.endswith(".yaml"):
+                    path = os.path.join(current, name)
+                    # os.stat follows the symlinks from the top level into aio/.
+                    self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o644, path)
+                    yaml_files += 1
+        self.assertGreater(yaml_files, 0)
+
     def test_files_permissions(self):
         for root, dirs, files in os.walk("/"):
             dirs[:] = filter(

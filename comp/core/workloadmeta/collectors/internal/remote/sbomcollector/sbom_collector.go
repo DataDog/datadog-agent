@@ -378,7 +378,8 @@ func readyImage(store workloadmeta.Component, id string) (*workloadmeta.Containe
 
 	// A failed scan merged here would outlive the retry that replaces it, since
 	// this collector's source takes precedence in the store. So would an SBOM
-	// of the OS packages alone, left by a scan that ran out of time.
+	// of the OS packages alone, left by a scan that failed or ran out of time,
+	// which a later scan replaces.
 	if existingImage.SBOM.Status != workloadmeta.Success {
 		return nil, "", fmt.Errorf("image %s SBOM is in state %q: %w", imageID, existingImage.SBOM.Status, errNotReady)
 	}
