@@ -1,4 +1,4 @@
-"""Run `go mod tidy` concurrently across all modules in the workspace.
+"""Run `go work sync`, then `go mod tidy` concurrently across all modules in the workspace.
 
 Processes ~180 go.mod files in ~4 seconds (with a warm Go module cache) using `asyncio`, while reproducing the default
 `ThreadPoolExecutor._max_workers` heuristic (still a private API as of Python 3.12).
@@ -37,6 +37,7 @@ async def _tidy(max_workers, mod_path, args):
 
 
 async def main(args):
+    await _exec("go", "work", "sync")
     mod_paths = await _exec("go", "list", "-f", "{{.Dir}}", "-m", stdout=PIPE)
     max_workers = asyncio.Semaphore(os.cpu_count() or 4)  # TODO(regis): cpu_count -> Py 3.13's process_cpu_count
     # global timeout: on cold cache, per-task timeouts were unfairly hit because early tasks download most modules

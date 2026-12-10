@@ -493,7 +493,7 @@ def _go_only_tidy(ctx, verbose: bool, timings=None):
     def _tidy_all_modules():
         promises = []
         for mod in get_default_modules().values():
-            # tidy the go.mod go.work uses, as `go mod tidy` in Bazel's //:go_mod_tidy_all does
+            # tidy the go.mod go.work uses, as `go mod tidy` in Bazel's //:go_work_tidy does
             with ctx.cd(mod.full_workspace_dir()):
                 # https://docs.pyinvoke.org/en/stable/api/runners.html#invoke.runners.Runner.run
                 promises.append(ctx.run(f"go mod tidy {verbosity}", asynchronous=True))
@@ -509,27 +509,26 @@ def _go_only_tidy(ctx, verbose: bool, timings=None):
 
 def _bazel_tidy(ctx, verbose: bool, timings=None):
     # 1. deps/go.MODULE.bazel ↺ (prune stale use_repo declarations to not hinder next `bazel` commands)
-    # inhibit `No sum for … found` (go_mod_tidy_all will fix it)
+    # inhibit `No sum for … found` (go_work_tidy will fix it)
     _timed_step("bazel mod tidy (prune)", timings, lambda: bazel("mod", "--ui_event_filters=-DEBUG", "tidy"))
-    # 2. go.work + **/go.mod -> **/go.mod (sync each workspace module's deps to the workspace build list)
-    _timed_step("bazel run //:go work sync", timings, lambda: bazel("run", "//:go", "work", "sync"))
-    # 3. **/*.go + **/go.mod -> **/go.mod, **/go.sum (reconcile each module's requirements with its actual imports)
+    # 2. go.work + **/*.go + **/go.mod -> **/go.mod, **/go.sum (sync each workspace module's deps to the workspace build
+    #    list, then reconcile each module's requirements with its actual imports)
     _timed_step(
-        "bazel run //:go_mod_tidy_all",
+        "bazel run //:go_work_tidy",
         timings,
-        lambda: bazel("run", "//:go_mod_tidy_all", *(("--", "-x") if verbose else ())),
+        lambda: bazel("run", "//:go_work_tidy", *(("--", "-x") if verbose else ())),
     )
-    # 4. go.work + **/go.mod -> deps/go.MODULE.bazel (update use_repo declarations)
+    # 3. go.work + **/go.mod -> deps/go.MODULE.bazel (update use_repo declarations)
     _timed_step("bazel mod tidy", timings, lambda: bazel("mod", "tidy"))
-    # 5. deps/go.MODULE.bazel + /BUILD.bazel + **/*.go + **/go.mod -> **/BUILD.bazel (infer build rules from Go source)
+    # 4. deps/go.MODULE.bazel + /BUILD.bazel + **/*.go + **/go.mod -> **/BUILD.bazel (infer build rules from Go source)
     _timed_step("bazel run //:gazelle", timings, lambda: bazel("run", "//:gazelle"))
-    # 6. regenerate agent payload version file from go.mod
+    # 5. regenerate agent payload version file from go.mod
     _timed_step(
         "bazel run //tasks:write_agent_payload_version",
         timings,
         lambda: bazel("run", "//tasks:write_agent_payload_version"),
     )
-    # 7. **/BUILD.bazel + **/*.go -> bazel/go_tags/closure_tags.bzl
+    # 6. **/BUILD.bazel + **/*.go -> bazel/go_tags/closure_tags.bzl
     _timed_step("write tag manifest", timings, lambda: write_tag_manifest(ctx))
 
 
