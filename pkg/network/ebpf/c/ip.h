@@ -421,6 +421,21 @@ __maybe_unused static __always_inline void print_ip(u64 ip_h, u64 ip_l, u16 port
 #endif
 }
 
+// is_tcp_congestion_context_enabled reports whether network_config.collect_tcp_congestion_context is set.
+static __maybe_unused __always_inline bool is_tcp_congestion_context_enabled() {
+#ifdef COMPILE_RUNTIME
+#ifdef FEATURE_TCP_CONGESTION_CONTEXT
+    return true;
+#else
+    return false;
+#endif
+#else
+    __u64 val = 0;
+    LOAD_CONSTANT("tcp_congestion_context", val);
+    return val == ENABLED;
+#endif
+}
+
 static __maybe_unused __always_inline bool is_tcpv4_enabled() {
 #ifdef COMPILE_RUNTIME
 #ifdef FEATURE_TCPV4_ENABLED

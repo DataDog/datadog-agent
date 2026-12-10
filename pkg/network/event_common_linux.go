@@ -82,6 +82,12 @@ func (s StatCounters) Sub(other StatCounters) (sc StatCounters, underflow bool) 
 	if s.TCPProbe0Count > 0 {
 		sc.TCPProbe0Count = s.TCPProbe0Count - other.TCPProbe0Count
 	}
+	var segsUnderflow, retransUnderflow bool
+	sc.TCPSegsOutByState, segsUnderflow = subStateCounts(s.TCPSegsOutByState, other.TCPSegsOutByState)
+	sc.TCPRetransByState, retransUnderflow = subStateCounts(s.TCPRetransByState, other.TCPRetransByState)
+	if segsUnderflow || retransUnderflow {
+		return StatCounters{}, true
+	}
 
 	return sc, false
 }
@@ -175,6 +181,9 @@ func (c *ConnectionStats) FromTCPEventStats(tes *netebpf.TCPEventStats) {
 	c.Monotonic.TCPRTOCount = tes.Rto_count
 	c.Monotonic.TCPRecoveryCount = tes.Recovery_count
 	c.Monotonic.TCPProbe0Count = tes.Probe0_count
+	// Congestion context per-state counters (zero when collect_tcp_congestion_context is off).
+	c.Monotonic.TCPSegsOutByState = tes.Segs_out_by_state
+	c.Monotonic.TCPRetransByState = tes.Retrans_by_state
 }
 
 // FromTCPStats populates relevant fields on ConnectionStats from the arguments
@@ -198,4 +207,10 @@ func (c *ConnectionStats) FromTCPStats(tcpStats *netebpf.TCPStats) {
 	c.Monotonic.TCPRcvOOOPack = tcpStats.Rcv_ooopack
 	c.Monotonic.TCPDeliveredCE = tcpStats.Delivered_ce
 	c.TCPECNNegotiated = tcpStats.Ecn_negotiated != 0
+
+	// Congestion context: all zero when collect_tcp_congestion_context is off or unsupported.
+	c.TCPCongestionControl = TCPCongestionControl(tcpStats.Ca_flavor)
+	c.TCPMSS = tcpStats.Mss
+	c.TCPCwnd = tcpStats.Cwnd
+	c.TCPSsthresh = tcpStats.Ssthresh
 }

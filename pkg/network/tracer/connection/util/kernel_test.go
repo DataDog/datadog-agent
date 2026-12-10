@@ -108,3 +108,40 @@ func TestRetryWithoutTPBTFRealRejection(t *testing.T) {
 	assert.Equal(t, 2, calls)
 	assert.True(t, NetDevQueueTPBTFRejected.Load())
 }
+
+func TestRetryWithoutTCPCongStateSet(t *testing.T) {
+	t.Cleanup(func() { TCPCongStateSetRejected.Store(false) })
+
+	for _, tc := range []struct {
+		name      string
+		firstErr  error
+		rejected  bool
+		wantCalls int
+	}{
+		{"EACCES", verifierError(TCPCongStateSetProg, unix.EACCES), false, 2},
+		{"ENOMEM", verifierError(TCPCongStateSetProg, unix.ENOMEM), false, 1},
+		{"other program", verifierError(testTPBTFProg, unix.EACCES), false, 1},
+		{"already rejected", verifierError(TCPCongStateSetProg, unix.EACCES), true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			TCPCongStateSetRejected.Store(tc.rejected)
+			var calls int
+			err := RetryWithoutTCPCongStateSet(func() error {
+				calls++
+				if calls == 1 {
+					return tc.firstErr
+				}
+				return nil
+			})
+			assert.Equal(t, tc.wantCalls, calls)
+			if tc.wantCalls == 1 {
+				assert.ErrorIs(t, err, tc.firstErr)
+				return
+			}
+			assert.NoError(t, err)
+			assert.True(t, TCPCongStateSetRejected.Load())
+			// A rejected program is not selected on later loads.
+			assert.False(t, TCPCongStateSetSupported())
+		})
+	}
+}

@@ -84,6 +84,11 @@ typedef enum {
     CONN_ASSURED = 1 << 2 // "3-way handshake" complete, i.e. response to initial reply sent
 } conn_flags_t;
 
+// Index into the per-state counters: 0 is unknown, the kernel's icsk_ca_state
+// values TCP_CA_Open..TCP_CA_Loss (0..4) map to 1..5. Matches TcpCaStateCounts.
+#define TCP_CA_STATE_COUNT 6
+#define TCP_CA_STATE_UNKNOWN 0xff
+
 // Per-connection TCP event counters. Keyed by zero-PID conn_tuple_t (like tcp_retransmits)
 // because tcp_enter_loss, tcp_enter_recovery, and tcp_send_probe0 all fire from kernel
 // timer/softirq context without a reliable userspace PID.
@@ -93,7 +98,32 @@ typedef struct {
     __u32 rto_count;
     __u32 recovery_count;
     __u32 probe0_count;
+
+    // TCP congestion context attribution (network_config.collect_tcp_congestion_context).
+    // Lives here, not in tcp_stats_t, because the tcp_cong_state_set tracepoint fires from
+    // timer/softirq context without a reliable PID, like the counters above.
+    // Segments sent / retransmitted so far, and the tcp_sock counters at the last
+    // attribution, so the next one only charges the difference.
+    __u32 last_segs_out;
+    __u32 last_total_retrans;
+    // Cumulative segments sent / retransmitted while in each congestion state,
+    // indexed as described above (0 = unknown, 1 = Open ... 5 = Loss).
+    __u32 segs_out_by_state[TCP_CA_STATE_COUNT];
+    __u32 retrans_by_state[TCP_CA_STATE_COUNT];
 } tcp_event_stats_t;
+
+// Values match the TcpCongestionControl enum of agent-payload.
+typedef enum {
+    TCP_CA_FLAVOR_UNKNOWN = 0,
+    TCP_CA_FLAVOR_RENO = 1,
+    TCP_CA_FLAVOR_CUBIC = 2,
+    TCP_CA_FLAVOR_BBR = 3,
+    TCP_CA_FLAVOR_OTHER = 4,
+    TCP_CA_FLAVOR_DCTCP = 5,
+    TCP_CA_FLAVOR_HTCP = 6,
+    TCP_CA_FLAVOR_VEGAS = 7,
+    TCP_CA_FLAVOR_WESTWOOD = 8,
+} tcp_ca_flavor_t;
 
 typedef struct {
     __u32 rtt;
@@ -112,13 +142,20 @@ typedef struct {
     __u32 rcv_ooopack;
     __u32 delivered_ce;
     __u8 ecn_negotiated;
-    __u8 _pad[3]; // explicit padding to maintain 4-byte alignment
 
-    // Explicit padding to make tcp_stats_t a multiple of 8 bytes (48 total).
-    // Without this, conn_stats_ts_t (which starts with uint64 sent_bytes)
-    // would be at offset 92 in conn_t — not 8-byte aligned — causing
-    // different struct layouts on x86_64 vs ARM64.
-    __u32 _pad2;
+    // TCP congestion context (network_config.collect_tcp_congestion_context, CO-RE only).
+    // All zero means unknown: never "not congested".
+    __u8 ca_flavor;     // tcp_ca_flavor_t; 0 = unknown/not yet read
+    __u8 last_ca_state; // last icsk_ca_state sampled (TCP_CA_STATE_UNKNOWN when unread)
+    __u8 _pad;
+    __u32 mss;          // tcp_sock mss_cache at the last sample
+    __u32 cwnd;         // snd_cwnd (segments) at the last sample
+    __u32 ssthresh;     // snd_ssthresh (segments) at the last sample
+    // The per-state segment counters are in tcp_event_stats.
+
+    // Layout note: tcp_stats_t must stay a multiple of 8 bytes (112 total; the per-state counters live in tcp_event_stats).
+    // Otherwise conn_stats_ts_t (which starts with uint64 sent_bytes) would not
+    // be 8-byte aligned in conn_t, giving different layouts on x86_64 vs ARM64.
 } tcp_stats_t;
 
 // Full data for a tcp connection

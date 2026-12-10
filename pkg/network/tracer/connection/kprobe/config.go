@@ -123,6 +123,9 @@ func enabledProbes(c *config.Config, runtimeTracer, coreTracer, natFromConntrack
 			enableProbe(enabled, probes.TCPEnterRecovery)
 			enableProbe(enabled, probes.TCPSendProbe0)
 		}
+		if coreTracer && c.CollectTCPCongestionContext && util.TCPCongStateSetSupported() {
+			enableProbe(enabled, probes.TCPCongStateSetTPBTF)
+		}
 	}
 
 	if c.CollectUDPv4Conns {

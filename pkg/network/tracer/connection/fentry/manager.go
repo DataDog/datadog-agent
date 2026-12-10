@@ -13,6 +13,7 @@ import (
 
 	ddebpf "github.com/DataDog/datadog-agent/pkg/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/network/ebpf/probes"
+	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/util"
 )
 
 func initManager(mgr *ddebpf.Manager) {
@@ -52,6 +53,7 @@ func initManager(mgr *ddebpf.Manager) {
 	// Add the net_dev_queue probes; the raw tracepoint needs its special TracepointName/Category
 	mgr.Probes = append(mgr.Probes,
 		&manager.Probe{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: netDevQueueTPBTF, UID: probeUID}},
+		&manager.Probe{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: util.TCPCongStateSetProg, UID: probeUID}},
 		&manager.Probe{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: netDevQueueRawTracepoint, UID: probeUID}, TracepointName: "net_dev_queue", TracepointCategory: "net"},
 	)
 }

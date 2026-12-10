@@ -62,6 +62,12 @@ func (s StatCounters) Sub(other StatCounters) (sc StatCounters, underflow bool) 
 	if s.TCPProbe0Count > 0 {
 		sc.TCPProbe0Count = s.TCPProbe0Count - other.TCPProbe0Count
 	}
+	var segsUnderflow, retransUnderflow bool
+	sc.TCPSegsOutByState, segsUnderflow = subStateCounts(s.TCPSegsOutByState, other.TCPSegsOutByState)
+	sc.TCPRetransByState, retransUnderflow = subStateCounts(s.TCPRetransByState, other.TCPRetransByState)
+	if segsUnderflow || retransUnderflow {
+		return StatCounters{}, true
+	}
 
 	return sc, false
 }

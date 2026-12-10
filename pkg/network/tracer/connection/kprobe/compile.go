@@ -32,6 +32,9 @@ func getCFlags(config *config.Config) []string {
 	if config.CollectUDPv6Conns {
 		cflags = append(cflags, "-DFEATURE_UDPV6_ENABLED")
 	}
+	if config.CollectTCPCongestionContext {
+		cflags = append(cflags, "-DFEATURE_TCP_CONGESTION_CONTEXT")
+	}
 	if config.BPFDebug {
 		cflags = append(cflags, "-DDEBUG=1")
 	}

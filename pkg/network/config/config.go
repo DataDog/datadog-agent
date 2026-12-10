@@ -58,6 +58,10 @@ type Config struct {
 	// NPMEnabled is whether the network performance monitoring feature is explicitly enabled or not
 	NPMEnabled bool
 
+	// CollectTCPCongestionContext enables per-connection TCP congestion context (algorithm, MSS, cwnd,
+	// ssthresh, segments per congestion state). Off by default: no extra tcp_sock reads when disabled.
+	CollectTCPCongestionContext bool
+
 	// CollectTCPv4Conns specifies whether the tracer should collect traffic statistics for TCPv4 connections
 	CollectTCPv4Conns bool
 
@@ -296,6 +300,8 @@ func New() *Config {
 		Config: *ebpf.NewConfig(),
 
 		NPMEnabled: cfg.GetBool(sysconfig.FullKeyPath(netNS, "enabled")),
+
+		CollectTCPCongestionContext: cfg.GetBool(sysconfig.FullKeyPath(netNS, "collect_tcp_congestion_context")),
 
 		CollectTCPv4Conns: cfg.GetBool(sysconfig.FullKeyPath(netNS, "collect_tcp_v4")),
 		CollectTCPv6Conns: cfg.GetBool(sysconfig.FullKeyPath(netNS, "collect_tcp_v6")),
