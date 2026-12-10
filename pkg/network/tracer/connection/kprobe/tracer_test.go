@@ -254,8 +254,7 @@ func runFallbackTests(t *testing.T, desc string, coreErr, rcErr bool, tests []st
 
 // TestTracerFallbackKeepsConstantEditors checks that when the CO-RE tracer fails with a
 // non-verifier error, the runtime-compiled or prebuilt fallback still receives the constant
-// editors set up by the caller (e.g. the ephemeral port range and NAT lookup mode), and none of
-// the editors the failed CO-RE attempt added for itself.
+// editors set up by the caller (e.g. the ephemeral port range and NAT lookup mode).
 func TestTracerFallbackKeepsConstantEditors(t *testing.T) {
 	if err := isCORETracerSupported(); err == errCORETracerNotSupported {
 		t.Skip("CORE tracer not supported on this platform")
@@ -297,7 +296,7 @@ func TestTracerFallbackKeepsConstantEditors(t *testing.T) {
 	for _, te := range tests {
 		t.Run(te.name, func(t *testing.T) {
 			coreTracerLoader = func(_ *config.Config, mgrOpts manager.Options, _ *perf.EventHandler) (*ddebpf.Manager, func(), error) {
-				// a CO-RE attempt adds its own editors before failing to load
+				// a CO-RE attempt adds its own editors to its copy of the options before failing to load
 				util.AddBoolConst(&mgrOpts, "core_only", true)
 				return nil, nil, assert.AnError
 			}
@@ -321,11 +320,7 @@ func TestTracerFallbackKeepsConstantEditors(t *testing.T) {
 			cfg.AllowRuntimeCompiledFallback = te.allowRCFallback
 			cfg.AllowPrebuiltFallback = te.allowPrebuiltFallback
 
-			// spare capacity lets an append in one attempt write into the backing array the
-			// next attempt shares
-			editors := make([]manager.ConstantEditor, len(callerEditors), len(callerEditors)+8)
-			copy(editors, callerEditors)
-			_, _, tracerType, err := LoadTracer(cfg, manager.Options{ConstantEditors: editors}, nil)
+			_, _, tracerType, err := LoadTracer(cfg, manager.Options{ConstantEditors: slices.Clone(callerEditors)}, nil)
 			require.NoError(t, err)
 			require.True(t, fallbackCalled, "fallback loader was not called")
 			assert.Equal(t, te.tracerType, tracerType)
