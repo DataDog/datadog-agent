@@ -199,12 +199,13 @@ const snapshotDir = "testdata/snapshot"
 // symdbprinter.SerializeScope into a golden file. Each captured batch is
 // written as a distinct "=== yield N [final=T/F] ===" section.
 func TestSymDBSnapshot(t *testing.T) {
+	cfgs := testprogs.MustGetCommonConfigs(t)
 	progs := testprogs.MustGetPrograms(t)
 	sem := dyninsttest.MakeSemaphore()
 	for _, prog := range progs {
 		t.Run(prog, func(t *testing.T) {
 			t.Parallel()
-			for _, cfg := range testprogs.MustGetCommonConfigs(t, prog) {
+			for _, cfg := range cfgs {
 				t.Run(cfg.String(), func(t *testing.T) {
 					t.Parallel()
 					defer sem.Acquire()()

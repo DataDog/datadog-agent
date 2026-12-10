@@ -38,10 +38,9 @@ import (
 
 const helpMsg = "consider running `dda inv system-probe.build-dyninst-test-programs`"
 
-// MustGetCommonConfigs calls GetCommonConfigs and checks for an error.
-func MustGetCommonConfigs(t testing.TB, programs ...string) []Config {
-	t.Helper()
-	cfgs, err := GetCommonConfigs(programs...)
+// MustGetCommonConfigs calls GetCommonConfigs and checks for an error..
+func MustGetCommonConfigs(t testing.TB) []Config {
+	cfgs, err := GetCommonConfigs()
 	require.NoError(t, err)
 	return cfgs
 }
@@ -60,35 +59,15 @@ func MustGetBinary(t testing.TB, name string, cfg Config) string {
 	return bin
 }
 
-// GetCommonConfigs returns configurations available for every named program.
-// With no names, it returns configurations shared by all available programs.
-// Name a program to include its older compilers even when other fixtures need
-// the Agent's newer dependencies.
-func GetCommonConfigs(programs ...string) ([]Config, error) {
+// GetCommonConfigs returns a list of configurations that are suggested for
+// use in tests. In scenarios where the source code is available, other
+// configurations may still be available via GetBinary.
+func GetCommonConfigs() ([]Config, error) {
 	state, err := getState()
 	if err != nil {
 		return nil, fmt.Errorf("testprogs: %w", err)
 	}
-	return state.configsForPrograms(programs...)
-}
-
-func (s *state) configsForPrograms(programs ...string) ([]Config, error) {
-	if len(programs) == 0 {
-		programs = s.programs
-	}
-	var configs []Config
-	for _, cfg := range s.configs {
-		if slices.ContainsFunc(programs, func(program string) bool {
-			return !s.configPrograms[cfg][program]
-		}) {
-			continue
-		}
-		configs = append(configs, cfg)
-	}
-	if len(configs) == 0 {
-		return nil, fmt.Errorf("no configurations shared by %v; %s", programs, helpMsg)
-	}
-	return configs, nil
+	return state.commonConfigs, nil
 }
 
 // GetPrograms returns a list of programs that are available for testing.
@@ -117,9 +96,8 @@ func GetBinary(name string, cfg Config) (string, error) {
 
 // state is the state of the testprogs package.
 type state struct {
-	// Available configurations and the programs built for each one.
-	configs        []Config
-	configPrograms map[Config]map[string]bool
+	// A list of common configurations that are available for testing.
+	commonConfigs []Config
 	// A list of programs that are available for testing.
 	programs []string
 	// The directory where the binaries are stored.
@@ -189,8 +167,8 @@ found:
 	// Now we want to iterate over the binaries directory and read the
 	// packages names of the directories as well as parsing out the
 	// configuration from the directory name.
-	programsSet := map[string]bool{}
-	configPrograms := map[Config]map[string]bool{}
+	programConfigs := map[string]int{}
+	configs := map[Config]struct{}{}
 	files, err := os.ReadDir(binariesDir)
 	if err != nil {
 		return state{}, fmt.Errorf("failed to read binaries directory: %w", err)
@@ -219,23 +197,23 @@ found:
 			if !info.Mode().IsRegular() {
 				continue
 			}
-			programsSet[name] = true
-			if configPrograms[cfg] == nil {
-				configPrograms[cfg] = map[string]bool{}
-			}
-			configPrograms[cfg][name] = true
+			programConfigs[file.Name()]++
+			// Only count the config if there's at least one program for it.
+			configs[cfg] = struct{}{}
 		}
 	}
-	programs := make([]string, 0, len(programsSet))
-	for name := range programsSet {
-		programs = append(programs, name)
+	numConfigs := len(configs)
+	programs := make([]string, 0, len(programConfigs))
+	for name := range programConfigs {
+		if programConfigs[name] == numConfigs {
+			programs = append(programs, name)
+		}
 	}
-	slices.Sort(programs)
-	configs := make([]Config, 0, len(configPrograms))
-	for cfg := range configPrograms {
-		configs = append(configs, cfg)
+	commonConfigs := make([]Config, 0, len(configs))
+	for cfg := range configs {
+		commonConfigs = append(commonConfigs, cfg)
 	}
-	slices.SortFunc(configs, func(a, b Config) int {
+	slices.SortFunc(commonConfigs, func(a, b Config) int {
 		return cmp.Or(
 			cmp.Compare(a.GOARCH, b.GOARCH),
 			cmp.Compare(a.GOTOOLCHAIN, b.GOTOOLCHAIN),
@@ -243,13 +221,12 @@ found:
 	})
 
 	return state{
-		configs:        configs,
-		configPrograms: configPrograms,
-		programs:       programs,
-		binariesDir:    binariesDir,
-		progsSrcDir:    progsSrcDir,
-		haveSources:    haveSources,
-		probesCfgsDir:  probesCfgsDir,
+		commonConfigs: commonConfigs,
+		programs:      programs,
+		binariesDir:   binariesDir,
+		progsSrcDir:   progsSrcDir,
+		haveSources:   haveSources,
+		probesCfgsDir: probesCfgsDir,
 	}, nil
 }
 

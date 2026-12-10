@@ -54,7 +54,7 @@ func value(dsl, js string) string {
 }
 
 func TestMetricProbeTypeRedaction(t *testing.T) {
-	for _, cfg := range testprogs.MustGetCommonConfigs(t, "simple") {
+	for _, cfg := range testprogs.MustGetCommonConfigs(t) {
 		t.Run(cfg.String(), func(t *testing.T) {
 			obj, err := object.OpenElfFileWithDwarf(testprogs.MustGetBinary(t, "simple", cfg))
 			require.NoError(t, err)
@@ -147,7 +147,7 @@ func TestGenericGaugeIncompatibleTypes(t *testing.T) {
 }
 
 func TestMetricProbesAtReturn(t *testing.T) {
-	for _, cfg := range testprogs.MustGetCommonConfigs(t, "simple") {
+	for _, cfg := range testprogs.MustGetCommonConfigs(t) {
 		t.Run(cfg.String(), func(t *testing.T) {
 			obj, err := object.OpenElfFileWithDwarf(testprogs.MustGetBinary(t, "simple", cfg))
 			require.NoError(t, err)
@@ -202,7 +202,7 @@ func TestMetricProbesAtReturn(t *testing.T) {
 }
 
 func TestMetricReturnValidation(t *testing.T) {
-	cfg := testprogs.MustGetCommonConfigs(t, "simple")[0]
+	cfg := testprogs.MustGetCommonConfigs(t)[0]
 	obj, err := object.OpenElfFileWithDwarf(testprogs.MustGetBinary(t, "simple", cfg))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, obj.Close()) }()
@@ -230,7 +230,7 @@ func TestMetricReturnValidation(t *testing.T) {
 }
 
 func TestMetricProbesDisabled(t *testing.T) {
-	cfg := testprogs.MustGetCommonConfigs(t, "simple")[0]
+	cfg := testprogs.MustGetCommonConfigs(t)[0]
 	bin := testprogs.MustGetBinary(t, "simple", cfg)
 	obj, err := object.OpenElfFileWithDwarf(bin)
 	require.NoError(t, err)
@@ -246,7 +246,7 @@ func TestMetricProbesDisabled(t *testing.T) {
 }
 
 func TestMetricProbes(t *testing.T) {
-	for _, cfg := range testprogs.MustGetCommonConfigs(t, "simple") {
+	for _, cfg := range testprogs.MustGetCommonConfigs(t) {
 		t.Run(cfg.String(), func(t *testing.T) {
 			bin := testprogs.MustGetBinary(t, "simple", cfg)
 			obj, err := object.OpenElfFileWithDwarf(bin)

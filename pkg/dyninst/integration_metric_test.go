@@ -178,7 +178,7 @@ func metricProbeStatuses(t *testing.T, testServer *fakeAgent) map[string]uploade
 // program, runs it, and checks the reported metrics.
 func TestMetricProbes(t *testing.T) {
 	dyninsttest.SkipIfKernelNotSupported(t)
-	for _, cfg := range testprogs.MustGetCommonConfigs(t, "simple") {
+	for _, cfg := range testprogs.MustGetCommonConfigs(t) {
 		t.Run(cfg.String(), func(t *testing.T) {
 			if cfg.GOARCH != runtime.GOARCH {
 				t.Skipf("cross-execution is not supported, running on %s, skipping %s", runtime.GOARCH, cfg.GOARCH)
@@ -353,7 +353,7 @@ func testMetricProbes(t *testing.T, cfg testprogs.Config) {
 
 func TestMetricReturnPanicRecovery(t *testing.T) {
 	dyninsttest.SkipIfKernelNotSupported(t)
-	for _, cfg := range testprogs.MustGetCommonConfigs(t, "panic_recover") {
+	for _, cfg := range testprogs.MustGetCommonConfigs(t) {
 		if cfg.GOARCH != runtime.GOARCH {
 			continue
 		}

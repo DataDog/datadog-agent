@@ -74,13 +74,12 @@ _dyninst_testprog_binary = rule(
     },
 )
 
-def dyninst_testprogs_binaries(name, progs, agent_deps = [], visibility = ["//visibility:public"]):
+def dyninst_testprogs_binaries(name, progs, visibility = ["//visibility:public"]):
     """Declare native fixture builds, filegroups, and the existing package mapping.
 
     Args:
       name: Name of the public pkg_files target.
       progs: Dict mapping program names to native go_binary labels.
-      agent_deps: Programs using Agent dependencies and requiring its minimum Go version.
       visibility: Visibility of the public pkg_files target and filegroups.
     """
     generated_targets = []
@@ -88,8 +87,6 @@ def dyninst_testprogs_binaries(name, progs, agent_deps = [], visibility = ["//vi
         program_targets = []
         for arch in _ARCHS:
             for tc in _TOOLCHAINS:
-                if prog in agent_deps and not tc.agent_compatible:
-                    continue
                 target_name = "{}_{}_{}_{}".format(name, prog, arch, tc.key)
                 go_cross_binary(
                     name = target_name + "_cross",

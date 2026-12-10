@@ -635,7 +635,7 @@ func TestNoSuccessfulProbes(t *testing.T) {
 	deps := fakeDeps.toDeps()
 	deps.IRGenerator = irgen.NewGenerator()
 	deps.Actuator = a
-	bin := testprogs.MustGetBinary(t, "simple", testprogs.MustGetCommonConfigs(t, "simple")[0])
+	bin := testprogs.MustGetBinary(t, "simple", testprogs.MustGetCommonConfigs(t)[0])
 	processUpdate.Executable = process.Executable{Path: bin}
 
 	tombstoneFilePath := "" // don't use tombstone files

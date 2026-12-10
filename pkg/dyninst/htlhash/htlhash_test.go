@@ -26,9 +26,10 @@ func TestCompute(t *testing.T) {
 	t.Run("programs are unique", func(t *testing.T) {
 		hashes := make(map[string]struct{})
 		programs := testprogs.MustGetPrograms(t)
+		cfgs := testprogs.MustGetCommonConfigs(t)
 		expectedNumHashes := 0
 		for _, prog := range programs {
-			for _, cfg := range testprogs.MustGetCommonConfigs(t, prog) {
+			for _, cfg := range cfgs {
 				expectedNumHashes++
 				t.Run(fmt.Sprintf(
 					"%s-%s-%s", prog, cfg.GOARCH, cfg.GOTOOLCHAIN,
@@ -71,7 +72,7 @@ func TestCompute(t *testing.T) {
 // re-uses the file handle for every iteration, seeking back to the beginning
 // before each hash computation.
 func BenchmarkCompute(b *testing.B) {
-	cfgs := testprogs.MustGetCommonConfigs(b, "simple")
+	cfgs := testprogs.MustGetCommonConfigs(b)
 	binPath := testprogs.MustGetBinary(b, "simple", cfgs[0])
 
 	f, err := os.Open(binPath)

@@ -37,9 +37,10 @@ const snapshotDir = "testdata/snapshot"
 var cases = []string{"simple"}
 
 func TestSnapshotTesting(t *testing.T) {
+	cfgs := testprogs.MustGetCommonConfigs(t)
 	for _, caseName := range cases {
 		t.Run(caseName, func(t *testing.T) {
-			for _, cfg := range testprogs.MustGetCommonConfigs(t, caseName) {
+			for _, cfg := range cfgs {
 				t.Run(cfg.String(), func(t *testing.T) {
 					runTest(t, cfg, caseName)
 				})

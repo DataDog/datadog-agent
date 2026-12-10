@@ -1,20 +1,17 @@
 """Exercise the extension's real parser, including planted invalid manifests."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
-load(":toolchains.bzl", "parse_toolchains", "select_toolchains", "supports_agent")
+load(":toolchains.bzl", "parse_toolchains", "select_toolchains")
 
 def _manifest_impl(ctx):
     entries = parse_toolchains(ctx.attr.content)
     versions = select_toolchains(entries, ctx.attr.override)
-    if ctx.attr.minimum:
-        versions = [v for v in versions if supports_agent(v, ctx.attr.minimum)]
     return [platform_common.TemplateVariableInfo({"versions": ",".join(versions)})]
 
 _manifest = rule(
     implementation = _manifest_impl,
     attrs = {
         "content": attr.string(),
-        "minimum": attr.string(),
         "override": attr.string(),
     },
 )
@@ -57,17 +54,6 @@ def toolchains_test_suite(name):
     for case, (override, expected) in accepted.items():
         subject = name + "_" + case + "_subject"
         _manifest(name = subject, content = json.encode(entries), override = override, tags = ["manual"])
-        test = name + "_" + case
-        _accepted_test(name = test, target_under_test = ":" + subject, expected = expected)
-        tests.append(":" + test)
-    for case, override, minimum, expected in [
-        ("agent_older", "go1.25.0", "1.26.11", ""),
-        ("agent_prerelease", "go1.26rc1", "1.26.0", ""),
-        ("agent_patch", "go1.26.10,go1.26.11", "1.26.11", "go1.26.11"),
-        ("agent_newer", "go1.27rc1,go1.27.3", "1.26.11", "go1.27rc1,go1.27.3"),
-    ]:
-        subject = name + "_" + case + "_subject"
-        _manifest(name = subject, content = json.encode(entries), override = override, minimum = minimum, tags = ["manual"])
         test = name + "_" + case
         _accepted_test(name = test, target_under_test = ":" + subject, expected = expected)
         tests.append(":" + test)

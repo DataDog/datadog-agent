@@ -103,7 +103,7 @@ func TestFirstFlushFailDropNotification(t *testing.T) {
 	dyninsttest.SkipIfKernelNotSupported(t)
 	t.Parallel()
 
-	cfgs := testprogs.MustGetCommonConfigs(t, "drop_tester")
+	cfgs := testprogs.MustGetCommonConfigs(t)
 	var cfg testprogs.Config
 	var found bool
 	for _, c := range cfgs {
@@ -636,7 +636,7 @@ func TestFragmentCap(t *testing.T) {
 	current := goleak.IgnoreCurrent()
 	t.Cleanup(func() { goleak.VerifyNone(t, current) })
 
-	cfgs := testprogs.MustGetCommonConfigs(t, "drop_tester")
+	cfgs := testprogs.MustGetCommonConfigs(t)
 	var cfg testprogs.Config
 	var found bool
 	for _, c := range cfgs {

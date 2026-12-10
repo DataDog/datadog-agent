@@ -6733,16 +6733,6 @@
           "version": "v0.0.0-20260823230713-2fa3d841b0c8"
         },
         {
-          "importpath": "github.com/opentracing/opentracing-go",
-          "sha256": "75ab6a04ad65ad3fde02da1fa352427ac8d9b4618bd836c077710d6986ef730a",
-          "version": "v1.2.1-0.20220228012449-10b1cf09e00b"
-        },
-        {
-          "importpath": "modernc.org/sqlite",
-          "sha256": "f2a6d9a713b1526ed469aabe6110d1de6ea9d7394b8d320138823ea34635552f",
-          "version": "v1.61.1"
-        },
-        {
           "importpath": "gotest.tools/v3",
           "sha256": "e9353cd880d398afaacb0ba54e12575213b975f3cd7991d7b42aa3bfe5f6f9d6",
           "version": "v3.5.2"
@@ -7136,6 +7126,11 @@
           "importpath": "github.com/opentracing/basictracer-go",
           "sha256": "f3954678263dd0bffe978613ad105f2dfca699d1454a9489558b7c8b501545a5",
           "version": "v1.1.0"
+        },
+        {
+          "importpath": "github.com/opentracing/opentracing-go",
+          "sha256": "75ab6a04ad65ad3fde02da1fa352427ac8d9b4618bd836c077710d6986ef730a",
+          "version": "v1.2.1-0.20220228012449-10b1cf09e00b"
         },
         {
           "importpath": "github.com/peterbourgon/diskv",
@@ -8876,8 +8871,16 @@
           "importpath": "modernc.org/memory",
           "sha256": "e9890d3b9794d40a3703aa9809edc4e131cbb55a2831b602314076e91c5ace97",
           "version": "v1.12.1"
+        },
+        {
+          "importpath": "modernc.org/sqlite",
+          "sha256": "f2a6d9a713b1526ed469aabe6110d1de6ea9d7394b8d320138823ea34635552f",
+          "version": "v1.61.1"
         }
       ]
+    },
+    "@@gazelle+//:extensions.bzl%go_deps%<root>+dyninst_go_deps": {
+      "required_mod_files_v1": []
     },
     "@@rules_go+//go:extensions.bzl%go_sdk": {
       "1.22.4": {

@@ -22,7 +22,6 @@ import (
 
 var expectedImplementors = map[string][]string{
 	"context.Context": {
-		"*context.afterFuncCtx",
 		"*context.backgroundCtx",
 		"*context.cancelCtx",
 		"*context.emptyCtx",
@@ -34,7 +33,6 @@ var expectedImplementors = map[string][]string{
 		"*main.contextImpl",
 		"*net.onlyValuesCtx",
 		"*orchestrion.glsContext",
-		"*tracer.spanCtx",
 		"context.backgroundCtx",
 		"context.emptyCtx",
 		"context.stopCtx",
@@ -42,7 +40,6 @@ var expectedImplementors = map[string][]string{
 		"context.withoutCancelCtx",
 	},
 	"net.Conn": {
-		"*http.unencryptedNetConnInTLSConn",
 		"*net.IPConn",
 		"*net.TCPConn",
 		"*net.UDPConn",
@@ -52,7 +49,7 @@ var expectedImplementors = map[string][]string{
 		"*net.tcpConnWithoutReadFrom",
 		"*net.tcpConnWithoutWriteTo",
 		"*tls.Conn",
-		"http.unencryptedNetConnInTLSConn",
+		"*transport.bufConn",
 		"net.dialResult",
 		"net.tcpConnWithoutReadFrom",
 		"net.tcpConnWithoutWriteTo",
@@ -69,7 +66,7 @@ func makeSet[K comparable, V any](m map[K]V) map[K]struct{} {
 }
 
 func TestImplementorIterator(t *testing.T) {
-	cfgs := testprogs.MustGetCommonConfigs(t, "sample")
+	cfgs := testprogs.MustGetCommonConfigs(t)
 	t.Run("in-memory", func(t *testing.T) {
 		factory := &inMemoryGoTypeIndexFactory{}
 		testImplementorIterator(t, cfgs[0], factory)

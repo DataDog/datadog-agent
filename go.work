@@ -114,7 +114,6 @@ use (
 	pkg/config/structure
 	pkg/config/utils
 	pkg/discovery/tracermetadata/model
-	pkg/dyninst/testprogs/progs
 	pkg/errors
 	pkg/fips
 	pkg/fleet/installer
