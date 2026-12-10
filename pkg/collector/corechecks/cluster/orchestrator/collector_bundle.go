@@ -92,6 +92,7 @@ func NewCollectorBundle(chk *OrchestratorCheck, pipeline collectors.Pipeline) *C
 		K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
 			APIClient:                   chk.apiClient,
 			OrchestratorInformerFactory: chk.orchestratorInformerFactory,
+			Watches:                     chk.watches,
 		},
 		ClusterID:    chk.clusterID,
 		Config:       chk.orchestratorConfig,
@@ -117,11 +118,11 @@ func NewCollectorBundle(chk *OrchestratorCheck, pipeline collectors.Pipeline) *C
 	bundle := &CollectorBundle{
 		discoverCollectors:       chk.orchestratorConfig.CollectorDiscoveryEnabled,
 		check:                    chk,
-		inventory:                inventory.NewPipelineCollectorInventory(pipeline, chk.cfg, chk.wlmStore, chk.tagger),
+		inventory:                inventory.NewCollectorInventory(chk.cfg, chk.wlmStore, chk.tagger),
 		runCfg:                   runCfg,
 		stopCh:                   chk.stopCh,
 		manifestBuffer:           manifestBuffer,
-		collectorDiscovery:       discovery.NewDiscoveryCollectorForInventory().ForPipeline(pipeline),
+		collectorDiscovery:       discovery.NewDiscoveryCollectorForInventory(),
 		discoveryRetrier:         newRetrier(collectionInterval, maxDiscoveryRetryDelay),
 		activatedCollectors:      map[string]struct{}{},
 		initializedCollectors:    map[string]struct{}{},
@@ -404,7 +405,7 @@ func (cb *CollectorBundle) Initialize() {
 			// we run each enabled informer individually, because starting them through the factory
 			// would prevent us from restarting them again if the check is unscheduled/rescheduled
 			// see https://github.com/kubernetes/client-go/blob/3511ef41b1fbe1152ef5cab2c0b950dfd607eea7/informers/factory.go#L64-L66
-			cb.runCfg.OrchestratorInformerFactory.RunInformer(informer, cb.stopCh)
+			cb.runCfg.Watches.RunInformer(informer, cb.stopCh)
 		}
 	}
 

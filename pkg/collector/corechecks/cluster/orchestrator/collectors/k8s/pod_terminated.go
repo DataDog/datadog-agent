@@ -66,13 +66,9 @@ func (c *TerminatedPodCollector) Informer() cache.SharedInformer {
 func (c *TerminatedPodCollector) Init(rcfg *collectors.CollectorRunConfig) {
 	eventHandler := func(pod *v1.Pod) { rcfg.TerminatedResourceHandler(c, pod) }
 	// The terminated pod collectors of both pipelines share one watch.
-	if f := rcfg.OrchestratorInformerFactory; f != nil {
-		if !f.PodDeletions.Add(eventHandler) {
-			return
-		}
-		eventHandler = f.PodDeletions.Notify
+	if rcfg.Watches.AddPodDeletionHandler(eventHandler) {
+		c.watcher = NewPodDeletionWatcher(rcfg.APIClient.Cl, rcfg.Watches.NotifyPodDeletion, rcfg.StopCh)
 	}
-	c.watcher = NewPodDeletionWatcher(rcfg.APIClient.Cl, eventHandler, rcfg.StopCh)
 }
 
 // Metadata is used to access information about the collector.

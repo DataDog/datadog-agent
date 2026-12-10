@@ -98,6 +98,8 @@ type OrchestratorCheck struct {
 	agentVersion                *model.AgentVersion
 	// manifestBundle is the dedicated manifest pipeline, when it is enabled. collectorBundle then sends no manifests.
 	manifestBundle *CollectorBundle
+	// watches are the watches that both bundles share.
+	watches *collectors.Watches
 }
 
 func newOrchestratorCheck(base core.CheckBase, instance *OrchestratorInstance, cfg configcomp.Component, wlmStore workloadmeta.Component, tagger tagger.Component) *OrchestratorCheck {
@@ -214,6 +216,7 @@ func (o *OrchestratorCheck) Configure(senderManager sender.SenderManager, integr
 	}
 
 	o.orchestratorInformerFactory = getOrchestratorInformerFactory(o.apiClient)
+	o.watches = collectors.NewWatches()
 
 	// Create the bundles of the check.
 	o.collectorBundle = NewCollectorBundle(o, collectors.ExistingPipeline)

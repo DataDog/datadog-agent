@@ -1261,6 +1261,7 @@ func TestCollectorBundleInitialize(t *testing.T) {
 			K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
 				APIClient:                   apiClient,
 				OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient),
+				Watches:                     collectors.NewWatches(),
 			},
 		},
 		startedInformers: map[cache.Store]struct{}{},
@@ -1480,6 +1481,7 @@ func TestCollectorBundleInitializeWatchesCRDs(t *testing.T) {
 				K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
 					APIClient:                   apiClient,
 					OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient),
+					Watches:                     collectors.NewWatches(),
 				},
 			},
 			startedInformers: map[cache.Store]struct{}{},

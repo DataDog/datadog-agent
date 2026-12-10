@@ -7,6 +7,7 @@ go_library(
         "collector.go",
         "errors.go",
         "k8scollector.go",
+        "watches.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors",
     visibility = ["//visibility:public"],
@@ -31,7 +32,7 @@ go_library(
 
 dd_agent_go_test(
     name = "collectors_test",
-    srcs = ["k8scollector_test.go"],
+    srcs = ["watches_test.go"],
     embed = [":collectors"],
     gotags_sets = [[
         "cel",

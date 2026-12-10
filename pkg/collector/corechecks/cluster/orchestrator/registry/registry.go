@@ -93,20 +93,6 @@ func (r Resource) LegacyProcessing(d Dependencies, version string) Processing {
 	return Processing{Handlers: &k8sProcessors.CRHandlers{IsGenericResource: isGeneric}, IsGeneric: isGeneric}
 }
 
-// ManifestProcessing returns how the dedicated manifest pipeline processes a version of the resource. It starts as the
-// processing of the existing pipeline, so that both pipelines send the same manifests, and can then change on its own.
-func (r Resource) ManifestProcessing(d Dependencies, version string) Processing {
-	return r.LegacyProcessing(d, version)
-}
-
-// Processing returns how a pipeline processes a version of the resource.
-func (r Resource) Processing(pipeline collectors.Pipeline, d Dependencies, version string) Processing {
-	if pipeline == collectors.ManifestPipeline {
-		return r.ManifestProcessing(d, version)
-	}
-	return r.LegacyProcessing(d, version)
-}
-
 // NewInformer returns the informer that watches a version of the resource.
 func (r Resource) NewInformer(f *collectors.OrchestratorInformerFactory, gvr schema.GroupVersionResource) (cache.SharedIndexInformer, error) {
 	switch {

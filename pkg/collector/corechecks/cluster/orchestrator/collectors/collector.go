@@ -94,6 +94,8 @@ func (cm CollectorMetadata) GroupVersion() string {
 type K8sCollectorRunConfig struct {
 	APIClient                   *apiserver.APIClient
 	OrchestratorInformerFactory *OrchestratorInformerFactory
+	// Watches are the watches that the collector bundles of the check share.
+	Watches *Watches
 }
 
 // ECSCollectorRunConfig is the configuration used to initialize or run the ECS collector.

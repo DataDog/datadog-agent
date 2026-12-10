@@ -19,12 +19,12 @@ import (
 )
 
 func TestPodDeletionHandlers(t *testing.T) {
-	var handlers PodDeletionHandlers
+	w := NewWatches()
 	var got []string
-	first := handlers.Add(func(pod *v1.Pod) { got = append(got, "existing "+pod.Name) })
-	second := handlers.Add(func(pod *v1.Pod) { got = append(got, "manifest "+pod.Name) })
+	first := w.AddPodDeletionHandler(func(pod *v1.Pod) { got = append(got, "existing "+pod.Name) })
+	second := w.AddPodDeletionHandler(func(pod *v1.Pod) { got = append(got, "manifest "+pod.Name) })
 
-	handlers.Notify(&v1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "a"}})
+	w.NotifyPodDeletion(&v1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "a"}})
 
 	assert.Equal(t, []bool{true, false}, []bool{first, second})
 	assert.Equal(t, []string{"existing a", "manifest a"}, got)
@@ -42,15 +42,15 @@ func (i *countingInformer) GetStore() cache.Store { return i.store }
 func (i *countingInformer) Run(<-chan struct{}) { i.runs <- struct{}{} }
 
 func TestRunInformerRunsAnInformerOnce(t *testing.T) {
-	var f OrchestratorInformerFactory
+	w := NewWatches()
 	store := cache.NewStore(cache.MetaNamespaceKeyFunc)
 	runs := make(chan struct{}, 3)
 	stopCh := make(chan struct{})
 	defer close(stopCh)
 
-	f.RunInformer(&countingInformer{store: store, runs: runs}, stopCh)
-	f.RunInformer(&countingInformer{store: store, runs: runs}, stopCh)
-	f.RunInformer(&countingInformer{store: cache.NewStore(cache.MetaNamespaceKeyFunc), runs: runs}, stopCh)
+	w.RunInformer(&countingInformer{store: store, runs: runs}, stopCh)
+	w.RunInformer(&countingInformer{store: store, runs: runs}, stopCh)
+	w.RunInformer(&countingInformer{store: cache.NewStore(cache.MetaNamespaceKeyFunc), runs: runs}, stopCh)
 
 	<-runs
 	<-runs
