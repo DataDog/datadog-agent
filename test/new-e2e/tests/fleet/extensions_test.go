@@ -19,6 +19,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/agent"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/backend"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/procmgr"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/suite"
@@ -187,14 +188,14 @@ func (s *extensionsSuite) TestExtensionSurvivesExperiment() {
 	initialDDOTVersion := s.getDDOTAgentVersion()
 	s.setInstallerRegistryConfig()
 
-	targetVersion := s.Backend.Catalog().Latest(backend.BranchTesting, "datadog-agent")
-	err := s.Backend.StartExperiment("datadog-agent", targetVersion)
+	targetVersion := backend.LoadCatalog(s.T()).Latest(backend.BranchTesting, "datadog-agent")
+	err := s.StartAgentExperiment(targetVersion)
 	s.Require().NoError(err)
 	verifyDDOTRunning(s.T(), s.Agent)
 	s.assertDDOTManagedByProcmgrOnLinux(procmgr.LinuxExperimentInstallDir)
 	s.Require().NotEqual(initialDDOTVersion, s.getDDOTAgentVersion(), "DDOT should be running on experiment version after start experiment")
 
-	err = s.Backend.PromoteExperiment("datadog-agent")
+	err = s.Daemon.PromoteExperiment("datadog-agent")
 	s.Require().NoError(err)
 	verifyDDOTRunning(s.T(), s.Agent)
 	s.assertDDOTManagedByProcmgrOnLinux(procmgr.LinuxStableInstallDir)
@@ -231,8 +232,8 @@ func (s *extensionsSuite) TestExtensionRestoredAfterExperimentRollback() {
 	// Use the pipeline registry so restoreAgentExtensions can find the experiment OCI during StartExperiment.
 	s.setInstallerRegistryConfig()
 
-	targetVersion := s.Backend.Catalog().Latest(backend.BranchTesting, "datadog-agent")
-	err := s.Backend.StartExperiment("datadog-agent", targetVersion)
+	targetVersion := backend.LoadCatalog(s.T()).Latest(backend.BranchTesting, "datadog-agent")
+	err := s.StartAgentExperiment(targetVersion)
 	s.Require().NoError(err)
 	verifyDDOTRunning(s.T(), s.Agent)
 	s.Require().NotEqual(initialDDOTVersion, s.getDDOTAgentVersion(), "DDOT should be running on experiment version after start experiment")
@@ -242,7 +243,7 @@ func (s *extensionsSuite) TestExtensionRestoredAfterExperimentRollback() {
 	// the stable staging package.
 	s.setInstallerRegistryConfig("install.datad0g.com")
 
-	err = s.Backend.StopExperiment("datadog-agent")
+	err = s.Daemon.StopExperiment("datadog-agent", daemon.WithRestartWait())
 	s.Require().NoError(err)
 	verifyDDOTRunning(s.T(), s.Agent)
 	s.Require().Equal(initialDDOTVersion, s.getDDOTAgentVersion(), "DDOT should be restored to initial version after rollback")

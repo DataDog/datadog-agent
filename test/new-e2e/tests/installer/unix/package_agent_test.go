@@ -741,7 +741,6 @@ func (s *packageAgentSuite) TestFleetUpgradeAndReboot() {
 			"sudo ls -ldZ /opt/datadog-packages/datadog-agent/stable/run; sudo ls -lZ /opt/datadog-packages/datadog-agent/stable/run/",
 			"sudo datadog-installer status",
 			"sudo journalctl -b -u datadog-agent-installer-exp --no-pager -n 200",
-			"cat /tmp/start_experiment.log /tmp/promote_experiment.log",
 			"sudo ausearch -m AVC,USER_AVC -ts boot",
 		} {
 			output, err := remote.Execute(command)
@@ -754,9 +753,8 @@ func (s *packageAgentSuite) TestFleetUpgradeAndReboot() {
 	remote.MustExecute("sudo systemctl restart datadog-agent")
 	s.host.WaitForUnitActive(s.T(), agentUnit, traceUnit, installerUnit)
 	upgrade := &upgradeScenarioSuite{packageBaseSuite: &s.packageBaseSuite}
-	upgrade.setCatalog(upgrade.testCatalog())
-	_, err := upgrade.startExperiment(datadogAgent, s.pipelineAgentVersion)
-	require.NoError(s.T(), err)
+	require.NoError(s.T(), upgrade.installerDaemon().SetCatalog(upgrade.testCatalog()))
+	require.NoError(s.T(), upgrade.installerDaemon().StartExperiment(datadogAgent, s.pipelineAgentVersion))
 	s.host.WaitForUnitActive(s.T(), agentUnitXP, traceUnitXP, "datadog-agent-installer-exp.service")
 	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
 		// The experiment unit is only written once the experiment starts.
@@ -764,11 +762,10 @@ func (s *packageAgentSuite) TestFleetUpgradeAndReboot() {
 		s.host.AssertUnitProperty(procmgrUnitXP, "KillMode", "mixed")
 	}
 	s.EventuallyWithT(func(c *assert.CollectT) {
-		_, err := remote.Execute("sudo datadog-installer daemon rc-status")
+		_, err := upgrade.installerDaemon().RemoteConfigStatus()
 		require.NoError(c, err)
 	}, time.Minute, time.Second)
-	_, err = upgrade.promoteExperiment(datadogAgent)
-	require.NoError(s.T(), err)
+	require.NoError(s.T(), upgrade.installerDaemon().PromoteExperiment(datadogAgent))
 	s.host.WaitForUnitActive(s.T(), agentUnit, traceUnit, installerUnit)
 	s.EventuallyWithT(func(c *assert.CollectT) {
 		state := upgrade.getInstallerStatus().Packages.States["datadog-agent"]
