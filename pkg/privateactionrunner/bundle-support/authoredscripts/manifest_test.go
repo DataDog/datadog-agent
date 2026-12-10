@@ -67,13 +67,14 @@ func TestLoadManifest_WithSessionEnvVars(t *testing.T) {
 	assert.Equal(t, environmentKindValue, manifest.SetSessionEnvVars[0].Kind)
 }
 
-func TestLoadManifest_WithOutputSchema(t *testing.T) {
+func TestLoadManifest_WithOutputFormatAndSchema(t *testing.T) {
 	contents := `
 {
   "schema-version": "v1",
   "version": "0.0.1",
   "fqn": "com.datadoghq.authoredscripts.echo",
   "command": {"entrypoint": "run.sh"},
+  "outputFormat": "json",
   "outputSchema": {
     "type": "object",
     "properties": {"state": {"$ref": "#/$defs/state"}},
@@ -84,18 +85,23 @@ func TestLoadManifest_WithOutputSchema(t *testing.T) {
 	manifest, err := loadManifest(writeManifest(t, contents))
 
 	require.NoError(t, err)
-	assert.Equal(t, map[string]any{
-		"type":       "object",
-		"properties": map[string]any{"state": map[string]any{"$ref": "#/$defs/state"}},
-		"$defs":      map[string]any{"state": map[string]any{"type": "string"}},
-	}, manifest.OutputSchema)
+	assert.Equal(t, OutputFormatJSON, manifest.OutputFormat)
+	assert.NotEmpty(t, manifest.OutputSchema)
 }
 
-func TestLoadManifest_WithoutOutputSchema(t *testing.T) {
+func TestLoadManifest_WithoutOutputFormat(t *testing.T) {
 	manifest, err := loadManifest(writeManifest(t, validManifest))
 
 	require.NoError(t, err)
-	assert.Nil(t, manifest.OutputSchema)
+	assert.Empty(t, manifest.OutputFormat)
+}
+
+func TestLoadManifest_UnsupportedOutputFormat(t *testing.T) {
+	contents := `{"schema-version": "v1", "version": "0.0.1", "fqn": "com.datadoghq.authoredscripts.echo", "command": {"entrypoint": "run.sh"}, "outputFormat": "yaml"}`
+
+	_, err := loadManifest(writeManifest(t, contents))
+
+	require.ErrorContains(t, err, `unsupported authored-script manifest output format "yaml"`)
 }
 
 func TestLoadManifest_MissingManifestFile(t *testing.T) {

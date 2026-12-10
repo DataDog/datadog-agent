@@ -1,13 +1,11 @@
 ---
 enhancements:
   - |
-    Private Action Runner: Datadog-authored script packages can declare an
-    ``outputSchema`` in their manifest. When the Datadog backend requests
-    structured output for a task, the runner parses the script's stdout as
-    JSON, validates it against that schema, and returns it as ``result``
+    Private Action Runner: Datadog-authored script packages can set
+    ``outputFormat: json`` in their manifest. The runner then parses the
+    script's stdout as a single JSON document and returns it as ``result``
     instead of the raw ``stdout``. Output that is not a single valid JSON
-    document, or that does not match the schema, fails the task without
-    including the script output in the error.
+    document fails the task without including the script output in the error.
 fixes:
   - |
     Private Action Runner: Datadog-authored script packages whose manifest

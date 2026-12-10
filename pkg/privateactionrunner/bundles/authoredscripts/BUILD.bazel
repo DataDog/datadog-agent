@@ -42,7 +42,6 @@ dd_agent_go_test(
             "//pkg/privateactionrunner/bundle-support/authoredscripts",
             "//pkg/privateactionrunner/observability",
             "//pkg/privateactionrunner/types",
-            "//pkg/proto/pbgo/privateactionrunner/privateactions",
             "@com_github_datadog_datadog_go_v5//statsd",
         ],
         "@rules_go//go/platform:android": [
@@ -50,7 +49,6 @@ dd_agent_go_test(
             "//pkg/privateactionrunner/bundle-support/authoredscripts",
             "//pkg/privateactionrunner/observability",
             "//pkg/privateactionrunner/types",
-            "//pkg/proto/pbgo/privateactionrunner/privateactions",
             "@com_github_datadog_datadog_go_v5//statsd",
         ],
         "@rules_go//go/platform:darwin": [
@@ -58,7 +56,6 @@ dd_agent_go_test(
             "//pkg/privateactionrunner/bundle-support/authoredscripts",
             "//pkg/privateactionrunner/observability",
             "//pkg/privateactionrunner/types",
-            "//pkg/proto/pbgo/privateactionrunner/privateactions",
             "@com_github_datadog_datadog_go_v5//statsd",
         ],
         "@rules_go//go/platform:dragonfly": [
@@ -66,7 +63,6 @@ dd_agent_go_test(
             "//pkg/privateactionrunner/bundle-support/authoredscripts",
             "//pkg/privateactionrunner/observability",
             "//pkg/privateactionrunner/types",
-            "//pkg/proto/pbgo/privateactionrunner/privateactions",
             "@com_github_datadog_datadog_go_v5//statsd",
         ],
         "@rules_go//go/platform:freebsd": [
@@ -74,7 +70,6 @@ dd_agent_go_test(
             "//pkg/privateactionrunner/bundle-support/authoredscripts",
             "//pkg/privateactionrunner/observability",
             "//pkg/privateactionrunner/types",
-            "//pkg/proto/pbgo/privateactionrunner/privateactions",
             "@com_github_datadog_datadog_go_v5//statsd",
         ],
         "@rules_go//go/platform:illumos": [
@@ -82,7 +77,6 @@ dd_agent_go_test(
             "//pkg/privateactionrunner/bundle-support/authoredscripts",
             "//pkg/privateactionrunner/observability",
             "//pkg/privateactionrunner/types",
-            "//pkg/proto/pbgo/privateactionrunner/privateactions",
             "@com_github_datadog_datadog_go_v5//statsd",
         ],
         "@rules_go//go/platform:ios": [
@@ -90,7 +84,6 @@ dd_agent_go_test(
             "//pkg/privateactionrunner/bundle-support/authoredscripts",
             "//pkg/privateactionrunner/observability",
             "//pkg/privateactionrunner/types",
-            "//pkg/proto/pbgo/privateactionrunner/privateactions",
             "@com_github_datadog_datadog_go_v5//statsd",
         ],
         "@rules_go//go/platform:js": [
@@ -98,7 +91,6 @@ dd_agent_go_test(
             "//pkg/privateactionrunner/bundle-support/authoredscripts",
             "//pkg/privateactionrunner/observability",
             "//pkg/privateactionrunner/types",
-            "//pkg/proto/pbgo/privateactionrunner/privateactions",
             "@com_github_datadog_datadog_go_v5//statsd",
         ],
         "@rules_go//go/platform:linux": [
@@ -106,7 +98,6 @@ dd_agent_go_test(
             "//pkg/privateactionrunner/bundle-support/authoredscripts",
             "//pkg/privateactionrunner/observability",
             "//pkg/privateactionrunner/types",
-            "//pkg/proto/pbgo/privateactionrunner/privateactions",
             "@com_github_datadog_datadog_go_v5//statsd",
         ],
         "@rules_go//go/platform:netbsd": [
@@ -114,7 +105,6 @@ dd_agent_go_test(
             "//pkg/privateactionrunner/bundle-support/authoredscripts",
             "//pkg/privateactionrunner/observability",
             "//pkg/privateactionrunner/types",
-            "//pkg/proto/pbgo/privateactionrunner/privateactions",
             "@com_github_datadog_datadog_go_v5//statsd",
         ],
         "@rules_go//go/platform:openbsd": [
@@ -122,7 +112,6 @@ dd_agent_go_test(
             "//pkg/privateactionrunner/bundle-support/authoredscripts",
             "//pkg/privateactionrunner/observability",
             "//pkg/privateactionrunner/types",
-            "//pkg/proto/pbgo/privateactionrunner/privateactions",
             "@com_github_datadog_datadog_go_v5//statsd",
         ],
         "@rules_go//go/platform:osx": [
@@ -130,7 +119,6 @@ dd_agent_go_test(
             "//pkg/privateactionrunner/bundle-support/authoredscripts",
             "//pkg/privateactionrunner/observability",
             "//pkg/privateactionrunner/types",
-            "//pkg/proto/pbgo/privateactionrunner/privateactions",
             "@com_github_datadog_datadog_go_v5//statsd",
         ],
         "@rules_go//go/platform:plan9": [
@@ -138,7 +126,6 @@ dd_agent_go_test(
             "//pkg/privateactionrunner/bundle-support/authoredscripts",
             "//pkg/privateactionrunner/observability",
             "//pkg/privateactionrunner/types",
-            "//pkg/proto/pbgo/privateactionrunner/privateactions",
             "@com_github_datadog_datadog_go_v5//statsd",
         ],
         "@rules_go//go/platform:qnx": [
@@ -146,7 +133,6 @@ dd_agent_go_test(
             "//pkg/privateactionrunner/bundle-support/authoredscripts",
             "//pkg/privateactionrunner/observability",
             "//pkg/privateactionrunner/types",
-            "//pkg/proto/pbgo/privateactionrunner/privateactions",
             "@com_github_datadog_datadog_go_v5//statsd",
         ],
         "@rules_go//go/platform:solaris": [
@@ -154,7 +140,6 @@ dd_agent_go_test(
             "//pkg/privateactionrunner/bundle-support/authoredscripts",
             "//pkg/privateactionrunner/observability",
             "//pkg/privateactionrunner/types",
-            "//pkg/proto/pbgo/privateactionrunner/privateactions",
             "@com_github_datadog_datadog_go_v5//statsd",
         ],
         "@rules_go//go/platform:windows": [

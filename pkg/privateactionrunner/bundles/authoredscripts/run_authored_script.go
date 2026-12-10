@@ -21,12 +21,10 @@ import (
 )
 
 type RunAuthoredScriptHandler struct {
-	catalog                   authoredscriptssupport.Catalog
-	artifactResolver          *authoredscriptssupport.ArtifactResolver
-	artifactResolverInitErr   error
-	newSession                func() (*authoredscriptssupport.Session, error)
-	structuredOutputRequested func(*types.Task) bool
-	outputSchemas             authoredscriptssupport.OutputSchemaCache
+	catalog                 authoredscriptssupport.Catalog
+	artifactResolver        *authoredscriptssupport.ArtifactResolver
+	artifactResolverInitErr error
+	newSession              func() (*authoredscriptssupport.Session, error)
 }
 
 // NewRunAuthoredScriptHandler prepares authored-script execution.
@@ -53,20 +51,12 @@ type RunAuthoredScriptOutputs struct {
 }
 
 // RunAuthoredScriptStructuredOutputs replaces RunAuthoredScriptOutputs when the
-// package declares an outputSchema and the task requests structured output.
+// package manifest declares outputFormat "json".
 type RunAuthoredScriptStructuredOutputs struct {
 	Result         any    `json:"result"`
 	ExitCode       int    `json:"exitCode"`
 	Stderr         string `json:"stderr"`
 	DurationMillis int    `json:"durationMillis"`
-}
-
-// taskRequestsStructuredOutput reads the marker from the task's signed system inputs.
-func taskRequestsStructuredOutput(task *types.Task) bool {
-	if task == nil || task.Data.Attributes == nil {
-		return false
-	}
-	return task.Data.Attributes.SystemInputs.GetManagedScript().GetStructuredOutput()
 }
 
 func (h *RunAuthoredScriptHandler) Run(
@@ -159,13 +149,9 @@ func (h *RunAuthoredScriptHandler) run(ctx context.Context, task *types.Task, au
 	}
 
 	durationMillis := int(result.Duration.Milliseconds())
-	if outputSchema := scriptPackage.Manifest.OutputSchema; outputSchema != nil && h.requestsStructuredOutput(task) {
-		audit.Stage = "output_validation"
-		schema, err := h.outputSchemas.Get(audit.PackageDigest, outputSchema)
-		if err != nil {
-			return nil, err
-		}
-		parsed, err := authoredscriptssupport.ParseOutput(schema, result.Stdout)
+	if scriptPackage.Manifest.OutputFormat == authoredscriptssupport.OutputFormatJSON {
+		audit.Stage = "output_parsing"
+		parsed, err := authoredscriptssupport.ParseOutput(result.Stdout)
 		if err != nil {
 			return nil, err
 		}
@@ -183,11 +169,4 @@ func (h *RunAuthoredScriptHandler) run(ctx context.Context, task *types.Task, au
 		Stderr:         result.Stderr,
 		DurationMillis: durationMillis,
 	}, nil
-}
-
-func (h *RunAuthoredScriptHandler) requestsStructuredOutput(task *types.Task) bool {
-	if h.structuredOutputRequested != nil {
-		return h.structuredOutputRequested(task)
-	}
-	return taskRequestsStructuredOutput(task)
 }

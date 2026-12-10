@@ -11,61 +11,14 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"sync"
-
-	"github.com/santhosh-tekuri/jsonschema/v6"
-
-	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/workflowjsonschema"
 )
 
-// maxCachedOutputSchemas bounds the cache, which is reset when full.
-const maxCachedOutputSchemas = 128
+// OutputFormatJSON is the manifest outputFormat for scripts that print one JSON document.
+const OutputFormatJSON = "json"
 
-// OutputSchema is a compiled authored-script output schema.
-type OutputSchema struct {
-	schema *jsonschema.Schema
-}
-
-// CompileOutputSchema compiles a manifest outputSchema.
-func CompileOutputSchema(outputSchema map[string]any) (*OutputSchema, error) {
-	schema, err := workflowjsonschema.CompileOutputSchema(outputSchema)
-	if err != nil {
-		return nil, fmt.Errorf("invalid authored-script output schema: %w", err)
-	}
-	return &OutputSchema{schema: schema}, nil
-}
-
-// OutputSchemaCache compiles each package's output schema once, keyed by package digest.
-type OutputSchemaCache struct {
-	mu      sync.Mutex
-	entries map[string]*OutputSchema
-}
-
-// Get returns the compiled output schema for digest, compiling it on a miss.
-func (c *OutputSchemaCache) Get(digest string, outputSchema map[string]any) (*OutputSchema, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if schema, ok := c.entries[digest]; ok {
-		return schema, nil
-	}
-	schema, err := CompileOutputSchema(outputSchema)
-	if err != nil {
-		return nil, err
-	}
-	if c.entries == nil || len(c.entries) >= maxCachedOutputSchemas {
-		c.entries = make(map[string]*OutputSchema)
-	}
-	c.entries[digest] = schema
-	return schema, nil
-}
-
-// ParseOutput parses stdout as exactly one JSON document and validates it against
-// schema. Numbers are kept as json.Number. Errors never include stdout content.
-func ParseOutput(schema *OutputSchema, stdout string) (any, error) {
-	if schema == nil {
-		return nil, errors.New("authored-script output schema is not configured")
-	}
-
+// ParseOutput parses stdout as exactly one JSON document. Numbers are kept as
+// json.Number. Errors never include stdout content, which may contain secrets.
+func ParseOutput(stdout string) (any, error) {
 	decoder := json.NewDecoder(strings.NewReader(stdout))
 	decoder.UseNumber()
 	var result any
@@ -74,9 +27,6 @@ func ParseOutput(schema *OutputSchema, stdout string) (any, error) {
 	}
 	if err := decoder.Decode(new(json.RawMessage)); !errors.Is(err, io.EOF) {
 		return nil, errors.New("authored-script output must contain exactly one JSON document: found data after the JSON document")
-	}
-	if err := workflowjsonschema.ValidateOutput(schema.schema, result); err != nil {
-		return nil, fmt.Errorf("authored-script %w", err)
 	}
 	return result, nil
 }

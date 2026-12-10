@@ -36,7 +36,6 @@ go_library(
         "@com_github_cyphar_filepath_securejoin//:filepath-securejoin",
         "@com_github_google_go_containerregistry//pkg/name",
         "@com_github_opencontainers_go_digest//:go-digest",
-        "@com_github_santhosh_tekuri_jsonschema_v6//:jsonschema",
     ] + select({
         "@rules_go//go/platform:windows": [
             "//pkg/util/defaultpaths",

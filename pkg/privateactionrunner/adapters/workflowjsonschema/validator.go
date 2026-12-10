@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -126,101 +125,4 @@ func splitDependencies(schemaData map[string]interface{}) {
 		"dependentRequired": required,
 		"dependentSchemas":  schemas,
 	})
-}
-
-const (
-	outputSchemaLocation            = "mem://output-schema.json"
-	maxReportedAdditionalProperties = 5
-)
-
-// CompileOutputSchema compiles a self-contained JSON Schema describing an action's
-// output. $ref is never resolved outside the document.
-func CompileOutputSchema(outputSchema map[string]any) (*jsonschema.Schema, error) {
-	schemaJSON, err := json.Marshal(outputSchema)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal output schema to JSON: %w", err)
-	}
-	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(schemaJSON))
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse output schema: %w", err)
-	}
-	c := jsonschema.NewCompiler()
-	c.UseLoader(nil)
-	if err := c.AddResource(outputSchemaLocation, doc); err != nil {
-		return nil, fmt.Errorf("failed to add output schema resource: %w", err)
-	}
-	schema, err := c.Compile(outputSchemaLocation)
-	if err != nil {
-		return nil, fmt.Errorf("failed to compile output schema: %w", err)
-	}
-	return schema, nil
-}
-
-// ValidateOutput validates an action output against a compiled output schema.
-// Output may hold secrets, so errors never echo instance values.
-func ValidateOutput(schema *jsonschema.Schema, output any) error {
-	if err := formatOutputValidationError(schema.Validate(output)); err != nil {
-		return fmt.Errorf("output validation failed: %w", err)
-	}
-	return nil
-}
-
-func formatOutputValidationError(err error) error {
-	if err == nil {
-		return nil
-	}
-	var ve *jsonschema.ValidationError
-	if !errors.As(err, &ve) {
-		return err
-	}
-	if len(ve.Causes) > 0 {
-		if _, ok := ve.ErrorKind.(*kind.AnyOf); !ok {
-			var errs []error
-			for _, c := range ve.Causes {
-				if cErr := formatOutputValidationError(c); cErr != nil {
-					errs = append(errs, cErr)
-				}
-			}
-			return errors.Join(errs...)
-		}
-	}
-	loc := "(root)"
-	if len(ve.InstanceLocation) > 0 {
-		loc = strings.Join(append([]string{""}, ve.InstanceLocation...), ".")
-	}
-	return fmt.Errorf("%s: %s", loc, redactedErrorReason(ve.ErrorKind))
-}
-
-// redactedErrorReason describes a failed keyword without the offending value.
-func redactedErrorReason(errorKind jsonschema.ErrorKind) string {
-	switch k := errorKind.(type) {
-	case *kind.Type, *kind.Required, *kind.Const, *kind.Enum,
-		*kind.MinProperties, *kind.MaxProperties, *kind.MinItems, *kind.MaxItems,
-		*kind.AdditionalItems, *kind.MinLength, *kind.MaxLength, *kind.UniqueItems,
-		*kind.Dependency, *kind.DependentRequired, *kind.FalseSchema, *kind.Not, *kind.OneOf:
-		// These messages only contain schema values, counts, or indexes.
-		return k.LocalizedString(messagePrinter)
-	case *kind.AnyOf:
-		return "did not match any specified anyOf schemas"
-	case *kind.AdditionalProperties:
-		names := k.Properties
-		suffix := ""
-		if len(names) > maxReportedAdditionalProperties {
-			suffix = messagePrinter.Sprintf(" and %d more", len(names)-maxReportedAdditionalProperties)
-			names = names[:maxReportedAdditionalProperties]
-		}
-		quoted := make([]string, len(names))
-		for i, name := range names {
-			quoted[i] = strconv.Quote(name)
-		}
-		return messagePrinter.Sprintf("additional properties %s%s not allowed", strings.Join(quoted, ", "), suffix)
-	case *kind.PropertyNames:
-		return "invalid property name"
-	case *kind.Pattern:
-		return messagePrinter.Sprintf("value does not match pattern %q", k.Want)
-	case *kind.Format:
-		return messagePrinter.Sprintf("value is not valid %s", k.Want)
-	default:
-		return fmt.Sprintf("value does not satisfy %q", strings.Join(errorKind.KeywordPath(), "/"))
-	}
 }
