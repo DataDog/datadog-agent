@@ -160,6 +160,8 @@ qa_installer_script*                   @DataDog/agent-delivery
 generate_config_templates              @DataDog/fleet-automation
 generate_config_json_schema            @DataDog/fleet-automation
 lint_config_schema                     @DataDog/fleet-automation
+lint_config_examples_not_edited        @DataDog/fleet-automation
+lint_generatedsettings_not_edited      @DataDog/fleet-automation
 
 # Deploy containers and tags
 deploy_containers*                     @Datadog/agent-delivery
@@ -280,7 +282,6 @@ all-artifacts                     @DataDog/agent-devx
 
 # Kernel matrix testing
 upload_dependencies*              @DataDog/ebpf-platform
-upload_minimized_btfs*            @DataDog/ebpf-platform
 kmt_*                             @DataDog/ebpf-platform
 upload_secagent_tests*            @DataDog/ebpf-platform
 upload_sysprobe_tests*            @DataDog/ebpf-platform

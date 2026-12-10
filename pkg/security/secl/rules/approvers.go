@@ -14,7 +14,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/security/secl/compiler/ast"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/compiler/eval"
-	"github.com/DataDog/datadog-agent/pkg/security/secl/compiler/pass"
 )
 
 // Approvers are just filter values indexed by field
@@ -167,11 +166,10 @@ func (c Comparison) Equal() (string, bool) {
 	return ast.StringVal(c.Value), true
 }
 
-// Glob returns the pattern of `field =~ "pattern"`, `field == ~"pattern"`.
+// Glob returns the pattern of `field == ~"pattern"`, `field =~ "pattern"`, the
+// pattern being a glob for a glob field.
 func (c Comparison) Glob() (string, bool) {
-	isMatch := c.Op == ast.ScalarMatch && c.Value.Kind() == ast.String
-	isPattern := (c.Op == ast.ScalarEqual || c.Op == ast.ScalarMatch) && c.Value.Kind() == ast.Pattern
-	if !isMatch && !isPattern {
+	if c.Op != ast.ScalarEqual || (c.Value.Kind() != ast.Pattern && c.Value.Kind() != ast.Glob) {
 		return "", false
 	}
 	return ast.StringVal(c.Value), true
@@ -301,12 +299,7 @@ func ruleApprovers(rule *Rule, model ApproverModel) (FilterValues, bool, error) 
 		return nil, false, errors.New("rule not compiled")
 	}
 
-	normalized, err := pass.Run(tree, pass.NegationNormalForm(), pass.FoldBools())
-	if err != nil {
-		return nil, false, err
-	}
-
-	approvers, ok := approversOf(normalized.(*ast.Rule).Root, model)
+	approvers, ok := approversOf(tree.Root, model)
 	return approvers, ok, nil
 }
 

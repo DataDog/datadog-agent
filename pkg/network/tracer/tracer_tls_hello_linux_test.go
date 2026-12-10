@@ -756,8 +756,9 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 	alertRecord := func(level, description byte) []byte {
 		return []byte{tlsContentAlert, 0x03, 0x03, 0x00, 0x02, level, description}
 	}
-	// An alert encrypted after ChangeCipherSpec in TLS 1.2 is longer than two bytes.
-	encryptedAlert := append([]byte{tlsContentAlert, 0x03, 0x03, 0x00, 0x1a}, make([]byte, 0x1a)...)
+	// An alert encrypted after ChangeCipherSpec in TLS 1.2 is longer than two bytes. Its body starts like a fatal
+	// handshake_failure, so only the record length keeps it from being read as a rejection.
+	encryptedAlert := append([]byte{tlsContentAlert, 0x03, 0x03, 0x00, 0x1a, tlsAlertLevelFatal, tlsAlertHandshakeFailure}, make([]byte, 0x1a-2)...)
 	tls12Hello := clientHelloWithExtensions(0, []uint16{tls.VersionTLS12})
 	alertTag := func(description byte) string { return fmt.Sprintf("%s0x%02X", ddtls.TagTLSAlert, description) }
 

@@ -191,9 +191,10 @@ CARGO_HOME=$BUILD_DIR/cargo-home
 # (which can, for example, confuse cargo's workspace-root lookup during
 # wheel builds).
 TMPDIR=/opt/dd-build/buildtmp
-mkdir -p "$GOCACHE" "$CARGO_HOME" "$TMPDIR"
+PIP_CACHE_DIR=$BUILD_DIR/pip-cache
+mkdir -p "$GOCACHE" "$CARGO_HOME" "$TMPDIR" "$PIP_CACHE_DIR"
 
-export PATH GOPATH GOROOT CGO_ENABLED CGO_CFLAGS CGO_LDFLAGS GOPROXY GOTOOLCHAIN GOCACHE CARGO_HOME TMPDIR
+export PATH GOPATH GOROOT CGO_ENABLED CGO_CFLAGS CGO_LDFLAGS GOPROXY GOTOOLCHAIN GOCACHE CARGO_HOME TMPDIR PIP_CACHE_DIR
 
 # ── Utility functions ─────────────────────────────────────────────────────────
 
