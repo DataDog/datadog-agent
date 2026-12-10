@@ -11,6 +11,7 @@ use log::{debug, info, warn};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -62,6 +63,9 @@ impl LoadedCatalog {
 
 pub trait ConfigLoader: Send + Sync {
     fn load(&self) -> LoadedCatalog;
+    /// Loads for a reload. Fails when the catalog could not be read, so a failed read cannot look
+    /// like an empty catalog.
+    fn try_load(&self) -> Result<LoadedCatalog>;
     fn source(&self) -> &str;
     fn location(&self) -> String;
 }
@@ -95,6 +99,10 @@ impl ConfigLoader for StaticConfigLoader {
                 .collect(),
             invalid: self.0.invalid.clone(),
         }
+    }
+
+    fn try_load(&self) -> Result<LoadedCatalog> {
+        Ok(self.load())
     }
 
     fn source(&self) -> &str {
@@ -145,6 +153,10 @@ impl ConfigLoader for MutableConfigLoader {
         }
     }
 
+    fn try_load(&self) -> Result<LoadedCatalog> {
+        Ok(self.load())
+    }
+
     fn source(&self) -> &str {
         "mutable"
     }
@@ -174,28 +186,38 @@ impl ConfigLoader for YamlConfigLoader {
     }
 
     fn load(&self) -> LoadedCatalog {
-        if !self.dir.is_dir() {
-            info!(
-                "config directory {} does not exist, no processes to manage",
-                self.dir.display()
-            );
-            return LoadedCatalog::default();
-        }
+        self.try_load().unwrap_or_else(|e| {
+            warn!("cannot read config directory {}: {e:#}", self.dir.display());
+            LoadedCatalog::default()
+        })
+    }
 
-        let catalog = match load_configs(&self.dir) {
-            Ok(c) => c,
-            Err(e) => {
-                warn!("cannot read config directory {}: {e:#}", self.dir.display());
-                return LoadedCatalog::default();
+    fn try_load(&self) -> Result<LoadedCatalog> {
+        let entries = match std::fs::read_dir(&self.dir)
+            .with_context(|| format!("failed to read config directory: {}", self.dir.display()))
+        {
+            Ok(entries) => entries,
+            Err(e)
+                if crate::stop::io_kinds(&e)
+                    .any(|k| matches!(k, ErrorKind::NotFound | ErrorKind::NotADirectory)) =>
+            {
+                info!(
+                    "config directory {} does not exist, no processes to manage",
+                    self.dir.display()
+                );
+                return Ok(LoadedCatalog::default());
             }
+            Err(e) => return Err(e),
         };
+        let catalog =
+            load_configs_from_entries(&self.dir, entries.map(|e| e.map(|entry| entry.path())))?;
         info!(
             "loaded {} process config(s) ({} invalid) from {}",
             catalog.processes.len(),
             catalog.invalid.len(),
             self.dir.display()
         );
-        catalog
+        Ok(catalog)
     }
 }
 
@@ -361,33 +383,36 @@ pub fn config_dir() -> PathBuf {
 pub fn load_configs(dir: &Path) -> Result<LoadedCatalog> {
     let entries = std::fs::read_dir(dir)
         .with_context(|| format!("failed to read config directory: {}", dir.display()))?;
+    load_configs_from_entries(dir, entries.map(|e| e.map(|entry| entry.path())))
+}
 
-    let mut yaml_files: Vec<_> = entries
-        .filter_map(|e| match e {
-            Ok(entry) => Some(entry),
-            Err(e) => {
-                warn!("skipping unreadable entry in {}: {e}", dir.display());
-                None
-            }
-        })
-        .filter(|e| {
-            let is_yaml = e
-                .path()
-                .extension()
-                .is_some_and(|ext| ext == "yaml" || ext == "yml");
-            if !is_yaml {
-                debug!("skipping non-YAML file: {}", e.path().display());
-            }
-            is_yaml
-        })
-        .collect();
+fn load_configs_from_entries<I>(dir: &Path, entries: I) -> Result<LoadedCatalog>
+where
+    I: Iterator<Item = std::io::Result<PathBuf>>,
+{
+    let mut yaml_files: Vec<PathBuf> = Vec::new();
+    for entry in entries {
+        let path = entry.with_context(|| {
+            format!(
+                "failed to read entry in config directory: {}",
+                dir.display()
+            )
+        })?;
+        let is_yaml = path
+            .extension()
+            .is_some_and(|ext| ext == "yaml" || ext == "yml");
+        if !is_yaml {
+            debug!("skipping non-YAML file: {}", path.display());
+            continue;
+        }
+        yaml_files.push(path);
+    }
 
-    yaml_files.sort_by_key(|e| e.file_name());
+    yaml_files.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
 
     let mut processes = Vec::new();
     let mut invalid = Vec::new();
-    for entry in yaml_files {
-        let path = entry.path();
+    for path in yaml_files {
         let name = path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -734,6 +759,58 @@ condition_path_exists: /usr/bin/sleep
         let result = load_configs(dir.path());
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn a_missing_config_directory_loads_an_empty_catalog() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file");
+        fs::write(&file, "").unwrap();
+
+        for path in [dir.path().join("missing"), file] {
+            let catalog = YamlConfigLoader { dir: path.clone() }
+                .try_load()
+                .unwrap_or_else(|e| panic!("{}: {e:#}", path.display()));
+            assert!(catalog.processes.is_empty(), "{}", path.display());
+            assert!(catalog.invalid.is_empty(), "{}", path.display());
+        }
+    }
+
+    #[test]
+    fn an_invalid_config_directory_path_fails_a_reload() {
+        // A NUL byte fails the listing with InvalidInput on every platform, and as any user.
+        let loader = YamlConfigLoader {
+            dir: PathBuf::from("procmgr\0config"),
+        };
+
+        assert!(
+            loader.try_load().is_err(),
+            "a failed read must fail the reload, not read as an empty catalog"
+        );
+        let catalog = loader.load();
+        assert!(catalog.processes.is_empty());
+        assert!(catalog.invalid.is_empty());
+    }
+
+    #[test]
+    fn a_directory_entry_read_error_fails_the_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let valid = dir.path().join("svc-a.yaml");
+        fs::write(&valid, "command: /usr/bin/true\n").unwrap();
+
+        let entries = [
+            Ok(valid),
+            Err(std::io::Error::other("simulated readdir failure")),
+        ];
+        let err = load_configs_from_entries(dir.path(), entries.into_iter())
+            .err()
+            .expect(
+                "a directory entry read error must fail the load, not return a partial catalog",
+            );
+        assert!(
+            format!("{err:#}").contains("simulated readdir failure"),
+            "{err:#}"
+        );
     }
 
     #[test]

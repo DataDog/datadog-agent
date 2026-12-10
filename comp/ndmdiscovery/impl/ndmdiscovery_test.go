@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -256,4 +257,33 @@ func TestScheduleOnADisabledComponentRejectsEveryRange(t *testing.T) {
 	errs := provides.Comp.Schedule([]ndmdiscovery.Range{{ID: "ad-1", NetworkAddress: "10.0.0.0/24", Probes: map[string]json.RawMessage{"snmp": json.RawMessage(`{"cred_ids":["cred-a"]}`)}}})
 	require.Len(t, errs, 1)
 	assert.ErrorIs(t, errs["ad-1"], errDisabled)
+}
+
+func TestScheduleRetiresOnlyTheCursorsOfRangesOutsideTheConfiguration(t *testing.T) {
+	d, cursors := newStatusTestDiscovery(t, 10)
+	d.sched.start(t.Context())
+	defer d.sched.stop()
+	now := time.Now()
+	d.sched.now = func() time.Time { return now }
+	require.NoError(t, cursors.Save("rejected", cursorState{RunID: "rejected"}))
+	require.NoError(t, cursors.Save("removed", cursorState{RunID: "removed"}))
+
+	errs := d.Schedule([]ndmdiscovery.Range{{ID: "rejected", NetworkAddress: "nope"}})
+
+	require.Len(t, errs, 1)
+	assert.Zero(t, cursors.get("rejected").UnscheduledAtMs, "a range still in the configuration keeps an unmarked cursor while rejected")
+	assert.Equal(t, now.UnixMilli(), cursors.get("removed").UnscheduledAtMs)
+}
+
+func TestScheduleClearsTheMarkOfARejectedRangeBackInTheConfiguration(t *testing.T) {
+	d, cursors := newStatusTestDiscovery(t, 10)
+	d.sched.start(t.Context())
+	defer d.sched.stop()
+	require.NoError(t, cursors.Save("rejected", cursorState{RunID: "rejected", UnscheduledAtMs: 1}))
+
+	errs := d.Schedule([]ndmdiscovery.Range{{ID: "rejected", NetworkAddress: "nope"}})
+
+	require.Len(t, errs, 1)
+	assert.Zero(t, cursors.get("rejected").UnscheduledAtMs)
+	assert.Equal(t, "rejected", cursors.get("rejected").RunID)
 }
