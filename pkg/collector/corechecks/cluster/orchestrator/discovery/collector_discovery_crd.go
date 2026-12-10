@@ -43,6 +43,8 @@ type DiscoveryCollector struct {
 	cache               DiscoveryCache
 	failedGroupVersions []schema.GroupVersion
 	fetch               ServerGroupsAndResourcesFunc
+	// pipeline is the pipeline of the custom resource collectors.
+	pipeline collectors.Pipeline
 }
 
 // NewDiscoveryCollector returns a new DiscoveryCollector instance that fetches groups and resources with fetch. The
@@ -57,6 +59,12 @@ func NewDiscoveryCollector(fetch ServerGroupsAndResourcesFunc) *DiscoveryCollect
 // NewDiscoveryCollectorForInventory returns a new DiscoveryCollector instance backed by the API server.
 func NewDiscoveryCollectorForInventory() *DiscoveryCollector {
 	return NewDiscoveryCollector(GetServerGroupsAndResources)
+}
+
+// ForPipeline makes the discovery create the custom resource collectors of a pipeline.
+func (d *DiscoveryCollector) ForPipeline(pipeline collectors.Pipeline) *DiscoveryCollector {
+	d.pipeline = pipeline
+	return d
 }
 
 // GroupsAndResources returns the groups and resources stored in the cache.
@@ -159,7 +167,7 @@ func (d *DiscoveryCollector) DiscoverCRDResource(resource string, groupVersion s
 	if err != nil {
 		return nil, err
 	}
-	return d.isSupportCollector(k8sCollectors.NewResourceCollector(entry, entry.Versions[0], entry.LegacyProcessing(registry.Dependencies{}, entry.Versions[0])))
+	return d.isSupportCollector(k8sCollectors.NewResourceCollector(entry, entry.Versions[0], entry.Processing(d.pipeline, registry.Dependencies{}, entry.Versions[0])))
 }
 
 //nolint:revive // TODO(CAPP) Fix revive linter

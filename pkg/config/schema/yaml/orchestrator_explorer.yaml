@@ -118,6 +118,18 @@ properties:
         node_type: setting
         type: boolean
         default: true
+      dedicated_pipeline:
+        node_type: section
+        type: object
+        properties:
+          enabled:
+            node_type: setting
+            type: boolean
+            default: false
+            description: |
+              Sends the manifests from a dedicated pipeline of the orchestrator checks. The existing
+              pipeline then sends the structured payloads only. Set it on the Cluster Agent and the
+              node Agents together.
       enabled:
         node_type: setting
         type: boolean

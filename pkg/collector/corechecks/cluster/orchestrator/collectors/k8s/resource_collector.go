@@ -52,10 +52,10 @@ func NewResourceCollector(resource registry.Resource, version string, processing
 	}
 }
 
-// NewResourceCollectorVersions returns the collectors of the built-in resources of the registry, one for each version,
-// and the collectors that do not watch a resource: the cluster and terminated pods. API discovery selects custom
-// resources.
-func NewResourceCollectorVersions(d registry.Dependencies) []collectors.CollectorVersions {
+// NewResourceCollectorVersions returns the collectors of the built-in resources of the registry for a pipeline, one for
+// each version, and the collectors that do not watch a resource: the cluster and terminated pods. API discovery selects
+// custom resources.
+func NewResourceCollectorVersions(pipeline collectors.Pipeline, d registry.Dependencies) []collectors.CollectorVersions {
 	// The cluster collector shares the node informer. It comes first so that the bundle does not attach the deleted
 	// resource handler of the node collector to that informer, and deleted nodes are not sent.
 	versions := make([]collectors.CollectorVersions, 0, len(registry.Resources())+2)
@@ -66,7 +66,7 @@ func NewResourceCollectorVersions(d registry.Dependencies) []collectors.Collecto
 		}
 		resourceCollectors := make([]collectors.K8sCollector, 0, len(resource.Versions))
 		for _, version := range resource.Versions {
-			resourceCollectors = append(resourceCollectors, NewResourceCollector(resource, version, resource.LegacyProcessing(d, version)))
+			resourceCollectors = append(resourceCollectors, NewResourceCollector(resource, version, resource.Processing(pipeline, d, version)))
 		}
 		versions = append(versions, collectors.NewCollectorVersions(resourceCollectors...))
 	}

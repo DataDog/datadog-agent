@@ -65,6 +65,13 @@ func (c *TerminatedPodCollector) Informer() cache.SharedInformer {
 // Init is used to initialize the collector.
 func (c *TerminatedPodCollector) Init(rcfg *collectors.CollectorRunConfig) {
 	eventHandler := func(pod *v1.Pod) { rcfg.TerminatedResourceHandler(c, pod) }
+	// The terminated pod collectors of both pipelines share one watch.
+	if f := rcfg.OrchestratorInformerFactory; f != nil {
+		if !f.PodDeletions.Add(eventHandler) {
+			return
+		}
+		eventHandler = f.PodDeletions.Notify
+	}
 	c.watcher = NewPodDeletionWatcher(rcfg.APIClient.Cl, eventHandler, rcfg.StopCh)
 }
 

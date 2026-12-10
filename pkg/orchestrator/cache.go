@@ -37,6 +37,10 @@ var (
 	// KubernetesResourceCache provides an in-memory key:value store similar to memcached for kubernetes resources.
 	KubernetesResourceCache = NewKubernetesResourceCache()
 
+	// KubernetesManifestCache is the cache of the dedicated manifest pipeline, so that it sends a resource whatever the
+	// existing pipeline sent.
+	KubernetesManifestCache = NewKubernetesResourceCache()
+
 	// Telemetry
 	tlmCacheHits   = telemetryimpl.GetCompatComponent().NewCounter("orchestrator", "cache_hits", []string{"orchestrator", "resource"}, "Number of cache hits")
 	tlmCacheMisses = telemetryimpl.GetCompatComponent().NewCounter("orchestrator", "cache_misses", []string{"orchestrator", "resource"}, "Number of cache misses")
@@ -75,6 +79,17 @@ func SkipKubernetesResource(uid types.UID, resourceVersion string, nodeType pkgo
 	}
 	incCacheHit(nodeType)
 	return true
+}
+
+// SkipKubernetesManifest is SkipKubernetesResource for the dedicated manifest pipeline. It does not count cache hits and
+// misses, which describe the existing pipeline.
+func SkipKubernetesManifest(uid types.UID, resourceVersion string) bool {
+	cacheKey := string(uid)
+	if value, hit := KubernetesManifestCache.Get(cacheKey); hit && value == resourceVersion {
+		return true
+	}
+	KubernetesManifestCache.Set(cacheKey, resourceVersion, 0)
+	return false
 }
 
 func incCacheHit(nodeType pkgorchestratormodel.NodeType) {

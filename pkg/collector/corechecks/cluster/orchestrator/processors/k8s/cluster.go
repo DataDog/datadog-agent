@@ -152,7 +152,11 @@ func (p *ClusterProcessor) Process(ctx processors.ProcessorContext, list interfa
 		return processResult, 0, fmt.Errorf("failed to compute resource version: %s", err.Error())
 	}
 
-	if orchestrator.SkipKubernetesResource(types.UID(pctx.ClusterID), clusterModel.ResourceVersion, orchestrator.K8sCluster) {
+	if pctx.IsManifestPipeline() {
+		if orchestrator.SkipKubernetesManifest(types.UID(pctx.ClusterID), clusterModel.ResourceVersion) {
+			return processResult, 0, nil
+		}
+	} else if orchestrator.SkipKubernetesResource(types.UID(pctx.ClusterID), clusterModel.ResourceVersion, orchestrator.K8sCluster) {
 		stats := orchestrator.CheckStats{
 			CacheHits: 1,
 			CacheMiss: 0,

@@ -96,6 +96,8 @@ type OrchestratorCheck struct {
 	apiClient                   *apiserver.APIClient
 	orchestratorInformerFactory *collectors.OrchestratorInformerFactory
 	agentVersion                *model.AgentVersion
+	// manifestBundle is the dedicated manifest pipeline, when it is enabled. collectorBundle then sends no manifests.
+	manifestBundle *CollectorBundle
 }
 
 func newOrchestratorCheck(base core.CheckBase, instance *OrchestratorInstance, cfg configcomp.Component, wlmStore workloadmeta.Component, tagger tagger.Component) *OrchestratorCheck {
@@ -213,10 +215,25 @@ func (o *OrchestratorCheck) Configure(senderManager sender.SenderManager, integr
 
 	o.orchestratorInformerFactory = getOrchestratorInformerFactory(o.apiClient)
 
-	// Create a new bundle for the check.
-	o.collectorBundle = NewCollectorBundle(o)
+	// Create the bundles of the check.
+	o.collectorBundle = NewCollectorBundle(o, collectors.ExistingPipeline)
+	if o.orchestratorConfig.ManifestPipelineEnabled {
+		log.Infoc("Sending manifests from the dedicated manifest pipeline", orchestrator.ExtraLogContext...)
+		o.manifestBundle = NewCollectorBundle(o, collectors.ManifestPipeline)
+	}
 
 	return nil
+}
+
+// bundles returns the collector bundles of the check, the existing pipeline first.
+func (o *OrchestratorCheck) bundles() []*CollectorBundle {
+	if o.collectorBundle == nil {
+		return nil
+	}
+	if o.manifestBundle == nil {
+		return []*CollectorBundle{o.collectorBundle}
+	}
+	return []*CollectorBundle{o.collectorBundle, o.manifestBundle}
 }
 
 // Run runs the orchestrator check
@@ -225,17 +242,23 @@ func (o *OrchestratorCheck) Run() error {
 
 	if ok, err := o.IsLeader(); !ok {
 		// Disable terminated resource bundle if not leader so we don't buffer terminated resources by informer DeleteFunc
-		o.collectorBundle.GetTerminatedResourceBundle().Disable()
+		for _, bundle := range o.bundles() {
+			bundle.GetTerminatedResourceBundle().Disable()
+		}
 		return err
 	}
 
 	// Enable terminated resource bundle to start buffering terminated resources
-	o.collectorBundle.EnableTerminatedResourceBundle()
+	for _, bundle := range o.bundles() {
+		bundle.EnableTerminatedResourceBundle()
+	}
 
-	o.collectorBundle.RefreshDiscovery()
+	for _, bundle := range o.bundles() {
+		bundle.RefreshDiscovery()
 
-	// Initialize collectors
-	o.collectorBundle.Initialize()
+		// Initialize collectors
+		bundle.Initialize()
+	}
 
 	// access serializer
 	sender, err := o.GetSender()
@@ -244,7 +267,9 @@ func (o *OrchestratorCheck) Run() error {
 	}
 
 	// Run all collectors.
-	o.collectorBundle.Run(sender)
+	for _, bundle := range o.bundles() {
+		bundle.Run(sender)
+	}
 
 	return nil
 }
@@ -269,11 +294,11 @@ func (o *OrchestratorCheck) refreshInfraTags() {
 	update := func() {
 		o.orchestratorConfig.ExtraTags = taggerutils.AppendUniqueTags(o.orchestratorConfig.ExtraTags, infraTags...)
 	}
-	if o.collectorBundle != nil {
-		o.collectorBundle.GetTerminatedResourceBundle().withLock(update)
-	} else {
-		update()
+	// Both bundles share the configuration, so the update holds the lock of each bundle.
+	for _, bundle := range o.bundles() {
+		update = bundle.GetTerminatedResourceBundle().locked(update)
 	}
+	update()
 	log.Infoc(fmt.Sprintf("Adding infrastructure mode tags %v to orchestrator payloads", infraTags), orchestrator.ExtraLogContext...)
 }
 
@@ -282,8 +307,8 @@ func (o *OrchestratorCheck) Cancel() {
 	log.Infoc(fmt.Sprintf("Shutting down informers used by the check '%s'", o.ID()), orchestrator.ExtraLogContext...)
 	close(o.stopCh)
 	// flush and disable terminated resource bundle
-	if o.collectorBundle != nil {
-		o.collectorBundle.GetTerminatedResourceBundle().Disable()
+	for _, bundle := range o.bundles() {
+		bundle.GetTerminatedResourceBundle().Disable()
 	}
 }
 

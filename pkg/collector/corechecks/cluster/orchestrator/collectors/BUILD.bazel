@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "collectors",
@@ -17,6 +18,7 @@ go_library(
         "//pkg/util/kubernetes/apiserver",
         "@com_github_benbjohnson_clock//:clock",
         "@com_github_datadog_agent_payload_v5//process",
+        "@io_k8s_api//core/v1:core",
         "@io_k8s_apiextensions_apiserver//pkg/client/informers/externalversions",
         "@io_k8s_autoscaler_vertical_pod_autoscaler//pkg/client/informers/externalversions",
         "@io_k8s_client_go//dynamic/dynamicinformer",
@@ -24,5 +26,25 @@ go_library(
         "@io_k8s_client_go//metadata/metadatainformer",
         "@io_k8s_client_go//tools/cache",
         "@org_uber_go_atomic//:atomic",
+    ],
+)
+
+dd_agent_go_test(
+    name = "collectors_test",
+    srcs = ["k8scollector_test.go"],
+    embed = [":collectors"],
+    gotags_sets = [[
+        "cel",
+        "clusterchecks",
+        "kubeapiserver",
+        "kubelet",
+    ]],
+    include_default = False,
+    deps = [
+        "//pkg/orchestrator/config",
+        "@com_github_stretchr_testify//assert",
+        "@io_k8s_api//core/v1:core",
+        "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
+        "@io_k8s_client_go//tools/cache",
     ],
 )

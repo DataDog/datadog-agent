@@ -101,6 +101,11 @@ func (tb *TerminatedResourceBundle) withLock(fn func()) {
 	fn()
 }
 
+// locked returns fn, run while no terminated resource flush is in progress.
+func (tb *TerminatedResourceBundle) locked(fn func()) func() {
+	return func() { tb.withLock(fn) }
+}
+
 // flush processes and sends all buffered terminated resources.
 // Must be called with tb.mu held.
 // When useBuffer is true, manifest messages for collectors that support
@@ -132,16 +137,20 @@ func (tb *TerminatedResourceBundle) flush(useBuffer bool) {
 		log.Debugf("Terminated Resource collector %s run stats: listed=%d processed=%d messages=%d", collector.Metadata().FullName(), result.ResourcesListed, result.ResourcesProcessed, len(result.Result.MetadataMessages))
 
 		nt := collector.Metadata().NodeType
-		orchestrator.SetCacheStats(result.ResourcesListed, len(result.Result.MetadataMessages), nt)
+		if tb.runCfg.SendsMetadata() {
+			orchestrator.SetCacheStats(result.ResourcesListed, len(result.Result.MetadataMessages), nt)
+		}
 
-		if collector.Metadata().IsMetadataProducer {
+		if tb.runCfg.SendsMetadata() && collector.Metadata().IsMetadataProducer {
 			orchSender.OrchestratorMetadata(result.Result.MetadataMessages, tb.runCfg.ClusterID, int(nt))
 		}
 
-		if useBuffer && collector.Metadata().SupportsManifestBuffering {
-			BufferManifestProcessResult(result.Result.ManifestMessages, tb.manifestBuffer)
-		} else {
-			orchSender.OrchestratorManifest(result.Result.ManifestMessages, tb.runCfg.ClusterID)
+		if tb.runCfg.SendsManifests() {
+			if useBuffer && collector.Metadata().SupportsManifestBuffering {
+				BufferManifestProcessResult(result.Result.ManifestMessages, tb.manifestBuffer)
+			} else {
+				orchSender.OrchestratorManifest(result.Result.ManifestMessages, tb.runCfg.ClusterID)
+			}
 		}
 
 		tb.terminatedResources[collector] = make([]interface{}, 0, tb.runCfg.Config.MaxPerMessage)

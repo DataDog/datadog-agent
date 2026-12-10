@@ -25,10 +25,15 @@ type CollectorInventory struct {
 }
 
 // NewCollectorInventory returns a new inventory containing all known
-// collectors.
+// collectors of the existing pipeline.
 func NewCollectorInventory(cfg config.Component, store workloadmeta.Component, tagger tagger.Component) *CollectorInventory {
+	return NewPipelineCollectorInventory(collectors.ExistingPipeline, cfg, store, tagger)
+}
+
+// NewPipelineCollectorInventory returns a new inventory containing all known collectors of a pipeline.
+func NewPipelineCollectorInventory(pipeline collectors.Pipeline, cfg config.Component, store workloadmeta.Component, tagger tagger.Component) *CollectorInventory {
 	return &CollectorInventory{
-		collectors: k8sCollectors.NewResourceCollectorVersions(registry.Dependencies{Config: cfg, Store: store, Tagger: tagger}),
+		collectors: k8sCollectors.NewResourceCollectorVersions(pipeline, registry.Dependencies{Config: cfg, Store: store, Tagger: tagger}),
 	}
 }
 

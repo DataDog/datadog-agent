@@ -186,7 +186,7 @@ func (c *Check) Run() error {
 			MsgGroupID:       groupID,
 			NodeType:         orchestrator.K8sPod,
 			ClusterID:        c.clusterID,
-			ManifestProducer: true,
+			ManifestProducer: !c.config.ManifestPipelineEnabled,
 			Kind:             kubernetes.PodKind,
 			APIVersion:       utilTypes.PodVersion,
 			CollectorGroup:   utilTypes.PodGroup,
@@ -206,7 +206,20 @@ func (c *Check) Run() error {
 	orchestrator.SetCacheStats(listed, processed, ctx.NodeType)
 
 	c.sender.OrchestratorMetadata(processResult.MetadataMessages, c.clusterID, int(orchestrator.K8sPod))
-	c.sender.OrchestratorManifest(processResult.ManifestMessages, c.clusterID)
+
+	manifestMessages := processResult.ManifestMessages
+	if c.config.ManifestPipelineEnabled {
+		// The dedicated manifest pipeline processes the pods again, with its own cache of sent pods.
+		manifestCtx := *ctx
+		manifestCtx.ManifestProducer = true
+		manifestCtx.ManifestPipeline = true
+		manifestResult, _, processed := c.processor.Process(&manifestCtx, podList)
+		if processed == -1 {
+			return errors.New("unable to process pod manifests: a panic occurred")
+		}
+		manifestMessages = manifestResult.ManifestMessages
+	}
+	c.sender.OrchestratorManifest(manifestMessages, c.clusterID)
 
 	return nil
 }

@@ -37,6 +37,7 @@ type ProcessorContext interface {
 	GetNodeType() pkgorchestratormodel.NodeType
 	GetMsgGroupID() int32
 	IsManifestProducer() bool
+	IsManifestPipeline() bool
 	GetKind() string
 	GetAPIVersion() string
 	IsTerminatedResources() bool
@@ -54,6 +55,7 @@ type BaseProcessorContext struct {
 	MsgGroupID          int32
 	ClusterID           string
 	ManifestProducer    bool
+	ManifestPipeline    bool
 	Kind                string
 	APIVersion          string
 	CollectorGroup      string
@@ -87,6 +89,12 @@ func (c *BaseProcessorContext) GetClusterID() string {
 // IsManifestProducer returns true if the collector is a manifest producer
 func (c *BaseProcessorContext) IsManifestProducer() bool {
 	return c.ManifestProducer
+}
+
+// IsManifestPipeline returns true if the dedicated manifest pipeline runs the processor. It then has its own cache of
+// sent resources and sends no structured metadata.
+func (c *BaseProcessorContext) IsManifestPipeline() bool {
+	return c.ManifestPipeline
 }
 
 // GetKind returns the kind
@@ -264,6 +272,12 @@ func (p *Processor) Process(ctx ProcessorContext, list interface{}) (processResu
 	resourceMetadataModels := make([]interface{}, 0, len(rawList))
 	resourceManifestModels := make([]interface{}, 0, len(rawList))
 	now := ctx.GetClock().Now()
+	isReported := func(uid types.UID, resourceVersion string) bool {
+		if ctx.IsManifestPipeline() {
+			return orchestrator.SkipKubernetesManifest(uid, resourceVersion)
+		}
+		return orchestrator.SkipKubernetesResource(uid, resourceVersion, ctx.GetNodeType())
+	}
 
 	for _, rawResource := range rawList {
 		// Attempt an early cache check on the raw resource before the expensive
@@ -273,7 +287,7 @@ func (p *Processor) Process(ctx ProcessorContext, list interface{}) (processResu
 		cacheChecked := false
 		if rawVersion := p.h.ResourceVersionFromRaw(ctx, rawResource); rawVersion != "" {
 			uid := p.h.ResourceUID(ctx, rawResource)
-			if orchestrator.SkipKubernetesResource(uid, rawVersion, ctx.GetNodeType()) {
+			if isReported(uid, rawVersion) {
 				continue
 			}
 			cacheChecked = true
@@ -304,7 +318,7 @@ func (p *Processor) Process(ctx ProcessorContext, list interface{}) (processResu
 		// For handlers that could not pre-check (Pod with custom version hashing,
 		// ECS Task), perform the cache check now using the extracted model version.
 		if !cacheChecked {
-			if orchestrator.SkipKubernetesResource(resourceUID, resourceVersion, ctx.GetNodeType()) {
+			if isReported(resourceUID, resourceVersion) {
 				continue
 			}
 		}
@@ -351,7 +365,9 @@ func (p *Processor) Process(ctx ProcessorContext, list interface{}) (processResu
 		})
 	}
 
-	processResult.MetadataMessages = ChunkMetadata(ctx, p, resourceMetadataModels, resourceManifestModels)
+	if !ctx.IsManifestPipeline() {
+		processResult.MetadataMessages = ChunkMetadata(ctx, p, resourceMetadataModels, resourceManifestModels)
+	}
 
 	if ctx.IsManifestProducer() {
 		processResult.ManifestMessages = ChunkManifest(ctx, p.h.BuildManifestMessageBody, resourceManifestModels)
