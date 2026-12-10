@@ -1,9 +1,0 @@
-auth_token_file_path: /tmp/agent-auth-token
-
-cloud_provider_metadata: []
-dd_url: http://127.0.0.1:9091
-
-telemetry.enabled: true
-telemetry.checks: '*'
-
-dogstatsd_socket: '/tmp/dsd.socket'
