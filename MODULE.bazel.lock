@@ -957,13 +957,13 @@
         "pulumi-resource-eks-v4.6.0-windows-amd64.tar.gz": "sha1-94ir7VMnVLR4Og9YMCS11bQPHWU=",
         "pulumi-resource-eks-v4.6.0-windows-arm64.tar.gz": "sha1-DkhiY/D0xFo5KQv5HpqsS78uGY8="
       },
-      "https://github.com/pulumi/pulumi-gcp/releases/download/v10.5.0/pulumi-gcp_10.5.0_checksums.txt": {
-        "pulumi-resource-gcp-v10.5.0-darwin-amd64.tar.gz": "sha1-SvbQ35uQUFH0OcRXolmmZoFKIMU=",
-        "pulumi-resource-gcp-v10.5.0-darwin-arm64.tar.gz": "sha1-qJMNvOBau3gp4Q/LGeUQ0eyIYCY=",
-        "pulumi-resource-gcp-v10.5.0-linux-amd64.tar.gz": "sha1-8ttEHWuCjGoKsFu3rm07+fDVPvg=",
-        "pulumi-resource-gcp-v10.5.0-linux-arm64.tar.gz": "sha1-Le7npFACLdzDJBe7z0GB/E+nK5E=",
-        "pulumi-resource-gcp-v10.5.0-windows-amd64.tar.gz": "sha1-fVkxRL+7dfWW5YjzojTKPz7wJGU=",
-        "pulumi-resource-gcp-v10.5.0-windows-arm64.tar.gz": "sha1-wHLlNGhQlxTXOTf4QnPfQBOXFV4="
+      "https://github.com/pulumi/pulumi-gcp/releases/download/v10.6.0/pulumi-gcp_10.6.0_checksums.txt": {
+        "pulumi-resource-gcp-v10.6.0-darwin-amd64.tar.gz": "sha1-euG5y8QmDrqvP+lN0qNWganTfeE=",
+        "pulumi-resource-gcp-v10.6.0-darwin-arm64.tar.gz": "sha1-c9m0QMyYmyDho16AH8tnYWHoo/k=",
+        "pulumi-resource-gcp-v10.6.0-linux-amd64.tar.gz": "sha1-QjMdsBaiJgol+gWQsBYq6IoYVr8=",
+        "pulumi-resource-gcp-v10.6.0-linux-arm64.tar.gz": "sha1-DmDrrQua9F+eBqKdi82CtPXhY8I=",
+        "pulumi-resource-gcp-v10.6.0-windows-amd64.tar.gz": "sha1-kGzHtzWaDyLOlNss7O6plBsKG38=",
+        "pulumi-resource-gcp-v10.6.0-windows-arm64.tar.gz": "sha1-2scbZoh3IC74u9172Qfz+9wvzcE="
       },
       "https://github.com/pulumi/pulumi-kubernetes/releases/download/v4.19.0/pulumi-kubernetes_4.19.0_checksums.txt": {
         "pulumi-resource-kubernetes-v4.19.0-darwin-amd64.tar.gz": "sha256-3VMMAwhVu/12ZXPKt9q8clAQP7+Js4OgwlfWL8pW2Sk=",
@@ -1004,13 +1004,13 @@
         "pulumi-resource-tls-v5.6.3-windows-amd64.tar.gz": "sha1-aec8hWNGjSsAv/tfdTrmSbXFHxI=",
         "pulumi-resource-tls-v5.6.3-windows-arm64.tar.gz": "sha1-dZy6FIIeRS6ln4coeQFziuM9nMw="
       },
-      "https://github.com/pulumi/pulumi/releases/download/v3.278.0/pulumi-3.278.0-checksums.txt": {
-        "pulumi-v3.278.0-darwin-arm64.tar.gz": "sha256-zxxsAIk2SmUWyopJ3Aw/a0M38OY0MJooZDluPGA2xZE=",
-        "pulumi-v3.278.0-darwin-x64.tar.gz": "sha256-ITADMiPxONeaTT6m19nDOyUA53tZsuFT8qqkmwkI9EY=",
-        "pulumi-v3.278.0-linux-arm64.tar.gz": "sha256-Nd6FluYpyvFVasdWDNvVsJoHoJbdoODdA10Ju1oyh8s=",
-        "pulumi-v3.278.0-linux-x64.tar.gz": "sha256-vBslxq6CeTuh8LiQsqbA04BlJpTkLoolVnNgce2p9YM=",
-        "pulumi-v3.278.0-windows-arm64.zip": "sha256-ZlbhFLvqdYTRdA3eJ5kgvKOWVDif3qSY33czqZnMYmI=",
-        "pulumi-v3.278.0-windows-x64.zip": "sha256-6Pqz0vjRUBUk0O+Pz8eqpeqeXvNdTs9vexekOYDti7U="
+      "https://github.com/pulumi/pulumi/releases/download/v3.279.0/pulumi-3.279.0-checksums.txt": {
+        "pulumi-v3.279.0-darwin-arm64.tar.gz": "sha256-fS+IGOUKFsdGpmH9FWh/iD46pFpBIcKvlyw30tneOZg=",
+        "pulumi-v3.279.0-darwin-x64.tar.gz": "sha256-8B8741sPzhGyd4Eh19xAgNaMXSM5110owhezcrRf4ns=",
+        "pulumi-v3.279.0-linux-arm64.tar.gz": "sha256-twcq7ljgMQvNcc2Ej40jQCWBmdB7TmVleqLSKrWY+9k=",
+        "pulumi-v3.279.0-linux-x64.tar.gz": "sha256-Su/oWuwkmnv+a25JuJVjytJAW2fq6R4uRcaxznNdVLA=",
+        "pulumi-v3.279.0-windows-arm64.zip": "sha256-eh8WebixqemyGook7+hgiU+9elD69g9ZUNAOw5KAVHk=",
+        "pulumi-v3.279.0-windows-x64.zip": "sha256-z+zf5j58uviwBrtT0YXAJkxkriJghLHUkn/Zjfl3qLA="
       },
       "https://github.com/pulumiverse/pulumi-time/releases/download/v0.1.0/pulumi-time_0.1.0_checksums.txt": {
         "pulumi-resource-time-v0.1.0-darwin-amd64.tar.gz": "sha256-p/pkRdejbGHoWbfk7m2b6oHEEO5Dx8Jcvp56gmqAqEI=",
@@ -1039,7 +1039,7 @@
         "name": "azure-native",
         "url": "https://github.com/pulumi/pulumi-azure-native"
       },
-      "https://registry.npmjs.org/@pulumi/cloud/1.20261104.0": {},
+      "https://registry.npmjs.org/@pulumi/cloud/1.20261125.0": {},
       "https://registry.npmjs.org/@pulumi/command/1.3.0": {
         "dependencies": {},
         "name": "command",
@@ -1068,7 +1068,7 @@
         "name": "eks",
         "url": "https://github.com/pulumi/pulumi-eks"
       },
-      "https://registry.npmjs.org/@pulumi/gcp/10.5.0": {
+      "https://registry.npmjs.org/@pulumi/gcp/10.6.0": {
         "dependencies": {},
         "name": "gcp",
         "url": "https://github.com/pulumi/pulumi-gcp"
