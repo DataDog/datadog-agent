@@ -144,7 +144,10 @@ func TestSelectUDPRecvMsg(t *testing.T) {
 		// a distribution kernel that backported the noblock removal
 		{name: "backported signature on 5.14", paramCount: 5, kv: kv5140, expected: current},
 		{name: "current signature", paramCount: 5, kv: kv6100, expected: current},
-		{name: "unknown signature", paramCount: 4, kv: kv6100, wantErrIs: ErrorUnsupported},
+		// addr_len dropped from struct proto's recvmsg; the current programs read only sk and flags
+		{name: "no addr_len signature", paramCount: 4, kv: kv6100, expected: current},
+		{name: "unknown signature, 3 params", paramCount: 3, kv: kv6100, wantErrIs: ErrorUnsupported},
+		{name: "unknown signature, 7 params", paramCount: 7, kv: kv6100, wantErrIs: ErrorUnsupported},
 		// a missing BTF entry still selects by kernel version, as before
 		{name: "no BTF entry, old kernel", lookupErr: notFound, kv: kv5140, expected: pre5190},
 		{name: "no BTF entry, new kernel", lookupErr: notFound, kv: kv6100, expected: current},
