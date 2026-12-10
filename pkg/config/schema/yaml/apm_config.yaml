@@ -1073,7 +1073,6 @@ properties:
       tags that should be applied to all profiles (e.g., origin).
 
       Note: For Azure App Service in Windows, this configuration is set in the AAS Site Extension.
-      Overriding the default tags in AAS Windows should be done with reference to https://datadoghq.atlassian.net/wiki/spaces/SLS/pages/6007685143/Profiling.
 
       Example:
       additional_profile_tags:
@@ -1082,6 +1081,9 @@ properties:
 
       Example using environment variables:
       DD_APM_ADDITIONAL_PROFILE_TAGS='{"_dd.origin":"appservice","secondtag":"custom"}'
+    comment: |-
+      Overriding the default tags in AAS Windows should be done with reference to
+      https://datadoghq.atlassian.net/wiki/spaces/SLS/pages/6007685143/Profiling.
   analyzed_rate_by_service:
     node_type: setting
     type: object
