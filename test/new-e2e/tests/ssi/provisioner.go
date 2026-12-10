@@ -6,7 +6,6 @@
 package ssi
 
 import (
-	"encoding/json"
 	"strings"
 
 	"github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes"
@@ -15,19 +14,17 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/kubernetesagentparams"
 	kubeComp "github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
 	scenarioeks "github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/eks"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/fakeintake"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/kindvm"
 	scenariogke "github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/gcp/gke"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners"
 	proveks "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/kubernetes/eks"
-	provkindvm "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/kubernetes/kindvm"
 	provaks "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/azure/kubernetes"
 	provgke "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/gcp/kubernetes"
 	provopenshift "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/gcp/kubernetes/openshiftvm"
 	provlocal "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/local/kubernetes"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner/parameters"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/ssi/kindprovisioner"
 )
 
 // ProvisionerType represents the type of Kubernetes provisioner to use.
@@ -63,6 +60,14 @@ type ProvisionerOptions struct {
 	AgentDependentWorkloadAppFunc kubeComp.AgentDependentWorkloadAppFunc
 }
 
+func (o ProvisionerOptions) kindOptions() kindprovisioner.Options {
+	return kindprovisioner.Options{
+		AgentOptions:                  o.AgentOptions,
+		WorkloadAppFunc:               o.WorkloadAppFunc,
+		AgentDependentWorkloadAppFunc: o.AgentDependentWorkloadAppFunc,
+	}
+}
+
 // Provisioner returns a Kubernetes provisioner based on E2E_PROVISIONER and E2E_DEV_LOCAL parameters.
 // Supported provisioners: "kind" (default), "kind-local", "eks", "gke", "gke-autopilot", "aks", "openshift", "openshift-local".
 // E2E_DEV_LOCAL=true is a shortcut for E2E_PROVISIONER=kind-local.
@@ -70,7 +75,7 @@ func Provisioner(opts ProvisionerOptions) provisioners.TypedProvisioner[environm
 	provisionerType := getProvisionerType()
 	switch provisionerType {
 	case ProvisionerKindLocal:
-		return kindLocalProvisioner(opts)
+		return kindprovisioner.LocalProvisioner(opts.kindOptions())
 	case ProvisionerEKS:
 		return eksProvisioner(opts)
 	case ProvisionerAKS:
@@ -84,7 +89,7 @@ func Provisioner(opts ProvisionerOptions) provisioners.TypedProvisioner[environm
 	case ProvisionerOpenShiftLocal:
 		return openShiftLocalProvisioner(opts)
 	default:
-		return kindProvisioner(opts)
+		return kindprovisioner.AWSProvisioner(opts.kindOptions())
 	}
 }
 
@@ -99,7 +104,7 @@ func getProvisionerType() ProvisionerType {
 	}
 
 	// Check E2E_DEV_LOCAL for compatible provisioners
-	if isLocalMode() {
+	if kindprovisioner.IsLocalMode() {
 		switch name {
 		case "kind":
 			return ProvisionerKindLocal
@@ -109,74 +114,6 @@ func getProvisionerType() ProvisionerType {
 	}
 
 	return ProvisionerType(name)
-}
-
-// isLocalMode returns true if E2E_DEV_LOCAL is set to "true" (via env var or config file)
-func isLocalMode() bool {
-	devLocal, err := runner.GetProfile().ParamStore().GetBoolWithDefault(parameters.DevLocal, false)
-	if err != nil {
-		return false
-	}
-	return devLocal
-}
-
-// kindLocalProvisioner returns a local Kind provisioner
-func kindLocalProvisioner(opts ProvisionerOptions) provisioners.TypedProvisioner[environments.Kubernetes] {
-	var localOpts []provlocal.ProvisionerOption
-	if len(opts.AgentOptions) > 0 {
-		localOpts = append(localOpts, provlocal.WithAgentOptions(opts.AgentOptions...))
-	}
-	if opts.WorkloadAppFunc != nil {
-		localOpts = append(localOpts, provlocal.WithWorkloadApp(opts.WorkloadAppFunc))
-	}
-	if opts.AgentDependentWorkloadAppFunc != nil {
-		localOpts = append(localOpts, provlocal.WithAgentDependentWorkloadApp(opts.AgentDependentWorkloadAppFunc))
-	}
-	for _, image := range localAgentImagesFromStackParams() {
-		localOpts = append(localOpts, provlocal.WithKindLoadImage(image))
-	}
-	return provlocal.Provisioner(localOpts...)
-}
-
-func localAgentImagesFromStackParams() []string {
-	raw, err := runner.GetProfile().ParamStore().GetWithDefault(parameters.StackParameters, "")
-	if err != nil || raw == "" {
-		return nil
-	}
-	var params map[string]string
-	if err := json.Unmarshal([]byte(raw), &params); err != nil {
-		return nil
-	}
-
-	var images []string
-	for _, key := range []string{
-		"ddagent:" + config.DDAgentFullImagePathParamName,
-		"ddagent:" + config.DDClusterAgentFullImagePathParamName,
-	} {
-		if image := params[key]; image != "" {
-			images = append(images, image)
-		}
-	}
-	return images
-}
-
-// kindProvisioner returns an AWS Kind VM provisioner
-func kindProvisioner(opts ProvisionerOptions) provisioners.TypedProvisioner[environments.Kubernetes] {
-	runOpts := []kindvm.RunOption{
-		// TODO: Mirror Kubernetes component and workload images internally.
-		kindvm.WithInternetAccess(),
-		kindvm.WithFakeintakeOptions(fakeintake.WithMemory(4096)),
-	}
-	if len(opts.AgentOptions) > 0 {
-		runOpts = append(runOpts, kindvm.WithAgentOptions(opts.AgentOptions...))
-	}
-	if opts.WorkloadAppFunc != nil {
-		runOpts = append(runOpts, kindvm.WithWorkloadApp(opts.WorkloadAppFunc))
-	}
-	if opts.AgentDependentWorkloadAppFunc != nil {
-		runOpts = append(runOpts, kindvm.WithAgentDependentWorkloadApp(opts.AgentDependentWorkloadAppFunc))
-	}
-	return provkindvm.Provisioner(provkindvm.WithRunOptions(runOpts...))
 }
 
 // eksProvisioner returns an Amazon EKS provisioner.

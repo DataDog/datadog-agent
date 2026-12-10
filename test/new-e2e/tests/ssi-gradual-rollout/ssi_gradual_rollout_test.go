@@ -25,7 +25,7 @@ import (
 	compkube "github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
-	ssi "github.com/DataDog/datadog-agent/test/new-e2e/tests/ssi"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/ssi/kindprovisioner"
 )
 
 //go:embed testdata/base.yaml
@@ -39,7 +39,7 @@ type ssiGradualRolloutSuite struct {
 }
 
 func TestSSIGradualRolloutSuite(t *testing.T) {
-	e2e.Run(t, &ssiGradualRolloutSuite{}, e2e.WithProvisioner(ssi.Provisioner(ssi.ProvisionerOptions{
+	e2e.Run(t, &ssiGradualRolloutSuite{}, e2e.WithProvisioner(kindprovisioner.Provisioner(kindprovisioner.Options{
 		AgentOptions: []kubernetesagentparams.Option{
 			kubernetesagentparams.WithHelmValues(baseHelmValues),
 		},
@@ -67,7 +67,7 @@ func (v *ssiGradualRolloutSuite) TestDefaultOptIn() {
 	require.NoError(v.T(), err)
 	certHash := fmt.Sprintf("%x", sha256.Sum256(caCertPEM))
 
-	v.UpdateEnv(ssi.Provisioner(ssi.ProvisionerOptions{
+	v.UpdateEnv(kindprovisioner.Provisioner(kindprovisioner.Options{
 		AgentOptions: []kubernetesagentparams.Option{
 			kubernetesagentparams.WithHelmValues(baseHelmValues),
 			kubernetesagentparams.WithHelmValues(defaultOptInHelmValues),
