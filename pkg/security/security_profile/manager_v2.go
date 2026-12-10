@@ -1572,6 +1572,7 @@ func (m *ManagerV2) SendStats() error {
 			"profile_image_name:" + tp.selector.Image,
 			"profile_image_tag:" + tp.selector.Tag,
 			"storage:ram",
+			profileStatusTag(tp.enabled),
 		}, tp.shortImage)
 		if err := m.statsdClient.Gauge(metrics.MetricSecurityProfileV2ProfileSize, float64(tp.prof.ComputeHeapSize()), tags, 1.0); err != nil {
 			return err

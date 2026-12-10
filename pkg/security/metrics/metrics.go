@@ -701,8 +701,10 @@ var (
 	// Tags: tree_type, profile_short_image (omitted when the short image is unknown)
 	MetricSecurityProfileV2PathPatternsLookupHits = newRuntimeMetric(".security_profile_v2.path_patterns.lookup_hits")
 
-	// MetricSecurityProfileV2ProfileSize is the unified size metric for active security profiles.
+	// MetricSecurityProfileV2ProfileSize is the unified size metric for security profiles (Gauge).
 	// Tags: profile_image_name, profile_image_tag, storage (ram|disk), profile_short_image (omitted when unknown).
+	// The storage:ram series carries status (enabled|disabled) on every tracked profile. A disabled profile has an
+	// emptied activity tree, so its RAM series is near zero.
 	// Note: profile_image_* and profile_short_image are used instead of image_* and short_image to avoid
 	// collision with Datadog's container auto-tagging (the submitting agent's own image tags get stamped on metrics).
 	MetricSecurityProfileV2ProfileSize = newRuntimeMetric(".security_profile_v2.profile_size")

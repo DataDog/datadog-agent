@@ -242,8 +242,9 @@ func TestManagerV2_SendStats_reportsProfileCount(t *testing.T) {
 		for _, tags := range recorder.tags[metrics.MetricSecurityProfileV2ProfileSize] {
 			gotSize[strings.Join(tags, ",")] = struct{}{}
 		}
-		assert.Contains(t, gotSize, "profile_image_name:gcr.io/org/app,profile_image_tag:*,storage:ram,profile_short_image:app")
-		assert.Contains(t, gotSize, "profile_image_name:gcr.io/org/worker,profile_image_tag:*,storage:ram")
+		// Every tracked profile carries its status on the RAM series, disabled ones included.
+		assert.Contains(t, gotSize, "profile_image_name:gcr.io/org/app,profile_image_tag:*,storage:ram,status:disabled,profile_short_image:app")
+		assert.Contains(t, gotSize, "profile_image_name:gcr.io/org/worker,profile_image_tag:*,storage:ram,status:enabled")
 	})
 
 	t.Run("disk series of an untracked profile uses the stored short image", func(t *testing.T) {
