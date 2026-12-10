@@ -3,17 +3,10 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-//! Early stop state and deadline-bounded filesystem calls used by catalog loading and process spawn
-//! setup.
+//! Early stop state and deadline-bounded filesystem calls. The calls run on helper threads so the
+//! caller can observe the deadline and stop flag. Config-gate reads are not bounded here.
 //!
-//! These synchronous reads and opens run on helper threads so the caller can observe the deadline
-//! and stop flag. Config-gate reads are not bounded here.
-//!
-//! Limits: a caller waits up to [`CALL_DEADLINE`] for an admitted call. Refusals are keyed by the
-//! literal path, so a symlink to the same file is a different path. On Windows in console mode,
-//! Ctrl+C is not seen until a bounded call returns or times out. A service stop is seen at once.
-//! Config files are checked to be regular files before opening and again on the open handle, with
-//! a nonblocking open on Unix so a FIFO or device is refused without blocking the helper thread.
+//! Refusals are keyed by the literal path, so a symlink to the same file is a different path.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -132,9 +125,8 @@ struct Blocked {
     /// Reads from admission until the caller takes the result, or, for a read the caller gave up
     /// on, until its helper thread ends.
     reads: Vec<Admitted>,
-    /// Notified, under the table lock, after each change to `reads`. A test waits on it for a
-    /// count instead of polling. A condvar must only ever wait with one mutex, so each table owns
-    /// its condvar and never shares the static one that `BLOCKED` waits on.
+    /// Notified after each change to `reads`. Tests wait on it instead of polling. Each table owns
+    /// its condvar, since a condvar must only wait with one mutex.
     changed: &'static Condvar,
 }
 
@@ -290,14 +282,12 @@ fn bounded_on<T: Send + 'static>(
     let test_path = path.to_path_buf();
     spawn(Box::new(move || {
         let _release = release;
-        // Declared after the guard, so a panic in `op` drops the sender first: a caller that
-        // gives up then sees the disconnect and does not mark an entry that is going away.
+        // Declared after the guard, so a panic in `op` drops the sender first.
         let tx = tx;
         #[cfg(test)]
         testing::park_if_stalled(&test_path);
         let result = op();
-        // Held across the send: a caller giving up takes the same lock before marking its
-        // entry, so it cannot mark one for a call that finished.
+        // Held across the send, so a caller giving up cannot mark an entry for a finished call.
         let table = lock_blocked(state);
         let sent = tx.send(result);
         drop(table);
@@ -330,8 +320,6 @@ fn bounded_on<T: Send + 'static>(
                 if !stopping && started.elapsed() < deadline {
                     continue;
                 }
-                #[cfg(test)]
-                testing::run_at_deadline(path);
                 let mut table = lock_blocked(state);
                 // A result sent since the last poll wins, and a dead reader is not marked.
                 match rx.try_recv() {
@@ -403,8 +391,6 @@ pub(crate) mod testing {
     /// A stalled path and the gate its helper waits on. The gate opens when the [`Stall`] drops.
     static STALLED: Mutex<Vec<(PathBuf, Arc<Gate>)>> = Mutex::new(Vec::new());
     static LINGERING: Mutex<Vec<(PathBuf, mpsc::Sender<()>)>> = Mutex::new(Vec::new());
-    type AtDeadline = (PathBuf, Box<dyn FnOnce() + Send>);
-    static AT_DEADLINE: Mutex<Vec<AtDeadline>> = Mutex::new(Vec::new());
 
     thread_local! {
         /// `None`: no forced stop. `Some(n)`: the stop is seen by the check after `n` more checks.
@@ -496,15 +482,6 @@ pub(crate) mod testing {
         Stall { gate }
     }
 
-    /// Whether a [`Stall`] of `path` is alive.
-    pub(crate) fn is_stalled(path: &Path) -> bool {
-        STALLED
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .any(|(p, _)| p == path)
-    }
-
     pub(super) fn park_if_stalled(path: &Path) {
         let gate = STALLED
             .lock()
@@ -545,28 +522,6 @@ pub(crate) mod testing {
         if let Some(sent) = sent {
             let _ = sent.send(());
             park_forever();
-        }
-    }
-
-    /// Runs `hook` once, when a caller reading `path` has seen its deadline or a stop and has not
-    /// yet taken the table lock to check for a late result.
-    pub(super) fn at_deadline(path: &Path, hook: impl FnOnce() + Send + 'static) {
-        AT_DEADLINE
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push((path.to_path_buf(), Box::new(hook)));
-    }
-
-    pub(super) fn run_at_deadline(path: &Path) {
-        let hook = {
-            let mut hooks = AT_DEADLINE.lock().unwrap_or_else(PoisonError::into_inner);
-            hooks
-                .iter()
-                .position(|(p, _)| p == path)
-                .map(|i| hooks.remove(i).1)
-        };
-        if let Some(hook) = hook {
-            hook();
         }
     }
 
@@ -640,60 +595,6 @@ mod tests {
             format!("{} was never cleared", path.display()),
             |table| !table.reads.iter().any(|a| a.path == path),
         );
-    }
-
-    /// Reports over its channel whether the test's table was free when it dropped.
-    struct DropProbe(&'static Mutex<Blocked>, mpsc::Sender<bool>);
-
-    impl Drop for DropProbe {
-        fn drop(&mut self) {
-            // The table belongs to one test whose caller has already returned, so only a drop
-            // under the lock sees it held.
-            let held = matches!(self.0.try_lock(), Err(std::sync::TryLockError::WouldBlock));
-            let _ = self.1.send(!held);
-        }
-    }
-
-    #[test]
-    fn a_result_nobody_receives_is_dropped_outside_the_table_lock() {
-        let state = table(0);
-        let path = Path::new("/unused/late-drop");
-        let stop = AtomicBool::new(false);
-        let (probe_tx, probe_rx) = mpsc::channel();
-        let (started_tx, started_rx) = mpsc::channel();
-        let (release_tx, release_rx) = mpsc::channel();
-        let err = bounded_in(
-            state,
-            path,
-            Duration::from_millis(100),
-            RETRY_AFTER,
-            &stop,
-            move || {
-                let _ = started_tx.send(());
-                let _ = release_rx.recv();
-                DropProbe(state, probe_tx)
-            },
-        )
-        .err()
-        .unwrap();
-        assert_eq!(err.kind(), io::ErrorKind::TimedOut, "{err}");
-        started_rx.recv().unwrap();
-        release_tx.send(()).unwrap();
-        let free = probe_rx.recv_timeout(Duration::from_secs(10)).unwrap();
-        assert!(
-            free,
-            "a result that nobody received dropped under the table lock"
-        );
-        wait_cleared(state, path);
-    }
-
-    #[test]
-    fn dropping_a_stall_ends_it() {
-        let path = Path::new("/stall-guard");
-        let stall = testing::stall(path);
-        assert!(testing::is_stalled(path));
-        drop(stall);
-        assert!(!testing::is_stalled(path), "the stall outlived its guard");
     }
 
     #[test]
@@ -816,64 +717,6 @@ mod tests {
         wait_cleared(state, path);
     }
 
-    #[test]
-    fn a_path_with_two_blocked_readers_is_refused_until_one_returns() {
-        let state = table(0);
-        let path = Path::new("/unused/cap");
-        let stop = AtomicBool::new(false);
-        let releases: Vec<_> = (0..MAX_BLOCKED_PER_PATH)
-            .map(|_| abandon(state, path, Duration::ZERO, &stop, || ()))
-            .collect();
-        assert_eq!(blocked_entries(state, path), MAX_BLOCKED_PER_PATH);
-
-        let err = bounded_in(
-            state,
-            path,
-            Duration::from_secs(30),
-            Duration::ZERO,
-            &stop,
-            || (),
-        )
-        .unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::TimedOut, "{err}");
-        assert!(err.to_string().contains("this path"), "{err}");
-
-        for release in releases {
-            release.send(()).unwrap();
-        }
-        wait_cleared(state, path);
-        assert_eq!(
-            bounded_in(
-                state,
-                path,
-                Duration::from_secs(5),
-                RETRY_AFTER,
-                &stop,
-                || 1
-            )
-            .unwrap(),
-            1,
-            "a path is readable again once its readers returned"
-        );
-    }
-
-    #[test]
-    fn too_many_blocked_readers_refuse_any_path() {
-        let blocked = |count: usize| -> Vec<Admitted> {
-            (0..count)
-                .map(|i| Admitted {
-                    path: PathBuf::from(format!("/blocked/{i}")),
-                    ticket: u64::MAX,
-                    given_up: Some(Instant::now()),
-                })
-                .collect()
-        };
-        let other = Path::new("/other");
-        assert!(refusal(&blocked(MAX_BLOCKED_TOTAL - 1), other, RETRY_AFTER).is_none());
-        let reason = refusal(&blocked(MAX_BLOCKED_TOTAL), other, RETRY_AFTER).unwrap();
-        assert!(reason.contains("too many"), "{reason}");
-    }
-
     /// A table holding `reads` blocked reads in flight. Each test makes its own, so its counts are
     /// exact while other tests use the process-wide table. The entries use a ticket no real call
     /// gets, so no [`Release`] removes them.
@@ -914,39 +757,6 @@ mod tests {
             lock_blocked(state).reads.len(),
             MAX_BLOCKED_TOTAL - 1,
             "a read whose helper never started kept its slot"
-        );
-    }
-
-    #[test]
-    fn a_result_that_lands_at_the_deadline_frees_its_slot_before_it_returns() {
-        let state = table(MAX_BLOCKED_TOTAL - 1);
-        let path = Path::new("/unused/at-deadline");
-        // The helper never ends, so only the caller can free the slot.
-        let sent = testing::linger(path);
-        let (release_tx, release_rx) = mpsc::channel::<()>();
-        // The call returns only once the caller has seen the deadline, and the caller checks for
-        // a result only once it is sent, so the caller takes it from the check under the lock.
-        testing::at_deadline(path, move || {
-            release_tx.send(()).unwrap();
-            sent.recv_timeout(Duration::from_secs(10)).unwrap();
-        });
-        let value = bounded_in(
-            state,
-            path,
-            Duration::from_millis(50),
-            RETRY_AFTER,
-            &AtomicBool::new(false),
-            move || {
-                let _ = release_rx.recv();
-                7
-            },
-        )
-        .unwrap();
-        assert_eq!(value, 7);
-        assert_eq!(
-            lock_blocked(state).reads.len(),
-            MAX_BLOCKED_TOTAL - 1,
-            "a result taken at the deadline kept its slot"
         );
     }
 

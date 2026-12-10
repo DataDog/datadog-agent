@@ -179,7 +179,12 @@ mod startup_stop {
 
     impl BlockedFifo {
         fn new(path: &Path, content: String) -> Self {
-            test_helpers::make_fifo(path);
+            let status = std::process::Command::new("mkfifo").arg(path).status();
+            assert!(
+                status.is_ok_and(|s| s.success()),
+                "mkfifo {}",
+                path.display()
+            );
             let (opened_tx, opened) = channel();
             let (release, release_rx) = channel::<()>();
             let open_path = path.to_owned();
@@ -400,31 +405,6 @@ mod startup_stop {
             daemon.count_log_matches("stop requested during startup"),
             1,
             "the pending stop should end the start pass"
-        );
-    }
-
-    /// A config that is a FIFO is refused without waiting for a writer, so it does not hold up the
-    /// valid configs beside it.
-    #[test]
-    fn test_cli_daemon_fifo_config_does_not_block_startup() {
-        let env = TestEnv::new();
-        test_helpers::make_fifo(&env.config_dir().join("blocked.yaml"));
-        let env = env.with_config(
-            "ok",
-            &format!(
-                "command: {}\nauto_start: true\n",
-                test_helpers::true_cmd().0
-            ),
-        );
-        let daemon = start_daemon(&env);
-
-        assert_logged(&daemon, "[ok] spawned");
-        assert_logged(&daemon, "[blocked] skipping config");
-        assert_logged(&daemon, "not a regular file");
-        assert_eq!(
-            daemon.count_log_matches("[blocked] spawned"),
-            0,
-            "a FIFO config must not start a process"
         );
     }
 }

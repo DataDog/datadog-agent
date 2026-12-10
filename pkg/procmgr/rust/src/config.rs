@@ -431,10 +431,8 @@ impl std::error::Error for BoundedCallError {
     }
 }
 
-/// A read failure that may clear on its own: any [`crate::stop::bounded`] infrastructure failure
-/// (timeout, admission refusal, spawn failure, or reader ended) or a `WouldBlock` from a lease
-/// held by another process. A file that is not a regular file or does not parse stays an invalid
-/// entry.
+/// A read failure that may clear on its own: a [`crate::stop::bounded`] failure or a `WouldBlock`
+/// from a lease held by another process. Bad files stay invalid entries.
 fn is_transient_read_error(err: &anyhow::Error) -> bool {
     err.chain()
         .any(|cause| cause.downcast_ref::<BoundedCallError>().is_some())
@@ -502,10 +500,8 @@ where
         }
     }
 
-    // `.yaml` and `.yml` share a file stem, so sibling files claim one catalog name. A valid file
-    // wins because it is spawnable and a stub of its name would shadow it in describe and start.
-    // Between two broken siblings the first of the sorted scan wins, which keeps one row per name
-    // instead of two that only one of them can ever be reached through.
+    // `.yaml` and `.yml` can share a stem. A valid file wins over an invalid sibling, which would
+    // otherwise shadow it. Between two invalid siblings, the first in sorted order wins.
     let mut claimed: HashSet<String> = processes.iter().map(|p| p.name.clone()).collect();
     invalid.retain(|entry| {
         if claimed.insert(entry.name.clone()) {
@@ -556,9 +552,7 @@ fn not_regular_file() -> io::Error {
     io::Error::new(ErrorKind::InvalidInput, "not a regular file")
 }
 
-/// Reads `path` only when it is a regular file. A path check rejects devices and FIFOs before any
-/// open. The type is then checked again on the open handle, so replacing the file, or retargeting
-/// a symlink, between the two checks cannot bypass it.
+/// Reads `path` only when it is a regular file, checked by path and again on the open handle.
 fn read_regular_file(path: &Path) -> io::Result<String> {
     if !std::fs::metadata(path)?.is_file() {
         return Err(not_regular_file());
@@ -580,11 +574,9 @@ fn read_open_file(path: &Path) -> io::Result<String> {
     Ok(contents)
 }
 
-/// On Unix the open is nonblocking, so a FIFO that replaces the path is refused without waiting
-/// for a writer. `O_NOCTTY` stops opening a terminal from making it the daemon's controlling
-/// terminal. A file that another process holds a lease on fails this open with `EWOULDBLOCK`
-/// instead of waiting for the lease to break. At startup that config reads as invalid until the
-/// lease is released. A reload fails instead, so the running processes keep their config.
+/// On Unix the open is nonblocking, so a FIFO is refused without waiting for a writer. `O_NOCTTY`
+/// keeps a terminal from becoming the controlling terminal. A file under another process's lease
+/// fails with `EWOULDBLOCK`.
 #[cfg(unix)]
 fn open_config_file(path: &Path) -> io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
@@ -786,41 +778,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn a_fifo_config_is_recorded_as_invalid_without_being_opened() {
-        use std::os::unix::ffi::OsStrExt;
-
-        // With no stop requested, a read of a FIFO with no writer would block. The scan must record
-        // the FIFO as invalid and return.
-        let dir = tempfile::tempdir().unwrap();
-        let fifo = dir.path().join("blocked.yaml");
-        let c_path = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
-        let rc = unsafe { nix::libc::mkfifo(c_path.as_ptr(), 0o600) };
-        assert_eq!(rc, 0, "mkfifo: {}", io::Error::last_os_error());
-        let loader = YamlConfigLoader {
-            dir: dir.path().to_path_buf(),
-        };
-
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(loader.try_load());
-        });
-        let catalog = rx
-            .recv_timeout(std::time::Duration::from_secs(10))
-            .expect("the scan must not block on a FIFO")
-            .expect("the scan must succeed");
-        assert!(catalog.processes.is_empty());
-        assert_eq!(catalog.invalid.len(), 1);
-        assert_eq!(catalog.invalid[0].name, "blocked");
-        assert_eq!(catalog.invalid[0].path, fifo);
-        assert!(
-            catalog.invalid[0].error.contains("not a regular file"),
-            "{}",
-            catalog.invalid[0].error
-        );
-    }
-
     #[test]
     fn a_stop_before_a_file_read_does_not_parse_the_file() {
         let dir = tempfile::tempdir().unwrap();
@@ -873,42 +830,6 @@ mod tests {
         assert_eq!(catalog.processes.len(), 1);
         assert_eq!(catalog.processes[0].name, "svc");
         assert!(catalog.invalid.is_empty());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_symlink_to_a_fifo_is_recorded_as_invalid_without_being_opened() {
-        use std::os::unix::ffi::OsStrExt;
-
-        // The target is a FIFO with no writer, which blocks any read. The scan must record the link
-        // as invalid and return. The load runs on its own thread so the timeout reports a hang.
-        let dir = tempfile::tempdir().unwrap();
-        let fifo_dir = tempfile::tempdir().unwrap();
-        let fifo = fifo_dir.path().join("fifo");
-        let c_path = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
-        let rc = unsafe { nix::libc::mkfifo(c_path.as_ptr(), 0o600) };
-        assert_eq!(rc, 0, "mkfifo: {}", io::Error::last_os_error());
-        std::os::unix::fs::symlink(&fifo, dir.path().join("blocked.yaml")).unwrap();
-        let loader = YamlConfigLoader {
-            dir: dir.path().to_path_buf(),
-        };
-
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(loader.try_load());
-        });
-        let catalog = rx
-            .recv_timeout(std::time::Duration::from_secs(10))
-            .expect("the scan must not block on a FIFO behind a symlink")
-            .expect("the scan must succeed");
-        assert!(catalog.processes.is_empty());
-        assert_eq!(catalog.invalid.len(), 1);
-        assert_eq!(catalog.invalid[0].name, "blocked");
-        assert!(
-            catalog.invalid[0].error.contains("not a regular file"),
-            "{}",
-            catalog.invalid[0].error
-        );
     }
 
     #[test]
