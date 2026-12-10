@@ -78,6 +78,17 @@ properties:
     default: []
     items:
       type: string
+  gateway_api:
+    node_type: section
+    type: object
+    properties:
+      enabled:
+        node_type: setting
+        type: boolean
+        default: false
+        description: |
+          Collects Gateway API resources (GatewayClass, Gateway, HTTPRoute, GRPCRoute, TCPRoute,
+          TLSRoute, UDPRoute and ReferenceGrant) as manifests.
   helm_releases:
     node_type: section
     type: object
