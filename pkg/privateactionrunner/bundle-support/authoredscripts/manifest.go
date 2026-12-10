@@ -37,8 +37,7 @@ type Manifest struct {
 	ParameterEnvMapping map[string]string     `json:"parameterEnvMapping"`
 	SetSessionEnvVars   []EnvironmentVariable `json:"setSessionEnvVars"`
 	Dependencies        []Dependency          `json:"dependencies"`
-	// OutputSchema optionally describes the JSON document the script prints on
-	// stdout. It is only enforced for tasks that request structured output.
+	// OutputSchema is only enforced for tasks that request structured output.
 	OutputSchema map[string]any `json:"outputSchema,omitempty"`
 }
 

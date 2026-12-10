@@ -21,12 +21,10 @@ import (
 )
 
 type RunAuthoredScriptHandler struct {
-	catalog                 authoredscriptssupport.Catalog
-	artifactResolver        *authoredscriptssupport.ArtifactResolver
-	artifactResolverInitErr error
-	newSession              func() (*authoredscriptssupport.Session, error)
-	// structuredOutputRequested reports whether the backend marked the task for
-	// structured output. Nil means taskRequestsStructuredOutput.
+	catalog                   authoredscriptssupport.Catalog
+	artifactResolver          *authoredscriptssupport.ArtifactResolver
+	artifactResolverInitErr   error
+	newSession                func() (*authoredscriptssupport.Session, error)
 	structuredOutputRequested func(*types.Task) bool
 	outputSchemas             authoredscriptssupport.OutputSchemaCache
 }
@@ -54,11 +52,8 @@ type RunAuthoredScriptOutputs struct {
 	DurationMillis int    `json:"durationMillis"`
 }
 
-// RunAuthoredScriptStructuredOutputs is returned instead of RunAuthoredScriptOutputs
-// when the package declares an outputSchema and the task requests structured
-// output. Result holds stdout parsed and validated against the schema; stdout
-// itself is not returned. A non-zero exit fails the task instead, as for
-// RunAuthoredScriptOutputs.
+// RunAuthoredScriptStructuredOutputs replaces RunAuthoredScriptOutputs when the
+// package declares an outputSchema and the task requests structured output.
 type RunAuthoredScriptStructuredOutputs struct {
 	Result         any    `json:"result"`
 	ExitCode       int    `json:"exitCode"`
@@ -66,8 +61,7 @@ type RunAuthoredScriptStructuredOutputs struct {
 	DurationMillis int    `json:"durationMillis"`
 }
 
-// taskRequestsStructuredOutput reports whether the backend marked a managed-script
-// task for structured output through its signed system inputs.
+// taskRequestsStructuredOutput reads the marker from the task's signed system inputs.
 func taskRequestsStructuredOutput(task *types.Task) bool {
 	if task == nil || task.Data.Attributes == nil {
 		return false

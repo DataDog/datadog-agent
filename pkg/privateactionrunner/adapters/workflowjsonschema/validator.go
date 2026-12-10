@@ -129,17 +129,12 @@ func splitDependencies(schemaData map[string]interface{}) {
 }
 
 const (
-	outputSchemaLocation = "mem://output-schema.json"
-	// maxReportedAdditionalProperties caps how many unexpected property names an
-	// output validation error lists.
+	outputSchemaLocation            = "mem://output-schema.json"
 	maxReportedAdditionalProperties = 5
 )
 
-// CompileOutputSchema compiles a JSON Schema that describes an action's output.
-// Unlike parameter schemas the root type is not forced, so an output may be any
-// JSON value the schema allows. The schema must be self-contained: $ref may only
-// point inside the document (for example to $defs) and is never resolved against
-// the filesystem or the network.
+// CompileOutputSchema compiles a self-contained JSON Schema describing an action's
+// output. $ref is never resolved outside the document.
 func CompileOutputSchema(outputSchema map[string]any) (*jsonschema.Schema, error) {
 	schemaJSON, err := json.Marshal(outputSchema)
 	if err != nil {
@@ -162,10 +157,7 @@ func CompileOutputSchema(outputSchema map[string]any) (*jsonschema.Schema, error
 }
 
 // ValidateOutput validates an action output against a compiled output schema.
-// Output may hold secrets, so unlike FormatValidationError the returned error
-// names the instance path and the failed constraint but never echoes instance
-// values (pattern, format and numeric-bound messages quote the value). Object
-// keys may still appear, in paths and in capped additionalProperties lists.
+// Output may hold secrets, so errors never echo instance values.
 func ValidateOutput(schema *jsonschema.Schema, output any) error {
 	if err := formatOutputValidationError(schema.Validate(output)); err != nil {
 		return fmt.Errorf("output validation failed: %w", err)
@@ -211,8 +203,6 @@ func redactedErrorReason(errorKind jsonschema.ErrorKind) string {
 	case *kind.AnyOf:
 		return "did not match any specified anyOf schemas"
 	case *kind.AdditionalProperties:
-		// Property names are reported, as paths are, but capped so a large object
-		// cannot flood the error.
 		names := k.Properties
 		suffix := ""
 		if len(names) > maxReportedAdditionalProperties {

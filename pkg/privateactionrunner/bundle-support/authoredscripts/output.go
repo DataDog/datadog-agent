@@ -18,9 +18,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/workflowjsonschema"
 )
 
-// maxCachedOutputSchemas bounds the compiled-schema cache. Package digests are
-// immutable, so stale entries are only a memory concern; the cache is reset
-// when full instead of tracking recency.
+// maxCachedOutputSchemas bounds the cache, which is reset when full.
 const maxCachedOutputSchemas = 128
 
 // OutputSchema is a compiled authored-script output schema.
@@ -37,15 +35,13 @@ func CompileOutputSchema(outputSchema map[string]any) (*OutputSchema, error) {
 	return &OutputSchema{schema: schema}, nil
 }
 
-// OutputSchemaCache compiles each package's output schema once. Entries are keyed
-// by the package content digest, so a cached schema always matches its manifest.
+// OutputSchemaCache compiles each package's output schema once, keyed by package digest.
 type OutputSchemaCache struct {
 	mu      sync.Mutex
 	entries map[string]*OutputSchema
 }
 
-// Get returns the compiled output schema for the package with the given digest,
-// compiling outputSchema on a cache miss. Compilation failures are not cached.
+// Get returns the compiled output schema for digest, compiling it on a miss.
 func (c *OutputSchemaCache) Get(digest string, outputSchema map[string]any) (*OutputSchema, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -63,11 +59,8 @@ func (c *OutputSchemaCache) Get(digest string, outputSchema map[string]any) (*Ou
 	return schema, nil
 }
 
-// ParseOutput turns the stdout of a successful authored-script run into its
-// structured result. stdout must hold exactly one JSON document that satisfies
-// schema. Numbers are
-// kept as json.Number so integers keep their precision. Errors never include
-// stdout content, which may contain secrets.
+// ParseOutput parses stdout as exactly one JSON document and validates it against
+// schema. Numbers are kept as json.Number. Errors never include stdout content.
 func ParseOutput(schema *OutputSchema, stdout string) (any, error) {
 	if schema == nil {
 		return nil, errors.New("authored-script output schema is not configured")
@@ -88,8 +81,7 @@ func ParseOutput(schema *OutputSchema, stdout string) (any, error) {
 	return result, nil
 }
 
-// describeOutputDecodeError reports where decoding failed without echoing input:
-// json.SyntaxError messages quote the offending character.
+// describeOutputDecodeError avoids json.SyntaxError messages, which quote the input.
 func describeOutputDecodeError(err error) error {
 	var syntaxErr *json.SyntaxError
 	switch {
