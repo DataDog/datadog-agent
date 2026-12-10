@@ -11,14 +11,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 
 	flaretypes "github.com/DataDog/datadog-agent/comp/core/flare/types"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -231,39 +234,54 @@ func getServiceStatus(_ context.Context, fb flaretypes.FlareBuilder) error {
 }
 
 // getDatadogRegistry function saves all Datadog registry keys and values from HKLM\Software\Datadog.
+func getDatadogRegistry(ctx context.Context, fb flaretypes.FlareBuilder) error {
+	return exportRegistryKey(ctx, fb, `HKLM\Software\Datadog`, "datadog.reg")
+}
+
+// getDatadogAPMRegistry saves HKLM\Software\Datadog-APM, where the ddinjector driver keeps the
+// injection skip lists (custom and crash recovery). Hosts without APM injection have no such key.
+func getDatadogAPMRegistry(ctx context.Context, fb flaretypes.FlareBuilder) error {
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, `Software\Datadog-APM`, registry.QUERY_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil
+	}
+	if err == nil {
+		key.Close()
+	}
+	return exportRegistryKey(ctx, fb, `HKLM\Software\Datadog-APM`, "datadog-apm.reg")
+}
+
+// exportRegistryKey saves all registry keys and values under key to fileName.
 // The implementation is based on the invoking Windows built-in reg.exe command, which does all
 // heavy lifting (instead of relying on explicit and recursive Registry API calls).
 // More technical details can be found in the PR https://github.com/DataDog/datadog-agent/pull/11290
-func getDatadogRegistry(ctx context.Context, fb flaretypes.FlareBuilder) error {
-	// Generate raw exported registry file which we will scrub just in case
-	rawf, err := fb.PrepareFilePath("datadog-raw.reg")
+func exportRegistryKey(ctx context.Context, fb flaretypes.FlareBuilder, key string, fileName string) error {
+	rawf, err := fb.PrepareFilePath(strings.TrimSuffix(fileName, ".reg") + "-raw.reg")
 	if err != nil {
 		return fmt.Errorf("Error in ensureParentDirsExist %v", err)
 	}
+	defer os.Remove(rawf)
 
 	// reg.exe is built in Windows utility which will be always present
 	// https://docs.microsoft.com/en-us/windows-server/administration/windows-commands/reg
 	regCtx, regCancel := commandContextForFlare(ctx, execTimeout)
 	defer regCancel()
-	cmd := exec.CommandContext(regCtx, "reg", "export", "HKLM\\Software\\Datadog", rawf, "/y")
+	cmd := exec.CommandContext(regCtx, "reg", "export", key, rawf, "/y")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		if stderr.Len() > 0 {
-			return fmt.Errorf("Error getting Datadog registry exported via reg command. %v [%s]", stderr.String(), err)
+			return fmt.Errorf("Error getting %s registry exported via reg command. %v [%s]", key, stderr.String(), err)
 		}
-		return fmt.Errorf("Error getting Datadog registry exported via reg command. %v", err)
+		return fmt.Errorf("Error getting %s registry exported via reg command. %v", key, err)
 	}
-	// Temporary datadog-raw.reg is created. Remove it when the function exits
-	defer os.Remove(rawf)
 
-	// Read raw registry file in memory ...
 	data, err := os.ReadFile(rawf)
 	if err != nil {
 		return err
 	}
 
-	return fb.AddFile("datadog.reg", data)
+	return fb.AddFile(fileName, data)
 }
 
 func getEventLogConfig(ctx context.Context, fb flaretypes.FlareBuilder) error {
@@ -349,6 +367,7 @@ func windowsFlareProviders() []*flaretypes.FlareFiller {
 		{Callback: getTypeperfData, Timeout: singleCommandFlareTimeout},
 		{Callback: getLodctrOutput, Timeout: singleCommandFlareTimeout},
 		{Callback: getDatadogRegistry, Timeout: singleCommandFlareTimeout},
+		{Callback: getDatadogAPMRegistry, Timeout: singleCommandFlareTimeout},
 		{Callback: getIISData, Timeout: singleCommandFlareTimeout},
 		{Callback: getEventLogConfig, Timeout: eventLogConfigFlareTimeout},
 		flaretypes.NewFiller(getCounterStrings),
