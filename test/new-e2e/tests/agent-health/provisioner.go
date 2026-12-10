@@ -41,6 +41,11 @@ type dockerPermissionEnv struct {
 	Docker     *components.RemoteHostDocker
 }
 
+// DockerPermissionEnvRun provisions the docker-permission environment for standalone Pulumi runs.
+func DockerPermissionEnvRun(ctx *pulumi.Context) error {
+	return dockerPermissionEnvProvisioner()(ctx, nil)
+}
+
 func dockerPermissionEnvProvisioner() provisioners.PulumiEnvRunFunc[dockerPermissionEnv] {
 	return func(ctx *pulumi.Context, env *dockerPermissionEnv) error {
 		if env == nil {

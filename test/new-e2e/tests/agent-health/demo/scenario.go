@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2025-present Datadog, Inc.
 
-package agenthealth
+package demo
 
 import (
 	_ "embed"
@@ -14,6 +14,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agentparams"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/registry"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/ec2"
+	agenthealth "github.com/DataDog/datadog-agent/test/new-e2e/tests/agent-health"
 )
 
 //go:embed fixtures/invalid_agent_config.yaml
@@ -48,7 +49,7 @@ func init() {
 func AgentHealthDemoRun(ctx *pulumi.Context) error {
 	switch config.New(ctx, "demolab").Get("demoScenario") {
 	case "docker-permissions":
-		return dockerPermissionEnvProvisioner()(ctx, nil)
+		return agenthealth.DockerPermissionEnvRun(ctx)
 	case "invalid-config":
 		return ec2.VMRunWithParams(ctx, ec2.GetParams(
 			ec2.WithAgentOptions(
