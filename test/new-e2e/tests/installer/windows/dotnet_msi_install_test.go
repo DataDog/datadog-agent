@@ -45,8 +45,8 @@ func (s *testAgentMSIInstallsDotnetLibrary) SetupSuite() {
 }
 
 func (s *testAgentMSIInstallsDotnetLibrary) AfterTest(suiteName, testName string) {
-	s.Installer().Purge()
 	s.baseIISSuite.AfterTest(suiteName, testName)
+	s.Installer().Purge()
 }
 
 // TestInstallFromMSI tests the Agent MSI can install the dotnet library OCI package

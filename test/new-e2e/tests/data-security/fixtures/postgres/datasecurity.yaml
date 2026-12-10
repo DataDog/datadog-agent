@@ -1,4 +1,4 @@
-# Assembled at test load: scan_data is filled from fixtures/scenarios/*.yaml
+# Assembled at test load: scan_data is filled from fixtures/postgres/scenarios/*.yaml
 # (filename order). Each scenario file owns its subtasks and expected SDS results.
 init_config:
 
