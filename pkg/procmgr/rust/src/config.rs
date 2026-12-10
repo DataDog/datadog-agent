@@ -205,24 +205,101 @@ impl ConfigLoader for YamlConfigLoader {
     }
 }
 
-impl YamlConfigLoader {
-    fn read_catalog(&self, strict: bool) -> Result<LoadedCatalog> {
-        let entries = match read_config_dir(&self.dir) {
-            Ok(entries) => entries,
-            Err(e)
-                if crate::stop::io_kinds(&e)
-                    .any(|k| matches!(k, ErrorKind::NotFound | ErrorKind::NotADirectory)) =>
-            {
-                info!(
-                    "config directory {} does not exist, no processes to manage",
-                    self.dir.display()
-                );
-                return Ok(LoadedCatalog::default());
-            }
-            Err(e) => return Err(e),
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DirKind {
+    Dir,
+    NotDir,
+    DanglingLink,
+    Missing,
+}
+
+fn kind_of(meta: &std::fs::Metadata) -> DirKind {
+    if meta.is_dir() {
+        DirKind::Dir
+    } else {
+        DirKind::NotDir
+    }
+}
+
+/// What `dir` is. It is absent only when a resolving directory has no `dir` below it, or the path
+/// is relative with nothing in it. Any other failure is an error, so a reload is refused.
+fn classify_dir(dir: &Path) -> std::io::Result<DirKind> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    // A trailing separator or `.` would hide a leaf link from `ancestors`.
+    let dir: PathBuf = dir.components().collect();
+    let first = match std::fs::metadata(&dir) {
+        Ok(meta) => return Ok(kind_of(&meta)),
+        Err(err) if err.kind() == NotADirectory => return Ok(DirKind::NotDir),
+        Err(err) if err.kind() == NotFound => err,
+        Err(err) => return Err(err),
+    };
+    // A dangling link, as the path or a parent, is unreadable for now, not absent.
+    for candidate in dir.ancestors() {
+        let link = match std::fs::symlink_metadata(candidate) {
+            Ok(link) => link,
+            Err(err) if err.kind() == NotFound => continue,
+            Err(err) => return Err(err),
         };
+        return match std::fs::metadata(candidate) {
+            Err(err) if err.kind() == NotFound && link.file_type().is_symlink() => {
+                Ok(DirKind::DanglingLink)
+            }
+            Err(err) => Err(err),
+            // Windows reports a file in the path as `NotFound`.
+            Ok(meta) if !meta.is_dir() => Ok(DirKind::NotDir),
+            Ok(_) if candidate == dir => Ok(DirKind::Dir),
+            // A link repointed since the first check can make `dir` exist now.
+            Ok(_) => match std::fs::metadata(&dir) {
+                Ok(meta) => Ok(kind_of(&meta)),
+                Err(err) if err.kind() == NotFound => Ok(DirKind::Missing),
+                Err(err) => Err(err),
+            },
+        };
+    }
+    // An unmounted drive or unreachable share. `Z:dir` has a prefix but no root.
+    if dir.has_root()
+        || matches!(
+            dir.components().next(),
+            Some(std::path::Component::Prefix(_))
+        )
+    {
+        Err(first)
+    } else {
+        Ok(DirKind::Missing)
+    }
+}
+
+impl YamlConfigLoader {
+    /// Startup loads leniently and reload strictly. A strict load also fails on a non-directory
+    /// or a dangling link in the config path or a parent. A dangling link for one file inside the
+    /// directory is an invalid entry, so one broken link does not block every reload.
+    fn read_catalog(&self, strict: bool) -> Result<LoadedCatalog> {
+        let owned = self.dir.clone();
+        let kind = crate::stop::bounded(&self.dir, move || classify_dir(&owned))
+            .and_then(|result| result)
+            .with_context(|| format!("cannot check config directory {}", self.dir.display()))?;
+        let dir = self.dir.display();
+        let problem = match kind {
+            DirKind::Dir => None,
+            DirKind::Missing => Some(format!("config directory {dir} does not exist")),
+            DirKind::NotDir => Some(format!(
+                "config path {dir}, or one of its parents, is not a directory"
+            )),
+            DirKind::DanglingLink => Some(format!(
+                "config path {dir}, or one of its parents, is a dangling link"
+            )),
+        };
+        if let Some(problem) = problem {
+            if strict && kind != DirKind::Missing {
+                anyhow::bail!("{problem}");
+            }
+            info!("{problem}, no processes to manage");
+            return Ok(LoadedCatalog::default());
+        }
+
         // A reload aborts on a read that times out or is refused, so the running processes keep
         // their config instead of being stopped as invalid.
+        let entries = read_config_dir(&self.dir)?;
         let catalog = scan_entries(&self.dir, entries.into_iter(), parse_config, strict)?;
         info!(
             "loaded {} process config(s) ({} invalid) from {}",
@@ -473,6 +550,12 @@ where
         match parsed {
             Ok(config) => processes.push(ProcessDefinition { name, config }),
             Err(ParseFailure::Transient(e)) if strict => return Err(e),
+            Err(ParseFailure::Invalid(e)) if strict && entry_vanished(&e, &path) => {
+                return Err(e.context(format!(
+                    "{} was removed or replaced while the reload read it",
+                    path.display()
+                )));
+            }
             Err(failure) => {
                 let error = truncate_config_error(
                     &format!("{:#}", failure.into_error()),
@@ -531,6 +614,23 @@ fn stop_interrupted() -> anyhow::Error {
         "stop requested while reading the config directory",
     )
     .into()
+}
+
+/// Whether a strict reload must refuse an entry whose read found nothing. A save that replaces
+/// the entry can leave it briefly missing, and an invalid entry would stop a running process.
+/// A dangling link is still an invalid entry. A check that fails or times out refuses too.
+fn entry_vanished(err: &anyhow::Error, path: &Path) -> bool {
+    let not_found = err
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|err| err.kind() == std::io::ErrorKind::NotFound);
+    if !not_found {
+        return false;
+    }
+    let owned = path.to_path_buf();
+    match crate::stop::bounded(path, move || std::fs::symlink_metadata(owned)) {
+        Ok(Ok(meta)) => !meta.file_type().is_symlink(),
+        Ok(Err(_)) | Err(_) => true,
+    }
 }
 
 fn parse_config(path: &Path) -> Result<ProcessConfig, ParseFailure> {
@@ -705,8 +805,9 @@ mod tests {
             dir: dir.path().to_path_buf(),
         };
 
-        // The listing is the only check before the final one, so the stop lands on the final check.
-        let _stop = crate::stop::testing::stop_after(1);
+        // The directory check and the listing are the only checks before the final one, so the stop
+        // lands on the final check.
+        let _stop = crate::stop::testing::stop_after(2);
         let err = loader
             .try_load()
             .err()
@@ -1287,16 +1388,14 @@ condition_path_exists: /usr/bin/sleep
     #[test]
     fn a_missing_config_directory_loads_an_empty_catalog() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("file");
-        fs::write(&file, "").unwrap();
 
-        for path in [dir.path().join("missing"), file] {
-            let catalog = YamlConfigLoader { dir: path.clone() }
-                .try_load()
-                .unwrap_or_else(|e| panic!("{}: {e:#}", path.display()));
-            assert!(catalog.processes.is_empty(), "{}", path.display());
-            assert!(catalog.invalid.is_empty(), "{}", path.display());
+        let catalog = YamlConfigLoader {
+            dir: dir.path().join("missing"),
         }
+        .try_load()
+        .expect("a missing directory is an empty catalog");
+        assert!(catalog.processes.is_empty());
+        assert!(catalog.invalid.is_empty());
     }
 
     #[test]
@@ -1715,5 +1814,170 @@ stderr: inherit
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_file_in_the_config_path_fails_only_a_reload() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("datadog");
+        fs::write(&file, "").unwrap();
+        for dir in [file.clone(), file.join("processes.d")] {
+            let loader = YamlConfigLoader { dir };
+            let err = loader
+                .try_load()
+                .err()
+                .expect("a reload must refuse a file in the path");
+            assert!(
+                format!("{err:#}").contains("is not a directory"),
+                "the same message on every platform: {err:#}"
+            );
+            let catalog = loader.load();
+            assert!(catalog.processes.is_empty() && catalog.invalid.is_empty());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_config_directory_fails_only_a_reload() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("processes.d");
+        fs::create_dir(&config).unwrap();
+        fs::write(config.join("a.yaml"), "command: /bin/true\n").unwrap();
+        fs::set_permissions(&config, fs::Permissions::from_mode(0o000)).unwrap();
+        // Root ignores the mode bits.
+        let readable = fs::read_dir(&config).is_ok();
+        let loader = YamlConfigLoader {
+            dir: config.clone(),
+        };
+        let reload = loader.try_load();
+        let startup = loader.load();
+        fs::set_permissions(&config, fs::Permissions::from_mode(0o755)).unwrap();
+        if readable {
+            return;
+        }
+
+        assert!(
+            reload.is_err(),
+            "a reload must refuse an unreadable directory"
+        );
+        assert!(startup.processes.is_empty() && startup.invalid.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_link_in_the_config_path_fails_only_a_reload() {
+        let root = tempfile::tempdir().unwrap();
+        let link = root.path().join("processes.d");
+        std::os::unix::fs::symlink(root.path().join("gone"), &link).unwrap();
+        let spelled = |suffix: &str| PathBuf::from(format!("{}{suffix}", link.display()));
+        for dir in [link.clone(), spelled("/"), spelled("/."), link.join("sub")] {
+            let loader = YamlConfigLoader { dir: dir.clone() };
+            assert!(
+                loader.try_load().is_err(),
+                "a reload must refuse a dangling link spelled {dir:?}"
+            );
+            let catalog = loader.load();
+            assert!(catalog.processes.is_empty() && catalog.invalid.is_empty());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_config_path_that_resolves_still_loads() {
+        let root = tempfile::tempdir().unwrap();
+        let live = root.path().join("live");
+        fs::create_dir(&live).unwrap();
+        fs::write(live.join("a.yaml"), "command: /bin/true\n").unwrap();
+        let loader = YamlConfigLoader {
+            dir: PathBuf::from(format!("{}/", live.display())),
+        };
+        let catalog = loader.try_load().expect("a live directory still loads");
+        assert_eq!(catalog.processes.len(), 1);
+
+        let resolving = root.path().join("resolving");
+        std::os::unix::fs::symlink(&live, &resolving).unwrap();
+        let loader = YamlConfigLoader {
+            dir: resolving.join("missing"),
+        };
+        let catalog = loader
+            .try_load()
+            .expect("a missing directory under a resolving link is absent");
+        assert!(catalog.processes.is_empty() && catalog.invalid.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_entry_link_is_an_invalid_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(dir.path().join("gone"), dir.path().join("broken.yaml"))
+            .unwrap();
+        fs::write(dir.path().join("good.yaml"), "command: /bin/true\n").unwrap();
+        let loader = YamlConfigLoader {
+            dir: dir.path().to_path_buf(),
+        };
+
+        let catalog = loader
+            .try_load()
+            .expect("a dangling entry must not refuse a reload");
+        assert_eq!(catalog.processes.len(), 1);
+        assert_eq!(catalog.invalid.len(), 1);
+        assert_eq!(catalog.invalid[0].name, "broken");
+    }
+
+    #[test]
+    fn a_read_that_finds_nothing_refuses_a_reload_unless_the_entry_is_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let not_found = || {
+            anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::NotFound))
+                .context("reading x")
+        };
+
+        let removed = dir.path().join("removed.yaml");
+        assert!(
+            entry_vanished(&not_found(), &removed),
+            "an entry that was removed must refuse the reload"
+        );
+
+        let replaced = dir.path().join("replaced.yaml");
+        fs::write(&replaced, "command: /bin/true\n").unwrap();
+        assert!(
+            entry_vanished(&not_found(), &replaced),
+            "a regular file that replaced the entry must refuse the reload"
+        );
+
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("broken.yaml");
+            std::os::unix::fs::symlink(dir.path().join("gone"), &link).unwrap();
+            assert!(
+                !entry_vanished(&not_found(), &link),
+                "a dangling link must stay an invalid entry"
+            );
+        }
+
+        let denied = anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+            .context("reading x");
+        assert!(
+            !entry_vanished(&denied, &removed),
+            "only a NotFound read is checked for a vanished entry"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_config_directory_fails_a_reload() {
+        // A NUL byte fails the listing with InvalidInput on every platform, and as any user.
+        let loader = YamlConfigLoader {
+            dir: PathBuf::from("procmgr\0config"),
+        };
+
+        assert!(
+            loader.try_load().is_err(),
+            "a failed read must fail the reload, not read as an empty catalog"
+        );
+        let catalog = loader.load();
+        assert!(catalog.processes.is_empty());
+        assert!(catalog.invalid.is_empty());
     }
 }
