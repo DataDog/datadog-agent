@@ -482,14 +482,18 @@ EOS
 		assert.Equal(c, "yes", strings.TrimSpace(ready))
 	}, 2*time.Minute, 2*time.Second)
 
-	started := time.Now()
-	s.Env().RemoteHost.MustExecute("docker stop -t 20 " + shSingleQuote(name))
-	elapsed := time.Since(started)
+	// Use Docker's default 10-second stop timeout and measure on the remote host so SSH latency
+	// cannot satisfy the lower bound. Exit 143 proves the entrypoint's TERM handling finished
+	// before Docker's 10-second timeout.
+	elapsedStr := strings.TrimSpace(s.Env().RemoteHost.MustExecute(
+		`bash -c 'SECONDS=0; docker stop "$1" >/dev/null && echo "$SECONDS"' _ ` + shSingleQuote(name)))
+	elapsed, err := strconv.Atoi(elapsedStr)
+	s.Require().NoError(err, "parse remote stop duration %q", elapsedStr)
 	exitCode := strings.TrimSpace(s.Env().RemoteHost.MustExecute(
 		"docker inspect -f '{{.State.ExitCode}}' " + shSingleQuote(name)))
 	logs := s.Env().RemoteHost.MustExecute("docker logs " + shSingleQuote(name) + " 2>&1")
 	s.Equal("143", exitCode, "docker stop during a TERM-ignoring cont-init child should exit 143\n%s", logs)
-	s.GreaterOrEqual(elapsed, 4*time.Second, "the watchdog should stay until it SIGKILLs the child")
+	s.GreaterOrEqual(elapsed, 4, "the watchdog should stay until it SIGKILLs the child")
 }
 
 // Containers can share one /var/run/s6 volume. Each launch stages cont-init into its own
