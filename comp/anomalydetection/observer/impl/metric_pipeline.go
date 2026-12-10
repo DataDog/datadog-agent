@@ -311,6 +311,28 @@ func (p *MetricPipeline) matchingAggregate(metricType metrics.MetricType) (obser
 	return 0, false
 }
 
+func (p *MetricPipeline) supportedMetricTypes() metricTypeFilter {
+	if len(p.registrations) == 0 {
+		bit, _ := metricTypeBit(metrics.GaugeType)
+		return metricTypeFilter(bit)
+	}
+	var mask metricTypeFilter
+	for _, registration := range p.registrations {
+		if len(registration.metricAggregations) == 0 {
+			// An empty policy accepts every metric type.
+			return 0
+		}
+		for metricType := range registration.metricAggregations {
+			bit, ok := metricTypeBit(metricType)
+			if !ok {
+				return 0
+			}
+			mask |= metricTypeFilter(bit)
+		}
+	}
+	return mask
+}
+
 func (p *MetricPipeline) registrationFor(kind observer.MetricKind, metricType metrics.MetricType) (int, bool) {
 	index, exists := p.byKind[kind]
 	if !exists {
