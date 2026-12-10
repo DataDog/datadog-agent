@@ -5,6 +5,8 @@
 
 package pinger
 
+import "context"
+
 // MockPinger is a pinger used for testing
 type MockPinger struct {
 	res *Result
@@ -19,8 +21,10 @@ func NewMockPinger(res *Result, err error) *MockPinger {
 	}
 }
 
-// Ping ignores the passed in host and returns the result
-// and error set in the constructor
-func (m *MockPinger) Ping(_ string) (*Result, error) {
+// Ping ignores the host and returns the constructor's result and error, or the context error when ctx is done.
+func (m *MockPinger) Ping(ctx context.Context, _ string) (*Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return m.res, m.err
 }
