@@ -9,6 +9,8 @@ use anyhow::{Context, Result};
 
 use crate::config::SubTask;
 
+#[cfg(feature = "engine-mysql")]
+mod mysql;
 #[cfg(feature = "engine-postgres")]
 mod postgres;
 
@@ -50,6 +52,8 @@ fn engines() -> &'static [&'static dyn ScanEngine] {
         &mock::ENGINE,
         #[cfg(feature = "engine-postgres")]
         &postgres::ENGINE,
+        #[cfg(feature = "engine-mysql")]
+        &mysql::ENGINE,
     ]
 }
 

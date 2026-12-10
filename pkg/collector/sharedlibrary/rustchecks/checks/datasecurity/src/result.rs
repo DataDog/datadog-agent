@@ -8,8 +8,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::backend::ScannedColumn;
 use crate::config::{CheckConfig, SubTask};
 use crate::proto::{
-    self, PostgresScannedColumn, ScanMetadata, ScanResult, ScanTaskMetadata, SdsResultPayload,
-    Status, TableMatch, Timestamp,
+    self, MysqlScannedColumn, PostgresScannedColumn, ScanMetadata, ScanResult, ScanTaskMetadata,
+    SdsResultPayload, Status, TableMatch, Timestamp,
 };
 
 /// The result of scanning one sub task: the matches plus the statistics
@@ -55,6 +55,7 @@ pub(crate) fn build_sds_result(
     // empty resource and no scan location.
     let (resource, scan_location) = match sub_task.entity.platform.as_str() {
         "postgres" => postgres_table(sub_task, scanned_columns, scanned_row_count),
+        "mysql" => mysql_table(sub_task, scanned_columns, scanned_row_count),
         _ => unknown_table(),
     };
 
@@ -139,6 +140,42 @@ fn postgres_table(
 /// name), and no scan location.
 fn unknown_table() -> (proto::Resource, Option<proto::scan_location::ScanLocation>) {
     (proto::Resource::default(), None)
+}
+
+/// Resource (type and name) and scan location of a MySQL table. MySQL has no
+/// schema level, so the schema is the database.
+fn mysql_table(
+    sub_task: &SubTask,
+    scanned_columns: Vec<ScannedColumn>,
+    scanned_row_count: i64,
+) -> (proto::Resource, Option<proto::scan_location::ScanLocation>) {
+    let entity = &sub_task.entity;
+    let resource = proto::Resource {
+        r#type: "mysql_table".to_string(),
+        // `<instance_name>.<database>.<schema>.<table>`
+        name: format!(
+            "{}.{}.{}.{}",
+            entity.database_instance_name, entity.database, entity.schema, entity.table
+        ),
+    };
+    let location = proto::scan_location::ScanLocation::MysqlTable(proto::MysqlTable {
+        database_cluster_name: entity.database_cluster_name.clone(),
+        database_instance_name: entity.database_instance_name.clone(),
+        database_host_name: sub_task.connection.host.clone(),
+        database_name: entity.database.clone(),
+        schema_name: entity.schema.clone(),
+        table_name: entity.table.clone(),
+        scanned_row_count,
+        scanned_columns: scanned_columns
+            .into_iter()
+            .map(|column| MysqlScannedColumn {
+                name: column.name,
+                data_type: column.data_type,
+            })
+            .collect(),
+        ..Default::default()
+    });
+    (resource, Some(location))
 }
 
 /// Converts to a protobuf timestamp, clamped to the Unix epoch if earlier.
