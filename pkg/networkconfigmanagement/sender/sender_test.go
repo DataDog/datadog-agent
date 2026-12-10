@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/benbjohnson/clock"
@@ -29,61 +30,65 @@ import (
 )
 
 func TestNCMSender_SendNCMConfig_Success(t *testing.T) {
-	mockSender := &mocksender.MockSender{}
-	namespace := "default"
-	mockClock := clock.NewMock()
-	mockClock.Set(time.Date(2025, 8, 1, 10, 20, 0, 0, time.UTC))
+	synctest.Test(t, func(t *testing.T) {
 
-	ncmSender := NewNCMSender(mockSender, namespace, mockClock, "test-agent-host")
+		mockSender := &mocksender.MockSender{}
+		namespace := "default"
+		mockClock := clock.NewMock()
+		mockClock.Set(time.Date(2025, 8, 1, 10, 20, 0, 0, time.UTC))
 
-	// Create test payload
-	configs := []ncmreport.NetworkDeviceConfig{
-		{
-			DeviceID:     "default:10.0.0.1",
-			DeviceIP:     "10.0.0.1",
-			ConfigType:   types.RUNNING,
-			ConfigSource: types.CLI,
-			Timestamp:    mockClock.Now().Unix(),
-			Tags:         []string{"device_ip:10.0.0.1"},
-			Content:      "version 15.1\nhostname Router1",
-		},
+		ncmSender := NewNCMSender(mockSender, namespace, mockClock, "test-agent-host")
+
+		// Create test payload
+		configs := []ncmreport.NetworkDeviceConfig{
+			{
+				DeviceID:     "default:10.0.0.1",
+				DeviceIP:     "10.0.0.1",
+				ConfigType:   types.RUNNING,
+				ConfigSource: types.CLI,
+				Timestamp:    mockClock.Now().Unix(),
+				Tags:         []string{"device_ip:10.0.0.1"},
+				Content:      "version 15.1\nhostname Router1",
+			},
+		}
+
+		payload := ncmreport.ToNCMPayload(namespace, "test-agent-host", configs, []ncmreport.InventoryEntry{}, mockClock.Now().Unix())
+
+		// Set up mock expectations
+		mockSender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return().Once()
+		mockSender.On("Count", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+
+		// Send the config
+		err := ncmSender.SendNCMPayload(payload)
+		assert.NoError(t, err)
+
+		var expectedEvent = []byte(`
+	{
+	  "namespace": "default",
+	  "configs": [
+	    {
+	      "device_id": "default:10.0.0.1",
+	      "device_ip": "10.0.0.1",
+	      "config_type": "running",
+	      "config_source": "cli",
+	      "timestamp": 1754043600,
+	      "tags": ["device_ip:10.0.0.1"],
+	      "content": "version 15.1\nhostname Router1"
+	    }
+	  ],
+	  "collect_timestamp": 1754043600,
+	  "agent_hostname": "test-agent-host"
 	}
+	`)
 
-	payload := ncmreport.ToNCMPayload(namespace, "test-agent-host", configs, []ncmreport.InventoryEntry{}, mockClock.Now().Unix())
+		compactEvent := new(bytes.Buffer)
+		err = json.Compact(compactEvent, expectedEvent)
+		assert.NoError(t, err)
+		mockSender.AssertNumberOfCalls(t, "EventPlatformEvent", 1)
+		mockSender.AssertEventPlatformEvent(t, compactEvent.Bytes(), eventplatform.EventTypeNetworkConfigManagement)
+		mockSender.AssertExpectations(t)
 
-	// Set up mock expectations
-	mockSender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return().Once()
-	mockSender.On("Count", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
-
-	// Send the config
-	err := ncmSender.SendNCMPayload(payload)
-	assert.NoError(t, err)
-
-	var expectedEvent = []byte(`
-{
-  "namespace": "default",
-  "configs": [
-    {
-      "device_id": "default:10.0.0.1",
-      "device_ip": "10.0.0.1",
-      "config_type": "running",
-      "config_source": "cli",
-      "timestamp": 1754043600,
-      "tags": ["device_ip:10.0.0.1"],
-      "content": "version 15.1\nhostname Router1"
-    }
-  ],
-  "collect_timestamp": 1754043600,
-  "agent_hostname": "test-agent-host"
-}
-`)
-
-	compactEvent := new(bytes.Buffer)
-	err = json.Compact(compactEvent, expectedEvent)
-	assert.NoError(t, err)
-	mockSender.AssertNumberOfCalls(t, "EventPlatformEvent", 1)
-	mockSender.AssertEventPlatformEvent(t, compactEvent.Bytes(), eventplatform.EventTypeNetworkConfigManagement)
-	mockSender.AssertExpectations(t)
+	})
 }
 
 type expectedMetric struct {
@@ -154,22 +159,26 @@ func TestNCMSender_SendNCMCheckMetrics(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			mockSender := mocksender.NewMockSender(t, "test")
-			mockSender.On("MonotonicCount", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
-			mockSender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+			synctest.Test(t, func(t *testing.T) {
 
-			mockClock := clock.NewMock()
-			mockClock.Set(tt.startTime)
-			mockClock.Add(5 * time.Second)
+				mockSender := mocksender.NewMockSender(t, "test")
+				mockSender.On("MonotonicCount", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+				mockSender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
 
-			sender := NewNCMSender(mockSender, "test-namespace", mockClock, "test-agent-host")
-			sender.SetDeviceTags(tt.tags)
+				mockClock := clock.NewMock()
+				mockClock.Set(tt.startTime)
+				mockClock.Add(5 * time.Second)
 
-			sender.SendNCMCheckMetrics(tt.startTime, tt.lastCheckTime, tt.success)
+				sender := NewNCMSender(mockSender, "test-namespace", mockClock, "test-agent-host")
+				sender.SetDeviceTags(tt.tags)
 
-			for _, metric := range tt.expectedMetrics {
-				mockSender.AssertMetric(t, metric.submissionType, metric.name, metric.value, "test-agent-host", metric.tags)
-			}
+				sender.SendNCMCheckMetrics(tt.startTime, tt.lastCheckTime, tt.success)
+
+				for _, metric := range tt.expectedMetrics {
+					mockSender.AssertMetric(t, metric.submissionType, metric.name, metric.value, "test-agent-host", metric.tags)
+				}
+
+			})
 		})
 	}
 }
@@ -204,109 +213,121 @@ func TestNCMSender_SendMetricsFromExtractedMetadata(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			mockSender := mocksender.NewMockSender(t, "test")
-			mockSender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+			synctest.Test(t, func(t *testing.T) {
 
-			sender := NewNCMSender(mockSender, "test-namespace", clock.NewMock(), "test-agent-host")
-			sender.SetDeviceTags(tt.tags)
-			sender.SendMetricsFromExtractedMetadata(tt.extractedMetadata, tt.configType)
+				mockSender := mocksender.NewMockSender(t, "test")
+				mockSender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
 
-			for _, metric := range tt.expectedMetrics {
-				mockSender.AssertMetric(t, metric.submissionType, metric.name, metric.value, "test-agent-host", tt.tags)
-			}
+				sender := NewNCMSender(mockSender, "test-namespace", clock.NewMock(), "test-agent-host")
+				sender.SetDeviceTags(tt.tags)
+				sender.SendMetricsFromExtractedMetadata(tt.extractedMetadata, tt.configType)
+
+				for _, metric := range tt.expectedMetrics {
+					mockSender.AssertMetric(t, metric.submissionType, metric.name, metric.value, "test-agent-host", tt.tags)
+				}
+
+			})
 		})
 	}
 }
 
 func TestNCMSender_SendDeviceMetadata(t *testing.T) {
-	mockSender := &mocksender.MockSender{}
-	namespace := "test-namespace"
-	deviceID := "test-namespace:10.0.0.1"
-	deviceIP := "10.0.0.1"
-	mockClock := clock.NewMock()
-	mockClock.Set(time.Date(2025, 8, 1, 10, 20, 0, 0, time.UTC))
+	synctest.Test(t, func(t *testing.T) {
 
-	ncmSender := NewNCMSender(mockSender, namespace, mockClock, "test-agent-host")
+		mockSender := &mocksender.MockSender{}
+		namespace := "test-namespace"
+		deviceID := "test-namespace:10.0.0.1"
+		deviceIP := "10.0.0.1"
+		mockClock := clock.NewMock()
+		mockClock.Set(time.Date(2025, 8, 1, 10, 20, 0, 0, time.UTC))
 
-	mockSender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return().Once()
+		ncmSender := NewNCMSender(mockSender, namespace, mockClock, "test-agent-host")
 
-	err := ncmSender.SendDeviceMetadata(deviceID, deviceIP)
-	assert.NoError(t, err)
+		mockSender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return().Once()
 
-	var expectedEvent = []byte(`
-{
-  "namespace": "test-namespace",
-  "integration": "network-configuration-management",
-  "devices": [
-    {
-      "id": "test-namespace:10.0.0.1",
-      "id_tags": null,
-      "tags": null,
-      "ip_address": "10.0.0.1",
-      "status": 1
-    }
-  ],
-  "collect_timestamp": 1754043600
-}
-`)
+		err := ncmSender.SendDeviceMetadata(deviceID, deviceIP)
+		assert.NoError(t, err)
 
-	compactEvent := new(bytes.Buffer)
-	err = json.Compact(compactEvent, expectedEvent)
-	assert.NoError(t, err)
-	mockSender.AssertNumberOfCalls(t, "EventPlatformEvent", 1)
-	mockSender.AssertEventPlatformEvent(t, compactEvent.Bytes(), eventplatform.EventTypeNetworkDevicesMetadata)
-	mockSender.AssertExpectations(t)
+		var expectedEvent = []byte(`
+	{
+	  "namespace": "test-namespace",
+	  "integration": "network-configuration-management",
+	  "devices": [
+	    {
+	      "id": "test-namespace:10.0.0.1",
+	      "id_tags": null,
+	      "tags": null,
+	      "ip_address": "10.0.0.1",
+	      "status": 1
+	    }
+	  ],
+	  "collect_timestamp": 1754043600
+	}
+	`)
 
-	// Verify the integration constant value
-	assert.Equal(t, integrations.Integration("network-configuration-management"), integrations.NetworkConfigManagement)
+		compactEvent := new(bytes.Buffer)
+		err = json.Compact(compactEvent, expectedEvent)
+		assert.NoError(t, err)
+		mockSender.AssertNumberOfCalls(t, "EventPlatformEvent", 1)
+		mockSender.AssertEventPlatformEvent(t, compactEvent.Bytes(), eventplatform.EventTypeNetworkDevicesMetadata)
+		mockSender.AssertExpectations(t)
+
+		// Verify the integration constant value
+		assert.Equal(t, integrations.Integration("network-configuration-management"), integrations.NetworkConfigManagement)
+
+	})
 }
 
 func TestNCMSender_SendNCMInventory_Success(t *testing.T) {
-	mockSender := &mocksender.MockSender{}
-	namespace := "default"
-	mockClock := clock.NewMock()
-	mockClock.Set(time.Date(2025, 8, 1, 10, 20, 0, 0, time.UTC))
+	synctest.Test(t, func(t *testing.T) {
 
-	ncmSender := NewNCMSender(mockSender, namespace, mockClock, "test-agent-host")
+		mockSender := &mocksender.MockSender{}
+		namespace := "default"
+		mockClock := clock.NewMock()
+		mockClock.Set(time.Date(2025, 8, 1, 10, 20, 0, 0, time.UTC))
 
-	payload := ncmreport.NCMPayload{
-		Namespace:        namespace,
-		AgentHostname:    "test-agent-host",
-		CollectTimestamp: mockClock.Now().Unix(),
-		Inventories: []ncmreport.InventoryEntry{
-			{
-				Namespace: "default",
-				ConfigID:  "abc-123",
-				DeviceID:  "default:10.0.0.1",
+		ncmSender := NewNCMSender(mockSender, namespace, mockClock, "test-agent-host")
+
+		payload := ncmreport.NCMPayload{
+			Namespace:        namespace,
+			AgentHostname:    "test-agent-host",
+			CollectTimestamp: mockClock.Now().Unix(),
+			Inventories: []ncmreport.InventoryEntry{
+				{
+					Namespace: "default",
+					ConfigID:  "abc-123",
+					DeviceID:  "default:10.0.0.1",
+				},
 			},
-		},
+		}
+
+		mockSender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return().Once()
+		mockSender.On("Count", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+
+		err := ncmSender.SendNCMPayload(payload)
+		assert.NoError(t, err)
+		expectedEvent := []byte(`
+	{
+	  "namespace": "default",
+	  "inventories": [
+	    {
+	      "namespace": "default",
+	      "config_id": "abc-123",
+	      "device_id": "default:10.0.0.1"
+	    }
+	  ],
+	  "collect_timestamp": 1754043600,
+	  "agent_hostname": "test-agent-host"
 	}
+	`)
+		compactEvent := new(bytes.Buffer)
+		err = json.Compact(compactEvent, expectedEvent)
+		assert.NoError(t, err)
 
-	mockSender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return().Once()
-	mockSender.On("Count", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+		mockSender.AssertNumberOfCalls(t, "EventPlatformEvent", 1)
+		mockSender.AssertEventPlatformEvent(t, compactEvent.Bytes(), eventplatform.EventTypeNetworkConfigManagement)
+		mockSender.AssertMetric(t, "Count", ncmCheckInventoryEntriesSentMetric, 1, "test-agent-host", []string{"agent_version:" + version.AgentVersion})
+		mockSender.AssertExpectations(t)
 
-	err := ncmSender.SendNCMPayload(payload)
-	assert.NoError(t, err)
-	expectedEvent := []byte(`
-{
-  "namespace": "default",
-  "inventories": [
-    {
-      "namespace": "default",
-      "config_id": "abc-123",
-      "device_id": "default:10.0.0.1"
-    }
-  ],
-  "collect_timestamp": 1754043600,
-  "agent_hostname": "test-agent-host"
-}
-`)
-	compactEvent := new(bytes.Buffer)
-	err = json.Compact(compactEvent, expectedEvent)
-	assert.NoError(t, err)
-
-	mockSender.AssertNumberOfCalls(t, "EventPlatformEvent", 1)
-	mockSender.AssertEventPlatformEvent(t, compactEvent.Bytes(), eventplatform.EventTypeNetworkConfigManagement)
-	mockSender.AssertMetric(t, "Count", ncmCheckInventoryEntriesSentMetric, 1, "test-agent-host", []string{"agent_version:" + version.AgentVersion})
-	mockSender.AssertExpectations(t)
+	})
 }
