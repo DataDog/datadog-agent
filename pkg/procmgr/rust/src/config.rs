@@ -187,7 +187,7 @@ impl ConfigLoader for YamlConfigLoader {
 
     fn load(&self) -> LoadedCatalog {
         self.try_load().unwrap_or_else(|e| {
-            if crate::stop::io_kinds(&e).any(|k| k == ErrorKind::Interrupted) {
+            if crate::stop::is_stop_refusal(&e) {
                 debug!(
                     "stop requested while reading config directory {}",
                     self.dir.display()
@@ -420,6 +420,11 @@ where
     let mut processes = Vec::new();
     let mut invalid = Vec::new();
     for path in yaml_files {
+        // Check before the read as well as after it, so a stop recorded earlier refuses before
+        // opening a file.
+        if crate::stop::is_requested() {
+            return Err(stop_interrupted());
+        }
         let name = path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -429,11 +434,7 @@ where
         let parsed = parse_config(&path);
         if crate::stop::is_requested() {
             // Stop reading once a stop is requested. The final check would refuse the catalog anyway.
-            return Err(io::Error::new(
-                ErrorKind::Interrupted,
-                "stop requested while reading the config directory",
-            )
-            .into());
+            return Err(stop_interrupted());
         }
         match parsed {
             Ok(config) => processes.push(ProcessDefinition { name, config }),
@@ -465,13 +466,17 @@ where
     // A scan that finishes after a stop was requested must not return a catalog, even one with no
     // files left to check.
     if crate::stop::is_requested() {
-        return Err(io::Error::new(
-            ErrorKind::Interrupted,
-            "stop requested while reading the config directory",
-        )
-        .into());
+        return Err(stop_interrupted());
     }
     Ok(LoadedCatalog { processes, invalid })
+}
+
+fn stop_interrupted() -> anyhow::Error {
+    io::Error::new(
+        ErrorKind::Interrupted,
+        "stop requested while reading the config directory",
+    )
+    .into()
 }
 
 fn parse_config(path: &Path) -> Result<ProcessConfig> {
@@ -528,14 +533,52 @@ mod tests {
             dir: dir.path().to_path_buf(),
         };
 
-        // The check after the first file passes and the check after the second refuses. Without
-        // per-file checks the final check would pass and return a catalog.
-        let _stop = crate::stop::testing::stop_after(1);
+        // Both checks for the first file and the pre-read check for the second pass; the check
+        // after the second file refuses. Without per-file checks the final check would pass and
+        // return a catalog.
+        let _stop = crate::stop::testing::stop_after(3);
         let err = loader
             .try_load()
             .err()
             .expect("a stop during the scan must refuse the reload");
 
+        assert!(
+            crate::stop::io_kinds(&err).any(|k| k == ErrorKind::Interrupted),
+            "{err:#}"
+        );
+        assert!(
+            format!("{err:#}").contains("stop requested while reading the config directory"),
+            "{err:#}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_before_a_file_read_does_not_open_the_file() {
+        use std::os::unix::ffi::OsStrExt;
+
+        // A FIFO with no writer blocks any read until a writer opens it. The check before the read
+        // must refuse first, so the load returns instead of hanging. The load runs on its own thread
+        // because the forced stop is thread-local, and the timeout reports a hang as a failure.
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("blocked.yaml");
+        let c_path = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        let rc = unsafe { nix::libc::mkfifo(c_path.as_ptr(), 0o600) };
+        assert_eq!(rc, 0, "mkfifo: {}", io::Error::last_os_error());
+        let loader = YamlConfigLoader {
+            dir: dir.path().to_path_buf(),
+        };
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _stop = crate::stop::testing::force_stop();
+            let _ = tx.send(loader.try_load());
+        });
+        let err = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the scan must refuse before it opens the FIFO")
+            .err()
+            .expect("a stop before the read must refuse the load");
         assert!(
             crate::stop::io_kinds(&err).any(|k| k == ErrorKind::Interrupted),
             "{err:#}"
