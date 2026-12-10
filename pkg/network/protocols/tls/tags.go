@@ -21,10 +21,10 @@ const (
 	TagTLSKeyExchangeGroup = "tls.key_exchange_group:"
 	// TagTLSDHEPrimeBits is the bit length of the TLS 1.2 DHE prime, in decimal
 	TagTLSDHEPrimeBits = "tls.dhe_prime_bits:"
-	version10              = "tls_1.0"
-	version11              = "tls_1.1"
-	version12              = "tls_1.2"
-	version13              = "tls_1.3"
+	version10          = "tls_1.0"
+	version11          = "tls_1.1"
+	version12          = "tls_1.2"
+	version13          = "tls_1.3"
 )
 
 // Bitmask constants for Offered_versions matching kernelspace definitions
