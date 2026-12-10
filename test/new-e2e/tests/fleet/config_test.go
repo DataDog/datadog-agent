@@ -21,7 +21,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/agent"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/backend"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
-	fleethost "github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/host"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/procmgr"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/suite"
 )
 
@@ -743,7 +743,7 @@ func (s *configSuite) assertCollectorConfigPath(experiment bool) {
 	}
 	// Config experiments only swap otel-config.yaml; the datadog-agent package/OCI tree never
 	// moves off stable, so dd-procmgr is always found under the stable install dir here.
-	s.Host.AssertProcessRunning(s.T(), ddotProcessName, fleethost.LinuxStableInstallDir)
+	procmgr.AssertProcessRunning(s.T(), s.Env().RemoteHost, ddotProcessName)
 	s.Require().EventuallyWithT(func(c *assert.CollectT) {
 		out, err := s.Env().RemoteHost.Execute(`sudo ps -eo args | grep '[o]tel-agent' | grep -o -- '--config [^ ]*' | head -1`)
 		assert.NoError(c, err)
