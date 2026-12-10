@@ -1,0 +1,14 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+enhancements:
+  - |
+    Cloud Network Monitoring now tags TLS connections that were already
+    established when system-probe started with ``tls.preexisting:true``.
+    Their handshake was not observed, so they carry no TLS version, cipher
+    suite, or key exchange group tags.

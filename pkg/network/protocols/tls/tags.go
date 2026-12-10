@@ -18,10 +18,13 @@ const (
 	TagTLSClientVersion = "tls.client_version:"
 	// TagTLSKeyExchangeGroup is the TLS 1.3 key exchange group, as a NamedGroup code point
 	TagTLSKeyExchangeGroup = "tls.key_exchange_group:"
-	version10              = "tls_1.0"
-	version11              = "tls_1.1"
-	version12              = "tls_1.2"
-	version13              = "tls_1.3"
+	// TagTLSPreexisting marks a TLS connection whose handshake happened before system-probe started,
+	// so it carries no handshake tags
+	TagTLSPreexisting = "tls.preexisting:true"
+	version10         = "tls_1.0"
+	version11         = "tls_1.1"
+	version12         = "tls_1.2"
+	version13         = "tls_1.3"
 )
 
 // Bitmask constants for Offered_versions matching kernelspace definitions
