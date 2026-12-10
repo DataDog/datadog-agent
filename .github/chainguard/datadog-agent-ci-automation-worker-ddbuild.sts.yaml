@@ -1,9 +1,10 @@
 # Issued to: rapid-agent-devx/datadog-agent-ci-automation-worker on us1.ddbuild.io
-# The worker exchanges a Sycamore identity token, the ddoctostspool default.
-issuer: https://ticino.identity.local-cluster.local-dc.fabric.dog:8443/v1/issuer/sycamore
-subject: rapid-agent-devx.datadog-agent-ci-automation-worker@kubernetes.us1.ddbuild.io
+issuer: https://vault.us1.ddbuild.io/v1/identity/oidc
+
+# ddtool auth whois --datacenter us1.ddbuild.io rapid-agent-devx-datadog-agent-ci-automation-worker --format json | jq -r .id
+subject: 69d8aecf-ddad-e085-b702-22453a683f9a
 claim_pattern:
-  email: '^rapid-agent-devx\.datadog-agent-ci-automation-worker@kubernetes\.us1\.ddbuild\.io$'
+  name: "rapid-agent-devx-datadog-agent-ci-automation-worker"
 
 permissions:
   # Push the branches of revert PRs
