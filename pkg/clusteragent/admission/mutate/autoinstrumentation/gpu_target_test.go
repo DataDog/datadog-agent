@@ -40,7 +40,7 @@ func TestNewGPUTarget(t *testing.T) {
 	enabled := gpuconfig.TracingConfig{Enabled: true, TracerVersions: map[string]string{"c": "0.24.0"}}
 	baseConfigs := []TracerConfig{
 		{Name: "DD_INJECT_NATIVE", Value: "always"},
-		{Name: "DD_TRACE_HOOK_MODULES", Value: "gpu"},
+		{Name: "DD_GPU_ENABLED", Value: "true"},
 	}
 
 	tests := map[string]struct {
@@ -224,7 +224,7 @@ gpu:
 	assert.Equal(t, "0", target.libraries[0].tag)
 	assert.Equal(t, []corev1.EnvVar{
 		{Name: "DD_INJECT_NATIVE", Value: "always"},
-		{Name: "DD_TRACE_HOOK_MODULES", Value: "gpu"},
+		{Name: "DD_GPU_ENABLED", Value: "true"},
 		fieldRefEnvVar(trainingRunIDEnvVar, "metadata.annotations['example/job-id']"),
 		fieldRefEnvVar(trainingGroupIDEnvVar, "metadata.annotations['example/task-name']"),
 	}, target.tracerEnvVars)
@@ -256,7 +256,7 @@ gpu:
 	require.False(t, target.blocked)
 	assert.Equal(t, []corev1.EnvVar{
 		{Name: "DD_INJECT_NATIVE", Value: "always"},
-		{Name: "DD_TRACE_HOOK_MODULES", Value: "gpu"},
+		{Name: "DD_GPU_ENABLED", Value: "true"},
 		{Name: "DD_TRAINING_RUN_ID", Value: "env:FOO"},
 		fieldRefEnvVar(trainingGroupIDEnvVar, "metadata.annotations['example/job-group-annotation']"),
 	}, target.tracerEnvVars)
