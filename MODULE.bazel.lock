@@ -8879,6 +8879,9 @@
         }
       ]
     },
+    "@@gazelle+//:extensions.bzl%go_deps%<root>+dyninst_go_deps": {
+      "required_mod_files_v1": []
+    },
     "@@rules_go+//go:extensions.bzl%go_sdk": {
       "1.22.4": {
         "aix_ppc64": [
