@@ -185,10 +185,24 @@ func GetNetworkSelectors(hasFentry, hasCgroupSocket, haveIOURing bool) []manager
 	return selectors
 }
 
-// CWSAlwaysOnKey is the GetSelectorsPerEventType key for the hooks that keep CWS's file, mount and
-// credential state current. They're only needed when path resolution is enabled (CWS, or SBOM usage
-// enrichment). Consumers that only use process lifecycle events (CNM, USM, GPU) don't need them.
-const CWSAlwaysOnKey = "*cws"
+// PathResolutionSelectorsKey is the GetSelectorsPerEventType key for the hooks that keep CWS's file,
+// mount and credential state current. They're only needed when path resolution is enabled (CWS, or
+// SBOM usage enrichment). Consumers that only use process lifecycle events (CNM, USM, GPU) don't need
+// them. It isn't an event type: use TakePathResolutionSelectors to remove it from the map before
+// treating the remaining keys as event types.
+const PathResolutionSelectorsKey = "path_resolution"
+
+// TakePathResolutionSelectors removes the PathResolutionSelectorsKey entry from selectorsPerEventType, so
+// that every remaining key is "*" or an event type. It returns that entry's selectors if they should be
+// attached (path resolution enabled, or all probes forced on), and nil otherwise.
+func TakePathResolutionSelectors(selectorsPerEventType map[eval.EventType][]manager.ProbesSelector, pathResolutionEnabled, enableAllProbes bool) []manager.ProbesSelector {
+	selectors := selectorsPerEventType[PathResolutionSelectorsKey]
+	delete(selectorsPerEventType, PathResolutionSelectorsKey)
+	if pathResolutionEnabled || enableAllProbes {
+		return selectors
+	}
+	return nil
+}
 
 // GetSelectorsPerEventType returns the list of probes that should be activated for each event
 func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]manager.ProbesSelector {
@@ -353,7 +367,7 @@ func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]
 			}},
 		},
 		// The following probes are only activated when path resolution is enabled (CWS or SBOM usage)
-		CWSAlwaysOnKey: {
+		PathResolutionSelectorsKey: {
 			&manager.BestEffort{Selectors: ExpandSyscallProbesSelector(SecurityAgentUID, "setuid", hasFentry, EntryAndExit)},
 			&manager.BestEffort{Selectors: ExpandSyscallProbesSelector(SecurityAgentUID, "setuid16", hasFentry, EntryAndExit)},
 			&manager.BestEffort{Selectors: ExpandSyscallProbesSelector(SecurityAgentUID, "setgid", hasFentry, EntryAndExit)},
