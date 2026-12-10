@@ -9,9 +9,9 @@
         - cmd/cluster-agent/subcommands/start/**/*
         - comp/core/autodiscovery/listeners/**/*
         - comp/core/autodiscovery/providers/**/*
+        - comp/instrumentation/**/*
         - pkg/clusteragent/instrumentation/**/*
         - pkg/config/autodiscovery/**/*
-        - pkg/util/kubernetes/apiserver/controllers/instrumentation_controller.go
         - test/e2e-framework/components/datadog/apps/nginx/**/*
         - test/new-e2e/tests/ddi/**/*
         - test/new-e2e/go.mod
