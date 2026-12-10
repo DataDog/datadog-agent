@@ -97,8 +97,14 @@ for parent in "${TMPDIR:-/tmp}" /var/run/s6 /opt/datadog-agent/run; do
     cleanup_dir=""
     copy_dir=""
 done
+# Internal test override for the hook directory; production leaves DD_PM_CONT_INIT_DIR unset.
+cont_init_dir="${DD_PM_CONT_INIT_DIR:-/etc/cont-init.d}"
+if [[ -n "${DD_PM_CONT_INIT_DIR:-}" && ! -d "$cont_init_dir" ]]; then
+    echo "DD_PM_CONT_INIT_DIR is not a directory: $cont_init_dir" >&2
+    exit 1
+fi
 if [[ -z "$copy_dir" ]]; then
-    echo "cannot stage /etc/cont-init.d: no writable executable directory in ${TMPDIR:-/tmp}, /var/run/s6, or /opt/datadog-agent/run" >&2
+    echo "cannot stage $cont_init_dir: no writable executable directory in ${TMPDIR:-/tmp}, /var/run/s6, or /opt/datadog-agent/run" >&2
     exit 1
 fi
 printf '===== STAGING cont-init in %s =====\n' "$copy_dir"
@@ -106,7 +112,7 @@ printf '===== STAGING cont-init in %s =====\n' "$copy_dir"
 # C-locale order. LC_ALL=C applies to sort only, so dd-procmgrd does not inherit it.
 # pipefail does not cover the process substitution, so wait reaps it: a failed sort
 # must not fall through to dd-procmgrd.
-mapfile -d '' inits < <(printf '%s\0' /etc/cont-init.d/* | LC_ALL=C sort -z)
+mapfile -d '' inits < <(printf '%s\0' "$cont_init_dir"/* | LC_ALL=C sort -z)
 wait "$!"
 # Stage every file before running any, so a script can see its later siblings.
 # [[ -f ]] follows symlinks and skips directories and unmatched globs.

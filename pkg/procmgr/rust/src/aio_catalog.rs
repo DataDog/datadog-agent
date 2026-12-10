@@ -632,7 +632,7 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
     assert!(script.contains("set -euo pipefail"));
     // The entrypoint stages executable copies, since shipped scripts are mode 0644.
     assert!(
-        !script.contains("/etc/cont-init.d/*.sh"),
+        !script.contains("/*.sh"),
         "a .sh-only glob skips customer scripts that have another suffix"
     );
     let code_lines: Vec<&str> = script
@@ -653,7 +653,7 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
             .unwrap_or_else(|| panic!("missing line: {needle}"))
     };
     let mapfile_line =
-        r#"mapfile -d '' inits < <(printf '%s\0' /etc/cont-init.d/* | LC_ALL=C sort -z)"#;
+        r#"mapfile -d '' inits < <(printf '%s\0' "$cont_init_dir"/* | LC_ALL=C sort -z)"#;
     let lc_all: Vec<_> = code_lines
         .iter()
         .copied()
@@ -688,8 +688,10 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         r#"trap 'trap "" TERM INT; if [[ -n "$cleanup_dir" ]]; then remove_tree "$cleanup_dir" 2>/dev/null || true; fi' EXIT"#,
         "copy_dir=",
         r#"for parent in "${TMPDIR:-/tmp}" /var/run/s6 /opt/datadog-agent/run; do"#,
-        r#"echo "cannot stage /etc/cont-init.d: no writable executable directory in ${TMPDIR:-/tmp}, /var/run/s6, or /opt/datadog-agent/run" >&2"#,
-        "exit 1",
+        r#"cont_init_dir="${DD_PM_CONT_INIT_DIR:-/etc/cont-init.d}""#,
+        r#"if [[ -n "${DD_PM_CONT_INIT_DIR:-}" && ! -d "$cont_init_dir" ]]; then"#,
+        r#"echo "DD_PM_CONT_INIT_DIR is not a directory: $cont_init_dir" >&2"#,
+        r#"echo "cannot stage $cont_init_dir: no writable executable directory in ${TMPDIR:-/tmp}, /var/run/s6, or /opt/datadog-agent/run" >&2"#,
         r#"printf '===== STAGING cont-init in %s =====\n' "$copy_dir""#,
         mapfile_line,
         r#"wait "$!""#,
@@ -886,5 +888,67 @@ fn procmgr_all_in_one_entrypoint_is_installed_executable() {
     assert!(
         ENTRYPOINT_LAUNCHER.contains(r#"[[ -x "$ENTRYPOINT_PATH/$ENTRYPOINT" ]]"#),
         "entrypoint.sh must exec only an executable entrypoint"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn procmgr_all_in_one_entrypoint_cleans_up_staging_on_failing_hook() {
+    use std::process::Command;
+
+    let root = tempfile::tempdir().expect("tempdir");
+    let staging_parent = root.path().join("staging");
+    let cont_init_dir = root.path().join("cont-init.d");
+    fs::create_dir(&staging_parent).expect("create staging parent");
+    fs::create_dir(&cont_init_dir).expect("create cont-init.d");
+
+    let entrypoint = root.path().join("procmgr-all-in-one");
+    fs::write(&entrypoint, ENTRYPOINT_PROCMGR_ALL_IN_ONE).expect("write entrypoint");
+
+    // Non-executable on purpose: the entrypoint must stage an executable copy before running it.
+    let hook = cont_init_dir.join("90-fail");
+    fs::write(&hook, "#!/bin/sh\nexit 42\n").expect("write failing hook");
+
+    let output = Command::new("bash")
+        .arg(&entrypoint)
+        .env_remove("BASH_ENV")
+        .env_remove("ENV")
+        .env("TMPDIR", &staging_parent)
+        .env("DD_PM_CONT_INIT_DIR", &cont_init_dir)
+        .output()
+        .expect("run procmgr-all-in-one");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        output.status.code(),
+        Some(42),
+        "expected failing hook exit status 42, got {:?}\nstdout:\n{stdout}\nstderr:\n{stderr}",
+        output.status.code()
+    );
+    let staging_parent_canon = fs::canonicalize(&staging_parent).expect("canonicalize staging");
+    assert!(
+        stdout.contains(&format!(
+            "===== STAGING cont-init in {}/procmgr-cont-init.d.",
+            staging_parent_canon.display()
+        )),
+        "entrypoint must stage inside TMPDIR\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stdout.contains(&format!("===== RUNNING {} =====", hook.display())),
+        "entrypoint must run the failing hook\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        !stdout.contains("===== STARTING dd-procmgrd ====="),
+        "failing hook must stop before dd-procmgrd\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+
+    let leftovers: Vec<_> = fs::read_dir(&staging_parent)
+        .expect("read staging parent")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("collect staging entries");
+    assert!(
+        leftovers.is_empty(),
+        "staging directory must be removed after a failing hook, found: {leftovers:?}"
     );
 }

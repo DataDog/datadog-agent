@@ -155,8 +155,8 @@ with code 0, so restart the container instead.
 
 - When the core Agent exits, the other processes stop and the container exits with the Agent's
   exit code, or 128 plus the signal number when a signal killed it (137 after `SIGKILL`).
-- On `docker stop`, each process gets its `stop_timeout` (90 seconds by default, 180 seconds
-  for `datadog-agent-par-control`) before it is force-killed. A clean shutdown exits 0. If
+- On `docker stop`, each process gets its `stop_timeout` (90 seconds by default, 70 seconds
+  for `datadog-agent-par-control` and `datadog-agent-action-executor`) before it is force-killed. A clean shutdown exits 0. If
   processes are still running when Docker's default 10-second grace period ends, the container
   exits 137.
 - `docker stop` during cont-init exits 143. An interrupt (INT) before `dd-procmgrd` starts

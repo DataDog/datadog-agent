@@ -374,9 +374,13 @@ EOS
 	}, 2*time.Minute, 2*time.Second)
 
 	// Scripts must start with the default SIGINT and SIGQUIT dispositions, not the ones bash
-	// gives background jobs. Bits 2 and 3 of the SigIgn mask are SIGINT and SIGQUIT.
+	// gives background jobs. Signals 2 (SIGINT) and 3 (SIGQUIT) are bits 1 and 2 (0x6) of SigIgn.
 	sigIgn := strings.Fields(strings.TrimSpace(s.Env().RemoteHost.MustExecute("cat " + shSingleQuote(dir+"/sigign"))))
-	s.Equal([]string{"SigIgn:", "0000000000000000"}, sigIgn, "a cont-init script must not inherit ignored SIGINT or SIGQUIT")
+	s.Require().Len(sigIgn, 2, "expected 'SigIgn: <hex>' in /proc/self/status, got %v", sigIgn)
+	s.Require().Equal("SigIgn:", sigIgn[0])
+	mask, err := strconv.ParseUint(sigIgn[1], 16, 64)
+	s.Require().NoError(err, "parse SigIgn hex mask %q", sigIgn[1])
+	s.Equal(uint64(0), mask&0x6, "a cont-init script must not inherit ignored SIGINT or SIGQUIT (SigIgn=%s)", sigIgn[1])
 
 	s.Env().RemoteHost.MustExecute("docker stop -t 20 " + shSingleQuote(name))
 	exitCode := strings.TrimSpace(s.Env().RemoteHost.MustExecute(
