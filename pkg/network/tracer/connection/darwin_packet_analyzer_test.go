@@ -148,6 +148,48 @@ func TestClassifyDarwinTLSClientAndServerHello(t *testing.T) {
 	require.Equal(t, uint16(tls.TLS_AES_128_GCM_SHA256), serverTags.CipherSuite)
 }
 
+func TestClassifyDarwinTLSKeyExchangeGroup(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		extensions [][]byte
+		group      tls.CurveID
+	}{
+		{
+			// The X25519MLKEM768 server share is 1120 bytes
+			name:       "X25519MLKEM768-After-Supported-Versions",
+			extensions: [][]byte{testDarwinSupportedVersionsExtension(), testDarwinKeyShareExtension(tls.X25519MLKEM768, 1120)},
+			group:      tls.X25519MLKEM768,
+		},
+		{
+			name:       "X25519-Before-Supported-Versions",
+			extensions: [][]byte{testDarwinKeyShareExtension(tls.X25519, 32), testDarwinSupportedVersionsExtension()},
+			group:      tls.X25519,
+		},
+		{
+			// A HelloRetryRequest key_share holds the selected group alone
+			name:       "HelloRetryRequest-Selected-Group",
+			extensions: [][]byte{testDarwinSupportedVersionsExtension(), testDarwinExtension(tlsKeyShare, binary.BigEndian.AppendUint16(nil, uint16(tls.CurveP256)))},
+			group:      tls.CurveP256,
+		},
+		{
+			// A PSK-only resumption has no key_share
+			name:       "No-Key-Share",
+			extensions: [][]byte{testDarwinSupportedVersionsExtension()},
+		},
+		{
+			name:       "Key-Share-Too-Short",
+			extensions: [][]byte{testDarwinSupportedVersionsExtension(), testDarwinExtension(tlsKeyShare, []byte{0x11})},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			stack, tags := classifyDarwinPrefix(testDarwinServerHelloWithExtensions(tt.extensions...))
+			require.Equal(t, protocols.TLS, stack.Encryption)
+			require.Equal(t, uint16(tls.VersionTLS13), tags.ChosenVersion)
+			require.Equal(t, uint16(tt.group), tags.KeyExchangeGroup)
+		})
+	}
+}
+
 func TestClassifyDarwinTLSClientHelloOfferedVersions(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
@@ -226,19 +268,41 @@ func testDarwinClientHelloOffering(versions ...uint16) []byte {
 }
 
 func testDarwinServerHello() []byte {
+	return testDarwinServerHelloWithExtensions(testDarwinSupportedVersionsExtension())
+}
+
+// testDarwinServerHelloWithExtensions builds a ServerHello record with the given encoded extensions, in order.
+func testDarwinServerHelloWithExtensions(extensions ...[]byte) []byte {
 	body := make([]byte, 0, 64)
 	body = binary.BigEndian.AppendUint16(body, tls.VersionTLS12)
 	body = append(body, make([]byte, 32)...)
 	body = append(body, 0) // session ID
 	body = binary.BigEndian.AppendUint16(body, tls.TLS_AES_128_GCM_SHA256)
 	body = append(body, 0) // null compression method
-	extensions := make([]byte, 0, 6)
-	extensions = binary.BigEndian.AppendUint16(extensions, tlsSupportedVersion)
-	extensions = binary.BigEndian.AppendUint16(extensions, 2)
-	extensions = binary.BigEndian.AppendUint16(extensions, tls.VersionTLS13)
-	body = binary.BigEndian.AppendUint16(body, uint16(len(extensions)))
-	body = append(body, extensions...)
+	var encoded []byte
+	for _, extension := range extensions {
+		encoded = append(encoded, extension...)
+	}
+	body = binary.BigEndian.AppendUint16(body, uint16(len(encoded)))
+	body = append(body, encoded...)
 	return testDarwinTLSRecord(tlsServerHello, body)
+}
+
+func testDarwinExtension(typ uint16, data []byte) []byte {
+	extension := binary.BigEndian.AppendUint16(nil, typ)
+	extension = binary.BigEndian.AppendUint16(extension, uint16(len(data)))
+	return append(extension, data...)
+}
+
+func testDarwinSupportedVersionsExtension() []byte {
+	return testDarwinExtension(tlsSupportedVersion, binary.BigEndian.AppendUint16(nil, tls.VersionTLS13))
+}
+
+// testDarwinKeyShareExtension builds a ServerHello key_share holding one entry for group with a keyLength-byte key.
+func testDarwinKeyShareExtension(group tls.CurveID, keyLength int) []byte {
+	entry := binary.BigEndian.AppendUint16(nil, uint16(group))
+	entry = binary.BigEndian.AppendUint16(entry, uint16(keyLength))
+	return testDarwinExtension(tlsKeyShare, append(entry, make([]byte, keyLength)...))
 }
 
 func testDarwinTLSRecord(handshakeType byte, body []byte) []byte {

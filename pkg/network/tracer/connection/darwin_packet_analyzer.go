@@ -29,6 +29,7 @@ const (
 	tlsClientHello      = 1
 	tlsServerHello      = 2
 	tlsSupportedVersion = 43
+	tlsKeyShare         = 51
 )
 
 type darwinPacketAnalysis struct {
@@ -349,14 +350,20 @@ func parseDarwinServerHello(body []byte) (tlstags.Tags, bool) {
 	offset += sessionLength
 	cipherSuite := binary.BigEndian.Uint16(body[offset : offset+2])
 	offset += 3 // cipher suite plus compression method
+	var keyExchangeGroup uint16
 	if extensions, ok := darwinTLSExtensions(body, offset); ok {
 		if supported := extensions[tlsSupportedVersion]; len(supported) == 2 {
 			chosenVersion = binary.BigEndian.Uint16(supported)
 		}
+		// A ServerHello key_share starts with the group, and a HelloRetryRequest's is the selected group alone.
+		if keyShare := extensions[tlsKeyShare]; len(keyShare) >= 2 {
+			keyExchangeGroup = binary.BigEndian.Uint16(keyShare)
+		}
 	}
 	return tlstags.Tags{
-		ChosenVersion: chosenVersion,
-		CipherSuite:   cipherSuite,
+		ChosenVersion:    chosenVersion,
+		CipherSuite:      cipherSuite,
+		KeyExchangeGroup: keyExchangeGroup,
 	}, true
 }
 

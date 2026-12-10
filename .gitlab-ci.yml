@@ -322,9 +322,9 @@ variables:
   CI_IMAGE_RPM_ARM64_SUFFIX: ""
   CI_IMAGE_RPM_ARMHF: v156968175-084287b0
   CI_IMAGE_RPM_ARMHF_SUFFIX: ""
-  CI_IMAGE_WIN_LTSC2022_X64: v156968175-084287b0
+  CI_IMAGE_WIN_LTSC2022_X64: v158581991-efe6df0c
   CI_IMAGE_WIN_LTSC2022_X64_SUFFIX: ""
-  CI_IMAGE_WIN_LTSC2025_X64: v156968175-084287b0
+  CI_IMAGE_WIN_LTSC2025_X64: v158581991-efe6df0c
   CI_IMAGE_WIN_LTSC2025_X64_SUFFIX: ""
 
   DATADOG_AGENT_EMBEDDED_PATH: /opt/datadog-agent/embedded
@@ -513,8 +513,11 @@ variables:
     - tasks/**/*.py
     - omnibus/**/*
     - release.json
-    # SMP regression detector experiments
-    - test/regression/**/*
+    # SMP regression detector experiments. test/regression/kjob is not in this list,
+    # because KJob has its own job in .gitlab/test/functional_test/kjob.yml.
+    - test/regression/*
+    - test/regression/container/**/*
+    - test/regression/ebpf/**/*
     # Containers
     - Dockerfiles/**/*
     - .gitlab/test/functional_test/regression_detector.yml
@@ -1205,6 +1208,16 @@ workflow:
         - pkg/collector/corechecks/system/powershell/**/*
         - tools/windows/DatadogAgentInstaller/WixSetup/Datadog Agent/AgentInstaller.cs
         - test/new-e2e/tests/windows/powershell-check/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+
+.on_windows_security_events_or_e2e_changes:
+  - !reference [.on_e2e_main_release_or_rc]
+  - changes:
+      paths:
+        - cmd/agent/dist/conf.d/win32_event_log.d/**/*
+        - comp/checks/windowseventlog/**/*
+        - test/new-e2e/tests/windows/security-events/**/*
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
 

@@ -16,11 +16,13 @@ const (
 	TagTLSVersion       = "tls.version:"
 	TagTLSCipherSuiteID = "tls.cipher_suite_id:"
 	TagTLSClientVersion = "tls.client_version:"
-	version30           = "ssl_3.0"
-	version10           = "tls_1.0"
-	version11           = "tls_1.1"
-	version12           = "tls_1.2"
-	version13           = "tls_1.3"
+	// TagTLSKeyExchangeGroup is the TLS 1.3 key exchange group, as a NamedGroup code point
+	TagTLSKeyExchangeGroup = "tls.key_exchange_group:"
+	version30              = "ssl_3.0"
+	version10              = "tls_1.0"
+	version11              = "tls_1.1"
+	version12              = "tls_1.2"
+	version13              = "tls_1.3"
 )
 
 // VersionSSL30 is SSL 3.0, which crypto/tls deprecates, but which servers can still negotiate
@@ -65,12 +67,14 @@ var offeredVersionBitmask = []struct {
 	{OfferedTLSVersion13, tls.VersionTLS13},
 }
 
-// Tags holds the TLS tags. It is used to store the TLS version, cipher suite and offered versions.
-// We can't use the struct from eBPF as the definition is shared with windows.
+// Tags holds the TLS tags. It is used to store the TLS version, cipher suite, offered versions and key exchange
+// group. We can't use the struct from eBPF as the definition is shared with windows.
 type Tags struct {
 	ChosenVersion   uint16
 	CipherSuite     uint16
 	OfferedVersions uint8
+	// KeyExchangeGroup is the TLS 1.3 key exchange group the server chose, from the ServerHello key_share extension
+	KeyExchangeGroup uint16
 }
 
 // MergeWith fills the fields of t that are not set with those of that. It is meant for two views of the same
@@ -85,7 +89,9 @@ func (t *Tags) MergeWith(that Tags) {
 	if t.OfferedVersions == 0 {
 		t.OfferedVersions = that.OfferedVersions
 	}
-
+	if t.KeyExchangeGroup == 0 {
+		t.KeyExchangeGroup = that.KeyExchangeGroup
+	}
 }
 
 // IsEmpty returns true if all fields are zero
@@ -93,12 +99,12 @@ func (t *Tags) IsEmpty() bool {
 	if t == nil {
 		return true
 	}
-	return t.ChosenVersion == 0 && t.CipherSuite == 0 && t.OfferedVersions == 0
+	return t.ChosenVersion == 0 && t.CipherSuite == 0 && t.OfferedVersions == 0 && t.KeyExchangeGroup == 0
 }
 
 // String returns a string representation of the Tags struct
 func (t *Tags) String() string {
-	return fmt.Sprintf("ChosenVersion: %d, CipherSuite: %d, OfferedVersions: %d", t.ChosenVersion, t.CipherSuite, t.OfferedVersions)
+	return fmt.Sprintf("ChosenVersion: %d, CipherSuite: %d, OfferedVersions: %d, KeyExchangeGroup: %d", t.ChosenVersion, t.CipherSuite, t.OfferedVersions, t.KeyExchangeGroup)
 }
 
 // parseOfferedVersions parses the Offered_versions bitmask into a slice of version strings
@@ -116,6 +122,10 @@ func parseOfferedVersions(offeredVersions uint8) []string {
 
 func hexCipherSuiteTag(cipherSuite uint16) string {
 	return fmt.Sprintf("%s0x%04X", TagTLSCipherSuiteID, cipherSuite)
+}
+
+func hexKeyExchangeGroupTag(group uint16) string {
+	return fmt.Sprintf("%s0x%04X", TagTLSKeyExchangeGroup, group)
 }
 
 // GetDynamicTags generates dynamic tags based on TLS information
@@ -138,6 +148,11 @@ func (t *Tags) GetDynamicTags() map[string]struct{} {
 	// Cipher suite ID as hex string
 	if t.CipherSuite != 0 {
 		tags[hexCipherSuiteTag(t.CipherSuite)] = struct{}{}
+	}
+
+	// Key exchange group as hex string
+	if t.KeyExchangeGroup != 0 {
+		tags[hexKeyExchangeGroupTag(t.KeyExchangeGroup)] = struct{}{}
 	}
 
 	return tags

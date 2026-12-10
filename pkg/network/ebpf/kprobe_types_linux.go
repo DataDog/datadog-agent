@@ -45,8 +45,10 @@ type ConnStats struct {
 	Flags             uint8
 	Direction         uint8
 	Tls_tags          TLSTags
+	X_pad             [2]uint8
 	Cert_id           uint32
 	Tls_client_random uint32
+	Pad_cgo_0         [4]byte
 }
 type Conn struct {
 	Tup        ConnTuple
@@ -111,16 +113,17 @@ type ProtocolStackWrapper struct {
 	Pad_cgo_0      [3]byte
 }
 type TLSTags struct {
-	Chosen_version   uint16
-	Cipher_suite     uint16
-	Offered_versions uint8
-	Pad_cgo_0        [1]byte
+	Chosen_version     uint16
+	Cipher_suite       uint16
+	Offered_versions   uint8
+	X_pad              uint8
+	Key_exchange_group uint16
 }
 type TLSTagsWrapper struct {
 	Updated   uint64
 	Random    uint32
 	Info      TLSTags
-	Pad_cgo_0 [6]byte
+	Pad_cgo_0 [4]byte
 }
 type CertItem struct {
 	Timestamp uint64
@@ -166,7 +169,7 @@ const (
 	Assured ConnFlags = 0x4
 )
 
-const SizeofConn = 0xa0
+const SizeofConn = 0xa8
 
 type ClassificationProgram = uint32
 type ClassificationTLSProgram = uint32
