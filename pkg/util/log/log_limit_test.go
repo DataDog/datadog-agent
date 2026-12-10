@@ -7,24 +7,28 @@ package log
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 )
 
 func TestLogLimit(t *testing.T) {
-	interval := 10 * time.Millisecond
-	l := NewLogLimit(10, interval)
+	synctest.Test(t, func(t *testing.T) {
+		interval := 10 * time.Millisecond
+		l := NewLogLimit(10, interval)
 
-	for i := 0; i < 10; i++ {
+		for i := 0; i < 10; i++ {
+			assert.True(t, l.ShouldLog())
+		}
+
+		assert.False(t, l.ShouldLog())
+		assert.False(t, l.ShouldLog())
+
+		time.Sleep(10 * time.Millisecond)
+
 		assert.True(t, l.ShouldLog())
-	}
+		assert.False(t, l.ShouldLog())
 
-	assert.False(t, l.ShouldLog())
-	assert.False(t, l.ShouldLog())
-
-	time.Sleep(10 * time.Millisecond)
-
-	assert.True(t, l.ShouldLog())
-	assert.False(t, l.ShouldLog())
+	})
 }

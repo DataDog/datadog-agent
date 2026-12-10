@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -77,25 +78,28 @@ func TestAsyncHandlerFlush(t *testing.T) {
 }
 
 func TestAsyncHandlerClose(t *testing.T) {
-	inner := newMockInnerHandler()
-	handler := NewAsync(inner)
+	synctest.Test(t, func(t *testing.T) {
+		inner := newMockInnerHandler()
+		handler := NewAsync(inner)
 
-	record := slog.NewRecord(time.Now(), slog.LevelInfo, "test", 0)
-	handler.Handle(context.Background(), record)
+		record := slog.NewRecord(time.Now(), slog.LevelInfo, "test", 0)
+		handler.Handle(context.Background(), record)
 
-	// Close should wait for pending messages
-	handler.Close()
+		// Close should wait for pending messages
+		handler.Close()
 
-	// Messages sent before close should be processed
-	assert.Equal(t, 1, inner.recordCount())
+		// Messages sent before close should be processed
+		assert.Equal(t, 1, inner.recordCount())
 
-	// Messages sent after close should be ignored
-	handler.Handle(context.Background(), record)
+		// Messages sent after close should be ignored
+		handler.Handle(context.Background(), record)
 
-	// Give a small amount of time to ensure no processing happens
-	time.Sleep(10 * time.Millisecond)
+		// Give a small amount of time to ensure no processing happens
+		time.Sleep(10 * time.Millisecond)
 
-	assert.Equal(t, 1, inner.recordCount())
+		assert.Equal(t, 1, inner.recordCount())
+
+	})
 }
 
 func TestAsyncHandlerEnabled(t *testing.T) {
@@ -433,34 +437,37 @@ func TestAsyncHandlerWithGroupSharesState(t *testing.T) {
 }
 
 func TestAsyncHandlerDerivedHandlerClose(t *testing.T) {
-	capture := &recordCapture{}
-	inner := NewFormat(capture.formatter, io.Discard)
-	handler := NewAsync(inner)
+	synctest.Test(t, func(t *testing.T) {
+		capture := &recordCapture{}
+		inner := NewFormat(capture.formatter, io.Discard)
+		handler := NewAsync(inner)
 
-	// Create a derived handler
-	derivedHandler := handler.WithAttrs([]slog.Attr{slog.String("key", "value")})
+		// Create a derived handler
+		derivedHandler := handler.WithAttrs([]slog.Attr{slog.String("key", "value")})
 
-	// Log through derived handler
-	record := slog.NewRecord(time.Now(), slog.LevelInfo, "before close", 0)
-	derivedHandler.Handle(context.Background(), record)
+		// Log through derived handler
+		record := slog.NewRecord(time.Now(), slog.LevelInfo, "before close", 0)
+		derivedHandler.Handle(context.Background(), record)
 
-	// Close the original handler
-	handler.Close()
+		// Close the original handler
+		handler.Close()
 
-	// Message should have been processed
-	records := capture.getRecords()
-	assert.Equal(t, 1, len(records))
-	assert.Equal(t, "before close", records[0].Message)
+		// Message should have been processed
+		records := capture.getRecords()
+		assert.Equal(t, 1, len(records))
+		assert.Equal(t, "before close", records[0].Message)
 
-	// Logging after close should be ignored (through derived handler)
-	record2 := slog.NewRecord(time.Now(), slog.LevelInfo, "after close", 0)
-	derivedHandler.Handle(context.Background(), record2)
+		// Logging after close should be ignored (through derived handler)
+		record2 := slog.NewRecord(time.Now(), slog.LevelInfo, "after close", 0)
+		derivedHandler.Handle(context.Background(), record2)
 
-	// Give time to ensure nothing is processed
-	time.Sleep(10 * time.Millisecond)
+		// Give time to ensure nothing is processed
+		time.Sleep(10 * time.Millisecond)
 
-	records = capture.getRecords()
-	assert.Equal(t, 1, len(records))
+		records = capture.getRecords()
+		assert.Equal(t, 1, len(records))
+
+	})
 }
 
 // TestAsyncHandlerSnapshotsAnyAttrsImmediately checks that a KindAny value is snapshotted

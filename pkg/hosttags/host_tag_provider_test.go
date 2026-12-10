@@ -8,6 +8,7 @@ package hosttags
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/benbjohnson/clock"
@@ -39,70 +40,77 @@ func TestExpectedTagDurationNotSet(t *testing.T) {
 
 // TestHostTagProviderExpectedTags verifies that the tags are returned correctly and then return nil after the expected duration
 func TestHostTagProviderExpectedTags(t *testing.T) {
-	mockConfig := configmock.New(t)
+	synctest.Test(t, func(t *testing.T) {
 
-	mockClock := clock.NewMock()
+		mockConfig := configmock.New(t)
 
-	oldStartTime := pkgconfigsetup.StartTime
-	pkgconfigsetup.StartTime = mockClock.Now()
-	defer func() {
-		pkgconfigsetup.StartTime = oldStartTime
-	}()
+		mockClock := clock.NewMock()
 
-	// Define and set the expected tags
-	hosttags := []string{"tag1:value1", "tag2:value2", "tag3:value3"}
-	mockConfig.SetInTest("tags", hosttags)
-	defer mockConfig.SetInTest("tags", nil)
+		oldStartTime := pkgconfigsetup.StartTime
+		pkgconfigsetup.StartTime = mockClock.Now()
+		defer func() {
+			pkgconfigsetup.StartTime = oldStartTime
+		}()
 
-	// Set the expected tags expiration duration to 5 seconds
-	expectedTagsDuration := 5 * time.Second
-	mockConfig.SetInTest("expected_tags_duration", "5s")
-	defer mockConfig.SetInTest("expected_tags_duration", "0")
+		// Define and set the expected tags
+		hosttags := []string{"tag1:value1", "tag2:value2", "tag3:value3"}
+		mockConfig.SetInTest("tags", hosttags)
+		defer mockConfig.SetInTest("tags", nil)
 
-	p := newHostTagProviderWithClock(mockClock, pkgconfigsetup.Datadog().GetDuration("expected_tags_duration"))
+		// Set the expected tags expiration duration to 5 seconds
+		expectedTagsDuration := 5 * time.Second
+		mockConfig.SetInTest("expected_tags_duration", "5s")
+		defer mockConfig.SetInTest("expected_tags_duration", "0")
 
-	tagList := p.GetHostTags()
+		p := newHostTagProviderWithClock(mockClock, pkgconfigsetup.Datadog().GetDuration("expected_tags_duration"))
 
-	// Verify that the tags are returned correctly before expiration
-	assert.Equal(t, hosttags, tagList)
+		tagList := p.GetHostTags()
 
-	// Simulate time passing for the expected duration (5 seconds)
-	mockClock.Add(expectedTagsDuration)
+		// Verify that the tags are returned correctly before expiration
+		assert.Equal(t, hosttags, tagList)
 
-	// Verify that after the expiration time, the tags are no longer returned (nil)
-	assert.Nil(t, p.GetHostTags())
+		// Simulate time passing for the expected duration (5 seconds)
+		mockClock.Add(expectedTagsDuration)
 
+		// Verify that after the expiration time, the tags are no longer returned (nil)
+		assert.Nil(t, p.GetHostTags())
+
+	})
 }
 
 func TestHostTagProviderStripsInfraModeTag(t *testing.T) {
 	for _, mode := range []string{"cloud_cost_only", "end_user_device"} {
 		t.Run(mode, func(t *testing.T) {
-			mockConfig := configmock.New(t)
-			mockClock := clock.NewMock()
+			synctest.Test(t, func(t *testing.T) {
 
-			oldStartTime := pkgconfigsetup.StartTime
-			pkgconfigsetup.StartTime = mockClock.Now()
-			defer func() {
-				pkgconfigsetup.StartTime = oldStartTime
-			}()
+				mockConfig := configmock.New(t)
+				mockClock := clock.NewMock()
 
-			mockConfig.SetInTest("tags", []string{"tag1:value1"})
-			mockConfig.SetInTest("infrastructure_mode", mode)
-			mockConfig.SetInTest("expected_tags_duration", "5s")
-			defer mockConfig.SetInTest("expected_tags_duration", "0")
-			defer mockConfig.SetInTest("tags", nil)
-			defer mockConfig.SetInTest("infrastructure_mode", "")
+				oldStartTime := pkgconfigsetup.StartTime
+				pkgconfigsetup.StartTime = mockClock.Now()
+				defer func() {
+					pkgconfigsetup.StartTime = oldStartTime
+				}()
 
-			p := newHostTagProviderWithClock(mockClock, mockConfig.GetDuration("expected_tags_duration"))
+				mockConfig.SetInTest("tags", []string{"tag1:value1"})
+				mockConfig.SetInTest("infrastructure_mode", mode)
+				mockConfig.SetInTest("expected_tags_duration", "5s")
+				defer mockConfig.SetInTest("expected_tags_duration", "0")
+				defer mockConfig.SetInTest("tags", nil)
+				defer mockConfig.SetInTest("infrastructure_mode", "")
 
-			tagList := p.GetHostTags()
-			for _, tag := range tagList {
-				assert.NotContains(t, tag, "infra_mode:")
-			}
-			assert.Contains(t, tagList, "tag1:value1")
+				p := newHostTagProviderWithClock(mockClock, mockConfig.GetDuration("expected_tags_duration"))
 
-			hostMetaTags := hostMetadataUtils.Get(context.TODO(), false, pkgconfigsetup.Datadog(), true).System
-			assert.Contains(t, hostMetaTags, "infra_mode:"+mode)
+				tagList := p.GetHostTags()
+				for _, tag := range tagList {
+					assert.NotContains(t, tag, "infra_mode:")
+				}
+				assert.Contains(t, tagList, "tag1:value1")
+
+				hostMetaTags := hostMetadataUtils.Get(context.TODO(), false, pkgconfigsetup.Datadog(), true).System
+				assert.Contains(t, hostMetaTags, "infra_mode:"+mode)
+
+			})
 		})
 	}
 }
