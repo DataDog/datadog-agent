@@ -7,8 +7,11 @@
 
 package systemprobeimpl
 
-import log "github.com/DataDog/datadog-agent/comp/core/log/def"
+import (
+	flarebuilder "github.com/DataDog/datadog-agent/comp/core/flare/builder"
+	log "github.com/DataDog/datadog-agent/comp/core/log/def"
+)
 
 // collectRuntimeSecurityKernelArtifacts is a no-op on non-Linux platforms:
 // CWS only runs on Linux, and /proc and tracefs are Linux-only.
-func collectRuntimeSecurityKernelArtifacts(_ log.Component, _ map[string][]byte) {}
+func collectRuntimeSecurityKernelArtifacts(_ log.Component, _ flarebuilder.FlareBuilder) {}

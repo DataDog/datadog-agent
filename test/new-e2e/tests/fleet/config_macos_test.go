@@ -31,6 +31,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/fakeintake/client"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/agent"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/backend"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
 	fleethost "github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/host"
 )
 
@@ -251,15 +252,15 @@ type updaterTaskData struct {
 
 // tryReadStatus reads the installer daemon's local API /status, for use inside polling loops
 // where a transient failure should be retried, not fail the test outright.
-func (s *configMacOSSuite) tryReadStatus() (backend.RemoteConfigState, error) {
+func (s *configMacOSSuite) tryReadStatus() (daemon.RemoteConfigState, error) {
 	out, err := s.Env().RemoteHost.Execute(
 		`sudo curl -sS -H 'Content-Type: application/json' --unix-socket /opt/datadog-agent/run/installer.sock http://installer/status`)
 	if err != nil {
-		return backend.RemoteConfigState{}, err
+		return daemon.RemoteConfigState{}, err
 	}
-	var status backend.RemoteConfigState
+	var status daemon.RemoteConfigState
 	if err := json.Unmarshal([]byte(out), &status); err != nil {
-		return backend.RemoteConfigState{}, fmt.Errorf("unmarshal /status output %q: %w", out, err)
+		return daemon.RemoteConfigState{}, fmt.Errorf("unmarshal /status output %q: %w", out, err)
 	}
 	return status, nil
 }
@@ -279,8 +280,8 @@ func (s *configMacOSSuite) waitForDaemon() {
 // It retries until the daemon answers: a start, stop or promote swaps the installer daemon between
 // its stable and experiment jobs shortly after reporting the outcome, and for the ExitTimeOut of
 // the job it leaves no daemon is listening on the socket.
-func (s *configMacOSSuite) readStatus() backend.RemoteConfigState {
-	var status backend.RemoteConfigState
+func (s *configMacOSSuite) readStatus() daemon.RemoteConfigState {
+	var status daemon.RemoteConfigState
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
 		var err error
 		status, err = s.tryReadStatus()
@@ -289,7 +290,7 @@ func (s *configMacOSSuite) readStatus() backend.RemoteConfigState {
 	return status
 }
 
-func (s *configMacOSSuite) packageState(status backend.RemoteConfigState) backend.RemoteConfigStatePackage {
+func (s *configMacOSSuite) packageState(status daemon.RemoteConfigState) daemon.RemoteConfigStatePackage {
 	require.Len(s.T(), status.Packages, 1, "expected exactly one package in remote config state")
 	return status.Packages[0]
 }
@@ -344,19 +345,19 @@ func (s *configMacOSSuite) pushTask(method string, expected expectedState, param
 // It re-pushes under a fresh id for the same reason pushTaskUntil does: a task that arrives before
 // its INSTALLER_CONFIG fails with "not found in available configs", which is the push race and not
 // an outcome of the task itself.
-func (s *configMacOSSuite) pushTaskUntilExecuted(method string, params *experimentTaskParams, description string) backend.RemoteConfigStateTask {
+func (s *configMacOSSuite) pushTaskUntilExecuted(method string, params *experimentTaskParams, description string) daemon.RemoteConfigStateTask {
 	const (
 		attempts = 3
 		perTry   = 25 * time.Second
 	)
 	for attempt := 1; attempt <= attempts; attempt++ {
 		taskID := s.pushTask(method, s.currentExpectedState(), params)
-		var task *backend.RemoteConfigStateTask
-		s.waitForPackageState(func(pkg backend.RemoteConfigStatePackage) bool {
+		var task *daemon.RemoteConfigStateTask
+		s.waitForPackageState(func(pkg daemon.RemoteConfigStatePackage) bool {
 			if pkg.Task == nil || pkg.Task.ID != taskID {
 				return false
 			}
-			if pkg.Task.State != backend.TaskStateDone && pkg.Task.State != backend.TaskStateError {
+			if pkg.Task.State != daemon.TaskStateDone && pkg.Task.State != daemon.TaskStateError {
 				return false
 			}
 			task = pkg.Task
@@ -373,13 +374,13 @@ func (s *configMacOSSuite) pushTaskUntilExecuted(method string, params *experime
 		}
 	}
 	require.FailNow(s.T(), description+": the daemon never finished executing the task")
-	return backend.RemoteConfigStateTask{}
+	return daemon.RemoteConfigStateTask{}
 }
 
 // pushTaskExpectingFailure is pushTaskUntilExecuted for a task the daemon is expected to fail.
-func (s *configMacOSSuite) pushTaskExpectingFailure(method string, params *experimentTaskParams, description string) backend.RemoteConfigStateTask {
+func (s *configMacOSSuite) pushTaskExpectingFailure(method string, params *experimentTaskParams, description string) daemon.RemoteConfigStateTask {
 	task := s.pushTaskUntilExecuted(method, params, description)
-	require.Equal(s.T(), backend.TaskStateError, task.State, "%s: the task succeeded, but it was expected to fail", description)
+	require.Equal(s.T(), daemon.TaskStateError, task.State, "%s: the task succeeded, but it was expected to fail", description)
 	return task
 }
 
@@ -397,7 +398,7 @@ func (s *configMacOSSuite) pushTaskExpectingFailure(method string, params *exper
 // The expected_state is rebuilt per attempt, since a refused task leaves the state untouched but a
 // partially applied one does not.
 func (s *configMacOSSuite) pushTaskUntil(method string, params *experimentTaskParams,
-	applied func(backend.RemoteConfigStatePackage) bool, description string) {
+	applied func(daemon.RemoteConfigStatePackage) bool, description string) {
 	const (
 		attempts = 3
 		perTry   = 25 * time.Second
@@ -437,7 +438,7 @@ func pollUntil(timeout, interval time.Duration, done func() bool) bool {
 // waitForPackageState polls the daemon's /status until applied accepts the package state, and
 // reports whether it did. It is deliberately non-fatal: pushTaskUntil treats a timeout as a reason
 // to push again, not as a test failure.
-func (s *configMacOSSuite) waitForPackageState(applied func(backend.RemoteConfigStatePackage) bool, timeout time.Duration) bool {
+func (s *configMacOSSuite) waitForPackageState(applied func(daemon.RemoteConfigStatePackage) bool, timeout time.Duration) bool {
 	return pollUntil(timeout, 2*time.Second, func() bool {
 		// /status is read straight through rather than via packageState, whose require.Len would turn
 		// a transient read into a failure in the middle of a poll loop.
@@ -472,13 +473,13 @@ func (s *configMacOSSuite) startConfigExperimentRC(deploymentID string, fileOps 
 	s.pushInstallerConfig(deploymentID, fileOps)
 	s.pushTaskUntil("start_experiment_config",
 		&experimentTaskParams{Version: deploymentID, EncryptedSecrets: encryptedSecrets},
-		func(pkg backend.RemoteConfigStatePackage) bool { return pkg.ExperimentConfigVersion == deploymentID },
+		func(pkg daemon.RemoteConfigStatePackage) bool { return pkg.ExperimentConfigVersion == deploymentID },
 		"start_experiment_config "+deploymentID)
 }
 
 func (s *configMacOSSuite) promoteConfigExperimentRC() {
 	before := s.currentExpectedState()
-	s.pushTaskUntil("promote_experiment_config", nil, func(pkg backend.RemoteConfigStatePackage) bool {
+	s.pushTaskUntil("promote_experiment_config", nil, func(pkg daemon.RemoteConfigStatePackage) bool {
 		// The promoted experiment becomes the stable configuration, and nothing is left deployed.
 		return pkg.StableConfigVersion == before.ExperimentConfig && pkg.ExperimentConfigVersion == ""
 	}, "promote_experiment_config "+before.ExperimentConfig)
@@ -486,7 +487,7 @@ func (s *configMacOSSuite) promoteConfigExperimentRC() {
 
 func (s *configMacOSSuite) stopConfigExperimentRC() {
 	before := s.currentExpectedState()
-	s.pushTaskUntil("stop_experiment_config", nil, func(pkg backend.RemoteConfigStatePackage) bool {
+	s.pushTaskUntil("stop_experiment_config", nil, func(pkg daemon.RemoteConfigStatePackage) bool {
 		// A stop rolls the experiment back, so the stable configuration is the one it already was.
 		return pkg.StableConfigVersion == before.StableConfig && pkg.ExperimentConfigVersion == ""
 	}, "stop_experiment_config "+before.ExperimentConfig)
@@ -1059,7 +1060,7 @@ func (s *configMacOSSuite) TestConfigPromoteLifecycleMacOS() {
 	require.False(s.T(), s.etcExpResting(), "etc-exp should be a real directory during the experiment")
 	s.requireInstallerDaemon(installerDaemonExperimentLabel, installerDaemonLabel)
 	// installer-exp runs on etc-exp, whose config_id is the deployment.
-	require.True(s.T(), s.waitForPackageState(func(pkg backend.RemoteConfigStatePackage) bool {
+	require.True(s.T(), s.waitForPackageState(func(pkg daemon.RemoteConfigStatePackage) bool {
 		return pkg.RunningConfigVersion == deploymentID
 	}, 60*time.Second), "the experiment daemon should report the experiment as the running configuration")
 	s.requireSingleSupervisor()
@@ -1079,7 +1080,7 @@ func (s *configMacOSSuite) TestConfigPromoteLifecycleMacOS() {
 	require.NotEqual(s.T(), stableDaemonPID, s.jobPID(installerDaemonLabel), "the stable daemon should have been restarted")
 	require.False(s.T(), s.pathExists(experimentPlistPath(installerDaemonLabel)), "the experiment daemon's definition should be removed")
 	// The stable daemon now runs on the promoted configuration.
-	require.True(s.T(), s.waitForPackageState(func(pkg backend.RemoteConfigStatePackage) bool {
+	require.True(s.T(), s.waitForPackageState(func(pkg daemon.RemoteConfigStatePackage) bool {
 		return pkg.RunningConfigVersion == deploymentID
 	}, 60*time.Second), "the stable daemon should report the promoted configuration as running")
 	require.Equal(s.T(), deploymentID, s.packageState(s.readStatus()).StableConfigVersion,
@@ -1129,7 +1130,7 @@ func (s *configMacOSSuite) TestConfigStopRollbackMacOS() {
 	require.True(s.T(), s.etcExpResting(), "etc-exp should be a symlink again after the stop")
 	require.Equal(s.T(), initialStableConfigVersion, s.packageState(s.readStatus()).StableConfigVersion,
 		"stable_config_version must be back to its prior value after the stop")
-	require.True(s.T(), s.waitForPackageState(func(pkg backend.RemoteConfigStatePackage) bool {
+	require.True(s.T(), s.waitForPackageState(func(pkg daemon.RemoteConfigStatePackage) bool {
 		return pkg.RunningConfigVersion != deploymentID
 	}, 60*time.Second), "the stable daemon should report the stable configuration as running after the stop")
 	require.Equal(s.T(), stableFingerprint, s.stableConfigFingerprint(), "stop must leave the stable configuration untouched")
@@ -1274,16 +1275,25 @@ func (s *configMacOSSuite) TestConfigOwnershipMacOS() {
 		require.False(s.T(), s.pathExists(path), "%s should not exist", path)
 	}
 
+	// auth_token, ipc_cert.pem and install.json are written after the .dmg set-up secured etc: the
+	// first two by the Agent, 0600 in its account's primary group. Stable keeps those modes until an
+	// upgrade or a reinstall re-secures etc, after which they are _dd-agent:admin 0660 like the rest
+	// of the tree, so their stable mode and group depend on the host's history. Which of the two is
+	// intended is not settled. The experiment re-secures them like every other file, so they are left
+	// out of the comparison below and checked against what that gives them instead.
+	agentWrittenFiles := []string{"auth_token", "ipc_cert.pem", "install.json"}
+
 	// One line per entry with its type, mode, uid and gid, followed by its explicit ACL entries, for
 	// every entry the experiment did not write. Timestamps and sizes are left out: a copy does not
 	// keep the former, and the comparison is about metadata rather than content. Inherited entries
 	// are left out: cp -a does not copy them, and in etc they only repeat the access the tree's owner
 	// has. The deployment ID is the experiment's own, and the check folder exists only in the
 	// experiment.
+	excluded := " ! -path ./" + strings.Join(agentWrittenFiles, " ! -path ./")
 	metadata := func(dir string) string {
 		out, err := s.Env().RemoteHost.Execute(fmt.Sprintf(`sudo sh -c 'cd %s && `+
-			`find . -mindepth 1 ! -path ./datadog.yaml ! -path ./.deployment-id ! -path ./.superseded ! -path "./conf.d/e2e_ownership.d*" | sort | while read -r f; do `+
-			`printf "%%s %%s\n" "$f" "$(stat -f "%%HT %%Lp %%u %%g" "$f")"; ls -lde "$f" | tail -n +2 | grep -v " inherited " | sed "s/^ *[0-9]*: //"; done'`, dir))
+			`find . -mindepth 1 ! -path ./datadog.yaml ! -path ./.deployment-id ! -path ./.superseded ! -path "./conf.d/e2e_ownership.d*"%s | sort | while read -r f; do `+
+			`printf "%%s %%s\n" "$f" "$(stat -f "%%HT %%Lp %%u %%g" "$f")"; ls -lde "$f" | tail -n +2 | grep -v " inherited " | sed "s/^ *[0-9]*: //"; done'`, dir, excluded))
 		require.NoError(s.T(), err)
 		return out
 	}
@@ -1291,6 +1301,28 @@ func (s *configMacOSSuite) TestConfigOwnershipMacOS() {
 	require.NotEmpty(s.T(), strings.TrimSpace(stable), "the stable configuration should hold more than datadog.yaml")
 	require.Equal(s.T(), stable, metadata("/opt/datadog-agent/etc-exp"),
 		"the experiment should keep the mode, owner, group and ACL of every entry it did not write")
+	remote := func(cmd string) string {
+		out, err := s.Env().RemoteHost.Execute(cmd)
+		require.NoError(s.T(), err, "could not run %q", cmd)
+		return strings.TrimSpace(out)
+	}
+	for _, name := range agentWrittenFiles {
+		stablePath, expPath := "/opt/datadog-agent/etc/"+name, "/opt/datadog-agent/etc-exp/"+name
+		require.Equal(s.T(), "Regular File", remote(`sudo stat -f "%HT" `+stablePath), "%s should be a regular file", stablePath)
+		perms, err = s.Host.GetFilePermissions(stablePath)
+		require.NoError(s.T(), err)
+		require.Equal(s.T(), "_dd-agent", perms.Owner, "%s should belong to the Agent's account", stablePath)
+		require.Equal(s.T(), "Regular File", remote(`sudo stat -f "%HT" `+expPath), "%s should be a regular file", expPath)
+		perms, err = s.Host.GetFilePermissions(expPath)
+		require.NoError(s.T(), err)
+		require.Equal(s.T(), [3]string{"660", "_dd-agent", "admin"}, [3]string{perms.Mode, perms.Owner, perms.Group},
+			"%s should be secured like the rest of the experiment's tree, _dd-agent:admin 0660", expPath)
+		require.Contains(s.T(), strings.Split(remote(`sudo ls -le `+expPath+` | tail -n +2 | grep -v " inherited " | sed "s/^ *[0-9]*: //"`), "\n"),
+			"user:_dd-agent allow read,write,readattr,writeattr,readextattr,writeextattr,readsecurity",
+			"%s should carry the Agent's explicit ACL entry", expPath)
+		require.Equal(s.T(), remote(`sudo shasum `+stablePath+` | cut -d" " -f1`), remote(`sudo shasum `+expPath+` | cut -d" " -f1`),
+			"%s should be a copy of %s", expPath, stablePath)
+	}
 	perms, err = s.Host.GetFilePermissions("/opt/datadog-agent/etc-exp/datadog.yaml")
 	require.NoError(s.T(), err)
 	require.Equal(s.T(), [3]string{"660", "_dd-agent", "admin"}, [3]string{perms.Mode, perms.Owner, perms.Group},
@@ -1856,9 +1888,9 @@ func (s *configMacOSSuite) TestUpgradeMidExperimentClearsDeadlineMacOS() {
 //   - no-supervisor: the unit supervisor is killed mid-experiment. Killing it must not end the
 //     experiment, and the stop, which starts the supervisor again when none runs, still ends it;
 //   - command-dies: the experiment daemon, and the stop command it runs, die once the stop has asked
-//     the supervisor for the stable jobs. The supervisor puts every job back, starts the stable
-//     daemon in place of the dead experiment one, and the experiment is left deployed -- the
-//     installer never got to discard it -- for Fleet's next stop.
+//     the supervisor for the stable jobs. The supervisor puts every job back, starts the stable daemon
+//     in place of the dead experiment one, and the experiment is left deployed -- the installer
+//     never got to discard it -- for Fleet's next stop.
 func (s *configMacOSSuite) TestStopEdgeCasesMacOS() {
 	s.runIsolated("no-supervisor", func() {
 		s.requireResting()
@@ -1887,22 +1919,28 @@ func (s *configMacOSSuite) TestStopEdgeCasesMacOS() {
 		s.requireInstallerDaemon(installerDaemonExperimentLabel, installerDaemonLabel)
 		s.requireSingleSupervisor()
 		// The experiment daemon has just been swapped in; wait for its own report before pushing.
-		require.True(s.T(), s.waitForPackageState(func(pkg backend.RemoteConfigStatePackage) bool {
+		require.True(s.T(), s.waitForPackageState(func(pkg daemon.RemoteConfigStatePackage) bool {
 			return pkg.ExperimentConfigVersion == deploymentID && pkg.RunningConfigVersion == deploymentID
 		}, 60*time.Second), "the experiment daemon should report the experiment as running")
 
-		// Kill the experiment daemon and its stop command as soon as the stop's hook removes the
-		// deadline, which is how it asks the unit supervisor for the stable jobs, from a background
-		// shell on the host, so the kill lands inside the stop, while the supervisor restores the
-		// Agent jobs. The shell gives up without killing anything after 120 s: a kill that fires
-		// later would hit whatever runs then.
-		_, err := s.Env().RemoteHost.Execute(`sudo sh -c 'nohup sh -c "` +
-			`end=\$((\$(date +%s) + 120)); hit=0; ` +
-			`while [ \$(date +%s) -lt \$end ]; do [ ! -e ` + experimentDeadlinePath + ` ] && hit=1 && break; sleep 0.01; done; ` +
-			`[ \$hit = 1 ] && pkill -9 -f \"installer remove-config-experiment\"; [ \$hit = 1 ] && launchctl kill SIGKILL system/` + installerDaemonExperimentLabel +
-			`" >/dev/null 2>&1 &'`)
-		require.NoError(s.T(), err)
+		// The experiment daemon runs the stop as a child command (installer remove-config-experiment),
+		// which runs the preStopConfigExperiment hook and then discards etc-exp: both are killed.
+		expDaemonPID := s.jobPID(installerDaemonExperimentLabel)
+		require.NotEmpty(s.T(), expDaemonPID, "the experiment installer daemon should be running before the stop")
+		// The cleanup is registered before the watcher starts, so a watcher left running by a failed
+		// start is stopped before runIsolated returns the host to rest.
+		watcherDir := s.newCommandDiesWatcherDir()
+		defer s.stopCommandDiesWatcher(watcherDir)
+		s.startCommandDiesWatcher(watcherDir, expDaemonPID)
 		s.pushStopUntilRequested()
+		// The watcher's log says whether the kill landed while etc-exp was still the experiment's.
+		require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
+			assert.Contains(c, s.commandDiesWatcherLog(watcherDir), "killed "+expDaemonPID, "the watcher should have killed the experiment daemon")
+		}, 10*time.Second, time.Second)
+		watcherLog := s.commandDiesWatcherLog(watcherDir)
+		s.T().Logf("command-dies watcher:\n%s", watcherLog)
+		require.Regexp(s.T(), `killed `+expDaemonPID+` command=\[[0-9][0-9 ]*\] command_killed=yes etc-exp=Directory`, watcherLog,
+			"the watcher should kill the stop command and the daemon before the stop discarded etc-exp")
 
 		require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
 			for label, loaded := range s.launchdLabelsLoaded(experimentLabels()...) {
@@ -1946,6 +1984,93 @@ func (s *configMacOSSuite) pushStopUntilRequested() {
 			perTry, attempt, attempts)
 	}
 	require.FailNow(s.T(), "stop_experiment_config: the daemon never ran the stop")
+}
+
+// commandDiesWatcherDirPrefix prefixes the directory newCommandDiesWatcherDir creates for the
+// watcher's script and log.
+const commandDiesWatcherDirPrefix = "/var/tmp/e2e-command-dies."
+
+// commandDiesWatcher kills the experiment daemon ($2) and the stop command it runs as soon as the
+// deadline ($1) is gone, which is how the stop's hook asks the unit supervisor for the stable jobs,
+// so the kill lands inside the stop, while the supervisor restores the Agent jobs. The command,
+// `installer remove-config-experiment`, a child of the daemon, is what discards etc-exp once the
+// hook returns, so it goes first; left alive, it finishes the stop on its own. The hook's own child
+// process is left to finish. It logs the state etc-exp ($3) is in right after the kill: still a
+// directory means the stop never got to discard it. It gives up without killing anything after
+// 120 s, since a kill that fires later would hit whatever runs then.
+const commandDiesWatcher = `#!/bin/sh
+echo "start $(date +%s) pid=$2 command=$(ps -p "$2" -o command= 2>/dev/null)"
+n=0
+while [ "$n" -lt 12000 ]; do
+	if [ ! -e "$1" ]; then
+		cmd=$(pgrep -P "$2" -f remove-config-experiment | tr '\n' ' ')
+		cmdkilled=no
+		if [ -n "$cmd" ] && kill -9 $cmd; then
+			cmdkilled=yes
+		fi
+		if kill -9 "$2"; then
+			echo "killed $2 command=[${cmd% }] command_killed=$cmdkilled etc-exp=$(/usr/bin/stat -f %HT "$3") at $(date +%s)"
+		else
+			echo "kill of $2 failed, command=[${cmd% }] command_killed=$cmdkilled at $(date +%s)"
+		fi
+		exit 0
+	fi
+	n=$((n + 1))
+	sleep 0.01
+done
+echo "timeout at $(date +%s)"
+`
+
+// newCommandDiesWatcherDir creates a new directory for the watcher's script and log, as root with
+// mode 0700 (mktemp -d), so nothing else on the host can write in it.
+func (s *configMacOSSuite) newCommandDiesWatcherDir() string {
+	out, err := s.Env().RemoteHost.Execute("sudo mktemp -d " + commandDiesWatcherDirPrefix + "XXXXXX")
+	require.NoError(s.T(), err, "could not create the command-dies watcher's directory")
+	dir := strings.TrimSpace(out)
+	require.True(s.T(), strings.HasPrefix(dir, commandDiesWatcherDirPrefix), "unexpected watcher directory %q", dir)
+	return dir
+}
+
+// commandDiesWatcherMatch matches the command line of the watcher in dir for pgrep or pkill, but not
+// the one of the shell that runs them with it.
+func commandDiesWatcherMatch(dir string) string {
+	return "'[" + dir[:1] + "]" + dir[1:] + "/watcher.sh'"
+}
+
+// startCommandDiesWatcher starts commandDiesWatcher on the host for pid, from dir, and returns once
+// it runs.
+//
+// It runs as root in a session of its own (setsid), with no standard stream tied to the ssh command
+// that starts it, so it does not depend on that command outliving its return.
+func (s *configMacOSSuite) startCommandDiesWatcher(dir, pid string) {
+	_, err := s.Env().RemoteHost.Execute(fmt.Sprintf(`echo %s | base64 -D | sudo tee %s/watcher.sh >/dev/null && sudo chmod 700 %[2]s/watcher.sh`,
+		base64.StdEncoding.EncodeToString([]byte(commandDiesWatcher)), dir))
+	require.NoError(s.T(), err, "could not write the command-dies watcher")
+	_, err = s.Env().RemoteHost.Execute(fmt.Sprintf(
+		`sudo sh -c '/usr/bin/perl -MPOSIX -e "POSIX::setsid(); exec @ARGV" %[1]s/watcher.sh %[2]s %[3]s /opt/datadog-agent/etc-exp </dev/null >%[1]s/watcher.log 2>&1 &'`,
+		dir, experimentDeadlinePath, pid))
+	require.NoError(s.T(), err, "could not start the command-dies watcher")
+	require.Eventually(s.T(), func() bool {
+		_, err := s.Env().RemoteHost.Execute("pgrep -f " + commandDiesWatcherMatch(dir))
+		return err == nil && strings.HasPrefix(s.commandDiesWatcherLog(dir), "start ")
+	}, 10*time.Second, 500*time.Millisecond, "the command-dies watcher should be running")
+}
+
+// commandDiesWatcherLog returns what the watcher in dir logged so far.
+func (s *configMacOSSuite) commandDiesWatcherLog(dir string) string {
+	out, err := s.Env().RemoteHost.Execute("sudo cat " + dir + "/watcher.log 2>/dev/null || true")
+	require.NoError(s.T(), err)
+	return strings.TrimSpace(out)
+}
+
+// stopCommandDiesWatcher stops the watcher in dir if it still runs, and removes dir. It is safe to
+// call when the watcher never started.
+func (s *configMacOSSuite) stopCommandDiesWatcher(dir string) {
+	if !strings.HasPrefix(dir, commandDiesWatcherDirPrefix) {
+		return
+	}
+	_, err := s.Env().RemoteHost.Execute(fmt.Sprintf("sudo pkill -f %s; sudo rm -rf %s; true", commandDiesWatcherMatch(dir), dir))
+	assert.NoError(s.T(), err, "could not clean up the command-dies watcher")
 }
 
 // --- Set 7: supervisor revert serialized with installer commands ---------------------------------

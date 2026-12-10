@@ -15,6 +15,7 @@ apm_config:
   max_memory: 30000000
   trace_writer:
     connection_limit: 1
+    flush_period_seconds: 0.5
     queue_size: 2
   stats_writer:
     connection_limit: 5
