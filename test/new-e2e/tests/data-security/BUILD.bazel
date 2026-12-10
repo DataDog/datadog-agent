@@ -1,5 +1,7 @@
 load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
+# gazelle:exclude mysql_provisioner.go
+# gazelle:exclude mysql_scenarios.go
 # gazelle:exclude postgres_provisioner.go
 # gazelle:exclude postgres_scenarios.go
 # gazelle:exclude scan_env.go
@@ -11,6 +13,10 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 dd_agent_go_test(
     name = "data-security_test",
     srcs = [
+        "mysql_provisioner.go",  # keep
+        "mysql_rc_test.go",
+        "mysql_scan_test.go",
+        "mysql_scenarios.go",  # keep
         "postgres_provisioner.go",  # keep
         "postgres_rc_test.go",
         "postgres_scan_test.go",

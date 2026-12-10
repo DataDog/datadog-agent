@@ -78,6 +78,7 @@ common:linux --strip=never # TODO: Apply independently of platform
 common:windows --strip=never
 common --test_output=errors # Print test errors to console output instead of only capturing them in buried test.log
 common --verbose_failures
+test --remote_download_minimal # Inherited by coverage, not build/run; CI regexes still pull test.xml and test2json.json
 
 # Invocation diagnostics -----------------------------------------------------------------------------------------------
 # `build` is inherited by test, coverage, run, cquery and aquery. Keep these off `common`: query and info would
@@ -142,6 +143,9 @@ common:windows --repo_env=USERPROFILE # used by MSYS2 bash to emulate HOME, need
 common:windows --run_env=__COMPAT_LAYER=RunAsInvoker # install*.exe may otherwise fail claiming unneeded admin elevation
 common:windows --test_env=__COMPAT_LAYER=RunAsInvoker # same, for bazel test
 common:windows --shell_executable=C:/tools/msys64/usr/bin/bash.exe
+# Materialize opt-in Windows PDBs on build; exclude from cquery (which inherits build:) so --output=files stays single-file.
+build:windows --output_groups=+pdb
+cquery:windows --output_groups=-pdb
 
 # Remote cache config --------------------------------------------------------------------------------------------------
 # Developer and off-cluster clients use the TLS gateway endpoint.
