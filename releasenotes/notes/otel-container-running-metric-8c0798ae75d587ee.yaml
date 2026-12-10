@@ -9,8 +9,10 @@
 enhancements:
   - |
     The OTel Datadog exporter now emits ``otel.datadog_exporter.metrics.running.container``
-    for each container it receives host-based metrics from, tagged with ``container_id`` and
-    ``host``. When a resource has no ``container.id``, the container is identified by
-    ``pod_uid`` and ``kube_container_name`` instead, built from ``k8s.pod.uid`` and
-    ``k8s.container.name``. Serverless workloads keep their existing running metrics.
+    for each container it receives host-based metrics from, tagged with ``host`` and the
+    container's identity: ``container_id`` from ``container.id``, and ``pod_uid`` and
+    ``kube_container_name`` from ``k8s.pod.uid`` and ``k8s.container.name``. A resource
+    that has both sets of attributes gets all 3 tags. One that has only ``container.id``,
+    or only the pod UID and container name, gets the tags it has. Serverless workloads keep
+    their existing running metrics.
     ``otel.datadog_exporter.metrics.running{host}`` is unchanged.

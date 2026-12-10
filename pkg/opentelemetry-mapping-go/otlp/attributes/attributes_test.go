@@ -416,11 +416,20 @@ func TestContainerIdentityTagsFromAttributes(t *testing.T) {
 		wantOK bool
 	}{
 		{
-			name: "container.id preferred over pod UID and container name",
+			name: "container.id with pod UID and container name returns all 3",
 			attrs: map[string]any{
 				string(conventions.ContainerIDKey):      "abc123",
 				string(conventions.K8SPodUIDKey):        "pod-uid-1",
 				string(conventions.K8SContainerNameKey): "app",
+			},
+			tags:   []string{"container_id:abc123", "pod_uid:pod-uid-1", "kube_container_name:app"},
+			wantOK: true,
+		},
+		{
+			name: "container.id with pod UID only",
+			attrs: map[string]any{
+				string(conventions.ContainerIDKey): "abc123",
+				string(conventions.K8SPodUIDKey):   "pod-uid-1",
 			},
 			tags:   []string{"container_id:abc123"},
 			wantOK: true,

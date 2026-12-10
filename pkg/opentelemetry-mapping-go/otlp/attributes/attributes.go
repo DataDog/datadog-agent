@@ -318,22 +318,25 @@ func OriginIDFromAttributes(attrs pcommon.Map) (originID string) {
 // ContainerIdentityTagsFromAttributes returns the tags that identify the single
 // container a resource describes, and whether the resource identifies one.
 //
-// container.id is preferred and produces ["container_id:<id>"]. Without it,
-// the pair (k8s.pod.uid, k8s.container.name) produces
-// ["pod_uid:<uid>", "kube_container_name:<name>"]: kubeletstats sets that pair
-// on every container resource but only sets container.id when configured to.
-// Both fallback keys are required, since pod and volume resources carry the
-// pod UID alone. Empty and non-string values count as absent.
+// A resource identifies a container through container.id
+// (["container_id:<id>"]), through the pair (k8s.pod.uid, k8s.container.name)
+// (["pod_uid:<uid>", "kube_container_name:<name>"]), or both. kubeletstats sets
+// the pair on every container resource but only sets container.id when
+// configured to, so the pair alone is enough. When both forms are present, all
+// 3 tags are returned, so a consumer that also sees the pair alone for the same
+// container can match the 2. Both pair keys are required, since pod and volume
+// resources carry the pod UID alone. Empty and non-string values count as absent.
 func ContainerIdentityTagsFromAttributes(attrs pcommon.Map) ([]string, bool) {
+	var tags []string
 	if containerID := stringAttribute(attrs, string(semconv1_27.ContainerIDKey)); containerID != "" {
-		return []string{"container_id:" + containerID}, true
+		tags = append(tags, "container_id:"+containerID)
 	}
 	podUID := stringAttribute(attrs, string(semconv1_27.K8SPodUIDKey))
 	containerName := stringAttribute(attrs, string(semconv1_27.K8SContainerNameKey))
 	if podUID != "" && containerName != "" {
-		return []string{"pod_uid:" + podUID, "kube_container_name:" + containerName}, true
+		tags = append(tags, "pod_uid:"+podUID, "kube_container_name:"+containerName)
 	}
-	return nil, false
+	return tags, len(tags) > 0
 }
 
 // ContainerTagsFromResourceAttributes extracts container tags from the given

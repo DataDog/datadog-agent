@@ -99,6 +99,14 @@ func TestContainerRunningMetricIdentity(t *testing.T) {
 				"k8s.pod.uid":        "pod-uid-1",
 				"k8s.container.name": "app",
 			},
+			want: [][]string{{"container_id:abc123", "pod_uid:pod-uid-1", "kube_container_name:app", "host:node-1"}},
+		},
+		{
+			name: "container.id only",
+			attrs: map[string]string{
+				"host":         "node-1",
+				"container.id": "abc123",
+			},
 			want: [][]string{{"container_id:abc123", "host:node-1"}},
 		},
 		{
