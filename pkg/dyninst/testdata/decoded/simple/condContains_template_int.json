@@ -19,13 +19,19 @@
           "location": {
             "method": "main.condContainsMap"
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "contains(mi, 42)",
+            "message": "contains not supported on old-style hmap; only swiss maps (Go 1.24+) are supported"
+          }
+        ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
     "duration": "[duration]",
-    "message": "has={error: contains not supported on old-style hmap; only swiss maps (Go 1.24+) are supported} [tag=present]",
+    "message": "has={contains not supported on old-style hmap; only swiss maps (Go 1.24+) are supported} [tag=present]",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   },
   {
@@ -48,13 +54,19 @@
           "location": {
             "method": "main.condContainsMap"
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "contains(mi, 42)",
+            "message": "contains not supported on old-style hmap; only swiss maps (Go 1.24+) are supported"
+          }
+        ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
     "duration": "[duration]",
-    "message": "has={error: contains not supported on old-style hmap; only swiss maps (Go 1.24+) are supported} [tag=absent]",
+    "message": "has={contains not supported on old-style hmap; only swiss maps (Go 1.24+) are supported} [tag=absent]",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   },
   {
@@ -77,13 +89,19 @@
           "location": {
             "method": "main.condContainsMap"
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "contains(mi, 42)",
+            "message": "contains not supported on old-style hmap; only swiss maps (Go 1.24+) are supported"
+          }
+        ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
     "duration": "[duration]",
-    "message": "has={error: contains not supported on old-style hmap; only swiss maps (Go 1.24+) are supported} [tag=nil]",
+    "message": "has={contains not supported on old-style hmap; only swiss maps (Go 1.24+) are supported} [tag=nil]",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   }
 ]

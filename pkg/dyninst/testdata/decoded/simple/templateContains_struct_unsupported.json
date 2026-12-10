@@ -19,13 +19,19 @@
           "location": {
             "method": "main.anyAllStructSlice"
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "contains(xs, 42)",
+            "message": "failed to resolve expression: Eq: unsupported LHS type *ir.StructureType for comparison"
+          }
+        ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
     "duration": "[duration]",
-    "message": "containsStruct={error: failed to resolve expression: Eq: unsupported LHS type *ir.StructureType for comparison} tag=match",
+    "message": "containsStruct={failed to resolve expression: Eq: unsupported LHS type *ir.StructureType for comparison} tag=match",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   },
   {
@@ -48,13 +54,19 @@
           "location": {
             "method": "main.anyAllStructSlice"
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "contains(xs, 42)",
+            "message": "failed to resolve expression: Eq: unsupported LHS type *ir.StructureType for comparison"
+          }
+        ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
     "duration": "[duration]",
-    "message": "containsStruct={error: failed to resolve expression: Eq: unsupported LHS type *ir.StructureType for comparison} tag=miss",
+    "message": "containsStruct={failed to resolve expression: Eq: unsupported LHS type *ir.StructureType for comparison} tag=miss",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   },
   {
@@ -77,13 +89,19 @@
           "location": {
             "method": "main.anyAllStructSlice"
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "contains(xs, 42)",
+            "message": "failed to resolve expression: Eq: unsupported LHS type *ir.StructureType for comparison"
+          }
+        ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
     "duration": "[duration]",
-    "message": "containsStruct={error: failed to resolve expression: Eq: unsupported LHS type *ir.StructureType for comparison} tag=empty",
+    "message": "containsStruct={failed to resolve expression: Eq: unsupported LHS type *ir.StructureType for comparison} tag=empty",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   }
 ]

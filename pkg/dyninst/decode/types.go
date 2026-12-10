@@ -37,6 +37,9 @@ type formatLimits struct {
 	maxBytes           int
 	maxCollectionItems int
 	maxFields          int
+	// onError records formatting failures independently of the message byte
+	// budget. It is also shared by nested value formatters.
+	onError func(string)
 }
 
 const (
@@ -48,7 +51,6 @@ const (
 
 // Formatting constants for consistent output.
 const (
-	formatUnavailable     = "{unavailable}"
 	formatNil             = "nil"
 	formatCycle           = "{cycle}"
 	formatTruncated       = "{truncated}"
@@ -95,6 +97,21 @@ func writeBoundedString(
 // writeBoundedError writes an error message wrapped in braces, truncating the
 // inner message if needed to preserve the braces.
 func writeBoundedError(
+	buf *bytes.Buffer, limits *formatLimits, prefix, msg string,
+) bool {
+	if limits.onError != nil {
+		message := msg
+		if prefix != "" {
+			message = prefix + ": " + msg
+		}
+		limits.onError(message)
+	}
+	return writeBoundedMarker(buf, limits, prefix, msg)
+}
+
+// writeBoundedMarker renders a diagnostic without reporting an evaluation
+// failure. Capture limits, unlike errors, are expected partial results.
+func writeBoundedMarker(
 	buf *bytes.Buffer, limits *formatLimits, prefix, msg string,
 ) bool {
 	var errorMsg string
@@ -1448,7 +1465,7 @@ func formatPointer(
 		item, ok := c.getPtr(addr, pointee)
 		if !ok {
 			msg := fmt.Sprintf("not captured at 0x%x", addr)
-			writeBoundedError(buf, limits, "pointer", msg)
+			writeBoundedMarker(buf, limits, "pointer", msg)
 			return nil
 		}
 

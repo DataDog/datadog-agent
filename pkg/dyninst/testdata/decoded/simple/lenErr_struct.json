@@ -19,13 +19,19 @@
           "location": {
             "method": "main.lenErrStruct"
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "len(x)",
+            "message": "len/isEmpty not supported on type \"main.condFields\" (struct)"
+          }
+        ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
     "duration": "[duration]",
-    "message": "len={error: len/isEmpty not supported on type \"main.condFields\" (struct)}",
+    "message": "len={len/isEmpty not supported on type \"main.condFields\" (struct)}",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   }
 ]

@@ -19,12 +19,22 @@
           "location": {
             "method": "main.testNestedPointer"
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "x.nested.anotherString.anotherInt",
+            "message": "cannot access member \"anotherInt\" on type *ir.GoStringHeaderType (\"string\") in expression \"x.nested.anotherString.anotherInt\""
+          },
+          {
+            "expr": "x.notAMember",
+            "message": "failed to resolve field \"notAMember\" in expression \"x.notAMember\": type \"main.anotherStruct\" has no notAMember field"
+          }
+        ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
-    "message": "{error: cannot access member \"anotherInt\" on type *ir.GoStringHeaderType (\"string\") in expression \"x.nested.anotherString.anotherInt\"} {error: failed to resolve field \"notAMember\" in expression \"x.notAMember\": type \"main.anotherStruct\" has no notAMember field}",
+    "message": "{cannot access member \"anotherInt\" on type *ir.GoStringHeaderType (\"string\") in expression \"x.nested.anotherString.anotherInt\"} {failed to resolve field \"notAMember\" in expression \"x.notAMember\": type \"main.anotherStruct\" has no notAMember field}",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   }
 ]

@@ -84,7 +84,13 @@
               }
             }
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "a",
+            "message": "interface: unknown type *main.deepPtr1"
+          }
+        ]
       },
       "type": "snapshot"
     },

@@ -19,13 +19,19 @@
           "location": {
             "method": "main.anyAllIntSlice"
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "any(xs, {@it == -1})",
+            "message": "expression is not available"
+          }
+        ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
     "duration": "[duration]",
-    "message": "isolation={unavailable} tag=toolarge",
+    "message": "isolation={expression is not available} tag=toolarge",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   }
 ]

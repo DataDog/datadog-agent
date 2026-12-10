@@ -61,12 +61,18 @@
               }
             }
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "a",
+            "message": "expression is not available"
+          }
+        ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
-    "message": "{unavailable}",
+    "message": "{expression is not available}",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   },
   {
@@ -136,12 +142,18 @@
               }
             }
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "a",
+            "message": "expression is not available"
+          }
+        ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
-    "message": "{unavailable}",
+    "message": "{expression is not available}",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   }
 ]

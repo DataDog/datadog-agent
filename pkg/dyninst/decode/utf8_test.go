@@ -241,7 +241,12 @@ func TestDecoderInvalidUTF8TypeName(t *testing.T) {
 
 	var e eventCaptures
 	require.NoError(t, json.Unmarshal(buf, &e))
-	require.Empty(t, e.Debugger.Snapshot.EvaluationErrors)
+	require.Len(t, e.Debugger.Snapshot.EvaluationErrors, 1)
+	require.Equal(t, "b", e.Debugger.Snapshot.EvaluationErrors[0].Expression)
+	require.Equal(t,
+		"interface: unknown type UnknownType(0x1234): type name is not valid UTF-8",
+		e.Debugger.Snapshot.EvaluationErrors[0].Message,
+	)
 
 	arg := argument(t, e, "b")
 	require.Equal(t, "main.behavior", arg["type"])

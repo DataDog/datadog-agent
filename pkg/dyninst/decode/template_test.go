@@ -89,6 +89,37 @@ func TestFormatBaseType(t *testing.T) {
 	}
 }
 
+func TestFormatPointerCaptureDepth(t *testing.T) {
+	pointee := &ir.BaseType{
+		TypeCommon:       ir.TypeCommon{ID: 1, Name: "int64", ByteSize: 8},
+		GoTypeAttributes: ir.GoTypeAttributes{GoKind: reflect.Int64},
+	}
+	pointer := &ir.PointerType{
+		TypeCommon: ir.TypeCommon{ID: 2, Name: "*int64", ByteSize: 8},
+		Pointee:    pointee,
+	}
+	ctx := &encodingContext{
+		typesByID: map[ir.TypeID]decoderType{
+			1: (*baseType)(pointee),
+			2: (*pointerType)(pointer),
+		},
+		currentlyEncoding: make(map[typeAndAddr]struct{}),
+		dataItems:         make(map[typeAndAddr]output.DataItem),
+	}
+	var errors []string
+	limits := &formatLimits{
+		maxBytes: maxLogLineBytes,
+		onError:  func(msg string) { errors = append(errors, msg) },
+	}
+	var buf bytes.Buffer
+	// A non-nil pointer without a captured pointee is the normal encoding
+	// for reaching the configured capture depth, not an evaluation failure.
+	err := formatType(ctx, &buf, pointer, uint64ToBytes(0xdeadbeef), limits)
+	assert.NoError(t, err)
+	assert.Equal(t, "{pointer: not captured at 0xdeadbeef}", buf.String())
+	assert.Empty(t, errors)
+}
+
 func TestFormatStruct(t *testing.T) {
 	// Create a simple struct type: User { ID: int64, Age: int32 }
 	userType := &ir.StructureType{

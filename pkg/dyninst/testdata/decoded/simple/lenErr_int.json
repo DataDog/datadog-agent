@@ -19,13 +19,19 @@
           "location": {
             "method": "main.lenErrInt"
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "len(x)",
+            "message": "len/isEmpty not supported on type \"int\" (int)"
+          }
+        ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
     "duration": "[duration]",
-    "message": "len={error: len/isEmpty not supported on type \"int\" (int)}",
+    "message": "len={len/isEmpty not supported on type \"int\" (int)}",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   }
 ]

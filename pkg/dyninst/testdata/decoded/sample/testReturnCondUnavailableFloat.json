@@ -77,13 +77,19 @@
               }
             }
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "@return.r1",
+            "message": "expression is not available"
+          }
+        ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
     "duration": "[duration]",
-    "message": "r1={unavailable}",
+    "message": "r1={expression is not available}",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   }
 ]

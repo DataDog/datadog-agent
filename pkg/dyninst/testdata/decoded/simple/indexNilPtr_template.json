@@ -60,7 +60,7 @@
     },
     "timestamp": "[ts]",
     "duration": "[duration]",
-    "message": "items[0]: {error: nil pointer dereference}",
+    "message": "items[0]: {nil pointer dereference}",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   }
 ]

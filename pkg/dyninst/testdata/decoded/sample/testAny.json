@@ -74,7 +74,13 @@
               }
             }
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "a",
+            "message": "interface: unknown type main.otherFirstBehavior"
+          }
+        ]
       },
       "type": "snapshot"
     },
@@ -158,7 +164,13 @@
               }
             }
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "a",
+            "message": "interface: unknown type *main.otherFirstBehavior"
+          }
+        ]
       },
       "type": "snapshot"
     },
@@ -242,7 +254,13 @@
               }
             }
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "a",
+            "message": "interface: unknown type main.otherSecondBehavior"
+          }
+        ]
       },
       "type": "snapshot"
     },
@@ -326,7 +344,13 @@
               }
             }
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "a",
+            "message": "interface: unknown type *main.otherSecondBehavior"
+          }
+        ]
       },
       "type": "snapshot"
     },
@@ -410,7 +434,13 @@
               }
             }
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "a",
+            "message": "interface: unknown type lib_v2.V2Type"
+          }
+        ]
       },
       "type": "snapshot"
     },
@@ -494,7 +524,13 @@
               }
             }
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "a",
+            "message": "interface: unknown type *lib_v2.V2Type"
+          }
+        ]
       },
       "type": "snapshot"
     },

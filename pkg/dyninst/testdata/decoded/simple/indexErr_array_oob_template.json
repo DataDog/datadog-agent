@@ -19,13 +19,19 @@
           "location": {
             "method": "main.intArrayArg"
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "s[3]",
+            "message": "index 3 out of bounds for array of length 3"
+          }
+        ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
     "duration": "[duration]",
-    "message": "s[3]: {error: index 3 out of bounds for array of length 3}",
+    "message": "s[3]: {index 3 out of bounds for array of length 3}",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   }
 ]
