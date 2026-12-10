@@ -24,6 +24,9 @@ type ScanOptions struct {
 	WaitAfter        time.Duration
 	Fast             bool
 	OverlayFsScan    bool
+	// AfterTimeout reads the OS packages alone, in place of an application
+	// scan of the target that ran out of time, and marks the SBOM so.
+	AfterTimeout bool
 }
 
 // OSOnly reports whether the scan runs the OS package analyzers alone, that is
