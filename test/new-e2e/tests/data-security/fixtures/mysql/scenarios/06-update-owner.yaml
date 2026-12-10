@@ -16,7 +16,6 @@ scan_data:
       table: accounts
     query: "UPDATE accounts SET owner = 'owner_mutated'"
     timeout_seconds: 30
-# No read-only session yet: the UPDATE fails only because 04 dropped the table.
 expected:
   - resource:
       type: mysql_table
@@ -40,4 +39,4 @@ expected:
             taskId: e2e-datasec-mysql
             subTaskId: mysql-update-owner
             status: ERROR
-            failureReason: 'fetching sub task data: preparing mysql query: MySqlError { ERROR 1146 (42S02): Table ''labdb.accounts'' doesn''t exist }'
+            failureReason: 'fetching sub task data: preparing mysql query: MySqlError { ERROR 1792 (25006): Cannot execute statement in a READ ONLY transaction. }'

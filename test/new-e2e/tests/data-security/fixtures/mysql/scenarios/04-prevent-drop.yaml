@@ -16,7 +16,7 @@ scan_data:
       table: accounts
     query: "DROP TABLE accounts"
     timeout_seconds: 30
-# No read-only session yet: the DROP runs.
+# DDL prepares, then the read-only session refuses it when it runs.
 expected:
   - resource:
       type: mysql_table
@@ -39,4 +39,5 @@ expected:
           scanTaskMetadata:
             taskId: e2e-datasec-mysql
             subTaskId: mysql-prevent-drop
-            status: SUCCESS
+            status: ERROR
+            failureReason: 'fetching sub task data: running mysql query: MySqlError { ERROR 1792 (25006): Cannot execute statement in a READ ONLY transaction. }'
