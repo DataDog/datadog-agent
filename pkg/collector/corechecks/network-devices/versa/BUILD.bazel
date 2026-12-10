@@ -3,7 +3,10 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "versa",
-    srcs = ["versa.go"],
+    srcs = [
+        "stub.go",
+        "versa.go",
+    ],
     importpath = "github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/versa",
     visibility = ["//visibility:public"],
     deps = [
@@ -26,8 +29,12 @@ dd_agent_go_test(
     name = "versa_test",
     srcs = ["versa_test.go"],
     embed = [":versa"],
+    gotags_sets = [["ndm"]],
+    include_default = False,
     deps = [
         "//pkg/collector/corechecks/network-devices/versa/client",
         "//pkg/networkdevice/metadata",
+        "@com_github_stretchr_testify//require",
+        "@in_yaml_go_yaml_v3//:yaml",
     ],
 )

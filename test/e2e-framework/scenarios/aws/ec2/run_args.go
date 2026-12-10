@@ -9,7 +9,6 @@ import (
 	"fmt"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agentparams"
-	compos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/remote"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/resources/aws"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/fakeintake"
@@ -64,20 +63,18 @@ func GetParams(opts ...Option) *Params {
 func ParamsFromEnvironment(e aws.Environment) *Params {
 	p := newParams()
 
-	// VM OS/AMI selection
-	osDesc := compos.DescriptorFromString(e.InfraOSDescriptor(), compos.UbuntuDefault)
-	if img := e.InfraOSImageID(); img != "" {
-		p.instanceOptions = append(p.instanceOptions, WithAMI(img, osDesc, osDesc.Architecture))
-	} else {
-		// Use provided descriptor if any
-		if e.InfraOSDescriptor() != "" {
-			p.instanceOptions = append(p.instanceOptions, WithOS(osDesc))
-		}
-	}
-
 	// Agent installation toggle
 	if !e.AgentDeploy() {
 		p.agentOptions = nil
+	} else if e.AgentConfigPath() != "" {
+		// Read lazily so a bad path fails the deployment instead of panicking here.
+		p.agentOptions = append(p.agentOptions, func(ap *agentparams.Params) error {
+			config, err := e.CustomAgentConfig()
+			if err != nil {
+				return fmt.Errorf("reading agent config %q: %w", e.AgentConfigPath(), err)
+			}
+			return agentparams.WithAgentConfig(config)(ap)
+		})
 	}
 
 	// Updater toggle

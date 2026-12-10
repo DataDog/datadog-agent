@@ -7,9 +7,13 @@ package api
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"sync/atomic"
 	"testing"
 
 	"github.com/DataDog/datadog-agent/pkg/config/mock"
@@ -26,6 +30,86 @@ func TestGetAPIKeyHonorsCanceledContext(t *testing.T) {
 	_, err := GetAPIKey(ctx, config, "proof", "")
 
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestGetAPIKeyRefusesPlaintextOIDCExchange(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
+	defer server.Close()
+	config := mock.New(t)
+	config.SetInTest("dd_url", server.URL)
+
+	_, err := GetAPIKey(context.Background(), config, "oidc-header.payload.signature", "")
+
+	require.ErrorContains(t, err, "requires an HTTPS endpoint")
+	assert.Zero(t, requests.Load())
+}
+
+func TestGetAPIKeyDoesNotFollowRedirectsWithOIDCProof(t *testing.T) {
+	var redirected atomic.Int32
+	target := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { redirected.Add(1) }))
+	defer target.Close()
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	defer server.Close()
+	TrustOIDCExchangeCertificate(t, server.Certificate())
+	config := mock.New(t)
+	config.SetInTest("dd_url", server.URL)
+
+	for name, targetSite := range map[string]string{"primary site": "", "explicit target site": server.URL} {
+		t.Run(name, func(t *testing.T) {
+			_, err := GetAPIKey(context.Background(), config, "oidc-header.payload.signature", targetSite)
+
+			require.ErrorContains(t, err, "307")
+			assert.Zero(t, redirected.Load())
+		})
+	}
+}
+
+func TestGetAPIKeyVerifiesTLSForOIDCProofDespiteSkipSSLValidation(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer server.Close()
+	config := mock.New(t)
+	config.SetInTest("dd_url", server.URL)
+	config.SetInTest("skip_ssl_validation", true)
+
+	_, err := GetAPIKey(context.Background(), config, "oidc-header.payload.signature", "")
+	require.ErrorContains(t, err, "certificate")
+	assert.Zero(t, requests.Load(), "the workload token reached an unverified server")
+
+	TrustOIDCExchangeCertificate(t, server.Certificate())
+	_, err = GetAPIKey(context.Background(), config, "oidc-header.payload.signature", "")
+	require.ErrorContains(t, err, "401")
+	assert.EqualValues(t, 1, requests.Load())
+}
+
+func TestGetAPIKeyKeepsSkipSSLValidationForNonOIDCProofs(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer server.Close()
+	config := mock.New(t)
+	config.SetInTest("dd_url", server.URL)
+	config.SetInTest("skip_ssl_validation", true)
+
+	_, _ = GetAPIKey(context.Background(), config, "aws-proof", "")
+	assert.EqualValues(t, 1, requests.Load())
+}
+
+func TestHardenForBearerProofDisablesTLSKeyLogging(t *testing.T) {
+	transport := &http.Transport{TLSClientConfig: &tls.Config{KeyLogWriter: io.Discard, InsecureSkipVerify: true}}
+
+	require.NoError(t, hardenForBearerProof("https://api.datadoghq.com/api/v2/intake-key", transport, &http.Client{}))
+
+	assert.Nil(t, transport.TLSClientConfig.KeyLogWriter)
+	assert.False(t, transport.TLSClientConfig.InsecureSkipVerify)
 }
 
 func TestParseResponse(t *testing.T) {
@@ -364,6 +448,23 @@ func TestResolveTokenURL(t *testing.T) {
 		got, err := resolveTokenURL(cfg, "intake.example.internal:8443")
 		require.NoError(t, err)
 		assert.Equal(t, "https://intake.example.internal:8443/api/v2/intake-key", got)
+	})
+
+	t.Run("protocol-relative Datadog target uses its API domain", func(t *testing.T) {
+		got, err := resolveTokenURL(cfg, "//orchestrator.second-org.us3.datadoghq.com")
+		require.NoError(t, err)
+		assert.Equal(t, "https://api.us3.datadoghq.com/api/v2/intake-key", got)
+	})
+
+	t.Run("protocol-relative custom target preserves port and path", func(t *testing.T) {
+		got, err := resolveTokenURL(cfg, "//intake.example.internal:8443/proxy")
+		require.NoError(t, err)
+		assert.Equal(t, "https://intake.example.internal:8443/proxy/api/v2/intake-key", got)
+	})
+
+	t.Run("relative target without a host is rejected", func(t *testing.T) {
+		_, err := resolveTokenURL(cfg, "///orchestrator.example.com")
+		require.ErrorContains(t, err, "must use HTTPS")
 	})
 
 	t.Run("custom DNS target rejects plaintext HTTP", func(t *testing.T) {

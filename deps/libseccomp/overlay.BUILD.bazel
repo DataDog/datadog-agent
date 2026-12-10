@@ -1,6 +1,31 @@
+load("@@//compliance/rules:purl.bzl", "purl_for_generic")
+load("@libseccomp_constants//:constants.bzl", "URL", "VERSION")
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_library")
+load("@rules_license//rules:license.bzl", "license")
 
-package(default_visibility = ["//visibility:public"])
+package(
+    default_package_metadata = [":package_metadata"],
+    default_visibility = ["//visibility:public"],
+)
+
+package_metadata(
+    name = "package_metadata",
+    attributes = [
+        ":license",
+    ],
+    purl = purl_for_generic(
+        download_url = URL,
+        package = "libseccomp",
+        version = VERSION,
+    ),
+)
+
+license(
+    name = "license",
+    license_kinds = ["@rules_license//licenses/spdx:LGPL-2.1-only"],
+    license_text = "LICENSE",
+)
 
 LIBSECCOMP_SRCS = [
     "src/api.c",
@@ -43,7 +68,6 @@ cc_library(
         "include/seccomp-syscalls.h",
     ],
     copts = [
-        "-Wall",
         "-Umips",
         "-O2",
         "-ffunction-sections",
@@ -54,5 +78,15 @@ cc_library(
         "src",
     ],
     linkstatic = True,
+    deps = ["@linux_headers"],
+)
+
+cc_library(
+    name = "headers",
+    hdrs = [
+        "include/seccomp.h",
+        "include/seccomp-syscalls.h",
+    ],
+    includes = ["include"],
     deps = ["@linux_headers"],
 )

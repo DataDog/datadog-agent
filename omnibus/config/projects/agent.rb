@@ -122,10 +122,10 @@ build_iteration 1
 description 'Datadog Monitoring Agent
  The Datadog Monitoring Agent is a lightweight process that monitors system
  processes and services, and sends information back to your Datadog account.
- .
+
  This package installs and runs the advanced Agent daemon, which queues and
  forwards metrics from your applications as well as system services.
- .
+
  See http://www.datadoghq.com/ for more information
 '
 
@@ -279,15 +279,14 @@ exclude 'bundler\/git'
 exclude "embedded/include/systemd"
 
 if windows_target?
-  FORBIDDEN_SYMBOLS = [
+  FORBIDDEN_MODULES = [
     "github.com/golang/glog"
   ]
 
-  raise_if_forbidden_symbol_found = Proc.new { |symbols|
-    FORBIDDEN_SYMBOLS.each do |fs|
-      count = symbols.scan(fs).count()
-      if count > 0
-        raise ForbiddenSymbolsFoundError.new("#{fs} should not be present in the Agent binary but #{count} was found")
+  raise_if_forbidden_module_found = Proc.new { |build_info|
+    FORBIDDEN_MODULES.each do |m|
+      if build_info.match?(/^\s+dep\s+#{Regexp.escape(m)}\s/)
+        raise ForbiddenSymbolsFoundError.new("#{m} should not be linked in the Agent binary")
       end
     end
   }
@@ -298,6 +297,7 @@ if windows_target?
     "#{install_dir}\\bin\\agent\\process-agent.exe",
     "#{install_dir}\\bin\\agent\\system-probe.exe",
     "#{install_dir}\\bin\\agent\\secret-generic-connector.exe",
+    "#{install_dir}\\bin\\agent\\ddtray.exe",
     "#{install_dir}\\datadog-installer.exe"
   ]
 
@@ -318,8 +318,8 @@ if windows_target?
   }
 
   GO_BINARIES.each do |bin|
-    # Check the exported symbols from the binary
-    inspect_binary(bin, &raise_if_forbidden_symbol_found)
+    # Check the modules linked in the binary
+    inspect_binary(bin, go_command: "version -m", &raise_if_forbidden_module_found)
 
     if fips_mode?
       # Check that CNG symbols are present
@@ -344,6 +344,25 @@ if windows_target?
     windows_symbol_stripping_file "#{install_dir}\\bin\\agent\\par-control.exe"
   end
 
+  OPENSSL_BINARIES = [
+    "#{python_3_embedded}\\DLLs\\libcrypto-3-x64.dll",
+    "#{python_3_embedded}\\DLLs\\libssl-3-x64.dll",
+  ] + (fips_mode? ? [
+    "#{python_3_embedded}\\bin\\openssl.exe",
+    "#{python_3_embedded}\\bin\\libcrypto-3-x64.dll",
+    "#{python_3_embedded}\\bin\\libssl-3-x64.dll",
+    "#{python_3_embedded}\\lib\\engines-3\\capi.dll",
+    "#{python_3_embedded}\\lib\\engines-3\\loader_attic.dll",
+    "#{python_3_embedded}\\lib\\engines-3\\padlock.dll",
+    "#{python_3_embedded}\\lib\\ossl-modules\\fips.dll",
+    "#{python_3_embedded}\\lib\\ossl-modules\\legacy.dll",
+  ] : [])
+
+  # Strip openssl binaries
+  OPENSSL_BINARIES.each do |bin|
+    windows_symbol_stripping_file bin
+  end
+
   if windows_signing_enabled?
     # Sign additional binaries from here.
     # We can't request signing from the respective components/software definitions
@@ -356,15 +375,8 @@ if windows_target?
       "#{python_3_embedded}\\python3.dll",
       "#{python_3_embedded}\\python313.dll",
     ]
-    OPENSSL_BINARIES = [
-      "#{python_3_embedded}\\DLLs\\libcrypto-3-x64.dll",
-      "#{python_3_embedded}\\DLLs\\libssl-3-x64.dll",
-      "#{python_3_embedded}\\bin\\openssl.exe",
-      fips_mode? ? "#{python_3_embedded}\\lib\\ossl-modules\\fips.dll" : nil,
-    ].compact
 
     BINARIES_TO_SIGN = GO_BINARIES + PYTHON_BINARIES + OPENSSL_BINARIES + [
-      "#{install_dir}\\bin\\agent\\ddtray.exe",
       "#{install_dir}\\bin\\agent\\libdatadog-agent-three.dll",
       "#{install_dir}\\bin\\agent\\dd-compile-policy.exe",
       "#{install_dir}\\bin\\agent\\dd-procmgrd.exe",

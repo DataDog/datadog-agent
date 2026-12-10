@@ -3,6 +3,7 @@ $id: https://raw.githubusercontent.com/DataDog/datadog-agent/main/pkg/config/sch
 title: System Probe configuration schema
 description: The schema to validate the system-probe.yaml configuration for the DataDog
   Agent
+type: object
 properties:
   system_probe_config:
     node_type: section
@@ -114,6 +115,7 @@ properties:
         env_vars:
         - DD_SYSTEM_PROBE_BPF_DIR
       btf_output_dir:
+        description: Deprecated and ignored. BTF files are always cached in /var/tmp/datadog-agent/system-probe/btf.
         node_type: setting
         type: string
         default: /var/tmp/datadog-agent/system-probe/btf
@@ -159,6 +161,22 @@ properties:
         node_type: setting
         type: integer
         default: 500
+      core_agent_ipc:
+        node_type: section
+        type: object
+        properties:
+          enabled:
+            node_type: setting
+            type: boolean
+            default: true
+            comment: |-
+              Whether system-probe talks to the core agent over IPC.
+              Set to false when system-probe runs isolated from the core agent and cannot
+              reach it by design (for example inside a microVM, forwarding its events to a
+              system-probe on the host). When false, system-probe uses the noop tagger and
+              the local workloadfilter and hostname instead of their remote counterparts,
+              and does not start remote workloadmeta, configsync, the remote agent registry
+              or the config stream consumer. Read once at startup.
       debug_port:
         node_type: setting
         type: integer
@@ -284,6 +302,7 @@ properties:
         properties:
           api_key:
             node_type: setting
+            sensitive: true
             type: string
             default: ''
             env_vars:
@@ -390,6 +409,9 @@ properties:
         node_type: setting
         type: string
         default: /var/tmp/datadog-agent/system-probe/kernel-headers
+        description: |-
+          Deprecated and ignored. Kernel headers are always downloaded to
+          /var/tmp/datadog-agent/system-probe/kernel-headers.
         env_vars:
         - DD_KERNEL_HEADER_DOWNLOAD_DIR
       log_level:
@@ -599,6 +621,10 @@ properties:
           type: integer
         visibility: public
         description: A list of ports that should be monitored for DNS traffic.
+      allow_kprobe_fallback:
+        node_type: setting
+        type: boolean
+        default: true
       allow_netlink_conntracker_fallback:
         node_type: setting
         type: boolean
@@ -719,6 +745,10 @@ properties:
         default: false
         env_vars:
         - DD_SYSTEM_PROBE_NETWORK_ENABLE_HTTPS_MONITORING
+      enable_netns_container_attribution:
+        node_type: setting
+        type: boolean
+        default: false
       enable_protocol_classification:
         node_type: setting
         type: boolean
@@ -786,6 +816,33 @@ properties:
         node_type: setting
         type: integer
         default: 1024
+      netns_container_attribution_ignored_containers:
+        node_type: setting
+        type: array
+        default:
+        - vault-agent
+        - vault-agent-init
+        - cloud-sql-proxy
+        items:
+          type: string
+      netns_container_attribution_owner_images:
+        node_type: setting
+        type: array
+        default:
+        - ztunnel
+        items:
+          type: string
+      netns_container_attribution_ports:
+        node_type: setting
+        type: array
+        default:
+        - 15008
+        items:
+          type: integer
+      share_conntrack_nat_map:
+        node_type: setting
+        type: boolean
+        default: true
   service_monitoring_config:
     $ref: system-probe-usm.yaml
   ping:
@@ -868,12 +925,12 @@ properties:
 
             - 'gh-[a-zA-Z0-9]+'
 
-          # @param envs_with_value - list of strings - optional - default: ["LD_PRELOAD", "LD_LIBRARY_PATH", "PATH", "HISTSIZE", "HISTFILESIZE", "GLIBC_TUNABLES", "SSH_CLIENT"]
-          # @env DD_EVENT_MONITORING_CONFIG_ENVS_WITH_VALUE - space-separated list of strings - optional - default: 'LD_PRELOAD LD_LIBRARY_PATH PATH HISTSIZE HISTFILESIZE GLIBC_TUNABLES SSH_CLIENT'
-          # @env DD_RUNTIME_SECURITY_CONFIG_ENVS_WITH_VALUE - space-separated list of strings - optional - default: 'LD_PRELOAD LD_LIBRARY_PATH PATH HISTSIZE HISTFILESIZE GLIBC_TUNABLES SSH_CLIENT'
+          # @param envs_with_value - list of strings - optional - default: ["LD_PRELOAD", "LD_LIBRARY_PATH", "PATH", "HISTSIZE", "HISTFILESIZE", "GLIBC_TUNABLES", "SSH_CLIENT", "DD_SERVICE", "OTEL_SERVICE_NAME", "CLAUDECODE", "RUNNER_TRACKING_ID", "npm_lifecycle_event", "npm_package_version", "npm_package_name", "npm_package_integrity", "npm_config_registry"]
+          # @env DD_EVENT_MONITORING_CONFIG_ENVS_WITH_VALUE - space-separated list of strings - optional - default: 'LD_PRELOAD LD_LIBRARY_PATH PATH HISTSIZE HISTFILESIZE GLIBC_TUNABLES SSH_CLIENT DD_SERVICE OTEL_SERVICE_NAME CLAUDECODE RUNNER_TRACKING_ID npm_lifecycle_event npm_package_version npm_package_name npm_package_integrity npm_config_registry'
+          # @env DD_RUNTIME_SECURITY_CONFIG_ENVS_WITH_VALUE - space-separated list of strings - optional - default: 'LD_PRELOAD LD_LIBRARY_PATH PATH HISTSIZE HISTFILESIZE GLIBC_TUNABLES SSH_CLIENT DD_SERVICE OTEL_SERVICE_NAME CLAUDECODE RUNNER_TRACKING_ID npm_lifecycle_event npm_package_version npm_package_name npm_package_integrity npm_config_registry'
           # Define your own list of non-sensitive environment variable names whose value will not be
           # concealed by the runtime security module.
-          # Default: LD_PRELOAD, LD_LIBRARY_PATH, PATH, HISTSIZE, HISTFILESIZE, GLIBC_TUNABLES, OTEL_SERVICE_NAME, DD_SERVICE
+          # Default: LD_PRELOAD, LD_LIBRARY_PATH, PATH, HISTSIZE, HISTFILESIZE, GLIBC_TUNABLES, SSH_CLIENT, DD_SERVICE, OTEL_SERVICE_NAME, CLAUDECODE, RUNNER_TRACKING_ID, npm_lifecycle_event, npm_package_version, npm_package_name, npm_package_integrity, npm_config_registry
 
           envs_with_value:
             - LD_PRELOAD
@@ -881,8 +938,17 @@ properties:
             - PATH
             - HISTSIZE
             - HISTFILESIZE
-            - OTEL_SERVICE_NAME
+            - GLIBC_TUNABLES
+            - SSH_CLIENT
             - DD_SERVICE
+            - OTEL_SERVICE_NAME
+            - CLAUDECODE
+            - RUNNER_TRACKING_ID
+            - npm_lifecycle_event
+            - npm_package_version
+            - npm_package_name
+            - npm_package_integrity
+            - npm_config_registry
       network:
         node_type: section
         type: object
@@ -1040,6 +1106,31 @@ properties:
                 env_vars:
                 - DD_EVENT_MONITORING_CONFIG_NETWORK_SK_LOOKUP_PID_RESOLUTION_ENABLED
                 - DD_RUNTIME_SECURITY_CONFIG_NETWORK_SK_LOOKUP_PID_RESOLUTION_ENABLED
+          tcx:
+            node_type: section
+            type: object
+            properties:
+              enabled:
+                node_type: setting
+                type: boolean
+                default: false
+                env_vars:
+                - DD_EVENT_MONITORING_CONFIG_NETWORK_TCX_ENABLED
+                - DD_RUNTIME_SECURITY_CONFIG_NETWORK_TCX_ENABLED
+                description: |-
+                  Set to true to attach the network classifiers with TCX on kernels that support it.
+                  Ignored on other kernels, where the classifiers are attached as legacy tc filters.
+                  With TCX, the classifier priority and handle settings are ignored.
+              settle_delay:
+                node_type: setting
+                type: string
+                default: 5s
+                env_vars:
+                - DD_EVENT_MONITORING_CONFIG_NETWORK_TCX_SETTLE_DELAY
+                - DD_RUNTIME_SECURITY_CONFIG_NETWORK_TCX_SETTLE_DELAY
+                comment: |-
+                  With TCX, how long a new device of a kind that container runtimes move into another network namespace
+                  is left alone before its classifiers are attached, since TCX links follow moved devices.
       basename_approvers_size:
         node_type: setting
         type: integer
@@ -1148,6 +1239,11 @@ properties:
         - OTEL_SERVICE_NAME
         - CLAUDECODE
         - RUNNER_TRACKING_ID
+        - npm_lifecycle_event
+        - npm_package_version
+        - npm_package_name
+        - npm_package_integrity
+        - npm_config_registry
         env_vars:
         - DD_EVENT_MONITORING_CONFIG_ENVS_WITH_VALUE
         - DD_RUNTIME_SECURITY_CONFIG_ENVS_WITH_VALUE
@@ -1395,7 +1491,12 @@ properties:
       cgroup_reapply_infinitely:
         node_type: setting
         type: boolean
-        default: false
+        default: true
+        description: |-
+          When gpu_monitoring.configure_cgroup_perms is enabled, re-apply the GPU device
+          permissions of the Agent every gpu_monitoring.cgroup_reapply_interval, so that they
+          are restored after the Agent container restarts or systemd reloads its configuration.
+          When false, they are applied at startup and once more after cgroup_reapply_interval.
       cgroup_reapply_interval:
         node_type: setting
         type: string
@@ -1433,6 +1534,15 @@ properties:
         node_type: setting
         type: boolean
         default: true
+      mig_gr_endpoint_enabled:
+        node_type: setting
+        type: boolean
+        default: true
+        visibility: public
+        description: |-
+          Read gpu.gr_engine_active (and its gpu.sm_active alias) of NVIDIA MIG devices
+          through system-probe, which needs CAP_SYS_ADMIN, when the core Agent lacks the
+          MIG config capability needed to read it.
       nvml_lib_path:
         node_type: setting
         type: string
@@ -1832,6 +1942,49 @@ properties:
             node_type: setting
             type: boolean
             default: false
+  oom_kill:
+    node_type: section
+    type: object
+    properties:
+      enabled:
+        node_type: setting
+        type: boolean
+        default: false
+        comment: |
+          Equivalent to system_probe_config.enable_oom_kill; either one enables the OOM Kill
+          probe. When both are set, system_probe_config.enable_oom_kill takes priority.
+      persist_monitoring:
+        node_type: setting
+        type: boolean
+        default: false
+        comment: |
+          Pins the OOM Kill eBPF probe to bpffs so it keeps recording OOM kills while
+          system-probe is down (including when system-probe itself is OOM killed). The next
+          system-probe takes over the pins and reports what was missed.
+      emit_cgroup_memory_stats:
+        node_type: setting
+        type: boolean
+        default: false
+        comment: |
+          Records the memory usage and memory.stat items of the cgroup of a cgroup OOM kill,
+          which the oom_kill check reports as oom_kill.cgroup_memory.* metrics.
+  packet_capture:
+    node_type: section
+    type: object
+    properties:
+      enabled:
+        node_type: setting
+        type: boolean
+        default: false
+      socket:
+        node_type: setting
+        type: string
+        default: ""
+        description: |-
+          Path of an additional unix socket that serves only the packet capture
+          module. Lets a caller such as the Private Action Runner trigger
+          captures without access to the main system-probe socket. Empty means
+          no additional socket.
   privileged_logs:
     node_type: section
     type: object

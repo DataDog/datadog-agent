@@ -11,11 +11,13 @@ import (
 	"context"
 	"io"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/ssh"
 
 	"github.com/DataDog/datadog-agent/pkg/networkconfigmanagement/profile"
 )
@@ -25,7 +27,7 @@ func TestCommand(t *testing.T) {
 		"show version": Ok("Fakesco fOS\n"),
 		"show venison": Fail("bad command", 1),
 	})
-	client := MustConnect(t, srv)
+	conn := connectTestConn(t, srv)
 
 	for _, tc := range []struct {
 		name      string
@@ -75,10 +77,10 @@ func TestCommand(t *testing.T) {
 				Reject:  []*regexp.Regexp{regexp.MustCompile("Realco")},
 			},
 		},
-		expectErr: `Process exited with status 1: "bad command"`,
+		expectErr: `Process exited with status 1`,
 	}} {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := ExecuteCommand(context.Background(), client, tc.cmd)
+			result, err := ExecuteCommand(t.Context(), conn, tc.cmd)
 			if tc.expectErr != "" {
 				assert.Error(t, err)
 				assert.ErrorContains(t, result.FormattedError(), tc.expectErr)
@@ -100,7 +102,7 @@ func TestSCPCommand(t *testing.T) {
 		expectErr string
 	}{{
 		name: "unchecked_command",
-		op: func(shell *ShellContext) uint32 {
+		op: func(_ string, shell *ShellContext) uint32 {
 			shell.stdout.Write([]byte{0, 0})
 			// wait for the other end to *finish* writing so we don't close stdin early
 			io.Copy(io.Discard, shell.stdin)
@@ -109,7 +111,7 @@ func TestSCPCommand(t *testing.T) {
 		expected: "",
 	}, {
 		name: "failing_from_stdout",
-		op: func(shell *ShellContext) uint32 {
+		op: func(_ string, shell *ShellContext) uint32 {
 			io.WriteString(shell.stdout, "\x01permission denied")
 			shell.stdin.ReadByte()
 			return 1
@@ -117,20 +119,20 @@ func TestSCPCommand(t *testing.T) {
 		expectErr: "permission denied",
 	}, {
 		name: "failing_from_stderr",
-		op: func(shell *ShellContext) uint32 {
+		op: func(_ string, shell *ShellContext) uint32 {
 			io.WriteString(shell.stderr, "Unknown command: scp")
 			return 0
 		},
 		expectErr: "Unknown command: scp",
 	}, {
 		name: "failing_without_feedback",
-		op: func(_ *ShellContext) uint32 {
+		op: func(_ string, _ *ShellContext) uint32 {
 			return 0
 		},
 		expectErr: "unexpected EOF",
 	}, {
 		name: "validate_response",
-		op: func(shell *ShellContext) uint32 {
+		op: func(_ string, shell *ShellContext) uint32 {
 			io.WriteString(shell.stdout, "\x00\x00returning feedback")
 			// wait for the other end to *finish* writing so we don't close shell.stdin early
 			io.Copy(io.Discard, shell.stdin)
@@ -144,7 +146,7 @@ func TestSCPCommand(t *testing.T) {
 		expected: "returning feedback",
 	}, {
 		name: "invalid_response",
-		op: func(shell *ShellContext) uint32 {
+		op: func(_ string, shell *ShellContext) uint32 {
 			io.WriteString(shell.stdout, "\x00\x00incorrect response")
 			// wait for the other end to *finish* writing so we don't close shell.stdin early
 			io.Copy(io.Discard, shell.stdin)
@@ -165,7 +167,7 @@ func TestSCPCommand(t *testing.T) {
 				Filepath:      "/mnt/flash/backup.txt",
 				Validator:     tc.validator,
 			}
-			response, err := ExecuteSCP(context.Background(), client, cmd, "this is the data")
+			response, err := ExecuteSCP(t.Context(), client, cmd, "this is the data")
 			if tc.expectErr != "" {
 				assert.ErrorContains(t, err, tc.expectErr)
 			} else {
@@ -177,9 +179,13 @@ func TestSCPCommand(t *testing.T) {
 }
 
 func TestSCPCommand_Timeout(t *testing.T) {
-	srv := StartFakeSSHServerWithFunc(t, func(sc *ShellContext) uint32 {
+	// The handler holds the session open until the test is done, so only ctx
+	// can end the copy. The deferred close runs before the server's cleanup.
+	done := make(chan struct{})
+	defer close(done)
+	srv := StartFakeSSHServerWithFunc(t, func(_ string, sc *ShellContext) uint32 {
 		io.WriteString(sc.stdout, "\x01some random data but it never closes")
-		time.Sleep(time.Second * 10)
+		<-done
 		return 0
 	})
 	client := MustConnect(t, srv)
@@ -197,12 +203,12 @@ func TestPagerCommand(t *testing.T) {
 	srv := StartFakeSSHServer(t, map[string]FakeResponse{
 		"terminal pager 0":           Ok(""),
 		"more system:running-config": Ok(config),
-	})
-	client := MustConnect(t, srv)
+	}, WithPrompt("fw01# "), WithEcho())
+	conn := connectASAConn(t, srv)
 
 	cmd := &profile.PlainCommand{
-		Command:       "more system:running-config",
-		SetupCommands: []string{"terminal pager 0"},
+		Command:     "more system:running-config",
+		Interactive: true,
 		Validator: profile.Validator{
 			Require: []*regexp.Regexp{
 				regexp.MustCompile(`ASA Version \d+\.\d+\(\d+\)`),
@@ -213,34 +219,361 @@ func TestPagerCommand(t *testing.T) {
 		},
 	}
 
-	result, err := ExecuteCommand(context.Background(), client, cmd)
+	result, err := ExecuteCommand(t.Context(), conn, cmd)
 	require.NoError(t, err)
 	assert.Empty(t, result.Error)
 	assert.Equal(t, config, result.Output)
-	assert.Equal(t, []string{"terminal pager 0\nmore system:running-config"}, srv.Received())
+	assert.Equal(t, []string{"terminal pager 0", "more system:running-config", "exit"}, srv.Received())
 }
 
-func TestPagerCommand_MoreMarkerRejected(t *testing.T) {
-	truncated := "ASA Version 9.24(1)\nhostname FW01\n <--- More --->"
-	srv := StartFakeSSHServer(t, map[string]FakeResponse{
-		"terminal pager 0":           Ok(""),
-		"more system:running-config": Ok(truncated),
-	})
-	client := MustConnect(t, srv)
+func TestPagerCommand_SetupAppliesToMainCommand(t *testing.T) {
+	config := "ASA Version 9.24(1)\n: Saved\nhostname FW01\ninterface G0/0\n: end\n"
+	srv := StartFakeSSHServerWithFactory(t, FakeASA(config, 2),
+		WithBanner("User datadog logged in to cml-asav\n"),
+		WithPrompt("cml-asav# "),
+		WithEcho(),
+	)
+	conn := connectASAConn(t, srv)
 
 	cmd := &profile.PlainCommand{
-		Command:       "more system:running-config",
-		SetupCommands: []string{"terminal pager 0"},
+		Command:     "more system:running-config",
+		Interactive: true,
 		Validator: profile.Validator{
-			Require: []*regexp.Regexp{
-				regexp.MustCompile(`ASA Version \d+\.\d+\(\d+\)`),
-			},
-			Reject: []*regexp.Regexp{
-				regexp.MustCompile(`(?i)(<---\s*More\s*--->|--More--)`),
-			},
+			Require: []*regexp.Regexp{regexp.MustCompile(`ASA Version \d+\.\d+\(\d+\)`)},
+			Reject:  []*regexp.Regexp{regexp.MustCompile(`(?i)(<---\s*More\s*--->|--More--)`)},
 		},
 	}
 
-	_, err := ExecuteCommand(context.Background(), client, cmd)
-	assert.ErrorContains(t, err, "matches failure regex")
+	result, err := ExecuteCommand(t.Context(), conn, cmd)
+	require.NoError(t, err)
+	assert.Equal(t, config, result.Output)
+	assert.NotContains(t, result.Output, "<--- More --->")
+	assert.NotContains(t, result.Output, "logged in", "banner must not land in the config")
+	assert.NotContains(t, result.Output, "terminal pager 0", "setup echo must not land in the config")
+}
+
+func TestPagerCommand_SeparateSessionsTruncate(t *testing.T) {
+	config := "ASA Version 9.24(1)\n: Saved\nhostname FW01\n: end\n"
+	srv := StartFakeSSHServerWithFactory(t, FakeASA(config, 2))
+	conn := connectTestConn(t, srv)
+
+	pager := &profile.PlainCommand{Command: "terminal pager 0"}
+	_, err := ExecuteCommand(t.Context(), conn, pager)
+	require.NoError(t, err)
+
+	running := &profile.PlainCommand{Command: "more system:running-config"}
+	result, err := ExecuteCommand(t.Context(), conn, running)
+	require.NoError(t, err)
+	assert.Contains(t, result.Output, "<--- More --->")
+}
+
+// TestPagerCommand_ClosedContext checks that a command whose prompt never
+// comes fails with the ctx error. Whether the partial output is kept depends
+// on how much of it the client has received when ctx ends, which only the
+// shell can observe; TestShell_ReadUntilCanceledRetainsOutput covers that.
+func TestPagerCommand_ClosedContext(t *testing.T) {
+	// The handler never prints the closing prompt while the test runs, so only
+	// ctx can end the read. The deferred close runs before the server's cleanup.
+	done := make(chan struct{})
+	defer close(done)
+	ctx, cancel := context.WithCancel(t.Context())
+	srv := StartFakeSSHServerWithFunc(t, func(cmd string, sc *ShellContext) uint32 {
+		if cmd == "terminal pager 0" {
+			return 0
+		}
+		io.WriteString(sc.stdout, "some output")
+		cancel()
+		<-done
+		return 0
+	}, WithPrompt("fw01# "), WithEcho())
+	conn := connectASAConn(t, srv)
+
+	cmd := &profile.PlainCommand{
+		Command:     "more system:running-config",
+		Interactive: true,
+	}
+	result, err := ExecuteCommand(ctx, conn, cmd)
+	require.NotNil(t, result)
+	assert.Equal(t, cmd.Command, result.CommandStr)
+	assert.ErrorContains(t, err, "context canceled")
+}
+
+// TestPagerCommand_ReconnectRerunsSetup ensures that when the connection is
+// replaced mid-collection, the setup commands are re-applied on the new
+// connection rather than being stranded on the old one.
+func TestPagerCommand_ReconnectRerunsSetup(t *testing.T) {
+	srv := StartFakeSSHServer(t, map[string]FakeResponse{
+		"terminal pager 0":           Ok(""),
+		"more system:running-config": Ok("from-srv1\n"),
+	}, WithPrompt("fw01# "), WithEcho())
+	config, err := srv.MakeConfig(MakeKnownHostsFile(t, srv))
+	require.NoError(t, err)
+	reconnect := func() (*ssh.Client, error) {
+		return ssh.Dial("tcp", srv.Addr(), config)
+	}
+
+	r, err := NewRetryingSSHClient(reconnect)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = r.Close() })
+
+	// Kill the first connection so the initial attempt fails transiently and
+	// Pinned must reconnect.
+	srv.Stop()
+	_ = r.Client.Wait()
+
+	// The reconnect lands on a fresh server: the pager setup must be re-applied
+	// here, on the same connection that serves the config.
+	srv = StartFakeSSHServer(t, map[string]FakeResponse{
+		"terminal pager 0":           Ok(""),
+		"more system:running-config": Ok("from-srv2\n"),
+	}, WithPrompt("fw01# "), WithEcho())
+	config, err = srv.MakeConfig(MakeKnownHostsFile(t, srv))
+	require.NoError(t, err)
+
+	cmd := &profile.PlainCommand{
+		Command:     "more system:running-config",
+		Interactive: true,
+	}
+
+	result, err := ExecuteCommand(t.Context(), &SSHConnection{client: r, ipAddress: srv.Host(), prof: asaProfile}, cmd)
+	require.NoError(t, err)
+	assert.Equal(t, "from-srv2\n", result.Output)
+	assert.Equal(t, []string{"terminal pager 0", "more system:running-config", "exit"}, srv.Received())
+}
+
+func TestPagerCommand_EagerEcho(t *testing.T) {
+	config := "ASA Version 9.24(1)\n: Saved\nhostname FW01\ninterface G0/0\n: end\n"
+	srv := StartFakeSSHServerWithFactory(t, FakeASA(config, 2),
+		WithBanner("User datadog logged in to cml-asav\n"),
+		WithPrompt("cml-asav# "),
+		WithEagerEcho(),
+	)
+	conn := connectASAConn(t, srv)
+
+	cmd := &profile.PlainCommand{
+		Command:     "more system:running-config",
+		Interactive: true,
+		Validator: profile.Validator{
+			Require: []*regexp.Regexp{regexp.MustCompile(`ASA Version \d+\.\d+\(\d+\)`)},
+			Reject:  []*regexp.Regexp{regexp.MustCompile(`(?i)(<---\s*More\s*--->|--More--)`)},
+		},
+	}
+
+	result, err := ExecuteCommand(t.Context(), conn, cmd)
+	require.NoError(t, err)
+	assert.Equal(t, config, result.Output)
+	assert.NotContains(t, result.Output, "exit", "the session-end echo must not reach the capture")
+	assert.Equal(t, []string{"terminal pager 0", "more system:running-config", "exit"}, srv.Received())
+}
+
+var asaProfile = &profile.NCMProfile{Name: profile.ProfileCiscoASA}
+
+func connectASAConn(t *testing.T, srv *FakeSSHServer) *SSHConnection {
+	t.Helper()
+	conn := connectTestConn(t, srv)
+	conn.SetProfile(asaProfile)
+	return conn
+}
+
+func TestInteractiveCommand_NoDialectForProfile(t *testing.T) {
+	srv := StartFakeSSHServer(t, map[string]FakeResponse{
+		"show running-config": Ok("hostname sw01\n"),
+	}, WithPrompt("sw01# "), WithEcho())
+	conn := connectTestConn(t, srv)
+	conn.SetProfile(&profile.NCMProfile{Name: profile.ProfileEOS})
+
+	cmd := &profile.PlainCommand{Command: "show running-config", Interactive: true}
+	_, err := ExecuteCommand(t.Context(), conn, cmd)
+	assert.ErrorContains(t, err, `no interactive shell defined for profile "eos"`)
+	assert.Empty(t, srv.Received(), "nothing should be sent without a dialect")
+}
+
+func TestInteractiveCommand_NoProfile(t *testing.T) {
+	srv := StartFakeSSHServer(t, map[string]FakeResponse{}, WithPrompt("fw01# "), WithEcho())
+	conn := connectTestConn(t, srv)
+
+	cmd := &profile.PlainCommand{Command: "more system:running-config", Interactive: true}
+	_, err := ExecuteCommand(t.Context(), conn, cmd)
+	assert.ErrorContains(t, err, "no device type provided")
+}
+
+func TestPagerCommand_RejectedSetupFails(t *testing.T) {
+	srv := StartFakeSSHServer(t, map[string]FakeResponse{
+		"terminal pager 0":           Fail("ERROR: % Invalid input detected at '^' marker.\n", 1),
+		"more system:running-config": Ok("ASA Version 9.24(1)\n"),
+	}, WithPrompt("fw01# "), WithEcho())
+	conn := connectASAConn(t, srv)
+
+	cmd := &profile.PlainCommand{Command: "more system:running-config", Interactive: true}
+	_, err := ExecuteCommand(t.Context(), conn, cmd)
+	assert.ErrorContains(t, err, `running "terminal pager 0": ERROR: % Invalid input`)
+	assert.Equal(t, []string{"terminal pager 0"}, srv.Received())
+}
+
+func TestPagerCommand_RejectedCommandFails(t *testing.T) {
+	srv := StartFakeSSHServerWithFactory(t, FakeASA("ASA Version 9.24(1)\n", 0),
+		WithPrompt("fw01# "), WithEcho())
+	conn := connectASAConn(t, srv)
+
+	cmd := &profile.PlainCommand{Command: "show venison", Interactive: true}
+	result, err := ExecuteCommand(t.Context(), conn, cmd)
+	assert.ErrorContains(t, err, "ERROR: % Invalid input")
+	require.NotNil(t, result)
+	assert.Contains(t, result.Error, "ERROR: % Invalid input")
+}
+
+func TestPagerCommand_ShellClosesBeforePrompt(t *testing.T) {
+	srv := StartFakeSSHServerWithFactory(t, func(*ShellContext) ShellFunc {
+		return func(command string, shell *ShellContext) uint32 {
+			if strings.TrimSpace(command) == "more system:running-config" {
+				// Hang up partway through the config, before the next prompt.
+				_, _ = io.WriteString(shell.stdout, "ASA Version 9.24(1)\nhostname FW01\n")
+				_ = shell.stdout.(io.Closer).Close()
+			}
+			return 0
+		}
+	}, WithPrompt("fw01# "), WithEcho())
+	conn := connectASAConn(t, srv)
+
+	cmd := &profile.PlainCommand{
+		Command:     "more system:running-config",
+		Interactive: true,
+		Validator: profile.Validator{
+			Require: []*regexp.Regexp{regexp.MustCompile(`ASA Version \d+\.\d+\(\d+\)`)},
+		},
+	}
+	result, err := ExecuteCommand(t.Context(), conn, cmd)
+	assert.ErrorContains(t, err, `no cisco-asa prompt after "more system:running-config", output may be incomplete`)
+	require.NotNil(t, result)
+	assert.Equal(t, "ASA Version 9.24(1)\nhostname FW01\n", result.Output)
+}
+
+var panOSProfile = &profile.NCMProfile{Name: profile.ProfilePanOS}
+
+func startFakePanOS(t *testing.T, outputs map[string]FakeResponse) (*FakeSSHServer, *SSHConnection) {
+	t.Helper()
+	srv := StartFakeSSHServer(t, outputs,
+		// What PAN-OS also returns, alone, to an exec request.
+		WithBanner("\n\n\nNumber of failed attempts since last successful login: 0\n\n\n\n"),
+		WithPrompt("admin@PA-440(passive)> "),
+		WithEcho())
+	conn := connectTestConn(t, srv)
+	conn.SetProfile(panOSProfile)
+	return srv, conn
+}
+
+func TestPanOSCommand(t *testing.T) {
+	for name, config := range map[string]string{
+		"xml":   "<config version=\"11.1.0\">\n  <mgt-config/>\n</config>\n",
+		"curly": "config {\n  mgt-config {\n  }\n}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, conn := startFakePanOS(t, map[string]FakeResponse{
+				"set cli pager off":   Ok(""),
+				"show config running": Ok(config),
+			})
+			cmd := profile.MkCommand("show config running",
+				profile.Expect(`(?s)<config.*</config>|(?m)^config \{`), profile.InShell())
+
+			result, err := ExecuteCommand(t.Context(), conn, cmd)
+			require.NoError(t, err)
+			assert.Equal(t, config, result.Output)
+			assert.Equal(t, []string{"set cli pager off", "show config running", "exit"}, srv.Received())
+		})
+	}
+}
+
+func TestPanOSCommand_InvalidSyntaxFails(t *testing.T) {
+	_, conn := startFakePanOS(t, map[string]FakeResponse{
+		"set cli pager off":             Ok(""),
+		"show config effective-running": Ok("Invalid syntax.\n"),
+	})
+	cmd := profile.MkCommand("show config effective-running", profile.Expect(`<config`), profile.InShell())
+
+	_, err := ExecuteCommand(t.Context(), conn, cmd)
+	assert.ErrorContains(t, err, "Invalid syntax.")
+}
+
+func TestPanOSProfile_VerifyAndRunning(t *testing.T) {
+	srv, conn := startFakePanOS(t, map[string]FakeResponse{
+		"set cli pager off":   Ok(""),
+		"show system info":    Ok("hostname: PA-440\nmodel: PA-440\n"),
+		"show config running": Ok("config {\n}\n"),
+	})
+	profs, err := profile.GetProfileMap()
+	require.NoError(t, err)
+	conn.SetProfile(profs[profile.ProfilePanOS])
+
+	require.NoError(t, conn.Verify(t.Context()))
+	result, err := conn.RetrieveRunningConfig(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "config {\n}\n", result.Output)
+	assert.Contains(t, srv.Received(), "show config running")
+}
+
+func setInteractiveTimeouts(t *testing.T, login, command time.Duration) {
+	oldLogin, oldCommand := interactiveLoginTimeout, interactiveCommandTimeout
+	interactiveLoginTimeout, interactiveCommandTimeout = login, command
+	t.Cleanup(func() { interactiveLoginTimeout, interactiveCommandTimeout = oldLogin, oldCommand })
+}
+
+func TestInteractiveCommand_StallKeepsPartialOutputOutOfError(t *testing.T) {
+	setInteractiveTimeouts(t, time.Second, 200*time.Millisecond)
+	// The device prints part of the config, including a secret, then stalls.
+	done := make(chan struct{})
+	srv := StartFakeSSHServerWithFunc(t, func(cmd string, sc *ShellContext) uint32 {
+		if cmd == "show config running" {
+			_, _ = io.WriteString(sc.stdout, "config {\n  phash $5$abc$secret;\n")
+			<-done
+		}
+		return 0
+	}, WithPrompt("admin@PA-440> "), WithEcho())
+	// Registered after the server, so it runs first and unblocks the handler.
+	t.Cleanup(func() { close(done) })
+	conn := connectTestConn(t, srv)
+	conn.SetProfile(panOSProfile)
+
+	cmd := profile.MkCommand("show config running", profile.InShell())
+	start := time.Now()
+	result, err := ExecuteCommand(t.Context(), conn, cmd)
+	assert.Less(t, time.Since(start), 5*time.Second)
+	require.ErrorContains(t, err, `no pan-os prompt after "show config running"`)
+	assert.ErrorContains(t, err, "bytes received")
+	assert.NotContains(t, err.Error(), "secret")
+	require.NotNil(t, result)
+	assert.Contains(t, result.Output, "phash", "the partial output is still in the result")
+}
+
+func TestInteractiveCommand_ShellSetupStalls(t *testing.T) {
+	setInteractiveTimeouts(t, 200*time.Millisecond, time.Second)
+	// The server accepts the connection but never answers the shell request.
+	release := make(chan struct{})
+	srv := StartFakeSSHServer(t, map[string]FakeResponse{}, WithPrompt("admin@PA-440> "),
+		WithRequestHook(func(reqType string) {
+			if reqType == "shell" {
+				<-release
+			}
+		}))
+	t.Cleanup(func() { close(release) })
+	conn := connectTestConn(t, srv)
+	conn.SetProfile(panOSProfile)
+
+	start := time.Now()
+	_, err := ExecuteCommand(t.Context(), conn, profile.MkCommand("show system info", profile.InShell()))
+	require.Error(t, err)
+	assert.Less(t, time.Since(start), 5*time.Second)
+}
+
+func TestInteractiveCommand_WrongDialectTimesOut(t *testing.T) {
+	setInteractiveTimeouts(t, 200*time.Millisecond, time.Second)
+	// Testing the pan-os profile against a device with a different prompt.
+	srv := StartFakeSSHServer(t, map[string]FakeResponse{}, WithPrompt("R1#"), WithEcho())
+	conn := connectTestConn(t, srv)
+	conn.SetProfile(panOSProfile)
+
+	start := time.Now()
+	_, err := ExecuteCommand(t.Context(), conn, profile.MkCommand("show system info", profile.InShell()))
+	assert.ErrorContains(t, err, "waiting for pan-os prompt")
+	assert.Less(t, time.Since(start), 5*time.Second)
+	assert.Empty(t, srv.Received())
 }

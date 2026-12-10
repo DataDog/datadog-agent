@@ -7,6 +7,7 @@ package agenttelemetryimpl
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -345,8 +346,8 @@ agent_telemetry:
 		atel = createAtel(cfg, log, makeTelMock(t), &senderMock{}, &runnerMock{})
 	})
 	require.NotNil(t, atel)
-	require.NotNil(t, atel.errLogsCh)
-	assert.Equal(t, defaultErrortrackingBufferSize, cap(atel.errLogsCh))
+	require.NotNil(t, testQueue(atel))
+	assert.Equal(t, defaultErrortrackingBufferSize, cap(testQueue(atel)))
 }
 
 func TestCreateAtel_NegativeErrortrackingValuesFallbackToSafeDefaults(t *testing.T) {
@@ -392,8 +393,8 @@ agent_telemetry:
     shutdown_drain_timeout_seconds: 0
 `, &senderMock{}, nil, runner)
 
-	require.NotNil(t, atel.errLogsCh)
-	assert.Equal(t, 0, cap(atel.errLogsCh))
+	require.NotNil(t, testQueue(atel))
+	assert.Equal(t, 0, cap(testQueue(atel)))
 	assert.Equal(t, time.Duration(0), atel.errLogsFlushInterval)
 	assert.Equal(t, time.Duration(0), atel.errLogsStartupJitter)
 	assert.Equal(t, time.Duration(0), atel.shutdownDrainTimeout)
@@ -694,9 +695,9 @@ func TestRun(t *testing.T) {
 
 	a.start()
 
-	// Default configuration has 7 jobs with different schedules:
+	// Default configuration has 8 jobs with different schedules:
 	fmt.Println(r.(*runnerMock).jobs)
-	assert.Equal(t, 7, len(r.(*runnerMock).jobs))
+	assert.Equal(t, 8, len(r.(*runnerMock).jobs))
 
 	// Verify we have the expected number of profiles across all jobs
 	totalProfiles := 0
@@ -704,10 +705,10 @@ func TestRun(t *testing.T) {
 		totalProfiles += len(job.profiles)
 	}
 	fmt.Println(totalProfiles)
-	// Default config has 22 profiles total (checks, logs-and-metrics, database, synthetics, connectivity, csi-driver, agent-performance, service-discovery, runtime-started, runtime-running, hostname, rtloader, otlp, procmgr, trace-agent, gpu, cluster-agent, injector, ebpf, autodiscovery-discovery-probe, data-plane-preflight-mode, troubleshooting).
+	// Default config has 25 profiles total (par-phone-home, checks, logs-and-metrics, intake-routing, database, synthetics, connectivity, forwarder_stats, csi-driver, agent-performance, service-discovery, runtime-started, runtime-running, hostname, rtloader, otlp, procmgr, gpu, cluster-agent, injector, ebpf, autodiscovery-discovery-probe, data-plane-preflight-mode, config-schema, troubleshooting).
 	// troubleshooting is scheduled like any other profile; it is skipped at
 	// collection time while its remote flag is off.
-	assert.Equal(t, 22, totalProfiles)
+	assert.Equal(t, 25, totalProfiles)
 }
 
 func TestReportMetricBasic(t *testing.T) {
@@ -885,18 +886,23 @@ func TestNoTagSpecifiedAggregationHistogram(t *testing.T) {
 }
 
 func TestMandatoryEmitterLocalFlavor(t *testing.T) {
+	const clcRunnerYAML = "clc_runner_enabled: true\nconfig_providers:\n  - name: clusterchecks\n"
 	for _, testCase := range []struct {
 		name   string
 		flavor string
+		extra  string
 		want   string
 	}{
 		{name: "normalizes underscores", flavor: "trace_agent", want: "trace-agent"},
 		{name: "falls back for empty flavor", flavor: "", want: "agent"},
+		{name: "cluster check runner", flavor: "agent", extra: clcRunnerYAML, want: "cluster-checks-runner"},
+		{name: "clc_runner_enabled without clusterchecks provider", flavor: "agent", extra: "clc_runner_enabled: true\n", want: "agent"},
+		{name: "clc config ignored for other flavors", flavor: "trace_agent", extra: clcRunnerYAML, want: "trace-agent"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			flavor.SetTestFlavor(t, testCase.flavor)
 			provides := NewComponent(Requires{
-				Config: configmock.NewFromYAML(t, "agent_telemetry:\n  enabled: false"),
+				Config: configmock.NewFromYAML(t, "agent_telemetry:\n  enabled: false\n"+testCase.extra),
 				Log:    makeLogMock(t),
 			})
 			a := provides.Comp.(*atel)
@@ -2936,6 +2942,8 @@ func TestDefaultProfilesExportGPUMetrics(t *testing.T) {
 		}
 	}
 
+	deviceTotal := tel.NewGauge("gpu", "device_total", append([]string{"gpu_sharing_mode"}, collectorTags[1:]...), "")
+	deviceTotal.Set(2, append([]string{"time-slicing"}, withDevice()...)...)
 	created := tel.NewCounter("gpu__collectors", "created", append([]string{"status"}, collectorTags...), "")
 	created.Add(2, withDevice("error", "device_events")...)
 	created.Add(3, withDevice("success", "stateless")...)
@@ -2968,6 +2976,16 @@ func TestDefaultProfilesExportGPUMetrics(t *testing.T) {
 		delete(labels, emitterTagName)
 		return labels
 	}
+
+	deviceMetrics := sent["gpu.device_total"]
+	require.Len(t, deviceMetrics, 1)
+	deviceLabels := expectedCollectorLabels("")
+	delete(deviceLabels, "collector")
+	deviceLabels["gpu_nvlink_capable"] = "true"
+	deviceLabels["gpu_nvlink_version"] = "4"
+	deviceLabels["gpu_sharing_mode"] = "time-slicing"
+	assert.Equal(t, deviceLabels, labelsWithoutEmitter(deviceMetrics[0]))
+	assert.Equal(t, 2.0, deviceMetrics[0].GetGauge().GetValue())
 
 	createdMetrics := sent["gpu.collectors__created"]
 	require.Len(t, createdMetrics, 2, "unsupported and disabled statuses must be excluded")
@@ -3023,6 +3041,7 @@ func TestDefaultProfilesDoNotListMandatoryEmitter(t *testing.T) {
 		preserveTags   []string
 		aggregateTotal bool
 	}{
+		{name: "gpu.device_total", preserveTags: []string{"gpu_device", "gpu_virtualization_mode", "gpu_architecture", "gpu_slicing_mode", "gpu_nvlink_capable", "gpu_nvlink_version", "gpu_driver_version", "gpu_sharing_mode"}},
 		{name: "dogstatsd.udp_packets_bytes"},
 		{name: "dogstatsd.uds_packets_bytes"},
 		{name: "dogstatsd_client.bytes_sent", preserveTags: []string{"client", "client_transport"}},
@@ -3048,19 +3067,123 @@ func TestDefaultProfilesDoNotListMandatoryEmitter(t *testing.T) {
 	}
 }
 
-func TestInstrumentationControllerMetricsInClusterAgentProfile(t *testing.T) {
+func TestHealthPlatformMetricsInChecksProfile(t *testing.T) {
 	cfg, err := parseConfig(configmock.NewFromYAML(t, defaultProfiles))
 	require.NoError(t, err)
 
 	var profile *Profile
 	for _, candidate := range cfg.Profiles {
-		if candidate.Name == "cluster-agent" {
+		if candidate.Name == "checks" {
 			profile = candidate
 			break
 		}
 	}
 	require.NotNil(t, profile)
 	require.NotNil(t, profile.Metric)
+	metrics := make(map[string][]string, len(profile.Metric.Metrics))
+	for _, metric := range profile.Metric.Metrics {
+		metrics[metric.Name] = metric.PreserveTags
+	}
+	for name, tags := range map[string][]string{
+		"health_platform.active_issues": {"issue_type", "severity"},
+	} {
+		require.Contains(t, metrics, name)
+		assert.ElementsMatch(t, tags, metrics[name], name)
+	}
+	require.NotNil(t, profile.Schedule)
+	assert.EqualValues(t, 900, profile.Schedule.Period)
+}
+
+func TestDefaultProfilesExportHealthPlatformMetrics(t *testing.T) {
+	tel := makeTelMock(t)
+	tel.NewGauge("health_platform", "active_issues", []string{"issue_type", "severity"}, "").Set(2, "test_issue", "ISSUE_SEVERITY_HIGH")
+	// Register the removed counters with nonzero values: the profile must still
+	// export only active_issues, so this fails if they are re-added to the profile.
+	tel.NewCounter("health_platform", "reports_sent", []string{"status", "error_type"}, "").Inc("error", "http_4xx")
+	tel.NewCounter("health_platform", "issues_resolved", []string{"issue_type"}, "").Inc("test_issue")
+	tel.NewCounter("health_platform", "issues_detected", []string{"issue_type", "severity"}, "").Inc("test_issue", "critical")
+
+	sender := &senderMock{}
+	runner := newRunnerMock()
+	a := getTestAtel(t, tel, getCommonYAMLConfig(true, ""), sender, nil, runner)
+	require.True(t, a.enabled)
+	a.start()
+	runner.(*runnerMock).run()
+
+	require.Len(t, sender.sentMetrics, 1)
+	for _, payload := range sender.sentMetrics {
+		require.Len(t, payload.metrics, 1, payload.name)
+		metric := payload.metrics[0]
+		labels := map[string]string{"issue_type": "test_issue", "emitter": "agent"}
+		switch payload.name {
+		case "health_platform.active_issues":
+			assert.Equal(t, 2.0, metric.GetGauge().GetValue())
+			labels = map[string]string{"issue_type": "test_issue", "severity": "ISSUE_SEVERITY_HIGH", "emitter": "agent"}
+		default:
+			t.Fatalf("unexpected metric: %s", payload.name)
+		}
+		assert.Equal(t, labels, metricLabels(metric), payload.name)
+	}
+}
+
+func TestDefaultProfilesExportAppsecInjectorEnabledGauge(t *testing.T) {
+	tel := makeTelMock(t)
+	tel.NewGauge("appsec_injector", "enabled", []string{"proxy_type", "mode"}, "").Set(1, "envoy-gateway", "sidecar")
+
+	sender := &senderMock{}
+	runner := newRunnerMock()
+	a := getTestAtel(t, tel, getCommonYAMLConfig(true, ""), sender, nil, runner)
+	require.True(t, a.enabled)
+	a.start()
+	runner.(*runnerMock).run()
+
+	require.Len(t, sender.sentMetrics, 1)
+	require.Equal(t, "appsec_injector.enabled", sender.sentMetrics[0].name)
+	require.Len(t, sender.sentMetrics[0].metrics, 1)
+	metric := sender.sentMetrics[0].metrics[0]
+	assert.Equal(t, 1.0, metric.GetGauge().GetValue())
+	assert.Equal(t, map[string]string{"proxy_type": "envoy-gateway", "mode": "sidecar", "emitter": "agent"}, metricLabels(metric))
+}
+
+func TestDefaultProfilesExportAppsecInjectorWatchedChangesReasons(t *testing.T) {
+	tel := makeTelMock(t)
+	counter := tel.NewCounter("appsec_injector", "watched_changes", []string{"proxy_type", "operation", "success", "reason"}, "")
+	counter.Inc("envoy-gateway", "added", "false", "Forbidden")
+	counter.Add(2, "envoy-gateway", "added", "false", "Invalid")
+
+	sender := &senderMock{}
+	runner := newRunnerMock()
+	a := getTestAtel(t, tel, getCommonYAMLConfig(true, ""), sender, nil, runner)
+	require.True(t, a.enabled)
+	a.start()
+	runner.(*runnerMock).run()
+
+	require.Len(t, sender.sentMetrics, 1)
+	require.Equal(t, "appsec_injector.watched_changes", sender.sentMetrics[0].name)
+	byReason := map[string]float64{}
+	for _, metric := range sender.sentMetrics[0].metrics {
+		labels := metricLabels(metric)
+		assert.Equal(t, map[string]string{"proxy_type": "envoy-gateway", "operation": "added", "success": "false", "reason": labels["reason"], "emitter": "agent"}, labels)
+		byReason[labels["reason"]] = metric.GetCounter().GetValue()
+	}
+	assert.Equal(t, map[string]float64{"Forbidden": 1, "Invalid": 2}, byReason)
+}
+
+func TestInstrumentationControllerMetricsInClusterAgentProfile(t *testing.T) {
+	cfg, err := parseConfig(configmock.NewFromYAML(t, defaultProfiles))
+	require.NoError(t, err)
+
+	var profile *Profile
+	for _, candidate := range cfg.Profiles {
+		assert.NotEqual(t, "datadog-instrumentation", candidate.Name)
+		if candidate.Name == "cluster-agent" {
+			profile = candidate
+		}
+	}
+	require.NotNil(t, profile)
+	require.NotNil(t, profile.Metric)
+	require.NotNil(t, profile.Metric.Exclude.ZeroMetric)
+	assert.True(t, *profile.Metric.Exclude.ZeroMetric)
 
 	metrics := make(map[string][]string, len(profile.Metric.Metrics))
 	for _, metric := range profile.Metric.Metrics {
@@ -3068,7 +3191,32 @@ func TestInstrumentationControllerMetricsInClusterAgentProfile(t *testing.T) {
 	}
 
 	assert.Contains(t, metrics, "instrumentation_controller.resources")
-	assert.ElementsMatch(t, []string{"section", "status"}, metrics["instrumentation_controller.reconciliations"])
+	assert.ElementsMatch(t, []string{"section"}, metrics["instrumentation_controller.section_resources"])
+	assert.NotContains(t, metrics, "instrumentation_controller.reconciliations")
+}
+
+func TestAgentPerformanceProfilePreservesContainerTags(t *testing.T) {
+	cfg := configmock.NewFromYAML(t, defaultProfiles)
+	atCfg, err := parseConfig(cfg)
+	require.NoError(t, err)
+
+	for _, profile := range atCfg.Profiles {
+		if profile.Name != "agent-performance" {
+			continue
+		}
+		require.NotNil(t, profile.Metric)
+		terminatedMetricFound := false
+		for _, metric := range profile.Metric.Metrics {
+			assert.Contains(t, metric.PreserveTags, "container_name", metric.Name)
+			if metric.Name == "agent_performance.container_terminated" {
+				terminatedMetricFound = true
+				assert.Contains(t, metric.PreserveTags, "exit_code")
+			}
+		}
+		require.True(t, terminatedMetricFound)
+		return
+	}
+	t.Fatal("agent-performance profile is missing")
 }
 
 // TestDataPlanePreflightModeProfile guards the Agent Data Plane preflight mode metrics.
@@ -3078,9 +3226,10 @@ func TestInstrumentationControllerMetricsInClusterAgentProfile(t *testing.T) {
 // The label allowlists matter just as much: an unlisted label is stripped and its
 // timeseries summed into the others, which would collapse every distinct finding into one
 // meaningless number — and for source_file/source_line, every log site a finding was
-// reported from into one. The matching tripwires on the producing side are
-// TestFindingsAreAllowlisted and TestTelemetryNamesAreStable in
-// comp/dataplane/preflightmode/impl.
+// reported from into one, and for config_key/worker_name, every key or worker a log site
+// named into one, and for spawn_stage/spawn_error, every way a spawn can fail into one. The
+// matching tripwires on the producing side are TestFindingsAreAllowlisted and
+// TestTelemetryNamesAreStable in comp/dataplane/preflightmode/impl.
 func TestDataPlanePreflightModeProfile(t *testing.T) {
 	cfg := configmock.NewFromYAML(t, defaultProfiles)
 	atCfg, err := parseConfig(cfg)
@@ -3098,7 +3247,7 @@ func TestDataPlanePreflightModeProfile(t *testing.T) {
 
 	wantTags := map[string][]string{
 		"data_plane.preflight_mode_result":           {"result"},
-		"data_plane.preflight_mode_finding":          {"finding", "source_file", "source_line"},
+		"data_plane.preflight_mode_finding":          {"finding", "source_file", "source_line", "config_key", "worker_name", "spawn_stage", "spawn_error"},
 		"data_plane.preflight_mode_duration_seconds": nil,
 	}
 
@@ -3133,6 +3282,50 @@ func TestDataPlanePreflightModeProfile(t *testing.T) {
 	require.NotNil(t, profile.Metric.Exclude.ZeroMetric)
 	assert.True(t, *profile.Metric.Exclude.ZeroMetric,
 		"zero_metric exclusion is what keeps the recurring schedule from re-shipping the same run")
+}
+
+// TestDataPlanePreflightModeFindingExport runs the preflight finding metric through the real
+// default profile and the exporter, rather than only reading the allowlist. Two config keys
+// logged from the same site, and a supervisor finding, must reach the payload as separate
+// timeseries with their tags intact, alongside a spawn_failed finding carrying its spawn labels.
+func TestDataPlanePreflightModeFindingExport(t *testing.T) {
+	tel := makeTelMock(t)
+	finding := tel.NewCounter("data_plane", "preflight_mode_finding",
+		[]string{"finding", "source_file", "source_line", "config_key", "worker_name", "spawn_stage", "spawn_error"}, "")
+
+	const compat = "lib/agent-data-plane-config-system/src/compatibility.rs"
+	const supervisor = "lib/saluki-core/src/runtime/supervisor.rs"
+	finding.Inc("errors_in_log", compat, "59", "heroku_dyno", "", "", "")
+	finding.Inc("errors_in_log", compat, "59", "otlp_config.receiver.protocols.http.tls.cert_pem", "", "", "")
+	finding.Inc("errors_in_log", supervisor, "1421", "", "ctrl-pln/privileged-api", "", "")
+	finding.Inc("spawn_failed", "", "", "", "", "workdir", "read_only")
+
+	// No profiles are configured, so the default profiles apply.
+	s := &senderMock{}
+	r := newRunnerMock()
+	a := getTestAtel(t, tel, "agent_telemetry:\n  enabled: true\n", s, nil, r)
+	require.True(t, a.enabled)
+	a.start()
+	r.(*runnerMock).run()
+
+	var sent []*dto.Metric
+	for _, m := range s.sentMetrics {
+		if m.name == "data_plane.preflight_mode_finding" {
+			sent = append(sent, m.metrics...)
+		}
+	}
+	metrics := makeStableMetricMap(sent)
+	require.Len(t, metrics, 4, "each config key, worker and spawn failure must be its own timeseries")
+
+	key := func(f, file, line, configKey, workerName, stage, class string) string {
+		return "config_key:" + configKey + ":finding:" + f + ":source_file:" + file +
+			":source_line:" + line + ":spawn_error:" + class + ":spawn_stage:" + stage +
+			":worker_name:" + workerName + ":"
+	}
+	assert.Contains(t, metrics, key("errors_in_log", compat, "59", "heroku_dyno", "", "", ""))
+	assert.Contains(t, metrics, key("errors_in_log", compat, "59", "otlp_config.receiver.protocols.http.tls.cert_pem", "", "", ""))
+	assert.Contains(t, metrics, key("errors_in_log", supervisor, "1421", "", "ctrl-pln/privileged-api", "", ""))
+	assert.Contains(t, metrics, key("spawn_failed", "", "", "", "", "workdir", "read_only"))
 }
 
 func TestAgentTelemetryParseDefaultConfiguration(t *testing.T) {
@@ -3499,6 +3692,7 @@ agent_telemetry:
 
 // NewComponent must export the subscriber so the remoteflags component can
 // pick it up through the fx group, including when agent telemetry is disabled.
+// A disabled component subscribes only the profile flag.
 func TestRemoteFlagSubscriberIsProvided(t *testing.T) {
 	for _, enabled := range []bool{true, false} {
 		provides := NewComponent(Requires{
@@ -3509,8 +3703,14 @@ func TestRemoteFlagSubscriberIsProvided(t *testing.T) {
 
 		require.NotNil(t, provides.Subscriber)
 		handlers := provides.Subscriber.Handlers()
-		require.Len(t, handlers, 1)
+		require.NotEmpty(t, handlers)
 		assert.Equal(t, pkgremoteflags.FlagName(flagTroubleshooting), handlers[0].FlagName())
+		if !enabled {
+			require.Len(t, handlers, 1)
+			continue
+		}
+		require.Len(t, handlers, 2)
+		assert.Equal(t, pkgremoteflags.FlagName(flagErrortracking), handlers[1].FlagName())
 	}
 }
 
@@ -3521,28 +3721,77 @@ func TestRemoteFlagSubscriberIsProvided(t *testing.T) {
 func TestShippedTroubleshootingProfileIsGated(t *testing.T) {
 	tel := makeTelMock(t)
 	// Only in the gated "troubleshooting" profile.
-	tel.NewCounter("transactions", "errors", []string{"domain", "endpoint", "error_type"}, "").Inc("d", "e", "dns")
+	txErrors := tel.NewCounter("transactions", "errors", []string{"domain", "endpoint", "error_type"}, "")
 	// Only in the non-gated "logs-and-metrics" profile: the control.
-	tel.NewCounter("transactions", "retries", []string{"domain", "endpoint"}, "").Inc("d", "e")
+	txRetries := tel.NewCounter("transactions", "retries", []string{"domain", "endpoint"}, "")
+	// Both profiles exclude zero metrics, which applies to per-flush deltas: increment before each
+	// collection so the metrics have something to report.
+	bump := func() {
+		txErrors.Inc("d", "e", "dns")
+		txRetries.Inc("d", "e")
+	}
 
 	sndr := &senderMock{}
 	a := getTestAtel(t, tel, getCommonYAMLConfig(true, "foo.bar"), sndr, nil, nil)
 	require.True(t, a.enabled, "default profiles must parse and compile")
 	a.flag = newRemoteFlagHandler(flagTroubleshooting, a.isHealthy)
 
+	bump()
 	names := collectMetricNames(t, a, sndr)
 	assert.NotContains(t, names, "transactions.errors")
 	assert.Contains(t, names, "transactions.retries")
 
 	require.NoError(t, a.flag.OnChange(true))
+	bump()
 	names = collectMetricNames(t, a, sndr)
 	assert.Contains(t, names, "transactions.errors")
 	assert.Contains(t, names, "transactions.retries")
 
 	a.flag.OnNoConfig()
+	bump()
 	names = collectMetricNames(t, a, sndr)
 	assert.NotContains(t, names, "transactions.errors")
 	assert.Contains(t, names, "transactions.retries")
+}
+
+// TestShippedIntakeRoutingProfile checks that the shipped intake-routing profile collects every
+// metric of comp/intakerouting, with its tags. The names and labels below must match
+// comp/intakerouting/impl/telemetry.go.
+func TestShippedIntakeRoutingProfile(t *testing.T) {
+	tel := makeTelMock(t)
+	tel.NewCounter("intake_routing", "queries", []string{"status"}, "").Inc("success")
+	tel.NewCounter("intake_routing", "preflights", []string{"status"}, "").Inc("failure")
+	tel.NewCounter("intake_routing", "switches", []string{"telemetry_type", "direction"}, "").Inc("logs", "to_enhanced")
+	tel.NewCounter("intake_routing", "rejected_answers", []string{"telemetry_type", "reason"}, "").Inc("logs", "invalid_host")
+	tel.NewCounter("intake_routing", "skipped_endpoints", []string{"telemetry_type", "reason"}, "").Inc("logs", "private_address")
+	tel.NewGauge("intake_routing", "active_overrides", []string{"telemetry_type"}, "").Set(1, "logs")
+
+	sndr := &senderMock{}
+	a := getTestAtel(t, tel, getCommonYAMLConfig(true, "foo.bar"), sndr, nil, nil)
+	require.True(t, a.enabled, "default profiles must parse and compile")
+
+	sndr.sentMetrics = nil
+	_, err := a.loadPayloads(a.atelCfg.Profiles)
+	require.NoError(t, err)
+
+	collected := make(map[string]map[string]string)
+	for _, m := range sndr.sentMetrics {
+		if !strings.HasPrefix(m.name, "intake_routing.") {
+			continue
+		}
+		require.Len(t, m.metrics, 1, m.name)
+		labels := metricLabels(m.metrics[0])
+		delete(labels, "emitter")
+		collected[m.name] = labels
+	}
+	assert.Equal(t, map[string]map[string]string{
+		"intake_routing.queries":           {"status": "success"},
+		"intake_routing.preflights":        {"status": "failure"},
+		"intake_routing.switches":          {"telemetry_type": "logs", "direction": "to_enhanced"},
+		"intake_routing.rejected_answers":  {"telemetry_type": "logs", "reason": "invalid_host"},
+		"intake_routing.skipped_endpoints": {"telemetry_type": "logs", "reason": "private_address"},
+		"intake_routing.active_overrides":  {"telemetry_type": "logs"},
+	}, collected)
 }
 
 func TestDetectedFeatures(t *testing.T) {
@@ -3551,4 +3800,137 @@ func TestDetectedFeatures(t *testing.T) {
 
 	env.SetFeatures(t)
 	assert.Equal(t, []string{}, detectedFeatures())
+}
+
+// zeroMetricCountersConfig is a profile excluding zero metrics, with a counter keeping its "tag"
+// tag (foo.bar) and one without tags (zoo.cat).
+//
+//go:embed testdata/zero_metric_counters.yaml
+var zeroMetricCountersConfig string
+
+// zeroMetricHistogramConfig is a profile excluding zero metrics, for a single metric foo.bar.
+//
+//go:embed testdata/zero_metric_histogram.yaml
+var zeroMetricHistogramConfig string
+
+// TestZeroMetricExcludesZeroDeltas checks that exclude.zero_metric applies to the per-period delta
+// sent for a counter, not to its cumulative Prometheus value: a counter that was incremented once
+// must not keep being reported with value 0 in every later payload.
+func TestZeroMetricExcludesZeroDeltas(t *testing.T) {
+	c := zeroMetricCountersConfig
+
+	tel := makeTelMock(t)
+	s := makeSenderImpl(t, nil, c)
+	r := newRunnerMock()
+	a := getTestAtel(t, tel, c, s, nil, r)
+	require.True(t, a.enabled)
+
+	idle := tel.NewCounter("foo", "bar", []string{"tag"}, "")
+	busy := tel.NewCounter("zoo", "cat", nil, "")
+	metricsOf := func() map[string]interface{} {
+		payload, err := getPayload(a)
+		require.NoError(t, err)
+		return payload.Payload.(AgentMetricsPayload).Metrics
+	}
+
+	// Cycle 1: both counters move, both are reported.
+	idle.AddWithTags(5, map[string]string{"tag": "a"})
+	busy.Add(1)
+	m1 := metricsOf()
+	require.Contains(t, m1, "foo.bar")
+	assert.Equal(t, 5.0, m1["foo.bar"].(MetricPayload).Value)
+	assert.Equal(t, 1.0, m1["zoo.cat"].(MetricPayload).Value)
+
+	// Cycle 2: only busy moves. idle has a cumulative value of 5 but a delta of 0: it must be excluded.
+	busy.Add(1)
+	m2 := metricsOf()
+	assert.NotContains(t, m2, "foo.bar", "a counter with a zero delta must be excluded by zero_metric")
+	assert.Equal(t, 1.0, m2["zoo.cat"].(MetricPayload).Value)
+
+	// Cycle 3: idle moves again; its delta must account for the excluded cycle (7 - 5 = 2).
+	idle.AddWithTags(2, map[string]string{"tag": "a"})
+	busy.Add(1)
+	m3 := metricsOf()
+	require.Contains(t, m3, "foo.bar")
+	assert.Equal(t, 2.0, m3["foo.bar"].(MetricPayload).Value)
+}
+
+// TestZeroMetricHistogramDeltas checks that exclude.zero_metric sees de-cumulated histogram buckets:
+// a histogram whose new observations all landed in a lower bucket, or only in "+Inf", is reported,
+// and a histogram with no new observations is excluded.
+func TestZeroMetricHistogramDeltas(t *testing.T) {
+	c := zeroMetricHistogramConfig
+
+	tel := makeTelMock(t)
+	s := makeSenderImpl(t, nil, c)
+	r := newRunnerMock()
+	a := getTestAtel(t, tel, c, s, nil, r)
+	require.True(t, a.enabled)
+
+	hist := tel.NewHistogram("foo", "bar", nil, "", []float64{1, 2, 5, 100})
+
+	// Cycle 1: observations only in the first bucket; the last explicit bucket's delta is 0.
+	hist.Observe(1)
+	m1, ok := getPayloadMetric(a, "foo.bar")
+	require.True(t, ok, "a histogram with observations only in a lower bucket must be reported")
+	assert.Equal(t, uint64(1), m1.Buckets["1"])
+	assert.Equal(t, uint64(0), m1.Buckets["100"])
+
+	// Cycle 2: no new observations, the histogram must be excluded (the payload is then an empty batch).
+	payload, err := getPayload(a)
+	require.NoError(t, err)
+	batch, isBatch := payload.Payload.([]Payload)
+	require.True(t, isBatch, "expected an empty batch, got %T", payload.Payload)
+	assert.Empty(t, batch, "a histogram with no new observations must be excluded by zero_metric")
+
+	// Cycle 3: observations only above the largest bound.
+	hist.Observe(1000)
+	m3, ok := getPayloadMetric(a, "foo.bar")
+	require.True(t, ok, "a histogram with observations only in +Inf must be reported")
+	assert.Equal(t, uint64(1), m3.Buckets["+Inf"])
+	assert.Equal(t, uint64(0), m3.Buckets["1"])
+}
+
+// TestHistogramDeltaHandlesReset checks that a histogram series whose cumulative counts go down (it
+// was deleted and recreated) reports its current values as deltas instead of wrapping around uint64.
+func TestHistogramDeltaHandlesReset(t *testing.T) {
+	c := zeroMetricHistogramConfig
+
+	tel := makeTelMock(t)
+	s := makeSenderImpl(t, nil, c)
+	r := newRunnerMock()
+	a := getTestAtel(t, tel, c, s, nil, r)
+	require.True(t, a.enabled)
+
+	hist := tel.NewHistogram("foo", "bar", []string{"tag"}, "", []float64{1, 2})
+	observe := func(value float64, times int) {
+		for range times {
+			hist.Observe(value, "a")
+		}
+	}
+	requireBuckets := func(expected map[string]uint64) {
+		t.Helper()
+		m, ok := getPayloadMetric(a, "foo.bar")
+		require.True(t, ok)
+		assert.Equal(t, expected, m.Buckets)
+	}
+
+	// Period 1: cumulative buckets [5, 10], +Inf 12.
+	observe(1, 5)
+	observe(2, 5)
+	observe(10, 2)
+	requireBuckets(map[string]uint64{"1": 5, "2": 5, "+Inf": 2})
+
+	// Period 2: the series is recreated with cumulative buckets [3, 12], +Inf 13. Bucket "1" went
+	// down (5 -> 3) while the others went up: the whole series is reset, its values are the deltas.
+	hist.Delete("a")
+	observe(1, 3)
+	observe(2, 9)
+	observe(10, 1)
+	requireBuckets(map[string]uint64{"1": 3, "2": 9, "+Inf": 1})
+
+	// Period 3: deltas resume from the post-reset values, cumulative [4, 13], +Inf 15.
+	observe(1, 1)
+	observe(10, 1)
+	requireBuckets(map[string]uint64{"1": 1, "2": 0, "+Inf": 1})
 }

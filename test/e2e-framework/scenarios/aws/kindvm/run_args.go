@@ -13,6 +13,8 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/operatorparams"
 	kubecomp "github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes/cilium"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes/kaischeduler"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes/mokka"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/resources/aws"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/ec2"
@@ -41,6 +43,13 @@ type RunParams struct {
 	deployTestWorkload bool
 	deployArgoRollout  bool
 
+	// mokkaInstallations holds one set of options per Mokka installation (simulated GPU pool).
+	// See WithMokka.
+	mokkaInstallations [][]mokka.Option
+
+	// kaiSchedulerOptions, when non-nil, deploys the KAI Scheduler. See WithKAIScheduler.
+	kaiSchedulerOptions []kaischeduler.Option
+
 	// standaloneDdotFunc, when non-nil, deploys a standalone DDOT (Datadog
 	// Distribution of OpenTelemetry) agent DaemonSet using raw Kubernetes
 	// resources instead of the Datadog Helm chart.
@@ -54,6 +63,16 @@ type RunParams struct {
 	// mountDockerSocket bind-mounts /var/run/docker.sock from the EC2 host into
 	// each kind node, surfacing the host's dockerd inside the cluster.
 	mountDockerSocket bool
+
+	// fakeintakeOnHost runs the fakeintake as a Docker container on the kind VM instead of on ECS Fargate.
+	// See WithFakeintakeOnHost.
+	fakeintakeOnHost bool
+
+	// withoutVPA skips the VerticalPodAutoscaler CRD. See WithoutVPA.
+	withoutVPA bool
+
+	// withoutCSIDriver skips the Datadog CSI driver deployed with the operator DatadogAgent. See WithoutCSIDriver.
+	withoutCSIDriver bool
 }
 
 type RunOption = func(*RunParams) error
@@ -124,8 +143,8 @@ func WithVMOptions(opts ...ec2.VMOption) RunOption {
 
 // WithoutInternetAccess opts the Kind VM out of internet access: the account's default
 // security groups are replaced with the ones configured to block internet access (see
-// ec2.WithoutInternetAccess). This is opt-in: internet access remains the default, and
-// a suite only uses this once its bootstrap and image pulls work without internet.
+// ec2.WithoutInternetAccess). The Kubernetes test provisioner applies this by default;
+// direct scenario callers must opt in.
 func WithoutInternetAccess() RunOption {
 	return WithVMOptions(ec2.WithoutInternetAccess())
 }
@@ -219,6 +238,36 @@ func WithDeployArgoRollout() RunOption {
 	return func(p *RunParams) error { p.deployArgoRollout = true; return nil }
 }
 
+// WithMokka installs Mokka (NVIDIA nvml-mock) and the NVIDIA device plugin before the Agent,
+// so that the kind nodes expose simulated NVIDIA GPUs (nvidia.com/gpu) on a CPU-only VM.
+// The Helm-deployed Agent is configured to see the mock GPUs (see mokka.AgentHelmValues).
+//
+// Call it once per GPU pool, giving each installation its own mokka.WithName and
+// mokka.WithNodeSelector, e.g. to combine a T4 pool and a GB200 pool in the same cluster
+// (untested: no suite combines several pools yet, and the chart may not support several releases
+// in one namespace). Duplicate names are rejected.
+//
+// Mokka and the device plugin are pulled from ghcr.io and nvcr.io, so the VM needs internet
+// access (WithInternetAccess) until those images are mirrored in the internal registry.
+func WithMokka(opts ...mokka.Option) RunOption {
+	return func(p *RunParams) error {
+		p.mokkaInstallations = append(p.mokkaInstallations, opts)
+		return nil
+	}
+}
+
+// WithKAIScheduler installs the NVIDIA KAI Scheduler (and its queues, see kaischeduler.WithQueues)
+// before the Agent, and enables the KAI integration of the Helm-deployed Agent
+// (see kaischeduler.AgentHelmValues). Combine it with WithMokka to schedule GPU workloads.
+//
+// The chart is pulled from ghcr.io, so the VM needs internet access (WithInternetAccess).
+func WithKAIScheduler(opts ...kaischeduler.Option) RunOption {
+	return func(p *RunParams) error {
+		p.kaiSchedulerOptions = append([]kaischeduler.Option{}, opts...)
+		return nil
+	}
+}
+
 // WithOperatorOptions sets operator options
 func WithOperatorOptions(opts ...operatorparams.Option) RunOption {
 	return func(p *RunParams) error { p.operatorOptions = append(p.operatorOptions, opts...); return nil }
@@ -231,7 +280,7 @@ func WithStandaloneOTelAgent(fn StandaloneDdotDeployFunc) RunOption {
 	return func(p *RunParams) error { p.standaloneDdotFunc = fn; return nil }
 }
 
-// WithKindWorkerNodes configures the kind cluster worker nodes with custom labels and taints.
+// WithKindWorkerNodes configures the kind cluster worker nodes: their labels, taints, kubelet flags and mounts.
 // Use this to test workloads that depend on node topology (e.g. spot vs on-demand capacity types).
 func WithKindWorkerNodes(nodes ...kubecomp.KindWorkerNode) RunOption {
 	return func(p *RunParams) error {
@@ -245,4 +294,32 @@ func WithKindWorkerNodes(nodes ...kubecomp.KindWorkerNode) RunOption {
 // kubelet runs on containerd but a separate dockerd is still reachable.
 func WithMountDockerSocket() RunOption {
 	return func(p *RunParams) error { p.mountDockerSocket = true; return nil }
+}
+
+// WithFakeintakeOnHost runs the fakeintake as a Docker container on the kind VM, published on port
+// fakeintake.HostDockerPort of the VM private IP, instead of on ECS Fargate (see fakeintake.NewHostDockerInstance).
+//
+// It takes the ECS service off the critical path of the stack up and of the stack destroy, which saves minutes: the
+// VM no longer waits for Fargate to schedule and health-check the task, and the fakeintake goes away with the VM.
+// The kind pods and the machine running the tests reach the fakeintake on the VM private IP, like the kind API
+// server, so the VM security groups must allow inbound TCP connections on that port.
+//
+// It has no effect with WithoutFakeIntake. The fakeintake options apply, except the Fargate-only ones (load
+// balancer, CPU and task family name). dddev forwarding is disabled by default: enable it with
+// fakeintake.WithDDDevForwarding on a VM with internet access only, see WithInternetAccess.
+func WithFakeintakeOnHost() RunOption {
+	return func(p *RunParams) error { p.fakeintakeOnHost = true; return nil }
+}
+
+// WithoutVPA skips the deployment of the VerticalPodAutoscaler CRD, for suites that don't use it.
+// It can't be combined with WithDeployTestWorkload and Agent options (WithAgentOptions): the nginx and redis test
+// workloads deployed with the Agent create VerticalPodAutoscalers.
+func WithoutVPA() RunOption {
+	return func(p *RunParams) error { p.withoutVPA = true; return nil }
+}
+
+// WithoutCSIDriver skips the deployment of the Datadog CSI driver, which is otherwise deployed along with the
+// DatadogAgent of WithOperatorDDAOptions.
+func WithoutCSIDriver() RunOption {
+	return func(p *RunParams) error { p.withoutCSIDriver = true; return nil }
 }

@@ -13,6 +13,8 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -30,16 +32,20 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/collector/check"
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
 	gpumodel "github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/model"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/nodeunschedulable"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/nvidia"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
+	"github.com/DataDog/datadog-agent/pkg/gpu/amd/sysfsroot"
 	gpuconfig "github.com/DataDog/datadog-agent/pkg/gpu/config"
 	"github.com/DataDog/datadog-agent/pkg/gpu/containers"
+	gpuresources "github.com/DataDog/datadog-agent/pkg/gpu/resources"
 	ddnvml "github.com/DataDog/datadog-agent/pkg/gpu/safenvml"
+	tpudevice "github.com/DataDog/datadog-agent/pkg/gpu/tpu"
 	proccontainers "github.com/DataDog/datadog-agent/pkg/process/util/containers"
+	"github.com/DataDog/datadog-agent/pkg/status/health"
 	sysprobeclient "github.com/DataDog/datadog-agent/pkg/system-probe/api/client"
-	sysconfig "github.com/DataDog/datadog-agent/pkg/system-probe/config"
+	sysconfigtypes "github.com/DataDog/datadog-agent/pkg/system-probe/config/types"
 	"github.com/DataDog/datadog-agent/pkg/util/hostname"
-	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/hostinfo"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
@@ -55,12 +61,21 @@ const (
 // logLimitCheck is used to limit the number of times we log messages about streams and cuda events, as that can be very verbose
 var logLimitCheck = log.NewLogLimit(20, 10*time.Minute)
 
+// Readiness is shared across GPU check instances for the lifetime of the agent.
+type Readiness struct {
+	handle *health.Handle
+	timer  *time.Timer
+}
+
 var _ check.IssueAwareCheck = (*Check)(nil)
 
 // Check represents the GPU check that will be periodically executed via the Run() function
 type Check struct {
 	core.CheckBase
+	resourcePublisher   *gpuresources.Publisher
+	readiness           *Readiness
 	collectors          []nvidia.Collector               // collectors for NVML metrics
+	collectorBuilder    *nvidia.CollectorBuilder         // collectorBuilder builds the collectors and retries the ones that failed to be created
 	excludedDeviceUUIDs map[string]struct{}              // excludedDeviceUUIDs contains normalized device UUIDs whose metrics should not be collected
 	tagger              tagger.Component                 // Tagger instance to add tags to outgoing metrics
 	telemetry           *checkTelemetry                  // Internal telemetry metrics for the check
@@ -69,23 +84,27 @@ type Check struct {
 	deviceCache         ddnvml.DeviceCache               // deviceCache is a cache of GPU devices
 	spCache             *nvidia.SystemProbeCache         // spCache holds system-probe GPU process metrics
 	prmCache            *nvidia.PRMCache                 // prmCache holds system-probe privileged NVLink metrics
+	migGrEngineActive   func(string) (float64, error)    // migGrEngineActive reads MIG GPM GRAPHICS_UTIL from system-probe
 	gpuConfig           *gpuconfig.Config                // gpuConfig is shared with the system-probe GPU module
 	deviceEvtGatherer   *nvidia.DeviceEventsGatherer     // deviceEvtGatherer asynchronously listens for device events and gathers them
+	stateChanges        *nvidia.StateChangesGatherer     // stateChanges reads the watched values every second and keeps the events of their changes
 	workloadTagCache    *WorkloadTagCache                // workloadTagCache caches workload tags for GPU metrics
 	containerProvider   proccontainers.ContainerProvider // containerProvider is used as a fallback to get a PID -> CID mapping when workloadmeta does not have the process data
 	rateCalculator      *nvidia.RateCalculator           // rateCalculator calculates the rate of metrics
 	strictIntervals     *nvidia.StrictIntervalProcessor  // strictIntervals timestamps metrics that must be emitted on a fixed cadence
 	parallelCollectors  bool                             // parallelCollectors controls whether NVML collectors are collected concurrently
 	issueReporter       healthplatformstore.Component    // issueReporter reports GPU health issues to the health platform
+	nvmlIssueID         string                           // nvmlIssueID is the ID of the NVML issue being reported, kept stable across runs since the resource_id is resolved best-effort; only touched from the Run goroutine
 	releaseWindowStart  time.Time                        // releaseWindowStart is when the current NVML release window opened (WARN diagnostics); only touched from the Run goroutine
 	sysprobeNvmlState   sysprobeNvmlStateNotifier        // sysprobeNvmlState pushes the release state to the system-probe GPU monitoring probe
-	nodeInfo            *hostinfo.NodeInfo               // nodeInfo caches the node metadata client (created lazily: NewNodeInfo goes through kubelet.GetKubeUtil); only touched from the Run goroutine
+	nodeInfo            nodeLabelReader                  // nodeInfo caches the node metadata client (created lazily: NewNodeInfo goes through kubelet.GetKubeUtil); only touched from the Run goroutine
 	driverEventsEnabled bool                             // driverEventsEnabled is true when driver events are requested from system-probe
 	sysprobeData        *sysprobeDataTracker             // sysprobeData tracks failures of the system-probe data sources; only touched from the Run goroutine
 	draCDIMissingSince  time.Time                        // draCDIMissingSince is when running DRA claims without readable CDI specs were first seen; only touched from the Run goroutine
 	hostname            string                           // hostname scopes health issue IDs to this host, resolved lazily; only touched from the Run goroutine
-	skipNVML            bool                             // skipNVML is set in Configure when gpu.amd.enabled is on and the host has AMD GPUs but no NVIDIA GPU: there is nothing for NVML to collect, so Run returns before loading it
+	skipNVML            bool                             // skipNVML is set in Configure when the host has AMD GPUs but no NVIDIA GPU, or Cloud TPUs: there is nothing for NVML to collect, so Run returns before loading it
 	sysRoot             string                           // sysRoot is the sysfs root used to read the PCI inventory
+	nodeUnschedulable   *nodeunschedulable.Cache         // nodeUnschedulable is the unschedulable state of the node, nil when gpu.unschedulable_nodes.enabled is false; refreshed before the collectors run
 }
 
 type checkTelemetry struct {
@@ -102,24 +121,45 @@ type checkTelemetryMetrics struct {
 	missingContainerGpuMapping telemetry.Counter
 	containerMappingFailurePct telemetry.Gauge
 	deviceCount                telemetry.Gauge // emitted as a telemetry metric too in order to send it through COAT
+	gdsReadErrors              telemetry.Counter
+}
+
+// NewReadiness registers GPU readiness before the health probe server and checks start.
+// The returned state must be shared across check cancellations and reloads.
+// The timeout also applies while NVML is released for a GPU reset.
+// A non-positive timeout disables the readiness check.
+func NewReadiness(timeout time.Duration) *Readiness {
+	if timeout <= 0 {
+		return nil
+	}
+	handle := health.RegisterReadiness(CheckName, health.Once)
+	timer := time.AfterFunc(timeout, func() {
+		select {
+		case <-handle.C:
+		default:
+		}
+	})
+	return &Readiness{handle: handle, timer: timer}
 }
 
 // Factory creates a new check factory
-func Factory(tagger tagger.Component, telemetry telemetry.Component, wmeta workloadmeta.Component) option.Option[func() check.Check] {
+func Factory(tagger tagger.Component, telemetry telemetry.Component, wmeta workloadmeta.Component, readiness *Readiness) option.Option[func() check.Check] {
 	return option.New(func() check.Check {
-		return newCheck(tagger, telemetry, wmeta)
+		return newCheck(tagger, telemetry, wmeta, readiness)
 	})
 }
 
-func newCheck(tagger tagger.Component, telemetry telemetry.Component, wmeta workloadmeta.Component) check.Check {
+func newCheck(tagger tagger.Component, telemetry telemetry.Component, wmeta workloadmeta.Component, readiness *Readiness) check.Check {
 	return &Check{
 		CheckBase:           core.NewCheckBase(CheckName),
+		readiness:           readiness,
 		tagger:              tagger,
 		telemetry:           newCheckTelemetry(telemetry),
 		wmeta:               wmeta,
 		deviceTags:          make(map[string][]string),
 		excludedDeviceUUIDs: make(map[string]struct{}),
 		deviceCache:         ddnvml.NewDeviceCache(),
+		collectorBuilder:    nvidia.NewCollectorBuilder(),
 		rateCalculator:      nvidia.NewRateCalculator(),
 		strictIntervals:     nvidia.NewStrictIntervalProcessor(0),
 		sysprobeNvmlState:   newSysprobeNvmlStateNotifier(),
@@ -129,7 +169,7 @@ func newCheck(tagger tagger.Component, telemetry telemetry.Component, wmeta work
 
 // NewCheck creates a new GPU check instance. This is exported for integration testing.
 func NewCheck(tagger tagger.Component, telemetry telemetry.Component, wmeta workloadmeta.Component) check.Check {
-	return newCheck(tagger, telemetry, wmeta)
+	return newCheck(tagger, telemetry, wmeta, nil)
 }
 
 // SetContainerProvider sets the container provider on the Check.
@@ -159,7 +199,8 @@ func newCheckTelemetryMetrics(tm telemetry.Component) *checkTelemetryMetrics {
 		duplicateMetrics:           tm.NewCounter(CheckName, "duplicate_metrics", []string{"device"}, "Number of duplicate metrics removed from NVML collectors due to priority de-duplication"),
 		missingContainerGpuMapping: tm.NewCounter(CheckName, "missing_container_gpu_mapping", []string{"container_name"}, "Number of containers with no matching GPU device"),
 		containerMappingFailurePct: tm.NewGauge(CheckName, "container_gpu_mapping_failure_pct", nil, "Percentage of GPU containers whose devices could not be fully matched in the last check run"),
-		deviceCount:                tm.NewGauge(CheckName, "device_total", nil, "Number of GPU devices"),
+		deviceCount:                tm.NewGauge(CheckName, "device_total", append([]string{"gpu_sharing_mode"}, nvidia.DeviceTelemetryTagNames...), "Number of physical GPU devices"),
+		gdsReadErrors:              tm.NewCounter(CheckName, "gds_read_errors", []string{"reason"}, "Number of failures reading or parsing the GPUDirect Storage driver stats"),
 	}
 }
 
@@ -175,7 +216,14 @@ func (c *Check) Configure(senderManager sender.SenderManager, _ uint64, config, 
 	}
 
 	c.gpuConfig = gpuconfig.New()
+	if err := c.configureResources(); err != nil {
+		return err
+	}
 	for _, collectorName := range c.gpuConfig.DisabledCollectors {
+		if collectorName != gdsCollectorName && !nvidia.IsCollectorName(collectorName) {
+			log.Warnf("invalid disabled collector: %s", collectorName)
+			continue
+		}
 		log.Infof("Collector %s is disabled by configuration", collectorName)
 	}
 	c.excludedDeviceUUIDs = make(map[string]struct{})
@@ -185,12 +233,24 @@ func (c *Check) Configure(senderManager sender.SenderManager, _ uint64, config, 
 	}
 	c.parallelCollectors = pkgconfigsetup.Datadog().GetBool("gpu.parallel_collectors")
 	if c.sysRoot == "" {
-		// Tests set the root before Configure; otherwise honor HOST_SYS and /host/sys in containers.
-		c.sysRoot = kernel.SysFSRoot()
+		// Tests set the root before Configure; otherwise honor HOST_SYS and /host/sys in containers,
+		// falling back to /sys when that root has no devices.
+		c.sysRoot = sysfsroot.DeviceSysFSRoot()
 	}
-	c.skipNVML = pkgconfigsetup.Datadog().GetBool("gpu.amd.enabled") && hasOnlyAMDGPUs(c.sysRoot)
-	if c.skipNVML {
+	// With no NVIDIA GPU, NVML would only fail on every run.
+	c.skipNVML = hasOnlyAMDGPUs(c.sysRoot)
+	if c.skipNVML && !pkgconfigsetup.Datadog().GetBool("gpu.amd.enabled") {
+		log.Warn("All GPUs on this host are AMD and gpu.amd.enabled is false: set it to true (DD_GPU_AMD_ENABLED) to monitor them with the AMD GPU check")
+	} else if c.skipNVML {
 		log.Info("All GPUs on this host are AMD: the AMD GPU check collects them, the NVIDIA GPU check stays idle")
+	} else if tpudevice.HasTPU(c.sysRoot) {
+		// TPU hosts have no NVIDIA GPU.
+		c.skipNVML = true
+		if !pkgconfigsetup.Datadog().GetBool("gpu.tpu.enabled") {
+			log.Warn("This host has Cloud TPUs and gpu.tpu.enabled is false: set it to true (DD_GPU_TPU_ENABLED) to monitor them with the TPU check")
+		} else {
+			log.Info("This host has Cloud TPUs: the TPU check collects them, the NVIDIA GPU check stays idle")
+		}
 	}
 	c.strictIntervals = nvidia.NewStrictIntervalProcessor(c.gpuConfig.StaticMetricsReportingInterval)
 	if c.parallelCollectors {
@@ -217,12 +277,16 @@ func (c *Check) Configure(senderManager sender.SenderManager, _ uint64, config, 
 
 	c.spCache = nil
 	c.prmCache = nil
+	c.migGrEngineActive = nil
 	c.driverEventsEnabled = false
 	c.sysprobeData = newSysprobeDataTracker()
 	var driverEventsSource nvidia.DriverEventsSource
 	if c.gpuConfig.Enabled {
-		if c.gpuConfig.EnableEBPFProbes || c.gpuConfig.PRMEndpointEnabled || c.gpuConfig.DriverEventsEnabled {
+		if c.gpuConfig.EnableEBPFProbes || c.gpuConfig.PRMEndpointEnabled || c.gpuConfig.DriverEventsEnabled || c.gpuConfig.MigGrEndpointEnabled {
 			client := nvidia.NewSystemProbeClient()
+			if c.gpuConfig.MigGrEndpointEnabled {
+				c.migGrEngineActive = newMigGrEngineActiveReader(client)
+			}
 			if c.gpuConfig.EnableEBPFProbes {
 				log.Info("GPU monitoring probe is enabled in system-probe, creating ebpf collectors for all devices")
 				c.spCache = nvidia.NewSystemProbeCache(client)
@@ -237,6 +301,9 @@ func (c *Check) Configure(senderManager sender.SenderManager, _ uint64, config, 
 		}
 	}
 	c.deviceEvtGatherer = nvidia.NewDeviceEventsGatherer(driverEventsSource)
+	c.nodeUnschedulable = nodeunschedulable.New(pkgconfigsetup.Datadog())
+	c.stateChanges = nvidia.NewStateChangesGatherer(c.deviceCache,
+		&nvidia.CollectorDependencies{Workloadmeta: c.wmeta, NodeUnschedulable: c.nodeUnschedulable})
 
 	return nil
 }
@@ -252,12 +319,14 @@ func (c *Check) ensureInitCollectors() error {
 		return fmt.Errorf("failed to retrieve physical devices: %w", err)
 	}
 	curDevices := map[string]ddnvml.Device{}
+	var includedDevices []ddnvml.Device
 	for _, d := range devices {
 		deviceUUID := d.GetDeviceInfo().UUID
 		if c.isDeviceExcluded(deviceUUID) {
 			continue
 		}
 		curDevices[deviceUUID] = d
+		includedDevices = append(includedDevices, d)
 	}
 
 	// discard collectors of devices that are no more available
@@ -271,6 +340,18 @@ func (c *Check) ensureInitCollectors() error {
 		}
 	}
 
+	deps := &nvidia.CollectorDependencies{
+		DeviceEventsGatherer: c.deviceEvtGatherer,
+		StateChangesGatherer: c.stateChanges,
+		SystemProbeCache:     c.spCache,
+		PRMCache:             c.prmCache,
+		MigGrEngineActive:    c.migGrEngineActive,
+		NodeUnschedulable:    c.nodeUnschedulable,
+		Telemetry:            c.telemetry.collectorTelemetry,
+		Workloadmeta:         c.wmeta,
+		Config:               *c.gpuConfig,
+	}
+
 	// figure out which devices do not have a collector yet and build new ones accordingly
 	missingDevices := []ddnvml.Device{}
 	for uuid, d := range curDevices {
@@ -279,21 +360,10 @@ func (c *Check) ensureInitCollectors() error {
 		}
 	}
 	if len(missingDevices) > 0 {
-		newCollectors, err := nvidia.BuildCollectors(
-			missingDevices,
-			&nvidia.CollectorDependencies{
-				DeviceEventsGatherer: c.deviceEvtGatherer,
-				SystemProbeCache:     c.spCache,
-				PRMCache:             c.prmCache,
-				Telemetry:            c.telemetry.collectorTelemetry,
-				Workloadmeta:         c.wmeta,
-				Config:               *c.gpuConfig,
-			})
-		if err != nil {
-			return fmt.Errorf("failed to build NVML collectors: %w", err)
-		}
-		collectors = append(collectors, newCollectors...)
+		collectors = append(collectors, c.collectorBuilder.Build(missingDevices, deps)...)
 	}
+
+	collectors = append(collectors, c.collectorBuilder.RetryFailed(includedDevices, deps)...)
 
 	c.collectors = collectors
 	c.deviceTags = nvidia.GetDeviceTagsMapping(c.deviceCache, c.tagger)
@@ -311,6 +381,9 @@ func (c *Check) Cancel() {
 		if err := c.deviceEvtGatherer.Stop(); err != nil {
 			log.Warnf("error stopping event set gatherer: %v", err)
 		}
+	}
+	if c.stateChanges != nil {
+		c.stateChanges.Stop()
 	}
 
 	// NVML is deliberately not shut down here: the singleton is shared with
@@ -343,17 +416,29 @@ func (c *Check) Interval() time.Duration {
 // Run executes the check. Configure must have been called before and returned no errors, otherwise
 // we will panic here as we assume certain components have been initialized.
 func (c *Check) Run() error {
-	// On hosts whose GPUs are all AMD, collected by the AMD GPU check, NVML is
-	// not expected: skip it entirely. The check stays loaded rather than
+	// On hosts whose GPUs are all AMD, or that have Cloud TPUs, collected by the
+	// AMD GPU and TPU checks, NVML is not expected: skip it entirely. The check stays loaded rather than
 	// refusing in Configure, so it resolves an NVML issue raised before (the
 	// issue reporter is only set before runs) and does not show as a loading
 	// error in the agent status.
 	if c.skipNVML {
 		if c.issueReporter != nil {
-			c.issueReporter.ResolveIssue(gpuHealthIssueID(gpuenvironment.ReasonNvmlUnavailable))
+			c.resolveNvmlIssues("")
+			c.nvmlIssueID = ""
 		}
-		c.telemetry.metrics.deviceCount.Set(0)
+		c.updateDeviceCountTelemetry(nil)
 		return nil
+	}
+
+	// GPUDirect Storage driver stats do not depend on NVML, so they are
+	// collected before the NVML release window and NVML failures below, keeping
+	// their series continuous through a GPU reset. AMD/TPU-only hosts (returned
+	// above) have no nvidia-fs. Reading the procfs file never blocks on NVML.
+	snd, sndErr := c.GetSender()
+	if sndErr == nil {
+		// Commit the metrics even in case of an error
+		defer snd.Commit()
+		c.emitGDSMetrics(snd)
 	}
 
 	// While an NVML release window is active, release NVML and skip
@@ -409,29 +494,35 @@ func (c *Check) Run() error {
 
 	currentExecutionTime := time.Now()
 
-	snd, err := c.GetSender()
-	if err != nil {
-		return fmt.Errorf("get metric sender: %w", err)
-	}
-	// Commit the metrics even in case of an error
-	defer snd.Commit()
-
-	// Check the state of the NVML library for telemetry
+	// NVML readiness is independent of metric sender availability.
 	c.telemetry.nvmlState.Check()
 	c.syncNvmlHealthIssue(c.telemetry.nvmlState.Unavailable(), c.telemetry.nvmlState.LastNvmlInitSuccess())
+	if c.telemetry.nvmlState.LastNvmlInitSuccess() && c.readiness != nil {
+		c.readiness.timer.Stop()
+		select {
+		case <-c.readiness.handle.C:
+		default:
+		}
+	}
+
+	if sndErr != nil {
+		return fmt.Errorf("get metric sender: %w", sndErr)
+	}
 
 	if err := c.deviceCache.Refresh(); err != nil {
 		return fmt.Errorf("failed to refresh device cache: %w", err)
 	}
-
-	deviceCount, err := c.deviceCache.Count()
-	if err != nil {
-		if logLimitCheck.ShouldLog() {
-			log.Warnf("failed to get device count: %v", err)
+	if c.resourcePublisher != nil {
+		if err := c.resourcePublisher.Publish(currentExecutionTime, snd); err != nil {
+			_ = c.Warnf("GPU resource publication failed: %v", err)
 		}
-		deviceCount = 0
 	}
-	c.telemetry.metrics.deviceCount.Set(float64(deviceCount))
+
+	physicalDevices, err := c.deviceCache.AllPhysicalDevices()
+	if err != nil && logLimitCheck.ShouldLog() {
+		log.Warnf("failed to get physical devices: %v", err)
+	}
+	c.updateDeviceCountTelemetry(physicalDevices)
 
 	// Refresh system-probe data before collecting metrics.
 	if c.spCache != nil && c.gpuConfig.EnableEBPFProbes {
@@ -451,15 +542,27 @@ func (c *Check) Run() error {
 		}
 	}
 
+	if c.nodeUnschedulable != nil {
+		c.nodeUnschedulable.Refresh(currentExecutionTime)
+	}
+
 	// start device event gatherer if we have not already
 	if !c.deviceEvtGatherer.Started() {
 		if err := c.deviceEvtGatherer.Start(); err != nil {
 			log.Warnf("error starting device events collection: %v", err)
+		} else {
+			// The (re)started gatherer has a fresh event set: reset the
+			// collectors' registration latch, or XID collection would silently
+			// stay off. Only on success: resetting also skips the collectors'
+			// registration backoff.
+			nvidia.ResetEventRegistrations(c.collectors)
 		}
-		// The (re)started gatherer has a fresh event set: reset the
-		// collectors' registration latch, or XID collection would silently
-		// stay off.
-		nvidia.ResetEventRegistrations(c.collectors)
+	}
+
+	// The state changes gatherer is stopped while NVML is released, and not started at all
+	// when its collector is disabled: nothing would take its events.
+	if nvidia.StateChangesEnabled(*c.gpuConfig) {
+		c.stateChanges.Start()
 	}
 
 	// Attempt refreshing device events. Only the system-probe driver events
@@ -495,7 +598,6 @@ func (c *Check) syncNvmlHealthIssue(unavailable bool, nvmlInitSuccess bool) {
 		return
 	}
 
-	issueID := gpuHealthIssueID(gpuenvironment.ReasonNvmlUnavailable)
 	if !unavailable {
 		// Only mark the issue as resolved if we had a successful init of the
 		// NVML library. unavailable is only true after a certain amount of
@@ -504,7 +606,8 @@ func (c *Check) syncNvmlHealthIssue(unavailable bool, nvmlInitSuccess bool) {
 		// (unavailable will be false at the start) even if the NVML library is
 		// not available still.
 		if nvmlInitSuccess {
-			c.issueReporter.ResolveIssue(issueID)
+			c.resolveNvmlIssues("")
+			c.nvmlIssueID = ""
 		}
 		return
 	}
@@ -517,10 +620,28 @@ func (c *Check) syncNvmlHealthIssue(unavailable bool, nvmlInitSuccess bool) {
 		log.Warnf("failed to build GPU NVML health issue: %v", buildErr)
 		return
 	}
-	issue.Id = issueID
+	if c.nvmlIssueID == "" {
+		c.nvmlIssueID = c.gpuHealthIssueID(gpuenvironment.ReasonNvmlUnavailable)
+	}
+	issue.Id = c.nvmlIssueID
 
 	if err := c.issueReporter.ReportIssue(issue); err != nil {
 		log.Warnf("failed to report GPU NVML health issue: %v", err)
+		return
+	}
+	c.resolveNvmlIssues(c.nvmlIssueID)
+}
+
+// resolveNvmlIssues resolves every active NVML issue except keep. Active issues
+// are looked up by name rather than by recomputing the id, so that issues
+// persisted by a previous run (possibly with another discriminator, or the
+// legacy unscoped id) are resolved too.
+func (c *Check) resolveNvmlIssues(keep string) {
+	prefix := gpuenvironment.IssueID + ":" + gpuenvironment.ReasonNvmlUnavailable
+	for _, issueID := range c.issueReporter.GetActiveIssueIDsByIssueName(gpuenvironment.IssueName) {
+		if issueID != keep && strings.HasPrefix(issueID, prefix) {
+			_ = c.issueReporter.ResolveIssue(issueID)
+		}
 	}
 }
 
@@ -585,13 +706,15 @@ func (c *Check) agentHostname() string {
 func (c *Check) resolveIssuesByName(issueName, keepID string) {
 	for _, id := range c.issueReporter.GetActiveIssueIDsByIssueName(issueName) {
 		if id != keepID {
-			c.issueReporter.ResolveIssue(id)
+			_ = c.issueReporter.ResolveIssue(id)
 		}
 	}
 }
 
-func gpuHealthIssueID(reason string) string {
-	return gpuenvironment.IssueID + ":" + reason
+// gpuHealthIssueID scopes the issue to the resource_id the outbound report
+// carries, so agents on different resources don't share the same id.
+func (c *Check) gpuHealthIssueID(reason string) string {
+	return gpuenvironment.IssueID + ":" + reason + ":" + c.issueReporter.ResourceID()
 }
 
 // PCI identifiers used to tell from the PCI inventory whether a host only has
@@ -608,8 +731,8 @@ const (
 
 // hasOnlyAMDGPUs reports whether the PCI inventory under sysRoot
 // (<sysRoot>/bus/pci/devices) has at least one AMD GPU and no NVIDIA GPU. When
-// it does, and AMD collection is enabled, the NVIDIA GPU check stays idle and
-// leaves the host to the AMD GPU check.
+// it does, the NVIDIA GPU check stays idle and leaves the host to the AMD GPU
+// check.
 //
 // It reads the PCI bus rather than driver state, so that:
 //   - an NVIDIA GPU counts even if its driver is missing or broken: the NVIDIA
@@ -686,6 +809,11 @@ func (c *Check) getGPUToContainersMap(now time.Time) map[string][]*workloadmeta.
 		}
 		if containers.IsKAIReservationContainer(c.wmeta, container) {
 			log.Debugf("Container %s belongs to a KAI Scheduler reservation pod, skipping for device assignment", container.Name)
+			continue
+		}
+
+		if containers.IsUtilityOnlyContainer(container) {
+			log.Debugf("Container %s declares utility-only NVIDIA driver capabilities, skipping for device assignment", container.Name)
 			continue
 		}
 
@@ -907,7 +1035,7 @@ func newSysprobeNvmlStateNotifier() sysprobeNvmlStateNotifier {
 			Released:   state,
 			TTLSeconds: int(ttl / time.Second),
 		}
-		_, err := sysprobeclient.Post[struct{}](client, spNvmlReleaseEndpoint, body, sysconfig.GPUMonitoringModule)
+		_, err := sysprobeclient.Post[struct{}](client, spNvmlReleaseEndpoint, body, sysconfigtypes.GPUMonitoringModule)
 		return err
 	}
 }
@@ -918,6 +1046,10 @@ func newSysprobeNvmlStateNotifier() sysprobeNvmlStateNotifier {
 // permanently pause GPU monitoring.
 func isMigReconfigState(v string) bool {
 	return v == "pending" || v == "rebooting"
+}
+
+type nodeLabelReader interface {
+	GetNodeLabels(context.Context) (map[string]string, error)
 }
 
 // shouldReleaseNVML reports whether an NVML release window is active, driven
@@ -976,6 +1108,9 @@ func (c *Check) releaseNVML() {
 			log.Warnf("error stopping device events gatherer for the NVML release: %v", err)
 		}
 	}
+	if c.stateChanges != nil {
+		c.stateChanges.Stop()
+	}
 
 	// The gated release FIRST: it arms the released flag (rejecting new NVML
 	// users, so no cache refresh can repopulate mid-release), waits for
@@ -994,6 +1129,7 @@ func (c *Check) releaseNVML() {
 	// dead state.
 	c.deviceCache.Invalidate()
 	c.collectors = nil
+	c.collectorBuilder.Reset()
 	c.releaseWindowStart = time.Now()
 }
 
@@ -1029,4 +1165,110 @@ func (c *Check) reacquireNVML(force bool) {
 	if err := c.pushNvmlStateToSysprobe(gpumodel.NvmlStateAcquired); err != nil {
 		log.Warnf("error ending the system-probe NVML release lease (it will expire on its own): %v", err)
 	}
+}
+
+// updateDeviceCountTelemetry partitions the NVML physical inventory using the
+// collector device labels plus sharing mode. MIG children and device-plugin
+// replicas never increase this physical-device count.
+func (c *Check) updateDeviceCountTelemetry(devices []ddnvml.Device) {
+	// Rebuild the counts so removed devices and changed tags leave no stale series.
+	c.telemetry.metrics.deviceCount.DeletePartialMatch(nil)
+	for _, device := range devices {
+		mode := workloadmeta.GPUSharingModeNone
+		// Sharing detection is asynchronous. Missing state means no sharing
+		// detected; unknown is reserved for known replication of unknown strategy.
+		if gpu, err := c.wmeta.GetGPU(device.GetDeviceInfo().UUID); err == nil && gpu.SharingMode != "" {
+			mode = gpu.SharingMode
+		}
+		tags := append([]string{string(mode)}, nvidia.DeviceTelemetryTags(device)...)
+		c.telemetry.metrics.deviceCount.Inc(tags...)
+	}
+}
+
+// migGrRequestTimeout bounds each /mig-gr request, so that a slow system-probe delays a check run by little
+const migGrRequestTimeout = time.Second
+
+// migGrBackoff is how long the check stops asking system-probe for MIG gr_engine_active after a failed request
+const migGrBackoff = time.Minute
+
+// newMigGrEngineActiveReader returns a reader of MIG GPM GRAPHICS_UTIL from system-probe. Calls run one at a time, so
+// that with parallel collectors the timeout only covers the request itself, not the queue in system-probe, and a queued
+// call sees a pause recorded by the call before it instead of sending its own request.
+func newMigGrEngineActiveReader(client *sysprobeclient.CheckClient) func(string) (float64, error) {
+	read := newMigGrReader(func(uuid string) (float64, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), migGrRequestTimeout)
+		defer cancel()
+		return sysprobeclient.GetEndpointWithContext[float64](ctx, client, "/mig-gr?uuid="+url.QueryEscape(uuid), sysconfigtypes.GPUMonitoringModule)
+	}, time.Now)
+	var mu sync.Mutex
+	return func(uuid string) (float64, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return read(uuid)
+	}
+}
+
+// errMigGrRebaselined is returned for the first value after a failure: system-probe kept its baseline meanwhile, so
+// that value can cover the missed runs rather than the check interval.
+var errMigGrRebaselined = errors.New("system-probe MIG gr_engine_active value discarded: its baseline may predate this check interval")
+
+// newMigGrReader wraps get with a backoff, so that a failing system-probe is not called for each device on each run.
+// The warm-up answer (202, baseline stored), a request too close to the previous one (429) and an NVML release window
+// in system-probe (425, during a GPU reset or MIG reconfiguration) are expected and never pause. An error about one device (404, 500) pauses that device only;
+// any other error (system-probe unreachable or not started, timeout, NVML unavailable there (503), endpoint disabled)
+// pauses every device. After a
+// failure, or when system-probe answers a value without this reader having seen it store the baseline (left by an
+// earlier Agent process or a manual check), the value is discarded, since it can cover more than the check interval.
+func newMigGrReader(get func(uuid string) (float64, error), now func() time.Time) func(string) (float64, error) {
+	var mu sync.Mutex
+	var pausedAll, failedAll time.Time
+	pausedDevice := make(map[string]time.Time)
+	failedDevice := make(map[string]time.Time)
+	// baselined is when system-probe last stored a sample of the device: with a value or with the warm-up 202
+	baselined := make(map[string]time.Time)
+	return func(uuid string) (float64, error) {
+		mu.Lock()
+		t := now()
+		paused := t.Before(pausedAll) || t.Before(pausedDevice[uuid])
+		mu.Unlock()
+		if paused {
+			return 0, errors.New("system-probe MIG gr_engine_active paused after a failed request")
+		}
+		value, err := get(uuid)
+		mu.Lock()
+		defer mu.Unlock()
+		t = now()
+		failed := maxTime(failedAll, failedDevice[uuid])
+		// Strictly after any failure recorded so far, so that the value after this new baseline is used
+		newBaseline := maxTime(t, failed.Add(time.Nanosecond))
+		if err == nil {
+			last, seen := baselined[uuid]
+			baselined[uuid] = newBaseline
+			if !seen || (!failed.IsZero() && !last.After(failed)) {
+				return 0, errMigGrRebaselined
+			}
+			return value, nil
+		}
+		var statusErr *sysprobeclient.StatusCodeError
+		isStatus := errors.As(err, &statusErr)
+		switch {
+		case isStatus && statusErr.StatusCode == http.StatusAccepted:
+			baselined[uuid] = newBaseline
+		case isStatus && (statusErr.StatusCode == http.StatusTooManyRequests || statusErr.StatusCode == http.StatusTooEarly):
+		case isStatus && (statusErr.StatusCode == http.StatusNotFound || statusErr.StatusCode == http.StatusInternalServerError):
+			pausedDevice[uuid] = t.Add(migGrBackoff)
+			failedDevice[uuid] = t
+		default:
+			pausedAll = t.Add(migGrBackoff)
+			failedAll = t
+		}
+		return value, err
+	}
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
 }

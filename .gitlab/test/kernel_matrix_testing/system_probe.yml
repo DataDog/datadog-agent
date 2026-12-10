@@ -3,7 +3,6 @@ upload_dependencies_sysprobe_x64:
   extends:
     - .package_dependencies
   needs:
-    - !reference [.kmt_setup_needs]
     - pull_test_dockers_x64
   rules: !reference [.on_system_probe_or_e2e_changes_or_manual]
   variables:
@@ -16,7 +15,6 @@ upload_dependencies_sysprobe_arm64:
     - .package_dependencies
   timeout: 1h 05m
   needs:
-    - !reference [.kmt_setup_needs]
     - pull_test_dockers_arm64
   rules: !reference [.on_system_probe_or_e2e_changes_or_manual]
   variables:
@@ -56,68 +54,6 @@ pull_test_dockers_arm64:
   variables:
     ARCH: arm64
 
-# -- BTF
-.upload_minimized_btfs:
-  stage: kernel_matrix_testing_prepare
-  image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
-  tags: ["arch:amd64", "specific:true"]
-  script:
-    # Build dependencies directory
-    - mkdir -p $DEPENDENCIES
-    - pushd $DEPENDENCIES
-    # download and copy btf files
-    - mkdir -p $BTF_DIR
-    - cp $CI_PROJECT_DIR/minimized-btfs.tar.xz $BTF_DIR/minimized-btfs.tar.xz
-    - popd
-    # package all the dependencies
-    - ls -la $DEPENDENCIES
-    - pushd $CI_PROJECT_DIR/kmt-deps/ci/$ARCH
-    - tar czvf $ARCHIVE_NAME btfs
-    - popd
-    # upload tests
-    # Switch to new profile after the btfs have been downloaded. Switching before
-    # causes permission issues.
-    - !reference [.kmt_new_profile]
-    - !reference [.write_ssh_key_file]
-    - !reference [.wait_for_instance]
-    - !reference [.get_instance_ip_by_type]
-    - !reference [.setup_ssh_config]
-    - scp $CI_PROJECT_DIR/kmt-deps/ci/$ARCH/$ARCHIVE_NAME metal_instance:/opt/kernel-version-testing/
-  after_script:
-    - DD_API_KEY=$($CI_PROJECT_DIR/tools/ci/fetch_secret.sh $AGENT_API_KEY_ORG2 token) || exit $?; export DD_API_KEY
-    - !reference [.tag_kmt_ci_job]
-  variables:
-    DEPENDENCIES: $CI_PROJECT_DIR/kmt-deps/ci/$ARCH/btfs
-    BTF_DIR: opt/kmt-ramfs/system-probe-tests/pkg/ebpf/bytecode/build/${ARCH}/co-re/btf
-    AWS_EC2_SSH_KEY_FILE: $CI_PROJECT_DIR/ssh_key
-
-upload_minimized_btfs_sysprobe_x64:
-  extends:
-    - .upload_minimized_btfs
-  needs:
-    - !reference [.kmt_setup_needs]
-    - generate_minimized_btfs_x64
-  rules: !reference [.on_system_probe_or_e2e_changes_or_manual]
-  variables:
-    ARCHIVE_NAME: btfs-x86_64.tar.gz
-    ARCH: x86_64
-    INSTANCE_TYPE: r5d.metal
-    TEST_COMPONENT: system-probe
-
-upload_minimized_btfs_sysprobe_arm64:
-  extends:
-    - .upload_minimized_btfs
-  timeout: 1h 00m
-  needs:
-    - !reference [.kmt_setup_needs]
-    - generate_minimized_btfs_arm64
-  rules: !reference [.on_system_probe_or_e2e_changes_or_manual]
-  variables:
-    ARCHIVE_NAME: btfs-arm64.tar.gz
-    ARCH: arm64
-    INSTANCE_TYPE: r6gd.metal
-    TEST_COMPONENT: system-probe
-
 kmt_setup_env_sysprobe_arm64:
   extends:
     - .kmt_setup_env
@@ -148,14 +84,15 @@ kmt_setup_env_sysprobe_x64:
   stage: kernel_matrix_testing_prepare
   rules: !reference [.on_system_probe_or_e2e_changes_or_manual]
   before_script:
-    - !reference [.retrieve_linux_go_deps]
     - !reference [.kmt_new_profile]
     - !reference [.write_ssh_key_file]
   script:
     # copy system probe tests
-    - bazel --batch run //internal/tools:install_gotestsum_linux_$ARCH -- --destdir=$CI_PROJECT_DIR/kmt-deps/ci/$ARCH/opt/testing-tools/go/bin
+    - bazel run //internal/tools:install_gotestsum_linux_$ARCH -- --destdir=$CI_PROJECT_DIR/kmt-deps/ci/$ARCH/opt/testing-tools/go/bin
+    - bazel run //internal/tools:install_pigz -- --destdir=$CI_PROJECT_DIR/.kmt-tools/bin
+    - install -D -m 0644 "$CI_PROJECT_DIR/minimized-btfs.tar.xz" "$CI_PROJECT_DIR/kmt-deps/ci/$ARCH/opt/system-probe-tests/pkg/ebpf/bytecode/build/${ARCH}/co-re/btf/minimized-btfs.tar.xz"
     - pushd $CI_PROJECT_DIR/kmt-deps/ci/$ARCH
-    - tar czvf $TEST_ARCHIVE_NAME opt
+    - tar -I "$CI_PROJECT_DIR/.kmt-tools/bin/pigz -1 -p ${KUBERNETES_CPU_LIMIT:-8}" -cvf $TEST_ARCHIVE_NAME opt
     - popd
     # upload tests
     - !reference [.wait_for_instance]
@@ -185,7 +122,7 @@ upload_sysprobe_tests_x64:
   extends:
     - .upload_sysprobe_tests
   needs:
-    - !reference [.kmt_setup_needs]
+    - build_system-probe-x64
     - prepare_sysprobe_ebpf_functional_tests_x64
     - tests_ebpf_x64
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
@@ -199,7 +136,7 @@ upload_sysprobe_tests_arm64:
     - .upload_sysprobe_tests
   timeout: 55m
   needs:
-    - !reference [.kmt_setup_needs]
+    - build_system-probe-arm64
     - prepare_sysprobe_ebpf_functional_tests_arm64
     - tests_ebpf_arm64
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
@@ -215,6 +152,21 @@ upload_sysprobe_tests_arm64:
   timeout: 1h 30m
   variables:
     TEST_COMPONENT: system-probe
+  before_script:
+    - !reference [.kmt_run_tests, before_script]
+    - |
+      # The test runner forwards job_env.txt to the test binaries.
+      if [ "$TEST_SET" = "no_usm" ]; then
+        echo "DD_TEST_DOWNLOAD_KERNEL_HEADERS=1" >> "$DD_AGENT_TESTING_DIR/job_env.txt"
+      fi
+      # Quarantine only the environments affected by the OOMs in PR #61068.
+      if [ "$ARCH" = "arm64" ] && [ "$TEST_SET" = "no_usm" ]; then
+        case "$TAG" in
+          centos_7.9|centos_8)
+            echo "IRGEN_SKIP_ALL_PROBES_SAMPLE=1" >> "$DD_AGENT_TESTING_DIR/job_env.txt"
+            ;;
+        esac
+      fi
 
 kmt_run_sysprobe_tests_x64:
   extends:
@@ -225,7 +177,6 @@ kmt_run_sysprobe_tests_x64:
     - kmt_setup_env_sysprobe_x64
     - upload_dependencies_sysprobe_x64
     - upload_sysprobe_tests_x64
-    - upload_minimized_btfs_sysprobe_x64
   variables:
     ARCH: "x86_64"
   parallel:
@@ -237,6 +188,7 @@ kmt_run_sysprobe_tests_x64:
           - "ubuntu_22.04"
           - "ubuntu_24.04"
           - "ubuntu_25.10"
+          - "ubuntu_26.04"
           - "amazon_4.14"
           - "amazon_5.4"
           - "amazon_5.10"
@@ -267,7 +219,6 @@ kmt_run_sysprobe_tests_arm64:
     - kmt_setup_env_sysprobe_arm64
     - upload_dependencies_sysprobe_arm64
     - upload_sysprobe_tests_arm64
-    - upload_minimized_btfs_sysprobe_arm64
   variables:
     ARCH: "arm64"
   parallel:
@@ -278,6 +229,7 @@ kmt_run_sysprobe_tests_arm64:
           - "ubuntu_22.04"
           - "ubuntu_24.04"
           - "ubuntu_25.10"
+          - "ubuntu_26.04"
           - "amazon_4.14"
           - "amazon_5.4"
           - "amazon_5.10"
@@ -310,7 +262,6 @@ kmt_sysprobe_cleanup_arm64:
   needs:
     - kmt_setup_env_sysprobe_arm64
     - kmt_run_sysprobe_tests_arm64
-    - upload_minimized_btfs_sysprobe_arm64
     - upload_sysprobe_tests_arm64
     - upload_dependencies_sysprobe_arm64
   variables:
@@ -324,7 +275,6 @@ kmt_sysprobe_cleanup_x64:
   needs:
     - kmt_setup_env_sysprobe_x64
     - kmt_run_sysprobe_tests_x64
-    - upload_minimized_btfs_sysprobe_x64
     - upload_sysprobe_tests_x64
     - upload_dependencies_sysprobe_x64
   variables:

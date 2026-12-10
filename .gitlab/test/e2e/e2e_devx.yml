@@ -5,7 +5,6 @@
 new-e2e-base-coverage:
   extends: .new_e2e_template
   needs:
-    - go_e2e_deps
     - agent_deb-x64-a7
   rules:
     - !reference [.except_light_pipeline]
@@ -18,7 +17,6 @@ new-e2e-base-coverage:
 new-e2e-base:
   extends: .new_e2e_template
   needs:
-    - go_e2e_deps
     - agent_deb-x64-a7
   rules:
     - !reference [.except_light_pipeline]
@@ -124,8 +122,6 @@ generate-flakes-finder-pipeline:
     - qa_agent_fips_linux
     - qa_agent_fips_linux_jmx
     - qa_agent_full
-    - job: tests_windows_sysprobe_x64
-      optional: true
   tags: ["arch:amd64", "specific:true"]
   script:
     - dda inv -- -e testwasher.generate-flake-finder-pipeline
@@ -196,8 +192,6 @@ generate-fips-e2e-pipeline:
       optional: true
     - qa_agent_fips_linux
     - qa_agent_fips_linux_jmx
-    - job: tests_windows_sysprobe_x64
-      optional: true
   tags: ["arch:amd64", "specific:true"]
   script:
     - dda inv -- -e fips.generate-fips-e2e-pipeline

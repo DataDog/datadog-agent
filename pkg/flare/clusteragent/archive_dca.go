@@ -34,6 +34,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/flare"
 	flarecommon "github.com/DataDog/datadog-agent/pkg/flare/common"
 	"github.com/DataDog/datadog-agent/pkg/status/render"
+	"github.com/DataDog/datadog-agent/pkg/util/hostname"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/profiling"
@@ -44,7 +45,8 @@ type ProfileData map[string][]byte
 
 // CreateDCAArchive packages up the files
 func CreateDCAArchive(local bool, distPath, logFilePath string, pdata ProfileData, flareArgs flaretypes.FlareArgs, statusComponent status.Component, diagnose diagnose.Component, ipc ipc.Component) (string, error) {
-	fb, err := flarehelpers.NewFlareBuilder(local, flareArgs)
+	flareHostname, _ := hostname.Get(context.Background())
+	fb, err := flarehelpers.NewFlareBuilder(flareHostname, local, flareArgs)
 	if err != nil {
 		return "", err
 	}
@@ -89,7 +91,7 @@ func createDCAArchive(fb flaretypes.FlareBuilder, confSearchPaths map[string]str
 	flarecommon.GetDefaultLogFiles(fb, logFilePath)
 	flarecommon.GetConfigFiles(fb, confSearchPaths)
 	getClusterAgentConfigCheck(fb, client) //nolint:errcheck
-	flarecommon.GetExpVar(ctx, fb)         //nolint:errcheck
+	flarecommon.GetExpVar(ctx, fb, client) //nolint:errcheck
 	getMetadataMap(ctx, fb)                //nolint:errcheck
 	if err := getClusterChecksMetadata(fb, client); err != nil {
 		log.Debugf("Could not collect cluster checks metadata for flare: %v", err)
@@ -186,7 +188,7 @@ func getClusterAgentClusterChecks(fb flaretypes.FlareBuilder, client ipc.HTTPCli
 	var b bytes.Buffer
 
 	writer := bufio.NewWriter(&b)
-	GetClusterChecks(writer, "", client) //nolint:errcheck
+	GetClusterChecks(writer, ClusterChecksOptions{Verbose: true}, client) //nolint:errcheck
 	writer.Flush()
 
 	return fb.AddFile("clusterchecks.log", b.Bytes())

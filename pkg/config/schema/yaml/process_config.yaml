@@ -55,6 +55,8 @@ properties:
     - DD_PROCESS_AGENT_EXPVAR_PORT
     visibility: public
     description: Port for the debug endpoints for the process Agent.
+    minimum: 1
+    maximum: 65535
   cmd_port:
     node_type: setting
     type: integer
@@ -303,6 +305,7 @@ properties:
     description: Disable realtime process and container checks
   additional_endpoints:
     node_type: setting
+    sensitive: true
     type: object
     default: {}
     env_vars:
@@ -341,6 +344,8 @@ properties:
       or container_collection.enabled and process_collection.enabled.
 
       It's a string as the possible values are "disabled", "false", "true"...
+    description: Flag to enable or disable process monitoring. Prefer using `process_collection.enabled`
+      or `container_collection.enabled` instead
   grpc_connection_timeout_secs:
     node_type: setting
     type: integer
@@ -355,6 +360,18 @@ properties:
     env_vars:
     - DD_PROCESS_CONFIG_IGNORE_ZOMBIE_PROCESSES
     - DD_PROCESS_AGENT_IGNORE_ZOMBIE_PROCESSES
+  enable_all_zombie_processes:
+    node_type: setting
+    type: boolean
+    default: false
+    env_vars:
+    - DD_PROCESS_CONFIG_ENABLE_ALL_ZOMBIE_PROCESSES
+    - DD_PROCESS_AGENT_ENABLE_ALL_ZOMBIE_PROCESSES
+    description: |-
+      Restores individual submission of zombie processes that are not using a GPU in process payloads,
+      for backward compatibility with monitors that rely on them.
+      Only enable it when needed for that compatibility.
+      Has no effect when `process_config.ignore_zombie_processes` is true.
   internal_profiling:
     node_type: section
     type: object
@@ -386,6 +403,7 @@ properties:
     - DD_PROCESS_AGENT_MAX_MESSAGE_BYTES
   orchestrator_additional_endpoints:
     node_type: setting
+    sensitive: true
     type: object
     default: {}
     additionalProperties:
@@ -423,6 +441,7 @@ properties:
     - DD_STRIP_PROCESS_ARGS
     - DD_PROCESS_CONFIG_STRIP_PROC_ARGUMENTS
     - DD_PROCESS_AGENT_STRIP_PROC_ARGUMENTS
+    description: Flag to enable scrubbing of process arguments.
   windows:
     node_type: section
     type: object

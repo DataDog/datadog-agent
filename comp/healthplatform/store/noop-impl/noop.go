@@ -54,7 +54,8 @@ func (n *NoopHealthPlatform) GetIssue(_ string) *healthplatformpayload.Issue {
 }
 
 // ResolveIssue does nothing when the health platform is disabled.
-func (n *NoopHealthPlatform) ResolveIssue(_ string) {
+func (n *NoopHealthPlatform) ResolveIssue(_ string) error {
+	return nil
 }
 
 // ResolveAllIssues does nothing when the health platform is disabled.
@@ -69,6 +70,11 @@ func (n *NoopHealthPlatform) GetActiveIssueIDsByIssueName(_ string) []string {
 // IssueDiscriminator returns hostID unchanged when the health platform is disabled.
 func (n *NoopHealthPlatform) IssueDiscriminator(hostID string) string {
 	return hostID
+}
+
+// ResourceID returns an empty string when the health platform is disabled.
+func (n *NoopHealthPlatform) ResourceID() string {
+	return ""
 }
 
 // ResourceIdentity returns empty strings when the health platform is disabled.

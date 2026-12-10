@@ -1,0 +1,16 @@
+processors:
+  cumulative_to_delta/dd-autoconfigured:
+service:
+  pipelines:
+    metrics/mixed:
+      receivers: [otlp]
+      processors: [cumulative_to_delta/dd-autoconfigured]
+      exporters: [datadog, otlphttp]
+    metrics/dd:
+      receivers: [otlp]
+      processors: [cumulative_to_delta/dd-autoconfigured]
+      exporters: [datadog]
+    metrics/gw:
+      receivers: [otlp]
+      processors: [cumulative_to_delta/dd-autoconfigured]
+      exporters: [otlphttp]

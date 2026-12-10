@@ -89,10 +89,10 @@ type AutoConfig struct {
 	listenerRetryStop        chan struct{}
 	schedulerController      *scheduler.Controller
 	listenerStop             chan struct{}
-	discoveryStop            chan struct{}
 	healthListening          *health.Handle
 	newService               chan listeners.Service
 	delService               chan listeners.Service
+	updService               chan listeners.ServiceUpdate
 	refreshConfig            chan struct{}
 	refreshConfigMu          sync.Mutex
 	pendingSecretRefreshes   map[string]struct{}
@@ -220,20 +220,18 @@ func NewAutoConfigFromDeps(schedulerController *scheduler.Controller, secretReso
 func createNewAutoConfig(schedulerController *scheduler.Controller, secretResolver secrets.Component, wmeta option.Option[workloadmeta.Component], taggerComp tagger.Component, logs logComp.Component, telemetryComp telemetry.Component, filterStore workloadfilter.Component, hp healthplatformdef.Component, tracker adtypes.ServiceTracker) *AutoConfig {
 	staticConfigIndex := listeners.NewStaticConfigIndex()
 	telStore := acTelemetry.NewStore(telemetryComp)
-	cfgMgr := newReconcilingConfigManager(secretResolver, hp, staticConfigIndex, discovererPkg.NewPythonBridge(), telStore)
 	ac := &AutoConfig{
 		configPollers:            make([]*configPoller, 0, 9),
 		listenerCandidates:       make(map[string]*listenerCandidate),
 		listenerRetryStop:        nil, // We'll open it if needed
 		listenerStop:             make(chan struct{}),
-		discoveryStop:            make(chan struct{}),
 		healthListening:          health.RegisterLiveness("ad-servicelistening"),
 		newService:               make(chan listeners.Service),
 		delService:               make(chan listeners.Service),
+		updService:               make(chan listeners.ServiceUpdate),
 		refreshConfig:            make(chan struct{}, 1),
 		pendingSecretRefreshes:   make(map[string]struct{}),
 		store:                    newStore(),
-		cfgMgr:                   cfgMgr,
 		schedulerController:      schedulerController,
 		serviceListenerFactories: make(map[string]listeners.ServiceListenerFactory),
 		providerCatalog:          make(map[string]providerTypes.ConfigProviderFactory),
@@ -246,6 +244,8 @@ func createNewAutoConfig(schedulerController *scheduler.Controller, secretResolv
 		staticConfigIndex:        staticConfigIndex,
 		serviceTracker:           tracker,
 	}
+
+	ac.cfgMgr = newReconcilingConfigManager(secretResolver, hp, staticConfigIndex, discovererPkg.NewPythonBridge(), telStore, ac.publishChanges)
 
 	secretResolver.SubscribeToChanges(func(_, origin string, _ []string, oldValue, _ any) {
 		oldValueStr, ok := oldValue.(string)
@@ -278,6 +278,8 @@ func (ac *AutoConfig) serviceListening() {
 		case <-ac.healthListening.C: // To be considered healthy
 		case svc := <-ac.newService:
 			ac.processNewService(svc)
+		case update := <-ac.updService:
+			ac.processUpdatedService(update.Old, update.New)
 		case svc := <-ac.delService:
 			ac.processDelService(svc)
 		case <-ac.refreshConfig:
@@ -418,21 +420,6 @@ func (ac *AutoConfig) start() {
 	// Start the service listener
 	go ac.serviceListening()
 	ac.cfgMgr.start()
-	go ac.discoveredChangesLoop(ac.cfgMgr.discoveredChanges())
-}
-
-// discoveredChangesLoop drains ConfigChanges produced asynchronously by the
-// configuration-discovery worker and forwards them to the scheduler. Exits
-// when discoveryStop is closed.
-func (ac *AutoConfig) discoveredChangesLoop(ch <-chan integration.ConfigChanges) {
-	for {
-		select {
-		case <-ac.discoveryStop:
-			return
-		case changes := <-ch:
-			ac.applyChanges(changes)
-		}
-	}
 }
 
 // stop just shuts down AutoConfig in a clean way.
@@ -451,8 +438,7 @@ func (ac *AutoConfig) stop() {
 	// stop the service listener
 	ac.listenerStop <- struct{}{}
 
-	// stop the discovered-changes drain loop and then the worker itself.
-	close(ac.discoveryStop)
+	// Stop discovery before stopping the controller it publishes to.
 	ac.cfgMgr.stop()
 
 	// stop the meta scheduler
@@ -597,8 +583,8 @@ func (ac *AutoConfig) initializeConfiguration(config *integration.Config) error 
 }
 
 // processNewConfig store (in template cache) and resolves a given config,
-// returning the changes to be made.
-func (ac *AutoConfig) processNewConfig(config integration.Config) integration.ConfigChanges {
+// publishing the resulting scheduling changes.
+func (ac *AutoConfig) processNewConfig(config integration.Config) {
 	// add default metrics to collect to JMX checks
 	if check.CollectDefaultMetrics(config) {
 		metrics := ac.store.getJMXMetricsForConfigName(config.Name)
@@ -613,12 +599,10 @@ func (ac *AutoConfig) processNewConfig(config integration.Config) integration.Co
 	if err != nil {
 		log.Errorf("Config %s (source %s) could not initialize: %v", config.Name, config.Source, err)
 		errorStats.setConfigError(config.Name, err.Error())
-		return integration.ConfigChanges{}
+		return
 	}
 
-	changes, changedIDsOfSecretsWithConfigs := ac.cfgMgr.processNewConfig(config)
-	ac.store.setIDsOfChecksWithSecrets(changedIDsOfSecretsWithConfigs)
-	return changes
+	ac.cfgMgr.processNewConfig(config)
 }
 
 // AddListeners tries to initialise the listeners listed in the given configs. A first
@@ -677,7 +661,7 @@ func (ac *AutoConfig) initListenerCandidates() bool {
 			// Init successful, let's start listening
 			log.Infof("%s listener successfully started", name)
 			ac.listeners = append(ac.listeners, listener)
-			listener.Listen(ac.newService, ac.delService)
+			listener.Listen(ac.newService, ac.delService, ac.updService)
 			delete(ac.listenerCandidates, name)
 		case retry.IsErrWillRetry(err):
 			// Log an info and keep in candidates
@@ -732,9 +716,7 @@ func (ac *AutoConfig) RemoveScheduler(name string) {
 }
 
 func (ac *AutoConfig) processRemovedConfigs(configs []integration.Config) {
-	changes := ac.cfgMgr.processDelConfigs(configs)
-	ac.applyChanges(changes)
-	ac.deleteMappingsOfCheckIDsWithSecrets(changes.Unschedule)
+	ac.cfgMgr.processDelConfigs(configs)
 }
 
 // getUnresolvedConfigs returns all the active configs, in their unresolved
@@ -796,32 +778,33 @@ func (ac *AutoConfig) GetIDOfCheckWithEncryptedSecrets(checkID checkid.ID) check
 // processNewService takes a service, tries to match it against templates and
 // triggers scheduling events if it finds a valid config for it.
 func (ac *AutoConfig) processNewService(svc listeners.Service) {
-	changes := ac.cfgMgr.processNewService(svc)
-	ac.applyChanges(changes)
+	ac.cfgMgr.processNewService(svc)
 }
 
 // processDelService takes a service, stops its associated checks, and updates the cache
 func (ac *AutoConfig) processDelService(svc listeners.Service) {
-	changes := ac.cfgMgr.processDelService(svc)
-	ac.applyChanges(changes)
+	ac.cfgMgr.processDelService(svc)
+}
+
+// processUpdatedService replaces a service in one batch, so a config resolved
+// identically for both services stays scheduled instead of being unscheduled
+// and scheduled again.
+func (ac *AutoConfig) processUpdatedService(old, svc listeners.Service) {
+	ac.cfgMgr.processUpdatedService(old, svc)
 }
 
 // processRefreshConfig takes a secret origin and matches it against an active config. If found
 // it will refresh the config to apply the new secret.
-func (ac *AutoConfig) processRefreshConfig(origin string) integration.ConfigChanges {
-	var changes integration.ConfigChanges
-
+func (ac *AutoConfig) processRefreshConfig(origin string) {
 	rawConfig, found := ac.cfgMgr.getActiveConfigs()[origin]
 	if !found {
 		ac.logs.Debugf("no active config found for secret origin %s", origin)
-		return changes
+		return
 	}
 
 	ac.logs.Infof("Found config '%v' using refreshed secret. Refreshing config.", rawConfig.Name)
 	ac.processRemovedConfigs([]integration.Config{rawConfig})
-	changes = ac.processNewConfig(rawConfig)
-	ac.applyChanges(changes)
-	return changes
+	ac.processNewConfig(rawConfig)
 }
 
 // GetAutodiscoveryErrors fetches AD errors from each ConfigProvider.  The
@@ -837,6 +820,14 @@ func (ac *AutoConfig) GetAutodiscoveryErrors() map[string]map[string]providerTyp
 		}
 	}
 	return errors
+}
+
+// publishChanges runs under the config manager's mutation lock. Update secret
+// mappings before scheduling can become visible to asynchronous schedulers.
+func (ac *AutoConfig) publishChanges(changes integration.ConfigChanges, ids map[checkid.ID]checkid.ID) {
+	ac.deleteMappingsOfCheckIDsWithSecrets(changes.Unschedule)
+	ac.store.setIDsOfChecksWithSecrets(ids)
+	ac.applyChanges(changes)
 }
 
 // applyChanges applies a configChanges object. This always unschedules first.

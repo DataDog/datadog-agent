@@ -7,24 +7,20 @@ package types
 
 import (
 	"errors"
-	"fmt"
 )
 
 // CommandResult records a command that was run and the resulting output.
 type CommandResult struct {
 	CommandStr string `json:"command_str"`
 	Output     string `json:"output"`
-	Error      string `json:"error"`
+	Error      string `json:"error,omitempty"`
 }
 
 // FormattedError returns nil if there was no error, and otherwise returns an
-// error containing .Error and, if it was nonempty, .Output.
+// error containing .Error.
 func (c *CommandResult) FormattedError() error {
 	if c.Error == "" {
 		return nil
-	}
-	if c.Output != "" {
-		return fmt.Errorf("%v: %q", c.Error, c.Output)
 	}
 	return errors.New(c.Error)
 }
@@ -56,6 +52,6 @@ type PushResult struct {
 // RollbackResponse is the JSON body returned by the /agent/ncm/rollback endpoint.
 type RollbackResponse struct {
 	CommandResults *PushResult `json:"command_results"`
-	ErrorCode      string      `json:"error_code"`
-	ErrorMsg       string      `json:"error_msg"`
+	ErrorCode      string      `json:"error_code,omitempty"`
+	ErrorMsg       string      `json:"error_msg,omitempty"`
 }

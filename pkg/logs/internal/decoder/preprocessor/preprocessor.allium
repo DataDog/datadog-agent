@@ -65,7 +65,7 @@
 --     abstract contract describes the steady-state per-line flow
 --     only.
 
-use "./tokenizer.allium" as tokenizer
+use "../../../tokenizer/tokenizer.allium" as tokenizer
 
 ------------------------------------------------------------
 -- Value Types
@@ -83,8 +83,8 @@ value PreprocessorInput {
 }
 
 value PreprocessorOutput {
-    -- One completed log message leaving the preprocessor
-    -- pipeline. The shape extends aggregator/Message with the
+    -- A completed log or a checkpoint-only marker leaving the
+    -- pipeline. For a log, the shape extends aggregator/Message with the
     -- first-line tokens forwarded by the Aggregator stage. The
     -- Sampler may have appended sampling-related tags but never
     -- removed any. is_truncated reflects any truncation
@@ -93,6 +93,8 @@ value PreprocessorOutput {
     tags: Set<String>
     is_truncated: Boolean
     tokens: tokenizer/TokenSequence
+    checkpoint_raw_data_len: Integer
+    checkpoint_only: Boolean
 }
 
 ------------------------------------------------------------
@@ -100,13 +102,9 @@ value PreprocessorOutput {
 ------------------------------------------------------------
 
 contract Preprocessor {
-    -- The pipeline-level contract. A Preprocessor receives one
-    -- raw input line per call to process and returns zero or
-    -- more completed output messages — zero when all stages
-    -- buffer; one when the pipeline produces a single completion;
-    -- more when stages release combined output (e.g., Aggregator
-    -- explosion under overflow). Flush drains whatever the
-    -- buffering stages still hold.
+    -- The pipeline receives one raw input line per process call.
+    -- It may emit zero or more completed logs or checkpoint-only
+    -- markers. Flush drains whatever the buffering stages still hold.
     --
     -- Preprocessor is the composition of five component
     -- contracts. Concrete configurations declare fulfillers for
@@ -164,8 +162,8 @@ contract Preprocessor {
         -- described in the @guidance below.
 
     @invariant EndToEndTokenForwarding
-        -- The tokens carried on each PreprocessorOutput.tokens
-        -- are the tokens produced by the Tokenization stage for
+        -- For an ordinary output, the tokens are those produced
+        -- by the Tokenization stage for
         -- the FIRST line of the message's aggregate (after the
         -- JSONAggregator has joined any JSON fragments). They
         -- are forwarded unchanged through Labeler / Aggregator /
@@ -177,7 +175,7 @@ contract Preprocessor {
 
     @invariant EndToEndDropOrEmit
         -- Each PreprocessorInput is either:
-        --   (a) contributed to exactly one PreprocessorOutput
+        --   (a) contributed to exactly one non-marker output
         --       via aggregation at JSONAggregator and/or
         --       Aggregator, OR
         --   (b) dropped at the Sampler stage.
@@ -188,6 +186,13 @@ contract Preprocessor {
         -- The Sampler is the only stage that can drop a message,
         -- and its drop decision is the explicit null return from
         -- process per the Sampler contract.
+
+    @invariant SampledCheckpointConservation
+        -- For each completed message, process or flush forwards a
+        -- kept message with its existing checkpoint delta. A real
+        -- drop emits only a marker when that delta is positive.
+        -- Markers preserve output order and carry no log content,
+        -- tags or tokens. A zero-delta drop emits nothing.
 
     @invariant FlushDrainsBuffer
         -- After flush returns, every stateful component reports
@@ -266,8 +271,9 @@ contract Preprocessor {
         --       step 3c: Sampler.process(msg, tokens) — yields
         --       the message or null. tokens here are the full
         --       step-3a tokens carried through by the aggregator
-        --       (not the labeler-trimmed prefix). Each non-null
-        --       becomes a PreprocessorOutput.
+        --       (not the labeler-trimmed prefix). A non-null result
+        --       is an ordinary output; a null result yields only a
+        --       checkpoint marker for a positive checkpoint delta.
         --
         -- 4. Return the accumulated PreprocessorOutputs.
         --
@@ -287,7 +293,8 @@ contract Preprocessor {
         --    fragments already carry their tokens.)
         -- 5. For each yielded AggregatedMessageWithTokens: run
         --    step 3d (Sampler).
-        -- 6. Sampler.flush — yields zero or one Message.
+        -- 6. Sampler.flush — yields zero or one Message. A null
+        --    flush result is not a sampled drop.
         -- 7. Return all accumulated PreprocessorOutputs.
         --
         -- The pipeline is sequential per-source: a single

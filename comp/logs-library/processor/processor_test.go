@@ -6,6 +6,7 @@
 package processor
 
 import (
+	"errors"
 	"regexp"
 	"testing"
 	"time"
@@ -23,7 +24,7 @@ import (
 )
 
 type processorTestCase struct {
-	source        sources.LogSource
+	source        *sources.LogSource
 	input         []byte
 	output        []byte
 	shouldProcess bool
@@ -76,7 +77,7 @@ func TestExclusion(t *testing.T) {
 	// unstructured messages
 
 	for idx, test := range exclusionTests {
-		msg := newMessage(test.input, &test.source, "")
+		msg := newMessage(test.input, test.source, "")
 		shouldProcess := p.applyRedactingRules(msg)
 		assert.Equal(test.shouldProcess, shouldProcess)
 		assert.Equal(test.matchCount, msg.Origin.LogSource.ProcessingInfo.GetCount(test.ruleType+":"+ruleName), "match count should be equal for test %d", idx)
@@ -89,7 +90,7 @@ func TestExclusion(t *testing.T) {
 	// structured messages
 
 	for idx, test := range exclusionTests {
-		msg := newStructuredMessage(test.input, &test.source, "")
+		msg := newStructuredMessage(test.input, test.source, "")
 		shouldProcess := p.applyRedactingRules(msg)
 		assert.Equal(test.shouldProcess, shouldProcess)
 		assert.Equal(test.matchCount, msg.Origin.LogSource.ProcessingInfo.GetCount(test.ruleType+":"+ruleName), "match count should be equal for test %d", idx)
@@ -106,7 +107,7 @@ func TestExclusion(t *testing.T) {
 var inclusionRuleType = "include_at_match"
 var inclusionTests = []processorTestCase{
 	{
-		source:        *sources.NewLogSource("", &config.LogsConfig{}),
+		source:        sources.NewLogSource("", &config.LogsConfig{}),
 		input:         []byte("hello"),
 		output:        []byte("hello"),
 		shouldProcess: false,
@@ -114,7 +115,7 @@ var inclusionTests = []processorTestCase{
 		ruleType:      inclusionRuleType,
 	},
 	{
-		source:        *sources.NewLogSource("", &config.LogsConfig{}),
+		source:        sources.NewLogSource("", &config.LogsConfig{}),
 		input:         []byte("world"),
 		output:        []byte("world"),
 		shouldProcess: true,
@@ -122,7 +123,7 @@ var inclusionTests = []processorTestCase{
 		ruleType:      inclusionRuleType,
 	},
 	{
-		source:        *sources.NewLogSource("", &config.LogsConfig{}),
+		source:        sources.NewLogSource("", &config.LogsConfig{}),
 		input:         []byte("a brand new world"),
 		output:        []byte("a brand new world"),
 		shouldProcess: true,
@@ -144,7 +145,7 @@ func TestInclusion(t *testing.T) {
 	// unstructured messages
 
 	for idx, test := range inclusionTests {
-		msg := newMessage(test.input, &test.source, "")
+		msg := newMessage(test.input, test.source, "")
 		shouldProcess := p.applyRedactingRules(msg)
 		assert.Equal(test.shouldProcess, shouldProcess)
 		assert.Equal(test.matchCount, msg.Origin.LogSource.ProcessingInfo.GetCount(inclusionRuleType+":"+ruleName), "match count should be equal for test %d", idx)
@@ -157,7 +158,7 @@ func TestInclusion(t *testing.T) {
 	// structured messages
 
 	for idx, test := range inclusionTests {
-		msg := newStructuredMessage(test.input, &test.source, "")
+		msg := newStructuredMessage(test.input, test.source, "")
 		shouldProcess := p.applyRedactingRules(msg)
 		assert.Equal(test.shouldProcess, shouldProcess)
 		assert.Equal(test.matchCount, msg.Origin.LogSource.ProcessingInfo.GetCount(inclusionRuleType+":"+ruleName), "match count should be equal for test %d", idx)
@@ -177,7 +178,7 @@ var inclusionRule *config.ProcessingRule = newProcessingRule(inclusionRuleType, 
 
 var exclusionInclusionTests = []processorTestCase{
 	{
-		source:        *sources.NewLogSource("", &config.LogsConfig{ProcessingRules: []*config.ProcessingRule{inclusionRule}}),
+		source:        sources.NewLogSource("", &config.LogsConfig{ProcessingRules: []*config.ProcessingRule{inclusionRule}}),
 		input:         []byte("bob@datadoghq.com"),
 		output:        []byte("bob@datadoghq.com"),
 		shouldProcess: false,
@@ -185,7 +186,7 @@ var exclusionInclusionTests = []processorTestCase{
 		ruleType:      exclusionRuleType,
 	},
 	{
-		source:        *sources.NewLogSource("", &config.LogsConfig{ProcessingRules: []*config.ProcessingRule{inclusionRule}}),
+		source:        sources.NewLogSource("", &config.LogsConfig{ProcessingRules: []*config.ProcessingRule{inclusionRule}}),
 		input:         []byte("bill@datadoghq.com"),
 		output:        []byte("bill@datadoghq.com"),
 		shouldProcess: true,
@@ -193,7 +194,7 @@ var exclusionInclusionTests = []processorTestCase{
 		ruleType:      inclusionRuleType,
 	},
 	{
-		source:        *sources.NewLogSource("", &config.LogsConfig{ProcessingRules: []*config.ProcessingRule{inclusionRule}}),
+		source:        sources.NewLogSource("", &config.LogsConfig{ProcessingRules: []*config.ProcessingRule{inclusionRule}}),
 		input:         []byte("bob@amail.com"),
 		output:        []byte("bob@amail.com"),
 		shouldProcess: false,
@@ -201,7 +202,7 @@ var exclusionInclusionTests = []processorTestCase{
 		ruleType:      exclusionRuleType,
 	},
 	{
-		source:        *sources.NewLogSource("", &config.LogsConfig{ProcessingRules: []*config.ProcessingRule{inclusionRule}}),
+		source:        sources.NewLogSource("", &config.LogsConfig{ProcessingRules: []*config.ProcessingRule{inclusionRule}}),
 		input:         []byte("bill@amail.com"),
 		output:        []byte("bill@amail.com"),
 		shouldProcess: false,
@@ -217,7 +218,7 @@ func TestExclusionWithInclusion(t *testing.T) {
 	// unstructured messages
 
 	for idx, test := range exclusionInclusionTests {
-		msg := newMessage(test.input, &test.source, "")
+		msg := newMessage(test.input, test.source, "")
 		shouldProcess := p.applyRedactingRules(msg)
 		assert.Equal(test.shouldProcess, shouldProcess)
 		assert.Equal(test.matchCount, msg.Origin.LogSource.ProcessingInfo.GetCount(test.ruleType+":"+ruleName), "match count should be equal for test %d", idx)
@@ -230,7 +231,7 @@ func TestExclusionWithInclusion(t *testing.T) {
 	// structured messages
 
 	for idx, test := range exclusionInclusionTests {
-		msg := newStructuredMessage(test.input, &test.source, "")
+		msg := newStructuredMessage(test.input, test.source, "")
 		shouldProcess := p.applyRedactingRules(msg)
 		assert.Equal(test.shouldProcess, shouldProcess)
 		assert.Equal(test.matchCount, msg.Origin.LogSource.ProcessingInfo.GetCount(test.ruleType+":"+ruleName), "match count should be equal for test %d", idx)
@@ -310,7 +311,7 @@ func TestMask(t *testing.T) {
 	// unstructured messages
 
 	for idx, maskTest := range masksTests {
-		msg := newMessage(maskTest.input, &maskTest.source, "")
+		msg := newMessage(maskTest.input, maskTest.source, "")
 		shouldProcess := p.applyRedactingRules(msg)
 		assert.Equal(maskTest.shouldProcess, shouldProcess)
 		assert.Equal(maskTest.matchCount, msg.Origin.LogSource.ProcessingInfo.GetCount(maskSequenceRule+":"+ruleName), "match count should be equal for test %d", idx)
@@ -323,7 +324,7 @@ func TestMask(t *testing.T) {
 	// structured messages
 
 	for idx, maskTest := range masksTests {
-		msg := newStructuredMessage(maskTest.input, &maskTest.source, "")
+		msg := newStructuredMessage(maskTest.input, maskTest.source, "")
 		shouldProcess := p.applyRedactingRules(msg)
 		assert.Equal(maskTest.shouldProcess, shouldProcess)
 		assert.Equal(maskTest.matchCount, msg.Origin.LogSource.ProcessingInfo.GetCount(maskSequenceRule+":"+ruleName), "match count should be equal for test %d", idx)
@@ -354,7 +355,7 @@ func TestGetHostname(t *testing.T) {
 func TestFailoverConfigUpdateDoesNotBlock(t *testing.T) {
 	cfg := configmock.New(t)
 	// Not started, like a processor stopped by a pipeline restart: nothing consumes its config updates.
-	p := New(cfg, make(chan *message.Message), make(chan *message.Message), nil, JSONEncoder, nil, nil, metrics.NewNoopPipelineMonitor(""), "")
+	p := New(cfg, make(chan *message.Message), make(chan *message.Message), nil, nil, JSONEncoder, nil, nil, metrics.NewNoopPipelineMonitor(""), "")
 
 	done := make(chan struct{})
 	go func() {
@@ -418,8 +419,8 @@ func newProcessingRule(ruleType, replacePlaceholder, pattern string) *config.Pro
 	}
 }
 
-func newSource(ruleType, replacePlaceholder, pattern string) sources.LogSource {
-	return *sources.NewLogSource("", &config.LogsConfig{ProcessingRules: []*config.ProcessingRule{newProcessingRule(ruleType, replacePlaceholder, pattern)}})
+func newSource(ruleType, replacePlaceholder, pattern string) *sources.LogSource {
+	return sources.NewLogSource("", &config.LogsConfig{ProcessingRules: []*config.ProcessingRule{newProcessingRule(ruleType, replacePlaceholder, pattern)}})
 }
 
 func newMessage(content []byte, source *sources.LogSource, status string) *message.Message {
@@ -482,14 +483,14 @@ func TestExcludeTruncated(t *testing.T) {
 	source := newSource(ruleType, "", "")
 
 	// A non-truncated message should be processed
-	msg1 := newMessage([]byte("hello"), &source, "")
+	msg1 := newMessage([]byte("hello"), source, "")
 	msg1.IsTruncated = false
 	shouldProcess1 := p.applyRedactingRules(msg1)
 	assert.True(shouldProcess1)
 	assert.Equal(int64(0), msg1.Origin.LogSource.ProcessingInfo.GetCount(ruleType+":"+ruleName))
 
 	// A truncated message should not be processed
-	msg2 := newMessage([]byte("hello"), &source, "")
+	msg2 := newMessage([]byte("hello"), source, "")
 	msg2.IsTruncated = true
 	shouldProcess2 := p.applyRedactingRules(msg2)
 	assert.False(shouldProcess2)
@@ -683,4 +684,66 @@ func TestRemapSource_EscapedDotPath(t *testing.T) {
 		assert.True(shouldProcess)
 		assert.Equal("fallback", msg.Origin.Source())
 	})
+}
+
+type routingTestEncoder struct {
+	calls int
+	err   error
+}
+
+func (e *routingTestEncoder) Encode(*message.Message, string) error { e.calls++; return e.err }
+
+type routingTestDiagnostic struct{}
+
+func (routingTestDiagnostic) HandleMessage(*message.Message, []byte, string) {}
+
+func TestRoutingSelectionOwnsItsOutcomeAndPrecedesEncoding(t *testing.T) {
+	for _, tc := range []struct {
+		name                                       string
+		selected                                   bool
+		drop, failEncoding, failRendering, barrier bool
+		selections, encodings, losses, outputs     int
+	}{
+		{name: "selected", selected: true, selections: 1, encodings: 1, outputs: 1},
+		{name: "not selected", selections: 1},
+		{name: "common drop", drop: true, losses: 1},
+		{name: "encoding loss", selected: true, failEncoding: true, selections: 1, encodings: 1, losses: 1},
+		{name: "rendering loss", selected: true, failRendering: true, selections: 1, losses: 1},
+		{name: "flush barrier", barrier: true, outputs: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			enc := &routingTestEncoder{}
+			if tc.failEncoding {
+				enc.err = errors.New("test encoding failure")
+			}
+			output := make(chan *message.Message, 1)
+			selections, losses := 0, 0
+			var rules []*config.ProcessingRule
+			if tc.drop {
+				rules = []*config.ProcessingRule{{Type: config.ExcludeAtMatch, Regex: regexp.MustCompile("secret")}}
+			}
+			p := NewForRouting(configmock.New(t), nil, output, rules, nil, enc, routingTestDiagnostic{}, nil, metrics.NewNoopPipelineMonitor(""), "", func(*message.Message) { losses++ }, func(m *message.Message) bool {
+				selections++
+				require.Equal(t, message.StateStructured, m.State)
+				require.Zero(t, enc.calls)
+				value, ok := m.GetStructuredAttribute("field")
+				require.True(t, ok)
+				require.Equal(t, "value", value)
+				return tc.selected
+			})
+			content := &message.BasicStructuredContent{Data: map[string]interface{}{"message": "secret", "field": "value"}}
+			if tc.failRendering {
+				content.Data["unserializable"] = func() {}
+			}
+			m := message.NewStructuredMessage(content, message.NewOrigin(sources.NewLogSource("test", &config.LogsConfig{})), "info", 0)
+			if tc.barrier {
+				m.SetRoutingBarrier(make(chan struct{}))
+			}
+			p.processMessage(m)
+			require.Equal(t, tc.selections, selections)
+			require.Equal(t, tc.encodings, enc.calls)
+			require.Equal(t, tc.losses, losses)
+			require.Len(t, output, tc.outputs)
+		})
+	}
 }

@@ -3,6 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
+use crate::clock::Clock;
 use crate::config::{ProcessConfig, RestartPolicy};
 use crate::env::expand_env_vars;
 use crate::handle::ProcessHandle;
@@ -14,7 +15,7 @@ use log::{info, warn};
 use std::collections::VecDeque;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
-use tokio::time::{self, Duration, Instant};
+use tokio::time::{Duration, Instant};
 
 pub(crate) struct ExitEvent {
     pub name: String,
@@ -169,71 +170,91 @@ impl ProcessKiller {
 pub(crate) struct StopWait {
     name: String,
     handle: JoinHandle<()>,
-    /// How long to let the child exit on its own. `None` means it was never
-    /// asked to, so there is nothing for a full `stop_timeout` to wait for.
-    timeout: Option<Duration>,
+    started: Instant,
+    /// False when the graceful stop is known not to have reached the child.
+    delivered: bool,
+    stop_timeout: Duration,
     killer: ProcessKiller,
     #[cfg(windows)]
     helper: Option<platform::SignalingHelper>,
+    clock: Clock,
+}
+
+async fn finished_within(clock: &Clock, duration: Duration, handle: &mut JoinHandle<()>) -> bool {
+    tokio::select! {
+        biased;
+        _ = handle => true,
+        () = clock.sleep(duration) => false,
+    }
 }
 
 impl StopWait {
     pub(crate) async fn run(self) {
         let StopWait {
             name,
-            handle,
-            timeout,
+            mut handle,
+            started,
+            delivered,
+            stop_timeout,
             mut killer,
             #[cfg(windows)]
             helper,
+            clock,
         } = self;
-        tokio::pin!(handle);
-        let started = Instant::now();
+        let elapsed = || clock.now().duration_since(started);
 
         // On Linux, request_stop() already knows whether SIGTERM was sent.
         // On Windows, creating the helper does not establish that CTRL_BREAK
         // was generated; we must read the helper's report to find out.
+        let grace = if delivered {
+            stop_timeout
+        } else {
+            stop_timeout.min(ManagedProcess::UNDELIVERED_STOP_GRACE)
+        };
         #[cfg(windows)]
-        let timeout = if let Some(mut helper) = helper {
-            let delivered = tokio::select! {
+        let (grace, delivered) = if let Some(mut helper) = helper {
+            let remaining = grace.saturating_sub(elapsed());
+            let delivery = tokio::select! {
                 // If both branches are ready, prefer the completed watcher:
                 // once the child has exited, the delivery report is irrelevant.
                 biased;
                 _ = &mut handle => return,
-                delivered = platform::wait_for_graceful_stop(
-                    &mut helper, &name, timeout.unwrap_or(ManagedProcess::UNDELIVERED_STOP_GRACE),
-                ) => delivered,
+                delivery = platform::wait_for_graceful_stop(&mut helper, &name, remaining, &clock) => delivery,
             };
-            // Confirmed generation gets the configured graceful-exit allowance.
-            // Failure or an unconfirmed report gets the short allowance below.
-            if delivered { timeout } else { None }
+            match delivery {
+                // Unreported may still have reached the child.
+                platform::Delivery::Generated | platform::Delivery::Unreported => {
+                    (grace, delivered)
+                }
+                platform::Delivery::Failed => {
+                    (grace.min(ManagedProcess::UNDELIVERED_STOP_GRACE), false)
+                }
+            }
         } else {
-            timeout
+            (grace, delivered)
         };
 
-        // Even when signaling fails, allow 2 seconds for an already-exited
-        // child's watcher to finish before attempting force termination.
-        let grace = timeout.unwrap_or(ManagedProcess::UNDELIVERED_STOP_GRACE);
-        if time::timeout(grace.saturating_sub(started.elapsed()), &mut handle)
-            .await
-            .is_ok()
-        {
+        let remaining = grace.saturating_sub(elapsed());
+        if finished_within(&clock, remaining, &mut handle).await {
             return;
         }
 
-        match timeout {
-            None => warn!("[{name}] graceful stop was not delivered, force-killing"),
-            Some(stop) => warn!(
-                "[{name}] stop timeout ({}s) reached, force-killing",
-                stop.as_secs()
-            ),
+        // Lets a watcher on this worker finish before the pid is signaled.
+        if !delivered && remaining.is_zero() {
+            tokio::task::yield_now().await;
+            if handle.is_finished() {
+                return;
+            }
+        }
+
+        if delivered {
+            warn!("[{name}] stop timeout ({grace:?}) reached, force-killing");
+        } else {
+            warn!("[{name}] graceful stop was not delivered, force-killing");
         }
 
         killer.force_kill(&name);
-        if time::timeout(ManagedProcess::FORCE_KILL_TIMEOUT, &mut handle)
-            .await
-            .is_err()
-        {
+        if !finished_within(&clock, ManagedProcess::FORCE_KILL_TIMEOUT, &mut handle).await {
             warn!("[{name}] still running after force-kill, giving up");
         }
     }
@@ -275,15 +296,8 @@ pub struct ManagedProcess {
 impl ManagedProcess {
     pub(crate) const FORCE_KILL_TIMEOUT: Duration = Duration::from_secs(10);
 
-    /// How long to give the exit watcher when the graceful stop never reached
-    /// the child.
-    ///
-    /// Sending it fails both when the child cannot hear us and when it has
-    /// already exited, and the two are indistinguishable from here: on Unix a
-    /// child that is gone answers the signal with ESRCH. Waiting briefly settles
-    /// that case without force-killing a pid that has already been reaped, and
-    /// which by then may belong to something else, while still costing a child
-    /// that genuinely cannot hear us almost nothing against a 90s stop_timeout.
+    /// Allowance when the graceful stop never reached the child, capped by `stop_timeout`.
+    /// A missing child and a deaf one both fail the send, so wait briefly before killing.
     pub(crate) const UNDELIVERED_STOP_GRACE: Duration = Duration::from_secs(2);
 
     pub fn new_config(name: String, uuid: String, config: ProcessConfig) -> Self {
@@ -296,7 +310,10 @@ impl ManagedProcess {
 
     fn new_inner(name: String, uuid: String, config: ProcessConfig, origin: ProcessOrigin) -> Self {
         let restarts = RestartTracker::new(config.restart_delay());
-        let profile = SpawnProfile::profile_for(&name);
+        let profile = match origin {
+            ProcessOrigin::Runtime => SpawnProfile::Agent,
+            ProcessOrigin::Config => SpawnProfile::profile_for(&name),
+        };
         #[cfg(windows)]
         let (user, agent_credential) = platform::initial_spawn_identity(&name, profile);
         #[cfg(not(windows))]
@@ -741,6 +758,16 @@ impl ManagedProcess {
         if !self.mark_stop_requested() {
             return;
         }
+        // The child is reaped, so the stored pid may name another group. Skip the
+        // signal. `finish_stop` still records the stop. On Unix, group survivors stay
+        // unsignaled. On Windows, closing the job kills them.
+        if self
+            .watcher_handle
+            .as_ref()
+            .is_some_and(JoinHandle::is_finished)
+        {
+            return;
+        }
         info!("[{}] sending graceful stop (stop requested)", self.name);
         self.graceful_stop_failed = !self.graceful_stop();
     }
@@ -840,9 +867,9 @@ impl ManagedProcess {
         Some(StopWait {
             name: self.name.clone(),
             handle,
-            // A stop that never reached the child leaves nothing to wait for:
-            // the timeout would pass with the process untouched.
-            timeout: (!self.graceful_stop_failed).then(|| self.stop_timeout()),
+            started: Instant::now(),
+            delivered: !self.graceful_stop_failed,
+            stop_timeout: self.stop_timeout(),
             killer: ProcessKiller {
                 #[cfg(not(windows))]
                 pid: self.pid,
@@ -853,6 +880,7 @@ impl ManagedProcess {
             },
             #[cfg(windows)]
             helper: self.signal_helper.take(),
+            clock: Clock::Real,
         })
     }
 
@@ -950,10 +978,13 @@ impl ManagedProcess {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::clock::ManualClock;
     use crate::config::ProcessConfig;
     use crate::test_helpers;
     #[cfg(unix)]
     use nix::sys::signal::Signal;
+    #[cfg(windows)]
+    use tokio::time;
 
     fn spawn_ok(proc: &mut ManagedProcess) -> mpsc::Receiver<ExitEvent> {
         let (tx, rx) = test_exit_channel();
@@ -966,6 +997,7 @@ pub mod tests {
         job: platform::JobObject,
         outcome: platform::SignalOutcome,
         timeout: Duration,
+        clock: &Clock,
     ) -> StopWait {
         let faults = job.faults.clone();
         let handle = tokio::spawn(async move {
@@ -980,13 +1012,41 @@ pub mod tests {
         StopWait {
             name: "injected-stop".into(),
             handle,
-            timeout: Some(timeout),
+            started: clock.now(),
+            delivered: true,
+            stop_timeout: timeout,
             killer: ProcessKiller {
                 job_object: Some(job),
                 identity: None,
             },
             helper: Some(platform::SignalingHelper::test_report(outcome)),
+            clock: clock.clone(),
         }
+    }
+
+    #[cfg(windows)]
+    async fn assert_force_kill_at(manual: &ManualClock, stop: StopWait, deadline: Duration) {
+        let faults = std::sync::Arc::clone(&stop.killer.job_object.as_ref().unwrap().faults);
+        let run = tokio::spawn(stop.run());
+        manual
+            .advance(deadline.saturating_sub(Duration::from_millis(1)))
+            .await;
+        assert_eq!(
+            faults
+                .terminate_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "terminated before the {deadline:?} deadline"
+        );
+        manual.advance(Duration::from_millis(2)).await;
+        assert_eq!(
+            faults
+                .terminate_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "not terminated by the {deadline:?} deadline"
+        );
+        run.await.unwrap();
     }
 
     #[cfg(windows)]
@@ -1113,7 +1173,8 @@ pub mod tests {
             "successful creation is not a delivery result"
         );
         let wait = proc.take_stop_wait().unwrap();
-        assert_eq!(wait.timeout, Some(timeout));
+        assert!(wait.delivered);
+        assert_eq!(wait.stop_timeout, timeout);
         assert!(
             proc.signal_helper.is_none(),
             "the waiting stage owns the helper report"
@@ -1160,36 +1221,83 @@ pub mod tests {
 
     #[cfg(windows)]
     #[tokio::test]
-    async fn shared_wait_generated_report_uses_configured_timeout() {
+    async fn shared_wait_expired_grace_force_kills_without_waiting_again() {
         use std::sync::{Arc, atomic::Ordering};
+        let manual = ManualClock::new();
+        let clock = manual.clock();
         let job = platform::JobObject::new().unwrap();
         let faults = Arc::clone(&job.faults);
-        let grace = Duration::from_millis(30);
-        let stop = injected_stop(job, platform::SignalOutcome::Generated, grace);
-        // An earlier workload may be awaited first. This wait still receives
-        // its existing relative allowance when its own waiting pass starts.
-        time::sleep(Duration::from_millis(50)).await;
-        let started = Instant::now();
-        stop.run().await;
-        assert!(started.elapsed() >= grace);
+        let grace = Duration::from_secs(2);
+        let stop = injected_stop(job, platform::SignalOutcome::Generated, grace, &clock);
+        manual.advance(Duration::from_millis(2500)).await;
+        // No further clock advance: waiting on it again would hang. The timeout catches that.
+        tokio::time::timeout(Duration::from_secs(5), stop.run())
+            .await
+            .expect("expired grace should force-kill without waiting on the clock");
         assert_eq!(faults.terminate_calls.load(Ordering::SeqCst), 1);
     }
 
     #[cfg(windows)]
     #[tokio::test]
-    async fn shared_wait_delivery_failure_uses_existing_undelivered_allowance() {
-        use std::sync::{Arc, atomic::Ordering};
+    async fn shared_wait_pending_report_does_not_extend_grace() {
+        let manual = ManualClock::new();
+        let clock = manual.clock();
+        let job = platform::JobObject::new().unwrap();
+        let grace = Duration::from_secs(3);
+        let mut stop = injected_stop(job, platform::SignalOutcome::Generated, grace, &clock);
+        stop.helper = Some(platform::SignalingHelper::test_unreported());
+        manual.advance(Duration::from_millis(2500)).await;
+        let remaining = grace - clock.now().duration_since(stop.started);
+        assert_force_kill_at(&manual, stop, remaining).await;
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn shared_wait_unreported_keeps_configured_grace() {
+        let manual = ManualClock::new();
+        let clock = manual.clock();
+        // Longer than UNDELIVERED_STOP_GRACE: the kill must still come at the full grace.
+        let grace = Duration::from_secs(3);
+        for helper in [
+            platform::SignalingHelper::test_report(platform::SignalOutcome::Generated),
+            platform::SignalingHelper::test_unreported(),
+            platform::SignalingHelper::test_report_error("report read failed"),
+        ] {
+            let job = platform::JobObject::new().unwrap();
+            let mut stop = injected_stop(job, platform::SignalOutcome::Generated, grace, &clock);
+            stop.helper = Some(helper);
+            assert_force_kill_at(&manual, stop, grace).await;
+        }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn shared_wait_unreported_short_grace_is_not_extended() {
+        let manual = ManualClock::new();
+        let clock = manual.clock();
+        let job = platform::JobObject::new().unwrap();
+        let grace = Duration::from_secs(1);
+        let mut stop = injected_stop(job, platform::SignalOutcome::Generated, grace, &clock);
+        stop.helper = Some(platform::SignalingHelper::test_unreported());
+        assert_force_kill_at(&manual, stop, grace).await;
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn shared_wait_delivery_failure_allowance_is_capped_by_timeout() {
+        let manual = ManualClock::new();
+        let clock = manual.clock();
         for outcome in [
             platform::SignalOutcome::Failed,
             platform::SignalOutcome::AlreadyExited,
         ] {
             let job = platform::JobObject::new().unwrap();
-            let faults = Arc::clone(&job.faults);
-            let stop = injected_stop(job, outcome, Duration::from_millis(30));
-            let started = Instant::now();
-            stop.run().await;
-            assert!(started.elapsed() >= ManagedProcess::UNDELIVERED_STOP_GRACE);
-            assert_eq!(faults.terminate_calls.load(Ordering::SeqCst), 1);
+            let stop = injected_stop(job, outcome, Duration::from_secs(30), &clock);
+            assert_force_kill_at(&manual, stop, ManagedProcess::UNDELIVERED_STOP_GRACE).await;
+
+            let job = platform::JobObject::new().unwrap();
+            let stop = injected_stop(job, outcome, Duration::from_millis(500), &clock);
+            assert_force_kill_at(&manual, stop, Duration::from_millis(500)).await;
         }
     }
 
@@ -1197,12 +1305,17 @@ pub mod tests {
     #[tokio::test]
     async fn shared_wait_main_exit_does_not_wait_for_helper() {
         use std::sync::{Arc, atomic::Ordering};
+        let manual = ManualClock::new();
+        let clock = manual.clock();
         let job = platform::JobObject::new().unwrap();
         let faults = Arc::clone(&job.faults);
         let stop = StopWait {
             name: "main-exit".into(),
             handle: tokio::spawn(async {}),
-            timeout: Some(Duration::from_secs(90)),
+            started: clock.now(),
+            clock: clock.clone(),
+            delivered: true,
+            stop_timeout: Duration::from_secs(90),
             killer: ProcessKiller {
                 job_object: Some(job),
                 identity: None,
@@ -1678,53 +1791,59 @@ pub mod tests {
     }
 
     #[tokio::test]
-    async fn test_spawn_does_not_inherit_parent_env() {
-        let _env = test_helpers::EnvGuard::set(&[("PROCMGRD_TEST_SECRET", "leaked")]).await;
+    async fn test_spawn_same_user_inherits_parent_env_except_supervisor_vars() {
+        let _env = test_helpers::EnvGuard::set(&[
+            ("PROCMGRD_TEST_VISIBLE", "yes"),
+            ("DD_PM_TEST_SECRET", "hidden"),
+        ])
+        .await;
         let (sh, flag) = test_helpers::shell_cmd();
         #[cfg(unix)]
-        let script = "test -z \"$PROCMGRD_TEST_SECRET\" && exit 0 || exit 1";
+        let script = "test \"$PROCMGRD_TEST_VISIBLE\" = yes && test -z \"$DD_PM_TEST_SECRET\"";
         #[cfg(windows)]
-        let script = "if defined PROCMGRD_TEST_SECRET (exit 1) else (exit 0)";
+        let script = "if not \"%PROCMGRD_TEST_VISIBLE%\"==\"yes\" exit 1 & if defined DD_PM_TEST_SECRET exit 1 & exit 0";
         let cfg = test_helpers::make_config(sh, vec![flag.into(), script.into()]);
         let mut proc =
-            ManagedProcess::new_config("clean-env".into(), test_helpers::test_uuid(), cfg);
+            ManagedProcess::new_config("same-user-env".into(), test_helpers::test_uuid(), cfg);
         let mut exit_rx = spawn_ok(&mut proc);
         let status = exit_rx.recv().await.expect("exit event").status;
         assert_eq!(
             status.code(),
             Some(0),
-            "child should NOT see PROCMGRD_TEST_SECRET"
+            "same-user child should see PROCMGRD_TEST_VISIBLE and not DD_PM_TEST_SECRET"
         );
     }
 
     #[tokio::test]
-    async fn test_spawn_inherits_opted_in_parent_env() {
+    async fn test_spawn_env_file_and_env_override_copied_vars() {
         let _env = test_helpers::EnvGuard::set(&[
-            ("DD_PM_INHERIT_ENV_PREFIXES", "INHERITED_PREFIX_"),
-            ("DD_PM_INHERIT_ENV_NAMES", " INHERITED_EXACT, "),
-            ("INHERITED_PREFIX_VALUE", "prefix"),
-            ("INHERITED_PREFIX_FILE", "parent"),
-            ("INHERITED_EXACT", "parent"),
-            ("NOT_INHERITED", "secret"),
+            ("COPIED_VAR", "parent"),
+            ("FILE_VAR", "parent"),
+            // A leftover legacy allowlist var set on the supervisor. It must not
+            // leak to the child even though it matches no prefix filter anymore.
+            ("DD_PM_INHERIT_ENV_PREFIXES", "legacy"),
         ])
         .await;
 
         let dir = tempfile::tempdir().unwrap();
         let env_file = dir.path().join("env");
-        std::fs::write(&env_file, "INHERITED_PREFIX_FILE=file\n").unwrap();
+        std::fs::write(&env_file, "FILE_VAR=file\n").unwrap();
 
         let (sh, flag) = test_helpers::shell_cmd();
         #[cfg(unix)]
-        let script = "test \"$INHERITED_PREFIX_VALUE\" = prefix && test \"$INHERITED_PREFIX_FILE\" = file && test \"$INHERITED_EXACT\" = override && test -z \"$NOT_INHERITED\"";
+        let script = "test \"$COPIED_VAR\" = parent && test \"$FILE_VAR\" = file && test \"$ENV_VAR\" = override && test -z \"$DD_PM_INHERIT_ENV_PREFIXES\"";
         #[cfg(windows)]
-        let script = "if not \"%INHERITED_PREFIX_VALUE%\"==\"prefix\" exit 1 & if not \"%INHERITED_PREFIX_FILE%\"==\"file\" exit 1 & if not \"%INHERITED_EXACT%\"==\"override\" exit 1 & if defined NOT_INHERITED exit 1 & exit 0";
+        let script = "if not \"%COPIED_VAR%\"==\"parent\" exit 1 & if not \"%FILE_VAR%\"==\"file\" exit 1 & if not \"%ENV_VAR%\"==\"override\" exit 1 & if defined DD_PM_INHERIT_ENV_PREFIXES exit 1 & exit 0";
         let mut cfg = test_helpers::make_config(sh, vec![flag.into(), script.into()]);
         cfg.environment_file = Some(env_file.to_str().unwrap().to_string());
         cfg.env
-            .insert("INHERITED_EXACT".to_string(), "override".to_string());
+            .insert("ENV_VAR".to_string(), "override".to_string());
 
-        let mut proc =
-            ManagedProcess::new_config("inherited-env".into(), test_helpers::test_uuid(), cfg);
+        let mut proc = ManagedProcess::new_config(
+            "same-user-overrides".into(),
+            test_helpers::test_uuid(),
+            cfg,
+        );
         let mut exit_rx = spawn_ok(&mut proc);
         let status = exit_rx.recv().await.expect("exit event").status;
         assert_eq!(status.code(), Some(0));
@@ -2047,6 +2166,179 @@ runtime_success_sec: 5
         );
     }
 
+    /// An undelivered stop waits at least its `stop_timeout`. The exact cap is on the manual clock.
+    #[tokio::test]
+    async fn test_undelivered_graceful_stop_is_capped_by_stop_timeout() {
+        let mut cfg = test_helpers::sleep_test_config(60);
+        cfg.stop_timeout = Some(1);
+        let mut proc = ManagedProcess::new_config("svc".into(), test_helpers::test_uuid(), cfg);
+        let mut exit_rx = spawn_ok(&mut proc);
+
+        assert!(proc.mark_stop_requested());
+        proc.graceful_stop_failed = true;
+
+        let started = std::time::Instant::now();
+        let wait = proc
+            .take_stop_wait()
+            .expect("a running child has a stop wait");
+        assert!(
+            !wait.delivered,
+            "an undelivered stop has no full grace to wait for"
+        );
+        assert_eq!(wait.stop_timeout, std::time::Duration::from_secs(1));
+
+        wait.run().await;
+        proc.finish_stop();
+        let elapsed = started.elapsed();
+        let _ = exit_rx.try_recv();
+
+        assert_eq!(proc.state(), ProcessState::Stopped);
+        assert!(
+            elapsed >= std::time::Duration::from_secs(1),
+            "an undelivered stop with a 1 s stop_timeout was force-killed before its 1 s allowance (took {elapsed:?})"
+        );
+    }
+
+    /// A stop after the child is reaped must not signal the stored pid.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_request_stop_skips_signal_after_child_is_reaped() {
+        use std::os::unix::process::CommandExt;
+        let (cmd, args) = test_helpers::true_cmd();
+        let mut proc = ManagedProcess::new_config(
+            "svc".into(),
+            test_helpers::test_uuid(),
+            test_helpers::make_config(cmd, args),
+        );
+        let _exit_rx = spawn_ok(&mut proc);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !proc.watcher_handle.as_ref().unwrap().is_finished() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the watcher should reap the child");
+        assert_eq!(proc.state(), ProcessState::Running);
+
+        let (sleep, sleep_args) = test_helpers::sleep_cmd(30);
+        let mut unrelated = std::process::Command::new(sleep)
+            .args(sleep_args)
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        proc.pid = Some(unrelated.id());
+
+        proc.request_stop();
+        proc.wait_for_stop().await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let alive = unrelated.try_wait().unwrap().is_none();
+        let _ = unrelated.kill();
+        let _ = unrelated.wait();
+
+        assert!(
+            alive,
+            "a stop must not signal a pid whose child was already reaped"
+        );
+        assert_eq!(proc.state(), ProcessState::Stopped);
+    }
+
+    #[tokio::test]
+    async fn test_undelivered_stop_cap_is_exact_on_manual_clock() {
+        let manual = ManualClock::new();
+        let clock = manual.clock();
+        let stop = StopWait {
+            name: "svc".into(),
+            handle: tokio::spawn(std::future::pending::<()>()),
+            started: clock.now(),
+            delivered: false,
+            stop_timeout: Duration::from_secs(1),
+            killer: ProcessKiller {
+                #[cfg(not(windows))]
+                pid: None,
+                #[cfg(windows)]
+                job_object: None,
+                #[cfg(windows)]
+                identity: None,
+            },
+            #[cfg(windows)]
+            helper: None,
+            clock: clock.clone(),
+        };
+
+        let started = clock.now();
+        manual.drive(stop.run()).await;
+        assert_eq!(
+            clock.now().duration_since(started),
+            Duration::from_secs(1) + ManagedProcess::FORCE_KILL_TIMEOUT,
+        );
+    }
+
+    #[tokio::test]
+    async fn test_undelivered_zero_allowance_yields_before_killing() {
+        let manual = ManualClock::new();
+        let clock = manual.clock();
+        let handle = tokio::spawn(async {});
+        // The child leads its own group, so a group kill cannot reach the test runner.
+        #[cfg(not(windows))]
+        let mut child = {
+            use std::os::unix::process::CommandExt;
+            let (sleep, sleep_args) = test_helpers::sleep_cmd(30);
+            std::process::Command::new(sleep)
+                .args(sleep_args)
+                .process_group(0)
+                .spawn()
+                .unwrap()
+        };
+        #[cfg(windows)]
+        let job = platform::JobObject::new().unwrap();
+        #[cfg(windows)]
+        let faults = std::sync::Arc::clone(&job.faults);
+        let stop = StopWait {
+            name: "svc".into(),
+            handle,
+            started: clock.now(),
+            delivered: false,
+            stop_timeout: Duration::ZERO,
+            killer: ProcessKiller {
+                #[cfg(not(windows))]
+                pid: Some(child.id()),
+                #[cfg(windows)]
+                job_object: Some(job),
+                #[cfg(windows)]
+                identity: None,
+            },
+            #[cfg(windows)]
+            helper: None,
+            clock: clock.clone(),
+        };
+
+        stop.run().await;
+
+        #[cfg(not(windows))]
+        {
+            // A kill lands asynchronously, so give the child a moment to show up as exited.
+            let mut exited = false;
+            for _ in 0..50 {
+                if child.try_wait().unwrap().is_some() {
+                    exited = true;
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            assert!(!exited, "a finished watcher must not lead to a force kill");
+        }
+        #[cfg(windows)]
+        assert_eq!(
+            faults
+                .terminate_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "a finished watcher must not lead to a force kill"
+        );
+    }
+
     #[tokio::test]
     async fn test_stop_start_then_crash_restarts_on_failure() {
         let mut cfg = test_helpers::sleep_test_config(test_helpers::TEST_SLEEP_SECS);
@@ -2304,5 +2596,52 @@ runtime_success_sec: 5
             ProcessState::Failed,
             "without stop_requested, non-zero exit should be Failed"
         );
+    }
+
+    #[test]
+    fn test_runtime_privileged_names_use_agent_profile() {
+        for name in ["datadog-agent-process", "datadog-agent-sysprobe"] {
+            let runtime = ManagedProcess::new_runtime(
+                name.into(),
+                test_helpers::test_uuid(),
+                ProcessConfig::default(),
+            );
+            assert_eq!(runtime.profile(), SpawnProfile::Agent);
+
+            let config = ManagedProcess::new_config(
+                name.into(),
+                test_helpers::test_uuid(),
+                ProcessConfig::default(),
+            );
+            let expected = if cfg!(windows) {
+                SpawnProfile::Privileged
+            } else {
+                SpawnProfile::Agent
+            };
+            assert_eq!(config.profile(), expected);
+
+            #[cfg(windows)]
+            {
+                assert!(runtime.agent_credential().is_some());
+                assert!(config.agent_credential().is_none());
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn test_runtime_privileged_names_spawn_and_exit() {
+        for name in ["datadog-agent-process", "datadog-agent-sysprobe"] {
+            let (cmd, args) = test_helpers::true_cmd();
+            let mut proc = ManagedProcess::new_runtime(
+                name.into(),
+                test_helpers::test_uuid(),
+                test_helpers::make_config(cmd, args),
+            );
+            let mut exit_rx = spawn_ok(&mut proc);
+            let status = exit_rx.recv().await.expect("exit event").status;
+            assert!(status.success());
+            proc.set_last_status(status);
+        }
     }
 }

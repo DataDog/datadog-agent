@@ -44,12 +44,21 @@ pub(crate) use runtime_user::runtime_user_for_pid;
 #[cfg(test)]
 pub(crate) use signaling_helper::Outcome as SignalOutcome;
 pub use signaling_helper::dispatch_internal_console_signal;
-pub(crate) use signaling_helper::{SignalingHelper, send_graceful_stop, wait_for_graceful_stop};
+pub(crate) use signaling_helper::{
+    Delivery, SignalingHelper, send_graceful_stop, wait_for_graceful_stop,
+};
 
 static SHUTDOWN_NOTIFY: OnceLock<Notify> = OnceLock::new();
 
 pub fn shutdown_notify() -> &'static Notify {
     SHUTDOWN_NOTIFY.get_or_init(Notify::new)
+}
+
+#[must_use = "dropping the reaper stops it"]
+pub struct Reaper;
+
+pub fn start_reaper() -> Reaper {
+    Reaper
 }
 
 pub async fn shutdown_signal() {

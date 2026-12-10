@@ -9,11 +9,13 @@ go_library(
         "interfaces.go",
         "retry.go",
         "scp.go",
+        "shell.go",
         "ssh.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/networkconfigmanagement/remote",
     visibility = ["//visibility:public"],
     deps = [
+        "//pkg/networkconfigmanagement/cli",
         "//pkg/networkconfigmanagement/config",
         "//pkg/networkconfigmanagement/profile",
         "//pkg/networkconfigmanagement/types",
@@ -27,7 +29,9 @@ dd_agent_go_test(
     name = "remote_test",
     srcs = [
         "cmd_test.go",
+        "fake_server_test.go",
         "retry_test.go",
+        "shell_test.go",
         "ssh_test.go",
     ],
     embed = [":remote"],

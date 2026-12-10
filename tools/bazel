@@ -21,6 +21,7 @@ if [ ! -d "${XDG_CACHE_HOME-}" ]; then
 fi
 
 # Ensure `bazel` & managed toolchains honor `XDG_CACHE_HOME`
+repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 extra_args=()
 if [ -n "${XDG_CACHE_HOME-}" ]; then
   if [[ "$XDG_CACHE_HOME" != /* ]]; then
@@ -38,9 +39,8 @@ if [ -n "${XDG_CACHE_HOME-}" ]; then
       exit 2
     fi
     extra_args+=(--config=ci)
-    # Edge cache is only reachable from inside the k8s cluster (Linux CI runners).
-    if [ "$(uname -s)" = Linux ]; then
-      extra_args+=(--config=cache:edge)
+    if [ "$(uname -s)" = Linux ] && [ -n "${GITLAB_CI-}" ]; then
+      extra_args+=(--config=cache:ci)
     else
       extra_args+=(--config=cache:frontend)
     fi
@@ -54,6 +54,10 @@ else
     unset gp
   fi
 fi
+
+# Bazel 9.3.3 does not expand %workspace% on --remote_grpc_service_config and
+# resolves relative paths against CWD, so inject an absolute path here.
+extra_args+=(--remote_grpc_service_config="$repo_root/bazel/configs/remote_grpc_service_config.json")
 
 # Local developer remote cache selection (CI selects its own endpoint above).
 if [ -z "${CI-}" ]; then

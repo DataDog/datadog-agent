@@ -3,8 +3,6 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-//go:build e2eunit
-
 package installer
 
 import (
@@ -198,9 +196,9 @@ func TestURL(t *testing.T) {
 			cfg: TestPackageConfig{
 				Name:     "datadog-agent",
 				Version:  "pipeline-12345",
-				Registry: "installtesting.datad0g.com.internal.dda-testing.com",
+				Registry: "installtesting.datad0g.com",
 			},
-			want: "oci://installtesting.datad0g.com.internal.dda-testing.com/datadog-agent:pipeline-12345",
+			want: "oci://installtesting.datad0g.com/datadog-agent:pipeline-12345",
 		},
 		{
 			name: "urloverride takes precedence",

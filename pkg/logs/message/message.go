@@ -7,6 +7,7 @@
 package message
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -79,6 +80,12 @@ type MessageMetadata struct {
 	Origin             *Origin
 	Status             string
 	IngestionTimestamp int64 // In nanoseconds
+	// routingToken identifies the original source record in an injected routed
+	// pipeline. It is copied with a batch but never serialized into an intake.
+	routingToken uint64
+	// routingBarrier is used only by injected provider flush markers. Markers
+	// never enter a batch or an intake payload.
+	routingBarrier *routingBarrier
 	// RawDataLen tracks the original size of the message content before any trimming/transformation.
 	// This is used when calculating the tailer offset - so this will NOT always be equal to `len(Content)`
 	// This is also used to track the original content size before the message is processed and encoded later
@@ -94,10 +101,50 @@ type MessageMetadata struct {
 	// from an explicit zero that holds the checkpoint at its prior value.
 	checkpointRawDataLen    int
 	hasCheckpointRawDataLen bool
+	checkpointOnly          bool
 	// Extra information from the parsers
 	ParsingExtra
 	// Extra information for Serverless Logs messages
 	ServerlessExtra
+}
+
+// routingBarrier is allocated only for flush markers. Setters replace this
+// state so metadata copies preserve their independent channel and context values.
+type routingBarrier struct {
+	done chan struct{}
+	ctx  context.Context
+}
+
+// RoutingToken returns the internal source record identity, if one was set.
+func (m *MessageMetadata) RoutingToken() uint64 { return m.routingToken }
+
+// SetRoutingToken sets the internal identity before a record enters processors.
+func (m *MessageMetadata) SetRoutingToken(token uint64) { m.routingToken = token }
+
+// RoutingBarrier returns the internal flush marker acknowledgement channel.
+func (m *MessageMetadata) RoutingBarrier() chan struct{} {
+	if m.routingBarrier == nil {
+		return nil
+	}
+	return m.routingBarrier.done
+}
+
+// SetRoutingBarrier marks an internal flush barrier before pipeline dispatch.
+func (m *MessageMetadata) SetRoutingBarrier(done chan struct{}) {
+	m.routingBarrier = &routingBarrier{done: done, ctx: m.RoutingBarrierContext()}
+}
+
+// SetRoutingBarrierContext lets dispatch abandon a cancelled flush's wait.
+func (m *MessageMetadata) SetRoutingBarrierContext(ctx context.Context) {
+	m.routingBarrier = &routingBarrier{done: m.RoutingBarrier(), ctx: ctx}
+}
+
+// RoutingBarrierContext returns the originating flush context, if any.
+func (m *MessageMetadata) RoutingBarrierContext() context.Context {
+	if m.routingBarrier == nil {
+		return nil
+	}
+	return m.routingBarrier.ctx
 }
 
 // MessageContent contains the message and possibly the tailer internal representation
@@ -317,6 +364,14 @@ func NewMessage(content []byte, origin *Origin, status string, ingestionTimestam
 	}
 }
 
+// NewCheckpointOnlyMessage carries a sampled log's file checkpoint delta without its content.
+func NewCheckpointOnlyMessage(checkpointRawDataLen int) *Message {
+	msg := &Message{MessageContent: MessageContent{State: StateUnstructured}}
+	msg.SetRawDataLenForCheckpoint(checkpointRawDataLen)
+	msg.checkpointOnly = true
+	return msg
+}
+
 // NewMessageWithParsingExtra adds parsingExtra data to a new message
 func NewMessageWithParsingExtra(content []byte, origin *Origin, status string, ingestionTimestamp int64, parsingExtra ParsingExtra) *Message {
 	msg := NewMessage(content, origin, status, ingestionTimestamp)
@@ -382,6 +437,29 @@ func (m *Message) GetHostname() string {
 // GetTimestampUnixMilli returns the message ingestion timestamp in Unix milliseconds.
 func (m *Message) GetTimestampUnixMilli() int64 {
 	return m.IngestionTimestamp / 1000000
+}
+
+// LogTimestamp returns the timestamp the log is sent with, taking the first of:
+//   - ServerlessExtra.Timestamp, when set;
+//   - ParsingExtra.Timestamp, when useContainerTimestamp is set and it parses
+//     as RFC3339Nano;
+//   - IngestionTimestamp, when positive, in UTC;
+//   - the current time, in UTC.
+//
+// Callers must pass logs_config.use_container_timestamp.
+func (m *MessageMetadata) LogTimestamp(useContainerTimestamp bool) time.Time {
+	if !m.ServerlessExtra.Timestamp.IsZero() {
+		return m.ServerlessExtra.Timestamp
+	}
+	if m.ParsingExtra.Timestamp != "" && useContainerTimestamp {
+		if logTime, err := time.Parse(time.RFC3339Nano, m.ParsingExtra.Timestamp); err == nil {
+			return logTime
+		}
+	}
+	if m.IngestionTimestamp > 0 {
+		return time.Unix(0, m.IngestionTimestamp).UTC()
+	}
+	return time.Now().UTC()
 }
 
 // StructuredContent stores enough information from a tailer to manipulate a
@@ -504,6 +582,11 @@ func (m *MessageMetadata) RawDataLenForCheckpoint() int {
 func (m *MessageMetadata) SetRawDataLenForCheckpoint(rawDataLen int) {
 	m.checkpointRawDataLen = rawDataLen
 	m.hasCheckpointRawDataLen = true
+}
+
+// IsCheckpointOnly reports whether the message carries only a file checkpoint delta.
+func (m *MessageMetadata) IsCheckpointOnly() bool {
+	return m.checkpointOnly
 }
 
 // RecordProcessingRule records the application of a processing rule to a message.

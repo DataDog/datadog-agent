@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issueregistry/utils/selfident"
+	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 )
 
 // This file runs under whichever selfident variant the build selects: the no-op
@@ -31,10 +32,21 @@ func TestIssueDiscriminator_FallsBackToOSHostnameWithoutHostID(t *testing.T) {
 	assert.Equal(t, osHostname, IssueDiscriminator(selfident.New(nil), ""))
 }
 
-// A nil SelfIdent must degrade to per-host scoping rather than panic: ModuleDeps
-// is a plain struct and callers do leave the field unset. Without the guard this
-// passes on non-Kubernetes builds and panics on Kubernetes ones, which is the
-// worst way to find out.
+// Direct callers may pass nil SelfIdent; fallback must work on both Kubernetes and non-Kubernetes builds.
 func TestIssueDiscriminator_NilSelfIdentFallsBackToHostID(t *testing.T) {
 	assert.Equal(t, "some-host-id", IssueDiscriminator(nil, "some-host-id"))
+}
+
+func TestResourceIdentity_NilSelfIdentFallsBackToHost(t *testing.T) {
+	resourceType, resourceID := ResourceIdentity(flavor.DefaultAgent, nil, "some-host")
+	assert.Equal(t, "host", resourceType)
+	assert.Equal(t, "some-host", resourceID)
+}
+
+// A SelfIdent built with no workloadmeta resolves no DaemonSet under either
+// selfident variant, so a node agent falls back to its host.
+func TestResourceIdentity_NodeAgentWithoutDaemonSetFallsBackToHost(t *testing.T) {
+	resourceType, resourceID := ResourceIdentity(flavor.DefaultAgent, selfident.New(nil), "some-host")
+	assert.Equal(t, "host", resourceType)
+	assert.Equal(t, "some-host", resourceID)
 }

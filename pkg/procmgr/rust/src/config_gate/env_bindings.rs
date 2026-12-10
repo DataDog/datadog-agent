@@ -172,30 +172,40 @@ fn agent_service_env_var(name: &str) -> Option<String> {
     crate::platform::agent_service_env_var(name)
 }
 
-/// Gate inputs [`ENV_BINDINGS`] does not cover: the generated names for
-/// `discovery.enabled` and `data_plane.enabled`, the fleet policy directory, the ECS
-/// Fargate probe behind the `discovery.enabled` platform default, and `DD_CONF_DIR`,
-/// which shipped templates expand inside the gated path itself.
+/// Gate and procmgr-logging inputs that [`ENV_BINDINGS`] does not cover: generated names,
+/// the fleet policy directory, the ECS Fargate probe, `DD_CONF_DIR`, and the log settings.
 #[cfg(any(test, feature = "test-helpers"))]
 const UNBOUND_GATE_ENV_VARS: &[&str] = &[
     "DD_DISCOVERY_ENABLED",
     "DD_DATA_PLANE_ENABLED",
+    "DD_COMPLIANCE_CONFIG_ENABLED",
+    "DD_OTELCOLLECTOR_ENABLED",
+    "DD_PRIVATE_ACTION_RUNNER_ENABLED",
+    "DD_PRIVATE_ACTION_RUNNER_SPLIT_ENABLED",
+    "DD_FIPS_ENABLED",
+    "DD_OOM_KILL_ENABLED",
+    "DD_PACKET_CAPTURE_ENABLED",
+    "DD_SYSTEM_PROBE_CONFIG_ENABLE_OOM_KILL",
     "DD_FLEET_POLICIES_DIR",
     "DD_CONF_DIR",
+    // Read by `crate::logging`, not by a gate, but a test that resolves them must not
+    // inherit the runner's values.
+    "DD_LOG_LEVEL",
+    "DD_LOG_FILE_MAX_SIZE",
+    "DD_LOG_FILE_MAX_ROLLS",
     "ECS_FARGATE",
     "AWS_EXECUTION_ENV",
 ];
 
-/// Every environment variable that can influence gate resolution, for harnesses that
+/// Environment variables that influence gate or logging resolution, for harnesses that
 /// need a hermetic daemon.
 ///
 /// Derived from [`ENV_BINDINGS`] rather than hardcoded, so adding a binding covers it
 /// here too. A harness that misses one gets a gate flipped by the runner's environment,
 /// which surfaces as a test failing on one machine only.
 ///
-/// The system-probe module knobs behind the derived `system_probe_config.enabled` are
-/// not included: they resolve through generated names off a key list that lives in
-/// `super::system_probe`, and only a gate on that one key reaches them.
+/// System-probe module settings read through generated names (for example `DD_PING_ENABLED`)
+/// are not derived automatically. Add one to `UNBOUND_GATE_ENV_VARS` when a test sets it.
 #[cfg(any(test, feature = "test-helpers"))]
 pub fn gate_env_var_names() -> Vec<String> {
     ENV_BINDINGS
@@ -264,8 +274,19 @@ mod tests {
         for var in [
             "DD_DISCOVERY_ENABLED",
             "DD_DATA_PLANE_ENABLED",
+            "DD_COMPLIANCE_CONFIG_ENABLED",
+            "DD_OTELCOLLECTOR_ENABLED",
+            "DD_PRIVATE_ACTION_RUNNER_ENABLED",
+            "DD_PRIVATE_ACTION_RUNNER_SPLIT_ENABLED",
+            "DD_FIPS_ENABLED",
+            "DD_OOM_KILL_ENABLED",
+            "DD_PACKET_CAPTURE_ENABLED",
+            "DD_SYSTEM_PROBE_CONFIG_ENABLE_OOM_KILL",
             "DD_FLEET_POLICIES_DIR",
             "DD_CONF_DIR",
+            "DD_LOG_LEVEL",
+            "DD_LOG_FILE_MAX_SIZE",
+            "DD_LOG_FILE_MAX_ROLLS",
             "ECS_FARGATE",
             "AWS_EXECUTION_ENV",
         ] {

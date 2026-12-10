@@ -101,7 +101,7 @@ func runAgentSidekicks(ag component) error {
 	api.AttachEndpoint(api.Endpoint{
 		Pattern: "/config/set",
 		Handler: func(_ *api.HTTPReceiver) http.Handler {
-			log.Warnf("The /config/set endpoint on this port is deprecated and will be removed. The same endpoint is available on the debug server at 127.0.0.1:%d", tracecfg.DebugServerPort)
+			log.Warnf("The /config/set endpoint on this port is deprecated and will be removed. The same endpoint is available on the debug server at %s", tracecfg.DebugServerAddr())
 			return ag.config.SetHandler()
 		},
 	})
@@ -188,6 +188,6 @@ func newConfigFetcher(ipc ipc.Component) (rc.ConfigFetcher, error) {
 		return nil, err
 	}
 
-	// Auth tokens are handled by the rcClient
-	return rc.NewAgentGRPCConfigFetcher(ipcAddress, pkgconfighelper.GetIPCPort(pkgconfigsetup.Datadog()), ipc.GetAuthToken(), ipc.GetTLSClientConfig()) // TODO IPC: GRPC client will be provided by the IPC component
+	// The fetcher authenticates with the IPC client certificate.
+	return rc.NewAgentGRPCConfigFetcher(ipcAddress, pkgconfighelper.GetIPCPort(pkgconfigsetup.Datadog()), ipc.GetTLSClientConfig()) // TODO IPC: GRPC client will be provided by the IPC component
 }

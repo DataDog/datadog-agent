@@ -37,6 +37,9 @@ typedef struct {
     __u16 chosen_version;
     __u16 cipher_suite;
     __u8  offered_versions;
+    __u8  _pad; // explicit padding so Go map decoding matches the C size
+    // TLS 1.3 key exchange group from the ServerHello key_share extension
+    __u16 key_exchange_group;
 } tls_info_t;
 
 typedef struct {
@@ -70,6 +73,7 @@ typedef struct {
     __u8 flags;
     __u8 direction;
     tls_info_t tls_tags;
+    __u8 _pad[2]; // explicit padding so Go map decoding matches the C size
     __u32 cert_id;
 } conn_stats_ts_t;
 
@@ -139,6 +143,12 @@ typedef struct {
     __u64 tcp_done_connection_flush;
     __u64 tcp_close_connection_flush;
     __u64 tcp_syn_retransmit;
+    __u64 tls_hello_parsed;
+    __u64 tls_hello_multi_message;
+    __u64 tls_hello_record_longer_than_skb;
+    __u64 tls_hello_truncated;
+    __u64 tls_hello_extension_limit;
+    __u64 tls_hello_malformed;
 } telemetry_t;
 
 typedef struct {
@@ -148,9 +158,15 @@ typedef struct {
 
 typedef struct {
     struct sock *sk;
+    struct sk_buff *skb;
     int segs;
-    __u32 retrans_out_pre;
 } tcp_retransmit_skb_args_t;
+
+typedef struct {
+    __u64 pid_tgid;
+    __u32 cpu;
+    __u32 pad;
+} pending_retransmit_key_t;
 
 typedef struct {
     __u32 netns;
@@ -175,6 +191,13 @@ typedef struct {
     struct sock *sk;
     conn_tuple_t tup;
 } skp_conn_tuple_t;
+
+// A closing TCP socket's tuple, and the tuple its packets carry if they're NAT'd in its namespace.
+typedef struct {
+    conn_tuple_t tup;
+    conn_tuple_t skb_tup;
+    __u8 has_skb_tup;
+} tcp_close_args_t;
 
 typedef struct {
     __u64 pid_tgid;

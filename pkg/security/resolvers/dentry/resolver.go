@@ -34,7 +34,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/probe/erpc"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/managerhelper"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
-	"github.com/DataDog/datadog-agent/pkg/security/utils"
 	"github.com/DataDog/datadog-agent/pkg/security/utils/cache"
 )
 
@@ -70,16 +69,24 @@ func (ce *counterEntry) Tags() []string {
 	return []string{ce.resolutionType, ce.resolution, "caller:" + string(ce.caller)}
 }
 
+type pathnamesMap interface {
+	Lookup(key, valueOut interface{}) error
+}
+
+type erpcRequester interface {
+	Request(req *erpc.Request) error
+}
+
 // Resolver resolves inode/mountID to full paths
 type Resolver struct {
 	config                *config.Config
 	statsdClient          statsd.ClientInterface
-	pathnames             *lib.Map
+	pathnames             pathnamesMap
 	erpcStats             [2]*lib.Map
 	bufferSelector        *lib.Map
 	activeERPCStatsBuffer uint32
 	cache                 *cache.TwoLayersLRU[uint32, model.PathKey, PathEntry]
-	erpc                  *erpc.ERPC
+	erpc                  erpcRequester
 	erpcSegment           []byte
 	erpcSegmentSize       int
 	useBPFProgWriteUser   bool
@@ -88,13 +95,19 @@ type Resolver struct {
 	numCPU                int
 	challenge             uint32
 
+	// resolveLock serializes access to the shared eRPC state (erpcRequest, erpcSegment, challenge)
+	// and scratch slices (filenameParts, keys, cacheNameEntries) across concurrent callers
+	// (e.g. event loop vs gRPC DumpDiscarders).
+	resolveLock sync.Mutex
+
 	// buffers
 	filenameParts    [][]byte
 	keys             []model.PathKey
 	cacheNameEntries [][]byte
 
-	hitsCounters map[counterEntry]*atomic.Int64
-	missCounters map[counterEntry]*atomic.Int64
+	hitsCounters   map[counterEntry]*atomic.Int64
+	missCounters   map[counterEntry]*atomic.Int64
+	mapKeyMismatch *atomic.Int64
 
 	erpcResolutionAvgTime   float64
 	erpcResolutionNumValues int64
@@ -132,6 +145,8 @@ func (ret eRPCRet) String() string {
 		return "tail_call_error"
 	case eRPCReadPageFault:
 		return "read_page_fault"
+	case eRPCKeyMismatch:
+		return "key_mismatch"
 	default:
 		return "unknown"
 	}
@@ -145,10 +160,11 @@ const (
 	eRPCTailCallError
 	eRPCReadPageFault
 	eRPCUnknownError
+	eRPCKeyMismatch
 )
 
 func allERPCRet() []eRPCRet {
-	return []eRPCRet{eRPCok, eRPCCacheMiss, eRPCBufferSize, eRPCWritePageFault, eRPCTailCallError, eRPCReadPageFault, eRPCUnknownError}
+	return []eRPCRet{eRPCok, eRPCCacheMiss, eRPCBufferSize, eRPCWritePageFault, eRPCTailCallError, eRPCReadPageFault, eRPCUnknownError, eRPCKeyMismatch}
 }
 
 // SendStats sends the dentry resolver metrics
@@ -165,6 +181,10 @@ func (dr *Resolver) SendStats() error {
 		if val > 0 {
 			_ = dr.statsdClient.Count(metrics.MetricDentryResolverMiss, val, counterEntry.Tags(), 1.0)
 		}
+	}
+
+	if val := dr.mapKeyMismatch.Swap(0); val > 0 {
+		_ = dr.statsdClient.Count(metrics.MetricDentryMapKeyMismatch, val, nil, 1.0)
 	}
 
 	_ = dr.statsdClient.Gauge(metrics.MetricDentryCacheSize, float64(dr.cache.Len()), []string{}, 1)
@@ -255,6 +275,10 @@ func (dr *Resolver) lookupInodeFromMap(pathKey model.PathKey) (model.PathLeaf, e
 	if err := dr.pathnames.Lookup(pathKey, &pathLeaf); err != nil {
 		return pathLeaf, fmt.Errorf("unable to get filename for mountID `%d` and inode `%d`: %w", pathKey.MountID, pathKey.Inode, err)
 	}
+	if !pathLeaf.MatchesKey(pathKey) {
+		dr.mapKeyMismatch.Inc()
+		return model.PathLeaf{}, fmt.Errorf("dentry map entry mismatch for mountID `%d` and inode `%d`: %w", pathKey.MountID, pathKey.Inode, ErrEntryNotFound)
+	}
 	return pathLeaf, nil
 }
 
@@ -295,10 +319,12 @@ func (dr *Resolver) ResolveNameFromMap(pathKey model.PathKey, cache bool, caller
 func (dr *Resolver) ResolveName(pathKey model.PathKey, cache bool, caller Caller) string {
 	var (
 		name string
-		err  error
+		err  = ErrEntryNotFound
 	)
 
-	name, err = dr.ResolveNameFromCache(pathKey, caller)
+	if cache {
+		name, err = dr.ResolveNameFromCache(pathKey, caller)
+	}
 
 	if err != nil && dr.config.MapDentryResolutionEnabled {
 		name, _ = dr.ResolveNameFromMap(pathKey, cache, caller)
@@ -373,9 +399,15 @@ func computeFilenameFromParts(parts [][]byte) string {
 	return builder.String()
 }
 
+const pathIDLowMask uint32 = 0xFFFF
+
 // ResolveFromMap resolves the path of the provided inode / mount id / path id
 func (dr *Resolver) ResolveFromMap(pathKey model.PathKey, cache bool, caller Caller) (string, error) {
+	dr.resolveLock.Lock()
+	defer dr.resolveLock.Unlock()
+
 	var resolutionErr error
+	leafKey := pathKey
 
 	keyBuffer, err := pathKey.MarshalBinary()
 	if err != nil {
@@ -383,6 +415,8 @@ func (dr *Resolver) ResolveFromMap(pathKey model.PathKey, cache bool, caller Cal
 	}
 
 	depth := int64(0)
+	mapDepth := int64(0)
+	cacheDepth := int64(0)
 
 	dr.prepareBuffersWithCapacity(128)
 
@@ -390,18 +424,61 @@ func (dr *Resolver) ResolveFromMap(pathKey model.PathKey, cache bool, caller Cal
 	for i := 0; i <= model.MaxPathDepth; i++ {
 		var pathLeaf model.PathLeaf
 		pathKey.Write(keyBuffer)
-		if err := dr.pathnames.Lookup(keyBuffer, &pathLeaf); err != nil {
+		err := dr.pathnames.Lookup(keyBuffer, &pathLeaf)
+		if err == nil && !pathLeaf.MatchesKey(pathKey) {
+			dr.mapKeyMismatch.Inc()
+			err = ErrEntryNotFound
+		}
+		if err != nil && depth > 0 && pathKey.PathID != leafKey.PathID && (pathKey.PathID>>16) == (leafKey.PathID>>16) {
+			altKey := pathKey
+			altKey.PathID = leafKey.PathID
+			altKey.Write(keyBuffer)
+			if altErr := dr.pathnames.Lookup(keyBuffer, &pathLeaf); altErr == nil {
+				if pathLeaf.MatchesKey(altKey) {
+					pathKey = altKey
+					err = nil
+				} else {
+					dr.mapKeyMismatch.Inc()
+				}
+			}
+		}
+		if err != nil {
+			if (cache || caller == CallerFileHardLink) && depth > 0 {
+				canonicalKey := pathKey
+				canonicalKey.PathID &^= pathIDLowMask
+				if cachedEntry, cacheErr := dr.lookupInodeFromCache(canonicalKey); cacheErr == nil {
+					depth++
+					cacheDepth++
+					var name []byte
+					if len(cachedEntry.Name) > 0 && cachedEntry.Name[0] == '/' {
+						name = []byte("/")
+					} else if len(cachedEntry.Name) > 0 && cachedEntry.Name[0] != '\x00' {
+						name = []byte(cachedEntry.Name)
+						dr.filenameParts = append(dr.filenameParts, name)
+					}
+					if !model.IsFakeInode(canonicalKey.Inode) && cache {
+						dr.keys = append(dr.keys, canonicalKey)
+						dr.cacheNameEntries = append(dr.cacheNameEntries, name)
+					}
+					if cachedEntry.Parent.Inode == 0 {
+						break
+					}
+					pathKey = cachedEntry.Parent
+					continue
+				}
+			}
 			dr.filenameParts = dr.filenameParts[:0]
-			resolutionErr = &ErrDentryPathKeyNotFound{PathKey: pathKey}
+			resolutionErr = &ErrDentryPathKeyNotFound{LeafKey: leafKey, PathKey: pathKey, Depth: depth, Caller: caller}
 			break
 		}
 		depth++
+		mapDepth++
 
 		if pathLeaf.Name[0] == '\x00' {
 			if depth >= model.MaxPathDepth {
-				resolutionErr = errTruncatedParents
+				resolutionErr = &ErrTruncatedParents{LeafKey: leafKey, PathKey: pathKey, Depth: depth, Caller: caller}
 			} else {
-				resolutionErr = errKernelMapResolution
+				resolutionErr = &ErrKernelMapResolution{LeafKey: leafKey, PathKey: pathKey, Depth: depth, Caller: caller}
 			}
 			break
 		}
@@ -417,7 +494,11 @@ func (dr *Resolver) ResolveFromMap(pathKey model.PathKey, cache bool, caller Cal
 
 		// do not cache fake path keys in the case of rename events
 		if !model.IsFakeInode(pathKey.Inode) && cache {
-			dr.keys = append(dr.keys, pathKey)
+			cacheKey := pathKey
+			if depth > 1 {
+				cacheKey.PathID &^= pathIDLowMask
+			}
+			dr.keys = append(dr.keys, cacheKey)
 			dr.cacheNameEntries = append(dr.cacheNameEntries, name)
 		}
 
@@ -439,13 +520,21 @@ func (dr *Resolver) ResolveFromMap(pathKey model.PathKey, cache bool, caller Cal
 
 	if resolutionErr == nil && len(dr.keys) > 0 {
 		resolutionErr = dr.cacheEntries(dr.keys, dr.cacheNameEntries)
-
-		if depth > 0 {
-			dr.hitsCounters[entry].Add(depth)
-		}
 	}
 
-	if resolutionErr != nil {
+	if resolutionErr == nil {
+		if mapDepth > 0 {
+			dr.hitsCounters[entry].Add(mapDepth)
+		}
+		if cacheDepth > 0 {
+			cacheEntry := counterEntry{
+				resolutionType: metrics.CacheTag,
+				resolution:     metrics.PathResolutionTag,
+				caller:         caller,
+			}
+			dr.hitsCounters[cacheEntry].Add(cacheDepth)
+		}
+	} else {
 		dr.missCounters[entry].Inc()
 	}
 
@@ -465,8 +554,16 @@ func (dr *Resolver) preventSegmentMajorPageFault() {
 }
 
 func (dr *Resolver) requestResolve(op uint8, pathKey model.PathKey) (uint32, error) {
+	// Keep challenge non-zero so zeroed erpcSegment bytes (or trailing NUL bytes from a prior
+	// segment copy) can never match a valid challenge when eRPC aborts before stamping it.
+	if dr.challenge == 0 {
+		dr.challenge = 1
+	}
 	challenge := dr.challenge
 	dr.challenge++
+	if dr.challenge == 0 {
+		dr.challenge = 1
+	}
 
 	// create eRPC request
 	dr.erpcRequest.OP = op
@@ -479,6 +576,10 @@ func (dr *Resolver) requestResolve(op uint8, pathKey model.PathKey) (uint32, err
 	// if we don't try to access the segment, the eBPF program can't write to it ... (major page fault)
 	if dr.useBPFProgWriteUser {
 		dr.preventSegmentMajorPageFault()
+	}
+
+	if dr.erpc == nil {
+		return 0, errors.New("erpc is not initialized")
 	}
 
 	return challenge, dr.erpc.Request(dr.erpcRequest)
@@ -526,7 +627,12 @@ func (dr *Resolver) computeSegmentCount() int {
 
 // ResolveFromERPC resolves the path of the provided inode / mount id / path id
 func (dr *Resolver) ResolveFromERPC(pathKey model.PathKey, cache bool, caller Caller) (string, error) {
+	dr.resolveLock.Lock()
+	defer dr.resolveLock.Unlock()
+
 	var resolutionErr error
+	leafKey := pathKey
+	lastKey := pathKey
 	depth := int64(0)
 
 	entry := counterEntry{
@@ -550,28 +656,32 @@ func (dr *Resolver) ResolveFromERPC(pathKey model.PathKey, cache bool, caller Ca
 	for i < dr.erpcSegmentSize-17 {
 		depth++
 
-		// parse the path_key_t structure
-		pathKey.Inode = binary.NativeEndian.Uint64(dr.erpcSegment[i : i+8])
-		pathKey.MountID = binary.NativeEndian.Uint32(dr.erpcSegment[i+8 : i+12])
-
 		// check challenge
 		if challenge != binary.NativeEndian.Uint32(dr.erpcSegment[i+12:i+16]) {
 			if depth >= model.MaxPathDepth {
-				resolutionErr = errTruncatedParentsERPC
+				resolutionErr = &ErrTruncatedParentsERPC{LeafKey: leafKey, PathKey: lastKey, Depth: depth, Caller: caller}
 				break
 			}
 			dr.missCounters[entry].Inc()
-			return "", errERPCRequestNotProcessed
+			return "", &ErrERPCRequestNotProcessed{LeafKey: leafKey, PathKey: lastKey, Depth: depth, Caller: caller}
 		}
+
+		// parse the path_key_t structure
+		pathKey.Inode = binary.NativeEndian.Uint64(dr.erpcSegment[i : i+8])
+		pathKey.MountID = binary.NativeEndian.Uint32(dr.erpcSegment[i+8 : i+12])
+		if depth > 1 {
+			pathKey.PathID &^= pathIDLowMask
+		}
+		lastKey = pathKey
 
 		// skip PathID
 		i += 16
 
 		if dr.erpcSegment[i] == 0 {
 			if depth >= model.MaxPathDepth {
-				resolutionErr = errTruncatedParentsERPC
+				resolutionErr = &ErrTruncatedParentsERPC{LeafKey: leafKey, PathKey: pathKey, Depth: depth, Caller: caller}
 			} else {
-				resolutionErr = errERPCResolution
+				resolutionErr = &ErrERPCResolution{LeafKey: leafKey, PathKey: pathKey, Depth: depth, Caller: caller}
 			}
 			break
 		}
@@ -609,6 +719,7 @@ func (dr *Resolver) ResolveFromERPC(pathKey model.PathKey, cache bool, caller Ca
 func (dr *Resolver) Resolve(pathKey model.PathKey, cache bool, caller Caller) (string, error) {
 	var path string
 	var err = ErrEntryNotFound
+	var erpcErr error
 
 	if cache {
 		path, err = dr.ResolveFromCache(pathKey, caller)
@@ -616,6 +727,7 @@ func (dr *Resolver) Resolve(pathKey model.PathKey, cache bool, caller Caller) (s
 	if err != nil && dr.config.ERPCDentryResolutionEnabled {
 		t := time.Now()
 		path, err = dr.ResolveFromERPC(pathKey, cache, caller)
+		erpcErr = err
 		durationMicrosec := time.Since(t).Microseconds()
 
 		// update in-line average
@@ -624,8 +736,12 @@ func (dr *Resolver) Resolve(pathKey model.PathKey, cache bool, caller Caller) (s
 		dr.erpcResolutionAvgTime += (float64(durationMicrosec) - dr.erpcResolutionAvgTime) / float64(dr.erpcResolutionNumValues)
 		dr.erpcResolutionTimesLock.Unlock()
 	}
-	if err != nil && err != errTruncatedParentsERPC && dr.config.MapDentryResolutionEnabled {
+	var truncatedERPC *ErrTruncatedParentsERPC
+	if err != nil && !errors.As(err, &truncatedERPC) && dr.config.MapDentryResolutionEnabled {
 		path, err = dr.ResolveFromMap(pathKey, cache, caller)
+		if err != nil && erpcErr != nil {
+			err = fmt.Errorf("%w (erpc: %w)", err, erpcErr)
+		}
 	}
 	return path, err
 }
@@ -814,9 +930,9 @@ func NewResolver(config *config.Config, statsdClient statsd.ClientInterface, e *
 		}
 	}
 
-	numCPU, err := utils.NumCPU()
+	numCPU, err := lib.PossibleCPU()
 	if err != nil {
-		return nil, fmt.Errorf("couldn't fetch the host CPU count: %w", err)
+		return nil, fmt.Errorf("couldn't fetch the possible CPU count: %w", err)
 	}
 
 	cache, err := cache.NewTwoLayersLRU[uint32, model.PathKey, PathEntry](config.DentryCacheSize)
@@ -824,16 +940,27 @@ func NewResolver(config *config.Config, statsdClient statsd.ClientInterface, e *
 		return nil, err
 	}
 
+	var requester erpcRequester
+	if e != nil {
+		requester = e
+	}
+
+	challenge := rand.Uint32()
+	if challenge == 0 {
+		challenge = 1
+	}
+
 	return &Resolver{
-		config:        config,
-		statsdClient:  statsdClient,
-		cache:         cache,
-		erpc:          e,
-		erpcRequest:   erpc.NewERPCRequest(0),
-		erpcStatsZero: make([]eRPCStats, numCPU),
-		hitsCounters:  hitsCounters,
-		missCounters:  missCounters,
-		numCPU:        numCPU,
-		challenge:     rand.Uint32(),
+		config:         config,
+		statsdClient:   statsdClient,
+		cache:          cache,
+		erpc:           requester,
+		erpcRequest:    erpc.NewERPCRequest(0),
+		erpcStatsZero:  make([]eRPCStats, numCPU),
+		hitsCounters:   hitsCounters,
+		missCounters:   missCounters,
+		mapKeyMismatch: atomic.NewInt64(0),
+		numCPU:         numCPU,
+		challenge:      challenge,
 	}, nil
 }

@@ -46,6 +46,7 @@ var (
 		e2eos.AmazonLinux2,
 		e2eos.Debian12,
 		e2eos.RedHat9,
+		e2eos.RedHat9SELinuxNPM,
 		e2eos.CentOS7,
 		e2eos.Suse15,
 	}
@@ -65,6 +66,11 @@ var (
 	apmInjectMultilibFlavors = []e2eos.Descriptor{
 		withArch(e2eos.Ubuntu2404, e2eos.AMD64Arch),
 		withArch(e2eos.RedHat9, e2eos.AMD64Arch),
+	}
+	// ansibleUnsupportedFlavors only ship Python 2, which Ansible no longer supports.
+	ansibleUnsupportedFlavors = []e2eos.Descriptor{
+		e2eos.AmazonLinux2,
+		e2eos.CentOS7,
 	}
 	packagesTestsWithSkippedFlavors = []packageTestsWithSkippedFlavors{
 		{t: testAgent},
@@ -142,8 +148,15 @@ func TestPackages(t *testing.T) {
 			if shouldSkipInstallMethod(test.skippedInstallationMethods, method) {
 				continue
 			}
+			// The SELinux NPM image does not include Ansible.
+			if flavor == e2eos.RedHat9SELinuxNPM && method == InstallMethodAnsible {
+				continue
+			}
 			// TODO: remove once ansible+suse is fully supported
 			if flavor.Flavor == e2eos.Suse && method == InstallMethodAnsible {
+				continue
+			}
+			if method == InstallMethodAnsible && shouldSkipFlavor(ansibleUnsupportedFlavors, flavor) {
 				continue
 			}
 
@@ -223,13 +236,6 @@ func (s *packageBaseSuite) disableUnattendedUpgrades() {
 	}
 }
 
-func (s *packageBaseSuite) RunInstallScriptProdOci(params ...string) error {
-	env := map[string]string{}
-	installScriptPackageManagerEnv(env, s.arch)
-	_, err := s.Env().RemoteHost.Execute(strings.Join(params, " ")+" bash -c \"$(curl -L https://dd-agent.s3.amazonaws.com/scripts/install_script_agent7.sh)\"", client.WithEnvVariables(env))
-	return err
-}
-
 func (s *packageBaseSuite) RunInstallScriptWithError(params ...string) error {
 	_, err := s.Env().RemoteHost.Execute(strings.Join(params, " ")+" bash -c \"$(curl -L https://dd-agent.s3.amazonaws.com/scripts/install_script_agent7.sh)\"", client.WithEnvVariables(InstallScriptEnv(s.arch)))
 	return err
@@ -245,10 +251,6 @@ func (s *packageBaseSuite) RunInstallScript(params ...string) {
 		err := s.RunInstallScriptWithError(params...)
 		require.NoErrorf(s.T(), err, "installer not properly installed. logs: \n%s\n%s", s.Env().RemoteHost.MustExecute("cat /tmp/datadog-installer-stdout.log || true"), s.Env().RemoteHost.MustExecute("cat /tmp/datadog-installer-stderr.log || true"))
 	case InstallMethodAnsible:
-		if (s.os.Flavor == e2eos.AmazonLinux && s.os.Version == e2eos.AmazonLinux2.Version) ||
-			(s.os.Flavor == e2eos.CentOS && s.os.Version == e2eos.CentOS7.Version) {
-			s.T().Skip("Ansible doesn't install support Python2 anymore")
-		}
 		// Install the datadog.dd collection with the pre-baked ansible, then install the agent
 		ansiblePrefix := s.ansiblePathPrefix(s.os)
 		collectionVersion := os.Getenv("E2E_DATADOG_DD_COLLECTION_VERSION")
@@ -267,7 +269,7 @@ func (s *packageBaseSuite) RunInstallScript(params ...string) {
 		}
 
 		// Write the playbook. InstallScriptEnv sets datadog_installer_registry to the
-		// pipeline OCI registry (installtesting.datad0g.com.internal.dda-testing.com), which
+		// pipeline OCI registry (installtesting.datad0g.com), which
 		// the role passes as DD_INSTALLER_REGISTRY_URL_INSTALLER_PACKAGE to install-ssi.sh.
 		// The script URL is overridden via -e (extra vars beat set_fact) so ansible fetches
 		// the pipeline-specific install-ssi.sh from S3 instead of the production script.
@@ -343,7 +345,7 @@ func (s *packageBaseSuite) setupFakeIntake() {
 
 // ansiblePathPrefix returns the directory holding the ansible console scripts
 // pre-baked into the flavor's e2e AMI. AmazonLinux2 and CentOS7 are absent:
-// RunInstallScript skips InstallMethodAnsible for them before this is called.
+// TestPackages never runs InstallMethodAnsible on ansibleUnsupportedFlavors.
 func (s *packageBaseSuite) ansiblePathPrefix(flavor e2eos.Descriptor) string {
 	switch flavor.Flavor {
 	case e2eos.Ubuntu, e2eos.Debian:

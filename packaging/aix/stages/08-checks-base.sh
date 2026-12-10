@@ -8,11 +8,6 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 
 STAGE_NAME="08-checks-base"
 SENTINEL="$BUILD_DIR/.done/$STAGE_NAME"
-LOG="$BUILD_DIR/logs/$STAGE_NAME.log"
-
-# Redirect all output to log file (follow with: tail -f "$LOG")
-mkdir -p "$BUILD_DIR/logs"
-exec > "$LOG" 2>&1
 
 log "=== Stage: $STAGE_NAME ==="
 
@@ -105,8 +100,9 @@ log "Deps to install ($(wc -l < "$DEPS_FILE") packages, ddtrace skipped):"
 cat "$DEPS_FILE"
 
 log "Installing datadog-checks-base [deps] (excluding ddtrace)"
+# ARFLAGS="" prevents the cc-rs "ar -cru cq" double-operation conflict.
 PATH="/opt/freeware/lib/RustSDK/${RUST_VERSION}/bin:$PATH" \
-  xargs "$PIP" install --no-cache-dir < "$DEPS_FILE"
+  ARFLAGS="" xargs "$PIP" install --no-cache-dir < "$DEPS_FILE"
 log "datadog-checks-base [deps] installed successfully"
 
 # ─── Step 2: Freeze installed state to constraints file ───────────────────────

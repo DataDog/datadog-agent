@@ -48,6 +48,26 @@ func ResizePolicyFromContainerResizePolicy(rules []corev1.ContainerResizePolicy)
 	return policy
 }
 
+// ResizeConditionsFromPodConditions converts the in-place resize conditions
+// (PodResizePending, PodResizeInProgress) of a pod to the workloadmeta representation.
+// Other conditions are dropped to keep pod entities small in the cluster-agent.
+// Returns nil when the pod has no resize condition.
+func ResizeConditionsFromPodConditions(conditions []corev1.PodCondition) []workloadmeta.KubernetesPodCondition {
+	var result []workloadmeta.KubernetesPodCondition
+	for _, c := range conditions {
+		switch c.Type {
+		case corev1.PodResizePending, corev1.PodResizeInProgress:
+			result = append(result, workloadmeta.KubernetesPodCondition{
+				Type:               string(c.Type),
+				Status:             string(c.Status),
+				Reason:             c.Reason,
+				LastTransitionTime: c.LastTransitionTime.Time,
+			})
+		}
+	}
+	return result
+}
+
 func (p podParser) Parse(obj interface{}) workloadmeta.Entity {
 	pod := obj.(*corev1.Pod)
 	owners := make([]workloadmeta.KubernetesPodOwner, 0, len(pod.OwnerReferences))
@@ -112,26 +132,13 @@ func (p podParser) Parse(obj interface{}) workloadmeta.Entity {
 		gpuVendorList = append(gpuVendorList, gpuVendor)
 	}
 
-	containersList := make([]workloadmeta.OrchestratorContainer, 0, len(pod.Spec.Containers))
-	for _, container := range pod.Spec.Containers {
-		c := workloadmeta.OrchestratorContainer{
-			Name: container.Name,
-		}
-		if cpuReq, found := container.Resources.Requests[corev1.ResourceCPU]; found {
-			c.Resources.CPURequest = kubernetes.FormatCPURequests(cpuReq)
-		}
-		if memoryReq, found := container.Resources.Requests[corev1.ResourceMemory]; found {
-			c.Resources.MemoryRequest = kubernetes.FormatMemoryRequests(memoryReq)
-		}
-		if cpuLimit, found := container.Resources.Limits[corev1.ResourceCPU]; found {
-			c.Resources.CPULimit = kubernetes.FormatCPURequests(cpuLimit)
-		}
-		if memoryLimit, found := container.Resources.Limits[corev1.ResourceMemory]; found {
-			c.Resources.MemoryLimit = kubernetes.FormatMemoryRequests(memoryLimit)
-		}
-		c.ResizePolicy = ResizePolicyFromContainerResizePolicy(container.ResizePolicy)
-		containersList = append(containersList, c)
+	containersList := parseCoreContainers(pod.Spec.Containers)
+	var initContainersList []workloadmeta.OrchestratorContainer
+	if len(pod.Spec.InitContainers) > 0 {
+		initContainersList = parseCoreContainers(pod.Spec.InitContainers)
 	}
+
+	conditions := ResizeConditionsFromPodConditions(pod.Status.Conditions)
 
 	return &workloadmeta.KubernetesPod{
 		EntityID: workloadmeta.EntityID{
@@ -153,10 +160,53 @@ func (p podParser) Parse(obj interface{}) workloadmeta.Entity {
 		QOSClass:                   string(pod.Status.QOSClass),
 		RuntimeClass:               rtcName,
 		GPUVendorList:              gpuVendorList,
+		InitContainers:             initContainersList,
 		Containers:                 containersList,
+		Conditions:                 conditions,
 		CreationTimestamp:          pod.CreationTimestamp.Time,
 		ReadyTimestamp:             readyTimestamp,
 		DeletionTimestamp:          deletionTimestamp,
 		NodeName:                   pod.Spec.NodeName,
 	}
+}
+
+func parseCoreContainers(containers []corev1.Container) []workloadmeta.OrchestratorContainer {
+	list := make([]workloadmeta.OrchestratorContainer, 0, len(containers))
+	for i := range containers {
+		c := &containers[i]
+		list = append(list, OrchestratorContainerFromSpec(c.Name, c.Image, c.Resources, c.ResizePolicy, c.RestartPolicy))
+	}
+	return list
+}
+
+// OrchestratorContainerFromSpec builds the workloadmeta view of a pod spec container. It takes
+// the fields one by one so that both corev1.Container and lighter container types can use it.
+func OrchestratorContainerFromSpec(
+	name, image string,
+	resources corev1.ResourceRequirements,
+	resizePolicy []corev1.ContainerResizePolicy,
+	restartPolicy *corev1.ContainerRestartPolicy,
+) workloadmeta.OrchestratorContainer {
+	containerImage, _ := workloadmeta.NewContainerImage("", image)
+	c := workloadmeta.OrchestratorContainer{
+		Name:         name,
+		Image:        containerImage,
+		ResizePolicy: ResizePolicyFromContainerResizePolicy(resizePolicy),
+	}
+	if cpuReq, found := resources.Requests[corev1.ResourceCPU]; found {
+		c.Resources.CPURequest = kubernetes.FormatCPURequests(cpuReq)
+	}
+	if memoryReq, found := resources.Requests[corev1.ResourceMemory]; found {
+		c.Resources.MemoryRequest = kubernetes.FormatMemoryRequests(memoryReq)
+	}
+	if cpuLimit, found := resources.Limits[corev1.ResourceCPU]; found {
+		c.Resources.CPULimit = kubernetes.FormatCPURequests(cpuLimit)
+	}
+	if memoryLimit, found := resources.Limits[corev1.ResourceMemory]; found {
+		c.Resources.MemoryLimit = kubernetes.FormatMemoryRequests(memoryLimit)
+	}
+	if restartPolicy != nil {
+		c.RestartPolicy = string(*restartPolicy)
+	}
+	return c
 }

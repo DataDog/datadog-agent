@@ -3,8 +3,6 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-//go:build !e2eunit
-
 package installer
 
 import (
@@ -44,8 +42,8 @@ func (s *testAgentScriptInstallsDotnetLibrary) SetupSuite() {
 }
 
 func (s *testAgentScriptInstallsDotnetLibrary) AfterTest(suiteName, testName string) {
-	s.Installer().Purge()
 	s.baseIISSuite.AfterTest(suiteName, testName)
+	s.Installer().Purge()
 }
 
 // TestInstallFromScript tests the Agent script can install the dotnet library OCI package
@@ -58,7 +56,7 @@ func (s *testAgentScriptInstallsDotnetLibrary) TestInstallFromScript() {
 		WithExtraEnvVars(map[string]string{
 			"DD_APM_INSTRUMENTATION_ENABLED": "iis",
 			// TODO: remove override once image is published in prod
-			"DD_INSTALLER_REGISTRY_URL":        "install.datad0g.com.internal.dda-testing.com",
+			"DD_INSTALLER_REGISTRY_URL":        "install.datad0g.com",
 			"DD_APM_INSTRUMENTATION_LIBRARIES": "dotnet:" + version.Version(),
 		}),
 	)

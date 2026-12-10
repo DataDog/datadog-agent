@@ -8,6 +8,7 @@
 package safenvml
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
@@ -41,6 +42,31 @@ func (d *safeDeviceImpl) GetBAR1MemoryInfo() (nvml.BAR1Memory, error) {
 	}
 	bar1Info, ret := d.nvmlDevice.GetBAR1MemoryInfo()
 	return bar1Info, NewNvmlAPIErrorOrNil("GetBAR1MemoryInfo", ret)
+}
+
+func (d *safeDeviceImpl) GetBoardPartNumber() (string, error) {
+	if err := d.lib.lookup(toNativeName("GetBoardPartNumber")); err != nil {
+		return "", err
+	}
+	partNumber, ret := d.nvmlDevice.GetBoardPartNumber()
+	return partNumber, NewNvmlAPIErrorOrNil("GetBoardPartNumber", ret)
+}
+
+func (d *safeDeviceImpl) GetC2cModeInfo() (nvml.C2cModeInfo_v1, error) {
+	if err := d.lib.lookup(toNativeName("GetC2cModeInfoV")); err != nil {
+		return nvml.C2cModeInfo_v1{}, err
+	}
+	return getC2cModeInfo(d.nvmlDevice.GetC2cModeInfoV().V1)
+}
+
+// getC2cModeInfo isolates the versioned NVML call, whose concrete handler
+// cannot be mocked.
+func getC2cModeInfo(getV1 func() (nvml.C2cModeInfo_v1, nvml.Return)) (nvml.C2cModeInfo_v1, error) {
+	info, ret := getV1()
+	if err := NewNvmlAPIErrorOrNil("GetC2cModeInfoV", ret); err != nil {
+		return nvml.C2cModeInfo_v1{}, err
+	}
+	return info, nil
 }
 
 func (d *safeDeviceImpl) GetClockInfo(clockType nvml.ClockType) (uint32, error) {
@@ -169,6 +195,15 @@ func (d *safeDeviceImpl) GetMIGInstanceProfileName(gpuInstanceID int) (string, e
 	})
 }
 
+// CheckGpuInstanceAccess looks up a GPU instance, which needs the MIG config capability or CAP_SYS_ADMIN
+func (d *safeDeviceImpl) CheckGpuInstanceAccess(gpuInstanceID int) error {
+	if err := d.lib.lookup(toNativeName("GetGpuInstanceById")); err != nil {
+		return err
+	}
+	_, ret := d.nvmlDevice.GetGpuInstanceById(gpuInstanceID)
+	return NewNvmlAPIErrorOrNil("GetGpuInstanceById", ret)
+}
+
 // getMIGInstanceProfileName isolates the versioned NVML call, whose concrete
 // handler cannot be mocked, so the lookup chain can be tested without hardware.
 func (d *safeDeviceImpl) getMIGInstanceProfileName(gpuInstanceID int, getProfileInfo func(int) (nvml.GpuInstanceProfileInfo_v2, nvml.Return)) (string, error) {
@@ -233,6 +268,45 @@ func (d *safeDeviceImpl) GetGpuFabricInfo() (nvml.GpuFabricInfo_v2, error) {
 		return nvml.GpuFabricInfo_v2{}, err
 	}
 	return info, nil
+}
+
+func (d *safeDeviceImpl) GetGpuFabricInfoV3() (nvml.GpuFabricInfo_v3, error) {
+	if err := d.lib.lookup(toNativeName("GetGpuFabricInfoV")); err != nil {
+		return nvml.GpuFabricInfo_v3{}, err
+	}
+	handler := d.nvmlDevice.GetGpuFabricInfoV()
+	return getGpuFabricInfoV3(handler.V3, handler.V2)
+}
+
+// getGpuFabricInfoV3 isolates the versioned NVML calls, whose concrete handler
+// cannot be mocked, so the V2 fallback can be tested without hardware.
+func getGpuFabricInfoV3(getV3 func() (nvml.GpuFabricInfo_v3, nvml.Return), getV2 func() (nvml.GpuFabricInfo_v2, nvml.Return)) (nvml.GpuFabricInfo_v3, error) {
+	info, ret := getV3()
+	if ret == nvml.ERROR_ARGUMENT_VERSION_MISMATCH {
+		v2, retV2 := getV2()
+		info = nvml.GpuFabricInfo_v3{ClusterUuid: v2.ClusterUuid, Status: v2.Status, CliqueId: v2.CliqueId, State: v2.State, HealthMask: v2.HealthMask}
+		ret = retV2
+	}
+	if err := NewNvmlAPIErrorOrNil("GetGpuFabricInfoV", ret); err != nil {
+		return nvml.GpuFabricInfo_v3{}, err
+	}
+	return info, nil
+}
+
+func (d *safeDeviceImpl) GetPlatformInfo() (nvml.PlatformInfo, error) {
+	if err := d.lib.lookup(toNativeName("GetPlatformInfo")); err != nil {
+		return nvml.PlatformInfo{}, err
+	}
+	info, ret := d.nvmlDevice.GetPlatformInfo()
+	return info, NewNvmlAPIErrorOrNil("GetPlatformInfo", ret)
+}
+
+func (d *safeDeviceImpl) GetSerial() (string, error) {
+	if err := d.lib.lookup(toNativeName("GetSerial")); err != nil {
+		return "", err
+	}
+	serial, ret := d.nvmlDevice.GetSerial()
+	return serial, NewNvmlAPIErrorOrNil("GetSerial", ret)
 }
 
 func (d *safeDeviceImpl) GetIndex() (int, error) {
@@ -356,6 +430,47 @@ func (d *safeDeviceImpl) GetNvLinkVersion(link int) (int, error) {
 	return int(version), NewNvmlAPIErrorOrNil("GetNvLinkVersion", ret)
 }
 
+func (d *safeDeviceImpl) GetNvLinkRemoteDeviceType(link int) (nvml.IntNvLinkDeviceType, error) {
+	if err := d.lib.lookup(toNativeName("GetNvLinkRemoteDeviceType")); err != nil {
+		return 0, err
+	}
+	deviceType, ret := d.nvmlDevice.GetNvLinkRemoteDeviceType(link)
+	return deviceType, NewNvmlAPIErrorOrNil("GetNvLinkRemoteDeviceType", ret)
+}
+
+func (d *safeDeviceImpl) GetNvLinkRemotePciInfo(link int) (nvml.PciInfo, error) {
+	if err := d.lib.lookup(toNativeName("GetNvLinkRemotePciInfo")); err != nil {
+		return nvml.PciInfo{}, err
+	}
+	info, ret := d.nvmlDevice.GetNvLinkRemotePciInfo(link)
+	return info, NewNvmlAPIErrorOrNil("GetNvLinkRemotePciInfo", ret)
+}
+
+func (d *safeDeviceImpl) GetP2PStatus(peer SafeDevice, capability nvml.GpuP2PCapsIndex) (nvml.GpuP2PStatus, error) {
+	if err := d.lib.lookup(toNativeName("GetP2PStatus")); err != nil {
+		return 0, err
+	}
+	peerHandle, err := nvmlHandleOf(peer)
+	if err != nil {
+		return 0, err
+	}
+	status, ret := d.nvmlDevice.GetP2PStatus(peerHandle, capability)
+	return status, NewNvmlAPIErrorOrNil("GetP2PStatus", ret)
+}
+
+// nvmlHandleOf returns the raw NVML handle behind a physical device. MIG devices are
+// rejected: P2P is a property of physical GPUs.
+func nvmlHandleOf(device SafeDevice) (nvml.Device, error) {
+	switch d := device.(type) {
+	case *safeDeviceImpl:
+		return d.nvmlDevice, nil
+	case *PhysicalDevice:
+		return nvmlHandleOf(d.SafeDevice)
+	default:
+		return nil, fmt.Errorf("cannot get an NVML handle from %T", device)
+	}
+}
+
 func (d *safeDeviceImpl) GetNvLinkErrorCounter(link int, counter nvml.NvLinkErrorCounter) (uint64, error) {
 	if err := d.lib.lookup(toNativeName("GetNvLinkErrorCounter")); err != nil {
 		return 0, err
@@ -394,6 +509,14 @@ func (d *safeDeviceImpl) GetMaxPcieLinkGeneration() (int, error) {
 	}
 	gen, ret := d.nvmlDevice.GetMaxPcieLinkGeneration()
 	return gen, NewNvmlAPIErrorOrNil("GetMaxPcieLinkGeneration", ret)
+}
+
+func (d *safeDeviceImpl) GetGpuMaxPcieLinkGeneration() (int, error) {
+	if err := d.lib.lookup(toNativeName("GetGpuMaxPcieLinkGeneration")); err != nil {
+		return 0, err
+	}
+	gen, ret := d.nvmlDevice.GetGpuMaxPcieLinkGeneration()
+	return gen, NewNvmlAPIErrorOrNil("GetGpuMaxPcieLinkGeneration", ret)
 }
 
 func (d *safeDeviceImpl) GetCurrPcieLinkWidth() (int, error) {

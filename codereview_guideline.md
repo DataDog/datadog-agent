@@ -3,7 +3,7 @@ Focus on issues that impact correctness, performance, security, maintainability,
 Flag only actionable issues introduced by the pull request.
 When you flag an issue, provide a short, direct explanation and cite the affected file and line range.
 Prioritize severe issues and avoid nit-level comments unless they block understanding of the diff.
-After listing findings, produce an overall correctness verdict ("patch is correct" or "patch is incorrect") with a concise justification.
+After listing findings, produce an overall correctness verdict ("patch is correct" or "patch is incorrect") with a concise justification. Reserve "patch is incorrect" for bugs, regressions, or broken behavior in the diff — never mark a patch incorrect solely for missing test coverage.
 Ensure that file citations and line numbers are exactly correct using the tools available; if they are incorrect your comments will be rejected.
 
 ## Project-specific review checklist
@@ -12,16 +12,52 @@ The following are areas of particular concern for this codebase. They highlight
 project-specific risks that have led to production bugs in the Datadog Agent.
 Apply them in addition to the general review guidance above.
 
-### E2E coverage with fakeintake
-The E2E framework (`test/new-e2e/`) uses fakeintake, a mock Datadog intake that
-captures metrics, logs, traces, and check runs. When a change affects
-user-visible behavior (new metrics, changed log output, modified payloads),
-check whether an E2E test asserts the expected data arrives in fakeintake. Unit
-tests alone are not sufficient for validating the agent's end-to-end data
-pipeline.
+### Test coverage (advisory)
+Test coverage feedback is advisory: never give the verdict "patch is incorrect"
+solely because a PR lacks tests, and do not leave inline diff comments asking
+the author to add new tests.
 
-When a PR creates a new E2E test, use the `e2e-audit` skill to verify that its
-assertions require the deployed Agent or its real environment.
+When a PR changes **shipped Agent runtime behavior** and has a clear coverage
+gap, you may add a single brief, optional note in the top-level review summary
+(not inline comments) naming the untested behavior, the failure it could miss,
+the cheapest test category that catches it (see
+[`doc/guidelines/testing/test-categories.md`](doc/guidelines/testing/test-categories.md)),
+and where it belongs. Omit the note when coverage is already adequate or the gap
+is minor.
+
+High-signal gaps worth a brief summary note:
+
+1. A bug fix in Agent runtime code with no regression test.
+2. A new or changed user-visible runtime behavior (metric, tag, log line,
+   payload field, config setting, CLI output, API response) with no test in any
+   category, or a data-pipeline change with no test asserting expected data
+   arrives in fakeintake (prefer an in-process fakeintake integration test, or
+   a `rules_itest` binary test when the built binaries on one machine are the
+   boundary and the harness supports the required binaries, platform, build
+   flavor, and runtime capabilities, unless the installed Agent or its real
+   environment is part of the behavior).
+3. A change only E2E catches, with no E2E test and no local validation or QA
+   plan in the PR description that exercises the installed Agent (see the
+   `qa/done` / `qa/rc-required` definitions in
+   [`doc/guidelines/contributing.md`](doc/guidelines/contributing.md):
+   `qa/rc-required` marks when such validation could not be done locally).
+
+**Skip test-coverage notes for:**
+- Changes already covered by an existing test on the base branch.
+- Build system and Bazel targets/rules (`BUILD.bazel`, `*.bzl`), internal/dev
+  tooling (`internal/tools/`, `tasks/`), and CI config, unless they change
+  packaging or shipped Agent artifacts.
+- Test code, test helpers, refactors with no behavior change, docs, comments,
+  and generated code.
+- Concerns owned by other checks (such as package size or performance).
+
+**Tests added or modified by the PR (inline, non-blocking):**
+When a PR adds a new E2E test whose assertions could be caught by a unit,
+integration, or binary test (when the `rules_itest` harness supports the
+required binaries, platform, build flavor, and runtime capabilities per
+[`doc/guidelines/testing/test-categories.md#rollout`](doc/guidelines/testing/test-categories.md#rollout)),
+flag that inline using the `e2e-audit` skill if available. Keep this
+non-blocking for the correctness verdict.
 
 ### Branch-conditional CI creates blind spots
 Most E2E tests only run on `main`, release branches (`N.N.x`), and RC tags —
@@ -30,7 +66,12 @@ not on PR branches. Be extra careful reviewing:
 - Agent startup/shutdown sequences
 - Cross-component communication (e.g. system-probe ↔ agent)
 
-These changes are likely to need the `qa/rc-required` label.
+These changes need the `qa/rc-required` label only when the PR did not
+validate the changed behavior locally; when the author did (the `qa/done`
+label), don't ask for `qa/rc-required` — the two are mutually exclusive.
+What the branch-conditional CI gap changes for the review is the evidence
+bar: for these changes, look for local validation or a QA plan in the PR
+description, and flag their absence rather than assuming PR-green is enough.
 
 ### Multi-platform divergence
 The agent ships on Linux, Windows, and macOS. Platform-specific code paths (via
@@ -57,6 +98,15 @@ If a PR changes behavior but doesn't update the corresponding docs, comments,
 or doc strings, flag it. Stale docs lead to bugs: contributors build on
 incorrect assumptions.
 
+### Linters, allowlists, and suppressions
+Flag changes that weaken mechanical checks:
+- New linters or CI checks that accept missing, unreadable, or invalid inputs,
+  or lack either a positive test or a planted-violation negative test exercising
+  the real entry point.
+- New entries appended to legacy exclusion/allowlist ceilings (such as
+  `pkgconfigusage` in `.golangci.yml`).
+- Bare `//nolint` directives without a named linter and brief justification.
+
 ## Go-specific guidelines
 
 Apply these when the PR touches Go code.
@@ -69,8 +119,12 @@ when assertions are independent. Flag new tests that use `assert.NoError` on
 errors that are then immediately dereferenced.
 
 ### Testing: avoid time-dependent tests
-Flag tests that sleep (`time.Sleep`, ticker-based waits) to wait for background
-work. These are a primary source of flakes and slow CI. Two patterns fix this:
+Newly added direct `time.Sleep` calls in `*_test.go` are checked mechanically by
+`dda inv linter.ast-grep` (`lint_ast_grep`, with per-file legacy ceilings in
+`internal/tools/ast-grep/allowlists/no-test-time-sleep.json`). Still flag
+ticker-based waits, helper-hidden sleeps, or sleeps via aliased/dot `time`
+imports or function values (e.g. `f := time.Sleep`) in tests. These are a
+primary source of flakes and slow CI. Two patterns fix this:
 
 - **`testing/synctest`** (stdlib), preferred for new tests — timers inside a
   `synctest.Test` bubble fire on virtual time, so the code under test keeps

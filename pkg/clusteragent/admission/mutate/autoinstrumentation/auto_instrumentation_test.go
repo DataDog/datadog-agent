@@ -25,6 +25,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/autoinstrumentation"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
 	instrumentationhandlers "github.com/DataDog/datadog-agent/pkg/clusteragent/instrumentation/handlers"
+	rcmock "github.com/DataDog/datadog-agent/pkg/config/remote/client/mock"
 	"github.com/DataDog/datadog-agent/pkg/languagedetection/languagemodels"
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 	"github.com/DataDog/datadog-agent/pkg/ssi"
@@ -38,29 +39,6 @@ const (
 )
 
 var defaultContainerNames = []string{defaultTestContainer}
-
-type mockRemoteConfigClient struct {
-	configs  map[string]state.RawConfig
-	applied  map[string]state.ApplyStatus
-	onUpdate func(map[string]state.RawConfig, func(string, state.ApplyStatus))
-}
-
-func (c *mockRemoteConfigClient) GetConfigs(product string) map[string]state.RawConfig {
-	if product == state.ProductApmPolicies {
-		return c.configs
-	}
-	return nil
-}
-
-func (c *mockRemoteConfigClient) UpdateApplyStatus(path string, status state.ApplyStatus) {
-	c.applied[path] = status
-}
-
-func (c *mockRemoteConfigClient) Subscribe(product string, cb func(map[string]state.RawConfig, func(string, state.ApplyStatus))) {
-	if product == state.ProductApmPolicies {
-		c.onUpdate = cb
-	}
-}
 
 func ddiTarget(cr types.NamespacedName, enabled bool, tracerVersions map[string]string, tracerConfigs []corev1.EnvVar) ssi.DDIAPMConfig {
 	return ssi.DDIAPMConfig{
@@ -1345,7 +1323,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					"DD_TRACE_HEALTH_METRICS_ENABLED": "true",
 				},
 				expectedAnnotations: map[string]string{
-					"internal.apm.datadoghq.com/applied-target": `{"name":"datadoginstrumentation:default/ddi-deployment","workload":{"Kind":"Deployment","Namespace":"application","Name":"deployment"},"ddTraceVersions":{"python":"v4"},"ddTraceConfigs":[{"name":"DD_SERVICE","value":"web"}]}`,
+					"internal.apm.datadoghq.com/applied-config": `{"name":"datadoginstrumentation:default/ddi-deployment","workload":{"Kind":"Deployment","Namespace":"application","Name":"deployment"},"ddTraceVersions":{"python":"v4"},"ddTraceConfigs":[{"name":"DD_SERVICE","value":"web"}]}`,
 				},
 			},
 		},
@@ -1430,7 +1408,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					"DD_INSTRUMENTATION_INSTALL_TYPE": "k8s_single_step",
 				},
 				expectedAnnotations: map[string]string{
-					"internal.apm.datadoghq.com/applied-target": `{"name":"datadoginstrumentation:default/ddi-deployment","workload":{"Kind":"Deployment","Namespace":"application","Name":"deployment"},"ddTraceVersions":{"python":"v4"}}`,
+					"internal.apm.datadoghq.com/applied-config": `{"name":"datadoginstrumentation:default/ddi-deployment","workload":{"Kind":"Deployment","Namespace":"application","Name":"deployment"},"ddTraceVersions":{"python":"v4"}}`,
 				},
 			},
 		},
@@ -1529,8 +1507,7 @@ func TestAutoinstrumentation(t *testing.T) {
 					autoinstrumentation.AppliedPolicyEnvVar,
 				},
 				unsetAnnotations: []string{
-					"internal.apm.datadoghq.com/applied-target",
-					"internal.apm.datadoghq.com/applied-policy",
+					"internal.apm.datadoghq.com/applied-config",
 				},
 			},
 		},
@@ -2762,7 +2739,7 @@ func TestAutoinstrumentation(t *testing.T) {
 			},
 		},
 		// Target annotation tests
-		"target with matching rule sets applied-target annotation": {
+		"target with matching rule sets applied-config annotation": {
 			config: map[string]any{
 				"apm_config.instrumentation.enabled": true,
 				"apm_config.instrumentation.targets": []autoinstrumentation.Target{
@@ -2795,7 +2772,7 @@ func TestAutoinstrumentation(t *testing.T) {
 				},
 				containerNames: defaultContainerNames,
 				expectedAnnotations: map[string]string{
-					"internal.apm.datadoghq.com/applied-target": `{"name":"Python Apps","namespaceSelector":{"matchNames":["application"]},"ddTraceVersions":{"python":"v3"}}`,
+					"internal.apm.datadoghq.com/applied-config": `{"name":"Python Apps","namespaceSelector":{"matchNames":["application"]},"ddTraceVersions":{"python":"v3"}}`,
 				},
 			},
 		},
@@ -3007,17 +2984,16 @@ func TestAutoinstrumentation(t *testing.T) {
 				}
 			}
 
-			rcClient := &mockRemoteConfigClient{
-				configs: test.remotePolicies,
-				applied: make(map[string]state.ApplyStatus),
-			}
+			rcClient := rcmock.New()
+			rcClient.SetConfigs(state.ProductApmPolicies, test.remotePolicies)
 			webhook, err := autoinstrumentation.NewAutoInstrumentation(mockConfig, mockMeta, nil, false, nil, rcClient, ddiTargets)
 			require.NoError(t, err)
 			if len(test.remotePolicies) > 0 {
-				require.NotNil(t, rcClient.onUpdate, "mutator must subscribe to RC policies")
+				require.Positive(t, rcClient.Subscribers(state.ProductApmPolicies), "mutator must subscribe to RC policies")
+				applied := rcClient.ApplyStatuses()
 				for path := range test.remotePolicies {
-					require.Contains(t, rcClient.applied, path)
-					require.Equal(t, state.ApplyStateAcknowledged, rcClient.applied[path].State, rcClient.applied[path].Error)
+					require.Contains(t, applied, path)
+					require.Equal(t, state.ApplyStateAcknowledged, applied[path].State, applied[path].Error)
 				}
 			}
 

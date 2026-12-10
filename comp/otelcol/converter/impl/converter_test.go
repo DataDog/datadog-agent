@@ -17,6 +17,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
+	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/confmap"
@@ -143,6 +144,12 @@ func TestConvert(t *testing.T) {
 			provided:       "extensions/other-extensions/datadog-site/config.yaml",
 			expectedResult: "extensions/other-extensions/datadog-site/config-result.yaml",
 			agentConfig:    "extensions/other-extensions/datadog-site/acfg.yaml",
+		},
+		{
+			name:           "extensions/other-extensions/dd-bad-api",
+			provided:       "extensions/other-extensions/dd-bad-api/config.yaml",
+			expectedResult: "extensions/other-extensions/dd-bad-api/config-result.yaml",
+			agentConfig:    "extensions/other-extensions/dd-bad-api/acfg.yaml",
 		},
 		{
 			name:           "extensions/other-extensions/dd-wired",
@@ -444,6 +451,50 @@ func TestConvert(t *testing.T) {
 			agentConfig:    "extensions/no-extensions/dd-no-hostname/acfg.yaml",
 			hostnameErr:    true,
 		},
+		// opamp auto-injection: standalone only, and mutually exclusive with the
+		// datadog extension.
+		{
+			name:           "extensions/standalone/opamp-injected",
+			provided:       "extensions/standalone/opamp-injected/config.yaml",
+			expectedResult: "extensions/standalone/opamp-injected/config-result.yaml",
+			agentConfig:    "extensions/standalone/opamp-injected/acfg.yaml",
+		},
+		{
+			name:           "extensions/standalone/opamp-eu-site",
+			provided:       "extensions/standalone/opamp-eu-site/config.yaml",
+			expectedResult: "extensions/standalone/opamp-eu-site/config-result.yaml",
+			agentConfig:    "extensions/standalone/opamp-eu-site/acfg.yaml",
+		},
+		{
+			name:           "extensions/standalone/opamp-overrides",
+			provided:       "extensions/standalone/opamp-overrides/config.yaml",
+			expectedResult: "extensions/standalone/opamp-overrides/config-result.yaml",
+			agentConfig:    "extensions/standalone/opamp-overrides/acfg.yaml",
+		},
+		{
+			name:           "extensions/standalone/opamp-no-api-key",
+			provided:       "extensions/standalone/opamp-no-api-key/config.yaml",
+			expectedResult: "extensions/standalone/opamp-no-api-key/config-result.yaml",
+			agentConfig:    "extensions/standalone/opamp-no-api-key/acfg.yaml",
+		},
+		{
+			name:           "extensions/standalone/opamp-present",
+			provided:       "extensions/standalone/opamp-present/config.yaml",
+			expectedResult: "extensions/standalone/opamp-present/config-result.yaml",
+			agentConfig:    "extensions/standalone/opamp-present/acfg.yaml",
+		},
+		{
+			name:           "extensions/standalone/dd-secret",
+			provided:       "extensions/standalone/dd-secret/config.yaml",
+			expectedResult: "extensions/standalone/dd-secret/config-result.yaml",
+			agentConfig:    "extensions/standalone/dd-secret/acfg.yaml",
+		},
+		{
+			name:           "extensions/no-extensions/opamp-connected",
+			provided:       "extensions/no-extensions/opamp-connected/config.yaml",
+			expectedResult: "extensions/no-extensions/opamp-connected/config-result.yaml",
+			agentConfig:    "extensions/no-extensions/opamp-connected/acfg.yaml",
+		},
 		{
 			name:           "extensions/standalone/dogtel-injected",
 			provided:       "extensions/standalone/dogtel-injected/config.yaml",
@@ -468,6 +519,29 @@ func TestConvert(t *testing.T) {
 			expectedResult: "extensions/standalone/dogtel-wired/config-result.yaml",
 			agentConfig:    "extensions/standalone/dogtel-wired/acfg.yaml",
 		},
+		// A user-declared datadog extension gets the resolved hostname in standalone
+		// mode, unless it sets one itself (OTAGENT-1445).
+		{
+			name:           "extensions/standalone/dd-hostname",
+			provided:       "extensions/standalone/dd-hostname/config.yaml",
+			expectedResult: "extensions/standalone/dd-hostname/config-result.yaml",
+			agentConfig:    "extensions/standalone/dd-hostname/acfg.yaml",
+		},
+		{
+			name:           "extensions/standalone/dd-hostname-err",
+			provided:       "extensions/standalone/dd-hostname-err/config.yaml",
+			expectedResult: "extensions/standalone/dd-hostname-err/config-result.yaml",
+			agentConfig:    "extensions/standalone/dd-hostname-err/acfg.yaml",
+			hostnameErr:    true,
+		},
+		{
+			// An empty body still gets the hostname, and no API key from the
+			// exporter.
+			name:           "extensions/standalone/dd-hostname-empty",
+			provided:       "extensions/standalone/dd-hostname-empty/config.yaml",
+			expectedResult: "extensions/standalone/dd-hostname-empty/config-result.yaml",
+			agentConfig:    "extensions/standalone/dd-hostname-empty/acfg.yaml",
+		},
 		// cumulativetodelta auto-injection (OTAGENT-1128).
 		{
 			name:           "cumulativetodelta/injected",
@@ -482,6 +556,21 @@ func TestConvert(t *testing.T) {
 			provided:       "cumulativetodelta/dedup/config.yaml",
 			expectedResult: "cumulativetodelta/dedup/config.yaml",
 			agentConfig:    "cumulativetodelta/dedup/acfg.yaml",
+		},
+		{
+			// Same, with the processor declared under its current name.
+			name:           "cumulativetodelta/dedup-new-name",
+			provided:       "cumulativetodelta/dedup-new-name/config.yaml",
+			expectedResult: "cumulativetodelta/dedup-new-name/config.yaml",
+			agentConfig:    "cumulativetodelta/dedup-new-name/acfg.yaml",
+		},
+		{
+			// Named instances under either name, and the instance injected by this
+			// or an older converter, all dedup; only the bare pipeline gets one.
+			name:           "cumulativetodelta/dedup-aliases",
+			provided:       "cumulativetodelta/dedup-aliases/config.yaml",
+			expectedResult: "cumulativetodelta/dedup-aliases/config-result.yaml",
+			agentConfig:    "cumulativetodelta/dedup-aliases/acfg.yaml",
 		},
 		{
 			name:           "cumulativetodelta/metrics-only",
@@ -520,6 +609,48 @@ func TestConvert(t *testing.T) {
 			provided:       "cumulativetodelta/no-processors-section/config.yaml",
 			expectedResult: "cumulativetodelta/no-processors-section/config-result.yaml",
 			agentConfig:    "cumulativetodelta/no-processors-section/acfg.yaml",
+		},
+		// DaemonSet in the DaemonSet+Gateway setup (OTAGENT-1179).
+		{
+			name:           "cumulativetodelta/daemonset",
+			provided:       "cumulativetodelta/daemonset/config.yaml",
+			expectedResult: "cumulativetodelta/daemonset/config-result.yaml",
+			agentConfig:    "cumulativetodelta/daemonset/acfg.yaml",
+		},
+		{
+			name:           "cumulativetodelta/daemonset-exporters",
+			provided:       "cumulativetodelta/daemonset-exporters/config.yaml",
+			expectedResult: "cumulativetodelta/daemonset-exporters/config-result.yaml",
+			agentConfig:    "cumulativetodelta/daemonset-exporters/acfg.yaml",
+		},
+		{
+			// No-op expected: the provided config doubles as the expected result.
+			name:           "cumulativetodelta/daemonset-flag-off",
+			provided:       "cumulativetodelta/daemonset-flag-off/config.yaml",
+			expectedResult: "cumulativetodelta/daemonset-flag-off/config.yaml",
+			agentConfig:    "cumulativetodelta/daemonset-flag-off/acfg.yaml",
+		},
+		{
+			// No-op expected: the provided config doubles as the expected result.
+			name:           "cumulativetodelta/daemonset-no-feature",
+			provided:       "cumulativetodelta/daemonset-no-feature/config.yaml",
+			expectedResult: "cumulativetodelta/daemonset-no-feature/config.yaml",
+			agentConfig:    "cumulativetodelta/daemonset-no-feature/acfg.yaml",
+		},
+		{
+			name:           "cumulativetodelta/daemonset-mixed",
+			provided:       "cumulativetodelta/daemonset-mixed/config.yaml",
+			expectedResult: "cumulativetodelta/daemonset-mixed/config-result.yaml",
+			agentConfig:    "cumulativetodelta/daemonset-mixed/acfg.yaml",
+		},
+		{
+			// Interaction of the datadog and Gateway rules: a mixed pipeline, a
+			// datadog-only pipeline and a Gateway-only pipeline each get the
+			// processor exactly once, defined a single time under processors.
+			name:           "cumulativetodelta/daemonset-with-datadog",
+			provided:       "cumulativetodelta/daemonset-with-datadog/config.yaml",
+			expectedResult: "cumulativetodelta/daemonset-with-datadog/config-result.yaml",
+			agentConfig:    "cumulativetodelta/daemonset-with-datadog/acfg.yaml",
 		},
 	}
 
@@ -603,6 +734,131 @@ func TestConvert_APIKeyFromEnvVar(t *testing.T) {
 	assert.Equal(t, confResult.ToStringMap(), conf.ToStringMap())
 }
 
+// TestConvert_OpAMPHeaderSecretHandle covers the opamp DD-API-KEY header
+// replacement. It is not a TestConvert case because the core config must hold
+// the ENC[] handle in DD_API_KEY and the resolved key in a higher source, as
+// secret resolution leaves it, which an acfg.yaml cannot express.
+func TestConvert_OpAMPHeaderSecretHandle(t *testing.T) {
+	const handle = "ENC[vault://dd-api-key]" // the handle in the opamp headers
+	// apiKey values are written in order, so a higher source comes last.
+	type sourcedValue struct {
+		source pkgconfigmodel.Source
+		value  string
+	}
+	tests := []struct {
+		name     string
+		envKey   string // DD_API_KEY, set before the config is loaded
+		apiKey   []sourcedValue
+		replaced bool
+	}{
+		{
+			// Standalone, DD_API_KEY=ENC[...] resolved by the otel-agent itself.
+			name:     "header holds the DD_API_KEY handle the key was resolved from",
+			envKey:   handle,
+			apiKey:   []sourcedValue{{pkgconfigmodel.SourceSecret, "ggggg77777"}},
+			replaced: true,
+		},
+		{
+			// datadog.yaml holds the header's handle, but DD_API_KEY overrides it
+			// with another one, which is the one that was resolved.
+			name:     "header holds an overridden handle",
+			envKey:   "ENC[vault://current-key]",
+			apiKey:   []sourcedValue{{pkgconfigmodel.SourceFile, handle}, {pkgconfigmodel.SourceSecret, "ggggg77777"}},
+			replaced: false,
+		},
+		{
+			// The effective key is DD_API_KEY itself, an unresolved handle: it
+			// was not resolved by this process, so the header's handle below it
+			// is not trusted.
+			name:     "effective key is another unresolved handle",
+			envKey:   "ENC[vault://current-key]",
+			apiKey:   []sourcedValue{{pkgconfigmodel.SourceFile, handle}},
+			replaced: false,
+		},
+		{
+			// A secret backend that returns another handle resolved nothing.
+			name:     "resolved value is still a handle",
+			envKey:   handle,
+			apiKey:   []sourcedValue{{pkgconfigmodel.SourceSecret, "ENC[vault://still-a-handle]"}},
+			replaced: false,
+		},
+		{
+			// The otel-agent rewrites the file layer with the exporter key after
+			// secret resolution, so a handle there may not be the resolved one.
+			name:     "handle only in datadog.yaml",
+			apiKey:   []sourcedValue{{pkgconfigmodel.SourceFile, handle}, {pkgconfigmodel.SourceSecret, "ggggg77777"}},
+			replaced: false,
+		},
+		{
+			// A plain DD_API_KEY was never resolved from the handle below it.
+			name:     "plain DD_API_KEY over a handle in datadog.yaml",
+			envKey:   "ggggg77777",
+			apiKey:   []sourcedValue{{pkgconfigmodel.SourceFile, handle}},
+			replaced: false,
+		},
+		{
+			// Connected mode: the core Agent resolved the key from its own secret,
+			// which may differ from this process' DD_API_KEY.
+			name:     "key synced from the core Agent",
+			envKey:   handle,
+			apiKey:   []sourcedValue{{pkgconfigmodel.SourceLocalConfigProcess, "ggggg77777"}},
+			replaced: false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// Isolate from the environment: an inherited DD_API_KEY would be a
+			// config source of its own, and DD_SITE changes the opamp endpoint.
+			t.Setenv("DD_SITE", "")
+			t.Setenv("DD_API_KEY", tc.envKey)
+			if tc.envKey == "" {
+				os.Unsetenv("DD_API_KEY") // an empty env var would still be a value
+			}
+			acfg := config.NewMockFromYAML(t, `
+otel_standalone: true
+otelcollector:
+  converter:
+    features: [pprof, zpages, health_check, opamp]
+`)
+			for _, v := range tc.apiKey {
+				acfg.Set("api_key", v.value, v.source)
+			}
+			converter, err := NewComponent(Requires{Conf: acfg, Hostname: &mockHostname{hostname: "test-host"}})
+			require.NoError(t, err)
+
+			resolver, err := newResolver(uriFromFile("extensions/standalone/opamp-secret/config.yaml"))
+			require.NoError(t, err)
+			conf, err := resolver.Resolve(context.Background())
+			require.NoError(t, err)
+
+			require.NoError(t, converter.Convert(context.Background(), conf))
+
+			want := handle
+			if tc.replaced {
+				want = "ggggg77777"
+			}
+			assert.Equal(t, want, conf.Get("extensions::opamp::server::http::headers::DD-API-KEY"))
+			assert.Equal(t, want, conf.Get("extensions::opamp/ws::server::ws::headers::dd-api-key"))
+			wantPadded := " " + handle + " "
+			if tc.replaced {
+				wantPadded = want
+			}
+			assert.Equal(t, wantPadded, conf.Get("extensions::opamp/padded::server::http::headers::DD-API-KEY"))
+			// Never replaced: another header, and a handle to another secret.
+			assert.Equal(t, handle, conf.Get("extensions::opamp::server::http::headers::X-Other-Secret"))
+			assert.Equal(t, "ENC[vault://other-org-key]", conf.Get("extensions::opamp/custom::server::http::headers::DD-API-KEY"))
+
+			if tc.replaced {
+				resolverResult, err := newResolver(uriFromFile("extensions/standalone/opamp-secret/config-result.yaml"))
+				require.NoError(t, err)
+				confResult, err := resolverResult.Resolve(context.Background())
+				require.NoError(t, err)
+				assert.Equal(t, confResult.ToStringMap(), conf.ToStringMap())
+			}
+		})
+	}
+}
+
 func TestHostmetricsWarning(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -634,57 +890,22 @@ func TestHostmetricsWarning(t *testing.T) {
 			agentConfig: "receivers/hostmetrics-warning/named-instance/acfg.yaml",
 			wantWarning: true,
 		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			observedCore, logs := observer.New(zapcore.WarnLevel)
-
-			f, err := os.ReadFile(uriFromFile(tc.agentConfig)[0])
-			require.NoError(t, err)
-			acfg := config.NewMockFromYAML(t, string(f))
-
-			conv := &ddConverter{
-				coreConfig: acfg,
-				hostname:   &mockHostname{hostname: "test-host"},
-				logger:     zap.New(observedCore),
-			}
-
-			resolver, err := newResolver(uriFromFile(tc.provided))
-			require.NoError(t, err)
-			conf, err := resolver.Resolve(context.Background())
-			require.NoError(t, err)
-
-			conv.Convert(context.Background(), conf)
-
-			hostmetricsWarnings := filterLogsBySubstring(logs, "hostmetrics")
-			if tc.wantWarning {
-				assert.NotEmpty(t, hostmetricsWarnings, "expected a hostmetrics warning log")
-				assert.Contains(t, hostmetricsWarnings[0].Message, "connected mode")
-			} else {
-				assert.Empty(t, hostmetricsWarnings, "expected no hostmetrics warning log")
-			}
-		})
-	}
-}
-
-func TestCumulativeToDeltaMixedExporterWarning(t *testing.T) {
-	tests := []struct {
-		name        string
-		provided    string
-		agentConfig string
-		wantWarning bool
-	}{
 		{
-			name:        "mixed-exporter metrics pipeline warns and skips injection",
-			provided:    "cumulativetodelta/mixed-exporters/config.yaml",
-			agentConfig: "cumulativetodelta/mixed-exporters/acfg.yaml",
+			name:        "host_metrics (current name) in connected mode emits warning",
+			provided:    "receivers/hostmetrics-warning/new-name/config.yaml",
+			agentConfig: "receivers/hostmetrics-warning/new-name/acfg.yaml",
 			wantWarning: true,
 		},
 		{
-			name:        "datadog-only metrics pipeline injects without warning",
-			provided:    "cumulativetodelta/injected/config.yaml",
-			agentConfig: "cumulativetodelta/injected/acfg.yaml",
+			name:        "named host_metrics instance in connected mode emits warning",
+			provided:    "receivers/hostmetrics-warning/new-named/config.yaml",
+			agentConfig: "receivers/hostmetrics-warning/new-named/acfg.yaml",
+			wantWarning: true,
+		},
+		{
+			name:        "host_metrics in standalone mode no warning",
+			provided:    "receivers/hostmetrics-warning/new-standalone/config.yaml",
+			agentConfig: "receivers/hostmetrics-warning/new-standalone/acfg.yaml",
 			wantWarning: false,
 		},
 	}
@@ -710,7 +931,91 @@ func TestCumulativeToDeltaMixedExporterWarning(t *testing.T) {
 
 			conv.Convert(context.Background(), conf)
 
-			warnings := filterLogsBySubstring(logs, "non-Datadog exporter")
+			hostmetricsWarnings := filterLogsBySubstring(logs, "hostmetrics")
+			if tc.wantWarning {
+				require.NotEmpty(t, hostmetricsWarnings, "expected a hostmetrics warning log")
+				assert.Contains(t, hostmetricsWarnings[0].Message, "connected mode")
+			} else {
+				assert.Empty(t, hostmetricsWarnings, "expected no hostmetrics warning log")
+			}
+		})
+	}
+}
+
+func TestCumulativeToDeltaMixedExporterWarning(t *testing.T) {
+	tests := []struct {
+		name        string
+		provided    string
+		agentConfig string
+		substr      string
+		wantWarning bool
+	}{
+		{
+			name:        "mixed-exporter metrics pipeline warns and skips injection",
+			provided:    "cumulativetodelta/mixed-exporters/config.yaml",
+			agentConfig: "cumulativetodelta/mixed-exporters/acfg.yaml",
+			substr:      "non-Datadog exporter",
+			wantWarning: true,
+		},
+		{
+			name:        "datadog-only metrics pipeline injects without warning",
+			provided:    "cumulativetodelta/injected/config.yaml",
+			agentConfig: "cumulativetodelta/injected/acfg.yaml",
+			substr:      "non-Datadog exporter",
+			wantWarning: false,
+		},
+		{
+			name:        "gateway daemonset: mixed metrics pipeline warns and injects",
+			provided:    "cumulativetodelta/daemonset-mixed/config.yaml",
+			agentConfig: "cumulativetodelta/daemonset-mixed/acfg.yaml",
+			substr:      "non-Gateway exporter",
+			wantWarning: true,
+		},
+		{
+			name:        "gateway daemonset: otlphttp-only metrics pipeline injects without warning",
+			provided:    "cumulativetodelta/daemonset/config.yaml",
+			agentConfig: "cumulativetodelta/daemonset/acfg.yaml",
+			substr:      "non-Gateway exporter",
+			wantWarning: false,
+		},
+		{
+			name:        "gateway daemonset with datadog: mixed pipeline warns for the datadog rule",
+			provided:    "cumulativetodelta/daemonset-with-datadog/config.yaml",
+			agentConfig: "cumulativetodelta/daemonset-with-datadog/acfg.yaml",
+			substr:      "non-Datadog exporter",
+			wantWarning: true,
+		},
+		{
+			name:        "gateway daemonset with datadog: mixed pipeline already has the processor, so the Gateway rule never warns",
+			provided:    "cumulativetodelta/daemonset-with-datadog/config.yaml",
+			agentConfig: "cumulativetodelta/daemonset-with-datadog/acfg.yaml",
+			substr:      "non-Gateway exporter",
+			wantWarning: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			observedCore, logs := observer.New(zapcore.WarnLevel)
+
+			f, err := os.ReadFile(uriFromFile(tc.agentConfig)[0])
+			require.NoError(t, err)
+			acfg := config.NewMockFromYAML(t, string(f))
+
+			conv := &ddConverter{
+				coreConfig: acfg,
+				hostname:   &mockHostname{hostname: "test-host"},
+				logger:     zap.New(observedCore),
+			}
+
+			resolver, err := newResolver(uriFromFile(tc.provided))
+			require.NoError(t, err)
+			conf, err := resolver.Resolve(context.Background())
+			require.NoError(t, err)
+
+			conv.Convert(context.Background(), conf)
+
+			warnings := filterLogsBySubstring(logs, tc.substr)
 			if tc.wantWarning {
 				assert.NotEmpty(t, warnings, "expected a mixed-exporter warning log")
 				assert.Contains(t, warnings[0].Message, "cumulativetodelta")
@@ -787,4 +1092,30 @@ func TestReuseExtension(t *testing.T) {
 		assert.Nil(t, conf.Get("service::extensions"))
 		assert.NotEmpty(t, filterLogsBySubstring(logs, "Could not wire existing extension"))
 	})
+}
+
+func TestIsComponentType(t *testing.T) {
+	tests := []struct {
+		fullName, typ string
+		want          bool
+	}{
+		{"cumulative_to_delta", "cumulative_to_delta", true},
+		{"cumulative_to_delta/x", "cumulative_to_delta", true},
+		{"cumulativetodelta", "cumulative_to_delta", true},
+		{"cumulativetodelta/x", "cumulative_to_delta", true},
+		{"hostmetrics/x", "host_metrics", true},
+		{"datadog/x", "datadog", true},
+		// The base name must match exactly, not as a prefix.
+		{"cumulative_to_delta_extra", "cumulative_to_delta", false},
+		{"cumulativetodeltax", "cumulative_to_delta", false},
+		// Aliases map a deprecated name to the current one only; callers pass current names.
+		{"cumulative_to_delta", "cumulativetodelta", false},
+		{"delta_to_rate", "cumulative_to_delta", false},
+		{"", "cumulative_to_delta", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.fullName+"_"+tt.typ, func(t *testing.T) {
+			assert.Equal(t, tt.want, isComponentType(tt.fullName, tt.typ))
+		})
+	}
 }

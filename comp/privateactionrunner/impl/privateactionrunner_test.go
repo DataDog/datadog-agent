@@ -8,6 +8,7 @@ package privateactionrunnerimpl
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -32,48 +33,23 @@ func TestExecutorIdleTimeout(t *testing.T) {
 	}
 }
 
-func TestSplitDeploymentEnabled(t *testing.T) {
-	tests := []struct {
-		name          string
-		configEnabled bool
-		containerized bool
-		envValue      string
-		want          bool
+func TestExecutorDrainTimeout(t *testing.T) {
+	for _, tt := range []struct {
+		override string
+		want     time.Duration
 	}{
-		{name: "host config", configEnabled: true, want: true},
-		{name: "container env", containerized: true, envValue: "true", want: true},
-		{name: "container config only", configEnabled: true, containerized: true},
-		{name: "disabled"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, splitDeploymentEnabled(tt.configEnabled, tt.containerized, tt.envValue))
-		})
-	}
-}
-
-func TestSplitDeploymentSupported(t *testing.T) {
-	tests := []struct {
-		name                  string
-		goos                  string
-		containerized         bool
-		fipsEnabled           bool
-		processManagerEnabled bool
-		want                  bool
-	}{
-		{name: "linux host", goos: "linux", want: true},
-		{name: "linux container", goos: "linux", containerized: true, want: true},
-		{name: "windows host", goos: "windows", processManagerEnabled: true, want: true},
-		{name: "windows without process manager", goos: "windows"},
-		{name: "windows container", goos: "windows", containerized: true, processManagerEnabled: true},
-		{name: "linux FIPS host", goos: "linux", fipsEnabled: true},
-		{name: "unsupported host platform", goos: "darwin"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, splitDeploymentSupported(tt.goos, tt.containerized, tt.fipsEnabled, tt.processManagerEnabled))
+		{override: "", want: 65 * time.Second},
+		{override: "10", want: 15 * time.Second},
+		{override: " 10 ", want: 15 * time.Second},
+		{override: "60", want: 65 * time.Second},
+		{override: "61", want: 65 * time.Second},
+		{override: "9223372037", want: 65 * time.Second},
+		{override: "0", want: 65 * time.Second},
+		{override: "-1", want: 65 * time.Second},
+		{override: "abc", want: 65 * time.Second},
+	} {
+		t.Run(strconv.Quote(tt.override), func(t *testing.T) {
+			assert.Equal(t, tt.want, executorDrainTimeout(tt.override))
 		})
 	}
 }

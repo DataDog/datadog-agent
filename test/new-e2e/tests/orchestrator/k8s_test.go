@@ -41,18 +41,27 @@ func TestKindSuite(t *testing.T) {
 	t.Parallel()
 	options := []e2e.SuiteOption{
 		e2e.WithProvisioner(awskindvm.Provisioner(
-			awskindvm.WithRunOptions(
-				scenariokindvm.WithDeployTestWorkload(),
-				scenariokindvm.WithPreAgentWorkloadApp(deployKubeAITestResource),
-				scenariokindvm.WithPreAgentWorkloadApp(deployKServeTestResource),
-				scenariokindvm.WithAgentOptions(
-					kubernetesagentparams.WithDualShipping(),
-					kubernetesagentparams.WithHelmValues(agentCustomValuesFmt),
-				),
-			),
+			awskindvm.WithRunOptions(kindSuiteRunOptions(
+				kubernetesagentparams.WithDualShipping(),
+				kubernetesagentparams.WithHelmValues(agentCustomValuesFmt),
+			)...),
 		)),
 	}
 	e2e.Run(t, &k8sSuite{}, options...)
+}
+
+// kindSuiteRunOptions returns the run options of TestKindSuite with the given Agent options.
+// Tests that redeploy the Agent with UpdateEnv must reuse them: dropping a workload makes
+// Pulumi delete it, and a pod stuck terminating then fails the update after 10 minutes.
+func kindSuiteRunOptions(agentOptions ...kubernetesagentparams.Option) []scenariokindvm.RunOption {
+	return []scenariokindvm.RunOption{
+		// TODO: Mirror Kubernetes component and workload images internally.
+		scenariokindvm.WithInternetAccess(),
+		scenariokindvm.WithDeployTestWorkload(),
+		scenariokindvm.WithPreAgentWorkloadApp(deployKubeAITestResource),
+		scenariokindvm.WithPreAgentWorkloadApp(deployKServeTestResource),
+		scenariokindvm.WithAgentOptions(agentOptions...),
+	}
 }
 
 func (suite *k8sSuite) TestRedisPod() {

@@ -1,4 +1,5 @@
 load("@@//compliance/rules:purl.bzl", "purl_for_generic")
+load("@lua_constants//:constants.bzl", "URL", "VERSION")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("@rules_license//rules:license.bzl", "license")
@@ -8,15 +9,13 @@ package(
     default_visibility = ["//packages:__subpackages__"],
 )
 
-VERSION = "5.4.6"
-
 package_metadata(
     name = "package_metadata",
     attributes = [
         ":license",
     ],
     purl = purl_for_generic(
-        download_url = "https://www.lua.org/ftp/lua-{version}.tar.gz",
+        download_url = URL,
         package = "lua",
         version = VERSION,
     ),
@@ -24,7 +23,7 @@ package_metadata(
 
 license(
     name = "license",
-    copyright_notice = "Copyright © 1994–2025 Lua.org, PUC-Rio.",
+    copyright_notice = "Copyright © 1994–2026 Lua.org, PUC-Rio.",
     license_kinds = ["@rules_license//licenses/spdx:MIT"],
     license_text = "license_file",
     visibility = ["//visibility:public"],
@@ -49,6 +48,7 @@ cc_library(
         "src/luaconf.h",
         "src/lualib.h",
     ],
+    copts = ["-O2"],
     strip_include_prefix = "src",
     visibility = ["//visibility:public"],
 )

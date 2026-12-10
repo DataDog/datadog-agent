@@ -7,6 +7,7 @@ package stats
 
 import (
 	"fmt"
+	"math"
 	"math/rand"
 	"strings"
 	"testing"
@@ -512,6 +513,39 @@ func TestConcentratorStatsTotals(t *testing.T) {
 		assert.Equal(topLevelHits, uint64(len(spans)), "Wrong value for total top level hits %d", topLevelHits)
 		assert.Equal(errors, uint64(0), "Wrong value for total errors %d", errors)
 	})
+}
+
+// TestConcentratorSampleRateWeight checks that a valid _sample_rate scales the
+// counts and an invalid one counts the span once.
+func TestConcentratorSampleRateWeight(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		rate     float64
+		wantHits uint64
+	}{
+		{"half", 0.5, 2},
+		{"NaN", math.NaN(), 1},
+		{"subnormal", math.SmallestNonzeroFloat64, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now()
+			c := NewTestConcentrator(now)
+			span := testSpan(now, 1, 0, 50, 0, "A1", "resource1", 0, nil)
+			span.Metrics = map[string]float64{"_sample_rate": tc.rate}
+			spans := []*pb.Span{span}
+			traceutil.ComputeTopLevel(spans)
+			c.addNow(toProcessedTrace(spans, "none", "", "", "", "", ""), infraTags{})
+
+			stats := c.flushNow(now.UnixNano(), true)
+			require.Len(t, stats.Stats, 1)
+			require.Len(t, stats.Stats[0].Stats, 1)
+			require.Len(t, stats.Stats[0].Stats[0].Stats, 1)
+			got := stats.Stats[0].Stats[0].Stats[0]
+			assert.Equal(t, tc.wantHits, got.Hits)
+			assert.Equal(t, tc.wantHits, got.TopLevelHits)
+			assert.Equal(t, 50*tc.wantHits, got.Duration)
+		})
+	}
 }
 
 // TestConcentratorStatsCounts tests exhaustively each stats bucket, over multiple time buckets.
@@ -1635,4 +1669,69 @@ func TestLangInStatsV1(t *testing.T) {
 	// addNowV1 does not set Lang in the aggregation key, so the language is lost.
 	// This assertion fails: stats.Stats[0].Lang will be "" instead of "python".
 	assert.Equal(t, "python", stats.Stats[0].Lang)
+}
+
+// TestDBSystemPeerTagsKeepBothSpellings checks that stats keep db.system and db.system.name as sent,
+// and keep spans that set only db.system.name.
+func TestDBSystemPeerTagsKeepBothSpellings(t *testing.T) {
+	now := time.Now()
+	conf := &config.AgentConfig{BucketInterval: time.Duration(testBucketInterval), PeerTagsAggregation: true}
+	c := NewTestConcentratorWithCfg(now, conf)
+	span := func(id uint64, meta map[string]string) *pb.Span {
+		meta["span.kind"] = "client"
+		return &pb.Span{SpanID: id, Service: "svc", Name: "db.query", Resource: "r", Duration: 100, Meta: meta, Metrics: map[string]float64{"_dd.measured": 1}}
+	}
+	for _, sp := range []*pb.Span{
+		span(1, map[string]string{"db.system": "mssql", "db.system.name": "microsoft.sql_server"}),
+		span(2, map[string]string{"db.system.name": "microsoft.sql_server"}),
+	} {
+		c.addNow(toProcessedTrace([]*pb.Span{sp}, "none", "", "", "", "", ""), infraTags{})
+	}
+	stats := c.flushNow(now.UnixNano()+int64(c.spanConcentrator.bufferLen)*testBucketInterval, false)
+	require.Len(t, stats.Stats, 1)
+	var got [][]string
+	for _, g := range stats.Stats[0].Stats[0].Stats {
+		got = append(got, g.PeerTags)
+	}
+	// The Agent forwards each source unchanged; the backend picks the peer.db.system value from them.
+	assert.ElementsMatch(t, [][]string{
+		{"db.system.name:microsoft.sql_server", "db.system:mssql"},
+		{"db.system.name:microsoft.sql_server"},
+	}, got)
+}
+
+// TestPubSubIdentityPeerTags checks that Agent-computed stats keep the Pub/Sub topic and
+// subscription identities of each observation, as separate groups, including cross-project pairs.
+func TestPubSubIdentityPeerTags(t *testing.T) {
+	now := time.Now()
+	const (
+		topic        = "projects/commerce/topics/orders"
+		subscription = "projects/analytics/subscriptions/warehouse-orders"
+	)
+	conf := &config.AgentConfig{BucketInterval: time.Duration(testBucketInterval), PeerTagsAggregation: true}
+	c := NewTestConcentratorWithCfg(now, conf)
+	span := func(id uint64, kind string, meta map[string]string) *pb.Span {
+		meta["span.kind"] = kind
+		return &pb.Span{SpanID: id, Service: "svc", Name: "pubsub.request", Resource: "r", Duration: 100, Meta: meta, Metrics: map[string]float64{"_dd.measured": 1}}
+	}
+	spans := []*pb.Span{
+		span(1, "producer", map[string]string{"gcp.pubsub.topic.name": topic}),
+		span(2, "consumer", map[string]string{"gcp.pubsub.subscription.name": subscription, "messaging.destination.name": "warehouse-orders", "pubsub.topic": "orders"}),
+		span(3, "consumer", map[string]string{"gcp.pubsub.subscription.name": subscription, "gcp.pubsub.topic.name": topic}),
+	}
+	for _, sp := range spans {
+		c.addNow(toProcessedTrace([]*pb.Span{sp}, "none", "", "", "", "", ""), infraTags{})
+	}
+	stats := c.flushNow(now.UnixNano()+int64(c.spanConcentrator.bufferLen)*testBucketInterval, false)
+	require.Len(t, stats.Stats, 1)
+	var got [][]string
+	for _, g := range stats.Stats[0].Stats[0].Stats {
+		got = append(got, g.PeerTags)
+	}
+	assert.ElementsMatch(t, [][]string{
+		{"gcp.pubsub.topic.name:" + topic},
+		// the existing destination peer tag is kept as is; pubsub.topic is not a peer tag
+		{"gcp.pubsub.subscription.name:" + subscription, "messaging.destination.name:warehouse-orders"},
+		{"gcp.pubsub.subscription.name:" + subscription, "gcp.pubsub.topic.name:" + topic},
+	}, got)
 }

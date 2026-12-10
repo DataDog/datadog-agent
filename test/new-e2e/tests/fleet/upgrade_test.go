@@ -58,7 +58,8 @@ func (s *upgradeSuite) TestUpgrade() {
 func (s *upgradeSuite) TestUpgradeFailureTimeout() {
 	s.Agent.MustInstall(agent.WithRemoteUpdates(), agent.WithStablePackages())
 	defer s.Agent.MustUninstall()
-	s.Agent.MustSetExperimentTimeout(60 * time.Second)
+	experimentTimeout := 60 * time.Second
+	s.Agent.MustSetExperimentTimeout(experimentTimeout)
 	defer s.Agent.MustUnsetExperimentTimeout()
 
 	targetVersion := s.Backend.Catalog().Latest(backend.BranchTesting, "datadog-agent")
@@ -70,12 +71,12 @@ func (s *upgradeSuite) TestUpgradeFailureTimeout() {
 	s.Require().NoError(err)
 	s.Require().NotEqual(originalVersion, version)
 
-	time.Sleep(90 * time.Second)
+	revertBudget := 5 * time.Minute
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
 		version, err := s.Agent.Version()
 		require.NoError(c, err)
 		require.Equal(c, originalVersion, version)
-	}, 300*time.Second, 30*time.Second)
+	}, experimentTimeout+revertBudget, 15*time.Second)
 }
 
 func (s *upgradeSuite) TestUpgradeFailureHealth() {
@@ -234,4 +235,38 @@ func (s *upgradeSuite) TestODBCConfigPreservedOnUpgrade() {
 	odbcInst, err := s.Env().RemoteHost.Execute("sudo cat /opt/datadog-packages/datadog-agent/stable/embedded/etc/odbcinst.ini")
 	s.Require().NoError(err)
 	s.Require().Contains(odbcInst, "[ODBC Driver 18 for SQL Server]")
+}
+
+func (s *upgradeSuite) TestLogsRegistryPreservedOnUpgrade() {
+	if s.Env().RemoteHost.OSFamily != e2eos.LinuxFamily {
+		s.T().Skip("Logs registry preservation is only relevant on Linux")
+	}
+	// Both packages must contain the save/restore hooks until they reach a stable release.
+	s.Agent.MustInstall(agent.WithRemoteUpdates())
+	defer s.Agent.MustUninstall()
+
+	// Log collection stays disabled so the auditor cannot rewrite this preservation fixture.
+	const registry = `{"Version":2,"Registry":{"file:/var/log/registry-preservation-test.log":{"LastUpdated":"2026-10-22T10:00:00Z","Offset":"12345","TailingMode":"beginning","IngestionTimestamp":1792663200000000000}}}`
+	_, err := s.Env().RemoteHost.Execute(`printf '%s' '` + registry + `' | sudo tee /opt/datadog-agent/run/registry.json > /dev/null`)
+	s.Require().NoError(err)
+
+	targetVersion := s.Backend.Catalog().Latest(backend.BranchTesting, "datadog-agent")
+	err = s.Backend.StartExperiment("datadog-agent", targetVersion)
+	s.Require().NoError(err)
+
+	experimentRegistry, err := s.Env().RemoteHost.Execute("sudo cat /opt/datadog-packages/datadog-agent/experiment/run/registry.json")
+	s.Require().NoError(err)
+	s.Require().JSONEq(registry, experimentRegistry)
+	experimentRegistryPerms, err := s.Host.GetFilePermissions("/opt/datadog-packages/datadog-agent/experiment/run/registry.json")
+	s.Require().NoError(err)
+	s.Require().Equal("dd-agent", experimentRegistryPerms.Owner)
+	s.Require().Equal("dd-agent", experimentRegistryPerms.Group)
+	s.Require().Equal("644", experimentRegistryPerms.Mode)
+
+	err = s.Backend.PromoteExperiment("datadog-agent")
+	s.Require().NoError(err)
+
+	stableRegistry, err := s.Env().RemoteHost.Execute("sudo cat /opt/datadog-packages/datadog-agent/stable/run/registry.json")
+	s.Require().NoError(err)
+	s.Require().JSONEq(registry, stableRegistry)
 }

@@ -44,6 +44,7 @@ func newObserverPipeline(
 		inputChan,
 		outputChan,
 		processingRules,
+		nil, // Tag filters are intake-only; AAD reads canonical Origin tags.
 		processor.PassthroughEncoder,
 		diagnostic.NewBufferedMessageReceiver(nil, hostname, cfg),
 		hostname,
@@ -120,6 +121,12 @@ func (v *messageLogView) GetSource() string {
 		return ""
 	}
 	return v.msg.Origin.Source()
+}
+func (v *messageLogView) GetService() string {
+	if v.msg == nil || v.msg.Origin == nil {
+		return ""
+	}
+	return v.msg.Origin.Service()
 }
 func (v *messageLogView) GetContent() string           { return string(v.msg.GetContent()) }
 func (v *messageLogView) GetStatus() string            { return v.msg.GetStatus() }

@@ -5,22 +5,30 @@
 
 // Package store provides the interface for the health platform store component.
 // The store is the central state owner: it receives issue reports, owns the
-// in-memory issue map, persists state to disk, and exposes the local
+// in-memory issue map, persists lifecycle state, and exposes the local
 // /health-platform/issues HTTP endpoint.
 package store
 
 // team: fleet-remediation
 
 import (
+	"errors"
+
 	healthplatformpayload "github.com/DataDog/agent-payload/v5/healthplatform"
 )
+
+// ErrQueueFull is returned by ReportIssue and ResolveIssue when the store's
+// mutation queue is full, or the store is stopping, and the change was
+// dropped. The drop is counted in the health_platform.operations_dropped
+// telemetry counter. Nothing retries the change.
+var ErrQueueFull = errors.New("health platform queue is full, change dropped")
 
 // IssuesObserver holds the channels the store writes issue events into.
 // It is the extension point for reactive integrations — e.g. an MCP server
 // exposing issues to AI agents for proactive remediation.
 type IssuesObserver struct {
 	// ResolvedCh receives issues when they transition to RESOLVED, including
-	// resolved issues recovered from disk on startup.
+	// resolved issues recovered from persistence on startup.
 	ResolvedCh chan *healthplatformpayload.Issue
 }
 
@@ -28,13 +36,19 @@ type IssuesObserver struct {
 type Component interface {
 	// RegisterIssuesObserver registers a state-change listener. Multiple observers
 	// may be registered. Observers registered before OnStart also receive
-	// resolved issues recovered from disk on startup.
+	// resolved issues recovered from persistence on startup.
 	RegisterIssuesObserver(obs IssuesObserver)
 
 	// ReportIssue records a new or ongoing issue keyed by issue.Id. Two calls
 	// with the same issue.Id update the same instance (state machine: new →
-	// ongoing). issue.IssueName is used as the issue-type key for telemetry
-	// and persistence. Call ResolveIssue to mark an issue as resolved.
+	// ongoing). issue.IssueName is the issue-type key for persistence, and
+	// issue.IssueType tags its telemetry. Call ResolveIssue to mark an issue as
+	// resolved.
+	//
+	// ReportIssue never blocks: it validates issue, queues a copy and returns,
+	// so a query right after it may not reflect the report yet. Reports and
+	// resolutions apply in call order. Returns an error on invalid input, or
+	// ErrQueueFull when the queue is full and the report was dropped.
 	ReportIssue(issue *healthplatformpayload.Issue) error
 
 	// =========================================================================
@@ -53,10 +67,15 @@ type Component interface {
 	// =========================================================================
 
 	// ResolveIssue marks the issue with the given IssueId as resolved.
-	// No-op if no such issue is currently active.
-	ResolveIssue(issueID string)
+	// No-op if no such issue is currently active. Like ReportIssue, it queues
+	// the change and returns without waiting for it to apply. It returns
+	// ErrQueueFull when the queue is full, or the store is stopping, and the
+	// resolution was dropped. The resolution is not retried, so the issue stays
+	// active until it is resolved again.
+	ResolveIssue(issueID string) error
 
-	// ResolveAllIssues marks every active issue as resolved.
+	// ResolveAllIssues marks every active issue as resolved. Like ReportIssue,
+	// it queues the change and returns without waiting for it to apply.
 	ResolveAllIssues()
 
 	// GetActiveIssueIDsByIssueName returns the IDs of all currently active issues
@@ -77,4 +96,9 @@ type Component interface {
 	// ("host", hostname) otherwise. Callers pass the hostname they already
 	// resolved for the report so Host.Hostname and resource_id can't diverge.
 	ResourceIdentity(hostname string) (resourceType string, resourceID string)
+
+	// ResourceID returns the resource_id outbound reports carry for this
+	// agent, i.e. ResourceIdentity of this agent's hostname. Issues scoped to
+	// the reporting resource append it to their id so both always agree.
+	ResourceID() string
 }

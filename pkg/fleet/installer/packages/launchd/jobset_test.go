@@ -24,8 +24,8 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/embedded"
 )
 
-// swappableJobs are the labels defined in both variants. The installer daemon is deliberately
-// absent: it is the process that performs the swap.
+// swappableJobs are the agent jobs, which the tests here swap as a set. The installer daemon is
+// left out: the package swaps it on its own (see TestTheInstallerHasAnExperimentVariant).
 var swappableJobs = []string{
 	"com.datadoghq.agent",
 	"com.datadoghq.sysprobe",
@@ -183,11 +183,14 @@ func TestTheTwoVariantsDifferInExactlyFourWays(t *testing.T) {
 			assert.Equal(t, stable.programArguments[0], experiment.programArguments[0],
 				"the experiment job must run the same program as stable")
 
-			// 4. The experiment has no KeepAlive. This is the difference that makes an experiment
-			//    that exits terminal rather than one iteration of a respawn loop, which is what
-			//    lets a failing experiment be observed and reverted instead of flapping forever.
+			// 4. The experiment has no KeepAlive and does not start at load. This is the
+			//    difference that makes an experiment that exits terminal rather than one
+			//    iteration of a respawn loop, which is what lets a failing experiment be observed
+			//    and reverted instead of flapping forever.
 			assert.True(t, stable.keys["KeepAlive"], "the stable job must be supervised")
 			assert.False(t, experiment.keys["KeepAlive"], "the experiment job must not be respawned")
+			assert.Regexp(t, `<key>RunAtLoad</key>\s*<true/>`, string(stableContent))
+			assert.Regexp(t, `<key>RunAtLoad</key>\s*<false/>`, string(experimentContent))
 		})
 	}
 }
@@ -214,17 +217,17 @@ func TestDataPlaneJobRunsWithMacOSConfig(t *testing.T) {
 	assert.Equal(t, "daemon", stable.groupName)
 }
 
-// TestTheInstallerHasNoExperimentVariant pins that the daemon driving an experiment is not part of
-// the set being swapped.
-func TestTheInstallerHasNoExperimentVariant(t *testing.T) {
+// TestTheInstallerHasAnExperimentVariant pins that the daemon driving an experiment is swapped
+// with the rest of the set, so it runs under the experiment configuration too.
+func TestTheInstallerHasAnExperimentVariant(t *testing.T) {
 	_, err := embedded.GetLaunchdJob("com.datadoghq.installer", Stable)
 	require.NoError(t, err)
 	_, err = embedded.GetLaunchdJob("com.datadoghq.installer", Experiment)
-	assert.Error(t, err, "the installer must not have an experiment variant")
+	require.NoError(t, err)
 
 	labels, err := embedded.LaunchdJobs(Experiment)
 	require.NoError(t, err)
-	assert.ElementsMatch(t, swappableJobs, labels)
+	assert.ElementsMatch(t, append(append([]string{}, swappableJobs...), "com.datadoghq.installer"), labels)
 }
 
 func TestJobSetWritesAndRemovesTheVariantDefinitions(t *testing.T) {
@@ -289,6 +292,20 @@ func TestJobSetStartEnablesDisabledJobsBeforeBootstrap(t *testing.T) {
 	}
 }
 
+// TestJobSetStartDoesNotKickstartTheStableSet pins that the stable jobs are started by RunAtLoad
+// alone: kickstarting a job launchd cannot spawn blocks.
+func TestJobSetStartDoesNotKickstartTheStableSet(t *testing.T) {
+	jobs, calls := testJobSet(t)
+	require.NoError(t, jobs.Write(Stable))
+
+	require.NoError(t, jobs.Start(context.Background(), Stable))
+	require.NoError(t, jobs.Swap(context.Background(), jobs.Labels[0], Experiment, Stable))
+
+	for _, args := range *calls {
+		assert.NotEqual(t, "kickstart", args[0], "unexpected %v", args)
+	}
+}
+
 // TestJobSetStopUnloadsInReverse pins the teardown order: a job must not be left running against a
 // dependency that has already gone away.
 func TestJobSetStopUnloadsInReverse(t *testing.T) {
@@ -306,4 +323,28 @@ func TestJobSetStopUnloadsInReverse(t *testing.T) {
 	for i, label := range jobs.Labels {
 		assert.Equal(t, "system/"+label, bootedOut[len(jobs.Labels)-1-i])
 	}
+}
+
+// TestJobSetSwapLoadsTheStableDefinitionOnDisk pins that handing a job back to stable loads the
+// definition the install wrote, without rewriting it: a configuration experiment only unloads the
+// stable jobs, so their definitions are still there, and bringing them back must not depend on a
+// write that a full disk would refuse.
+func TestJobSetSwapLoadsTheStableDefinitionOnDisk(t *testing.T) {
+	jobs, calls := testJobSet(t)
+	label := jobs.Labels[0]
+	stable := filepath.Join(jobs.Dir, label+".plist")
+	require.NoError(t, os.WriteFile(stable, []byte("installed"), 0644))
+	past := time.Now().Add(-time.Hour).Truncate(time.Second)
+	require.NoError(t, os.Chtimes(stable, past, past))
+
+	require.NoError(t, jobs.Swap(context.Background(), label, Experiment, Stable))
+
+	content, err := os.ReadFile(stable)
+	require.NoError(t, err)
+	assert.Equal(t, "installed", string(content), "the stable definition was rewritten")
+	info, err := os.Stat(stable)
+	require.NoError(t, err)
+	assert.True(t, info.ModTime().Equal(past), "the stable definition was touched")
+	assert.Contains(t, *calls, []string{"bootout", "system/" + label + "-exp"})
+	assert.Contains(t, *calls, []string{"bootstrap", "system", stable})
 }

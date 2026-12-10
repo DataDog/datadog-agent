@@ -9,7 +9,6 @@ package launchd
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -20,21 +19,39 @@ import (
 
 func testDeadline(t *testing.T) Deadline {
 	t.Helper()
-	return Deadline{Path: filepath.Join(t.TempDir(), "experiment-deadline")}
+	return Deadline{Path: filepath.Join(t.TempDir(), "experiment-deadline"), OwnerUID: os.Getuid()}
 }
 
-func TestDeadlineWriteThenPresent(t *testing.T) {
+// TestDeadlineRefusesAnUntrustedDirectory pins that a deadline is neither read nor written in a
+// directory another account could write to, or that belongs to another account.
+func TestDeadlineRefusesAnUntrustedDirectory(t *testing.T) {
+	d := testDeadline(t)
+	require.NoError(t, d.Write(time.Hour))
+
+	require.NoError(t, os.Chmod(filepath.Dir(d.Path), 0777))
+	_, err := d.Read()
+	assert.Error(t, err, "a world-writable directory must not be trusted")
+	assert.Error(t, d.Write(time.Hour))
+	require.NoError(t, os.Chmod(filepath.Dir(d.Path), 0755))
+
+	foreign := d
+	foreign.OwnerUID = os.Getuid() + 1
+	_, err = foreign.Read()
+	assert.Error(t, err, "a directory owned by another account must not be trusted")
+}
+
+func TestDeadlineWriteThenRead(t *testing.T) {
 	d := testDeadline(t)
 
-	present, err := d.Present()
+	token, err := d.Read()
 	require.NoError(t, err)
-	assert.False(t, present, "a deadline that was never written must not report present")
+	assert.Empty(t, token, "a deadline that was never written must read empty")
 
 	require.NoError(t, d.Write(time.Hour))
 
-	present, err = d.Present()
+	token, err = d.Read()
 	require.NoError(t, err)
-	assert.True(t, present)
+	assert.NotEmpty(t, token)
 }
 
 func TestDeadlineClearIsIdempotent(t *testing.T) {
@@ -42,9 +59,9 @@ func TestDeadlineClearIsIdempotent(t *testing.T) {
 	require.NoError(t, d.Write(time.Hour))
 
 	require.NoError(t, d.Clear())
-	present, err := d.Present()
+	token, err := d.Read()
 	require.NoError(t, err)
-	assert.False(t, present)
+	assert.Empty(t, token)
 
 	// Clearing an already-absent deadline must still succeed: both a deliberate stop and a
 	// crash-recovery path may race to clear the same file.
@@ -111,6 +128,23 @@ func TestDeadlineExpiredCases(t *testing.T) {
 		assert.True(t, expired, "a deadline this process cannot make sense of must not be trusted to bound anything")
 	})
 
+	t.Run("a deadline that cannot be trusted is expired", func(t *testing.T) {
+		d := testDeadline(t)
+		require.NoError(t, d.Write(30*time.Minute))
+		require.NoError(t, os.Chmod(filepath.Dir(d.Path), 0777))
+		t.Cleanup(func() { _ = os.Chmod(filepath.Dir(d.Path), 0755) })
+		expired, err := d.Expired(time.Hour)
+		assert.Error(t, err)
+		assert.True(t, expired, "an experiment whose bound cannot be checked must not be left running")
+	})
+
+	t.Run("a missing directory is not expired", func(t *testing.T) {
+		d := Deadline{Path: filepath.Join(t.TempDir(), "gone", "experiment-deadline"), OwnerUID: os.Getuid()}
+		expired, err := d.Expired(time.Hour)
+		require.NoError(t, err)
+		assert.False(t, expired)
+	})
+
 	t.Run("a deadline implausibly far in the future is expired", func(t *testing.T) {
 		d := testDeadline(t)
 		// Simulates the host's clock having moved backwards since the deadline was written:
@@ -120,50 +154,4 @@ func TestDeadlineExpiredCases(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, expired)
 	})
-}
-
-// TestExitObserverDeliversAlreadyExitedPids covers ArmExitObserver's documented ESRCH-as-exit
-// behavior: a pid that has already exited by the time it is armed must still produce an
-// ExitEvent, not an error.
-func TestExitObserverDeliversAlreadyExitedPids(t *testing.T) {
-	cmd := exec.Command("/usr/bin/true")
-	require.NoError(t, cmd.Start())
-	require.NoError(t, cmd.Wait())
-
-	observer, events, err := ArmExitObserver([]int{cmd.Process.Pid})
-	require.NoError(t, err)
-	defer observer.Disarm()
-
-	select {
-	case ev := <-events:
-		assert.Equal(t, cmd.Process.Pid, ev.Pid)
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for the already-exited pid's event")
-	}
-}
-
-// TestExitObserverDeliversLiveExit covers the ordinary path: a process armed while still running,
-// observed exiting via kqueue/EVFILT_PROC.
-func TestExitObserverDeliversLiveExit(t *testing.T) {
-	cmd := exec.Command("/bin/sleep", "0.2")
-	require.NoError(t, cmd.Start())
-
-	observer, events, err := ArmExitObserver([]int{cmd.Process.Pid})
-	require.NoError(t, err)
-	defer observer.Disarm()
-
-	select {
-	case ev := <-events:
-		assert.Equal(t, cmd.Process.Pid, ev.Pid)
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for the live process's exit event")
-	}
-	_ = cmd.Wait()
-}
-
-func TestExitObserverDisarmIsIdempotent(t *testing.T) {
-	observer, _, err := ArmExitObserver(nil)
-	require.NoError(t, err)
-	require.NoError(t, observer.Disarm())
-	require.NoError(t, observer.Disarm())
 }

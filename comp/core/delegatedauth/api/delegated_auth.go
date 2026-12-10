@@ -9,6 +9,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,14 +20,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DataDog/datadog-agent/comp/core/delegatedauth/common"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/config/utils"
 	httputils "github.com/DataDog/datadog-agent/pkg/util/http"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
+// Nil uses the system roots; tests replace it to trust httptest servers.
+var oidcExchangeRootCAs *x509.CertPool
+
 const (
-	tokenURLEndpoint  = "%s/api/v2/intake-key"
 	authorizationType = "Delegated"
 
 	contentTypeHeader   = "Content-Type"
@@ -105,10 +109,17 @@ func getAPIDomain(endpoint string) string {
 // names and forwarders. Known Datadog targets are normalized to their HTTPS API domain; custom
 // explicit targets must use HTTPS. An empty targetSite falls back to the primary dd_url/site.
 func resolveTokenURL(cfg pkgconfigmodel.Reader, targetSite string) (string, error) {
+	return resolveExchangeURL(cfg, targetSite, "/api/v2/intake-key")
+}
+
+func resolveExchangeURL(cfg pkgconfigmodel.Reader, targetSite, path string) (string, error) {
 	explicitTarget := targetSite != ""
 	site := targetSite
 	if site == "" {
 		site = utils.GetInfraEndpoint(cfg)
+	}
+	if strings.HasPrefix(site, "//") {
+		site = "https:" + site
 	}
 	site = getAPIDomain(site)
 	if !strings.Contains(site, "://") {
@@ -123,7 +134,7 @@ func resolveTokenURL(cfg pkgconfigmodel.Reader, targetSite string) (string, erro
 			return "", fmt.Errorf("delegated auth target %q must use HTTPS", site)
 		}
 	}
-	return fmt.Sprintf(tokenURLEndpoint, site), nil
+	return site + path, nil
 }
 
 func checkDelegatedAuthRedirect(req *http.Request, via []*http.Request) error {
@@ -136,8 +147,27 @@ func checkDelegatedAuthRedirect(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
+func isBearerProof(proof string) bool {
+	return strings.HasPrefix(proof, common.OIDCProofPrefix)
+}
+
+// hardenForBearerProof applies to every exchange that sends an oidc- proof, whose workload JWT is a replayable bearer credential.
+func hardenForBearerProof(endpoint string, transport *http.Transport, client *http.Client) error {
+	if parsed, err := url.Parse(endpoint); err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+		return errors.New("custom OIDC delegated auth requires an HTTPS endpoint")
+	}
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if transport.TLSClientConfig.InsecureSkipVerify {
+		log.Warn("skip_ssl_validation is ignored for custom OIDC delegated auth; the workload token is only sent to a verified endpoint")
+	}
+	transport.TLSClientConfig.InsecureSkipVerify = false
+	transport.TLSClientConfig.RootCAs = oidcExchangeRootCAs
+	transport.TLSClientConfig.KeyLogWriter = nil
+	return nil
+}
+
 // GetAPIKey performs the cloud auth exchange and returns an API key.
-// The delegatedAuthProof contains the signed AWS request which includes the org id.
+// The delegatedAuthProof is a signed AWS request carrying the org id, or an oidc- workload JWT (see hardenForBearerProof).
 //
 // targetSite, if non-empty, is the site/domain to exchange the proof against (e.g. an
 // `additional_endpoints` domain for a dual-shipping DELA[...] instance targeting a different
@@ -159,6 +189,11 @@ func GetAPIKey(ctx context.Context, cfg pkgconfigmodel.Reader, delegatedAuthProo
 	}
 	if targetSite != "" {
 		client.CheckRedirect = checkDelegatedAuthRedirect
+	}
+	if isBearerProof(delegatedAuthProof) {
+		if err := hardenForBearerProof(url, transport, client); err != nil {
+			return nil, err
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewBuffer([]byte("")))
 	if err != nil {

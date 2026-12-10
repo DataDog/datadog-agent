@@ -46,6 +46,19 @@ var procmgrUnits embed.FS
 //go:embed tmpl/gen/darwin
 var launchdJobs embed.FS
 
+// launchdUnitSupervisorJob is the launchd job definition of the configuration experiment's unit
+// supervisor on macOS (see embedded/tmpl/main.go).
+//
+//go:embed tmpl/gen/darwin-supervisor/com.datadoghq.supervisor.plist
+var launchdUnitSupervisorJob []byte
+
+// darwinProcmgrConfigs holds the macOS processes.d entries (see embedded/tmpl/main.go).
+//
+//go:embed tmpl/gen/darwin-pm/processes.d
+var darwinProcmgrConfigs embed.FS
+
+const darwinProcmgrConfigsDir = "tmpl/gen/darwin-pm/processes.d"
+
 // DDOTWindowsProcmgrConfig is the codegen-rendered process manager config for DDOT on Windows
 // (see embedded/tmpl/main.go). Install time replaces __DDOT_*__ placeholders.
 //
@@ -140,24 +153,24 @@ func GetProcmgrProcess(name string) ([]byte, error) {
 type LaunchdVariant string
 
 const (
-	// LaunchdStable is the job set that runs normally: supervised, through the façade, reading
-	// the stable configuration directory.
+	// LaunchdStable is the job set that runs normally: supervised by launchd, reading the stable
+	// configuration directory.
 	LaunchdStable LaunchdVariant = ""
-	// LaunchdExperiment is the job set an experiment runs under: unsupervised, direct into the
-	// pool, reading the experiment configuration directory.
+	// LaunchdExperiment is the job set a configuration experiment runs under: not respawned by
+	// launchd, reading the experiment configuration directory.
 	LaunchdExperiment LaunchdVariant = "-exp"
 )
 
 // GetLaunchdJob returns the launchd job definition for the given label and variant.
 //
-// name is the label without its variant suffix, e.g. "com.datadoghq.agent". The installer and
-// procmgr daemons have no experiment variant.
+// name is the label without its variant suffix, e.g. "com.datadoghq.agent". The process manager
+// has no experiment variant and is only available as LaunchdStable.
 func GetLaunchdJob(name string, variant LaunchdVariant) ([]byte, error) {
 	return launchdJobs.ReadFile(path.Join("tmpl/gen/darwin", name+string(variant)+".plist"))
 }
 
-// LaunchdJobs returns the labels every launchd job definition is embedded for, in the given
-// variant.
+// LaunchdJobs returns the labels, without their variant suffix, that a launchd job definition is
+// embedded for in the given variant.
 func LaunchdJobs(variant LaunchdVariant) ([]string, error) {
 	entries, err := launchdJobs.ReadDir("tmpl/gen/darwin")
 	if err != nil {
@@ -165,39 +178,63 @@ func LaunchdJobs(variant LaunchdVariant) ([]string, error) {
 	}
 	var labels []string
 	for _, entry := range entries {
-		label := strings.TrimSuffix(entry.Name(), ".plist")
-		if label == entry.Name() {
+		label, ok := strings.CutSuffix(entry.Name(), ".plist")
+		if !ok {
 			continue
 		}
-		// The stable variant has no suffix, so it must not match the -exp definitions.
-		switch variant {
-		case LaunchdExperiment:
-			if !strings.HasSuffix(label, string(LaunchdExperiment)) {
-				continue
-			}
-			label = strings.TrimSuffix(label, string(LaunchdExperiment))
-		default:
-			if strings.HasSuffix(label, string(LaunchdExperiment)) {
-				continue
-			}
+		experiment := strings.HasSuffix(label, string(LaunchdExperiment))
+		if experiment != (variant == LaunchdExperiment) {
+			continue
 		}
-		labels = append(labels, label)
+		labels = append(labels, strings.TrimSuffix(label, string(LaunchdExperiment)))
 	}
 	return labels, nil
 }
 
+// GetLaunchdUnitSupervisorJob returns the launchd job definition of the configuration
+// experiment's unit supervisor. It has no experiment variant, and LaunchdJobs does not list it: it
+// is not one of the jobs the Agent package installs.
+func GetLaunchdUnitSupervisorJob() []byte {
+	return launchdUnitSupervisorJob
+}
+
+// DarwinProcmgrProcesses returns the basenames of the macOS processes.d entries.
+func DarwinProcmgrProcesses() ([]string, error) {
+	entries, err := darwinProcmgrConfigs.ReadDir(darwinProcmgrConfigsDir)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".yaml") {
+			out = append(out, entry.Name())
+		}
+	}
+	return out, nil
+}
+
+// GetDarwinProcmgrProcess returns the macOS processes.d entry with the given basename.
+func GetDarwinProcmgrProcess(name string) ([]byte, error) {
+	return darwinProcmgrConfigs.ReadFile(path.Join(darwinProcmgrConfigsDir, name))
+}
+
+// shippedProcmgrConfigDirs lists the embedded directories ShippedProcmgrConfigFiles scans.
+var shippedProcmgrConfigDirs = []struct {
+	fs  embed.FS
+	rel string
+}{
+	{procmgrUnits, "tmpl/gen/pm/processes.d"},
+	{windowsProcmgrConfigs, "tmpl/gen/windows"},
+	{darwinProcmgrConfigs, darwinProcmgrConfigsDir},
+}
+
 // ShippedProcmgrConfigFiles returns the basenames of processes.d YAML files the installer embeds
-// for Linux (tmpl/gen/pm/processes.d) and Windows (tmpl/gen/windows). Used by COAT drift tests
-// so a new shipped config cannot land without migratableServices coverage.
+// for Linux (tmpl/gen/pm/processes.d), Windows (tmpl/gen/windows) and macOS
+// (tmpl/gen/darwin-pm/processes.d). Used by COAT drift tests so a new shipped config cannot land
+// without migratableServices coverage.
 func ShippedProcmgrConfigFiles() ([]string, error) {
 	seen := map[string]struct{}{}
-	for _, dir := range []struct {
-		fs  embed.FS
-		rel string
-	}{
-		{procmgrUnits, "tmpl/gen/pm/processes.d"},
-		{windowsProcmgrConfigs, "tmpl/gen/windows"},
-	} {
+	for _, dir := range shippedProcmgrConfigDirs {
 		entries, err := dir.fs.ReadDir(dir.rel)
 		if err != nil {
 			return nil, err

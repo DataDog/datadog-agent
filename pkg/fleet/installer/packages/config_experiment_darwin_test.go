@@ -10,10 +10,10 @@ package packages
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -22,35 +22,9 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/config"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/db"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/embedded"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/launchd"
 )
-
-// stubJobDir points the job definitions at a temporary directory.
-func stubJobDir(t *testing.T) string {
-	t.Helper()
-
-	dir := t.TempDir()
-	original := launchdJobDir
-	launchdJobDir = dir
-	t.Cleanup(func() { launchdJobDir = original })
-	return dir
-}
-
-// stubConfigExperimentWatcher replaces the detached watcher launcher with a recorder, so tests
-// that exercise postStartConfigExperimentDatadogAgent don't spawn a real process. Returns the
-// number of times it was called.
-func stubConfigExperimentWatcher(t *testing.T) *int {
-	t.Helper()
-
-	calls := new(int)
-	original := launchConfigExperimentWatcher
-	launchConfigExperimentWatcher = func(context.Context) error {
-		*calls++
-		return nil
-	}
-	t.Cleanup(func() { launchConfigExperimentWatcher = original })
-	return calls
-}
 
 // stubDeadlinePath points the deadline file at a temporary path.
 func stubDeadlinePath(t *testing.T) string {
@@ -58,8 +32,13 @@ func stubDeadlinePath(t *testing.T) string {
 
 	path := filepath.Join(t.TempDir(), "experiment-deadline")
 	original := configExperimentDeadlinePath
+	originalOwner := configExperimentStateOwner
 	configExperimentDeadlinePath = path
-	t.Cleanup(func() { configExperimentDeadlinePath = original })
+	configExperimentStateOwner = os.Getuid()
+	t.Cleanup(func() {
+		configExperimentDeadlinePath = original
+		configExperimentStateOwner = originalOwner
+	})
 	return path
 }
 
@@ -78,9 +57,10 @@ func stubConfigExperimentDirs(t *testing.T) config.Directories {
 	require.NoError(t, os.WriteFile(filepath.Join(dirs.StablePath, ".deployment-id"), []byte("stable-1"), 0640))
 	require.NoError(t, os.Symlink(dirs.StablePath, dirs.ExperimentPath))
 
-	original := configExperimentDirs
+	original, originalSecure := configExperimentDirs, secureExperimentConfig
 	configExperimentDirs = dirs
-	t.Cleanup(func() { configExperimentDirs = original })
+	secureExperimentConfig = func(context.Context) error { return nil }
+	t.Cleanup(func() { configExperimentDirs, secureExperimentConfig = original, originalSecure })
 	return dirs
 }
 
@@ -89,9 +69,7 @@ func stubConfigExperimentDirs(t *testing.T) config.Directories {
 func deployExperimentConfig(t *testing.T, dirs config.Directories) {
 	t.Helper()
 
-	require.NoError(t, os.Remove(dirs.ExperimentPath))
-	require.NoError(t, os.MkdirAll(dirs.ExperimentPath, 0755))
-	require.NoError(t, os.WriteFile(filepath.Join(dirs.ExperimentPath, ".deployment-id"), []byte("experiment-1"), 0640))
+	require.NoError(t, dirs.WriteExperiment(context.Background(), config.Operations{DeploymentID: "experiment-1"}))
 }
 
 // experimentDeploymentID is the experiment the daemon's state refresh would report as running.
@@ -121,10 +99,8 @@ func TestStartConfigExperimentHandsOverToTheExperimentSet(t *testing.T) {
 	calls := stubLaunchd(t)
 	dir := stubJobDir(t)
 	stubDeadlinePath(t)
-	watcherCalls := stubConfigExperimentWatcher(t)
 
-	require.NoError(t, postStartConfigExperimentDatadogAgent(testHookContext(t)))
-	assert.Equal(t, 1, *watcherCalls, "the watcher was not launched after a successful start")
+	require.NoError(t, configExperiment{jobs: agentJobSet()}.Start(testHookContext(t)))
 
 	for _, label := range agentJobs {
 		content, err := os.ReadFile(filepath.Join(dir, label+"-exp.plist"))
@@ -146,7 +122,7 @@ func TestStartConfigExperimentHandsOverToTheExperimentSet(t *testing.T) {
 	// experiment it has just started, with nothing left to revert it.
 	for _, args := range *calls {
 		for _, argument := range args {
-			assert.NotContains(t, argument, installerJob, "the swap touched the installer daemon: %v", args)
+			assert.NotContains(t, argument, "com.datadoghq.installer", "the swap touched the installer daemon: %v", args)
 		}
 	}
 
@@ -164,71 +140,39 @@ func TestStartConfigExperimentHandsOverToTheExperimentSet(t *testing.T) {
 	assert.Less(t, lastStableBootout, firstExperimentStart, "an experiment job was loaded while a stable one was still running")
 }
 
-// TestStopConfigExperimentRestoresTheStableSet is the revert path. It must leave the host with no
-// trace of the experiment, including no experiment definitions on disk.
-func TestStopConfigExperimentRestoresTheStableSet(t *testing.T) {
-	calls := stubLaunchd(t)
-	dir := stubJobDir(t)
-	deadlinePath := stubDeadlinePath(t)
-	stubConfigExperimentWatcher(t)
-	require.NoError(t, postStartConfigExperimentDatadogAgent(testHookContext(t)))
-	*calls = nil
-
-	require.NoError(t, preStopConfigExperimentDatadogAgent(testHookContext(t)))
-	assert.NoFileExists(t, deadlinePath, "the deadline file survived a deliberate stop")
-
-	for _, label := range agentJobs {
-		assert.NoFileExists(t, filepath.Join(dir, label+"-exp.plist"), "an experiment definition survived the revert")
-		content, err := os.ReadFile(filepath.Join(dir, label+".plist"))
-		require.NoError(t, err, "the stable definition for %s was not restored", label)
-		assert.Contains(t, string(content), "<string>"+label+"</string>")
-	}
-
-	bootedOut := launchctlCalls(*calls, "bootout")
-	for _, label := range agentJobs {
-		assert.Contains(t, bootedOut, "system/"+label+"-exp")
-	}
-	for _, label := range agentJobs {
-		assert.Contains(t, launchctlCalls(*calls, "enable"), "system/"+label)
-		assert.Contains(t, launchctlCalls(*calls, "kickstart"), "system/"+label)
-	}
+// TestExperimentJobsLoadInOrder pins the order the jobs are loaded in (and unloaded in reverse):
+// the process manager first, then the Agent before the jobs that depend on it, and the installer
+// daemon last, so it is the last job to come back to the stable set.
+func TestExperimentJobsLoadInOrder(t *testing.T) {
+	assert.Equal(t, []string{
+		"com.datadoghq.agent", "com.datadoghq.sysprobe", "com.datadoghq.data-plane", "com.datadoghq.installer",
+	}, configExperimentJobs, "the installer daemon must come last")
+	assert.Equal(t, []string{"com.datadoghq.agent", "com.datadoghq.sysprobe", "com.datadoghq.data-plane"}, agentJobs)
+	assert.Equal(t, []string{procmgrJob}, stableOnlyJobs)
 }
 
-// TestPromoteConfigExperimentRestartsTheStableSet covers the other outcome. The stable jobs are
-// started fresh so they read the configuration the installer has just promoted; a job left loaded
-// would keep serving the pre-promotion configuration it was started with.
-func TestPromoteConfigExperimentRestartsTheStableSet(t *testing.T) {
-	calls := stubLaunchd(t)
-	dir := stubJobDir(t)
-	deadlinePath := stubDeadlinePath(t)
-	stubConfigExperimentWatcher(t)
-	require.NoError(t, postStartConfigExperimentDatadogAgent(testHookContext(t)))
-	*calls = nil
-
-	require.NoError(t, postPromoteConfigExperimentDatadogAgent(testHookContext(t)))
-	assert.NoFileExists(t, deadlinePath, "the deadline file survived a promote")
-
-	for _, label := range agentJobs {
-		assert.NoFileExists(t, filepath.Join(dir, label+"-exp.plist"))
-		assert.Contains(t, launchctlCalls(*calls, "bootout"), "system/"+label+"-exp")
-		assert.Contains(t, launchctlCalls(*calls, "kickstart"), "system/"+label)
-	}
-}
-
-// TestExperimentJobsMatchTheEmbeddedDefinitions guards the two label lists against drifting apart
-// from the definitions that ship: a job missing from agentJobs would never be swapped, and would
-// keep running the stable configuration for the whole life of an experiment.
+// TestExperimentJobsMatchTheEmbeddedDefinitions guards the label lists against drifting apart
+// from the definitions that ship: a job missing from configExperimentJobs would never be swapped,
+// and would keep running the stable configuration for the whole life of an experiment.
 func TestExperimentJobsMatchTheEmbeddedDefinitions(t *testing.T) {
+	// The hooks never swap the installer daemon they run in, but an experiment does.
 	assert.NotContains(t, agentJobs, installerJob)
-	assert.NotContains(t, agentJobs, procmgrJob)
-	assert.Contains(t, stableJobs, installerJob)
-	assert.Contains(t, stableJobs, procmgrJob)
-	assert.Len(t, stableJobs, len(agentJobs)+2)
+	assert.Equal(t, append(append([]string{}, agentJobs...), installerJob), configExperimentJobs)
+	// The procmgr daemon runs on its stable job throughout an experiment.
+	assert.NotContains(t, configExperimentJobs, procmgrJob)
+	assert.Equal(t, append([]string{procmgrJob}, configExperimentJobs...), stableJobs)
 
-	for i, label := range agentJobs {
+	for i, label := range configExperimentJobs {
 		assert.Equal(t, label+"-exp", experimentJobs[i])
 	}
-	assert.Len(t, experimentJobs, len(agentJobs))
+	assert.Len(t, experimentJobs, len(configExperimentJobs))
+
+	embeddedStable, err := embedded.LaunchdJobs(embedded.LaunchdStable)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, embeddedStable, stableJobs)
+	embeddedExperiment, err := embedded.LaunchdJobs(embedded.LaunchdExperiment)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, embeddedExperiment, configExperimentJobs)
 }
 
 // stubLaunchdFailing behaves like stubLaunchd, but fails any call whose verb and joined
@@ -264,6 +208,8 @@ func TestStartConfigExperimentRollsBackWhenTheExperimentFailsToBootstrap(t *test
 	stubLaunchdFailing(t, "bootstrap", "-exp")
 	dir := stubJobDir(t)
 	deadlinePath := stubDeadlinePath(t)
+	// The install wrote the stable definitions; an experiment only unloads those jobs.
+	require.NoError(t, agentJobSet().Write(launchd.Stable))
 
 	err := configExperiment{jobs: agentJobSet()}.Start(testHookContext(t))
 	require.Error(t, err)
@@ -271,8 +217,9 @@ func TestStartConfigExperimentRollsBackWhenTheExperimentFailsToBootstrap(t *test
 
 	for _, label := range agentJobs {
 		content, readErr := os.ReadFile(filepath.Join(dir, label+".plist"))
-		require.NoError(t, readErr, "the stable definition for %s was not restored after the failed handover", label)
+		require.NoError(t, readErr, "the stable definition for %s did not survive the failed handover", label)
 		assert.Contains(t, string(content), "<string>"+label+"</string>")
+		assert.NoFileExists(t, filepath.Join(dir, label+"-exp.plist"), "the experiment definition for %s was left behind", label)
 	}
 	assert.NoFileExists(t, deadlinePath, "the deadline survived a start that was fully rolled back")
 }
@@ -295,7 +242,7 @@ func TestRestoreStableRetriesBeforeGivingUp(t *testing.T) {
 			if len(args) > 0 && args[0] == "print" {
 				return []byte(notLoadedOutput), exitError(113)
 			}
-			if len(args) > 0 && args[0] == "bootstrap" && !strings.Contains(strings.Join(args, " "), "-exp") {
+			if len(args) > 0 && args[0] == "bootstrap" && !strings.Contains(strings.Join(args, " "), "-exp") && !namesProcmgr(args) {
 				attempts++
 			}
 			return nil, nil
@@ -305,7 +252,7 @@ func TestRestoreStableRetriesBeforeGivingUp(t *testing.T) {
 	stubJobDir(t)
 	stubDeadlinePath(t)
 
-	require.NoError(t, configExperiment{jobs: agentJobSet()}.Stop(testHookContext(t)))
+	require.NoError(t, configExperiment{jobs: agentJobSet()}.restoreStable(testHookContext(t)))
 	assert.Equal(t, len(agentJobs), attempts, "expected exactly one bootstrap attempt per job when nothing fails")
 }
 
@@ -327,7 +274,7 @@ func TestRestoreStableGivesUpAfterExhaustingRetries(t *testing.T) {
 			if len(args) > 0 && args[0] == "print" {
 				return []byte(notLoadedOutput), exitError(113)
 			}
-			if len(args) > 0 && args[0] == "bootstrap" && !strings.Contains(strings.Join(args, " "), "-exp") {
+			if len(args) > 0 && args[0] == "bootstrap" && !strings.Contains(strings.Join(args, " "), "-exp") && !namesProcmgr(args) {
 				bootstrapAttempts++
 				return nil, errors.New("injected failure")
 			}
@@ -337,11 +284,46 @@ func TestRestoreStableGivesUpAfterExhaustingRetries(t *testing.T) {
 	}
 	stubJobDir(t)
 	stubDeadlinePath(t)
+	require.NoError(t, experimentDeadline().Write(configExperimentDeadlineWindow))
 
-	err := configExperiment{jobs: agentJobSet()}.Stop(testHookContext(t))
+	err := configExperiment{jobs: agentJobSet()}.restoreStable(testHookContext(t))
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "after 3 attempts")
+	assert.Contains(t, err.Error(), fmt.Sprintf("after %d attempts", configExperimentRestoreRetries))
 	assert.Equal(t, len(agentJobs)*configExperimentRestoreRetries, bootstrapAttempts, "expected every label's retries to stop at the configured bound")
+}
+
+// namesProcmgr reports whether a recorded launchctl call is about the process manager, which the
+// end of every experiment makes sure is loaded (ensureProcmgr): the stubs report it unloaded.
+func namesProcmgr(args []string) bool {
+	return strings.Contains(strings.Join(args, " "), procmgrJob)
+}
+
+// TestRestoreStableDoesNotRewriteAnUpToDateStableDefinition pins that handing a label back to its
+// stable job leaves an unchanged stable definition on disk alone, so a full disk cannot break a
+// rollback.
+func TestRestoreStableDoesNotRewriteAnUpToDateStableDefinition(t *testing.T) {
+	stubLaunchd(t)
+	dir := stubJobDir(t)
+	stubDeadlinePath(t)
+	for _, label := range agentJobs {
+		definition, err := embedded.GetLaunchdJob(label, launchd.Stable)
+		require.NoError(t, err)
+		require.NoError(t, launchd.Job{Label: label, Dir: dir}.Write(definition))
+	}
+	before := map[string]os.FileInfo{}
+	for _, label := range agentJobs {
+		info, err := os.Stat(filepath.Join(dir, label+".plist"))
+		require.NoError(t, err)
+		before[label] = info
+	}
+
+	require.NoError(t, configExperiment{jobs: agentJobSet()}.restoreStable(testHookContext(t)))
+
+	for _, label := range agentJobs {
+		info, err := os.Stat(filepath.Join(dir, label+".plist"))
+		require.NoError(t, err)
+		assert.True(t, os.SameFile(before[label], info), "%s should not have been rewritten", label)
+	}
 }
 
 // stubLaunchdScript is a launchctl stand-in driven by a function that decides each call's result,
@@ -375,7 +357,7 @@ func stubLaunchdScript(t *testing.T, respond func(args []string) ([]byte, error,
 func stableBootstraps(calls [][]string) map[string]int {
 	counts := map[string]int{}
 	for _, args := range calls {
-		if args[0] == "bootstrap" && !strings.Contains(args[len(args)-1], "-exp") {
+		if args[0] == "bootstrap" && !strings.Contains(args[len(args)-1], "-exp") && !namesProcmgr(args) {
 			counts[strings.TrimSuffix(filepath.Base(args[len(args)-1]), ".plist")]++
 		}
 	}
@@ -399,9 +381,11 @@ func TestRestoreStableRestoresEvenWhenRemovingTheExperimentFails(t *testing.T) {
 	stuck := filepath.Join(dir, agentJobs[0]+"-exp.plist")
 	require.NoError(t, os.MkdirAll(filepath.Join(stuck, "child"), 0755))
 
-	err := configExperiment{jobs: agentJobSet()}.Stop(testHookContext(t))
+	err := configExperiment{jobs: agentJobSet()}.restoreStable(testHookContext(t))
 
-	require.Error(t, err)
+	// The hand-back is done: the leftover definition is logged, and the supervisor removes it again
+	// before it exits.
+	require.NoError(t, err)
 	for _, label := range agentJobs {
 		assert.Equal(t, 1, stableBootstraps(*calls)[label], "%s was not restored", label)
 	}
@@ -425,7 +409,7 @@ func TestRestoreStableSwapsTheOtherLabelsWhenOneCannotBeUnloaded(t *testing.T) {
 	stubJobDir(t)
 	stubDeadlinePath(t)
 
-	err := configExperiment{jobs: agentJobSet()}.Stop(testHookContext(t))
+	err := configExperiment{jobs: agentJobSet()}.restoreStable(testHookContext(t))
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "com.datadoghq.sysprobe")
@@ -433,6 +417,53 @@ func TestRestoreStableSwapsTheOtherLabelsWhenOneCannotBeUnloaded(t *testing.T) {
 	assert.Zero(t, counts["com.datadoghq.sysprobe"], "the stable job started while its experiment twin was still loaded")
 	assert.Equal(t, 1, counts["com.datadoghq.agent"])
 	assert.Equal(t, 1, counts["com.datadoghq.data-plane"])
+}
+
+// TestRestoreStableStopsRetryingOnceCancelled pins that a restore whose context is cancelled, a
+// watcher being stopped, does not sleep through the rest of its backoff: every swap would fail, so
+// it reports at once and leaves the reverting marker for whatever ends the experiment next.
+func TestRestoreStableStopsRetryingOnceCancelled(t *testing.T) {
+	originalBackoff := configExperimentRestoreBackoff
+	configExperimentRestoreBackoff = time.Hour
+	t.Cleanup(func() { configExperimentRestoreBackoff = originalBackoff })
+
+	originalClient := launchdClient
+	t.Cleanup(func() { launchdClient = originalClient })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var bootstrapAttempts int
+	launchdClient = func() *launchd.Client {
+		client := launchd.NewClient(launchd.System)
+		client.BootoutSettlePollInterval = time.Millisecond
+		client.Runner = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			if len(args) > 0 && args[0] == "print" {
+				return []byte(notLoadedOutput), exitError(113)
+			}
+			if len(args) > 0 && args[0] == "bootstrap" && !strings.Contains(strings.Join(args, " "), "-exp") && !namesProcmgr(args) {
+				bootstrapAttempts++
+				cancel()
+				return nil, errors.New("injected failure")
+			}
+			return nil, nil
+		}
+		return client
+	}
+	stubJobDir(t)
+	stubDeadlinePath(t)
+	require.NoError(t, experimentDeadline().Write(configExperimentDeadlineWindow))
+	hookCtx := testHookContext(t)
+	hookCtx.Context = ctx
+
+	done := make(chan error, 1)
+	go func() { done <- configExperiment{jobs: agentJobSet()}.restoreStable(hookCtx) }()
+	select {
+	case err := <-done:
+		require.Error(t, err)
+		assert.ErrorIs(t, err, context.Canceled)
+	case <-time.After(30 * time.Second):
+		t.Fatal("the restore kept waiting for its backoff after its context was cancelled")
+	}
+	assert.Equal(t, len(agentJobs), bootstrapAttempts, "no label may be retried after the cancellation")
 }
 
 // TestRestoreStableRetriesOnlyTheFailingLabel pins that a retry does not restart the labels that
@@ -450,7 +481,7 @@ func TestRestoreStableRetriesOnlyTheFailingLabel(t *testing.T) {
 	stubJobDir(t)
 	stubDeadlinePath(t)
 
-	require.NoError(t, configExperiment{jobs: agentJobSet()}.Stop(testHookContext(t)))
+	require.NoError(t, configExperiment{jobs: agentJobSet()}.restoreStable(testHookContext(t)))
 
 	assert.Equal(t, map[string]int{
 		"com.datadoghq.agent":      1,
@@ -488,88 +519,22 @@ func TestStartConfigExperimentRestoresTheStableSetWhenStoppingItFails(t *testing
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "injected failure")
 	for _, label := range agentJobs {
-		assert.Equal(t, 1, stableBootstraps(*calls)[label], "%s was not restored", label)
+		want := 1
+		if "system/"+label == target {
+			// Its bootout failed, so it never stopped: it is left running, not restarted.
+			want = 0
+		}
+		assert.Equal(t, want, stableBootstraps(*calls)[label], "%s was not restored as expected", label)
 	}
 	for _, args := range *calls {
 		assert.False(t, args[0] == "bootstrap" && strings.Contains(args[len(args)-1], "-exp"), "the experiment set was started")
 	}
 }
 
-// TestStartConfigExperimentDiscardsTheConfigWhenTheHandoverFails covers a start that is rolled back
-// to the stable job set: the experiment directory the installer published must go with it, or the
-// daemon would keep reporting the failed experiment as the running configuration.
-func TestStartConfigExperimentDiscardsTheConfigWhenTheHandoverFails(t *testing.T) {
-	stubLaunchdFailing(t, "bootstrap", "-exp")
-	stubJobDir(t)
-	stubDeadlinePath(t)
-	watcherCalls := stubConfigExperimentWatcher(t)
-	dirs := stubConfigExperimentDirs(t)
-	deployExperimentConfig(t, dirs)
-
-	err := postStartConfigExperimentDatadogAgent(testHookContext(t))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "injected failure")
-	assert.Zero(t, *watcherCalls, "a watcher was launched for an experiment that never started")
-	assert.Empty(t, experimentDeploymentID(t, dirs), "the experiment configuration survived a failed start")
-}
-
-// TestStartConfigExperimentDiscardsTheConfigWhenTheWatcherFailsToLaunch is the same guarantee for
-// the other revert in the post-start hook.
-func TestStartConfigExperimentDiscardsTheConfigWhenTheWatcherFailsToLaunch(t *testing.T) {
-	stubLaunchd(t)
-	stubJobDir(t)
-	stubDeadlinePath(t)
-	original := launchConfigExperimentWatcher
-	launchConfigExperimentWatcher = func(context.Context) error { return errors.New("injected failure") }
-	t.Cleanup(func() { launchConfigExperimentWatcher = original })
-	dirs := stubConfigExperimentDirs(t)
-	deployExperimentConfig(t, dirs)
-
-	err := postStartConfigExperimentDatadogAgent(testHookContext(t))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "watcher failed to launch, experiment reverted")
-	assert.Empty(t, experimentDeploymentID(t, dirs), "the experiment configuration survived a reverted start")
-}
-
-// TestStartConfigExperimentKeepsTheConfigWhenItSucceeds guards the other side: a running
-// experiment must still be reported as running.
-func TestStartConfigExperimentKeepsTheConfigWhenItSucceeds(t *testing.T) {
-	stubLaunchd(t)
-	stubJobDir(t)
-	stubDeadlinePath(t)
-	stubConfigExperimentWatcher(t)
-	dirs := stubConfigExperimentDirs(t)
-	deployExperimentConfig(t, dirs)
-
-	require.NoError(t, postStartConfigExperimentDatadogAgent(testHookContext(t)))
-	assert.Equal(t, "experiment-1", experimentDeploymentID(t, dirs))
-}
-
-// TestResumeRevertsAnExperimentDeployedWithNoDeadline covers a daemon that died between the
-// installer publishing the experiment directory and Start writing the deadline (or partway through
-// a deliberate stop, which clears the deadline first). Nothing will ever resume that experiment,
-// so it is reverted instead of being reported as running for good.
-func TestResumeRevertsAnExperimentDeployedWithNoDeadline(t *testing.T) {
-	calls := stubLaunchd(t)
-	dir := stubJobDir(t)
-	stubDeadlinePath(t)
-	watcherCalls := stubConfigExperimentWatcher(t)
-	dirs := stubConfigExperimentDirs(t)
-	deployExperimentConfig(t, dirs)
-
-	require.NoError(t, resumeConfigExperimentDatadogAgent(testHookContext(t)))
-	assert.Empty(t, experimentDeploymentID(t, dirs), "an orphaned experiment configuration was left deployed")
-	assert.Zero(t, *watcherCalls, "an orphaned experiment was resumed instead of reverted")
-	for _, label := range agentJobs {
-		assert.NoFileExists(t, filepath.Join(dir, label+"-exp.plist"))
-		assert.Contains(t, launchctlCalls(*calls, "kickstart"), "system/"+label, "the stable job %s was not restored", label)
-	}
-}
-
-// TestParseWatcherPIDs pins which processes resume stops as a surviving watcher: only root-owned
+// TestParseHelperPIDs pins which processes a daemon start stops as a surviving watcher: only root-owned
 // processes running exactly the installer's watcher command, and never the caller itself. A shell
 // or pgrep whose command line merely contains the watcher's arguments must not match.
-func TestParseWatcherPIDs(t *testing.T) {
+func TestParseHelperPIDs(t *testing.T) {
 	ps := strings.Join([]string{
 		"    1     0 /sbin/launchd",
 		"  101     0 /opt/datadog-agent/embedded/bin/installer package-command datadog-agent watchConfigExperiment",
@@ -584,109 +549,20 @@ func TestParseWatcherPIDs(t *testing.T) {
 		"",
 	}, "\n")
 
-	assert.Equal(t, []int{101, 108}, parseWatcherPIDs(ps, 999))
-	assert.Equal(t, []int{101}, parseWatcherPIDs(ps, 108), "the caller must never be matched")
-	assert.Empty(t, parseWatcherPIDs("", 999))
-}
+	assert.Equal(t, []int{101, 108}, parseHelperPIDs(ps, 999, "watchConfigExperiment"))
+	assert.Equal(t, []int{101}, parseHelperPIDs(ps, 108, "watchConfigExperiment"), "the caller must never be matched")
+	assert.Empty(t, parseHelperPIDs("", 999, "watchConfigExperiment"))
 
-// TestResumeStopsTheSurvivingWatcherBeforeTouchingTheJobs covers a daemon restart in the middle of
-// an experiment. The previous watcher outlives the daemon and is armed on the experiment pids, so
-// when resume bounces the experiment jobs it would see them terminate, take that for a crash and
-// revert the experiment under the resume. It has to be gone before the first job is touched.
-func TestResumeStopsTheSurvivingWatcherBeforeTouchingTheJobs(t *testing.T) {
-	calls := stubLaunchd(t)
-	stubJobDir(t)
-	path := stubDeadlinePath(t)
-	watcherCalls := stubConfigExperimentWatcher(t)
-	dirs := stubConfigExperimentDirs(t)
-	deployExperimentConfig(t, dirs)
-	require.NoError(t, launchd.Deadline{Path: path}.Write(configExperimentDeadlineWindow))
-
-	var stopped int
-	launchctlCallsAtStop := -1
-	original := stopSurvivingWatchers
-	stopSurvivingWatchers = func(context.Context) error {
-		stopped++
-		launchctlCallsAtStop = len(*calls)
-		return nil
-	}
-	t.Cleanup(func() { stopSurvivingWatchers = original })
-
-	require.NoError(t, resumeConfigExperimentDatadogAgent(testHookContext(t)))
-	assert.Equal(t, 1, stopped, "the previous watcher should be stopped exactly once")
-	assert.Zero(t, launchctlCallsAtStop, "resume touched launchd before it stopped the previous watcher")
-	assert.Equal(t, 1, *watcherCalls, "a new watcher should supervise the resumed experiment")
-	assert.NotEmpty(t, launchctlCalls(*calls, "kickstart"), "the experiment jobs were not started")
-	assert.Equal(t, "experiment-1", experimentDeploymentID(t, dirs), "the resumed experiment must stay deployed")
-}
-
-// TestResumeStillResumesWhenTheWatcherCannotBeStopped pins that failing to find or stop the
-// previous watcher is not fatal: resuming with a stale watcher at worst reverts the experiment,
-// which is safe, whereas giving up would leave the experiment unsupervised.
-func TestResumeStillResumesWhenTheWatcherCannotBeStopped(t *testing.T) {
-	stubLaunchd(t)
-	stubJobDir(t)
-	path := stubDeadlinePath(t)
-	watcherCalls := stubConfigExperimentWatcher(t)
-	dirs := stubConfigExperimentDirs(t)
-	deployExperimentConfig(t, dirs)
-	require.NoError(t, launchd.Deadline{Path: path}.Write(configExperimentDeadlineWindow))
-
-	original := stopSurvivingWatchers
-	stopSurvivingWatchers = func(context.Context) error { return errors.New("injected failure") }
-	t.Cleanup(func() { stopSurvivingWatchers = original })
-
-	require.NoError(t, resumeConfigExperimentDatadogAgent(testHookContext(t)))
-	assert.Equal(t, 1, *watcherCalls)
-	assert.Equal(t, "experiment-1", experimentDeploymentID(t, dirs))
-}
-
-// TestResumeLeavesARestingHostAlone pins the common case: no deadline and no experiment means
-// nothing to recover, so resume must not touch any job.
-func TestResumeLeavesARestingHostAlone(t *testing.T) {
-	calls := stubLaunchd(t)
-	stubJobDir(t)
-	stubDeadlinePath(t)
-	dirs := stubConfigExperimentDirs(t)
-
-	require.NoError(t, resumeConfigExperimentDatadogAgent(testHookContext(t)))
-	assert.Empty(t, *calls, "resume touched launchd on a host with no experiment")
-	assert.Empty(t, experimentDeploymentID(t, dirs))
-}
-
-// TestWatcherExitsWhenTheExperimentIsAlreadyOver covers a watcher that starts after a deliberate
-// stop or promote already cleared the deadline: there is nothing to supervise, so it must exit
-// without touching any job.
-func TestWatcherExitsWhenTheExperimentIsAlreadyOver(t *testing.T) {
-	calls := stubLaunchd(t)
-	stubJobDir(t)
-	stubDeadlinePath(t)
-	stubConfigExperimentDirs(t)
-
-	require.NoError(t, watchExperiment(context.Background()))
-	assert.Empty(t, *calls, "a watcher with no experiment to supervise touched launchd")
-}
-
-// TestRevertIsANoopForANewerExperiment covers a watcher left over from an earlier experiment: its
-// late events must not revert the experiment that has since rewritten the deadline.
-func TestRevertIsANoopForANewerExperiment(t *testing.T) {
-	calls := stubLaunchd(t)
-	stubJobDir(t)
-	path := stubDeadlinePath(t)
-	dirs := stubConfigExperimentDirs(t)
-	deployExperimentConfig(t, dirs)
-
-	deadline := launchd.Deadline{Path: path}
-	require.NoError(t, deadline.Write(time.Hour))
-	stale, err := deadline.Read()
-	require.NoError(t, err)
-	require.NoError(t, deadline.Write(time.Hour))
-
-	reverted, err := revertExperimentIfStillPending(context.Background(), deadline, stale, "stale exit")
-	require.NoError(t, err)
-	assert.False(t, reverted)
-	assert.Empty(t, *calls, "a stale watcher touched launchd")
-	assert.Equal(t, "experiment-1", experimentDeploymentID(t, dirs))
+	helpers := ps + strings.Join([]string{
+		"  201     0 /opt/datadog-agent/embedded/bin/installer package-command datadog-agent handOverInstaller",
+		"  202     0 /opt/datadog-agent/embedded/bin/installer package-command datadog-agent handBackInstaller",
+		"  203   450 /opt/datadog-agent/embedded/bin/installer package-command datadog-agent handOverInstaller",
+		"",
+	}, "\n")
+	assert.Equal(t, []int{101, 108}, parseHelperPIDs(helpers, 999, "watchConfigExperiment"), "a watcher lookup must not match the hand-back")
+	// The helpers an install stops are the ones earlier versions launched; the hand-over was never
+	// one of them.
+	assert.Equal(t, []int{101, 108, 202}, parseHelperPIDs(helpers, 999, legacyHelperCommands...))
 }
 
 // stubConfigExperimentLock points the installer's lock at a temporary database.
@@ -700,111 +576,52 @@ func stubConfigExperimentLock(t *testing.T) string {
 	return path
 }
 
-// holdInstallerLock opens the lock database the way an installer command does, and returns the
-// function that releases it.
-func holdInstallerLock(t *testing.T, path string) func() {
-	t.Helper()
+// TestTryInstallerLockSurvivesACorruptDatabase pins that the lock does not depend on the database
+// it guards: the installer daemon is handed back even when packages.db cannot be read.
+func TestTryInstallerLockSurvivesACorruptDatabase(t *testing.T) {
+	path := stubConfigExperimentLock(t)
+	require.NoError(t, os.WriteFile(path, []byte("not a bbolt database"), 0o644))
 
-	lock, err := db.New(context.Background(), path)
+	lock, err := tryInstallerLock()
 	require.NoError(t, err)
-	var once sync.Once
-	release := func() { once.Do(func() { require.NoError(t, lock.Close()) }) }
-	t.Cleanup(release)
-	return release
+	require.NotNil(t, lock)
+	releaseInstallerLock(lock)
 }
 
-// TestWatcherRevertWaitsForARunningInstallerCommand covers a revert that fires while an installer
-// command, here a promote, is running: it must wait for the command, then find the experiment
-// already handled and leave it alone.
-func TestWatcherRevertWaitsForARunningInstallerCommand(t *testing.T) {
-	calls := stubLaunchd(t)
-	stubJobDir(t)
-	path := stubDeadlinePath(t)
-	dirs := stubConfigExperimentDirs(t)
-	deployExperimentConfig(t, dirs)
-	release := holdInstallerLock(t, stubConfigExperimentLock(t))
-
-	deadline := launchd.Deadline{Path: path}
-	require.NoError(t, deadline.Write(time.Hour))
-	token, err := deadline.Read()
+// TestTryInstallerLockIsTheInstallerCommandsLock pins that the lock is the one an installer command
+// holds through bbolt: it is not taken while a command has the database open, and a command cannot
+// open the database while it is held.
+func TestTryInstallerLockIsTheInstallerCommandsLock(t *testing.T) {
+	path := stubConfigExperimentLock(t)
+	command, err := db.New(context.Background(), path)
 	require.NoError(t, err)
 
-	type result struct {
-		reverted bool
-		err      error
-	}
-	done := make(chan result, 1)
-	go func() {
-		reverted, err := revertFromWatcher(context.Background(), deadline, token, "experiment pid 1 exited")
-		done <- result{reverted, err}
-	}()
+	lock, err := tryInstallerLock()
+	require.NoError(t, err)
+	assert.Nil(t, lock, "the lock was taken while an installer command held it")
+	assert.True(t, installerCommandRunning())
+	require.NoError(t, command.Close())
+	assert.False(t, installerCommandRunning())
 
-	select {
-	case <-done:
-		t.Fatal("the revert ran while an installer command held the lock")
-	case <-time.After(100 * time.Millisecond):
-	}
-
-	// The promote's hook clears the deadline before the command exits.
-	require.NoError(t, deadline.Clear())
-	release()
-
-	r := <-done
-	require.NoError(t, r.err)
-	assert.False(t, r.reverted)
-	assert.Empty(t, *calls, "a watcher that waited for the installer touched launchd")
-	assert.Equal(t, "experiment-1", experimentDeploymentID(t, dirs))
+	lock, err = tryInstallerLock()
+	require.NoError(t, err)
+	require.NotNil(t, lock)
+	_, err = db.New(context.Background(), path, db.WithTimeout(100*time.Millisecond))
+	assert.Error(t, err, "an installer command must not open the database while the lock is held")
+	releaseInstallerLock(lock)
 }
 
-// TestWatcherRevertTakesTheInstallerLock covers a revert that wins the race: it reverts under the
-// lock and releases it, and a promote that comes in afterwards finds nothing to promote.
-func TestWatcherRevertTakesTheInstallerLock(t *testing.T) {
+// TestInstallerSwapsOutwaitTheDaemonsExitTimeOut pins that a bootout of the installer daemon waits
+// longer than the ExitTimeOut launchd gives it: the daemon finishes the request it is handling
+// before it exits, so it can leave the domain only once launchd kills it, and a wait of the same
+// length gives up just before.
+func TestInstallerSwapsOutwaitTheDaemonsExitTimeOut(t *testing.T) {
 	stubLaunchd(t)
-	stubJobDir(t)
-	path := stubDeadlinePath(t)
-	dirs := stubConfigExperimentDirs(t)
-	deployExperimentConfig(t, dirs)
-	lockPath := stubConfigExperimentLock(t)
-
-	deadline := launchd.Deadline{Path: path}
-	require.NoError(t, deadline.Write(time.Hour))
-	token, err := deadline.Read()
+	definition, err := embedded.GetLaunchdJob(installerJob, embedded.LaunchdStable)
 	require.NoError(t, err)
+	require.Contains(t, string(definition), "<key>ExitTimeOut</key>\n        <integer>10</integer>")
 
-	reverted, err := revertFromWatcher(context.Background(), deadline, token, "experiment deadline expired")
-	require.NoError(t, err)
-	assert.True(t, reverted)
-	assert.Empty(t, experimentDeploymentID(t, dirs), "the experiment configuration was not discarded")
-	assert.ErrorContains(t, dirs.PromoteExperiment(context.Background()), "no configuration experiment")
-
-	lock, err := db.New(context.Background(), lockPath, db.WithTimeout(time.Second))
-	require.NoError(t, err, "the watcher kept the installer lock after reverting")
-	require.NoError(t, lock.Close())
-}
-
-// TestWatcherStopsWaitingWhenTheExperimentIsReplaced covers a watcher stuck behind an installer
-// command that replaces its experiment: it must give up without the lock rather than revert the
-// newer experiment once the command exits.
-func TestWatcherStopsWaitingWhenTheExperimentIsReplaced(t *testing.T) {
-	calls := stubLaunchd(t)
-	stubJobDir(t)
-	path := stubDeadlinePath(t)
-	dirs := stubConfigExperimentDirs(t)
-	deployExperimentConfig(t, dirs)
-	holdInstallerLock(t, stubConfigExperimentLock(t))
-	original := watcherLockPoll
-	watcherLockPoll = 20 * time.Millisecond
-	t.Cleanup(func() { watcherLockPoll = original })
-
-	deadline := launchd.Deadline{Path: path}
-	require.NoError(t, deadline.Write(time.Hour))
-	stale, err := deadline.Read()
-	require.NoError(t, err)
-	require.NoError(t, deadline.Write(time.Hour))
-
-	reverted, err := revertFromWatcher(context.Background(), deadline, stale, "stale exit")
-	require.NoError(t, err)
-	assert.False(t, reverted)
-	assert.Empty(t, *calls, "a superseded watcher touched launchd")
-	assert.Equal(t, "experiment-1", experimentDeploymentID(t, dirs))
+	for _, jobs := range []launchd.JobSet{installerJobSet(), configExperimentJobSet()} {
+		assert.Greater(t, jobs.Client.BootoutSettleTimeout, 10*time.Second)
+	}
 }

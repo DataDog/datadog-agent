@@ -31,7 +31,7 @@ func NewStaticConfigListener(ServiceListernerDeps) (ServiceListener, error) {
 }
 
 // Listen starts the goroutine to detect checks based on the config
-func (l *StaticConfigListener) Listen(newSvc chan<- Service, _ chan<- Service) {
+func (l *StaticConfigListener) Listen(newSvc, _ chan<- Service, _ chan<- ServiceUpdate) {
 	l.newService = newSvc
 
 	go l.createServices()
@@ -58,6 +58,7 @@ func (l *StaticConfigListener) createServices() {
 		{"gpu.enabled", "_gpu", ""},
 		{"gpu.nccl.enabled", "_gpu_nccl", ""},
 		{"gpu.amd.enabled", "_gpu_amd", "gpu.enabled"},
+		{"gpu.tpu.enabled", "_gpu_tpu", "gpu.enabled"},
 	} {
 		if !pkgconfigsetup.Datadog().GetBool(entry.configKey) {
 			continue

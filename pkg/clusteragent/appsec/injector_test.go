@@ -12,36 +12,44 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	k8stesting "k8s.io/client-go/testing"
+	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/record"
 	"k8s.io/client-go/util/workqueue"
 
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	appsecconfig "github.com/DataDog/datadog-agent/pkg/clusteragent/appsec/config"
-	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
-	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/appsec/istio"
 )
 
 // mockInjectionPattern implements the InjectionPattern interface for testing
 type mockInjectionPattern struct {
-	resource             schema.GroupVersionResource
-	namespace            string
-	injectionPossibleErr error
-	addedErr             error
-	deletedErr           error
-	addedCalls           int
-	deletedCalls         int
+	resource              schema.GroupVersionResource
+	namespace             string
+	injectionPossibleErr  error
+	onIsInjectionPossible func()
+	addedErr              error
+	deletedErr            error
+	addedCalls            int
+	deletedCalls          int
 }
 
 func (m *mockInjectionPattern) Mode() appsecconfig.InjectionMode {
@@ -49,6 +57,9 @@ func (m *mockInjectionPattern) Mode() appsecconfig.InjectionMode {
 }
 
 func (m *mockInjectionPattern) IsInjectionPossible(context.Context) error {
+	if m.onIsInjectionPossible != nil {
+		m.onIsInjectionPossible()
+	}
 	return m.injectionPossibleErr
 }
 
@@ -275,6 +286,81 @@ func TestProcessWorkItem_ErrorRetry(t *testing.T) {
 	// Note: We check NumRequeues instead of Len because AddRateLimited uses rate limiting
 	// and the item may not be immediately available in the queue
 	assert.Equal(t, 1, queue.NumRequeues(item), "Item should have 1 requeue")
+}
+
+func TestProcessWorkItem_PermanentErrorNotRetried(t *testing.T) {
+	gr := schema.GroupResource{Group: "gateway.networking.k8s.io", Resource: "referencegrants"}
+	for name, permanentErr := range map[string]error{
+		"forbidden": apierrors.NewForbidden(gr, "grant", errors.New("no RBAC")),
+		"invalid":   apierrors.NewInvalid(schema.GroupKind{Group: gr.Group, Kind: "ReferenceGrant"}, "grant", nil),
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			injector := newMockSecurityInjector(ctx, dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()), logmock.New(t), appsecconfig.Config{})
+			mockPattern := &mockInjectionPattern{addedErr: fmt.Errorf("could not ensure ReferenceGrant: %w", permanentErr)}
+
+			queue := workqueue.NewTypedRateLimitingQueue[workItem](
+				workqueue.NewTypedItemExponentialFailureRateLimiter[workItem](100*time.Millisecond, 1*time.Second),
+			)
+			defer queue.ShutDown()
+
+			item := workItem{obj: &unstructured.Unstructured{}, typ: workItemAdded}
+			queue.Add(item)
+
+			assert.False(t, injector.processWorkItem(ctx, appsecconfig.ProxyTypeEnvoyGateway, mockPattern, queue))
+			assert.Equal(t, 1, mockPattern.addedCalls)
+			assert.Zero(t, queue.NumRequeues(item), "permanent errors must not be requeued")
+			assert.Zero(t, queue.Len())
+		})
+	}
+}
+
+func TestProcessWorkItem_TransientForbiddenRetried(t *testing.T) {
+	gr := schema.GroupResource{Group: "gateway.networking.k8s.io", Resource: "referencegrants"}
+	for name, transientErr := range map[string]error{
+		"quota exceeded":     apierrors.NewForbidden(gr, "grant", errors.New("exceeded quota: grants, requested: count/referencegrants.gateway.networking.k8s.io=1, used: count/referencegrants.gateway.networking.k8s.io=10, limited: count/referencegrants.gateway.networking.k8s.io=10")),
+		"quota not computed": apierrors.NewForbidden(gr, "grant", errors.New("status unknown for quota: grants, resources: count/referencegrants.gateway.networking.k8s.io")),
+		"admission startup":  apierrors.NewForbidden(gr, "grant", errors.New("not yet ready to handle request")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			injector := newMockSecurityInjector(ctx, dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()), logmock.New(t), appsecconfig.Config{})
+			mockPattern := &mockInjectionPattern{addedErr: fmt.Errorf("could not ensure ReferenceGrant: %w", transientErr)}
+
+			queue := workqueue.NewTypedRateLimitingQueue[workItem](
+				workqueue.NewTypedItemExponentialFailureRateLimiter[workItem](100*time.Millisecond, 1*time.Second),
+			)
+			defer queue.ShutDown()
+
+			item := workItem{obj: &unstructured.Unstructured{}, typ: workItemAdded}
+			queue.Add(item)
+
+			assert.False(t, injector.processWorkItem(ctx, appsecconfig.ProxyTypeEnvoyGateway, mockPattern, queue))
+			assert.Equal(t, 1, mockPattern.addedCalls)
+			assert.Equal(t, 1, queue.NumRequeues(item), "transient denials can clear, so the item must be requeued")
+		})
+	}
+}
+
+func TestFailureReason(t *testing.T) {
+	gr := schema.GroupResource{Group: "gateway.envoyproxy.io", Resource: "envoyextensionpolicies"}
+	assert.Equal(t, "none", failureReason(nil))
+	assert.Equal(t, "unknown", failureReason(errors.New("boom")))
+	assert.Equal(t, "Forbidden", failureReason(fmt.Errorf("wrapped: %w", apierrors.NewForbidden(gr, "p", errors.New("no RBAC")))))
+	assert.Equal(t, "Invalid", failureReason(errors.Join(errors.New("other"), apierrors.NewInvalid(schema.GroupKind{Group: gr.Group, Kind: "EnvoyExtensionPolicy"}, "p", nil))))
+	webhookErr := &apierrors.StatusError{ErrStatus: metav1.Status{Status: metav1.StatusFailure, Code: 400, Reason: "PolicyViolation"}}
+	assert.Equal(t, "unknown", failureReason(webhookErr), "a reason set by an admission webhook must not become a tag value")
+}
+
+func TestIsPermanentError_JoinedErrors(t *testing.T) {
+	gr := schema.GroupResource{Group: "gateway.networking.k8s.io", Resource: "referencegrants"}
+	forbidden := apierrors.NewForbidden(gr, "grant", errors.New("no RBAC"))
+	invalid := apierrors.NewInvalid(schema.GroupKind{Group: gr.Group, Kind: "ReferenceGrant"}, "grant", nil)
+	timeout := apierrors.NewTimeoutError("cleanup timed out", 1)
+
+	assert.True(t, isPermanentError(fmt.Errorf("wrapped: %w", errors.Join(forbidden, fmt.Errorf("legacy: %w", invalid)))))
+	assert.False(t, isPermanentError(errors.Join(forbidden, fmt.Errorf("legacy: %w", timeout))), "the timeout can still succeed on retry")
+	assert.False(t, isPermanentError(errors.Join(timeout, fmt.Errorf("new grant: %w", forbidden))), "the timeout can still succeed on retry")
 }
 
 func TestProcessWorkItem_NotLeader(t *testing.T) {
@@ -608,13 +694,112 @@ func TestRun_logsNotApplicableSkipAtInfo(t *testing.T) {
 	pattern := &mockInjectionPattern{
 		injectionPossibleErr: fmt.Errorf("gke-gateway supports external mode only: %w", appsecconfig.ErrInjectionNotApplicable),
 	}
+	reportedDuringCheck := true
+	pattern.onIsInjectionPossible = func() {
+		_, reportedDuringCheck = enabledGaugeValue(t, appsecconfig.ProxyTypeGKEGateway, appsecconfig.InjectionModeExternal)
+	}
 
 	// When
 	injector.run(context.Background(), appsecconfig.ProxyTypeGKEGateway, pattern)
 
-	// Then the skip is reported at info level, never as a failure
+	// Then the skip is reported at info level, never as a failure, and never as enabled
 	require.Zero(t, logger.errorfCalls)
 	require.Equal(t, 1, logger.infofCalls)
+	require.False(t, reportedDuringCheck)
+	_, reported := enabledGaugeValue(t, appsecconfig.ProxyTypeGKEGateway, appsecconfig.InjectionModeExternal)
+	require.False(t, reported)
+}
+
+func TestRun_reportsEnabledGaugeWhileRunning(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		pattern          appsecconfig.InjectionPattern
+		admissionEnabled bool
+		wantReported     bool
+	}{
+		{name: "external mode", pattern: &mockInjectionPattern{}, wantReported: true},
+		{name: "sidecar mode with admission controller", pattern: &mockSidecarInjectionPattern{}, admissionEnabled: true, wantReported: true},
+		{name: "sidecar mode without admission controller", pattern: &mockSidecarInjectionPattern{}, wantReported: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given an injector that is not the leader, and signals when run first checks leadership
+			injector := newMockSecurityInjector(context.Background(),
+				dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()),
+				logmock.New(t),
+				appsecconfig.Config{},
+			)
+			injector.admissionEnabled = tc.admissionEnabled
+			waiting := make(chan struct{})
+			var once sync.Once
+			injector.leaderSub = func() (<-chan struct{}, func() bool) {
+				return make(chan struct{}), func() bool {
+					once.Do(func() { close(waiting) })
+					return false
+				}
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			t.Cleanup(func() {
+				cancel()
+				<-done
+			})
+			mode := tc.pattern.Mode()
+
+			// When it runs for a proxy type
+			go func() {
+				defer close(done)
+				injector.run(ctx, appsecconfig.ProxyTypeEnvoyGateway, tc.pattern)
+			}()
+			select {
+			case <-waiting:
+			case <-time.After(10 * time.Second):
+				t.Fatal("run did not check leadership")
+			}
+
+			// Then the gauge is 1 while it runs, even as a non-leader, unless sidecar mode has no webhook
+			value, reported := enabledGaugeValue(t, appsecconfig.ProxyTypeEnvoyGateway, mode)
+			require.Equal(t, tc.wantReported, reported)
+			if tc.wantReported {
+				require.Equal(t, 1.0, value)
+			}
+
+			// And it is removed once run stops
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("run did not stop after cancel")
+			}
+			_, reported = enabledGaugeValue(t, appsecconfig.ProxyTypeEnvoyGateway, mode)
+			require.False(t, reported)
+		})
+	}
+}
+
+// enabledGaugeValue returns the appsec_injector.enabled value of a proxy type in a mode, and
+// whether it is reported at all
+func enabledGaugeValue(t *testing.T, proxyType appsecconfig.ProxyType, mode appsecconfig.InjectionMode) (float64, bool) {
+	t.Helper()
+
+	families, err := telemetryimpl.GetCompatComponent().Gather(telemetry.NoFilter)
+	require.NoError(t, err)
+
+	for _, family := range families {
+		if family.GetName() != "appsec_injector__enabled" {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			tags := make(map[string]string)
+			for _, label := range metric.GetLabel() {
+				tags[label.GetName()] = label.GetValue()
+			}
+			if tags["proxy_type"] == string(proxyType) && tags["mode"] == string(mode) {
+				return metric.GetGauge().GetValue(), true
+			}
+		}
+	}
+
+	return 0, false
 }
 
 func TestRun_logsGenuineFailureAtError(t *testing.T) {
@@ -635,4 +820,212 @@ func TestRun_logsGenuineFailureAtError(t *testing.T) {
 	// Then it stays an error, so genuine misconfiguration is still surfaced
 	require.Equal(t, 1, logger.errorfCalls)
 	require.Zero(t, logger.infofCalls)
+}
+
+func TestCleanupAllowed(t *testing.T) {
+	istioGatewayGVR := schema.GroupVersionResource{Group: "networking.istio.io", Version: "v1", Resource: "gateways"}
+	gatewayClassGVR := schema.GroupVersionResource{Group: "gateway.networking.k8s.io", Version: "v1", Resource: "gatewayclasses"}
+	nativeGateway := func(name string, labels map[string]string) *unstructured.Unstructured {
+		obj := &unstructured.Unstructured{}
+		obj.SetAPIVersion("networking.istio.io/v1")
+		obj.SetKind("Gateway")
+		obj.SetNamespace("default")
+		obj.SetName(name)
+		obj.SetLabels(labels)
+		return obj
+	}
+	gatewayClass := func(name, controller string) *unstructured.Unstructured {
+		obj := &unstructured.Unstructured{}
+		obj.SetAPIVersion("gateway.networking.k8s.io/v1")
+		obj.SetKind("GatewayClass")
+		obj.SetName(name)
+		require.NoError(t, unstructured.SetNestedField(obj.Object, controller, "spec", "controllerName"))
+		return obj
+	}
+	proxies := func(types ...appsecconfig.ProxyType) map[appsecconfig.ProxyType]struct{} {
+		m := make(map[appsecconfig.ProxyType]struct{}, len(types))
+		for _, typ := range types {
+			m[typ] = struct{}{}
+		}
+		return m
+	}
+	optedOut := map[string]string{"appsec.datadoghq.com/enabled": "false"}
+	newClient := func(objects ...runtime.Object) *dynamicfake.FakeDynamicClient {
+		return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+			istioGatewayGVR: "GatewayList",
+			gatewayClassGVR: "GatewayClassList",
+		}, objects...)
+	}
+
+	for _, tc := range []struct {
+		name     string
+		typ      appsecconfig.ProxyType
+		enabled  map[appsecconfig.ProxyType]struct{}
+		objects  []runtime.Object
+		gateways []*unstructured.Unstructured // native Gateways, seeded through the tracker
+		want     bool
+	}{
+		{name: "istio, istio-gateway enabled with a native Gateway", typ: appsecconfig.ProxyTypeIstio, enabled: proxies(appsecconfig.ProxyTypeIstioGateway),
+			gateways: []*unstructured.Unstructured{nativeGateway("gw", nil)}, want: false},
+		{name: "istio, istio-gateway enabled without native Gateways", typ: appsecconfig.ProxyTypeIstio, enabled: proxies(appsecconfig.ProxyTypeIstioGateway),
+			objects: []runtime.Object{gatewayClass("istio", "istio.io/gateway-controller")}, want: true},
+		{name: "istio, istio-gateway enabled with only opted-out native Gateways", typ: appsecconfig.ProxyTypeIstio, enabled: proxies(appsecconfig.ProxyTypeIstioGateway),
+			gateways: []*unstructured.Unstructured{nativeGateway("gw", optedOut)}, want: true},
+		{name: "istio-gateway, istio enabled with an Istio GatewayClass", typ: appsecconfig.ProxyTypeIstioGateway, enabled: proxies(appsecconfig.ProxyTypeIstio),
+			objects: []runtime.Object{gatewayClass("istio", "istio.io/gateway-controller")}, want: false},
+		{name: "istio-gateway, istio enabled with only other GatewayClasses", typ: appsecconfig.ProxyTypeIstioGateway, enabled: proxies(appsecconfig.ProxyTypeIstio),
+			objects: []runtime.Object{gatewayClass("envoy", "gateway.envoyproxy.io/gatewayclass-controller")}, gateways: []*unstructured.Unstructured{nativeGateway("gw", nil)}, want: true},
+		{name: "istio, nothing enabled", typ: appsecconfig.ProxyTypeIstio, enabled: proxies(),
+			gateways: []*unstructured.Unstructured{nativeGateway("gw", nil)}, want: true},
+		{name: "envoy-gateway, istio types enabled", typ: appsecconfig.ProxyTypeEnvoyGateway, enabled: proxies(appsecconfig.ProxyTypeIstio, appsecconfig.ProxyTypeIstioGateway),
+			objects: []runtime.Object{gatewayClass("istio", "istio.io/gateway-controller")}, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := newClient(tc.objects...)
+			for _, gw := range tc.gateways {
+				require.NoError(t, client.Tracker().Create(istioGatewayGVR, gw, gw.GetNamespace()))
+			}
+			assert.Equal(t, tc.want, cleanupAllowed(context.Background(), logmock.New(t), client, tc.typ, tc.enabled))
+		})
+	}
+
+	t.Run("keeps resources when the check fails", func(t *testing.T) {
+		client := newClient()
+		client.PrependReactor("list", "*", func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, errors.New("api unavailable")
+		})
+		assert.False(t, cleanupAllowed(context.Background(), logmock.New(t), client, appsecconfig.ProxyTypeIstio, proxies(appsecconfig.ProxyTypeIstioGateway)))
+	})
+}
+
+// TestStartupCleanup_SiblingWithoutResources covers the startup path for a disabled Istio proxy type
+// whose sibling is enabled: the shared EnvoyFilter is removed when the sibling has no resources that
+// need it, and kept otherwise.
+func TestStartupCleanup_SiblingWithoutResources(t *testing.T) {
+	istioGatewayGVR := schema.GroupVersionResource{Group: "networking.istio.io", Version: "v1", Resource: "gateways"}
+	gatewayClassGVR := schema.GroupVersionResource{Group: "gateway.networking.k8s.io", Version: "v1", Resource: "gatewayclasses"}
+	filterGVR := schema.GroupVersionResource{Group: "networking.istio.io", Version: "v1alpha3", Resource: "envoyfilters"}
+
+	for _, tc := range []struct {
+		name         string
+		nativeGW     bool
+		filterRemain bool
+	}{
+		{name: "no native Gateways", nativeGW: false, filterRemain: false},
+		{name: "native Gateway present", nativeGW: true, filterRemain: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			logger := logmock.New(t)
+
+			filter := &unstructured.Unstructured{}
+			filter.SetAPIVersion("networking.istio.io/v1alpha3")
+			filter.SetKind("EnvoyFilter")
+			filter.SetNamespace("istio-system")
+			filter.SetName("datadog-appsec-envoyfilter")
+			filter.SetLabels(map[string]string{"app.kubernetes.io/managed-by": appsecconfig.ManagedByLabelValue})
+			class := &unstructured.Unstructured{}
+			class.SetAPIVersion("gateway.networking.k8s.io/v1")
+			class.SetKind("GatewayClass")
+			class.SetName("istio")
+			require.NoError(t, unstructured.SetNestedField(class.Object, "istio.io/gateway-controller", "spec", "controllerName"))
+
+			client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+				istioGatewayGVR: "GatewayList",
+				gatewayClassGVR: "GatewayClassList",
+				filterGVR:       "EnvoyFilterList",
+			}, filter, class)
+			if tc.nativeGW {
+				gw := &unstructured.Unstructured{}
+				gw.SetAPIVersion("networking.istio.io/v1")
+				gw.SetKind("Gateway")
+				gw.SetNamespace("default")
+				gw.SetName("gw")
+				require.NoError(t, client.Tracker().Create(istioGatewayGVR, gw, "default"))
+			}
+
+			// The filter was created for the istio GatewayClass pattern, which is now disabled in favor of istio-gateway
+			config := appsecconfig.Config{Injection: appsecconfig.Injection{IstioNamespace: "istio-system"}}
+			pattern := istio.New(client, logger, config, record.NewFakeRecorder(10))
+			enabled := map[appsecconfig.ProxyType]struct{}{appsecconfig.ProxyTypeIstioGateway: {}}
+			if cleanupAllowed(ctx, logger, client, appsecconfig.ProxyTypeIstio, enabled) {
+				cleanupPattern(ctx, logger, client, pattern)
+			}
+
+			_, err := client.Resource(filterGVR).Namespace("istio-system").Get(ctx, "datadog-appsec-envoyfilter", metav1.GetOptions{})
+			if tc.filterRemain {
+				require.NoError(t, err, "EnvoyFilter must be kept while the enabled sibling has resources")
+			} else {
+				assert.True(t, apierrors.IsNotFound(err), "EnvoyFilter must be removed when the enabled sibling has no resources")
+			}
+		})
+	}
+}
+
+// cleanupRecordingPattern records whether each Deleted call received a cleanup context.
+type cleanupRecordingPattern struct {
+	mockInjectionPattern
+	cleanup []bool
+}
+
+func (p *cleanupRecordingPattern) Deleted(ctx context.Context, _ *unstructured.Unstructured) error {
+	p.cleanup = append(p.cleanup, appsecconfig.IsCleanup(ctx))
+	return nil
+}
+
+func TestCleanupPattern_MarksCleanupContext(t *testing.T) {
+	gvr := schema.GroupVersionResource{Group: "gateway.networking.k8s.io", Version: "v1", Resource: "gatewayclasses"}
+	newClass := func(name string) *unstructured.Unstructured {
+		obj := &unstructured.Unstructured{}
+		obj.SetAPIVersion("gateway.networking.k8s.io/v1")
+		obj.SetKind("GatewayClass")
+		obj.SetName(name)
+		return obj
+	}
+	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), newClass("a"), newClass("b"))
+	pattern := &cleanupRecordingPattern{mockInjectionPattern: mockInjectionPattern{resource: gvr}}
+
+	cleanupPattern(context.Background(), logmock.New(t), client, pattern)
+
+	assert.Equal(t, []bool{true, true}, pattern.cleanup)
+}
+
+func TestCreateEventHandler(t *testing.T) {
+	gw := &unstructured.Unstructured{}
+	gw.SetAPIVersion("gateway.networking.k8s.io/v1")
+	gw.SetKind("Gateway")
+	gw.SetNamespace("default")
+	gw.SetName("gw")
+
+	for _, tc := range []struct {
+		name   string
+		call   func(h cache.ResourceEventHandler)
+		queued []workItem
+	}{
+		{name: "add", call: func(h cache.ResourceEventHandler) { h.OnAdd(gw, false) }, queued: []workItem{{typ: workItemAdded, obj: gw}}},
+		{name: "delete", call: func(h cache.ResourceEventHandler) { h.OnDelete(gw) }, queued: []workItem{{typ: workItemDeleted, obj: gw}}},
+		{name: "delete missed while the watch was down", call: func(h cache.ResourceEventHandler) {
+			h.OnDelete(cache.DeletedFinalStateUnknown{Key: "default/gw", Obj: gw})
+		}, queued: []workItem{{typ: workItemDeleted, obj: gw}}},
+		{name: "tombstone without an object", call: func(h cache.ResourceEventHandler) {
+			h.OnDelete(cache.DeletedFinalStateUnknown{Key: "default/gw"})
+		}},
+		{name: "unexpected add type", call: func(h cache.ResourceEventHandler) { h.OnAdd("not an object", false) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[workItem]())
+			defer queue.ShutDown()
+			si := &securityInjector{logger: logmock.New(t)}
+
+			tc.call(si.createEventHandler(queue))
+
+			require.Equal(t, len(tc.queued), queue.Len())
+			for _, want := range tc.queued {
+				got, _ := queue.Get()
+				assert.Equal(t, want.typ, got.typ)
+				assert.Same(t, want.obj, got.obj)
+				queue.Done(got)
+			}
+		})
+	}
 }

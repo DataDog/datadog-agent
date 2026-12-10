@@ -12,6 +12,7 @@ go_library(
         "endpointschecks.go",
         "instrumentationchecks.go",
         "leader_client.go",
+        "test_helpers.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/util/clusteragent",
     visibility = ["//visibility:public"],
@@ -39,6 +40,7 @@ dd_agent_go_test(
         "clusteragent_test.go",
         "clusterchecks_test.go",
         "endpointschecks_test.go",
+        "node_status_test.go",
     ],
     embed = [":clusteragent"],
     deps = [

@@ -6,10 +6,12 @@
 package httpclient
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 
+	par "github.com/DataDog/datadog-agent/pkg/privateactionrunner"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/util"
 )
@@ -26,17 +28,37 @@ type Provider interface {
 }
 
 type defaultHTTPClientProvider struct {
-	runnerConfig        *config.Config
-	enforceURLAllowlist bool
+	runnerConfig            *config.Config
+	enforceURLAllowlist     bool
+	enforceDomainAllowlist  bool
+	sameOriginRedirectsOnly bool
 }
 
 // ProviderOption configures optional behavior on the default HTTP client provider.
 type ProviderOption func(*defaultHTTPClientProvider)
 
-// WithURLAllowlistDisabled disables URL allowlist enforcement on all clients created by this provider.
+// WithURLAllowlistDisabled stops clients created by this provider from enforcing
+// private_action_runner.http_allowlist, and domain_allowlist in its place unless
+// WithDomainAllowlist is also set.
 func WithURLAllowlistDisabled() ProviderOption {
 	return func(p *defaultHTTPClientProvider) {
 		p.enforceURLAllowlist = false
+	}
+}
+
+// WithDomainAllowlist makes all clients created by this provider refuse
+// requests, redirects included, to a host outside private_action_runner.domain_allowlist.
+func WithDomainAllowlist() ProviderOption {
+	return func(p *defaultHTTPClientProvider) {
+		p.enforceDomainAllowlist = true
+	}
+}
+
+// WithSameOriginRedirectsOnly makes all clients created by this provider refuse
+// redirects to another origin, see RunnerHttpClientConfig.SameOriginRedirectsOnly.
+func WithSameOriginRedirectsOnly() ProviderOption {
+	return func(p *defaultHTTPClientProvider) {
+		p.sameOriginRedirectsOnly = true
 	}
 }
 
@@ -51,8 +73,14 @@ func NewDefaultProvider(runnerConfig *config.Config, opts ...ProviderOption) Pro
 	return p
 }
 
-func (d defaultHTTPClientProvider) wrapClient(client HTTPClient) HTTPClient {
-	if d.enforceURLAllowlist {
+// wrapClient enforces private_action_runner.domain_allowlist when it is set, in place
+// of http_allowlist, which it replaces; http_allowlist applies only while it is unset.
+func (d defaultHTTPClientProvider) wrapClient(client *http.Client) HTTPClient {
+	domainAllowlistSet := d.runnerConfig.DomainAllowlist != nil
+	if d.enforceDomainAllowlist || (d.enforceURLAllowlist && domainAllowlistSet) {
+		client.Transport = &domainAllowlistTransport{inner: client.Transport, config: d.runnerConfig}
+	}
+	if d.enforceURLAllowlist && !domainAllowlistSet {
 		return &urlAllowlistClient{inner: client, config: d.runnerConfig}
 	}
 	return client
@@ -60,7 +88,8 @@ func (d defaultHTTPClientProvider) wrapClient(client HTTPClient) HTTPClient {
 
 func (d defaultHTTPClientProvider) NewDefaultClient() (HTTPClient, error) {
 	client, err := NewRunnerHttpClient(&RunnerHttpClientConfig{
-		HTTPTimeout: d.runnerConfig.HTTPTimeout,
+		HTTPTimeout:             d.runnerConfig.HTTPTimeout,
+		SameOriginRedirectsOnly: d.sameOriginRedirectsOnly,
 	})
 	if err != nil {
 		return nil, util.DefaultActionErrorWithDisplayError(fmt.Errorf("error creating HTTP client: %w", err), "Failed to create HTTP client")
@@ -69,11 +98,52 @@ func (d defaultHTTPClientProvider) NewDefaultClient() (HTTPClient, error) {
 }
 
 func (d defaultHTTPClientProvider) NewClient(clientConfig *RunnerHttpClientConfig) (HTTPClient, error) {
+	if d.sameOriginRedirectsOnly && !clientConfig.SameOriginRedirectsOnly {
+		withRedirectPolicy := *clientConfig
+		withRedirectPolicy.SameOriginRedirectsOnly = true
+		clientConfig = &withRedirectPolicy
+	}
 	client, err := NewRunnerHttpClient(clientConfig)
 	if err != nil {
 		return nil, util.DefaultActionErrorWithDisplayError(fmt.Errorf("error creating HTTP client: %w", err), "Failed to create HTTP client")
 	}
+	if clientConfig.DisableRedirects {
+		client.Transport = hideLocationTransport{inner: client.Transport}
+		return noRedirectClient{inner: d.wrapClient(client)}, nil
+	}
 	return d.wrapClient(client), nil
+}
+
+type hiddenLocationKey struct{}
+
+// noRedirectClient hides Location from http.Client, which fails on one it can't parse.
+type noRedirectClient struct {
+	inner HTTPClient
+}
+
+func (c noRedirectClient) Do(req *http.Request) (*http.Response, error) {
+	var location []string
+	resp, err := c.inner.Do(req.WithContext(context.WithValue(req.Context(), hiddenLocationKey{}, &location)))
+	if resp != nil && location != nil {
+		resp.Header["Location"] = location
+	}
+	return resp, err
+}
+
+type hideLocationTransport struct {
+	inner http.RoundTripper
+}
+
+func (t hideLocationTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.inner.RoundTrip(req)
+	location, ok := req.Context().Value(hiddenLocationKey{}).(*[]string)
+	if ok && resp != nil {
+		if values, found := resp.Header["Location"]; found {
+			*location = values
+			delete(resp.Header, "Location")
+		}
+	}
+	return resp, err
 }
 
 // urlAllowlistClient wraps an HTTPClient to enforce the URL allowlist before making requests.
@@ -87,4 +157,22 @@ func (c *urlAllowlistClient) Do(req *http.Request) (*http.Response, error) {
 		return nil, util.DefaultActionError(errors.New("request url is not allowed by runner policy: check your configuration file"))
 	}
 	return c.inner.Do(req)
+}
+
+// domainAllowlistTransport checks every request, including each redirect, against
+// the domain allowlist.
+type domainAllowlistTransport struct {
+	inner  http.RoundTripper
+	config *config.Config
+}
+
+func (t *domainAllowlistTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if host := req.URL.Hostname(); !t.config.IsDomainAllowed(host) {
+		// http.RoundTripper must close the request body, even on error.
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, fmt.Errorf("domain %q is not allowed by %s", host, par.DomainAllowlist)
+	}
+	return t.inner.RoundTrip(req)
 }

@@ -1,0 +1,8 @@
+processors:
+  cumulative_to_delta/dd-autoconfigured:
+service:
+  pipelines:
+    metrics:
+      receivers: [otlp]
+      processors: [cumulative_to_delta/dd-autoconfigured]
+      exporters: [otlphttp, debug]
