@@ -667,6 +667,10 @@ func (suite *KubeletTestSuite) TestInitHttpThenHttps() {
 		ResetGlobalKubeUtil()
 	}()
 
+	defaultDelay := httpsRetryInitialDelay
+	httpsRetryInitialDelay = time.Millisecond
+	suite.T().Cleanup(func() { httpsRetryInitialDelay = defaultDelay })
+
 	mockConfig := configmock.New(suite.T())
 
 	// with Http only at first then with Https
@@ -701,9 +705,8 @@ func (suite *KubeletTestSuite) TestInitHttpThenHttps() {
 	require.Equal(suite.T(), kubeletPort, parsedHTTPPort)
 
 	suite.Eventually(func() bool {
-		return time.Until(ku.httpsRetry.NextRetry()) <= 0
-	}, 20*time.Second, 1*time.Second)
-	time.Sleep(time.Until(ku.httpsRetry.NextRetry()) + (1 * time.Second))
+		return time.Now().After(ku.httpsRetry.NextRetry())
+	}, 5*time.Second, time.Millisecond)
 
 	// enable Https in configuration
 	mockConfig.SetInTest("kubernetes_https_kubelet_port", kubeletSecurePort)
