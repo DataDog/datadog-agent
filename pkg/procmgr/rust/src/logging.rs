@@ -92,13 +92,10 @@ const DEFAULT_CONFIG_PATH: &str = "/opt/datadog-agent/etc/datadog.yaml";
 #[cfg(all(not(windows), not(target_os = "macos")))]
 const DEFAULT_CONFIG_PATH: &str = crate::env::AGENT_CONFIG_PATH;
 
-/// Returns the Linux log file path (`/var/log/datadog/dd-procmgr.log`, or `DD_PM_LOG_FILE`;
-/// empty disables it). Returns `None` on macOS.
+/// Returns the Unix log file path (`/var/log/datadog/dd-procmgr.log`, or `DD_PM_LOG_FILE`;
+/// empty disables it).
 #[cfg(not(windows))]
 pub fn unix_log_file() -> Option<PathBuf> {
-    if cfg!(target_os = "macos") {
-        return None;
-    }
     log_file_in(std::env::var_os("DD_PM_LOG_FILE").as_deref())
 }
 
@@ -797,16 +794,6 @@ mod tests {
             log_file_in(None),
             Some(PathBuf::from("/var/log/datadog/dd-procmgr.log"))
         );
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn macos_has_no_unix_log_file_even_with_dd_pm_log_file_set() {
-        let _env = config_gate::test_env_guard();
-        // SAFETY: the env guard is held, and it clears the name again on drop.
-        unsafe { std::env::set_var("DD_PM_LOG_FILE", "/tmp/pm.log") };
-
-        assert_eq!(unix_log_file(), None);
     }
 
     #[cfg(not(windows))]
