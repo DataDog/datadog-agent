@@ -1,9 +1,6 @@
 load("@//compliance/rules:purl.bzl", "purl_for_generic")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
-load("@protobuf//bazel:proto_library.bzl", "proto_library")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
-load("@rules_go//go:def.bzl", "go_library")
-load("@rules_go//proto:def.bzl", "go_proto_library")
 load("@rules_license//rules:license.bzl", "license")
 load("@rules_pkg//pkg:install.bzl", "pkg_install")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_files")
@@ -55,65 +52,6 @@ license(
         "@rules_license//licenses/spdx:OpenSSL",
     ],
     license_text = "@libdd_rc_aws_lc_license//file",
-)
-
-proto_library(
-    name = "signature_proto",
-    srcs = ["lib/rc-x509-proto/protos/rc/x509/signature/v1/signature.proto"],
-    strip_import_prefix = "/lib/rc-x509-proto/protos",
-)
-
-proto_library(
-    name = "magic_tunnel_proto",
-    srcs = ["lib/rc-x509-proto/protos/rc/x509/magic_tunnel/v1/protocol.proto"],
-    strip_import_prefix = "/lib/rc-x509-proto/protos",
-)
-
-proto_library(
-    name = "remote_config_proto",
-    srcs = ["lib/rc-x509-proto/protos/rc/x509/magic_tunnel/remote_config/v1/remote_config.proto"],
-    strip_import_prefix = "/lib/rc-x509-proto/protos",
-    deps = ["@protobuf//:timestamp_proto"],
-)
-
-proto_library(
-    name = "protocol_proto",
-    srcs = glob(["lib/rc-x509-proto/protos/rc/x509/protocol/v1/*.proto"]),
-    strip_import_prefix = "/lib/rc-x509-proto/protos",
-    deps = [
-        ":magic_tunnel_proto",
-        ":signature_proto",
-        "@protobuf//:any_proto",
-    ],
-)
-
-go_proto_library(
-    name = "signature_go_proto",
-    importpath = "github.com/DataDog/libdd-rc/ffi-hosts/go/rcproto/signature",
-    proto = ":signature_proto",
-)
-
-go_proto_library(
-    name = "magic_tunnel_go_proto",
-    importpath = "github.com/DataDog/libdd-rc/ffi-hosts/go/rcproto/magic_tunnel",
-    proto = ":magic_tunnel_proto",
-)
-
-go_proto_library(
-    name = "remote_config_go_proto",
-    importpath = "github.com/DataDog/libdd-rc/ffi-hosts/go/rcproto/magic_tunnel/remote_config",
-    proto = ":remote_config_proto",
-    visibility = ["//visibility:public"],
-)
-
-go_proto_library(
-    name = "protocol_go_proto",
-    importpath = "github.com/DataDog/libdd-rc/ffi-hosts/go/rcproto/protocol",
-    proto = ":protocol_proto",
-    deps = [
-        ":magic_tunnel_go_proto",
-        ":signature_go_proto",
-    ],
 )
 
 rust_static_library(
@@ -189,53 +127,4 @@ cc_library(
     }),
     visibility = ["//visibility:public"],
     deps = [":rc_x509_ffi"],
-)
-
-# The upstream cgo directives name the libraries to link, including system
-# libraries, but not their locations. Bazel supplies the header and Rust
-# archive through rc_x509_ffi_cc. ffi_fips.go is left out: it links the AWS-LC
-# FIPS library, which only the opt-in rcx509_fips tag uses, and this build uses
-# the non-FIPS backend.
-go_library(
-    name = "libddrcffi",
-    srcs = [
-        "ffi-hosts/go/internal/libddrcffi/cachebust.go",
-        "ffi-hosts/go/internal/libddrcffi/connection.go",
-        "ffi-hosts/go/internal/libddrcffi/context.go",
-        "ffi-hosts/go/internal/libddrcffi/doc.go",
-        "ffi-hosts/go/internal/libddrcffi/fakeconn.go",
-        "ffi-hosts/go/internal/libddrcffi/ffi.go",
-        "ffi-hosts/go/internal/libddrcffi/invokepool.go",
-        "ffi-hosts/go/internal/libddrcffi/lifecycle.go",
-        "ffi-hosts/go/internal/libddrcffi/log_sink.go",
-        "ffi-hosts/go/internal/libddrcffi/log_sink_unix.go",
-        "ffi-hosts/go/internal/libddrcffi/log_sink_windows.go",
-        "ffi-hosts/go/internal/libddrcffi/pinnedhandle.go",
-        "ffi-hosts/go/internal/libddrcffi/registry.go",
-    ],
-    cdeps = [":rc_x509_ffi_cc"],
-    cgo = True,
-    importpath = "github.com/DataDog/libdd-rc/ffi-hosts/go/internal/libddrcffi",
-    visibility = ["//visibility:public"],
-    deps = [
-        ":magic_tunnel_go_proto",
-        ":protocol_go_proto",
-        "@org_golang_google_protobuf//proto",
-    ],
-)
-
-go_library(
-    name = "rcx509",
-    srcs = [
-        "ffi-hosts/go/rcx509/backoff.go",
-        "ffi-hosts/go/rcx509/client.go",
-        "ffi-hosts/go/rcx509/log_sink.go",
-        "ffi-hosts/go/rcx509/session.go",
-    ],
-    importpath = "github.com/DataDog/libdd-rc/ffi-hosts/go/rcx509",
-    visibility = ["//visibility:public"],
-    deps = [
-        ":libddrcffi",
-        "@com_github_coder_websocket//:websocket",
-    ],
 )

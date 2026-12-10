@@ -1,7 +1,5 @@
 load("@rules_go//go:def.bzl", "go_library")
 
-# gazelle:resolve go github.com/DataDog/libdd-rc/ffi-hosts/go/rcx509 @libdd_rc_source//:rcx509
-
 go_library(
     name = "fx",
     srcs = [
@@ -20,21 +18,21 @@ go_library(
             "//comp/core/log/def",
             "//comp/remote-config/rcx509client/def",
             "//comp/remote-config/rcx509client/impl",
-            "@libdd_rc_source//:rcx509",
+            "@com_github_datadog_libdd_rc_ffi_hosts_go//rcx509",
             "@org_uber_go_fx//:fx",
         ],
         "@platforms//os:linux": [
             "//comp/core/log/def",
             "//comp/remote-config/rcx509client/def",
             "//comp/remote-config/rcx509client/impl",
-            "@libdd_rc_source//:rcx509",
+            "@com_github_datadog_libdd_rc_ffi_hosts_go//rcx509",
             "@org_uber_go_fx//:fx",
         ],
         "@platforms//os:windows": [
             "//comp/core/log/def",
             "//comp/remote-config/rcx509client/def",
             "//comp/remote-config/rcx509client/impl",
-            "@libdd_rc_source//:rcx509",
+            "@com_github_datadog_libdd_rc_ffi_hosts_go//rcx509",
             "@org_uber_go_fx//:fx",
         ],
         "//conditions:default": [],

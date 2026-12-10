@@ -23,5 +23,5 @@ go_test(
         "@platforms//os:macos": ["-w"],
         "//conditions:default": [],
     }),
-    deps = ["@libdd_rc_source//:rcx509"],
+    deps = ["@com_github_datadog_libdd_rc_ffi_hosts_go//rcx509"],
 )

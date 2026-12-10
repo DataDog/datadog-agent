@@ -1,0 +1,15 @@
+--- a/internal/libddrcffi/BUILD.bazel
++++ b/internal/libddrcffi/BUILD.bazel
+@@ -18,10 +18,9 @@
+         "pinnedhandle.go",
+         "registry.go",
+     ],
++    cdeps = ["@libdd_rc_source//:rc_x509_ffi_cc"],  # keep
+     cgo = True,
+-    clinkopts = [
+-        "-lrc_x509_ffi",
+-    ] + select({
++    clinkopts = select({
+         "@io_bazel_rules_go//go/platform:android": [
+             "-lpthread -ldl -lm",
+         ],
