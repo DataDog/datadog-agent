@@ -240,9 +240,10 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
     if (!classification_ctx) {
         return;
     }
+    // The TLS tail calls share one call site: each inlined site costs program size.
+    __u32 tls_prog = CLASSIFICATION_TLS_HELLO_CONTINUATION_PROG;
     if (continues_tls_hello) {
-        bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_HELLO_CONTINUATION_PROG);
-        return;
+        goto tls_tail_call;
     }
 
     // Load information that will be later on used to route tail-calls
@@ -289,12 +290,9 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
             __u32 offset = classification_ctx->skb_info.data_off + sizeof(tls_record_header_t);
             __u32 data_end = classification_ctx->skb_info.data_end;
             // is_tls accepts a handshake record only if it starts with a ClientHello or a ServerHello
-            if (is_tls_handshake_client_hello(skb, offset, data_end)) {
-                bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_CLIENT_PROG);
-            } else {
-                bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_SERVER_PROG);
-            }
-            return;
+            tls_prog = is_tls_handshake_client_hello(skb, offset, data_end) ? CLASSIFICATION_TLS_CLIENT_PROG :
+                                                                               CLASSIFICATION_TLS_SERVER_PROG;
+            goto tls_tail_call;
         }
         return;
     }
@@ -340,6 +338,10 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
 
  next_program:
     classification_next_program(skb, classification_ctx);
+    return;
+
+ tls_tail_call:
+    bpf_tail_call_compat(skb, &classification_progs, tls_prog);
 }
 
 // A ClientHello with a post-quantum key share is often longer than a segment. When its extensions continue in the
