@@ -248,15 +248,21 @@ func (s *procmgrAIODockerSuite) TestCoreAgentInheritsCustomPATH() {
 	image := s.agentImage(s.T())
 	name := fmt.Sprintf("aio-custom-path-%d", time.Now().UnixNano())
 	t := s.T()
-	// --pid=host matches the main container, so the PID that describe reports is visible to docker exec.
+	// DD_HOSTNAME is required so agent run does not exit immediately when neither
+	// /var/run/docker.sock nor EC2 IMDS is reachable from the bridge container.
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker create --pid=host --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e PATH=%s %s",
+		"docker create --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=aio-custom-path-e2e -e PATH=%s %s",
 		shSingleQuote(name),
 		shSingleQuote(aioThrowawayAPIKey),
 		shSingleQuote(customPath),
 		shSingleQuote(image),
 	))
 	t.Cleanup(func() {
+		if t.Failed() {
+			if logs, err := s.Env().RemoteHost.Execute("docker logs --tail 200 " + shSingleQuote(name) + " 2>&1"); err == nil {
+				t.Logf("logs for %s:\n%s", name, logs)
+			}
+		}
 		s.Env().RemoteHost.MustExecuteOn(t, "docker rm -fv "+shSingleQuote(name))
 	})
 	s.Env().RemoteHost.MustExecute("docker start " + shSingleQuote(name))
