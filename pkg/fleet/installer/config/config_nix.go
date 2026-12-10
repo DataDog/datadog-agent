@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"syscall"
 
+	installerErrors "github.com/DataDog/datadog-agent/pkg/fleet/installer/errors"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/file"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/paths"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/symlink"
@@ -32,6 +33,8 @@ const (
 // exchangeDirectories swaps two directories in one step. It is a variable so tests can force the
 // fallback path.
 var exchangeDirectories = exchangeDirectoriesImpl
+
+var isMountPoint = isMountPointImpl
 
 // GetState returns the state of the directories.
 func (d *Directories) GetState() (State, error) {
@@ -59,6 +62,14 @@ func (d *Directories) GetState() (State, error) {
 
 // WriteExperiment writes the experiment to the directories.
 func (d *Directories) WriteExperiment(ctx context.Context, operations Operations) error {
+	// The promote renames the stable directory, which the kernel refuses for a mount point. Refuse
+	// before the Agent restarts on an experiment that could never be promoted.
+	if mounted, err := isMountPoint(d.StablePath); err == nil && mounted {
+		return installerErrors.Wrap(
+			installerErrors.ErrFilesystemIssue,
+			fmt.Errorf("%s is a mount point: remote configuration changes need it to be a regular directory", d.StablePath),
+		)
+	}
 	err := paths.RemoveAll(ctx, d.ExperimentPath)
 	if err != nil {
 		return err
@@ -212,6 +223,18 @@ func checkCopy(sourcePath, targetPath string) error {
 		}
 		return dst.Chtimes(rel, sourceInfo.ModTime(), sourceInfo.ModTime())
 	})
+}
+
+func isOnOtherDevice(path string) (bool, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return false, err
+	}
+	parentInfo, err := os.Lstat(filepath.Dir(path))
+	if err != nil {
+		return false, err
+	}
+	return info.Sys().(*syscall.Stat_t).Dev != parentInfo.Sys().(*syscall.Stat_t).Dev, nil
 }
 
 func isSameFile(file1, file2 string) bool {

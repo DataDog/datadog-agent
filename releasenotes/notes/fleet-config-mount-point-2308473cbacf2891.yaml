@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    On Linux and macOS, a Fleet Automation configuration change now fails
+    when it starts if the Agent configuration directory, such as
+    ``/etc/datadog-agent``, is a mount point. Before, the Agent ran the new
+    configuration for up to 50 minutes, then the promotion failed with
+    ``device or resource busy`` and the host rolled back to its previous
+    configuration, on every attempt.

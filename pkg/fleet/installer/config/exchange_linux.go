@@ -21,3 +21,14 @@ func exchangeDirectoriesImpl(a, b string) error {
 	}
 	return err
 }
+
+// isMountPointImpl also detects a bind mount of a directory of the same filesystem, which
+// statx reports from Linux 5.8.
+func isMountPointImpl(path string) (bool, error) {
+	var stx unix.Statx_t
+	err := unix.Statx(unix.AT_FDCWD, path, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_TYPE, &stx)
+	if err == nil && stx.Attributes_mask&unix.STATX_ATTR_MOUNT_ROOT != 0 {
+		return stx.Attributes&unix.STATX_ATTR_MOUNT_ROOT != 0, nil
+	}
+	return isOnOtherDevice(path)
+}
