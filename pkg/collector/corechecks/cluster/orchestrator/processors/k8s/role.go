@@ -25,7 +25,6 @@ func NewRoleHandlers(tagger tagger.Component) *RoleHandlers {
 		Extract: k8sTransformers.ExtractRole,
 		Tags:    func(m *model.Role) *[]string { return &m.Tags },
 		YAML:    func(m *model.Role) *[]byte { return &m.Yaml },
-		Entity:  common.MetadataEntity[*rbacv1.Role],
 		Message: func(h common.MessageHeader, models []*model.Role) model.MessageBody {
 			return &model.CollectorRole{
 				ClusterName:  h.ClusterName,

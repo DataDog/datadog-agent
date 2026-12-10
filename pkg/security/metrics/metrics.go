@@ -86,6 +86,9 @@ var (
 	// MetricDentryERPCResolutionTimeUs is the counter of eRPC average erpc dentry resolution time in a given instant, in microseconds
 	// Tags: -
 	MetricDentryERPCResolutionTimeUs = newRuntimeMetric(".dentry_resolver.erpc_avg_resolution_time_usec")
+	// MetricDentryMapKeyMismatch is the counter of userspace pathnames map lookups rejected due to a recycled LRU slot key mismatch
+	// Tags: -
+	MetricDentryMapKeyMismatch = newRuntimeMetric(".dentry_resolver.map_key_mismatch")
 
 	// DNS Resolver metrics
 
@@ -385,7 +388,8 @@ var (
 	// MetricSBOMResolverSBOMCacheMiss is the name of the metric used to report the number of SBOMs that weren't in cache
 	// Tags: -
 	MetricSBOMResolverSBOMCacheMiss = newRuntimeMetric(".sbom_resolver.sbom_cache.miss")
-	// MetricSBOMResolverEnrichedSBOMForwarded is the name of the metric used to report the number of enriched SBOMs forwarded to the core agent
+	// MetricSBOMResolverEnrichedSBOMForwarded is the name of the metric used to report the number of enriched SBOMs sent to the core agent,
+	// and to a command that collects workloads, such as agent check, while it runs
 	// Tags: -
 	MetricSBOMResolverEnrichedSBOMForwarded = newRuntimeMetric(".sbom_resolver.enriched_sbom_forwarded")
 	// MetricSBOMResolverEnrichedSBOMForwardDropped is the name of the metric used to report the number of enriched SBOMs dropped instead of being forwarded to the core agent

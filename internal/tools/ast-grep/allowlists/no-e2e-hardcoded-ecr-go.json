@@ -1,0 +1,5 @@
+{
+  "test/new-e2e/tests/cws/fargate_test.go": 2,
+  "test/new-e2e/tests/fips-compliance/cluster_agent_fips_test.go": 1,
+  "test/new-e2e/tests/fips-compliance/registry_test.go": 2
+}

@@ -3,11 +3,15 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "impl",
-    srcs = ["privateactionrunner.go"],
+    srcs = [
+        "encryption_key.go",
+        "privateactionrunner.go",
+    ],
     importpath = "github.com/DataDog/datadog-agent/comp/privateactionrunner/impl",
     visibility = ["//visibility:public"],
     deps = [
         "//comp/core/config",
+        "//comp/core/delegatedauth/common",
         "//comp/core/delegatedauth/def",
         "//comp/core/hostname",
         "//comp/core/hostname/hostnameinterface/def",
@@ -28,6 +32,7 @@ go_library(
         "//pkg/fleet/installer/telemetry",
         "//pkg/privateactionrunner",
         "//pkg/privateactionrunner/adapters/config",
+        "//pkg/privateactionrunner/adapters/constants",
         "//pkg/privateactionrunner/adapters/parversion",
         "//pkg/privateactionrunner/adapters/rcclient",
         "//pkg/privateactionrunner/autoconnections",
@@ -35,6 +40,7 @@ go_library(
         "//pkg/privateactionrunner/enrollment",
         "//pkg/privateactionrunner/executor",
         "//pkg/privateactionrunner/libs/encryptioncontext",
+        "//pkg/privateactionrunner/libs/runnerkey",
         "//pkg/privateactionrunner/observability",
         "//pkg/privateactionrunner/opms",
         "//pkg/privateactionrunner/runners",
@@ -42,6 +48,7 @@ go_library(
         "//pkg/privateactionrunner/util",
         "//pkg/util/flavor",
         "//pkg/util/http",
+        "@com_github_cenkalti_backoff_v7//:backoff",
         "@com_github_datadog_datadog_go_v5//statsd",
         "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//credentials",
@@ -51,6 +58,7 @@ go_library(
 dd_agent_go_test(
     name = "impl_test",
     srcs = [
+        "encryption_key_test.go",
         "executor_config_test.go",
         "executor_telemetry_test.go",
         "executor_telemetry_unix_test.go",
@@ -84,6 +92,7 @@ dd_agent_go_test(
         "//pkg/privateactionrunner/enrollment",
         "//pkg/privateactionrunner/executor",
         "//pkg/privateactionrunner/libs/par",
+        "//pkg/privateactionrunner/libs/runnerkey",
         "//pkg/privateactionrunner/observability",
         "//pkg/privateactionrunner/opms",
         "//pkg/privateactionrunner/opms/testing",
@@ -92,6 +101,7 @@ dd_agent_go_test(
         "//pkg/privateactionrunner/util",
         "//pkg/util/cache",
         "//pkg/util/flavor",
+        "@com_github_cenkalti_backoff_v7//:backoff",
         "@com_github_datadog_datadog_go_v5//statsd",
         "@com_github_datadog_jsonapi//:jsonapi",
         "@com_github_stretchr_testify//assert",

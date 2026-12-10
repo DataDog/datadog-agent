@@ -8,6 +8,9 @@
 package sk
 
 import (
+	"fmt"
+
+	ddbtf "github.com/DataDog/datadog-agent/pkg/ebpf/btf"
 	"github.com/DataDog/datadog-agent/pkg/network/config"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/util"
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
@@ -90,10 +93,20 @@ func enabledPrograms(c *config.Config) (map[string]struct{}, error) {
 		enableProgram(enabled, "tcp_send_probe0_entry")
 		enableProgram(enabled, "tcp_sockops")
 
-		if kv >= kernel.VersionCode(6, 10, 0) {
-			enableProgram(enabled, "inet_csk_accept_exit")
-		} else {
+		// The 6.10 inet_csk_accept signature was backported to older kernels, so the BTF decides,
+		// not the version. Lookup failures return ErrorUnsupported so the caller falls back to the
+		// fentry or kprobe tracer rather than failing to load any tracer at all.
+		n, err := inetCskAcceptArgCount()
+		if err != nil {
+			return nil, fmt.Errorf("%w: could not determine inet_csk_accept signature: %w", ErrorUnsupported, err)
+		}
+		switch n {
+		case 4: // inet_csk_accept(sk, flags, err, kern), pre-6.10
 			enableProgram(enabled, "inet_csk_accept_exit_pre_6_10_0")
+		case 2: // inet_csk_accept(sk, arg)
+			enableProgram(enabled, "inet_csk_accept_exit")
+		default:
+			return nil, fmt.Errorf("%w: no fexit variant for inet_csk_accept with %d parameters", ErrorUnsupported, n)
 		}
 	}
 
@@ -123,4 +136,16 @@ func enabledPrograms(c *config.Config) (map[string]struct{}, error) {
 		enableProgram(enabled, "udp_sendpage_exit")
 	}
 	return enabled, nil
+}
+
+// inetCskAcceptArgCount returns the parameter count of the kernel's inet_csk_accept from the
+// running kernel's BTF, which the fexit program is attached to and verified against. The 6.10
+// signature was backported to older kernels (RHEL 9.6 has it on 5.14), so the kernel version
+// can't decide. It is a var for mocking in tests.
+var inetCskAcceptArgCount = func() (int, error) {
+	spec, err := ddbtf.GetKernelSpec()
+	if err != nil {
+		return 0, err
+	}
+	return ddbtf.GetKernelFuncArgCount(spec, "inet_csk_accept")
 }
