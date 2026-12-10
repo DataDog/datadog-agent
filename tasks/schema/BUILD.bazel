@@ -2,6 +2,12 @@ load("@rules_python//python:py_binary.bzl", "py_binary")
 
 package(default_visibility = ["//visibility:private"])
 
+# Read by //pkg/util/scrubber:scrubber_test, which checks that it lists the key patterns of the scrubber.
+exports_files(
+    ["sensitive_keys.yaml"],
+    visibility = ["//pkg/util/scrubber:__pkg__"],
+)
+
 # Used by //pkg/config/schema:merged_core_schema to inline the per-section
 # sub-files referenced by core_schema.yaml's $refs.
 py_binary(

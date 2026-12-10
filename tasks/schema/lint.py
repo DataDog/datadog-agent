@@ -944,6 +944,540 @@ def check_formats(path, schema):
 
 
 # ---------------------------------------------------------------------------
+# Checks reporting findings: each returns a list of (node_path, message).
+#
+# Their exception lists, in lint_exceptions.yaml, hold the dotted paths of the existing violations. They apply to
+# both schemas, so `lint` checks them once every schema is linted: an entry that no longer matches a violation is
+# an error, so that the lists only shrink.
+# ---------------------------------------------------------------------------
+
+# The keywords of JSON Schema draft 2020-12, the draft the schemas declare: core, applicator, unevaluated,
+# validation, meta-data, format-annotation and content vocabularies.
+# https://json-schema.org/draft/2020-12/json-schema-core and https://json-schema.org/draft/2020-12/json-schema-validation
+JSON_SCHEMA_KEYWORDS = frozenset(
+    {
+        # core
+        "$schema",
+        "$id",
+        "$ref",
+        "$anchor",
+        "$dynamicRef",
+        "$dynamicAnchor",
+        "$vocabulary",
+        "$comment",
+        "$defs",
+        # applicator
+        "prefixItems",
+        "items",
+        "contains",
+        "additionalProperties",
+        "properties",
+        "patternProperties",
+        "dependentSchemas",
+        "propertyNames",
+        "if",
+        "then",
+        "else",
+        "allOf",
+        "anyOf",
+        "oneOf",
+        "not",
+        # unevaluated
+        "unevaluatedItems",
+        "unevaluatedProperties",
+        # validation
+        "type",
+        "const",
+        "enum",
+        "multipleOf",
+        "maximum",
+        "exclusiveMaximum",
+        "minimum",
+        "exclusiveMinimum",
+        "maxLength",
+        "minLength",
+        "pattern",
+        "maxItems",
+        "minItems",
+        "uniqueItems",
+        "maxContains",
+        "minContains",
+        "maxProperties",
+        "minProperties",
+        "required",
+        "dependentRequired",
+        # meta-data
+        "title",
+        "description",
+        "default",
+        "deprecated",
+        "readOnly",
+        "writeOnly",
+        "examples",
+        # format-annotation
+        "format",
+        # content
+        "contentEncoding",
+        "contentMediaType",
+        "contentSchema",
+    }
+)
+
+# The Agent extensions, documented in doc/reference/agent-schema/keywords.md. They are only valid on the schema
+# nodes (settings and sections), not in the schema of a setting's value.
+AGENT_KEYWORDS = frozenset(
+    {
+        "node_type",
+        "platform_default",
+        "visibility",
+        "sensitive",
+        "env_vars",
+        "env_parser",
+        "renamed_from",
+        "tags",
+        "banner",
+        "comment",
+        "example",
+    }
+)
+
+# Keywords whose value is a schema, a mapping of names to schemas, or a list of schemas.
+_SCHEMA_VALUED_KEYWORDS = frozenset(
+    {
+        "items",
+        "contains",
+        "additionalProperties",
+        "propertyNames",
+        "if",
+        "then",
+        "else",
+        "not",
+        "unevaluatedItems",
+        "unevaluatedProperties",
+        "contentSchema",
+    }
+)
+_SCHEMA_MAP_KEYWORDS = frozenset({"properties", "patternProperties", "dependentSchemas", "$defs"})
+_SCHEMA_LIST_KEYWORDS = frozenset({"prefixItems", "allOf", "anyOf", "oneOf"})
+
+
+def _value_sub_schemas(schema, location):
+    """Yield (location, sub_schema) for every sub-schema of a value *schema*, recursively."""
+    for key, value in schema.items():
+        subs = []
+        if key in _SCHEMA_VALUED_KEYWORDS:
+            subs = [(f"{location}.{key}", value)]
+        elif key in _SCHEMA_MAP_KEYWORDS and isinstance(value, dict):
+            subs = [(f"{location}.{key}.{name}", sub) for name, sub in value.items()]
+        elif key in _SCHEMA_LIST_KEYWORDS and isinstance(value, list):
+            subs = [(f"{location}.{key}[{i}]", sub) for i, sub in enumerate(value)]
+        for sub_location, sub in subs:
+            if isinstance(sub, dict):
+                yield sub_location, sub
+                yield from _value_sub_schemas(sub, sub_location)
+
+
+def check_unknown_keywords(schema):
+    """
+    Check that every node only uses JSON Schema keywords and Agent extensions, and that the schema of a setting's
+    value only uses JSON Schema keywords. A misspelled keyword is otherwise ignored: 'visiblity: public' leaves the
+    setting hidden.
+    """
+    findings = []
+    for key in schema:
+        if key not in JSON_SCHEMA_KEYWORDS:
+            findings.append(("<root>", f"Unknown keyword '{key}' at the root of the schema."))
+    for node_path, node in walk_nodes(schema):
+        for key in node:
+            if key not in JSON_SCHEMA_KEYWORDS and key not in AGENT_KEYWORDS:
+                findings.append(
+                    (
+                        node_path,
+                        f"Unknown keyword '{key}'. Fix: check its spelling. The supported keywords are listed in "
+                        f"doc/reference/agent-schema/keywords.md.",
+                    )
+                )
+        if node.get("node_type") == "section":
+            continue
+        for location, sub in _value_sub_schemas(node, node_path):
+            for key in sub:
+                if key not in JSON_SCHEMA_KEYWORDS:
+                    findings.append(
+                        (
+                            node_path,
+                            f"Unknown keyword '{key}' in the schema of the value, at '{location}'. Only JSON Schema "
+                            f"keywords are valid there: Agent extensions like 'comment' or 'visibility' go on the "
+                            f"setting itself.",
+                        )
+                    )
+    return findings
+
+
+# Internal tools that public descriptions, shipped in the config examples, must not link to.
+INTERNAL_REFERENCES = {
+    "Jira or Confluence": re.compile(r"\batlassian\.net\b", re.IGNORECASE),
+    "Slack": re.compile(r"\bslack\.com\b", re.IGNORECASE),
+    "GitLab": re.compile(r"\bgitlab\.ddbuild\.io\b", re.IGNORECASE),
+    "Google Docs": re.compile(r"\bdocs\.google\.com\b", re.IGNORECASE),
+    "the staging site": re.compile(r"\bdatad0g\.com\b", re.IGNORECASE),
+    "the private ddoghq GitHub organization": re.compile(r"\bgithub\.com/ddoghq\b", re.IGNORECASE),
+}
+
+
+def check_no_internal_references(schema):
+    """Check that public descriptions don't link to internal tools: users can't open them."""
+    findings = []
+    for node_path, node in walk_nodes(schema):
+        description = node.get("description")
+        if node.get("visibility") != "public" or not isinstance(description, str):
+            continue
+        for tool, pattern in INTERNAL_REFERENCES.items():
+            if pattern.search(description):
+                findings.append(
+                    (
+                        node_path,
+                        f"The description links to {tool}. Public descriptions are shipped in the config examples, "
+                        f"and users can't open internal tools. Fix: link to public documentation "
+                        f"(docs.datadoghq.com), or move the internal reference to 'comment'.",
+                    )
+                )
+    return findings
+
+
+# Env vars that several settings read on purpose: the same value configures each of them.
+SHARED_ENV_VARS = frozenset({"DD_API_KEY", "DD_ENV", "DD_SITE", "DD_APP_KEY", "DD_URL", "DD_DD_URL"})
+
+
+def default_env_var(node_path):
+    """Return the env var of a setting without 'env_vars': DD_ and its path in upper case, dots as underscores."""
+    return "DD_" + node_path.upper().replace(".", "_")
+
+
+def check_env_var_collisions(schema):
+    """
+    Check that an env var listed in 'env_vars' isn't read by another setting, through its own 'env_vars' or as its
+    default env var. Setting it would configure both settings.
+    """
+    readers = {}
+    for node_path, node in walk_nodes(schema):
+        # A 'no-env' setting reads no env var.
+        if node.get("node_type") != "setting" or "no-env" in get_tags(node):
+            continue
+        env_vars = node.get("env_vars")
+        for env_var in env_vars if isinstance(env_vars, list) else [default_env_var(node_path)]:
+            readers.setdefault(env_var, []).append(node_path)
+    findings = []
+    for node_path, node in walk_nodes(schema):
+        env_vars = node.get("env_vars")
+        if node.get("node_type") != "setting" or not isinstance(env_vars, list):
+            continue
+        for env_var in sorted({e for e in env_vars if env_vars.count(e) > 1}):
+            findings.append((node_path, f"Env var '{env_var}' is listed more than once. Fix: remove the duplicate."))
+        for env_var in dict.fromkeys(env_vars):
+            others = [other for other in readers.get(env_var, []) if other != node_path]
+            if others and env_var not in SHARED_ENV_VARS:
+                findings.append(
+                    (
+                        node_path,
+                        f"Env var '{env_var}' is also read by {', '.join(others)}: setting it configures every one "
+                        f"of them. Fix: give this setting its own env var.",
+                    )
+                )
+    return findings
+
+
+# The environments an Agent resolves 'platform_default' in: its OS (runtime.GOOS, 'freebsd' standing for any OS
+# without a key), and whether it runs in a container or on ECS Fargate.
+_PLATFORM_ENVIRONMENTS = [
+    (goos, container, fargate)
+    for goos in ("linux", "windows", "darwin", "aix", "freebsd")
+    for container, fargate in ((False, False), (True, False), (True, True))
+]
+
+
+def resolve_platform_default(platform_default, goos, container, fargate):
+    """Return the default of *platform_default* in an environment, like GetPlatformDefault in pkg/config/env."""
+    keys = (["fargate"] if fargate else []) + (["container"] if container else []) + [goos, "other"]
+    return next((platform_default[key] for key in keys if key in platform_default), None)
+
+
+def check_platform_default_redundant(schema):
+    """
+    Check that every 'platform_default' entry changes the default somewhere: an entry is redundant when the
+    Agent resolves the same default in every environment without it. The Agent tries 'fargate' (on ECS Fargate),
+    then 'container' (in a container), then its OS, then 'other'.
+    """
+    findings = []
+    for node_path, node in walk_nodes(schema):
+        platform_default = node.get("platform_default")
+        if not isinstance(platform_default, dict):
+            continue
+        for platform in platform_default:
+            without = {k: v for k, v in platform_default.items() if k != platform}
+            # The OS keys can't be dropped when there is no 'other': every OS must have a default.
+            if platform in REQUIRED_PLATFORM_KEYS_WITHOUT_OTHER and "other" not in without:
+                continue
+            if platform == "other":
+                continue
+            if all(
+                resolve_platform_default(platform_default, *env) == resolve_platform_default(without, *env)
+                for env in _PLATFORM_ENVIRONMENTS
+            ):
+                findings.append(
+                    (
+                        node_path,
+                        f"'platform_default.{platform}' doesn't change the default: without it, the Agent resolves "
+                        f"the same value everywhere. Fix: remove the '{platform}' entry.",
+                    )
+                )
+    return findings
+
+
+def check_no_example_on_booleans(schema):
+    """Check that boolean settings have no 'example': the config examples already show their only two values."""
+    return [
+        (
+            node_path,
+            "Boolean setting has an 'example'. Fix: remove it, the config example already shows the default "
+            "value, and the only other one is obvious.",
+        )
+        for node_path, node in walk_nodes(schema)
+        if node.get("node_type") == "setting" and node.get("type") == "boolean" and "example" in node
+    ]
+
+
+_OBJECT_SHAPE_KEYWORDS = ("properties", "additionalProperties", "patternProperties", "unevaluatedProperties")
+
+
+def check_object_shape(schema):
+    """
+    Check that an object setting, or the objects of an array setting, declare their keys ('properties',
+    'patternProperties') or the schema of their values ('additionalProperties'). Without them, no value is
+    validated.
+    """
+    findings = []
+    for node_path, node in walk_nodes(schema):
+        if node.get("node_type") != "setting":
+            continue
+        value, what = node, "The object"
+        if node.get("type") == "array" and isinstance(node.get("items"), dict):
+            value, what = node["items"], "The array item schema"
+        if value.get("type") == "object" and not any(k in value for k in _OBJECT_SHAPE_KEYWORDS):
+            findings.append(
+                (
+                    node_path,
+                    f"{what} declares no schema, so values aren't validated. Fix: list their keys in "
+                    f"'properties', or set the schema of their values in 'additionalProperties'.",
+                )
+            )
+    return findings
+
+
+LEGACY_ENV_PARSERS = frozenset(
+    {
+        "comma_and_space_separated",
+        "traces_span",
+        "csv_comma_separated",
+        "comma_then_space_separated",
+        "json_list_or_comma_separated",
+        "json_list_or_space_separated",
+    }
+)
+
+
+def check_no_env_tag(schema):
+    """Check that no node uses the legacy 'no-env' tag: every setting must be configurable from the environment."""
+    return [
+        (
+            node_path,
+            "The 'no-env' tag is legacy: every setting must be configurable through an env var. Fix: remove the tag.",
+        )
+        for node_path, node in walk_nodes(schema)
+        if "no-env" in get_tags(node)
+    ]
+
+
+def check_legacy_env_parser(schema):
+    """Check that no setting uses a legacy 'env_parser'."""
+    return [
+        (
+            node_path,
+            f"'env_parser: {node['env_parser']}' is a legacy parser. Fix: use 'comma_separated', 'space_separated' "
+            f"or 'json'.",
+        )
+        for node_path, node in walk_nodes(schema)
+        if node.get("env_parser") in LEGACY_ENV_PARSERS
+    ]
+
+
+SENSITIVE_KEYS_FILE = os.path.join(os.path.dirname(__file__), "sensitive_keys.yaml")
+
+
+def load_sensitive_key_patterns(path=SENSITIVE_KEYS_FILE):
+    """Return the compiled key patterns of the scrubber, from sensitive_keys.yaml."""
+    with open(path) as f:
+        patterns = yaml.safe_load(f)
+    if not isinstance(patterns, list) or not patterns:
+        raise ValueError(f"{path} must hold a non-empty list of patterns")
+    return [re.compile(pattern) for pattern in patterns]
+
+
+def check_sensitive_names(schema, patterns=None):
+    """
+    Check that the settings whose name matches a key pattern of the scrubber are 'sensitive: true': the flare
+    scrubs their value, so Fleet Automation must hide it too.
+    """
+    patterns = load_sensitive_key_patterns() if patterns is None else patterns
+    findings = []
+    for node_path, node in walk_nodes(schema):
+        if node.get("node_type") != "setting" or node.get("sensitive") is True:
+            continue
+        name = node_path.split(".")[-1].lower()
+        pattern = next((p for p in patterns if p.search(name)), None)
+        if pattern:
+            findings.append(
+                (
+                    node_path,
+                    f"The name matches the scrubber's pattern '{pattern.pattern}', so flares hide its value, but the "
+                    f"setting isn't 'sensitive: true'. Fix: add 'sensitive: true'.",
+                )
+            )
+    return findings
+
+
+NEGATIVE_BOOLEAN_RE = re.compile(r"^(disable|disabled|no|not|dont|skip)_")
+
+
+def check_negative_booleans(schema):
+    """Check that boolean settings are phrased positively: 'disable_x: false' is a double negation."""
+    return [
+        (
+            node_path,
+            "Boolean setting phrased negatively. Fix: name it after what 'true' enables, e.g. 'x_enabled' rather "
+            "than 'disable_x'.",
+        )
+        for node_path, node in walk_nodes(schema)
+        if node.get("node_type") == "setting"
+        and node.get("type") == "boolean"
+        and NEGATIVE_BOOLEAN_RE.match(node_path.split(".")[-1])
+    ]
+
+
+# A unit at the end of a setting name.
+_UNIT_SUFFIX = r"_(ns|us|ms|s|sec|secs|seconds?|millis|milliseconds?|minutes?|min|hours?|h|days?)"
+_UNIT_NAME_RE = re.compile(_UNIT_SUFFIX + "$")
+
+# Setting names holding a duration, optionally followed by its unit: 'timeout', 'flush_interval', 'ttl_seconds'.
+DURATION_NAME_RE = re.compile(
+    r"(^|_)(timeout|interval|period|delay|ttl|duration|wait|frequency|age|expiration)(" + _UNIT_SUFFIX + ")?$"
+)
+
+# A value Go's time.ParseDuration accepts, other than a bare 0.
+_GO_DURATION_RE = re.compile(r"^[-+]?((\d+(\.\d*)?|\.\d+)(ns|us|µs|ms|s|m|h))+$")
+
+
+def check_string_durations(schema):
+    """Check that string settings holding a duration, by their name or default, use 'format: duration'."""
+    findings = []
+    for node_path, node in walk_nodes(schema):
+        if node.get("node_type") != "setting" or node.get("type") != "string" or node.get("format") == "duration":
+            continue
+        defaults = [node.get("default")] + list((node.get("platform_default") or {}).values())
+        if DURATION_NAME_RE.search(node_path.split(".")[-1]) or any(
+            isinstance(d, str) and _GO_DURATION_RE.match(d) for d in defaults
+        ):
+            findings.append(
+                (
+                    node_path,
+                    "String setting holding a duration without 'format: duration'. Fix: add 'format: duration', "
+                    "so its values are validated and its default is generated as a time.Duration.",
+                )
+            )
+    return findings
+
+
+# A unit written in a description or comment. 'us' isn't accepted as a word: it is also a pronoun.
+_UNIT_TEXT_RE = re.compile(
+    r"\b(nanoseconds?|microseconds?|milliseconds?|seconds?|minutes?|hours?|days?|ns|ms)\b|µs", re.I
+)
+
+
+def check_duration_units(schema):
+    """Check that a number setting holding a duration gives its unit in its name, description or comment."""
+    findings = []
+    for node_path, node in walk_nodes(schema):
+        name = node_path.split(".")[-1]
+        if (
+            node.get("node_type") != "setting"
+            or node.get("type") not in ("integer", "number")
+            or not DURATION_NAME_RE.search(name)
+            or _UNIT_NAME_RE.search(name)
+        ):
+            continue
+        text = f"{node.get('description') or ''} {node.get('comment') or ''}"
+        if not _UNIT_TEXT_RE.search(text):
+            findings.append(
+                (
+                    node_path,
+                    "Number setting holding a duration doesn't give its unit. Fix: say it in the description or "
+                    "comment (e.g. 'in seconds'), or use a string setting with 'format: duration'.",
+                )
+            )
+    return findings
+
+
+def check_section_type(schema):
+    """Check that every section is 'type: object': it is an object of settings in a configuration file."""
+    return [
+        (
+            node_path,
+            f"Section has 'type: {node.get('type')}'. Fix: set 'type: object'.",
+        )
+        for node_path, node in walk_nodes(schema)
+        if node.get("node_type") == "section" and node.get("type") != "object"
+    ]
+
+
+# The checks reporting findings, by name. A name that is a key of lint_exceptions.yaml is the check's exception list.
+FINDING_CHECKS = {
+    "unknown_keyword": check_unknown_keywords,
+    "internal_reference": check_no_internal_references,
+    "env_var_collision": check_env_var_collisions,
+    "platform_default_redundant": check_platform_default_redundant,
+    "example_on_boolean": check_no_example_on_booleans,
+    "object_without_schema": check_object_shape,
+    "no_env_tag": check_no_env_tag,
+    "legacy_env_parser": check_legacy_env_parser,
+    "sensitive_name": check_sensitive_names,
+    "negative_boolean": check_negative_booleans,
+    "string_duration": check_string_durations,
+    "duration_unit": check_duration_units,
+    "section_type": check_section_type,
+}
+
+
+def apply_exceptions(findings_by_check, exceptions, schema_paths, check_stale=True, exceptions_file=EXCEPTIONS_FILE):
+    """
+    Return the errors of *findings_by_check* (check name -> [(schema path, node path, message)]), without the
+    findings in *exceptions* (check name -> set of node paths), and, if *check_stale*, an error for every exception
+    that matches no finding.
+    """
+    errors = []
+    for name, findings in findings_by_check.items():
+        excepted = exceptions.get(name, set())
+        for schema_path, node_path, message in findings:
+            if node_path not in excepted:
+                errors.append(f"{schema_path}: [{node_path}] {message}")
+        stale = excepted - {node_path for _, node_path, _ in findings} if check_stale else set()
+        for node_path in sorted(stale):
+            errors.append(
+                f"{exceptions_file}: '{node_path}' is in the '{name}' exceptions but no longer violates the check "
+                f"(in {', '.join(schema_paths)}). Fix: remove it from the list."
+            )
+    return errors
+
+
+# ---------------------------------------------------------------------------
 # Exception list loading
 # ---------------------------------------------------------------------------
 
@@ -952,20 +1486,18 @@ def load_exceptions(exceptions_file=EXCEPTIONS_FILE):
     """
     Load the exception lists from lint_exceptions.yaml.
 
-    Returns a dict with keys:
-      - array_no_items: set of dotted paths
-      - non_snake_case: set of dotted paths
-      - null_value: set of dotted paths
+    Returns a dict of list name to set of dotted paths, with an empty set for every list the file doesn't have:
+    array_no_items, non_snake_case, null_value, and the lists of FINDING_CHECKS.
     """
-    if not os.path.isfile(exceptions_file):
-        return {"array_no_items": set(), "non_snake_case": set(), "null_value": set()}
-    with open(exceptions_file) as f:
-        data = yaml.safe_load(f) or {}
-    return {
-        "array_no_items": set(data.get("array_no_items", []) or []),
-        "non_snake_case": set(data.get("non_snake_case", []) or []),
-        "null_value": set(data.get("null_value", []) or []),
-    }
+    names = {"array_no_items", "non_snake_case", "null_value", *FINDING_CHECKS}
+    data = {}
+    if os.path.isfile(exceptions_file):
+        with open(exceptions_file) as f:
+            data = yaml.safe_load(f) or {}
+    unknown = set(data) - names
+    if unknown:
+        raise ValueError(f"{exceptions_file}: unknown exception lists {sorted(unknown)}")
+    return {name: set(data.get(name) or []) for name in names}
 
 
 # ---------------------------------------------------------------------------
@@ -988,6 +1520,7 @@ def lint(ctx, schema_dir=SCHEMA_DIR, exceptions_file=EXCEPTIONS_FILE):
     exc = load_exceptions(exceptions_file)
 
     all_errors = []
+    findings_by_check = {name: [] for name in FINDING_CHECKS}
 
     for schema_path in schema_files:
         print(f"Linting {schema_path}...")
@@ -1024,6 +1557,15 @@ def lint(ctx, schema_dir=SCHEMA_DIR, exceptions_file=EXCEPTIONS_FILE):
         all_errors.extend(check_no_null_values(schema_path, schema, exc["null_value"]))
         all_errors.extend(check_no_title_on_settings(schema_path, schema))
         all_errors.extend(check_formats(schema_path, schema))
+        for name, check in FINDING_CHECKS.items():
+            findings_by_check[name].extend((schema_path, node_path, message) for node_path, message in check(schema))
+
+    # A schema that failed to load reported no finding: its exceptions would all look stale.
+    all_errors.extend(
+        apply_exceptions(
+            findings_by_check, exc, schema_files, check_stale=not all_errors, exceptions_file=exceptions_file
+        )
+    )
 
     if all_errors:
         print(f"\nFound {len(all_errors)} schema linting error(s):\n")
