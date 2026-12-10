@@ -118,7 +118,9 @@ type runtimeConfig struct {
 }
 
 func excludedContainerNamesContainerFilter(names []string) containerFilter {
-	excludedContainerNames := make(map[string]bool, len(names))
+	excludedContainerNames := map[string]bool{
+		"istio-proxy": true, // https://datadoghq.atlassian.net/browse/INPLAT-454
+	}
 	for _, name := range names {
 		excludedContainerNames[name] = true
 	}

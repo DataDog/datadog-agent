@@ -3145,7 +3145,7 @@ func TestAPMContainerExclusionsPreserveConnections(t *testing.T) {
 						"apm_config.instrumentation.enabled":                                true,
 						"apm_config.instrumentation.injection_mode":                         mode,
 						"admission_controller.inject_config.mode":                           transport,
-						"admission_controller.auto_instrumentation.excluded_containers":     []string{"istio-proxy", "envoy", "log-router"},
+						"admission_controller.auto_instrumentation.excluded_containers":     []string{"envoy", "log-router"},
 						"admission_controller.auto_instrumentation.gradual_rollout.enabled": false,
 					}
 					annotations := map[string]string{

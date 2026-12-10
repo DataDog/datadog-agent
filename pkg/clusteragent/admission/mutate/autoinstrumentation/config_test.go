@@ -28,9 +28,9 @@ func TestConfiguredContainerExclusions(t *testing.T) {
 		want       map[string]bool
 	}{
 		{name: "default", want: map[string]bool{"istio-proxy": false, "envoy": true, "datadog-lib-c-init": true}},
-		{name: "custom", configured: true, names: []string{"envoy", "envoy"}, want: map[string]bool{"istio-proxy": true, "envoy": false, "envoy-helper": true}},
-		{name: "empty", configured: true, names: []string{}, want: map[string]bool{"istio-proxy": true, "envoy": true}},
-		{name: "environment", env: "istio-proxy,envoy", want: map[string]bool{"istio-proxy": false, "envoy": false, "envoy-helper": true}},
+		{name: "custom", configured: true, names: []string{"envoy", "envoy"}, want: map[string]bool{"istio-proxy": false, "envoy": false, "envoy-helper": true}},
+		{name: "empty", configured: true, names: []string{}, want: map[string]bool{"istio-proxy": false, "envoy": true}},
+		{name: "environment", env: "envoy,log-router", want: map[string]bool{"istio-proxy": false, "envoy": false, "log-router": false, "envoy-helper": true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.env != "" {
