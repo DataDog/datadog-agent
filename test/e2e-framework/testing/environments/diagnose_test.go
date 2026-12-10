@@ -6,9 +6,16 @@
 package environments
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	kubeoutput "github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/common"
@@ -33,4 +40,32 @@ func TestDiagnoseNilClient(t *testing.T) {
 			assert.ErrorContains(t, err, "not initialized")
 		})
 	}
+}
+
+// TestKubernetesDiagnoseDownloadsLogsOnly checks that the Diagnose that runs after each failed test
+// downloads the container logs of the Agent pods, and leaves the flares to FinalDiagnose.
+func TestKubernetesDiagnoseDownloadsLogsOnly(t *testing.T) {
+	agentPod := func(name, app string, containers ...corev1.ContainerStatus) *corev1.Pod {
+		return &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: agentNamespace, Labels: map[string]string{"app": app}},
+			Status:     corev1.PodStatus{ContainerStatuses: containers},
+		}
+	}
+	env := newReadinessTestEnvironment(
+		agentPod("agent-1", "agent", corev1.ContainerStatus{Name: "agent"}, corev1.ContainerStatus{Name: "trace-agent"}),
+		agentPod("ccr-1", "ccr", corev1.ContainerStatus{Name: "agent", RestartCount: 1}),
+	)
+	env.Agent.LinuxClusterChecks = kubeoutput.KubernetesObjRefOutput{LabelSelectors: map[string]string{"app": "ccr"}}
+	outputDir := t.TempDir()
+
+	report, err := env.Diagnose(outputDir)
+
+	require.NoError(t, err)
+	assert.NotContains(t, report, " flare: ", "Diagnose must not take flares")
+	for _, path := range []string{"agent-1/agent.log", "agent-1/trace-agent.log", "ccr-1/agent.log", "ccr-1/agent.previous.log"} {
+		assert.FileExists(t, filepath.Join(outputDir, path))
+	}
+	entries, err := os.ReadDir(outputDir)
+	require.NoError(t, err)
+	assert.Len(t, entries, 2, "Diagnose must only write the directories of the two pods")
 }
