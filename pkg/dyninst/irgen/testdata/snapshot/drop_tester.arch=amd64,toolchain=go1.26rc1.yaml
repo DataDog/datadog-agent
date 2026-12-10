@@ -16800,10 +16800,10 @@ Types:
 MaxTypeID: 1349
 Issues: []
 GoModuledataInfo:
-    FirstModuledataAddr: "0x95c320"
+    FirstModuledataAddr: "0x95d200"
     TypesOffset: 296
     ETypesOffset: 304
-GoMapHashInfo: {UseAeshashAddr: "0x9cb894", AeskeyschedAddr: "0x9cc1e0"}
+GoMapHashInfo: {UseAeshashAddr: "0x9cc774", AeskeyschedAddr: "0x9cd0c0"}
 CommonTypes:
     G: 25 StructureType runtime.g
     M: 32 StructureType runtime.m

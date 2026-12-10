@@ -25,7 +25,7 @@ func FuzzParseTypeAndCallMethods(f *testing.F) {
 	// Seed with a minimally sized buffer.
 
 	if !testing.Short() {
-		cfgs := testprogs.MustGetCommonConfigs(f)
+		cfgs := testprogs.MustGetCommonConfigs(f, "simple")
 		bin := testprogs.MustGetBinary(f, "simple", cfgs[0])
 
 		mef, err := object.OpenMMappingElfFile(bin)

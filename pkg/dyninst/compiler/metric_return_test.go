@@ -20,7 +20,7 @@ import (
 )
 
 func TestGenerateReturnMetricProbeHandlers(t *testing.T) {
-	cfg := testprogs.MustGetCommonConfigs(t)[0]
+	cfg := testprogs.MustGetCommonConfigs(t, "simple")[0]
 	obj, err := object.OpenElfFileWithDwarf(testprogs.MustGetBinary(t, "simple", cfg))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, obj.Close()) }()

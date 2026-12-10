@@ -1,5 +1,15 @@
 """The shared dyninst manifest's schema and toolchain selection."""
 
+load("@rules_go//go/private:sdk.bzl", "parse_version")  # buildifier: disable=bzl-visibility
+
+def supports_agent(version, minimum):
+    """Whether a fixture SDK meets the Agent workspace's Go version requirement."""
+    version = parse_version(version.removeprefix("go"))
+    minimum = parse_version(minimum)
+
+    # A release candidate does not satisfy the corresponding stable release.
+    return version[:3] > minimum[:3] or (version[:3] == minimum[:3] and len(version) == 3)
+
 def _decimal(value):
     return bool(value) and value.isdigit() and (len(value) == 1 or not value.startswith("0"))
 

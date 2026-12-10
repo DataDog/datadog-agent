@@ -30597,10 +30597,10 @@ Issues:
         Kind: 3
         Message: probe kind ProbeKindSpan is not supported
 GoModuledataInfo:
-    FirstModuledataAddr: "0x1a0380"
+    FirstModuledataAddr: "0x1a0200"
     TypesOffset: 296
     ETypesOffset: 312
-GoMapHashInfo: {UseAeshashAddr: "0x1d0cde", AeskeyschedAddr: "0x1d1380"}
+GoMapHashInfo: {UseAeshashAddr: "0x1d0b5e", AeskeyschedAddr: "0x1d1200"}
 CommonTypes:
     G: 21 StructureType runtime.g
     M: 28 StructureType runtime.m

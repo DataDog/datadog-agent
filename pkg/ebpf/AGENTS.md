@@ -17,6 +17,10 @@ Run `uname -sm` first. Results only hold for the OS, kernel, and architecture th
    It needs a Linux cross C compiler (`DD_CC` and `DD_CXX`, or for arm64 `aarch64-linux-gnu-gcc` on
    `PATH`) because these packages use cgo; without one the typecheck is `blocked`. Typechecking proves
    the Go compiles for Linux, nothing more: it doesn't compile the eBPF C code or load anything.
+   If the cross compiler runs in a container, share `TMPDIR` and `GOMODCACHE` at the same absolute
+   paths inside it: cgo needs both generated temporary files and dependency headers. On macOS,
+   `/var/folders` may not be shared; use a temporary directory under `$HOME` instead. Missing mounts
+   can appear as Go import/typecheck errors rather than an obvious compiler setup failure.
 2. **Develop against local KMT VMs.** KMT launches VMs with the right kernels, and `kmt.test` builds
    the objects and test binaries from your tree and copies them to the VM, so each run tests your
    current change. It runs the VMs on your machine, so it needs a Linux or macOS workstation; it isn't

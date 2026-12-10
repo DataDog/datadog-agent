@@ -45,7 +45,7 @@ func TestInitFromBinaries(t *testing.T) {
 		expected configAndPrograms
 	}{
 		{
-			name: "only overlapping binaries",
+			name: "programs may have different compiler coverage",
 			layout: map[string][]string{
 				"pkg/dyninst/testprogs/binaries/arch=amd64,toolchain=go1.22.5": {
 					"foo",
@@ -63,12 +63,9 @@ func TestInitFromBinaries(t *testing.T) {
 						GOARCH:      "amd64",
 						GOTOOLCHAIN: "go1.22.5",
 					},
-					{
-						GOARCH:      "arm64",
-						GOTOOLCHAIN: "go1.22.5",
-					},
 				},
 				Programs: []string{
+					"bar",
 					"foo",
 				},
 			},
@@ -125,8 +122,10 @@ func testInitFromBinariesInSubprocess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to get state: %v", err)
 	}
+	configs, err := state.configsForPrograms()
+	require.NoError(t, err)
 	out, err := json.Marshal(configAndPrograms{
-		Configs:  state.commonConfigs,
+		Configs:  configs,
 		Programs: state.programs,
 	})
 	if err != nil {
@@ -134,6 +133,45 @@ func testInitFromBinariesInSubprocess(t *testing.T) {
 	}
 	_, err = os.Stderr.Write(out)
 	require.NoError(t, err)
+}
+
+func TestConfigsForPrograms(t *testing.T) {
+	old := Config{GOARCH: "amd64", GOTOOLCHAIN: "go1.23.11"}
+	current := Config{GOARCH: "amd64", GOTOOLCHAIN: "go1.27.3"}
+	s := state{
+		configs:  []Config{old, current},
+		programs: []string{"sample", "simple"},
+		configPrograms: map[Config]map[string]bool{
+			old:     {"simple": true},
+			current: {"simple": true, "sample": true},
+		},
+	}
+	for _, tc := range []struct {
+		name     string
+		programs []string
+		want     []Config
+	}{
+		{"all programs", nil, []Config{current}},
+		{"standard library only", []string{"simple"}, []Config{old, current}},
+		{"Agent dependencies", []string{"sample"}, []Config{current}},
+		{"explicit intersection", []string{"simple", "sample"}, []Config{current}},
+		{"duplicate name", []string{"simple", "simple"}, []Config{old, current}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := s.configsForPrograms(tc.programs...)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+	t.Run("unknown program", func(t *testing.T) {
+		_, err := s.configsForPrograms("missing")
+		require.ErrorContains(t, err, "no configurations shared")
+	})
+	t.Run("no common configuration", func(t *testing.T) {
+		s.configPrograms[current] = map[string]bool{"sample": true}
+		_, err := s.configsForPrograms()
+		require.ErrorContains(t, err, "no configurations shared")
+	})
 }
 
 // mockProbe implements ir.ProbeDefinition for testing issue tag functions.

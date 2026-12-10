@@ -13318,7 +13318,7 @@ GoModuledataInfo:
     FirstModuledataAddr: "0x484340"
     TypesOffset: 296
     ETypesOffset: 304
-GoMapHashInfo: {UseAeshashAddr: "0x4dc995", AeskeyschedAddr: "0x4dd380"}
+GoMapHashInfo: {UseAeshashAddr: "0x4dc9b5", AeskeyschedAddr: "0x4dd3a0"}
 CommonTypes:
     G: 24 StructureType runtime.g
     M: 31 StructureType runtime.m
