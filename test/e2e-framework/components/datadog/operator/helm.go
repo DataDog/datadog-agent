@@ -8,6 +8,7 @@ package operator
 import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils/kubeutils"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/resources/helm"
 	"github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes"
 	corev1 "github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes/core/v1"
@@ -91,7 +92,7 @@ func NewHelmInstallation(e config.Env, args HelmInstallationArgs, opts ...pulumi
 	// Create image pull secret if necessary
 	var imgPullSecret *corev1.Secret
 	if e.ImagePullRegistry() != "" {
-		imgPullSecret, err = utils.NewImagePullSecretWithName(e, args.Namespace, operatorImagePullSecretName, opts...)
+		imgPullSecret, err = kubeutils.NewImagePullSecretWithName(e, args.Namespace, operatorImagePullSecretName, opts...)
 		if err != nil {
 			return nil, err
 		}

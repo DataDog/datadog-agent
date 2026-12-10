@@ -16,6 +16,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils/kubeutils"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps/etcd"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/fakeintake"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/resources/helm"
@@ -204,7 +205,7 @@ func NewHelmInstallation(e config.Env, args HelmInstallationArgs, opts ...pulumi
 	// Create image pull secret if necessary
 	var imgPullSecret *corev1.Secret
 	if e.ImagePullRegistry() != "" {
-		imgPullSecret, err = utils.NewImagePullSecret(e, args.Namespace, opts...)
+		imgPullSecret, err = kubeutils.NewImagePullSecret(e, args.Namespace, opts...)
 		if err != nil {
 			return nil, err
 		}

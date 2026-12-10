@@ -11,7 +11,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//test/e2e-framework/common/config",
-        "//test/e2e-framework/common/utils",
+        "//test/e2e-framework/common/utils/kubeutils",
         "//test/e2e-framework/components/datadog/agent",
         "//test/e2e-framework/components/datadog/apps/cpustress",
         "//test/e2e-framework/components/datadog/apps/nginx",

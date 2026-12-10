@@ -7,7 +7,6 @@ go_library(
         "docker.go",
         "file.go",
         "hash.go",
-        "helm_oci.go",
         "json.go",
         "kubernetes.go",
         "log.go",
@@ -24,9 +23,6 @@ go_library(
     deps = [
         "//test/e2e-framework/common/config",
         "//test/e2e-framework/common/namer",
-        "@com_github_pulumi_pulumi_kubernetes_sdk_v4//go/kubernetes/core/v1:core",
-        "@com_github_pulumi_pulumi_kubernetes_sdk_v4//go/kubernetes/helm/v3:helm",
-        "@com_github_pulumi_pulumi_kubernetes_sdk_v4//go/kubernetes/meta/v1:meta",
         "@com_github_pulumi_pulumi_random_sdk_v4//go/random",
         "@com_github_pulumi_pulumi_sdk_v3//go/pulumi",
         "@in_yaml_go_yaml_v3//:yaml",
@@ -37,8 +33,6 @@ dd_agent_go_test(
     name = "utils_test",
     srcs = [
         "docker_test.go",
-        "helm_oci_test.go",
-        "kubernetes_test.go",
         "version_test.go",
         "yaml_test.go",
     ],
@@ -49,9 +43,6 @@ dd_agent_go_test(
         "fixtures/tags_b.yaml",
     ],
     deps = [
-        "//test/e2e-framework/common/config",
-        "@com_github_pulumi_pulumi_sdk_v3//go/common/resource",
-        "@com_github_pulumi_pulumi_sdk_v3//go/pulumi",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@in_yaml_go_yaml_v3//:yaml",

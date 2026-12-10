@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2025-present Datadog, Inc.
 
-package utils
+package kubeutils
 
 import (
 	"fmt"
@@ -14,6 +14,7 @@ import (
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
 )
 
 type imagePullSecretTestEnv struct {
@@ -73,7 +74,7 @@ func TestNewImagePullSecretNames(t *testing.T) {
 	}{
 		{
 			name:               "default",
-			secretName:         DefaultImagePullSecretName,
+			secretName:         utils.DefaultImagePullSecretName,
 			expectedPulumiName: "registry-credentials-e2e-operator",
 			useDefault:         true,
 		},

@@ -10,6 +10,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils/kubeutils"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps"
 	componentskube "github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
 
@@ -129,14 +130,14 @@ func K8sAppDefinition(e config.Env, kubeProvider *kubernetes.Provider, namespace
 	var imagePullSecretsWithoutLib corev1.LocalObjectReferenceArray
 	var imagePullSecretsWithLib corev1.LocalObjectReferenceArray
 	if e.ImagePullRegistry() != "" {
-		imgPullSecretWithoutLib, err := utils.NewImagePullSecret(e, namespaceWithoutLibInjection, optsWithoutLibInjection...)
+		imgPullSecretWithoutLib, err := kubeutils.NewImagePullSecret(e, namespaceWithoutLibInjection, optsWithoutLibInjection...)
 		if err != nil {
 			return nil, err
 		}
 		imagePullSecretsWithoutLib = append(imagePullSecretsWithoutLib, corev1.LocalObjectReferenceArgs{
 			Name: imgPullSecretWithoutLib.Metadata.Name(),
 		})
-		imgPullSecretWithLib, err := utils.NewImagePullSecret(e, namespaceWithLibInjection, optsWithLibInjection...)
+		imgPullSecretWithLib, err := kubeutils.NewImagePullSecret(e, namespaceWithLibInjection, optsWithLibInjection...)
 		if err != nil {
 			return nil, err
 		}
