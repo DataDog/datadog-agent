@@ -80,6 +80,9 @@ type ProxyTunnel struct {
 	LastBytesReceived  uint64
 	PeerDestination    string
 	PeerStreamID       uint32
+	// SourceContainerID is the container whose connection an outbound ztunnel stream carries, when its forwarded
+	// address names exactly one container's connection that was open when the stream opened; empty otherwise
+	SourceContainerID string
 }
 
 // ProxyL7Request represents an Envoy sidecar mTLS or waypoint inner-HBONE L7 attribution record.

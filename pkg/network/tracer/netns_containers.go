@@ -58,6 +58,10 @@ var netnsAttributionTelemetry = struct {
 	multiContainerNoCandidate      telemetryComponent.Counter
 	multiContainerPooledConflict   telemetryComponent.Counter
 	multiContainerLifetimeExcluded telemetryComponent.Counter
+
+	streamMatched     telemetryComponent.Counter
+	streamAmbiguous   telemetryComponent.Counter
+	streamNoCandidate telemetryComponent.Counter
 }{
 	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "reattributed", nil, "Connections attributed to the container owning their network namespace"),
 	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "unknown_netns", nil, "Owner-allowlisted connections in a network namespace with no known container"),
@@ -72,6 +76,10 @@ var netnsAttributionTelemetry = struct {
 	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "multi_container_no_candidate", nil, "Tunnel sockets in a multi-container network namespace left unchanged because no stream matched a container's connection"),
 	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "multi_container_pooled_conflict", nil, "Pooled tunnel sockets returned to the proxy after carrying a second container's connections"),
 	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "multi_container_lifetime_excluded", nil, "Outbound tunnel streams for which an application connection with the same source or destination was ruled out because it wasn't open when the stream was"),
+
+	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "stream_matched", nil, "Outbound tunnel streams whose forwarded address names exactly one container's connection"),
+	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "stream_ambiguous", nil, "Outbound tunnel streams whose forwarded address names connections of several containers"),
+	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "stream_no_candidate", nil, "Outbound tunnel streams whose forwarded address names no container's connection"),
 }
 
 // netnsContainerResolver maps network namespaces to the containers that live in them, so a socket
