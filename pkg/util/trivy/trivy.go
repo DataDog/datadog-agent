@@ -9,12 +9,19 @@
 package trivy
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -208,14 +215,133 @@ func (c *Collector) scanFSTrivyReport(ctx context.Context, path string, scanOpti
 	if removeLayers {
 		artifactType = ftypes.TypeFilesystem
 	}
+	var unreadable unreadablePaths
 	report, fb, err := scanWithOSFallback(ctx, path, scanOptions, func(ctx context.Context, artifactOption artifact.Option) (*types.Report, error) {
+		unreadable.watch(&artifactOption)
 		return ddtrivy.ScanRootFS(ctx, artifactOption, trivycache.NewMemoryCache(), path, artifactType)
 	})
+	if msg := unreadable.summary(path); msg != "" {
+		log.Infof("SBOM scan of %s could not read %s", path, msg)
+	}
 	if err != nil {
 		return nil, noFallback, fmt.Errorf("unable to scan rootfs, err: %w", err)
 	}
 
 	return report, fb, nil
+}
+
+// Bounds of the unreadable paths of a scan: the paths it counts, and the
+// paths its log names.
+const (
+	maxUnreadableKept  = 1000
+	maxUnreadableNamed = 20
+)
+
+// unreadablePaths records the paths that the walker of a scan could not
+// read for lack of permission, which it gives to its error callback.
+type unreadablePaths struct {
+	mu    sync.Mutex
+	seen  map[string]struct{} // at most maxUnreadableKept paths
+	full  bool                // a path came past maxUnreadableKept paths
+	first []string            // the first paths in the order of before, at most maxUnreadableNamed
+}
+
+// watch records the permission errors that reach the error callback of opt
+// before the callback handles them.
+func (u *unreadablePaths) watch(opt *artifact.Option) {
+	next := opt.WalkerOption.ErrorCallback
+	if next == nil {
+		return
+	}
+	opt.WalkerOption.ErrorCallback = func(pathname string, err error) error {
+		if errors.Is(err, fs.ErrPermission) {
+			u.add(filepath.ToSlash(pathname))
+		}
+		return next(pathname, err)
+	}
+}
+
+func (u *unreadablePaths) add(pathname string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if _, ok := u.seen[pathname]; !ok {
+		if len(u.seen) < maxUnreadableKept {
+			if u.seen == nil {
+				u.seen = make(map[string]struct{})
+			}
+			u.seen[pathname] = struct{}{}
+		} else {
+			u.full = true
+		}
+	}
+	i, found := slices.BinarySearchFunc(u.first, pathname, before)
+	if found || i >= maxUnreadableNamed {
+		return
+	}
+	u.first = slices.Insert(u.first, i, pathname)
+	u.first = u.first[:min(len(u.first), maxUnreadableNamed)]
+}
+
+// before orders paths for the log: those in a tree of add-on software first,
+// where applications live, then by depth and by name.
+func before(a, b string) int {
+	if addOnA, addOnB := addOn(a), addOn(b); addOnA != addOnB {
+		if addOnA {
+			return -1
+		}
+		return 1
+	}
+	return cmp.Or(cmp.Compare(strings.Count(a, "/"), strings.Count(b, "/")), strings.Compare(a, b))
+}
+
+// addOn reports whether pathname, relative to the scan root, lies in a tree
+// of add-on software: opt, srv, usr/local, or a top-level directory of the
+// site, such as u01 in Oracle's layout.
+func addOn(pathname string) bool {
+	top, rest, _ := strings.Cut(pathname, "/")
+	if top == "usr" {
+		return rest == "local" || strings.HasPrefix(rest, "local/")
+	}
+	return !systemDirs[top]
+}
+
+// systemDirs are the top-level directories that hold the files of the system
+// and of its users: those of the Filesystem Hierarchy Standard but opt and
+// srv, with lost+found and snap.
+var systemDirs = map[string]bool{
+	"bin": true, "boot": true, "dev": true, "etc": true, "home": true, "lib": true,
+	"lib32": true, "lib64": true, "libx32": true, "lost+found": true, "media": true,
+	"mnt": true, "proc": true, "root": true, "run": true, "sbin": true, "snap": true,
+	"sys": true, "tmp": true, "usr": true, "var": true,
+}
+
+// summary returns the number of unreadable paths and the first of them in
+// the order of before, joined to root and quoted, such as
+// `2 paths: "/opt/oracle", "/root"`. It returns "" when the walk reported no
+// unreadable path.
+func (u *unreadablePaths) summary(root string) string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	n := len(u.seen)
+	if n == 0 {
+		return ""
+	}
+	named := make([]string, len(u.first))
+	for i, p := range u.first {
+		named[i] = strconv.Quote(filepath.Join(root, p))
+	}
+	if u.full {
+		return fmt.Sprintf("more than %d paths: %s and others", n, strings.Join(named, ", "))
+	}
+	noun := "paths"
+	if n == 1 {
+		noun = "path"
+	}
+	msg := fmt.Sprintf("%d %s: %s", n, noun, strings.Join(named, ", "))
+	if n > len(named) {
+		msg += fmt.Sprintf(" and %d more", n-len(named))
+	}
+	return msg
 }
 
 // ScanFilesystem scans the specified directory and logs detailed scan steps.
