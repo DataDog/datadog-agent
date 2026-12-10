@@ -13,7 +13,7 @@ class TestRcX509Pin(unittest.TestCase):
         go_mod = (REPO_ROOT / "go.mod").read_text()
         module = (REPO_ROOT / "deps/libdd_rc/libdd_rc.MODULE.bazel").read_text()
         overlay = (REPO_ROOT / "deps/libdd_rc/libdd_rc.BUILD.bazel").read_text()
-        cargo = (REPO_ROOT / "deps/libdd_rc/Cargo.toml").read_text()
+        cargo = (REPO_ROOT / "Cargo.toml").read_text()
 
         commit = re.search(r'^LIBDD_RC_COMMIT = "([0-9a-f]{40})"$', module, re.MULTILINE)
         self.assertIsNotNone(commit, "LIBDD_RC_COMMIT not found in libdd_rc.MODULE.bazel")

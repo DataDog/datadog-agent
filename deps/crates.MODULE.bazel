@@ -19,45 +19,40 @@ crate.annotation(
     },
     build_script_tools = ["@@//bazel/toolchains/protoc:protoc"],
     crate = "datadog-protos",
-    repositories = ["crates"],
 )
 
 # Use the MinGW toolchain's import libraries instead of winapi's bundled libraries.
 crate.annotation(
     build_script_env = {"WINAPI_NO_BUNDLED_LIBRARIES": "1"},
     crate = "winapi",
-    repositories = ["crates"],
 )
 crate.annotation(
+    # On Windows, use AWS-LC's prebuilt assembly objects instead of requiring
+    # NASM; other platforms ignore this.
+    build_script_env = {"AWS_LC_SYS_PREBUILT_NASM": "1"},
     crate = "aws-lc-sys",
     gen_build_script = "on",  # silence rules_rs' well-known annotation warning
-    repositories = ["crates"],
 )
 crate.annotation(
     crate = "protoc-gen-prost",
     gen_binaries = ["protoc-gen-prost"],
-    repositories = ["crates"],
 )
 crate.annotation(
     crate = "protoc-gen-tonic",
     gen_binaries = ["protoc-gen-tonic"],
-    repositories = ["crates"],
 )
 crate.annotation(
     crate = "saluki-core",
-    repositories = ["crates"],
     rustc_flags = ["--cfg=tokio_unstable"],
 )
 crate.annotation(
     crate = "tokio",
-    repositories = ["crates"],
     rustc_flags = ["--cfg=tokio_unstable"],
 )
 crate.annotation(
     crate = "zstd-sys",
     gen_build_script = "off",  # do not compile the vendored copy
     link_deps = ["@zstd//:libzstd"],  # and use the shared one instead
-    repositories = ["crates"],
 )
 
 inject_repo(crate, "zstd")

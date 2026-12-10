@@ -2,8 +2,6 @@ load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
 
 exports_files(
     [
-        "Cargo.lock",
-        "Cargo.toml",
         "lib.rs",
         "libdd_rc.BUILD.bazel",
     ],

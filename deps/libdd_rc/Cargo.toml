@@ -1,27 +1,26 @@
 [package]
 name = "libdd-rc-agent-deps"
 version = "0.0.0"
-edition = "2024"
+edition.workspace = true
+license.workspace = true
 publish = false
-rust-version = "1.94"
+rust-version.workspace = true
 
 [lib]
 path = "lib.rs"
 
-[workspace]
-
-# Direct dependencies of rc-x509-ffi, built with rc-crypto's non-FIPS AWS-LC
+# Direct dependencies of rc-x509-ffi, which Bazel builds from the libdd-rc source
+# archive (deps/libdd_rc/libdd_rc.BUILD.bazel) with rc-crypto's non-FIPS AWS-LC
 # backend. The x509 client is not built into FIPS-flavor Agents yet.
-#
-# The crates.io versions released from LIBDD_RC_COMMIT in libdd_rc.MODULE.bazel
-# (v0.2.0-2026-12-09.6eda38d), pinned exactly: rc-x509-ffi is built from that
-# commit's source archive against these crates, so they must match it.
 [dependencies]
-futures = "0.3.32"
-rc-x509-client = { version = "=0.6.0", default-features = false, features = ["non-fips"] }
-rc-x509-proto = "=0.6.0"
-tokio = { version = "1.52.3", features = ["macros", "parking_lot", "rt", "sync", "time"] }
-tokio-stream = "0.1.18"
-tokio-util = "0.7.18"
-tracing = { version = "0.1.44", features = ["valuable"] }
-tracing-subscriber = { version = "0.3.23", features = ["fmt", "env-filter"] }
+# Not used directly: inheriting it applies the workspace's minimum (aws-lc-sys
+# 0.46), which rc-crypto's AWS-LC backend needs.
+aws-lc-rs.workspace = true
+futures.workspace = true
+rc-x509-client.workspace = true
+rc-x509-proto.workspace = true
+tokio = { workspace = true, features = ["macros", "parking_lot", "rt", "sync", "time"] }
+tokio-stream.workspace = true
+tokio-util.workspace = true
+tracing = { workspace = true, features = ["valuable"] }
+tracing-subscriber = { workspace = true, features = ["fmt", "env-filter"] }

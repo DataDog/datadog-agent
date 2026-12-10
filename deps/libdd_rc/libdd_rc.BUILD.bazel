@@ -69,14 +69,14 @@ rust_static_library(
     edition = "2024",
     visibility = ["//visibility:public"],
     deps = [
-        "@libdd_rc_crates//:futures",
-        "@libdd_rc_crates//:rc-x509-client",
-        "@libdd_rc_crates//:rc-x509-proto",
-        "@libdd_rc_crates//:tokio",
-        "@libdd_rc_crates//:tokio-stream",
-        "@libdd_rc_crates//:tokio-util",
-        "@libdd_rc_crates//:tracing",
-        "@libdd_rc_crates//:tracing-subscriber",
+        "@crates//:futures",
+        "@crates//:rc-x509-client",
+        "@crates//:rc-x509-proto",
+        "@crates//:tokio",
+        "@crates//:tokio-stream",
+        "@crates//:tokio-util",
+        "@crates//:tracing",
+        "@crates//:tracing-subscriber",
     ],
 )
 
