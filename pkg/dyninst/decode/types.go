@@ -2235,7 +2235,7 @@ func (c *goChannelType) encodeValueFields(
 	_ *jsontext.Encoder,
 	_ []byte,
 ) error {
-	// The channel's type is all we capture; omitting its contents is expected.
+	// The channel's type is all we capture
 	return nil
 }
 func (c *goChannelType) formatValueFields(
