@@ -335,7 +335,7 @@ container_image.logs_dd_url: %[2]s
 container_image.logs_no_ssl: true
 sbom.logs_dd_url: %[2]s
 sbom.logs_no_ssl: true
-genresources.logs_dd_url: %[2]s
+genresources.logs_dd_url: %[1]s
 sds_result.forwarder.logs_dd_url: %[2]s
 sds_result.forwarder.logs_no_ssl: true
 service_discovery.forwarder.logs_dd_url: %[2]s
