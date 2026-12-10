@@ -99,7 +99,7 @@ func (c *component) String() string {
 }
 
 // GetConfigErrors is required by the ConfigProvider interface. This provider does not track
-// per-resource errors; RC apply errors are reported via the applyStatus callback in onRCUpdate.
+// per-resource errors; RC apply errors are reported via the Remote Config apply status callback.
 func (c *component) GetConfigErrors() map[string]types.ErrorMsgSet {
 	return map[string]types.ErrorMsgSet{}
 }

@@ -133,15 +133,6 @@ func instanceHasDOEnabled(instance map[string]any) bool {
 	return enabled
 }
 
-// onRCUpdate handles DO_QUERY_ACTIONS RC product updates with a declarative config model.
-// The full updates map is treated as a snapshot: configs absent from the current update are
-// unscheduled. An empty queries list signals removal of all queries for that config.
-// All schedule/unschedule changes are collected into a single returned ConfigChanges.
-// The caller is responsible for delivering changes to autodiscovery.
-func (c *component) onRCUpdate(updates map[string]state.RawConfig, applyStatus func(string, state.ApplyStatus)) integration.ConfigChanges {
-	return c.applyLegacyRCUpdate(c.decodeRCUpdates(updates), applyStatus)
-}
-
 type rcUpdate struct {
 	payload        DOQueryPayload
 	remoteConfigID string
@@ -205,14 +196,6 @@ func (c *component) applyLegacyRCUpdate(updates map[string]rcUpdate, applyStatus
 			applyStatus(path, state.ApplyStatus{State: state.ApplyStateError, Error: err.Error()})
 			c.removeActiveConfig(configID, &changes)
 			continue
-		}
-
-		if baseCfg.Name == "oracle" {
-			if err := validateOracleQueries(payload.Queries); err != nil {
-				c.log.Warnf("Invalid DO query spec in config %s: %v", configID, err)
-				applyStatus(path, state.ApplyStatus{State: state.ApplyStateError, Error: err.Error()})
-				continue
-			}
 		}
 
 		checkConfig, err := c.buildCheckConfig(payload, baseCfg, instance, update.remoteConfigID)
@@ -714,7 +697,6 @@ var (
 )
 
 // Prefer the previous base when an RC update still targets the same instance.
-// Oracle must recheck all candidates because another config may now share its endpoint.
 func (c *component) resolveBaseConfig(configID string, dbID *DBIdentifier, queries []QuerySpec) (*integration.Config, map[string]any, instanceConfigIdentity, error) {
 	if dbID.Host == "" {
 		return nil, nil, instanceConfigIdentity{}, errEmptyIdentifierHost
@@ -725,7 +707,7 @@ func (c *component) resolveBaseConfig(configID string, dbID *DBIdentifier, queri
 	c.activeConfigsMu.Unlock()
 
 	expectedIntegration, scopedByConfigID := integrationForConfigID(configID)
-	if alreadyActive && existing.baseCfg.Name != "oracle" && (!scopedByConfigID || existing.baseCfg.Name == expectedIntegration) {
+	if alreadyActive && (!scopedByConfigID || existing.baseCfg.Name == expectedIntegration) {
 		instance, identity, err := c.findMatchingInstance(existing.baseCfg, dbID, queries)
 		if instance != nil {
 			return existing.baseCfg, instance, identity, nil
@@ -782,7 +764,7 @@ func (c *component) findMatchingConfig(configID string, dbID *DBIdentifier, quer
 	bases := c.baseConfigs(configID)
 	candidates := make([]baseCandidate, 0, len(bases))
 	for _, cfg := range bases {
-		if c.oracle != nil && cfg.Name == "oracle" {
+		if cfg.Name == "oracle" {
 			continue
 		}
 		candidates = append(candidates, baseCandidate{config: cfg})
