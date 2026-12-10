@@ -184,7 +184,10 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
         // decrypted data in a separate program), so the only thing left to do here is extract ClientHello/ServerHello
         // tags. Let those records through and skip everything else, whatever the application layer: a new connection
         // that reuses a leaked connection_protocol entry's tuple must get its own handshake parsed.
-        if (!is_tls_record || tls_hdr.content_type != TLS_HANDSHAKE) {
+        // Plaintext alerts are let through too, to record a server rejecting the ClientHello. Encrypted alerts, such
+        // as the close_notify that ends a TLS 1.2 connection, are longer and skipped here.
+        if (!is_tls_record || (tls_hdr.content_type != TLS_HANDSHAKE &&
+                               !(tls_hdr.content_type == TLS_ALERT && tls_hdr.length == TLS_ALERT_LENGTH))) {
             return;
         }
     } else if (tls_upgrade_budget > 0 && (!is_tls_record || tls_hdr.content_type != TLS_HANDSHAKE)) {
@@ -242,6 +245,13 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
             // The barrier keeps the compiler from moving this before the layer is set.
             barrier();
             unmark_as_fully_classified(protocol_stack);
+        }
+        if (tls_hdr.content_type == TLS_ALERT) {
+            tls_info_t *alert_tags = __get_tls_enhanced_tags(&normalized_tup);
+            if (alert_tags) {
+                parse_tls_alert(skb, classification_ctx->skb_info.data_off + sizeof(tls_record_header_t), classification_ctx->skb_info.data_end, &tls_hdr, alert_tags);
+            }
+            return;
         }
         if (tls_hdr.content_type != TLS_HANDSHAKE) {
             // If the TLS record is not a handshake, we can stop here as we've already marked the protocol as TLS

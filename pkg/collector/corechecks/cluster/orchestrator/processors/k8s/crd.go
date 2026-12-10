@@ -21,6 +21,11 @@ type CRDHandlers struct {
 	common.TypedHandlers[*v1.CustomResourceDefinition]
 }
 
+// NewCRDHandlers creates the handlers of CustomResourceDefinitions.
+func NewCRDHandlers() *CRDHandlers {
+	return new(CRDHandlers)
+}
+
 // BuildManifestMessageBody builds the manifest payload body
 func (crd *CRDHandlers) BuildManifestMessageBody(ctx processors.ProcessorContext, resourceManifests []interface{}, groupSize int) model.MessageBody {
 	pctx := ctx.(*processors.K8sProcessorContext)

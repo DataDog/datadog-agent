@@ -22,9 +22,9 @@ const _CudaEventType_name = "CudaEventTypeKernelLaunchCudaEventTypeMemoryCudaEve
 var _CudaEventType_index = [...]uint8{0, 25, 44, 61, 83, 113, 136, 154}
 
 func (i CudaEventType) String() string {
-	idx := int(i) - 0
-	if i < 0 || idx >= len(_CudaEventType_index)-1 {
+	if i < 0 || i > 6 {
 		return "CudaEventType(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
+	idx := uint64(i) - 0
 	return _CudaEventType_name[_CudaEventType_index[idx]:_CudaEventType_index[idx+1]]
 }

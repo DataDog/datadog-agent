@@ -37,7 +37,8 @@ typedef struct {
     __u16 chosen_version;
     __u16 cipher_suite;
     __u8  offered_versions;
-    __u8  _pad; // explicit padding so Go map decoding matches the C size
+    // Description of the first fatal alert seen before a ServerHello, or 0 if none
+    __u8  alert_description;
     // TLS 1.3 key exchange group from the ServerHello key_share extension
     __u16 key_exchange_group;
     // Reserved for the size of the DHE prime of a TLS 1.2 ServerKeyExchange
@@ -157,6 +158,7 @@ typedef struct {
     __u64 tls_hello_truncated;
     __u64 tls_hello_extension_limit;
     __u64 tls_hello_malformed;
+    __u64 tls_alert_before_server_hello;
 } telemetry_t;
 
 typedef struct {
