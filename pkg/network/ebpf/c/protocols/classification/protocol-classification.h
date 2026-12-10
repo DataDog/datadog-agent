@@ -179,12 +179,16 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
 
     if (encryption_layer_known) {
         // The socket filter can't see past the encryption layer (USM's uprobes classify the inner protocol on
-        // decrypted data in a separate program), so the only thing left to do here is extract ClientHello/ServerHello
-        // tags. Let those records through and skip everything else. Letting them through also lets a new connection
-        // that reuses a leaked connection_protocol entry's tuple get its handshake parsed, as long as the stale entry
-        // has no application layer set; otherwise the TLS block below is skipped and the stale tags remain.
-        if (!is_tls_record || tls_hdr.content_type != TLS_HANDSHAKE) {
+        // decrypted data in a separate program), so the only things left to do here are to extract
+        // ClientHello/ServerHello tags and to read the version of other records. Let hellos through and skip
+        // everything else. Letting them through also lets a new connection that reuses a leaked connection_protocol
+        // entry's tuple get its handshake parsed, as long as the stale entry has no application layer set; otherwise
+        // the TLS block below is skipped and the stale tags remain.
+        if (!is_tls_record) {
             return;
+        }
+        if (tls_hdr.content_type != TLS_HANDSHAKE) {
+            goto record_version;
         }
     } else if (tls_upgrade_budget > 0 && (!is_tls_record || tls_hdr.content_type != TLS_HANDSHAKE)) {
         // The application layer is known and only a TLS handshake is still looked for. The upgrade starts with a
@@ -243,9 +247,8 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
             unmark_as_fully_classified(protocol_stack);
         }
         if (tls_hdr.content_type != TLS_HANDSHAKE) {
-            // If the TLS record is not a handshake, we can stop here as we've already marked the protocol as TLS
-            // and there is no need to look for additional handshake tags
-            return;
+            // There are no handshake tags to extract, but the record header may still show the version.
+            goto record_version;
         }
 
         // Parse TLS handshake payload
@@ -306,6 +309,22 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
 
  next_program:
     classification_next_program(skb, classification_ctx);
+    return;
+
+    // One call site for both TLS paths above, to keep a single inlined copy. A connection whose handshake predates
+    // system-probe gets its version here if it is TLS 1.0 or 1.1. A version from a hello is never replaced. Such a
+    // connection is never fully classified (that needs gRPC, which needs TLS 1.2 or later), so the stats merge in
+    // update_protocol_classification_information still picks the version up.
+ record_version: {
+        const __u16 version = tls_version_from_record(&tls_hdr);
+        if (version == 0) {
+            return;
+        }
+        tls_info_t *tags = __get_or_create_tls_enhanced_tags(&normalized_tup);
+        if (tags && tags->chosen_version == 0) {
+            tags->chosen_version = version;
+        }
+    }
 }
 
 __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_handshake_client(struct __sk_buff *skb) {

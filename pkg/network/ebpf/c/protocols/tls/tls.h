@@ -155,6 +155,20 @@ static __always_inline bool read_tls_record_header(struct __sk_buff *skb, __u32 
     return tls_hdr->length <= TLS_MAX_PAYLOAD_LENGTH;
 }
 
+// tls_version_from_record returns the negotiated version that a record header shows, or 0 if it shows none.
+// After the handshake, TLS 1.0 and 1.1 write the negotiated version in each record header. TLS 1.2 and 1.3 both write
+// 0x0303 (RFC 8446 Section 5.1), so that value can't tell them apart. Only application data is trusted: handshake and
+// alert records can be sent before a version is agreed.
+static __always_inline __u16 tls_version_from_record(const tls_record_header_t *hdr) {
+    if (hdr->content_type != TLS_APPLICATION_DATA) {
+        return 0;
+    }
+    if (hdr->version == TLS_VERSION10 || hdr->version == TLS_VERSION11) {
+        return hdr->version;
+    }
+    return 0;
+}
+
 // TLS Handshake Message Header (RFC 5246 Section 7.4), followed by the version that starts every Client/Server Hello
 //  +-------------------+-------------------+------------+
 //  | handshake_type(1) |   length(3 bytes) | version(2) |
