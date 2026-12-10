@@ -49,6 +49,9 @@ type Resource struct {
 	IgnoreDeletions bool
 	// IgnoreManifestBuffer sends the manifests of each run directly instead of batching them with other collectors.
 	IgnoreManifestBuffer bool
+	// MaxMessageBytes, when set, is the message size budget of the resource, instead of
+	// orchestrator_explorer.max_message_bytes.
+	MaxMessageBytes *int
 	// ManifestOnly marks a resource that has handlers but no structured metadata payload.
 	ManifestOnly bool
 	// NewHandlers creates the handlers of a version. Nil processes the resource as an unstructured object, which only
@@ -213,4 +216,11 @@ func withAPIResource(apiResource string) resourceOption {
 
 func withoutManifestBuffer() resourceOption {
 	return func(r *Resource) { r.IgnoreManifestBuffer = true }
+}
+
+func withMaxMessageBytes(key string) resourceOption {
+	return func(r *Resource) {
+		maxMessageBytes := pkgconfigsetup.Datadog().GetInt(key)
+		r.MaxMessageBytes = &maxMessageBytes
+	}
 }

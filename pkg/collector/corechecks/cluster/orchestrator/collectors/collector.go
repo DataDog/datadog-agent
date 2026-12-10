@@ -55,6 +55,7 @@ type CollectorMetadata struct {
 	SkippedReason                        string
 	SupportsTerminatedResourceCollection bool
 	IsGenericCollector                   bool
+	MaxMessageBytes                      *int
 }
 
 // CollectorTags returns static tags to be added to all resources collected by the collector.

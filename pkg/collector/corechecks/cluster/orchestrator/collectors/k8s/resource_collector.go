@@ -49,6 +49,7 @@ func NewResourceCollector(resource registry.Resource, version string, d registry
 			Name:                                 resource.Resource,
 			Kind:                                 resource.Kind,
 			NodeType:                             resource.NodeType,
+			MaxMessageBytes:                      resource.MaxMessageBytes,
 		},
 		processor: processors.NewProcessor(processing.Handlers),
 	}
