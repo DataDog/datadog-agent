@@ -87,11 +87,16 @@ func (s *BaseSuite) SetInstallScriptImpl(impl InstallScriptRunner) {
 
 // Daemon returns a client for the installer daemon, run through the suite's installer binary.
 func (s *BaseSuite) Daemon() *daemon.Client {
-	opts := []daemon.ClientOption{daemon.WithInstallerBinary(s.Installer().BinaryPath()), daemon.WithEnv(telemetryEnv())}
+	return daemon.NewClient(s.T, s.Env().RemoteHost, daemon.WithInstallerBinary(s.Installer().BinaryPath()), daemon.WithEnv(telemetryEnv()))
+}
+
+// agentExperimentOptions are the options of the agent experiment start and stop commands: the 7.65
+// GA installer may close the connection instead of answering them.
+func (s *BaseSuite) agentExperimentOptions() []daemon.Option {
 	if s.startsFromGAInstaller {
-		opts = append(opts, daemon.WithIgnoreEOF())
+		return []daemon.Option{daemon.WithIgnoreEOF()}
 	}
-	return daemon.NewClient(s.T, s.Env().RemoteHost, opts...)
+	return nil
 }
 
 // Require instantiates a suiteAssertions for the current suite.
@@ -470,16 +475,22 @@ func (s *BaseSuite) SetCatalogWithCustomPackage(opts ...PackageOption) (TestPack
 func (s *BaseSuite) startExperimentWithCustomPackage(opts ...PackageOption) error {
 	packageConfig, err := s.SetCatalogWithCustomPackage(opts...)
 	s.Require().NoError(err)
+	return s.startAgentExperiment(packageConfig.Version)
+}
+
+// startAgentExperiment starts an agent experiment, with the start-installer-experiment command
+// the 7.65 GA installer needs instead of start-experiment.
+func (s *BaseSuite) startAgentExperiment(version string) error {
 	if s.startsFromGAInstaller {
-		version, err := s.Installer().Version()
+		installerVersion, err := s.Installer().Version()
 		if err != nil {
 			return err
 		}
-		if strings.HasPrefix(version, "7.65.") {
-			return s.Daemon().Run("start-installer-experiment", []string{consts.AgentPackage, packageConfig.Version})
+		if strings.HasPrefix(installerVersion, "7.65.") {
+			return s.Daemon().Run("start-installer-experiment", []string{consts.AgentPackage, version}, s.agentExperimentOptions()...)
 		}
 	}
-	return s.Daemon().StartExperiment(consts.AgentPackage, packageConfig.Version)
+	return s.Daemon().StartExperiment(consts.AgentPackage, version, s.agentExperimentOptions()...)
 }
 
 func (s *BaseSuite) startExperimentPreviousVersion() error {

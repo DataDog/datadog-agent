@@ -38,7 +38,6 @@ type Client struct {
 	osVersion       string
 	installerBinary string
 	executeOptions  []client.ExecuteOption
-	ignoreEOF       bool
 }
 
 // NewClient returns a Client for host. t is called on every use so the client follows the
@@ -54,7 +53,7 @@ func NewClient(t func() *testing.T, host *components.RemoteHost, opts ...ClientO
 // ClientOption changes how a Client reaches the daemon.
 type ClientOption func(*Client)
 
-// WithInstallerBinary runs the installer from path instead of its default install location.
+// WithInstallerBinary runs the Windows installer from path instead of its default install location.
 func WithInstallerBinary(path string) ClientOption {
 	return func(c *Client) { c.installerBinary = path }
 }
@@ -64,22 +63,23 @@ func WithEnv(env map[string]string) ClientOption {
 	return func(c *Client) { c.executeOptions = append(c.executeOptions, client.WithEnvVariables(env)) }
 }
 
-// WithIgnoreEOF treats an EOF from the daemon as success. Installers before 7.68 close the
-// connection, instead of answering, on commands that restart the daemon.
-func WithIgnoreEOF() ClientOption {
-	return func(c *Client) { c.ignoreEOF = true }
-}
-
 // Option changes how a single daemon command runs.
 type Option func(*options)
 
 type options struct {
 	restartWait bool
+	ignoreEOF   bool
 }
 
 // WithRestartWait makes the command return only once the daemon has restarted.
 func WithRestartWait() Option {
 	return func(o *options) { o.restartWait = true }
+}
+
+// WithIgnoreEOF treats an EOF from the daemon as success. Installers before 7.68 close the
+// connection, instead of answering, on commands that restart the daemon.
+func WithIgnoreEOF() Option {
+	return func(o *options) { o.ignoreEOF = true }
 }
 
 // SetCatalog sends the catalog the daemon picks package URLs from.
@@ -168,7 +168,7 @@ func (c *Client) secretsPublicKey() (*[32]byte, error) {
 
 // RemoteConfigStatus returns the daemon's `rc-status`.
 func (c *Client) RemoteConfigStatus() (RemoteConfigState, error) {
-	output, err := c.run("rc-status", nil)
+	output, err := c.run("rc-status", nil, options{})
 	if err != nil {
 		return RemoteConfigState{}, err
 	}
@@ -199,16 +199,16 @@ func (c *Client) Run(command string, args []string, opts ...Option) error {
 		opt(&o)
 	}
 	if !o.restartWait {
-		_, err := c.run(command, args)
+		_, err := c.run(command, args, o)
 		return err
 	}
 	return c.aroundRestart(func() error {
-		_, err := c.run(command, args)
+		_, err := c.run(command, args, o)
 		return err
 	})
 }
 
-func (c *Client) run(command string, args []string) (string, error) {
+func (c *Client) run(command string, args []string, o options) (string, error) {
 	baseCommand, quote, err := c.daemonCommand()
 	if err != nil {
 		return "", err
@@ -225,7 +225,7 @@ func (c *Client) run(command string, args []string) (string, error) {
 		quotedArgs = append(quotedArgs, quote(arg))
 	}
 	output, err := c.host.Execute(fmt.Sprintf("%s %s %s", baseCommand, command, strings.Join(quotedArgs, " ")), c.executeOptions...)
-	if err != nil && c.ignoreEOF && strings.Contains(err.Error(), "EOF") {
+	if err != nil && o.ignoreEOF && strings.Contains(err.Error(), "EOF") {
 		c.t().Logf("Ignoring EOF from daemon %s: %v", command, err)
 		return output, nil
 	}
@@ -235,14 +235,11 @@ func (c *Client) run(command string, args []string) (string, error) {
 func (c *Client) daemonCommand() (string, func(string) string, error) {
 	switch c.osFamily {
 	case e2eos.LinuxFamily:
-		baseCommand := fmt.Sprintf("sudo %s daemon", cmp.Or(c.installerBinary, "datadog-installer"))
+		baseCommand := "sudo datadog-installer daemon"
 		_, err := c.host.Execute(baseCommand + " --help")
 		if err != nil {
 			if !strings.Contains(err.Error(), "unknown command") {
 				return "", nil, err
-			}
-			if c.installerBinary != "" {
-				return "", nil, fmt.Errorf("installer binary %s has no daemon command: %w", c.installerBinary, err)
 			}
 			baseCommand = "sudo DD_BUNDLED_AGENT=installer datadog-agent daemon"
 		}

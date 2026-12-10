@@ -210,7 +210,7 @@ func (s *testAgentUpgradeSuite) TestUpgradeAgentPackageAfterRollback() {
 
 	// stop experiment to trigger rollback
 	s.WaitForDaemonToStop(func() {
-		err := s.Daemon().StopExperiment(consts.AgentPackage)
+		err := s.Daemon().StopExperiment(consts.AgentPackage, s.agentExperimentOptions()...)
 		s.Require().NoError(err, "daemon should stop cleanly")
 	}, 10, 30*time.Second)
 	s.assertSuccessfulAgentStopExperiment(s.StableAgentVersion().PackageVersion())
@@ -277,7 +277,7 @@ func (s *testAgentUpgradeSuite) TestStopExperiment() {
 	s.MustStartExperimentCurrentVersion()
 	s.AssertSuccessfulAgentStartExperiment(s.CurrentAgentVersion().PackageVersion())
 	s.WaitForDaemonToStop(func() {
-		err := s.Daemon().StopExperiment(consts.AgentPackage)
+		err := s.Daemon().StopExperiment(consts.AgentPackage, s.agentExperimentOptions()...)
 		s.Require().NoError(err, "daemon should stop cleanly")
 	}, 10, 30*time.Second)
 	s.assertSuccessfulAgentStopExperiment(s.StableAgentVersion().PackageVersion())
@@ -300,12 +300,12 @@ func (s *testAgentUpgradeSuite) TestExperimentForNonExistingPackageFails() {
 	s.Require().NoError(s.WaitForInstallerService("Running"))
 
 	// Act
-	err := s.Daemon().StartExperiment(consts.AgentPackage, "unknown-version")
+	err := s.startAgentExperiment("unknown-version")
 	s.Require().ErrorContains(err, "could not get package")
 
 	// Assert
 	s.assertDaemonStaysRunning(func() {
-		err := s.Daemon().StopExperiment(consts.AgentPackage)
+		err := s.Daemon().StopExperiment(consts.AgentPackage, s.agentExperimentOptions()...)
 		s.Require().NoError(err, "daemon should respond to request")
 		s.assertSuccessfulAgentStopExperiment(s.CurrentAgentVersion().PackageVersion())
 	})
@@ -330,7 +330,7 @@ func (s *testAgentUpgradeSuite) TestExperimentCurrentVersionFails() {
 
 	// Assert
 	s.assertDaemonStaysRunning(func() {
-		err := s.Daemon().StopExperiment(consts.AgentPackage)
+		err := s.Daemon().StopExperiment(consts.AgentPackage, s.agentExperimentOptions()...)
 		s.Require().NoError(err, "daemon should respond to request")
 		s.assertSuccessfulAgentStopExperiment(s.CurrentAgentVersion().PackageVersion())
 	})
@@ -348,7 +348,7 @@ func (s *testAgentUpgradeSuite) TestStopWithoutExperiment() {
 
 	// Act
 	s.assertDaemonStaysRunning(func() {
-		err := s.Daemon().StopExperiment(consts.AgentPackage)
+		err := s.Daemon().StopExperiment(consts.AgentPackage, s.agentExperimentOptions()...)
 		s.Require().NoError(err, "daemon should respond to request")
 		s.assertSuccessfulAgentStopExperiment(s.CurrentAgentVersion().PackageVersion())
 	})
@@ -384,7 +384,7 @@ func (s *testAgentUpgradeSuite) TestRevertsExperimentWhenServiceDies() {
 		})
 	// backend will send stop experiment now
 	s.assertDaemonStaysRunning(func() {
-		err := s.Daemon().StopExperiment(consts.AgentPackage)
+		err := s.Daemon().StopExperiment(consts.AgentPackage, s.agentExperimentOptions()...)
 		s.Require().NoError(err, "daemon should respond to request")
 		s.assertSuccessfulAgentStopExperiment(s.StableAgentVersion().PackageVersion())
 	})
@@ -422,7 +422,7 @@ func (s *testAgentUpgradeSuite) TestRevertsExperimentWhenTimeout() {
 		})
 	// backend will send stop experiment now
 	s.assertDaemonStaysRunning(func() {
-		err := s.Daemon().StopExperiment(consts.AgentPackage)
+		err := s.Daemon().StopExperiment(consts.AgentPackage, s.agentExperimentOptions()...)
 		s.Require().NoError(err, "daemon should respond to request")
 		s.assertSuccessfulAgentStopExperiment(s.StableAgentVersion().PackageVersion())
 	})
@@ -461,7 +461,7 @@ func (s *testAgentUpgradeSuite) TestExperimentMSIRollbackMaintainsCustomUserAndA
 
 	// backend will send stop experiment to the daemon
 	s.assertDaemonStaysRunning(func() {
-		err := s.Daemon().StopExperiment(consts.AgentPackage)
+		err := s.Daemon().StopExperiment(consts.AgentPackage, s.agentExperimentOptions()...)
 		s.Require().NoError(err, "daemon should respond to request")
 		s.assertSuccessfulAgentStopExperiment(s.StableAgentVersion().PackageVersion())
 	})
@@ -517,7 +517,7 @@ func (s *testAgentUpgradeSuite) TestRevertsExperimentWhenServiceDiesMaintainsCus
 
 	// backend will send stop experiment to the daemon
 	s.assertDaemonStaysRunning(func() {
-		err := s.Daemon().StopExperiment(consts.AgentPackage)
+		err := s.Daemon().StopExperiment(consts.AgentPackage, s.agentExperimentOptions()...)
 		s.Require().NoError(err, "daemon should respond to request")
 		s.assertSuccessfulAgentStopExperiment(s.StableAgentVersion().PackageVersion())
 	})
