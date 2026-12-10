@@ -1691,11 +1691,22 @@ func TestDecoderTemplateEvaluationErrors(t *testing.T) {
 					errors:  []evaluationError{{Expression: "missing", Message: "cannot resolve missing"}},
 				},
 				{
-					name: "nested formatting failure", status: ir.ExprStatusPresent,
+					name: "string capture limit", status: ir.ExprStatusPresent,
 					mutate: func(_ *ir.ProbeInstance, data []byte) {
 						// Only the template's string points at missing data.
-						// The argument capture still decodes successfully.
+						// Missing captured items are normal capture limits.
 						binary.NativeEndian.PutUint64(data[1:9], 0xbad)
+					},
+					message: "s: {string: failed to capture string data}",
+				},
+				{
+					name: "nested formatting failure", status: ir.ExprStatusPresent,
+					mutate: func(inst *ir.ProbeInstance, data []byte) {
+						// An existing data item marked as a failed read is an
+						// evaluation failure, unlike an uncaptured data item.
+						offset := (int(inst.Events[0].Type.GetByteSize()) + 7) &^ 7
+						typ := binary.NativeEndian.Uint32(data[offset:])
+						binary.NativeEndian.PutUint32(data[offset:], typ|output.DataItemFailedReadMask)
 					},
 					message: "s: {string: failed to capture string data}",
 					errors:  []evaluationError{{Expression: "s", Message: "string: failed to capture string data"}},

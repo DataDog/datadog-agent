@@ -1337,7 +1337,7 @@ func (s *goSwissMapHeaderType) formatValueFields(
 			groupDataItem, ok := c.getPtr(dirPtr, s.groupTypeID)
 			if !ok {
 				// formatMapEntries will handle truncation if we return 0 items.
-				writeBoundedError(buf, limits, "swiss map", "failed to capture group")
+				writeBoundedMarker(buf, limits, "swiss map", "failed to capture group")
 				return 0, nil
 			}
 			groupData, ok := groupDataItem.Data()
@@ -1350,7 +1350,7 @@ func (s *goSwissMapHeaderType) formatValueFields(
 		// Large swiss map with multiple groups.
 		tablePtrSliceDataItem, ok := c.getPtr(dirPtr, s.TablePtrSliceType.GetID())
 		if !ok {
-			writeBoundedError(buf, limits, "swiss map", "failed to capture tables")
+			writeBoundedMarker(buf, limits, "swiss map", "failed to capture tables")
 			return 0, nil
 		}
 		tablePtrSliceData, ok := tablePtrSliceDataItem.Data()
@@ -1918,7 +1918,7 @@ func (s *goSliceHeaderType) formatValueFields(
 		item, ok := c.getPtr(ptr, s.Data.GetID())
 		if !ok {
 			msg := fmt.Sprintf("failed to capture slice: %d elements", length)
-			writeBoundedError(buf, limits, "", msg)
+			writeBoundedMarker(buf, limits, "", msg)
 			return nil
 		}
 
@@ -2107,7 +2107,7 @@ func (s *goStringHeaderType) formatValueFields(
 	// Look up string data using encodingContext.
 	item, ok := c.getPtr(ptr, s.Data.GetID())
 	if !ok {
-		writeBoundedError(buf, limits, "string", "failed to capture string data")
+		writeBoundedMarker(buf, limits, "string", "failed to capture string data")
 		return nil
 	}
 
