@@ -102,13 +102,7 @@
               }
             }
           }
-        },
-        "evaluationErrors": [
-          {
-            "expr": "a",
-            "message": "interface: unknown type *main.deepSlice1"
-          }
-        ]
+        }
       },
       "type": "snapshot"
     },

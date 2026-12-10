@@ -4,4 +4,4 @@ fixes:
     Go Live Debugger now reports message-template evaluation failures, including
     unavailable values, as structured evaluation errors as well as inline in
     the message. Errors remain visible when the message is truncated, without
-    treating normal capture-depth limits as evaluation failures.
+    treating normal partial captures as evaluation failures.

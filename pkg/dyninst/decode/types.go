@@ -2548,7 +2548,11 @@ func formatInterface(
 			c.missingTypeCollector.RecordMissingType(name)
 		}
 		msg := "unknown type " + name
-		writeBoundedError(buf, limits, "interface", msg)
+		if err == nil {
+			writeBoundedMarker(buf, limits, "interface", msg)
+		} else {
+			writeBoundedError(buf, limits, "interface", msg)
+		}
 		return nil
 	}
 

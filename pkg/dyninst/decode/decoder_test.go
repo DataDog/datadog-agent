@@ -1341,6 +1341,29 @@ func (r *noopTypeNameResolver) ResolveTypeName(
 	return fmt.Sprintf("type%#x", typeID), nil
 }
 
+func TestDecoderMissingInterfaceTypeInfo(t *testing.T) {
+	const runtimeType = 0x1234
+	irProg := generateIrForProbes(t, "sample", goVersionSwissMap, "testInterface")
+	decoder, err := NewDecoder(irProg, &noopTypeNameResolver{}, time.Now())
+	require.NoError(t, err)
+	var missingTypes recordingMissingTypeCollector
+	buf, _, err := decoder.Decode(Event{
+		EntryOrLine: output.SingleEvent(interfaceArgEvent(t, irProg, runtimeType)),
+		ServiceName: "foo",
+	}, &noopSymbolicator{}, &missingTypes, []byte{})
+	require.NoError(t, err)
+	var e eventCaptures
+	require.NoError(t, json.Unmarshal(buf, &e))
+	require.Empty(t, e.Debugger.Snapshot.EvaluationErrors)
+	require.Contains(t, e.Message, "{interface: unknown type type0x1234}")
+	require.Contains(t, missingTypes.names, "type0x1234")
+	fields, ok := argument(t, e, "b")["fields"].(map[string]any)
+	require.True(t, ok)
+	data, ok := fields["data"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "missing type information", data["notCapturedReason"])
+}
+
 type panicDecoderType struct {
 	decoderType
 }
