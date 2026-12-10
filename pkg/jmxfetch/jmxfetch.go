@@ -15,10 +15,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"go.yaml.in/yaml/v3"
 
@@ -47,6 +49,18 @@ const (
 	jvmContainerSupport               = " -XX:+UseContainerSupport"
 	defaultJavaBinPath                = "java"
 	defaultLogLevel                   = "info"
+
+	// serialFilterOption accepts the classes JMX over RMI, Open MBean data and common JDK exceptions use. Proxy
+	// stubs are checked by generated class name: com.sun.proxy on JDK 8-15, jdk.proxyN on JDK 16+.
+	serialFilterOption = "-Djdk.serialFilter=" +
+		"java.lang.*;java.lang.reflect.Proxy;com.sun.proxy.$Proxy*;jdk.proxy*;" +
+		"java.lang.reflect.InvocationTargetException;java.lang.reflect.UndeclaredThrowableException;" +
+		"java.math.*;java.util.*;java.util.concurrent.**;java.io.*;java.sql.*;" +
+		"java.rmi.*;java.rmi.dgc.*;java.rmi.server.RemoteObject;java.rmi.server.RemoteStub;" +
+		"java.rmi.server.RemoteObjectInvocationHandler;java.rmi.server.UID;java.rmi.server.ObjID;" +
+		"javax.management.**;javax.rmi.ssl.*;javax.net.ssl.*;" +
+		"java.security.GeneralSecurityException;javax.security.auth.login.*;" +
+		"!*"
 )
 
 var (
@@ -277,6 +291,17 @@ func (j *JMXFetch) Start(manage bool) error {
 
 	subprocessArgs = append(subprocessArgs, strings.Fields(javaOptions)...)
 
+	// An argv filter would override one the operator set in JAVA_TOOL_OPTIONS or JDK_JAVA_OPTIONS.
+	javaToolOptions := pkgconfigsetup.Datadog().GetString("jmx_java_tool_options")
+	effectiveToolOptions := javaToolOptions
+	if effectiveToolOptions == "" {
+		effectiveToolOptions = os.Getenv("JAVA_TOOL_OPTIONS")
+	}
+	if !setsSerialFilter(javaOptions, true) && !setsSerialFilter(effectiveToolOptions, false) &&
+		!setsSerialFilter(os.Getenv("JDK_JAVA_OPTIONS"), true) {
+		subprocessArgs = append(subprocessArgs, serialFilterOption)
+	}
+
 	jmxLogLevel, ok := jmxLogLevelMap[strings.ToLower(j.LogLevel)]
 	if !ok {
 		jmxLogLevel = "INFO"
@@ -345,7 +370,6 @@ func (j *JMXFetch) Start(manage bool) error {
 	)
 
 	// append JAVA_TOOL_OPTIONS to cmd Env
-	javaToolOptions := pkgconfigsetup.Datadog().GetString("jmx_java_tool_options")
 	if len(javaToolOptions) > 0 {
 		j.cmd.Env = append(j.cmd.Env, "JAVA_TOOL_OPTIONS="+javaToolOptions)
 	}
@@ -397,6 +421,48 @@ func (j *JMXFetch) Start(manage bool) error {
 	}
 
 	return err
+}
+
+// setsSerialFilter reports whether JVM options set jdk.serialFilter. With argFiles, @path options are read as
+// argument files, which the java launcher expands in argv and JDK_JAVA_OPTIONS but not in JAVA_TOOL_OPTIONS.
+func setsSerialFilter(options string, argFiles bool) bool {
+	for _, opt := range jvmFields(options) {
+		if path, ok := strings.CutPrefix(opt, "@"); ok && argFiles {
+			content, err := os.ReadFile(path)
+			if err == nil && slices.ContainsFunc(strings.Split(string(content), "\n"), func(line string) bool {
+				line, _, _ = strings.Cut(line, "#")
+				return setsSerialFilter(line, false)
+			}) {
+				return true
+			}
+		} else if strings.HasPrefix(opt, "-Djdk.serialFilter=") {
+			return true
+		}
+	}
+	return false
+}
+
+// jvmFields splits options as the JVM reads environment variables and argument files: quotes group and are dropped.
+func jvmFields(options string) []string {
+	var fields []string
+	var field strings.Builder
+	var quote rune
+	for _, r := range options + " " {
+		switch {
+		case r == quote:
+			quote = 0
+		case quote == 0 && (r == '"' || r == '\''):
+			quote = r
+		case quote == 0 && unicode.IsSpace(r):
+			if field.Len() > 0 {
+				fields = append(fields, field.String())
+				field.Reset()
+			}
+		default:
+			field.WriteRune(r)
+		}
+	}
+	return fields
 }
 
 // Wait waits for the end of the JMXFetch process and returns the error code

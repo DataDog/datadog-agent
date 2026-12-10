@@ -1,0 +1,17 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+upgrade:
+  - |
+    JMXFetch now starts with a ``jdk.serialFilter`` that only accepts the
+    classes used by JMX over RMI, Open MBean data and common JDK
+    exceptions. Attribute values of other classes, such as JEE statistics
+    or types loaded from ``custom_jar_paths``, are no longer read. To
+    accept more classes, set ``-Djdk.serialFilter=<pattern>`` in the JMX
+    check's ``java_options`` (or an argument file it references) or in
+    ``jmx_java_tool_options``; the Agent then does not add its own filter.
