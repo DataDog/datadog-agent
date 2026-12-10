@@ -8,6 +8,7 @@
 package irgen
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/DataDog/datadog-agent/pkg/dyninst/exprlang"
@@ -115,10 +116,10 @@ func resolveDynamicStringComparison(op ir.CmpOp, left, right exprlang.Expr, root
 		return ir.Expression{}, err
 	}
 	if _, ok := lhs.Type.(*ir.GoStringHeaderType); !ok {
-		return ir.Expression{}, fmt.Errorf("non-literal comparison operands must both be strings")
+		return ir.Expression{}, errors.New("non-literal comparison operands must both be strings")
 	}
 	if _, ok := rhs.Type.(*ir.GoStringHeaderType); !ok {
-		return ir.Expression{}, fmt.Errorf("non-literal comparison operands must both be strings")
+		return ir.Expression{}, errors.New("non-literal comparison operands must both be strings")
 	}
 	ops := append(lhs.Operations, &ir.ExprSaveStringLHSOp{})
 	ops = append(ops, rhs.Operations...)
@@ -197,7 +198,7 @@ func substringBounds(e *exprlang.SubstringExpr) (uint32, uint32, error) {
 	for i, expr := range []exprlang.Expr{e.Start, e.End} {
 		lit, ok := expr.(*exprlang.LiteralExpr)
 		if !ok {
-			return 0, 0, fmt.Errorf("substring bounds must be non-negative integer literals")
+			return 0, 0, errors.New("substring bounds must be non-negative integer literals")
 		}
 		n, ok := lit.Value.(int64)
 		if !ok || n < 0 || n > int64(^uint32(0)) {
@@ -206,7 +207,7 @@ func substringBounds(e *exprlang.SubstringExpr) (uint32, uint32, error) {
 		bounds[i] = uint32(n)
 	}
 	if bounds[0] > bounds[1] {
-		return 0, 0, fmt.Errorf("substring start must not exceed end")
+		return 0, 0, errors.New("substring start must not exceed end")
 	}
 	return bounds[0], bounds[1], nil
 }

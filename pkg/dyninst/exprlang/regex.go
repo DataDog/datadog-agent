@@ -9,6 +9,7 @@ package exprlang
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"regexp/syntax"
 	"slices"
@@ -43,7 +44,7 @@ func CompileRegex(pattern string) ([]byte, error) {
 	}
 	// Limit the NFA too: a small DFA must not conceal unbounded compilation.
 	if len(prog.Inst) > 1024 {
-		return nil, fmt.Errorf("regex exceeds 1024 NFA instructions")
+		return nil, errors.New("regex exceeds 1024 NFA instructions")
 	}
 	bounds := []rune{0, utf8.MaxRune + 1, '\n', '\n' + 1, '0', '9' + 1, 'A', 'Z' + 1, '_', '_' + 1, 'a', 'z' + 1}
 	for _, inst := range prog.Inst {
