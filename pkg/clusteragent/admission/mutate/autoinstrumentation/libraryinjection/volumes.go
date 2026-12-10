@@ -93,10 +93,8 @@ func addEtcLdSoPreloadVolumeAndMounts(patcher *PodPatcher) corev1.VolumeMount {
 func DropConflictingLdSoPreloadMounts(pod *corev1.Pod) {
 	for i := range pod.Spec.Containers {
 		ctr := &pod.Spec.Containers[i]
-		// The API server accepts "/etc/ld.so.preload/" next to "/etc/ld.so.preload", but the
-		// container runtime rejects them as duplicate mount points.
 		hasForeignMount := slices.ContainsFunc(ctr.VolumeMounts, func(m corev1.VolumeMount) bool {
-			return path.Clean(m.MountPath) == ldSoPreloadMountPath && m.Name != EtcVolumeName
+			return isLdSoPreloadMount(m) && m.Name != EtcVolumeName
 		})
 		if !hasForeignMount {
 			continue
@@ -104,10 +102,17 @@ func DropConflictingLdSoPreloadMounts(pod *corev1.Pod) {
 
 		count := len(ctr.VolumeMounts)
 		ctr.VolumeMounts = slices.DeleteFunc(ctr.VolumeMounts, func(m corev1.VolumeMount) bool {
-			return m.MountPath == ldSoPreloadMountPath && m.Name == EtcVolumeName
+			return isLdSoPreloadMount(m) && m.Name == EtcVolumeName
 		})
 		if len(ctr.VolumeMounts) < count {
 			log.Infof("Another volume is mounted on %s in container %q of pod %s, removing ours and relying on LD_PRELOAD", ldSoPreloadMountPath, ctr.Name, mutatecommon.PodString(pod))
 		}
 	}
+}
+
+// isLdSoPreloadMount reports whether m is mounted on /etc/ld.so.preload. The API server accepts
+// "/etc/ld.so.preload/" next to "/etc/ld.so.preload", but the container runtime rejects them as
+// duplicate mount points.
+func isLdSoPreloadMount(m corev1.VolumeMount) bool {
+	return path.Clean(m.MountPath) == ldSoPreloadMountPath
 }
