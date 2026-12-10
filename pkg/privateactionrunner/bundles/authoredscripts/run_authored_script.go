@@ -25,6 +25,10 @@ type RunAuthoredScriptHandler struct {
 	artifactResolver        *authoredscriptssupport.ArtifactResolver
 	artifactResolverInitErr error
 	newSession              func() (*authoredscriptssupport.Session, error)
+	// structuredOutputRequested reports whether the backend marked the task for
+	// structured output. Nil means taskRequestsStructuredOutput.
+	structuredOutputRequested func(*types.Task) bool
+	outputSchemas             authoredscriptssupport.OutputSchemaCache
 }
 
 // NewRunAuthoredScriptHandler prepares authored-script execution.
@@ -48,6 +52,27 @@ type RunAuthoredScriptOutputs struct {
 	Stdout         string `json:"stdout"`
 	Stderr         string `json:"stderr"`
 	DurationMillis int    `json:"durationMillis"`
+}
+
+// RunAuthoredScriptStructuredOutputs is returned instead of RunAuthoredScriptOutputs
+// when the package declares an outputSchema and the task requests structured
+// output. Result holds stdout parsed and validated against the schema, and is
+// null when the script exits with a non-zero code. Stdout itself is not returned.
+type RunAuthoredScriptStructuredOutputs struct {
+	Result         any    `json:"result"`
+	ExitCode       int    `json:"exitCode"`
+	Stderr         string `json:"stderr"`
+	DurationMillis int    `json:"durationMillis"`
+}
+
+// taskRequestsStructuredOutput reports whether the backend marked a managed-script
+// task for structured output through its signed system inputs.
+//
+// TODO: once private_actions.pb.go is regenerated with the ManagedScript system
+// input, return task.Data.Attributes.SystemInputs.GetManagedScript().GetStructuredOutput().
+// Until then no task is marked, so every task keeps the legacy output.
+func taskRequestsStructuredOutput(_ *types.Task) bool {
+	return false
 }
 
 func (h *RunAuthoredScriptHandler) Run(
@@ -139,10 +164,36 @@ func (h *RunAuthoredScriptHandler) run(ctx context.Context, task *types.Task, au
 		return nil, err
 	}
 
+	durationMillis := int(result.Duration.Milliseconds())
+	if outputSchema := scriptPackage.Manifest.OutputSchema; outputSchema != nil && h.requestsStructuredOutput(task) {
+		audit.Stage = "output_validation"
+		schema, err := h.outputSchemas.Get(audit.PackageDigest, outputSchema)
+		if err != nil {
+			return nil, err
+		}
+		parsed, err := authoredscriptssupport.ParseOutput(schema, result.ExitCode, result.Stdout)
+		if err != nil {
+			return nil, err
+		}
+		return &RunAuthoredScriptStructuredOutputs{
+			Result:         parsed,
+			ExitCode:       result.ExitCode,
+			Stderr:         result.Stderr,
+			DurationMillis: durationMillis,
+		}, nil
+	}
+
 	return &RunAuthoredScriptOutputs{
 		ExitCode:       result.ExitCode,
 		Stdout:         result.Stdout,
 		Stderr:         result.Stderr,
-		DurationMillis: int(result.Duration.Milliseconds()),
+		DurationMillis: durationMillis,
 	}, nil
+}
+
+func (h *RunAuthoredScriptHandler) requestsStructuredOutput(task *types.Task) bool {
+	if h.structuredOutputRequested != nil {
+		return h.structuredOutputRequested(task)
+	}
+	return taskRequestsStructuredOutput(task)
 }

@@ -6,6 +6,8 @@
 package workflowjsonschema
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -257,4 +259,92 @@ func TestValidateParametersKeepsKeywordsBesidePropertyRef(t *testing.T) {
 func TestValidateParametersNilSchema(t *testing.T) {
 	assert.NoError(t, ValidateParameters(nil, map[string]interface{}{"a": "x"}))
 	assert.Error(t, ValidateParameters(nil, "not-an-object"))
+}
+
+func TestCompileOutputSchemaResolvesDefsAndRefs(t *testing.T) {
+	schema, err := CompileOutputSchema(map[string]any{
+		"$schema": "https://json-schema.org/draft/2020-12/schema",
+		"type":    "object",
+		"properties": map[string]any{
+			"service": map[string]any{"$ref": "#/$defs/service"},
+		},
+		"required": []any{"service"},
+		"$defs": map[string]any{
+			"service": map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"state": map[string]any{"enum": []any{"running", "stopped"}}},
+				"required":   []any{"state"},
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	assert.NoError(t, ValidateOutput(schema, map[string]any{"service": map[string]any{"state": "running"}}))
+	err = ValidateOutput(schema, map[string]any{"service": map[string]any{"state": "crashed"}})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), ".service.state")
+}
+
+func TestCompileOutputSchemaDoesNotForceObjectRoot(t *testing.T) {
+	schema, err := CompileOutputSchema(map[string]any{"type": "array", "items": map[string]any{"type": "integer"}})
+	require.NoError(t, err)
+	assert.NoError(t, ValidateOutput(schema, []any{json.Number("1"), json.Number("2")}))
+	assert.Error(t, ValidateOutput(schema, map[string]any{}))
+}
+
+func TestCompileOutputSchemaRejectsExternalRefs(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "other.json"), []byte(`{"type":"string"}`), 0o600))
+	_, err := CompileOutputSchema(map[string]any{"$ref": "file://" + filepath.ToSlash(filepath.Join(dir, "other.json"))})
+	assert.Error(t, err)
+	_, err = CompileOutputSchema(map[string]any{"$ref": "#/$defs/missing"})
+	assert.Error(t, err)
+}
+
+func TestValidateOutputDoesNotEchoInstanceValues(t *testing.T) {
+	const secret = "s3cr3t-T0KEN"
+	schema, err := CompileOutputSchema(map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"pattern": map[string]any{"type": "string", "pattern": "^[a-z]+$"},
+			"format":  map[string]any{"type": "string", "format": "email"},
+			"minimum": map[string]any{"type": "integer", "minimum": 1000000},
+			"type":    map[string]any{"type": "integer"},
+			"enum":    map[string]any{"enum": []any{"a", "b"}},
+		},
+		"additionalProperties": false,
+	})
+	require.NoError(t, err)
+
+	err = ValidateOutput(schema, map[string]any{
+		"pattern": secret,
+		"format":  secret,
+		"minimum": json.Number("424242"),
+		"type":    secret,
+		"enum":    secret,
+	})
+	require.Error(t, err)
+	message := err.Error()
+	for _, path := range []string{".pattern", ".minimum", ".type", ".enum"} {
+		assert.Contains(t, message, path+":")
+	}
+	assert.NotContains(t, message, secret)
+	assert.NotContains(t, message, "424242")
+}
+
+func TestValidateOutputCapsAdditionalPropertyNames(t *testing.T) {
+	schema, err := CompileOutputSchema(map[string]any{"type": "object", "additionalProperties": false})
+	require.NoError(t, err)
+
+	err = ValidateOutput(schema, map[string]any{"a": 1})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `(root): additional properties "a" not allowed`)
+
+	output := map[string]any{}
+	for i := range 8 {
+		output[fmt.Sprintf("key%d", i)] = i
+	}
+	err = ValidateOutput(schema, output)
+	require.Error(t, err)
+	assert.Regexp(t, `^output validation failed: \(root\): additional properties ("key\d", ){4}"key\d" and 3 more not allowed$`, err.Error())
 }
