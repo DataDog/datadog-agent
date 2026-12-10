@@ -56,6 +56,7 @@ type domainForwarder struct {
 	pointCountTelemetry     *retry.PointCountTelemetry
 	stopDrops               *stopDropCounter
 	inflight                *atomic.Int64 // transactions being processed by the workers
+	retryBatchPending       *atomic.Int64 // transactions of the retry batch not yet dispatched
 }
 
 func newDomainForwarder(
@@ -85,6 +86,7 @@ func newDomainForwarder(
 		blockedList:             newBlockedEndpoints(config, log),
 		pointCountTelemetry:     pointCountTelemetry,
 		inflight:                atomic.NewInt64(0),
+		retryBatchPending:       atomic.NewInt64(0),
 		Client:                  NewSharedConnection(log, isLocal, concurrency, config, transport),
 	}
 }
@@ -108,6 +110,8 @@ func (f *domainForwarder) retryTransactions(_ time.Time) {
 	if err != nil {
 		f.log.Errorf("Error when getting transactions from the retry queue: %v", err)
 	}
+	f.retryBatchPending.Store(int64(len(transactions)))
+	defer f.retryBatchPending.Store(0)
 
 	transaction.SortByCreatedTimeAndPriority(transactions)
 
@@ -133,6 +137,7 @@ func (f *domainForwarder) retryTransactions(_ time.Time) {
 			tlmTxRequeued.Inc(f.domain, transactionEndpointName)
 			droppedRetryQueueFull += dropCount
 		}
+		f.retryBatchPending.Dec()
 	}
 
 	transactionCount := f.retryQueue.GetTransactionCount()
@@ -145,10 +150,19 @@ func (f *domainForwarder) retryTransactions(_ time.Time) {
 	}
 }
 
+// addToTransactionRetryQueue adds t to the retry queue and returns how many
+// transactions were lost. Losses while stopping are counted as stop drops.
 func (f *domainForwarder) addToTransactionRetryQueue(t transaction.Transaction) int {
-	dropCount, err := f.retryQueue.Add(t)
+	lost, err := f.retryQueue.AddReportingLost(t)
 	if err != nil {
 		f.log.Errorf("Error when adding a transaction to the retry queue: %v", err)
+	}
+	if f.stopDrops.isStopping() {
+		f.stopDrops.addAll(dropReasonRetryQueueNotPersisted, lost)
+	}
+	dropCount := 0
+	for _, n := range lost {
+		dropCount += n
 	}
 	return dropCount
 }
@@ -350,7 +364,7 @@ func (f *domainForwarder) pendingCount() int {
 	// Read the retry queue first: a transaction moving from a channel to the
 	// retry queue is then missed rather than counted twice.
 	count := f.retryQueue.GetTransactionCountNonBlocking()
-	return count + len(f.highPrio) + len(f.lowPrio) + len(f.requeuedTransaction) + int(f.inflight.Load())
+	return count + int(f.retryBatchPending.Load()) + len(f.highPrio) + len(f.lowPrio) + len(f.requeuedTransaction) + int(f.inflight.Load())
 }
 
 func (f *domainForwarder) State() uint32 {

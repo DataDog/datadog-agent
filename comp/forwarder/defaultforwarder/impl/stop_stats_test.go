@@ -8,10 +8,12 @@
 package defaultforwarderimpl
 
 import (
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -172,6 +174,86 @@ func TestDomainForwarderStopCountsUndrainedHighPrio(t *testing.T) {
 
 	assert.Equal(t, []stopDrop{{Endpoint: "test-endpoint", Reason: dropReasonRetryQueueNotPersisted, Count: 2}}, forwarder.stopDrops.seal())
 	assert.Empty(t, storage.allStored, "highPrio transactions are neither sent nor persisted")
+}
+
+// diskBatchStorage returns batch from the first ExtractLast; Store calls
+// onStore and returns its error.
+type diskBatchStorage struct {
+	batch   []transaction.Transaction
+	onStore func() error
+}
+
+func (d *diskBatchStorage) Store([]transaction.Transaction) error { return d.onStore() }
+func (d *diskBatchStorage) ExtractLast() ([]transaction.Transaction, error) {
+	b := d.batch
+	d.batch = nil
+	return b, nil
+}
+func (d *diskBatchStorage) GetDiskSpaceUsed() int64 { return 0 }
+
+// newRetryTestForwarder returns a domain forwarder with no workers and an
+// unbuffered lowPrio, so retryTransactions puts every transaction back in a
+// 20 bytes retry queue (room for one test transaction).
+func newRetryTestForwarder(t *testing.T, storage retry.TransactionDiskStorage) *domainForwarder {
+	retryQueue := retry.NewTransactionRetryQueue(storage, 20, 0.5,
+		retry.NewTransactionRetryQueueTelemetry("domain"), retry.NewPointCountTelemetryMock())
+	mockConfig := mock.New(t)
+	mockConfig.SetInTest("forwarder_low_prio_buffer_size", 0)
+	f := newDomainForwarder(mockConfig, logmock.New(t), secretsmock.New(t), "test", false, false, retryQueue,
+		newTestConcurrencyDomain(1, 1), 0, retry.NewPointCountTelemetry("domain"), nil)
+	f.init()
+	f.stopDrops = newStopDropCounter()
+	return f
+}
+
+func namedTestTransaction(name string, created int64) *transaction.HTTPTransaction {
+	tr := newTestHTTPTransaction("http://test", 1)
+	tr.Endpoint.Name = name
+	tr.CreatedAt = time.Unix(created, 0)
+	return tr
+}
+
+func TestRetryTransactionsCountsLossesWhileStopping(t *testing.T) {
+	storage := &diskBatchStorage{
+		batch:   []transaction.Transaction{namedTestTransaction("older", 1), namedTestTransaction("newer", 2)},
+		onStore: func() error { return errors.New("disk full") },
+	}
+	f := newRetryTestForwarder(t, storage)
+	f.stopDrops.start()
+
+	// Putting both back overflows the queue. The newer one is put back first, so
+	// it is the one flushed to make room, and the flush fails.
+	f.retryTransactions(time.Now())
+
+	assert.Equal(t, []stopDrop{{Endpoint: "newer", Reason: dropReasonRetryQueueNotPersisted, Count: 1}}, f.stopDrops.seal())
+	assert.Equal(t, 1, f.retryQueue.GetTransactionCount())
+}
+
+func TestPendingCountIncludesRetryBatch(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	storage := &diskBatchStorage{
+		batch: []transaction.Transaction{namedTestTransaction("a", 1), namedTestTransaction("b", 2), namedTestTransaction("c", 3)},
+		onStore: func() error {
+			once.Do(func() { close(entered) })
+			<-release
+			return nil
+		},
+	}
+	f := newRetryTestForwarder(t, storage)
+
+	done := make(chan struct{})
+	go func() {
+		f.retryTransactions(time.Now())
+		close(done)
+	}()
+	// The second transaction put back flushes the first one to disk, which blocks.
+	<-entered
+	assert.Equal(t, 2, f.pendingCount(), "the second and third transactions of the batch are not dispatched yet")
+	close(release)
+	<-done
+	assert.Equal(t, int64(0), f.retryBatchPending.Load())
 }
 
 func newStopStatsTestForwarder(t *testing.T, mockConfig pkgconfigmodel.Config, persist bool) *DefaultForwarder {

@@ -200,8 +200,7 @@ func (c *stopDropCounter) domainStopped(domain string, notPersisted map[string]i
 // queued or in flight in the domain forwarders that have not stopped. They are
 // not counted as dropped: the domain forwarders keep running and may still send
 // or persist some of them before exit, but what they drop from now on is not
-// counted. It never waits for a retry queue lock. It excludes a retry batch
-// that retryTransactions has extracted from the queue and is still dispatching.
+// counted. It never waits for a retry queue lock.
 func (c *stopDropCounter) sealOnTimeout(dfs map[string]*domainForwarder) int {
 	if c == nil {
 		return 0
