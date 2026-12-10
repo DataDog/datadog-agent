@@ -4070,14 +4070,17 @@ static long sm_loop(__maybe_unused unsigned long i, void* _ctx) {
     uint32_t start = sm_read_program_uint32(sm);
     uint32_t end = sm_read_program_uint32(sm);
     uint32_t status_idx = sm_read_program_uint32(sm);
-    if (!scratch_buf_bounds_check(&sm->offset, 16)) return 1;
-    uint64_t ptr = *(uint64_t*)(&(*buf)[sm->offset]);
-    uint64_t len = *(uint64_t*)(&(*buf)[sm->offset + 8]);
+    // Scratch-map writes invalidate bounds on reloaded map state. Keep the
+    // checked offset in a local across both header writes.
+    buf_offset_t offset = sm->offset;
+    if (!scratch_buf_bounds_check(&offset, 16)) return 1;
+    uint64_t ptr = *(uint64_t*)(&(*buf)[offset]);
+    uint64_t len = *(uint64_t*)(&(*buf)[offset + 8]);
     if (start > end || end > len || ptr + start < ptr) {
       return string_expr_abort(sm, buf, status_idx, EXPR_STATUS_OOB);
     }
-    *(uint64_t*)(&(*buf)[sm->offset]) = ptr + start;
-    *(uint64_t*)(&(*buf)[sm->offset + 8]) = end - start;
+    *(uint64_t*)(&(*buf)[offset]) = ptr + start;
+    *(uint64_t*)(&(*buf)[offset + 8]) = end - start;
   } break;
 
   case SM_OP_EXPR_STRING_PREDICATE: {
@@ -4119,7 +4122,9 @@ static long sm_loop(__maybe_unused unsigned long i, void* _ctx) {
       uint32_t zero = 0;
       uint8_t* code = bpf_map_lookup_elem(&stack_machine_code, &zero);
       uint64_t header = data_pc;
-      if (!code || data_len < 4 || header + 4 > stack_machine_code_len) return 1;
+      uint32_t code_len = stack_machine_code_len;
+      // Bound the offset used by the load, not a derived header+4 register.
+      if (!code || data_len < 4 || code_len < 4 || header > code_len - 4) return 1;
       uint32_t classes = read_uint16(&code[header]);
       uint32_t states = read_uint16(&code[header + 2]);
       if (!classes || classes > STRING_REGEX_MAX_CLASSES || !states || states > STRING_REGEX_MAX_STATES ||

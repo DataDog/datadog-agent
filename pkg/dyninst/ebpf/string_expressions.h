@@ -125,7 +125,9 @@ failed:
 }
 
 // Called only after the caller validates the complete table's layout.
-__attribute__((noinline)) bool string_regex_match(string_regex_ctx_t* ctx) {
+// Keep this local so the verifier retains the caller's stack provenance for
+// bpf_loop's callback context instead of verifying a generic global argument.
+static __attribute__((noinline)) bool string_regex_match(string_regex_ctx_t* ctx) {
   bpf_loop(STRING_EXPR_MAX_BYTES, string_regex_loop, ctx, 0);
   if (ctx->failed || ctx->matched)
     return !ctx->failed;
