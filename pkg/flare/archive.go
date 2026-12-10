@@ -22,8 +22,6 @@ import (
 	"strings"
 	"time"
 
-	"go.yaml.in/yaml/v3"
-
 	flaretypes "github.com/DataDog/datadog-agent/comp/core/flare/types"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	ipchttp "github.com/DataDog/datadog-agent/comp/core/ipc/httphelpers"
@@ -34,11 +32,7 @@ import (
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	configUtils "github.com/DataDog/datadog-agent/pkg/config/utils"
 	"github.com/DataDog/datadog-agent/pkg/flare/common"
-	"github.com/DataDog/datadog-agent/pkg/flare/priviledged"
 	"github.com/DataDog/datadog-agent/pkg/process/util/coreagent"
-	systemprobeStatus "github.com/DataDog/datadog-agent/pkg/status/systemprobe"
-	sysprobeclient "github.com/DataDog/datadog-agent/pkg/system-probe/api/client"
-	"github.com/DataDog/datadog-agent/pkg/util/cloudproviders/network"
 	"github.com/DataDog/datadog-agent/pkg/util/ecs"
 	"github.com/DataDog/datadog-agent/pkg/util/installinfo"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -72,7 +66,6 @@ func ExtraFlareProviders(workloadmeta option.Option[workloadmeta.Component], ipc
 
 	providers := []*flaretypes.FlareFiller{
 		flaretypes.NewFiller(remote.provideExtraFiles),
-		flaretypes.NewFiller(provideSystemProbe),
 		flaretypes.NewFiller(remote.provideConfigDump),
 		flaretypes.NewFiller(func(_ context.Context, fb flaretypes.FlareBuilder) error {
 			if !fb.IsLocal() {
@@ -202,43 +195,6 @@ func (r *RemoteFlareProvider) provideConfigDump(_ context.Context, fb flaretypes
 	return nil
 }
 
-func getVPCSubnetsForHost() ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-
-	subnets, err := network.GetVPCSubnetsForHost(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	var buffer bytes.Buffer
-	for _, subnet := range subnets {
-		buffer.WriteString(subnet.String() + "\n")
-	}
-	return buffer.Bytes(), nil
-}
-
-func provideSystemProbe(_ context.Context, fb flaretypes.FlareBuilder) error {
-	addSystemProbePlatformSpecificEntries(fb)
-
-	if pkgconfigsetup.SystemProbe().GetBool("system_probe_config.enabled") {
-		_ = fb.AddFileFromFunc(filepath.Join("expvar", "system-probe"), getSystemProbeStats)
-		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "system_probe_telemetry.log"), getSystemProbeTelemetry)
-		_ = fb.AddFileFromFunc("system_probe_runtime_config_dump.yaml", getSystemProbeConfig)
-		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "vpc_subnets.log"), getVPCSubnetsForHost)
-		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "dyninst_goprocs.json"), getSystemProbeDyninstProcs)
-		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "dyninst_stats.json"), getSystemProbeDyninstStats)
-		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "dyninst_state.json"), getSystemProbeDyninstState)
-		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "dyninst_diagnostics.json"), getSystemProbeDyninstDiagnostics)
-		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "dyninst_config.json"), getSystemProbeDyninstConfig)
-		_ = fb.AddFileFromFunc(filepath.Join("system-probe", "dyninst_symdb.json"), getSystemProbeDyninstSymDB)
-	} else {
-		// If system probe is disabled, we still want to include the system probe config file
-		_ = fb.AddFileFromFunc("system_probe_runtime_config_dump.yaml", func() ([]byte, error) { return common.MarshalSystemProbeRuntimeConfigDumpYAML() })
-	}
-	return nil
-}
-
 func (r *RemoteFlareProvider) provideExtraFiles(_ context.Context, fb flaretypes.FlareBuilder) error {
 	if fb.IsLocal() {
 		// Can't reach the agent, mention it in those two files
@@ -261,66 +217,6 @@ func getVersionHistory(_ context.Context, fb flaretypes.FlareBuilder) error {
 func getRegistryJSON(_ context.Context, fb flaretypes.FlareBuilder) error {
 	fb.CopyFile(filepath.Join(pkgconfigsetup.Datadog().GetString("logs_config.run_path"), "registry.json")) //nolint:errcheck
 	return nil
-}
-
-func getSystemProbeStats() ([]byte, error) {
-	// TODO: (components) - Temporary until we can use the status component to extract the system probe status from it.
-	stats := map[string]interface{}{}
-	systemprobeStatus.GetStatus(stats, priviledged.GetSystemProbeSocketPath())
-	sysProbeBuf, err := yaml.Marshal(stats["systemProbeStats"])
-	if err != nil {
-		return nil, err
-	}
-
-	return sysProbeBuf, nil
-}
-
-func getSystemProbeTelemetry() ([]byte, error) {
-	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath())
-	url := sysprobeclient.URL("/telemetry")
-	return getHTTPData(sysProbeClient, url)
-}
-
-func getSystemProbeConfig() ([]byte, error) {
-	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath())
-	url := sysprobeclient.URL("/config")
-	return getHTTPData(sysProbeClient, url)
-}
-
-func getSystemProbeDyninstProcs() ([]byte, error) {
-	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath())
-	url := sysprobeclient.URL("/dynamic_instrumentation/debug/goprocs")
-	return getHTTPData(sysProbeClient, url)
-}
-
-func getSystemProbeDyninstStats() ([]byte, error) {
-	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath())
-	url := sysprobeclient.URL("/dynamic_instrumentation/debug/stats")
-	return getHTTPData(sysProbeClient, url)
-}
-
-func getSystemProbeDyninstState() ([]byte, error) {
-	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath())
-	url := sysprobeclient.URL("/dynamic_instrumentation/debug/state")
-	return getHTTPData(sysProbeClient, url)
-}
-
-func getSystemProbeDyninstDiagnostics() ([]byte, error) {
-	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath())
-	url := sysprobeclient.URL("/dynamic_instrumentation/debug/diagnostics")
-	return getHTTPData(sysProbeClient, url)
-}
-
-func getSystemProbeDyninstConfig() ([]byte, error) {
-	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath())
-	url := sysprobeclient.URL("/dynamic_instrumentation/debug/config")
-	return getHTTPData(sysProbeClient, url)
-}
-
-func getSystemProbeDyninstSymDB() ([]byte, error) {
-	sysProbeClient := sysprobeclient.Get(priviledged.GetSystemProbeSocketPath())
-	url := sysprobeclient.URL("/dynamic_instrumentation/debug/symdb")
-	return getHTTPData(sysProbeClient, url)
 }
 
 // getProcessAgentFullConfig fetches process-agent runtime config as YAML and returns it to be added to  process_agent_runtime_config_dump.yaml
@@ -467,27 +363,4 @@ func functionOutputToBytes(fct func(writer io.Writer) error) []byte {
 	writer.Flush()
 
 	return buffer.Bytes()
-}
-
-func getHTTPData(client *http.Client, url string) ([]byte, error) {
-	req, err := http.NewRequest(http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("non-ok status code: url: %s, status_code: %d, response: `%s`", req.URL, resp.StatusCode, string(data))
-	}
-	return data, nil
 }
