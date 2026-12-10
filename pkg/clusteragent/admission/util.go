@@ -24,11 +24,13 @@ import (
 
 const apiServerDiscoveryTimeout = 30 * time.Second
 
+// Delays of 1, 2, 4 then 8s until apiServerDiscoveryTimeout. Steps must be
+// positive for Factor to apply; once Cap is reached the delay stays at 8s.
 var apiServerDiscoveryBackoff = wait.Backoff{
 	Duration: time.Second,
 	Factor:   2,
 	Jitter:   0.1,
-	Steps:    10,
+	Steps:    4,
 	Cap:      8 * time.Second,
 }
 
@@ -41,14 +43,14 @@ type apiServerFeatures struct {
 // discoverAPIServerFeatures retries because the admission controller is only
 // started once: a transient apiserver error here would leave this process
 // without one for its whole lifetime, even if it becomes the leader.
-func discoverAPIServerFeatures(ctx context.Context, discoveryCl discovery.DiscoveryInterface, backoff wait.Backoff, timeout time.Duration) (apiServerFeatures, error) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+func discoverAPIServerFeatures(ctx context.Context, discoveryCl discovery.DiscoveryInterface) (apiServerFeatures, error) {
+	ctx, cancel := context.WithTimeout(ctx, apiServerDiscoveryTimeout)
 	defer cancel()
 
 	dc := discovery.ToDiscoveryInterfaceWithContext(discoveryCl)
 	var features apiServerFeatures
 	var lastErr error
-	err := backoff.DelayFunc().Until(ctx, true, true, func(ctx context.Context) (bool, error) {
+	err := apiServerDiscoveryBackoff.DelayFunc().Until(ctx, true, true, func(ctx context.Context) (bool, error) {
 		features, lastErr = getAPIServerFeatures(ctx, dc)
 		if lastErr != nil {
 			log.Warnf("Cannot discover the API server features needed by the admission controller, will retry: %v", lastErr)

@@ -84,7 +84,7 @@ func StartControllers(ctx ControllerContext, datadogConfig config.Component, wme
 		secretConfig,
 	)
 
-	features, err := discoverAPIServerFeatures(ctx.StartupCtx, ctx.Client.Discovery(), apiServerDiscoveryBackoff, apiServerDiscoveryTimeout)
+	features, err := discoverAPIServerFeatures(ctx.StartupCtx, ctx.Client.Discovery())
 	if err != nil {
 		return webhooks, err
 	}
