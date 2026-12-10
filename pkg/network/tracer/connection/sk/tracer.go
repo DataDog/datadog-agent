@@ -32,6 +32,12 @@ const probeUID = "net"
 // ErrorDisabled is the error that occurs when enable_sk_tracer is false
 var ErrorDisabled = errors.New("SK tracer is disabled")
 
+// ErrorUnsupported is the error that occurs when the SK tracer is enabled but cannot run on
+// this system because of a known kernel limitation (as opposed to an unexpected load failure),
+// such as the kernel's inet_csk_accept signature having no matching probe variant. Callers fall
+// back to the fentry or kprobe tracer for this error.
+var ErrorUnsupported = errors.New("sk tracer is not supported on this system")
+
 // LoadTracer loads a new tracer
 func LoadTracer(config *config.Config, mgrOpts manager.Options, connCloseEventHandler *perf.EventHandler) (*ddebpf.Manager, func(), error) {
 	if !config.EnableSKTracer {
@@ -110,7 +116,8 @@ func initSKTracer(ar bytecode.AssetReader, o manager.Options, config *config.Con
 	// Use the config to determine what kernel probes should be enabled
 	enabledProbes, err := enabledPrograms(config)
 	if err != nil {
-		return fmt.Errorf("invalid probe configuration: %v", err)
+		// %w so a sentinel like ErrorUnsupported survives for the caller to fall back on
+		return fmt.Errorf("invalid probe configuration: %w", err)
 	}
 
 	initManager(m)

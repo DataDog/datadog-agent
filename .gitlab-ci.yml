@@ -1211,6 +1211,16 @@ workflow:
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
 
+.on_windows_security_events_or_e2e_changes:
+  - !reference [.on_e2e_main_release_or_rc]
+  - changes:
+      paths:
+        - cmd/agent/dist/conf.d/win32_event_log.d/**/*
+        - comp/checks/windowseventlog/**/*
+        - test/new-e2e/tests/windows/security-events/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+
 .on_windows_certificate_or_e2e_changes:
   - !reference [.on_e2e_main_release_or_rc]
   - changes:

@@ -5150,15 +5150,11 @@ func validateTLSTags(t *assert.CollectT, tr *Tracer, port uint16, scenario uint1
 				return false
 			}
 
+			// The TLS 1.3 clients here offer TLS 1.3 only. Their TLS 1.2 legacy version must not count as an offer
+			// when supported_versions is present (RFC 8446 Section 4.2.1).
 			if scenario == tls.VersionTLS13 {
-				expectedClientVersions := []string{
-					ddtls.ClientVersionTags[tls.VersionTLS12],
-					ddtls.ClientVersionTags[tls.VersionTLS13],
-				}
-				for _, tag := range expectedClientVersions {
-					if _, ok := tlsTags[tag]; !ok {
-						return false
-					}
+				if _, ok := tlsTags[ddtls.ClientVersionTags[tls.VersionTLS12]]; ok {
+					return false
 				}
 			}
 

@@ -11,6 +11,8 @@ go_library(
         "registry.go",
         "replay.go",
         "replay_mock.go",
+        "returns.go",
+        "snapshot.go",
         "tree.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/gpu/topology/platformtest",
@@ -40,7 +42,15 @@ go_library(
 
 dd_agent_go_test(
     name = "platformtest_test",
-    srcs = ["platformtest_test.go"],
+    srcs = [
+        "platformtest_test.go",
+        "snapshot_test.go",
+    ],
+    # Every testdata file, so the capture guard sees what would be committed.
+    data = glob(
+        ["testdata/*"],
+        allow_empty = True,
+    ),
     embed = [":platformtest"],
     gotags_sets = [["nvml"]],
     include_default = False,

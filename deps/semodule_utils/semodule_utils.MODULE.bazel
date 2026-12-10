@@ -1,0 +1,24 @@
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+SEMODULE_UTILS_VERSION = "3.11"
+
+SEMODULE_UTILS_URL = "https://github.com/SELinuxProject/selinux/releases/download/{0}/semodule-utils-{0}.tar.gz".format(SEMODULE_UTILS_VERSION)
+
+# Read by the overlay BUILD file for the package_metadata purl.
+constants_repo(
+    name = "semodule_utils_constants",
+    items = {
+        "URL": SEMODULE_UTILS_URL,
+        "VERSION": SEMODULE_UTILS_VERSION,
+    },
+)
+
+http_archive(
+    name = "semodule_utils",
+    build_file = "//deps/semodule_utils:semodule_utils.BUILD.bazel",
+    sha256 = "0c574e15413ff7ed660c45e011befe248bb89eaa273db6f56eb297d61deb2ed6",
+    strip_prefix = "semodule-utils-{}".format(SEMODULE_UTILS_VERSION),
+    urls = [SEMODULE_UTILS_URL],
+)

@@ -28,8 +28,14 @@ check configs. The check lives in `pkg/collector/sharedlibrary/rustchecks/checks
 
 ## RC scenarios
 
-Each file in `test/new-e2e/tests/data-security/fixtures/rc/scenarios/` is one scenario: the RC
-payload, the expected apply state and the flare checks. `TestDataSecurityPostgresScanRC` runs them.
+Each file in `test/new-e2e/tests/data-security/fixtures/postgres/rc/scenarios/` is one scenario: the RC
+payload, the expected apply state and the flare checks. `TestDataSecurityPostgresScanRC` runs them
+against a `postgres` integration, and `TestDataSecurityMysqlScanRC` runs those in
+`fixtures/mysql/rc/scenarios/` against a `mysql` one. Both go through `runRCScenarios` in
+`scan_harness.go`.
+`delivery: not_received` (default `received`) records a task the agent must never receive: after
+three Remote Config polls, its config id must be in the agent's RC service DB (fakeintake serves the
+whole repository) and absent from every client's `config_states`.
 
 ## Validation
 
