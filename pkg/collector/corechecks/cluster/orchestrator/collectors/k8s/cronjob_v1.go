@@ -57,7 +57,7 @@ func (c *CronJobV1Collector) Informer() cache.SharedInformer {
 
 // Init is used to initialize the collector.
 func (c *CronJobV1Collector) Init(rcfg *collectors.CollectorRunConfig) {
-	c.informer = rcfg.OrchestratorInformerFactory.InformerFactory.Batch().V1().CronJobs()
+	c.informer = collectors.NewTypedInformer(rcfg.OrchestratorInformerFactory.DynamicInformerFactory, c.metadata.GVR(), batchv1Listers.NewCronJobLister)
 	c.lister = c.informer.Lister()
 }
 

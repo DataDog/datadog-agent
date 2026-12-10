@@ -1,0 +1,9 @@
+---
+upgrade:
+  - |
+    The orchestrator check now watches every Kubernetes resource through
+    dynamic informers, which always communicate with the API server in JSON.
+    The check no longer uses protobuf when ``kubernetes_apiserver_use_protobuf``
+    is enabled. On large clusters with that setting enabled, the check can use
+    more CPU than before. Other Agent features keep using protobuf when the
+    setting is enabled, and no configuration change is required.

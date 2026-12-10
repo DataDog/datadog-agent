@@ -15,7 +15,8 @@ import (
 	"go.uber.org/atomic"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/informers"
+	"k8s.io/client-go/dynamic/dynamicinformer"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	metafake "k8s.io/client-go/metadata/fake"
 	"k8s.io/client-go/metadata/metadatainformer"
@@ -49,10 +50,16 @@ type CollectorTestConfig struct {
 	AssertionsFn func(*testing.T, *collectors.CollectorRunConfig, *collectors.CollectorRunResult)
 }
 
+// NewFakeDynamicClient returns a fake dynamic client that serves the given typed objects.
+func NewFakeDynamicClient(objects ...runtime.Object) *dynamicfake.FakeDynamicClient {
+	return dynamicfake.NewSimpleDynamicClient(collectors.NewTypedScheme(), objects...)
+}
+
 // RunCollectorTest is a generic test function that can be used by all collector tests
 func RunCollectorTest(t *testing.T, config CollectorTestConfig, collector collectors.Collector) {
-	// Create fake client
+	// Create fake clients
 	client := fake.NewClientset(config.Resources...)
+	dynamicClient := NewFakeDynamicClient(config.Resources...)
 
 	// Create fake metadata client
 	metadataScheme := runtime.NewScheme()
@@ -60,26 +67,27 @@ func RunCollectorTest(t *testing.T, config CollectorTestConfig, collector collec
 	metadataClient := metafake.NewSimpleMetadataClient(metadataScheme, config.MetadataResources...)
 
 	// Create fake informer factories
-	informerFactory := informers.NewSharedInformerFactoryWithOptions(client, 300*time.Second)
+	dynamicInformerFactory := dynamicinformer.NewDynamicSharedInformerFactory(dynamicClient, 300*time.Second)
 	secretMetadataInformerFactory := metadatainformer.NewSharedInformerFactory(metadataClient, 300*time.Second)
 	configMapMetadataInformerFactory := metadatainformer.NewFilteredSharedInformerFactory(metadataClient, 300*time.Second, metav1.NamespaceAll,
 		func(opts *metav1.ListOptions) {
 			opts.LabelSelector = NonHelmReleaseLabelSelector
 		})
-	helmReleaseConfigMapInformerFactory := informers.NewSharedInformerFactoryWithOptions(client, 300*time.Second,
-		informers.WithTweakListOptions(func(opts *metav1.ListOptions) {
+	helmReleaseConfigMapInformerFactory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(dynamicClient, 300*time.Second, metav1.NamespaceAll,
+		func(opts *metav1.ListOptions) {
 			opts.LabelSelector = HelmReleaseLabelSelector
-		}))
+		})
 
-	// Create OrchestratorInformerFactory with fake informers
+	// Create OrchestratorInformerFactory with fake informers. Tests only create unassigned pods.
 	orchestratorInformerFactory := &collectors.OrchestratorInformerFactory{
-		InformerFactory: informerFactory,
+		DynamicInformerFactory:       dynamicInformerFactory,
+		UnassignedPodInformerFactory: dynamicInformerFactory,
 	}
 	orchestratorInformerFactory.HelmReleaseConfigMapInformerFactory = helmReleaseConfigMapInformerFactory
 	orchestratorInformerFactory.ConfigMapMetadataInformerFactory = configMapMetadataInformerFactory
 	orchestratorInformerFactory.SecretMetadataInformerFactory = secretMetadataInformerFactory
 
-	apiClient := &apiserver.APIClient{Cl: client}
+	apiClient := &apiserver.APIClient{Cl: client, DynamicCl: dynamicClient}
 
 	orchestratorCfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
 	orchestratorCfg.KubeClusterName = "test-cluster"
@@ -105,7 +113,7 @@ func RunCollectorTest(t *testing.T, config CollectorTestConfig, collector collec
 	// Start the informer factories
 	stopCh := make(chan struct{})
 	defer close(stopCh)
-	informerFactory.Start(stopCh)
+	dynamicInformerFactory.Start(stopCh)
 	secretMetadataInformerFactory.Start(stopCh)
 	helmReleaseConfigMapInformerFactory.Start(stopCh)
 	configMapMetadataInformerFactory.Start(stopCh)
