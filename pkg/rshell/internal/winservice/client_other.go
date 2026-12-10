@@ -5,6 +5,7 @@
 
 //go:build !windows
 
+// Package winservice provides bounded local SCM operations for rshell.
 package winservice
 
 import (

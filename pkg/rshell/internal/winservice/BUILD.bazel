@@ -34,7 +34,13 @@ dd_agent_go_test(
     deps = [
         "//pkg/rshell/builtins",
         "@com_github_stretchr_testify//require",
-    ],
+    ] + select({
+        "@rules_go//go/platform:windows": [
+            "@org_golang_x_sys//windows",
+            "@org_golang_x_sys//windows/svc",
+        ],
+        "//conditions:default": [],
+    }),
 )
 
 filegroup(
