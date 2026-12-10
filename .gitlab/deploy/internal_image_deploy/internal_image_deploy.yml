@@ -13,7 +13,7 @@
     # Constant variables
     - export RELEASE_STAGING=""
     - export DYNAMIC_BUILD_RENDER_RULES="agent-build-only"
-    - export IMAGES_GIT_REF="master"
+    - export IMAGES_GIT_REF="nsavoire/optimize-ddot-ebpf-ci"
     # Job specific variables
     - export BASE_RELEASE_TAG="${CI_COMMIT_REF_NAME//\//-}"
     # 63 is the k8s label value cap. Only the base is trimmed: suffixes identify distinct images.
