@@ -314,3 +314,141 @@ func TestParseTunnelAddresses(t *testing.T) {
 	_, ok = authorityPort("svc")
 	assert.False(t, ok)
 }
+
+const sec = uint64(time.Second)
+
+// closedAt makes c a closed connection that lasted d and last sent or received at last, as
+// the eBPF close path reports it: Duration is the elapsed time.
+func closedAt(c network.ConnectionStats, d, last uint64) network.ConnectionStats {
+	c.IsClosed = true
+	c.Duration = time.Duration(d)
+	c.LastUpdateEpoch = last
+	return c
+}
+
+// openSince makes c an open connection created at created: Duration still holds the creation ktime.
+func openSince(c network.ConnectionStats, created, last uint64) network.ConnectionStats {
+	c.Duration = time.Duration(created)
+	c.LastUpdateEpoch = last
+	return c
+}
+
+func streamAt(s network.ProxyTunnel, openedAt uint64) network.ProxyTunnel {
+	s.OpenTimestampNs = openedAt
+	return s
+}
+
+func TestAttributeTunnelsSharedSourcePortWithDisjointLifetimes(t *testing.T) {
+	// app-a and app-b share the pod IP, and the kernel gave both the same ephemeral port, to different destinations,
+	// at different times in one cycle: app-a through a waypoint, app-b to a direct service
+	sockA := hboneSocket(40000, "10.2.0.9")
+	sockB := hboneSocket(40001, "10.3.0.4")
+	streamA := streamAt(outboundStream(sockA, 1, "100.64.0.24:8080", "10.1.0.7:51000"), 1000*sec+sec/1000)
+
+	t.Run("both closed", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		before := readTunnelCounters()
+		excludedBefore := netnsAttributionTelemetry.multiContainerLifetimeExcluded.WithValues().Get()
+		conns := []network.ConnectionStats{
+			closedAt(appConn(tunnelTestAppA, 51000, "172.20.10.66", 8080), 2*sec, 1001*sec),
+			closedAt(appConn(tunnelTestAppB, 51000, "172.20.10.77", 9090), sec, 1010*sec+sec/2),
+			sockA, sockB,
+		}
+		tunnels := []network.ProxyTunnel{
+			streamA,
+			streamAt(outboundStream(sockB, 1, "10.3.0.4:9090", "10.1.0.7:51000"), 1010*sec+sec/1000),
+		}
+		// a second cycle with the same records must not see a conflict on the pinned sockets
+		for range 2 {
+			cycle := append([]network.ConnectionStats(nil), conns...)
+			r.attributeTunnels(cycle, tunnels)
+			assertAttributed(t, cycle[2], tunnelTestAppA)
+			assertAttributed(t, cycle[3], tunnelTestAppB)
+		}
+		assert.Equal(t, tunnelCounters{matched: 4}, readTunnelCounters().since(before))
+		assert.Equal(t, float64(4), netnsAttributionTelemetry.multiContainerLifetimeExcluded.WithValues().Get()-excludedBefore)
+	})
+
+	t.Run("the other container's connection is still open", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		conns := []network.ConnectionStats{
+			closedAt(appConn(tunnelTestAppA, 51000, "172.20.10.66", 8080), 2*sec, 1001*sec),
+			openSince(appConn(tunnelTestAppB, 51000, "172.20.10.77", 9090), 1010*sec, 1020*sec),
+			sockA,
+		}
+		r.attributeTunnels(conns, []network.ProxyTunnel{streamA})
+		assertAttributed(t, conns[2], tunnelTestAppA)
+	})
+
+	t.Run("a stream opened while only the open connection existed", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		conns := []network.ConnectionStats{
+			closedAt(appConn(tunnelTestAppA, 51000, "172.20.10.66", 8080), 2*sec, 1001*sec),
+			openSince(appConn(tunnelTestAppB, 51000, "172.20.10.77", 9090), 1010*sec, 1020*sec),
+			sockB,
+		}
+		r.attributeTunnels(conns, []network.ProxyTunnel{streamAt(outboundStream(sockB, 1, "10.3.0.4:9090", "10.1.0.7:51000"), 1015*sec)})
+		assertAttributed(t, conns[2], tunnelTestAppB)
+	})
+}
+
+func TestAttributeTunnelsSharedSourcePortStaysAmbiguous(t *testing.T) {
+	sock := hboneSocket(40000, "10.2.0.9")
+	for name, tc := range map[string]struct {
+		appA, appB network.ConnectionStats
+		openedAt   uint64
+	}{
+		"overlapping lifetimes": {
+			appA:     closedAt(appConn(tunnelTestAppA, 51000, "172.20.10.66", 8080), 5*sec, 1004*sec),
+			appB:     openSince(appConn(tunnelTestAppB, 51000, "172.20.10.77", 9090), 1001*sec, 1003*sec),
+			openedAt: 1002 * sec,
+		},
+		"no stream open time": {
+			appA: closedAt(appConn(tunnelTestAppA, 51000, "172.20.10.66", 8080), 2*sec, 1001*sec),
+			appB: closedAt(appConn(tunnelTestAppB, 51000, "172.20.10.77", 9090), sec, 1010*sec),
+		},
+		"no connection timestamps": {
+			appA:     appConn(tunnelTestAppA, 51000, "172.20.10.66", 8080),
+			appB:     appConn(tunnelTestAppB, 51000, "172.20.10.77", 9090),
+			openedAt: 1000 * sec,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newTunnelTestResolver(t)
+			before := readTunnelCounters()
+			conns := []network.ConnectionStats{tc.appA, tc.appB, sock}
+			r.attributeTunnels(conns, []network.ProxyTunnel{streamAt(outboundStream(sock, 1, "100.64.0.24:8080", "10.1.0.7:51000"), tc.openedAt)})
+			assertUnchanged(t, conns[2])
+			assert.Equal(t, tunnelCounters{ambiguous: 1}, readTunnelCounters().since(before))
+		})
+	}
+}
+
+func TestConnLifetime(t *testing.T) {
+	outgoing := tcpConn(tunnelTestPodNS, tunnelTestPodIP, 51000, "10.96.0.10", 80, network.OUTGOING, tunnelTestAppA)
+
+	openConn := openSince(outgoing, 100*sec, 150*sec)
+	open := lifetimeOf(&openConn)
+	assert.True(t, open.known)
+	assert.True(t, open.excludes(99*sec), "before creation")
+	assert.False(t, open.excludes(100*sec-streamLifetimeSlack/2), "within the slack")
+	assert.False(t, open.excludes(10000*sec), "an open connection has no end")
+
+	// started in [140s, 150s], closed in [150s, 160s]
+	closedConn := closedAt(outgoing, 10*sec, 150*sec)
+	closed := lifetimeOf(&closedConn)
+	assert.True(t, closed.known)
+	assert.True(t, closed.excludes(139*sec))
+	assert.False(t, closed.excludes(140*sec))
+	assert.False(t, closed.excludes(160*sec))
+	assert.True(t, closed.excludes(161*sec))
+	assert.False(t, closed.excludes(0), "an unknown open time never excludes")
+
+	rolledUp := closedAt(outgoing, 10*sec, 150*sec)
+	rolledUp.SPort = 0
+	assert.False(t, lifetimeOf(&rolledUp).known, "a rolled-up connection mixes several connections' fields")
+
+	inconsistent := closedAt(outgoing, 200*sec, 150*sec)
+	assert.False(t, lifetimeOf(&inconsistent).known)
+	assert.False(t, lifetimeOf(&outgoing).known, "no timestamps")
+}
