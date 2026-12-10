@@ -7,7 +7,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -92,14 +91,15 @@ func podChurn(env *sandboxEnv, c churnFlags) (map[string]any, error) {
 
 	fi := env.FakeIntake.Client()
 	seen := map[string]bool{}
-	queried := false
+	// The error of the last query: each successful one returns every log received so far, so only a
+	// last query that succeeded tells how many pods' lines made it.
+	var lastErr error
 	deadline := time.Now().Add(c.timeout)
 	for {
 		logs, err := fi.FilterLogs(churnService, fakeintakeclient.WithMessageContaining("run="+runID))
+		lastErr = err
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "querying fakeintake:", err)
-		} else {
-			queried = true
 		}
 		for _, l := range logs {
 			if m := churnLine.FindStringSubmatch(l.Message); m != nil && m[1] == runID {
@@ -115,9 +115,8 @@ func podChurn(env *sandboxEnv, c churnFlags) (map[string]any, error) {
 	// Leave nothing behind for the next run; deleting the pods is best effort.
 	_ = k8s.CoreV1().Pods(churnNamespace).DeleteCollection(ctx, metav1.DeleteOptions{}, metav1.ListOptions{LabelSelector: "run=" + runID})
 
-	// Without a single successful query, nothing was observed: that's no verdict on the Agent.
-	if !queried {
-		return nil, errors.New("every fakeintake query failed: the run is inconclusive")
+	if err := churnObservationError(len(seen), c.pods, lastErr); err != nil {
+		return nil, err
 	}
 	coverage := float64(len(seen)) / float64(c.pods)
 	res := map[string]any{
@@ -161,4 +160,14 @@ func deepMerge(dst, src map[string]any) map[string]any {
 		dst[k] = v
 	}
 	return dst
+}
+
+// churnObservationError returns an error when the coverage of a churn run can't be told: some pods' lines
+// are missing, and the last fakeintake query failed, so they may have reached it. A low coverage then
+// says nothing about the Agent: `repro` must not read it as an affected version failing its check.
+func churnObservationError(seen, pods int, lastErr error) error {
+	if seen >= pods || lastErr == nil {
+		return nil
+	}
+	return fmt.Errorf("the last fakeintake query failed with %d/%d pods' lines seen, so the coverage is unknown and the run inconclusive: %w", seen, pods, lastErr)
 }

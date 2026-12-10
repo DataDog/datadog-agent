@@ -6,6 +6,7 @@
 package main
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -70,5 +71,31 @@ func TestIsVersionTag(t *testing.T) {
 		if got := isVersionTag(tag); got != want {
 			t.Errorf("isVersionTag(%q) = %v, want %v", tag, got, want)
 		}
+	}
+}
+
+func TestChurnObservationError(t *testing.T) {
+	outage := errors.New("fakeintake unreachable")
+	for _, tc := range []struct {
+		name        string
+		seen, pods  int
+		lastErr     error
+		wantVerdict bool
+	}{
+		{"every line seen, whatever the last query", 10, 10, outage, true},
+		{"the last query succeeded: a low coverage is a verdict", 3, 10, nil, true},
+		// An early query succeeded before the lines arrived, then fakeintake went away until the deadline.
+		{"the last query failed with lines missing", 3, 10, outage, false},
+		{"no query ever succeeded", 0, 10, outage, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := churnObservationError(tc.seen, tc.pods, tc.lastErr)
+			if tc.wantVerdict && err != nil {
+				t.Fatalf("expected a verdict, got %v", err)
+			}
+			if !tc.wantVerdict && !errors.Is(err, outage) {
+				t.Fatalf("expected an inconclusive run wrapping the query error, got %v", err)
+			}
+		})
 	}
 }
