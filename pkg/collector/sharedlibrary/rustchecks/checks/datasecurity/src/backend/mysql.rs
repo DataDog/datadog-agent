@@ -16,6 +16,10 @@ use mysql::{Column, Conn, Error, OptsBuilder, Row, SslOpts, Value};
 use crate::backend::{ScanData, ScanEngine, ScannedColumn};
 use crate::config::{Connection, SslMode, SubTask};
 
+mod error;
+
+use error::MysqlError;
+
 const DEFAULT_PORT: u16 = 3306;
 
 /// Upper bound of the TCP connect timeout.
@@ -99,10 +103,9 @@ fn init_statements(timeout: Duration) -> Vec<String> {
     ]
 }
 
-/// The error reported for a failed mysql call.
-// shortcut: passes the driver error through, server message included; scrub it before release.
+/// The error reported for a failed mysql call: codes and fixed text only.
 fn map_error(err: Error) -> anyhow::Error {
-    anyhow::Error::new(err)
+    anyhow::Error::new(MysqlError::from(err))
 }
 
 /// TLS options for the connection's `ssl` mode.
@@ -282,8 +285,8 @@ mod tests {
     }
 
     #[test]
-    fn server_errors_keep_the_server_message() {
-        // The server echoes part of the query back.
+    fn server_errors_keep_only_the_code() {
+        // The server's message echoes part of the query back.
         let syntax = server_error(
             1064,
             "42000",
@@ -292,9 +295,8 @@ mod tests {
         );
         assert_eq!(
             report(syntax, "preparing mysql query"),
-            "preparing mysql query: MySqlError { ERROR 1064 (42000): You have an error in your SQL \
-             syntax; check the manual that corresponds to your MySQL server version for the right \
-             syntax to use near 'DELETE FROM accounts' at line 1 }"
+            "preparing mysql query: mysql server error: ERROR 1064 (42000) - invalid query (syntax \
+             error)"
         );
         let timeout = server_error(
             3024,
@@ -303,19 +305,29 @@ mod tests {
         );
         assert_eq!(
             report(timeout, "running mysql query"),
-            "running mysql query: MySqlError { ERROR 3024 (HY000): Query execution was \
-             interrupted, maximum statement execution time exceeded }"
+            "running mysql query: mysql server error: ERROR 3024 (HY000) - query canceled \
+             (statement timeout)"
+        );
+        let read_only = server_error(
+            1792,
+            "25006",
+            "Cannot execute statement in a READ ONLY transaction.",
+        );
+        assert_eq!(
+            report(read_only, "running mysql query"),
+            "running mysql query: mysql server error: ERROR 1792 (25006) - write attempted in a \
+             read-only transaction"
         );
     }
 
     #[test]
-    fn client_errors_keep_the_driver_message() {
+    fn client_errors_keep_only_the_kind() {
         assert_eq!(
             report(
                 Error::DriverError(DriverError::ConnectTimeout),
                 "connecting to mysql"
             ),
-            "connecting to mysql: DriverError { Could not connect: connection timeout }"
+            "connecting to mysql: mysql client error: timeout waiting for server"
         );
         // A port nothing listens on.
         let port = TcpListener::bind("127.0.0.1:0")
@@ -328,10 +340,7 @@ mod tests {
         sub_task.connection.port = Some(port);
         assert_eq!(
             format!("{:#}", connect(&sub_task).err().unwrap()),
-            format!(
-                "connecting to mysql: DriverError {{ Could not connect to address \
-                 `127.0.0.1:{port}': Connection refused (os error 111) }}"
-            )
+            "connecting to mysql: mysql client error: connection failure"
         );
     }
 
