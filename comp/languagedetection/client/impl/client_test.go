@@ -1258,6 +1258,8 @@ func TestRun(t *testing.T) {
 
 		err := client.start(context.Background())
 		require.NoError(t, err)
+		// Stop the client on any exit path so its goroutines cannot outlive the bubble.
+		t.Cleanup(func() { client.stop(context.Background()) })
 
 		container1 := &workloadmeta.Container{
 			EntityID: workloadmeta.EntityID{
@@ -1535,15 +1537,24 @@ func TestRun(t *testing.T) {
 			},
 		}
 
-		// the periodic flush mechanism should send the entire data every 100ms
-		assert.Eventually(t, func() bool {
-			req := <-respCh
-			a := protoToBatch(req)
-			return a.equals(b)
-		},
-			5*time.Second,
-			100*time.Millisecond,
-		)
+		// the periodic flush mechanism should send the entire data every 100ms.
+		// A plain select (not Eventually) so that a failed wait reports a clean
+		// timeout: an Eventually condition blocked on respCh would be abandoned
+		// mid-receive and keep the bubble from ever finishing.
+		waitForBatch := func() {
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				select {
+				case req := <-respCh:
+					if a := protoToBatch(req); a.equals(b) {
+						return
+					}
+				case <-time.After(time.Until(deadline)):
+					t.Fatal("the periodic flush never sent the expected batch")
+				}
+			}
+		}
+		waitForBatch()
 
 		unsetPodEvent := []workloadmeta.CollectorEvent{
 			{
@@ -1578,16 +1589,7 @@ func TestRun(t *testing.T) {
 			},
 		}
 
-		assert.Eventually(t, func() bool {
-			req := <-respCh
-			a := protoToBatch(req)
-			return a.equals(b)
-		},
-			5*time.Second,
-			100*time.Millisecond,
-		)
-
-		client.stop(context.Background())
+		waitForBatch()
 	})
 }
 
