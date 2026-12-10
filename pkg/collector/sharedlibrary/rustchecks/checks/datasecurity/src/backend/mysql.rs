@@ -163,7 +163,9 @@ fn scanned_columns(columns: &[Column]) -> (Vec<usize>, Vec<ScannedColumn>) {
 
 #[cfg(test)]
 mod tests {
-    use mysql::Opts;
+    use std::net::TcpListener;
+
+    use mysql::{DriverError, MySqlError, Opts};
 
     use super::*;
 
@@ -238,6 +240,73 @@ mod tests {
         ] {
             assert!(ssl_opts(&connection(mode)).is_err(), "{mode:?}");
         }
+    }
+
+    /// What a failed sub task reports for `err`, as the check formats it.
+    fn report(err: Error, context: &'static str) -> String {
+        format!("{:#}", map_error(err).context(context))
+    }
+
+    fn server_error(code: u16, state: &str, message: &str) -> Error {
+        Error::MySqlError(MySqlError {
+            code,
+            state: state.to_string(),
+            message: message.to_string(),
+        })
+    }
+
+    #[test]
+    fn server_errors_keep_the_server_message() {
+        // The server echoes part of the query back.
+        let syntax = server_error(
+            1064,
+            "42000",
+            "You have an error in your SQL syntax; check the manual that corresponds to your \
+             MySQL server version for the right syntax to use near 'DELETE FROM accounts' at line 1",
+        );
+        assert_eq!(
+            report(syntax, "preparing mysql query"),
+            "preparing mysql query: MySqlError { ERROR 1064 (42000): You have an error in your SQL \
+             syntax; check the manual that corresponds to your MySQL server version for the right \
+             syntax to use near 'DELETE FROM accounts' at line 1 }"
+        );
+        let timeout = server_error(
+            3024,
+            "HY000",
+            "Query execution was interrupted, maximum statement execution time exceeded",
+        );
+        assert_eq!(
+            report(timeout, "running mysql query"),
+            "running mysql query: MySqlError { ERROR 3024 (HY000): Query execution was \
+             interrupted, maximum statement execution time exceeded }"
+        );
+    }
+
+    #[test]
+    fn client_errors_keep_the_driver_message() {
+        assert_eq!(
+            report(
+                Error::DriverError(DriverError::ConnectTimeout),
+                "connecting to mysql"
+            ),
+            "connecting to mysql: DriverError { Could not connect: connection timeout }"
+        );
+        // A port nothing listens on.
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let mut sub_task = sub_task(Duration::from_secs(5));
+        sub_task.connection.host = "127.0.0.1".to_string();
+        sub_task.connection.port = Some(port);
+        assert_eq!(
+            format!("{:#}", connect(&sub_task).err().unwrap()),
+            format!(
+                "connecting to mysql: DriverError {{ Could not connect to address \
+                 `127.0.0.1:{port}': Connection refused (os error 111) }}"
+            )
+        );
     }
 
     #[test]
