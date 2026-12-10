@@ -118,6 +118,22 @@ fn log_level_debug_from_datadog_yaml_shows_debug_lines() {
     );
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_daemon_writes_no_log_file_even_with_dd_pm_log_file_set() {
+    let env = TestEnv::new().start();
+
+    assert!(
+        env.daemon().wait_for_log_default("dd-procmgrd starting"),
+        "no start line on stdout: {:?}",
+        env.daemon().captured_logs()
+    );
+    assert!(
+        !env.daemon().isolated_log_file().exists(),
+        "macOS daemon should not create a log file even when DD_PM_LOG_FILE is set"
+    );
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn daemon_logs_to_its_file_and_to_stdout_by_default() {
