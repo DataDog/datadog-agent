@@ -12,10 +12,9 @@ load(
     "pkg_files",
     "pkg_mkdirs",
 )
-load("//bazel/rules/check_elf:check_elf.bzl", "check_elf_gate")
+load("//bazel/rules/check_elf:check_elf.bzl", "FORBID_RPATH_NON_FIPS", "LINUX_MAX_GLIBC", "check_elf_gate")
 load("//bazel/rules/dd_packaging:agent_binary.bzl", "agent_binary_for_package")
 load("//bazel/rules/dd_strip:dd_strip.bzl", "dd_strip_symbols")
-load("//cmd/system-probe:elf_constraints.bzl", "SYSTEM_PROBE_FORBID_RPATH", "SYSTEM_PROBE_MAX_GLIBC")
 load("//packages/rules:agent_path.bzl", "ETC_DIR_SELECTOR", "etc_dir")
 
 _USE_RELATIVE_RPATHS = select({
@@ -313,11 +312,12 @@ agent_binary_for_package(
     visibility = ["//visibility:private"],
 )
 
+# embedded/lib is owned by dd-agent while system-probe runs as root.
 check_elf_gate(
     name = "system_probe_binary",
     srcs = ":system_probe_binary_unvalidated",
-    forbid_rpath = SYSTEM_PROBE_FORBID_RPATH,
-    max_glibc = SYSTEM_PROBE_MAX_GLIBC,
+    forbid_rpath = FORBID_RPATH_NON_FIPS,
+    max_glibc = LINUX_MAX_GLIBC,
 )
 
 pkg_files(
