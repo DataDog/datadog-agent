@@ -45,7 +45,6 @@ type ConnStats struct {
 	Flags          uint8
 	Direction      uint8
 	Tls_tags       TLSTags
-	X_pad          [2]uint8
 	Cert_id        uint32
 }
 type Conn struct {
@@ -116,10 +115,12 @@ type TLSTags struct {
 	Offered_versions   uint8
 	X_pad              uint8
 	Key_exchange_group uint16
+	Offered_pq_groups  uint16
 }
 type TLSTagsWrapper struct {
-	Updated uint64
-	Info    TLSTags
+	Updated   uint64
+	Info      TLSTags
+	Pad_cgo_0 [6]byte
 }
 type CertItem struct {
 	Timestamp uint64

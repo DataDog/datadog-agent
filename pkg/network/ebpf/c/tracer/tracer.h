@@ -40,6 +40,8 @@ typedef struct {
     __u8  _pad; // explicit padding so Go map decoding matches the C size
     // TLS 1.3 key exchange group from the ServerHello key_share extension
     __u16 key_exchange_group;
+    // Post-quantum groups offered in the ClientHello supported_groups extension, as TLS_PQ_GROUP_* bits
+    __u16 offered_pq_groups;
 } tls_info_t;
 
 typedef struct {
@@ -73,7 +75,6 @@ typedef struct {
     __u8 flags;
     __u8 direction;
     tls_info_t tls_tags;
-    __u8 _pad[2]; // explicit padding so Go map decoding matches the C size
     __u32 cert_id;
 } conn_stats_ts_t;
 

@@ -83,6 +83,9 @@ static __always_inline void merge_tls_info(tls_info_t *this, tls_info_t *that) {
 
     // Merge offered_versions bitmask
     this->offered_versions |= that->offered_versions;
+
+    // Merge offered_pq_groups bitmask
+    this->offered_pq_groups |= that->offered_pq_groups;
 }
 
 static __always_inline conn_stats_ts_t *get_conn_stats(conn_tuple_t *t, struct sock *sk) {
