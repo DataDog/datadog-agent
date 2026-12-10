@@ -24,7 +24,9 @@ func TestParseOfferedVersions(t *testing.T) {
 		{OfferedTLSVersion13, []string{"tls.client_version:tls_1.3"}},
 		{OfferedTLSVersion10 | OfferedTLSVersion12, []string{"tls.client_version:tls_1.0", "tls.client_version:tls_1.2"}},
 		{OfferedTLSVersion11 | OfferedTLSVersion13, []string{"tls.client_version:tls_1.1", "tls.client_version:tls_1.3"}},
-		{0xFF, []string{"tls.client_version:tls_1.0", "tls.client_version:tls_1.1", "tls.client_version:tls_1.2", "tls.client_version:tls_1.3"}}, // All bits set
+		{OfferedSSLVersion30, []string{"tls.client_version:ssl_3.0"}},
+		{OfferedSSLVersion30 | OfferedTLSVersion10, []string{"tls.client_version:ssl_3.0", "tls.client_version:tls_1.0"}},
+		{0xFF, []string{"tls.client_version:ssl_3.0", "tls.client_version:tls_1.0", "tls.client_version:tls_1.1", "tls.client_version:tls_1.2", "tls.client_version:tls_1.3"}}, // All bits set
 		{0x40, []string{}}, // Undefined bit set
 		{0x80, []string{}}, // Undefined bit set
 	}
@@ -100,6 +102,19 @@ func TestGetTLSDynamicTags(t *testing.T) {
 			},
 		},
 		{
+			name: "SSL30",
+			tlsTags: &Tags{
+				ChosenVersion:   VersionSSL30,
+				CipherSuite:     0x000A,
+				OfferedVersions: OfferedSSLVersion30,
+			},
+			expected: map[string]struct{}{
+				"tls.version:ssl_3.0":        {},
+				"tls.cipher_suite_id:0x000A": {},
+				"tls.client_version:ssl_3.0": {},
+			},
+		},
+		{
 			name: "All_Bits_Set_In_Offered_Versions",
 			tlsTags: &Tags{
 				ChosenVersion:   tls.VersionTLS12,
@@ -109,6 +124,7 @@ func TestGetTLSDynamicTags(t *testing.T) {
 			expected: map[string]struct{}{
 				"tls.version:tls_1.2":        {},
 				"tls.cipher_suite_id:0xC02F": {},
+				"tls.client_version:ssl_3.0": {},
 				"tls.client_version:tls_1.0": {},
 				"tls.client_version:tls_1.1": {},
 				"tls.client_version:tls_1.2": {},
