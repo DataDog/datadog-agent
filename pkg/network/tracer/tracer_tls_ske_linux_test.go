@@ -57,6 +57,8 @@ const (
 	skeWalkClientAddressLastByte    = 2
 	skeWalkInitialSequenceNumber    = 0xFFFFF000 // wraps during the flight
 	skeWalkClientSegmentPayloadSize = 64
+	// BPF_PROG_TEST_RUN takes at most a page minus the skb headroom and tailroom, about 3.7 KB, for a socket filter.
+	skeWalkMaxFrameSize = 3000
 )
 
 var (
@@ -108,7 +110,7 @@ func (s *TracerSuite) TestTLSServerKeyExchangeWalk() {
 
 	ecdheSuite := uint16(tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256)
 	hello := tls12ServerHello(ecdheSuite)
-	cert := certificateMessage(3000)
+	cert := certificateMessage(2000)
 	p256 := ecdheServerKeyExchange(tlsECCurveTypeNamedCurve, uint16(tls.CurveP256))
 	p384 := ecdheServerKeyExchange(tlsECCurveTypeNamedCurve, uint16(tls.CurveP384))
 	x25519 := ecdheServerKeyExchange(tlsECCurveTypeNamedCurve, uint16(tls.X25519))
@@ -149,8 +151,8 @@ func (s *TracerSuite) TestTLSServerKeyExchangeWalk() {
 		},
 		{
 			name:     "OCSP-Staple-Before-ServerKeyExchange",
-			flight:   recordPerMessage(hello, cert, certificateStatusMessage(1500), p256, done),
-			segments: whole(recordPerMessage(hello, cert, certificateStatusMessage(1500), p256, done)),
+			flight:   recordPerMessage(hello, cert, certificateStatusMessage(500), p256, done),
+			segments: whole(recordPerMessage(hello, cert, certificateStatusMessage(500), p256, done)),
 			group:    uint16(tls.CurveP256),
 			outcome:  parsed,
 		},
@@ -285,7 +287,7 @@ func (s *TracerSuite) TestTLSServerKeyExchangeWalk() {
 		{
 			name:     "Too-Many-Bytes",
 			flight:   fragmentedRecords(1<<14, hello, certificateMessage(tlsFlightMaxBytes), p256, done),
-			segments: chunks(fragmentedRecords(1<<14, hello, certificateMessage(tlsFlightMaxBytes), p256, done), 8000),
+			segments: chunks(fragmentedRecords(1<<14, hello, certificateMessage(tlsFlightMaxBytes), p256, done), 2000),
 			outcome:  limit,
 		},
 		{
@@ -392,6 +394,7 @@ func (s *TracerSuite) TestTLSServerKeyExchangeWalk() {
 // so the frame, with its own Ethernet header, goes after a blank one.
 func runClassifier(t *testing.T, prog *ebpf.Program, frame []byte) {
 	t.Helper()
+	require.LessOrEqual(t, len(frame), skeWalkMaxFrameSize, "frame too large to test-run")
 	_, err := prog.Run(&ebpf.RunOptions{Data: append(make([]byte, 14), frame...)})
 	require.NoError(t, err)
 }
