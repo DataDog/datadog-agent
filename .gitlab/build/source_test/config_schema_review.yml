@@ -41,7 +41,10 @@ config_schema_review_commenter:
   before_script:
     - !reference [.setup_github_token_comment_pr]
   script:
-    - if [ ! -s config-schema-review.md ]; then
+    # No report when config_schema_review failed (it is allowed to): keep the comment of the last report.
+    - if [ ! -f config-schema-review.md ]; then
+        echo "config_schema_review produced no report, leaving the PR comment as is" ;
+      elif [ ! -s config-schema-review.md ]; then
         dda inv -- -e github.pr-commenter --title="Config schema review" --force-delete ;
       else
         dda inv -- -e github.pr-commenter --title="Config schema review" --body-file=config-schema-review.md ;

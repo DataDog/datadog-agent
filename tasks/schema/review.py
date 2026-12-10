@@ -53,8 +53,14 @@ def load_schemas(schema_dir):
 
 
 def flatten(schema):
-    """Return the nodes of *schema* by dotted path, without the children of the sections."""
-    return {path: {k: v for k, v in node.items() if k != "properties"} for path, node in walk_nodes(schema)}
+    """Return the nodes of *schema* by dotted path, without the children of the sections.
+
+    The properties of an object setting are part of the setting, so they are kept.
+    """
+    return {
+        path: {k: v for k, v in node.items() if k != "properties" or node.get("node_type") != "section"}
+        for path, node in walk_nodes(schema)
+    }
 
 
 def _changed_keys(base, head):

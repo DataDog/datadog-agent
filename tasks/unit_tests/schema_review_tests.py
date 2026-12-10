@@ -37,6 +37,13 @@ class TestCompareSchemas(unittest.TestCase):
         changes = self.compare(schema(logs=section(a=setting())), schema(logs=section(a=setting(default=True))))
         self.assertEqual([c.path for c in changes], ["logs.a"])
 
+    def test_changed_property_of_an_object_setting(self):
+        def obj(item_type):
+            return {"node_type": "setting", "type": "object", "default": {}, "properties": {"x": {"type": item_type}}}
+
+        changes = self.compare(schema(a=obj("string")), schema(a=obj("integer")))
+        self.assertEqual([(c.kind, c.path, c.changed_keys) for c in changes], [("changed", "a", ["properties"])])
+
     def test_renamed_setting(self):
         changes = self.compare(schema(old=setting()), schema(new=setting(default=True, renamed_from={"old": "7.80.0"})))
         self.assertEqual(len(changes), 1)
