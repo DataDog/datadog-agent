@@ -9,6 +9,8 @@ use anyhow::{Context, Result};
 
 use crate::config::SubTask;
 
+#[cfg(feature = "engine-mysql")]
+mod mysql;
 #[cfg(feature = "engine-postgres")]
 mod postgres;
 
