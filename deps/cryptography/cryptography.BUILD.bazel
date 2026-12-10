@@ -54,8 +54,8 @@ cc_library(
         "-Wno-sign-conversion",
         "-Wno-deprecated-declarations",
     ] + select({
-        # MinGW toolchain omits -fdebug-compilation-dir, so -g embeds the execroot in _openssl.o and trips rules_rust's working-dir check.
-        "@platforms//os:windows": ["-fdebug-compilation-dir=."],
+        # MinGW GCC omits -fdebug-prefix-map for the execroot; suppress DWARF so _openssl.o does not trip rules_rust's working-dir check.
+        "@platforms//os:windows": ["-g0"],
         "//conditions:default": [],
     }),
     local_defines = [

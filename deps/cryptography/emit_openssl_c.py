@@ -4,36 +4,56 @@ import importlib.util
 import os
 import pathlib
 import runpy
-import shutil
 import sys
-import tempfile
 
-_WIN_SAFE_PATH_LEN = 220
+_WIN_MAX_PATH = 260
 _WIN_EXTENDED_PREFIX = "\\\\?\\"
+_WIN_EXTENDED_UNC_PREFIX = "\\\\?\\UNC\\"
+_WIN_DEVICE_PREFIX = "\\\\.\\"
+
+
+def _to_win32_extended_path(path: str) -> str:
+    """Return a Win32 verbatim path suitable for os.path.realpath beyond MAX_PATH."""
+    normalized = path.replace("/", "\\")
+    if normalized.startswith((_WIN_EXTENDED_PREFIX, _WIN_DEVICE_PREFIX)):
+        return normalized
+    if normalized.startswith("\\\\"):
+        return _WIN_EXTENDED_UNC_PREFIX + normalized[2:]
+    return _WIN_EXTENDED_PREFIX + normalized
+
+
+def _from_win32_extended_path(path: str) -> str:
+    """Strip a Win32 verbatim drive or UNC prefix back to a standard path."""
+    if path[: len(_WIN_EXTENDED_UNC_PREFIX)].upper() == _WIN_EXTENDED_UNC_PREFIX:
+        return "\\\\" + path[len(_WIN_EXTENDED_UNC_PREFIX) :]
+    if path.startswith(_WIN_EXTENDED_PREFIX):
+        return path[len(_WIN_EXTENDED_PREFIX) :]
+    return path
 
 
 def _preload_cffi_backend_win32() -> None:
-    """Load _cffi_backend from a path under Windows MAX_PATH before importing cffi."""
+    """Load _cffi_backend from its resolved realpath under Windows MAX_PATH before importing cffi."""
     spec = importlib.util.find_spec("_cffi_backend")
     if spec is None or not spec.origin:
         return
 
-    abs_origin = os.path.abspath(spec.origin)
-    extended_origin = abs_origin if abs_origin.startswith(_WIN_EXTENDED_PREFIX) else _WIN_EXTENDED_PREFIX + abs_origin
-    origin = os.path.realpath(extended_origin).removeprefix(_WIN_EXTENDED_PREFIX)
-    if len(origin) >= _WIN_SAFE_PATH_LEN:
-        # Leave the copied .pyd in Bazel's action temp dir; Windows keeps mapped DLLs locked until process exit.
-        temp_dir = tempfile.mkdtemp(prefix="cffi_backend_")
-        dst = os.path.join(temp_dir, os.path.basename(origin))
-        shutil.copy2(extended_origin, dst)
-        origin = dst
+    extended_origin = _to_win32_extended_path(os.path.abspath(spec.origin))
+    origin = _from_win32_extended_path(os.path.realpath(extended_origin))
+    if len(origin) >= _WIN_MAX_PATH:
+        raise RuntimeError(
+            f"resolved _cffi_backend path ({len(origin)} chars) exceeds Windows MAX_PATH ({_WIN_MAX_PATH}): {origin}"
+        )
 
     short_spec = importlib.util.spec_from_file_location("_cffi_backend", origin)
     if short_spec is None or short_spec.loader is None:
         return
     module = importlib.util.module_from_spec(short_spec)
     sys.modules["_cffi_backend"] = module
-    short_spec.loader.exec_module(module)
+    try:
+        short_spec.loader.exec_module(module)
+    except Exception:
+        sys.modules.pop("_cffi_backend", None)
+        raise
 
 
 def main() -> None:

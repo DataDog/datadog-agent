@@ -44,6 +44,14 @@ py_binary(
     deps = [requirement("cffi")],
 )
 
+py_test(
+    name = "emit_openssl_c_test",
+    srcs = [
+        "emit_openssl_c.py",
+        "emit_openssl_c_test.py",
+    ],
+)
+
 py_binary(
     name = "build_wheel_tool",
     srcs = ["build_wheel.py"],
