@@ -26,10 +26,7 @@ import (
 	tracertestutil "github.com/DataDog/datadog-agent/pkg/network/tracer/testutil"
 )
 
-const (
-	tlsContentChangeCipherSpec = 0x14
-	tlsContentAlert            = 0x15
-)
+const tlsContentChangeCipherSpec = 0x14
 
 // TestTLSVersionFromRecordHeader checks which record headers the socket filter takes a TLS version from: application
 // data at TLS 1.0 or 1.1 only, and never in place of a version from a hello.
