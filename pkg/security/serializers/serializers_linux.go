@@ -351,6 +351,8 @@ type ProcessSerializer struct {
 	Source string `json:"source,omitempty"`
 	// List of syscalls captured to generate the event
 	Syscalls *SyscallsEventSerializer `json:"syscalls,omitempty"`
+	// List of syscalls that the seccomp filters of the process prevented from running
+	BlockedSyscalls *SyscallsEventSerializer `json:"blocked_syscalls,omitempty"`
 	// List of AWS Security Credentials that the process had access to
 	AWSSecurityCredentials []*AWSSecurityCredentialsSerializer `json:"aws_security_credentials,omitempty"`
 	// Tracer bundles the per-process APM tracer state: the captured span
@@ -925,17 +927,28 @@ type EventSerializer struct {
 	*SetNSEventSerializer         `json:"setns,omitempty"`
 	*SocketEventSerializer        `json:"socket,omitempty"`
 	*UnshareEventSerializer       `json:"unshare,omitempty"`
+
+	// List of syscalls that the seccomp filters of the process prevented from running
+	BlockedSyscalls *SyscallsEventSerializer `json:"blocked_syscalls,omitempty"`
 }
 
-func newSyscallsEventSerializer(e *model.SyscallsEvent) *SyscallsEventSerializer {
+func newSyscallsEventSerializer(syscalls []model.Syscall) *SyscallsEventSerializer {
 	ses := SyscallsEventSerializer{}
-	for _, s := range e.Syscalls {
+	for _, s := range syscalls {
 		ses = append(ses, SyscallSerializer{
 			ID:   int(s),
 			Name: s.String(),
 		})
 	}
 	return &ses
+}
+
+// newBlockedSyscallsEventSerializer returns nil when no syscall was blocked, so that the field is omitted
+func newBlockedSyscallsEventSerializer(e *model.SyscallsEvent) *SyscallsEventSerializer {
+	if len(e.BlockedSyscalls) == 0 {
+		return nil
+	}
+	return newSyscallsEventSerializer(e.BlockedSyscalls)
 }
 
 // CapabilitiesEventSerializer serializes a capabilities usage event
@@ -1548,7 +1561,8 @@ func newProcessContextSerializer(pc *model.ProcessContext, e *model.Event, rule 
 
 	// add the syscalls from the event only for the top level parent
 	if e.GetEventType() == model.SyscallsEventType {
-		ps.Syscalls = newSyscallsEventSerializer(&e.Syscalls)
+		ps.Syscalls = newSyscallsEventSerializer(e.Syscalls.Syscalls)
+		ps.BlockedSyscalls = newBlockedSyscallsEventSerializer(&e.Syscalls)
 	}
 
 	ctx := eval.NewContext(e)
@@ -2051,7 +2065,8 @@ func NewEventSerializer(event *model.Event, rule *rules.Rule, scrubber *utils.Sc
 		s.EventContextSerializer.Outcome = serializeOutcome(event.Connect.Retval)
 		s.ConnectEventSerializer = newConnectEventSerializer(event)
 	case model.SyscallsEventType:
-		s.SyscallsEventSerializer = newSyscallsEventSerializer(&event.Syscalls)
+		s.SyscallsEventSerializer = newSyscallsEventSerializer(event.Syscalls.Syscalls)
+		s.BlockedSyscalls = newBlockedSyscallsEventSerializer(&event.Syscalls)
 	case model.DNSEventType:
 		s.EventContextSerializer.Outcome = serializeOutcome(0)
 		s.DNSEventSerializer = newDNSEventSerializer(&event.DNS)

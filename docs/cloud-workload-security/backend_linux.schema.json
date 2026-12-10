@@ -1607,6 +1607,10 @@
           "$ref": "#/$defs/SyscallsEvent",
           "description": "List of syscalls captured to generate the event"
         },
+        "blocked_syscalls": {
+          "$ref": "#/$defs/SyscallsEvent",
+          "description": "List of syscalls that the seccomp filters of the process prevented from running"
+        },
         "aws_security_credentials": {
           "items": {
             "$ref": "#/$defs/AWSSecurityCredentials"
@@ -1803,6 +1807,10 @@
         "syscalls": {
           "$ref": "#/$defs/SyscallsEvent",
           "description": "List of syscalls captured to generate the event"
+        },
+        "blocked_syscalls": {
+          "$ref": "#/$defs/SyscallsEvent",
+          "description": "List of syscalls that the seccomp filters of the process prevented from running"
         },
         "aws_security_credentials": {
           "items": {
@@ -2786,6 +2794,10 @@
     },
     "unshare": {
       "$ref": "#/$defs/UnshareEvent"
+    },
+    "blocked_syscalls": {
+      "$ref": "#/$defs/SyscallsEvent",
+      "description": "List of syscalls that the seccomp filters of the process prevented from running"
     }
   },
   "additionalProperties": false,

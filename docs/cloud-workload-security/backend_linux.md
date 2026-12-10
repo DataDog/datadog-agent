@@ -1618,6 +1618,10 @@ Workload Protection events for Linux systems have the following JSON schema:
                     "$ref": "#/$defs/SyscallsEvent",
                     "description": "List of syscalls captured to generate the event"
                 },
+                "blocked_syscalls": {
+                    "$ref": "#/$defs/SyscallsEvent",
+                    "description": "List of syscalls that the seccomp filters of the process prevented from running"
+                },
                 "aws_security_credentials": {
                     "items": {
                         "$ref": "#/$defs/AWSSecurityCredentials"
@@ -1814,6 +1818,10 @@ Workload Protection events for Linux systems have the following JSON schema:
                 "syscalls": {
                     "$ref": "#/$defs/SyscallsEvent",
                     "description": "List of syscalls captured to generate the event"
+                },
+                "blocked_syscalls": {
+                    "$ref": "#/$defs/SyscallsEvent",
+                    "description": "List of syscalls that the seccomp filters of the process prevented from running"
                 },
                 "aws_security_credentials": {
                     "items": {
@@ -2797,6 +2805,10 @@ Workload Protection events for Linux systems have the following JSON schema:
         },
         "unshare": {
             "$ref": "#/$defs/UnshareEvent"
+        },
+        "blocked_syscalls": {
+            "$ref": "#/$defs/SyscallsEvent",
+            "description": "List of syscalls that the seccomp filters of the process prevented from running"
         }
     },
     "additionalProperties": false,
@@ -2853,6 +2865,7 @@ Workload Protection events for Linux systems have the following JSON schema:
 | `setns` | $ref | Please see [SetNSEvent](#setnsevent) |
 | `socket` | $ref | Please see [SocketEvent](#socketevent) |
 | `unshare` | $ref | Please see [UnshareEvent](#unshareevent) |
+| `blocked_syscalls` | $ref | Please see [SyscallsEvent](#syscallsevent) |
 
 ## `AWSIMDSEvent`
 
@@ -5170,6 +5183,10 @@ Workload Protection events for Linux systems have the following JSON schema:
             "$ref": "#/$defs/SyscallsEvent",
             "description": "List of syscalls captured to generate the event"
         },
+        "blocked_syscalls": {
+            "$ref": "#/$defs/SyscallsEvent",
+            "description": "List of syscalls that the seccomp filters of the process prevented from running"
+        },
         "aws_security_credentials": {
             "items": {
                 "$ref": "#/$defs/AWSSecurityCredentials"
@@ -5238,6 +5255,7 @@ Workload Protection events for Linux systems have the following JSON schema:
 | `is_parent_missing` | Indicates whether the direct parent is missing |
 | `source` | Process source |
 | `syscalls` | List of syscalls captured to generate the event |
+| `blocked_syscalls` | List of syscalls that the seccomp filters of the process prevented from running |
 | `aws_security_credentials` | List of AWS Security Credentials that the process had access to |
 | `tracer` | Tracer bundles the per-process APM tracer state: the captured span
 (trace_id / span_id / attributes) under "trace", and the tracer
@@ -5434,6 +5452,10 @@ ancestor lineage to find the same value. |
             "$ref": "#/$defs/SyscallsEvent",
             "description": "List of syscalls captured to generate the event"
         },
+        "blocked_syscalls": {
+            "$ref": "#/$defs/SyscallsEvent",
+            "description": "List of syscalls that the seccomp filters of the process prevented from running"
+        },
         "aws_security_credentials": {
             "items": {
                 "$ref": "#/$defs/AWSSecurityCredentials"
@@ -5517,6 +5539,7 @@ ancestor lineage to find the same value. |
 | `is_parent_missing` | Indicates whether the direct parent is missing |
 | `source` | Process source |
 | `syscalls` | List of syscalls captured to generate the event |
+| `blocked_syscalls` | List of syscalls that the seccomp filters of the process prevented from running |
 | `aws_security_credentials` | List of AWS Security Credentials that the process had access to |
 | `tracer` | Tracer bundles the per-process APM tracer state: the captured span
 (trace_id / span_id / attributes) under "trace", and the tracer
