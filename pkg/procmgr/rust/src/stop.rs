@@ -90,6 +90,11 @@ pub(crate) fn io_kinds(err: &anyhow::Error) -> impl Iterator<Item = io::ErrorKin
         .map(io::Error::kind)
 }
 
+/// True when `err` carries `ErrorKind::Interrupted` and a stop has been requested.
+pub(crate) fn is_stop_refusal(err: &anyhow::Error) -> bool {
+    is_requested() && io_kinds(err).any(|k| k == io::ErrorKind::Interrupted)
+}
+
 #[cfg(test)]
 pub(crate) mod testing {
     use std::cell::Cell;

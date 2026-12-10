@@ -128,9 +128,7 @@ impl ProcessManager {
             Ok(()) => Ok(()),
             Err(e) => {
                 // A stop that refused the spawn is not a start failure.
-                let stopped = crate::stop::is_requested()
-                    && crate::stop::io_kinds(&e).any(|k| k == std::io::ErrorKind::Interrupted);
-                if proc.config().exit_with_supervisor && !stopped {
+                if proc.config().exit_with_supervisor && !crate::stop::is_stop_refusal(&e) {
                     warn!("[{}] critical process failed to start", proc.name());
                     self.request_supervisor_exit(proc.name(), SPAWN_FAILURE_EXIT_CODE);
                 }
@@ -171,9 +169,10 @@ impl ProcessManager {
 
     /// Runs until `shutdown` resolves. Create `shutdown` before [`ProcessManager::new`] so a stop
     /// during the catalog load is kept. On Windows, Ctrl+C is registered on the first poll, so an
-    /// earlier Ctrl+C is not caught. A recorded stop ends startup, and the start pass for create
-    /// and reload skips spawning once a stop is requested. The flag is never cleared, so a stop
-    /// recorded by an earlier run also ends this one.
+    /// earlier Ctrl+C is not caught. A recorded stop ends startup (via the stop flag on Unix, and
+    /// via `shutdown_notify` on Windows), and the start pass for create and reload skips spawning
+    /// once a stop is requested. On Unix, the flag is never cleared, so a stop recorded by an
+    /// earlier run also ends this one.
     pub async fn run_with_shutdown(&self, shutdown: impl Future<Output = ()>) -> Result<i32> {
         tokio::pin!(shutdown);
 
@@ -342,7 +341,11 @@ impl ProcessManager {
             return;
         }
         if let Err(e) = self.spawn_process(proc, exit_tx) {
-            warn!("[{}] restart failed: {e:#}", proc.name());
+            if crate::stop::is_stop_refusal(&e) {
+                debug!("[{}] restart refused during shutdown: {e:#}", proc.name());
+            } else {
+                warn!("[{}] restart failed: {e:#}", proc.name());
+            }
         }
     }
 
@@ -491,7 +494,7 @@ impl ProcessManager {
         let catalog = match self.config_loader.try_load() {
             Ok(catalog) => catalog,
             Err(e) => {
-                if crate::stop::io_kinds(&e).any(|k| k == std::io::ErrorKind::Interrupted) {
+                if crate::stop::is_stop_refusal(&e) {
                     info!(
                         "config reload refused during shutdown, keeping the current catalog: {e:#}"
                     );
@@ -808,9 +811,17 @@ impl ProcessManager {
                     continue;
                 }
                 let name = proc.name().to_owned();
-                info!("[{name}] restarting with updated config");
-                if let Err(e) = self.spawn_process(proc, exit_tx) {
-                    warn!("[{name}] failed to restart: {e:#}");
+                if crate::stop::is_requested() {
+                    debug!("[{name}] stop requested, not restarting after reload");
+                } else {
+                    info!("[{name}] restarting with updated config");
+                    if let Err(e) = self.spawn_process(proc, exit_tx) {
+                        if crate::stop::is_stop_refusal(&e) {
+                            debug!("[{name}] restart refused during shutdown: {e:#}");
+                        } else {
+                            warn!("[{name}] failed to restart: {e:#}");
+                        }
+                    }
                 }
                 decided.insert(idx);
             }
@@ -869,11 +880,19 @@ impl ProcessManager {
                     continue;
                 }
                 let name = proc.name().to_owned();
+                if crate::stop::is_requested() {
+                    debug!("[{name}] stop requested, not starting after reload");
+                    continue;
+                }
                 info!("[{name}] start conditions now met after reload, starting");
                 // After burst check; before `spawn` (clears the skip reason).
                 proc.record_recovered_restart();
                 if let Err(e) = self.spawn_process(proc, exit_tx) {
-                    warn!("[{name}] failed to start after gate re-eval: {e:#}");
+                    if crate::stop::is_stop_refusal(&e) {
+                        debug!("[{name}] start refused during shutdown: {e:#}");
+                    } else {
+                        warn!("[{name}] failed to start after gate re-eval: {e:#}");
+                    }
                 }
             }
             finalize_start_holds(&mut procs, &order, &decided);
@@ -940,7 +959,11 @@ impl ProcessManager {
                 if crate::stop::is_requested() {
                     debug!("[{}] stop requested, not spawning", proc.name());
                 } else if let Err(e) = self.spawn_process(proc, exit_tx) {
-                    warn!("{e:#}");
+                    if crate::stop::is_stop_refusal(&e) {
+                        debug!("[{}] spawn refused during shutdown: {e:#}", proc.name());
+                    } else {
+                        warn!("{e:#}");
+                    }
                 }
                 // A spawn can block on a stdio or env file, so check once more.
                 if stop_requested(shutdown, interruptible).await {
