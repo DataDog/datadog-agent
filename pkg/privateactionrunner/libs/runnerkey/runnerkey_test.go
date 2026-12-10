@@ -99,13 +99,13 @@ func TestKeyringLookup(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Run("held key", func(t *testing.T) {
-		got, err := NewKeyring(held, nil).Lookup(context.Background(), held.ID())
+		got, err := NewKeyring(held, nil).Lookup(t.Context(), held.ID())
 		require.NoError(t, err)
 		assert.Same(t, held, got)
 	})
 
 	t.Run("unknown key without reload", func(t *testing.T) {
-		_, err := NewKeyring(held, nil).Lookup(context.Background(), other.ID())
+		_, err := NewKeyring(held, nil).Lookup(t.Context(), other.ID())
 		assert.ErrorContains(t, err, other.ID())
 		assert.ErrorContains(t, err, held.ID())
 	})
@@ -116,7 +116,7 @@ func TestKeyringLookup(t *testing.T) {
 			calls++
 			return other, nil
 		})
-		got, err := keyring.Lookup(context.Background(), other.ID())
+		got, err := keyring.Lookup(t.Context(), other.ID())
 		require.NoError(t, err)
 		assert.Same(t, other, got)
 		assert.Same(t, other, keyring.Current())
@@ -132,14 +132,14 @@ func TestKeyringLookup(t *testing.T) {
 		})
 		keyring.now = func() time.Time { return now }
 
-		_, err := keyring.Lookup(context.Background(), other.ID())
+		_, err := keyring.Lookup(t.Context(), other.ID())
 		assert.ErrorContains(t, err, "has no encryption key")
-		_, err = keyring.Lookup(context.Background(), other.ID())
+		_, err = keyring.Lookup(t.Context(), other.ID())
 		assert.Error(t, err)
 		assert.Equal(t, 1, calls)
 
 		now = now.Add(minReloadInterval)
-		_, err = keyring.Lookup(context.Background(), other.ID())
+		_, err = keyring.Lookup(t.Context(), other.ID())
 		assert.Error(t, err)
 		assert.Equal(t, 2, calls)
 	})
@@ -155,11 +155,11 @@ func TestKeyringLookup(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			_, _ = keyring.Lookup(context.Background(), other.ID())
+			_, _ = keyring.Lookup(t.Context(), other.ID())
 		}()
 		<-reloading
 
-		got, err := keyring.Lookup(context.Background(), held.ID())
+		got, err := keyring.Lookup(t.Context(), held.ID())
 		require.NoError(t, err)
 		assert.Same(t, held, got)
 		close(release)
@@ -170,7 +170,7 @@ func TestKeyringLookup(t *testing.T) {
 		keyring := NewKeyring(nil, func(context.Context) (*Key, error) {
 			return nil, errors.New("boom")
 		})
-		_, err := keyring.Lookup(context.Background(), other.ID())
+		_, err := keyring.Lookup(t.Context(), other.ID())
 		assert.ErrorContains(t, err, "boom")
 	})
 }

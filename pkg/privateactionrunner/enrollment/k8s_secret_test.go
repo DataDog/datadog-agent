@@ -416,10 +416,10 @@ func TestWriteIdentitySecret_GeneratesEncryptionKey(t *testing.T) {
 	client := fake.NewSimpleClientset()
 	result := makeTestResult(t)
 
-	require.NoError(t, writeIdentitySecret(context.Background(), client, "default", "par-identity", result))
+	require.NoError(t, writeIdentitySecret(t.Context(), client, "default", "par-identity", result))
 
 	require.NotNil(t, result.EncryptionKey, "the result carries the generated key")
-	secret, err := client.CoreV1().Secrets("default").Get(context.Background(), "par-identity", metav1.GetOptions{})
+	secret, err := client.CoreV1().Secrets("default").Get(t.Context(), "par-identity", metav1.GetOptions{})
 	require.NoError(t, err)
 	identity, err := parseSecretData(secret, "default", "par-identity")
 	require.NoError(t, err)
@@ -440,7 +440,7 @@ func TestK8sIdentityStorage_EncryptionKeyBackfill(t *testing.T) {
 			pollInterval: testPollInterval,
 		}
 	}
-	ctx := context.Background()
+	ctx := t.Context()
 	key, err := runnerkey.Generate()
 	require.NoError(t, err)
 
