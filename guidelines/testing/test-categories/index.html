@@ -3575,6 +3575,56 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Binary test">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-a-binary-test-is" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What a binary test is
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#harness-rules_itest" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Harness (<code>rules_itest</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#bazel-wiring-and-ci" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Bazel wiring and CI
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rollout" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Rollout
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -4397,6 +4447,56 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Binary test">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-a-binary-test-is" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What a binary test is
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#harness-rules_itest" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Harness (<code>rules_itest</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#bazel-wiring-and-ci" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Bazel wiring and CI
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rollout" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Rollout
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -4574,7 +4674,7 @@
 </tr>
 <tr>
 <td>Does the assembled binary start, serve, and answer its CLI?</td>
-<td>None: no helper runs a whole binary</td>
+<td><code>rules_itest</code> (<code>itest_service</code>, <code>service_test</code>) and Go binary-test helpers</td>
 <td>Binary test</td>
 </tr>
 </tbody>
@@ -4582,11 +4682,105 @@
 <p><code>fxutil.TestOneShotSubcommand</code> parses a command line, checks the parameters the command builds from it, and validates the command's real graph, <code>agent run</code> included, with <code>fx.ValidateApp</code>. It skips the command body and starts only what its verify function and the command's own <code>fx.Invoke</code> options request. <code>fxutil.Test[T]</code> builds and starts every component <code>T</code> requests, so a component that fails when it starts is caught by an integration test that requests it. A failure that needs the whole assembled binary, or a CLI talking to a running Agent, still needs a binary test.</p>
 <p>Configuration merging is an integration test: real files, <code>DD_*</code> variables, and fleet policies go through the real config module the way the binary loads them. A binary test keeps what only the running binary shows, such as the configuration other processes receive from the core Agent.</p>
 <h2 id="binary-test">Binary test<a class="headerlink" href="#binary-test" title="Permanent link">&para;</a></h2>
-<p><strong>Owns:</strong> the binary we built misbehaving as a program, on one machine: starting and stopping, CLI output against a running Agent, or two of our binaries talking over local sockets and files, such as the configuration other processes sync from the core Agent.</p>
-<p><strong>Use when</strong> the assertion needs the built binaries running, but not the installed package, the service manager, a specific kernel, a cloud API, or an orchestrator. Such a test starts the built binaries in a temporary directory with a local configuration and fakeintake, and takes minutes.</p>
-<p><strong>Harness: TBD.</strong> None has been agreed yet; only the trace-agent has its own: <a href="https://github.com/DataDog/datadog-agent/tree/main/cmd/trace-agent/test"><code>cmd/trace-agent/test</code></a> builds the <code>trace-agent</code> binary, runs it with a test configuration against a fake backend, and runs in CI as <code>trace_agent_integration_tests</code>. The other Agent binaries have none. Until a harness is agreed, an assertion that belongs here stays in E2E, unless an integration test preserves the same failure. The <code>e2e-audit</code> skill marks such assertions as binary-test candidates, which records what binary tests would need to cover.</p>
-<p><strong>Does not catch:</strong> the installed package, permissions it creates, service-manager behavior, other kernels, or cloud APIs.</p>
-<p><strong>Avoid:</strong> re-testing parser branches through the binary, and depending on paths that only the package creates.</p>
+<p><strong>Owns:</strong> the binary we built misbehaves as a program, on one machine: starting and stopping, CLI output against a running Agent, or two of our binaries talking over local sockets and files, such as the configuration other processes sync from the core Agent.</p>
+<p><strong>Use when</strong> the assertion needs the built binaries running, but not the installed package, an OS service manager, a specific kernel, a cloud API, or an orchestrator. Such a test starts the built binaries in a temporary directory with a local configuration and fakeintake, and takes minutes.</p>
+<h3 id="what-a-binary-test-is">What a binary test is<a class="headerlink" href="#what-a-binary-test-is" title="Permanent link">&para;</a></h3>
+<p>A binary test runs one or more Bazel-built Agent binaries as real OS child processes on a single host, wired to an isolated scratch directory (<code>$TMPDIR</code>), dynamically assigned loopback ports, and a local <code>fakeintake</code> process. A Go test binary drives them over their real interfaces (HTTP/IPC, DogStatsD, CLI invocations, signals) and asserts on observable outcomes (intake payloads, command output, exit codes, files written under <code>$TMPDIR</code>).</p>
+<p>In scope:</p>
+<ul>
+<li><strong>Single or multiple Agent binaries:</strong> only the core <code>agent</code> (plus <code>fakeintake</code>), or several Agent binaries together (<code>agent</code>, <code>trace-agent</code>, <code>process-agent</code>, <code>security-agent</code>) sharing a config root and IPC certificate.</li>
+<li><strong>Self-contained native and runtime dependencies:</strong> cgo libraries, shared-library fixtures, helper binaries (such as <code>secret-generic-connector</code>), and embedded CPython (<code>@cpython</code>), as long as Bazel provides them in the test's runfiles.</li>
+<li><strong>Running commands:</strong> invoking Agent CLI subcommands (<code>agent health</code>, <code>agent config</code>, <code>agent status</code>, <code>agent check</code>, <code>agent diagnose</code>, <code>agent secret refresh</code>, and similar) as subprocesses against the running daemon(s) with the same <code>-c</code> config root, plus local helper scripts or binaries.</li>
+<li><strong>Reading and writing files:</strong> config files, <code>conf.d</code>, <code>auth_token</code>, IPC certificates, run/log/flare outputs, and test fixtures writable inside <code>$TMPDIR</code>. Writes to fixed system paths (<code>/etc/datadog-agent</code>, <code>/var/log/datadog</code>, <code>/etc/hosts</code>) are not in scope; code that hard-codes them needs a configuration override or stays in E2E.</li>
+<li><strong>Loopback networking only:</strong> <code>127.0.0.1</code> on ephemeral ports to each other, <code>fakeintake</code>, or in-test <code>httptest</code> servers (no internet access, cloud metadata API, or container orchestrator).</li>
+<li><strong>Unprivileged process lifecycle:</strong> unprivileged user without an OS service manager (<code>systemd</code>, Windows SCM), package installation, or root/kernel capabilities.</li>
+</ul>
+<p>Where it sits next to neighboring categories:</p>
+<ul>
+<li><strong>Fx integration tests</strong> (<code>fxutil.Test</code>, <code>fxutil.TestOneShotSubcommand</code>): in-process component wiring, faster, no spawned binaries.</li>
+<li><strong>Binary tests:</strong> assembled binary, CLI-to-daemon communication, signal handling, or multiple Agent binaries interacting.</li>
+<li><strong>E2E tests:</strong> packaging/install/upgrade, OS service manager, cloud APIs, an orchestrator, or root, kernel, and eBPF behavior that requires the installed Agent or OS environment or cannot be reproduced in kernel-matrix integration tests (see <a href="#environment-axes">Environment axes</a>).</li>
+</ul>
+<h3 id="harness-rules_itest">Harness (<code>rules_itest</code>)<a class="headerlink" href="#harness-rules_itest" title="Permanent link">&para;</a></h3>
+<p>Binary tests use <code>rules_itest</code> as the agreed Bazel harness, providing one shared mechanism for all Agent binaries as it rolls out through the phases below (unlike single-binary harnesses such as <a href="https://github.com/DataDog/datadog-agent/tree/main/cmd/trace-agent/test"><code>cmd/trace-agent/test</code></a>, which runs as <code>trace_agent_integration_tests</code>). For each test, its wrapper runner starts the declared processes (<code>fakeintake</code> and the Agent binaries under test, which <code>rules_itest</code> calls "services") as child processes on free ports in dependency order, waits for their health checks, and stops them at the end.</p>
+<p>The harness has three parts:</p>
+<ul>
+<li><strong>Services (<code>itest_service</code>):</strong> each binary is declared as a service — <code>fakeintake</code> (<a href="https://github.com/DataDog/datadog-agent/tree/main/test/fakeintake/cmd/server"><code>test/fakeintake/cmd/server</code></a>, started with <code>-port=$${PORT}</code> and checked on <code>/fakeintake/health</code>), the core Agent (<a href="https://github.com/DataDog/datadog-agent/tree/main/cmd/agent"><code>cmd/agent</code></a>, depending on <code>fakeintake</code> and the setup task), and <code>trace-agent</code> (<a href="https://github.com/DataDog/datadog-agent/tree/main/cmd/trace-agent"><code>cmd/trace-agent</code></a>), <code>process-agent</code> (<a href="https://github.com/DataDog/datadog-agent/tree/main/cmd/process-agent"><code>cmd/process-agent</code></a>), and <code>security-agent</code> (<a href="https://github.com/DataDog/datadog-agent/tree/main/cmd/security-agent"><code>cmd/security-agent</code></a>) depending on the core Agent. Ports, <code>$${TMPDIR}</code>, and peer service ports are substituted into args and env: <code>DD_DD_URL</code>, listener ports (<code>cmd_port</code>, <code>agent_ipc.port</code>, <code>expvar_port</code>, the APM receiver, DogStatsD, and the process and security cmd ports), and writable run, log, and auth-token paths.</li>
+<li><strong>Setup task (<code>itest_task</code>):</strong> seeds the Agent scratch root under <code>$${TMPDIR}</code>: <code>conf.d</code> from <a href="https://github.com/DataDog/datadog-agent/tree/main/cmd/agent/dist/conf.d"><code>cmd/agent/dist/conf.d</code></a> and a <code>datadog.yaml</code> with a fixed hostname and <code>cloud_provider_metadata: []</code>. On Linux, <a href="https://github.com/DataDog/datadog-agent/tree/main/pkg/util/defaultpaths"><code>pkg/util/defaultpaths</code></a> resolves executable-relative defaults by walking upward from the real executable directory for a <code>.install_root</code> marker (following symlinks via <a href="https://github.com/DataDog/datadog-agent/tree/main/pkg/util/executable"><code>pkg/util/executable</code></a>), so the harness must either stage the executable under that scratch root (with <code>.install_root</code> beside it) or pass explicit config/path overrides (<code>DD_CONFD_PATH</code>, <code>DD_RUN_PATH</code>, <code>DD_LOG_FILE</code>, and related paths). The core Agent creates <code>auth_token</code> and the IPC certificate under the scratch root, and CLI subprocesses started with the same <code>-c</code> authenticate with them.</li>
+<li><strong>Test helpers:</strong> a small Go package reads the assigned ports, returns a <code>fakeintake</code> client, runs CLI subcommands with the Agent's environment (returning stdout, stderr, and exit code), stops, starts, and waits on services through the <code>rules_itest</code> control API, and dumps logs on failure.</li>
+</ul>
+<p>A test that needs another configuration is another target rather than an in-test restart, so each scenario is cached on its own.</p>
+<p><strong>Fakeintake:</strong> binary tests run the real <code>fakeintake</code> binary as an <code>itest_service</code>. It serves series, logs, traces, flares, and remote configuration, and supports response overrides (for example, a 403 on <code>/api/v1/validate</code>). Integration tests keep the in-process server (<a href="https://github.com/DataDog/datadog-agent/tree/main/test/fakeintake/server"><code>test/fakeintake/server</code></a>) because they rely on its mock clock.</p>
+<h3 id="bazel-wiring-and-ci">Bazel wiring and CI<a class="headerlink" href="#bazel-wiring-and-ci" title="Permanent link">&para;</a></h3>
+<p>Services wrap the existing <code>dd_agent_go_binary</code> targets (<code>//cmd/agent</code>, <code>//cmd/trace-agent</code>, <code>//cmd/process-agent</code>, <code>//cmd/security-agent</code>) instead of calling <code>go build</code> inside the test (unlike <a href="https://github.com/DataDog/datadog-agent/tree/main/cmd/trace-agent/test"><code>cmd/trace-agent/test</code></a>, which is tagged <code>manual</code> for that reason), keeping tests hermetic and cacheable. The wiring sketch below shows the target shape:</p>
+<div class="language-starlark highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">itest_service</span><span class="p">(</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">name</span> <span class="o">=</span> <span class="s2">"fakeintake"</span><span class="p">,</span>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">exe</span> <span class="o">=</span> <span class="s2">"//test/fakeintake/cmd/server"</span><span class="p">,</span>
+</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">args</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"-port=$$</span><span class="si">{PORT}</span><span class="s2">"</span><span class="p">],</span>
+</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">autoassign_port</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">http_health_check_address</span> <span class="o">=</span> <span class="s2">"http://127.0.0.1:$$</span><span class="si">{PORT}</span><span class="s2">/fakeintake/health"</span><span class="p">,</span>
+</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="p">)</span>
+</span><span id="__span-0-8"><a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>
+</span><span id="__span-0-9"><a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="n">itest_service</span><span class="p">(</span>
+</span><span id="__span-0-10"><a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">name</span> <span class="o">=</span> <span class="s2">"agent"</span><span class="p">,</span>
+</span><span id="__span-0-11"><a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">exe</span> <span class="o">=</span> <span class="s2">"//cmd/agent"</span><span class="p">,</span>  <span class="c1"># stage under $${TMPDIR} if relying on .install_root; otherwise pass explicit path overrides</span>
+</span><span id="__span-0-12"><a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">args</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"run"</span><span class="p">,</span> <span class="s2">"-c"</span><span class="p">,</span> <span class="s2">"$$</span><span class="si">{TMPDIR}</span><span class="s2">/agent"</span><span class="p">],</span>
+</span><span id="__span-0-13"><a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="n">named_ports</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"cmd"</span><span class="p">,</span> <span class="s2">"ipc"</span><span class="p">,</span> <span class="s2">"dogstatsd"</span><span class="p">],</span>
+</span><span id="__span-0-14"><a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="n">env</span> <span class="o">=</span> <span class="p">{</span>
+</span><span id="__span-0-15"><a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>        <span class="s2">"DD_DD_URL"</span><span class="p">:</span> <span class="s2">"http://127.0.0.1:$${@@//test/binary:fakeintake}"</span><span class="p">,</span>
+</span><span id="__span-0-16"><a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>        <span class="s2">"DD_CMD_PORT"</span><span class="p">:</span> <span class="s2">"$${@@//test/binary:agent.cmd}"</span><span class="p">,</span>
+</span><span id="__span-0-17"><a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>        <span class="s2">"DD_CONFD_PATH"</span><span class="p">:</span> <span class="s2">"$$</span><span class="si">{TMPDIR}</span><span class="s2">/agent/conf.d"</span><span class="p">,</span>
+</span><span id="__span-0-18"><a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>        <span class="s2">"DD_RUN_PATH"</span><span class="p">:</span> <span class="s2">"$$</span><span class="si">{TMPDIR}</span><span class="s2">/run"</span><span class="p">,</span>
+</span><span id="__span-0-19"><a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a>        <span class="s2">"DD_LOG_FILE"</span><span class="p">:</span> <span class="s2">"$$</span><span class="si">{TMPDIR}</span><span class="s2">/agent/agent.log"</span><span class="p">,</span>
+</span><span id="__span-0-20"><a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a>    <span class="p">},</span>
+</span><span id="__span-0-21"><a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a>    <span class="n">health_check</span> <span class="o">=</span> <span class="s2">"//cmd/agent"</span><span class="p">,</span>
+</span><span id="__span-0-22"><a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a>    <span class="n">health_check_args</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"health"</span><span class="p">,</span> <span class="s2">"-c"</span><span class="p">,</span> <span class="s2">"$$</span><span class="si">{TMPDIR}</span><span class="s2">/agent"</span><span class="p">],</span>
+</span><span id="__span-0-23"><a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a>    <span class="n">deps</span> <span class="o">=</span> <span class="p">[</span><span class="s2">":agent_root"</span><span class="p">,</span> <span class="s2">":fakeintake"</span><span class="p">],</span>
+</span><span id="__span-0-24"><a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a><span class="p">)</span>
+</span><span id="__span-0-25"><a id="__codelineno-0-25" name="__codelineno-0-25" href="#__codelineno-0-25"></a>
+</span><span id="__span-0-26"><a id="__codelineno-0-26" name="__codelineno-0-26" href="#__codelineno-0-26"></a><span class="n">service_test</span><span class="p">(</span>
+</span><span id="__span-0-27"><a id="__codelineno-0-27" name="__codelineno-0-27" href="#__codelineno-0-27"></a>    <span class="n">name</span> <span class="o">=</span> <span class="s2">"dogstatsd_test"</span><span class="p">,</span>
+</span><span id="__span-0-28"><a id="__codelineno-0-28" name="__codelineno-0-28" href="#__codelineno-0-28"></a>    <span class="n">test</span> <span class="o">=</span> <span class="s2">":_dogstatsd_test"</span><span class="p">,</span>  <span class="c1"># go_test tagged manual</span>
+</span><span id="__span-0-29"><a id="__codelineno-0-29" name="__codelineno-0-29" href="#__codelineno-0-29"></a>    <span class="n">services</span> <span class="o">=</span> <span class="p">[</span><span class="s2">":agent"</span><span class="p">],</span>
+</span><span id="__span-0-30"><a id="__codelineno-0-30" name="__codelineno-0-30" href="#__codelineno-0-30"></a><span class="p">)</span>
+</span></code></pre></div>
+<p>As the harness rolls out through the phases below, a shared macro such as <code>agent_binary_test(binaries, config, srcs)</code> will generate the services, setup task, and <code>service_test</code> so feature teams write only the Go test, and <code>bazel run</code> on an <code>itest_service_group</code> of the core Agent and <code>fakeintake</code> provides a local development environment.</p>
+<p>In CI, the rollout introduces a dedicated Linux <code>amd64</code> job (modeled on <code>trace_agent_integration_tests</code>) that runs <code>service_test</code> targets selected by tag on both pull requests and <code>main</code> (so <code>main</code> history can verify harness and test stability before E2E removal during rollout). Windows follows later, running <code>agent.exe</code> outside the OS service manager with an explicit <code>-c</code>.</p>
+<h3 id="rollout">Rollout<a class="headerlink" href="#rollout" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Phase</th>
+<th>Binaries</th>
+<th>Scope</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Phase 0</td>
+<td><code>fakeintake</code>, <code>agent</code></td>
+<td>Prototype: a DogStatsD metric reaches fakeintake, and the Agent stops cleanly on <code>SIGTERM</code>. Validates health checks, writable paths, and port substitution.</td>
+</tr>
+<tr>
+<td>Phase 1</td>
+<td><code>agent</code> (Linux <code>amd64</code>, without Python)</td>
+<td><code>run</code> (already running, Ctrl-C), <code>health</code> (healthy and a 403 from intake), <code>config --all</code>, <code>diagnose</code> (ports, <code>cmd_port</code>), <code>hostname</code> over IPC, <code>check disk</code>, secret refresh, the <code>/agent</code> API routes, and a DogStatsD smoke test.</td>
+</tr>
+<tr>
+<td>Phase 2</td>
+<td><code>agent</code>, <code>trace-agent</code>, <code>process-agent</code>, <code>security-agent</code></td>
+<td>Shared IPC certificate, configuration synced after a secret refresh, status sections, flare profiling, and inventory-agent features.</td>
+</tr>
+<tr>
+<td>Phase 3</td>
+<td><code>agent</code> with embedded CPython (<code>@cpython</code>)</td>
+<td>Python checks, multiprocessing, and check metadata.</td>
+</tr>
+</tbody>
+</table>
+<p>While the rollout does not yet support the binaries, platform, build flavor, or runtime capabilities (such as embedded Python) an assertion needs, cover that assertion temporarily in E2E (noting the binaries involved) so changes remain tested. When replacing existing E2E assertions with binary tests, prove assertion coverage upfront with a failure probe (just as for any downgrade to a cheaper category) — waiting on <code>main</code> does not validate coverage equivalence. During the initial rollout of the <code>rules_itest</code> harness and CI job, keep the matching E2E assertion until the replacement has soaked green and flake-free in the dedicated <code>main</code> CI job so harness, cleanup, or CI-selection flakiness is caught before removing E2E coverage; once the harness and CI job are proven stable, no extra soak is needed.</p>
+<p><strong>Does not catch:</strong> the installed package, upgrade, packaging, permissions it creates, OS service-manager behavior, <code>system-probe</code> or eBPF (which need root and a kernel and stay in E2E or on the <a href="#environment-axes">kernel axis</a>), cloud metadata APIs, or orchestrators. Assertions that rely on hard-coded system paths (such as <code>check --flare</code> writing to <code>/var/log/datadog/checks</code>) need a config override or stay in E2E, and root-only cases (<code>/etc/hosts</code> edits, DogStatsD replay credentials, shared-library owner checks) need root or a container. Because the <code>rules_itest</code> control API sends <code>SIGTERM</code> and <code>SIGKILL</code>, tests exercising <code>SIGINT</code> (Ctrl-C) start the process themselves unless the control API supports it.</p>
+<p><strong>Avoid:</strong> re-testing parser branches through the binary, restarting a service to swap configuration inside one target, and depending on paths that only the package creates.</p>
 <h2 id="e2e">E2E<a class="headerlink" href="#e2e" title="Permanent link">&para;</a></h2>
 <p><strong>Owns:</strong> a failure that appears only when the installed Agent runs in a real environment.</p>
 <p><strong>Use when</strong> the deployed Agent or its real environment is part of the behavior being validated. This includes boundaries such as:</p>
@@ -4615,7 +4809,7 @@
 <h2 id="layered-coverage">Layered coverage<a class="headerlink" href="#layered-coverage" title="Permanent link">&para;</a></h2>
 <p>Running the same assertion at multiple levels (for example, in both a binary test and an E2E test, or in an integration test and E2E) is acceptable—and often useful—when the cheaper loop gives faster pull request feedback, more deterministic failures, and easier debugging while the higher loop adds real signal. Do not treat multi-level coverage as waste by itself.</p>
 <p><strong>Define the assertion once and reuse it across loops.</strong> Running an assertion at multiple levels is acceptable when the test or assertion logic is defined once and shared across both harnesses (such as a shared assertion helper or suite body run in both a binary test and E2E), rather than copy-pasted into separate implementations that can drift.</p>
-<p>After accounting for the cheaper coverage, reevaluate what the higher-level test uniquely validates. Running an assertion through the deployed Agent can still be valuable when it catches assembly, configuration, packaging, lifecycle, or forwarding failures that the cheaper test cannot. If nearly all material assertions have equivalent cheaper coverage and the E2E test preserves no meaningful additional boundary, remove it from E2E: its feedback no longer justifies its provisioning, runtime, and maintenance cost. Base that decision on residual failure coverage, not on the number of assertions shared across levels.</p>
+<p>After accounting for the cheaper coverage, reevaluate what the higher-level test uniquely validates. Running an assertion through the deployed Agent can still be valuable when it catches assembly, configuration, packaging, lifecycle, or forwarding failures that the cheaper test cannot. If nearly all material assertions have equivalent cheaper coverage and the E2E test preserves no meaningful additional boundary, remove it from E2E: its feedback no longer justifies its provisioning, runtime, and maintenance cost (during the initial binary-test rollout, wait until the replacement is proven stable and flake-free in the dedicated <code>main</code> CI job before deleting the E2E assertion; see <a href="#rollout">Rollout</a>). Base that decision on residual failure coverage, not on the number of assertions shared across levels.</p>
 <h2 id="other-checks">Other checks<a class="headerlink" href="#other-checks" title="Permanent link">&para;</a></h2>
 <p>Some questions are not about behavior and belong to dedicated checks rather than any category above:</p>
 <ul>
