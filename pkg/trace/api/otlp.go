@@ -422,7 +422,6 @@ func (o *OTLPReceiver) receiveResourceSpansV2(ctx context.Context, rspans ptrace
 
 	tracesByID := make(map[uint64]pb.Trace)
 	priorityByID := make(map[uint64]sampler.SamplingPriority)
-	var order []uint64 // the trace IDs in the order they are first seen
 	var spancount int64
 	for i := 0; i < rspans.ScopeSpans().Len(); i++ {
 		libspans := rspans.ScopeSpans().At(i)
@@ -432,7 +431,6 @@ func (o *OTLPReceiver) receiveResourceSpansV2(ctx context.Context, rspans ptrace
 			traceID := transform.OTelTraceIDToUint64(otelspan.TraceID())
 			if tracesByID[traceID] == nil {
 				tracesByID[traceID] = pb.Trace{}
-				order = append(order, traceID)
 			}
 			ddspan := transform.OtelSpanToDDSpan(otelspan, otelres, libspans.Scope(), o.conf)
 
@@ -450,7 +448,7 @@ func (o *OTLPReceiver) receiveResourceSpansV2(ctx context.Context, rspans ptrace
 		ClientComputedTopLevel: o.conf.HasFeature("enable_otlp_compute_top_level_by_span_kind"),
 		TracerPayload: &pb.TracerPayload{
 			Hostname:      res.hostname,
-			Chunks:        o.createChunksInOrder(order, tracesByID, priorityByID),
+			Chunks:        o.createChunks(tracesByID, priorityByID),
 			Env:           res.env,
 			ContainerID:   res.containerID,
 			LanguageName:  res.tagstats.Lang,
@@ -630,19 +628,8 @@ func flatten(m map[string]string) *strings.Builder {
 // - a map from trace ID to the spans sharing that trace ID
 // - a map of user-set sampling priorities by trace ID, if set
 func (o *OTLPReceiver) createChunks(tracesByID map[uint64]pb.Trace, prioritiesByID map[uint64]sampler.SamplingPriority) []*pb.TraceChunk {
-	order := make([]uint64, 0, len(tracesByID))
-	for k := range tracesByID {
-		order = append(order, k)
-	}
-	return o.createChunksInOrder(order, tracesByID, prioritiesByID)
-}
-
-// createChunksInOrder is createChunks, creating the chunks in the order of the trace IDs of order,
-// which must hold every trace ID of tracesByID once.
-func (o *OTLPReceiver) createChunksInOrder(order []uint64, tracesByID map[uint64]pb.Trace, prioritiesByID map[uint64]sampler.SamplingPriority) []*pb.TraceChunk {
 	traceChunks := make([]*pb.TraceChunk, 0, len(tracesByID))
-	for _, k := range order {
-		spans := tracesByID[k]
+	for k, spans := range tracesByID {
 		if len(spans) == 0 {
 			continue
 		}

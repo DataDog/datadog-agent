@@ -909,9 +909,9 @@ func TestCreateChunksDecisionMakerOnlyOnKeep(t *testing.T) {
 	}
 }
 
-// TestReceiveResourceSpansV2ChunkOrder checks that receiveResourceSpansV2 creates one chunk per
-// trace, in the order the traces are first seen, even when the spans of a trace aren't adjacent.
-func TestReceiveResourceSpansV2ChunkOrder(t *testing.T) {
+// TestReceiveResourceSpansV2ChunkGrouping checks that receiveResourceSpansV2 creates one chunk per
+// trace, even when the spans of a trace aren't adjacent. The order of the chunks is unspecified.
+func TestReceiveResourceSpansV2ChunkGrouping(t *testing.T) {
 	traceID := func(n byte) [16]byte { return [16]byte{15: n} }
 	var spans []*testutil.OTLPSpan
 	for i, tid := range []byte{3, 1, 3, 2, 1, 3} {
@@ -922,17 +922,15 @@ func TestReceiveResourceSpansV2ChunkOrder(t *testing.T) {
 	}).Traces().ResourceSpans().At(0)
 	o := NewOTLPReceiver(nil, NewTestConfig(t), &statsd.NoOpClient{}, &timing.NoopReporter{})
 	p, _ := o.receiveResourceSpansV2(context.Background(), rspans, false, nil)
-	var got []uint64
-	for _, c := range p.TracerPayload.Chunks {
-		got = append(got, c.Spans[0].TraceID)
-	}
-	assert.Equal(t, []uint64{3, 1, 2}, got)
+	spansByTrace := map[uint64]int{}
 	for _, c := range p.TracerPayload.Chunks {
 		for _, sp := range c.Spans {
 			assert.Equal(t, c.Spans[0].TraceID, sp.TraceID, "every span of a chunk must belong to its trace")
 		}
+		spansByTrace[c.Spans[0].TraceID] = len(c.Spans)
 	}
-	assert.Len(t, p.TracerPayload.Chunks[0].Spans, 3)
+	assert.Len(t, p.TracerPayload.Chunks, 3)
+	assert.Equal(t, map[uint64]int{1: 2, 2: 1, 3: 3}, spansByTrace)
 }
 
 func TestOTLPReceiveResourceSpans(t *testing.T) {
