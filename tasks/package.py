@@ -180,7 +180,7 @@ def diff(
     help={
         "pipeline": "The pipeline id to download the package from",
         "pull_request_id": "Download the package from the pull request's target (head) pipeline.",
-        "binary": "The binary of the package, either agent, dogstatsd, or installer",
+        "binary": "The binary of the package, either agent, dogstatsd, or installer (docker/oci types only)",
         "type": "The type of package: deb, rpm, docker, or oci",
         "flavor": "The flavor of the package, either empty, heroku, iot or fips",
         "arch": "The package architecture, either amd64 or arm64",
@@ -212,6 +212,7 @@ def download(
     """
 
     assert binary in ("agent", "dogstatsd", "installer"), "Unknown binary"
+    assert binary != "installer" or _type in ("docker", "oci"), "The installer is only available as an OCI image"
     assert flavor in ("", "heroku", "iot", "fips"), "Unknown flavor"
     assert arch in ("amd64", "arm64"), "Unknown architecture"
 

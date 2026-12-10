@@ -1,0 +1,1455 @@
+Port of https://github.com/bazel-contrib/rules_go/pull/4695 ("link: add stamped VCS build info").
+
+Variation from upstream:
+- Rebased onto rules_go v0.65.0 after rules_go-link-resource-set.patch
+  (_should_emit_buildinfo() is placed before _link_resource_set() in
+  go/private/actions/link.bzl).
+
+diff --git a/docs/go/core/defines_and_stamping.md b/docs/go/core/defines_and_stamping.md
+index 9d616c5..9818210 100644
+--- a/docs/go/core/defines_and_stamping.md
++++ b/docs/go/core/defines_and_stamping.md
+@@ -92,3 +92,60 @@ argument on the command line:
+ $ bazel build --stamp --workspace_status_command=./status.sh //:cmd
+ ```
+ 
++### VCS build info
++
++When `go_binary` and `go_test` targets are linked with stamping enabled,
++`rules_go` also maps a small stable workspace status convention into Go build
++info. These settings are visible through `runtime/debug.ReadBuildInfo` and
++`go version -m`. They are only emitted when the linked target and its recorded
++main module both come from the main repository; stamped binaries built from
++external repositories, targets without main module metadata, and local wrappers
++around external main modules omit `vcs.*` settings.
++
++Including test binaries is intentional. Go's own toolchain regenerates build
++information for test binaries and includes VCS metadata when `-buildvcs=true`.
++Bazel's `--stamp` flag is likewise an explicit provenance opt-in. This differs
++from Go's default `-buildvcs=auto` mode, which omits VCS metadata from test
++binaries.
++
++***Warning:*** avoid enabling VCS stamping for routine development test runs.
++The current commit hash becomes part of every eligible stamped `go_test`
++binary. Creating a commit, amending a commit message, or rebasing changes that
++hash, which relinks those test binaries and invalidates their cached test
++results even when their source code did not change. This does not invalidate Go
++compilation outputs, but it can substantially reduce test cache hits across a
++workspace. Keep stamping disabled for normal development and enable it for
++release or provenance-verification builds where embedding the exact revision is
++worth the cache cost.
++
++Target and main-module provenance are checked separately. A local target can
++embed a main package whose metadata came from an external repository; in that
++case the target is local, but the module recorded in `BuildInfo.Main` is not.
++Main-module provenance follows the metadata source that supplied `Main.Path`,
++including embedded libraries and `package_metadata` / `applicable_licenses`,
++and is derived from the metadata file's owning label at link time.
++
++The workspace status names mirror Go's build info names, with Bazel's
++`STABLE_` prefix and underscores in place of dots.
++
++| Workspace status key | Go build info setting | Notes |
++| --- | --- | --- |
++| `STABLE_VCS` | `vcs` | Required and must be non-empty before any `vcs.*` settings are emitted. |
++| `STABLE_VCS_REVISION` | `vcs.revision` | Optional when non-empty. |
++| `STABLE_VCS_TIME` | `vcs.time` | Optional; must be in `RFC3339Nano` format and is normalized to UTC. |
++| `STABLE_VCS_MODIFIED` | `vcs.modified` | Optional; must be `true` or `false`. |
++
++Invalid or missing optional values are ignored individually.
++
++``` bash
++#!/usr/bin/env bash
++
++echo "STABLE_VCS git"
++echo "STABLE_VCS_REVISION $(git rev-parse HEAD)"
++echo "STABLE_VCS_TIME $(git show -s --format=%cI HEAD)"
++if test -z "$(git status --porcelain --untracked-files=normal)"; then
++  echo "STABLE_VCS_MODIFIED false"
++else
++  echo "STABLE_VCS_MODIFIED true"
++fi
++```
+diff --git a/go/private/actions/link.bzl b/go/private/actions/link.bzl
+index c33a9d4..b72f09a 100644
+--- a/go/private/actions/link.bzl
++++ b/go/private/actions/link.bzl
+@@ -24,6 +24,7 @@ load(
+ )
+ load(
+     "//go/private:mode.bzl",
++    "LINKMODES_EXECUTABLE",
+     "LINKMODE_NORMAL",
+     "LINKMODE_PLUGIN",
+     "extld_from_cc_toolchain",
+@@ -48,6 +49,9 @@ def _format_imports(d, main_archive_file):
+         return None
+     return "{}={}".format(d.importmap, d._imports.path)
+ 
++def _should_emit_buildinfo(go):
++    return go.mode.linkmode in LINKMODES_EXECUTABLE
++
+ def _link_resource_set(*_):
+     """Overrides Bazel's 250MB default, conservatively still below the observed
+     peak RSS: https://github.com/bazel-contrib/rules_go/issues/4726
+@@ -75,6 +79,7 @@ def emit_link(
+         buildinfo_main_package_path = archive.data.importpath
+     if buildinfo_module_metadata == None:
+         buildinfo_module_metadata = getattr(archive.data, "_package_metadata", None)
++    metadata_owner = buildinfo_module_metadata.owner if buildinfo_module_metadata else None
+ 
+     # Exclude -lstdc++ from link options. We don't want to link against it
+     # unless we actually have some C++ code. _cgo_codegen will include it
+@@ -188,9 +193,24 @@ def emit_link(
+             if count_group_matches(v, "{", "}") != stable_vars_count:
+                 stamp_x_defs_volatile = True
+ 
++    vcs_stamp_file = None
++
++    # The linked target and the metadata selected for BuildInfo.Main may have
++    # different owners. For example, a target in the main repository may embed
++    # a main package whose metadata came from an external repository.
++    if (go.mode.stamp and
++        info_file and
++        go._vcs_stamp != None and
++        not go.label.repo_name and
++        metadata_owner != None and
++        not metadata_owner.repo_name and
++        _should_emit_buildinfo(go)):
++        vcs_stamp_file = go._vcs_stamp
++        builder_args.add("-vcs_stamp", vcs_stamp_file)
++
+     # Stamping support
+     stamp_inputs = []
+-    if stamp_x_defs_stable:
++    if stamp_x_defs_stable and info_file:
+         stamp_inputs.append(info_file)
+     if stamp_x_defs_volatile:
+         stamp_inputs.append(version_file)
+@@ -218,6 +238,8 @@ def emit_link(
+     inputs_direct = stamp_inputs + [go.sdk.package_list]
+     if buildinfo_module_metadata:
+         inputs_direct.append(buildinfo_module_metadata)
++    if vcs_stamp_file:
++        inputs_direct.append(vcs_stamp_file)
+     if go.coverage_enabled and go.coverdata:
+         inputs_direct.append(go.coverdata.data.file)
+     inputs_transitive = [
+diff --git a/go/private/context.bzl b/go/private/context.bzl
+index 3fb201b..504dcf9 100644
+--- a/go/private/context.bzl
++++ b/go/private/context.bzl
+@@ -54,6 +54,7 @@ load(
+     ":common.bzl",
+     "COVERAGE_OPTIONS_DENYLIST",
+     "GO_TOOLCHAIN",
++    "GO_TOOLCHAIN_LABEL",
+     "as_iterable",
+ )
+ load(
+@@ -270,16 +271,6 @@ def _tool_args(go):
+     args.use_param_file("-param=%s")
+     return args
+ 
+-def package_metadata_file_from_metadata(package_metadata = (), applicable_licenses = ()):
+-    # Bazel may surface repo-level metadata through either spelling depending on
+-    # the version and rule surface, so probe both.
+-    for metadata_group in (package_metadata, applicable_licenses):
+-        for metadata in metadata_group:
+-            if PackageMetadataInfo in metadata:
+-                return metadata[PackageMetadataInfo].metadata
+-
+-    return None
+-
+ def _merge_embed(source, embed):
+     s = get_source(embed)
+     source["srcs"] = s.srcs + source["srcs"]
+@@ -397,11 +388,19 @@ def new_go_info(
+     if deps == None:
+         deps = [get_archive(dep) for dep in getattr(attr, "deps", [])]
+ 
+-    package_metadata = package_metadata_file_from_metadata(
+-        getattr(attr, "package_metadata", ()),
+-        getattr(attr, "applicable_licenses", ()),
+-    )
++    package_metadata = None
+ 
++    # Bazel exposes repository-level metadata through package_metadata in newer
++    # versions and applicable_licenses in older versions, so inspect both
++    # built-in attributes.
++    metadata_targets = (
++        getattr(attr, "package_metadata", []) +
++        getattr(attr, "applicable_licenses", [])
++    )
++    for metadata_target in metadata_targets:
++        if PackageMetadataInfo in metadata_target:
++            package_metadata = metadata_target[PackageMetadataInfo].metadata
++            break
+     go_info = {
+         "name": go.label.name if not name else name,
+         "label": go.label,
+@@ -802,6 +801,8 @@ def go_context(
+         declare_directory = _declare_directory,
+ 
+         # Private
++        _vcs_stamp = go_context_info.vcs_stamp if go_context_info else None,
++
+         # TODO: All uses of this should be removed
+         _ctx = ctx,
+ 
+@@ -815,9 +816,27 @@ def _go_context_data_impl(ctx):
+     if "msan" in ctx.features:
+         print("WARNING: --features=msan is no longer supported. Use --@io_bazel_rules_go//go/config:msan instead.")
+ 
++    # All Go targets in a configuration share this target. Filter the stable
++    # workspace status here so stamped links share one action and only relink
++    # when the VCS-specific values change.
++    vcs_stamp = ctx.actions.declare_file(ctx.label.name + ".vcsstamp")
++    args = ctx.actions.args()
++    args.add("vcsstamp")
++    args.add("-in", ctx.info_file)
++    args.add("-out", vcs_stamp)
++    ctx.actions.run(
++        inputs = [ctx.info_file],
++        outputs = [vcs_stamp],
++        mnemonic = "GoVCSStamp",
++        executable = ctx.toolchains[GO_TOOLCHAIN]._builder,
++        arguments = [args],
++        toolchain = GO_TOOLCHAIN_LABEL,
++    )
++
+     return [
+         GoContextInfo(
+             coverdata = ctx.attr.coverdata[GoArchive],
++            vcs_stamp = vcs_stamp,
+         ),
+         ctx.attr.stdlib[GoStdLib],
+         ctx.attr.go_config[GoConfigInfo],
+diff --git a/go/toolchains.rst b/go/toolchains.rst
+index 1d795e0..0d1c7bf 100644
+--- a/go/toolchains.rst
++++ b/go/toolchains.rst
+@@ -820,7 +820,7 @@ a ``runfiles`` object.
+ | |module metadata|              | :type:`File`                | :value:`None`                     |
+ +--------------------------------+-----------------------------+-----------------------------------+
+ | Package metadata JSON file used to populate ``BuildInfo.Main``. Defaults to the metadata         |
+-| propagated by :param:`source`.                                                                   |
++| propagated by :param:`source`. Repository provenance is inferred from the file's owning label.  |
+ +--------------------------------+-----------------------------+-----------------------------------+
+ 
+ 
+@@ -872,7 +872,7 @@ It does not return anything.
+ | |module metadata|              | :type:`File`                | :value:`None`                     |
+ +--------------------------------+-----------------------------+-----------------------------------+
+ | Package metadata JSON file used to populate ``BuildInfo.Main``. Defaults to metadata propagated  |
+-| by :param:`archive`.                                                                             |
++| by :param:`archive`. Repository provenance is inferred from the file's owning label.             |
+ +--------------------------------+-----------------------------+-----------------------------------+
+ 
+ 
+diff --git a/go/tools/builders/BUILD.bazel b/go/tools/builders/BUILD.bazel
+index 232179d..a0ebba7 100644
+--- a/go/tools/builders/BUILD.bazel
++++ b/go/tools/builders/BUILD.bazel
+@@ -107,6 +107,8 @@ go_test(
+     srcs = [
+         "buildinfo.go",
+         "buildinfo_test.go",
++        "env.go",
++        "flags.go",
+     ],
+ )
+ 
+diff --git a/go/tools/builders/builder.go b/go/tools/builders/builder.go
+index c6a0adc..6fbdf80 100644
+--- a/go/tools/builders/builder.go
++++ b/go/tools/builders/builder.go
+@@ -61,6 +61,8 @@ func main() {
+ 		action = genTestMain
+ 	case "link":
+ 		action = link
++	case "vcsstamp":
++		action = vcsStamp
+ 	case "gennogomain":
+ 		action = genNogoMain
+ 	case "preprofile":
+diff --git a/go/tools/builders/buildinfo.go b/go/tools/builders/buildinfo.go
+index 29bb423..299d0fd 100644
+--- a/go/tools/builders/buildinfo.go
++++ b/go/tools/builders/buildinfo.go
+@@ -15,13 +15,16 @@
+ package main
+ 
+ import (
++	"bytes"
+ 	"encoding/json"
++	"flag"
+ 	"fmt"
+ 	"net/url"
+ 	"os"
+ 	"runtime/debug"
+ 	"sort"
+ 	"strings"
++	"time"
+ )
+ 
+ const (
+@@ -29,6 +32,11 @@ const (
+ 	// https://go.dev/src/cmd/go/internal/modload/build.go#L29-L30
+ 	buildInfoStart = "\x30\x77\xaf\x0c\x92\x74\x08\x02\x41\xe1\xc1\x07\xe6\xd6\x18\xe6"
+ 	buildInfoEnd   = "\xf9\x32\x43\x31\x86\x18\x20\x72\x00\x82\x42\x10\x41\x16\xd8\xf2"
++
++	stableVCSKey         = "STABLE_VCS"
++	stableVCSRevisionKey = "STABLE_VCS_REVISION"
++	stableVCSTimeKey     = "STABLE_VCS_TIME"
++	stableVCSModifiedKey = "STABLE_VCS_MODIFIED"
+ )
+ 
+ type moduleInfo struct {
+@@ -237,6 +245,80 @@ func moduleFromPURL(purl string) (moduleInfo, bool, error) {
+ 	return moduleInfo{path: modulePath, version: moduleVersion, sum: moduleSum}, true, nil
+ }
+ 
++type stampEntry struct {
++	key   string
++	value string
++}
++
++func vcsStamp(args []string) error {
++	args, _, err := expandParamsFiles(args)
++	if err != nil {
++		return err
++	}
++
++	flags := flag.NewFlagSet("vcsstamp", flag.ExitOnError)
++	input := flags.String("in", "", "The stable workspace status file to filter.")
++	output := flags.String("out", "", "The filtered VCS stamp file to write.")
++	if err := flags.Parse(args); err != nil {
++		return err
++	}
++	if *input == "" {
++		return fmt.Errorf("-in must be set")
++	}
++	if *output == "" {
++		return fmt.Errorf("-out must be set")
++	}
++
++	stampMap, err := readStampMap([]string{*input})
++	if err != nil {
++		return err
++	}
++
++	entries := buildInfoVCSEntries(stampMap)
++	var builder strings.Builder
++	// Bazel's workspace status format is one key/value pair per line and
++	// explicitly forbids either part from spanning lines. Values therefore
++	// cannot contain newlines here, while the first-space separator preserves
++	// all other permitted characters in the value.
++	for _, entry := range entries {
++		builder.WriteString(entry.key)
++		builder.WriteByte(' ')
++		builder.WriteString(entry.value)
++		builder.WriteByte('\n')
++	}
++	return os.WriteFile(*output, []byte(builder.String()), 0o666)
++}
++
++func readStampMap(files []string) (map[string]string, error) {
++	stampMap := map[string]string{}
++	for _, stampFile := range files {
++		stampBuf, err := os.ReadFile(stampFile)
++		if err != nil {
++			return nil, fmt.Errorf("failed reading stamp file %s: %v", stampFile, err)
++		}
++		if len(stampBuf) == 0 {
++			continue
++		}
++		lines := bytes.Split(stampBuf, []byte{'\n'})
++		if len(lines[len(lines)-1]) == 0 {
++			lines = lines[:len(lines)-1]
++		}
++		for _, stampLine := range lines {
++			stampLine = bytes.TrimSuffix(stampLine, []byte{'\r'})
++			line := strings.SplitN(string(stampLine), " ", 2)
++			switch len(line) {
++			case 0:
++				// Nothing to do here.
++			case 1:
++				stampMap[line[0]] = ""
++			case 2:
++				stampMap[line[0]] = line[1]
++			}
++		}
++	}
++	return stampMap, nil
++}
++
+ func buildInfoDeps(modules []moduleInfo, mainModule moduleInfo) []*debug.Module {
+ 	// Package metadata is not guaranteed to come from a single MVS-resolved
+ 	// module graph. Preserve distinct versions for the same path rather than
+@@ -285,11 +367,11 @@ func buildInfoMain(module moduleInfo) debug.Module {
+ 	return debug.Module{Path: module.path, Version: module.version}
+ }
+ 
+-func buildInfoSettings(buildmode string, buildTags []string, race, msan, cover, go123ArchSettings bool) []debug.BuildSetting {
+-	return buildInfoSettingsFromEnv(buildmode, buildTags, race, msan, cover, go123ArchSettings, os.Getenv)
++func buildInfoSettings(buildmode string, buildTags []string, race, msan, cover, go123ArchSettings bool, mainModulePath string, stampMap map[string]string) []debug.BuildSetting {
++	return buildInfoSettingsFromEnv(buildmode, buildTags, race, msan, cover, go123ArchSettings, mainModulePath, os.Getenv, stampMap)
+ }
+ 
+-func buildInfoSettingsFromEnv(buildmode string, buildTags []string, race, msan, cover, go123ArchSettings bool, getenv func(string) string) []debug.BuildSetting {
++func buildInfoSettingsFromEnv(buildmode string, buildTags []string, race, msan, cover, go123ArchSettings bool, mainModulePath string, getenv func(string) string, stampMap map[string]string) []debug.BuildSetting {
+ 	if buildmode == "" || buildmode == "normal" {
+ 		buildmode = "exe"
+ 	}
+@@ -324,9 +406,55 @@ func buildInfoSettingsFromEnv(buildmode string, buildTags []string, race, msan,
+ 	if key, value := buildInfoArchSetting(goarch, go123ArchSettings, getenv); key != "" && value != "" {
+ 		settings = append(settings, debug.BuildSetting{Key: key, Value: value})
+ 	}
++	settings = append(settings, buildInfoVCSSettings(mainModulePath, stampMap)...)
++	return settings
++}
++
++func buildInfoVCSSettings(mainModulePath string, stampMap map[string]string) []debug.BuildSetting {
++	if mainModulePath == "" {
++		return nil
++	}
++	vcsEntries := buildInfoVCSEntries(stampMap)
++	if len(vcsEntries) == 0 {
++		return nil
++	}
++
++	settings := []debug.BuildSetting{{Key: "vcs", Value: vcsEntries[0].value}}
++	for _, entry := range vcsEntries[1:] {
++		switch entry.key {
++		case stableVCSRevisionKey:
++			settings = append(settings, debug.BuildSetting{Key: "vcs.revision", Value: entry.value})
++		case stableVCSTimeKey:
++			settings = append(settings, debug.BuildSetting{Key: "vcs.time", Value: entry.value})
++		case stableVCSModifiedKey:
++			settings = append(settings, debug.BuildSetting{Key: "vcs.modified", Value: entry.value})
++		}
++	}
+ 	return settings
+ }
+ 
++func buildInfoVCSEntries(stampMap map[string]string) []stampEntry {
++	vcs := strings.TrimSpace(stampMap[stableVCSKey])
++	if vcs == "" {
++		return nil
++	}
++
++	entries := []stampEntry{{key: stableVCSKey, value: vcs}}
++	if revision := strings.TrimSpace(stampMap[stableVCSRevisionKey]); revision != "" {
++		entries = append(entries, stampEntry{key: stableVCSRevisionKey, value: revision})
++	}
++	if stamp := strings.TrimSpace(stampMap[stableVCSTimeKey]); stamp != "" {
++		if parsed, err := time.Parse(time.RFC3339Nano, stamp); err == nil {
++			entries = append(entries, stampEntry{key: stableVCSTimeKey, value: parsed.UTC().Format(time.RFC3339Nano)})
++		}
++	}
++	switch modified := strings.TrimSpace(stampMap[stableVCSModifiedKey]); modified {
++	case "false", "true":
++		entries = append(entries, stampEntry{key: stableVCSModifiedKey, value: modified})
++	}
++	return entries
++}
++
+ func buildInfoTags(buildTags []string, race, msan bool) []string {
+ 	if len(buildTags) == 0 {
+ 		return nil
+diff --git a/go/tools/builders/buildinfo_test.go b/go/tools/builders/buildinfo_test.go
+index a2152ea..dacba25 100644
+--- a/go/tools/builders/buildinfo_test.go
++++ b/go/tools/builders/buildinfo_test.go
+@@ -288,6 +288,105 @@ func TestModInfoDataWithoutPathOrDeps(t *testing.T) {
+ 	}
+ }
+ 
++func TestBuildInfoVCSEntries(t *testing.T) {
++	tests := []struct {
++		name  string
++		stamp map[string]string
++		want  []stampEntry
++	}{
++		{
++			name: "normalize",
++			stamp: map[string]string{
++				stableVCSKey:         " git ",
++				stableVCSRevisionKey: " abc123 ",
++				stableVCSTimeKey:     "2026-04-21T17:47:02+07:00",
++				stableVCSModifiedKey: "true",
++				"BUILD_USER":         "someone-else",
++			},
++			want: []stampEntry{
++				{key: stableVCSKey, value: "git"},
++				{key: stableVCSRevisionKey, value: "abc123"},
++				{key: stableVCSTimeKey, value: "2026-04-21T10:47:02Z"},
++				{key: stableVCSModifiedKey, value: "true"},
++			},
++		},
++		{
++			name: "require vcs",
++			stamp: map[string]string{
++				stableVCSRevisionKey: "abc123",
++			},
++		},
++		{
++			name: "omit malformed optional values",
++			stamp: map[string]string{
++				stableVCSKey:         "hg",
++				stableVCSTimeKey:     "not-a-time",
++				stableVCSModifiedKey: "not-a-bool",
++			},
++			want: []stampEntry{{key: stableVCSKey, value: "hg"}},
++		},
++	}
++
++	for _, test := range tests {
++		t.Run(test.name, func(t *testing.T) {
++			if got := buildInfoVCSEntries(test.stamp); !reflect.DeepEqual(got, test.want) {
++				t.Fatalf("got VCS entries %+v; want %+v", got, test.want)
++			}
++		})
++	}
++}
++
++func TestVCSStampPreservesWorkspaceStatusValues(t *testing.T) {
++	dir := t.TempDir()
++	input := filepath.Join(dir, "stable-status.txt")
++	output := filepath.Join(dir, "vcs-stamp.txt")
++	revision := "abc123 with spaces\t\"quotes\"\\backslash"
++	contents := "STABLE_VCS custom vcs\n" +
++		"STABLE_VCS_REVISION " + revision + "\n" +
++		"STABLE_VCS_TIME 2026-04-21T17:47:02+07:00\n" +
++		"STABLE_VCS_MODIFIED true\n"
++	if err := os.WriteFile(input, []byte(contents), 0o600); err != nil {
++		t.Fatal(err)
++	}
++
++	if err := vcsStamp([]string{"-in", input, "-out", output}); err != nil {
++		t.Fatal(err)
++	}
++	got, err := readStampMap([]string{output})
++	if err != nil {
++		t.Fatal(err)
++	}
++	want := map[string]string{
++		stableVCSKey:         "custom vcs",
++		stableVCSRevisionKey: revision,
++		stableVCSTimeKey:     "2026-04-21T10:47:02Z",
++		stableVCSModifiedKey: "true",
++	}
++	if !reflect.DeepEqual(got, want) {
++		t.Fatalf("got VCS stamp %+v; want %+v", got, want)
++	}
++}
++
++func TestReadStampMapAcceptsLargeUnrelatedValue(t *testing.T) {
++	path := filepath.Join(t.TempDir(), "stable-status.txt")
++	contents := "STABLE_PROVENANCE " + strings.Repeat("x", 128<<10) + "\n" +
++		"STABLE_VCS git\n"
++	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
++		t.Fatal(err)
++	}
++
++	got, err := readStampMap([]string{path})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if got["STABLE_PROVENANCE"] != strings.Repeat("x", 128<<10) {
++		t.Fatal("large stable-status value was not preserved")
++	}
++	if got[stableVCSKey] != "git" {
++		t.Fatalf("got VCS %q; want git", got[stableVCSKey])
++	}
++}
++
+ func TestBuildInfoSettingsFromEnv(t *testing.T) {
+ 	env := map[string]string{
+ 		"CGO_ENABLED":  "1",
+@@ -296,9 +395,9 @@ func TestBuildInfoSettingsFromEnv(t *testing.T) {
+ 		"GOOS":         "linux",
+ 		"GOAMD64":      "v3",
+ 	}
+-	got := buildInfoSettingsFromEnv("pie", []string{"foo", "race", "bar"}, true, false, true, false, func(key string) string {
++	got := buildInfoSettingsFromEnv("pie", []string{"foo", "race", "bar"}, true, false, true, false, "example.com/mainmodule", func(key string) string {
+ 		return env[key]
+-	})
++	}, nil)
+ 	want := []debug.BuildSetting{
+ 		{Key: "-buildmode", Value: "pie"},
+ 		{Key: "-compiler", Value: "gc"},
+@@ -318,9 +417,9 @@ func TestBuildInfoSettingsFromEnv(t *testing.T) {
+ }
+ 
+ func TestBuildInfoSettingsPreservesExplicitInstrumentationTags(t *testing.T) {
+-	got := buildInfoSettingsFromEnv("normal", []string{"race", "foo", "race"}, true, false, false, false, func(string) string {
++	got := buildInfoSettingsFromEnv("normal", []string{"race", "foo", "race"}, true, false, false, false, "example.com/mainmodule", func(string) string {
+ 		return ""
+-	})
++	}, nil)
+ 	want := []debug.BuildSetting{
+ 		{Key: "-buildmode", Value: "exe"},
+ 		{Key: "-compiler", Value: "gc"},
+diff --git a/go/tools/builders/link.go b/go/tools/builders/link.go
+index 45378a0..3b79859 100644
+--- a/go/tools/builders/link.go
++++ b/go/tools/builders/link.go
+@@ -17,8 +17,6 @@
+ package main
+ 
+ import (
+-	"bufio"
+-	"bytes"
+ 	"flag"
+ 	"fmt"
+ 	"go/build"
+@@ -38,6 +36,7 @@ func link(args []string) error {
+ 	}
+ 	builderArgs, toolArgs := splitArgs(args)
+ 	stamps := multiFlag{}
++	vcsStamps := multiFlag{}
+ 	xdefs := multiFlag{}
+ 	packageMetadataFiles := multiFlag{}
+ 	importsFiles := multiFlag{}
+@@ -67,6 +66,7 @@ func link(args []string) error {
+ 	buildmode := flags.String("buildmode", "", "Build mode used.")
+ 	flags.Var(&xdefs, "X", "A string variable to replace in the linked binary (repeated).")
+ 	flags.Var(&stamps, "stamp", "The name of a file with stamping values.")
++	flags.Var(&vcsStamps, "vcs_stamp", "The name of a file with normalized VCS stamping values.")
+ 	if err := flags.Parse(builderArgs); err != nil {
+ 		return err
+ 	}
+@@ -88,27 +88,14 @@ func link(args []string) error {
+ 	}
+ 	*main = abs(*main)
+ 
+-	// If we were given any stamp value files, read and parse them
+-	stampMap := map[string]string{}
+-	for _, stampfile := range stamps {
+-		stampbuf, err := os.ReadFile(stampfile)
+-		if err != nil {
+-			return fmt.Errorf("Failed reading stamp file %s: %v", stampfile, err)
+-		}
+-		scanner := bufio.NewScanner(bytes.NewReader(stampbuf))
+-		for scanner.Scan() {
+-			line := strings.SplitN(scanner.Text(), " ", 2)
+-			switch len(line) {
+-			case 0:
+-				// Nothing to do here
+-			case 1:
+-				// Map to the empty string
+-				stampMap[line[0]] = ""
+-			case 2:
+-				// Key and value
+-				stampMap[line[0]] = line[1]
+-			}
+-		}
++	// If we were given any stamp value files, read and parse them.
++	stampMap, err := readStampMap(stamps)
++	if err != nil {
++		return err
++	}
++	vcsStampMap, err := readStampMap(vcsStamps)
++	if err != nil {
++		return err
+ 	}
+ 
+ 	// Build an importcfg file.
+@@ -131,7 +118,7 @@ func link(args []string) error {
+ 		modinfo = modInfoData(
+ 			*mainPackagePath,
+ 			mainModule,
+-			buildInfoSettings(*buildmode, build.Default.BuildTags, *race, *msan, *cover, go123OrLater),
++			buildInfoSettings(*buildmode, build.Default.BuildTags, *race, *msan, *cover, go123OrLater, mainModule.path, vcsStampMap),
+ 			modules,
+ 		)
+ 	}
+diff --git a/tests/core/go_binary/buildinfo_test.go b/tests/core/go_binary/buildinfo_test.go
+index cee613a..29b950a 100644
+--- a/tests/core/go_binary/buildinfo_test.go
++++ b/tests/core/go_binary/buildinfo_test.go
+@@ -16,12 +16,21 @@ package buildinfo_test
+ 
+ import (
+ 	"encoding/json"
++	"fmt"
++	"os"
+ 	"runtime"
++	"strings"
+ 	"testing"
+ 
+ 	"github.com/bazelbuild/rules_go/go/tools/bazel_testing"
+ )
+ 
++const (
++	defaultVCSRevision = "abc123"
++	defaultVCSTime     = "2026-04-21T17:47:02+07:00"
++	defaultVCSModified = "true"
++)
++
+ func TestMain(m *testing.M) {
+ 	bazel_testing.TestMain(m, bazel_testing.Args{
+ 		Main: `
+@@ -119,10 +128,18 @@ direct_link_binary(
+     applicable_licenses = [":main_package_metadata"],
+ )
+ 
++direct_link_binary(
++    name = "custom_direct_link_external_metadata",
++    srcs = ["stdlib_only.go"],
++    importpath = "example.com/main/cmd/custom_direct_link_external_metadata",
++    buildinfo_module_metadata = "@com_example_external_binary//:external_binary_package_metadata",
++)
++
+ go_binary(
+     name = "with_versionless_dep",
+     srcs = ["with_versionless_dep.go"],
+     deps = ["@com_example_versionless//:go_default_library"],
++    applicable_licenses = [":main_package_metadata"],
+ )
+ 
+ go_binary(
+@@ -158,8 +175,28 @@ go_binary(
+     importpath = "example.com/colliding",
+     deps = [":colliding_middle"],
+ )
++
++go_binary(
++    name = "embedded_external_wrapper",
++    embed = ["@com_example_external_embedded//:external_embedded_main"],
++)
++
++go_library(
++    name = "subject",
++    srcs = ["subject.go"],
++    importpath = "example.com/mainmodule/subject",
++    applicable_licenses = [":main_package_metadata"],
++)
++
++go_test(
++    name = "subject_stamped_test",
++    srcs = ["subject_stamped_test.go"],
++    embed = [":subject"],
++)
++
+ -- direct_link_binary.bzl --
+ load("@io_bazel_rules_go//go:def.bzl", "go_context", "go_rule", "new_go_info")
++load("@package_metadata//providers:package_metadata_info.bzl", "PackageMetadataInfo")
+ 
+ def _direct_link_binary_impl(ctx):
+     go = go_context(ctx, maybe_needs_cc_toolchain = False)
+@@ -171,9 +208,11 @@ def _direct_link_binary_impl(ctx):
+     )
+     archive = go.archive(go, source)
+     executable = go.actions.declare_file(ctx.label.name)
++    buildinfo_module_metadata = ctx.attr.buildinfo_module_metadata[PackageMetadataInfo].metadata if ctx.attr.buildinfo_module_metadata else source._package_metadata
+     go.link(
+         go,
+         archive = archive,
++        buildinfo_module_metadata = buildinfo_module_metadata,
+         executable = executable,
+         version_file = ctx.version_file,
+         info_file = ctx.info_file,
+@@ -190,11 +229,13 @@ direct_link_binary = go_rule(
+     _direct_link_binary_impl,
+     executable = True,
+     attrs = {
++        "buildinfo_module_metadata": attr.label(providers = [PackageMetadataInfo]),
+         "srcs": attr.label_list(allow_files = [".go"]),
+         "importpath": attr.string(mandatory = True),
+         "_go_context_data": attr.label(default = "@io_bazel_rules_go//:go_context_data"),
+     },
+ )
++
+ -- with_dep.go --
+ package main
+ 
+@@ -263,9 +304,9 @@ func TestBuildInfoDeps(t *testing.T) {
+     if !ok {
+         t.Fatal("ReadBuildInfo returned ok=false")
+     }
+-	if info.Main.Path != "example.com/main" || info.Main.Version != "v1.0.0" {
+-		t.Fatalf("got Main %+v; want example.com/main@v1.0.0", info.Main)
+-	}
++    if info.Main.Path != "example.com/main" || info.Main.Version != "v1.0.0" {
++        t.Fatalf("got Main %+v; want example.com/main@v1.0.0", info.Main)
++    }
+ 
+     foundCmp := false
+     for _, dep := range info.Deps {
+@@ -313,6 +354,74 @@ func TestBuildInfoDepsEmbeddedLib(t *testing.T) {
+     }
+ }
+ 
++-- embedded_main.go --
++package main
++
++import (
++    "encoding/json"
++    "os"
++    "runtime/debug"
++)
++
++func main() {
++    info, ok := debug.ReadBuildInfo()
++    _ = json.NewEncoder(os.Stdout).Encode(struct {
++        OK          bool   ` + "`json:\"ok\"`" + `
++        Path        string ` + "`json:\"path\"`" + `
++        MainPath    string ` + "`json:\"main_path\"`" + `
++        MainVersion string ` + "`json:\"main_version\"`" + `
++    }{
++        OK: ok,
++        Path: info.Path,
++        MainPath: info.Main.Path,
++        MainVersion: info.Main.Version,
++    })
++}
++
++-- subject.go --
++package subject
++
++func Name() string {
++    return "subject"
++}
++
++-- subject_stamped_test.go --
++package subject
++
++import (
++    "runtime/debug"
++    "testing"
++)
++
++func buildSettings(info *debug.BuildInfo) map[string]string {
++    out := make(map[string]string, len(info.Settings))
++    for _, setting := range info.Settings {
++        out[setting.Key] = setting.Value
++    }
++    return out
++}
++
++func TestBuildInfoVCSSettings(t *testing.T) {
++    info, ok := debug.ReadBuildInfo()
++    if !ok {
++        t.Fatalf("ReadBuildInfo returned ok=false: %+v", info)
++    }
++
++    settings := buildSettings(info)
++    if settings["vcs"] != "git" {
++        t.Fatalf("got vcs %q; want %q", settings["vcs"], "git")
++    }
++    if settings["vcs.revision"] != "abc123" {
++        t.Fatalf("got vcs.revision %q; want %q", settings["vcs.revision"], "abc123")
++    }
++    if settings["vcs.time"] != "2026-04-21T10:47:02Z" {
++        t.Fatalf("got vcs.time %q; want %q", settings["vcs.time"], "2026-04-21T10:47:02Z")
++    }
++    if settings["vcs.modified"] != "true" {
++        t.Fatalf("got vcs.modified %q; want %q", settings["vcs.modified"], "true")
++    }
++}
++
+ -- stdlib_only.go --
+ package main
+ 
+@@ -323,11 +432,20 @@ import (
+ )
+ 
+ type output struct {
+-    OK          bool   ` + "`json:\"ok\"`" + `
+-    Path        string ` + "`json:\"path\"`" + `
+-    MainPath    string ` + "`json:\"main_path\"`" + `
+-    MainVersion string ` + "`json:\"main_version\"`" + `
+-    DepCount    int    ` + "`json:\"dep_count\"`" + `
++	OK          bool              ` + "`json:\"ok\"`" + `
++	Path        string            ` + "`json:\"path\"`" + `
++	MainPath    string            ` + "`json:\"main_path\"`" + `
++	MainVersion string            ` + "`json:\"main_version\"`" + `
++	DepCount    int               ` + "`json:\"dep_count\"`" + `
++	Settings    map[string]string ` + "`json:\"settings\"`" + `
++}
++
++func buildSettings(info *debug.BuildInfo) map[string]string {
++	settings := make(map[string]string, len(info.Settings))
++	for _, setting := range info.Settings {
++		settings[setting.Key] = setting.Value
++	}
++	return settings
+ }
+ 
+ func main() {
+@@ -336,8 +454,9 @@ func main() {
+     if info != nil {
+         out.Path = info.Path
+         out.MainPath = info.Main.Path
+-        out.MainVersion = info.Main.Version
+-        out.DepCount = len(info.Deps)
++		out.MainVersion = info.Main.Version
++		out.DepCount = len(info.Deps)
++		out.Settings = buildSettings(info)
+     }
+     _ = json.NewEncoder(os.Stdout).Encode(out)
+ }
+@@ -553,11 +672,134 @@ package versionless
+ func Name() string {
+     return "versionless"
+ }
++
++-- deps/com_example_external_binary/MODULE.bazel --
++module(name = "com_example_external_binary")
++
++bazel_dep(name = "rules_go", repo_name = "io_bazel_rules_go")
++bazel_dep(name = "package_metadata", version = "0.0.5")
++
++-- deps/com_example_external_binary/BUILD.bazel --
++load("@io_bazel_rules_go//go:def.bzl", "go_binary")
++load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
++
++package_metadata(
++    name = "external_binary_package_metadata",
++    purl = "pkg:golang/example.com/externaltool@v9.9.9",
++    visibility = ["//visibility:public"],
++)
++
++go_binary(
++    name = "tool",
++    srcs = ["main.go"],
++    applicable_licenses = [":external_binary_package_metadata"],
++)
++
++-- deps/com_example_external_binary/main.go --
++package main
++
++import (
++    "encoding/json"
++    "os"
++    "runtime/debug"
++)
++
++type output struct {
++    OK          bool              ` + "`json:\"ok\"`" + `
++    Path        string            ` + "`json:\"path\"`" + `
++    MainPath    string            ` + "`json:\"main_path\"`" + `
++    MainVersion string            ` + "`json:\"main_version\"`" + `
++    Settings    map[string]string ` + "`json:\"settings\"`" + `
++}
++
++func buildSettings(info *debug.BuildInfo) map[string]string {
++    out := make(map[string]string, len(info.Settings))
++    for _, setting := range info.Settings {
++        out[setting.Key] = setting.Value
++    }
++    return out
++}
++
++func main() {
++    info, ok := debug.ReadBuildInfo()
++    out := output{OK: ok}
++    if info != nil {
++        out.Path = info.Path
++        out.MainPath = info.Main.Path
++        out.MainVersion = info.Main.Version
++        out.Settings = buildSettings(info)
++    }
++    _ = json.NewEncoder(os.Stdout).Encode(out)
++}
++
++-- deps/com_example_external_embedded/MODULE.bazel --
++module(name = "com_example_external_embedded")
++
++bazel_dep(name = "rules_go", repo_name = "io_bazel_rules_go")
++bazel_dep(name = "package_metadata", version = "0.0.5")
++
++-- deps/com_example_external_embedded/BUILD.bazel --
++load("@io_bazel_rules_go//go:def.bzl", "go_library")
++load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
++
++package_metadata(
++    name = "external_embedded_package_metadata",
++    purl = "pkg:golang/example.com/externalembedded@v4.5.6",
++    visibility = ["//:__subpackages__"],
++)
++
++go_library(
++    name = "external_embedded_main",
++    srcs = ["main.go"],
++    importpath = "example.com/externalembedded/cmd/tool",
++    applicable_licenses = [":external_embedded_package_metadata"],
++    visibility = ["//visibility:public"],
++)
++
++-- deps/com_example_external_embedded/main.go --
++package main
++
++import (
++    "encoding/json"
++    "os"
++    "runtime/debug"
++)
++
++type output struct {
++    OK          bool              ` + "`json:\"ok\"`" + `
++    Path        string            ` + "`json:\"path\"`" + `
++    MainPath    string            ` + "`json:\"main_path\"`" + `
++    MainVersion string            ` + "`json:\"main_version\"`" + `
++    Settings    map[string]string ` + "`json:\"settings\"`" + `
++}
++
++func buildSettings(info *debug.BuildInfo) map[string]string {
++    out := make(map[string]string, len(info.Settings))
++    for _, setting := range info.Settings {
++        out[setting.Key] = setting.Value
++    }
++    return out
++}
++
++func main() {
++    info, ok := debug.ReadBuildInfo()
++    out := output{OK: ok}
++    if info != nil {
++        out.Path = info.Path
++        out.MainPath = info.Main.Path
++        out.MainVersion = info.Main.Version
++        out.Settings = buildSettings(info)
++    }
++    _ = json.NewEncoder(os.Stdout).Encode(out)
++}
++
+ `,
+ 		ModuleFileSuffix: `
+ bazel_dep(name = "package_metadata", version = "0.0.5")
+ bazel_dep(name = "com_github_google_go_cmp")
+ bazel_dep(name = "com_example_versionless")
++bazel_dep(name = "com_example_external_binary")
++bazel_dep(name = "com_example_external_embedded")
+ 
+ local_path_override(
+     module_name = "com_github_google_go_cmp",
+@@ -568,10 +810,45 @@ local_path_override(
+     module_name = "com_example_versionless",
+     path = "deps/com_example_versionless",
+ )
++
++local_path_override(
++    module_name = "com_example_external_binary",
++    path = "deps/com_example_external_binary",
++)
++
++local_path_override(
++    module_name = "com_example_external_embedded",
++    path = "deps/com_example_external_embedded",
++)
++
+ `,
++		SetUp: func() error {
++			return writeStatusCommand(defaultVCSRevision, defaultVCSTime, defaultVCSModified)
++		},
+ 	})
+ }
+ 
++func statusCommand() string {
++	if runtime.GOOS == "windows" {
++		return `.\\status.bat`
++	}
++	return "./status.sh"
++}
++
++func writeStatusCommand(revision, stamp, modified string) error {
++	if runtime.GOOS == "windows" {
++		return os.WriteFile("status.bat", []byte(fmt.Sprintf("@echo off\r\necho STABLE_VCS git\r\necho STABLE_VCS_REVISION %s\r\necho STABLE_VCS_TIME %s\r\necho STABLE_VCS_MODIFIED %s\r\n", revision, stamp, modified)), 0o666)
++	}
++	return os.WriteFile("status.sh", []byte(fmt.Sprintf("#!/bin/sh\n\necho \"STABLE_VCS git\"\necho \"STABLE_VCS_REVISION %s\"\necho \"STABLE_VCS_TIME %s\"\necho \"STABLE_VCS_MODIFIED %s\"\n", revision, stamp, modified)), 0o755)
++}
++
++func mustWriteStatusCommand(t *testing.T, revision, stamp, modified string) {
++	t.Helper()
++	if err := writeStatusCommand(revision, stamp, modified); err != nil {
++		t.Fatalf("write status command: %v", err)
++	}
++}
++
+ type dep struct {
+ 	Path    string `json:"path"`
+ 	Version string `json:"version"`
+@@ -588,11 +865,12 @@ type withDepOutput struct {
+ }
+ 
+ type stdlibOnlyOutput struct {
+-	OK          bool   `json:"ok"`
+-	Path        string `json:"path"`
+-	MainPath    string `json:"main_path"`
+-	MainVersion string `json:"main_version"`
+-	DepCount    int    `json:"dep_count"`
++	OK          bool              `json:"ok"`
++	Path        string            `json:"path"`
++	MainPath    string            `json:"main_path"`
++	MainVersion string            `json:"main_version"`
++	DepCount    int               `json:"dep_count"`
++	Settings    map[string]string `json:"settings"`
+ }
+ 
+ func TestReadBuildInfoDeps(t *testing.T) {
+@@ -722,6 +1000,11 @@ func TestReadBuildInfoWithoutMetadata(t *testing.T) {
+ 	if got.DepCount != 0 {
+ 		t.Fatalf("got %d deps; want 0", got.DepCount)
+ 	}
++	for _, key := range []string{"vcs", "vcs.revision", "vcs.time", "vcs.modified"} {
++		if value := got.Settings[key]; value != "" {
++			t.Fatalf("got %s=%q in unstamped build info; want empty", key, value)
++		}
++	}
+ }
+ 
+ func TestGoContextDirectLinkBuildInfo(t *testing.T) {
+@@ -829,3 +1112,167 @@ func TestReadBuildInfoCollidingImportpath(t *testing.T) {
+ 	}
+ 	t.Fatalf("missing example.com/colliding_leaf@v1.0.0 in %+v", got.Deps)
+ }
++
++func TestReadBuildInfoVCSSettingsAquerySharesFilteredStableStamp(t *testing.T) {
++	for _, target := range []string{"//:with_dep", "//:embedded_wrapper"} {
++		action, err := bazel_testing.BazelOutput("aquery", "--stamp", "--workspace_status_command="+statusCommand(), fmt.Sprintf(`mnemonic("GoLink", %s)`, target))
++		if err != nil {
++			t.Fatal(err)
++		}
++
++		got := string(action)
++		if strings.Contains(got, "stable-status.txt") {
++			t.Fatalf("unexpected stable-status stamp input for %s:\n%s", target, got)
++		}
++		if !strings.Contains(got, "go_context_data.vcsstamp") {
++			t.Fatalf("missing shared filtered VCS stamp input for %s:\n%s", target, got)
++		}
++	}
++
++	actions, err := bazel_testing.BazelOutput("aquery", "--stamp", "--workspace_status_command="+statusCommand(), `mnemonic("GoVCSStamp", deps(set(//:with_dep //:embedded_wrapper)))`)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if got := strings.Count(string(actions), "Mnemonic: GoVCSStamp"); got != 1 {
++		t.Fatalf("got %d GoVCSStamp actions; want 1:\n%s", got, actions)
++	}
++}
++
++func TestReadBuildInfoVCSSettingsEmbeddedExternalMain(t *testing.T) {
++	stdout, err := bazel_testing.BazelOutput("run", "--stamp", "--workspace_status_command="+statusCommand(), "//:embedded_external_wrapper")
++	if err != nil {
++		t.Fatal(err)
++	}
++
++	var got stdlibOnlyOutput
++	if err := json.Unmarshal(stdout, &got); err != nil {
++		t.Fatalf("unmarshal output %q: %v", stdout, err)
++	}
++	if !got.OK {
++		t.Fatalf("ReadBuildInfo returned ok=false: %+v", got)
++	}
++	if got.MainPath != "example.com/externalembedded" || got.MainVersion != "v4.5.6" {
++		t.Fatalf("got Main %q %q; want example.com/externalembedded v4.5.6", got.MainPath, got.MainVersion)
++	}
++	for _, key := range []string{"vcs", "vcs.revision", "vcs.time", "vcs.modified"} {
++		if value := got.Settings[key]; value != "" {
++			t.Fatalf("got %s=%q in embedded external stamped build info; want empty", key, value)
++		}
++	}
++}
++
++func TestReadBuildInfoVCSSettingsDirectLink(t *testing.T) {
++	stdout, err := bazel_testing.BazelOutput("run", "--stamp", "--workspace_status_command="+statusCommand(), "//:custom_direct_link")
++	if err != nil {
++		t.Fatal(err)
++	}
++
++	var got stdlibOnlyOutput
++	if err := json.Unmarshal(stdout, &got); err != nil {
++		t.Fatalf("unmarshal output %q: %v", stdout, err)
++	}
++	if got.MainPath != "example.com/main" || got.MainVersion != "v1.0.0" {
++		t.Fatalf("got Main %q %q; want example.com/main v1.0.0", got.MainPath, got.MainVersion)
++	}
++	if got.Settings["vcs.revision"] != defaultVCSRevision {
++		t.Fatalf("got vcs.revision %q; want %q", got.Settings["vcs.revision"], defaultVCSRevision)
++	}
++}
++
++func TestReadBuildInfoVCSSettingsDirectLinkExternalMetadata(t *testing.T) {
++	stdout, err := bazel_testing.BazelOutput("run", "--stamp", "--workspace_status_command="+statusCommand(), "//:custom_direct_link_external_metadata")
++	if err != nil {
++		t.Fatal(err)
++	}
++
++	var got stdlibOnlyOutput
++	if err := json.Unmarshal(stdout, &got); err != nil {
++		t.Fatalf("unmarshal output %q: %v", stdout, err)
++	}
++	if got.MainPath != "example.com/externaltool" || got.MainVersion != "v9.9.9" {
++		t.Fatalf("got Main %q %q; want example.com/externaltool v9.9.9", got.MainPath, got.MainVersion)
++	}
++	for _, key := range []string{"vcs", "vcs.revision", "vcs.time", "vcs.modified"} {
++		if value := got.Settings[key]; value != "" {
++			t.Fatalf("got %s=%q for direct link with external metadata; want empty", key, value)
++		}
++	}
++}
++
++func TestReadBuildInfoVCSSettingsRefreshOnStableStampChange(t *testing.T) {
++	t.Cleanup(func() {
++		mustWriteStatusCommand(t, defaultVCSRevision, defaultVCSTime, defaultVCSModified)
++	})
++	run := func() withDepOutput {
++		stdout, err := bazel_testing.BazelOutput("run", "--stamp", "--workspace_status_command="+statusCommand(), "//:with_dep")
++		if err != nil {
++			t.Fatal(err)
++		}
++		var got withDepOutput
++		if err := json.Unmarshal(stdout, &got); err != nil {
++			t.Fatalf("unmarshal output %q: %v", stdout, err)
++		}
++		if !got.OK {
++			t.Fatalf("ReadBuildInfo returned ok=false: %+v", got)
++		}
++		return got
++	}
++
++	mustWriteStatusCommand(t, defaultVCSRevision, defaultVCSTime, defaultVCSModified)
++	first := run()
++	if first.Settings["vcs"] != "git" {
++		t.Fatalf("got first vcs %q; want git", first.Settings["vcs"])
++	}
++	if first.Settings["vcs.revision"] != defaultVCSRevision {
++		t.Fatalf("got first vcs.revision %q; want %q", first.Settings["vcs.revision"], defaultVCSRevision)
++	}
++	if first.Settings["vcs.time"] != "2026-04-21T10:47:02Z" {
++		t.Fatalf("got first vcs.time %q; want %q", first.Settings["vcs.time"], "2026-04-21T10:47:02Z")
++	}
++	if first.Settings["vcs.modified"] != "true" {
++		t.Fatalf("got first vcs.modified %q; want %q", first.Settings["vcs.modified"], "true")
++	}
++
++	mustWriteStatusCommand(t, "def456", "2026-04-22T08:15:00+07:00", "false")
++	second := run()
++	if second.Settings["vcs.revision"] != "def456" {
++		t.Fatalf("got second vcs.revision %q; want %q", second.Settings["vcs.revision"], "def456")
++	}
++	if second.Settings["vcs.time"] != "2026-04-22T01:15:00Z" {
++		t.Fatalf("got second vcs.time %q; want %q", second.Settings["vcs.time"], "2026-04-22T01:15:00Z")
++	}
++	if second.Settings["vcs.modified"] != "false" {
++		t.Fatalf("got second vcs.modified %q; want %q", second.Settings["vcs.modified"], "false")
++	}
++}
++
++func TestReadBuildInfoVCSSettingsExternalBinary(t *testing.T) {
++	// External repository binaries should not inherit vcs.* from the caller's
++	// workspace status command.
++	stdout, err := bazel_testing.BazelOutput("run", "--stamp", "--workspace_status_command="+statusCommand(), "@com_example_external_binary//:tool")
++	if err != nil {
++		t.Fatal(err)
++	}
++
++	var got stdlibOnlyOutput
++	if err := json.Unmarshal(stdout, &got); err != nil {
++		t.Fatalf("unmarshal output %q: %v", stdout, err)
++	}
++	if !got.OK {
++		t.Fatalf("ReadBuildInfo returned ok=false: %+v", got)
++	}
++	if got.MainPath != "example.com/externaltool" || got.MainVersion != "v9.9.9" {
++		t.Fatalf("got Main %q %q; want example.com/externaltool v9.9.9", got.MainPath, got.MainVersion)
++	}
++	for _, key := range []string{"vcs", "vcs.revision", "vcs.time", "vcs.modified"} {
++		if value := got.Settings[key]; value != "" {
++			t.Fatalf("got %s=%q in external stamped build info; want empty", key, value)
++		}
++	}
++}
++
++func TestReadBuildInfoVCSSettingsGoTestBinary(t *testing.T) {
++	if _, err := bazel_testing.BazelOutput("test", "--stamp", "--workspace_status_command="+statusCommand(), "//:subject_stamped_test"); err != nil {
++		t.Fatal(err)
++	}
++}
+diff --git a/tests/core/go_binary/non_executable_test.go b/tests/core/go_binary/non_executable_test.go
+index 025e3a8..ea2345d 100644
+--- a/tests/core/go_binary/non_executable_test.go
++++ b/tests/core/go_binary/non_executable_test.go
+@@ -15,6 +15,9 @@
+ package non_executable_test
+ 
+ import (
++	"fmt"
++	"os"
++	"runtime"
+ 	"strings"
+ 	"testing"
+ 
+@@ -28,11 +31,18 @@ func TestMain(m *testing.M) {
+ load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+ 
+ load("@io_bazel_rules_go//go:def.bzl", "go_binary")
++load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
+ load(":rules.bzl", "no_runfiles_check")
+ 
++package_metadata(
++    name = "package_metadata",
++    purl = "pkg:golang/example.com/archive@v1.0.0",
++)
++
+ go_binary(
+     name = "archive",
+     srcs = ["archive.go"],
++    applicable_licenses = [":package_metadata"],
+     cgo = True,
+     linkmode = "c-archive",
+ )
+@@ -69,9 +79,29 @@ no_runfiles_check = rule(
+     }
+ )
+ `,
++		ModuleFileSuffix: `
++bazel_dep(name = "package_metadata", version = "0.0.5")
++`,
++		SetUp: func() error {
++			return writeStatusCommand()
++		},
+ 	})
+ }
+ 
++func statusCommand() string {
++	if runtime.GOOS == "windows" {
++		return `.\\status.bat`
++	}
++	return "./status.sh"
++}
++
++func writeStatusCommand() error {
++	if runtime.GOOS == "windows" {
++		return os.WriteFile("status.bat", []byte(fmt.Sprintf("@echo off\r\necho STABLE_VCS git\r\necho STABLE_VCS_REVISION %s\r\n", "abc123")), 0o666)
++	}
++	return os.WriteFile("status.sh", []byte(fmt.Sprintf("#!/bin/sh\n\necho \"STABLE_VCS git\"\necho \"STABLE_VCS_REVISION %s\"\n", "abc123")), 0o755)
++}
++
+ func TestNonExecutableGoBinaryCantBeRun(t *testing.T) {
+ 	if err := bazel_testing.RunBazel("build", "//src:archive"); err != nil {
+ 		t.Fatal(err)
+@@ -87,3 +117,25 @@ func TestNonExecutableGoBinaryNotInRunfiles(t *testing.T) {
+ 		t.Fatal(err)
+ 	}
+ }
++
++func TestStampedNonExecutableGoBinaryOmitsVCSStamp(t *testing.T) {
++	out, err := bazel_testing.BazelOutput(
++		"aquery",
++		"--stamp",
++		"--workspace_status_command="+statusCommand(),
++		`mnemonic("GoLink", //src:archive)`,
++	)
++	if err != nil {
++		t.Fatal(err)
++	}
++
++	action := string(out)
++	if !strings.Contains(action, "Mnemonic: GoLink") {
++		t.Fatalf("missing GoLink action:\n%s", action)
++	}
++	for _, unexpected := range []string{"go_context_data.vcsstamp", "-vcs_stamp"} {
++		if strings.Contains(action, unexpected) {
++			t.Fatalf("unexpected VCS stamp input %q:\n%s", unexpected, action)
++		}
++	}
++}
+diff --git a/tests/core/starlark/module_info_tests.bzl b/tests/core/starlark/module_info_tests.bzl
+index 8ce84c5..4c5e197 100644
+--- a/tests/core/starlark/module_info_tests.bzl
++++ b/tests/core/starlark/module_info_tests.bzl
+@@ -1,27 +1,26 @@
+ load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
++load("@package_metadata//providers:package_metadata_info.bzl", "PackageMetadataInfo")
+ load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
+-load("//go/private:context.bzl", "package_metadata_file_from_metadata")
++load("//go:def.bzl", "GoInfo", "go_library")
++load("//go/private:context.bzl", "go_context", "go_rule", "new_go_info")
+ 
+-PackageMetadataProbeInfo = provider()
+-
+-def _package_metadata_probe_impl(ctx):
+-    metadata = package_metadata_file_from_metadata(
+-        getattr(ctx.attr, "package_metadata", ()),
+-        getattr(ctx.attr, "applicable_licenses", ()),
+-    )
+-    return [PackageMetadataProbeInfo(
+-        basename = metadata.basename if metadata else "",
++def _go_package_metadata_impl(ctx):
++    go = go_context(ctx)
++    return [new_go_info(
++        go,
++        struct(package_metadata = ctx.attr.metadata),
+     )]
+ 
+-package_metadata_probe = rule(
+-    implementation = _package_metadata_probe_impl,
++go_package_metadata = go_rule(
++    implementation = _go_package_metadata_impl,
++    attrs = {
++        "metadata": attr.label_list(providers = [PackageMetadataInfo]),
++    },
+ )
+ 
+ def _package_metadata_test_impl(ctx):
+     env = analysistest.begin(ctx)
+-    metadata = package_metadata_file_from_metadata(
+-        package_metadata = [analysistest.target_under_test(env)],
+-    )
++    metadata = analysistest.target_under_test(env)[GoInfo]._package_metadata
+     asserts.equals(env, "cmp_package_metadata.package-metadata.json", metadata.basename)
+     return analysistest.end(env)
+ 
+@@ -29,8 +28,8 @@ package_metadata_test = analysistest.make(_package_metadata_test_impl)
+ 
+ def _applicable_licenses_test_impl(ctx):
+     env = analysistest.begin(ctx)
+-    info = analysistest.target_under_test(env)[PackageMetadataProbeInfo]
+-    asserts.equals(env, "sync_package_metadata.package-metadata.json", info.basename)
++    metadata = analysistest.target_under_test(env)[GoInfo]._package_metadata
++    asserts.equals(env, "sync_package_metadata.package-metadata.json", metadata.basename)
+     return analysistest.end(env)
+ 
+ applicable_licenses_test = analysistest.make(_applicable_licenses_test_impl)
+@@ -41,9 +40,17 @@ def module_info_test_suite():
+         purl = "pkg:golang/github.com/google/go-cmp@v0.6.0",
+     )
+ 
++    # package_metadata is not a built-in rule attribute in older supported
++    # Bazel versions, so use a test rule to exercise new_go_info directly.
++    go_package_metadata(
++        name = "package_metadata_library",
++        metadata = [":cmp_package_metadata"],
++        tags = ["manual"],
++    )
++
+     package_metadata_test(
+         name = "package_metadata_test",
+-        target_under_test = ":cmp_package_metadata",
++        target_under_test = ":package_metadata_library",
+     )
+ 
+     package_metadata(
+@@ -51,13 +58,13 @@ def module_info_test_suite():
+         purl = "pkg:golang/golang.org/x/sync@v0.8.0",
+     )
+ 
+-    package_metadata_probe(
+-        name = "applicable_licenses_probe",
++    go_library(
++        name = "applicable_licenses_library",
+         applicable_licenses = [":sync_package_metadata"],
+         tags = ["manual"],
+     )
+ 
+     applicable_licenses_test(
+         name = "applicable_licenses_test",
+-        target_under_test = ":applicable_licenses_probe",
++        target_under_test = ":applicable_licenses_library",
+     )
