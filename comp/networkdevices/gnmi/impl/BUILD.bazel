@@ -3,10 +3,14 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "impl",
-    srcs = ["gnmi.go"],
+    srcs = [
+        "credentials.go",
+        "gnmi.go",
+    ],
     importpath = "github.com/DataDog/datadog-agent/comp/networkdevices/gnmi/impl",
     visibility = ["//visibility:public"],
     deps = [
+        "//comp/core/secrets/def",
         "//comp/core/status",
         "//comp/def",
         "//comp/networkdevices/gnmi/def",
@@ -16,14 +20,19 @@ go_library(
         "//pkg/collector/corechecks/network-devices/gnmi/report",
         "//pkg/collector/corechecks/network-devices/gnmi/status",
         "//pkg/util/log",
+        "@in_yaml_go_yaml_v2//:yaml",
     ],
 )
 
 dd_agent_go_test(
     name = "impl_test",
-    srcs = ["gnmi_test.go"],
+    srcs = [
+        "credentials_test.go",
+        "gnmi_test.go",
+    ],
     embed = [":impl"],
     deps = [
+        "//comp/core/secrets/mock",
         "//comp/def",
         "//comp/networkdevices/gnmi/def",
         "//pkg/collector/corechecks/network-devices/gnmi/config",

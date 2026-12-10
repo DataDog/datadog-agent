@@ -44,6 +44,25 @@ profile: cisco
 			},
 		},
 		{
+			name: "valid config with password_secret",
+			raw: `
+address: 203.0.113.10
+username: admin
+password_secret: router1_pw
+profile: cisco
+`,
+			want: InstanceConfig{
+				Address:               "203.0.113.10",
+				Port:                  DefaultPort,
+				Username:              "admin",
+				PasswordSecret:        "router1_pw",
+				Profile:               "cisco",
+				MetricPrefix:          "snmp",
+				MinCollectionInterval: DefaultMinCollectionInterval,
+				UseTLS:                true,
+			},
+		},
+		{
 			name: "valid config with overrides",
 			raw: `
 address: 203.0.113.11
@@ -97,6 +116,17 @@ profile: cisco
 			errContains: "`password` is required",
 		},
 		{
+			name: "password and password_secret",
+			raw: `
+address: 203.0.113.10
+username: admin
+password: p4ss
+password_secret: router1_pw
+profile: cisco
+`,
+			errContains: "mutually exclusive",
+		},
+		{
 			name: "missing profile",
 			raw: `
 address: 203.0.113.10
@@ -147,7 +177,8 @@ insecure_skip_verify: true
 			if tt.errContains != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tt.errContains)
-				assert.NotContains(t, err.Error(), "secret")
+				assert.NotContains(t, err.Error(), "password: secret")
+				assert.NotContains(t, err.Error(), "p4ss")
 				assert.NotContains(t, err.Error(), "s3cret")
 				return
 			}

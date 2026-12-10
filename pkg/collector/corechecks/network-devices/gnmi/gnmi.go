@@ -72,6 +72,12 @@ func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigD
 		return fmt.Errorf("build config failed: %w", err)
 	}
 	checkConfig := &config.CheckConfig{Instance: *instance, Profile: *profile}
+	var credentials gnmidef.CredentialProvider
+	if instance.PasswordSecret != "" {
+		credentials = c.devices.SecretCredentials(instance.Username, instance.PasswordSecret)
+	} else {
+		credentials = gnmidef.InlineCredentials(instance.Username, instance.Password)
+	}
 	log.Debugf("gNMI configuration: %s", checkConfig.String())
 
 	instanceName := fmt.Sprintf("%s:%d", checkConfig.Instance.Address, checkConfig.Instance.Port)
@@ -94,7 +100,7 @@ func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigD
 		ConnectionConfig: gnmidef.ConnectionConfig{
 			Address:            checkConfig.Instance.Address,
 			Port:               checkConfig.Instance.Port,
-			Credentials:        gnmidef.InlineCredentials(checkConfig.Instance.Username, checkConfig.Instance.Password),
+			Credentials:        credentials,
 			UseTLS:             checkConfig.Instance.UseTLS,
 			InsecureSkipVerify: checkConfig.Instance.InsecureSkipVerify,
 		},

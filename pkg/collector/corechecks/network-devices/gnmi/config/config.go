@@ -26,10 +26,14 @@ const (
 
 // InstanceConfig holds the YAML instance configuration for a gNMI check.
 type InstanceConfig struct {
-	Address                    string   `yaml:"address"`
-	Port                       int      `yaml:"port"`
-	Username                   string   `yaml:"username"`
-	Password                   string   `yaml:"password"`
+	Address  string `yaml:"address"`
+	Port     int    `yaml:"port"`
+	Username string `yaml:"username"`
+	Password string `yaml:"password"`
+	// PasswordSecret is the name of a secret in the Agent secrets backend (the
+	// part inside ENC[...]). It is resolved when the device is contacted, not
+	// when the instance is loaded.
+	PasswordSecret             string   `yaml:"password_secret"`
 	Profile                    string   `yaml:"profile"`
 	MinCollectionInterval      int      `yaml:"min_collection_interval"`
 	MetadataCollectionInterval int      `yaml:"metadata_collection_interval"`
@@ -91,8 +95,11 @@ func validateInstanceConfig(instance *InstanceConfig) error {
 	if instance.Username == "" {
 		return errors.New("`username` is required")
 	}
-	if instance.Password == "" {
+	if instance.Password == "" && instance.PasswordSecret == "" {
 		return errors.New("`password` is required")
+	}
+	if instance.Password != "" && instance.PasswordSecret != "" {
+		return errors.New("`password` and `password_secret` are mutually exclusive")
 	}
 	if instance.Profile == "" {
 		return errors.New("`profile` is required")
