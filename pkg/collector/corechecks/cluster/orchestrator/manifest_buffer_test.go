@@ -19,7 +19,6 @@ import (
 	"go.uber.org/fx"
 
 	model "github.com/DataDog/agent-payload/v5/process"
-
 	orchcfg "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 
 	"github.com/DataDog/datadog-agent/comp/core"

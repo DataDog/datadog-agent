@@ -8,10 +8,12 @@
 package k8s
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/atomic"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apiextensionsfake "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/fake"
@@ -31,7 +33,6 @@ import (
 	"k8s.io/client-go/tools/cache"
 
 	model "github.com/DataDog/agent-payload/v5/process"
-
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	orchestratorconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
@@ -154,39 +155,59 @@ func RunCollectorTest(t *testing.T, config CollectorTestConfig, collector collec
 
 	// Wait for the informer to sync
 	if k8sCollector, ok := collector.(collectors.K8sCollector); ok {
-		cache.WaitForCacheSync(stopCh, k8sCollector.Informer().HasSynced)
+		informer := k8sCollector.Informer()
+		require.NotNil(t, informer, "the collector has no informer")
+		cache.WaitForCacheSync(stopCh, informer.HasSynced)
 	}
 
 	// Run the collector
 	result, err := collector.Run(runCfg)
-	assert.NoError(t, err)
-	assert.NotNil(t, result)
+	require.NoError(t, err)
+	require.NotNil(t, result)
 
-	// Assertions
-	assert.Equal(t, config.ExpectedResourcesListed, result.ResourcesListed)
-	assert.Equal(t, config.ExpectedResourcesProcessed, result.ResourcesProcessed)
-	assert.Len(t, result.Result.MetadataMessages, config.ExpectedMetadataMessages)
-	assert.Len(t, result.Result.ManifestMessages, config.ExpectedManifestMessages)
-
-	for _, message := range result.Result.MetadataMessages {
-		if config.ExpectedMetadataType == nil {
-			assert.Nil(t, message)
-		} else {
-			assert.IsType(t, config.ExpectedMetadataType, message)
-		}
-	}
 	expectedManifestType := config.ExpectedManifestType
 	if expectedManifestType == nil {
 		expectedManifestType = &model.CollectorManifest{}
 	}
-	for _, message := range result.Result.ManifestMessages {
-		assert.IsType(t, expectedManifestType, message)
-	}
+	assert.Equal(t, collectorRunSummary{
+		ResourcesListed:    config.ExpectedResourcesListed,
+		ResourcesProcessed: config.ExpectedResourcesProcessed,
+		MetadataMessages:   repeatedType(config.ExpectedMetadataType, config.ExpectedMetadataMessages),
+		ManifestMessages:   repeatedType(expectedManifestType, config.ExpectedManifestMessages),
+	}, collectorRunSummary{
+		ResourcesListed:    result.ResourcesListed,
+		ResourcesProcessed: result.ResourcesProcessed,
+		MetadataMessages:   messageTypes(result.Result.MetadataMessages),
+		ManifestMessages:   messageTypes(result.Result.ManifestMessages),
+	})
 
 	// Run additional assertions if provided
 	if config.AssertionsFn != nil {
 		config.AssertionsFn(t, runCfg, result)
 	}
+}
+
+// collectorRunSummary is what a collector run returns, with the type of each message.
+type collectorRunSummary struct {
+	ResourcesListed, ResourcesProcessed int
+	MetadataMessages, ManifestMessages  []string
+}
+
+// repeatedType returns the type of a message count times. A nil message has the type "<nil>".
+func repeatedType(message interface{}, count int) []string {
+	types := make([]string, 0, count)
+	for range count {
+		types = append(types, fmt.Sprintf("%T", message))
+	}
+	return types
+}
+
+func messageTypes(messages []model.MessageBody) []string {
+	types := make([]string, 0, len(messages))
+	for _, message := range messages {
+		types = append(types, fmt.Sprintf("%T", message))
+	}
+	return types
 }
 
 // CreateTestTime returns a consistent test time for all tests

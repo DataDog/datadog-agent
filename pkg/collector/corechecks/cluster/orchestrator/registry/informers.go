@@ -10,7 +10,7 @@ package registry
 import (
 	"fmt"
 
-	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	vpai "k8s.io/autoscaler/vertical-pod-autoscaler/pkg/client/informers/externalversions"
@@ -68,17 +68,17 @@ func informerOf(informer genericInformer, err error) (cache.SharedIndexInformer,
 	return informer.Informer(), nil
 }
 
-// helmReleaseConfigMapInformer watches ConfigMaps, whatever the collector name of the entry.
-func helmReleaseConfigMapInformer(f *collectors.OrchestratorInformerFactory, _ schema.GroupVersionResource) (cache.SharedIndexInformer, error) {
-	informer, err := informerIn(typedInformers(f.HelmReleaseConfigMapInformerFactory), gvr(utilTypes.ConfigMapGroup, utilTypes.ConfigMapVersion, utilTypes.ConfigMapName))
+// helmReleaseConfigMapInformer watches the ConfigMaps that Helm uses to store releases.
+func helmReleaseConfigMapInformer(f *collectors.OrchestratorInformerFactory, gvr schema.GroupVersionResource) (cache.SharedIndexInformer, error) {
+	informer, err := informerIn(typedInformers(f.HelmReleaseConfigMapInformerFactory), gvr)
 	if err != nil {
 		return nil, err
 	}
-	return withTransform(informer, trimHelmReleaseConfigMap, false)
+	return withTransform(informer, trimMetadata, false)
 }
 
 func configMapMetadataInformer(f *collectors.OrchestratorInformerFactory, gvr schema.GroupVersionResource) (cache.SharedIndexInformer, error) {
-	return withTransform(f.ConfigMapMetadataInformerFactory.ForResource(gvr).Informer(), trimConfigMapMetadata, false)
+	return withTransform(f.ConfigMapMetadataInformerFactory.ForResource(gvr).Informer(), trimMetadata, false)
 }
 
 // secretMetadataInformer fails when it cannot trim objects, so that the collector never sends sensitive metadata.
@@ -98,20 +98,11 @@ func withTransform(informer cache.SharedIndexInformer, transform cache.Transform
 	return informer, nil
 }
 
-// trimConfigMapMetadata removes managed fields and sensitive annotations and labels before they are stored.
-func trimConfigMapMetadata(obj interface{}) (interface{}, error) {
-	if m, ok := obj.(*metav1.PartialObjectMetadata); ok {
-		m.ManagedFields = nil
-		redact.RemoveSensitiveAnnotationsAndLabels(m.Annotations, m.Labels)
-	}
-	return obj, nil
-}
-
-// trimHelmReleaseConfigMap removes managed fields and sensitive annotations and labels before they are stored.
-func trimHelmReleaseConfigMap(obj interface{}) (interface{}, error) {
-	if cm, ok := obj.(*corev1.ConfigMap); ok {
-		cm.ManagedFields = nil
-		redact.RemoveSensitiveAnnotationsAndLabels(cm.Annotations, cm.Labels)
+// trimMetadata removes managed fields and sensitive annotations and labels before they are stored.
+func trimMetadata(obj interface{}) (interface{}, error) {
+	if m, err := meta.Accessor(obj); err == nil {
+		m.SetManagedFields(nil)
+		redact.RemoveSensitiveAnnotationsAndLabels(m.GetAnnotations(), m.GetLabels())
 	}
 	return obj, nil
 }

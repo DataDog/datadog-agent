@@ -33,9 +33,11 @@ type Resource struct {
 	// Versions are the API versions, preferred first: each built-in version gets a collector, and a custom resource
 	// uses the first version that the API server serves.
 	Versions []string
-	// Resource is the collector name, which is also the API resource name unless the informer selects another one.
-	// For a custom resource, an empty name selects every resource of the group.
+	// Resource is the collector name, which is also the API resource name unless APIResource is set. For a custom
+	// resource, an empty name selects every resource of the group.
 	Resource string
+	// APIResource is the API resource that the collector watches, when it differs from the collector name.
+	APIResource string
 	// Kind is the resource kind. Discovery sets the kind of custom resources.
 	Kind string
 	// NodeType is the payload type. Custom resources use orchestrator.K8sCR.
@@ -103,6 +105,15 @@ func (r Resource) NewInformer(f *collectors.OrchestratorInformerFactory, gvr sch
 	default:
 		return typedInformer(f, gvr)
 	}
+}
+
+// GVR returns the group, version and API resource that a version of the resource watches.
+func (r Resource) GVR(version string) schema.GroupVersionResource {
+	resource := r.Resource
+	if r.APIResource != "" {
+		resource = r.APIResource
+	}
+	return schema.GroupVersionResource{Group: r.Group, Version: version, Resource: resource}
 }
 
 // IsEnabled reports whether the resource is collected when the check configuration does not select collectors.
@@ -193,6 +204,11 @@ func manifestOnly() resourceOption {
 
 func withoutDeletions() resourceOption {
 	return func(r *Resource) { r.IgnoreDeletions = true }
+}
+
+// withAPIResource sets the API resource that the collector watches, when its name is another one.
+func withAPIResource(apiResource string) resourceOption {
+	return func(r *Resource) { r.APIResource = apiResource }
 }
 
 func withoutManifestBuffer() resourceOption {

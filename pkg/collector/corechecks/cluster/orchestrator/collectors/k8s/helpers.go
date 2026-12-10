@@ -19,7 +19,7 @@ import (
 func MustBuiltinCollector(name, version string, deps registry.Dependencies) collectors.K8sCollector {
 	for _, resource := range registry.Resources() {
 		if resource.Resource == name && !resource.IsCustomResource() && slices.Contains(resource.Versions, version) {
-			return NewResourceCollector(resource, version, resource.LegacyProcessing(deps, version))
+			return NewResourceCollector(resource, version, deps)
 		}
 	}
 	panic(fmt.Sprintf("no registry resource %s with version %s", name, version))
@@ -31,5 +31,5 @@ func NewCRCollectorForTest(name, groupVersion string) (*ResourceCollector, error
 	if err != nil {
 		return nil, err
 	}
-	return NewResourceCollector(entry, entry.Versions[0], entry.LegacyProcessing(registry.Dependencies{}, entry.Versions[0])), nil
+	return NewResourceCollector(entry, entry.Versions[0], registry.Dependencies{}), nil
 }

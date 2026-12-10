@@ -159,7 +159,7 @@ func (d *DiscoveryCollector) DiscoverCRDResource(resource string, groupVersion s
 	if err != nil {
 		return nil, err
 	}
-	return d.isSupportCollector(k8sCollectors.NewResourceCollector(entry, entry.Versions[0], entry.LegacyProcessing(registry.Dependencies{}, entry.Versions[0])))
+	return d.isSupportCollector(k8sCollectors.NewResourceCollector(entry, entry.Versions[0], registry.Dependencies{}))
 }
 
 //nolint:revive // TODO(CAPP) Fix revive linter

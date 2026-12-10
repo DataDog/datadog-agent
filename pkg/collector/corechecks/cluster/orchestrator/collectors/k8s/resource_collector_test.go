@@ -43,7 +43,6 @@ import (
 	"k8s.io/client-go/tools/cache"
 
 	model "github.com/DataDog/agent-payload/v5/process"
-
 	"github.com/DataDog/datadog-agent/comp/core"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
@@ -58,6 +57,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	orchestratorconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	pkgorchestratormodel "github.com/DataDog/datadog-agent/pkg/orchestrator/model"
+	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 )
 
@@ -69,7 +69,7 @@ const (
 // TestResourceCollectorMetadata checks that the registry gives every built-in collector the metadata of the
 // collector that it replaces.
 func TestResourceCollectorMetadata(t *testing.T) {
-	builtin := func(nodeType pkgorchestratormodel.NodeType, group, version, name string, change func(*collectors.CollectorMetadata)) collectors.CollectorMetadata {
+	builtin := func(nodeType pkgorchestratormodel.NodeType, kind, group, version, name string, change func(*collectors.CollectorMetadata)) collectors.CollectorMetadata {
 		m := collectors.CollectorMetadata{
 			IsDefaultVersion:                     true,
 			IsStable:                             true,
@@ -78,7 +78,7 @@ func TestResourceCollectorMetadata(t *testing.T) {
 			SupportsManifestBuffering:            true,
 			SupportsTerminatedResourceCollection: true,
 			Name:                                 name,
-			Kind:                                 nodeType.String(),
+			Kind:                                 kind,
 			Group:                                group,
 			Version:                              version,
 			NodeType:                             nodeType,
@@ -92,43 +92,43 @@ func TestResourceCollectorMetadata(t *testing.T) {
 	manifestOnlyUnstable := func(m *collectors.CollectorMetadata) { m.IsMetadataProducer, m.IsStable = false, false }
 
 	expected := []collectors.CollectorMetadata{
-		builtin(orchestrator.K8sCRD, utilTypes.CrdGroup, utilTypes.CrdVersion, utilTypes.CrdName, func(m *collectors.CollectorMetadata) {
+		builtin(orchestrator.K8sCRD, kubernetes.CustomResourceDefinitionKind, utilTypes.CrdGroup, utilTypes.CrdVersion, utilTypes.CrdName, func(m *collectors.CollectorMetadata) {
 			m.IsMetadataProducer, m.SupportsManifestBuffering = false, false
 		}),
-		builtin(orchestrator.K8sClusterRoleBinding, utilTypes.ClusterRoleBindingGroup, utilTypes.ClusterRoleBindingVersion, utilTypes.ClusterRoleBindingName, nil),
-		builtin(orchestrator.K8sClusterRole, utilTypes.ClusterRoleGroup, utilTypes.ClusterRoleVersion, utilTypes.ClusterRoleName, nil),
-		builtin(orchestrator.K8sConfigMap, utilTypes.ConfigMapGroup, utilTypes.ConfigMapVersion, utilTypes.ConfigMapName, manifestOnlyUnstable),
-		builtin(orchestrator.K8sCronJob, utilTypes.CronJobGroup, utilTypes.CronJobVersionV1, utilTypes.CronJobName, nil),
-		builtin(orchestrator.K8sCronJob, utilTypes.CronJobGroup, utilTypes.CronJobVersionV1Beta1, utilTypes.CronJobName, func(m *collectors.CollectorMetadata) {
+		builtin(orchestrator.K8sClusterRoleBinding, kubernetes.ClusterRoleBindingKind, utilTypes.ClusterRoleBindingGroup, utilTypes.ClusterRoleBindingVersion, utilTypes.ClusterRoleBindingName, nil),
+		builtin(orchestrator.K8sClusterRole, kubernetes.ClusterRoleKind, utilTypes.ClusterRoleGroup, utilTypes.ClusterRoleVersion, utilTypes.ClusterRoleName, nil),
+		builtin(orchestrator.K8sConfigMap, kubernetes.ConfigMapKind, utilTypes.ConfigMapGroup, utilTypes.ConfigMapVersion, utilTypes.ConfigMapName, manifestOnlyUnstable),
+		builtin(orchestrator.K8sCronJob, kubernetes.CronJobKind, utilTypes.CronJobGroup, utilTypes.CronJobVersionV1, utilTypes.CronJobName, nil),
+		builtin(orchestrator.K8sCronJob, kubernetes.CronJobKind, utilTypes.CronJobGroup, utilTypes.CronJobVersionV1Beta1, utilTypes.CronJobName, func(m *collectors.CollectorMetadata) {
 			m.IsDefaultVersion = false
 		}),
-		builtin(orchestrator.K8sDaemonSet, utilTypes.DaemonSetGroup, utilTypes.DaemonSetVersion, utilTypes.DaemonSetName, nil),
-		builtin(orchestrator.K8sDeployment, utilTypes.DeploymentGroup, utilTypes.DeploymentVersion, utilTypes.DeploymentName, nil),
+		builtin(orchestrator.K8sDaemonSet, kubernetes.DaemonSetKind, utilTypes.DaemonSetGroup, utilTypes.DaemonSetVersion, utilTypes.DaemonSetName, nil),
+		builtin(orchestrator.K8sDeployment, kubernetes.DeploymentKind, utilTypes.DeploymentGroup, utilTypes.DeploymentVersion, utilTypes.DeploymentName, nil),
 		// The Helm release setting is off by default.
-		builtin(orchestrator.K8sConfigMap, utilTypes.ConfigMapGroup, utilTypes.ConfigMapVersion, utilTypes.HelmReleaseConfigMapName, manifestOnlyUnstable),
-		builtin(orchestrator.K8sHorizontalPodAutoscaler, utilTypes.HpaGroup, utilTypes.HpaVersion, utilTypes.HpaName, nil),
-		builtin(orchestrator.K8sIngress, utilTypes.IngressGroup, utilTypes.IngressVersion, utilTypes.IngressName, nil),
-		builtin(orchestrator.K8sJob, utilTypes.JobGroup, utilTypes.JobVersion, utilTypes.JobName, nil),
-		builtin(orchestrator.K8sLimitRange, utilTypes.LimitRangeGroup, utilTypes.LimitRangeVersion, utilTypes.LimitRangeName, nil),
-		builtin(orchestrator.K8sNamespace, utilTypes.NamespaceGroup, utilTypes.NamespaceVersion, utilTypes.NamespaceName, nil),
-		builtin(orchestrator.K8sNetworkPolicy, utilTypes.NetworkPolicyGroup, utilTypes.NetworkPolicyVersion, utilTypes.NetworkPolicyName, nil),
-		builtin(orchestrator.K8sNode, utilTypes.NodeGroup, utilTypes.NodeVersion, utilTypes.NodeName, nil),
-		builtin(orchestrator.K8sPersistentVolumeClaim, utilTypes.PersistentVolumeClaimGroup, utilTypes.PersistentVolumeClaimVersion, utilTypes.PersistentVolumeClaimName, nil),
-		builtin(orchestrator.K8sPersistentVolume, utilTypes.PersistentVolumeGroup, utilTypes.PersistentVolumeVersion, utilTypes.PersistentVolumeName, nil),
-		builtin(orchestrator.K8sPodDisruptionBudget, utilTypes.PodDisruptionBudgetGroup, utilTypes.PodDisruptionBudgetVersion, utilTypes.PodDisruptionBudgetName, nil),
-		builtin(orchestrator.K8sReplicaSet, utilTypes.ReplicaSetGroup, utilTypes.ReplicaSetVersion, utilTypes.ReplicaSetName, nil),
-		builtin(orchestrator.K8sRoleBinding, utilTypes.RoleBindingGroup, utilTypes.RoleBindingVersion, utilTypes.RoleBindingName, nil),
-		builtin(orchestrator.K8sRole, utilTypes.RoleGroup, utilTypes.RoleVersion, utilTypes.RoleName, nil),
-		builtin(orchestrator.K8sSecret, utilTypes.SecretGroup, utilTypes.SecretVersion, utilTypes.SecretName, manifestOnlyUnstable),
-		builtin(orchestrator.K8sServiceAccount, utilTypes.ServiceAccountGroup, utilTypes.ServiceAccountVersion, utilTypes.ServiceAccountName, nil),
-		builtin(orchestrator.K8sService, utilTypes.ServiceGroup, utilTypes.ServiceVersion, utilTypes.ServiceName, nil),
-		builtin(orchestrator.K8sStatefulSet, utilTypes.StatefulSetGroup, utilTypes.StatefulSetVersion, utilTypes.StatefulSetName, nil),
-		builtin(orchestrator.K8sStorageClass, utilTypes.StorageClassGroup, utilTypes.StorageClassVersion, utilTypes.StorageClassName, nil),
-		builtin(orchestrator.K8sPod, utilTypes.PodGroup, utilTypes.PodVersion, utilTypes.PodName, func(m *collectors.CollectorMetadata) {
+		builtin(orchestrator.K8sConfigMap, kubernetes.ConfigMapKind, utilTypes.ConfigMapGroup, utilTypes.ConfigMapVersion, utilTypes.HelmReleaseConfigMapName, manifestOnlyUnstable),
+		builtin(orchestrator.K8sHorizontalPodAutoscaler, kubernetes.HorizontalPodAutoscalerKind, utilTypes.HpaGroup, utilTypes.HpaVersion, utilTypes.HpaName, nil),
+		builtin(orchestrator.K8sIngress, kubernetes.IngressKind, utilTypes.IngressGroup, utilTypes.IngressVersion, utilTypes.IngressName, nil),
+		builtin(orchestrator.K8sJob, kubernetes.JobKind, utilTypes.JobGroup, utilTypes.JobVersion, utilTypes.JobName, nil),
+		builtin(orchestrator.K8sLimitRange, kubernetes.LimitRangeKind, utilTypes.LimitRangeGroup, utilTypes.LimitRangeVersion, utilTypes.LimitRangeName, nil),
+		builtin(orchestrator.K8sNamespace, kubernetes.NamespaceKind, utilTypes.NamespaceGroup, utilTypes.NamespaceVersion, utilTypes.NamespaceName, nil),
+		builtin(orchestrator.K8sNetworkPolicy, kubernetes.NetworkPolicyKind, utilTypes.NetworkPolicyGroup, utilTypes.NetworkPolicyVersion, utilTypes.NetworkPolicyName, nil),
+		builtin(orchestrator.K8sNode, kubernetes.NodeKind, utilTypes.NodeGroup, utilTypes.NodeVersion, utilTypes.NodeName, nil),
+		builtin(orchestrator.K8sPersistentVolumeClaim, kubernetes.PersistentVolumeClaimKind, utilTypes.PersistentVolumeClaimGroup, utilTypes.PersistentVolumeClaimVersion, utilTypes.PersistentVolumeClaimName, nil),
+		builtin(orchestrator.K8sPersistentVolume, kubernetes.PersistentVolumeKind, utilTypes.PersistentVolumeGroup, utilTypes.PersistentVolumeVersion, utilTypes.PersistentVolumeName, nil),
+		builtin(orchestrator.K8sPodDisruptionBudget, kubernetes.PodDisruptionBudgetKind, utilTypes.PodDisruptionBudgetGroup, utilTypes.PodDisruptionBudgetVersion, utilTypes.PodDisruptionBudgetName, nil),
+		builtin(orchestrator.K8sReplicaSet, kubernetes.ReplicaSetKind, utilTypes.ReplicaSetGroup, utilTypes.ReplicaSetVersion, utilTypes.ReplicaSetName, nil),
+		builtin(orchestrator.K8sRoleBinding, kubernetes.RoleBindingKind, utilTypes.RoleBindingGroup, utilTypes.RoleBindingVersion, utilTypes.RoleBindingName, nil),
+		builtin(orchestrator.K8sRole, kubernetes.RoleKind, utilTypes.RoleGroup, utilTypes.RoleVersion, utilTypes.RoleName, nil),
+		builtin(orchestrator.K8sSecret, kubernetes.SecretKind, utilTypes.SecretGroup, utilTypes.SecretVersion, utilTypes.SecretName, manifestOnlyUnstable),
+		builtin(orchestrator.K8sServiceAccount, kubernetes.ServiceAccountKind, utilTypes.ServiceAccountGroup, utilTypes.ServiceAccountVersion, utilTypes.ServiceAccountName, nil),
+		builtin(orchestrator.K8sService, kubernetes.ServiceKind, utilTypes.ServiceGroup, utilTypes.ServiceVersion, utilTypes.ServiceName, nil),
+		builtin(orchestrator.K8sStatefulSet, kubernetes.StatefulSetKind, utilTypes.StatefulSetGroup, utilTypes.StatefulSetVersion, utilTypes.StatefulSetName, nil),
+		builtin(orchestrator.K8sStorageClass, kubernetes.StorageClassKind, utilTypes.StorageClassGroup, utilTypes.StorageClassVersion, utilTypes.StorageClassName, nil),
+		builtin(orchestrator.K8sPod, kubernetes.PodKind, utilTypes.PodGroup, utilTypes.PodVersion, utilTypes.PodName, func(m *collectors.CollectorMetadata) {
 			m.SupportsTerminatedResourceCollection = false
 		}),
-		builtin(orchestrator.K8sVerticalPodAutoscaler, utilTypes.VpaGroup, utilTypes.VpaVersion, utilTypes.VpaName, nil),
-		builtin(orchestrator.K8sEndpointSlice, "discovery.k8s.io", "v1", "endpointslices", func(m *collectors.CollectorMetadata) {
+		builtin(orchestrator.K8sVerticalPodAutoscaler, kubernetes.VerticalPodAutoscalerKind, utilTypes.VpaGroup, utilTypes.VpaVersion, utilTypes.VpaName, nil),
+		builtin(orchestrator.K8sEndpointSlice, "EndpointSlice", "discovery.k8s.io", "v1", "endpointslices", func(m *collectors.CollectorMetadata) {
 			manifestOnly(m)
 			m.IsGenericCollector = true
 		}),
@@ -140,7 +140,7 @@ func TestResourceCollectorMetadata(t *testing.T) {
 			continue
 		}
 		for _, version := range resource.Versions {
-			actual = append(actual, *NewResourceCollector(resource, version, resource.LegacyProcessing(registry.Dependencies{}, version)).Metadata())
+			actual = append(actual, *NewResourceCollector(resource, version, registry.Dependencies{}).Metadata())
 		}
 	}
 
@@ -170,7 +170,7 @@ func TestCustomResourceCollector(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			collector := NewResourceCollector(entry, entry.Versions[0], entry.LegacyProcessing(registry.Dependencies{}, entry.Versions[0]))
+			collector := NewResourceCollector(entry, entry.Versions[0], registry.Dependencies{})
 
 			expected := collectors.CollectorMetadata{
 				IsDefaultVersion:                     true,
@@ -464,7 +464,7 @@ func TestResourceCollectors(t *testing.T) {
 			}
 			covered[key] = true
 			t.Run(key, func(t *testing.T) {
-				run(t, tc, NewResourceCollector(resource, version, resource.LegacyProcessing(deps, version)))
+				run(t, tc, NewResourceCollector(resource, version, deps))
 			})
 		}
 	}
@@ -479,7 +479,7 @@ func TestResourceCollectors(t *testing.T) {
 		// Discovery sets the kind, which the manifest must carry.
 		entry, err := registry.CustomResource("widgets", "example.com/v1", "Widget")
 		require.NoError(t, err)
-		collector := NewResourceCollector(entry, entry.Versions[0], entry.LegacyProcessing(deps, entry.Versions[0]))
+		collector := NewResourceCollector(entry, entry.Versions[0], deps)
 		run(t, testCase{
 			object: &unstructured.Unstructured{Object: map[string]interface{}{
 				"apiVersion": "example.com/v1",

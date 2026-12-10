@@ -87,7 +87,7 @@ func TestBuiltInResourcesHaveInformers(t *testing.T) {
 			continue
 		}
 		for _, version := range r.Versions {
-			if _, err := r.NewInformer(f, gvr(r.Group, version, r.Resource)); err != nil {
+			if _, err := r.NewInformer(f, r.GVR(version)); err != nil {
 				errs = append(errs, err.Error())
 			}
 		}

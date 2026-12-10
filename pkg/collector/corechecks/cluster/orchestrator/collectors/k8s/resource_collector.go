@@ -9,6 +9,7 @@ package k8s
 
 import (
 	"fmt"
+	"slices"
 
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/tools/cache"
@@ -16,6 +17,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
+	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -29,13 +31,13 @@ type ResourceCollector struct {
 	initErr error
 }
 
-// NewResourceCollector creates the collector of a version of a resource of the registry. The pipeline selects the
-// processing.
-func NewResourceCollector(resource registry.Resource, version string, processing registry.Processing) *ResourceCollector {
+// NewResourceCollector creates the collector of a version of a resource of the registry.
+func NewResourceCollector(resource registry.Resource, version string, d registry.Dependencies) *ResourceCollector {
+	processing := resource.LegacyProcessing(d, version)
 	return &ResourceCollector{
 		resource: resource,
 		metadata: &collectors.CollectorMetadata{
-			IsDefaultVersion:                     version == resource.Versions[0],
+			IsDefaultVersion:                     slices.Index(resource.Versions, version) == 0,
 			IsStable:                             resource.IsEnabled(),
 			IsMetadataProducer:                   processing.IsMetadataProducer,
 			IsManifestProducer:                   true,
@@ -58,24 +60,25 @@ func NewResourceCollector(resource registry.Resource, version string, processing
 func NewResourceCollectorVersions(d registry.Dependencies) []collectors.CollectorVersions {
 	// The cluster collector shares the node informer. It comes first so that the bundle does not attach the deleted
 	// resource handler of the node collector to that informer, and deleted nodes are not sent.
-	versions := make([]collectors.CollectorVersions, 0, len(registry.Resources())+2)
+	resources := registry.Resources()
+	versions := make([]collectors.CollectorVersions, 0, len(resources)+2)
 	versions = append(versions, NewClusterCollectorVersions())
-	for _, resource := range registry.Resources() {
+	for _, resource := range resources {
 		if resource.IsCustomResource() {
 			continue
 		}
 		resourceCollectors := make([]collectors.K8sCollector, 0, len(resource.Versions))
 		for _, version := range resource.Versions {
-			resourceCollectors = append(resourceCollectors, NewResourceCollector(resource, version, resource.LegacyProcessing(d, version)))
+			resourceCollectors = append(resourceCollectors, NewResourceCollector(resource, version, d))
 		}
 		versions = append(versions, collectors.NewCollectorVersions(resourceCollectors...))
 	}
 	return append(versions, NewTerminatedPodCollectorVersions(d.Config, d.Store, d.Tagger))
 }
 
-// GVR returns the group, version and resource of the collector.
+// GVR returns the group, version and API resource that the collector watches.
 func (c *ResourceCollector) GVR() schema.GroupVersionResource {
-	return schema.GroupVersionResource{Group: c.metadata.Group, Version: c.metadata.Version, Resource: c.metadata.Name}
+	return c.resource.GVR(c.metadata.Version)
 }
 
 // Informer returns the shared informer.
@@ -91,7 +94,7 @@ func (c *ResourceCollector) Init(rcfg *collectors.CollectorRunConfig) {
 	c.informer, c.initErr = c.resource.NewInformer(rcfg.OrchestratorInformerFactory, c.GVR())
 	if c.initErr != nil {
 		c.initErr = fmt.Errorf("unable to get the informer of %s: %w", c.metadata.FullName(), c.initErr)
-		log.Warn(c.initErr)
+		_ = log.Errorc(c.initErr.Error(), orchestrator.ExtraLogContext...)
 	}
 }
 
