@@ -92,22 +92,64 @@ func (s *TracerSuite) TestTLSServerKeyExchangeWalk() {
 		t.Skipf("kernel can't test-run socket filters: %s", err)
 	}
 
-	type skeWalkTest struct {
-		name   string
-		flight []byte
-		// segments are the [start, end) ranges of the flight sent, in order
-		segments [][2]int
-		// clientBefore lists the segments before which the client sends one of its own
-		clientBefore []int
-		group        uint16
-		primeSize    uint8
-		// outcome is the counter that grows when the walk ends, or nil if the flight isn't walked or is still pending
-		outcome *tlsTelemetryCounter
-		// pending is set when the walk waits for a later segment
-		pending   bool
-		continued bool
-	}
+	tests := skeWalkTests()
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			serverPort := uint16(skeWalkFirstPort + 2*i)
+			clientPort := serverPort + 1
+			t.Cleanup(func() { deleteSKEWalkState(t, tr, serverPort, clientPort) })
 
+			before := readTracerTelemetry(t, tr)
+			clientSeq := uint32(1)
+			for j, seg := range tt.segments {
+				if slices.Contains(tt.clientBefore, j) {
+					frame := ipv4TCPFrame(skeWalkClientAddressLastByte, skeWalkServerAddressLastByte, clientPort, serverPort, clientSeq, make([]byte, skeWalkClientSegmentPayloadSize))
+					clientSeq += skeWalkClientSegmentPayloadSize
+					runClassifier(t, prog, frame)
+				}
+				seq := uint32(skeWalkInitialSequenceNumber + seg[0])
+				runClassifier(t, prog, ipv4TCPFrame(skeWalkServerAddressLastByte, skeWalkClientAddressLastByte, serverPort, clientPort, seq, tt.flight[seg[0]:seg[1]]))
+			}
+			after := readTracerTelemetry(t, tr)
+
+			tags, found := skeWalkTags(t, tr, serverPort, clientPort)
+			require.True(t, found, "no TLS tags for the connection")
+			assert.Equal(t, tt.group, tags.Key_exchange_group, "key_exchange_group")
+			assert.Equal(t, tt.primeSize, tags.Dhe_prime_size, "dhe_prime_size")
+			assert.Equal(t, tt.pending, skeWalkPending(t, tr, serverPort, clientPort), "walk pending")
+			for _, counter := range skeOutcomeCounters {
+				if tt.outcome != nil && counter.name == tt.outcome.name {
+					assert.Equal(t, counter.get(before)+1, counter.get(after), "telemetry counter %s", counter.name)
+				} else {
+					assert.Equal(t, counter.get(before), counter.get(after), "telemetry counter %s grew", counter.name)
+				}
+			}
+			if tt.continued {
+				assert.Greater(t, serverFlightContinuedCntr.get(after), serverFlightContinuedCntr.get(before), "telemetry counter %s did not grow", serverFlightContinuedCntr.name)
+			}
+		})
+	}
+}
+
+// skeWalkTest is a server flight that TestTLSServerKeyExchangeWalk sends, and what the walk must make of it.
+type skeWalkTest struct {
+	name   string
+	flight []byte
+	// segments are the [start, end) ranges of the flight sent, in order
+	segments [][2]int
+	// clientBefore lists the segments before which the client sends one of its own
+	clientBefore []int
+	group        uint16
+	primeSize    uint8
+	// outcome is the counter that grows when the walk ends, or nil if the flight isn't walked or is still pending
+	outcome *tlsTelemetryCounter
+	// pending is set when the walk waits for a later segment
+	pending   bool
+	continued bool
+}
+
+// skeWalkTests returns the server flights of TestTLSServerKeyExchangeWalk.
+func skeWalkTests() []skeWalkTest {
 	ecdheSuite := uint16(tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256)
 	hello := tls12ServerHello(ecdheSuite)
 	cert := certificateMessage(2000)
@@ -122,6 +164,8 @@ func (s *TracerSuite) TestTLSServerKeyExchangeWalk() {
 	skeMessage := skeRecord + tlsRecordHeaderLen
 	skeBody := skeMessage + tlsHandshakeHeaderLen
 	whole := func(flight []byte) [][2]int { return [][2]int{{0, len(flight)}} }
+	// Two cuts in the Certificate, so the ServerKeyExchange is in the third segment
+	firstCut, secondCut := skeRecord/2, skeRecord-64
 
 	parsed, absent, truncated, limit, malformed := &skeParsedCounter, &skeAbsentCounter, &skeTruncatedCounter, &skeLimitCounter, &skeMalformedCounter
 
@@ -231,7 +275,7 @@ func (s *TracerSuite) TestTLSServerKeyExchangeWalk() {
 			// The data already walked is skipped.
 			name:     "Retransmit",
 			flight:   perMessage,
-			segments: pick(cuts(perMessage, 1500, 3000), 0, 1, 1, 2),
+			segments: pick(cuts(perMessage, firstCut, secondCut), 0, 1, 1, 2),
 			group:    uint16(tls.CurveP256),
 			outcome:  parsed,
 		},
@@ -239,7 +283,7 @@ func (s *TracerSuite) TestTLSServerKeyExchangeWalk() {
 			// A retransmit that coalesces data already walked with new data
 			name:     "Overlapping-Retransmit",
 			flight:   perMessage,
-			segments: [][2]int{{0, 1500}, {1500, 2500}, {1500, len(perMessage)}},
+			segments: [][2]int{{0, firstCut}, {firstCut, secondCut}, {firstCut, len(perMessage)}},
 			group:    uint16(tls.CurveP256),
 			outcome:  parsed,
 		},
@@ -247,14 +291,14 @@ func (s *TracerSuite) TestTLSServerKeyExchangeWalk() {
 			// A ServerHello seen again, such as on another interface, doesn't restart the walk.
 			name:     "ServerHello-Seen-Twice",
 			flight:   perMessage,
-			segments: pick(cuts(perMessage, 1500, 3000), 0, 0, 1, 2),
+			segments: pick(cuts(perMessage, firstCut, secondCut), 0, 0, 1, 2),
 			group:    uint16(tls.CurveP256),
 			outcome:  parsed,
 		},
 		{
 			name:         "Client-Segments-Ignored",
 			flight:       perMessage,
-			segments:     cuts(perMessage, 1500, 3000),
+			segments:     cuts(perMessage, firstCut, secondCut),
 			clientBefore: []int{1, 2},
 			group:        uint16(tls.CurveP256),
 			outcome:      parsed,
@@ -263,19 +307,19 @@ func (s *TracerSuite) TestTLSServerKeyExchangeWalk() {
 			// The walk doesn't guess what a missing segment held.
 			name:     "Out-Of-Order",
 			flight:   perMessage,
-			segments: pick(cuts(perMessage, 1500, 3000), 0, 2, 1),
+			segments: pick(cuts(perMessage, firstCut, secondCut), 0, 2, 1),
 			outcome:  truncated,
 		},
 		{
 			name:     "Missing-Segment",
 			flight:   perMessage,
-			segments: pick(cuts(perMessage, 1500, 3000), 0, 2),
+			segments: pick(cuts(perMessage, firstCut, secondCut), 0, 2),
 			outcome:  truncated,
 		},
 		{
 			name:     "Waits-For-Next-Segment",
 			flight:   perMessage,
-			segments: pick(cuts(perMessage, 1500), 0),
+			segments: pick(cuts(perMessage, firstCut), 0),
 			pending:  true,
 		},
 		{
@@ -351,42 +395,18 @@ func (s *TracerSuite) TestTLSServerKeyExchangeWalk() {
 			outcome:  parsed,
 		})
 	}
+	return tests
+}
 
-	for i, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			serverPort := uint16(skeWalkFirstPort + 2*i)
-			clientPort := serverPort + 1
-			t.Cleanup(func() { deleteSKEWalkState(t, tr, serverPort, clientPort) })
-
-			before := readTracerTelemetry(t, tr)
-			clientSeq := uint32(1)
-			for j, seg := range tt.segments {
-				if slices.Contains(tt.clientBefore, j) {
-					frame := ipv4TCPFrame(skeWalkClientAddressLastByte, skeWalkServerAddressLastByte, clientPort, serverPort, clientSeq, make([]byte, skeWalkClientSegmentPayloadSize))
-					clientSeq += skeWalkClientSegmentPayloadSize
-					runClassifier(t, prog, frame)
-				}
-				seq := uint32(skeWalkInitialSequenceNumber + seg[0])
-				runClassifier(t, prog, ipv4TCPFrame(skeWalkServerAddressLastByte, skeWalkClientAddressLastByte, serverPort, clientPort, seq, tt.flight[seg[0]:seg[1]]))
-			}
-			after := readTracerTelemetry(t, tr)
-
-			tags, found := skeWalkTags(t, tr, serverPort, clientPort)
-			require.True(t, found, "no TLS tags for the connection")
-			assert.Equal(t, tt.group, tags.Key_exchange_group, "key_exchange_group")
-			assert.Equal(t, tt.primeSize, tags.Dhe_prime_size, "dhe_prime_size")
-			assert.Equal(t, tt.pending, skeWalkPending(t, tr, serverPort, clientPort), "walk pending")
-			for _, counter := range skeOutcomeCounters {
-				if tt.outcome != nil && counter.name == tt.outcome.name {
-					assert.Equal(t, counter.get(before)+1, counter.get(after), "telemetry counter %s", counter.name)
-				} else {
-					assert.Equal(t, counter.get(before), counter.get(after), "telemetry counter %s grew", counter.name)
-				}
-			}
-			if tt.continued {
-				assert.Greater(t, serverFlightContinuedCntr.get(after), serverFlightContinuedCntr.get(before), "telemetry counter %s did not grow", serverFlightContinuedCntr.name)
-			}
-		})
+// TestSKEWalkTestFrames checks, without loading anything, that the segments of each walk test are in its flight and
+// fit in a frame that BPF_PROG_TEST_RUN accepts.
+func TestSKEWalkTestFrames(t *testing.T) {
+	for _, tt := range skeWalkTests() {
+		for _, seg := range tt.segments {
+			require.True(t, 0 <= seg[0] && seg[0] <= seg[1] && seg[1] <= len(tt.flight), "%s: segment %v outside the %d-byte flight", tt.name, seg, len(tt.flight))
+			frame := ipv4TCPFrame(skeWalkServerAddressLastByte, skeWalkClientAddressLastByte, skeWalkFirstPort, skeWalkFirstPort+1, 0, tt.flight[seg[0]:seg[1]])
+			require.LessOrEqual(t, len(frame), skeWalkMaxFrameSize, "%s: segment %v", tt.name, seg)
+		}
 	}
 }
 
