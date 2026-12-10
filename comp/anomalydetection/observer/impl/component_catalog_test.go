@@ -121,7 +121,7 @@ func TestMetricPipelineOwnsDefaultLinear(t *testing.T) {
 	require.InDelta(t, 0.25, linear.gate.minChange, 1e-12)
 	scanmw, ok := linear.detector.(*ScanMWDetector)
 	require.True(t, ok)
-	require.True(t, scanmw.differentiate)
+	require.True(t, scanmw.slopeMode)
 	require.Equal(t, DefaultScanMWConfig(), scanmw.config,
 		"legacy enablement and testbench overrides must not configure the linear route")
 	require.Equal(t, map[metrics.MetricType]observerdef.Aggregate{
@@ -176,7 +176,7 @@ anomaly_detection:
 }
 
 func TestSettingsFromAgentConfigLinearPipeline(t *testing.T) {
-	// Default detector when enabled is first-difference ScanMW with 25% slope gate.
+	// Default detector when enabled is slope ScanMW with a 25% slope gate.
 	cfg := configmock.NewFromYAML(t, `
 anomaly_detection:
   metric_pipeline:
@@ -197,7 +197,7 @@ anomaly_detection:
 	linear := pipeline.registrations[pipeline.byKind[observerdef.LINEAR]].detector.(*LinearPipeline)
 	require.Equal(t, "linear_pipeline:scanmw", linear.Name())
 	scanmw := linear.detector.(*ScanMWDetector)
-	require.True(t, scanmw.differentiate)
+	require.True(t, scanmw.slopeMode)
 	require.Equal(t, DefaultScanMWConfig(), scanmw.config)
 
 	// Explicit scanmw overrides + disabled relative gate.

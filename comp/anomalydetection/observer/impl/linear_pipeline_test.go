@@ -18,7 +18,7 @@ func TestLinearPipelineConfigJSONAndSelection(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, parsed)
 
-	// Default when enabled with no detector block selects DiffScanMW and 25% slope gate.
+	// Default when enabled with no detector block selects slope ScanMW and a 25% slope gate.
 	parsed, err = ParseLinearPipelineConfigJSON([]byte(`{"enabled":true}`))
 	require.NoError(t, err)
 	require.NotNil(t, parsed)
@@ -29,7 +29,7 @@ func TestLinearPipelineConfigJSONAndSelection(t *testing.T) {
 	require.NoError(t, err)
 	scanmw, ok := det.(*ScanMWDetector)
 	require.True(t, ok)
-	assert.True(t, scanmw.differentiate)
+	assert.True(t, scanmw.slopeMode)
 	assert.Equal(t, DefaultScanMWConfig(), scanmw.config)
 
 	// Explicit scanmw overrides.
@@ -40,7 +40,7 @@ func TestLinearPipelineConfigJSONAndSelection(t *testing.T) {
 	require.NoError(t, err)
 	scanmw, ok = det.(*ScanMWDetector)
 	require.True(t, ok)
-	assert.True(t, scanmw.differentiate)
+	assert.True(t, scanmw.slopeMode)
 	assert.Equal(t, 24, scanmw.config.MinPoints)
 	assert.Equal(t, 90, scanmw.config.MaxPoints)
 	assert.Equal(t, 10, scanmw.config.MinSegment)

@@ -18,16 +18,16 @@ import (
 
 const defaultLinearMinRelativeChange = 0.25
 
-// LinearScanMWConfig exposes the linear first-difference ScanMW tuning surface.
-// Zero values leave the corresponding ScanMWDetector default intact.
+// LinearScanMWConfig configures the slope ScanMW detector for linear series.
+// Zero values keep the default ScanMWDetector settings.
 type LinearScanMWConfig struct {
 	MinPoints  int `json:"min_points"`
 	MaxPoints  int `json:"max_points"`
 	MinSegment int `json:"min_segment"`
 }
 
-// LinearHoltResidualConfig exposes the linear HoltResidual window surface.
-// Zero values leave the corresponding HoltResidualDetector default intact.
+// LinearHoltResidualConfig configures the HoltResidual detector for linear series.
+// Zero values keep the default HoltResidualDetector settings.
 type LinearHoltResidualConfig struct {
 	WarmupPoints   int `json:"warmup_points"`
 	ResidualWindow int `json:"residual_window"`
@@ -38,19 +38,19 @@ type LinearPipelineConfig struct {
 	// Enabled activates the LINEAR metric route in MetricPipeline.
 	Enabled bool `json:"enabled"`
 	// MinRelativeChange is the minimum relative change between the before and
-	// after slope medians required to emit a first-difference ScanMW anomaly.
+	// after slope medians required to emit a slope ScanMW anomaly.
 	// Zero disables the gate. Ignored when HoltResidual is selected.
 	MinRelativeChange float64 `json:"min_relative_change"`
-	// ScanMW selects and tunes first-difference ScanMW when non-nil.
-	// When no detector block is specified, first-difference ScanMW is used by default.
+	// ScanMW selects and configures slope ScanMW when non-nil.
+	// When no detector block is specified, slope ScanMW is used by default.
 	ScanMW *LinearScanMWConfig `json:"scanmw,omitempty"`
-	// HoltResidual selects and tunes HoltResidualDetector when non-nil.
+	// HoltResidual selects and configures HoltResidualDetector when non-nil.
 	// An empty block uses defaults.
 	HoltResidual *LinearHoltResidualConfig `json:"holt_residual,omitempty"`
 }
 
 // DefaultLinearPipelineConfig disables linear routing by default and configures
-// a 25% minimum relative slope change gate for first-difference ScanMW when enabled.
+// a 25% minimum relative slope change gate for slope ScanMW when enabled.
 func DefaultLinearPipelineConfig() LinearPipelineConfig {
 	return LinearPipelineConfig{
 		Enabled:           false,
@@ -113,7 +113,7 @@ type linearDetector interface {
 }
 
 // newLinearDetector constructs the configured linear-route detector.
-// First-difference ScanMW is selected by default when no detector block is set.
+// Slope ScanMW is selected by default when no detector block is set.
 func newLinearDetector(cfg LinearPipelineConfig) (linearDetector, error) {
 	if err := validateLinearPipelineConfig(cfg); err != nil {
 		return nil, err
@@ -140,7 +140,7 @@ func newLinearDetector(cfg LinearPipelineConfig) (linearDetector, error) {
 			scanmwCfg.MinSegment = cfg.ScanMW.MinSegment
 		}
 	}
-	return NewDiffScanMWDetector(scanmwCfg), nil
+	return NewSlopeScanMWDetector(scanmwCfg), nil
 }
 
 // LinearPipeline wraps a linear-series detector under the MetricPipeline

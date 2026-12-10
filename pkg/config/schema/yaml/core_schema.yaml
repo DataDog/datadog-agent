@@ -6099,7 +6099,7 @@ properties:
                 node_type: setting
                 type: number
                 default: 0.25
-                comment: Minimum relative change in slope median required for first-difference ScanMW linear anomalies. Zero disables the gate.
+                comment: Minimum relative change in slope required for slope ScanMW linear anomalies. Zero disables the gate.
               scanmw:
                 node_type: section
                 type: object

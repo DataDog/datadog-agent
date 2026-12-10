@@ -334,7 +334,7 @@ func TestDefaultMetricPipelineLinearRoutingAndCleanup(t *testing.T) {
 	require.NoError(t, err)
 	linear := p.registrations[p.byKind[observer.LINEAR]].detector.(*LinearPipeline)
 	scanmw := linearPipelineInnerScanMW(p)
-	require.True(t, scanmw.differentiate)
+	require.True(t, scanmw.slopeMode)
 	s := newTimeSeriesStorage()
 	series := []struct {
 		kind       observer.MetricKind
@@ -373,13 +373,13 @@ func TestDefaultMetricPipelineLinearRoutingAndCleanup(t *testing.T) {
 			}
 		}
 	}
-	require.Len(t, scanmw.series, 4, "DiffScanMW must retain only routable linear series with their configured aggregate")
+	require.Len(t, scanmw.series, 4, "slope ScanMW must retain only routable linear series with their configured aggregate")
 	for _, entry := range series {
 		if entry.wantAgg == observer.AggregateNone {
 			require.Empty(t, emittedByRef[entry.ref])
 			continue
 		}
-		require.NotEmpty(t, emittedByRef[entry.ref], "expected linear DiffScanMW anomaly for %v", entry.metricType)
+		require.NotEmpty(t, emittedByRef[entry.ref], "expected linear slope ScanMW anomaly for %v", entry.metricType)
 		for _, anomaly := range emittedByRef[entry.ref] {
 			require.Equal(t, entry.wantAgg, anomaly.SourceRef.Aggregate)
 			require.Equal(t, observer.LINEAR, anomaly.MetricKind)

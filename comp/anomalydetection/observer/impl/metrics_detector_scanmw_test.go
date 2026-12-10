@@ -328,22 +328,22 @@ func TestScanMW_MinSegmentLargerThanHalfWindowDoesNotPanic(t *testing.T) {
 	}
 }
 
-func TestDiffScanMW_WindowAndSlopeDetection(t *testing.T) {
-	d := NewDiffScanMWDetector(DefaultScanMWConfig())
+func TestSlopeScanMW_WindowAndSlopeDetection(t *testing.T) {
+	d := NewSlopeScanMWDetector(DefaultScanMWConfig())
 	require.Equal(t, "scanmw", d.Name())
-	require.True(t, d.differentiate)
+	require.True(t, d.slopeMode)
 	require.Equal(t, observer.DetectorPointWindow{MinPoints: 31, MaxPoints: 121}, d.DetectorPointWindow())
 
 	filter := observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}}
 
-	t.Run("constant ramp with 1-tick step blip does not fire", func(t *testing.T) {
-		det := NewDiffScanMWDetector(DefaultScanMWConfig())
+	t.Run("steady ramp with single-tick jump does not fire", func(t *testing.T) {
+		det := NewSlopeScanMWDetector(DefaultScanMWConfig())
 		s := newDetectorTestStorage()
 		val := 1e6
 		for i := int64(1); i <= 45; i++ {
 			step := 10.0
 			if i == 22 {
-				// Single-tick rate spike permanently shifts cumulative level.
+				// Single-tick jump permanently raises the value without changing the ongoing slope.
 				step = 5000.0
 			}
 			val += step * 15.0
@@ -351,11 +351,11 @@ func TestDiffScanMW_WindowAndSlopeDetection(t *testing.T) {
 		}
 		res := det.Detect(s, 45*15, filter)
 		require.True(t, det.Ready())
-		assert.Empty(t, res.Anomalies, "1-tick cumulative jump must be ignored in rate space")
+		assert.Empty(t, res.Anomalies, "single-tick jump should be ignored when scanning slopes")
 	})
 
-	t.Run("variable dt constant rate does not fire", func(t *testing.T) {
-		det := NewDiffScanMWDetector(DefaultScanMWConfig())
+	t.Run("variable interval with constant slope does not fire", func(t *testing.T) {
+		det := NewSlopeScanMWDetector(DefaultScanMWConfig())
 		s := newDetectorTestStorage()
 		var ts int64 = 100
 		val := 500.0
@@ -373,17 +373,17 @@ func TestDiffScanMW_WindowAndSlopeDetection(t *testing.T) {
 		assert.Empty(t, res.Anomalies)
 	})
 
-	t.Run("sustained slope freeze on large cumulative counter fires with slope evidence", func(t *testing.T) {
-		det := NewDiffScanMWDetector(DefaultScanMWConfig())
+	t.Run("sustained slope drop on growing metric fires with slope evidence", func(t *testing.T) {
+		det := NewSlopeScanMWDetector(DefaultScanMWConfig())
 		s := newDetectorTestStorage()
 		val := 1e8
 		const changeIdx = int64(25)
 		for i := int64(1); i <= 45; i++ {
-			rate := 10.0 + 0.1*float64(i%3)
+			slope := 10.0 + 0.1*float64(i%3)
 			if i >= changeIdx {
-				rate = 0.0
+				slope = 0.0
 			}
-			val += rate * 15.0
+			val += slope * 15.0
 			s.Add("ns", "redis.aof.size", val, i*15, nil)
 		}
 		res := det.Detect(s, 45*15, filter)
@@ -394,7 +394,7 @@ func TestDiffScanMW_WindowAndSlopeDetection(t *testing.T) {
 		assert.InDelta(t, 0.0, a.LevelChange.AfterMedian, 1e-9)
 		assert.Equal(t, changeIdx*15, a.Timestamp)
 		require.NotNil(t, a.DebugInfo)
-		assert.True(t, a.DebugInfo.Differentiated)
+		assert.True(t, a.DebugInfo.IsSlope)
 		title, desc := observer.FormatAnomaly(a)
 		assert.Equal(t, "ScanMW slope changepoint: redis.aof.size:avg", title)
 		assert.Contains(t, desc, "slope decreased")
@@ -408,11 +408,11 @@ func TestDiffScanMW_WindowAndSlopeDetection(t *testing.T) {
 
 		// Subsequent slope surge (0 -> 25/s) fires cleanly on the new segment.
 		for i := int64(81); i <= 125; i++ {
-			rate := 0.0
+			slope := 0.0
 			if i >= 100 {
-				rate = 25.0
+				slope = 25.0
 			}
-			val += rate * 15.0
+			val += slope * 15.0
 			s.Add("ns", "redis.aof.size", val, i*15, nil)
 		}
 		res2 := det.Detect(s, 125*15, filter)

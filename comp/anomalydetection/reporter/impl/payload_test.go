@@ -314,7 +314,7 @@ func TestClassifySubCategory_EmptyCorrelationDefaultsToSpike(t *testing.T) {
 	assert.Equal(t, subCategorySpike, classifyCorrelationSubCategory(observerdef.ActiveCorrelation{}))
 }
 
-func TestBuildChangeMessage_DifferentiatedSlopeUnits(t *testing.T) {
+func TestBuildChangeMessage_SlopeUnits(t *testing.T) {
 	c := observerdef.ActiveCorrelation{
 		Pattern: "slope_freeze",
 		Anomalies: []observerdef.Anomaly{{
@@ -325,7 +325,7 @@ func TestBuildChangeMessage_DifferentiatedSlopeUnits(t *testing.T) {
 				BaselineMedian: 10.0,
 				CurrentValue:   0.0,
 				DeviationSigma: 8.5,
-				Differentiated: true,
+				IsSlope:        true,
 			},
 		}},
 	}

@@ -39,7 +39,7 @@ legacy detector toggles and parameters do not configure it. Baseline and scorer
 settings apply in both modes. Pipeline replays include the stable
 relative-change gate (5% default); linear routing is off by default and can be
 enabled with a top-level `linear` object (`{"enabled": true}`), which uses
-first-difference `scanmw` (25% `min_relative_change` slope gate) by default or
+slope `scanmw` (25% `min_relative_change` slope gate) by default or
 `holt_residual` when explicitly selected. Select the stable detector with a
 top-level `stable` object: `scanmw` (default), `scanwelch`, or `bocpd`. At most
 one detector block is allowed per route, and omitted fields use the production

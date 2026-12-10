@@ -658,7 +658,7 @@ func BuildChangeMessage(c observerdef.ActiveCorrelation, storage observerdef.Sto
 		} else if a.Evidence == observerdef.EvidenceFailure && a.DebugInfo != nil {
 			// Failure evidence has no baseline; report the qualifying count.
 			anomalyLines = append(anomalyLines, fmt.Sprintf("- %s: %.0f errors in %ds", anomalyDisplayKey(a), a.DebugInfo.CurrentValue, a.DebugInfo.FailureWindowSeconds))
-		} else if a.DebugInfo != nil && a.DebugInfo.Differentiated {
+		} else if a.DebugInfo != nil && a.DebugInfo.IsSlope {
 			display := anomalyDisplayKey(a)
 			anomalyLines = append(anomalyLines, fmt.Sprintf("- %s: slope %.4f/s (baseline slope median: %.4f/s, %.1f MADs)", display, a.DebugInfo.CurrentValue, a.DebugInfo.BaselineMedian, a.DebugInfo.DeviationSigma))
 		} else if a.DebugInfo != nil {

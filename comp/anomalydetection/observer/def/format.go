@@ -26,7 +26,7 @@ func FormatAnomaly(a Anomaly) (title, description string) {
 		if debug.CurrentValue < debug.BaselineMedian {
 			direction = "decreased"
 		}
-		if debug.Differentiated {
+		if debug.IsSlope {
 			return "ScanMW slope changepoint: " + source,
 				fmt.Sprintf("%s slope %s (pre_slope=%.4f/s, post_slope=%.4f/s, p=%.2e, effect=%.2f, %.1f MADs)",
 					source, direction, debug.BaselineMedian, debug.CurrentValue, debug.PValue, debug.EffectSize, debug.DeviationSigma)

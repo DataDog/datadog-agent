@@ -331,9 +331,9 @@ type AnomalyDebugInfo struct {
 	PValue        float64 `json:"-"`
 	EffectSize    float64 `json:"-"`
 	TestStatistic float64 `json:"-"` // ScanWelch's absolute Welch t statistic
-	// Differentiated is true when BaselineMedian, CurrentValue, and BaselineMAD
-	// represent per-second first differences (slopes Δy/Δt) rather than raw levels.
-	Differentiated bool `json:"-"`
+	// IsSlope is true when BaselineMedian, CurrentValue, and BaselineMAD
+	// represent per-second slopes (change per second) rather than raw values.
+	IsSlope bool `json:"-"`
 
 	// BOCPD retains both trigger measurements because either one can open an
 	// alert. BOCPDTrigger identifies which threshold caused this anomaly.

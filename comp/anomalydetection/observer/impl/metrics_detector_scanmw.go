@@ -59,9 +59,9 @@ func DefaultScanMWConfig() ScanMWConfig {
 // assigned once per scan (O(n log n)). After a changepoint, only the new segment
 // is scanned. Configuration is immutable; state is single-writer.
 type ScanMWDetector struct {
-	config        ScanMWConfig
-	differentiate bool
-	ready         bool
+	config    ScanMWConfig
+	slopeMode bool
+	ready     bool
 
 	series map[scanmwStateKey]*scanmwSeriesState
 	// Shared scratch avoids retaining a scan buffer per series and aggregation.
@@ -72,11 +72,11 @@ type ScanMWDetector struct {
 	selection detectorSeriesSelection
 }
 
-// NewDiffScanMWDetector constructs a ScanMWDetector that scans per-second first
-// differences (rates/slopes) instead of raw levels, for LINEAR-routed series.
-func NewDiffScanMWDetector(cfg ScanMWConfig) *ScanMWDetector {
+// NewSlopeScanMWDetector constructs a ScanMWDetector that runs on per-second
+// slopes (change per second) instead of raw values, for LINEAR-routed series.
+func NewSlopeScanMWDetector(cfg ScanMWConfig) *ScanMWDetector {
 	d := NewScanMWDetector(cfg)
-	d.differentiate = true
+	d.slopeMode = true
 	return d
 }
 
@@ -129,7 +129,7 @@ func (d *ScanMWDetector) Ready() bool { return d.ready }
 // DetectorPointWindow implements observer.DetectorPointWindowRequirement.
 func (d *ScanMWDetector) DetectorPointWindow() observer.DetectorPointWindow {
 	extra := 0
-	if d.differentiate {
+	if d.slopeMode {
 		extra = 1
 	}
 	return observer.DetectorPointWindow{
@@ -187,7 +187,7 @@ func (d *ScanMWDetector) Detect(storage observer.StorageReader, dataTime int64, 
 
 			state, exists := d.series[sk]
 			minRaw := d.config.MinPoints
-			if d.differentiate {
+			if d.slopeMode {
 				minRaw++
 			}
 			if !exists && status.pointCount < minRaw {
@@ -211,7 +211,7 @@ func (d *ScanMWDetector) Detect(storage observer.StorageReader, dataTime int64, 
 			}
 
 			fetchMax := d.config.MaxPoints
-			if d.differentiate {
+			if d.slopeMode {
 				fetchMax++
 			}
 			var seriesMeta *observer.Series
@@ -225,8 +225,8 @@ func (d *ScanMWDetector) Detect(storage observer.StorageReader, dataTime int64, 
 				}
 				d.scanBuf = kept
 			}
-			if d.differentiate {
-				d.scanBuf = differentiatePointsInPlace(d.scanBuf)
+			if d.slopeMode {
+				d.scanBuf = computeSlopesInPlace(d.scanBuf)
 			}
 
 			if seriesMeta == nil || len(d.scanBuf) < d.config.MinPoints {
@@ -372,35 +372,35 @@ func (d *ScanMWDetector) scanMW(points []observer.Point, series *observer.Series
 			DeviationSigma: deviation,
 			PValue:         bestPValue,
 			EffectSize:     effectSize,
-			Differentiated: d.differentiate,
+			IsSlope:        d.slopeMode,
 		},
 	}
 
 	return anomaly, bestK, true
 }
 
-// differentiatePointsInPlace converts raw ordered observations into per-second
-// first differences (slopes/rates), stamped at the later observation's
-// timestamp. Pairs with non-positive dt or non-finite rates are skipped.
-func differentiatePointsInPlace(points []observer.Point) []observer.Point {
+// computeSlopesInPlace converts ordered raw points into per-second slopes
+// (change per second), stamped at each step's end timestamp. Pairs with
+// non-positive dt or non-finite slopes are skipped.
+func computeSlopesInPlace(points []observer.Point) []observer.Point {
 	if len(points) < 2 {
 		return points[:0]
 	}
-	diffs := points[:0]
+	slopes := points[:0]
 	prev := points[0]
 	for i := 1; i < len(points); i++ {
 		cur := points[i]
 		dt := cur.Timestamp - prev.Timestamp
 		if dt > 0 {
-			rate := (cur.Value - prev.Value) / float64(dt)
-			if !math.IsNaN(rate) && !math.IsInf(rate, 0) {
-				diffs = append(diffs, observer.Point{
+			slope := (cur.Value - prev.Value) / float64(dt)
+			if !math.IsNaN(slope) && !math.IsInf(slope, 0) {
+				slopes = append(slopes, observer.Point{
 					Timestamp: cur.Timestamp,
-					Value:     rate,
+					Value:     slope,
 				})
 			}
 		}
 		prev = cur
 	}
-	return diffs
+	return slopes
 }
