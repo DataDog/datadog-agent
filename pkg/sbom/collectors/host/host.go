@@ -9,6 +9,7 @@ package host
 
 import (
 	"context"
+	"sync/atomic"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
@@ -25,6 +26,9 @@ type Collector struct {
 	opts           sbom.ScanOptions
 
 	closed bool
+
+	// timedOut is set once an application scan of the host ran out of time.
+	timedOut atomic.Bool
 }
 
 // Init initialize the host collector
@@ -43,10 +47,21 @@ func (c *Collector) Scan(ctx context.Context, request sbom.ScanRequest) sbom.Sca
 	path := request.ID() // for host request, ID == path
 	log.Infof("host scan request [%v]", path)
 
-	report, err := c.trivyCollector.ScanFilesystem(ctx, path, c.opts, true)
+	opts := c.opts
+	opts.AfterTimeout = c.timedOut.Load()
+	report, err := c.trivyCollector.ScanFilesystem(ctx, path, opts, true)
 	return sbom.ScanResult{
 		Error:            err,
 		Report:           report,
 		GenerationMethod: "filesystem",
+	}
+}
+
+// ScanOSOnly makes the later scans of the host read its OS packages alone,
+// until the Agent restarts: its application scan ran out of time, and the
+// next one would too.
+func (c *Collector) ScanOSOnly() {
+	if !c.timedOut.Swap(true) {
+		log.Warnf("The application scan of the host ran out of time: the host SBOM lists its OS packages alone until the Agent restarts")
 	}
 }

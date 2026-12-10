@@ -388,7 +388,8 @@ var (
 	// MetricSBOMResolverSBOMCacheMiss is the name of the metric used to report the number of SBOMs that weren't in cache
 	// Tags: -
 	MetricSBOMResolverSBOMCacheMiss = newRuntimeMetric(".sbom_resolver.sbom_cache.miss")
-	// MetricSBOMResolverEnrichedSBOMForwarded is the name of the metric used to report the number of enriched SBOMs forwarded to the core agent
+	// MetricSBOMResolverEnrichedSBOMForwarded is the name of the metric used to report the number of enriched SBOMs sent to the core agent,
+	// and to a command that collects workloads, such as agent check, while it runs
 	// Tags: -
 	MetricSBOMResolverEnrichedSBOMForwarded = newRuntimeMetric(".sbom_resolver.enriched_sbom_forwarded")
 	// MetricSBOMResolverEnrichedSBOMForwardDropped is the name of the metric used to report the number of enriched SBOMs dropped instead of being forwarded to the core agent

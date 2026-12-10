@@ -30,6 +30,7 @@ import (
 	workloadfilter "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
 	compression "github.com/DataDog/datadog-agent/comp/serializer/logscompression/def"
 	sbomapi "github.com/DataDog/datadog-agent/pkg/proto/pbgo/sbom"
+	sbompkg "github.com/DataDog/datadog-agent/pkg/sbom"
 	"github.com/DataDog/datadog-agent/pkg/security/common"
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 	"github.com/DataDog/datadog-agent/pkg/security/events"
@@ -205,9 +206,17 @@ func mergeJSON(j1, j2 []byte) ([]byte, error) {
 type SBOMAPIServer struct {
 	sbomapi.UnimplementedSBOMCollectorServer
 
-	sboms    *sbomQueue
+	sboms    *sbomStreams
+	replayer sbomReplayer // the SBOM resolver of the probe, if any
 	probe    *sprobe.Probe
 	stopChan chan struct{}
+}
+
+// sbomReplayer hands a stream that opens the current report of every SBOM,
+// pushing each report and then flushing it to the stream, as the SBOM
+// resolver does.
+type sbomReplayer interface {
+	Replay(push func(*sbompkg.ScanResult), flush func() error) error
 }
 
 // APIServer represents a gRPC server in charge of receiving events sent by
@@ -994,10 +1003,10 @@ func NewAPIServer(cfg *config.RuntimeSecurityConfig, probe *sprobe.Probe, msgSen
 func NewSBOMAPIServer(probe *sprobe.Probe, stopChan chan struct{}) *SBOMAPIServer {
 	as := &SBOMAPIServer{
 		probe:    probe,
-		sboms:    newSBOMQueue(100),
+		sboms:    newSBOMStreams(100),
 		stopChan: stopChan,
 	}
 
-	as.collectSBOMS()
+	as.replayer = as.collectSBOMS()
 	return as
 }
