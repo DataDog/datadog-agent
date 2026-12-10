@@ -120,6 +120,7 @@ func newStopStatsTestForwarder(t *testing.T, mockConfig pkgconfigmodel.Config, p
 	require.NoError(t, err)
 	options := NewOptionsWithResolvers(mockConfig, logmock.New(t), r)
 	options.Secrets = secretsmock.New(t)
+	options.DisableAPIKeyChecking = true // no API calls, so synctest bubbles can advance time
 	options.PersistStopStats = persist
 	return NewDefaultForwarder(mockConfig, logmock.New(t), options)
 }
@@ -133,48 +134,51 @@ func readStopStatsFile(t *testing.T, path string) stopStats {
 }
 
 func TestDefaultForwarderStopTimeoutRecordsSingleSnapshot(t *testing.T) {
-	runPath := t.TempDir()
-	mockConfig := mock.New(t)
-	mockConfig.SetInTest("run_path", runPath)
-	mockConfig.SetInTest("forwarder_stop_timeout", 1)
-	mockConfig.SetInTest("forwarder_stop_wait_for_inflight", true)
+	synctest.Test(t, func(t *testing.T) {
+		runPath := t.TempDir()
+		mockConfig := mock.New(t)
+		mockConfig.SetInTest("run_path", runPath)
+		mockConfig.SetInTest("forwarder_stop_timeout", 1)
+		mockConfig.SetInTest("forwarder_stop_wait_for_inflight", true)
 
-	f := newStopStatsTestForwarder(t, mockConfig, true)
-	require.NoError(t, f.Start())
-	require.Len(t, f.domainForwarders, 1)
-	var df *domainForwarder
-	for _, d := range f.domainForwarders {
-		df = d
-	}
+		f := newStopStatsTestForwarder(t, mockConfig, true)
+		require.NoError(t, f.Start())
+		require.Len(t, f.domainForwarders, 1)
+		var df *domainForwarder
+		for _, d := range f.domainForwarders {
+			df = d
+		}
 
-	// An in-flight transaction keeps the domain forwarder stopping past the timeout.
-	entered := make(chan struct{})
-	blocking := newTestTransactionWithoutClientAssert()
-	blocking.release = make(chan struct{})
-	blocking.On("GetTarget").Return("")
-	blocking.On("Process").Run(func(_ tmock.Arguments) { close(entered) }).Return(nil)
-	df.highPrio <- blocking
-	<-entered
+		// An in-flight transaction keeps the domain forwarder stopping past the timeout.
+		entered := make(chan struct{})
+		blocking := newTestTransactionWithoutClientAssert()
+		blocking.release = make(chan struct{})
+		blocking.On("GetTarget").Return("")
+		blocking.On("Process").Run(func(_ tmock.Arguments) { close(entered) }).Return(nil)
+		df.highPrio <- blocking
+		<-entered
 
-	for range 3 {
-		_, err := df.retryQueue.Add(newTestHTTPTransaction("http://test", 1))
-		require.NoError(t, err)
-	}
+		for range 3 {
+			_, err := df.retryQueue.Add(newTestHTTPTransaction("http://test", 1))
+			require.NoError(t, err)
+		}
 
-	f.Stop()
+		f.Stop()
 
-	want := stopStats{TimedOut: true, Dropped: []stopDrop{{Endpoint: "unknown", Reason: dropReasonStopTimeout, Count: 3}}}
-	path := filepath.Join(runPath, stopStatsFileName)
-	got := readStopStatsFile(t, path)
-	assert.GreaterOrEqual(t, got.DurationSeconds, 1.0)
-	got.DurationSeconds = 0
-	assert.Equal(t, want, got)
+		want := stopStats{TimedOut: true, Dropped: []stopDrop{{Endpoint: "unknown", Reason: dropReasonStopTimeout, Count: 3}}}
+		path := filepath.Join(runPath, stopStatsFileName)
+		got := readStopStatsFile(t, path)
+		assert.Equal(t, 1.0, got.DurationSeconds, "stops at the timeout")
+		got.DurationSeconds = 0
+		assert.Equal(t, want, got)
 
-	// The domain forwarder now finishes and drops its retry queue: it must not
-	// be counted again.
-	close(blocking.release)
-	require.Eventually(t, func() bool { return df.State() == Stopped }, 10*time.Second, 10*time.Millisecond)
-	assert.Equal(t, want.Dropped, f.stopDrops.seal())
+		// The domain forwarder now finishes and drops its retry queue: it must not
+		// be counted again.
+		close(blocking.release)
+		synctest.Wait()
+		require.Equal(t, Stopped, df.State())
+		assert.Equal(t, want.Dropped, f.stopDrops.seal())
+	})
 }
 
 // blockingDiskStorage blocks Store until release is closed.
@@ -191,40 +195,43 @@ func (b *blockingDiskStorage) Store(ts []transaction.Transaction) error {
 }
 
 func TestDefaultForwarderStopTimeoutDuringSlowFlush(t *testing.T) {
-	runPath := t.TempDir()
-	mockConfig := mock.New(t)
-	mockConfig.SetInTest("run_path", runPath)
-	mockConfig.SetInTest("forwarder_stop_timeout", 1)
+	synctest.Test(t, func(t *testing.T) {
+		runPath := t.TempDir()
+		mockConfig := mock.New(t)
+		mockConfig.SetInTest("run_path", runPath)
+		mockConfig.SetInTest("forwarder_stop_timeout", 1)
 
-	f := newStopStatsTestForwarder(t, mockConfig, true)
-	require.Len(t, f.domainForwarders, 1)
-	var df *domainForwarder
-	for _, d := range f.domainForwarders {
-		df = d
-	}
-	storage := &blockingDiskStorage{entered: make(chan struct{}), release: make(chan struct{})}
-	df.retryQueue = retry.NewTransactionRetryQueue(storage, 1000, 0,
-		retry.NewTransactionRetryQueueTelemetry("domain"), retry.NewPointCountTelemetryMock())
-	require.NoError(t, f.Start())
-	for range 3 {
-		_, err := df.retryQueue.Add(newTestHTTPTransaction("http://test", 1))
-		require.NoError(t, err)
-	}
+		f := newStopStatsTestForwarder(t, mockConfig, true)
+		require.Len(t, f.domainForwarders, 1)
+		var df *domainForwarder
+		for _, d := range f.domainForwarders {
+			df = d
+		}
+		storage := &blockingDiskStorage{entered: make(chan struct{}), release: make(chan struct{})}
+		df.retryQueue = retry.NewTransactionRetryQueue(storage, 1000, 0,
+			retry.NewTransactionRetryQueueTelemetry("domain"), retry.NewPointCountTelemetryMock())
+		require.NoError(t, f.Start())
+		for range 3 {
+			_, err := df.retryQueue.Add(newTestHTTPTransaction("http://test", 1))
+			require.NoError(t, err)
+		}
 
-	start := time.Now()
-	f.Stop()
-	elapsed := time.Since(start)
-	<-storage.entered
+		start := time.Now()
+		f.Stop()
+		elapsed := time.Since(start)
+		<-storage.entered
 
-	// Stop returns at the timeout although the flush still holds the retry queue lock.
-	assert.Less(t, elapsed, 3*time.Second)
-	got := readStopStatsFile(t, filepath.Join(runPath, stopStatsFileName))
-	assert.True(t, got.TimedOut)
-	assert.Equal(t, []stopDrop{{Endpoint: "unknown", Reason: dropReasonStopTimeout, Count: 3}}, got.Dropped)
+		// Stop returns at the timeout although the flush still holds the retry queue lock.
+		assert.Equal(t, time.Second, elapsed)
+		got := readStopStatsFile(t, filepath.Join(runPath, stopStatsFileName))
+		assert.True(t, got.TimedOut)
+		assert.Equal(t, []stopDrop{{Endpoint: "unknown", Reason: dropReasonStopTimeout, Count: 3}}, got.Dropped)
 
-	close(storage.release)
-	require.Eventually(t, func() bool { return df.State() == Stopped }, 10*time.Second, 10*time.Millisecond)
-	assert.Equal(t, got.Dropped, f.stopDrops.seal())
+		close(storage.release)
+		synctest.Wait()
+		require.Equal(t, Stopped, df.State())
+		assert.Equal(t, got.Dropped, f.stopDrops.seal())
+	})
 }
 
 func TestWorkerRequeueDropCountedWhenCancelled(t *testing.T) {
