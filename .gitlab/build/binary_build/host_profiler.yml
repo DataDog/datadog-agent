@@ -1,18 +1,17 @@
 ---
 .build_host_profiler_binary_common:
-  extends: .bazel:defs:cache:progressive
-  image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
+  # Both x64 and arm64 run on amd64 runners: //cmd/host-profiler:host-profiler is pure Go (pure = "on"),
+  # so arm64 cross-compiles cleanly on amd64 with faster runners and shared Bazel cache.
+  extends: .bazel:runner:linux-amd64
   stage: binary_build
   timeout: 25m
   rules:
     - when: on_success
+  needs: ["setup_agent_version"]
   script:
-    - !reference [.retrieve_linux_go_deps]
-    - dda inv -- -e host-profiler.build
-  needs: ["setup_agent_version", "go_deps"]
-  variables:
-    KUBERNETES_MEMORY_REQUEST: "16Gi"
-    KUBERNETES_MEMORY_LIMIT: "16Gi"
+    - PACKAGE_VERSION="$(dda inv -- agent.version --url-safe)" || exit $?
+    - export PACKAGE_VERSION
+    - dda inv -- -e host-profiler.build --enable-bazel --arch "$ARCH"
   artifacts:
     expire_in: 1 day
     paths:
@@ -20,8 +19,10 @@
 
 build_host_profiler_binary_x64:
   extends: [.build_host_profiler_binary_common]
-  tags: ["arch:amd64", "specific:true"]
+  variables:
+    ARCH: amd64
 
 build_host_profiler_binary_arm64:
   extends: [.build_host_profiler_binary_common]
-  tags: ["arch:arm64", "specific:true"]
+  variables:
+    ARCH: arm64
