@@ -132,9 +132,11 @@ eBPF programs, runtime-compilation bundles, and cgo godefs are built with Bazel 
 
 Put each assertion in the cheapest test category that still catches the failure it exists for:
 a unit test, then an integration test (real components wired with fx, a local fakeintake),
-and E2E only when the installed Agent or its real environment is part of the behavior.
-A kernel-specific failure is an integration test run on the kernel matrix, and an assertion that
-needs only the built binaries on one machine stays E2E until binary tests have an agreed home.
+then a binary test (built binaries running locally under `rules_itest` with a local fakeintake),
+and E2E only when the installed Agent or its real environment is part of the behavior (or
+temporarily during binary-test rollout when the harness does not yet support the required binaries, platform, build flavor, or runtime capabilities; see
+`doc/guidelines/testing/test-categories.md#rollout`).
+A kernel-specific failure is an integration test run on the kernel matrix.
 The criteria are in `doc/guidelines/testing/test-categories.md`: read it before choosing where a
 test goes. To choose the level and write the test, use the `/write-test` skill.
 
@@ -213,6 +215,10 @@ derives the keypair name from the container username; use the host instead.
 - Python: various linters via `dda inv linter.python`
 - YAML: yamllint
 - Shell: shellcheck
+- Core check config specs: `dda inv checks.spec-sync` — the `conf.yaml.default` / `conf.yaml.example`
+  files in `cmd/agent/dist/conf.d/` are rendered from `cmd/agent/dist/assets/<check>/spec.yaml` with
+  datadog-checks-dev (as in integrations-core's `ddev validate config`); regenerate with `--write`.
+  Free-form banner comments that the spec cannot express live in `conf_preamble.txt` next to the spec.
 - Bazel: when the change touches `BUILD`, `BUILD.bazel`, `*.bzl`, `MODULE.bazel`, or `*.bazelrc`,
   run `bazel run //bazel/buildifier:test`. If it fails, `bazel run //bazel/buildifier` and re-run
   the test.

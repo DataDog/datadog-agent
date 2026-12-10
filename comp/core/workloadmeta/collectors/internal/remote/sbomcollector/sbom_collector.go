@@ -13,7 +13,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -35,9 +34,11 @@ import (
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup" //nolint:depguard
 	sbompb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/sbom"
 	sbompkg "github.com/DataDog/datadog-agent/pkg/sbom"
+	"github.com/DataDog/datadog-agent/pkg/security/common"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	grpcutil "github.com/DataDog/datadog-agent/pkg/util/grpc"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
+	"github.com/DataDog/datadog-agent/pkg/util/system/socket"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -108,6 +109,7 @@ type streamHandler struct {
 	systemProbeConfig model.Reader
 	pending           *pendingReports
 	usage             *sbompkg.UsageStream
+	ipc               ipc.Component
 }
 
 // errNotReady marks a report that arrived before its container, its image or
@@ -376,7 +378,8 @@ func readyImage(store workloadmeta.Component, id string) (*workloadmeta.Containe
 
 	// A failed scan merged here would outlive the retry that replaces it, since
 	// this collector's source takes precedence in the store. So would an SBOM
-	// of the OS packages alone, left by a scan that ran out of time.
+	// of the OS packages alone, left by a scan that failed or ran out of time,
+	// which a later scan replaces.
 	if existingImage.SBOM.Status != workloadmeta.Success {
 		return nil, "", fmt.Errorf("image %s SBOM is in state %q: %w", imageID, existingImage.SBOM.Status, errNotReady)
 	}
@@ -488,7 +491,7 @@ func forgetRemovedImages(ctx context.Context, store workloadmeta.Component) {
 func NewCollector(ipc ipc.Component) (workloadmeta.CollectorProvider, error) {
 	cfg := pkgconfigsetup.Datadog() //nolint:depguard
 	// TODO(components): make sure StreamHandler uses the config component not pkg/config
-	handler := &streamHandler{agentConfig: cfg, systemProbeConfig: pkgconfigsetup.SystemProbe(), usage: sbompkg.Usage()}
+	handler := &streamHandler{agentConfig: cfg, systemProbeConfig: pkgconfigsetup.SystemProbe(), usage: sbompkg.Usage(), ipc: ipc}
 	// A report waits only for an image SBOM that the runtime collectors scan.
 	if cfg.GetBool("container_image.enabled") && cfg.GetBool("sbom.container_image.enabled") {
 		handler.pending = newPendingReports()
@@ -522,28 +525,24 @@ func (s *streamHandler) Port() int {
 
 func (s *streamHandler) Address() string {
 	// SBOM collector service is on the command socket, not the main runtime security socket
-	cmdSocket := s.systemProbeConfig.GetString("runtime_security_config.cmd_socket")
-	if cmdSocket != "" {
-		return cmdSocket
-	}
-
-	// If cmd_socket not explicitly set, derive it from main socket (adds "cmd-" prefix)
-	mainSocket := s.systemProbeConfig.GetString("runtime_security_config.socket")
-	if mainSocket == "" {
+	cmdSocket, err := common.GetCmdSocketPath(
+		s.systemProbeConfig.GetString("runtime_security_config.socket"),
+		s.systemProbeConfig.GetString("runtime_security_config.cmd_socket"),
+	)
+	if err != nil {
+		log.Debugf("unable to get the runtime security cmd socket: %v", err)
 		return ""
 	}
-
-	// Derive command socket path (same logic as server)
-	// For unix sockets: /path/to/runtime-security.sock -> /path/to/cmd-runtime-security.sock
-	if dir := mainSocket[:strings.LastIndex(mainSocket, "/")+1]; dir != "" {
-		filename := mainSocket[strings.LastIndex(mainSocket, "/")+1:]
-		return dir + "cmd-" + filename
-	}
-
-	return mainSocket
+	return cmdSocket
 }
 
 func (s *streamHandler) Credentials() credentials.TransportCredentials {
+	// system-probe requires TLS on a TCP command socket, a unix socket is protected by its permissions
+	if address := s.Address(); address != "" && s.ipc != nil {
+		if family, _ := socket.GetSocketAddress(address); family == "tcp" {
+			return credentials.NewTLS(s.ipc.GetTLSClientConfig())
+		}
+	}
 	return insecure.NewCredentials()
 }
 

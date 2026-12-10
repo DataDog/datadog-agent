@@ -15,12 +15,11 @@ import (
 
 	agentmacos "github.com/DataDog/datadog-agent/cmd/agent/macos"
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/cenkalti/backoff/v7"
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/fakeintake"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner/parameters"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common/pipeline"
 )
@@ -82,7 +81,8 @@ type installParams struct {
 var defaultInstallParams = &installParams{
 	remoteUpdates:  false,
 	stablePackages: false,
-	pipelineID:     os.Getenv("E2E_PIPELINE_ID"),
+	// E2E_PIPELINE_ID is read directly: packages.PipelineID() loads the runner profile, which can panic during package init.
+	pipelineID: os.Getenv("E2E_PIPELINE_ID"),
 }
 
 // WithRemoteUpdates enables remote updates.
@@ -267,7 +267,7 @@ func (a *Agent) installLinuxInstallScript(params *installParams) error {
 	}
 
 	env := map[string]string{
-		"DD_API_KEY": apiKey(),
+		"DD_API_KEY": packages.APIKey(),
 		"DD_SITE":    "datadoghq.com",
 	}
 	if params.remoteUpdates {
@@ -323,7 +323,7 @@ func transientInstallScriptErrorMarker(err error) (string, bool) {
 
 func (a *Agent) installWindowsInstallExe(params *installParams) error {
 	env := map[string]string{
-		"DD_API_KEY": apiKey(),
+		"DD_API_KEY": packages.APIKey(),
 		"DD_SITE":    "datadoghq.com",
 	}
 	if params.remoteUpdates {
@@ -431,7 +431,7 @@ func (a *Agent) installMacOSPipeline(params *installParams) error {
 	installScript := fmt.Sprintf(
 		`for i in 1 2 3 4 5; do curl -fsSL %s -o /tmp/e2e-install-mac-os.sh && break || sleep $i; done && `+
 			`DD_API_KEY=%s DD_SITE=datadoghq.com DD_REPO_URL=%s bash /tmp/e2e-install-mac-os.sh`,
-		macOSInstallScriptURL, apiKey(), repoURL)
+		macOSInstallScriptURL, packages.APIKey(), repoURL)
 	if _, err := a.host.RemoteHost.Execute(installScript); err != nil {
 		return fmt.Errorf("failed to run the pipeline install script: %w", err)
 	}
@@ -468,7 +468,7 @@ func (a *Agent) installMacOSLocalDMG(localDMG string) error {
 	// than the whole compound statement, which a shell prefix cannot apply to.
 	if _, err := a.host.RemoteHost.Execute(fmt.Sprintf(
 		`DD_API_KEY=%s DD_SITE=datadoghq.com DD_DMG_PATH=%s bash %s`,
-		apiKey(), remoteDMG, remoteScript,
+		packages.APIKey(), remoteDMG, remoteScript,
 	)); err != nil {
 		return fmt.Errorf("failed to install the local .dmg %s: %w", localDMG, err)
 	}
@@ -594,12 +594,4 @@ start-process msiexec -Wait -ArgumentList ('/log', 'C:\uninst.log', '/q', '/x', 
 	}
 	_, err = a.host.RemoteHost.Execute(`cmd /c rmdir /s /q "C:\ProgramData\Datadog"`)
 	return err
-}
-
-func apiKey() string {
-	apiKey, err := runner.GetProfile().SecretStore().Get(parameters.APIKey)
-	if apiKey == "" || err != nil {
-		apiKey = "deadbeefdeadbeefdeadbeefdeadbeef"
-	}
-	return apiKey
 }

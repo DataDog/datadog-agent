@@ -89,3 +89,10 @@ func GetHostScanner() Collector {
 func GetProcfsScanner() Collector {
 	return Collectors[ProcfsCollector]
 }
+
+// An OSOnlyScanner is a Collector whose later scans can read the OS packages
+// of its target alone, as the scanner asks after an application scan of the
+// target ran out of time.
+type OSOnlyScanner interface {
+	ScanOSOnly()
+}

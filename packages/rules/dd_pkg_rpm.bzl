@@ -36,12 +36,17 @@ def _rpm_package(name, srcs, tags, defines = None, **kwargs):
             "//conditions:default": "w5T8.xzdio",
         }),
         defines = merged_defines | select({
-            # rpmbuild otherwise uses the host's architecture in the header,
-            # which is wrong when cross-compiling. BuildArch can't be used for
-            # this, as rpmbuild rejects architectures the host can't build.
-            "@platforms//cpu:armv7": {"_target_cpu": "armv7hl"},
+            # rpmbuild uses the host's architecture for some header fields,
+            # which is wrong when cross-compiling.  BuildArch can't be used
+            # for this, as rpmbuild rejects architectures the host can't build.
+            "@platforms//cpu:armv7": {
+                "__isa_bits": "32",
+                "__isa_name": "armv7hl",
+                "_target_cpu": "armv7hl",
+            },
             "//conditions:default": {},
         }),
+        prefixes = ["/"],
         tags = (tags or []) + ["no-cache"],
         **kwargs
     )
@@ -116,6 +121,7 @@ debug_symbols, typically a get_debug_symbols target.
         "package_file_name": attr.string(configurable = False),
         "package_name": attr.string(configurable = False),
         "packager": None,
+        "prefixes": None,
         "private_stamp_detect": None,
         "stamp": None,
         "vendor": None,
