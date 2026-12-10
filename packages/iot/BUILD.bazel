@@ -67,6 +67,10 @@ pkg_filegroup(
 project_license(
     name = "project_license",
     project = "iot-agent",
+    # The omnibus iot-agent project has historically not shipped these notices.
+    # This will be reviewed as the picture w.r.t. how we'll be handling licenses moving forward
+    # becomes clearer.
+    third_party_licenses = "",
 )
 
 # Gather licenses for all pieces of the distribution.
