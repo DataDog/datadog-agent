@@ -362,10 +362,11 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
     }
     skb_info_t skb_info = classification_ctx->skb_info;
     __u16 sport = classification_ctx->tuple.sport;
-    tls_handshake_continuation_t pending = {
-        .expected_seq = skb_info.tcp_seq + (skb_info.data_end - skb_info.data_off),
-        .sport = sport,
-    };
+    // Zeroed as a whole: old verifiers reject padding left uninitialized in a map value on the stack.
+    tls_handshake_continuation_t pending;
+    bpf_memset(&pending, 0, sizeof(pending));
+    pending.expected_seq = skb_info.tcp_seq + (skb_info.data_end - skb_info.data_off);
+    pending.sport = sport;
     tls_hello_bounds_t bounds = {0};
     parse_tls_hello(skb, skb_info.data_off, skb_info.data_end, tls_info, true, &pending.resume, &bounds);
     if (pending.resume.mode == TLS_HELLO_RESUME_NONE) {
@@ -579,18 +580,17 @@ __maybe_unused static __always_inline void start_tls_server_flight(struct __sk_b
 
     skb_info_t skb_info = classification_ctx->skb_info;
     bool walk_now = bounds->hello_end < skb_info.data_end;
-    tls_handshake_continuation_t pending = {
-        .expected_seq = skb_info.tcp_seq + (bounds->hello_end - skb_info.data_off),
-        .sport = classification_ctx->tuple.sport,
-        // The walk counts the segments it walks, and this one only if the flight goes on in it.
-        .segments = walk_now ? 0 : 1,
-        .kind = TLS_CONTINUATION_SERVER_FLIGHT,
-        .flight = {
-            .record_remaining = bounds->record_end - bounds->hello_end,
-            .phase = TLS_FLIGHT_MSG_HEADER,
-            .key_exchange = key_exchange,
-        },
-    };
+    // Zeroed as a whole: old verifiers reject padding left uninitialized in a map value on the stack.
+    tls_handshake_continuation_t pending;
+    bpf_memset(&pending, 0, sizeof(pending));
+    pending.expected_seq = skb_info.tcp_seq + (bounds->hello_end - skb_info.data_off);
+    pending.sport = classification_ctx->tuple.sport;
+    // The walk counts the segments it walks, and this one only if the flight goes on in it.
+    pending.segments = walk_now ? 0 : 1;
+    pending.kind = TLS_CONTINUATION_SERVER_FLIGHT;
+    pending.flight.record_remaining = bounds->record_end - bounds->hello_end;
+    pending.flight.phase = TLS_FLIGHT_MSG_HEADER;
+    pending.flight.key_exchange = key_exchange;
     if (bpf_map_update_elem(&tls_handshake_continuation, normalized_tup, &pending, BPF_ANY) < 0) {
         increment_telemetry_count(tls_ske_truncated);
         return;
