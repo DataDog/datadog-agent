@@ -3,17 +3,20 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2025-present Datadog, Inc.
 
-package gcpkubernetes
+package gcpopenshiftvm
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"strings"
 
-	gcpapi "cloud.google.com/go/compute/apiv1"
-	"cloud.google.com/go/compute/apiv1/computepb"
+	"golang.org/x/oauth2/google"
 	"k8s.io/client-go/tools/clientcmd"
 
 	kubecomp "github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
@@ -23,6 +26,70 @@ import (
 	sshutils "github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/ssh"
 )
 
+const (
+	computeAPIBaseURL    = "https://compute.googleapis.com/compute/v1"
+	computeReadonlyScope = "https://www.googleapis.com/auth/compute.readonly"
+)
+
+type computeInstanceList struct {
+	Items []*computeInstance `json:"items"`
+}
+
+type computeInstance struct {
+	Name              string                     `json:"name"`
+	NetworkInterfaces []*computeNetworkInterface `json:"networkInterfaces"`
+}
+
+type computeNetworkInterface struct {
+	NetworkIP string `json:"networkIP"`
+}
+
+func findOpenshiftInstance(ctx context.Context, client *http.Client, baseURL, project, zone, filter string) (string, string, error) {
+	endpoint := fmt.Sprintf("%s/projects/%s/zones/%s/instances?filter=%s",
+		strings.TrimRight(baseURL, "/"),
+		url.PathEscape(project),
+		url.PathEscape(zone),
+		url.QueryEscape(filter),
+	)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return "", "", fmt.Errorf("failed to build GCP instances request: %w", err)
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", "", fmt.Errorf("failed to find the VM running openshift: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return "", "", fmt.Errorf("failed to find the VM running openshift: GCP API returned %s: %s", resp.Status, strings.TrimSpace(string(body)))
+	}
+
+	var list computeInstanceList
+	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+		return "", "", fmt.Errorf("failed to decode GCP instances response: %w", err)
+	}
+
+	if len(list.Items) == 0 || list.Items[0] == nil {
+		return "", "", fmt.Errorf("failed to find gcp vm using filter '%s' in project: %s, in zone: %s, no vm found", filter, project, zone)
+	}
+
+	inst := list.Items[0]
+	if len(inst.NetworkInterfaces) == 0 {
+		return "", "", fmt.Errorf("the VM %s has 0 interfaces... can't reach for kube config file", inst.Name)
+	}
+
+	if inst.NetworkInterfaces[0] == nil {
+		return "", "", fmt.Errorf("the VM %s has 1 interface but it's nil :-( can't connect to the VM", inst.Name)
+	}
+
+	return inst.Name, inst.NetworkInterfaces[0].NetworkIP, nil
+}
+
+// DumpOpenshiftClusterState finds the OpenShift VM in GCP for the given stack name and dumps its cluster state.
 func DumpOpenshiftClusterState(ctx context.Context, name string) (ret string, err error) {
 	var out strings.Builder
 	defer func() {
@@ -32,7 +99,7 @@ func DumpOpenshiftClusterState(ctx context.Context, name string) (ret string, er
 	fmt.Fprintf(&out, "\nstack name: '%s'\n", name)
 
 	// Create GCP client using default provided env var GOOGLE_APPLICATION_CREDENTIALS
-	gcpClient, err := gcpapi.NewInstancesRESTClient(ctx)
+	gcpClient, err := google.DefaultClient(ctx, computeReadonlyScope)
 	if err != nil {
 		gcpEnvVarContent := os.Getenv("GOOGLE_APPLICATION_CREDENTIALS")
 		err = fmt.Errorf(
@@ -40,39 +107,14 @@ func DumpOpenshiftClusterState(ctx context.Context, name string) (ret string, er
 		return
 	}
 
-	// search for the unique instance using labels: manged-by, stack name and unique label on the vm 'kube-provider'
+	// search for the unique instance using labels: managed-by, stack name and unique label on the vm 'kube-provider'
 	// to prevent returning the fakeintake vm and only return the vm running openshift.
 	instanceFilter := "(labels.managed-by=pulumi) (labels.stack=" + name + ") (labels.kube-provider=openshift)"
 	project, zone := gcp.DefaultProjectAndZone(strings.Split(runner.GetProfile().EnvironmentNames(), ","))
-	openshiftInstance, err := gcpClient.List(ctx, &computepb.ListInstancesRequest{
-		Filter:  &instanceFilter,
-		Project: project,
-		Zone:    zone,
-	}).Next()
-
+	vmName, vmIP, err := findOpenshiftInstance(ctx, gcpClient, computeAPIBaseURL, project, zone, instanceFilter)
 	if err != nil {
-		err = fmt.Errorf("failed to find the VM running openshift: %w", err)
-	}
-
-	if openshiftInstance == nil {
-		err = fmt.Errorf("failed to find gcp vm using filter '%s' in project: %s, in zone: %s, no vm found", instanceFilter, project, zone)
 		return
 	}
-
-	// get the private IP Address
-	vmName := openshiftInstance.GetName()
-	networks := openshiftInstance.GetNetworkInterfaces()
-	if len(networks) == 0 {
-		err = fmt.Errorf("the VM %s has 0 interfaces... can't reach for kube config file", vmName)
-		return
-	}
-
-	if networks[0] == nil {
-		err = fmt.Errorf("the VM %s has 1 interface but it's nil :-( can't connect to the VM", vmName)
-		return
-	}
-
-	vmIP := networks[0].GetNetworkIP()
 
 	fmt.Fprintf(&out, "Found gcp vm running openshift: %s - IP: %s\n", vmName, vmIP)
 
