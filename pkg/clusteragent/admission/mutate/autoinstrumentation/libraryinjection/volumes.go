@@ -8,6 +8,7 @@
 package libraryinjection
 
 import (
+	"path"
 	"slices"
 
 	corev1 "k8s.io/api/core/v1"
@@ -46,8 +47,8 @@ const (
 )
 
 // asAbsPath converts a relative path to an absolute path.
-func asAbsPath(path string) string {
-	return "/" + path
+func asAbsPath(relPath string) string {
+	return "/" + relPath
 }
 
 // injectorFilePath returns the full path to an injector file.
@@ -92,8 +93,10 @@ func addEtcLdSoPreloadVolumeAndMounts(patcher *PodPatcher) corev1.VolumeMount {
 func DropConflictingLdSoPreloadMounts(pod *corev1.Pod) {
 	for i := range pod.Spec.Containers {
 		ctr := &pod.Spec.Containers[i]
+		// The API server accepts "/etc/ld.so.preload/" next to "/etc/ld.so.preload", but the
+		// container runtime rejects them as duplicate mount points.
 		hasForeignMount := slices.ContainsFunc(ctr.VolumeMounts, func(m corev1.VolumeMount) bool {
-			return m.MountPath == ldSoPreloadMountPath && m.Name != EtcVolumeName
+			return path.Clean(m.MountPath) == ldSoPreloadMountPath && m.Name != EtcVolumeName
 		})
 		if !hasForeignMount {
 			continue

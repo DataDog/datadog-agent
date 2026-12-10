@@ -9,6 +9,7 @@ package libraryinjection_test
 
 import (
 	"encoding/json"
+	"path"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -470,8 +471,6 @@ func TestInjectAPMLibraries_StopsGracefullyWhenProviderUnavailable(t *testing.T)
 // not add a second /etc/ld.so.preload mount to a container that already has one from another
 // webhook, and that the injector is still loaded through LD_PRELOAD.
 func TestInjectAPMLibraries_ForeignLdSoPreloadMount(t *testing.T) {
-	foreignMount := corev1.VolumeMount{Name: "other-vendor-config", MountPath: "/etc/ld.so.preload", SubPath: "ld.so.preload", ReadOnly: true}
-
 	tests := []struct {
 		name string
 		cfg  libraryinjection.LibraryInjectionConfig
@@ -494,37 +493,41 @@ func TestInjectAPMLibraries_ForeignLdSoPreloadMount(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			pod := &corev1.Pod{
-				ObjectMeta: metav1.ObjectMeta{Name: "test-pod", Namespace: "default"},
-				Spec: corev1.PodSpec{
-					Containers: []corev1.Container{
-						{Name: "app", VolumeMounts: []corev1.VolumeMount{foreignMount}},
-						{Name: "sidecar"},
+		for _, foreignPath := range []string{"/etc/ld.so.preload", "/etc/ld.so.preload/"} {
+			t.Run(tt.name+" "+foreignPath, func(t *testing.T) {
+				foreignMount := corev1.VolumeMount{Name: "other-vendor-config", MountPath: foreignPath, SubPath: "ld.so.preload", ReadOnly: true}
+				pod := &corev1.Pod{
+					ObjectMeta: metav1.ObjectMeta{Name: "test-pod", Namespace: "default"},
+					Spec: corev1.PodSpec{
+						Containers: []corev1.Container{
+							{Name: "app", VolumeMounts: []corev1.VolumeMount{foreignMount}},
+							{Name: "sidecar"},
+						},
 					},
-				},
-			}
-			cfg := tt.cfg
-			cfg.Injector = injectorConfig()
-			cfg.Libraries = []libraryinjection.LibraryConfig{javaLib()}
+				}
+				cfg := tt.cfg
+				cfg.Injector = injectorConfig()
+				cfg.Libraries = []libraryinjection.LibraryConfig{javaLib()}
 
-			require.NoError(t, libraryinjection.InjectAPMLibraries(pod, cfg))
+				require.NoError(t, libraryinjection.InjectAPMLibraries(pod, cfg))
 
-			app, sidecar := pod.Spec.Containers[0], pod.Spec.Containers[1]
-			assert.Equal(t, []corev1.VolumeMount{foreignMount}, mountsAt(app, "/etc/ld.so.preload"))
-			assert.Contains(t, envValue(app, "LD_PRELOAD"), "launcher.preload.so")
+				app, sidecar := pod.Spec.Containers[0], pod.Spec.Containers[1]
+				assert.Equal(t, []corev1.VolumeMount{foreignMount}, mountsAt(app, "/etc/ld.so.preload"))
+				assert.Contains(t, envValue(app, "LD_PRELOAD"), "launcher.preload.so")
 
-			sidecarMounts := mountsAt(sidecar, "/etc/ld.so.preload")
-			require.Len(t, sidecarMounts, 1)
-			assert.Equal(t, libraryinjection.EtcVolumeName, sidecarMounts[0].Name)
-		})
+				sidecarMounts := mountsAt(sidecar, "/etc/ld.so.preload")
+				require.Len(t, sidecarMounts, 1)
+				assert.Equal(t, libraryinjection.EtcVolumeName, sidecarMounts[0].Name)
+			})
+		}
 	}
 }
 
-func mountsAt(ctr corev1.Container, path string) []corev1.VolumeMount {
+// mountsAt returns the mounts of ctr on mountPath, ignoring a trailing slash.
+func mountsAt(ctr corev1.Container, mountPath string) []corev1.VolumeMount {
 	var mounts []corev1.VolumeMount
 	for _, m := range ctr.VolumeMounts {
-		if m.MountPath == path {
+		if path.Clean(m.MountPath) == mountPath {
 			mounts = append(mounts, m)
 		}
 	}
