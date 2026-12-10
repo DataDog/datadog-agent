@@ -141,8 +141,9 @@ struct OpenOutcome(Result<MappedStdioHandle>);
 unsafe impl Send for OpenOutcome {}
 
 /// Closes `handle` on a detached thread, as the caller holds the process table write lock.
-pub(super) fn discard_off_thread(handle: MappedStdioHandle) {
-    crate::stop::drop_detached(OpenOutcome(Ok(handle)));
+/// `files` names the file the handle holds, so the discard counts toward its per-path limit.
+pub(super) fn discard_off_thread(handle: MappedStdioHandle, files: &[&Path]) {
+    crate::stop::drop_detached(files, OpenOutcome(Ok(handle)));
 }
 
 /// Takes the credential by value, so the open can drop it before it blocks.
@@ -425,7 +426,8 @@ mod tests {
     #[test]
     fn a_discarded_handle_is_closed() {
         let dir = tempfile::tempdir().unwrap();
-        let path_w = wide::null_terminated(dir.path().join("discard.log").to_str().unwrap());
+        let path = dir.path().join("discard.log");
+        let path_w = wide::null_terminated(path.to_str().unwrap());
         // Share mode 0: a second open succeeds only once the first handle is closed.
         let open_exclusive = || unsafe {
             CreateFileW(
@@ -442,7 +444,7 @@ mod tests {
         assert_ne!(handle, INVALID_HANDLE_VALUE);
         assert_eq!(open_exclusive(), INVALID_HANDLE_VALUE, "still held");
 
-        discard_off_thread(MappedStdioHandle(handle));
+        discard_off_thread(MappedStdioHandle(handle), &[path.as_path()]);
 
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {

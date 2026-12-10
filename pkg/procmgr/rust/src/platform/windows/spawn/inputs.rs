@@ -7,6 +7,8 @@ use anyhow::Result;
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::System::Console::{STD_ERROR_HANDLE, STD_OUTPUT_HANDLE};
 
+use std::path::{Path, PathBuf};
+
 use crate::spawn::{SpawnRequest, StdioSetting};
 
 use super::super::wide::{NullTerminatedWide, WideEnvBlock};
@@ -16,16 +18,18 @@ use super::stdio::{
 };
 use super::win32::{build_windows_command_line, env_block_from_baseline_plus_overrides};
 
-/// Hands a value to `discard` when dropped.
+/// Hands a value and the files it holds to `discard` when dropped.
 struct DiscardOnDrop<T> {
     value: Option<T>,
-    discard: fn(T),
+    files: Vec<PathBuf>,
+    discard: fn(T, &[&Path]),
 }
 
 impl<T> DiscardOnDrop<T> {
-    fn new(value: T, discard: fn(T)) -> Self {
+    fn new(value: T, files: Vec<PathBuf>, discard: fn(T, &[&Path])) -> Self {
         Self {
             value: Some(value),
+            files,
             discard,
         }
     }
@@ -38,18 +42,26 @@ impl<T> DiscardOnDrop<T> {
 impl<T> Drop for DiscardOnDrop<T> {
     fn drop(&mut self) {
         if let Some(value) = self.value.take() {
-            (self.discard)(value);
+            let files: Vec<&Path> = self.files.iter().map(PathBuf::as_path).collect();
+            (self.discard)(value, &files);
         }
     }
 }
 
+/// Closes a stdio handle with the files it holds.
+type Discard = fn(MappedStdioHandle, &[&Path]);
+
 /// Closing the last handle to a remote log file can block, so a file setting's handle is closed
-/// off-thread. Other handles close normally.
-fn discard_for(setting: &StdioSetting) -> fn(MappedStdioHandle) {
+/// off-thread with its path. Other handles close normally.
+fn discard_for(setting: &StdioSetting) -> (Vec<PathBuf>, Discard) {
     match setting {
-        StdioSetting::File(_) => discard_off_thread,
-        StdioSetting::Null | StdioSetting::Inherit => drop,
+        StdioSetting::File(path) => (vec![path.clone()], discard_off_thread),
+        StdioSetting::Null | StdioSetting::Inherit => (Vec::new(), drop_handle),
     }
+}
+
+fn drop_handle(handle: MappedStdioHandle, _files: &[&Path]) {
+    drop(handle);
 }
 
 /// Inheritable stdio handles passed to `CreateProcess*`.
@@ -96,6 +108,7 @@ impl SpawnInputs {
         credential: &SpawnCredential,
         env_token: HANDLE,
     ) -> Result<Self> {
+        let (stdout_files, stdout_discard) = discard_for(request.stdout_setting());
         let stdout_handle = DiscardOnDrop::new(
             map_stdio_setting(
                 process_name,
@@ -103,8 +116,10 @@ impl SpawnInputs {
                 STD_OUTPUT_HANDLE,
                 credential,
             )?,
-            discard_for(request.stdout_setting()),
+            stdout_files,
+            stdout_discard,
         );
+        let (stderr_files, stderr_discard) = discard_for(request.stderr_setting());
         let stderr_handle = DiscardOnDrop::new(
             map_stdio_setting(
                 process_name,
@@ -112,7 +127,8 @@ impl SpawnInputs {
                 STD_ERROR_HANDLE,
                 credential,
             )?,
-            discard_for(request.stderr_setting()),
+            stderr_files,
+            stderr_discard,
         );
         let stdin_handle = map_stdio_handle_nul()?;
 
@@ -156,11 +172,12 @@ impl SpawnInputs {
 #[cfg(test)]
 mod tests {
     use super::DiscardOnDrop;
+    use std::path::Path;
     use std::sync::{Arc, Mutex};
 
     struct Probe(Arc<Mutex<Vec<&'static str>>>, &'static str);
 
-    fn record(probe: Probe) {
+    fn record(probe: Probe, _files: &[&Path]) {
         probe.0.lock().unwrap().push(probe.1);
     }
 
@@ -168,8 +185,10 @@ mod tests {
     fn a_failure_hands_off_stderr_before_stdout() {
         let seen = Arc::new(Mutex::new(Vec::new()));
         {
-            let _stdout = DiscardOnDrop::new(Probe(Arc::clone(&seen), "stdout"), record);
-            let _stderr = DiscardOnDrop::new(Probe(Arc::clone(&seen), "stderr"), record);
+            let _stdout =
+                DiscardOnDrop::new(Probe(Arc::clone(&seen), "stdout"), Vec::new(), record);
+            let _stderr =
+                DiscardOnDrop::new(Probe(Arc::clone(&seen), "stderr"), Vec::new(), record);
         }
         assert_eq!(*seen.lock().unwrap(), ["stderr", "stdout"]);
     }

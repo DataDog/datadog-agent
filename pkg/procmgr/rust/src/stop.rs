@@ -497,7 +497,6 @@ fn bounded_on<T: Send + 'static>(
 ///
 /// `files` names the files the value holds, so a discard counts toward [`MAX_BLOCKED_PER_PATH`] for
 /// each of them, the same as a read of that path.
-#[cfg(unix)]
 pub(crate) fn drop_detached<T: Send + 'static>(files: &[&Path], value: T) {
     #[cfg(test)]
     testing::note_detached(std::any::type_name::<T>(), files);
@@ -632,7 +631,6 @@ fn reader_ended() -> io::Error {
 pub(crate) mod testing {
     use super::*;
     use std::cell::Cell;
-    #[cfg(unix)]
     use std::cell::RefCell;
     use std::marker::PhantomData;
 
@@ -647,15 +645,17 @@ pub(crate) mod testing {
         /// The type name and files of each value passed to [`drop_detached`] on this thread
         /// (including values that are leaked instead of closed on a thread), while a
         /// [`DetachedValues`] guard is alive. [`stopped_or`] does not pass through here.
-        #[cfg(unix)]
         static DETACHED: RefCell<Option<Vec<Detached>>> = const { RefCell::new(None) };
     }
 
     /// One value passed to [`drop_detached`]: its type name and the files it holds.
-    #[cfg(unix)]
     #[derive(Clone)]
     pub(crate) struct Detached {
         pub(crate) name: &'static str,
+        #[cfg_attr(
+            not(unix),
+            allow(dead_code, reason = "read only by the unix spawn tests")
+        )]
         pub(crate) files: Vec<PathBuf>,
     }
 
@@ -695,7 +695,6 @@ pub(crate) mod testing {
         }
     }
 
-    #[cfg(unix)]
     pub(super) fn note_detached(name: &'static str, files: &[&Path]) {
         DETACHED.with(|detached| {
             if let Some(values) = detached.borrow_mut().as_mut() {
