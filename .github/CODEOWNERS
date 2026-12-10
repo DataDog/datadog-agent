@@ -125,10 +125,10 @@
 /.github/CODEOWNERS                                  # do not notify anyone
 /.github/*_TEMPLATE.md                               @DataDog/agent-devx
 /.github/chainguard/**                               @DataDog/agent-devx
+/.github/workflows/agenttelemetry-metric-reminder.yml @DataDog/fleet-remediation
 /.github/workflows/cws-btfhub-sync.yml               @DataDog/agent-security @DataDog/agent-devx
 /.github/workflows/gohai.yml                         @DataDog/fleet-automation @DataDog/agent-devx
 /.github/workflows/go-update-commenter.yml           @DataDog/agent-runtimes @DataDog/agent-devx
-/.github/workflows/update-dependencies.yml           @DataDog/agent-runtimes @DataDog/agent-devx
 /.github/workflows/upgrade-python-patch-version.yml  @DataDog/agent-integrations @DataDog/agent-devx
 /.github/workflows/buildimages-update.yml            @DataDog/agent-build @DataDog/agent-runtimes @DataDog/agent-devx
 /.github/workflows/collector-generate-and-update.yml @DataDog/opentelemetry-agent @DataDog/agent-devx
@@ -250,6 +250,8 @@
 /.gitlab/deploy/network_device_build/                                     @DataDog/agent-delivery
 /.gitlab/test/benchmarks/benchmarks.yml                                   @DataDog/agent-apm
 /.gitlab/test/functional_test/regression_detector.yml                     @DataDog/single-machine-performance
+/.gitlab/test/functional_test/kjob.yml                                    @DataDog/single-machine-performance
+/.gitlab/childs/smp-kjob-child-pipeline.yml                               @DataDog/single-machine-performance
 /.gitlab/childs/smp-regression-child-pipeline.yml                         @DataDog/single-machine-performance
 
 /chocolatey/ @DataDog/windows-products
@@ -527,7 +529,6 @@
 /comp/core/agenttelemetry @DataDog/fleet-remediation
 /comp/core/autodiscovery @DataDog/container-platform
 /comp/core/config @DataDog/fleet-automation
-/comp/core/configfilesdiscovery @DataDog/agent-discovery
 /comp/core/configstream @DataDog/fleet-automation
 /comp/core/configstreamconsumer @DataDog/fleet-automation
 /comp/core/configsync @DataDog/fleet-automation
@@ -601,7 +602,6 @@
 # Per-team ownership of individual event platform pipeline descriptor files.
 # Each file holds the passthroughPipelineDesc entries for one owning team so
 # that teams can merge pipeline config changes without Logs team review.
-/comp/forwarder/eventplatform/impl/pipelines_agentdiscovery.go    @DataDog/agent-discovery
 /comp/forwarder/eventplatform/impl/pipelines_dbm.go               @DataDog/database-monitoring
 /comp/forwarder/eventplatform/impl/pipelines_ndm_core.go          @DataDog/network-device-monitoring-core
 /comp/forwarder/eventplatform/impl/pipelines_ndm_integrations.go  @DataDog/network-device-monitoring-integrations
@@ -1049,6 +1049,7 @@
 /tasks/macos.py                                                 @DataDog/windows-products
 /tasks/msi.py                                                   @DataDog/windows-products
 /tasks/agent.py                                                 @DataDog/agent-runtimes
+/tasks/checks.py                                               @DataDog/agent-runtimes
 /tasks/core_checks.py                                           @DataDog/agent-runtimes
 /tasks/bazel.py                                                 @DataDog/agent-build
 /tasks/bazel_parity.py                                          @DataDog/agent-build

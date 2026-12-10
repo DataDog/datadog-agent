@@ -205,8 +205,13 @@ if (-not (Get-CimInstance Win32_ComputerSystem).PartOfDomain) {
 			return err
 		}
 
+		promoteRODCHook, err := registerRODCRetryHook(ctx, "promote-rodc")
+		if err != nil {
+			return err
+		}
 		promoteCommand, err := readOnlyController.OS.Runner().Command("promote-rodc", &command.Args{
 			Create: pulumi.Sprintf(`
+$ErrorActionPreference = 'Stop'
 Import-Module ADDSDeployment
 $domainAdminPassword = ConvertTo-SecureString '%s' -AsPlainText -Force
 $credential = New-Object System.Management.Automation.PSCredential('Administrator@%s', $domainAdminPassword)
@@ -225,7 +230,9 @@ Install-ADDSDomainController @arguments
 (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToFileTimeUtc() | Set-Content C:\rodc-promotion-preboot.txt -NoNewline
 shutdown.exe /r /f /t 5
 `, writableController.Password, TestDomain, TestPassword, TestDomain, rodcSiteName),
-		}, pulumi.DependsOn([]pulumi.Resource{joinReadyCommand}))
+		}, pulumi.DependsOn([]pulumi.Resource{joinReadyCommand}), pulumi.ResourceHooks(&pulumi.ResourceHookBinding{
+			OnError: []*pulumi.ErrorHook{promoteRODCHook},
+		}))
 		if err != nil {
 			return err
 		}

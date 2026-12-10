@@ -1330,8 +1330,10 @@ type SdsResultPayload_MysqlTable struct {
 	TableRowCount        int64                                        `protobuf:"varint,6,opt,name=table_row_count,json=tableRowCount,proto3" json:"table_row_count,omitempty"`
 	ScannedRowCount      int64                                        `protobuf:"varint,7,opt,name=scanned_row_count,json=scannedRowCount,proto3" json:"scanned_row_count,omitempty"`
 	ScannedColumns       []*SdsResultPayload_MysqlTable_ScannedColumn `protobuf:"bytes,8,rep,name=scanned_columns,json=scannedColumns,proto3" json:"scanned_columns,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// Always equal to database_name: MySQL has no schema level.
+	SchemaName    string `protobuf:"bytes,9,opt,name=schema_name,json=schemaName,proto3" json:"schema_name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SdsResultPayload_MysqlTable) Reset() {
@@ -1418,6 +1420,13 @@ func (x *SdsResultPayload_MysqlTable) GetScannedColumns() []*SdsResultPayload_My
 		return x.ScannedColumns
 	}
 	return nil
+}
+
+func (x *SdsResultPayload_MysqlTable) GetSchemaName() string {
+	if x != nil {
+		return x.SchemaName
+	}
+	return ""
 }
 
 type SdsResultPayload_S3File struct {
@@ -2248,7 +2257,7 @@ const file_datadog_sds_sds_result_proto_rawDesc = "" +
 	"\x05Agent\x12\x1a\n" +
 	"\bhostname\x18\x01 \x01(\tR\bhostname\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversionB\b\n" +
-	"\x06source\"\xb9.\n" +
+	"\x06source\"\xda.\n" +
 	"\x10SdsResultPayload\x12M\n" +
 	"\vscan_source\x18\x01 \x01(\x0e2(.datadog.sds.SdsResultPayload.ScanSourceB\x02\x18\x01R\n" +
 	"scanSource\x12\x1c\n" +
@@ -2337,7 +2346,7 @@ const file_datadog_sds_sds_result_proto_rawDesc = "" +
 	"\x0fscanned_columns\x18\t \x03(\v29.datadog.sds.SdsResultPayload.PostgresTable.ScannedColumnR\x0escannedColumns\x1a@\n" +
 	"\rScannedColumn\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1b\n" +
-	"\tdata_type\x18\x02 \x01(\tR\bdataType\x1a\xdf\x03\n" +
+	"\tdata_type\x18\x02 \x01(\tR\bdataType\x1a\x80\x04\n" +
 	"\n" +
 	"MysqlTable\x122\n" +
 	"\x15database_cluster_name\x18\x01 \x01(\tR\x13databaseClusterName\x124\n" +
@@ -2348,7 +2357,9 @@ const file_datadog_sds_sds_result_proto_rawDesc = "" +
 	"table_name\x18\x05 \x01(\tR\ttableName\x12&\n" +
 	"\x0ftable_row_count\x18\x06 \x01(\x03R\rtableRowCount\x12*\n" +
 	"\x11scanned_row_count\x18\a \x01(\x03R\x0fscannedRowCount\x12_\n" +
-	"\x0fscanned_columns\x18\b \x03(\v26.datadog.sds.SdsResultPayload.MysqlTable.ScannedColumnR\x0escannedColumns\x1a@\n" +
+	"\x0fscanned_columns\x18\b \x03(\v26.datadog.sds.SdsResultPayload.MysqlTable.ScannedColumnR\x0escannedColumns\x12\x1f\n" +
+	"\vschema_name\x18\t \x01(\tR\n" +
+	"schemaName\x1a@\n" +
 	"\rScannedColumn\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1b\n" +
 	"\tdata_type\x18\x02 \x01(\tR\bdataType\x1a\xad\x02\n" +
