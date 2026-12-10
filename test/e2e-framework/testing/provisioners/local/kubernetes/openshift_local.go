@@ -6,7 +6,6 @@
 package localkubernetes
 
 import (
-	agentComp "github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agent"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agent/helm"
 	fakeintakeComp "github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/fakeintake"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/kubernetesagentparams"
@@ -93,7 +92,7 @@ func openShiftLocalRunFunc(ctx *pulumi.Context, env *environments.Kubernetes, pa
 		params.agentOptions = append(
 			[]kubernetesagentparams.Option{
 				func(p *kubernetesagentparams.Params) error {
-					p.HelmValues = append(p.HelmValues, agentComp.BuildOpenShiftHelmValues().ToYAMLPulumiAssetOutput())
+					p.HelmValues = append(p.HelmValues, helm.BuildOpenShiftHelmValues().ToYAMLPulumiAssetOutput())
 					return nil
 				},
 				kubernetesagentparams.WithClusterName(cluster.ClusterName),

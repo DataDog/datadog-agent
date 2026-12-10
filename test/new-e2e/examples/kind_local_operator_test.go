@@ -7,7 +7,7 @@ package examples
 
 import (
 	"context"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agent"
+	agentoperator "github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agent/operator"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agentwithoperatorparams"
 	fakeintakeComp "github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/fakeintake"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/operator"
@@ -107,7 +107,7 @@ spec:
 		)
 
 		// Create Datadog Agent with Operator component
-		agentComponent, err := agent.NewDDAWithOperator(&kindEnv, ctx.Stack(), kindCluster.KubeProvider, ddaOptions...)
+		agentComponent, err := agentoperator.NewDDAWithOperator(&kindEnv, ctx.Stack(), kindCluster.KubeProvider, ddaOptions...)
 
 		if err != nil {
 			return err
