@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    Fixed SBOM scans with the ``languages`` analyzer missing the Java archives
+    that neither a ``pom.properties`` nor the main section of their manifest
+    names, such as ``axis-1.4.jar``. An archive named after its artifact and
+    version is now reported under that name, with the SHA-1 that identifies
+    it.

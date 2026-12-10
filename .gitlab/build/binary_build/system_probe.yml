@@ -16,7 +16,7 @@
       if [[ "$RUN_ALL_BUILDS" == "true" || "$DEPLOY_AGENT" == "true" || -n "${DDR_WORKFLOW_ID:-}" ]]; then
         export BAZEL_BTF_FLAGS=--noremote_accept_cached
       fi
-    - bazel test --test_output=errors ${BAZEL_BTF_FLAGS:-} //pkg/ebpf:minimized_btfs //pkg/ebpf:minimized_btfs_test
+    - bazel test --test_output=errors --remote_download_toplevel ${BAZEL_BTF_FLAGS:-} //pkg/ebpf:minimized_btfs //pkg/ebpf:minimized_btfs_test
     - install -m 0644 "$(bazel info bazel-bin)/pkg/ebpf/minimized_btfs.tar.xz" $CI_PROJECT_DIR/minimized-btfs.tar.xz
   variables:
     DD_DISABLE_VPA: true
