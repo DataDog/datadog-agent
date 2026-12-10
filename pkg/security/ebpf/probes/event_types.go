@@ -346,6 +346,12 @@ func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]
 			}},
 			&manager.OneOf{Selectors: ExpandSyscallProbesSelector(SecurityAgentUID, "execve", hasFentry, EntryAndExit)},
 			&manager.BestEffort{Selectors: ExpandSyscallProbesSelector(SecurityAgentUID, "execveat", hasFentry, EntryAndExit)},
+
+			// ioctl probes. security_file_ioctl is also the kernel entry point for eRPC requests from
+			// userspace, which are needed without CWS (e.g. the ring buffer usage stats).
+			&manager.AllOf{Selectors: []manager.ProbesSelector{
+				hookFunc("hook_security_file_ioctl"),
+			}},
 		},
 		// The following probes are only activated when path resolution is enabled (CWS or SBOM usage)
 		CWSAlwaysOnKey: {
@@ -484,11 +490,6 @@ func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]
 			}},
 			&manager.OneOf{Selectors: ExpandSyscallProbesSelector(SecurityAgentUID, "unlink", hasFentry, EntryAndExit)},
 			&manager.BestEffort{Selectors: unlinkIOUringProbes},
-
-			// ioctl probes
-			&manager.AllOf{Selectors: []manager.ProbesSelector{
-				hookFunc("hook_security_file_ioctl"),
-			}},
 
 			// Link
 			&manager.AllOf{Selectors: []manager.ProbesSelector{
