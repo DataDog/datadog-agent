@@ -48,6 +48,10 @@ type Stats struct {
 	// insertion turns it on to tell whether its activity is new for its image tag.
 	taggedNodes       []*NodeBase
 	recordTaggedNodes bool
+	// tagAdded is set during Insert when an existing node records a new imageTagID.
+	// Since a profile is conceptually (image_name x image_tag), adding a tag to an
+	// existing implementation node counts as adding a node in addedCount.
+	tagAdded bool
 
 	counts map[model.EventType]*statsPerEventType
 }
@@ -106,6 +110,12 @@ func (stats *Stats) TakeEditedImageTagIDs() map[uint64]struct{} {
 	edited := stats.editedImageTagIDs
 	stats.editedImageTagIDs = nil
 	return edited
+}
+
+func (stats *Stats) markTagAdded() {
+	if stats != nil {
+		stats.tagAdded = true
+	}
 }
 
 func (stats *Stats) recordMovedNode(from, to *NodeBase) {

@@ -44,22 +44,23 @@ func NewNodeBase() NodeBase {
 }
 
 // refreshImageTag records that the node was seen for the image tag at timestamp, and charges stats with the
-// size of the seen element it may add. A nil stats skips the accounting.
-func (b *NodeBase) refreshImageTag(imageTagID uint64, timestamp time.Time, stats *Stats) {
+// size of the seen element it may add. A nil stats skips the accounting. It returns true when the node did not
+// hold the image tag yet.
+func (b *NodeBase) refreshImageTag(imageTagID uint64, timestamp time.Time, stats *Stats) bool {
 	delta, added := b.AppendImageTagID(imageTagID, timestamp)
 	if stats != nil {
 		stats.SizeBytes += delta
 		stats.recordImageTagAdded(b, added)
 	}
+	return added
 }
 
 // ensureImageTag gives the image tag to the node when it doesn't have it yet, seen at timestamp. Unlike
 // refreshImageTag, it leaves the last seen of a tag the node already has: the nodes above an activity only get its
 // tag on insertion, their last seen catches up with their children's at the next ActivityTree.SyncLastSeen.
-func (b *NodeBase) ensureImageTag(imageTagID uint64, timestamp time.Time, stats *Stats) {
-	if !b.HasImageTag(imageTagID) {
-		b.refreshImageTag(imageTagID, timestamp, stats)
-	}
+// It returns whether the tag was added.
+func (b *NodeBase) ensureImageTag(imageTagID uint64, timestamp time.Time, stats *Stats) bool {
+	return !b.HasImageTag(imageTagID) && b.refreshImageTag(imageTagID, timestamp, stats)
 }
 
 // clearSeen removes every seen element of the node, as when the node is removed from the tree: a reference that
