@@ -775,6 +775,7 @@
 /pkg/collector/corechecks/gpu/                                        @DataDog/accelerator-telemetry
 /pkg/collector/corechecks/networkconfigmanagement/                    @DataDog/network-device-monitoring-integrations
 /pkg/collector/corechecks/network-devices/                            @DataDog/network-device-monitoring-integrations
+/pkg/collector/corechecks/network-devices/gnmi/                       @DataDog/network-device-monitoring-core
 /pkg/collector/corechecks/orchestrator/                               @DataDog/kubernetes-experiences
 /pkg/collector/corechecks/orchestrator/ecs/                           @DataDog/ecs-experiences
 /pkg/collector/corechecks/net/                                        @DataDog/agent-runtimes
