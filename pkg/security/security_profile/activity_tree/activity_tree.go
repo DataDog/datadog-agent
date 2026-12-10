@@ -1428,12 +1428,93 @@ func (at *ActivityTree) finalizePatternsOnFile(fn *FileNode, minGroupSize int) {
 	}
 }
 
-// EvictImageTag will remove every trace of the given image tag from the tree
-func (at *ActivityTree) EvictImageTag(imageTag string) {
+// forEachNodeBase calls fn on the NodeBase of every node of the tree that keeps image tag entries.
+func (at *ActivityTree) forEachNodeBase(fn func(b *NodeBase)) {
+	var walkFile func(fb *FileNode)
+	walkFile = func(fb *FileNode) {
+		fn(&fb.NodeBase)
+		for _, child := range fb.Children {
+			walkFile(child)
+		}
+	}
+
+	var walkProcess func(pn *ProcessNode)
+	walkProcess = func(pn *ProcessNode) {
+		fn(&pn.NodeBase)
+		for _, file := range pn.Files {
+			walkFile(file)
+		}
+		for _, dns := range pn.DNSNames {
+			fn(&dns.NodeBase)
+		}
+		for _, imds := range pn.IMDSEvents {
+			fn(&imds.NodeBase)
+		}
+		for _, device := range pn.NetworkDevices {
+			for _, flow := range device.FlowNodes {
+				fn(&flow.NodeBase)
+			}
+		}
+		for _, sock := range pn.Sockets {
+			for _, bind := range sock.Bind {
+				fn(&bind.NodeBase)
+			}
+			for _, conn := range sock.Connect {
+				fn(&conn.NodeBase)
+			}
+		}
+		for _, scall := range pn.Syscalls {
+			fn(&scall.NodeBase)
+		}
+		for _, capability := range pn.Capabilities {
+			fn(&capability.NodeBase)
+		}
+		for _, child := range pn.Children {
+			walkProcess(child)
+		}
+	}
+
+	for _, pn := range at.ProcessNodes {
+		walkProcess(pn)
+	}
+	if at.UnattributedActivity != nil {
+		walkProcess(at.UnattributedActivity)
+	}
+	for _, mn := range at.Mounts {
+		fn(&mn.NodeBase)
+	}
+}
+
+// NodeEntries returns the number of (node, image tag) entries of the tree. Each entry is a node
+// that holds an image tag: removing a tag from a node removes one entry, as adding a tag adds one.
+func (at *ActivityTree) NodeEntries() int {
+	count := 0
+	at.forEachNodeBase(func(b *NodeBase) {
+		count += b.SeenLen()
+	})
+	return count
+}
+
+// imageTagEntries returns how many nodes of the tree hold imageTagID. EvictImageTag removes exactly
+// these entries, so each (node, image tag) pair counts once, as a node added to a new tag does.
+func (at *ActivityTree) imageTagEntries(imageTagID uint64) int {
+	count := 0
+	at.forEachNodeBase(func(b *NodeBase) {
+		if b.HasImageTag(imageTagID) {
+			count++
+		}
+	})
+	return count
+}
+
+// EvictImageTag will remove every trace of the given image tag from the tree, and returns how many
+// nodes held it (see imageTagEntries)
+func (at *ActivityTree) EvictImageTag(imageTag string) int {
 	imageTagID := at.GetImageTagID(imageTag)
 	if imageTagID == 0 {
-		return
+		return 0
 	}
+	removedEntries := at.imageTagEntries(imageTagID)
 
 	// recompute also the full list of DNSNames and Syscalls when evicting nodes
 	DNSNames := utils.NewStringKeys(nil)
@@ -1472,6 +1553,7 @@ func (at *ActivityTree) EvictImageTag(imageTag string) {
 	// Eviction already walks the tree; recompute so uncharged parent-container growth
 	// (maps/slices on ProcessNode, SocketNode, etc.) cannot accumulate a negative drift.
 	at.recomputeSizeBytes()
+	return removedEntries
 }
 
 func (at *ActivityTree) visitProcessNode(processNode *ProcessNode, cb func(processNode *ProcessNode)) {

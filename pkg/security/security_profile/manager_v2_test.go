@@ -143,11 +143,10 @@ func TestManagerV2_evictUnusedNodes_skipsDisabledProfile(t *testing.T) {
 
 	maxSize := 1 << 20
 	m := &ManagerV2{
-		statsdClient:         &statsd.NoOpClient{},
-		resolvers:            &resolvers.EBPFResolvers{CGroupResolver: cgr},
-		profiles:             make(map[cgroupModel.WorkloadSelector]*profile.Profile),
-		evictionRuns:         atomic.NewUint64(0),
-		evictionNodesEvicted: atomic.NewUint64(0),
+		statsdClient: &statsd.NoOpClient{},
+		resolvers:    &resolvers.EBPFResolvers{CGroupResolver: cgr},
+		profiles:     make(map[cgroupModel.WorkloadSelector]*profile.Profile),
+		evictionRuns: atomic.NewUint64(0),
 		config: &config.Config{
 			RuntimeSecurity: &config.RuntimeSecurityConfig{
 				SecurityProfileNodeEvictionTimeout: time.Hour,
@@ -188,7 +187,6 @@ func TestManagerV2_SendStats_reportsProfileCount(t *testing.T) {
 		m.tagResolutionCappedCgroup = atomic.NewUint64(0)
 		m.tagResolutionCappedTotal = atomic.NewUint64(0)
 		m.evictionRuns = atomic.NewUint64(0)
-		m.evictionNodesEvicted = atomic.NewUint64(0)
 		return m, recorder
 	}
 
@@ -2708,5 +2706,63 @@ func TestManagerV2_cooldownExpiryHeap(t *testing.T) {
 		assert.Contains(t, m.cooldownExpiries, &to)
 		require.Len(t, m.cooldownExpiryHeap, 2)
 		assert.Same(t, other, m.cooldownExpiryHeap[0].node)
+	})
+}
+
+func TestManagerV2_EvictionNodesEvictedPerProfile(t *testing.T) {
+	// A process node holding the given image tags, last seen at the given time.
+	addNode := func(p *profile.Profile, seen time.Time, imageTags ...string) {
+		pn := &activity_tree.ProcessNode{NodeBase: activity_tree.NewNodeBase()}
+		pn.Process.FileEvent.PathnameStr = "/bin/app"
+		for _, tag := range imageTags {
+			pn.AppendImageTagID(p.ActivityTree.GetOrInsertImageTag(tag), seen)
+		}
+		p.ActivityTree.ProcessNodes = append(p.ActivityTree.ProcessNodes, pn)
+	}
+
+	t.Run("timeout counts (node, tag) entries", func(t *testing.T) {
+		m, _ := newInsertionTestManagerV2(t)
+		recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
+		m.statsdClient = recorder
+		m.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout = time.Hour
+		m.evictionRuns = atomic.NewUint64(0)
+
+		selector := cgroupModel.WorkloadSelector{Image: "gcr.io/org/app", Tag: "*"}
+		p := profile.New(profile.WithWorkloadSelector(selector))
+		// one node holding two image tags, both last seen two hours ago: two entries
+		addNode(p, time.Now().Add(-2*time.Hour), "v1", "v2")
+		m.profiles[selector] = p
+
+		m.evictUnusedNodes()
+
+		assert.Equal(t, []float64{2}, recorder.values[metrics.MetricSecurityProfileV2EvictionNodesEvictedPerProfile])
+		assert.Equal(t, [][]string{{
+			"profile_image_name:gcr.io/org/app",
+			"profile_image_tag:*",
+			"reason:timeout",
+		}}, recorder.tags[metrics.MetricSecurityProfileV2EvictionNodesEvictedPerProfile])
+	})
+
+	t.Run("too_many_tags counts evicted tag entries", func(t *testing.T) {
+		m, _ := newInsertionTestManagerV2(t)
+		recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
+		m.statsdClient = recorder
+		m.config.RuntimeSecurity.SecurityProfileMaxImageTags = 2
+
+		selector := cgroupModel.WorkloadSelector{Image: "gcr.io/org/app", Tag: "*"}
+		p := profile.New(profile.WithWorkloadSelector(selector))
+		p.PrepareNewVersion("v1", nil, 2, 1)
+		p.PrepareNewVersion("v2", nil, 2, 2)
+		// one node holding both tags: v1 is the least recently seen version, so its one entry is evicted
+		addNode(p, time.Now(), "v1", "v2")
+
+		m.ensureVersionContext(p, selector, "v3", nil)
+
+		assert.Equal(t, []float64{1}, recorder.values[metrics.MetricSecurityProfileV2EvictionNodesEvictedPerProfile])
+		assert.Equal(t, [][]string{{
+			"profile_image_name:gcr.io/org/app",
+			"profile_image_tag:*",
+			"reason:too_many_tags",
+		}}, recorder.tags[metrics.MetricSecurityProfileV2EvictionNodesEvictedPerProfile])
 	})
 }

@@ -667,8 +667,12 @@ var (
 	// Tags: -
 	MetricSecurityProfileV2EvictionRuns = newRuntimeMetric(".security_profile_v2.eviction.runs")
 
-	// MetricSecurityProfileV2EvictionNodesEvictedPerProfile is the name of the metric used to report nodes evicted from a specific profile
-	// Tags: -
+	// MetricSecurityProfileV2EvictionNodesEvictedPerProfile is the name of the metric used to report the
+	// (node, image tag) entries removed from a specific profile. Losing one image tag on a node counts as one.
+	// Tags: profile_image_name, profile_image_tag, reason (timeout: periodic eviction of entries not seen since the
+	// eviction timeout; timeout_after_load: same timeout, applied when the profile is loaded from local storage;
+	// too_many_tags: the least recently seen image tag was removed to honor the max image tags), profile_short_image
+	// (omitted when unknown).
 	MetricSecurityProfileV2EvictionNodesEvictedPerProfile = newRuntimeMetric(".security_profile_v2.eviction.nodes_evicted_per_profile")
 
 	// Profile cleanup metrics
