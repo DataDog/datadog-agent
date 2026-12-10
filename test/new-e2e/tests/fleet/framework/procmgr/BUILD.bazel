@@ -23,7 +23,6 @@ dd_agent_go_test(
     srcs = ["process_test.go"],
     embed = [":procmgr"],
     deps = [
-        "//test/e2e-framework/components/os",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],

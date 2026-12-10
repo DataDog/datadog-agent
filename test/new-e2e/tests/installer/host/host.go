@@ -549,9 +549,6 @@ func (h *Host) getProcessesUnitInfo() map[string]procmgr.Process {
 	listed, err := procmgr.List(h.remote)
 	require.NoError(h.t(), err)
 	for _, process := range listed {
-		detail, err := procmgr.Describe(h.remote, process.Name)
-		require.NoError(h.t(), err)
-		process.AutoStart = detail.AutoStart
 		processes[process.Name] = process
 	}
 

@@ -211,7 +211,7 @@ func (s *extensionsSuite) assertDDOTManagedByProcmgrOnLinux(installDir string) {
 		return
 	}
 	s.Host.AssertSystemdUnitNotActive(s.T(), ddotSystemdUnit, ddotSystemdUnitExp)
-	procmgr.AssertProcessRunning(s.T(), s.Env().RemoteHost, ddotProcessName, procmgr.WithInstallDir(installDir))
+	procmgr.AssertProcessRunningIn(s.T(), s.Env().RemoteHost, installDir, ddotProcessName)
 	procmgr.AssertTelemetry(s.T(), s.Env().RemoteHost, ddotServiceID, ddotProcessName)
 }
 

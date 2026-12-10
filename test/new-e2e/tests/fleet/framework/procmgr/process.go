@@ -24,212 +24,77 @@ import (
 	windowsagent "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common/agent"
 )
 
-// Linux OCI install trees of the datadog-agent package. Each one ships its own dd-procmgr CLI.
 const (
 	LinuxStableInstallDir     = "/opt/datadog-packages/datadog-agent/stable"
 	LinuxExperimentInstallDir = "/opt/datadog-packages/datadog-agent/experiment"
+
+	stabilityWindow = 20 * time.Second
+	assertTimeout   = 3 * time.Minute
+	pollInterval    = 5 * time.Second
 )
 
-// Process states reported by dd-procmgrd.
-const (
-	StateRunning  = "Running"
-	StateStarting = "Starting"
-)
-
-const (
-	defaultStabilityWindow = 20 * time.Second
-	defaultTimeout         = 3 * time.Minute
-	pollInterval           = 5 * time.Second
-)
-
-// Process is the state of a process supervised by dd-procmgrd, as reported by its CLI.
+// Process is a process supervised by dd-procmgrd.
 type Process struct {
-	Name         string
-	UUID         string
-	State        string
-	PID          int
-	Command      string
-	Args         []string
-	RestartCount int
-	LastExitCode *int
-	LastSignal   *int
-	AutoStart    bool
+	Name  string `json:"name"`
+	State string `json:"state"`
+	PID   int    `json:"pid"`
 }
 
-// Option tunes how a procmgr helper reaches dd-procmgrd or how long an assertion waits.
-type Option func(*options)
-
-type options struct {
-	installDir      string
-	stabilityWindow time.Duration
-	timeout         time.Duration
+// Describe returns the dd-procmgrd state of name, given as a process name or its processes.d file name.
+func Describe(host *components.RemoteHost, name string) (Process, error) {
+	return describe(host, LinuxStableInstallDir, name)
 }
 
-func newOptions(opts []Option) options {
-	o := options{
-		installDir:      LinuxStableInstallDir,
-		stabilityWindow: defaultStabilityWindow,
-		timeout:         defaultTimeout,
-	}
-	for _, opt := range opts {
-		opt(&o)
-	}
-	return o
+func describe(host *components.RemoteHost, linuxInstallDir, name string) (Process, error) {
+	var process Process
+	err := runCLI(host, linuxInstallDir, "describe --json "+strings.TrimSuffix(name, ".yaml"), &process)
+	return process, err
 }
 
-// WithInstallDir selects the Linux OCI install tree whose dd-procmgr CLI is used. Windows ignores
-// it: the CLI is found from the install path recorded in the registry.
-func WithInstallDir(dir string) Option {
-	return func(o *options) { o.installDir = dir }
+// List returns every process registered with dd-procmgrd.
+func List(host *components.RemoteHost) ([]Process, error) {
+	var processes []Process
+	err := runCLI(host, LinuxStableInstallDir, "list --json", &processes)
+	return processes, err
 }
 
-// WithStabilityWindow sets how long AssertProcessRunning requires the process to stay Running as
-// one PID.
-func WithStabilityWindow(window time.Duration) Option {
-	return func(o *options) { o.stabilityWindow = window }
-}
-
-// WithTimeout bounds how long an assertion waits in total.
-func WithTimeout(timeout time.Duration) Option {
-	return func(o *options) { o.timeout = timeout }
-}
-
-type cli struct {
-	family  e2eos.Family
-	path    string
-	execute func(command string) (string, error)
-}
-
-func newCLI(host *components.RemoteHost, o options) (cli, error) {
-	cliPath, err := cliPath(host, o)
-	if err != nil {
-		return cli{}, err
-	}
-	return cli{
-		family:  host.OSFamily,
-		path:    cliPath,
-		execute: func(command string) (string, error) { return host.Execute(command) },
-	}, nil
-}
-
-func cliPath(host *components.RemoteHost, o options) (string, error) {
+// runCLI runs dd-procmgr and decodes its JSON output. On Linux it runs as dd-agent, the only user
+// dd-procmgrd accepts on its socket; Windows ignores linuxInstallDir and reads the install path
+// from the registry.
+func runCLI(host *components.RemoteHost, linuxInstallDir, args string, out any) error {
+	var command string
 	switch host.OSFamily {
 	case e2eos.LinuxFamily:
-		return path.Join(o.installDir, "embedded", "bin", "dd-procmgr"), nil
+		command = "sudo -u dd-agent " + path.Join(linuxInstallDir, "embedded/bin/dd-procmgr") + " " + args
 	case e2eos.WindowsFamily:
 		installRoot, err := windowsagent.GetInstallPathFromRegistry(host)
 		if err != nil {
-			return "", err
+			return err
 		}
-		return windowsagent.ProcmgrCLIPath(installRoot), nil
+		command = fmt.Sprintf(`& '%s' %s`, strings.ReplaceAll(windowsagent.ProcmgrCLIPath(installRoot), `'`, `''`), args)
 	default:
-		return "", fmt.Errorf("dd-procmgr is not supported on OS family %v", host.OSFamily)
+		return fmt.Errorf("dd-procmgr is not supported on OS family %v", host.OSFamily)
 	}
-}
-
-// command builds the invocation of the CLI with args. On Linux it runs as dd-agent, the only user
-// dd-procmgrd accepts on its socket.
-func (c cli) command(args string) string {
-	if c.family == e2eos.WindowsFamily {
-		return fmt.Sprintf(`& '%s' %s`, strings.ReplaceAll(c.path, `'`, `''`), args)
-	}
-	return "sudo -u dd-agent " + c.path + " " + args
-}
-
-func (c cli) describe(name string) (Process, error) {
-	out, err := c.execute(c.command("describe --json " + processName(name)))
+	output, err := host.Execute(command)
 	if err != nil {
-		return Process{}, fmt.Errorf("dd-procmgr describe %s failed: %w, output: %s", name, err, out)
+		return fmt.Errorf("dd-procmgr %s failed: %w, output: %s", args, err, output)
 	}
-	return parseDescribe(out)
-}
-
-func (c cli) list() ([]Process, error) {
-	out, err := c.execute(c.command("list --json"))
-	if err != nil {
-		return nil, fmt.Errorf("dd-procmgr list failed: %w, output: %s", err, out)
+	if err := json.Unmarshal([]byte(output), out); err != nil {
+		return fmt.Errorf("failed to parse dd-procmgr %s output: %w, output: %s", args, err, output)
 	}
-	return parseList(out)
+	return nil
 }
 
-// processName accepts either a process name ("datadog-agent-ddot") or its processes.d config
-// filename ("datadog-agent-ddot.yaml").
-func processName(name string) string {
-	return strings.TrimSuffix(name, ".yaml")
-}
-
-type processJSON struct {
-	Name         string   `json:"name"`
-	UUID         string   `json:"uuid"`
-	State        string   `json:"state"`
-	PID          int      `json:"pid"`
-	Command      string   `json:"command"`
-	Args         []string `json:"args"`
-	RestartCount int      `json:"restart_count"`
-	LastExitCode *int     `json:"last_exit_code"`
-	LastSignal   *int     `json:"last_signal"`
-	AutoStart    bool     `json:"auto_start"`
-}
-
-func (p processJSON) process() Process {
-	return Process(p)
-}
-
-func parseDescribe(out string) (Process, error) {
-	var detail processJSON
-	if err := json.Unmarshal([]byte(out), &detail); err != nil {
-		return Process{}, fmt.Errorf("failed to parse dd-procmgr describe output: %w, output: %s", err, out)
-	}
-	return detail.process(), nil
-}
-
-func parseList(out string) ([]Process, error) {
-	var entries []processJSON
-	if err := json.Unmarshal([]byte(out), &entries); err != nil {
-		return nil, fmt.Errorf("failed to parse dd-procmgr list output: %w, output: %s", err, out)
-	}
-	processes := make([]Process, 0, len(entries))
-	for _, entry := range entries {
-		processes = append(processes, entry.process())
-	}
-	return processes, nil
-}
-
-// Describe returns the dd-procmgrd-reported state of the process name.
-func Describe(host *components.RemoteHost, name string, opts ...Option) (Process, error) {
-	c, err := newCLI(host, newOptions(opts))
-	if err != nil {
-		return Process{}, err
-	}
-	return c.describe(name)
-}
-
-// List returns every process registered with dd-procmgrd. The list output carries no AutoStart:
-// call Describe for it.
-func List(host *components.RemoteHost, opts ...Option) ([]Process, error) {
-	c, err := newCLI(host, newOptions(opts))
-	if err != nil {
-		return nil, err
-	}
-	return c.list()
-}
-
-// ProcmgrConfigured reports whether the stable Agent install has a processes.d directory, the
-// directory dd-procmgrd reads its process definitions from.
+// ProcmgrConfigured reports whether the stable Agent install has a processes.d directory.
 func ProcmgrConfigured(t *testing.T, host *components.RemoteHost) bool {
 	t.Helper()
-	var dir string
-	switch host.OSFamily {
-	case e2eos.LinuxFamily:
-		dir = path.Join(LinuxStableInstallDir, "processes.d")
-	case e2eos.WindowsFamily:
+	dir := path.Join(LinuxStableInstallDir, "processes.d")
+	if host.OSFamily == e2eos.WindowsFamily {
 		installRoot, err := windowsagent.GetInstallPathFromRegistry(host)
 		if err != nil {
 			return false
 		}
 		dir = filepath.Join(installRoot, "processes.d")
-	default:
-		return false
 	}
 	_, err := host.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -240,40 +105,40 @@ func ProcmgrConfigured(t *testing.T, host *components.RemoteHost) bool {
 }
 
 // AssertProcessRunning fails the test unless dd-procmgrd reports name as Running as one unchanging
-// PID for the stability window.
+// PID for 20s.
 //
-// Both halves are needed. A workload that starts and exits shortly after would satisfy a plain
-// "is it Running" check, so the state has to hold for a window several times longer than the 5
-// second sleep system-probe takes before exiting when it decides no module is enabled.
-//
-// The PID covers what the window alone cannot. A process crashing more slowly than its restart
-// burst limit is respawned indefinitely rather than left in Failed, and reads as Running on nearly
-// every poll, with a different PID each time. Restarting resets the window instead of failing
-// outright, so a single restart while an install settles still passes.
-func AssertProcessRunning(t *testing.T, host *components.RemoteHost, name string, opts ...Option) {
+// The window catches a workload that starts and exits soon after, such as system-probe, which
+// sleeps 5s before exiting when no module is enabled. The PID catches a process crashing more slowly
+// than its restart burst limit: it is respawned indefinitely and reads as Running on nearly every
+// poll. A restart resets the window instead of failing, so one restart while an install settles
+// still passes.
+func AssertProcessRunning(t *testing.T, host *components.RemoteHost, name string) {
 	t.Helper()
-	o := newOptions(opts)
-	window := runningWindow{name: processName(name), length: o.stabilityWindow}
+	AssertProcessRunningIn(t, host, LinuxStableInstallDir, name)
+}
+
+// AssertProcessRunningIn is AssertProcessRunning using the dd-procmgr of the Linux OCI tree at linuxInstallDir.
+func AssertProcessRunningIn(t *testing.T, host *components.RemoteHost, linuxInstallDir, name string) {
+	t.Helper()
+	window := runningWindow{name: name, length: stabilityWindow}
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		proc, err := Describe(host, name, opts...)
-		assert.NoError(c, window.observe(time.Now(), proc, err))
-	}, o.timeout, pollInterval)
+		process, err := describe(host, linuxInstallDir, name)
+		assert.NoError(c, window.observe(time.Now(), process, err))
+	}, assertTimeout, pollInterval)
 }
 
 // AssertProcessNotRunning fails the test unless dd-procmgrd reports name as neither Starting nor
-// Running. A process dd-procmgr cannot describe also counts as not running: on Windows the DDOT
-// processes.d entry is deleted on extension removal, while on Linux that entry belongs to the agent
-// package's static process set and stays registered, gated by condition_path_exists.
-func AssertProcessNotRunning(t *testing.T, host *components.RemoteHost, name string, opts ...Option) {
+// Running. A process dd-procmgr cannot describe counts as not running: on Windows the DDOT
+// processes.d entry is deleted on extension removal, while on Linux it stays registered, gated by
+// condition_path_exists.
+func AssertProcessNotRunning(t *testing.T, host *components.RemoteHost, name string) {
 	t.Helper()
-	o := newOptions(opts)
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		proc, err := Describe(host, name, opts...)
-		assert.NoError(c, checkNotRunning(processName(name), proc, err))
-	}, o.timeout, pollInterval)
+		process, err := Describe(host, name)
+		assert.NoError(c, checkNotRunning(name, process, err))
+	}, assertTimeout, pollInterval)
 }
 
-// runningWindow tracks how long a process has been Running as the same PID across polls.
 type runningWindow struct {
 	name   string
 	length time.Duration
@@ -281,39 +146,26 @@ type runningWindow struct {
 	since  time.Time
 }
 
-// observe records one describe result taken at now. It returns nil once the process has been
-// Running as one PID for the window length, and the reason it has not otherwise.
-func (w *runningWindow) observe(now time.Time, proc Process, describeErr error) error {
-	switch {
-	case describeErr != nil:
-		w.reset()
-		return describeErr
-	case proc.State != StateRunning:
-		w.reset()
-		return fmt.Errorf("process %s is %s, not %s", w.name, proc.State, StateRunning)
-	case proc.PID <= 0:
-		w.reset()
-		return fmt.Errorf("process %s is %s but reports no PID", w.name, StateRunning)
+func (w *runningWindow) observe(now time.Time, process Process, describeErr error) error {
+	if describeErr != nil || process.State != "Running" || process.PID <= 0 {
+		w.pid, w.since = 0, time.Time{}
+		if describeErr != nil {
+			return describeErr
+		}
+		return fmt.Errorf("process %s is %s with PID %d, not Running", w.name, process.State, process.PID)
 	}
-	if proc.PID != w.pid {
-		w.pid, w.since = proc.PID, now
+	if process.PID != w.pid {
+		w.pid, w.since = process.PID, now
 	}
 	if runningFor := now.Sub(w.since); runningFor < w.length {
-		return fmt.Errorf("process %s has been running as PID %d for %s, less than %s", w.name, proc.PID, runningFor, w.length)
+		return fmt.Errorf("process %s has been running as PID %d for %s, less than %s", w.name, process.PID, runningFor, w.length)
 	}
 	return nil
 }
 
-func (w *runningWindow) reset() {
-	w.pid, w.since = 0, time.Time{}
-}
-
-func checkNotRunning(name string, proc Process, describeErr error) error {
-	if describeErr != nil {
-		return nil
-	}
-	if proc.State == StateStarting || proc.State == StateRunning {
-		return fmt.Errorf("process %s is still running (state %s, pid %d)", name, proc.State, proc.PID)
+func checkNotRunning(name string, process Process, describeErr error) error {
+	if describeErr == nil && (process.State == "Starting" || process.State == "Running") {
+		return fmt.Errorf("process %s is still running (state %s, pid %d)", name, process.State, process.PID)
 	}
 	return nil
 }
