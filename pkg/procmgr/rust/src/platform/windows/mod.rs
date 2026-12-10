@@ -22,8 +22,10 @@ mod spawn;
 mod token_identity;
 mod wide;
 
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::OnceLock;
+use std::task::Poll;
 use tokio::sync::Notify;
 
 pub(crate) use spawn::user_profile::UserProfileGuard;
@@ -61,16 +63,19 @@ pub fn start_reaper() -> Reaper {
     Reaper
 }
 
+/// Resolves on an SCM stop or console Ctrl+C, or at once when the stop flag is already set. Not
+/// tokio's `ctrl_c`, which a blocked fs call stalls. The handlers set the flag before they notify,
+/// so the flag is checked on every poll.
 pub async fn shutdown_signal() {
-    tokio::select! {
-        result = tokio::signal::ctrl_c() => {
-            result.expect("failed to register Ctrl+C handler");
-            log::info!("received Ctrl+C");
+    let mut notified = std::pin::pin!(shutdown_notify().notified());
+    std::future::poll_fn(|cx| {
+        if crate::stop::is_requested() {
+            return Poll::Ready(());
         }
-        _ = shutdown_notify().notified() => {
-            log::info!("received service stop request");
-        }
-    }
+        notified.as_mut().poll(cx)
+    })
+    .await;
+    log::info!("received stop request");
 }
 
 pub(crate) fn open_datadog_agent_key() -> Option<windows_registry::Key> {
@@ -143,4 +148,19 @@ pub fn fleet_policies_dir_fallback() -> Option<PathBuf> {
 
 fn fleet_policies_dir_from_registry() -> Option<String> {
     open_datadog_agent_key().and_then(|k| registry_nonempty_string(&k, "fleet_policies_dir"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::task::{Context, Waker};
+
+    use super::*;
+
+    #[test]
+    fn shutdown_signal_resolves_at_once_when_a_stop_is_requested() {
+        let _stop = crate::stop::testing::force_stop();
+        let mut signal = std::pin::pin!(shutdown_signal());
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(signal.as_mut().poll(&mut cx).is_ready());
+    }
 }

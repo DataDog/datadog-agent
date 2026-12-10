@@ -7,21 +7,72 @@ use anyhow::Result;
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::System::Console::{STD_ERROR_HANDLE, STD_OUTPUT_HANDLE};
 
-use crate::spawn::SpawnRequest;
+use std::path::{Path, PathBuf};
+
+use crate::spawn::{SpawnRequest, StdioSetting};
 
 use super::super::wide::{NullTerminatedWide, WideEnvBlock};
 use super::credential::SpawnCredential;
-use super::stdio::{MappedStdioHandle, map_stdio_handle_nul, map_stdio_setting};
+use super::stdio::{
+    MappedStdioHandle, discard_off_thread, map_stdio_handle_nul, map_stdio_setting,
+};
 use super::win32::{build_windows_command_line, env_block_from_baseline_plus_overrides};
+
+/// Hands a value and the files it holds to `discard` when dropped.
+struct DiscardOnDrop<T> {
+    value: Option<T>,
+    files: Vec<PathBuf>,
+    discard: fn(T, &[&Path]),
+}
+
+impl<T> DiscardOnDrop<T> {
+    fn new(value: T, files: Vec<PathBuf>, discard: fn(T, &[&Path])) -> Self {
+        Self {
+            value: Some(value),
+            files,
+            discard,
+        }
+    }
+
+    fn get(&self) -> &T {
+        self.value.as_ref().expect("held until dropped")
+    }
+}
+
+impl<T> Drop for DiscardOnDrop<T> {
+    fn drop(&mut self) {
+        if let Some(value) = self.value.take() {
+            let files: Vec<&Path> = self.files.iter().map(PathBuf::as_path).collect();
+            (self.discard)(value, &files);
+        }
+    }
+}
+
+/// Closes a stdio handle with the files it holds.
+type Discard = fn(MappedStdioHandle, &[&Path]);
+
+/// Closing the last handle to a remote log file can block, so a file setting's handle is closed
+/// off-thread with its path. Other handles close normally.
+fn discard_for(setting: &StdioSetting) -> (Vec<PathBuf>, Discard) {
+    match setting {
+        StdioSetting::File(path) => (vec![path.clone()], discard_off_thread),
+        StdioSetting::Null | StdioSetting::Inherit => (Vec::new(), drop_handle),
+    }
+}
+
+fn drop_handle(handle: MappedStdioHandle, _files: &[&Path]) {
+    drop(handle);
+}
 
 /// Inheritable stdio handles passed to `CreateProcess*`.
 ///
-/// Owns [`MappedStdioHandle`] wrappers so handles stay open until after `CreateProcess*`
-/// returns (the wrappers close them on drop).
+/// Owns the handles so they stay open until after `CreateProcess*` returns. A log file handle is
+/// closed off-thread whenever it is dropped: on a failed `prepare`, on a spawn refused or failed
+/// after it, and after a successful spawn.
 pub(crate) struct SpawnStdio {
     stdin: MappedStdioHandle,
-    stdout: MappedStdioHandle,
-    stderr: MappedStdioHandle,
+    stdout: DiscardOnDrop<MappedStdioHandle>,
+    stderr: DiscardOnDrop<MappedStdioHandle>,
 }
 
 impl SpawnStdio {
@@ -30,11 +81,11 @@ impl SpawnStdio {
     }
 
     pub(crate) fn stdout(&self) -> HANDLE {
-        self.stdout.raw()
+        self.stdout.get().raw()
     }
 
     pub(crate) fn stderr(&self) -> HANDLE {
-        self.stderr.raw()
+        self.stderr.get().raw()
     }
 }
 
@@ -57,18 +108,28 @@ impl SpawnInputs {
         credential: &SpawnCredential,
         env_token: HANDLE,
     ) -> Result<Self> {
-        let stdout_handle = map_stdio_setting(
-            process_name,
-            request.stdout_setting(),
-            STD_OUTPUT_HANDLE,
-            credential,
-        )?;
-        let stderr_handle = map_stdio_setting(
-            process_name,
-            request.stderr_setting(),
-            STD_ERROR_HANDLE,
-            credential,
-        )?;
+        let (stdout_files, stdout_discard) = discard_for(request.stdout_setting());
+        let stdout_handle = DiscardOnDrop::new(
+            map_stdio_setting(
+                process_name,
+                request.stdout_setting(),
+                STD_OUTPUT_HANDLE,
+                credential,
+            )?,
+            stdout_files,
+            stdout_discard,
+        );
+        let (stderr_files, stderr_discard) = discard_for(request.stderr_setting());
+        let stderr_handle = DiscardOnDrop::new(
+            map_stdio_setting(
+                process_name,
+                request.stderr_setting(),
+                STD_ERROR_HANDLE,
+                credential,
+            )?,
+            stderr_files,
+            stderr_discard,
+        );
         let stdin_handle = map_stdio_handle_nul()?;
 
         let command_line = build_windows_command_line(request.command(), request.args());
@@ -105,5 +166,30 @@ impl SpawnInputs {
             .as_ref()
             .map(NullTerminatedWide::as_ptr)
             .unwrap_or(std::ptr::null())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DiscardOnDrop;
+    use std::path::Path;
+    use std::sync::{Arc, Mutex};
+
+    struct Probe(Arc<Mutex<Vec<&'static str>>>, &'static str);
+
+    fn record(probe: Probe, _files: &[&Path]) {
+        probe.0.lock().unwrap().push(probe.1);
+    }
+
+    #[test]
+    fn a_failure_hands_off_stderr_before_stdout() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        {
+            let _stdout =
+                DiscardOnDrop::new(Probe(Arc::clone(&seen), "stdout"), Vec::new(), record);
+            let _stderr =
+                DiscardOnDrop::new(Probe(Arc::clone(&seen), "stderr"), Vec::new(), record);
+        }
+        assert_eq!(*seen.lock().unwrap(), ["stderr", "stdout"]);
     }
 }

@@ -9,16 +9,17 @@
 //! These synchronous reads and opens run on helper threads so the caller can observe the deadline
 //! and stop flag. Config-gate reads are not bounded here.
 //!
-//! Limits: a caller waits up to [`CALL_DEADLINE`] for an admitted call. On Unix, `Command::spawn`
-//! waits on the exec pipe, so a `command` or `working_dir` on a hung mount can still block a spawn.
-//! Refusals are keyed by the literal path, so a symlink to the same file is a different path. On
-//! Windows in console mode, Ctrl+C is not seen until a bounded call returns or times out. A
-//! service stop is seen at once. Windows stdio opens (`CreateFileW`) are not bounded.
+//! Limits: a caller waits up to [`CALL_DEADLINE`] per distinct stalled path, on a runtime worker
+//! (with the process table locked in the start pass). On Unix, `Command::spawn` waits on the exec
+//! pipe, and on Windows `CreateProcess*` can wait on the image, so a `command` or `working_dir`
+//! on a hung mount can still block a spawn. Refusals are keyed by the literal path, so a symlink
+//! to the same file is a different path. Windows stdio opens (`CreateFileW`) are bounded like
+//! other reads.
 //! Environment files are read without a regular-file check, so a FIFO or a device that is not a
 //! regular file blocks its helper thread until the call returns, which may be never. The caller
 //! stops waiting at the deadline. Stdio files opened for a spawn are closed on a detached thread
-//! only when a stop or a bounded open refuses the spawn. A spawn that succeeds, or fails for another
-//! reason, closes them on the manager thread.
+//! only when a stop or a bounded open refuses the spawn. A spawn that succeeds, or fails for
+//! another reason, closes them on the manager thread.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -31,7 +32,9 @@ use std::time::{Duration, Instant};
 
 use log::{debug, error};
 
-/// Set by the early stop handler, and on Windows by the service stop handler. Never cleared.
+/// Set by the early SIGTERM and SIGINT handler, which tokio's handler chains to (on Unix), and by
+/// the Windows service stop and console control handlers. Never cleared, so it outlives any one
+/// `ProcessManager` run.
 static STOP: AtomicBool = AtomicBool::new(false);
 
 /// The stop signal number that set `STOP`, or 0. Stored before `STOP` is set.
@@ -46,10 +49,11 @@ pub(crate) fn request_stop(signal: i32) {
     STOP.store(true, Ordering::SeqCst);
 }
 
-/// Records a stop request. Lock-free, so it is safe from the Windows service stop handler.
+/// Records a stop request and returns whether this call was the first. Only an atomic swap, so
+/// it is safe inside a service stop or console control handler.
 #[cfg(not(unix))]
-pub(crate) fn request_stop() {
-    STOP.store(true, Ordering::SeqCst);
+pub(crate) fn request_stop() -> bool {
+    !STOP.swap(true, Ordering::SeqCst)
 }
 
 /// Name of the recorded stop signal, or `None` if no stop was recorded.
@@ -418,7 +422,6 @@ fn bounded_on<T: Send + 'static>(
 ///
 /// `files` names the files the value holds, so a discard counts toward [`MAX_BLOCKED_PER_PATH`] for
 /// each of them, the same as a read of that path.
-#[cfg(unix)]
 pub(crate) fn drop_detached<T: Send + 'static>(files: &[&Path], value: T) {
     drop_detached_in(&BLOCKED, files, value);
 }
@@ -426,7 +429,7 @@ pub(crate) fn drop_detached<T: Send + 'static>(files: &[&Path], value: T) {
 /// `drop_detached` against the table `state`, so a result discarded from a call that runs against
 /// its own table is counted there.
 fn drop_detached_in<T: Send + 'static>(state: &'static Mutex<Blocked>, files: &[&Path], value: T) {
-    #[cfg(all(test, unix))]
+    #[cfg(test)]
     testing::note_detached(std::any::type_name::<T>(), files);
     detach(files, value, state, spawn_named("fs-discard"));
 }
@@ -544,7 +547,6 @@ fn reader_ended() -> io::Error {
 pub(crate) mod testing {
     use super::*;
     use std::cell::Cell;
-    #[cfg(unix)]
     use std::cell::RefCell;
     use std::marker::PhantomData;
 
@@ -559,28 +561,28 @@ pub(crate) mod testing {
         static FORCED_STOP: Cell<Option<u32>> = const { Cell::new(None) };
         /// The type name and files of each value passed to [`drop_detached`] on this thread, while a
         /// [`DetachedValues`] guard is alive.
-        #[cfg(unix)]
         static DETACHED: RefCell<Option<Vec<Detached>>> = const { RefCell::new(None) };
     }
 
     /// One value passed to [`drop_detached`]: its type name and the files it holds.
-    #[cfg(unix)]
     #[derive(Clone)]
     pub(crate) struct Detached {
         pub(crate) name: &'static str,
+        #[cfg_attr(
+            not(unix),
+            allow(dead_code, reason = "read only by the unix spawn tests")
+        )]
         pub(crate) files: Vec<PathBuf>,
     }
 
     /// Records the values this thread passes to [`drop_detached`] until it drops. Thread-local, so
     /// tests running beside this one do not add to it.
-    #[cfg(unix)]
     #[must_use = "recording stops when the guard drops"]
     pub(crate) struct DetachedValues {
         previous: Option<Vec<Detached>>,
         _not_send: PhantomData<*const ()>,
     }
 
-    #[cfg(unix)]
     impl DetachedValues {
         /// Values detached so far, in order.
         pub(crate) fn values(&self) -> Vec<Detached> {
@@ -594,7 +596,6 @@ pub(crate) mod testing {
     }
 
     /// Restores whatever recording was set before, like [`ForcedStop`].
-    #[cfg(unix)]
     impl Drop for DetachedValues {
         fn drop(&mut self) {
             let previous = self.previous.take();
@@ -602,7 +603,6 @@ pub(crate) mod testing {
         }
     }
 
-    #[cfg(unix)]
     pub(crate) fn record_detached() -> DetachedValues {
         let previous = DETACHED.with(|detached| detached.borrow_mut().replace(Vec::new()));
         DetachedValues {
@@ -611,7 +611,6 @@ pub(crate) mod testing {
         }
     }
 
-    #[cfg(unix)]
     pub(super) fn note_detached(name: &'static str, files: &[&Path]) {
         DETACHED.with(|detached| {
             if let Some(values) = detached.borrow_mut().as_mut() {
