@@ -88,7 +88,7 @@ Follow the test patterns from the reference test file read in Step 2. The test s
 
 ### Step 5: Register the setting
 
-Find the `settings.Params` provider in the appropriate `command.go` file(s) for each selected service (from Step 1.7). Add the new setting to the `Settings` map following the existing pattern in that file. The import alias convention and registration format are visible in the existing entries.
+Find the `settings.Params` provider in the file Step 1.7 lists for each selected service. Add the new setting to the `Settings` map following the existing pattern in that file. The import alias convention and registration format are visible in the existing entries. A service whose file has no such provider doesn't register runtime settings this way: tell the user instead of adding one.
 
 ### Step 6: Verify
 
