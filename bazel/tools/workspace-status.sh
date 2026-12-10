@@ -16,7 +16,7 @@ if commit_time=$(git show -s --format=%cI HEAD 2>/dev/null) && [ -n "$commit_tim
   echo "STABLE_VCS_TIME $commit_time"
 fi
 
-if status_out=$(git status --porcelain --untracked-files=no 2>/dev/null); then
+if status_out=$(git status --porcelain --untracked-files=normal 2>/dev/null); then
   if [ -z "$status_out" ]; then
     echo "STABLE_VCS_MODIFIED false"
   else
