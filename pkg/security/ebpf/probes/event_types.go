@@ -185,6 +185,11 @@ func GetNetworkSelectors(hasFentry, hasCgroupSocket, haveIOURing bool) []manager
 	return selectors
 }
 
+// CWSAlwaysOnKey is the GetSelectorsPerEventType key for the hooks that keep CWS's file, mount and
+// credential state current. They're only needed when path resolution is enabled (CWS, or SBOM usage
+// enrichment). Consumers that only use process lifecycle events (CNM, USM, GPU) don't need them.
+const CWSAlwaysOnKey = "*cws"
+
 // GetSelectorsPerEventType returns the list of probes that should be activated for each event
 func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]manager.ProbesSelector {
 	linkIOUringProbes := []manager.ProbesSelector{}
@@ -341,6 +346,9 @@ func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]
 			}},
 			&manager.OneOf{Selectors: ExpandSyscallProbesSelector(SecurityAgentUID, "execve", hasFentry, EntryAndExit)},
 			&manager.BestEffort{Selectors: ExpandSyscallProbesSelector(SecurityAgentUID, "execveat", hasFentry, EntryAndExit)},
+		},
+		// The following probes are only activated when path resolution is enabled (CWS or SBOM usage)
+		CWSAlwaysOnKey: {
 			&manager.BestEffort{Selectors: ExpandSyscallProbesSelector(SecurityAgentUID, "setuid", hasFentry, EntryAndExit)},
 			&manager.BestEffort{Selectors: ExpandSyscallProbesSelector(SecurityAgentUID, "setuid16", hasFentry, EntryAndExit)},
 			&manager.BestEffort{Selectors: ExpandSyscallProbesSelector(SecurityAgentUID, "setgid", hasFentry, EntryAndExit)},
