@@ -562,12 +562,21 @@ instances:
 	testFilePath := path.Join(tempDir, "foo.yaml")
 	assert.NoError(t, os.WriteFile(testFilePath, []byte(testFileContent), 0o660))
 
-	// Init reader with default config, cache is activated with 5mins TTL
-	ResetReader([]string{tempDir})
+	assertCacheTTL := func(expected time.Duration, filledAfter time.Time) {
+		t.Helper()
+		_, expiration, found := reader.cache.GetWithExpiration("configs")
+		require.True(t, found)
+		assert.False(t, expiration.Before(filledAfter.Add(expected)), "expiration %s", expiration)
+		assert.False(t, expiration.After(time.Now().Add(expected)), "expiration %s", expiration)
+	}
 
-	// Remove file, Sleep 2s, cache should give us same result
+	// Init reader with default config, cache is activated with 5mins TTL
+	start := time.Now()
+	ResetReader([]string{tempDir})
+	assertCacheTTL(5*time.Minute, start)
+
+	// Remove file, cache should give us same result
 	assert.NoError(t, os.Remove(testFilePath))
-	time.Sleep(2 * time.Second)
 	configs, errors, err := ReadConfigFiles(GetAll)
 	require.Nil(t, err)
 	require.Equal(t, 1, len(configs))
@@ -576,20 +585,22 @@ instances:
 	// Change config
 	mockConfig := configmock.New(t)
 	mockConfig.SetInTest("autoconf_config_files_poll", true)
-	mockConfig.SetInTest("autoconf_config_files_poll_interval", 2)
+	mockConfig.SetInTest("autoconf_config_files_poll_interval", 11)
 
 	// Write file + reset reader (trigger a read on all files)
 	assert.NoError(t, os.WriteFile(testFilePath, []byte(testFileContent), 0o660))
+	start = time.Now()
 	ResetReader([]string{tempDir})
+	assertCacheTTL(10*time.Second, start)
 	// Verify that we do have the file (hitting the cache)
 	configs, errors, err = ReadConfigFiles(GetAll)
 	require.Nil(t, err)
 	require.Equal(t, 1, len(configs))
 	require.Equal(t, 0, len(errors))
 
-	// Remove file, Sleep 2s, we should read again and have nothing
+	// Remove file, expire the cache, we should read again and have nothing
 	assert.NoError(t, os.Remove(testFilePath))
-	time.Sleep(2 * time.Second)
+	reader.cache.Flush()
 	configs, errors, err = ReadConfigFiles(GetAll)
 	require.Nil(t, err)
 	require.Equal(t, 0, len(configs))
