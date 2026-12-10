@@ -42,8 +42,18 @@ type Stats struct {
 	// movedNodes maps the NodeBase of every node folded by a merge to the
 	// NodeBase that absorbed it, until drained by TakeMovedNodes.
 	movedNodes map[*NodeBase]*NodeBase
+	// tagAdded is set during Insert when an existing node records a new imageTagID.
+	// Since a profile is conceptually (image_name x image_tag), adding a tag to an
+	// existing implementation node counts as adding a node in addedCount.
+	tagAdded bool
 
 	counts map[model.EventType]*statsPerEventType
+}
+
+func (stats *Stats) markTagAdded() {
+	if stats != nil {
+		stats.tagAdded = true
+	}
 }
 
 func (stats *Stats) recordMovedNode(from, to *NodeBase) {

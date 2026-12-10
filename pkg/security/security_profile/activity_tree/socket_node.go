@@ -193,7 +193,9 @@ func (sn *SocketNode) InsertBindEvent(evt *model.BindEvent, event *model.Event, 
 			if imageTagID == 0 || n.HasImageTag(imageTagID) {
 				return false, &n.NodeBase
 			}
-			n.AppendImageTagID(imageTagID, event.ResolveEventTime())
+			if n.AppendImageTagID(imageTagID, event.ResolveEventTime()) && !dryRun {
+				stats.markTagAdded()
+			}
 			return false, &n.NodeBase
 		}
 	}
@@ -238,7 +240,9 @@ func (sn *SocketNode) InsertConnectEvent(evt *model.ConnectEvent, event *model.E
 			if imageTagID == 0 || n.HasImageTag(imageTagID) {
 				return false, &n.NodeBase
 			}
-			n.AppendImageTagID(imageTagID, event.ResolveEventTime())
+			if n.AppendImageTagID(imageTagID, event.ResolveEventTime()) && !dryRun {
+				stats.markTagAdded()
+			}
 			return false, &n.NodeBase
 		}
 	}

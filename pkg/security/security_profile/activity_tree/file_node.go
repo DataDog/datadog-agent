@@ -250,7 +250,9 @@ func (fn *FileNode) InsertFileEvent(fileEvent *model.FileEvent, event *model.Eve
 			currentPath = currentPath[nextParentIndex:]
 			currentRawPath = currentRawPath[nextRawParentIndex:]
 			seenBefore := seenBytes(currentFn.NodeBase)
-			currentFn.AppendImageTagID(imageTagID, event.ResolveEventTime())
+			if currentFn.AppendImageTagID(imageTagID, event.ResolveEventTime()) && !dryRun {
+				stats.markTagAdded()
+			}
 			if stats != nil {
 				stats.SizeBytes += seenBytes(currentFn.NodeBase) - seenBefore
 			}

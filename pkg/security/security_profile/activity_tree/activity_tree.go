@@ -326,7 +326,8 @@ func (at *ActivityTree) AppendChild(node *ProcessNode) {
 }
 
 // AppendImageTagID appends the given image tag
-func (at *ActivityTree) AppendImageTagID(_ uint64, _ time.Time) {
+func (at *ActivityTree) AppendImageTagID(_ uint64, _ time.Time) bool {
+	return false
 }
 
 // GetParent returns nil for the ActivityTree
@@ -600,8 +601,9 @@ func (at *ActivityTree) Insert(event *model.Event, insertMissingProcesses bool, 
 	freshTag := at.GetImageTagID(imageTag) == 0
 	imageTagID := at.GetOrInsertImageTag(imageTag)
 
+	at.Stats.tagAdded = false
 	newEntry, node, activityNodes, err := at.insertEvent(event, false /* !dryRun */, insertMissingProcesses, imageTagID, generationType, resolvers)
-	if newEntry {
+	if newEntry || at.Stats.tagAdded {
 		at.Stats.counts[event.GetEventType()].addedCount[generationType].Inc()
 	}
 
@@ -943,7 +945,7 @@ func (at *ActivityTree) createProcessNode(entry *model.ProcessCacheEntry, imageT
 		return nil, false, err
 	}
 	if quickMatch != nil && !dryRun {
-		quickMatch.applyImageTagOnLineageIfNeeded(imageTagID)
+		quickMatch.applyImageTagOnLineageIfNeeded(imageTagID, at.Stats, generationType)
 	}
 	if quickMatch != nil && len(branchToInsert) == 0 {
 		// we can return immediately, we've found a direct hit from the cookie of the input entry
@@ -995,9 +997,11 @@ func (at *ActivityTree) insertBranch(parent ProcessNodeParent, branchToInsert []
 		}
 
 		// we can safely insert the rest of the branch since they automatically all be new
+		existingParent := parent
 		for j := i; j >= 0; j-- {
 			// create the node
 			matchingNode = NewProcessNode(branchToInsert[j], generationType, r)
+			matchingNode.AppendImageTagID(imageTagID, matchingNode.Process.ExecTime)
 			parent.AppendChild(matchingNode)
 			at.cacheProcessNode(branchToInsert[j], matchingNode)
 
@@ -1009,14 +1013,16 @@ func (at *ActivityTree) insertBranch(parent ProcessNodeParent, branchToInsert []
 			parent = matchingNode
 		}
 
-		// if we reach this point, we can safely return the last inserted entry and indicate that the tree was modified
-		matchingNode.applyImageTagOnLineageIfNeeded(imageTagID)
+		// propagate imageTagID to existing ancestors and count those that did not have it yet
+		if parentPN, ok := existingParent.(*ProcessNode); ok {
+			parentPN.applyImageTagOnLineageIfNeeded(imageTagID, at.Stats, generationType)
+		}
 		return matchingNode, true, nil
 	}
 
 	// if we reach this point, we've successfully found the matching node in the tree without modifying the tree
-	if matchingNode != nil {
-		matchingNode.applyImageTagOnLineageIfNeeded(imageTagID)
+	if matchingNode != nil && !dryRun {
+		matchingNode.applyImageTagOnLineageIfNeeded(imageTagID, at.Stats, generationType)
 	}
 	return matchingNode, newNode, nil
 }

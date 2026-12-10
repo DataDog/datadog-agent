@@ -1386,3 +1386,46 @@ func TestStatsSendStatsEventProcessedTags(t *testing.T) {
 		"tree_type:security_profile,event_type:exec": 2,
 	}, recorder.counts[metrics.MetricActivityDumpEventProcessed])
 }
+
+func TestInsertNewImageTagCountsAsAddedNode(t *testing.T) {
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	now := time.Now()
+	// the process cache entry of the event (lineage included) is what insertion walks
+	event := newExecTestEventWithAncestors([]model.Process{{
+		PIDContext: model.PIDContext{Pid: 100},
+		FileEvent:  model.FileEvent{PathnameStr: "/bin/app"},
+		ExecTime:   now,
+	}})
+	// the validator only accepts the processes of the container "123"
+	event.ProcessCacheEntry.ContainerContext.ContainerID = "123"
+	event.Type = uint32(model.FileOpenEventType)
+	event.Timestamp = now
+	event.Open.File.PathnameStr = "/etc/hosts"
+
+	inserted, _, _, err := tree.Insert(event, true, "v1", Runtime, nil)
+	require.NoError(t, err)
+	assert.True(t, inserted)
+	assert.Equal(t, uint64(1), tree.Stats.counts[model.ExecEventType].addedCount[Runtime].Load())
+	assert.Equal(t, uint64(1), tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load())
+
+	// Same tag: no new node added.
+	inserted, _, _, err = tree.Insert(event, true, "v1", Runtime, nil)
+	require.NoError(t, err)
+	assert.False(t, inserted)
+	assert.Equal(t, uint64(1), tree.Stats.counts[model.ExecEventType].addedCount[Runtime].Load())
+	assert.Equal(t, uint64(1), tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load())
+
+	// Contains (dryRun) with a new tag must not increment addedCount.
+	_, err = tree.Contains(event, true, "v2", Runtime, nil)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(1), tree.Stats.counts[model.ExecEventType].addedCount[Runtime].Load())
+	assert.Equal(t, uint64(1), tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load())
+
+	// New tag on existing nodes: no node is created (newEntry stays false), but the tag added to
+	// the open node and its propagated process lineage is counted.
+	inserted, _, _, err = tree.Insert(event, true, "v2", Runtime, nil)
+	require.NoError(t, err)
+	assert.False(t, inserted)
+	assert.Equal(t, uint64(2), tree.Stats.counts[model.ExecEventType].addedCount[Runtime].Load())
+	assert.Equal(t, uint64(2), tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load())
+}
