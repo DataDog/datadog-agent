@@ -106,7 +106,8 @@ def dd_agent_go_binary(
 
     gotags = gotags or set()
     kwargs["gotags"] = select({
-        "@platforms//os:aix": sorted((COMMON_TAGS | gotags) - LINUX_ONLY_TAGS - AIX_EXCLUDED_TAGS),
+        # Python isn't supported by the Bazel AIX build yet.
+        "@platforms//os:aix": sorted((COMMON_TAGS | gotags) - LINUX_ONLY_TAGS - AIX_EXCLUDED_TAGS - set(["python"])),
         "@platforms//os:macos": sorted((COMMON_TAGS | gotags) - LINUX_ONLY_TAGS - DARWIN_EXCLUDED_TAGS),
         "//packages/agent:linux_fips": sorted(COMMON_TAGS | gotags | FIPS_TAGS),
         "//packages/agent:windows_x86_64_fips": sorted((COMMON_TAGS | gotags | FIPS_TAGS) - LINUX_ONLY_TAGS - WINDOWS_EXCLUDED_TAGS),

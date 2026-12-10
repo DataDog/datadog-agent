@@ -23,10 +23,12 @@ go_library(
         "//pkg/sbom/types",
         "//pkg/util/log",
         "//pkg/util/option",
-        "//pkg/util/trivy",
         "@com_github_datadog_agent_payload_v5//cyclonedx_v1_4",
         "@org_golang_google_protobuf//proto",
     ] + select({
+        "@platforms//os:aix": [],
+        "//conditions:default": ["//pkg/util/trivy"],
+    }) + select({
         "@rules_go//go/platform:aix": [
             "//pkg/sbom/collectors",
         ],
@@ -80,7 +82,7 @@ go_library(
             "@com_github_yusufpapurcu_wmi//:wmi",
         ],
         "//conditions:default": [],
-    }),
+    }),  # keep: trivy doesn't build for AIX
 )
 
 dd_agent_go_test(
