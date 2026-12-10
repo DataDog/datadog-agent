@@ -61,9 +61,6 @@ func newWPManager(t testing.TB) (*ManagerV2, *[]*model.Event) {
 	if m.evictionRuns == nil {
 		m.evictionRuns = atomic.NewUint64(0)
 	}
-	if m.evictionNodesEvicted == nil {
-		m.evictionNodesEvicted = atomic.NewUint64(0)
-	}
 
 	mr, err := mount.NewResolver(nil, nil, mount.ResolverOpts{})
 	require.NoError(t, err)
