@@ -427,6 +427,38 @@ mod startup_stop {
             "a FIFO config must not start a process"
         );
     }
+
+    /// A SIGTERM while a critical process reads its environment file is a clean stop, not a
+    /// critical spawn failure.
+    #[test]
+    fn test_cli_daemon_stop_during_critical_env_file_read_exits_cleanly() {
+        let env = TestEnv::new();
+        let env_file = env.env_root().join("env.fifo");
+        let config = test_helpers::true_config_with(&format!(
+            "auto_start: true\nexit_with_supervisor: true\nenvironment_file: {}\n",
+            env_file.display()
+        ));
+        let env = env.with_config("critical", &config);
+        let fifo = BlockedFifo::new(&env_file, String::new());
+        let mut daemon = start_daemon(&env);
+        fifo.wait_opened(&daemon);
+
+        daemon.send_signal(Signal::SIGTERM);
+        let status = daemon
+            .wait_for_exit(TIMEOUT)
+            .expect("daemon did not exit after SIGTERM");
+        assert_stopped_with(&daemon, status, 0);
+        assert_eq!(
+            daemon.count_log_matches("[critical] spawned"),
+            0,
+            "critical process started after SIGTERM"
+        );
+        assert_eq!(
+            daemon.count_log_matches("critical process failed to start"),
+            0,
+            "a stop is not a start failure"
+        );
+    }
 }
 
 #[cfg(unix)]

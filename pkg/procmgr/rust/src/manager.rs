@@ -127,7 +127,8 @@ impl ProcessManager {
         match proc.spawn(exit_tx.clone()) {
             Ok(()) => Ok(()),
             Err(e) => {
-                // A stop that refused the spawn is not a start failure.
+                // A stop that refused the spawn, or interrupted a bounded read during it, is not a
+                // start failure.
                 if proc.config().exit_with_supervisor && !crate::stop::is_stop_refusal(&e) {
                     warn!("[{}] critical process failed to start", proc.name());
                     self.request_supervisor_exit(proc.name(), SPAWN_FAILURE_EXIT_CODE);
