@@ -18,12 +18,9 @@ import (
 
 // Component is the component type.
 type Component interface {
-	// ScheduleNetworkPathTests returns nil when it did not evaluate the batch (collector
-	// disabled, or the VPC subnet lookup failed). Otherwise it returns one entry per
-	// connection consumed from conns, in the same order, so callers pair them by index.
-	// TestEligible means policy admitted the path; a test may still not run (basic-mode
-	// ranking, full input channel).
-	// connCount only sizes the result (0 when unknown); it never limits what is consumed.
-	ScheduleNetworkPathTests(sourceHostname string, connCount int, conns iter.Seq[npmodel.NetworkPathConnection]) []model.NetworkPath
+	// NetworkPathFor evaluates one CNM connection, schedules a test when policy admits it,
+	// and returns the metadata to stamp on that connection. ok is false when Network Path
+	// did not evaluate it: the collector is disabled, or the VPC subnets are unavailable.
+	NetworkPathFor(sourceHostname string, conn npmodel.NetworkPathConnection) (np model.NetworkPath, ok bool)
 	ScheduleNetflowPathTests(conns iter.Seq[npmodel.NetworkPathConnection])
 }

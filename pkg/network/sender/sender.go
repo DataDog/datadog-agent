@@ -316,40 +316,32 @@ var networkProtocolToModel = map[network.ConnectionType]model.ConnectionType{
 	network.UDP: model.ConnectionType_udp,
 }
 
-func (d *directSender) networkPathConnections(conns *network.Connections) iter.Seq[npmodel.NetworkPathConnection] {
-	return func(yield func(npmodel.NetworkPathConnection) bool) {
-		for i := range conns.Conns {
-			conn := &conns.Conns[i]
-			src := netip.AddrPortFrom(conn.Source.Addr, conn.SPort)
-			dest := netip.AddrPortFrom(conn.Dest.Addr, conn.DPort)
-			transDest := dest
-			if conn.IPTranslation != nil && conn.IPTranslation.ReplDstIP.IsValid() {
-				transDest = netip.AddrPortFrom(conn.IPTranslation.ReplDstIP.Addr, conn.DPort)
-			}
+func (d *directSender) networkPathConnection(conn *network.ConnectionStats, conns *network.Connections) npmodel.NetworkPathConnection {
+	src := netip.AddrPortFrom(conn.Source.Addr, conn.SPort)
+	dest := netip.AddrPortFrom(conn.Dest.Addr, conn.DPort)
+	transDest := dest
+	if conn.IPTranslation != nil && conn.IPTranslation.ReplDstIP.IsValid() {
+		transDest = netip.AddrPortFrom(conn.IPTranslation.ReplDstIP.Addr, conn.DPort)
+	}
 
-			srcContainerID := ""
-			if conn.ContainerID.Source != nil {
-				srcContainerID, _ = conn.ContainerID.Source.Get().(string)
-			}
+	srcContainerID := ""
+	if conn.ContainerID.Source != nil {
+		srcContainerID, _ = conn.ContainerID.Source.Get().(string)
+	}
 
-			npc := npmodel.NetworkPathConnection{
-				Source:            src,
-				Dest:              dest,
-				TranslatedDest:    transDest,
-				SourceContainerID: srcContainerID,
-				Type:              networkProtocolToModel[conn.Type],
-				Direction:         formatDirection(conn.Direction),
-				Family:            formatFamily(conn.Family),
-				Domain:            getDNSNameForIP(conns, conn.Dest),
-				IntraHost:         conn.IntraHost,
-				SystemProbeConn:   conn.Pid == d.sysProbePID,
-				SentBytes:         conn.Last.SentBytes,
-				RecvBytes:         conn.Last.RecvBytes,
-			}
-			if !yield(npc) {
-				return
-			}
-		}
+	return npmodel.NetworkPathConnection{
+		Source:            src,
+		Dest:              dest,
+		TranslatedDest:    transDest,
+		SourceContainerID: srcContainerID,
+		Type:              networkProtocolToModel[conn.Type],
+		Direction:         formatDirection(conn.Direction),
+		Family:            formatFamily(conn.Family),
+		Domain:            getDNSNameForIP(conns, conn.Dest),
+		IntraHost:         conn.IntraHost,
+		SystemProbeConn:   conn.Pid == d.sysProbePID,
+		SentBytes:         conn.Last.SentBytes,
+		RecvBytes:         conn.Last.RecvBytes,
 	}
 }
 
@@ -378,7 +370,7 @@ func (d *directSender) collect() {
 
 	allBatches := result{payloads: make([]payload, 0, d.batchCount(conns))}
 	messageIndex := 0
-	for body := range d.encode(conns, groupID) {
+	for body := range d.batches(conns, groupID) {
 		extraHeaders := d.staticHeaders.Clone()
 		extraHeaders.Set(headers.TimestampHeader, strconv.Itoa(int(start.Unix())))
 		requestID := d.getRequestID(start, messageIndex)
@@ -401,14 +393,6 @@ func (d *directSender) collect() {
 	senderTelemetry.queueBytes.Set(float64(d.resultsQueue.Weight()))
 }
 
-// encode sorts conns, schedules their Network Path tests and returns the payloads.
-// networkPaths pairs with conns.Conns by index, so nothing may reorder conns in between.
-func (d *directSender) encode(conns *network.Connections, groupID int32) iter.Seq[[]byte] {
-	sortConnections(conns.Conns)
-	networkPaths := d.npCollector.ScheduleNetworkPathTests(d.networkPathSource(), len(conns.Conns), d.networkPathConnections(conns))
-	return d.batches(conns, groupID, networkPaths)
-}
-
 // networkPathSource returns the identity the correlation key is derived from: the hostname, or on
 // ECS Fargate, where there is none, the task ARN. It is empty until the tagger has the task.
 func (d *directSender) networkPathSource() string {
@@ -422,9 +406,9 @@ func (d *directSender) networkPathSource() string {
 	return ""
 }
 
-// batches encodes conns, already sorted by the caller, into payloads. networkPaths, when non-nil,
-// pairs with conns.Conns by index, so conns must not be reordered after it was computed.
-func (d *directSender) batches(conns *network.Connections, groupID int32, networkPaths []model.NetworkPath) iter.Seq[[]byte] {
+// batches sorts conns and encodes them into payloads. Ranging the returned sequence
+// schedules a Network Path test per connection, so range it exactly once and to completion.
+func (d *directSender) batches(conns *network.Connections, groupID int32) iter.Seq[[]byte] {
 	messageIndex := 0
 	numBatches := d.batchCount(conns)
 	dnsEncoder := model.NewV2DNSEncoder()
@@ -470,9 +454,13 @@ func (d *directSender) batches(conns *network.Connections, groupID int32, networ
 		Listeners:  listeners,
 	}
 
+	// Sort connections by remote IP/PID for more efficient resolution
+	sortConnections(conns.Conns)
+
 	builder := model.NewCollectorConnectionsBuilder(io.Discard)
 	// the same for every chunk of the group
 	hostTags := d.hostTags()
+	networkPathSource := d.networkPathSource()
 	tagCache := newChunkTagCache()
 
 	return func(yield func([]byte) bool) {
@@ -484,7 +472,6 @@ func (d *directSender) batches(conns *network.Connections, groupID int32, networ
 		defer d.resolver.removeDeadTagContainers()
 		defer d.trimCompressScratch()
 
-		connIndex := 0
 		for connsChunk := range slices.Chunk(conns.Conns, d.maxConnsPerMessage) {
 			d.rawBuf.Reset()
 			builder.Reset(&d.rawBuf)
@@ -508,13 +495,9 @@ func (d *directSender) batches(conns *network.Connections, groupID int32, networ
 
 			for i := range connsChunk {
 				nc := &connsChunk[i]
-				var networkPath *model.NetworkPath
-				if connIndex < len(networkPaths) {
-					networkPath = &networkPaths[connIndex]
-				}
-				connIndex++
+				networkPath, networkPathEvaluated := d.npCollector.NetworkPathFor(networkPathSource, d.networkPathConnection(nc, conns))
 				builder.AddConnections(func(builder *model.ConnectionBuilder) {
-					d.encodeConnection(builder, nc, conns, routeSet, resolvConfSet, networkPath)
+					d.encodeConnection(builder, nc, conns, routeSet, resolvConfSet, networkPath, networkPathEvaluated)
 					d.addContainerTags(builder, nc.ContainerID.Source, tagsEncoder, tagCache)
 					d.addRemoteServiceTags(builder, nc, remoteServiceResolver, tagsEncoder)
 					d.addTags(builder, nc, tagsSet, usmEncoders, connectionsTagsEncoder, tagCache)

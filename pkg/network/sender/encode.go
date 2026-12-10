@@ -27,9 +27,10 @@ func (d *directSender) encodeConnection(
 	conns *network.Connections,
 	routeSet *indexedset.IndexedSet[network.Via],
 	resolvConfSet *indexedset.IndexedSet[network.ResolvConf],
-	networkPath *model.NetworkPath,
+	networkPath model.NetworkPath,
+	networkPathEvaluated bool,
 ) {
-	if networkPath != nil {
+	if networkPathEvaluated {
 		builder.SetNetworkPath(func(w *model.NetworkPathBuilder) {
 			w.SetTestEligible(networkPath.TestEligible)
 			if networkPath.TestEligible {

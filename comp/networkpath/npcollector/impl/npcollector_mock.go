@@ -17,8 +17,8 @@ import (
 
 type npCollectorMock struct{}
 
-func (s *npCollectorMock) ScheduleNetworkPathTests(_sourceHostname string, _connCount int, _conns iter.Seq[npmodel.NetworkPathConnection]) []model.NetworkPath {
-	return nil
+func (s *npCollectorMock) NetworkPathFor(_sourceHostname string, _conn npmodel.NetworkPathConnection) (model.NetworkPath, bool) {
+	return model.NetworkPath{}, false
 }
 
 func (s *npCollectorMock) ScheduleNetflowPathTests(_conns iter.Seq[npmodel.NetworkPathConnection]) {}
