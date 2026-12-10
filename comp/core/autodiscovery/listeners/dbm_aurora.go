@@ -27,6 +27,7 @@ type DBMAuroraListener struct {
 	sync.RWMutex
 	newService   chan<- Service
 	delService   chan<- Service
+	updService   chan<- ServiceUpdate
 	stop         chan bool
 	done         chan struct{}
 	services     map[string]Service
@@ -80,10 +81,11 @@ func newDBMAuroraListener(config aws.Config, awsClient aws.RdsClient, ticks <-ch
 }
 
 // Listen listens for new and deleted aurora endpoints
-func (l *DBMAuroraListener) Listen(newSvc, delSvc chan<- Service) {
+func (l *DBMAuroraListener) Listen(newSvc, delSvc chan<- Service, updSvc chan<- ServiceUpdate) {
 	l.newService = newSvc
 	l.delService = delSvc
 	l.done = make(chan struct{})
+	l.updService = updSvc
 	go l.run()
 }
 
@@ -155,14 +157,12 @@ func (l *DBMAuroraListener) createService(entityID, clusterID string, instance a
 			return
 		}
 		log.Debugf("aurora service %v already exists but is not equal to the new service", svc)
-		// If the cached service is not equal to the new service then metadata has changed
-		// Delete the cached service first and then send the updated one to the newSvc channel.
+		l.services[entityID] = svc
 		select {
-		case l.delService <- existing:
+		case l.updService <- ServiceUpdate{Old: existing, New: svc}:
 		case <-l.stop:
-			return
 		}
-		delete(l.services, entityID)
+		return
 	}
 	log.Debugf("adding aurora service %v", svc)
 	l.services[entityID] = svc

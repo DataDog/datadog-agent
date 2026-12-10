@@ -71,7 +71,7 @@ build do
     'PATH' => ["#{gopath.to_path}/bin", env['PATH']].join(File::PATH_SEPARATOR),
   }
   unless windows_target?
-    env['CGO_CFLAGS'] = "-O2 -I. -I#{install_dir}/embedded/include"
+    env['CGO_CFLAGS'] = "-O2 -fstack-protector -I. -I#{install_dir}/embedded/include"
     env['CGO_LDFLAGS'] = "-L#{install_dir}/embedded/lib"
   end
 

@@ -28,6 +28,7 @@ go_library(
         "//comp/def",
         "//pkg/config/env",
         "//pkg/errors",
+        "//pkg/redact",
         "//pkg/status/health",
         "//pkg/util/common",
         "//pkg/util/fxutil",
@@ -35,6 +36,7 @@ go_library(
         "//pkg/util/kubernetes/kueue",
         "//pkg/util/log",
         "//pkg/util/retry",
+        "//pkg/util/scrubber",
         "@com_github_cenkalti_backoff_v7//:backoff",
     ],
 )
@@ -60,6 +62,7 @@ dd_agent_go_test(
         "//pkg/errors",
         "//pkg/languagedetection/languagemodels",
         "//pkg/util/kubernetes",
+        "@com_github_opencontainers_image_spec//specs-go/v1:specs-go",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@io_k8s_apimachinery//pkg/runtime/schema",

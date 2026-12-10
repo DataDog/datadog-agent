@@ -42,6 +42,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/sk"
 	ssluprobes "github.com/DataDog/datadog-agent/pkg/network/tracer/connection/ssl-uprobes"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/util"
+	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	ddslices "github.com/DataDog/datadog-agent/pkg/util/slices"
 	ddsync "github.com/DataDog/datadog-agent/pkg/util/sync"
@@ -56,6 +57,7 @@ var tlsTagsMapTTL = 3 * time.Minute.Nanoseconds()
 
 var (
 	// these primarily exist for mocking out in tests
+	skTracerLoader     = sk.LoadTracer
 	fentryTracerLoader = fentry.LoadTracer
 	kprobeTracerLoader = kprobe.LoadTracer
 )
@@ -159,6 +161,48 @@ type ebpfTracer struct {
 	socketDumpIter         *manager.Probe
 	initialSocketIter      *manager.Probe
 	initialPortBindingIter *manager.Probe
+}
+
+// loadSKOrFallbackTracer loads the SK tracer, falling back to the fentry or kprobe tracer when
+// it is disabled or unsupported on this kernel. sk.ErrorDisabled means the tracer is off;
+// sk.ErrorUnsupported is a known kernel limitation (e.g. an inet_csk_accept signature with no
+// matching fexit variant), not a load error, so it falls back logged at info, same as fentry.
+// Any other SK load failure is returned as a hard error, so an unexpected failure doesn't leave
+// a silently degraded tracer.
+func loadSKOrFallbackTracer(config *config.Config, mgrOptions manager.Options, connCloseEventHandler *perf.EventHandler, opts options) (*ddebpf.Manager, func(), TracerType, error) {
+	mgrOptions.MapSpecEditors[probes.PortBindingsMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
+	mgrOptions.MapSpecEditors[probes.UDPPortBindingsMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
+
+	m, closeTracerFn, err := skTracerLoader(config, mgrOptions, connCloseEventHandler)
+	if err == nil {
+		log.Info("sk tracer loaded successfully")
+		return m, closeTracerFn, TracerTypeSK, nil
+	}
+	if errors.Is(err, sk.ErrorUnsupported) {
+		log.Infof("sk network tracer unavailable, falling back to the fentry or kprobe tracer: %s", err)
+	} else if !errors.Is(err, sk.ErrorDisabled) {
+		return nil, nil, 0, fmt.Errorf("sk tracer failed to load: %w", err)
+	}
+
+	// the fallback tracers keep their connection state in maps, unlike the SK tracer
+	mgrOptions.MapSpecEditors[probes.ConnMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
+	mgrOptions.MapSpecEditors[probes.TCPStatsMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
+	mgrOptions.MapSpecEditors[probes.TCPRetransmitsMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
+	mgrOptions.MapSpecEditors[probes.TCPEventStatsMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
+	mgrOptions.MapSpecEditors[probes.ConnectionProtocolMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
+	mgrOptions.MapSpecEditors[probes.EnhancedTLSTagsMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
+	mgrOptions.MapSpecEditors[probes.ConnectionTupleToSocketSKBConnMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
+	mgrOptions.MapSpecEditors[probes.TCPOngoingConnectPid] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
+	mgrOptions.MapSpecEditors[probes.TCPRecvMsgArgsMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections / 32, EditorFlag: manager.EditMaxEntries}
+	setNATLookupMode(&mgrOptions, natLookupSKBCache)
+	if opts.conntrackNATMap != nil {
+		shareConntrackNATMap(&mgrOptions, opts.conntrackNATMap)
+	}
+	m, closeTracerFn, tracerType, err := loadFentryOrKprobeTracer(config, mgrOptions, connCloseEventHandler)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	return m, closeTracerFn, tracerType, nil
 }
 
 // loadFentryOrKprobeTracer attempts to load the fentry tracer, falling back to the kprobe
@@ -317,37 +361,12 @@ func newEbpfTracer(config *config.Config, _ telemetryComponent.Component, opts o
 	}
 
 	var m *ddebpf.Manager
-	var tracerType = TracerTypeSK
+	var tracerType TracerType
 	var closeTracerFn func()
 
-	mgrOptions.MapSpecEditors[probes.PortBindingsMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
-	mgrOptions.MapSpecEditors[probes.UDPPortBindingsMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
-
-	m, closeTracerFn, err = sk.LoadTracer(config, mgrOptions, connCloseEventHandler)
-	if err == nil {
-		log.Info("sk tracer loaded successfully")
-	} else if !errors.Is(err, sk.ErrorDisabled) {
-		return nil, fmt.Errorf("sk tracer failed to load: %w", err)
-	}
-
+	m, closeTracerFn, tracerType, err = loadSKOrFallbackTracer(config, mgrOptions, connCloseEventHandler, opts)
 	if err != nil {
-		mgrOptions.MapSpecEditors[probes.ConnMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
-		mgrOptions.MapSpecEditors[probes.TCPStatsMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
-		mgrOptions.MapSpecEditors[probes.TCPRetransmitsMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
-		mgrOptions.MapSpecEditors[probes.TCPEventStatsMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
-		mgrOptions.MapSpecEditors[probes.ConnectionProtocolMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
-		mgrOptions.MapSpecEditors[probes.EnhancedTLSTagsMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
-		mgrOptions.MapSpecEditors[probes.ConnectionTupleToSocketSKBConnMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
-		mgrOptions.MapSpecEditors[probes.TCPOngoingConnectPid] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections, EditorFlag: manager.EditMaxEntries}
-		mgrOptions.MapSpecEditors[probes.TCPRecvMsgArgsMap] = manager.MapSpecEditor{MaxEntries: config.MaxTrackedConnections / 32, EditorFlag: manager.EditMaxEntries}
-		setNATLookupMode(&mgrOptions, natLookupSKBCache)
-		if opts.conntrackNATMap != nil {
-			shareConntrackNATMap(&mgrOptions, opts.conntrackNATMap)
-		}
-		m, closeTracerFn, tracerType, err = loadFentryOrKprobeTracer(config, mgrOptions, connCloseEventHandler)
-		if err != nil {
-			return nil, err
-		}
+		return nil, err
 	}
 	m.DumpHandler = dumpMapsHandler
 	ddebpf.AddNameMappings(m.Manager, "npm_tracer")
@@ -1031,7 +1050,9 @@ func (t *ebpfTracer) initializePortBindingMaps() error {
 		return nil
 	}
 
-	tcpPorts, err := network.ReadListeningPorts(t.config.ProcRoot, network.TCP, t.config.CollectTCPv6Conns)
+	// Read tcp6 whenever the host has IPv6: dual-stack listeners accept IPv4 connections,
+	// which are tracked even when TCPv6 collection is off
+	tcpPorts, err := network.ReadListeningPorts(t.config.ProcRoot, network.TCP, t.config.CollectTCPv6Conns || kernel.IsIPv6Enabled())
 	if err != nil {
 		return fmt.Errorf("failed to read initial TCP pid->port mapping: %s", err)
 	}
