@@ -127,6 +127,10 @@ func (s *delegatedAuthDualShippingSuite) TestResolvedCredentialShipsLogs() {
 		providerConfig = "  provider: oidc\n  oidc:\n    token_file: " + delegatedTokenFile + "\n"
 		wantAPIKey = "dela-e2e-oidc-api-key"
 	}
+	pathPrefixConfig := ""
+	if pathPrefix := strings.TrimRight(fakeIntakeURL.Path, "/"); pathPrefix != "" {
+		pathPrefixConfig = fmt.Sprintf("      path_prefix: %s\n", pathPrefix)
+	}
 	config := fmt.Sprintf(`skip_ssl_validation: true
 delegated_auth:
   startup_timeout_secs: 30
@@ -137,9 +141,9 @@ delegated_auth:
     - api_key: "%s"
       host: %s
       port: %s
-      use_ssl: %t
+%s      use_ssl: %t
       use_compression: false
-`, providerConfig, directive, delegatedLogsHost, port, useSSL)
+`, providerConfig, directive, delegatedLogsHost, port, pathPrefixConfig, useSSL)
 	s.UpdateEnv(delegatedAuthProvisioner(config))
 	require.NoError(t, s.Env().FakeIntake.Client().FlushServerAndResetAggregators())
 
