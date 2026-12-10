@@ -271,6 +271,8 @@ func TestWorkerStopRequeuesCanceledInflightHTTPTransactionOnce(t *testing.T) {
 		requeue := make(chan transaction.Transaction, 2)
 
 		mockConfig := mock.New(t)
+		// Covers the cancel-on-stop path; the default is now to wait for in-flight requests.
+		mockConfig.SetInTest("forwarder_stop_wait_for_inflight", false)
 		log := logmock.New(t)
 		secrets := secretsmock.New(t)
 		concurrency := newTestConcurrencyDomain(1, 1)
