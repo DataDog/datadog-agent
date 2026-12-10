@@ -267,6 +267,58 @@ func TestFilterOpenBasenameSuffixApprover(t *testing.T) {
 	}
 }
 
+func TestFilterOpenExtensionApprover(t *testing.T) {
+	SkipIfNotAvailable(t)
+
+	// without the leading dot, which the rule comparison adds
+	rule := &rules.RuleDefinition{
+		ID:         "test_rule",
+		Expression: `open.file.extension == "yaml"`,
+	}
+
+	test, err := newTestModule(t, nil, []*rules.RuleDefinition{rule}, withDynamicOpts(dynamicTestOpts{disableBundledRules: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer test.CloseTest()
+
+	var fd1, fd2 int
+	var testFile1, testFile2 string
+
+	testFile1, _, err = test.Path("test-oea-1.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(testFile1)
+
+	if err := waitForOpenProbeEvent(test, func() error {
+		fd1, err = openTestFile(test, testFile1, syscall.O_CREAT)
+		if err != nil {
+			return err
+		}
+		return syscall.Close(fd1)
+	}, testFile1); err != nil {
+		t.Fatal(err)
+	}
+
+	testFile2, _, err = test.Path("test-oea-2.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(testFile2)
+
+	err = waitForOpenProbeEvent(test, func() error {
+		fd2, err = openTestFile(test, testFile2, syscall.O_CREAT)
+		if err != nil {
+			return err
+		}
+		return syscall.Close(fd2)
+	}, testFile2)
+	if _, ok := err.(ErrTimeout); !ok {
+		t.Fatalf("shouldn't get an event: %v", err)
+	}
+}
+
 func TestFilterOpenParentBasenameApprover(t *testing.T) {
 	SkipIfNotAvailable(t)
 
@@ -745,11 +797,11 @@ func TestFilterSavedByWorkloadProfileSampler(t *testing.T) {
 		},
 		{
 			ID:         "test_rule_sampler_bind",
-			Expression: `bind.addr.family == AF_INET6`,
+			Expression: `bind.addr.port == 4241`,
 		},
 		{
 			ID:         "test_rule_sampler_connect",
-			Expression: `connect.addr.family == AF_INET6`,
+			Expression: `connect.addr.port == 4241`,
 		},
 	}
 	test, err := newTestModule(t, nil, ruleDefs)
@@ -990,6 +1042,144 @@ func TestFilterOpenGrandParentDiscarder(t *testing.T) {
 	SkipIfNotAvailable(t)
 
 	testFilterOpenParentDiscarder(t, "grandparent", "parent")
+}
+
+func testFilterDiscarderApplied(t *testing.T, test *testModule, eventType model.EventType, testFile string, action func() error) {
+	pathField := eventType.String() + ".file.path"
+
+	if err := test.GetEventDiscarder(t, action, func(event eval.Event, _ eval.Field, discarderEventType eval.EventType) bool {
+		if event == nil || discarderEventType != eventType.String() {
+			return false
+		}
+		v, _ := event.GetFieldValue(pathField)
+		return v == testFile
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// a reused inode ignores new discarders for probe.DiscardRetention after an unlink, and user space pushes them again on each event
+	assert.Eventually(t, func() bool {
+		_, discarded := waitForProbeEvent(test, action, eventType, eventKeyValueFilter{key: pathField, value: testFile}).(ErrTimeout)
+		return discarded
+	}, probe.DiscardRetention+2*getEventTimeout, time.Second, "shouldn't get an event")
+}
+
+// TestFilterDiscarderBeforeApproval checks that the kernel applies the discarders of the event types whose path is
+// resolved before their approvers run, or that have no approver.
+func TestFilterDiscarderBeforeApproval(t *testing.T) {
+	SkipIfNotAvailable(t)
+
+	ruleDefs := []*rules.RuleDefinition{
+		{
+			ID:         "test_rule_setxattr",
+			Expression: `setxattr.file.path == "{{.Root}}/test-dba-match"`,
+		},
+		{
+			ID:         "test_rule_removexattr",
+			Expression: `removexattr.file.path == "{{.Root}}/test-dba-match"`,
+		},
+		{
+			// neither a basename nor a parent basename approver, so that the events below reach user space through the flags approvers
+			ID:         "test_rule_mmap",
+			Expression: `mmap.file.path =~ "/**/*-no-approver-*" && mmap.flags & MAP_POPULATE > 0`,
+		},
+		{
+			ID:         "test_rule_splice",
+			Expression: `splice.file.path =~ "/**/*-no-approver-*" && splice.pipe_entry_flag & PIPE_BUF_FLAG_CAN_MERGE > 0`,
+		},
+	}
+
+	// tmpfs only supports user xattrs on recent kernels
+	testDrive, err := newTestDrive(t, "xfs", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testDrive.Close()
+
+	test, err := newTestModule(t, nil, ruleDefs, withDynamicOpts(dynamicTestOpts{testDir: testDrive.Root(), disableBundledRules: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer test.CloseTest()
+
+	// files are kept until the drive is released, so that no inode gets reused, and retained, during the test
+	createTestFile := func(t *testing.T, name string, content []byte) string {
+		testFile, _, err := test.Path(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(testFile, content, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return testFile
+	}
+
+	t.Run("setxattr", func(t *testing.T) {
+		testFile := createTestFile(t, "test-dba-setxattr", nil)
+
+		testFilterDiscarderApplied(t, test, model.FileSetXAttrEventType, testFile, func() error {
+			return unix.Setxattr(testFile, "user.test_xattr", []byte("value"), 0)
+		})
+	})
+
+	t.Run("removexattr", func(t *testing.T) {
+		testFile := createTestFile(t, "test-dba-removexattr", nil)
+
+		testFilterDiscarderApplied(t, test, model.FileRemoveXAttrEventType, testFile, func() error {
+			if err := unix.Setxattr(testFile, "user.test_xattr", []byte("value"), 0); err != nil {
+				return err
+			}
+			return unix.Removexattr(testFile, "user.test_xattr")
+		})
+	})
+
+	t.Run("mmap", func(t *testing.T) {
+		testFile := createTestFile(t, "test-dba-mmap", make([]byte, os.Getpagesize()))
+
+		testFilterDiscarderApplied(t, test, model.MMapEventType, testFile, func() error {
+			f, err := os.Open(testFile)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+
+			data, err := unix.Mmap(int(f.Fd()), 0, os.Getpagesize(), unix.PROT_READ, unix.MAP_SHARED|unix.MAP_POPULATE)
+			if err != nil {
+				return err
+			}
+			return unix.Munmap(data)
+		})
+	})
+
+	t.Run("splice", func(t *testing.T) {
+		checkKernelCompatibility(t, "PIPE_BUF_FLAG_CAN_MERGE needs Linux 5.8", func(kv *kernel.Version) bool {
+			return kv.Code < kernel.Kernel5_8
+		})
+
+		testFile := createTestFile(t, "test-dba-splice", []byte("splice me\n"))
+
+		testFilterDiscarderApplied(t, test, model.SpliceEventType, testFile, func() error {
+			fd, err := unix.Open(testFile, unix.O_RDONLY, 0)
+			if err != nil {
+				return err
+			}
+			defer unix.Close(fd)
+
+			var p [2]int
+			if err := unix.Pipe(p[:]); err != nil {
+				return err
+			}
+			defer unix.Close(p[0])
+			defer unix.Close(p[1])
+
+			// the buffer of a pipe write can merge, which is what the entry flag approver matches
+			if _, err := unix.Write(p[1], []byte{0}); err != nil {
+				return err
+			}
+			_, err = unix.Splice(fd, nil, p[1], nil, 10, 0)
+			return err
+		})
+	})
 }
 
 func runAUIDTest(t *testing.T, test *testModule, goSyscallTester string, eventType model.EventType, field eval.Field, path string, auidOK, auidKO string) {
@@ -1320,6 +1510,87 @@ func TestFilterOpenAUIDDiscarderApproverOnly(t *testing.T) {
 		return open("/tmp/test-auid-other")
 	}, func(event *model.Event, _ *rules.Rule) {
 		assertFieldEqual(t, event, "open.file.path", "/tmp/test-auid-other")
+	}, "test_rule_auid")
+}
+
+// TestFilterOpenAUIDApproverOverBasename checks that an open approved both by a basename and by an auid approver
+// bypasses the leaf discarder of its file, which is discovered without the approver-only rule.
+func TestFilterOpenAUIDApproverOverBasename(t *testing.T) {
+	SkipIfNotAvailable(t)
+
+	// skip test that are about to be run on docker (to avoid trying spawning docker in docker)
+	if testEnvironment == DockerEnvironment {
+		t.Skip("Skip test spawning docker containers on docker")
+	}
+	if _, err := whichNonFatal("docker"); err != nil {
+		t.Skip("Skip test where docker is unavailable")
+	}
+
+	checkKernelCompatibility(t, "broken containerd support on Suse 12", func(kv *kernel.Version) bool {
+		return kv.IsSuse12Kernel()
+	})
+
+	ruleDefs := []*rules.RuleDefinition{
+		{
+			ID:         "test_rule_auid",
+			Expression: `open.file.path != "/tmp/test-auid-never" && process.auid == 1012`,
+		},
+		{
+			ID:         "test_rule_basename",
+			Expression: `open.file.path == "{{.Root}}/other/test-auid-basename"`,
+		},
+	}
+
+	test, err := newTestModule(t, nil, ruleDefs, withDynamicOpts(dynamicTestOpts{disableBundledRules: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer test.CloseTest()
+
+	goSyscallTester, err := loadSyscallTester(t, test, "syscall_go_tester")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// the test root is bind mounted in the container: the discarder and the opens have to be on the same mount
+	testFile, _, err := test.Path("test-auid-basename")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(testFile, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(testFile)
+
+	cmdWrapper, err := test.StartADocker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cmdWrapper.stop()
+
+	// an open approved by the basename, matching no rule: the leaf discarder of the file is discovered on it
+	if err := test.GetEventDiscarder(t, func() error {
+		return cmdWrapper.Command("cat", []string{testFile}, []string{}).Run()
+	}, func(event eval.Event, field eval.Field, eventType eval.EventType) bool {
+		if event == nil || eventType != "open" || field != "open.file.path" {
+			return false
+		}
+		v, _ := event.GetFieldValue("open.file.path")
+		return v == testFile
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	test.WaitSignalFromRule(t, func() error {
+		args := []string{
+			"-login-uid-test",
+			"-login-uid-event-type", "open",
+			"-login-uid-path", testFile,
+			"-login-uid-value", "1012",
+		}
+		return cmdWrapper.Command(goSyscallTester, args, []string{}).Run()
+	}, func(event *model.Event, _ *rules.Rule) {
+		assertFieldEqual(t, event, "open.file.path", testFile)
 	}, "test_rule_auid")
 }
 
@@ -2033,8 +2304,24 @@ func TestFilterConnectAddrFamily(t *testing.T) {
 
 	go listener.Accept()
 
-	err = test.GetProbeEvent(func() error {
+	test.WaitSignalFromRule(t, func() error {
 		return runSyscallTesterFunc(
+			context.Background(),
+			t,
+			syscallTester,
+			"connect",
+			"AF_INET",
+			"any",
+			"udp",
+			"4241",
+		)
+	}, func(event *model.Event, rule *rules.Rule) {
+		assertTriggeredRule(t, rule, "test_connect")
+		assert.False(t, event.IsSavedByActivityDumps(), "matching connect should be approved by port approver, not sampler")
+	}, "test_connect")
+
+	err = test.GetProbeEvent(func() error {
+		if err := runSyscallTesterFunc(
 			context.Background(),
 			t,
 			syscallTester,
@@ -2043,8 +2330,24 @@ func TestFilterConnectAddrFamily(t *testing.T) {
 			socketPath,
 			"tcp",
 			"4241",
+		); err != nil {
+			return err
+		}
+		return runSyscallTesterFunc(
+			context.Background(),
+			t,
+			syscallTester,
+			"connect",
+			"AF_INET",
+			"any",
+			"udp",
+			"4242",
 		)
 	}, func(event *model.Event) bool {
+		if event.IsSavedByActivityDumps() {
+			return false
+		}
+
 		addressFamilyIntf, err := event.GetFieldValue("connect.addr.family")
 		if !assert.NoError(t, err) {
 			return false
@@ -2054,6 +2357,16 @@ func TestFilterConnectAddrFamily(t *testing.T) {
 			return false
 		}
 		assert.Containsf(t, []int{unix.AF_INET, unix.AF_INET6}, addressFamily, "should not get a connect event with address family other than AF_INET or AF_INET6")
+
+		portIntf, err := event.GetFieldValue("connect.addr.port")
+		if !assert.NoError(t, err) {
+			return false
+		}
+		port, ok := portIntf.(int)
+		if !assert.True(t, ok) {
+			return false
+		}
+		assert.Equalf(t, 4241, port, "should not get a connect event with port other than 4241")
 		return false
 	}, 2*time.Second, model.ConnectEventType)
 	if err != nil {
@@ -2084,15 +2397,47 @@ func TestFilterBindAddrFamily(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = test.GetProbeEvent(func() error {
+	test.WaitSignalFromRule(t, func() error {
 		return runSyscallTesterFunc(
 			context.Background(),
 			t,
 			syscallTester,
 			"bind",
+			"AF_INET",
+			"any",
+			"tcp",
+			"4241",
+		)
+	}, func(event *model.Event, rule *rules.Rule) {
+		assertTriggeredRule(t, rule, "test_bind")
+		assert.False(t, event.IsSavedByActivityDumps(), "matching bind should be approved by port approver, not sampler")
+	}, "test_bind")
+
+	err = test.GetProbeEvent(func() error {
+		if err := runSyscallTesterFunc(
+			context.Background(),
+			t,
+			syscallTester,
+			"bind",
 			"AF_UNIX",
+		); err != nil {
+			return err
+		}
+		return runSyscallTesterFunc(
+			context.Background(),
+			t,
+			syscallTester,
+			"bind",
+			"AF_INET",
+			"any",
+			"tcp",
+			"4242",
 		)
 	}, func(event *model.Event) bool {
+		if event.IsSavedByActivityDumps() {
+			return false
+		}
+
 		addressFamilyIntf, err := event.GetFieldValue("bind.addr.family")
 		if !assert.NoError(t, err) {
 			return false
@@ -2102,6 +2447,16 @@ func TestFilterBindAddrFamily(t *testing.T) {
 			return false
 		}
 		assert.Containsf(t, []int{unix.AF_INET, unix.AF_INET6}, addressFamily, "should not get a bind event with address family other than AF_INET or AF_INET6")
+
+		portIntf, err := event.GetFieldValue("bind.addr.port")
+		if !assert.NoError(t, err) {
+			return false
+		}
+		port, ok := portIntf.(int)
+		if !assert.True(t, ok) {
+			return false
+		}
+		assert.Equalf(t, 4241, port, "should not get a bind event with port other than 4241")
 		return false
 	}, 2*time.Second, model.BindEventType)
 	if err != nil {

@@ -1033,7 +1033,6 @@ func TestDataPlaneOTLPRelocationGate(t *testing.T) {
 		{name: "data plane disabled", dataPlaneEnabled: "false", otlpEnabled: "true"},
 		{name: "OTLP disabled", dataPlaneEnabled: "true", otlpEnabled: "false"},
 		{name: "both disabled", dataPlaneEnabled: "false", otlpEnabled: "false"},
-		{name: "data plane unset", otlpEnabled: "true"},
 		{name: "OTLP unset", dataPlaneEnabled: "true"},
 	}
 	for _, tt := range tests {

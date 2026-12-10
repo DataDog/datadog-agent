@@ -7,6 +7,7 @@ package scrubber
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -298,4 +299,79 @@ func TestComplexYAMLStructureWithByteScrubber(t *testing.T) {
 
 	assert.Equal(t, `instances:
 - password: "********"`, string(result))
+}
+
+func TestScrubDataObjNestedMixedMaps(t *testing.T) {
+	s := NewWithDefaults()
+	secret := "0123456789abcdef0123456789abcdef"
+
+	var ifaceOuter interface{} = map[interface{}]interface{}{
+		"outer": map[string]interface{}{
+			"api_key": secret,
+		},
+	}
+	s.ScrubDataObj(&ifaceOuter)
+	assert.NotContains(t, ifaceOuter.(map[interface{}]interface{})["outer"].(map[string]interface{})["api_key"], secret)
+
+	var strOuter interface{} = map[string]interface{}{
+		"outer": map[interface{}]interface{}{
+			"api_key": secret,
+		},
+	}
+	s.ScrubDataObj(&strOuter)
+	assert.NotContains(t, strOuter.(map[string]interface{})["outer"].(map[interface{}]interface{})["api_key"], secret)
+}
+
+func TestScrubJSONScrubsKeySecrets(t *testing.T) {
+	s := NewWithDefaults()
+	secret := "0123456789abcdef0123456789abcdef"
+
+	keyInput := []byte(`{"` + secret + `": "normal_value", "https://user:supersecret@example.com": "ok"}`)
+	out, err := s.ScrubJSON(keyInput)
+	require.NoError(t, err)
+	assert.True(t, json.Valid(out), "ScrubJSON output must remain valid JSON: %s", string(out))
+	assert.NotContains(t, string(out), secret)
+	assert.NotContains(t, string(out), "supersecret")
+
+	// Regression test: text replacers matching inside a JSON key must not corrupt JSON syntax.
+	delimInput := []byte(`{"scanning_rules pattern: example":"ok"}`)
+	out, err = s.ScrubJSON(delimInput)
+	require.NoError(t, err)
+	assert.True(t, json.Valid(out), "ScrubJSON output must remain valid JSON: %s", string(out))
+	assert.NotContains(t, string(out), "example")
+}
+
+func TestScrubbedMapKeyCollisionsPreserved(t *testing.T) {
+	s := NewWithDefaults()
+
+	input := []byte(`{
+		"https://user:********@example.com": "existing",
+		"https://user:one@example.com": "first",
+		"https://user:two@example.com": "second"
+	}`)
+	out, err := s.ScrubJSON(input)
+	require.NoError(t, err)
+	require.True(t, json.Valid(out), "ScrubJSON output must remain valid JSON: %s", string(out))
+	assert.NotContains(t, string(out), "one")
+	assert.NotContains(t, string(out), "two")
+
+	var decoded map[string]string
+	require.NoError(t, json.Unmarshal(out, &decoded))
+	assert.Equal(t, map[string]string{
+		"https://user:********@example.com":   "existing",
+		"https://user:********@example.com_1": "first",
+		"https://user:********@example.com_2": "second",
+	}, decoded)
+
+	var hashObj interface{} = map[interface{}]interface{}{
+		"https://user:********@example.com": "existing",
+		"https://user:one@example.com":      "first",
+		"https://user:two@example.com":      "second",
+	}
+	s.ScrubDataObj(&hashObj)
+	assert.Equal(t, map[interface{}]interface{}{
+		"https://user:********@example.com":   "existing",
+		"https://user:********@example.com_1": "first",
+		"https://user:********@example.com_2": "second",
+	}, hashObj)
 }

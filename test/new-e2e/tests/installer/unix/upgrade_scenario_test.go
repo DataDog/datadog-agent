@@ -8,7 +8,6 @@ package installer
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -19,6 +18,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/host"
 )
 
@@ -37,46 +38,6 @@ type upgradeScenarioSuite struct {
 	*packageBaseSuite
 }
 
-type packageEntry struct {
-	Package string `json:"package"`
-	Version string `json:"version"`
-	URL     string `json:"url"`
-}
-
-type catalog struct {
-	Packages []packageEntry `json:"packages"`
-}
-
-type packageStatus struct {
-	States       map[string]stableExperimentStatus `json:"states"`
-	ConfigStates map[string]stableExperimentStatus `json:"config_states"`
-}
-
-type stableExperimentStatus struct {
-	Stable     string `json:"Stable"`
-	Experiment string `json:"Experiment"`
-}
-
-type installerStatus struct {
-	Version  string        `json:"version"`
-	Packages packageStatus `json:"packages"`
-}
-
-// For older installer versions
-type packageStatusLegacy struct {
-	Version stableExperimentStatus `json:"Version"`
-	Config  stableExperimentStatus `json:"Config"`
-
-	LegacyVersionStable     string `json:"Stable"`
-	LegacyVersionExperiment string `json:"Experiment"`
-}
-
-// For older installer versions
-type installerStatusLegacy struct {
-	Version  string                         `json:"version"`
-	Packages map[string]packageStatusLegacy `json:"packages"`
-}
-
 const (
 	unknownAgentImageVersion = "7.52.1-1"
 	installerUnitXP          = "datadog-agent-installer-exp.service"
@@ -89,13 +50,13 @@ func testUpgradeScenario(os e2eos.Descriptor, arch e2eos.Architecture, method In
 	}
 }
 
-func (s *upgradeScenarioSuite) testCatalog() catalog {
-	return catalog{
-		Packages: []packageEntry{
+func (s *upgradeScenarioSuite) testCatalog() daemon.Catalog {
+	return daemon.Catalog{
+		Packages: []daemon.PackageEntry{
 			{
 				Package: string(datadogAgent),
 				Version: s.pipelineAgentVersion,
-				URL:     "oci://installtesting.datad0g.com/agent-package:pipeline-" + os.Getenv("E2E_PIPELINE_ID"),
+				URL:     "oci://installtesting.datad0g.com/agent-package:pipeline-" + packages.PipelineID(),
 			},
 			{
 				Package: string(datadogApmInject),
@@ -125,8 +86,8 @@ func (s *upgradeScenarioSuite) TestUpgradeSuccessful() {
 }
 
 func (s *upgradeScenarioSuite) TestUpgradeSuccessfulFromDebRPM() {
-	s.RunInstallScript()
 	defer s.Purge()
+	s.RunInstallScript()
 	s.host.AssertPackageInstalledByPackageManager("datadog-agent")
 	currentVersion := s.getInstallerStatus().Packages.States["datadog-agent"].Stable
 	// Assert stable symlink exists properly
@@ -148,7 +109,7 @@ func (s *upgradeScenarioSuite) TestUpgradeSuccessfulFromDebRPM() {
 	s.setCatalog(s.testCatalog())
 
 	timestamp := s.host.LastJournaldTimestamp()
-	s.startExperiment(datadogAgent, s.pipelineAgentVersion)
+	s.mustStartExperiment(datadogAgent, s.pipelineAgentVersion)
 	s.assertSuccessfulAgentStartExperiment(timestamp, s.pipelineAgentVersion)
 
 	// Assert stable symlink still exists properly
@@ -157,7 +118,7 @@ func (s *upgradeScenarioSuite) TestUpgradeSuccessfulFromDebRPM() {
 	state.AssertSymlinkExists("/opt/datadog-packages/run/datadog-agent/"+currentVersion, "/opt/datadog-agent", "root", "root")
 
 	timestamp = s.host.LastJournaldTimestamp()
-	s.promoteExperiment(datadogAgent)
+	s.mustPromoteExperiment(datadogAgent)
 	s.assertSuccessfulAgentPromoteExperiment(timestamp, s.pipelineAgentVersion)
 	state = s.host.State()
 	state.AssertPathDoesNotExist("/opt/datadog-agent")
@@ -172,7 +133,7 @@ func (s *upgradeScenarioSuite) TestFipsUpgradeFromDebRPM() {
 	defer s.Purge()
 	s.host.AssertPackageInstalledByPackageManager("datadog-fips-agent")
 	// The legacy install script does not forward the pipeline version to the DDOT download.
-	s.Env().RemoteHost.MustExecute("sudo datadog-installer extension install oci://installtesting.datad0g.com/agent-package:pipeline-" + os.Getenv("E2E_PIPELINE_ID") + " ddot")
+	s.Env().RemoteHost.MustExecute("sudo datadog-installer extension install oci://installtesting.datad0g.com/agent-package:pipeline-" + packages.PipelineID() + " ddot")
 	s.Env().RemoteHost.MustExecute(`printf '\nremote_updates: true\nremote_configuration:\n  enabled: true\ninstaller:\n  registry:\n    url: installtesting.datad0g.com\n' | sudo tee -a /etc/datadog-agent/datadog.yaml`)
 	s.Env().RemoteHost.MustExecute("sudo systemctl restart datadog-agent")
 	s.host.WaitForUnitActive(s.T(), agentUnit, installerUnit)
@@ -202,7 +163,7 @@ func (s *upgradeScenarioSuite) TestFipsUpgradeFromDebRPM() {
 		output := s.Env().RemoteHost.MustExecuteOn(c,
 			"sudo setpriv --ruid 0 --euid dd-agent --rgid 0 --egid dd-agent --clear-groups "+
 				"/opt/datadog-packages/datadog-agent/stable/embedded/bin/installer get-states")
-		var states packageStatus
+		var states daemon.PackageStatus
 		require.NoError(c, json.Unmarshal([]byte(output), &states))
 		assert.Equal(c, s.pipelineAgentVersion, states.States["datadog-agent"].Stable)
 		assert.Empty(c, states.States["datadog-agent"].Experiment)
@@ -220,8 +181,8 @@ func (s *upgradeScenarioSuite) TestFipsUpgradeFromDebRPM() {
 }
 
 func (s *upgradeScenarioSuite) TestBackendFailure() {
-	s.RunInstallScript("DD_REMOTE_UPDATES=true")
 	defer s.Purge()
+	s.RunInstallScript("DD_REMOTE_UPDATES=true")
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 	s.host.WaitForUnitActive(s.T(),
 		"datadog-agent.service",
@@ -233,18 +194,18 @@ func (s *upgradeScenarioSuite) TestBackendFailure() {
 	s.setCatalog(s.testCatalog())
 
 	timestamp := s.host.LastJournaldTimestamp()
-	s.startExperiment(datadogAgent, s.pipelineAgentVersion)
+	s.mustStartExperiment(datadogAgent, s.pipelineAgentVersion)
 	s.assertSuccessfulAgentStartExperiment(timestamp, s.pipelineAgentVersion)
 
 	// Receive a failure from the backend, stops the experiment
 	timestamp = s.host.LastJournaldTimestamp()
-	s.stopExperiment(datadogAgent)
+	s.mustStopExperiment(datadogAgent)
 	s.assertSuccessfulAgentStopExperiment(timestamp)
 }
 
 func (s *upgradeScenarioSuite) TestExperimentFailure() {
-	s.RunInstallScript("DD_REMOTE_UPDATES=true")
 	defer s.Purge()
+	s.RunInstallScript("DD_REMOTE_UPDATES=true")
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 	s.host.WaitForUnitActive(s.T(),
 		"datadog-agent.service",
@@ -261,7 +222,7 @@ func (s *upgradeScenarioSuite) TestExperimentFailure() {
 
 	// Receive a failure from the experiment, stops the experiment
 	beforeStatus := s.getInstallerStatus()
-	s.stopExperiment(datadogAgent)
+	s.mustStopExperiment(datadogAgent)
 	afterStatus := s.getInstallerStatus()
 
 	require.Equal(s.T(), beforeStatus.Packages.States["datadog-agent"], afterStatus.Packages.States["datadog-agent"])
@@ -282,8 +243,8 @@ func (s *upgradeScenarioSuite) TestExperimentCurrentVersion() {
 	s.setCatalog(s.testCatalog())
 
 	currentVersion := s.getInstallerStatus().Packages.States["datadog-agent"].Stable
-	newCatalog := catalog{
-		Packages: []packageEntry{
+	newCatalog := daemon.Catalog{
+		Packages: []daemon.PackageEntry{
 			{
 				Package: "datadog-agent",
 				Version: currentVersion,
@@ -298,8 +259,8 @@ func (s *upgradeScenarioSuite) TestExperimentCurrentVersion() {
 }
 
 func (s *upgradeScenarioSuite) TestStopWithoutExperiment() {
-	s.RunInstallScript("DD_REMOTE_UPDATES=true")
 	defer s.Purge()
+	s.RunInstallScript("DD_REMOTE_UPDATES=true")
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 	s.host.WaitForUnitActive(s.T(),
 		"datadog-agent.service",
@@ -310,7 +271,7 @@ func (s *upgradeScenarioSuite) TestStopWithoutExperiment() {
 
 	s.setCatalog(s.testCatalog())
 	beforeStatus := s.getInstallerStatus()
-	s.stopExperiment(datadogAgent)
+	s.mustStopExperiment(datadogAgent)
 
 	afterStatus := s.getInstallerStatus()
 	require.Equal(s.T(), beforeStatus.Packages.States["datadog-agent"], afterStatus.Packages.States["datadog-agent"])
@@ -508,12 +469,38 @@ func (s *upgradeScenarioSuite) stopExperiment(pkg packageName) (string, error) {
 	return s.Env().RemoteHost.Execute(cmd)
 }
 
-func (s *upgradeScenarioSuite) setCatalog(newCatalog catalog) {
+func (s *upgradeScenarioSuite) mustStartExperiment(pkg packageName, version string) {
+	_, err := s.startExperiment(pkg, version)
+	s.requireExperimentCommandSucceeded(err, "start", "/tmp/start_experiment.log")
+}
+
+func (s *upgradeScenarioSuite) mustPromoteExperiment(pkg packageName) {
+	_, err := s.promoteExperiment(pkg)
+	s.requireExperimentCommandSucceeded(err, "promote", "/tmp/promote_experiment.log")
+}
+
+func (s *upgradeScenarioSuite) mustStopExperiment(pkg packageName) {
+	_, err := s.stopExperiment(pkg)
+	s.requireExperimentCommandSucceeded(err, "stop", "/tmp/stop_experiment.log")
+}
+
+func (s *upgradeScenarioSuite) requireExperimentCommandSucceeded(err error, operation string, logPath string) {
+	if err == nil {
+		return
+	}
+	commandLog, logErr := s.Env().RemoteHost.Execute("cat " + logPath)
+	if logErr != nil {
+		commandLog = fmt.Sprintf("could not read %s: %v", logPath, logErr)
+	}
+	require.NoError(s.T(), err, "Failed to %s experiment: %s", operation, commandLog)
+}
+
+func (s *upgradeScenarioSuite) setCatalog(newCatalog daemon.Catalog) {
 	serializedCatalog, err := json.Marshal(newCatalog)
 	s.Require().NoError(err)
 	s.T().Logf("Running: daemon set-catalog '%s'", string(serializedCatalog))
 
-	assert.Eventually(s.T(), func() bool {
+	require.Eventually(s.T(), func() bool {
 		_, err := s.Env().RemoteHost.Execute(fmt.Sprintf(
 			"sudo datadog-installer daemon set-catalog '%s'", serializedCatalog),
 		)
@@ -580,7 +567,7 @@ func (s *upgradeScenarioSuite) assertSuccessfulAgentStopExperiment(timestamp hos
 }
 
 // getInstallerStatusLegacy retrieves the status of older installers
-func (s *upgradeScenarioSuite) getInstallerStatusLegacy() installerStatus {
+func (s *upgradeScenarioSuite) getInstallerStatusLegacy() daemon.InstallerStatus {
 	socketPath := "/opt/datadog-packages/run/installer.sock"
 
 	var response string
@@ -598,7 +585,7 @@ func (s *upgradeScenarioSuite) getInstallerStatusLegacy() installerStatus {
 		s.Env().RemoteHost.MustExecute("sudo journalctl -xeu datadog-agent-installer-exp"),
 	)
 
-	var statusLegacy installerStatusLegacy
+	var statusLegacy daemon.InstallerStatusLegacy
 	err := json.Unmarshal([]byte(response), &statusLegacy)
 	s.Require().NoError(err)
 	// Legacy status handling
@@ -611,15 +598,15 @@ func (s *upgradeScenarioSuite) getInstallerStatusLegacy() installerStatus {
 	}
 
 	// Convert to the new format
-	status := installerStatus{
+	status := daemon.InstallerStatus{
 		Version: statusLegacy.Version,
-		Packages: packageStatus{
-			States: make(map[string]stableExperimentStatus),
+		Packages: daemon.PackageStatus{
+			States: make(map[string]daemon.StableExperimentStatus),
 		},
 	}
 
 	for k, pkg := range statusLegacy.Packages {
-		status.Packages.States[k] = stableExperimentStatus{
+		status.Packages.States[k] = daemon.StableExperimentStatus{
 			Stable:     pkg.Version.Stable,
 			Experiment: pkg.Version.Experiment,
 		}
@@ -629,7 +616,7 @@ func (s *upgradeScenarioSuite) getInstallerStatusLegacy() installerStatus {
 }
 
 // getInstallerStatus retrieves the status of the installer as a JSON string
-func (s *upgradeScenarioSuite) getInstallerStatus() (status installerStatus) {
+func (s *upgradeScenarioSuite) getInstallerStatus() (status daemon.InstallerStatus) {
 	var err error
 
 	defer func() {
@@ -655,11 +642,11 @@ func (s *upgradeScenarioSuite) getInstallerStatus() (status installerStatus) {
 
 func (s *upgradeScenarioSuite) executeAgentGoldenPath() {
 	timestamp := s.host.LastJournaldTimestamp()
-	s.startExperiment(datadogAgent, s.pipelineAgentVersion)
+	s.mustStartExperiment(datadogAgent, s.pipelineAgentVersion)
 	s.assertSuccessfulAgentStartExperiment(timestamp, s.pipelineAgentVersion)
 
 	timestamp = s.host.LastJournaldTimestamp()
-	s.promoteExperiment(datadogAgent)
+	s.mustPromoteExperiment(datadogAgent)
 	s.assertSuccessfulAgentPromoteExperiment(timestamp, s.pipelineAgentVersion)
 }
 
