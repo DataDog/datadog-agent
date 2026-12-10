@@ -43,7 +43,7 @@ receivers:
   otlp:
 
 processors:
-  infraattributes:
+  infraattributes/metrics:
 
 exporters:
   serializer:
@@ -57,7 +57,7 @@ service:
   pipelines:
     metrics:
       receivers: [otlp]
-      processors: [infraattributes]
+      processors: [infraattributes/metrics]
       exporters: [serializer]
 `
 

@@ -14,6 +14,7 @@ import (
 	"go.opentelemetry.io/collector/confmap"
 	"go.uber.org/multierr"
 
+	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	"github.com/DataDog/datadog-agent/comp/otelcol/otlp/internal/configutils"
 )
 
@@ -60,6 +61,12 @@ func ensureNonNilMap(m map[string]interface{}) map[string]interface{} {
 	return m
 }
 
+// metricsInfraAttributesProcessor is the infraattributes instance used only by
+// the metrics pipeline. It is separate from the `infraattributes` instance of
+// the logs pipeline so metrics-only options (tag_cardinality,
+// metrics_attributes_as_tags) do not leak into logs.
+const metricsInfraAttributesProcessor = "infraattributes/metrics"
+
 func buildMetricsMap(cfg PipelineConfig) (*confmap.Conf, error) {
 	baseMap, err := configutils.NewMapFromYAMLString(defaultMetricsConfig)
 	if err != nil {
@@ -69,17 +76,52 @@ func buildMetricsMap(cfg PipelineConfig) (*confmap.Conf, error) {
 		buildKey("exporters", "serializer", "metrics"):                cfg.Metrics,
 		buildKey("exporters", "serializer", "sending_queue", "batch"): ensureNonNilMap(cfg.MetricsBatch),
 	}
-	// NOTE: metrics_attributes_as_tags is intentionally NOT set here. The metrics
-	// and logs pipelines share a single `infraattributes` processor instance
-	// (see defaultMetricsConfig/defaultLogsConfig), and both default configs
-	// declare an empty `infraattributes:` block whose nil value clobbers any
-	// previously-merged option during confmap merge. buildMap therefore applies
-	// the shared processor options as a final merge; see buildInfraAttributesMap.
+	// Serverless builds have no infraattributes processor in the metrics
+	// pipeline; declaring its options there would reference an unregistered
+	// component type.
+	if pipelineHasProcessor(baseMap, "metrics", metricsInfraAttributesProcessor) {
+		opts, err := buildMetricsInfraAttributesOptions(cfg)
+		if err != nil {
+			return nil, err
+		}
+		if len(opts) > 0 {
+			smap[buildKey("processors", metricsInfraAttributesProcessor)] = opts
+		}
+	}
 	{
 		configMap := confmap.NewFromStringMap(smap)
 		err = baseMap.Merge(configMap)
 	}
 	return baseMap, err
+}
+
+// buildMetricsInfraAttributesOptions returns the options of the metrics
+// pipeline's infraattributes processor.
+func buildMetricsInfraAttributesOptions(cfg PipelineConfig) (map[string]interface{}, error) {
+	opts := map[string]interface{}{}
+	if cfg.MetricsTagCardinality != "" {
+		card, err := taggertypes.StringToTagCardinality(cfg.MetricsTagCardinality)
+		if err != nil {
+			return nil, err
+		}
+		// The processor's `cardinality` field is a taggertypes.TagCardinality (int).
+		opts["cardinality"] = int(card)
+	}
+	if cfg.MetricsInfraAttrsAsTags {
+		opts["metrics_attributes_as_tags"] = true
+	}
+	return opts, nil
+}
+
+// pipelineHasProcessor reports whether the given pipeline lists the processor.
+func pipelineHasProcessor(cfg *confmap.Conf, pipelineType, name string) bool {
+	processors, _ := cfg.Get(buildKey("service", "pipelines", pipelineType, "processors")).([]interface{})
+	for _, p := range processors {
+		if p == name {
+			return true
+		}
+	}
+	return false
 }
 
 func buildLogsMap(cfg PipelineConfig) (*confmap.Conf, error) {
@@ -91,9 +133,8 @@ func buildLogsMap(cfg PipelineConfig) (*confmap.Conf, error) {
 	smap := map[string]interface{}{
 		buildKey("exporters", "logsagent", "sending_queue", "batch"): ensureNonNilMap(cfg.Logs)["batch"],
 	}
-	// NOTE: logs_tags_as_ddtags is intentionally NOT set here. See the note in
-	// buildMetricsMap: the shared `infraattributes` processor options are applied
-	// as a final merge in buildMap (see buildInfraAttributesMap).
+	// NOTE: logs_tags_as_ddtags is intentionally NOT set here: it is applied as
+	// a final merge in buildMap (see buildInfraAttributesMap).
 
 	{
 		configMap := confmap.NewFromStringMap(smap)
@@ -132,28 +173,23 @@ func removeInfraAttributesProcessor(cfg *confmap.Conf, pipelineType string) erro
 	return nil
 }
 
-// buildInfraAttributesMap returns the options for the `infraattributes`
-// processor shared by the metrics and logs pipelines, or nil if none are set.
+// buildInfraAttributesMap returns the options for the logs pipeline's
+// `infraattributes` processor, or nil if none are set.
 //
 // These options MUST be applied after the per-pipeline maps are merged. The
-// metrics and logs default configs each declare an empty `infraattributes:`
-// block, and confmap/koanf overwrites a map value with a nil one when merging,
-// so setting an option inside buildMetricsMap/buildLogsMap lets whichever
-// pipeline is merged last (logs) clobber the other's option (OTELS-1131).
-// Applying them last, as a real (non-nil) map, is safe regardless of order.
+// logs default config declares an empty `infraattributes:` block, and
+// confmap/koanf overwrites a map value with a nil one when merging, so an
+// option merged before that block is lost (OTELS-1131). Applying them last, as
+// a real (non-nil) map, is safe regardless of order. The metrics pipeline uses
+// its own `infraattributes/metrics` instance, configured in buildMetricsMap.
 func buildInfraAttributesMap(cfg PipelineConfig) *confmap.Conf {
-	opts := map[string]interface{}{}
-	if cfg.MetricsEnabled && cfg.MetricsInfraAttrsAsTags {
-		opts["metrics_attributes_as_tags"] = true
-	}
-	if cfg.LogsEnabled && cfg.LogsTagsAsDDTags {
-		opts["logs_tags_as_ddtags"] = true
-	}
-	if len(opts) == 0 {
+	if !cfg.LogsEnabled || !cfg.LogsTagsAsDDTags {
 		return nil
 	}
 	return confmap.NewFromStringMap(map[string]interface{}{
-		buildKey("processors", "infraattributes"): opts,
+		buildKey("processors", "infraattributes"): map[string]interface{}{
+			"logs_tags_as_ddtags": true,
+		},
 	})
 }
 
@@ -162,24 +198,24 @@ func buildMap(cfg PipelineConfig) (*confmap.Conf, error) {
 	var errs []error
 	if cfg.TracesEnabled {
 		traceMap, err := buildTracesMap(cfg)
-		errs = append(errs, err)
-
-		err = retMap.Merge(traceMap)
-		errs = append(errs, err)
+		if err != nil {
+			return nil, err
+		}
+		errs = append(errs, retMap.Merge(traceMap))
 	}
 	if cfg.MetricsEnabled {
 		metricsMap, err := buildMetricsMap(cfg)
-		errs = append(errs, err)
-
-		err = retMap.Merge(metricsMap)
-		errs = append(errs, err)
+		if err != nil {
+			return nil, err
+		}
+		errs = append(errs, retMap.Merge(metricsMap))
 	}
 	if cfg.LogsEnabled {
 		logsMap, err := buildLogsMap(cfg)
-		errs = append(errs, err)
-
-		err = retMap.Merge(logsMap)
-		errs = append(errs, err)
+		if err != nil {
+			return nil, err
+		}
+		errs = append(errs, retMap.Merge(logsMap))
 	}
 	if cfg.shouldSetLoggingSection() {
 		m := map[string]interface{}{
@@ -217,9 +253,9 @@ func buildMap(cfg PipelineConfig) (*confmap.Conf, error) {
 	err := retMap.Merge(buildReceiverMap(cfg))
 	errs = append(errs, err)
 
-	// Apply the shared infraattributes processor options last so that neither
-	// the metrics nor the logs pipeline's empty `infraattributes:` block can
-	// clobber them during merge (see buildInfraAttributesMap).
+	// Apply the logs infraattributes processor options last so that the logs
+	// pipeline's empty `infraattributes:` block cannot clobber them during
+	// merge (see buildInfraAttributesMap).
 	if infraAttrsMap := buildInfraAttributesMap(cfg); infraAttrsMap != nil {
 		errs = append(errs, retMap.Merge(infraAttrsMap))
 	}
