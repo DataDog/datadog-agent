@@ -149,7 +149,7 @@ go_shim(
 # bazel run //:go -- ...
 alias(
     name = "go",
-    actual = "@go_fast",  #TODO(agent-build): move back to "@rules_go//go" when golang/go#77889 is addressed
+    actual = "@rules_go//go",
 )
 
 # bazel run //:llvm -- <tool> ...
@@ -158,10 +158,11 @@ alias(
     actual = platform_llvm_binary("llvm"),
 )
 
-# bazel run //:go_mod_tidy_all -- -x
+# bazel run //:go_work_tidy -- -x
 go_shim(
-    name = "go_mod_tidy_all",
-    tool = "//bazel/rules/go_mod_tidy_all",
+    name = "go_work_tidy",
+    go = "@go_fast",  #TODO(agent-build): drop when golang/go#77889 is addressed
+    tool = "//bazel/rules/go_work_tidy",
 )
 
 run_binary(

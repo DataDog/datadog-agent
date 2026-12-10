@@ -3,6 +3,7 @@
 A (thin) wrapper is unavoidable because prepending to the inherited PATH cannot be expressed declaratively.
 The environment the tool declares for `bazel run` (`RunEnvironmentInfo`), e.g. through `native_binary`'s `env`, is kept.
 The SDK's `go` is used over @rules_go//go, because the latter changes the current directory again, breaking subcommands.
+The `go` attribute replaces the SDK's `go` with another build of it, e.g. a patched one.
 
 References:
 - https://github.com/bazel-contrib/bazel-lib/blob/main/lib/private/bats.bzl (is_windows)
@@ -14,9 +15,12 @@ load("@bazel_skylib//lib:paths.bzl", "paths")
 _GO_TOOLCHAIN = "@rules_go//go:toolchain"
 
 def _impl(ctx):
-    sdk = ctx.toolchains[_GO_TOOLCHAIN].sdk
-    go_dir = paths.dirname(sdk.go.short_path)
     is_windows = ctx.target_platform_has_constraint(ctx.attr._windows_constraint[platform_common.ConstraintValueInfo])
+    sdk = ctx.toolchains[_GO_TOOLCHAIN].sdk
+    go = ctx.executable.go or sdk.go
+    if go.basename != "go{}".format(".exe" if is_windows else ""):
+        fail("{} must be named `go` for $PATH lookups".format(ctx.attr.go.label))
+    go_dir = paths.dirname(go.short_path)
     template = ctx.file._template_bat if is_windows else ctx.file._template_sh
     tool = ctx.executable.tool.short_path
     wrapper = ctx.actions.declare_file("{}.{}".format(ctx.label.name, template.extension))
@@ -32,7 +36,7 @@ def _impl(ctx):
     return [DefaultInfo(
         executable = wrapper,
         runfiles = ctx.runfiles(
-            [sdk.go],
+            [go],
             transitive_files = depset(transitive = [sdk.headers, sdk.libs, sdk.srcs, sdk.tools]),
         ).merge(ctx.attr.tool[DefaultInfo].default_runfiles),
     )] + ([ctx.attr.tool[RunEnvironmentInfo]] if RunEnvironmentInfo in ctx.attr.tool else [])
@@ -43,6 +47,7 @@ go_shim = rule(
         "_template_bat": attr.label(allow_single_file = True, default = ":template.bat"),
         "_template_sh": attr.label(allow_single_file = True, default = ":template.sh"),
         "_windows_constraint": attr.label(default = "@platforms//os:windows"),
+        "go": attr.label(allow_files = True, cfg = "exec", executable = True),
         "tool": attr.label(cfg = "exec", executable = True, mandatory = True),
     },
     executable = True,

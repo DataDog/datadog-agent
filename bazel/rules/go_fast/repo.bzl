@@ -17,8 +17,8 @@ def _impl(rctx):
         replace[str(src)] = path
     rctx.file("overlay.json", json.encode({"Replace": replace}))
     rctx.patch(rctx.attr.patch)
-    go = sdk.get_child("bin/go{}".format(".exe" if repo_utils.get_platforms_os_name(rctx) == "windows" else ""))
-    out = "{}.exe".format(rctx.original_name)  # like native_binary, since .exe is needed on Windows, otherwise harmless
+    out = "bin/go{}".format(".exe" if repo_utils.get_platforms_os_name(rctx) == "windows" else "")
+    go = sdk.get_child(out)
     repo_utils.execute_checked(
         rctx,
         arguments = [go, "build", "-overlay", "overlay.json", "-o", out, "cmd/go"],

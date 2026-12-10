@@ -67,7 +67,7 @@ class ChecksRegistryTests(unittest.TestCase):
                 "bazel:query-missing-manual-tags",
                 "bazel:run-buildifier-test",
                 "bazel:run-gazelle",
-                "bazel:run-go-mod-tidy",
+                "bazel:run-go-work-tidy",
             ],
         )
         self.assertEqual([check.name for check in bazel_lint.CHECK_DEFS], list(bazel_lint.CHECKS))
@@ -429,10 +429,10 @@ echo "gazelle:run" >> {shlex.quote(str(events_log))}
 exit 0
 """,
                 ),
-                "//:go_mod_tidy_all": _write_executable(
-                    root / "scripts" / "go_mod_tidy_all.sh",
+                "//:go_work_tidy": _write_executable(
+                    root / "scripts" / "go_work_tidy.sh",
                     f"""#!/usr/bin/env bash
-echo "go_mod_tidy:run" >> {shlex.quote(str(events_log))}
+echo "go_work_tidy:run" >> {shlex.quote(str(events_log))}
 exit 0
 """,
                 ),
@@ -562,11 +562,11 @@ sys.exit(0)
 
     def test_partial_launcher_failure_runs_built_and_independent_checks(self) -> None:
         rc, out, events = self._run_main_with_script_path_outcomes(
-            ["//bazel/buildifier:test", "//:go_mod_tidy_all", "//tasks:write_go_tag_manifest"]
+            ["//bazel/buildifier:test", "//:go_work_tidy", "//tasks:write_go_tag_manifest"]
         )
         self.assertEqual(rc, 1)
         self.assertIn("tool://bazel/buildifier:test", events)
-        self.assertIn("tool://:go_mod_tidy_all", events)
+        self.assertIn("tool://:go_work_tidy", events)
         self.assertIn("tool://tasks:write_go_tag_manifest", events)
         self.assertNotIn("tool://:gazelle", events)
         for independent in ("query:run", "mod_deps:run", "mod_tidy:run"):
@@ -583,7 +583,7 @@ sys.exit(0)
         self.assertIn("3/6 passed, 3 failed", out)
         self.assertIn("Blocked: failed to prepare //bazel/buildifier:test.", out)
         self.assertIn("Blocked: failed to prepare //:gazelle.", out)
-        self.assertIn("Blocked: failed to prepare //:go_mod_tidy_all.", out)
+        self.assertIn("Blocked: failed to prepare //:go_work_tidy.", out)
 
     def test_non_executable_launcher_records_failed_check_instead_of_crashing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -597,7 +597,7 @@ sys.exit(0)
                 spec.target: _write_executable(root / "scripts" / spec.script_name, "#!/usr/bin/env bash\nexit 0\n")
                 for spec in bazel_lint.TOOL_SPECS
             }
-            bad_launcher = launchers["//:go_mod_tidy_all"]
+            bad_launcher = launchers["//:go_work_tidy"]
             bad_launcher.chmod(0o644)
 
             logs_dir = root / "logs"
@@ -607,11 +607,11 @@ sys.exit(0)
 
             by_name = {r.name: r for r in results}
             self.assertEqual([r.name for r in results], list(bazel_lint.CHECKS))
-            self.assertEqual(by_name["bazel:run-go-mod-tidy"].returncode, 126)
-            log_text = by_name["bazel:run-go-mod-tidy"].log_path.read_text(encoding="utf-8")
+            self.assertEqual(by_name["bazel:run-go-work-tidy"].returncode, 126)
+            log_text = by_name["bazel:run-go-work-tidy"].log_path.read_text(encoding="utf-8")
             self.assertIn("ERROR: failed to execute", log_text)
             for other_name in bazel_lint.CHECKS:
-                if other_name != "bazel:run-go-mod-tidy":
+                if other_name != "bazel:run-go-work-tidy":
                     self.assertTrue(by_name[other_name].passed, f"{other_name} should still pass")
 
 
