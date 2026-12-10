@@ -14,7 +14,7 @@ the Agent callbacks in `AgentCheck`. One run goes through these files:
 | `src/check.rs` | Entry point. Parses the config, builds the scanner, runs each sub task in order. A failed query or scan is sent as a payload with `status=ERROR` and the next sub task runs; a failed event submission stops the run |
 | `src/config.rs` | Instance config: `task_id`, `scanning_rules`, `scan_data` (one sub task each: connection, entity, `query`, `timeout_seconds`) |
 | `src/backend/mod.rs` | `ScanEngine` trait and the list of compiled engines (`engines()`); picks the engine from `entity.platform` |
-| `src/backend/<db>.rs` | One engine per database, behind an `engine-<db>` feature. It connects, runs the sub task's query and returns columns and rows: `postgres.rs`, and `mysql.rs` (TCP only, no TLS yet) |
+| `src/backend/<db>.rs` | One engine per database, behind an `engine-<db>` feature. It connects, runs the sub task's query and returns columns and rows: `postgres.rs`, and `mysql.rs` (TCP only) |
 | `src/backend/mock.rs` | Test-only engine returning fixed rows |
 | `src/scanning/` | Builds the `dd_sds` scanner from the rules and maps matches back to columns |
 | `src/result.rs` | Builds the `SdsResultPayload` for one sub task |
