@@ -30,6 +30,7 @@ dd_agent_go_test(
         "//comp/core/ipc/mock",
         "//comp/core/workloadmeta/def",
         "//pkg/config/mock",
+        "//pkg/config/model",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@org_golang_google_grpc//:grpc",

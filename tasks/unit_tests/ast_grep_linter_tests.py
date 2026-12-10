@@ -318,6 +318,87 @@ class TestAstGrepTask(unittest.TestCase):
         fake_ctx = MockContext()
         ast_grep(fake_ctx, path=[abs_target])
 
+    def test_e2e_registry_rules_through_task_with_real_binary(self) -> None:
+        from invoke import MockContext
+        from invoke.exceptions import Exit
+
+        from tasks.linter import ast_grep
+
+        fake_ctx = MockContext()
+        with tempfile.TemporaryDirectory() as tmp:
+            e2e_dir = Path(tmp) / "test" / "new-e2e" / "tests" / "sample"
+            e2e_dir.mkdir(parents=True)
+
+            # Compliant Go + YAML files (including annotated GCP-only mirror.gcr.io exceptions),
+            # plus exempted internet-access.yaml and an outside-e2e file.
+            good_go = e2e_dir / "good.go"
+            good_go.write_text(
+                "package sample\n\n"
+                "// public.ecr.aws in comment\n"
+                'const img = "ghcr.io/datadog/apps-dogstatsd:v0.0.10"\n'
+                "// ast-grep-ignore: no-e2e-unproxied-registry-go -- GCP-only test\n"
+                'const gcpImg = "mirror.gcr.io/library/busybox:1.37.0"\n',
+                encoding="utf-8",
+            )
+            good_yaml = e2e_dir / "compose.yaml"
+            good_yaml.write_text(
+                "# 669783387624.dkr.ecr.us-east-1.amazonaws.com in comment\n"
+                "services:\n"
+                "  app:\n"
+                "    image: ${DD_REGISTRY:-docker.io}/library/busybox:1.37.0\n"
+                "  gcp:\n"
+                "    # ast-grep-ignore: no-e2e-unproxied-registry-yaml -- GCP-only test\n"
+                "    image: mirror.gcr.io/library/busybox:1.37.0\n",
+                encoding="utf-8",
+            )
+            internet_access = Path(tmp) / "test" / "new-e2e" / "internet-access.yaml"
+            internet_access.write_text(
+                "entries:\n  - reason: pulls from public.ecr.aws and 669783387624.dkr.ecr.us-east-1.amazonaws.com\n",
+                encoding="utf-8",
+            )
+            outside_e2e = Path(tmp) / "pkg" / "other.go"
+            outside_e2e.parent.mkdir(parents=True)
+            outside_e2e.write_text(
+                'package pkg\n\nconst img = "public.ecr.aws/docker/library/busybox:1.37.0"\n',
+                encoding="utf-8",
+            )
+            ast_grep(
+                fake_ctx,
+                path=[
+                    good_go.as_posix(),
+                    good_yaml.as_posix(),
+                    internet_access.as_posix(),
+                    outside_e2e.as_posix(),
+                ],
+            )
+            # Planted violations across both Go and YAML for both registry rules.
+            bad_go = e2e_dir / "bad.go"
+            bad_go.write_text(
+                'package sample\n\n'
+                'const a = "public.ecr.aws/docker/library/busybox:1.37.0"\n'
+                'const b = "669783387624.dkr.ecr.us-east-1.amazonaws.com/dockerhub/library/alpine:3.20"\n',
+                encoding="utf-8",
+            )
+            bad_yaml = e2e_dir / "bad-compose.yaml"
+            bad_yaml.write_text(
+                "services:\n"
+                "  a:\n"
+                "    image: mirror.gcr.io/library/busybox:1.37.0\n"
+                "  b:\n"
+                '    image: "669783387624.dkr.ecr.us-east-1.amazonaws.com/dockerhub/library/alpine:3.20"\n',
+                encoding="utf-8",
+            )
+            stderr = io.StringIO()
+            with redirect_stderr(stderr):
+                with self.assertRaises(Exit) as ctx_exc:
+                    ast_grep(fake_ctx, path=[bad_go.as_posix(), bad_yaml.as_posix()])
+            self.assertEqual(ctx_exc.exception.code, 1)
+            err_text = stderr.getvalue()
+            self.assertIn("no-e2e-unproxied-registry-go", err_text)
+            self.assertIn("no-e2e-hardcoded-ecr-go", err_text)
+            self.assertIn("no-e2e-unproxied-registry-yaml", err_text)
+            self.assertIn("no-e2e-hardcoded-ecr-yaml", err_text)
+
 
 if __name__ == "__main__":
     unittest.main(argv=[sys.argv[0]])

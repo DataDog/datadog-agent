@@ -334,6 +334,7 @@ func (s *checkSender) sendHistogramBucket(metric string, value int64, lowerBound
 		Timestamp:       timeNowNano(),
 		FlushFirstValue: flushFirstValue,
 		MultipleBuckets: multipleBuckets,
+		Source:          s.metricSource,
 	}
 
 	if hostname == "" && !s.defaultHostnameDisabled {

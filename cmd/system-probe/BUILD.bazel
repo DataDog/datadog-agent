@@ -106,6 +106,7 @@ dd_agent_go_binary(
         "//conditions:default": False,
     }),
     embed = [":system-probe_lib"],
+    emit_pdb = True,
     # go-nvml forces --export-dynamic: only export nvml* symbols. Lazy binding
     # keeps NVML loadable on distributions that link with bind-now.
     gc_linkopts = select({

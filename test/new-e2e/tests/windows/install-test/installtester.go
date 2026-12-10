@@ -415,6 +415,9 @@ func (t *Tester) testCurrentVersionExpectations(tt *testing.T) {
 	})
 
 	tt.Run("user is a member of expected groups", func(tt *testing.T) {
+		if windows.IsIdentityLocalSystem(ddAgentUserIdentity) {
+			tt.Skip("the installer does not add LocalSystem to groups")
+		}
 		AssertAgentUserGroupMembership(tt, t.host,
 			windows.MakeDownLevelLogonName(t.expectedUserDomain, t.expectedUserName),
 		)

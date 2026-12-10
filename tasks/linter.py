@@ -19,7 +19,7 @@ from tasks.build_tags import UNIT_TEST_TAGS, compute_build_tags_for_flavor
 from tasks.devcontainer import run_on_devcontainer
 from tasks.flavor import AgentFlavor
 from tasks.libs.ciproviders.ci_config import CILintersConfig
-from tasks.libs.ciproviders.github_api import GithubAPI
+from tasks.libs.ciproviders.github_api import GithubAPI, get_ci_repository
 from tasks.libs.ciproviders.gitlab_api import (
     full_config_get_all_leaf_jobs,
     full_config_get_all_stages,
@@ -229,7 +229,7 @@ def releasenote(ctx):
 
     run_check = is_pr_context(branch, pr_id, "release note")
     if run_check:
-        github = GithubAPI(repository=GITHUB_REPO_NAME, public_repo=True)
+        github = GithubAPI(repository=get_ci_repository(GITHUB_REPO_NAME), public_repo=True)
         if github.is_release_note_needed(pr_id):
             if not github.contains_release_note(pr_id):
                 print(
