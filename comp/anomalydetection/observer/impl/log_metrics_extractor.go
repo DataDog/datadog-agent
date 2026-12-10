@@ -60,9 +60,10 @@ const LogMetricsExtractorName = "log_metrics_extractor"
 // The engine is the single writer; the cache reuses tokenizer scratch and
 // retains only bounded, owned representatives.
 type LogMetricsExtractor struct {
-	config    LogMetricsExtractorConfig
-	patterns  *logsignature.Cache
-	telemetry *observerTelemetry
+	config           LogMetricsExtractorConfig
+	patterns         *logsignature.Cache
+	telemetry        *observerTelemetry
+	lastPatternCount int
 }
 
 // resolveLogMetricsExtractorConfig applies bounded defaults before ingestion.
@@ -102,6 +103,7 @@ func NewLogMetricsExtractor(config LogMetricsExtractorConfig) *LogMetricsExtract
 // Reset drops cached representatives when the engine resets its series.
 func (a *LogMetricsExtractor) Reset() {
 	a.patterns.Reset()
+	a.lastPatternCount = 0
 	if a.telemetry != nil {
 		a.telemetry.setLogMetricsPatternCount(0)
 	}
@@ -111,7 +113,9 @@ func (a *LogMetricsExtractor) Reset() {
 func (a *LogMetricsExtractor) SetObserverTelemetry(t *observerTelemetry) {
 	a.telemetry = t
 	if t != nil {
-		t.setLogMetricsPatternCount(a.patterns.Len())
+		currentCount := a.patterns.Len()
+		a.lastPatternCount = currentCount
+		t.setLogMetricsPatternCount(currentCount)
 	}
 }
 
@@ -133,7 +137,11 @@ func (a *LogMetricsExtractor) processLogWithGroup(log observer.LogView, groupKey
 
 	pattern, evicted := a.patterns.Match(group, content, log.GetTimestampUnixMilli()/1000)
 	if a.telemetry != nil {
-		a.telemetry.setLogMetricsPatternCount(a.patterns.Len())
+		currentCount := a.patterns.Len()
+		if currentCount != a.lastPatternCount {
+			a.lastPatternCount = currentCount
+			a.telemetry.setLogMetricsPatternCount(currentCount)
+		}
 	}
 	if pattern == nil {
 		return observer.LogMetricsExtractorOutput{EvictedMetricNames: evicted}

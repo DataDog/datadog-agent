@@ -122,8 +122,8 @@ type observerTelemetry struct {
 	kindProcessingCalls    telemetry.Counter
 	observationsAccepted   telemetry.Counter
 	observationsDropped    telemetry.Counter
-	logPatternCount        telemetry.Gauge
-	logMetricsPatternCount telemetry.Gauge
+	logPatternCount        telemetry.SimpleGauge
+	logMetricsPatternCount telemetry.SimpleGauge
 
 	logsAcceptedBytes         telemetry.Counter
 	filteredLogs              telemetry.SimpleCounter
@@ -151,6 +151,9 @@ type observerTelemetry struct {
 	inFlightInternal   paddedAtomicInt64
 	inFlightKubelet    paddedAtomicInt64
 	inFlightContainers paddedAtomicInt64
+
+	logPatternCountVal        atomic.Int64
+	logMetricsPatternCountVal atomic.Int64
 }
 
 type paddedAtomicInt64 struct {
@@ -182,6 +185,16 @@ func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry 
 		[]string{"source", "priority"},
 		"Logs dropped by the observer ingress rate limiter before reaching the observer",
 	)
+	logPatternCount := telemetryComp.NewSimpleGauge(
+		"observer",
+		telemetryLogPatternExtractorPatternCount,
+		"Current number of patterns held by the log pattern extractor",
+	)
+	logMetricsPatternCount := telemetryComp.NewSimpleGauge(
+		"observer",
+		telemetryLogMetricsExtractorPatternCount,
+		"Current number of patterns held by the log metrics extractor",
+	)
 
 	tel := &observerTelemetry{
 		batch:                 batch,
@@ -203,18 +216,8 @@ func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry 
 			[]string{"kind", "source"},
 			"Observations dropped because a bounded observer admission queue was full, tagged by kind and source",
 		),
-		logPatternCount: telemetryComp.NewGauge(
-			"observer",
-			telemetryLogPatternExtractorPatternCount,
-			nil,
-			"Current number of patterns held by the log pattern extractor",
-		),
-		logMetricsPatternCount: telemetryComp.NewGauge(
-			"observer",
-			telemetryLogMetricsExtractorPatternCount,
-			nil,
-			"Current number of patterns held by the log metrics extractor",
-		),
+		logPatternCount:        logPatternCount,
+		logMetricsPatternCount: logMetricsPatternCount,
 		logsAcceptedBytes: telemetryComp.NewCounter(
 			"observer",
 			telemetryLogsAcceptedBytes,
@@ -325,6 +328,12 @@ func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry 
 	newPullGauge(batch, logsInFlight.WithValues("containers"), func() float64 {
 		return float64(tel.inFlightContainers.value.Load())
 	})
+	newPullGauge(batch, logPatternCount, func() float64 {
+		return float64(tel.logPatternCountVal.Load())
+	})
+	newPullGauge(batch, logMetricsPatternCount, func() float64 {
+		return float64(tel.logMetricsPatternCountVal.Load())
+	})
 
 	return tel
 }
@@ -363,11 +372,11 @@ func (t *observerTelemetry) recordObservationsDropped(kind, source string, count
 }
 
 func (t *observerTelemetry) setLogPatternCount(count int) {
-	t.logPatternCount.Set(float64(count))
+	t.logPatternCountVal.Store(int64(count))
 }
 
 func (t *observerTelemetry) setLogMetricsPatternCount(count int) {
-	t.logMetricsPatternCount.Set(float64(count))
+	t.logMetricsPatternCountVal.Store(int64(count))
 }
 
 func (t *observerTelemetry) recordLogAccepted(source string, sizeBytes int) {

@@ -197,10 +197,12 @@ func TestLogExtractorsPublishIndependentPatternCounts(t *testing.T) {
 	legacy.ProcessLog(first)
 	legacy.ProcessLog(&logObs{content: "ERROR beta gamma", timestampMs: 2000})
 	modern.ProcessLog(first)
+	tel.flush()
 	require.Equal(t, 2.0, observerMetric(t, telComp, telemetryLogPatternExtractorPatternCount, nil).GetGauge().GetValue())
 	require.Equal(t, 1.0, observerMetric(t, telComp, telemetryLogMetricsExtractorPatternCount, nil).GetGauge().GetValue())
 
 	modern.Reset()
+	tel.flush()
 	require.Equal(t, 2.0, observerMetric(t, telComp, telemetryLogPatternExtractorPatternCount, nil).GetGauge().GetValue())
 	require.Equal(t, 0.0, observerMetric(t, telComp, telemetryLogMetricsExtractorPatternCount, nil).GetGauge().GetValue())
 }
