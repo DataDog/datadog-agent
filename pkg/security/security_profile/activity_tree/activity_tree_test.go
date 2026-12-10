@@ -1386,3 +1386,127 @@ func TestStatsSendStatsEventProcessedTags(t *testing.T) {
 		"tree_type:security_profile,event_type:exec": 2,
 	}, recorder.counts[metrics.MetricActivityDumpEventProcessed])
 }
+
+func TestInsertNewImageTagCountsAsAddedNode(t *testing.T) {
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	now := time.Now()
+	// the process cache entry of the event (lineage included) is what insertion walks
+	event := newExecTestEventWithAncestors([]model.Process{{
+		PIDContext: model.PIDContext{Pid: 100},
+		FileEvent:  model.FileEvent{PathnameStr: "/bin/app"},
+		ExecTime:   now,
+	}})
+	// the validator only accepts the processes of the container "123"
+	event.ProcessCacheEntry.ContainerContext.ContainerID = "123"
+	event.Type = uint32(model.FileOpenEventType)
+	event.Timestamp = now
+	event.Open.File.PathnameStr = "/etc/hosts"
+
+	inserted, _, _, err := tree.Insert(event, true, "v1", Runtime, nil)
+	require.NoError(t, err)
+	assert.True(t, inserted)
+	assert.Equal(t, uint64(1), tree.Stats.counts[model.ExecEventType].addedCount[Runtime].Load())
+	assert.Equal(t, uint64(1), tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load())
+
+	// Same tag: no new node added.
+	inserted, _, _, err = tree.Insert(event, true, "v1", Runtime, nil)
+	require.NoError(t, err)
+	assert.False(t, inserted)
+	assert.Equal(t, uint64(1), tree.Stats.counts[model.ExecEventType].addedCount[Runtime].Load())
+	assert.Equal(t, uint64(1), tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load())
+
+	// Contains (dryRun) with a new tag must not increment addedCount.
+	_, err = tree.Contains(event, true, "v2", Runtime, nil)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(1), tree.Stats.counts[model.ExecEventType].addedCount[Runtime].Load())
+	assert.Equal(t, uint64(1), tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load())
+
+	// New tag on existing nodes: no node is created (newEntry stays false), but the tag added to
+	// the open node and its propagated process lineage is counted.
+	inserted, _, _, err = tree.Insert(event, true, "v2", Runtime, nil)
+	require.NoError(t, err)
+	assert.False(t, inserted)
+	assert.Equal(t, uint64(2), tree.Stats.counts[model.ExecEventType].addedCount[Runtime].Load())
+	assert.Equal(t, uint64(2), tree.Stats.counts[model.FileOpenEventType].addedCount[Runtime].Load())
+}
+
+func TestInsertBranchPropagatesLeafExecTime(t *testing.T) {
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	t1 := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	t2 := t1.Add(1 * time.Minute)
+	t3 := t1.Add(2 * time.Minute)
+	t4 := t1.Add(3 * time.Minute)
+
+	makeExecEvent := func(lineage []model.Process) *model.Event {
+		evt := newExecTestEventWithAncestors(lineage)
+		// Set ContainerID on the lineage entries, leaving the extra host systemd ancestor untouched.
+		pce := evt.ProcessCacheEntry
+		for range lineage {
+			pce.ContainerContext.ContainerID = "123"
+			pce = pce.Ancestor
+		}
+		evt.Timestamp = lineage[len(lineage)-1].ExecTime
+		return evt
+	}
+
+	systemd := model.Process{
+		FileEvent: model.FileEvent{PathnameStr: "/sbin/init-app", FileFields: model.FileFields{PathKey: model.PathKey{Inode: 1}}},
+		ExecTime:  t1,
+	}
+	bash := model.Process{
+		FileEvent: model.FileEvent{PathnameStr: "/bin/bash", FileFields: model.FileFields{PathKey: model.PathKey{Inode: 2}}},
+		ExecTime:  t2,
+	}
+	python := model.Process{
+		FileEvent: model.FileEvent{PathnameStr: "/usr/bin/python", FileFields: model.FileFields{PathKey: model.PathKey{Inode: 3}}},
+		ExecTime:  t3,
+	}
+	curl := model.Process{
+		FileEvent: model.FileEvent{PathnameStr: "/usr/bin/curl", FileFields: model.FileFields{PathKey: model.PathKey{Inode: 4}}},
+		ExecTime:  t4,
+	}
+
+	// Insert init-app under v1.
+	_, systemdNode, _, err := tree.Insert(makeExecEvent([]model.Process{systemd}), true, "v1", Runtime, nil)
+	require.NoError(t, err)
+	require.NotNil(t, systemdNode)
+	v1ID := tree.GetImageTagID("v1")
+	fs, ls, found := systemdNode.GetSeenTimes(v1ID)
+	require.True(t, found)
+	assert.Equal(t, t1.UnixNano(), fs)
+	assert.Equal(t, t1.UnixNano(), ls)
+
+	// Insert a new branch (bash -> python) under existing init-app with a new tag v2.
+	// All nodes in the lineage must record the leaf's ExecTime (t3).
+	_, pythonNode, _, err := tree.Insert(makeExecEvent([]model.Process{systemd, bash, python}), true, "v2", Runtime, nil)
+	require.NoError(t, err)
+	require.NotNil(t, pythonNode)
+	bashNode, ok := pythonNode.GetParent().(*ProcessNode)
+	require.True(t, ok)
+
+	v2ID := tree.GetImageTagID("v2")
+	for name, node := range map[string]*ProcessNode{"systemd": systemdNode, "bash": bashNode, "python": pythonNode} {
+		fs, ls, found := node.GetSeenTimes(v2ID)
+		require.True(t, found, "node %s should have tag v2", name)
+		assert.Equal(t, t3.UnixNano(), fs, "node %s firstSeen", name)
+		assert.Equal(t, t3.UnixNano(), ls, "node %s lastSeen", name)
+	}
+
+	// Insert a new child (curl) under existing bash with the same tag v2.
+	// Existing ancestors must have their lastSeen updated to curl's ExecTime (t4).
+	_, curlNode, _, err := tree.Insert(makeExecEvent([]model.Process{systemd, bash, curl}), true, "v2", Runtime, nil)
+	require.NoError(t, err)
+	require.NotNil(t, curlNode)
+
+	fs, ls, found = curlNode.GetSeenTimes(v2ID)
+	require.True(t, found)
+	assert.Equal(t, t4.UnixNano(), fs)
+	assert.Equal(t, t4.UnixNano(), ls)
+
+	for name, node := range map[string]*ProcessNode{"systemd": systemdNode, "bash": bashNode} {
+		fs, ls, found := node.GetSeenTimes(v2ID)
+		require.True(t, found, "node %s should have tag v2", name)
+		assert.Equal(t, t3.UnixNano(), fs, "node %s firstSeen should stay t3", name)
+		assert.Equal(t, t4.UnixNano(), ls, "node %s lastSeen should advance to t4", name)
+	}
+}
