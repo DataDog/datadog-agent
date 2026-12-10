@@ -132,6 +132,7 @@ common:windows --shell_executable=C:/tools/msys64/usr/bin/bash.exe
 # Remote cache config --------------------------------------------------------------------------------------------------
 # All platforms use the same TLS frontend endpoint.
 common:cache:frontend --remote_cache=grpcs://buildbarn-frontend-datadog-agent.us1.ddbuild.io:443
+common:cache:frontend --experimental_remote_cache_chunking
 
 # Compatibility alias for existing callers; this now bypasses edge-cache.
 common:cache:edge --config=cache:frontend
