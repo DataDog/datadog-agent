@@ -2880,3 +2880,94 @@ func TestMapExponentialHistogramZeroCountOnlyAtMinimumScale(t *testing.T) {
 	require.Len(t, consumer.sketches, 1)
 	assert.Equal(t, int64(5), consumer.sketches[0].basic.Cnt)
 }
+
+// A cumulative histogram "h" tracks its extrema under "h.min" and "h.max", which other metrics may also be named.
+func TestMapCumulativeHistogramExtremaNameShared(t *testing.T) {
+	startTs := int(getProcessStartTime()) + 1
+	tests := []struct {
+		name string
+		// add appends the metric named "h.min" for batch i.
+		add    func(ms pmetric.MetricSlice, i int)
+		series string
+		want   float64
+	}{
+		{
+			name: "cumulative sum",
+			add: func(ms pmetric.MetricSlice, i int) {
+				m := ms.AppendEmpty()
+				m.SetName("h.min")
+				m.SetEmptySum().SetAggregationTemporality(pmetric.AggregationTemporalityCumulative)
+				m.Sum().SetIsMonotonic(true)
+				p := m.Sum().DataPoints().AppendEmpty()
+				p.Attributes().PutStr("lower_bound", "-inf")
+				p.Attributes().PutStr("upper_bound", "inf")
+				p.SetStartTimestamp(seconds(startTs))
+				p.SetTimestamp(seconds(startTs + 1 + i))
+				p.SetDoubleValue(float64(10 + 5*i))
+			},
+			series: "h.min",
+			want:   5,
+		},
+		{
+			name: "cumulative histogram",
+			add: func(ms pmetric.MetricSlice, i int) {
+				m := ms.AppendEmpty()
+				m.SetName("h.min")
+				m.SetEmptyHistogram().SetAggregationTemporality(pmetric.AggregationTemporalityCumulative)
+				p := m.Histogram().DataPoints().AppendEmpty()
+				p.SetStartTimestamp(seconds(startTs))
+				p.SetTimestamp(seconds(startTs + 1 + i))
+				p.BucketCounts().FromRaw([]uint64{uint64(10 + 5*i)})
+				p.SetCount(uint64(10 + 5*i))
+				p.SetSum(float64(10 + 5*i))
+			},
+			series: "h.min.count",
+			want:   5,
+		},
+	}
+	for _, tt := range tests {
+		for _, histFirst := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/histogram first %t", tt.name, histFirst), func(t *testing.T) {
+				tr := newTranslator(t, zap.NewNop())
+				var consumer testConsumer
+				for i := range 2 {
+					md := pmetric.NewMetrics()
+					ms := md.ResourceMetrics().AppendEmpty().ScopeMetrics().AppendEmpty().Metrics()
+					if !histFirst {
+						tt.add(ms, i)
+					}
+					h := ms.AppendEmpty()
+					h.SetName("h")
+					h.SetEmptyHistogram().SetAggregationTemporality(pmetric.AggregationTemporalityCumulative)
+					p := h.Histogram().DataPoints().AppendEmpty()
+					p.Attributes().PutStr("lower_bound", "-inf")
+					p.Attributes().PutStr("upper_bound", "inf")
+					p.SetStartTimestamp(seconds(startTs))
+					p.SetTimestamp(seconds(startTs + 1 + i))
+					p.BucketCounts().FromRaw([]uint64{uint64(4 + i)})
+					p.SetCount(uint64(4 + i))
+					p.SetSum(float64(4 + i))
+					p.SetMin(float64(-i))
+					p.SetMax(float64(i))
+					if histFirst {
+						tt.add(ms, i)
+					}
+
+					consumer = newTestConsumer()
+					require.NotPanics(t, func() {
+						_, err := tr.MapMetrics(context.Background(), md, &consumer, nil)
+						require.NoError(t, err)
+					})
+				}
+
+				var got []float64
+				for _, ts := range consumer.data.Metrics.TimeSeries {
+					if ts.Name == tt.series {
+						got = append(got, ts.Value)
+					}
+				}
+				assert.Equal(t, []float64{tt.want}, got, "second batch reports the delta of %q", tt.series)
+			})
+		}
+	}
+}

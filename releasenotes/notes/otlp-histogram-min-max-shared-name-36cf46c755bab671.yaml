@@ -1,0 +1,13 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    OTLP ingest no longer stops the Agent when a metric shares its name and attributes with
+    the ``.min`` or ``.max`` series of a cumulative histogram. The two metrics are now
+    tracked independently when computing deltas.

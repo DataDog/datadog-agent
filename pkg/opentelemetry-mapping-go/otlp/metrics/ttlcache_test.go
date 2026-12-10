@@ -274,3 +274,23 @@ func TestPutAndGetExtrema(t *testing.T) {
 
 	}
 }
+
+func TestEntryOfOtherTypeIsMissing(t *testing.T) {
+	prevPts := newTestCache()
+	prevPts.cache.set(prevPts.cache.computeKey(counterKey, dims.String()), extrema{ts: 1, storedExtrema: 1}, 0)
+	prevPts.cache.set(prevPts.cache.computeKey(extremaKey, dims.String()), numberCounter{ts: 1, value: 1}, 0)
+
+	assert.NotPanics(t, func() {
+		_, firstPoint, dropPoint := prevPts.MonotonicDiff(dims, 0, 2, 5)
+		assert.True(t, firstPoint)
+		assert.False(t, dropPoint)
+	})
+	prevPts.cache.set(prevPts.cache.computeKey(counterKey, dims.String()), extrema{ts: 1, storedExtrema: 1}, 0)
+	assert.NotPanics(t, func() {
+		_, ok := prevPts.Diff(dims, 0, 2, 5)
+		assert.False(t, ok)
+	})
+	assert.NotPanics(t, func() {
+		assert.False(t, prevPts.PutAndCheckMin(dims, 0, 2, 0))
+	})
+}

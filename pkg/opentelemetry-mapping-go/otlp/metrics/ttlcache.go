@@ -37,6 +37,14 @@ func newTTLCache(sweepInterval int64, deltaTTL int64) *ttlCache {
 	return &ttlCache{cache: newKeyHashCache(cache)}
 }
 
+// getCached returns the entry under key if it holds a T; an entry of another type counts as missing
+// and is overwritten by the caller.
+func getCached[T numberCounter | extrema](t *ttlCache, key keyHashCacheKey) (T, bool) {
+	c, _ := t.cache.get(key)
+	v, ok := c.(T)
+	return v, ok
+}
+
 // Diff submits a new value for a given non-monotonic metric and returns the difference with the
 // last submitted value (ordered by timestamp). The diff value is only valid if `ok` is true.
 func (t *ttlCache) Diff(dimensions *Dimensions, startTs, ts uint64, val float64) (float64, bool) {
@@ -86,9 +94,8 @@ func (t *ttlCache) putAndGetMonotonic(
 	// assume it's first point before cache check.
 	firstPoint = true
 
-	key := t.cache.computeKey(dimensions.String())
-	if c, found := t.cache.get(key); found {
-		cnt := c.(numberCounter)
+	key := t.cache.computeKey(counterKey, dimensions.String())
+	if cnt, found := getCached[numberCounter](t, key); found {
 		if cnt.ts >= ts {
 			// We were given a point with a timestamp older or equal to the one in the cache. This point
 			// should be dropped. We keep the current point in cache.
@@ -121,9 +128,8 @@ func (t *ttlCache) putAndGetDiff(
 	startTs, ts uint64,
 	val float64,
 ) (dx float64, ok bool) {
-	key := t.cache.computeKey(dimensions.String())
-	if c, found := t.cache.get(key); found {
-		cnt := c.(numberCounter)
+	key := t.cache.computeKey(counterKey, dimensions.String())
+	if cnt, found := getCached[numberCounter](t, key); found {
 		if cnt.ts > ts {
 			// We were given a point older than the one in memory so we drop it
 			// We keep the existing point in memory since it is the most recent
@@ -159,9 +165,8 @@ func (t *ttlCache) putAndCheckExtrema(
 	curExtrema float64,
 	min bool,
 ) (assumeFromLastWindow bool) {
-	key := t.cache.computeKey(dimensions.String())
-	if c, found := t.cache.get(key); found {
-		cnt := c.(extrema)
+	key := t.cache.computeKey(extremaKey, dimensions.String())
+	if cnt, found := getCached[extrema](t, key); found {
 		if cnt.ts > ts {
 			// We were given a point older than the one in memory so we drop it
 			// We keep the existing point in memory since it is the most recent

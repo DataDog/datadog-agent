@@ -41,6 +41,14 @@ func newKeyHashCache(cache *gocache.Cache) keyHashCache {
 // This is a new type to avoid confusion with the string type.
 type keyHashCacheKey string
 
+// keyKind separates keys of entries holding different value types.
+type keyKind byte
+
+const (
+	counterKey keyKind = 'c'
+	extremaKey keyKind = 'e'
+)
+
 func (m *keyHashCache) get(s keyHashCacheKey) (interface{}, bool) {
 	return m.cache.Get(string(s))
 }
@@ -49,13 +57,15 @@ func (m *keyHashCache) set(s keyHashCacheKey, v interface{}, expiration time.Dur
 	m.cache.Set(string(s), v, expiration)
 }
 
-func (m *keyHashCache) computeKey(s string) keyHashCacheKey {
+// computeKey returns the key for s; keys of different kinds never collide.
+func (m *keyHashCache) computeKey(kind keyKind, s string) keyHashCacheKey {
 	h1, h2 := murmur3.StringSum128(s)
 	var bytes [16]byte
 	binary.LittleEndian.PutUint64(bytes[0:], h1)
 	binary.LittleEndian.PutUint64(bytes[8:], h2)
 
-	buf := make([]byte, ascii85.MaxEncodedLen(len(bytes)))
-	n := ascii85.Encode(buf, bytes[:])
-	return keyHashCacheKey(buf[:n])
+	buf := make([]byte, 1+ascii85.MaxEncodedLen(len(bytes)))
+	buf[0] = byte(kind)
+	n := ascii85.Encode(buf[1:], bytes[:])
+	return keyHashCacheKey(buf[:1+n])
 }
