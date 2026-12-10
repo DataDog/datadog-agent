@@ -26,6 +26,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners"
 	provkindvm "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/kubernetes/kindvm"
 	provlocal "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/local/kubernetes"
+	fakeintake "github.com/DataDog/datadog-agent/test/fakeintake/client"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/otel/utils"
 
 	"github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes"
@@ -155,8 +156,13 @@ func (s *dogtelSecretsTestSuite) TestDogtelSecretsResolution() {
 		assert.NoError(c, err)
 		assert.NotEmpty(c, traces)
 		for _, trace := range traces {
-			for _, tp := range trace.TracerPayloads {
-				assert.Equal(c, dogtelResolvedHostname, tp.Hostname,
+			// The otel-agent sends OTLP traces as indexed payloads, as no
+			// disable-convert-traces feature is set: a legacy payload would
+			// otherwise go unchecked.
+			assert.Empty(c, trace.TracerPayloads, "OTLP traces should not be sent as legacy tracer payloads")
+			assert.NotEmpty(c, trace.IdxTracerPayloads, "OTLP traces should be sent as indexed tracer payloads")
+			for _, tp := range trace.IdxTracerPayloads {
+				assert.Equal(c, dogtelResolvedHostname, fakeintake.IdxStr(tp.Strings, tp.HostnameRef),
 					"hostname should be the resolved ENC[] value, not the raw handle; "+
 						"raw value would indicate secretsnoopfx is wired instead of secretsfx")
 			}

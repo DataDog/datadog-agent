@@ -23,7 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 
 	"github.com/DataDog/datadog-agent/comp/core/tagger/types"
-	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/trace"
+	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/trace/idx"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/fakeintake/aggregator"
@@ -90,7 +90,8 @@ func TestTraces(s OTelTestSuite, iaParams IAParams) {
 	require.NoError(s.T(), err)
 
 	var traces []*aggregator.TracePayload
-	var own []*trace.TracerPayload
+	var own []*idx.TracerPayload
+	var ownPods map[string]bool
 	var foreignHosts []string
 	s.T().Log("Waiting for traces")
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
@@ -98,7 +99,7 @@ func TestTraces(s OTelTestSuite, iaParams IAParams) {
 		if !assert.NoError(c, err) {
 			return
 		}
-		ownPods := calendarAppPodUIDs(c, s)
+		ownPods = calendarAppPodUIDs(c, s)
 		own, foreignHosts = ownTracerPayloads(traces, ownPods)
 		if !assert.NotEmpty(c, own, "no traces besides other pods'") {
 			return
@@ -107,7 +108,7 @@ func TestTraces(s OTelTestSuite, iaParams IAParams) {
 		if !assert.NotEmpty(c, tp.Chunks) || !assert.NotEmpty(c, tp.Chunks[0].Spans) {
 			return
 		}
-		assert.Equal(c, CalendarService, tp.Chunks[0].Spans[0].Service)
+		assert.Equal(c, CalendarService, fakeintake.IdxStr(tp.Strings, tp.Chunks[0].Spans[0].ServiceRef))
 		if iaParams.InfraAttributes {
 			ctags, ok := getContainerTags(c, tp)
 			assert.True(c, ok)
@@ -116,34 +117,36 @@ func TestTraces(s OTelTestSuite, iaParams IAParams) {
 	}, 5*time.Minute, 10*time.Second)
 	logForeignHosts(s, "traces", foreignHosts)
 	s.T().Log("Got traces", s.T().Name(), traces)
+	requireNoOwnLegacyTracerPayloads(s.T(), traces, ownPods)
 
 	// Verify tags on traces and spans
 	tp := own[0]
-	assert.Equal(s.T(), env, tp.Env)
-	assert.Equal(s.T(), version, tp.AppVersion)
+	strs := tp.Strings
+	assert.Equal(s.T(), env, fakeintake.IdxStr(strs, tp.EnvRef))
+	assert.Equal(s.T(), version, fakeintake.IdxStr(strs, tp.AppVersionRef))
 	require.NotEmpty(s.T(), tp.Chunks)
 	require.NotEmpty(s.T(), tp.Chunks[0].Spans)
 	spans := tp.Chunks[0].Spans
 	for _, sp := range spans {
-		assert.Equal(s.T(), CalendarService, sp.Service)
-		assert.Equal(s.T(), env, sp.Meta["env"])
-		assert.Equal(s.T(), version, sp.Meta["version"])
-		assert.Equal(s.T(), customAttributeValue, sp.Meta[customAttribute])
-		assert.Equal(s.T(), sp.Meta["k8s.node.name"], tp.Hostname)
-		if sp.Meta["span.kind"] == "client" {
-			assert.Equal(s.T(), "calendar-rest-go", sp.Meta["otel.library.name"])
+		assert.Equal(s.T(), CalendarService, fakeintake.IdxStr(strs, sp.ServiceRef))
+		assert.Equal(s.T(), env, fakeintake.IdxStr(strs, sp.EnvRef))
+		assert.Equal(s.T(), version, fakeintake.IdxStr(strs, sp.VersionRef))
+		assert.Equal(s.T(), customAttributeValue, idxStrAttr(strs, sp.Attributes, customAttribute))
+		assert.Equal(s.T(), idxStrAttr(strs, sp.Attributes, "k8s.node.name"), fakeintake.IdxStr(strs, tp.HostnameRef))
+		if sp.Kind == idx.SpanKind_SPAN_KIND_CLIENT {
+			assert.Equal(s.T(), "calendar-rest-go", idxStrAttr(strs, sp.Attributes, "otel.library.name"))
 		} else {
-			assert.Equal(s.T(), "go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp", sp.Meta["otel.library.name"])
+			assert.Equal(s.T(), "go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp", idxStrAttr(strs, sp.Attributes, "otel.library.name"))
 		}
 		ctags, ok := getContainerTags(s.T(), tp)
 		assert.True(s.T(), ok)
-		assert.Equal(s.T(), sp.Meta["k8s.container.name"], ctags["kube_container_name"])
-		assert.Equal(s.T(), sp.Meta["k8s.namespace.name"], ctags["kube_namespace"])
-		assert.Equal(s.T(), sp.Meta["k8s.pod.name"], ctags["pod_name"])
+		assert.Equal(s.T(), idxStrAttr(strs, sp.Attributes, "k8s.container.name"), ctags["kube_container_name"])
+		assert.Equal(s.T(), idxStrAttr(strs, sp.Attributes, "k8s.namespace.name"), ctags["kube_namespace"])
+		assert.Equal(s.T(), idxStrAttr(strs, sp.Attributes, "k8s.pod.name"), ctags["pod_name"])
 
 		// Verify container tags from infraattributes processor
 		if iaParams.InfraAttributes {
-			maps.Copy(ctags, sp.Meta)
+			maps.Copy(ctags, idxStrAttrs(strs, sp.Attributes))
 			testInfraTags(s.T(), ctags, iaParams)
 		}
 	}
@@ -153,7 +156,8 @@ func TestTraces(s OTelTestSuite, iaParams IAParams) {
 func TestTracesWithSpanReceiverV2(s OTelTestSuite) {
 	var err error
 	var traces []*aggregator.TracePayload
-	var own []*trace.TracerPayload
+	var own []*idx.TracerPayload
+	var ownPods map[string]bool
 	var foreignHosts []string
 	s.T().Log("Waiting for traces")
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
@@ -162,7 +166,7 @@ func TestTracesWithSpanReceiverV2(s OTelTestSuite) {
 			s.T().Log("Error getting traces", s.T().Name(), err)
 			return
 		}
-		ownPods := calendarAppPodUIDs(c, s)
+		ownPods = calendarAppPodUIDs(c, s)
 		own, foreignHosts = ownTracerPayloads(traces, ownPods)
 		if !assert.NotEmpty(c, own, "no traces besides other pods'") {
 			s.T().Log("No traces besides other pods'", s.T().Name())
@@ -172,49 +176,50 @@ func TestTracesWithSpanReceiverV2(s OTelTestSuite) {
 		if !assert.NotEmpty(c, tp.Chunks) || !assert.NotEmpty(c, tp.Chunks[0].Spans) {
 			return
 		}
-		assert.Equal(c, CalendarService, tp.Chunks[0].Spans[0].Service)
+		assert.Equal(c, CalendarService, fakeintake.IdxStr(tp.Strings, tp.Chunks[0].Spans[0].ServiceRef))
 	}, 5*time.Minute, 10*time.Second)
 	logForeignHosts(s, "traces", foreignHosts)
 	s.T().Log("Got traces", s.T().Name(), traces)
+	requireNoOwnLegacyTracerPayloads(s.T(), traces, ownPods)
 
 	// Verify tags on traces and spans
 	tp := own[0]
-	assert.Equal(s.T(), env, tp.Env)
-	assert.Equal(s.T(), version, tp.AppVersion)
+	strs := tp.Strings
+	assert.Equal(s.T(), env, fakeintake.IdxStr(strs, tp.EnvRef))
+	assert.Equal(s.T(), version, fakeintake.IdxStr(strs, tp.AppVersionRef))
 	require.NotEmpty(s.T(), tp.Chunks)
 	require.NotEmpty(s.T(), tp.Chunks[0].Spans)
-	spans := tp.Chunks[0].Spans
+	chunk := tp.Chunks[0]
+	// The trace ID is carried once per chunk in the indexed format, instead of on every span.
+	assert.NotZero(s.T(), fakeintake.IdxChunkTraceID(chunk))
+	spans := chunk.Spans
 	ctags, ok := getContainerTags(s.T(), tp)
 
 	for _, sp := range spans {
-		assert.Equal(s.T(), CalendarService, sp.Service)
-		assert.Equal(s.T(), env, sp.Meta["env"])
-		assert.Equal(s.T(), version, sp.Meta["version"])
-		assert.Equal(s.T(), customAttributeValue, sp.Meta[customAttribute])
-		if sp.Meta["span.kind"] == "client" {
-			assert.Equal(s.T(), "client.request", sp.Name)
-			assert.Equal(s.T(), "getDate", sp.Resource)
-			assert.Equal(s.T(), "http", sp.Type)
-			assert.IsType(s.T(), uint64(0), sp.ParentID)
+		assert.Equal(s.T(), CalendarService, fakeintake.IdxStr(strs, sp.ServiceRef))
+		assert.Equal(s.T(), env, fakeintake.IdxStr(strs, sp.EnvRef))
+		assert.Equal(s.T(), version, fakeintake.IdxStr(strs, sp.VersionRef))
+		assert.Equal(s.T(), customAttributeValue, idxStrAttr(strs, sp.Attributes, customAttribute))
+		if sp.Kind == idx.SpanKind_SPAN_KIND_CLIENT {
+			assert.Equal(s.T(), "client.request", fakeintake.IdxStr(strs, sp.NameRef))
+			assert.Equal(s.T(), "getDate", fakeintake.IdxStr(strs, sp.ResourceRef))
+			assert.Equal(s.T(), "http", fakeintake.IdxStr(strs, sp.TypeRef))
 			assert.NotZero(s.T(), sp.ParentID)
-			assert.Equal(s.T(), "calendar-rest-go", sp.Meta["otel.library.name"])
+			assert.Equal(s.T(), "calendar-rest-go", idxStrAttr(strs, sp.Attributes, "otel.library.name"))
 		} else {
-			assert.Equal(s.T(), "server", sp.Meta["span.kind"])
-			assert.Equal(s.T(), "http.server.request", sp.Name)
-			assert.Equal(s.T(), "GET", sp.Resource)
-			assert.Equal(s.T(), "web", sp.Type)
+			assert.Equal(s.T(), idx.SpanKind_SPAN_KIND_SERVER, sp.Kind)
+			assert.Equal(s.T(), "http.server.request", fakeintake.IdxStr(strs, sp.NameRef))
+			assert.Equal(s.T(), "GET", fakeintake.IdxStr(strs, sp.ResourceRef))
+			assert.Equal(s.T(), "web", fakeintake.IdxStr(strs, sp.TypeRef))
 			assert.Zero(s.T(), sp.ParentID)
-			assert.Equal(s.T(), "go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp", sp.Meta["otel.library.name"])
+			assert.Equal(s.T(), "go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp", idxStrAttr(strs, sp.Attributes, "otel.library.name"))
 		}
-		assert.IsType(s.T(), uint64(0), sp.TraceID)
-		assert.NotZero(s.T(), sp.TraceID)
-		assert.IsType(s.T(), uint64(0), sp.SpanID)
 		assert.NotZero(s.T(), sp.SpanID)
-		assert.Equal(s.T(), sp.Meta["k8s.node.name"], tp.Hostname)
+		assert.Equal(s.T(), idxStrAttr(strs, sp.Attributes, "k8s.node.name"), fakeintake.IdxStr(strs, tp.HostnameRef))
 		assert.True(s.T(), ok)
-		assert.Equal(s.T(), sp.Meta["k8s.container.name"], ctags["kube_container_name"])
-		assert.Equal(s.T(), sp.Meta["k8s.namespace.name"], ctags["kube_namespace"])
-		assert.Equal(s.T(), sp.Meta["k8s.pod.name"], ctags["pod_name"])
+		assert.Equal(s.T(), idxStrAttr(strs, sp.Attributes, "k8s.container.name"), ctags["kube_container_name"])
+		assert.Equal(s.T(), idxStrAttr(strs, sp.Attributes, "k8s.namespace.name"), ctags["kube_namespace"])
+		assert.Equal(s.T(), idxStrAttr(strs, sp.Attributes, "k8s.pod.name"), ctags["pod_name"])
 	}
 }
 
@@ -228,7 +233,8 @@ func TestTracesWithOperationAndResourceName(
 ) {
 	var err error
 	var traces []*aggregator.TracePayload
-	var own []*trace.TracerPayload
+	var own []*idx.TracerPayload
+	var ownPods map[string]bool
 	var foreignHosts []string
 	s.T().Log("Waiting for traces")
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
@@ -237,7 +243,7 @@ func TestTracesWithOperationAndResourceName(
 			s.T().Log("Error getting traces", s.T().Name(), err)
 			return
 		}
-		ownPods := calendarAppPodUIDs(c, s)
+		ownPods = calendarAppPodUIDs(c, s)
 		own, foreignHosts = ownTracerPayloads(traces, ownPods)
 		if !assert.NotEmpty(c, own, "no traces besides other pods'") {
 			s.T().Log("No traces besides other pods'", s.T().Name())
@@ -247,24 +253,26 @@ func TestTracesWithOperationAndResourceName(
 		if !assert.NotEmpty(c, tp.Chunks) || !assert.NotEmpty(c, tp.Chunks[0].Spans) {
 			return
 		}
-		assert.Equal(c, CalendarService, tp.Chunks[0].Spans[0].Service)
+		assert.Equal(c, CalendarService, fakeintake.IdxStr(tp.Strings, tp.Chunks[0].Spans[0].ServiceRef))
 	}, 5*time.Minute, 10*time.Second)
 	logForeignHosts(s, "traces", foreignHosts)
 	s.T().Log("Got traces", s.T().Name(), traces)
+	requireNoOwnLegacyTracerPayloads(s.T(), traces, ownPods)
 
 	tp := own[0]
 	require.NotEmpty(s.T(), tp.Chunks)
 	require.NotEmpty(s.T(), tp.Chunks[0].Spans)
+	strs := tp.Strings
 	spans := tp.Chunks[0].Spans
 
 	for _, sp := range spans {
-		if sp.Meta["span.kind"] == "client" {
-			assert.Equal(s.T(), clientOperationName, sp.Name)
-			assert.Equal(s.T(), clientResourceName, sp.Resource)
+		if sp.Kind == idx.SpanKind_SPAN_KIND_CLIENT {
+			assert.Equal(s.T(), clientOperationName, fakeintake.IdxStr(strs, sp.NameRef))
+			assert.Equal(s.T(), clientResourceName, fakeintake.IdxStr(strs, sp.ResourceRef))
 		} else {
-			assert.Equal(s.T(), "server", sp.Meta["span.kind"])
-			assert.Equal(s.T(), serverOperationName, sp.Name)
-			assert.Equal(s.T(), serverResourceName, sp.Resource)
+			assert.Equal(s.T(), idx.SpanKind_SPAN_KIND_SERVER, sp.Kind)
+			assert.Equal(s.T(), serverOperationName, fakeintake.IdxStr(strs, sp.NameRef))
+			assert.Equal(s.T(), serverResourceName, fakeintake.IdxStr(strs, sp.ResourceRef))
 		}
 	}
 }
@@ -408,14 +416,17 @@ func TestHosts(s OTelTestSuite) {
 	err := s.Env().FakeIntake.Client().FlushServerAndResetAggregators()
 	require.NoError(s.T(), err)
 
-	var tracerPayloads []*trace.TracerPayload
+	var traces []*aggregator.TracePayload
+	var ownPods map[string]bool
+	var tracerPayloads []*idx.TracerPayload
 	var metrics []*aggregator.MetricSeries
 	var logs []*aggregator.Log
 	var foreignTraceHosts, foreignMetricHosts, foreignLogHosts []string
 	s.T().Log("Waiting for telemetry")
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
-		ownPods := calendarAppPodUIDs(c, s)
-		traces, err := s.Env().FakeIntake.Client().GetTraces()
+		ownPods = calendarAppPodUIDs(c, s)
+		var err error
+		traces, err = s.Env().FakeIntake.Client().GetTraces()
 		assert.NoError(c, err)
 		tracerPayloads, foreignTraceHosts = ownTracerPayloads(traces, ownPods)
 		assert.NotEmpty(c, tracerPayloads, "no traces besides other pods'")
@@ -434,7 +445,8 @@ func TestHosts(s OTelTestSuite) {
 	logForeignHosts(s, "metrics", foreignMetricHosts)
 	logForeignHosts(s, "logs", foreignLogHosts)
 	s.T().Log("Got telemetry")
-	traceHostname := tracerPayloads[0].Hostname
+	requireNoOwnLegacyTracerPayloads(s.T(), traces, ownPods)
+	traceHostname := fakeintake.IdxStr(tracerPayloads[0].Strings, tracerPayloads[0].HostnameRef)
 
 	var metricHostname string
 	metric := metrics[0]
@@ -735,15 +747,20 @@ func TestHostMetrics(s OTelTestSuite) {
 	}, 1*time.Minute, 10*time.Second)
 }
 
-func getLoadBalancingSpans(t require.TestingT, traces []*aggregator.TracePayload) map[string][]*trace.Span {
-	spanMap := make(map[string][]*trace.Span)
+// getLoadBalancingSpans returns, for up to 3 spans of each of 4 services, the value of the
+// span's "backend" attribute, which identifies the backend pipeline that exported it.
+func getLoadBalancingSpans(t require.TestingT, traces []*aggregator.TracePayload) map[string][]string {
+	requireIdxTracePayloads(t, traces)
+	spanMap := make(map[string][]string)
 	spans := 0
 	for _, tracePayload := range traces {
-		for _, tracerPayload := range tracePayload.TracerPayloads {
+		for _, tracerPayload := range tracePayload.IdxTracerPayloads {
+			strs := tracerPayload.Strings
 			for _, chunk := range tracerPayload.Chunks {
 				for _, span := range chunk.Spans {
-					if len(spanMap[span.Service]) < 3 {
-						spanMap[span.Service] = append(spanMap[span.Service], span)
+					service := fakeintake.IdxStr(strs, span.ServiceRef)
+					if len(spanMap[service]) < 3 {
+						spanMap[service] = append(spanMap[service], idxStrAttr(strs, span.Attributes, "backend"))
 						spans++
 					}
 					if spans == 12 {
@@ -804,7 +821,7 @@ func getLoadBalancingMetrics(t require.TestingT, metrics []*aggregator.MetricSer
 func TestLoadBalancing(s OTelTestSuite) {
 	err := s.Env().FakeIntake.Client().FlushServerAndResetAggregators()
 	require.NoError(s.T(), err)
-	var spanMap map[string][]*trace.Span
+	var spanMap map[string][]string
 	var metricTagsMap map[string][]map[string]string
 
 	s.T().Log("Waiting for telemetry")
@@ -824,15 +841,15 @@ func TestLoadBalancing(s OTelTestSuite) {
 		}
 	}, 5*time.Minute, 10*time.Second)
 	s.T().Log("Got telemetry", s.T().Name())
-	for service, spans := range spanMap {
+	for service, spanBackends := range spanMap {
 		backend := ""
-		for _, span := range spans {
-			s.T().Log("Span service:", service+",", "Backend:", span.Meta["backend"])
+		for _, spanBackend := range spanBackends {
+			s.T().Log("Span service:", service+",", "Backend:", spanBackend)
 			if backend == "" {
-				backend = span.Meta["backend"]
+				backend = spanBackend
 				continue
 			}
-			assert.Equal(s.T(), backend, span.Meta["backend"])
+			assert.Equal(s.T(), backend, spanBackend)
 		}
 	}
 	for service, metricTags := range metricTagsMap {
@@ -1078,8 +1095,10 @@ func testCustomLabelAsTag(t *testing.T, log *aggregator.Log, logsTagsAsDDTags bo
 	assert.Equal(t, customLabelValue, fmt.Sprint(attrs[customLabelTag]))
 }
 
-func getContainerTags(t assert.TestingT, tp *trace.TracerPayload) (map[string]string, bool) {
-	ctags, ok := tp.Tags["_dd.tags.container"]
+// getContainerTags returns the container tags of an indexed tracer payload, which the
+// agent sets as its "_dd.tags.container" string attribute.
+func getContainerTags(t assert.TestingT, tp *idx.TracerPayload) (map[string]string, bool) {
+	ctags, ok := fakeintake.IdxStrAttr(tp.Strings, tp.Attributes, "_dd.tags.container")
 	if !ok {
 		return nil, false
 	}
@@ -1106,6 +1125,58 @@ func getTagMapFromSlice(t assert.TestingT, tagSlice []string) map[string]string 
 			continue
 		}
 		m[kv[0]] = kv[1]
+	}
+	return m
+}
+
+// requireIdxTracePayloads checks that every trace payload was sent in the string-indexed
+// (V1) format, which is what the trace-agent emits for OTLP traces unless the
+// disable-convert-traces feature is set, which none of the OTel suites set. The trace
+// assertions only read AgentPayload.IdxTracerPayloads, so this check makes a fallback to
+// the legacy pipeline fail with an explicit message instead of as missing spans.
+func requireIdxTracePayloads(t require.TestingT, traces []*aggregator.TracePayload) {
+	for _, tp := range traces {
+		require.NotNil(t, tp.AgentPayload)
+		require.Empty(t, tp.TracerPayloads, "OTLP traces should not be sent as legacy tracer payloads")
+		require.NotEmpty(t, tp.IdxTracerPayloads, "OTLP traces should be sent as indexed tracer payloads")
+	}
+}
+
+// firstIdxTracerPayload returns the first indexed tracer payload of the first trace
+// payload, and whether it has at least one chunk whose first span exists.
+func firstIdxTracerPayload(t assert.TestingT, traces []*aggregator.TracePayload) (*idx.TracerPayload, bool) {
+	if !assert.NotEmpty(t, traces) {
+		return nil, false
+	}
+	tps := traces[0].GetIdxTracerPayloads()
+	if !assert.NotEmpty(t, tps, "expected indexed tracer payloads") {
+		return nil, false
+	}
+	tp := tps[0]
+	if !assert.NotEmpty(t, tp.Chunks) {
+		return nil, false
+	}
+	if !assert.NotEmpty(t, tp.Chunks[0].Spans) {
+		return nil, false
+	}
+	return tp, true
+}
+
+// idxStrAttr returns the string attribute named key, or "" if there is none, like a
+// lookup in a legacy span's Meta. Promoted span fields (env, version, component, kind)
+// are not attributes: read them from the span's EnvRef, VersionRef, ComponentRef and Kind.
+func idxStrAttr(strs []string, attrs map[uint32]*idx.AnyValue, key string) string {
+	v, _ := fakeintake.IdxStrAttr(strs, attrs, key)
+	return v
+}
+
+// idxStrAttrs returns the string-valued attributes as a map keyed by name.
+func idxStrAttrs(strs []string, attrs map[uint32]*idx.AnyValue) map[string]string {
+	m := make(map[string]string, len(attrs))
+	for k, v := range attrs {
+		if sv, ok := v.GetValue().(*idx.AnyValue_StringValueRef); ok {
+			m[fakeintake.IdxStr(strs, k)] = fakeintake.IdxStr(strs, sv.StringValueRef)
+		}
 	}
 	return m
 }

@@ -76,7 +76,8 @@ type OTLPReceiver struct {
 	ptraceotlp.UnimplementedGRPCServer
 	wg                 sync.WaitGroup      // waits for a graceful shutdown
 	grpcsrv            *grpc.Server        // the running GRPC server on a started receiver, if enabled
-	out                chan<- *Payload     // the outgoing payload channel
+	out                chan<- *PayloadV1   // the outgoing payload channel
+	legacyOut          chan<- *Payload     // the outgoing payload channel used when the disable-convert-traces or disable_receive_resource_spans_v2 feature is set, if not nil
 	conf               *config.AgentConfig // receiver config
 	cidProvider        IDProvider          // container ID provider
 	statsd             statsd.ClientInterface
@@ -86,8 +87,32 @@ type OTLPReceiver struct {
 	mu                 sync.RWMutex
 }
 
+// NewOTLPReceiverV1 returns a new OTLPReceiver which sends any incoming traces down the out channel,
+// encoded as V1 (string-indexed) payloads and processed by the V1 trace pipeline. It always emits
+// V1 payloads regardless of the disable-convert-traces feature flag, and ignores the deprecated
+// disable_receive_resource_spans_v2 feature flag, which needs the legacy pipeline.
+func NewOTLPReceiverV1(out chan<- *PayloadV1, cfg *config.AgentConfig, statsd statsd.ClientInterface, timing timing.Reporter) *OTLPReceiver {
+	return NewOTLPReceiverWithLegacyOut(out, nil, cfg, statsd, timing)
+}
+
 // NewOTLPReceiver returns a new OTLPReceiver which sends any incoming traces down the out channel.
+//
+// Deprecated: OTLP traces are converted to the V1 (string-indexed) trace format now, so this
+// constructor no longer reflects the default behavior of the receiver. Use NewOTLPReceiverV1
+// instead. This one is kept, still sending legacy (non-V1) payloads, for consumers of the
+// published pkg/trace module until the legacy trace pipeline is removed.
 func NewOTLPReceiver(out chan<- *Payload, cfg *config.AgentConfig, statsd statsd.ClientInterface, timing timing.Reporter) *OTLPReceiver {
+	return NewOTLPReceiverWithLegacyOut(nil, out, cfg, statsd, timing)
+}
+
+// NewOTLPReceiverWithLegacyOut returns a new OTLPReceiver which sends any incoming traces down the
+// out channel. When the disable-convert-traces or disable_receive_resource_spans_v2 feature is set
+// and legacyOut is not nil, the traces are instead sent down legacyOut, to be processed by the
+// legacy (non-V1) trace pipeline. Without legacyOut, disable_receive_resource_spans_v2 is ignored.
+//
+// This is a temporary transition helper for trace-agent while the disable-convert-traces opt-out
+// exists and will be removed with it. External callers should use NewOTLPReceiverV1.
+func NewOTLPReceiverWithLegacyOut(out chan<- *PayloadV1, legacyOut chan<- *Payload, cfg *config.AgentConfig, statsd statsd.ClientInterface, timing timing.Reporter) *OTLPReceiver {
 	operationAndResourceNamesV2GateEnabled := !cfg.HasFeature("disable_operation_and_resource_name_logic_v2")
 	operationAndResourceNamesV2GateEnabledVal := 0.0
 	if operationAndResourceNamesV2GateEnabled {
@@ -114,7 +139,12 @@ func NewOTLPReceiver(out chan<- *Payload, cfg *config.AgentConfig, statsd statsd
 	_ = statsd.Gauge("datadog.trace_agent.otlp.compute_top_level_by_span_kind", computeTopLevelBySpanKindVal, nil, 1)
 	enableReceiveResourceSpansV2Val := 1.0
 	if cfg.HasFeature("disable_receive_resource_spans_v2") {
-		enableReceiveResourceSpansV2Val = 0.0
+		if legacyOut == nil {
+			log.Warn("disable_receive_resource_spans_v2 has been deprecated and is ignored by this OTLP receiver, which only emits V1 trace payloads")
+		} else {
+			log.Warn("disable_receive_resource_spans_v2 has been deprecated and will be removed in a future release")
+			enableReceiveResourceSpansV2Val = 0.0
+		}
 	}
 	_ = statsd.Gauge("datadog.trace_agent.otlp.enable_receive_resource_spans_v2", enableReceiveResourceSpansV2Val, nil, 1)
 	enableContainerTagsV2Val := 1.0
@@ -126,7 +156,7 @@ func NewOTLPReceiver(out chan<- *Payload, cfg *config.AgentConfig, statsd statsd
 	if cfg.OTLPReceiver.GrpcMaxRecvMsgSizeMib > 0 {
 		grpcMaxRecvMsgSize = cfg.OTLPReceiver.GrpcMaxRecvMsgSizeMib * 1024 * 1024
 	}
-	return &OTLPReceiver{out: out, conf: cfg, cidProvider: NewContainerIDProviderFromConfig(cfg), statsd: statsd, timing: timing, grpcMaxRecvMsgSize: grpcMaxRecvMsgSize}
+	return &OTLPReceiver{out: out, legacyOut: legacyOut, conf: cfg, cidProvider: NewContainerIDProviderFromConfig(cfg), statsd: statsd, timing: timing, grpcMaxRecvMsgSize: grpcMaxRecvMsgSize}
 }
 
 // Start starts the OTLPReceiver, if any of the servers were configured as active.
@@ -306,14 +336,34 @@ func (o *OTLPReceiver) ReceiveResourceSpans(ctx context.Context, rspans ptrace.R
 	if o.isStopped.Load() {
 		return source.Source{}, errors.New("OTLPReceiver in trace agent is already stopped")
 	}
-	if o.conf.HasFeature("disable_receive_resource_spans_v2") {
+	if o.useLegacyReceiver() {
 		p, src := o.receiveResourceSpansV1(ctx, rspans, httpHeader, hostFromAttributesHandler)
-		o.out <- p
+		o.legacyOut <- p
 		return src, nil
 	}
-	p, src := o.receiveResourceSpansV2(ctx, rspans, isHeaderTrue(header.ComputedStats, httpHeader.Get(header.ComputedStats)), hostFromAttributesHandler)
+	clientComputedStats := isHeaderTrue(header.ComputedStats, httpHeader.Get(header.ComputedStats))
+	if o.useLegacyOut() {
+		p, src := o.receiveResourceSpansV2(ctx, rspans, clientComputedStats, hostFromAttributesHandler)
+		o.legacyOut <- p
+		return src, nil
+	}
+	p, src := o.receiveResourceSpansV2Idx(ctx, rspans, clientComputedStats, hostFromAttributesHandler)
 	o.out <- p
 	return src, nil
+}
+
+// useLegacyOut reports whether payloads are sent to the legacy (non-V1) trace pipeline. A receiver
+// with no V1 out channel, such as the one built by the deprecated NewOTLPReceiver, always uses it.
+// The deprecated disable_receive_resource_spans_v2 feature also implies it, when legacyOut is set.
+func (o *OTLPReceiver) useLegacyOut() bool {
+	return o.legacyOut != nil && (o.out == nil || o.conf.HasFeature("disable-convert-traces") || o.conf.HasFeature("disable_receive_resource_spans_v2"))
+}
+
+// useLegacyReceiver reports whether rspans are converted with the legacy receiveResourceSpansV1,
+// which is the case when the deprecated disable_receive_resource_spans_v2 feature is set and the
+// payloads go to the legacy pipeline. A receiver with no legacy channel ignores the feature.
+func (o *OTLPReceiver) useLegacyReceiver() bool {
+	return o.legacyOut != nil && o.conf.HasFeature("disable_receive_resource_spans_v2")
 }
 
 // otlpResourceV2 holds the resource-level values that receiveResourceSpansV2 and
@@ -418,7 +468,8 @@ func (o *OTLPReceiver) countSpansAndTraces(tagstats *info.TagStats, spancount in
 	_ = o.statsd.Count("datadog.trace_agent.otlp.traces", int64(tracecount), tags, 1)
 }
 
-// receiveResourceSpansV2 converts rspans into a payload.
+// receiveResourceSpansV2 converts rspans into a legacy (pb) payload. It is used when the
+// disable-convert-traces feature is set; otherwise receiveResourceSpansV2Idx is used.
 func (o *OTLPReceiver) receiveResourceSpansV2(ctx context.Context, rspans ptrace.ResourceSpans, clientComputedStats bool, hostFromAttributesHandler attributes.HostFromAttributesHandler) (*Payload, source.Source) {
 	res := o.resourceV2(ctx, rspans, hostFromAttributesHandler)
 	otelres := res.otelres
@@ -681,8 +732,9 @@ func (b *idxChunkBuilder) tracerDecisionMaker() (string, bool) {
 	return fallback, hasFallback
 }
 
-// receiveResourceSpansV1 converts rspans into a payload with the legacy OTLP receiver, which is used
-// when the disable_receive_resource_spans_v2 feature is set.
+// receiveResourceSpansV1 converts rspans into a legacy (pb) payload with the legacy OTLP receiver,
+// which is used when the deprecated disable_receive_resource_spans_v2 feature is set. Its payloads
+// always go to the legacy (non-V1) trace pipeline.
 func (o *OTLPReceiver) receiveResourceSpansV1(ctx context.Context, rspans ptrace.ResourceSpans, httpHeader http.Header, hostFromAttributesHandler attributes.HostFromAttributesHandler) (*Payload, source.Source) {
 	// each rspans is coming from a different resource and should be considered
 	// a separate payload; typically there is only one item in this slice

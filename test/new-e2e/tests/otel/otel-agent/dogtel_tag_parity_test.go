@@ -7,6 +7,7 @@ package otelagent
 
 import (
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -22,6 +23,7 @@ import (
 	rbacv1 "github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes/rbac/v1"
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 
+	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/trace/idx"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agent"
 	fakeintakeComp "github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/fakeintake"
@@ -132,25 +134,42 @@ func (s *dogtelTagParityTestSuite) TestTraceTagParity() {
 		traces, err := s.Env().FakeIntake.Client().GetTraces()
 		require.NoError(c, err)
 		for _, trace := range traces {
-			for _, tp := range trace.TracerPayloads {
+			// The otel-agents send OTLP traces as indexed payloads, as neither
+			// sets the disable-convert-traces feature: a legacy payload would
+			// otherwise be left out of the comparison.
+			require.Empty(c, trace.TracerPayloads, "OTLP traces should not be sent as legacy tracer payloads")
+			for _, tp := range trace.IdxTracerPayloads {
+				strs := tp.Strings
 				var containerTags []string
-				if ctags, ok := tp.Tags["_dd.tags.container"]; ok {
+				if ctags, ok := fakeintake.IdxStrAttr(strs, tp.Attributes, "_dd.tags.container"); ok {
 					containerTags = strings.Split(ctags, ",")
 				}
 				for _, chunk := range tp.Chunks {
+					traceID := hex.EncodeToString(chunk.TraceID)
 					for _, span := range chunk.Spans {
-						if span.Service != utils.CalendarService {
+						if fakeintake.IdxStr(strs, span.ServiceRef) != utils.CalendarService {
 							continue
 						}
 						key := strconv.FormatUint(span.SpanID, 10)
-						collector := span.Meta[tagParityCollectorAttr]
-						items.add(collector, key, "hostname:"+tp.Hostname)
+						collector, _ := fakeintake.IdxStrAttr(strs, span.Attributes, tagParityCollectorAttr)
+						items.add(collector, key, "hostname:"+fakeintake.IdxStr(strs, tp.HostnameRef))
 						for _, tag := range containerTags {
 							items.add(collector, key, "container_tag."+tag)
 						}
-						for k, v := range span.Meta {
-							if k != tagParityCollectorAttr {
-								items.add(collector, key, "meta."+k+":"+v)
+						// Fields the indexed format promotes out of the span
+						// attributes, and the 128-bit trace ID it carries per chunk.
+						items.add(collector, key,
+							"trace_id:"+traceID,
+							"span.env:"+fakeintake.IdxStr(strs, span.EnvRef),
+							"span.version:"+fakeintake.IdxStr(strs, span.VersionRef),
+							"span.component:"+fakeintake.IdxStr(strs, span.ComponentRef),
+							"span.kind:"+span.Kind.String(),
+						)
+						for k, v := range span.Attributes {
+							name := fakeintake.IdxStr(strs, k)
+							sv, ok := v.GetValue().(*idx.AnyValue_StringValueRef)
+							if ok && name != tagParityCollectorAttr {
+								items.add(collector, key, "meta."+name+":"+fakeintake.IdxStr(strs, sv.StringValueRef))
 							}
 						}
 					}

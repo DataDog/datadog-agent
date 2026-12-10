@@ -16,6 +16,7 @@ go_library(
         "//comp/core/tagger/types",
         "//comp/otelcol/ddflareextension/types",
         "//pkg/proto/pbgo/trace",
+        "//pkg/proto/pbgo/trace/idx",
         "//test/e2e-framework/components/datadog/apps",
         "//test/e2e-framework/testing/environments",
         "//test/fakeintake/aggregator",
@@ -38,6 +39,7 @@ dd_agent_go_test(
     embed = [":utils"],
     deps = [
         "//pkg/proto/pbgo/trace",
+        "//pkg/proto/pbgo/trace/idx",
         "//test/fakeintake/aggregator",
         "@com_github_datadog_agent_payload_v5//gogen",
         "@com_github_stretchr_testify//assert",

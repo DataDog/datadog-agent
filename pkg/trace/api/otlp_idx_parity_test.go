@@ -723,7 +723,7 @@ func groupSpansByTrace(rspans ptrace.ResourceSpans) [][]ptrace.Span {
 func requireReceiverIdxParity(t testing.TB, conf *config.AgentConfig, rspans ptrace.ResourceSpans, clientComputedStats bool) {
 	t.Helper()
 	before := resourceSpansJSON(rspans)
-	o := NewOTLPReceiver(nil, conf, &statsd.NoOpClient{}, &timing.NoopReporter{})
+	o := NewOTLPReceiverV1(nil, conf, &statsd.NoOpClient{}, &timing.NoopReporter{})
 	ctx := context.Background()
 
 	// Each builder gets its own copy of the input, and the input must not be mutated by either.
