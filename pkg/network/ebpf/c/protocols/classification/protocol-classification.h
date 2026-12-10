@@ -159,11 +159,13 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
         tls_upgrade_budget = stack_entry->tls_upgrade_budget;
     }
 
-    if (is_fully_classified(&stack)) {
+    const bool encryption_layer_known = is_protocol_layer_known(&stack, LAYER_ENCRYPTION);
+    // A fully classified stack has nothing left to classify, but if it is TLS, its handshake records still go through
+    // below: a new connection that reuses a leaked entry's tuple must get its own handshake parsed.
+    if (is_fully_classified(&stack) && !encryption_layer_known) {
         return;
     }
 
-    const bool encryption_layer_known = is_protocol_layer_known(&stack, LAYER_ENCRYPTION);
     protocol_t app_layer_proto = get_protocol_from_stack(&stack, LAYER_APPLICATION);
     // A budget means the application layer was classified on a plaintext exchange that TLS may follow in the same
     // connection (an HTTP CONNECT, a MySQL server greeting).
@@ -180,10 +182,12 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
     if (encryption_layer_known) {
         // The socket filter can't see past the encryption layer (USM's uprobes classify the inner protocol on
         // decrypted data in a separate program), so the only thing left to do here is extract ClientHello/ServerHello
-        // tags. Let those records through and skip everything else. Letting them through also lets a new connection
-        // that reuses a leaked connection_protocol entry's tuple get its handshake parsed, as long as the stale entry
-        // has no application layer set; otherwise the TLS block below is skipped and the stale tags remain.
-        if (!is_tls_record || tls_hdr.content_type != TLS_HANDSHAKE) {
+        // tags. Let those records through and skip everything else, whatever the application layer: a new connection
+        // that reuses a leaked connection_protocol entry's tuple must get its own handshake parsed.
+        // Plaintext alerts are let through too, to record a server rejecting the ClientHello. Encrypted alerts, such
+        // as the close_notify that ends a TLS 1.2 connection, are longer and skipped here.
+        if (!is_tls_record || (tls_hdr.content_type != TLS_HANDSHAKE &&
+                               !(tls_hdr.content_type == TLS_ALERT && tls_hdr.length == TLS_ALERT_LENGTH))) {
             return;
         }
     } else if (tls_upgrade_budget > 0 && (!is_tls_record || tls_hdr.content_type != TLS_HANDSHAKE)) {
@@ -229,7 +233,7 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
 
     protocol_stack_t *protocol_stack = NULL;
 
-    if (app_layer_may_be_tls && is_tls_record) {
+    if ((app_layer_may_be_tls || encryption_layer_known) && is_tls_record) {
         protocol_stack = __get_or_create_protocol_stack(&normalized_tup);
         if (!protocol_stack) {
             return;
@@ -241,6 +245,13 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
             // The barrier keeps the compiler from moving this before the layer is set.
             barrier();
             unmark_as_fully_classified(protocol_stack);
+        }
+        if (tls_hdr.content_type == TLS_ALERT) {
+            tls_info_t *alert_tags = __get_tls_enhanced_tags(&normalized_tup);
+            if (alert_tags) {
+                parse_tls_alert(skb, classification_ctx->skb_info.data_off + sizeof(tls_record_header_t), classification_ctx->skb_info.data_end, &tls_hdr, alert_tags);
+            }
+            return;
         }
         if (tls_hdr.content_type != TLS_HANDSHAKE) {
             // If the TLS record is not a handshake, we can stop here as we've already marked the protocol as TLS
@@ -254,14 +265,13 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
             // The packet is a TLS handshake, so trigger tail calls to extract metadata from the payload
             __u32 offset = classification_ctx->skb_info.data_off + sizeof(tls_record_header_t);
             __u32 data_end = classification_ctx->skb_info.data_end;
+            // is_tls accepts a handshake record only if it starts with a ClientHello or a ServerHello
             if (is_tls_handshake_client_hello(skb, offset, data_end)) {
                 bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_CLIENT_PROG);
-                return;
-            }
-            if (is_tls_handshake_server_hello(skb, offset, data_end)) {
+            } else {
                 bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_SERVER_PROG);
-                return;
             }
+            return;
         }
         return;
     }
@@ -314,15 +324,11 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
     if (!classification_ctx) {
         return;
     }
-    tls_info_t* tls_info = get_tls_enhanced_tags(&classification_ctx->tuple);
+    tls_info_wrapper_t* tls_info = get_tls_enhanced_tags_wrapper(&classification_ctx->tuple);
     if (!tls_info) {
         return;
     }
-    __u32 offset = classification_ctx->skb_info.data_off + sizeof(tls_record_header_t);
-    __u32 data_end = classification_ctx->skb_info.data_end;
-    if (!parse_client_hello(skb, offset, data_end, tls_info)) {
-        return;
-    }
+    parse_tls_hello(skb, classification_ctx->skb_info.data_off, classification_ctx->skb_info.data_end, tls_info, true);
 }
 
 __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_handshake_server(struct __sk_buff *skb) {
@@ -330,15 +336,11 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
     if (!classification_ctx) {
         return;
     }
-    tls_info_t* tls_info = get_tls_enhanced_tags(&classification_ctx->tuple);
+    tls_info_wrapper_t* tls_info = get_tls_enhanced_tags_wrapper(&classification_ctx->tuple);
     if (!tls_info) {
         return;
     }
-    __u32 offset = classification_ctx->skb_info.data_off + sizeof(tls_record_header_t);
-    __u32 data_end = classification_ctx->skb_info.data_end;
-    if (!parse_server_hello(skb, offset, data_end, tls_info)) {
-        return;
-    }
+    parse_tls_hello(skb, classification_ctx->skb_info.data_off, classification_ctx->skb_info.data_end, tls_info, false);
 }
 
 // The only API-layer program (gRPC) needs an HTTP2 application layer, which queues and dbs never set,

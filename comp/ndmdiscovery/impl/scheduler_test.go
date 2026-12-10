@@ -9,6 +9,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -47,9 +48,8 @@ func newTestScheduler(t *testing.T, scanner *recordingScanner, workers int64) (*
 	sw := newTestSweeper(t, scanner, reporter, newMemCursorStore(), workers)
 
 	s := newScheduler(sw, logmock.New(t), schedulerOptions{
-		MaxAddresses: 65536,
-		Defaults:     rangeDefaults{Namespace: "default", IntervalSec: 3600, MaxAddresses: 65536},
-		Credentials:  store,
+		Defaults:    rangeDefaults{Namespace: "default", IntervalSec: 3600},
+		Credentials: store,
 	})
 	return s, reporter, store
 }
@@ -75,18 +75,21 @@ func TestSchedulerSweepsOnAdd(t *testing.T) {
 }
 
 func TestSchedulerKeepsARangeWhoseProbeCannotBeResolved(t *testing.T) {
-	scanner := answerAll()
-	s, _, _ := newTestScheduler(t, scanner, 10)
-	s.start(context.Background())
-	defer s.stop()
+	synctest.Test(t, func(t *testing.T) {
+		scanner := answerAll()
+		s, _, _ := newTestScheduler(t, scanner, 10)
+		s.start(context.Background())
+		defer s.stop()
 
-	cfg := testRangeConfig("ad-1", "10.0.0.0/26")
-	cfg.Probes.SNMP.CredIDs = []string{"cred-missing"}
+		cfg := testRangeConfig("ad-1", "10.0.0.0/26")
+		cfg.Probes.SNMP.CredIDs = []string{"cred-missing"}
 
-	require.NoError(t, s.set(cfg), "a missing credential no longer rejects the range")
-	assert.Equal(t, 1, s.count(), "the range keeps its schedule and self-heals when the credential arrives")
-	require.Never(t, func() bool { return len(scanner.recorded()) > 0 }, 200*time.Millisecond, 10*time.Millisecond,
-		"a cycle with no usable probe sweeps nothing")
+		require.NoError(t, s.set(cfg), "a missing credential no longer rejects the range")
+		assert.Equal(t, 1, s.count(), "the range keeps its schedule and self-heals when the credential arrives")
+		require.Never(t, func() bool { return len(scanner.recorded()) > 0 }, 200*time.Millisecond, 10*time.Millisecond,
+			"a cycle with no usable probe sweeps nothing")
+
+	})
 }
 
 func TestSchedulerResolvesEveryProbeEachCycle(t *testing.T) {
@@ -122,14 +125,14 @@ func TestSchedulerDropsOnlyTheProbeItCannotResolve(t *testing.T) {
 	assert.Nil(t, opts.SNMP)
 }
 
-func TestSchedulerRejectsOversizedRange(t *testing.T) {
+func TestSchedulerRejectsInvalidRange(t *testing.T) {
 	s, _, _ := newTestScheduler(t, answerAll(), 10)
 	s.start(context.Background())
 	defer s.stop()
 
-	err := s.set(testRangeConfig("ad-1", "10.0.0.0/12"))
+	err := s.set(testRangeConfig("ad-1", "2001:db8::/64"))
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "exceeds the maximum")
+	assert.Contains(t, err.Error(), "IPv4")
 	assert.Equal(t, 0, s.count())
 }
 
@@ -420,33 +423,35 @@ func (c *blockingScanner) sawTarget(ip string) bool {
 }
 
 func TestSchedulerDoesNotOverlapCyclesForOneRange(t *testing.T) {
-	scanner := newBlockingScanner()
-	// Room for two full chunks, so overlapping cycles could not hide behind the semaphore.
-	sw := newTestSweeper(t, &scanner.recordingScanner, &recordingReporter{}, newMemCursorStore(), 256)
-	s := newScheduler(sw, logmock.New(t), schedulerOptions{
-		MaxAddresses: 65536,
-		Defaults:     rangeDefaults{Namespace: "default", IntervalSec: 3600, MaxAddresses: 65536},
-		Credentials:  testSchedulerStore(),
+	synctest.Test(t, func(t *testing.T) {
+		scanner := newBlockingScanner()
+		// Room for two full chunks, so overlapping cycles could not hide behind the semaphore.
+		sw := newTestSweeper(t, &scanner.recordingScanner, &recordingReporter{}, newMemCursorStore(), 256)
+		s := newScheduler(sw, logmock.New(t), schedulerOptions{
+			Defaults:    rangeDefaults{Namespace: "default", IntervalSec: 3600},
+			Credentials: testSchedulerStore(),
+		})
+		s.start(context.Background())
+		defer s.stop()
+
+		require.NoError(t, s.set(testRangeConfig("ad-1", "10.0.0.0/26")))
+		<-scanner.entered
+
+		require.NoError(t, s.set(testRangeConfig("ad-1", "10.0.1.0/26")))
+		require.Never(t, func() bool { return scanner.sawTarget("10.0.1.0") }, 200*time.Millisecond, 10*time.Millisecond,
+			"the replacement cycle waits for the cancelled one to unwind")
+
+		// A third replacement, while the first cycle is stuck and the second waits.
+		require.NoError(t, s.set(testRangeConfig("ad-1", "10.0.2.0/26")))
+		require.Never(t, func() bool { return scanner.sawTarget("10.0.2.0") }, 200*time.Millisecond, 10*time.Millisecond,
+			"the newest cycle waits for the whole chain ahead of it, not just its immediate predecessor")
+
+		close(scanner.release)
+		require.Eventually(t, func() bool { return scanner.sawTarget("10.0.2.0") }, 5*time.Second, 10*time.Millisecond)
+		assert.False(t, scanner.sawTarget("10.0.1.0"), "a cycle cancelled before its turn never probes")
+		assert.Equal(t, int32(1), scanner.maxInFlight.Load(), "one range never has two cycles in flight")
+
 	})
-	s.start(context.Background())
-	defer s.stop()
-
-	require.NoError(t, s.set(testRangeConfig("ad-1", "10.0.0.0/26")))
-	<-scanner.entered
-
-	require.NoError(t, s.set(testRangeConfig("ad-1", "10.0.1.0/26")))
-	require.Never(t, func() bool { return scanner.sawTarget("10.0.1.0") }, 200*time.Millisecond, 10*time.Millisecond,
-		"the replacement cycle waits for the cancelled one to unwind")
-
-	// A third replacement, while the first cycle is stuck and the second waits.
-	require.NoError(t, s.set(testRangeConfig("ad-1", "10.0.2.0/26")))
-	require.Never(t, func() bool { return scanner.sawTarget("10.0.2.0") }, 200*time.Millisecond, 10*time.Millisecond,
-		"the newest cycle waits for the whole chain ahead of it, not just its immediate predecessor")
-
-	close(scanner.release)
-	require.Eventually(t, func() bool { return scanner.sawTarget("10.0.2.0") }, 5*time.Second, 10*time.Millisecond)
-	assert.False(t, scanner.sawTarget("10.0.1.0"), "a cycle cancelled before its turn never probes")
-	assert.Equal(t, int32(1), scanner.maxInFlight.Load(), "one range never has two cycles in flight")
 }
 
 func TestSchedulerKeepsAnUnchangedRangeRunning(t *testing.T) {

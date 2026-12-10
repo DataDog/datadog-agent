@@ -28,7 +28,7 @@ from invoke.context import Context
 from invoke.exceptions import Exit
 
 from tasks.libs.common.color import Color, color_message
-from tasks.libs.common.constants import ALLOWED_REPO_ALL_BRANCHES, REPO_PATH
+from tasks.libs.common.constants import ALLOWED_REPO_ALL_BRANCHES, GITHUB_REPO_NAME, REPO_PATH
 from tasks.libs.common.get_payload_version import get_payload_version
 from tasks.libs.common.git import get_commit_sha, get_default_branch, set_git_config
 from tasks.libs.releasing.version import get_version
@@ -484,8 +484,9 @@ def get_version_ldflags(ctx, install_path=None):
     """
 
     payload_v = get_payload_version()
-    commit = get_commit_sha(ctx, short=True)
     full_commit = get_commit_sha(ctx, short=False)
+    # Keep the length in sync with bazel/rules/variables/variables.bzl.
+    commit = full_commit[:8]
     version = get_version(ctx, include_git=True)
     version_url_safe = get_version(ctx, include_git=True, url_safe=True, include_pipeline_id=True)
     package_version = os.getenv('PACKAGE_VERSION', version)
@@ -618,7 +619,7 @@ def set_gitconfig_in_ci(ctx):
         set_git_config(ctx, 'user.email', 'github-actions[bot]@users.noreply.github.com')
 
 
-DEFAULT_GITLAB_PROJECT_URL = "https://gitlab.ddbuild.io/DataDog/datadog-agent"
+DEFAULT_GITLAB_PROJECT_URL = f"https://gitlab.ddbuild.io/{GITHUB_REPO_NAME}"
 
 
 def gitlab_project_url() -> str:

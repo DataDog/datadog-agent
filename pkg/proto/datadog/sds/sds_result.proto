@@ -149,6 +149,8 @@ message SdsResultPayload {
     int64 table_row_count = 6;
     int64 scanned_row_count = 7;
     repeated ScannedColumn scanned_columns = 8;
+    // Always equal to database_name: MySQL has no schema level.
+    string schema_name = 9;
 
     message ScannedColumn {
       string name = 1;

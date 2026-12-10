@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/DataDog/agent-payload/v5/healthplatform"
 	"google.golang.org/protobuf/proto"
@@ -51,6 +52,9 @@ type Requires struct {
 	// single shared resolver provided by the bundle (see selfident), so the
 	// store and the issue registry share one instance per process.
 	SelfIdent *selfident.SelfIdent
+	// NewIssueLimits raise the bound on pending new issues for some IssueTypes, one map per provider; see
+	// healthplatformdef.NewIssueLimits.
+	NewIssueLimits []healthplatformdef.NewIssueLimits `group:"health_platform_new_issue_limits"`
 }
 
 // Provides defines the output of the health-platform component
@@ -92,9 +96,12 @@ type healthPlatformImpl struct {
 	issuesByName map[string][]string     // IssueName → active IssueIDs
 	issuesMux    sync.RWMutex
 
-	// Mutation queue: ReportIssue/ResolveIssue/ResolveAllIssues push here and
-	// return; the worker applies ops in order. Full queue → op dropped and counted.
-	ops          chan func()
+	// Pending changes: ReportIssue/ResolveIssue/ResolveAllIssues record them
+	// here and return; the worker applies them. See pendingState.
+	pendingMu    sync.Mutex
+	pendingState pendingState
+	closing      bool          // stop began: no change is admitted any more
+	wake         chan struct{} // capacity 1: changes are pending
 	workerStop   chan struct{}
 	workerDone   chan struct{}
 	dropLogLimit *pkglog.Limit
@@ -102,18 +109,9 @@ type healthPlatformImpl struct {
 	// beforeApply runs before the worker applies each change; see the package variable.
 	beforeApply func()
 
-	// closeMu makes send's check of closing and its send one step relative
-	// to stop. An atomic bool would not: a sender could read closing == false,
-	// stop could then set it and the worker drain and exit, and the send would
-	// land in a channel nobody reads, counted as accepted but never applied.
-	// send holds the read lock across the check and the non-blocking send,
-	// so callers still proceed concurrently; stop takes the write lock once to
-	// set closing, after which every enqueue drops.
-	closeMu sync.RWMutex
-	closing bool
-
 	// Persistence: lifecycle state only — proto payload is not stored here.
 	persistedIssues map[string]*PersistedIssue // IssueID → lifecycle state
+	activeCounts    map[activeGaugeKey]int     // active persisted issues per active_issues series; issuesMux guards it
 	persistence     issuesPersistence
 	unsavedChanges  atomic.Bool // persistedIssues changed since the last save
 	persistInterval time.Duration
@@ -147,10 +145,6 @@ const (
 	// persistedStateVersion is the on-disk schema version written by this binary.
 	// restorePersistedState refuses to load files with a different version (no migration).
 	persistedStateVersion = 2
-
-	// opsQueueSize bounds the mutations waiting for the worker. Callers drop
-	// (and count) further mutations rather than wait for room.
-	opsQueueSize = 1000
 
 	// persistInterval is how often lifecycle state is saved when it changed.
 	// A crash loses at most this much state; health checks re-report on restart.
@@ -336,6 +330,7 @@ func NewComponent(reqs Requires) (Provides, error) {
 
 	// Initialize the health platform implementation
 	comp := newHealthPlatform(reqs.Log, reqs.Telemetry, reqs.Hostname, agentFlavor, reqs.SelfIdent, persistence)
+	comp.setNewIssueLimits(reqs.NewIssueLimits)
 	comp.config = reqs.Config
 
 	// Register lifecycle hooks for component start/stop
@@ -377,12 +372,14 @@ func newHealthPlatform(
 		issues:       make(map[string]*storedIssue),
 		issuesByName: make(map[string][]string),
 
-		ops:          make(chan func(), opsQueueSize),
+		pendingState: newPendingState(),
+		wake:         make(chan struct{}, 1),
 		workerStop:   make(chan struct{}),
 		workerDone:   make(chan struct{}),
 		dropLogLimit: pkglog.NewLogLimit(10, 10*time.Minute),
 
 		persistedIssues: make(map[string]*PersistedIssue),
+		activeCounts:    make(map[activeGaugeKey]int),
 		persistence:     persistence,
 		persistInterval: persistInterval,
 		persisterStop:   make(chan struct{}),
@@ -414,6 +411,7 @@ func (h *healthPlatformImpl) start(ctx context.Context) error {
 	if err := h.loadPersistedState(ctx); err != nil {
 		h.log.Warn("Failed to restore persisted issues: " + err.Error())
 	}
+	h.markStarted()
 	// Start resolving this agent's identity now so the first issues get stamped.
 	h.selfIdent.DeploymentIDNonBlocking()
 	h.selfIdent.ClusterIDNonBlocking()
@@ -425,13 +423,12 @@ func (h *healthPlatformImpl) start(ctx context.Context) error {
 // stop applies every queued mutation, then saves state one last time.
 func (h *healthPlatformImpl) stop(ctx context.Context) error {
 	h.log.Info("Stopping health platform component")
-	// Close admission before signalling the worker so that any goroutine still
-	// holding its enqueue read-lock completes its channel send before the worker
-	// begins draining. After Unlock() every subsequent enqueue drops immediately,
-	// and the worker's drain loop is guaranteed to see all accepted ops.
-	h.closeMu.Lock()
+	// Close admission before signalling the worker: a change is admitted under
+	// pendingMu, so once closing is set every admitted change is pending, and
+	// the worker's drain applies it. Later changes are refused.
+	h.pendingMu.Lock()
 	h.closing = true
-	h.closeMu.Unlock()
+	h.pendingMu.Unlock()
 	close(h.workerStop)
 	select {
 	case <-h.workerDone:
@@ -454,23 +451,20 @@ func (h *healthPlatformImpl) stop(ctx context.Context) error {
 	return nil
 }
 
-// runWorker applies queued mutations in order. On stop it drains what is
-// still queued so a clean shutdown loses nothing.
+// runWorker applies pending changes. It starts with those made before start,
+// and on stop it applies what is still pending so a clean shutdown loses
+// nothing.
 func (h *healthPlatformImpl) runWorker() {
 	defer close(h.workerDone)
+	h.applyPending()
 	for {
 		select {
-		case op := <-h.ops:
-			h.apply(op)
+		case <-h.wake:
+			h.applyPending()
 		case <-h.workerStop:
-			for {
-				select {
-				case op := <-h.ops:
-					h.apply(op)
-				default:
-					return
-				}
+			for h.applyPending() {
 			}
+			return
 		}
 	}
 }
@@ -486,34 +480,13 @@ func (h *healthPlatformImpl) apply(op func()) {
 	op()
 }
 
-// enqueue hands op to the worker without waiting. Returns true when the op was
-// queued, false when it was dropped (queue full or shutdown in progress).
-// Losing an update beats stalling a caller that may be on a critical path.
-func (h *healthPlatformImpl) enqueue(operation string, op func()) bool {
-	if h.send(op) {
-		return true
-	}
+// countDropped counts a change that was not admitted and logs it, rate-limited.
+// The caller must not hold pendingMu: a stalled log write must not hold up
+// stop, which needs it.
+func (h *healthPlatformImpl) countDropped(operation, reason string) {
 	h.metrics.droppedOperations.Inc(operation)
-	// Log after closeMu is released: a stalled log write must not hold up
-	// stop, which needs the write lock.
 	if h.dropLogLimit.ShouldLog() {
-		h.log.Warnf("health platform: update queue full or stopping (capacity %d), dropping %s", cap(h.ops), operation)
-	}
-	return false
-}
-
-// send queues op unless the store is stopping or the queue is full.
-func (h *healthPlatformImpl) send(op func()) bool {
-	h.closeMu.RLock()
-	defer h.closeMu.RUnlock()
-	if h.closing {
-		return false
-	}
-	select {
-	case h.ops <- op:
-		return true
-	default:
-		return false
+		h.log.Warnf("health platform: dropping %s: %s", operation, reason)
 	}
 }
 
@@ -580,10 +553,8 @@ func (h *healthPlatformImpl) notifyResolved(resolved *healthplatform.Issue) {
 // population), including issue.IssueType, which tags its telemetry.
 // issue.IssueName is the issue-type key for persistence.
 //
-// It only validates and queues the issue: the worker enriches and stores it
-// shortly after. An error means either the issue is invalid (nil, empty ID, or
-// missing IssueName) or, with ErrQueueFull, that the queue is full and the
-// report was dropped.
+// It validates and records the issue; the worker enriches and stores it. See
+// healthplatformdef.Component.ReportIssue for the errors.
 func (h *healthPlatformImpl) ReportIssue(issue *healthplatform.Issue) error {
 	if issue == nil {
 		return errors.New("issue cannot be nil")
@@ -595,9 +566,21 @@ func (h *healthPlatformImpl) ReportIssue(issue *healthplatform.Issue) error {
 		return errors.New("issue name cannot be empty")
 	}
 
+	// IssueName and IssueType become telemetry labels, and Prometheus panics on a label that isn't valid UTF-8.
+	// Other fields may hold such strings: egress sends the report as JSON, which replaces the invalid bytes.
+	if !utf8.ValidString(issue.IssueName) || !utf8.ValidString(issue.IssueType) {
+		return fmt.Errorf("invalid issue %q: issue_name and issue_type must be valid UTF-8", issue.Id)
+	}
+
 	// Clone so the worker owns its copy: reporters may reuse the same *Issue.
 	issue = proto.Clone(issue).(*healthplatform.Issue)
-	if !h.enqueue("report_issue", func() { h.applyReport(issue) }) {
+	// Proto3 accepts severities outside the enum. Store them as unspecified: the active_issues gauge has a series per
+	// severity, so an open set of values would grow it without bound.
+	if _, ok := healthplatform.IssueSeverity_name[int32(issue.Severity)]; !ok {
+		issue.Severity = healthplatform.IssueSeverity_ISSUE_SEVERITY_UNSPECIFIED
+	}
+	if !h.admitReport(issue) {
+		h.countDropped("report_issue", "the store is stopping, or too many new "+issue.IssueType+" issues are pending")
 		return healthplatformdef.ErrQueueFull
 	}
 	return nil
@@ -683,14 +666,14 @@ func hydrateIssue(issue *healthplatform.Issue, stored *storedIssue) {
 // Clear Methods
 // ============================================================================
 
-// ResolveIssue queues the issue to be marked resolved and removed from the
-// active set, without waiting for the worker to apply it. It returns
-// ErrQueueFull when the resolution was dropped.
+// ResolveIssue records the resolution without waiting for the worker. See
+// healthplatformdef.ErrQueueFull for when it is dropped.
 func (h *healthPlatformImpl) ResolveIssue(issueID string) error {
 	if issueID == "" {
 		return nil
 	}
-	if !h.enqueue("resolve_issue", func() { h.resolveIssue(issueID) }) {
+	if !h.admitResolution(issueID) {
+		h.countDropped("resolve_issue", "the store is stopping, or too many resolutions of unknown issues are pending")
 		return healthplatformdef.ErrQueueFull
 	}
 	return nil
@@ -703,6 +686,7 @@ func (h *healthPlatformImpl) resolveIssue(issueID string) {
 
 	stateChanged := false
 	var resolved *healthplatform.Issue
+	var resolvedAt time.Time
 
 	if _, ok := h.issues[issueID]; ok {
 		h.log.Info("Cleared issue: " + issueID)
@@ -712,13 +696,15 @@ func (h *healthPlatformImpl) resolveIssue(issueID string) {
 
 	if persisted := h.persistedIssues[issueID]; persisted != nil {
 		h.issuesByName[persisted.IssueType] = removeID(h.issuesByName[persisted.IssueType], issueID)
+		before, wasActive := activeKeyOf(persisted)
 		if persisted.State != IssueStateResolved {
 			persisted.State = IssueStateResolved
 			persisted.ResolvedAt = time.Now().Format(time.RFC3339)
 			h.recordResolution(persisted)
 			stateChanged = true
 		}
-		h.setActiveGauge(gaugeKeyOf(persisted))
+		h.updateActive(before, wasActive, persisted)
+		resolvedAt = parseResolvedAt(persisted)
 
 		resolved = &healthplatform.Issue{
 			Id:             issueID,
@@ -736,13 +722,14 @@ func (h *healthPlatformImpl) resolveIssue(issueID string) {
 	}
 
 	if resolved != nil {
+		h.noteResolved(map[string]time.Time{issueID: resolvedAt})
 		h.notifyResolved(resolved)
 	}
 }
 
 // activeGaugeKey identifies one active_issues series.
 type activeGaugeKey struct {
-	issueType string // proto IssueType
+	issueType string // proto IssueType, as tagged: see metricIssueType
 	severity  string // IssueSeverity enum name
 }
 
@@ -754,18 +741,41 @@ func gaugeKeyOf(p *PersistedIssue) activeGaugeKey {
 	if severity == "" {
 		severity = healthplatform.IssueSeverity_ISSUE_SEVERITY_UNSPECIFIED.String()
 	}
-	return activeGaugeKey{issueType: p.ProtoIssueType, severity: severity}
+	return activeGaugeKey{issueType: metricIssueType(p.ProtoIssueType), severity: severity}
 }
 
-// setActiveGauge counts persisted active instances by proto type and severity while issuesMux is held.
-func (h *healthPlatformImpl) setActiveGauge(key activeGaugeKey) {
-	count := 0
-	for _, persisted := range h.persistedIssues {
-		if persisted != nil && persisted.IssueType != "" && persisted.State != IssueStateResolved && gaugeKeyOf(persisted) == key {
-			count++
-		}
+// activeKeyOf returns the active_issues series of p, and whether p counts in it: it is active and has an IssueName.
+func activeKeyOf(p *PersistedIssue) (activeGaugeKey, bool) {
+	if p == nil || p.IssueType == "" || p.State == IssueStateResolved {
+		return activeGaugeKey{}, false
 	}
-	h.metrics.activeIssues.Set(float64(count), metricIssueType(key.issueType), key.severity)
+	return gaugeKeyOf(p), true
+}
+
+// updateActive moves a persisted issue between active_issues series once it changed, given the series it counted in
+// before, if any, so that the gauge doesn't rescan every issue on each change. issuesMux must be held.
+func (h *healthPlatformImpl) updateActive(before activeGaugeKey, wasActive bool, p *PersistedIssue) {
+	after, isActive := activeKeyOf(p)
+	if wasActive == isActive && before == after {
+		return
+	}
+	if wasActive {
+		h.addActive(before, -1)
+	}
+	if isActive {
+		h.addActive(after, 1)
+	}
+}
+
+// addActive adds delta to the active issues of key, and sets its gauge. issuesMux must be held.
+func (h *healthPlatformImpl) addActive(key activeGaugeKey, delta int) {
+	count := max(h.activeCounts[key]+delta, 0)
+	if count == 0 {
+		delete(h.activeCounts, key)
+	} else {
+		h.activeCounts[key] = count
+	}
+	h.metrics.activeIssues.Set(float64(count), key.issueType, key.severity)
 }
 
 // metricIssueType keeps telemetry tags non-empty for issues reported without a proto IssueType.
@@ -780,11 +790,13 @@ func (h *healthPlatformImpl) recordResolution(persisted *PersistedIssue) {
 	h.metrics.issuesResolved.Inc(metricIssueType(persisted.ProtoIssueType))
 }
 
-// ResolveAllIssues queues every active issue to be marked resolved, without
+// ResolveAllIssues records that every active issue is to be marked resolved, without
 // waiting for the worker to apply it. It counts as a resolution in telemetry,
 // so do not call it on Agent shutdown.
 func (h *healthPlatformImpl) ResolveAllIssues() {
-	h.enqueue("resolve_all_issues", h.resolveAllIssues)
+	if !h.admitResolveAll() {
+		h.countDropped("resolve_all_issues", "the store is stopping")
+	}
 }
 
 // resolveAllIssues marks every active issue as resolved. Runs on the worker.
@@ -793,14 +805,16 @@ func (h *healthPlatformImpl) resolveAllIssues() {
 
 	now := time.Now().Format(time.RFC3339)
 	var resolved []*healthplatform.Issue
-	activeKeys := make(map[activeGaugeKey]struct{})
+	resolvedAt := make(map[string]time.Time)
 
 	for _, persisted := range h.persistedIssues {
 		if persisted != nil && persisted.State != IssueStateResolved {
+			before, wasActive := activeKeyOf(persisted)
 			persisted.State = IssueStateResolved
 			persisted.ResolvedAt = now
 			h.recordResolution(persisted)
-			activeKeys[gaugeKeyOf(persisted)] = struct{}{}
+			resolvedAt[persisted.IssueID] = parseResolvedAt(persisted)
+			h.updateActive(before, wasActive, persisted)
 			resolved = append(resolved, &healthplatform.Issue{
 				Id:             persisted.IssueID,
 				IssueName:      persisted.IssueType,
@@ -813,9 +827,6 @@ func (h *healthPlatformImpl) resolveAllIssues() {
 
 	h.issues = make(map[string]*storedIssue)
 	h.issuesByName = make(map[string][]string)
-	for key := range activeKeys {
-		h.setActiveGauge(key)
-	}
 	h.log.Info("Cleared all issues")
 
 	h.issuesMux.Unlock()
@@ -824,6 +835,7 @@ func (h *healthPlatformImpl) resolveAllIssues() {
 		h.unsavedChanges.Store(true)
 	}
 
+	h.noteResolved(resolvedAt)
 	for _, t := range resolved {
 		h.notifyResolved(t)
 	}
@@ -925,7 +937,10 @@ func (h *healthPlatformImpl) enrichWithClusterIdentity(issue *healthplatform.Iss
 // tagged with issue.IssueType.
 // It takes ownership of issue. Runs on the worker.
 func (h *healthPlatformImpl) storeIssue(issueType string, issue *healthplatform.Issue) {
+	// Deferred, so that a panic while the lock is held, which apply recovers, can't leave it locked: every later
+	// change and read would block on it, for the Agent's lifetime.
 	h.issuesMux.Lock()
+	defer h.issuesMux.Unlock()
 
 	issueID := issue.Id
 	now := time.Now().Format(time.RFC3339)
@@ -935,10 +950,7 @@ func (h *healthPlatformImpl) storeIssue(issueType string, issue *healthplatform.
 
 	existing := h.persistedIssues[issueID]
 	severity := issue.Severity.String()
-	previousKey := activeGaugeKey{issueType: issue.IssueType, severity: severity}
-	if existing != nil {
-		previousKey = gaugeKeyOf(existing)
-	}
+	before, wasActive := activeKeyOf(existing)
 	if existing == nil {
 		h.persistedIssues[issueID] = &PersistedIssue{
 			IssueID:   issueID,
@@ -969,10 +981,7 @@ func (h *healthPlatformImpl) storeIssue(issueType string, issue *healthplatform.
 	persisted.ProtoIssueType = issue.IssueType
 	persisted.Category = issue.Category
 	persisted.Severity = severity
-	h.setActiveGauge(gaugeKeyOf(persisted))
-	if previousKey != gaugeKeyOf(persisted) {
-		h.setActiveGauge(previousKey)
-	}
+	h.updateActive(before, wasActive, persisted)
 
 	// Serialize Extra/Remediation to raw JSON and strip them from the stored
 	// issue so that structpb heap allocations are not retained for the process lifetime.
@@ -996,9 +1005,6 @@ func (h *healthPlatformImpl) storeIssue(issueType string, issue *healthplatform.
 	issue.PersistedIssue = persistedIssueToProto(h.persistedIssues[issueID])
 	si.issue = issue
 	h.issues[issueID] = si
-
-	h.issuesMux.Unlock()
-
 	h.unsavedChanges.Store(true)
 }
 
@@ -1037,20 +1043,28 @@ func (h *healthPlatformImpl) restorePersistedState(state *PersistedState) error 
 
 	activeCount := 0
 	var resolvedIssues []*healthplatform.Issue
-	activeKeys := make(map[activeGaugeKey]struct{})
+	activeIDs := make(map[string]string)
+	resolvedIDs := make(map[string]time.Time)
 
 	for issueID, persisted := range state.Issues {
 		if persisted == nil {
 			continue
 		}
 		persisted.IssueID = issueID
+		before, wasActive := activeKeyOf(h.persistedIssues[issueID])
 		h.persistedIssues[issueID] = persisted
+		h.updateActive(before, wasActive, persisted)
 
+		if persisted.State != IssueStateResolved {
+			// resolveIssue resolves it, whether it has an IssueType or not.
+			activeIDs[issueID] = persisted.IssueType
+		}
 		if persisted.IssueType == "" {
 			continue
 		}
 
 		if persisted.State == IssueStateResolved {
+			resolvedIDs[issueID] = parseResolvedAt(persisted)
 			resolvedIssues = append(resolvedIssues, &healthplatform.Issue{
 				Id:             issueID,
 				IssueName:      persisted.IssueType,
@@ -1062,14 +1076,11 @@ func (h *healthPlatformImpl) restorePersistedState(state *PersistedState) error 
 		}
 
 		h.issuesByName[persisted.IssueType] = append(h.issuesByName[persisted.IssueType], issueID)
-		activeKeys[gaugeKeyOf(persisted)] = struct{}{}
 		activeCount++
-	}
-	for key := range activeKeys {
-		h.setActiveGauge(key)
 	}
 
 	h.issuesMux.Unlock()
+	h.markRestored(activeIDs, resolvedIDs)
 
 	h.log.Info(fmt.Sprintf("Loaded %d persisted issues (%d active, %d resolved pending send)",
 		len(state.Issues), activeCount, len(resolvedIssues)))

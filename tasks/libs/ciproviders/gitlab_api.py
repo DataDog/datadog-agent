@@ -29,6 +29,7 @@ from requests.adapters import HTTPAdapter
 
 from tasks.libs.common.auth import datadog_infra_token
 from tasks.libs.common.color import Color, color_message
+from tasks.libs.common.constants import GITHUB_REPO_NAME
 from tasks.libs.common.feature_flags import is_enabled
 from tasks.libs.common.git import get_common_ancestor, get_current_branch, get_current_pr, get_default_branch
 from tasks.libs.common.utils import retry_function, running_in_ci
@@ -71,7 +72,7 @@ def get_gitlab_oauth_token(ctx) -> str:
     return token
 
 
-def get_gitlab_token(ctx, repo='DataDog/datadog-agent', verbose=False) -> str:
+def get_gitlab_token(ctx, repo=GITHUB_REPO_NAME, verbose=False) -> str:
     # CI must not depend on feature-flag credentials to avoid using an expired legacy token.
     if (
         not running_in_ci()
@@ -82,7 +83,7 @@ def get_gitlab_token(ctx, repo='DataDog/datadog-agent', verbose=False) -> str:
 
     owner, _, name = repo.rpartition('/')
     if not owner:
-        raise Exit(f"Expected a full GitLab project path like 'DataDog/datadog-agent', got '{repo}'", code=1)
+        raise Exit(f"Expected a full GitLab project path like '{GITHUB_REPO_NAME}', got '{repo}'", code=1)
 
     infra_token = datadog_infra_token(ctx, audience="sdm")
     url = f"https://bti-ci-api.us1.ddbuild.io/internal/ci/gitlab/token?owner={owner}&repository={name}"
@@ -104,7 +105,7 @@ def get_gitlab_token(ctx, repo='DataDog/datadog-agent', verbose=False) -> str:
     return token
 
 
-def get_gitlab_api(token=None, repo='DataDog/datadog-agent') -> gitlab.Gitlab:
+def get_gitlab_api(token=None, repo=GITHUB_REPO_NAME) -> gitlab.Gitlab:
     """Returns the gitlab api object with the api token.
 
     Args:
@@ -120,7 +121,7 @@ def get_gitlab_api(token=None, repo='DataDog/datadog-agent') -> gitlab.Gitlab:
     return gitlab.Gitlab(BASE_URL, oauth_token=token, retry_transient_errors=True)
 
 
-def get_gitlab_repo(repo='DataDog/datadog-agent', token=None) -> Project:
+def get_gitlab_repo(repo=GITHUB_REPO_NAME, token=None) -> Project:
     api = get_gitlab_api(token, repo)
     repo = api.projects.get(repo)
 
