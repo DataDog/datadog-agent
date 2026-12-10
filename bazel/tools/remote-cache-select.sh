@@ -12,7 +12,7 @@
 #
 # CI selects its own endpoint in tools/bazel and never sources this logic.
 
-_buildbarn_host=buildbarn-frontend-datadog-agent.us1.ddbuild.io
+_buildbarn_host=buildbarn-frontend-datadog-agent-cdc.us1.ddbuild.io
 # Repo root: this file lives at <root>/bazel/tools/remote-cache-select.sh.
 _repo_root=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." 2>/dev/null && pwd) || _repo_root=""
 
@@ -53,7 +53,7 @@ _probe_file() {
   uid=$(id -u 2>/dev/null || echo 0)
   d="${TMPDIR:-/tmp}/datadog-agent-$uid"
   mkdir -p "$d" 2>/dev/null && chmod 700 "$d" 2>/dev/null || :
-  echo "$d/remote-cache-probe"
+  echo "$d/remote-cache-probe-${_buildbarn_host}"
 }
 
 # Reachability probe with asymmetric caching. Any HTTPS response (incl. gRPC's
