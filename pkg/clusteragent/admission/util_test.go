@@ -8,7 +8,9 @@
 package admission
 
 import (
+	"context"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -24,17 +26,19 @@ import (
 )
 
 func Test_discoverAPIServerFeatures(t *testing.T) {
-	backoff := wait.Backoff{Duration: time.Millisecond, Factor: 1, Steps: 4}
+	backoff := wait.Backoff{Duration: time.Millisecond, Factor: 1}
 
 	tests := []struct {
 		name        string
 		failures    int
+		canceled    bool
 		wantErr     bool
 		wantAttempt int
 	}{
 		{name: "succeeds first try", failures: 0, wantAttempt: 1},
 		{name: "succeeds after transient failures", failures: 2, wantAttempt: 3},
-		{name: "fails after retries", failures: 10, wantErr: true, wantAttempt: 4},
+		{name: "fails when the deadline passes", failures: math.MaxInt, wantErr: true},
+		{name: "stops when canceled", failures: math.MaxInt, canceled: true, wantErr: true, wantAttempt: 1},
 	}
 
 	for _, tt := range tests {
@@ -53,12 +57,20 @@ func Test_discoverAPIServerFeatures(t *testing.T) {
 				return false, nil, nil
 			})
 
-			features, err := discoverAPIServerFeatures(make(chan struct{}), discoveryCl, backoff)
-			assert.Equal(t, tt.wantAttempt, attempts)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tt.canceled {
+				cancel()
+			}
+
+			features, err := discoverAPIServerFeatures(ctx, discoveryCl, backoff, 50*time.Millisecond)
+			if tt.wantAttempt > 0 {
+				assert.Equal(t, tt.wantAttempt, attempts)
+			} else {
+				assert.Greater(t, attempts, 1)
+			}
 			if tt.wantErr {
 				require.ErrorContains(t, err, "apiserver unavailable")
-				var discoveryErr *APIDiscoveryError
-				assert.ErrorAs(t, err, &discoveryErr)
 				return
 			}
 			require.NoError(t, err)

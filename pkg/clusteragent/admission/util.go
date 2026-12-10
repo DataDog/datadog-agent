@@ -19,15 +19,17 @@ import (
 	"k8s.io/client-go/discovery"
 
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
-	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/common"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
+
+const apiServerDiscoveryTimeout = 30 * time.Second
 
 var apiServerDiscoveryBackoff = wait.Backoff{
 	Duration: time.Second,
 	Factor:   2,
 	Jitter:   0.1,
-	Steps:    5,
+	Steps:    10,
+	Cap:      8 * time.Second,
 }
 
 type apiServerFeatures struct {
@@ -39,50 +41,38 @@ type apiServerFeatures struct {
 // discoverAPIServerFeatures retries because the admission controller is only
 // started once: a transient apiserver error here would leave this process
 // without one for its whole lifetime, even if it becomes the leader.
-func discoverAPIServerFeatures(stopCh <-chan struct{}, discoveryCl discovery.DiscoveryInterface, backoff wait.Backoff) (apiServerFeatures, error) {
+func discoverAPIServerFeatures(ctx context.Context, discoveryCl discovery.DiscoveryInterface, backoff wait.Backoff, timeout time.Duration) (apiServerFeatures, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	dc := discovery.ToDiscoveryInterfaceWithContext(discoveryCl)
 	var features apiServerFeatures
 	var lastErr error
-	err := wait.ExponentialBackoffWithContext(wait.ContextForChannel(stopCh), backoff, func(context.Context) (bool, error) {
-		features, lastErr = getAPIServerFeatures(discoveryCl)
+	err := backoff.DelayFunc().Until(ctx, true, true, func(ctx context.Context) (bool, error) {
+		features, lastErr = getAPIServerFeatures(ctx, dc)
 		if lastErr != nil {
 			log.Warnf("Cannot discover the API server features needed by the admission controller, will retry: %v", lastErr)
 			return false, nil
 		}
 		return true, nil
 	})
-	if lastErr != nil {
-		return features, &APIDiscoveryError{err: lastErr}
-	}
 	if err != nil {
-		return features, &APIDiscoveryError{err: err}
+		return features, fmt.Errorf("cannot discover the API server features needed by the admission controller: %w", lastErr)
 	}
 	return features, nil
 }
 
-// APIDiscoveryError is returned by StartControllers when it fails before
-// starting any admission controller.
-type APIDiscoveryError struct {
-	err error
-}
-
-func (e *APIDiscoveryError) Error() string {
-	return "cannot discover the API server features needed by the admission controller: " + e.err.Error()
-}
-
-func (e *APIDiscoveryError) Unwrap() error {
-	return e.err
-}
-
-func getAPIServerFeatures(discoveryCl discovery.DiscoveryInterface) (apiServerFeatures, error) {
+func getAPIServerFeatures(ctx context.Context, dc discovery.DiscoveryInterfaceWithContext) (apiServerFeatures, error) {
 	var features apiServerFeatures
-	var err error
-	if features.nsSelectorEnabled, err = useNamespaceSelector(discoveryCl); err != nil {
+	serverVersion, err := dc.ServerVersionWithContext(ctx)
+	if err != nil {
+		return features, fmt.Errorf("cannot get Kubernetes version: %w", err)
+	}
+	if features.nsSelectorEnabled, err = useNamespaceSelector(serverVersion); err != nil {
 		return features, err
 	}
-	if features.matchConditionsSupported, err = supportsMatchConditions(discoveryCl); err != nil {
-		return features, err
-	}
-	if features.v1Enabled, err = UseAdmissionV1(discoveryCl); err != nil {
+	features.matchConditionsSupported = supportsMatchConditions(serverVersion)
+	if features.v1Enabled, err = UseAdmissionV1(ctx, dc); err != nil {
 		return features, err
 	}
 	return features, nil
@@ -91,29 +81,20 @@ func getAPIServerFeatures(discoveryCl discovery.DiscoveryInterface) (apiServerFe
 // supportsMatchConditions returns whether Kubernetes server version supports match conditions.
 // Returns true if Kubernetes version is 1.28+. Otherwise, returns false.
 // Match conditions are in alpha in 1.27 but require a feature gate to be enabled. They are not supported in 1.26.
-func supportsMatchConditions(discoveryCl discovery.DiscoveryInterface) (bool, error) {
-	serverVersion, err := common.KubeServerVersion(discoveryCl, 10*time.Second)
-	if err != nil {
-		return false, fmt.Errorf("cannot get Kubernetes version: %w", err)
-	}
+func supportsMatchConditions(serverVersion *version.Info) bool {
 	if semver.IsValid(serverVersion.String()) && semver.Compare(serverVersion.String(), "v1.28.0") >= 0 {
-		return true, nil
+		return true
 	}
 	log.Debugf("Match conditions are not supported in Kubernetes version %s", serverVersion.String())
-	return false, nil
+	return false
 }
 
 // useNamespaceSelector returns whether we need to fallback to using namespace selector instead of object selector.
 // Returns true if `namespace_selector_fallback` is enabled and k8s version is between 1.10 and 1.14 (included).
 // Kubernetes 1.15+ supports object selectors.
-func useNamespaceSelector(discoveryCl discovery.DiscoveryInterface) (bool, error) {
+func useNamespaceSelector(serverVersion *version.Info) (bool, error) {
 	if !pkgconfigsetup.Datadog().GetBool("admission_controller.namespace_selector_fallback") {
 		return false, nil
-	}
-
-	serverVersion, err := common.KubeServerVersion(discoveryCl, 10*time.Second)
-	if err != nil {
-		return false, fmt.Errorf("cannot get Kubernetes version: %w", err)
 	}
 
 	log.Infof("Got Kubernetes server version, major: %q - minor: %q", serverVersion.Major, serverVersion.Minor)

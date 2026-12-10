@@ -33,7 +33,6 @@ go_library(
         "//pkg/config/setup",
         "//pkg/errors",
         "//pkg/util/kubernetes/apiserver",
-        "//pkg/util/kubernetes/apiserver/common",
         "//pkg/util/kubernetes/apiserver/common/namespace",
         "//pkg/util/kubernetes/certificate",
         "//pkg/util/log",

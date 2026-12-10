@@ -8,11 +8,18 @@
 ---
 fixes:
   - |
-    The Cluster Agent now retries the API server discovery that the admission
-    controller needs at startup. If that discovery still fails, the Cluster
-    Agent reports itself as not live so that Kubernetes restarts it. Before,
-    such a replica kept running with no admission controller and could become
-    leader with no controller to renew the webhook certificate, so the
-    certificate expired. If the failure is permanent, the Cluster Agent now
-    restarts repeatedly, including its other features such as cluster checks
-    and the external metrics server, so that the problem is visible.
+    The Cluster Agent now retries, for up to 30 seconds, the API server
+    discovery that the admission controller needs at startup. If that
+    discovery still fails, the Cluster Agent stops and exits with an error so
+    that Kubernetes restarts it. Before, such a replica kept running with no
+    admission controller and could become leader with no controller to renew
+    the webhook certificate, so the certificate expired. If the failure is
+    permanent, the Cluster Agent now restarts repeatedly, including its other
+    features such as cluster checks and the external metrics server, so that
+    the problem is visible.
+  - |
+    The Cluster Agent now starts the admission controller webhook server even
+    when an informer cache does not sync within ``kube_cache_sync_timeout_seconds``.
+    Before, such a timeout left the replica without a webhook server for its
+    whole lifetime. The Cluster Agent replica is also not reported as ready
+    until the webhook server listens.

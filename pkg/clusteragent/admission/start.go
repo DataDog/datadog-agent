@@ -38,6 +38,7 @@ import (
 
 // ControllerContext holds necessary context for the admission controllers
 type ControllerContext struct {
+	StartupCtx                   context.Context
 	LeadershipStateSubscribeFunc func() (notifChan <-chan struct{}, isLeaderFunc func() bool)
 	SecretInformers              informers.SharedInformerFactory
 	ValidatingInformers          informers.SharedInformerFactory
@@ -45,7 +46,6 @@ type ControllerContext struct {
 	DynamicInformer              dynamicinformer.DynamicSharedInformerFactory
 	Client                       kubernetes.Interface
 	StopCh                       chan struct{}
-	ValidatingStopCh             chan struct{}
 	Demultiplexer                demultiplexer.Component
 	FilterStore                  workloadfilter.Component
 	InstrumentationHandlers      []instrumentation.Handler
@@ -84,7 +84,7 @@ func StartControllers(ctx ControllerContext, datadogConfig config.Component, wme
 		secretConfig,
 	)
 
-	features, err := discoverAPIServerFeatures(ctx.StopCh, ctx.Client.Discovery(), apiServerDiscoveryBackoff)
+	features, err := discoverAPIServerFeatures(ctx.StartupCtx, ctx.Client.Discovery(), apiServerDiscoveryBackoff, apiServerDiscoveryTimeout)
 	if err != nil {
 		return webhooks, err
 	}
@@ -114,8 +114,18 @@ func StartControllers(ctx ControllerContext, datadogConfig config.Component, wme
 	go secretController.Run(ctx.StopCh)
 	go webhookController.Run(ctx.StopCh)
 
+	validatingStopCh := make(chan struct{})
+	validatingSyncFailed := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.StopCh:
+		case <-validatingSyncFailed:
+		}
+		close(validatingStopCh)
+	}()
+
 	ctx.SecretInformers.Start(ctx.StopCh)
-	ctx.ValidatingInformers.Start(ctx.ValidatingStopCh)
+	ctx.ValidatingInformers.Start(validatingStopCh)
 	ctx.MutatingInformers.Start(ctx.StopCh)
 
 	informers := map[apiserver.InformerName]cache.SharedInformer{
@@ -147,5 +157,13 @@ func StartControllers(ctx ControllerContext, datadogConfig config.Component, wme
 		go admissionProbe.Run(probeCtx)
 	}
 
-	return webhooks, apiserver.SyncInformers(informers, 0)
+	// The controllers keep waiting for their caches after a sync timeout, so the
+	// webhook server is still started.
+	syncErrs := apiserver.SyncInformersReturnErrors(informers, 0)
+	if syncErrs[apiserver.ValidatingWebhooksInformer] != nil {
+		log.Debugf("Stopping the %s informer", apiserver.ValidatingWebhooksInformer)
+		close(validatingSyncFailed)
+	}
+
+	return webhooks, nil
 }
