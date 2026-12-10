@@ -42,6 +42,7 @@
 #include "setrlimit.h"
 #include "setsid.h"
 #include "caps.h"
+#include "seccomp.h"
 #include "prctl.h"
 #include "memfd.h"
 

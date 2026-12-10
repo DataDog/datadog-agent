@@ -1394,6 +1394,7 @@ func deepCopySysCtlEvent(fieldToCopy SysCtlEvent, c deepCopyContext) SysCtlEvent
 }
 func deepCopySyscallsEvent(fieldToCopy SyscallsEvent, c deepCopyContext) SyscallsEvent {
 	copied := SyscallsEvent{}
+	copied.BlockedSyscalls = deepCopySyscallArr(fieldToCopy.BlockedSyscalls, c)
 	copied.EventReason = fieldToCopy.EventReason
 	copied.Syscalls = deepCopySyscallArr(fieldToCopy.Syscalls, c)
 	return copied
