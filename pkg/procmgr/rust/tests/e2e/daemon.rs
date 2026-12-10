@@ -118,8 +118,6 @@ fn log_level_debug_from_datadog_yaml_shows_debug_lines() {
     );
 }
 
-/// On Linux the daemon logs to a file as well as to stdout. The harness points the
-/// file into the daemon's isolated directory, so no test writes to `/var/log/datadog`.
 #[cfg(target_os = "linux")]
 #[test]
 fn daemon_logs_to_its_file_and_to_stdout_by_default() {
@@ -138,7 +136,6 @@ fn daemon_logs_to_its_file_and_to_stdout_by_default() {
     );
 }
 
-/// `log_to_console: false` moves the logs out of stdout once the file has them.
 #[cfg(target_os = "linux")]
 #[test]
 fn log_to_console_false_logs_only_to_the_file() {
@@ -154,7 +151,6 @@ fn log_to_console_false_logs_only_to_the_file() {
         "no start line in the log file: {:?}",
         env.daemon().captured_logs()
     );
-    // Everything the daemon wrote has to be captured before it is counted.
     env.stop_daemon_and_drain_output();
 
     assert_eq!(
@@ -165,7 +161,6 @@ fn log_to_console_false_logs_only_to_the_file() {
     );
 }
 
-/// `disable_file_logging` leaves stdout as the only output, and creates no file.
 #[cfg(not(windows))]
 #[test]
 fn disable_file_logging_writes_no_log_file() {
@@ -184,13 +179,10 @@ fn disable_file_logging_writes_no_log_file() {
     );
 }
 
-/// With the console off the file is the only place the logs go, so a file that cannot be
-/// opened must not take the logs with it.
 #[cfg(target_os = "linux")]
 #[test]
 fn an_unopenable_log_file_falls_back_to_stdout_even_with_the_console_off() {
     let env = TestEnv::new();
-    // A regular file where the log file's directory would be, so the file cannot be opened.
     let blocker = env.env_root().join("blocker");
     std::fs::write(&blocker, "").expect("failed to write blocker");
     let log_file = blocker
@@ -217,9 +209,6 @@ fn an_unopenable_log_file_falls_back_to_stdout_even_with_the_console_off() {
     );
 }
 
-/// `log_file_max_size` rolls the daemon's file over. Each startup record is over 100 bytes, so a
-/// few of them go past 200 and the file rolls to `dd-procmgr.log.1`. Which record the roll holds
-/// depends on how many the daemon has logged by then, so any record counts.
 #[cfg(target_os = "linux")]
 #[test]
 fn the_log_file_rolls_over_at_log_file_max_size() {

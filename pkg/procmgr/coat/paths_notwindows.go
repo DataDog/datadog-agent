@@ -24,16 +24,8 @@ func procmgrConfigPath(installRoot, configFile string) string {
 
 // daemonLogLocation names where dd-procmgrd's own log can be read.
 //
-// On Linux the Unix daemon appends its own log lines to dd-procmgr.log in /var/log/datadog. The
-// flare's log directory sweep collects the directories the Agent logs to, so the file is in the
-// flare only when the Agent logs to the default one: a custom log_file or DD_COMMON_ROOT leaves it
-// out, which the note says rather than promise it. The file is also absent when disable_file_logging
-// is set, and when DD_PM_LOG_FILE moves it, which the note says too.
-//
-// The daemon's stdout is a different stream. The daemon still writes its lines there unless
-// log_to_console is off, and always when the file could not be used. The output of the processes it
-// supervises goes there too, because they inherit the daemon's stdio by default, and that output
-// has not moved to the file. On a systemd host the unit sends stdout to the journal.
+// On Linux the daemon writes to /var/log/datadog/dd-procmgr.log (unless disabled or moved) and
+// stdout goes to the journal on systemd hosts along with supervised process output.
 //
 // The journal is named as a command to run rather than collected into the flare on purpose. The
 // provider runs inside the core agent, which systemd starts as User=dd-agent, and packaging does
