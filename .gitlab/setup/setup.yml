@@ -31,6 +31,8 @@ agent6_build_rc:
       aud: dd-octo-sts
   variables:
     GIT_STRATEGY: none
+    # 6.53.x doesn't set this globally; required so the linux buildimage's /entrypoint.sh activates conda (providing dda).
+    FF_KUBERNETES_HONOR_ENTRYPOINT: true
   # build-rc follows the RC pipeline until it finishes (up to 5 hours).
   timeout: 6h
   script:
