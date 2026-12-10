@@ -38,7 +38,7 @@ func TestContainsAnyOpcodeEquivalence(t *testing.T) {
 	capturePairs := []struct{ anyID, containsID string }{
 		{"captureAnyIntSlice_eq42", "captureContainsIntSlice_42"},
 	}
-	for _, cfg := range testprogs.MustGetCommonConfigs(t) {
+	for _, cfg := range testprogs.MustGetCommonConfigs(t, testProg) {
 		t.Run(cfg.String(), func(t *testing.T) {
 			bin := testprogs.MustGetBinary(t, testProg, cfg)
 			obj, err := object.OpenElfFileWithDwarf(bin)

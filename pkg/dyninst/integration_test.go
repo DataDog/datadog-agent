@@ -77,7 +77,6 @@ func TestDyninst(t *testing.T) {
 	dyninsttest.SkipIfKernelNotSupported(t)
 	current := goleak.IgnoreCurrent()
 	t.Cleanup(func() { goleak.VerifyNone(t, current) })
-	cfgs := testprogs.MustGetCommonConfigs(t)
 	programs := testprogs.MustGetPrograms(t)
 	var integrationTestPrograms = map[string]struct{}{
 		"simple":        {},
@@ -107,7 +106,7 @@ func TestDyninst(t *testing.T) {
 		t.Run(svc, func(t *testing.T) {
 			t.Parallel()
 			runIntegrationTestSuite(
-				t, svc, rewrite, sem, collector, cfgs...,
+				t, svc, rewrite, sem, collector, testprogs.MustGetCommonConfigs(t, svc)...,
 			)
 		})
 	}

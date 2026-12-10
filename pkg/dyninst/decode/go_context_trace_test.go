@@ -25,7 +25,7 @@ import (
 // active trace span and asserts the decoder surfaces its trace/span/parent ids
 // as a map of [key, value] entries.
 func TestDecoderContextTraceMap(t *testing.T) {
-	irProg := generateIrForProbes(t, "sample", goVersionSwissMap, "testTakeContext")
+	irProg := generateIrForProbes(t, "sample", goVersionAny, "testTakeContext")
 	item := simpleTraceContextEvent(t, irProg)
 
 	decoder, err := NewDecoder(irProg, &noopTypeNameResolver{}, time.Now())

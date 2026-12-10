@@ -87,7 +87,7 @@ func TestGenericClosureLookup(t *testing.T) {
 }
 
 func TestGenericShapeInstances(t *testing.T) {
-	for _, cfg := range testprogs.MustGetCommonConfigs(t) {
+	for _, cfg := range testprogs.MustGetCommonConfigs(t, "simple") {
 		t.Run(cfg.String(), func(t *testing.T) {
 			obj, err := object.OpenElfFileWithDwarf(testprogs.MustGetBinary(t, "simple", cfg))
 			require.NoError(t, err)

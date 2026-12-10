@@ -33,11 +33,10 @@ var rewrite = flag.Bool("rewrite", func() bool {
 const snapshotDir = "testdata/snapshot"
 
 func TestGoTypeSnapshot(t *testing.T) {
-	cfgs := testprogs.MustGetCommonConfigs(t)
 	progs := testprogs.MustGetPrograms(t)
 	for _, prog := range progs {
 		t.Run(prog, func(t *testing.T) {
-			for _, cfg := range cfgs {
+			for _, cfg := range testprogs.MustGetCommonConfigs(t, prog) {
 				t.Run(cfg.String(), func(t *testing.T) {
 					runGoTypeSnapshot(t, cfg, prog)
 				})

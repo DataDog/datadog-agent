@@ -44,7 +44,7 @@ import (
 //     drop synthetic events in this small testprog.
 func TestRecoveryProbeMetrics(t *testing.T) {
 	dyninsttest.SkipIfKernelNotSupported(t)
-	cfgs := testprogs.MustGetCommonConfigs(t)
+	cfgs := testprogs.MustGetCommonConfigs(t, "panic_recover")
 	for _, cfg := range cfgs {
 		t.Run(cfg.String(), func(t *testing.T) {
 			if cfg.GOARCH != runtime.GOARCH {

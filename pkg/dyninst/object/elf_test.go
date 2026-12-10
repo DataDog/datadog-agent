@@ -27,7 +27,7 @@ import (
 // This is a very basic test of loading a Go elf object file
 // and that it more or less works and sanely loads dwarf.
 func TestElfObject(t *testing.T) {
-	cfgs := testprogs.MustGetCommonConfigs(t)
+	cfgs := testprogs.MustGetCommonConfigs(t, "simple")
 	for _, cfg := range cfgs {
 		binaryPath := testprogs.MustGetBinary(t, "simple", cfg)
 		obj, err := object.OpenElfFileWithDwarf(binaryPath)

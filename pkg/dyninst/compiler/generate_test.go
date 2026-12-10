@@ -29,7 +29,7 @@ import (
 // of failing the entire compilation, the expression should be treated
 // as unavailable and a log message should be emitted.
 func TestCorruptedLocationRecovery(t *testing.T) {
-	cfgs := testprogs.MustGetCommonConfigs(t)
+	cfgs := testprogs.MustGetCommonConfigs(t, "simple")
 	for _, cfg := range cfgs {
 		t.Run(cfg.String(), func(t *testing.T) {
 			testCorruptedLocationRecovery(t, cfg)

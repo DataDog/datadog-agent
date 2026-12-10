@@ -226,7 +226,7 @@ func (c *recordingMissingTypeCollector) RecordMissingType(name string) {
 func TestDecoderInvalidUTF8TypeName(t *testing.T) {
 	const runtimeType = 0x1234
 
-	irProg := generateIrForProbes(t, "sample", goVersionSwissMap, "testInterface")
+	irProg := generateIrForProbes(t, "sample", goVersionAny, "testInterface")
 	decoder, err := NewDecoder(irProg, &invalidUTF8TypeNameResolver{}, time.Now())
 	require.NoError(t, err)
 	var missingTypes recordingMissingTypeCollector

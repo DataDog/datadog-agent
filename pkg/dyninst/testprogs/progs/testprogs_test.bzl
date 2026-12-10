@@ -51,6 +51,24 @@ _fixture_test = analysistest.make(
     },
 )
 
+def _matrix_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    expected = sorted([
+        "binaries/arch={},toolchain={}/{}".format(arch, tc.version, ctx.attr.program)
+        for tc in _TOOLCHAINS
+        if not ctx.attr.agent_deps or tc.agent_compatible
+        for arch in ["amd64", "arm64"]
+    ])
+    actual = sorted([file.short_path.split("/progs/", 1)[1] for file in target[DefaultInfo].files.to_list()])
+    asserts.equals(env, expected, actual)
+    return analysistest.end(env)
+
+_matrix_test = analysistest.make(
+    _matrix_test_impl,
+    attrs = {"program": attr.string(), "agent_deps": attr.bool()},
+)
+
 def dyninst_fixture_test_suite(name, fixtures):
     """Check both Linux targets and the unaffected default compiler, without building binaries.
 
@@ -71,6 +89,20 @@ def dyninst_fixture_test_suite(name, fixtures):
             target_under_test = ":{}_simple_{}_{}".format(fixtures, arch, tc.key),
             arch = arch,
             version = tc.version,
+            target_compatible_with = select({
+                "@platforms//os:linux": [],
+                "@platforms//os:macos": [],
+                "//conditions:default": ["@platforms//:incompatible"],
+            }),
+        )
+        tests.append(":" + test)
+    for program in ["simple", "sample", "rc_tester", "rc_tester_v1"]:
+        test = name + "_matrix_" + program
+        _matrix_test(
+            name = test,
+            target_under_test = ":{}_{}".format(fixtures, program),
+            program = program,
+            agent_deps = program != "simple",
             target_compatible_with = select({
                 "@platforms//os:linux": [],
                 "@platforms//os:macos": [],

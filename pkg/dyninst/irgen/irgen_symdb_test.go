@@ -35,7 +35,6 @@ func TestIRGenAndCompileSymDBProbes(t *testing.T) {
 		t.Skip("skipping in short mode")
 	}
 	programs := testprogs.MustGetPrograms(t)
-	cfgs := testprogs.MustGetCommonConfigs(t)
 
 	for _, pkg := range programs {
 		switch pkg {
@@ -43,9 +42,8 @@ func TestIRGenAndCompileSymDBProbes(t *testing.T) {
 		default:
 			continue
 		}
-		// Choose a random configuration to test because each one is pretty slow
-		// and there are only 4 or so supported, we'll get coverage of all
-		// pretty quickly.
+		cfgs := testprogs.MustGetCommonConfigs(t, pkg)
+		// Choose a random configuration because each one is pretty slow.
 		cfgIdx := rand.Intn(len(cfgs))
 		cfg := cfgs[cfgIdx]
 		t.Run(pkg, func(t *testing.T) {

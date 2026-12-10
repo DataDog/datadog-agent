@@ -1,12 +1,30 @@
 import shutil
 import tempfile
 import unittest
+from contextlib import chdir
+from pathlib import Path
 
 import yaml
 
-from tasks.collector import YAMLValidationError, strip_invalid_components, validate_manifest
+from tasks.collector import YAMLValidationError, strip_invalid_components, update_all_go_mod, validate_manifest
 
 # Unit tests to check collector tasks for converged agent
+
+
+class TestUpdateAllGoMod(unittest.TestCase):
+    def test_updates_dyninst_workspace_module(self):
+        module = "go.opentelemetry.io/collector/component"
+        with tempfile.TemporaryDirectory() as directory, chdir(directory):
+            files = [Path("go.mod"), Path("pkg/dyninst/testprogs/progs/go.mod")]
+            for file in files:
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(f"module example.com/test\n\nrequire {module} v0.1.0\n", encoding="utf-8")
+
+            update_all_go_mod({module: "v0.2.0"})
+
+            for file in files:
+                with self.subTest(file=file):
+                    self.assertIn(f"require {module} v0.2.0", file.read_text(encoding="utf-8"))
 
 
 class TestStripComponents(unittest.TestCase):

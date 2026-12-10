@@ -223,7 +223,11 @@ modules:
   pkg/config/utils:
     used_by_otel: true
   pkg/discovery/tracermetadata/model: default
-  pkg/dyninst/testprogs/progs: ignored
+  pkg/dyninst/testprogs/progs:
+    independent: false
+    should_tag: false
+    # These are fixture applications, exercised by the parent dyninst tests.
+    should_test_condition: never
   pkg/errors: default
   pkg/fips:
     used_by_otel: true
