@@ -124,18 +124,18 @@ type observerTelemetry struct {
 	kindProcessingCalls    telemetry.Counter
 	observationsAccepted   telemetry.Counter
 	observationsDropped    telemetry.Counter
-	logPatternCount        telemetry.SimpleGauge
-	logMetricsPatternCount telemetry.SimpleGauge
+	logPatternCount        telemetry.Gauge
+	logMetricsPatternCount telemetry.Gauge
 
 	logsAcceptedBytes         telemetry.Counter
-	filteredLogs              telemetry.SimpleCounter
+	filteredLogs              telemetry.Counter
 	filteredMetrics           telemetry.Counter
 	seriesCount               telemetry.Gauge
 	seriesFresh               telemetry.Counter
 	logsInFlight              telemetry.Gauge
 	storageEvicted            telemetry.Counter
-	storageCapHit             telemetry.SimpleCounter
-	errorCountCapacityDropped telemetry.SimpleCounter
+	storageCapHit             telemetry.Counter
+	errorCountCapacityDropped telemetry.Counter
 	anomalyDedupEvicted       telemetry.Counter
 	advanceSkipped            telemetry.Counter
 	inputRateLimiterDrop      telemetry.Counter
@@ -180,9 +180,10 @@ type rateLimiterDropKey struct {
 func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry {
 	batch := &telemetryBatcher{}
 	engineBatch := &telemetryBatcher{}
-	filteredLogs := telemetryComp.NewSimpleCounter(
+	filteredLogs := telemetryComp.NewCounter(
 		"observer",
 		telemetryFilteredLogs,
+		nil,
 		"Logs filtered out by processing rules before or during observer admission",
 	)
 	logsInFlight := telemetryComp.NewGauge(
@@ -197,14 +198,16 @@ func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry 
 		[]string{"source", "priority"},
 		"Logs dropped by the observer ingress rate limiter before reaching the observer",
 	)
-	logPatternCount := telemetryComp.NewSimpleGauge(
+	logPatternCount := telemetryComp.NewGauge(
 		"observer",
 		telemetryLogPatternExtractorPatternCount,
+		nil,
 		"Current number of patterns held by the log pattern extractor",
 	)
-	logMetricsPatternCount := telemetryComp.NewSimpleGauge(
+	logMetricsPatternCount := telemetryComp.NewGauge(
 		"observer",
 		telemetryLogMetricsExtractorPatternCount,
+		nil,
 		"Current number of patterns held by the log metrics extractor",
 	)
 	observationsAccepted := telemetryComp.NewCounter(
@@ -231,14 +234,16 @@ func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry 
 		[]string{"reason"},
 		"Number of storage series evicted by reason",
 	)
-	storageCapHit := telemetryComp.NewSimpleCounter(
+	storageCapHit := telemetryComp.NewCounter(
 		"observer",
 		telemetryStorageCapacityHit,
+		nil,
 		"Number of times storage capacity eviction was triggered",
 	)
-	errorCountCapacityDropped := telemetryComp.NewSimpleCounter(
+	errorCountCapacityDropped := telemetryComp.NewCounter(
 		"observer",
 		telemetryErrorCountCapacityDropped,
+		nil,
 		"Error-count contributions dropped because pending series or buckets reached capacity",
 	)
 
@@ -332,7 +337,9 @@ func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry 
 			telemetryScopedScorerSeverity,
 			"service",
 		),
-		filteredLogsBatch: newBatchedSimpleCounter(batch, filteredLogs),
+		filteredLogsBatch: newBatchedSimpleCounter(batch, func() telemetry.SimpleCounter {
+			return filteredLogs.WithValues()
+		}),
 		inputRateLimiterDropBatch: newBatchedTaggedCounter(batch, inputRateLimiterDrop, func(key rateLimiterDropKey) []string {
 			return []string{key.source, key.priority}
 		}),
@@ -348,16 +355,26 @@ func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry 
 		storageEvictedBatch: newBatchedTaggedCounter(engineBatch, storageEvicted, func(reason string) []string {
 			return []string{reason}
 		}),
-		storageCapHitBatch:      newBatchedSimpleCounter(engineBatch, storageCapHit),
-		errorCountCapacityBatch: newBatchedSimpleCounter(engineBatch, errorCountCapacityDropped),
+		storageCapHitBatch: newBatchedSimpleCounter(engineBatch, func() telemetry.SimpleCounter {
+			return storageCapHit.WithValues()
+		}),
+		errorCountCapacityBatch: newBatchedSimpleCounter(engineBatch, func() telemetry.SimpleCounter {
+			return errorCountCapacityDropped.WithValues()
+		}),
 	}
 
-	newConditionalPullGauge(batch, logPatternCount, tel.logPatternCountEnabled.Load, func() float64 {
-		return float64(tel.logPatternCountVal.Load())
-	})
-	newConditionalPullGauge(batch, logMetricsPatternCount, tel.logMetricsPatternCountEnabled.Load, func() float64 {
-		return float64(tel.logMetricsPatternCountVal.Load())
-	})
+	newConditionalPullGauge(
+		batch,
+		func() telemetry.SimpleGauge { return logPatternCount.WithValues() },
+		tel.logPatternCountEnabled.Load,
+		func() float64 { return float64(tel.logPatternCountVal.Load()) },
+	)
+	newConditionalPullGauge(
+		batch,
+		func() telemetry.SimpleGauge { return logMetricsPatternCount.WithValues() },
+		tel.logMetricsPatternCountEnabled.Load,
+		func() float64 { return float64(tel.logMetricsPatternCountVal.Load()) },
+	)
 
 	return tel
 }

@@ -19,21 +19,27 @@ import (
 func TestTelemetryBatcher_SimpleCounter(t *testing.T) {
 	telComp := telemetryimpl.NewMock(t)
 	batch := &telemetryBatcher{}
-	raw := telComp.NewSimpleCounter("observer", "test_batch_simple", "test")
-	batched := newBatchedSimpleCounter(batch, raw)
+	raw := telComp.NewCounter("observer", "test_batch_simple", nil, "test")
+	var resolved int
+	batched := newBatchedSimpleCounter(batch, func() telemetry.SimpleCounter {
+		resolved++
+		return raw.WithValues()
+	})
 
 	batch.FlushAll()
-	assert.Equal(t, 0.0, raw.Get())
+	assert.Equal(t, 0, resolved)
 
 	batched.Add(3)
 	batched.Add(4)
-	assert.Equal(t, 0.0, raw.Get())
+	assert.Equal(t, 0, resolved)
 
 	batch.FlushAll()
-	assert.Equal(t, 7.0, raw.Get())
+	assert.Equal(t, 1, resolved)
+	assert.Equal(t, 7.0, raw.WithValues().Get())
 
 	batch.FlushAll()
-	assert.Equal(t, 7.0, raw.Get())
+	assert.Equal(t, 1, resolved)
+	assert.Equal(t, 7.0, raw.WithValues().Get())
 }
 
 func TestTelemetryBatcher_TaggedCounterCachesSimpleHandle(t *testing.T) {

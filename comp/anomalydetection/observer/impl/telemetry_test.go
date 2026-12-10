@@ -177,6 +177,30 @@ func TestObserver_FinishReplayStreamConcurrentWithRunNoRace(t *testing.T) {
 	obs.Flush()
 }
 
+func TestObserverTelemetry_LazySeriesNotCreatedBeforeUse(t *testing.T) {
+	telComp := telemetryimpl.NewMock(t)
+	tel := newObserverTelemetry(telComp)
+	tel.flush()
+	tel.flushEngine()
+
+	families, err := telComp.Gather(telemetry.NoFilter)
+	require.NoError(t, err)
+
+	lazyNames := map[string]bool{
+		"observer__" + telemetryFilteredLogs:                    true,
+		"observer__" + telemetryStorageCapacityHit:              true,
+		"observer__" + telemetryErrorCountCapacityDropped:       true,
+		"observer__" + telemetryLogPatternExtractorPatternCount: true,
+		"observer__" + telemetryLogMetricsExtractorPatternCount: true,
+		"observer__" + telemetryLogsInFlightCount:               true,
+	}
+	for _, family := range families {
+		if lazyNames[family.GetName()] {
+			assert.Empty(t, family.GetMetric(), "expected no eager series for %s", family.GetName())
+		}
+	}
+}
+
 func TestObserverTelemetry_ScopedScorerMetrics(t *testing.T) {
 	telComp := telemetryimpl.NewMock(t)
 	tel := newObserverTelemetry(telComp)

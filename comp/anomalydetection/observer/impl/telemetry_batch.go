@@ -41,12 +41,13 @@ func (batch *telemetryBatcher) FlushAll() {
 
 // batchedSimpleCounter batches a tagless counter on a single goroutine.
 type batchedSimpleCounter struct {
+	resolve func() telemetry.SimpleCounter
 	counter telemetry.SimpleCounter
 	pending uint64
 }
 
-func newBatchedSimpleCounter(batch *telemetryBatcher, counter telemetry.SimpleCounter) *batchedSimpleCounter {
-	item := &batchedSimpleCounter{counter: counter}
+func newBatchedSimpleCounter(batch *telemetryBatcher, resolve func() telemetry.SimpleCounter) *batchedSimpleCounter {
+	item := &batchedSimpleCounter{resolve: resolve}
 	batch.Register(item)
 	return item
 }
@@ -58,6 +59,9 @@ func (item *batchedSimpleCounter) Add(delta uint64) {
 func (item *batchedSimpleCounter) Flush() {
 	if item.pending == 0 {
 		return
+	}
+	if item.counter == nil {
+		item.counter = item.resolve()
 	}
 	item.counter.Add(float64(item.pending))
 	item.pending = 0
@@ -145,6 +149,7 @@ func (item *shardedAtomicCounter) Flush() {
 
 // pullGauge publishes a gauge value on each flush tick.
 type pullGauge struct {
+	resolve func() telemetry.SimpleGauge
 	gauge   telemetry.SimpleGauge
 	read    func() float64
 	enabled func() bool
@@ -156,8 +161,8 @@ func newPullGauge(batch *telemetryBatcher, gauge telemetry.SimpleGauge, read fun
 	return item
 }
 
-func newConditionalPullGauge(batch *telemetryBatcher, gauge telemetry.SimpleGauge, enabled func() bool, read func() float64) *pullGauge {
-	item := &pullGauge{gauge: gauge, enabled: enabled, read: read}
+func newConditionalPullGauge(batch *telemetryBatcher, resolve func() telemetry.SimpleGauge, enabled func() bool, read func() float64) *pullGauge {
+	item := &pullGauge{resolve: resolve, enabled: enabled, read: read}
 	batch.Register(item)
 	return item
 }
@@ -165,6 +170,9 @@ func newConditionalPullGauge(batch *telemetryBatcher, gauge telemetry.SimpleGaug
 func (item *pullGauge) Flush() {
 	if item.enabled != nil && !item.enabled() {
 		return
+	}
+	if item.gauge == nil {
+		item.gauge = item.resolve()
 	}
 	item.gauge.Set(item.read())
 }

@@ -1248,7 +1248,7 @@ func (m *metricDropHandle) ObserveMetricAndReportDrop(_ observerdef.MetricView, 
 func (o *observerImpl) noopHandle(name string) observerdef.Handle {
 	if o.recorder != nil {
 		h := &handle{metricsCh: o.metricsCh, logsCh: o.logsCh, source: name, telemetry: o.telemetry, logFilter: o.logFilter}
-		h.initTelemetryHandles()
+		h.initLogTelemetryHandles()
 		return &noopObserveHandle{
 			logHandle: h,
 		}
@@ -1767,14 +1767,22 @@ func (h *handle) initTelemetryHandles() {
 	h.filteredAgent = newShardedAtomicCounter(tel.batch, func() telemetry.SimpleCounter {
 		return tel.filteredMetrics.WithValues(observerdef.AgentNamespace)
 	})
-	h.filteredLogs = newShardedAtomicCounter(tel.batch, func() telemetry.SimpleCounter {
-		return tel.filteredLogs
-	})
 	h.droppedMetricsSource = newShardedAtomicCounter(tel.batch, func() telemetry.SimpleCounter {
 		return tel.observationsDropped.WithValues("metrics", source)
 	})
 	h.droppedMetricsAgent = newShardedAtomicCounter(tel.batch, func() telemetry.SimpleCounter {
 		return tel.observationsDropped.WithValues("metrics", observerdef.AgentNamespace)
+	})
+	h.initLogTelemetryHandles()
+}
+
+func (h *handle) initLogTelemetryHandles() {
+	if h.telemetry == nil || h.telemetry.batch == nil {
+		return
+	}
+	tel := h.telemetry
+	h.filteredLogs = newShardedAtomicCounter(tel.batch, func() telemetry.SimpleCounter {
+		return tel.filteredLogs.WithValues()
 	})
 	h.droppedLogsInternal = newShardedAtomicCounter(tel.batch, func() telemetry.SimpleCounter {
 		return tel.observationsDropped.WithValues("logs", "internal")
