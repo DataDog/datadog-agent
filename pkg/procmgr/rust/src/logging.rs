@@ -139,8 +139,8 @@ pub fn init(log_file: Option<PathBuf>) -> Result<(), log::SetLoggerError> {
 fn init_from(config_path: &Path, log_file: Option<PathBuf>) -> Result<(), log::SetLoggerError> {
     let (settings, problems) = resolve(config_path);
     // `disable_file_logging` is ignored on Windows, where the service names its own file.
-    let log_file = log_file_for(settings.level, log_file)
-        .filter(|_| cfg!(windows) || settings.file_logging);
+    let log_file =
+        log_file_for(settings.level, log_file).filter(|_| cfg!(windows) || settings.file_logging);
     let requested_file = log_file.as_ref().map(|path| path.display().to_string());
     dd_agent_log::init(dd_agent_log::LogConfig {
         logger_name: "PROCMGR",
