@@ -41,7 +41,7 @@ def _preload_cffi_backend_win32() -> None:
 
     extended_origin = _to_win32_extended_path(os.path.abspath(spec.origin))
     origin = _from_win32_extended_path(os.path.realpath(extended_origin))
-    utf16_units = len(origin.encode("utf-16-le")) // 2
+    utf16_units = len(origin.encode("utf-16-le", "surrogatepass")) // 2
     if utf16_units >= _WIN_MAX_PATH:
         raise RuntimeError(
             f"resolved _cffi_backend path ({utf16_units} UTF-16 units) exceeds Windows MAX_PATH ({_WIN_MAX_PATH}): {origin}"

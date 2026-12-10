@@ -99,6 +99,31 @@ class TestWin32ExtendedPaths(unittest.TestCase):
             fake_loader.exec_module.assert_called_once_with(fake_module)
             self.assertIs(sys.modules["_cffi_backend"], fake_module)
 
+    def test_preload_allows_short_path_with_unpaired_surrogate(self) -> None:
+        expected_load_path = "C:\\bob\\dir_\ud800\\_cffi_backend.pyd"
+        short_resolved = "\\\\?\\" + expected_load_path
+
+        fake_loader = mock.Mock()
+        fake_spec = importlib.machinery.ModuleSpec("_cffi_backend", fake_loader, origin=expected_load_path)
+        fake_module = types.ModuleType("_cffi_backend")
+
+        with (
+            mock.patch.object(
+                importlib.util,
+                "find_spec",
+                return_value=importlib.machinery.ModuleSpec("_cffi_backend", None, origin=expected_load_path),
+            ),
+            mock.patch.object(os.path, "abspath", side_effect=lambda p: p),
+            mock.patch.object(os.path, "realpath", return_value=short_resolved),
+            mock.patch.object(importlib.util, "spec_from_file_location", return_value=fake_spec) as mock_spec_fn,
+            mock.patch.object(importlib.util, "module_from_spec", return_value=fake_module),
+            mock.patch.dict(sys.modules, {}, clear=False),
+        ):
+            emit_openssl_c._preload_cffi_backend_win32()
+            mock_spec_fn.assert_called_once_with("_cffi_backend", expected_load_path)
+            fake_loader.exec_module.assert_called_once_with(fake_module)
+            self.assertIs(sys.modules["_cffi_backend"], fake_module)
+
     def test_preload_raises_at_max_path_boundary_and_non_bmp_utf16(self) -> None:
         prefix = "C:\\bob\\"
         suffix = r"\_cffi_backend.pyd"
