@@ -149,8 +149,11 @@ func WaitForLibrariesToBeTraced(t *testing.T, moduleName, programType string, pi
 		return
 	}
 	// The manual attach below handles a timeout here, so don't report it as a failure.
-	if assert.Eventually(discardT{}, allTraced, librariesTracedTimeout, 50*time.Millisecond) {
-		return
+	// Poll because assert.Eventually leaves a check running on timeout: https://github.com/stretchr/testify/issues/1611
+	for deadline := time.Now().Add(librariesTracedTimeout); time.Until(deadline) > 0; time.Sleep(50 * time.Millisecond) {
+		if allTraced() {
+			return
+		}
 	}
 	missing := missingTracedLibraries(moduleName, programType, pid, libPrefixes)
 	t.Logf("process %v is not traced by %v through %v, trying to attach manually", pid, programType, missing)
@@ -160,11 +163,6 @@ func WaitForLibrariesToBeTraced(t *testing.T, moduleName, programType string, pi
 	}
 	requireAllTraced(" after manual attach")
 }
-
-// discardT is an assert.TestingT that drops failures, for a wait whose timeout the caller handles.
-type discardT struct{}
-
-func (discardT) Errorf(string, ...interface{}) {}
 
 // WaitForPathToBeBlocked waits for the path to be blocked from tracing in the
 // registry (due to failing activation).

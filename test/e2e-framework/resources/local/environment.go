@@ -66,6 +66,11 @@ func (e *Environment) DatadogPublicRegistry() string {
 	return "registry.datadoghq.com"
 }
 
+// DatadogDevRegistry returns registry.datadoghq.com: no Docker Hub cache is available, and Docker Hub rate-limits anonymous pulls.
+func (e *Environment) DatadogDevRegistry() string {
+	return "registry.datadoghq.com"
+}
+
 // InternalRegistryImageTagExists returns true if the image tag exists in the internal registry.
 func (e *Environment) InternalRegistryImageTagExists(_, _ string) (bool, error) {
 	return true, nil

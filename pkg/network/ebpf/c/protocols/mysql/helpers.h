@@ -74,4 +74,13 @@ static __always_inline bool is_mysql(conn_tuple_t *tup, const char* buf, __u32 b
     }
 }
 
+// Checks if a buffer that is_mysql accepted is a server greeting, which starts the connection phase and so can be
+// followed by a TLS handshake. A query can't be, since it comes after the connection phase.
+__maybe_unused static __always_inline bool is_mysql_server_greeting(const char* buf, __u32 buf_size) {
+    CHECK_PRELIMINARY_BUFFER_CONDITIONS(buf, buf_size, MYSQL_MIN_LENGTH);
+
+    const __u8 command_type = ((mysql_hdr *)buf)->command_type;
+    return command_type == MYSQL_SERVER_GREETING_V10 || command_type == MYSQL_SERVER_GREETING_V9;
+}
+
 #endif

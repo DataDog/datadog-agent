@@ -31,8 +31,8 @@ func TestAgentScriptInstallsAPMInject(t *testing.T) {
 }
 
 func (s *testAgentScriptInstallsAPMInject) AfterTest(suiteName, testName string) {
-	s.Installer().Purge()
 	s.baseAPMInjectSuite.AfterTest(suiteName, testName)
+	s.Installer().Purge()
 }
 
 // TestInstallFromScript tests the Agent script can install the APM inject package with host instrumentation

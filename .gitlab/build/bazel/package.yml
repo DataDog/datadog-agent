@@ -1,7 +1,7 @@
 .bazel:package:
   stage: packaging
   rules:
-    - !reference [.except_mergequeue]
+    - !reference [.except_light_pipeline]
     - when: on_success
   needs: ["setup_agent_version"]
   variables:
@@ -12,10 +12,10 @@
   script:
     - PACKAGE_VERSION="$(dda inv -- agent.version --url-safe)" || exit $?
     - export PACKAGE_VERSION
-    - bazel build --//:install_stripped_binaries $BAZEL_PACKAGE_FLAGS $BAZEL_PACKAGE_TARGETS
+    - bazel build --//:install_stripped_binaries --//bazel/rules/ebpf:package_minimized_btfs $BAZEL_PACKAGE_FLAGS $BAZEL_PACKAGE_TARGETS
     - mkdir -p "$BAZEL_PACKAGE_DIR"
     - EXECUTION_ROOT="$(bazel info execution_root)"
-    - PACKAGE_FILES="$(bazel cquery --//:install_stripped_binaries $BAZEL_PACKAGE_FLAGS --output=files "set($BAZEL_PACKAGE_TARGETS)")" || exit $?
+    - PACKAGE_FILES="$(bazel cquery --//:install_stripped_binaries --//bazel/rules/ebpf:package_minimized_btfs $BAZEL_PACKAGE_FLAGS --output=files "set($BAZEL_PACKAGE_TARGETS)")" || exit $?
     - |
       for file in $PACKAGE_FILES; do
         case "$file" in
@@ -41,11 +41,35 @@
     paths:
       - $BAZEL_PACKAGE_DIR/
 
-bazel:package:linux-amd64:
-  extends: [.bazel:runner:linux-amd64, .bazel:package]
+.bazel:package:agent:
+  extends: .bazel:package
   variables:
     BAZEL_PACKAGE_TARGETS: "//packages/agent/linux:debian //packages/agent/linux:debian_dbg //packages/agent/linux:rpm //packages/agent/linux:rpm_dbg"
     BAZEL_PACKAGE_REQUIRED_FILES: test/required_files/agent
+
+bazel:package:linux-amd64:
+  extends: [.bazel:runner:linux-amd64, .bazel:package:agent]
+
+bazel:package:linux-arm64:
+  extends: [.bazel:runner:linux-arm64, .bazel:package:agent]
+
+.bazel:package:agent:suse:
+  extends: .bazel:package:agent
+  variables:
+    BAZEL_PACKAGE_DIR: bazel-packages/suse
+    BAZEL_PACKAGE_FLAGS: "--//packages/agent:host_distribution=suse"
+    BAZEL_PACKAGE_TARGETS: "//packages/agent/linux:rpm //packages/agent/linux:rpm_dbg"
+
+bazel:package:suse-amd64:
+  extends: [.bazel:runner:linux-amd64, .bazel:package:agent:suse]
+
+bazel:package:suse-arm64:
+  extends: [.bazel:runner:linux-arm64, .bazel:package:agent:suse]
+
+bazel:package:fips:linux-amd64:
+  extends: [.bazel:runner:linux-amd64, .bazel:package:agent]
+  variables:
+    BAZEL_PACKAGE_FLAGS: "--platforms=//bazel/platforms:linux_x86_64_fips"
 
 .bazel:package:iot:
   extends: .bazel:package
@@ -59,17 +83,14 @@ bazel:package:iot:linux-amd64:
 
 bazel:package:iot:linux-arm64:
   extends: [.bazel:runner:linux-arm64, .bazel:package:iot]
-  allow_failure: true
 
 bazel:package:iot:linux-armhf:
   extends: [.bazel:runner:linux-arm64, .bazel:package:iot]
-  allow_failure: true
   variables:
     BAZEL_PACKAGE_FLAGS: "--//packages/agent:flavor=iot --platforms=//bazel/platforms:linux_armv7"
 
 bazel:package:iot:suse-amd64:
   extends: [.bazel:runner:linux-amd64, .bazel:package:iot]
-  allow_failure: true
   variables:
     BAZEL_PACKAGE_DIR: bazel-packages/suse
     BAZEL_PACKAGE_FLAGS: "--//packages/agent:flavor=iot --//packages/agent:host_distribution=suse"
@@ -79,3 +100,34 @@ bazel:package:heroku:linux-amd64:
   extends: [.bazel:runner:linux-amd64, .bazel:package]
   variables:
     BAZEL_PACKAGE_TARGETS: "//packages/heroku:debian //packages/heroku:debian_dbg"
+
+.bazel:package:dogstatsd:
+  extends: .bazel:package
+  variables:
+    BAZEL_PACKAGE_FLAGS: "--//packages/agent:flavor=dogstatsd --//:install_dir=/opt/datadog-dogstatsd"
+    BAZEL_PACKAGE_TARGETS: "//packages/dogstatsd:debian //packages/dogstatsd:debian_dbg //packages/dogstatsd:rpm //packages/dogstatsd:rpm_dbg"
+    BAZEL_PACKAGE_REQUIRED_FILES: test/required_files/dogstatsd
+
+bazel:package:dogstatsd:linux-amd64:
+  extends: [.bazel:runner:linux-amd64, .bazel:package:dogstatsd]
+
+bazel:package:dogstatsd:linux-arm64:
+  extends: [.bazel:runner:linux-arm64, .bazel:package:dogstatsd]
+
+bazel:package:dogstatsd:suse-amd64:
+  extends: [.bazel:runner:linux-amd64, .bazel:package:dogstatsd]
+  variables:
+    BAZEL_PACKAGE_DIR: bazel-packages/suse
+    BAZEL_PACKAGE_FLAGS: "--//packages/agent:flavor=dogstatsd --//:install_dir=/opt/datadog-dogstatsd --//packages/agent:host_distribution=suse"
+    BAZEL_PACKAGE_TARGETS: "//packages/dogstatsd:rpm //packages/dogstatsd:rpm_dbg"
+
+.bazel:package:ddot:
+  extends: .bazel:package
+  variables:
+    BAZEL_PACKAGE_TARGETS: "//packages/ddot:debian //packages/ddot:rpm"
+
+bazel:package:ddot:linux-amd64:
+  extends: [.bazel:runner:linux-amd64, .bazel:package:ddot]
+
+bazel:package:ddot:linux-arm64:
+  extends: [.bazel:runner:linux-arm64, .bazel:package:ddot]
