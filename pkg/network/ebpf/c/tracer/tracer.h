@@ -45,6 +45,9 @@ typedef struct {
 
 typedef struct {
     __u64 updated;
+    // The last 4 bytes of the random of the ClientHello that started the handshake in info, or 0 if none was seen.
+    // Two handshakes share it with a probability of 1 in 2^32. Placed before info to avoid an interior hole.
+    __u32 client_random;
     tls_info_t info;
 } tls_info_wrapper_t;
 
@@ -119,6 +122,8 @@ typedef struct {
     tls_info_t tls_tags;
     __u8 _pad[2]; // explicit padding so Go map decoding matches the C size
     __u32 cert_id;
+    // The client_random of the handshake that tls_tags come from
+    __u32 tls_client_random;
 } conn_stats_ts_t;
 
 // Connection flags
