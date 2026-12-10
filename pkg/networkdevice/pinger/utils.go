@@ -13,13 +13,8 @@ import (
 	probing "github.com/prometheus-community/pro-bing"
 )
 
-// RunPing creates a pinger for the requested host and sends the requested number of packets to it
-func RunPing(cfg *Config, host string) (*Result, error) {
-	return RunPingContext(context.Background(), cfg, host)
-}
-
-// RunPingContext is RunPing, returning early with the context error when ctx is done.
-func RunPingContext(ctx context.Context, cfg *Config, host string) (*Result, error) {
+// RunPing pings host with cfg, returning early with the context error when ctx is done.
+func RunPing(ctx context.Context, cfg *Config, host string) (*Result, error) {
 	log.Debugf("Running ping for host: %s, useRawSocket: %t\n", host, cfg.UseRawSocket)
 	pinger, err := probing.NewPinger(host)
 	if err != nil {
