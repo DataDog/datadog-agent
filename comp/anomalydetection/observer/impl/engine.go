@@ -995,10 +995,12 @@ func (e *engine) runDetectorsAndCorrelatorsSnapshot(upTo int64, detectors []dete
 	// to avoid map writes + eviction scans on every live Advance.
 	//
 	// Two accumulation paths:
-	//  1. ActiveCorrelations() before Advance — captures currently-open episodes and
-	//     live cluster state (works for all correlators including the scorer's open episode).
+	//  1. ActiveCorrelations() before and after Advance — captures currently-open
+	//     episodes and live cluster state, including in-place updates (such as
+	//     replay pulling back an open episode's HistoricalFirstSeen).
 	//  2. EpisodeStarted/EpisodeEnded PendingEvents after Advance — captures scorer
-	//     episodes that closed during this tick (closedEpisodes no longer buffered in scorer).
+	//     episodes that opened or closed during this tick (closed episodes are no
+	//     longer buffered in the scorer).
 	var allCorrelatorEvents []observerdef.CorrelatorEvent
 	for _, correlator := range correlators {
 		if e.trackCorrelationHistory {
@@ -1012,6 +1014,7 @@ func (e *engine) runDetectorsAndCorrelatorsSnapshot(upTo int64, detectors []dete
 					e.accumulateCorrelations([]observerdef.ActiveCorrelation{ce.Correlation})
 				}
 			}
+			e.accumulateCorrelations(correlator.ActiveCorrelations())
 		}
 		allCorrelatorEvents = append(allCorrelatorEvents, evts...)
 		e.emit(engineEvent{
@@ -1182,7 +1185,8 @@ func (e *engine) UniqueAnomalySourceCount() int {
 }
 
 // accumulateCorrelations merges active correlations into the engine's historical set.
-// Existing entries are updated if the new version has more anomalies or a later timestamp.
+// Existing entries are updated if the new version has more anomalies, a later timestamp,
+// or an earlier HistoricalFirstSeen from scorer replay.
 const maxAccumulatedCorrelations = 500
 
 func (e *engine) accumulateCorrelations(active []observerdef.ActiveCorrelation) {
@@ -1194,7 +1198,9 @@ func (e *engine) accumulateCorrelations(active []observerdef.ActiveCorrelation) 
 	}
 	for _, ac := range active {
 		existing, ok := e.accumulatedCorrelations[ac.Pattern]
-		if !ok || len(ac.Anomalies) > len(existing.Anomalies) || ac.LastUpdated > existing.LastUpdated {
+		earlierHistorical := ac.HistoricalFirstSeen > 0 &&
+			(existing.HistoricalFirstSeen == 0 || ac.HistoricalFirstSeen < existing.HistoricalFirstSeen)
+		if !ok || len(ac.Anomalies) > len(existing.Anomalies) || ac.LastUpdated > existing.LastUpdated || earlierHistorical {
 			e.accumulatedCorrelations[ac.Pattern] = ac
 		}
 	}
