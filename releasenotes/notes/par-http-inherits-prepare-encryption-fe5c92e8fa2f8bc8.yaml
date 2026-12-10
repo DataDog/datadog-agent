@@ -1,0 +1,7 @@
+---
+enhancements:
+  - |
+    The Private Action Runner allows ``com.datadoghq.remoteaction.internal.prepareEncryption``
+    whenever an action of the ``com.datadoghq.http`` bundle is allowed, so
+    ``http.request`` and ``http.rawRequest`` can receive secret inputs without
+    also allowing a ``com.datadoghq.remoteaction`` action.
