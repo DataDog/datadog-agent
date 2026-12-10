@@ -145,9 +145,16 @@ _COMMENT_CHARS_RE = re.compile(r"(^|\n)\s*(?:/\*+|\*+/|\*|//+|#+|;+|--|!|dnl\b|r
 _SPACE_RE = re.compile(r"\s+")
 
 
+# Exceptions that let the covered file be used under any terms, so the file counts as permissive.
+# The Bison exception covers the parser code Bison copies into its output.
+_PERMISSIVE_EXCEPTION_PREFIXES = ("Bison-exception",)
+
+
 def classify(spdx_id):
     """Return the category of one SPDX id (an expression's parts are classified one by one)."""
-    base = spdx_id.split(" WITH ")[0].strip()
+    base, _, exception = (part.strip() for part in spdx_id.partition(" WITH "))
+    if exception.startswith(_PERMISSIVE_EXCEPTION_PREFIXES):
+        return PERMISSIVE
     if base.startswith(_STRONG_PREFIXES):
         return STRONG_COPYLEFT
     if base.startswith(_WEAK_PREFIXES):

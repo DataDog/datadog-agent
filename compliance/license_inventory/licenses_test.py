@@ -163,6 +163,12 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(licenses.classify("Apache-2.0"), licenses.PERMISSIVE)
         self.assertEqual(licenses.classify("NOASSERTION"), licenses.UNKNOWN)
 
+    def test_bison_exception_is_permissive(self):
+        self.assertEqual(licenses.classify("GPL-3.0-or-later WITH Bison-exception-2.2"), licenses.PERMISSIVE)
+        self.assertEqual(licenses.classify("GPL-2.0-or-later WITH Bison-exception-1.24"), licenses.PERMISSIVE)
+        self.assertFalse(licenses.is_copyleft("GPL-3.0-or-later WITH Bison-exception-2.2"))
+        self.assertEqual(licenses.classify("GPL-2.0-or-later WITH Autoconf-exception-generic"), licenses.STRONG_COPYLEFT)
+
 
 class FileNameTest(unittest.TestCase):
     def test_license_file_names(self):

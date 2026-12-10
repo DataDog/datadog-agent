@@ -6,7 +6,8 @@ Usage:
         --out_dir /tmp/inventory -- --config=linux
 
 Everything after a bare "--" goes to `bazel cquery`. Pass --cquery_output to
-reuse a saved `bazel cquery 'deps(...)' --output=streamed_proto` result instead.
+reuse a saved `bazel cquery 'deps(...)'` result instead (run with the flags
+in graph.CQUERY_FLAGS).
 
 The tool reads each external source file the targets depend on and records the
 licenses it declares. A file that declares nothing inherits the license of the
@@ -20,6 +21,7 @@ Outputs, in --out_dir:
   report.csv      one row per (external target, non-permissive license,
                   lowest in-repo target that depends on it).
   report.md       the same rows for people, plus unscanned binary inputs.
+  report.html     the same as one page, ready to publish and share.
 
 The report states what the files say. It gives no legal opinion.
 """
@@ -27,6 +29,7 @@ The report states what the files say. It gives no legal opinion.
 import argparse
 import collections
 import csv
+import datetime
 import json
 import os
 import subprocess
@@ -34,6 +37,7 @@ import sys
 
 from compliance.license_inventory import graph as graph_lib
 from compliance.license_inventory import licenses
+from compliance.license_inventory import report_html
 
 NOASSERTION = "NOASSERTION"
 LICENSE_SEPARATOR = ", "
@@ -225,7 +229,7 @@ def unscanned_rows(edges, units):
     ]
 
 
-def write_outputs(out_dir, roots, edges, units):
+def write_outputs(out_dir, roots, edges, units, generated=None):
     os.makedirs(out_dir, exist_ok=True)
     rows = report_rows(edges, units)
     unscanned = unscanned_rows(edges, units)
@@ -255,6 +259,11 @@ def write_outputs(out_dir, roots, edges, units):
 
     with open(os.path.join(out_dir, "report.md"), "w") as f:
         f.write(render_markdown(roots, units, rows, unscanned))
+
+    if generated is None:
+        generated = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    with open(os.path.join(out_dir, "report.html"), "w") as f:
+        f.write(report_html.render(roots, units, rows, unscanned, generated))
     return rows
 
 
@@ -308,11 +317,18 @@ def render_markdown(roots, units, rows, unscanned):
 
 def run_cquery(roots, bazel, bazel_args, out_path):
     query = "deps(%s)" % " + ".join(roots)
-    cmd = [bazel, "cquery", query, "--output=streamed_proto"] + bazel_args
+    cmd = [bazel, "cquery", query] + graph_lib.CQUERY_FLAGS + bazel_args
     cwd = os.environ.get("BUILD_WORKSPACE_DIRECTORY") or os.getcwd()
     print("Running: " + " ".join(cmd), file=sys.stderr)
     with open(out_path, "wb") as out:
         subprocess.run(cmd, cwd=cwd, stdout=out, check=True)
+
+
+def _user_path(path):
+    """Resolves a relative path against the directory `bazel run` was started in."""
+    if not os.path.isabs(path) and os.environ.get("BUILD_WORKING_DIRECTORY"):
+        return os.path.join(os.environ["BUILD_WORKING_DIRECTORY"], path)
+    return path
 
 
 def main(argv=None):
@@ -324,22 +340,26 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--target", action="append", required=True, help="Root target. Repeatable.")
     parser.add_argument("--out_dir", required=True)
-    parser.add_argument("--cquery_output", help="Saved cquery streamed_proto output to use instead of running bazel.")
+    parser.add_argument("--cquery_output", help="Saved cquery proto output to use instead of running bazel.")
     parser.add_argument("--bazel", default=os.environ.get("BAZEL", "bazel"))
     args = parser.parse_args(argv)
 
-    out_dir = args.out_dir
-    if not os.path.isabs(out_dir) and os.environ.get("BUILD_WORKING_DIRECTORY"):
-        out_dir = os.path.join(os.environ["BUILD_WORKING_DIRECTORY"], out_dir)
-    cquery_output = args.cquery_output
+    out_dir = _user_path(args.out_dir)
+    cquery_output = _user_path(args.cquery_output) if args.cquery_output else None
+    roots = [graph_lib.normalize_label(t) for t in args.target]
     if not cquery_output:
         os.makedirs(out_dir, exist_ok=True)
         cquery_output = os.path.join(out_dir, "cquery.pb")
-        run_cquery(args.target, args.bazel, bazel_args, cquery_output)
+        run_cquery(roots, args.bazel, bazel_args, cquery_output)
 
     graph = graph_lib.Graph.from_cquery_file(cquery_output)
-    edges, units = scan(graph, args.target)
-    rows = write_outputs(out_dir, args.target, edges, units)
+    print(
+        "exec attributes: %s; %d source files in them dropped"
+        % (", ".join("%s.%s" % a for a in sorted(graph.exec_attributes)) or "none", len(graph.dropped_exec_files)),
+        file=sys.stderr,
+    )
+    edges, units = scan(graph, roots)
+    rows = write_outputs(out_dir, roots, edges, units)
     print("%d external targets, %d report rows, written to %s" % (len(units), len(rows), out_dir), file=sys.stderr)
 
 

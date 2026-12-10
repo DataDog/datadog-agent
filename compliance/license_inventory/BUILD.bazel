@@ -2,8 +2,9 @@ load("@rules_python//python:py_binary.bzl", "py_binary")
 load("@rules_python//python:py_library.bzl", "py_library")
 load("@rules_python//python:py_test.bzl", "py_test")
 
-# Keep this package free of dependencies on the rest of the repository.
-# It is likely to move to a new repository for broader reuse.
+# Keep this package free of dependencies on the rest of the repository, other
+# than the Bazel protos in //third_party/bazel. It is likely to move to a new
+# repository for broader reuse.
 
 py_library(
     name = "licenses",
@@ -11,14 +12,18 @@ py_library(
 )
 
 py_library(
-    name = "cquery_proto",
-    srcs = ["cquery_proto.py"],
+    name = "graph",
+    srcs = ["graph.py"],
+    deps = [
+        "//third_party/bazel/src/main/protobuf:analysis_v2_py_pb2",
+        "//third_party/bazel/src/main/protobuf:build_py_pb2",
+    ],
 )
 
 py_library(
-    name = "graph",
-    srcs = ["graph.py"],
-    deps = [":cquery_proto"],
+    name = "report_html",
+    srcs = ["report_html.py"],
+    deps = [":licenses"],
 )
 
 py_library(
@@ -27,6 +32,7 @@ py_library(
     deps = [
         ":graph",
         ":licenses",
+        ":report_html",
     ],
 )
 
@@ -37,14 +43,8 @@ py_binary(
     deps = [
         ":graph",
         ":licenses",
+        ":report_html",
     ],
-)
-
-py_test(
-    name = "cquery_proto_test",
-    size = "small",
-    srcs = ["cquery_proto_test.py"],
-    deps = [":cquery_proto"],
 )
 
 py_test(
@@ -55,8 +55,24 @@ py_test(
 )
 
 py_test(
+    name = "graph_test",
+    size = "small",
+    srcs = ["graph_test.py"],
+    deps = [
+        ":graph",
+        "//third_party/bazel/src/main/protobuf:analysis_v2_py_pb2",
+        "//third_party/bazel/src/main/protobuf:build_py_pb2",
+    ],
+)
+
+py_test(
     name = "inventory_test",
     size = "small",
     srcs = ["inventory_test.py"],
-    deps = [":inventory_lib"],
+    deps = [
+        ":graph",
+        ":inventory_lib",
+        "//third_party/bazel/src/main/protobuf:analysis_v2_py_pb2",
+        "//third_party/bazel/src/main/protobuf:build_py_pb2",
+    ],
 )
