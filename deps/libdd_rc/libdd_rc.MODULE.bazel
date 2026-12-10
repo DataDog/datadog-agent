@@ -1,5 +1,7 @@
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
+http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+
 # libdd-rc release v0.2.0-2026-12-09.6eda38d. Its Go module is tagged
 # ffi-hosts/go/v0.3.1 on the same commit; keep go.mod, the crate versions in
 # Cargo.toml and the package metadata in libdd_rc.BUILD.bazel in sync.
@@ -65,19 +67,24 @@ crate.annotation(
     rustc_env = {"BUILD_GIT_COMMIT_HASH": LIBDD_RC_COMMIT},
 )
 
-# AWS-LC is built into librc_x509_ffi.a; the Agent's package metadata rule
-# references its exact upstream license text. On Windows, use AWS-LC's prebuilt
-# assembly objects instead of requiring NASM; other platforms ignore this.
+# On Windows, use AWS-LC's prebuilt assembly objects instead of requiring NASM;
+# other platforms ignore this.
 crate.annotation(
-    additive_build_file_content = """
-exports_files(["LICENSE"], visibility = ["//visibility:public"])
-""",
     build_script_env = {"AWS_LC_SYS_PREBUILT_NASM": "1"},
     crate = "aws-lc-sys",
     gen_build_script = "on",  # silence rules_rs' well-known annotation warning
     repositories = ["libdd_rc_crates"],
 )
 use_repo(crate, "libdd_rc_crates")
+
+# The license text of AWS-LC, as shipped in the aws-lc-sys crate that builds it.
+# Keep the version in sync with aws-lc-sys in Cargo.lock.
+http_file(
+    name = "libdd_rc_aws_lc_license",
+    downloaded_file_path = "LICENSE",
+    sha256 = "728536b4160e051f86d7c9c388f704866b3d512cd7df97ac3516c65279523c4e",
+    urls = ["https://raw.githubusercontent.com/aws/aws-lc-rs/aws-lc-sys/v0.46.0/aws-lc-sys/LICENSE"],
+)
 
 http_archive(
     name = "libdd_rc_source",
