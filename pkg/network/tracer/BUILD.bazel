@@ -226,6 +226,7 @@ dd_agent_go_test(
         "tracer_net_dev_queue_linux_test.go",
         "tracer_test.go",
         "tracer_tls_hello_linux_test.go",
+        "tracer_tls_ske_linux_test.go",
         "tracer_tls_upgrade_linux_test.go",
         "tracer_windows_test.go",
         "utils_linux_test.go",

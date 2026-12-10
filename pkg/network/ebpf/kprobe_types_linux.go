@@ -45,7 +45,6 @@ type ConnStats struct {
 	Flags          uint8
 	Direction      uint8
 	Tls_tags       TLSTags
-	X_pad          [2]uint8
 	Cert_id        uint32
 }
 type Conn struct {
@@ -82,6 +81,12 @@ type Telemetry struct {
 	Tls_hello_malformed              uint64
 	Tls_alert_before_server_hello    uint64
 	Tls_hello_continued              uint64
+	Tls_ske_parsed                   uint64
+	Tls_ske_absent                   uint64
+	Tls_ske_truncated                uint64
+	Tls_ske_limit                    uint64
+	Tls_ske_malformed                uint64
+	Tls_server_flight_continued      uint64
 }
 type PortBinding struct {
 	Netns     uint32
@@ -118,10 +123,13 @@ type TLSTags struct {
 	Offered_versions   uint8
 	Alert_description  uint8
 	Key_exchange_group uint16
+	Dhe_prime_size     uint8
+	Offered_pq_groups  uint8
 }
 type TLSTagsWrapper struct {
-	Updated uint64
-	Info    TLSTags
+	Updated   uint64
+	Info      TLSTags
+	Pad_cgo_0 [6]byte
 }
 type CertItem struct {
 	Timestamp uint64
@@ -176,6 +184,7 @@ const (
 	ClassificationTLSClient            ClassificationTLSProgram = 0x0
 	ClassificationTLSServer            ClassificationTLSProgram = 0x1
 	ClassificationTLSHelloContinuation ClassificationTLSProgram = 0x4
+	ClassificationTLSServerFlight      ClassificationTLSProgram = 0x6
 	ClassificationQueues               ClassificationProgram    = 0x2
 	ClassificationDBs                  ClassificationProgram    = 0x3
 	ClassificationGRPC                 ClassificationProgram    = 0x5

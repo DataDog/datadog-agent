@@ -1,0 +1,8 @@
+---
+enhancements:
+  - |
+    Cloud Network Monitoring on Linux now reads the key exchange parameters of TLS 1.2
+    handshakes from the ServerKeyExchange. For ECDHE cipher suites, the
+    ``tls.key_exchange_group`` tag reports the server's named curve, as it already does for
+    TLS 1.3. For DHE cipher suites, the new ``tls.dhe_prime_bits`` tag reports the size of the
+    server's prime, such as ``tls.dhe_prime_bits:1024``.

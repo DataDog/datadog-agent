@@ -81,6 +81,11 @@ static __always_inline void merge_tls_info(tls_info_t *this, tls_info_t *that) {
         this->key_exchange_group = that->key_exchange_group;
     }
 
+    // Merge dhe_prime_size if not already set
+    if (this->dhe_prime_size == 0 && that->dhe_prime_size != 0) {
+        this->dhe_prime_size = that->dhe_prime_size;
+    }
+
     // Merge alert_description if not already set
     if (this->alert_description == 0 && that->alert_description != 0) {
         this->alert_description = that->alert_description;
