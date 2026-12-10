@@ -16,6 +16,12 @@ import (
 	observer "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 )
 
+// gatedPipelineDetector is implemented by kind-routed pipelines that track
+// relative-change gate rejections for telemetry.
+type gatedPipelineDetector interface {
+	drainGatedRejections() uint64
+}
+
 // relativeChangeGateName identifies the relative-change gate in telemetry.
 const relativeChangeGateName = "relative_change"
 

@@ -327,3 +327,92 @@ func TestScanMW_MinSegmentLargerThanHalfWindowDoesNotPanic(t *testing.T) {
 		})
 	}
 }
+
+func TestDiffScanMW_WindowAndSlopeDetection(t *testing.T) {
+	d := NewDiffScanMWDetector(DefaultScanMWConfig())
+	require.Equal(t, "scanmw", d.Name())
+	require.True(t, d.differentiate)
+	require.Equal(t, observer.DetectorPointWindow{MinPoints: 31, MaxPoints: 121}, d.DetectorPointWindow())
+
+	filter := observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}}
+
+	t.Run("constant ramp with 1-tick step blip does not fire", func(t *testing.T) {
+		det := NewDiffScanMWDetector(DefaultScanMWConfig())
+		s := newDetectorTestStorage()
+		val := 1e6
+		for i := int64(1); i <= 45; i++ {
+			step := 10.0
+			if i == 22 {
+				// Single-tick rate spike permanently shifts cumulative level.
+				step = 5000.0
+			}
+			val += step * 15.0
+			s.Add("ns", "counter.gauge", val, i*15, nil)
+		}
+		res := det.Detect(s, 45*15, filter)
+		require.True(t, det.Ready())
+		assert.Empty(t, res.Anomalies, "1-tick cumulative jump must be ignored in rate space")
+	})
+
+	t.Run("variable dt constant rate does not fire", func(t *testing.T) {
+		det := NewDiffScanMWDetector(DefaultScanMWConfig())
+		s := newDetectorTestStorage()
+		var ts int64 = 100
+		val := 500.0
+		for i := 0; i < 45; i++ {
+			dt := int64(15)
+			if i%3 == 0 {
+				dt = 30
+			}
+			ts += dt
+			val += 2.5 * float64(dt)
+			s.Add("ns", "counter.var_dt", val, ts, nil)
+		}
+		res := det.Detect(s, ts, filter)
+		require.True(t, det.Ready())
+		assert.Empty(t, res.Anomalies)
+	})
+
+	t.Run("sustained slope freeze on large cumulative counter fires with slope evidence", func(t *testing.T) {
+		det := NewDiffScanMWDetector(DefaultScanMWConfig())
+		s := newDetectorTestStorage()
+		val := 1e8
+		const changeIdx = int64(25)
+		for i := int64(1); i <= 45; i++ {
+			rate := 10.0 + 0.1*float64(i%3)
+			if i >= changeIdx {
+				rate = 0.0
+			}
+			val += rate * 15.0
+			s.Add("ns", "redis.aof.size", val, i*15, nil)
+		}
+		res := det.Detect(s, 45*15, filter)
+		require.Len(t, res.Anomalies, 1)
+		a := res.Anomalies[0]
+		require.NotNil(t, a.LevelChange)
+		assert.InDelta(t, 10.1, a.LevelChange.BeforeMedian, 0.2)
+		assert.InDelta(t, 0.0, a.LevelChange.AfterMedian, 1e-9)
+		assert.Equal(t, changeIdx*15, a.Timestamp)
+
+		// Continued unchanged zero slope must not re-fire.
+		for i := int64(46); i <= 80; i++ {
+			s.Add("ns", "redis.aof.size", val, i*15, nil)
+		}
+		assert.Empty(t, det.Detect(s, 80*15, filter).Anomalies)
+
+		// Subsequent slope surge (0 -> 25/s) fires cleanly on the new segment.
+		for i := int64(81); i <= 125; i++ {
+			rate := 0.0
+			if i >= 100 {
+				rate = 25.0
+			}
+			val += rate * 15.0
+			s.Add("ns", "redis.aof.size", val, i*15, nil)
+		}
+		res2 := det.Detect(s, 125*15, filter)
+		require.Len(t, res2.Anomalies, 1)
+		require.NotNil(t, res2.Anomalies[0].LevelChange)
+		assert.InDelta(t, 0.0, res2.Anomalies[0].LevelChange.BeforeMedian, 1e-9)
+		assert.InDelta(t, 25.0, res2.Anomalies[0].LevelChange.AfterMedian, 1e-9)
+	})
+}
