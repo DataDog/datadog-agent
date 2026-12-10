@@ -12,6 +12,7 @@ upgrade:
     restart, DogStatsD drains queued packets and flushes the open aggregation
     window instead of dropping it.
     The final aggregator flush is bounded by ``aggregator_stop_timeout`` (2
-    seconds by default).
+    seconds by default). Draining the queued packets is not bounded, so a large
+    backlog can make stop take longer.
     To restore the previous behavior, set the option to ``false``, for example
     with ``DD_DOGSTATSD_FLUSH_INCOMPLETE_BUCKETS=false``.

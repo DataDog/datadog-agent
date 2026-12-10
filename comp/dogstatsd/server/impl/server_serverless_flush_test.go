@@ -113,29 +113,8 @@ func TestStopDrainsQueuedPacketsWhenEnabled(t *testing.T) {
 // batchers; workers just exit on stopChan. The batched sample must therefore
 // never reach the sampler.
 func TestStopDoesNotFlushWhenDisabled(t *testing.T) {
-	cfg := make(map[string]interface{})
-	cfg["dogstatsd_port"] = listeners.RandomPortName
-	cfg["dogstatsd_workers_count"] = 1
-	cfg["dogstatsd_flush_incomplete_buckets"] = false
-
-	deps := fulfillDepsWithServerlessConfigOverride(t, cfg)
-	s := deps.Server.(*dsdServer)
-	requireStart(t, s)
-	require.Len(t, s.workers, 1)
-
-	s.workers[0].batcher.appendSample(metrics.MetricSample{
-		Name:       "serverless.noflush.test",
-		Value:      1,
-		Mtype:      metrics.GaugeType,
-		SampleRate: 1,
-	})
-
-	require.NoError(t, s.stop(context.Background()))
-	requireStopped(t, s)
-
-	// stop() waits for every worker to exit, and with the gate off the workers
-	// exit without flushing, so nothing can reach the sampler after it returns.
-	samples, _ := deps.Demultiplexer.Samples()
+	cfg := map[string]interface{}{"dogstatsd_flush_incomplete_buckets": false}
+	samples := stopWithBatchedSample(t, fulfillDepsWithServerlessConfigOverride, cfg, "serverless.noflush.test")
 	assert.Empty(t, samples, "no samples should reach the sampler when dogstatsd_flush_incomplete_buckets is false")
 }
 
@@ -143,29 +122,27 @@ func TestStopDoesNotFlushWhenDisabled(t *testing.T) {
 // Agent (non-serverless batcher) with dogstatsd_flush_incomplete_buckets left
 // at its default, stop() drains the worker batcher into the time sampler.
 func TestStopFlushesByDefaultOnHost(t *testing.T) {
-	cfg := make(map[string]interface{})
+	samples := stopWithBatchedSample(t, fulfillDepsWithConfigOverride, map[string]interface{}{}, "host.flush.default.test")
+	require.Len(t, samples, 1, "the batched sample must reach the sampler on stop")
+	assert.Equal(t, "host.flush.default.test", samples[0].Name)
+}
+
+// stopWithBatchedSample starts a one-worker server, puts one gauge in the
+// worker's batcher, stops the server and returns the samples the sampler got.
+// stop() waits for the workers to exit, so the samples are read without waiting.
+func stopWithBatchedSample(t *testing.T, fulfill func(testing.TB, map[string]interface{}) serverDeps, cfg map[string]interface{}, name string) []metrics.MetricSample {
 	cfg["dogstatsd_port"] = listeners.RandomPortName
 	cfg["dogstatsd_workers_count"] = 1
-	// dogstatsd_flush_incomplete_buckets intentionally left at its default (true).
-
-	deps := fulfillDepsWithConfigOverride(t, cfg)
+	deps := fulfill(t, cfg)
 	s := deps.Server.(*dsdServer)
 	requireStart(t, s)
 	require.Len(t, s.workers, 1)
 
-	s.workers[0].batcher.appendSample(metrics.MetricSample{
-		Name:       "host.flush.default.test",
-		Value:      1,
-		Mtype:      metrics.GaugeType,
-		SampleRate: 1,
-	})
+	s.workers[0].batcher.appendSample(metrics.MetricSample{Name: name, Value: 1, Mtype: metrics.GaugeType, SampleRate: 1})
 
 	require.NoError(t, s.stop(context.Background()))
 	requireStopped(t, s)
 
-	// stop() waits for every worker to flush its batcher before returning, so
-	// the sample is already in the sampler; read it without polling.
 	samples, _ := deps.Demultiplexer.Samples()
-	require.Len(t, samples, 1, "the batched sample must reach the sampler on stop")
-	assert.Equal(t, "host.flush.default.test", samples[0].Name)
+	return samples
 }

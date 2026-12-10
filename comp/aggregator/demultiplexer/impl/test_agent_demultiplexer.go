@@ -85,7 +85,7 @@ func (a *TestAgentDemultiplexer) SendSamplesWithoutAggregation(metrics metrics.M
 	a.Unlock()
 }
 
-func (a *TestAgentDemultiplexer) samples() (ontime []metrics.MetricSample, timed []metrics.MetricSample) {
+func (a *TestAgentDemultiplexer) Samples() (ontime []metrics.MetricSample, timed []metrics.MetricSample) {
 	a.Lock()
 	ontime = make([]metrics.MetricSample, len(a.aggregatedSamples))
 	timed = make([]metrics.MetricSample, len(a.noAggSamples))
@@ -93,13 +93,6 @@ func (a *TestAgentDemultiplexer) samples() (ontime []metrics.MetricSample, timed
 	copy(timed, a.noAggSamples)
 	a.Unlock()
 	return ontime, timed
-}
-
-// Samples returns a copy of the samples received so far, without waiting.
-// Use it when the caller has already synchronized with the producer (for
-// example, after a stop that waits for its workers to flush).
-func (a *TestAgentDemultiplexer) Samples() (ontime []metrics.MetricSample, timed []metrics.MetricSample) {
-	return a.samples()
 }
 
 // WaitForSamples returns the samples received by the demultiplexer.
@@ -130,7 +123,7 @@ func (a *TestAgentDemultiplexer) waitForSamples(timeout time.Duration, foundFunc
 	for {
 		select {
 		case <-ticker.C:
-			ontime, timed = a.samples()
+			ontime, timed = a.Samples()
 
 			// this case could always take priority on the timeout case, we have to make sure
 			// we've not timeout
