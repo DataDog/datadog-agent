@@ -938,6 +938,9 @@ func (o *observerImpl) run() {
 		case <-ticker.C:
 			o.engine.flushFilteredMetrics()
 			acceptedMetrics.flush(o.telemetry)
+			o.replayMu.Lock()
+			o.telemetry.flush()
+			o.replayMu.Unlock()
 			o.metricFilter.maybeShrinkServiceCache()
 			o.publishSeriesFreshness()
 			o.engine.publishMetricKindTelemetry(o.telemetry)
@@ -946,6 +949,9 @@ func (o *observerImpl) run() {
 		}
 		if obs.flush != nil {
 			acceptedMetrics.flush(o.telemetry)
+			o.replayMu.Lock()
+			o.telemetry.flush()
+			o.replayMu.Unlock()
 			close(obs.flush)
 			continue
 		}
@@ -1021,6 +1027,9 @@ func (o *observerImpl) run() {
 		o.replayMu.Unlock()
 	}
 	acceptedMetrics.flush(o.telemetry)
+	o.replayMu.Lock()
+	o.telemetry.flush()
+	o.replayMu.Unlock()
 	o.publishSeriesFreshness()
 }
 
@@ -1564,6 +1573,7 @@ func (o *observerImpl) IngestLogAndAdvance(source string, msg observerdef.LogVie
 func (o *observerImpl) FinishReplayStream() {
 	o.replayMu.Lock()
 	o.engine.FinishReplayStream()
+	o.telemetry.flush()
 	o.publishSeriesCount()
 	o.replayMu.Unlock()
 }

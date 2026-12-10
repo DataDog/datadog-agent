@@ -112,6 +112,8 @@ func (g scorerGauges) deleteAll(tagValue string) {
 }
 
 type observerTelemetry struct {
+	batch *telemetryBatcher
+
 	metricKindTransitions  telemetry.Counter
 	metricKindSeriesCount  telemetry.Gauge
 	kindEmissions          telemetry.Counter
@@ -150,6 +152,7 @@ type observerTelemetry struct {
 
 func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry {
 	return &observerTelemetry{
+		batch:                 &telemetryBatcher{},
 		metricKindTransitions: telemetryComp.NewCounter("observer", telemetryMetricKindTransitions, []string{"from", "to"}, "Confirmed metric kind transitions"),
 		metricKindSeriesCount: telemetryComp.NewGauge("observer", telemetryMetricKindSeriesCount, []string{"kind"}, "Non-telemetry routable series by committed kind"),
 		kindEmissions:         telemetryComp.NewCounter("observer", telemetryKindEmissions, []string{"detector", "kind", "severity"}, "Accepted detector emissions by registration kind and severity"),
@@ -291,6 +294,13 @@ func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry 
 			"service",
 		),
 	}
+}
+
+func (t *observerTelemetry) flush() {
+	if t == nil || t.batch == nil {
+		return
+	}
+	t.batch.FlushAll()
 }
 
 func (t *observerTelemetry) recordObservationAccepted(kind, source string) {
