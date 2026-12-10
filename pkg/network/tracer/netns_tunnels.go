@@ -8,6 +8,7 @@
 package tracer
 
 import (
+	"math"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -26,6 +27,12 @@ const (
 
 	// maxPinnedTunnelSockets bounds the pooled HBONE sockets remembered between check cycles
 	maxPinnedTunnelSockets = 65536
+
+	// streamLifetimeSlack widens a connection's lifetime bounds when checking that a stream opened while it was open.
+	// Both sides are bpf_ktime_get_ns, and an application connection's stats are created at tcp_finish_connect,
+	// before the proxy can accept it and send the CONNECT, so this only absorbs merges of a socket's records
+	// that keep one record's duration with another's last update.
+	streamLifetimeSlack = uint64(100 * time.Millisecond)
 )
 
 // tunnelSocketKey identifies a proxy's tunnel socket. Sockets are matched in both orientations, so the key is
@@ -61,6 +68,68 @@ type pinnedTunnel struct {
 	container  *intern.Value
 	conflicted bool
 	lastSeen   time.Time
+}
+
+// appConnRef is an application connection a stream may carry: its container and the bounds of its lifetime, in
+// bpf ktime nanoseconds, when they're known.
+type appConnRef struct {
+	container *intern.Value
+	lifetime  connLifetime
+}
+
+// connLifetime bounds the interval a connection was open. The bounds may be wider than the connection's actual
+// lifetime, never narrower, so a stream outside them can't belong to it.
+type connLifetime struct {
+	known    bool
+	from, to uint64
+}
+
+// lifetimeOf returns bounds for the interval c was open, from its ktime fields:
+//
+//   - An open connection's Duration still holds the ktime its stats were created at (the eBPF conn_stats entry,
+//     created at tcp_finish_connect or inet_csk_accept), and it's open until now.
+//   - The eBPF close path turns Duration into the elapsed time, and LastUpdateEpoch is the last send or receive,
+//     not the close. So the start is in [last-Duration, last] and the close in [last, last+Duration].
+//
+// A closed connection merged with its own active record stays closed, so IsClosed says which of the two Duration
+// holds. Rolled-up connections (an outgoing one with its source port zeroed) keep one connection's Duration with
+// another's last update, and connections closed by expiry in userspace keep the creation ktime; the first is
+// reported unknown, and the second gives bounds wider than its lifetime, as do missing or inconsistent fields.
+func lifetimeOf(c *network.ConnectionStats) connLifetime {
+	last, d := c.LastUpdateEpoch, uint64(c.Duration)
+	if last == 0 || d == 0 || d > last || (c.Direction == network.OUTGOING && c.SPort == 0) {
+		return connLifetime{}
+	}
+	if !c.IsClosed {
+		return connLifetime{known: true, from: d, to: math.MaxUint64}
+	}
+	to := last + d
+	if to < last {
+		to = math.MaxUint64
+	}
+	return connLifetime{known: true, from: last - d, to: to}
+}
+
+// excludes reports whether a stream opened at ktime openedAt can't be carrying a connection with this lifetime.
+// An unknown open time or lifetime never excludes it.
+func (l connLifetime) excludes(openedAt uint64) bool {
+	if !l.known || openedAt == 0 {
+		return false
+	}
+	return openedAt+streamLifetimeSlack < l.from || (l.to != math.MaxUint64 && openedAt > l.to+streamLifetimeSlack)
+}
+
+// containersOpenAt returns the containers of refs whose connections could have been open at openedAt, and
+// whether any were excluded by their lifetime.
+func containersOpenAt(refs []appConnRef, openedAt uint64) (found containerSet, excluded bool) {
+	for _, ref := range refs {
+		if ref.lifetime.excludes(openedAt) {
+			excluded = true
+			continue
+		}
+		found = found.add(ref.container)
+	}
+	return found, excluded
 }
 
 // containerSet is the set of containers matched to one tunnel socket in a cycle. It's almost always a single
@@ -128,6 +197,10 @@ func (r *netnsContainerResolver) multiContainerMembers(netns uint32, ownerContai
 //   - Inbound (the proxy received the CONNECT): the container whose accepted connections use the :authority's port
 //     in that namespace is the one listening on it.
 //
+// An outbound stream only matches connections that could have been open when it was opened, so another
+// container's connection reusing the same source port at another time doesn't count; when the timestamps are
+// missing, or both connections could have been open, both count.
+//
 // A pooled socket keeps its container across cycles with no new streams, until a stream from another container
 // shows up on it; then it goes back to the proxy for the rest of its life. Nothing is ever guessed: a socket with
 // no matched stream, or matched streams from several containers, stays on the proxy.
@@ -168,8 +241,10 @@ func (r *netnsContainerResolver) attributeTunnels(conns []network.ConnectionStat
 	}
 
 	// index the application connections of the candidates' namespaces
-	bySource := make(map[endpointKey]containerSet)
-	byRedirectedDest := make(map[endpointKey]containerSet)
+	// a pod's containers share its IP, and Linux reuses an ephemeral port for connections to different destinations,
+	// so a source ip:port can name connections of several containers in one cycle; their lifetimes tell them apart
+	bySource := make(map[endpointKey][]appConnRef)
+	byRedirectedDest := make(map[endpointKey][]appConnRef)
 	byListenPort := make(map[portKey]containerSet)
 	for i := range conns {
 		c := &conns[i]
@@ -177,13 +252,14 @@ func (r *netnsContainerResolver) attributeTunnels(conns []network.ConnectionStat
 			continue
 		}
 		cid := c.ContainerID.Source
+		ref := appConnRef{container: cid, lifetime: lifetimeOf(c)}
 		sk := endpointKey{c.NetNS, c.Source.Addr.Unmap(), c.SPort}
-		bySource[sk] = bySource[sk].add(cid)
+		bySource[sk] = append(bySource[sk], ref)
 		switch c.Direction {
 		case network.OUTGOING:
 			if c.IPTranslation != nil && c.IPTranslation.ReplSrcPort == ztunnelOutboundCapturePort {
 				k := endpointKey{c.NetNS, c.Dest.Addr.Unmap(), c.DPort}
-				byRedirectedDest[k] = byRedirectedDest[k].add(cid)
+				byRedirectedDest[k] = append(byRedirectedDest[k], ref)
 			}
 		case network.INCOMING:
 			k := portKey{c.NetNS, c.SPort}
@@ -199,14 +275,18 @@ func (r *netnsContainerResolver) attributeTunnels(conns []network.ConnectionStat
 		}
 		cand := &candidates[ci]
 		var found containerSet
+		var excluded bool
 		switch t.Direction {
 		case network.OUTGOING:
 			if src, ok := parseHostPort(t.OriginalSource); ok {
 				// the forwarded address names the caller exactly; when its connection isn't in this cycle, another
 				// container's connection to the same destination must not stand in for it
-				found = bySource[endpointKey{t.NetNS, src.Addr(), src.Port()}]
+				found, excluded = containersOpenAt(bySource[endpointKey{t.NetNS, src.Addr(), src.Port()}], t.OpenTimestampNs)
 			} else if dst, ok := parseHostPort(t.TunnelDestination); ok {
-				found = byRedirectedDest[endpointKey{t.NetNS, dst.Addr(), dst.Port()}]
+				found, excluded = containersOpenAt(byRedirectedDest[endpointKey{t.NetNS, dst.Addr(), dst.Port()}], t.OpenTimestampNs)
+			}
+			if excluded {
+				netnsAttributionTelemetry.multiContainerLifetimeExcluded.Inc()
 			}
 		case network.INCOMING:
 			if port, ok := authorityPort(t.TunnelDestination); ok {
