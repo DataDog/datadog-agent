@@ -115,12 +115,6 @@ var cryptoProbes = []manager.ProbesSelector{
 // ConfigureOptions applies ssluprobes options to the ebpf manager
 func ConfigureOptions(options *manager.Options, cfg *config.Config) error {
 	if !cfg.EnableCertCollection {
-		// Kernels before 4.7 don't know about per-cpu array maps, which would prevent
-		// loading the tracer even though cert collection never uses the scratch map here.
-		options.MapSpecEditors[probes.SSLCertScratchMap] = manager.MapSpecEditor{
-			Type:       ebpf.Array,
-			EditorFlag: manager.EditType,
-		}
 		return nil
 	}
 	if err := ValidateSupported(); err != nil {
