@@ -60,6 +60,11 @@ type pendingHandle struct {
 	events []bufferedEvent
 	bytes  int
 	lost   bool // older events were dropped by the cap, so the replay starts after a gap
+	// shadow parses the ztunnel events the cap drops, in order, so the HPACK dynamic-table
+	// inserts they carry survive the drop. Only the dropped events' own callbacks (their
+	// tunnel records) are lost. It is adopted as the connection's parser on replay when the
+	// connection has no stream yet; otherwise the drop counts as a loss.
+	shadow *h2Stream
 }
 
 type http1ParserState struct {
@@ -194,6 +199,22 @@ func (d *Decoder) replayPendingLocked(hk handleKey, tuple mesh.RawConnTuple) {
 	d.removePendingLocked(hk)
 
 	ck := tuple.ToConnKey()
+	if ph.shadow != nil && len(ph.events) > 0 {
+		first := ph.events[0].hdr
+		sk := streamKey{conn: ck, proxyType: first.ProxyType, dir: first.Dir}
+		_, exists := d.streams[sk]
+		_, evicted := d.evictedH2[sk] // the connection had history before this handle
+		if !exists && !evicted {
+			// A fresh connection: the shadow saw every dropped byte from the handle's first
+			// event, so it carries on exactly where the buffered events resume.
+			first.Tuple = tuple
+			st := d.getOrCreateStreamLocked(ck, first)
+			st.proto = ProtocolHBONE
+			st.h2 = ph.shadow
+			ph.lost = false
+			d.stats.PreBindShadowAdopted++
+		}
+	}
 	if ph.lost {
 		// Events before these were dropped. If the connection's streams already decoded
 		// HEADERS, that gap sits in the middle of their HPACK history.
@@ -329,7 +350,18 @@ func (d *Decoder) bufferPreBindLocked(hdr mesh.EventHeader, payload []byte) {
 }
 
 func (d *Decoder) dropOldestPendingEventLocked(ph *pendingHandle) {
-	n := len(ph.events[0].payload)
+	ev := ph.events[0]
+	n := len(ev.payload)
+	// ztunnel handles carry HBONE HTTP/2 in one direction. Parse the dropped event so its
+	// HPACK inserts are kept; start only at the handle's first drop, so the shadow has seen
+	// every byte since the handle's first event.
+	if ev.hdr.ProxyType == mesh.ProxyTypeZtunnel && (ph.shadow != nil || !ph.lost) {
+		if ph.shadow == nil {
+			ph.shadow = newH2Stream(d.cfg.MaxStreamBufBytes)
+		}
+		ph.shadow.feed(ev.payload, &d.stats, h2Callbacks{})
+		d.stats.PreBindShadowed++
+	}
 	ph.events[0] = bufferedEvent{}
 	ph.events = ph.events[1:]
 	ph.bytes -= n

@@ -1432,3 +1432,61 @@ func TestDesyncModelBounds(t *testing.T) {
 	assert.Equal(t, maxDesyncModelEntries, len(m.ents))
 	assert.Equal(t, maxDesyncModelEntries*(2+32), m.bytes)
 }
+
+// A whole-node reconnect burst can push a ztunnel handle past MaxPendingPerHandle before its
+// bind arrives. The cap drops the oldest events, which hold the preface and the first
+// CONNECT, whose HPACK inserts every later CONNECT on the pooled connection references.
+// The dropped events are parsed so their inserts survive: later CONNECTs decode in full.
+func TestPreBindOverflowKeepsFirstHeadersInserts(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.MaxPendingPerHandle = 2
+	dec := New(cfg)
+	tuple := makeTuple("100.64.0.25", 41500, "100.64.132.19", 15008, 4026532672)
+	var hbuf bytes.Buffer
+	henc := hpack.NewEncoder(&hbuf)
+	connect := func(i int) []byte {
+		return encodeHPACK(t, henc, &hbuf,
+			[2]string{":method", "CONNECT"},
+			[2]string{":authority", "100.64.131.20:8080"},
+			[2]string{"forwarded", fmt.Sprintf(`for="100.64.0.25:%d";host=sb2-server.sb2-servers.svc.cluster.local`, 50000+i)},
+			[2]string{"baggage", "k8s.namespace.name=clients,k8s.workload.name=client"},
+			[2]string{"traceparent", fmt.Sprintf("00-%032x-%016x-01", i+1, i+1)},
+		)
+	}
+	// The first CONNECT (stream 1) is split across the first two records; both get dropped.
+	first := append(append([]byte(nil), h2Preface...), headersFrame(t, 1, connect(0))...)
+	cut := len(first) / 2
+	unbound := [][]byte{first[:cut], first[cut:]}
+	for i := 1; i <= 2; i++ {
+		unbound = append(unbound, headersFrame(t, uint32(2*i+1), connect(i)))
+	}
+	for i, p := range unbound {
+		dec.HandleEvent(dataEvent(mesh.RawConnTuple{}, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x700, uint64(1000+i), p, false))
+	}
+	st := dec.Stats()
+	require.Equal(t, uint64(2), st.PreBindOverflow)
+	require.Equal(t, uint64(2), st.PreBindShadowed)
+
+	dec.HandleEvent(mesh.Event{Header: mesh.EventHeader{TsNs: 2000, Tuple: tuple, HandlePtr: 0x700, Pid: 9729,
+		EventType: mesh.EventTypeBind, ProxyType: mesh.ProxyTypeZtunnel, Dir: mesh.DirectionTX, Flags: mesh.FlagTupleBound}})
+	for i := 3; i <= 5; i++ {
+		dec.HandleEvent(dataEvent(tuple, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x700, uint64(3000+i), headersFrame(t, uint32(2*i+1), connect(i)), true))
+	}
+
+	st = dec.Stats()
+	assert.Equal(t, uint64(1), st.PreBindShadowAdopted)
+	assert.Zero(t, st.PreBindLossReplays)
+	assert.Zero(t, st.H2HPACKResets)
+	assert.Zero(t, st.H2HPACKDesyncs)
+	assert.Zero(t, st.H2HPACKDesyncPartial)
+	byStream := tunnelsByStream(dec.Snapshot())
+	assert.NotContains(t, byStream, uint32(1), "the dropped CONNECT's own record is lost")
+	for i := 1; i <= 5; i++ {
+		r, ok := byStream[uint32(2*i+1)]
+		require.True(t, ok, "stream %d", 2*i+1)
+		assert.Equal(t, fmt.Sprintf("100.64.0.25:%d", 50000+i), r.OriginalSource, "stream %d", r.StreamID)
+		assert.Equal(t, "sb2-server.sb2-servers.svc.cluster.local", r.DestinationService, "stream %d", r.StreamID)
+		assert.Equal(t, fmt.Sprintf("00-%032x-%016x-01", i+1, i+1), r.Traceparent, "stream %d", r.StreamID)
+		assert.Equal(t, "clients", r.SourceNamespace, "stream %d", r.StreamID)
+	}
+}
