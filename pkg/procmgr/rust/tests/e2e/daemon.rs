@@ -403,8 +403,6 @@ mod startup_stop {
         );
     }
 
-    /// A config that is a FIFO is refused without waiting for a writer, so it does not hold up the
-    /// valid configs beside it.
     #[test]
     fn test_cli_daemon_fifo_config_does_not_block_startup() {
         let env = TestEnv::new();

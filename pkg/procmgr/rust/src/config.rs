@@ -389,11 +389,7 @@ pub fn load_configs(dir: &Path) -> Result<LoadedCatalog> {
     load_configs_from_entries(dir, entries.into_iter(), parse_config)
 }
 
-/// Opens `dir` and lists its entries. Only the open can fail with a missing directory: an error
-/// on an entry is reported per entry, so it can never look like a missing directory.
 fn read_config_dir(dir: &Path) -> Result<Vec<std::io::Result<PathBuf>>> {
-    // Collect the ReadDir on the helper thread: iterating a stalled mount blocks. Only paths
-    // leave it, since a DirEntry keeps the directory stream open and its close could block here.
     let owned = dir.to_path_buf();
     crate::stop::bounded(dir, move || {
         std::fs::read_dir(owned).map(|rd| {
@@ -512,9 +508,6 @@ fn not_regular_file() -> io::Error {
     io::Error::new(ErrorKind::InvalidInput, "not a regular file")
 }
 
-/// Reads `path` only when it is a regular file. A path check rejects devices and FIFOs before any
-/// open. The type is then checked again on the open handle, so replacing the file, or retargeting
-/// a symlink, between the two checks cannot bypass it.
 fn read_regular_file(path: &Path) -> io::Result<String> {
     if !std::fs::metadata(path)?.is_file() {
         return Err(not_regular_file());
@@ -522,7 +515,6 @@ fn read_regular_file(path: &Path) -> io::Result<String> {
     read_open_file(path)
 }
 
-/// Opens `path` and reads it if the opened handle is a regular file.
 fn read_open_file(path: &Path) -> io::Result<String> {
     use std::io::Read;
     let mut file = open_config_file(path)?;
@@ -536,11 +528,6 @@ fn read_open_file(path: &Path) -> io::Result<String> {
     Ok(contents)
 }
 
-/// On Unix the open is nonblocking, so a FIFO that replaces the path is refused without waiting
-/// for a writer. `O_NOCTTY` stops opening a terminal from making it the daemon's controlling
-/// terminal. A file that another process holds a lease on fails this open with `EWOULDBLOCK`
-/// instead of waiting for the lease to break. At startup that config reads as invalid until the
-/// lease is released. A reload fails instead, so the running processes keep their config.
 #[cfg(unix)]
 fn open_config_file(path: &Path) -> io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
@@ -595,8 +582,6 @@ mod tests {
         );
     }
 
-    /// A blocking open of a FIFO with no writer never returns, so the call runs on its own thread
-    /// and a hang fails the test instead of stalling the run.
     #[cfg(unix)]
     #[test]
     fn a_fifo_is_refused_at_open_without_waiting_for_a_writer() {
@@ -605,7 +590,6 @@ mod tests {
         test_helpers::make_fifo(&fifo);
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            // Called directly so the open-and-type-check path is exercised without the path check.
             let _ = tx.send(read_open_file(&fifo));
         });
         let err = rx

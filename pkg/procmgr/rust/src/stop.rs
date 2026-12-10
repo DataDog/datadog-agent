@@ -3,17 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-//! Early stop state and deadline-bounded filesystem calls used by catalog loading and process spawn
-//! setup.
-//!
-//! These synchronous reads and opens run on helper threads so the caller can observe the deadline
-//! and stop flag. Config-gate reads are not bounded here.
-//!
-//! Limits: a caller waits up to [`CALL_DEADLINE`] for an admitted call. Refusals are keyed by the
-//! literal path, so a symlink to the same file is a different path. On Windows in console mode,
-//! Ctrl+C is not seen until a bounded call returns or times out. A service stop is seen at once.
-//! Config files are read without a regular-file check on the path, so a FIFO or a device that is
-//! not a regular file is refused on its open handle instead of blocking the helper thread.
+//! Early stop state and deadline-bounded filesystem calls.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -101,8 +91,6 @@ fn forced_stop() -> bool {
     false
 }
 
-/// Bound for one filesystem call. Reloads and creates run in the control loop, so an unbounded
-/// call there would also block gRPC.
 #[cfg(not(test))]
 const CALL_DEADLINE: Duration = Duration::from_secs(30);
 #[cfg(test)]
@@ -110,31 +98,20 @@ const CALL_DEADLINE: Duration = Duration::from_secs(2);
 
 const RETRY_AFTER: Duration = Duration::from_secs(60);
 
-/// Most admitted reads and discards for one path, running or blocked. A second reader exists so a
-/// retry after [`RETRY_AFTER`] can read a replaced file while the first stays blocked on the old
-/// inode.
 const MAX_BLOCKED_PER_PATH: usize = 2;
 
 const MAX_BLOCKED_TOTAL: usize = 32;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 
-/// An admitted read. `ticket` keeps [`Release`] from removing another call's entry for the same
-/// path. `given_up` is `None` while the caller still waits for the result.
 struct Admitted {
     path: PathBuf,
     ticket: u64,
     given_up: Option<Instant>,
 }
 
-/// Reads in flight, under one lock, so concurrent admissions see the same total.
 struct Blocked {
-    /// Reads from admission until the caller takes the result, or, for a read the caller gave up
-    /// on, until its helper thread ends.
     reads: Vec<Admitted>,
-    /// Notified, under the table lock, after each change to `reads`. A test waits on it for a
-    /// count instead of polling. A condvar must only ever wait with one mutex, so each table owns
-    /// its condvar and never shares the static one that `BLOCKED` waits on.
     changed: &'static Condvar,
 }
 
@@ -145,8 +122,6 @@ static BLOCKED: Mutex<Blocked> = Mutex::new(Blocked {
 });
 static NEXT_TICKET: AtomicU64 = AtomicU64::new(0);
 
-/// Removes the call's entry when its helper thread ends, including a panic in the call, or when
-/// the thread never starts.
 struct Release {
     state: &'static Mutex<Blocked>,
     ticket: u64,
@@ -171,10 +146,6 @@ pub(crate) fn is_stop_refusal(err: &anyhow::Error) -> bool {
     is_requested() && io_kinds(err).any(|k| k == io::ErrorKind::Interrupted)
 }
 
-/// Runs `op` for `path` on a helper thread until it returns, [`CALL_DEADLINE`] passes or a stop is
-/// requested. A call that gives up leaves its thread blocked and `path` refused for
-/// [`RETRY_AFTER`]. A refusal or timeout is `TimedOut`, a stop is `Interrupted`, never `NotFound`.
-/// A result that is ready when a stop is seen is discarded. The error does not name the path.
 pub(crate) fn bounded<T: Send + 'static>(
     path: &Path,
     op: impl FnOnce() -> T + Send + 'static,
@@ -212,8 +183,6 @@ fn refusal(reads: &[Admitted], path: &Path, retry_after: Duration) -> Option<&'s
     None
 }
 
-/// Admits a read of `path` unless [`refusal`] refuses it. The check and the entry happen under one
-/// lock, so concurrent reads cannot all pass the check and overfill the table.
 fn admit(
     state: &'static Mutex<Blocked>,
     path: &Path,
@@ -252,7 +221,6 @@ fn bounded_in<T: Send + 'static>(
     )
 }
 
-/// Starts `job` on a detached thread named `name`.
 fn spawn_named(name: &'static str) -> impl FnOnce(Job) -> io::Result<()> {
     move |job| {
         thread::Builder::new()
@@ -262,7 +230,6 @@ fn spawn_named(name: &'static str) -> impl FnOnce(Job) -> io::Result<()> {
     }
 }
 
-/// The body of [`bounded_in`], with the helper spawn passed in, so tests can make it fail.
 fn bounded_on<T: Send + 'static>(
     state: &'static Mutex<Blocked>,
     path: &Path,
@@ -282,7 +249,6 @@ fn bounded_on<T: Send + 'static>(
     if let Err(reason) = admit(state, path, retry_after, ticket) {
         return Err(io::Error::new(io::ErrorKind::TimedOut, reason));
     }
-    // Moved into the helper, so a spawn that fails drops it with the job and frees the entry.
     let release = Release { state, ticket };
 
     let (tx, rx) = mpsc::channel();
@@ -290,26 +256,18 @@ fn bounded_on<T: Send + 'static>(
     let test_path = path.to_path_buf();
     spawn(Box::new(move || {
         let _release = release;
-        // Declared after the guard, so a panic in `op` drops the sender first: a caller that
-        // gives up then sees the disconnect and does not mark an entry that is going away.
         let tx = tx;
         #[cfg(test)]
         testing::park_if_stalled(&test_path);
         let result = op();
-        // Held across the send: a caller giving up takes the same lock before marking its
-        // entry, so it cannot mark one for a call that finished.
         let table = lock_blocked(state);
         let sent = tx.send(result);
         drop(table);
-        // Dropped outside the lock, since closing a file can block.
         drop(sent);
         #[cfg(test)]
         testing::park_if_lingering(&test_path);
     }))?;
 
-    // The caller frees its entry as soon as it knows the call ended, rather than when the
-    // helper ends, so the next read sees the slot. Removal is by ticket, so the helper's
-    // `Release` finding nothing to remove is fine.
     let free_entry = |table: &mut Blocked| {
         table.reads.retain(|a| a.ticket != ticket);
         table.changed.notify_all();
@@ -333,7 +291,6 @@ fn bounded_on<T: Send + 'static>(
                 #[cfg(test)]
                 testing::run_at_deadline(path);
                 let mut table = lock_blocked(state);
-                // A result sent since the last poll wins, and a dead reader is not marked.
                 match rx.try_recv() {
                     Ok(result) => {
                         free_entry(&mut table);
@@ -344,11 +301,8 @@ fn bounded_on<T: Send + 'static>(
                         free_entry(&mut table);
                         return Err(reader_ended());
                     }
-                    // Nothing is buffered, so closing the channel here drops nothing, and a late
-                    // send fails inside the helper instead of leaving a result for this thread.
                     Err(mpsc::TryRecvError::Empty) => drop(rx),
                 }
-                // The helper has not sent, so it has not ended and its entry is still here.
                 let entry = table.reads.iter_mut().find(|a| a.ticket == ticket);
                 debug_assert!(entry.is_some(), "a running read lost its entry");
                 if let Some(entry) = entry {
@@ -377,7 +331,6 @@ fn bounded_on<T: Send + 'static>(
 
 type Job = Box<dyn FnOnce() + Send>;
 
-/// A ready result, unless a stop was requested, which discards it.
 fn stopped_or<T>(result: T, stop: &AtomicBool) -> io::Result<T> {
     if stop.load(Ordering::SeqCst) {
         drop(result);
@@ -399,19 +352,15 @@ pub(crate) mod testing {
     use std::cell::Cell;
     use std::marker::PhantomData;
 
-    /// A stalled path and the gate its helper waits on. The gate opens when the [`Stall`] drops.
     static STALLED: Mutex<Vec<(PathBuf, Arc<Gate>)>> = Mutex::new(Vec::new());
     static LINGERING: Mutex<Vec<(PathBuf, mpsc::Sender<()>)>> = Mutex::new(Vec::new());
     type AtDeadline = (PathBuf, Box<dyn FnOnce() + Send>);
     static AT_DEADLINE: Mutex<Vec<AtDeadline>> = Mutex::new(Vec::new());
 
     thread_local! {
-        /// `None`: no forced stop. `Some(n)`: the stop is seen by the check after `n` more checks.
         static FORCED_STOP: Cell<Option<u32>> = const { Cell::new(None) };
     }
 
-    /// Ends the forced stop when dropped, restoring whatever was set before. The forced stop is
-    /// thread-local, so the guard is not `Send`: it must drop on the thread that created it.
     #[must_use = "the forced stop ends when the guard drops"]
     pub(crate) struct ForcedStop {
         previous: Option<u32>,
@@ -424,14 +373,10 @@ pub(crate) mod testing {
         }
     }
 
-    /// Forces a stop on this thread until the guard drops. The process-wide flag is never cleared,
-    /// so setting it here would fail the tests running beside this one.
     pub(crate) fn force_stop() -> ForcedStop {
         set(Some(0))
     }
 
-    /// Forces a stop that the checks see only after `checks` more of them, so a test can let setup
-    /// pass and stop before a later step. Each call to [`is_requested`] or [`bounded`] is one check.
     pub(crate) fn stop_after(checks: u32) -> ForcedStop {
         set(Some(checks))
     }
@@ -455,14 +400,11 @@ pub(crate) mod testing {
         })
     }
 
-    /// A closed gate that the helper of a stalled read waits on until the [`Stall`] drops.
     struct Gate {
         open: Mutex<bool>,
         opened: Condvar,
     }
 
-    /// Stalls reads of `path` until the guard drops. The helper thread of each read that starts
-    /// meanwhile waits on the gate, so it ends when the guard drops and frees its table entry.
     #[must_use = "the stall ends when the guard drops"]
     pub(crate) struct Stall {
         gate: Arc<Gate>,
@@ -495,7 +437,6 @@ pub(crate) mod testing {
         Stall { gate }
     }
 
-    /// Whether a [`Stall`] of `path` is alive.
     pub(crate) fn is_stalled(path: &Path) -> bool {
         STALLED
             .lock()
@@ -522,9 +463,6 @@ pub(crate) mod testing {
         }
     }
 
-    /// Keeps the helper thread of every later read of `path` alive after it sends its result, so a
-    /// test can see what the caller freed without waiting on the helper. The receiver gets one
-    /// message per helper once its result is sent.
     pub(super) fn linger(path: &Path) -> mpsc::Receiver<()> {
         let (sent_tx, sent_rx) = mpsc::channel();
         LINGERING
@@ -547,8 +485,6 @@ pub(crate) mod testing {
         }
     }
 
-    /// Runs `hook` once, when a caller reading `path` has seen its deadline or a stop and has not
-    /// yet taken the table lock to check for a late result.
     pub(super) fn at_deadline(path: &Path, hook: impl FnOnce() + Send + 'static) {
         AT_DEADLINE
             .lock()
@@ -580,8 +516,6 @@ pub(crate) mod testing {
 mod tests {
     use super::*;
 
-    /// Gives up on a call that blocks until the returned sender is used or dropped, and then runs
-    /// `after_release`. Returns once the call is running.
     fn abandon(
         state: &'static Mutex<Blocked>,
         path: &Path,
@@ -617,8 +551,6 @@ mod tests {
             .count()
     }
 
-    /// Waits until `ready` holds for `state`, rechecking after each change to the table. Fails
-    /// with `what` after ten seconds.
     fn wait_until(state: &'static Mutex<Blocked>, what: String, ready: impl Fn(&Blocked) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut table = lock_blocked(state);
@@ -641,13 +573,10 @@ mod tests {
         );
     }
 
-    /// Reports over its channel whether the test's table was free when it dropped.
     struct DropProbe(&'static Mutex<Blocked>, mpsc::Sender<bool>);
 
     impl Drop for DropProbe {
         fn drop(&mut self) {
-            // The table belongs to one test whose caller has already returned, so only a drop
-            // under the lock sees it held.
             let held = matches!(self.0.try_lock(), Err(std::sync::TryLockError::WouldBlock));
             let _ = self.1.send(!held);
         }
@@ -686,7 +615,6 @@ mod tests {
         wait_cleared(state, path);
     }
 
-    /// Reports the name of the thread it drops on.
     #[test]
     fn dropping_a_stall_ends_it() {
         let path = Path::new("/stall-guard");
@@ -874,9 +802,6 @@ mod tests {
         assert!(reason.contains("too many"), "{reason}");
     }
 
-    /// A table holding `reads` blocked reads in flight. Each test makes its own, so its counts are
-    /// exact while other tests use the process-wide table. The entries use a ticket no real call
-    /// gets, so no [`Release`] removes them.
     fn table(reads: usize) -> &'static Mutex<Blocked> {
         let reads = (0..reads)
             .map(|i| Admitted {
@@ -885,8 +810,6 @@ mod tests {
                 given_up: Some(Instant::now()),
             })
             .collect();
-        // A condvar must only ever wait with one mutex, so the table gets its own rather than the
-        // process-wide one that `BLOCKED` waits on.
         Box::leak(Box::new(Mutex::new(Blocked {
             reads,
             changed: Box::leak(Box::new(Condvar::new())),
@@ -921,11 +844,8 @@ mod tests {
     fn a_result_that_lands_at_the_deadline_frees_its_slot_before_it_returns() {
         let state = table(MAX_BLOCKED_TOTAL - 1);
         let path = Path::new("/unused/at-deadline");
-        // The helper never ends, so only the caller can free the slot.
         let sent = testing::linger(path);
         let (release_tx, release_rx) = mpsc::channel::<()>();
-        // The call returns only once the caller has seen the deadline, and the caller checks for
-        // a result only once it is sent, so the caller takes it from the check under the lock.
         testing::at_deadline(path, move || {
             release_tx.send(()).unwrap();
             sent.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -1016,7 +936,6 @@ mod tests {
     fn a_finished_read_frees_its_slot_before_it_returns() {
         let state = table(MAX_BLOCKED_TOTAL - 1);
         let path = Path::new("/unused/lingering");
-        // The helper never ends, so only the caller can free the slot.
         testing::linger(path);
         let value = bounded_in(
             state,

@@ -21,8 +21,6 @@ pub fn setup_process_group(cmd: &mut tokio::process::Command) {
     cmd.process_group(0);
 }
 
-/// Clears `O_NONBLOCK` so reads on the handle block normally. Used once a file is known to be a
-/// regular file, after a nonblocking open.
 pub(crate) fn clear_nonblock(file: &std::fs::File) -> std::io::Result<()> {
     use std::os::unix::io::AsRawFd;
     let fd = file.as_raw_fd();
