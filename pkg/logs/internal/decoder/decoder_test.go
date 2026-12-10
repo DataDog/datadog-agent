@@ -66,7 +66,6 @@ func TestDecoderWithDockerHeader(t *testing.T) {
 		assert.Equal(t, len(expected)+1, output.RawDataLen)
 
 		d.Stop()
-
 	})
 }
 
@@ -145,7 +144,6 @@ func TestDecoderWithDockerHeaderMultiline(t *testing.T) {
 		assert.Equal(t, lineLen, output.RawDataLen)
 		assert.Equal(t, message.StatusError, output.Status)
 		assert.Equal(t, "2019-06-06T16:35:55.930852913Z", output.ParsingExtra.Timestamp)
-
 	})
 }
 
@@ -280,7 +278,6 @@ func TestDecoderWithDockerJSONMultiline(t *testing.T) {
 		assert.Equal(t, lineLen, output.RawDataLen)
 		assert.Equal(t, message.StatusError, output.Status)
 		assert.Equal(t, "2019-06-06T16:35:55.930852913Z", output.ParsingExtra.Timestamp)
-
 	})
 }
 
@@ -613,7 +610,6 @@ func TestDecoderWithMultilineKubernetes(t *testing.T) {
 		assert.Equal(t, lineLen, output.RawDataLen)
 		assert.Equal(t, message.StatusError, output.Status)
 		assert.Equal(t, "2019-06-06T16:35:55.930852913Z", output.ParsingExtra.Timestamp)
-
 	})
 }
 

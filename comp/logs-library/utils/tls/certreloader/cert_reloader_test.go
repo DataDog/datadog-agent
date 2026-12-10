@@ -159,11 +159,10 @@ func TestCancelStopsBackground(t *testing.T) {
 		r := New(ctx, certFile, keyFile, RealClock())
 		cancel()
 
-		time.Sleep(50 * time.Millisecond)
+		synctest.Wait() // let the reloader's loop observe the cancellation
 		cert, err := r.GetCertificate(nil)
 		require.NoError(t, err)
 		assert.NotNil(t, cert, "certificate should still be available after cancel")
-
 	})
 }
 
