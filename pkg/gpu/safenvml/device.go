@@ -361,7 +361,7 @@ func NewPhysicalDevice(dev nvml.Device) (*PhysicalDevice, error) {
 		// using the instance profiles will give us the total capacity available
 		// to MIG instances, without reporting cores that can never be used when
 		// MIG is enabled.
-		profileInfo, err := device.SafeDevice.GetGpuInstanceProfileInfo(0)
+		profileInfo, err := firstSupportedMIGProfile(device.SafeDevice)
 		if err != nil {
 			return nil, fmt.Errorf("error getting MIG device profile info: %w", err)
 		}
@@ -640,4 +640,22 @@ func coresPerMultiprocessor(arch nvml.DeviceArchitecture) int {
 		return 64
 	}
 	return 128
+}
+
+// firstSupportedMIGProfile returns the info of the first GPU instance profile supported by the device, starting
+// from the smallest one. Some devices, such as MIG-backed vGPU, do not support the smallest profile (0) but
+// support others. Unsupported profiles are skipped; the errors of all the profiles are returned if none is usable.
+func firstSupportedMIGProfile(dev SafeDevice) (nvml.GpuInstanceProfileInfo, error) {
+	var errs []error
+	for profile := 0; profile < nvml.GPU_INSTANCE_PROFILE_COUNT; profile++ {
+		info, err := dev.GetGpuInstanceProfileInfo(profile)
+		if err == nil {
+			return info, nil
+		}
+		if !IsUnsupported(err) && !IsInvalidArgument(err) {
+			return nvml.GpuInstanceProfileInfo{}, fmt.Errorf("profile %d: %w", profile, err)
+		}
+		errs = append(errs, fmt.Errorf("profile %d: %w", profile, err))
+	}
+	return nvml.GpuInstanceProfileInfo{}, errors.Join(errs...)
 }

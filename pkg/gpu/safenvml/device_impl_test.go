@@ -584,3 +584,52 @@ func int8s(s string) []int8 {
 	}
 	return out
 }
+
+func TestMIGParentCapacityWithUnsupportedSmallestProfile(t *testing.T) {
+	// MIG-backed vGPU (e.g. Azure NCv6 with DC-1-24Q or DC-4-24Q profiles): profile 0 is not supported,
+	// only the profile backing the VM is. The profile values are illustrative.
+	for _, tc := range []struct {
+		name       string
+		profiles   map[int]nvml.GpuInstanceProfileInfo // the others are not supported
+		wantCores  int
+		wantMemory uint64
+	}{
+		{
+			name:       "smallest profile not supported",
+			profiles:   map[int]nvml.GpuInstanceProfileInfo{10: {MultiprocessorCount: 96, MemorySizeMB: 24576, InstanceCount: 1}},
+			wantCores:  96 * 128,
+			wantMemory: 24576 * 1024 * 1024,
+		},
+		{name: "no profile supported"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mockNvml := testutil.NewMockNVML(
+				testutil.WithDefaultMIGDevices(),
+				testutil.WithDeviceOptions(testutil.DefaultMIGParentDeviceIdx,
+					testutil.WithArchitecture("blackwell"),
+					testutil.WithMIGEnabled(),
+					testutil.WithCustomHook(func(d *testutil.MockDevice) {
+						d.GetGpuInstanceProfileInfoFunc = func(profile int) (nvml.GpuInstanceProfileInfo, nvml.Return) {
+							info, ok := tc.profiles[profile]
+							if !ok {
+								return nvml.GpuInstanceProfileInfo{}, nvml.ERROR_NOT_SUPPORTED
+							}
+							return info, nvml.SUCCESS
+						}
+					}),
+				),
+			)
+			WithMockNVML(t, mockNvml)
+
+			device, err := NewPhysicalDevice(mockNvml.Device(testutil.DefaultMIGParentDeviceIdx))
+			if len(tc.profiles) == 0 {
+				require.ErrorContains(t, err, "profile 0: ")
+				require.True(t, IsUnsupported(err), "%v", err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.wantCores, device.CoreCount)
+			require.Equal(t, tc.wantMemory, device.Memory)
+		})
+	}
+}
