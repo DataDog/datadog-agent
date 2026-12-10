@@ -75,6 +75,37 @@ int test_syscall_usage_record() {
     return 1;
 }
 
+SEC("test/syscall_usage_record_blocked")
+int test_syscall_usage_record_blocked() {
+    u32 tgid = SYSCALL_USAGE_TEST_TGID;
+    syscall_usage_test_set_cookie(tgid, SYSCALL_USAGE_TEST_COOKIE);
+
+    record_blocked_syscall_usage(tgid, SYSCALL_USAGE_TEST_SYSCALL);
+
+    struct syscall_usage_t *usage = bpf_map_lookup_elem(&syscall_usage, &tgid);
+    assert_not_null(usage, "usage not recorded");
+    assert_not_zero(syscall_usage_test_has(usage->blocked, SYSCALL_USAGE_TEST_SYSCALL), "syscall missing from the blocked syscalls");
+    assert_zero(syscall_usage_test_has(usage->period, SYSCALL_USAGE_TEST_SYSCALL), "blocked syscall recorded as used");
+    assert_not_zero(usage->new_syscalls, "first block of a syscall not flagged as new");
+
+    u32 slot = SYSCALL_USAGE_EVENT_TICKER_SLOT;
+    assert_equals(send_syscall_usage_event(NULL, tgid, usage, SYSCALL_MONITOR_REASON_PERIOD, slot), 1, "event not sent for a period with only blocked syscalls");
+
+    struct syscall_monitor_event_t *event = bpf_map_lookup_elem(&syscall_usage_event, &slot);
+    assert_not_null(event, "no event slot");
+    assert_not_zero(syscall_usage_test_has((u8 *)event->blocked_syscalls, SYSCALL_USAGE_TEST_SYSCALL), "blocked syscall missing from the event");
+    assert_zero(syscall_usage_test_has((u8 *)event->syscalls, SYSCALL_USAGE_TEST_SYSCALL), "blocked syscall reported as used");
+    assert_zero(syscall_usage_test_has(usage->blocked, SYSCALL_USAGE_TEST_SYSCALL), "blocked syscalls not reset by the event");
+
+    // once seen as blocked, a syscall isn't new anymore when it is used
+    record_syscall_usage(tgid, SYSCALL_USAGE_TEST_SYSCALL);
+    assert_zero(usage->new_syscalls, "known syscall flagged as new");
+    assert_not_zero(syscall_usage_test_has(usage->period, SYSCALL_USAGE_TEST_SYSCALL), "syscall missing from the period");
+    assert_zero(syscall_usage_test_has(usage->blocked, SYSCALL_USAGE_TEST_SYSCALL), "used syscall recorded as blocked");
+
+    return 1;
+}
+
 SEC("test/syscall_usage_excluded")
 int test_syscall_usage_excluded() {
     u32 tgid = SYSCALL_USAGE_TEST_TGID;

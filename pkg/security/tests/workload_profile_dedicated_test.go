@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DataDog/datadog-agent/pkg/ebpf/ksyms"
 	"github.com/DataDog/datadog-agent/pkg/security/ebpf/kernel"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/rules"
@@ -171,6 +172,37 @@ func TestWorkloadProfileDedicatedSyscalls(t *testing.T) {
 		chroot = chroot || strings.Contains(anomaly.json, `"chroot"`)
 	}
 	assert.True(t, chroot, "a new syscall should trigger an anomaly: %+v", anomalies)
+
+	// seccomp runs before the raw_syscalls tracepoints: a syscall that it blocks is reported apart from the syscalls used
+	t.Run("blocked-by-seccomp", func(t *testing.T) {
+		if missing, err := ksyms.VerifyKernelFuncs("__seccomp_filter"); err != nil || len(missing) > 0 {
+			t.Skipf("__seccomp_filter can't be hooked on this kernel: %v %v", missing, err)
+		}
+
+		dockerInstance, selector := startWorkloadProfileContainer(t, test, tagger, syscallTester, newWorkloadProfileImage(), "v1")
+		if out, err := dockerInstance.Command(execPath, []string{"seccomp-block-chroot"}, []string{}).CombinedOutput(); err != nil {
+			t.Fatalf("seccomp-block-chroot failed: %v (%s)", err, string(out))
+		}
+
+		_, err := waitForWorkloadProfile(t, test, selector, func(p *profile.Profile) bool {
+			for _, node := range walkProfileProcesses(p, func(node *activity_tree.ProcessNode) bool {
+				return strings.HasSuffix(node.Process.FileEvent.PathnameStr, "/wp-exec-syscalls")
+			}) {
+				_, blocked := node.BlockedSyscalls[int(model.SysChroot)]
+				_, used := node.Syscalls[int(model.SysChroot)]
+				// installing the filter goes through prctl, which must be reported as used, not blocked
+				_, prctlUsed := node.Syscalls[int(model.SysPrctl)]
+				_, prctlBlocked := node.BlockedSyscalls[int(model.SysPrctl)]
+				if blocked && !used && prctlUsed && !prctlBlocked {
+					return true
+				}
+			}
+			return false
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 var _ = declareInlineConfig(TestWorkloadProfileDedicatedSyscallsReporting)

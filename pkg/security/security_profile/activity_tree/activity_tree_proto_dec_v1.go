@@ -119,6 +119,14 @@ func protoDecodeProcessActivityNode(parent ProcessNodeParent, pan *adproto.Proce
 		ppan.Syscalls[syscallNode.Syscall] = syscallNode
 	}
 
+	if len(pan.BlockedSyscallNodes) > 0 {
+		ppan.BlockedSyscalls = make(map[int]*SyscallNode, len(pan.BlockedSyscallNodes))
+		for _, sysc := range pan.BlockedSyscallNodes {
+			syscallNode := protoDecodeSyscallNode(sysc, getIDFromImageTag)
+			ppan.BlockedSyscalls[syscallNode.Syscall] = syscallNode
+		}
+	}
+
 	for _, networkDevice := range pan.NetworkDevices {
 		ppan.NetworkDevices[model.NetworkDeviceContext{
 			NetNS:   networkDevice.Netns,

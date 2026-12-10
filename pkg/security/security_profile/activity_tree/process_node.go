@@ -172,10 +172,12 @@ type ProcessNode struct {
 	IMDSEvents     map[IMDSInfo]*IMDSNode
 	NetworkDevices map[model.NetworkDeviceContext]*NetworkDeviceNode
 
-	Sockets      []*SocketNode
-	Syscalls     map[int]*SyscallNode
-	Capabilities []*CapabilityNode
-	Children     []*ProcessNode
+	Sockets  []*SocketNode
+	Syscalls map[int]*SyscallNode
+	// BlockedSyscalls are the syscalls that the seccomp filters of the process prevented from running
+	BlockedSyscalls map[int]*SyscallNode
+	Capabilities    []*CapabilityNode
+	Children        []*ProcessNode
 
 	filesIndex *childIndex
 }
@@ -201,6 +203,7 @@ func (pn *ProcessNode) size() int64 {
 	s += fixedKeyMapBytes(pn.IMDSEvents)
 	s += fixedKeyMapBytes(pn.NetworkDevices)
 	s += fixedKeyMapBytes(pn.Syscalls)
+	s += fixedKeyMapBytes(pn.BlockedSyscalls)
 	return s
 }
 
@@ -369,13 +372,23 @@ func (pi *ProcessInfo) matches(pathnameStr, argv0 string, argv []string, matchAr
 	return true
 }
 
-// InsertSyscalls inserts the syscall of the process in the dump
+// InsertSyscalls inserts the syscalls used and the syscalls blocked by seccomp of the process in the dump
 func (pn *ProcessNode) InsertSyscalls(e *model.Event, imageTagID uint64, syscallMask map[int]int, stats *Stats, dryRun bool) bool {
+	hasNewSyscalls := insertSyscallNodes(&pn.Syscalls, e.Syscalls.Syscalls, e.ResolveEventTime(), imageTagID, syscallMask, stats, dryRun)
+	if hasNewSyscalls && dryRun {
+		return true
+	}
+	// the syscalls mask lists the syscalls that the workload runs, blocked syscalls don't belong there
+	hasNewBlockedSyscalls := insertSyscallNodes(&pn.BlockedSyscalls, e.Syscalls.BlockedSyscalls, e.ResolveEventTime(), imageTagID, nil, stats, dryRun)
+	return hasNewSyscalls || hasNewBlockedSyscalls
+}
+
+func insertSyscallNodes(nodes *map[int]*SyscallNode, syscalls []model.Syscall, timestamp time.Time, imageTagID uint64, syscallMask map[int]int, stats *Stats, dryRun bool) bool {
 	var hasNewSyscalls bool
-	for _, newSyscall := range e.Syscalls.Syscalls {
+	for _, newSyscall := range syscalls {
 		syscallID := int(newSyscall)
-		if existingSyscall, ok := pn.Syscalls[syscallID]; ok {
-			existingSyscall.AppendImageTagID(imageTagID, e.ResolveEventTime())
+		if existingSyscall, ok := (*nodes)[syscallID]; ok {
+			existingSyscall.AppendImageTagID(imageTagID, timestamp)
 			continue
 		}
 
@@ -384,12 +397,14 @@ func (pn *ProcessNode) InsertSyscalls(e *model.Event, imageTagID uint64, syscall
 			// exit early
 			break
 		}
-		sn := NewSyscallNode(syscallID, e.ResolveEventTime(), imageTagID, Runtime)
-		if pn.Syscalls == nil {
-			pn.Syscalls = make(map[int]*SyscallNode)
+		sn := NewSyscallNode(syscallID, timestamp, imageTagID, Runtime)
+		if *nodes == nil {
+			*nodes = make(map[int]*SyscallNode)
 		}
-		pn.Syscalls[syscallID] = sn
-		syscallMask[syscallID] = syscallID
+		(*nodes)[syscallID] = sn
+		if syscallMask != nil {
+			syscallMask[syscallID] = syscallID
+		}
 		stats.SyscallNodes++
 		stats.SizeBytes += sn.size()
 	}
@@ -703,6 +718,9 @@ func (pn *ProcessNode) TagAllNodes(imageTagID uint64, timestamp time.Time) {
 	for _, scall := range pn.Syscalls {
 		scall.AppendImageTagID(imageTagID, timestamp)
 	}
+	for _, scall := range pn.BlockedSyscalls {
+		scall.AppendImageTagID(imageTagID, timestamp)
+	}
 	for _, imds := range pn.IMDSEvents {
 		imds.AppendImageTagID(imageTagID, timestamp)
 	}
@@ -788,6 +806,13 @@ func (pn *ProcessNode) EvictImageTag(imageTagID uint64, DNSNames *utils.StringKe
 		}
 	}
 
+	for id, scall := range pn.BlockedSyscalls {
+		if shouldRemove := scall.EvictImageTag(imageTagID); shouldRemove {
+			removed += scall.size()
+			delete(pn.BlockedSyscalls, id)
+		}
+	}
+
 	var newCapabilities []*CapabilityNode
 	for _, capabilityNode := range pn.Capabilities {
 		if shouldRemove := capabilityNode.EvictImageTag(imageTagID); !shouldRemove {
@@ -867,11 +892,13 @@ func (pn *ProcessNode) EvictUnusedNodes(before time.Time, filepathsInProcessCach
 	}
 
 	// Evict unused syscall nodes
-	for id, syscallNode := range pn.Syscalls {
-		if syscallNode.NodeBase.EvictBeforeTimestamp(before) > 0 {
-			if syscallNode.SeenIsEmpty() {
-				removedBytes += syscallNode.size()
-				delete(pn.Syscalls, id)
+	for _, syscallNodes := range []map[int]*SyscallNode{pn.Syscalls, pn.BlockedSyscalls} {
+		for id, syscallNode := range syscallNodes {
+			if syscallNode.NodeBase.EvictBeforeTimestamp(before) > 0 {
+				if syscallNode.SeenIsEmpty() {
+					removedBytes += syscallNode.size()
+					delete(syscallNodes, id)
+				}
 			}
 		}
 	}

@@ -151,7 +151,7 @@ func FuzzSyscallContext_UnmarshalBinary(f *testing.F) {
 }
 
 func FuzzSyscallsEvent_UnmarshalBinary(f *testing.F) {
-	fuzzUnmarshaller(f, func() BinaryUnmarshaler { return &SyscallsEvent{} }, 88)
+	fuzzUnmarshaller(f, func() BinaryUnmarshaler { return &SyscallsEvent{} }, 152)
 }
 
 func FuzzSpanContext_UnmarshalBinary(f *testing.F) {

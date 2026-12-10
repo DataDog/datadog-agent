@@ -9,6 +9,7 @@
 package activitytree
 
 import (
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -208,16 +209,27 @@ func (at *ActivityTree) prepareProcessNode(p *ProcessNode, data *utils.Graph, re
 		}
 	}
 
-	if len(p.Syscalls) > 0 {
+	for _, syscalls := range []struct {
+		title       string
+		description string
+		nodes       map[int]*SyscallNode
+	}{
+		{title: "Syscalls", description: "syscalls", nodes: p.Syscalls},
+		{title: "Blocked syscalls", description: "blocked_syscalls", nodes: p.BlockedSyscalls},
+	} {
+		if len(syscalls.nodes) == 0 {
+			continue
+		}
+
 		// create new subgraph for syscalls
 		subgraph := utils.SubGraph{
 			Nodes:     make(map[utils.GraphID]*utils.Node),
-			Title:     "Syscalls",
+			Title:     syscalls.title,
 			TitleSize: mediumText,
 			Color:     processCategoryClusterColor,
 		}
 
-		syscallsNodeID := at.prepareSyscallsNode(p, &subgraph)
+		syscallsNodeID := at.prepareSyscallsNode(p, syscalls.nodes, syscalls.description, &subgraph)
 		subgraph.Name = "cluster_" + syscallsNodeID.String()
 		data.Edges = append(data.Edges, &utils.Edge{
 			From:  utils.NewGraphID(utils.NewNodeIDFromPtr(p)),
@@ -534,15 +546,10 @@ func (at *ActivityTree) prepareFileNode(f *FileNode, data *utils.SubGraph, proce
 	return mergedID
 }
 
-func (at *ActivityTree) prepareSyscallsNode(p *ProcessNode, data *utils.SubGraph) utils.GraphID {
+func (at *ActivityTree) prepareSyscallsNode(p *ProcessNode, syscalls map[int]*SyscallNode, description string, data *utils.SubGraph) utils.GraphID {
 	var labelBuilder strings.Builder
 	labelBuilder.WriteString(tableHeader)
-	syscallIDs := make([]int, 0, len(p.Syscalls))
-	for id := range p.Syscalls {
-		syscallIDs = append(syscallIDs, id)
-	}
-	slices.Sort(syscallIDs)
-	for i, id := range syscallIDs {
+	for i, id := range slices.Sorted(maps.Keys(syscalls)) {
 		if i%5 == 0 {
 			if i != 0 {
 				labelBuilder.WriteString("</TD></TR>")
@@ -557,7 +564,7 @@ func (at *ActivityTree) prepareSyscallsNode(p *ProcessNode, data *utils.SubGraph
 	labelBuilder.WriteString("</TABLE>>")
 
 	syscallsNode := &utils.Node{
-		ID:        utils.NewGraphIDWithDescription("syscalls", utils.NewNodeIDFromPtr(p)),
+		ID:        utils.NewGraphIDWithDescription(description, utils.NewNodeIDFromPtr(p)),
 		Label:     labelBuilder.String(),
 		Size:      smallText,
 		Color:     processCategoryColor,
