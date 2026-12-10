@@ -338,6 +338,55 @@ func TestDefaultForwarderStopStatsRoundTrip(t *testing.T) {
 	assert.NoFileExists(t, path)
 }
 
+func TestDefaultForwarderStopStatsCarriedOverOnQuickRestart(t *testing.T) {
+	saved := stopStats{DurationSeconds: 2.5, TimedOut: true, TimeoutPending: 7, Dropped: []stopDrop{{Endpoint: "series_v2", Reason: dropReasonRetryQueueNotPersisted, Count: 4}}}
+	for _, tc := range []struct {
+		ranFor time.Duration
+		carry  bool
+	}{{10 * time.Second, true}, {time.Minute, false}} {
+		t.Run(tc.ranFor.String(), func(t *testing.T) {
+			runPath := t.TempDir()
+			mockConfig := mock.New(t)
+			mockConfig.SetInTest("run_path", runPath)
+			path := filepath.Join(runPath, stopStatsFileName)
+			require.NoError(t, writeStopStats(path, saved))
+
+			f := newStopStatsTestForwarder(t, mockConfig, true)
+			f.now = func() time.Time { return f.loadedAt.Add(tc.ranFor) }
+			require.NoError(t, f.Start())
+			f.Stop()
+
+			got := readStopStatsFile(t, path)
+			if tc.carry {
+				assert.True(t, got.TimedOut)
+				assert.Equal(t, 2.5, got.DurationSeconds)
+				assert.Equal(t, 7, got.TimeoutPending)
+				assert.Equal(t, saved.Dropped, got.Dropped)
+			} else {
+				assert.False(t, got.TimedOut)
+				assert.Zero(t, got.TimeoutPending)
+				assert.Empty(t, got.Dropped)
+			}
+		})
+	}
+}
+
+func TestStopStatsMerge(t *testing.T) {
+	cur := stopStats{DurationSeconds: 1, Dropped: []stopDrop{{Endpoint: "a", Reason: dropReasonCancelledInflight, Count: 1}}}
+	prev := stopStats{DurationSeconds: 3, TimedOut: true, TimeoutPending: 2, Dropped: []stopDrop{
+		{Endpoint: "a", Reason: dropReasonCancelledInflight, Count: 2},
+		{Endpoint: "b", Reason: dropReasonRetryQueueNotPersisted, Count: 5},
+	}}
+	got := cur.merge(prev)
+	assert.Equal(t, 3.0, got.DurationSeconds)
+	assert.True(t, got.TimedOut)
+	assert.Equal(t, 2, got.TimeoutPending)
+	assert.ElementsMatch(t, []stopDrop{
+		{Endpoint: "a", Reason: dropReasonCancelledInflight, Count: 3},
+		{Endpoint: "b", Reason: dropReasonRetryQueueNotPersisted, Count: 5},
+	}, got.Dropped)
+}
+
 func TestDefaultForwarderStopStatsCorruptFile(t *testing.T) {
 	runPath := t.TempDir()
 	mockConfig := mock.New(t)

@@ -12,10 +12,17 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 const (
 	stopStatsFileName = "forwarder_stop_stats.json"
+	// stopStatsCarryWindow is how long the forwarder must run after loading the
+	// previous stop stats for them to be considered reported. It matches the
+	// start_after of the forwarder-stop agent telemetry profile: if the
+	// forwarder stops sooner, the stats are merged into the ones written at
+	// that stop instead of being lost.
+	stopStatsCarryWindow = 30 * time.Second
 
 	dropReasonCancelledInflight      = "cancelled_inflight"
 	dropReasonRetryQueueNotPersisted = "retry_queue_not_persisted"
@@ -43,6 +50,22 @@ func (s stopStats) report() {
 	for _, d := range s.Dropped {
 		tlmTxDroppedOnStop.Add(float64(d.Count), d.Endpoint, d.Reason)
 	}
+}
+
+// merge adds the unreported stats of an earlier stop to s.
+func (s stopStats) merge(prev stopStats) stopStats {
+	s.DurationSeconds = max(s.DurationSeconds, prev.DurationSeconds)
+	s.TimedOut = s.TimedOut || prev.TimedOut
+	s.TimeoutPending += prev.TimeoutPending
+	counts := map[stopDropKey]int{}
+	for _, d := range append(s.Dropped, prev.Dropped...) {
+		counts[stopDropKey{d.Endpoint, d.Reason}] += d.Count
+	}
+	s.Dropped = make([]stopDrop, 0, len(counts))
+	for k, n := range counts {
+		s.Dropped = append(s.Dropped, stopDrop{Endpoint: k.endpoint, Reason: k.reason, Count: n})
+	}
+	return s
 }
 
 // writeStopStats atomically writes stats to path.
@@ -175,7 +198,8 @@ func (c *stopDropCounter) domainStopped(domain string, notPersisted map[string]i
 // queued or in flight in the domain forwarders that have not stopped. They are
 // not counted as dropped: the domain forwarders keep running and may still send
 // or persist some of them before exit, but what they drop from now on is not
-// counted. It never waits for a retry queue lock.
+// counted. It never waits for a retry queue lock. It excludes a retry batch
+// that retryTransactions has extracted from the queue and is still dispatching.
 func (c *stopDropCounter) sealOnTimeout(dfs map[string]*domainForwarder) int {
 	if c == nil {
 		return 0

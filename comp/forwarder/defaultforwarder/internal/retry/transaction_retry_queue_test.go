@@ -171,6 +171,22 @@ func TestTransactionRetryQueueAddReportsLostByEndpoint(t *testing.T) {
 	}
 }
 
+func TestTransactionRetryQueueAddReportsNotStorableAsLost(t *testing.T) {
+	a := assert.New(t)
+	q := newOnDiskRetryQueueTest(t, a)
+	container := NewTransactionRetryQueue(q, 20, 0.5, NewTransactionRetryQueueTelemetry("domain"), NewPointCountTelemetryMock())
+	notStorable := createNamedTransaction("a", 9)
+	notStorable.StorableOnDisk = false
+	container.Add(notStorable)
+	container.Add(createNamedTransaction("b", 10))
+
+	// Adding 11 bytes flushes a and b to disk, where a is skipped.
+	lost, err := container.AddReportingLost(createNamedTransaction("c", 11))
+	a.NoError(err)
+	a.Equal(map[string]int{"a": 1}, lost)
+	a.Equal(1, q.getFilesCount())
+}
+
 func TestTransactionRetryQueueNoTransactionStorage(t *testing.T) {
 	a := assert.New(t)
 	pointDropped := transactionContainerPointDroppedCountTelemetry.expvar.Value()

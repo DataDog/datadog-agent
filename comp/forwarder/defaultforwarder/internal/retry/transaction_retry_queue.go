@@ -127,6 +127,13 @@ func (tc *TransactionRetryQueue) AddReportingLost(t transaction.Transaction) (ma
 					lost[payload.GetEndpointName()]++
 				}
 				tc.onDropPoints(pointCountDroppped)
+			} else {
+				// Store skips transactions that are not storable on disk.
+				for _, payload := range payloads {
+					if !transaction.IsStorableOnDisk(payload) {
+						lost[payload.GetEndpointName()]++
+					}
+				}
 			}
 		}
 		diskErr = errors.Join(diskErrs...)

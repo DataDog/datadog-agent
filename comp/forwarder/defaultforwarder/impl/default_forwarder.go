@@ -282,6 +282,10 @@ type DefaultForwarder struct {
 
 	stopDrops     *stopDropCounter // nil unless stop stats are persisted
 	stopStatsPath string
+	// loadedStopStats are the stats of the previous Stop, loaded at loadedAt.
+	loadedStopStats *stopStats
+	loadedAt        time.Time
+	now             func() time.Time
 }
 
 // NewDefaultForwarder returns a new DefaultForwarder.
@@ -309,6 +313,7 @@ func NewDefaultForwarder(config config.Component, log log.Component, options *Op
 		},
 		agentName:      agentName,
 		localForwarder: nil,
+		now:            time.Now,
 	}
 	if options.PersistStopStats {
 		f.loadStopStats()
@@ -519,6 +524,9 @@ func (f *DefaultForwarder) Stop() {
 			TimeoutPending:  timeoutPending,
 			Dropped:         f.stopDrops.seal(),
 		}
+		if f.loadedStopStats != nil && f.now().Sub(f.loadedAt) < stopStatsCarryWindow {
+			s = s.merge(*f.loadedStopStats)
+		}
 		if err := writeStopStats(f.stopStatsPath, s); err != nil {
 			f.log.Warnf("Could not save forwarder stop telemetry: %v", err)
 		}
@@ -541,6 +549,8 @@ func (f *DefaultForwarder) loadStopStats() {
 	}
 	if ok {
 		s.report()
+		f.loadedStopStats = &s
+		f.loadedAt = f.now()
 	}
 }
 
