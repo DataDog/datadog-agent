@@ -372,6 +372,7 @@ func (d *ScanMWDetector) scanMW(points []observer.Point, series *observer.Series
 			DeviationSigma: deviation,
 			PValue:         bestPValue,
 			EffectSize:     effectSize,
+			Differentiated: d.differentiate,
 		},
 	}
 

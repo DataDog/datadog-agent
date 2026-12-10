@@ -393,6 +393,12 @@ func TestDiffScanMW_WindowAndSlopeDetection(t *testing.T) {
 		assert.InDelta(t, 10.1, a.LevelChange.BeforeMedian, 0.2)
 		assert.InDelta(t, 0.0, a.LevelChange.AfterMedian, 1e-9)
 		assert.Equal(t, changeIdx*15, a.Timestamp)
+		require.NotNil(t, a.DebugInfo)
+		assert.True(t, a.DebugInfo.Differentiated)
+		title, desc := observer.FormatAnomaly(a)
+		assert.Equal(t, "ScanMW slope changepoint: redis.aof.size:avg", title)
+		assert.Contains(t, desc, "slope decreased")
+		assert.Contains(t, desc, "/s")
 
 		// Continued unchanged zero slope must not re-fire.
 		for i := int64(46); i <= 80; i++ {
