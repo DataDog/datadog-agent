@@ -1,6 +1,7 @@
 ---
 # Compares the Agent config schemas of the PR with the ones of its merge base (added, removed, renamed and changed
-# settings and sections), lists the schema lint warnings that the PR adds, and comments both on the PR.
+# settings and sections), raises warnings about the settings the PR changes (see WARNING_CHECKS in
+# tasks/schema/review.py), and comments both on the PR.
 # Report-only: it never blocks the PR, lint errors are enforced by lint_config_schema. Locally: dda inv schema.review
 .config_schema_review_rules:
   - !reference [.on_dev_branches]

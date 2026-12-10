@@ -124,6 +124,12 @@ class TestRenderReport(unittest.TestCase):
         self.assertIn("> - core_schema.yaml: [a] w1", body)
         self.assertIn("No setting or section changes.", body)
 
+    def test_backtick_in_value_keeps_the_code_span(self):
+        changes = review.compare_schemas(
+            {"core": schema(a=setting(default="a"))}, {"core": schema(a=setting(default="`x`"))}
+        )
+        self.assertIn('default: `"a"` → `` "`x`" ``', review.render_report(changes, [], "abc"))
+
     def test_pipe_in_value_is_escaped(self):
         changes = review.compare_schemas(
             {"core": schema(a=setting(default="a"))}, {"core": schema(a=setting(default="a|b"))}
@@ -131,8 +137,12 @@ class TestRenderReport(unittest.TestCase):
         self.assertIn('`"a\\|b"`', review.render_report(changes, [], "abc"))
 
 
-def warnings_between(base, head):
-    return review.review_warnings(review.compare_schemas({"core": base}, {"core": head}))
+def warnings_between(base, head, checks=None):
+    return review.review_warnings(review.compare_schemas({"core": base}, {"core": head}), checks)
+
+
+def description_warnings_between(base, head):
+    return warnings_between(base, head, [review.warn_description_without_public_visibility])
 
 
 class TestReviewWarnings(unittest.TestCase):
@@ -152,37 +162,44 @@ class TestReviewWarnings(unittest.TestCase):
 
 class TestWarnDescriptionWithoutPublicVisibility(unittest.TestCase):
     def test_hidden_setting_created_with_a_description(self):
-        warnings = warnings_between(schema(), schema(logs=section(a=setting(description="d"))))
+        warnings = description_warnings_between(schema(), schema(logs=section(a=setting(description="d"))))
         self.assertEqual(len(warnings), 1)
         self.assertTrue(warnings[0].startswith("Setting 'logs.a' has a description"))
 
     def test_description_added_to_a_hidden_setting(self):
-        self.assertEqual(len(warnings_between(schema(a=setting()), schema(a=setting(description="d")))), 1)
+        self.assertEqual(len(description_warnings_between(schema(a=setting()), schema(a=setting(description="d")))), 1)
 
     def test_description_changed_on_a_hidden_setting(self):
-        self.assertEqual(warnings_between(schema(a=setting(description="d")), schema(a=setting(description="e"))), [])
+        self.assertEqual(
+            description_warnings_between(schema(a=setting(description="d")), schema(a=setting(description="e"))), []
+        )
 
     def test_other_change_on_a_hidden_setting_with_a_description(self):
         self.assertEqual(
-            warnings_between(schema(a=setting(description="d")), schema(a=setting(description="d", default=True))), []
+            description_warnings_between(
+                schema(a=setting(description="d")), schema(a=setting(description="d", default=True))
+            ),
+            [],
         )
 
     def test_renamed_hidden_setting_keeping_its_description(self):
         base = schema(old=setting(description="d"))
         head = schema(new=setting(description="d", renamed_from={"old": "7.80.0"}))
-        self.assertEqual(warnings_between(base, head), [])
+        self.assertEqual(description_warnings_between(base, head), [])
 
     def test_public_setting_with_a_description(self):
-        self.assertEqual(warnings_between(schema(), schema(a=setting(description="d", visibility="public"))), [])
+        self.assertEqual(
+            description_warnings_between(schema(), schema(a=setting(description="d", visibility="public"))), []
+        )
 
     def test_hidden_setting_without_a_description(self):
-        self.assertEqual(warnings_between(schema(), schema(a=setting(), b=setting(description=""))), [])
+        self.assertEqual(description_warnings_between(schema(), schema(a=setting(), b=setting(description=""))), [])
 
     def test_hidden_section_with_a_description(self):
-        self.assertEqual(warnings_between(schema(), schema(logs={**section(), "description": "d"})), [])
+        self.assertEqual(description_warnings_between(schema(), schema(logs={**section(), "description": "d"})), [])
 
     def test_message(self):
-        (warning,) = warnings_between(schema(), schema(a=setting(description="d")))
+        (warning,) = description_warnings_between(schema(), schema(a=setting(description="d")))
         self.assertEqual(
             warning,
             "Setting 'a' has a description but no `visibility: public`. Descriptions are meant for users, and only "
@@ -192,6 +209,26 @@ class TestWarnDescriptionWithoutPublicVisibility(unittest.TestCase):
             "  - To leave a note for Agent developers, use the `comment` key instead of `description`.\n"
             "  - To keep the description without making the setting public yet, ignore this warning.",
         )
+
+
+class TestWarnNewSettingWithoutDocumentation(unittest.TestCase):
+    def warned(self, base, head):
+        changes = review.compare_schemas({"core": base}, {"core": head})
+        return review.review_warnings(changes, [review.warn_new_setting_without_documentation])
+
+    def test_new_setting_without_description_or_comment(self):
+        (warning,) = self.warned(schema(), schema(logs=section(a=setting())))
+        self.assertTrue(warning.startswith("Setting 'logs.a' has neither a `description` nor a `comment`."))
+
+    def test_new_setting_with_description_or_comment(self):
+        self.assertEqual(self.warned(schema(), schema(a=setting(description="d"), b=setting(comment="c"))), [])
+
+    def test_existing_and_renamed_settings(self):
+        self.assertEqual(self.warned(schema(a=setting()), schema(a=setting(default=True))), [])
+        self.assertEqual(self.warned(schema(old=setting()), schema(new=setting(renamed_from={"old": "7.80.0"}))), [])
+
+    def test_new_section(self):
+        self.assertEqual(self.warned(schema(), schema(logs=section(a=setting(comment="c")))), [])
 
 
 class TestRenderWarnings(unittest.TestCase):
