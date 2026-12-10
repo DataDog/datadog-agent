@@ -112,6 +112,16 @@ func (t *Tags) IsEmpty() bool {
 	return t.ChosenVersion == 0 && t.CipherSuite == 0 && t.OfferedVersions == 0 && t.KeyExchangeGroup == 0 && t.AlertDescription == 0
 }
 
+// HasHandshakeTags reports whether any field set only by parsing a handshake is present. ChosenVersion is left
+// out because it can also come from the record header of application data, which a connection whose
+// handshake was not observed still sends.
+func (t *Tags) HasHandshakeTags() bool {
+	if t == nil {
+		return false
+	}
+	return t.CipherSuite != 0 || t.OfferedVersions != 0 || t.KeyExchangeGroup != 0 || t.AlertDescription != 0
+}
+
 // String returns a string representation of the Tags struct
 func (t *Tags) String() string {
 	return fmt.Sprintf("ChosenVersion: %d, CipherSuite: %d, OfferedVersions: %d, KeyExchangeGroup: %d, AlertDescription: %d", t.ChosenVersion, t.CipherSuite, t.OfferedVersions, t.KeyExchangeGroup, t.AlertDescription)

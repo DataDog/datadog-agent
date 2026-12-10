@@ -229,3 +229,25 @@ func TestTagsAlertDescription(t *testing.T) {
 		t.Errorf("MergeWith replaced AlertDescription with %d", merged.AlertDescription)
 	}
 }
+
+// TestHasHandshakeTags sets each field alone, so a field added later must be classified here
+func TestHasHandshakeTags(t *testing.T) {
+	var empty Tags
+	if empty.HasHandshakeTags() {
+		t.Error("empty tags reported as handshake tags")
+	}
+	typ := reflect.TypeOf(Tags{})
+	for i := 0; i < typ.NumField(); i++ {
+		name := typ.Field(i).Name
+		t.Run(name, func(t *testing.T) {
+			var tags Tags
+			f := reflect.ValueOf(&tags).Elem().Field(i)
+			f.SetUint(1)
+			// ChosenVersion can come from an application data record header, not only the ServerHello
+			want := name != "ChosenVersion"
+			if got := tags.HasHandshakeTags(); got != want {
+				t.Errorf("HasHandshakeTags() with only %s set = %v, want %v", name, got, want)
+			}
+		})
+	}
+}

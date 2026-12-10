@@ -46,6 +46,8 @@ func TestIsPreexistingTLS(t *testing.T) {
 	}{
 		{desc: "pre-existing TLS", conn: tlsConn(0, tls.Tags{}), want: true},
 		{desc: "pre-existing TLS with hello tags", conn: tlsConn(0, helloTags), want: false},
+		{desc: "pre-existing TLS with a record header version", conn: tlsConn(0, tls.Tags{ChosenVersion: 0x0301}), want: true},
+		{desc: "pre-existing TLS with an alert", conn: tlsConn(0, tls.Tags{AlertDescription: 40}), want: false},
 		{desc: "new TLS with hello tags", conn: tlsConn(1, helloTags), want: false},
 		{desc: "new TLS without hello tags", conn: tlsConn(1, tls.Tags{}), want: false},
 		{desc: "pre-existing non-TLS", conn: plain, want: false},
