@@ -1,5 +1,4 @@
 {
-  "cmd/serverless-init/enhanced-metrics/collector_test.go": 2,
   "cmd/serverless-init/lifecycle/forwarder_test.go": 2,
   "cmd/serverless-init/lifecycle/server_test.go": 2,
   "cmd/serverless-init/main_test.go": 1,
