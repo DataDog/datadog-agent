@@ -184,7 +184,8 @@ func (d *serverDebugImpl) StoreMetricStats(sample metrics.MetricSample) {
 	tags := strings.Join(d.tagsAccumulator.Get(), " ") // we don't want/need to share the underlying array
 	delta := len(sample.Name) + len(tags) - len(ms.Name) - len(ms.Tags)
 	fits := d.statsBytes+delta <= maxStatsBytes
-	if !found && (len(d.Stats) >= maxStatsContexts || !fits) {
+	tracked := found || (len(d.Stats) < maxStatsContexts && fits)
+	if !tracked {
 		d.warnLimitReached()
 	} else {
 		ms.Count++
@@ -199,8 +200,12 @@ func (d *serverDebugImpl) StoreMetricStats(sample metrics.MetricSample) {
 	}
 
 	if d.dogstatsdDebugLogger != nil {
-		logMessage := "Metric Name: %v | Tags: {%v} | Count: %v | Last Seen: %v "
-		d.dogstatsdDebugLogger.Infof(logMessage, sample.Name, tags, ms.Count, now)
+		if tracked {
+			logMessage := "Metric Name: %v | Tags: {%v} | Count: %v | Last Seen: %v "
+			d.dogstatsdDebugLogger.Infof(logMessage, sample.Name, tags, ms.Count, now)
+		} else {
+			d.dogstatsdDebugLogger.Infof("Metric Name: %v | Tags: {%v} | Not tracked: metric stats limit reached | Last Seen: %v ", sample.Name, tags, now)
+		}
 	}
 
 	d.metricsCounts.metricChan <- struct{}{}

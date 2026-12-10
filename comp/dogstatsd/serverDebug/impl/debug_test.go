@@ -8,6 +8,7 @@
 package serverdebugimpl
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -27,6 +28,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/tagset"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
+	pkglog "github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 func fulfillDeps(t testing.TB, overrides map[string]interface{}) serverdebug.Component {
@@ -252,6 +254,34 @@ func TestDebugStatsByteLimitExistingContext(t *testing.T) {
 	assert.Equal(t, uint64(2), ms.Count)
 	assert.Equal(t, "a", ms.Tags)
 	assert.Equal(t, maxStatsBytes, d.statsBytes)
+}
+
+func TestDebugStatsLogUntrackedContext(t *testing.T) {
+	d := newEnabledDebug(t)
+	var buf bytes.Buffer
+	logger, err := pkglog.LoggerFromWriterWithMinLevel(&buf, pkglog.InfoLvl)
+	require.NoError(t, err)
+	d.dogstatsdDebugLogger = logger
+
+	for i := 0; i < maxStatsContexts; i++ {
+		d.StoreMetricStats(metrics.MetricSample{Name: fmt.Sprintf("metric.%d", i)})
+	}
+	buf.Reset()
+
+	d.StoreMetricStats(metrics.MetricSample{Name: "metric.extra"})
+	d.StoreMetricStats(metrics.MetricSample{Name: "metric.extra"})
+	d.StoreMetricStats(metrics.MetricSample{Name: "metric.0"})
+	logger.Flush()
+
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	require.Len(t, lines, 3)
+	for _, line := range lines[:2] {
+		assert.Contains(t, line, "Metric Name: metric.extra")
+		assert.Contains(t, line, "Not tracked: metric stats limit reached")
+		assert.NotContains(t, line, "Count:")
+	}
+	assert.Contains(t, lines[2], "Metric Name: metric.0")
+	assert.Contains(t, lines[2], "Count: 2")
 }
 
 func TestDebugStatsDisableClears(t *testing.T) {
