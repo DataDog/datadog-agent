@@ -16,22 +16,14 @@
 //!   applies, since procmgr has no packages to select.
 //! * `log_file_max_size`: `10Mb`, `10MB`, `1 GB`, or a byte count. Default `10Mb`.
 //! * `log_file_max_rolls`: rolled files to keep, `0` for no limit. Default `1`.
-//! * `log_to_console`: whether stdout gets the logs besides the file. Default `true`. A record
-//!   the file did not take still goes to stdout, so `false` never loses one. Unlike the
-//!   Agent, a scalar value that is not a boolean is not read as `false`: it is reported and
-//!   the default is used, since `false` would hide the logs. A value that is not a scalar (a
-//!   list or a map) is treated as unset, like for every other setting here.
-//! * `disable_file_logging`: on Linux, `true` leaves stdout as the only output, and wins over
-//!   `DD_PM_LOG_FILE`. Same reading of a bad value as `log_to_console`: reported, and the file
-//!   stays on. macOS has no file to turn off, and Windows ignores it (an invalid value is still
-//!   reported on both).
+//! * `log_to_console`: whether stdout also gets logs besides the file. Default `true`. Invalid
+//!   values are reported and keep the default.
+//! * `disable_file_logging`: on Linux, `true` disables the log file (overrides `DD_PM_LOG_FILE`).
+//!   Invalid values are reported and keep the file on. Ignored on Windows; macOS writes no file.
 //!
-//! On Linux the file is `/var/log/datadog/dd-procmgr.log`, in the default log directory of the
-//! Agent (see `unix_log_file`). It is a fixed path: it does not follow a custom `log_file` or
-//! `DD_COMMON_ROOT`, so a flare, which collects the directories the Agent logs to, only
-//! includes it when the Agent logs to the default one. `DD_PM_LOG_FILE` replaces the path, and
-//! an empty value turns the file off. macOS writes no file and ignores `DD_PM_LOG_FILE`. On
-//! Windows the service passes its own path.
+//! On Linux the default file is `/var/log/datadog/dd-procmgr.log` (`DD_PM_LOG_FILE` overrides it,
+//! empty disables it). macOS writes no file and ignores `DD_PM_LOG_FILE`. On Windows the service
+//! passes its own path.
 //!
 //! The settings are read once at startup. Logging is not up yet while they are read, so a
 //! value that cannot be used, and a file that cannot be read or parsed, are held and
@@ -56,7 +48,6 @@ pub(crate) struct LogSettings {
     pub level: LevelFilter,
     pub rotation: dd_agent_log::Rotation,
     pub console: bool,
-    /// `false` when `disable_file_logging` is set: no log file on Linux.
     pub file_logging: bool,
 }
 
@@ -101,14 +92,8 @@ const DEFAULT_CONFIG_PATH: &str = "/opt/datadog-agent/etc/datadog.yaml";
 #[cfg(all(not(windows), not(target_os = "macos")))]
 const DEFAULT_CONFIG_PATH: &str = crate::env::AGENT_CONFIG_PATH;
 
-/// The file dd-procmgrd appends its logs to on Linux, `/var/log/datadog/dd-procmgr.log`. macOS
-/// has no file here: its daemon output stays on stdout, and `DD_PM_LOG_FILE` is ignored there.
-///
-/// `DD_PM_LOG_FILE` replaces the path on Linux, and an empty value turns the file off, leaving
-/// stdout only. A path that cannot be opened (or that is a symbolic link or has several hard
-/// links, which the logger refuses because the daemon can run as root) is reported on stderr and
-/// the daemon carries on with stdout only. Windows does not use this: the service names its own
-/// file.
+/// Returns the Linux log file path (`/var/log/datadog/dd-procmgr.log`, or `DD_PM_LOG_FILE`;
+/// empty disables it). Returns `None` on macOS.
 #[cfg(not(windows))]
 pub fn unix_log_file() -> Option<PathBuf> {
     if cfg!(target_os = "macos") {
@@ -138,7 +123,6 @@ pub fn init(log_file: Option<PathBuf>) -> Result<(), log::SetLoggerError> {
 
 fn init_from(config_path: &Path, log_file: Option<PathBuf>) -> Result<(), log::SetLoggerError> {
     let (settings, problems) = resolve(config_path);
-    // `disable_file_logging` is ignored on Windows, where the service names its own file.
     let log_file =
         log_file_for(settings.level, log_file).filter(|_| cfg!(windows) || settings.file_logging);
     let requested_file = log_file.as_ref().map(|path| path.display().to_string());
@@ -161,7 +145,6 @@ fn init_from(config_path: &Path, log_file: Option<PathBuf>) -> Result<(), log::S
 
     // The values may come from fleet policy, the environment or the file, so this does not
     // name a source.
-    // It says the file was asked for, not that it opened: a failure is on stderr.
     if let Some(path) = requested_file {
         let rotation = if settings.rotation.max_size == 0 {
             "disabled".to_owned()
@@ -259,9 +242,7 @@ fn setting_text(
     }
 }
 
-/// A boolean setting. Unset or empty is `default`. Text that is not a boolean is not read as
-/// `false` like the Agent does: it is reported and `default` is used, so a typo cannot turn
-/// off the console or the file by accident.
+/// Parses a boolean setting; invalid values are reported and fall back to `default`.
 fn flag(name: &str, text: Option<String>, default: bool, problems: &mut Vec<String>) -> bool {
     let Some(text) = text.filter(|text| !text.trim().is_empty()) else {
         return default;
@@ -771,8 +752,6 @@ mod tests {
         assert!(!resolve(&path).0.console);
     }
 
-    /// The Agent reads text that is not a boolean as `false`. Here that would hide the logs,
-    /// so the console stays on and the value is reported.
     #[test]
     fn an_unusable_log_to_console_keeps_the_console_on_and_is_reported() {
         let _env = config_gate::test_env_guard();
@@ -816,7 +795,6 @@ mod tests {
         assert_eq!(log_file_in(Some(OsStr::new(""))), None);
     }
 
-    /// A path that is not UTF-8 is still a path: it must not fall back to the default.
     #[cfg(unix)]
     #[test]
     fn a_non_utf8_dd_pm_log_file_is_kept() {
@@ -892,9 +870,6 @@ mod tests {
         }
     }
 
-    /// Plain `yes`, `no`, `on` and `off` are booleans to the YAML parser, as they are to the
-    /// Agent, and the quoted spellings are those of `strconv.ParseBool`. Text that is neither
-    /// is reported and keeps the console on (see the test above).
     #[test]
     fn log_to_console_reads_the_agents_boolean_spellings() {
         let _env = config_gate::test_env_guard();

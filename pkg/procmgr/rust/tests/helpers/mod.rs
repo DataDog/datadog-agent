@@ -751,10 +751,7 @@ impl DaemonHandle {
         // so a developer environment cannot make a test daemon remove a real directory.
         cmd.env_remove("DD_PM_CLEANUP_DIR")
             .env_remove("DD_PM_CLEANUP_TOKEN");
-        // On Linux the daemon logs to `/var/log/datadog` by default, which a test must not
-        // write to. It logs to a file in the isolated directory instead, which `isolated_log_file`
-        // names. macOS and Windows ignore the variable: macOS writes no file, and the Windows
-        // service names its own.
+        // Isolate the Linux log file from `/var/log/datadog` (ignored on macOS and Windows).
         cmd.env("DD_PM_LOG_FILE", isolated_dir.path().join("dd-procmgr.log"));
         for (k, v) in extra_env {
             cmd.env(k, v);
@@ -783,8 +780,6 @@ impl DaemonHandle {
         }
     }
 
-    /// The file the daemon logs to unless the test set `DD_PM_LOG_FILE` itself. Only Linux
-    /// writes it.
     pub fn isolated_log_file(&self) -> std::path::PathBuf {
         self.isolated_dir.path().join("dd-procmgr.log")
     }
@@ -835,9 +830,7 @@ impl DaemonHandle {
         self.wait_for_log(pattern, DEFAULT_TIMEOUT)
     }
 
-    /// Wait until the file at `path` exists and its content contains `pattern` (an empty
-    /// pattern waits for the file alone), or `DEFAULT_TIMEOUT`. Returns the content that
-    /// matched, `None` on timeout.
+    /// Wait until `path` contains `pattern`, or `DEFAULT_TIMEOUT`.
     pub fn wait_for_file_containing(&self, path: &Path, pattern: &str) -> Option<String> {
         let deadline = Instant::now() + DEFAULT_TIMEOUT;
         loop {

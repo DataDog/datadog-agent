@@ -41,9 +41,7 @@ pub struct LogConfig {
     pub log_file: Option<PathBuf>,
     /// Rotation of `log_file`. `None` appends to the file without bound.
     pub rotation: Option<Rotation>,
-    /// Whether every record also goes to stdout. When `false`, stdout is skipped only for a
-    /// record the file took: with no file, a file that could not be opened, or a write that
-    /// failed, the record still goes to stdout, so turning the console off never loses one.
+    /// Whether records also go to stdout (always falls back to stdout if the file write fails).
     pub console: bool,
 }
 
@@ -64,18 +62,7 @@ struct LogFile {
     rotation: Option<Rotation>,
 }
 
-/// Opens `path` for appending, creating it when missing.
-///
-/// On Unix the open refuses a symbolic link and, once open, anything that is not a regular
-/// file with a single link. A daemon running as root appends to a file in a directory that
-/// the Agent's own account can write to, and without this that account could point the
-/// path at a file it does not own and have the daemon write log lines into it. The checks
-/// run on every open, including the one after a roll.
-///
-/// `O_NONBLOCK` is there for a named pipe put at the path: opening one for writing waits
-/// for a reader, which would hang the daemon at startup. With the flag the open fails at
-/// once when nobody reads it, and a pipe that is being read is refused by the file type
-/// check. It has no effect on a regular file.
+/// Opens `path` for appending, refusing symlinks, FIFOs (`O_NONBLOCK`), and non-regular or multi-linked files.
 #[cfg(unix)]
 fn open_append(path: &Path) -> std::io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt;
@@ -89,8 +76,7 @@ fn open_append(path: &Path) -> std::io::Result<File> {
     Ok(file)
 }
 
-/// Checks that `path` still names the opened file: one regular file with one link, the same
-/// device and inode on both sides, and the pathname's own link count read as well.
+/// Verifies `path` still refers to `file` as a regular file with a single link.
 #[cfg(unix)]
 fn confirm_named(file: &File, path: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::MetadataExt;
@@ -161,7 +147,6 @@ impl LogFile {
         })
     }
 
-    /// Drops the handle when it no longer names the log path, so the next open checks it again.
     #[cfg(unix)]
     fn ensure_named(&mut self) {
         if let Some(file) = self.file.as_ref()
@@ -174,7 +159,6 @@ impl LogFile {
     #[cfg(not(unix))]
     fn ensure_named(&mut self) {}
 
-    /// Appends `bytes`, rolling first when that is due. Returns whether the file took them.
     fn write(&mut self, bytes: &[u8]) -> bool {
         if let Some(rotation) = self.rotation
             && rotation.max_size > 0
@@ -187,7 +171,6 @@ impl LogFile {
         if self.file.is_none() {
             self.file = open_append(&self.path).ok();
             if let Some(file) = self.file.as_ref() {
-                // The new file's length, not the deleted one's.
                 self.size = file.metadata().map_or(0, |m| m.len());
             }
         }
@@ -456,11 +439,7 @@ fn last_module_segment(module_path: &str) -> &str {
 }
 
 impl DdAgentLogger {
-    /// Writes one formatted record to the file and, per `console`, to `console_out`.
-    ///
-    /// `console_out` gets the record when `console` is set, and also when the file did not
-    /// take it (no file, or a failed write), so no record is lost. A poisoned lock is
-    /// recovered: a panic in another thread must not turn the file off for good.
+    /// Writes `msg` to the file and, if `console` is true or the file write failed, to `console_out`.
     fn emit(&self, msg: &[u8], console_out: &mut dyn Write) {
         let in_file = self
             .file
@@ -619,12 +598,9 @@ mod tests {
         assert_eq!(console, RECORD);
     }
 
-    /// A file that cannot take the write must not swallow the record: with the console off it
-    /// would be the only place the record could have gone.
     #[test]
     fn test_console_off_still_writes_to_the_console_when_the_file_cannot_take_the_record() {
         let tmp = tempfile::NamedTempFile::new().unwrap();
-        // A handle opened for reading only: every write to it fails.
         let read_only = LogFile {
             path: tmp.path().to_path_buf(),
             file: Some(File::open(tmp.path()).unwrap()),
@@ -661,7 +637,6 @@ mod tests {
         assert_eq!(std::fs::read(tmp.path()).unwrap(), RECORD);
     }
 
-    /// The daemon may run as root in a directory the Agent's account can write to.
     #[cfg(unix)]
     #[test]
     fn test_a_symlinked_log_path_is_refused_and_its_target_left_alone() {
@@ -698,7 +673,6 @@ mod tests {
         let target = dir.path().join("target");
         std::fs::write(&target, b"untouched\n").unwrap();
         let mut file = LogFile::open(path.clone(), None).unwrap();
-        // The state after a failed reopen: no handle, and the write reopens the path.
         file.file = None;
         std::fs::remove_file(&path).unwrap();
         std::os::unix::fs::symlink(&target, &path).unwrap();
@@ -708,8 +682,6 @@ mod tests {
         assert_eq!(std::fs::read(&target).unwrap(), b"untouched\n");
     }
 
-    /// A roll moves whatever is at the live name aside, a link included, and starts a fresh
-    /// file: the link's target is never written to.
     #[cfg(unix)]
     #[test]
     fn test_a_symlink_planted_before_a_roll_is_moved_aside_not_followed() {
@@ -732,7 +704,6 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"after\n");
     }
 
-    /// A named pipe at the log path must not hang the daemon: with no reader the open fails.
     #[cfg(unix)]
     #[test]
     fn test_a_named_pipe_at_the_log_path_is_refused_without_blocking() {
@@ -765,7 +736,6 @@ mod tests {
         assert!(LogFile::open(PathBuf::from("/dev/null"), None).is_err());
     }
 
-    /// A hard link removed after the open leaves one link: only the pathname check catches it.
     #[cfg(unix)]
     #[test]
     fn test_a_hard_link_removed_after_the_open_is_refused() {
@@ -780,7 +750,6 @@ mod tests {
         assert!(confirm_named(&file, &log).is_err());
     }
 
-    /// A different file at the path after the open is refused.
     #[cfg(unix)]
     #[test]
     fn test_a_path_swapped_after_the_open_is_refused() {
@@ -811,7 +780,6 @@ mod tests {
         assert!(confirm_named(&file, &log).is_ok());
     }
 
-    /// A deleted log file is reopened on the next write, not written to unlinked.
     #[cfg(unix)]
     #[test]
     fn test_a_log_file_deleted_while_open_is_reopened_on_the_next_write() {
@@ -826,7 +794,6 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"second\n");
     }
 
-    /// A symlink at the log path after a delete is refused, and its target is untouched.
     #[cfg(unix)]
     #[test]
     fn test_a_log_path_replaced_by_a_symlink_while_open_is_refused_and_not_followed() {
