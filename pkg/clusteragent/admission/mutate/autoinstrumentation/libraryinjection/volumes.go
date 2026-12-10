@@ -8,7 +8,12 @@
 package libraryinjection
 
 import (
+	"slices"
+
 	corev1 "k8s.io/api/core/v1"
+
+	mutatecommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 // Volume and mount path constants shared across injection providers.
@@ -77,5 +82,29 @@ func addEtcLdSoPreloadVolumeAndMounts(patcher *PodPatcher) corev1.VolumeMount {
 	return corev1.VolumeMount{
 		Name:      EtcVolumeName,
 		MountPath: etcMountPath,
+	}
+}
+
+// DropConflictingLdSoPreloadMounts removes our /etc/ld.so.preload mount from containers where
+// another volume is mounted on the same path, e.g. by another vendor's injection webhook.
+// The API server rejects pods with duplicate mount paths. Without our mount, the injector is
+// still loaded through LD_PRELOAD.
+func DropConflictingLdSoPreloadMounts(pod *corev1.Pod) {
+	for i := range pod.Spec.Containers {
+		ctr := &pod.Spec.Containers[i]
+		hasForeignMount := slices.ContainsFunc(ctr.VolumeMounts, func(m corev1.VolumeMount) bool {
+			return m.MountPath == ldSoPreloadMountPath && m.Name != EtcVolumeName
+		})
+		if !hasForeignMount {
+			continue
+		}
+
+		count := len(ctr.VolumeMounts)
+		ctr.VolumeMounts = slices.DeleteFunc(ctr.VolumeMounts, func(m corev1.VolumeMount) bool {
+			return m.MountPath == ldSoPreloadMountPath && m.Name == EtcVolumeName
+		})
+		if len(ctr.VolumeMounts) < count {
+			log.Infof("Another volume is mounted on %s in container %q of pod %s, removing ours and relying on LD_PRELOAD", ldSoPreloadMountPath, ctr.Name, mutatecommon.PodString(pod))
+		}
 	}
 }
