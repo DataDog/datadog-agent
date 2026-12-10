@@ -4,6 +4,7 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "process",
     srcs = [
+        "listener_events.go",
         "process_collector.go",
         "process_collector_nop.go",
         "stub.go",
@@ -37,6 +38,7 @@ go_library(
             "//pkg/system-probe/config/types",
             "//pkg/trace/traceutil/normalize",
             "//pkg/util/log",
+            "//pkg/version",
             "@com_github_benbjohnson_clock//:clock",
             "@org_uber_go_fx//:fx",
         ],
@@ -81,6 +83,7 @@ go_library(
             "//pkg/system-probe/config/types",
             "//pkg/trace/traceutil/normalize",
             "//pkg/util/log",
+            "//pkg/version",
             "@com_github_benbjohnson_clock//:clock",
             "@org_uber_go_fx//:fx",
         ],
@@ -112,6 +115,7 @@ go_library(
 dd_agent_go_test(
     name = "process_test",
     srcs = [
+        "listener_events_test.go",
         "process_collector_test.go",
         "process_service_collector_test.go",
     ],

@@ -1680,6 +1680,18 @@ properties:
           fargate: false
           linux: true
           other: false
+      listener_events:
+        node_type: section
+        type: object
+        properties:
+          enabled:
+            node_type: setting
+            type: boolean
+            default: false
+            description: |-
+              Report the TCP listening ports of newly discovered processes as process-listener
+              telemetry through the local trace-agent. The first collection after Agent startup
+              covers every running process.
       service_collection_batch_size:
         node_type: setting
         type: integer

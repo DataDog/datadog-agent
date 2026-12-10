@@ -94,6 +94,7 @@ type collector struct {
 	ignoredPids                             core.PidSet
 	pidHeartbeats                           map[int32]time.Time
 	knownInjectionStatusPids                core.PidSet // Track PIDs whose injection status we've already reported (but have no service data yet)
+	listenerReporter                        *listenerReporter
 	metricDiscoveredServices                telemetry.Gauge
 }
 
@@ -145,6 +146,7 @@ func newProcessCollector(id string, catalog workloadmeta.AgentType, clock clock.
 		pidHeartbeats:                           make(map[int32]time.Time),
 		knownInjectionStatusPids:                make(core.PidSet),
 		metricDiscoveredServices:                discoveredServicesGauge,
+		listenerReporter:                        newListenerReporter(config, systemProbeConfig),
 	}
 }
 
@@ -274,6 +276,7 @@ func (c *collector) Start(ctx context.Context, store workloadmeta.Component) err
 
 	if serviceDiscoveryEnabled {
 		serviceCollectionInterval := c.getServiceCollectionInterval()
+		go c.listenerReporter.run(ctx)
 
 		if useCachedServiceCollection {
 			log.Debug("Starting cached service collection (process data collection enabled)")
@@ -730,6 +733,7 @@ func (c *collector) updateServices(ctx context.Context, alivePids core.PidSet, p
 	for i, service := range resp.Services {
 		pidsToService[int32(service.PID)] = &resp.Services[i]
 	}
+	c.listenerReporter.report(successfulNewPids, pidsToService, procs, c.clock.Now())
 
 	injectedPids := make(core.PidSet)
 	for _, pid := range resp.InjectedPIDs {
