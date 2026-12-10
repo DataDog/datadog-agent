@@ -1,5 +1,5 @@
 # Keep Gazelle's native fixture targets on the applications' own module graph.
-# gazelle:resolve go github.com/DataDog/dd-trace-go/contrib/net/http/v2 @dyninst_com_github_datadog_dd_trace_go_contrib_net_http_v2//:v2
+# gazelle:resolve go github.com/DataDog/dd-trace-go/contrib/net/http/v2 @dyninst_com_github_datadog_dd_trace_go_contrib_net_http_v2//:http
 # gazelle:resolve go github.com/DataDog/dd-trace-go/v2/ddtrace/tracer @dyninst_com_github_datadog_dd_trace_go_v2//ddtrace/tracer
 # gazelle:resolve go gopkg.in/DataDog/dd-trace-go.v1/contrib/net/http @dyninst_in_gopkg_datadog_dd_trace_go_v1//contrib/net/http
 # gazelle:resolve go gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer @dyninst_in_gopkg_datadog_dd_trace_go_v1//ddtrace/tracer
