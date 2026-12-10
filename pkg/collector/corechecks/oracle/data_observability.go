@@ -310,6 +310,11 @@ func isDataObservabilityQueryFailure(err error) bool {
 		code = goOraErr.ErrCode
 	case errors.As(err, &godrorErr):
 		code = godrorErr.Code()
+		if code == 12161 {
+			// ODPI-C marks a partial read as a call timeout with DPI-1067.
+			timeout, ok := godrorErr.(interface{ Message() string })
+			return ok && strings.HasPrefix(timeout.Message(), "DPI-1067:")
+		}
 	}
 	// Cursor exhaustion, a canceled statement and an OCI call timeout end this monitor's execution.
 	return code == 1000 || code == 1013 || code == 3156

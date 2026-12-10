@@ -503,6 +503,17 @@ func (e dataObservabilityTestOracleError) Error() string {
 	return fmt.Sprintf("ORA-%05d", e.Code())
 }
 
+type dataObservabilityTestOCIError struct {
+	dataObservabilityTestOracleError
+	message string
+}
+
+func (e dataObservabilityTestOCIError) Message() string { return e.message }
+
+func (e dataObservabilityTestOCIError) Error() string {
+	return e.dataObservabilityTestOracleError.Error() + ": " + e.message
+}
+
 func expectDataObservabilityConnection(mock sqlmock.Sqlmock, container string) {
 	mock.ExpectPing()
 	mock.ExpectQuery(regexp.QuoteMeta(dataObservabilityCurrentContainerQuery)).
@@ -819,8 +830,15 @@ func TestDataObservabilityQueryErrorCompletesAndContinues(t *testing.T) {
 }
 
 func TestDataObservabilityOracleQueryFailureReplacesSessionAndContinues(t *testing.T) {
-	for _, code := range []int{1000, 1013, 3156} {
-		for _, failure := range []error{network.NewOracleError(code), dataObservabilityTestOracleError(code)} {
+	for _, code := range []int{1000, 1013, 3156, 12161} {
+		failures := []error{network.NewOracleError(code), dataObservabilityTestOracleError(code)}
+		if code == 12161 {
+			failures = []error{dataObservabilityTestOCIError{
+				dataObservabilityTestOracleError: dataObservabilityTestOracleError(code),
+				message:                          "DPI-1067: call timeout of 1000 ms exceeded with ORA-12161",
+			}}
+		}
+		for _, failure := range failures {
 			t.Run(fmt.Sprintf("%T/%d", failure, code), func(t *testing.T) {
 				queries := []config.DataObservabilityQuery{
 					dataObservabilityTestQuery("orcl.SALES", "SELECT 1 FROM dual"),
@@ -871,6 +889,10 @@ func TestDataObservabilityConnectionFailureRetriesUnfinishedQueries(t *testing.T
 			{"godror fetch 03113", "fetch", fmt.Errorf("Next: %w", dataObservabilityTestOracleError(3113))},
 			{"godror fetch 03114", "fetch", fmt.Errorf("Next: %w", dataObservabilityTestOracleError(3114))},
 			{"godror fetch 03135", "fetch", fmt.Errorf("Next: %w", dataObservabilityTestOracleError(3135))},
+			{"godror fetch 12161", "fetch", fmt.Errorf("Next: %w", dataObservabilityTestOCIError{
+				dataObservabilityTestOracleError: 12161,
+				message:                          "TNS:internal error: partial data received",
+			})},
 			{"go-ora container 03113", "container", network.NewOracleError(3113)},
 			{"go-ora container 03114", "container", network.NewOracleError(3114)},
 			{"go-ora container 03135", "container", network.NewOracleError(3135)},
