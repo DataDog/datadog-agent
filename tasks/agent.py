@@ -55,33 +55,14 @@ BIN_PATH = os.path.join(BIN_DIR, "agent")
 AGENT_TAG = "datadog/agent:master"
 RC_X509_INSTALL_TARGET = "@libdd_rc_source//:install_rc_x509_ffi_build_files"
 # The (target_platform, Arch.bazel_cpu) pairs that libdd-rc's native library
-# is built for, and the Bazel platform of each cross-compiling installer. Keep
-# in sync with _PLATFORMS in deps/libdd_rc/install.bzl.
+# is built for.
 RC_X509_INSTALL_PLATFORMS = {
-    ("linux", "arm64"): "linux_arm64",
-    ("linux", "x86_64"): "linux_x86_64",
-    ("darwin", "arm64"): "macos_arm64",
-    ("darwin", "x86_64"): "macos_x86_64",
-    ("win32", "x86_64"): "windows_x86_64",
+    ("linux", "arm64"),
+    ("linux", "x86_64"),
+    ("darwin", "arm64"),
+    ("darwin", "x86_64"),
+    ("win32", "x86_64"),
 }
-
-
-def rc_x509_install_target(target_platform, arch):
-    """Return the install target that stages the rc-x509 build inputs for the target.
-
-    Like ebpf_install_target: native builds use the plain installer, and cross
-    builds pick the installer for the target, since --platforms would build the
-    installer for the target too, and it could not run here.
-    """
-    platform = RC_X509_INSTALL_PLATFORMS.get((target_platform, arch.bazel_cpu))
-    if platform is None:
-        raise Exit(
-            f"the rc-x509 client isn't available for {target_platform}/{arch.name}",
-            code=1,
-        )
-    if target_platform == sys.platform and not arch.is_cross_compiling():
-        return RC_X509_INSTALL_TARGET
-    return f"{RC_X509_INSTALL_TARGET}_{platform}"
 
 
 def needs_rc_x509_build_files(flavor, target_platform, arch, enable_bazel):
@@ -99,10 +80,18 @@ def needs_rc_x509_build_files(flavor, target_platform, arch, enable_bazel):
 
 
 def install_rc_x509_build_files(embedded_path, target_platform, arch):
-    """Install the rc-x509 header and static library into embedded_path's include/ and lib/."""
-    # Resolve the target first, so an unsupported target fails before staging anything.
-    target = rc_x509_install_target(target_platform, arch)
-    bazel("run", target, "--", f"--destdir={embedded_path}")
+    """Install the rc-x509 header and static library into embedded_path's include/ and lib/.
+
+    The installer builds the library for the host, so a cross-compiled Agent
+    fails here, before anything is staged, rather than linking the wrong one.
+    """
+    if target_platform != sys.platform or arch.is_cross_compiling():
+        raise Exit(
+            f"the rc-x509 client's native library is only built for the host; "
+            f"build the {target_platform}/{arch.name} Agent on that platform",
+            code=1,
+        )
+    bazel("run", RC_X509_INSTALL_TARGET, "--", f"--destdir={embedded_path}")
 
 
 @task

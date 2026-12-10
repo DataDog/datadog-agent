@@ -1,5 +1,4 @@
 load("@//compliance/rules:purl.bzl", "purl_for_generic")
-load("@//deps/libdd_rc:install.bzl", "rc_x509_ffi_pkg_install")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@protobuf//bazel:proto_library.bzl", "proto_library")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
@@ -146,9 +145,7 @@ rust_static_library(
 )
 
 # The header and static library that `dda inv agent.build` installs into the
-# Agent's embedded directory for the Go build: install_rc_x509_ffi_build_files
-# for native builds, and install_rc_x509_ffi_build_files_<platform> when
-# cross-compiling (see tasks/agent.py's rc_x509_install_target).
+# Agent's embedded directory for the Go build, built for the host.
 pkg_files(
     name = "rc_x509_ffi_header_file",
     srcs = ["include/libdd_rc.h"],
@@ -164,11 +161,19 @@ pkg_install(
     visibility = ["//visibility:public"],
 )
 
-rc_x509_ffi_pkg_install(
-    name = "install_rc_x509_ffi_build_files",
-    headers = ":rc_x509_ffi_header_file",
+pkg_files(
+    name = "rc_x509_ffi_library_file",
     # AWS-LC is built into librc_x509_ffi.a.
-    library = ":rc_x509_ffi",
+    srcs = [":rc_x509_ffi"],
+    prefix = "lib",
+)
+
+pkg_install(
+    name = "install_rc_x509_ffi_build_files",
+    srcs = [
+        ":rc_x509_ffi_header_file",
+        ":rc_x509_ffi_library_file",
+    ],
     visibility = ["//visibility:public"],
 )
 
