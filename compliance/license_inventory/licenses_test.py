@@ -167,7 +167,9 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(licenses.classify("GPL-3.0-or-later WITH Bison-exception-2.2"), licenses.PERMISSIVE)
         self.assertEqual(licenses.classify("GPL-2.0-or-later WITH Bison-exception-1.24"), licenses.PERMISSIVE)
         self.assertFalse(licenses.is_copyleft("GPL-3.0-or-later WITH Bison-exception-2.2"))
-        self.assertEqual(licenses.classify("GPL-2.0-or-later WITH Autoconf-exception-generic"), licenses.STRONG_COPYLEFT)
+        self.assertEqual(
+            licenses.classify("GPL-2.0-or-later WITH Autoconf-exception-generic"), licenses.STRONG_COPYLEFT
+        )
 
 
 class FileNameTest(unittest.TestCase):

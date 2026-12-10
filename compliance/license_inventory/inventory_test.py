@@ -6,10 +6,10 @@ import os
 import tempfile
 import unittest
 
+from src.main.protobuf import analysis_v2_pb2, build_pb2
+
 from compliance.license_inventory import graph as graph_lib
 from compliance.license_inventory import inventory
-from src.main.protobuf import analysis_v2_pb2
-from src.main.protobuf import build_pb2
 
 GPL_NOTICE = "/* under the terms of the GNU General Public License as published by\n * the Free Software Foundation; either version 2 of the License, or\n * (at your option) any later version. */\n"
 MIT_TEXT = "Permission is hereby granted, free of charge, to any person obtaining a copy\n"

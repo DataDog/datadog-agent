@@ -2,9 +2,9 @@
 
 import unittest
 
+from src.main.protobuf import analysis_v2_pb2, build_pb2
+
 from compliance.license_inventory import graph as graph_lib
-from src.main.protobuf import analysis_v2_pb2
-from src.main.protobuf import build_pb2
 
 TARGET = 1
 EXEC = 2
@@ -99,7 +99,9 @@ class ExecAttributeTest(unittest.TestCase):
         result.result.results[-1].target.rule.attribute.add(
             name="malloc", type=build_pb2.Attribute.LABEL, string_value="@x//:malloc", explicitly_specified=False
         )
-        result.rule("//pkg:b", rule_class="cc_binary", attrs={"malloc": ["@x//:m.c"]}, deps=[("@x//:m.c", 0)]).src("@x//:m.c")
+        result.rule("//pkg:b", rule_class="cc_binary", attrs={"malloc": ["@x//:m.c"]}, deps=[("@x//:m.c", 0)]).src(
+            "@x//:m.c"
+        )
         _, files = result.graph().reachable(["//pkg:b"])
         self.assertEqual(files, {"//pkg:b": {"@x//:m.c"}})
 
@@ -107,7 +109,11 @@ class ExecAttributeTest(unittest.TestCase):
         # Kept for output run without --notool_deps.
         graph = (
             _Result()
-            .rule("//pkg:bin", attrs={"deps": ["@x//:lib"], "tools": ["@x//:tool"]}, deps=[("@x//:lib", TARGET), ("@x//:tool", EXEC)])
+            .rule(
+                "//pkg:bin",
+                attrs={"deps": ["@x//:lib"], "tools": ["@x//:tool"]},
+                deps=[("@x//:lib", TARGET), ("@x//:tool", EXEC)],
+            )
             .rule("@x//:lib", deps=[("@x//:lib.c", 0)])
             .rule("@x//:tool", config=EXEC, deps=[("@x//:tool.c", 0)])
             .src("@x//:lib.c")

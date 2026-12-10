@@ -17,8 +17,7 @@ are dropped. A file in an attribute never seen naming a tool dependency is kept.
 
 import collections
 
-from src.main.protobuf import analysis_v2_pb2
-from src.main.protobuf import build_pb2
+from src.main.protobuf import analysis_v2_pb2, build_pb2
 
 # Flags run_cquery passes so that the output has what this module reads.
 CQUERY_FLAGS = ["--output=proto", "--transitions=lite", "--notool_deps", "--noimplicit_deps"]

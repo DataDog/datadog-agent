@@ -32,10 +32,22 @@ proto_library(
 
 py_proto_library(
     name = "analysis_v2_py_pb2",
+    # Building protoc from source fails with the Windows MinGW toolchain, and the
+    # tools that read these protos run on Linux and macOS.
+    target_compatible_with = select({
+        "@platforms//os:windows": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
     deps = [":analysis_v2_proto"],
 )
 
 py_proto_library(
     name = "build_py_pb2",
+    # Building protoc from source fails with the Windows MinGW toolchain, and the
+    # tools that read these protos run on Linux and macOS.
+    target_compatible_with = select({
+        "@platforms//os:windows": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
     deps = [":build_proto"],
 )

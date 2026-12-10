@@ -36,8 +36,7 @@ import subprocess
 import sys
 
 from compliance.license_inventory import graph as graph_lib
-from compliance.license_inventory import licenses
-from compliance.license_inventory import report_html
+from compliance.license_inventory import licenses, report_html
 
 NOASSERTION = "NOASSERTION"
 LICENSE_SEPARATOR = ", "
@@ -73,7 +72,9 @@ class LicenseFileIndex:
             names = sorted(os.listdir(directory))
         except OSError:
             return [], []
-        candidates = [n for n in names if licenses.is_license_file_name(n) and os.path.isfile(os.path.join(directory, n))]
+        candidates = [
+            n for n in names if licenses.is_license_file_name(n) and os.path.isfile(os.path.join(directory, n))
+        ]
         # LICENSE or COPYING governs the directory. Suffixed files (LICENSE-BUILDTOOLS,
         # COPYING.GPLv2) cover parts of it, so they count only when there is no primary file.
         primary = [n for n in candidates if licenses.is_primary_license_file_name(n)]
@@ -178,7 +179,9 @@ def report_rows(edges, units):
     flagged = {}
     for name, unit in units.items():
         groups = license_groups(unit)
-        copyleft = {k: f for k, f in groups.items() if _category(k[0]) in (licenses.STRONG_COPYLEFT, licenses.WEAK_COPYLEFT)}
+        copyleft = {
+            k: f for k, f in groups.items() if _category(k[0]) in (licenses.STRONG_COPYLEFT, licenses.WEAK_COPYLEFT)
+        }
         if copyleft:
             flagged[name] = (groups, copyleft)
     includers = graph_lib.lowest_internal_includers(edges, flagged)
@@ -295,7 +298,9 @@ def render_markdown(roots, units, rows, unscanned):
         if not cat_rows:
             out.append("None found.\n")
             continue
-        out.append("| external target | licenses found | files | evidence | lowest in-repo target |\n|---|---|---|---|---|")
+        out.append(
+            "| external target | licenses found | files | evidence | lowest in-repo target |\n|---|---|---|---|---|"
+        )
         for r in cat_rows:
             out.append(
                 "| `%s` | %s | %s | %s | `%s` |"

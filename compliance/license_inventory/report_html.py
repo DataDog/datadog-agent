@@ -179,7 +179,7 @@ def render(roots, units, rows, unscanned, generated):
         ("Weak copyleft targets", len(targets_by_cat[licenses.WEAK_COPYLEFT]), "weak"),
         ("Unscanned binary targets", len(unscanned), ""),
     ):
-        out.append('<div class="stat %s"><dt>%s</dt><dd>%s</dd></div>' % (cls, _e(label), "{:,}".format(value)))
+        out.append('<div class="stat %s"><dt>%s</dt><dd>%s</dd></div>' % (cls, _e(label), f"{value:,}"))
     out.append("</dl>")
 
     out.append(
@@ -198,7 +198,9 @@ def render(roots, units, rows, unscanned, generated):
             out.append('<p class="empty">None found.</p></section>')
             continue
         out.append('<div class="table-wrap"><table id="t-%s"><thead><tr>' % slug)
-        out.append("<th>External target</th><th>Licenses found</th><th>Files</th><th>Evidence</th><th>Lowest in-repo targets</th>")
+        out.append(
+            "<th>External target</th><th>Licenses found</th><th>Files</th><th>Evidence</th><th>Lowest in-repo targets</th>"
+        )
         out.append("</tr></thead><tbody>")
         for (target, expr, files, evidence), includers in groups.items():
             out.append(
