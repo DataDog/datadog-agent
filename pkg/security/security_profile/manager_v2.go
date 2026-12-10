@@ -123,8 +123,8 @@ var insertionErrorOutcomes = []string{insertionErrorKept, insertionErrorUnattrib
 // (source, event_type) pair.
 type perEventTypeMetrics struct {
 	tags            []string
-	eventsReceived  *atomic.Uint64
 	eventsImmediate *atomic.Uint64
+	eventsDelayed   *atomic.Uint64
 	eventsDropped   *atomic.Uint64
 }
 
@@ -444,8 +444,8 @@ func (m *ManagerV2) initEventMetrics() {
 		for _, et := range eventTypes {
 			m.eventMetrics[src][et] = &perEventTypeMetrics{
 				tags:            []string{"source:" + string(sourceName), "event_type:" + et.String()},
-				eventsReceived:  atomic.NewUint64(0),
 				eventsImmediate: atomic.NewUint64(0),
+				eventsDelayed:   atomic.NewUint64(0),
 				eventsDropped:   atomic.NewUint64(0),
 			}
 		}
@@ -929,10 +929,6 @@ func (m *ManagerV2) ProcessEvent(event *model.Event) {
 	source := event.FieldHandlers.ResolveSource(event, &event.BaseEvent)
 	em := m.eventMetricsFor(source, model.EventType(event.Type))
 
-	if em != nil {
-		em.eventsReceived.Inc()
-	}
-
 	m.DrainPendingEvents()
 
 	// Try to resolve tags for this workload
@@ -946,6 +942,9 @@ func (m *ManagerV2) ProcessEvent(event *model.Event) {
 		}
 		m.processEventWithResolvedTags(event)
 	} else {
+		if em != nil {
+			em.eventsDelayed.Inc()
+		}
 		created := m.queueEventForTagResolution(event, em)
 		if created {
 			if workloadTags, err := m.resolvers.TagsResolver.ResolveWithErr(workloadID); isWorkloadTagsResolved(workloadTags, err) {
@@ -1562,13 +1561,15 @@ func (m *ManagerV2) SendStats() error {
 	// Per-(source, event_type) event counters.
 	for src := range m.eventMetrics {
 		for _, em := range m.eventMetrics[src] {
-			if value := em.eventsReceived.Swap(0); value > 0 {
-				if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2EventsReceived, int64(value), em.tags, 1.0); err != nil {
+			if value := em.eventsImmediate.Swap(0); value > 0 {
+				tags := append(em.tags[:len(em.tags):len(em.tags)], "resolution:immediate")
+				if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2EventsReceived, int64(value), tags, 1.0); err != nil {
 					return err
 				}
 			}
-			if value := em.eventsImmediate.Swap(0); value > 0 {
-				if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2EventsImmediate, int64(value), em.tags, 1.0); err != nil {
+			if value := em.eventsDelayed.Swap(0); value > 0 {
+				tags := append(em.tags[:len(em.tags):len(em.tags)], "resolution:delayed")
+				if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2EventsReceived, int64(value), tags, 1.0); err != nil {
 					return err
 				}
 			}

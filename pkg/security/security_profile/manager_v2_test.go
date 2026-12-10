@@ -2823,3 +2823,40 @@ func TestManagerV2_SendStats_eventsDroppedReasons(t *testing.T) {
 		"reason:cgroup_expired":                               2,
 	}, got)
 }
+
+func TestManagerV2_SendStats_eventsReceivedResolution(t *testing.T) {
+	m, _ := newTestManagerV2WithLocalStorage(t)
+	recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
+	m.statsdClient = recorder
+	m.config = &config.Config{
+		RuntimeSecurity: &config.RuntimeSecurityConfig{
+			SecurityProfileV2EventTypes: []model.EventType{model.FileOpenEventType},
+		},
+	}
+	m.queueSize = atomic.NewUint64(0)
+	m.pendingProfiles = atomic.NewUint64(0)
+	m.sampleRefreshReceived = atomic.NewUint64(0)
+	m.sampleRefreshHits = atomic.NewUint64(0)
+	m.sampleRefreshMisses = atomic.NewUint64(0)
+	m.tagResolutionEventsDropped = atomic.NewUint64(0)
+	m.tagResolutionCgroupsExpired = atomic.NewUint64(0)
+	m.tagResolutionCappedCgroup = atomic.NewUint64(0)
+	m.tagResolutionCappedTotal = atomic.NewUint64(0)
+	m.evictionRuns = atomic.NewUint64(0)
+	m.initEventMetrics()
+
+	em := m.eventMetrics[metricSourceRuntime][model.FileOpenEventType]
+	em.eventsImmediate.Add(3)
+	em.eventsDelayed.Add(2)
+
+	require.NoError(t, m.SendStats())
+
+	got := map[string]float64{}
+	for i, tags := range recorder.tags[metrics.MetricSecurityProfileV2EventsReceived] {
+		got[strings.Join(tags, ",")] = recorder.values[metrics.MetricSecurityProfileV2EventsReceived][i]
+	}
+	assert.Equal(t, map[string]float64{
+		"source:runtime,event_type:open,resolution:immediate": 3,
+		"source:runtime,event_type:open,resolution:delayed":   2,
+	}, got)
+}

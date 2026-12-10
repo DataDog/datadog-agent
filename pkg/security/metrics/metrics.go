@@ -606,12 +606,8 @@ var (
 	// Event Processing metrics
 
 	// MetricSecurityProfileV2EventsReceived is the name of the metric used to report events received by ProcessEvent (after filters)
-	// Tags: source (runtime, replay or related), event_type
+	// Tags: source (runtime, replay or related), event_type, resolution (immediate or delayed)
 	MetricSecurityProfileV2EventsReceived = newRuntimeMetric(".security_profile_v2.events.received")
-
-	// MetricSecurityProfileV2EventsImmediate is the name of the metric used to report events processed immediately (tags already resolved)
-	// Tags: source (runtime, replay or related), event_type
-	MetricSecurityProfileV2EventsImmediate = newRuntimeMetric(".security_profile_v2.events.immediate")
 
 	// MetricSecurityProfileV2InsertionErrors is the name of the metric used to report events that carry
 	// an error and activity-tree insertion failures that are not routine filtering rejections
