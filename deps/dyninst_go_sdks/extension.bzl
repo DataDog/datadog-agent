@@ -1,8 +1,7 @@
 """Derive the dyninst fixture matrix and named, pinned Go toolchains from one manifest."""
 
-load("@rules_go//go/private:go_mod.bzl", "version_from_go_work")  # buildifier: disable=bzl-visibility
 load("@rules_go//go/private:sdk.bzl", "fetch_sdks_by_version", "go_download_sdk_rule")  # buildifier: disable=bzl-visibility
-load(":toolchains.bzl", "parse_toolchains", "select_toolchains", "supports_agent")
+load(":toolchains.bzl", "parse_toolchains", "select_toolchains")
 
 _MANIFEST = Label("//pkg/dyninst/testprogs:toolchains.json")
 _HOST_PLATFORMS = ["linux_amd64", "linux_arm64", "darwin_amd64", "darwin_arm64"]
@@ -16,8 +15,7 @@ exports_files(["toolchains.json"])
     for version in rctx.attr.versions:
         key = version.replace(".", "_")
         sdk_name = "dyninst_" + key
-        toolchains.append("struct(version = {version}, key = {key}, sdk_name = {sdk_name}, agent_compatible = {agent_compatible})".format(
-            agent_compatible = supports_agent(version, rctx.attr.agent_go_version),
+        toolchains.append("struct(version = {version}, key = {key}, sdk_name = {sdk_name})".format(
             version = repr(version),
             key = repr(key),
             sdk_name = repr(sdk_name),
@@ -56,7 +54,6 @@ exports_files(["toolchains.json"])
 _matrix_repo = repository_rule(
     implementation = _matrix_repo_impl,
     attrs = {
-        "agent_go_version": attr.string(mandatory = True),
         "manifest": attr.string(mandatory = True),
         "versions": attr.string_list(mandatory = True),
     },
@@ -91,12 +88,7 @@ def _dyninst_go_sdks_impl(mctx):
                 sdks = sdks,
                 version = version.removeprefix("go"),
             )
-    _matrix_repo(
-        name = "dyninst_go_sdks",
-        agent_go_version = version_from_go_work(mctx, Label("//:go.work")),
-        manifest = manifest,
-        versions = versions,
-    )
+    _matrix_repo(name = "dyninst_go_sdks", manifest = manifest, versions = versions)
     return mctx.extension_metadata(
         root_module_direct_deps = ["dyninst_go_sdks"],
         root_module_direct_dev_deps = [],

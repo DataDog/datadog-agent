@@ -48,7 +48,7 @@ func TestDurationThreshold(t *testing.T) {
 	dyninsttest.SkipIfKernelNotSupported(t)
 	t.Parallel()
 
-	cfgs := testprogs.MustGetCommonConfigs(t, "drop_tester")
+	cfgs := testprogs.MustGetCommonConfigs(t)
 	var cfg testprogs.Config
 	var found bool
 	for _, c := range cfgs {

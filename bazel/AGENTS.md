@@ -227,9 +227,6 @@ use_repo(go_deps, "com_github_some_dep", ...)
 
 - Extensions are **lazy**: they only run when a repo they generate is actually needed. Force evaluation with `bazel mod
   deps`.
-- A `go_deps` usage accepts only one `from_file` tag. To share the Agent's libraries, register the module in
-  `modules.yml` and `go.work` rather than adding another `from_file` or copying its Gazelle settings. A separate
-  compiler matrix does not require a separate dependency graph, but each SDK must still support the libraries it builds.
 - Isolated `go_deps` extensions do not inherit the main extension's Gazelle defaults. Set `gazelle:proto disable`
   on fixture dependency graphs too, so they compile the dependencies' checked-in protobuf code rather than
   regenerating potentially incompatible APIs.

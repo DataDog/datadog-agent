@@ -9,8 +9,8 @@ go_library(
     tags = ["manual"],
     visibility = ["//visibility:private"],
     deps = [
-        "@com_github_datadog_dd_trace_go_contrib_net_http_v2//:http",
-        "@com_github_datadog_dd_trace_go_v2//ddtrace/tracer",
+        "@dyninst_com_github_datadog_dd_trace_go_contrib_net_http_v2//:http",
+        "@dyninst_com_github_datadog_dd_trace_go_v2//ddtrace/tracer",
     ],
 )
 

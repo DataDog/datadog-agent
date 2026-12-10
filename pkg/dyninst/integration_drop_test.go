@@ -53,7 +53,7 @@ func TestDropNotifications(t *testing.T) {
 	dyninsttest.SkipIfKernelNotSupported(t)
 	t.Parallel()
 
-	cfgs := testprogs.MustGetCommonConfigs(t, "drop_tester")
+	cfgs := testprogs.MustGetCommonConfigs(t)
 	// Pick a config matching the host architecture. The drop_tester binary
 	// is compiled separately per GOARCH; a cross-arch pick would fail with
 	// "exec format error" on KMT runners.

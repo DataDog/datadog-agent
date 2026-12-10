@@ -156,9 +156,9 @@
         "enabled": false
       },
       {
-        "description": "The dyninst rc_tester_v1 fixture needs the last dd-trace-go v1 release that is not a v2 wrapper",
+        "description": "Test programs built with the oldest supported Go toolchain (tasks/system_probe.py) pin compatible dd-trace-go versions",
         "matchManagers": ["gomod"],
-        "matchDepNames": ["gopkg.in/DataDog/dd-trace-go.v1"],
+        "matchFileNames": ["pkg/dyninst/testprogs/**"],
         "enabled": false
       },
       {

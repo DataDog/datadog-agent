@@ -30,8 +30,6 @@ import (
 )
 
 const (
-	// goVersionAny selects the first compiler available for the requested fixture.
-	goVersionAny = ""
 	// goVersionHmap is the Go major version that uses hmap implementation.
 	goVersionHmap = "go1.23"
 	// goVersionSwissMap is the Go major version that uses swiss map implementation.
@@ -252,7 +250,7 @@ var cases = []testCase{
 func generateIrForProbes(
 	t testing.TB, progName string, goVersion string, probeNames ...string,
 ) *ir.Program {
-	cfgs := testprogs.MustGetCommonConfigs(t, progName)
+	cfgs := testprogs.MustGetCommonConfigs(t)
 	cfgIdx := slices.IndexFunc(cfgs, func(c testprogs.Config) bool {
 		return strings.HasPrefix(c.GOTOOLCHAIN, goVersion)
 	})

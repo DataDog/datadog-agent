@@ -139,7 +139,7 @@ func TestMakeMetricUpdateOp(t *testing.T) {
 // TestGenerateMetricProbeHandlers checks the shape of the event handlers that
 // the compiler generates for metric probes.
 func TestGenerateMetricProbeHandlers(t *testing.T) {
-	cfg := testprogs.MustGetCommonConfigs(t, "simple")[0]
+	cfg := testprogs.MustGetCommonConfigs(t)[0]
 	bin := testprogs.MustGetBinary(t, "simple", cfg)
 	obj, err := object.OpenElfFileWithDwarf(bin)
 	require.NoError(t, err)

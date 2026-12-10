@@ -35,6 +35,7 @@ func TestIRGenAllProbes(t *testing.T) {
 		t.Skip("skipping in short mode")
 	}
 	programs := testprogs.MustGetPrograms(t)
+	cfgs := testprogs.MustGetCommonConfigs(t)
 	sem := dyninsttest.MakeSemaphore()
 
 	// Find objcopy for each architecture.
@@ -67,7 +68,7 @@ func TestIRGenAllProbes(t *testing.T) {
 			if pkg == "sample" && os.Getenv("IRGEN_SKIP_ALL_PROBES_SAMPLE") == "1" {
 				t.Skip("IRGEN_SKIP_ALL_PROBES_SAMPLE=1: exhaustive sample IR generation disabled for this environment")
 			}
-			for _, cfg := range testprogs.MustGetCommonConfigs(t, pkg) {
+			for _, cfg := range cfgs {
 				t.Run(cfg.String(), func(t *testing.T) {
 					t.Parallel()
 					bin := testprogs.MustGetBinary(t, pkg, cfg)
@@ -223,9 +224,10 @@ func verifyIR(t *testing.T, p *ir.Program) {
 // symbols in a binary. This exercises the DWARF line reader code paths,
 // including the workaround for functions without line info.
 func BenchmarkIRGenAllSymbols(b *testing.B) {
+	cfgs := testprogs.MustGetCommonConfigs(b)
 	for _, pkg := range []string{"simple", "sample"} {
 		b.Run(pkg, func(b *testing.B) {
-			for _, cfg := range testprogs.MustGetCommonConfigs(b, pkg) {
+			for _, cfg := range cfgs {
 				b.Run(cfg.String(), func(b *testing.B) {
 					binPath := testprogs.MustGetBinary(b, pkg, cfg)
 					probes := buildAllSymDBProbes(b, binPath)

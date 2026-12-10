@@ -28,7 +28,7 @@ import (
 
 func TestCircuitBreaker(t *testing.T) {
 	dyninsttest.SkipIfKernelNotSupported(t)
-	cfgs := testprogs.MustGetCommonConfigs(t, "busyloop")
+	cfgs := testprogs.MustGetCommonConfigs(t)
 	for _, cfg := range cfgs {
 		t.Run(cfg.String(), func(t *testing.T) {
 			if cfg.GOARCH != runtime.GOARCH {
