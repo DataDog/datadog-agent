@@ -21,33 +21,33 @@ import (
 )
 
 func TestProviderExpectedTags(t *testing.T) {
+	m := configmock.New(t)
+	clock := clock.NewMock()
+	fakeTagger := taggerfxmock.SetupFakeTagger(t)
+
+	oldStartTime := pkgconfigsetup.StartTime
+	then := clock.Now()
+	pkgconfigsetup.StartTime = then
+	defer func() {
+		pkgconfigsetup.StartTime = oldStartTime
+	}()
+
+	tags := []string{"tag1:value1", "tag2", "tag3"}
+	m.SetInTest("tags", tags)
+	defer m.SetInTest("tags", nil)
+
+	m.SetInTest("logs_config.tagger_warmup_duration", 2)
+
+	expectedTagsDuration := 5 * time.Second
+	m.SetInTest("logs_config.expected_tags_duration", "5s")
+	defer m.SetInTest("logs_config.expected_tags_duration", 0)
+
+	p := newProviderWithClock(types.NewEntityID(types.ContainerID, "foo"), clock, fakeTagger)
+	pp := p.(*provider)
+
+	var tt []string
 	synctest.Test(t, func(t *testing.T) {
-		m := configmock.New(t)
-		clock := clock.NewMock()
-		fakeTagger := taggerfxmock.SetupFakeTagger(t)
-
-		oldStartTime := pkgconfigsetup.StartTime
-		then := clock.Now()
-		pkgconfigsetup.StartTime = then
-		defer func() {
-			pkgconfigsetup.StartTime = oldStartTime
-		}()
-
-		tags := []string{"tag1:value1", "tag2", "tag3"}
-		m.SetInTest("tags", tags)
-		defer m.SetInTest("tags", nil)
-
-		m.SetInTest("logs_config.tagger_warmup_duration", 2)
-
-		expectedTagsDuration := 5 * time.Second
-		m.SetInTest("logs_config.expected_tags_duration", "5s")
-		defer m.SetInTest("logs_config.expected_tags_duration", 0)
-
-		p := newProviderWithClock(types.NewEntityID(types.ContainerID, "foo"), clock, fakeTagger)
-		pp := p.(*provider)
-
-		var tt []string
-		// GetTags blocks for two (mock) seconds, so do it in a goroutine
+		// this will block for two (mock) seconds, so do it in a goroutine
 		tagsChan := make(chan []string)
 		go func() {
 			tagsChan <- pp.GetTags()
@@ -57,7 +57,7 @@ func TestProviderExpectedTags(t *testing.T) {
 		// Just before the warmup duration elapses, GetTags must still be asleep.
 		clock.Add(1999 * time.Millisecond)
 		select {
-		case <-tagsChan:
+		case tt = <-tagsChan:
 			t.Fatal("tags arrived before warmup duration elapsed!")
 		default:
 		}
@@ -65,15 +65,15 @@ func TestProviderExpectedTags(t *testing.T) {
 		// Once the warmup duration elapses, GetTags unblocks.
 		clock.Add(1 * time.Millisecond)
 		tt = <-tagsChan
-
-		sort.Strings(tags)
-		sort.Strings(tt)
-		require.Equal(t, tags, tt)
-
-		// let the deadline expire
-		clock.Add(expectedTagsDuration)
-
-		// tags are now empty
-		require.Empty(t, pp.GetTags())
 	})
+
+	sort.Strings(tags)
+	sort.Strings(tt)
+	require.Equal(t, tags, tt)
+
+	// let the deadline expire
+	clock.Add(expectedTagsDuration)
+
+	// tags are now empty
+	require.Empty(t, pp.GetTags())
 }
