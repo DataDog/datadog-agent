@@ -174,32 +174,10 @@ impl YamlConfigLoader {
     pub fn from_env() -> Self {
         Self { dir: config_dir() }
     }
-}
 
-impl ConfigLoader for YamlConfigLoader {
-    fn source(&self) -> &str {
-        "yaml"
-    }
-
-    fn location(&self) -> String {
-        self.dir.display().to_string()
-    }
-
-    fn load(&self) -> LoadedCatalog {
-        self.try_load().unwrap_or_else(|e| {
-            if crate::stop::is_stop_refusal(&e) {
-                debug!(
-                    "stop requested while reading config directory {}",
-                    self.dir.display()
-                );
-            } else {
-                warn!("cannot read config directory {}: {e:#}", self.dir.display());
-            }
-            LoadedCatalog::default()
-        })
-    }
-
-    fn try_load(&self) -> Result<LoadedCatalog> {
+    /// `transient_is_fatal` makes a timed-out, refused or lease-held read fail the scan instead of
+    /// becoming an invalid entry, so a reload keeps the current catalog.
+    fn scan(&self, transient_is_fatal: bool) -> Result<LoadedCatalog> {
         let entries = match read_config_dir(&self.dir) {
             Ok(entries) => entries,
             Err(e)
@@ -214,7 +192,12 @@ impl ConfigLoader for YamlConfigLoader {
             }
             Err(e) => return Err(e),
         };
-        let catalog = load_configs_from_entries(&self.dir, entries.into_iter(), parse_config)?;
+        let catalog = load_configs_from_entries(
+            &self.dir,
+            entries.into_iter(),
+            parse_config,
+            transient_is_fatal,
+        )?;
         info!(
             "loaded {} process config(s) ({} invalid) from {}",
             catalog.processes.len(),
@@ -222,6 +205,34 @@ impl ConfigLoader for YamlConfigLoader {
             self.dir.display()
         );
         Ok(catalog)
+    }
+}
+
+impl ConfigLoader for YamlConfigLoader {
+    fn source(&self) -> &str {
+        "yaml"
+    }
+
+    fn location(&self) -> String {
+        self.dir.display().to_string()
+    }
+
+    fn load(&self) -> LoadedCatalog {
+        self.scan(false).unwrap_or_else(|e| {
+            if crate::stop::is_stop_refusal(&e) {
+                debug!(
+                    "stop requested while reading config directory {}",
+                    self.dir.display()
+                );
+            } else {
+                warn!("cannot read config directory {}: {e:#}", self.dir.display());
+            }
+            LoadedCatalog::default()
+        })
+    }
+
+    fn try_load(&self) -> Result<LoadedCatalog> {
+        self.scan(true)
     }
 }
 
@@ -386,7 +397,7 @@ pub fn config_dir() -> PathBuf {
 /// Files that fail to parse are logged and returned as invalid catalog entries.
 pub fn load_configs(dir: &Path) -> Result<LoadedCatalog> {
     let entries = read_config_dir(dir)?;
-    load_configs_from_entries(dir, entries.into_iter(), parse_config)
+    load_configs_from_entries(dir, entries.into_iter(), parse_config, false)
 }
 
 /// Opens `dir` and lists its entries. Only the open can fail with a missing directory: an error
@@ -405,7 +416,37 @@ fn read_config_dir(dir: &Path) -> Result<Vec<std::io::Result<PathBuf>>> {
     .with_context(|| format!("failed to read config directory: {}", dir.display()))
 }
 
-fn load_configs_from_entries<I, P>(dir: &Path, entries: I, parse: P) -> Result<LoadedCatalog>
+#[derive(Debug)]
+struct BoundedCallError(io::Error);
+
+impl std::fmt::Display for BoundedCallError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for BoundedCallError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
+/// A read failure that may clear on its own: any [`crate::stop::bounded`] infrastructure failure
+/// (timeout, admission refusal, spawn failure, or reader ended) or a `WouldBlock` from a lease
+/// held by another process. A file that is not a regular file or does not parse stays an invalid
+/// entry.
+fn is_transient_read_error(err: &anyhow::Error) -> bool {
+    err.chain()
+        .any(|cause| cause.downcast_ref::<BoundedCallError>().is_some())
+        || crate::stop::io_kinds(err).any(|k| k == ErrorKind::WouldBlock)
+}
+
+fn load_configs_from_entries<I, P>(
+    dir: &Path,
+    entries: I,
+    parse: P,
+    transient_is_fatal: bool,
+) -> Result<LoadedCatalog>
 where
     I: Iterator<Item = std::io::Result<PathBuf>>,
     P: Fn(&Path) -> Result<ProcessConfig>,
@@ -452,6 +493,7 @@ where
         }
         match parsed {
             Ok(config) => processes.push(ProcessDefinition { name, config }),
+            Err(e) if transient_is_fatal && is_transient_read_error(&e) => return Err(e),
             Err(e) => {
                 let error = truncate_config_error(&format!("{e:#}"), STORED_CONFIG_ERROR_MAX_CHARS);
                 warn!("[{name}] skipping config: {error}");
@@ -504,9 +546,10 @@ fn parse_config(path: &Path) -> Result<ProcessConfig> {
 
 fn read_config_file(path: &Path) -> Result<String> {
     let owned = path.to_path_buf();
-    crate::stop::bounded(path, move || read_regular_file(&owned))
-        .and_then(|result| result)
-        .with_context(|| format!("reading {}", path.display()))
+    let result = crate::stop::bounded(path, move || read_regular_file(&owned))
+        .map_err(BoundedCallError)
+        .with_context(|| format!("reading {}", path.display()))?;
+    result.with_context(|| format!("reading {}", path.display()))
 }
 
 fn not_regular_file() -> io::Error {
@@ -649,9 +692,10 @@ mod tests {
             dir: dir.path().to_path_buf(),
         };
 
-        // Each check consumes one count: the directory listing, the file read, then the stop check
-        // after the read. The stop is seen by that last check, so the read itself succeeds.
-        let _stop = crate::stop::testing::stop_after(2);
+        // Each check consumes one count: the directory listing, the pre-read check, the bounded
+        // file read, then the stop check after the read. The stop is seen by that last check, so
+        // the read itself succeeds.
+        let _stop = crate::stop::testing::stop_after(3);
         let err = loader
             .try_load()
             .err()
@@ -691,6 +735,23 @@ mod tests {
             "{}",
             catalog.invalid[0].error
         );
+    }
+
+    #[test]
+    fn a_stalled_config_file_fails_a_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocked = dir.path().join("blocked.yaml");
+        fs::write(&blocked, "command: /usr/bin/true\n").unwrap();
+        let _stall = crate::stop::testing::stall(&blocked);
+        fs::write(dir.path().join("good.yaml"), "command: /usr/bin/true\n").unwrap();
+
+        let err = YamlConfigLoader {
+            dir: dir.path().to_path_buf(),
+        }
+        .try_load()
+        .err()
+        .expect("a timed-out read must fail the reload, not mark the config invalid");
+        assert!(format!("{err:#}").contains("no result within"), "{err:#}");
     }
 
     #[test]
@@ -770,10 +831,15 @@ mod tests {
         let parse_calls = std::cell::Cell::new(0);
 
         let _stop = crate::stop::testing::force_stop();
-        let err = load_configs_from_entries(dir.path(), entries, |path| {
-            parse_calls.set(parse_calls.get() + 1);
-            parse_config(path)
-        })
+        let err = load_configs_from_entries(
+            dir.path(),
+            entries,
+            |path| {
+                parse_calls.set(parse_calls.get() + 1);
+                parse_config(path)
+            },
+            false,
+        )
         .err()
         .expect("a stop before the read must refuse the load");
 
@@ -1177,7 +1243,7 @@ condition_path_exists: /usr/bin/sleep
             Ok(valid),
             Err(std::io::Error::other("simulated readdir failure")),
         ];
-        let err = load_configs_from_entries(dir.path(), entries.into_iter(), parse_config)
+        let err = load_configs_from_entries(dir.path(), entries.into_iter(), parse_config, false)
             .err()
             .expect(
                 "a directory entry read error must fail the load, not return a partial catalog",
@@ -1195,7 +1261,8 @@ condition_path_exists: /usr/bin/sleep
             ErrorKind::NotFound,
             "entry vanished during the scan",
         ))];
-        let Err(err) = load_configs_from_entries(dir.path(), entries.into_iter(), parse_config)
+        let Err(err) =
+            load_configs_from_entries(dir.path(), entries.into_iter(), parse_config, false)
         else {
             panic!(
                 "an entry that vanishes mid-scan must fail the load, not read as an empty catalog"
