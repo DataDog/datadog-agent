@@ -170,6 +170,8 @@ single_version_override(
         "//bazel/patches:rules_go-test2json-output.patch",
         # https://github.com/bazel-contrib/rules_go/pull/4695
         "//bazel/patches:rules_go-stamped-vcs-buildinfo.patch",
+        "//bazel/patches:rules_go-aix-platforms-constraint.patch",
+        "//bazel/patches:rules_go-aix-crt0.patch",
         # Local only: loads //bazel/go_tags:transition.bzl from the main repository.
         "//bazel/patches:rules_go-project-library-tags.patch",
         # Microsoft Go stdlib FIPS tags (requirefips, ms_skipfipscheck) are not in upstream Go.
@@ -529,6 +531,26 @@ msvc_toolchain.toolchain_set(
 )
 use_repo(msvc_toolchain, "msvc_toolchains")
 
+aix_toolchain = use_repo_rule("//bazel/toolchains/aix:toolchain.bzl", "aix_toolchain")
+
+aix_toolchain(
+    name = "aix_toolchain_aarch64",
+    build_file = "//bazel/toolchains/aix:toolchain.BUILD.bazel",
+    compiler_sha256 = "53174c7e837fd2b98a14c38706dafb9f32adfbc46908bd86abafb3cd58527707",
+    compiler_url = "https://mass-read.us1.ddbuild.io/internal/artifact/datadog-agent-buildimages/aix/toolchain/main/5b6f0f3a27cdee06fcb352e8740426cf5747b9098ab5819f80bc78f2e1b9a3d7/aarch64/powerpc-ibm-aix7.3.0.0-gcc.tar.xz",
+    sysroot_sha256 = "1f10cc19c5f83fd769561dbcda94c46004c8a715db3a28a6c8027ac4f15bca32",
+    sysroot_url = "https://mass-read.us1.ddbuild.io/internal/artifact/datadog-agent-buildimages/aix/toolchain/main/5b6f0f3a27cdee06fcb352e8740426cf5747b9098ab5819f80bc78f2e1b9a3d7/aarch64/powerpc-ibm-aix7.3.0.0-sysroot.tar.xz",
+)
+
+aix_toolchain(
+    name = "aix_toolchain_x86_64",
+    build_file = "//bazel/toolchains/aix:toolchain.BUILD.bazel",
+    compiler_sha256 = "9282038b639165f3cb2791a30d3fdc424a19d48b2180645dd6955a9d296a5455",
+    compiler_url = "https://mass-read.us1.ddbuild.io/internal/artifact/datadog-agent-buildimages/aix/toolchain/main/5b6f0f3a27cdee06fcb352e8740426cf5747b9098ab5819f80bc78f2e1b9a3d7/x86_64/powerpc-ibm-aix7.3.0.0-gcc.tar.xz",
+    sysroot_sha256 = "b4cb2aa1e121842005cf5101166e019312bfa984402b63711d74623d1be790d4",
+    sysroot_url = "https://mass-read.us1.ddbuild.io/internal/artifact/datadog-agent-buildimages/aix/toolchain/main/5b6f0f3a27cdee06fcb352e8740426cf5747b9098ab5819f80bc78f2e1b9a3d7/x86_64/powerpc-ibm-aix7.3.0.0-sysroot.tar.xz",
+)
+
 # TODO{agent-build}: Find a way to register platform-specific toolchains dynamically
 register_toolchains(
     "@gcc_toolchain_x86_64//:cc_toolchain",
@@ -536,6 +558,7 @@ register_toolchains(
     "@gcc_toolchain_armv7//:cc_toolchain",
     "@winlibs_mingw64//:mingw_cc_toolchain",
     "@msvc_toolchains//:all",
+    "//bazel/toolchains/aix:all",
     "@llvm_toolchains//:all",  # last to avoid taking precedence over GCC toolchains
 )
 

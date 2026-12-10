@@ -28,6 +28,7 @@ load("@with_cfg.bzl", "with_cfg")
 load("//bazel/rules/variables:variables.bzl", "compute_version_variables", "standard_to_url_safe")
 load(
     "//tasks:build_tags.bzl",
+    "AIX_EXCLUDED_TAGS",
     "COMMON_TAGS",
     "DARWIN_EXCLUDED_TAGS",
     "FIPS_TAGS",
@@ -105,6 +106,7 @@ def dd_agent_go_binary(
 
     gotags = gotags or set()
     kwargs["gotags"] = select({
+        "@platforms//os:aix": sorted((COMMON_TAGS | gotags) - LINUX_ONLY_TAGS - AIX_EXCLUDED_TAGS),
         "@platforms//os:macos": sorted((COMMON_TAGS | gotags) - LINUX_ONLY_TAGS - DARWIN_EXCLUDED_TAGS),
         "//packages/agent:linux_fips": sorted(COMMON_TAGS | gotags | FIPS_TAGS),
         "//packages/agent:windows_x86_64_fips": sorted((COMMON_TAGS | gotags | FIPS_TAGS) - LINUX_ONLY_TAGS - WINDOWS_EXCLUDED_TAGS),
@@ -124,6 +126,9 @@ def dd_agent_go_binary(
             # read-only text segment, making ld.so segfault at startup on writing DT_DEBUG there: NixOS/patchelf#146,
             # #152, #446 and #674, partly addressed by 0.19.3's #672 and the still unmerged #623.
             "//packages/agent:linux_fips": ["-r", "$(EMBEDDED_LIB_DIRS)"],  # where msgo dlopens OpenSSL from
+            "//conditions:default": [],
+        }) + select({
+            "@platforms//os:aix": ["-w"],
             "//conditions:default": [],
         }),
         toolchains = kwargs.pop("toolchains", []) + [
