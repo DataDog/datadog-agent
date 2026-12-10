@@ -13,35 +13,41 @@ import (
 	"strings"
 )
 
-// OutputFormatJSON is the manifest outputFormat for scripts that print one JSON document.
+// OutputFormatJSON is the manifest outputFormat for scripts that print one JSON object.
 const OutputFormatJSON = "json"
 
-// ParseOutput parses stdout as exactly one JSON document. Numbers are kept as
-// json.Number. Errors never include stdout content, which may contain secrets.
-func ParseOutput(stdout string) (any, error) {
+// ParseOutput parses stdout as exactly one JSON object. A decoder is used instead of
+// json.Unmarshal to keep numbers as json.Number. Errors never include stdout content,
+// which may contain secrets, so json errors (which quote the input) are not wrapped.
+func ParseOutput(stdout string) (map[string]any, error) {
 	decoder := json.NewDecoder(strings.NewReader(stdout))
 	decoder.UseNumber()
 	var result any
 	if err := decoder.Decode(&result); err != nil {
-		return nil, describeOutputDecodeError(err)
+		return nil, outputError(describeDecodeError(err))
 	}
 	if err := decoder.Decode(new(json.RawMessage)); !errors.Is(err, io.EOF) {
-		return nil, errors.New("authored-script output must contain exactly one JSON document: found data after the JSON document")
+		return nil, outputError("found data after the JSON document")
 	}
-	return result, nil
+	object, ok := result.(map[string]any)
+	if !ok {
+		return nil, outputError("expected a JSON object")
+	}
+	return object, nil
 }
 
-// describeOutputDecodeError avoids json.SyntaxError messages, which quote the input.
-func describeOutputDecodeError(err error) error {
+func outputError(reason string) error {
+	return fmt.Errorf("error parsing managed script output: %s", reason)
+}
+
+func describeDecodeError(err error) string {
 	var syntaxErr *json.SyntaxError
 	switch {
 	case errors.Is(err, io.EOF):
-		return errors.New("authored-script output is empty: expected a JSON document on stdout")
-	case errors.Is(err, io.ErrUnexpectedEOF):
-		return errors.New("authored-script output is not valid JSON: unexpected end of output")
+		return "output is empty"
 	case errors.As(err, &syntaxErr):
-		return fmt.Errorf("authored-script output is not valid JSON: syntax error at byte offset %d", syntaxErr.Offset)
+		return fmt.Sprintf("invalid JSON at byte offset %d", syntaxErr.Offset)
 	default:
-		return errors.New("authored-script output is not valid JSON")
+		return "invalid JSON"
 	}
 }

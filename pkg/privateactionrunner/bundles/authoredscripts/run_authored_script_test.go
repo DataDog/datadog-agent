@@ -12,10 +12,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -361,18 +359,11 @@ func TestRunAuthoredScriptStructuredOutput(t *testing.T) {
 		`{"service":{"state":"running"},"bytes":9007199254740993}`)
 
 	require.NoError(t, err)
-	require.IsType(t, &RunAuthoredScriptStructuredOutputs{}, output)
-	structured := output.(*RunAuthoredScriptStructuredOutputs)
-	assert.Equal(t, 0, structured.ExitCode)
-	assert.Empty(t, structured.Stderr)
+	// The script's object is the whole output, and large integers keep their exact digits.
 	encoded, err := json.Marshal(output)
 	require.NoError(t, err)
-	var fields map[string]json.RawMessage
-	require.NoError(t, json.Unmarshal(encoded, &fields))
-	assert.ElementsMatch(t, []string{"result", "exitCode", "stderr", "durationMillis"}, slices.Collect(maps.Keys(fields)))
-	// Large integers keep their exact digits.
-	assert.JSONEq(t, `{"service":{"state":"running"},"bytes":9007199254740993}`, string(fields["result"]))
-	assert.Contains(t, string(fields["result"]), "9007199254740993")
+	assert.JSONEq(t, `{"service":{"state":"running"},"bytes":9007199254740993}`, string(encoded))
+	assert.Contains(t, string(encoded), "9007199254740993")
 }
 
 func TestRunAuthoredScriptStructuredOutputNonZeroExitStillFailsTask(t *testing.T) {
@@ -382,7 +373,7 @@ func TestRunAuthoredScriptStructuredOutputNonZeroExitStillFailsTask(t *testing.T
 	require.Error(t, err)
 	assert.Nil(t, output)
 	assert.Contains(t, err.Error(), "exit code 3")
-	assert.NotContains(t, err.Error(), "not valid JSON")
+	assert.NotContains(t, err.Error(), "error parsing managed script output")
 }
 
 func TestRunAuthoredScriptStructuredOutputFailures(t *testing.T) {
@@ -392,8 +383,9 @@ func TestRunAuthoredScriptStructuredOutputFailures(t *testing.T) {
 		stdout    string
 		errSubstr string
 	}{
-		{name: "not JSON", stdout: secret, errSubstr: "not valid JSON"},
-		{name: "trailing data", stdout: `{"service":{"state":"running"}} ` + secret, errSubstr: "exactly one JSON document"},
+		{name: "not JSON", stdout: secret, errSubstr: "invalid JSON"},
+		{name: "trailing data", stdout: `{"service":{"state":"running"}} ` + secret, errSubstr: "found data after the JSON document"},
+		{name: "not an object", stdout: `["` + secret + `"]`, errSubstr: "expected a JSON object"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

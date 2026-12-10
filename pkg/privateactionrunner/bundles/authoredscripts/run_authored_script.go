@@ -50,15 +50,6 @@ type RunAuthoredScriptOutputs struct {
 	DurationMillis int    `json:"durationMillis"`
 }
 
-// RunAuthoredScriptStructuredOutputs replaces RunAuthoredScriptOutputs when the
-// package manifest declares outputFormat "json".
-type RunAuthoredScriptStructuredOutputs struct {
-	Result         any    `json:"result"`
-	ExitCode       int    `json:"exitCode"`
-	Stderr         string `json:"stderr"`
-	DurationMillis int    `json:"durationMillis"`
-}
-
 func (h *RunAuthoredScriptHandler) Run(
 	ctx context.Context,
 	task *types.Task,
@@ -148,25 +139,16 @@ func (h *RunAuthoredScriptHandler) run(ctx context.Context, task *types.Task, au
 		return nil, err
 	}
 
-	durationMillis := int(result.Duration.Milliseconds())
+	// With outputFormat "json" the script's JSON object is the action output, as for other actions.
 	if scriptPackage.Manifest.OutputFormat == authoredscriptssupport.OutputFormatJSON {
 		audit.Stage = "output_parsing"
-		parsed, err := authoredscriptssupport.ParseOutput(result.Stdout)
-		if err != nil {
-			return nil, err
-		}
-		return &RunAuthoredScriptStructuredOutputs{
-			Result:         parsed,
-			ExitCode:       result.ExitCode,
-			Stderr:         result.Stderr,
-			DurationMillis: durationMillis,
-		}, nil
+		return authoredscriptssupport.ParseOutput(result.Stdout)
 	}
 
 	return &RunAuthoredScriptOutputs{
 		ExitCode:       result.ExitCode,
 		Stdout:         result.Stdout,
 		Stderr:         result.Stderr,
-		DurationMillis: durationMillis,
+		DurationMillis: int(result.Duration.Milliseconds()),
 	}, nil
 }

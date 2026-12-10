@@ -26,18 +26,11 @@ func TestParseOutput_Valid(t *testing.T) {
 	}, result)
 }
 
-func TestParseOutput_NonObject(t *testing.T) {
-	result, err := ParseOutput(`["a", "b"]`)
-
-	require.NoError(t, err)
-	assert.Equal(t, []any{"a", "b"}, result)
-}
-
 func TestParseOutput_KeepsLargeIntegerPrecision(t *testing.T) {
 	result, err := ParseOutput(`{"pid":9007199254740993}`)
 
 	require.NoError(t, err)
-	assert.Equal(t, json.Number("9007199254740993"), result.(map[string]any)["pid"])
+	assert.Equal(t, json.Number("9007199254740993"), result["pid"])
 	encoded, err := json.Marshal(result)
 	require.NoError(t, err)
 	assert.Contains(t, string(encoded), `"pid":9007199254740993`)
@@ -50,10 +43,12 @@ func TestParseOutput_Errors(t *testing.T) {
 		errSubstr string
 	}{
 		{name: "empty", stdout: "  \n", errSubstr: "output is empty"},
-		{name: "not JSON", stdout: outputSecret, errSubstr: "not valid JSON: syntax error at byte offset"},
-		{name: "truncated", stdout: `{"service":"` + outputSecret, errSubstr: "unexpected end of output"},
-		{name: "trailing data", stdout: `{"service":"x"} ` + outputSecret, errSubstr: "exactly one JSON document"},
-		{name: "second document", stdout: `{"service":"x"}{"service":"` + outputSecret + `"}`, errSubstr: "exactly one JSON document"},
+		{name: "not JSON", stdout: outputSecret, errSubstr: "invalid JSON at byte offset"},
+		{name: "truncated", stdout: `{"service":"` + outputSecret, errSubstr: "invalid JSON"},
+		{name: "trailing data", stdout: `{"service":"x"} ` + outputSecret, errSubstr: "found data after the JSON document"},
+		{name: "second document", stdout: `{"service":"x"}{"service":"` + outputSecret + `"}`, errSubstr: "found data after the JSON document"},
+		{name: "array", stdout: `["` + outputSecret + `"]`, errSubstr: "expected a JSON object"},
+		{name: "string", stdout: `"` + outputSecret + `"`, errSubstr: "expected a JSON object"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -61,7 +56,7 @@ func TestParseOutput_Errors(t *testing.T) {
 
 			require.Error(t, err)
 			assert.Nil(t, result)
-			assert.Contains(t, err.Error(), tt.errSubstr)
+			assert.Contains(t, err.Error(), "error parsing managed script output: "+tt.errSubstr)
 			assert.NotContains(t, err.Error(), outputSecret)
 		})
 	}
