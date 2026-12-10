@@ -194,11 +194,13 @@ func startLocalFakeintakeContainer(t *testing.T, remoteConfig bool) uint32 {
 
 	portOut, err := exec.Command("docker", "port", localFakeintakeContainer, "80/tcp").CombinedOutput()
 	require.NoError(t, err, "resolving the fakeintake port")
-	portStr := strings.TrimSpace(string(portOut))
-	idx := strings.LastIndex(portStr, ":")
-	require.NotEqual(t, -1, idx, "unexpected `docker port` output: %q", portStr)
-	port, err := strconv.ParseUint(portStr[idx+1:], 10, 32)
-	require.NoError(t, err, "parsing fakeintake port from %q", portStr)
+	// one line per address family ("0.0.0.0:32769", "[::]:32769"), all carrying the same port
+	fields := strings.Fields(string(portOut))
+	require.NotEmpty(t, fields, "unexpected `docker port` output: %q", portOut)
+	_, portStr, err := net.SplitHostPort(fields[len(fields)-1])
+	require.NoError(t, err, "unexpected `docker port` output: %q", portOut)
+	port, err := strconv.ParseUint(portStr, 10, 32)
+	require.NoError(t, err, "parsing fakeintake port from %q", portOut)
 	return uint32(port)
 }
 
