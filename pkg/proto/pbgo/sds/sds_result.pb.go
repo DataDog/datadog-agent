@@ -115,7 +115,7 @@ func (x SdsResultPayload_ScanMetadata_ScanTaskMetadata_Status) Number() protoref
 
 // Deprecated: Use SdsResultPayload_ScanMetadata_ScanTaskMetadata_Status.Descriptor instead.
 func (SdsResultPayload_ScanMetadata_ScanTaskMetadata_Status) EnumDescriptor() ([]byte, []int) {
-	return file_datadog_sds_sds_result_proto_rawDescGZIP(), []int{3, 9, 0, 0}
+	return file_datadog_sds_sds_result_proto_rawDescGZIP(), []int{3, 11, 0, 0}
 }
 
 type ScanStats struct {
@@ -694,6 +694,8 @@ type SdsResultPayload_ScanLocation struct {
 	//	*SdsResultPayload_ScanLocation_RdsTable
 	//	*SdsResultPayload_ScanLocation_SnowflakeTable
 	//	*SdsResultPayload_ScanLocation_PostgresTable
+	//	*SdsResultPayload_ScanLocation_DatabricksTable
+	//	*SdsResultPayload_ScanLocation_MysqlTable
 	ScanLocation  isSdsResultPayload_ScanLocation_ScanLocation `protobuf_oneof:"ScanLocation"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -823,6 +825,24 @@ func (x *SdsResultPayload_ScanLocation) GetPostgresTable() *SdsResultPayload_Pos
 	return nil
 }
 
+func (x *SdsResultPayload_ScanLocation) GetDatabricksTable() *SdsResultPayload_DatabricksTable {
+	if x != nil {
+		if x, ok := x.ScanLocation.(*SdsResultPayload_ScanLocation_DatabricksTable); ok {
+			return x.DatabricksTable
+		}
+	}
+	return nil
+}
+
+func (x *SdsResultPayload_ScanLocation) GetMysqlTable() *SdsResultPayload_MysqlTable {
+	if x != nil {
+		if x, ok := x.ScanLocation.(*SdsResultPayload_ScanLocation_MysqlTable); ok {
+			return x.MysqlTable
+		}
+	}
+	return nil
+}
+
 type isSdsResultPayload_ScanLocation_ScanLocationType interface {
 	isSdsResultPayload_ScanLocation_ScanLocationType()
 }
@@ -861,6 +881,14 @@ type SdsResultPayload_ScanLocation_PostgresTable struct {
 	PostgresTable *SdsResultPayload_PostgresTable `protobuf:"bytes,9,opt,name=postgresTable,proto3,oneof"`
 }
 
+type SdsResultPayload_ScanLocation_DatabricksTable struct {
+	DatabricksTable *SdsResultPayload_DatabricksTable `protobuf:"bytes,10,opt,name=databricksTable,proto3,oneof"`
+}
+
+type SdsResultPayload_ScanLocation_MysqlTable struct {
+	MysqlTable *SdsResultPayload_MysqlTable `protobuf:"bytes,11,opt,name=mysqlTable,proto3,oneof"`
+}
+
 func (*SdsResultPayload_ScanLocation_S3File) isSdsResultPayload_ScanLocation_ScanLocation() {}
 
 func (*SdsResultPayload_ScanLocation_RdsTable) isSdsResultPayload_ScanLocation_ScanLocation() {}
@@ -868,6 +896,11 @@ func (*SdsResultPayload_ScanLocation_RdsTable) isSdsResultPayload_ScanLocation_S
 func (*SdsResultPayload_ScanLocation_SnowflakeTable) isSdsResultPayload_ScanLocation_ScanLocation() {}
 
 func (*SdsResultPayload_ScanLocation_PostgresTable) isSdsResultPayload_ScanLocation_ScanLocation() {}
+
+func (*SdsResultPayload_ScanLocation_DatabricksTable) isSdsResultPayload_ScanLocation_ScanLocation() {
+}
+
+func (*SdsResultPayload_ScanLocation_MysqlTable) isSdsResultPayload_ScanLocation_ScanLocation() {}
 
 type SdsResultPayload_RdsTable struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
@@ -1069,6 +1102,116 @@ func (x *SdsResultPayload_SnowflakeTable) GetEntityId() string {
 	return ""
 }
 
+type SdsResultPayload_DatabricksTable struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Uses Data Observability naming: account_name is the Databricks metastore ID.
+	AccountName string `protobuf:"bytes,1,opt,name=account_name,json=accountName,proto3" json:"account_name,omitempty"`
+	// Uses Data Observability naming: database_name is the Databricks catalog name.
+	DatabaseName          string                                            `protobuf:"bytes,2,opt,name=database_name,json=databaseName,proto3" json:"database_name,omitempty"`
+	SchemaName            string                                            `protobuf:"bytes,3,opt,name=schema_name,json=schemaName,proto3" json:"schema_name,omitempty"`
+	TableName             string                                            `protobuf:"bytes,4,opt,name=table_name,json=tableName,proto3" json:"table_name,omitempty"`
+	LastModifiedTimestamp int64                                             `protobuf:"varint,5,opt,name=last_modified_timestamp,json=lastModifiedTimestamp,proto3" json:"last_modified_timestamp,omitempty"`
+	TableRowCount         *int64                                            `protobuf:"varint,6,opt,name=table_row_count,json=tableRowCount,proto3,oneof" json:"table_row_count,omitempty"`
+	ScannedRowCount       int64                                             `protobuf:"varint,7,opt,name=scanned_row_count,json=scannedRowCount,proto3" json:"scanned_row_count,omitempty"`
+	ScannedColumns        []*SdsResultPayload_DatabricksTable_ScannedColumn `protobuf:"bytes,8,rep,name=scanned_columns,json=scannedColumns,proto3" json:"scanned_columns,omitempty"`
+	EntityId              string                                            `protobuf:"bytes,9,opt,name=entity_id,json=entityId,proto3" json:"entity_id,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *SdsResultPayload_DatabricksTable) Reset() {
+	*x = SdsResultPayload_DatabricksTable{}
+	mi := &file_datadog_sds_sds_result_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SdsResultPayload_DatabricksTable) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SdsResultPayload_DatabricksTable) ProtoMessage() {}
+
+func (x *SdsResultPayload_DatabricksTable) ProtoReflect() protoreflect.Message {
+	mi := &file_datadog_sds_sds_result_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SdsResultPayload_DatabricksTable.ProtoReflect.Descriptor instead.
+func (*SdsResultPayload_DatabricksTable) Descriptor() ([]byte, []int) {
+	return file_datadog_sds_sds_result_proto_rawDescGZIP(), []int{3, 4}
+}
+
+func (x *SdsResultPayload_DatabricksTable) GetAccountName() string {
+	if x != nil {
+		return x.AccountName
+	}
+	return ""
+}
+
+func (x *SdsResultPayload_DatabricksTable) GetDatabaseName() string {
+	if x != nil {
+		return x.DatabaseName
+	}
+	return ""
+}
+
+func (x *SdsResultPayload_DatabricksTable) GetSchemaName() string {
+	if x != nil {
+		return x.SchemaName
+	}
+	return ""
+}
+
+func (x *SdsResultPayload_DatabricksTable) GetTableName() string {
+	if x != nil {
+		return x.TableName
+	}
+	return ""
+}
+
+func (x *SdsResultPayload_DatabricksTable) GetLastModifiedTimestamp() int64 {
+	if x != nil {
+		return x.LastModifiedTimestamp
+	}
+	return 0
+}
+
+func (x *SdsResultPayload_DatabricksTable) GetTableRowCount() int64 {
+	if x != nil && x.TableRowCount != nil {
+		return *x.TableRowCount
+	}
+	return 0
+}
+
+func (x *SdsResultPayload_DatabricksTable) GetScannedRowCount() int64 {
+	if x != nil {
+		return x.ScannedRowCount
+	}
+	return 0
+}
+
+func (x *SdsResultPayload_DatabricksTable) GetScannedColumns() []*SdsResultPayload_DatabricksTable_ScannedColumn {
+	if x != nil {
+		return x.ScannedColumns
+	}
+	return nil
+}
+
+func (x *SdsResultPayload_DatabricksTable) GetEntityId() string {
+	if x != nil {
+		return x.EntityId
+	}
+	return ""
+}
+
 type SdsResultPayload_PostgresTable struct {
 	state                protoimpl.MessageState                          `protogen:"open.v1"`
 	DatabaseClusterName  string                                          `protobuf:"bytes,1,opt,name=database_cluster_name,json=databaseClusterName,proto3" json:"database_cluster_name,omitempty"`
@@ -1086,7 +1229,7 @@ type SdsResultPayload_PostgresTable struct {
 
 func (x *SdsResultPayload_PostgresTable) Reset() {
 	*x = SdsResultPayload_PostgresTable{}
-	mi := &file_datadog_sds_sds_result_proto_msgTypes[12]
+	mi := &file_datadog_sds_sds_result_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1098,7 +1241,7 @@ func (x *SdsResultPayload_PostgresTable) String() string {
 func (*SdsResultPayload_PostgresTable) ProtoMessage() {}
 
 func (x *SdsResultPayload_PostgresTable) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_sds_sds_result_proto_msgTypes[12]
+	mi := &file_datadog_sds_sds_result_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1111,7 +1254,7 @@ func (x *SdsResultPayload_PostgresTable) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SdsResultPayload_PostgresTable.ProtoReflect.Descriptor instead.
 func (*SdsResultPayload_PostgresTable) Descriptor() ([]byte, []int) {
-	return file_datadog_sds_sds_result_proto_rawDescGZIP(), []int{3, 4}
+	return file_datadog_sds_sds_result_proto_rawDescGZIP(), []int{3, 5}
 }
 
 func (x *SdsResultPayload_PostgresTable) GetDatabaseClusterName() string {
@@ -1177,19 +1320,134 @@ func (x *SdsResultPayload_PostgresTable) GetScannedColumns() []*SdsResultPayload
 	return nil
 }
 
+type SdsResultPayload_MysqlTable struct {
+	state                protoimpl.MessageState                       `protogen:"open.v1"`
+	DatabaseClusterName  string                                       `protobuf:"bytes,1,opt,name=database_cluster_name,json=databaseClusterName,proto3" json:"database_cluster_name,omitempty"`
+	DatabaseInstanceName string                                       `protobuf:"bytes,2,opt,name=database_instance_name,json=databaseInstanceName,proto3" json:"database_instance_name,omitempty"`
+	DatabaseHostName     string                                       `protobuf:"bytes,3,opt,name=database_host_name,json=databaseHostName,proto3" json:"database_host_name,omitempty"`
+	DatabaseName         string                                       `protobuf:"bytes,4,opt,name=database_name,json=databaseName,proto3" json:"database_name,omitempty"`
+	TableName            string                                       `protobuf:"bytes,5,opt,name=table_name,json=tableName,proto3" json:"table_name,omitempty"`
+	TableRowCount        int64                                        `protobuf:"varint,6,opt,name=table_row_count,json=tableRowCount,proto3" json:"table_row_count,omitempty"`
+	ScannedRowCount      int64                                        `protobuf:"varint,7,opt,name=scanned_row_count,json=scannedRowCount,proto3" json:"scanned_row_count,omitempty"`
+	ScannedColumns       []*SdsResultPayload_MysqlTable_ScannedColumn `protobuf:"bytes,8,rep,name=scanned_columns,json=scannedColumns,proto3" json:"scanned_columns,omitempty"`
+	// Always equal to database_name: MySQL has no schema level.
+	SchemaName    string `protobuf:"bytes,9,opt,name=schema_name,json=schemaName,proto3" json:"schema_name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SdsResultPayload_MysqlTable) Reset() {
+	*x = SdsResultPayload_MysqlTable{}
+	mi := &file_datadog_sds_sds_result_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SdsResultPayload_MysqlTable) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SdsResultPayload_MysqlTable) ProtoMessage() {}
+
+func (x *SdsResultPayload_MysqlTable) ProtoReflect() protoreflect.Message {
+	mi := &file_datadog_sds_sds_result_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SdsResultPayload_MysqlTable.ProtoReflect.Descriptor instead.
+func (*SdsResultPayload_MysqlTable) Descriptor() ([]byte, []int) {
+	return file_datadog_sds_sds_result_proto_rawDescGZIP(), []int{3, 6}
+}
+
+func (x *SdsResultPayload_MysqlTable) GetDatabaseClusterName() string {
+	if x != nil {
+		return x.DatabaseClusterName
+	}
+	return ""
+}
+
+func (x *SdsResultPayload_MysqlTable) GetDatabaseInstanceName() string {
+	if x != nil {
+		return x.DatabaseInstanceName
+	}
+	return ""
+}
+
+func (x *SdsResultPayload_MysqlTable) GetDatabaseHostName() string {
+	if x != nil {
+		return x.DatabaseHostName
+	}
+	return ""
+}
+
+func (x *SdsResultPayload_MysqlTable) GetDatabaseName() string {
+	if x != nil {
+		return x.DatabaseName
+	}
+	return ""
+}
+
+func (x *SdsResultPayload_MysqlTable) GetTableName() string {
+	if x != nil {
+		return x.TableName
+	}
+	return ""
+}
+
+func (x *SdsResultPayload_MysqlTable) GetTableRowCount() int64 {
+	if x != nil {
+		return x.TableRowCount
+	}
+	return 0
+}
+
+func (x *SdsResultPayload_MysqlTable) GetScannedRowCount() int64 {
+	if x != nil {
+		return x.ScannedRowCount
+	}
+	return 0
+}
+
+func (x *SdsResultPayload_MysqlTable) GetScannedColumns() []*SdsResultPayload_MysqlTable_ScannedColumn {
+	if x != nil {
+		return x.ScannedColumns
+	}
+	return nil
+}
+
+func (x *SdsResultPayload_MysqlTable) GetSchemaName() string {
+	if x != nil {
+		return x.SchemaName
+	}
+	return ""
+}
+
 type SdsResultPayload_S3File struct {
 	state                   protoimpl.MessageState `protogen:"open.v1"`
 	Path                    string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	LastModifiedTimestamp   int64                  `protobuf:"varint,2,opt,name=last_modified_timestamp,json=lastModifiedTimestamp,proto3" json:"last_modified_timestamp,omitempty"`
 	CompressedSizeInBytes   int64                  `protobuf:"varint,3,opt,name=compressed_size_in_bytes,json=compressedSizeInBytes,proto3" json:"compressed_size_in_bytes,omitempty"`
 	UncompressedSizeInBytes int64                  `protobuf:"varint,4,opt,name=uncompressed_size_in_bytes,json=uncompressedSizeInBytes,proto3" json:"uncompressed_size_in_bytes,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// The file type detected by the scanner based on how it interprets and processes the file;
+	// it may differ from the filename extension. For example, a data.txt file containing JSON
+	// is reported as "json", while a plain-text data.txt file is reported as "text".
+	FileType *string `protobuf:"bytes,5,opt,name=file_type,json=fileType,proto3,oneof" json:"file_type,omitempty"`
+	// AWS account ID that owns the bucket. The bucket ARN does not contain it.
+	AccountId     *string `protobuf:"bytes,6,opt,name=account_id,json=accountId,proto3,oneof" json:"account_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SdsResultPayload_S3File) Reset() {
 	*x = SdsResultPayload_S3File{}
-	mi := &file_datadog_sds_sds_result_proto_msgTypes[13]
+	mi := &file_datadog_sds_sds_result_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1201,7 +1459,7 @@ func (x *SdsResultPayload_S3File) String() string {
 func (*SdsResultPayload_S3File) ProtoMessage() {}
 
 func (x *SdsResultPayload_S3File) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_sds_sds_result_proto_msgTypes[13]
+	mi := &file_datadog_sds_sds_result_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1214,7 +1472,7 @@ func (x *SdsResultPayload_S3File) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SdsResultPayload_S3File.ProtoReflect.Descriptor instead.
 func (*SdsResultPayload_S3File) Descriptor() ([]byte, []int) {
-	return file_datadog_sds_sds_result_proto_rawDescGZIP(), []int{3, 5}
+	return file_datadog_sds_sds_result_proto_rawDescGZIP(), []int{3, 7}
 }
 
 func (x *SdsResultPayload_S3File) GetPath() string {
@@ -1245,6 +1503,20 @@ func (x *SdsResultPayload_S3File) GetUncompressedSizeInBytes() int64 {
 	return 0
 }
 
+func (x *SdsResultPayload_S3File) GetFileType() string {
+	if x != nil && x.FileType != nil {
+		return *x.FileType
+	}
+	return ""
+}
+
+func (x *SdsResultPayload_S3File) GetAccountId() string {
+	if x != nil && x.AccountId != nil {
+		return *x.AccountId
+	}
+	return ""
+}
+
 type SdsResultPayload_RuleInfo struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -1258,7 +1530,7 @@ type SdsResultPayload_RuleInfo struct {
 
 func (x *SdsResultPayload_RuleInfo) Reset() {
 	*x = SdsResultPayload_RuleInfo{}
-	mi := &file_datadog_sds_sds_result_proto_msgTypes[14]
+	mi := &file_datadog_sds_sds_result_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1270,7 +1542,7 @@ func (x *SdsResultPayload_RuleInfo) String() string {
 func (*SdsResultPayload_RuleInfo) ProtoMessage() {}
 
 func (x *SdsResultPayload_RuleInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_sds_sds_result_proto_msgTypes[14]
+	mi := &file_datadog_sds_sds_result_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1283,7 +1555,7 @@ func (x *SdsResultPayload_RuleInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SdsResultPayload_RuleInfo.ProtoReflect.Descriptor instead.
 func (*SdsResultPayload_RuleInfo) Descriptor() ([]byte, []int) {
-	return file_datadog_sds_sds_result_proto_rawDescGZIP(), []int{3, 6}
+	return file_datadog_sds_sds_result_proto_rawDescGZIP(), []int{3, 8}
 }
 
 func (x *SdsResultPayload_RuleInfo) GetId() string {
@@ -1342,7 +1614,7 @@ type SdsResultPayload_ScanMatch struct {
 
 func (x *SdsResultPayload_ScanMatch) Reset() {
 	*x = SdsResultPayload_ScanMatch{}
-	mi := &file_datadog_sds_sds_result_proto_msgTypes[15]
+	mi := &file_datadog_sds_sds_result_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1354,7 +1626,7 @@ func (x *SdsResultPayload_ScanMatch) String() string {
 func (*SdsResultPayload_ScanMatch) ProtoMessage() {}
 
 func (x *SdsResultPayload_ScanMatch) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_sds_sds_result_proto_msgTypes[15]
+	mi := &file_datadog_sds_sds_result_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1367,7 +1639,7 @@ func (x *SdsResultPayload_ScanMatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SdsResultPayload_ScanMatch.ProtoReflect.Descriptor instead.
 func (*SdsResultPayload_ScanMatch) Descriptor() ([]byte, []int) {
-	return file_datadog_sds_sds_result_proto_rawDescGZIP(), []int{3, 7}
+	return file_datadog_sds_sds_result_proto_rawDescGZIP(), []int{3, 9}
 }
 
 func (x *SdsResultPayload_ScanMatch) GetRuleId() string {
@@ -1475,7 +1747,7 @@ type SdsResultPayload_TableMatch struct {
 
 func (x *SdsResultPayload_TableMatch) Reset() {
 	*x = SdsResultPayload_TableMatch{}
-	mi := &file_datadog_sds_sds_result_proto_msgTypes[16]
+	mi := &file_datadog_sds_sds_result_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1487,7 +1759,7 @@ func (x *SdsResultPayload_TableMatch) String() string {
 func (*SdsResultPayload_TableMatch) ProtoMessage() {}
 
 func (x *SdsResultPayload_TableMatch) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_sds_sds_result_proto_msgTypes[16]
+	mi := &file_datadog_sds_sds_result_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1500,7 +1772,7 @@ func (x *SdsResultPayload_TableMatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SdsResultPayload_TableMatch.ProtoReflect.Descriptor instead.
 func (*SdsResultPayload_TableMatch) Descriptor() ([]byte, []int) {
-	return file_datadog_sds_sds_result_proto_rawDescGZIP(), []int{3, 8}
+	return file_datadog_sds_sds_result_proto_rawDescGZIP(), []int{3, 10}
 }
 
 func (x *SdsResultPayload_TableMatch) GetRuleId() string {
@@ -1548,7 +1820,7 @@ type SdsResultPayload_ScanMetadata struct {
 
 func (x *SdsResultPayload_ScanMetadata) Reset() {
 	*x = SdsResultPayload_ScanMetadata{}
-	mi := &file_datadog_sds_sds_result_proto_msgTypes[17]
+	mi := &file_datadog_sds_sds_result_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1560,7 +1832,7 @@ func (x *SdsResultPayload_ScanMetadata) String() string {
 func (*SdsResultPayload_ScanMetadata) ProtoMessage() {}
 
 func (x *SdsResultPayload_ScanMetadata) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_sds_sds_result_proto_msgTypes[17]
+	mi := &file_datadog_sds_sds_result_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1573,7 +1845,7 @@ func (x *SdsResultPayload_ScanMetadata) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SdsResultPayload_ScanMetadata.ProtoReflect.Descriptor instead.
 func (*SdsResultPayload_ScanMetadata) Descriptor() ([]byte, []int) {
-	return file_datadog_sds_sds_result_proto_rawDescGZIP(), []int{3, 9}
+	return file_datadog_sds_sds_result_proto_rawDescGZIP(), []int{3, 11}
 }
 
 func (x *SdsResultPayload_ScanMetadata) GetScanTaskMetadata() *SdsResultPayload_ScanMetadata_ScanTaskMetadata {
@@ -1596,7 +1868,7 @@ type SdsResultPayload_ScanResult struct {
 
 func (x *SdsResultPayload_ScanResult) Reset() {
 	*x = SdsResultPayload_ScanResult{}
-	mi := &file_datadog_sds_sds_result_proto_msgTypes[18]
+	mi := &file_datadog_sds_sds_result_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1608,7 +1880,7 @@ func (x *SdsResultPayload_ScanResult) String() string {
 func (*SdsResultPayload_ScanResult) ProtoMessage() {}
 
 func (x *SdsResultPayload_ScanResult) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_sds_sds_result_proto_msgTypes[18]
+	mi := &file_datadog_sds_sds_result_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1621,7 +1893,7 @@ func (x *SdsResultPayload_ScanResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SdsResultPayload_ScanResult.ProtoReflect.Descriptor instead.
 func (*SdsResultPayload_ScanResult) Descriptor() ([]byte, []int) {
-	return file_datadog_sds_sds_result_proto_rawDescGZIP(), []int{3, 10}
+	return file_datadog_sds_sds_result_proto_rawDescGZIP(), []int{3, 12}
 }
 
 func (x *SdsResultPayload_ScanResult) GetMatches() []*SdsResultPayload_ScanMatch {
@@ -1669,7 +1941,7 @@ type SdsResultPayload_SnowflakeTable_ScannedColumn struct {
 
 func (x *SdsResultPayload_SnowflakeTable_ScannedColumn) Reset() {
 	*x = SdsResultPayload_SnowflakeTable_ScannedColumn{}
-	mi := &file_datadog_sds_sds_result_proto_msgTypes[20]
+	mi := &file_datadog_sds_sds_result_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1681,7 +1953,7 @@ func (x *SdsResultPayload_SnowflakeTable_ScannedColumn) String() string {
 func (*SdsResultPayload_SnowflakeTable_ScannedColumn) ProtoMessage() {}
 
 func (x *SdsResultPayload_SnowflakeTable_ScannedColumn) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_sds_sds_result_proto_msgTypes[20]
+	mi := &file_datadog_sds_sds_result_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1711,6 +1983,58 @@ func (x *SdsResultPayload_SnowflakeTable_ScannedColumn) GetDataType() string {
 	return ""
 }
 
+type SdsResultPayload_DatabricksTable_ScannedColumn struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	DataType      string                 `protobuf:"bytes,2,opt,name=data_type,json=dataType,proto3" json:"data_type,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SdsResultPayload_DatabricksTable_ScannedColumn) Reset() {
+	*x = SdsResultPayload_DatabricksTable_ScannedColumn{}
+	mi := &file_datadog_sds_sds_result_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SdsResultPayload_DatabricksTable_ScannedColumn) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SdsResultPayload_DatabricksTable_ScannedColumn) ProtoMessage() {}
+
+func (x *SdsResultPayload_DatabricksTable_ScannedColumn) ProtoReflect() protoreflect.Message {
+	mi := &file_datadog_sds_sds_result_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SdsResultPayload_DatabricksTable_ScannedColumn.ProtoReflect.Descriptor instead.
+func (*SdsResultPayload_DatabricksTable_ScannedColumn) Descriptor() ([]byte, []int) {
+	return file_datadog_sds_sds_result_proto_rawDescGZIP(), []int{3, 4, 0}
+}
+
+func (x *SdsResultPayload_DatabricksTable_ScannedColumn) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *SdsResultPayload_DatabricksTable_ScannedColumn) GetDataType() string {
+	if x != nil {
+		return x.DataType
+	}
+	return ""
+}
+
 type SdsResultPayload_PostgresTable_ScannedColumn struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -1721,7 +2045,7 @@ type SdsResultPayload_PostgresTable_ScannedColumn struct {
 
 func (x *SdsResultPayload_PostgresTable_ScannedColumn) Reset() {
 	*x = SdsResultPayload_PostgresTable_ScannedColumn{}
-	mi := &file_datadog_sds_sds_result_proto_msgTypes[21]
+	mi := &file_datadog_sds_sds_result_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1733,7 +2057,7 @@ func (x *SdsResultPayload_PostgresTable_ScannedColumn) String() string {
 func (*SdsResultPayload_PostgresTable_ScannedColumn) ProtoMessage() {}
 
 func (x *SdsResultPayload_PostgresTable_ScannedColumn) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_sds_sds_result_proto_msgTypes[21]
+	mi := &file_datadog_sds_sds_result_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1746,7 +2070,7 @@ func (x *SdsResultPayload_PostgresTable_ScannedColumn) ProtoReflect() protorefle
 
 // Deprecated: Use SdsResultPayload_PostgresTable_ScannedColumn.ProtoReflect.Descriptor instead.
 func (*SdsResultPayload_PostgresTable_ScannedColumn) Descriptor() ([]byte, []int) {
-	return file_datadog_sds_sds_result_proto_rawDescGZIP(), []int{3, 4, 0}
+	return file_datadog_sds_sds_result_proto_rawDescGZIP(), []int{3, 5, 0}
 }
 
 func (x *SdsResultPayload_PostgresTable_ScannedColumn) GetName() string {
@@ -1757,6 +2081,58 @@ func (x *SdsResultPayload_PostgresTable_ScannedColumn) GetName() string {
 }
 
 func (x *SdsResultPayload_PostgresTable_ScannedColumn) GetDataType() string {
+	if x != nil {
+		return x.DataType
+	}
+	return ""
+}
+
+type SdsResultPayload_MysqlTable_ScannedColumn struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	DataType      string                 `protobuf:"bytes,2,opt,name=data_type,json=dataType,proto3" json:"data_type,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SdsResultPayload_MysqlTable_ScannedColumn) Reset() {
+	*x = SdsResultPayload_MysqlTable_ScannedColumn{}
+	mi := &file_datadog_sds_sds_result_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SdsResultPayload_MysqlTable_ScannedColumn) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SdsResultPayload_MysqlTable_ScannedColumn) ProtoMessage() {}
+
+func (x *SdsResultPayload_MysqlTable_ScannedColumn) ProtoReflect() protoreflect.Message {
+	mi := &file_datadog_sds_sds_result_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SdsResultPayload_MysqlTable_ScannedColumn.ProtoReflect.Descriptor instead.
+func (*SdsResultPayload_MysqlTable_ScannedColumn) Descriptor() ([]byte, []int) {
+	return file_datadog_sds_sds_result_proto_rawDescGZIP(), []int{3, 6, 0}
+}
+
+func (x *SdsResultPayload_MysqlTable_ScannedColumn) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *SdsResultPayload_MysqlTable_ScannedColumn) GetDataType() string {
 	if x != nil {
 		return x.DataType
 	}
@@ -1777,7 +2153,7 @@ type SdsResultPayload_ScanMetadata_ScanTaskMetadata struct {
 
 func (x *SdsResultPayload_ScanMetadata_ScanTaskMetadata) Reset() {
 	*x = SdsResultPayload_ScanMetadata_ScanTaskMetadata{}
-	mi := &file_datadog_sds_sds_result_proto_msgTypes[22]
+	mi := &file_datadog_sds_sds_result_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1789,7 +2165,7 @@ func (x *SdsResultPayload_ScanMetadata_ScanTaskMetadata) String() string {
 func (*SdsResultPayload_ScanMetadata_ScanTaskMetadata) ProtoMessage() {}
 
 func (x *SdsResultPayload_ScanMetadata_ScanTaskMetadata) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_sds_sds_result_proto_msgTypes[22]
+	mi := &file_datadog_sds_sds_result_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1802,7 +2178,7 @@ func (x *SdsResultPayload_ScanMetadata_ScanTaskMetadata) ProtoReflect() protoref
 
 // Deprecated: Use SdsResultPayload_ScanMetadata_ScanTaskMetadata.ProtoReflect.Descriptor instead.
 func (*SdsResultPayload_ScanMetadata_ScanTaskMetadata) Descriptor() ([]byte, []int) {
-	return file_datadog_sds_sds_result_proto_rawDescGZIP(), []int{3, 9, 0}
+	return file_datadog_sds_sds_result_proto_rawDescGZIP(), []int{3, 11, 0}
 }
 
 func (x *SdsResultPayload_ScanMetadata_ScanTaskMetadata) GetTaskId() string {
@@ -1881,7 +2257,7 @@ const file_datadog_sds_sds_result_proto_rawDesc = "" +
 	"\x05Agent\x12\x1a\n" +
 	"\bhostname\x18\x01 \x01(\tR\bhostname\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversionB\b\n" +
-	"\x06source\"\xc7$\n" +
+	"\x06source\"\xda.\n" +
 	"\x10SdsResultPayload\x12M\n" +
 	"\vscan_source\x18\x01 \x01(\x0e2(.datadog.sds.SdsResultPayload.ScanSourceB\x02\x18\x01R\n" +
 	"scanSource\x12\x1c\n" +
@@ -1896,7 +2272,7 @@ const file_datadog_sds_sds_result_proto_rawDesc = "" +
 	"\brule_ids\x18\t \x03(\tR\aruleIds\x1a2\n" +
 	"\bResource\x12\x12\n" +
 	"\x04type\x18\x01 \x01(\tR\x04type\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\x1a\x9f\x04\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x1a\xc6\x05\n" +
 	"\fScanLocation\x12\x18\n" +
 	"\x04path\x18\x01 \x01(\tB\x02\x18\x01H\x00R\x04path\x12 \n" +
 	"\bdatabase\x18\x02 \x01(\tB\x02\x18\x01H\x00R\bdatabase\x12&\n" +
@@ -1906,7 +2282,12 @@ const file_datadog_sds_sds_result_proto_rawDesc = "" +
 	"\x06s3File\x18\x06 \x01(\v2$.datadog.sds.SdsResultPayload.S3FileH\x01R\x06s3File\x12D\n" +
 	"\brdsTable\x18\a \x01(\v2&.datadog.sds.SdsResultPayload.RdsTableH\x01R\brdsTable\x12V\n" +
 	"\x0esnowflakeTable\x18\b \x01(\v2,.datadog.sds.SdsResultPayload.SnowflakeTableH\x01R\x0esnowflakeTable\x12S\n" +
-	"\rpostgresTable\x18\t \x01(\v2+.datadog.sds.SdsResultPayload.PostgresTableH\x01R\rpostgresTableB\x12\n" +
+	"\rpostgresTable\x18\t \x01(\v2+.datadog.sds.SdsResultPayload.PostgresTableH\x01R\rpostgresTable\x12Y\n" +
+	"\x0fdatabricksTable\x18\n" +
+	" \x01(\v2-.datadog.sds.SdsResultPayload.DatabricksTableH\x01R\x0fdatabricksTable\x12J\n" +
+	"\n" +
+	"mysqlTable\x18\v \x01(\v2(.datadog.sds.SdsResultPayload.MysqlTableH\x01R\n" +
+	"mysqlTableB\x12\n" +
 	"\x10ScanLocationTypeB\x0e\n" +
 	"\fScanLocation\x1a\xcb\x02\n" +
 	"\bRdsTable\x12!\n" +
@@ -1934,7 +2315,23 @@ const file_datadog_sds_sds_result_proto_rawDesc = "" +
 	"\tentity_id\x18\t \x01(\tR\bentityId\x1a@\n" +
 	"\rScannedColumn\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1b\n" +
-	"\tdata_type\x18\x02 \x01(\tR\bdataType\x1a\x86\x04\n" +
+	"\tdata_type\x18\x02 \x01(\tR\bdataType\x1a\x83\x04\n" +
+	"\x0fDatabricksTable\x12!\n" +
+	"\faccount_name\x18\x01 \x01(\tR\vaccountName\x12#\n" +
+	"\rdatabase_name\x18\x02 \x01(\tR\fdatabaseName\x12\x1f\n" +
+	"\vschema_name\x18\x03 \x01(\tR\n" +
+	"schemaName\x12\x1d\n" +
+	"\n" +
+	"table_name\x18\x04 \x01(\tR\ttableName\x126\n" +
+	"\x17last_modified_timestamp\x18\x05 \x01(\x03R\x15lastModifiedTimestamp\x12+\n" +
+	"\x0ftable_row_count\x18\x06 \x01(\x03H\x00R\rtableRowCount\x88\x01\x01\x12*\n" +
+	"\x11scanned_row_count\x18\a \x01(\x03R\x0fscannedRowCount\x12d\n" +
+	"\x0fscanned_columns\x18\b \x03(\v2;.datadog.sds.SdsResultPayload.DatabricksTable.ScannedColumnR\x0escannedColumns\x12\x1b\n" +
+	"\tentity_id\x18\t \x01(\tR\bentityId\x1a@\n" +
+	"\rScannedColumn\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1b\n" +
+	"\tdata_type\x18\x02 \x01(\tR\bdataTypeB\x12\n" +
+	"\x10_table_row_count\x1a\x86\x04\n" +
 	"\rPostgresTable\x122\n" +
 	"\x15database_cluster_name\x18\x01 \x01(\tR\x13databaseClusterName\x124\n" +
 	"\x16database_instance_name\x18\x02 \x01(\tR\x14databaseInstanceName\x12,\n" +
@@ -1949,12 +2346,34 @@ const file_datadog_sds_sds_result_proto_rawDesc = "" +
 	"\x0fscanned_columns\x18\t \x03(\v29.datadog.sds.SdsResultPayload.PostgresTable.ScannedColumnR\x0escannedColumns\x1a@\n" +
 	"\rScannedColumn\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1b\n" +
-	"\tdata_type\x18\x02 \x01(\tR\bdataType\x1a\xca\x01\n" +
+	"\tdata_type\x18\x02 \x01(\tR\bdataType\x1a\x80\x04\n" +
+	"\n" +
+	"MysqlTable\x122\n" +
+	"\x15database_cluster_name\x18\x01 \x01(\tR\x13databaseClusterName\x124\n" +
+	"\x16database_instance_name\x18\x02 \x01(\tR\x14databaseInstanceName\x12,\n" +
+	"\x12database_host_name\x18\x03 \x01(\tR\x10databaseHostName\x12#\n" +
+	"\rdatabase_name\x18\x04 \x01(\tR\fdatabaseName\x12\x1d\n" +
+	"\n" +
+	"table_name\x18\x05 \x01(\tR\ttableName\x12&\n" +
+	"\x0ftable_row_count\x18\x06 \x01(\x03R\rtableRowCount\x12*\n" +
+	"\x11scanned_row_count\x18\a \x01(\x03R\x0fscannedRowCount\x12_\n" +
+	"\x0fscanned_columns\x18\b \x03(\v26.datadog.sds.SdsResultPayload.MysqlTable.ScannedColumnR\x0escannedColumns\x12\x1f\n" +
+	"\vschema_name\x18\t \x01(\tR\n" +
+	"schemaName\x1a@\n" +
+	"\rScannedColumn\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1b\n" +
+	"\tdata_type\x18\x02 \x01(\tR\bdataType\x1a\xad\x02\n" +
 	"\x06S3File\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x126\n" +
 	"\x17last_modified_timestamp\x18\x02 \x01(\x03R\x15lastModifiedTimestamp\x127\n" +
 	"\x18compressed_size_in_bytes\x18\x03 \x01(\x03R\x15compressedSizeInBytes\x12;\n" +
-	"\x1auncompressed_size_in_bytes\x18\x04 \x01(\x03R\x17uncompressedSizeInBytes\x1av\n" +
+	"\x1auncompressed_size_in_bytes\x18\x04 \x01(\x03R\x17uncompressedSizeInBytes\x12 \n" +
+	"\tfile_type\x18\x05 \x01(\tH\x00R\bfileType\x88\x01\x01\x12\"\n" +
+	"\n" +
+	"account_id\x18\x06 \x01(\tH\x01R\taccountId\x88\x01\x01B\f\n" +
+	"\n" +
+	"_file_typeB\r\n" +
+	"\v_account_id\x1av\n" +
 	"\bRuleInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +
@@ -2042,7 +2461,7 @@ func file_datadog_sds_sds_result_proto_rawDescGZIP() []byte {
 }
 
 var file_datadog_sds_sds_result_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_datadog_sds_sds_result_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
+var file_datadog_sds_sds_result_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
 var file_datadog_sds_sds_result_proto_goTypes = []any{
 	(SdsResultPayload_ScanSource)(0),                           // 0: datadog.sds.SdsResultPayload.ScanSource
 	(SdsResultPayload_ScanMetadata_ScanTaskMetadata_Status)(0), // 1: datadog.sds.SdsResultPayload.ScanMetadata.ScanTaskMetadata.Status
@@ -2058,18 +2477,22 @@ var file_datadog_sds_sds_result_proto_goTypes = []any{
 	(*SdsResultPayload_ScanLocation)(nil),                  // 11: datadog.sds.SdsResultPayload.ScanLocation
 	(*SdsResultPayload_RdsTable)(nil),                      // 12: datadog.sds.SdsResultPayload.RdsTable
 	(*SdsResultPayload_SnowflakeTable)(nil),                // 13: datadog.sds.SdsResultPayload.SnowflakeTable
-	(*SdsResultPayload_PostgresTable)(nil),                 // 14: datadog.sds.SdsResultPayload.PostgresTable
-	(*SdsResultPayload_S3File)(nil),                        // 15: datadog.sds.SdsResultPayload.S3File
-	(*SdsResultPayload_RuleInfo)(nil),                      // 16: datadog.sds.SdsResultPayload.RuleInfo
-	(*SdsResultPayload_ScanMatch)(nil),                     // 17: datadog.sds.SdsResultPayload.ScanMatch
-	(*SdsResultPayload_TableMatch)(nil),                    // 18: datadog.sds.SdsResultPayload.TableMatch
-	(*SdsResultPayload_ScanMetadata)(nil),                  // 19: datadog.sds.SdsResultPayload.ScanMetadata
-	(*SdsResultPayload_ScanResult)(nil),                    // 20: datadog.sds.SdsResultPayload.ScanResult
-	nil,                                                    // 21: datadog.sds.SdsResultPayload.RulesEntry
-	(*SdsResultPayload_SnowflakeTable_ScannedColumn)(nil),  // 22: datadog.sds.SdsResultPayload.SnowflakeTable.ScannedColumn
-	(*SdsResultPayload_PostgresTable_ScannedColumn)(nil),   // 23: datadog.sds.SdsResultPayload.PostgresTable.ScannedColumn
-	(*SdsResultPayload_ScanMetadata_ScanTaskMetadata)(nil), // 24: datadog.sds.SdsResultPayload.ScanMetadata.ScanTaskMetadata
-	(*timestamppb.Timestamp)(nil),                          // 25: google.protobuf.Timestamp
+	(*SdsResultPayload_DatabricksTable)(nil),               // 14: datadog.sds.SdsResultPayload.DatabricksTable
+	(*SdsResultPayload_PostgresTable)(nil),                 // 15: datadog.sds.SdsResultPayload.PostgresTable
+	(*SdsResultPayload_MysqlTable)(nil),                    // 16: datadog.sds.SdsResultPayload.MysqlTable
+	(*SdsResultPayload_S3File)(nil),                        // 17: datadog.sds.SdsResultPayload.S3File
+	(*SdsResultPayload_RuleInfo)(nil),                      // 18: datadog.sds.SdsResultPayload.RuleInfo
+	(*SdsResultPayload_ScanMatch)(nil),                     // 19: datadog.sds.SdsResultPayload.ScanMatch
+	(*SdsResultPayload_TableMatch)(nil),                    // 20: datadog.sds.SdsResultPayload.TableMatch
+	(*SdsResultPayload_ScanMetadata)(nil),                  // 21: datadog.sds.SdsResultPayload.ScanMetadata
+	(*SdsResultPayload_ScanResult)(nil),                    // 22: datadog.sds.SdsResultPayload.ScanResult
+	nil,                                                    // 23: datadog.sds.SdsResultPayload.RulesEntry
+	(*SdsResultPayload_SnowflakeTable_ScannedColumn)(nil),  // 24: datadog.sds.SdsResultPayload.SnowflakeTable.ScannedColumn
+	(*SdsResultPayload_DatabricksTable_ScannedColumn)(nil), // 25: datadog.sds.SdsResultPayload.DatabricksTable.ScannedColumn
+	(*SdsResultPayload_PostgresTable_ScannedColumn)(nil),   // 26: datadog.sds.SdsResultPayload.PostgresTable.ScannedColumn
+	(*SdsResultPayload_MysqlTable_ScannedColumn)(nil),      // 27: datadog.sds.SdsResultPayload.MysqlTable.ScannedColumn
+	(*SdsResultPayload_ScanMetadata_ScanTaskMetadata)(nil), // 28: datadog.sds.SdsResultPayload.ScanMetadata.ScanTaskMetadata
+	(*timestamppb.Timestamp)(nil),                          // 29: google.protobuf.Timestamp
 }
 var file_datadog_sds_sds_result_proto_depIdxs = []int32{
 	6,  // 0: datadog.sds.ScanStats.skipped_files_by_type:type_name -> datadog.sds.ScanStats.SkippedFilesByTypeEntry
@@ -2078,31 +2501,35 @@ var file_datadog_sds_sds_result_proto_depIdxs = []int32{
 	9,  // 3: datadog.sds.ScanningSource.agent:type_name -> datadog.sds.ScanningSource.Agent
 	0,  // 4: datadog.sds.SdsResultPayload.scan_source:type_name -> datadog.sds.SdsResultPayload.ScanSource
 	10, // 5: datadog.sds.SdsResultPayload.resource:type_name -> datadog.sds.SdsResultPayload.Resource
-	20, // 6: datadog.sds.SdsResultPayload.scan_results:type_name -> datadog.sds.SdsResultPayload.ScanResult
+	22, // 6: datadog.sds.SdsResultPayload.scan_results:type_name -> datadog.sds.SdsResultPayload.ScanResult
 	2,  // 7: datadog.sds.SdsResultPayload.scan_stats:type_name -> datadog.sds.ScanStats
 	3,  // 8: datadog.sds.SdsResultPayload.scanner_metadata:type_name -> datadog.sds.ScannerMetadata
-	21, // 9: datadog.sds.SdsResultPayload.rules:type_name -> datadog.sds.SdsResultPayload.RulesEntry
+	23, // 9: datadog.sds.SdsResultPayload.rules:type_name -> datadog.sds.SdsResultPayload.RulesEntry
 	4,  // 10: datadog.sds.SdsResultPayload.scanning_source:type_name -> datadog.sds.ScanningSource
-	15, // 11: datadog.sds.SdsResultPayload.ScanLocation.s3File:type_name -> datadog.sds.SdsResultPayload.S3File
+	17, // 11: datadog.sds.SdsResultPayload.ScanLocation.s3File:type_name -> datadog.sds.SdsResultPayload.S3File
 	12, // 12: datadog.sds.SdsResultPayload.ScanLocation.rdsTable:type_name -> datadog.sds.SdsResultPayload.RdsTable
 	13, // 13: datadog.sds.SdsResultPayload.ScanLocation.snowflakeTable:type_name -> datadog.sds.SdsResultPayload.SnowflakeTable
-	14, // 14: datadog.sds.SdsResultPayload.ScanLocation.postgresTable:type_name -> datadog.sds.SdsResultPayload.PostgresTable
-	22, // 15: datadog.sds.SdsResultPayload.SnowflakeTable.scanned_columns:type_name -> datadog.sds.SdsResultPayload.SnowflakeTable.ScannedColumn
-	23, // 16: datadog.sds.SdsResultPayload.PostgresTable.scanned_columns:type_name -> datadog.sds.SdsResultPayload.PostgresTable.ScannedColumn
-	24, // 17: datadog.sds.SdsResultPayload.ScanMetadata.scan_task_metadata:type_name -> datadog.sds.SdsResultPayload.ScanMetadata.ScanTaskMetadata
-	17, // 18: datadog.sds.SdsResultPayload.ScanResult.matches:type_name -> datadog.sds.SdsResultPayload.ScanMatch
-	11, // 19: datadog.sds.SdsResultPayload.ScanResult.location:type_name -> datadog.sds.SdsResultPayload.ScanLocation
-	18, // 20: datadog.sds.SdsResultPayload.ScanResult.table_matches:type_name -> datadog.sds.SdsResultPayload.TableMatch
-	19, // 21: datadog.sds.SdsResultPayload.ScanResult.scan_metadata:type_name -> datadog.sds.SdsResultPayload.ScanMetadata
-	16, // 22: datadog.sds.SdsResultPayload.RulesEntry.value:type_name -> datadog.sds.SdsResultPayload.RuleInfo
-	25, // 23: datadog.sds.SdsResultPayload.ScanMetadata.ScanTaskMetadata.started_at:type_name -> google.protobuf.Timestamp
-	25, // 24: datadog.sds.SdsResultPayload.ScanMetadata.ScanTaskMetadata.ended_at:type_name -> google.protobuf.Timestamp
-	1,  // 25: datadog.sds.SdsResultPayload.ScanMetadata.ScanTaskMetadata.status:type_name -> datadog.sds.SdsResultPayload.ScanMetadata.ScanTaskMetadata.Status
-	26, // [26:26] is the sub-list for method output_type
-	26, // [26:26] is the sub-list for method input_type
-	26, // [26:26] is the sub-list for extension type_name
-	26, // [26:26] is the sub-list for extension extendee
-	0,  // [0:26] is the sub-list for field type_name
+	15, // 14: datadog.sds.SdsResultPayload.ScanLocation.postgresTable:type_name -> datadog.sds.SdsResultPayload.PostgresTable
+	14, // 15: datadog.sds.SdsResultPayload.ScanLocation.databricksTable:type_name -> datadog.sds.SdsResultPayload.DatabricksTable
+	16, // 16: datadog.sds.SdsResultPayload.ScanLocation.mysqlTable:type_name -> datadog.sds.SdsResultPayload.MysqlTable
+	24, // 17: datadog.sds.SdsResultPayload.SnowflakeTable.scanned_columns:type_name -> datadog.sds.SdsResultPayload.SnowflakeTable.ScannedColumn
+	25, // 18: datadog.sds.SdsResultPayload.DatabricksTable.scanned_columns:type_name -> datadog.sds.SdsResultPayload.DatabricksTable.ScannedColumn
+	26, // 19: datadog.sds.SdsResultPayload.PostgresTable.scanned_columns:type_name -> datadog.sds.SdsResultPayload.PostgresTable.ScannedColumn
+	27, // 20: datadog.sds.SdsResultPayload.MysqlTable.scanned_columns:type_name -> datadog.sds.SdsResultPayload.MysqlTable.ScannedColumn
+	28, // 21: datadog.sds.SdsResultPayload.ScanMetadata.scan_task_metadata:type_name -> datadog.sds.SdsResultPayload.ScanMetadata.ScanTaskMetadata
+	19, // 22: datadog.sds.SdsResultPayload.ScanResult.matches:type_name -> datadog.sds.SdsResultPayload.ScanMatch
+	11, // 23: datadog.sds.SdsResultPayload.ScanResult.location:type_name -> datadog.sds.SdsResultPayload.ScanLocation
+	20, // 24: datadog.sds.SdsResultPayload.ScanResult.table_matches:type_name -> datadog.sds.SdsResultPayload.TableMatch
+	21, // 25: datadog.sds.SdsResultPayload.ScanResult.scan_metadata:type_name -> datadog.sds.SdsResultPayload.ScanMetadata
+	18, // 26: datadog.sds.SdsResultPayload.RulesEntry.value:type_name -> datadog.sds.SdsResultPayload.RuleInfo
+	29, // 27: datadog.sds.SdsResultPayload.ScanMetadata.ScanTaskMetadata.started_at:type_name -> google.protobuf.Timestamp
+	29, // 28: datadog.sds.SdsResultPayload.ScanMetadata.ScanTaskMetadata.ended_at:type_name -> google.protobuf.Timestamp
+	1,  // 29: datadog.sds.SdsResultPayload.ScanMetadata.ScanTaskMetadata.status:type_name -> datadog.sds.SdsResultPayload.ScanMetadata.ScanTaskMetadata.Status
+	30, // [30:30] is the sub-list for method output_type
+	30, // [30:30] is the sub-list for method input_type
+	30, // [30:30] is the sub-list for extension type_name
+	30, // [30:30] is the sub-list for extension extendee
+	0,  // [0:30] is the sub-list for field type_name
 }
 
 func init() { file_datadog_sds_sds_result_proto_init() }
@@ -2124,18 +2551,22 @@ func file_datadog_sds_sds_result_proto_init() {
 		(*SdsResultPayload_ScanLocation_RdsTable)(nil),
 		(*SdsResultPayload_ScanLocation_SnowflakeTable)(nil),
 		(*SdsResultPayload_ScanLocation_PostgresTable)(nil),
+		(*SdsResultPayload_ScanLocation_DatabricksTable)(nil),
+		(*SdsResultPayload_ScanLocation_MysqlTable)(nil),
 	}
 	file_datadog_sds_sds_result_proto_msgTypes[10].OneofWrappers = []any{}
+	file_datadog_sds_sds_result_proto_msgTypes[12].OneofWrappers = []any{}
 	file_datadog_sds_sds_result_proto_msgTypes[15].OneofWrappers = []any{}
-	file_datadog_sds_sds_result_proto_msgTypes[18].OneofWrappers = []any{}
-	file_datadog_sds_sds_result_proto_msgTypes[22].OneofWrappers = []any{}
+	file_datadog_sds_sds_result_proto_msgTypes[17].OneofWrappers = []any{}
+	file_datadog_sds_sds_result_proto_msgTypes[20].OneofWrappers = []any{}
+	file_datadog_sds_sds_result_proto_msgTypes[26].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_datadog_sds_sds_result_proto_rawDesc), len(file_datadog_sds_sds_result_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   23,
+			NumMessages:   27,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

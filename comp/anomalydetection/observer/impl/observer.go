@@ -505,8 +505,6 @@ func logCountBucketConfigFromAgent(cfg config.Component) LogCountBucketConfig {
 	return config
 }
 
-const scopedAnomalyScorerEnabled = false
-
 // disabledObserver is the zero-overhead stub returned when config is absent.
 // It allocates nothing and starts no goroutines.
 type disabledObserver struct{}
@@ -569,11 +567,18 @@ func NewComponent(deps Requires) (Provides, error) {
 	var scorer *anomalyScorer
 	var scopedScorer *scopedAnomalyScorer
 	if rawScorer != nil {
-		scorer = newAnomalyScorerWithTelemetry(rawScorer.config, obsTelemetry.scorerSeverity, obsTelemetry.scorerEwma, obsTelemetry.scorerEwmaFinalized)
+		scorer = newAnomalyScorerWithTelemetry(rawScorer.config, obsTelemetry.scorerGauges)
 		logging.Infof("anomaly scorer registered (logs=%v, correlation_events=%v, cooldown=%ds)",
 			scorer.config.Logs, scorer.config.CorrelationEvents, scorer.config.CooldownSecs)
-		if scopedAnomalyScorerEnabled && anomalydetectionconfig.SmartSeverityProfilesEnabled(cfg) {
-			scopedScorer = newScopedAnomalyScorer(ScopedAnomalyScorerConfig{Scorer: rawScorer.config})
+		if anomalydetectionconfig.AnomalyScorerScopedEnabled(cfg) {
+			scopedCfg, perServiceTelemetry := readScopedAnomalyScorerConfig(cfg, scopedScorerConfigPrefix, rawScorer.config)
+			scopedCfg.OnScopeEvicted = obsTelemetry.recordScopedScorerEvicted
+			if perServiceTelemetry {
+				scopedCfg.Gauges = obsTelemetry.scopedScorerGauges
+			}
+			scopedScorer = newScopedAnomalyScorer(scopedCfg)
+			logging.Infof("scoped anomaly scorer registered (max_scopes=%d, idle_eviction_ttl=%ds, per_service_telemetry=%v)",
+				scopedCfg.MaxScopes, scopedCfg.IdleEvictionSec, perServiceTelemetry)
 		}
 	}
 
@@ -859,6 +864,8 @@ func (o *observerImpl) run() {
 	defer ticker.Stop()
 	o.engine.publishMetricKindTelemetry(o.telemetry)
 	defer o.engine.publishMetricKindTelemetry(o.telemetry)
+	o.engine.publishScopedScorerTelemetry(o.telemetry)
+	defer o.engine.publishScopedScorerTelemetry(o.telemetry)
 	for metricsCh != nil || logsCh != nil {
 		var obs observation
 		var ok bool
@@ -875,8 +882,10 @@ func (o *observerImpl) run() {
 			}
 		case <-ticker.C:
 			o.engine.flushFilteredMetrics()
+			o.metricFilter.maybeShrinkServiceCache()
 			o.publishSeriesFreshness()
 			o.engine.publishMetricKindTelemetry(o.telemetry)
+			o.engine.publishScopedScorerTelemetry(o.telemetry)
 			continue
 		}
 		if obs.flush != nil {
@@ -1300,7 +1309,7 @@ func (o *observerImpl) Reset(settings ComponentSettings, storageCfg StorageConfi
 		if storageCfg.TrackScorerHistory {
 			scorerCfg.MaxBuckets = math.MaxInt64
 		}
-		scorer = newAnomalyScorerWithTelemetry(scorerCfg, nil, nil, nil)
+		scorer = newAnomalyScorerWithTelemetry(scorerCfg, scorerGauges{})
 		if storageCfg.TrackScorerHistory {
 			scorer.enableHistory()
 		}
@@ -1341,11 +1350,12 @@ func (s *baselineEventSink) onEngineEvent(evt engineEvent) {
 // the assertion ensures it is never silently dropped from observerImpl.
 var _ interface{ DebugSubscribeBaselineCompleted(func(int64, []string)) } = (*observerImpl)(nil)
 
-// DebugSubscribeBaselineCompleted registers a one-time callback invoked when the
-// baseline window closes. Testbench-only — never called by the live agent.
-// The callback receives the freeze timestamp (Unix seconds) and sorted
-// "namespace/metricName" group keys for all muted series, resolved from
-// storage while series are still alive (before reclaim).
+// DebugSubscribeBaselineCompleted registers a callback invoked whenever a
+// detector's baseline qualification window closes. Testbench-only — never
+// called by the live agent. The callback receives the completion timestamp
+// (Unix seconds) and the sorted cumulative "namespace/metricName" group keys
+// muted so far in the current run, resolved from storage while series are still
+// alive (before reclaim).
 func (o *observerImpl) DebugSubscribeBaselineCompleted(callback func(endSec int64, mutedGroups []string)) {
 	if o.engine.baseline == nil {
 		return
@@ -1375,16 +1385,18 @@ func (o *observerImpl) DebugBaselineStatus() BaselineDebugStatus {
 }
 
 type baselineCompletedCallbackSink struct {
-	engine      *engine
-	callback    func(int64, []string)
-	mutedGroups map[string]struct{}
+	engine       *engine
+	callback     func(int64, []string)
+	lastBaseline *baselineController
+	mutedGroups  map[string]struct{}
 }
 
 func (s *baselineCompletedCallbackSink) onEngineEvent(evt engineEvent) {
 	if evt.kind != eventBaselineCompleted || evt.baselineCompleted == nil {
 		return
 	}
-	if s.mutedGroups == nil {
+	if s.mutedGroups == nil || s.lastBaseline != s.engine.baseline {
+		s.lastBaseline = s.engine.baseline
 		s.mutedGroups = make(map[string]struct{})
 	}
 	for _, ref := range evt.baselineCompleted.mutedRefs {
@@ -1395,18 +1407,17 @@ func (s *baselineCompletedCallbackSink) onEngineEvent(evt engineEvent) {
 		key := meta.Namespace + "/" + meta.Name
 		s.mutedGroups[key] = struct{}{}
 	}
-	if !evt.baselineCompleted.allComplete {
-		return
-	}
 	groups := make([]string, 0, len(s.mutedGroups))
 	for group := range s.mutedGroups {
 		groups = append(groups, group)
 	}
 	sort.Strings(groups)
 	s.callback(evt.timestamp, groups)
-	// The sink is retained across testbench replays. Release this run's groups
-	// so a later replay reports only its own muted series.
-	s.mutedGroups = nil
+	if evt.baselineCompleted.allComplete {
+		// The sink is retained across testbench replays. Release this run's groups
+		// once every registered detector has finished.
+		s.mutedGroups = nil
+	}
 }
 
 // GetReplayProgress returns lock-free replay progress counters. Implements DebugView.
@@ -1525,8 +1536,11 @@ type metricIngestDecision struct {
 
 func prepareMetricIngest(source string, contextKey uint64, sample observerdef.MetricView, filter *metricsFilterRules) metricIngestDecision {
 	name := sample.GetName()
-	host := sample.GetHost()
 	normalizedSource := normalizeMetricSource(name, source)
+	if !filter.isServiceAllowed(source, sample, contextKey) {
+		return metricIngestDecision{source: normalizedSource}
+	}
+	host := sample.GetHost()
 	metricType := sample.GetMetricType()
 	if !filter.isMetricTypeAllowed(metricType) {
 		return metricIngestDecision{source: normalizedSource}
@@ -1645,9 +1659,18 @@ func (o *observerImpl) IngestMetricSync(source string, sample observerdef.Metric
 	o.replayMu.Unlock()
 }
 
+const filteredMetricShards = 16
+
+type filteredMetricShard struct {
+	source atomic.Uint64
+	agent  atomic.Uint64
+	// Pad to 64 bytes so concurrent workers do not share a cache line.
+	_ [48]byte
+}
+
 // handle is the lightweight observation interface passed to other components.
-// It rejects metrics using only name, source, and host before enqueueing them;
-// tag-dependent filtering and all other processing happen in the observer.
+// It enforces the service filter and name/source/host prechecks before enqueueing;
+// processing_rules tag matching and baseline muting happen in the observer.
 type handle struct {
 	metricsCh chan<- observation
 	logsCh    chan<- observation
@@ -1658,8 +1681,7 @@ type handle struct {
 	logFilter *logAdmissionFilter
 
 	// Pending filtered counts publish at most once per second; idle/shutdown tails may remain.
-	pendingFilteredSource atomic.Uint64
-	pendingFilteredAgent  atomic.Uint64
+	pendingFilteredShards [filteredMetricShards]filteredMetricShard
 	lastFilteredPublish   atomic.Int64
 }
 
@@ -1680,21 +1702,29 @@ func (h *handle) ObserveMetricAndReportDrop(sample observerdef.MetricView, conte
 }
 
 // observeMetricAndReportDrop reports whether this call was dropped by observer
-// backpressure. Tag-dependent filtering happens after enqueueing.
+// backpressure. Service-filter and non-tag prechecks run before enqueueing;
+// processing_rules tag matching runs after enqueueing.
 func (h *handle) observeMetricAndReportDrop(sample observerdef.MetricView, contextKey uint64) bool {
+	if !h.filter.isServiceAllowed(h.source, sample, contextKey) {
+		if h.telemetry != nil {
+			source := normalizeMetricSource(sample.GetName(), h.source)
+			h.recordFilteredMetric(source, contextKey)
+		}
+		return false
+	}
 	name := sample.GetName()
-	host := sample.GetHost()
 	source := normalizeMetricSource(name, h.source)
+	host := sample.GetHost()
 	if !h.filter.isMetricTypeAllowed(sample.GetMetricType()) {
 		if h.telemetry != nil {
-			h.recordFilteredMetric(source)
+			h.recordFilteredMetric(source, contextKey)
 		}
 		return false
 	}
 	precheck := h.filter.precheck(name, source, host)
 	if precheck.reject {
 		if h.telemetry != nil {
-			h.recordFilteredMetric(source)
+			h.recordFilteredMetric(source, contextKey)
 		}
 		return false
 	}
@@ -1719,11 +1749,12 @@ func (h *handle) observeMetricAndReportDrop(sample observerdef.MetricView, conte
 	}
 }
 
-func (h *handle) recordFilteredMetric(source string) {
+func (h *handle) recordFilteredMetric(source string, contextKey uint64) {
+	shard := &h.pendingFilteredShards[contextKey&(filteredMetricShards-1)]
 	if source == observerdef.AgentNamespace {
-		h.pendingFilteredAgent.Add(1)
+		shard.agent.Add(1)
 	} else {
-		h.pendingFilteredSource.Add(1)
+		shard.source.Add(1)
 	}
 
 	h.publishFilteredMetricsIfDue(
@@ -1741,12 +1772,7 @@ func (h *handle) publishFilteredMetricsIfDue(now int64) {
 		return
 	}
 
-	if n := h.pendingFilteredSource.Swap(0); n != 0 {
-		h.telemetry.filteredMetrics.Add(float64(n), h.source)
-	}
-	if n := h.pendingFilteredAgent.Swap(0); n != 0 {
-		h.telemetry.filteredMetrics.Add(float64(n), observerdef.AgentNamespace)
-	}
+	h.publishFilteredMetricShards()
 }
 
 func (h *handle) flushFilteredMetrics() {
@@ -1754,11 +1780,24 @@ func (h *handle) flushFilteredMetrics() {
 }
 
 func (h *handle) forcePublishFilteredMetrics() {
-	if n := h.pendingFilteredSource.Swap(0); n != 0 {
-		h.telemetry.filteredMetrics.Add(float64(n), h.source)
+	h.publishFilteredMetricShards()
+}
+
+func (h *handle) publishFilteredMetricShards() {
+	if h.telemetry == nil {
+		return
 	}
-	if n := h.pendingFilteredAgent.Swap(0); n != 0 {
-		h.telemetry.filteredMetrics.Add(float64(n), observerdef.AgentNamespace)
+	var sourceTotal uint64
+	var agentTotal uint64
+	for idx := range h.pendingFilteredShards {
+		sourceTotal += h.pendingFilteredShards[idx].source.Swap(0)
+		agentTotal += h.pendingFilteredShards[idx].agent.Swap(0)
+	}
+	if sourceTotal != 0 {
+		h.telemetry.filteredMetrics.Add(float64(sourceTotal), h.source)
+	}
+	if agentTotal != 0 {
+		h.telemetry.filteredMetrics.Add(float64(agentTotal), observerdef.AgentNamespace)
 	}
 }
 

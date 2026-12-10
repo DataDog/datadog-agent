@@ -230,9 +230,12 @@ func (c *GenericCollector) Run() {
 		if recvWithoutTimeout {
 			response, err = c.stream.Recv()
 		} else {
+			// A receive that times out runs on while the loop replaces
+			// c.stream, so it reads a copy.
+			stream := c.stream
 			err = grpcutil.DoWithTimeout(func() error {
 				var err error
-				response, err = c.stream.Recv()
+				response, err = stream.Recv()
 				return err
 			}, streamRecvTimeout)
 		}

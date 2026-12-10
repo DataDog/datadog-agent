@@ -100,15 +100,15 @@ func (e *identEditor) editSubscripts(node ast.Node) {
 // resolveIdentArray returns the array of the trees the identifiers of an array
 // of identifiers refer to.
 func (e *identEditor) resolveIdentArray(node *ast.IdentArray) (ast.Node, error) {
-	members := make([]*ast.Literal, 0, len(node.Names))
-	for _, name := range node.Names {
-		tree, ok := e.lookup(name)
+	members := make([]*ast.Literal, 0, len(node.Members))
+	for _, member := range node.Members {
+		tree, ok := e.lookup(member.Name)
 		if !ok {
-			return nil, fmt.Errorf("`%s` is not a constant, the members of an array of identifiers have to be constants", name)
+			return nil, fmt.Errorf("`%s` is not a constant, the members of an array of identifiers have to be constants", member.Name)
 		}
-		literal, ok := copyAt(tree, node.Pos).(*ast.Literal)
+		literal, ok := copyAt(tree, member.Pos).(*ast.Literal)
 		if !ok {
-			return nil, fmt.Errorf("`%s` can't be a member of an array, it isn't a literal", name)
+			return nil, fmt.Errorf("`%s` can't be a member of an array, it isn't a literal", member.Name)
 		}
 		members = append(members, literal)
 	}

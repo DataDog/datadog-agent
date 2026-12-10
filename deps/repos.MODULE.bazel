@@ -2,32 +2,6 @@
 
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
-http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
-
-sqlite_ver = ("3", "54", "01")
-
-sqlite_amalgamation = "sqlite-amalgamation-{}00".format("".join(sqlite_ver))
-
-http_archive(
-    name = "sqlite3",
-    files = {
-        "BUILD.bazel": "//deps:sqlite3.BUILD.bazel",
-        "LICENSE.md": "@sqlite3_license//file:LICENSE.md",
-    },
-    sha256 = "0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9",
-    strip_prefix = sqlite_amalgamation,
-    url = "https://www.sqlite.org/2026/{}.zip".format(sqlite_amalgamation),
-)
-
-http_file(
-    name = "sqlite3_license",
-    downloaded_file_path = "LICENSE.md",
-    sha256 = "ee6af51062b30d532991face5164136ae6f84e265ecf8abe89dc69dac45ca1e7",
-    urls = [url.format(".".join([str(int(v)) for v in sqlite_ver])) for url in (
-        "https://raw.githubusercontent.com/sqlite/sqlite/version-{}/LICENSE.md",
-    )],
-)
-
 register_toolchains(
     "@rules_foreign_cc//toolchains:preinstalled_cmake_toolchain",
     "@rules_foreign_cc//toolchains:preinstalled_make_toolchain",
@@ -49,53 +23,6 @@ http_archive(
     strip_prefix = "util-linux-2.42.4",
     urls = [
         "https://mirrors.edge.kernel.org/pub/linux/utils/util-linux/v2.42/util-linux-2.42.4.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "checkpolicy",
-    build_file = "//deps:checkpolicy.BUILD.bazel",
-    sha256 = "9b81bfceef7fa9d02f9872e56a786f343dc58ef4b5713dce0d5c416e5b84cefa",
-    strip_prefix = "checkpolicy-3.11",
-    urls = [
-        "https://github.com/SELinuxProject/selinux/releases/download/3.11/checkpolicy-3.11.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "semodule_utils",
-    build_file = "//deps:semodule_utils.BUILD.bazel",
-    sha256 = "0c574e15413ff7ed660c45e011befe248bb89eaa273db6f56eb297d61deb2ed6",
-    strip_prefix = "semodule-utils-3.11",
-    urls = [
-        "https://github.com/SELinuxProject/selinux/releases/download/3.11/semodule-utils-3.11.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "nghttp2",
-    files = {
-        "BUILD.bazel": "//deps:nghttp2/nghttp2.BUILD.bazel",
-        "config.h": "//deps:nghttp2/config.h",
-    },
-    sha256 = "aa317e2cf9dca6afa0aed68f8fad6ff303ec6982e25a78c75c0b65e2b9b3ded5",
-    strip_prefix = "nghttp2-1.70.0",
-    urls = [
-        "https://github.com/nghttp2/nghttp2/releases/download/v1.70.0/nghttp2-1.70.0.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "libxslt",
-    files = {
-        "config-linux-x86_64.h": "//deps:libxslt/config-linux-x86_64.h",
-        "config-linux-arm64.h": "//deps:libxslt/config-linux-arm64.h",
-        "BUILD.bazel": "//deps:libxslt/overlay.BUILD.bazel",
-    },
-    sha256 = "9acfe68419c4d06a45c550321b3212762d92f41465062ca4ea19e632ee5d216e",
-    strip_prefix = "libxslt-1.1.45",
-    urls = [
-        "https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.45.tar.xz",
     ],
 )
 
