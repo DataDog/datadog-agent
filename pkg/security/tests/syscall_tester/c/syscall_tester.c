@@ -1998,6 +1998,67 @@ int test_acct(int argc, char **argv) {
     return err;
 }
 
+// reading the stat file of a process owned by another user goes through ptrace_may_access(PTRACE_MODE_NOAUDIT),
+// which checks CAP_SYS_PTRACE with CAP_OPT_NOAUDIT: the read succeeds whether or not the check does
+int test_read_other_uid_proc_stat(int argc, char **argv) {
+    int ready[2];
+    if (pipe(ready)) {
+        perror("pipe");
+        return EXIT_FAILURE;
+    }
+
+    pid_t child = fork();
+    if (child < 0) {
+        perror("fork");
+        return EXIT_FAILURE;
+    }
+
+    if (child == 0) {
+        close(ready[0]);
+        if (setresuid(65534, 65534, 65534)) {
+            perror("setresuid");
+            _exit(EXIT_FAILURE);
+        }
+        if (write(ready[1], "x", 1) != 1) {
+            _exit(EXIT_FAILURE);
+        }
+        close(ready[1]);
+        pause();
+        _exit(EXIT_SUCCESS);
+    }
+
+    close(ready[1]);
+
+    int ret = EXIT_FAILURE;
+    char c;
+    if (read(ready[0], &c, 1) != 1) {
+        fprintf(stderr, "child failed to change its uid\n");
+        goto out;
+    }
+
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%d/stat", child);
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        perror("open");
+        goto out;
+    }
+
+    char buf[1024];
+    if (read(fd, buf, sizeof(buf)) < 0) {
+        perror("read");
+    } else {
+        ret = EXIT_SUCCESS;
+    }
+    close(fd);
+
+out:
+    close(ready[0]);
+    kill(child, SIGKILL);
+    waitpid(child, NULL, 0);
+    return ret;
+}
+
 // vfs_mknod gates character devices on capable(CAP_MKNOD), which targets the initial user namespace
 int test_mknod_chardev(int argc, char **argv) {
     if (argc != 2) {
@@ -2745,6 +2806,8 @@ int main(int argc, char **argv) {
             exit_code = test_netlink_audit_user(sub_argc, sub_argv);
         } else if (strcmp(cmd, "acct") == 0) {
             exit_code = test_acct(sub_argc, sub_argv);
+        } else if (strcmp(cmd, "read-other-uid-proc-stat") == 0) {
+            exit_code = test_read_other_uid_proc_stat(sub_argc, sub_argv);
         } else if (strcmp(cmd, "pause") == 0) {
             exit_code = test_pause(sub_argc, sub_argv);
         } else if (strcmp(cmd, "prctl-setname") == 0) {
