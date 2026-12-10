@@ -371,11 +371,11 @@ type udpRecvMsgVariants struct {
 }
 
 // selectUDPRecvMsg picks the udp_recvmsg or udpv6_recvmsg programs matching the kernel's signature, given the
-// function's parameter count from the kernel BTF: 5.19 dropped the noblock argument, and distributions backport such
-// changes. When the BTF has no entry for the function (udpv6_recvmsg is in the ipv6 module when IPv6 isn't built in,
-// and module BTF is searched too), the kernel version decides, as it did before. Any other lookup failure returns
-// ErrorUnsupported rather than deciding by version: it isn't evidence the function is missing, and the version-based
-// choice may pick a variant the kernel's signature rejects.
+// function's parameter count from the kernel BTF: 5.19 dropped the noblock argument, some later kernels drop
+// addr_len, and distributions backport such changes. When the BTF has no entry for the function (udpv6_recvmsg is in
+// the ipv6 module when IPv6 isn't built in, and module BTF is searched too), the kernel version decides, as it did
+// before. Any other lookup failure returns ErrorUnsupported rather than deciding by version: it isn't evidence the
+// function is missing, and the version-based choice may pick a variant the kernel's signature rejects.
 func selectUDPRecvMsg(funcName, moduleName string, kv kernel.Version, current, pre5190 udpRecvMsgVariants) (string, string, error) {
 	n, err := kernelFuncArgCount(funcName, moduleName)
 	if err != nil {
@@ -392,6 +392,10 @@ func selectUDPRecvMsg(funcName, moduleName string, kv kernel.Version, current, p
 	case 6: // (sk, msg, len, noblock, flags, addr_len), pre-5.19
 		return pre5190.entry, pre5190.exit, nil
 	case 5: // (sk, msg, len, flags, addr_len)
+		return current.entry, current.exit, nil
+	case 4: // (sk, msg, len, flags): some kernels drop addr_len from struct proto's recvmsg
+		// The current programs read only sk and flags, which keep their positions, and the
+		// fexit program reads neither its arguments nor the return value, so they fit.
 		return current.entry, current.exit, nil
 	default:
 		return "", "", fmt.Errorf("%w: no fexit variant for %s with %d parameters", ErrorUnsupported, funcName, n)
