@@ -441,12 +441,35 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_he
         header[0] = resume.header[0];
         header[1] = resume.header[1];
         header[2] = resume.header[2];
+        __u32 header_read = header_length;
         #pragma unroll(MIN_EXTENSION_HEADER_LENGTH)
         for (int i = 1; i < MIN_EXTENSION_HEADER_LENGTH; i++) {
-            if (i >= header_length && bpf_skb_load_bytes(skb, data_off + i - header_length, &header[i], 1) < 0) {
+            if (i < header_length) {
+                continue;
+            }
+            if (data_off + i - header_length >= data_end) {
+                break;
+            }
+            if (bpf_skb_load_bytes(skb, data_off + i - header_length, &header[i], 1) < 0) {
                 end_tls_hello_continuation(&normalized_tup, TLS_HELLO_TRUNCATED);
                 return;
             }
+            header_read = i + 1;
+        }
+        if (header_read < MIN_EXTENSION_HEADER_LENGTH) {
+            // The header continues in the next segment too
+            if (extensions_end <= data_end) {
+                end_tls_hello_continuation(&normalized_tup, TLS_HELLO_MALFORMED);
+                return;
+            }
+            pending.expected_seq += payload_length;
+            pending.resume.remaining = extensions_end - data_end;
+            pending.resume.header_length = header_read;
+            pending.resume.header[0] = header[0];
+            pending.resume.header[1] = header[1];
+            pending.resume.header[2] = header[2];
+            bpf_map_update_elem(&tls_hello_continuation, &normalized_tup, &pending, BPF_EXIST);
+            return;
         }
         __u16 extension_type = (__u16)header[0] << 8 | header[1];
         __u32 extension_start = data_off + MIN_EXTENSION_HEADER_LENGTH - header_length;
@@ -465,8 +488,9 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_he
         }
     }
 
-    if (!in_versions && walk_offset >= data_end) {
-        // The whole segment is extension data
+    if (!in_versions && walk_offset >= data_end && walk_offset < extensions_end) {
+        // The whole segment is extension data, and more extensions follow. A walk that reached the end of the
+        // extensions is finished below.
         pending.expected_seq += payload_length;
         pending.resume.mode = TLS_HELLO_RESUME_EXTENSIONS;
         pending.resume.skip = walk_offset - data_end;

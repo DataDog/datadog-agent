@@ -50,6 +50,7 @@ const (
 	tlsHandshakeServerHelloDone = 14
 	tlsExtSupportedVersions     = 0x002b
 	tlsExtKeyShare              = 0x0033
+	tlsExtPadding               = 0x0015
 	tlsVersionGrease            = 0x3a3a
 )
 
@@ -208,6 +209,9 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 	pqClientHello := clientHelloWithKeyShareFirst(1216, tls13Versions)
 	keyShareStart, _ := findHelloExtension(pqClientHello, tlsHandshakeClientHello, tlsExtKeyShare)
 	supportedVersionsStart, _ := findHelloExtension(pqClientHello, tlsHandshakeClientHello, tlsExtSupportedVersions)
+	// A TLS 1.2 ClientHello without supported_versions whose last extension is padding
+	paddedTLS12Hello := tls12ClientHelloEndingInPadding(1216, 8)
+	paddingStart, _ := findHelloExtension(paddedTLS12Hello, tlsHandshakeClientHello, tlsExtPadding)
 	at := func(offsets ...int) func([]byte) []int { return func([]byte) []int { return offsets } }
 
 	tests := []tlsHelloTest{
@@ -290,6 +294,22 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			// TLS 1.3 is read before the boundary and TLS 1.2 after it, inside the last version.
 			name:        "ClientHello-Split-Inside-The-Last-Supported-Version",
 			run:         rawSplitClientHello(pqClientHello, at(supportedVersionsStart+10)),
+			singleHello: true,
+			validate:    expectTLS([]string{offeredTLS12, offeredTLS13}, nil, cipherAny),
+			counters:    []tlsTelemetryCounter{helloContinuedCounter, helloParsedCounter},
+		},
+		{
+			// The header is split over three segments: 1 byte, 1 byte, then the rest with the list.
+			name:        "ClientHello-Supported-Versions-Header-Over-Three-Segments",
+			run:         rawSplitClientHello(pqClientHello, at(supportedVersionsStart+1, supportedVersionsStart+2)),
+			singleHello: true,
+			validate:    expectTLS([]string{offeredTLS12, offeredTLS13}, nil, cipherAny),
+			counters:    []tlsTelemetryCounter{helloContinuedCounter, helloParsedCounter},
+		},
+		{
+			// The header is split over three segments: 1 byte, 2 bytes, then the rest of the hello.
+			name:        "ClientHello-Key-Share-Header-Over-Three-Segments",
+			run:         rawSplitClientHello(pqClientHello, at(keyShareStart+1, keyShareStart+3)),
 			singleHello: true,
 			validate:    expectTLS([]string{offeredTLS12, offeredTLS13}, nil, cipherAny),
 			counters:    []tlsTelemetryCounter{helloContinuedCounter, helloParsedCounter},
@@ -436,6 +456,18 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			run:         rawClientHello(payload),
 			singleHello: true,
 			validate:    expectNotTLS,
+		})
+	}
+
+	// The next segment completes the last extension and ends the extensions, so the walk is finished there and the
+	// legacy version is reported.
+	for _, n := range []int{1, 2, 3} {
+		tests = append(tests, tlsHelloTest{
+			name:        fmt.Sprintf("TLS12-ClientHello-Split-%d-Bytes-Into-Last-Extension-Header", n),
+			run:         rawSplitClientHello(paddedTLS12Hello, at(paddingStart+n)),
+			singleHello: true,
+			validate:    expectTLS([]string{offeredTLS12}, []string{offeredTLS13}, cipherAny),
+			counters:    []tlsTelemetryCounter{helloContinuedCounter, helloParsedCounter},
 		})
 	}
 
@@ -1244,7 +1276,26 @@ func clientHelloWithExtensions(fillers int, versions []uint16) []byte {
 		supportedVersions = binary.BigEndian.AppendUint16(supportedVersions, v)
 	}
 	addExtension(tlsExtSupportedVersions, supportedVersions)
+	return clientHelloRecord(extensions)
+}
 
+// tls12ClientHelloEndingInPadding builds a ClientHello record without supported_versions, with a key_share extension
+// of keyShareLen bytes and a final padding extension of paddingLen bytes.
+func tls12ClientHelloEndingInPadding(keyShareLen, paddingLen int) []byte {
+	var extensions []byte
+	for _, ext := range []struct {
+		typ uint16
+		len int
+	}{{tlsExtKeyShare, keyShareLen}, {tlsExtPadding, paddingLen}} {
+		extensions = binary.BigEndian.AppendUint16(extensions, ext.typ)
+		extensions = binary.BigEndian.AppendUint16(extensions, uint16(ext.len))
+		extensions = append(extensions, make([]byte, ext.len)...)
+	}
+	return clientHelloRecord(extensions)
+}
+
+// clientHelloRecord builds a ClientHello record with a TLS 1.2 legacy_version and the given extensions.
+func clientHelloRecord(extensions []byte) []byte {
 	var hello []byte
 	hello = binary.BigEndian.AppendUint16(hello, tls.VersionTLS12) // legacy_version
 	hello = append(hello, make([]byte, 32)...)                     // random
