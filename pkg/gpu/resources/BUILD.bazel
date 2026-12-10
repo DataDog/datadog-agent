@@ -47,14 +47,14 @@ dd_agent_go_test(
         "publisher_test.go",
         "snapshot_test.go",
     ],
-    data = [
-        "testdata/gpu_device_contract.json",
+    data = glob(["testdata/*_contract.json"]) + [
         "testdata/python_event.pb",
     ],
     embed = [":resources"],
     gotags_sets = [["nvml"]],
     deps = [
         "//pkg/proto/pbgo/genresources",
+        "//pkg/util/jsonquery",
         "@com_github_stretchr_testify//require",
         "@org_golang_google_protobuf//proto",
     ] + select({

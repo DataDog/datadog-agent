@@ -1,18 +1,30 @@
 {
-  "source": "dd-source commit e383684a690d5793950ff9c4c3dd884a8ee0c689 (verified locally; remote publication and deployment not verified)",
-  "schema_commit": "e383684a690d5793950ff9c4c3dd884a8ee0c689",
+  "generated_by": "dda inv gpu.sync-redapl-contract",
+  "dd_source_ref": "53446597706d69aea834d862b95cbc2d85fa256f",
   "schema_path": "domains/redapl/shared/udm/specs/resources/generic/gpu_device.yaml",
-  "schema_base_commit": "2e2b8eb3f9bb45453c9c9c1119a4180f5c168c58",
-  "schema_version_hash": "38e751c4c47a19b4",
-  "schema_changed_at": "2026-11-19T17:21:16Z",
-  "historical_source": "https://github.com/ddoghq/dd-source/blob/8d8ac212b4500f7f25c24023072e79f9b2178700/domains/redapl/shared/udm/specs/resources/generic/gpu_device.yaml",
+  "schema_sha256": "b4d33216d179d5bc7c41d7776ada7228b4224e81d38b62cd91c0dc289dbec04f",
   "resource_type": "gpu_device",
-  "host_relationship": {
-    "references": "host_v2",
-    "type": "contains",
-    "direction": "inbound",
-    "source": ".hostname"
-  },
+  "relationships": [
+    {
+      "cardinality": "single",
+      "references": "host_v2",
+      "type": "contains",
+      "direction": "inbound",
+      "source": ".hostname"
+    },
+    {
+      "cardinality": "many",
+      "references": "gpu_device",
+      "type": "connects",
+      "source": "[.gpu_peers[]?.gpu_uuid] | unique"
+    },
+    {
+      "cardinality": "many",
+      "references": "gpu_nvswitch",
+      "type": "connects",
+      "source": "[.switch_connections[]?.switch_id] | unique"
+    }
+  ],
   "properties": {
     "hostname": {
       "type": "string",
@@ -201,7 +213,37 @@
       }
     },
     "switch_connections": {
-      "type": "array"
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "switch_id": {
+            "type": "string",
+            "required": true
+          },
+          "nvlinks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "nvlink_port": {
+                  "type": "int32",
+                  "required": true
+                },
+                "remote_port": {
+                  "type": "int32"
+                },
+                "remote_pci_bus_id": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "unresolved_nvlinks": {
       "type": "array",
@@ -233,5 +275,6 @@
         }
       }
     }
-  }
+  },
+  "content_sha256": "987ff1700b0088c59cde904e4ccdc4c5f31208d07a64c76097d54660ed058adb"
 }
