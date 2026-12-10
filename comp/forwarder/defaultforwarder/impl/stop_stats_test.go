@@ -385,6 +385,49 @@ func TestStopStatsMerge(t *testing.T) {
 		{Endpoint: "a", Reason: dropReasonCancelledInflight, Count: 3},
 		{Endpoint: "b", Reason: dropReasonRetryQueueNotPersisted, Count: 5},
 	}, got.Dropped)
+
+	// The longer stop did not time out: a shorter timed-out stop does not set timed_out.
+	got = stopStats{DurationSeconds: 4}.merge(prev)
+	assert.Equal(t, 4.0, got.DurationSeconds)
+	assert.False(t, got.TimedOut)
+}
+
+func TestWorkerCountsSemaphoreBlockedAsInflight(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		highPrio := make(chan transaction.Transaction, 2)
+		requeue := make(chan transaction.Transaction, 2)
+		mockConfig := mock.New(t)
+		log := logmock.New(t)
+		concurrency := newTestConcurrencyDomain(1, 1)
+		w := NewWorker(mockConfig, log, secretsmock.New(t), highPrio, make(chan transaction.Transaction), requeue,
+			newBlockedEndpoints(mockConfig, log), &PointSuccessfullySentMock{},
+			NewSharedConnection(log, false, concurrency, mockConfig, nil), concurrency)
+
+		first := newTestTransactionWithoutClientAssert()
+		first.release = make(chan struct{})
+		first.On("GetTarget").Return("")
+		first.On("Process").Return(nil)
+		second := newTestTransactionWithoutClientAssert()
+
+		w.Start()
+		highPrio <- first
+		highPrio <- second
+		synctest.Wait()
+		// first holds the only semaphore slot; second waits for it.
+		assert.Equal(t, int64(2), w.inflight.Load())
+
+		stopped := make(chan struct{})
+		go func() {
+			w.Stop(false)
+			close(stopped)
+		}()
+		synctest.Wait()
+		assert.Equal(t, int64(1), w.inflight.Load(), "second is requeued when Stop cancels its semaphore wait")
+		close(first.release)
+		<-stopped
+		assert.Equal(t, int64(0), w.inflight.Load())
+		assert.Equal(t, second, <-requeue)
+	})
 }
 
 func TestDefaultForwarderStopStatsCorruptFile(t *testing.T) {

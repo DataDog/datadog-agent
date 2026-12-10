@@ -242,15 +242,17 @@ func (w *Worker) releaseRequestSemaphore() {
 func (w *Worker) callProcess(t transaction.Transaction) error {
 	ctx := httptrace.WithClientTrace(w.workerCtx, transaction.GetClientTrace(w.log))
 
+	// Count t as in flight while it waits for the semaphore too.
+	w.inflight.Inc()
 	// Block here if we are already sending too many requests
 	err := w.acquireRequestSemaphore(ctx)
 	if err != nil {
 		w.requeue(t)
+		w.inflight.Dec()
 		return err
 	}
 
 	w.requestWg.Add(1)
-	w.inflight.Inc()
 	go func() {
 		defer func() {
 			w.inflight.Dec()

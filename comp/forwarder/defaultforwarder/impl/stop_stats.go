@@ -54,8 +54,10 @@ func (s stopStats) report() {
 
 // merge adds the unreported stats of an earlier stop to s.
 func (s stopStats) merge(prev stopStats) stopStats {
-	s.DurationSeconds = max(s.DurationSeconds, prev.DurationSeconds)
-	s.TimedOut = s.TimedOut || prev.TimedOut
+	// Keep the duration and timed_out of the longer stop together.
+	if prev.DurationSeconds > s.DurationSeconds {
+		s.DurationSeconds, s.TimedOut = prev.DurationSeconds, prev.TimedOut
+	}
 	s.TimeoutPending += prev.TimeoutPending
 	counts := map[stopDropKey]int{}
 	for _, d := range append(s.Dropped, prev.Dropped...) {
