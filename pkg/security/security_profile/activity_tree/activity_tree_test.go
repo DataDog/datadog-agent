@@ -16,10 +16,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DataDog/datadog-go/v5/statsd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 
+	"github.com/DataDog/datadog-agent/pkg/security/metrics"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/path"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/utils"
@@ -1353,4 +1355,34 @@ func TestInsertReturnsActivityNodes(t *testing.T) {
 	require.Len(t, nodes, 1)
 	require.Len(t, tree.Mounts, 2)
 	assert.Same(t, &tree.Mounts[1].NodeBase, nodes[0])
+}
+
+type countRecorder struct {
+	statsd.NoOpClient
+	counts map[string]map[string]int64
+}
+
+func (r *countRecorder) Count(name string, value int64, tags []string, _ float64) error {
+	if r.counts == nil {
+		r.counts = make(map[string]map[string]int64)
+	}
+	if r.counts[name] == nil {
+		r.counts[name] = make(map[string]int64)
+	}
+	r.counts[name][strings.Join(tags, ",")] += value
+	return nil
+}
+
+func TestStatsSendStatsEventProcessedTags(t *testing.T) {
+	stats := NewActivityTreeNodeStats()
+	stats.counts[model.FileOpenEventType].processedCount.Add(3)
+	stats.counts[model.ExecEventType].processedCount.Add(2)
+
+	recorder := &countRecorder{}
+	require.NoError(t, stats.SendStats(recorder, "security_profile"))
+
+	assert.Equal(t, map[string]int64{
+		"tree_type:security_profile,event_type:open": 3,
+		"tree_type:security_profile,event_type:exec": 2,
+	}, recorder.counts[metrics.MetricActivityDumpEventProcessed])
 }

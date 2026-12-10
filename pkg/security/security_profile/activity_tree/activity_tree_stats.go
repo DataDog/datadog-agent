@@ -156,7 +156,7 @@ func (stats *Stats) SendStats(client statsd.ClientInterface, treeType string, ex
 
 		tags[1] = evtTypeTag
 		if value := count.processedCount.Swap(0); value > 0 {
-			if err := client.Count(metrics.MetricActivityDumpEventProcessed, int64(value), tags[:1], 1.0); err != nil {
+			if err := client.Count(metrics.MetricActivityDumpEventProcessed, int64(value), tags[:2], 1.0); err != nil {
 				return fmt.Errorf("couldn't send %s metric: %w", metrics.MetricActivityDumpEventProcessed, err)
 			}
 		}
