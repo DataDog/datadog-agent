@@ -729,6 +729,7 @@ static __always_inline void parse_tls_hello(struct __sk_buff *skb, __u32 record_
             wrapper->info.cipher_suite = 0;
             wrapper->info.offered_versions = 0;
             wrapper->info.key_exchange_group = 0;
+            wrapper->info.alert_description = 0;
             wrapper->client_random = client_random;
         }
         status = parse_client_hello(skb, offset, hello_end, data_end, &wrapper->info);
