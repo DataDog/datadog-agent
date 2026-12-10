@@ -158,6 +158,13 @@ type observerTelemetry struct {
 	storageCapHitBatch        *batchedSimpleCounter
 	errorCountCapacityBatch   *batchedSimpleCounter
 
+	filteredAgentSharded       *shardedAtomicCounter
+	droppedMetricsAgentSharded *shardedAtomicCounter
+	filteredLogsSharded        *shardedAtomicCounter
+	droppedLogsInternal        *shardedAtomicCounter
+	droppedLogsKubelet         *shardedAtomicCounter
+	droppedLogsContainers      *shardedAtomicCounter
+
 	inFlightInternal   paddedAtomicInt64
 	inFlightKubelet    paddedAtomicInt64
 	inFlightContainers paddedAtomicInt64
@@ -439,6 +446,25 @@ func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry 
 	tel.metricsAcceptedBatch.tel = tel
 	batch.Register(&tel.metricsAcceptedBatch)
 
+	tel.filteredAgentSharded = newShardedAtomicCounter(batch, func() telemetry.SimpleCounter {
+		return filteredMetrics.WithValues(observerdef.AgentNamespace)
+	})
+	tel.droppedMetricsAgentSharded = newShardedAtomicCounter(batch, func() telemetry.SimpleCounter {
+		return tel.observationsDropped.WithValues("metrics", observerdef.AgentNamespace)
+	})
+	tel.filteredLogsSharded = newShardedAtomicCounter(batch, func() telemetry.SimpleCounter {
+		return filteredLogs.WithValues()
+	})
+	tel.droppedLogsInternal = newShardedAtomicCounter(batch, func() telemetry.SimpleCounter {
+		return tel.observationsDropped.WithValues("logs", "internal")
+	})
+	tel.droppedLogsKubelet = newShardedAtomicCounter(batch, func() telemetry.SimpleCounter {
+		return tel.observationsDropped.WithValues("logs", "kubelet")
+	})
+	tel.droppedLogsContainers = newShardedAtomicCounter(batch, func() telemetry.SimpleCounter {
+		return tel.observationsDropped.WithValues("logs", "containers")
+	})
+
 	return tel
 }
 
@@ -551,13 +577,13 @@ func (t *observerTelemetry) initLogsInFlight() {
 			return
 		}
 		newPullGauge(t.batch, t.logsInFlight.WithValues("internal"), func() float64 {
-			return float64(t.inFlightInternal.value.Load())
+			return float64(max(t.inFlightInternal.value.Load(), 0))
 		})
 		newPullGauge(t.batch, t.logsInFlight.WithValues("kubelet"), func() float64 {
-			return float64(t.inFlightKubelet.value.Load())
+			return float64(max(t.inFlightKubelet.value.Load(), 0))
 		})
 		newPullGauge(t.batch, t.logsInFlight.WithValues("containers"), func() float64 {
-			return float64(t.inFlightContainers.value.Load())
+			return float64(max(t.inFlightContainers.value.Load(), 0))
 		})
 	})
 }
@@ -689,23 +715,27 @@ type flushable interface {
 
 // telemetryBatcher owns all periodic telemetry flush targets.
 type telemetryBatcher struct {
-	mu    sync.Mutex
-	items []flushable
+	mu        sync.Mutex
+	itemsList []flushable
+	items     atomic.Pointer[[]flushable]
 }
 
 func (batch *telemetryBatcher) Register(item flushable) {
 	batch.mu.Lock()
-	batch.items = append(batch.items, item)
+	batch.itemsList = append(batch.itemsList, item)
+	snapshot := make([]flushable, len(batch.itemsList))
+	copy(snapshot, batch.itemsList)
+	batch.items.Store(&snapshot)
 	batch.mu.Unlock()
 }
 
 // FlushAll publishes all registered items; callers must serialize FlushAll calls with each other and with single-goroutine writers.
 func (batch *telemetryBatcher) FlushAll() {
-	batch.mu.Lock()
-	items := make([]flushable, len(batch.items))
-	copy(items, batch.items)
-	batch.mu.Unlock()
-	for _, item := range items {
+	ptr := batch.items.Load()
+	if ptr == nil {
+		return
+	}
+	for _, item := range *ptr {
 		item.Flush()
 	}
 }
@@ -801,7 +831,8 @@ func newShardedAtomicCounter(batch *telemetryBatcher, resolve func() telemetry.S
 }
 
 func (item *shardedAtomicCounter) Add(shardKey uint64, delta uint64) {
-	item.shards[shardKey&(counterShards-1)].value.Add(delta)
+	idx := ((shardKey ^ (shardKey >> 32)) * 0x9e3779b97f4a7c15) >> 60
+	item.shards[idx].value.Add(delta)
 }
 
 func (item *shardedAtomicCounter) Flush() {

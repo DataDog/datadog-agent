@@ -860,7 +860,7 @@ func (o *observerImpl) run() {
 	// Keep one engine writer while independently buffering each telemetry kind.
 	// Nil out closed queues so the other queue can finish draining.
 	metricsCh, logsCh := o.metricsCh, o.logsCh
-	ticker := time.NewTicker(filteredMetricPublishInterval)
+	ticker := time.NewTicker(telemetryFlushInterval)
 	defer ticker.Stop()
 	o.engine.publishMetricKindTelemetry(o.telemetry)
 	defer o.engine.publishMetricKindTelemetry(o.telemetry)
@@ -1189,10 +1189,8 @@ func (m *metricDropHandle) ObserveMetricAndReportDrop(_ observerdef.MetricView, 
 // Used when analysis is disabled so the analysis pipeline is not started.
 func (o *observerImpl) noopHandle(name string) observerdef.Handle {
 	if o.recorder != nil {
-		h := &handle{metricsCh: o.metricsCh, logsCh: o.logsCh, source: name, telemetry: o.telemetry, logFilter: o.logFilter}
-		h.initLogTelemetryHandles()
 		return &noopObserveHandle{
-			logHandle: h,
+			logHandle: &handle{metricsCh: o.metricsCh, logsCh: o.logsCh, source: name, telemetry: o.telemetry, logFilter: o.logFilter},
 		}
 	}
 	return &noopObserveHandle{}
@@ -1466,6 +1464,7 @@ func (o *observerImpl) ReplayStoredData() error {
 		return err
 	}
 	o.engine.ReplayStoredData()
+	o.telemetry.flushEngine()
 	o.publishSeriesCount()
 	return nil
 }
@@ -1685,17 +1684,11 @@ type handle struct {
 	filter    *metricsFilterRules
 	logFilter *logAdmissionFilter
 
-	filteredSource        *shardedAtomicCounter
-	filteredAgent         *shardedAtomicCounter
-	filteredLogs          *shardedAtomicCounter
-	droppedMetricsSource  *shardedAtomicCounter
-	droppedMetricsAgent   *shardedAtomicCounter
-	droppedLogsInternal   *shardedAtomicCounter
-	droppedLogsKubelet    *shardedAtomicCounter
-	droppedLogsContainers *shardedAtomicCounter
+	filteredSource       *shardedAtomicCounter
+	droppedMetricsSource *shardedAtomicCounter
 }
 
-const filteredMetricPublishInterval = time.Second
+const telemetryFlushInterval = time.Second
 
 func (h *handle) initTelemetryHandles() {
 	if h.telemetry == nil || h.telemetry.batch == nil {
@@ -1706,34 +1699,8 @@ func (h *handle) initTelemetryHandles() {
 	h.filteredSource = newShardedAtomicCounter(tel.batch, func() telemetry.SimpleCounter {
 		return tel.filteredMetrics.WithValues(source)
 	})
-	h.filteredAgent = newShardedAtomicCounter(tel.batch, func() telemetry.SimpleCounter {
-		return tel.filteredMetrics.WithValues(observerdef.AgentNamespace)
-	})
 	h.droppedMetricsSource = newShardedAtomicCounter(tel.batch, func() telemetry.SimpleCounter {
 		return tel.observationsDropped.WithValues("metrics", source)
-	})
-	h.droppedMetricsAgent = newShardedAtomicCounter(tel.batch, func() telemetry.SimpleCounter {
-		return tel.observationsDropped.WithValues("metrics", observerdef.AgentNamespace)
-	})
-	h.initLogTelemetryHandles()
-}
-
-func (h *handle) initLogTelemetryHandles() {
-	if h.telemetry == nil || h.telemetry.batch == nil {
-		return
-	}
-	tel := h.telemetry
-	h.filteredLogs = newShardedAtomicCounter(tel.batch, func() telemetry.SimpleCounter {
-		return tel.filteredLogs.WithValues()
-	})
-	h.droppedLogsInternal = newShardedAtomicCounter(tel.batch, func() telemetry.SimpleCounter {
-		return tel.observationsDropped.WithValues("logs", "internal")
-	})
-	h.droppedLogsKubelet = newShardedAtomicCounter(tel.batch, func() telemetry.SimpleCounter {
-		return tel.observationsDropped.WithValues("logs", "kubelet")
-	})
-	h.droppedLogsContainers = newShardedAtomicCounter(tel.batch, func() telemetry.SimpleCounter {
-		return tel.observationsDropped.WithValues("logs", "containers")
 	})
 }
 
@@ -1796,8 +1763,8 @@ func (h *handle) observeMetricAndReportDrop(sample observerdef.MetricView, conte
 
 func (h *handle) recordFilteredMetric(source string, contextKey uint64) {
 	if source == observerdef.AgentNamespace {
-		if h.filteredAgent != nil {
-			h.filteredAgent.Add(contextKey, 1)
+		if h.telemetry != nil && h.telemetry.filteredAgentSharded != nil {
+			h.telemetry.filteredAgentSharded.Add(contextKey, 1)
 		}
 		return
 	}
@@ -1808,8 +1775,8 @@ func (h *handle) recordFilteredMetric(source string, contextKey uint64) {
 
 func (h *handle) recordDroppedMetric(source string, contextKey uint64) {
 	if source == observerdef.AgentNamespace {
-		if h.droppedMetricsAgent != nil {
-			h.droppedMetricsAgent.Add(contextKey, 1)
+		if h.telemetry != nil && h.telemetry.droppedMetricsAgentSharded != nil {
+			h.telemetry.droppedMetricsAgentSharded.Add(contextKey, 1)
 		}
 		return
 	}
@@ -1819,18 +1786,21 @@ func (h *handle) recordDroppedMetric(source string, contextKey uint64) {
 }
 
 func (h *handle) recordDroppedLog(logSource string, shardKey uint64) {
+	if h.telemetry == nil {
+		return
+	}
 	switch logSource {
 	case "internal":
-		if h.droppedLogsInternal != nil {
-			h.droppedLogsInternal.Add(shardKey, 1)
+		if h.telemetry.droppedLogsInternal != nil {
+			h.telemetry.droppedLogsInternal.Add(shardKey, 1)
 		}
 	case "kubelet":
-		if h.droppedLogsKubelet != nil {
-			h.droppedLogsKubelet.Add(shardKey, 1)
+		if h.telemetry.droppedLogsKubelet != nil {
+			h.telemetry.droppedLogsKubelet.Add(shardKey, 1)
 		}
 	default:
-		if h.droppedLogsContainers != nil {
-			h.droppedLogsContainers.Add(shardKey, 1)
+		if h.telemetry.droppedLogsContainers != nil {
+			h.telemetry.droppedLogsContainers.Add(shardKey, 1)
 		}
 	}
 }
@@ -1839,8 +1809,8 @@ func (h *handle) recordDroppedLog(logSource string, shardKey uint64) {
 func (h *handle) ObserveLog(msg observerdef.LogView) {
 	rawSource := msg.GetSource()
 	if h.logFilter != nil && !h.logFilter.mayAllowSource(rawSource) {
-		if h.filteredLogs != nil {
-			h.filteredLogs.Add(fnv64aString(rawSource), 1)
+		if h.telemetry != nil && h.telemetry.filteredLogsSharded != nil {
+			h.telemetry.filteredLogsSharded.Add(fnv64aString(rawSource), 1)
 		}
 		return
 	}
@@ -1905,7 +1875,7 @@ func (h *handle) ObserveLog(msg observerdef.LogView) {
 		if h.telemetry != nil {
 			// Roll back pre-enqueue in-flight increment for dropped logs.
 			h.telemetry.decrementLogsInFlight(logSource)
-			h.recordDroppedLog(logSource, uint64(timestampMs)*0x9e3779b97f4a7c15)
+			h.recordDroppedLog(logSource, uint64(timestampMs))
 		}
 	}
 }
