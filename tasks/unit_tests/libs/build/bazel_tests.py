@@ -159,15 +159,16 @@ class TestBazel(unittest.TestCase):
 
     @patch("tasks.libs.build.bazel._run_command")
     @patch("tasks.libs.build.bazel.shutil.which", return_value="/bzlx")
-    @patch.dict(os.environ, {"E2E_COVERAGE_PIPELINE": "true"}, clear=True)
-    def test_e2e_coverage_flag_only_on_build_commands(self, _, run_command):
+    def test_e2e_coverage_flag(self, _, run_command):
         run_command.return_value = subprocess.CompletedProcess("", 0, "", "")
-        for cmd in ("build", "cquery", "run"):
-            bazel(cmd, "//:go")
-            self.assertEqual(run_command.call_args.args[0], ("/bzlx", cmd, "--config=e2e-coverage", "//:go"))
-        for cmd in ("query", "info"):
-            bazel(cmd, "//:go")
-            self.assertEqual(run_command.call_args.args[0], ("/bzlx", cmd, "//:go"))
+        with patch.dict(os.environ, {"E2E_COVERAGE_PIPELINE": "true"}, clear=True):
+            for cmd in ("build", "cquery", "run", "query", "info"):
+                bazel(cmd, "//:go")
+                self.assertEqual(run_command.call_args.args[0], ("/bzlx", cmd, "--config=e2e-coverage", "//:go"))
+        for env in ({}, {"E2E_COVERAGE_PIPELINE": "false"}):
+            with patch.dict(os.environ, env, clear=True):
+                bazel("build", "//:go")
+                self.assertEqual(run_command.call_args.args[0], ("/bzlx", "build", "//:go"))
 
     @patch("tasks.libs.build.bazel._run_command")
     @patch("tasks.libs.build.bazel.shutil.which", return_value="/bzlx")

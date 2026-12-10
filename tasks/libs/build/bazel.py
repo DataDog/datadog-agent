@@ -335,9 +335,6 @@ def build_binary_with_bazel(
             )
 
 
-_BUILD_COMMANDS = frozenset({"aquery", "build", "coverage", "cquery", "mobile-install", "run", "test"})
-
-
 def _insert_omnibazel_flags(args: tuple[str, ...], fips_backend: FipsBackend) -> tuple[str, ...]:
     """Insert either --platforms for the given FIPS backend or --//packages/agent:flavor, then --//:install_dir and
     --//:output_config_dir, pinned from the corresponding omnibus build environment variables.
@@ -359,12 +356,10 @@ def _insert_omnibazel_flags(args: tuple[str, ...], fips_backend: FipsBackend) ->
         else:
             flags.append(f"--//:install_dir={install_dir}")
         flags.append(f"--//:output_config_dir={os.environ.get("OUTPUT_CONFIG_DIR", "")}")
-    subcommand_idx = next((i for i, a in enumerate(args) if not a.startswith("-")), None)
-    subcommand = args[subcommand_idx] if subcommand_idx is not None else None
-    if os.environ.get("E2E_COVERAGE_PIPELINE") == "true" and subcommand in _BUILD_COMMANDS:
+    if os.environ.get("E2E_COVERAGE_PIPELINE") == "true":
         flags.append("--config=e2e-coverage")
     if not flags:
         return args
     # insert flags right after the bazel command, preserving startup options before it and subcommand arguments after it
-    index = subcommand_idx + 1 if subcommand_idx is not None else len(args)
+    index = next((i + 1 for i, a in enumerate(args) if not a.startswith("-")), len(args))
     return (*args[:index], *flags, *args[index:])
