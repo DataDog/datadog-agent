@@ -1261,6 +1261,7 @@ func TestCollectorBundleInitialize(t *testing.T) {
 			K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
 				APIClient:                   apiClient,
 				OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient),
+				Watches:                     collectors.NewWatches(),
 			},
 		},
 		startedInformers: map[cache.Store]struct{}{},
@@ -1480,6 +1481,7 @@ func TestCollectorBundleInitializeWatchesCRDs(t *testing.T) {
 				K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
 					APIClient:                   apiClient,
 					OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient),
+					Watches:                     collectors.NewWatches(),
 				},
 			},
 			startedInformers: map[cache.Store]struct{}{},
@@ -1633,6 +1635,45 @@ func TestImportBuiltinHelmReleaseConfigMapCollector(t *testing.T) {
 			} else {
 				assert.NotContains(t, collectorNames(cb), "v1/helm-releases-configmaps")
 			}
+		})
+	}
+}
+
+func TestPrepareCollectorsWithDedicatedManifestPipeline(t *testing.T) {
+	all := []string{
+		"apiextensions.k8s.io/v1/customresourcedefinitions",
+		"apps/v1/deployments",
+		"v1/configmaps",
+		"v1/helm-releases-configmaps",
+	}
+	for _, tc := range []struct {
+		name                    string
+		pipeline                collectors.Pipeline
+		manifestPipelineEnabled bool
+		expected                []string
+	}{
+		{name: "existing pipeline alone", pipeline: collectors.ExistingPipeline, expected: all},
+		// The collectors that only send manifests run in the dedicated manifest pipeline only.
+		{name: "existing pipeline with the dedicated manifest pipeline", pipeline: collectors.ExistingPipeline, manifestPipelineEnabled: true, expected: []string{"apps/v1/deployments"}},
+		{name: "dedicated manifest pipeline", pipeline: collectors.ManifestPipeline, manifestPipelineEnabled: true, expected: all},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cb := newRetryTestBundle(t, []string{"deployments", "configmaps", "customresourcedefinitions"}, false, nil, map[string]any{
+				"orchestrator_explorer.helm_releases.configmaps.enabled": true,
+			})
+			cb.runCfg.Pipeline = tc.pipeline
+			cb.runCfg.Config = &orchcfg.OrchestratorConfig{IsManifestCollectionEnabled: true, ManifestPipelineEnabled: tc.manifestPipelineEnabled}
+			cb.collectorDiscovery.SetCache(discovery.DiscoveryCache{
+				CollectorForVersion: map[discovery.CollectorVersion]struct{}{
+					{GroupVersion: "apps/v1", Kind: "deployments"}:                               {},
+					{GroupVersion: "v1", Kind: "configmaps"}:                                     {},
+					{GroupVersion: "apiextensions.k8s.io/v1", Kind: "customresourcedefinitions"}: {},
+				},
+			})
+
+			cb.prepareCollectors()
+
+			assert.Equal(t, tc.expected, collectorNames(cb))
 		})
 	}
 }

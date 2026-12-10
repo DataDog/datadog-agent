@@ -577,3 +577,16 @@ func (suite *YamlConfigTestSuite) TestExtractOrchestratorPendingMarkerKeepsConfi
 	suite.True(ed.HasPendingDelegatedAuth)
 	suite.Equal("//orchestrator.second-org.datadoghq.com", ed.ConfigName)
 }
+
+func (suite *YamlConfigTestSuite) TestManifestPipelineNeedsManifestCollection() {
+	got := map[string]bool{}
+	for name, manifestCollection := range map[string]bool{"with manifest collection": true, "without manifest collection": false} {
+		suite.config.SetInTest("orchestrator_explorer.manifest_collection.enabled", manifestCollection)
+		suite.config.SetInTest("orchestrator_explorer.manifest_collection.dedicated_pipeline.enabled", true)
+
+		orchestratorCfg := NewDefaultOrchestratorConfig(nil)
+		suite.NoError(orchestratorCfg.Load())
+		got[name] = orchestratorCfg.ManifestPipelineEnabled
+	}
+	suite.Equal(map[string]bool{"with manifest collection": true, "without manifest collection": false}, got)
+}

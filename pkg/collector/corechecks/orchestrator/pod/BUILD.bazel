@@ -62,6 +62,7 @@ dd_agent_go_test(
         "//pkg/collector/corechecks/cluster/orchestrator/processors/k8s",
         "//pkg/config/mock",
         "//pkg/config/setup/constants",
+        "//pkg/orchestrator",
         "//pkg/orchestrator/config",
         "//pkg/serializer/types",
         "//pkg/util/cache",

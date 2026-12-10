@@ -94,6 +94,8 @@ func (cm CollectorMetadata) GroupVersion() string {
 type K8sCollectorRunConfig struct {
 	APIClient                   *apiserver.APIClient
 	OrchestratorInformerFactory *OrchestratorInformerFactory
+	// Watches are the watches that the collector bundles of the check share.
+	Watches *Watches
 }
 
 // ECSCollectorRunConfig is the configuration used to initialize or run the ECS collector.
@@ -118,6 +120,30 @@ type CollectorRunConfig struct {
 	AgentVersion              *model.AgentVersion
 	StopCh                    chan struct{}
 	TerminatedResourceHandler TerminatedResourceHandler
+	// Pipeline is the pipeline of the collector bundle that runs the collectors.
+	Pipeline Pipeline
+}
+
+// Pipeline is a set of collectors that run together and share a cache of sent resources.
+type Pipeline int
+
+const (
+	// ExistingPipeline sends the structured metadata. It also sends the manifests, unless the dedicated manifest
+	// pipeline is enabled.
+	ExistingPipeline Pipeline = iota
+	// ManifestPipeline is the dedicated manifest pipeline. It only sends manifests.
+	ManifestPipeline
+)
+
+// SendsMetadata reports whether the collectors send structured metadata.
+func (c *CollectorRunConfig) SendsMetadata() bool {
+	return c.Pipeline == ExistingPipeline
+}
+
+// SendsManifests reports whether the collectors build manifests. The bundle only sends them when manifest collection
+// is enabled.
+func (c *CollectorRunConfig) SendsManifests() bool {
+	return c.Pipeline == ManifestPipeline || c.Config == nil || !c.Config.ManifestPipelineEnabled
 }
 
 // TerminatedResourceHandler is used to handle collected terminated resources.

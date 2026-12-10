@@ -85,17 +85,21 @@ type CollectorBundle struct {
 //
 // If that's not the case then it'll select all available collectors that are
 // marked as stable.
-func NewCollectorBundle(chk *OrchestratorCheck) *CollectorBundle {
+//
+// The pipeline selects the payloads that the bundle sends.
+func NewCollectorBundle(chk *OrchestratorCheck, pipeline collectors.Pipeline) *CollectorBundle {
 	runCfg := &collectors.CollectorRunConfig{
 		K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
 			APIClient:                   chk.apiClient,
 			OrchestratorInformerFactory: chk.orchestratorInformerFactory,
+			Watches:                     chk.watches,
 		},
 		ClusterID:    chk.clusterID,
 		Config:       chk.orchestratorConfig,
 		MsgGroupRef:  chk.groupID,
 		AgentVersion: chk.agentVersion,
 		StopCh:       chk.stopCh,
+		Pipeline:     pipeline,
 	}
 	terminatedResourceRunCfg := &collectors.CollectorRunConfig{
 		K8sCollectorRunConfig: runCfg.K8sCollectorRunConfig,
@@ -104,6 +108,7 @@ func NewCollectorBundle(chk *OrchestratorCheck) *CollectorBundle {
 		MsgGroupRef:           runCfg.MsgGroupRef,
 		AgentVersion:          runCfg.AgentVersion,
 		TerminatedResources:   true,
+		Pipeline:              pipeline,
 	}
 
 	manifestBuffer := NewManifestBuffer(chk)
@@ -150,6 +155,12 @@ func (cb *CollectorBundle) prepareCollectors() {
 	cb.activatedCollectors = map[string]struct{}{}
 
 	cb.selectCollectors()
+	// The dedicated manifest pipeline runs the collectors that only send manifests.
+	if !cb.runCfg.SendsManifests() {
+		cb.collectors = slices.DeleteFunc(cb.collectors, func(collector collectors.K8sCollector) bool {
+			return !collector.Metadata().IsMetadataProducer
+		})
+	}
 	cb.mergeCollectors(previous)
 }
 
@@ -394,8 +405,7 @@ func (cb *CollectorBundle) Initialize() {
 			// we run each enabled informer individually, because starting them through the factory
 			// would prevent us from restarting them again if the check is unscheduled/rescheduled
 			// see https://github.com/kubernetes/client-go/blob/3511ef41b1fbe1152ef5cab2c0b950dfd607eea7/informers/factory.go#L64-L66
-
-			go informer.Run(cb.stopCh)
+			cb.runCfg.Watches.RunInformer(informer, cb.stopCh)
 		}
 	}
 
@@ -532,13 +542,15 @@ func (cb *CollectorBundle) Run(sender sender.Sender) {
 		log.Debugf("Collector %s run stats: listed=%d processed=%d messages=%d duration=%s", collector.Metadata().FullName(), result.ResourcesListed, result.ResourcesProcessed, len(result.Result.MetadataMessages), runDuration)
 
 		nt := collector.Metadata().NodeType
-		orchestrator.SetCacheStats(result.ResourcesListed, len(result.Result.MetadataMessages), nt)
+		if cb.runCfg.SendsMetadata() {
+			orchestrator.SetCacheStats(result.ResourcesListed, len(result.Result.MetadataMessages), nt)
+		}
 
-		if collector.Metadata().IsMetadataProducer { // for CR and CRD we don't have metadata but only manifests
+		if cb.runCfg.SendsMetadata() && collector.Metadata().IsMetadataProducer { // for CR and CRD we don't have metadata but only manifests
 			sender.OrchestratorMetadata(result.Result.MetadataMessages, cb.check.clusterID, int(nt))
 		}
 
-		if cb.runCfg.Config.IsManifestCollectionEnabled {
+		if cb.runCfg.Config.IsManifestCollectionEnabled && cb.runCfg.SendsManifests() {
 			if cb.manifestBuffer.Cfg.BufferedManifestEnabled && collector.Metadata().SupportsManifestBuffering {
 				BufferManifestProcessResult(result.Result.ManifestMessages, cb.manifestBuffer)
 			} else {

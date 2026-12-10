@@ -83,6 +83,7 @@ func (s *TerminatedPodCollectorTestSuite) SetupTest() {
 	s.runCfg = &collectors.CollectorRunConfig{
 		K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
 			APIClient: &apiserver.APIClient{Cl: client},
+			Watches:   collectors.NewWatches(),
 		},
 		ClusterID:                 "test-cluster",
 		Config:                    orchestratorCfg,

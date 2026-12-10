@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,6 +36,7 @@ import (
 	k8sProcessors "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/k8s"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/config/setup/constants"
+	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	oconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	"github.com/DataDog/datadog-agent/pkg/serializer/types"
 	"github.com/DataDog/datadog-agent/pkg/util/cache"
@@ -248,6 +250,42 @@ func (suite *PodTestSuite) TestPodCheck() {
 	require.Equal(suite.T(),
 		sorted(suite.sender.manifests[0].(*process.CollectorManifest).Manifests[0].Tags...),
 		sorted("kube_api_version:v1", "kube_condition_podscheduled:true", "pod_status:pending"))
+}
+
+func (suite *PodTestSuite) TestPodCheckDedicatedManifestPipeline() {
+	cacheKey := cache.BuildAgentKey(constants.ClusterIDCacheKey)
+	cachedClusterID, found := cache.Cache.Get(cacheKey)
+	if !found {
+		cache.Cache.Set(cacheKey, strings.Repeat("1", 36), cache.NoExpiration)
+	}
+	defer func() {
+		cache.Cache.Set(cacheKey, cachedClusterID, cache.NoExpiration)
+		suite.check.config.ManifestPipelineEnabled = false
+	}()
+
+	// run runs the check with empty caches, and returns what it sent without the group IDs, which each run changes.
+	run := func(manifestPipeline bool) (pods, manifests []process.MessageBody) {
+		orchestrator.KubernetesResourceCache.Flush()
+		orchestrator.KubernetesManifestCache.Flush()
+		suite.sender.pods, suite.sender.manifests = nil, nil
+		suite.check.config.ManifestPipelineEnabled = manifestPipeline
+		require.NoError(suite.T(), suite.check.Run())
+		for _, message := range append(slices.Clone(suite.sender.pods), suite.sender.manifests...) {
+			switch m := message.(type) {
+			case *process.CollectorPod:
+				m.GroupId = 0
+			case *process.CollectorManifest:
+				m.GroupId = 0
+			}
+		}
+		return suite.sender.pods, suite.sender.manifests
+	}
+
+	// The dedicated manifest pipeline sends the same pods and manifests as the existing pipeline.
+	wantPods, wantManifests := run(false)
+	gotPods, gotManifests := run(true)
+	require.Equal(suite.T(), wantPods, gotPods)
+	require.Equal(suite.T(), wantManifests, gotManifests)
 }
 
 func sorted(l ...string) []string {

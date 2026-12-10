@@ -64,6 +64,7 @@ func newCollectorBundle(t *testing.T, chk *OrchestratorCheck) *CollectorBundle {
 			K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
 				APIClient:                   chk.apiClient,
 				OrchestratorInformerFactory: chk.orchestratorInformerFactory,
+				Watches:                     collectors.NewWatches(),
 			},
 			ClusterID:   chk.clusterID,
 			Config:      chk.orchestratorConfig,

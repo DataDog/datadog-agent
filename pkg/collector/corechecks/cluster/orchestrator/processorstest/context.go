@@ -27,6 +27,7 @@ type ProcessorContext struct {
 	CollectorName       string
 	CollectorTags       []string
 	HostName            string
+	ManifestPipeline    bool
 	ManifestProducer    bool
 	MsgGroupID          int32
 	NodeType            pkgorchestratormodel.NodeType
@@ -140,6 +141,11 @@ func (pc *ProcessorContext) GetOrchestratorConfig() *config.OrchestratorConfig {
 //nolint:revive
 func (pc *ProcessorContext) IsManifestProducer() bool {
 	return pc.ManifestProducer
+}
+
+//nolint:revive
+func (pc *ProcessorContext) IsManifestPipeline() bool {
+	return pc.ManifestPipeline
 }
 
 //nolint:revive

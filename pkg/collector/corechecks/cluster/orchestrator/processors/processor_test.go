@@ -31,6 +31,7 @@ type ProcessorTestSuite struct {
 
 func (s *ProcessorTestSuite) SetupTest() {
 	orchestrator.KubernetesResourceCache = orchestrator.NewKubernetesResourceCache()
+	orchestrator.KubernetesManifestCache = orchestrator.NewKubernetesResourceCache()
 }
 
 type testProcessScenario struct {
@@ -59,19 +60,21 @@ func (s *ProcessorTestSuite) testProcessScenario(scenario testProcessScenario) {
 			return result
 		}
 
-		result.MetadataMessages = []model.MessageBody{
-			&model.CollectorManifest{
-				AgentVersion: scenario.inputProcessorContext.GetAgentVersion(),
-				ClusterName:  scenario.inputProcessorContext.GetOrchestratorConfig().KubeClusterName,
-				ClusterId:    scenario.inputProcessorContext.GetClusterID(),
-				GroupId:      scenario.inputProcessorContext.GetMsgGroupID(),
-				GroupSize:    1,
-				Manifests: []*model.Manifest{
-					{
-						Content: processorstest.MustMarshalJSON(expectedResourceMetadata),
+		if !scenario.inputProcessorContext.IsManifestPipeline() {
+			result.MetadataMessages = []model.MessageBody{
+				&model.CollectorManifest{
+					AgentVersion: scenario.inputProcessorContext.GetAgentVersion(),
+					ClusterName:  scenario.inputProcessorContext.GetOrchestratorConfig().KubeClusterName,
+					ClusterId:    scenario.inputProcessorContext.GetClusterID(),
+					GroupId:      scenario.inputProcessorContext.GetMsgGroupID(),
+					GroupSize:    1,
+					Manifests: []*model.Manifest{
+						{
+							Content: processorstest.MustMarshalJSON(expectedResourceMetadata),
+						},
 					},
 				},
-			},
+			}
 		}
 
 		if scenario.inputProcessorContext.IsManifestProducer() {
@@ -200,6 +203,37 @@ func (s *ProcessorTestSuite) TestProcess_SkipCacheHit() {
 	s.testProcessScenario(testProcessScenario{
 		inputHandlers:         &TestResourceHandlers{},
 		inputProcessorContext: processorstest.NewProcessorContext(),
+		inputResource:         resource,
+		outputListed:          1,
+		outputProcessed:       0,
+	})
+}
+
+func (s *ProcessorTestSuite) TestProcess_ManifestPipeline() {
+	// The existing pipeline sent the resource, and the dedicated manifest pipeline still sends its manifest only.
+	resource := processorstest.NewResource()
+	orchestrator.KubernetesResourceCache.Set(resource.ResourceUID, resource.ResourceVersion, 0)
+	processorContext := processorstest.NewProcessorContext()
+	processorContext.ManifestPipeline = true
+	s.testProcessScenario(testProcessScenario{
+		inputHandlers:          &TestResourceHandlers{},
+		inputProcessorContext:  processorContext,
+		inputResource:          resource,
+		outputListed:           1,
+		outputProcessed:        1,
+		outputResourceManifest: processorstest.NewExpectedResourceManifest(),
+		outputResourceMetadata: processorstest.NewExpectedResourceMetadata(),
+	})
+}
+
+func (s *ProcessorTestSuite) TestProcess_ManifestPipeline_SkipCacheHit() {
+	resource := processorstest.NewResource()
+	orchestrator.KubernetesManifestCache.Set(resource.ResourceUID, resource.ResourceVersion, 0)
+	processorContext := processorstest.NewProcessorContext()
+	processorContext.ManifestPipeline = true
+	s.testProcessScenario(testProcessScenario{
+		inputHandlers:         &TestResourceHandlers{},
+		inputProcessorContext: processorContext,
 		inputResource:         resource,
 		outputListed:          1,
 		outputProcessed:       0,
