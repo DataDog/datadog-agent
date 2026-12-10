@@ -360,10 +360,11 @@ func TestAllSettingsBySource(t *testing.T) {
 		model.SourceFile: map[string]interface{}{
 			"a": 987,
 		},
-		model.SourceEnvVar:             map[string]interface{}{},
-		model.SourceFleetPolicies:      map[string]interface{}{},
-		model.SourceConfigPostInit:     map[string]interface{}{},
-		model.SourceLocalConfigProcess: map[string]interface{}{},
+		model.SourceAdditionalConfigFile: map[string]interface{}{},
+		model.SourceEnvVar:               map[string]interface{}{},
+		model.SourceFleetPolicies:        map[string]interface{}{},
+		model.SourceConfigPostInit:       map[string]interface{}{},
+		model.SourceLocalConfigProcess:   map[string]interface{}{},
 		model.SourceAgentRuntime: map[string]interface{}{
 			"b": map[string]interface{}{
 				"c": 123,
@@ -1499,7 +1500,28 @@ func TestMergeConfig(t *testing.T) {
 	assert.NoError(t, err)
 
 	assert.Equal(t, "baz", config.Get("foo"))
-	assert.Equal(t, model.SourceFile, config.GetSource("foo"))
+	assert.Equal(t, model.SourceAdditionalConfigFile, config.GetSource("foo"))
+}
+
+func TestMergeConfigKeepsItsLayer(t *testing.T) {
+	t.Setenv("TEST_ENV_WINS", "from-env")
+	config := NewNodeTreeConfig("test", model.CoreSchema) // nolint: forbidigo
+	config.SetEnvPrefix("TEST")
+	config.SetConfigType("yaml")
+	config.BindEnvAndSetDefault("merged", "")
+	config.BindEnvAndSetDefault("env_wins", "")
+	config.BindEnvAndSetDefault("other", "")
+	config.BuildSchema()
+	require.NoError(t, config.ReadConfig(strings.NewReader("merged: from-datadog-yaml")))
+
+	require.NoError(t, config.MergeConfig(strings.NewReader("merged: from-merged-file\nenv_wins: from-merged-file")))
+	assert.Equal(t, "from-merged-file", config.Get("merged"), "a merged file overrides datadog.yaml")
+	assert.Equal(t, "from-env", config.Get("env_wins"), "env vars outrank a merged file")
+
+	// DirectBulkSet rebuilds the merged config from the layers.
+	config.DirectBulkSet([]model.DirectSetting{{Key: "other", Value: "streamed", Source: model.SourceFile}}, false)
+	assert.Equal(t, "from-merged-file", config.Get("merged"))
+	assert.Equal(t, model.SourceAdditionalConfigFile, config.GetSource("merged"))
 }
 
 func TestOnUpdate(t *testing.T) {

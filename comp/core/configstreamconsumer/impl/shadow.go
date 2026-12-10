@@ -48,15 +48,15 @@ func (c *consumer) applyShadowUpdate(update *pb.ConfigUpdate) {
 	c.shadowStreamed[key] = pbValueToGo(update.Setting.Value)
 }
 
-// compareShadow reports each setting set on this process, other than by agent-runtime, to another value than the
-// core Agent's. Names and sources only, never values: some are credentials.
+// compareShadow reports each setting set on this process, other than by agent-runtime or an additional config file,
+// to another value than the core Agent's. Names and sources only, never values: some are credentials.
 func (c *consumer) compareShadow() {
 	local := configstreambootstrap.Config()
 	diffs := make(map[string]pkgconfigmodel.Source)
 	for _, key := range local.AllKeysLowercased() {
 		source := local.GetSource(key)
-		// The process overrides an agent-runtime value whatever is streamed.
-		if isDefaultSource(source) || source == pkgconfigmodel.SourceAgentRuntime {
+		// Streaming keeps both: the process overrides an agent-runtime value, and merges additional files on top.
+		if isDefaultSource(source) || source == pkgconfigmodel.SourceAgentRuntime || source == pkgconfigmodel.SourceAdditionalConfigFile {
 			continue
 		}
 		if !equalSettingValues(local.Get(key), c.shadowStreamed[key]) {

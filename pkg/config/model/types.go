@@ -59,6 +59,8 @@ const (
 	SourceInfraMode Source = "infra-mode"
 	// SourceFile are the values loaded from configuration file.
 	SourceFile Source = "file"
+	// SourceAdditionalConfigFile are the values merged from additional configuration files, such as security-agent.yaml.
+	SourceAdditionalConfigFile Source = "additional-config-file"
 	// SourceEnvVar are the values loaded from the environment variables.
 	SourceEnvVar Source = "environment-variable"
 	// SourceConfigPostInit are values computed by the agent during initial config setup.
@@ -87,6 +89,7 @@ var Sources = []Source{
 	SourceUnknown,
 	SourceInfraMode,
 	SourceFile,
+	SourceAdditionalConfigFile,
 	SourceEnvVar,
 	SourceFleetPolicies,
 	SourceConfigPostInit,
@@ -100,19 +103,20 @@ var Sources = []Source{
 // sourcesPriority give each source a priority, the higher the more important a source. This is used when merging
 // configuration tree (a higher priority overwrites a lower one).
 var sourcesPriority = map[Source]int{
-	SourceSchema:             -1,
-	SourceDefault:            0,
-	SourceUnknown:            1,
-	SourceInfraMode:          2,
-	SourceFile:               3,
-	SourceEnvVar:             4,
-	SourceFleetPolicies:      5,
-	SourceConfigPostInit:     6,
-	SourceSecret:             7,
-	SourceLocalConfigProcess: 8,
-	SourceAgentRuntime:       9,
-	SourceRC:                 10,
-	SourceCLI:                11,
+	SourceSchema:               -1,
+	SourceDefault:              0,
+	SourceUnknown:              1,
+	SourceInfraMode:            2,
+	SourceFile:                 3,
+	SourceAdditionalConfigFile: 4,
+	SourceEnvVar:               5,
+	SourceFleetPolicies:        6,
+	SourceConfigPostInit:       7,
+	SourceSecret:               8,
+	SourceLocalConfigProcess:   9,
+	SourceAgentRuntime:         10,
+	SourceRC:                   11,
+	SourceCLI:                  12,
 }
 
 // DirectSetting is one key/value/source assignment for nodetreemodel's DirectBulkSet.
