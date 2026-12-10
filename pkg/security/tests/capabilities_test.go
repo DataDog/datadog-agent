@@ -9,6 +9,7 @@
 package tests
 
 import (
+	"context"
 	"os/exec"
 	"testing"
 	"time"
@@ -73,6 +74,14 @@ func TestCapabilitiesEvent(t *testing.T) {
 		{
 			ID:         "test_capabilities_host_userns_netlink_capable",
 			Expression: `capabilities.used_host_userns == CAP_AUDIT_WRITE && process.file.name == "syscall_tester"`,
+		},
+		{
+			ID:         "test_capabilities_noaudit_check_failed",
+			Expression: `capabilities.used == CAP_SYS_CHROOT && process.file.name == "syscall_tester" && process.argv in ["read-other-uid-proc-stat"]`,
+		},
+		{
+			ID:         "test_capabilities_noaudit_check_succeeded",
+			Expression: `capabilities.used & CAP_SYS_PTRACE > 0 && process.file.name == "syscall_tester"`,
 		},
 		{
 			ID:         "test_capabilities_flush_within_period_first_report",
@@ -214,6 +223,33 @@ func TestCapabilitiesEvent(t *testing.T) {
 			assert.Equal(t, uint64(1<<unix.CAP_AUDIT_WRITE), event.ProcessCacheEntry.CapsUsedHostUserNS&(1<<unix.CAP_AUDIT_WRITE), "wrong capabilities used in the initial user namespace")
 			assert.Equal(t, uint64(1<<unix.CAP_AUDIT_WRITE), event.ProcessCacheEntry.CapsAttemptedHostUserNS&(1<<unix.CAP_AUDIT_WRITE), "wrong capabilities attempted in the initial user namespace")
 		}, "test_capabilities_host_userns_netlink_capable")
+	})
+
+	// ptrace_may_access(PTRACE_MODE_NOAUDIT) checks CAP_SYS_PTRACE with CAP_OPT_NOAUDIT, which the
+	// default docker capabilities do not grant: the failure is expected by the kernel and must not be
+	// reported as an attempted capability
+	t.Run("noaudit-check-failed", func(t *testing.T) {
+		test.WaitSignalFromRule(t, func() error {
+			return dockerInstance.Command(syscallTester, []string{"read-other-uid-proc-stat", ";", "chroot", "/"}, []string{}).Run()
+		}, func(event *model.Event, rule *rules.Rule) {
+			assert.Equal(t, "capabilities", event.GetType(), "wrong event type")
+			assert.Equal(t, "test_capabilities_noaudit_check_failed", rule.ID, "wrong rule ID")
+			assert.Equal(t, uint64(1<<unix.CAP_SYS_CHROOT), event.CapabilitiesUsage.Attempted, "a failed CAP_OPT_NOAUDIT check must not be reported as attempted")
+			assert.Equal(t, uint64(1<<unix.CAP_SYS_CHROOT), event.CapabilitiesUsage.Used, "wrong capabilities used")
+			assert.Zero(t, event.ProcessCacheEntry.CapsAttempted&(1<<unix.CAP_SYS_PTRACE), "a failed CAP_OPT_NOAUDIT check must not be reported as attempted")
+		}, "test_capabilities_noaudit_check_failed")
+	})
+
+	// on the host, the same CAP_OPT_NOAUDIT check succeeds: it is then reported as both attempted and used
+	t.Run("noaudit-check-succeeded", func(t *testing.T) {
+		test.WaitSignalFromRule(t, func() error {
+			return runSyscallTesterFunc(context.Background(), t, syscallTester, "read-other-uid-proc-stat")
+		}, func(event *model.Event, rule *rules.Rule) {
+			assert.Equal(t, "capabilities", event.GetType(), "wrong event type")
+			assert.Equal(t, "test_capabilities_noaudit_check_succeeded", rule.ID, "wrong rule ID")
+			assert.Equal(t, uint64(1<<unix.CAP_SYS_PTRACE), event.CapabilitiesUsage.Attempted&(1<<unix.CAP_SYS_PTRACE), "a successful CAP_OPT_NOAUDIT check must be reported as attempted")
+			assert.Equal(t, uint64(1<<unix.CAP_SYS_PTRACE), event.CapabilitiesUsage.Used&(1<<unix.CAP_SYS_PTRACE), "a successful CAP_OPT_NOAUDIT check must be reported as used")
+		}, "test_capabilities_noaudit_check_succeeded")
 	})
 
 	// the monitoring period rate-limits the periodic ticker only: once the ticker has reported an
