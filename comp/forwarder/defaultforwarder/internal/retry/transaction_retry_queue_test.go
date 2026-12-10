@@ -8,6 +8,7 @@
 package retry
 
 import (
+	"errors"
 	"expvar"
 	"testing"
 	"time"
@@ -136,6 +137,38 @@ func TestTransactionRetryQueueFlushToDiskWithoutStorage(t *testing.T) {
 	a.NoError(err)
 	a.Equal(map[string]int{"": 3}, notPersisted)
 	a.Equal(3, container.GetTransactionCount())
+}
+
+type failingDiskStorage struct{}
+
+func (failingDiskStorage) Store([]transaction.Transaction) error           { return errors.New("disk full") }
+func (failingDiskStorage) ExtractLast() ([]transaction.Transaction, error) { return nil, nil }
+func (failingDiskStorage) GetDiskSpaceUsed() int64                         { return 0 }
+
+func createNamedTransaction(name string, payloadSize int) *transaction.HTTPTransaction {
+	tr := createTransactionWithPayloadSize(payloadSize)
+	tr.Endpoint.Name = name
+	return tr
+}
+
+func TestTransactionRetryQueueAddReportsLostByEndpoint(t *testing.T) {
+	for name, storage := range map[string]TransactionDiskStorage{"eviction": nil, "storage failure": failingDiskStorage{}} {
+		t.Run(name, func(t *testing.T) {
+			a := assert.New(t)
+			container := NewTransactionRetryQueue(storage, 20, 0.5, NewTransactionRetryQueueTelemetry("domain"), NewPointCountTelemetryMock())
+			for _, tr := range []*transaction.HTTPTransaction{createNamedTransaction("a", 9), createNamedTransaction("b", 10)} {
+				lost, _ := container.AddReportingLost(tr)
+				a.Empty(lost)
+			}
+
+			// Adding 11 bytes removes the two older transactions, which are lost.
+			lost, _ := container.AddReportingLost(createNamedTransaction("c", 11))
+			a.Equal(map[string]int{"a": 1, "b": 1}, lost)
+
+			dropCount, _ := container.Add(createNamedTransaction("d", 12))
+			a.Equal(1, dropCount, "Add returns the total lost")
+		})
+	}
 }
 
 func TestTransactionRetryQueueNoTransactionStorage(t *testing.T) {

@@ -130,13 +130,48 @@ func TestDomainForwarderStopCountsRetryQueueEvictions(t *testing.T) {
 	forwarder.workers[0].Stop(false)
 	forwarder.workers = nil
 
-	forwarder.lowPrio <- newTestHTTPTransaction("http://test", 1)
-	forwarder.lowPrio <- newTestHTTPTransaction("http://test", 1)
+	older := newTestHTTPTransaction("http://test", 1)
+	older.Endpoint.Name = "older"
+	older.CreatedAt = time.Unix(1, 0)
+	newer := newTestHTTPTransaction("http://test", 1)
+	newer.Endpoint.Name = "newer"
+	newer.CreatedAt = time.Unix(2, 0)
+	forwarder.lowPrio <- older
+	forwarder.lowPrio <- newer
 
 	forwarder.Stop(false)
 
-	// One evicted while draining lowPrio, one left in memory by the flush.
+	// The older one is evicted while draining lowPrio and tagged with its own
+	// endpoint; the newer one is left in memory by the flush.
+	assert.ElementsMatch(t, []stopDrop{
+		{Endpoint: "older", Reason: dropReasonRetryQueueNotPersisted, Count: 1},
+		{Endpoint: "newer", Reason: dropReasonRetryQueueNotPersisted, Count: 1},
+	}, forwarder.stopDrops.seal())
+}
+
+func TestDomainForwarderStopCountsUndrainedHighPrio(t *testing.T) {
+	oldFlushInterval := flushInterval
+	defer func() { flushInterval = oldFlushInterval }()
+	flushInterval = time.Hour
+
+	storage := &mockDiskStorage{}
+	retryQueue := retry.NewTransactionRetryQueue(storage, 1000, 0,
+		retry.NewTransactionRetryQueueTelemetry("domain"), retry.NewPointCountTelemetryMock())
+	mockConfig := mock.New(t)
+	forwarder := newDomainForwarder(mockConfig, logmock.New(t), secretsmock.New(t), "test", false, false, retryQueue,
+		newTestConcurrencyDomain(1, 1), 0, retry.NewPointCountTelemetry("domain"), nil)
+	forwarder.stopDrops = newStopDropCounter()
+	forwarder.Start()
+	forwarder.workers[0].Stop(false)
+	forwarder.workers = nil
+
+	forwarder.highPrio <- newTestHTTPTransaction("http://test", 1)
+	forwarder.highPrio <- newTestHTTPTransaction("http://test", 1)
+
+	forwarder.Stop(false)
+
 	assert.Equal(t, []stopDrop{{Endpoint: "test-endpoint", Reason: dropReasonRetryQueueNotPersisted, Count: 2}}, forwarder.stopDrops.seal())
+	assert.Empty(t, storage.allStored, "highPrio transactions are neither sent nor persisted")
 }
 
 func newStopStatsTestForwarder(t *testing.T, mockConfig pkgconfigmodel.Config, persist bool) *DefaultForwarder {

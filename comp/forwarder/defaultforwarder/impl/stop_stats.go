@@ -144,6 +144,18 @@ func (c *stopDropCounter) domainFlushing(domain string, retryQueueSize int) {
 	c.flushing[domain] = retryQueueSize
 }
 
+// addAll adds counts by endpoint for reason.
+func (c *stopDropCounter) addAll(reason string, counts map[string]int) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for endpoint, n := range counts {
+		c.addLocked(endpoint, reason, n)
+	}
+}
+
 // domainStopped counts the transactions a domain forwarder did not persist,
 // by endpoint, and marks it as stopped, in one step so that sealOnTimeout
 // counts them at most once.

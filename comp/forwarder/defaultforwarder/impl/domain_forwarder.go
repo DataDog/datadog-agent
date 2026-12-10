@@ -153,16 +153,19 @@ func (f *domainForwarder) addToTransactionRetryQueue(t transaction.Transaction) 
 	return dropCount
 }
 
-// requeueTransaction adds t to the retry queue and returns how many queued
-// transactions were dropped to make room for it.
-func (f *domainForwarder) requeueTransaction(t transaction.Transaction) int {
-	dropCount := f.addToTransactionRetryQueue(t)
+// requeueTransaction adds t to the retry queue and returns the transactions it
+// lost, by endpoint name.
+func (f *domainForwarder) requeueTransaction(t transaction.Transaction) map[string]int {
+	lost, err := f.retryQueue.AddReportingLost(t)
+	if err != nil {
+		f.log.Errorf("Error when adding a transaction to the retry queue: %v", err)
+	}
 	retryQueueSize := f.retryQueue.GetTransactionCount()
 	transactionsRequeuedByEndpoint.Add(t.GetEndpointName(), 1)
 	transactionsRequeued.Add(1)
 	transactionsRetryQueueSize.Set(int64(retryQueueSize))
 	tlmTxRetryQueueSize.Set(float64(retryQueueSize), f.domain)
-	return dropCount
+	return lost
 }
 
 func (f *domainForwarder) handleFailedTransactions() {
@@ -320,13 +323,15 @@ func (f *domainForwarder) Stop(purgeHighPrio bool) {
 	close(f.lowPrio)
 	close(f.requeuedTransaction)
 
-	// The retry queue does not expose which transactions it evicts, so
-	// evictions are counted under the endpoint of the transaction added.
+	// Nothing sends highPrio transactions left after the workers stopped.
+	for t := range f.highPrio {
+		f.stopDrops.add(t.GetEndpointName(), dropReasonRetryQueueNotPersisted, 1)
+	}
 	for t := range f.requeuedTransaction {
-		f.stopDrops.add(t.GetEndpointName(), dropReasonRetryQueueNotPersisted, f.requeueTransaction(t))
+		f.stopDrops.addAll(dropReasonRetryQueueNotPersisted, f.requeueTransaction(t))
 	}
 	for t := range f.lowPrio {
-		f.stopDrops.add(t.GetEndpointName(), dropReasonRetryQueueNotPersisted, f.requeueTransaction(t))
+		f.stopDrops.addAll(dropReasonRetryQueueNotPersisted, f.requeueTransaction(t))
 	}
 	f.stopDrops.domainFlushing(f.domain, f.retryQueue.GetTransactionCount())
 	notPersisted, err := f.retryQueue.FlushToDisk()
