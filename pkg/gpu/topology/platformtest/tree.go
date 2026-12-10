@@ -10,9 +10,11 @@ package platformtest
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -87,17 +89,10 @@ func (t Tree) Clone() Tree {
 
 // WriteTo creates the tree under dir, which must exist.
 func (t *Tree) WriteTo(dir string) error {
-	paths := t.Paths()
-	for _, p := range paths {
-		for anc := path.Dir(p); anc != "."; anc = path.Dir(anc) {
-			if ae, ok := t.entries[anc]; ok {
-				if ae.Link != "" {
-					return fmt.Errorf("tree path %q has symlink ancestor %q", p, anc)
-				}
-				return fmt.Errorf("tree path %q has non-directory ancestor %q", p, anc)
-			}
-		}
+	if err := t.validate(); err != nil {
+		return err
 	}
+	paths := t.Paths()
 
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -171,10 +166,157 @@ func writeFileNoSymlink(root *os.Root, relPath string, data []byte, perm os.File
 	return closeErr
 }
 
+// maxTreeFileSize bounds a file read into a tree. The files a capture records
+// are kernel attributes of a few bytes to a few kilobytes; anything larger is
+// not something a reader looks at.
+const maxTreeFileSize = 1 << 20
+
+// maxSymlinkDepth bounds symlink chain resolution within a Tree, matching Linux
+// MAXSYMLINKS.
+const maxSymlinkDepth = 40
+
+// ReadTree reads the regular files and symbolic links under dir. A symbolic
+// link is recorded, never followed, and must not point outside dir: the trees
+// are replayed under a temporary root, where such a link would reach the test
+// host instead.
+func ReadTree(dir string) (Tree, error) {
+	info, err := os.Lstat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Tree{}, nil
+	}
+	if err != nil {
+		return Tree{}, err
+	}
+	if !info.IsDir() {
+		return Tree{}, fmt.Errorf("%s is not a directory", dir)
+	}
+
+	var t Tree
+	err = filepath.WalkDir(dir, func(full string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, full)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		switch {
+		case d.IsDir():
+			return nil
+		case d.Type()&fs.ModeSymlink != 0:
+			target, err := os.Readlink(full)
+			if err != nil {
+				return err
+			}
+			t.Symlink(rel, target)
+		case d.Type().IsRegular():
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			if info.Size() > maxTreeFileSize {
+				return fmt.Errorf("%s: %d bytes is more than any attribute a reader looks at", rel, info.Size())
+			}
+			data, err := os.ReadFile(full)
+			if err != nil {
+				return err
+			}
+			t.File(rel, string(data))
+		default:
+			return fmt.Errorf("%s: not a regular file, directory or symbolic link", rel)
+		}
+		return nil
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return Tree{}, nil
+	}
+	if err != nil {
+		return Tree{}, err
+	}
+	if err := t.validate(); err != nil {
+		return Tree{}, err
+	}
+	return t, nil
+}
+
 func cleanTreePath(name string) (string, error) {
 	clean := path.Clean(name)
 	if clean == "." || path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") {
 		return "", fmt.Errorf("tree path %q is not relative to the tree's root", name)
 	}
 	return clean, nil
+}
+
+func (t *Tree) validate() error {
+	paths := t.Paths()
+	for _, p := range paths {
+		for anc := path.Dir(p); anc != "."; anc = path.Dir(anc) {
+			if ae, ok := t.entries[anc]; ok {
+				if ae.Link != "" {
+					return fmt.Errorf("tree path %q has symlink ancestor %q", p, anc)
+				}
+				return fmt.Errorf("tree path %q has non-directory ancestor %q", p, anc)
+			}
+		}
+		if e := t.entries[p]; e.Link != "" {
+			if err := t.validateSymlink(p, e.Link); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// validateSymlink resolves target from the directory containing rel component by
+// component within t, following any intermediate symlinks up to maxSymlinkDepth,
+// and rejects targets that leave the tree root.
+func (t *Tree) validateSymlink(rel, target string) error {
+	if path.IsAbs(target) {
+		return fmt.Errorf("%s: symbolic link to %q leaves the tree", rel, target)
+	}
+	var cur []string
+	if dir := path.Dir(rel); dir != "." {
+		cur = strings.Split(dir, "/")
+	}
+	rem := strings.Split(target, "/")
+	depth := 0
+	for len(rem) > 0 {
+		comp := rem[0]
+		rem = rem[1:]
+		switch comp {
+		case "", ".":
+			continue
+		case "..":
+			if len(cur) == 0 {
+				return fmt.Errorf("%s: symbolic link to %q leaves the tree", rel, target)
+			}
+			cur = cur[:len(cur)-1]
+		default:
+			var cand string
+			if len(cur) == 0 {
+				cand = comp
+			} else {
+				cand = strings.Join(cur, "/") + "/" + comp
+			}
+			if e, ok := t.entries[cand]; ok {
+				if e.Link != "" {
+					depth++
+					if depth > maxSymlinkDepth {
+						return fmt.Errorf("%s: symbolic link to %q exceeds maximum symlink depth", rel, target)
+					}
+					if path.IsAbs(e.Link) {
+						return fmt.Errorf("%s: symbolic link to %q leaves the tree", rel, target)
+					}
+					rem = append(strings.Split(e.Link, "/"), rem...)
+					continue
+				}
+				if len(rem) > 0 {
+					return fmt.Errorf("%s: symbolic link to %q traverses non-directory %q", rel, target, cand)
+				}
+			}
+			cur = append(cur, comp)
+		}
+	}
+	return nil
 }
