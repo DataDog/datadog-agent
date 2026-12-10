@@ -96,7 +96,8 @@ func TestGNMICheckLoadsFromConfDAndReportsThroughSender(t *testing.T) {
 	require.Equal(t, 1, server.ConnectionCount())
 	require.Equal(t, 1, server.ActiveStreamCount())
 
-	publishDeviceTelemetry(t, server, event.StreamID)
+	firstSampleTime := time.Now()
+	publishDeviceTelemetry(t, server, event.StreamID, firstSampleTime)
 
 	require.Eventually(t, func() bool {
 		if err := checkInstance.Run(); err != nil {
@@ -117,10 +118,10 @@ func TestGNMICheckLoadsFromConfDAndReportsThroughSender(t *testing.T) {
 	mockSender.AssertCalled(t, "Gauge", "datadog.gnmi.received_samples", mock.Anything, "", mock.Anything)
 	mockSender.AssertCalled(t, "Commit")
 
-	time.Sleep(1100 * time.Millisecond)
-	// Second counter samples, at least 1.1s after the first ones.
-	require.NoError(t, server.SendUpdate(event.StreamID, fakeserver.InterfaceInOctetsUpdate("eth0", 1042)))
-	require.NoError(t, server.SendUpdate(event.StreamID, fakeserver.InterfaceOutOctetsUpdate("eth0", 2084)))
+	// Second counter samples, stamped 2s after the first ones by the device.
+	secondSampleTime := firstSampleTime.Add(2 * time.Second)
+	require.NoError(t, server.SendUpdateAt(event.StreamID, fakeserver.InterfaceInOctetsUpdate("eth0", 1042), secondSampleTime))
+	require.NoError(t, server.SendUpdateAt(event.StreamID, fakeserver.InterfaceOutOctetsUpdate("eth0", 2084), secondSampleTime))
 
 	require.Eventually(t, func() bool {
 		if err := checkInstance.Run(); err != nil {
@@ -132,13 +133,11 @@ func TestGNMICheckLoadsFromConfDAndReportsThroughSender(t *testing.T) {
 		return ok && len(metadataEvent.Devices) == 1 && len(metadataEvent.Interfaces) == 1 && hasInRate && hasOutRate
 	}, 2*time.Second, 10*time.Millisecond)
 
-	// rate = counter delta / time between the two device samples (> 1.1s)
+	// rate = counter delta / time between the two device samples (2s)
 	inRate, _ := lastGauge(mockSender, "snmp.ifHCInOctets.rate")
 	outRate, _ := lastGauge(mockSender, "snmp.ifHCOutOctets.rate")
-	assert.Greater(t, inRate, 0.0)
-	assert.LessOrEqual(t, inRate, 1000/1.1)
-	assert.Greater(t, outRate, 0.0)
-	assert.LessOrEqual(t, outRate, 2000/1.1)
+	assert.InDelta(t, 1000.0/2, inRate, 0.001)
+	assert.InDelta(t, 2000.0/2, outRate, 0.001)
 
 	mockSender.AssertCalled(t, "EventPlatformEvent", mock.Anything, "network-devices-metadata")
 
@@ -207,11 +206,11 @@ func startFakeServer(t *testing.T) (*fakeserver.Server, string, int) {
 	return server, host, port
 }
 
-func publishDeviceTelemetry(t *testing.T, server *fakeserver.Server, streamID int) {
+func publishDeviceTelemetry(t *testing.T, server *fakeserver.Server, streamID int, sampleTime time.Time) {
 	t.Helper()
 
-	require.NoError(t, server.SendUpdate(streamID, fakeserver.InterfaceInOctetsUpdate("eth0", 42)))
-	require.NoError(t, server.SendUpdate(streamID, fakeserver.InterfaceOutOctetsUpdate("eth0", 84)))
+	require.NoError(t, server.SendUpdateAt(streamID, fakeserver.InterfaceInOctetsUpdate("eth0", 42), sampleTime))
+	require.NoError(t, server.SendUpdateAt(streamID, fakeserver.InterfaceOutOctetsUpdate("eth0", 84), sampleTime))
 	require.NoError(t, server.SendUpdate(streamID, hostnameUpdate("gnmi-router-1")))
 	require.NoError(t, server.SendUpdate(streamID, interfaceNameUpdate("eth0")))
 	require.NoError(t, server.SendUpdate(streamID, interfaceIfIndexUpdate("eth0", 1)))

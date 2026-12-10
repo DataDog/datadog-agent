@@ -230,8 +230,14 @@ func (s *Server) SendSubscriptionError(streamID int, err error) error {
 
 // SendUpdate sends a single-path update notification on the stream.
 func (s *Server) SendUpdate(streamID int, update *gnmipb.Update) error {
+	return s.SendUpdateAt(streamID, update, time.Now())
+}
+
+// SendUpdateAt sends a single-path update notification with an explicit device
+// timestamp, so tests can control the time between samples without sleeping.
+func (s *Server) SendUpdateAt(streamID int, update *gnmipb.Update, timestamp time.Time) error {
 	return s.sendNotification(streamID, &gnmipb.Notification{
-		Timestamp: time.Now().UnixNano(),
+		Timestamp: timestamp.UnixNano(),
 		Update:    []*gnmipb.Update{update},
 	})
 }
