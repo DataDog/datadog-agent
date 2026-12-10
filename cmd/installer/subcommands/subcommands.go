@@ -68,6 +68,8 @@ func InstallerSubcommands() []command.SubcommandFactory {
 	return []command.SubcommandFactory{
 		installerUnprivilegedCommands,
 		withRoot(installerCommands),
-		withDatadogAgent(daemon.Commands),
+		withDatadogAgent(daemon.RunCommands),
+		// The daemon serves only root callers, so API commands keep root to reach it.
+		withRoot(daemon.APICommands),
 	}
 }

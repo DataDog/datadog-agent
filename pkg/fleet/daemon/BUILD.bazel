@@ -9,6 +9,9 @@ go_library(
         "local_api.go",
         "local_api_unix.go",
         "local_api_windows.go",
+        "peer_uid_darwin.go",
+        "peer_uid_linux.go",
+        "peer_uid_others.go",
         "remote_config.go",
         "task_db.go",
     ],
@@ -48,6 +51,7 @@ go_library(
         ],
         "@rules_go//go/platform:darwin": [
             "//pkg/util/filesystem",
+            "@org_golang_x_sys//unix",
         ],
         "@rules_go//go/platform:dragonfly": [
             "//pkg/util/filesystem",
@@ -60,6 +64,7 @@ go_library(
         ],
         "@rules_go//go/platform:ios": [
             "//pkg/util/filesystem",
+            "@org_golang_x_sys//unix",
         ],
         "@rules_go//go/platform:js": [
             "//pkg/util/filesystem",
@@ -98,6 +103,7 @@ dd_agent_go_test(
         "daemon_test.go",
         "ddot_state_test.go",
         "local_api_test.go",
+        "local_api_unix_test.go",
         "remote_config_test.go",
         "task_db_test.go",
     ],

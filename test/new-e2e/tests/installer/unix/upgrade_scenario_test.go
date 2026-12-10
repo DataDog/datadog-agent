@@ -80,9 +80,20 @@ func (s *upgradeScenarioSuite) TestUpgradeSuccessful() {
 	s.Require().True(s.host.ProcmgrEnabled(), "process manager should be enabled on a default install")
 	s.host.WaitForUnitActive(s.T(), procmgrUnit)
 	s.host.WaitForFileExists(true, "/opt/datadog-packages/run/installer.sock")
+	s.assertDaemonAPIServesOnlyRoot()
 
 	s.setCatalog(s.testCatalog())
 	s.executeAgentGoldenPath()
+}
+
+// assertDaemonAPIServesOnlyRoot checks that dd-agent gets 403 from the daemon socket while root is served.
+func (s *upgradeScenarioSuite) assertDaemonAPIServesOnlyRoot() {
+	request := "curl -s -o /dev/null -w '%{http_code}' --unix-socket /opt/datadog-packages/run/installer.sock " +
+		"-H 'Content-Type: application/json' http://daemon/status"
+	code := s.Env().RemoteHost.MustExecute("sudo -u dd-agent " + request)
+	require.Equal(s.T(), "403", strings.TrimSpace(code))
+	code = s.Env().RemoteHost.MustExecute("sudo " + request)
+	require.Equal(s.T(), "200", strings.TrimSpace(code))
 }
 
 func (s *upgradeScenarioSuite) TestUpgradeSuccessfulFromDebRPM() {

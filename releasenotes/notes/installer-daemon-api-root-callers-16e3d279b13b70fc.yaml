@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    On Linux and macOS, the Fleet Automation installer daemon now accepts
+    local API requests only from root, or from the user the daemon runs as
+    with ``--no-root``. Requests from other users, including ``dd-agent``,
+    get an HTTP 403 error. The ``datadog-installer daemon`` commands now
+    send requests as root; run them from an installer of the same version
+    as the running daemon, since older versions are rejected.
