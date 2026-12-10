@@ -216,7 +216,7 @@ common:e2e-coverage --instrumentation_filter=^//(cmd|comp|pkg)/,-/rust([/:]|$),-
 # "Common options"), so CI and local builds are optimized either way.
 common:release --//:release
 build:release --stamp
-build:release --workspace_status_command=bazel/tools/workspace-status.sh
+build:release --workspace_status_command=bazel/tools/workspace-status.bat
 
 # Local development options --------------------------------------------------------------------------------------------
 try-import %workspace%/user.bazelrc
