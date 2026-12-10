@@ -41,6 +41,9 @@ func TestADPStartupWindowsClientSuite(t *testing.T) {
 					azurehost.ProvisionerNoFakeIntake(
 						azurehost.WithInstanceOptions(compute.WithOS(platform)),
 						azurehost.WithAgentOptions(agentparams.WithAgentConfig(adpConfig)),
+						// Windows client images turn on Defender Tamper Protection, so the provisioner's default
+						// step that disables Defender fails. Customer hosts run with Defender on, so leave it on.
+						azurehost.WithoutDefender(),
 					),
 				),
 				e2e.WithStackName(stackNameFor(t)),
