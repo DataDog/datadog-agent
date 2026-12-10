@@ -50,6 +50,7 @@ def _deb_package(name, srcs, variables, tags, **kwargs):
 
     pkg_deb_impl(
         name = name,
+        control_compression = "xz",
         data = ":" + data,
         installed_size_file = ":" + size_out,
         md5sums = ":" + sums_out,
@@ -122,6 +123,7 @@ debug_symbols, typically a get_debug_symbols target.
     inherit_attrs = pkg_deb_impl,
     implementation = _dd_pkg_deb_impl,
     attrs = {
+        "control_compression": None,
         "data": None,
         "debug_symbols": attr.label(
             doc = "Debug symbols to put in a <name>_dbg package.",
