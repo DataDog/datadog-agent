@@ -49,7 +49,7 @@ func makeFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 		if !validName(name) {
 			return fail("invalid local service key \"%s\"", safe(name))
 		}
-		if call.Windows == nil {
+		if call.WindowsSCM == nil {
 			return fail("Windows service capability unavailable")
 		}
 		var action builtins.WindowsServiceAction
@@ -91,7 +91,7 @@ func makeFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 		}
 		switch verb {
 		case "query", "queryex":
-			status, err := call.Windows.Status(ctx, name)
+			status, err := call.WindowsSCM.Status(ctx, name)
 			if err != nil {
 				return fail("service \"%s\": %s", safe(name), safe(err.Error()))
 			}
@@ -103,7 +103,7 @@ func makeFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			}
 			printStatus(call, name, status)
 		case "qc":
-			config, err := call.Windows.Config(ctx, name)
+			config, err := call.WindowsSCM.Config(ctx, name)
 			if err != nil {
 				return fail("service \"%s\": %s", safe(name), safe(err.Error()))
 			}
@@ -132,12 +132,12 @@ func makeFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 			default:
 				return fail("service \"%s\": unsupported start mode \"%s\"", safe(name), safe(args[3]))
 			}
-			if err := call.Windows.SetStartMode(ctx, name, mode); err != nil {
+			if err := call.WindowsSCM.SetStartMode(ctx, name, mode); err != nil {
 				return fail("service \"%s\": %s", safe(name), safe(err.Error()))
 			}
 			call.Out("[SC] ChangeServiceConfig SUCCESS\n")
 		default:
-			plan, err := call.Windows.Plan(ctx, name, action)
+			plan, err := call.WindowsSCM.Plan(ctx, name, action)
 			if err != nil {
 				return fail("service \"%s\": %s", safe(name), safe(err.Error()))
 			}
@@ -148,13 +148,13 @@ func makeFlags(fs *builtins.FlagSet) builtins.HandlerFunc {
 				return fail("service \"%s\": --target-only refuses prerequisite or dependent services", safe(name))
 			}
 			plan.TargetOnly = *targetOnly
-			if err := call.Windows.Run(ctx, plan, *noWait, *timeout); err != nil {
+			if err := call.WindowsSCM.Run(ctx, plan, *noWait, *timeout); err != nil {
 				return fail("service \"%s\": %s", safe(name), safe(err.Error()))
 			}
 			// Like native sc.exe, report the service state after the request.
 			// The change already happened, so a failed status read is a
 			// warning, not a command failure.
-			status, err := call.Windows.Status(ctx, name)
+			status, err := call.WindowsSCM.Status(ctx, name)
 			if err != nil || !strings.EqualFold(status.Name, name) {
 				reason := "mismatched status response"
 				if err != nil {

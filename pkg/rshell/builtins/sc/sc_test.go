@@ -109,7 +109,7 @@ func TestRestrictedServiceOperations(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var out, stderr bytes.Buffer
 			fake := &fakeServices{}
-			call := &builtins.CallContext{Stdout: &out, Stderr: &stderr, Windows: fake, RemediationMode: tc.remediation}
+			call := &builtins.CallContext{Stdout: &out, Stderr: &stderr, WindowsSCM: fake, RemediationMode: tc.remediation}
 			fs := &builtins.FlagSet{}
 			handler := makeFlags(fs)
 			require.NoError(t, fs.Parse(tc.args))
@@ -144,7 +144,7 @@ func TestStartModeNames(t *testing.T) {
 			fs := &builtins.FlagSet{}
 			handler := makeFlags(fs)
 			require.NoError(t, fs.Parse([]string{"config", "Svc", "start=", arg}))
-			result := handler(context.Background(), &builtins.CallContext{Stdout: &out, Stderr: &stderr, Windows: fake, RemediationMode: true}, fs.Args())
+			result := handler(context.Background(), &builtins.CallContext{Stdout: &out, Stderr: &stderr, WindowsSCM: fake, RemediationMode: true}, fs.Args())
 			require.Zero(t, result.Code, stderr.String())
 			require.Equal(t, want, fake.mode)
 		})
@@ -157,7 +157,7 @@ func runText(t *testing.T, fake *fakeServices, remediation bool, args ...string)
 	fs := &builtins.FlagSet{}
 	handler := makeFlags(fs)
 	require.NoError(t, fs.Parse(args))
-	result := handler(context.Background(), &builtins.CallContext{Stdout: &out, Stderr: &stderr, Windows: fake, RemediationMode: remediation}, fs.Args())
+	result := handler(context.Background(), &builtins.CallContext{Stdout: &out, Stderr: &stderr, WindowsSCM: fake, RemediationMode: remediation}, fs.Args())
 	require.Zero(t, result.Code, stderr.String())
 	require.Empty(t, stderr.String())
 	return out.String()
@@ -275,7 +275,7 @@ func TestStatusFailureAfterMutationIsWarning(t *testing.T) {
 	handler := makeFlags(fs)
 	require.NoError(t, fs.Parse([]string{"stop", "Svc"}))
 	fake := &fakeServices{status: &builtins.WindowsServiceStatus{Name: "Other"}}
-	result := handler(context.Background(), &builtins.CallContext{Stdout: &out, Stderr: &stderr, Windows: fake, RemediationMode: true}, fs.Args())
+	result := handler(context.Background(), &builtins.CallContext{Stdout: &out, Stderr: &stderr, WindowsSCM: fake, RemediationMode: true}, fs.Args())
 	require.Zero(t, result.Code)
 	require.Contains(t, stderr.String(), "stop completed, but its status could not be read")
 	require.Empty(t, out.String())
@@ -298,7 +298,7 @@ func TestJSONInspection(t *testing.T) {
 		fs := &builtins.FlagSet{}
 		handler := makeFlags(fs)
 		require.NoError(t, fs.Parse(args))
-		result := handler(context.Background(), &builtins.CallContext{Stdout: &out, Stderr: &stderr, Windows: &fakeServices{}}, fs.Args())
+		result := handler(context.Background(), &builtins.CallContext{Stdout: &out, Stderr: &stderr, WindowsSCM: &fakeServices{}}, fs.Args())
 		require.Zero(t, result.Code, stderr.String())
 		var payload map[string]any
 		require.NoError(t, json.Unmarshal(out.Bytes(), &payload))
@@ -314,7 +314,7 @@ func TestJSONInspection(t *testing.T) {
 func TestTargetOnlyRefusesRelatedServiceBeforeEffects(t *testing.T) {
 	var out, stderr bytes.Buffer
 	fake := &fakeServices{plan: builtins.WindowsServicePlan{Service: "Svc", Action: builtins.WindowsServiceStop, Affected: []string{"Svc", "Other"}}}
-	call := &builtins.CallContext{Stdout: &out, Stderr: &stderr, Windows: fake, RemediationMode: true}
+	call := &builtins.CallContext{Stdout: &out, Stderr: &stderr, WindowsSCM: fake, RemediationMode: true}
 	fs := &builtins.FlagSet{}
 	handler := makeFlags(fs)
 	require.NoError(t, fs.Parse([]string{"stop", "Svc", "--target-only"}))
@@ -326,7 +326,7 @@ func TestTargetOnlyRefusesRelatedServiceBeforeEffects(t *testing.T) {
 func TestPlanRejectsWrongActionBeforeEffects(t *testing.T) {
 	var out, stderr bytes.Buffer
 	fake := &fakeServices{plan: builtins.WindowsServicePlan{Service: "Svc", Action: builtins.WindowsServiceStart, Affected: []string{"Svc"}}}
-	call := &builtins.CallContext{Stdout: &out, Stderr: &stderr, Windows: fake, RemediationMode: true}
+	call := &builtins.CallContext{Stdout: &out, Stderr: &stderr, WindowsSCM: fake, RemediationMode: true}
 	fs := &builtins.FlagSet{}
 	handler := makeFlags(fs)
 	require.NoError(t, fs.Parse([]string{"stop", "Svc"}))

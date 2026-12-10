@@ -121,7 +121,7 @@ only the filesystem-accessing *functions* are forbidden.
 #### Local Windows service-manager exception
 
 The Windows-only `sc` builtin MUST access services only through the structured
-`CallContext.Windows` capability. The backend opens the **local** Service Control
+`CallContext.WindowsSCM` capability. The backend opens the **local** Service Control
 Manager with `SC_MANAGER_CONNECT` and exact service keys with operation-specific
 rights; it must never run host `sc.exe`/PowerShell, accept a remote host, expose
 SCM handles, or expose a general `ChangeServiceConfig` API. There is **no

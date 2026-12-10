@@ -874,8 +874,8 @@ var builtinPerCommandSymbols = map[string][]string{
 // callCtxAllFields lists every elevated-capability field of CallContext that
 // the analyzer tracks. Plain data fields (Stdin, Stdout, Stderr, Now, InLoop,
 // LastExitCode, Proc) are not tracked; they are universally available and
-// carry no elevated capability. Systemd is tracked despite being a pointer
-// because it provides privileged host introspection backends.
+// carry no elevated capability. Systemd and WindowsSCM are tracked because
+// they provide privileged host introspection and control backends.
 //
 // Every entry must match a field name declared in builtins/builtins.go.
 var callCtxAllFields = []string{
@@ -911,7 +911,7 @@ var callCtxAllFields = []string{
 	"Truncate",
 	"TruncateToZeroIfAtLeast",
 	"WorkDir",
-	"Windows",
+	"WindowsSCM",
 	"WriteRegularFile",
 }
 
@@ -937,7 +937,7 @@ var builtinPerCommandCallContextFields = map[string][]string{
 	"df":       {},
 	"echo":     {},
 	"ntfsdu":   {"WorkDir"},
-	"sc":       {"Windows"},
+	"sc":       {"WindowsSCM"},
 	"exit":     {},
 	"false":    {},
 	"ping":     {},

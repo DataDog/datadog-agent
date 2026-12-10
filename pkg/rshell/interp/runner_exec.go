@@ -1018,7 +1018,7 @@ func (r *Runner) call(ctx context.Context, pos syntax.Pos, args []string, setup 
 				AuthorizeSystemServices:   r.authorizeSystemServices,
 				ReadableSystemServices:    r.readableSystemServices,
 				AllowedSystemServicesList: r.allowedSystemServicesList,
-				Windows:                   r.windows,
+				WindowsSCM:                r.windows,
 				AllowedPathsList: func() []builtins.AllowedPath {
 					return allowedPathsList(r.sandbox)
 				},
@@ -1183,7 +1183,7 @@ func (r *Runner) call(ctx context.Context, pos syntax.Pos, args []string, setup 
 			AuthorizeSystemServices:   r.authorizeSystemServices,
 			ReadableSystemServices:    r.readableSystemServices,
 			AllowedSystemServicesList: r.allowedSystemServicesList,
-			Windows:                   r.windows,
+			WindowsSCM:                r.windows,
 			AllowedPathsList: func() []builtins.AllowedPath {
 				return allowedPathsList(r.sandbox)
 			},
