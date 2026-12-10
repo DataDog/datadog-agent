@@ -321,7 +321,7 @@ func mrfFailoverActive(cfg pkgconfigmodel.Reader) bool {
 func (backend *ActivityDumpRemoteBackend) SendTelemetry(sender statsd.ClientInterface) {
 	// send too large entity metric
 	tags := []string{"format:" + protobufFormat, "compression:true"}
-	_ = sender.Count(metrics.MetricActivityDumpEntityTooLarge, int64(backend.tooLargeEntities.Load()), tags, 1.0)
+	_ = sender.Count(metrics.MetricActivityDumpEntityTooLarge, int64(backend.tooLargeEntities.Swap(0)), tags, 1.0)
 }
 
 // activityDumpRemoteStorageEndpoints returns the list of activity dump remote storage endpoints parsed from the agent config
