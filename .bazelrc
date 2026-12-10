@@ -165,6 +165,9 @@ common:cache --noremote_upload_local_results
 # Target selection is not affected: actions that do not support the Linux x86_64 execution platform fail instead of
 # falling back to the local host.
 build:rbe --config=cache:frontend
+# Neutralize common:ci's circuit breaker when combined with --config=rbe (--experimental_circuit_breaker_strategy cannot be unset; failureRate <= 100 never trips, 0s skips timer scheduling).
+build:rbe --experimental_remote_failure_rate_threshold=100
+build:rbe --experimental_remote_failure_window_interval=0s
 build:rbe --extra_execution_platforms=//bazel/platforms:linux_x86_64
 build:rbe --jobs=100
 build:rbe --noremote_local_fallback
@@ -182,6 +185,10 @@ common:no-remote-cache --remote_cache=
 
 # CI config ------------------------------------------------------------------------------------------------------------
 common:ci --config=lint
+# Disable the remote cache for the rest of a CI invocation when Buildbarn fails, falling back locally instead of paying per-action timeouts.
+common:ci --experimental_circuit_breaker_strategy=failure
+common:ci --experimental_remote_failure_rate_threshold=30
+common:ci --experimental_remote_failure_window_interval=60s
 common:ci --noexperimental_convenience_symlinks # not CI-suitable: "These symlinks are only for the user's convenience"
 common:ci --remote_download_regex=.*/test\.xml$ # force-download test.xml even under --remote_download_minimal, so junit collection can read it locally
 common:ci --remote_download_regex=.*/test\.outputs/test2json\.json$ # force-download test2json.json for test2json postprocessing
