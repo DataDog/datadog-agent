@@ -118,7 +118,20 @@ def warn_description_without_public_visibility(change):
     ]
 
 
-WARNING_CHECKS = [warn_description_without_public_visibility]
+def warn_new_setting_without_documentation(change):
+    """Warn when a setting is added without a description or a comment."""
+    node = change.head
+    if change.kind != "added" or node.get("node_type") != "setting" or node.get("description") or node.get("comment"):
+        return []
+    return [
+        f"Setting '{change.path}' has neither a `description` nor a `comment`. Every setting should have one, so that "
+        "nobody needs to read the code to know what it does.\n"
+        "  - If the setting is public, or will be, add a `description`: it is meant for users.\n"
+        "  - Otherwise, add a `comment`: it is meant for Agent developers."
+    ]
+
+
+WARNING_CHECKS = [warn_description_without_public_visibility, warn_new_setting_without_documentation]
 
 
 def review_warnings(changes, checks=None):
@@ -130,7 +143,9 @@ def review_warnings(changes, checks=None):
 def _value(value):
     if value is None:
         return "—"
-    return f"`{json.dumps(value, sort_keys=True)}`".replace("|", "\\|")
+    text = json.dumps(value, sort_keys=True).replace("|", "\\|")
+    # A code span holding a backtick needs a longer fence, padded with spaces.
+    return f"`` {text} ``" if "`" in text else f"`{text}`"
 
 
 def _short(value):
