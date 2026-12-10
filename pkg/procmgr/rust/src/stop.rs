@@ -422,7 +422,6 @@ fn bounded_on<T: Send + 'static>(
 ///
 /// `files` names the files the value holds, so a discard counts toward [`MAX_BLOCKED_PER_PATH`] for
 /// each of them, the same as a read of that path.
-#[cfg(unix)]
 pub(crate) fn drop_detached<T: Send + 'static>(files: &[&Path], value: T) {
     drop_detached_in(&BLOCKED, files, value);
 }
@@ -430,7 +429,7 @@ pub(crate) fn drop_detached<T: Send + 'static>(files: &[&Path], value: T) {
 /// `drop_detached` against the table `state`, so a result discarded from a call that runs against
 /// its own table is counted there.
 fn drop_detached_in<T: Send + 'static>(state: &'static Mutex<Blocked>, files: &[&Path], value: T) {
-    #[cfg(all(test, unix))]
+    #[cfg(test)]
     testing::note_detached(std::any::type_name::<T>(), files);
     detach(files, value, state, spawn_named("fs-discard"));
 }
@@ -548,7 +547,6 @@ fn reader_ended() -> io::Error {
 pub(crate) mod testing {
     use super::*;
     use std::cell::Cell;
-    #[cfg(unix)]
     use std::cell::RefCell;
     use std::marker::PhantomData;
 
@@ -563,15 +561,17 @@ pub(crate) mod testing {
         static FORCED_STOP: Cell<Option<u32>> = const { Cell::new(None) };
         /// The type name and files of each value passed to [`drop_detached`] on this thread, while a
         /// [`DetachedValues`] guard is alive.
-        #[cfg(unix)]
         static DETACHED: RefCell<Option<Vec<Detached>>> = const { RefCell::new(None) };
     }
 
     /// One value passed to [`drop_detached`]: its type name and the files it holds.
-    #[cfg(unix)]
     #[derive(Clone)]
     pub(crate) struct Detached {
         pub(crate) name: &'static str,
+        #[cfg_attr(
+            not(unix),
+            allow(dead_code, reason = "read only by the unix spawn tests")
+        )]
         pub(crate) files: Vec<PathBuf>,
     }
 
@@ -611,7 +611,6 @@ pub(crate) mod testing {
         }
     }
 
-    #[cfg(unix)]
     pub(super) fn note_detached(name: &'static str, files: &[&Path]) {
         DETACHED.with(|detached| {
             if let Some(values) = detached.borrow_mut().as_mut() {
