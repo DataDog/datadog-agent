@@ -6,12 +6,10 @@
 package byohost
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"io"
 	"net"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,7 +17,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -145,24 +142,13 @@ func envIntDefault(name string, def int) int {
 	return def
 }
 
-// startBridgedFakeIntake runs the fakeintake binary on the host running the test and forwards it
-// to the VM's loopback over SSH, same port on both sides: one URL for the test and the agent.
-// For NATed hosts and hosts without Docker.
+// startBridgedFakeIntake runs the fakeintake in a container on the host running the test and
+// forwards it to the VM's loopback over SSH, same port on both sides: one URL for the test and
+// the agent. For NATed hosts and hosts without Docker. The host running the test needs Docker.
 func startBridgedFakeIntake(t *testing.T, user, addr string, port int, remoteConfig bool) (string, uint32) {
 	t.Helper()
 
-	args := []string{"--port", "0"}
-	if remoteConfig {
-		args = append(args, "--remoteconfig", "--rc-key-data="+fakeintake.DefaultRCSigningKeySeed)
-	}
-	fi := exec.Command(buildFakeintake(t), args...)
-	fiStderr, err := fi.StderrPipe()
-	require.NoError(t, err)
-	require.NoError(t, fi.Start(), "starting fakeintake")
-	// registered first so the process also dies when a later setup step fails
-	t.Cleanup(func() { _ = fi.Process.Kill(); _ = fi.Wait() })
-
-	fiPort := urlPort(t, waitForLine(t, fiStderr, "Fake intake running at "))
+	fiPort := startLocalFakeintakeContainer(t, remoteConfig)
 
 	// same port on the VM: the reverse forward binds 127.0.0.1:fiPort there
 	client, err := sshutils.SshConnectToInstance(addr, strconv.Itoa(port), user)
@@ -173,11 +159,10 @@ func startBridgedFakeIntake(t *testing.T, user, addr string, port int, remoteCon
 	listener, err := client.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", fiPort))
 	require.NoError(t, err, "requesting the fakeintake remote forward on the VM")
 	bridges := &sync.WaitGroup{}
-	// kill the fakeintake first: it unblocks the bridges still relaying its connections.
-	// The kills and closes repeat the cleanups above: they are idempotent.
+	// remove the container first: it unblocks the bridges still relaying its connections.
+	// The removal and closes repeat the cleanups above: they are idempotent.
 	t.Cleanup(func() {
-		_ = fi.Process.Kill()
-		_ = fi.Wait()
+		_ = removeLocalFakeintakeContainer(t)
 		_ = listener.Close()
 		_ = client.Close()
 		bridges.Wait()
@@ -185,6 +170,44 @@ func startBridgedFakeIntake(t *testing.T, user, addr string, port int, remoteCon
 
 	bridges.Go(func() { bridgeListener(t, listener, fiPort, bridges) })
 	return "127.0.0.1", fiPort
+}
+
+// localFakeintakeContainer names the fakeintake container started on the host running the test,
+// so a leftover from a previous, aborted run can be removed before starting a fresh one.
+const localFakeintakeContainer = "e2e-fakeintake-local"
+
+// startLocalFakeintakeContainer starts the fakeintake container on the host running the test,
+// on a random port, and returns that port. It registers a t.Cleanup that removes the container.
+func startLocalFakeintakeContainer(t *testing.T, remoteConfig bool) uint32 {
+	t.Helper()
+
+	// best-effort: a container from a previous, aborted run may still be around
+	_ = removeLocalFakeintakeContainer(t)
+
+	args := []string{"-d", "--name", localFakeintakeContainer, "-p", "0:80", "public.ecr.aws/datadog/fakeintake:" + fakeintakeversion.Tag}
+	if remoteConfig {
+		args = append(args, "--remoteconfig", "--rc-key-data="+fakeintake.DefaultRCSigningKeySeed)
+	}
+	out, err := exec.Command("docker", append([]string{"run"}, args...)...).CombinedOutput()
+	require.NoError(t, err, "starting the fakeintake container: %s", out)
+	t.Cleanup(func() { _ = removeLocalFakeintakeContainer(t) })
+
+	portOut, err := exec.Command("docker", "port", localFakeintakeContainer, "80/tcp").CombinedOutput()
+	require.NoError(t, err, "resolving the fakeintake port")
+	portStr := strings.TrimSpace(string(portOut))
+	idx := strings.LastIndex(portStr, ":")
+	require.NotEqual(t, -1, idx, "unexpected `docker port` output: %q", portStr)
+	port, err := strconv.ParseUint(portStr[idx+1:], 10, 32)
+	require.NoError(t, err, "parsing fakeintake port from %q", portStr)
+	return uint32(port)
+}
+
+func removeLocalFakeintakeContainer(t *testing.T) error {
+	out, err := exec.Command("docker", "rm", "-f", localFakeintakeContainer).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("removing the fakeintake container: %s", out)
+	}
+	return nil
 }
 
 // bridgeListener bridges connections accepted on the remote forward to the fakeintake.
@@ -253,41 +276,6 @@ func findRepoRoot() (string, error) {
 		}
 		dir = parent
 	}
-}
-
-// waitForLine returns the part of the first log line carrying the given prefix, and keeps
-// draining r afterwards so the pipe does not fill up and block the writer.
-func waitForLine(t *testing.T, r io.Reader, prefix string) string {
-	t.Helper()
-
-	scanner := bufio.NewScanner(r)
-	found := make(chan string, 1)
-	go func() {
-		defer func() { _, _ = io.Copy(io.Discard, r) }()
-		for scanner.Scan() {
-			if _, after, ok := strings.Cut(scanner.Text(), prefix); ok {
-				found <- after
-				return
-			}
-		}
-	}()
-	select {
-	case line := <-found:
-		return line
-	case <-time.After(30 * time.Second):
-		t.Fatalf("fakeintake did not report its URL within 30s")
-		return ""
-	}
-}
-
-func urlPort(t *testing.T, rawURL string) uint32 {
-	t.Helper()
-
-	u, err := url.Parse(rawURL)
-	require.NoError(t, err, "parsing %q", rawURL)
-	port, err := strconv.ParseUint(u.Port(), 10, 32)
-	require.NoError(t, err, "parsing the port of %q", rawURL)
-	return uint32(port)
 }
 
 // localVMSSHArgs returns the ssh flags that reach a LOCAL_VM host non-interactively. The identity
