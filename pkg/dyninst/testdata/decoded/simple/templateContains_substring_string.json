@@ -19,13 +19,19 @@
           "location": {
             "method": "main.condContainsMap"
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "contains(tag, \"x\")",
+            "message": "contains: substring containment on a string base is not yet supported"
+          }
+        ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
     "duration": "[duration]",
-    "message": "containsSubstr={error: contains: substring containment on a string base is not yet supported} tag=present",
+    "message": "containsSubstr={contains: substring containment on a string base is not yet supported} tag=present",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   },
   {
@@ -48,13 +54,19 @@
           "location": {
             "method": "main.condContainsMap"
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "contains(tag, \"x\")",
+            "message": "contains: substring containment on a string base is not yet supported"
+          }
+        ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
     "duration": "[duration]",
-    "message": "containsSubstr={error: contains: substring containment on a string base is not yet supported} tag=absent",
+    "message": "containsSubstr={contains: substring containment on a string base is not yet supported} tag=absent",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   },
   {
@@ -77,13 +89,19 @@
           "location": {
             "method": "main.condContainsMap"
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "contains(tag, \"x\")",
+            "message": "contains: substring containment on a string base is not yet supported"
+          }
+        ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
     "duration": "[duration]",
-    "message": "containsSubstr={error: contains: substring containment on a string base is not yet supported} tag=nil",
+    "message": "containsSubstr={contains: substring containment on a string base is not yet supported} tag=nil",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   }
 ]
