@@ -54,9 +54,11 @@ type Replacer struct {
 	// This is used to track when a replacer was last updated to compare with the flare version on the rapid side to decide to apply the replacer or not.
 	LastUpdated *version.Version
 
-	// jsonKey is the key pattern of a replacer built by a matchYAMLKey* helper. Such a replacer also gets a
-	// replacer for the key written in JSON, see matchJSONKey.
-	jsonKey string
+	// jsonKeys are the keys of a replacer built by a matchYAMLKey* helper. Such a replacer also gets a replacer for
+	// the keys written in JSON, see matchJSONKey. A pointer keeps Replacer small, as scrub copies each one.
+	jsonKeys *jsonKeyNames
+	// jsonMatcher, set on the replacer of keys written in JSON, matches in place of Regex
+	jsonMatcher *jsonKeyMatcher
 	// jsonOnly marks a replacer that only matches a JSON key, skipped on text that holds none
 	jsonOnly bool
 	// hintSlot, when not 0, is the slot of the hint answer shared by a key replacer and its JSON form, which have
@@ -293,7 +295,7 @@ func (c *Scrubber) scrub(data []byte, replacers []Replacer, isSingleLineReplacer
 			clear(hintAnswers[:]) // all hint answers back to "not checked"
 		}
 
-		if repl.Regex == nil {
+		if repl.Regex == nil && repl.jsonMatcher == nil {
 			// ignoring YAML only replacers
 			continue
 		}
@@ -314,7 +316,7 @@ func (c *Scrubber) scrub(data []byte, replacers []Replacer, isSingleLineReplacer
 		}
 
 		if containsHint(data, repl, &hintAnswers) {
-			data = repl.Regex.ReplaceAllFunc(data, func(match []byte) []byte {
+			replaceMatch := func(match []byte) []byte {
 				changed = true
 				if isSingleLineReplacer && c.preserveENC && containsValidENC(match) {
 					return match
@@ -323,7 +325,12 @@ func (c *Scrubber) scrub(data []byte, replacers []Replacer, isSingleLineReplacer
 					return repl.ReplFunc(match)
 				}
 				return repl.Regex.ReplaceAll(match, repl.Repl)
-			})
+			}
+			if repl.jsonMatcher != nil {
+				data = repl.jsonMatcher.ReplaceAllFunc(data, replaceMatch)
+			} else {
+				data = repl.Regex.ReplaceAllFunc(data, replaceMatch)
+			}
 		}
 	}
 	return data
