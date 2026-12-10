@@ -17,8 +17,8 @@ import (
 const (
 	syscallsEventByteCount = 64
 	// syscallsEventWireBytes is the total tail size of syscall_monitor_event_t on the wire:
-	// event_reason (8) + syscalls bitmap (64).
-	syscallsEventWireBytes = 8 + syscallsEventByteCount
+	// event_reason (8) + syscalls bitmap (64) + blocked syscalls bitmap (64).
+	syscallsEventWireBytes = 8 + 2*syscallsEventByteCount
 )
 
 func syscallListEqual(t *testing.T, a, b []Syscall) bool {
@@ -104,6 +104,29 @@ func TestSyscallsEvent_UnmarshalBinary(t *testing.T) {
 				assert.Equal(t, nil, err, "expected normal unmarshalling")
 			}
 			assert.Equal(t, true, syscallListEqual(t, tt.want, e.Syscalls), "invalid list of syscalls: %s, expected: %s", e.Syscalls, tt.want)
+			assert.Empty(t, e.BlockedSyscalls, "no syscall should be blocked")
 		})
 	}
+}
+
+func TestSyscallsEvent_UnmarshalBinaryBlockedSyscalls(t *testing.T) {
+	data := make([]byte, syscallsEventWireBytes)
+	setSyscallBit := func(bitmapOffset int, s Syscall) {
+		data[bitmapOffset+int(s)/8] |= byte(1 << (s % 8))
+	}
+	setSyscallBit(8, SysOpenat)
+	setSyscallBit(8, SysClone)
+	// clone is both used and blocked, for example when the seccomp filters only block some of its flags
+	setSyscallBit(8+syscallsEventByteCount, SysClone)
+	setSyscallBit(8+syscallsEventByteCount, SysMount)
+
+	e := &SyscallsEvent{}
+	n, err := e.UnmarshalBinary(data)
+	assert.NoError(t, err)
+	assert.Equal(t, syscallsEventWireBytes, n)
+	assert.ElementsMatch(t, []Syscall{SysOpenat, SysClone}, e.Syscalls)
+	assert.ElementsMatch(t, []Syscall{SysClone, SysMount}, e.BlockedSyscalls)
+
+	_, err = (&SyscallsEvent{}).UnmarshalBinary(data[:syscallsEventWireBytes-1])
+	assert.ErrorIs(t, err, ErrNotEnoughData)
 }

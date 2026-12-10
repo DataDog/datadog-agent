@@ -1449,21 +1449,26 @@ func (e *OTelProcessCtxEvent) UnmarshalBinary(data []byte) (int, error) {
 
 // UnmarshalBinary unmarshalls a binary representation of itself.
 func (e *SyscallsEvent) UnmarshalBinary(data []byte) (int, error) {
-	if len(data) < 72 {
+	if len(data) < 136 {
 		return 0, ErrNotEnoughData
 	}
 
 	e.EventReason = SyscallDriftEventReason(binary.NativeEndian.Uint64(data[0:8]))
+	e.Syscalls = appendSyscallsFromBitmap(e.Syscalls, data[8:72])
+	e.BlockedSyscalls = appendSyscallsFromBitmap(e.BlockedSyscalls, data[72:136])
+	return 136, nil
+}
 
-	for i, b := range data[8:72] {
+func appendSyscallsFromBitmap(syscalls []Syscall, bitmap []byte) []Syscall {
+	for i, b := range bitmap {
 		// compute the ID of the syscall
 		for j := 0; j < 8; j++ {
 			if b&(1<<j) > 0 {
-				e.Syscalls = append(e.Syscalls, Syscall(i*8+j))
+				syscalls = append(syscalls, Syscall(i*8+j))
 			}
 		}
 	}
-	return 72, nil
+	return syscalls
 }
 
 // UnmarshalBinary unmarshalls a binary representation of itself

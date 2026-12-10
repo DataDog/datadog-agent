@@ -439,6 +439,7 @@ struct syscall_monitor_event_t {
 
     u64 event_reason;
     char syscalls[SYSCALL_ENCODING_TABLE_SIZE];
+    char blocked_syscalls[SYSCALL_ENCODING_TABLE_SIZE];
 };
 
 struct rename_event_t {

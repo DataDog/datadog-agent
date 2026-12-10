@@ -33,9 +33,7 @@ static __attribute__((always_inline)) struct syscall_usage_t *new_syscall_usage(
     return bpf_map_lookup_elem(&syscall_usage, &tgid);
 }
 
-// record_syscall_usage runs on every syscall of the host. Once a process used a syscall during the
-// current period, it costs a single map lookup and a bit test.
-static __attribute__((always_inline)) void record_syscall_usage(u32 tgid, long syscall_id) {
+static __attribute__((always_inline)) void __record_syscall_usage(u32 tgid, long syscall_id, int blocked) {
     if ((unsigned long)syscall_id >= SYSCALL_ENCODING_TABLE_SIZE * 8) {
         return;
     }
@@ -50,23 +48,38 @@ static __attribute__((always_inline)) void record_syscall_usage(u32 tgid, long s
         }
     }
 
-    if (usage->excluded || (usage->period[index] & bit)) {
+    u8 *period = blocked ? usage->blocked : usage->period;
+    if (usage->excluded || (period[index] & bit)) {
         return;
     }
 
-    usage->period[index] |= bit;
+    period[index] |= bit;
+    // a syscall first blocked, then used (or the other way around) isn't new: it is reported with the
+    // next refresh period instead of the shorter new syscall flush delay
     if (!(usage->seen[index] & bit)) {
         usage->seen[index] |= bit;
         usage->new_syscalls = 1;
     }
 }
 
+// record_syscall_usage runs on every syscall of the host. Once a process used a syscall during the
+// current period, it costs a single map lookup and a bit test.
+static __attribute__((always_inline)) void record_syscall_usage(u32 tgid, long syscall_id) {
+    __record_syscall_usage(tgid, syscall_id, 0);
+}
+
+// record_blocked_syscall_usage records a syscall that the seccomp filters of the process prevented from running
+static __attribute__((always_inline)) void record_blocked_syscall_usage(u32 tgid, long syscall_id) {
+    __record_syscall_usage(tgid, syscall_id, 1);
+}
+
 static __attribute__((always_inline)) int is_syscall_usage_period_empty(struct syscall_usage_t *usage) {
     u64 *words = (u64 *)usage->period;
+    u64 *blocked_words = (u64 *)usage->blocked;
     u64 used = 0;
 #pragma unroll
     for (int i = 0; i < SYSCALL_ENCODING_TABLE_SIZE / sizeof(u64); i++) {
-        used |= words[i];
+        used |= words[i] | blocked_words[i];
     }
     return used == 0;
 }
@@ -86,6 +99,7 @@ static __attribute__((always_inline)) int send_syscall_usage_event(void *ctx, u3
         // the entry outlived its process (missed exit or exec), start over
         __builtin_memset(usage->seen, 0, sizeof(usage->seen));
         __builtin_memset(usage->period, 0, sizeof(usage->period));
+        __builtin_memset(usage->blocked, 0, sizeof(usage->blocked));
         usage->cookie = pid_entry ? pid_entry->cookie : 0;
         return 0;
     }
@@ -109,6 +123,8 @@ static __attribute__((always_inline)) int send_syscall_usage_event(void *ctx, u3
 
     __builtin_memcpy(event->syscalls, usage->period, sizeof(event->syscalls));
     __builtin_memset(usage->period, 0, sizeof(usage->period));
+    __builtin_memcpy(event->blocked_syscalls, usage->blocked, sizeof(event->blocked_syscalls));
+    __builtin_memset(usage->blocked, 0, sizeof(usage->blocked));
 
     event->event.flags = EVENT_FLAGS_ACTIVITY_DUMP_SAMPLE | EVENT_FLAGS_SAVED_BY_AD;
     event->event_reason = reason;
@@ -116,9 +132,12 @@ static __attribute__((always_inline)) int send_syscall_usage_event(void *ctx, u3
         // the event was dropped: put the syscalls back so that the next tick sends them again
         u64 *period = (u64 *)usage->period;
         u64 *dropped = (u64 *)event->syscalls;
+        u64 *blocked = (u64 *)usage->blocked;
+        u64 *dropped_blocked = (u64 *)event->blocked_syscalls;
 #pragma unroll
         for (int i = 0; i < SYSCALL_ENCODING_TABLE_SIZE / sizeof(u64); i++) {
             period[i] |= dropped[i];
+            blocked[i] |= dropped_blocked[i];
         }
         usage->new_syscalls = 1;
     }

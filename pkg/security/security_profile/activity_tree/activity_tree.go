@@ -1152,6 +1152,9 @@ func processNodeOwnActivitySize(pn *ProcessNode) int64 {
 	for _, sc := range pn.Syscalls {
 		total += sc.size()
 	}
+	for _, sc := range pn.BlockedSyscalls {
+		total += sc.size()
+	}
 	for _, cap := range pn.Capabilities {
 		total += cap.size()
 	}

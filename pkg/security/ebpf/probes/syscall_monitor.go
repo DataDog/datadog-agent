@@ -21,11 +21,20 @@ const (
 	SyscallUsageSysEnterFunctionName = "sys_enter_syscall_usage"
 	// SyscallUsageTickerFunctionName is the program that periodically sends the syscalls sampled per process
 	SyscallUsageTickerFunctionName = "syscall_usage_ticker"
+	// SyscallUsageSeccompFilterEntryFunctionName is the program that keeps the syscall checked by the seccomp filters of a thread
+	SyscallUsageSeccompFilterEntryFunctionName = "hook_seccomp_filter"
+	// SyscallUsageSeccompFilterExitFunctionName is the program that samples the syscalls blocked by seccomp per process
+	SyscallUsageSeccompFilterExitFunctionName = "rethook_seccomp_filter"
 )
 
 // SyscallUsageFunctionNames returns the programs of the workload profiles v2 syscall sampler
 func SyscallUsageFunctionNames() []string {
-	return []string{SyscallUsageSysEnterFunctionName, SyscallUsageTickerFunctionName}
+	return []string{
+		SyscallUsageSysEnterFunctionName,
+		SyscallUsageTickerFunctionName,
+		SyscallUsageSeccompFilterEntryFunctionName,
+		SyscallUsageSeccompFilterExitFunctionName,
+	}
 }
 
 // syscallMonitorProbes holds the list of probes used to track syscall events
@@ -54,21 +63,35 @@ func getSyscallMonitorProbes() []*manager.Probe {
 			PerfEventConfig:   unix.PERF_COUNT_SW_CPU_CLOCK,
 			PerfEventCPUCount: 1,
 		},
+		{
+			ProbeIdentificationPair: manager.ProbeIdentificationPair{
+				UID:          SecurityAgentUID,
+				EBPFFuncName: SyscallUsageSeccompFilterEntryFunctionName,
+			},
+		},
+		{
+			ProbeIdentificationPair: manager.ProbeIdentificationPair{
+				UID:          SecurityAgentUID,
+				EBPFFuncName: SyscallUsageSeccompFilterExitFunctionName,
+			},
+		},
 	}
 }
 
 // SyscallUsageSelectors returns the probes that send the syscalls sampled for workload profiles v2
 func SyscallUsageSelectors() []manager.ProbesSelector {
-	var selectors []manager.ProbesSelector
-	for _, funcName := range SyscallUsageFunctionNames() {
-		selectors = append(selectors, &manager.ProbeSelector{
-			ProbeIdentificationPair: manager.ProbeIdentificationPair{
-				UID:          SecurityAgentUID,
-				EBPFFuncName: funcName,
-			},
-		})
+	return []manager.ProbesSelector{
+		hookFunc(SyscallUsageSysEnterFunctionName),
+		hookFunc(SyscallUsageTickerFunctionName),
+		// __seccomp_filter is static and can be inlined: the syscalls used are still sampled without it,
+		// only the syscalls blocked by seccomp are missing
+		&manager.BestEffort{Selectors: []manager.ProbesSelector{
+			&manager.AllOf{Selectors: []manager.ProbesSelector{
+				hookFunc(SyscallUsageSeccompFilterEntryFunctionName),
+				hookFunc(SyscallUsageSeccompFilterExitFunctionName),
+			}},
+		}},
 	}
-	return selectors
 }
 
 func getSyscallTableMap() *manager.Map {

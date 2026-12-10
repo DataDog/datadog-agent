@@ -33,7 +33,10 @@
 #include <linux/netlink.h>
 #include <linux/prctl.h>
 #include <linux/sched.h>
+#include <linux/seccomp.h>
+#include <linux/filter.h>
 #include <linux/capability.h>
+#include <stddef.h>
 #include <err.h>
 #include <limits.h>
 #include <sys/time.h>
@@ -2083,6 +2086,36 @@ out:
     return ret;
 }
 
+// installs a seccomp filter that makes chroot fail with EPERM, then calls chroot
+int test_seccomp_block_chroot(int argc, char **argv) {
+    struct sock_filter filter[] = {
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_chroot, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    };
+    struct sock_fprog prog = {
+        .len = sizeof(filter) / sizeof(filter[0]),
+        .filter = filter,
+    };
+
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) {
+        perror("prctl(PR_SET_NO_NEW_PRIVS)");
+        return EXIT_FAILURE;
+    }
+    if (prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog)) {
+        perror("prctl(PR_SET_SECCOMP)");
+        return EXIT_FAILURE;
+    }
+
+    if (chroot("/") == 0 || errno != EPERM) {
+        fprintf(stderr, "chroot wasn't blocked by seccomp\n");
+        return EXIT_FAILURE;
+    }
+
+    return EXIT_SUCCESS;
+}
+
 // vfs_mknod gates character devices on capable(CAP_MKNOD), which targets the initial user namespace
 int test_mknod_chardev(int argc, char **argv) {
     if (argc != 2) {
@@ -2832,6 +2865,8 @@ int main(int argc, char **argv) {
             exit_code = test_acct(sub_argc, sub_argv);
         } else if (strcmp(cmd, "read-other-uid-proc-stat") == 0) {
             exit_code = test_read_other_uid_proc_stat(sub_argc, sub_argv);
+        } else if (strcmp(cmd, "seccomp-block-chroot") == 0) {
+            exit_code = test_seccomp_block_chroot(sub_argc, sub_argv);
         } else if (strcmp(cmd, "pause") == 0) {
             exit_code = test_pause(sub_argc, sub_argv);
         } else if (strcmp(cmd, "prctl-setname") == 0) {

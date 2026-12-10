@@ -22,6 +22,14 @@ func TestSyscallUsageRecord(t *testing.T) {
 	}
 }
 
+func TestSyscallUsageRecordBlocked(t *testing.T) {
+	var ctx baloum.StdContext
+	code, err := newVM(t).RunProgram(&ctx, "test/syscall_usage_record_blocked")
+	if err != nil || code != 1 {
+		t.Errorf("unexpected error: %v, %d", err, code)
+	}
+}
+
 func TestSyscallUsageExcluded(t *testing.T) {
 	var ctx baloum.StdContext
 	code, err := newVM(t).RunProgram(&ctx, "test/syscall_usage_excluded")

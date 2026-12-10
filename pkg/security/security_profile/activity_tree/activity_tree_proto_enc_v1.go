@@ -9,6 +9,7 @@
 package activitytree
 
 import (
+	"maps"
 	"slices"
 	"time"
 
@@ -70,6 +71,9 @@ func processActivityNodeToProto(pan *ProcessNode, tagIDToImageTag func(id uint64
 		NetworkDevices:  make([]*adproto.NetworkDeviceNode, 0, len(pan.NetworkDevices)),
 		CapabilityNodes: make([]*adproto.CapabilityNode, 0, len(pan.Capabilities)),
 	}
+	if len(pan.BlockedSyscalls) > 0 {
+		ppan.BlockedSyscallNodes = make([]*adproto.SyscallNode, 0, len(pan.BlockedSyscalls))
+	}
 
 	for _, rule := range pan.MatchedRules {
 		ppan.MatchedRules = append(ppan.MatchedRules, matchedRuleToProto(rule))
@@ -95,13 +99,12 @@ func processActivityNodeToProto(pan *ProcessNode, tagIDToImageTag func(id uint64
 		ppan.Sockets = append(ppan.Sockets, socketNodeToProto(socket, tagIDToImageTag))
 	}
 
-	syscallIDs := make([]int, 0, len(pan.Syscalls))
-	for id := range pan.Syscalls {
-		syscallIDs = append(syscallIDs, id)
-	}
-	slices.Sort(syscallIDs)
-	for _, id := range syscallIDs {
+	for _, id := range slices.Sorted(maps.Keys(pan.Syscalls)) {
 		ppan.SyscallNodes = append(ppan.SyscallNodes, syscallNodeToProto(pan.Syscalls[id], tagIDToImageTag))
+	}
+
+	for _, id := range slices.Sorted(maps.Keys(pan.BlockedSyscalls)) {
+		ppan.BlockedSyscallNodes = append(ppan.BlockedSyscallNodes, syscallNodeToProto(pan.BlockedSyscalls[id], tagIDToImageTag))
 	}
 
 	for _, networkDevice := range pan.NetworkDevices {

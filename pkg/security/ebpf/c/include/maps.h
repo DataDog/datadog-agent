@@ -107,6 +107,7 @@ BPF_LRU_MAP(sock_meta, void *, struct sock_meta_t, 4096);
 BPF_LRU_MAP(dns_responses_sent_to_userspace, u16, struct dns_responses_sent_to_userspace_lru_entry_t, 1024)
 BPF_LRU_MAP(capabilities_usage, struct capabilities_usage_key_t, struct capabilities_usage_entry_t, 1) // max entries will be overridden at runtime
 BPF_LRU_MAP(syscall_usage, u32, struct syscall_usage_t, 1) // max entries will be overridden at runtime
+BPF_LRU_MAP(seccomp_filter_syscalls, u32, u32, 4096) // syscall checked by the seccomp filters of a thread, between the entry and the return of __seccomp_filter
 BPF_LRU_MAP(sock_cookie_pid, u64, u32, 1); // max entries will be overridden at runtime
 BPF_LRU_MAP(memfd_tracking, struct memfd_key_t, u32, 1024)
 
