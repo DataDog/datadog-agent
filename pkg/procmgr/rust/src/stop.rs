@@ -12,8 +12,8 @@
 //! Limits: a caller waits up to [`CALL_DEADLINE`] for an admitted call. Refusals are keyed by the
 //! literal path, so a symlink to the same file is a different path. On Windows in console mode,
 //! Ctrl+C is not seen until a bounded call returns or times out. A service stop is seen at once.
-//! Config files are read without a regular-file check on the path, so a FIFO or a device that is
-//! not a regular file is refused on its open handle instead of blocking the helper thread.
+//! Config files are checked to be regular files before opening and again on the open handle, with
+//! a nonblocking open on Unix so a FIFO or device is refused without blocking the helper thread.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -353,6 +353,7 @@ fn bounded_on<T: Send + 'static>(
                 debug_assert!(entry.is_some(), "a running read lost its entry");
                 if let Some(entry) = entry {
                     entry.given_up = Some(Instant::now());
+                    table.changed.notify_all();
                 }
                 let blocked = table.reads.iter().filter(|a| a.given_up.is_some()).count();
                 let running = table.reads.len() - blocked;
@@ -686,7 +687,6 @@ mod tests {
         wait_cleared(state, path);
     }
 
-    /// Reports the name of the thread it drops on.
     #[test]
     fn dropping_a_stall_ends_it() {
         let path = Path::new("/stall-guard");
