@@ -320,10 +320,20 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
         if (version == 0) {
             return;
         }
-        tls_info_t *tags = __get_or_create_tls_enhanced_tags(&normalized_tup);
-        if (tags && tags->chosen_version == 0) {
-            tags->chosen_version = version;
+        tls_info_t *tags = __get_tls_enhanced_tags(&normalized_tup);
+        if (tags) {
+            if (tags->chosen_version == 0) {
+                tags->chosen_version = version;
+            }
+            return;
         }
+        // Insert the entry with its version rather than use __get_or_create_tls_enhanced_tags, which is larger: this
+        // program is near its size budget (see TestProtocolClassifierEntrySize). BPF_NOEXIST keeps an entry that a
+        // hello on another CPU created since the lookup.
+        tls_info_wrapper_t wrapper = {0};
+        wrapper.updated = bpf_ktime_get_ns();
+        wrapper.info.chosen_version = version;
+        bpf_map_update_elem(&tls_enhanced_tags, &normalized_tup, &wrapper, BPF_NOEXIST);
     }
 }
 
