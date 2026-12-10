@@ -46,6 +46,7 @@ def _rpm_package(name, srcs, tags, defines = None, **kwargs):
             },
             "//conditions:default": {},
         }),
+        prefixes = ["/"],
         tags = (tags or []) + ["no-cache"],
         **kwargs
     )
@@ -120,6 +121,7 @@ debug_symbols, typically a get_debug_symbols target.
         "package_file_name": attr.string(configurable = False),
         "package_name": attr.string(configurable = False),
         "packager": None,
+        "prefixes": None,
         "private_stamp_detect": None,
         "stamp": None,
         "vendor": None,

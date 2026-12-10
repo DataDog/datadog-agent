@@ -71,6 +71,7 @@ common --repo_env=XDG_CACHE_HOME # https://wiki.archlinux.org/title/XDG_Base_Dir
 # Variables to override release.json values
 common --repo_env=INTEGRATIONS_CORE_VERSION
 common --repo_env=INTEGRATIONS_WHEELS_STORAGE
+common --run_env==GOROOT # Unset (`=name` syntax) to prevent an ambient Go SDK from leaking into `go` runs
 common --run_env=GOTOOLCHAIN=local # Extend https://github.com/bazel-contrib/rules_go/pull/3660 to `bazel run //:go`
 common --run_env=RULES_PYTHON_ADDITIONAL_INTERPRETER_ARGS=-I # Prevent user env, path, and site from shadowing runfiles
 common --skip_incompatible_explicit_targets # Let target_compatible_with skip rather than fail
@@ -204,6 +205,16 @@ common:ci --remote_download_regex=.*/test\.outputs/test2json\.json$ # force-down
 # Project/Language configs --------------------------------------------------------------------------------------
 import %workspace%/bazel/configs/go_tests.bazelrc
 import %workspace%/bazel/configs/rust.bazelrc
+
+# E2E coverage config --------------------------------------------------------------------------------------------------
+# Build Go agent binaries with Go 1.20+ covdata instrumentation (GOCOVERDIR / runtime/coverage) and the e2ecoverage
+# build tag. Restrict instrumentation to first-party Go packages (disabling C/C++ gcov and excluding Rust targets).
+common:e2e-coverage --collect_code_coverage
+common:e2e-coverage --features=-coverage
+common:e2e-coverage --@rules_go//go/config:cover_format=go_cover
+common:e2e-coverage --@rules_go//go/config:standalone_cover_binary=True
+common:e2e-coverage --//bazel/rules/go:e2e_coverage=True
+common:e2e-coverage --instrumentation_filter=^//(cmd|comp|pkg)/,-/rust([/:]|$),-^//pkg/collector/sharedlibrary/rustchecks[/:],-^//pkg/privateactionrunner/par-control[/:],-^//cmd/ai_prompt_logger[/:],-^//pkg/proto/datadog/
 
 # Release config -------------------------------------------------------------------------------------------------------
 # Opt in with --config=release for builds meant to be released as a product. Optimizations do not depend on it (see
