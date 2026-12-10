@@ -100,10 +100,6 @@ func (g *Glob) matchesPrefix(filename string) bool {
 		return true
 	}
 
-	if len(elf) == 0 && elp.pattern == "*" {
-		return true
-	}
-
 	return PatternMatchesWithSegments(elp, elf, g.caseInsensitive) && i+1 == len(g.prefix)
 }
 
@@ -140,6 +136,24 @@ func (g *Glob) matchesSuffix(filename string) bool {
 	return PatternMatchesWithSegments(elp, elf, g.caseInsensitive) && i == 0
 }
 
+// hasSegmentsForPrefixAndSuffix returns whether the filename is long enough for the prefix
+// and the suffix to match disjoint segments
+func (g *Glob) hasSegmentsForPrefixAndSuffix(filename string) bool {
+	// same normalization as matchesPrefix: */ == /*/
+	if g.prefix[0].pattern == "*" {
+		filename = filename[1:]
+	}
+
+	// Every element but `**` matches exactly one segment, and `**` zero or more, so the
+	// filename needs at least one segment per element besides `**`. The prefix ends with
+	// `**` and the suffix starts with it, hence the -1 on each. A leading `/` counts as an
+	// empty segment on both sides: the pattern's empty first element matches it.
+	// e.g. `/a/**/a/b` is ["", "a", "**"] + ["**", "a", "b"]: 4 segments needed, and
+	// `/a/b` ("", "a", "b") has only 3, while `/a/a/b` has 4.
+	segments := strings.Count(filename, "/") + 1
+	return segments >= len(g.prefix)-1+len(g.suffix)-1
+}
+
 // IsPrefix returns whether the glob pattern matches the beginning of the filename
 func (g *Glob) IsPrefix(filename string) bool {
 	if g.normalizePaths {
@@ -166,6 +180,10 @@ func (g *Glob) Matches(filename string) bool {
 			return strings.EqualFold(g.pattern, filename)
 		}
 		return g.pattern == filename
+	}
+
+	if len(g.suffix) > 0 && !g.hasSegmentsForPrefixAndSuffix(filename) {
+		return false
 	}
 
 	if len(g.prefix) > 0 && !g.matchesPrefix(filename) {
