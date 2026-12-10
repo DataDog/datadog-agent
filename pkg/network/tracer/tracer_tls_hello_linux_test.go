@@ -17,6 +17,7 @@ import (
 	"io"
 	"maps"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -743,7 +744,8 @@ func (s *TracerSuite) TestTLSClientOfferedGroups() {
 		name     string
 		run      func(t *testing.T) uint16
 		validate func(t *testing.T, port uint16)
-		// outcome, when set, is the only outcome counter that must grow: run sends a single hello and nothing else.
+		// outcome, when set, is the counter that must grow. Background handshakes can move any of them, so only growth
+		// is checked.
 		outcome *tlsTelemetryCounter
 	}{
 		{
@@ -846,13 +848,7 @@ func (s *TracerSuite) TestTLSClientOfferedGroups() {
 			after := readTracerTelemetry(t, tr)
 			require.NoError(t, tr.Pause(), "disable probes - after traffic")
 			if tt.outcome != nil {
-				for _, counter := range helloOutcomeCounters {
-					if counter.name == tt.outcome.name {
-						assert.Greater(t, counter.get(after), counter.get(before), "telemetry counter %s did not grow", counter.name)
-					} else {
-						assert.Equal(t, counter.get(before), counter.get(after), "telemetry counter %s grew", counter.name)
-					}
-				}
+				assert.Greater(t, tt.outcome.get(after), tt.outcome.get(before), "telemetry counter %s did not grow", tt.outcome.name)
 			}
 			tt.validate(t, port)
 		})
