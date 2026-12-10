@@ -301,6 +301,97 @@ func TestStopWithBlockedHandler(t *testing.T) {
 	}
 }
 
+// TestStopWithHandlerOutlivingStop reproduces a shutdown where a handler that
+// ignores request cancellation is still running when Stop gives up waiting for
+// it. The caller then closes the out channels, and the handler must drop its
+// payload when it gets to sendPayload rather than panic with "send on closed
+// channel".
+func TestStopWithHandlerOutlivingStop(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		features string
+	}{
+		{name: "v1"},
+		{name: "v0", features: "disable-convert-traces"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conf := newTestReceiverConfigNoPort()
+			if tc.features != "" {
+				conf.Features[tc.features] = struct{}{}
+			}
+			ln := testutil.TCPListener(t)
+			tcpAddr := ln.Addr().(*net.TCPAddr)
+			conf.ReceiverHost = tcpAddr.IP.String()
+			conf.ReceiverPort = tcpAddr.Port
+			// With the default of a single connection slot, Accept would block
+			// on the slot held by the request below and stall server.Shutdown.
+			conf.MaxConnections = 10
+			// The container tags lookup happens after the payload is decoded
+			// and right before sendPayload, and doesn't honor request
+			// cancellation: hold the handler there until Stop has returned.
+			inLookup := make(chan struct{})
+			release := make(chan struct{})
+			conf.ContainerTags = func(string) ([]string, error) {
+				close(inLookup)
+				<-release
+				return nil, nil
+			}
+
+			out := make(chan *Payload)
+			outV1 := make(chan *PayloadV1)
+			r := NewHTTPReceiver(conf, sampler.NewDynamicConfig(), out, outV1, noopStatsProcessor{}, telemetry.NewNoopCollector(), &statsd.NoOpClient{}, &timing.NoopReporter{})
+			r.containerIDProvider = headerContainerIDProvider{}
+			r.shutdownTimeout = 100 * time.Millisecond
+			r.SetTCPListener(ln)
+			r.Start()
+
+			bts, err := testutil.GetTestTraces(1, 1, true).MarshalMsg(nil)
+			require.NoError(t, err)
+			req, err := http.NewRequest("POST", fmt.Sprintf("http://%s/v0.4/traces", r.Addr()), bytes.NewReader(bts))
+			require.NoError(t, err)
+			req.Header.Set("Content-Type", "application/msgpack")
+			req.Header.Set(header.ContainerID, "abc123")
+			// The response is only flushed once the handler returns, so send
+			// in the background.
+			go func() {
+				if resp, err := http.DefaultClient.Do(req); err == nil {
+					resp.Body.Close()
+				}
+			}()
+			select {
+			case <-inLookup:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the handler never looked up the container tags")
+			}
+
+			// Both the graceful shutdown and the wait for the handler time out.
+			err = r.Stop()
+			assert.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.Zero(t, r.droppedOnShutdown.Load())
+
+			// What the agent does after Stop returns.
+			close(out)
+			close(outV1)
+
+			// Let the handler reach sendPayload. Before the fix, its select
+			// could pick the send on the closed channel and panic (net/http
+			// recovers and logs it), leaving droppedOnShutdown at 0.
+			close(release)
+			handlerDone := make(chan struct{})
+			go func() {
+				r.wg.Wait()
+				close(handlerDone)
+			}()
+			select {
+			case <-handlerDone:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the handler did not return after being released")
+			}
+			assert.EqualValues(t, 1, r.droppedOnShutdown.Load())
+		})
+	}
+}
+
 func TestReceiverRequestBodyLength(t *testing.T) {
 	assert := assert.New(t)
 
