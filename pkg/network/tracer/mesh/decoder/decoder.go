@@ -358,6 +358,7 @@ func (d *Decoder) dropOldestPendingEventLocked(ph *pendingHandle) {
 	if ev.hdr.ProxyType == mesh.ProxyTypeZtunnel && (ph.shadow != nil || !ph.lost) {
 		if ph.shadow == nil {
 			ph.shadow = newH2Stream(d.cfg.MaxStreamBufBytes)
+			ph.shadow.learnNames = true
 		}
 		ph.shadow.feed(ev.payload, &d.stats, h2Callbacks{})
 		d.stats.PreBindShadowed++
@@ -431,6 +432,7 @@ func (d *Decoder) getOrCreateStreamLocked(ck mesh.ConnKey, hdr mesh.EventHeader)
 // evicted while it stayed open starts desynced rather than with a falsely fresh table.
 func (d *Decoder) initStreamH2Locked(st *streamState) {
 	st.h2 = newH2Stream(d.cfg.MaxStreamBufBytes)
+	st.h2.learnNames = st.key.proxyType == mesh.ProxyTypeZtunnel
 	if st.startDesynced {
 		st.startDesynced = false
 		st.h2.desynced = true
@@ -773,6 +775,12 @@ func (d *Decoder) onOuterH2HeadersLocked(ck mesh.ConnKey, hdr mesh.EventHeader, 
 	}
 
 	if method == "CONNECT" {
+		if authority == "" {
+			// An HBONE CONNECT always names its target (RFC 9113 §8.5). Without it (e.g. a
+			// desynced stream left :authority out) the tunnel record would carry nothing.
+			d.stats.TunnelsWithoutAuthority++
+			return
+		}
 		origSrc, dstSvc := parseForwarded(forwarded)
 		srcWorkload, srcNS, srcCluster := parseBaggage(baggage)
 		rec := TunnelRecord{
