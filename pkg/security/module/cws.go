@@ -9,6 +9,7 @@ package module
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"strconv"
 	"sync"
@@ -86,6 +87,10 @@ func NewCommandServer(cfg *config.RuntimeSecurityConfig, ipcComp ipc.Component) 
 	}
 
 	family, socketPath := socket.GetSocketAddress(cmdSocketPath)
+	if family == "vsock" {
+		// vsock endpoints are unauthenticated and reachable by any micro VM guest
+		return nil, fmt.Errorf("the runtime security cmd socket can't be a vsock address: %s", cmdSocketPath)
+	}
 
 	grpcCmdServer, err := grpcutils.NewServer(family, socketPath, ipcComp)
 	if err != nil {

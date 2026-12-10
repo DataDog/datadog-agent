@@ -881,7 +881,7 @@ func (tb *Bench) GetStatus() StatusResponse {
 			AnalyzedThroughSec: status.AnalyzedThroughSec,
 			AllComplete:        status.AllComplete,
 			MutedCount:         status.MutedCount,
-			Active:             status.Started && !status.AllComplete && !frozen,
+			Active:             baselineWindowActive(status, frozen),
 			WindowEndSec:       windowEndSec,
 			MutedSeries:        mutedSeries,
 			Detectors:          status.Detectors,
@@ -931,6 +931,29 @@ func (tb *Bench) GetStatus() StatusResponse {
 		},
 		Baseline: baselineInfo,
 	}
+}
+
+// baselineWindowActive reports whether a qualification window is currently
+// running. Dormant detectors that have not become ready do not hold the status
+// open once another route has completed, but any detector that later becomes
+// ready reactivates the window until its own qualification finishes.
+func baselineWindowActive(status observerimpl.BaselineDebugStatus, frozen bool) bool {
+	if !status.Started {
+		return false
+	}
+	if len(status.Detectors) == 0 {
+		return !status.AllComplete && !frozen
+	}
+	anyCompleted := false
+	for _, detector := range status.Detectors {
+		if detector.Ready && !detector.Completed {
+			return true
+		}
+		if detector.Completed {
+			anyCompleted = true
+		}
+	}
+	return !anyCompleted && !frozen
 }
 
 // isComponentEnabled returns whether the named component is currently enabled.
