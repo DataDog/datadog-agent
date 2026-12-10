@@ -581,9 +581,7 @@ func TestDomainForwarderStopFlushesCanceledInflightTransactionToDisk(t *testing.
 		retry.NewTransactionRetryQueueTelemetry("domain"),
 		retry.NewPointCountTelemetryMock())
 
-	mockConfig := mock.New(t)
-	// Covers the cancel-on-stop path; the default is now to wait for in-flight requests.
-	mockConfig.SetInTest("forwarder_stop_wait_for_inflight", false)
+	mockConfig := newCancelOnStopConfig(t)
 	log := logmock.New(t)
 	secrets := secretsmock.New(t)
 	forwarder := newDomainForwarder(mockConfig, log, secrets, "test", false, false, retryQueue, newTestConcurrencyDomain(1, 1), 0, retry.NewPointCountTelemetry("domain"), server.Client().Transport)
