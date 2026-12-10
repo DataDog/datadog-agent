@@ -250,10 +250,14 @@ func (fn *FileNode) InsertFileEvent(fileEvent *model.FileEvent, event *model.Eve
 			currentPath = currentPath[nextParentIndex:]
 			currentRawPath = currentRawPath[nextRawParentIndex:]
 			if !dryRun {
+				var added bool
 				if lastComponent {
-					currentFn.refreshImageTag(imageTagID, event.ResolveEventTime(), stats)
+					added = currentFn.refreshImageTag(imageTagID, event.ResolveEventTime(), stats)
 				} else {
-					currentFn.ensureImageTag(imageTagID, event.ResolveEventTime(), stats)
+					added = currentFn.ensureImageTag(imageTagID, event.ResolveEventTime(), stats)
+				}
+				if added {
+					stats.markTagAdded()
 				}
 			}
 			continue

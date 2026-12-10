@@ -2628,9 +2628,11 @@ func (m *ManagerV2) HandleSampleRefresh(cookie uint64) {
 		m.sampleCookieMap.Remove(cookie)
 		return
 	}
-	entry.profile.ActivityTree.Stats.SizeBytes += entry.processNode.AppendImageTagID(imageTagID, now)
+	delta, _ := entry.processNode.AppendImageTagID(imageTagID, now)
+	entry.profile.ActivityTree.Stats.SizeBytes += delta
 	if entry.eventNodeBase != nil {
-		entry.profile.ActivityTree.Stats.SizeBytes += entry.eventNodeBase.AppendImageTagID(imageTagID, now)
+		delta, _ := entry.eventNodeBase.AppendImageTagID(imageTagID, now)
+		entry.profile.ActivityTree.Stats.SizeBytes += delta
 	}
 }
 

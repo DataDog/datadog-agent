@@ -43,22 +43,23 @@ func NewNodeBase() NodeBase {
 }
 
 // refreshImageTag records that the node was seen for the image tag at timestamp, and charges stats with the
-// size of the seen element it may add. A nil stats skips the accounting.
-func (b *NodeBase) refreshImageTag(imageTagID uint64, timestamp time.Time, stats *Stats) {
-	delta := b.AppendImageTagID(imageTagID, timestamp)
+// size of the seen element it may add. A nil stats skips the accounting. It returns true when the node did not
+// hold the image tag yet.
+func (b *NodeBase) refreshImageTag(imageTagID uint64, timestamp time.Time, stats *Stats) bool {
+	delta, added := b.AppendImageTagID(imageTagID, timestamp)
 	if stats != nil {
 		stats.SizeBytes += delta
 		stats.recordImageTagAdded(b, delta)
 	}
+	return added
 }
 
 // ensureImageTag gives the image tag to the node when it doesn't have it yet, seen at timestamp. Unlike
 // refreshImageTag, it leaves the last seen of a tag the node already has: the nodes above an activity only get its
 // tag on insertion, their last seen catches up with their children's at the next ActivityTree.SyncLastSeen.
-func (b *NodeBase) ensureImageTag(imageTagID uint64, timestamp time.Time, stats *Stats) {
-	if !b.HasImageTag(imageTagID) {
-		b.refreshImageTag(imageTagID, timestamp, stats)
-	}
+// It returns whether the tag was added.
+func (b *NodeBase) ensureImageTag(imageTagID uint64, timestamp time.Time, stats *Stats) bool {
+	return !b.HasImageTag(imageTagID) && b.refreshImageTag(imageTagID, timestamp, stats)
 }
 
 // clearSeen removes every seen element of the node, as when the node is removed from the tree: a reference that
@@ -88,24 +89,24 @@ func (b *NodeBase) syncSeenFrom(child *NodeBase) int64 {
 }
 
 // AppendImageTagID adds a new entry in the slice or updates the LastSeen for the given imageTagID,
-// returning the change in seenBytes(b). ID 0 is the null sentinel and is a no-op.
-func (b *NodeBase) AppendImageTagID(imageTagID uint64, timestamp time.Time) int64 {
+// returning the change in seenBytes(b) and whether a new entry was added. ID 0 is the null sentinel and is a no-op.
+func (b *NodeBase) AppendImageTagID(imageTagID uint64, timestamp time.Time) (int64, bool) {
 	if imageTagID == 0 {
-		return 0
+		return 0, false
 	}
 	ns := timeToNanos(timestamp)
 	for i, entry := range b.seen {
 		if entry.id == imageTagID {
 			// Events can be delivered out of order: last seen only moves forward.
 			b.seen[i].lastSeen = max(entry.lastSeen, ns)
-			return 0
+			return 0, false
 		}
 	}
 	before := seenBytes(*b)
 	// Three-index slice sets cap == len before append so Go allocates exactly one new slot,
 	// avoiding the default doubling strategy for a structure that stays small (typically ≤5 entries).
 	b.seen = append(b.seen[:len(b.seen):len(b.seen)], seenEntry{id: imageTagID, firstSeen: ns, lastSeen: ns})
-	return seenBytes(*b) - before
+	return seenBytes(*b) - before, true
 }
 
 // RecordWithTimestamps sets both FirstSeen and LastSeen for the given imageTagID with the provided timestamps.

@@ -384,7 +384,9 @@ func (pn *ProcessNode) InsertSyscalls(e *model.Event, imageTagID uint64, syscall
 		syscallID := int(newSyscall)
 		if existingSyscall, ok := pn.Syscalls[syscallID]; ok {
 			if !dryRun {
-				existingSyscall.refreshImageTag(imageTagID, e.ResolveEventTime(), stats)
+				if existingSyscall.refreshImageTag(imageTagID, e.ResolveEventTime(), stats) {
+					stats.markTagAdded()
+				}
 				nodes = append(nodes, &existingSyscall.NodeBase)
 			}
 			continue
@@ -516,7 +518,8 @@ func (pn *ProcessNode) InsertDNSEvent(evt *model.Event, imageTagID uint64, gener
 				// enrich the known question with the answers of this response. This deliberately still reports
 				// "nothing new": see DNSNode.mergeDNSResponse.
 				sizeBefore := dnsNode.size()
-				stats.recordImageTagAdded(&req.NodeBase, req.AppendImageTagID(imageTagID, evt.ResolveEventTime()))
+				delta, _ := req.AppendImageTagID(imageTagID, evt.ResolveEventTime())
+				stats.recordImageTagAdded(&req.NodeBase, delta)
 				dnsNode.mergeDNSResponse(i, evt.DNS.Response)
 				stats.SizeBytes += dnsNode.size() - sizeBefore
 				return false, &req.NodeBase
@@ -547,7 +550,9 @@ func (pn *ProcessNode) InsertIMDSEvent(evt *model.Event, imageTagID uint64, gene
 	if ok {
 		if !dryRun {
 			imdsNode.MatchedRules = model.AppendMatchedRule(imdsNode.MatchedRules, evt.Rules)
-			imdsNode.refreshImageTag(imageTagID, evt.ResolveEventTime(), stats)
+			if imdsNode.refreshImageTag(imageTagID, evt.ResolveEventTime(), stats) {
+				stats.markTagAdded()
+			}
 		}
 		return false
 	}
@@ -650,7 +655,9 @@ nextCapability:
 				existingCapabilityNode.AttemptedHostUserNS == attemptedHostUserNS &&
 				existingCapabilityNode.CapableHostUserNS == capableHostUserNS {
 				if !dryRun {
-					existingCapabilityNode.refreshImageTag(imageTagID, evt.ResolveEventTime(), stats)
+					if existingCapabilityNode.refreshImageTag(imageTagID, evt.ResolveEventTime(), stats) {
+						stats.markTagAdded()
+					}
 					nodes = append(nodes, &existingCapabilityNode.NodeBase)
 				}
 				continue nextCapability
@@ -675,15 +682,19 @@ nextCapability:
 // refreshLineage records that the process was seen for the image tag at timestamp, and gives the tag to the
 // ancestors that miss it. Since a node carries every tag of its children, the walk stops at the first ancestor
 // that already has the tag. The last seen of the ancestors catches up with their children's at the next
-// ActivityTree.SyncLastSeen.
-func (pn *ProcessNode) refreshLineage(imageTagID uint64, timestamp time.Time, stats *Stats) {
+// ActivityTree.SyncLastSeen. It returns how many process nodes of the chain did not hold the image tag yet.
+func (pn *ProcessNode) refreshLineage(imageTagID uint64, timestamp time.Time, stats *Stats) int {
 	if imageTagID == 0 {
-		return
+		return 0
 	}
-	pn.refreshImageTag(imageTagID, timestamp, stats)
+	var added int
+	if pn.refreshImageTag(imageTagID, timestamp, stats) {
+		added = 1
+	}
 	if parent, ok := pn.Parent.(*ProcessNode); ok && parent != nil && !parent.HasImageTag(imageTagID) {
-		parent.refreshLineage(imageTagID, timestamp, stats)
+		added += parent.refreshLineage(imageTagID, timestamp, stats)
 	}
+	return added
 }
 
 // syncLastSeen makes every node of the subtree of the process carry the image tags of its children, with a last
