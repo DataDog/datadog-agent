@@ -36,5 +36,7 @@ lint_cross_macos-arm64:
 lint_cross_aix-ppc64:
   extends: .cross_lint
   script:
+    - AIX_CC="$(bazel cquery --output=files '@aix_toolchain_x86_64//:compiler/bin/powerpc-ibm-aix7.3.0.0-gcc')" || exit $?
+    - export PATH="$(bazel info output_base)/$(dirname "$AIX_CC"):$PATH"
     - export GOOS=aix GOARCH=ppc64
     - !reference [.lint_script]

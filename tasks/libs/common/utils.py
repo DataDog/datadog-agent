@@ -269,7 +269,7 @@ def _find_cross_compiler(target_platform: str, *compilers) -> str:
     elif target_platform == "win32":
         instr = "the mingw-w64 toolchain (eg. `apt install gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64`)"
     elif target_platform == "aix":
-        instr = "the AIX cross-compiler from dd/experimental/teams/agent-build/aix/toolchain/build-aix-cross.sh (requires an AIX sysroot)"
+        instr = "the Bazel-fetched AIX cross-compiler (`bazel fetch @aix_toolchain_x86_64//:all`) on your PATH"
     else:
         instr = "the appropriate cross-compilation toolchain"
     print(
@@ -453,10 +453,8 @@ def get_build_flags(
         print(f"Using CC {env['CC']} and CXX {env['CXX']} for cross-compilation")
 
         if target_platform == "aix":
-            # Set the sysroot flag for the cross compiler
-            sysroot = "/opt/aix-cross/sysroot"
-            env["CGO_CFLAGS"] = env.get("CGO_CFLAGS", "") + f" --sysroot={sysroot} -maix64"
-            env["CGO_LDFLAGS"] = env.get("CGO_LDFLAGS", "") + f" --sysroot={sysroot} -maix64 -Wl,-brtl -Wl,-bbigtoc"
+            env["CGO_CFLAGS"] = env.get("CGO_CFLAGS", "") + " -maix64"
+            env["CGO_LDFLAGS"] = env.get("CGO_LDFLAGS", "") + " -maix64 -Wl,-brtl -Wl,-bbigtoc"
 
             # Go's DWARF-on-AIX support probes the external linker but fails to parse the output of
             # our gcc based cross compiler. -w skips the probe outright
