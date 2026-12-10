@@ -84,7 +84,12 @@ fn connect(sub_task: &SubTask) -> Result<Conn> {
     }
     .map_err(MysqlError::from)
     .context("connecting to mysql")?;
-    for statement in init_statements(sub_task.timeout) {
+    let version: Option<String> = conn
+        .exec_first("SELECT VERSION()", ())
+        .map_err(MysqlError::from)
+        .context("reading the mysql server version")?;
+    let flavor = Flavor::from_version(version.as_deref().unwrap_or_default());
+    for statement in init_statements(flavor, sub_task.timeout) {
         conn.exec_drop(statement, ())
             .map_err(MysqlError::from)
             .context("setting up the mysql session")?;
@@ -121,11 +126,34 @@ fn connection_opts(sub_task: &SubTask) -> Result<(OptsBuilder, Option<tls::Remov
     Ok((opts, identity_file))
 }
 
+/// The server family, which decides the statement timeout variable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Flavor {
+    Mysql,
+    Mariadb,
+}
+
+impl Flavor {
+    /// From `SELECT VERSION()`, e.g. `8.4.3` or `11.4.4-MariaDB-ubu2404`.
+    fn from_version(version: &str) -> Self {
+        if version.contains("MariaDB") {
+            Self::Mariadb
+        } else {
+            Self::Mysql
+        }
+    }
+}
+
 /// Session setup run after connecting: read-only, and the server stops a SELECT after `timeout`.
-fn init_statements(timeout: Duration) -> Vec<String> {
+fn init_statements(flavor: Flavor, timeout: Duration) -> Vec<String> {
+    let statement_timeout = match flavor {
+        Flavor::Mysql => format!("SET SESSION max_execution_time = {}", timeout.as_millis()),
+        // MariaDB has no `max_execution_time`; `max_statement_time` is in seconds.
+        Flavor::Mariadb => format!("SET SESSION max_statement_time = {}", timeout.as_secs_f64()),
+    };
     vec![
         "SET SESSION TRANSACTION READ ONLY".to_string(),
-        format!("SET SESSION max_execution_time = {}", timeout.as_millis()),
+        statement_timeout,
     ]
 }
 
@@ -230,7 +258,7 @@ mod tests {
     #[test]
     fn init_statements_set_read_only_and_the_statement_timeout() {
         assert_eq!(
-            init_statements(Duration::from_secs(30)),
+            init_statements(Flavor::Mysql, Duration::from_secs(30)),
             [
                 "SET SESSION TRANSACTION READ ONLY",
                 "SET SESSION max_execution_time = 30000",
@@ -342,6 +370,36 @@ mod tests {
             report(timeout, "running mysql query"),
             "running mysql query: mysql server error: ERROR 3024 (HY000)"
         );
+    }
+
+    #[test]
+    fn mariadb_sets_max_statement_time_in_seconds() {
+        assert_eq!(
+            init_statements(Flavor::Mariadb, Duration::from_secs(30)),
+            [
+                "SET SESSION TRANSACTION READ ONLY",
+                "SET SESSION max_statement_time = 30",
+            ]
+        );
+        assert_eq!(
+            init_statements(Flavor::Mariadb, Duration::from_millis(1500))[1],
+            "SET SESSION max_statement_time = 1.5"
+        );
+    }
+
+    #[test]
+    fn flavor_from_server_version() {
+        for (version, flavor) in [
+            ("8.4.13", Flavor::Mysql),
+            // Percona Server and Aurora MySQL behave like MySQL.
+            ("8.0.42-33", Flavor::Mysql),
+            ("8.0.mysql_aurora.3.08.0", Flavor::Mysql),
+            ("11.4.14-MariaDB-ubu2404", Flavor::Mariadb),
+            ("5.5.5-10.11.6-MariaDB-log", Flavor::Mariadb),
+            ("", Flavor::Mysql),
+        ] {
+            assert_eq!(Flavor::from_version(version), flavor, "{version}");
+        }
     }
 
     #[test]
