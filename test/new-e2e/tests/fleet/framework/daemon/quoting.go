@@ -12,7 +12,8 @@ import "strings"
 // quoted string values such as a jq transform), spaces, and jq variables like $new_env.
 
 // quotePOSIX quotes arg for a POSIX shell. Everything inside single quotes is literal, so the
-// argument reaches the daemon unchanged. An embedded single quote is emitted as '\''.
+// argument reaches the daemon unchanged. An embedded single quote closes the quoting, is emitted
+// backslash-escaped, then reopens it.
 func quotePOSIX(arg string) string {
 	return `'` + strings.ReplaceAll(arg, `'`, `'\''`) + `'`
 }
