@@ -8,6 +8,7 @@ package retry
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
@@ -202,15 +203,26 @@ func (tc *TransactionRetryQueue) GetDiskSpaceUsed() int64 {
 // FlushToDisk is called on shutdown and persists all transactions to disk. The normal limits
 // on capacity still apply, and the same rules are followed as during normal operation in terms
 // of which transactions are dropped and which are persisted.
-func (tc *TransactionRetryQueue) FlushToDisk() error {
-	if tc.optionalStorage == nil {
-		return nil
-	}
+// It returns the transactions that were not persisted: all of them when disk storage is
+// disabled (they stay in memory) or fails, otherwise those not storable on disk.
+func (tc *TransactionRetryQueue) FlushToDisk() ([]transaction.Transaction, error) {
 	tc.mutex.Lock()
 	defer tc.mutex.Unlock()
 
+	if tc.optionalStorage == nil {
+		return slices.Clone(tc.transactions), nil
+	}
 	transactions := tc.extractTransactionsFromMemory(tc.maxMemSizeInBytes)
-	return tc.optionalStorage.Store(transactions)
+	if err := tc.optionalStorage.Store(transactions); err != nil {
+		return transactions, err
+	}
+	var notPersisted []transaction.Transaction
+	for _, t := range transactions {
+		if ht, ok := t.(*transaction.HTTPTransaction); ok && !ht.StorableOnDisk {
+			notPersisted = append(notPersisted, t)
+		}
+	}
+	return notPersisted, nil
 }
 
 func (tc *TransactionRetryQueue) extractTransactionsForDisk(payloadSize int) [][]transaction.Transaction {

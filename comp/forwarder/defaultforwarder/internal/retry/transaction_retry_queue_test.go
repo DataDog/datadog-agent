@@ -95,7 +95,9 @@ func TestTransactionRetryQueueFlushAllToDisk(t *testing.T) {
 	a.Equal(0, q.getFilesCount())
 
 	// Flush to disk
-	container.FlushToDisk()
+	notPersisted, err := container.FlushToDisk()
+	a.NoError(err)
+	a.Empty(notPersisted)
 	a.Equal(0, container.getCurrentMemSizeInBytes())
 	a.Equal(1, q.getFilesCount())
 
@@ -104,6 +106,36 @@ func TestTransactionRetryQueueFlushAllToDisk(t *testing.T) {
 
 	a.Equal(0, q.getFilesCount())
 	a.Equal(int64(0), q.GetDiskSpaceUsed())
+}
+
+func TestTransactionRetryQueueFlushToDiskReportsNotPersisted(t *testing.T) {
+	a := assert.New(t)
+	q := newOnDiskRetryQueueTest(t, a)
+	container := NewTransactionRetryQueue(q, 50, 0.1, NewTransactionRetryQueueTelemetry("domain"), NewPointCountTelemetryMock())
+
+	notStorable := createTransactionWithPayloadSize(10)
+	notStorable.StorableOnDisk = false
+	container.Add(createTransactionWithPayloadSize(9))
+	container.Add(notStorable)
+
+	notPersisted, err := container.FlushToDisk()
+	a.NoError(err)
+	a.Equal([]transaction.Transaction{notStorable}, notPersisted)
+	a.Equal(0, container.GetTransactionCount())
+	a.Equal(1, q.getFilesCount())
+}
+
+func TestTransactionRetryQueueFlushToDiskWithoutStorage(t *testing.T) {
+	a := assert.New(t)
+	container := NewTransactionRetryQueue(nil, 50, 0.1, NewTransactionRetryQueueTelemetry("domain"), NewPointCountTelemetryMock())
+	for _, payloadSize := range []int{9, 10, 11} {
+		container.Add(createTransactionWithPayloadSize(payloadSize))
+	}
+
+	notPersisted, err := container.FlushToDisk()
+	a.NoError(err)
+	a.Len(notPersisted, 3)
+	a.Equal(3, container.GetTransactionCount())
 }
 
 func TestTransactionRetryQueueNoTransactionStorage(t *testing.T) {

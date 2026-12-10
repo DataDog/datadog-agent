@@ -74,6 +74,7 @@ func createOptions(params defaultforwarderdef.Params, config config.Component, l
 	// set the secrets component from the dependencies
 	options.Secrets = secrets
 	options.SetEnabledFeatures(params.EnabledFeatures())
+	options.PersistStopStats = params.PersistStopStats()
 
 	log.Infof("starting forwarder with %d endpoints", len(options.DomainResolvers))
 	for _, resolver := range options.DomainResolvers {

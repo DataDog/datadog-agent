@@ -14,6 +14,7 @@ type Params struct {
 	// Use optional to override Options.DisableAPIKeyChecking only if WithFeatures was called
 	disableAPIKeyCheckingOverride option.Option[bool]
 	features                      []Features
+	persistStopStats              bool
 }
 
 type optionParams = func(*Params)
@@ -54,6 +55,16 @@ func WithFeatures(features ...Features) optionParams {
 	}
 }
 
+// WithPersistStopStats saves the forwarder stop telemetry to run_path at stop and
+// reports it through agent telemetry at the next start. Only the core Agent sets it.
+//
+//nolint:revive // Returning unexported type is intentional for functional options pattern
+func WithPersistStopStats() optionParams {
+	return func(p *Params) {
+		p.persistStopStats = true
+	}
+}
+
 // Resolver returns whether the forwarder should use resolvers
 func (p Params) Resolver() bool { return p.withResolver }
 
@@ -64,3 +75,6 @@ func (p Params) APIKeyCheckingDisabledOverride() option.Option[bool] {
 
 // EnabledFeatures returns the features to enable on the forwarder
 func (p Params) EnabledFeatures() []Features { return p.features }
+
+// PersistStopStats returns whether the forwarder stop telemetry is persisted across restarts
+func (p Params) PersistStopStats() bool { return p.persistStopStats }

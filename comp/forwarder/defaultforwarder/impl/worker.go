@@ -40,6 +40,7 @@ type Worker struct {
 	stopChan            chan struct{}
 	blockedList         *blockedEndpoints
 	pointCountTelemetry PointCountTelemetry
+	stopDrops           *stopDropCounter
 
 	// waitForInflight controls Stop semantics. When true, Stop waits for all
 	// in-flight HTTP requests to complete before returning. When false,
@@ -275,6 +276,11 @@ func (w *Worker) process(ctx context.Context, t transaction.Transaction) {
 		}
 		w.requeue(t)
 	} else {
+		// Non-retryable transactions report no error when cancelled, so they are
+		// dropped. Only Stop cancels the worker context.
+		if errors.Is(ctx.Err(), context.Canceled) {
+			w.stopDrops.add(t.GetEndpointName(), dropReasonCancelledInflight, 1)
+		}
 		w.blockedList.recover(target, time.Now())
 	}
 }

@@ -453,7 +453,7 @@ func getSharedFxOption() fx.Option {
 		}),
 		lsof.Module(),
 		// Enable core agent specific features like persistence-to-disk
-		forwarder.Bundle(defaultforwarder.NewParams(defaultforwarder.WithFeatures(defaultforwarder.CoreFeatures))),
+		forwarder.Bundle(defaultforwarder.NewParams(defaultforwarder.WithFeatures(defaultforwarder.CoreFeatures), defaultforwarder.WithPersistStopStats())),
 		// workloadmeta setup
 		wmcatalog.GetCatalog(),
 		workloadmetafx.Module(defaults.DefaultParams()),

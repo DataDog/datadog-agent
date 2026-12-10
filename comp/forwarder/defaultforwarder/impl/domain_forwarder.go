@@ -54,6 +54,7 @@ type domainForwarder struct {
 	m                       sync.Mutex // To control Start/Stop races
 	blockedList             *blockedEndpoints
 	pointCountTelemetry     *retry.PointCountTelemetry
+	stopDrops               *stopDropCounter
 }
 
 func newDomainForwarder(
@@ -219,6 +220,7 @@ func (f *domainForwarder) Start() error {
 	f.concurrency.start()
 	for i := 0; i < f.concurrency.numWorkers(); i++ {
 		w := NewWorker(f.config, f.log, f.secrets, f.highPrio, f.lowPrio, f.requeuedTransaction, f.blockedList, f.pointCountTelemetry, f.Client, f.concurrency)
+		w.stopDrops = f.stopDrops
 		w.Start()
 		f.workers = append(f.workers, w)
 	}
@@ -318,9 +320,11 @@ func (f *domainForwarder) Stop(purgeHighPrio bool) {
 	for t := range f.lowPrio {
 		f.requeueTransaction(t)
 	}
-	if err := f.retryQueue.FlushToDisk(); err != nil {
+	notPersisted, err := f.retryQueue.FlushToDisk()
+	if err != nil {
 		f.log.Errorf("Error when flushing the retry queue to disk: %v", err)
 	}
+	f.stopDrops.domainStopped(f, notPersisted)
 
 	f.log.Info("domainForwarder stopped")
 	f.internalState = Stopped
