@@ -208,8 +208,8 @@ func TestManagerV2_SendStats_reportsProfileCount(t *testing.T) {
 			got[strings.Join(tags, ",")] = recorder.values[metrics.MetricSecurityProfileProfiles][i]
 		}
 		assert.Equal(t, map[string]float64{
-			"profile_image_name:gcr.io/org/app":    1,
-			"profile_image_name:gcr.io/org/worker": 1,
+			"profile_image_name:gcr.io/org/app,profile_image_tag:*,status:enabled":     1,
+			"profile_image_name:gcr.io/org/worker,profile_image_tag:*,status:disabled": 1,
 		}, got, "the short image tag is left off when the profile has not learned it")
 	})
 
@@ -234,14 +234,9 @@ func TestManagerV2_SendStats_reportsProfileCount(t *testing.T) {
 			got[strings.Join(tags, ",")] = recorder.values[metrics.MetricSecurityProfileProfiles][i]
 		}
 		assert.Equal(t, map[string]float64{
-			"profile_image_name:gcr.io/org/app,profile_short_image:app": 1,
-			"profile_image_name:gcr.io/org/worker":                      1,
+			"profile_image_name:gcr.io/org/app,profile_image_tag:*,status:disabled,profile_short_image:app": 1,
+			"profile_image_name:gcr.io/org/worker,profile_image_tag:*,status:enabled":                       1,
 		}, got)
-		assert.Equal(t, [][]string{{
-			"profile_image_name:gcr.io/org/app",
-			"profile_image_tag:*",
-			"profile_short_image:app",
-		}}, recorder.tags[metrics.MetricSecurityProfileV2DisabledProfiles])
 
 		gotSize := map[string]struct{}{}
 		for _, tags := range recorder.tags[metrics.MetricSecurityProfileV2ProfileSize] {

@@ -429,7 +429,7 @@ var (
 	// Security Profile V2 manager on this host, enabled or disabled. V2 keeps one profile per
 	// image name, so each series is emitted with a value of 1. A profile disabled after reaching
 	// the max dump size stays tracked until it is removed.
-	// Tags: profile_image_name, profile_short_image (omitted when the short image is unknown)
+	// Tags: profile_image_name, profile_image_tag, status ('enabled', 'disabled'), profile_short_image (omitted when the short image is unknown)
 	MetricSecurityProfileProfiles = newRuntimeMetric(".security_profile.profiles")
 	// MetricSecurityProfileCacheLen is the name of the metric used to report the size of the Security Profile cache
 	// Tags: -
@@ -650,12 +650,6 @@ var (
 	// MetricSecurityProfileV2TagResolutionLatency is the name of the metric used to report the time between first event and successful tag resolution
 	// Tags: -
 	MetricSecurityProfileV2TagResolutionLatency = newRuntimeMetric(".security_profile_v2.tag_resolution.latency")
-
-	// Event Processing metrics
-
-	// MetricSecurityProfileV2DisabledProfiles is the name of the metric used to report the amount of disabled profiles in this host
-	// Tags: profile_image_name, profile_image_tag, profile_short_image (omitted when the short image is unknown)
-	MetricSecurityProfileV2DisabledProfiles = newRuntimeMetric(".security_profile_v2.disabled_profiles")
 
 	// Persistence metrics
 
