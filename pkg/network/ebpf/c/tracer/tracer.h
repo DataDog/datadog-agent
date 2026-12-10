@@ -41,7 +41,7 @@ typedef struct {
     __u8  alert_description;
     // TLS 1.3 key exchange group from the ServerHello key_share extension
     __u16 key_exchange_group;
-    // Reserved for the size of the DHE prime of a TLS 1.2 ServerKeyExchange
+    // Reserved for the DHE prime size of a TLS 1.2 ServerKeyExchange, in 64-bit units (2048 bits is 32)
     __u8  dhe_prime_size;
     // Post-quantum groups offered in the ClientHello supported_groups extension, as TLS_PQ_GROUP_* bits
     __u8  offered_pq_groups;
