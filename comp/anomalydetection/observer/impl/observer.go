@@ -937,8 +937,9 @@ func (o *observerImpl) run() {
 			}
 		case <-ticker.C:
 			acceptedMetrics.flush(o.telemetry)
-			o.replayMu.Lock()
 			o.telemetry.flush()
+			o.replayMu.Lock()
+			o.telemetry.flushEngine()
 			o.replayMu.Unlock()
 			o.metricFilter.maybeShrinkServiceCache()
 			o.publishSeriesFreshness()
@@ -948,8 +949,9 @@ func (o *observerImpl) run() {
 		}
 		if obs.flush != nil {
 			acceptedMetrics.flush(o.telemetry)
-			o.replayMu.Lock()
 			o.telemetry.flush()
+			o.replayMu.Lock()
+			o.telemetry.flushEngine()
 			o.replayMu.Unlock()
 			close(obs.flush)
 			continue
@@ -1026,8 +1028,9 @@ func (o *observerImpl) run() {
 		o.replayMu.Unlock()
 	}
 	acceptedMetrics.flush(o.telemetry)
-	o.replayMu.Lock()
 	o.telemetry.flush()
+	o.replayMu.Lock()
+	o.telemetry.flushEngine()
 	o.replayMu.Unlock()
 	o.publishSeriesFreshness()
 }
@@ -1574,7 +1577,7 @@ func (o *observerImpl) IngestLogAndAdvance(source string, msg observerdef.LogVie
 func (o *observerImpl) FinishReplayStream() {
 	o.replayMu.Lock()
 	o.engine.FinishReplayStream()
-	o.telemetry.flush()
+	o.telemetry.flushEngine()
 	o.publishSeriesCount()
 	o.replayMu.Unlock()
 }
@@ -1952,7 +1955,7 @@ func (h *handle) ObserveLog(msg observerdef.LogView) {
 		if h.telemetry != nil {
 			// Roll back pre-enqueue in-flight increment for dropped logs.
 			h.telemetry.decrementLogsInFlight(logSource)
-			h.recordDroppedLog(logSource, uint64(timestampMs))
+			h.recordDroppedLog(logSource, uint64(timestampMs)*0x9e3779b97f4a7c15)
 		}
 	}
 }

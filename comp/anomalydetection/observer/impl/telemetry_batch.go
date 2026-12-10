@@ -28,7 +28,7 @@ func (batch *telemetryBatcher) Register(item flushable) {
 	batch.mu.Unlock()
 }
 
-// FlushAll publishes all registered items; callers must serialize with single-goroutine writers.
+// FlushAll publishes all registered items; callers must serialize FlushAll calls with each other and with single-goroutine writers.
 func (batch *telemetryBatcher) FlushAll() {
 	batch.mu.Lock()
 	items := make([]flushable, len(batch.items))
@@ -145,8 +145,9 @@ func (item *shardedAtomicCounter) Flush() {
 
 // pullGauge publishes a gauge value on each flush tick.
 type pullGauge struct {
-	gauge telemetry.SimpleGauge
-	read  func() float64
+	gauge   telemetry.SimpleGauge
+	read    func() float64
+	enabled func() bool
 }
 
 func newPullGauge(batch *telemetryBatcher, gauge telemetry.SimpleGauge, read func() float64) *pullGauge {
@@ -155,6 +156,15 @@ func newPullGauge(batch *telemetryBatcher, gauge telemetry.SimpleGauge, read fun
 	return item
 }
 
+func newConditionalPullGauge(batch *telemetryBatcher, gauge telemetry.SimpleGauge, enabled func() bool, read func() float64) *pullGauge {
+	item := &pullGauge{gauge: gauge, enabled: enabled, read: read}
+	batch.Register(item)
+	return item
+}
+
 func (item *pullGauge) Flush() {
+	if item.enabled != nil && !item.enabled() {
+		return
+	}
 	item.gauge.Set(item.read())
 }

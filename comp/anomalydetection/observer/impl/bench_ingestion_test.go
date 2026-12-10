@@ -189,6 +189,7 @@ func BenchmarkHandleObserveMetricV1RulesParallelRejectedMetric(b *testing.B) {
 		filter:    newV1MetricFilter(b),
 		telemetry: newObserverTelemetry(telemetryComp),
 	}
+	h.initTelemetryHandles()
 	sample := highLoadMetric("kubernetes.pod.count")
 	contextKey := testContextKeyFor(sample)
 	if h.observeMetricAndReportDrop(sample, contextKey) {
@@ -248,6 +249,7 @@ func BenchmarkHandleObserveMetricRejectedTelemetry(b *testing.B) {
 			}
 			if withTelemetry {
 				h.telemetry = newObserverTelemetry(telemetryComp)
+				h.initTelemetryHandles()
 			}
 			checkSample := highLoadMetric("kubernetes.pod.count")
 			agentSample := highLoadMetric("datadog.agent.running")

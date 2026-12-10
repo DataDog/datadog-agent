@@ -7,6 +7,7 @@ package observerimpl
 
 import (
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -111,11 +112,69 @@ func TestObserverTelemetry_DirectReplayAndBatchedStorage(t *testing.T) {
 	tel.recordStorageCapacityHit()
 	tel.recordStorageSeriesEvicted("capacity", 3)
 	tel.recordErrorCountCapacityHit()
-	tel.flush()
+	tel.flushEngine()
 
 	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryStorageCapacityHit, nil).GetCounter().GetValue())
 	assert.Equal(t, 3.0, observerMetric(t, telComp, telemetryStorageSeriesEvicted, map[string]string{"reason": "capacity"}).GetCounter().GetValue())
 	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryErrorCountCapacityDropped, nil).GetCounter().GetValue())
+}
+
+func TestObserver_FinishReplayStreamConcurrentWithRunNoRace(t *testing.T) {
+	telComp := telemetryimpl.NewMock(t)
+	tel := newObserverTelemetry(telComp)
+	eng, err := newEngine(engineConfig{
+		storage: newTimeSeriesStorageWith(StorageConfig{}),
+	})
+	require.NoError(t, err)
+	eng.onStorageCapacityHit = tel.recordStorageCapacityHit
+	eng.onStorageSeriesEvicted = tel.recordStorageSeriesEvicted
+	eng.onErrorCountCapacityHit = tel.recordErrorCountCapacityHit
+
+	obs := &observerImpl{
+		engine:       eng,
+		metricsCh:    make(chan observation, 1024),
+		logsCh:       make(chan observation, 1024),
+		telemetry:    tel,
+		metricFilter: &metricsFilterRules{},
+		logFilter:    &logAdmissionFilter{containers: newLogSourceRateState("info", -1, -1, -1)},
+	}
+
+	done := make(chan struct{})
+	go func() {
+		obs.run()
+		close(done)
+	}()
+	defer func() {
+		close(obs.metricsCh)
+		close(obs.logsCh)
+		<-done
+	}()
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for idx := 0; idx < 200; idx++ {
+			obs.logsCh <- observation{
+				source: "logs",
+				log: &logObs{
+					source:      "containerd",
+					logSource:   "containers",
+					content:     "error line",
+					status:      "error",
+					timestampMs: int64(1_000_000 + idx*1000),
+				},
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for idx := 0; idx < 50; idx++ {
+			obs.FinishReplayStream()
+		}
+	}()
+	wg.Wait()
+	obs.Flush()
 }
 
 func TestObserverTelemetry_ScopedScorerMetrics(t *testing.T) {

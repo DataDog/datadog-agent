@@ -6,6 +6,7 @@
 package observerimpl
 
 import (
+	"sync"
 	"sync/atomic"
 
 	severityeventsdef "github.com/DataDog/datadog-agent/comp/anomalydetection/severityevents/def"
@@ -112,7 +113,8 @@ func (g scorerGauges) deleteAll(tagValue string) {
 }
 
 type observerTelemetry struct {
-	batch *telemetryBatcher
+	batch       *telemetryBatcher
+	engineBatch *telemetryBatcher
 
 	metricKindTransitions  telemetry.Counter
 	metricKindSeriesCount  telemetry.Gauge
@@ -157,9 +159,12 @@ type observerTelemetry struct {
 	inFlightInternal   paddedAtomicInt64
 	inFlightKubelet    paddedAtomicInt64
 	inFlightContainers paddedAtomicInt64
+	logsInFlightOnce   sync.Once
 
-	logPatternCountVal        atomic.Int64
-	logMetricsPatternCountVal atomic.Int64
+	logPatternCountVal            atomic.Int64
+	logPatternCountEnabled        atomic.Bool
+	logMetricsPatternCountVal     atomic.Int64
+	logMetricsPatternCountEnabled atomic.Bool
 }
 
 type paddedAtomicInt64 struct {
@@ -174,6 +179,7 @@ type rateLimiterDropKey struct {
 
 func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry {
 	batch := &telemetryBatcher{}
+	engineBatch := &telemetryBatcher{}
 	filteredLogs := telemetryComp.NewSimpleCounter(
 		"observer",
 		telemetryFilteredLogs,
@@ -238,6 +244,7 @@ func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry 
 
 	tel := &observerTelemetry{
 		batch:                 batch,
+		engineBatch:           engineBatch,
 		metricKindTransitions: telemetryComp.NewCounter("observer", telemetryMetricKindTransitions, []string{"from", "to"}, "Confirmed metric kind transitions"),
 		metricKindSeriesCount: telemetryComp.NewGauge("observer", telemetryMetricKindSeriesCount, []string{"kind"}, "Non-telemetry routable series by committed kind"),
 		kindEmissions:         telemetryComp.NewCounter("observer", telemetryKindEmissions, []string{"detector", "kind", "severity"}, "Accepted detector emissions by registration kind and severity"),
@@ -338,26 +345,17 @@ func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry 
 		filteredMetricsBatch: newBatchedTaggedCounter(batch, filteredMetrics, func(source string) []string {
 			return []string{source}
 		}),
-		storageEvictedBatch: newBatchedTaggedCounter(batch, storageEvicted, func(reason string) []string {
+		storageEvictedBatch: newBatchedTaggedCounter(engineBatch, storageEvicted, func(reason string) []string {
 			return []string{reason}
 		}),
-		storageCapHitBatch:      newBatchedSimpleCounter(batch, storageCapHit),
-		errorCountCapacityBatch: newBatchedSimpleCounter(batch, errorCountCapacityDropped),
+		storageCapHitBatch:      newBatchedSimpleCounter(engineBatch, storageCapHit),
+		errorCountCapacityBatch: newBatchedSimpleCounter(engineBatch, errorCountCapacityDropped),
 	}
 
-	newPullGauge(batch, logsInFlight.WithValues("internal"), func() float64 {
-		return float64(tel.inFlightInternal.value.Load())
-	})
-	newPullGauge(batch, logsInFlight.WithValues("kubelet"), func() float64 {
-		return float64(tel.inFlightKubelet.value.Load())
-	})
-	newPullGauge(batch, logsInFlight.WithValues("containers"), func() float64 {
-		return float64(tel.inFlightContainers.value.Load())
-	})
-	newPullGauge(batch, logPatternCount, func() float64 {
+	newConditionalPullGauge(batch, logPatternCount, tel.logPatternCountEnabled.Load, func() float64 {
 		return float64(tel.logPatternCountVal.Load())
 	})
-	newPullGauge(batch, logMetricsPatternCount, func() float64 {
+	newConditionalPullGauge(batch, logMetricsPatternCount, tel.logMetricsPatternCountEnabled.Load, func() float64 {
 		return float64(tel.logMetricsPatternCountVal.Load())
 	})
 
@@ -369,6 +367,13 @@ func (t *observerTelemetry) flush() {
 		return
 	}
 	t.batch.FlushAll()
+}
+
+func (t *observerTelemetry) flushEngine() {
+	if t == nil || t.engineBatch == nil {
+		return
+	}
+	t.engineBatch.FlushAll()
 }
 
 func (t *observerTelemetry) recordObservationAccepted(kind, source string) {
@@ -399,10 +404,12 @@ func (t *observerTelemetry) recordObservationsDropped(kind, source string, count
 
 func (t *observerTelemetry) setLogPatternCount(count int) {
 	t.logPatternCountVal.Store(int64(count))
+	t.logPatternCountEnabled.Store(true)
 }
 
 func (t *observerTelemetry) setLogMetricsPatternCount(count int) {
 	t.logMetricsPatternCountVal.Store(int64(count))
+	t.logMetricsPatternCountEnabled.Store(true)
 }
 
 func (t *observerTelemetry) recordLogAccepted(source string, sizeBytes int) {
@@ -456,9 +463,23 @@ func (t *observerTelemetry) decrementLogsInFlight(logSource string) {
 }
 
 func (t *observerTelemetry) initLogsInFlight() {
-	t.logsInFlight.Set(0, "internal")
-	t.logsInFlight.Set(0, "kubelet")
-	t.logsInFlight.Set(0, "containers")
+	t.logsInFlightOnce.Do(func() {
+		t.logsInFlight.Set(0, "internal")
+		t.logsInFlight.Set(0, "kubelet")
+		t.logsInFlight.Set(0, "containers")
+		if t.batch == nil {
+			return
+		}
+		newPullGauge(t.batch, t.logsInFlight.WithValues("internal"), func() float64 {
+			return float64(t.inFlightInternal.value.Load())
+		})
+		newPullGauge(t.batch, t.logsInFlight.WithValues("kubelet"), func() float64 {
+			return float64(t.inFlightKubelet.value.Load())
+		})
+		newPullGauge(t.batch, t.logsInFlight.WithValues("containers"), func() float64 {
+			return float64(t.inFlightContainers.value.Load())
+		})
+	})
 }
 
 func (t *observerTelemetry) setSeriesCount(count int) {
