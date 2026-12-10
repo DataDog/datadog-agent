@@ -20,8 +20,6 @@ require (
 	go.uber.org/zap v1.28.0
 )
 
-require go.opentelemetry.io/collector/config/configstorage v0.166.0 // indirect
-
 require (
 	github.com/DataDog/datadog-agent/pkg/opentelemetry-mapping-go/otlp/attributes v0.71.0-rc.1 // indirect
 	github.com/DataDog/datadog-agent/pkg/proto v0.71.0 // indirect
@@ -69,6 +67,7 @@ require (
 	go.opentelemetry.io/collector/client v1.72.0 // indirect
 	go.opentelemetry.io/collector/config/configcompression v1.72.0 // indirect
 	go.opentelemetry.io/collector/config/configmiddleware v1.72.0 // indirect
+	go.opentelemetry.io/collector/config/configstorage v0.166.0 // indirect
 	go.opentelemetry.io/collector/consumer v1.72.0 // indirect
 	go.opentelemetry.io/collector/consumer/consumererror v0.166.0 // indirect
 	go.opentelemetry.io/collector/exporter v1.72.0 // indirect

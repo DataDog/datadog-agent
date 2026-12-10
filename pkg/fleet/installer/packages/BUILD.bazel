@@ -7,6 +7,7 @@ go_library(
         "apm_inject_linux.go",
         "apm_inject_windows.go",
         "apm_library_dotnet_windows.go",
+        "apm_library_iis_rum_windows.go",
         "config_experiment_darwin.go",
         "config_experiment_helpers_darwin.go",
         "datadog_agent_darwin.go",
@@ -114,6 +115,7 @@ dd_agent_go_test(
     name = "packages_test",
     srcs = [
         "apm_inject_windows_test.go",
+        "apm_library_iis_rum_windows_test.go",
         "config_experiment_darwin_test.go",
         "datadog_agent_darwin_dmg_test.go",
         "datadog_agent_darwin_test.go",

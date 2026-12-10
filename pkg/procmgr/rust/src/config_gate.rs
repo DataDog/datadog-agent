@@ -294,18 +294,29 @@ pub(crate) fn gated_key_names() -> Vec<&'static str> {
     GATED_KEY_SPECS.iter().map(|spec| spec.key).collect()
 }
 
+/// What a plain string setting resolved to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum StringSetting {
+    /// No source sets the key. The Agent's schema default is the caller's to apply.
+    Unset,
+    /// The value of the source that wins.
+    Set(String),
+    /// The winning source sets a mapping or a sequence, which is not a value. Lower-priority
+    /// sources are not consulted for it.
+    Malformed,
+}
+
 /// Resolves plain string settings of the Agent's `datadog.yaml` at `config_path`, the way
-/// a gated key resolves: fleet policy, then environment, then the file. A key no source
-/// sets is `None`; the Agent's schema default is the caller's to apply.
+/// a gated key resolves: fleet policy, then environment, then the file.
 ///
 /// The second value lists the files that could not be read or parsed. They are also logged,
 /// but a caller that runs before its logger is installed needs them in hand.
 pub(crate) fn resolve_agent_strings<const N: usize>(
     config_path: &str,
     keys: [&str; N],
-) -> ([Option<String>; N], Vec<String>) {
+) -> ([StringSetting; N], Vec<String>) {
     let mut yaml = YamlCache::default();
-    let values = keys.map(|key| yaml.resolve_string(config_path, key, AGENT_POLICY));
+    let values = keys.map(|key| yaml.resolve_string_setting(config_path, key, AGENT_POLICY));
     (values, yaml.problems)
 }
 
@@ -550,6 +561,18 @@ impl YamlCache {
         self.value(path, key).and_then(agent_yaml::scalar_as_string)
     }
 
+    /// The setting `path` holds for `key`. `None` when the key is absent or null, so the
+    /// caller moves on to a lower-priority source; a mapping or sequence is `Malformed`.
+    fn string_setting_at(&mut self, path: &str, key: &str) -> Option<StringSetting> {
+        match self.value(path, key)? {
+            Value::Null => None,
+            value => Some(match agent_yaml::scalar_as_string(value) {
+                Some(text) => StringSetting::Set(text),
+                None => StringSetting::Malformed,
+            }),
+        }
+    }
+
     /// Fleet policy, then env, then the gated file itself. `None` when no source sets `key`.
     pub(super) fn resolve_bool(
         &mut self,
@@ -577,6 +600,26 @@ impl YamlCache {
     ) -> bool {
         self.resolve_bool(base_path, key, fleet_policy_file)
             .unwrap_or(default)
+    }
+
+    /// Like [`Self::resolve_string`], but a mapping or sequence that wins is reported as
+    /// `Malformed` instead of being skipped in favor of a lower-priority source.
+    pub(super) fn resolve_string_setting(
+        &mut self,
+        base_path: &str,
+        key: &str,
+        fleet_policy_file: &str,
+    ) -> StringSetting {
+        if let Some(path) = self.fleet_policy_path(fleet_policy_file, base_path)
+            && let Some(setting) = self.string_setting_at(&path, key)
+        {
+            return setting;
+        }
+        if let Some(text) = env_string_for_key(key) {
+            return StringSetting::Set(text);
+        }
+        self.string_setting_at(base_path, key)
+            .unwrap_or(StringSetting::Unset)
     }
 
     pub(super) fn resolve_string(

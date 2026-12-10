@@ -74,6 +74,7 @@ dd_agent_go_test(
         "//pkg/networkdevice/probe/pingprobe",
         "//pkg/networkdevice/probe/snmpprobe",
         "//pkg/networkdevices/discovery",
+        "//pkg/persistentcache",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@org_golang_x_sync//semaphore",

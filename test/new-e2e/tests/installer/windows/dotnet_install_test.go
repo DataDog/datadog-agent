@@ -42,8 +42,8 @@ func (s *testDotnetLibraryInstallSuite) BeforeTest(suiteName, testName string) {
 }
 
 func (s *testDotnetLibraryInstallSuite) AfterTest(suiteName, testName string) {
-	s.Installer().Purge()
 	s.baseIISSuite.AfterTest(suiteName, testName)
+	s.Installer().Purge()
 }
 
 // TestInstallUninstallDotnetLibraryPackage tests installing and uninstalling the Datadog APM Library for .NET using the Datadog installer.

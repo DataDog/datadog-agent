@@ -115,6 +115,30 @@ func TestGetTLSDynamicTags(t *testing.T) {
 				"tls.client_version:tls_1.3": {},
 			},
 		},
+		{
+			name: "Post_Quantum_Key_Exchange_Group",
+			tlsTags: &Tags{
+				ChosenVersion:    tls.VersionTLS13,
+				CipherSuite:      0x1301,
+				OfferedVersions:  OfferedTLSVersion13,
+				KeyExchangeGroup: uint16(tls.X25519MLKEM768),
+			},
+			expected: map[string]struct{}{
+				"tls.version:tls_1.3":           {},
+				"tls.cipher_suite_id:0x1301":    {},
+				"tls.client_version:tls_1.3":    {},
+				"tls.key_exchange_group:0x11EC": {},
+			},
+		},
+		{
+			name: "Key_Exchange_Group_Padded_To_Four_Digits",
+			tlsTags: &Tags{
+				KeyExchangeGroup: uint16(tls.X25519),
+			},
+			expected: map[string]struct{}{
+				"tls.key_exchange_group:0x001D": {},
+			},
+		},
 	}
 
 	for _, test := range tests {
@@ -124,5 +148,28 @@ func TestGetTLSDynamicTags(t *testing.T) {
 				t.Errorf("GetDynamicTags(%v) = %v; want %v", test.tlsTags, result, test.expected)
 			}
 		})
+	}
+}
+
+func TestTagsKeyExchangeGroup(t *testing.T) {
+	onlyGroup := Tags{KeyExchangeGroup: uint16(tls.CurveP256)}
+	if onlyGroup.IsEmpty() {
+		t.Errorf("IsEmpty() = true for %v", &onlyGroup)
+	}
+	if got, want := onlyGroup.String(), "ChosenVersion: 0, CipherSuite: 0, OfferedVersions: 0, KeyExchangeGroup: 23"; got != want {
+		t.Errorf("String() = %q; want %q", got, want)
+	}
+
+	// A connection seen without its ServerHello takes the group of one that saw it.
+	merged := Tags{ChosenVersion: tls.VersionTLS13}
+	merged.MergeWith(Tags{KeyExchangeGroup: uint16(tls.X25519MLKEM768)})
+	if merged.KeyExchangeGroup != uint16(tls.X25519MLKEM768) {
+		t.Errorf("MergeWith set KeyExchangeGroup to 0x%04X; want 0x%04X", merged.KeyExchangeGroup, uint16(tls.X25519MLKEM768))
+	}
+
+	// A group already set is kept.
+	merged.MergeWith(Tags{KeyExchangeGroup: uint16(tls.X25519)})
+	if merged.KeyExchangeGroup != uint16(tls.X25519MLKEM768) {
+		t.Errorf("MergeWith replaced KeyExchangeGroup with 0x%04X", merged.KeyExchangeGroup)
 	}
 }

@@ -5,7 +5,7 @@
 
 // Package ksyms provides helpers to look up and verify kernel symbols in kallsyms.
 //
-// It is intentionally a leaf package (its only dependency is pkg/process/util) so
+// It is intentionally a leaf package (it only depends on the standard library) so
 // that leaf consumers such as pkg/ebpf/kernelbugs can look up kernel symbols
 // without importing pkg/ebpf itself.
 package ksyms
@@ -20,8 +20,6 @@ import (
 	"slices"
 	"strconv"
 	"sync"
-
-	"github.com/DataDog/datadog-agent/pkg/process/util"
 )
 
 type existCache struct {
@@ -44,7 +42,7 @@ var funcCache = newExistCache("/proc/kallsyms")
 // GetKernelSymbolsAddressesNoCache returns the requested kernel symbols and addresses without using the cache
 // It expects a reader from which to read the kernel symbols.
 func GetKernelSymbolsAddressesNoCache(ksymsReader io.Reader, ksyms ...string) (map[string]uint64, error) {
-	var check util.SSBytes
+	var check [][]byte
 	for _, rf := range ksyms {
 		check = append(check, []byte(rf))
 	}
@@ -83,7 +81,7 @@ func (ec *existCache) verifyKernelFuncs(requiredKernelFuncs []string) (map[strin
 	}
 	defer f.Close()
 
-	var check util.SSBytes
+	var check [][]byte
 	for _, rf := range requiredKernelFuncs {
 		if _, ok := ec.c[rf]; !ok {
 			// only check for functions we don't know about yet
@@ -107,7 +105,7 @@ func (ec *existCache) verifyKernelFuncs(requiredKernelFuncs []string) (map[strin
 	return missingStrs, nil
 }
 
-func findKernelFuncs(ksymsReader io.Reader, writeKsym func(string, uint64), check util.SSBytes) error {
+func findKernelFuncs(ksymsReader io.Reader, writeKsym func(string, uint64), check [][]byte) error {
 	if len(check) != 0 {
 		slices.SortFunc(check, bytes.Compare)
 
@@ -133,7 +131,7 @@ func findKernelFuncs(ksymsReader io.Reader, writeKsym func(string, uint64), chec
 				continue
 			}
 
-			if idx := check.Search(fields[2]); idx >= 0 {
+			if idx, found := searchSorted(check, fields[2]); found {
 				s, err := strconv.ParseUint(string(fields[0]), 16, 64)
 				if err != nil {
 					return fmt.Errorf("failed to parse kallsyms address for symbol %s: %w", string(fields[2]), err)
@@ -153,4 +151,9 @@ func findKernelFuncs(ksymsReader io.Reader, writeKsym func(string, uint64), chec
 	}
 
 	return nil
+}
+
+// searchSorted returns the index of name in sorted, which must be sorted with bytes.Compare.
+func searchSorted(sorted [][]byte, name []byte) (int, bool) {
+	return slices.BinarySearchFunc(sorted, name, bytes.Compare)
 }
