@@ -87,7 +87,7 @@ func TestDataObservabilityAgainstDatabase(t *testing.T) {
 			BINARY_DOUBLE_NAN AS NAN_VALUE FROM dual`)
 		result, err := c.executeDataObservabilityQuery(context.Background(), query, pdb)
 		require.NoError(t, err)
-		emit, err := c.newDataObservabilityEmitter()
+		emit, _, err := c.newDataObservabilityEmitter()
 		require.NoError(t, err)
 		emit(dataObservabilityDueQuery{scheduledQuery: &dataObservabilityScheduledQuery{query: query}, scheduledTime: c.clock.Now()}, result)
 		sender.AssertNumberOfCalls(t, "EventPlatformEvent", 1)

@@ -638,10 +638,10 @@ func readDataObservabilityLob(ctx context.Context, lob *godror.Lob, maxBytes int
 	return data, nil
 }
 
-func (c *Check) newDataObservabilityEmitter() (func(dataObservabilityDueQuery, dataObservabilityQueryResult), error) {
+func (c *Check) newDataObservabilityEmitter() (func(dataObservabilityDueQuery, dataObservabilityQueryResult), func(), error) {
 	sender, err := c.GetSender()
 	if err != nil {
-		return nil, fmt.Errorf("failed to initialize data observability sender: %w", err)
+		return nil, nil, fmt.Errorf("failed to initialize data observability sender: %w", err)
 	}
 	var baseTags []string
 	for _, tag := range c.tags {
@@ -651,7 +651,7 @@ func (c *Check) newDataObservabilityEmitter() (func(dataObservabilityDueQuery, d
 	}
 	localConfigID := c.config.DataObservability.ConfigID
 	hostname, port, runClock := c.dbHostname, c.config.Port, c.clock
-	return func(due dataObservabilityDueQuery, result dataObservabilityQueryResult) {
+	emitResult := func(due dataObservabilityDueQuery, result dataObservabilityQueryResult) {
 		query := due.scheduledQuery.query
 		configID := due.scheduledQuery.configID
 		if configID == "" {
@@ -701,7 +701,11 @@ func (c *Check) newDataObservabilityEmitter() (func(dataObservabilityDueQuery, d
 		}
 		log.Debugf("Query result for monitor_id=%d: status=%s row_count=%d", query.MonitorID, result.Status, result.RowCount)
 		sender.EventPlatformEvent(payload, "do-query-results")
-	}, nil
+	}
+	emitBatchFailure := func() {
+		sender.Count("dd.oracle.async_job.error", 1, hostname, append(slices.Clone(baseTags), "job:data-observability"))
+	}
+	return emitResult, emitBatchFailure, nil
 }
 
 func (e dataObservabilityEvent) marshal() ([]byte, error) {

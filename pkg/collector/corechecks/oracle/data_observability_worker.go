@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/benbjohnson/clock"
+	go_version "github.com/hashicorp/go-version"
 	"github.com/jmoiron/sqlx"
 
 	doqueryactions "github.com/DataDog/datadog-agent/comp/dataobs/queryactions/def"
@@ -44,6 +45,7 @@ type dataObservabilityWorkerState struct {
 	dataObservabilityInitialContainer string
 	dataObservabilityActiveContainer  string
 	dataObservabilityEmitter          func(dataObservabilityDueQuery, dataObservabilityQueryResult)
+	dataObservabilityEmitBatchError   func()
 }
 
 func (c *Check) runDataObservabilityJob(run func(context.Context) error) error {
@@ -64,12 +66,18 @@ func (c *Check) runDataObservabilityJob(run func(context.Context) error) error {
 		c.dataObservabilityWorkerMu.Unlock()
 		return nil
 	}
-	emitter, err := c.newDataObservabilityEmitter()
+	if _, err := go_version.NewVersion(c.dbVersion); err != nil || isDbVersionLessThan(c, "12.2") {
+		c.dataObservabilityWorkerMu.Unlock()
+		log.Warnf("%s data observability query collection requires Oracle 12.2 or later", c.logPrompt)
+		return nil
+	}
+	emitter, emitBatchFailure, err := c.newDataObservabilityEmitter()
 	if err != nil {
 		c.dataObservabilityWorkerMu.Unlock()
 		return err
 	}
 	c.dataObservabilityEmitter = emitter
+	c.dataObservabilityEmitBatchError = emitBatchFailure
 	now := c.clock.Now()
 	c.dataObservabilityLastCheckRun = now
 	if c.dataObservabilityWorkerRunning {
@@ -141,6 +149,9 @@ func (c *Check) runDataObservabilityWorker(ctx context.Context, runClock clock.C
 		}
 		started := runClock.Now()
 		err := run(ctx)
+		if err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled) {
+			c.emitDataObservabilityBatchError()
+		}
 		if synchronous {
 			return err
 		}
@@ -164,6 +175,13 @@ func (c *Check) runDataObservabilityWorker(ctx context.Context, runClock clock.C
 			return err
 		}
 	}
+}
+
+func (c *Check) emitDataObservabilityBatchError() {
+	c.dataObservabilityWorkerMu.Lock()
+	emit := c.dataObservabilityEmitBatchError
+	c.dataObservabilityWorkerMu.Unlock()
+	emit()
 }
 
 func (c *Check) stopDataObservabilityWorker(permanent bool) {

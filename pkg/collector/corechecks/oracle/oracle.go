@@ -419,6 +419,7 @@ func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigD
 	c.dataObservabilityRemoteQueries = nil
 	c.dataObservabilityLastEvent = time.Time{}
 	c.dataObservabilityEmitter = nil
+	c.dataObservabilityEmitBatchError = nil
 
 	// Must be called before c.CommonConfigure because this integration supports multiple instances
 	c.BuildID(integrationConfigDigest, rawInstance, rawInitConfig)

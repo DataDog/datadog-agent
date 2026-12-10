@@ -107,7 +107,7 @@ func TestDataObservabilityEventPayload(t *testing.T) {
 	c.tags = []string{"env:test", "dd.internal.resource:test", "dd.internal.other"}
 	sender := newDataObservabilityTestSender(t, c)
 	var err error
-	c.dataObservabilityEmitter, err = c.newDataObservabilityEmitter()
+	c.dataObservabilityEmitter, _, err = c.newDataObservabilityEmitter()
 	require.NoError(t, err)
 	c.tags[0] = "changed"
 	c.dbHostname, c.config.Port, c.config.DataObservability.ConfigID = "changed", 999, "changed"
@@ -149,7 +149,7 @@ func TestDataObservabilityEventPayload(t *testing.T) {
 func TestDataObservabilityRemotePlanChanges(t *testing.T) {
 	c, _ := newDataObservabilityWorkerCheck(t)
 	sender := newDataObservabilityTestSender(t, c)
-	emit, err := c.newDataObservabilityEmitter()
+	emit, _, err := c.newDataObservabilityEmitter()
 	require.NoError(t, err)
 	now := c.clock.Now()
 	c.dataObservabilityQueries = newDataObservabilityScheduledQueries([]config.DataObservabilityQuery{{MonitorID: 9, IntervalSeconds: 60}})
@@ -237,7 +237,7 @@ func TestDataObservabilityEventOptionalMetadataAndQueryError(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c, _ := newDataObservabilityWorkerCheck(t)
 			sender := newDataObservabilityTestSender(t, c)
-			emit, err := c.newDataObservabilityEmitter()
+			emit, _, err := c.newDataObservabilityEmitter()
 			require.NoError(t, err)
 			message := "ORA-00942: table or view does not exist"
 			due := dataObservabilityDueQuery{scheduledQuery: &dataObservabilityScheduledQuery{query: config.DataObservabilityQuery{Entity: tt.entity, CustomSQLSelectFields: tt.fields}}}
@@ -427,7 +427,7 @@ func TestDataObservabilityEmissionFailureCompletesAndContinues(t *testing.T) {
 		entry.lastExecution = start.Add(-90 * time.Second)
 	}
 	sender := newDataObservabilityTestSender(t, c)
-	emit, err := c.newDataObservabilityEmitter()
+	emit, _, err := c.newDataObservabilityEmitter()
 	require.NoError(t, err)
 	c.dataObservabilityEmitter = func(due dataObservabilityDueQuery, result dataObservabilityQueryResult) {
 		assert.Equal(t, clk.Now(), due.scheduledQuery.lastExecution)
@@ -455,7 +455,7 @@ func TestDataObservabilityCronLateness(t *testing.T) {
 		t.Run(delay.String(), func(t *testing.T) {
 			c, _ := newDataObservabilityWorkerCheck(t)
 			sender := newDataObservabilityTestSender(t, c)
-			emit, err := c.newDataObservabilityEmitter()
+			emit, _, err := c.newDataObservabilityEmitter()
 			require.NoError(t, err)
 			queries := newDataObservabilityScheduledQueries([]config.DataObservabilityQuery{{Schedule: "* * * * *"}})
 			due := dataObservabilityDueQuery{scheduledQuery: queries[0], scheduledTime: c.clock.Now().Add(-delay)}
@@ -754,7 +754,7 @@ func TestDataObservabilityResultSizeLimit(t *testing.T) {
 			c.connectedToPdb = true
 			sender := newDataObservabilityTestSender(t, c)
 			var err error
-			c.dataObservabilityEmitter, err = c.newDataObservabilityEmitter()
+			c.dataObservabilityEmitter, _, err = c.newDataObservabilityEmitter()
 			require.NoError(t, err)
 			envelope, err := json.Marshal(dataObservabilityEvent{
 				Timestamp: c.clock.Now().UnixMilli(), ConfigID: c.config.DataObservability.ConfigID,

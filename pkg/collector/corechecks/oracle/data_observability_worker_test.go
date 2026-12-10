@@ -42,6 +42,7 @@ func newDataObservabilityWorkerCheck(t *testing.T) (*Check, *dataObservabilityWo
 	clk := &dataObservabilityWorkerTestClock{Mock: clock.NewMock(), timers: make(chan time.Duration, 10)}
 	clk.Set(time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC))
 	c.clock = clk
+	c.dbVersion = "12.2.0.1.0"
 	c.config = &config.CheckConfig{}
 	c.config.DataObservability = config.DataObservabilityConfig{
 		Enabled: true, CollectionInterval: 2,
@@ -81,6 +82,22 @@ func TestDataObservabilityWorkerDisabledOrEmpty(t *testing.T) {
 	c.dataObservabilityQueries = nil
 	require.NoError(t, c.runDataObservabilityJob(run))
 	assert.Nil(t, dataObservabilityWorkerDone(c))
+}
+
+func TestDataObservabilityWorkerSkipsUnsupportedVersions(t *testing.T) {
+	for _, version := range []string{"11.2.0.4.0", "12.1.0.2.0", "unknown"} {
+		t.Run(version, func(t *testing.T) {
+			c, _ := newDataObservabilityWorkerCheck(t)
+			c.dbVersion = version
+			c.config.DataObservability.RunSync = true
+
+			require.NoError(t, c.runDataObservabilityJob(func(context.Context) error {
+				t.Error("unexpected execution")
+				return nil
+			}))
+			assert.Nil(t, dataObservabilityWorkerDone(c))
+		})
+	}
 }
 
 func TestDataObservabilityWorkerIndependentPolling(t *testing.T) {
@@ -337,7 +354,7 @@ data_observability:
 	defer regularDB.Close()
 	c.db = sqlx.NewDb(regularDB, "sqlmock")
 	c.db.SetMaxOpenConns(1)
-	regularMock.ExpectQuery(`FROM v\$instance`).WillReturnRows(sqlmock.NewRows([]string{"HOST_NAME", "INSTANCE_NAME", "VERSION_FULL"}).AddRow("db-host", "orcl", "12.1.0.2.0"))
+	regularMock.ExpectQuery(`FROM v\$instance`).WillReturnRows(sqlmock.NewRows([]string{"HOST_NAME", "INSTANCE_NAME", "VERSION_FULL"}).AddRow("db-host", "orcl", "12.2.0.1.0"))
 	regularMock.ExpectQuery(`FROM v\$database`).WillReturnRows(sqlmock.NewRows([]string{"NAME", "CDB"}).AddRow("orcl", "YES"))
 	regularMock.ExpectQuery(`sys_context\('USERENV','CON_ID'\)`).WillReturnRows(sqlmock.NewRows([]string{"TYPE"}).AddRow("PDB"))
 	regularMock.ExpectQuery("SELECT 1 FROM dual").WillReturnRows(sqlmock.NewRows([]string{"N"}).AddRow(1))
@@ -353,7 +370,7 @@ data_observability:
 	sender.AssertNumberOfCalls(t, "EventPlatformEvent", 1)
 	sender.AssertMetric(t, "Count", "dd.oracle.data_observability.query_executions", 1, "db-host", []string{
 		"status:success", "db_type:oracle", "monitor_id:0", "cdb:orcl", "real_hostname:db-host",
-		"oracle_version:12.1.0.2.0", "hosting_type:self-managed", "database_instance:" + c.dbInstanceIdentifier,
+		"oracle_version:12.2.0.1.0", "hosting_type:self-managed", "database_instance:" + c.dbInstanceIdentifier,
 	})
 	assert.Nil(t, c.dataObservabilityDB)
 	sender.AssertNumberOfCalls(t, "Commit", 2)
@@ -361,11 +378,93 @@ data_observability:
 	require.NoError(t, regularMock.ExpectationsWereMet())
 }
 
+func TestDataObservabilityWorkerReportsBatchFailure(t *testing.T) {
+	for _, stage := range []string{"setup", "discovery", "query"} {
+		t.Run(stage, func(t *testing.T) {
+			first := dataObservabilityTestQuery("orcl.SALES", "SELECT 1 FROM dual")
+			second := dataObservabilityTestQuery("orcl.SALES", "SELECT 2 FROM dual")
+			c, clk := newDataObservabilityWorkerCheck(t)
+			c.cdbName = "orcl"
+			c.dbHostname = "db-host"
+			c.tags = []string{"env:test", "dd.internal.resource:test"}
+			c.multitenant = true
+			c.connectedToPdb = stage != "discovery"
+			c.dataObservabilityQueries = newDataObservabilityScheduledQueries([]config.DataObservabilityQuery{first, second})
+			sender := newDataObservabilityTestSender(t, c)
+
+			db, mock, err := sqlmock.New(sqlmock.MonitorPingsOption(true))
+			require.NoError(t, err)
+			c.dataObservabilityDB = sqlx.NewDb(db, "sqlmock")
+			switch stage {
+			case "setup":
+				c.dataObservabilityLastEvent = clk.Now()
+				mock.ExpectPing().WillReturnError(errors.New("connection failed"))
+			case "discovery":
+				expectDataObservabilityConnection(mock, "CDB$ROOT")
+				mock.ExpectQuery(regexp.QuoteMeta(dataObservabilityContainersQuery)).
+					WillReturnError(errors.New("container discovery failed"))
+			case "query":
+				expectDataObservabilityConnection(mock, "SALES")
+				mock.ExpectQuery(regexp.QuoteMeta(first.Query)).
+					WillReturnError(dataObservabilityTestOracleError(3113))
+			}
+			mock.ExpectClose()
+
+			require.NoError(t, c.runDataObservabilityJob(c.collectDataObservability))
+			if stage == "setup" {
+				select {
+				case <-clk.timers:
+				case <-time.After(5 * time.Second):
+					t.Fatal("timed out waiting for worker retry delay")
+				}
+				c.Cancel()
+			}
+			waitForDataObservabilityWorker(t, dataObservabilityWorkerDone(c))
+			sender.AssertNumberOfCalls(t, "Count", 1)
+			sender.AssertMetric(t, "Count", "dd.oracle.async_job.error", 1, "db-host", []string{"env:test", "job:data-observability"})
+			sender.AssertMetricNotTaggedWith(t, "Count", "dd.oracle.async_job.error", []string{"dd.internal.resource:test"})
+			sender.AssertNumberOfCalls(t, "Commit", 0)
+			sender.AssertNumberOfCalls(t, "EventPlatformEvent", 0)
+			for _, scheduled := range c.dataObservabilityQueries {
+				assert.NotNil(t, scheduled.pendingRetry)
+			}
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}
+
+func TestDataObservabilityWorkerBatchFailureUsesLatestTags(t *testing.T) {
+	c, _ := newDataObservabilityWorkerCheck(t)
+	c.dbHostname = "db-host"
+	c.tags = []string{"database_role:primary"}
+	sender := newDataObservabilityTestSender(t, c)
+	started, release := make(chan struct{}), make(chan struct{})
+	run := func(ctx context.Context) error {
+		close(started)
+		select {
+		case <-release:
+			return errors.New("connection failed")
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+
+	require.NoError(t, c.runDataObservabilityJob(run))
+	waitForDataObservabilityWorker(t, started)
+	c.tags = []string{"database_role:physical_standby"}
+	require.NoError(t, c.runDataObservabilityJob(run))
+	close(release)
+	waitForDataObservabilityWorker(t, dataObservabilityWorkerDone(c))
+	sender.AssertNumberOfCalls(t, "Count", 1)
+	sender.AssertMetric(t, "Count", "dd.oracle.async_job.error", 1, "db-host", []string{"job:data-observability", "database_role:physical_standby"})
+}
+
 func TestDataObservabilityWorkerCancelDuringExecution(t *testing.T) {
 	query := dataObservabilityTestQuery("orcl.SALES", "SELECT 1 FROM dual")
 	c, _ := newDataObservabilityWorkerCheck(t)
 	c.cdbName = "orcl"
 	c.connectedToPdb = true
+	sender := newDataObservabilityTestSender(t, c)
 	c.dataObservabilityQueries = newDataObservabilityScheduledQueries([]config.DataObservabilityQuery{query})
 	started := make(chan struct{})
 	matcher := sqlmock.QueryMatcherFunc(func(expected, actual string) error {
@@ -388,6 +487,8 @@ func TestDataObservabilityWorkerCancelDuringExecution(t *testing.T) {
 	assert.Nil(t, c.dataObservabilityConn)
 	assert.Nil(t, c.dataObservabilityDB)
 	assert.NotNil(t, c.dataObservabilityQueries[0].pendingRetry)
+	sender.AssertNumberOfCalls(t, "Count", 0)
+	sender.AssertNumberOfCalls(t, "Commit", 0)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
