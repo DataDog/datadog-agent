@@ -65,7 +65,7 @@ $bazelExitCode = 0
 $global:LASTEXITCODE = 0
 try {
     & bazel coverage --config=go --config=gorace --config=dd-agent-go-tests-only `
-      --build_tests_only --keep_going --remote_download_minimal --build_event_json_file=$BepFile //...
+      --build_tests_only --keep_going --build_event_json_file=$BepFile //...
     if ($LASTEXITCODE -ne 0) {
         $bazelExitCode = $LASTEXITCODE
         [Console]::Error.WriteLine("bazel coverage failed with exit code $bazelExitCode")

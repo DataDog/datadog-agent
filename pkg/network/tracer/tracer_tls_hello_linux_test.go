@@ -1,0 +1,1038 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2016-present Datadog, Inc.
+
+//go:build linux && bpf
+
+package tracer
+
+import (
+	"bufio"
+	"crypto/tls"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+	"unsafe"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	netebpf "github.com/DataDog/datadog-agent/pkg/network/ebpf"
+	"github.com/DataDog/datadog-agent/pkg/network/ebpf/probes"
+	"github.com/DataDog/datadog-agent/pkg/network/protocols"
+	usmtestutil "github.com/DataDog/datadog-agent/pkg/network/protocols/http/testutil"
+	ddtls "github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
+	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/kprobe"
+	tracertestutil "github.com/DataDog/datadog-agent/pkg/network/tracer/testutil"
+)
+
+const (
+	tlsRecordHeaderLen          = 5
+	tlsHandshakeHeaderLen       = 4
+	tlsContentHandshake         = 0x16
+	tlsContentApplicationData   = 0x17
+	tlsHandshakeClientHello     = 1
+	tlsHandshakeServerHello     = 2
+	tlsHandshakeServerHelloDone = 14
+	tlsExtSupportedVersions     = 0x002b
+	tlsExtKeyShare              = 0x0033
+	tlsVersionGrease            = 0x3a3a
+)
+
+// cipherExpectation says whether a connection must have a cipher suite tag.
+type cipherExpectation int
+
+const (
+	cipherAny cipherExpectation = iota
+	cipherPresent
+	cipherAbsent
+)
+
+type tlsTelemetryCounter struct {
+	name string
+	get  func(netebpf.Telemetry) uint64
+}
+
+var (
+	helloParsedCounter        = tlsTelemetryCounter{"tls_hello_parsed", func(tm netebpf.Telemetry) uint64 { return tm.Tls_hello_parsed }}
+	helloMultiMessageCounter  = tlsTelemetryCounter{"tls_hello_multi_message", func(tm netebpf.Telemetry) uint64 { return tm.Tls_hello_multi_message }}
+	helloLongerThanSkbCounter = tlsTelemetryCounter{"tls_hello_record_longer_than_skb", func(tm netebpf.Telemetry) uint64 { return tm.Tls_hello_record_longer_than_skb }}
+	helloTruncatedCounter     = tlsTelemetryCounter{"tls_hello_truncated", func(tm netebpf.Telemetry) uint64 { return tm.Tls_hello_truncated }}
+	helloExtLimitCounter      = tlsTelemetryCounter{"tls_hello_extension_limit", func(tm netebpf.Telemetry) uint64 { return tm.Tls_hello_extension_limit }}
+	helloMalformedCounter     = tlsTelemetryCounter{"tls_hello_malformed", func(tm netebpf.Telemetry) uint64 { return tm.Tls_hello_malformed }}
+
+	// helloOutcomeCounters are the counters of which exactly one grows for each hello parsed.
+	helloOutcomeCounters = []tlsTelemetryCounter{helloParsedCounter, helloTruncatedCounter, helloExtLimitCounter, helloMalformedCounter}
+)
+
+// TestTLSHelloRecordShapes checks that the socket filter extracts TLS tags from hellos that are not alone in a
+// record that fits in one packet, that it publishes no version it could not confirm, and that hello-shaped data
+// that isn't TLS is still rejected.
+func (s *TracerSuite) TestTLSHelloRecordShapes() {
+	t := s.T()
+	cfg := testConfig()
+
+	if !kprobe.ClassificationSupported(cfg) {
+		t.Skip("protocol classification not supported")
+	}
+
+	tr := setupTracer(t, cfg)
+
+	type tlsHelloTest struct {
+		name string
+		// run generates the traffic and returns the port the client connected to
+		run      func(t *testing.T) uint16
+		validate func(t *testing.T, port uint16)
+		// counters that must grow while run executes
+		counters []tlsTelemetryCounter
+		// singleHello is set when run sends one hello-shaped record and nothing else, so no outcome counter but those
+		// in counters may grow.
+		singleHello bool
+	}
+
+	// getConnections returns each closed connection only once, so the helpers below keep what earlier polls saw:
+	// otherwise a poll that rejects the connection makes every later poll report it missing.
+
+	// expectTLS checks that the connection is classified as TLS, with the present tags and without the absent ones,
+	// and with or without a cipher suite tag as cipher says.
+	expectTLS := func(present, absent []string, cipher cipherExpectation) func(t *testing.T, port uint16) {
+		return func(t *testing.T, port uint16) {
+			found := false
+			tags := make(map[string]struct{})
+			require.EventuallyWithT(t, func(ct *assert.CollectT) {
+				if connTags, ok := tlsConnectionTags(ct, tr, port); ok {
+					found = true
+					maps.Copy(tags, connTags)
+				}
+				require.True(ct, found, "couldn't find TLS connection matching: dst port %v", port)
+				for _, tag := range present {
+					require.Contains(ct, tags, tag)
+				}
+				for _, tag := range absent {
+					require.NotContains(ct, tags, tag)
+				}
+				switch cipher {
+				case cipherPresent:
+					require.True(ct, hasCipherSuiteTag(tags), "no cipher suite tag in %v", tags)
+				case cipherAbsent:
+					require.False(ct, hasCipherSuiteTag(tags), "cipher suite tag in %v", tags)
+				}
+			}, 3*time.Second, 100*time.Millisecond)
+		}
+	}
+	expectNotTLS := func(t *testing.T, port uint16) {
+		found, classifiedTLS := false, false
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			payload, cleanup := getConnections(ct, tr)
+			defer cleanup()
+			for _, c := range payload.Conns {
+				if c.DPort == port {
+					found = true
+					classifiedTLS = classifiedTLS || c.ProtocolStack.Contains(protocols.TLS)
+				}
+			}
+			require.True(ct, found, "couldn't find connection matching: dst port %v", port)
+		}, 3*time.Second, 100*time.Millisecond)
+		require.False(t, classifiedTLS, "data classified as TLS")
+	}
+	rawClientHello := func(payload []byte) func(t *testing.T) uint16 {
+		return func(t *testing.T) uint16 {
+			addr := startSinkServer(t)
+			sendRaw(t, addr, payload)
+			return portOf(t, addr)
+		}
+	}
+	// tls13Handshake completes a TLS 1.3 handshake, splitting the first write of the client or of the server in two
+	// TCP segments at the offset clientSplit or serverSplit returns.
+	tls13Handshake := func(clientSplit, serverSplit func([]byte) int) func(t *testing.T) uint16 {
+		return func(t *testing.T) uint16 {
+			addr := startTLSServer(t, tls.VersionTLS13, serverSplit)
+			conn, err := tracertestutil.DialTCP("tcp", addr)
+			require.NoError(t, err)
+			defer conn.Close()
+
+			var clientConn net.Conn = conn
+			if clientSplit != nil {
+				clientConn = &splitFirstWriteConn{Conn: conn, splitAt: clientSplit}
+			}
+			tlsConn := tls.Client(clientConn, &tls.Config{
+				MinVersion:             tls.VersionTLS13,
+				MaxVersion:             tls.VersionTLS13,
+				InsecureSkipVerify:     true,
+				SessionTicketsDisabled: true,
+			})
+			require.NoError(t, tlsConn.Handshake())
+			return portOf(t, addr)
+		}
+	}
+
+	offeredTLS12 := ddtls.ClientVersionTags[tls.VersionTLS12]
+	offeredTLS13 := ddtls.ClientVersionTags[tls.VersionTLS13]
+	chosenTLS12 := ddtls.VersionTags[tls.VersionTLS12]
+	chosenTLS13 := ddtls.VersionTags[tls.VersionTLS13]
+	tls13Versions := []uint16{tlsVersionGrease, tls.VersionTLS13, tls.VersionTLS12}
+
+	// The first extension's length, after the cipher_suites, compression_methods and extensions lengths
+	malformedExtension := clientHelloWithExtensions(4, tls13Versions)
+	binary.BigEndian.PutUint16(malformedExtension[tlsRecordHeaderLen+tlsHandshakeHeaderLen+2+32+1+32+4+2+2+2:], 0xfff0)
+
+	malformedCipherSuites := clientHelloWithExtensions(4, tls13Versions)
+	// cipher_suites_length, after the record header, handshake header, version, random, and 32-byte session_id
+	binary.BigEndian.PutUint16(malformedCipherSuites[tlsRecordHeaderLen+tlsHandshakeHeaderLen+2+32+1+32:], 0xfff0)
+
+	tests := []tlsHelloTest{
+		{
+			// TLS 1.2 servers such as Java's put the whole server flight in one handshake record.
+			name:     "Server-Flight-In-One-Record",
+			run:      func(t *testing.T) uint16 { return dialThroughFlightCoalescer(t, false) },
+			validate: expectTLS([]string{chosenTLS12, offeredTLS12}, []string{offeredTLS13}, cipherPresent),
+			counters: []tlsTelemetryCounter{helloMultiMessageCounter},
+		},
+		{
+			name:     "Server-Flight-In-One-Record-Over-Two-Packets",
+			run:      func(t *testing.T) uint16 { return dialThroughFlightCoalescer(t, true) },
+			validate: expectTLS([]string{chosenTLS12, offeredTLS12}, []string{offeredTLS13}, cipherPresent),
+			counters: []tlsTelemetryCounter{helloMultiMessageCounter, helloLongerThanSkbCounter},
+		},
+		{
+			// A ClientHello with a post-quantum key share does not fit in one MTU-sized packet. The first packet holds
+			// supported_versions.
+			name:     "ClientHello-Over-Two-Packets",
+			run:      tls13Handshake(splitAfterExtension(tlsHandshakeClientHello, tlsExtSupportedVersions), nil),
+			validate: expectTLS([]string{chosenTLS13, offeredTLS13}, []string{offeredTLS12}, cipherPresent),
+			counters: []tlsTelemetryCounter{helloLongerThanSkbCounter},
+		},
+		{
+			// The legacy version alone would wrongly report a TLS 1.3-only client as offering TLS 1.2 only.
+			name:     "ClientHello-Split-Before-Supported-Versions",
+			run:      tls13Handshake(splitBeforeExtension(tlsHandshakeClientHello, tlsExtSupportedVersions), nil),
+			validate: expectTLS([]string{chosenTLS13}, []string{offeredTLS12, offeredTLS13}, cipherAny),
+			counters: []tlsTelemetryCounter{helloTruncatedCounter},
+		},
+		{
+			// The legacy version alone would wrongly report TLS 1.2 for a TLS 1.3 connection.
+			name:     "TLS13-ServerHello-Split-Before-Supported-Versions",
+			run:      tls13Handshake(nil, splitBeforeExtension(tlsHandshakeServerHello, tlsExtSupportedVersions)),
+			validate: expectTLS([]string{offeredTLS13}, []string{chosenTLS12, chosenTLS13}, cipherPresent),
+			counters: []tlsTelemetryCounter{helloTruncatedCounter},
+		},
+		{
+			// supported_versions is in the first packet, before the ServerHello's other extensions.
+			name:     "TLS13-ServerHello-Split-After-Supported-Versions",
+			run:      tls13Handshake(nil, splitAfterExtension(tlsHandshakeServerHello, tlsExtSupportedVersions)),
+			validate: expectTLS([]string{chosenTLS13, offeredTLS13}, []string{offeredTLS12}, cipherPresent),
+			counters: []tlsTelemetryCounter{helloLongerThanSkbCounter},
+		},
+		{
+			// Browsers shuffle their extensions and add GREASE and padding, so supported_versions can come late.
+			name:        "ClientHello-Supported-Versions-Is-32nd-Extension",
+			run:         rawClientHello(clientHelloWithExtensions(31, tls13Versions)),
+			singleHello: true,
+			validate:    expectTLS([]string{offeredTLS12, offeredTLS13}, nil, cipherAny),
+			counters:    []tlsTelemetryCounter{helloParsedCounter},
+		},
+		{
+			name:        "ClientHello-Supported-Versions-Is-33rd-Extension",
+			run:         rawClientHello(clientHelloWithExtensions(32, tls13Versions)),
+			singleHello: true,
+			validate:    expectTLS(nil, []string{offeredTLS12, offeredTLS13}, cipherAny),
+			counters:    []tlsTelemetryCounter{helloExtLimitCounter},
+		},
+		{
+			name:        "ClientHello-TLS13-Is-5th-Supported-Version",
+			run:         rawClientHello(clientHelloWithExtensions(4, []uint16{0x0a0a, 0x1a1a, 0x2a2a, 0x3a3a, tls.VersionTLS13, tls.VersionTLS12})),
+			singleHello: true,
+			validate:    expectTLS([]string{offeredTLS12, offeredTLS13}, nil, cipherAny),
+			counters:    []tlsTelemetryCounter{helloParsedCounter},
+		},
+		{
+			// The versions after the 8th are not read, but the first 8 are still reported.
+			name:        "ClientHello-TLS13-Is-8th-Of-9-Supported-Versions",
+			run:         rawClientHello(clientHelloWithExtensions(4, []uint16{0x0a0a, 0x1a1a, 0x2a2a, 0x3a3a, 0x4a4a, 0x5a5a, 0x6a6a, tls.VersionTLS13, tls.VersionTLS12})),
+			singleHello: true,
+			validate:    expectTLS([]string{offeredTLS13}, []string{offeredTLS12}, cipherAny),
+			counters:    []tlsTelemetryCounter{helloExtLimitCounter},
+		},
+		{
+			name:        "ClientHello-TLS13-Is-9th-Supported-Version",
+			run:         rawClientHello(clientHelloWithExtensions(4, []uint16{0x0a0a, 0x1a1a, 0x2a2a, 0x3a3a, 0x4a4a, 0x5a5a, 0x6a6a, 0x7a7a, tls.VersionTLS13})),
+			singleHello: true,
+			validate:    expectTLS(nil, []string{offeredTLS12, offeredTLS13}, cipherAny),
+			counters:    []tlsTelemetryCounter{helloExtLimitCounter},
+		},
+		{
+			name:        "ClientHello-TLS13-First-Of-12-Supported-Versions",
+			run:         rawClientHello(clientHelloWithExtensions(4, []uint16{tls.VersionTLS13, tls.VersionTLS12, 0x0a0a, 0x1a1a, 0x2a2a, 0x3a3a, 0x4a4a, 0x5a5a, 0x6a6a, 0x7a7a, 0x8a8a, 0x9a9a})),
+			singleHello: true,
+			validate:    expectTLS([]string{offeredTLS12, offeredTLS13}, nil, cipherAny),
+			counters:    []tlsTelemetryCounter{helloExtLimitCounter},
+		},
+		{
+			name:        "ClientHello-TLS13-Is-8th-Supported-Version",
+			run:         rawClientHello(clientHelloWithExtensions(4, []uint16{0x0a0a, 0x1a1a, 0x2a2a, 0x3a3a, 0x4a4a, 0x5a5a, 0x6a6a, tls.VersionTLS13})),
+			singleHello: true,
+			validate:    expectTLS([]string{offeredTLS13}, []string{offeredTLS12}, cipherAny),
+			counters:    []tlsTelemetryCounter{helloParsedCounter},
+		},
+		{
+			name:        "ClientHello-Empty-Supported-Versions",
+			run:         rawClientHello(clientHelloWithExtensions(4, nil)),
+			singleHello: true,
+			validate:    expectTLS(nil, []string{offeredTLS12, offeredTLS13}, cipherAny),
+			counters:    []tlsTelemetryCounter{helloMalformedCounter},
+		},
+		{
+			// The TLS 1.2 legacy version is not an offer when supported_versions is present.
+			name:        "ClientHello-TLS13-Only",
+			run:         rawClientHello(clientHelloWithExtensions(4, []uint16{tls.VersionTLS13})),
+			singleHello: true,
+			validate:    expectTLS([]string{offeredTLS13}, []string{offeredTLS12}, cipherAny),
+			counters:    []tlsTelemetryCounter{helloParsedCounter},
+		},
+		{
+			name:        "ClientHello-Extension-Longer-Than-Extensions",
+			run:         rawClientHello(malformedExtension),
+			singleHello: true,
+			validate:    expectTLS(nil, []string{offeredTLS12, offeredTLS13}, cipherAny),
+			counters:    []tlsTelemetryCounter{helloMalformedCounter},
+		},
+		{
+			name:        "ServerHello",
+			run:         rawClientHello(serverHelloRecord(false)),
+			singleHello: true,
+			validate:    expectTLS([]string{chosenTLS13}, nil, cipherPresent),
+			counters:    []tlsTelemetryCounter{helloParsedCounter},
+		},
+		{
+			// A malformed hello publishes no tag, its cipher suite included.
+			name:        "ServerHello-Extensions-Longer-Than-Hello",
+			run:         rawClientHello(serverHelloRecord(true)),
+			singleHello: true,
+			validate:    expectTLS(nil, []string{chosenTLS12, chosenTLS13}, cipherAbsent),
+			counters:    []tlsTelemetryCounter{helloMalformedCounter},
+		},
+		{
+			name:        "ClientHello-Cipher-Suites-Longer-Than-Hello",
+			run:         rawClientHello(malformedCipherSuites),
+			singleHello: true,
+			validate:    expectTLS(nil, []string{offeredTLS12, offeredTLS13}, cipherAny),
+			counters:    []tlsTelemetryCounter{helloMalformedCounter},
+		},
+	}
+
+	// Data that starts like a TLS record but isn't consistent must not be classified as TLS.
+	// Long enough for a 33-byte session_id, so only the 32-byte limit rejects it
+	sessionIDTooLong := make([]byte, 74)
+	sessionIDTooLong[32] = 33 // session_id length, after the random
+	sessionIDPastHello := make([]byte, 38)
+	sessionIDPastHello[32] = 32
+	for name, payload := range map[string][]byte{
+		// The record doesn't fit in the packet, and the hello version is invalid.
+		"Hello-Shaped-Invalid-Version-Longer-Than-Packet": helloShapedPayload(0x4000, 0x003ffc, 0xffff, make([]byte, 200)),
+		// The record fits in the packet and the lengths match, but the hello version is invalid.
+		"Hello-Shaped-Invalid-Version": helloShapedPayload(46, 42, 0xffff, make([]byte, 40)),
+		// The hello is longer than the record that holds it.
+		"Hello-Shaped-Longer-Than-Record": helloShapedPayload(0x0040, 0x000100, tls.VersionTLS12, make([]byte, 0x40-tlsHandshakeHeaderLen-2)),
+		// With an empty session_id, the hello is too short to hold the fixed hello fields, and the record doesn't fit in
+		// the packet.
+		"Hello-Shaped-Too-Short-Longer-Than-Packet": helloShapedPayload(0x4000, 0x000010, tls.VersionTLS12, make([]byte, 200)),
+		// The record fits in the packet and the lengths match, but with an empty session_id the 37-byte hello can't hold
+		// the fixed hello fields.
+		"Hello-Shaped-Too-Short": helloShapedPayload(41, 37, tls.VersionTLS12, make([]byte, 35)),
+		// The 32-byte session_id runs past the end of the 40-byte hello.
+		"Hello-Shaped-Session-ID-Past-Hello": helloShapedPayload(44, 40, tls.VersionTLS12, sessionIDPastHello),
+		// The session_id is longer than 32 bytes.
+		"Hello-Shaped-Session-ID-Too-Long": helloShapedPayload(80, 76, tls.VersionTLS12, sessionIDTooLong),
+		// Only handshake records may continue past the packet.
+		"Application-Data-Longer-Than-Packet": append([]byte{tlsContentApplicationData, 0x03, 0x03, 0x40, 0x00}, make([]byte, 100)...),
+	} {
+		tests = append(tests, tlsHelloTest{
+			name:        name,
+			run:         rawClientHello(payload),
+			singleHello: true,
+			validate:    expectNotTLS,
+		})
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Cleanup(func() {
+				tr.RemoveClient(clientID)
+				_ = tr.Pause()
+			})
+			tr.RemoveClient(clientID)
+			require.NoError(t, tr.RegisterClient(clientID))
+			require.NoError(t, tr.Resume(), "enable probes - before traffic")
+			before := readTracerTelemetry(t, tr)
+			port := tt.run(t)
+			// The counters cover the whole host, so read them before anything else can move them.
+			after := readTracerTelemetry(t, tr)
+			require.NoError(t, tr.Pause(), "disable probes - after traffic")
+			for _, counter := range tt.counters {
+				assert.Greater(t, counter.get(after), counter.get(before), "telemetry counter %s did not grow", counter.name)
+			}
+			if tt.singleHello {
+				for _, counter := range helloOutcomeCounters {
+					expected := slices.ContainsFunc(tt.counters, func(c tlsTelemetryCounter) bool { return c.name == counter.name })
+					if !expected {
+						assert.Equal(t, counter.get(before), counter.get(after), "telemetry counter %s grew", counter.name)
+					}
+				}
+			}
+			tt.validate(t, port)
+		})
+	}
+}
+
+// TestTLSKeyExchangeGroup checks that the socket filter reports the key exchange group of TLS 1.3 connections from
+// the ServerHello key_share, wherever key_share is among the extensions, and from a HelloRetryRequest.
+func (s *TracerSuite) TestTLSKeyExchangeGroup() {
+	t := s.T()
+	cfg := testConfig()
+
+	if !kprobe.ClassificationSupported(cfg) {
+		t.Skip("protocol classification not supported")
+	}
+
+	tr := setupTracer(t, cfg)
+
+	// handshake completes a TLS 1.3 handshake between a server and a client preferring the given groups, checks that
+	// it negotiated group, with a HelloRetryRequest if hrr is set, and returns the port the client connected to.
+	handshake := func(serverCurves, clientCurves []tls.CurveID, group tls.CurveID, hrr bool) func(t *testing.T) uint16 {
+		return func(t *testing.T) uint16 {
+			crtPath, keyPath, err := usmtestutil.GetCertsPaths()
+			require.NoError(t, err)
+			cert, err := tls.LoadX509KeyPair(crtPath, keyPath)
+			require.NoError(t, err)
+			addr := serveTLS(t, &tls.Config{
+				Certificates:     []tls.Certificate{cert},
+				MinVersion:       tls.VersionTLS13,
+				MaxVersion:       tls.VersionTLS13,
+				CurvePreferences: serverCurves,
+			}, nil)
+
+			conn, err := tracertestutil.DialTCP("tcp", addr)
+			require.NoError(t, err)
+			defer conn.Close()
+			tlsConn := tls.Client(conn, &tls.Config{
+				MinVersion:             tls.VersionTLS13,
+				MaxVersion:             tls.VersionTLS13,
+				InsecureSkipVerify:     true,
+				SessionTicketsDisabled: true,
+				CurvePreferences:       clientCurves,
+			})
+			require.NoError(t, tlsConn.Handshake())
+			state := tlsConn.ConnectionState()
+			require.Equal(t, group, state.CurveID, "negotiated group")
+			require.Equal(t, hrr, state.HelloRetryRequest, "HelloRetryRequest")
+			return portOf(t, addr)
+		}
+	}
+	// withMLKEM runs run with the ML-KEM hybrids enabled. The module's godebug settings turn them off for the
+	// Agent's own connections, but the other processes the Agent observes use them.
+	withMLKEM := func(run func(t *testing.T) uint16) func(t *testing.T) uint16 {
+		return func(t *testing.T) uint16 {
+			t.Setenv("GODEBUG", "tlsmlkem=1")
+			return run(t)
+		}
+	}
+	raw := func(payload []byte) func(t *testing.T) uint16 {
+		return func(t *testing.T) uint16 {
+			addr := startSinkServer(t)
+			sendRaw(t, addr, payload)
+			return portOf(t, addr)
+		}
+	}
+	// rawSplit sends payload in two TCP segments, the first one ending just before the extension extType.
+	rawSplit := func(payload []byte, extType uint16) func(t *testing.T) uint16 {
+		return func(t *testing.T) uint16 {
+			addr := startSinkServer(t)
+			conn, err := tracertestutil.DialTCP("tcp", addr)
+			require.NoError(t, err)
+			defer tracertestutil.GracefulCloseTCP(conn)
+			tracertestutil.SetTestDeadline(conn)
+			split := &splitFirstWriteConn{Conn: conn, splitAt: splitBeforeExtension(tlsHandshakeServerHello, extType)}
+			_, err = split.Write(payload)
+			require.NoError(t, err)
+			return portOf(t, addr)
+		}
+	}
+	// expectGroupAndVersion checks that the connection is classified as TLS with the key exchange group tag for group,
+	// or with no key exchange group tag if group is 0, and with the TLS 1.3 version tag if version is set, or with no
+	// version tag otherwise.
+	expectGroupAndVersion := func(group tls.CurveID, version bool) func(t *testing.T, port uint16) {
+		return func(t *testing.T, port uint16) {
+			found := false
+			tags := make(map[string]struct{})
+			require.EventuallyWithT(t, func(ct *assert.CollectT) {
+				if connTags, ok := tlsConnectionTags(ct, tr, port); ok {
+					found = true
+					maps.Copy(tags, connTags)
+				}
+				require.True(ct, found, "couldn't find TLS connection matching: dst port %v", port)
+				if version {
+					require.Contains(ct, tags, ddtls.VersionTags[tls.VersionTLS13])
+				}
+				if group != 0 {
+					require.Contains(ct, tags, fmt.Sprintf("%s0x%04X", ddtls.TagTLSKeyExchangeGroup, uint16(group)))
+				}
+			}, 3*time.Second, 100*time.Millisecond)
+			if group == 0 {
+				for tag := range tags {
+					require.False(t, strings.HasPrefix(tag, ddtls.TagTLSKeyExchangeGroup), "unexpected tag %s", tag)
+				}
+			}
+			if !version {
+				for tag := range tags {
+					require.False(t, strings.HasPrefix(tag, ddtls.TagTLSVersion), "unexpected tag %s", tag)
+				}
+			}
+		}
+	}
+
+	// expectGroup checks the group as expectGroupAndVersion does, and that the connection has the TLS 1.3 version tag.
+	expectGroup := func(group tls.CurveID) func(t *testing.T, port uint16) {
+		return expectGroupAndVersion(group, true)
+	}
+
+	supportedVersions := tlsExtension(tlsExtSupportedVersions, binary.BigEndian.AppendUint16(nil, tls.VersionTLS13))
+	x25519Share := serverKeyShare(tls.X25519, 32)
+
+	tests := []struct {
+		name     string
+		run      func(t *testing.T) uint16
+		validate func(t *testing.T, port uint16)
+		// outcome, when set, is the only outcome counter that must grow: run sends a single hello and nothing else.
+		outcome *tlsTelemetryCounter
+	}{
+		{
+			name:     "X25519MLKEM768",
+			run:      withMLKEM(handshake([]tls.CurveID{tls.X25519MLKEM768}, nil, tls.X25519MLKEM768, false)),
+			validate: expectGroup(tls.X25519MLKEM768),
+		},
+		{
+			name:     "X25519",
+			run:      handshake([]tls.CurveID{tls.X25519}, nil, tls.X25519, false),
+			validate: expectGroup(tls.X25519),
+		},
+		{
+			name:     "P256",
+			run:      handshake([]tls.CurveID{tls.CurveP256}, []tls.CurveID{tls.CurveP256}, tls.CurveP256, false),
+			validate: expectGroup(tls.CurveP256),
+		},
+		{
+			// The client sends an X25519 share only, so the server asks for a P-256 one.
+			name:     "HelloRetryRequest",
+			run:      handshake([]tls.CurveID{tls.CurveP256}, []tls.CurveID{tls.X25519, tls.CurveP256}, tls.CurveP256, true),
+			validate: expectGroup(tls.CurveP256),
+		},
+		{
+			// A HelloRetryRequest on its own: its key_share holds the selected group alone.
+			name:     "HelloRetryRequest-Selected-Group",
+			run:      raw(serverHelloWithExtensions(true, supportedVersions, tlsExtension(tlsExtKeyShare, binary.BigEndian.AppendUint16(nil, uint16(tls.CurveP384))))),
+			validate: expectGroup(tls.CurveP384),
+			outcome:  &helloParsedCounter,
+		},
+		{
+			name:     "Key-Share-After-Supported-Versions",
+			run:      raw(serverHelloWithExtensions(false, supportedVersions, x25519Share)),
+			validate: expectGroup(tls.X25519),
+			outcome:  &helloParsedCounter,
+		},
+		{
+			name:     "Key-Share-Before-Supported-Versions",
+			run:      raw(serverHelloWithExtensions(false, x25519Share, supportedVersions)),
+			validate: expectGroup(tls.X25519),
+			outcome:  &helloParsedCounter,
+		},
+		{
+			// Other extensions before, between and after the two
+			name: "Key-Share-Among-Other-Extensions",
+			run: raw(serverHelloWithExtensions(false, tlsExtension(0x0a0a, nil), serverKeyShare(tls.X25519MLKEM768, 1120),
+				tlsExtension(0xfe00, make([]byte, 3)), supportedVersions, tlsExtension(0x1a1a, make([]byte, 1)))),
+			validate: expectGroup(tls.X25519MLKEM768),
+			outcome:  &helloParsedCounter,
+		},
+		{
+			// Reading two bytes would take the first byte of the next extension's type. A malformed hello publishes
+			// nothing.
+			name:     "Key-Share-Shorter-Than-Group",
+			run:      raw(serverHelloWithExtensions(false, tlsExtension(tlsExtKeyShare, []byte{0x11}), supportedVersions)),
+			validate: expectGroupAndVersion(0, false),
+			outcome:  &helloMalformedCounter,
+		},
+		{
+			// The walk goes on past supported_versions to find key_share, so it also sees a malformed extension there.
+			name:     "Malformed-Extension-After-Supported-Versions",
+			run:      raw(serverHelloWithExtensions(false, supportedVersions, x25519Share, []byte{0xfe, 0x01, 0x00, 0xff})),
+			validate: expectGroupAndVersion(0, false),
+			outcome:  &helloMalformedCounter,
+		},
+		{
+			// Like the cipher suite, the group is reported even though supported_versions is in the next packet.
+			name:     "Split-After-Key-Share-Before-Supported-Versions",
+			run:      rawSplit(serverHelloWithExtensions(false, x25519Share, supportedVersions), tlsExtSupportedVersions),
+			validate: expectGroupAndVersion(tls.X25519, false),
+			outcome:  &helloTruncatedCounter,
+		},
+		{
+			// A PSK-only resumption has no key_share.
+			name:     "No-Key-Share",
+			run:      raw(serverHelloWithExtensions(false, supportedVersions)),
+			validate: expectGroup(0),
+			outcome:  &helloParsedCounter,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Cleanup(func() {
+				tr.RemoveClient(clientID)
+				_ = tr.Pause()
+			})
+			tr.RemoveClient(clientID)
+			require.NoError(t, tr.RegisterClient(clientID))
+			require.NoError(t, tr.Resume(), "enable probes - before traffic")
+			before := readTracerTelemetry(t, tr)
+			port := tt.run(t)
+			// The counters cover the whole host, so read them before anything else can move them.
+			after := readTracerTelemetry(t, tr)
+			require.NoError(t, tr.Pause(), "disable probes - after traffic")
+			if tt.outcome != nil {
+				for _, counter := range helloOutcomeCounters {
+					if counter.name == tt.outcome.name {
+						assert.Greater(t, counter.get(after), counter.get(before), "telemetry counter %s did not grow", counter.name)
+					} else {
+						assert.Equal(t, counter.get(before), counter.get(after), "telemetry counter %s grew", counter.name)
+					}
+				}
+			}
+			tt.validate(t, port)
+		})
+	}
+}
+
+func readTracerTelemetry(t *testing.T, tr *Tracer) netebpf.Telemetry {
+	t.Helper()
+	m, err := tr.GetMap(probes.TelemetryMap)
+	require.NoError(t, err)
+	var zero uint32
+	var tm netebpf.Telemetry
+	require.NoError(t, m.Lookup(unsafe.Pointer(&zero), unsafe.Pointer(&tm)))
+	return tm
+}
+
+func hasCipherSuiteTag(tags map[string]struct{}) bool {
+	for tag := range tags {
+		if strings.HasPrefix(tag, ddtls.TagTLSCipherSuiteID) {
+			return true
+		}
+	}
+	return false
+}
+
+// tlsConnectionTags returns the TLS tags of the connection to port, if it is classified as TLS.
+func tlsConnectionTags(ct *assert.CollectT, tr *Tracer, port uint16) (map[string]struct{}, bool) {
+	payload, cleanup := getConnections(ct, tr)
+	defer cleanup()
+	for _, c := range payload.Conns {
+		if c.DPort == port && c.ProtocolStack.Contains(protocols.TLS) {
+			return c.TLSTags.GetDynamicTags(), true
+		}
+	}
+	return nil, false
+}
+
+func portOf(t *testing.T, addr string) uint16 {
+	t.Helper()
+	_, portStr, err := net.SplitHostPort(addr)
+	require.NoError(t, err)
+	port, err := strconv.Atoi(portStr)
+	require.NoError(t, err)
+	return uint16(port)
+}
+
+// startTLSServer starts a TLS echo server pinned to version and returns its address. With split, the server sends
+// its first write in two TCP segments, split at the offset split returns.
+func startTLSServer(t *testing.T, version uint16, split func([]byte) int) string {
+	crtPath, keyPath, err := usmtestutil.GetCertsPaths()
+	require.NoError(t, err)
+	cert, err := tls.LoadX509KeyPair(crtPath, keyPath)
+	require.NoError(t, err)
+	return serveTLS(t, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: version, MaxVersion: version}, split)
+}
+
+// serveTLS starts a TLS echo server with cfg and returns its address. split is as in startTLSServer.
+func serveTLS(t *testing.T, cfg *tls.Config, split func([]byte) int) string {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			if split != nil {
+				conn = &splitFirstWriteConn{Conn: conn, splitAt: split}
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				tracertestutil.SetTestDeadline(c)
+				tlsConn := tls.Server(c, cfg)
+				_, _ = io.Copy(tlsConn, tlsConn)
+			}(conn)
+		}
+	}()
+	return ln.Addr().String()
+}
+
+// startSinkServer starts a TCP server that reads and discards what it receives, and returns its address.
+func startSinkServer(t *testing.T) string {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				tracertestutil.SetTestDeadline(c)
+				defer tracertestutil.GracefulCloseTCP(c)
+				_, _ = io.Copy(io.Discard, c)
+			}(conn)
+		}
+	}()
+	return ln.Addr().String()
+}
+
+// sendRaw sends payload in one write on a new connection to addr.
+func sendRaw(t *testing.T, addr string, payload []byte) {
+	conn, err := tracertestutil.DialTCP("tcp", addr)
+	require.NoError(t, err)
+	defer tracertestutil.GracefulCloseTCP(conn)
+	tracertestutil.SetTestDeadline(conn)
+	_, err = conn.Write(payload)
+	require.NoError(t, err)
+}
+
+// splitFirstWriteConn sends its first write, which starts with the hello record, in two TCP segments split at the
+// offset splitAt returns. Go's TCP connections disable Nagle's algorithm, so each write leaves as its own segment.
+type splitFirstWriteConn struct {
+	net.Conn
+	splitAt func([]byte) int
+	written bool
+}
+
+func (c *splitFirstWriteConn) Write(b []byte) (int, error) {
+	if c.written {
+		return c.Conn.Write(b)
+	}
+	c.written = true
+	at := c.splitAt(b)
+	if at <= 0 || at >= len(b) {
+		return 0, fmt.Errorf("can't split a %d-byte write at %d", len(b), at)
+	}
+	n, err := c.Conn.Write(b[:at])
+	if err != nil {
+		return n, err
+	}
+	m, err := c.Conn.Write(b[at:])
+	return n + m, err
+}
+
+// splitBeforeExtension returns a split function that splits a hello record of the given handshake type just before
+// the extension extType.
+func splitBeforeExtension(handshakeType byte, extType uint16) func([]byte) int {
+	return func(record []byte) int {
+		start, _ := findHelloExtension(record, handshakeType, extType)
+		return start
+	}
+}
+
+// splitAfterExtension returns a split function that splits a hello record of the given handshake type just after
+// the extension extType.
+func splitAfterExtension(handshakeType byte, extType uint16) func([]byte) int {
+	return func(record []byte) int {
+		_, end := findHelloExtension(record, handshakeType, extType)
+		return end
+	}
+}
+
+// findHelloExtension returns the offsets, in a record holding a hello of the given handshake type, of the start and
+// end of the extension extType, or -1 if it isn't there.
+func findHelloExtension(record []byte, handshakeType byte, extType uint16) (int, int) {
+	u16 := func(off int) int { return int(binary.BigEndian.Uint16(record[off:])) }
+	if len(record) < tlsRecordHeaderLen+tlsHandshakeHeaderLen || record[0] != tlsContentHandshake || record[tlsRecordHeaderLen] != handshakeType {
+		return -1, -1
+	}
+	off := tlsRecordHeaderLen + tlsHandshakeHeaderLen + 2 + 32 // version, random
+	off += 1 + int(record[off])                                // session_id
+	if handshakeType == tlsHandshakeClientHello {
+		off += 2 + u16(off)         // cipher_suites
+		off += 1 + int(record[off]) // compression_methods
+	} else {
+		off += 2 + 1 // cipher_suite, compression_method
+	}
+	end := off + 2 + u16(off)
+	for off += 2; off+4 <= end && off+4 <= len(record); {
+		next := off + 4 + u16(off+2)
+		if u16(off) == int(extType) {
+			return off, next
+		}
+		off = next
+	}
+	return -1, -1
+}
+
+// dialThroughFlightCoalescer completes a TLS 1.2 handshake through a proxy that merges the server's first flight
+// (ServerHello through ServerHelloDone) into one handshake record, and returns the proxy's port. With split, the
+// record is sent in two TCP segments, the first one ending just after the ServerHello. Records only frame the
+// handshake messages, so the client still completes the handshake.
+func dialThroughFlightCoalescer(t *testing.T, split bool) uint16 {
+	backend := startTLSServer(t, tls.VersionTLS12, nil)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { ln.Close() })
+	proxyErr := make(chan error, 1)
+	go func() {
+		client, err := ln.Accept()
+		if err != nil {
+			proxyErr <- err
+			return
+		}
+		defer client.Close()
+		tracertestutil.SetTestDeadline(client)
+		server, err := net.Dial("tcp", backend)
+		if err != nil {
+			proxyErr <- err
+			return
+		}
+		defer server.Close()
+		tracertestutil.SetTestDeadline(server)
+		go func() {
+			_, _ = io.Copy(server, client)
+			server.Close()
+		}()
+
+		serverReader := bufio.NewReader(server)
+		if err := coalesceServerFlight(client, serverReader, split); err != nil {
+			proxyErr <- err
+			return
+		}
+		proxyErr <- nil
+		_, _ = io.Copy(client, serverReader)
+	}()
+
+	conn, err := tracertestutil.DialTCP("tcp", ln.Addr().String())
+	require.NoError(t, err)
+	defer conn.Close()
+	tlsConn := tls.Client(conn, &tls.Config{
+		MinVersion:             tls.VersionTLS12,
+		MaxVersion:             tls.VersionTLS12,
+		InsecureSkipVerify:     true,
+		SessionTicketsDisabled: true,
+	})
+	require.NoError(t, tlsConn.Handshake())
+	require.NoError(t, <-proxyErr)
+	return portOf(t, ln.Addr().String())
+}
+
+// coalesceServerFlight reads handshake records from src until ServerHelloDone and writes their messages to dst as
+// one record.
+func coalesceServerFlight(dst io.Writer, src io.Reader, split bool) error {
+	var header [tlsRecordHeaderLen]byte
+	var messages []byte
+	for !hasServerHelloDone(messages) {
+		if _, err := io.ReadFull(src, header[:]); err != nil {
+			return err
+		}
+		if header[0] != tlsContentHandshake {
+			return fmt.Errorf("unexpected record type %#x before ServerHelloDone", header[0])
+		}
+		body := make([]byte, binary.BigEndian.Uint16(header[3:]))
+		if _, err := io.ReadFull(src, body); err != nil {
+			return err
+		}
+		messages = append(messages, body...)
+	}
+	if len(messages) > 1<<14 {
+		return fmt.Errorf("server flight is %d bytes, too long for one record", len(messages))
+	}
+	if messages[0] != tlsHandshakeServerHello {
+		return errors.New("server flight doesn't start with a ServerHello")
+	}
+
+	record := append([]byte{tlsContentHandshake, header[1], header[2], 0, 0}, messages...)
+	binary.BigEndian.PutUint16(record[3:], uint16(len(messages)))
+	if !split {
+		_, err := dst.Write(record)
+		return err
+	}
+	serverHelloEnd := tlsRecordHeaderLen + tlsHandshakeHeaderLen + handshakeMessageLength(messages)
+	if _, err := dst.Write(record[:serverHelloEnd]); err != nil {
+		return err
+	}
+	_, err := dst.Write(record[serverHelloEnd:])
+	return err
+}
+
+func handshakeMessageLength(msg []byte) int {
+	return int(msg[1])<<16 | int(msg[2])<<8 | int(msg[3])
+}
+
+func hasServerHelloDone(messages []byte) bool {
+	for len(messages) >= tlsHandshakeHeaderLen {
+		end := tlsHandshakeHeaderLen + handshakeMessageLength(messages)
+		if end > len(messages) {
+			return false
+		}
+		if messages[0] == tlsHandshakeServerHelloDone {
+			return true
+		}
+		messages = messages[end:]
+	}
+	return false
+}
+
+// clientHelloWithExtensions builds a ClientHello record with `fillers` extensions (GREASE and unassigned types)
+// before a supported_versions extension listing versions, which comes last.
+func clientHelloWithExtensions(fillers int, versions []uint16) []byte {
+	var extensions []byte
+	addExtension := func(typ uint16, data []byte) {
+		extensions = binary.BigEndian.AppendUint16(extensions, typ)
+		extensions = binary.BigEndian.AppendUint16(extensions, uint16(len(data)))
+		extensions = append(extensions, data...)
+	}
+	for i := 0; i < fillers; i++ {
+		// GREASE values have the form 0x?a?a; alternate them with unassigned types.
+		typ := uint16(0xfe00 + i)
+		if i%2 == 0 {
+			grease := uint16(i/2%16)<<4 | 0x0a
+			typ = grease<<8 | grease
+		}
+		addExtension(typ, make([]byte, i%5))
+	}
+	supportedVersions := []byte{byte(2 * len(versions))}
+	for _, v := range versions {
+		supportedVersions = binary.BigEndian.AppendUint16(supportedVersions, v)
+	}
+	addExtension(tlsExtSupportedVersions, supportedVersions)
+
+	var hello []byte
+	hello = binary.BigEndian.AppendUint16(hello, tls.VersionTLS12) // legacy_version
+	hello = append(hello, make([]byte, 32)...)                     // random
+	hello = append(hello, 32)                                      // session_id length
+	hello = append(hello, make([]byte, 32)...)                     // session_id
+	hello = append(hello, 0, 2, 0x13, 0x01)                        // cipher_suites: TLS_AES_128_GCM_SHA256
+	hello = append(hello, 1, 0)                                    // compression_methods: null
+	hello = binary.BigEndian.AppendUint16(hello, uint16(len(extensions)))
+	hello = append(hello, extensions...)
+
+	handshake := []byte{tlsHandshakeClientHello, byte(len(hello) >> 16), byte(len(hello) >> 8), byte(len(hello))}
+	handshake = append(handshake, hello...)
+
+	record := []byte{tlsContentHandshake, 0x03, 0x01}
+	record = binary.BigEndian.AppendUint16(record, uint16(len(handshake)))
+	return append(record, handshake...)
+}
+
+// serverHelloRecord builds a TLS 1.3 ServerHello record. With malformed, its extensions_length runs past the hello.
+func serverHelloRecord(malformed bool) []byte {
+	var extensions []byte
+	extensions = binary.BigEndian.AppendUint16(extensions, tlsExtSupportedVersions)
+	extensions = binary.BigEndian.AppendUint16(extensions, 2)
+	extensions = binary.BigEndian.AppendUint16(extensions, tls.VersionTLS13)
+	extensionsLength := uint16(len(extensions))
+	if malformed {
+		extensionsLength = 0xfff0
+	}
+
+	var hello []byte
+	hello = binary.BigEndian.AppendUint16(hello, tls.VersionTLS12) // legacy_version
+	hello = append(hello, make([]byte, 32)...)                     // random
+	hello = append(hello, 32)                                      // session_id length
+	hello = append(hello, make([]byte, 32)...)                     // session_id
+	hello = binary.BigEndian.AppendUint16(hello, tls.TLS_AES_128_GCM_SHA256)
+	hello = append(hello, 0) // compression_method: null
+	hello = binary.BigEndian.AppendUint16(hello, extensionsLength)
+	hello = append(hello, extensions...)
+
+	handshake := []byte{tlsHandshakeServerHello, byte(len(hello) >> 16), byte(len(hello) >> 8), byte(len(hello))}
+	handshake = append(handshake, hello...)
+
+	record := []byte{tlsContentHandshake, 0x03, 0x03}
+	record = binary.BigEndian.AppendUint16(record, uint16(len(handshake)))
+	return append(record, handshake...)
+}
+
+// helloShapedPayload builds a handshake record header announcing recordLength, followed by a ClientHello header
+// announcing helloLength, the hello version, and body.
+func helloShapedPayload(recordLength uint16, helloLength uint32, version uint16, body []byte) []byte {
+	payload := []byte{tlsContentHandshake, 0x03, 0x01}
+	payload = binary.BigEndian.AppendUint16(payload, recordLength)
+	payload = append(payload, tlsHandshakeClientHello, byte(helloLength>>16), byte(helloLength>>8), byte(helloLength))
+	payload = binary.BigEndian.AppendUint16(payload, version)
+	return append(payload, body...)
+}
+
+// helloRetryRequestRandom is the random that marks a ServerHello as a HelloRetryRequest (RFC 8446 Section 4.1.3).
+var helloRetryRequestRandom = []byte{
+	0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91,
+	0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c,
+}
+
+func tlsExtension(typ uint16, data []byte) []byte {
+	extension := binary.BigEndian.AppendUint16(nil, typ)
+	extension = binary.BigEndian.AppendUint16(extension, uint16(len(data)))
+	return append(extension, data...)
+}
+
+// serverKeyShare builds a ServerHello key_share extension holding one entry for group with a keyLength-byte key.
+func serverKeyShare(group tls.CurveID, keyLength int) []byte {
+	entry := binary.BigEndian.AppendUint16(nil, uint16(group))
+	entry = binary.BigEndian.AppendUint16(entry, uint16(keyLength))
+	return tlsExtension(tlsExtKeyShare, append(entry, make([]byte, keyLength)...))
+}
+
+// serverHelloWithExtensions builds a TLS 1.3 ServerHello record, or a HelloRetryRequest if hrr is set, with the
+// given encoded extensions, in order.
+func serverHelloWithExtensions(hrr bool, extensions ...[]byte) []byte {
+	var encoded []byte
+	for _, extension := range extensions {
+		encoded = append(encoded, extension...)
+	}
+
+	var hello []byte
+	hello = binary.BigEndian.AppendUint16(hello, tls.VersionTLS12) // legacy_version
+	if hrr {
+		hello = append(hello, helloRetryRequestRandom...)
+	} else {
+		hello = append(hello, make([]byte, 32)...)
+	}
+	hello = append(hello, 32)                                                // legacy_session_id_echo length
+	hello = append(hello, make([]byte, 32)...)                               // legacy_session_id_echo
+	hello = binary.BigEndian.AppendUint16(hello, tls.TLS_AES_128_GCM_SHA256) // cipher_suite
+	hello = append(hello, 0)                                                 // legacy_compression_method
+	hello = binary.BigEndian.AppendUint16(hello, uint16(len(encoded)))
+	hello = append(hello, encoded...)
+
+	handshake := []byte{tlsHandshakeServerHello, byte(len(hello) >> 16), byte(len(hello) >> 8), byte(len(hello))}
+	handshake = append(handshake, hello...)
+
+	record := []byte{tlsContentHandshake, 0x03, 0x03}
+	record = binary.BigEndian.AppendUint16(record, uint16(len(handshake)))
+	return append(record, handshake...)
+}

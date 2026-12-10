@@ -787,6 +787,58 @@ func TestActiveGaugeTracksProtoTypeChanges(t *testing.T) {
 	assert.Zero(t, h.metrics.activeIssues.WithValues("changed_issue", unspecified).Get())
 }
 
+// TestActiveCountsMatchPersistedIssues verifies that the active_issues counts, kept up to date on each change, match a
+// count of the persisted active issues after reports, type, severity and name changes, resolutions, reopenings and
+// ResolveAllIssues.
+func TestActiveCountsMatchPersistedIssues(t *testing.T) {
+	h := newTestStore(t)
+	scanned := func() map[activeGaugeKey]int {
+		counts := make(map[activeGaugeKey]int)
+		for _, persisted := range h.persistedIssues {
+			if key, active := activeKeyOf(persisted); active {
+				counts[key]++
+			}
+		}
+		return counts
+	}
+	check := func(step string) {
+		t.Helper()
+		flush(t, h)
+		h.issuesMux.RLock()
+		defer h.issuesMux.RUnlock()
+		assert.Equal(t, scanned(), h.activeCounts, step)
+		for key, count := range h.activeCounts {
+			assert.Equal(t, float64(count), h.metrics.activeIssues.WithValues(key.issueType, key.severity).Get(), step)
+		}
+	}
+	high := healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_HIGH
+	for i := range 20 {
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("t:%d", i), IssueName: "t", IssueType: fmt.Sprintf("type-%d", i%3)}))
+	}
+	check("reported")
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:0", IssueName: "t", IssueType: "type-1", Severity: high}))
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "renamed", IssueType: "type-1"}))
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:2", IssueName: "t"}))
+	check("changed")
+	require.NoError(t, h.ResolveIssue("t:3"))
+	require.NoError(t, h.ResolveIssue("t:3"))
+	require.NoError(t, h.ResolveIssue("unknown"))
+	check("resolved")
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:3", IssueName: "t", IssueType: "type-2"}))
+	check("reopened")
+	// Issues without an IssueType are tagged unknown, so they share a series with issues of IssueType unknown.
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "untyped:1", IssueName: "t"}))
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "unknown:1", IssueName: "t", IssueType: "unknown"}))
+	require.NoError(t, h.ResolveIssue("unknown:1"))
+	check("shared series")
+	unspecified := healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_UNSPECIFIED.String()
+	assert.Equal(t, 2.0, h.metrics.activeIssues.WithValues("unknown", unspecified).Get(), "t:2 and untyped:1 are still active")
+
+	h.ResolveAllIssues()
+	check("all resolved")
+	assert.Empty(t, h.activeCounts)
+}
+
 func TestActiveGaugeTracksSeverity(t *testing.T) {
 	h := newTestStore(t)
 	high := healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_HIGH

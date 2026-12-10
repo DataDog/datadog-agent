@@ -27,6 +27,10 @@ const (
 	databricksAgentVersion      = "7.84.6-1"
 	gpuIntegrationRestartDelay  = 60 * time.Second
 	restartLogFile              = "/var/log/datadog-gpu-restart"
+	// databricksTraceFlushPeriodSeconds replaces the trace-agent's 5s default flush period. Databricks
+	// tears nodes down without a graceful agent stop, so the agent's final flush never runs; a short
+	// period gets the tracer's last spans (sent at JVM shutdown) to intake before the node dies.
+	databricksTraceFlushPeriodSeconds = 1
 )
 
 var (
@@ -155,12 +159,7 @@ func SetupDatabricks(s *common.Setup) error {
 		Default: tracerConfigDatabricks,
 	}
 
-	// Disable credit card obfuscation for Databricks to avoid issues with job and run ids
-	s.Config.DatadogYAML.APMConfig.ObfuscationConfig = &config.ObfuscationConfig{
-		CreditCards: config.CreditCardObfuscationConfig{
-			KeepValues: []string{"databricks_job_id", "databricks_job_run_id", "databricks_task_run_id", "config.spark_app_startTime", "config.spark_databricks_job_parentRunId"},
-		},
-	}
+	setupDatabricksAPMConfig(s)
 
 	setupCommonHostTags(s)
 	installMethod := "manual"
@@ -183,6 +182,19 @@ func SetupDatabricks(s *common.Setup) error {
 		loadLogProcessingRules(s)
 	}
 	return nil
+}
+
+// setupDatabricksAPMConfig sets the trace-agent options in datadog.yaml for Databricks nodes
+func setupDatabricksAPMConfig(s *common.Setup) {
+	// Disable credit card obfuscation for Databricks to avoid issues with job and run ids
+	s.Config.DatadogYAML.APMConfig.ObfuscationConfig = &config.ObfuscationConfig{
+		CreditCards: config.CreditCardObfuscationConfig{
+			KeepValues: []string{"databricks_job_id", "databricks_job_run_id", "databricks_task_run_id", "config.spark_app_startTime", "config.spark_databricks_job_parentRunId"},
+		},
+	}
+	s.Config.DatadogYAML.APMConfig.TraceWriter = &config.TraceWriterConfig{
+		FlushPeriodSeconds: databricksTraceFlushPeriodSeconds,
+	}
 }
 
 // normalizeWorkspaceName normalizes a workspace name to match Python's normalize_tags behavior:
