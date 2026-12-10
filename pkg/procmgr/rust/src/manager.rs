@@ -172,8 +172,17 @@ impl ProcessManager {
     /// earlier Ctrl+C is not caught. A recorded stop ends startup (via the stop flag on Unix, and
     /// via `shutdown_notify` on Windows), and the start pass for create and reload skips spawning
     /// once a stop is requested. On Unix, the flag is never cleared, so a stop recorded by an
-    /// earlier run also ends this one.
+    /// earlier run also ends this one. Both the pre-startup early return and the normal shutdown
+    /// path remove the startup staging directory (best effort, up to 5 seconds) when configured.
     pub async fn run_with_shutdown(&self, shutdown: impl Future<Output = ()>) -> Result<i32> {
+        self.run_with_shutdown_inner(shutdown, true).await
+    }
+
+    async fn run_with_shutdown_inner(
+        &self,
+        shutdown: impl Future<Output = ()>,
+        start_reaper: bool,
+    ) -> Result<i32> {
         tokio::pin!(shutdown);
 
         // Poll once: a stop during the catalog load returns before anything is bound or spawned.
@@ -184,7 +193,7 @@ impl ProcessManager {
             return Ok(0);
         }
 
-        let _reaper = platform::start_reaper();
+        let _reaper = start_reaper.then(platform::start_reaper);
         let (cmd_tx, mut cmd_rx) = mpsc::channel::<Command>(64);
         let (grpc_shutdown_tx, grpc_shutdown_rx) = oneshot::channel::<()>();
         let grpc_handle = tokio::spawn(grpc::server::run(self.clone(), cmd_tx, grpc_shutdown_rx));
@@ -3731,6 +3740,72 @@ mod tests {
         assert!(
             !staged.exists(),
             "staging dir should be removed when stop is requested before startup"
+        );
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_post_startup_stop_removes_staging_dir() -> anyhow::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct StagingEnvGuard {
+            _env: crate::config_gate::TestEnvGuard,
+        }
+        impl Drop for StagingEnvGuard {
+            fn drop(&mut self) {
+                // SAFETY: serialized by TestEnvGuard's process-wide ENV_LOCK.
+                unsafe {
+                    std::env::remove_var("DD_PM_CLEANUP_DIR");
+                    std::env::remove_var("DD_PM_CLEANUP_TOKEN");
+                    std::env::remove_var("DD_PM_SOCKET_PATH");
+                }
+            }
+        }
+
+        let _guard = StagingEnvGuard {
+            _env: crate::config_gate::test_env_guard(),
+        };
+        let parent = tempfile::tempdir()?;
+        std::fs::set_permissions(parent.path(), std::fs::Permissions::from_mode(0o700))?;
+        let canonical = parent.path().canonicalize()?;
+        let staged = canonical.join("procmgr-processes.d.test02");
+        let sock = canonical.join("daemon.sock");
+        std::fs::create_dir(&staged)?;
+        let token = "0123456789abcdef0123456789abcdef";
+        std::fs::write(staged.join(".dd-procmgr-cleanup"), format!("{token}\n"))?;
+        std::fs::write(staged.join("unit.yaml"), "name: x\n")?;
+
+        // SAFETY: serialized by TestEnvGuard's process-wide ENV_LOCK.
+        unsafe {
+            std::env::set_var("DD_PM_CLEANUP_DIR", &staged);
+            std::env::set_var("DD_PM_CLEANUP_TOKEN", token);
+            std::env::set_var("DD_PM_SOCKET_PATH", &sock);
+        }
+
+        let mgr = ProcessManager::new(loader(vec![]), uuid_gen());
+        let probe = mgr.clone();
+        let (tx, rx) = oneshot::channel::<()>();
+        let run_task = tokio::spawn(async move {
+            mgr.run_with_shutdown_inner(
+                async move {
+                    let _ = rx.await;
+                },
+                false,
+            )
+            .await
+        });
+        tokio::task::yield_now().await;
+        let _ = tx.send(());
+        let code = run_task.await??;
+        assert_eq!(code, 0);
+        assert!(
+            probe.is_shutting_down(),
+            "the run must have passed startup before the stop"
+        );
+        assert!(
+            !staged.exists(),
+            "staging dir should be removed when stop is requested after startup"
         );
         Ok(())
     }

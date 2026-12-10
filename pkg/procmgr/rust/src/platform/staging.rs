@@ -25,7 +25,9 @@ const STARTUP_STAGING_PREFIX: &str = "procmgr-processes.d.";
 /// File the entrypoint writes into the staging directory for this launch.
 const STAGING_TOKEN_FILE: &str = ".dd-procmgr-cleanup";
 
-/// A launch token is 37 bytes with its newline. Anything longer is not one.
+/// Maximum byte length read from the token file, including its trailing newline. Tokens must be
+/// at least 32 characters from `[A-Za-z0-9-]`, and any token file larger than this bound is
+/// rejected.
 const STAGING_TOKEN_MAX_LEN: u64 = 128;
 
 /// The deepest directory nesting that is removed. A deeper tree is left in place.
@@ -117,10 +119,13 @@ fn remove_staging_dir_within(
             log::info!("removed staging directory {}", path.display());
             Ok(())
         }
-        Err(_) => Err(format!(
-            "removal did not finish within {}s, leaving it",
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(format!(
+            "removal did not finish within {}s, continuing in background",
             deadline.as_secs_f64()
         )),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            Err("cleanup thread ended unexpectedly".into())
+        }
     }
 }
 
@@ -207,13 +212,18 @@ fn same_object(a: &libc::stat, b: &libc::stat) -> bool {
 /// The parent is shared with other containers. A writer that the parent admits can replace the
 /// staging directory's name after the checks, and the final unlink would then act on the
 /// replacement. Refuse a parent that a user other than the owner can write to, unless it is
-/// sticky: a sticky parent stops other users from replacing an entry that this user owns.
+/// sticky: a sticky parent stops other users from replacing an entry that this user owns. The
+/// parent must also be owned by this user or by root, since sticky does not restrict the owner.
 #[allow(
     clippy::unnecessary_cast,
     reason = "mode_t is u16 on macOS and u32 on Linux"
 )]
 fn check_parent_is_private(parent: &OwnedFd) -> Result<(), String> {
     let st = fstat(parent.as_raw_fd()).map_err(|err| err.to_string())?;
+    let euid = nix::unistd::Uid::effective().as_raw();
+    if st.st_uid != euid && st.st_uid != 0 {
+        return Err("parent directory is not owned by this process or root".into());
+    }
     let mode = st.st_mode as u32;
     let writable_by_others = mode & 0o022 != 0;
     let sticky = mode & 0o1000 != 0;
@@ -458,6 +468,11 @@ fn fdinfo_mount_id(fd: RawFd) -> io::Result<Option<u64>> {
         }
         Err(err) => return Err(err),
     }
+    parse_fdinfo_mount_id(&text)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn parse_fdinfo_mount_id(text: &str) -> io::Result<Option<u64>> {
     let Some(value) = text.lines().find_map(|line| line.strip_prefix("mnt_id:")) else {
         return Ok(None);
     };
@@ -1517,5 +1532,20 @@ mod startup_staging_tests {
             moved.is_dir(),
             "the directory is still there under its new name"
         );
+    }
+
+    #[test]
+    fn parse_fdinfo_mount_id_handles_valid_missing_and_malformed() {
+        assert_eq!(
+            super::parse_fdinfo_mount_id("pos:\t0\nflags:\t02000000\nmnt_id:\t42\nino:\t7\n")
+                .unwrap(),
+            Some(42)
+        );
+        assert_eq!(
+            super::parse_fdinfo_mount_id("pos:\t0\nflags:\t02000000\n").unwrap(),
+            None
+        );
+        let err = super::parse_fdinfo_mount_id("mnt_id:\tnot-a-number\n").unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     }
 }
