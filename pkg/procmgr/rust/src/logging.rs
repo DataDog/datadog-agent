@@ -16,8 +16,8 @@
 //!   applies, since procmgr has no packages to select.
 //! * `log_file_max_size`: `10Mb`, `10MB`, `1 GB`, or a byte count. Default `10Mb`.
 //! * `log_file_max_rolls`: rolled files to keep, `0` for no limit. Default `1`.
-//! * `log_to_console`: whether stdout also gets logs besides the file. Default `true`. Invalid
-//!   values are reported and keep the default.
+//! * `log_to_console`: on Linux, whether stdout also gets logs besides the file. Default `true`.
+//!   Invalid values are reported and keep the default. Other platforms always keep stdout on.
 //! * `disable_file_logging`: on Linux, `true` disables the log file (overrides `DD_PM_LOG_FILE`).
 //!   Invalid values are reported and keep the file on. Ignored on Windows; macOS writes no file.
 //!
@@ -208,7 +208,12 @@ fn resolve(config_path: &Path) -> (LogSettings, Vec<String>) {
     let level = setting_text("log_level", level, &mut malformed);
     let max_size = setting_text("log_file_max_size", max_size, &mut malformed);
     let max_rolls = setting_text("log_file_max_rolls", max_rolls, &mut malformed);
-    let console = setting_text("log_to_console", console, &mut malformed);
+    // Only Linux honors log_to_console. Elsewhere the value is not read, so stdout stays on.
+    let console = if cfg!(target_os = "linux") {
+        setting_text("log_to_console", console, &mut malformed)
+    } else {
+        None
+    };
     let disable_file = setting_text("disable_file_logging", disable_file, &mut malformed);
 
     let (mut settings, mut problems) = settings_from(level, max_size, max_rolls);
@@ -716,6 +721,23 @@ mod tests {
         }
     }
 
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn log_to_console_is_not_read_off_linux() {
+        let _env = config_gate::test_env_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("datadog.yaml");
+        std::fs::write(&path, "log_to_console: false\nlog_level: info\n").unwrap();
+        // SAFETY: the env guard is held, and it clears the name again on drop.
+        unsafe { std::env::set_var("DD_LOG_TO_CONSOLE", "false") };
+
+        let (settings, problems) = resolve(&path);
+
+        assert!(settings.console);
+        assert!(problems.is_empty(), "{problems:?}");
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_console_is_on_unless_log_to_console_says_otherwise() {
         let _env = config_gate::test_env_guard();
@@ -740,6 +762,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_process_environment_overrides_log_to_console_in_the_file() {
         let _env = config_gate::test_env_guard();
@@ -752,6 +775,7 @@ mod tests {
         assert!(!resolve(&path).0.console);
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn an_unusable_log_to_console_keeps_the_console_on_and_is_reported() {
         let _env = config_gate::test_env_guard();
@@ -837,6 +861,7 @@ mod tests {
         assert!(!resolve(&path).0.file_logging);
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn fleet_policy_outranks_the_environment_for_log_to_console() {
         let _env = config_gate::test_env_guard();
@@ -870,6 +895,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn log_to_console_reads_the_agents_boolean_spellings() {
         let _env = config_gate::test_env_guard();
@@ -896,6 +922,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_bad_log_to_console_does_not_discard_the_other_settings() {
         let _env = config_gate::test_env_guard();
