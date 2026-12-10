@@ -163,7 +163,9 @@ type Stats struct {
 	PreBindEvicted             uint64 `json:"pre_bind_evicted"`  // handles whose buffered events were evicted unreplayed
 	PreBindOverflow            uint64 `json:"pre_bind_overflow"` // oldest buffered events dropped by the per-handle cap
 	PreBindLossReplays         uint64 `json:"pre_bind_loss_replays"`
-	UnboundDropped             uint64 `json:"unbound_dropped"` // unbound events never decoded (overflow + eviction)
+	PreBindShadowed            uint64 `json:"pre_bind_shadowed"`       // ztunnel events dropped by the cap whose HPACK inserts were kept
+	PreBindShadowAdopted       uint64 `json:"pre_bind_shadow_adopted"` // replays that resumed on the kept HPACK state (no loss)
+	UnboundDropped             uint64 `json:"unbound_dropped"`         // unbound events never decoded (overflow + eviction)
 	CloseEvents                uint64 `json:"close_events"`
 	H2Frames                   uint64 `json:"h2_frames"`
 	H2HeadersFrames            uint64 `json:"h2_headers_frames"`
