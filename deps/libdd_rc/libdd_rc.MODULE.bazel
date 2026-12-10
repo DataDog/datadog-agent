@@ -7,8 +7,9 @@ LIBDD_RC_COMMIT = "6eda38d2b2ff8a166a8f5519dac81ae856286dcd"
 
 crate = use_extension("@rules_rs//rs:extensions.bzl", "crate")
 
-# rc-x509-ffi's dependency graph, built with rc-crypto's non-FIPS AWS-LC backend
-# and kept isolated from the Agent's root crate graph.
+# rc-x509-ffi's dependency graph, built with rc-crypto's non-FIPS AWS-LC backend.
+# Kept separate from the root graph: they resolve shared crates (e.g. aws-lc-sys)
+# to different versions and set conflicting crate-wide rustc flags.
 crate.from_cargo(
     name = "libdd_rc_crates",
     cargo_lock = "//deps/libdd_rc:Cargo.lock",

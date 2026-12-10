@@ -116,17 +116,6 @@ go_proto_library(
     ],
 )
 
-_RC_X509_FFI_CRATES = [
-    "futures",
-    "rc-x509-client",
-    "rc-x509-proto",
-    "tokio",
-    "tokio-stream",
-    "tokio-util",
-    "tracing",
-    "tracing-subscriber",
-]
-
 rust_static_library(
     name = "rc_x509_ffi",
     srcs = [
@@ -141,7 +130,16 @@ rust_static_library(
     crate_root = "lib/rc-x509-ffi/src/lib.rs",
     edition = "2024",
     visibility = ["//visibility:public"],
-    deps = ["@libdd_rc_crates//:" + c for c in _RC_X509_FFI_CRATES],
+    deps = [
+        "@libdd_rc_crates//:futures",
+        "@libdd_rc_crates//:rc-x509-client",
+        "@libdd_rc_crates//:rc-x509-proto",
+        "@libdd_rc_crates//:tokio",
+        "@libdd_rc_crates//:tokio-stream",
+        "@libdd_rc_crates//:tokio-util",
+        "@libdd_rc_crates//:tracing",
+        "@libdd_rc_crates//:tracing-subscriber",
+    ],
 )
 
 # The header and static library that `dda inv agent.build` installs into the
