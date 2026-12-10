@@ -1,0 +1,30 @@
+# Matches direct references to `public.ecr.aws` or `mirror.gcr.io` in YAML
+# scalar values under `test/new-e2e/` (excluding `internet-access.yaml` prose).
+# YAML `#` comments are ignored, while `#` lines inside block scalars (`|`/`>`)
+# are scanned as literal data. Syntax-only: does not catch bare DockerHub image
+# names without a registry, `.tmpl` templates, or standalone Dockerfiles.
+id: no-e2e-unproxied-registry-yaml
+language: yaml
+severity: error
+files:
+  - "test/new-e2e/**/*.yaml"
+  - "test/new-e2e/**/*.yml"
+  - "**/test/new-e2e/**/*.yaml"
+  - "**/test/new-e2e/**/*.yml"
+ignores:
+  - "test/new-e2e/internet-access.yaml"
+  - "**/test/new-e2e/internet-access.yaml"
+message: >-
+  Do not pull directly from `public.ecr.aws` or `mirror.gcr.io` in AWS E2E YAML
+  manifests or compose files. Parameterize the registry host (e.g.
+  `${DD_REGISTRY:-docker.io}/...`) so AWS CI routes pulls through the QA ECR
+  pull-through cache. For documented GCP-only exceptions, annotate with
+  `# ast-grep-ignore: no-e2e-unproxied-registry-yaml -- <reason>`.
+  See `test/new-e2e/codereview_guideline.md`.
+rule:
+  any:
+    - kind: plain_scalar
+    - kind: double_quote_scalar
+    - kind: single_quote_scalar
+    - kind: block_scalar
+  regex: "(?i)(?:^|[^a-z0-9.-]|:-|\\$\\{[a-z0-9_]+-)(public\\.ecr\\.aws|mirror\\.gcr\\.io)(?:$|[^a-z0-9.-])"

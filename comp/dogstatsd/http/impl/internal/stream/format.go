@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-// Package stream decodes columnar metric payloads.
+// Package stream encodes and decodes columnar metric payloads.
 //
 // A payload is a dogstatsd http Payload
 // (pkg/proto/datadog/dogstatsdhttp/payload.proto) holding a sequence of

@@ -484,8 +484,9 @@ def get_version_ldflags(ctx, install_path=None):
     """
 
     payload_v = get_payload_version()
-    commit = get_commit_sha(ctx, short=True)
     full_commit = get_commit_sha(ctx, short=False)
+    # Keep the length in sync with bazel/rules/variables/variables.bzl.
+    commit = full_commit[:8]
     version = get_version(ctx, include_git=True)
     version_url_safe = get_version(ctx, include_git=True, url_safe=True, include_pipeline_id=True)
     package_version = os.getenv('PACKAGE_VERSION', version)
