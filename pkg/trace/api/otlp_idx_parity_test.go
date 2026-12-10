@@ -25,6 +25,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/hex"
@@ -681,6 +682,20 @@ func requireOTelSpanIdxParity(t testing.TB, otelspan ptrace.Span, res pcommon.Re
 // Receiver-level parity
 // ---------------------------------------------------------------------------------------------
 
+// sortChunksLikeInputs sorts the legacy chunks in the order of inputs, the input spans grouped by
+// trace in first-seen order, which is the order of the native chunks. receiveResourceSpansV2
+// creates its chunks from a map, so their order is random, and the payloads are compared chunk by
+// chunk.
+func sortChunksLikeInputs(chunks []*pb.TraceChunk, inputs [][]ptrace.Span) {
+	rank := make(map[uint64]int, len(inputs))
+	for i, spans := range inputs {
+		rank[transform.OTelTraceIDToUint64(spans[0].TraceID())] = i
+	}
+	slices.SortFunc(chunks, func(a, b *pb.TraceChunk) int {
+		return cmp.Compare(rank[a.Spans[0].TraceID], rank[b.Spans[0].TraceID])
+	})
+}
+
 // groupSpansByTrace returns the spans of rspans grouped into the chunks the receivers build: by
 // the low 64 bits of the trace ID, in the order the traces are first seen.
 func groupSpansByTrace(rspans ptrace.ResourceSpans) [][]ptrace.Span {
@@ -731,7 +746,9 @@ func requireReceiverIdxParity(t testing.TB, conf *config.AgentConfig, rspans ptr
 	check(&d, "ClientDroppedP0s", "payload.client_dropped_p0s", legacy.ClientDroppedP0s, native.ClientDroppedP0s, none, false)
 	check(&d, "ProcessTags", "payload.process_tags", legacy.ProcessTags, native.ProcessTags, none, false)
 	check(&d, "ContainerTags", "payload.container_tags", strings.Join(legacy.ContainerTags, ","), strings.Join(native.ContainerTags, ","), none, false)
-	d.payload(resolvePayload(ConvertToIdx(legacy.TracerPayload, "")), resolvePayload(native.TracerPayload), groupSpansByTrace(rspans))
+	inputs := groupSpansByTrace(rspans)
+	sortChunksLikeInputs(legacy.TracerPayload.Chunks, inputs)
+	d.payload(resolvePayload(ConvertToIdx(legacy.TracerPayload, "")), resolvePayload(native.TracerPayload), inputs)
 	reportParityDiffs(t, "receiver parity", d.diffs, func() string { return string(before) })
 }
 
