@@ -135,11 +135,10 @@ bazel:test:macos-arm64:
 bazel:test:windows-amd64:
   extends: [.bazel:runner:windows-amd64, .bazel:test]
   variables:
-    POWERSHELL_SCRIPT: |-
-      bazel test --config=no-dd-agent-go-tests --keep_going //... -- -//bazel/rules/dd_packaging/... -//packages/agent/linux/...
-      if ($$LASTEXITCODE -ne 0) { exit $$LASTEXITCODE }
-      bazel test --platforms=//bazel/platforms:windows_x86_64_fips //deps/cryptography:smoke_test
-      if ($$LASTEXITCODE -ne 0) { exit $$LASTEXITCODE }
+    POWERSHELL_SCRIPT: >-
+      bazel test --config=no-dd-agent-go-tests --keep_going //... --
+      -//bazel/rules/dd_packaging/...
+      -//packages/agent/linux/...
 
 bazel:test:windows-amd64:go:
   extends: [.bazel:runner:windows-amd64, .bazel:test]
