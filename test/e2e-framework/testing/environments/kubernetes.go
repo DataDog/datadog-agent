@@ -24,7 +24,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agent"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/fakeintake"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes/kubecomp"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/outputs"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/common"
@@ -45,7 +45,7 @@ var _ outputs.KubernetesOutputs = (*Kubernetes)(nil)
 var _ common.Diagnosable = (*Kubernetes)(nil)
 
 // KubernetesClusterOutput implements eks.KubernetesOutputs
-func (e *Kubernetes) KubernetesClusterOutput() *kubernetes.ClusterOutput {
+func (e *Kubernetes) KubernetesClusterOutput() *kubecomp.ClusterOutput {
 	if e.KubernetesCluster == nil {
 		e.KubernetesCluster = &components.KubernetesCluster{}
 	}

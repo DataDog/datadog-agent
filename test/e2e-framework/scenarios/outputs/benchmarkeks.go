@@ -7,13 +7,13 @@ package outputs
 
 import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agent"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes/kubecomp"
 )
 
 // BenchmarkEKSOutputs is the interface for the outputs of the benchmarkeks scenario: a
 // Kubernetes cluster with two installations of the Agent, of variants a and b.
 type BenchmarkEKSOutputs interface {
-	KubernetesClusterOutput() *kubernetes.ClusterOutput
+	KubernetesClusterOutput() *kubecomp.ClusterOutput
 	AgentAOutput() *agent.KubernetesAgentOutput
 	AgentBOutput() *agent.KubernetesAgentOutput
 	DisableAgents()
@@ -21,7 +21,7 @@ type BenchmarkEKSOutputs interface {
 
 // BenchmarkEKS contains the outputs for a benchmarkeks environment.
 type BenchmarkEKS struct {
-	KubernetesCluster *kubernetes.ClusterOutput
+	KubernetesCluster *kubecomp.ClusterOutput
 	AgentA            *agent.KubernetesAgentOutput
 	AgentB            *agent.KubernetesAgentOutput
 }
@@ -29,14 +29,14 @@ type BenchmarkEKS struct {
 // NewBenchmarkEKS creates a new BenchmarkEKS output struct with all fields initialized.
 func NewBenchmarkEKS() *BenchmarkEKS {
 	return &BenchmarkEKS{
-		KubernetesCluster: &kubernetes.ClusterOutput{},
+		KubernetesCluster: &kubecomp.ClusterOutput{},
 		AgentA:            &agent.KubernetesAgentOutput{},
 		AgentB:            &agent.KubernetesAgentOutput{},
 	}
 }
 
 // KubernetesClusterOutput returns the Kubernetes cluster output for exporting
-func (b *BenchmarkEKS) KubernetesClusterOutput() *kubernetes.ClusterOutput {
+func (b *BenchmarkEKS) KubernetesClusterOutput() *kubecomp.ClusterOutput {
 	return b.KubernetesCluster
 }
 

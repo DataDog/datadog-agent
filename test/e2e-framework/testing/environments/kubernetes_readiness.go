@@ -16,7 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
 
-	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes/kubecomp"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
 )
 
@@ -178,7 +178,7 @@ func WaitForKubernetesAgentReady(ctx context.Context, cluster *components.Kubern
 
 	for _, component := range params.configuration {
 		target := podReadinessTarget{name: component, restartsAllowed: params.agentRestartsAllowed}
-		var workload kubernetes.KubernetesObjRefOutput
+		var workload kubecomp.KubernetesObjRefOutput
 		switch component {
 		case "linux node agent":
 			workload, target.nodeSelector = agent.LinuxNodeAgent, params.linuxNodeSelector

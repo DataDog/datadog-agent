@@ -8,13 +8,13 @@ package outputs
 import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agent"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/fakeintake"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes/kubecomp"
 )
 
 // KubernetesOutputs is the interface for Kubernetes environment outputs.
 // It is shared across different Kubernetes-based scenarios (EKS, KIND, etc.).
 type KubernetesOutputs interface {
-	KubernetesClusterOutput() *kubernetes.ClusterOutput
+	KubernetesClusterOutput() *kubecomp.ClusterOutput
 	FakeIntakeOutput() *fakeintake.FakeintakeOutput
 	KubernetesAgentOutput() *agent.KubernetesAgentOutput
 	DisableFakeIntake()
@@ -23,7 +23,7 @@ type KubernetesOutputs interface {
 
 // Kubernetes contains the outputs for a Kubernetes environment.
 type Kubernetes struct {
-	KubernetesCluster *kubernetes.ClusterOutput
+	KubernetesCluster *kubecomp.ClusterOutput
 	FakeIntake        *fakeintake.FakeintakeOutput
 	Agent             *agent.KubernetesAgentOutput
 }
@@ -31,14 +31,14 @@ type Kubernetes struct {
 // NewKubernetes creates a new Kubernetes output struct with all fields initialized.
 func NewKubernetes() *Kubernetes {
 	return &Kubernetes{
-		KubernetesCluster: &kubernetes.ClusterOutput{},
+		KubernetesCluster: &kubecomp.ClusterOutput{},
 		FakeIntake:        &fakeintake.FakeintakeOutput{},
 		Agent:             &agent.KubernetesAgentOutput{},
 	}
 }
 
 // KubernetesClusterOutput returns the Kubernetes cluster output for exporting
-func (k *Kubernetes) KubernetesClusterOutput() *kubernetes.ClusterOutput {
+func (k *Kubernetes) KubernetesClusterOutput() *kubecomp.ClusterOutput {
 	return k.KubernetesCluster
 }
 
