@@ -157,3 +157,112 @@ fn scanned_columns(columns: &[Column]) -> (Vec<usize>, Vec<ScannedColumn>) {
     }
     (indices, scanned_columns)
 }
+
+#[cfg(test)]
+mod tests {
+    use mysql::Opts;
+
+    use super::*;
+
+    fn sub_task(timeout: Duration) -> SubTask {
+        SubTask {
+            connection: Connection {
+                host: "db.local".to_string(),
+                application_name: "datadog-agent".to_string(),
+                ..Default::default()
+            },
+            timeout,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn connection_opts_bound_the_client_timeouts() {
+        let opts = Opts::from(connection_opts(&sub_task(Duration::from_secs(30))).unwrap());
+        assert_eq!(opts.get_ip_or_hostname(), "db.local");
+        assert_eq!(opts.get_tcp_port(), DEFAULT_PORT);
+        assert!(!opts.get_prefer_socket());
+        assert_eq!(opts.get_tcp_connect_timeout(), Some(MAX_CONNECT_TIMEOUT));
+        assert_eq!(opts.get_read_timeout(), Some(&Duration::from_secs(35)));
+        assert_eq!(opts.get_write_timeout(), Some(&Duration::from_secs(35)));
+        assert_eq!(
+            opts.get_connect_attrs(),
+            Some(&HashMap::from([(
+                "program_name".to_string(),
+                "datadog-agent".to_string()
+            )]))
+        );
+
+        let opts = Opts::from(connection_opts(&sub_task(Duration::from_secs(2))).unwrap());
+        assert_eq!(opts.get_tcp_connect_timeout(), Some(Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn connection_opts_require_a_host() {
+        let mut sub_task = sub_task(Duration::from_secs(30));
+        sub_task.connection.host.clear();
+        assert_eq!(
+            connection_opts(&sub_task).err().unwrap().to_string(),
+            "mysql connection host is required"
+        );
+    }
+
+    #[test]
+    fn init_statements_set_the_statement_timeout() {
+        assert_eq!(
+            init_statements(Duration::from_secs(30)),
+            ["SET SESSION max_execution_time = 30000"]
+        );
+    }
+
+    #[test]
+    fn ssl_modes_without_tls_only() {
+        let connection = |ssl| Connection {
+            ssl,
+            ..Default::default()
+        };
+        for mode in [SslMode::Disable, SslMode::Allow] {
+            assert!(ssl_opts(&connection(mode)).unwrap().is_none(), "{mode:?}");
+        }
+        for mode in [
+            SslMode::Prefer,
+            SslMode::Require,
+            SslMode::VerifyCa,
+            SslMode::VerifyFull,
+        ] {
+            assert!(ssl_opts(&connection(mode)).is_err(), "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn rows_keep_scanned_columns_only() {
+        use mysql::consts::ColumnType::*;
+        let columns = [
+            Column::new(MYSQL_TYPE_VAR_STRING).with_name(b"owner"),
+            Column::new(MYSQL_TYPE_DATE).with_name(b"created"),
+            Column::new(MYSQL_TYPE_LONG).with_name(b"id"),
+        ];
+        let rows = vec![
+            vec![
+                Value::Bytes(b"owner_1".to_vec()),
+                Value::Date(2026, 1, 1, 0, 0, 0, 0),
+                Value::Int(1),
+            ],
+            vec![Value::NULL, Value::NULL, Value::Int(2)],
+        ];
+
+        let data = rows_to_scan_data(&columns, rows);
+
+        let scanned: Vec<(&str, &str)> = data
+            .scanned_columns
+            .iter()
+            .map(|c| (c.name.as_str(), c.data_type.as_str()))
+            .collect();
+        assert_eq!(scanned, [("owner", "varchar"), ("id", "int")]);
+        let text = |s: &str| Some(s.to_string());
+        assert_eq!(
+            data.rows,
+            [vec![text("owner_1"), text("1")], vec![None, text("2")]]
+        );
+    }
+}

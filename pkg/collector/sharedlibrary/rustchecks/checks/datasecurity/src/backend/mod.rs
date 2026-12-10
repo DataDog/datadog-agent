@@ -81,3 +81,13 @@ mod tests {
         assert!(engine_for("another_engine_not_register").is_err());
     }
 }
+
+#[cfg(all(test, feature = "engine-mysql"))]
+mod mysql_tests {
+    use super::engine_for;
+
+    #[test]
+    fn resolves_mysql_engine() {
+        assert_eq!(engine_for("mysql").unwrap().name(), "mysql");
+    }
+}
