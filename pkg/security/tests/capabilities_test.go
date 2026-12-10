@@ -225,12 +225,12 @@ func TestCapabilitiesEvent(t *testing.T) {
 		}, "test_capabilities_host_userns_netlink_capable")
 	})
 
-	// ptrace_may_access(PTRACE_MODE_NOAUDIT) checks CAP_SYS_PTRACE with CAP_OPT_NOAUDIT, which the
-	// default docker capabilities do not grant: the failure is expected by the kernel and must not be
-	// reported as an attempted capability
+	// ptrace_may_access(PTRACE_MODE_NOAUDIT) checks CAP_SYS_PTRACE with CAP_OPT_NOAUDIT, which the process
+	// drops first (the test containers are granted it): the failure is expected by the kernel and must
+	// not be reported as an attempted capability
 	t.Run("noaudit-check-failed", func(t *testing.T) {
 		test.WaitSignalFromRule(t, func() error {
-			return dockerInstance.Command(syscallTester, []string{"read-other-uid-proc-stat", ";", "chroot", "/"}, []string{}).Run()
+			return dockerInstance.Command(syscallTester, []string{"read-other-uid-proc-stat", "drop-cap-sys-ptrace", ";", "chroot", "/"}, []string{}).Run()
 		}, func(event *model.Event, rule *rules.Rule) {
 			assert.Equal(t, "capabilities", event.GetType(), "wrong event type")
 			assert.Equal(t, "test_capabilities_noaudit_check_failed", rule.ID, "wrong rule ID")

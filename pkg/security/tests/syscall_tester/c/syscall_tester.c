@@ -33,6 +33,7 @@
 #include <linux/netlink.h>
 #include <linux/prctl.h>
 #include <linux/sched.h>
+#include <linux/capability.h>
 #include <err.h>
 #include <limits.h>
 #include <sys/time.h>
@@ -1998,11 +1999,35 @@ int test_acct(int argc, char **argv) {
     return err;
 }
 
+static int drop_cap_sys_ptrace() {
+    struct __user_cap_header_struct header = {
+        .version = _LINUX_CAPABILITY_VERSION_3,
+    };
+    struct __user_cap_data_struct data[_LINUX_CAPABILITY_U32S_3] = {};
+    if (syscall(SYS_capget, &header, data)) {
+        perror("capget");
+        return -1;
+    }
+    data[CAP_TO_INDEX(CAP_SYS_PTRACE)].effective &= ~CAP_TO_MASK(CAP_SYS_PTRACE);
+    data[CAP_TO_INDEX(CAP_SYS_PTRACE)].permitted &= ~CAP_TO_MASK(CAP_SYS_PTRACE);
+    if (syscall(SYS_capset, &header, data)) {
+        perror("capset");
+        return -1;
+    }
+    return 0;
+}
+
 // reading the stat file of a process owned by another user goes through ptrace_may_access(PTRACE_MODE_NOAUDIT),
-// which checks CAP_SYS_PTRACE with CAP_OPT_NOAUDIT: the read succeeds whether or not the check does
+// which checks CAP_SYS_PTRACE with CAP_OPT_NOAUDIT: the read succeeds whether or not the check does.
+// With drop-cap-sys-ptrace, CAP_SYS_PTRACE is dropped first so that the check fails.
 int test_read_other_uid_proc_stat(int argc, char **argv) {
-    int ready[2];
-    if (pipe(ready)) {
+    if (argc > 1 && strcmp(argv[1], "drop-cap-sys-ptrace") == 0 && drop_cap_sys_ptrace()) {
+        return EXIT_FAILURE;
+    }
+
+    // the child exits once the done pipe is closed: signaling it would check CAP_KILL, as it runs as another user
+    int ready[2], done[2];
+    if (pipe(ready) || pipe(done)) {
         perror("pipe");
         return EXIT_FAILURE;
     }
@@ -2015,6 +2040,7 @@ int test_read_other_uid_proc_stat(int argc, char **argv) {
 
     if (child == 0) {
         close(ready[0]);
+        close(done[1]);
         if (setresuid(65534, 65534, 65534)) {
             perror("setresuid");
             _exit(EXIT_FAILURE);
@@ -2023,11 +2049,14 @@ int test_read_other_uid_proc_stat(int argc, char **argv) {
             _exit(EXIT_FAILURE);
         }
         close(ready[1]);
-        pause();
+        char c;
+        while (read(done[0], &c, 1) > 0) {
+        }
         _exit(EXIT_SUCCESS);
     }
 
     close(ready[1]);
+    close(done[0]);
 
     int ret = EXIT_FAILURE;
     char c;
@@ -2054,7 +2083,7 @@ int test_read_other_uid_proc_stat(int argc, char **argv) {
 
 out:
     close(ready[0]);
-    kill(child, SIGKILL);
+    close(done[1]);
     waitpid(child, NULL, 0);
     return ret;
 }
