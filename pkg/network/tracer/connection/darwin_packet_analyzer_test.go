@@ -326,6 +326,8 @@ func testDarwinRecord(contentType byte, version uint16, length int) []byte {
 }
 
 func TestDarwinTLSRecordVersion(t *testing.T) {
+	// SSL 3.0's record version; crypto/tls.VersionSSL30 is deprecated.
+	const sslVersion30 = 0x0300
 	for _, tt := range []struct {
 		name    string
 		data    []byte
@@ -335,7 +337,7 @@ func TestDarwinTLSRecordVersion(t *testing.T) {
 		{"TLS11-Application-Data", testDarwinRecord(tlsApplicationData, tls.VersionTLS11, 32), tls.VersionTLS11},
 		// TLS 1.2 and 1.3 both write 0x0303.
 		{"TLS12-Application-Data", testDarwinRecord(tlsApplicationData, tls.VersionTLS12, 32), 0},
-		{"SSL30-Application-Data", testDarwinRecord(tlsApplicationData, tls.VersionSSL30, 32), 0},
+		{"SSL30-Application-Data", testDarwinRecord(tlsApplicationData, sslVersion30, 32), 0},
 		// Only application data records carry the negotiated version.
 		{"TLS10-Handshake", testDarwinRecord(tlsHandshakeRecord, tls.VersionTLS10, 32), 0},
 		{"TLS10-Alert", testDarwinRecord(21, tls.VersionTLS10, 2), 0},
