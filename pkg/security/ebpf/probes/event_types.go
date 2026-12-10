@@ -303,7 +303,6 @@ func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]
 				hookFunc("hook_mprotect_fixup"),
 				hookFunc("hook_exit_itimers"),
 				hookFunc("hook_do_dentry_open"),
-				hookFunc("hook_vfs_open"),
 				hookFunc("hook_commit_creds"),
 				hookFunc("hook_switch_task_namespaces"),
 				&manager.OneOf{Selectors: []manager.ProbesSelector{
@@ -401,6 +400,8 @@ func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]
 			&manager.OneOf{Selectors: []manager.ProbesSelector{
 				hookFunc("hook_terminate_walk"),
 			}},
+			// vfs_open only acts on an open started by one of the open syscall probes above
+			hookFunc("hook_vfs_open"),
 
 			// iouring
 			&manager.BestEffort{Selectors: []manager.ProbesSelector{
