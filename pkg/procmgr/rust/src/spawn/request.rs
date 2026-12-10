@@ -6,12 +6,11 @@
 use anyhow::{Context, Result};
 use log::info;
 use std::ffi::OsString;
+use std::io::ErrorKind;
 use std::path::PathBuf;
 
 use crate::config::ProcessConfig;
-use crate::env::{
-    expand_env_vars, expand_env_vars_checked, parse_environment_file, try_expand_env_vars,
-};
+use crate::env::{expand_env_vars_checked, parse_environment_file, try_expand_env_vars_checked};
 
 use super::stdio::{StdioSetting, parse_stdio_setting};
 
@@ -117,8 +116,7 @@ impl SpawnRequest {
             stdout_setting: parse_stdio_setting(&config.stdout),
             stderr_setting: parse_stdio_setting(&config.stderr),
         };
-        // Reading environment files and looking up variables can take a while. Check once the
-        // request is built, so a stop during setup cannot reach the spawn.
+        // Check again once the request is built, so a stop during setup cannot reach the spawn.
         crate::stop::refuse_if_requested("preparing the process")
             .with_context(|| format!("[{process_name}] failed to prepare the process"))?;
         Ok(request)
@@ -144,32 +142,47 @@ fn collect_env(
     let config_env_start = env.len();
 
     if let Some(ref raw_path) = config.environment_file {
-        let raw_path = expand_env_vars(raw_path);
+        let raw_path = expand_env_vars_checked(raw_path).with_context(|| {
+            format!("[{process_name}] failed to resolve environment_file path: {raw_path}")
+        })?;
         let (optional, path) = if let Some(stripped) = raw_path.strip_prefix('-') {
             (true, stripped)
         } else {
             (false, raw_path.as_str())
         };
 
-        if optional && !std::path::Path::new(path).exists() {
-            info!("[{process_name}] optional environment file not found, skipping: {path}");
-        } else {
-            let vars = parse_environment_file(path).with_context(|| {
-                format!("[{process_name}] failed to read environment file: {path}")
-            })?;
-            env.extend(vars);
+        // Only NotFound skips an optional file: an EIO or a timeout must not start the process
+        // without its variables.
+        match parse_environment_file(path) {
+            Ok(vars) => env.extend(vars),
+            Err(err)
+                if optional && crate::stop::io_kinds(&err).any(|k| k == ErrorKind::NotFound) =>
+            {
+                info!("[{process_name}] optional environment file not found, skipping: {path}");
+            }
+            Err(err) => {
+                return Err(err.context(format!(
+                    "[{process_name}] failed to read environment file: {path}"
+                )));
+            }
         }
     }
 
     for (k, v) in &config.env {
         match v.strip_prefix('-') {
-            Some(template) => match try_expand_env_vars(template) {
+            Some(template) => match try_expand_env_vars_checked(template)
+                .with_context(|| format!("[{process_name}] failed to expand env var {k}"))?
+            {
                 Some(val) => env.push((k.clone(), val)),
                 None => info!(
                     "[{process_name}] optional env var {k} references an unset variable, omitting"
                 ),
             },
-            None => env.push((k.clone(), expand_env_vars(v))),
+            None => env.push((
+                k.clone(),
+                expand_env_vars_checked(v)
+                    .with_context(|| format!("[{process_name}] failed to expand env var {k}"))?,
+            )),
         }
     }
 
@@ -307,8 +320,16 @@ mod tests {
 
     #[test]
     fn a_stop_during_setup_refuses_the_request() {
+        // Clear both cert env vars so the host environment stays out of the lookup. The lookup then
+        // reads the agent config file through `bounded`, which the forced stop refuses. If the
+        // process-wide cache already holds a value, no read happens. Either way the final check
+        // refuses the request.
+        let _env = IpcCertEnv::set(None, None);
         let config = ProcessConfig {
             command: "/bin/true".to_string(),
+            env: [("K".to_string(), "${DD_PM_IPC_CERT_FILE_PATH}".to_string())]
+                .into_iter()
+                .collect(),
             ..Default::default()
         };
 
@@ -319,13 +340,43 @@ mod tests {
             panic!("a stop during setup must refuse the spawn");
         };
         assert!(
-            crate::stop::io_kinds(&err).any(|k| k == std::io::ErrorKind::Interrupted),
+            crate::stop::io_kinds(&err).any(|k| k == ErrorKind::Interrupted),
             "{err:#}"
         );
         assert!(
-            format!("{err:#}").contains("preparing the process"),
+            crate::stop::is_stop_refusal(&err),
+            "expected stop refusal, got: {err:#}"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_optional_environment_file_fails_the_spawn() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = ProcessConfig {
+            environment_file: Some(format!("-{}", dir.path().display())),
+            ..Default::default()
+        };
+        let Err(err) = SpawnRequest::from_config("opt", &config, false) else {
+            panic!("an unreadable optional file must fail the spawn");
+        };
+        assert!(
+            format!("{err:#}").contains("failed to read environment file"),
             "{err:#}"
         );
+    }
+
+    #[test]
+    fn a_stalled_optional_environment_file_fails_the_spawn() {
+        let path = std::path::Path::new("/unused/stalled-env");
+        let _stall = crate::stop::testing::stall(path);
+        let config = ProcessConfig {
+            environment_file: Some(format!("-{}", path.display())),
+            ..Default::default()
+        };
+        let Err(err) = SpawnRequest::from_config("stalled", &config, false) else {
+            panic!("a stalled read must fail the spawn");
+        };
+        assert!(format!("{err:#}").contains("no result within"), "{err:#}");
     }
 
     fn par_config() -> ProcessConfig {
