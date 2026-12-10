@@ -179,12 +179,7 @@ mod startup_stop {
 
     impl BlockedFifo {
         fn new(path: &Path, content: String) -> Self {
-            let status = std::process::Command::new("mkfifo").arg(path).status();
-            assert!(
-                status.is_ok_and(|s| s.success()),
-                "mkfifo {}",
-                path.display()
-            );
+            test_helpers::make_fifo(path);
             let (opened_tx, opened) = channel();
             let (release, release_rx) = channel::<()>();
             let open_path = path.to_owned();
@@ -408,29 +403,28 @@ mod startup_stop {
         );
     }
 
-    /// A SIGTERM during catalog loading starts nothing.
+    /// A config that is a FIFO is refused without waiting for a writer, so it does not hold up the
+    /// valid configs beside it.
     #[test]
-    fn test_cli_daemon_shutdown_during_catalog_load_starts_nothing() {
+    fn test_cli_daemon_fifo_config_does_not_block_startup() {
         let env = TestEnv::new();
-        let content = format!(
-            "command: {}\nauto_start: true\n",
-            test_helpers::true_cmd().0
+        test_helpers::make_fifo(&env.config_dir().join("blocked.yaml"));
+        let env = env.with_config(
+            "ok",
+            &format!(
+                "command: {}\nauto_start: true\n",
+                test_helpers::true_cmd().0
+            ),
         );
-        let mut fifo = BlockedFifo::new(&env.config_dir().join("blocked.yaml"), content);
-        let mut daemon = start_daemon(&env);
-        fifo.wait_opened(&daemon);
+        let daemon = start_daemon(&env);
 
-        let status = stop_during_startup(&mut daemon, &mut fifo);
-        assert_stopped_with(&daemon, status, 0);
+        assert_logged(&daemon, "[ok] spawned");
+        assert_logged(&daemon, "[blocked] skipping config");
+        assert_logged(&daemon, "not a regular file");
         assert_eq!(
             daemon.count_log_matches("[blocked] spawned"),
             0,
-            "a process started after a stop during catalog load"
-        );
-        assert_eq!(
-            daemon.count_log_matches("stop requested before startup"),
-            1,
-            "the pending stop should skip the start pass"
+            "a FIFO config must not start a process"
         );
     }
 }
