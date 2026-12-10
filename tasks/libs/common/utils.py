@@ -454,13 +454,11 @@ def get_build_flags(
 
         if target_platform == "aix":
             env["CGO_CFLAGS"] = env.get("CGO_CFLAGS", "") + " -maix64"
-            env["CGO_LDFLAGS"] = env.get("CGO_LDFLAGS", "") + " -maix64 -Wl,-brtl -Wl,-bbigtoc"
+            env["CGO_LDFLAGS"] = env.get("CGO_LDFLAGS", "") + " -maix64 -Wl,-bbigtoc -Wl,-blibpath:/usr/lib:/lib"
 
             # Go's DWARF-on-AIX support probes the external linker but fails to parse the output of
             # our gcc based cross compiler. -w skips the probe outright
             ldflags += "-w "
-            # Ignore multiple definition errors
-            ldflags += "-extldflags=-Wl,--allow-multiple-definition "
     # Bazel's Go SDK follows the 64-bit kernel, so pin the armhf image's 32-bit userland, with cgo
     elif platform.machine() == "aarch64" and platform.architecture()[0] == "32bit":
         env |= {"CGO_ENABLED": "1", "GOARCH": "arm"}
