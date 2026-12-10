@@ -1190,6 +1190,7 @@
 /test/new-e2e/system-probe/config/vmconfig-security-agent.json  @DataDog/ebpf-platform @DataDog/agent-security
 /test/new-e2e/scenarios/system-probe                            @DataDog/ebpf-platform
 /test/new-e2e/tests/anomalydetection                            @DataDog/agent-anomaly-detection
+/test/new-e2e/tests/aix                                      @DataDog/agent-runtimes
 /test/new-e2e/tests/agent-platform                              @DataDog/agent-devx
 /test/new-e2e/tests/agent-platform/common/agent_integration.go  @DataDog/agent-integrations
 /test/new-e2e/tests/agent-platform/tests/macos*                 @DataDog/windows-products
