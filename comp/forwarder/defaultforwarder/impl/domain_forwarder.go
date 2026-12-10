@@ -55,6 +55,7 @@ type domainForwarder struct {
 	blockedList             *blockedEndpoints
 	pointCountTelemetry     *retry.PointCountTelemetry
 	stopDrops               *stopDropCounter
+	inflight                *atomic.Int64 // transactions being processed by the workers
 }
 
 func newDomainForwarder(
@@ -83,6 +84,7 @@ func newDomainForwarder(
 		internalState:           Stopped,
 		blockedList:             newBlockedEndpoints(config, log),
 		pointCountTelemetry:     pointCountTelemetry,
+		inflight:                atomic.NewInt64(0),
 		Client:                  NewSharedConnection(log, isLocal, concurrency, config, transport),
 	}
 }
@@ -224,6 +226,7 @@ func (f *domainForwarder) Start() error {
 	for i := 0; i < f.concurrency.numWorkers(); i++ {
 		w := NewWorker(f.config, f.log, f.secrets, f.highPrio, f.lowPrio, f.requeuedTransaction, f.blockedList, f.pointCountTelemetry, f.Client, f.concurrency)
 		w.stopDrops = f.stopDrops
+		w.inflight = f.inflight
 		w.Start()
 		f.workers = append(f.workers, w)
 	}
@@ -336,13 +339,13 @@ func (f *domainForwarder) Stop(purgeHighPrio bool) {
 	f.internalState = Stopped
 }
 
-// pendingCount returns the number of transactions queued and not yet sent or
-// persisted. It does not block, so it is safe to call while Stop runs.
+// pendingCount returns the number of transactions in flight or queued and not
+// yet sent or persisted. It does not block, so it is safe to call while Stop runs.
 func (f *domainForwarder) pendingCount() int {
 	// Read the retry queue first: a transaction moving from a channel to the
 	// retry queue is then missed rather than counted twice.
 	count := f.retryQueue.GetTransactionCountNonBlocking()
-	return count + len(f.highPrio) + len(f.lowPrio) + len(f.requeuedTransaction)
+	return count + len(f.highPrio) + len(f.lowPrio) + len(f.requeuedTransaction) + int(f.inflight.Load())
 }
 
 func (f *domainForwarder) State() uint32 {

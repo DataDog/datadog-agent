@@ -472,7 +472,7 @@ func (f *DefaultForwarder) Stop() {
 	start := time.Now()
 	timedOut := false
 	if f.stopDrops != nil {
-		f.stopDrops.reset()
+		f.stopDrops.start()
 	}
 
 	purgeTimeout := f.config.GetDuration("forwarder_stop_timeout") * time.Second

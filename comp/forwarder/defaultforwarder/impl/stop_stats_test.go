@@ -8,7 +8,6 @@
 package defaultforwarderimpl
 
 import (
-	"context"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -190,7 +189,8 @@ func TestDefaultForwarderStopTimeoutRecordsSingleSnapshot(t *testing.T) {
 
 		f.Stop()
 
-		want := stopStats{TimedOut: true, Dropped: []stopDrop{{Endpoint: "unknown", Reason: dropReasonStopTimeout, Count: 3}}}
+		// The in-flight transaction plus the 3 queued ones.
+		want := stopStats{TimedOut: true, Dropped: []stopDrop{{Endpoint: "unknown", Reason: dropReasonStopTimeout, Count: 4}}}
 		path := filepath.Join(runPath, stopStatsFileName)
 		got := readStopStatsFile(t, path)
 		assert.Equal(t, 1.0, got.DurationSeconds, "stops at the timeout")
@@ -259,7 +259,7 @@ func TestDefaultForwarderStopTimeoutDuringSlowFlush(t *testing.T) {
 	})
 }
 
-func TestWorkerRequeueDropCountedWhenCancelled(t *testing.T) {
+func TestWorkerRequeueDropCountedWhileStopping(t *testing.T) {
 	requeue := make(chan transaction.Transaction, 1)
 	requeue <- newTestTransaction()
 	mockConfig := mock.New(t)
@@ -270,12 +270,11 @@ func TestWorkerRequeueDropCountedWhenCancelled(t *testing.T) {
 		NewSharedConnection(log, false, concurrency, mockConfig, nil), concurrency)
 	w.stopDrops = newStopDropCounter()
 
-	w.requeue(context.Background(), newTestHTTPTransaction("http://test", 1))
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	w.requeue(ctx, newTestHTTPTransaction("http://test", 1))
+	w.requeue(newTestHTTPTransaction("http://test", 1)) // not stopping: not counted
+	w.stopDrops.start()
+	w.requeue(newTestHTTPTransaction("http://test", 1))
 
-	assert.Equal(t, []stopDrop{{Endpoint: "test-endpoint", Reason: dropReasonCancelledInflight, Count: 1}}, w.stopDrops.seal())
+	assert.Equal(t, []stopDrop{{Endpoint: "test-endpoint", Reason: dropReasonRetryQueueNotPersisted, Count: 1}}, w.stopDrops.seal())
 }
 
 func TestDefaultForwarderStopStatsRoundTrip(t *testing.T) {

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 )
 
 const (
@@ -105,6 +106,7 @@ type stopDropCounter struct {
 	// final flush, since the flush empties the queue before its disk I/O ends.
 	flushing map[string]int
 	sealed   bool
+	stopping atomic.Bool // set for the duration of a Stop
 }
 
 func newStopDropCounter() *stopDropCounter {
@@ -180,6 +182,16 @@ func (c *stopDropCounter) sealOnTimeout(dfs map[string]*domainForwarder) {
 	}
 	c.addLocked("unknown", dropReasonStopTimeout, count)
 	c.sealed = true
+}
+
+// start clears the counts of a previous Stop and marks the forwarder as stopping.
+func (c *stopDropCounter) start() {
+	c.reset()
+	c.stopping.Store(true)
+}
+
+func (c *stopDropCounter) isStopping() bool {
+	return c != nil && c.stopping.Load()
 }
 
 func (c *stopDropCounter) reset() {

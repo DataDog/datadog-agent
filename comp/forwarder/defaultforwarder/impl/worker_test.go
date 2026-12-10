@@ -8,7 +8,6 @@
 package defaultforwarderimpl
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -509,7 +508,7 @@ func TestWorkerRequeueDropsTracksPointsDropped(t *testing.T) {
 	dropped := newTestTransaction()
 	dropped.pointCount = 7
 
-	w.requeue(context.Background(), dropped)
+	w.requeue(dropped)
 
 	assert.Equal(t, int64(7), sender.dropped.Load(), "points.dropped must reflect points lost when RequeueChan is full")
 	assert.Equal(t, int64(0), sender.count.Load(), "no points were successfully sent")
