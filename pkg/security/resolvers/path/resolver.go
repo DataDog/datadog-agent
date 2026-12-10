@@ -88,7 +88,7 @@ func (r *Resolver) ResolveFullFilePath(e *model.FileFields, pidCtx *model.PIDCon
 	mountPath, source, origin, err := r.mountResolver.ResolveMountPath(e.MountID, pidCtx.Pid)
 	if err != nil {
 		if _, mountErr := r.mountResolver.IsMountIDValid(e.MountID); errors.Is(mountErr, mount.ErrMountKernelID) {
-			return pathStr, "", origin, source, &ErrPathResolutionNotCritical{Err: fmt.Errorf("mount path resolution failed for dentry %q (mount_id=%d, pid=%d, mount_check=%w): %w", pathStr, e.MountID, pidCtx.Pid, mountErr, err)}
+			return pathStr, "", source, origin, &ErrPathResolutionNotCritical{Err: fmt.Errorf("mount path resolution failed for dentry %q (mount_id=%d, pid=%d, mount_check=%w): %w", pathStr, e.MountID, pidCtx.Pid, mountErr, err)}
 		}
 		return pathStr, "", source, origin, &ErrPathResolution{Err: fmt.Errorf("mount path resolution failed for dentry %q (mount_id=%d, pid=%d): %w", pathStr, e.MountID, pidCtx.Pid, err)}
 	}
@@ -101,10 +101,34 @@ func (r *Resolver) ResolveFullFilePath(e *model.FileFields, pidCtx *model.PIDCon
 		return pathStr, "", source, origin, &ErrPathResolution{Err: fmt.Errorf("mount root resolution failed for dentry %q on mount %q (mount_id=%d, pid=%d): %w", pathStr, mountPath, e.MountID, pidCtx.Pid, err)}
 	}
 
-	// This aims to handle bind mounts
-	if rootPath != "/" {
-		pathStr = strings.TrimPrefix(pathStr, rootPath)
+	staleReason := r.staleMountReason(e, pidCtx.Pid, pathStr, rootPath)
+	if staleReason != "" && r.dentryResolver != nil && !e.HasHardLinks() {
+		r.dentryResolver.DelCacheEntriesForMountID(e.MountID)
+		if freshPath, dentryErr := r.dentryResolver.Resolve(e.PathKey, true, fileCaller(e)); dentryErr == nil && len(freshPath) > 0 {
+			pathStr = freshPath
+			staleReason = r.staleMountReason(e, pidCtx.Pid, pathStr, rootPath)
+		}
 	}
+	if staleReason != "" {
+		if recorder, ok := r.mountResolver.(interface{ RecordStaleEviction(string) }); ok {
+			recorder.RecordStaleEviction(staleReason)
+		}
+		_ = r.mountResolver.Delete(e.MountID, 0)
+		mountPath, source, origin, err = r.mountResolver.ResolveMountPath(e.MountID, pidCtx.Pid)
+		if err != nil {
+			return pathStr, "", source, origin, &ErrPathResolution{Err: fmt.Errorf("mount path re-resolution failed for dentry %q (mount_id=%d, pid=%d): %w", pathStr, e.MountID, pidCtx.Pid, err)}
+		}
+		rootPath, source, origin, err = r.mountResolver.ResolveMountRoot(e.MountID, pidCtx.Pid)
+		if err != nil {
+			return pathStr, "", source, origin, &ErrPathResolution{Err: fmt.Errorf("mount root re-resolution failed for dentry %q on mount %q (mount_id=%d, pid=%d): %w", pathStr, mountPath, e.MountID, pidCtx.Pid, err)}
+		}
+		if r.isStaleMount(e, pidCtx.Pid, pathStr, rootPath) {
+			return pathStr, "", source, origin, &ErrPathResolution{Err: fmt.Errorf("dentry %q is inconsistent with mount %q (root=%q, mount_id=%d, pid=%d)", pathStr, mountPath, rootPath, e.MountID, pidCtx.Pid)}
+		}
+	}
+
+	// This aims to handle bind mounts
+	pathStr = trimMountRoot(pathStr, rootPath)
 
 	if mountPath != "/" {
 		if pathStr != "/" {
@@ -115,6 +139,38 @@ func (r *Resolver) ResolveFullFilePath(e *model.FileFields, pidCtx *model.PIDCon
 	}
 
 	return pathStr, mountPath, source, origin, nil
+}
+
+func (r *Resolver) staleMountReason(e *model.FileFields, pid uint32, pathStr, rootPath string) string {
+	if !isPathConsistentWithMountRoot(pathStr, rootPath) {
+		return mount.StaleMountReasonRootMismatch
+	}
+	if e.IsInUpperLayer() || e.InUpperLayer {
+		if mnt, _, _, mntErr := r.mountResolver.ResolveMount(e.MountID, pid); mntErr == nil && mnt != nil && mnt.FSType != "" && mnt.FSType != "overlay" {
+			return mount.StaleMountReasonUpperLayerMismatch
+		}
+	}
+	return ""
+}
+
+func (r *Resolver) isStaleMount(e *model.FileFields, pid uint32, pathStr, rootPath string) bool {
+	return r.staleMountReason(e, pid, pathStr, rootPath) != ""
+}
+
+func isPathConsistentWithMountRoot(pathStr, rootPath string) bool {
+	return mount.IsPathConsistentWithMountRoot(pathStr, rootPath)
+}
+
+func trimMountRoot(pathStr, rootPath string) string {
+	if rootPath != "/" && rootPath != "" {
+		if pathStr == rootPath {
+			return "/"
+		}
+		if after, ok := strings.CutPrefix(pathStr, rootPath+"/"); ok {
+			return "/" + after
+		}
+	}
+	return pathStr
 }
 
 // SetMountRoot set the mount point information
