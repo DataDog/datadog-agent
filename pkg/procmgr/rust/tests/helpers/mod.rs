@@ -700,7 +700,7 @@ pub struct DaemonHandle {
     stderr_reader: Option<std::thread::JoinHandle<()>>,
     /// Directory `DD_CONF_DIR` and `DD_FLEET_POLICIES_DIR` point at, empty but for the
     /// daemon's own log file, kept for the life of the daemon.
-    isolated_dir: tempfile::TempDir,
+    _isolated_dir: tempfile::TempDir,
 }
 
 impl DaemonHandle {
@@ -776,12 +776,14 @@ impl DaemonHandle {
             log_lines,
             stdout_reader: Some(stdout_reader),
             stderr_reader: Some(stderr_reader),
-            isolated_dir,
+            _isolated_dir: isolated_dir,
         }
     }
 
+    /// The daemon's own log file on Linux and macOS. Windows ignores `DD_PM_LOG_FILE`.
+    #[cfg(not(windows))]
     pub fn isolated_log_file(&self) -> std::path::PathBuf {
-        self.isolated_dir.path().join("dd-procmgr.log")
+        self._isolated_dir.path().join("dd-procmgr.log")
     }
 
     pub fn pid(&self) -> u32 {
@@ -831,6 +833,7 @@ impl DaemonHandle {
     }
 
     /// Wait until `path` contains `pattern`, or `DEFAULT_TIMEOUT`.
+    #[cfg(target_os = "linux")]
     pub fn wait_for_file_containing(&self, path: &Path, pattern: &str) -> Option<String> {
         let deadline = Instant::now() + DEFAULT_TIMEOUT;
         loop {
