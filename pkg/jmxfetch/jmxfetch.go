@@ -15,12 +15,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
-	"unicode"
 
 	"go.yaml.in/yaml/v3"
 
@@ -291,17 +289,6 @@ func (j *JMXFetch) Start(manage bool) error {
 
 	subprocessArgs = append(subprocessArgs, strings.Fields(javaOptions)...)
 
-	// An argv filter would override one the operator set in JAVA_TOOL_OPTIONS or JDK_JAVA_OPTIONS.
-	javaToolOptions := pkgconfigsetup.Datadog().GetString("jmx_java_tool_options")
-	effectiveToolOptions := javaToolOptions
-	if effectiveToolOptions == "" {
-		effectiveToolOptions = os.Getenv("JAVA_TOOL_OPTIONS")
-	}
-	if !setsSerialFilter(javaOptions, true) && !setsSerialFilter(effectiveToolOptions, false) &&
-		!setsSerialFilter(os.Getenv("JDK_JAVA_OPTIONS"), true) {
-		subprocessArgs = append(subprocessArgs, serialFilterOption)
-	}
-
 	jmxLogLevel, ok := jmxLogLevelMap[strings.ToLower(j.LogLevel)]
 	if !ok {
 		jmxLogLevel = "INFO"
@@ -369,10 +356,13 @@ func (j *JMXFetch) Start(manage bool) error {
 		"SESSION_TOKEN="+j.ipcComp.GetAuthToken(),
 	)
 
-	// append JAVA_TOOL_OPTIONS to cmd Env
-	if len(javaToolOptions) > 0 {
-		j.cmd.Env = append(j.cmd.Env, "JAVA_TOOL_OPTIONS="+javaToolOptions)
+	// The JVM applies JAVA_TOOL_OPTIONS before its command line and the last -D wins, so a jdk.serialFilter the
+	// operator sets anywhere replaces the default.
+	javaToolOptions := pkgconfigsetup.Datadog().GetString("jmx_java_tool_options")
+	if javaToolOptions == "" {
+		javaToolOptions = os.Getenv("JAVA_TOOL_OPTIONS")
 	}
+	j.cmd.Env = append(j.cmd.Env, "JAVA_TOOL_OPTIONS="+strings.TrimSpace(serialFilterOption+" "+javaToolOptions))
 
 	// forward the standard output to the Agent logger
 	stdout, err := j.cmd.StdoutPipe()
@@ -400,6 +390,11 @@ func (j *JMXFetch) Start(manage bool) error {
 	scan:
 		in := bufio.NewScanner(stderr)
 		for in.Scan() {
+			// The JVM reports JAVA_TOOL_OPTIONS on stderr at every start; Output may be JSON on stdout.
+			if strings.HasPrefix(in.Text(), "Picked up JAVA_TOOL_OPTIONS:") {
+				j.logger.JMXInfo(in.Text())
+				continue
+			}
 			_ = j.logger.JMXError(in.Text())
 		}
 		if errors.Is(in.Err(), bufio.ErrTooLong) {
@@ -421,48 +416,6 @@ func (j *JMXFetch) Start(manage bool) error {
 	}
 
 	return err
-}
-
-// setsSerialFilter reports whether JVM options set jdk.serialFilter. With argFiles, @path options are read as
-// argument files, which the java launcher expands in argv and JDK_JAVA_OPTIONS but not in JAVA_TOOL_OPTIONS.
-func setsSerialFilter(options string, argFiles bool) bool {
-	for _, opt := range jvmFields(options) {
-		if path, ok := strings.CutPrefix(opt, "@"); ok && argFiles {
-			content, err := os.ReadFile(path)
-			if err == nil && slices.ContainsFunc(strings.Split(string(content), "\n"), func(line string) bool {
-				line, _, _ = strings.Cut(line, "#")
-				return setsSerialFilter(line, false)
-			}) {
-				return true
-			}
-		} else if strings.HasPrefix(opt, "-Djdk.serialFilter=") {
-			return true
-		}
-	}
-	return false
-}
-
-// jvmFields splits options as the JVM reads environment variables and argument files: quotes group and are dropped.
-func jvmFields(options string) []string {
-	var fields []string
-	var field strings.Builder
-	var quote rune
-	for _, r := range options + " " {
-		switch {
-		case r == quote:
-			quote = 0
-		case quote == 0 && (r == '"' || r == '\''):
-			quote = r
-		case quote == 0 && unicode.IsSpace(r):
-			if field.Len() > 0 {
-				fields = append(fields, field.String())
-				field.Reset()
-			}
-		default:
-			field.WriteRune(r)
-		}
-	}
-	return fields
 }
 
 // Wait waits for the end of the JMXFetch process and returns the error code
