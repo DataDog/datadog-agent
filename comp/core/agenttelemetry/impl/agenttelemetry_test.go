@@ -2924,9 +2924,11 @@ func TestDefaultProfilesExportForwarderStopMetrics(t *testing.T) {
 	config := getCommonYAMLConfig(true, "")
 	tel := makeTelMock(t)
 	dropped := tel.NewCounter("transactions", "dropped_on_stop", []string{"endpoint", "reason"}, "")
-	dropped.Add(3, "series_v2", "stop_timeout")
+	dropped.Add(3, "series_v2", "retry_queue_not_persisted")
 	duration := tel.NewGauge("transactions", "stop_duration_seconds", []string{"timed_out"}, "")
 	duration.Set(2.5, "true")
+	pending := tel.NewGauge("transactions", "stop_timeout_pending", nil, "")
+	pending.Set(5)
 
 	sender := &senderMock{}
 	runner := newRunnerMock()
@@ -2941,15 +2943,19 @@ func TestDefaultProfilesExportForwarderStopMetrics(t *testing.T) {
 		require.Len(t, payload.metrics, 1, payload.name)
 		got[payload.name] = payload.metrics[0]
 	}
-	require.Len(t, got, 2)
+	require.Len(t, got, 3)
 
 	require.Contains(t, got, "transactions.dropped_on_stop")
 	assert.Equal(t, 3.0, got["transactions.dropped_on_stop"].GetCounter().GetValue())
-	assert.Equal(t, map[string]string{"endpoint": "series_v2", "reason": "stop_timeout", "emitter": "agent"}, metricLabels(got["transactions.dropped_on_stop"]))
+	assert.Equal(t, map[string]string{"endpoint": "series_v2", "reason": "retry_queue_not_persisted", "emitter": "agent"}, metricLabels(got["transactions.dropped_on_stop"]))
 
 	require.Contains(t, got, "transactions.stop_duration_seconds")
 	assert.Equal(t, 2.5, got["transactions.stop_duration_seconds"].GetGauge().GetValue())
 	assert.Equal(t, map[string]string{"timed_out": "true", "emitter": "agent"}, metricLabels(got["transactions.stop_duration_seconds"]))
+
+	require.Contains(t, got, "transactions.stop_timeout_pending")
+	assert.Equal(t, 5.0, got["transactions.stop_timeout_pending"].GetGauge().GetValue())
+	assert.Equal(t, map[string]string{"emitter": "agent"}, metricLabels(got["transactions.stop_timeout_pending"]))
 }
 
 // GPU telemetry is registered with nested subsystems (e.g. "gpu__collectors"), whose

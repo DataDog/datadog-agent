@@ -471,6 +471,7 @@ func (f *DefaultForwarder) Stop() {
 
 	start := time.Now()
 	timedOut := false
+	timeoutPending := 0
 	if f.stopDrops != nil {
 		f.stopDrops.start()
 	}
@@ -496,10 +497,10 @@ func (f *DefaultForwarder) Stop() {
 		select {
 		case <-donePurging:
 		case <-time.After(purgeTimeout):
-			// On timeout, transactions still queued for purge are dropped.
+			// On timeout, transactions still queued for purge may be dropped.
 			f.log.Warnf("Timeout emptying new transactions before stopping the forwarder %v", purgeTimeout)
 			timedOut = true
-			f.stopDrops.sealOnTimeout(f.domainForwarders)
+			timeoutPending = f.stopDrops.sealOnTimeout(f.domainForwarders)
 		}
 	} else {
 		for _, df := range f.domainForwarders {
@@ -515,6 +516,7 @@ func (f *DefaultForwarder) Stop() {
 		s := stopStats{
 			DurationSeconds: time.Since(start).Seconds(),
 			TimedOut:        timedOut,
+			TimeoutPending:  timeoutPending,
 			Dropped:         f.stopDrops.seal(),
 		}
 		if err := writeStopStats(f.stopStatsPath, s); err != nil {

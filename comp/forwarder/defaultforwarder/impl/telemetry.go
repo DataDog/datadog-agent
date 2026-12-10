@@ -48,6 +48,8 @@ var (
 		[]string{"endpoint", "reason"}, "Transactions dropped while the forwarder was stopping")
 	tlmStopDuration = telemetryimpl.GetCompatComponent().NewGauge("transactions", "stop_duration_seconds",
 		[]string{"timed_out"}, "Time the forwarder took to stop")
+	tlmStopTimeoutPending = telemetryimpl.GetCompatComponent().NewGauge("transactions", "stop_timeout_pending",
+		nil, "Transactions queued or in flight when the forwarder stop timeout fired; some may still be sent or persisted before exit")
 )
 
 func init() {

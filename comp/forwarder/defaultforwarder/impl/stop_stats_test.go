@@ -189,8 +189,8 @@ func TestDefaultForwarderStopTimeoutRecordsSingleSnapshot(t *testing.T) {
 
 		f.Stop()
 
-		// The in-flight transaction plus the 3 queued ones.
-		want := stopStats{TimedOut: true, Dropped: []stopDrop{{Endpoint: "unknown", Reason: dropReasonStopTimeout, Count: 4}}}
+		// The in-flight transaction plus the 3 queued ones are pending, not dropped.
+		want := stopStats{TimedOut: true, TimeoutPending: 4}
 		path := filepath.Join(runPath, stopStatsFileName)
 		got := readStopStatsFile(t, path)
 		assert.Equal(t, 1.0, got.DurationSeconds, "stops at the timeout")
@@ -202,7 +202,7 @@ func TestDefaultForwarderStopTimeoutRecordsSingleSnapshot(t *testing.T) {
 		close(blocking.release)
 		synctest.Wait()
 		require.Equal(t, Stopped, df.State())
-		assert.Equal(t, want.Dropped, f.stopDrops.seal())
+		assert.Empty(t, f.stopDrops.seal())
 	})
 }
 
@@ -250,12 +250,13 @@ func TestDefaultForwarderStopTimeoutDuringSlowFlush(t *testing.T) {
 		assert.Equal(t, time.Second, elapsed)
 		got := readStopStatsFile(t, filepath.Join(runPath, stopStatsFileName))
 		assert.True(t, got.TimedOut)
-		assert.Equal(t, []stopDrop{{Endpoint: "unknown", Reason: dropReasonStopTimeout, Count: 3}}, got.Dropped)
+		assert.Equal(t, 3, got.TimeoutPending, "includes the domain being flushed")
+		assert.Empty(t, got.Dropped)
 
 		close(storage.release)
 		synctest.Wait()
 		require.Equal(t, Stopped, df.State())
-		assert.Equal(t, got.Dropped, f.stopDrops.seal())
+		assert.Empty(t, f.stopDrops.seal())
 	})
 }
 
@@ -290,14 +291,15 @@ func TestDefaultForwarderStopStatsRoundTrip(t *testing.T) {
 	assert.False(t, s.TimedOut)
 	assert.Empty(t, s.Dropped)
 
-	saved := stopStats{DurationSeconds: 2.5, TimedOut: true, Dropped: []stopDrop{{Endpoint: "series_v2", Reason: dropReasonStopTimeout, Count: 4}}}
+	saved := stopStats{DurationSeconds: 2.5, TimedOut: true, TimeoutPending: 7, Dropped: []stopDrop{{Endpoint: "series_v2", Reason: dropReasonRetryQueueNotPersisted, Count: 4}}}
 	require.NoError(t, writeStopStats(path, saved))
-	before := tlmTxDroppedOnStop.WithValues("series_v2", dropReasonStopTimeout).Get()
+	before := tlmTxDroppedOnStop.WithValues("series_v2", dropReasonRetryQueueNotPersisted).Get()
 
 	newStopStatsTestForwarder(t, mockConfig, true)
 
-	assert.Equal(t, before+4, tlmTxDroppedOnStop.WithValues("series_v2", dropReasonStopTimeout).Get())
+	assert.Equal(t, before+4, tlmTxDroppedOnStop.WithValues("series_v2", dropReasonRetryQueueNotPersisted).Get())
 	assert.Equal(t, 2.5, tlmStopDuration.WithValues("true").Get())
+	assert.Equal(t, 7.0, tlmStopTimeoutPending.WithValues().Get())
 	assert.NoFileExists(t, path)
 }
 

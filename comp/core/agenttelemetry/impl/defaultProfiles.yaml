@@ -388,6 +388,7 @@ profiles:
       - name: transactions.stop_duration_seconds
         preserve_tags:
           - timed_out
+      - name: transactions.stop_timeout_pending
   schedule:
     start_after: 30
     iterations: 1

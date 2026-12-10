@@ -19,7 +19,6 @@ const (
 
 	dropReasonCancelledInflight      = "cancelled_inflight"
 	dropReasonRetryQueueNotPersisted = "retry_queue_not_persisted"
-	dropReasonStopTimeout            = "stop_timeout"
 )
 
 type stopDrop struct {
@@ -32,11 +31,15 @@ type stopDrop struct {
 type stopStats struct {
 	DurationSeconds float64    `json:"duration_seconds"`
 	TimedOut        bool       `json:"timed_out"`
+	TimeoutPending  int        `json:"timeout_pending,omitempty"`
 	Dropped         []stopDrop `json:"dropped,omitempty"`
 }
 
 func (s stopStats) report() {
 	tlmStopDuration.Set(s.DurationSeconds, strconv.FormatBool(s.TimedOut))
+	if s.TimeoutPending > 0 {
+		tlmStopTimeoutPending.Set(float64(s.TimeoutPending))
+	}
 	for _, d := range s.Dropped {
 		tlmTxDroppedOnStop.Add(float64(d.Count), d.Endpoint, d.Reason)
 	}
@@ -156,13 +159,14 @@ func (c *stopDropCounter) domainStopped(domain string, notPersisted map[string]i
 	c.stoppedDomains[domain] = struct{}{}
 }
 
-// sealOnTimeout counts the transactions pending at the timeout in the domain
-// forwarders that have not stopped as one stop_timeout drop, then seals. The
-// count is an estimate: the domain forwarders keep running and may still send
-// or persist some of them. It never waits for a retry queue lock.
-func (c *stopDropCounter) sealOnTimeout(dfs map[string]*domainForwarder) {
+// sealOnTimeout seals the counter and returns an estimate of the transactions
+// queued or in flight in the domain forwarders that have not stopped. They are
+// not counted as dropped: the domain forwarders keep running and may still send
+// or persist some of them before exit, but what they drop from now on is not
+// counted. It never waits for a retry queue lock.
+func (c *stopDropCounter) sealOnTimeout(dfs map[string]*domainForwarder) int {
 	if c == nil {
-		return
+		return 0
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -180,8 +184,8 @@ func (c *stopDropCounter) sealOnTimeout(dfs map[string]*domainForwarder) {
 			count += df.pendingCount()
 		}
 	}
-	c.addLocked("unknown", dropReasonStopTimeout, count)
 	c.sealed = true
+	return count
 }
 
 // start clears the counts of a previous Stop and marks the forwarder as stopping.
