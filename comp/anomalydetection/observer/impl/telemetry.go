@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	severityeventsdef "github.com/DataDog/datadog-agent/comp/anomalydetection/severityevents/def"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 )
@@ -149,6 +150,7 @@ type observerTelemetry struct {
 
 	filteredLogsBatch         *batchedSimpleCounter
 	inputRateLimiterDropBatch *batchedTaggedCounter[rateLimiterDropKey]
+	metricsAcceptedBatch      pendingAcceptedMetrics
 	logsAcceptedBatch         *batchedTaggedCounter[string]
 	logsAcceptedBytesBatch    *batchedTaggedCounter[string]
 	filteredMetricsBatch      *batchedTaggedCounter[string]
@@ -175,6 +177,65 @@ type paddedAtomicInt64 struct {
 type rateLimiterDropKey struct {
 	source   string
 	priority string
+}
+
+// pendingAcceptedMetrics accumulates accepted metric counts per source on the run() goroutine.
+type pendingAcceptedMetrics struct {
+	tel       *observerTelemetry
+	dogstatsd uint64
+	check     uint64
+	agent     uint64
+	other     map[string]uint64
+}
+
+func (p *pendingAcceptedMetrics) add(source string) {
+	switch source {
+	case "dogstatsd":
+		p.dogstatsd++
+	case "check":
+		p.check++
+	case observerdef.AgentNamespace:
+		p.agent++
+	default:
+		if p.other == nil {
+			p.other = make(map[string]uint64)
+		}
+		p.other[source]++
+	}
+}
+
+func (p *pendingAcceptedMetrics) Flush() {
+	p.flush(p.tel)
+}
+
+func (p *pendingAcceptedMetrics) flush(tel *observerTelemetry) {
+	if tel == nil {
+		p.dogstatsd = 0
+		p.check = 0
+		p.agent = 0
+		clear(p.other)
+		return
+	}
+	if p.dogstatsd != 0 {
+		tel.recordMetricsAccepted("dogstatsd", p.dogstatsd)
+		p.dogstatsd = 0
+	}
+	if p.check != 0 {
+		tel.recordMetricsAccepted("check", p.check)
+		p.check = 0
+	}
+	if p.agent != 0 {
+		tel.recordMetricsAccepted(observerdef.AgentNamespace, p.agent)
+		p.agent = 0
+	}
+	if len(p.other) > 0 {
+		for source, count := range p.other {
+			if count != 0 {
+				tel.recordMetricsAccepted(source, count)
+			}
+		}
+		clear(p.other)
+	}
 }
 
 func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry {
@@ -375,6 +436,8 @@ func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry 
 		tel.logMetricsPatternCountEnabled.Load,
 		func() float64 { return float64(tel.logMetricsPatternCountVal.Load()) },
 	)
+	tel.metricsAcceptedBatch.tel = tel
+	batch.Register(&tel.metricsAcceptedBatch)
 
 	return tel
 }
@@ -444,7 +507,7 @@ func (t *observerTelemetry) recordLogAcceptedDirect(source string, sizeBytes int
 }
 
 func (t *observerTelemetry) recordMetricAccepted(source string) {
-	t.recordObservationAccepted("metrics", source)
+	t.metricsAcceptedBatch.add(source)
 }
 
 func (t *observerTelemetry) recordMetricAcceptedDirect(source string) {

@@ -619,12 +619,12 @@ func BenchmarkServiceAllowlist_ObserveMetric(b *testing.B) {
 func BenchmarkAcceptedMetricTelemetry(b *testing.B) {
 	b.Run("direct_inc", func(b *testing.B) {
 		tel := newObserverTelemetry(telemetryimpl.NewMock(b))
-		tel.recordMetricAccepted("dogstatsd")
+		tel.recordMetricAcceptedDirect("dogstatsd")
 
 		b.ReportAllocs()
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			tel.recordMetricAccepted("dogstatsd")
+			tel.recordMetricAcceptedDirect("dogstatsd")
 		}
 	})
 

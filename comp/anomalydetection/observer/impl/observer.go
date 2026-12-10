@@ -853,65 +853,10 @@ type observerImpl struct {
 	replayMu sync.Mutex
 }
 
-// pendingAcceptedMetrics accumulates accepted metric counts per source on the run() goroutine.
-type pendingAcceptedMetrics struct {
-	dogstatsd uint64
-	check     uint64
-	agent     uint64
-	other     map[string]uint64
-}
-
-func (p *pendingAcceptedMetrics) add(source string) {
-	switch source {
-	case "dogstatsd":
-		p.dogstatsd++
-	case "check":
-		p.check++
-	case observerdef.AgentNamespace:
-		p.agent++
-	default:
-		if p.other == nil {
-			p.other = make(map[string]uint64)
-		}
-		p.other[source]++
-	}
-}
-
-func (p *pendingAcceptedMetrics) flush(tel *observerTelemetry) {
-	if tel == nil {
-		p.dogstatsd = 0
-		p.check = 0
-		p.agent = 0
-		clear(p.other)
-		return
-	}
-	if p.dogstatsd != 0 {
-		tel.recordMetricsAccepted("dogstatsd", p.dogstatsd)
-		p.dogstatsd = 0
-	}
-	if p.check != 0 {
-		tel.recordMetricsAccepted("check", p.check)
-		p.check = 0
-	}
-	if p.agent != 0 {
-		tel.recordMetricsAccepted(observerdef.AgentNamespace, p.agent)
-		p.agent = 0
-	}
-	if len(p.other) > 0 {
-		for source, count := range p.other {
-			if count != 0 {
-				tel.recordMetricsAccepted(source, count)
-			}
-		}
-		clear(p.other)
-	}
-}
-
 // run is the main dispatch loop, processing all observations sequentially.
 func (o *observerImpl) run() {
 	// One generator per dispatch goroutine; its scratch space is not thread-safe.
 	keyGenerator := NewSliceKeyGenerator()
-	var acceptedMetrics pendingAcceptedMetrics
 	// Keep one engine writer while independently buffering each telemetry kind.
 	// Nil out closed queues so the other queue can finish draining.
 	metricsCh, logsCh := o.metricsCh, o.logsCh
@@ -936,7 +881,6 @@ func (o *observerImpl) run() {
 				continue
 			}
 		case <-ticker.C:
-			acceptedMetrics.flush(o.telemetry)
 			o.telemetry.flush()
 			o.replayMu.Lock()
 			o.telemetry.flushEngine()
@@ -948,7 +892,6 @@ func (o *observerImpl) run() {
 			continue
 		}
 		if obs.flush != nil {
-			acceptedMetrics.flush(o.telemetry)
 			o.telemetry.flush()
 			o.replayMu.Lock()
 			o.telemetry.flushEngine()
@@ -968,7 +911,7 @@ func (o *observerImpl) run() {
 			obs.source = decision.source
 			metric = decision.metric
 			if o.telemetry != nil {
-				acceptedMetrics.add(decision.source)
+				o.telemetry.recordMetricAccepted(decision.source)
 			}
 		}
 
@@ -1027,7 +970,6 @@ func (o *observerImpl) run() {
 		}
 		o.replayMu.Unlock()
 	}
-	acceptedMetrics.flush(o.telemetry)
 	o.telemetry.flush()
 	o.replayMu.Lock()
 	o.telemetry.flushEngine()
