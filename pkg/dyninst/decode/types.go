@@ -2566,7 +2566,7 @@ func (s *goSubroutineType) encodeValueFields(
 	_ *jsontext.Encoder,
 	_ []byte,
 ) error {
-	// The function's signature is all we capture; omitting its contents is expected.
+	// The function's signature is all we capture
 	return nil
 }
 
