@@ -1,9 +1,37 @@
 """Emit cryptography's CFFI _openssl.c file hermetically using build_openssl.py."""
 
+import importlib.util
 import os
 import pathlib
 import runpy
+import shutil
 import sys
+import tempfile
+
+_WIN_SAFE_PATH_LEN = 220
+_WIN_EXTENDED_PREFIX = "\\\\?\\"
+
+
+def _preload_cffi_backend_win32(temp_dir: str) -> None:
+    """Load _cffi_backend from a path under Windows MAX_PATH before importing cffi."""
+    spec = importlib.util.find_spec("_cffi_backend")
+    if spec is None or not spec.origin:
+        return
+
+    abs_origin = os.path.abspath(spec.origin)
+    extended_origin = abs_origin if abs_origin.startswith(_WIN_EXTENDED_PREFIX) else _WIN_EXTENDED_PREFIX + abs_origin
+    origin = os.path.realpath(extended_origin).removeprefix(_WIN_EXTENDED_PREFIX)
+    if len(origin) >= _WIN_SAFE_PATH_LEN:
+        dst = os.path.join(temp_dir, os.path.basename(origin))
+        shutil.copy2(extended_origin, dst)
+        origin = dst
+
+    short_spec = importlib.util.spec_from_file_location("_cffi_backend", origin)
+    if short_spec is None or short_spec.loader is None:
+        return
+    module = importlib.util.module_from_spec(short_spec)
+    sys.modules["_cffi_backend"] = module
+    short_spec.loader.exec_module(module)
 
 
 def main() -> None:
@@ -16,7 +44,10 @@ def main() -> None:
 
     os.environ["OUT_DIR"] = str(output_path.parent)
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
-    runpy.run_path(script_path, run_name="__main__")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
+        if sys.platform == "win32":
+            _preload_cffi_backend_win32(temp_dir)
+        runpy.run_path(script_path, run_name="__main__")
 
     generated = output_path.parent / "_openssl.c"
     if not generated.is_file():
