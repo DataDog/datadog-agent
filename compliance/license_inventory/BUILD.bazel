@@ -1,0 +1,62 @@
+load("@rules_python//python:py_binary.bzl", "py_binary")
+load("@rules_python//python:py_library.bzl", "py_library")
+load("@rules_python//python:py_test.bzl", "py_test")
+
+# Keep this package free of dependencies on the rest of the repository.
+# It is likely to move to a new repository for broader reuse.
+
+py_library(
+    name = "licenses",
+    srcs = ["licenses.py"],
+)
+
+py_library(
+    name = "cquery_proto",
+    srcs = ["cquery_proto.py"],
+)
+
+py_library(
+    name = "graph",
+    srcs = ["graph.py"],
+    deps = [":cquery_proto"],
+)
+
+py_library(
+    name = "inventory_lib",
+    srcs = ["inventory.py"],
+    deps = [
+        ":graph",
+        ":licenses",
+    ],
+)
+
+py_binary(
+    name = "license_inventory",
+    srcs = ["inventory.py"],
+    main = "inventory.py",
+    deps = [
+        ":graph",
+        ":licenses",
+    ],
+)
+
+py_test(
+    name = "cquery_proto_test",
+    size = "small",
+    srcs = ["cquery_proto_test.py"],
+    deps = [":cquery_proto"],
+)
+
+py_test(
+    name = "licenses_test",
+    size = "small",
+    srcs = ["licenses_test.py"],
+    deps = [":licenses"],
+)
+
+py_test(
+    name = "inventory_test",
+    size = "small",
+    srcs = ["inventory_test.py"],
+    deps = [":inventory_lib"],
+)
