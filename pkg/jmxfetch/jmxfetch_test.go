@@ -116,12 +116,17 @@ func TestGetPreferredDSDEndpoint(t *testing.T) {
 }
 
 // startCmd runs Start with a missing java binary and returns the command it built.
-func startCmd(t *testing.T, javaOptions, javaToolOptions string) (args []string, javaToolOptionsEnv string) {
+func startCmd(t *testing.T, javaOptions, javaToolOptions string, settings ...map[string]interface{}) (args []string, javaToolOptionsEnv string) {
 	t.Helper()
 	ipc := ipcmock.New(t)
 	cfg := configmock.New(t)
 	cfg.SetInTest("run_path", t.TempDir())
 	cfg.SetInTest("jmx_java_tool_options", javaToolOptions)
+	for _, kv := range settings {
+		for k, v := range kv {
+			cfg.SetInTest(k, v)
+		}
+	}
 
 	j := NewJMXFetch(nil, ipc)
 	j.JavaBinPath = filepath.Join(t.TempDir(), "java")
@@ -172,6 +177,29 @@ func TestStartPutsSerialFilterBeforeOperatorToolOptions(t *testing.T) {
 			require.True(t, ok, toolOptions)
 			assert.True(t, strings.HasPrefix(filter, "-Djdk.serialFilter=") && strings.HasSuffix(filter, ";!*"), filter)
 			assert.Equal(t, tt.want, rest)
+		})
+	}
+}
+
+func TestStartWithoutSerialFilterWhenDisabled(t *testing.T) {
+	tests := []struct {
+		name        string
+		inherited   string
+		toolOptions string
+		want        string
+	}{
+		{name: "no JAVA_TOOL_OPTIONS"},
+		{name: "inherited JAVA_TOOL_OPTIONS", inherited: "-Dfoo=1", want: "-Dfoo=1"},
+		{name: "jmx_java_tool_options", inherited: "-Dfoo=1", toolOptions: "-Dbar=2", want: "-Dbar=2"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("JAVA_TOOL_OPTIONS", tt.inherited)
+
+			args, toolOptions := startCmd(t, "", tt.toolOptions, map[string]interface{}{"disable_jmx_serial_filter": true})
+
+			assert.Equal(t, tt.want, toolOptions)
+			assert.NotContains(t, strings.Join(args, " "), "jdk.serialFilter")
 		})
 	}
 }

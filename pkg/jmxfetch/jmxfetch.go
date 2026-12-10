@@ -356,13 +356,18 @@ func (j *JMXFetch) Start(manage bool) error {
 		"SESSION_TOKEN="+j.ipcComp.GetAuthToken(),
 	)
 
-	// The JVM applies JAVA_TOOL_OPTIONS before its command line and the last -D wins, so a jdk.serialFilter the
-	// operator sets anywhere replaces the default.
 	javaToolOptions := pkgconfigsetup.Datadog().GetString("jmx_java_tool_options")
 	if javaToolOptions == "" {
 		javaToolOptions = os.Getenv("JAVA_TOOL_OPTIONS")
 	}
-	j.cmd.Env = append(j.cmd.Env, "JAVA_TOOL_OPTIONS="+strings.TrimSpace(serialFilterOption+" "+javaToolOptions))
+	// The JVM applies JAVA_TOOL_OPTIONS before its command line and the last -D wins, so a jdk.serialFilter the
+	// operator sets anywhere replaces the default.
+	if !pkgconfigsetup.Datadog().GetBool("disable_jmx_serial_filter") {
+		javaToolOptions = strings.TrimSpace(serialFilterOption + " " + javaToolOptions)
+	}
+	if javaToolOptions != "" {
+		j.cmd.Env = append(j.cmd.Env, "JAVA_TOOL_OPTIONS="+javaToolOptions)
+	}
 
 	// forward the standard output to the Agent logger
 	stdout, err := j.cmd.StdoutPipe()
