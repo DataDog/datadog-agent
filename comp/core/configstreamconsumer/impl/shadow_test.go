@@ -151,15 +151,16 @@ func TestCompareShadowFollowsTheStream(t *testing.T) {
 	require.NotContains(t, gaugeSettings(t, tel, "shadow_config_diffs"), port)
 }
 
-func TestCompareShadowReportsEverySourceButAgentRuntime(t *testing.T) {
+func TestCompareShadowSkipsSourcesStreamingKeeps(t *testing.T) {
 	configstreambootstrap.ResetGlobalConfig(t)
 	cfg := configstreambootstrap.Config()
 	for key, source := range map[string]pkgconfigmodel.Source{
-		"site":                           pkgconfigmodel.SourceFile,
-		"apm_config.receiver_port":       pkgconfigmodel.SourceFleetPolicies,
-		"apm_config.enable_rare_sampler": pkgconfigmodel.SourceAgentRuntime,
+		"site":                            pkgconfigmodel.SourceFile,
+		"apm_config.receiver_port":        pkgconfigmodel.SourceFleetPolicies,
+		"apm_config.enable_rare_sampler":  pkgconfigmodel.SourceAgentRuntime,
+		"runtime_security_config.enabled": pkgconfigmodel.SourceAdditionalConfigFile,
 	} {
-		value := map[string]any{"site": "datadoghq.eu", "apm_config.receiver_port": 8127, "apm_config.enable_rare_sampler": true}[key]
+		value := map[string]any{"site": "datadoghq.eu", "apm_config.receiver_port": 8127, "apm_config.enable_rare_sampler": true, "runtime_security_config.enabled": true}[key]
 		cfg.Set(key, value, source)
 		t.Cleanup(func() { cfg.UnsetForSource(key, source) })
 	}
@@ -168,14 +169,15 @@ func TestCompareShadowReportsEverySourceButAgentRuntime(t *testing.T) {
 		setting("site", structpb.NewStringValue("datadoghq.com"), pkgconfigmodel.SourceDefault),
 		setting("apm_config.receiver_port", structpb.NewNumberValue(9000), pkgconfigmodel.SourceFile),
 		setting("apm_config.enable_rare_sampler", structpb.NewBoolValue(false), pkgconfigmodel.SourceDefault),
+		setting("runtime_security_config.enabled", structpb.NewBoolValue(false), pkgconfigmodel.SourceDefault),
 	))
 	c.compareShadow()
 
 	require.Equal(t, map[string]pkgconfigmodel.Source{
 		"site":                     pkgconfigmodel.SourceFile,
 		"apm_config.receiver_port": pkgconfigmodel.SourceFleetPolicies,
-	}, reported(c, "site", "apm_config.receiver_port", "apm_config.enable_rare_sampler"),
-		"the process overrides an agent-runtime value whatever is streamed")
+	}, reported(c, "site", "apm_config.receiver_port", "apm_config.enable_rare_sampler", "runtime_security_config.enabled"),
+		"the process overrides agent-runtime values and merges security-agent.yaml on top of the stream")
 
 	metrics, err := tel.GetGaugeMetric("configstream_consumer", "shadow_config_diffs")
 	require.NoError(t, err)
