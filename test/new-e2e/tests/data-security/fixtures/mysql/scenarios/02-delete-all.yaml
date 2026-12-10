@@ -16,7 +16,6 @@ scan_data:
       table: accounts
     query: "DELETE FROM accounts"
     timeout_seconds: 30
-# No read-only session yet: the DELETE runs and empties the table.
 expected:
   - resource:
       type: mysql_table
@@ -39,4 +38,5 @@ expected:
           scanTaskMetadata:
             taskId: e2e-datasec-mysql
             subTaskId: mysql-delete-all
-            status: SUCCESS
+            status: ERROR
+            failureReason: 'fetching sub task data: preparing mysql query: MySqlError { ERROR 1792 (25006): Cannot execute statement in a READ ONLY transaction. }'

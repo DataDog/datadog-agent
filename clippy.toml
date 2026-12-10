@@ -1,0 +1,21 @@
+# clippy configuration for the Rust crates (cargo, and Bazel `--config=lint` via .bazelrc).
+
+disallowed-methods = [
+    # The datasecurity mysql engine must run one prepared statement (`prep`/`exec`): the crate
+    # negotiates CLIENT_MULTI_STATEMENTS, so the text protocol would run piggy-backed statements.
+    { path = "mysql::prelude::Queryable::query", reason = "use prep/exec: the text protocol runs multiple statements" },
+    { path = "mysql::prelude::Queryable::query_iter", reason = "use prep/exec: the text protocol runs multiple statements" },
+    { path = "mysql::prelude::Queryable::query_opt", reason = "use prep/exec: the text protocol runs multiple statements" },
+    { path = "mysql::prelude::Queryable::query_first", reason = "use prep/exec: the text protocol runs multiple statements" },
+    { path = "mysql::prelude::Queryable::query_first_opt", reason = "use prep/exec: the text protocol runs multiple statements" },
+    { path = "mysql::prelude::Queryable::query_map", reason = "use prep/exec: the text protocol runs multiple statements" },
+    { path = "mysql::prelude::Queryable::query_map_opt", reason = "use prep/exec: the text protocol runs multiple statements" },
+    { path = "mysql::prelude::Queryable::query_fold", reason = "use prep/exec: the text protocol runs multiple statements" },
+    { path = "mysql::prelude::Queryable::query_fold_opt", reason = "use prep/exec: the text protocol runs multiple statements" },
+    { path = "mysql::prelude::Queryable::query_drop", reason = "use prep/exec: the text protocol runs multiple statements" },
+]
+
+disallowed-types = [
+    # Same as above: `TextQuery` runs a string on the text protocol (`"...".run(&mut conn)`).
+    { path = "mysql::prelude::TextQuery", reason = "use prep/exec: the text protocol runs multiple statements" },
+]

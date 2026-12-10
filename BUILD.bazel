@@ -53,6 +53,7 @@ exports_files(glob(
 exports_files([
     "go.mod",
     "LICENSE-3rdparty.csv",
+    "clippy.toml",
 ])
 
 exports_files(

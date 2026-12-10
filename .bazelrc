@@ -93,6 +93,7 @@ build --remote_grpc_log=bazel-invocation.grpc.log
 # Python -TODO(agent-build)
 # Rust
 common:lint --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect --output_groups=+clippy_checks
+common:lint --@rules_rust//rust/settings:clippy.toml=//:clippy.toml
 common:lint --aspects=@rules_rust//rust:defs.bzl%rustfmt_aspect --output_groups=+rustfmt_checks
 
 # Linux config ---------------------------------------------------------------------------------------------------------
