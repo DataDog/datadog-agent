@@ -635,8 +635,10 @@ var (
 	// Tags: - (Gauge)
 	MetricSecurityProfileV2TagResolutionCgroupsResolved = newRuntimeMetric(".security_profile_v2.tag_resolution.cgroups_resolved")
 
-	// MetricSecurityProfileV2TagResolutionEventsDropped is the name of the metric used to report events dropped due to 10s stale timeout
-	// Tags: source (runtime or replay)
+	// MetricSecurityProfileV2TagResolutionEventsDropped is the name of the metric used to report events dropped because their container tags did not resolve in time
+	// Tags: reason (cgroup_expired: cgroup purged after 60s without resolving tags, its queued events, no source;
+	// stale_timeout: the queue of a cgroup is older than 10s, so the event received then and every event received
+	// after it for that cgroup are dropped, with source and event_type)
 	MetricSecurityProfileV2TagResolutionEventsDropped = newRuntimeMetric(".security_profile_v2.tag_resolution.events_dropped")
 
 	// MetricSecurityProfileV2TagResolutionEventsCapped is the name of the metric used to report events not queued because the tag resolution queue is full

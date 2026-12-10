@@ -2766,3 +2766,60 @@ func TestManagerV2_EvictionNodesEvictedPerProfile(t *testing.T) {
 		}}, recorder.tags[metrics.MetricSecurityProfileV2EvictionNodesEvictedPerProfile])
 	})
 }
+
+func TestManagerV2_SendStats_eventsDroppedReasons(t *testing.T) {
+	m, _ := newTestManagerV2WithLocalStorage(t)
+	recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
+	m.statsdClient = recorder
+	m.config = &config.Config{
+		RuntimeSecurity: &config.RuntimeSecurityConfig{
+			SecurityProfileV2EventTypes:                             []model.EventType{model.FileOpenEventType},
+			SecurityProfileV2TagResolutionMaxPendingEventsPerCgroup: 100,
+			SecurityProfileV2TagResolutionMaxPendingEvents:          1000,
+		},
+	}
+	m.profilePendingEvents = make(map[containerutils.CGroupID]*pendingProfile)
+	m.queueSize = atomic.NewUint64(0)
+	m.pendingProfiles = atomic.NewUint64(0)
+	m.sampleRefreshReceived = atomic.NewUint64(0)
+	m.sampleRefreshHits = atomic.NewUint64(0)
+	m.sampleRefreshMisses = atomic.NewUint64(0)
+	m.tagResolutionEventsDropped = atomic.NewUint64(0)
+	m.tagResolutionCgroupsExpired = atomic.NewUint64(0)
+	m.tagResolutionCappedCgroup = atomic.NewUint64(0)
+	m.tagResolutionCappedTotal = atomic.NewUint64(0)
+	m.evictionRuns = atomic.NewUint64(0)
+	m.initEventMetrics()
+
+	em := m.eventMetrics[metricSourceRuntime][model.FileOpenEventType]
+	t0 := time.Now()
+	newEvt := func(cg containerutils.CGroupID, ts time.Time) *model.Event {
+		ev := model.NewFakeEvent()
+		ev.Type = uint32(model.FileOpenEventType)
+		ev.Timestamp = ts
+		ev.ProcessContext.Process.CGroup.CGroupID = cg
+		return ev
+	}
+
+	// stale_timeout: 2 queued + 1 triggering (at +11s) + 1 subsequent (at +12s) = 4
+	m.queueEventForTagResolution(newEvt("cg-stale", t0), em)
+	m.queueEventForTagResolution(newEvt("cg-stale", t0.Add(time.Second)), em)
+	m.queueEventForTagResolution(newEvt("cg-stale", t0.Add(11*time.Second)), em)
+	m.queueEventForTagResolution(newEvt("cg-stale", t0.Add(12*time.Second)), em)
+
+	// cgroup_expired: 2 queued, purged at +61s
+	m.queueEventForTagResolution(newEvt("cg-expired", t0), em)
+	m.queueEventForTagResolution(newEvt("cg-expired", t0.Add(time.Second)), em)
+	m.purgeStalePendingEvents(t0.Add(61 * time.Second))
+
+	require.NoError(t, m.SendStats())
+
+	got := map[string]float64{}
+	for i, tags := range recorder.tags[metrics.MetricSecurityProfileV2TagResolutionEventsDropped] {
+		got[strings.Join(tags, ",")] = recorder.values[metrics.MetricSecurityProfileV2TagResolutionEventsDropped][i]
+	}
+	assert.Equal(t, map[string]float64{
+		"source:runtime,event_type:open,reason:stale_timeout": 4,
+		"reason:cgroup_expired":                               2,
+	}, got)
+}

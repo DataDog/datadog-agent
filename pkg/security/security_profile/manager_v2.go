@@ -1028,7 +1028,7 @@ func (m *ManagerV2) purgeStalePendingEvents(currentTimestamp time.Time) {
 			eventsLen := pendingEvents.events.Len()
 			if eventsLen > 0 {
 				m.queueSize.Sub(uint64(eventsLen))
-				// Accumulate dropped events; flushed in SendStats (source unknown for queued events)
+				// Accumulate dropped events; flushed in SendStats as reason:cgroup_expired (source unknown for queued events)
 				m.tagResolutionEventsDropped.Add(uint64(eventsLen))
 			}
 
@@ -1123,13 +1123,17 @@ func (m *ManagerV2) queueEventForTagResolution(event *model.Event, em *perEventT
 	// Check if event is too old (>10s since first event for this cgroup)
 	// If so, drop this event and clear the queue - stale events won't be processed
 	if event.Timestamp.Sub(pendingEvents.firstSeen) > 10*time.Second {
+		// Count this event, and the queued ones. Later events of the cgroup hit this branch with an empty queue,
+		// so each of them counts once too, until the queue is purged.
+		dropped := 1
 		if eventsLen := pendingEvents.events.Len(); eventsLen > 0 {
 			// Decrement queue size BEFORE clearing the list
 			m.queueSize.Sub(uint64(eventsLen))
 			pendingEvents.events.Init()
-			if em != nil {
-				em.eventsDropped.Add(uint64(eventsLen))
-			}
+			dropped += eventsLen
+		}
+		if em != nil {
+			em.eventsDropped.Add(uint64(dropped))
 		}
 		return created
 	}
@@ -1492,7 +1496,7 @@ func (m *ManagerV2) SendStats() error {
 
 	// Tag resolution, cleanup and eviction counters accumulated outside SendStats
 	if value := m.tagResolutionEventsDropped.Swap(0); value > 0 {
-		if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2TagResolutionEventsDropped, int64(value), []string{}, 1.0); err != nil {
+		if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2TagResolutionEventsDropped, int64(value), []string{"reason:cgroup_expired"}, 1.0); err != nil {
 			return err
 		}
 	}
@@ -1569,7 +1573,9 @@ func (m *ManagerV2) SendStats() error {
 				}
 			}
 			if value := em.eventsDropped.Swap(0); value > 0 {
-				if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2TagResolutionEventsDropped, int64(value), em.tags, 1.0); err != nil {
+				// Full slice expression: the append must not write into em.tags' backing array.
+				tags := append(em.tags[:len(em.tags):len(em.tags)], "reason:stale_timeout")
+				if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2TagResolutionEventsDropped, int64(value), tags, 1.0); err != nil {
 					return err
 				}
 			}
