@@ -83,6 +83,7 @@ type Telemetry struct {
 	Tls_hello_extension_limit        uint64
 	Tls_hello_malformed              uint64
 	Tls_alert_before_server_hello    uint64
+	Tls_hello_continued              uint64
 }
 type PortBinding struct {
 	Netns     uint32
@@ -176,9 +177,10 @@ type ClassificationProgram = uint32
 type ClassificationTLSProgram = uint32
 
 const (
-	ClassificationTLSClient ClassificationTLSProgram = 0x0
-	ClassificationTLSServer ClassificationTLSProgram = 0x1
-	ClassificationQueues    ClassificationProgram    = 0x2
-	ClassificationDBs       ClassificationProgram    = 0x3
-	ClassificationGRPC      ClassificationProgram    = 0x5
+	ClassificationTLSClient            ClassificationTLSProgram = 0x0
+	ClassificationTLSServer            ClassificationTLSProgram = 0x1
+	ClassificationTLSHelloContinuation ClassificationTLSProgram = 0x4
+	ClassificationQueues               ClassificationProgram    = 0x2
+	ClassificationDBs                  ClassificationProgram    = 0x3
+	ClassificationGRPC                 ClassificationProgram    = 0x5
 )
