@@ -475,23 +475,9 @@ variables:
     - .gitlab/deploy/dev_container_deploy/fakeintake.yml
 
 # fakeintake changes that rebuild the published image (server binary only).
-# Client/CLI/docs changes don't. Keep in sync with _is_server_file() in tasks/fakeintake.py.
-# Only `.go` files under the server paths matter: the image is built from the Go sources
-# via test/fakeintake/Dockerfile, so BUILD.bazel and test fixtures don't affect it
-# (rules:changes has no exclusion syntax, hence the extension in the glob).
-.fakeintake_server_paths: &fakeintake_server_paths
+.fakeintake_image_paths: &fakeintake_image_paths
   paths:
-    - test/fakeintake/cmd/server/**/*.go
-    - test/fakeintake/server/**/*.go
-    - test/fakeintake/aggregator/**/*.go
-    - test/fakeintake/api/**/*.go
-    - test/fakeintake/go.mod
-    - test/fakeintake/go.sum
-    - pkg/zstd/**/*.go
-    - pkg/zstd/go.mod
-    - pkg/zstd/go.sum
-    - test/fakeintake/Dockerfile
-    - test/fakeintake/version/VERSION
+    - test/fakeintake/version/VERSION # stands in for the image's inputs (see test/fakeintake/version/BUILD.bazel)
     - .gitlab/build/binary_build/fakeintake.yml
     - .gitlab/deploy/container_build/fakeintake.yml
     - .gitlab/deploy/dev_container_deploy/fakeintake.yml
@@ -1007,10 +993,8 @@ workflow:
     when: never
   - !reference [.except_light_pipeline]
   # Fakeintake server change: run e2e against the built v<sha> override image.
-  # Main-targeting pipelines only.
-  - if: $COMPARE_TO_BRANCH == "main"
-    changes:
-      <<: *fakeintake_server_paths
+  - changes:
+      <<: *fakeintake_image_paths
       compare_to: $COMPARE_TO_BRANCH
     variables:
       E2E_FAKEINTAKE_IMAGE_OVERRIDE: "public.ecr.aws/datadog/fakeintake:v$CI_COMMIT_SHORT_SHA"
@@ -1359,19 +1343,18 @@ workflow:
 # The e2e override is set in .on_e2e_main_release_or_rc, not here.
 .on_fakeintake_changes:
   - changes:
-      <<: *fakeintake_server_paths
+      <<: *fakeintake_image_paths
       compare_to: $COMPARE_TO_BRANCH
-
-# Fakeintake is built and published from main-targeting pipelines only; release
-# branches and PRs targeting them are skipped (see test/fakeintake/AGENTS.md).
-.except_fakeintake_off_main:
-  - !reference [.except_release_branch]
-  - !reference [.except_pr_targeting_release_branch]
 
 .on_fakeintake_changes_on_main:
   - changes:
-      <<: *fakeintake_server_paths
+      <<: *fakeintake_image_paths
     <<: *if_main_branch
+
+.on_fakeintake_changes_on_release_branch:
+  - changes:
+      <<: *fakeintake_image_paths
+    <<: *if_release_branch
 
 .fast_tests_variables_named_branches:
   - <<: *if_main_branch

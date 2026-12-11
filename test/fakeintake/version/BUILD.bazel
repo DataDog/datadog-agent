@@ -1,5 +1,9 @@
+load("@bazel_lib//lib:run_binary.bzl", "run_binary")
+load("@bazel_lib//lib:write_source_files.bzl", "write_source_file")
 load("@rules_go//go:def.bzl", "go_library")
+load("@rules_python//python:py_binary.bzl", "py_binary")
 load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+load(":defs.bzl", "linux_amd64_cgo_off_unstripped_filegroup")
 
 go_library(
     name = "version",
@@ -14,4 +18,39 @@ dd_agent_go_test(
     srcs = ["version_test.go"],
     embed = [":version"],
     deps = ["@com_github_stretchr_testify//assert"],
+)
+
+linux_amd64_cgo_off_unstripped_filegroup(
+    name = "reference_server",
+    srcs = ["//test/fakeintake/cmd/server"],
+)
+
+py_binary(
+    name = "version_tool",
+    srcs = ["version_tool.py"],
+)
+
+run_binary(
+    name = "gen_version",
+    srcs = [
+        ":reference_server",
+        "//pkg/zstd:zstd_cgo.go",
+        "//test/fakeintake:Dockerfile",
+        "//test/fakeintake:go.sum",
+    ],
+    outs = ["VERSION.gen"],
+    args = [
+        "$(execpath :reference_server)",
+        "$(execpath //pkg/zstd:zstd_cgo.go)",
+        "$(execpath //test/fakeintake:Dockerfile)",
+        "$(execpath //test/fakeintake:go.sum)",
+        "$(execpath VERSION.gen)",
+    ],
+    tool = ":version_tool",
+)
+
+write_source_file(
+    name = "write_version",
+    in_file = ":gen_version",
+    out_file = "VERSION",
 )
