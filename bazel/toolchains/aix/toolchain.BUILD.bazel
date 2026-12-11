@@ -1,0 +1,106 @@
+load("@bazel_skylib//rules/directory:directory.bzl", "directory")
+load("@bazel_skylib//rules/directory:subdirectory.bzl", "subdirectory")
+load("@rules_cc//cc/toolchains:tool.bzl", "cc_tool")
+
+directory(
+    name = "root",
+    srcs = glob(
+        ["compiler/**"],
+        exclude = ["compiler/share/**"],
+    ),
+)
+
+subdirectory(
+    name = "compiler",
+    parent = ":root",
+    path = "compiler",
+)
+
+subdirectory(
+    name = "cxx_include",
+    parent = ":root",
+    path = "compiler/powerpc-ibm-aix7.3.0.0/include/c++/13.5.0",
+)
+
+subdirectory(
+    name = "gcc_include",
+    parent = ":root",
+    path = "compiler/lib/gcc/powerpc-ibm-aix7.3.0.0/13.5.0/include",
+)
+
+subdirectory(
+    name = "gcc_include_fixed",
+    parent = ":root",
+    path = "compiler/lib/gcc/powerpc-ibm-aix7.3.0.0/13.5.0/include-fixed",
+)
+
+subdirectory(
+    name = "target_include",
+    parent = ":root",
+    path = "compiler/powerpc-ibm-aix7.3.0.0/include",
+)
+
+subdirectory(
+    name = "sysroot_include",
+    parent = ":root",
+    path = "compiler/powerpc-ibm-aix7.3.0.0/sysroot/usr/include",
+)
+
+subdirectory(
+    name = "gcc_lib",
+    parent = ":root",
+    path = "compiler/lib/gcc/powerpc-ibm-aix7.3.0.0/13.5.0",
+    visibility = ["//visibility:public"],
+)
+
+subdirectory(
+    name = "target_lib",
+    parent = ":root",
+    path = "compiler/powerpc-ibm-aix7.3.0.0/lib",
+    visibility = ["//visibility:public"],
+)
+
+cc_tool(
+    name = "gcc",
+    src = "compiler/bin/powerpc-ibm-aix7.3.0.0-gcc",
+    allowlist_include_directories = [
+        ":gcc_include",
+        ":gcc_include_fixed",
+        ":sysroot_include",
+        ":target_include",
+    ],
+    data = [":compiler"],
+    visibility = ["//visibility:public"],
+)
+
+cc_tool(
+    name = "g++",
+    src = "compiler/bin/powerpc-ibm-aix7.3.0.0-g++",
+    allowlist_include_directories = [
+        ":cxx_include",
+        ":gcc_include",
+        ":gcc_include_fixed",
+        ":sysroot_include",
+        ":target_include",
+    ],
+    data = [":compiler"],
+    visibility = ["//visibility:public"],
+)
+
+cc_tool(
+    name = "ar",
+    src = "compiler/bin/powerpc-ibm-aix7.3.0.0-ar",
+    visibility = ["//visibility:public"],
+)
+
+cc_tool(
+    name = "objcopy",
+    src = "compiler/bin/powerpc-ibm-aix7.3.0.0-objcopy",
+    visibility = ["//visibility:public"],
+)
+
+cc_tool(
+    name = "strip",
+    src = "compiler/bin/powerpc-ibm-aix7.3.0.0-strip",
+    visibility = ["//visibility:public"],
+)

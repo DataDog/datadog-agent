@@ -30,18 +30,22 @@ go_library(
         "//pkg/config/setup",
         "//pkg/metrics/event",
         "//pkg/metrics/servicecheck",
-        "//pkg/util/containerd",
         "//pkg/util/containers/image",
         "//pkg/util/containers/metrics",
         "//pkg/util/log",
         "//pkg/util/option",
         "//pkg/util/prometheus",
         "@com_github_containerd_containerd_api//events",
-        "@com_github_containerd_containerd_v2//client",
         "@com_github_containerd_containerd_v2//core/events",
         "@in_yaml_go_yaml_v3//:yaml",
         "@org_golang_google_protobuf//proto",
-    ],
+    ] + select({
+        "@platforms//os:aix": [],
+        "//conditions:default": [
+            "//pkg/util/containerd",
+            "@com_github_containerd_containerd_v2//client",
+        ],
+    }),  # keep: containerd doesn't build for AIX
 )
 
 dd_agent_go_test(
