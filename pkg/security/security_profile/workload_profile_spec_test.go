@@ -192,8 +192,12 @@ func wpWalkNodeBases(dump *adproto.SecDump, fn func(label string, base *adproto.
 				name = dns.GetRequests()[0].GetName()
 			}
 			fn(label+" dns "+name, dns.GetNodeBase())
+			for _, request := range dns.GetRequests() {
+				fn(fmt.Sprintf("%s dns %s request %d", label, name, request.GetType()), request.GetNodeBase())
+			}
 		}
 		for _, sock := range node.GetSockets() {
+			fn(label+" socket "+sock.GetFamily(), sock.GetNodeBase())
 			for _, bind := range sock.GetBind() {
 				fn(label+" bind", bind.GetNodeBase())
 			}
@@ -1030,14 +1034,14 @@ func wpRenderDump(dump *adproto.SecDump, t0 time.Time) string {
 	return sb.String()
 }
 
-// wpDNSRequestLine renders a DNS request of a dump, keyed by its type.
-func wpDNSRequestLine(request *adproto.DNSInfo, _ time.Time) string {
-	return wpDNSTypeNames[request.GetType()]
+// wpDNSRequestLine renders a DNS request of a dump, keyed by its type, with its seen entries.
+func wpDNSRequestLine(request *adproto.DNSInfo, t0 time.Time) string {
+	return wpDNSTypeNames[request.GetType()] + " " + wpSeenLabel(request.GetNodeBase(), t0)
 }
 
-// wpSocketLine renders a socket of a dump, keyed by its family.
-func wpSocketLine(sock *adproto.SocketNode, _ time.Time) string {
-	return "& " + sock.GetFamily()
+// wpSocketLine renders a socket of a dump, keyed by its family, with its seen entries.
+func wpSocketLine(sock *adproto.SocketNode, t0 time.Time) string {
+	return "& " + sock.GetFamily() + " " + wpSeenLabel(sock.GetNodeBase(), t0)
 }
 
 // The example of the specification, through the security profile manager: the headers of redis 7.2 and 7.4 hold the

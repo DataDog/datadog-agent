@@ -9,6 +9,7 @@
 package activitytree
 
 import (
+	"slices"
 	"time"
 )
 
@@ -143,6 +144,11 @@ func (b *NodeBase) expiredImageTags(before time.Time) []uint64 {
 func (b *NodeBase) evictLeafBefore(before time.Time) bool {
 	b.EvictBeforeTimestamp(before)
 	return b.SeenIsEmpty()
+}
+
+// copySeenFrom replaces the seen elements of the node with a copy of the ones of other
+func (b *NodeBase) copySeenFrom(other *NodeBase) {
+	b.seen = slices.Clone(other.seen)
 }
 
 // SeenIsEmpty returns true if no image tags are recorded.

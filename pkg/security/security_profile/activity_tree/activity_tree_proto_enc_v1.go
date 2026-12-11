@@ -364,7 +364,7 @@ func dnsNodeToProto(dn *DNSNode, tagIDToImageTag func(id uint64) string) *adprot
 	}
 
 	for _, req := range dn.Requests {
-		pdn.Requests = append(pdn.Requests, dnsRequestNodeToProto(&req))
+		pdn.Requests = append(pdn.Requests, dnsRequestNodeToProto(req, tagIDToImageTag))
 	}
 
 	pdn.NodeBase = nodeBaseToProto(&dn.NodeBase, tagIDToImageTag)
@@ -372,7 +372,7 @@ func dnsNodeToProto(dn *DNSNode, tagIDToImageTag func(id uint64) string) *adprot
 	return pdn
 }
 
-func dnsRequestNodeToProto(req *DNSRequestNode) *adproto.DNSInfo {
+func dnsRequestNodeToProto(req *DNSRequestNode, tagIDToImageTag func(id uint64) string) *adproto.DNSInfo {
 	if req == nil {
 		return nil
 	}
@@ -384,6 +384,7 @@ func dnsRequestNodeToProto(req *DNSRequestNode) *adproto.DNSInfo {
 		Size:     uint32(req.Question.Size),
 		Count:    uint32(req.Question.Count),
 		Response: dnsResponseToProto(req.Response),
+		NodeBase: nodeBaseToProto(&req.NodeBase, tagIDToImageTag),
 	}
 }
 
@@ -458,9 +459,10 @@ func socketNodeToProto(sn *SocketNode, tagIDToImageTag func(id uint64) string) *
 	}
 
 	psn := &adproto.SocketNode{
-		Family:  sn.Family,
-		Bind:    make([]*adproto.BindNode, 0, len(sn.Bind)),
-		Connect: make([]*adproto.ConnectNode, 0, len(sn.Connect)),
+		Family:   sn.Family,
+		Bind:     make([]*adproto.BindNode, 0, len(sn.Bind)),
+		Connect:  make([]*adproto.ConnectNode, 0, len(sn.Connect)),
+		NodeBase: nodeBaseToProto(&sn.NodeBase, tagIDToImageTag),
 	}
 
 	for _, bn := range sn.Bind {
