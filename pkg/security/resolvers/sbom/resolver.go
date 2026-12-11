@@ -146,6 +146,7 @@ type Data struct {
 	files         fileQuerier
 	packages      []sbomtypes.Package // per-package metadata (without the plain-text installed-file lists) kept for forwarding
 	forwardedAt   time.Time           // when a forward last claimed or copied the packages
+	forwarded     bool                // a forward sent the packages
 	observedSince time.Time           // when the usage of packages started being recorded
 }
 
@@ -167,6 +168,20 @@ func newData(report []sbomtypes.PackageWithInstalledFiles, usrMerged bool) *Data
 		packages:      packages,
 		observedSince: time.Now(),
 	}
+}
+
+// sent reports whether a forward sent the packages of d.
+func (d *Data) sent() bool {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.forwarded
+}
+
+// unsent reports whether d holds packages that no forward sent.
+func (d *Data) unsent() bool {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return len(d.packages) > 0 && !d.forwarded
 }
 
 // holds reports whether d holds the packages report lists, and those alone, in
@@ -215,7 +230,7 @@ func (d *Data) keepUsage(prev *Data) {
 	if !prev.observedSince.IsZero() {
 		d.observedSince = prev.observedSince
 	}
-	d.forwardedAt = prev.forwardedAt
+	d.forwardedAt, d.forwarded = prev.forwardedAt, prev.forwarded
 	kept := make(map[sbomtypes.Package]sbomtypes.Package, len(prev.packages))
 	replaced := make(map[packageLine]sbomtypes.Package)
 	replacedNames := make(map[string]sbomtypes.Package)
@@ -937,6 +952,15 @@ func (r *Resolver) SetProcessWalker(walk func(func(*model.ProcessCacheEntry))) {
 	r.walkProcesses = walk
 }
 
+// forwardUnsent schedules a forward of the packages of sbom that no forward
+// sent, which a replay leaves out, as when the container that scanned them
+// stopped first. The lock of sbom must be held.
+func (r *Resolver) forwardUnsent(sbom *SBOM) {
+	if sbom.data.unsent() {
+		r.triggerForwarding(sbom)
+	}
+}
+
 // triggerForwarding triggers the forwarding debouncer to send updated SBOM with LastAccess to remote collector
 // This function assumes sbom is already locked by the caller
 func (r *Resolver) triggerForwarding(sbom *SBOM) {
@@ -970,12 +994,13 @@ func (r *Resolver) forward(sbom *SBOM) {
 	r.Notifier.NotifyListeners(SBOMComputed, report)
 }
 
-// Replay hands a stream that opens the current report of every SBOM, as
-// forward does, since the reports forwarded before went to the streams open
-// then. For each SBOM, it calls push with the report while it holds the lock of
-// the SBOM, so that a later forward supersedes the report, then flush, which
-// sends it. It leaves the time of the last forward as it is, and returns the
-// first error of flush.
+// Replay hands a stream that opens the current report of every SBOM whose
+// packages a forward sent, since the reports forwarded before went to the
+// streams open then. The others wait for their first forward, which follows
+// the enrichment of their usage and goes to every open stream. For each SBOM,
+// it calls push with the report while it holds the lock of the SBOM, so that a
+// later forward supersedes the report, then flush, which sends it. It leaves
+// the time of the last forward as it is, and returns the first error of flush.
 func (r *Resolver) Replay(push func(*sbompkg.ScanResult), flush func() error) error {
 	r.sbomsLock.RLock()
 	sboms := r.sboms.Values()
@@ -986,7 +1011,10 @@ func (r *Resolver) Replay(push func(*sbompkg.ScanResult), flush func() error) er
 
 	for _, sbom := range sboms {
 		sbom.Lock()
-		report := sbom.report(false)
+		var report *sbompkg.ScanResult
+		if sbom.data != nil && sbom.data.sent() {
+			report = sbom.report(false)
+		}
 		if report != nil {
 			push(report)
 		}
@@ -1017,7 +1045,7 @@ func (s *SBOM) report(forward bool) *sbompkg.ScanResult {
 	copy(packages, s.data.packages)
 	observedSince := s.data.observedSince
 	if forward {
-		s.data.forwardedAt = time.Now()
+		s.data.forwardedAt, s.data.forwarded = time.Now(), true
 	}
 	s.data.mu.Unlock()
 
@@ -1391,6 +1419,7 @@ func (r *Resolver) analyzeWorkload(sb *SBOM) error {
 
 		r.removePendingScan(sb.ContainerID)
 		r.processPendingFileEvents(sb)
+		r.forwardUnsent(sb)
 
 		return nil
 	}
@@ -1843,6 +1872,7 @@ func (r *Resolver) queueWorkload(sbom *SBOM) {
 		// file accesses are queued from the moment a container ID resolves, which
 		// happens before the workload selector that got us here.
 		r.processPendingFileEvents(sbom)
+		r.forwardUnsent(sbom)
 
 		return
 	}

@@ -367,6 +367,43 @@ func TestAnalyzeWorkloadReusesCachedDataAsComputed(t *testing.T) {
 	}
 }
 
+// TestCacheHitForwardsUnsentData checks that a workload that takes cached data
+// no forward sent schedules a forward, as a replay leaves that data out, and
+// that one on data a forward sent leaves the forwards to its accesses.
+func TestCacheHitForwardsUnsentData(t *testing.T) {
+	for _, sent := range []bool{false, true} {
+		t.Run(fmt.Sprintf("sent=%t", sent), func(t *testing.T) {
+			dataCache := newTestDataCache(t, 10)
+			r := &Resolver{
+				// long enough that the forwarding debouncer cannot fire during the test
+				cfg:               &config.RuntimeSecurityConfig{SBOMResolverForwardInterval: time.Hour},
+				dataCache:         dataCache,
+				pendingFileEvents: newPendingFileEvents(t),
+				sbomsCacheHit:     atomic.NewUint64(0),
+				sbomsCacheMiss:    atomic.NewUint64(0),
+			}
+			data := newData([]sbomtypes.PackageWithInstalledFiles{{
+				Package:        sbomtypes.Package{Name: "bash"},
+				InstalledFiles: []string{"/usr/bin/bash"},
+			}}, false)
+			data.forwarded = sent
+			dataCache.unused.Add("image:tag", data)
+
+			sbom := NewSBOM("container-id", nil, "image:tag")
+			t.Cleanup(sbom.stop)
+			if err := r.analyzeWorkload(sbom); err != nil {
+				t.Fatalf("analyzeWorkload: %v", err)
+			}
+			if !sbom.IsComputed() {
+				t.Fatalf("state = %d, want computedState (%d)", sbom.state.Load(), computedState)
+			}
+			if scheduled := sbom.forwarder != nil; scheduled == sent {
+				t.Errorf("forward scheduled = %t on cached data a forward sent = %t", scheduled, sent)
+			}
+		})
+	}
+}
+
 // TestAnalyzeWorkloadSkipsStoppedWorkload checks that a workload stopped while it was
 // queued for a scan is left alone. Reviving it as computed restarts a forwarding
 // debouncer that can never be stopped again, since a stopped workload is no longer
@@ -753,6 +790,42 @@ func TestForwardSkipsStoppedSBOM(t *testing.T) {
 	r.forward(sbom)
 	if forwarded {
 		t.Errorf("a stopped SBOM was forwarded")
+	}
+}
+
+// TestReplayAfterForward checks that an SBOM goes in a replay once a forward
+// sent its packages, and stays out before, while its usage waits for the
+// enrichment. A container that shares the cached packages of its image goes
+// with them.
+func TestReplayAfterForward(t *testing.T) {
+	sboms, err := simplelru.NewLRU[containerutils.ContainerID, *SBOM](10, nil)
+	if err != nil {
+		t.Fatalf("NewLRU: %v", err)
+	}
+	sbom := NewSBOM("container-id", nil, "image:tag")
+	sbom.setReport([]sbomtypes.PackageWithInstalledFiles{{
+		Package:        sbomtypes.Package{Name: "bash"},
+		InstalledFiles: []string{"/usr/bin/bash"},
+	}})
+	sibling := NewSBOM("sibling-id", nil, "image:tag")
+	sibling.data = sbom.data
+	sboms.Add(sbom.ContainerID, sbom)
+	sboms.Add(sibling.ContainerID, sibling)
+	r := &Resolver{sboms: sboms, Notifier: utils.NewNotifier[Event, *sbompkg.ScanResult]()}
+	replayed := func() int {
+		n := 0
+		if err := r.Replay(func(*sbompkg.ScanResult) { n++ }, func() error { return nil }); err != nil {
+			t.Fatalf("Replay: %v", err)
+		}
+		return n
+	}
+
+	if n := replayed(); n != 0 {
+		t.Errorf("replayed %d reports before the first forward, want 0", n)
+	}
+	r.forward(sbom)
+	if n := replayed(); n != 2 {
+		t.Errorf("replayed %d reports after the first forward, want 2", n)
 	}
 }
 
@@ -1852,19 +1925,23 @@ func TestRefreshScanRescansHost(t *testing.T) {
 
 // TestKeepUsageKeepsObservationStart checks that the usage a rescan keeps keeps
 // the time it started being recorded and the time it was last forwarded, and
-// that the data of a first scan starts recording its own.
+// whether a forward sent it, and that the data of a first scan starts
+// recording its own.
 func TestKeepUsageKeepsObservationStart(t *testing.T) {
 	since := time.Unix(1700000000, 0)
 	report := []sbomtypes.PackageWithInstalledFiles{{Package: sbomtypes.Package{Name: "bash", Version: "5.2"}}}
 
 	forwarded := since.Add(time.Hour)
 	rescan := newData(report, false)
-	rescan.keepUsage(&Data{packages: []sbomtypes.Package{{Name: "bash", Version: "5.1"}}, observedSince: since, forwardedAt: forwarded})
+	rescan.keepUsage(&Data{packages: []sbomtypes.Package{{Name: "bash", Version: "5.1"}}, observedSince: since, forwardedAt: forwarded, forwarded: true})
 	if !rescan.observedSince.Equal(since) {
 		t.Errorf("observation start = %v, want %v, that of the usage kept", rescan.observedSince, since)
 	}
 	if !rescan.forwardedAt.Equal(forwarded) {
 		t.Errorf("last forward = %v, want %v, that of the usage kept", rescan.forwardedAt, forwarded)
+	}
+	if !rescan.sent() {
+		t.Errorf("the rescan lost the forward of the usage kept")
 	}
 
 	first := newData(report, false)
@@ -3291,8 +3368,9 @@ func TestTriggerScanRetriesOnFullChan(t *testing.T) {
 }
 
 // TestReplay checks that a replay hands over the current report of every SBOM
-// with packages, the one of the host included, each while the lock of its SBOM
-// is held, and leaves the time of the last forward as it is.
+// with packages that a forward sent, the one of the host included, each while
+// the lock of its SBOM is held, and leaves the time of the last forward as it
+// is. An SBOM that no forward sent waits for its first forward.
 func TestReplay(t *testing.T) {
 	sboms, err := simplelru.NewLRU[containerutils.ContainerID, *SBOM](10, nil)
 	if err != nil {
@@ -3305,13 +3383,18 @@ func TestReplay(t *testing.T) {
 		}})
 		return sbom
 	}
-	running := withPackages(NewSBOM("running", nil, "image:tag"))
-	stopped := withPackages(NewSBOM("stopped", nil, "image:tag"))
+	forwarded := func(sbom *SBOM) *SBOM {
+		sbom.data.forwarded = true
+		return sbom
+	}
+	running := forwarded(withPackages(NewSBOM("running", nil, "image:tag")))
+	stopped := forwarded(withPackages(NewSBOM("stopped", nil, "image:tag")))
 	stopped.stop()
-	for _, sbom := range []*SBOM{running, stopped, NewSBOM("empty", nil, "image:tag")} {
+	unforwarded := withPackages(NewSBOM("unforwarded", nil, "image:tag"))
+	for _, sbom := range []*SBOM{running, stopped, unforwarded, forwarded(NewSBOM("empty", nil, "image:tag"))} {
 		sboms.Add(sbom.ContainerID, sbom)
 	}
-	r := &Resolver{sboms: sboms, hostSBOM: withPackages(NewSBOM("", nil, ""))}
+	r := &Resolver{sboms: sboms, hostSBOM: forwarded(withPackages(NewSBOM("", nil, "")))}
 	byID := map[string]*SBOM{"running": running, "": r.hostSBOM}
 
 	var pushed, flushed []string
@@ -3349,6 +3432,7 @@ func TestReplayStopsOnFlushError(t *testing.T) {
 	for _, id := range []containerutils.ContainerID{"first", "second"} {
 		sbom := NewSBOM(id, nil, "image:tag")
 		sbom.setReport([]sbomtypes.PackageWithInstalledFiles{{Package: sbomtypes.Package{Name: "bash"}}})
+		sbom.data.forwarded = true
 		sboms.Add(id, sbom)
 	}
 	r := &Resolver{sboms: sboms}
