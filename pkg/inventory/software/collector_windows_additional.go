@@ -133,7 +133,7 @@ func (s *windowsPathScanner) ownedByPath(resolvedPath string, _ bool) bool {
 // owned checks the file owner, then the MSI components, which are only read when
 // an executable is not claimed otherwise.
 func (s *windowsPathScanner) owned(resolvedPath string) bool {
-	if ownedByTrustedInstaller(resolvedPath) {
+	if ownedByTrustedInstaller(resolvedPath, windows.GetNamedSecurityInfo) {
 		return true
 	}
 	s.msiOnce.Do(s.loadMsiDirs)
@@ -193,11 +193,14 @@ var trustedInstallerSID, _ = windows.StringToSid("S-1-5-80-956008885-3418522649-
 
 // ownedByTrustedInstaller reports whether the file is part of Windows, which the OS
 // collector already reports. Installers of other software do not set this owner.
-func ownedByTrustedInstaller(path string) bool {
+func ownedByTrustedInstaller(
+	path string,
+	getSecurityInfo func(string, windows.SE_OBJECT_TYPE, windows.SECURITY_INFORMATION) (*windows.SECURITY_DESCRIPTOR, error),
+) bool {
 	if trustedInstallerSID == nil {
 		return false
 	}
-	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	sd, err := getSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
 	if err != nil {
 		return false
 	}

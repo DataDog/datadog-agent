@@ -17,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -256,12 +257,18 @@ func TestWindowsFinishStopsAtDeadline(t *testing.T) {
 }
 
 func TestOwnedByTrustedInstaller(t *testing.T) {
-	assert.True(t, ownedByTrustedInstaller(filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe")), "a Windows component")
+	// System files can have different owners across Windows build images.
+	sd, err := windows.SecurityDescriptorFromString("O:S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464")
+	require.NoError(t, err)
+	lookup := func(string, windows.SE_OBJECT_TYPE, windows.SECURITY_INFORMATION) (*windows.SECURITY_DESCRIPTOR, error) {
+		return sd, nil
+	}
+	assert.True(t, ownedByTrustedInstaller("component.exe", lookup))
 
 	own := filepath.Join(t.TempDir(), "tool.exe")
 	require.NoError(t, os.WriteFile(own, []byte("MZ"), 0o755))
-	assert.False(t, ownedByTrustedInstaller(own))
-	assert.False(t, ownedByTrustedInstaller(filepath.Join(t.TempDir(), "missing.exe")))
+	assert.False(t, ownedByTrustedInstaller(own, windows.GetNamedSecurityInfo))
+	assert.False(t, ownedByTrustedInstaller(filepath.Join(t.TempDir(), "missing.exe"), windows.GetNamedSecurityInfo))
 }
 
 func TestWindowsPathScannerUsesExistingEntries(t *testing.T) {
