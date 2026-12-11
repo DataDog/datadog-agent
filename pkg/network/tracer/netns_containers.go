@@ -52,6 +52,11 @@ var netnsAttributionTelemetry = struct {
 	trackedNetNS   telemetryComponent.Gauge
 	owners         telemetryComponent.Gauge
 	pendingReads   telemetryComponent.Gauge
+
+	streamMatched          telemetryComponent.Counter
+	streamAmbiguous        telemetryComponent.Counter
+	streamNoCandidate      telemetryComponent.Counter
+	streamLifetimeExcluded telemetryComponent.Counter
 }{
 	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "reattributed", nil, "Connections attributed to the container owning their network namespace"),
 	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "unknown_netns", nil, "Owner-allowlisted connections in a network namespace with no known container"),
@@ -60,6 +65,11 @@ var netnsAttributionTelemetry = struct {
 	telemetryimpl.GetCompatComponent().NewGauge(netnsAttributionModuleName, "tracked_netns", nil, "Number of network namespaces mapped to containers"),
 	telemetryimpl.GetCompatComponent().NewGauge(netnsAttributionModuleName, "owner_containers", nil, "Number of tracked containers running an allowlisted owner image; zero means nothing can be reattributed"),
 	telemetryimpl.GetCompatComponent().NewGauge(netnsAttributionModuleName, "pending_netns_reads", nil, "Running containers whose network namespace couldn't be read yet"),
+
+	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "stream_matched", nil, "Outbound tunnel streams whose forwarded address names exactly one container's connection"),
+	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "stream_ambiguous", nil, "Outbound tunnel streams whose forwarded address names connections of several containers"),
+	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "stream_no_candidate", nil, "Outbound tunnel streams whose forwarded address names no container's connection"),
+	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "stream_lifetime_excluded", nil, "Outbound tunnel streams for which a connection with their forwarded address was ruled out because it wasn't open when the stream opened"),
 }
 
 // netnsContainerResolver maps network namespaces to the containers that live in them, so a socket

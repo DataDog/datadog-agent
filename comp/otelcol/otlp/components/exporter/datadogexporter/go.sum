@@ -1,5 +1,5 @@
-github.com/DataDog/agent-payload/v5 v5.0.217 h1:SgtrzlJQ/jjhoi5j9DZ4zCrcAdOfi0LGf0Ufk9shyIo=
-github.com/DataDog/agent-payload/v5 v5.0.217/go.mod h1:W6yXZM1qJnPKp4jnAG6B5W5lT8rJJFBCLk/WbeeqvTc=
+github.com/DataDog/agent-payload/v5 v5.0.218-0.20261210163122-d5621c5abf76 h1:LAUYlxEvp1I3u/KEtZOSr+wMAAz0hoCW9F7YzYtLAIs=
+github.com/DataDog/agent-payload/v5 v5.0.218-0.20261210163122-d5621c5abf76/go.mod h1:W6yXZM1qJnPKp4jnAG6B5W5lT8rJJFBCLk/WbeeqvTc=
 github.com/DataDog/datadog-api-client-go/v2 v2.67.0 h1:fNIlvUjfCEL/wFrtXioCT+ah/o04M7475klcF97bZj0=
 github.com/DataDog/datadog-api-client-go/v2 v2.67.0/go.mod h1:d3tOEgUd2kfsr9uuHQdY+nXrWp4uikgTgVCPdKNK30U=
 github.com/DataDog/datadog-go/v5 v5.9.2-0.20261118144720-1114bfec5a3d h1:kVP5KXp0nkq7SfAjxpoaYYtJSYAHmovh8dGUGvZgp/w=

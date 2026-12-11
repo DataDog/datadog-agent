@@ -47,6 +47,7 @@ func FormatProxyTunnel(w *model.ProxyTunnelBuilder, t *network.ProxyTunnel) {
 	w.SetLastBytesReceived(t.LastBytesReceived)
 	w.SetPeerDestination(t.PeerDestination)
 	w.SetPeerStreamId(t.PeerStreamID)
+	w.SetSourceContainerId(t.SourceContainerID)
 }
 
 // FormatProxyL7Request encodes a CNM ProxyL7Request into a streaming protobuf builder.
