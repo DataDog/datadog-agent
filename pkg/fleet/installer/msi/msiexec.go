@@ -15,6 +15,7 @@ package msi
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -82,6 +83,8 @@ type msiexecArgs struct {
 	ddagentUserName       string
 	ddagentUserPassword   string
 	ddagentUserKeepRights string
+	// agentInventoryFlavor enables current-flavor inventory on failed Agent MSI commands.
+	agentInventoryFlavor *bool
 
 	// additionalArgs are further args that can be passed to msiexec
 	additionalArgs []string
@@ -116,6 +119,15 @@ func AdministrativeInstall() MsiexecOption {
 func Uninstall() MsiexecOption {
 	return func(a *msiexecArgs) error {
 		a.msiAction = "/x"
+		return nil
+	}
+}
+
+// WithAgentInventoryOnError adds current-flavor registration evidence only to
+// failed Agent msiexec spans. It never changes the outcome of the MSI command.
+func WithAgentInventoryOnError(fipsMode bool) MsiexecOption {
+	return func(a *msiexecArgs) error {
+		a.agentInventoryFlavor = &fipsMode
 		return nil
 	}
 }
@@ -187,8 +199,9 @@ func WithMsiFromPackagePath(target, product string, fipsMode bool) MsiexecOption
 	}
 }
 
-// WithProduct specifies the product name to target for msiexec
-func WithProduct(productName string) MsiexecOption {
+// WithProductName targets the first exact-name product in the process-default
+// Uninstall registry view. Use WithProductCode when the GUID is already known.
+func WithProductName(productName string) MsiexecOption {
 	return func(a *msiexecArgs) error {
 		product, err := FindProductCodeFromUninstallRegistry(productName)
 		if err != nil {
@@ -196,6 +209,18 @@ func WithProduct(productName string) MsiexecOption {
 		}
 		a.target = product.Code
 		return nil
+	}
+}
+
+// WithProductCode targets an MSI ProductCode, validating and canonicalizing
+// the GUID without looking up an Uninstall registry entry.
+func WithProductCode(code string) MsiexecOption {
+	return func(args *msiexecArgs) error {
+		guid, err := windows.GUIDFromString(code)
+		if err != nil {
+			return fmt.Errorf("invalid product code: %w", err)
+		}
+		return WithMsi(guid.String())(args)
 	}
 }
 
@@ -504,8 +529,16 @@ func (m *Msiexec) Run(ctx context.Context) error {
 						isLogEmpty = logFileInfo.Size() == 0
 					}
 					span.SetTag("is_log_empty", isLogEmpty)
-					// collect product codes and features for the Datadog Agent
-					setProductCodeTags(span)
+					if m.args.agentInventoryFlavor != nil {
+						inventory, inspectErr := InspectAgentMSIInventory(*m.args.agentInventoryFlavor)
+						if inspectErr != nil {
+							span.SetTag("installer.agent_msi_inventory_error", fmt.Sprintf("error inspecting Agent MSI inventory: %v", inspectErr))
+						} else if data, marshalErr := json.Marshal(inventory); marshalErr == nil {
+							span.SetTag("installer.agent_msi_inventory", string(data))
+						} else {
+							span.SetTag("installer.agent_msi_inventory_error", fmt.Sprintf("error encoding Agent MSI inventory: %v", marshalErr))
+						}
+					}
 				}
 			}
 			span.Finish(err)
@@ -659,38 +692,4 @@ func formatPropertyArg(key, value string) string {
 	// https://learn.microsoft.com/en-us/windows/win32/msi/command-line-options
 	escaped := strings.ReplaceAll(value, `"`, `""`)
 	return fmt.Sprintf(`%s="%s"`, key, escaped)
-}
-
-func setProductCodeTags(span *telemetry.Span) {
-	// Get all product codes associated with "Datadog Agent" display name
-	products, err := FindMsiProductCodesByName("Datadog Agent")
-	if err != nil && len(products) == 0 {
-		span.SetTag("installer.msi.product_codes", fmt.Sprintf("error getting product codes: %v", err))
-	} else {
-		if err != nil {
-			span.SetTag("installer.msi.product_codes_error", fmt.Sprintf("error getting product codes: %v", err))
-		}
-		productCodes := []string{}
-		features := []string{}
-		for _, product := range products {
-			productCodes = append(productCodes, product.Code)
-			if len(product.Features) > 0 {
-				features = append(features, "{"+strings.Join(product.Features, ",")+"}")
-			} else {
-				features = append(features, "{}")
-			}
-		}
-		span.SetTag("installer.msi.product_codes", strings.Join(productCodes, ";"))
-		span.SetTag("installer.msi.features", strings.Join(features, ";"))
-	}
-	uninstallProducts, err := FindUninstallRegistryProductCodes("Datadog Agent")
-	if err != nil {
-		span.SetTag("installer.uninstall_product_codes", fmt.Sprintf("error getting uninstall product codes: %v", err))
-	} else {
-		uninstallProductCodes := []string{}
-		for _, product := range uninstallProducts {
-			uninstallProductCodes = append(uninstallProductCodes, product.Code)
-		}
-		span.SetTag("installer.uninstall_product_codes", strings.Join(uninstallProductCodes, ";"))
-	}
 }
