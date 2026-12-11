@@ -17,11 +17,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/redact"
 )
 
-// customResourceMetadata holds derived tags for the resource's manifest.
-type customResourceMetadata struct {
-	Tags []string
-}
-
 // CRHandlers implements the Handlers interface for Kubernetes custom resources and generic resources.
 type CRHandlers struct {
 	common.TypedHandlers[*unstructured.Unstructured]
@@ -64,20 +59,11 @@ func (cr *CRHandlers) BuildManifestMessageBody(ctx processors.ProcessorContext, 
 	}
 }
 
-// ExtractResource is a handler called to extract the resource model out of a raw resource.
+// ExtractResource returns the resource itself for manifest tag extraction.
 //
 //nolint:revive // TODO(CAPP) Fix revive linter
-func (cr *CRHandlers) ExtractResource(_ processors.ProcessorContext, _ interface{}) interface{} {
-	return &customResourceMetadata{}
-}
-
-// EnrichModel adds derived tags to the metadata carried with the resource's manifest.
-// For custom resources, GetAutoscalerTags currently supports only Argo Rollouts
-// (API group argoproj.io, kind Rollout); other custom resources get no additional tags.
-func (cr *CRHandlers) EnrichModel(ctx processors.ProcessorContext, resource, resourceModel interface{}) bool {
-	m := resourceModel.(*customResourceMetadata)
-	m.Tags = processors.GetAutoscalerTags(ctx.(*processors.K8sProcessorContext).Tagger, resource)
-	return false
+func (cr *CRHandlers) ExtractResource(_ processors.ProcessorContext, resource interface{}) interface{} {
+	return resource
 }
 
 // ResourceList is a handler called to convert a list passed as a generic
@@ -88,15 +74,13 @@ func (cr *CRHandlers) ResourceList(_ processors.ProcessorContext, list interface
 	return common.RuntimeObjectList(list)
 }
 
-// GetMetadataTags returns the tags in the metadata model.
+// GetMetadataTags returns the resource's autoscaler tags for its manifest.
+// For custom resources, GetAutoscalerTags currently supports only Argo Rollouts
+// (API group argoproj.io, kind Rollout); other custom resources get no additional tags.
 //
 //nolint:revive // TODO(CAPP) Fix revive linter
 func (cr *CRHandlers) GetMetadataTags(ctx processors.ProcessorContext, resourceMetadataModel interface{}) []string {
-	m, ok := resourceMetadataModel.(*customResourceMetadata)
-	if !ok {
-		return nil
-	}
-	return m.Tags
+	return processors.GetAutoscalerTags(ctx.(*processors.K8sProcessorContext).Tagger, resourceMetadataModel)
 }
 
 // ScrubBeforeExtraction is a handler called to redact the raw resource before
