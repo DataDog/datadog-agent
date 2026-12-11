@@ -1,0 +1,65 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "registry",
+    srcs = [
+        "groups.go",
+        "handlers.go",
+        "informers.go",
+        "registry.go",
+        "resources.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//comp/core/config",
+        "//comp/core/tagger/def",
+        "//comp/core/workloadmeta/def",
+        "//pkg/collector/corechecks/cluster/orchestrator/collectors",
+        "//pkg/collector/corechecks/cluster/orchestrator/processors",
+        "//pkg/collector/corechecks/cluster/orchestrator/processors/k8s",
+        "//pkg/collector/corechecks/cluster/orchestrator/util",
+        "//pkg/config/setup",
+        "//pkg/orchestrator",
+        "//pkg/orchestrator/model",
+        "//pkg/redact",
+        "//pkg/util/log",
+        "@io_k8s_apimachinery//pkg/api/meta",
+        "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
+        "@io_k8s_apimachinery//pkg/runtime/schema",
+        "@io_k8s_autoscaler_vertical_pod_autoscaler//pkg/client/informers/externalversions",
+        "@io_k8s_client_go//informers",
+        "@io_k8s_client_go//tools/cache",
+    ],
+)
+
+dd_agent_go_test(
+    name = "registry_test",
+    srcs = ["informers_test.go"],
+    embed = [":registry"],
+    gotags_sets = [[
+        "cel",
+        "clusterchecks",
+        "kubeapiserver",
+        "kubelet",
+    ]],
+    include_default = False,
+    deps = [
+        "//pkg/collector/corechecks/cluster/orchestrator/collectors",
+        "@com_github_google_go_cmp//cmp",
+        "@com_github_stretchr_testify//require",
+        "@io_k8s_apiextensions_apiserver//pkg/client/clientset/clientset/fake",
+        "@io_k8s_apiextensions_apiserver//pkg/client/informers/externalversions",
+        "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
+        "@io_k8s_apimachinery//pkg/runtime",
+        "@io_k8s_autoscaler_vertical_pod_autoscaler//pkg/client/clientset/versioned/fake",
+        "@io_k8s_autoscaler_vertical_pod_autoscaler//pkg/client/informers/externalversions",
+        "@io_k8s_client_go//dynamic/dynamicinformer",
+        "@io_k8s_client_go//dynamic/fake",
+        "@io_k8s_client_go//informers",
+        "@io_k8s_client_go//kubernetes/fake",
+        "@io_k8s_client_go//metadata/fake",
+        "@io_k8s_client_go//metadata/metadatainformer",
+    ],
+)

@@ -5091,11 +5091,15 @@ func (s *TracerSuite) TestTLSClassification() {
 // the way the socket filter looks it up (no PID or netns).
 func setConnectionProtocol(t *testing.T, tr *Tracer, conn net.Conn, stack netebpf.ProtocolStack) {
 	t.Helper()
+	setConnectionProtocolForAddrs(t, tr, conn.LocalAddr().(*net.TCPAddr), conn.RemoteAddr().(*net.TCPAddr), stack)
+}
+
+// setConnectionProtocolForAddrs is setConnectionProtocol for the connection between local and remote.
+func setConnectionProtocolForAddrs(t *testing.T, tr *Tracer, local, remote *net.TCPAddr, stack netebpf.ProtocolStack) {
+	t.Helper()
 	connProtocolMap, err := tr.GetMap(probes.ConnectionProtocolMap)
 	require.NoError(t, err)
 
-	local := conn.LocalAddr().(*net.TCPAddr)
-	remote := conn.RemoteAddr().(*net.TCPAddr)
 	// An IPv4 key on an IPv6 conn would never be looked up, silently turning the caller's test into a no-op.
 	require.NotNil(t, local.IP.To4(), "setConnectionProtocol only supports IPv4 connections, got %v", local)
 	require.NotNil(t, remote.IP.To4(), "setConnectionProtocol only supports IPv4 connections, got %v", remote)

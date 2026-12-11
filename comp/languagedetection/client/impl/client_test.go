@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -1249,343 +1250,347 @@ func TestCleanUpProcesssesWithoutPod(t *testing.T) {
 
 // TestRun checks that the client runs as expected and will help to identify potential data races
 func TestRun(t *testing.T) {
-	client, respCh := newTestClient(t)
-	client.freshDataPeriod = 50 * time.Millisecond
-	client.periodicalFlushPeriod = 1 * time.Second
-	client.processesWithoutPodCleanupPeriod = 100 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		client, respCh := newTestClient(t)
+		client.freshDataPeriod = 50 * time.Millisecond
+		client.periodicalFlushPeriod = 1 * time.Second
+		client.processesWithoutPodCleanupPeriod = 100 * time.Millisecond
 
-	err := client.start(t.Context())
-	require.NoError(t, err)
+		err := client.start(context.Background())
+		require.NoError(t, err)
+		// Stop the client on any exit path so its goroutines cannot outlive the bubble.
+		t.Cleanup(func() { client.stop(context.Background()) })
 
-	container1 := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			ID:   "nginx-cont-id1",
-			Kind: workloadmeta.KindContainer,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "nginx-cont-name1",
-		},
-		Owner: &workloadmeta.EntityID{
-			ID:   "nginx-pod-id1",
-			Kind: workloadmeta.KindKubernetesPod,
-		},
-	}
-
-	container2 := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			ID:   "nginx-cont-id2",
-			Kind: workloadmeta.KindContainer,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "nginx-cont-name-2",
-		},
-		Owner: &workloadmeta.EntityID{
-			ID:   "nginx-pod-id2",
-			Kind: workloadmeta.KindKubernetesPod,
-		},
-	}
-
-	container3 := &workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			ID:   "python-cont-id3",
-			Kind: workloadmeta.KindContainer,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name: "python-cont-name3",
-		},
-		Owner: &workloadmeta.EntityID{
-			ID:   "python-pod-id3",
-			Kind: workloadmeta.KindKubernetesPod,
-		},
-	}
-
-	pod1 := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			ID:   "nginx-pod-id1",
-			Kind: workloadmeta.KindKubernetesPod,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "nginx-pod-name1",
-			Namespace: "nginx-pod-namespace1",
-		},
-		Containers: []workloadmeta.OrchestratorContainer{
-			{
+		container1 := &workloadmeta.Container{
+			EntityID: workloadmeta.EntityID{
 				ID:   "nginx-cont-id1",
+				Kind: workloadmeta.KindContainer,
+			},
+			EntityMeta: workloadmeta.EntityMeta{
 				Name: "nginx-cont-name1",
 			},
-		},
-		Owners: []workloadmeta.KubernetesPodOwner{
-			{
-				ID:   "nginx-replicaset-id1",
-				Name: "nginx-replicaset-name1",
-				Kind: "replicaset",
+			Owner: &workloadmeta.EntityID{
+				ID:   "nginx-pod-id1",
+				Kind: workloadmeta.KindKubernetesPod,
 			},
-		},
-	}
+		}
 
-	pod2 := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			ID:   "nginx-pod-id2",
-			Kind: workloadmeta.KindKubernetesPod,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "nginx-pod-name2",
-			Namespace: "nginx-pod-namespace2",
-		},
-		Containers: []workloadmeta.OrchestratorContainer{
-			{
+		container2 := &workloadmeta.Container{
+			EntityID: workloadmeta.EntityID{
 				ID:   "nginx-cont-id2",
-				Name: "nginx-cont-name2",
+				Kind: workloadmeta.KindContainer,
 			},
-		},
-		Owners: []workloadmeta.KubernetesPodOwner{
-			{
-				ID:   "nginx-replicaset-id2",
-				Name: "nginx-replicaset-name2",
-				Kind: "replicaset",
+			EntityMeta: workloadmeta.EntityMeta{
+				Name: "nginx-cont-name-2",
 			},
-		},
-	}
+			Owner: &workloadmeta.EntityID{
+				ID:   "nginx-pod-id2",
+				Kind: workloadmeta.KindKubernetesPod,
+			},
+		}
 
-	pod3 := &workloadmeta.KubernetesPod{
-		EntityID: workloadmeta.EntityID{
-			ID:   "python-pod-id3",
-			Kind: workloadmeta.KindKubernetesPod,
-		},
-		EntityMeta: workloadmeta.EntityMeta{
-			Name:      "python-pod-name3",
-			Namespace: "python-pod-namespace3",
-		},
-		Containers: []workloadmeta.OrchestratorContainer{
-			{
+		container3 := &workloadmeta.Container{
+			EntityID: workloadmeta.EntityID{
 				ID:   "python-cont-id3",
+				Kind: workloadmeta.KindContainer,
+			},
+			EntityMeta: workloadmeta.EntityMeta{
 				Name: "python-cont-name3",
 			},
-		},
-		Owners: []workloadmeta.KubernetesPodOwner{
-			{
-				ID:   "python-replicaset-id3",
-				Name: "python-replicaset-name3",
-				Kind: "replicaset",
+			Owner: &workloadmeta.EntityID{
+				ID:   "python-pod-id3",
+				Kind: workloadmeta.KindKubernetesPod,
 			},
-		},
-	}
+		}
 
-	process1 := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   "123",
-		},
-		Language: &languagemodels.Language{
-			Name: "java",
-		},
-		ContainerID: "nginx-cont-id1",
-	}
-
-	process2 := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   "012",
-		},
-		Language: &languagemodels.Language{
-			Name: "go",
-		},
-		ContainerID: "nginx-cont-id2",
-	}
-
-	process3 := &workloadmeta.Process{
-		EntityID: workloadmeta.EntityID{
-			Kind: workloadmeta.KindProcess,
-			ID:   "1234",
-		},
-		Language: &languagemodels.Language{
-			Name: "python",
-		},
-		ContainerID: "python-cont-id3",
-	}
-
-	collectorEvents1 := []workloadmeta.CollectorEvent{
-		{
-			Type:   workloadmeta.EventTypeSet,
-			Source: workloadmeta.SourceAll,
-			Entity: container1,
-		},
-		{
-			Type:   workloadmeta.EventTypeSet,
-			Source: workloadmeta.SourceAll,
-			Entity: pod1,
-		},
-		{
-			Type:   workloadmeta.EventTypeSet,
-			Source: workloadmeta.SourceAll,
-			Entity: process1,
-		},
-		{
-			Type:   workloadmeta.EventTypeSet,
-			Source: workloadmeta.SourceAll,
-			Entity: container1,
-		},
-		// Process 3 set event is here received before the set event of container 3 and pod 3
-		{
-			Type:   workloadmeta.EventTypeSet,
-			Source: workloadmeta.SourceAll,
-			Entity: process3,
-		},
-	}
-
-	client.store.Notify(collectorEvents1)
-
-	expectedBatch := batch{
-		"nginx-pod-name1": {
-			namespace: "nginx-pod-namespace1",
-			containerInfo: languagemodels.ContainersLanguages{
-				languagemodels.Container{
+		pod1 := &workloadmeta.KubernetesPod{
+			EntityID: workloadmeta.EntityID{
+				ID:   "nginx-pod-id1",
+				Kind: workloadmeta.KindKubernetesPod,
+			},
+			EntityMeta: workloadmeta.EntityMeta{
+				Name:      "nginx-pod-name1",
+				Namespace: "nginx-pod-namespace1",
+			},
+			Containers: []workloadmeta.OrchestratorContainer{
+				{
+					ID:   "nginx-cont-id1",
 					Name: "nginx-cont-name1",
-					Init: false,
-				}: {"java": {}},
+				},
 			},
-			ownerRef: &workloadmeta.KubernetesPodOwner{
-				ID:   "nginx-replicaset-id1",
-				Name: "nginx-replicaset-name1",
-				Kind: "replicaset",
+			Owners: []workloadmeta.KubernetesPodOwner{
+				{
+					ID:   "nginx-replicaset-id1",
+					Name: "nginx-replicaset-name1",
+					Kind: "replicaset",
+				},
 			},
-		},
-	}
+		}
 
-	// The entire batch should be sent with the first event, we can wait only once
-	req := <-respCh
-	assert.True(t, expectedBatch.equals(protoToBatch(req)))
-
-	collectorEvents2 := []workloadmeta.CollectorEvent{
-		{
-			Type:   workloadmeta.EventTypeSet,
-			Source: workloadmeta.SourceAll,
-			Entity: pod2,
-		},
-		{
-			Type:   workloadmeta.EventTypeSet,
-			Source: workloadmeta.SourceAll,
-			Entity: container2,
-		},
-		{
-			Type:   workloadmeta.EventTypeSet,
-			Source: workloadmeta.SourceAll,
-			Entity: process2,
-		},
-		// Now we receive the set events of container 3 and pod 3.
-		// This should lead to retrying processing the process set event
-		{
-			Type:   workloadmeta.EventTypeSet,
-			Source: workloadmeta.SourceAll,
-			Entity: container3,
-		},
-		{
-			Type:   workloadmeta.EventTypeSet,
-			Source: workloadmeta.SourceAll,
-			Entity: pod3,
-		},
-	}
-
-	client.store.Notify(collectorEvents2)
-
-	b := batch{
-		"nginx-pod-name2": {
-			namespace: "nginx-pod-namespace2",
-			containerInfo: languagemodels.ContainersLanguages{
-				languagemodels.Container{
+		pod2 := &workloadmeta.KubernetesPod{
+			EntityID: workloadmeta.EntityID{
+				ID:   "nginx-pod-id2",
+				Kind: workloadmeta.KindKubernetesPod,
+			},
+			EntityMeta: workloadmeta.EntityMeta{
+				Name:      "nginx-pod-name2",
+				Namespace: "nginx-pod-namespace2",
+			},
+			Containers: []workloadmeta.OrchestratorContainer{
+				{
+					ID:   "nginx-cont-id2",
 					Name: "nginx-cont-name2",
-					Init: false,
-				}: {"go": {}},
+				},
 			},
-			ownerRef: &workloadmeta.KubernetesPodOwner{
-				ID:   "nginx-replicaset-id2",
-				Name: "nginx-replicaset-name2",
-				Kind: "replicaset",
+			Owners: []workloadmeta.KubernetesPodOwner{
+				{
+					ID:   "nginx-replicaset-id2",
+					Name: "nginx-replicaset-name2",
+					Kind: "replicaset",
+				},
 			},
-		},
-		"nginx-pod-name1": {
-			namespace: "nginx-pod-namespace1",
-			containerInfo: languagemodels.ContainersLanguages{
-				languagemodels.Container{
-					Name: "nginx-cont-name1",
-					Init: false,
-				}: {"java": {}},
+		}
+
+		pod3 := &workloadmeta.KubernetesPod{
+			EntityID: workloadmeta.EntityID{
+				ID:   "python-pod-id3",
+				Kind: workloadmeta.KindKubernetesPod,
 			},
-			ownerRef: &workloadmeta.KubernetesPodOwner{
-				ID:   "nginx-replicaset-id1",
-				Name: "nginx-replicaset-name1",
-				Kind: "replicaset",
+			EntityMeta: workloadmeta.EntityMeta{
+				Name:      "python-pod-name3",
+				Namespace: "python-pod-namespace3",
 			},
-		},
-		"python-pod-name3": {
-			namespace: "python-pod-namespace3",
-			containerInfo: languagemodels.ContainersLanguages{
-				languagemodels.Container{
+			Containers: []workloadmeta.OrchestratorContainer{
+				{
+					ID:   "python-cont-id3",
 					Name: "python-cont-name3",
-					Init: false,
-				}: {"python": {}},
+				},
 			},
-			ownerRef: &workloadmeta.KubernetesPodOwner{
-				ID:   "python-replicaset-id3",
-				Name: "python-replicaset-name3",
-				Kind: "replicaset",
+			Owners: []workloadmeta.KubernetesPodOwner{
+				{
+					ID:   "python-replicaset-id3",
+					Name: "python-replicaset-name3",
+					Kind: "replicaset",
+				},
 			},
-		},
-	}
+		}
 
-	// the periodic flush mechanism should send the entire data every 100ms
-	assert.Eventually(t, func() bool {
+		process1 := &workloadmeta.Process{
+			EntityID: workloadmeta.EntityID{
+				Kind: workloadmeta.KindProcess,
+				ID:   "123",
+			},
+			Language: &languagemodels.Language{
+				Name: "java",
+			},
+			ContainerID: "nginx-cont-id1",
+		}
+
+		process2 := &workloadmeta.Process{
+			EntityID: workloadmeta.EntityID{
+				Kind: workloadmeta.KindProcess,
+				ID:   "012",
+			},
+			Language: &languagemodels.Language{
+				Name: "go",
+			},
+			ContainerID: "nginx-cont-id2",
+		}
+
+		process3 := &workloadmeta.Process{
+			EntityID: workloadmeta.EntityID{
+				Kind: workloadmeta.KindProcess,
+				ID:   "1234",
+			},
+			Language: &languagemodels.Language{
+				Name: "python",
+			},
+			ContainerID: "python-cont-id3",
+		}
+
+		collectorEvents1 := []workloadmeta.CollectorEvent{
+			{
+				Type:   workloadmeta.EventTypeSet,
+				Source: workloadmeta.SourceAll,
+				Entity: container1,
+			},
+			{
+				Type:   workloadmeta.EventTypeSet,
+				Source: workloadmeta.SourceAll,
+				Entity: pod1,
+			},
+			{
+				Type:   workloadmeta.EventTypeSet,
+				Source: workloadmeta.SourceAll,
+				Entity: process1,
+			},
+			{
+				Type:   workloadmeta.EventTypeSet,
+				Source: workloadmeta.SourceAll,
+				Entity: container1,
+			},
+			// Process 3 set event is here received before the set event of container 3 and pod 3
+			{
+				Type:   workloadmeta.EventTypeSet,
+				Source: workloadmeta.SourceAll,
+				Entity: process3,
+			},
+		}
+
+		client.store.Notify(collectorEvents1)
+
+		expectedBatch := batch{
+			"nginx-pod-name1": {
+				namespace: "nginx-pod-namespace1",
+				containerInfo: languagemodels.ContainersLanguages{
+					languagemodels.Container{
+						Name: "nginx-cont-name1",
+						Init: false,
+					}: {"java": {}},
+				},
+				ownerRef: &workloadmeta.KubernetesPodOwner{
+					ID:   "nginx-replicaset-id1",
+					Name: "nginx-replicaset-name1",
+					Kind: "replicaset",
+				},
+			},
+		}
+
+		// The entire batch should be sent with the first event, we can wait only once
 		req := <-respCh
-		a := protoToBatch(req)
-		return a.equals(b)
-	},
-		5*time.Second,
-		100*time.Millisecond,
-	)
+		assert.True(t, expectedBatch.equals(protoToBatch(req)))
 
-	unsetPodEvent := []workloadmeta.CollectorEvent{
-		{
-			Type:   workloadmeta.EventTypeUnset,
-			Source: workloadmeta.SourceAll,
-			Entity: pod2,
-		},
-		{
-			Type:   workloadmeta.EventTypeUnset,
-			Source: workloadmeta.SourceAll,
-			Entity: pod3,
-		},
-	}
-
-	client.store.Notify(unsetPodEvent)
-
-	// the periodic flush mechanism should send the up to date data after removing the pod
-	b = batch{
-		"nginx-pod-name1": {
-			namespace: "nginx-pod-namespace1",
-			containerInfo: languagemodels.ContainersLanguages{
-				languagemodels.Container{
-					Name: "nginx-cont-name1",
-					Init: false,
-				}: {"java": {}},
+		collectorEvents2 := []workloadmeta.CollectorEvent{
+			{
+				Type:   workloadmeta.EventTypeSet,
+				Source: workloadmeta.SourceAll,
+				Entity: pod2,
 			},
-			ownerRef: &workloadmeta.KubernetesPodOwner{
-				ID:   "nginx-replicaset-id1",
-				Name: "nginx-replicaset-name1",
-				Kind: "replicaset",
+			{
+				Type:   workloadmeta.EventTypeSet,
+				Source: workloadmeta.SourceAll,
+				Entity: container2,
 			},
-		},
-	}
+			{
+				Type:   workloadmeta.EventTypeSet,
+				Source: workloadmeta.SourceAll,
+				Entity: process2,
+			},
+			// Now we receive the set events of container 3 and pod 3.
+			// This should lead to retrying processing the process set event
+			{
+				Type:   workloadmeta.EventTypeSet,
+				Source: workloadmeta.SourceAll,
+				Entity: container3,
+			},
+			{
+				Type:   workloadmeta.EventTypeSet,
+				Source: workloadmeta.SourceAll,
+				Entity: pod3,
+			},
+		}
 
-	assert.Eventually(t, func() bool {
-		req := <-respCh
-		a := protoToBatch(req)
-		return a.equals(b)
-	},
-		5*time.Second,
-		100*time.Millisecond,
-	)
+		client.store.Notify(collectorEvents2)
 
-	client.stop(t.Context())
+		b := batch{
+			"nginx-pod-name2": {
+				namespace: "nginx-pod-namespace2",
+				containerInfo: languagemodels.ContainersLanguages{
+					languagemodels.Container{
+						Name: "nginx-cont-name2",
+						Init: false,
+					}: {"go": {}},
+				},
+				ownerRef: &workloadmeta.KubernetesPodOwner{
+					ID:   "nginx-replicaset-id2",
+					Name: "nginx-replicaset-name2",
+					Kind: "replicaset",
+				},
+			},
+			"nginx-pod-name1": {
+				namespace: "nginx-pod-namespace1",
+				containerInfo: languagemodels.ContainersLanguages{
+					languagemodels.Container{
+						Name: "nginx-cont-name1",
+						Init: false,
+					}: {"java": {}},
+				},
+				ownerRef: &workloadmeta.KubernetesPodOwner{
+					ID:   "nginx-replicaset-id1",
+					Name: "nginx-replicaset-name1",
+					Kind: "replicaset",
+				},
+			},
+			"python-pod-name3": {
+				namespace: "python-pod-namespace3",
+				containerInfo: languagemodels.ContainersLanguages{
+					languagemodels.Container{
+						Name: "python-cont-name3",
+						Init: false,
+					}: {"python": {}},
+				},
+				ownerRef: &workloadmeta.KubernetesPodOwner{
+					ID:   "python-replicaset-id3",
+					Name: "python-replicaset-name3",
+					Kind: "replicaset",
+				},
+			},
+		}
+
+		// the periodic flush mechanism should send the entire data every 100ms.
+		// A plain select (not Eventually) so that a failed wait reports a clean
+		// timeout: an Eventually condition blocked on respCh would be abandoned
+		// mid-receive and keep the bubble from ever finishing.
+		waitForBatch := func() {
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				select {
+				case req := <-respCh:
+					if a := protoToBatch(req); a.equals(b) {
+						return
+					}
+				case <-time.After(time.Until(deadline)):
+					t.Fatal("the periodic flush never sent the expected batch")
+				}
+			}
+		}
+		waitForBatch()
+
+		unsetPodEvent := []workloadmeta.CollectorEvent{
+			{
+				Type:   workloadmeta.EventTypeUnset,
+				Source: workloadmeta.SourceAll,
+				Entity: pod2,
+			},
+			{
+				Type:   workloadmeta.EventTypeUnset,
+				Source: workloadmeta.SourceAll,
+				Entity: pod3,
+			},
+		}
+
+		client.store.Notify(unsetPodEvent)
+
+		// the periodic flush mechanism should send the up to date data after removing the pod
+		b = batch{
+			"nginx-pod-name1": {
+				namespace: "nginx-pod-namespace1",
+				containerInfo: languagemodels.ContainersLanguages{
+					languagemodels.Container{
+						Name: "nginx-cont-name1",
+						Init: false,
+					}: {"java": {}},
+				},
+				ownerRef: &workloadmeta.KubernetesPodOwner{
+					ID:   "nginx-replicaset-id1",
+					Name: "nginx-replicaset-name1",
+					Kind: "replicaset",
+				},
+			},
+		}
+
+		waitForBatch()
+	})
 }
 
 func protoToBatch(protoMessage *pbgo.ParentLanguageAnnotationRequest) batch {

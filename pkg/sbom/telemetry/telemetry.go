@@ -36,13 +36,13 @@ var (
 		"Number of sbom failures by (source, type, reason)",
 		commonOpts,
 	)
-	// SBOMOSFallbacks tracks sbom scans with application analyzers that ran
-	// out of time and reported the OS packages alone.
+	// SBOMOSFallbacks tracks sbom scans with application analyzers that
+	// reported the OS packages alone, by reason: error or timeout.
 	SBOMOSFallbacks = telemetryimpl.GetCompatComponent().NewCounterWithOpts(
 		Subsystem,
 		"os_fallbacks",
-		[]string{"source", "type"},
-		"Number of sbom scans that reported the OS packages alone by (source, type)",
+		[]string{"source", "type", "reason"},
+		"Number of sbom scans that reported the OS packages alone by (source, type, reason)",
 		commonOpts,
 	)
 

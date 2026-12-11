@@ -48,10 +48,22 @@ type configDirMeta struct {
 type nodeConfig struct {
 	AzureJSON  *fileMeta `json:"azureJson"`
 	Components struct {
+		Etcd *struct {
+			ClientCertAuth     *bool             `json:"client-cert-auth"`
+			PeerClientCertAuth *bool             `json:"peer-client-cert-auth"`
+			CertFile           *fileMeta         `json:"cert-file"`
+			SkippedFlags       map[string]string `json:"skippedFlags"`
+		} `json:"etcd"`
 		Kubelet *struct {
 			ConfigDir *configDirMeta `json:"config-dir"`
 		} `json:"kubelet"`
 	} `json:"components"`
+	Manifests struct {
+		Etcd                  *fileMeta `json:"etcd"`
+		KubeApiserver         *fileMeta `json:"kubeApiserver"`
+		KubeControllerManager *fileMeta `json:"kubeControllerManager"`
+		KubeScheduler         *fileMeta `json:"kubeScheduler"`
+	} `json:"manifests"`
 }
 
 var resourceTypeLine = regexp.MustCompile(`Loaded config with resource type "([^"]+)"`)

@@ -47,9 +47,8 @@ func newTestScheduler(t *testing.T, scanner *recordingScanner, workers int64) (*
 	sw := newTestSweeper(t, scanner, reporter, newMemCursorStore(), workers)
 
 	s := newScheduler(sw, logmock.New(t), schedulerOptions{
-		MaxAddresses: 65536,
-		Defaults:     rangeDefaults{Namespace: "default", IntervalSec: 3600, MaxAddresses: 65536},
-		Credentials:  store,
+		Defaults:    rangeDefaults{Namespace: "default", IntervalSec: 3600},
+		Credentials: store,
 	})
 	return s, reporter, store
 }
@@ -125,14 +124,14 @@ func TestSchedulerDropsOnlyTheProbeItCannotResolve(t *testing.T) {
 	assert.Nil(t, opts.SNMP)
 }
 
-func TestSchedulerRejectsOversizedRange(t *testing.T) {
+func TestSchedulerRejectsInvalidRange(t *testing.T) {
 	s, _, _ := newTestScheduler(t, answerAll(), 10)
 	s.start(t.Context())
 	defer s.stop()
 
-	err := s.set(testRangeConfig("ad-1", "10.0.0.0/12"))
+	err := s.set(testRangeConfig("ad-1", "2001:db8::/64"))
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "exceeds the maximum")
+	assert.Contains(t, err.Error(), "IPv4")
 	assert.Equal(t, 0, s.count())
 }
 
@@ -428,9 +427,8 @@ func TestSchedulerDoesNotOverlapCyclesForOneRange(t *testing.T) {
 		// Room for two full chunks, so overlapping cycles could not hide behind the semaphore.
 		sw := newTestSweeper(t, &scanner.recordingScanner, &recordingReporter{}, newMemCursorStore(), 256)
 		s := newScheduler(sw, logmock.New(t), schedulerOptions{
-			MaxAddresses: 65536,
-			Defaults:     rangeDefaults{Namespace: "default", IntervalSec: 3600, MaxAddresses: 65536},
-			Credentials:  testSchedulerStore(),
+			Defaults:    rangeDefaults{Namespace: "default", IntervalSec: 3600},
+			Credentials: testSchedulerStore(),
 		})
 		s.start(t.Context())
 		defer s.stop()
