@@ -541,6 +541,13 @@ func readAnomalyScorerConfig(r ConfigReader, prefix string) AnomalyScorerConfig 
 		logging.Warnf("anomaly scorer: %s must be ignore or clamp, got %q; using %q", key, behavior, defaults.LateAnomalyBehavior)
 	}
 
+	key = prefix + "scoring_algorithm"
+	if algorithm := r.GetString(key); ValidScoringAlgorithm(algorithm) {
+		ewma.ScoringAlgorithm = algorithm
+	} else if algorithm != "" {
+		logging.Warnf("anomaly scorer: %s is invalid (%q); using %q", key, algorithm, defaults.ScoringAlgorithm)
+	}
+
 	ewma.LowThreshold = r.GetFloat64(prefix + "low_threshold")
 	ewma.HighThreshold = r.GetFloat64(prefix + "high_threshold")
 	ewma.MarginPct = r.GetFloat64(prefix + "margin_pct")

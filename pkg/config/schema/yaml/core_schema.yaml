@@ -5492,6 +5492,20 @@ properties:
             node_type: setting
             type: number
             default: 5
+          scoring_algorithm:
+            node_type: setting
+            type: string
+            default: mean_saturation
+            enum:
+            - mean_saturation
+            - strongest_subset
+            - max_weight_saturation
+            - per_level_max
+            - sum_saturation
+            description: >
+              Input combination formula used before EWMA smoothing. Keep
+              mean_saturation by default; max_weight_saturation is the planned
+              future default.
           scoped:
             node_type: section
             type: object

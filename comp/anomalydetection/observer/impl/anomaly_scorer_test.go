@@ -2702,3 +2702,23 @@ func TestScorerScoringAlgorithmFallbackAndFailureFloor(t *testing.T) {
 		require.InDelta(t, 3*(1-math.Exp(-1.0/5)), s.buckets[0].Ewma, 1e-4, "algo=%s", algo)
 	}
 }
+
+func TestScorerScoringAlgorithmConfig(t *testing.T) {
+	const prefix = "anomaly_detection.anomaly_scorer."
+	for _, tc := range []struct{ input, want string }{
+		{"", ScoringAlgorithmMeanSaturation},
+		{"unknown", ScoringAlgorithmMeanSaturation},
+		{ScoringAlgorithmMeanSaturation, ScoringAlgorithmMeanSaturation},
+		{ScoringAlgorithmStrongestSubset, ScoringAlgorithmStrongestSubset},
+		{ScoringAlgorithmMaxWeightSaturation, ScoringAlgorithmMaxWeightSaturation},
+		{ScoringAlgorithmPerLevelMax, ScoringAlgorithmPerLevelMax},
+		{ScoringAlgorithmSumSaturation, ScoringAlgorithmSumSaturation},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			cfg := readAnomalyScorerConfig(scorerConfigReader{
+				strings: map[string]string{prefix + "scoring_algorithm": tc.input},
+			}, prefix)
+			require.Equal(t, tc.want, cfg.ScoringAlgorithm)
+		})
+	}
+}
