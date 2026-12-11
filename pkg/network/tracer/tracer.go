@@ -606,9 +606,9 @@ func (t *Tracer) GetActiveConnections(clientID string) (*network.Connections, fu
 		t.meshStitcher.DrainInto(conns)
 	}
 	if r := t.netnsResolver.Load(); r != nil {
-		// tunnel sockets in multi-container namespaces are matched to their container through the decoded HBONE
-		// streams they carry, so this runs after the mesh drain
-		r.attributeTunnels(conns.Conns, conns.ProxyTunnels)
+		// each decoded HBONE stream is matched to the container whose connection it carries, so this runs after
+		// the mesh drain
+		r.attributeStreams(conns.Conns, conns.ProxyTunnels)
 	}
 	t.lastCheck.Store(time.Now().Unix())
 
