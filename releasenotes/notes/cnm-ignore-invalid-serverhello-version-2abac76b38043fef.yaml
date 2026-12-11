@@ -1,0 +1,14 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    Cloud Network Monitoring no longer reports a bogus TLS cipher suite on
+    Linux and macOS connections whose data happens to look like a ServerHello.
+    Records and hellos with an SSL 2.0 version, and ServerHellos that select
+    something other than a TLS version, are no longer parsed as TLS.

@@ -265,7 +265,7 @@ func isDarwinHTTPPrefix(prefix []byte) bool {
 }
 
 func parseDarwinTLSHandshake(data []byte) (tlstags.Tags, bool) {
-	if len(data) < 9 || data[0] != tlsHandshakeRecord {
+	if len(data) < 9 || data[0] != tlsHandshakeRecord || !isDarwinTLSVersion(binary.BigEndian.Uint16(data[1:3])) {
 		return tlstags.Tags{}, false
 	}
 	recordLength := int(binary.BigEndian.Uint16(data[3:5]))
@@ -295,6 +295,9 @@ func parseDarwinClientHello(body []byte) (tlstags.Tags, bool) {
 		return tlstags.Tags{}, false
 	}
 	legacyVersion := binary.BigEndian.Uint16(body[:2])
+	if !isDarwinTLSVersion(legacyVersion) {
+		return tlstags.Tags{}, false
+	}
 	offset := 34
 	sessionLength := int(body[offset])
 	offset++
@@ -341,6 +344,9 @@ func parseDarwinServerHello(body []byte) (tlstags.Tags, bool) {
 		return tlstags.Tags{}, false
 	}
 	chosenVersion := binary.BigEndian.Uint16(body[:2])
+	if !isDarwinTLSVersion(chosenVersion) {
+		return tlstags.Tags{}, false
+	}
 	offset := 34
 	sessionLength := int(body[offset])
 	offset++
@@ -354,6 +360,10 @@ func parseDarwinServerHello(body []byte) (tlstags.Tags, bool) {
 	if extensions, ok := darwinTLSExtensions(body, offset); ok {
 		if supported := extensions[tlsSupportedVersion]; len(supported) == 2 {
 			chosenVersion = binary.BigEndian.Uint16(supported)
+			// A ServerHello that selects something other than a TLS version is not a real one.
+			if !isDarwinTLSVersion(chosenVersion) {
+				return tlstags.Tags{}, false
+			}
 		}
 		// A ServerHello key_share starts with the group, and a HelloRetryRequest's is the selected group alone.
 		if keyShare := extensions[tlsKeyShare]; len(keyShare) >= 2 {
@@ -391,6 +401,12 @@ func darwinTLSExtensions(body []byte, offset int) (map[uint16][]byte, bool) {
 		offset += extensionLength
 	}
 	return extensions, true
+}
+
+// isDarwinTLSVersion reports whether version is SSL 3.0 through TLS 1.3. SSL 2.0 has its own record format, so a TLS
+// record never carries it.
+func isDarwinTLSVersion(version uint16) bool {
+	return version >= tlstags.VersionSSL30 && version <= tls.VersionTLS13
 }
 
 func offeredDarwinTLSVersion(version uint16) uint8 {

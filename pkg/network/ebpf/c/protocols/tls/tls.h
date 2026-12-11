@@ -4,8 +4,7 @@
 #include "tracer/tracer.h"
 #include "tracer/telemetry.h"
 
-// TLS version constants (SSL versions are deprecated, included for completeness)
-#define SSL_VERSION20 0x0200
+// TLS version constants (SSL 3.0 is deprecated, included for completeness)
 #define SSL_VERSION30 0x0300
 #define TLS_VERSION10 0x0301
 #define TLS_VERSION11 0x0302
@@ -90,19 +89,10 @@ typedef struct {
     __u16 length;
 } __attribute__((packed)) tls_record_header_t;
 
-// Checks if the TLS version is valid
+// Checks if the TLS version is valid. SSL 2.0 has its own record format, so a TLS record never carries it, and
+// accepting 0x0200, a common byte pair in binary data, would let plaintext pass as TLS.
 static __always_inline bool is_valid_tls_version(__u16 version) {
-    switch (version) {
-        case SSL_VERSION20:
-        case SSL_VERSION30:
-        case TLS_VERSION10:
-        case TLS_VERSION11:
-        case TLS_VERSION12:
-        case TLS_VERSION13:
-            return true;
-        default:
-            return false;
-    }
+    return version >= SSL_VERSION30 && version <= TLS_VERSION13;
 }
 
 // set_tls_offered_version sets the bit corresponding to the offered version in the offered_versions field of tls_info
@@ -695,6 +685,10 @@ static __always_inline tls_hello_status_t parse_server_hello_version(struct __sk
 
         tls_hello_resume_t unused_resume = {0};
         tls_hello_status_t hello_status = parse_tls_extensions(skb, offset, extensions_end, data_end, &found, &supported_versions_found, false, &unused_resume);
+        // A ServerHello that selects something other than a TLS version is not a real one.
+        if (hello_status == TLS_HELLO_PARSED && supported_versions_found && !is_valid_tls_version(found.chosen_version)) {
+            return TLS_HELLO_MALFORMED;
+        }
         // Like the cipher suite, the group is published once read, unless the hello is malformed. A
         // HelloRetryRequest and the ServerHello that follows it carry the same group.
         if (hello_status != TLS_HELLO_MALFORMED && found.key_exchange_group != 0) {

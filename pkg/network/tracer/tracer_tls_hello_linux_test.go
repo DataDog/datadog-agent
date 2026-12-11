@@ -54,6 +54,9 @@ const (
 	tlsExtKeyShare              = 0x0033
 	tlsExtPadding               = 0x0015
 	tlsVersionGrease            = 0x3a3a
+	ssl20Version                = 0x0200
+	// bogusVersion is neither a TLS version nor a cipher suite in use
+	bogusVersion = 0x5c36
 	// TLS_RSA_WITH_3DES_EDE_CBC_SHA, an SSL 3.0 cipher suite
 	ssl30CipherSuite = 0x000a
 )
@@ -223,6 +226,11 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 	chosenTLS13 := ddtls.VersionTags[tls.VersionTLS13]
 	chosenSSL30 := ddtls.VersionTags[ddtls.VersionSSL30]
 	tls13Versions := []uint16{tlsVersionGrease, tls.VersionTLS13, tls.VersionTLS12}
+	tls13CipherTag := fmt.Sprintf("%s0x%04X", ddtls.TagTLSCipherSuiteID, tls.TLS_AES_128_GCM_SHA256)
+	bogusCipherTag := fmt.Sprintf("%s0x%04X", ddtls.TagTLSCipherSuiteID, bogusVersion)
+	// A record with an SSL 2.0 version, which SSL 2.0 itself never sends in this format
+	ssl20RecordVersion := serverHelloRecord(false)
+	binary.BigEndian.PutUint16(ssl20RecordVersion[1:], ssl20Version)
 
 	// The first extension's length, after the cipher_suites, compression_methods and extensions lengths
 	malformedExtension := clientHelloWithExtensions(4, tls13Versions)
@@ -491,6 +499,25 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			validate: expectTLS(nil, []string{offeredTLS12, offeredTLS13}, cipherAny),
 			counters: []tlsTelemetryCounter{helloMalformedCounter},
 		},
+		{
+			// A ServerHello that selects something other than a TLS version is malformed and publishes no tag.
+			name:     "ServerHello-Selects-Invalid-Version",
+			run:      rawClientHello(serverHelloWithVersions(tls.VersionTLS12, bogusVersion, bogusVersion)),
+			validate: expectTLS(nil, []string{chosenTLS12, chosenTLS13, bogusCipherTag}, cipherAbsent),
+			counters: []tlsTelemetryCounter{helloMalformedCounter},
+		},
+		{
+			// Data that looks like a ServerHello later in the connection must not replace the handshake's tags.
+			name:     "ServerHello-Selecting-Invalid-Version-After-Handshake",
+			run:      rawHellos(serverHelloRecord(false), serverHelloWithVersions(tls.VersionTLS12, bogusVersion, bogusVersion)),
+			validate: expectTLS([]string{chosenTLS13, tls13CipherTag}, []string{bogusCipherTag}, cipherPresent),
+			counters: []tlsTelemetryCounter{helloMalformedCounter},
+		},
+		{
+			name:     "SSL20-ServerHello-After-Handshake",
+			run:      rawHellos(serverHelloRecord(false), serverHelloWithVersions(ssl20Version, 0, bogusVersion)),
+			validate: expectTLS([]string{chosenTLS13, tls13CipherTag}, []string{bogusCipherTag}, cipherPresent),
+		},
 	}
 
 	// Data that starts like a TLS record but isn't consistent must not be classified as TLS.
@@ -516,6 +543,10 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 		"Hello-Shaped-Session-ID-Past-Hello": helloShapedPayload(44, 40, tls.VersionTLS12, sessionIDPastHello),
 		// The session_id is longer than 32 bytes.
 		"Hello-Shaped-Session-ID-Too-Long": helloShapedPayload(80, 76, tls.VersionTLS12, sessionIDTooLong),
+		// The hello is consistent, but SSL 2.0 never uses the TLS record format.
+		"Hello-Shaped-SSL20-Version": helloShapedPayload(46, 42, ssl20Version, make([]byte, 40)),
+		"SSL20-Record-Version":       ssl20RecordVersion,
+		"SSL20-Application-Data":     {tlsContentApplicationData, 0x02, 0x00, 0x00, 0x04, 1, 2, 3, 4},
 		// Only handshake records may continue past the packet.
 		"Application-Data-Longer-Than-Packet": append([]byte{tlsContentApplicationData, 0x03, 0x03, 0x40, 0x00}, make([]byte, 100)...),
 	} {
@@ -1428,6 +1459,29 @@ func serverHelloRecord(malformed bool) []byte {
 	hello = append(hello, 0) // compression_method: null
 	hello = binary.BigEndian.AppendUint16(hello, extensionsLength)
 	hello = append(hello, extensions...)
+
+	handshake := []byte{tlsHandshakeServerHello, byte(len(hello) >> 16), byte(len(hello) >> 8), byte(len(hello))}
+	handshake = append(handshake, hello...)
+
+	record := []byte{tlsContentHandshake, 0x03, 0x03}
+	record = binary.BigEndian.AppendUint16(record, uint16(len(handshake)))
+	return append(record, handshake...)
+}
+
+// serverHelloWithVersions builds a ServerHello record with legacy_version legacy and cipherSuite, and with a
+// supported_versions extension that selects selected, unless selected is 0.
+func serverHelloWithVersions(legacy, selected, cipherSuite uint16) []byte {
+	var hello []byte
+	hello = binary.BigEndian.AppendUint16(hello, legacy)
+	hello = append(hello, make([]byte, 32)...) // random
+	hello = append(hello, 0)                   // empty session_id
+	hello = binary.BigEndian.AppendUint16(hello, cipherSuite)
+	hello = append(hello, 0) // compression_method: null
+	if selected != 0 {
+		extension := tlsExtension(tlsExtSupportedVersions, binary.BigEndian.AppendUint16(nil, selected))
+		hello = binary.BigEndian.AppendUint16(hello, uint16(len(extension)))
+		hello = append(hello, extension...)
+	}
 
 	handshake := []byte{tlsHandshakeServerHello, byte(len(hello) >> 16), byte(len(hello) >> 8), byte(len(hello))}
 	handshake = append(handshake, hello...)

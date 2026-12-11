@@ -221,6 +221,35 @@ func TestClassifyDarwinTLSClientHelloOfferedVersions(t *testing.T) {
 	require.Equal(t, tlstags.OfferedTLSVersion12, tags.OfferedVersions)
 }
 
+func TestClassifyDarwinTLSRejectsInvalidVersions(t *testing.T) {
+	withVersionAt := func(record []byte, offset int, version uint16) []byte {
+		out := append([]byte(nil), record...)
+		binary.BigEndian.PutUint16(out[offset:], version)
+		return out
+	}
+	const recordVersionOffset, helloVersionOffset = 1, 9
+	for _, tt := range []struct {
+		name   string
+		record []byte
+	}{
+		{"Record-SSL20", withVersionAt(testDarwinServerHello(), recordVersionOffset, 0x0200)},
+		{"Record-Garbage", withVersionAt(testDarwinClientHello(), recordVersionOffset, 0x5c36)},
+		{"ClientHello-SSL20", withVersionAt(testDarwinClientHello(), helloVersionOffset, 0x0200)},
+		{"ServerHello-SSL20", withVersionAt(testDarwinServerHello(), helloVersionOffset, 0x0200)},
+		{"ServerHello-Garbage", withVersionAt(testDarwinServerHello(), helloVersionOffset, 0x5c36)},
+		{
+			"ServerHello-Selects-Garbage",
+			testDarwinServerHelloWithExtensions(testDarwinExtension(tlsSupportedVersion, binary.BigEndian.AppendUint16(nil, 0x5c36))),
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			stack, tags := classifyDarwinPrefix(tt.record)
+			require.Equal(t, protocols.Unknown, stack.Encryption)
+			require.True(t, tags.IsEmpty())
+		})
+	}
+}
+
 func TestClassifyDarwinTLSRejectsTruncation(t *testing.T) {
 	hello := testDarwinClientHello()
 	for length := 0; length < len(hello); length++ {
