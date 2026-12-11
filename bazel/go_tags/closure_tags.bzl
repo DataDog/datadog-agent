@@ -2086,6 +2086,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/test/new-e2e/tests/agent-configuration/secretsutils": ["grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/new-e2e/tests/agent-health": ["grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/new-e2e/tests/agent-health/cmd/agent-health-demo": ["grpcnotrace", "test"],
+    "github.com/DataDog/datadog-agent/test/new-e2e/tests/agent-health/demo": ["grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/new-e2e/tests/agent-log-pipelines/kindfilelogging": ["grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/new-e2e/tests/agent-log-pipelines/utils": ["grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/new-e2e/tests/agent-metric-pipelines/common": ["grpcnotrace", "test"],
