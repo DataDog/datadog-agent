@@ -124,6 +124,7 @@ go_library(
             "@org_golang_google_protobuf//proto",
         ],
         "@rules_go//go/platform:darwin": [
+            "//comp/core/config",
             "//comp/networkpath/traceroute/def",
             "//pkg/inventory/software",
             "//pkg/logonduration",
@@ -141,6 +142,7 @@ go_library(
             "@org_golang_google_grpc//:grpc",
         ],
         "@rules_go//go/platform:ios": [
+            "//comp/core/config",
             "//comp/networkpath/traceroute/def",
             "//pkg/inventory/software",
             "//pkg/logonduration",
@@ -230,6 +232,7 @@ go_library(
             "@org_golang_google_protobuf//proto",
         ],
         "@rules_go//go/platform:windows": [
+            "//comp/core/config",
             "//comp/core/sysprobeconfig/def",
             "//comp/core/telemetry/def",
             "//comp/networkpath/traceroute/def",
@@ -279,6 +282,7 @@ dd_agent_go_test(
         "notable_events_darwin_test.go",
         "packet_capture_test.go",
         "process_test.go",
+        "software_inventory_test.go",
         "traceroute_test.go",
     ],
     embed = [":modules"],
@@ -325,12 +329,16 @@ dd_agent_go_test(
             "@org_golang_google_protobuf//proto",
         ],
         "@rules_go//go/platform:darwin": [
+            "//pkg/config/mock",
+            "//pkg/inventory/software",
             "//pkg/notableevents",
             "//pkg/system-probe/api/module",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
         ],
         "@rules_go//go/platform:ios": [
+            "//pkg/config/mock",
+            "//pkg/inventory/software",
             "//pkg/notableevents",
             "//pkg/system-probe/api/module",
             "@com_github_stretchr_testify//assert",
@@ -369,11 +377,14 @@ dd_agent_go_test(
             "@org_golang_google_protobuf//proto",
         ],
         "@rules_go//go/platform:windows": [
+            "//pkg/config/mock",
+            "//pkg/inventory/software",
             "//pkg/network",
             "//pkg/network/encoding/marshal",
             "//pkg/networkpath/traceroute/config",
             "//pkg/process/encoding",
             "//pkg/process/util",
+            "//pkg/system-probe/api/module",
             "@com_github_datadog_datadog_traceroute//traceroute",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",

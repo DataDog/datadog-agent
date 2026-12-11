@@ -10,10 +10,14 @@ package software
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -207,4 +211,97 @@ func TestTrimVersion(t *testing.T) {
 			assert.Equal(t, tt.expected, result, "trimVersion(%q) should return %q", tt.input, tt.expected)
 		})
 	}
+}
+
+func TestUninstallKeyFiles(t *testing.T) {
+	assert.Equal(t, []string{`%LocalAppData%\Vendor\app.exe`, `%LocalAppData%\Vendor\unins000.exe`}, uninstallKeyFiles(map[string]string{
+		displayIcon:     `"%LocalAppData%\Vendor\app.exe",0`,
+		uninstallString: `"%LocalAppData%\Vendor\unins000.exe" /S`,
+	}), "values are kept as stored")
+	assert.Equal(t, []string{`MsiExec.exe`, `C:\Tool\uninstall.exe`}, uninstallKeyFiles(map[string]string{
+		uninstallString:      `MsiExec.exe /X{AC76BA86-7AD7-1033-7B44-AC0F074E4100}`,
+		quietUninstallString: `C:\Tool\uninstall.exe --quiet`,
+	}), "both commands are read")
+	assert.Empty(t, uninstallKeyFiles(map[string]string{}))
+}
+
+func TestWindowsPathScannerExpandsForUser(t *testing.T) {
+	t.Setenv("DD_TEST_VENDOR_DIR", `C:\Vendor Tools`)
+	const sid = "S-1-5-21-1-2-3-1001"
+	s := newWindowsPathScanner([]Entry{
+		{Source: softwareTypeDesktop, DisplayName: "User app", UserSID: sid, InstallPath: `%LocalAppData%\Programs\UserApp`},
+	}, []UserProfile{{SID: sid, ProfilePath: `C:\Users\alice`}}, time.Time{})
+
+	assert.Equal(t, []string{`c:\users\alice\appdata\local\programs\userapp`}, s.installDirs)
+	assert.Equal(t, `C:\Users\alice\AppData\Roaming\x.exe`, s.expand(`%APPDATA%\x.exe`, sid))
+	assert.Equal(t, `C:\Vendor Tools\x.exe`, s.expand(`%DD_TEST_VENDOR_DIR%\x.exe`, sid), "other variables come from the system")
+	assert.Equal(t, `C:\Vendor Tools\x.exe`, s.expand(`%DD_TEST_VENDOR_DIR%\x.exe`, ""))
+
+	t.Setenv("DD_TEST_PROFILES", `C:\Users`)
+	s = newWindowsPathScanner(nil, []UserProfile{{SID: sid, ProfilePath: `%DD_TEST_PROFILES%\bob`}}, time.Time{})
+	assert.Equal(t, sid, s.userSID(`C:\Users\bob\go\bin\gopls.exe`), "ProfileImagePath is expanded")
+	assert.Equal(t, `C:\Users\bob\AppData\Local\x.exe`, s.expand(`%LocalAppData%\x.exe`, sid))
+}
+
+func TestWindowsFinishStopsAtDeadline(t *testing.T) {
+	s := newWindowsPathScanner(nil, nil, time.Time{})
+	cmd := filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe")
+
+	late := &Entry{InstallPath: cmd}
+	assert.Equal(t, 1, s.finish([]*Entry{late}, time.Now().Add(-time.Second)))
+	assert.Empty(t, late.Version)
+
+	onTime := &Entry{InstallPath: cmd}
+	assert.Equal(t, 0, s.finish([]*Entry{onTime}, time.Now().Add(time.Minute)))
+	assert.NotEmpty(t, onTime.Version)
+}
+
+func TestOwnedByTrustedInstaller(t *testing.T) {
+	// System files can have different owners across Windows build images.
+	sd, err := windows.SecurityDescriptorFromString("O:S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464")
+	require.NoError(t, err)
+	lookup := func(string, windows.SE_OBJECT_TYPE, windows.SECURITY_INFORMATION) (*windows.SECURITY_DESCRIPTOR, error) {
+		return sd, nil
+	}
+	assert.True(t, ownedByTrustedInstaller("component.exe", lookup))
+
+	own := filepath.Join(t.TempDir(), "tool.exe")
+	require.NoError(t, os.WriteFile(own, []byte("MZ"), 0o755))
+	assert.False(t, ownedByTrustedInstaller(own, windows.GetNamedSecurityInfo))
+	assert.False(t, ownedByTrustedInstaller(filepath.Join(t.TempDir(), "missing.exe"), windows.GetNamedSecurityInfo))
+}
+
+func TestWindowsPathScannerUsesExistingEntries(t *testing.T) {
+	// t.TempDir() lives under a Temp directory, which is never a product directory.
+	productDir, err := os.MkdirTemp(".", "vendor")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(productDir) })
+	productDir, err = filepath.Abs(productDir)
+	require.NoError(t, err)
+	if !isSpecificWindowsDir(windowsDirKey(productDir)) {
+		t.Skipf("working directory %s is not a specific directory", productDir)
+	}
+
+	const productCode = "{AC76BA86-7AD7-1033-7B44-AC0F074E4100}"
+	t.Setenv("DD_TEST_PRODUCT_DIR", productDir)
+	s := newWindowsPathScanner([]Entry{
+		{Source: softwareTypeDesktop, DisplayName: "Vendor", uninstallFiles: []string{`%DD_TEST_PRODUCT_DIR%\unins000.exe`}},
+		{Source: softwareTypeDesktop, DisplayName: "MSI product", ProductCode: productCode, uninstallFiles: []string{`MsiExec.exe`}},
+		{Source: softwareTypeDesktop, DisplayName: "Located", ProductCode: "{11111111-2222-3333-4444-555555555555}", InstallPath: `"C:\Located"`},
+		{Source: softwareTypeDesktop, DisplayName: "Broad", ProductCode: "{33333333-4444-5555-6666-777777777777}", InstallPath: `C:\Program Files\`},
+		{Source: softwareTypeDriver, DisplayName: "Vendor Filter Driver", ProductCode: "{22222222-3333-4444-5555-666666666666}"},
+	}, nil, time.Time{})
+
+	assert.Equal(t, []string{`c:\located`}, s.installDirs)
+	s.loadProductDirs()
+	assert.Equal(t, []string{windowsDirKey(productDir)}, s.productDirs)
+	s.productDirs = nil
+	s.deadline = time.Now().Add(-time.Second)
+	s.loadProductDirs()
+	assert.Empty(t, s.productDirs, "no directory is checked after the scan deadline")
+	assert.Equal(t, map[string]struct{}{
+		packMsiGUID(productCode):                              {},
+		packMsiGUID("{11111111-2222-3333-4444-555555555555}"): {},
+		packMsiGUID("{33333333-4444-5555-6666-777777777777}"): {},
+	}, s.msiProducts(), "with or without an InstallLocation; drivers are not MSI products")
 }

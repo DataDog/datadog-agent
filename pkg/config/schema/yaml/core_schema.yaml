@@ -10162,6 +10162,29 @@ properties:
     node_type: section
     type: object
     properties:
+      additional_paths:
+        node_type: setting
+        type: array
+        default: []
+        env_parser: json
+        items:
+          type: object
+          properties:
+            path:
+              type: string
+            max_depth:
+              type: integer
+          required:
+          - path
+        description: |-
+          Extra directories to scan for software on macOS and Windows, in addition to
+          the built-in sources. Each entry has a `path` (an absolute directory or glob
+          pattern) and an optional `max_depth` (1 to 16, default 4). macOS reports
+          `.app` bundles and Mach-O executables; Windows reports `.exe` files. Items
+          that a built-in source already reports are skipped.
+          At most 2000 entries are reported across all paths combined. Paths are
+          scanned in order; once the limit is reached the scan stops with a warning
+          and later paths are not scanned. The limit is not configurable.
       enabled:
         node_type: setting
         type: boolean

@@ -11,12 +11,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -61,8 +66,9 @@ const plutilConvertTimeout = 10 * time.Second
 // - Homebrew packages
 // - MacPorts packages
 // - The running operating system
-func defaultCollectors() []Collector {
-	return []Collector{
+// - Apps and executables under the configured additional paths, if any
+func defaultCollectors(opts Options) []Collector {
+	collectors := []Collector{
 		&applicationsCollector{},
 		&pkgReceiptsCollector{},
 		&kernelExtensionsCollector{},
@@ -71,6 +77,10 @@ func defaultCollectors() []Collector {
 		&macPortsCollector{},
 		&osCollector{},
 	}
+	if len(opts.AdditionalPaths) > 0 {
+		collectors = append(collectors, newAdditionalPathsCollector(opts.AdditionalPaths))
+	}
+	return collectors
 }
 
 // parsePlistToMap parses plist XML data into a map
@@ -142,25 +152,98 @@ func parsePlistToMap(data []byte) (map[string]string, error) {
 // readPlistFile reads a plist file and returns its contents as a map
 // It handles both XML and binary plist formats
 func readPlistFile(path string) (map[string]string, error) {
-	data, err := os.ReadFile(path)
+	return readPlistFileContext(context.Background(), path)
+}
+
+// maxPlistFileSize bounds a plist file read, and the XML that plutil writes for a
+// binary plist, which repeats a shared value at every use. Real Info.plist files
+// stay below 2 MB.
+const maxPlistFileSize = 16 << 20
+
+var (
+	errNotRegularFile = errors.New("not a regular file")
+	errPlistTooLarge  = fmt.Errorf("converted plist larger than %d bytes", maxPlistFileSize)
+)
+
+// readPlistFileContext is readPlistFile with plutil stopped when ctx is done.
+func readPlistFileContext(ctx context.Context, path string) (map[string]string, error) {
+	f, info, err := openRegularFile(path)
 	if err != nil {
 		return nil, err
 	}
+	defer f.Close()
+	if info.Size() > maxPlistFileSize {
+		return nil, &fs.PathError{Op: "read", Path: path, Err: fmt.Errorf("larger than %d bytes", maxPlistFileSize)}
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxPlistFileSize))
+	if err != nil {
+		return nil, err
+	}
+	return parsePlistDataContext(ctx, data)
+}
 
+// openRegularFile opens path for reading, and fails unless the opened file is a
+// regular file. The open never blocks: a plain open of a named pipe waits for a
+// writer.
+func openRegularFile(path string) (*os.File, fs.FileInfo, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	info, err := f.Stat()
+	if err == nil && !info.Mode().IsRegular() {
+		err = &fs.PathError{Op: "open", Path: path, Err: errNotRegularFile}
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, nil, err
+	}
+	return f, info, nil
+}
+
+// parsePlistData parses XML or binary plist data into a map.
+func parsePlistData(data []byte) (map[string]string, error) {
+	return parsePlistDataContext(context.Background(), data)
+}
+
+// parsePlistDataContext is parsePlistData with plutil stopped when ctx is done.
+func parsePlistDataContext(ctx context.Context, data []byte) (map[string]string, error) {
 	// Check if it's a binary plist (starts with "bplist")
 	if bytes.HasPrefix(data, []byte("bplist")) {
 		// Convert binary plist to XML using plutil
-		ctx, cancel := context.WithTimeout(context.Background(), plutilConvertTimeout)
+		ctx, cancel := context.WithTimeout(ctx, plutilConvertTimeout)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, "plutil", "-convert", "xml1", "-o", "-", path)
-		output, err := cmd.Output()
-		if err != nil {
+		cmd := exec.CommandContext(ctx, "plutil", "-convert", "xml1", "-o", "-", "-")
+		cmd.Stdin = bytes.NewReader(data)
+		output := &limitedBuffer{max: maxPlistFileSize}
+		cmd.Stdout = output
+		if err := cmd.Run(); err != nil {
+			if output.full {
+				return nil, errPlistTooLarge
+			}
 			return nil, err
 		}
-		data = output
+		data = output.buf.Bytes()
 	}
 
 	return parsePlistToMap(data)
+}
+
+// limitedBuffer holds up to max bytes and fails the write that would exceed it.
+// When it fails, os/exec closes the pipe, so the command stops at its next write.
+// It must not implement io.ReaderFrom, which io.Copy would use instead of Write.
+type limitedBuffer struct {
+	buf  bytes.Buffer
+	max  int
+	full bool
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if b.buf.Len()+len(p) > b.max {
+		b.full = true
+		return 0, errPlistTooLarge
+	}
+	return b.buf.Write(p)
 }
 
 // Status constants for broken state detection

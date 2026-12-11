@@ -8,6 +8,7 @@ package software
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -291,6 +292,8 @@ func TestWarnings(t *testing.T) {
 
 	warn := Warning{Message: "test warning"}
 	assert.Equal(t, "test warning", warn.Message)
+
+	assert.Equal(t, "warning: test warning 123", fmt.Sprintf("warning: %s", w), "a logged warning must not print as a struct")
 }
 
 func TestPrivateFieldsExcludedFromJSON(t *testing.T) {
@@ -361,4 +364,55 @@ func TestInstallPathsMirrorsInstallPath(t *testing.T) {
 	assert.Equal(t, []string{"/Applications/Single.app"}, byName["Single"].InstallPaths)
 	assert.Equal(t, []string{"/usr/local/bin", "/usr/local/lib"}, byName["Multi"].InstallPaths)
 	assert.Empty(t, byName["None"].InstallPaths)
+}
+
+// ConsumerCollector records the entries it is handed and reports one of its own.
+type ConsumerCollector struct {
+	got []Entry
+}
+
+func (c *ConsumerCollector) setExistingEntries(entries []Entry) {
+	c.got = entries
+}
+
+func (c *ConsumerCollector) Collect() ([]*Entry, []*Warning, error) {
+	return []*Entry{{DisplayName: "Consumer", Source: "executable"}}, nil, nil
+}
+
+func TestExistingEntriesConsumerRunsLast(t *testing.T) {
+	consumer := &ConsumerCollector{}
+	collectors := []Collector{
+		consumer,
+		&MockCollector{entries: map[string]*Entry{
+			"app": {DisplayName: "App", Source: "app", InstallPath: "/Applications/App.app"},
+		}},
+		&MockCollector{entries: map[string]*Entry{
+			"brew": {DisplayName: "jq", Source: "homebrew", InstallPath: "/opt/homebrew/Cellar/jq/1.7"},
+		}},
+	}
+
+	inventory, _, err := GetSoftwareInventoryWithCollectors(collectors)
+	require.NoError(t, err)
+
+	names := make([]string, 0, len(consumer.got))
+	for _, e := range consumer.got {
+		names = append(names, e.DisplayName)
+	}
+	assert.ElementsMatch(t, []string{"App", "jq"}, names)
+	require.Len(t, inventory, 3)
+	assert.Equal(t, "Consumer", inventory[2].DisplayName)
+}
+
+func TestExistingEntriesConsumerSkipsFailedCollectors(t *testing.T) {
+	consumer := &ConsumerCollector{}
+	collectors := []Collector{
+		&MockCollector{err: errors.New("registry unavailable")},
+		consumer,
+	}
+
+	inventory, _, err := GetSoftwareInventoryWithCollectors(collectors)
+	require.Error(t, err)
+	assert.Empty(t, consumer.got)
+	require.Len(t, inventory, 1)
+	assert.Equal(t, "Consumer", inventory[0].DisplayName)
 }
