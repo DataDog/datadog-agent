@@ -1551,3 +1551,29 @@ func TestStorageSeriesCountByKind(t *testing.T) {
 	s.RemoveSeriesByRefs([]observer.SeriesRef{linear})
 	require.Equal(t, [metricKindCount]uint64{2, 0, 0, 0}, s.SeriesCountByKind())
 }
+
+func TestTimeSeriesStorage_RemoveSeriesByMetricNameIndexConsistency(t *testing.T) {
+	s := newTimeSeriesStorage()
+
+	r1 := s.Add("ns", "pat.a", 1, 1, []string{"env:a"}).Ref
+	r2 := s.Add("ns", "pat.a", 1, 2, []string{"env:b"}).Ref
+	r3 := s.Add("ns", "pat.a", 1, 3, []string{"env:c"}).Ref
+	otherNS := s.Add("other", "pat.a", 1, 4, []string{"env:a"}).Ref
+	otherName := s.Add("ns", "pat.b", 1, 5, []string{"env:a"}).Ref
+
+	// Remove middle slot via RemoveSeriesByRefs to exercise swap-with-last index update.
+	require.Equal(t, []observer.SeriesRef{r2}, s.RemoveSeriesByRefs([]observer.SeriesRef{r2}))
+
+	// Remove remaining variants of ("ns", "pat.a") via indexed metric-name lookup.
+	removed := s.RemoveSeriesByMetricName("ns", "pat.a")
+	require.ElementsMatch(t, []observer.SeriesRef{r1, r3}, removed)
+	require.Empty(t, s.RemoveSeriesByMetricName("ns", "pat.a"))
+
+	// Unrelated namespace and metric name remain untouched and indexed.
+	require.NotNil(t, s.GetSeriesMeta(otherNS))
+	require.NotNil(t, s.GetSeriesMeta(otherName))
+	require.Equal(t, 2, s.TotalSeriesCount())
+	require.Equal(t, []observer.SeriesRef{otherNS}, s.RemoveSeriesByMetricName("other", "pat.a"))
+	require.Equal(t, []observer.SeriesRef{otherName}, s.RemoveSeriesByMetricName("ns", "pat.b"))
+	require.Empty(t, s.seriesByMetricName)
+}
