@@ -14,11 +14,11 @@ import (
 // consumeMetricMetadata passes the metadata of md to consumer if consumer is a
 // [MetricMetadataConsumer] and md has a description.
 // Datadog keys metadata by metric name, so md must be sent under its own name.
-func consumeMetricMetadata(consumer Consumer, unitMapper *attributes.UnitMapper, md pmetric.Metric) {
+// It skips metricsWithoutUnits, whose metadata Agent checks own.
+func consumeMetricMetadata(consumer Consumer, withUnits bool, unitMapper *attributes.UnitMapper, md pmetric.Metric) {
 	c, ok := consumer.(MetricMetadataConsumer)
-	if !ok || md.Description() == "" {
+	if _, skip := metricsWithoutUnits[md.Name()]; !ok || skip || md.Description() == "" {
 		return
 	}
-	unit, _ := unitMapper.Map(md.Unit())
-	c.ConsumeMetricMetadata(md.Name(), md.Description(), unit)
+	c.ConsumeMetricMetadata(md.Name(), md.Description(), datadogUnit(withUnits, unitMapper, md))
 }

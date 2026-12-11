@@ -63,20 +63,31 @@ func TestMetricMetadata(t *testing.T) {
 		{
 			name:    "gauge",
 			metrics: metricWithDescription("test.metric", "A gauge.", "By", pmetric.MetricTypeGauge),
-			options: []TranslatorOption{WithMetricMetadata()},
+			options: []TranslatorOption{WithMetricMetadata(), WithUnits()},
 			want:    []metricMetadata{{"test.metric", "A gauge.", "byte"}},
 		},
 		{
 			name:    "rate unit",
 			metrics: metricWithDescription("test.metric", "A sum.", "KiBy/s", pmetric.MetricTypeSum),
-			options: []TranslatorOption{WithMetricMetadata()},
+			options: []TranslatorOption{WithMetricMetadata(), WithUnits()},
 			want:    []metricMetadata{{"test.metric", "A sum.", "kibibyte/second"}},
 		},
 		{
 			name:    "unknown unit",
 			metrics: metricWithDescription("test.metric", "A gauge.", "furlong", pmetric.MetricTypeGauge),
+			options: []TranslatorOption{WithMetricMetadata(), WithUnits()},
+			want:    []metricMetadata{{"test.metric", "A gauge.", ""}},
+		},
+		{
+			name:    "without units",
+			metrics: metricWithDescription("test.metric", "A gauge.", "By", pmetric.MetricTypeGauge),
 			options: []TranslatorOption{WithMetricMetadata()},
 			want:    []metricMetadata{{"test.metric", "A gauge.", ""}},
+		},
+		{
+			name:    "metric without units",
+			metrics: metricWithDescription("container.cpu.usage", "CPU usage.", "{cpu}", pmetric.MetricTypeGauge),
+			options: []TranslatorOption{WithMetricMetadata(), WithUnits()},
 		},
 		{
 			name:    "no description",
@@ -90,13 +101,13 @@ func TestMetricMetadata(t *testing.T) {
 		{
 			name:    "exponential histogram",
 			metrics: metricWithDescription("test.metric", "A histogram.", "ms", pmetric.MetricTypeExponentialHistogram),
-			options: []TranslatorOption{WithMetricMetadata()},
+			options: []TranslatorOption{WithMetricMetadata(), WithUnits()},
 			want:    []metricMetadata{{"test.metric", "A histogram.", "millisecond"}},
 		},
 		{
 			name:    "histogram as distribution",
 			metrics: metricWithDescription("test.metric", "A histogram.", "ms", pmetric.MetricTypeHistogram),
-			options: []TranslatorOption{WithMetricMetadata(), WithHistogramMode(HistogramModeDistributions)},
+			options: []TranslatorOption{WithMetricMetadata(), WithUnits(), WithHistogramMode(HistogramModeDistributions)},
 			want:    []metricMetadata{{"test.metric", "A histogram.", "millisecond"}},
 		},
 		{
@@ -112,7 +123,7 @@ func TestMetricMetadata(t *testing.T) {
 		{
 			name:    "remapped",
 			metrics: metricWithDescription("system.cpu.load_average.1m", "Load average.", "{thread}", pmetric.MetricTypeGauge),
-			options: []TranslatorOption{WithMetricMetadata(), WithRemapping()},
+			options: []TranslatorOption{WithMetricMetadata(), WithUnits(), WithRemapping()},
 			want:    []metricMetadata{{"otel.system.cpu.load_average.1m", "Load average.", "thread"}},
 		},
 	}
@@ -148,7 +159,7 @@ func TestMetricMetadataMinimalTranslator(t *testing.T) {
 			attributesTranslator, err := attributes.NewTranslator(componenttest.NewNopTelemetrySettings())
 			require.NoError(t, err)
 			tr, err := NewMinimalTranslator(zap.NewNop(), attributesTranslator,
-				WithFallbackSourceProvider(testProvider(fallbackHostname)), WithMetricMetadata())
+				WithFallbackSourceProvider(testProvider(fallbackHostname)), WithMetricMetadata(), WithUnits())
 			require.NoError(t, err)
 			consumer := metadataConsumer{testConsumer: newTestConsumer()}
 			_, err = tr.MapMetrics(context.Background(), tt.metrics, &consumer, nil)
