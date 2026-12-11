@@ -18,6 +18,7 @@ import (
 
 	gnmipb "github.com/openconfig/gnmi/proto/gnmi"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -117,7 +118,16 @@ func TestCancelUnregistersDevice(t *testing.T) {
 	c := newCheck(comp).(*Check)
 	mockSender := mocksender.NewMockSender(t, "")
 	rawInstance := []byte("address: " + host + "\nport: " + portText + "\nusername: user\npassword: pass\nprofile: interface-stats\n")
+	mockSender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	mockSender.On("MonotonicCount", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	mockSender.On("Rate", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	mockSender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return()
+	mockSender.On("Commit").Return()
 	require.NoError(t, c.Configure(mockSender.GetSenderManager(), integration.FakeConfigHash, rawInstance, []byte(""), "test", "file"))
+	mocksender.SetSender(mockSender, c.ID())
+	// Configure alone does not open a session.
+	require.Empty(t, gnmitest.Devices(t, statusJSON))
+	require.NoError(t, c.Run())
 	require.Len(t, gnmitest.Devices(t, statusJSON), 1)
 	_, ok := comp.Device(host, port)
 	require.True(t, ok)

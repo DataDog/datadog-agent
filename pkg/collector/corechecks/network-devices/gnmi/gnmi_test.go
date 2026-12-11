@@ -8,6 +8,7 @@
 package gnmi_test
 
 import (
+	"context"
 	"net"
 	"os"
 	"path/filepath"
@@ -228,4 +229,60 @@ func testComponent(t *testing.T) gnmidef.Component {
 	t.Helper()
 	comp, _ := gnmitest.NewComponent(t)
 	return comp
+}
+
+// countingComponent counts Register and Unregister calls.
+type countingComponent struct {
+	gnmidef.Component
+	registered, unregistered int
+}
+
+func (c *countingComponent) Register(ctx context.Context, cfg gnmidef.DeviceConfig) (gnmidef.Device, error) {
+	c.registered++
+	return c.Component.Register(ctx, cfg)
+}
+
+func (c *countingComponent) Unregister(dev gnmidef.Device) {
+	c.unregistered++
+	c.Component.Unregister(dev)
+}
+
+// A configured check that never runs (HA standby, dropped duplicate) must not
+// open a session; the first Run registers once and Cancel releases it.
+func TestRegisterOnFirstRun(t *testing.T) {
+	profilesRoot := t.TempDir()
+	configmock.New(t).SetInTest("confd_path", profilesRoot)
+	profileDir := filepath.Join(profilesRoot, "gnmi.d", "profiles")
+	require.NoError(t, os.MkdirAll(profileDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(profileDir, "interface-stats.yaml"), []byte(interfaceStatsProfile), 0o644))
+	comp := &countingComponent{Component: testComponent(t)}
+	factoryOpt := gnmi.Factory(comp)
+	checkFactory, ok := factoryOpt.Get()
+	require.True(t, ok)
+	checkInstance := checkFactory()
+
+	rawInstance := []byte(`
+address: 127.0.0.1
+port: 1
+username: user
+password: pw
+profile: interface-stats
+use_tls: false
+`)
+	mockSender := mocksender.NewMockSender(t, "")
+	mockSender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	mockSender.On("MonotonicCount", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	mockSender.On("Rate", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	mockSender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return()
+	mockSender.On("Commit").Return()
+	require.NoError(t, checkInstance.Configure(mockSender.GetSenderManager(), integration.FakeConfigHash, rawInstance, []byte(""), "test", "file"))
+	mocksender.SetSender(mockSender, checkInstance.ID())
+	assert.Equal(t, 0, comp.registered, "Configure must not register")
+
+	require.NoError(t, checkInstance.Run())
+	require.NoError(t, checkInstance.Run())
+	assert.Equal(t, 1, comp.registered, "only the first Run registers")
+
+	checkInstance.Cancel()
+	assert.Equal(t, 1, comp.unregistered)
 }

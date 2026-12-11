@@ -39,6 +39,7 @@ type Check struct {
 	mu                      sync.Mutex
 	config                  *config.CheckConfig
 	interval                time.Duration
+	deviceConfig            *gnmidef.DeviceConfig
 	device                  gnmidef.Device
 	lastMetadataReport      time.Time
 	interfaceBandwidthState report.BandwidthState
@@ -60,8 +61,10 @@ func newCheck(devices gnmidef.Component) check.Check {
 	}
 }
 
-// Configure parses instance configuration and registers the device with the
-// gNMI component, which owns its client.
+// Configure parses instance configuration. The device is registered with the
+// gNMI component, which owns its client, on the first Run: Configure also runs
+// for checks that never run (HA standby, dropped duplicates) and those must not
+// open a session to the device.
 func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigDigest uint64, rawInstance integration.Data, rawInitConfig integration.Data, source string, provider string) error {
 	instance, err := config.ParseInstanceConfig(rawInstance)
 	if err != nil {
@@ -91,7 +94,7 @@ func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigD
 		return fmt.Errorf("resolve encoding failed: %w", err)
 	}
 
-	device, err := c.devices.Register(context.Background(), gnmidef.DeviceConfig{
+	deviceConfig := &gnmidef.DeviceConfig{
 		ConnectionConfig: gnmidef.ConnectionConfig{
 			Address:            checkConfig.Instance.Address,
 			Port:               checkConfig.Instance.Port,
@@ -105,22 +108,20 @@ func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigD
 		// Sample once per check run.
 		SampleInterval: time.Duration(checkConfig.Instance.MinCollectionInterval) * time.Second,
 		Encoding:       encoding,
-	})
-	if err != nil {
-		return fmt.Errorf("register gNMI device failed: %w", err)
 	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	// Configuring again replaces the registration; release the earlier one
-	// after taking the new one so an identical device is not closed.
+	// Configuring again replaces any registration; the next Run registers the
+	// new configuration.
 	if c.device != nil {
 		c.devices.Unregister(c.device)
+		c.device = nil
 	}
 	c.config = checkConfig
 	c.interval = time.Duration(checkConfig.Instance.MinCollectionInterval) * time.Second
-	c.device = device
+	c.deviceConfig = deviceConfig
 	c.lastMetadataReport = time.Time{}
 	c.interfaceBandwidthState = report.NewBandwidthState()
 
@@ -130,13 +131,23 @@ func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigD
 // Run snapshots the device cache and submits metrics.
 func (c *Check) Run() error {
 	c.mu.Lock()
-	device := c.device
 	checkConfig := c.config
-	c.mu.Unlock()
-
-	if device == nil || checkConfig == nil {
+	if checkConfig == nil || c.deviceConfig == nil {
+		c.mu.Unlock()
 		return errors.New("gNMI check is not configured")
 	}
+	// Register on the first run only, so that a check that is configured but
+	// never run does not open a session or hold a reference.
+	if c.device == nil {
+		device, err := c.devices.Register(context.Background(), *c.deviceConfig)
+		if err != nil {
+			c.mu.Unlock()
+			return fmt.Errorf("register gNMI device failed: %w", err)
+		}
+		c.device = device
+	}
+	device := c.device
+	c.mu.Unlock()
 
 	s, err := c.GetSender()
 	if err != nil {
@@ -169,6 +180,7 @@ func (c *Check) Cancel() {
 	device := c.device
 	c.device = nil
 	c.config = nil
+	c.deviceConfig = nil
 	c.lastMetadataReport = time.Time{}
 	c.interfaceBandwidthState = nil
 	c.mu.Unlock()
