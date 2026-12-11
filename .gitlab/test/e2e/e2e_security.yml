@@ -17,6 +17,7 @@
         - pkg/proto/pbgo/sbom/**/*
         - pkg/sbom/**/*
         - pkg/security/config/config.go
+        - pkg/security/ebpf/c/include/helpers/approvers.h
         - pkg/security/module/cws_linux.go
         - pkg/security/module/sbom_queue.go
         - pkg/security/module/server.go
@@ -31,6 +32,7 @@
         - pkg/system-probe/config/adjust_security.go
         - pkg/system-probe/config/config.go
         - pkg/util/trivy/**/*
+        - test/fakeintake/aggregator/sbomAggregator.go
         - test/new-e2e/tests/sbom/**/*
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
@@ -138,7 +140,10 @@ new-e2e-sbom-host:
   variables:
     TARGETS: ./tests/sbom
     TEAM: csm-threats-agent
-    EXTRA_PARAMS: --run "TestSBOMHostInstallUsageSuite"
+  parallel:
+    matrix:
+      - EXTRA_PARAMS: --run "TestSBOMHostInstallUsageSuite"
+      - EXTRA_PARAMS: --run "TestSBOMHostApplicationsSuite"
 
 new-e2e-cspm:
   extends: .new_e2e_template
@@ -201,3 +206,56 @@ new-e2e-cspm-aks:
     SHOULD_RUN_IN_FLAKES_FINDER: "false"
   timeout: 1h
   retry: !reference [.retry_only_infra_failure, retry]
+
+.on_cspm_openshift_or_e2e_changes:
+  - !reference [.on_e2e_main_release_or_rc]
+  - changes:
+      paths:
+        - cmd/security-agent/subcommands/compliance/**/*
+        - pkg/compliance/cli/**/*
+        - pkg/compliance/k8sconfig/**/*
+        - pkg/compliance/types/**/*
+        - pkg/compliance/utils/**/*
+        - test/new-e2e/tests/cspm/cspm_test.go
+        - test/new-e2e/tests/cspm/node_config_test.go
+        - test/new-e2e/tests/cspm/openshift_test.go
+      compare_to: $COMPARE_TO_BRANCH
+
+.new_e2e_cspm_openshift:
+  before_script:
+    - !reference [.new_e2e_template, before_script]
+    - $CI_PROJECT_DIR/tools/ci/fetch_secret.sh $CRC_PULL_SECRET > /tmp/crc-pull-secret.json || exit $?
+  variables:
+    TARGETS: ./tests/cspm
+    TEAM: cspm
+    EXTRA_PARAMS: "--run TestOpenShiftCSPM -c ddinfra:gcp/openshift/pullSecretPath=/tmp/crc-pull-secret.json"
+    SHOULD_RUN_IN_FLAKES_FINDER: "false"
+  retry: !reference [.retry_only_infra_failure, retry]
+
+new-e2e-cspm-openshift-init:
+  stage: e2e_init
+  extends: [.new_e2e_template, .new_e2e_cspm_openshift]
+  needs:
+    - !reference [.needs_fakeintake_publish]
+  rules:
+    - !reference [.on_cspm_openshift_or_e2e_changes]
+    - !reference [.manual]
+  variables:
+    E2E_INIT_ONLY: "true"
+    KUBERNETES_MEMORY_REQUEST: 24Gi
+    KUBERNETES_MEMORY_LIMIT: 24Gi
+  allow_failure: true
+
+new-e2e-cspm-openshift:
+  extends: [.new_e2e_template, .new_e2e_cspm_openshift]
+  rules:
+    - !reference [.on_cspm_openshift_or_e2e_changes]
+    - !reference [.manual]
+  needs:
+    - !reference [.needs_new_e2e_template]
+    - qa_agent_linux
+    - qa_dca
+    - new-e2e-cspm-openshift-init
+  variables:
+    E2E_PRE_INITIALIZED: "true"
+  timeout: 1h
