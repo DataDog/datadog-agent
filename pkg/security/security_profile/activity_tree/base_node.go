@@ -47,7 +47,8 @@ func (b *NodeBase) AppendImageTagID(imageTagID uint64, timestamp time.Time) int6
 	ns := timeToNanos(timestamp)
 	for i, entry := range b.seen {
 		if entry.id == imageTagID {
-			b.seen[i].lastSeen = ns
+			// Events can be delivered out of order: last seen only moves forward.
+			b.seen[i].lastSeen = max(entry.lastSeen, ns)
 			return 0
 		}
 	}
