@@ -64,6 +64,8 @@ type workloadmeta struct {
 
 	eventCh chan []wmdef.CollectorEvent
 
+	unexpectedSourceCh chan wmdef.Source
+
 	pullsMut sync.Mutex
 	pulls    map[string]*pullInfo
 
@@ -106,9 +108,16 @@ func NewComponent(deps Dependencies) Provider {
 		candidates:            candidates,
 		collectors:            make(map[string]wmdef.Collector),
 		eventCh:               make(chan []wmdef.CollectorEvent, eventChBufferSize),
+		unexpectedSourceCh:    make(chan wmdef.Source, len(collectorSources)),
 		pulls:                 make(map[string]*pullInfo),
 		collectorsInitialized: wmdef.CollectorsNotStarted,
 		completeness:          newCompletenessTracker(deps.Params.AgentType, deps.Config),
+	}
+
+	for id, source := range collectorSources {
+		if _, ok := candidates[id]; !ok {
+			wm.completeness.removeSource(source)
+		}
 	}
 
 	deps.Lc.Append(compdef.Hook{OnStart: func(_ context.Context) error {
