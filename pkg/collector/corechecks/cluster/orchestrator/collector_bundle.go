@@ -88,6 +88,7 @@ type CollectorBundle struct {
 func NewCollectorBundle(chk *OrchestratorCheck) *CollectorBundle {
 	runCfg := &collectors.CollectorRunConfig{
 		K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
+			Tagger:                      chk.tagger,
 			APIClient:                   chk.apiClient,
 			OrchestratorInformerFactory: chk.orchestratorInformerFactory,
 		},

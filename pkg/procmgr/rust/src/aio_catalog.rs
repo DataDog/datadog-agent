@@ -653,10 +653,9 @@ fn aio_directory_keeps_par_beside_the_new_catalog() {
 fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
     let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE;
     assert!(script.contains("set -euo pipefail"));
-    // s6 runs every regular file by its shebang. The entrypoint stages executable
-    // copies because shipped and customer scripts are mode 0644.
+    // The entrypoint stages executable copies, since shipped scripts are mode 0644.
     assert!(
-        !script.contains("/etc/cont-init.d/*.sh"),
+        !script.contains("/*.sh"),
         "a .sh-only glob skips customer scripts that have another suffix"
     );
     let code_lines: Vec<&str> = script
@@ -688,12 +687,14 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         [mapfile_line],
         "LC_ALL is only the sort prefix, so dd-procmgrd does not inherit it"
     );
-    // The loops are compared as one contiguous slice, so the generic fi and done lines
-    // stay attached to the bodies they close.
-    let staging_cleanup =
-        r#"if [[ "$copy_dir" != "$primary" ]]; then rm -rf "$copy_dir"; trap - EXIT TERM INT; fi"#;
-    // Unique lines only: pos() returns the first match, so a repeated `fi` would not
-    // prove order.
+    // Compare each loop as one contiguous slice, so generic `fi` and `done` lines stay attached.
+    let staging_cleanup = [
+        r#"if ! remove_tree "$copy_dir"; then"#,
+        r#"echo "warning: could not remove $copy_dir" >&2"#,
+        "fi",
+        r#"cleanup_dir="""#,
+    ];
+    // Use unique lines only: pos() returns the first match.
     let steps = [
         "stage_executes() {",
         r#"local probe="$1/.procmgr-exec-probe" status=1"#,
@@ -701,24 +702,16 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         "status=0",
         r#"rm -f "$probe""#,
         r#"return "$status""#,
+        "cont_init_pid=",
+        "launching=",
+        "stop_requested=",
+        "cleanup_dir=",
+        "on_term() {",
+        "trap on_term TERM INT",
+        r#"trap 'trap "" TERM INT; if [[ -n "$cleanup_dir" ]]; then remove_tree "$cleanup_dir" 2>/dev/null || true; fi' EXIT"#,
         "copy_dir=",
-        "primary=/var/run/s6/procmgr-cont-init.d",
-        r#"if rm -rf "$primary" 2>/dev/null && mkdir "$primary" 2>/dev/null && stage_executes "$primary"; then"#,
-        "copy_dir=$primary",
-        r#"rm -rf "$primary" 2>/dev/null || true"#,
-        r#"for parent in "${TMPDIR:-/tmp}" /opt/datadog-agent/run; do"#,
-        r#"if ! candidate=$(mktemp -d "$parent/procmgr-cont-init.d.XXXXXX" 2>/dev/null); then"#,
-        "continue",
-        "copy_dir=$candidate",
-        r#"trap 'rm -rf "$copy_dir"' EXIT"#,
-        r#"trap 'rm -rf "$copy_dir"; exit 143' TERM INT"#,
-        r#"if stage_executes "$candidate"; then"#,
-        "break",
-        r#"rm -rf "$candidate""#,
-        "trap - EXIT TERM INT",
-        r#"copy_dir="""#,
-        r#"echo "cannot stage /etc/cont-init.d: no writable executable directory in /var/run/s6, ${TMPDIR:-/tmp}, or /opt/datadog-agent/run" >&2"#,
-        "exit 1",
+        r#"for parent in "${TMPDIR:-/tmp}" /var/run/s6 /opt/datadog-agent/run; do"#,
+        r#"echo "cannot stage /etc/cont-init.d: no writable executable directory in ${TMPDIR:-/tmp}, /var/run/s6, or /opt/datadog-agent/run" >&2"#,
         r#"printf '===== STAGING cont-init in %s =====\n' "$copy_dir""#,
         mapfile_line,
         r#"wait "$!""#,
@@ -733,6 +726,68 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
             steps[index + 1]
         );
     }
+    // The staging loop is one slice too, since `continue`, `fi` and `cleanup_dir=` repeat in it.
+    let staging_loop = [
+        r#"for parent in "${TMPDIR:-/tmp}" /var/run/s6 /opt/datadog-agent/run; do"#,
+        r#"if ! cleanup_dir=$(mktemp -d -- "$parent/procmgr-cont-init.d.XXXXXX" 2>/dev/null); then"#,
+        r#"cleanup_dir="""#,
+        "continue",
+        "fi",
+        "candidate=$cleanup_dir",
+        r#"if ! candidate_abs=$(CDPATH='' cd -P -- "$candidate" 2>/dev/null && pwd -P); then"#,
+        r#"remove_tree "$candidate" 2>/dev/null || true"#,
+        r#"cleanup_dir="""#,
+        "continue",
+        "fi",
+        "candidate=$candidate_abs",
+        "cleanup_dir=$candidate",
+        "copy_dir=$candidate",
+        r#"if chmod 0750 -- "$candidate" 2>/dev/null && stage_executes "$candidate"; then"#,
+        "break",
+        "fi",
+        r#"remove_tree "$candidate" 2>/dev/null || true"#,
+        r#"cleanup_dir="""#,
+        r#"copy_dir="""#,
+        "done",
+    ];
+    let staging_loop_at = pos(staging_loop[0]);
+    assert_eq!(
+        &code_lines[staging_loop_at..staging_loop_at + staging_loop.len()],
+        &staging_loop[..],
+        "cont-init gets its own directory per launch, resolved to an absolute path and registered for cleanup first"
+    );
+    // The handler is one slice, since its `fi` and `)` lines are not unique.
+    let on_term_block = [
+        "on_term() {",
+        r#"if [[ -n "$launching" ]]; then"#,
+        "stop_requested=1",
+        "return",
+        "fi",
+        r#"trap "" TERM INT"#,
+        r#"if [[ -n "$cont_init_pid" ]]; then"#,
+        r#"kill -TERM -"$cont_init_pid" 2>/dev/null || kill -TERM "$cont_init_pid" 2>/dev/null || true"#,
+        "(",
+        "sleep 5",
+        r#"kill -KILL -"$cont_init_pid" 2>/dev/null || true"#,
+        r#") </dev/null >/dev/null 2>&1 &"#,
+        "watchdog=$!",
+        "drain_deadline=$((SECONDS + 7))",
+        r#"wait "$cont_init_pid" 2>/dev/null || true"#,
+        r#"while kill -0 -"$cont_init_pid" 2>/dev/null && [[ $SECONDS -lt $drain_deadline ]]; do"#,
+        "sleep 0.2",
+        "done",
+        r#"kill -KILL "$watchdog" 2>/dev/null || true"#,
+        r#"wait "$watchdog" 2>/dev/null || true"#,
+        "fi",
+        "exit 143",
+        "}",
+    ];
+    let on_term_at = pos(on_term_block[0]);
+    assert_eq!(
+        &code_lines[on_term_at..on_term_at + on_term_block.len()],
+        &on_term_block[..],
+        "the TERM handler is compared as one block, so its generic lines stay in place"
+    );
     let loops = [
         r#"for init in "${inits[@]}"; do"#,
         r#"if [[ -f "$init" ]]; then"#,
@@ -744,7 +799,19 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         "done",
         r#"for init in "${selected[@]}"; do"#,
         r#"printf '===== RUNNING %s =====\n' "$init""#,
-        r#""$copy_dir/${init##*/}""#,
+        "launching=1",
+        r#"S6_KEEP_ENV=1 setsid env --default-signal=INT,QUIT /bin/sh -c 'exec "$0"' "$copy_dir/${init##*/}" <&0 &"#,
+        "cont_init_pid=$!",
+        "launching=",
+        r#"if [[ -n "$stop_requested" ]]; then"#,
+        "on_term",
+        "fi",
+        "status=0",
+        r#"wait "$cont_init_pid" || status=$?"#,
+        "cont_init_pid=",
+        r#"if [[ $status -ne 0 ]]; then"#,
+        r#"exit "$status""#,
+        "fi",
         "done",
     ];
     let stage_at = pos(loops[0]);
@@ -759,8 +826,13 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         "the copy loop, including fi and done, must finish before the run loop"
     );
     assert_eq!(
-        code_lines[loops_end], staging_cleanup,
-        "remove the fallback copy dir right after the run loop, because exec skips the EXIT trap"
+        &code_lines[loops_end..loops_end + staging_cleanup.len()],
+        &staging_cleanup[..],
+        "remove the cont-init copy dir right after the run loop, because exec skips the EXIT trap"
+    );
+    assert!(
+        !script.contains("/var/run/s6/procmgr-cont-init.d") && !script.contains("primary="),
+        "the cont-init directory must not have a fixed name on the /var/run/s6 volume"
     );
     assert!(
         loops_end < pos("exec /opt/datadog-agent/embedded/bin/dd-procmgrd"),
@@ -774,6 +846,7 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         !script.contains("procmgr-cont-init.d.*"),
         "a glob would delete another container's live staging directory on a shared mount"
     );
+    assert!(script.contains(r#"[[ -L "$1" ]] || chmod -R u+rwX -- "$1" 2>/dev/null || true"#));
     assert!(script.contains("DD_PM_CONFIG_DIR=/opt/datadog-agent/processes.d/aio"));
     assert!(script.contains(
         r#"DD_PM_SOCKET_PATH="${DD_PM_SOCKET_PATH:-/opt/datadog-agent/run/dd-procmgrd.sock}""#
@@ -835,5 +908,209 @@ fn procmgr_all_in_one_entrypoint_is_installed_executable() {
     assert!(
         ENTRYPOINT_LAUNCHER.contains(r#"[[ -x "$ENTRYPOINT_PATH/$ENTRYPOINT" ]]"#),
         "entrypoint.sh must exec only an executable entrypoint"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn procmgr_all_in_one_entrypoint_cleans_up_staging_on_failing_hook() {
+    use std::process::Command;
+
+    let root = tempfile::tempdir().expect("tempdir");
+    let staging_parent = root.path().join("staging");
+    let cont_init_dir = root.path().join("cont-init.d");
+    fs::create_dir(&staging_parent).expect("create staging parent");
+    fs::create_dir(&cont_init_dir).expect("create cont-init.d");
+
+    let entrypoint = write_entrypoint_copy(root.path());
+
+    // Non-executable on purpose: the entrypoint must stage an executable copy before running it.
+    let hook = cont_init_dir.join("90-fail");
+    fs::write(&hook, "#!/bin/sh\nexit 42\n").expect("write failing hook");
+
+    let output = Command::new("bash")
+        .arg(&entrypoint)
+        .env_remove("BASH_ENV")
+        .env_remove("ENV")
+        .env("TMPDIR", &staging_parent)
+        .env("TEST_CONT_INIT_DIR", &cont_init_dir)
+        .output()
+        .expect("run procmgr-all-in-one");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        output.status.code(),
+        Some(42),
+        "expected failing hook exit status 42, got {:?}\nstdout:\n{stdout}\nstderr:\n{stderr}",
+        output.status.code()
+    );
+    let staging_parent_canon = fs::canonicalize(&staging_parent).expect("canonicalize staging");
+    assert!(
+        stdout.contains(&format!(
+            "===== STAGING cont-init in {}/procmgr-cont-init.d.",
+            staging_parent_canon.display()
+        )),
+        "entrypoint must stage inside TMPDIR\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stdout.contains(&format!("===== RUNNING {} =====", hook.display())),
+        "entrypoint must run the failing hook\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        !stdout.contains("===== STARTING dd-procmgrd ====="),
+        "failing hook must stop before dd-procmgrd\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+
+    let leftovers: Vec<_> = fs::read_dir(&staging_parent)
+        .expect("read staging parent")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("collect staging entries");
+    assert!(
+        leftovers.is_empty(),
+        "staging directory must be removed after a failing hook, found: {leftovers:?}"
+    );
+}
+
+/// Writes a copy of the entrypoint that reads hooks from the directory named by the
+/// `TEST_CONT_INIT_DIR` environment variable. Only the hook glob changes, so the rest of the
+/// script runs as shipped. The variable keeps path text out of the script.
+#[cfg(target_os = "linux")]
+fn write_entrypoint_copy(dir: &Path) -> PathBuf {
+    let shipped_glob = "printf '%s\\0' /etc/cont-init.d/*";
+    assert_eq!(
+        ENTRYPOINT_PROCMGR_ALL_IN_ONE.matches(shipped_glob).count(),
+        1,
+        "the hook glob must appear exactly once for the test to redirect it"
+    );
+    let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE
+        .replace(shipped_glob, "printf '%s\\0' \"$TEST_CONT_INIT_DIR\"/*");
+    let entrypoint = dir.join("procmgr-all-in-one");
+    fs::write(&entrypoint, script).expect("write entrypoint");
+    entrypoint
+}
+
+/// Reports whether `pid` has exited. A zombie has exited and is only waiting to be reaped, so it
+/// counts as gone.
+#[cfg(target_os = "linux")]
+fn process_is_gone(pid: u32) -> bool {
+    let stat = match fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => stat,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return true,
+        // A process reaped between open and read fails with ESRCH instead.
+        Err(e) if e.raw_os_error() == Some(nix::errno::Errno::ESRCH as i32) => return true,
+        // Any other error means the state is unknown, so it must not pass as "gone".
+        Err(e) => panic!("cannot read /proc/{pid}/stat: {e}"),
+    };
+    // The state field follows the last ')', because the command name can contain spaces or ')'.
+    let state = stat
+        .rsplit(')')
+        .next()
+        .and_then(|rest| rest.trim_start().chars().next());
+    matches!(state, Some('Z' | 'X'))
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn procmgr_all_in_one_entrypoint_kills_term_ignoring_child_on_stop() {
+    use nix::sys::signal::{Signal, kill};
+    use nix::unistd::Pid;
+    use std::process::{Command, Stdio};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    let root = tempfile::tempdir().expect("tempdir");
+    let staging_parent = root.path().join("staging");
+    let cont_init_dir = root.path().join("cont-init.d");
+    let child_pid_file = root.path().join("child.pid");
+    fs::create_dir(&staging_parent).expect("create staging parent");
+    fs::create_dir(&cont_init_dir).expect("create cont-init.d");
+    let entrypoint = write_entrypoint_copy(root.path());
+
+    // The hook dies on TERM, but the child it starts ignores TERM and keeps the process group
+    // alive. Only the entrypoint's watchdog SIGKILL can end that child before the drain deadline.
+    // The child publishes its own pid only after it ignores TERM, so the test cannot signal it
+    // before the disposition is set. The pid file is renamed into place, so a read sees all or
+    // nothing. The child's streams go to /dev/null, so it does not hold the test's output pipes
+    // open after the entrypoint exits.
+    let hook = cont_init_dir.join("90-term-ignoring-child");
+    fs::write(
+        &hook,
+        "#!/bin/sh\nsh -c 'trap \"\" TERM; echo $$ > \"$PROCMGR_TEST_CHILD_PID.tmp\" && mv \"$PROCMGR_TEST_CHILD_PID.tmp\" \"$PROCMGR_TEST_CHILD_PID\"; exec sleep 300' </dev/null >/dev/null 2>&1 &\nwait\n",
+    )
+    .expect("write hook");
+
+    let mut child = Command::new("bash")
+        .arg(&entrypoint)
+        .env_remove("BASH_ENV")
+        .env_remove("ENV")
+        .env("TMPDIR", &staging_parent)
+        .env("TEST_CONT_INIT_DIR", &cont_init_dir)
+        .env("PROCMGR_TEST_CHILD_PID", &child_pid_file)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn procmgr-all-in-one");
+
+    // Wait until the child has published its pid, so the TERM below arrives while the hook blocks
+    // and after the child ignores TERM.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let child_pid: u32 = loop {
+        let pid = fs::read_to_string(&child_pid_file)
+            .ok()
+            .and_then(|text| text.trim().parse().ok());
+        if let Some(pid) = pid {
+            break pid;
+        }
+        if Instant::now() >= deadline {
+            // Stop the entrypoint as Docker would, so its handler also stops the hook's process
+            // group. Force-kill it if it does not exit in time.
+            let _ = kill(Pid::from_raw(child.id() as i32), Signal::SIGTERM);
+            let stop_deadline = Instant::now() + Duration::from_secs(15);
+            while child.try_wait().ok().flatten().is_none() && Instant::now() < stop_deadline {
+                thread::sleep(Duration::from_millis(50));
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the hook never published its child pid");
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+
+    kill(Pid::from_raw(child.id() as i32), Signal::SIGTERM).expect("send TERM to the entrypoint");
+
+    // Bounded, so a regression that keeps the entrypoint alive fails the test instead of hanging.
+    let exit_deadline = Instant::now() + Duration::from_secs(20);
+    while child.try_wait().expect("poll procmgr-all-in-one").is_none() {
+        if Instant::now() >= exit_deadline {
+            let _ = kill(Pid::from_raw(child_pid as i32), Signal::SIGKILL);
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("procmgr-all-in-one did not exit within 20 seconds of TERM");
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let output = child
+        .wait_with_output()
+        .expect("wait for procmgr-all-in-one");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    // Checked after the entrypoint exited, so a pass cannot come from the child still running
+    // when the entrypoint's own deadline fired. Cleanup runs before the assertions, so a failed
+    // assertion does not leave the child running.
+    let gone = process_is_gone(child_pid);
+    if !gone {
+        let _ = kill(Pid::from_raw(child_pid as i32), Signal::SIGKILL);
+    }
+    assert_eq!(
+        output.status.code(),
+        Some(143),
+        "expected exit status 143 after TERM, got {:?}\nstdout:\n{stdout}\nstderr:\n{stderr}",
+        output.status.code()
+    );
+    assert!(
+        gone,
+        "TERM-ignoring child {child_pid} still running after the entrypoint exited\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
