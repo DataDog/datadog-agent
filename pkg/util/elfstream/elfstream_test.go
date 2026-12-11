@@ -369,7 +369,7 @@ func TestELFStreamOmittedSectionSizeFitsReader(t *testing.T) {
 
 func TestELFStreamMetadataReadsRespectInputSize(t *testing.T) {
 	t.Parallel()
-	for _, table := range []string{"header", "sections", "programs", "names"} {
+	for table, read := range map[string]string{"header": "ELF header", "sections": "section headers", "programs": "program headers", "names": "section name table"} {
 		t.Run(table, func(t *testing.T) {
 			input := testELF(t, binary.LittleEndian)
 			limit := int64(64)
@@ -387,8 +387,8 @@ func TestELFStreamMetadataReadsRespectInputSize(t *testing.T) {
 				limit = int64(len(input) - 1)
 			}
 			err := checkInput(t, bytes.NewReader(input), limit)
-			require.Error(t, err)
-			require.True(t, errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF), "%v", err)
+			require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+			require.ErrorContains(t, err, "read "+read)
 		})
 	}
 }
