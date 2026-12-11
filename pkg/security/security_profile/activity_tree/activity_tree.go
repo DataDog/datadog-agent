@@ -1423,12 +1423,9 @@ func (at *ActivityTree) EvictImageTag(imageTag string) {
 		return
 	}
 
-	// recompute also the full list of DNSNames and Syscalls when evicting nodes
-	DNSNames := utils.NewStringKeys(nil)
-	SyscallsMask := make(map[int]int)
 	newProcessNodes := []*ProcessNode{}
 	for _, node := range at.ProcessNodes {
-		shouldRemoveNode, _ := node.EvictImageTag(imageTagID, DNSNames, SyscallsMask)
+		shouldRemoveNode, _ := node.EvictImageTag(imageTagID)
 		if !shouldRemoveNode {
 			newProcessNodes = append(newProcessNodes, node)
 		}
@@ -1437,7 +1434,7 @@ func (at *ActivityTree) EvictImageTag(imageTag string) {
 	at.forgetEvictedProcessNodes()
 
 	if ua := at.UnattributedActivity; ua != nil {
-		shouldRemove, _ := ua.EvictImageTag(imageTagID, DNSNames, SyscallsMask)
+		shouldRemove, _ := ua.EvictImageTag(imageTagID)
 		if !shouldRemove && !ua.hasActivity() {
 			shouldRemove = true
 		}
@@ -1606,8 +1603,6 @@ type ImageProcessKey struct {
 // EvictUnusedNodes evicts all nodes that haven't been touched since the given timestamp
 // and returns the total number of nodes evicted
 func (at *ActivityTree) EvictUnusedNodes(before time.Time, filepathsInProcessCache map[ImageProcessKey]bool, profileImageName string) int {
-	totalEvicted := 0
-
 	// A profile is shared by all the tags of an image: the process cache is looked up with the tag of each
 	// seen entry of a node, so map the IDs back to their tags once for the whole tree.
 	imageTags := make(map[uint64]string, len(at.imageTagIDs))
@@ -1616,30 +1611,29 @@ func (at *ActivityTree) EvictUnusedNodes(before time.Time, filepathsInProcessCac
 			imageTags[uint64(i)+1] = entry.tag
 		}
 	}
-
-	// Iterate through all process nodes and evict unused nodes
-	for i := len(at.ProcessNodes) - 1; i >= 0; i-- {
-		node := at.ProcessNodes[i]
-		if node == nil {
-			continue
-		}
-
-		evicted, _ := node.EvictUnusedNodes(before, filepathsInProcessCache, profileImageName, imageTags)
-		totalEvicted += evicted
-
-		// If the process node itself has no image tags left after eviction, remove it entirely.
-		if node.SeenIsEmpty() {
-			at.ProcessNodes = append(at.ProcessNodes[:i], at.ProcessNodes[i+1:]...)
-			totalEvicted++
-		}
+	key := ImageProcessKey{ImageName: profileImageName}
+	now := time.Now()
+	for _, node := range at.ProcessNodes {
+		node.refreshFromProcessCache(before, now, filepathsInProcessCache, key, imageTags, at.Stats)
 	}
+
+	totalEvicted := 0
+	at.ProcessNodes = slices.DeleteFunc(at.ProcessNodes, func(node *ProcessNode) bool {
+		remove, evicted, _ := node.evictBefore(before)
+		totalEvicted += evicted
+		return remove
+	})
 
 	if ua := at.UnattributedActivity; ua != nil {
 		// without a process, there is no entry of the process cache that could keep it alive
-		_, _ = ua.EvictUnusedNodes(before, nil, profileImageName, imageTags)
-		if ua.SeenIsEmpty() || !ua.hasActivity() {
-			at.UnattributedActivity = nil
+		remove, evicted, _ := ua.evictBefore(before)
+		totalEvicted += evicted
+		if !remove && !ua.hasActivity() {
+			remove = true
 			totalEvicted++
+		}
+		if remove {
+			at.UnattributedActivity = nil
 		}
 	}
 

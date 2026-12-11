@@ -722,7 +722,7 @@ func (pn *ProcessNode) TagAllNodes(imageTagID uint64, timestamp time.Time) {
 
 // EvictImageTag will remove every trace of this image tag, and returns true if the process node should be removed
 // also, recompute the list of dnsnames and syscalls
-func (pn *ProcessNode) EvictImageTag(imageTagID uint64, DNSNames *utils.StringKeys, SyscallsMask map[int]int) (bool, int64) {
+func (pn *ProcessNode) EvictImageTag(imageTagID uint64) (bool, int64) {
 	if !pn.HasImageTag(imageTagID) {
 		return false, 0 // this node doesn't have the tag, and all its children/files/dns/etc shouldn't have it either
 	}
@@ -746,7 +746,7 @@ func (pn *ProcessNode) EvictImageTag(imageTagID uint64, DNSNames *utils.StringKe
 
 	// Evict image tag from dns nodes
 	for question, dns := range pn.DNSNames {
-		if shouldRemoveNode := dns.evictImageTag(imageTagID, DNSNames); shouldRemoveNode {
+		if shouldRemoveNode := dns.EvictImageTag(imageTagID); shouldRemoveNode {
 			removed += dns.size()
 			delete(pn.DNSNames, question)
 		}
@@ -783,9 +783,7 @@ func (pn *ProcessNode) EvictImageTag(imageTagID uint64, DNSNames *utils.StringKe
 	pn.Sockets = newSockets
 
 	for id, scall := range pn.Syscalls {
-		if shouldRemove := scall.EvictImageTag(imageTagID); !shouldRemove {
-			SyscallsMask[scall.Syscall] = scall.Syscall
-		} else {
+		if shouldRemove := scall.EvictImageTag(imageTagID); shouldRemove {
 			removed += scall.size()
 			delete(pn.Syscalls, id)
 		}
@@ -803,7 +801,7 @@ func (pn *ProcessNode) EvictImageTag(imageTagID uint64, DNSNames *utils.StringKe
 
 	newChildren := []*ProcessNode{}
 	for _, child := range pn.Children {
-		shouldRemoveNode, childRemoved := child.EvictImageTag(imageTagID, DNSNames, SyscallsMask)
+		shouldRemoveNode, childRemoved := child.EvictImageTag(imageTagID)
 		if !shouldRemoveNode {
 			newChildren = append(newChildren, child)
 		}
@@ -813,138 +811,109 @@ func (pn *ProcessNode) EvictImageTag(imageTagID uint64, DNSNames *utils.StringKe
 	return false, removed
 }
 
-// EvictUnusedNodes evicts all child nodes that haven't been touched since the given timestamp
-// and returns the total number of process nodes evicted and the total bytes freed.
-// A node is only evicted if all its children are evictable.
-// imageTags maps the internal image tag IDs of the tree to their image tags.
-func (pn *ProcessNode) EvictUnusedNodes(before time.Time, filepathsInProcessCache map[ImageProcessKey]bool, profileImageName string, imageTags map[uint64]string) (int, int64) {
-	totalEvicted := 0
-	var removedBytes int64
-
-	key := ImageProcessKey{
-		ImageName: profileImageName,
-	}
-
-	// First, recursively evict unused nodes from children
-	for i := len(pn.Children) - 1; i >= 0; i-- {
-		child := pn.Children[i]
-		evicted, childRemoved := child.EvictUnusedNodes(before, filepathsInProcessCache, profileImageName, imageTags)
-		totalEvicted += evicted
-		removedBytes += childRemoved
-
-		// If the child process node itself has no image tags left after eviction, remove it entirely.
-		if child.SeenIsEmpty() {
-			removedBytes += processSubtreeSizeBytes(child)
-			pn.Children = append(pn.Children[:i], pn.Children[i+1:]...)
-			totalEvicted++
-		}
-	}
-
-	// Try a fallback if the node is in the process cache
-	// For each image tag the node was seen with, check if this specific image/tag/filepath combination exists in the cache
-	// The filepath might not be sufficient to uniquely identify the node, but it's a good enough approximation for now
-	// Edge case: foo->bar->foo, if the second foo is no longer in the process cache, it will still be refreshed because of the first foo
+// refreshFromProcessCache records the image tags of the process that would expire before the given timestamp
+// while an entry of the process cache still runs its binary, with the image and the tag, as seen now. The
+// refresh covers the lineage of the process, to keep a parent at least as recent as its children. The file
+// path might not be sufficient to uniquely identify the node, but it's a good enough approximation: in
+// foo->bar->foo, the second foo is refreshed by the first one.
+func (pn *ProcessNode) refreshFromProcessCache(before, now time.Time, filepathsInProcessCache map[ImageProcessKey]bool, key ImageProcessKey, imageTags map[uint64]string, stats *Stats) {
 	key.Filepath = pn.Process.FileEvent.PathnameStr
-
-	var refreshed []uint64
-	pn.EachSeen(func(imageTagID uint64, _, lastSeen int64) {
-		// check if the entry was supposed to be removed
-		if lastSeen >= timeToNanos(before) {
-			return
-		}
+	for _, imageTagID := range pn.expiredImageTags(before) {
 		key.ImageTag = imageTags[imageTagID]
 		if key.ImageTag != "" && filepathsInProcessCache[key] {
-			refreshed = append(refreshed, imageTagID)
+			pn.refreshLineage(imageTagID, now, stats)
 		}
+	}
+	for _, child := range pn.Children {
+		child.refreshFromProcessCache(before, now, filepathsInProcessCache, key, imageTags, stats)
+	}
+}
+
+// evictBefore runs the eviction tick on the process and its subtree: an image tag whose last seen is before
+// the given timestamp is removed from the node and from its whole subtree, then the children run the tick for
+// the image tags they still hold. Returns whether the process has no image tag left and has to be removed by
+// its parent, the number of process nodes removed, including the process itself, and the bytes freed,
+// including the whole subtree of the process when it has to be removed.
+func (pn *ProcessNode) evictBefore(before time.Time) (bool, int, int64) {
+	var evicted int
+	var removed int64
+	for _, imageTagID := range pn.expiredImageTags(before) {
+		processes := countProcessNodes(pn)
+		empty, bytes := pn.EvictImageTag(imageTagID)
+		if empty {
+			return true, evicted + processes, removed + bytes
+		}
+		evicted += processes - countProcessNodes(pn)
+		removed += bytes
+	}
+
+	pn.Children = slices.DeleteFunc(pn.Children, func(child *ProcessNode) bool {
+		remove, childEvicted, bytes := child.evictBefore(before)
+		evicted += childEvicted
+		removed += bytes
+		return remove
 	})
-	for _, imageTagID := range refreshed {
-		pn.NodeBase.AppendImageTagID(imageTagID, time.Now())
-	}
 
-	_ = pn.NodeBase.EvictBeforeTimestamp(before)
-
-	// If the process node itself can be evicted, return early.
-	// The caller will subtract the remaining subtree size when it removes this node.
-	if len(pn.Children) == 0 && pn.SeenIsEmpty() {
-		return totalEvicted, removedBytes
-	}
-
-	// Evict unused syscall nodes
-	for id, syscallNode := range pn.Syscalls {
-		if syscallNode.NodeBase.EvictBeforeTimestamp(before) > 0 {
-			if syscallNode.SeenIsEmpty() {
-				removedBytes += syscallNode.size()
-				delete(pn.Syscalls, id)
-			}
+	for name, fileNode := range pn.Files {
+		remove, bytes := fileNode.evictBefore(before)
+		removed += bytes
+		if remove {
+			removed += stringMapEntryBytes(pn.Files, name)
+			delete(pn.Files, name)
+			pn.filesIndex.reset()
 		}
 	}
-
-	// Evict unused file nodes
-	for path, fileNode := range pn.Files {
-		if fileNode.NodeBase.EvictBeforeTimestamp(before) > 0 {
-			if fileNode.SeenIsEmpty() {
-				removedBytes += fileSubtreeSizeBytes(fileNode) + stringMapEntryBytes(pn.Files, path)
-				delete(pn.Files, path)
-				pn.filesIndex.reset()
-			}
-		}
-	}
-
-	// Evict unused DNS nodes
 	for name, dnsNode := range pn.DNSNames {
-		if dnsNode.NodeBase.EvictBeforeTimestamp(before) > 0 {
-			if dnsNode.SeenIsEmpty() {
-				removedBytes += dnsNode.size()
-				delete(pn.DNSNames, name)
-			}
+		if dnsNode.evictBefore(before) {
+			removed += dnsNode.size()
+			delete(pn.DNSNames, name)
 		}
 	}
-
-	// Evict unused IMDS nodes
-	for event, imdsNode := range pn.IMDSEvents {
-		if imdsNode.NodeBase.EvictBeforeTimestamp(before) > 0 {
-			if imdsNode.SeenIsEmpty() {
-				removedBytes += imdsNode.size()
-				delete(pn.IMDSEvents, event)
-			}
+	for key, imdsNode := range pn.IMDSEvents {
+		if imdsNode.evictLeafBefore(before) {
+			removed += imdsNode.size()
+			delete(pn.IMDSEvents, key)
 		}
 	}
-
-	// Evict unused network flows: a device is removed once it holds no flows
+	// a network device is removed once it holds no flows
 	for key, device := range pn.NetworkDevices {
-		deviceEmpty, deviceRemoved := device.evictBeforeTimestamp(before)
-		removedBytes += deviceRemoved
-		if deviceEmpty {
-			removedBytes += device.size()
+		empty, bytes := device.evictBeforeTimestamp(before)
+		removed += bytes
+		if empty {
+			removed += device.size()
 			delete(pn.NetworkDevices, key)
 		}
 	}
-
-	// Evict unused socket nodes: children age out by their own timestamps, and a socket is
-	// removed only once it holds no children (see SocketNode.evictBeforeTimestamp).
-	newSockets := pn.Sockets[:0]
-	for _, socketNode := range pn.Sockets {
-		socketEmpty, socketRemoved := socketNode.evictBeforeTimestamp(before)
-		removedBytes += socketRemoved
-		if socketEmpty {
-			removedBytes += socketNode.size()
-			continue
+	pn.Sockets = slices.DeleteFunc(pn.Sockets, func(socketNode *SocketNode) bool {
+		remove, bytes := socketNode.evictBefore(before)
+		removed += bytes
+		if remove {
+			removed += socketNode.size()
 		}
-		newSockets = append(newSockets, socketNode)
-	}
-	clear(pn.Sockets[len(newSockets):])
-	pn.Sockets = newSockets
-
-	// Evict unused capability nodes
-	for i := len(pn.Capabilities) - 1; i >= 0; i-- {
-		capabilityNode := pn.Capabilities[i]
-		if capabilityNode.NodeBase.EvictBeforeTimestamp(before) > 0 {
-			if capabilityNode.SeenIsEmpty() {
-				removedBytes += capabilityNode.size()
-				pn.Capabilities = append(pn.Capabilities[:i], pn.Capabilities[i+1:]...)
-			}
+		return remove
+	})
+	for id, syscallNode := range pn.Syscalls {
+		if syscallNode.evictLeafBefore(before) {
+			removed += syscallNode.size()
+			delete(pn.Syscalls, id)
 		}
 	}
+	pn.Capabilities = slices.DeleteFunc(pn.Capabilities, func(capabilityNode *CapabilityNode) bool {
+		if capabilityNode.evictLeafBefore(before) {
+			removed += capabilityNode.size()
+			return true
+		}
+		return false
+	})
 
-	return totalEvicted, removedBytes
+	return false, evicted, removed
+}
+
+// countProcessNodes returns the number of process nodes of the subtree of pn, pn included
+func countProcessNodes(pn *ProcessNode) int {
+	count := 1
+	for _, child := range pn.Children {
+		count += countProcessNodes(child)
+	}
+	return count
 }
