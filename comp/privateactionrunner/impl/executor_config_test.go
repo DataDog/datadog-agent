@@ -22,7 +22,6 @@ import (
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	parconstants "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/constants"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/enrollment"
-	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/executor"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/opms"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/util"
 	"github.com/stretchr/testify/require"
@@ -71,7 +70,7 @@ func TestRejectedEnrollmentStopsSplitExecutorWithoutActions(t *testing.T) {
 			hostname, _ := hostnamemock.NewMock("test-host")
 			runner := &PrivateActionRunner{coreConfig: cfg, hostnameGetter: hostname, logger: logmock.New(t), identityStorage: enrollment.NewIdentityStorage(cfg, nil)}
 
-			_, err := runner.getRunnerConfig(context.Background())
+			_, err := runner.getRunnerIdentity(context.Background())
 			require.ErrorIs(t, err, opms.ErrEnrollmentRejected)
 			require.NotContains(t, err.Error(), "backoff")
 			_, resolved, err := runner.configureExecutor(context.Background(), context.Background())
@@ -79,7 +78,7 @@ func TestRejectedEnrollmentStopsSplitExecutorWithoutActions(t *testing.T) {
 			require.Nil(t, resolved)
 			require.NotNil(t, runner.executorServer)
 			require.Nil(t, runner.encryptionStore)
-			snapshot, err := executor.ControlPlaneConfig(cfg, resolved)
+			snapshot, err := runner.controlPlaneConfig(resolved)
 			require.NoError(t, err)
 			require.False(t, snapshot.SplitMode)
 
@@ -121,10 +120,10 @@ func TestExecutorSnapshotUsesMonolithPersistedIdentity(t *testing.T) {
 	require.NoError(t, storage.Persist(context.Background(), persisted))
 	hostname, _ := hostnamemock.NewMock("test-host")
 	runner := &PrivateActionRunner{coreConfig: cfg, hostnameGetter: hostname, identityStorage: storage}
-	resolved, err := runner.getRunnerConfig(context.Background())
+	resolved, err := runner.getRunnerIdentity(context.Background())
 	require.NoError(t, err)
-	require.Equal(t, persisted.URN, resolved.Urn)
-	snapshot, err := executor.ControlPlaneConfig(cfg, resolved)
+	require.Equal(t, persisted.URN, resolved.urn)
+	snapshot, err := runner.controlPlaneConfig(resolved)
 	require.NoError(t, err)
 	require.Equal(t, persisted.URN, snapshot.Identity.Urn)
 	snapshotKey, err := util.Base64ToJWK(snapshot.Identity.PrivateKey)

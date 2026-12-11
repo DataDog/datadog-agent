@@ -6,177 +6,80 @@
 package config
 
 import (
-	"crypto/ecdsa"
 	"fmt"
-	"net/http"
 	"os"
+	"slices"
 	"strings"
-	"time"
 
-	"github.com/DataDog/datadog-agent/comp/core/config"
 	statsdcomp "github.com/DataDog/datadog-agent/comp/dogstatsd/statsd/def"
+	"github.com/DataDog/datadog-agent/pkg/config/model"
 	configutils "github.com/DataDog/datadog-agent/pkg/config/utils"
 	par "github.com/DataDog/datadog-agent/pkg/privateactionrunner"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/actions"
-	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/modes"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/httpdomain"
-	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/util"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
-	httputils "github.com/DataDog/datadog-agent/pkg/util/http"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
-	"github.com/DataDog/datadog-agent/pkg/version"
 	"github.com/DataDog/datadog-go/v5/statsd"
 	"k8s.io/apimachinery/pkg/util/sets"
 )
 
-// FromDDConfig builds the runner Config from the Agent config. The metrics client
-// is supplied by the caller (the standalone runner builds one with NewMetricsClient;
-// the Cluster Agent passes an in-process adapter; callers that emit no metrics, such
-// as the identity-rotation commands, may pass nil). A nil client defaults to no-op.
-func FromDDConfig(config config.Component, metricsClient statsd.ClientInterface) (*Config, error) {
-	if metricsClient == nil {
-		metricsClient = &statsd.NoOpClient{}
+// Validate checks the endpoint and reports configuration diagnostics at startup.
+func Validate(config model.Reader) error {
+	if config.GetInt32(par.TaskTimeoutSeconds) <= 0 {
+		return fmt.Errorf("%s must be positive", par.TaskTimeoutSeconds)
 	}
-	ddSite := par.Site(config)
-	apiBaseURL, err := par.APIBaseURL(config, ddSite)
-	if err != nil {
-		return nil, err
+	if _, err := par.APIBaseURL(config, par.Site(config)); err != nil {
+		return err
 	}
 	if par.ShouldWarnAboutRCOverride(config) {
 		log.Warn("PAR is enabled with remote_configuration.rc_dd_url set but private_action_runner.par_dd_url unset; the RC override does not change PAR routing. Set private_action_runner.par_dd_url explicitly if PAR requires custom routing.")
 	}
-	encodedPrivateKey := config.GetString(par.PrivateKey)
-	urn := config.GetString(par.URN)
-
-	var privateKey *ecdsa.PrivateKey
-	if encodedPrivateKey != "" {
-		jwk, err := util.Base64ToJWK(encodedPrivateKey)
-		if err != nil {
-			return nil, fmt.Errorf("failed to decode %s: %w", par.PrivateKey, err)
-		}
-		privateKey = jwk.Key.(*ecdsa.PrivateKey)
-	}
-
-	var orgID int64
-	var runnerID string
-	// allow empty urn for self-enrollment
-	if urn != "" {
-		urnParts, err := util.ParseRunnerURN(urn)
-		if err != nil {
-			return nil, fmt.Errorf("failed to parse URN: %w", err)
-		}
-		orgID = urnParts.OrgID
-		runnerID = urnParts.RunnerID
-	}
-
-	var maxTaskTimeoutSeconds *int32
-	if v := config.GetInt32(par.MaxTaskTimeoutSeconds); v != 0 {
-		maxTaskTimeoutSeconds = &v
-	}
-	taskTimeoutSeconds := config.GetInt32(par.TaskTimeoutSeconds)
-	if taskTimeoutSeconds <= 0 {
-		return nil, fmt.Errorf("%s must be positive", par.TaskTimeoutSeconds)
-	}
-
-	httpTimeout := defaultHTTPClientTimeout
-	if v := config.GetInt32(par.HTTPTimeoutSeconds); v != 0 {
-		httpTimeout = time.Duration(v) * time.Second
-	}
-	agentHTTPClient := &http.Client{
-		Transport: httputils.CreateHTTPTransport(config),
-	}
-
-	return &Config{
-		MaxBackoff:                         maxBackoff,
-		MinBackoff:                         minBackoff,
-		MaxAttempts:                        maxAttempts,
-		WaitBeforeRetry:                    waitBeforeRetry,
-		LoopInterval:                       loopInterval,
-		OpmsRequestTimeout:                 opmsRequestTimeout,
-		RunnerPoolSize:                     config.GetInt32(par.TaskConcurrency),
-		HealthCheckInterval:                healthCheckInterval,
-		HttpServerReadTimeout:              defaultHTTPServerReadTimeout,
-		HttpServerWriteTimeout:             defaultHTTPServerWriteTimeout,
-		HTTPTimeout:                        httpTimeout,
-		MaxTaskTimeoutSeconds:              maxTaskTimeoutSeconds,
-		TaskTimeoutSeconds:                 taskTimeoutSeconds,
-		RunnerAccessTokenHeader:            runnerAccessTokenHeader,
-		RunnerAccessTokenIdHeader:          runnerAccessTokenIDHeader,
-		Port:                               defaultPort,
-		JWTRefreshInterval:                 defaultJwtRefreshInterval,
-		HealthCheckEndpoint:                defaultHealthCheckEndpoint,
-		HeartbeatInterval:                  heartbeatInterval,
-		Version:                            version.AgentVersion,
-		MetricsClient:                      metricsClient,
-		AgentHTTPClient:                    agentHTTPClient,
-		ActionsAllowlist:                   MakeActionsAllowlist(config),
-		Allowlist:                          config.GetStringSlice(par.HTTPAllowlist),
-		DomainAllowlist:                    domainAllowlist(config),
-		AllowIMDSEndpoint:                  config.GetBool(par.HTTPAllowIMDSEndpoint),
-		KubernetesAllowedCustomResources:   kubernetesAllowedCustomResources(config),
-		RShellAllowedPaths:                 rshellAllowedPaths(config),
-		RShellAllowedCommands:              rshellAllowedCommands(config),
-		RShellAllowedSystemServices:        rshellAllowedSystemServices(config),
-		RShellDisableDetailedTelemetry:     config.GetBool(par.RestrictedShellDisableDetailedTelemetry),
-		RShellPrivilegedEnabled:            config.GetBool(par.RestrictedShellPrivilegedEnabled),
-		RShellPrivilegedSocket:             config.GetString(par.RestrictedShellPrivilegedSocket),
-		RShellPrivilegedElevatableCommands: rshellElevatableCommands(config),
-		RShellAllowedCommandsConfigured:    config.IsConfigured(par.RestrictedShellAllowedCommands),
-		RShellAllowedPathsConfigured:       config.IsConfigured(par.RestrictedShellAllowedPaths),
-		OpmsExtraHeaders:                   config.GetStringMapString(par.OPMSExtraHeaders),
-		APIBaseURL:                         apiBaseURL,
-		Modes:                              []modes.Mode{modes.ModePull},
-		OrgId:                              orgID,
-		PrivateKey:                         privateKey,
-		RunnerId:                           runnerID,
-		Urn:                                urn,
-		DatadogSite:                        ddSite,
-	}, nil
-}
-
-// kubernetesAllowedCustomResources preserves nil for an unset allowlist so custom
-// resource actions can distinguish compatibility mode from an explicit
-// empty-list deny-all policy.
-func kubernetesAllowedCustomResources(config config.Component) []string {
-	if !config.IsConfigured(par.KubernetesAllowedCustomResources) {
-		return nil
-	}
-	return config.GetStringSlice(par.KubernetesAllowedCustomResources)
+	warnDomainAllowlist(config)
+	rshellAllowedPaths(config)
+	rshellAllowedCommands(config)
+	rshellElevatableCommands(config)
+	return nil
 }
 
 // domainAllowlist returns nil when domain_allowlist is unset: HTTP actions then use
 // http_allowlist and other actions reach every domain. An explicit list, even
 // empty, allows only matching domains and replaces http_allowlist.
-func domainAllowlist(config config.Component) []string {
-	httpAllowlistSet := config.IsConfigured(par.HTTPAllowlist)
+func domainAllowlist(config model.Reader) []string {
 	if !config.IsConfigured(par.DomainAllowlist) {
-		if httpAllowlistSet {
-			log.Warnf("%s is deprecated, use %s instead", par.HTTPAllowlist, par.DomainAllowlist)
-		}
 		return nil
 	}
-	if httpAllowlistSet {
-		log.Warnf("%s is ignored because %s is set", par.HTTPAllowlist, par.DomainAllowlist)
-	}
-	// Env values are split on commas without trimming, so "a, b" yields " b".
 	patterns := []string{}
 	for _, pattern := range config.GetStringSlice(par.DomainAllowlist) {
 		pattern = strings.TrimSpace(pattern)
-		if pattern == "" {
-			continue
+		if pattern != "" && httpdomain.ValidatePattern(pattern) == nil {
+			patterns = append(patterns, pattern)
 		}
-		if err := httpdomain.ValidatePattern(pattern); err != nil {
-			log.Warnf("ignoring %s entry %q: expected a hostname, an IP address, or a *.domain pattern", par.DomainAllowlist, pattern)
-			continue
-		}
-		patterns = append(patterns, pattern)
 	}
 	return patterns
 }
 
+func warnDomainAllowlist(config model.Reader) {
+	legacy := config.IsConfigured(par.HTTPAllowlist)
+	if !config.IsConfigured(par.DomainAllowlist) {
+		if legacy {
+			log.Warnf("%s is deprecated, use %s instead", par.HTTPAllowlist, par.DomainAllowlist)
+		}
+		return
+	}
+	if legacy {
+		log.Warnf("%s is ignored because %s is set", par.HTTPAllowlist, par.DomainAllowlist)
+	}
+	for _, pattern := range config.GetStringSlice(par.DomainAllowlist) {
+		pattern = strings.TrimSpace(pattern)
+		if pattern != "" && httpdomain.ValidatePattern(pattern) != nil {
+			log.Warnf("ignoring %s entry %q: expected a hostname, an IP address, or a *.domain pattern", par.DomainAllowlist, pattern)
+		}
+	}
+}
+
 // MakeActionsAllowlist resolves configured, default, subsystem, and inherited actions.
-func MakeActionsAllowlist(config config.Component) ActionsAllowlist {
-	actionFqns := config.GetStringSlice(par.ActionsAllowlist)
+func MakeActionsAllowlist(config model.Reader) ActionsAllowlist {
+	actionFqns := slices.Clone(config.GetStringSlice(par.ActionsAllowlist))
 
 	if config.GetBool(par.DefaultActionsEnabled) {
 		if flavor.GetFlavor() == flavor.ClusterAgent {
@@ -231,21 +134,13 @@ func NewActionsAllowlist(actionFqns []string) ActionsAllowlist {
 // If the wildcard "rshell:*" is not present, the operator-configured list is used to filter the commands.
 // For a command to be executed by rshell, it needs to be present in both the operator-configured list
 // AND the backend's allowed commands list. (intersection operation)
-func rshellAllowedCommands(config config.Component) []string {
+func rshellAllowedCommands(config model.Reader) []string {
 	commands := config.GetStringSlice(par.RestrictedShellAllowedCommands)
 	warnUnnamespacedCommands(par.RestrictedShellAllowedCommands, commands)
 	return commands
 }
 
-// Nil means unset; a configured empty map is the explicit deny-all policy.
-func rshellAllowedSystemServices(config config.Component) map[string][]string {
-	if !config.IsConfigured(par.RestrictedShellAllowedSystemServices) {
-		return nil
-	}
-	return config.GetStringMapStringSlice(par.RestrictedShellAllowedSystemServices)
-}
-
-func rshellElevatableCommands(config config.Component) []string {
+func rshellElevatableCommands(config model.Reader) []string {
 	if !config.IsConfigured(par.RestrictedShellPrivilegedElevatableCommands) {
 		return nil
 	}
@@ -276,7 +171,7 @@ func warnUnnamespacedCommands(key string, commands []string) {
 // The operator-configured list is used to filter the paths.
 // For a path to be accessible by rshell, it needs to be present in both the operator-configured list
 // AND the backend's allowed paths list. (intersection operation)
-func rshellAllowedPaths(config config.Component) []string {
+func rshellAllowedPaths(config model.Reader) []string {
 	paths := config.GetStringSlice(par.RestrictedShellAllowedPaths)
 	warnBackslashPaths(paths)
 	warnNonDirectoryPaths(paths)
@@ -333,7 +228,7 @@ func GetBundleInheritedAllowedActions(actionsAllowlist map[string]sets.Set[strin
 
 // NewMetricsClient builds a DogStatsD client from the Agent's configured
 // host/port endpoint.
-func NewMetricsClient(config config.Component, statsdComp statsdcomp.Component) (statsd.ClientInterface, error) {
+func NewMetricsClient(config model.Reader, statsdComp statsdcomp.Component) (statsd.ClientInterface, error) {
 	port := config.GetInt("dogstatsd_port")
 	client, err := statsdComp.CreateForHostPort(configutils.GetBindHost(config), port)
 	if err != nil {

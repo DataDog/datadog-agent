@@ -9,15 +9,7 @@
 package privatebundles
 
 import (
-	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
-	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
-	eventplatform "github.com/DataDog/datadog-agent/comp/forwarder/eventplatform/def"
-	helmactions "github.com/DataDog/datadog-agent/comp/kubeactions/helmactions/def"
-	kubeactions "github.com/DataDog/datadog-agent/comp/kubeactions/kubeactions/def"
-	traceroute "github.com/DataDog/datadog-agent/comp/networkpath/traceroute/def"
-	pcapuploader "github.com/DataDog/datadog-agent/comp/networkpcap/uploader/def"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
-	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/rcclient"
 	com_datadoghq_gitlab_branches "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles/gitlab/branches"
 	com_datadoghq_gitlab_commits "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles/gitlab/commits"
 	com_datadoghq_gitlab_customattributes "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles/gitlab/customattributes"
@@ -60,7 +52,6 @@ import (
 	com_datadoghq_remoteaction_networks "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles/remoteaction/networks"
 	com_datadoghq_script "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles/script"
 	com_datadoghq_temporal "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles/temporal"
-	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/encryptioncontext"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 )
 
@@ -68,7 +59,8 @@ type Registry struct {
 	Bundles map[string]types.Bundle
 }
 
-func NewRegistry(configuration *config.Config, _ rcclient.Client, traceroute traceroute.Component, eventPlatform eventplatform.Component, _ pcapuploader.Component, _ hostnameinterface.Component, ipcClient ipc.HTTPClient, encryptionStore *encryptioncontext.Store, helmactions helmactions.Component, ka kubeactions.Component) (*Registry, error) {
+// NewRegistry constructs the action bundles supported by this build.
+func NewRegistry(configuration config.Config, deps RegistryDeps) (*Registry, error) {
 	return &Registry{
 		Bundles: map[string]types.Bundle{
 			"com.datadoghq.gitlab.branches":                   com_datadoghq_gitlab_branches.NewGitlabBranches(),
@@ -91,8 +83,8 @@ func NewRegistry(configuration *config.Config, _ rcclient.Client, traceroute tra
 			"com.datadoghq.gitlab.repositoryfiles":            com_datadoghq_gitlab_repository_files.NewGitlabRepositoryFiles(),
 			"com.datadoghq.gitlab.tags":                       com_datadoghq_gitlab_tags.NewGitlabTags(),
 			"com.datadoghq.gitlab.users":                      com_datadoghq_gitlab_users.NewGitlabUsers(),
-			"com.datadoghq.helm":                              com_datadoghq_helm.NewKubernetesHelmActions(helmactions, ka),
-			"com.datadoghq.http":                              com_datadoghq_http.NewHttpBundle(configuration, encryptionStore),
+			"com.datadoghq.helm":                              com_datadoghq_helm.NewKubernetesHelmActions(deps.HelmActions, deps.KubeActions),
+			"com.datadoghq.http":                              com_datadoghq_http.NewHttpBundle(configuration, deps.EncryptionStore),
 			"com.datadoghq.jenkins":                           com_datadoghq_jenkins.NewJenkins(configuration),
 			"com.datadoghq.kubernetes.admissionregistration":  com_datadoghq_kubernetes_admissionregistration.NewKubernetesAdmissionregistration(),
 			"com.datadoghq.kubernetes.apiextensions":          com_datadoghq_kubernetes_apiextensions.NewKubernetesApiExtensions(),
@@ -100,18 +92,18 @@ func NewRegistry(configuration *config.Config, _ rcclient.Client, traceroute tra
 			"com.datadoghq.kubernetes.autoscaling":            com_datadoghq_kubernetes_autoscaling.NewKubernetesAutoscaling(),
 			"com.datadoghq.kubernetes.batch":                  com_datadoghq_kubernetes_batch.NewKubernetesBatch(),
 			"com.datadoghq.kubernetes.core":                   com_datadoghq_kubernetes_core.NewKubernetesCore(),
-			"com.datadoghq.kubernetes.customresources":        com_datadoghq_kubernetes_customresources.NewKubernetesCustomResources(configuration.KubernetesAllowedCustomResources),
+			"com.datadoghq.kubernetes.customresources":        com_datadoghq_kubernetes_customresources.NewKubernetesCustomResources(configuration.KubernetesAllowedCustomResources()),
 			"com.datadoghq.kubernetes.discovery":              com_datadoghq_kubernetes_discovery.NewKubernetesDiscovery(),
-			"com.datadoghq.kubernetes.kubeactions":            com_datadoghq_kubernetes_kubeactions.NewKubernetesKubeActions(ka),
+			"com.datadoghq.kubernetes.kubeactions":            com_datadoghq_kubernetes_kubeactions.NewKubernetesKubeActions(deps.KubeActions),
 			"com.datadoghq.kubernetes.networking":             com_datadoghq_kubernetes_networking.NewKubernetesNetworking(),
 			"com.datadoghq.kubernetes.rbac":                   com_datadoghq_kubernetes_rbac.NewKubernetesRbac(),
 			"com.datadoghq.kubernetes.watermarkpodautoscaler": com_datadoghq_kubernetes_watermarkpodautoscaler.NewKubernetesWatermarkPodAutoscaler(),
 
 			"com.datadoghq.mongodb":                              com_datadoghq_mongodb.NewMongoDB(),
 			"com.datadoghq.remoteaction":                         com_datadoghq_remoteaction.NewRemoteAction(configuration),
-			"com.datadoghq.remoteaction.internal":                com_datadoghq_remoteaction_internal.NewInternal(encryptionStore),
-			"com.datadoghq.remoteaction.networkconfigmanagement": com_datadoghq_remoteaction_networkconfigmanagement.NewNetworkConfigManagement(ipcClient),
-			"com.datadoghq.remoteaction.networks":                com_datadoghq_remoteaction_networks.NewNetworks(traceroute, eventPlatform),
+			"com.datadoghq.remoteaction.internal":                com_datadoghq_remoteaction_internal.NewInternal(deps.EncryptionStore),
+			"com.datadoghq.remoteaction.networkconfigmanagement": com_datadoghq_remoteaction_networkconfigmanagement.NewNetworkConfigManagement(deps.IPCClient),
+			"com.datadoghq.remoteaction.networks":                com_datadoghq_remoteaction_networks.NewNetworks(deps.Traceroute, deps.EventPlatform),
 			"com.datadoghq.script":                               com_datadoghq_script.NewScript(),
 			"com.datadoghq.temporal":                             com_datadoghq_temporal.NewTemporal(),
 		},

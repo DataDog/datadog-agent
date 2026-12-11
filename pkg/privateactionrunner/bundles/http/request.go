@@ -34,10 +34,10 @@ func (h *Handler) WithHttpClientProvider(httpClientProvider httpclient.Provider)
 	return h
 }
 
-func NewHttpRequestAction(cfg *config.Config) *Handler {
+func NewHttpRequestAction(cfg config.Config) *Handler {
 	return &Handler{
-		allowIMDSEndpoints: cfg.AllowIMDSEndpoint,
-		httpTimeout:        cfg.HTTPTimeout,
+		allowIMDSEndpoints: cfg.AllowIMDSEndpoint(),
+		httpTimeout:        cfg.HTTPTimeout(),
 		httpClientProvider: httpclient.NewDefaultProvider(cfg),
 	}
 }

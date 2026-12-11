@@ -8,6 +8,7 @@ package runners
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"path/filepath"
 	"time"
 
@@ -28,11 +29,14 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/credentials/resolver"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/encryptioncontext"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/privateconnection"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/runnerkey"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/observability"
 	taskverifier "github.com/DataDog/datadog-agent/pkg/privateactionrunner/task-verifier"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/util"
 	aperrorpb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/errorcode"
+	httputils "github.com/DataDog/datadog-agent/pkg/util/http"
+	"github.com/DataDog/datadog-go/v5/statsd"
 )
 
 type PreparedWorkflowTask struct {
@@ -41,48 +45,66 @@ type PreparedWorkflowTask struct {
 }
 
 type WorkflowTaskExecutor struct {
-	registry     *privatebundles.Registry
-	config       *config.Config
-	taskVerifier taskverifier.TaskVerifier
-	resolver     resolver.PrivateCredentialResolver
-	ledger       *taskLedger
+	registry      *privatebundles.Registry
+	config        config.Config
+	metricsClient statsd.ClientInterface
+	taskVerifier  taskverifier.TaskVerifier
+	resolver      resolver.PrivateCredentialResolver
+	ledger        *taskLedger
 }
 
-func NewWorkflowTaskExecutor(
-	configuration *config.Config,
-	coreConfig model.Reader,
-	rcClient rcclient.Client,
-	taskVerifier taskverifier.TaskVerifier,
-	traceroute traceroute.Component,
-	eventPlatform eventplatform.Component,
-	pcapUploader pcapuploader.Component,
-	hostname hostnameinterface.Component,
-	ipcClient ipc.HTTPClient,
-	encryptionStore *encryptioncontext.Store,
-	ha helmactions.Component,
-	ka kubeactions.Component,
-) (*WorkflowTaskExecutor, error) {
-	credentialResolver, err := resolver.NewPrivateCredentialResolver(coreConfig, configuration.EncryptionKeyring)
+// WorkflowTaskExecutorDeps contains the services needed to prepare and run tasks.
+type WorkflowTaskExecutorDeps struct {
+	EncryptionKeyring *runnerkey.Keyring
+	MetricsClient     statsd.ClientInterface
+	CoreConfig        model.Reader
+	RCClient          rcclient.Client
+	TaskVerifier      taskverifier.TaskVerifier
+	Traceroute        traceroute.Component
+	EventPlatform     eventplatform.Component
+	PcapUploader      pcapuploader.Component
+	Hostname          hostnameinterface.Component
+	IPCClient         ipc.HTTPClient
+	EncryptionStore   *encryptioncontext.Store
+	HelmActions       helmactions.Component
+	KubeActions       kubeactions.Component
+}
+
+// NewWorkflowTaskExecutor constructs a task executor using typed configuration.
+func NewWorkflowTaskExecutor(configuration config.Config, deps WorkflowTaskExecutorDeps) (*WorkflowTaskExecutor, error) {
+	credentialResolver, err := resolver.NewPrivateCredentialResolver(deps.CoreConfig, deps.EncryptionKeyring)
 	if err != nil {
 		return nil, err
 	}
 
-	registry, err := privatebundles.NewRegistry(configuration, rcClient, traceroute, eventPlatform, pcapUploader, hostname, ipcClient, encryptionStore, ha, ka)
+	registry, err := privatebundles.NewRegistry(configuration, privatebundles.RegistryDeps{
+		HTTPClient:      &http.Client{Transport: httputils.CreateHTTPTransport(deps.CoreConfig)},
+		RCClient:        deps.RCClient,
+		Traceroute:      deps.Traceroute,
+		EventPlatform:   deps.EventPlatform,
+		PcapUploader:    deps.PcapUploader,
+		Hostname:        deps.Hostname,
+		IPCClient:       deps.IPCClient,
+		EncryptionStore: deps.EncryptionStore,
+		HelmActions:     deps.HelmActions,
+		KubeActions:     deps.KubeActions,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("could not create private action bundle registry: %w", err)
 	}
 
 	ledgerDir := ""
-	if runPath := coreConfig.GetString("run_path"); runPath != "" {
+	if runPath := deps.CoreConfig.GetString("run_path"); runPath != "" {
 		ledgerDir = filepath.Join(runPath, "private-action-runner", "accepted-tasks")
 	}
 
 	return &WorkflowTaskExecutor{
-		registry:     registry,
-		config:       configuration,
-		taskVerifier: taskVerifier,
-		resolver:     credentialResolver,
-		ledger:       newTaskLedger(ledgerDir, time.Now),
+		registry:      registry,
+		config:        configuration,
+		metricsClient: deps.MetricsClient,
+		taskVerifier:  deps.TaskVerifier,
+		resolver:      credentialResolver,
+		ledger:        newTaskLedger(ledgerDir, time.Now),
 	}, nil
 }
 
@@ -146,19 +168,19 @@ func (e *WorkflowTaskExecutor) RunPrepared(
 	if err != nil {
 		return nil, err
 	}
-	timeoutSeconds := e.config.TaskTimeoutSeconds
+	timeout := e.config.TaskTimeout()
 	if action, ok := action.(types.WithCustomTimeout); ok {
 		if actionTimeout := action.CustomTimeoutSeconds(); actionTimeout > 0 {
-			timeoutSeconds = actionTimeout
+			timeout = time.Duration(actionTimeout) * time.Second
 		}
 	}
-	if ceiling := e.config.MaxTaskTimeoutSeconds; ceiling == nil || *ceiling <= 0 {
-		timeoutSeconds = 0
-	} else if timeoutSeconds <= 0 || *ceiling < timeoutSeconds {
-		timeoutSeconds = *ceiling
+	if ceiling := e.config.MaxTaskTimeout(); ceiling <= 0 {
+		timeout = 0
+	} else if timeout <= 0 || ceiling < timeout {
+		timeout = ceiling
 	}
 
-	timeoutCtx, timeoutCancel := util.CreateTimeoutContext(ctx, &timeoutSeconds)
+	timeoutCtx, timeoutCancel := util.CreateTimeoutContext(ctx, timeout)
 	defer timeoutCancel()
 
 	output, err := e.RunTask(timeoutCtx, preparedTask)
@@ -166,7 +188,7 @@ func (e *WorkflowTaskExecutor) RunPrepared(
 	parentDeadline, hasParentDeadline := ctx.Deadline()
 	// Attribute the timeout to this executor only when it supplied the effective deadline.
 	if hasDeadline && (!hasParentDeadline || deadline.Before(parentDeadline)) {
-		if isTimeout, timeoutErr := util.HandleTimeoutError(timeoutCtx, err, &timeoutSeconds, logger); isTimeout {
+		if isTimeout, timeoutErr := util.HandleTimeoutError(timeoutCtx, err, timeout, logger); isTimeout {
 			return nil, timeoutErr
 		}
 	}
@@ -193,9 +215,9 @@ func (e *WorkflowTaskExecutor) RunTask(
 	span.SetTag("task_id", task.Data.ID)
 	defer func() { span.Finish(err) }()
 
-	startTime := observability.ReportExecutionStart(e.config.MetricsClient, task.Data.Attributes.Client, fqn, task.Data.ID, logger)
+	startTime := observability.ReportExecutionStart(e.metricsClient, task.Data.Attributes.Client, fqn, task.Data.ID, logger)
 	output, err = action.Run(ctx, task, preparedTask.Credential)
-	observability.ReportExecutionCompleted(e.config.MetricsClient, task.Data.Attributes.Client, fqn, task.Data.ID, startTime, err, logger, executionDetails)
+	observability.ReportExecutionCompleted(e.metricsClient, task.Data.Attributes.Client, fqn, task.Data.ID, startTime, err, logger, executionDetails)
 
 	if err != nil {
 		return nil, util.DefaultActionError(err)

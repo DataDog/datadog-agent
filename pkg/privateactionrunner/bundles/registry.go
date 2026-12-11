@@ -10,16 +10,8 @@ package privatebundles
 import (
 	"fmt"
 
-	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
-	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
-	eventplatform "github.com/DataDog/datadog-agent/comp/forwarder/eventplatform/def"
-	helmactions "github.com/DataDog/datadog-agent/comp/kubeactions/helmactions/def"
-	kubeactions "github.com/DataDog/datadog-agent/comp/kubeactions/kubeactions/def"
-	traceroute "github.com/DataDog/datadog-agent/comp/networkpath/traceroute/def"
-	pcapuploader "github.com/DataDog/datadog-agent/comp/networkpcap/uploader/def"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/actions"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
-	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/rcclient"
 	com_datadoghq_authoredscripts "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles/authoredscripts"
 	com_datadoghq_gitlab_branches "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles/gitlab/branches"
 	com_datadoghq_gitlab_commits "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles/gitlab/commits"
@@ -65,7 +57,6 @@ import (
 	com_datadoghq_remoteaction_rshell "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles/remoteaction/rshell"
 	com_datadoghq_script "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles/script"
 	com_datadoghq_temporal "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles/temporal"
-	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/encryptioncontext"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 )
 
@@ -77,11 +68,9 @@ type Registry struct {
 	Bundles map[string]types.Bundle
 }
 
-// ka is accepted for signature parity with the kubeapiserver build; the
-// kubeactions bundle is only available inside the cluster agent, so it is not
-// registered here.
-func NewRegistry(configuration *config.Config, rcClient rcclient.Client, traceroute traceroute.Component, eventPlatform eventplatform.Component, pcapUploader pcapuploader.Component, hostname hostnameinterface.Component, ipcClient ipc.HTTPClient, encryptionStore *encryptioncontext.Store, _ helmactions.Component, _ kubeactions.Component) (*Registry, error) {
-	authoredScripts, err := com_datadoghq_authoredscripts.NewAuthoredScripts(rcClient, configuration.AgentHTTPClient)
+// NewRegistry constructs the action bundles supported by this build.
+func NewRegistry(configuration config.Config, deps RegistryDeps) (*Registry, error) {
+	authoredScripts, err := com_datadoghq_authoredscripts.NewAuthoredScripts(deps.RCClient, deps.HTTPClient)
 	if err != nil {
 		return nil, fmt.Errorf("could not create authored-script bundle: %w", err)
 	}
@@ -109,7 +98,7 @@ func NewRegistry(configuration *config.Config, rcClient rcclient.Client, tracero
 			"com.datadoghq.gitlab.repositoryfiles":            com_datadoghq_gitlab_repository_files.NewGitlabRepositoryFiles(),
 			"com.datadoghq.gitlab.tags":                       com_datadoghq_gitlab_tags.NewGitlabTags(),
 			"com.datadoghq.gitlab.users":                      com_datadoghq_gitlab_users.NewGitlabUsers(),
-			"com.datadoghq.http":                              com_datadoghq_http.NewHttpBundle(configuration, encryptionStore),
+			"com.datadoghq.http":                              com_datadoghq_http.NewHttpBundle(configuration, deps.EncryptionStore),
 			"com.datadoghq.jenkins":                           com_datadoghq_jenkins.NewJenkins(configuration),
 			"com.datadoghq.kubernetes.admissionregistration":  com_datadoghq_kubernetes_admissionregistration.NewKubernetesAdmissionregistration(),
 			"com.datadoghq.kubernetes.apiextensions":          com_datadoghq_kubernetes_apiextensions.NewKubernetesApiExtensions(),
@@ -117,7 +106,7 @@ func NewRegistry(configuration *config.Config, rcClient rcclient.Client, tracero
 			"com.datadoghq.kubernetes.autoscaling":            com_datadoghq_kubernetes_autoscaling.NewKubernetesAutoscaling(),
 			"com.datadoghq.kubernetes.batch":                  com_datadoghq_kubernetes_batch.NewKubernetesBatch(),
 			"com.datadoghq.kubernetes.core":                   com_datadoghq_kubernetes_core.NewKubernetesCore(),
-			"com.datadoghq.kubernetes.customresources":        com_datadoghq_kubernetes_customresources.NewKubernetesCustomResources(configuration.KubernetesAllowedCustomResources),
+			"com.datadoghq.kubernetes.customresources":        com_datadoghq_kubernetes_customresources.NewKubernetesCustomResources(configuration.KubernetesAllowedCustomResources()),
 			"com.datadoghq.kubernetes.discovery":              com_datadoghq_kubernetes_discovery.NewKubernetesDiscovery(),
 			"com.datadoghq.kubernetes.networking":             com_datadoghq_kubernetes_networking.NewKubernetesNetworking(),
 			"com.datadoghq.kubernetes.rbac":                   com_datadoghq_kubernetes_rbac.NewKubernetesRbac(),
@@ -125,12 +114,12 @@ func NewRegistry(configuration *config.Config, rcClient rcclient.Client, tracero
 
 			"com.datadoghq.mongodb":                              com_datadoghq_mongodb.NewMongoDB(),
 			"com.datadoghq.remoteaction":                         com_datadoghq_remoteaction.NewRemoteAction(configuration),
-			"com.datadoghq.remoteaction.datadogagent":            com_datadoghq_remoteaction_datadogagent.NewAgent(ipcClient),
-			"com.datadoghq.remoteaction.internal":                com_datadoghq_remoteaction_internal.NewInternal(encryptionStore),
-			"com.datadoghq.remoteaction.networkconfigmanagement": com_datadoghq_remoteaction_networkconfigmanagement.NewNetworkConfigManagement(ipcClient),
-			"com.datadoghq.remoteaction.networkdevices":          com_datadoghq_remoteaction_networkdevices.NewNetworkDevices(encryptionStore, ipcClient),
-			"com.datadoghq.remoteaction.networks":                com_datadoghq_remoteaction_networks.NewNetworks(traceroute, eventPlatform),
-			"com.datadoghq.remoteaction.pcap":                    com_datadoghq_remoteaction_pcap.NewPcap(pcapUploader, hostname),
+			"com.datadoghq.remoteaction.datadogagent":            com_datadoghq_remoteaction_datadogagent.NewAgent(deps.IPCClient),
+			"com.datadoghq.remoteaction.internal":                com_datadoghq_remoteaction_internal.NewInternal(deps.EncryptionStore),
+			"com.datadoghq.remoteaction.networkconfigmanagement": com_datadoghq_remoteaction_networkconfigmanagement.NewNetworkConfigManagement(deps.IPCClient),
+			"com.datadoghq.remoteaction.networkdevices":          com_datadoghq_remoteaction_networkdevices.NewNetworkDevices(deps.EncryptionStore, deps.IPCClient),
+			"com.datadoghq.remoteaction.networks":                com_datadoghq_remoteaction_networks.NewNetworks(deps.Traceroute, deps.EventPlatform),
+			"com.datadoghq.remoteaction.pcap":                    com_datadoghq_remoteaction_pcap.NewPcap(deps.PcapUploader, deps.Hostname),
 			"com.datadoghq.remoteaction.rshell":                  com_datadoghq_remoteaction_rshell.NewRshellBundle(configuration),
 			"com.datadoghq.script":                               com_datadoghq_script.NewScript(),
 			"com.datadoghq.temporal":                             com_datadoghq_temporal.NewTemporal(),

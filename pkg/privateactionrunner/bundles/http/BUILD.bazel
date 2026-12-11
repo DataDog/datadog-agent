@@ -36,7 +36,9 @@ dd_agent_go_test(
     embed = [":http"],
     deps = [
         "//pkg/config/mock",
+        "//pkg/privateactionrunner",
         "//pkg/privateactionrunner/adapters/config",
+        "//pkg/privateactionrunner/adapters/config/mock",
         "//pkg/privateactionrunner/bundle-support/httpclient",
         "//pkg/privateactionrunner/credentials/resolver",
         "//pkg/privateactionrunner/libs/encryptioncontext",

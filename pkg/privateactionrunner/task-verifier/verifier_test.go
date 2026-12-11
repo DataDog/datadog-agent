@@ -10,16 +10,14 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
-	"testing"
-	"time"
-
-	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
+	"testing"
+	"time"
 
 	privateactionspb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/privateactions"
 )
@@ -65,7 +63,8 @@ func TestSignedEnvelopeVerifierAttachesAuthenticatedPublicKey(t *testing.T) {
 		keysManager: &staticKeysManager{keys: map[string]types.DecodedKey{
 			"key-id": &types.ED25519Key{KeyType: types.KeyTypeED25519, Key: public},
 		}, proof: directorProof},
-		config: &config.Config{OrgId: 42, RunnerId: "runner-id"},
+		orgID:    42,
+		runnerID: "runner-id",
 	}
 
 	got, err := verifier.UnwrapTask(task)
@@ -122,7 +121,7 @@ func TestTaskVerifierRejectsUnsignedTask(t *testing.T) {
 	task := &types.Task{}
 	task.Data.Attributes = &types.Attributes{}
 
-	_, err := NewTaskVerifier(nil, &config.Config{}).UnwrapTask(task)
+	_, err := NewTaskVerifier(nil, 0, "").UnwrapTask(task)
 
 	require.ErrorContains(t, err, "task is missing signed envelope")
 }
@@ -150,7 +149,8 @@ func TestTaskVerifierRejectsSignedTaskWithoutConnectionInfo(t *testing.T) {
 		keysManager: &staticKeysManager{keys: map[string]types.DecodedKey{
 			"key-id": &types.ED25519Key{KeyType: types.KeyTypeED25519, Key: public},
 		}},
-		config: &config.Config{OrgId: 42, RunnerId: "runner-id"},
+		orgID:    42,
+		runnerID: "runner-id",
 	}
 
 	got, err := verifier.UnwrapTask(task)
@@ -175,7 +175,8 @@ func TestSignedEnvelopeVerifierEnforcesEnvelopeExpiration(t *testing.T) {
 		keysManager: &staticKeysManager{keys: map[string]types.DecodedKey{
 			"key-id": &types.ED25519Key{KeyType: types.KeyTypeED25519, Key: public},
 		}},
-		config: &config.Config{OrgId: 42, RunnerId: "runner-id"},
+		orgID:    42,
+		runnerID: "runner-id",
 	}
 	newTask := func(envelopeExpiration time.Time) *types.Task {
 		task := &types.Task{}

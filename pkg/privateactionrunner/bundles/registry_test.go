@@ -16,6 +16,7 @@ import (
 
 	rcmock "github.com/DataDog/datadog-agent/pkg/config/remote/client/mock"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
+	parconfigmock "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 )
@@ -86,7 +87,7 @@ func TestRegistryGetBundle(t *testing.T) {
 
 func TestNewRegistryWiresAuthoredScriptCatalog(t *testing.T) {
 	rcClient := rcmock.New()
-	registry, err := NewRegistry(&config.Config{AgentHTTPClient: http.DefaultClient}, rcClient, nil, nil, nil, nil, nil, nil, nil, nil)
+	registry, err := NewRegistry(config.New(parconfigmock.New(nil)), RegistryDeps{HTTPClient: http.DefaultClient, RCClient: rcClient})
 	require.NoError(t, err)
 	require.Positive(t, rcClient.Subscribers(state.ProductUpdaterCatalogDD))
 
