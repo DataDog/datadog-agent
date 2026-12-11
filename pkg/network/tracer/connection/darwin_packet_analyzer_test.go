@@ -254,7 +254,8 @@ func TestDarwinPacketAnalyzerTLSAlert(t *testing.T) {
 	// fatal handshake_failure, so only the record length keeps it from being read as one.
 	encryptedAlert := append([]byte{tlsAlertRecord, 0x03, 0x03, 0x00, 0x1a, tlsAlertLevelFatal, 40}, make([]byte, 0x1a-2)...)
 	tls12ServerHello := testDarwinServerHelloWithExtensions()
-	tls13HelloRetryRequest := testDarwinServerHello()
+	// The analyzer reads the version from a HelloRetryRequest as from a ServerHello
+	tls13ServerHello := testDarwinServerHello()
 	concat := func(records ...[]byte) []byte {
 		var out []byte
 		for _, record := range records {
@@ -273,8 +274,8 @@ func TestDarwinPacketAnalyzerTLSAlert(t *testing.T) {
 		{"TLS12-Client-Certificate-Rejected", concat(testDarwinClientHello(), changeCipherSpec), concat(tls12ServerHello, otherHandshake, fatal(42)), 42},
 		{"TLS12-After-Server-ChangeCipherSpec", testDarwinClientHello(), concat(tls12ServerHello, changeCipherSpec, fatal(40)), 0},
 		{"TLS12-Client-Alert-After-Its-ChangeCipherSpec", concat(testDarwinClientHello(), changeCipherSpec, fatal(40)), tls12ServerHello, 0},
-		{"TLS13-After-HelloRetryRequest", concat(testDarwinClientHello(), changeCipherSpec, testDarwinClientHello()), concat(tls13HelloRetryRequest, changeCipherSpec, fatal(120)), 120},
-		{"After-Application-Data", testDarwinClientHello(), concat(tls13HelloRetryRequest, applicationData, fatal(40)), 0},
+		{"TLS13-After-HelloRetryRequest", concat(testDarwinClientHello(), changeCipherSpec, testDarwinClientHello()), concat(tls13ServerHello, changeCipherSpec, fatal(120)), 120},
+		{"After-Application-Data", testDarwinClientHello(), concat(tls13ServerHello, applicationData, fatal(40)), 0},
 		{"Encrypted-Alert", testDarwinClientHello(), concat(tls12ServerHello, encryptedAlert), 0},
 		{"Warning-Alert", testDarwinClientHello(), concat(tls12ServerHello, alert(1, 40)), 0},
 		{"Close-Notify", testDarwinClientHello(), concat(tls12ServerHello, fatal(0)), 0},
