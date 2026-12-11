@@ -1,0 +1,11 @@
+---
+security:
+  - |
+    When the Datadog Distribution of OpenTelemetry (DDOT) Collector runs
+    alongside the Agent, the Agent flare no longer includes every environment
+    variable of the collector in ``otel/otel-flare/environment.json`` and
+    ``otel/otel-response.json``. It keeps the same variables as
+    ``otel-agent flare``: those bound to a non-sensitive Datadog configuration
+    setting, and a few that change how the collector runs, such as proxy and
+    Go runtime settings. Other variables could hold secrets that the flare
+    scrubber does not recognize, so they are left out.

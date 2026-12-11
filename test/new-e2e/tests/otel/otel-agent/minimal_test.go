@@ -8,6 +8,7 @@ package otelagent
 
 import (
 	_ "embed"
+	"fmt"
 	"testing"
 	"time"
 
@@ -43,8 +44,17 @@ var minimalFullConfigDatadogExtension string
 //go:embed testdata/sources.json
 var sources string
 
+// Environment variables of the otel-agent container that TestOTelFlareEnvironment looks for in the core Agent flare
+const (
+	// DD_APM_FEATURES is bound to a setting of the Datadog configuration: the flare keeps it
+	flareKeptEnvValue = "disable_operation_and_resource_name_logic_v2"
+	// E2E_FLARE_SESSION_COOKIE has a name the flare doesn't know, and a value no scrubber recognizes: only the filter of
+	// the environment keeps it out of the flare
+	flareDroppedEnvValue = "e2e-cookie-4b9d2f7a"
+)
+
 func TestOTelAgentMinimal(t *testing.T) {
-	values := `
+	values := fmt.Sprintf(`
 datadog:
   otelCollector:
     useStandaloneImage: false
@@ -56,8 +66,10 @@ agents:
     otelAgent:
       env:
         - name: DD_APM_FEATURES
-          value: 'disable_operation_and_resource_name_logic_v2'
-`
+          value: '%s'
+        - name: E2E_FLARE_SESSION_COOKIE
+          value: '%s'
+`, flareKeptEnvValue, flareDroppedEnvValue)
 	t.Parallel()
 	e2e.Run(t, &minimalTestSuite{},
 		e2e.WithProvisioner(provkindvm.Provisioner(
@@ -114,6 +126,13 @@ func (s *minimalTestSuite) TestOTelAgentInstalled() {
 
 func (s *minimalTestSuite) TestOTelFlareExtensionResponse() {
 	utils.TestOTelFlareExtensionResponse(s, minimalProvidedConfig, minimalFullConfig, sources)
+}
+
+func (s *minimalTestSuite) TestOTelFlareEnvironment() {
+	utils.TestOTelFlareEnvironment(s, utils.FlareEnvironmentCheck{
+		Kept:    []string{"DD_APM_FEATURES"},
+		Dropped: map[string]string{"E2E_FLARE_SESSION_COOKIE": flareDroppedEnvValue},
+	})
 }
 
 func (s *minimalTestSuite) TestOTelFlareFiles() {

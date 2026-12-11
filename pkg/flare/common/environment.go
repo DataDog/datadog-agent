@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-package flare
+package common
 
 import (
 	"strings"
@@ -13,7 +13,7 @@ import (
 
 // extraEnvVars are the environment variables that change how the collector runs or reaches Datadog
 // without being bound to a setting of the Datadog configuration. They are kept by their whole name,
-// whatever the rules of filterEnvironment say about a part of it, and their values are scrubbed like
+// whatever the rules of FilterEnvironment say about a part of it, and their values are scrubbed like
 // any other.
 var extraEnvVars = []string{
 	// Proxy settings. The Agent reads DD_PROXY_* outside the schema, and the core Agent flare lists
@@ -52,11 +52,13 @@ var extraEnvVars = []string{
 	"HOSTNAME",
 }
 
-// filterEnvironment keeps the environment variables that are safe to put in a flare, like the core
-// Agent flare does: the ones bound to a setting of the Datadog configuration, except the ones bound
-// to sensitive settings, and extraEnvVars. Any other variable could hold a secret that no scrubber
-// recognizes, so it is dropped instead of scrubbed.
-func filterEnvironment(env map[string]string, cfg pkgconfigmodel.Reader) map[string]string {
+// FilterEnvironment keeps the environment variables of the OTel collector that are safe to put in a
+// flare: the ones bound to a setting of the Datadog configuration, except the ones bound to
+// sensitive settings, and extraEnvVars. Any other variable could hold a secret that no scrubber
+// recognizes, so it is dropped instead of scrubbed. Unlike GetEnvVars, which lists the variables of
+// the core Agent for envvars.log, it drops the variables bound to sensitive settings.
+// Both the core Agent flare (otel/otel-flare/environment.json) and `otel-agent flare` use it.
+func FilterEnvironment(env map[string]string, cfg pkgconfigmodel.Reader) map[string]string {
 	allowed := map[string]struct{}{}
 	for _, name := range cfg.FilterSensitiveEnvVars(cfg.GetEnvVars()) {
 		allowed[strings.ToUpper(name)] = struct{}{}
