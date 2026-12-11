@@ -33,6 +33,7 @@ package_metadata(
 )
 
 # Warning: starting from 5.5.2, the license switches to BSD-0
+# Copyright (C) The XZ Utils authors and contributors
 license(
     name = "license",
     kind = "@package_metadata//licenses/spdx:0BSD",

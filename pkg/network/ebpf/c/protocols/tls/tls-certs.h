@@ -52,29 +52,47 @@ static __always_inline void SSL_report_cert(conn_stats_ts_t *stats) {
 }
 
 
+// Records a DER certificate seen during the handshake of ssl_ctx. The leaf (first non-CA
+// certificate) starts the handshake state; the first CA certificate after it is the issuing CA,
+// whose algorithms are stored with the leaf. Callable from any probe that sees certificate DER.
 static __always_inline void SSL_add_cert(void *ssl_ctx, data_t data) {
-    cert_t cert = {0};
-    if (parse_cert(data, &cert)) {
+    __u32 zero = 0;
+    ssl_cert_scratch_t *scratch = bpf_map_lookup_elem(&ssl_cert_scratch, &zero);
+    if (!scratch) {
+        return;
+    }
+
+    cert_t *cert = &scratch->cert;
+    bpf_memset(cert, 0, sizeof(*cert));
+    if (parse_cert(data, cert)) {
         log_debug("SSL_add_cert failed to parse the cert");
         return;
     }
 
+    if (!cert->is_ca) {
+        ssl_handshake_state_t *state = &scratch->state;
+        bpf_memset(state, 0, sizeof(*state));
 
-    if (!cert.is_ca) {
-        ssl_handshake_state_t state = {0};
+        state->cert_id = cert->cert_id;
 
-        __u64 timestamp = bpf_ktime_get_ns();
+        state->cert_item.timestamp = bpf_ktime_get_ns();
+        state->cert_item.serial = cert->serial;
+        state->cert_item.domain = cert->domain;
+        state->cert_item.validity = cert->validity;
+        state->cert_item.algs = cert->algs;
 
-        state.cert_id = cert.cert_id;
-
-        state.cert_item.timestamp = timestamp;
-        state.cert_item.serial = cert.serial;
-        state.cert_item.domain = cert.domain;
-        state.cert_item.validity = cert.validity;
-
-        bpf_map_update_with_telemetry(ssl_cert_info, &cert.cert_id, &state.cert_item, BPF_ANY);
-        bpf_map_update_with_telemetry(ssl_handshake_state, &ssl_ctx, &state, BPF_ANY);
+        bpf_map_update_with_telemetry(ssl_cert_info, &state->cert_id, &state->cert_item, BPF_ANY);
+        bpf_map_update_with_telemetry(ssl_handshake_state, &ssl_ctx, state, BPF_ANY);
+        return;
     }
+
+    ssl_handshake_state_t *state = bpf_map_lookup_elem(&ssl_handshake_state, &ssl_ctx);
+    // no leaf yet, or the issuing CA was already recorded
+    if (!state || !state->cert_id || state->cert_item.ca_algs.key_algorithm.len) {
+        return;
+    }
+    state->cert_item.ca_algs = cert->algs;
+    bpf_map_update_with_telemetry(ssl_cert_info, &state->cert_id, &state->cert_item, BPF_ANY);
 }
 
 SEC("uprobe/i2d_X509")

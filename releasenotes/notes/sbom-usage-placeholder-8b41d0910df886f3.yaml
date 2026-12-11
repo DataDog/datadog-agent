@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    With runtime usage enrichment (``sbom.enrichment.usage.enabled``), the
+    packages of host and container image SBOMs could read ``RunningAsRoot``
+    as true after a process the probe could not resolve opened one of their
+    code files: such a process stands as a placeholder with zero
+    credentials. Usage now counts for the processes the probe resolves alone.
