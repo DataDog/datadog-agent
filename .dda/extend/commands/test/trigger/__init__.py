@@ -402,8 +402,7 @@ def _report(
     started, so the numbers don't have to be parsed out of command lines.
     """
     try:
-        if not app.telemetry.enabled:
-            return
+        # The writer itself does nothing when telemetry is disabled.
         started = [j for j in trigger.started if j.state == "played"] if trigger else []
         app.telemetry.log.write(
             {
