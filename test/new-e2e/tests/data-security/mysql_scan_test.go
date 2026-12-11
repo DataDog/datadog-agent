@@ -17,7 +17,7 @@ import (
 
 // mysqlEngineEnabled gates every test of the suite in SetupSuite. Flip it together
 // with engine-mysql in the datasecurity check's _FEATURES.
-const mysqlEngineEnabled = false
+const mysqlEngineEnabled = true
 
 type mysqlScanSuite struct {
 	e2e.BaseSuite[scanEnv]

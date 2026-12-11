@@ -7,7 +7,7 @@ rust-version.workspace = true
 build = "build.rs"
 
 [features]
-default = ["engine-postgres"]
+default = ["engine-mysql", "engine-postgres"]
 # Each backend engine is gated behind its own feature so the set of compiled
 # engines is explicit. Add new engines as `engine-<name>` here.
 engine-postgres = [
