@@ -54,10 +54,11 @@ type Config struct {
 	MaxTrackedTunnels   int           // default 65536
 	MaxTrackedStreams   int           // default 16384
 	MaxTrackedL7Records int           // default 65536
-	MaxPendingHandles   int           // default 1024
-	MaxPendingPerHandle int           // default 4
+	MaxPendingHandles   int           // default 1024: handles holding unbound events awaiting their tuple
+	MaxPendingPerHandle int           // default 32: unbound events buffered per handle (oldest dropped first)
+	MaxPendingBytes     int           // default 4 MiB: unbound payload bytes buffered across all handles
 	MaxStreamBufBytes   int           // default 256 KiB
-	IdleStreamTTL       time.Duration // default 5m
+	IdleStreamTTL       time.Duration // default 5m, against the bpf_ktime_get_ns clock and the newest event seen
 	EnableInnerL7       bool          // default true: inspect HTTP/1.1 & HTTP/2 inside Envoy HBONE DATA frames
 }
 
@@ -75,7 +76,10 @@ func (c *Config) setDefaults() {
 		c.MaxPendingHandles = 1024
 	}
 	if c.MaxPendingPerHandle <= 0 {
-		c.MaxPendingPerHandle = 4
+		c.MaxPendingPerHandle = 32
+	}
+	if c.MaxPendingBytes <= 0 {
+		c.MaxPendingBytes = 4 * 1024 * 1024
 	}
 	if c.MaxStreamBufBytes <= 0 {
 		c.MaxStreamBufBytes = 256 * 1024
@@ -151,31 +155,44 @@ type DrainResult struct {
 
 // Stats tracks decoder throughput, health, and memory-cap telemetry.
 type Stats struct {
-	EventsReceived        uint64 `json:"events_received"`
-	BytesProcessed        uint64 `json:"bytes_processed"`
-	BindEvents            uint64 `json:"bind_events"`
-	PreBindBuffered       uint64 `json:"pre_bind_buffered"`
-	PreBindReplayed       uint64 `json:"pre_bind_replayed"`
-	PreBindEvicted        uint64 `json:"pre_bind_evicted"`
-	UnboundDropped        uint64 `json:"unbound_dropped"`
-	CloseEvents           uint64 `json:"close_events"`
-	H2Frames              uint64 `json:"h2_frames"`
-	H2HeadersFrames       uint64 `json:"h2_headers_frames"`
-	H2Resyncs             uint64 `json:"h2_resyncs"`
-	H2HPACKResets         uint64 `json:"h2_hpack_resets"`
-	H2StreamAbandons      uint64 `json:"h2_stream_abandons"`
-	TunnelOpens           uint64 `json:"tunnel_opens"`
-	TunnelCloses          uint64 `json:"tunnel_closes"`
-	TunnelEvictions       uint64 `json:"tunnel_evictions"`
-	StreamEvictions       uint64 `json:"stream_evictions"`
-	L7RecordsDecoded      uint64 `json:"l7_records_decoded"`
-	L7RecordsEvicted      uint64 `json:"l7_records_evicted"`
-	InnerL7Decoded        uint64 `json:"inner_l7_decoded"`
-	HTTP1ResponsesMatched uint64 `json:"http1_responses_matched"`
-	WaypointL4Pairs       uint64 `json:"waypoint_l4_pairs"`
-	WaypointL7Pairs       uint64 `json:"waypoint_l7_pairs"`
-	OpaqueTCPBypassed     uint64 `json:"opaque_tcp_bypassed"`
-	ActiveStreams         int    `json:"active_streams"`
-	ActiveTunnels         int    `json:"active_tunnels"`
-	PendingBindHandles    int    `json:"pending_bind_handles"`
+	EventsReceived             uint64 `json:"events_received"`
+	BytesProcessed             uint64 `json:"bytes_processed"`
+	BindEvents                 uint64 `json:"bind_events"`
+	PreBindBuffered            uint64 `json:"pre_bind_buffered"` // unbound data events buffered (any proxy, any direction)
+	PreBindReplayed            uint64 `json:"pre_bind_replayed"` // buffered events replayed once their handle was bound
+	PreBindEvicted             uint64 `json:"pre_bind_evicted"`  // handles whose buffered events were evicted unreplayed
+	PreBindOverflow            uint64 `json:"pre_bind_overflow"` // oldest buffered events dropped by the per-handle cap
+	PreBindLossReplays         uint64 `json:"pre_bind_loss_replays"`
+	PreBindShadowed            uint64 `json:"pre_bind_shadowed"`       // ztunnel events dropped by the cap whose HPACK inserts were kept
+	PreBindShadowAdopted       uint64 `json:"pre_bind_shadow_adopted"` // replays that resumed on the kept HPACK state (no loss)
+	UnboundDropped             uint64 `json:"unbound_dropped"`         // unbound events never decoded (overflow + eviction)
+	CloseEvents                uint64 `json:"close_events"`
+	H2Frames                   uint64 `json:"h2_frames"`
+	H2HeadersFrames            uint64 `json:"h2_headers_frames"`
+	H2Resyncs                  uint64 `json:"h2_resyncs"`
+	H2HPACKResets              uint64 `json:"h2_hpack_resets"`
+	H2HPACKDesyncs             uint64 `json:"h2_hpack_desyncs"`              // streams that entered HPACK desync mode
+	H2HPACKDesyncSkipped       uint64 `json:"h2_hpack_desync_skipped"`       // header blocks skipped while desynced (nothing in them resolved)
+	H2HPACKDesyncDecoded       uint64 `json:"h2_hpack_desync_decoded"`       // header blocks with dynamic-table references decoded from inserts tracked while desynced
+	H2HPACKDesyncPartial       uint64 `json:"h2_hpack_desync_partial"`       // blocks emitted while desynced with fields of unknown entries left out
+	H2HPACKNamesLearned        uint64 `json:"h2_hpack_names_learned"`        // unknown header names learned from a strict value shape (ztunnel desynced streams)
+	H2HPACKNameLearnConflicts  uint64 `json:"h2_hpack_name_learn_conflicts"` // learned names dropped because a later value had another shape
+	H2HPACKResyncs             uint64 `json:"h2_hpack_resyncs"`              // desynced streams back on a normal decoder (table cleared, or fully re-learned from tracked inserts)
+	H2StreamsRecreatedDesynced uint64 `json:"h2_streams_recreated_desynced"` // evicted live connections whose stream restarted desynced
+	H2StreamAbandons           uint64 `json:"h2_stream_abandons"`
+	TunnelOpens                uint64 `json:"tunnel_opens"`
+	TunnelsWithoutAuthority    uint64 `json:"tunnels_without_authority"` // CONNECTs not opened because :authority was missing (e.g. left out while desynced)
+	TunnelCloses               uint64 `json:"tunnel_closes"`
+	TunnelEvictions            uint64 `json:"tunnel_evictions"`
+	StreamEvictions            uint64 `json:"stream_evictions"`
+	L7RecordsDecoded           uint64 `json:"l7_records_decoded"`
+	L7RecordsEvicted           uint64 `json:"l7_records_evicted"`
+	InnerL7Decoded             uint64 `json:"inner_l7_decoded"`
+	HTTP1ResponsesMatched      uint64 `json:"http1_responses_matched"`
+	WaypointL4Pairs            uint64 `json:"waypoint_l4_pairs"`
+	WaypointL7Pairs            uint64 `json:"waypoint_l7_pairs"`
+	OpaqueTCPBypassed          uint64 `json:"opaque_tcp_bypassed"`
+	ActiveStreams              int    `json:"active_streams"`
+	ActiveTunnels              int    `json:"active_tunnels"`
+	PendingBindHandles         int    `json:"pending_bind_handles"`
 }

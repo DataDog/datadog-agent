@@ -9,8 +9,8 @@ package tracer
 
 import (
 	"fmt"
-	"time"
 
+	ddebpf "github.com/DataDog/datadog-agent/pkg/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/network"
 	"github.com/DataDog/datadog-agent/pkg/network/config"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/mesh"
@@ -88,7 +88,14 @@ func (m *meshStitcher) Drain() meshdecoder.DrainResult {
 	if m == nil {
 		return meshdecoder.DrainResult{}
 	}
-	return m.dec.Drain(uint64(time.Now().UnixNano()))
+	// Event timestamps come from bpf_ktime_get_ns, so idle-stream eviction needs the same
+	// CLOCK_MONOTONIC clock. Wall time here evicted every live stream on each Drain, dropping
+	// pooled HBONE connections' HPACK state mid-connection. On error, skip idle eviction (0).
+	var nowNs uint64
+	if now, err := ddebpf.NowNanoseconds(); err == nil && now > 0 {
+		nowNs = uint64(now)
+	}
+	return m.dec.Drain(nowNs)
 }
 
 // DrainInto drains decoded HBONE tunnels and Envoy L7 records into conns for the current check cycle.
