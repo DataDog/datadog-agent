@@ -106,6 +106,16 @@ func newConfig(deps dependencies) (*cfg, error) {
 			if err := pkgconfigsetup.Merge(deps.Params.securityAgentConfigFilePaths, config); err != nil {
 				return &cfg{Config: config}, err
 			}
+			// The core Agent only applies the fleet policy for datadog.yaml, which it streams.
+			fleetPoliciesDir := deps.Params.FleetPoliciesDirPath
+			if fleetPoliciesDir == "" {
+				fleetPoliciesDir = config.GetString("fleet_policies_dir")
+			}
+			if fleetPoliciesDir != "" {
+				if err := config.MergeFleetPolicy(filepath.Join(fleetPoliciesDir, "security-agent.yaml")); err != nil {
+					return &cfg{Config: config}, err
+				}
+			}
 			// The delegated-auth endpoint scan never ran on this path (LoadDatadog is
 			// skipped), so cover values from the merge.
 			pkgconfigsetup.ConfigureDelegatedAuthEndpoints(context.Background(), config, deps.DelegatedAuth)
