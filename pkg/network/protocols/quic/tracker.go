@@ -77,6 +77,8 @@ type Result struct {
 	// Finished is set when a datagram of a flow that finished a while ago was read, so the kernel may be copying its
 	// datagrams again.
 	Finished bool
+	// Dropped is set when a DTLS fragment was dropped because the tracker holds as many bytes as it may.
+	Dropped bool
 }
 
 // maxPacketsPerDatagram bounds the coalesced long-header packets read from one datagram. A GSO batch of a first flight

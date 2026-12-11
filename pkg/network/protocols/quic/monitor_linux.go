@@ -58,6 +58,7 @@ var (
 	datagramsRead  = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "datagrams", []string{}, "Counter measuring the QUIC datagrams copied to userspace")
 	datagramsLost  = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "datagrams_lost", []string{}, "Counter measuring the QUIC datagrams lost in the perf buffer")
 	handshakesRead = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "handshakes", []string{}, "Counter measuring the QUIC handshakes whose TLS tags were read")
+	dtlsDropped    = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "dtls_fragments_dropped", []string{}, "Counter measuring the DTLS hello fragments dropped because the reassembly buffers were full")
 	dtlsHandshakes = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "dtls_handshakes", []string{}, "Counter measuring the DTLS handshakes whose TLS tags were read")
 	flowsEvicted   = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "flows_evicted", []string{}, "Counter measuring the QUIC handshakes forgotten to make room for newer ones")
 	sharedMapsFull = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "shared_maps_full", []string{}, "Counter measuring the QUIC flows not tagged because they already hold their share of the connection maps")
@@ -335,6 +336,9 @@ func (m *Monitor) handle(sample []byte, now time.Time) {
 	}
 	if res.Evicted {
 		flowsEvicted.Inc()
+	}
+	if res.Dropped {
+		dtlsDropped.Inc()
 	}
 	if !res.Rejected && !res.Failed && !res.Started && !res.Done && !res.Finished {
 		return

@@ -118,7 +118,8 @@ static __always_inline void quic_copy_initials(struct __sk_buff *skb) {
     __u64 dtls_enabled = 0;
     LOAD_CONSTANT("quic_tags_enabled", quic_enabled);
     LOAD_CONSTANT("dtls_tags_enabled", dtls_enabled);
-    if (quic_enabled && is_quic_long_header(skb, skb_info.data_off, &initial, &dcid_len)) {
+    bool is_quic = quic_enabled && is_quic_long_header(skb, skb_info.data_off, &initial, &dcid_len);
+    if (is_quic) {
         initial = initial && payload_len >= QUIC_MIN_CLIENT_INITIAL && dcid_len >= QUIC_MIN_CLIENT_DCID;
     } else if (!dtls_enabled || !is_dtls_handshake(skb, skb_info.data_off, &initial)) {
         return;
@@ -133,14 +134,15 @@ static __always_inline void quic_copy_initials(struct __sk_buff *skb) {
     quic_flow_budget_t *budget = bpf_map_lookup_elem(&quic_flow_budget, &normalized);
     bool from_client = true;
     if (!budget) {
-        // Only a padded Initial or a ClientHello starts a flow, and not one that looks like a server's reply, which
-        // would spend a token on a flow whose first Initial was missed. A QUIC server pads its Initials too, and may
-        // use connection IDs as long as a client's, so userspace swaps the sides when the other side's Initial is the
-        // one that decrypts as the client's.
+        // Only a padded Initial or a ClientHello starts a flow. A QUIC Initial that looks like a server's reply is
+        // skipped, since it would spend a token on a flow whose first Initial was missed: a QUIC server pads its
+        // Initials too, and may use connection IDs as long as a client's, so userspace swaps the sides when the other
+        // side's Initial is the one that decrypts as the client's. A ClientHello is always the client's, and a DTLS
+        // client may send from a fixed port, as a WebRTC media server does.
         if (!initial) {
             return;
         }
-        if (!is_ephemeral_port(tup.sport) && is_ephemeral_port(tup.dport)) {
+        if (is_quic && !is_ephemeral_port(tup.sport) && is_ephemeral_port(tup.dport)) {
             return;
         }
         if (!quic_new_flow_allowed(now)) {

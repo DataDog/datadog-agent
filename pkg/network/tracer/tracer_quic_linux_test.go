@@ -201,6 +201,29 @@ func (s *TracerSuite) TestDTLSTLSTagsAfterSTUN() {
 	requireTagged(t, tr, f, dtlsAppData, c.Tags.GetDynamicTags())
 }
 
+// TestDTLSTLSTagsClientOnFixedPort checks that a DTLS flow is tagged when its client sends from a fixed port to a
+// server on an ephemeral one, as a WebRTC media server does when it answers as the DTLS client.
+func (s *TracerSuite) TestDTLSTLSTagsClientOnFixedPort() {
+	t := s.T()
+	tr := setupUDPTLSTagsTracer(t, false, true)
+	c := quic.DTLSCaptures[0]
+	f := replayUDPFrom(t, fixedPortConn(t), quic.DTLSCapture(t, c.Name))
+	requireTagged(t, tr, f, dtlsAppData, c.Tags.GetDynamicTags())
+}
+
+// fixedPortConn returns a UDP socket on a loopback port below the ephemeral range.
+func fixedPortConn(t *testing.T) *net.UDPConn {
+	for port := 7882; port < 7982; port++ {
+		c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
+		if err == nil {
+			t.Cleanup(func() { c.Close() })
+			return c
+		}
+	}
+	t.Fatal("no free UDP port in 7882-7981")
+	return nil
+}
+
 // TestDTLSTLSTagsIgnoreServerFirst checks that a flow whose first datagrams are a DTLS server's flight, without a
 // ClientHello, neither takes a budget entry nor gets tagged.
 func (s *TracerSuite) TestDTLSTLSTagsIgnoreServerFirst() {
@@ -340,10 +363,21 @@ func requireUntagged(t *testing.T, tr *Tracer, f udpFlow, nudge []byte) {
 
 // replayUDP sends datagrams over a new loopback UDP flow, each from the side that sent it.
 func replayUDP(t *testing.T, datagrams []quic.CapturedDatagram) udpFlow {
+	return replayUDPFrom(t, nil, datagrams)
+}
+
+// replayUDPFrom is replayUDP with the client's socket bound to the address of local, which it closes, or to an
+// ephemeral port when local is nil.
+func replayUDPFrom(t *testing.T, local *net.UDPConn, datagrams []quic.CapturedDatagram) udpFlow {
 	server, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	require.NoError(t, err)
 	t.Cleanup(func() { server.Close() })
-	client, err := net.DialUDP("udp4", nil, server.LocalAddr().(*net.UDPAddr))
+	var laddr *net.UDPAddr
+	if local != nil {
+		laddr = local.LocalAddr().(*net.UDPAddr)
+		require.NoError(t, local.Close())
+	}
+	client, err := net.DialUDP("udp4", laddr, server.LocalAddr().(*net.UDPAddr))
 	require.NoError(t, err)
 	t.Cleanup(func() { client.Close() })
 	require.NoError(t, server.SetDeadline(time.Now().Add(10*time.Second)))

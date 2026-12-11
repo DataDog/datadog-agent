@@ -96,24 +96,54 @@ func TestDTLS12FragmentsOutOfOrder(t *testing.T) {
 	assert.Equal(t, tls.OfferedDTLSVersion12, res.Tags.OfferedVersions)
 }
 
-// A ClientHello missing a fragment is never read, so the flow isn't tagged.
+// A ClientHello missing a fragment is never read. The flow is still tagged from the one resent with the cookie, unless
+// that one misses a fragment too.
 func TestDTLS12MissingFragment(t *testing.T) {
-	datagrams := DTLSCapture(t, "dtls12_fragmented")
-	var kept []CapturedDatagram
-	clientSeen := 0
-	for _, d := range datagrams {
-		if d.FromClient {
-			clientSeen++
-			// the middle fragment of each ClientHello
-			if clientSeen == 2 || clientSeen == 5 {
-				continue
+	for _, tt := range []struct {
+		name string
+		drop []int // which of the client's datagrams are lost
+		done bool
+	}{
+		{"first ClientHello", []int{2}, true},
+		{"both ClientHellos", []int{2, 5}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var kept []CapturedDatagram
+			clientSeen := 0
+			for _, d := range DTLSCapture(t, "dtls12_fragmented") {
+				if d.FromClient {
+					clientSeen++
+					if slices.Contains(tt.drop, clientSeen) {
+						continue
+					}
+				}
+				kept = append(kept, d)
 			}
-		}
-		kept = append(kept, d)
+			res, starts := feedDTLS(t, kept, 1)
+			assert.Equal(t, tt.done, res.Done)
+			if tt.done {
+				assert.Equal(t, 1, starts)
+				assert.Equal(t, dtls12Tags, res.Tags)
+			} else {
+				assert.Zero(t, starts)
+			}
+		})
 	}
-	res, starts := feedDTLS(t, kept, 1)
-	assert.False(t, res.Done)
-	assert.Zero(t, starts)
+}
+
+// A DTLS 1.3 ClientHello may carry a legacy cookie; its offered versions still come from supported_versions, not the
+// legacy version.
+func TestDTLS13LegacyCookie(t *testing.T) {
+	ch, _ := handshakeInitials(t, []gotls.CurveID{gotls.X25519}, nil)
+	body := toDTLS13Hello(t, handshakeClientHello, ch[4:4+int(uint24(ch[1:]))])
+	cookieAt := 35 + int(body[34])
+	require.Zero(t, body[cookieAt])
+	cookie := []byte{1, 2, 3, 4, 5, 6, 7, 8}
+	body = slices.Concat(body[:cookieAt], []byte{byte(len(cookie))}, cookie, body[cookieAt+1:])
+	tr := NewDTLSTracker[int](4, time.Minute)
+	res := tr.Datagram(1, false, dtlsFragment(handshakeClientHello, len(body), 0, body), time.Now())
+	require.True(t, res.Started)
+	assert.Equal(t, tls.OfferedDTLSVersion13, res.Tags.OfferedVersions)
 }
 
 func TestDTLS13(t *testing.T) {
@@ -191,21 +221,6 @@ func TestDTLSFinished(t *testing.T) {
 	assert.True(t, tr.Datagram(1, false, client[0], now.Add(time.Hour)).Started)
 }
 
-func TestDTLSEvictsOldest(t *testing.T) {
-	tr := NewDTLSTracker[int](2, time.Minute)
-	now := time.Now()
-	// fragments that start flows without finishing a hello
-	d := dtlsFragment(handshakeClientHello, 200, 0, make([]byte, 100))
-	assert.False(t, tr.Datagram(1, false, d, now).Evicted)
-	assert.False(t, tr.Datagram(2, false, d, now.Add(time.Millisecond)).Evicted)
-	assert.True(t, tr.Datagram(3, false, d, now.Add(2*time.Millisecond)).Evicted)
-	assert.Equal(t, 2, tr.Len())
-	_, ok := tr.flows[1]
-	assert.False(t, ok)
-	tr.Expire(now.Add(2 * time.Minute))
-	assert.Zero(t, tr.Len())
-}
-
 // dtlsFragment builds a datagram holding one epoch 0 record with one handshake fragment.
 func dtlsFragment(typ uint8, length, offset int, frag []byte) []byte {
 	d := []byte{dtlsHandshake, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 0}
@@ -248,15 +263,23 @@ func TestDTLS10(t *testing.T) {
 	}, res.Tags)
 }
 
-// A datagram packed with fragments of many messages holds at most two messages' worth, and only as far as their
-// fragments reach.
+// bitsetBytes is what a fragmented message of length bytes is charged for tracking which bytes arrived.
+func bitsetBytes(length int) int {
+	return (length + 63) / 64 * 8
+}
+
+// A message's fragments are charged for their own bytes, not the declared length or the gaps between them, and a
+// side starting more messages than a handshake has fails the flow.
 func TestDTLSFragmentsBounded(t *testing.T) {
 	tr := NewDTLSTracker[int](4, time.Minute)
 	now := time.Now()
 
-	// a hello's first fragment holds only its own bytes, not the declared length
-	tr.Datagram(1, false, dtlsFragment(handshakeClientHello, maxDTLSMessage, 0, make([]byte, 100)), now)
-	assert.Equal(t, 100, tr.held)
+	tr.Datagram(1, false, dtlsFragment(handshakeClientHello, maxDTLSMessage, maxDTLSMessage-100, make([]byte, 100)), now)
+	want := 100 + bitsetBytes(maxDTLSMessage)
+	assert.Equal(t, want, tr.held)
+	// a copy adds nothing
+	tr.Datagram(1, false, dtlsFragment(handshakeClientHello, maxDTLSMessage, maxDTLSMessage-100, make([]byte, 100)), now)
+	assert.Equal(t, want, tr.held)
 
 	// fragments whose message_seq no hello has are ignored
 	var d []byte
@@ -264,32 +287,65 @@ func TestDTLSFragmentsBounded(t *testing.T) {
 		d = append(d, dtlsFragmentSeq(handshakeClientHello, seq, maxDTLSMessage, maxDTLSMessage-10, make([]byte, 10))...)
 	}
 	assert.Equal(t, Result{}, tr.Datagram(1, false, d, now))
-	assert.Equal(t, 100, tr.held)
+	assert.Equal(t, want, tr.held)
 
 	// a second message on the same side is held, a third fails the flow and releases its bytes
 	assert.False(t, tr.Datagram(1, false, dtlsFragmentSeq(handshakeClientHello, 1, 500, 0, make([]byte, 10)), now).Failed)
-	assert.Equal(t, 110, tr.held)
+	assert.Equal(t, want+10+bitsetBytes(500), tr.held)
 	assert.True(t, tr.Datagram(1, false, dtlsFragmentSeq(handshakeServerHello, 0, 500, 0, make([]byte, 10)), now).Failed)
 	assert.Zero(t, tr.Len())
 	assert.Zero(t, tr.held)
 }
 
-// Fragments reaching far into long messages across many flows hold at most maxDTLSHeldBytes, and expiring the flows
-// releases them.
+// Fragments across many flows hold at most maxDTLSHeldBytes; the rest are dropped and reported, and expiring the
+// flows releases the bytes.
 func TestDTLSHeldBytesCapped(t *testing.T) {
 	tr := NewDTLSTracker[int](1024, time.Minute)
 	now := time.Now()
-	frag := make([]byte, 10)
-	for k := range 200 {
+	frag := make([]byte, 1000)
+	dropped := 0
+	for k := range 300 {
 		for side := range 2 {
 			for seq := range uint16(2) {
-				tr.Datagram(k, side == 1, dtlsFragmentSeq(handshakeClientHello, seq, maxDTLSMessage, maxDTLSMessage-len(frag), frag), now)
+				if tr.Datagram(k, side == 1, dtlsFragmentSeq(handshakeClientHello, seq, maxDTLSMessage, 0, frag), now).Dropped {
+					dropped++
+				}
 			}
 		}
 	}
-	assert.Equal(t, 200, tr.Len())
+	assert.Equal(t, 300, tr.Len())
 	assert.LessOrEqual(t, tr.held, maxDTLSHeldBytes)
-	assert.Greater(t, tr.held, maxDTLSHeldBytes-4*maxDTLSMessage)
+	assert.Greater(t, tr.held, maxDTLSHeldBytes-len(frag)-bitsetBytes(maxDTLSMessage))
+	assert.Positive(t, dropped)
+	tr.Expire(now.Add(2 * time.Minute))
+	assert.Zero(t, tr.Len())
+	assert.Zero(t, tr.held)
+}
+
+// Only a hello starts a flow, and an evicted flow is remembered as finished, so its later datagrams get it marked done
+// instead of starting it again and evicting another.
+func TestDTLSEvictsOldest(t *testing.T) {
+	tr := NewDTLSTracker[int](2, time.Minute)
+	now := time.Now()
+	hello := dtlsFragment(handshakeClientHello, 200, 0, make([]byte, 100))
+	certificate := dtlsFragmentSeq(11, 2, 200, 0, make([]byte, 100))
+
+	assert.Equal(t, Result{}, tr.Datagram(9, false, certificate, now))
+	assert.Zero(t, tr.Len())
+
+	assert.False(t, tr.Datagram(1, false, hello, now).Evicted)
+	assert.False(t, tr.Datagram(2, false, hello, now.Add(time.Millisecond)).Evicted)
+	assert.True(t, tr.Datagram(3, false, hello, now.Add(2*time.Millisecond)).Evicted)
+	assert.Equal(t, 2, tr.Len())
+	_, ok := tr.flows[1]
+	assert.False(t, ok)
+
+	assert.Equal(t, Result{}, tr.Datagram(1, false, certificate, now.Add(3*time.Millisecond)))
+	assert.True(t, tr.Datagram(1, false, certificate, now.Add(time.Second)).Finished)
+	assert.Equal(t, 2, tr.Len())
+	_, ok = tr.flows[1]
+	assert.False(t, ok)
+
 	tr.Expire(now.Add(2 * time.Minute))
 	assert.Zero(t, tr.Len())
 	assert.Zero(t, tr.held)
