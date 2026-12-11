@@ -51,6 +51,12 @@ int socket__classifier_tls_hello_continuation(struct __sk_buff *skb) {
     return 0;
 }
 
+SEC("socket/classifier_quic")
+int socket__classifier_quic(struct __sk_buff *skb) {
+    quic_copy_initials(skb);
+    return 0;
+}
+
 SEC("socket/classifier_queues")
 int socket__classifier_queues(struct __sk_buff *skb) {
     protocol_classifier_entrypoint_queues(skb);

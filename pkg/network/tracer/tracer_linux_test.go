@@ -4821,6 +4821,8 @@ const classifierEntryMaxSize = 19 * 1024
 func (s *TracerSuite) TestProtocolClassifierEntrySize() {
 	t := s.T()
 	cfg := testConfig()
+	// the QUIC branch is dead code the verifier drops unless the flag is on
+	cfg.EnableQUICTLSTags = true
 
 	if !kprobe.ClassificationSupported(cfg) {
 		t.Skip("protocol classification not supported")

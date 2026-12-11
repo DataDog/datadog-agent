@@ -72,6 +72,14 @@ func TestCgoAlignment_TLSTagsWrapper(t *testing.T) {
 	ebpftest.AssertCgoAlignment[TLSTagsWrapper](t)
 }
 
+func TestCgoAlignment_QUICFlowBudget(t *testing.T) {
+	ebpftest.AssertCgoAlignment[QUICFlowBudget](t)
+}
+
+func TestCgoAlignment_QUICInitialEvent(t *testing.T) {
+	ebpftest.AssertCgoAlignment[QUICInitialEvent](t)
+}
+
 func TestCgoAlignment_CertItem(t *testing.T) {
 	ebpftest.AssertCgoAlignment[CertItem](t)
 }
