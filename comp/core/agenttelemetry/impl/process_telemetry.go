@@ -11,7 +11,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/util/installinfo"
-	"github.com/DataDog/datadog-agent/pkg/version"
 )
 
 const (
@@ -28,11 +27,6 @@ var installInfoGetter = installinfo.Get
 // the registry is process-global and every binary embedding this component reports it, so registering it would
 // panic whenever the component is built twice in the same process.
 func processRunningLabels(cfg model.Reader) []*dto.LabelPair {
-	agentVersion := unknownTagValue
-	if v, err := version.Agent(); err == nil {
-		agentVersion = v.GetNumberAndPre()
-	}
-
 	installMethod, installMethodVersion := unknownTagValue, unknownTagValue
 	if info, err := installInfoGetter(cfg); err == nil && info != nil {
 		if info.Tool != "" {
@@ -46,7 +40,6 @@ func processRunningLabels(cfg model.Reader) []*dto.LabelPair {
 	return []*dto.LabelPair{
 		{Name: proto.String("install_method"), Value: proto.String(installMethod)},
 		{Name: proto.String("install_method_version"), Value: proto.String(installMethodVersion)},
-		{Name: proto.String("version"), Value: proto.String(agentVersion)},
 	}
 }
 
