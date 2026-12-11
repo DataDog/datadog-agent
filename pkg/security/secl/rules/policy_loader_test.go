@@ -3382,3 +3382,441 @@ func TestPolicyLoader_LoadPoliciesSkipsNilPolicy(t *testing.T) {
 	}
 	assert.Error(t, errs.ErrorOrNil())
 }
+
+func TestPolicyLoader_MultiOverridePrecedence(t *testing.T) {
+	baseSetAction := &ActionDefinition{
+		Set: &SetDefinition{
+			Name:  "base_flag",
+			Value: true,
+		},
+	}
+	killAction := &ActionDefinition{
+		Kill: &KillDefinition{
+			Signal: "SIGKILL",
+		},
+	}
+
+	tests := []struct {
+		name     string
+		policies []*testPolicyDef
+		want     map[eval.RuleID]*Rule
+	}{
+		{
+			name: "untargeted disable + host-targeted enable with kill => enabled with kill",
+			policies: []*testPolicyDef{
+				{
+					name:       DefaultPolicyName,
+					source:     PolicyProviderTypeRC,
+					policyType: DefaultPolicyType,
+					def: PolicyDef{
+						Rules: []*RuleDefinition{
+							{
+								ID:         "rule_1",
+								Expression: "exec.file.path == \"/etc/default/foo\"",
+								Actions:    []*ActionDefinition{baseSetAction},
+							},
+						},
+					},
+				},
+				{
+					name:       "untargeted-disable.policy",
+					source:     PolicyProviderTypeRC,
+					policyType: CustomPolicyType,
+					def: PolicyDef{
+						OverrideSpecificity: 0,
+						UpdatedAt:           100,
+						Rules: []*RuleDefinition{
+							{
+								ID:       "rule_1",
+								Disabled: true,
+								Combine:  OverridePolicy,
+							},
+						},
+					},
+				},
+				{
+					name:       "host-kill.policy",
+					source:     PolicyProviderTypeRC,
+					policyType: CustomPolicyType,
+					def: PolicyDef{
+						OverrideSpecificity: 1000,
+						UpdatedAt:           100,
+						Rules: []*RuleDefinition{
+							{
+								ID:       "rule_1",
+								Disabled: false,
+								Combine:  OverridePolicy,
+								OverrideOptions: OverrideOptions{
+									Fields: []OverrideField{OverrideActionFields},
+								},
+								Actions: []*ActionDefinition{killAction},
+							},
+						},
+					},
+				},
+			},
+			want: map[eval.RuleID]*Rule{
+				"rule_1": {
+					PolicyRule: &PolicyRule{
+						Def: &RuleDefinition{
+							ID:         "rule_1",
+							Expression: "exec.file.path == \"/etc/default/foo\"",
+							Combine:    OverridePolicy,
+							Actions:    []*ActionDefinition{baseSetAction, killAction},
+						},
+						Policy: PolicyInfo{
+							Name:         "host-kill.policy",
+							Source:       PolicyProviderTypeRC,
+							InternalType: CustomPolicyType,
+						},
+						Accepted: true,
+					},
+				},
+			},
+		},
+		{
+			name: "tag-targeted enable with kill + host-targeted disable => disabled",
+			policies: []*testPolicyDef{
+				{
+					name:       DefaultPolicyName,
+					source:     PolicyProviderTypeRC,
+					policyType: DefaultPolicyType,
+					def: PolicyDef{
+						Rules: []*RuleDefinition{
+							{
+								ID:         "rule_1",
+								Expression: "exec.file.path == \"/etc/default/foo\"",
+							},
+						},
+					},
+				},
+				{
+					name:       "tag-kill.policy",
+					source:     PolicyProviderTypeRC,
+					policyType: CustomPolicyType,
+					def: PolicyDef{
+						OverrideSpecificity: 101,
+						UpdatedAt:           100,
+						Rules: []*RuleDefinition{
+							{
+								ID:       "rule_1",
+								Disabled: false,
+								Combine:  OverridePolicy,
+								OverrideOptions: OverrideOptions{
+									Fields: []OverrideField{OverrideActionFields},
+								},
+								Actions: []*ActionDefinition{killAction},
+							},
+						},
+					},
+				},
+				{
+					name:       "host-disable.policy",
+					source:     PolicyProviderTypeRC,
+					policyType: CustomPolicyType,
+					def: PolicyDef{
+						OverrideSpecificity: 1000,
+						UpdatedAt:           100,
+						Rules: []*RuleDefinition{
+							{
+								ID:       "rule_1",
+								Disabled: true,
+								Combine:  OverridePolicy,
+							},
+						},
+					},
+				},
+			},
+			want: map[eval.RuleID]*Rule{},
+		},
+		{
+			name: "tag-targeted kill + host-targeted monitoring with empty actions => enabled without kill preserving base set action",
+			policies: []*testPolicyDef{
+				{
+					name:       DefaultPolicyName,
+					source:     PolicyProviderTypeRC,
+					policyType: DefaultPolicyType,
+					def: PolicyDef{
+						Rules: []*RuleDefinition{
+							{
+								ID:         "rule_1",
+								Expression: "exec.file.path == \"/etc/default/foo\"",
+								Actions:    []*ActionDefinition{baseSetAction},
+							},
+						},
+					},
+				},
+				{
+					name:       "tag-kill.policy",
+					source:     PolicyProviderTypeRC,
+					policyType: CustomPolicyType,
+					def: PolicyDef{
+						OverrideSpecificity: 101,
+						UpdatedAt:           100,
+						Rules: []*RuleDefinition{
+							{
+								ID:      "rule_1",
+								Combine: OverridePolicy,
+								OverrideOptions: OverrideOptions{
+									Fields: []OverrideField{OverrideActionFields},
+								},
+								Actions: []*ActionDefinition{killAction},
+							},
+						},
+					},
+				},
+				{
+					name:       "host-monitor.policy",
+					source:     PolicyProviderTypeRC,
+					policyType: CustomPolicyType,
+					def: PolicyDef{
+						OverrideSpecificity: 1000,
+						UpdatedAt:           100,
+						Rules: []*RuleDefinition{
+							{
+								ID:      "rule_1",
+								Combine: OverridePolicy,
+								OverrideOptions: OverrideOptions{
+									Fields: []OverrideField{OverrideActionFields},
+								},
+								Actions: []*ActionDefinition{},
+							},
+						},
+					},
+				},
+			},
+			want: map[eval.RuleID]*Rule{
+				"rule_1": {
+					PolicyRule: &PolicyRule{
+						Def: &RuleDefinition{
+							ID:         "rule_1",
+							Expression: "exec.file.path == \"/etc/default/foo\"",
+							Combine:    OverridePolicy,
+							Actions:    []*ActionDefinition{baseSetAction},
+						},
+						Policy: PolicyInfo{
+							Name:         "host-monitor.policy",
+							Source:       PolicyProviderTypeRC,
+							InternalType: CustomPolicyType,
+						},
+						Accepted: true,
+					},
+				},
+			},
+		},
+		{
+			name: "tag-targeted kill + host-targeted monitoring with omitted nil actions => enabled without kill",
+			policies: []*testPolicyDef{
+				{
+					name:       DefaultPolicyName,
+					source:     PolicyProviderTypeRC,
+					policyType: DefaultPolicyType,
+					def: PolicyDef{
+						Rules: []*RuleDefinition{
+							{
+								ID:         "rule_1",
+								Expression: "exec.file.path == \"/etc/default/foo\"",
+							},
+						},
+					},
+				},
+				{
+					name:       "tag-kill.policy",
+					source:     PolicyProviderTypeRC,
+					policyType: CustomPolicyType,
+					def: PolicyDef{
+						OverrideSpecificity: 101,
+						UpdatedAt:           100,
+						Rules: []*RuleDefinition{
+							{
+								ID:      "rule_1",
+								Combine: OverridePolicy,
+								OverrideOptions: OverrideOptions{
+									Fields: []OverrideField{OverrideActionFields},
+								},
+								Actions: []*ActionDefinition{killAction},
+							},
+						},
+					},
+				},
+				{
+					name:       "host-monitor-nil.policy",
+					source:     PolicyProviderTypeRC,
+					policyType: CustomPolicyType,
+					def: PolicyDef{
+						OverrideSpecificity: 1000,
+						UpdatedAt:           100,
+						Rules: []*RuleDefinition{
+							{
+								ID:      "rule_1",
+								Combine: OverridePolicy,
+								OverrideOptions: OverrideOptions{
+									Fields: []OverrideField{OverrideActionFields},
+								},
+							},
+						},
+					},
+				},
+			},
+			want: map[eval.RuleID]*Rule{
+				"rule_1": {
+					PolicyRule: &PolicyRule{
+						Def: &RuleDefinition{
+							ID:         "rule_1",
+							Expression: "exec.file.path == \"/etc/default/foo\"",
+							Combine:    OverridePolicy,
+						},
+						Policy: PolicyInfo{
+							Name:         "host-monitor-nil.policy",
+							Source:       PolicyProviderTypeRC,
+							InternalType: CustomPolicyType,
+						},
+						Accepted: true,
+					},
+				},
+			},
+		},
+		{
+			name: "same specificity tie => newer updated_at wins for actions",
+			policies: []*testPolicyDef{
+				{
+					name:       DefaultPolicyName,
+					source:     PolicyProviderTypeRC,
+					policyType: DefaultPolicyType,
+					def: PolicyDef{
+						Rules: []*RuleDefinition{
+							{
+								ID:         "rule_1",
+								Expression: "exec.file.path == \"/etc/default/foo\"",
+							},
+						},
+					},
+				},
+				{
+					name:       "older-tag-kill.policy",
+					source:     PolicyProviderTypeRC,
+					policyType: CustomPolicyType,
+					def: PolicyDef{
+						OverrideSpecificity: 101,
+						UpdatedAt:           100,
+						Rules: []*RuleDefinition{
+							{
+								ID:      "rule_1",
+								Combine: OverridePolicy,
+								OverrideOptions: OverrideOptions{
+									Fields: []OverrideField{OverrideActionFields},
+								},
+								Actions: []*ActionDefinition{killAction},
+							},
+						},
+					},
+				},
+				{
+					name:       "newer-tag-monitor.policy",
+					source:     PolicyProviderTypeRC,
+					policyType: CustomPolicyType,
+					def: PolicyDef{
+						OverrideSpecificity: 101,
+						UpdatedAt:           200,
+						Rules: []*RuleDefinition{
+							{
+								ID:      "rule_1",
+								Combine: OverridePolicy,
+								OverrideOptions: OverrideOptions{
+									Fields: []OverrideField{OverrideActionFields},
+								},
+								Actions: []*ActionDefinition{},
+							},
+						},
+					},
+				},
+			},
+			want: map[eval.RuleID]*Rule{
+				"rule_1": {
+					PolicyRule: &PolicyRule{
+						Def: &RuleDefinition{
+							ID:         "rule_1",
+							Expression: "exec.file.path == \"/etc/default/foo\"",
+							Combine:    OverridePolicy,
+						},
+						Policy: PolicyInfo{
+							Name:         "newer-tag-monitor.policy",
+							Source:       PolicyProviderTypeRC,
+							InternalType: CustomPolicyType,
+						},
+						Accepted: true,
+					},
+				},
+			},
+		},
+		{
+			name: "same specificity tie => newer updated_at wins for disable",
+			policies: []*testPolicyDef{
+				{
+					name:       DefaultPolicyName,
+					source:     PolicyProviderTypeRC,
+					policyType: DefaultPolicyType,
+					def: PolicyDef{
+						Rules: []*RuleDefinition{
+							{
+								ID:         "rule_1",
+								Expression: "exec.file.path == \"/etc/default/foo\"",
+							},
+						},
+					},
+				},
+				{
+					name:       "older-tag-enable.policy",
+					source:     PolicyProviderTypeRC,
+					policyType: CustomPolicyType,
+					def: PolicyDef{
+						OverrideSpecificity: 101,
+						UpdatedAt:           100,
+						Rules: []*RuleDefinition{
+							{
+								ID:       "rule_1",
+								Disabled: false,
+								Combine:  OverridePolicy,
+							},
+						},
+					},
+				},
+				{
+					name:       "newer-tag-disable.policy",
+					source:     PolicyProviderTypeRC,
+					policyType: CustomPolicyType,
+					def: PolicyDef{
+						OverrideSpecificity: 101,
+						UpdatedAt:           200,
+						Rules: []*RuleDefinition{
+							{
+								ID:       "rule_1",
+								Disabled: true,
+								Combine:  OverridePolicy,
+							},
+						},
+					},
+				},
+			},
+			want: map[eval.RuleID]*Rule{},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ruleOpts, evalOpts := NewBothOpts(map[eval.EventType]bool{"*": true})
+			rs := NewRuleSet(&model.Model{}, func() eval.Event { return model.NewFakeEvent() }, ruleOpts, evalOpts)
+			p := &PolicyLoader{
+				Providers: []PolicyProvider{
+					dummyRCProvider{
+						dummyLoadPoliciesFunc: func() ([]*Policy, *multierror.Error) {
+							return testPoliciesToPolicies(tt.policies)
+						},
+					},
+				},
+			}
+			rs.LoadPolicies(p, PolicyLoaderOpts{})
+			checkOverrideResult(t, tt.want, rs.GetRuleMap())
+		})
+	}
+}

@@ -478,6 +478,12 @@
     "replace_policy_id": {
       "type": "string"
     },
+    "override_specificity": {
+      "type": "integer"
+    },
+    "updated_at": {
+      "type": "integer"
+    },
     "macros": {
       "items": {
         "$ref": "#/$defs/MacroDefinition"
