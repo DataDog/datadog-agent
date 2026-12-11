@@ -6,7 +6,6 @@
 package grpc
 
 import (
-	"context"
 	"net"
 	"testing"
 
