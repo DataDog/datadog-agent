@@ -94,11 +94,10 @@ start. Functions exposed to UIs or APIs should return safe defaults when a
 dependency is unavailable, not propagate errors or panic.
 
 ### FedRAMP significant changes
-If a PR changes cryptography (the FIPS provider or OpenSSL version, the Go crypto backend, TLS
-versions, cipher suites or key exchange defaults), authentication or credential handling, adds a data
-flow or a command sent from Datadog to the Agent, or adds a third-party service or technology, check
-that its description links a FEDRAMP ticket and raise it as a blocking point if not. The criteria and
-the process are in the "FedRAMP significant changes" section of `AGENTS.md`.
+Check the PR against the criteria in the "FedRAMP significant changes" section of `AGENTS.md`
+(cryptography, authentication, data flows, new third-party services or technologies). If it meets
+them and its description doesn't link a FEDRAMP ticket, raise it as a blocking point. When it is
+unclear whether the PR meets them, ask the author instead.
 
 ### Stale documentation
 If a PR changes behavior but doesn't update the corresponding docs, comments,
