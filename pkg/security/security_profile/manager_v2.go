@@ -226,10 +226,10 @@ type ManagerV2 struct {
 	// sampleMaps are the kernel sample maps of the enabled samplers, by event type.
 	sampleMaps map[model.EventType]*ebpf.Map
 
-	// cooldownExpiries are the nodes whose anomaly event cooldown is running, ordered by
-	// expiration time in cooldownExpiryHeap. When a cooldown expires, the sample cookies
-	// of the node are removed from the kernel sample maps.
-	cooldownExpiries     map[*activity_tree.NodeBase]*cooldownExpiry
+	// cooldownExpiries are the nodes and image tags whose anomaly event cooldown is running, ordered
+	// by expiration time in cooldownExpiryHeap. When a cooldown expires, the sample cookies of the
+	// node for that image tag are removed from the kernel sample maps.
+	cooldownExpiries     map[cooldownKey]*cooldownExpiry
 	cooldownExpiryHeap   cooldownExpiryHeap
 	cooldownExpiriesLock sync.Mutex
 }
@@ -247,9 +247,19 @@ type sampleEntry struct {
 	LastRefreshNs uint64
 }
 
-// cooldownExpiry is a node whose anomaly event cooldown is running.
+// cooldownKey is a node and an image tag: each image tag of a node has its own anomaly event cooldown, so the
+// sample cookies of a node are released per image tag. The cookie of a kernel sample key belongs to the process,
+// hence to the image tag, of the event that minted it: releasing it when the cooldown of another image tag
+// expires would delay or anticipate the anomalies of its own image tag.
+type cooldownKey struct {
+	node     *activity_tree.NodeBase
+	imageTag string
+}
+
+// cooldownExpiry is a node and an image tag whose anomaly event cooldown is running.
 type cooldownExpiry struct {
 	node      *activity_tree.NodeBase
+	imageTag  string
 	eventType model.EventType
 	expiresAt time.Time
 	index     int
@@ -389,7 +399,7 @@ func NewManagerV2(cfg *config.Config, statsdClient statsd.ClientInterface, ebpfM
 		agentWorkload:               newOwnAgentWorkload(),
 		excludedCgroupsMap:          excludedCgroupsMap,
 		sampleMaps:                  sampleMaps,
-		cooldownExpiries:            make(map[*activity_tree.NodeBase]*cooldownExpiry),
+		cooldownExpiries:            make(map[cooldownKey]*cooldownExpiry),
 	}
 
 	m.initMetricsMap()
@@ -1147,10 +1157,10 @@ func (m *ManagerV2) shouldSendAnomalyDetection(p *profile.Profile, now time.Time
 	return now.Sub(p.Metadata.Start) >= m.config.RuntimeSecurity.SecurityProfileV2ProfileReportingDelayDuration
 }
 
-// HasCooldownExpired reports whether an anomaly was already sent for one of these activity nodes,
-// and that send is more than AnomalyDetectionEventCooldown old.
-// Callers must not hold p's lock.
-func (m *ManagerV2) HasCooldownExpired(p *profile.Profile, nodes []*activity_tree.NodeBase, now time.Time) bool {
+// HasCooldownExpired reports whether an anomaly was already sent for one of these activity nodes and this image tag,
+// and that send is more than AnomalyDetectionEventCooldown old. The cooldown of an image tag doesn't apply to the
+// others. Callers must not hold p's lock.
+func (m *ManagerV2) HasCooldownExpired(p *profile.Profile, imageTag string, nodes []*activity_tree.NodeBase, now time.Time) bool {
 	cooldown := m.config.RuntimeSecurity.AnomalyDetectionEventCooldown
 	// A zero cooldown disables re-emission. An activity that was learned without an anomaly being
 	// sent stays quiet.
@@ -1160,14 +1170,14 @@ func (m *ManagerV2) HasCooldownExpired(p *profile.Profile, nodes []*activity_tre
 
 	p.Lock()
 	defer p.Unlock()
-	return m.hasCooldownExpired(liveNodes(nodes), now)
+	return m.hasCooldownExpired(liveNodes(nodes), p.ActivityTree.GetImageTagID(imageTag), now)
 }
 
 // hasCooldownExpired is HasCooldownExpired for live nodes. Callers must hold the lock of their profile.
-func (m *ManagerV2) hasCooldownExpired(nodes []*activity_tree.NodeBase, now time.Time) bool {
+func (m *ManagerV2) hasCooldownExpired(nodes []*activity_tree.NodeBase, imageTagID uint64, now time.Time) bool {
 	cooldown := m.config.RuntimeSecurity.AnomalyDetectionEventCooldown
 	for _, node := range nodes {
-		lastSent, ok := node.GetLastAnomalySent()
+		lastSent, ok := node.GetLastAnomalySentForImageTag(imageTagID)
 		if ok && now.Sub(lastSent) > cooldown {
 			return true
 		}
@@ -1191,7 +1201,7 @@ func liveNodes(nodes []*activity_tree.NodeBase) []*activity_tree.NodeBase {
 // anomaly. It re-evaluates the eligibility of a known activity under the profile lock, on the nodes that
 // hold it now: a merge may have folded the inserted nodes, and a concurrent emission may have claimed them.
 // Returns whether the anomaly should be sent.
-func (m *ManagerV2) claimAnomalyEmission(p *profile.Profile, eventType model.EventType, inserted bool, nodes []*activity_tree.NodeBase, now time.Time) bool {
+func (m *ManagerV2) claimAnomalyEmission(p *profile.Profile, imageTag string, eventType model.EventType, inserted bool, nodes []*activity_tree.NodeBase, now time.Time) bool {
 	if len(nodes) == 0 {
 		return true
 	}
@@ -1199,13 +1209,14 @@ func (m *ManagerV2) claimAnomalyEmission(p *profile.Profile, eventType model.Eve
 	p.Lock()
 	defer p.Unlock()
 	live := liveNodes(nodes)
-	if !inserted && !m.hasCooldownExpired(live, now) {
+	imageTagID := p.ActivityTree.GetImageTagID(imageTag)
+	if !inserted && !m.hasCooldownExpired(live, imageTagID, now) {
 		return false
 	}
 	for _, node := range live {
-		node.RecordAnomalySent(now)
+		node.RecordAnomalySentForImageTag(imageTagID, now)
 	}
-	m.scheduleCooldownExpiry(eventType, live, now)
+	m.scheduleCooldownExpiry(eventType, imageTag, imageTagID, live, now)
 	return true
 }
 
@@ -1225,10 +1236,10 @@ func sampleCookieFromEvent(event *model.Event) uint64 {
 }
 
 // scheduleCooldownExpiry tracks the nodes of an event of this type whose anomaly event cooldown is
-// running, so that their sample cookies are removed when it expires. Nodes that never sent an
-// anomaly aren't tracked: the kernel keeps their sample keys, and they stay quiet.
-// Callers must hold the lock of the profile of these nodes.
-func (m *ManagerV2) scheduleCooldownExpiry(eventType model.EventType, nodes []*activity_tree.NodeBase, now time.Time) {
+// running for the image tag, so that their sample cookies of the image tag are removed when it
+// expires. Nodes that never sent an anomaly for the image tag aren't tracked: the kernel keeps their
+// sample keys, and they stay quiet. Callers must hold the lock of the profile of these nodes.
+func (m *ManagerV2) scheduleCooldownExpiry(eventType model.EventType, imageTag string, imageTagID uint64, nodes []*activity_tree.NodeBase, now time.Time) {
 	cooldown := m.config.RuntimeSecurity.AnomalyDetectionEventCooldown
 	// Only event types that are affected by kernel sampling have cookies to be deleted
 	if cooldown <= 0 {
@@ -1241,10 +1252,10 @@ func (m *ManagerV2) scheduleCooldownExpiry(eventType model.EventType, nodes []*a
 	m.cooldownExpiriesLock.Lock()
 	defer m.cooldownExpiriesLock.Unlock()
 	if m.cooldownExpiries == nil {
-		m.cooldownExpiries = make(map[*activity_tree.NodeBase]*cooldownExpiry)
+		m.cooldownExpiries = make(map[cooldownKey]*cooldownExpiry)
 	}
 	for _, node := range nodes {
-		lastSent, ok := node.GetLastAnomalySent()
+		lastSent, ok := node.GetLastAnomalySentForImageTag(imageTagID)
 		if !ok {
 			continue
 		}
@@ -1254,31 +1265,34 @@ func (m *ManagerV2) scheduleCooldownExpiry(eventType model.EventType, nodes []*a
 		if expiresAt.Before(now) {
 			expiresAt = now.Add(cooldown)
 		}
-		if expiry, ok := m.cooldownExpiries[node]; ok {
+		key := cooldownKey{node: node, imageTag: imageTag}
+		if expiry, ok := m.cooldownExpiries[key]; ok {
 			expiry.eventType = eventType
 			expiry.expiresAt = expiresAt
 			heap.Fix(&m.cooldownExpiryHeap, expiry.index)
 		} else {
-			expiry := &cooldownExpiry{node: node, eventType: eventType, expiresAt: expiresAt}
-			m.cooldownExpiries[node] = expiry
+			expiry := &cooldownExpiry{node: node, imageTag: imageTag, eventType: eventType, expiresAt: expiresAt}
+			m.cooldownExpiries[key] = expiry
 			heap.Push(&m.cooldownExpiryHeap, expiry)
 		}
 	}
 }
 
-// expireCooldowns removes the sample cookies of the nodes whose anomaly event cooldown has expired,
-// from sampleCookieMap and from the kernel sample maps. The kernel then mints a new cookie and sends
-// a full event on the next occurrence of each of these sample keys.
+// expireCooldowns removes the sample cookies of the nodes and image tags whose anomaly event cooldown
+// has expired, from sampleCookieMap and from the kernel sample maps. The kernel then mints a new cookie
+// and sends a full event on the next occurrence of each of these sample keys. The cookies of the other
+// image tags of a node stay until their own cooldown expires.
 func (m *ManagerV2) expireCooldowns(now time.Time) {
 	m.cooldownExpiriesLock.Lock()
-	var expired map[*activity_tree.NodeBase]model.EventType
+	var expired map[cooldownKey]model.EventType
 	for len(m.cooldownExpiryHeap) > 0 && now.After(m.cooldownExpiryHeap[0].expiresAt) {
 		expiry := heap.Pop(&m.cooldownExpiryHeap).(*cooldownExpiry)
-		delete(m.cooldownExpiries, expiry.node)
+		key := cooldownKey{node: expiry.node, imageTag: expiry.imageTag}
+		delete(m.cooldownExpiries, key)
 		if expired == nil {
-			expired = make(map[*activity_tree.NodeBase]model.EventType)
+			expired = make(map[cooldownKey]model.EventType)
 		}
-		expired[expiry.node] = expiry.eventType
+		expired[key] = expiry.eventType
 	}
 	m.cooldownExpiriesLock.Unlock()
 
@@ -1293,7 +1307,7 @@ func (m *ManagerV2) expireCooldowns(now time.Time) {
 		if !ok {
 			continue
 		}
-		eventType, ok := expired[entry.eventNodeBase]
+		eventType, ok := expired[cooldownKey{node: entry.eventNodeBase, imageTag: entry.imageTag}]
 		if !ok {
 			// should be the default path, when this cookie has not it's cooldown expired yet
 			continue
@@ -1349,8 +1363,10 @@ func (m *ManagerV2) onEventTagsResolved(event *model.Event) {
 	if profile == nil || !m.shouldSendAnomalyDetection(profile, now) {
 		return
 	}
-	// A new activity is always eligible, a known one once the cooldown of its node has expired.
-	if !inserted && !m.HasCooldownExpired(profile, activityNodes, now) {
+	// A new activity is always eligible, a known one once the cooldown of its node has expired for the image tag
+	// the event was inserted with.
+	insertedImageTag := eventImageTag(event)
+	if !inserted && !m.HasCooldownExpired(profile, insertedImageTag, activityNodes, now) {
 		return
 	}
 
@@ -1383,7 +1399,7 @@ func (m *ManagerV2) onEventTagsResolved(event *model.Event) {
 		if m.beforeAnomalyClaim != nil {
 			m.beforeAnomalyClaim()
 		}
-		if !m.claimAnomalyEmission(profile, event.GetEventType(), inserted, activityNodes, now) {
+		if !m.claimAnomalyEmission(profile, insertedImageTag, event.GetEventType(), inserted, activityNodes, now) {
 			return
 		}
 		// Flag as an anomaly so the serializer emits the sampled syscall (mirrors the V1 path).
@@ -1617,6 +1633,15 @@ func (m *ManagerV2) SendStats() error {
 	return nil
 }
 
+// eventImageTag returns the image tag an event is inserted with: the image tag of its workload, latest when the
+// workload has none.
+func eventImageTag(event *model.Event) string {
+	if imageTag := utils.GetTagValue("image_tag", event.ProcessContext.Process.ContainerContext.Tags); imageTag != "" {
+		return imageTag
+	}
+	return "latest"
+}
+
 // insertEventIntoProfile gets or creates a profile for the workload and inserts the event into its ActivityTree.
 // Returns the profile, whether the event added new data to the process tree, and the activity nodes the anomaly event
 // cooldown is tracked on.
@@ -1647,10 +1672,9 @@ func (m *ManagerV2) insertEventIntoProfile(event *model.Event) (*profile.Profile
 	}
 
 	// Use the current event's tag, not the profile's: a profile is shared across an image's tags.
-	imageTag := utils.GetTagValue("image_tag", event.ProcessContext.Process.ContainerContext.Tags)
-	if imageTag == "" {
+	imageTag := eventImageTag(event)
+	if utils.GetTagValue("image_tag", event.ProcessContext.Process.ContainerContext.Tags) == "" {
 		seclog.Warnf("no image_tag for %s, falling back to 'latest'", secprof.GetSelectorStr())
-		imageTag = "latest"
 	}
 	// Evict surplus versions before the size check, since eviction can free enough space.
 	m.ensureVersionContext(secprof, imageTag, event.ProcessContext.Process.ContainerContext.Tags)
@@ -1679,7 +1703,7 @@ func (m *ManagerV2) insertEventIntoProfile(event *model.Event) (*profile.Profile
 		if sampleCookieFromEvent(event) != 0 {
 			// A node in cooldown can get a new cookie from a new sample key, or from a restart that emptied
 			// the kernel maps: it has to be released when the cooldown expires too.
-			m.scheduleCooldownExpiry(event.GetEventType(), activityNodes, event.ResolveEventTime())
+			m.scheduleCooldownExpiry(event.GetEventType(), imageTag, secprof.ActivityTree.GetImageTagID(imageTag), activityNodes, event.ResolveEventTime())
 		}
 	}
 	secprof.Unlock()
@@ -2532,7 +2556,7 @@ func (m *ManagerV2) retargetSampleCookies(prof *profile.Profile, moved map[*acti
 	if len(moved) == 0 {
 		return
 	}
-	m.retargetCooldownExpiries(moved)
+	m.retargetCooldownExpiries(prof, moved)
 	for _, key := range m.sampleCookieMap.Keys() {
 		entry, ok := m.sampleCookieMap.Peek(key)
 		if !ok || entry.profile != prof || entry.eventNodeBase == nil {
@@ -2545,24 +2569,28 @@ func (m *ManagerV2) retargetSampleCookies(prof *profile.Profile, moved map[*acti
 	}
 }
 
-// retargetCooldownExpiries moves the cooldown expiries of the folded nodes to the nodes that absorbed them,
-// which now hold their sample cookies. The expiry is computed again from the merged lastAnomalySent.
-// Callers must hold the lock of the profile of the nodes.
-func (m *ManagerV2) retargetCooldownExpiries(moved map[*activity_tree.NodeBase]*activity_tree.NodeBase) {
+// retargetCooldownExpiries moves the cooldown expiries of the folded nodes of prof to the nodes that absorbed
+// them, which now hold their sample cookies, image tag by image tag. The expiry is computed again from the merged
+// last anomaly sent of the image tag. Callers must hold prof's lock.
+func (m *ManagerV2) retargetCooldownExpiries(prof *profile.Profile, moved map[*activity_tree.NodeBase]*activity_tree.NodeBase) {
 	m.cooldownExpiriesLock.Lock()
-	retargeted := make(map[*activity_tree.NodeBase]model.EventType)
-	for from, to := range moved {
-		if expiry, ok := m.cooldownExpiries[from]; ok {
+	retargeted := make(map[cooldownKey]model.EventType)
+	for key, expiry := range m.cooldownExpiries {
+		if to, ok := moved[key.node]; ok {
 			heap.Remove(&m.cooldownExpiryHeap, expiry.index)
-			delete(m.cooldownExpiries, from)
-			retargeted[to] = expiry.eventType
+			delete(m.cooldownExpiries, key)
+			retargeted[cooldownKey{node: to, imageTag: key.imageTag}] = expiry.eventType
 		}
 	}
 	m.cooldownExpiriesLock.Unlock()
 
 	now := time.Now()
-	for node, eventType := range retargeted {
-		m.scheduleCooldownExpiry(eventType, []*activity_tree.NodeBase{node}, now)
+	for key, eventType := range retargeted {
+		var imageTagID uint64
+		if prof != nil && prof.ActivityTree != nil {
+			imageTagID = prof.ActivityTree.GetImageTagID(key.imageTag)
+		}
+		m.scheduleCooldownExpiry(eventType, key.imageTag, imageTagID, []*activity_tree.NodeBase{key.node}, now)
 	}
 }
 

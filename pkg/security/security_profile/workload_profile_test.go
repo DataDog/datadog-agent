@@ -19,6 +19,7 @@ import (
 	"time"
 
 	adproto "github.com/DataDog/agent-payload/v5/cws/dumpsv1"
+	"github.com/cilium/ebpf"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/atomic"
@@ -610,6 +611,44 @@ func TestWorkloadProfile_EncodingSyncsLastSeen(t *testing.T) {
 			assert.Equal(t, time.Unix(100, 0).UnixNano(), lastSeen, "the encoding should sync the last seen of the process")
 		})
 	}
+}
+
+// --- Last anomaly sent, per image tag ---
+
+// The kernel lets the first event of a sample key through, and drops the next ones until the sample key is
+// released, when the anomaly event cooldown of its node expires. A sample key is per process, hence per image tag:
+// when the cooldown of an image tag expires, only the sample keys of that image tag are released. The cooldown of
+// another image tag of the same node neither delays nor anticipates it.
+func TestWorkloadProfile_AnomalyCooldownReleasesSampleKeysPerTag(t *testing.T) {
+	m, _ := newWPManager(t)
+	cooldown := m.config.RuntimeSecurity.AnomalyDetectionEventCooldown
+	m.sampleMaps = map[model.EventType]*ebpf.Map{model.FileOpenEventType: nil}
+	t0 := time.Now().Truncate(time.Second)
+
+	// one file node, seen by a process of redis 7.2 and a process of redis 7.4: one sample key, so one cookie, each
+	const tag1ID, tag2ID = 1, 2
+	node := activity_tree.NewNodeBase()
+	node.AppendImageTagID(tag1ID, t0)
+	node.AppendImageTagID(tag2ID, t0)
+	const cookie72, cookie74 = 72, 74
+	m.sampleCookieMap.Add(cookie72, sampleCookieEntry{eventNodeBase: &node, imageTag: wpTag1})
+	m.sampleCookieMap.Add(cookie74, sampleCookieEntry{eventNodeBase: &node, imageTag: wpTag2})
+
+	// an anomaly of 7.2 at t0, then one of 7.4 on the same node, half a cooldown later
+	node.RecordAnomalySentForImageTag(tag1ID, t0)
+	m.scheduleCooldownExpiry(model.FileOpenEventType, wpTag1, tag1ID, []*activity_tree.NodeBase{&node}, t0)
+	tag2Sent := t0.Add(cooldown / 2)
+	node.RecordAnomalySentForImageTag(tag2ID, tag2Sent)
+	m.scheduleCooldownExpiry(model.FileOpenEventType, wpTag2, tag2ID, []*activity_tree.NodeBase{&node}, tag2Sent)
+
+	// the cooldown of 7.2 expires: its sample key is released, 7.4 is still in its cooldown
+	m.expireCooldowns(t0.Add(cooldown + time.Second))
+	assert.False(t, m.sampleCookieMap.Contains(cookie72), "the cooldown of 7.2 has expired: its sample key should be released")
+	assert.True(t, m.sampleCookieMap.Contains(cookie74), "7.4 is still in its cooldown: its sample key should stay")
+
+	// the cooldown of 7.4 expires
+	m.expireCooldowns(tag2Sent.Add(cooldown + time.Second))
+	assert.False(t, m.sampleCookieMap.Contains(cookie74), "the cooldown of 7.4 has expired: its sample key should be released")
 }
 
 // --- Syscalls of the header come from the syscall nodes only ---

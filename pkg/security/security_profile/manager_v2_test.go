@@ -1336,15 +1336,15 @@ func TestManagerV2_eventCooldownFollowsMerges(t *testing.T) {
 	lastSent, ok := survivor.GetLastAnomalySent()
 	require.True(t, ok, "the cooldown should be recorded on the surviving node")
 	assert.True(t, lastSent.Equal(start))
-	assert.Contains(t, m.cooldownExpiries, survivor, "the cooldown expiry should be scheduled on the surviving node")
-	assert.NotContains(t, m.cooldownExpiries, folded)
+	assert.Contains(t, m.cooldownExpiries, cooldownKey{node: survivor, imageTag: "v1"}, "the cooldown expiry should be scheduled on the surviving node")
+	assert.NotContains(t, m.cooldownExpiries, cooldownKey{node: folded, imageTag: "v1"})
 
 	m.onEventTagsResolved(open("sess-ccc", start.Add(30*time.Minute)))
 	assert.Len(t, *anomalies, 1, "the merged activity re-seen within the event cooldown shouldn't trigger an anomaly")
 
 	m.expireCooldowns(start.Add(cooldown + time.Minute))
 	assert.False(t, m.sampleCookieMap.Contains(racing.Open.SampleCookie), "the expiry should release the retargeted cookie of the racing event")
-	assert.NotContains(t, m.cooldownExpiries, survivor)
+	assert.NotContains(t, m.cooldownExpiries, cooldownKey{node: survivor, imageTag: "v1"})
 
 	m.onEventTagsResolved(open("sess-ccc", start.Add(2*time.Hour)))
 	m.onEventTagsResolved(open("sess-aaa", start.Add(2*time.Hour+time.Minute)))
@@ -2745,7 +2745,7 @@ func TestManagerV2_cooldownExpiryHeap(t *testing.T) {
 		m.sampleMaps = map[model.EventType]*ebpf.Map{
 			model.FileOpenEventType: nil,
 		}
-		m.cooldownExpiries = make(map[*activity_tree.NodeBase]*cooldownExpiry)
+		m.cooldownExpiries = make(map[cooldownKey]*cooldownExpiry)
 		return m, cookieMap
 	}
 
@@ -2762,12 +2762,12 @@ func TestManagerV2_cooldownExpiryHeap(t *testing.T) {
 		n2 := newNode(t0, 2, cookieMap)
 		n3 := newNode(t0.Add(20*time.Second), 3, cookieMap)
 
-		m.scheduleCooldownExpiry(model.FileOpenEventType, []*activity_tree.NodeBase{n1, n2, n3}, t0)
+		m.scheduleCooldownExpiry(model.FileOpenEventType, "", 0, []*activity_tree.NodeBase{n1, n2, n3}, t0)
 		require.Len(t, m.cooldownExpiryHeap, 3)
 
 		// Reschedule n2 after n3
 		n2.RecordAnomalySent(t0.Add(30 * time.Second))
-		m.scheduleCooldownExpiry(model.FileOpenEventType, []*activity_tree.NodeBase{n2}, t0.Add(30*time.Second))
+		m.scheduleCooldownExpiry(model.FileOpenEventType, "", 0, []*activity_tree.NodeBase{n2}, t0.Add(30*time.Second))
 		require.Len(t, m.cooldownExpiryHeap, 3)
 		assert.Same(t, n1, m.cooldownExpiryHeap[0].node)
 
@@ -2805,11 +2805,11 @@ func TestManagerV2_cooldownExpiryHeap(t *testing.T) {
 		other := newNode(t0.Add(10*time.Second), 2, cookieMap)
 		cookieMap.Add(1, sampleCookieEntry{profile: prof, eventNodeBase: from})
 
-		m.scheduleCooldownExpiry(model.FileOpenEventType, []*activity_tree.NodeBase{from, other}, t0)
+		m.scheduleCooldownExpiry(model.FileOpenEventType, "", 0, []*activity_tree.NodeBase{from, other}, t0)
 		m.retargetSampleCookies(prof, map[*activity_tree.NodeBase]*activity_tree.NodeBase{from: &to})
 
-		assert.NotContains(t, m.cooldownExpiries, from)
-		assert.Contains(t, m.cooldownExpiries, &to)
+		assert.NotContains(t, m.cooldownExpiries, cooldownKey{node: from})
+		assert.Contains(t, m.cooldownExpiries, cooldownKey{node: &to})
 		require.Len(t, m.cooldownExpiryHeap, 2)
 		assert.Same(t, other, m.cooldownExpiryHeap[0].node)
 	})
