@@ -109,10 +109,10 @@ func TestHealthIssueRPCsDoNotWaitForSlowStore(t *testing.T) {
 	})
 }
 
-// TestHealthIssueRPCsReportDroppedChanges checks that remote reporters, such as system-probe, learn about changes the
-// real store drops on a full queue: ReportHealthIssue and ResolveHealthIssue return ResourceExhausted rather than
-// success.
-func TestHealthIssueRPCsReportDroppedChanges(t *testing.T) {
+// TestHealthIssueRPCsUnderLoad checks how the real store's limits reach remote reporters: once
+// an IssueType has too many new issues pending, ReportHealthIssue returns ResourceExhausted
+// for its next new issue rather than success, while ResolveHealthIssue is still admitted and applied.
+func TestHealthIssueRPCsUnderLoad(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		gate := storeimpl.GateWorker(t)
 		store := fxutil.Test[healthplatformstore.Component](t,
@@ -133,13 +133,13 @@ func TestHealthIssueRPCsReportDroppedChanges(t *testing.T) {
 		srv := serverWithStore(store)
 
 		_, err := srv.ReportHealthIssue(context.Background(), &pb.ReportHealthIssueRequest{
-			Issue: &healthplatformpayload.Issue{Id: "remote:dropped", IssueName: "remote-test"},
+			Issue: &healthplatformpayload.Issue{Id: "remote:resolved-under-load", IssueName: "remote-test"},
 		})
 		require.NoError(t, err)
 		synctest.Wait()
-		require.NotNil(t, store.GetIssue("remote:dropped"))
+		require.NotNil(t, store.GetIssue("remote:resolved-under-load"))
 
-		// Hold the worker, wait until it is held on a change, and fill its queue through the RPC.
+		// Hold the worker, wait until it is held on a change, and report new issues through the RPC until refused.
 		gate.Hold()
 		_, err = srv.ReportHealthIssue(context.Background(), &pb.ReportHealthIssueRequest{
 			Issue: &healthplatformpayload.Issue{Id: "remote:held", IssueName: "remote-test"},
@@ -152,20 +152,29 @@ func TestHealthIssueRPCsReportDroppedChanges(t *testing.T) {
 				Issue: &healthplatformpayload.Issue{Id: fmt.Sprintf("remote:filler:%d", i), IssueName: "remote-test"},
 			})
 			if err != nil {
-				require.Equal(t, codes.ResourceExhausted, status.Code(err), "a report dropped on a full queue")
+				require.Equal(t, codes.ResourceExhausted, status.Code(err), "a refused new issue")
 				filled = true
 			}
 		}
-		require.True(t, filled, "the queue never filled")
+		require.True(t, filled, "new issues were never refused")
 
-		_, err = srv.ResolveHealthIssue(context.Background(), &pb.ResolveHealthIssueRequest{IssueId: "remote:dropped"})
-		require.Error(t, err)
-		assert.Equal(t, codes.ResourceExhausted, status.Code(err), "a resolution dropped on a full queue")
+		_, err = srv.ResolveHealthIssue(context.Background(), &pb.ResolveHealthIssueRequest{IssueId: "remote:resolved-under-load"})
+		require.NoError(t, err, "a resolution must be admitted under load")
 
-		// Give any timer-based retry a minute to fire: the dropped resolution must still not be applied.
+		// Resolutions of unknown issues have a bound of their own, reported as such.
+		unknownRefused := false
+		for i := 0; i < 20_000 && !unknownRefused; i++ {
+			_, err := srv.ResolveHealthIssue(context.Background(), &pb.ResolveHealthIssueRequest{IssueId: fmt.Sprintf("remote:unknown:%d", i)})
+			if err != nil {
+				require.Equal(t, codes.ResourceExhausted, status.Code(err), "a refused resolution of an unknown issue")
+				assert.Contains(t, status.Convert(err).Message(), "too many changes of its kind are pending")
+				unknownRefused = true
+			}
+		}
+		require.True(t, unknownRefused, "resolutions of unknown issues were never refused")
+
 		gate.Release()
-		time.Sleep(time.Minute)
 		synctest.Wait()
-		assert.NotNil(t, store.GetIssue("remote:dropped"), "the dropped resolution is not applied later")
+		assert.Nil(t, store.GetIssue("remote:resolved-under-load"), "the resolution admitted under load must apply")
 	})
 }

@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Agent Health: resolutions of health issues are no longer dropped when a
+    component reports many new issues at once, and such a component no longer
+    keeps other components' issues from being reported.

@@ -96,7 +96,7 @@ func (p *CSIProvider) InjectInjector(pod *corev1.Pod, cfg InjectorConfig) Mutati
 	})
 	patcher.AddVolumeMount(corev1.VolumeMount{
 		Name:      EtcVolumeName,
-		MountPath: "/etc/ld.so.preload",
+		MountPath: ldSoPreloadMountPath,
 		ReadOnly:  true,
 	})
 

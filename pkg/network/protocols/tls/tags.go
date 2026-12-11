@@ -18,11 +18,17 @@ const (
 	TagTLSClientVersion = "tls.client_version:"
 	// TagTLSKeyExchangeGroup is the TLS 1.3 key exchange group, as a NamedGroup code point
 	TagTLSKeyExchangeGroup = "tls.key_exchange_group:"
-	version10              = "tls_1.0"
-	version11              = "tls_1.1"
-	version12              = "tls_1.2"
-	version13              = "tls_1.3"
+	// TagTLSAlert is the description code of a fatal alert sent before the ServerHello, i.e. a rejected handshake
+	TagTLSAlert = "tls.alert:"
+	version30   = "ssl_3.0"
+	version10   = "tls_1.0"
+	version11   = "tls_1.1"
+	version12   = "tls_1.2"
+	version13   = "tls_1.3"
 )
+
+// VersionSSL30 is SSL 3.0, which crypto/tls deprecates, but which servers can still negotiate
+const VersionSSL30 uint16 = 0x0300
 
 // Bitmask constants for Offered_versions matching kernelspace definitions
 const (
@@ -30,10 +36,12 @@ const (
 	OfferedTLSVersion11 uint8 = 0x02
 	OfferedTLSVersion12 uint8 = 0x04
 	OfferedTLSVersion13 uint8 = 0x08
+	OfferedSSLVersion30 uint8 = 0x10
 )
 
 // VersionTags maps TLS versions to tag names for server chosen version (exported for testing)
 var VersionTags = map[uint16]string{
+	VersionSSL30:     TagTLSVersion + version30,
 	tls.VersionTLS10: TagTLSVersion + version10,
 	tls.VersionTLS11: TagTLSVersion + version11,
 	tls.VersionTLS12: TagTLSVersion + version12,
@@ -42,6 +50,7 @@ var VersionTags = map[uint16]string{
 
 // ClientVersionTags maps TLS versions to tag names for client offered versions (exported for testing)
 var ClientVersionTags = map[uint16]string{
+	VersionSSL30:     TagTLSClientVersion + version30,
 	tls.VersionTLS10: TagTLSClientVersion + version10,
 	tls.VersionTLS11: TagTLSClientVersion + version11,
 	tls.VersionTLS12: TagTLSClientVersion + version12,
@@ -53,6 +62,7 @@ var offeredVersionBitmask = []struct {
 	bitMask uint8
 	version uint16
 }{
+	{OfferedSSLVersion30, VersionSSL30},
 	{OfferedTLSVersion10, tls.VersionTLS10},
 	{OfferedTLSVersion11, tls.VersionTLS11},
 	{OfferedTLSVersion12, tls.VersionTLS12},
@@ -67,9 +77,12 @@ type Tags struct {
 	OfferedVersions uint8
 	// KeyExchangeGroup is the TLS 1.3 key exchange group the server chose, from the ServerHello key_share extension
 	KeyExchangeGroup uint16
+	// AlertDescription is the description of the first fatal alert sent before a ServerHello, or 0 if none
+	AlertDescription uint8
 }
 
-// MergeWith merges the tags from another Tags struct into this one
+// MergeWith fills the fields of t that are not set with those of that. It is meant for two views of the same
+// connection: tags of different connections must not be merged, as the result could mix their fields.
 func (t *Tags) MergeWith(that Tags) {
 	if t.ChosenVersion == 0 {
 		t.ChosenVersion = that.ChosenVersion
@@ -83,6 +96,9 @@ func (t *Tags) MergeWith(that Tags) {
 	if t.KeyExchangeGroup == 0 {
 		t.KeyExchangeGroup = that.KeyExchangeGroup
 	}
+	if t.AlertDescription == 0 {
+		t.AlertDescription = that.AlertDescription
+	}
 }
 
 // IsEmpty returns true if all fields are zero
@@ -90,12 +106,12 @@ func (t *Tags) IsEmpty() bool {
 	if t == nil {
 		return true
 	}
-	return t.ChosenVersion == 0 && t.CipherSuite == 0 && t.OfferedVersions == 0 && t.KeyExchangeGroup == 0
+	return t.ChosenVersion == 0 && t.CipherSuite == 0 && t.OfferedVersions == 0 && t.KeyExchangeGroup == 0 && t.AlertDescription == 0
 }
 
 // String returns a string representation of the Tags struct
 func (t *Tags) String() string {
-	return fmt.Sprintf("ChosenVersion: %d, CipherSuite: %d, OfferedVersions: %d, KeyExchangeGroup: %d", t.ChosenVersion, t.CipherSuite, t.OfferedVersions, t.KeyExchangeGroup)
+	return fmt.Sprintf("ChosenVersion: %d, CipherSuite: %d, OfferedVersions: %d, KeyExchangeGroup: %d, AlertDescription: %d", t.ChosenVersion, t.CipherSuite, t.OfferedVersions, t.KeyExchangeGroup, t.AlertDescription)
 }
 
 // parseOfferedVersions parses the Offered_versions bitmask into a slice of version strings
@@ -117,6 +133,10 @@ func hexCipherSuiteTag(cipherSuite uint16) string {
 
 func hexKeyExchangeGroupTag(group uint16) string {
 	return fmt.Sprintf("%s0x%04X", TagTLSKeyExchangeGroup, group)
+}
+
+func hexAlertTag(description uint8) string {
+	return fmt.Sprintf("%s0x%02X", TagTLSAlert, description)
 }
 
 // GetDynamicTags generates dynamic tags based on TLS information
@@ -144,6 +164,11 @@ func (t *Tags) GetDynamicTags() map[string]struct{} {
 	// Key exchange group as hex string
 	if t.KeyExchangeGroup != 0 {
 		tags[hexKeyExchangeGroupTag(t.KeyExchangeGroup)] = struct{}{}
+	}
+
+	// Pre-ServerHello alert description as hex string
+	if t.AlertDescription != 0 {
+		tags[hexAlertTag(t.AlertDescription)] = struct{}{}
 	}
 
 	return tags

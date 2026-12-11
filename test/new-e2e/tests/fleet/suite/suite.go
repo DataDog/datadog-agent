@@ -25,6 +25,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner/parameters"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/agent"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/backend"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/diagnostics"
 	fleethost "github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/host"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/installer"
@@ -92,7 +93,7 @@ type FleetSuite struct {
 	e2e.BaseSuite[environments.Host]
 
 	Agent     *agent.Agent
-	Backend   *backend.Backend
+	Daemon    *daemon.Client
 	Host      *fleethost.Host
 	Installer *installer.Installer
 
@@ -106,9 +107,17 @@ func (s *FleetSuite) SetupSuite() {
 	defer s.CleanupOnSetupFailure()
 
 	s.Agent = agent.New(s.T, s.Env())
-	s.Backend = backend.New(s.T, s.Env())
+	s.Daemon = daemon.NewClient(s.T, s.Env().RemoteHost)
 	s.Host = fleethost.New(s.Env())
 	s.Installer = installer.New(s.T, s.Env())
+}
+
+// StartAgentExperiment sends the full package catalog, then starts an experiment of the Agent to version.
+func (s *FleetSuite) StartAgentExperiment(version string) error {
+	if err := s.Daemon.SetCatalog(backend.LoadCatalog(s.T()).DaemonCatalog()); err != nil {
+		return fmt.Errorf("error setting catalog: %w", err)
+	}
+	return s.Daemon.StartExperiment("datadog-agent", version, daemon.WithRestartWait())
 }
 
 // BeforeTest records when the test starts, to bound the diagnostics collected if it fails.

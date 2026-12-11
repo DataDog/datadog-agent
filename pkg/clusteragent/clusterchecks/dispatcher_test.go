@@ -12,6 +12,7 @@ import (
 	"sort"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -19,6 +20,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
+	adscheduler "github.com/DataDog/datadog-agent/comp/core/autodiscovery/scheduler"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/clusterchecks/types"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/agentprofiling"
@@ -113,6 +115,40 @@ func TestExcludeEndpoint(t *testing.T) {
 	// Should schedule config2 only
 	dispatcher.Schedule([]integration.Config{config1, config2})
 	assert.Equal(t, 1, len(dispatcher.store.endpointsConfigs["node2"]))
+
+	requireNotLocked(t, dispatcher.store)
+}
+
+func TestExclusionChangeThroughController(t *testing.T) {
+	fakeTagger := taggerfxmock.SetupFakeTagger(t)
+	dispatcher := newDispatcher(fakeTagger)
+
+	synctest.Test(t, func(t *testing.T) {
+		controller := adscheduler.NewControllerAndStart()
+		defer controller.Stop()
+		controller.Register("clusterchecks", dispatcher, false)
+
+		included := generateEndpointsIntegration("endpoints-check", "node1", false)
+		excluded := generateEndpointsIntegration("endpoints-check", "node1", true)
+
+		controller.ApplyChanges(integration.ConfigChanges{Schedule: []integration.Config{included}})
+		synctest.Wait()
+		require.Len(t, dispatcher.store.endpointsConfigs["node1"], 1)
+
+		controller.ApplyChanges(integration.ConfigChanges{
+			Unschedule: []integration.Config{included},
+			Schedule:   []integration.Config{excluded},
+		})
+		synctest.Wait()
+		assert.Empty(t, dispatcher.store.endpointsConfigs["node1"])
+
+		controller.ApplyChanges(integration.ConfigChanges{
+			Unschedule: []integration.Config{excluded},
+			Schedule:   []integration.Config{included},
+		})
+		synctest.Wait()
+		assert.Len(t, dispatcher.store.endpointsConfigs["node1"], 1)
+	})
 
 	requireNotLocked(t, dispatcher.store)
 }
