@@ -32,6 +32,7 @@ go_library(
         "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
         "@io_k8s_apimachinery//pkg/labels",
         "@io_k8s_apimachinery//pkg/runtime",
+        "@io_k8s_apimachinery//pkg/types",
         "@io_k8s_client_go//discovery",
         "@io_k8s_client_go//kubernetes/typed/coordination/v1:coordination",
         "@io_k8s_client_go//kubernetes/typed/core/v1:core",
@@ -39,6 +40,7 @@ go_library(
         "@io_k8s_client_go//tools/leaderelection",
         "@io_k8s_client_go//tools/leaderelection/resourcelock",
         "@io_k8s_client_go//tools/record",
+        "@io_k8s_client_go//util/retry",
     ],
 )
 
@@ -47,6 +49,7 @@ dd_agent_go_test(
     srcs = [
         "leaderelection_engine_test.go",
         "leaderelection_test.go",
+        "pod_deletion_cost_test.go",
         "status_test.go",
     ],
     embed = [":leaderelection"],
@@ -60,6 +63,7 @@ dd_agent_go_test(
     deps = [
         "//comp/core/telemetry/def",
         "//internal/third_party/client-go/tools/leaderelection/resourcelock",
+        "//pkg/config/mock",
         "//pkg/errors",
         "//pkg/util/cache",
         "//pkg/util/kubernetes/apiserver",

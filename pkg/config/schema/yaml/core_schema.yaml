@@ -9277,6 +9277,15 @@ properties:
     default: true
     tags:
     - full-agent-only:true
+  leader_election_set_pod_deletion_cost:
+    node_type: setting
+    type: boolean
+    default: false
+    comment: When true, the Cluster Agent leader sets the controller.kubernetes.io/pod-deletion-cost
+      annotation on its own pod so that ReplicaSet scale-downs delete followers first. Requires
+      the patch permission on pods in the Cluster Agent namespace.
+    tags:
+    - full-agent-only:true
   leader_lease_name:
     node_type: setting
     type: string

@@ -1,0 +1,10 @@
+---
+enhancements:
+  - |
+    Add the ``leader_election_set_pod_deletion_cost`` setting (default ``false``).
+    When enabled, the Cluster Agent leader sets the
+    ``controller.kubernetes.io/pod-deletion-cost`` annotation on its own pod, so that
+    during a rollout with two or more replicas the old ReplicaSet deletes its followers
+    before the leader, and leadership passes once, directly to a new pod. It requires
+    the ``patch`` permission on pods in the Cluster Agent namespace; without it, leader
+    election is not affected.
