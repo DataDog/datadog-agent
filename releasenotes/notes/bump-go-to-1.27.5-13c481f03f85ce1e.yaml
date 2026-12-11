@@ -1,4 +1,10 @@
 ---
+upgrade:
+  - |
+    On macOS, the Datadog Agent now requires macOS 13 (Ventura) or later, as Go
+    ``1.27`` dropped support for macOS 12 (Monterey). Hosts running macOS 12
+    must upgrade macOS before upgrading the Agent, or remain on a prior Agent
+    7.x release.
 enhancements:
-- |
+  - |
     Agents are now built with Go ``1.27.5``.
