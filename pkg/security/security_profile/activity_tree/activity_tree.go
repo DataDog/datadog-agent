@@ -643,7 +643,7 @@ func (at *ActivityTree) insertEvent(event *model.Event, dryRun bool, insertMissi
 		return false, nil, nil, err
 	}
 
-	node, newProcessNode, err := at.createProcessNode(event.ProcessCacheEntry, imageTagID, generationType, !insertMissingProcesses /*dryRun*/, resolvers)
+	node, newProcessNode, err := at.createProcessNode(event.ProcessCacheEntry, imageTagID, event.ResolveEventTime(), generationType, !insertMissingProcesses /*dryRun*/, resolvers)
 	unattributed := errors.Is(err, ErrBrokenLineage) && at.canBeUnattributed(event, dryRun, insertMissingProcesses)
 	if err != nil && !unattributed {
 		return false, nil, nil, err
@@ -672,7 +672,7 @@ func (at *ActivityTree) insertEvent(event *model.Event, dryRun bool, insertMissi
 		at.UnattributedActivity = nil
 		return false, nil, nil, ErrBrokenLineage
 	}
-	at.Stats.SizeBytes += node.AppendImageTagID(imageTagID, event.ResolveEventTime())
+	node.refreshLineage(imageTagID, event.ResolveEventTime(), at.Stats)
 
 	return newEntry, node, activityNodes, nil
 }
@@ -914,6 +914,8 @@ func (at *ActivityTree) lineageLeavesSelector(entry *model.ProcessCacheEntry) bo
 	return false
 }
 
+// CreateProcessNode looks up or inserts the provided entry in the tree, and refreshes its lineage for the image tag.
+// It serves the snapshot, which sees the processes now: their exec time can be older than the eviction timeout.
 func (at *ActivityTree) CreateProcessNode(entry *model.ProcessCacheEntry, imageTag string, generationType NodeGenerationType, dryRun bool, resolvers *resolvers.EBPFResolvers) (*ProcessNode, bool, error) {
 	var imageTagID uint64
 	if dryRun {
@@ -922,11 +924,11 @@ func (at *ActivityTree) CreateProcessNode(entry *model.ProcessCacheEntry, imageT
 	} else {
 		imageTagID = at.GetOrInsertImageTag(imageTag)
 	}
-	return at.createProcessNode(entry, imageTagID, generationType, dryRun, resolvers)
+	return at.createProcessNode(entry, imageTagID, time.Now(), generationType, dryRun, resolvers)
 }
 
 // createProcessNode looks up or inserts the provided entry in the tree
-func (at *ActivityTree) createProcessNode(entry *model.ProcessCacheEntry, imageTagID uint64, generationType NodeGenerationType, dryRun bool, resolvers *resolvers.EBPFResolvers) (*ProcessNode, bool, error) {
+func (at *ActivityTree) createProcessNode(entry *model.ProcessCacheEntry, imageTagID uint64, timestamp time.Time, generationType NodeGenerationType, dryRun bool, resolvers *resolvers.EBPFResolvers) (*ProcessNode, bool, error) {
 	if entry == nil {
 		return nil, false, nil
 	}
@@ -944,7 +946,7 @@ func (at *ActivityTree) createProcessNode(entry *model.ProcessCacheEntry, imageT
 		return nil, false, err
 	}
 	if quickMatch != nil && !dryRun {
-		at.Stats.SizeBytes += quickMatch.applyImageTagOnLineageIfNeeded(imageTagID)
+		quickMatch.refreshLineage(imageTagID, timestamp, at.Stats)
 	}
 	if quickMatch != nil && len(branchToInsert) == 0 {
 		// we can return immediately, we've found a direct hit from the cookie of the input entry
@@ -962,10 +964,10 @@ func (at *ActivityTree) createProcessNode(entry *model.ProcessCacheEntry, imageT
 		parent = quickMatch
 	}
 
-	return at.insertBranch(parent, branchToInsert, imageTagID, generationType, dryRun, resolvers)
+	return at.insertBranch(parent, branchToInsert, imageTagID, timestamp, generationType, dryRun, resolvers)
 }
 
-func (at *ActivityTree) insertBranch(parent ProcessNodeParent, branchToInsert []*model.ProcessCacheEntry, imageTagID uint64, generationType NodeGenerationType, dryRun bool, r *resolvers.EBPFResolvers) (*ProcessNode, bool, error) {
+func (at *ActivityTree) insertBranch(parent ProcessNodeParent, branchToInsert []*model.ProcessCacheEntry, imageTagID uint64, timestamp time.Time, generationType NodeGenerationType, dryRun bool, r *resolvers.EBPFResolvers) (*ProcessNode, bool, error) {
 	var matchingNode *ProcessNode
 	var branchIncrement int
 	var newNode, newNodeFromRebase bool
@@ -1011,13 +1013,13 @@ func (at *ActivityTree) insertBranch(parent ProcessNodeParent, branchToInsert []
 		}
 
 		// if we reach this point, we can safely return the last inserted entry and indicate that the tree was modified
-		at.Stats.SizeBytes += matchingNode.applyImageTagOnLineageIfNeeded(imageTagID)
+		matchingNode.refreshLineage(imageTagID, timestamp, at.Stats)
 		return matchingNode, true, nil
 	}
 
 	// if we reach this point, we've successfully found the matching node in the tree without modifying the tree
-	if matchingNode != nil {
-		at.Stats.SizeBytes += matchingNode.applyImageTagOnLineageIfNeeded(imageTagID)
+	if matchingNode != nil && !dryRun {
+		matchingNode.refreshLineage(imageTagID, timestamp, at.Stats)
 	}
 	return matchingNode, newNode, nil
 }
@@ -1144,7 +1146,7 @@ func (at *ActivityTree) rebaseTree(parent ProcessNodeParent, childIndexToRebase 
 				// the remaining nodes of the branch on top of it
 				newRebasedChild := at.rebaseTree(parent, childIndexToRebase, newParent, nil, generationType, resolvers)
 				at.cacheProcessNode(topLevelNode, newRebasedChild)
-				output, _, _ := at.insertBranch(newRebasedChild, branchToInsert[:len(branchToInsert)-1], 0, generationType, false, resolvers)
+				output, _, _ := at.insertBranch(newRebasedChild, branchToInsert[:len(branchToInsert)-1], 0, time.Time{}, generationType, false, resolvers)
 
 				if output == nil {
 					return newRebasedChild
