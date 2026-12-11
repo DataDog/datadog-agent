@@ -276,6 +276,7 @@ profiles:
           - method
           - path
           - auth
+          - source
       - name: grpc.request_duration_seconds
         preserve_tags:
           - service_method
