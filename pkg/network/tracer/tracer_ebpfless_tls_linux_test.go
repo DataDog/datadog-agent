@@ -49,7 +49,11 @@ func TestEbpflessTLSTags(t *testing.T) {
 			clientCfg *tls.Config
 			// rejected is set when the server must refuse the handshake
 			rejected bool
-			present  []string
+			// group is the key exchange group the handshake must negotiate, if set
+			group tls.CurveID
+			// mlkem enables the ML-KEM hybrids, which the module's godebug settings turn off
+			mlkem   bool
+			present []string
 			// absentPrefixes are tag prefixes that must not appear
 			absentPrefixes []string
 			cipher         bool
@@ -66,15 +70,17 @@ func TestEbpflessTLSTags(t *testing.T) {
 				name:           "TLS-1.3-X25519",
 				serverCfg:      func(c *tls.Config) { c.MinVersion, c.MaxVersion = tls.VersionTLS13, tls.VersionTLS13 },
 				clientCfg:      &tls.Config{CurvePreferences: []tls.CurveID{tls.X25519}},
+				group:          tls.X25519,
 				present:        []string{version(tls.VersionTLS13), offered(tls.VersionTLS12), offered(tls.VersionTLS13), group(tls.X25519)},
 				absentPrefixes: []string{ddtls.TagTLSAlert},
 				cipher:         true,
 			},
 			{
-				// crypto/tls offers X25519MLKEM768 by default
 				name:           "TLS-1.3-X25519MLKEM768",
 				serverCfg:      func(c *tls.Config) { c.MinVersion, c.MaxVersion = tls.VersionTLS13, tls.VersionTLS13 },
-				clientCfg:      &tls.Config{},
+				clientCfg:      &tls.Config{CurvePreferences: []tls.CurveID{tls.X25519MLKEM768}},
+				group:          tls.X25519MLKEM768,
+				mlkem:          true,
 				present:        []string{version(tls.VersionTLS13), offered(tls.VersionTLS12), offered(tls.VersionTLS13), group(tls.X25519MLKEM768)},
 				absentPrefixes: []string{ddtls.TagTLSAlert},
 				cipher:         true,
@@ -91,6 +97,9 @@ func TestEbpflessTLSTags(t *testing.T) {
 
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
+				if tt.mlkem {
+					t.Setenv("GODEBUG", "tlsmlkem=1")
+				}
 				// every case has its own server, so it can't pass on another case's connection
 				addr := startTLSServerWithConfig(t, 0, tt.serverCfg, nil)
 				port := portOf(t, addr)
@@ -104,6 +113,9 @@ func TestEbpflessTLSTags(t *testing.T) {
 					require.Error(t, client.Handshake(), "handshake should be rejected")
 				} else {
 					require.NoError(t, client.Handshake())
+					if tt.group != 0 {
+						require.Equal(t, tt.group, client.ConnectionState().CurveID, "negotiated group")
+					}
 					_, err = client.Write([]byte("ping"))
 					require.NoError(t, err)
 					_, err = io.ReadFull(client, make([]byte, 4))

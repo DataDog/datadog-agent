@@ -65,6 +65,8 @@ func testCertificate(t *testing.T) tls.Certificate {
 
 // handshakeBytes runs a TLS handshake in memory and returns what the client and the server wrote
 func handshakeBytes(t *testing.T, clientCfg, serverCfg *tls.Config) (client, server []byte) {
+	// the module's godebug settings turn the ML-KEM hybrids off, but the processes the tracer observes use them
+	t.Setenv("GODEBUG", "tlsmlkem=1")
 	clientPipe, serverPipe := net.Pipe()
 	clientConn := &recordingConn{Conn: clientPipe}
 	serverConn := &recordingConn{Conn: serverPipe}
@@ -181,9 +183,8 @@ func TestTLSInspectorHandshakes(t *testing.T) {
 			},
 		},
 		{
-			// crypto/tls offers X25519MLKEM768 by default
 			name:      "TLS-1.3-X25519MLKEM768",
-			clientCfg: &tls.Config{},
+			clientCfg: &tls.Config{CurvePreferences: []tls.CurveID{tls.X25519MLKEM768}},
 			serverCfg: &tls.Config{MinVersion: tls.VersionTLS13},
 			expected: tlstags.Tags{
 				ChosenVersion:    tls.VersionTLS13,
@@ -213,7 +214,7 @@ func TestTLSInspectorHandshakes(t *testing.T) {
 }
 
 func TestTLSInspectorReassemblesSegments(t *testing.T) {
-	client, server := handshakeBytes(t, &tls.Config{}, &tls.Config{MinVersion: tls.VersionTLS13})
+	client, server := handshakeBytes(t, &tls.Config{CurvePreferences: []tls.CurveID{tls.X25519MLKEM768}}, &tls.Config{MinVersion: tls.VersionTLS13})
 	f := newTLSTestFlow(t, config.New())
 	f.handshake()
 
