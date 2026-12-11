@@ -35,10 +35,11 @@ type NewIssueLimitsProvider struct {
 //   - any change, while the store is stopping;
 //   - a report of a new issue, when too many are pending for its IssueType
 //     or in total;
-//   - a resolution that may change nothing, when too many are pending: the
-//     issue is unknown (not held, nothing pending, not resolved within the
-//     last day). A repeat of a pending resolution adds nothing, so it is
-//     never dropped.
+//   - before the store restored its saved issues, a resolution of an unknown
+//     issue (not held, nothing pending, not resolved within the last day),
+//     when too many are pending. Once restored, such a resolution changes
+//     nothing: it is accepted without error and dropped. A repeat of a
+//     pending resolution adds nothing, so it is never dropped.
 //
 // Drops are counted in health_platform.operations_dropped.
 var ErrQueueFull = errors.New("health platform dropped the change: the store is stopping, or too many changes of its kind are pending")

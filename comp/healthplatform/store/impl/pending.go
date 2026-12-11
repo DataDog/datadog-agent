@@ -21,8 +21,8 @@ const (
 	// maxPendingNewIssues bounds the pending reports of new issues across IssueTypes, as remote reporters choose
 	// theirs. At about 3 KB each, that is about 9 MiB.
 	maxPendingNewIssues = 3000
-	// maxPendingUnknownResolutions bounds the pending resolutions of unknown issues. It is separate, so that new
-	// issues can't crowd them out.
+	// maxPendingUnknownResolutions bounds the resolutions of unknown issues made while loading, which may resolve a
+	// saved issue. It is separate, so that new issues can't crowd them out. Once restored, they are dropped.
 	maxPendingUnknownResolutions = 10_000
 	// maxTakenChanges bounds the changes the worker takes at once, which bounds how long it holds pendingMu, and so
 	// how long callers can wait for it.
@@ -282,9 +282,10 @@ func (h *healthPlatformImpl) admitReport(issue *healthplatform.Issue) bool {
 	return true
 }
 
-// admitResolution records the resolution of issueID. It returns false when the store is stopping, or the issue is
-// unknown (not held, nothing pending, not resolved within resolvedIssueTTL) and maxPendingUnknownResolutions are
-// pending.
+// admitResolution records the resolution of issueID. Once restored, the resolution of an unknown issue (not held,
+// nothing pending, not resolved within resolvedIssueTTL) changes nothing, so it is dropped. While loading, the issue
+// may be saved, so it is recorded, and bounded by maxPendingUnknownResolutions. It returns false when the store is
+// stopping, or that bound is full.
 func (h *healthPlatformImpl) admitResolution(issueID string) bool {
 	h.pendingMu.Lock()
 	defer h.pendingMu.Unlock()
@@ -300,6 +301,11 @@ func (h *healthPlatformImpl) admitResolution(issueID string) bool {
 	// before pruning drops it.
 	if e.base == baseResolved && (e.pending == pendingNone || e.pending == pendingReport) && time.Since(e.resolvedAt) > resolvedIssueTTL {
 		e.base, e.resolvedAt = baseUnknown, time.Time{}
+	}
+	if e.base == baseUnknown && e.pending == pendingNone && s.restored {
+		// Once restored, admission knows every issue the store holds: this one isn't, so there is nothing to resolve.
+		delete(s.entries, issueID)
+		return true
 	}
 	switch e.pending {
 	case pendingResolve:

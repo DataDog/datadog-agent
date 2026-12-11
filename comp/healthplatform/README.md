@@ -78,21 +78,22 @@ Autodiscovery's two issue types have 1000. A report under another `IssueName` th
 counts as new, as it starts a new lifecycle, unless a later report before it applies is back to the
 issue's `IssueName`. As each issue has one pending change, pending updates are bounded by the active
 issues; once the worker took a change, though, a later report of the same issue no longer folds into
-it, so a stalled worker can apply and log both. Resolutions that may change nothing, of issues the
-store neither holds, nor has pending, nor resolved within the last day, have a bound of their own,
-10000, so new issues can't crowd them out. A repeated pending resolution adds nothing. Retrying the
-resolution of an issue resolved within the last day, to recover a lost notification, doesn't count
-against it, and sends the resolution again. Before the store restored its saved issues it can't tell
-a saved issue from an unknown one, so a resolution of an issue it doesn't hold counts against that
-bound, unless it replaces a pending report, whose new-issue charge it keeps. Egress, which sends resolutions to
+it, so a stalled worker can apply and log both. Once the store restored its saved issues, it knows
+every issue it holds: a resolution of an unknown issue, which it neither holds, nor has pending, nor
+resolved within the last day, changes nothing, so it is accepted and dropped. Before restore, it
+can't tell a saved issue from an unknown one, so such resolutions are kept until restore, with a
+bound of their own, 10000, so that new issues can't crowd them out; one that replaces a pending report
+counts against the report's issue type limit instead. A repeated pending resolution adds nothing.
+Retrying the resolution of an issue resolved within the last day, to recover a lost notification,
+isn't bounded, and sends the resolution again. Egress, which sends resolutions to
 the intake, only learns of them through that notification: one lost while egress is busy leaves the
 intake to expire the issue on its own TTL, but the store has dropped it and stops reporting it. A
 change counts against its
 bound until the worker applied it. A change over those bounds, or any change made while the
 store is stopping, is dropped and counted in the `health_platform.operations_dropped` telemetry
 counter, the store logs a warning, and `ReportIssue` or `ResolveIssue` returns `ErrQueueFull`:
-`ResolveIssue` only while stopping, or for a resolution that may change nothing once its bound is
-full, in which case a resolution of the issue already pending still applies. Nothing retries a dropped change: remote reporters get `RESOURCE_EXHAUSTED` from the
+`ResolveIssue` only while stopping, or, before restore, for a resolution of an unknown issue once its
+bound is full. Nothing retries a dropped change: remote reporters get `RESOURCE_EXHAUSTED` from the
 `ReportHealthIssue` and `ResolveHealthIssue` RPCs, and the Python `report_issue` and `resolve_issue`
 bindings return normally. Lifecycle state is saved at
 most every 10 seconds, only when it changed, and once more on shutdown.

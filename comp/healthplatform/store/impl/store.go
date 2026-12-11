@@ -1069,13 +1069,15 @@ func (h *healthPlatformImpl) restorePersistedState(state *PersistedState) error 
 		if persisted.State != IssueStateResolved {
 			// resolveIssue resolves it, whether it has an IssueType or not.
 			activeIDs[issueID] = persisted.IssueType
+		} else {
+			// A retry resends its resolution, whether it has an IssueType or not.
+			resolvedIDs[issueID] = parseResolvedAt(persisted)
 		}
 		if persisted.IssueType == "" {
 			continue
 		}
 
 		if persisted.State == IssueStateResolved {
-			resolvedIDs[issueID] = parseResolvedAt(persisted)
 			resolvedIssues = append(resolvedIssues, &healthplatform.Issue{
 				Id:             issueID,
 				IssueName:      persisted.IssueType,

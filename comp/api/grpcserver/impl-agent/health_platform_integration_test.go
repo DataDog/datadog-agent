@@ -111,7 +111,8 @@ func TestHealthIssueRPCsDoNotWaitForSlowStore(t *testing.T) {
 
 // TestHealthIssueRPCsUnderLoad checks how the real store's limits reach remote reporters: once
 // an IssueType has too many new issues pending, ReportHealthIssue returns ResourceExhausted
-// for its next new issue rather than success, while ResolveHealthIssue is still admitted and applied.
+// for its next new issue rather than success, while ResolveHealthIssue is still admitted and applied, and resolutions
+// of issues the store doesn't hold are accepted without being queued.
 func TestHealthIssueRPCsUnderLoad(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		gate := storeimpl.GateWorker(t)
@@ -161,17 +162,12 @@ func TestHealthIssueRPCsUnderLoad(t *testing.T) {
 		_, err = srv.ResolveHealthIssue(context.Background(), &pb.ResolveHealthIssueRequest{IssueId: "remote:resolved-under-load"})
 		require.NoError(t, err, "a resolution must be admitted under load")
 
-		// Resolutions of unknown issues have a bound of their own, reported as such.
-		unknownRefused := false
-		for i := 0; i < 20_000 && !unknownRefused; i++ {
+		// Once restored, the store knows every issue it holds: resolutions of other issues change nothing, so they
+		// are accepted and dropped, however many come.
+		for i := range 20_000 {
 			_, err := srv.ResolveHealthIssue(context.Background(), &pb.ResolveHealthIssueRequest{IssueId: fmt.Sprintf("remote:unknown:%d", i)})
-			if err != nil {
-				require.Equal(t, codes.ResourceExhausted, status.Code(err), "a refused resolution of an unknown issue")
-				assert.Contains(t, status.Convert(err).Message(), "too many changes of its kind are pending")
-				unknownRefused = true
-			}
+			require.NoError(t, err, "a resolution of an unknown issue changes nothing, so it isn't refused")
 		}
-		require.True(t, unknownRefused, "resolutions of unknown issues were never refused")
 
 		gate.Release()
 		synctest.Wait()

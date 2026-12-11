@@ -1360,23 +1360,34 @@ func TestRepeatedReportsMerge(t *testing.T) {
 	assert.True(t, resolveAllPending(h))
 }
 
-// fillUnknownResolutions holds the worker and fills the bound on resolutions that may change nothing, so that a
-// resolution counted against it is refused until the gate is released.
-func fillUnknownResolutions(t *testing.T, h *healthPlatformImpl, gate *WorkerGate) {
+// parkWorker holds the worker on a change, so that what admission records next stays pending.
+func parkWorker(t *testing.T, h *healthPlatformImpl, gate *WorkerGate) {
 	t.Helper()
 	gate.Hold()
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "parked:1", IssueName: "parked"}))
 	gate.WaitParked(t)
-	for i := range maxPendingUnknownResolutions {
-		require.NoError(t, h.ResolveIssue(fmt.Sprintf("unknown:%d", i)))
-	}
-	require.ErrorIs(t, h.ResolveIssue("unknown:fresh"), storedef.ErrQueueFull, "the bound must be full")
+}
+
+// pendingRetry reports whether issueID has a pending retry of its resolution.
+func pendingRetry(h *healthPlatformImpl, issueID string) bool {
+	h.pendingMu.Lock()
+	defer h.pendingMu.Unlock()
+	e := h.pendingState.entries[issueID]
+	return e != nil && e.pending == pendingResolve && e.retry
+}
+
+// assertDropped asserts that resolving issueID is accepted and leaves nothing: once restored, the store doesn't hold
+// the issue, so there is nothing to resolve.
+func assertDropped(t *testing.T, h *healthPlatformImpl, issueID string, msgAndArgs ...any) {
+	t.Helper()
+	assert.NoError(t, h.ResolveIssue(issueID), msgAndArgs...)
+	_, ok := pendingKindOf(h, issueID)
+	assert.False(t, ok, msgAndArgs...)
 }
 
 // TestRetriedResolutionRecoversLostNotification verifies that a caller retrying a resolution whose notification was
-// lost to a full observer channel notifies observers again, even when unrelated resolutions of unknown issues filled
-// their bound, and when a report of the issue was refused meanwhile: the issue was resolved recently, so the retry
-// isn't counted against that bound.
+// lost to a full observer channel notifies observers again, even when a report of the issue was refused meanwhile:
+// the issue was resolved recently, so the resolution is a retry.
 func TestRetriedResolutionRecoversLostNotification(t *testing.T) {
 	gate := GateWorker(t)
 	h := newTestStore(t)
@@ -1389,11 +1400,12 @@ func TestRetriedResolutionRecoversLostNotification(t *testing.T) {
 	flush(t, h)
 	require.Equal(t, "filler", receiveResolved(t, obs.ResolvedCh).GetId(), "the first notification was lost")
 
-	fillUnknownResolutions(t, h, gate)
+	parkWorker(t, h, gate)
 	fillNewIssues(t, h, "t")
 	require.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "victim:1", IssueName: "t", IssueType: "t"}), storedef.ErrQueueFull,
 		"a refused report must not end the retry window")
-	require.NoError(t, h.ResolveIssue("victim:1"), "a retry must not be refused by unrelated unknown resolutions")
+	require.NoError(t, h.ResolveIssue("victim:1"))
+	assert.True(t, pendingRetry(h, "victim:1"))
 	gate.Release()
 	flush(t, h)
 	assert.Equal(t, "victim:1", receiveResolved(t, obs.ResolvedCh).GetId(), "the retry must notify")
@@ -1414,8 +1426,9 @@ func TestResolutionBeforeRestoreOpensRetryWindow(t *testing.T) {
 	flush(t, h)
 	require.Nil(t, h.GetIssue("saved:1"))
 
-	fillUnknownResolutions(t, h, gate)
-	assert.NoError(t, h.ResolveIssue("saved:1"), "a retry must be admitted")
+	parkWorker(t, h, gate)
+	require.NoError(t, h.ResolveIssue("saved:1"))
+	assert.True(t, pendingRetry(h, "saved:1"), "a resolution of the resolved issue must be a retry")
 	gate.Release()
 }
 
@@ -1434,15 +1447,15 @@ func TestRetryDoesNotExtendRetryWindow(t *testing.T) {
 		require.NoError(t, h.ResolveIssue("t:1"))
 		flush(t, h)
 		time.Sleep(2 * time.Hour)
-		fillUnknownResolutions(t, h, gate)
-		assert.ErrorIs(t, h.ResolveIssue("t:1"), storedef.ErrQueueFull, "the window ran out a day after the first resolution")
+		parkWorker(t, h, gate)
+		assertDropped(t, h, "t:1", "the window ran out a day after the first resolution")
 		gate.Release()
 	})
 }
 
-// TestExpiredRetryDoesNotReopenRetryWindow verifies that a resolution retried once the window ran out, which counts
-// as unknown, doesn't open a new one when applied: the window comes from the issue's ResolvedAt, which a retry leaves
-// as it was.
+// TestExpiredRetryDoesNotReopenRetryWindow verifies that a resolution retried once the window ran out is dropped, as
+// the issue is unknown, and doesn't open a new window: the window comes from the issue's ResolvedAt, which nothing
+// renews.
 func TestExpiredRetryDoesNotReopenRetryWindow(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		gate := GateWorker(t)
@@ -1453,10 +1466,10 @@ func TestExpiredRetryDoesNotReopenRetryWindow(t *testing.T) {
 		flush(t, h)
 
 		time.Sleep(resolvedIssueTTL + time.Minute)
-		require.NoError(t, h.ResolveIssue("t:1"), "a late retry is admitted, counted as unknown")
+		assertDropped(t, h, "t:1", "a late retry is dropped")
 		flush(t, h)
-		fillUnknownResolutions(t, h, gate)
-		assert.ErrorIs(t, h.ResolveIssue("t:1"), storedef.ErrQueueFull, "the late retry must not reopen the window")
+		parkWorker(t, h, gate)
+		assertDropped(t, h, "t:1", "the late retry must not reopen the window")
 		gate.Release()
 	})
 }
@@ -1483,6 +1496,24 @@ func TestResolveAllAndRetriesStayBounded(t *testing.T) {
 	gate.Release()
 }
 
+// TestRestoredUntypedTombstoneResolutionIsARetry verifies that resolving an issue restored as resolved without an
+// IssueType is a retry too, rather than dropped as unknown.
+func TestRestoredUntypedTombstoneResolutionIsARetry(t *testing.T) {
+	gate := GateWorker(t)
+	h := newUnstartedTestStore(t)
+	h.persistence = &memPersistence{state: &PersistedState{
+		Version: persistedStateVersion,
+		Issues: map[string]*PersistedIssue{"saved:1": {
+			State: IssueStateResolved, ResolvedAt: time.Now().Add(-time.Hour).Format(time.RFC3339),
+		}},
+	}}
+	startTestStore(t, h)
+	parkWorker(t, h, gate)
+	require.NoError(t, h.ResolveIssue("saved:1"))
+	assert.True(t, pendingRetry(h, "saved:1"))
+	gate.Release()
+}
+
 // TestRestoredTombstoneWithoutResolvedAtIsNoRetry verifies that a tombstone restored without a valid ResolvedAt gets
 // no retry window: a fallback to the current time would renew it on every retry.
 func TestRestoredTombstoneWithoutResolvedAtIsNoRetry(t *testing.T) {
@@ -1493,8 +1524,8 @@ func TestRestoredTombstoneWithoutResolvedAtIsNoRetry(t *testing.T) {
 		Issues:  map[string]*PersistedIssue{"saved:1": {IssueType: "t", State: IssueStateResolved, ResolvedAt: "not a time"}},
 	}}
 	startTestStore(t, h)
-	fillUnknownResolutions(t, h, gate)
-	assert.ErrorIs(t, h.ResolveIssue("saved:1"), storedef.ErrQueueFull)
+	parkWorker(t, h, gate)
+	assertDropped(t, h, "saved:1")
 	gate.Release()
 }
 
@@ -1541,8 +1572,8 @@ func TestMergedReportsLogOneTransition(t *testing.T) {
 	assert.Equal(t, low, h.GetIssue("t:1").GetSeverity())
 }
 
-// TestRestoredTombstoneResolutionIsARetry verifies that resolving an issue restored as resolved isn't counted
-// against the bound on resolutions that may change nothing: it is a retry of a resolution made before the restart.
+// TestRestoredTombstoneResolutionIsARetry verifies that resolving an issue restored as resolved is a retry of a
+// resolution made before the restart, rather than dropped as unknown.
 func TestRestoredTombstoneResolutionIsARetry(t *testing.T) {
 	gate := GateWorker(t)
 	h := newUnstartedTestStore(t)
@@ -1553,15 +1584,15 @@ func TestRestoredTombstoneResolutionIsARetry(t *testing.T) {
 		}},
 	}}
 	startTestStore(t, h)
-	fillUnknownResolutions(t, h, gate)
-	assert.NoError(t, h.ResolveIssue("saved:1"))
+	parkWorker(t, h, gate)
+	require.NoError(t, h.ResolveIssue("saved:1"))
+	assert.True(t, pendingRetry(h, "saved:1"))
 	gate.Release()
 }
 
-// TestOldResolutionRetryCountsAsUnknown verifies that a resolution retried after resolvedIssueTTL, when the store
-// pruned the tombstone, counts against the bound on resolutions that may change nothing again, so the record of
-// resolved issues stays bounded.
-func TestOldResolutionRetryCountsAsUnknown(t *testing.T) {
+// TestOldResolutionRetryIsDropped verifies that a resolution retried after resolvedIssueTTL, when the store pruned the
+// tombstone, is dropped as the resolution of an unknown issue, so the record of resolved issues stays bounded.
+func TestOldResolutionRetryIsDropped(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		gate := GateWorker(t)
 		h := newTestStore(t)
@@ -1571,8 +1602,8 @@ func TestOldResolutionRetryCountsAsUnknown(t *testing.T) {
 		flush(t, h)
 
 		time.Sleep(resolvedIssueTTL + time.Minute)
-		fillUnknownResolutions(t, h, gate)
-		assert.ErrorIs(t, h.ResolveIssue("t:1"), storedef.ErrQueueFull)
+		parkWorker(t, h, gate)
+		assertDropped(t, h, "t:1")
 		gate.Release()
 	})
 }
@@ -1612,14 +1643,6 @@ func TestFullBoundsReopenOnceApplied(t *testing.T) {
 			fresh: func(h *healthPlatformImpl) error {
 				return h.ReportIssue(&healthplatformpayload.Issue{Id: "fresh:1", IssueName: "fresh", IssueType: "fresh"})
 			},
-		},
-		"resolutions that may change nothing": {
-			fill: func(t *testing.T, h *healthPlatformImpl) {
-				for i := range maxPendingUnknownResolutions {
-					require.NoError(t, h.ResolveIssue(fmt.Sprintf("unknown:%d", i)))
-				}
-			},
-			fresh: func(h *healthPlatformImpl) error { return h.ResolveIssue("unknown:fresh") },
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1749,22 +1772,25 @@ func TestRenamingAnIssueCountsAsNew(t *testing.T) {
 	assert.Equal(t, maxPendingNewIssuesPerType+2, h.pendingState.newTotal, "t:1 and t:2 keep one charge each")
 }
 
-// TestUnknownResolutionsAreBounded verifies that, once the store restored its saved issues, resolutions of issues it
-// neither holds nor has a pending change of are bounded, by a bound of their own, while a resolution of a pending
-// issue is still admitted.
-func TestUnknownResolutionsAreBounded(t *testing.T) {
+// TestUnknownResolutionsAreDroppedOnceRestored verifies that, once the store restored its saved issues, resolutions
+// of issues it neither holds nor has a pending change of are dropped: they leave nothing pending and count against
+// no bound, while a resolution of a pending issue is still recorded.
+func TestUnknownResolutionsAreDroppedOnceRestored(t *testing.T) {
 	gate := GateWorker(t)
 	h := newTestStore(t)
-	gate.Hold()
-	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "parked", IssueName: "t"}))
-	gate.WaitParked(t)
+	parkWorker(t, h, gate)
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "pending:1", IssueName: "t"}))
-	for i := range maxPendingUnknownResolutions {
+	for i := range 2 * maxPendingUnknownResolutions {
 		require.NoError(t, h.ResolveIssue(fmt.Sprintf("unknown:%d", i)))
 	}
-	assert.ErrorIs(t, h.ResolveIssue("unknown:overflow"), storedef.ErrQueueFull)
-	assert.NoError(t, h.ResolveIssue("pending:1"), "a resolution of a pending issue must be admitted")
-	assert.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "new:1", IssueName: "t"}), "new issues have their own bound")
+	assert.Equal(t, []pendingKind{pendingReport}, pendingStates(h))
+	assert.Equal(t, 1+1, entryCount(h), "only the parked and pending issues have an entry")
+	require.NoError(t, h.ResolveIssue("pending:1"))
+	assert.Empty(t, pendingStates(h), "the new issue is resolved before it was stored")
+	h.pendingMu.Lock()
+	assert.Zero(t, h.pendingState.unknownResolutions)
+	h.pendingMu.Unlock()
+	gate.Release()
 }
 
 // TestResolveAllBeforeRestoreIsHonored verifies that issues restored while a ResolveAllIssues is pending aren't
@@ -2078,9 +2104,9 @@ func TestReportOfExpiredIssueThenResolutionIsBounded(t *testing.T) {
 	})
 }
 
-// TestRefusedRetryOfExpiredIssueLeavesNoEntry verifies that a resolution of an issue resolved more than
-// resolvedIssueTTL ago, refused as the bound on unknown resolutions is full, doesn't keep the issue's entry.
-func TestRefusedRetryOfExpiredIssueLeavesNoEntry(t *testing.T) {
+// TestRetryOfExpiredIssueLeavesNoEntry verifies that a resolution of an issue resolved more than resolvedIssueTTL ago
+// is dropped, and doesn't keep the issue's entry, even before pruning.
+func TestRetryOfExpiredIssueLeavesNoEntry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		gate := GateWorker(t)
 		h := newTestStore(t)
@@ -2088,15 +2114,60 @@ func TestRefusedRetryOfExpiredIssueLeavesNoEntry(t *testing.T) {
 		flush(t, h)
 		require.NoError(t, h.ResolveIssue("old"))
 		flush(t, h)
-		fillUnknownResolutions(t, h, gate)
-		time.Sleep(resolvedIssueTTL + time.Minute) // with the worker parked, nothing prunes the entry
 
-		require.ErrorIs(t, h.ResolveIssue("old"), storedef.ErrQueueFull, "out of its retry window, the issue is unknown")
-		_, ok := pendingKindOf(h, "old")
-		assert.False(t, ok)
+		parkWorker(t, h, gate)
+		time.Sleep(resolvedIssueTTL + time.Minute) // with the worker parked, nothing prunes the entry
+		assertDropped(t, h, "old", "out of its retry window, the issue is unknown")
 		gate.Release()
 		flush(t, h)
 	})
+}
+
+// TestResolvingReopenedUnknownIssueIsAdmitted verifies that, while loading, an unknown issue resolved, reported again,
+// then resolved again has its last resolution admitted with the bound on unknown resolutions full: the issue doesn't
+// end up active.
+func TestResolvingReopenedUnknownIssueIsAdmitted(t *testing.T) {
+	h := newUnstartedTestStore(t)
+	require.NoError(t, h.ResolveIssue("t:1"))
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t"}))
+	for i := 0; h.ResolveIssue(fmt.Sprintf("unknown:%d", i)) == nil; i++ {
+		require.Less(t, i, maxPendingUnknownResolutions, "the bound must fill")
+	}
+	assert.NoError(t, h.ResolveIssue("t:1"))
+	startTestStore(t, h)
+	flush(t, h)
+	assert.Nil(t, h.GetIssue("t:1"))
+}
+
+// TestResolveAllBeforeRestoreKeepsNoUnknownEntries verifies that ResolveAllIssues calls made before restore don't keep
+// entries for the issues whose pending reports they drop, so that calls between them can't grow admission state.
+func TestResolveAllBeforeRestoreKeepsNoUnknownEntries(t *testing.T) {
+	h := newUnstartedTestStore(t)
+	for round := range 3 {
+		for i := range maxPendingNewIssuesPerType {
+			id := fmt.Sprintf("t:%d:%d", round, i)
+			require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: id, IssueName: "t", IssueType: "t"}))
+		}
+		h.ResolveAllIssues()
+		assert.Zero(t, entryCount(h))
+	}
+}
+
+// TestReportAfterResolveAllStaysChargedOnceRestored verifies that a report made after ResolveAllIssues, of an issue
+// then restored as active, keeps counting against its issue type limit: ResolveAllIssues resolves the restored issue
+// first, so the report starts a new lifecycle, even when repeated under the same IssueName.
+func TestReportAfterResolveAllStaysChargedOnceRestored(t *testing.T) {
+	h := newUnstartedTestStore(t)
+	h.ResolveAllIssues()
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "saved:1", IssueName: "saved", IssueType: "saved"}))
+	require.NoError(t, h.restorePersistedState(&PersistedState{
+		Version: persistedStateVersion,
+		Issues:  map[string]*PersistedIssue{"saved:1": {IssueType: "saved", State: IssueStateActive}},
+	}))
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "saved:1", IssueName: "saved", IssueType: "saved"}))
+	h.pendingMu.Lock()
+	defer h.pendingMu.Unlock()
+	assert.Equal(t, 1, h.pendingState.newPerType["saved"])
 }
 
 // TestReportAndResolvePairsLeaveNothingPending verifies that, once the store restored its saved issues, a new issue
@@ -2141,7 +2212,7 @@ func TestRenameBackToHeldNameNeedsNoRoom(t *testing.T) {
 }
 
 // TestRetryDuringRetryIsNotCounted verifies that resolving a resolved issue again while the worker applies a retry
-// of it is still a retry: it isn't counted against the bound on unknown resolutions.
+// of it is still a retry, rather than dropped as unknown.
 func TestRetryDuringRetryIsNotCounted(t *testing.T) {
 	gate := GateWorker(t)
 	h := newTestStore(t)
@@ -2153,11 +2224,8 @@ func TestRetryDuringRetryIsNotCounted(t *testing.T) {
 	gate.Hold()
 	require.NoError(t, h.ResolveIssue("t:1"))
 	gate.WaitParked(t) // the worker took the retry
-	for i := range maxPendingUnknownResolutions {
-		require.NoError(t, h.ResolveIssue(fmt.Sprintf("unknown:%d", i)))
-	}
-	require.ErrorIs(t, h.ResolveIssue("unknown:fresh"), storedef.ErrQueueFull, "the bound must be full")
-	assert.NoError(t, h.ResolveIssue("t:1"), "a retry must be admitted")
+	require.NoError(t, h.ResolveIssue("t:1"))
+	assert.True(t, pendingRetry(h, "t:1"), "a retry must be recorded")
 	gate.Release()
 }
 
