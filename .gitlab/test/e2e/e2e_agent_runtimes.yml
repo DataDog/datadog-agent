@@ -12,6 +12,27 @@
         - test/new-e2e/tests/agent-runtimes/**/*
       compare_to: $COMPARE_TO_BRANCH
 
+.on_check_runner_or_e2e_changes:
+  - !reference [.on_e2e_main_release_or_rc]
+  # Dynamic test selection only maps Go packages to tests, so it would skip the suite on these
+  # changes.
+  - changes:
+      paths:
+        - deps/agent_check_runner/**/*
+        - deps/agent_data_plane/**/*
+        - Dockerfiles/agent/**/*
+        - packages/agent/dependencies/**/*
+        - test/new-e2e/tests/agent-runtimes/check-runner/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    variables:
+      DYNAMIC_TESTS_FLAG: ""
+  - changes:
+      paths:
+        - cmd/**/*
+        - pkg/**/*
+        - comp/**/*
+      compare_to: $COMPARE_TO_BRANCH
+
 .on_agenttelemetry_or_e2e_changes:
   - !reference [.on_e2e_main_release_or_rc]
   - changes:
@@ -32,8 +53,22 @@ new-e2e-agent-runtimes:
   variables:
     TARGETS: ./tests/agent-runtimes
     TEAM: agent-runtimes
-    EXTRA_PARAMS: --skip "Windows"
+    # TestCheckRunnerDockerSuite runs in new-e2e-agent-runtimes-check-runner: it needs the
+    # container image, and the FIPS image does not bundle the check runner.
+    EXTRA_PARAMS: --skip "Windows|TestCheckRunnerDockerSuite"
     ON_NIGHTLY_FIPS: "true"
+
+new-e2e-agent-runtimes-check-runner:
+  extends: .new_e2e_template
+  needs:
+    - !reference [.needs_new_e2e_template]
+    - qa_agent_linux
+  rules:
+    - !reference [.on_check_runner_or_e2e_changes]
+    - !reference [.manual]
+  variables:
+    TARGETS: ./tests/agent-runtimes/check-runner
+    TEAM: agent-runtimes
 
 new-e2e-agent-telemetry:
   extends: .new_e2e_template
