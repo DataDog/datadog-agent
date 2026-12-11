@@ -507,21 +507,20 @@ func (pn *ProcessNode) InsertDNSEvent(evt *model.Event, imageTagID uint64, gener
 		stats.SizeBytes += dnsNode.AppendImageTagID(imageTagID, evt.ResolveEventTime())
 
 		// look for the DNS request type
-		for i := range dnsNode.Requests {
-			if dnsNode.Requests[i].Question.Type == evt.DNS.Question.Type {
+		for i, req := range dnsNode.Requests {
+			if req.Question.Type == evt.DNS.Question.Type {
 				// enrich the known question with the answers of this response, if any. This
 				// deliberately still reports "nothing new": see DNSNode.mergeDNSResponse.
-				if evt.DNS.Response != nil {
-					sizeBefore := dnsNode.size()
-					dnsNode.mergeDNSResponse(i, evt.DNS.Response)
-					stats.SizeBytes += dnsNode.size() - sizeBefore
-				}
+				sizeBefore := dnsNode.size()
+				req.AppendImageTagID(imageTagID, evt.ResolveEventTime())
+				dnsNode.mergeDNSResponse(i, evt.DNS.Response)
+				stats.SizeBytes += dnsNode.size() - sizeBefore
 				return false, &dnsNode.NodeBase
 			}
 		}
 
 		sizeBefore := dnsNode.size()
-		dnsNode.Requests = append(dnsNode.Requests, newDNSRequestEntry(&evt.DNS))
+		dnsNode.Requests = append(dnsNode.Requests, newDNSRequestEntry(&evt.DNS, imageTagID, evt.ResolveEventTime()))
 		stats.SizeBytes += dnsNode.size() - sizeBefore
 		return true, &dnsNode.NodeBase
 	}
@@ -693,6 +692,9 @@ func (pn *ProcessNode) TagAllNodes(imageTagID uint64, timestamp time.Time) {
 	}
 	for _, dns := range pn.DNSNames {
 		dns.AppendImageTagID(imageTagID, timestamp)
+		for _, req := range dns.Requests {
+			req.AppendImageTagID(imageTagID, timestamp)
+		}
 	}
 	for _, sock := range pn.Sockets {
 		sock.AppendImageTagID(imageTagID, timestamp)
@@ -746,7 +748,9 @@ func (pn *ProcessNode) EvictImageTag(imageTagID uint64) (bool, int64) {
 
 	// Evict image tag from dns nodes
 	for question, dns := range pn.DNSNames {
-		if shouldRemoveNode := dns.EvictImageTag(imageTagID); shouldRemoveNode {
+		shouldRemoveNode, dnsRemoved := dns.evictImageTag(imageTagID)
+		removed += dnsRemoved
+		if shouldRemoveNode {
 			removed += dns.size()
 			delete(pn.DNSNames, question)
 		}
@@ -864,7 +868,9 @@ func (pn *ProcessNode) evictBefore(before time.Time) (bool, int, int64) {
 		}
 	}
 	for name, dnsNode := range pn.DNSNames {
-		if dnsNode.evictBefore(before) {
+		remove, bytes := dnsNode.evictBefore(before)
+		removed += bytes
+		if remove {
 			removed += dnsNode.size()
 			delete(pn.DNSNames, name)
 		}
