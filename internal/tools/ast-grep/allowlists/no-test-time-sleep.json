@@ -15,7 +15,6 @@
   "comp/core/remoteagentregistry/impl/client_test.go": 1,
   "comp/core/remoteagentregistry/impl/registry_test.go": 2,
   "comp/core/secrets/impl/secrets_test.go": 4,
-  "comp/core/tagger/impl-remote/remote_test.go": 1,
   "comp/core/workloadmeta/collectors/internal/ecs/worker_test.go": 1,
   "comp/core/workloadmeta/collectors/internal/remote/generic_test.go": 1,
   "comp/core/workloadmeta/collectors/internal/remote/processcollector/process_collector_test.go": 1,

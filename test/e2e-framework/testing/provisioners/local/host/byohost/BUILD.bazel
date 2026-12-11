@@ -17,6 +17,7 @@ go_library(
         "//test/e2e-framework/testing/provisioners",
         "//test/e2e-framework/testing/runner",
         "//test/e2e-framework/testing/runner/parameters",
+        "//test/e2e-framework/testing/utils/ssh",
         "//test/fakeintake/version",
         "@com_github_stretchr_testify//require",
     ],

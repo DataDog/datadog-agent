@@ -700,10 +700,10 @@ func TestStatusPopulateInfo_MultipleInstances(t *testing.T) {
 				apiKeyConfigKey:     "logs_config.api_key",
 				consecutiveFailures: 5,
 			},
-			"apm_config.api_key": {
+			"multi_region_failover.api_key": {
 				apiKey:              nil,
 				refreshInterval:     15 * time.Minute,
-				apiKeyConfigKey:     "apm_config.api_key",
+				apiKeyConfigKey:     "multi_region_failover.api_key",
 				consecutiveFailures: 0,
 			},
 		},
@@ -728,8 +728,8 @@ func TestStatusPopulateInfo_MultipleInstances(t *testing.T) {
 	assert.Equal(t, "5 consecutive failures", instances["logs_config.api_key"]["Error"])
 
 	// Pending without failures
-	assert.Equal(t, "Pending", instances["apm_config.api_key"]["Status"])
-	assert.Nil(t, instances["apm_config.api_key"]["Error"])
+	assert.Equal(t, "Pending", instances["multi_region_failover.api_key"]["Status"])
+	assert.Nil(t, instances["multi_region_failover.api_key"]["Error"])
 }
 
 // Done Channel Tests - Goroutine lifecycle management
