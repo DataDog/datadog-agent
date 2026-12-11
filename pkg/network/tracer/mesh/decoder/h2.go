@@ -8,7 +8,9 @@ package decoder
 import (
 	"bytes"
 	"io"
+	"regexp"
 	"strconv"
+	"strings"
 
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/hpack"
@@ -74,6 +76,10 @@ type h2Stream struct {
 
 	model         desyncModel // inserts seen since the stream desynced
 	peerTableSize uint64      // the peer encoder's dynamic table size, from size updates seen
+	// learnNames lets a desynced stream name an unknown-name entry from its value's shape
+	// (see valueShapeName). Set only for ztunnel HBONE streams, whose CONNECT header set is
+	// fixed; Envoy streams carry arbitrary application headers.
+	learnNames bool
 }
 
 func newH2Stream(maxBufBytes int) *h2Stream {
@@ -183,11 +189,20 @@ func (s *h2Stream) finishHeaderBlock(stats *Stats, cb h2Callbacks) {
 	}
 
 	s.pending = nil
-	if _, err := s.dec.Write(block); err != nil {
-		s.hpackFailure(stats)
-		return
+	_, err := s.dec.Write(block)
+	if err == nil {
+		err = s.dec.Close()
 	}
-	if err := s.dec.Close(); err != nil {
+	if err != nil {
+		if !s.inserts {
+			// The decoder's table is empty, so the failure can only mean history this stream
+			// never saw (it attached mid-connection): retrying cannot help. Go desynced now
+			// and read this same block through the insert model.
+			s.markDesynced(stats)
+			s.resetHPACK()
+			s.finishDesyncedBlock(block, streamID, endStream, info, stats, cb)
+			return
+		}
 		s.hpackFailure(stats)
 		return
 	}
@@ -501,7 +516,7 @@ func (s *h2Stream) feed(payload []byte, stats *Stats, cb h2Callbacks) {
 // cannot attribute a wrong value. A block in which nothing resolves is skipped. The stream
 // returns to normal decoding once the peer's table is fully known.
 func (s *h2Stream) finishDesyncedBlock(block []byte, streamID uint32, endStream bool, info hpackBlockInfo, stats *Stats, cb h2Callbacks) {
-	fields, resolved, ok := s.model.decodeBlock(block)
+	fields, resolved, ok := s.model.decodeBlock(block, s.learnNames, stats)
 	if !ok {
 		s.hpackFailure(stats)
 		return
@@ -575,6 +590,7 @@ func (s *h2Stream) maybeResync(stats *Stats) {
 type hpackEntry struct {
 	name, value string
 	known       bool
+	class       int32 // for an unknown name: entries sharing a class share that name
 }
 
 // desyncModel records, in order, every dynamic-table insert the peer made since the stream
@@ -585,6 +601,10 @@ type hpackEntry struct {
 type desyncModel struct {
 	ents  []hpackEntry // oldest first
 	bytes int          // sum of entrySize over ents
+	// Unknown names: an insert that references an unknown entry's name shares its class, so
+	// a name learned for a class applies to the whole chain of inserts.
+	nextClass int32
+	learned   map[int32]string
 }
 
 // maxDesyncModelBytes bounds the model's memory. The peer's table never exceeds the largest
@@ -597,6 +617,53 @@ func (m *desyncModel) reset() {
 	clear(m.ents)
 	m.ents = m.ents[:0]
 	m.bytes = 0
+	m.nextClass = 0
+	clear(m.learned)
+}
+
+func (m *desyncModel) newClass() int32 {
+	m.nextClass++
+	return m.nextClass
+}
+
+// className returns the name of unknown-name class c for a field with value v. With learn,
+// a value of a strict, unambiguous shape names the class (valueShapeName). A learned name
+// is re-checked on every use: a value of any other shape drops it for good, since it shows
+// the guess does not hold for this chain.
+func (m *desyncModel) className(c int32, v string, learn bool, stats *Stats) (string, bool) {
+	if !learn {
+		return "", false
+	}
+	shape := valueShapeName(v)
+	if name, ok := m.learned[c]; ok {
+		if name == "" {
+			return "", false // poisoned by an earlier conflict: never learned again
+		}
+		if shape == name {
+			return name, true
+		}
+		m.learned[c] = ""
+		stats.H2HPACKNameLearnConflicts++
+		return "", false
+	}
+	if shape == "" {
+		return "", false
+	}
+	if m.learned == nil {
+		m.learned = make(map[int32]string)
+	}
+	m.learned[c] = shape
+	stats.H2HPACKNamesLearned++
+	return shape, true
+}
+
+// entry returns the dynamic-table entry at HPACK index idx (> static table), if tracked.
+func (m *desyncModel) entry(idx uint64) (hpackEntry, bool) {
+	k := idx - hpackStaticTableLen - 1 // 0 = newest
+	if idx <= hpackStaticTableLen || k >= uint64(len(m.ents)) {
+		return hpackEntry{}, false
+	}
+	return m.ents[len(m.ents)-1-int(k)], true
 }
 
 func (m *desyncModel) insert(e hpackEntry) {
@@ -635,7 +702,7 @@ func (m *desyncModel) field(idx uint64) (hpack.HeaderField, bool) {
 // false when the block is malformed (the caller then resets the model). Consumers read each
 // header's last occurrence and ignore blocks without :method or :status, so a left-out
 // field leaves that record's field empty, or the block unused.
-func (m *desyncModel) decodeBlock(b []byte) (fields []hpack.HeaderField, resolved bool, ok bool) {
+func (m *desyncModel) decodeBlock(b []byte, learn bool, stats *Stats) (fields []hpack.HeaderField, resolved bool, ok bool) {
 	resolved = true
 	for len(b) > 0 {
 		c := b[0]
@@ -646,10 +713,22 @@ func (m *desyncModel) decodeBlock(b []byte) (fields []hpack.HeaderField, resolve
 				return nil, false, false
 			}
 			b = rest
-			if hf, known := m.field(idx); known {
-				fields = append(fields, hf)
-			} else {
+			if idx <= hpackStaticTableLen {
+				fields = append(fields, hpackStaticTable[idx])
+				continue
+			}
+			e, tracked := m.entry(idx)
+			switch {
+			case !tracked:
 				resolved = false
+			case e.known:
+				fields = append(fields, hpack.HeaderField{Name: e.name, Value: e.value})
+			default:
+				if name, ok := m.className(e.class, e.value, learn, stats); ok {
+					fields = append(fields, hpack.HeaderField{Name: name, Value: e.value})
+				} else {
+					resolved = false
+				}
 			}
 		case c&0xe0 == 0x20: // dynamic table size update: eviction never shifts indices
 			_, rest, ok := hpackReadVarInt(b, 5)
@@ -670,30 +749,67 @@ func (m *desyncModel) decodeBlock(b []byte) (fields []hpack.HeaderField, resolve
 			b = rest
 			var name string
 			nameKnown := true
-			if idx == 0 {
+			var class int32
+			switch {
+			case idx == 0:
 				if name, b, ok = hpackReadString(b); !ok {
 					return nil, false, false
 				}
-			} else if hf, known := m.field(idx); known {
-				name = hf.Name
-			} else {
-				nameKnown = false
+			case idx <= hpackStaticTableLen:
+				name = hpackStaticTable[idx].Name
+			default:
+				if e, tracked := m.entry(idx); tracked && e.known {
+					name = e.name
+				} else if tracked {
+					nameKnown, class = false, e.class
+				} else {
+					nameKnown, class = false, m.newClass()
+				}
 			}
 			var value string
 			if value, b, ok = hpackReadString(b); !ok {
 				return nil, false, false
 			}
 			if incremental {
-				m.insert(hpackEntry{name: name, value: value, known: nameKnown})
+				m.insert(hpackEntry{name: name, value: value, known: nameKnown, class: class})
 			}
-			if nameKnown {
-				fields = append(fields, hpack.HeaderField{Name: name, Value: value, Sensitive: c&0xf0 == 0x10})
-			} else {
-				resolved = false
+			if !nameKnown {
+				var learned bool
+				if name, learned = m.className(class, value, learn, stats); !learned {
+					resolved = false
+					continue
+				}
 			}
+			fields = append(fields, hpack.HeaderField{Name: name, Value: value, Sensitive: c&0xf0 == 0x10})
 		}
 	}
 	return fields, resolved, true
+}
+
+var (
+	// W3C Trace Context traceparent, version 00.
+	traceparentRe = regexp.MustCompile(`^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$`)
+	// RFC 7239 Forwarded: comma-separated elements of ";"-separated for/by/host/proto pairs,
+	// each value an RFC 7230 token or a quoted string without escapes.
+	forwardedPair = "(?i:for|by|host|proto)=(?:\"[^\"\\\\]*\"|[!#$%&'*+.^_`|~0-9A-Za-z-]+)"
+	forwardedRe   = regexp.MustCompile(`^` + forwardedPair + `(?:;` + forwardedPair + `)*(?:\s*,\s*` + forwardedPair + `(?:;` + forwardedPair + `)*)*$`)
+	forwardedFor  = regexp.MustCompile(`(?i)(?:^|[;,]\s*)for=`)
+)
+
+// valueShapeName names a header from its value when the value strictly matches the syntax
+// of a header ztunnel puts on every HBONE CONNECT: "traceparent" (W3C, non-zero ids) or
+// "forwarded" (RFC 7239, with a for= pair). Anything else is "".
+func valueShapeName(v string) string {
+	if traceparentRe.MatchString(v) {
+		if v[3:35] != strings.Repeat("0", 32) && v[36:52] != strings.Repeat("0", 16) {
+			return "traceparent"
+		}
+		return ""
+	}
+	if forwardedRe.MatchString(v) && forwardedFor.MatchString(v) {
+		return "forwarded"
+	}
+	return ""
 }
 
 // hpackReadString decodes an RFC 7541 §5.2 string literal (Huffman or raw).

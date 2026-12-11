@@ -175,10 +175,13 @@ type Stats struct {
 	H2HPACKDesyncSkipped       uint64 `json:"h2_hpack_desync_skipped"`       // header blocks skipped while desynced (nothing in them resolved)
 	H2HPACKDesyncDecoded       uint64 `json:"h2_hpack_desync_decoded"`       // header blocks with dynamic-table references decoded from inserts tracked while desynced
 	H2HPACKDesyncPartial       uint64 `json:"h2_hpack_desync_partial"`       // blocks emitted while desynced with fields of unknown entries left out
+	H2HPACKNamesLearned        uint64 `json:"h2_hpack_names_learned"`        // unknown header names learned from a strict value shape (ztunnel desynced streams)
+	H2HPACKNameLearnConflicts  uint64 `json:"h2_hpack_name_learn_conflicts"` // learned names dropped because a later value had another shape
 	H2HPACKResyncs             uint64 `json:"h2_hpack_resyncs"`              // desynced streams back on a normal decoder (table cleared, or fully re-learned from tracked inserts)
 	H2StreamsRecreatedDesynced uint64 `json:"h2_streams_recreated_desynced"` // evicted live connections whose stream restarted desynced
 	H2StreamAbandons           uint64 `json:"h2_stream_abandons"`
 	TunnelOpens                uint64 `json:"tunnel_opens"`
+	TunnelsWithoutAuthority    uint64 `json:"tunnels_without_authority"` // CONNECTs not opened because :authority was missing (e.g. left out while desynced)
 	TunnelCloses               uint64 `json:"tunnel_closes"`
 	TunnelEvictions            uint64 `json:"tunnel_evictions"`
 	StreamEvictions            uint64 `json:"stream_evictions"`

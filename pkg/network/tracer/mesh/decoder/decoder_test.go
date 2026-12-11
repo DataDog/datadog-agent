@@ -988,7 +988,12 @@ func TestHPACKDesyncSkipsInsteadOfResetLoopAndRecovers(t *testing.T) {
 	var hbuf bytes.Buffer
 	henc := hpack.NewEncoder(&hbuf)
 
-	// Lost: the preface and the first CONNECT, which inserts :method, :authority, forwarded, baggage.
+	// Decoded: the preface and a first CONNECT, so the decoder's table is not empty.
+	wire := append(append([]byte(nil), h2Preface...), headersFrame(t, 1, hboneConnect(t, henc, &hbuf, "100.64.131.19:8080", "sb1-client"))...)
+	dec.HandleEvent(dataEvent(tuple, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x100, 900, wire, true))
+	require.Equal(t, uint64(1), dec.Stats().TunnelOpens)
+
+	// Lost for good: a CONNECT inserting a new :authority and baggage, which every later one references.
 	_ = hboneConnect(t, henc, &hbuf, "100.64.131.20:8080", "sb2-client")
 
 	const later = 50
@@ -999,12 +1004,13 @@ func TestHPACKDesyncSkipsInsteadOfResetLoopAndRecovers(t *testing.T) {
 		sid += 2
 	}
 
+	// First failure: the table held entries, so reset once (a fresh table may be enough). The
+	// second fails on an empty table, which only missed history explains: desync, no more resets.
 	st := dec.Stats()
-	assert.Equal(t, uint64(hpackDesyncThreshold-1), st.H2HPACKResets, "resets stop once the stream is desynced")
+	assert.Equal(t, uint64(1), st.H2HPACKResets, "resets stop once the stream is desynced")
 	assert.Equal(t, uint64(1), st.H2HPACKDesyncs)
-	assert.Equal(t, uint64(later-hpackDesyncThreshold), st.H2HPACKDesyncSkipped)
-	assert.Zero(t, st.TunnelOpens, "no CONNECT may be attributed from an out-of-step table")
-	assert.Empty(t, dec.Snapshot().Tunnels)
+	assert.Equal(t, uint64(later-1), st.H2HPACKDesyncSkipped)
+	assert.Equal(t, uint64(1), st.TunnelOpens, "no CONNECT may be attributed from an out-of-step table")
 
 	// The peer shrinks its table to 0 and back (e.g. after SETTINGS_HEADER_TABLE_SIZE): the next
 	// block starts with a size update to 0, after which both tables agree again.
@@ -1017,7 +1023,7 @@ func TestHPACKDesyncSkipsInsteadOfResetLoopAndRecovers(t *testing.T) {
 	}
 	st = dec.Stats()
 	assert.Equal(t, uint64(1), st.H2HPACKResyncs)
-	assert.Equal(t, uint64(2), st.TunnelOpens)
+	assert.Equal(t, uint64(3), st.TunnelOpens) // stream 1 plus the two recovered
 	byStream := tunnelsByStream(dec.Snapshot())
 	for _, s := range recovered {
 		assert.Equal(t, "100.64.131.22:9090", byStream[s].TunnelDestination)
@@ -1035,7 +1041,7 @@ func TestHPACKDesyncSkipsInsteadOfResetLoopAndRecovers(t *testing.T) {
 	tuple2 := makeTuple("100.64.69.245", 40702, "100.64.132.19", 15008, 4026532672)
 	var hbuf2 bytes.Buffer
 	henc2 := hpack.NewEncoder(&hbuf2)
-	wire := append(append([]byte(nil), h2Preface...), headersFrame(t, 1, hboneConnect(t, henc2, &hbuf2, "100.64.131.23:8080", "sb4-client"))...)
+	wire = append(append([]byte(nil), h2Preface...), headersFrame(t, 1, hboneConnect(t, henc2, &hbuf2, "100.64.131.23:8080", "sb4-client"))...)
 	wire = append(wire, headersFrame(t, 3, hboneConnect(t, henc2, &hbuf2, "100.64.131.23:8080", "sb4-client"))...)
 	dec.HandleEvent(dataEvent(tuple2, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x200, 8000, wire, true))
 	res := dec.Drain(9000)
@@ -1258,9 +1264,13 @@ func TestDesyncRecoveryNeverEmitsWrongFields(t *testing.T) {
 		emittedWhileDesynced := 0
 		for _, w := range wire[lost:] {
 			desyncedBefore := s.desynced
+			desyncsBefore := stats.H2HPACKDesyncs
 			s.feed(w, &stats, h2Callbacks{onHeaders: func(sid uint32, got []hpack.HeaderField, _ bool) {
 				emitted++
-				if desyncedBefore {
+				// Desynced before or during this block (a stream with an empty table desyncs on
+				// its first failure and reads that block through the insert model).
+				desynced := desyncedBefore || s.desynced || stats.H2HPACKDesyncs > desyncsBefore
+				if desynced {
 					emittedWhileDesynced++
 				}
 				// Every emitted field must be one the peer sent, in order (a desynced block may
@@ -1269,7 +1279,7 @@ func TestDesyncRecoveryNeverEmitsWrongFields(t *testing.T) {
 				k := 0
 				for _, g := range got {
 					for k < len(want) && (want[k].Name != g.Name || want[k].Value != g.Value) {
-						if !desyncedBefore {
+						if !desynced {
 							t.Fatalf("seed %d stream %d: in-sync decode differs: got %v want %v", seed, sid, got, want)
 						}
 						k++
@@ -1277,7 +1287,7 @@ func TestDesyncRecoveryNeverEmitsWrongFields(t *testing.T) {
 					require.Less(t, k, len(want), "seed %d stream %d: emitted %v not in %v", seed, sid, got, want)
 					k++
 				}
-				if !desyncedBefore {
+				if !desynced {
 					require.Len(t, got, len(want), "seed %d stream %d", seed, sid)
 				}
 			}})
@@ -1319,7 +1329,7 @@ func TestDesyncedPooledStreamRecovers(t *testing.T) {
 
 	st := dec.Stats()
 	assert.Equal(t, uint64(1), st.H2HPACKDesyncs)
-	assert.Equal(t, uint64(hpackDesyncThreshold-1), st.H2HPACKResets, "no reset loop")
+	assert.Zero(t, st.H2HPACKResets, "a stream with an empty table desyncs on its first failure, without resets")
 	assert.Greater(t, st.TunnelOpens, uint64(total-60), "most CONNECTs are reported again")
 	assert.NotZero(t, st.H2HPACKDesyncPartial)
 	for _, r := range dec.Snapshot().Tunnels {
@@ -1381,7 +1391,7 @@ func TestDesyncedPooledStreamResyncsFromTrackedInserts(t *testing.T) {
 	assert.Equal(t, skipped, st.H2HPACKDesyncSkipped)
 	assert.Equal(t, partial, st.H2HPACKDesyncPartial)
 	assert.Equal(t, opens+20, st.TunnelOpens)
-	assert.Equal(t, uint64(hpackDesyncThreshold-1), st.H2HPACKResets)
+	assert.Zero(t, st.H2HPACKResets)
 	byStream := tunnelsByStream(dec.Snapshot())
 	for i := total + 1; i <= total+20; i++ {
 		assert.Equal(t, "sb2-client", byStream[uint32(2*i+1)].SourceWorkload)
@@ -1488,5 +1498,118 @@ func TestPreBindOverflowKeepsFirstHeadersInserts(t *testing.T) {
 		assert.Equal(t, "sb2-server.sb2-servers.svc.cluster.local", r.DestinationService, "stream %d", r.StreamID)
 		assert.Equal(t, fmt.Sprintf("00-%032x-%016x-01", i+1, i+1), r.Traceparent, "stream %d", r.StreamID)
 		assert.Equal(t, "clients", r.SourceNamespace, "stream %d", r.StreamID)
+	}
+}
+
+// ztunnelConnectSensitiveMethod encodes a CONNECT whose :method is never indexed (so it
+// always resolves), with per-stream forwarded and traceparent values. Each new value is
+// inserted under a reference to the previous entry's name, as real encoders do.
+func ztunnelConnectSensitiveMethod(t *testing.T, enc *hpack.Encoder, buf *bytes.Buffer, i int) []byte {
+	t.Helper()
+	buf.Reset()
+	for _, hf := range []hpack.HeaderField{
+		{Name: ":method", Value: "CONNECT", Sensitive: true},
+		{Name: ":authority", Value: fmt.Sprintf("100.64.131.%d:8080", 20+i%3)},
+		{Name: "forwarded", Value: fmt.Sprintf(`for="100.64.0.28:%d";host=direct-server.servers.svc.cluster.local`, 40000+i)},
+		{Name: "baggage", Value: "k8s.namespace.name=clients,k8s.workload.name=client-28"},
+		{Name: "traceparent", Value: fmt.Sprintf("00-%032x-%016x-01", i+1, i+1)},
+	} {
+		require.NoError(t, enc.WriteField(hf))
+	}
+	return append([]byte(nil), buf.Bytes()...)
+}
+
+// A ztunnel connection whose first CONNECT went out before the probes attached: later CONNECTs
+// name forwarded and traceparent by reference to entries never seen. Their values strictly
+// match RFC 7239 Forwarded and W3C traceparent, which names the chain, and the exact index
+// tracking carries the learned name to every later stream.
+func TestDesyncedZtunnelLearnsNamesFromValues(t *testing.T) {
+	dec := New(DefaultConfig())
+	tuple := makeTuple("100.64.0.28", 55440, "100.64.132.19", 15008, 4026532672)
+	var hbuf bytes.Buffer
+	henc := hpack.NewEncoder(&hbuf)
+	// Sent before the uprobes attached. Its :authority (100.64.131.20) is only ever referenced
+	// afterwards, so CONNECTs to that backend stay unreported until the peer evicts the entry.
+	_ = ztunnelConnectSensitiveMethod(t, henc, &hbuf, 0)
+
+	const n = 30
+	for i := 1; i <= n; i++ {
+		dec.HandleEvent(dataEvent(tuple, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x100, uint64(1000+i),
+			headersFrame(t, uint32(2*i+1), ztunnelConnectSensitiveMethod(t, henc, &hbuf, i)), true))
+	}
+
+	st := dec.Stats()
+	assert.Equal(t, uint64(2), st.H2HPACKNamesLearned, "forwarded and traceparent, once each")
+	assert.Zero(t, st.H2HPACKNameLearnConflicts)
+	assert.Zero(t, st.H2HPACKResets)
+	byStream := tunnelsByStream(dec.Snapshot())
+	reported := 0
+	for i := 1; i <= n; i++ {
+		r, ok := byStream[uint32(2*i+1)]
+		if !ok {
+			// Only CONNECTs to the backend whose :authority entry predates the gap, until the
+			// peer evicts that entry and inserts it again.
+			assert.Zero(t, i%3, "stream %d", 2*i+1)
+			continue
+		}
+		reported++
+		assert.Equal(t, fmt.Sprintf("100.64.131.%d:8080", 20+i%3), r.TunnelDestination, "stream %d", r.StreamID)
+		assert.Equal(t, fmt.Sprintf("100.64.0.28:%d", 40000+i), r.OriginalSource, "stream %d", r.StreamID)
+		assert.Equal(t, "direct-server.servers.svc.cluster.local", r.DestinationService, "stream %d", r.StreamID)
+		assert.Equal(t, fmt.Sprintf("00-%032x-%016x-01", i+1, i+1), r.Traceparent, "stream %d", r.StreamID)
+	}
+	assert.GreaterOrEqual(t, reported, n-n/3)
+	assert.NotZero(t, st.TunnelsWithoutAuthority)
+	t.Logf("reported %d/%d, without authority %d", reported, n, st.TunnelsWithoutAuthority)
+}
+
+// Names are learned only on ztunnel streams (fixed CONNECT header set), and a learned name is
+// dropped for good, and counted, as soon as the same chain carries a value of another shape.
+func TestLearnedNameConflictsAndScope(t *testing.T) {
+	trace := func(i int) string { return fmt.Sprintf("00-%032x-%016x-01", i, i) }
+	run := func(learn bool, values ...string) ([][]hpack.HeaderField, Stats) {
+		var stats Stats
+		s := newH2Stream(256 * 1024)
+		s.learnNames = learn
+		s.markDesynced(&stats)
+		var hbuf bytes.Buffer
+		enc := hpack.NewEncoder(&hbuf)
+		_ = encodeHPACK(t, enc, &hbuf, [2]string{"x-app-header", "lost"}) // never delivered
+		var got [][]hpack.HeaderField
+		for i, v := range values {
+			s.feed(headersFrame(t, uint32(2*i+1), encodeHPACK(t, enc, &hbuf, [2]string{"x-app-header", v})), &stats,
+				h2Callbacks{onHeaders: func(_ uint32, f []hpack.HeaderField, _ bool) { got = append(got, f) }})
+		}
+		return got, stats
+	}
+
+	// Envoy-style stream: no learning, the unknown-name fields stay out.
+	got, stats := run(false, trace(1), trace(2))
+	assert.Empty(t, got)
+	assert.Zero(t, stats.H2HPACKNamesLearned)
+
+	// A chain learned as traceparent, then a Forwarded-shaped value, then traceparent again:
+	// the conflict drops the name, and the chain is never named again.
+	got, stats = run(true, trace(1), trace(2), `for="10.0.0.1:1"`, trace(3), "plain")
+	require.Len(t, got, 2)
+	assert.Equal(t, []hpack.HeaderField{{Name: "traceparent", Value: trace(1)}}, got[0])
+	assert.Equal(t, []hpack.HeaderField{{Name: "traceparent", Value: trace(2)}}, got[1])
+	assert.Equal(t, uint64(1), stats.H2HPACKNamesLearned)
+	assert.Equal(t, uint64(1), stats.H2HPACKNameLearnConflicts)
+
+	// Strict shapes only.
+	for v, want := range map[string]string{
+		trace(7): "traceparent",
+		"00-" + strings.Repeat("0", 32) + "-0000000000000007-01":       "",
+		"00-ABCDEF" + strings.Repeat("0", 26) + "-0000000000000007-01": "",
+		trace(7) + "-extra": "",
+		`for="100.64.0.28:40001";host=svc.ns.svc.cluster.local`: "forwarded",
+		`for=192.0.2.43, for="[2001:db8:cafe::17]";proto=https`: "forwarded",
+		`for=192.0.2.43:80`:   "",
+		`host=svc;proto=http`: "",
+		"192.0.2.43":          "",
+		`for="a\"b"`:          "",
+	} {
+		assert.Equal(t, want, valueShapeName(v), "value %q", v)
 	}
 }
