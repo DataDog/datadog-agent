@@ -32,6 +32,7 @@ var envVariablesByStoreKey = map[StoreKey]string{
 	GCPPrivateKeyPath:            "E2E_GCP_PRIVATE_KEY_PATH",
 	GCPPublicKeyPath:             "E2E_GCP_PUBLIC_KEY_PATH",
 	GCPPrivateKeyPassword:        "E2E_GCP_PRIVATE_KEY_PASSWORD",
+	LocalPrivateKeyPath:          "E2E_LOCAL_PRIVATE_KEY_PATH",
 	LocalPublicKeyPath:           "E2E_LOCAL_PUBLIC_KEY_PATH",
 	PulumiPassword:               "E2E_PULUMI_PASSWORD",
 	SkipDeleteOnFailure:          "E2E_SKIP_DELETE_ON_FAILURE",
