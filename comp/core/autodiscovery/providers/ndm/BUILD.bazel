@@ -6,6 +6,7 @@ dd_agent_go_test(
     srcs = [
         "config_keys_test.go",
         "document_test.go",
+        "managed_test.go",
         "ndm_test.go",
         "provider_test.go",
     ],
@@ -39,6 +40,7 @@ go_library(
         "//comp/core/autodiscovery/providers/ndm/handler",
         "//comp/core/autodiscovery/providers/types",
         "//comp/core/log/def",
+        "//comp/ndm/rcconfig/def",
         "//pkg/remoteconfig/state",
     ],
 )

@@ -959,6 +959,12 @@ Package logonduration provides a component that monitors the duration of a user 
 
 Package metriclookback defines the metric lookback component.
 
+### [comp/ndm/rcconfig](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/ndm/rcconfig)
+
+*Datadog Team*: network-device-monitoring-core
+
+Package rcconfig reports which network devices NDM Remote Configuration schedules.
+
 ### [comp/ndmconnectivitycheck](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/ndmconnectivitycheck)
 
 *Datadog Team*: network-device-monitoring-core

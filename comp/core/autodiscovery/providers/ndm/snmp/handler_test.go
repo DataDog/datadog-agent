@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/ndm/credentials"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/ndm/handler"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
@@ -345,4 +346,31 @@ func TestRenderCountsADeviceSkippedForItsCredentialAsPolled(t *testing.T) {
 
 func TestHandlerSatisfiesTheHandlerInterface(t *testing.T) {
 	var _ handler.Handler = NewHandler(configmock.New(t), logmock.New(t))
+}
+
+func TestDeviceIPReadsTheAddressOfARenderedConfig(t *testing.T) {
+	h := newTestHandler(t, twoCredentialsYAML)
+	configs, err := h.Render("path-a", json.RawMessage(twoInstanceDocument), nil)
+	require.NoError(t, err)
+
+	ip, found := h.DeviceIP(configs[1])
+
+	require.True(t, found)
+	assert.Equal(t, "10.0.0.2", ip)
+}
+
+func TestDeviceIPFindsNothingInAConfigWithoutAnAddress(t *testing.T) {
+	h := newTestHandler(t, twoCredentialsYAML)
+
+	for name, config := range map[string]integration.Config{
+		"no instance":    {Name: "snmp"},
+		"two instances":  {Name: "snmp", Instances: []integration.Data{integration.Data("ip_address: 10.0.0.1"), integration.Data("ip_address: 10.0.0.2")}},
+		"no ip_address":  {Name: "snmp", Instances: []integration.Data{integration.Data("network_address: 10.0.0.0/24")}},
+		"malformed yaml": {Name: "snmp", Instances: []integration.Data{integration.Data(": : :")}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, found := h.DeviceIP(config)
+			assert.False(t, found)
+		})
+	}
 }

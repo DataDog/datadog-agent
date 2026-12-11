@@ -1,0 +1,141 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2026-present Datadog, Inc.
+
+package ndm
+
+import (
+	"context"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
+	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/ndm/handler"
+	ndmsnmp "github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/ndm/snmp"
+	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
+	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
+)
+
+const managedPath = "datadog/2/NDM_CONFIG/ndm-1/config"
+
+func newSNMPProvider(t *testing.T) *Provider {
+	t.Helper()
+	logComp := logmock.New(t)
+	p, err := NewProvider(logComp, []handler.Handler{ndmsnmp.NewHandler(newTestConfig(t), logComp)})
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	ch := p.Stream(ctx)
+	go func() {
+		for range ch {
+		}
+	}()
+	return p
+}
+
+func TestIsManagedIsFalseBeforeAnyUpdate(t *testing.T) {
+	assert.False(t, newSNMPProvider(t).IsManaged("10.0.0.1"))
+}
+
+func TestIsManagedReportsEveryScheduledDevice(t *testing.T) {
+	p := newSNMPProvider(t)
+
+	p.Update(map[string]state.RawConfig{managedPath: rawConfig(backendDocument)}, newRecorder().callback)
+
+	assert.True(t, p.IsManaged("10.0.0.1"))
+	assert.True(t, p.IsManaged("10.0.0.2"))
+	assert.False(t, p.IsManaged("10.0.0.3"))
+}
+
+func TestIsManagedIgnoresADeviceThatCouldNotBeScheduled(t *testing.T) {
+	p := newSNMPProvider(t)
+
+	p.Update(map[string]state.RawConfig{managedPath: rawConfig(`{"snmp":{"instances":[
+		{"ip_address":"10.0.0.1","cred_id":"id-abc"},
+		{"ip_address":"10.0.0.2","cred_id":"id-not-delivered-yet"}
+	]}}`)}, newRecorder().callback)
+
+	assert.True(t, p.IsManaged("10.0.0.1"))
+	assert.False(t, p.IsManaged("10.0.0.2"))
+}
+
+func TestIsManagedDropsADeviceRemovedFromTheDocument(t *testing.T) {
+	p := newSNMPProvider(t)
+	rec := newRecorder()
+	p.Update(map[string]state.RawConfig{managedPath: rawConfig(backendDocument)}, rec.callback)
+
+	p.Update(map[string]state.RawConfig{managedPath: rawConfig(`{"snmp":{"instances":[
+		{"ip_address":"10.0.0.2","cred_id":"id-abc"}
+	]}}`)}, rec.callback)
+
+	assert.False(t, p.IsManaged("10.0.0.1"))
+	assert.True(t, p.IsManaged("10.0.0.2"))
+}
+
+func TestIsManagedDropsEveryDeviceOnceTheDocumentIsGone(t *testing.T) {
+	p := newSNMPProvider(t)
+	rec := newRecorder()
+	p.Update(map[string]state.RawConfig{managedPath: rawConfig(backendDocument)}, rec.callback)
+
+	p.Update(map[string]state.RawConfig{}, rec.callback)
+
+	assert.False(t, p.IsManaged("10.0.0.1"))
+	assert.False(t, p.IsManaged("10.0.0.2"))
+}
+
+func TestIsManagedKeepsTheDevicesOfAMalformedReplacement(t *testing.T) {
+	p := newSNMPProvider(t)
+	rec := newRecorder()
+	p.Update(map[string]state.RawConfig{managedPath: rawConfig(backendDocument)}, rec.callback)
+
+	p.Update(map[string]state.RawConfig{managedPath: rawConfig(`{not json`)}, rec.callback)
+
+	assert.True(t, p.IsManaged("10.0.0.1"))
+}
+
+func TestIsManagedMatchesEquivalentAddressForms(t *testing.T) {
+	p := newSNMPProvider(t)
+
+	p.Update(map[string]state.RawConfig{managedPath: rawConfig(backendDocument)}, newRecorder().callback)
+
+	assert.True(t, p.IsManaged(" 10.0.0.1 "))
+	assert.True(t, p.IsManaged("::ffff:10.0.0.1"))
+}
+
+func TestIsManagedIgnoresConfigsOfAHandlerThatReportsNoDevice(t *testing.T) {
+	p := newTestProvider(t, &fakeHandler{key: "snmp", configs: map[string][]integration.Config{managedPath: {{
+		Name:      "snmp",
+		Instances: []integration.Data{integration.Data("ip_address: 10.0.0.1")},
+	}}}})
+
+	p.Update(map[string]state.RawConfig{managedPath: rawConfig(`{"snmp":{}}`)}, newRecorder().callback)
+
+	assert.False(t, p.IsManaged("10.0.0.1"))
+}
+
+func TestIsManagedIsSafeToCallDuringUpdates(t *testing.T) {
+	p := newSNMPProvider(t)
+	rec := newRecorder()
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for range 100 {
+			p.IsManaged("10.0.0.1")
+		}
+	}()
+	for i := range 20 {
+		if i%2 == 0 {
+			p.Update(map[string]state.RawConfig{managedPath: rawConfig(backendDocument)}, rec.callback)
+		} else {
+			p.Update(map[string]state.RawConfig{}, rec.callback)
+		}
+	}
+	wg.Wait()
+}
