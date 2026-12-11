@@ -42,6 +42,7 @@ go_library(
         "@com_github_pulumi_pulumi_kubernetes_sdk_v4//go/kubernetes",
         "@com_github_pulumi_pulumi_sdk_v3//go/pulumi",
         "@io_k8s_client_go//tools/clientcmd",
+        "@org_golang_x_oauth2//:oauth2",
         "@org_golang_x_oauth2//google",
     ],
 )
@@ -53,5 +54,6 @@ dd_agent_go_test(
     deps = [
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
+        "@org_golang_x_oauth2//google",
     ],
 )

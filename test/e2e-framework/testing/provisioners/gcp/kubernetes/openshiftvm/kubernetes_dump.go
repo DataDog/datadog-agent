@@ -16,6 +16,7 @@ import (
 	"os"
 	"strings"
 
+	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
 	"k8s.io/client-go/tools/clientcmd"
 
@@ -32,7 +33,8 @@ const (
 )
 
 type computeInstanceList struct {
-	Items []*computeInstance `json:"items"`
+	Items         []*computeInstance `json:"items"`
+	NextPageToken string             `json:"nextPageToken"`
 }
 
 type computeInstance struct {
@@ -44,49 +46,87 @@ type computeNetworkInterface struct {
 	NetworkIP string `json:"networkIP"`
 }
 
-func findOpenshiftInstance(ctx context.Context, client *http.Client, baseURL, project, zone, filter string) (string, string, error) {
-	endpoint := fmt.Sprintf("%s/projects/%s/zones/%s/instances?filter=%s",
-		strings.TrimRight(baseURL, "/"),
-		url.PathEscape(project),
-		url.PathEscape(zone),
-		url.QueryEscape(filter),
-	)
+func quotaProjectID(creds *google.Credentials) string {
+	if qp := os.Getenv("GOOGLE_CLOUD_QUOTA_PROJECT"); qp != "" {
+		return qp
+	}
+	if creds == nil || len(creds.JSON) == 0 {
+		return ""
+	}
+	var raw struct {
+		QuotaProjectID string `json:"quota_project_id"`
+	}
+	if err := json.Unmarshal(creds.JSON, &raw); err != nil {
+		return ""
+	}
+	return raw.QuotaProjectID
+}
 
+func fetchInstancesPage(ctx context.Context, client *http.Client, endpoint, quotaProject string) (*computeInstanceList, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return "", "", fmt.Errorf("failed to build GCP instances request: %w", err)
+		return nil, fmt.Errorf("failed to build GCP instances request: %w", err)
+	}
+	if quotaProject != "" {
+		req.Header.Set("X-Goog-User-Project", quotaProject)
 	}
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", "", fmt.Errorf("failed to find the VM running openshift: %w", err)
+		return nil, fmt.Errorf("failed to find the VM running openshift: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return "", "", fmt.Errorf("failed to find the VM running openshift: GCP API returned %s: %s", resp.Status, strings.TrimSpace(string(body)))
+		return nil, fmt.Errorf("failed to find the VM running openshift: GCP API returned %s: %s", resp.Status, strings.TrimSpace(string(body)))
 	}
 
 	var list computeInstanceList
 	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
-		return "", "", fmt.Errorf("failed to decode GCP instances response: %w", err)
+		return nil, fmt.Errorf("failed to decode GCP instances response: %w", err)
 	}
+	return &list, nil
+}
 
-	if len(list.Items) == 0 || list.Items[0] == nil {
-		return "", "", fmt.Errorf("failed to find gcp vm using filter '%s' in project: %s, in zone: %s, no vm found", filter, project, zone)
+func findOpenshiftInstance(ctx context.Context, client *http.Client, baseURL, project, zone, filter, quotaProject string) (string, string, error) {
+	base := fmt.Sprintf("%s/projects/%s/zones/%s/instances",
+		strings.TrimRight(baseURL, "/"),
+		url.PathEscape(project),
+		url.PathEscape(zone),
+	)
+
+	pageToken := ""
+	for {
+		params := url.Values{}
+		params.Set("filter", filter)
+		if pageToken != "" {
+			params.Set("pageToken", pageToken)
+		}
+
+		list, err := fetchInstancesPage(ctx, client, base+"?"+params.Encode(), quotaProject)
+		if err != nil {
+			return "", "", err
+		}
+
+		for _, inst := range list.Items {
+			if inst == nil {
+				continue
+			}
+			if len(inst.NetworkInterfaces) == 0 {
+				return "", "", fmt.Errorf("the VM %s has 0 interfaces... can't reach for kube config file", inst.Name)
+			}
+			if inst.NetworkInterfaces[0] == nil {
+				return "", "", fmt.Errorf("the VM %s has 1 interface but it's nil :-( can't connect to the VM", inst.Name)
+			}
+			return inst.Name, inst.NetworkInterfaces[0].NetworkIP, nil
+		}
+
+		if list.NextPageToken == "" {
+			return "", "", fmt.Errorf("failed to find gcp vm using filter '%s' in project: %s, in zone: %s, no vm found", filter, project, zone)
+		}
+		pageToken = list.NextPageToken
 	}
-
-	inst := list.Items[0]
-	if len(inst.NetworkInterfaces) == 0 {
-		return "", "", fmt.Errorf("the VM %s has 0 interfaces... can't reach for kube config file", inst.Name)
-	}
-
-	if inst.NetworkInterfaces[0] == nil {
-		return "", "", fmt.Errorf("the VM %s has 1 interface but it's nil :-( can't connect to the VM", inst.Name)
-	}
-
-	return inst.Name, inst.NetworkInterfaces[0].NetworkIP, nil
 }
 
 // DumpOpenshiftClusterState finds the OpenShift VM in GCP for the given stack name and dumps its cluster state.
@@ -99,19 +139,20 @@ func DumpOpenshiftClusterState(ctx context.Context, name string) (ret string, er
 	fmt.Fprintf(&out, "\nstack name: '%s'\n", name)
 
 	// Create GCP client using default provided env var GOOGLE_APPLICATION_CREDENTIALS
-	gcpClient, err := google.DefaultClient(ctx, computeReadonlyScope)
+	creds, err := google.FindDefaultCredentials(ctx, computeReadonlyScope)
 	if err != nil {
 		gcpEnvVarContent := os.Getenv("GOOGLE_APPLICATION_CREDENTIALS")
 		err = fmt.Errorf(
 			"failed to init GCP instance client using env var GOOGLE_APPLICATION_CREDENTIALS (content=%s) : %w", gcpEnvVarContent, err)
 		return
 	}
+	gcpClient := oauth2.NewClient(ctx, creds.TokenSource)
 
 	// search for the unique instance using labels: managed-by, stack name and unique label on the vm 'kube-provider'
 	// to prevent returning the fakeintake vm and only return the vm running openshift.
 	instanceFilter := "(labels.managed-by=pulumi) (labels.stack=" + name + ") (labels.kube-provider=openshift)"
 	project, zone := gcp.DefaultProjectAndZone(strings.Split(runner.GetProfile().EnvironmentNames(), ","))
-	vmName, vmIP, err := findOpenshiftInstance(ctx, gcpClient, computeAPIBaseURL, project, zone, instanceFilter)
+	vmName, vmIP, err := findOpenshiftInstance(ctx, gcpClient, computeAPIBaseURL, project, zone, instanceFilter, quotaProjectID(creds))
 	if err != nil {
 		return
 	}
