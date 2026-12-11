@@ -71,7 +71,8 @@ flags.
 
 - `ReportHealth` → `datadog.gnmi.*`
 - `ReportMetrics` → profile `snmp.*` metrics
-- `ReportDerivedMetrics` → bandwidth and memory usage (stateful across ticks)
+- `ReportDerivedMetrics` → bandwidth and memory usage (stateful across ticks), and
+  device uptime (`snmp.sysUpTimeInstance`)
 - `ReportInterfaceStatus` → `snmp.interface.status` when inventory is ready
 - `ReportMetadata` (optional via `--include-metadata`) → `network-devices-metadata`
   JSON printed to stdout
@@ -110,6 +111,13 @@ guess; correlate remote devices via chassis ID instead.
 Derived `snmp.memory.usage` pairs profile `snmp.memory.used` and `snmp.memory.free` entries
 that share the same parent gNMI path and identical path keys (for example the same
 `name=ControlA` component key on both `.../memory/utilized` and `.../memory/available`).
+
+Derived `snmp.sysUpTimeInstance` is in hundredths of a second, like SNMP sysUpTime, read
+from the profile's `metadata.device.up_time` (nanoseconds) or, when absent, from
+`metadata.device.boot_time` measured against that sample's device timestamp. Do not map
+these paths as profile metrics: the raw values are in other units. `boot_time` is
+unit-normalized by magnitude because IOS-XE reports seconds instead of the specified
+nanoseconds.
 
 Device metadata fields mapped under `/components/component/` are read using the same
 keyed lookup: resolve the device component (`Chassis` when present), then fetch each

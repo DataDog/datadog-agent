@@ -129,7 +129,8 @@ metadata event_type=network-devices-metadata
 By default, preview includes:
 
 - Profile metrics (`snmp.*` from the loaded profile)
-- Derived metrics (interface bandwidth usage, memory usage)
+- Derived metrics (interface bandwidth usage, memory usage, device uptime as
+  `snmp.sysUpTimeInstance`)
 - Operational metrics (`datadog.gnmi.*`)
 - Interface status (`snmp.interface.status`) when inventory is complete
 - Metadata payloads (`network-devices-metadata` events) when inventory is complete
