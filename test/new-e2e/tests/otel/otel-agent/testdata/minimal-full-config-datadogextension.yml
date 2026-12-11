@@ -155,40 +155,30 @@ processors:
     trace_container_tag_promotion: "off"
   filter/drop-prometheus-internal-metrics/dd-autoconfigured:
     error_mode: ignore
-    log_conditions: null
+    log_conditions: []
     logs:
-      exclude: null
-      include: null
-      log_record: null
-      resource: null
+      log_record: []
+      resource: []
+    metric_conditions:
+      - conditions:
+          - IsMatch(metric.name, "^scrape_.*$")
+          - IsMatch(metric.name, "^up$")
+          - IsMatch(metric.name, "^promhttp_metric_handler_errors_total$")
+        context: ''
+        error_mode: ''
     metrics:
-      datapoint: null
-      exclude:
-        expressions: null
-        match_type: regexp
-        metric_names:
-          - ^scrape_.*$
-          - ^up$
-          - ^promhttp_metric_handler_errors_total$
-        regexp: null
-        resource_attributes: null
-      include: null
-      metric: null
-      regexp: null
-      resource: null
-    metric_conditions: null
+      datapoint: []
+      metric: []
+      resource: []
+    profile_conditions: []
     profiles:
-      profile: null
-      resource: null
-    profile_conditions: null
-    spans:
-      exclude: null
-      include: null
+      profile: []
+      resource: []
+    trace_conditions: []
     traces:
-      resource: null
-      span: null
-      spanevent: null
-    trace_conditions: null
+      resource: []
+      span: []
+      spanevent: []
 receivers:
   otlp:
     protocols:

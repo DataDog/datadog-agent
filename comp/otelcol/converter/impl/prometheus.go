@@ -204,15 +204,10 @@ func getProcessorInternalPipeline() component {
 		Name:         name,
 		EnhancedName: name + "/" + ddAutoconfiguredSuffix,
 		Config: map[string]any{
-			"metrics": map[string]any{
-				"exclude": map[string]any{
-					"match_type": "regexp",
-					"metric_names": []any{
-						"^scrape_.*$",
-						"^up$",
-						"^promhttp_metric_handler_errors_total$",
-					},
-				},
+			"metric_conditions": []any{
+				`IsMatch(metric.name, "^scrape_.*$")`,
+				`IsMatch(metric.name, "^up$")`,
+				`IsMatch(metric.name, "^promhttp_metric_handler_errors_total$")`,
 			},
 		},
 	}
