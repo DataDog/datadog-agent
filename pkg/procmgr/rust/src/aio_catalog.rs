@@ -864,8 +864,8 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         "the script must end with set +e, execfail, exec, status, exit"
     );
     assert!(
-        script.contains(r#"cp -RH -- "$service_dir" "$stage""#),
-        "a custom service runs from a staged copy of its directory that keeps inner links"
+        script.contains(r#"cp -RH --preserve=mode -- "$service_dir" "$stage""#),
+        "a custom service runs from a staged copy of its directory that keeps inner links and source modes"
     );
     assert!(
         script.contains(r#"cp -L -- "$service_dir/run" "$stage/run""#),
