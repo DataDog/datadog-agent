@@ -185,7 +185,7 @@ def build(
     """
     Build the system-probe
     """
-    if not is_macos:
+    if not is_macos and not (is_windows and enable_bazel):
         build_object_files(ctx, fips_backend=fips_backend)
 
     build_sysprobe_binary(
@@ -244,13 +244,15 @@ def build_sysprobe_binary(
             raise NotImplementedError("--enable-bazel does not support --no-glibc.")
         if arch_obj.is_cross_compiling():
             raise NotImplementedError("--enable-bazel does not support cross-compilation.")
-        if is_windows:
-            raise NotImplementedError("--enable-bazel does not support Windows yet (no PDB output).")
 
         bazel_args = [f"--//:install_dir={install_path}"] if install_path else []
         # abspath so a bare filename (e.g. --binary=system-probe) has a directory to create.
         build_binary_with_bazel(
-            BAZEL_TARGET, args=bazel_args, bin_path=os.path.abspath(binary), fips_backend=fips_backend
+            BAZEL_TARGET,
+            args=bazel_args,
+            bin_path=os.path.abspath(binary),
+            fips_backend=fips_backend,
+            require_pdb=is_windows,
         )
         return
 
@@ -877,7 +879,8 @@ def bazel_build_windows_resources(
     if verify:
         targets.append("//pkg/ebpf:verify_generated_files")
     subcommand = "test" if verify else "build"
-    bazel_bin = bazel_build_with_bindir(subcommand, *extra_flags, *targets, fips_backend=fips_backend)
+    download_flags = ("--remote_download_toplevel",) if verify else ()
+    bazel_bin = bazel_build_with_bindir(subcommand, *download_flags, *extra_flags, *targets, fips_backend=fips_backend)
 
     copies = [(os.path.join(bazel_bin, bazel_rel), dst) for bazel_rel, dst in _BAZEL_WINDOWS_RESOURCE_COPIES]
     for src, dst in copies:

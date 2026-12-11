@@ -1262,6 +1262,131 @@ func TestReplayKeepsForwardHighTriggerWithEarlierCrossing(t *testing.T) {
 	require.EqualValues(t, 1001, listener.events[0].HistoricalTimestamp)
 }
 
+func TestReplayPullsBackOpenEpisodeHistoricalFirstSeen(t *testing.T) {
+	cfg := highDiscoveryConfig()
+	cfg.CorrelationEvents = true
+	cfg.WindowSecs = 10
+	cfg.CooldownSecs = 30
+	s := NewAnomalyScorer(cfg).(*anomalyScorer)
+
+	s.Advance(1000)
+	s.ProcessAnomaly(makeAnomaly("bocpd", 1010, nil))
+	s.Advance(1015)
+
+	started := s.PendingEvents()
+	require.Len(t, started, 1)
+	require.Equal(t, observer.CorrelatorEventEpisodeStarted, started[0].Kind)
+	require.Equal(t, int64(1010), started[0].Correlation.FirstSeen)
+	require.Equal(t, int64(1010), started[0].Correlation.HistoricalFirstSeen)
+
+	// Late backdated anomaly extends the same continuous High period back to 1005.
+	s.ProcessAnomaly(makeAnomaly("scanmw", 1005, scorePtr(30)))
+	s.Advance(1016)
+
+	require.Empty(t, s.PendingEvents(), "pullback must not emit a duplicate escalation event")
+	active := s.ActiveCorrelations()
+	require.Len(t, active, 1)
+	require.Equal(t, int64(1010), active[0].FirstSeen)
+	require.Equal(t, int64(1005), active[0].HistoricalFirstSeen)
+
+	// A second even earlier backdated anomaly pulls HistoricalFirstSeen back again.
+	s.ProcessAnomaly(makeAnomaly("scanmw", 1002, scorePtr(30)))
+	s.Advance(1017)
+
+	require.Empty(t, s.PendingEvents())
+	active = s.ActiveCorrelations()
+	require.Len(t, active, 1)
+	require.Equal(t, int64(1010), active[0].FirstSeen)
+	require.Equal(t, int64(1002), active[0].HistoricalFirstSeen)
+
+	// When the episode closes, EpisodeEnded carries the pulled-back onset.
+	s.Advance(1060)
+	ended := s.PendingEvents()
+	require.Len(t, ended, 1)
+	require.Equal(t, observer.CorrelatorEventEpisodeEnded, ended[0].Kind)
+	require.Equal(t, int64(1010), ended[0].Correlation.FirstSeen)
+	require.Equal(t, int64(1002), ended[0].Correlation.HistoricalFirstSeen)
+}
+
+func TestReplayDoesNotPullBackOpenEpisodeAcrossEarlierRecognizedPeriod(t *testing.T) {
+	cfg := highDiscoveryConfig()
+	cfg.CorrelationEvents = true
+	cfg.WindowSecs = 1
+	cfg.CooldownSecs = 3
+	s := NewAnomalyScorer(cfg).(*anomalyScorer)
+
+	// First High episode at 1000 opens and closes after cooldown expires.
+	s.ProcessAnomaly(makeAnomaly("bocpd", 1000, nil))
+	s.Advance(1005)
+	require.Len(t, s.PendingEvents(), 2)
+	require.Empty(t, s.ActiveCorrelations())
+
+	// Second High episode opens at 1010 and stays open during its cooldown.
+	s.ProcessAnomaly(makeAnomaly("bocpd", 1010, nil))
+	s.Advance(1010)
+	require.Len(t, s.PendingEvents(), 1)
+	active := s.ActiveCorrelations()
+	require.Len(t, active, 1)
+	require.Equal(t, int64(1010), active[0].HistoricalFirstSeen)
+
+	// Late anomalies bridge the earlier recognized High (1000) into the current episode (1010).
+	for sec := int64(1001); sec <= 1009; sec++ {
+		s.ProcessAnomaly(makeAnomaly("bocpd", sec, nil))
+	}
+	s.Advance(1011)
+
+	active = s.ActiveCorrelations()
+	require.Len(t, active, 1)
+	require.Equal(t, int64(1010), active[0].HistoricalFirstSeen, "must not pull back across an already-recognized earlier period")
+}
+
+func TestReplayPullsBackMediumThresholdEpisodeAcrossMediumToHigh(t *testing.T) {
+	cfg := highDiscoveryConfig()
+	cfg.CorrelationEvents = true
+	cfg.CorrelationEventThreshold = "medium"
+	cfg.WindowSecs = 10
+	cfg.CooldownSecs = 30
+	s := NewAnomalyScorer(cfg).(*anomalyScorer)
+
+	s.Advance(1000)
+	// Jump straight to High at 1010, opening a medium-or-higher episode.
+	s.ProcessAnomaly(makeAnomaly("bocpd", 1010, nil))
+	s.Advance(1011)
+	require.Len(t, s.PendingEvents(), 1)
+	active := s.ActiveCorrelations()
+	require.Len(t, active, 1)
+	require.Equal(t, int64(1010), active[0].HistoricalFirstSeen)
+
+	// Late Medium-strength anomaly at 1005 creates Medium (1005..1009) -> High (1010..).
+	s.ProcessAnomaly(mediumTestAnomaly(1005, "weak"))
+	s.Advance(1012)
+
+	require.Empty(t, s.PendingEvents())
+	active = s.ActiveCorrelations()
+	require.Len(t, active, 1)
+	require.Equal(t, int64(1010), active[0].FirstSeen)
+	require.Equal(t, int64(1005), active[0].HistoricalFirstSeen)
+}
+
+func TestAccumulateCorrelationsUpdatesEarlierHistoricalFirstSeen(t *testing.T) {
+	e := &engine{trackCorrelationHistory: true}
+	ep := observer.ActiveCorrelation{
+		Pattern:             "anomaly_scorer_high:1010",
+		FirstSeen:           1010,
+		LastUpdated:         1015,
+		HistoricalFirstSeen: 1010,
+	}
+	e.accumulateCorrelations([]observer.ActiveCorrelation{ep})
+
+	// Pullback moves HistoricalFirstSeen earlier without changing LastUpdated or Anomalies.
+	ep.HistoricalFirstSeen = 1005
+	e.accumulateCorrelations([]observer.ActiveCorrelation{ep})
+
+	acc := e.AccumulatedCorrelations()
+	require.Len(t, acc, 1)
+	require.Equal(t, int64(1005), acc[0].HistoricalFirstSeen)
+}
+
 // TestLateAnomalyBeforeFirstAdvance verifies that anomalies received before
 // the first Advance are NOT clamped — their original timestamp is preserved.
 func TestLateAnomalyBeforeFirstAdvance(t *testing.T) {

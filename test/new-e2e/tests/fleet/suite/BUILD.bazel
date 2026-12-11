@@ -15,6 +15,7 @@ go_library(
         "//test/e2e-framework/testing/runner/parameters",
         "//test/new-e2e/tests/fleet/agent",
         "//test/new-e2e/tests/fleet/backend",
+        "//test/new-e2e/tests/fleet/framework/daemon",
         "//test/new-e2e/tests/fleet/framework/diagnostics",
         "//test/new-e2e/tests/fleet/host",
         "//test/new-e2e/tests/fleet/installer",

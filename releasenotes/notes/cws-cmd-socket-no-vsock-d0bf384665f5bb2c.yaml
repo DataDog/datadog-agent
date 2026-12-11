@@ -1,0 +1,13 @@
+---
+security:
+  - |
+    CWS: the system-probe runtime security command API is no longer served over vsock.
+    When ``runtime_security_config.socket`` is a vsock address, the command socket now
+    defaults to a local unix socket (``<install_path>/run/cmd-runtime-security.sock``)
+    instead of the next vsock port, and a vsock ``runtime_security_config.cmd_socket``
+    is refused. Previously, any micro VM guest could reach the unauthenticated command API.
+fixes:
+  - |
+    The core Agent SBOM collector now uses the same command socket as system-probe
+    when ``runtime_security_config.socket`` is not a unix socket path, and connects
+    to a TCP command socket with TLS, as system-probe requires.

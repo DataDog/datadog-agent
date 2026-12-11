@@ -63,6 +63,20 @@ func SshConnectToInstance(ip, port, user string) (*ssh.Client, error) {
 		auth = append(auth, ssh.PublicKeys(signer))
 	}
 
+	if sshKeyPath, found := os.LookupEnv("E2E_LOCAL_PRIVATE_KEY_PATH"); found {
+		sshKey, err := os.ReadFile(sshKeyPath)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read SSH key: %w", err)
+		}
+
+		signer, err := ssh.ParsePrivateKey(sshKey)
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse SSH key: %w", err)
+		}
+
+		auth = append(auth, ssh.PublicKeys(signer))
+	}
+
 	return ssh.Dial("tcp", ip+":"+port, &ssh.ClientConfig{
 		User:            user,
 		Auth:            auth,

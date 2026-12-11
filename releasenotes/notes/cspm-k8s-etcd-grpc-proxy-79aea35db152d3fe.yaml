@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    CSM Misconfigurations: the Kubernetes node configuration now reports the
+    etcd server when an ``etcd grpc-proxy`` or ``etcd gateway`` process runs
+    beside it, as on OpenShift control plane nodes. It used to describe the
+    etcd process the agent read last, often the proxy on OpenShift, and the
+    rules on etcd client and peer certificate authentication failed.

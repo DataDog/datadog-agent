@@ -57,8 +57,7 @@ type Service interface {
 
 // ServiceUpdate is sent by a listener when New replaces Old, a service with the
 // same service ID, so that both sides of the update reach the schedulers in a
-// single batch. The exception is a change to the metrics or logs exclusion,
-// which is published as a removal batch followed by an addition batch.
+// single batch.
 type ServiceUpdate struct {
 	Old Service
 	New Service

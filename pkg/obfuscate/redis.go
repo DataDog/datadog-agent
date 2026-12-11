@@ -148,7 +148,7 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		}
 
 	case "APPEND", "GETSET", "LPOS", "GEORADIUSBYMEMBER", "GEORADIUSBYMEMBER_RO",
-		"PUBLISH", "SET", "SETNX", "SISMEMBER", "SPUBLISH", "ZRANK", "ZREVRANK", "ZSCORE":
+		"PUBLISH", "SETNX", "SISMEMBER", "SPUBLISH", "ZRANK", "ZREVRANK", "ZSCORE":
 		// Obfuscate 2nd argument:
 		// • APPEND key value
 		// • GETSET key value
@@ -156,7 +156,6 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		// • GEORADIUSBYMEMBER key member radius m|km|ft|mi [WITHCOORD] [WITHDIST] [WITHHASH] [COUNT count] [ASC|DESC] [STORE key] [STOREDIST key]
 		// • GEORADIUSBYMEMBER_RO key member radius m|km|ft|mi [WITHCOORD] [WITHDIST] [WITHHASH] [COUNT count] [ASC|DESC]
 		// • PUBLISH channel message
-		// • SET key value [expiration EX seconds|PX milliseconds] [NX|XX]
 		// • SETNX key value
 		// • SISMEMBER key member
 		// • SPUBLISH shardchannel message
@@ -166,7 +165,7 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		obfuscateRedisArgN(args, 1)
 
 	case "HSETNX", "LREM", "LSET", "SETBIT", "SETEX", "PSETEX",
-		"SETRANGE", "ZINCRBY", "SMOVE", "RESTORE":
+		"SETRANGE", "ZINCRBY", "SMOVE", "RESTORE", "RESTORE-ASKING":
 		// Obfuscate 3rd argument:
 		// • HSETNX key field value
 		// • LREM key count value
@@ -177,8 +176,20 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		// • SETRANGE key offset value
 		// • ZINCRBY key increment member
 		// • SMOVE source destination member
-		// • RESTORE key ttl serialized-value [REPLACE]
+		// • RESTORE key ttl serialized-value [REPLACE] [ABSTTL] [IDLETIME seconds] [FREQ frequency]
+		// • RESTORE-ASKING key ttl serialized-value [REPLACE] [ABSTTL] [IDLETIME seconds] [FREQ frequency]
 		obfuscateRedisArgN(args, 2)
+
+	case "SET":
+		// Obfuscate the value, and the value or digest compared by a condition.
+		// • SET key value [NX|XX|IFEQ ifeq-value|IFNE ifne-value|IFDEQ ifdeq-digest|IFDNE ifdne-digest] [GET] [EX seconds|PX milliseconds|EXAT unix-time-seconds|PXAT unix-time-milliseconds|KEEPTTL]
+		obfuscateRedisArgN(args, 1)
+		obfuscateRedisCompareValues(args, 2)
+
+	case "DELEX":
+		// Obfuscate the value or digest compared by the condition.
+		// • DELEX key [IFEQ ifeq-value|IFNE ifne-value|IFDEQ ifdeq-digest|IFDNE ifdne-digest]
+		obfuscateRedisCompareValues(args, 1)
 
 	case "LINSERT":
 		// Obfuscate 4th argument:
@@ -186,7 +197,7 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		obfuscateRedisArgN(args, 3)
 
 	case "GEOHASH", "GEOPOS", "GEODIST", "LPUSH", "LPUSHX", "RPUSH",
-		"RPUSHX", "SREM", "ZREM", "SADD", "SMISMEMBER", "ZMSCORE":
+		"RPUSHX", "SREM", "ZREM", "SADD", "SMISMEMBER", "ZMSCORE", "PFADD", "ARINSERT":
 		// Obfuscate all arguments after the first one.
 		// • GEOHASH key member [member ...]
 		// • GEOPOS key member [member ...]
@@ -200,9 +211,148 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		// • ZREM key member [member ...]
 		// • SADD key member [member ...]
 		// • ZMSCORE key member [member ...]
+		// • PFADD key element [element ...]
+		// • ARINSERT key value [value ...]
 		if len(args) > 1 {
 			args[1] = "?"
 			args = args[:2]
+		}
+
+	case "ARSET", "ARRING":
+		// Obfuscate all arguments after the second one.
+		// • ARSET key index value [value ...]
+		// • ARRING key size value [value ...]
+		if len(args) > 2 {
+			args[2] = "?"
+			args = args[:3]
+		}
+
+	case "ECHO", "PING":
+		// Obfuscate the message.
+		// • ECHO message
+		// • PING [message]
+		args[0] = "?"
+		args = args[:1]
+
+	case "SADDEX", "SEXPIRE", "SEXPIREAT", "SPEXPIRE", "SPEXPIREAT", "SPERSIST",
+		"STTL", "SPTTL", "SEXPIRETIME", "SPEXPIRETIME", "ZMOVEMEMBER":
+		// Obfuscate all members after the MEMBERS nummembers block.
+		// • SADDEX key [MNX|MXX] [EX seconds|PX milliseconds|EXAT unix-time-seconds|PXAT unix-time-milliseconds|KEEPTTL] MEMBERS nummembers member [member ...]
+		// • SEXPIRE key seconds [NX|XX|GT|LT] MEMBERS nummembers member [member ...]
+		// • SEXPIREAT key unix-time-seconds [NX|XX|GT|LT] MEMBERS nummembers member [member ...]
+		// • SPEXPIRE key milliseconds [NX|XX|GT|LT] MEMBERS nummembers member [member ...]
+		// • SPEXPIREAT key unix-time-milliseconds [NX|XX|GT|LT] MEMBERS nummembers member [member ...]
+		// • SPERSIST key MEMBERS nummembers member [member ...]
+		// • STTL key MEMBERS nummembers member [member ...]
+		// • SPTTL key MEMBERS nummembers member [member ...]
+		// • SEXPIRETIME key MEMBERS nummembers member [member ...]
+		// • SPEXPIRETIME key MEMBERS nummembers member [member ...]
+		// • ZMOVEMEMBER source destination [NX|XX] MEMBERS num-members member [member ...]
+		start := 1 // skip key
+		if strings.ToUpper(cmd) == "ZMOVEMEMBER" {
+			start = 2 // skip source and destination
+		}
+		members := -1
+		for i := start; i < len(args); i++ {
+			if strings.ToUpper(args[i]) == "MEMBERS" {
+				members = i + 2 // skip MEMBERS and nummembers
+				break
+			}
+		}
+		if members == -1 {
+			// No MEMBERS block, likely due to an unknown option:
+			// fail closed by obfuscating everything from start.
+			members = start
+		}
+		if members < len(args) {
+			args[members] = "?"
+			args = args[:members+1]
+		}
+
+	case "ARMSET":
+		// Every 2nd argument starting from first.
+		// • ARMSET key index value [index value ...]
+		obfuscateRedisArgsStep(args, 1, 2)
+
+	case "AROP":
+		// Obfuscate the value of the MATCH operation.
+		// • AROP key start end SUM|MIN|MAX|AND|OR|XOR|MATCH value|USED
+		if len(args) > 4 && strings.ToUpper(args[3]) == "MATCH" {
+			args[4] = "?"
+		}
+
+	case "ARGREP":
+		// Obfuscate the string or pattern of every predicate.
+		// • ARGREP key start end EXACT string|MATCH string|GLOB pattern|RE pattern [EXACT string|MATCH string|GLOB pattern|RE pattern ...] [AND|OR|LIMIT limit|WITHVALUES|NOCASE ...]
+	argrepArgs:
+		for i := 3; i < len(args); i++ {
+			switch strings.ToUpper(args[i]) {
+			case "EXACT", "MATCH", "GLOB", "RE":
+				i++
+				if i < len(args) {
+					args[i] = "?"
+				}
+			case "LIMIT":
+				i++ // limit
+			case "AND", "OR", "WITHVALUES", "NOCASE":
+				// continue
+			default:
+				// Unknown token, likely an unknown predicate or option:
+				// fail closed by obfuscating everything from it.
+				args[i] = "?"
+				args = args[:i+1]
+				break argrepArgs
+			}
+		}
+
+	case "HIMPORT":
+		// Obfuscate all values of the SET sub-command.
+		// • HIMPORT SET key fieldset-name value [value ...]
+		if strings.ToUpper(args[0]) == "SET" && len(args) > 3 {
+			args[3] = "?"
+			args = args[:4]
+		}
+
+	case "FUNCTION":
+		// Obfuscate the serialized value of the RESTORE sub-command.
+		// • FUNCTION RESTORE serialized-value [FLUSH|APPEND|REPLACE]
+		if strings.ToUpper(args[0]) == "RESTORE" {
+			obfuscateRedisArgN(args, 1)
+		}
+
+	case "MODULE":
+		// Obfuscate the module arguments and configuration values.
+		// • MODULE LOAD path [arg [arg ...]]
+		// • MODULE LOADEX path [CONFIG name value [CONFIG name value ...]] [ARGS args [args ...]]
+		switch strings.ToUpper(args[0]) {
+		case "LOAD":
+			if len(args) > 2 {
+				args[2] = "?"
+				args = args[:3]
+			}
+		case "LOADEX":
+		loadexArgs:
+			for i := 2; i < len(args); i++ {
+				switch strings.ToUpper(args[i]) {
+				case "CONFIG":
+					i += 2 // name value
+					if i < len(args) {
+						args[i] = "?"
+					}
+				case "ARGS":
+					if i+1 < len(args) {
+						args[i+1] = "?"
+						args = args[:i+2]
+					}
+					break loadexArgs
+				default:
+					// Unknown token, likely an unknown option:
+					// fail closed by obfuscating everything after the path.
+					args[i] = "?"
+					args = args[:i+1]
+					break loadexArgs
+				}
+			}
 		}
 
 	case "GEOADD":
@@ -305,6 +455,29 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		if start < len(args) {
 			args[start] = "?"
 			args = args[:start+1]
+		}
+
+	case "MSETEX":
+		// Every 2nd argument of the numkeys key/value pairs. The condition and
+		// expiration flags that follow can appear in any order.
+		// • MSETEX numkeys key value [key value ...] [NX|XX] [EX seconds|PX milliseconds|EXAT unix-time-seconds|PXAT unix-time-milliseconds|KEEPTTL]
+		numkeys, err := strconv.Atoi(args[0])
+		if err != nil || numkeys <= 0 || numkeys > (len(args)-1)/2 {
+			// numkeys is invalid or doesn't match the arguments:
+			// fail closed by obfuscating everything after numkeys.
+			if len(args) > 1 {
+				args[1] = "?"
+				args = args[:2]
+			}
+			break
+		}
+		end := 1 + 2*numkeys
+		obfuscateRedisArgsStep(args[:end], 1, 2)
+		if end < len(args) && skipRedisMsetexFlags(args, end) < len(args) {
+			// Unknown arguments after the pairs, likely because numkeys is wrong:
+			// fail closed by obfuscating everything after the pairs.
+			args[end] = "?"
+			args = args[:end+1]
 		}
 
 	case "MSET", "MSETNX":
@@ -435,6 +608,36 @@ func (*Obfuscator) RemoveAllRedisArgs(rediscmd string) string {
 	}
 
 	return out.String()
+}
+
+// obfuscateRedisCompareValues obfuscates the value or digest following every
+// IFEQ, IFNE, IFDEQ and IFDNE condition, starting at start. Digests are
+// obfuscated too, since the XXH3 digest of a guessable value reveals it.
+func obfuscateRedisCompareValues(args []string, start int) {
+	for i := start; i < len(args)-1; i++ {
+		switch strings.ToUpper(args[i]) {
+		case "IFEQ", "IFNE", "IFDEQ", "IFDNE":
+			// skip the value, so that a value spelled like a condition isn't taken for one
+			i++
+			args[i] = "?"
+		}
+	}
+}
+
+// skipRedisMsetexFlags returns the index of the first argument at or after i
+// that is not an MSETEX condition or expiration flag.
+func skipRedisMsetexFlags(args []string, i int) int {
+	for i < len(args) {
+		switch strings.ToUpper(args[i]) {
+		case "NX", "XX", "KEEPTTL":
+			i++
+		case "EX", "PX", "EXAT", "PXAT":
+			i += 2 // seconds|milliseconds|unix-time
+		default:
+			return i
+		}
+	}
+	return len(args)
 }
 
 func obfuscateRedisArgN(args []string, n int) {

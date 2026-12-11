@@ -40,8 +40,16 @@ func deploymentSpec(scrubbed *[]string) ModelSpec[*appsv1.Deployment, *model.Dep
 
 // TestModelHandlers runs a resource through the handlers in the order that the processor calls them.
 func TestModelHandlers(t *testing.T) {
-	entity := taggertypes.NewEntityID(taggertypes.KubernetesDeployment, "default/name")
-	fakeTagger := processorstest.NewFakeTagger(map[taggertypes.EntityID][]string{entity: {"team:a"}})
+	const (
+		hpaTag = "kube_autoscaler_kind:horizontalpodautoscaler"
+		vpaTag = "kube_autoscaler_kind:verticalpodautoscaler"
+	)
+	deploymentEntity := taggertypes.NewEntityID(taggertypes.KubernetesDeployment, "default/name")
+	autoscaledWorkloadEntity := taggertypes.NewKubernetesAutoscaledWorkloadEntityID("deployment", "default", "name")
+	fakeTagger := processorstest.NewFakeTagger(map[taggertypes.EntityID][]string{
+		deploymentEntity:         {"team:a"},
+		autoscaledWorkloadEntity: {hpaTag, vpaTag},
+	})
 	var scrubbed []string
 	h := NewModelHandlers(fakeTagger, deploymentSpec(&scrubbed))
 
@@ -61,7 +69,7 @@ func TestModelHandlers(t *testing.T) {
 	h.ScrubBeforeMarshalling(ctx, deployment)
 	assert.False(t, h.AfterMarshalling(ctx, deployment, m, []byte("yaml")))
 
-	expectedModel := &model.Deployment{Metadata: &model.Metadata{Name: "name"}, Tags: []string{"model:tag", "team:a"}, Yaml: []byte("yaml")}
+	expectedModel := &model.Deployment{Metadata: &model.Metadata{Name: "name"}, Tags: []string{"model:tag", "team:a", hpaTag, vpaTag}, Yaml: []byte("yaml")}
 	assert.Equal(t, expectedModel, m)
 	assert.Equal(t, expectedModel.Tags, h.GetMetadataTags(ctx, m))
 	assert.Nil(t, h.GetMetadataTags(ctx, &model.Pod{}), "a model of another type has no tags")

@@ -21,9 +21,9 @@ const _CmpOp_name = "EqNeLtLeGtGe"
 var _CmpOp_index = [...]uint8{0, 2, 4, 6, 8, 10, 12}
 
 func (i CmpOp) String() string {
-	idx := int(i) - 0
-	if i < 0 || idx >= len(_CmpOp_index)-1 {
+	if i < 0 || i > 5 {
 		return "CmpOp(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
+	idx := uint64(i) - 0
 	return _CmpOp_name[_CmpOp_index[idx]:_CmpOp_index[idx+1]]
 }

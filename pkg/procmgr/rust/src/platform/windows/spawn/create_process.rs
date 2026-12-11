@@ -61,6 +61,8 @@ fn create_managed_child(
         | CREATE_NO_WINDOW
         | CREATE_UNICODE_ENVIRONMENT
         | EXTENDED_STARTUPINFO_PRESENT;
+    // Credential and profile setup before this can run long, so check right before the call.
+    crate::stop::refuse_if_requested("starting the process")?;
     let ok = unsafe {
         match primary_token {
             None => CreateProcessW(
@@ -111,4 +113,44 @@ fn create_managed_child(
         CloseHandle(process_info.hThread);
     }
     handle
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::JobObject;
+    use super::super::credential::SpawnCredential;
+    use super::super::inherit_supervisor::spawn_inherit_supervisor;
+    use crate::config::ProcessConfig;
+    use crate::spawn::SpawnRequest;
+    use std::io::ErrorKind;
+
+    #[test]
+    fn a_stop_after_setup_refuses_the_spawn_before_create_process() {
+        let config = ProcessConfig {
+            command: "cmd.exe".to_string(),
+            args: vec!["/C".to_string(), "exit 0".to_string()],
+            stdout: "null".to_string(),
+            stderr: "null".to_string(),
+            ..Default::default()
+        };
+        let request = SpawnRequest::from_config("boundary", &config, true).unwrap();
+        let credential = SpawnCredential::resolve_agent().unwrap();
+        let job = JobObject::new().unwrap();
+
+        // Setup has passed. No other check runs before `CreateProcessW`, so the stop is seen by
+        // the check right before the call.
+        let _stop = crate::stop::testing::force_stop();
+        let err = spawn_inherit_supervisor("boundary", &request, &credential, &job)
+            .err()
+            .expect("a stop before CreateProcessW must refuse it");
+
+        assert!(
+            crate::stop::io_kinds(&err).any(|k| k == ErrorKind::Interrupted),
+            "{err:#}"
+        );
+        assert!(
+            format!("{err:#}").contains("starting the process"),
+            "{err:#}"
+        );
+    }
 }

@@ -10,6 +10,7 @@ package main
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -337,9 +338,6 @@ func main() {
 	// none of them use delegated auth (the only provider is AWS, ProviderAWS in
 	// comp/core/delegatedauth/api/cloudauth/config/config.go), so api_key cannot
 	// appear or change after this point.
-	//
-	// We only check the top-level api_key here. apm_config.api_key is
-	// checked separately inside setup() and is unaffected.
 	if configUtils.SanitizeAPIKey(pkgconfigsetup.Datadog().GetString("api_key")) == "" {
 		pkgconfigsetup.Datadog().Set("use_dogstatsd", false, model.SourceAgentRuntime)
 	}
@@ -525,14 +523,12 @@ func setup(
 
 	// When no API key is configured, skip trace agent initialization
 	// to avoid noisy error logs. The process wrapper and logs agent still function normally.
-	// Also check the deprecated apm_config.api_key, which the trace agent still honors.
 	// NOTE: the Fx-managed forwarder, demultiplexer and DogStatsD server are
 	// constructed and started unconditionally during fxutil.OneShot startup.
 	// Without an API key the forwarder will log HTTP errors, but the process
 	// continues to run (matching Core Agent behavior).
 	apiKey := configUtils.SanitizeAPIKey(pkgconfigsetup.Datadog().GetString("api_key"))
-	apmAPIKey := configUtils.SanitizeAPIKey(pkgconfigsetup.Datadog().GetString("apm_config.api_key"))
-	if apiKey == "" && apmAPIKey == "" {
+	if apiKey == "" {
 		log.Warnf("DD_API_KEY is not set; trace and metric collection are disabled. Set DD_API_KEY to enable monitoring.")
 		traceAgent := trace.NewNoopTraceAgent()
 		metricAgent := metrics.New(demux, metricTags)
@@ -573,7 +569,7 @@ func setup(
 	}
 
 	traceTags := serverlessInitTag.MakeTraceAgentTags(tagConfig.Tags)
-	traceAgent := setupTraceAgent(traceTags, tagConfig.ConfiguredTags, tagger, origin)
+	traceAgent := setupTraceAgent(traceTags, tagConfig.FunctionTags, tagger, origin)
 
 	metricAgent := metrics.New(demux, metricTags)
 
@@ -632,6 +628,10 @@ func setup(
 type tagConfiguration struct {
 	ConfiguredTags []string // tags derived from DD_TAGS and DD_EXTRA_TAGS
 
+	// tags derived from DD_TAGS and DD_EXTRA_TAGS, plus env, service, and version, sorted.
+	// sent with traces as function tags, which usage attribution reads.
+	FunctionTags []string
+
 	// tags derived from DD_TAGS and DD_EXTRA_TAGS, service, env, version, and tags derived from cloud service.
 	// for use on dogstatsd metrics, legacy enhanced metrics, logs, and traces.
 	Tags                    map[string]string
@@ -650,6 +650,9 @@ func configureTags(cloudService cloudservice.CloudService) tagConfiguration {
 	cloudTags := cloudService.GetTags()
 
 	tags := serverlessTag.MergeWithOverwrite(baseTags, configuredTagsMap, cloudTags)
+
+	functionTags := serverlessTag.MapToArray(serverlessTag.MergeWithOverwrite(baseTags, configuredTagsMap))
+	slices.Sort(functionTags)
 
 	serverlessInitTag.SetVersionMode(tags, modeConf.TagVersionMode)
 
@@ -675,6 +678,7 @@ func configureTags(cloudService cloudservice.CloudService) tagConfiguration {
 
 	return tagConfiguration{
 		ConfiguredTags:          configuredTags,
+		FunctionTags:            functionTags,
 		Tags:                    tags,
 		EnhancedMetricTags:      enhancedMetricTags,
 		EnhancedUsageMetricTags: enhancedUsageMetricTags,
@@ -698,7 +702,7 @@ var serverlessProfileTags = []string{
 	"_dd.origin",
 }
 
-func setupTraceAgent(tags map[string]string, configuredTags []string, tagger tagger.Component, origin string) trace.ServerlessTraceAgent {
+func setupTraceAgent(tags map[string]string, functionTagList []string, tagger tagger.Component, origin string) trace.ServerlessTraceAgent {
 	profileTags := make(map[string]string)
 	for _, serverlessProfileTag := range serverlessProfileTags {
 		if value, ok := tags[serverlessProfileTag]; ok {
@@ -723,7 +727,7 @@ func setupTraceAgent(tags map[string]string, configuredTags []string, tagger tag
 	// rather than here because the AAS extension shares the same gate but doesn't go
 	// through StartServerlessTraceAgent. Treat that block as serverless-only despite
 	// its location in shared trace-agent config code.
-	functionTags := strings.Join(configuredTags, ",")
+	functionTags := strings.Join(functionTagList, ",")
 	traceAgent := trace.StartServerlessTraceAgent(trace.StartServerlessTraceAgentArgs{
 		Enabled:               pkgconfigsetup.Datadog().GetBool("apm_config.enabled"),
 		LoadConfig:            &trace.LoadConfig{Path: datadogConfigPath, Tagger: tagger},

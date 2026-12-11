@@ -51,7 +51,7 @@ func WithReportIssueError(issueID string, err error) Option {
 }
 
 // SetResolveIssueError makes ResolveIssue return err, without resolving
-// anything, until it is called again with nil. It stands in for a full queue.
+// anything, until it is called again with nil. It stands in for a dropped resolution.
 func (m *Mock) SetResolveIssueError(err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

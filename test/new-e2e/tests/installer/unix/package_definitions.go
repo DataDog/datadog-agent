@@ -87,7 +87,7 @@ func pinnedApmLibraryPythonVersion() string {
 	if version, ok := os.LookupEnv("E2E_APM_LIBRARY_PYTHON_PACKAGE_VERSION"); ok && version != "" {
 		return version
 	}
-	return "4.17.2"
+	return "4.17.3"
 }
 
 func previousApmLibraryPythonVersion() string {

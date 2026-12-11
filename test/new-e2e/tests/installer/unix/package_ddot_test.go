@@ -81,9 +81,9 @@ func (s *packageDDOTSuite) TestInstallDDOTInstallScript() {
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 
 	// Wait for services to be active
-	if s.host.ProcmgrEnabled() {
+	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
 		s.host.WaitForUnitActive(s.T(), agentUnit, traceUnit, procmgrUnit)
-		s.host.WaitForProcessesRunning(s.T(), ddotProcess)
+		procmgr.AssertProcessRunning(s.T(), s.Env().RemoteHost, ddotProcess)
 	} else {
 		s.host.WaitForUnitActive(s.T(), agentUnit, traceUnit, ddotUnit)
 	}
@@ -105,7 +105,7 @@ func (s *packageDDOTSuite) TestInstallDDOTLegacyPackageInstaller() {
 	defer s.Purge()
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 
-	if s.host.ProcmgrEnabled() {
+	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
 		s.host.WaitForUnitActive(s.T(), agentUnit, traceUnit, procmgrUnit)
 	} else {
 		s.host.WaitForUnitActive(s.T(), agentUnit, traceUnit)
@@ -119,9 +119,9 @@ func (s *packageDDOTSuite) TestInstallDDOTLegacyPackageInstaller() {
 	s.host.Run("sudo test -f /etc/datadog-agent/datadog.yaml || { echo 'Error: datadog.yaml does not exist'; exit 1; }")
 
 	// datadog-agent-ddot.service here is the legacy standalone package's own systemd unit (a real
-	// unit regardless of ProcmgrEnabled, unlike the agent-embedded extension's procmgr process).
+	// unit regardless of ProcmgrConfigured, unlike the agent-embedded extension's procmgr process).
 	waitUnits := []string{agentUnit, traceUnit, ddotUnit}
-	if s.host.ProcmgrEnabled() {
+	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
 		waitUnits = append(waitUnits, procmgrUnit)
 	}
 	s.host.WaitForUnitActive(s.T(), waitUnits...)
@@ -200,9 +200,9 @@ func (s *packageDDOTSuite) TestInstallDDOTWithoutDatadogYAML() {
 	s.Env().RemoteHost.MustExecute("sudo systemctl restart datadog-agent.service")
 
 	// Step 8: verify the agent and ddot are both running.
-	if s.host.ProcmgrEnabled() {
+	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
 		s.host.WaitForUnitActive(s.T(), agentUnit, procmgrUnit)
-		s.host.WaitForProcessesRunning(s.T(), ddotProcess)
+		procmgr.AssertProcessRunning(s.T(), s.Env().RemoteHost, ddotProcess)
 	} else {
 		s.host.WaitForUnitActive(s.T(), agentUnit, ddotUnit)
 	}
@@ -215,7 +215,7 @@ func (s *packageDDOTSuite) TestInstallDDOTSubcommand() {
 	defer s.Purge()
 	s.RunInstallScript()
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
-	if s.host.ProcmgrEnabled() {
+	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
 		s.host.WaitForUnitActive(s.T(), agentUnit, traceUnit, procmgrUnit)
 	} else {
 		s.host.WaitForUnitActive(s.T(), agentUnit, traceUnit)
@@ -225,15 +225,15 @@ func (s *packageDDOTSuite) TestInstallDDOTSubcommand() {
 	agentPackageURL := "oci://installtesting.datad0g.com/agent-package:pipeline-" + packages.PipelineID()
 	s.host.Run("sudo datadog-agent otel install --url " + agentPackageURL)
 
-	if s.host.ProcmgrEnabled() {
-		s.host.WaitForProcessesRunning(s.T(), ddotProcess)
+	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
+		procmgr.AssertProcessRunning(s.T(), s.Env().RemoteHost, ddotProcess)
 	} else {
 		s.host.WaitForUnitActive(s.T(), ddotUnit)
 	}
 
 	state := s.host.State()
 	s.assertCoreUnits(state, true, true)
-	if s.host.ProcmgrEnabled() {
+	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
 		procmgr.AssertTelemetry(s.T(), s.Env().RemoteHost, "ddot", "datadog-agent-ddot")
 	}
 	state.AssertFileExists("/etc/datadog-agent/datadog.yaml", 0640, "dd-agent", "dd-agent")
@@ -259,7 +259,7 @@ func (s *packageDDOTSuite) assertCoreUnits(state host.State, oldUnits bool, ddot
 		loadedUnits = append(loadedUnits, ddotUnit)
 	}
 	loadedProcesses := []string{}
-	if s.host.ProcmgrEnabled() {
+	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
 		for unit, process := range ReplacedByProcmgr {
 			if slices.Contains(loadedUnits, unit) {
 				loadedUnits = slices.DeleteFunc(loadedUnits, func(value string) bool { return value == unit })
@@ -276,7 +276,7 @@ func (s *packageDDOTSuite) assertCoreUnits(state host.State, oldUnits bool, ddot
 		runningUnits = append(runningUnits, ddotUnit)
 	}
 	runningProcesses := []string{}
-	if s.host.ProcmgrEnabled() {
+	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
 		for unit, process := range ReplacedByProcmgr {
 			if slices.Contains(runningUnits, unit) {
 				runningUnits = slices.DeleteFunc(runningUnits, func(value string) bool { return value == unit })

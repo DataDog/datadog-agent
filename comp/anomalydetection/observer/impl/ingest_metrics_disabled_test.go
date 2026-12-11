@@ -27,7 +27,9 @@ func TestObserverDropsMetricsWhenIngestMetricsDisabled(t *testing.T) {
 	require.NoError(t, err)
 
 	storage := newTimeSeriesStorage()
-	extractor := NewLogMetricsExtractor(DefaultLogMetricsExtractorConfig())
+	lmeCfg := DefaultLogMetricsExtractorConfig()
+	lmeCfg.MinClusterSizeBeforeEmit = 1
+	extractor := NewLogMetricsExtractor(lmeCfg)
 	eng := mustNewEngine(engineConfig{
 		storage:    storage,
 		extractors: []observerdef.LogMetricsExtractor{extractor},

@@ -9,6 +9,8 @@ package config
 
 import (
 	schemanoopimpl "github.com/DataDog/datadog-agent/comp/core/schema/noop-impl"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"testing"
@@ -164,4 +166,22 @@ func TestEnableDiscovery(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, cfg.ModuleIsEnabled(types.DiscoveryModule))
 	})
+}
+
+// TestAutoSuppressionDeprecated checks that the auto suppression setting of
+// anomaly detection sets the one of security profiles, which replaced it.
+func TestAutoSuppressionDeprecated(t *testing.T) {
+	cfg := mock.NewSystemProbe(t)
+	dir := t.TempDir()
+	yaml := `runtime_security_config:
+  security_profile:
+    anomaly_detection:
+      auto_suppression:
+        enabled: false
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "system-probe.yaml"), []byte(yaml), 0o600))
+
+	_, err := New(dir, "", &schemanoopimpl.SchemaNoop{})
+	require.NoError(t, err)
+	assert.False(t, cfg.GetBool("runtime_security_config.security_profile.auto_suppression.enabled"))
 }

@@ -3253,6 +3253,19 @@ properties:
     tags:
     - template_section:CoreAgent
     - full-agent-only:true
+  disable_jmx_serial_filter:
+    node_type: setting
+    type: boolean
+    default: false
+    visibility: public
+    description: |-
+      By default, the Agent starts JMXFetch with a `jdk.serialFilter` that only accepts the
+      classes used by JMX over RMI, Open MBean data and common JDK exceptions. Set to true to
+      start JMXFetch without it, for example to keep a filter configured in the JVM's
+      `java.security` file.
+    tags:
+    - template_section:CoreAgent
+    - full-agent-only:true
   jmx_java_tool_options:
     node_type: setting
     type: string
@@ -6086,6 +6099,27 @@ properties:
                     node_type: setting
                     type: integer
                     default: 120
+          linear:
+            node_type: section
+            type: object
+            properties:
+              enabled:
+                node_type: setting
+                type: boolean
+                default: false
+                comment: Enable the LINEAR metric route in MetricPipeline.
+              holt_residual:
+                node_type: section
+                type: object
+                properties:
+                  warmup_points:
+                    node_type: setting
+                    type: integer
+                    default: 24
+                  residual_window:
+                    node_type: setting
+                    type: integer
+                    default: 60
           enabled:
             node_type: setting
             type: boolean

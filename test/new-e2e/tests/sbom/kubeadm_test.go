@@ -806,9 +806,9 @@ func (s *sbomTargetsSuite[Env]) TestHostSBOM() {
 			// Don't assert a floor.
 			s.T().Logf("SBOM-COUNT[host] components=%d application=%d", len(comps), len(applicationComponents(comps)))
 
-			// A scan that runs out of time reports SUCCESS too, with the OS
-			// packages alone and the fallback property.
-			assert.Emptyf(c, propertyValues(bom.GetMetadata().GetProperties(), propOSFallback), "host SBOM lists the OS packages alone: its scan ran out of time")
+			// A scan that fails or runs out of time reports SUCCESS too, with
+			// the OS packages alone and the fallback property.
+			assert.Emptyf(c, propertyValues(bom.GetMetadata().GetProperties(), propOSFallback), "host SBOM lists the OS packages alone: its application scan failed or ran out of time")
 			took := p.GetGenerationDuration().AsDuration()
 			assert.Lessf(c, took, maxHostScanDuration, "host scan took %s, more than %s", took, maxHostScanDuration)
 

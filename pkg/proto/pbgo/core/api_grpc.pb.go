@@ -194,15 +194,18 @@ type AgentSecureClient interface {
 	// server can validate the session is live; unregistered sub-agents (system-probe,
 	// process-agent, security-agent) that connect over mTLS but do not call
 	// RegisterRemoteAgent may leave it empty.
-	// OK means the store queued the issue, or that the health platform is disabled
-	// and discards it. RESOURCE_EXHAUSTED means the store's queue was full, or it was
-	// stopping, and it dropped the issue; nothing retries it.
+	// OK means the store accepted the issue, or the health platform is disabled.
+	// RESOURCE_EXHAUSTED means it was dropped and nothing retries it: the store is
+	// stopping, or the issue is new and too many new issues are pending for its
+	// issue_type (whatever their id) or in total.
 	ReportHealthIssue(ctx context.Context, in *ReportHealthIssueRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
 	// Resolves (clears) a previously reported health issue by its unique ID.
-	// This is an idempotent delete: OK means the store queued the resolution,
-	// whether the issue existed or not, or that the health platform is disabled and
-	// discards it. RESOURCE_EXHAUSTED means the store's queue was full, or it was
-	// stopping, and it dropped the resolution; nothing retries it.
+	// This is an idempotent delete: OK means the store accepted the resolution,
+	// whether the issue existed or not, or the health platform is disabled.
+	// RESOURCE_EXHAUSTED means it was dropped and nothing retries it: the store is
+	// stopping, or too many resolutions that may change nothing are pending (the
+	// issue is unknown and wasn't resolved within the last day, or its resolution
+	// is already pending, which still applies).
 	// Registered remote agents MUST supply remote_agent_session_id (same rules as
 	// ReportHealthIssue).
 	ResolveHealthIssue(ctx context.Context, in *ResolveHealthIssueRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
@@ -517,15 +520,18 @@ type AgentSecureServer interface {
 	// server can validate the session is live; unregistered sub-agents (system-probe,
 	// process-agent, security-agent) that connect over mTLS but do not call
 	// RegisterRemoteAgent may leave it empty.
-	// OK means the store queued the issue, or that the health platform is disabled
-	// and discards it. RESOURCE_EXHAUSTED means the store's queue was full, or it was
-	// stopping, and it dropped the issue; nothing retries it.
+	// OK means the store accepted the issue, or the health platform is disabled.
+	// RESOURCE_EXHAUSTED means it was dropped and nothing retries it: the store is
+	// stopping, or the issue is new and too many new issues are pending for its
+	// issue_type (whatever their id) or in total.
 	ReportHealthIssue(context.Context, *ReportHealthIssueRequest) (*emptypb.Empty, error)
 	// Resolves (clears) a previously reported health issue by its unique ID.
-	// This is an idempotent delete: OK means the store queued the resolution,
-	// whether the issue existed or not, or that the health platform is disabled and
-	// discards it. RESOURCE_EXHAUSTED means the store's queue was full, or it was
-	// stopping, and it dropped the resolution; nothing retries it.
+	// This is an idempotent delete: OK means the store accepted the resolution,
+	// whether the issue existed or not, or the health platform is disabled.
+	// RESOURCE_EXHAUSTED means it was dropped and nothing retries it: the store is
+	// stopping, or too many resolutions that may change nothing are pending (the
+	// issue is unknown and wasn't resolved within the last day, or its resolution
+	// is already pending, which still applies).
 	// Registered remote agents MUST supply remote_agent_session_id (same rules as
 	// ReportHealthIssue).
 	ResolveHealthIssue(context.Context, *ResolveHealthIssueRequest) (*emptypb.Empty, error)

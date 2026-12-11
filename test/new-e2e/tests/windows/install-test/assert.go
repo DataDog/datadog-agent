@@ -147,6 +147,7 @@ func getExpectedConfigFiles() []string {
 		`security-agent.yaml`,
 		`conf.d\win32_event_log.d\profiles\dd_security_events_high.yaml`,
 		`conf.d\win32_event_log.d\profiles\dd_security_events_low.yaml`,
+		`conf.d\win32_event_log.d\profiles\dd_security_events_ueba.yaml`,
 	}
 }
 

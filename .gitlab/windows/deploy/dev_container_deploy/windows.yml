@@ -88,6 +88,31 @@ dev_nightly-a7-windows:
   variables:
     IMG_DESTINATION_SLUG: nightly
 
+# The tags above move with every nightly, on every branch. These tags stay, so a consumer can find the Windows images
+# of an older nightly. Each image gets a per-commit tag, like the Linux `nightly-<branch>-<sha>-py3[-jmx]` tags, and a
+# per-pipeline tag, which a rerun of the nightly at the same commit doesn't overwrite.
+dev_nightly-a7-windows-commit:
+  extends: .docker_publish_job_definition
+  stage: dev_container_deploy
+  rules:
+    !reference [.on_deploy_nightly_repo_branch]
+  needs:
+    - docker_build_agent7_windows
+    - docker_sign_agent7_windows
+  variables:
+    IMG_REGISTRIES: dev
+    IMG_COMMIT_SLUG: nightly-${CI_COMMIT_REF_SLUG}-${CI_COMMIT_SHORT_SHA}
+    IMG_PIPELINE_SLUG: nightly-${CI_COMMIT_REF_SLUG}-${CI_COMMIT_SHORT_SHA}-${CI_PIPELINE_ID}
+    IMG_VARIABLES: "BASE=${SRC_AGENT}:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}-7${JMX}"
+    IMG_SOURCES: "%BASE%-win1809${SERVERCORE}-amd64,%BASE%-winltsc2022${SERVERCORE}-amd64,%BASE%-winltsc2025${SERVERCORE}-amd64"
+    IMG_DESTINATIONS: agent-dev:${IMG_COMMIT_SLUG}-py3${JMX}-win${SERVERCORE},agent-dev:${IMG_PIPELINE_SLUG}-py3${JMX}-win${SERVERCORE}
+  # GitLab names each matrix job after its matrix values and rejects names over 255 characters, so the matrix holds
+  # only the short image switches and the long values above are built from them.
+  parallel:
+    matrix:
+      - JMX: ["", "-jmx"]
+        SERVERCORE: ["", "-servercore"]
+
 .dev_fips-a7-windows-common:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
