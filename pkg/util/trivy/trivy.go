@@ -364,7 +364,7 @@ func (c *Collector) ScanFilesystem(ctx context.Context, path string, scanOptions
 	if err != nil {
 		return nil, err
 	}
-	return c.buildReport(trivyReport, hash, fb, start)
+	return c.buildReport(trivyReport, hash, fb, start, mergesSbin(path))
 }
 
 // reportHash returns the ID of a filesystem report listing results. The sbom
@@ -401,9 +401,9 @@ func (c *Collector) scan(ctx context.Context, artifact artifact.Artifact, applie
 }
 
 // buildReport turns trivyReport into a Report with id, from a scan that
-// started at scanStart. fb tells why the report lists the OS packages alone,
-// if it does.
-func (c *Collector) buildReport(trivyReport *types.Report, id string, fb fallback, scanStart time.Time) (*Report, error) {
+// started at scanStart, of a root that links usr/sbin to bin when mergedSbin
+// is set. fb tells why the report lists the OS packages alone, if it does.
+func (c *Collector) buildReport(trivyReport *types.Report, id string, fb fallback, scanStart time.Time, mergedSbin bool) (*Report, error) {
 	log.Debugf("Found OS: %+v", trivyReport.Metadata.OS)
 	pkgCount := 0
 	for _, results := range trivyReport.Results {
@@ -417,5 +417,6 @@ func (c *Collector) buildReport(trivyReport *types.Report, id string, fb fallbac
 		fallback:        fb,
 		usageIndex:      c.config.usageIndex,
 		scanStart:       scanStart,
+		mergedSbin:      mergedSbin,
 	})
 }
