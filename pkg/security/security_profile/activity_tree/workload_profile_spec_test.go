@@ -209,6 +209,9 @@ func specEdges(tree *ActivityTree) []specEdge {
 		}
 		for name, dns := range pn.DNSNames {
 			edges = append(edges, specEdge{parent: &pn.NodeBase, child: &dns.NodeBase, label: label + " dns " + name})
+			for _, request := range dns.Requests {
+				edges = append(edges, specEdge{parent: &dns.NodeBase, child: &request.NodeBase, label: fmt.Sprintf("%s dns %s request %d", label, name, request.Question.Type)})
+			}
 		}
 		for _, sock := range pn.Sockets {
 			edges = append(edges, specEdge{parent: &pn.NodeBase, child: &sock.NodeBase, label: label + " socket " + sock.Family})
@@ -591,6 +594,10 @@ var specActivities = []specActivity{
 		_, _, nodes := specInsert(t, tree, tag, specDNS(at, "replica.redis.local", 1, specEntrypoint, specRedis))
 		return nodes[0]
 	}},
+	{"dns request", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
+		_, pn, _ := specInsert(t, tree, tag, specDNS(at, "replica.redis.local", 1, specEntrypoint, specRedis))
+		return &pn.DNSNames["replica.redis.local"].Requests[0].NodeBase
+	}},
 	{"socket", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
 		_, pn, _ := specInsert(t, tree, tag, specBind(at, "0.0.0.0", 6379, 0, specEntrypoint, specRedis))
 		return &pn.Sockets[0].NodeBase
@@ -757,7 +764,8 @@ func TestWorkloadProfileSpec_InsertRefreshesChain(t *testing.T) {
 			return specDNS(at, "replica.redis.local", 1, lineage...)
 		}, func(tree *ActivityTree) []*NodeBase {
 			check := specFindProcess(tree.ProcessNodes, worker.FileEvent.PathnameStr)
-			return append(processChain(tree), &check.DNSNames["replica.redis.local"].NodeBase)
+			dns := check.DNSNames["replica.redis.local"]
+			return append(processChain(tree), &dns.NodeBase, &dns.Requests[0].NodeBase)
 		}},
 		{"bind", func(at time.Time) *model.Event {
 			return specBind(at, "0.0.0.0", 6379, 0, lineage...)

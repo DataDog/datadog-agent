@@ -87,6 +87,7 @@ dd_agent_go_test(
         "paths_reducer_test.go",
         "process_node_snapshot_test.go",
         "size_test.go",
+        "socket_node_test.go",
         "utils_test.go",
         "workload_profile_spec_test.go",
     ],

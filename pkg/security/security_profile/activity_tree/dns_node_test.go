@@ -340,12 +340,12 @@ func TestDNSResponseProtoRoundTrip(t *testing.T) {
 // bounded, and absent entirely when nothing resolved.
 func TestDNSResolvedIPsLabel(t *testing.T) {
 	t.Run("no answers", func(t *testing.T) {
-		node := &DNSNode{Requests: []DNSRequestNode{{Question: model.DNSQuestion{Name: "a.example.com"}}}}
+		node := &DNSNode{Requests: []*DNSRequestNode{{Question: model.DNSQuestion{Name: "a.example.com"}}}}
 		assert.Empty(t, dnsResolvedIPsLabel(node))
 	})
 
 	t.Run("dedupes across question types", func(t *testing.T) {
-		node := &DNSNode{Requests: []DNSRequestNode{
+		node := &DNSNode{Requests: []*DNSRequestNode{
 			{Response: &DNSResponseAggregate{IPs: []net.IPNet{ipv4Net("1.1.1.1")}}},
 			{Response: &DNSResponseAggregate{IPs: []net.IPNet{ipv4Net("1.1.1.1"), ipv4Net("2.2.2.2")}}},
 		}}
@@ -357,7 +357,7 @@ func TestDNSResolvedIPsLabel(t *testing.T) {
 		for i := 0; i < maxGraphDNSIPs+2; i++ {
 			ips = append(ips, ipv4Net(fmt.Sprintf("10.0.0.%d", i+1)))
 		}
-		node := &DNSNode{Requests: []DNSRequestNode{{Response: &DNSResponseAggregate{IPs: ips}}}}
+		node := &DNSNode{Requests: []*DNSRequestNode{{Response: &DNSResponseAggregate{IPs: ips}}}}
 		assert.Equal(t, "10.0.0.1, 10.0.0.2, 10.0.0.3, ...", dnsResolvedIPsLabel(node))
 	})
 }
@@ -375,4 +375,31 @@ func TestDNSResponseProtoSkipsMalformedIPs(t *testing.T) {
 	require.NotNil(t, decoded.Response)
 	require.Len(t, decoded.Response.IPs, 1, "the malformed entry must be skipped, not fatal")
 	assert.Equal(t, "8.8.8.8", decoded.Response.IPs[0].IP.String())
+}
+
+// TestDNSRequestDecodeInheritsSeen checks that a decoded DNS request holds the seen elements of its DNS node: the
+// encoding doesn't carry the seen elements of a request yet, and a request without them would be evicted at once.
+func TestDNSRequestDecodeInheritsSeen(t *testing.T) {
+	seenAt := time.Unix(1000, 0)
+	node := &DNSNode{
+		NodeBase: NewNodeBase(),
+		Requests: []*DNSRequestNode{{NodeBase: NewNodeBase(), Question: model.DNSQuestion{Name: "replica.redis.local", Type: 1}}},
+	}
+	node.AppendImageTagID(1, seenAt)
+	node.AppendImageTagID(2, seenAt.Add(time.Minute))
+
+	tags := map[uint64]string{1: "7.2", 2: "7.4"}
+	ids := map[string]uint64{"7.2": 1, "7.4": 2}
+	decoded := protoDecodeDNSNode(dnsNodeToProto(node, func(id uint64) string { return tags[id] }), func(tag string) uint64 { return ids[tag] })
+
+	require.Len(t, decoded.Requests, 1)
+	request := decoded.Requests[0]
+	for _, id := range []uint64{1, 2} {
+		firstSeen, lastSeen, ok := decoded.GetSeenTimes(id)
+		require.True(t, ok)
+		requestFirstSeen, requestLastSeen, ok := request.GetSeenTimes(id)
+		require.True(t, ok, "the request is seen with its DNS node for the image tag %s", tags[id])
+		assert.Equal(t, firstSeen, requestFirstSeen)
+		assert.Equal(t, lastSeen, requestLastSeen)
+	}
 }
