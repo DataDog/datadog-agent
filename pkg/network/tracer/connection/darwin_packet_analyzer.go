@@ -29,6 +29,7 @@ const (
 	tlsClientHello      = 1
 	tlsServerHello      = 2
 	tlsSupportedVersion = 43
+	tlsKeyShare         = 51
 )
 
 type darwinPacketAnalysis struct {
@@ -314,16 +315,21 @@ func parseDarwinClientHello(body []byte) (tlstags.Tags, bool) {
 	}
 	offset += compressionLength
 
+	// The legacy version is an offer only without supported_versions (RFC 8446 Section 4.2.1): TLS 1.3 clients set it
+	// to TLS 1.2 whatever they offer.
 	tags := tlstags.Tags{OfferedVersions: offeredDarwinTLSVersion(legacyVersion)}
 	extensions, ok := darwinTLSExtensions(body, offset)
 	if !ok {
 		return tags, true
 	}
-	if supported := extensions[tlsSupportedVersion]; len(supported) >= 1 {
-		length := int(supported[0])
-		if length <= len(supported)-1 && length%2 == 0 {
-			for pos := 1; pos < 1+length; pos += 2 {
-				tags.OfferedVersions |= offeredDarwinTLSVersion(binary.BigEndian.Uint16(supported[pos : pos+2]))
+	if supported, found := extensions[tlsSupportedVersion]; found {
+		tags.OfferedVersions = 0
+		if len(supported) >= 1 {
+			length := int(supported[0])
+			if length <= len(supported)-1 && length%2 == 0 {
+				for pos := 1; pos < 1+length; pos += 2 {
+					tags.OfferedVersions |= offeredDarwinTLSVersion(binary.BigEndian.Uint16(supported[pos : pos+2]))
+				}
 			}
 		}
 	}
@@ -344,14 +350,20 @@ func parseDarwinServerHello(body []byte) (tlstags.Tags, bool) {
 	offset += sessionLength
 	cipherSuite := binary.BigEndian.Uint16(body[offset : offset+2])
 	offset += 3 // cipher suite plus compression method
+	var keyExchangeGroup uint16
 	if extensions, ok := darwinTLSExtensions(body, offset); ok {
 		if supported := extensions[tlsSupportedVersion]; len(supported) == 2 {
 			chosenVersion = binary.BigEndian.Uint16(supported)
 		}
+		// A ServerHello key_share starts with the group, and a HelloRetryRequest's is the selected group alone.
+		if keyShare := extensions[tlsKeyShare]; len(keyShare) >= 2 {
+			keyExchangeGroup = binary.BigEndian.Uint16(keyShare)
+		}
 	}
 	return tlstags.Tags{
-		ChosenVersion: chosenVersion,
-		CipherSuite:   cipherSuite,
+		ChosenVersion:    chosenVersion,
+		CipherSuite:      cipherSuite,
+		KeyExchangeGroup: keyExchangeGroup,
 	}, true
 }
 
@@ -383,6 +395,8 @@ func darwinTLSExtensions(body []byte, offset int) (map[uint16][]byte, bool) {
 
 func offeredDarwinTLSVersion(version uint16) uint8 {
 	switch version {
+	case tlstags.VersionSSL30:
+		return tlstags.OfferedSSLVersion30
 	case tls.VersionTLS10:
 		return tlstags.OfferedTLSVersion10
 	case tls.VersionTLS11:

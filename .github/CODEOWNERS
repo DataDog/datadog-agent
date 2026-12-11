@@ -125,10 +125,10 @@
 /.github/CODEOWNERS                                  # do not notify anyone
 /.github/*_TEMPLATE.md                               @DataDog/agent-devx
 /.github/chainguard/**                               @DataDog/agent-devx
+/.github/workflows/agenttelemetry-metric-reminder.yml @DataDog/fleet-remediation
 /.github/workflows/cws-btfhub-sync.yml               @DataDog/agent-security @DataDog/agent-devx
 /.github/workflows/gohai.yml                         @DataDog/fleet-automation @DataDog/agent-devx
 /.github/workflows/go-update-commenter.yml           @DataDog/agent-runtimes @DataDog/agent-devx
-/.github/workflows/update-dependencies.yml           @DataDog/agent-runtimes @DataDog/agent-devx
 /.github/workflows/upgrade-python-patch-version.yml  @DataDog/agent-integrations @DataDog/agent-devx
 /.github/workflows/buildimages-update.yml            @DataDog/agent-build @DataDog/agent-runtimes @DataDog/agent-devx
 /.github/workflows/collector-generate-and-update.yml @DataDog/opentelemetry-agent @DataDog/agent-devx
@@ -986,6 +986,9 @@
 /pkg/network/ebpf/c/shared-libraries/                                 @DataDog/ebpf-platform
 /pkg/network/ebpf/c/protocols/                                        @DataDog/ebpf-platform
 /pkg/network/ebpf/c/protocols/tls                                     @DataDog/cloud-network-monitoring @DataDog/ebpf-platform
+/pkg/network/ebpf/c/protocols/classification/                         @DataDog/cloud-network-monitoring
+/pkg/network/ebpf/c/protocols/http/classification-*.h                 @DataDog/cloud-network-monitoring
+/pkg/network/ebpf/c/protocols/kafka/kafka-classification.h            @DataDog/cloud-network-monitoring
 /pkg/network/encoding/marshal/*usm*                                   @DataDog/ebpf-platform
 /pkg/network/encoding/marshal/*_windows*.go                           @DataDog/windows-products
 /pkg/network/encoding/marshal/*usm*windows*.go                        @DataDog/windows-products @DataDog/ebpf-platform
@@ -997,7 +1000,9 @@
 /pkg/network/tracer/testutil/proxy/                                   @DataDog/ebpf-platform
 /pkg/network/tracer/*_windows*.go                                     @DataDog/windows-products
 /pkg/network/usm/                                                     @DataDog/ebpf-platform
+/pkg/network/usm/tests/*classification*                               @DataDog/cloud-network-monitoring
 /pkg/network/usm/tests/*_windows*.go                                  @DataDog/windows-products @DataDog/ebpf-platform
+/pkg/network/usm/tests/*classification*_windows*.go                  @DataDog/windows-products @DataDog/cloud-network-monitoring
 /pkg/networkconfigmanagement/                                         @DataDog/network-device-monitoring-integrations
 /pkg/ebpf/                                                            @DataDog/ebpf-platform
 /pkg/ebpf/map_cleaner*.go                                             @DataDog/ebpf-platform
@@ -1049,6 +1054,7 @@
 /tasks/macos.py                                                 @DataDog/windows-products
 /tasks/msi.py                                                   @DataDog/windows-products
 /tasks/agent.py                                                 @DataDog/agent-runtimes
+/tasks/checks.py                                               @DataDog/agent-runtimes
 /tasks/core_checks.py                                           @DataDog/agent-runtimes
 /tasks/bazel.py                                                 @DataDog/agent-build
 /tasks/bazel_parity.py                                          @DataDog/agent-build

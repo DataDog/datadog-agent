@@ -154,10 +154,16 @@ func try(ctx context.Context, target string, opts Options, cred Credential) *Rea
 		}
 	}
 	defer func() { _ = c.Conn.Close() }()
+	// gosnmp only checks the context between retries; closing unblocks the read.
+	stop := context.AfterFunc(ctx, func() { _ = c.Conn.Close() })
+	defer stop()
 
 	start := time.Now()
 	packet, err := c.Get([]string{oidSysName})
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			err = ctxErr
+		}
 		return &Reading{
 			FailureReason: mapError(err),
 			Error:         fmt.Sprintf("Failed to fetch device name for host '%s': %s", target, err.Error()),

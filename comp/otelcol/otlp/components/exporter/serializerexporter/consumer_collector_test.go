@@ -285,6 +285,42 @@ func TestAddRuntimeTelemetryMetric_HostAndFargate(t *testing.T) {
 	assert.Len(t, c.series, 2)
 }
 
+// A container tag set comes with its host, so it must keep the hostless
+// fallback that a host-only flush sends.
+func TestAddRuntimeTelemetryMetric_HostAndContainer(t *testing.T) {
+	c := newTestCollectorConsumer(component.BuildInfo{Version: "1.0", Command: "otelcontribcol"})
+	c.ConsumeHost("my-hostname")
+	c.ConsumeTagSet("container", []string{"container_id:abc", "host:my-hostname"})
+
+	c.addRuntimeTelemetryMetric("", nil)
+
+	metricsByName := make(map[string][]string) // name → hosts
+	for _, s := range c.series {
+		metricsByName[s.Name] = append(metricsByName[s.Name], s.Host)
+	}
+	assert.ElementsMatch(t, []string{"my-hostname", ""}, metricsByName["otel.datadog_exporter.metrics.running"])
+	assert.ElementsMatch(t, []string{""}, metricsByName["otel.datadog_exporter.metrics.running.container"])
+	assert.Len(t, c.series, 3)
+}
+
+// A serverless tag set still suppresses the hostless fallback when containers
+// are in the same flush.
+func TestAddRuntimeTelemetryMetric_HostContainerAndFargate(t *testing.T) {
+	c := newTestCollectorConsumer(component.BuildInfo{Version: "1.0", Command: "otelcontribcol"})
+	c.ConsumeHost("my-hostname")
+	c.ConsumeTagSet("container", []string{"container_id:abc", "host:my-hostname"})
+	c.ConsumeTagSet("fargate", []string{"task_arn:arn:aws:ecs:us-east-1:123:task/cluster/abc"})
+
+	c.addRuntimeTelemetryMetric("", nil)
+
+	metricsByName := make(map[string][]string) // name → hosts
+	for _, s := range c.series {
+		metricsByName[s.Name] = append(metricsByName[s.Name], s.Host)
+	}
+	assert.ElementsMatch(t, []string{"my-hostname"}, metricsByName["otel.datadog_exporter.metrics.running"])
+	assert.Len(t, c.series, 3)
+}
+
 func TestAzureContainerAppsMetric(t *testing.T) {
 	buildInfo := component.BuildInfo{}
 	c := newTestCollectorConsumer(buildInfo)

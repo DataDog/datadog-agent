@@ -308,7 +308,7 @@ func TestRemoteExpvarProcessInstanceSurvivesReregistrationAndPIDReuse(t *testing
 	// first value exceeds the old raw value, so a decrease cannot signal a reset.
 	// The old process answers with an error, since a stopped server would make
 	// reads wait for the query timeout.
-	second.telemetryErr = status.Error(codes.Unavailable, "process exited")
+	second.setTelemetryErr(status.Error(codes.Unavailable, "process exited"))
 	third := register("process-b", "20")
 	assert.Equal(t, int64(32), read(), "both process lifetimes contribute independently")
 

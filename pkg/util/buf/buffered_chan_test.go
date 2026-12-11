@@ -7,9 +7,8 @@ package buf
 
 import (
 	"context"
-	"math/rand"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -55,27 +54,33 @@ func TestBufferedChanContext(t *testing.T) {
 }
 
 func TestBufferedChanThreadSafety(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	c := NewBufferedChan(ctx, 10, 3)
-	go func() {
-		random := rand.New(rand.NewSource(42))
-		for n := 0; n < 3000; n++ {
-			require.True(t, c.Put(n))
-			time.Sleep(time.Microsecond * time.Duration(random.Int31n(1000)))
-		}
-		c.Close()
-	}()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		// cancel unblocks a producer stuck on a full channel if an assertion fails
+		defer cancel()
+		c := NewBufferedChan(ctx, 10, 3)
+		go func() {
+			// sleep-less producer: fills the channel and blocks in Put until the
+			// consumer drains, so the backpressure path runs on every execution
+			for n := 0; n < 3000; n++ {
+				if !c.Put(n) {
+					return
+				}
+			}
+			c.Close()
+		}()
 
-	r := require.New(t)
-	n := 0
-	random := rand.New(rand.NewSource(42))
-	for v, ok := c.Get(); ok; v, ok = c.Get() {
-		r.Equal(n, v)
-		time.Sleep(time.Microsecond * time.Duration(random.Int31n(1000)))
-		n++
-	}
-	r.Equal(3000, n)
+		r := require.New(t)
+		for n := 0; n < 3000; n++ {
+			v, ok := c.Get()
+			r.True(ok)
+			r.Equal(n, v)
+		}
+		v, ok := c.Get()
+		r.False(ok)
+		r.Nil(v)
+
+	})
 }
 
 func TestBufferedChanWaitForValueTrue(t *testing.T) {

@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"syscall"
 
+	installerErrors "github.com/DataDog/datadog-agent/pkg/fleet/installer/errors"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/file"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/paths"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/symlink"
@@ -59,6 +60,13 @@ func (d *Directories) GetState() (State, error) {
 
 // WriteExperiment writes the experiment to the directories.
 func (d *Directories) WriteExperiment(ctx context.Context, operations Operations) error {
+	// The promote renames the stable directory, which fails on a mount point: refuse before the
+	// Agent restarts on an experiment that could never be promoted.
+	stable, stableErr := os.Lstat(d.StablePath)
+	parent, parentErr := os.Lstat(filepath.Dir(d.StablePath))
+	if stableErr == nil && parentErr == nil && stable.Sys().(*syscall.Stat_t).Dev != parent.Sys().(*syscall.Stat_t).Dev {
+		return installerErrors.Wrap(installerErrors.ErrFilesystemIssue, fmt.Errorf("%s is a mount point", d.StablePath))
+	}
 	err := paths.RemoveAll(ctx, d.ExperimentPath)
 	if err != nil {
 		return err
