@@ -168,7 +168,8 @@ func (s *darwinPacketFlowState) classify() {
 // making them longer, and TLS 1.3 sends them as application data. The walk stops at the first record that isn't a
 // handshake, alert, or ChangeCipherSpec, such as application data, and at a ChangeCipherSpec unless chosenVersion is
 // TLS 1.3, where it is only for middlebox compatibility (RFC 8446 Appendix D.4) and a fatal alert can follow in
-// plaintext, as after a HelloRetryRequest.
+// plaintext, as after a HelloRetryRequest. records is the side's reassembled prefix (darwinPrefixLimit), so an alert
+// after a larger handshake flight, such as a long certificate chain and a large CertificateRequest CA list, isn't seen.
 func darwinTLSAlert(records []byte, chosenVersion uint16) uint8 {
 	for offset := 0; offset+tlsRecordHeaderLength <= len(records); {
 		header := records[offset : offset+tlsRecordHeaderLength]

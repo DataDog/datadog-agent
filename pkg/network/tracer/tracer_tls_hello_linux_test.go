@@ -862,6 +862,10 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 	helloRetryRequest := serverHelloWithExtensions(true,
 		tlsExtension(tlsExtSupportedVersions, binary.BigEndian.AppendUint16(nil, tls.VersionTLS13)),
 		tlsExtension(tlsExtKeyShare, binary.BigEndian.AppendUint16(nil, uint16(tls.CurveP256))))
+	applicationData := []byte{tlsContentApplicationData, 0x03, 0x03, 0x00, 0x02, 0xaa, 0xbb}
+	// Two ClientHellos with different randoms start different handshakes.
+	helloA := withClientRandom(tls12Hello, 0xa1)
+	helloB := withClientRandom(tls12Hello, 0xb2)
 	alertTag := func(description byte) string { return fmt.Sprintf("%s0x%02X", ddtls.TagTLSAlert, description) }
 
 	// expectAlert checks that the connection is classified as TLS with the alert tag for description, or with no
@@ -1000,6 +1004,42 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 		{
 			name:     "TLS12-Client-Alert-After-Its-ChangeCipherSpec",
 			run:      exchange(fromClient(tls12Hello), fromServer(tls12ServerHello), fromClient(changeCipherSpec), fromClient(fatalAlert(tlsAlertHandshakeFailure))),
+			validate: expectAlert(0),
+		},
+		{
+			// A TLS 1.2 client rejecting the server certificate before its ChangeCipherSpec
+			name:     "TLS12-Client-Alert-After-ServerHello",
+			run:      exchange(fromClient(tls12Hello), fromServer(tls12ServerHello), fromClient(fatalAlert(tlsAlertBadCertificate))),
+			validate: expectAlert(tlsAlertBadCertificate),
+			counter:  &alertAfterServerHelloCounter,
+		},
+		{
+			// Once a side sends application data, its records are encrypted: ciphertext shaped like an alert isn't one.
+			name:     "Alert-After-Sender-Application-Data",
+			run:      exchange(fromClient(tls13Hello), fromServer(serverHelloRecord(false)), fromServer(applicationData), fromServer(fatalAlert(tlsAlertHandshakeFailure))),
+			validate: expectAlert(0),
+		},
+		{
+			// A TLS 1.2 client sending application data before the server's Finished (False Start) doesn't encrypt
+			// what the server sends.
+			name:     "Server-Alert-After-Client-Application-Data",
+			run:      exchange(fromClient(tls12Hello), fromServer(tls12ServerHello), fromClient(applicationData), fromServer(fatalAlert(tlsAlertBadCertificate))),
+			validate: expectAlert(tlsAlertBadCertificate),
+			counter:  &alertAfterServerHelloCounter,
+		},
+		{
+			// A ClientHello with a new random starts a new handshake, whose alerts are plaintext again.
+			name: "New-Handshake-After-ChangeCipherSpec",
+			run: exchange(fromClient(helloA), fromServer(tls12ServerHello), fromServer(changeCipherSpec),
+				fromClient(helloB), fromServer(tls12ServerHello), fromServer(fatalAlert(tlsAlertHandshakeFailure))),
+			validate: expectAlert(tlsAlertHandshakeFailure),
+			counter:  &alertAfterServerHelloCounter,
+		},
+		{
+			// The control for the case above: a retransmitted ClientHello continues the same handshake.
+			name: "Same-Handshake-After-ChangeCipherSpec",
+			run: exchange(fromClient(helloA), fromServer(tls12ServerHello), fromServer(changeCipherSpec),
+				fromClient(helloA), fromServer(tls12ServerHello), fromServer(fatalAlert(tlsAlertHandshakeFailure))),
 			validate: expectAlert(0),
 		},
 		{
@@ -1193,6 +1233,17 @@ func startSinkServer(t *testing.T) string {
 		}
 	}()
 	return ln.Addr().String()
+}
+
+// withClientRandom returns a copy of a ClientHello record built by clientHelloRecord with every byte of its random set
+// to b.
+func withClientRandom(record []byte, b byte) []byte {
+	out := slices.Clone(record)
+	const randomStart = tlsRecordHeaderLen + tlsHandshakeHeaderLen + 2 // after legacy_version
+	for i := randomStart; i < randomStart+32; i++ {
+		out[i] = b
+	}
+	return out
 }
 
 // selfSignedCert returns a currently valid client certificate signed by its own new key, which no trust store holds.

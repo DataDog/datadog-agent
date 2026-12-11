@@ -110,10 +110,11 @@ type ProtocolStack struct {
 	Flags       uint8
 }
 type ProtocolStackWrapper struct {
-	Updated        uint64
-	Stack          ProtocolStack
-	Upgrade_budget uint8
-	Pad_cgo_0      [3]byte
+	Updated         uint64
+	Stack           ProtocolStack
+	Upgrade_budget  uint8
+	Encrypted_sides uint8
+	Pad_cgo_0       [2]byte
 }
 type TLSTags struct {
 	Chosen_version     uint16
@@ -123,11 +124,11 @@ type TLSTags struct {
 	Key_exchange_group uint16
 }
 type TLSTagsWrapper struct {
-	Updated             uint64
-	Client_random       uint32
-	Info                TLSTags
-	Cipher_spec_changed uint8
-	Pad_cgo_0           [3]byte
+	Updated         uint64
+	Client_random   uint32
+	Info            TLSTags
+	Encrypted_sides uint8
+	Pad_cgo_0       [3]byte
 }
 type CertItem struct {
 	Timestamp uint64

@@ -249,10 +249,10 @@ static __always_inline bool is_tls(struct __sk_buff *skb, __u32 header_offset, _
 // refusing the ClientHello that answers a HelloRetryRequest.
 // Reference: RFC 8446 Section 6, https://tools.ietf.org/html/rfc8446#section-6
 // A plaintext alert record holds exactly 2 bytes: TLS 1.2 encrypts alerts after ChangeCipherSpec, making them
-// longer, and TLS 1.3 sends them as application data. As a second guard, alerts are ignored once their sender sent a
-// TLS 1.2 ChangeCipherSpec. A TLS 1.3 ChangeCipherSpec is only for middlebox compatibility (RFC 8446 Appendix D.4) and
-// doesn't encrypt what follows, as after a HelloRetryRequest. offset points at the alert, after the record header,
-// and sender is the TLS_CCS_* bit of the side that sent it.
+// longer, and TLS 1.3 sends them as application data. As a second guard, alerts are ignored once their sender is in
+// encrypted_sides, so that ciphertext that happens to start a segment like an alert isn't read as one for the rest of
+// the connection. offset points at the alert, after the record header, and sender is the TLS_SIDE_* bit of the side
+// that sent it.
 static __always_inline void parse_tls_alert(struct __sk_buff *skb, __u32 offset, __u32 data_end, tls_record_header_t *tls_hdr, tls_info_wrapper_t *wrapper, __u8 sender) {
     if (tls_hdr->length != TLS_ALERT_LENGTH || offset + TLS_ALERT_LENGTH > data_end) {
         return;
@@ -260,7 +260,7 @@ static __always_inline void parse_tls_alert(struct __sk_buff *skb, __u32 offset,
     if (wrapper->info.alert_description != 0) {
         return;
     }
-    if ((wrapper->cipher_spec_changed & sender) && wrapper->info.chosen_version != TLS_VERSION13) {
+    if (wrapper->encrypted_sides & sender) {
         return;
     }
     __u8 alert[TLS_ALERT_LENGTH];
@@ -849,7 +849,7 @@ static __always_inline void parse_tls_hello(struct __sk_buff *skb, __u32 record_
             wrapper->info.offered_versions = 0;
             wrapper->info.key_exchange_group = 0;
             wrapper->info.alert_description = 0;
-            wrapper->cipher_spec_changed = 0;
+            wrapper->encrypted_sides = 0;
             wrapper->client_random = client_random;
         }
         status = parse_client_hello(skb, offset, hello_end, data_end, &wrapper->info, resume);

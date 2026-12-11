@@ -271,6 +271,7 @@ func TestDarwinPacketAnalyzerTLSAlert(t *testing.T) {
 		want     uint8
 	}{
 		{"Before-ServerHello", testDarwinClientHello(), fatal(70), 70},
+		{"TLS12-Client-Rejects-Server-Certificate", concat(testDarwinClientHello(), fatal(42)), concat(tls12ServerHello, otherHandshake), 42},
 		{"TLS12-Client-Certificate-Rejected", concat(testDarwinClientHello(), changeCipherSpec), concat(tls12ServerHello, otherHandshake, fatal(42)), 42},
 		{"TLS12-After-Server-ChangeCipherSpec", testDarwinClientHello(), concat(tls12ServerHello, changeCipherSpec, fatal(40)), 0},
 		{"TLS12-Client-Alert-After-Its-ChangeCipherSpec", concat(testDarwinClientHello(), changeCipherSpec, fatal(40)), tls12ServerHello, 0},
@@ -286,6 +287,56 @@ func TestDarwinPacketAnalyzerTLSAlert(t *testing.T) {
 			analyzer := newDarwinPacketAnalyzer(10)
 			analyzer.process(1, true, false, &layers.TCP{Seq: 100, ACK: true, BaseLayer: layers.BaseLayer{Payload: tt.outgoing}})
 			analysis := analyzer.process(1, false, false, &layers.TCP{Seq: 500, ACK: true, BaseLayer: layers.BaseLayer{Payload: tt.incoming}})
+			require.Equal(t, tt.want, analysis.tlsTags.AlertDescription)
+		})
+	}
+}
+
+// TestDarwinPacketAnalyzerTLSAlertAfterLargeServerFlight checks a TLS 1.2 server rejecting a client certificate after
+// a realistic flight: a certificate chain and a CertificateRequest with a CA list, in MSS-sized segments. Only what
+// fits in the reassembled prefix is read, so an alert after a larger flight isn't tagged.
+func TestDarwinPacketAnalyzerTLSAlertAfterLargeServerFlight(t *testing.T) {
+	const mss = 1448
+	handshakeRecord := func(handshakeType byte, length int) []byte {
+		record := []byte{tlsHandshakeRecord, 0x03, 0x03}
+		record = binary.BigEndian.AppendUint16(record, uint16(4+length))
+		record = append(record, handshakeType, byte(length>>16), byte(length>>8), byte(length))
+		return append(record, make([]byte, length)...)
+	}
+	const certificate, certificateRequest, serverHelloDone = 11, 13, 14
+	alert := []byte{tlsAlertRecord, 0x03, 0x03, 0x00, tlsAlertLength, tlsAlertLevelFatal, 42}
+
+	for _, tt := range []struct {
+		name       string
+		chainBytes int
+		caBytes    int
+		want       uint8
+	}{
+		// About 4 KB of certificates and a few CA names
+		{"Typical", 4000, 1500, 42},
+		// A long chain and a large CA list run past the 8 KiB prefix: a known gap.
+		{"Past-Prefix-Limit", 6000, 3000, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var flight []byte
+			for _, record := range [][]byte{
+				testDarwinServerHelloWithExtensions(),
+				handshakeRecord(certificate, tt.chainBytes),
+				handshakeRecord(certificateRequest, tt.caBytes),
+				handshakeRecord(serverHelloDone, 0),
+			} {
+				flight = append(flight, record...)
+			}
+
+			analyzer := newDarwinPacketAnalyzer(10)
+			analyzer.process(1, true, false, &layers.TCP{Seq: 100, ACK: true, BaseLayer: layers.BaseLayer{Payload: testDarwinClientHello()}})
+			seq := uint32(500)
+			for start := 0; start < len(flight); start += mss {
+				segment := flight[start:min(start+mss, len(flight))]
+				analyzer.process(1, false, false, &layers.TCP{Seq: seq, ACK: true, BaseLayer: layers.BaseLayer{Payload: segment}})
+				seq += uint32(len(segment))
+			}
+			analysis := analyzer.process(1, false, false, &layers.TCP{Seq: seq, ACK: true, BaseLayer: layers.BaseLayer{Payload: alert}})
 			require.Equal(t, tt.want, analysis.tlsTags.AlertDescription)
 		})
 	}

@@ -11,4 +11,5 @@ enhancements:
     Cloud Network Monitoring now adds the ``tls.alert`` tag to TLS handshakes rejected with a plaintext
     fatal alert after the ServerHello, such as a TLS 1.2 server refusing a missing or invalid client
     certificate, or a TLS 1.3 server refusing the ClientHello sent after a HelloRetryRequest. The tag is
-    now also reported on macOS.
+    now also reported on macOS, except for an alert sent after more than 8 KiB of handshake data from the
+    same side, such as a long certificate chain.
