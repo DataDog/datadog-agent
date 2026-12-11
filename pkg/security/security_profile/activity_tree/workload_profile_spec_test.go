@@ -1,0 +1,844 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2016-present Datadog, Inc.
+
+//go:build linux
+
+// Package activitytree holds activitytree related files
+package activitytree
+
+// This file holds the unit tests of the workload profile contract, the "Workload Profiles"
+// specification: the keys of every node, how an insertion creates and refreshes a chain of
+// nodes, how the eviction tick removes nodes per image tag, the invariants of the tree, and
+// how the observations of several image tags share one tree. Each test names the property of
+// the specification it guarantees.
+
+import (
+	"fmt"
+	"hash/fnv"
+	"net"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
+
+	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
+)
+
+const (
+	specTag1 = "7.2"
+	specTag2 = "7.4"
+)
+
+// specT0 is the origin of the timestamps of the tests: specAt(n) is n seconds after it.
+var specT0 = time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC)
+
+func specAt(seconds int) time.Time {
+	return specT0.Add(time.Duration(seconds) * time.Second)
+}
+
+func specNs(seconds int) int64 {
+	return specAt(seconds).UnixNano()
+}
+
+// specInode derives a stable inode from a path, so that two processes of the same binary share it.
+func specInode(path string) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(path))
+	return h.Sum64()%1_000_000 + 2
+}
+
+// specProc returns a process of the workload of the tests, executing path with the provided argv.
+func specProc(path string, argv ...string) model.Process {
+	p := model.Process{
+		ContainerContext: model.ContainerContext{ContainerID: "123"},
+		FileEvent: model.FileEvent{
+			PathnameStr: path,
+			BasenameStr: filepath.Base(path),
+			FileFields:  model.FileFields{PathKey: model.PathKey{Inode: specInode(path), MountID: 1}},
+		},
+	}
+	if len(argv) > 0 {
+		p.Argv0 = argv[0]
+		p.Argv = argv[1:]
+	}
+	return p
+}
+
+// specTree is an activity tree shared by the image tags of one image, with the path reducer and
+// the path patterns of the security profiles.
+func newSpecTree() *ActivityTree {
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, NewPathsReducer(), "security_profile")
+	tree.Stats.SetPathPatternConfig(DefaultPathPatternConfig())
+	return tree
+}
+
+// specEvent returns an event of the provided type, at the provided time, of the last process of the
+// lineage. The lineage goes from the root of the workload to the process of the event.
+func specEvent(eventType model.EventType, at time.Time, lineage ...model.Process) *model.Event {
+	event := newExecTestEventWithAncestors(lineage)
+	event.Type = uint32(eventType)
+	event.Timestamp = at
+	event.ProcessCacheEntry.Process.ExecTime = at
+	for ancestor := event.ProcessCacheEntry.Ancestor; ancestor != nil; ancestor = ancestor.Ancestor {
+		if ancestor.Process.ExecTime.IsZero() {
+			ancestor.Process.ExecTime = at
+		}
+	}
+	return event
+}
+
+func specOpen(at time.Time, path string, flags uint32, lineage ...model.Process) *model.Event {
+	event := specEvent(model.FileOpenEventType, at, lineage...)
+	event.Open.File = model.FileEvent{IsPathnameStrResolved: true, PathnameStr: path, BasenameStr: filepath.Base(path)}
+	event.Open.Flags = flags
+	return event
+}
+
+func specDNS(at time.Time, qname string, qtype uint16, lineage ...model.Process) *model.Event {
+	event := specEvent(model.DNSEventType, at, lineage...)
+	event.DNS.Question = model.DNSQuestion{Name: qname, Type: qtype, Class: 1, Size: 32, Count: 1}
+	return event
+}
+
+func specAddr(ip string, port uint16) model.IPPortContext {
+	parsed := net.ParseIP(ip)
+	if v4 := parsed.To4(); v4 != nil {
+		return model.IPPortContext{IPNet: net.IPNet{IP: v4, Mask: net.CIDRMask(32, 32)}, Port: port}
+	}
+	return model.IPPortContext{IPNet: net.IPNet{IP: parsed, Mask: net.CIDRMask(128, 128)}, Port: port}
+}
+
+func specBind(at time.Time, ip string, port uint16, retval int64, lineage ...model.Process) *model.Event {
+	event := specEvent(model.BindEventType, at, lineage...)
+	event.Bind.AddrFamily = unix.AF_INET
+	event.Bind.Addr = specAddr(ip, port)
+	event.Bind.Protocol = unix.IPPROTO_TCP
+	event.Bind.SyscallEvent.Retval = retval
+	return event
+}
+
+func specConnect(at time.Time, ip string, port uint16, retval int64, lineage ...model.Process) *model.Event {
+	event := specEvent(model.ConnectEventType, at, lineage...)
+	event.Connect.AddrFamily = unix.AF_INET
+	event.Connect.Addr = specAddr(ip, port)
+	event.Connect.Protocol = unix.IPPROTO_TCP
+	event.Connect.SyscallEvent.Retval = retval
+	return event
+}
+
+func specSyscalls(at time.Time, syscalls []model.Syscall, lineage ...model.Process) *model.Event {
+	event := specEvent(model.SyscallsEventType, at, lineage...)
+	event.Syscalls.Syscalls = syscalls
+	return event
+}
+
+func specCapability(at time.Time, capability uint64, used bool, lineage ...model.Process) *model.Event {
+	event := specEvent(model.CapabilitiesEventType, at, lineage...)
+	event.CapabilitiesUsage.Attempted = 1 << capability
+	if used {
+		event.CapabilitiesUsage.Used = 1 << capability
+	}
+	return event
+}
+
+func specMount(at time.Time, mountPoint, root, fsType string, flags uint32, lineage ...model.Process) *model.Event {
+	event := specEvent(model.FileMountEventType, at, lineage...)
+	event.Mount.Mount.Path = mountPoint
+	event.Mount.Mount.RootStr = root
+	event.Mount.Mount.FSType = fsType
+	event.Mount.Mount.MountFlags = flags
+	return event
+}
+
+func specInsert(t *testing.T, tree *ActivityTree, tag string, event *model.Event) (bool, *ProcessNode, []*NodeBase) {
+	t.Helper()
+	inserted, node, nodes, err := tree.Insert(event, true, tag, Runtime, nil)
+	require.NoError(t, err)
+	return inserted, node, nodes
+}
+
+// specSeen returns the first and last seen of the tag on the node, in nanoseconds.
+func specSeen(t *testing.T, tree *ActivityTree, node *NodeBase, tag string) (int64, int64) {
+	t.Helper()
+	firstSeen, lastSeen, ok := node.GetSeenTimes(tree.GetImageTagID(tag))
+	require.True(t, ok, "the node should carry the image tag %s", tag)
+	return firstSeen, lastSeen
+}
+
+func specTags(tree *ActivityTree, node *NodeBase) []string {
+	var tags []string
+	node.EachSeen(func(id uint64, _, _ int64) {
+		tags = append(tags, tree.GetTagFromID(id))
+	})
+	return tags
+}
+
+// specEdge is a parent to child link of the tree, as the specification draws it.
+type specEdge struct {
+	parent, child *NodeBase
+	label         string
+}
+
+// specEdges returns every parent to child link of the tree, down to the leaves.
+func specEdges(tree *ActivityTree) []specEdge {
+	var edges []specEdge
+	var walkFile func(parent *NodeBase, label string, fn *FileNode)
+	walkFile = func(parent *NodeBase, label string, fn *FileNode) {
+		label += "/" + fn.Name
+		edges = append(edges, specEdge{parent: parent, child: &fn.NodeBase, label: label})
+		for _, child := range fn.Children {
+			walkFile(&fn.NodeBase, label, child)
+		}
+	}
+	var walkProcess func(pn *ProcessNode)
+	walkProcess = func(pn *ProcessNode) {
+		label := pn.Process.FileEvent.PathnameStr
+		for _, child := range pn.Children {
+			edges = append(edges, specEdge{parent: &pn.NodeBase, child: &child.NodeBase, label: label + " > " + child.Process.FileEvent.PathnameStr})
+			walkProcess(child)
+		}
+		for _, fn := range pn.Files {
+			walkFile(&pn.NodeBase, label+" file ", fn)
+		}
+		for name, dns := range pn.DNSNames {
+			edges = append(edges, specEdge{parent: &pn.NodeBase, child: &dns.NodeBase, label: label + " dns " + name})
+		}
+		for _, sock := range pn.Sockets {
+			edges = append(edges, specEdge{parent: &pn.NodeBase, child: &sock.NodeBase, label: label + " socket " + sock.Family})
+			for _, bind := range sock.Bind {
+				edges = append(edges, specEdge{parent: &sock.NodeBase, child: &bind.NodeBase, label: fmt.Sprintf("%s bind %s:%d", label, bind.IP, bind.Port)})
+			}
+			for _, connect := range sock.Connect {
+				edges = append(edges, specEdge{parent: &sock.NodeBase, child: &connect.NodeBase, label: fmt.Sprintf("%s connect %s:%d", label, connect.IP, connect.Port)})
+			}
+		}
+		for nr, sc := range pn.Syscalls {
+			edges = append(edges, specEdge{parent: &pn.NodeBase, child: &sc.NodeBase, label: fmt.Sprintf("%s syscall %d", label, nr)})
+		}
+		for _, capability := range pn.Capabilities {
+			edges = append(edges, specEdge{parent: &pn.NodeBase, child: &capability.NodeBase, label: fmt.Sprintf("%s capability %d", label, capability.Capability)})
+		}
+	}
+	for _, root := range tree.ProcessNodes {
+		walkProcess(root)
+	}
+	return edges
+}
+
+// requireSpecInvariants checks the invariants of the tree, for every image tag:
+//   - any parent's last seen for a tag is at least as recent as the last seen for that tag of each of its children
+//   - any parent's seen list contains at least all the image tags its children have
+func requireSpecInvariants(t *testing.T, tree *ActivityTree) {
+	t.Helper()
+	for _, edge := range specEdges(tree) {
+		edge.child.EachSeen(func(id uint64, _, childLastSeen int64) {
+			_, parentLastSeen, ok := edge.parent.GetSeenTimes(id)
+			if !assert.True(t, ok, "%s: the parent should carry the image tag %s of its child", edge.label, tree.GetTagFromID(id)) {
+				return
+			}
+			assert.GreaterOrEqual(t, parentLastSeen, childLastSeen, "%s: the parent's last seen for %s should be at least as recent as its child's", edge.label, tree.GetTagFromID(id))
+		})
+	}
+}
+
+func specFindProcess(nodes []*ProcessNode, path string) *ProcessNode {
+	for _, pn := range nodes {
+		if pn.Process.FileEvent.PathnameStr == path {
+			return pn
+		}
+		if found := specFindProcess(pn.Children, path); found != nil {
+			return found
+		}
+	}
+	return nil
+}
+
+// specFile returns the file node at path below the process node, following the components of the path.
+func specFile(pn *ProcessNode, path string) *FileNode {
+	children := pn.Files
+	var node *FileNode
+	for _, component := range splitSpecPath(path) {
+		next, ok := children[component]
+		if !ok {
+			return nil
+		}
+		node = next
+		children = next.Children
+	}
+	return node
+}
+
+func splitSpecPath(path string) []string {
+	var out []string
+	for _, component := range strings.Split(path, "/") {
+		if component != "" {
+			out = append(out, component)
+		}
+	}
+	return out
+}
+
+func specRequestTypes(dns *DNSNode) []uint16 {
+	var out []uint16
+	for _, request := range dns.Requests {
+		out = append(out, request.Question.Type)
+	}
+	return out
+}
+
+var (
+	specEntrypoint = specProc("/usr/local/bin/docker-entrypoint.sh")
+	specRedis      = specProc("/usr/local/bin/redis-server", "redis-server", "--port", "6379")
+	specSentinel   = specProc("/usr/local/bin/redis-sentinel", "redis-sentinel")
+)
+
+// --- Keys of the nodes ---
+
+// A process node is keyed by its parent and the path of its binary: the same binary under the same
+// parent reaches the same node, under another parent it gets its own node.
+func TestWorkloadProfileSpec_ProcessKeyParentAndPath(t *testing.T) {
+	tree := newSpecTree()
+	specInsert(t, tree, specTag1, specEvent(model.ExecEventType, specAt(1), specEntrypoint, specRedis))
+	specInsert(t, tree, specTag1, specEvent(model.ExecEventType, specAt(2), specEntrypoint, specRedis))
+	specInsert(t, tree, specTag1, specEvent(model.ExecEventType, specAt(3), specEntrypoint, specSentinel))
+
+	require.Len(t, tree.ProcessNodes, 1)
+	entrypoint := tree.ProcessNodes[0]
+	require.Len(t, entrypoint.Children, 2, "redis-server twice and redis-sentinel once make two children")
+
+	// redis-server below redis-sentinel has another parent
+	specInsert(t, tree, specTag1, specEvent(model.ExecEventType, specAt(4), specEntrypoint, specSentinel, specRedis))
+	sentinel := specFindProcess(tree.ProcessNodes, specSentinel.FileEvent.PathnameStr)
+	require.NotNil(t, sentinel)
+	require.Len(t, sentinel.Children, 1)
+	assert.NotSame(t, sentinel.Children[0], specFindProcess(entrypoint.Children, specRedis.FileEvent.PathnameStr))
+}
+
+// The filename of a process matches by path pattern: both paths are absolute and have the same number of
+// segments, the first and the last segments are equal, at most 3 segments differ, and each differing
+// segment of the incoming path is at least 8 characters.
+func TestWorkloadProfileSpec_ProcessKeyPathPattern(t *testing.T) {
+	const known = "/opt/app/release-20240101/v1-abcdefgh/bin/server"
+	tests := []struct {
+		name     string
+		incoming string
+		same     bool
+	}{
+		{"identical path", known, true},
+		{"one long differing segment", "/opt/app/release-20250202/v1-abcdefgh/bin/server", true},
+		{"three long differing segments", "/opt/app2longname/release-20250202/v2-ijklmnop/bin/server", true},
+		{"four differing segments", "/opt/app2longname/release-20250202/v2-ijklmnop/sbin-long/server", false},
+		{"short differing segment", "/opt/app/release-20240101/v1-abcdefgh/sbin/server", false},
+		{"first segment differs", "/var/app/release-20250202/v1-abcdefgh/bin/server", false},
+		{"last segment differs", "/opt/app/release-20250202/v1-abcdefgh/bin/servers", false},
+		{"more segments", "/opt/app/release-20250202/v1-abcdefgh/bin/extra/server", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tree := newSpecTree()
+			specInsert(t, tree, specTag1, specEvent(model.ExecEventType, specAt(1), specEntrypoint, specProc(known)))
+			specInsert(t, tree, specTag1, specEvent(model.ExecEventType, specAt(2), specEntrypoint, specProc(tt.incoming)))
+			require.Len(t, tree.ProcessNodes, 1)
+			if tt.same {
+				assert.Len(t, tree.ProcessNodes[0].Children, 1, "%s should reach the node of %s", tt.incoming, known)
+			} else {
+				assert.Len(t, tree.ProcessNodes[0].Children, 2, "%s should get its own node", tt.incoming)
+			}
+		})
+	}
+}
+
+// argv[0] is part of the key of a process only when the filename is busybox.
+func TestWorkloadProfileSpec_ProcessKeyArgv0OnlyForBusybox(t *testing.T) {
+	tree := newSpecTree()
+	specInsert(t, tree, specTag1, specEvent(model.ExecEventType, specAt(1), specEntrypoint, specProc("/bin/busybox", "sh")))
+	specInsert(t, tree, specTag1, specEvent(model.ExecEventType, specAt(2), specEntrypoint, specProc("/bin/busybox", "ls")))
+	specInsert(t, tree, specTag1, specEvent(model.ExecEventType, specAt(3), specEntrypoint, specProc("/bin/busybox", "sh")))
+	require.Len(t, tree.ProcessNodes, 1)
+	assert.Len(t, tree.ProcessNodes[0].Children, 2, "busybox sh and busybox ls are two processes")
+
+	tree = newSpecTree()
+	specInsert(t, tree, specTag1, specEvent(model.ExecEventType, specAt(1), specEntrypoint, specProc("/usr/bin/python3", "python3")))
+	specInsert(t, tree, specTag1, specEvent(model.ExecEventType, specAt(2), specEntrypoint, specProc("/usr/bin/python3", "python")))
+	require.Len(t, tree.ProcessNodes, 1)
+	assert.Len(t, tree.ProcessNodes[0].Children, 1, "argv[0] isn't part of the key of a binary that isn't busybox")
+}
+
+// argv[1:] is part of the key of a process only when argument differentiation is enabled.
+func TestWorkloadProfileSpec_ProcessKeyArgsOnlyWhenDifferentiated(t *testing.T) {
+	for _, differentiate := range []bool{false, true} {
+		t.Run(fmt.Sprintf("differentiate=%v", differentiate), func(t *testing.T) {
+			tree := newSpecTree()
+			if differentiate {
+				tree.DifferentiateArgs()
+			}
+			specInsert(t, tree, specTag1, specEvent(model.ExecEventType, specAt(1), specEntrypoint, specProc("/usr/bin/curl", "curl", "-s", "a")))
+			specInsert(t, tree, specTag1, specEvent(model.ExecEventType, specAt(2), specEntrypoint, specProc("/usr/bin/curl", "curl", "-v", "b")))
+			require.Len(t, tree.ProcessNodes, 1)
+			if differentiate {
+				assert.Len(t, tree.ProcessNodes[0].Children, 2)
+			} else {
+				assert.Len(t, tree.ProcessNodes[0].Children, 1)
+			}
+		})
+	}
+}
+
+// A file node is keyed by its parent and its name: a path is a chain of file nodes, one per component.
+func TestWorkloadProfileSpec_FileKeyChainOfComponents(t *testing.T) {
+	tree := newSpecTree()
+	specInsert(t, tree, specTag1, specOpen(specAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, specEntrypoint, specRedis))
+	specInsert(t, tree, specTag1, specOpen(specAt(2), "/data/redis/appendonly.aof", unix.O_RDONLY, specEntrypoint, specRedis))
+	specInsert(t, tree, specTag1, specOpen(specAt(3), "/data/redis/dump.rdb", unix.O_RDONLY, specEntrypoint, specRedis))
+
+	redis := specFindProcess(tree.ProcessNodes, specRedis.FileEvent.PathnameStr)
+	require.NotNil(t, redis)
+	require.Len(t, redis.Files, 1)
+	data := redis.Files["data"]
+	require.NotNil(t, data)
+	require.Len(t, data.Children, 1)
+	dir := data.Children["redis"]
+	require.NotNil(t, dir)
+	assert.Len(t, dir.Children, 2)
+	assert.NotNil(t, dir.Children["dump.rdb"])
+	assert.NotNil(t, dir.Children["appendonly.aof"])
+}
+
+// The name in the key of a file node is the component after reduction.
+func TestWorkloadProfileSpec_FileKeyReducedName(t *testing.T) {
+	containerID := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	tests := []struct {
+		name       string
+		path       string
+		filesystem string
+		reduced    string
+	}{
+		{"own pid under /proc", "/proc/%d/status", "", "/proc/self/status"},
+		{"other pid under /proc", "/proc/4242/status", "", "/proc/<num>/status"},
+		{"tid under /task", "/proc/self/task/4243/stat", "", "/proc/self/task/<num>/stat"},
+		{"container id", "/var/lib/docker/containers/" + containerID + "/config.json", "", "/var/lib/docker/containers/<container_id>/config.json"},
+		{"hex run longer than a container id", "/data/" + containerID + "ab/file", "", "/data/" + containerID + "ab/file"},
+		{"kubepods slice on sysfs", "/sys/fs/cgroup/kubepods-burstable-pod1234.slice/cpu.max", "sysfs", "/sys/fs/cgroup/kubepods-<any>.slice/cpu.max"},
+		{"kubepods slice off sysfs", "/tmp/kubepods-burstable-pod1234.slice/cpu.max", "ext4", "/tmp/kubepods-burstable-pod1234.slice/cpu.max"},
+		{"cri-containerd scope on sysfs", "/sys/fs/cgroup/cri-containerd-abcd.scope/cpu.max", "sysfs", "/sys/fs/cgroup/cri-containerd-<any>.scope/cpu.max"},
+		{"dm block device on sysfs", "/sys/devices/virtual/block/dm-3/stat", "sysfs", "/sys/devices/virtual/block/dm-<num>/stat"},
+		{"loop block device on sysfs", "/sys/devices/virtual/block/loop12/stat", "sysfs", "/sys/devices/virtual/block/loop<num>/stat"},
+		{"service account token", "/var/run/secrets/kubernetes.io/serviceaccount/..2023_05_25_09_34_13.734441344/token", "", "/var/run/secrets/kubernetes.io/serviceaccount/..<date>.<num>/token"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tree := newSpecTree()
+			specInsert(t, tree, specTag1, specEvent(model.ExecEventType, specAt(1), specEntrypoint, specRedis))
+			redis := specFindProcess(tree.ProcessNodes, specRedis.FileEvent.PathnameStr)
+			require.NotNil(t, redis)
+
+			path := tt.path
+			if tt.name == "own pid under /proc" {
+				path = fmt.Sprintf(tt.path, redis.Process.Pid)
+			}
+			event := specOpen(specAt(2), path, unix.O_RDONLY, specEntrypoint, specRedis)
+			event.Open.File.Filesystem = tt.filesystem
+			specInsert(t, tree, specTag1, event)
+			assert.NotNil(t, specFile(redis, tt.reduced), "the reduced path %s should be in the tree", tt.reduced)
+		})
+	}
+}
+
+// The child of a file node is the one with the exact reduced name when it exists, otherwise the most
+// specific sibling pattern that matches the name. A final component that is not a directory does not
+// match a directory-only pattern. If two patterns are equally specific, the lexicographically smaller
+// name wins.
+func TestWorkloadProfileSpec_FileKeyPatternLookup(t *testing.T) {
+	stats := NewActivityTreeNodeStats()
+	stats.SetPathPatternConfig(DefaultPathPatternConfig())
+	newPattern := func(name string) *FileNode {
+		return &FileNode{Name: name, IsPattern: true}
+	}
+
+	t.Run("exact name first", func(t *testing.T) {
+		children := map[string]*FileNode{"log-12.txt": {Name: "log-12.txt"}, "log-<num>.txt": newPattern("log-<num>.txt")}
+		var index *childIndex
+		child, ok := findChildWithPatternFallback(children, &index, "log-12.txt", true, stats)
+		require.True(t, ok)
+		assert.Equal(t, "log-12.txt", child.Name)
+	})
+	t.Run("most specific pattern", func(t *testing.T) {
+		children := map[string]*FileNode{"log-<num>.txt": newPattern("log-<num>.txt"), "<alnum>": newPattern("<alnum>"), "log-<alnum>.txt": newPattern("log-<alnum>.txt")}
+		var index *childIndex
+		child, ok := findChildWithPatternFallback(children, &index, "log-13.txt", true, stats)
+		require.True(t, ok)
+		assert.Equal(t, "log-<num>.txt", child.Name)
+	})
+	t.Run("directory-only pattern", func(t *testing.T) {
+		children := map[string]*FileNode{"<alnum>": newPattern("<alnum>")}
+		var index *childIndex
+		_, ok := findChildWithPatternFallback(children, &index, "abc123", true, stats)
+		assert.False(t, ok, "a final component that is not a directory should not match a directory-only pattern")
+		child, ok := findChildWithPatternFallback(children, &index, "abc123", false, stats)
+		require.True(t, ok, "a directory should match a directory-only pattern")
+		assert.Equal(t, "<alnum>", child.Name)
+	})
+	t.Run("lexicographic tie break", func(t *testing.T) {
+		// a<alnum> and <alnum>2 are equally specific, and both match ab12
+		children := map[string]*FileNode{"a<alnum>": newPattern("a<alnum>"), "<alnum>2": newPattern("<alnum>2")}
+		for range 10 {
+			var index *childIndex
+			child, ok := findChildWithPatternFallback(children, &index, "ab12", true, stats)
+			require.True(t, ok)
+			assert.Equal(t, "<alnum>2", child.Name, "equally specific patterns: the lexicographically smaller name wins")
+		}
+	})
+}
+
+// A DNS node is keyed by its qname, a DNS request by its qtype.
+func TestWorkloadProfileSpec_DNSKeys(t *testing.T) {
+	tree := newSpecTree()
+	specInsert(t, tree, specTag1, specDNS(specAt(1), "replica.redis.local", 1, specEntrypoint, specRedis))
+	specInsert(t, tree, specTag1, specDNS(specAt(2), "replica.redis.local", 28, specEntrypoint, specRedis))
+	specInsert(t, tree, specTag1, specDNS(specAt(3), "replica.redis.local", 1, specEntrypoint, specRedis))
+	specInsert(t, tree, specTag1, specDNS(specAt(4), "backup.redis.local", 1, specEntrypoint, specRedis))
+
+	redis := specFindProcess(tree.ProcessNodes, specRedis.FileEvent.PathnameStr)
+	require.NotNil(t, redis)
+	require.Len(t, redis.DNSNames, 2)
+	assert.ElementsMatch(t, []uint16{1, 28}, specRequestTypes(redis.DNSNames["replica.redis.local"]))
+	assert.ElementsMatch(t, []uint16{1}, specRequestTypes(redis.DNSNames["backup.redis.local"]))
+}
+
+// A socket node is keyed by its address family, a bind or connect node by (addr, port, protocol). A bind is
+// kept when it succeeds, a connect when it succeeds or is in progress.
+func TestWorkloadProfileSpec_SocketKeys(t *testing.T) {
+	tree := newSpecTree()
+	specInsert(t, tree, specTag1, specBind(specAt(1), "0.0.0.0", 6379, 0, specEntrypoint, specRedis))
+	specInsert(t, tree, specTag1, specBind(specAt(2), "0.0.0.0", 6379, 0, specEntrypoint, specRedis))
+	specInsert(t, tree, specTag1, specBind(specAt(3), "0.0.0.0", 6380, -int64(syscall.EADDRINUSE), specEntrypoint, specRedis))
+	specInsert(t, tree, specTag1, specConnect(specAt(4), "10.0.1.8", 6379, 0, specEntrypoint, specRedis))
+	specInsert(t, tree, specTag1, specConnect(specAt(5), "10.0.2.4", 6379, -int64(syscall.EINPROGRESS), specEntrypoint, specRedis))
+	specInsert(t, tree, specTag1, specConnect(specAt(6), "10.0.3.3", 6379, -int64(syscall.ECONNREFUSED), specEntrypoint, specRedis))
+	specInsert(t, tree, specTag1, specConnect(specAt(7), "10.0.1.8", 6379, 0, specEntrypoint, specRedis))
+
+	redis := specFindProcess(tree.ProcessNodes, specRedis.FileEvent.PathnameStr)
+	require.NotNil(t, redis)
+	require.Len(t, redis.Sockets, 1, "every activity is AF_INET")
+	sock := redis.Sockets[0]
+	assert.Equal(t, model.AddressFamily(unix.AF_INET).String(), sock.Family)
+	require.Len(t, sock.Bind, 1, "the failed bind isn't kept")
+	assert.Equal(t, uint16(6379), sock.Bind[0].Port)
+	require.Len(t, sock.Connect, 2, "the refused connect isn't kept")
+	var ips []string
+	for _, connect := range sock.Connect {
+		ips = append(ips, connect.IP)
+	}
+	assert.ElementsMatch(t, []string{"10.0.1.8", "10.0.2.4"}, ips)
+}
+
+// A syscall node is keyed by its nr, a capability node by (cap, used, attempted_host_userns, used_host_userns).
+func TestWorkloadProfileSpec_SyscallAndCapabilityKeys(t *testing.T) {
+	tree := newSpecTree()
+	specInsert(t, tree, specTag1, specSyscalls(specAt(1), []model.Syscall{model.SysOpenat, model.SysWrite}, specEntrypoint, specRedis))
+	specInsert(t, tree, specTag1, specSyscalls(specAt(2), []model.Syscall{model.SysOpenat}, specEntrypoint, specRedis))
+	specInsert(t, tree, specTag1, specCapability(specAt(3), unix.CAP_NET_BIND_SERVICE, true, specEntrypoint, specRedis))
+	specInsert(t, tree, specTag1, specCapability(specAt(4), unix.CAP_NET_BIND_SERVICE, true, specEntrypoint, specRedis))
+	specInsert(t, tree, specTag1, specCapability(specAt(5), unix.CAP_NET_BIND_SERVICE, false, specEntrypoint, specRedis))
+
+	redis := specFindProcess(tree.ProcessNodes, specRedis.FileEvent.PathnameStr)
+	require.NotNil(t, redis)
+	assert.Len(t, redis.Syscalls, 2)
+	assert.Len(t, redis.Capabilities, 2, "a used and an attempted CAP_NET_BIND_SERVICE are two nodes")
+}
+
+// A mount node is keyed by (mountpoint, fstype, flags, base mnt_namespace): the mount root isn't part of the key.
+func TestWorkloadProfileSpec_MountKeys(t *testing.T) {
+	tree := newSpecTree()
+	specInsert(t, tree, specTag1, specMount(specAt(1), "/data", "/", "ext4", 0, specEntrypoint))
+	specInsert(t, tree, specTag1, specMount(specAt(2), "/data", "/sub", "ext4", 0, specEntrypoint))
+	require.Len(t, tree.Mounts, 1, "the mount root isn't part of the key")
+	specInsert(t, tree, specTag1, specMount(specAt(3), "/data", "/", "xfs", 0, specEntrypoint))
+	specInsert(t, tree, specTag1, specMount(specAt(4), "/data", "/", "ext4", unix.MOUNT_ATTR_RDONLY, specEntrypoint))
+	assert.Len(t, tree.Mounts, 3)
+}
+
+// --- Base node ---
+
+// specActivity inserts one activity of each kind of node, at the provided time and tag, and returns the node of
+// that activity.
+type specActivity struct {
+	name   string
+	insert func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase
+}
+
+var specActivities = []specActivity{
+	{"process", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
+		_, pn, _ := specInsert(t, tree, tag, specEvent(model.ExecEventType, at, specEntrypoint, specRedis))
+		return &pn.NodeBase
+	}},
+	{"file", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
+		_, _, nodes := specInsert(t, tree, tag, specOpen(at, "/data/redis/dump.rdb", unix.O_RDONLY, specEntrypoint, specRedis))
+		return nodes[0]
+	}},
+	{"directory", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
+		_, pn, _ := specInsert(t, tree, tag, specOpen(at, "/data/redis/dump.rdb", unix.O_RDONLY, specEntrypoint, specRedis))
+		return &specFile(pn, "/data/redis").NodeBase
+	}},
+	{"dns", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
+		_, _, nodes := specInsert(t, tree, tag, specDNS(at, "replica.redis.local", 1, specEntrypoint, specRedis))
+		return nodes[0]
+	}},
+	{"socket", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
+		_, pn, _ := specInsert(t, tree, tag, specBind(at, "0.0.0.0", 6379, 0, specEntrypoint, specRedis))
+		return &pn.Sockets[0].NodeBase
+	}},
+	{"bind", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
+		_, _, nodes := specInsert(t, tree, tag, specBind(at, "0.0.0.0", 6379, 0, specEntrypoint, specRedis))
+		return nodes[0]
+	}},
+	{"connect", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
+		_, _, nodes := specInsert(t, tree, tag, specConnect(at, "10.0.1.8", 6379, 0, specEntrypoint, specRedis))
+		return nodes[0]
+	}},
+	{"syscall", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
+		_, _, nodes := specInsert(t, tree, tag, specSyscalls(at, []model.Syscall{model.SysOpenat}, specEntrypoint, specRedis))
+		return nodes[0]
+	}},
+	{"capability", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
+		_, _, nodes := specInsert(t, tree, tag, specCapability(at, unix.CAP_NET_BIND_SERVICE, true, specEntrypoint, specRedis))
+		return nodes[0]
+	}},
+	{"mount", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
+		_, _, nodes := specInsert(t, tree, tag, specMount(at, "/data", "/", "ext4", 0, specEntrypoint))
+		return nodes[0]
+	}},
+}
+
+// The last anomaly sent of a node is unset until an anomaly is sent, and it is not the last seen.
+func TestWorkloadProfileSpec_BaseNodeLastAnomalySent(t *testing.T) {
+	for _, activity := range specActivitiesExcept("directory", "socket") {
+		t.Run(activity.name, func(t *testing.T) {
+			tree := newSpecTree()
+			node := activity.insert(t, tree, specTag1, specAt(10))
+			_, sent := node.GetLastAnomalySent()
+			assert.False(t, sent, "the last anomaly sent is unset until an anomaly is sent")
+
+			node.RecordAnomalySent(specAt(15))
+			lastAnomalySent, sent := node.GetLastAnomalySent()
+			require.True(t, sent)
+			assert.Equal(t, specNs(15), lastAnomalySent.UnixNano())
+			_, lastSeen := specSeen(t, tree, node, specTag1)
+			assert.Equal(t, specNs(10), lastSeen, "sending an anomaly doesn't refresh the node")
+
+			activity.insert(t, tree, specTag1, specAt(20))
+			lastAnomalySent, _ = node.GetLastAnomalySent()
+			assert.Equal(t, specNs(15), lastAnomalySent.UnixNano(), "refreshing the node doesn't move the last anomaly sent")
+		})
+	}
+}
+
+// merged into is empty while the node is in the tree. When a merge folds a node into another, it points at the
+// node that kept the observations.
+func TestWorkloadProfileSpec_BaseNodeMergedInto(t *testing.T) {
+	tree := newSpecTree()
+	var folded []*NodeBase
+	for i := range 4 {
+		_, _, nodes := specInsert(t, tree, specTag1, specOpen(specAt(i+1), fmt.Sprintf("/var/log/redis/session-%d.log", 1000+i), unix.O_RDONLY, specEntrypoint, specRedis))
+		require.Len(t, nodes, 1)
+		assert.Same(t, nodes[0], nodes[0].Live(), "merged into is empty while the node is in the tree")
+		folded = append(folded, nodes[0])
+	}
+
+	tree.FinalizePatterns()
+	redis := specFindProcess(tree.ProcessNodes, specRedis.FileEvent.PathnameStr)
+	dir := specFile(redis, "/var/log/redis")
+	require.NotNil(t, dir)
+	require.Len(t, dir.Children, 1, "the sessions are folded into one pattern node")
+	var survivor *FileNode
+	for _, child := range dir.Children {
+		survivor = child
+	}
+	require.True(t, survivor.IsPattern)
+	for _, node := range folded {
+		assert.Same(t, &survivor.NodeBase, node.Live(), "a folded node points at the node that kept the observations")
+	}
+	firstSeen, lastSeen := specSeen(t, tree, &survivor.NodeBase, specTag1)
+	assert.Equal(t, specNs(1), firstSeen)
+	assert.Equal(t, specNs(4), lastSeen)
+}
+
+// --- Insertion ---
+
+// A field that is not part of the key keeps the value of the first insert: a later event, of any image tag,
+// does not overwrite it.
+func TestWorkloadProfileSpec_InsertKeepsFieldsOutsideKey(t *testing.T) {
+	tags := []string{specTag1, specTag2}
+	for _, laterTag := range tags {
+		t.Run("later event of "+laterTag, func(t *testing.T) {
+			tree := newSpecTree()
+
+			// process: pid, credentials and arguments come from the first exec
+			first := specProc("/usr/local/bin/redis-server", "redis-server", "--port", "6379")
+			first.Credentials.UID = 999
+			_, pn, _ := specInsert(t, tree, specTag1, specEvent(model.ExecEventType, specAt(1), specEntrypoint, first))
+			firstPid := pn.Process.Pid
+			second := specProc("/usr/local/bin/redis-server", "redis-server", "--port", "7000")
+			second.Credentials.UID = 0
+			specInsert(t, tree, laterTag, specEvent(model.ExecEventType, specAt(2), specEntrypoint, second))
+			redis := specFindProcess(tree.ProcessNodes, "/usr/local/bin/redis-server")
+			require.NotNil(t, redis)
+			assert.Equal(t, firstPid, redis.Process.Pid)
+			assert.Equal(t, uint32(999), redis.Process.Credentials.UID)
+			assert.Equal(t, []string{"--port", "6379"}, redis.Process.Argv)
+
+			// file: the file information comes from the first open
+			open := specOpen(specAt(3), "/data/redis/dump.rdb", unix.O_RDONLY, specEntrypoint, specRedis)
+			open.Open.File.Mode = 0o640
+			open.Open.File.UID = 999
+			_, _, nodes := specInsert(t, tree, specTag1, open)
+			open = specOpen(specAt(4), "/data/redis/dump.rdb", unix.O_RDONLY, specEntrypoint, specRedis)
+			open.Open.File.Mode = 0o600
+			open.Open.File.UID = 0
+			specInsert(t, tree, laterTag, open)
+			leaf := specFile(specFindProcess(tree.ProcessNodes, specRedis.FileEvent.PathnameStr), "/data/redis/dump.rdb")
+			require.Same(t, nodes[0], &leaf.NodeBase)
+			assert.Equal(t, uint16(0o640), leaf.File.Mode)
+			assert.Equal(t, uint32(999), leaf.File.UID)
+
+		})
+	}
+}
+
+// A few fields outside the key are enrichments: a later event of any image tag adds to them. The open flags and
+// mode are combined with a bitwise OR, the matched rules are appended, the answers of a DNS request are added,
+// the exit time of a process is set by its exit event, and the mount root of a mount node is refreshed by a later
+// mount with the same key (the root is often per run).
+func TestWorkloadProfileSpec_InsertEnrichesDocumentedFields(t *testing.T) {
+	tree := newSpecTree()
+	ruleA := &model.MatchedRule{RuleID: "a", RuleVersion: "1", PolicyName: "p", PolicyVersion: "1"}
+	ruleB := &model.MatchedRule{RuleID: "b", RuleVersion: "1", PolicyName: "p", PolicyVersion: "1"}
+
+	open := specOpen(specAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, specEntrypoint, specRedis)
+	open.Rules = []*model.MatchedRule{ruleA}
+	specInsert(t, tree, specTag1, open)
+	open = specOpen(specAt(2), "/data/redis/dump.rdb", unix.O_APPEND, specEntrypoint, specRedis)
+	open.Rules = []*model.MatchedRule{ruleB}
+	specInsert(t, tree, specTag2, open)
+	redis := specFindProcess(tree.ProcessNodes, specRedis.FileEvent.PathnameStr)
+	leaf := specFile(redis, "/data/redis/dump.rdb")
+	require.NotNil(t, leaf)
+	assert.Equal(t, uint32(unix.O_RDONLY|unix.O_APPEND), leaf.Open.Flags)
+	assert.Len(t, leaf.MatchedRules, 2)
+
+	dns := specDNS(specAt(3), "replica.redis.local", 1, specEntrypoint, specRedis)
+	dns.DNS.Response = &model.DNSResponse{IPs: []net.IPNet{specAddr("10.0.1.8", 0).IPNet}}
+	specInsert(t, tree, specTag1, dns)
+	dns = specDNS(specAt(4), "replica.redis.local", 1, specEntrypoint, specRedis)
+	dns.DNS.Response = &model.DNSResponse{IPs: []net.IPNet{specAddr("10.0.1.9", 0).IPNet}, CNames: []string{"redis.local"}}
+	specInsert(t, tree, specTag2, dns)
+	request := redis.DNSNames["replica.redis.local"].Requests[0]
+	require.NotNil(t, request.Response)
+	assert.Len(t, request.Response.IPs, 2)
+	assert.Equal(t, []string{"redis.local"}, request.Response.CNames)
+
+	exit := specEvent(model.ExitEventType, specAt(5), specEntrypoint, specRedis)
+	exit.Exit.Process = &exit.ProcessCacheEntry.Process
+	specInsert(t, tree, specTag1, exit)
+	assert.Equal(t, specNs(5), redis.Process.ExitTime.UnixNano())
+
+	specInsert(t, tree, specTag1, specMount(specAt(6), "/data", "/run/a", "ext4", 0, specEntrypoint))
+	specInsert(t, tree, specTag2, specMount(specAt(7), "/data", "/run/b", "ext4", 0, specEntrypoint))
+	require.Len(t, tree.Mounts, 1, "the mount root isn't part of the key")
+	assert.Equal(t, "/run/b", tree.Mounts[0].MountRoot, "a later mount refreshes the mount root")
+}
+
+// --- Eviction ---
+
+// specEvict runs the eviction tick at now with the provided threshold, without any process in the process cache.
+func specEvict(tree *ActivityTree, now time.Time, threshold time.Duration) int {
+	return tree.EvictUnusedNodes(now.Add(-threshold), nil, "redis")
+}
+
+// Eviction works per image tag: a node too old for a tag loses that tag and keeps the others.
+func TestWorkloadProfileSpec_EvictionIsPerTag(t *testing.T) {
+	for _, activity := range specActivitiesExcept("process", "socket", "directory", "file") {
+		if activity.name == "mount" {
+			continue
+		}
+		t.Run(activity.name, func(t *testing.T) {
+			tree := newSpecTree()
+			node := activity.insert(t, tree, specTag1, specAt(1))
+			again := activity.insert(t, tree, specTag2, specAt(100))
+			require.Same(t, node, again)
+
+			specEvict(tree, specAt(101), 50*time.Second)
+			assert.Equal(t, []string{specTag2}, specTags(tree, node), "the node loses %s and keeps %s", specTag1, specTag2)
+			firstSeen, lastSeen := specSeen(t, tree, node, specTag2)
+			assert.Equal(t, specNs(100), firstSeen)
+			assert.Equal(t, specNs(100), lastSeen)
+			for _, edge := range specEdges(tree) {
+				assert.False(t, edge.child.HasImageTag(tree.GetImageTagID(specTag1)), "%s: no node keeps %s", edge.label, specTag1)
+			}
+			requireSpecInvariants(t, tree)
+		})
+	}
+}
+
+// Mount nodes are never evicted by the tick.
+func TestWorkloadProfileSpec_EvictionNeverEvictsMounts(t *testing.T) {
+	tree := newSpecTree()
+	specInsert(t, tree, specTag1, specMount(specAt(1), "/data", "/", "ext4", 0, specEntrypoint))
+	specInsert(t, tree, specTag2, specMount(specAt(1), "/data", "/", "ext4", 0, specEntrypoint))
+	specInsert(t, tree, specTag1, specMount(specAt(1), "/cache", "/", "tmpfs", 0, specEntrypoint))
+
+	specEvict(tree, specAt(10_000), time.Second)
+	require.Len(t, tree.Mounts, 2)
+	for _, mount := range tree.Mounts {
+		assert.NotEmpty(t, specTags(tree, &mount.NodeBase), "the tags of %s are never evicted for age", mount.MountPoint)
+	}
+	assert.ElementsMatch(t, []string{specTag1, specTag2}, specTags(tree, &tree.Mounts[0].NodeBase))
+}
+
+// --- Several image tags in one tree ---
+
+// A node reached by several tags keeps one seen entry per tag, each with its own first and last seen.
+func TestWorkloadProfileSpec_MultiTagSeenPerTag(t *testing.T) {
+	for _, activity := range specActivitiesExcept("bind", "connect", "directory", "process", "socket") {
+		t.Run(activity.name, func(t *testing.T) {
+			tree := newSpecTree()
+			node := activity.insert(t, tree, specTag1, specAt(1))
+			activity.insert(t, tree, specTag1, specAt(4))
+			again := activity.insert(t, tree, specTag2, specAt(5))
+			activity.insert(t, tree, specTag2, specAt(6))
+			require.Same(t, node, again, "the dedup key doesn't depend on the tag")
+
+			assert.ElementsMatch(t, []string{specTag1, specTag2}, specTags(tree, node))
+			firstSeen, lastSeen := specSeen(t, tree, node, specTag1)
+			assert.Equal(t, specNs(1), firstSeen)
+			assert.Equal(t, specNs(4), lastSeen)
+			firstSeen, lastSeen = specSeen(t, tree, node, specTag2)
+			assert.Equal(t, specNs(5), firstSeen)
+			assert.Equal(t, specNs(6), lastSeen)
+		})
+	}
+}
+
+// --- The example of the specification ---
+
+// specActivitiesExcept returns the activities of specActivities, without the named ones.
+func specActivitiesExcept(names ...string) []specActivity {
+	skip := map[string]bool{}
+	for _, name := range names {
+		skip[name] = true
+	}
+	var activities []specActivity
+	for _, activity := range specActivities {
+		if !skip[activity.name] {
+			activities = append(activities, activity)
+		}
+	}
+	return activities
+}
