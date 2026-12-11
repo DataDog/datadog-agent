@@ -382,6 +382,7 @@ namespace Datadog.CustomActions
                             Path.Combine("private-action-runner", "powershell-script-config.yaml"),
                             Path.Combine("conf.d", "win32_event_log.d", "profiles", "dd_security_events_high.yaml"),
                             Path.Combine("conf.d", "win32_event_log.d", "profiles", "dd_security_events_low.yaml"),
+                            Path.Combine("conf.d", "win32_event_log.d", "profiles", "dd_security_events_ueba.yaml"),
                         }
                         .Select(c => new { Path = c, CreateFn = copyFileFn })
                         .Concat(new[]

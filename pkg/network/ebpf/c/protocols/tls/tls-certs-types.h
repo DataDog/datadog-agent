@@ -14,6 +14,7 @@
 #include <stdbool.h>
 
 typedef unsigned char __u8;
+typedef unsigned short __u16;
 typedef int __s32;
 typedef unsigned int __u32;
 typedef long long unsigned int __u64;
@@ -49,12 +50,32 @@ typedef struct {
 } cert_domain_t;
 
 
+// DER-encoded OID contents (without tag and length). Longer OIDs are not captured.
+#define MAX_OID_LEN 15
+typedef struct {
+    __u8 len;
+    __u8 data[MAX_OID_LEN];
+} cert_oid_t;
+
+// Key and signature algorithms of a certificate, as raw OIDs. Userspace maps them to names.
+typedef struct {
+    // SubjectPublicKeyInfo algorithm
+    cert_oid_t key_algorithm;
+    // SubjectPublicKeyInfo parameters, when they are an OID (the named curve for EC keys)
+    cert_oid_t key_params;
+    // signature algorithm of the certificate (TBSCertificate.signature)
+    cert_oid_t signature_algorithm;
+    // RSA modulus size in bits, 0 for other key types
+    __u16 key_bits;
+} cert_algs_t;
+
 typedef struct {
     cert_id_t cert_id;
 
     cert_serial_t serial;
     cert_domain_t domain;
     cert_validity_t validity;
+    cert_algs_t algs;
     bool is_ca;
 } cert_t;
 
@@ -64,12 +85,22 @@ typedef struct {
     cert_serial_t serial;
     cert_domain_t domain;
     cert_validity_t validity;
+    cert_algs_t algs;
+    // algorithms of the issuing CA, the first CA certificate sent after the leaf.
+    // ca_algs.key_algorithm.len is 0 when no CA was seen.
+    cert_algs_t ca_algs;
 } cert_item_t;
 
 typedef struct {
     cert_item_t cert_item;
     cert_id_t cert_id;
 } ssl_handshake_state_t;
+
+// per-CPU scratch space for parsing, since these structs don't fit on the eBPF stack
+typedef struct {
+    cert_t cert;
+    ssl_handshake_state_t state;
+} ssl_cert_scratch_t;
 
 typedef struct {
     __u8 **out;

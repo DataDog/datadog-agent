@@ -95,3 +95,22 @@ func TestLoadTestbenchStablePipeline(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadTestbenchLinearPipeline(t *testing.T) {
+	omittedPath := filepath.Join(t.TempDir(), "omitted.json")
+	require.NoError(t, os.WriteFile(omittedPath, []byte(`{"use_metric_pipeline":true,"components":{}}`), 0600))
+	settings, err := LoadTestbenchParams(omittedPath)
+	require.NoError(t, err)
+	require.NotNil(t, settings.LinearPipeline)
+	require.False(t, settings.LinearPipeline.Enabled)
+
+	tunedPath := filepath.Join(t.TempDir(), "tuned.json")
+	require.NoError(t, os.WriteFile(tunedPath, []byte(`{"use_metric_pipeline":true,"linear":{"enabled":true,"holt_residual":{"warmup_points":15,"residual_window":25}},"components":{}}`), 0600))
+	settings, err = LoadTestbenchParams(tunedPath)
+	require.NoError(t, err)
+	require.NotNil(t, settings.LinearPipeline)
+	require.True(t, settings.LinearPipeline.Enabled)
+	require.NotNil(t, settings.LinearPipeline.HoltResidual)
+	require.Equal(t, 15, settings.LinearPipeline.HoltResidual.WarmupPoints)
+	require.Equal(t, 25, settings.LinearPipeline.HoltResidual.ResidualWindow)
+}

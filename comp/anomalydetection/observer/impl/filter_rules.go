@@ -277,6 +277,10 @@ func newDefaultMetricsFilterRules() (*metricsFilterRules, error) {
 }
 
 func loadMetricFilter(cfg config.Component) (*metricsFilterRules, error) {
+	return loadMetricFilterWithServiceFilter(cfg, servicefilter.LoadFromConfig(cfg))
+}
+
+func loadMetricFilterWithServiceFilter(cfg config.Component, serviceFilter *servicefilter.Filter) (*metricsFilterRules, error) {
 	var typeFilter metricTypeFilter
 	if cfg != nil && cfg.IsConfigured(metricAllowedTypesConfigKey) {
 		var rawTypes []string
@@ -304,7 +308,7 @@ func loadMetricFilter(cfg config.Component) (*metricsFilterRules, error) {
 		return nil, fmt.Errorf("%s: %w", metricProcessingRulesConfigKey, err)
 	}
 	filter.typeFilter = typeFilter
-	filter.setServiceFilter(servicefilter.LoadFromConfig(cfg))
+	filter.setServiceFilter(serviceFilter)
 
 	return filter, nil
 }

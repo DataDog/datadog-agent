@@ -13,30 +13,31 @@ init_config:
 #
 instances:
 
+  -
     ## @param certificate_store - string - optional
     ## The certificate store to query from when verifying the Windows certificates.
     ## This check can only query from local machine certificates.
     ## Enter the store name as found in `HKEY_LOCAL_MACHINE\Software\Microsoft\SystemCertificates`
     ##
     ## At least one of `certificate_store` or `certificate_store_regex` (non-empty) must be set.
-    ## If both are set, `certificate_store` is always monitored in addition to every store matching any pattern.
+    ## If both are set, this store is always monitored in addition to stores matched by the regex list (union).
     #
-    # - certificate_store: MY
+    # certificate_store: MY
 
     ## @param certificate_store_regex - list of strings - optional
-    ## Each entry is a regular expression (Go `regexp` syntax) matched against subkey names under
-    ## `HKEY_LOCAL_MACHINE\Software\Microsoft\SystemCertificates`. All stores matching any pattern
-    ## are opened and monitored. Use anchors (for example `^MY$`) to match a single store name exactly.
+    ## A list of regular expressions (Go `regexp` syntax) matched against certificate store names
+    ## (subkeys of `HKEY_LOCAL_MACHINE\Software\Microsoft\SystemCertificates`). Every store that
+    ## matches at least one pattern is monitored. Use anchors (for example `^MY$`) for an exact name.
     ##
     ## At least one of `certificate_store` or `certificate_store_regex` (non-empty) must be set.
-    ## When both are set, the explicit `certificate_store` is included together with regex matches (union, deduplicated).
-    ## `certificate_store_regex: []` is invalid when `certificate_store` is omitted.
+    ## When both are set, `certificate_store` is included together with regex matches (union, deduplicated).
+    ## An empty list is not allowed when `certificate_store` is omitted.
     #
     # certificate_store_regex:
-    #   - '^MY$'
-    #   - '^CA$'
+    #   - ^MY$
+    #   - ^CA$
 
-    ## @param certificate_subject - list of strings - optional
+    ## @param certificate_subjects - list of strings - optional
     ## A list of strings to filter by the subjects of the certificates.
     ## For example if you have `Microsoft Root Authority` in `certificate_subjects`
     ## and you have a certificate with subject,
@@ -88,48 +89,41 @@ instances:
     #
     # crl_days_warning: 0
 
-    ## Configure Certificate Chain and Certificate Chain Policy validation
+    ## @param cert_chain_validation - mapping - optional
+    ## Configure certificate chain and certificate chain policy validation.
+    ## `enabled`: set to `true` to enable certificate chain validation.
+    ## `policy_validation_flags`: policy validation flags to ignore during validation. These flags
+    ## suppress specific validation errors that may not be relevant to your environment or use case.
+    ##
+    ## Time-related flags:
+    ## - `CERT_CHAIN_POLICY_IGNORE_NOT_TIME_VALID_FLAG`: Ignore certificates that are not yet valid or expired
+    ## - `CERT_CHAIN_POLICY_IGNORE_CTL_NOT_TIME_VALID_FLAG`: Ignore Certificate Trust Lists not time valid
+    ## - `CERT_CHAIN_POLICY_IGNORE_NOT_TIME_NESTED_FLAG`: Ignore certificates in the chain not time nested
+    ## - `CERT_CHAIN_POLICY_IGNORE_ALL_NOT_TIME_VALID_FLAGS`: Ignore all time-related validation errors
+    ##
+    ## Constraint and usage flags:
+    ## - `CERT_CHAIN_POLICY_IGNORE_INVALID_BASIC_CONSTRAINTS_FLAG`: Ignore invalid basic constraints
+    ## - `CERT_CHAIN_POLICY_ALLOW_UNKNOWN_CA_FLAG`: Allow unknown Certificate Authorities
+    ## - `CERT_CHAIN_POLICY_IGNORE_WRONG_USAGE_FLAG`: Ignore wrong usage errors
+    ## - `CERT_CHAIN_POLICY_IGNORE_INVALID_NAME_FLAG`: Ignore invalid name errors
+    ## - `CERT_CHAIN_POLICY_IGNORE_INVALID_POLICY_FLAG`: Ignore invalid policy errors
+    ##
+    ## Revocation-related flags:
+    ## - `CERT_CHAIN_POLICY_IGNORE_END_REV_UNKNOWN_FLAG`: Ignore end entity certificate revocation unknown errors
+    ## - `CERT_CHAIN_POLICY_IGNORE_CTL_SIGNER_REV_UNKNOWN_FLAG`: Ignore CTL signer revocation unknown errors
+    ## - `CERT_CHAIN_POLICY_IGNORE_CA_REV_UNKNOWN_FLAG`: Ignore CA certificate revocation unknown errors
+    ## - `CERT_CHAIN_POLICY_IGNORE_ROOT_REV_UNKNOWN_FLAG`: Ignore root certificate revocation unknown errors
+    ## - `CERT_CHAIN_POLICY_IGNORE_ALL_REV_UNKNOWN_FLAGS`: Ignore all revocation unknown errors
+    ##
+    ## For detailed documentation, see:
+    ## - https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/ns-wincrypt-cert_chain_policy_para
+    ## - https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certverifycertificatechainpolicy
     #
     # cert_chain_validation:
-      
-      ## @param enabled - boolean - optional - default: false
-      ## Set to `true` to enable certificate chain validation.
-      #
-      # enabled: false
-
-      ## @param policy_validation_flags - list of strings - optional
-      ## A list of certificate chain policy validation flags to ignore during validation.
-      ## These flags allow you to suppress specific validation errors that may not be relevant
-      ## to your environment or use case. Available flags include:
-      ##
-      ## Time-related flags:
-      ## - `CERT_CHAIN_POLICY_IGNORE_NOT_TIME_VALID_FLAG`: Ignore certificates that are not yet valid or have expired
-      ## - `CERT_CHAIN_POLICY_IGNORE_CTL_NOT_TIME_VALID_FLAG`: Ignore Certificate Trust Lists (CTLs) that are not time valid
-      ## - `CERT_CHAIN_POLICY_IGNORE_NOT_TIME_NESTED_FLAG`: Ignore certificates in the chain that are not time nested
-      ## - `CERT_CHAIN_POLICY_IGNORE_ALL_NOT_TIME_VALID_FLAGS`: Ignore all time-related validation errors
-      ##
-      ## Constraint and usage flags:
-      ## - `CERT_CHAIN_POLICY_IGNORE_INVALID_BASIC_CONSTRAINTS_FLAG`: Ignore invalid basic constraints
-      ## - `CERT_CHAIN_POLICY_ALLOW_UNKNOWN_CA_FLAG`: Allow unknown Certificate Authorities
-      ## - `CERT_CHAIN_POLICY_IGNORE_WRONG_USAGE_FLAG`: Ignore wrong usage errors
-      ## - `CERT_CHAIN_POLICY_IGNORE_INVALID_NAME_FLAG`: Ignore invalid name errors
-      ## - `CERT_CHAIN_POLICY_IGNORE_INVALID_POLICY_FLAG`: Ignore invalid policy errors
-      ##
-      ## Revocation-related flags:
-      ## - `CERT_CHAIN_POLICY_IGNORE_END_REV_UNKNOWN_FLAG`: Ignore end entity certificate revocation unknown errors
-      ## - `CERT_CHAIN_POLICY_IGNORE_CTL_SIGNER_REV_UNKNOWN_FLAG`: Ignore CTL signer revocation unknown errors
-      ## - `CERT_CHAIN_POLICY_IGNORE_CA_REV_UNKNOWN_FLAG`: Ignore CA certificate revocation unknown errors
-      ## - `CERT_CHAIN_POLICY_IGNORE_ROOT_REV_UNKNOWN_FLAG`: Ignore root certificate revocation unknown errors
-      ## - `CERT_CHAIN_POLICY_IGNORE_ALL_REV_UNKNOWN_FLAGS`: Ignore all revocation unknown errors
-      ##
-      ## For detailed documentation, see the following resources:
-      ##   - https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/ns-wincrypt-cert_chain_policy_para
-      ##   - https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certverifycertificatechainpolicy
-      ##
-      ## Example: To ignore time validation and revocation unknown errors:
-      ## policy_validation_flags:
-      ##   - "CERT_CHAIN_POLICY_IGNORE_ALL_NOT_TIME_VALID_FLAGS"
-      ##   - "CERT_CHAIN_POLICY_IGNORE_ALL_REV_UNKNOWN_FLAGS"
+    #   enabled: false
+    #   policy_validation_flags:
+    #   - CERT_CHAIN_POLICY_IGNORE_ALL_NOT_TIME_VALID_FLAGS
+    #   - CERT_CHAIN_POLICY_IGNORE_ALL_REV_UNKNOWN_FLAGS
 
     ## @param certificate_template_tag - boolean - optional - default: false
     ## Set to `true` to attach Microsoft certificate template tags to every metric and service check emitted by
@@ -181,35 +175,17 @@ instances:
     # signature_algorithm_tag: false
 
     ## @param filters - mapping - optional
-    ## Each rule maps a tag key to a Go regexp pattern matched against the
-    ## tag's value.
+    ## Each rule maps a tag key to a Go regexp pattern matched against the tag's value.
+    ## Invalid regexp patterns cause the check to fail at configuration time.
     ##
-    ## `include`: a certificate must satisfy ALL include rules to be reported.
-    ##   A certificate that has no tag for a given include key fails that rule.
-    ## `exclude`: a certificate is dropped if ANY exclude rule matches one of
-    ##   its tag values.
+    ## `include`: a certificate must match ALL include rules to be reported; a certificate
+    ## with no tag for a given include key fails that rule and is excluded.
+    ## `exclude`: a certificate is dropped if ANY exclude rule matches one of its tag values.
     ## When both are specified, include is evaluated first, then exclude.
-    ##
-    ## Supported filter keys:
-    ##   certificate_thumbprint     SHA-1 hex thumbprint
-    ##   certificate_serial_number  serial number in hex
-    ##   subject_CN                 Common Name
-    ##   subject_O                  Organization
-    ##   subject_alt_name_dns       DNS SAN entry               (requires subject_alternative_names_tag)
-    ##   subject_alt_name_ip        IP SAN entry                (requires subject_alternative_names_tag)
-    ##   subject_alt_name_email     email SAN entry             (requires subject_alternative_names_tag)
-    ##   friendly_name              Windows friendly name       (requires friendly_name_tag)
-    ##   enhanced_key_usage         EKU short name or OID       (requires enhanced_key_usage_tag)
-    ##   certificate_template_name  template display name       (requires certificate_template_tag)
-    ##   certificate_template_oid   template OID (V2 certs)     (requires certificate_template_tag)
-    ##   issuer_CN                  issuer Common Name          (requires issuer_tag)
-    ##   signature_algorithm        e.g. "SHA256-RSA"           (requires signature_algorithm_tag)
-    ##
-    ## `certificate_store` and `server` are not supported as filter keys; use
-    ## `certificate_store` / `certificate_store_regex` and `server` instead.
+    ## `certificate_store` and `server` are not supported as filter keys; use the
+    ## `certificate_store` / `certificate_store_regex` and `server` options instead.
     ##
     ## Examples:
-    ##
     ##   # Report only certificates with a specific thumbprint:
     ##   filters:
     ##     include:
@@ -226,12 +202,27 @@ instances:
     ##       certificate_template_name: "WebServer"
     ##     exclude:
     ##       subject_CN: "staging"
+    ##
+    ## Supported filter keys:
+    ##   certificate_thumbprint     SHA-1 hex thumbprint
+    ##   certificate_serial_number  serial number in hex
+    ##   subject_CN                 Common Name
+    ##   subject_O                  Organization
+    ##   subject_alt_name_dns       DNS SAN entry               (requires subject_alternative_names_tag)
+    ##   subject_alt_name_ip        IP SAN entry                (requires subject_alternative_names_tag)
+    ##   subject_alt_name_email     email SAN entry             (requires subject_alternative_names_tag)
+    ##   friendly_name              Windows friendly name       (requires friendly_name_tag)
+    ##   enhanced_key_usage         EKU short name or OID       (requires enhanced_key_usage_tag)
+    ##   certificate_template_name  template display name       (requires certificate_template_tag)
+    ##   certificate_template_oid   template OID (V2 certs)     (requires certificate_template_tag)
+    ##   issuer_CN                  issuer Common Name          (requires issuer_tag)
+    ##   signature_algorithm        e.g. "SHA256-RSA"           (requires signature_algorithm_tag)
     #
     # filters:
     #   include:
-    #     <cert_tag_key>: <regex_pattern>
+    #     certificate_thumbprint: ^3a7b9c
     #   exclude:
-    #     <cert_tag_key>: <regex_pattern>
+    #     subject_CN: staging
 
     ## @param tags - list of strings - optional
     ## A list of tags to attach to every metric and service check emitted by this instance.
