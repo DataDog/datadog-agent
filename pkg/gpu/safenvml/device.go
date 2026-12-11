@@ -391,42 +391,9 @@ func NewPhysicalDevice(dev nvml.Device) (*PhysicalDevice, error) {
 			return nil, err
 		}
 
-		// If the device is MIG enabled, we cannot know the memory and core
-		// count of the device directly. However, we can query one of the MIG
-		// profiles, and see how many of them fit into the device. An important
-		// thing to note is that this can return a lower number of cores than
-		// what the device without MIG reports, at least in A100 devices.
-		// There's no official documentation that mentions why this is, but
-		// there are references to some compute instances being "reserved" for
-		// other purposes in NVIDIA's official docs: For example,
-		// https://docs.nvidia.com/datacenter/tesla/mig-user-guide/concepts.html
-		// mentions that memory slices are "one eighth" of the total memory,
-		// while compute slices are "one seventh". In both cases, it's mentioned
-		// that it's "roughly" that partition.
-		//
-		// However, it's still a reasonable approximation, specially because
-		// using the instance profiles will give us the total capacity available
-		// to MIG instances, without reporting cores that can never be used when
-		// MIG is enabled.
-		//
-		// The smallest profile does not give that capacity on its own: on an
-		// H200, 7 x 1g.18gb instances have 112 SMs and 112 GiB, while one
-		// 7g.141gb instance has 132 SMs and 140 GiB and a 1g.35gb instance
-		// has 26 SMs. Take the largest capacity any profile provides, so that
-		// no MIG device reports more memory or cores than the GPU hosting it.
-		profiles, err := device.migInstanceProfiles()
-		if err != nil {
+		if err := device.fillMIGCapacity(); err != nil {
 			return nil, err
 		}
-		var multiprocessors, memoryMB uint64
-		for _, info := range profiles {
-			profileMultiprocessors, profileMemoryMB := migProfileCapacity(info)
-			multiprocessors = max(multiprocessors, profileMultiprocessors)
-			memoryMB = max(memoryMB, profileMemoryMB)
-		}
-
-		device.Memory = memoryMB * 1024 * 1024
-		device.CoreCount = int(multiprocessors) * coresPerMultiprocessor(device.Architecture)
 	} else {
 		cores, err := device.SafeDevice.GetNumGpuCores()
 		if err != nil {
@@ -447,26 +414,84 @@ func NewPhysicalDevice(dev nvml.Device) (*PhysicalDevice, error) {
 	return device, nil
 }
 
+// fillMIGCapacity sets the memory and core count of a GPU in MIG mode. They
+// cannot be queried directly on such a device. However, we can query the MIG
+// profiles, and see how many of them fit into the device. An important
+// thing to note is that this can return a lower number of cores than
+// what the device without MIG reports, at least in A100 devices.
+// There's no official documentation that mentions why this is, but
+// there are references to some compute instances being "reserved" for
+// other purposes in NVIDIA's official docs: For example,
+// https://docs.nvidia.com/datacenter/tesla/mig-user-guide/concepts.html
+// mentions that memory slices are "one eighth" of the total memory,
+// while compute slices are "one seventh". In both cases, it's mentioned
+// that it's "roughly" that partition.
+//
+// However, it's still a reasonable approximation, specially because
+// using the instance profiles will give us the total capacity available
+// to MIG instances, without reporting cores that can never be used when
+// MIG is enabled.
+//
+// The smallest profile does not give that capacity on its own: on an
+// H200, 7 x 1g.18gb instances have 112 SMs and 112 GiB, while one
+// 7g.141gb instance has 132 SMs and 140 GiB and a 1g.35gb instance
+// has 26 SMs. Take the largest capacity any profile provides, so that
+// no MIG device reports more memory or cores than the GPU hosting it.
+// For the same reason, the capacity is never below the total of the
+// MIG devices, in case the profiles report less (e.g. on vGPU).
+func (d *PhysicalDevice) fillMIGCapacity() error {
+	profiles, err := d.migInstanceProfiles()
+	if err != nil {
+		return err
+	}
+
+	var multiprocessors, memoryMB uint64
+	for _, info := range profiles {
+		profileMultiprocessors, profileMemoryMB := migProfileCapacity(info)
+		multiprocessors = max(multiprocessors, profileMultiprocessors)
+		memoryMB = max(memoryMB, profileMemoryMB)
+	}
+	d.Memory = memoryMB * 1024 * 1024
+	d.CoreCount = int(multiprocessors) * coresPerMultiprocessor(d.Architecture)
+
+	var childrenMemory uint64
+	var childrenCores int
+	for _, child := range d.MIGChildren {
+		childrenMemory += child.Memory
+		childrenCores += child.CoreCount
+	}
+	d.Memory = max(d.Memory, childrenMemory)
+	d.CoreCount = max(d.CoreCount, childrenCores)
+	return nil
+}
+
 // lastMIGInstanceProfiles holds the last complete list of GPU instance profiles of each GPU, by GPU UUID, used when
-// an optional profile cannot be queried. The profiles of a GPU do not change while it is in MIG mode.
+// a profile cannot be queried. The profiles of a GPU do not change while it is in MIG mode.
 var lastMIGInstanceProfiles sync.Map
 
 // migInstanceProfiles returns the GPU instance profiles that the GPU supports, by profile index
-// (nvml.GPU_INSTANCE_PROFILE_*). The first profile is required. The others are skipped when the GPU does not
-// support them; on any other error, the last complete list of the GPU is used, so that a transient failure neither
-// reports a smaller capacity nor drops the GPU, and the profile is skipped if there is none.
+// (nvml.GPU_INSTANCE_PROFILE_*). Profiles that the GPU does not support are skipped, including the smallest one
+// (profile 0), which MIG-backed vGPU can report as not supported while the profile backing the VM works. On any other
+// error, the last complete list of the GPU is used, so that a transient failure neither reports a smaller capacity
+// nor drops the GPU, and the profile is skipped if there is none. When no profile is left, it returns the error of
+// each profile.
 func (d *PhysicalDevice) migInstanceProfiles() (map[int]nvml.GpuInstanceProfileInfo, error) {
 	profiles := make(map[int]nvml.GpuInstanceProfileInfo)
 	complete := true
+	var errs []error
 	for profile := 0; profile < nvml.GPU_INSTANCE_PROFILE_COUNT; profile++ {
 		info, err := d.SafeDevice.GetGpuInstanceProfileInfo(profile)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("profile %d: %w", profile, err))
+		}
 		switch {
 		case err == nil:
 			profiles[profile] = info
-		case profile == nvml.GPU_INSTANCE_PROFILE_1_SLICE:
-			return nil, fmt.Errorf("error getting MIG device profile info: %w", err)
 		case isUnsupportedMIGProfile(err):
 			// profile not supported by this GPU
+		case IsGPULost(err):
+			// A lost GPU must not be masked by cached profiles: callers rely on the error to reset their device cache.
+			return nil, fmt.Errorf("error getting MIG device profile info: profile %d: %w", profile, err)
 		default:
 			complete = false
 			if last, ok := lastMIGInstanceProfiles.Load(d.UUID); ok {
@@ -475,6 +500,9 @@ func (d *PhysicalDevice) migInstanceProfiles() (map[int]nvml.GpuInstanceProfileI
 			}
 			singleton.logDeviceWarning(d.UUID, "cannot get the info of MIG profile %d, skipping it: %v", profile, err)
 		}
+	}
+	if len(profiles) == 0 {
+		return nil, fmt.Errorf("error getting MIG device profile info, no profile is available: %w", errors.Join(errs...))
 	}
 	if complete && d.UUID != "" {
 		lastMIGInstanceProfiles.Store(d.UUID, profiles)
