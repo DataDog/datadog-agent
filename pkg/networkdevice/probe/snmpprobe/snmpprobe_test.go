@@ -170,7 +170,7 @@ func TestRunStopsAnInFlightRequestWhenItsContextIsCancelled(t *testing.T) {
 	opts.Timeout = 30 * time.Second
 	opts.Retries = 0
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	received := make(chan struct{})
 	go func() {

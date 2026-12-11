@@ -1256,10 +1256,10 @@ func TestRun(t *testing.T) {
 		client.periodicalFlushPeriod = 1 * time.Second
 		client.processesWithoutPodCleanupPeriod = 100 * time.Millisecond
 
-		err := client.start(context.Background())
+		err := client.start(t.Context())
 		require.NoError(t, err)
 		// Stop the client on any exit path so its goroutines cannot outlive the bubble.
-		t.Cleanup(func() { client.stop(context.Background()) })
+		t.Cleanup(func() { client.stop(t.Context()) })
 
 		container1 := &workloadmeta.Container{
 			EntityID: workloadmeta.EntityID{

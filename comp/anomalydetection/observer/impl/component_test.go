@@ -6,7 +6,6 @@
 package observerimpl
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -321,7 +320,7 @@ func TestNewComponentIngestLogServiceFilterStartup(t *testing.T) {
 		t.Cleanup(func() {
 			for idx := len(lc.hooks) - 1; idx >= 0; idx-- {
 				if lc.hooks[idx].OnStop != nil {
-					_ = lc.hooks[idx].OnStop(context.Background())
+					_ = lc.hooks[idx].OnStop(t.Context())
 				}
 			}
 		})

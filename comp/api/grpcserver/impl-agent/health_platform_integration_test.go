@@ -131,7 +131,7 @@ func TestHealthIssueRPCsUnderLoad(t *testing.T) {
 		)
 		srv := serverWithStore(store)
 
-		_, err := srv.ReportHealthIssue(context.Background(), &pb.ReportHealthIssueRequest{
+		_, err := srv.ReportHealthIssue(t.Context(), &pb.ReportHealthIssueRequest{
 			Issue: &healthplatformpayload.Issue{Id: "remote:resolved-under-load", IssueName: "remote-test"},
 		})
 		require.NoError(t, err)
@@ -157,13 +157,13 @@ func TestHealthIssueRPCsUnderLoad(t *testing.T) {
 		}
 		require.True(t, filled, "new issues were never refused")
 
-		_, err = srv.ResolveHealthIssue(context.Background(), &pb.ResolveHealthIssueRequest{IssueId: "remote:resolved-under-load"})
+		_, err = srv.ResolveHealthIssue(t.Context(), &pb.ResolveHealthIssueRequest{IssueId: "remote:resolved-under-load"})
 		require.NoError(t, err, "a resolution must be admitted under load")
 
 		// Resolutions of unknown issues have a bound of their own, reported as such.
 		unknownRefused := false
 		for i := 0; i < 20_000 && !unknownRefused; i++ {
-			_, err := srv.ResolveHealthIssue(context.Background(), &pb.ResolveHealthIssueRequest{IssueId: fmt.Sprintf("remote:unknown:%d", i)})
+			_, err := srv.ResolveHealthIssue(t.Context(), &pb.ResolveHealthIssueRequest{IssueId: fmt.Sprintf("remote:unknown:%d", i)})
 			if err != nil {
 				require.Equal(t, codes.ResourceExhausted, status.Code(err), "a refused resolution of an unknown issue")
 				assert.Contains(t, status.Convert(err).Message(), "too many changes of its kind are pending")

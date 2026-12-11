@@ -916,7 +916,7 @@ func TestScanOSOnlyAfterTimeout(t *testing.T) {
 				mockCollector.On("Type").Return(collectors.HostScanType)
 
 				scanner := NewScanner(cfg, map[string]collectors.Collector{"mock": collector}, option.None[workloadmeta.Component]())
-				ctx, cancel := context.WithCancel(context.Background())
+				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				scanner.Start(ctx)
 
@@ -963,7 +963,7 @@ func TestRecordResult(t *testing.T) {
 		mockCollector.On("Type").Return(collectors.HostScanType)
 
 		scanner := NewScanner(cfg, map[string]collectors.Collector{"mock": collector}, option.None[workloadmeta.Component]())
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		scanner.Start(ctx)
 

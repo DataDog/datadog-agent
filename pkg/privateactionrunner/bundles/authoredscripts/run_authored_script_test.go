@@ -327,7 +327,7 @@ const (
 func runStructuredTestTask(t *testing.T, materializer *runTestMaterializer, message string) (interface{}, error) {
 	t.Helper()
 	handler, task := newStructuredTestHandler(t, materializer, message)
-	return handler.Run(context.Background(), task, nil)
+	return handler.Run(t.Context(), task, nil)
 }
 
 func newStructuredTestHandler(t *testing.T, materializer *runTestMaterializer, message string) (*RunAuthoredScriptHandler, *types.Task) {
@@ -391,7 +391,7 @@ func TestRunAuthoredScriptStructuredOutputFailures(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			handler, task := newStructuredTestHandler(t, &runTestMaterializer{manifestFields: jsonOutputFields}, tt.stdout)
 			logger := &auditLogger{}
-			ctx, details := observability.WithExecutionDetails(log.ContextWithLogger(context.Background(), logger))
+			ctx, details := observability.WithExecutionDetails(log.ContextWithLogger(t.Context(), logger))
 			start := time.Now()
 			output, err := handler.Run(ctx, task, nil)
 

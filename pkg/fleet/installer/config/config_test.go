@@ -1575,7 +1575,7 @@ func TestWaitForExperimentRemoval(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 
 			d := setup(t, "")
-			assert.NoError(t, d.WaitForExperimentRemoval(context.Background(), time.Minute, time.Millisecond))
+			assert.NoError(t, d.WaitForExperimentRemoval(t.Context(), time.Minute, time.Millisecond))
 
 		})
 	})
@@ -1590,9 +1590,9 @@ func TestWaitForExperimentRemoval(t *testing.T) {
 				time.Sleep(50 * time.Millisecond)
 				// The poller may hold .deployment-id open; on Windows paths.RemoveAll retries
 				// the resulting sharing violation instead of failing.
-				assert.NoError(t, paths.RemoveAll(context.Background(), d.ExperimentPath))
+				assert.NoError(t, paths.RemoveAll(t.Context(), d.ExperimentPath))
 			}()
-			assert.NoError(t, d.WaitForExperimentRemoval(context.Background(), time.Minute, 10*time.Millisecond))
+			assert.NoError(t, d.WaitForExperimentRemoval(t.Context(), time.Minute, 10*time.Millisecond))
 			// Don't let the goroutine outlive the subtest (or race t.TempDir cleanup).
 			<-done
 
@@ -1609,7 +1609,7 @@ func TestWaitForExperimentRemoval(t *testing.T) {
 				time.Sleep(50 * time.Millisecond)
 				assert.NoError(t, os.WriteFile(filepath.Join(d.ExperimentPath, deploymentIDFile), []byte("config-2"), 0640))
 			}()
-			assert.NoError(t, d.WaitForExperimentRemoval(context.Background(), time.Minute, 10*time.Millisecond))
+			assert.NoError(t, d.WaitForExperimentRemoval(t.Context(), time.Minute, 10*time.Millisecond))
 			// Don't let the goroutine outlive the subtest (or race t.TempDir cleanup).
 			<-done
 
@@ -1620,7 +1620,7 @@ func TestWaitForExperimentRemoval(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 
 			d := setup(t, "config-1")
-			err := d.WaitForExperimentRemoval(context.Background(), 50*time.Millisecond, 10*time.Millisecond)
+			err := d.WaitForExperimentRemoval(t.Context(), 50*time.Millisecond, 10*time.Millisecond)
 			assert.ErrorContains(t, err, "experiment config-1 still in progress")
 
 		})
