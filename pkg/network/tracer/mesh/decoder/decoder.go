@@ -432,13 +432,28 @@ func (d *Decoder) getOrCreateStreamLocked(ck mesh.ConnKey, hdr mesh.EventHeader)
 // evicted while it stayed open starts desynced rather than with a falsely fresh table.
 func (d *Decoder) initStreamH2Locked(st *streamState) {
 	st.h2 = newH2Stream(d.cfg.MaxStreamBufBytes)
-	st.h2.learnNames = st.key.proxyType == mesh.ProxyTypeZtunnel
+	st.h2.learnNames = learnsNames(st)
 	if st.startDesynced {
 		st.startDesynced = false
 		st.h2.desynced = true
 		d.stats.H2HPACKDesyncs++
 		d.stats.H2StreamsRecreatedDesynced++
 	}
+}
+
+// learnsNames reports whether st's HPACK encoder sends only a fixed HBONE header set, so a
+// strict value shape can name a header (see valueShapeName): every ztunnel stream, and the
+// RX side of an Envoy HBONE connection, whose peer is ztunnel (or another HBONE endpoint).
+// Envoy's own HBONE writes carry headers from mesh config, and its plain HTTP/2 streams
+// carry application headers, so neither learns.
+func learnsNames(st *streamState) bool {
+	switch st.key.proxyType {
+	case mesh.ProxyTypeZtunnel:
+		return true
+	case mesh.ProxyTypeEnvoy:
+		return st.proto == ProtocolHBONE && st.key.dir == mesh.DirectionRX
+	}
+	return false
 }
 
 // evictOldestStreamLocked evicts the least recently active stream (second-chance order):

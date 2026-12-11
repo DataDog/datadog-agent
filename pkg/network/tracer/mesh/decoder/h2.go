@@ -77,8 +77,7 @@ type h2Stream struct {
 	model         desyncModel // inserts seen since the stream desynced
 	peerTableSize uint64      // the peer encoder's dynamic table size, from size updates seen
 	// learnNames lets a desynced stream name an unknown-name entry from its value's shape
-	// (see valueShapeName). Set only for ztunnel HBONE streams, whose CONNECT header set is
-	// fixed; Envoy streams carry arbitrary application headers.
+	// (see valueShapeName). Set only where the encoder's header set is fixed (learnsNames).
 	learnNames bool
 }
 
