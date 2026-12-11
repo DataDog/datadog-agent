@@ -195,10 +195,12 @@ namespace Datadog.CustomActions
                 // - it ensures compliance by always running the self tests (consider a golden image deployment scenario)
                 // - our container images are built with the same configuration
                 // https://docs.openssl.org/master/man5/fips_config
+                // -pedantic enables every run-time check the security policy requires for the Approved mode of
+                // operation (e.g. tls1-prf-ems-check, drbg-no-trunc-md).
                 session.Log("Running openssl fipsinstall");
                 using (Process proc = session.RunCommand(
                            opensslPath,
-                           $"fipsinstall -module \"{fipsProviderPath}\" -out \"{fipsConfPath}\" -self_test_onload"))
+                           $"fipsinstall -pedantic -module \"{fipsProviderPath}\" -out \"{fipsConfPath}\" -self_test_onload"))
                 {
                     if (proc.ExitCode != 0)
                     {
