@@ -79,7 +79,7 @@ func TestBuildDeviceMetadata(t *testing.T) {
 	assert.Equal(t, "ASR9000", device.ProductName)
 	assert.Equal(t, "Sim Part No.", device.Version)
 	assert.Equal(t, "7.3.2", device.OsVersion)
-	assert.Equal(t, "snmp", device.Integration)
+	assert.Equal(t, "gnmi", device.Integration)
 }
 
 func TestBuildDeviceMetadataSelectsComponentByChassisType(t *testing.T) {
@@ -409,19 +409,24 @@ func TestReportMetadataSubmitsEvent(t *testing.T) {
 	var metadata devicemetadata.NetworkDevicesMetadata
 	require.NoError(t, json.Unmarshal(rawEvent, &metadata))
 	assert.Equal(t, "default", metadata.Namespace)
-	assert.Equal(t, "snmp", string(metadata.Integration))
+	assert.Equal(t, "gnmi", string(metadata.Integration))
 	assert.Equal(t, int64(123), metadata.CollectTimestamp)
 	require.Len(t, metadata.Devices, 1)
 	assert.Equal(t, "default:10.0.0.5", metadata.Devices[0].ID)
 	assert.Equal(t, "10.0.0.5", metadata.Devices[0].IPAddress)
 	assert.Equal(t, devicemetadata.DeviceStatusReachable, metadata.Devices[0].Status)
 	assert.Equal(t, "router-1", metadata.Devices[0].Name)
-	assert.Equal(t, "snmp", metadata.Devices[0].Integration)
+	assert.Equal(t, "gnmi", metadata.Devices[0].Integration)
 	require.Len(t, metadata.Interfaces, 1)
 	assert.Equal(t, "default:10.0.0.5", metadata.Interfaces[0].DeviceID)
 	assert.Equal(t, []string{"interface:Ethernet1"}, metadata.Interfaces[0].IDTags)
 	assert.Equal(t, int32(42), metadata.Interfaces[0].Index)
 	assert.Equal(t, "Ethernet1", metadata.Interfaces[0].Name)
+	// The backend keys interfaces by <device_id>:<raw_id_type>-<raw_id> only when
+	// the interface itself carries a raw-ID integration.
+	assert.Equal(t, "gnmi", metadata.Interfaces[0].Integration)
+	assert.Equal(t, "gnmi", metadata.Interfaces[0].RawIDType)
+	assert.Equal(t, "Ethernet1", metadata.Interfaces[0].RawID)
 	assert.Equal(t, "uplink", metadata.Interfaces[0].Description)
 	assert.Equal(t, devicemetadata.AdminStatusUp, metadata.Interfaces[0].AdminStatus)
 	assert.Equal(t, devicemetadata.OperStatusUp, metadata.Interfaces[0].OperStatus)

@@ -42,7 +42,7 @@ func TestBuildTopologyLinks(t *testing.T) {
 	require.Len(t, links, 1)
 	assert.Equal(t, deviceID+":eth0.00:aa:bb:cc:dd:ee", links[0].ID)
 	assert.Equal(t, topologyLinkSourceTypeLLDP, links[0].SourceType)
-	assert.Equal(t, "snmp", links[0].Integration)
+	assert.Equal(t, "gnmi", links[0].Integration)
 	require.NotNil(t, links[0].Remote)
 	assert.Equal(t, "default:10.0.0.9", links[0].Remote.Device.DDID)
 	assert.Equal(t, "remote-switch", links[0].Remote.Device.Name)

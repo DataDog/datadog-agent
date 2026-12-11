@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    The gNMI integration reports devices, interfaces and topology links to
+    Network Device Monitoring as the ``gnmi`` integration instead of ``snmp``.
+    Interface IP addresses, interface metrics and topology links now attach to
+    the interfaces reported by the gNMI integration. Metric names are unchanged.
