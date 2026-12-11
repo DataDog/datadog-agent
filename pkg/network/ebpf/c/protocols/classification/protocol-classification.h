@@ -145,7 +145,8 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
     // Normalize the tuple once for all the map lookups and updates below. The helpers that take an unnormalized tuple
     // would each inline their own copy of normalize_tuple, and this program's size is limited (see classification_progs).
     conn_tuple_t normalized_tup = skb_tup;
-    normalize_tuple(&normalized_tup);
+    // The side that sent this segment, for the TLS alert and ChangeCipherSpec records below
+    const __u8 tls_sender = normalize_tuple(&normalized_tup) ? TLS_CCS_DESTINATION : TLS_CCS_SOURCE;
 
     // Snapshot the stack by value so all reads below share this one lookup. Older verifiers (e.g. 4.14) lose track
     // of a nullable map-value pointer that is held live across helper calls; a copy in our own frame has no such issue.
@@ -185,11 +186,14 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
         // decrypted data in a separate program), so the only thing left to do here is extract ClientHello/ServerHello
         // tags. Let those records through and skip everything else, whatever the application layer: a new connection
         // that reuses a leaked connection_protocol entry's tuple must get its own handshake parsed.
-        // Plaintext alerts are let through too, to record a server rejecting the ClientHello, and so are the segments
-        // of a connection with a ClientHello that continues in a later segment. Encrypted alerts, such as the
-        // close_notify that ends a TLS 1.2 connection, are longer and skipped here.
-        if (!is_tls_record || (tls_hdr.content_type != TLS_HANDSHAKE &&
-                               !(tls_hdr.content_type == TLS_ALERT && tls_hdr.length == TLS_ALERT_LENGTH))) {
+        // Plaintext alerts are let through too, to record a peer rejecting the handshake, and so are ChangeCipherSpec
+        // records, after which a TLS 1.2 peer's alerts are encrypted, and the segments of a connection with a
+        // ClientHello that continues in a later segment. Encrypted alerts, such as the close_notify that ends a TLS 1.2
+        // connection, are longer and skipped here.
+        if (!is_tls_record ||
+            (tls_hdr.content_type != TLS_HANDSHAKE &&
+             !(tls_hdr.content_type == TLS_ALERT && tls_hdr.length == TLS_ALERT_LENGTH) &&
+             !(tls_hdr.content_type == TLS_CHANGE_CIPHER_SPEC && tls_hdr.length == TLS_CHANGE_CIPHER_SPEC_LENGTH))) {
             if (!(stack.flags & FLAG_TLS_HELLO_CONTINUATION)) {
                 return;
             }
@@ -256,10 +260,15 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
             barrier();
             unmark_as_fully_classified(protocol_stack);
         }
-        if (tls_hdr.content_type == TLS_ALERT) {
-            tls_info_t *alert_tags = __get_tls_enhanced_tags(&normalized_tup);
-            if (alert_tags) {
-                parse_tls_alert(skb, classification_ctx->skb_info.data_off + sizeof(tls_record_header_t), classification_ctx->skb_info.data_end, &tls_hdr, alert_tags);
+        if (tls_hdr.content_type == TLS_ALERT || tls_hdr.content_type == TLS_CHANGE_CIPHER_SPEC) {
+            tls_info_wrapper_t *wrapper = __get_tls_enhanced_tags_wrapper(&normalized_tup);
+            if (!wrapper) {
+                return;
+            }
+            if (tls_hdr.content_type == TLS_ALERT) {
+                parse_tls_alert(skb, classification_ctx->skb_info.data_off + sizeof(tls_record_header_t), classification_ctx->skb_info.data_end, &tls_hdr, wrapper, tls_sender);
+            } else {
+                wrapper->cipher_spec_changed |= tls_sender;
             }
             return;
         }

@@ -85,6 +85,7 @@ type EbpfTracerTelemetryData struct {
 	tlsHelloExtensionLimit      *prometheus.Desc
 	tlsHelloMalformed           *prometheus.Desc
 	tlsAlertBeforeServerHello   *prometheus.Desc
+	tlsAlertAfterServerHello    *prometheus.Desc
 	tlsHelloContinued           *prometheus.Desc
 	ongoingConnectPidCleaned    telemetryComponent.Counter
 	PidCollisions               *telemetryComponent.StatCounterWrapper
@@ -116,6 +117,7 @@ var EbpfTracerTelemetry = EbpfTracerTelemetryData{
 	prometheus.NewDesc(connTracerModuleName+"__tls_hello_extension_limit", "Counter measuring the number of TLS hellos with too many extensions before supported_versions, whose versions were not read, or with too many supported versions, whose versions read may be incomplete", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_hello_malformed", "Counter measuring the number of TLS hellos with inconsistent length fields", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_alert_before_server_hello", "Counter measuring the number of fatal TLS alerts seen before a ServerHello, i.e. rejected handshakes", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tls_alert_after_server_hello", "Counter measuring the number of plaintext fatal TLS alerts seen after a ServerHello, such as a rejected client certificate", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_hello_continued", "Counter measuring the number of TLS client hellos whose parse continued in a later segment; the outcome is counted once it ends", nil, nil),
 	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "ongoing_connect_pid_cleaned", []string{}, "Counter measuring the number of tcp_ongoing_connect_pid entries cleaned in userspace"),
 	telemetryComponent.NewStatCounterWrapper(telemetryimpl.GetCompatComponent(), connTracerModuleName, "pid_collisions", []string{}, "Counter measuring number of process collisions"),
@@ -889,6 +891,7 @@ func (t *ebpfTracer) Describe(ch chan<- *prometheus.Desc) {
 	ch <- EbpfTracerTelemetry.tlsHelloExtensionLimit
 	ch <- EbpfTracerTelemetry.tlsHelloMalformed
 	ch <- EbpfTracerTelemetry.tlsAlertBeforeServerHello
+	ch <- EbpfTracerTelemetry.tlsAlertAfterServerHello
 	ch <- EbpfTracerTelemetry.tlsHelloContinued
 	ch <- EbpfTracerTelemetry.tcpFailedConnections
 }
@@ -931,6 +934,7 @@ func (t *ebpfTracer) Collect(ch chan<- prometheus.Metric) {
 		{EbpfTracerTelemetry.tlsHelloExtensionLimit, ebpfTelemetry.Tls_hello_extension_limit},
 		{EbpfTracerTelemetry.tlsHelloMalformed, ebpfTelemetry.Tls_hello_malformed},
 		{EbpfTracerTelemetry.tlsAlertBeforeServerHello, ebpfTelemetry.Tls_alert_before_server_hello},
+		{EbpfTracerTelemetry.tlsAlertAfterServerHello, ebpfTelemetry.Tls_alert_after_server_hello},
 		{EbpfTracerTelemetry.tlsHelloContinued, ebpfTelemetry.Tls_hello_continued},
 	} {
 		ch <- prometheus.MustNewConstMetric(c.desc, prometheus.CounterValue, float64(c.value))

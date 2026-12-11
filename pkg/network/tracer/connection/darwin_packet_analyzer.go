@@ -23,13 +23,18 @@ import (
 )
 
 const (
-	darwinPrefixLimit   = 8192
-	darwinSegmentLimit  = 32
-	tlsHandshakeRecord  = 22
-	tlsClientHello      = 1
-	tlsServerHello      = 2
-	tlsSupportedVersion = 43
-	tlsKeyShare         = 51
+	darwinPrefixLimit         = 8192
+	darwinSegmentLimit        = 32
+	tlsChangeCipherSpecRecord = 20
+	tlsAlertRecord            = 21
+	tlsHandshakeRecord        = 22
+	tlsRecordHeaderLength     = 5
+	tlsAlertLength            = 2
+	tlsAlertLevelFatal        = 2
+	tlsClientHello            = 1
+	tlsServerHello            = 2
+	tlsSupportedVersion       = 43
+	tlsKeyShare               = 51
 )
 
 type darwinPacketAnalysis struct {
@@ -140,11 +145,58 @@ func (a *darwinPacketAnalyzer) remove(cookie uint64) {
 
 func (s *darwinPacketFlowState) classify() {
 	s.classifyCount++
-	for _, prefix := range [][]byte{s.outgoingPrefix.bytes(), s.incomingPrefix.bytes()} {
+	prefixes := [][]byte{s.outgoingPrefix.bytes(), s.incomingPrefix.bytes()}
+	for _, prefix := range prefixes {
 		stack, tags := classifyDarwinPrefix(prefix)
 		s.protocolStack.MergeWith(stack)
 		s.tlsTags.MergeWith(tags)
 	}
+	// The alert walk needs the version the server chose, which is in the other direction's prefix.
+	if s.protocolStack.Encryption != protocols.TLS || s.tlsTags.AlertDescription != 0 {
+		return
+	}
+	for _, prefix := range prefixes {
+		if alert := darwinTLSAlert(prefix, s.tlsTags.ChosenVersion); alert != 0 {
+			s.tlsTags.AlertDescription = alert
+			return
+		}
+	}
+}
+
+// darwinTLSAlert returns the description of the first plaintext fatal alert in the records one side sent, or 0 if
+// there is none. A plaintext alert record holds exactly 2 bytes: TLS 1.2 encrypts alerts after ChangeCipherSpec,
+// making them longer, and TLS 1.3 sends them as application data. The walk stops at the first record that isn't a
+// handshake, alert, or ChangeCipherSpec, such as application data, and at a ChangeCipherSpec unless chosenVersion is
+// TLS 1.3, where it is only for middlebox compatibility (RFC 8446 Appendix D.4) and a fatal alert can follow in
+// plaintext, as after a HelloRetryRequest.
+func darwinTLSAlert(records []byte, chosenVersion uint16) uint8 {
+	for offset := 0; offset+tlsRecordHeaderLength <= len(records); {
+		header := records[offset : offset+tlsRecordHeaderLength]
+		if header[1] != 3 || header[2] > 4 {
+			return 0
+		}
+		body := offset + tlsRecordHeaderLength
+		length := int(binary.BigEndian.Uint16(header[3:5]))
+		if body+length > len(records) {
+			return 0
+		}
+		switch header[0] {
+		case tlsAlertRecord:
+			// close_notify (0) isn't a rejection, and 0 means "no alert" in the tags
+			if length == tlsAlertLength && records[body] == tlsAlertLevelFatal && records[body+1] != 0 {
+				return records[body+1]
+			}
+		case tlsChangeCipherSpecRecord:
+			if chosenVersion != tls.VersionTLS13 {
+				return 0
+			}
+		case tlsHandshakeRecord:
+		default:
+			return 0
+		}
+		offset = body + length
+	}
+	return 0
 }
 
 type darwinPrefixSegment struct {

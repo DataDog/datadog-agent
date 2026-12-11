@@ -18,7 +18,7 @@ const (
 	TagTLSClientVersion = "tls.client_version:"
 	// TagTLSKeyExchangeGroup is the TLS 1.3 key exchange group, as a NamedGroup code point
 	TagTLSKeyExchangeGroup = "tls.key_exchange_group:"
-	// TagTLSAlert is the description code of a fatal alert sent before the ServerHello, i.e. a rejected handshake
+	// TagTLSAlert is the description code of a plaintext fatal alert sent during the handshake, i.e. a rejected handshake
 	TagTLSAlert = "tls.alert:"
 	version30   = "ssl_3.0"
 	version10   = "tls_1.0"
@@ -77,7 +77,7 @@ type Tags struct {
 	OfferedVersions uint8
 	// KeyExchangeGroup is the TLS 1.3 key exchange group the server chose, from the ServerHello key_share extension
 	KeyExchangeGroup uint16
-	// AlertDescription is the description of the first fatal alert sent before a ServerHello, or 0 if none
+	// AlertDescription is the description of the first plaintext fatal alert of the handshake, or 0 if none
 	AlertDescription uint8
 }
 
@@ -166,7 +166,7 @@ func (t *Tags) GetDynamicTags() map[string]struct{} {
 		tags[hexKeyExchangeGroupTag(t.KeyExchangeGroup)] = struct{}{}
 	}
 
-	// Pre-ServerHello alert description as hex string
+	// Handshake alert description as hex string
 	if t.AlertDescription != 0 {
 		tags[hexAlertTag(t.AlertDescription)] = struct{}{}
 	}

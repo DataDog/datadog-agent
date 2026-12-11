@@ -83,6 +83,7 @@ type Telemetry struct {
 	Tls_hello_extension_limit        uint64
 	Tls_hello_malformed              uint64
 	Tls_alert_before_server_hello    uint64
+	Tls_alert_after_server_hello     uint64
 	Tls_hello_continued              uint64
 }
 type PortBinding struct {
@@ -122,10 +123,11 @@ type TLSTags struct {
 	Key_exchange_group uint16
 }
 type TLSTagsWrapper struct {
-	Updated   uint64
-	Random    uint32
-	Info      TLSTags
-	Pad_cgo_0 [4]byte
+	Updated             uint64
+	Client_random       uint32
+	Info                TLSTags
+	Cipher_spec_changed uint8
+	Pad_cgo_0           [3]byte
 }
 type CertItem struct {
 	Timestamp uint64
