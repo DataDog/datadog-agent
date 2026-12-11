@@ -1158,17 +1158,11 @@ func (c *ntmConfig) MergeFleetPolicy(configPath string) error {
 		return err
 	}
 
-	other := newInnerNode(nil)
-	if err = c.readConfigurationContent(other, model.SourceFleetPolicies, content, configPath); err != nil {
+	// Loaded into its layer, so later rebuilds of root such as DirectBulkSet's keep it.
+	if err = c.readConfigurationContent(c.fleetPolicies, model.SourceFleetPolicies, content, configPath); err != nil {
 		return err
 	}
-
-	merged, err := c.root.Merge(other)
-	if err != nil {
-		return err
-	}
-	c.root = merged
-	return nil
+	return c.mergeAllLayers()
 }
 
 // AllSettings returns all settings from the config
