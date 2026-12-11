@@ -11,6 +11,7 @@ import (
 	model "github.com/DataDog/agent-payload/v5/process"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
+	taggerutils "github.com/DataDog/datadog-agent/comp/core/tagger/utils"
 	wmutil "github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/util"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 
@@ -54,6 +55,7 @@ func (h *StatefulSetHandlers) EnrichModel(ctx processors.ProcessorContext, resou
 	}
 
 	m.Tags = append(m.Tags, taggerTags...)
+	m.Tags = taggerutils.AppendUniqueTags(m.Tags, processors.GetAutoscalerTags(h.tagger, r)...)
 	return
 }
 
