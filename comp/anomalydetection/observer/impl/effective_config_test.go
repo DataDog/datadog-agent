@@ -68,6 +68,7 @@ anomaly_detection:
 	require.False(t, eff.UseMetricPipeline)
 	require.Nil(t, eff.MetricPipelineAnomalyCutoff)
 	require.Nil(t, eff.StablePipeline)
+	require.Nil(t, eff.LinearPipeline)
 	require.Equal(t, []string{"Gauge", "Count"}, eff.AllowedMetricTypes)
 	require.Equal(t, DefaultBaselineConfig(), eff.Baseline)
 	require.Equal(t, DefaultLogCountBucketConfig(), eff.LogCountBuckets)
@@ -137,6 +138,7 @@ anomaly_detection:
 		require.Equal(t, &StableScanMWConfig{MinPoints: 30, MaxPoints: 120, MinSegment: 12}, eff.StablePipeline.ScanMW)
 		require.Nil(t, eff.StablePipeline.ScanWelch)
 		require.Nil(t, eff.StablePipeline.BOCPD)
+		require.Equal(t, &LinearPipelineConfig{Enabled: false}, eff.LinearPipeline)
 
 		// Legacy metric detectors are omitted in metric pipeline mode, while log_failure stays.
 		for _, legacy := range []string{"bocpd", "scanmw", "scanwelch", "holt_residual", "tukey_biweight"} {
@@ -174,6 +176,24 @@ anomaly_detection:
 		require.Zero(t, eff.StablePipeline.MinRelativeChange)
 		require.Nil(t, eff.StablePipeline.ScanMW)
 		require.Equal(t, &StableBOCPDConfig{WarmupPoints: 25, MaxRunLength: 25}, eff.StablePipeline.BOCPD)
+		require.Equal(t, &LinearPipelineConfig{Enabled: false}, eff.LinearPipeline)
+	})
+
+	t.Run("explicit linear holt_residual enabled", func(t *testing.T) {
+		settings := ApplyTestbenchDefaults(ComponentSettings{
+			UseMetricPipeline: true,
+			LinearPipeline: &LinearPipelineConfig{
+				Enabled:      true,
+				HoltResidual: &LinearHoltResidualConfig{WarmupPoints: 32, ResidualWindow: 0}, // ResidualWindow normalized to default 60
+			},
+		})
+		require.NoError(t, obs.Reset(settings, DefaultStorageConfig()))
+
+		eff := mustEffectiveConfig(t, obs)
+		require.Equal(t, &LinearPipelineConfig{
+			Enabled:      true,
+			HoltResidual: &LinearHoltResidualConfig{WarmupPoints: 32, ResidualWindow: 60},
+		}, eff.LinearPipeline)
 	})
 }
 
@@ -388,6 +408,37 @@ func TestStablePipelineEffectiveConfigRoundTrip(t *testing.T) {
 			det2, err := newStableDetector(*parsed)
 			require.NoError(t, err)
 			p2, err := newStablePipeline(det2, *parsed)
+			require.NoError(t, err)
+			require.Equal(t, p.effectiveConfig(), p2.effectiveConfig())
+		})
+	}
+}
+
+func TestLinearPipelineEffectiveConfigRoundTrip(t *testing.T) {
+	cases := []struct {
+		name string
+		cfg  LinearPipelineConfig
+	}{
+		{name: "enabled default holt_residual", cfg: LinearPipelineConfig{Enabled: true}},
+		{name: "enabled custom holt_residual", cfg: LinearPipelineConfig{Enabled: true, HoltResidual: &LinearHoltResidualConfig{WarmupPoints: 18, ResidualWindow: 45}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			det, err := newLinearDetector(tc.cfg)
+			require.NoError(t, err)
+			p, err := newLinearPipeline(det, tc.cfg)
+			require.NoError(t, err)
+
+			raw, err := json.Marshal(p.effectiveConfig())
+			require.NoError(t, err)
+
+			parsed, err := ParseLinearPipelineConfigJSON(raw)
+			require.NoError(t, err)
+			require.NotNil(t, parsed)
+
+			det2, err := newLinearDetector(*parsed)
+			require.NoError(t, err)
+			p2, err := newLinearPipeline(det2, *parsed)
 			require.NoError(t, err)
 			require.Equal(t, p.effectiveConfig(), p2.effectiveConfig())
 		})
