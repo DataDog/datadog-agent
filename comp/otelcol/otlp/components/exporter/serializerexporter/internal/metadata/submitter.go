@@ -15,8 +15,10 @@ import (
 	"fmt"
 	"hash/maphash"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +45,8 @@ const (
 	updateCooldown = 30 * time.Minute
 	// maxResponseSize caps the bytes read from a response body.
 	maxResponseSize = 1 << 16
+	// maxRateLimitReset is the longest rate limit reset to wait for instead of backing off.
+	maxRateLimitReset = 5 * time.Minute
 )
 
 // Metadata is the metadata of a metric.
@@ -299,7 +303,13 @@ func (s *Submitter) do(ctx context.Context, client *http.Client, method, endpoin
 	case resp.StatusCode < 300:
 		return resp.StatusCode, respBody, nil
 	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
-		return resp.StatusCode, respBody, fmt.Errorf("%s: %s", resp.Status, respBody)
+		err := fmt.Errorf("%s: %s", resp.Status, respBody)
+		// Wait for the rate limit reset plus up to 1s+10% jitter so collectors do not retry at once.
+		if reset, convErr := strconv.Atoi(resp.Header.Get("X-Ratelimit-Reset")); resp.StatusCode == http.StatusTooManyRequests && convErr == nil && reset >= 0 && reset <= int(maxRateLimitReset/time.Second) {
+			wait := time.Duration(reset) * time.Second
+			err = backoff.RetryAfter(wait+rand.N(time.Second+wait/10), err)
+		}
+		return resp.StatusCode, respBody, err
 	default:
 		return resp.StatusCode, respBody, backoff.Permanent(fmt.Errorf("%s: %s", resp.Status, respBody))
 	}

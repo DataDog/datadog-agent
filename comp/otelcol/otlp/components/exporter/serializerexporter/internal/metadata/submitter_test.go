@@ -476,3 +476,62 @@ func TestSubmitRateLimit(t *testing.T) {
 		<-done
 	})
 }
+
+func TestSubmitWaitsForRateLimitReset(t *testing.T) {
+	tests := []struct {
+		name             string
+		reset            string
+		minWait, maxWait time.Duration
+	}{
+		{"reset", "30", 30 * time.Second, 34 * time.Second},
+		{"invalid", "soon", 0, time.Second},
+		{"huge", "10000000000", 0, time.Second},
+		{"missing", "", 0, time.Second},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s, err := NewSubmitter(componenttest.NewNopTelemetrySettings(), confighttp.NewDefaultClientConfig(), "http://localhost", "api-key", "app-key")
+				require.NoError(t, err)
+				var mu sync.Mutex
+				var puts []time.Time
+				client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					if r.Method == http.MethodGet {
+						return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
+					}
+					mu.Lock()
+					defer mu.Unlock()
+					puts = append(puts, time.Now())
+					if len(puts) > 1 {
+						return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+					}
+					header := http.Header{}
+					if tt.reset != "" {
+						header.Set("X-Ratelimit-Reset", tt.reset)
+					}
+					return &http.Response{StatusCode: http.StatusTooManyRequests, Header: header, Body: http.NoBody}, nil
+				})}
+				ctx, cancel := context.WithCancel(context.Background())
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					s.run(ctx, client)
+				}()
+
+				s.Submit(Metadata{Name: "test.metric", Description: "A metric."})
+				time.Sleep(time.Minute)
+				synctest.Wait()
+
+				mu.Lock()
+				require.Len(t, puts, 2)
+				wait := puts[1].Sub(puts[0])
+				mu.Unlock()
+				assert.GreaterOrEqual(t, wait, tt.minWait)
+				assert.Less(t, wait, tt.maxWait)
+
+				cancel()
+				<-done
+			})
+		})
+	}
+}
