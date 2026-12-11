@@ -267,7 +267,7 @@ When the agent starts sending a new type of data to a new endpoint:
 
 The fakeintake Docker image consumed by e2e tests is pinned, not `:latest`:
 
-- `version/VERSION` holds the pinned tag (e.g. `v1`), embedded by
+- `version/VERSION` holds the pinned tag (a 16-hex-digit hash), embedded by
   `version/version.go` and exposed as `version.Tag` (this package only holds the
   tag — it has no knowledge of overrides).
 - The e2e-framework helper `components/datadog/fakeintake.ImageURL(image)` (used
@@ -275,52 +275,43 @@ The fakeintake Docker image consumed by e2e tests is pinned, not `:latest`:
   parameter (`E2E_FAKEINTAKE_IMAGE_OVERRIDE`) if set, else `<image>:<version.Tag>`.
   It reads the override through the runner parameter store like every other
   `E2E_*` value — never `os.Getenv` directly.
-- **Only server changes rebuild the image.** The image is
-  `go build cmd/server/main.go`, whose in-module deps are `server/`,
-  `aggregator/` and `api/`. So a bump/rebuild/publish is required only for
-  `.go` changes under those (plus `go.mod`/`go.sum`/`Dockerfile`) — see
-  `.fakeintake_server_paths` in `.gitlab-ci.yml` and `_is_server_file()` in
-  `tasks/fakeintake.py`. Changes to `client/`, `cmd/client/` or `docs/` do **not**
-  change the image and need no bump, and neither do non-Go files under the server
-  paths (`BUILD.bazel`, test fixtures).
-- **When you change server-side fakeintake code**, **bump `version/VERSION` in
-  the same PR** — a strictly greater integer than the base branch's value (e.g.
-  `v1` → `v2`). CI (`fakeintake_check_version_bump`, using
-  `dda inv fakeintake.check-version-bump`) enforces this, including in the
-  merge queue, so two PRs bumping to the same value can never collide.
-- **On your PR**, e2e suites don't need the bump to see a server change: CI sets
-  `E2E_FAKEINTAKE_IMAGE_OVERRIDE` to the freshly built `v<sha>` image for server
-  changes (main-targeting pipelines only — see the release-branch bullet below),
+- **VERSION is generated, never edited.** It hashes a reference build of the
+  server binary (`//test/fakeintake/version:reference_server`, identical on
+  every host) and the `Dockerfile`, plus the cgo code the binary lacks:
+  `pkg/zstd/zstd_cgo.go` and the `go.sum` lines of `github.com/DataDog/zstd`,
+  the only module the image links through cgo (see `version/BUILD.bazel`). It
+  changes whenever these inputs do, whatever the change: server code, a linked
+  in-repo package such as `pkg/proto`, a dependency bump, or the Go version. It
+  doesn't cover the base images, resolved by tag, nor code built for arm64
+  only.
+- **Regenerate it with `bazel run //test/fakeintake/version:write_version`**
+  when `bazel test //test/fakeintake/version:write_version_test` reports it
+  stale. CI runs that test with `bazel test //...` on every pipeline,
+  including the merge queue.
+- **On your PR**, regenerating `VERSION` makes CI set
+  `E2E_FAKEINTAKE_IMAGE_OVERRIDE` to the freshly built `v<sha>` image,
   and every suite honors that override globally. A client/CLI change
   runs e2e against the pinned image (no override, no rebuild) so it is still
   exercised.
-- **On merge to main**, `publish_fakeintake_pinned` publishes the image under
-  the tag in `VERSION`. The pinned tag is a release artifact — it is published
-  authoritatively from `main` only, never from feature branches. Other branches
-  keep using their own pinned tag until they rebase onto a main that bumped it —
+- **On merge to main or a release branch**, `publish_fakeintake_pinned`
+  publishes the image under the tag in `VERSION`. The pinned tag is a release
+  artifact — it is published authoritatively from `main` and release branches
+  only, never from feature branches. Other branches
+  keep using their own pinned tag until they rebase onto a main that updated it —
   no branch is affected by a fakeintake change until it explicitly picks up the
-  new pin. On the main pipeline, e2e waits for `publish_fakeintake_pinned` (via
+  new pin. On these pipelines, e2e waits for `publish_fakeintake_pinned` (via
   the optional need in `.needs_fakeintake_publish`) so it never runs against a
   not-yet-published tag.
-- **Release branches never build or publish fakeintake.** The build/publish jobs
-  are skipped on release branches (`7.*.x`) and PRs targeting them
-  (`.except_fakeintake_off_main` in `.gitlab-ci.yml`): a fakeintake change there
-  is ignored — no rebuild, no publish, no e2e override; e2e runs against the
-  branch's pinned image. **`version/VERSION` must never exceed main's** on such
-  branches: the pinned tag is published from main only, so a greater value
-  references an image that will never exist and breaks e2e on the branch.
-  `fakeintake_check_version_bump` enforces this — values already published from
-  main (e.g. carried by a fix backport) are fine.
 - **Known limitation — cross-pipeline publish window.** Because the pinned tag
-  is published only after the bump merges to main, there is a window (the main
+  is published only after the update merges, there is a window (the merge
   pipeline's fakeintake build + publish, up to ~10-20 min) during which the new
-  `vN` does not yet exist. A *different* PR that rebases onto the just-bumped
-  main during this window resolves to `vN` and its e2e will fail to pull the
-  image until the publish completes. This is rare (fakeintake changes are
-  infrequent) and self-healing: re-run the affected e2e once main has finished
-  publishing. Eliminating it entirely would require publishing at the
+  tag does not yet exist. A *different* PR that rebases onto the just-updated
+  branch during this window resolves to that tag and its e2e will fail to pull
+  the image until the publish completes. This is rare (fakeintake changes are
+  infrequent) and self-healing: re-run the affected e2e once that pipeline has
+  finished publishing. Eliminating it entirely would require publishing at the
   merge-queue gate; that trade-off was intentionally declined in favor of a
-  simpler main-only publish.
+  simpler post-merge publish.
 - `:latest` is still published (`publish_fakeintake_latest`) for external/manual
   consumers, but no test references it anymore.
 

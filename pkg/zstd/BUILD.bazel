@@ -38,3 +38,8 @@ dd_agent_go_test(
     race = "off",
     deps = ["@com_github_klauspost_compress//zstd"],
 )
+
+exports_files(
+    ["zstd_cgo.go"],
+    visibility = ["//test/fakeintake/version:__pkg__"],
+)

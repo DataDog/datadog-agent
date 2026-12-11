@@ -3,9 +3,9 @@ docker_build_fakeintake:
   stage: container_build
   rules:
     - !reference [.except_light_pipeline]
-    - !reference [.except_fakeintake_off_main]
     - !reference [.on_fakeintake_changes]
     - !reference [.on_fakeintake_changes_on_main]
+    - !reference [.on_fakeintake_changes_on_release_branch]
   needs: []
   image: 486234852809.dkr.ecr.us-east-1.amazonaws.com/docker:20.10-py3
   tags: ["arch:amd64", "specific:true"]
