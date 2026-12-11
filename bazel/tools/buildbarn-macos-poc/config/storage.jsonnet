@@ -38,11 +38,14 @@ local localBlockStore(subdir, klmBytes, blocksBytes, newBlocks, hierarchical) = 
   },
 };
 
+local upstreamHost = std.split(upstreamFrontend, ':')[0];
+
 local upstreamGrpc = {
   grpc: {
     client: {
       address: upstreamFrontend,
-      tls: {},
+      // Explicit serverName ensures advancedtls sends SNI so Datadog ingress serves *.us1.ddbuild.io.
+      tls: { serverName: upstreamHost },
       addMetadataJmespathExpression: {
         expression: '{"authorization": [files.authorization]}',
         files: [{
