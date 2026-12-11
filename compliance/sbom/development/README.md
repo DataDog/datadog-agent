@@ -34,7 +34,7 @@ In a few weeks, we might turn them into distinct CI jobs that provide reporting 
 To run them all:
 
 ```bash
-bazel test //compliance/sbom/development/...
+bazel test //compliance/sbom/development:all
 ```
 
 Tests for other OSes are skipped. The report is in

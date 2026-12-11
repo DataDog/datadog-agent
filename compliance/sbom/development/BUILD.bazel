@@ -3,9 +3,11 @@ load(":sbom_check.bzl", "sbom_coverage_test")
 
 # Coverage tests for product SBOMs. They are manual because each one runs over
 # a whole product build graph. `bazel test //compliance/sbom/development:all`
-# runs them all.
+# runs them all. The suite is manual too: otherwise `bazel test //...` expands
+# it and runs the coverage tests.
 test_suite(
     name = "all",
+    tags = ["manual"],
     tests = [
         ":linux_agent_sbom_test",
         ":macos_agent_sbom_test",
