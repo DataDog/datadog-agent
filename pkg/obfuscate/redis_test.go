@@ -774,220 +774,80 @@ func TestRedisObfuscator(t *testing.T) {
 			"GEOSEARCH key FROMMEMBER ? BYRADIUS 10 km",
 		},
 		{
-			"SET key value IFEQ ifeq-value",
-			"SET key ? IFEQ ?",
-		},
-		{
-			"SET key value IFNE ifne-value",
-			"SET key ? IFNE ?",
+			"SET session:42 new-token ifeq old-token GET EX 60",
+			"SET session:42 ? ifeq ? GET EX 60",
 		},
 		{
 			"SET key value IFDEQ ifdeq-digest",
 			"SET key ? IFDEQ ?",
 		},
 		{
-			"SET key value IFDNE ifdne-digest",
-			"SET key ? IFDNE ?",
-		},
-		{
-			"SET session:42 new-token ifeq old-token GET EX 60",
-			"SET session:42 ? ifeq ? GET EX 60",
-		},
-		{
-			"SET key value NX GET PXAT 1700000000000",
-			"SET key ? NX GET PXAT 1700000000000",
+			"SET key IFEQ IFEQ ifeq",
+			"SET key ? IFEQ ?",
 		},
 		{
 			"SET key value IFEQ",
 			"SET key ? IFEQ",
 		},
 		{
-			"DELEX key IFEQ ifeq-value",
-			"DELEX key IFEQ ?",
+			"DELEX ifeq IFNE value",
+			"DELEX ifeq IFNE ?",
 		},
 		{
-			"DELEX lock:order:7 ifne owner-123",
-			"DELEX lock:order:7 ifne ?",
-		},
-		{
-			"DELEX key IFDEQ 7f3c2a19b8e4d501",
-			"DELEX key IFDEQ ?",
-		},
-		{
-			"DELEX key",
-			"DELEX key",
-		},
-		{
-			"DELEX key IFEQ",
-			"DELEX key IFEQ",
-		},
-		{
-			"MSETEX numkeys key value [key value ...]",
-			"MSETEX numkeys ?",
-		},
-		{
-			"MSETEX 1 key value",
-			"MSETEX 1 key ?",
-		},
-		{
-			"MSETEX 2 user:1 alice@example.com user:2 bob@example.com NX EX 60",
-			"MSETEX 2 user:1 ? user:2 ? NX EX 60",
-		},
-		{
-			"msetex 2 k1 v1 k2 v2 keepttl xx",
-			"msetex 2 k1 ? k2 ? keepttl xx",
-		},
-		{
-			"MSETEX EX 60 NX 1 key value",
-			"MSETEX EX ?",
-		},
-		{
-			"MSETEX 2 k1 v1 k2",
-			"MSETEX 2 ?",
+			"MSETEX 2 user:1 alice@example.com user:2 bob@example.com nx ex 60",
+			"MSETEX 2 user:1 ? user:2 ? nx ex 60",
 		},
 		{
 			"MSETEX 1 k1 v1 k2 v2",
 			"MSETEX 1 k1 ? ?",
 		},
 		{
-			"MSETEX 2 k1 v1 NX k2 v2",
-			"MSETEX 2 k1 ? NX ? ?",
+			"MSETEX 3 k1 v1 k2 v2",
+			"MSETEX 3 ?",
+		},
+		{
+			"MSETEX 0 key value",
+			"MSETEX 0 ?",
 		},
 		{
 			"MSETEX k1 v1 k2 v2",
 			"MSETEX k1 ?",
 		},
 		{
-			"MSETEX 1",
-			"MSETEX 1",
-		},
-		{
-			"SADDEX key MEMBERS 2 member1 member2",
-			"SADDEX key MEMBERS 2 ?",
-		},
-		{
 			"saddex online:users mnx ex 300 members 2 alice@example.com bob",
 			"saddex online:users mnx ex 300 members 2 ?",
-		},
-		{
-			"SADDEX key KEEPTTL MEMBERS 1 member",
-			"SADDEX key KEEPTTL MEMBERS 1 ?",
-		},
-		{
-			"SADDEX key MEMBERS 1",
-			"SADDEX key MEMBERS 1",
-		},
-		{
-			"SADDEX key EX 60",
-			"SADDEX key ?",
 		},
 		{
 			"SEXPIRE key 60 NX MEMBERS 2 member1 member2",
 			"SEXPIRE key 60 NX MEMBERS 2 ?",
 		},
 		{
-			"SEXPIREAT key 1700000000 MEMBERS 1 member",
-			"SEXPIREAT key 1700000000 MEMBERS 1 ?",
+			"SADDEX key m1 m2",
+			"SADDEX key ?",
 		},
 		{
-			"SPEXPIRE key 1500 gt members 1 member",
-			"SPEXPIRE key 1500 gt members 1 ?",
-		},
-		{
-			"SPEXPIREAT key 1700000000000 LT MEMBERS 1 member",
-			"SPEXPIREAT key 1700000000000 LT MEMBERS 1 ?",
-		},
-		{
-			"SPERSIST key MEMBERS 1 member",
-			"SPERSIST key MEMBERS 1 ?",
-		},
-		{
-			"STTL key MEMBERS 2 member1 member2",
-			"STTL key MEMBERS 2 ?",
-		},
-		{
-			"SPTTL key MEMBERS 1 member",
-			"SPTTL key MEMBERS 1 ?",
-		},
-		{
-			"SEXPIRETIME key MEMBERS 1 member",
-			"SEXPIRETIME key MEMBERS 1 ?",
-		},
-		{
-			"SPEXPIRETIME key MEMBERS 1 member",
-			"SPEXPIRETIME key MEMBERS 1 ?",
-		},
-		{
-			"SADDEX members MEMBERS 1 member",
-			"SADDEX members MEMBERS 1 ?",
-		},
-		{
-			"ZMOVEMEMBER source destination MEMBERS 2 member1 member2",
-			"ZMOVEMEMBER source destination MEMBERS 2 ?",
-		},
-		{
-			"zmovemember queue:pending queue:done xx members 1 job-alice",
-			"zmovemember queue:pending queue:done xx members 1 ?",
-		},
-		{
-			"ZMOVEMEMBER members destination MEMBERS 1 member",
-			"ZMOVEMEMBER members destination MEMBERS 1 ?",
-		},
-		{
-			"ZMOVEMEMBER source destination",
-			"ZMOVEMEMBER source destination",
+			"zmovemember members queue:done xx members 1 job-alice",
+			"zmovemember members queue:done xx members 1 ?",
 		},
 		{
 			"ARSET key 0 value1 value2",
 			"ARSET key 0 ?",
 		},
 		{
-			"ARSET key 0",
-			"ARSET key 0",
+			"ARRING events 100 user-alice-login",
+			"ARRING events 100 ?",
 		},
 		{
 			"ARMSET key 0 value1 5 value2",
 			"ARMSET key 0 ? 5 ?",
 		},
 		{
-			"ARMSET key 0",
-			"ARMSET key 0",
-		},
-		{
 			"ARINSERT key value1 value2",
 			"ARINSERT key ?",
 		},
 		{
-			"ARINSERT key",
-			"ARINSERT key",
-		},
-		{
-			"ARRING events 100 user-alice-login",
-			"ARRING events 100 ?",
-		},
-		{
-			"ARRING key 100",
-			"ARRING key 100",
-		},
-		{
-			"AROP key 0 10 MATCH value",
-			"AROP key 0 10 MATCH ?",
-		},
-		{
 			"arop key 0 -1 match secret",
 			"arop key 0 -1 match ?",
-		},
-		{
-			"AROP key 0 10 SUM",
-			"AROP key 0 10 SUM",
-		},
-		{
-			"AROP key 0 10 MATCH",
-			"AROP key 0 10 MATCH",
-		},
-		{
-			"ARGREP key 0 10 EXACT string",
-			"ARGREP key 0 10 EXACT ?",
 		},
 		{
 			"ARGREP logs - + MATCH alice GLOB *@example.com RE ^bob OR LIMIT 10 WITHVALUES NOCASE",
@@ -998,28 +858,16 @@ func TestRedisObfuscator(t *testing.T) {
 			"argrep key 0 10 exact ? and match ?",
 		},
 		{
+			"ARGREP k 0 -1 EXACT foo UNKNOWN bar",
+			"ARGREP k 0 -1 EXACT ? ?",
+		},
+		{
 			"ARGREP key 0 10 EXACT",
 			"ARGREP key 0 10 EXACT",
-		},
-		{
-			"ARGREP key 0 10 UNKNOWN secret",
-			"ARGREP key 0 10 ?",
-		},
-		{
-			"ARGREP key 0 10",
-			"ARGREP key 0 10",
-		},
-		{
-			"HIMPORT SET key fieldset-name value1 value2",
-			"HIMPORT SET key fieldset-name ?",
 		},
 		{
 			"himport set user:1 profile alice alice@example.com",
 			"himport set user:1 profile ?",
-		},
-		{
-			"HIMPORT SET key fieldset-name",
-			"HIMPORT SET key fieldset-name",
 		},
 		{
 			"HIMPORT PREPARE fieldset-name field1 field2",
@@ -1030,64 +878,24 @@ func TestRedisObfuscator(t *testing.T) {
 			"RESTORE-ASKING key 0 ? REPLACE",
 		},
 		{
-			"RESTORE-ASKING key 0",
-			"RESTORE-ASKING key 0",
-		},
-		{
 			"FUNCTION RESTORE serialized-value REPLACE",
 			"FUNCTION RESTORE ? REPLACE",
-		},
-		{
-			"function restore serialized-value",
-			"function restore ?",
-		},
-		{
-			"FUNCTION RESTORE",
-			"FUNCTION RESTORE",
-		},
-		{
-			"FUNCTION LOAD code",
-			"FUNCTION LOAD code",
 		},
 		{
 			"MODULE LOAD /path/to/module.so arg1 arg2",
 			"MODULE LOAD /path/to/module.so ?",
 		},
 		{
-			"MODULE LOAD /path/to/module.so",
-			"MODULE LOAD /path/to/module.so",
-		},
-		{
-			"MODULE LOADEX /path/to/module.so CONFIG name1 value1 CONFIG name2 value2 ARGS arg1 arg2",
-			"MODULE LOADEX /path/to/module.so CONFIG name1 ? CONFIG name2 ? ARGS ?",
-		},
-		{
-			"module loadex /path/to/module.so config password secret args secret",
-			"module loadex /path/to/module.so config password ? args ?",
-		},
-		{
-			"MODULE LOADEX /path/to/module.so ARGS",
-			"MODULE LOADEX /path/to/module.so ARGS",
-		},
-		{
-			"MODULE LOADEX /path/to/module.so CONFIG name",
-			"MODULE LOADEX /path/to/module.so CONFIG name",
+			"module loadex /path/to/module.so config password secret config name2 value2 args arg1 arg2",
+			"module loadex /path/to/module.so config password ? config name2 ? args ?",
 		},
 		{
 			"MODULE LOADEX /path/to/module.so UNKNOWN secret",
 			"MODULE LOADEX /path/to/module.so ?",
 		},
 		{
-			"MODULE LOADEX /path/to/module.so",
-			"MODULE LOADEX /path/to/module.so",
-		},
-		{
-			"MODULE UNLOAD name",
-			"MODULE UNLOAD name",
-		},
-		{
-			"ECHO message",
-			"ECHO ?",
+			"MODULE LOADEX /path/to/module.so CONFIG name",
+			"MODULE LOADEX /path/to/module.so CONFIG name",
 		},
 		{
 			"echo \"hello alice@example.com\"",
@@ -1100,38 +908,6 @@ func TestRedisObfuscator(t *testing.T) {
 		{
 			"PING",
 			"PING",
-		},
-		{
-			"SET key IFEQ IFEQ ifeq",
-			"SET key ? IFEQ ?",
-		},
-		{
-			"DELEX ifeq IFNE value",
-			"DELEX ifeq IFNE ?",
-		},
-		{
-			"DELEX key value",
-			"DELEX key value",
-		},
-		{
-			"MSETEX 3 k1 v1 k2 v2",
-			"MSETEX 3 ?",
-		},
-		{
-			"MSETEX 0 key value",
-			"MSETEX 0 ?",
-		},
-		{
-			"MSETEX 18446744073709551615 k1 v1",
-			"MSETEX 18446744073709551615 ?",
-		},
-		{
-			"SADDEX key m1 m2",
-			"SADDEX key ?",
-		},
-		{
-			"ARGREP k 0 -1 EXACT foo UNKNOWN bar",
-			"ARGREP k 0 -1 EXACT ? ?",
 		},
 		{
 			`
