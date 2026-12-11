@@ -67,7 +67,7 @@ const dddevOrchestratorSecret = "staging-lite-dddev"
 // agentClusterName is the cluster name the environment's Agent reports, which tags everything it sends
 // with kube_cluster_name. It derives from the full stack name, which carries the owner, so that two
 // people's environments of the same name don't mix their data in dddev. Its prefix routes the staging-lite environments' logs to their own dddev log index, whose
-// filter `dda inv staging-lite.up --dddev` sets up (tasks/libs/staging_lite_dddev.py).
+// filter `up --dddev` sets up (ensureLogIndex).
 func agentClusterName(sandbox string) string {
 	// Lowercase letters, digits, '-' and '.' only, as the Agent requires.
 	name := strings.Map(func(r rune) rune {
@@ -79,7 +79,7 @@ func agentClusterName(sandbox string) string {
 		default:
 			return '-'
 		}
-	}, "staging-lite-"+sandbox)
+	}, clusterNamePrefix+sandbox)
 	// The Agent rejects names over 40 characters. A hash of the full name keeps two long names
 	// with the same prefix from sharing a cluster name, and their dddev data.
 	if len(name) > 40 {
@@ -88,6 +88,9 @@ func agentClusterName(sandbox string) string {
 	}
 	return strings.TrimRight(name, "-.")
 }
+
+// clusterNamePrefix starts the cluster name of every staging-lite environment's Agent.
+const clusterNamePrefix = "staging-lite-"
 
 // ensureDDDevOrchestratorSecret creates or updates the Secret that sends the Kubernetes resources to
 // dddev's orchestrator intake, as an additional endpoint of the Agent and the Cluster Agent, and

@@ -14,17 +14,12 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 )
 
 // dddevKeyParameter is the SSM parameter of the agent-sandbox account that holds the dddev API key
 // shared by every staging-lite environment: no file holds it, and nothing creates or deletes it.
 const dddevKeyParameter = "/datadog-agent-sandbox/staging-lite/dd-api-key-dddev"
-
-// dddevAWSProfile is the framework's profile for the agent-sandbox account, which Pulumi uses too,
-// unless AWS_PROFILE or AWS keys say otherwise (see Profile in resources/aws/environment.go).
-const dddevAWSProfile = "exec-sso-agent-sandbox-account-admin-8h"
 
 // dddevMarker is the file `dda inv staging-lite.up --dddev` creates to make the environment forward to dddev.
 func (c commonFlags) dddevMarker() string { return filepath.Join(c.stateDir, c.name+".dddev") }
@@ -56,13 +51,9 @@ func loadDDDevKey() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	var opts []func(*awsconfig.LoadOptions) error
-	if os.Getenv("AWS_PROFILE") == "" && os.Getenv("AWS_ACCESS_KEY_ID") == "" {
-		opts = append(opts, awsconfig.WithSharedConfigProfile(dddevAWSProfile))
-	}
-	cfg, err := awsconfig.LoadDefaultConfig(ctx, append(opts, awsconfig.WithRegion("us-east-1"))...)
+	cfg, err := awsConfig(ctx, agentSandboxProfile)
 	if err != nil {
-		return fmt.Errorf("loading the agent-sandbox AWS credentials to read the dddev API key: %w", err)
+		return err
 	}
 	out, err := ssm.NewFromConfig(cfg).GetParameter(ctx, &ssm.GetParameterInput{Name: aws.String(dddevKeyParameter), WithDecryption: aws.Bool(true)})
 	if err != nil {

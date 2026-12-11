@@ -229,7 +229,8 @@ and the standalone driver — keep them in sync.
 Reference consumer: `cmd/ai-sandbox/main.go` (provisions a host, runs an AI agent on it,
 retrieves a directory), wrapped by the `dda inv ai-sandbox.run` invoke task.
 
-`cmd/staging-lite` (wrapped by `dda inv staging-lite.*`) shows the warm-environment variant:
+`cmd/staging-lite` (run with `bazel run //test/e2e-framework/cmd/staging-lite -- <command>`, no dda
+needed) shows the warm-environment variant:
 `up` provisions once and saves the outputs as a `StaticStackProvisioner` file, and later commands
 reload the environment from it without running Pulumi. `kindvm.RunWithEnv` also exports its VM
 when the environment implements `RemoteHostOutput()`.
