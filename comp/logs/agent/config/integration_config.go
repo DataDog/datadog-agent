@@ -222,11 +222,12 @@ type SourceAdaptiveSamplingOptions struct {
 	// Exclude prevents adaptive sampling from applying to logs matching any rule when set.
 	Exclude []*AdaptiveSamplingRule `mapstructure:"exclude" json:"exclude" yaml:"exclude"`
 
-	// SmartSeverityProfiles overrides smart severity profile behavior for this source when set.
+	// SmartSeverityProfiles overrides smart severity profile behavior when the tailer starts; active tailers do not reload it on source replacement.
 	SmartSeverityProfiles *SourceSmartSeverityProfilesOptions `mapstructure:"smart_severity_profiles" json:"smart_severity_profiles" yaml:"smart_severity_profiles"`
 }
 
 // SourceSmartSeverityProfilesOptions defines per-source overrides for smart severity profiles; requires logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled to be true globally.
+// Applied when the tailer starts; not re-evaluated if an active file tailer switches sources via ReplaceSource.
 type SourceSmartSeverityProfilesOptions struct {
 	// Enabled opts out when false; setting true is ignored when logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled is false globally.
 	Enabled *bool `mapstructure:"enabled" json:"enabled" yaml:"enabled"`
