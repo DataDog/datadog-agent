@@ -17,6 +17,7 @@ import (
 	taggercommon "github.com/DataDog/datadog-agent/comp/core/tagger/common"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
+	taggerutils "github.com/DataDog/datadog-agent/comp/core/tagger/utils"
 	wmutil "github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/util"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
@@ -69,7 +70,7 @@ func (h *ModelHandlers[P, M]) ExtractResource(ctx processors.ProcessorContext, r
 	return h.spec.Extract(ctx, resource.(P))
 }
 
-// EnrichModel adds the tagger tags of the resource to its model.
+// EnrichModel adds the resource's tagger tags and any derived tags to its model.
 func (h *ModelHandlers[P, M]) EnrichModel(ctx processors.ProcessorContext, resource, resourceModel interface{}) (skip bool) {
 	r := resource.(P)
 	entity := taggercommon.BuildTaggerEntityID(wmutil.KubernetesObjectEntityID(ctx.GetCollectorGroup(), ctx.GetKind(),
@@ -82,6 +83,7 @@ func (h *ModelHandlers[P, M]) EnrichModel(ctx processors.ProcessorContext, resou
 
 	tags := h.spec.Tags(resourceModel.(M))
 	*tags = append(*tags, taggerTags...)
+	*tags = taggerutils.AppendUniqueTags(*tags, processors.GetAutoscalerTags(h.tagger, r)...)
 	return
 }
 

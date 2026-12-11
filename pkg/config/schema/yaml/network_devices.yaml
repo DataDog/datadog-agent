@@ -534,11 +534,6 @@ properties:
         type: integer
         default: 3600
         comment: Sweep interval used when a range does not set one.
-      default_namespace:
-        node_type: setting
-        type: string
-        default: default
-        comment: Namespace used when a range does not set one.
   snmp_traps:
     node_type: section
     type: object

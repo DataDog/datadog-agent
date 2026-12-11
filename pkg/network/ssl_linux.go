@@ -20,6 +20,16 @@ func (ci *CertInfo) FromCertItem(certItem *netebpf.CertItem) {
 	ci.Domain = string(certItem.Domain.Data[:certItem.Domain.Len])
 
 	ci.Validity.FromCertValidity(&certItem.Validity)
+	ci.Algorithms = fromCertAlgs(&certItem.Algs)
+	ci.CAAlgorithms = fromCertAlgs(&certItem.Ca_algs)
+}
+
+func oidBytes(oid *netebpf.CertOID) []byte {
+	return oid.Data[:min(int(oid.Len), len(oid.Data))]
+}
+
+func fromCertAlgs(algs *netebpf.CertAlgs) CertAlgorithms {
+	return certAlgorithmsFromOIDs(oidBytes(&algs.Key_algorithm), oidBytes(&algs.Key_params), oidBytes(&algs.Signature_algorithm), algs.Key_bits)
 }
 
 const derDateFormat = "060102150405"

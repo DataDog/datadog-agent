@@ -36,7 +36,7 @@ type ProcessNodeParent interface {
 	GetChildren() *[]*ProcessNode
 	GetSiblings() *[]*ProcessNode
 	AppendChild(node *ProcessNode)
-	AppendImageTagID(imageTagID uint64, timestamp time.Time)
+	AppendImageTagID(imageTagID uint64, timestamp time.Time) int64
 }
 
 // ProcessInfo is a slim, profile-local subset of model.Process.
@@ -384,7 +384,7 @@ func (pn *ProcessNode) InsertSyscalls(e *model.Event, imageTagID uint64, syscall
 	for _, newSyscall := range e.Syscalls.Syscalls {
 		syscallID := int(newSyscall)
 		if existingSyscall, ok := pn.Syscalls[syscallID]; ok {
-			existingSyscall.AppendImageTagID(imageTagID, e.ResolveEventTime())
+			stats.SizeBytes += existingSyscall.AppendImageTagID(imageTagID, e.ResolveEventTime())
 			if !dryRun {
 				nodes = append(nodes, &existingSyscall.NodeBase)
 			}
@@ -499,7 +499,7 @@ func (pn *ProcessNode) InsertDNSEvent(evt *model.Event, imageTagID uint64, gener
 		// update matched rules
 		dnsNode.MatchedRules = model.AppendMatchedRule(dnsNode.MatchedRules, evt.Rules)
 
-		dnsNode.AppendImageTagID(imageTagID, evt.ResolveEventTime())
+		stats.SizeBytes += dnsNode.AppendImageTagID(imageTagID, evt.ResolveEventTime())
 
 		// look for the DNS request type
 		for i := range dnsNode.Requests {
@@ -537,7 +537,7 @@ func (pn *ProcessNode) InsertIMDSEvent(evt *model.Event, imageTagID uint64, gene
 	imdsNode, ok := pn.IMDSEvents[key]
 	if ok {
 		imdsNode.MatchedRules = model.AppendMatchedRule(imdsNode.MatchedRules, evt.Rules)
-		imdsNode.AppendImageTagID(imageTagID, evt.ResolveEventTime())
+		stats.SizeBytes += imdsNode.AppendImageTagID(imageTagID, evt.ResolveEventTime())
 		return false
 	}
 
@@ -665,7 +665,7 @@ nextCapability:
 				existingCapabilityNode.Capable == capable &&
 				existingCapabilityNode.AttemptedHostUserNS == attemptedHostUserNS &&
 				existingCapabilityNode.CapableHostUserNS == capableHostUserNS {
-				existingCapabilityNode.AppendImageTagID(imageTagID, evt.ResolveEventTime())
+				stats.SizeBytes += existingCapabilityNode.AppendImageTagID(imageTagID, evt.ResolveEventTime())
 				if !dryRun {
 					nodes = append(nodes, &existingCapabilityNode.NodeBase)
 				}
@@ -688,16 +688,17 @@ nextCapability:
 	return hasNewCapabilitiesUsage, nodes
 }
 
-func (pn *ProcessNode) applyImageTagOnLineageIfNeeded(imageTagID uint64) {
+func (pn *ProcessNode) applyImageTagOnLineageIfNeeded(imageTagID uint64) int64 {
 	if pn.HasImageTag(imageTagID) {
-		return
+		return 0
 	}
-	pn.AppendImageTagID(imageTagID, pn.Process.ExecTime)
+	delta := pn.AppendImageTagID(imageTagID, pn.Process.ExecTime)
 	parent := pn.GetParent()
 	for parent != nil {
-		parent.AppendImageTagID(imageTagID, pn.Process.ExecTime)
+		delta += parent.AppendImageTagID(imageTagID, pn.Process.ExecTime)
 		parent = parent.GetParent()
 	}
+	return delta
 }
 
 // TagAllNodes tags this process, its files/dns/socks and childrens with the given image tag

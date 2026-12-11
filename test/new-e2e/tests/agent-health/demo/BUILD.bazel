@@ -1,0 +1,23 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "demo",
+    srcs = [
+        "demo.go",
+        "scenario.go",
+    ],
+    embedsrcs = [
+        "fixtures/30_seconds_healthplatform_forwarder.yaml",
+        "fixtures/invalid_agent_config.yaml",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/test/new-e2e/tests/agent-health/demo",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//test/e2e-framework/components/datadog/agentparams",
+        "//test/e2e-framework/registry",
+        "//test/e2e-framework/scenarios/aws/ec2",
+        "//test/new-e2e/tests/agent-health",
+        "@com_github_pulumi_pulumi_sdk_v3//go/pulumi",
+        "@com_github_pulumi_pulumi_sdk_v3//go/pulumi/config",
+    ],
+)

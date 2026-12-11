@@ -1,0 +1,12 @@
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+
+# Runs the X.509 DER parser used by the TLS cert uprobes as plain C, against the fixtures here.
+cc_test(
+    name = "parser_test",
+    size = "small",
+    srcs = ["parser-test.c"],
+    args = [package_name()],
+    data = glob(["*.der"]),
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["//pkg/network/ebpf/c:ebpf_c_network"],
+)

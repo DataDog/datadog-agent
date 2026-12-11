@@ -1182,6 +1182,52 @@ func TestEtcdProxies(t *testing.T) {
 	}
 }
 
+// kubeadm names a static pod manifest after its component, and OpenShift after
+// its pod, with a -pod suffix. The node reports the manifests either way.
+func TestStaticPodManifests(t *testing.T) {
+	components := []string{"kube-apiserver", "kube-controller-manager", "kube-scheduler", "etcd"}
+	tests := []struct {
+		name     string
+		suffixes []string // of the manifest files on the node
+		want     string   // suffix of the reported manifests, "" for nil manifests
+	}{
+		{"kubeadm", []string{".yaml"}, ".yaml"},
+		{"openshift", []string{"-pod.yaml"}, "-pod.yaml"},
+		{"both", []string{".yaml", "-pod.yaml"}, ".yaml"},
+		{"none", nil, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			for _, c := range components {
+				for _, suffix := range tt.suffixes {
+					f := &mockFile{name: "/etc/kubernetes/manifests/" + c + suffix, mode: 0600, content: `{"apiVersion":"v1","kind":"Pod"}`}
+					f.create(t, tmpDir)
+				}
+			}
+			conf := loadTestConfiguration(t, tmpDir, "")
+			assert.Empty(t, conf.Errors)
+			manifests := []*K8sConfigFileMeta{
+				conf.Manifests.KubeApiserver,
+				conf.Manifests.KubeControllerManager,
+				conf.Manifests.KubeScheduler,
+				conf.Manifests.Etcd,
+			}
+			for i, c := range components {
+				if tt.want == "" {
+					assert.Nil(t, manifests[i], c)
+					continue
+				}
+				if assert.NotNil(t, manifests[i], c) {
+					assert.Equal(t, "/etc/kubernetes/manifests/"+c+tt.want, manifests[i].Path)
+					assert.Equal(t, uint32(0600), manifests[i].Mode)
+					assert.Equal(t, map[string]interface{}{"apiVersion": "v1", "kind": "Pod"}, manifests[i].Content)
+				}
+			}
+		})
+	}
+}
+
 // Kubernetes components read a flag spelled with underscores as the same flag
 // spelled with dashes. Each value below differs from the legacy default.
 func TestKubeletFlagsWithUnderscores(t *testing.T) {

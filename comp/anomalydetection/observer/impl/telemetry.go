@@ -23,7 +23,7 @@ const (
 	telemetryLogPatternExtractorPatternCount = "observer.log_pattern_extractor.pattern_count" // Current number of active log patterns.
 	telemetryLogMetricsExtractorPatternCount = "observer.log_metrics_extractor.pattern_count" // Current number of active log metrics patterns.
 	telemetryLogsAcceptedBytes               = "observer.logs.accepted_bytes"                 // Total bytes accepted into observer log ingestion.
-	telemetryFilteredLogs                    = "observer.logs.filtered"                       // Number of logs filtered out by processing rules before/during admission.
+	telemetryFilteredLogs                    = "observer.logs.filtered"                       // Number of logs filtered out by service filter or processing rules before/during admission.
 	telemetryFilteredMetrics                 = "observer.metrics.filtered"                    // Number of metrics filtered out before enqueue/ingest.
 	telemetrySeriesCount                     = "observer.series.count"                        // Number of active non-telemetry observer series.
 	telemetrySeriesFresh                     = "observer.series.fresh"                        // Number of non-telemetry observer series with a bucket newly visible since the previous sampled advance.
@@ -190,7 +190,7 @@ func newObserverTelemetry(telemetryComp telemetry.Component) *observerTelemetry 
 			"observer",
 			telemetryFilteredLogs,
 			nil,
-			"Logs filtered out by processing rules before or during observer admission",
+			"Logs filtered out by service filter or processing rules before or during observer admission",
 		),
 		filteredMetrics: telemetryComp.NewCounter(
 			"observer",

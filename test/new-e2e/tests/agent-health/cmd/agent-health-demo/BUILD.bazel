@@ -15,7 +15,7 @@ go_library(
         "//test/e2e-framework/testing/runner",
         "//test/e2e-framework/testing/runner/parameters",
         "//test/e2e-framework/testing/utils/infra",
-        "//test/new-e2e/tests/agent-health",
+        "//test/new-e2e/tests/agent-health/demo",
         "@com_github_pulumi_pulumi_sdk_v3//go/auto",
         "@com_github_spf13_cobra//:cobra",
     ],
