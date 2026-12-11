@@ -2123,7 +2123,6 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/test/new-e2e/tests/process": ["grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/new-e2e/tests/ssi": ["grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/new-e2e/tests/ssi-gradual-rollout": ["grpcnotrace"],
-    "github.com/DataDog/datadog-agent/test/new-e2e/tests/ssi/kindprovisioner": ["grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/new-e2e/tests/usm": ["grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows": ["datadog.no_waf", "grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common": ["grpcnotrace", "test"],

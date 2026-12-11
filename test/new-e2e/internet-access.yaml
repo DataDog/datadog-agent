@@ -220,8 +220,12 @@ entries:
   function: TestSBOMKindSuite
   status: debt
   reason: Pulls public Kubernetes component or workload images, including the Operator/CSI subcharts; mirror the images internally before removing this exception.
-- file: test/new-e2e/tests/ssi/kindprovisioner/provisioner.go
-  function: AWSProvisioner
+- file: test/new-e2e/tests/ssi/provisioner.go
+  function: kindProvisioner
+  status: debt
+  reason: Pulls public Operator/CSI, injector-dev, and SSI workload images, including the gradual-rollout mock registry; mirror the images internally before removing this exception.
+- file: test/new-e2e/tests/ssi-gradual-rollout/ssi_gradual_rollout_test.go
+  function: kindProvisioner
   status: debt
   reason: Pulls public Operator/CSI, injector-dev, and SSI workload images, including the gradual-rollout mock registry; mirror the images internally before removing this exception.
 - file: test/new-e2e/examples/kind_test.go

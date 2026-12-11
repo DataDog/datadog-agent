@@ -23,9 +23,13 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/kubernetesagentparams"
 	compkube "github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/fakeintake"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/kindvm"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
-	"github.com/DataDog/datadog-agent/test/new-e2e/tests/ssi/kindprovisioner"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners"
+	provkindvm "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/kubernetes/kindvm"
+	provlocal "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/local/kubernetes"
 )
 
 //go:embed testdata/base.yaml
@@ -34,16 +38,54 @@ var baseHelmValues string
 //go:embed testdata/default_opt_in.yaml
 var defaultOptInHelmValues string
 
+type provisionerOptions struct {
+	agentOptions                  []kubernetesagentparams.Option
+	workloadAppFunc               compkube.WorkloadAppFunc
+	agentDependentWorkloadAppFunc compkube.AgentDependentWorkloadAppFunc
+}
+
+func kindProvisioner(opts provisionerOptions) provisioners.TypedProvisioner[environments.Kubernetes] {
+	if provlocal.IsKindLocal() {
+		var localOpts []provlocal.ProvisionerOption
+		if len(opts.agentOptions) > 0 {
+			localOpts = append(localOpts, provlocal.WithAgentOptions(opts.agentOptions...))
+		}
+		if opts.workloadAppFunc != nil {
+			localOpts = append(localOpts, provlocal.WithWorkloadApp(opts.workloadAppFunc))
+		}
+		if opts.agentDependentWorkloadAppFunc != nil {
+			localOpts = append(localOpts, provlocal.WithAgentDependentWorkloadApp(opts.agentDependentWorkloadAppFunc))
+		}
+		return provlocal.Provisioner(localOpts...)
+	}
+
+	runOpts := []kindvm.RunOption{
+		// TODO: Mirror Kubernetes component and workload images internally.
+		kindvm.WithInternetAccess(),
+		kindvm.WithFakeintakeOptions(fakeintake.WithMemory(4096)),
+	}
+	if len(opts.agentOptions) > 0 {
+		runOpts = append(runOpts, kindvm.WithAgentOptions(opts.agentOptions...))
+	}
+	if opts.workloadAppFunc != nil {
+		runOpts = append(runOpts, kindvm.WithWorkloadApp(opts.workloadAppFunc))
+	}
+	if opts.agentDependentWorkloadAppFunc != nil {
+		runOpts = append(runOpts, kindvm.WithAgentDependentWorkloadApp(opts.agentDependentWorkloadAppFunc))
+	}
+	return provkindvm.Provisioner(provkindvm.WithRunOptions(runOpts...))
+}
+
 type ssiGradualRolloutSuite struct {
 	e2e.BaseSuite[environments.Kubernetes]
 }
 
 func TestSSIGradualRolloutSuite(t *testing.T) {
-	e2e.Run(t, &ssiGradualRolloutSuite{}, e2e.WithProvisioner(kindprovisioner.Provisioner(kindprovisioner.Options{
-		AgentOptions: []kubernetesagentparams.Option{
+	e2e.Run(t, &ssiGradualRolloutSuite{}, e2e.WithProvisioner(kindProvisioner(provisionerOptions{
+		agentOptions: []kubernetesagentparams.Option{
 			kubernetesagentparams.WithHelmValues(baseHelmValues),
 		},
-		WorkloadAppFunc: func(e config.Env, kubeProvider *kubernetes.Provider) (*compkube.Workload, error) {
+		workloadAppFunc: func(e config.Env, kubeProvider *kubernetes.Provider) (*compkube.Workload, error) {
 			return nil, deployMockRegistry(e, kubeProvider)
 		},
 	})))
@@ -67,8 +109,8 @@ func (v *ssiGradualRolloutSuite) TestDefaultOptIn() {
 	require.NoError(v.T(), err)
 	certHash := fmt.Sprintf("%x", sha256.Sum256(caCertPEM))
 
-	v.UpdateEnv(kindprovisioner.Provisioner(kindprovisioner.Options{
-		AgentOptions: []kubernetesagentparams.Option{
+	v.UpdateEnv(kindProvisioner(provisionerOptions{
+		agentOptions: []kubernetesagentparams.Option{
 			kubernetesagentparams.WithHelmValues(baseHelmValues),
 			kubernetesagentparams.WithHelmValues(defaultOptInHelmValues),
 			kubernetesagentparams.WithHelmValues(fmt.Sprintf(
@@ -76,10 +118,10 @@ func (v *ssiGradualRolloutSuite) TestDefaultOptIn() {
 				certHash[:16],
 			)),
 		},
-		WorkloadAppFunc: func(e config.Env, kubeProvider *kubernetes.Provider) (*compkube.Workload, error) {
+		workloadAppFunc: func(e config.Env, kubeProvider *kubernetes.Provider) (*compkube.Workload, error) {
 			return nil, deployMockRegistry(e, kubeProvider)
 		},
-		AgentDependentWorkloadAppFunc: func(e config.Env, kubeProvider *kubernetes.Provider, dependsOnAgent pulumi.ResourceOption) (*compkube.Workload, error) {
+		agentDependentWorkloadAppFunc: func(e config.Env, kubeProvider *kubernetes.Provider, dependsOnAgent pulumi.ResourceOption) (*compkube.Workload, error) {
 			return nil, deployTestWorkload(e, kubeProvider, scenarioNamespace, appName, dependsOnAgent)
 		},
 	}))
