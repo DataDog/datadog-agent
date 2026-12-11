@@ -16,7 +16,7 @@ RUNS=5
 SLOTS=4
 MODES_CSV="native-1dir,native-4dir,nfsv4.0-4dir,nfsv4.1-4dir"
 SCENARIOS_CSV="light,compile,warm"
-LIGHT_TARGET="//bazel/tools/buildbarn-macos-poc:concurrency_fanout"
+LIGHT_TARGET="//bazel/tests:does_python_work"
 COMPILE_TARGET="//pkg/util/log:log"
 ENABLE_FALLBACK=0
 UPSTREAM_FRONTEND="${UPSTREAM_FRONTEND:-buildbarn-frontend-datadog-agent.us1.ddbuild.io:443}"
@@ -126,9 +126,9 @@ run_bazel_isolated() {
   local scenario="$1" target="$2" exec_log="$3" profile="$4"
   local verb="build"
   local -a extra_flags=()
-  if [[ "$scenario" == "light" ]]; then
+  if [[ "$scenario" == "light" ]] && [[ "$target" == "//bazel/tests:does_python_work" || "$target" == *_test ]]; then
     verb="test"
-  else
+  elif [[ "$scenario" != "light" ]]; then
     extra_flags+=(--@rules_go//go/config:pure)
   fi
   (
