@@ -9,6 +9,7 @@ package checks
 
 import (
 	"math/rand"
+	"os/user"
 	"strings"
 
 	"github.com/DataDog/datadog-agent/pkg/process/procutil"
@@ -53,4 +54,8 @@ func MakeProcessStats() *procutil.Stats {
 		IOStat:      &procutil.IOCountersStat{},
 		CtxSwitches: &procutil.NumCtxSwitchesStat{},
 	}
+}
+
+func (p *LookupIDProbe) SetLookupFunc(fn func(uid string) (*user.User, error)) {
+	p.lookupID = fn
 }

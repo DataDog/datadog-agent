@@ -42,14 +42,14 @@ func TestFormatUserUsesHostPasswdAndPreservesUnresolvedName(t *testing.T) {
 
 	cfg := configmock.New(t)
 	probe := checks.NewLookupIDProbe(cfg)
-	probe.lookupID = func(string) (*user.User, error) { return nil, errors.New("unknown user") }
+	probe.SetLookupFunc(func(string) (*user.User, error) { return nil, errors.New("unknown user") })
 
-	resolved := FormatUser(&procutil.Process{Uids: []int32{432}, Gids: []int32{543}}, probe)
+	resolved := checks.FormatUser(&procutil.Process{Uids: []int32{432}, Gids: []int32{543}}, probe)
 	assert.Equal(t, "host-user", resolved.Name)
 	assert.Equal(t, int32(432), resolved.Uid)
 	assert.Equal(t, int32(543), resolved.Gid)
 
-	unresolved := FormatUser(&procutil.Process{Uids: []int32{433}}, probe)
+	unresolved := checks.FormatUser(&procutil.Process{Uids: []int32{433}}, probe)
 	assert.Empty(t, unresolved.Name)
 	assert.Equal(t, int32(433), unresolved.Uid)
 }
@@ -64,11 +64,11 @@ func makeContainer(id string) *model.Container {
 func TestBasicProcessMessages(t *testing.T) {
 	const maxBatchBytes = 1000000
 	p := []*procutil.Process{
-		checks.makeProcess(1, "git clone google.com"),
-		checks.makeProcess(2, "mine-bitcoins -all -x"),
-		checks.makeProcess(3, "foo --version"),
-		checks.makeProcess(4, "foo -bar -bim"),
-		checks.makeProcess(5, "datadog-process-agent --cfgpath datadog.conf"),
+		checks.MakeProcess(1, "git clone google.com"),
+		checks.MakeProcess(2, "mine-bitcoins -all -x"),
+		checks.MakeProcess(3, "foo --version"),
+		checks.MakeProcess(4, "foo -bar -bim"),
+		checks.MakeProcess(5, "datadog-process-agent --cfgpath datadog.conf"),
 	}
 	c := []*model.Container{
 		makeContainer("foo"),
@@ -350,7 +350,7 @@ func generateCtrProcs(ctrProcs []ctrProc) ([]*procutil.Process, []*model.Contain
 		}
 
 		for i := 0; i < ctrProc.pCounts; i++ {
-			proc := checks.makeProcess(int32(pid), fmt.Sprintf("cmd %d", pid))
+			proc := checks.MakeProcess(int32(pid), fmt.Sprintf("cmd %d", pid))
 			procs = append(procs, proc)
 			pidToCid[pid] = ctr.Id
 			pid++
@@ -412,9 +412,9 @@ func TestFormatCPUTimes(t *testing.T) {
 }
 func TestProcessGPUTagging(t *testing.T) {
 	p := []*procutil.Process{
-		checks.makeProcess(1, "git clone google.com"),
-		checks.makeProcess(2, "mine-bitcoins -all -x"),
-		checks.makeProcess(3, "foo --version"),
+		checks.MakeProcess(1, "git clone google.com"),
+		checks.MakeProcess(2, "mine-bitcoins -all -x"),
+		checks.MakeProcess(3, "foo --version"),
 	}
 	now := time.Now()
 	lastRun := time.Now().Add(-5 * time.Second)
