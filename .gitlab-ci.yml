@@ -476,8 +476,7 @@ variables:
 
 # fakeintake changes that rebuild the published image (server binary only).
 # Client/CLI/docs changes don't. Keep in sync with _is_server_file() in tasks/fakeintake.py.
-# Only `.go` files under the server paths matter: the image is built from the Go sources
-# via test/fakeintake/Dockerfile, so BUILD.bazel and test fixtures don't affect it
+# Only `.go` files under the server paths matter: test fixtures don't affect the image
 # (rules:changes has no exclusion syntax, hence the extension in the glob).
 .fakeintake_server_paths: &fakeintake_server_paths
   paths:
@@ -490,7 +489,10 @@ variables:
     - pkg/zstd/**/*.go
     - pkg/zstd/go.mod
     - pkg/zstd/go.sum
-    - test/fakeintake/Dockerfile
+    - test/fakeintake/BUILD.bazel
+    - test/fakeintake/defs.bzl
+    - deps/cacerts/cacerts.MODULE.bazel
+    - deps/images/images.MODULE.bazel
     - test/fakeintake/version/VERSION
     - .gitlab/build/binary_build/fakeintake.yml
     - .gitlab/deploy/container_build/fakeintake.yml

@@ -1,8 +1,60 @@
 load("@rules_go//go:def.bzl", "go_library")
+load("@rules_img//img:image.bzl", "image_index", "image_manifest")
+load("@rules_img//img:layer.bzl", "file_metadata", "image_layer")
+load("@rules_img//img:load.bzl", "image_load")
+load("@rules_img//img:push.bzl", "image_push")
+load(":defs.bzl", "stripped_filegroup")
 
 go_library(
     name = "fakeintake",
     srcs = ["doc.go"],
     importpath = "github.com/DataDog/datadog-agent/test/fakeintake",
     visibility = ["//visibility:public"],
+)
+
+stripped_filegroup(
+    name = "server",
+    srcs = ["//test/fakeintake/cmd/server"],
+)
+
+image_layer(
+    name = "layer",
+    srcs = {
+        "/etc/ssl/certs/ca-certificates.crt": "@cacert_pem//file",
+        "/fakeintake": ":server",
+    },
+    file_metadata = {"/etc/ssl/certs/ca-certificates.crt": file_metadata(mode = "0644")},
+    symlinks = {"/cacert.pem": "/etc/ssl/certs/ca-certificates.crt"},  # curl's CURL_CA_BUNDLE
+)
+
+image_manifest(
+    name = "manifest",
+    base = "@curlimages_curl",
+    cmd = [],
+    entrypoint = ["/fakeintake"],
+    layers = [":layer"],
+    user = "root",  # listens on port 80
+    working_dir = "/",
+)
+
+image_index(
+    name = "image",
+    manifests = [":manifest"],
+    platforms = [
+        "@rules_go//go/toolchain:linux_amd64",
+        "@rules_go//go/toolchain:linux_arm64",
+    ],
+)
+
+image_push(
+    name = "push",
+    image = ":image",
+    registry = "registry.ddbuild.io",
+    repository = "ci/datadog-agent/fakeintake",
+)
+
+image_load(
+    name = "load",
+    image = ":image",
+    tag = "localhost/fakeintake:local",
 )

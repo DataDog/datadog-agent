@@ -276,10 +276,10 @@ The fakeintake Docker image consumed by e2e tests is pinned, not `:latest`:
   It reads the override through the runner parameter store like every other
   `E2E_*` value — never `os.Getenv` directly.
 - **Only server changes rebuild the image.** The image is
-  `go build cmd/server/main.go`, whose in-module deps are `server/`,
+  `//test/fakeintake:image`, built from `//test/fakeintake/cmd/server`, whose in-module deps are `server/`,
   `aggregator/` and `api/`. So a bump/rebuild/publish is required only for
-  `.go` changes under those (plus `go.mod`/`go.sum`/`Dockerfile`) — see
-  `.fakeintake_server_paths` in `.gitlab-ci.yml` and `_is_server_file()` in
+  `.go` changes under those (plus `go.mod`/`go.sum`, `BUILD.bazel`, `defs.bzl`, the CA certificates, and the base
+  image) — see `.fakeintake_server_paths` in `.gitlab-ci.yml` and `_is_server_file()` in
   `tasks/fakeintake.py`. Changes to `client/`, `cmd/client/` or `docs/` do **not**
   change the image and need no bump, and neither do non-Go files under the server
   paths (`BUILD.bazel`, test fixtures).
