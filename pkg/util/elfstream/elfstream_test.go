@@ -160,7 +160,7 @@ func TestELFStreamMetadataPhase(t *testing.T) {
 	require.NoError(t, s.selectSections(nil))
 	require.NoError(t, s.checkRetainedSections(int64(len(input))))
 	require.NoError(t, s.planProgramHeaders())
-	require.NoError(t, s.planLayout())
+	require.NoError(t, s.planLayout(int64(len(input))))
 	require.Zero(t, r.maxRead)
 }
 
@@ -630,6 +630,31 @@ func TestELFStreamOmitsVersionTables(t *testing.T) {
 	}
 }
 
+// Retained sections can overlap in the input, and each one adds padding up to
+// its alignment: neither may plan an output far larger than the input.
+func TestELFStreamBoundsOutputSize(t *testing.T) {
+	t.Parallel()
+	// .debug_info and the build ID note.
+	retained := []int{3, 4}
+	t.Run("overlap", func(t *testing.T) {
+		input := testELF(t, binary.LittleEndian)
+		end := uint64(len(input))
+		for _, i := range retained {
+			changeSection(t, input, i, func(sh *elf.Section64) { sh.Off, sh.Size = end, 4<<20 })
+		}
+		r := &virtualELF{prefix: input, size: int64(end) + 4<<20}
+		_, err := NewELFStream(t.Context(), r, r.size, StreamOptions{})
+		require.ErrorContains(t, err, "planned output")
+	})
+	t.Run("padding", func(t *testing.T) {
+		input := testELF(t, binary.LittleEndian)
+		for _, i := range retained {
+			changeSection(t, input, i, func(sh *elf.Section64) { sh.Addralign = maxAlignment })
+		}
+		require.ErrorContains(t, checkInput(t, bytes.NewReader(input), int64(len(input))), "planned output")
+	})
+}
+
 func FuzzELFStream(f *testing.F) {
 	f.Add(testELF(f, binary.LittleEndian))
 	f.Add(testELF(f, binary.BigEndian))
@@ -642,10 +667,7 @@ func FuzzELFStream(f *testing.F) {
 		if err != nil {
 			return
 		}
-		// A plan may contain at most the input payload plus bounded headers/names.
-		if plan.Size() > 16<<20 {
-			return
-		}
+		require.LessOrEqual(t, plan.Size(), int64(len(data))+maxOutputGrowth)
 		var out bytes.Buffer
 		err = plan.Write(t.Context(), &out)
 		if !errors.Is(err, context.Canceled) {

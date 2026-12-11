@@ -10,24 +10,26 @@ package elfstream
 import (
 	"debug/elf" //nolint:depguard // ELF encoding structs are not exposed by safeelf.
 	"errors"
+	"fmt"
 	"math"
 )
 
 // planLayout sets the output header fields and every section offset. Output
 // order: ELF header, program headers, section headers, then section payloads.
-func (s *ELFStream) planLayout() error {
+func (s *ELFStream) planLayout(inputSize int64) error {
 	hdr := &s.elfHeader
 	hdr.Phoff, hdr.Phentsize, hdr.Shoff, hdr.Shnum = 0, phdrSize, ehdrSize+uint64(len(s.programHeaders))*phdrSize, uint16(len(s.sections))
 	if len(s.programHeaders) != 0 {
 		hdr.Phoff = ehdrSize
 	}
-	return s.assignSectionOffsets()
+	return s.assignSectionOffsets(inputSize)
 }
 
 // assignSectionOffsets aligns payloads after the header tables and computes the
 // output size. NOBITS sections keep their size but take no file bytes.
-func (s *ELFStream) assignSectionOffsets() error {
+func (s *ELFStream) assignSectionOffsets(inputSize int64) error {
 	position := s.elfHeader.Shoff + uint64(len(s.sections))*shdrSize
+	var generated uint64 // Output bytes not copied from the input; none yet.
 	for i := 1; i < len(s.sections); i++ {
 		sec := &s.sections[i]
 		if sec.typ() == elf.SHT_NOBITS {
@@ -51,6 +53,13 @@ func (s *ELFStream) assignSectionOffsets() error {
 		}
 		sec.header.Off = position
 		position += sec.header.Size
+		generated += sec.header.Size - sec.inputSize
+	}
+	// Retained sections can overlap in the input, and each one adds padding up
+	// to its alignment: a small input could plan a far larger output. The output
+	// copies at most the input, plus the bytes it generates and some padding.
+	if position-generated > uint64(inputSize)+maxOutputGrowth {
+		return fmt.Errorf("planned output of %d bytes exceeds the %d-byte input", position, inputSize)
 	}
 	s.outputSize = position
 	return nil
