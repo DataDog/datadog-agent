@@ -717,10 +717,10 @@ func TestTestbenchScorerReorderProfileAndValidation(t *testing.T) {
 	}
 
 	algoParsed, err := ParseTestbenchSettingsFromJSON(map[string]json.RawMessage{
-		"anomaly_scorer": json.RawMessage(`{"scoring_algorithm":"max_weight_saturation"}`),
+		"anomaly_scorer": json.RawMessage(`{"scoring_algorithm":"mean_saturation"}`),
 	})
 	require.NoError(t, err)
-	require.Equal(t, ScoringAlgorithmMaxWeightSaturation, algoParsed.configs["anomaly_scorer"].(AnomalyScorerConfig).ScoringAlgorithm)
+	require.Equal(t, ScoringAlgorithmMeanSaturation, algoParsed.configs["anomaly_scorer"].(AnomalyScorerConfig).ScoringAlgorithm)
 }
 
 func instantiateForTest(t testing.TB, catalog *componentCatalog, settings ComponentSettings) (

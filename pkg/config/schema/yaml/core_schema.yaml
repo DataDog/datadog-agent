@@ -5495,17 +5495,14 @@ properties:
           scoring_algorithm:
             node_type: setting
             type: string
-            default: mean_saturation
+            default: max_weight_saturation
             enum:
-            - mean_saturation
-            - strongest_subset
             - max_weight_saturation
-            - per_level_max
-            - sum_saturation
+            - mean_saturation
             description: >
-              Input combination formula used before EWMA smoothing. Keep
-              mean_saturation by default; max_weight_saturation is the planned
-              future default.
+              Input combination formula used before EWMA smoothing.
+              max_weight_saturation is monotonic when weak anomalies are added;
+              mean_saturation is the legacy formula.
           scoped:
             node_type: section
             type: object

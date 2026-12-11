@@ -359,7 +359,7 @@ export function ScorerView({ state, actions, sidebarWidth, phaseMarkers, timeRan
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">Algorithm</span>
-                <span>{scoreState.config.scoring_algorithm ?? scoringAlgorithm ?? 'mean_saturation'}</span>
+                <span>{scoreState.config.scoring_algorithm ?? scoringAlgorithm ?? 'max_weight_saturation'}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">EWMA peak</span>

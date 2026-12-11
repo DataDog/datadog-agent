@@ -317,12 +317,7 @@ export interface ReplayStats {
 
 export type LateBehavior = 'clamp' | 'ignore';
 
-export type ScoringAlgorithm =
-  | 'mean_saturation'
-  | 'strongest_subset'
-  | 'max_weight_saturation'
-  | 'per_level_max'
-  | 'sum_saturation';
+export type ScoringAlgorithm = 'max_weight_saturation' | 'mean_saturation';
 
 /** Tunable parameters for the anomaly scoring pipeline. */
 export interface ScorerConfig {

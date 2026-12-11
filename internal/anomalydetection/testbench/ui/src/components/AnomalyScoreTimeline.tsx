@@ -111,11 +111,8 @@ interface TimeRange {
 export type ScorerTimeMode = 'reordered' | 'detection' | 'change-point';
 
 const SCORING_ALGORITHMS: { id: ScoringAlgorithm; label: string }[] = [
+  { id: 'max_weight_saturation', label: 'Max-weight (default)' },
   { id: 'mean_saturation', label: 'Mean' },
-  { id: 'strongest_subset', label: 'Strongest subset' },
-  { id: 'max_weight_saturation', label: 'Max-weight' },
-  { id: 'per_level_max', label: 'Per-level max' },
-  { id: 'sum_saturation', label: 'Sum' },
 ];
 
 const REORDER_PRESETS = [0, 300, 600, 1800] as const;
@@ -194,7 +191,7 @@ export function AnomalyScoreTimeline({
       }
       setCapturedConfig(original.config);
       const config = { ...original.config, cooldown_secs: original.cooldown_secs! };
-      config.scoring_algorithm = scoringAlgorithm ?? config.scoring_algorithm ?? 'mean_saturation';
+      config.scoring_algorithm = scoringAlgorithm ?? config.scoring_algorithm ?? 'max_weight_saturation';
       if (timeMode === 'reordered') {
         config.anomaly_reordering_window_secs =
           reorderWindow ?? config.anomaly_reordering_window_secs ?? DEFAULT_REORDER_WINDOW_SECS;
@@ -231,7 +228,7 @@ export function AnomalyScoreTimeline({
   const effectiveWindow =
     reorderWindow ?? capturedConfig?.anomaly_reordering_window_secs ?? DEFAULT_REORDER_WINDOW_SECS;
   const effectiveBehavior = lateBehavior ?? capturedConfig?.late_anomaly_behavior ?? 'clamp';
-  const effectiveAlgorithm = scoringAlgorithm ?? capturedConfig?.scoring_algorithm ?? 'mean_saturation';
+  const effectiveAlgorithm = scoringAlgorithm ?? capturedConfig?.scoring_algorithm ?? 'max_weight_saturation';
 
   const changeScoringAlgorithm = useCallback((algorithm: ScoringAlgorithm) => {
     if (algorithm === effectiveAlgorithm) return;

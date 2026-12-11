@@ -514,10 +514,7 @@ func TestScoresReplayScoringAlgorithm(t *testing.T) {
 
 	for _, algo := range []string{
 		observerimpl.ScoringAlgorithmMeanSaturation,
-		observerimpl.ScoringAlgorithmStrongestSubset,
 		observerimpl.ScoringAlgorithmMaxWeightSaturation,
-		observerimpl.ScoringAlgorithmPerLevelMax,
-		observerimpl.ScoringAlgorithmSumSaturation,
 	} {
 		for _, mode := range []string{"reordered", "change-point"} {
 			recorder := httptest.NewRecorder()
