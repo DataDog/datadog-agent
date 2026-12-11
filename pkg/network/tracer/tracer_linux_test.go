@@ -5392,7 +5392,9 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 					NotBefore: time.Date(2025, time.October, 2, 18, 5, 2, 0, time.UTC),
 					NotAfter:  time.Date(2026, time.November, 6, 18, 5, 2, 0, time.UTC),
 				},
-				Algorithms: network.CertAlgorithms{KeyAlgorithm: "rsa", KeySize: 2048, SignatureAlgorithm: "sha256-rsa"},
+				Algorithms:  network.CertAlgorithms{KeyAlgorithm: "rsa", KeySize: 2048, SignatureAlgorithm: "sha256-rsa"},
+				IssuerAKI:   "e40fc638a8bdda66661fe7d5e28493c0e90d2064",
+				ChainTopAKI: "e40fc638a8bdda66661fe7d5e28493c0e90d2064",
 			},
 			tags: []string{
 				"tls_cert_key_algorithm:rsa",
@@ -5410,7 +5412,12 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 				Domain:       "ecdsa.example.com",
 				Validity:     leafValidity(t, "ecdsa-chain.crt"),
 				Algorithms:   network.CertAlgorithms{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha384"},
-				CAAlgorithms: network.CertAlgorithms{KeyAlgorithm: "ecdsa", Curve: "p384", SignatureAlgorithm: "ecdsa-sha384"},
+				IssuerAKI:    "4bc89d8a03fac68002c455b2e04e0454c861a23d",
+				ChainTopAKI:  "4bc89d8a03fac68002c455b2e04e0454c861a23d",
+				ChainDepth:   1,
+				Chain: [network.MaxChainCAs]network.CertAlgorithms{
+					{KeyAlgorithm: "ecdsa", Curve: "p384", SignatureAlgorithm: "ecdsa-sha384"},
+				},
 			},
 			tags: []string{
 				"tls_cert_key_algorithm:ecdsa",
@@ -5419,6 +5426,53 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 				"tls_ca_key_algorithm:ecdsa",
 				"tls_ca_curve:p384",
 				"tls_ca_signature_algorithm:ecdsa-sha384",
+			},
+		},
+		// ECDSA P-256 leaf, ECDSA P-384 intermediate signed with RSA-PSS, RSA-3072 root, all sent
+		"three certificate chain": {
+			serverAddr: "127.0.0.1:8004",
+			certFile:   "deep-chain.crt",
+			keyFile:    "deep-chain.key",
+			expected: network.CertInfo{
+				SerialNumber: "0a03",
+				Domain:       "chain.example.com",
+				Validity:     leafValidity(t, "deep-chain.crt"),
+				Algorithms:   network.CertAlgorithms{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha384"},
+				IssuerAKI:    "f3ef08af3ebd0b21b279686831b2edb83dac02df",
+				ChainTopAKI:  "0d06223037d3e1380687c36b4afd2f25241f8f67",
+				ChainDepth:   2,
+				Chain: [network.MaxChainCAs]network.CertAlgorithms{
+					{KeyAlgorithm: "ecdsa", Curve: "p384", SignatureAlgorithm: "sha256-rsa-pss"},
+					{KeyAlgorithm: "rsa", KeySize: 3072, SignatureAlgorithm: "sha384-rsa"},
+				},
+			},
+			tags: []string{
+				"tls_cert_key_algorithm:ecdsa",
+				"tls_cert_curve:p256",
+				"tls_cert_signature_algorithm:ecdsa-sha384",
+				"tls_ca_key_algorithm:ecdsa",
+				"tls_ca_curve:p384",
+				"tls_ca_signature_algorithm:sha256-rsa-pss",
+			},
+		},
+		// self-signed CA certificate used as the server certificate: the leaf is the first
+		// certificate sent, whatever its keyUsage
+		"ca as leaf": {
+			serverAddr: "127.0.0.1:8005",
+			certFile:   "ca-leaf.crt",
+			keyFile:    "ca-leaf.key",
+			expected: network.CertInfo{
+				SerialNumber: "0b01",
+				Domain:       "ca-leaf.example.com",
+				Validity:     leafValidity(t, "ca-leaf.crt"),
+				Algorithms:   network.CertAlgorithms{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha256"},
+				IssuerAKI:    "5417bd1a06738c80a555f8a41f7999e127558f1e",
+				ChainTopAKI:  "5417bd1a06738c80a555f8a41f7999e127558f1e",
+			},
+			tags: []string{
+				"tls_cert_key_algorithm:ecdsa",
+				"tls_cert_curve:p256",
+				"tls_cert_signature_algorithm:ecdsa-sha256",
 			},
 		},
 	}
@@ -5485,6 +5539,8 @@ func testTLSCertParsing(t *testing.T, tc tlsCertTestCase, client *http.Client, m
 		})
 		require.NotNil(collect, c)
 		cert = c.CertInfo.Value()
+		// the client is Go's crypto/tls, which the uprobes don't see, and sends no certificate
+		assert.False(collect, c.HasPeerCertInfo())
 	}, time.Second*5, time.Millisecond*200)
 
 	assert.Equal(t, tc.expected, cert)

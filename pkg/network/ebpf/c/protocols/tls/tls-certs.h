@@ -13,8 +13,34 @@
 
 
 #include "bpf_telemetry.h"
+#include "tracer/telemetry.h"
 #include "tls-certs-statem.h"
 #include "tls-certs-parser.h"
+
+// Commits the flight in the side's handshake state to ssl_cert_info and points the connection's
+// slot for that side at it. The first report on a connection wins, so a certificate serialized
+// later on the same SSL (for instance into a session ticket) can't replace it.
+static __always_inline void SSL_report_cert_side(conn_stats_ts_t *stats, void *ssl_ctx, cert_side_t side) {
+    ssl_handshake_key_t key = { .ssl_ctx = (__u64)ssl_ctx, .side = side };
+    ssl_handshake_state_t *state = bpf_map_lookup_elem(&ssl_handshake_state, &key);
+    if (state == NULL) {
+        return;
+    }
+
+    __u64 *slot = side == CERT_SIDE_PEER ? &stats->peer_cert_id : &stats->cert_id;
+    if (state->cert_id && !*slot) {
+        state->cert_item.timestamp = bpf_ktime_get_ns();
+        if (bpf_map_update_with_telemetry(ssl_cert_info, &state->cert_id, &state->cert_item, BPF_ANY)) {
+            increment_telemetry_count(tls_cert_info_update_failed);
+        } else {
+            *slot = state->cert_id;
+            log_debug("SSL_report_cert: side=%llu cert id=%llx", key.side, state->cert_id);
+        }
+    }
+
+    // we don't need the handshake state anymore now that we've used it
+    bpf_map_delete_elem(&ssl_handshake_state, &key);
+}
 
 static __always_inline void SSL_report_cert(conn_stats_ts_t *stats) {
     // Runs on every TCP send and receive; without the cert uprobes the map below is always empty.
@@ -27,35 +53,22 @@ static __always_inline void SSL_report_cert(conn_stats_ts_t *stats) {
     __u64 pid_tgid = bpf_get_current_pid_tgid();
 
     void **ssl_ctx_mapval = bpf_map_lookup_elem(&ssl_certs_statem_args, &pid_tgid);
-    // we are not inside SSL_do_handshake, skip
+    // we are not inside the SSL state machine, skip
     if (ssl_ctx_mapval == NULL) {
         return;
     }
     void *ssl_ctx = *ssl_ctx_mapval;
 
-    ssl_handshake_state_t *state = bpf_map_lookup_elem(&ssl_handshake_state, &ssl_ctx);
-    if (state == NULL) {
-        return;
-    }
-
-    // SSL_add_cert has not been called, the cert is not ready yet
-    if (!state->cert_id) {
-        return;
-    }
-    cert_id_t cert_id = state->cert_id;
-    stats->cert_id = cert_id;
-
-    // we don't need the handshake state anymore now that we've used it
-    bpf_map_delete_elem(&ssl_handshake_state, &ssl_ctx);
-
-    log_debug("SSL_report_cert: pid=%u tgid=%u reported cert id=%x", PID_FROM(pid_tgid), TGID_FROM(pid_tgid), cert_id);
+    SSL_report_cert_side(stats, ssl_ctx, CERT_SIDE_LOCAL);
+    SSL_report_cert_side(stats, ssl_ctx, CERT_SIDE_PEER);
 }
 
 
-// Records a DER certificate seen during the handshake of ssl_ctx. The leaf (first non-CA
-// certificate) starts the handshake state; the first CA certificate after it is the issuing CA,
-// whose algorithms are stored with the leaf. Callable from any probe that sees certificate DER.
-static __always_inline void SSL_add_cert(void *ssl_ctx, data_t data) {
+// Records a DER certificate that one side of the handshake of ssl_ctx sent, in wire order.
+// The first certificate of a flight is the leaf and starts the handshake state; the following
+// ones are its chain. A certificate that says it is not a CA can't be part of the chain, so it
+// starts a new flight. Callable from any probe that sees certificate DER, local or peer.
+static __always_inline void SSL_add_cert(void *ssl_ctx, cert_side_t side, data_t data) {
     __u32 zero = 0;
     ssl_cert_scratch_t *scratch = bpf_map_lookup_elem(&ssl_cert_scratch, &zero);
     if (!scratch) {
@@ -64,35 +77,45 @@ static __always_inline void SSL_add_cert(void *ssl_ctx, data_t data) {
 
     cert_t *cert = &scratch->cert;
     bpf_memset(cert, 0, sizeof(*cert));
-    if (parse_cert(data, cert)) {
+    bool failed = parse_cert(data, cert);
+    if (failed) {
         log_debug("SSL_add_cert failed to parse the cert");
+        // keep the certificate's position in the flight, without any of its fields
+        bpf_memset(cert, 0, sizeof(*cert));
+    }
+
+    ssl_handshake_key_t key = { .ssl_ctx = (__u64)ssl_ctx, .side = side };
+    ssl_handshake_state_t *state = bpf_map_lookup_elem(&ssl_handshake_state, &key);
+    if (!state || cert->ca_status == CERT_CA_NO) {
+        // a leaf that fails to parse still starts a flight, with cert_id 0, so its chain isn't
+        // mistaken for a leaf
+        ssl_handshake_state_t *new_state = &scratch->state;
+        bpf_memset(new_state, 0, sizeof(*new_state));
+
+        new_state->cert_id = cert->cert_id;
+
+        new_state->cert_item.timestamp = bpf_ktime_get_ns();
+        new_state->cert_item.serial = cert->serial;
+        new_state->cert_item.domain = cert->domain;
+        new_state->cert_item.validity = cert->validity;
+        new_state->cert_item.algs = cert->algs;
+        new_state->cert_item.aki = cert->aki;
+        new_state->cert_item.top_aki = cert->aki;
+
+        if (bpf_map_update_with_telemetry(ssl_handshake_state, &key, new_state, BPF_ANY)) {
+            increment_telemetry_count(tls_cert_handshake_update_failed);
+        }
         return;
     }
 
-    if (!cert->is_ca) {
-        ssl_handshake_state_t *state = &scratch->state;
-        bpf_memset(state, 0, sizeof(*state));
-
-        state->cert_id = cert->cert_id;
-
-        state->cert_item.timestamp = bpf_ktime_get_ns();
-        state->cert_item.serial = cert->serial;
-        state->cert_item.domain = cert->domain;
-        state->cert_item.validity = cert->validity;
-        state->cert_item.algs = cert->algs;
-
-        bpf_map_update_with_telemetry(ssl_cert_info, &state->cert_id, &state->cert_item, BPF_ANY);
-        bpf_map_update_with_telemetry(ssl_handshake_state, &ssl_ctx, state, BPF_ANY);
-        return;
+    __u8 depth = state->cert_item.chain_depth;
+    if (depth < MAX_CHAIN_CAS) {
+        state->cert_item.ca_algs[depth] = cert->algs;
     }
-
-    ssl_handshake_state_t *state = bpf_map_lookup_elem(&ssl_handshake_state, &ssl_ctx);
-    // no leaf yet, or the issuing CA was already recorded
-    if (!state || !state->cert_id || state->cert_item.ca_algs.key_algorithm.len) {
-        return;
+    if (depth < 255) {
+        state->cert_item.chain_depth = depth + 1;
     }
-    state->cert_item.ca_algs = cert->algs;
-    bpf_map_update_with_telemetry(ssl_cert_info, &state->cert_id, &state->cert_item, BPF_ANY);
+    state->cert_item.top_aki = cert->aki;
 }
 
 SEC("uprobe/i2d_X509")
@@ -163,7 +186,7 @@ int BPF_BYPASSABLE_URETPROBE(uretprobe__i2d_X509) {
     bpf_map_delete_elem(&ssl_certs_i2d_X509_args, &pid_tgid);
 
     data_t data = { out_deref, out_deref + data_len };
-    SSL_add_cert(*ssl_ctx_mapval, data);
+    SSL_add_cert(*ssl_ctx_mapval, CERT_SIDE_LOCAL, data);
 
     return 0;
 }

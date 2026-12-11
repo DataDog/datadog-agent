@@ -22,7 +22,7 @@ typedef long long unsigned int __u64;
 #endif
 
 
-typedef __u32 cert_id_t;
+typedef __u64 cert_id_t;
 
 // RFC 5280 states that serial numbers can't be longer than 20 bytes
 #define MAX_SERIAL_LEN 20
@@ -65,9 +65,25 @@ typedef struct {
     cert_oid_t key_params;
     // signature algorithm of the certificate (TBSCertificate.signature)
     cert_oid_t signature_algorithm;
+    // hash algorithm of an RSASSA-PSS signature, empty for other signatures or unparseable parameters
+    cert_oid_t signature_hash;
     // RSA modulus size in bits, 0 for other key types
     __u16 key_bits;
 } cert_algs_t;
+
+// keyIdentifier of the AuthorityKeyIdentifier extension. Longer identifiers are not captured.
+#define KEY_ID_LEN 20
+typedef struct {
+    __u8 len;
+    __u8 data[KEY_ID_LEN];
+} cert_key_id_t;
+
+typedef enum {
+    // no basicConstraints or keyUsage extension, such as in v1 certificates
+    CERT_CA_UNKNOWN = 0,
+    CERT_CA_YES,
+    CERT_CA_NO,
+} cert_ca_status_t;
 
 typedef struct {
     cert_id_t cert_id;
@@ -76,9 +92,15 @@ typedef struct {
     cert_domain_t domain;
     cert_validity_t validity;
     cert_algs_t algs;
-    bool is_ca;
+    cert_key_id_t aki;
+    __u8 ca_status;
 } cert_t;
 
+// number of certificates after the leaf whose algorithms are kept
+#define MAX_CHAIN_CAS 3
+
+// A certificate flight, as sent on the wire: the leaf followed by its chain.
+// It doesn't say which side of the connection sent it; the connection slot does.
 typedef struct {
     __u64 timestamp;
 
@@ -86,13 +108,32 @@ typedef struct {
     cert_domain_t domain;
     cert_validity_t validity;
     cert_algs_t algs;
-    // algorithms of the issuing CA, the first CA certificate sent after the leaf.
-    // ca_algs.key_algorithm.len is 0 when no CA was seen.
-    cert_algs_t ca_algs;
+    // AKI of the leaf
+    cert_key_id_t aki;
+    // AKI of the last certificate sent, the leaf's when no chain was sent
+    cert_key_id_t top_aki;
+    // number of certificates sent after the leaf, which can exceed MAX_CHAIN_CAS
+    __u8 chain_depth;
+    // algorithms of the first certificates after the leaf, in wire order.
+    // An entry with an empty key_algorithm could not be parsed.
+    cert_algs_t ca_algs[MAX_CHAIN_CAS];
 } cert_item_t;
+
+typedef enum {
+    // a certificate this process sent
+    CERT_SIDE_LOCAL = 0,
+    // a certificate this process received
+    CERT_SIDE_PEER,
+} cert_side_t;
+
+typedef struct {
+    __u64 ssl_ctx;
+    __u64 side;
+} ssl_handshake_key_t;
 
 typedef struct {
     cert_item_t cert_item;
+    // 0 when the leaf couldn't be parsed; the flight is then dropped when reported
     cert_id_t cert_id;
 } ssl_handshake_state_t;
 

@@ -93,12 +93,27 @@ bool matches_oid(char *test_name, char *kind, cert_oid_t expected, cert_oid_t ac
 bool check_memcmp_len(char *test_name, cert_t expected, cert_t actual) {
     bool passed = true;
 
-    if (expected.is_ca != actual.is_ca) {
+    if (expected.ca_status != actual.ca_status) {
         passed = false;
 
-        printf("[%s] mismatched is_ca.\n", test_name);
-        printf("expected: %d\n", expected.is_ca);
-        printf("  actual: %d\n", actual.is_ca);
+        printf("[%s] mismatched ca_status.\n", test_name);
+        printf("expected: %d\n", expected.ca_status);
+        printf("  actual: %d\n", actual.ca_status);
+    }
+
+    if (!memcmp_len((char *)expected.aki.data, expected.aki.len, (char *)actual.aki.data, actual.aki.len)) {
+        passed = false;
+
+        printf("[%s] mismatched aki.\n", test_name);
+        printf("expected: ");
+        hexdump((char *)expected.aki.data, expected.aki.len);
+        printf("  actual: ");
+        hexdump((char *)actual.aki.data, actual.aki.len);
+    }
+
+    if (actual.cert_id == 0) {
+        passed = false;
+        printf("[%s] cert_id is 0\n", test_name);
     }
 
     if (!memcmp_len((char *)expected.serial.data, expected.serial.len, (char *)actual.serial.data, actual.serial.len)) {
@@ -135,6 +150,9 @@ bool check_memcmp_len(char *test_name, cert_t expected, cert_t actual) {
     if (!matches_oid(test_name, "signature_algorithm", expected.algs.signature_algorithm, actual.algs.signature_algorithm)) {
         passed = false;
     }
+    if (!matches_oid(test_name, "signature_hash", expected.algs.signature_hash, actual.algs.signature_hash)) {
+        passed = false;
+    }
     if (expected.algs.key_bits != actual.algs.key_bits) {
         passed = false;
         printf("[%s] mismatched key_bits. expected: %u actual: %u\n", test_name, expected.algs.key_bits, actual.algs.key_bits);
@@ -168,6 +186,10 @@ bool check_memcmp_len(char *test_name, cert_t expected, cert_t actual) {
 #define OID_ECDSA_SHA384 OID(0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x03)
 // 1.3.101.112
 #define OID_ED25519 OID(0x2B, 0x65, 0x70)
+// 1.2.840.113549.1.1.10
+#define OID_RSASSA_PSS OID(0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x0A)
+// 2.16.840.1.101.3.4.2.1
+#define OID_SHA256 OID(0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01)
 // 2.16.840.1.101.3.4.3.18
 #define OID_ML_DSA_65 OID(0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12)
 
@@ -185,6 +207,13 @@ bool run_test(char *test_name, char *path, cert_t expected) {
     }
 
     return check_memcmp_len(test_name, expected, actual);
+}
+
+void set_aki(cert_t *cert, const char *hex) {
+    cert->aki.len = strlen(hex) / 2;
+    for (int i = 0; i < cert->aki.len; i++) {
+        sscanf(hex + 2 * i, "%2hhx", &cert->aki.data[i]);
+    }
 }
 
 void set_serial(cert_t *cert, __u8 *serial, size_t len) {
@@ -208,6 +237,8 @@ bool test_datadoghq() {
     set_serial(&expected, serial, sizeof(serial));
     set_validity(&expected, "250702000000", "260702235959");
     set_domain(&expected, "*.datadoghq.com");
+    set_aki(&expected, "748580C066C7DF37DECFBD2937AA031DBEEDCD17");
+    expected.ca_status = CERT_CA_NO;
     expected.algs.key_algorithm = OID_RSA_ENCRYPTION;
     expected.algs.signature_algorithm = OID_SHA256_RSA;
     expected.algs.key_bits = 2048;
@@ -217,7 +248,8 @@ bool test_datadoghq() {
 
 bool test_digicert_ca() {
     cert_t expected = {0};
-    expected.is_ca = true;
+    expected.ca_status = CERT_CA_YES;
+    set_aki(&expected, "4E2254201895E6E36EE60FFAFAB912ED06178F39");
     __u8 serial[] = {0x0C, 0xF5, 0xBD, 0x06, 0x2B, 0x56, 0x02, 0xF4, 0x7A, 0xB8, 0x50, 0x2C, 0x23, 0xCC, 0xF0, 0x66};
     set_serial(&expected, serial, sizeof(serial));
     set_validity(&expected, "210330000000", "310329235959");
@@ -235,20 +267,40 @@ bool test_digicert_ca() {
  *     -addext "basicConstraints=critical,CA:FALSE" -set_serial <serial> \
  *     -not_before 20260101000000Z -not_after 20270101000000Z -outform DER -out <name>.der
  */
-bool test_generated(char *name, __u8 serial_lo, cert_oid_t key_alg, cert_oid_t key_params, cert_oid_t sig_alg, __u16 key_bits) {
+bool test_generated(char *name, __u16 serial, const char *aki, __u8 ca_status, cert_algs_t algs) {
     cert_t expected = {0};
-    __u8 serial[] = {0x10, serial_lo};
-    set_serial(&expected, serial, sizeof(serial));
+    __u8 serial_bytes[] = {serial >> 8, serial & 0xff};
+    set_serial(&expected, serial_bytes, sizeof(serial_bytes));
     set_validity(&expected, "260101000000", "270101000000");
 
     char domain[DOMAIN_LEN];
     snprintf(domain, sizeof(domain), "%s.example", name);
     set_domain(&expected, domain);
+    set_aki(&expected, aki);
+    expected.ca_status = ca_status;
+    expected.algs = algs;
 
-    expected.algs.key_algorithm = key_alg;
-    expected.algs.key_params = key_params;
-    expected.algs.signature_algorithm = sig_alg;
-    expected.algs.key_bits = key_bits;
+    char path[64];
+    snprintf(path, sizeof(path), "%s.der", name);
+    return run_test(name, path, expected);
+}
+
+#define ALGS(key, params, sig, bits) ((cert_algs_t){ .key_algorithm = key, .key_params = params, .signature_algorithm = sig, .key_bits = bits })
+
+/*
+ * Certificates without a version or extensions are generated from a request:
+ *   openssl x509 -req -in <csr> -key <key> -set_serial 0x1007 -sha256 \
+ *     -extfile <file with subjectKeyIdentifier=none and authorityKeyIdentifier=none> -outform DER
+ * which gives noext.der, a v3 certificate without extensions. v1.der is the same
+ * TBSCertificate with the version removed, signed again with openssl dgst -sha256 -sign.
+ */
+bool test_without_extensions(char *name) {
+    cert_t expected = {0};
+    __u8 serial[] = {0x10, 0x07};
+    set_serial(&expected, serial, sizeof(serial));
+    set_validity(&expected, "260101000000", "270101000000");
+    expected.ca_status = CERT_CA_UNKNOWN;
+    expected.algs = ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0);
 
     char path[64];
     snprintf(path, sizeof(path), "%s.der", name);
@@ -265,17 +317,27 @@ int main(int argc, char **argv) {
     fails += !test_datadoghq();
     fails += !test_digicert_ca();
     // -newkey rsa:2048 -sha256
-    fails += !test_generated("rsa2048", 0x01, OID_RSA_ENCRYPTION, NO_OID, OID_SHA256_RSA, 2048);
+    fails += !test_generated("rsa2048", 0x1001, "4EC34C3FDC90F26B23F6CA49DB36D8BCCC4B7271", CERT_CA_NO, ALGS(OID_RSA_ENCRYPTION, NO_OID, OID_SHA256_RSA, 2048));
     // -newkey rsa:3072 -sha384
-    fails += !test_generated("rsa3072", 0x02, OID_RSA_ENCRYPTION, NO_OID, OID_SHA384_RSA, 3072);
+    fails += !test_generated("rsa3072", 0x1002, "02AA1A8849645912858C84BDBDF00860DD08DA95", CERT_CA_NO, ALGS(OID_RSA_ENCRYPTION, NO_OID, OID_SHA384_RSA, 3072));
     // -newkey ec -pkeyopt ec_paramgen_curve:P-256 -sha256
-    fails += !test_generated("p256", 0x03, OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0);
+    fails += !test_generated("p256", 0x1003, "38AC230F2ADA5A24C87FE04E299C73D2CFFC0D76", CERT_CA_NO, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
     // -newkey ec -pkeyopt ec_paramgen_curve:P-384 -sha384
-    fails += !test_generated("p384", 0x04, OID_EC_PUBLIC_KEY, OID_P384, OID_ECDSA_SHA384, 0);
+    fails += !test_generated("p384", 0x1004, "E343B21105194B49B7ACA854DE83C4F55737CA6D", CERT_CA_NO, ALGS(OID_EC_PUBLIC_KEY, OID_P384, OID_ECDSA_SHA384, 0));
     // -newkey ed25519
-    fails += !test_generated("ed25519", 0x05, OID_ED25519, NO_OID, OID_ED25519, 0);
+    fails += !test_generated("ed25519", 0x1005, "B66A695DCAAAAB5C77A645E317C88C9A6D0D9D96", CERT_CA_NO, ALGS(OID_ED25519, NO_OID, OID_ED25519, 0));
     // -newkey ml-dsa-65
-    fails += !test_generated("mldsa65", 0x06, OID_ML_DSA_65, NO_OID, OID_ML_DSA_65, 0);
+    fails += !test_generated("mldsa65", 0x1006, "40340BD721F72EC8258C4BA5484D199582524F71", CERT_CA_NO, ALGS(OID_ML_DSA_65, NO_OID, OID_ML_DSA_65, 0));
+    // -newkey rsa:2048 -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_pss_saltlen:32
+    cert_algs_t pss = ALGS(OID_RSA_ENCRYPTION, NO_OID, OID_RSASSA_PSS, 2048);
+    pss.signature_hash = OID_SHA256;
+    fails += !test_generated("rsapss", 0x1009, "ADCC1D578A812C76B152F9565E5AA77E82069C72", CERT_CA_NO, pss);
+    // EC P-256 with basicConstraints=critical,CA:TRUE and no keyUsage
+    fails += !test_generated("noku", 0x1008, "91A413BCD79E03037EE71AE2F3E8D6F51D7559AC", CERT_CA_YES, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
+    // EC P-256 with 33 extensions, 28 of them -addext 1.3.6.1.4.1.99999.<n>=ASN1:UTF8String:x
+    fails += !test_generated("manyext", 0x100a, "B2BE3B2CA42505D7469B633B785D02B5A653DB16", CERT_CA_NO, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
+    fails += !test_without_extensions("noext");
+    fails += !test_without_extensions("v1");
 
     if (fails > 0) {
         printf("%d tests failed\n", fails);

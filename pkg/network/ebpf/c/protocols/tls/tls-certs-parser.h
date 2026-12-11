@@ -18,8 +18,11 @@
 #include <sys/types.h>
 
 #define log_debug(format, ...) printf(format "\n", ##__VA_ARGS__)
+#ifndef log_bail
 #define log_bail() log_debug("certs parser bailed in func %s line %d\n", __func__, __LINE__)
+#endif
 #define bpf_memcmp(a, b, sz) memcmp(a, b, sz)
+#define bpf_memcpy(a, b, sz) memcpy(a, b, sz)
 #define barrier_var(a)
 
 static __always_inline long bpf_probe_read_user(void *dst, __u32 size, const void *unsafe_ptr) {
@@ -168,7 +171,24 @@ static __always_inline data_t expect_der_elem(data_t *data, __u8 expected_type) 
 }
 
 
+static __always_inline bool peek_type(data_t *data, __u8 *type) {
+    if (is_data_consumed(*data)) {
+        return true;
+    }
+    return data_peek(type, data, 1);
+}
+
+// The version is DEFAULT v1, so v1 certificates omit it
 static __always_inline bool parse_cert_version(data_t *data) {
+    __u8 next_type = 0;
+    if (peek_type(data, &next_type)) {
+        log_bail();
+        return true;
+    }
+    if (next_type != (CONTEXT_SPECIFIC_TYPE | 0)) {
+        return false;
+    }
+
     data_t outer_version = expect_der_elem(data, CONTEXT_SPECIFIC_TYPE | 0);
     if (!outer_version.buf) {
         log_bail();
@@ -189,7 +209,8 @@ static __always_inline bool parse_cert_version(data_t *data) {
         return true;
     }
 
-    if (version != 2) {
+    // v1, v2 or v3
+    if (version > 2) {
         log_bail();
         return true;
     }
@@ -315,6 +336,55 @@ static __always_inline bool parse_alg_identifier(data_t *data, cert_oid_t *alg, 
     return false;
 }
 
+// 1.3.14.3.2.26, the RSASSA-PSS default hash
+#define SHA1_OID "\x2B\x0E\x03\x02\x1A"
+#define SHA1_OID_LEN 5
+
+static __always_inline bool is_rsa_pss_oid(cert_oid_t *oid);
+
+// Parses TBSCertificate.signature. For RSASSA-PSS it also reads the hash algorithm from
+// RSASSA-PSS-params ::= SEQUENCE { hashAlgorithm [0] AlgorithmIdentifier DEFAULT sha1, ... }.
+// Unparseable parameters leave signature_hash empty rather than failing the certificate.
+static __always_inline bool parse_signature_alg_identifier(data_t *data, cert_algs_t *algs) {
+    data_t alg_seq = expect_der_elem(data, SEQ_TYPE);
+    if (!alg_seq.buf) {
+        log_bail();
+        return true;
+    }
+
+    if (parse_oid(&alg_seq, &algs->signature_algorithm)) {
+        log_bail();
+        return true;
+    }
+    if (!is_rsa_pss_oid(&algs->signature_algorithm)) {
+        return false;
+    }
+
+    __u8 next_type = 0;
+    if (peek_type(&alg_seq, &next_type) || next_type != SEQ_TYPE) {
+        return false;
+    }
+    data_t params = expect_der_elem(&alg_seq, SEQ_TYPE);
+    if (!params.buf) {
+        return false;
+    }
+
+    if (peek_type(&params, &next_type) || next_type != CONTEXT_SPECIFIC_TYPE) {
+        algs->signature_hash.len = SHA1_OID_LEN;
+        bpf_memcpy(algs->signature_hash.data, SHA1_OID, SHA1_OID_LEN);
+        return false;
+    }
+    data_t hash_alg = expect_der_elem(&params, CONTEXT_SPECIFIC_TYPE);
+    if (!hash_alg.buf) {
+        return false;
+    }
+    if (parse_alg_identifier(&hash_alg, &algs->signature_hash, NULL)) {
+        algs->signature_hash.len = 0;
+    }
+
+    return false;
+}
+
 // a 16384-bit modulus plus its leading zero byte
 #define MAX_RSA_MODULUS_BYTES 2049
 
@@ -378,6 +448,16 @@ static __always_inline bool parse_rsa_key_bits(data_t key_bitstr, __u16 *bits) {
 #define PKCS1_ARC_LEN 8
 #define PKCS1_RSA_ENCRYPTION 1
 #define PKCS1_RSASSA_PSS 10
+
+static __always_inline bool is_rsa_pss_oid(cert_oid_t *oid) {
+    if (oid->len != PKCS1_ARC_LEN + 1) {
+        return false;
+    }
+    if (bpf_memcmp(PKCS1_ARC, oid->data, PKCS1_ARC_LEN)) {
+        return false;
+    }
+    return oid->data[PKCS1_ARC_LEN] == PKCS1_RSASSA_PSS;
+}
 
 static __always_inline bool is_rsa_key_oid(cert_oid_t *oid) {
     if (oid->len != PKCS1_ARC_LEN + 1) {
@@ -447,7 +527,75 @@ static __always_inline bool parse_key_usage(data_t *data, cert_t *cert) {
     const __u8 CA_BIT = 5;
     // bits are zero indexed, so we start from 7
     const __u8 CA_MASK = 1 << (7 - CA_BIT);
-    cert->is_ca = set_bits >= CA_BIT && (usage_bits & CA_MASK);
+    bool cert_sign = set_bits > CA_BIT && (usage_bits & CA_MASK);
+    // basicConstraints takes precedence when present
+    if (cert->ca_status == CERT_CA_UNKNOWN) {
+        cert->ca_status = cert_sign ? CERT_CA_YES : CERT_CA_NO;
+    }
+
+    return false;
+}
+
+// BasicConstraints ::= SEQUENCE { cA BOOLEAN DEFAULT FALSE, pathLenConstraint INTEGER OPTIONAL }
+static __always_inline bool parse_basic_constraints(data_t *data, cert_t *cert) {
+    data_t constraints_seq = expect_der_elem(data, SEQ_TYPE);
+    if (!constraints_seq.buf) {
+        log_bail();
+        return true;
+    }
+
+    cert->ca_status = CERT_CA_NO;
+
+    __u8 next_type = 0;
+    if (peek_type(&constraints_seq, &next_type) || next_type != BOOL_TYPE) {
+        return false;
+    }
+    data_t ca_bool = expect_der_elem(&constraints_seq, BOOL_TYPE);
+    if (!ca_bool.buf || data_size(ca_bool) != 1) {
+        log_bail();
+        return true;
+    }
+    __u8 is_ca = 0;
+    if (data_read(&is_ca, &ca_bool, 1)) {
+        log_bail();
+        return true;
+    }
+    if (is_ca) {
+        cert->ca_status = CERT_CA_YES;
+    }
+
+    return false;
+}
+
+// AuthorityKeyIdentifier ::= SEQUENCE { keyIdentifier [0] IMPLICIT OCTET STRING OPTIONAL, ... }
+static __always_inline bool parse_authority_key_id(data_t *data, cert_t *cert) {
+    data_t aki_seq = expect_der_elem(data, SEQ_TYPE);
+    if (!aki_seq.buf) {
+        log_bail();
+        return true;
+    }
+
+    // the key identifier is context specific primitive [0]
+    const __u8 KEY_ID_TYPE = 0x80;
+    __u8 next_type = 0;
+    if (peek_type(&aki_seq, &next_type) || next_type != KEY_ID_TYPE) {
+        return false;
+    }
+    data_t key_id = expect_der_elem(&aki_seq, KEY_ID_TYPE);
+    if (!key_id.buf) {
+        log_bail();
+        return true;
+    }
+
+    __u32 size = data_size(key_id);
+    if (size == 0 || size > KEY_ID_LEN) {
+        return false;
+    }
+    if (data_read(&cert->aki.data, &key_id, size)) {
+        log_bail();
+        return true;
+    }
+    cert->aki.len = size;
 
     return false;
 }
@@ -515,8 +663,17 @@ static __always_inline bool parse_alternative_names(data_t *data, cert_t *cert) 
 
 #define SUBJECT_ALT_NAME_ID "\x55\x1D\x11"
 #define KEY_USAGE_ID "\x55\x1D\x0F"
+#define BASIC_CONSTRAINTS_ID "\x55\x1D\x13"
+#define AUTHORITY_KEY_ID_ID "\x55\x1D\x23"
 
-static __always_inline bool parse_single_extension(data_t *data, data_t *key_usage_value, data_t *alt_name_value) {
+typedef struct {
+    data_t key_usage;
+    data_t alt_name;
+    data_t basic_constraints;
+    data_t authority_key_id;
+} cert_extensions_t;
+
+static __always_inline bool parse_single_extension(data_t *data, cert_extensions_t *exts) {
     data_t single_ext_seq = expect_der_elem(data, SEQ_TYPE);
     if (!single_ext_seq.buf) {
         log_bail();
@@ -560,16 +717,29 @@ static __always_inline bool parse_single_extension(data_t *data, data_t *key_usa
     }
 
     if (!bpf_memcmp(KEY_USAGE_ID, obj_id_buf, 3)) {
-        *key_usage_value = extension_value;
+        exts->key_usage = extension_value;
     } else if (!bpf_memcmp(SUBJECT_ALT_NAME_ID, obj_id_buf, 3)) {
-        *alt_name_value = extension_value;
+        exts->alt_name = extension_value;
+    } else if (!bpf_memcmp(BASIC_CONSTRAINTS_ID, obj_id_buf, 3)) {
+        exts->basic_constraints = extension_value;
+    } else if (!bpf_memcmp(AUTHORITY_KEY_ID_ID, obj_id_buf, 3)) {
+        exts->authority_key_id = extension_value;
     }
 
     return false;
 }
 
 
+#define MAX_CERT_EXTENSIONS 24
+
+// Extensions are optional (v1 and v2 certificates have none). Extensions past
+// MAX_CERT_EXTENSIONS are ignored rather than failing the certificate.
 static __always_inline bool parse_cert_extensions(data_t *data, cert_t *cert) {
+    __u8 next_type = 0;
+    if (peek_type(data, &next_type) || next_type != (CONTEXT_SPECIFIC_TYPE | 3)) {
+        return false;
+    }
+
     data_t extensions = expect_der_elem(data, CONTEXT_SPECIFIC_TYPE | 3);
     if (!extensions.buf) {
         log_bail();
@@ -577,42 +747,63 @@ static __always_inline bool parse_cert_extensions(data_t *data, cert_t *cert) {
     }
 
     data_t extensions_seq = expect_der_elem(&extensions, SEQ_TYPE);
-    if (!extensions.buf) {
+    if (!extensions_seq.buf) {
         log_bail();
         return true;
     }
 
+    cert_extensions_t exts = {0};
 
-    data_t key_usage_value = {0};
-    data_t alt_name_value = {0};
-
-    for (int i = 0; i < 24; i++) {
+    for (int i = 0; i < MAX_CERT_EXTENSIONS; i++) {
         if (is_data_consumed(extensions_seq)) {
             break;
         }
-        if (parse_single_extension(&extensions_seq, &key_usage_value, &alt_name_value)) {
+        if (parse_single_extension(&extensions_seq, &exts)) {
             log_bail();
             return true;
         }
     }
 
-
-    if (!is_data_consumed(extensions_seq)) {
+    if (exts.basic_constraints.buf && parse_basic_constraints(&exts.basic_constraints, cert)) {
         log_bail();
         return true;
     }
 
-
-    if (key_usage_value.buf && parse_key_usage(&key_usage_value, cert)) {
+    if (exts.key_usage.buf && parse_key_usage(&exts.key_usage, cert)) {
         log_bail();
         return true;
     }
 
-    if (alt_name_value.buf && parse_alternative_names(&alt_name_value, cert)) {
+    if (exts.authority_key_id.buf && parse_authority_key_id(&exts.authority_key_id, cert)) {
         log_bail();
         return true;
     }
 
+    if (exts.alt_name.buf && parse_alternative_names(&exts.alt_name, cert)) {
+        log_bail();
+        return true;
+    }
+
+    return false;
+}
+
+// issuerUniqueID [1] and subjectUniqueID [2] are IMPLICIT OPTIONAL and long deprecated
+static __always_inline bool skip_unique_ids(data_t *data) {
+    for (int i = 0; i < 2; i++) {
+        __u8 next_type = 0;
+        if (peek_type(data, &next_type)) {
+            return false;
+        }
+        // primitive or constructed [1] or [2]
+        __u8 tag = next_type & ~0x20;
+        if (tag != 0x81 && tag != 0x82) {
+            return false;
+        }
+        if (!expect_der_elem(data, next_type).buf) {
+            log_bail();
+            return true;
+        }
+    }
     return false;
 }
 
@@ -634,7 +825,7 @@ static __always_inline bool parse_tbs_cert(data_t *data, cert_t *cert) {
         return true;
     }
 
-    if (parse_alg_identifier(&tbs_cert_seq, &cert->algs.signature_algorithm, NULL)) {
+    if (parse_signature_alg_identifier(&tbs_cert_seq, &cert->algs)) {
         log_bail();
         return true;
     }
@@ -660,8 +851,10 @@ static __always_inline bool parse_tbs_cert(data_t *data, cert_t *cert) {
         return true;
     }
 
-    // issuerUniqueID and subjectUniqueID come next, but they are
-    // IMPLICIT OPTIONAL, long deprecated and never seen
+    if (skip_unique_ids(&tbs_cert_seq)) {
+        log_bail();
+        return true;
+    }
 
     if (parse_cert_extensions(&tbs_cert_seq, cert)) {
         log_bail();
@@ -674,34 +867,28 @@ static __always_inline bool parse_tbs_cert(data_t *data, cert_t *cert) {
 
 #define SIG_CHUNKS 8
 static __always_inline bool parse_signature(data_t *data, cert_t *cert) {
-    // algorithm -- irrelevant
+    // algorithm -- irrelevant, it repeats TBSCertificate.signature
     if (!expect_der_elem(data, SEQ_TYPE).buf) {
-        log_debug("no seq");
         log_bail();
         return true;
     }
 
     data_t sig_bitstr = expect_der_elem(data, BIT_STR_TYPE);
     if (!sig_bitstr.buf) {
-        log_debug("no bitstr");
         log_bail();
         return true;
     }
     // skip the first byte which indicates how many bits are missing
     sig_bitstr.buf++;
 
-    // turn the signature (a source of random bits) into a unique-enough UUID,
-    // by XOR'ing the signature togther.
-    __u32 xor_total = 0;
-    __u32 chunks[SIG_CHUNKS] = {0};
+    // the signature is a source of random bits, so fold its start into a unique-enough ID
+    __u64 chunks[SIG_CHUNKS] = {0};
 
-    __u32 to_copy = data_size(sig_bitstr) / sizeof(__u32);
-    __u32 to_copy_bytes = to_copy * sizeof(__u32);
+    __u32 to_copy_bytes = data_size(sig_bitstr);
     if (to_copy_bytes > sizeof(chunks)) {
         to_copy_bytes = sizeof(chunks);
-        to_copy = SIG_CHUNKS;
     }
-    if (to_copy == 0) {
+    if (to_copy_bytes < sizeof(__u64)) {
         log_bail();
         return true;
     }
@@ -711,11 +898,18 @@ static __always_inline bool parse_signature(data_t *data, cert_t *cert) {
         return true;
     }
 
+    // rotating each chunk keeps repeated chunks from cancelling out
+    __u64 id = 0;
     for (int i = 0; i < SIG_CHUNKS; i++) {
-        xor_total ^= chunks[i];
+        __u64 rot = i * 8;
+        id ^= rot ? (chunks[i] << rot) | (chunks[i] >> (64 - rot)) : chunks[i];
+    }
+    // 0 means no certificate
+    if (!id) {
+        id = 1;
     }
 
-    cert->cert_id = xor_total;
+    cert->cert_id = id;
 
     return false;
 }

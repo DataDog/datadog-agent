@@ -34,6 +34,8 @@ enum telemetry_counter {
     tls_hello_malformed,
     tls_alert_before_server_hello,
     tls_hello_continued,
+    tls_cert_info_update_failed,
+    tls_cert_handshake_update_failed,
 };
 
 static __always_inline void __increment_telemetry_count(enum telemetry_counter counter_name, int times) {
@@ -101,6 +103,12 @@ static __always_inline void __increment_telemetry_count(enum telemetry_counter c
         break;
     case tls_hello_continued:
         __sync_fetch_and_add(&val->tls_hello_continued, times);
+        break;
+    case tls_cert_info_update_failed:
+        __sync_fetch_and_add(&val->tls_cert_info_update_failed, times);
+        break;
+    case tls_cert_handshake_update_failed:
+        __sync_fetch_and_add(&val->tls_cert_handshake_update_failed, times);
         break;
     }
 }

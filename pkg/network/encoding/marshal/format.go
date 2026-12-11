@@ -139,6 +139,10 @@ func FormatConnection(builder *model.ConnectionBuilder, conn *network.Connection
 		certInfo := conn.CertInfo.Value()
 		dynamicTags = mergeDynamicTags(dynamicTags, certInfo.GetDynamicTags())
 	}
+	if conn.HasPeerCertInfo() {
+		peerCertInfo := conn.PeerCertInfo.Value()
+		dynamicTags = mergeDynamicTags(dynamicTags, peerCertInfo.GetPeerDynamicTags())
+	}
 
 	// conn is shared with the caller, so the encoder tags are merged locally
 	tags, tagChecksum := formatTags(conn, conn.StaticTags|staticTags, tagsSet, dynamicTags)

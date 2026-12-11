@@ -512,6 +512,31 @@ func TestEnableCertCollectionMapCleanerInterval(t *testing.T) {
 	})
 }
 
+func TestCertCollectionMaxTrackedCerts(t *testing.T) {
+	t.Run("default value", func(t *testing.T) {
+		mock.NewSystemProbe(t)
+		cfg := New()
+
+		assert.Equal(t, uint32(4096), cfg.CertCollectionMaxTrackedCerts)
+	})
+
+	t.Run("via YAML", func(t *testing.T) {
+		mockSystemProbe := mock.NewSystemProbe(t)
+		mockSystemProbe.SetInTest("network_config.cert_collection_max_tracked_certs", 1024)
+		cfg := New()
+
+		assert.Equal(t, uint32(1024), cfg.CertCollectionMaxTrackedCerts)
+	})
+
+	t.Run("via ENV variable", func(t *testing.T) {
+		mock.NewSystemProbe(t)
+		t.Setenv("DD_NETWORK_CONFIG_CERT_COLLECTION_MAX_TRACKED_CERTS", "2048")
+		cfg := New()
+
+		assert.Equal(t, uint32(2048), cfg.CertCollectionMaxTrackedCerts)
+	})
+}
+
 func TestEnableContainerStore(t *testing.T) {
 	t.Run("default value", func(t *testing.T) {
 		mock.NewSystemProbe(t)

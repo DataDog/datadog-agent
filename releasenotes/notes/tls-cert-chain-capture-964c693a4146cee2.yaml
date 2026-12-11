@@ -1,0 +1,22 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+enhancements:
+  - |
+    TLS certificate collection in Cloud Network Monitoring now records every
+    certificate a process sends, in wire order, so the first certificate is
+    always taken as the leaf and a CA certificate after it is no longer dropped.
+    It reads RSA-PSS signature hashes, version 1 certificates, and certificates
+    with more than 24 extensions, and names SHA-1, MD5, DSA, secp256k1, and
+    Brainpool algorithms. The new ``network_config.cert_collection_max_tracked_certs``
+    setting (default 4096) sizes the certificate map.
+upgrade:
+  - |
+    Cloud Network Monitoring now reports RSA-PSS certificate signatures with their
+    hash, such as ``tls_cert_signature_algorithm:sha256-rsa-pss``, instead of
+    ``rsa-pss``.

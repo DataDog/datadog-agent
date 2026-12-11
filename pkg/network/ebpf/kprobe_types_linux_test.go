@@ -96,6 +96,14 @@ func TestCgoAlignment_CertAlgs(t *testing.T) {
 	ebpftest.AssertCgoAlignment[CertAlgs](t)
 }
 
+func TestCgoAlignment_SSLHandshakeKey(t *testing.T) {
+	ebpftest.AssertCgoAlignment[SSLHandshakeKey](t)
+}
+
 func TestCgoAlignment_SSLHandshakeState(t *testing.T) {
 	ebpftest.AssertCgoAlignment[SSLHandshakeState](t)
+}
+
+func TestCgoAlignment_CertKeyID(t *testing.T) {
+	ebpftest.AssertCgoAlignment[CertKeyID](t)
 }
