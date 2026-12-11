@@ -207,6 +207,22 @@ derives the keypair name from the container username; use the host instead.
 - When the agent needs to be inspected in a given environment (e.g. EKS, ECS, a cloud VM) that is not easily reproducible locally, use the manual QA infrastructure.
 - Full guide (scenarios, commands, stack lifecycle): `doc/how-to/test/manual-qa/index.md`
 
+#### Testing on Windows from Linux/macOS
+To run Windows unit tests or test Windows binaries before CI without a Windows machine:
+1. Ensure E2E setup is complete (`dda inv e2e.setup --team=<github-team>`, with `/etc/environment` loaded on workspaces) and provision a VM:
+   ```bash
+   dda inv aws.create-vm -o=windows --no-interactive
+   ```
+   The first run can take ~10 minutes (Pulumi compile + Windows boot + Agent MSI install). Destroy it when done with `dda inv aws.destroy-vm`.
+2. Cross-compile Windows `*_test.exe` or Go/C binaries with Bazel:
+   ```bash
+   bazel build --platforms=//bazel/platforms:windows_x86_64 //pkg/<path>:<pkg>_test
+   ```
+   (Targets pulling in `//rtloader`, such as `//cmd/agent:agent`, cannot currently cross-link from Linux because the hermetic LLVM Windows toolchain does not ship `libc++`; pure-Go tests and binaries without `//rtloader` such as `//cmd/trace-agent:trace-agent` build cleanly.)
+3. Copy the `.exe` with `scp -C` and run it over SSH:
+   - On workspaces where `ssh-agent` is forwarded, `e2e.setup`'s encrypted key is not loaded into the agent; use `SSH_ASKPASS` + `SSH_ASKPASS_REQUIRE=force` reading `configParams.aws.privateKeyPassword` from `~/.test_infra_config.yaml`.
+   - The default Windows SSH shell is PowerShell 5.1: separate commands with `;` (not `&&`), and put `--%` before Go test flags (`C:\Windows\Temp\foo_test.exe --% -test.v -test.run=...`) so PowerShell does not split `-test.v`.
+
 ### Linting
 - Go: `dda inv linter.go` (see the `dda inv` table above)
 - AST rules (`ast-grep`): `dda inv linter.ast-grep` (hermetic binary: `//internal/tools:ast-grep`; rule tests: `bazel test //internal/tools/ast-grep:ast_grep_rules_test`; legacy ceilings: `internal/tools/ast-grep/allowlists/`)
@@ -229,8 +245,10 @@ GOOS=windows GOARCH=amd64 dda inv linter.go --module=<module path>
 Cross-linting for Windows needs mingw-w64 on `PATH` (`brew install mingw-w64` on
 macOS). `CGO_ENABLED=0` is not a substitute: core packages reach
 `pkg/util/winutil`, which requires real cgo. Note that
-`bazel build --platforms=@rules_go//go/toolchain:windows_amd64` builds libraries
-and `*_test` targets alike, cgo included, but `bazel test` cannot run the latter.
+`bazel build --platforms=//bazel/platforms:windows_x86_64` builds libraries
+and `*_test` targets alike with cgo enabled (`@rules_go//go/toolchain:windows_amd64`
+sets `CGO_ENABLED=0`), but `bazel test` cannot run Windows tests on Linux/macOS —
+copy the built `*_test.exe` to a Windows VM instead (see [Testing on Windows from Linux/macOS](#testing-on-windows-from-linuxmacos)).
 
 ## Build System
 
