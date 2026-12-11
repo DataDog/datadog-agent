@@ -12,6 +12,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/inventory"
+	mockconfig "github.com/DataDog/datadog-agent/pkg/config/mock"
 )
 
 func TestDiscoveryCollector_List(t *testing.T) {
@@ -476,7 +479,7 @@ func TestDiscoverCRDResourceKind(t *testing.T) {
 			}},
 		},
 	}}
-	collector, err := discovery.DiscoverCRDResource("people", "example.com/v1")
+	collector, err := discovery.DiscoverCRDResource("people", "example.com/v1", inventory.NewCollectorInventory(mockconfig.New(t), nil, nil))
 	if assert.NoError(t, err) {
 		assert.Equal(t, "Person", collector.Metadata().Kind)
 	}

@@ -397,9 +397,6 @@ func TestResourceCollectors(t *testing.T) {
 			ExpectedResourcesProcessed: 1,
 			ExpectedMetadataMessages:   1,
 			ExpectedManifestMessages:   1,
-			SetupFn: func(rcfg *collectors.CollectorRunConfig) {
-				rcfg.Tagger = tagger
-			},
 			AssertionsFn: func(t *testing.T, _ *collectors.CollectorRunConfig, result *collectors.CollectorRunResult) {
 				if tc.cached != nil {
 					cached := collector.Informer().GetStore().List()

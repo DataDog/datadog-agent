@@ -12,6 +12,7 @@ import (
 
 	model "github.com/DataDog/agent-payload/v5/process"
 
+	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/common"
 	"github.com/DataDog/datadog-agent/pkg/redact"
@@ -22,6 +23,8 @@ type CRHandlers struct {
 	common.TypedHandlers[*unstructured.Unstructured]
 	// IsGenericResource is a flag to indicate if the resource is a generic resource.
 	IsGenericResource bool
+	// Tagger provides the autoscaler tags of the resources.
+	Tagger tagger.Component
 }
 
 // BeforeMarshalling keeps the kind and the API version that unstructured objects get from the API server.
@@ -80,7 +83,7 @@ func (cr *CRHandlers) ResourceList(_ processors.ProcessorContext, list interface
 //
 //nolint:revive // TODO(CAPP) Fix revive linter
 func (cr *CRHandlers) GetMetadataTags(ctx processors.ProcessorContext, resourceMetadataModel interface{}) []string {
-	return processors.GetAutoscalerTags(ctx.(*processors.K8sProcessorContext).Tagger, resourceMetadataModel)
+	return processors.GetAutoscalerTags(cr.Tagger, resourceMetadataModel)
 }
 
 // ScrubBeforeExtraction is a handler called to redact the raw resource before
