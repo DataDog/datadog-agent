@@ -152,8 +152,19 @@ def _test_flavor(
     label: str, *args: str, env: dict[str, str], gotestsum_format: str, result_junit: str, result_json: str
 ) -> TestResult | None:
     """Run an @go_e2e target, whose gotestsum takes its settings from GOTESTSUM_* env vars."""
+    diag_flags: list[str] = []
+    if os.environ.get("E2E_BAZEL_GRPC_DIAG") == "1":
+        diag_dir = os.path.abspath(os.path.join(os.environ.get("E2E_OUTPUT_DIR", "."), "bazel-diag"))
+        os.makedirs(diag_dir, exist_ok=True)
+        diag_flags = [
+            f"--experimental_remote_grpc_log={os.path.join(diag_dir, 'bazel_grpc.log')}",
+            f"--profile={os.path.join(diag_dir, 'bazel_profile.json.gz')}",
+            "--experimental_collect_system_network_usage",
+            "--remote_max_connections=32",
+        ]
     res = bazel(
         "run",
+        *diag_flags,
         f"--run_env=GOTESTSUM_FORMAT={gotestsum_format}",
         f"--run_env=GOTESTSUM_JSONFILE={os.path.abspath(result_json)}",
         f"--run_env=GOTESTSUM_JUNITFILE={os.path.abspath(result_junit)}",
