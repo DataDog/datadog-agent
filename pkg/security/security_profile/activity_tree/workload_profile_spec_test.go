@@ -954,6 +954,26 @@ func TestWorkloadProfileSpec_EvictionRemovesOldProcessSubtree(t *testing.T) {
 	requireSpecInvariants(t, tree)
 }
 
+// A parent stays as long as a child is recent enough: its last seen is at least as recent as its children's.
+func TestWorkloadProfileSpec_EvictionKeepsActiveChains(t *testing.T) {
+	tree := newSpecTree()
+	worker := specProc("/usr/local/bin/redis-check-aof")
+	specInsert(t, tree, specTag1, specEvent(model.ExecEventType, specAt(1), specEntrypoint, specRedis, worker))
+	specInsert(t, tree, specTag1, specOpen(specAt(100), "/data/redis/part/dump.rdb", unix.O_RDONLY, specEntrypoint, specRedis, worker))
+	specInsert(t, tree, specTag1, specOpen(specAt(1), "/data/redis/part/old.rdb", unix.O_RDONLY, specEntrypoint, specRedis, worker))
+	specInsert(t, tree, specTag1, specOpen(specAt(100), "/data/redis/part/old.rdb", unix.O_RDONLY, specEntrypoint, specRedis, worker))
+	specInsert(t, tree, specTag1, specOpen(specAt(1), "/data/redis/part/stale.rdb", unix.O_RDONLY, specEntrypoint, specRedis, worker))
+
+	specEvict(tree, specAt(101), 50*time.Second)
+	require.Len(t, tree.ProcessNodes, 1, "the root is kept: a process below it is active")
+	check := specFindProcess(tree.ProcessNodes, worker.FileEvent.PathnameStr)
+	require.NotNil(t, check, "the active process is kept with its ancestors")
+	assert.NotNil(t, specFile(check, "/data/redis/part/dump.rdb"))
+	assert.NotNil(t, specFile(check, "/data/redis/part/old.rdb"))
+	assert.Nil(t, specFile(check, "/data/redis/part/stale.rdb"), "a nested file too old is evicted")
+	requireSpecInvariants(t, tree)
+}
+
 // A directory whose files are all too old is evicted with them.
 func TestWorkloadProfileSpec_EvictionRemovesOldDirectories(t *testing.T) {
 	tree := newSpecTree()
@@ -969,7 +989,7 @@ func TestWorkloadProfileSpec_EvictionRemovesOldDirectories(t *testing.T) {
 
 // Eviction works per image tag: a node too old for a tag loses that tag and keeps the others.
 func TestWorkloadProfileSpec_EvictionIsPerTag(t *testing.T) {
-	for _, activity := range specActivitiesExcept("directory", "file") {
+	for _, activity := range specActivities {
 		if activity.name == "mount" {
 			continue
 		}
@@ -990,6 +1010,28 @@ func TestWorkloadProfileSpec_EvictionIsPerTag(t *testing.T) {
 			requireSpecInvariants(t, tree)
 		})
 	}
+}
+
+// An intermediate node with no remaining child that has a tag loses this tag.
+func TestWorkloadProfileSpec_EvictionIntermediateLosesTag(t *testing.T) {
+	tree := newSpecTree()
+	specInsert(t, tree, specTag1, specBind(specAt(1), "0.0.0.0", 6379, 0, specEntrypoint, specRedis))
+	specInsert(t, tree, specTag2, specConnect(specAt(100), "10.0.1.8", 6379, 0, specEntrypoint, specRedis))
+	specInsert(t, tree, specTag1, specDNS(specAt(1), "replica.redis.local", 1, specEntrypoint, specRedis))
+	specInsert(t, tree, specTag2, specDNS(specAt(100), "replica.redis.local", 28, specEntrypoint, specRedis))
+	specInsert(t, tree, specTag1, specOpen(specAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, specEntrypoint, specRedis))
+	specInsert(t, tree, specTag2, specOpen(specAt(100), "/data/redis/appendonly.aof", unix.O_RDONLY, specEntrypoint, specRedis))
+	specInsert(t, tree, specTag1, specOpen(specAt(100), "/tmp/alive", unix.O_RDONLY, specEntrypoint, specRedis))
+
+	specEvict(tree, specAt(101), 50*time.Second)
+	redis := specFindProcess(tree.ProcessNodes, specRedis.FileEvent.PathnameStr)
+	require.NotNil(t, redis)
+	require.Len(t, redis.Sockets, 1)
+	assert.Equal(t, []string{specTag2}, specTags(tree, &redis.Sockets[0].NodeBase), "the socket only has a child of %s left", specTag2)
+	assert.Equal(t, []string{specTag2}, specTags(tree, &redis.DNSNames["replica.redis.local"].NodeBase))
+	assert.Equal(t, []string{specTag2}, specTags(tree, &specFile(redis, "/data/redis").NodeBase))
+	assert.Equal(t, []string{specTag2}, specTags(tree, &specFile(redis, "/data").NodeBase))
+	requireSpecInvariants(t, tree)
 }
 
 // Mount nodes are never evicted by the tick.
@@ -1091,18 +1133,3 @@ func TestWorkloadProfileSpec_MultiTagEvictImageTag(t *testing.T) {
 }
 
 // --- The example of the specification ---
-
-// specActivitiesExcept returns the activities of specActivities, without the named ones.
-func specActivitiesExcept(names ...string) []specActivity {
-	skip := map[string]bool{}
-	for _, name := range names {
-		skip[name] = true
-	}
-	var activities []specActivity
-	for _, activity := range specActivities {
-		if !skip[activity.name] {
-			activities = append(activities, activity)
-		}
-	}
-	return activities
-}

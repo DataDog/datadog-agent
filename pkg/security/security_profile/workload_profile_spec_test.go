@@ -16,6 +16,7 @@ package securityprofile
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -104,6 +105,21 @@ func wpEvent(eventType model.EventType, imageTag string, at time.Time, extraTags
 	return event
 }
 
+func wpOpen(imageTag string, at time.Time, path string, extraTags ...string) *model.Event {
+	event := wpEvent(model.FileOpenEventType, imageTag, at, extraTags...)
+	event.Open.File.PathnameStr = path
+	event.Open.File.BasenameStr = filepath.Base(path)
+	return event
+}
+
+func wpMount(imageTag string, at time.Time, mountPoint string) *model.Event {
+	event := wpEvent(model.FileMountEventType, imageTag, at)
+	event.Mount.Mount.Path = mountPoint
+	event.Mount.Mount.RootStr = "/"
+	event.Mount.Mount.FSType = "ext4"
+	return event
+}
+
 func wpInsert(t *testing.T, m *ManagerV2, event *model.Event) *profile.Profile {
 	t.Helper()
 	p, _, _ := m.insertEventIntoProfile(event)
@@ -158,6 +174,35 @@ func TestWorkloadProfileSpec_HeaderTags(t *testing.T) {
 }
 
 // --- Eviction tick ---
+
+// The eviction tick removes the nodes too old for a tag, keeps the others, and never evicts mount nodes.
+func TestWorkloadProfileSpec_EvictionTick(t *testing.T) {
+	m, _, _ := newWPManager(t)
+	old := time.Now().Add(-2 * time.Hour)
+	now := time.Now()
+	p := wpInsert(t, m, wpOpen(wpTag1, old, "/tmp/old"))
+	wpInsert(t, m, wpOpen(wpTag1, now, "/tmp/new"))
+	wpInsert(t, m, wpOpen(wpTag2, old, "/tmp/new"))
+	wpInsert(t, m, wpMount(wpTag1, old, "/data"))
+
+	m.evictUnusedNodes()
+	tag1, tag2 := p.ActivityTree.GetImageTagID(wpTag1), p.ActivityTree.GetImageTagID(wpTag2)
+	var files []string
+	for _, root := range p.ActivityTree.ProcessNodes {
+		if tmp, ok := root.Files["tmp"]; ok {
+			for name, file := range tmp.Children {
+				files = append(files, name)
+				if name == "new" {
+					assert.True(t, file.HasImageTag(tag1), "/tmp/new is recent for %s", wpTag1)
+					assert.False(t, file.HasImageTag(tag2), "/tmp/new is too old for %s", wpTag2)
+				}
+			}
+		}
+	}
+	assert.Equal(t, []string{"new"}, files)
+	require.Len(t, p.ActivityTree.Mounts, 1, "a mount node is never evicted by the tick")
+	assert.True(t, p.ActivityTree.Mounts[0].HasImageTag(tag1))
+}
 
 // --- Last anomaly sent, per image tag ---
 
