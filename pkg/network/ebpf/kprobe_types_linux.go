@@ -206,11 +206,12 @@ type ClassificationProgram = uint32
 type ClassificationTLSProgram = uint32
 
 const (
-	ClassificationTLSClient            ClassificationTLSProgram = 0x0
-	ClassificationTLSServer            ClassificationTLSProgram = 0x1
-	ClassificationTLSHelloContinuation ClassificationTLSProgram = 0x4
-	ClassificationQUIC                 ClassificationTLSProgram = 0x6
-	ClassificationQueues               ClassificationProgram    = 0x2
-	ClassificationDBs                  ClassificationProgram    = 0x3
-	ClassificationGRPC                 ClassificationProgram    = 0x5
+	ClassificationTLSClient                  ClassificationTLSProgram = 0x0
+	ClassificationTLSServer                  ClassificationTLSProgram = 0x1
+	ClassificationTLSHelloContinuation       ClassificationTLSProgram = 0x4
+	ClassificationTLSServerHelloContinuation ClassificationTLSProgram = 0x7
+	ClassificationQUIC                       ClassificationTLSProgram = 0x6
+	ClassificationQueues                     ClassificationProgram    = 0x2
+	ClassificationDBs                        ClassificationProgram    = 0x3
+	ClassificationGRPC                       ClassificationProgram    = 0x5
 )

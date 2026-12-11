@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    Cloud Network Monitoring on Linux now reports the ``tls.version`` tag of a TLS connection whose
+    ServerHello continues in the next TCP segment before its supported_versions extension. Such
+    connections, common with post-quantum key exchange groups such as X25519MLKEM768 and servers
+    that put the key share first, used to report a key exchange group and a cipher suite without a
+    TLS version.
