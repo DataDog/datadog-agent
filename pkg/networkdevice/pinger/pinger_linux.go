@@ -8,6 +8,7 @@
 package pinger
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -41,17 +42,17 @@ func New(cfg Config) (Pinger, error) {
 // Ping takes a host and depending on the config will either
 // directly ping the host sending packets over a UDP socket
 // or a raw socket
-func (p *LinuxPinger) Ping(host string) (*Result, error) {
+func (p *LinuxPinger) Ping(ctx context.Context, host string) (*Result, error) {
 	if !p.cfg.UseRawSocket {
-		return RunPing(&p.cfg, host)
+		return RunPingContext(ctx, &p.cfg, host)
 	}
 
-	return getPing(p.sysprobeClient, clientID, host, p.cfg.Count, p.cfg.Interval, p.cfg.Timeout)
+	return getPing(ctx, p.sysprobeClient, clientID, host, p.cfg.Count, p.cfg.Interval, p.cfg.Timeout)
 }
 
-func getPing(client *http.Client, clientID string, host string, count int, interval time.Duration, timeout time.Duration) (*Result, error) {
+func getPing(ctx context.Context, client *http.Client, clientID string, host string, count int, interval time.Duration, timeout time.Duration) (*Result, error) {
 	url := sysprobeclient.ModuleURL(sysconfigtypes.PingModule, fmt.Sprintf("/ping/%s?client_id=%s&count=%d&interval=%d&timeout=%d", host, clientID, count, interval, timeout))
-	req, err := http.NewRequest("GET", url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}

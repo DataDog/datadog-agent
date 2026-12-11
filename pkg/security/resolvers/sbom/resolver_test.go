@@ -3235,3 +3235,77 @@ func TestTriggerScanRetriesOnFullChan(t *testing.T) {
 		}
 	})
 }
+
+// TestReplay checks that a replay hands over the current report of every SBOM
+// with packages, the one of the host included, each while the lock of its SBOM
+// is held, and leaves the time of the last forward as it is.
+func TestReplay(t *testing.T) {
+	sboms, err := simplelru.NewLRU[containerutils.ContainerID, *SBOM](10, nil)
+	if err != nil {
+		t.Fatalf("NewLRU: %v", err)
+	}
+	withPackages := func(sbom *SBOM) *SBOM {
+		sbom.setReport([]sbomtypes.PackageWithInstalledFiles{{
+			Package:        sbomtypes.Package{Name: "bash"},
+			InstalledFiles: []string{"/usr/bin/bash"},
+		}})
+		return sbom
+	}
+	running := withPackages(NewSBOM("running", nil, "image:tag"))
+	stopped := withPackages(NewSBOM("stopped", nil, "image:tag"))
+	stopped.stop()
+	for _, sbom := range []*SBOM{running, stopped, NewSBOM("empty", nil, "image:tag")} {
+		sboms.Add(sbom.ContainerID, sbom)
+	}
+	r := &Resolver{sboms: sboms, hostSBOM: withPackages(NewSBOM("", nil, ""))}
+	byID := map[string]*SBOM{"running": running, "": r.hostSBOM}
+
+	var pushed, flushed []string
+	err = r.Replay(func(report *sbompkg.ScanResult) {
+		if sbom, ok := byID[report.RequestID]; !ok {
+			t.Errorf("pushed %q, want running or the host", report.RequestID)
+		} else if sbom.TryLock() {
+			sbom.Unlock()
+			t.Errorf("the SBOM of %q was unlocked at its push", report.RequestID)
+		}
+		pushed = append(pushed, report.RequestID)
+	}, func() error {
+		flushed = append(flushed, pushed[len(pushed)-1])
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("Replay: %v", err)
+	}
+
+	if want := []string{"running", ""}; !slices.Equal(pushed, want) || !slices.Equal(flushed, want) {
+		t.Errorf("pushed %q and flushed %q, want %q for both", pushed, flushed, want)
+	}
+	if !running.data.forwardedAt.IsZero() {
+		t.Errorf("forwardedAt = %v, want the zero time the replay leaves", running.data.forwardedAt)
+	}
+}
+
+// TestReplayStopsOnFlushError checks that a replay stops at the first report
+// that its stream fails to send.
+func TestReplayStopsOnFlushError(t *testing.T) {
+	sboms, err := simplelru.NewLRU[containerutils.ContainerID, *SBOM](10, nil)
+	if err != nil {
+		t.Fatalf("NewLRU: %v", err)
+	}
+	for _, id := range []containerutils.ContainerID{"first", "second"} {
+		sbom := NewSBOM(id, nil, "image:tag")
+		sbom.setReport([]sbomtypes.PackageWithInstalledFiles{{Package: sbomtypes.Package{Name: "bash"}}})
+		sboms.Add(id, sbom)
+	}
+	r := &Resolver{sboms: sboms}
+
+	broken := errors.New("broken stream")
+	flushes := 0
+	err = r.Replay(func(*sbompkg.ScanResult) {}, func() error {
+		flushes++
+		return broken
+	})
+	if !errors.Is(err, broken) || flushes != 1 {
+		t.Errorf("Replay = %v after %d flushes, want %v after 1", err, flushes, broken)
+	}
+}

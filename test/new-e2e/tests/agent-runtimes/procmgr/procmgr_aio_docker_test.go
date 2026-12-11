@@ -33,6 +33,9 @@ const (
 	// Any non-empty value passes 01-check-apikey.sh.
 	aioThrowawayAPIKey = "0123456789abcdef0123456789abcdef"
 
+	// Prepended to PATH in TestCoreAgentInheritsCustomPATH.
+	aioPathSentinel = "/opt/procmgr-e2e-path-sentinel"
+
 	aioContInitMarker90 = "cont-init-marker-90-bash-sh"
 	aioContInitMarker91 = "cont-init-marker-91-no-suffix"
 	aioContInitMarker92 = "cont-init-marker-92-symlink-target"
@@ -223,6 +226,63 @@ func (s *procmgrAIODockerSuite) TestCoreAgentInheritsDDEnv() {
 	s.True(environHas(environ, "DD_DD_URL"))
 	s.True(environHas(environ, "DD_PM_SOCKET_PATH"))
 	s.False(environHas(environ, "DD_PM_CONFIG_DIR"))
+
+	// No shipped YAML pins PATH for the core Agent, so it must see the container PATH.
+	containerPath, stderr, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr(
+		aioAgentContainer, "printenv", "PATH")
+	s.Require().NoError(err, stderr)
+	s.NotEmpty(strings.TrimSpace(containerPath))
+	s.Equal(strings.TrimSpace(containerPath), environValue(environ, "PATH"))
+}
+
+// The stock image PATH is too close to the PATH the catalog used to pin to tell the two
+// apart, so this runs a container whose PATH has a sentinel entry in front and checks that
+// the core Agent sees exactly that PATH.
+func (s *procmgrAIODockerSuite) TestCoreAgentInheritsCustomPATH() {
+	s.waitForAgentRunning(s.T(), 3*time.Minute)
+	imagePath, stderr, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr(
+		aioAgentContainer, "printenv", "PATH")
+	s.Require().NoError(err, stderr)
+	customPath := aioPathSentinel + ":" + strings.TrimSpace(imagePath)
+
+	image := s.agentImage(s.T())
+	name := fmt.Sprintf("aio-custom-path-%d", time.Now().UnixNano())
+	t := s.T()
+	// DD_HOSTNAME is required so agent run does not exit immediately when neither
+	// /var/run/docker.sock nor EC2 IMDS is reachable from the bridge container.
+	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker create --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=aio-custom-path-e2e -e PATH=%s %s",
+		shSingleQuote(name),
+		shSingleQuote(aioThrowawayAPIKey),
+		shSingleQuote(customPath),
+		shSingleQuote(image),
+	))
+	t.Cleanup(func() {
+		if t.Failed() {
+			if logs, err := s.Env().RemoteHost.Execute("docker logs --tail 200 " + shSingleQuote(name) + " 2>&1"); err == nil {
+				t.Logf("logs for %s:\n%s", name, logs)
+			}
+		}
+		s.Env().RemoteHost.MustExecuteOn(t, "docker rm -fv "+shSingleQuote(name))
+	})
+	s.Env().RemoteHost.MustExecute("docker start " + shSingleQuote(name))
+
+	var pid string
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		stdout, stderr, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr(
+			name,
+			"env", "DD_PM_SOCKET_PATH="+aioSocket, linuxCLIBin, "describe", "datadog-agent",
+		)
+		require.NoError(c, err, stderr)
+		assertField(c, stdout, "State", "Running")
+		pid = fieldValue(stdout, "PID")
+	}, 3*time.Minute, 2*time.Second, "datadog-agent should be Running under dd-procmgrd")
+	requireHostPID(t, pid)
+
+	environ, stderr, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr(
+		name, "cat", "/proc/"+pid+"/environ")
+	s.Require().NoError(err, stderr)
+	s.Equal(customPath, environValue(environ, "PATH"))
 }
 
 // The :ro mount fails the entrypoint if cp stops following the symlink and
@@ -354,6 +414,16 @@ func environHas(environ, name string) bool {
 		}
 	}
 	return false
+}
+
+func environValue(environ, name string) string {
+	prefix := name + "="
+	for _, entry := range strings.Split(environ, "\x00") {
+		if value, ok := strings.CutPrefix(entry, prefix); ok {
+			return value
+		}
+	}
+	return ""
 }
 
 func assertLogLinesInOrder(t assert.TestingT, logs string, parts ...string) {

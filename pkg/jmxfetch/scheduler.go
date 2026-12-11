@@ -87,6 +87,11 @@ func (s *JmxScheduler) Unschedule(configs []integration.Config) {
 func (s *JmxScheduler) Stop() {
 }
 
+// ExclusionScopes implements scheduler.Scheduler#ExclusionScopes.
+func (s *JmxScheduler) ExclusionScopes() []workloadfilter.Scope {
+	return []workloadfilter.Scope{workloadfilter.MetricsFilter}
+}
+
 // RegisterWith adds the JMX scheduler to receive events from the autodiscovery.
 func RegisterWith(ac autodiscovery.Component) {
 	ac.AddScheduler("jmx", newJmxScheduler(), true)

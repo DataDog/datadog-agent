@@ -737,7 +737,7 @@ func (p *processor) processImageSBOM(img *workloadmeta.ContainerImageMetadata, r
 
 	// An SBOM sent before the first container of the image runs leaves the
 	// image waiting, as the usage comes with that container. An SBOM of the
-	// OS packages alone leaves the full SBOM that replaces it waiting.
+	// OS packages alone leaves the full SBOM of a later scan waiting.
 	if p.usageEnrichment && cyclosbom.Status == workloadmeta.Success && !cyclosbom.OSFallback {
 		delete(p.heldImages, img.ID)
 		if inUse {

@@ -1,0 +1,14 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+features:
+  - |
+    The Windows Event Log integration's ``dd_security_events`` option accepts a new ``ueba`` preset.
+    It collects every event in the ``high`` preset plus event 5145 (detailed file share access).
+    The new ``dd_security_events_ueba.yaml`` profile is created on install and upgrade. Existing
+    ``low`` and ``high`` profiles are not modified.

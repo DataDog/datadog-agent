@@ -25,15 +25,24 @@ const imageCreatedPropertyKey = "datadog:image:Created"
 
 // Report describes a trivy report along with its marshaler
 type Report struct {
-	id         string
-	bom        *cyclonedx_v1_4.Bom
-	osFallback bool
+	id       string
+	bom      *cyclonedx_v1_4.Bom
+	fallback fallback
 }
+
+// A fallback tells why a report lists the OS packages alone, if it does.
+type fallback int
+
+const (
+	noFallback      fallback = iota
+	errorFallback            // the application scan failed
+	timeoutFallback          // the application scan ran out of time
+)
 
 type reportOptions struct {
 	dependencies    bool
 	simplifyBomRefs bool
-	osFallback      bool // the report lists the OS packages alone because the application scan ran out of time
+	fallback        fallback
 }
 
 func newReport(id string, report *types.Report, marshaler cyclonedx.Marshaler, opts reportOptions) (*Report, error) {
@@ -47,16 +56,16 @@ func newReport(id string, report *types.Report, marshaler cyclonedx.Marshaler, o
 	}
 
 	appendSBOMImageCreated(bom, report.Metadata.ImageConfig.Created.Time)
-	if opts.osFallback {
+	if opts.fallback != noFallback {
 		appendSBOMOSFallback(bom)
 	}
 
 	bom14 := bomconvert.ConvertBOM(bom, opts.simplifyBomRefs)
 
 	return &Report{
-		id:         id,
-		bom:        bom14,
-		osFallback: opts.osFallback,
+		id:       id,
+		bom:      bom14,
+		fallback: opts.fallback,
 	}, nil
 }
 
@@ -101,7 +110,13 @@ func (r *Report) ID() string {
 }
 
 // OSFallback reports whether the report lists the OS packages alone because
-// the scan with application analyzers ran out of time.
+// the scan with application analyzers failed or ran out of time.
 func (r *Report) OSFallback() bool {
-	return r != nil && r.osFallback
+	return r != nil && r.fallback != noFallback
+}
+
+// OSFallbackAfterTimeout reports whether the report lists the OS packages
+// alone because the application scan ran out of time.
+func (r *Report) OSFallbackAfterTimeout() bool {
+	return r != nil && r.fallback == timeoutFallback
 }

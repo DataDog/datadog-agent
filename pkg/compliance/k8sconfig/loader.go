@@ -104,7 +104,13 @@ func (l *loader) load(ctx context.Context, loadProcesses procsLoader) (types.Res
 	for _, proc := range loadProcesses(ctx) {
 		switch proc.name {
 		case "etcd":
-			node.Components.Etcd = l.newK8sEtcdConfig(proc.flags)
+			// The subcommands grpc-proxy and gateway start etcd proxies, and buildProc
+			// records them as flags. OpenShift runs a grpc-proxy beside the server.
+			_, grpcProxy := proc.flags["grpc-proxy"]
+			_, gateway := proc.flags["gateway"]
+			if !grpcProxy && !gateway {
+				node.Components.Etcd = l.newK8sEtcdConfig(proc.flags)
+			}
 		case "apiserver":
 			// excludes apiserver process that is running on Bottlerocket OS.
 			// identified via --datastore-path flag that is not a valid flag of K8s's apiserver

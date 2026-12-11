@@ -36,6 +36,7 @@ go_library(
         "//test/e2e-framework/testing/runner",
         "//test/e2e-framework/testing/runner/parameters",
         "//test/e2e-framework/testing/utils/e2e/client",
+        "//test/new-e2e/tests/fleet/framework/procmgr",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],

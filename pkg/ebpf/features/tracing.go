@@ -47,12 +47,10 @@ func haveHelper(helper asm.BuiltinFunc, attachTo string, attachType ebpf.AttachT
 		},
 		License: "GPL",
 	}
-
-	prog, err := ebpf.NewProgramWithOptions(spec, ebpf.ProgramOptions{
-		LogLevel: 1,
-	})
+	_, closer, err := FeatureCheckWithLog(spec)
 	if err == nil {
-		prog.Close()
+		closer.Close()
+		return nil
 	}
 
 	var verr *ebpf.VerifierError

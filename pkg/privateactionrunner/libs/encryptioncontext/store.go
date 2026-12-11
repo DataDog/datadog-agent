@@ -6,14 +6,18 @@
 // Package encryptioncontext stores ephemeral private keys generated
 // by the `com.datadoghq.remoteaction.internal.prepareEncryption` action so
 // that a subsequent task on the same runner can retrieve and use them to
-// decrypt per-task secret inputs.
+// decrypt per-task secret inputs. It also holds the runner's long-lived
+// encryption keyring, for inputs sealed to the runner key.
 package encryptioncontext
 
 import (
 	"crypto/hpke"
+	"sync/atomic"
 	"time"
 
 	"github.com/jellydator/ttlcache/v3"
+
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/runnerkey"
 )
 
 // DefaultTTL is how long a key remains retrievable after being stored,
@@ -23,7 +27,8 @@ const DefaultTTL = 5 * time.Minute
 // Store keeps private keys indexed by encryptionContextID, evicted after
 // their TTL elapses or once explicitly deleted.
 type Store struct {
-	cache *ttlcache.Cache[string, hpke.PrivateKey]
+	cache         *ttlcache.Cache[string, hpke.PrivateKey]
+	runnerKeyring atomic.Pointer[runnerkey.Keyring]
 }
 
 // NewStore returns an in-memory Store using DefaultTTL.
@@ -52,6 +57,16 @@ func (store *Store) GetAndDelete(encryptionContextID string) (hpke.PrivateKey, b
 		return nil, false
 	}
 	return item.Value(), true
+}
+
+// SetRunnerKeyring sets the keyring used for inputs sealed to the runner key.
+func (store *Store) SetRunnerKeyring(keyring *runnerkey.Keyring) {
+	store.runnerKeyring.Store(keyring)
+}
+
+// RunnerKeyring returns the keyring set by SetRunnerKeyring, or nil.
+func (store *Store) RunnerKeyring() *runnerkey.Keyring {
+	return store.runnerKeyring.Load()
 }
 
 // Start runs the eviction loop until Stop is called. Blocking; call in a goroutine.

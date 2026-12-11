@@ -28,9 +28,9 @@ import (
 
 // replayedDevices replays p and returns the physical GPUs the agent sees, in
 // NVML order.
-func replayedDevices(t *testing.T, p *Platform) (*Replayed, []safenvml.Device) {
+func replayedDevices(t *testing.T, p *Platform, mutators ...Mutator) (*Replayed, []safenvml.Device) {
 	t.Helper()
-	r := Replay(t, p)
+	r := Replay(t, p, mutators...)
 	cache := safenvml.NewDeviceCache()
 	require.NoError(t, cache.Refresh())
 	devices, err := cache.AllPhysicalDevices()

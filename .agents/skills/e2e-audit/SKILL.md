@@ -1,15 +1,15 @@
 ---
 name: e2e-audit
-description: Judge whether proposed or existing Agent behavior belongs in a new-e2e, integration, or unit test. Use when asked "does this need E2E?", "can this E2E suite move to an integration test?", or to review the test level of a suite. Not for writing tests (write-test, write-e2e).
+description: Judge whether proposed or existing Agent behavior belongs in a new-e2e, binary, integration, or unit test. Use when asked "does this need E2E?", "can this E2E suite move to an integration or binary test?", or to review the test level of a suite. Not for writing tests (write-test, write-e2e).
 allowed-tools: Read, Glob, Grep, Bash
 argument-hint: "<behavior description> | <path-to-test-file-or-dir> [more paths...]"
 model: sonnet
 ---
 
 Decide whether assertions about proposed or existing Agent behavior belong in
-a full `new-e2e` test, an integration test, or a unit test. Produce only
-verdicts, or the check that owns a question, with their rationale. Never edit,
-move, or delete tests.
+a full `new-e2e` test, a binary test, an integration test, or a unit test.
+Produce only verdicts, or the check that owns a question, with their rationale.
+Never edit, move, or delete tests.
 
 **Owning team:** `@DataDog/agent-devx`
 
@@ -21,12 +21,17 @@ them, and when running the same assertion across multiple levels is worth
 keeping. Put each assertion in the cheapest category that still catches its
 failure.
 
-The doc has four categories and this skill three verdicts: an assertion in the
-doc's **Binary test** category is classified **E2E justified** and marked as a
-binary-test candidate (see Output): there is no agreed way to run binary tests
-yet, even for a binary that has a harness. A question the doc assigns to its
-other checks, such as package size, gets no verdict: name the check that owns
-it.
+The doc defines four test categories — **Unit**, **Integration**, **Binary
+test**, and **E2E** — and this skill maps directly to them. **Binary test** is
+backed by the `rules_itest` harness documented in
+`doc/guidelines/testing/test-categories.md`: classify an assertion there when
+it needs only the built binaries running on one machine with a local
+configuration and fakeintake, and none of the E2E boundaries (installed
+package, service manager, root or a specific kernel, cloud API, orchestrator,
+or hard-coded system paths that lack a configuration override — a path that
+can be redirected with a configuration override while preserving the failure
+can still be a binary test). A question the doc assigns to its other checks,
+such as package size, gets no verdict: name the check that owns it.
 
 ## Procedure
 
@@ -39,12 +44,12 @@ it.
    platform.
 4. Classify each assertion using the per-assertion entries in Output: a
    test-level verdict (naming the real boundary lost at a lower level when E2E
-   is justified, or the binaries for a binary-test candidate), **Uncertain**
-   (naming the missing evidence or boundary), or **No verdict — owned by
-   `<check>`** (naming the owning check).
+   is justified, or the binaries for a binary test), **Uncertain** (naming the
+   missing evidence or boundary), or **No verdict — owned by `<check>`**
+   (naming the owning check).
 5. Derive the overall verdict from the non-check assertions using the broadest
-   real boundary (`E2E justified`, counting binary-test candidates, >
-   `Should be an integration test` > `Should be a unit test`):
+   real boundary (`E2E justified` > `Should be a binary test` > `Should be an
+   integration test` > `Should be a unit test`):
    - Exclude assertions owned by another check; when every assertion is owned by
      another check, give no overall verdict and name those checks.
    - If any assertion is **Uncertain** and resolving it could raise the overall
@@ -73,12 +78,11 @@ it.
    and whether they depend on the deployed platform), note equivalent
    lower-level coverage, and classify it using the criteria doc.
 5. Give the suite-level verdict:
-   - If any assertion is E2E justified, binary-test candidates included, the
-     suite remains E2E; name the assertion and boundary that determine this
-     verdict.
-   - If none is, recommend an integration or unit test from the classified
-     assertions. When every question belongs to another check, give no suite
-     verdict and name those checks.
+   - If any assertion is E2E justified, the suite remains E2E; name the
+     assertion and boundary that determine this verdict.
+   - If none is, recommend a binary, integration, or unit test from the
+     broadest classified assertion. When every question belongs to another
+     check, give no suite verdict and name those checks.
 6. Recommend running suitable assertions at a lower level as well when that
    would provide faster PR feedback, more deterministic failures, or easier
    debugging, even if the suite initially remains E2E. Running the same
@@ -86,11 +90,13 @@ it.
    acceptable only when the assertion logic is defined once and shared across
    both loops rather than duplicated into separate implementations (see
    `doc/guidelines/testing/test-categories.md` § Layered coverage).
-7. After accounting for that lower-level coverage, identify the failure modes
-   and real boundaries that only the E2E test preserves; a binary-test
-   candidate's boundary counts as one. If nearly all material assertions are
-   covered lower down and no meaningful E2E-only boundary remains, recommend
-   removing the E2E test. Weigh its residual value against runtime,
+7. After accounting for that lower-level coverage (unit, integration, and
+   binary tests), identify the failure modes and real boundaries that only the
+   E2E test preserves. If nearly all material assertions are covered lower down
+   and no meaningful E2E-only boundary remains, recommend removing the E2E
+   test — after proving coverage equivalence with a failure probe (for any
+   downgrade) and, during the initial binary-test rollout, confirming the
+   replacement is stable and flake-free in the dedicated `main` CI job. Weigh its residual value against runtime,
    provisioning, flakiness, and maintenance cost; do not assume all cost is
    paid only once at suite setup.
 8. When reviewing several suites, briefly note redundant provisioners or
@@ -104,11 +110,11 @@ synthesize the results.
 Classify each assertion with one of these per-assertion entries:
 
 - **E2E justified** — name the deployed-system boundary that would be lost at a
-  lower level. Mark it as **E2E justified (binary-test candidate)** and name
-  the binaries involved when the only boundary it needs is the built binaries
-  running on one machine (no installed package, service manager, specific
-  kernel, cloud, or orchestrator). When `test-categories.md` lists a binary
-  test harness for those binaries, name it as a lower-level candidate.
+  lower level.
+- **Should be a binary test** — name the binaries involved (for example `agent`,
+  or `agent` and `trace-agent`), since the `rules_itest` harness declares the
+  binaries each `service_test` runs (see
+  `doc/guidelines/testing/test-categories.md#binary-test`).
 - **Should be an integration test**
 - **Should be a unit test**
 - **Uncertain** — name the missing evidence, assertion detail, or boundary
@@ -123,13 +129,13 @@ assertion reliably.
 
 For proposed behavior, classify each expected assertion and return an overall
 verdict derived from the non-check assertions by broadest real boundary
-(`E2E justified`, counting binary-test candidates, > `Should be an integration
-test` > `Should be a unit test`), with a short reason naming the deciding
-boundary and summarizing any split across lower levels or other checks. If
-every assertion is owned by another check, give no overall verdict and name
-those checks. If any assertion is **Uncertain** and resolving it could raise
-the overall verdict, return **Uncertain** as the overall verdict with the
-missing evidence; if another assertion already establishes `E2E justified`, keep
+(`E2E justified` > `Should be a binary test` > `Should be an integration test`
+> `Should be a unit test`), with a short reason naming the deciding boundary
+and summarizing any split across lower levels or other checks. If every
+assertion is owned by another check, give no overall verdict and name those
+checks. If any assertion is **Uncertain** and resolving it could raise the
+overall verdict, return **Uncertain** as the overall verdict with the missing
+evidence; if another assertion already establishes `E2E justified`, keep
 **E2E justified** and list the uncertain assertion separately.
 
 For existing tests, classify each material assertion and return one verdict per
@@ -159,11 +165,11 @@ provisioning remote infrastructure.
 **Input:** Verify that `agent config` prints the configuration the running
 Agent merged from `datadog.yaml` and `DD_*` environment variables.
 
-**Output:** **E2E justified (binary-test candidate)** — The CLI and the running
+**Output:** **Should be a binary test** (`agent`) — The CLI and the running
 `agent` binary must both be real, talking over the Agent's IPC, but nothing
-needs the installed package, service manager, or a cloud host: the built
-`agent` binary started with a local configuration on one machine preserves the
-failure.
+needs the installed package, service manager, root, or a cloud host: the built
+`agent` binary started with a local configuration on one machine under
+`rules_itest` preserves the failure.
 
 **Input:** Verify that the configuration parser rejects a negative timeout and
 applies the default when the field is absent.
@@ -194,13 +200,13 @@ under its size limit.
 
 | Assertion | Failure caught | Smallest environment | Classification |
 | --- | --- | --- | --- |
-| `agent config` prints config merged from `datadog.yaml` and `DD_*` | CLI or running Agent IPC/config-sync mismatch | Built `agent` binary on one machine with local config | **E2E justified (binary-test candidate: `agent`)** |
+| `agent config` prints config merged from `datadog.yaml` and `DD_*` | CLI or running Agent IPC/config-sync mismatch | Built `agent` binary on one machine with local config | **Should be a binary test** (`agent`) |
 | Invalid settings in `datadog.yaml` reach fakeintake as health issues without leaking values | Config, schema, healthplatform, or forwarder disagreement | In-process Fx component graph + local fakeintake | **Should be an integration test** |
 | Installed Agent package stays under its size limit | Package size regression | Build artifact metadata | **No verdict — owned by artifact verification (static quality gates)** |
 
-**Overall verdict:** **E2E justified** — the `agent config` assertion requires
-the built `agent` binary talking over IPC (binary-test candidate: `agent`; no
-agreed harness yet). Route the invalid-config assertion to an integration test,
-and leave package size to artifact verification (static quality gates).
+**Overall verdict:** **Should be a binary test** (`agent`) — the `agent config`
+assertion requires the built `agent` binary talking over IPC under
+`rules_itest`. Route the invalid-config assertion to an integration test, and
+leave package size to artifact verification (static quality gates).
 
 Do not propose implementation changes unless the user asks for them.

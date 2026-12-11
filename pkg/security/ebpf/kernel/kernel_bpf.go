@@ -21,6 +21,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	ddbtf "github.com/DataDog/datadog-agent/pkg/ebpf/btf"
+	ddfeatures "github.com/DataDog/datadog-agent/pkg/ebpf/features"
 )
 
 // HaveMmapableMaps returns whether the kernel supports mmapable maps.
@@ -146,47 +147,14 @@ func (k *Version) HasBPFForEachMapElemHelper() bool {
 	return k.Code != 0 && k.Code >= Kernel5_13
 }
 
-func (k *Version) commonFentryCheck(funcName string) bool {
-	if features.HaveProgramType(ebpf.Tracing) != nil {
-		return false
-	}
-
-	spec := &ebpf.ProgramSpec{
-		Type:       ebpf.Tracing,
-		AttachType: ebpf.AttachTraceFEntry,
-		AttachTo:   funcName,
-		Instructions: asm.Instructions{
-			asm.LoadImm(asm.R0, 0, asm.DWord),
-			asm.Return(),
-		},
-	}
-	prog, err := ebpf.NewProgramWithOptions(spec, ebpf.ProgramOptions{
-		LogDisabled: true,
-	})
-	if err != nil {
-		return false
-	}
-	defer prog.Close()
-
-	link, err := link.AttachTracing(link.TracingOptions{
-		Program: prog,
-	})
-	if err != nil {
-		return false
-	}
-	defer link.Close()
-
-	return true
-}
-
 // HaveFentrySupport returns whether the kernel supports fentry probes
 func (k *Version) HaveFentrySupport() bool {
-	return k.commonFentryCheck("vfs_open")
+	return ddfeatures.SupportsFentry("vfs_open") == nil
 }
 
 // HaveFentrySupportWithStructArgs returns whether the kernel supports fentry probes with struct arguments
 func (k *Version) HaveFentrySupportWithStructArgs() bool {
-	return k.commonFentryCheck("audit_set_loginuid")
+	return ddfeatures.SupportsFentry("audit_set_loginuid") == nil
 }
 
 // HaveFentryNoDuplicatedWeakSymbols returns whether the kernel supports fentry probes with struct arguments
@@ -199,7 +167,7 @@ func (k *Version) HaveFentryNoDuplicatedWeakSymbols() bool {
 		return true
 	}
 
-	return k.commonFentryCheck(symbol)
+	return ddfeatures.SupportsFentry(symbol) == nil
 }
 
 // SupportCORE returns is CORE is supported
