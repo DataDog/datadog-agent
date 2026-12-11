@@ -243,6 +243,59 @@ func redactStackFrame(v jsontext.Value) jsontext.Value {
 	return jsontext.Value(buf)
 }
 
+func redactStack(v jsontext.Value) jsontext.Value {
+	if v.Kind() != '[' {
+		return v
+	}
+	var frames []jsontext.Value
+	if err := json.Unmarshal(v, &frames); err != nil {
+		return v
+	}
+	for i := range frames {
+		frames[i] = redactStackFrame(frames[i])
+	}
+	out, err := json.Marshal(frames)
+	if err != nil {
+		return v
+	}
+	return jsontext.Value(out)
+}
+
+func TestRedactStackPipeline(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "first and subsequent frames",
+			input: `[{"function":"main.callMe","fileName":"pkg/dyninst/testprogs/progs/fault/main.go","lineNumber":55},{"function":"runtime.main","fileName":"GOROOT/src/runtime/proc.go","lineNumber":272},{"function":"runtime.goexit","fileName":"src/runtime/asm_amd64.s","lineNumber":1700}]`,
+			want:  `[{"function":"main.callMe","fileName":"github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/fault/main.go","lineNumber":55},{"function":"runtime.main","fileName":"runtime/proc.go","lineNumber":"[lineNumber]"},{"function":"runtime.goexit","fileName":"runtime/asm_[arch].s","lineNumber":"[lineNumber]"}]`,
+		},
+		{
+			name:  "single application frame",
+			input: `[{"function":"main.callMe","fileName":"pkg/dyninst/testprogs/progs/fault/main.go","lineNumber":55}]`,
+			want:  `[{"function":"main.callMe","fileName":"github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/fault/main.go","lineNumber":55}]`,
+		},
+		{
+			name:  "first runtime frame",
+			input: `[{"function":"runtime.main","fileName":"GOROOT/src/runtime/proc.go","lineNumber":272},{"function":"other.call","fileName":"example.com/app/main.go","lineNumber":123}]`,
+			want:  `[{"function":"runtime.main","fileName":"runtime/proc.go","lineNumber":"[lineNumber]"},{"function":"other.call","fileName":"example.com/app/main.go","lineNumber":123}]`,
+		},
+		{name: "empty stack", input: `[]`, want: `[]`},
+		{name: "null stack", input: `null`, want: `null`},
+		{name: "non-array stack", input: `"unchanged"`, want: `"unchanged"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := fmt.Sprintf(`{"debugger":{"snapshot":{"stack":%s}}}`, tc.input)
+			want := fmt.Sprintf(`{"debugger":{"snapshot":{"stack":%s}}}`, tc.want)
+			actual := redactJSON(t, "", []byte(input), defaultRedactors)
+			require.JSONEq(t, want, string(actual))
+			require.JSONEq(t, string(actual), string(redactJSON(t, "", actual, defaultRedactors)))
+		})
+	}
+}
+
 func TestRedactStackFrame(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -286,8 +339,10 @@ var defaultRedactors = []jsonRedactor{
 		replacerFunc(redactGoID),
 	),
 	redactor(
-		matchRegexp(`/debugger/snapshot/stack/[[:digit:]]+$`),
-		replacerFunc(redactStackFrame),
+		// Match the array before traversal: StackPointer still names the array
+		// itself before its first element, so an element matcher misses frame 0.
+		exactMatcher(`/debugger/snapshot/stack`),
+		replacerFunc(redactStack),
 	),
 	redactor(
 		exactMatcher(`/debugger/snapshot/id`),
