@@ -206,7 +206,7 @@ func (s *defaultSystemdStats) GetUnitTypeProperties(c *dbus.Conn, unitName strin
 }
 
 func (s *defaultSystemdStats) GetVersion(c *dbus.Conn) (string, error) {
-	return c.GetManagerProperty("Version")
+	return c.GetManagerPropertyContext(context.Background(), "Version")
 }
 
 func (s *defaultSystemdStats) UnixNow() int64 {

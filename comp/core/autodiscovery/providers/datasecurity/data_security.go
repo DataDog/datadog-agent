@@ -39,15 +39,29 @@ const (
 	sslRequire    = "require"
 	sslVerifyCA   = "verify-ca"
 	sslVerifyFull = "verify-full"
-	// rcSubscriptionRetryInterval is how often we re-check for a postgres integration.
+	// rcSubscriptionRetryInterval is how often we re-check for a supported integration.
 	rcSubscriptionRetryInterval = 10 * time.Second
 )
 
-// isConnectedToPostgres reports whether any postgres integration is configured.
-func isConnectedToPostgres(ac autodiscovery.Component) bool {
+// platform is a database platform the provider schedules sub tasks for: the DBM integration
+// it resolves connections from, and how it builds the check connection from a matched instance.
+type platform struct {
+	integration     string
+	buildConnection func(instance map[string]any, e entity, enforceSSL bool) (connection, error)
+}
+
+// platforms is keyed by entity.platform.
+var platforms = map[string]platform{
+	postgresPlatform: {integration: postgresIntegrationName, buildConnection: buildPostgresConnection},
+}
+
+// hasSupportedIntegration reports whether an integration of any supported platform is configured.
+func hasSupportedIntegration(ac autodiscovery.Component) bool {
 	for _, config := range ac.GetAllConfigs() {
-		if config.Name == postgresIntegrationName {
-			return true
+		for _, p := range platforms {
+			if config.Name == p.integration {
+				return true
+			}
 		}
 	}
 	return false
@@ -83,7 +97,7 @@ func NewController(ac autodiscovery.Component, rcclient rcclient.Component, enfo
 	// Send an empty initial sync so Autodiscovery's config poller unblocks startup; real configs
 	// are streamed later as scan tasks arrive over RC.
 	c.configChanges <- integration.ConfigChanges{}
-	// Subscribe immediately when a postgres integration is already configured; otherwise
+	// Subscribe immediately when a supported integration is already configured; otherwise
 	// poll until one appears.
 	if !c.subscribeIfReady() {
 		go c.manageSubscriptionToRC()
@@ -91,17 +105,17 @@ func NewController(ac autodiscovery.Component, rcclient rcclient.Component, enfo
 	return c
 }
 
-// subscribeIfReady subscribes to the Data Security RC product once a postgres integration is
+// subscribeIfReady subscribes to the Data Security RC product once a supported integration is
 // configured. It reports whether the subscription happened.
 func (c *controller) subscribeIfReady() bool {
-	if !isConnectedToPostgres(c.ac) {
+	if !hasSupportedIntegration(c.ac) {
 		return false
 	}
 	c.rcclient.Subscribe(data.ProductDataSecurityDBScanTasks, c.update)
 	return true
 }
 
-// manageSubscriptionToRC polls until a postgres integration is configured, then subscribes to RC.
+// manageSubscriptionToRC polls until a supported integration is configured, then subscribes to RC.
 // TODO(dsec-198): change here to connect to RC in an event-driven fashion rather than polling
 func (c *controller) manageSubscriptionToRC() {
 	ticker := time.NewTicker(rcSubscriptionRetryInterval)
@@ -222,12 +236,7 @@ func (c *controller) buildCheckInstance(payload scanTaskPayload) (instance []byt
 
 	for i := range payload.ScanData {
 		st := payload.ScanData[i]
-		if st.Entity.Platform != postgresPlatform {
-			failed = append(failed, subTaskFailure{SubTaskID: st.SubTaskID, Err: fmt.Errorf("unsupported platform %q", st.Entity.Platform)})
-			continue
-		}
-
-		conn, connErr := c.resolvePostgresConnection(st.Entity)
+		conn, connErr := c.resolveConnection(st.Entity)
 		if connErr != nil {
 			failed = append(failed, subTaskFailure{SubTaskID: st.SubTaskID, Err: connErr})
 			continue
@@ -247,29 +256,33 @@ func (c *controller) buildCheckInstance(payload scanTaskPayload) (instance []byt
 	return instance, failed, err
 }
 
-// resolvePostgresConnection builds the scan connection from the local postgres instance
-// matching the entity's host.
-func (c *controller) resolvePostgresConnection(e entity) (connection, error) {
+// resolveConnection builds the scan connection from the local instance of the entity's
+// platform integration matching the entity's host.
+func (c *controller) resolveConnection(e entity) (connection, error) {
+	p, ok := platforms[e.Platform]
+	if !ok {
+		return connection{}, fmt.Errorf("unsupported platform %q", e.Platform)
+	}
 	for _, cfg := range c.ac.GetAllConfigs() {
-		if cfg.Name != postgresIntegrationName {
+		if cfg.Name != p.integration {
 			continue
 		}
 		for _, instanceData := range cfg.Instances {
 			var instance map[string]any
 			if err := yaml.Unmarshal(instanceData, &instance); err != nil {
-				log.Warnf("skipping postgres instance: failed to unmarshal: %v", err)
+				log.Warnf("skipping %s instance: failed to unmarshal: %v", p.integration, err)
 				continue
 			}
 			if matchesHost(instance, e.DatabaseHostName) {
-				return buildPostgresConnection(instance, e, c.enforceSSL)
+				return p.buildConnection(instance, e, c.enforceSSL)
 			}
 		}
 	}
-	log.Warnf("no postgres integration found with host=%q", e.DatabaseHostName)
-	return connection{}, fmt.Errorf("postgres integration with host=%q not found", e.DatabaseHostName)
+	log.Warnf("no %s integration found with host=%q", p.integration, e.DatabaseHostName)
+	return connection{}, fmt.Errorf("%s integration with host=%q not found", p.integration, e.DatabaseHostName)
 }
 
-// matchesHost reports whether a postgres instance targets the given host: an exact match
+// matchesHost reports whether an integration instance targets the given host: an exact match
 // or the "host:port" form some backends send.
 func matchesHost(instance map[string]any, targetHost string) bool {
 	host := instanceString(instance, "host")

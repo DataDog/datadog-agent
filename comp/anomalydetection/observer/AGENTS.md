@@ -270,10 +270,18 @@ After reactivation to a supported kind, only anomalies after the cutoff are
 emitted; suppressed candidates are not retained. Direct `UNSET` assignments are
 not gated. Engine resets clear kinds, and series eviction clears pipeline state.
 
-The stable pipeline uses one detector for `GaugeType`, `CountType`, `CounterType`,
-and `MonotonicCountType`, with a type-to-aggregation policy and one registration per kind.
-Classification and detection read gauge averages and counter sums;
-`AggregateCount` counts submissions rather than event values. Other types remain unrouted.
+The default pipeline routes `STABLE` series to the configured stable pipeline.
+`LINEAR` routing is configured under `anomaly_detection.metric_pipeline.linear`
+(`enabled: false` by default; testbench params use `linear`). When enabled,
+`LINEAR` series route to a `LinearPipeline` wrapping `HoltResidualDetector`
+(`linear_pipeline:holt_residual`) with optional `linear.holt_residual` window
+overrides (`warmup_points`, `residual_window`).
+Each kind has one registration sharing
+the same type-to-aggregation policy for `GaugeType` (average) and `CountType`,
+`CounterType`, and `MonotonicCountType` (sum); `AggregateCount` counts
+submissions rather than event values. Other types remain unrouted.
+Each route starts baseline qualification when its own detector becomes ready;
+one route's readiness does not qualify another or wait for an absent kind.
 
 With the pipeline enabled, storage converts `MonotonicCount` to increments before
 bucketing. First readings and resets seed a baseline without a point; unchanged

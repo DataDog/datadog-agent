@@ -5492,6 +5492,39 @@ properties:
             node_type: setting
             type: number
             default: 5
+          scoped:
+            node_type: section
+            type: object
+            properties:
+              enabled:
+                node_type: setting
+                type: boolean
+                default: false
+                description: >
+                  Enables service-scoped anomaly scoring and scoped adaptive
+                  log sampling severity lookups.
+              idle_eviction_ttl:
+                node_type: setting
+                type: string
+                default: 1h
+                format: duration
+                description: >
+                  How long an idle service-scoped anomaly scorer stays alive
+                  after returning to low severity before being evicted.
+              max_scopes:
+                node_type: setting
+                type: integer
+                default: 128
+                description: >
+                  Maximum number of active service-scoped anomaly scorers
+                  retained before least-recently-used eviction.
+              per_service_telemetry:
+                node_type: setting
+                type: boolean
+                default: false
+                description: >
+                  Enables per-service EWMA and severity telemetry gauges on the
+                  scoped anomaly scorer.
           window:
             node_type: setting
             type: string
@@ -6053,6 +6086,27 @@ properties:
                     node_type: setting
                     type: integer
                     default: 120
+          linear:
+            node_type: section
+            type: object
+            properties:
+              enabled:
+                node_type: setting
+                type: boolean
+                default: false
+                comment: Enable the LINEAR metric route in MetricPipeline.
+              holt_residual:
+                node_type: section
+                type: object
+                properties:
+                  warmup_points:
+                    node_type: setting
+                    type: integer
+                    default: 24
+                  residual_window:
+                    node_type: setting
+                    type: integer
+                    default: 60
           enabled:
             node_type: setting
             type: boolean
@@ -6593,128 +6647,6 @@ properties:
     node_type: setting
     type: string
     default: ${conf_path}
-  config_files_discovery:
-    node_type: section
-    type: object
-    properties:
-      enabled:
-        node_type: setting
-        type: boolean
-        default: false
-      forwarder:
-        node_type: section
-        type: object
-        properties:
-          additional_endpoints:
-            node_type: setting
-            sensitive: true
-            type: array
-            default: []
-            items:
-              type: object
-          batch_max_concurrent_send:
-            node_type: setting
-            type: integer
-            default: 0
-          batch_max_content_size:
-            node_type: setting
-            type: integer
-            default: 5000000
-          batch_max_size:
-            node_type: setting
-            type: integer
-            default: 1000
-          batch_wait:
-            node_type: setting
-            type: number
-            default: 5
-          compression_kind:
-            node_type: setting
-            type: string
-            default: zstd
-          compression_level:
-            node_type: setting
-            type: integer
-            default: 6
-          connection_reset_interval:
-            node_type: setting
-            type: integer
-            default: 0
-          dd_url:
-            node_type: setting
-            type: string
-            default: ''
-          dev_mode_no_ssl:
-            node_type: setting
-            type: boolean
-            default: false
-            tags:
-            - no-env
-          input_chan_size:
-            node_type: setting
-            type: integer
-            default: 100
-          logs_dd_url:
-            node_type: setting
-            type: string
-            default: ''
-          logs_no_ssl:
-            node_type: setting
-            type: boolean
-            default: false
-          sender_backoff_base:
-            node_type: setting
-            type: number
-            default: 1
-          sender_backoff_factor:
-            node_type: setting
-            type: number
-            default: 2
-          sender_backoff_max:
-            node_type: setting
-            type: number
-            default: 120
-          sender_recovery_interval:
-            node_type: setting
-            type: integer
-            default: 2
-          sender_recovery_reset:
-            node_type: setting
-            type: boolean
-            default: false
-          use_compression:
-            node_type: setting
-            type: boolean
-            default: true
-          use_v2_api:
-            node_type: setting
-            type: boolean
-            default: true
-          zstd_compression_level:
-            node_type: setting
-            type: integer
-            default: 1
-      heartbeat_interval:
-        node_type: setting
-        type: string
-        default: 1h0m0s
-        format: duration
-        tags:
-        - golang_type:duration
-      heartbeat_jitter:
-        node_type: setting
-        type: string
-        default: 10m0s
-        format: duration
-        tags:
-        - golang_type:duration
-      startup_jitter:
-        node_type: setting
-        type: string
-        default: 1m0s
-        format: duration
-        tags:
-        - golang_type:duration
   container_exclude:
     node_type: setting
     type: array
@@ -8975,7 +8907,7 @@ properties:
   inventories_first_run_delay:
     node_type: setting
     type: integer
-    default: 60
+    default: 5
     comment: Seconds to wait to sent metadata payload to the backend after startup
   inventories_max_interval:
     node_type: setting

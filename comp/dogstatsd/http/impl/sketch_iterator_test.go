@@ -19,6 +19,11 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/tagset"
 )
 
+func sketchBins(s *dogstatsdSketchSeries, i int) ([]int32, []uint32) {
+	_, _, _, _, _, _, k, n := s.GetDDSketchPoint(i)
+	return k, n
+}
+
 func TestSketchIterator(t *testing.T) {
 	payload := &pb.Payload{
 		MetricData: &pb.MetricData{
@@ -44,8 +49,7 @@ func TestSketchIterator(t *testing.T) {
 	origin, err := originFromHeader(header, tagger)
 	require.NoError(t, err)
 
-	it, err := newSketchIterator(payload, origin, "default", metricname.Matcher{})
-	require.NoError(t, err)
+	it := newSketchIterator(testReader(t, payload), origin, "default", metricname.Matcher{})
 	require.NotNil(t, it)
 
 	require.True(t, it.MoveNext())
@@ -57,8 +61,9 @@ func TestSketchIterator(t *testing.T) {
 
 	pt := s.Points[0]
 	require.Equal(t, int64(1000), pt.ts)
-	require.Equal(t, []int32{0, 2}, pt.k)
-	require.Equal(t, []uint32{1, 1}, pt.n)
+	k, n := sketchBins(s, 0)
+	require.Equal(t, []int32{0, 2}, k)
+	require.Equal(t, []uint32{1, 1}, n)
 	require.Equal(t, int64(2), pt.cnt)
 	require.Equal(t, 1.0, pt.min)
 	require.Equal(t, 3.0, pt.max)
@@ -67,8 +72,9 @@ func TestSketchIterator(t *testing.T) {
 
 	pt = s.Points[1]
 	require.Equal(t, int64(2000), pt.ts)
-	require.Equal(t, []int32{1}, pt.k)
-	require.Equal(t, []uint32{3}, pt.n)
+	k, n = sketchBins(s, 1)
+	require.Equal(t, []int32{1}, k)
+	require.Equal(t, []uint32{3}, n)
 	require.Equal(t, int64(3), pt.cnt)
 	require.Equal(t, 2.0, pt.min)
 	require.Equal(t, 4.0, pt.max)
@@ -83,8 +89,9 @@ func TestSketchIterator(t *testing.T) {
 
 	pt = s.Points[0]
 	require.Equal(t, int64(3000), pt.ts)
-	require.Empty(t, pt.k)
-	require.Empty(t, pt.n)
+	k, n = sketchBins(s, 0)
+	require.Empty(t, k)
+	require.Empty(t, n)
 	require.Equal(t, int64(5), pt.cnt)
 	require.Equal(t, 0.0, pt.min)
 	require.Equal(t, 0.0, pt.max)
@@ -119,8 +126,7 @@ func TestSketchIteratorFilterList(t *testing.T) {
 	origin, err := originFromHeader(http.Header{}, tagger)
 	require.NoError(t, err)
 
-	it, err := newSketchIterator(payload, origin, "default", metricname.NewMatcher([]string{"foo"}, false))
-	require.NoError(t, err)
+	it := newSketchIterator(testReader(t, payload), origin, "default", metricname.NewMatcher([]string{"foo"}, false))
 
 	// bar's summary and bins must not be shifted by foo's skipped points.
 	require.True(t, it.MoveNext())
@@ -130,8 +136,9 @@ func TestSketchIteratorFilterList(t *testing.T) {
 
 	pt := s.Points[0]
 	require.Equal(t, int64(3000), pt.ts)
-	require.Empty(t, pt.k)
-	require.Empty(t, pt.n)
+	k, n := sketchBins(s, 0)
+	require.Empty(t, k)
+	require.Empty(t, n)
 	require.Equal(t, int64(5), pt.cnt)
 
 	require.False(t, it.MoveNext())
@@ -171,8 +178,7 @@ func TestSketchIteratorTagMerging(t *testing.T) {
 	origin, err := originFromHeader(header, tagger)
 	require.NoError(t, err)
 
-	it, err := newSketchIterator(payload, origin, "default", metricname.Matcher{})
-	require.NoError(t, err)
+	it := newSketchIterator(testReader(t, payload), origin, "default", metricname.Matcher{})
 
 	require.True(t, it.MoveNext())
 	s := it.Current().(*dogstatsdSketchSeries)
@@ -213,8 +219,7 @@ func TestSketchIteratorHostOverride(t *testing.T) {
 	header := http.Header{}
 	origin, err := originFromHeader(header, tagger)
 	require.NoError(t, err)
-	it, err := newSketchIterator(payload, origin, "default", metricname.Matcher{})
-	require.NoError(t, err)
+	it := newSketchIterator(testReader(t, payload), origin, "default", metricname.Matcher{})
 	require.True(t, it.MoveNext())
 	s := it.Current().(*dogstatsdSketchSeries)
 	require.Equal(t, "foo", s.Name)
@@ -243,8 +248,7 @@ func TestSketchIteratorWrongType(t *testing.T) {
 	header := http.Header{}
 	origin, err := originFromHeader(header, tagger)
 	require.NoError(t, err)
-	it, err := newSketchIterator(payload, origin, "default", metricname.Matcher{})
-	require.NoError(t, err)
+	it := newSketchIterator(testReader(t, payload), origin, "default", metricname.Matcher{})
 	require.False(t, it.MoveNext())
 	require.Error(t, it.err)
 }

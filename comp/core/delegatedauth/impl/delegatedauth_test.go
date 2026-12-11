@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	cloudauthconfig "github.com/DataDog/datadog-agent/comp/core/delegatedauth/api/cloudauth/config"
@@ -25,49 +26,53 @@ import (
 )
 
 func TestContextCancellationStopsRefresh(t *testing.T) {
-	// NOTE: This test uses a simplified goroutine that simulates the context cancellation
-	// behavior of startBackgroundRefresh. Testing the actual startBackgroundRefresh function
-	// would require extensive mocking of the provider, API client, and config, which is
-	// covered by integration tests. This unit test verifies the core goroutine pattern
-	// (select on ctx.Done and ticker) works correctly for context cancellation.
+	synctest.Test(t, func(t *testing.T) {
 
-	// Create a cancellable context
-	ctx, cancel := context.WithCancel(context.Background())
+		// NOTE: This test uses a simplified goroutine that simulates the context cancellation
+		// behavior of startBackgroundRefresh. Testing the actual startBackgroundRefresh function
+		// would require extensive mocking of the provider, API client, and config, which is
+		// covered by integration tests. This unit test verifies the core goroutine pattern
+		// (select on ctx.Done and ticker) works correctly for context cancellation.
 
-	// Create a channel to signal when the goroutine exits
-	done := make(chan bool, 1)
+		// Create a cancellable context
+		ctx, cancel := context.WithCancel(context.Background())
 
-	// Create a test version of the background refresh goroutine
-	// This simulates the select/case pattern used in startBackgroundRefresh
-	go func() {
-		ticker := time.NewTicker(100 * time.Millisecond)
-		defer ticker.Stop()
-		defer func() { done <- true }()
+		// Create a channel to signal when the goroutine exits
+		done := make(chan bool, 1)
 
-		for {
-			select {
-			case <-ctx.Done():
-				// Context was canceled, exit the goroutine
-				return
-			case <-ticker.C:
-				// Simulate refresh work
+		// Create a test version of the background refresh goroutine
+		// This simulates the select/case pattern used in startBackgroundRefresh
+		go func() {
+			ticker := time.NewTicker(100 * time.Millisecond)
+			defer ticker.Stop()
+			defer func() { done <- true }()
+
+			for {
+				select {
+				case <-ctx.Done():
+					// Context was canceled, exit the goroutine
+					return
+				case <-ticker.C:
+					// Simulate refresh work
+				}
 			}
+		}()
+
+		// Wait a bit to ensure goroutine is running
+		time.Sleep(50 * time.Millisecond)
+
+		// Cancel the context
+		cancel()
+
+		// Wait for the goroutine to exit with a timeout
+		select {
+		case <-done:
+			// Success - goroutine exited
+		case <-time.After(1 * time.Second):
+			t.Fatal("Goroutine did not exit after context cancellation")
 		}
-	}()
 
-	// Wait a bit to ensure goroutine is running
-	time.Sleep(50 * time.Millisecond)
-
-	// Cancel the context
-	cancel()
-
-	// Wait for the goroutine to exit with a timeout
-	select {
-	case <-done:
-		// Success - goroutine exited
-	case <-time.After(1 * time.Second):
-		t.Fatal("Goroutine did not exit after context cancellation")
-	}
+	})
 }
 
 func TestBackgroundRefreshContextHandling(t *testing.T) {
@@ -106,44 +111,48 @@ func TestBackgroundRefreshContextHandling(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
-			done := make(chan bool, 1)
+			synctest.Test(t, func(t *testing.T) {
 
-			// Start the goroutine
-			go func() {
-				ticker := time.NewTicker(tt.tickInterval)
-				defer ticker.Stop()
-				defer func() { done <- true }()
+				ctx, cancel := context.WithCancel(context.Background())
+				done := make(chan bool, 1)
 
-				for {
-					select {
-					case <-ctx.Done():
-						return
-					case <-ticker.C:
-						// Check if context is already canceled
-						if ctx.Err() != nil {
+				// Start the goroutine
+				go func() {
+					ticker := time.NewTicker(tt.tickInterval)
+					defer ticker.Stop()
+					defer func() { done <- true }()
+
+					for {
+						select {
+						case <-ctx.Done():
 							return
+						case <-ticker.C:
+							// Check if context is already canceled
+							if ctx.Err() != nil {
+								return
+							}
+							// Simulate work
 						}
-						// Simulate work
+					}
+				}()
+
+				// Cancel after specified duration
+				if tt.cancelAfter > 0 {
+					time.Sleep(tt.cancelAfter)
+				}
+				cancel()
+
+				// Wait for goroutine to exit
+				select {
+				case <-done:
+					// Success
+				case <-time.After(1 * time.Second):
+					if !tt.expectTimeout {
+						t.Fatal("Goroutine did not exit after context cancellation")
 					}
 				}
-			}()
 
-			// Cancel after specified duration
-			if tt.cancelAfter > 0 {
-				time.Sleep(tt.cancelAfter)
-			}
-			cancel()
-
-			// Wait for goroutine to exit
-			select {
-			case <-done:
-				// Success
-			case <-time.After(1 * time.Second):
-				if !tt.expectTimeout {
-					t.Fatal("Goroutine did not exit after context cancellation")
-				}
-			}
+			})
 		})
 	}
 }
@@ -761,62 +770,66 @@ func TestDoneChannelClosedOnGoroutineExit(t *testing.T) {
 }
 
 func TestWaitingForOldGoroutineOnInstanceReplacement(t *testing.T) {
-	// Test that when replacing an instance, we properly wait for the old goroutine to exit.
-	// This prevents goroutine leaks when instances are rapidly reconfigured.
+	synctest.Test(t, func(t *testing.T) {
 
-	oldCtx, oldCancel := context.WithCancel(context.Background())
-	oldDone := make(chan struct{})
+		// Test that when replacing an instance, we properly wait for the old goroutine to exit.
+		// This prevents goroutine leaks when instances are rapidly reconfigured.
 
-	// Track goroutine execution
-	oldGoroutineStarted := make(chan struct{})
-	oldGoroutineExited := make(chan struct{})
+		oldCtx, oldCancel := context.WithCancel(context.Background())
+		oldDone := make(chan struct{})
 
-	// Simulate an "old" goroutine that takes some time to exit
-	go func() {
-		defer close(oldDone)
-		close(oldGoroutineStarted)
+		// Track goroutine execution
+		oldGoroutineStarted := make(chan struct{})
+		oldGoroutineExited := make(chan struct{})
 
-		ticker := time.NewTicker(100 * time.Millisecond)
-		defer ticker.Stop()
+		// Simulate an "old" goroutine that takes some time to exit
+		go func() {
+			defer close(oldDone)
+			close(oldGoroutineStarted)
 
-		for {
-			select {
-			case <-oldCtx.Done():
-				// Simulate some cleanup time
-				time.Sleep(50 * time.Millisecond)
-				close(oldGoroutineExited)
-				return
-			case <-ticker.C:
-				// Simulate work
+			ticker := time.NewTicker(100 * time.Millisecond)
+			defer ticker.Stop()
+
+			for {
+				select {
+				case <-oldCtx.Done():
+					// Simulate some cleanup time
+					time.Sleep(50 * time.Millisecond)
+					close(oldGoroutineExited)
+					return
+				case <-ticker.C:
+					// Simulate work
+				}
 			}
+		}()
+
+		// Wait for old goroutine to start
+		<-oldGoroutineStarted
+
+		// Now simulate the replacement logic from AddInstance
+		// Cancel the old goroutine
+		oldCancel()
+
+		// Wait for the old goroutine to exit (simulating the select in AddInstance)
+		waitCtx, waitCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer waitCancel()
+
+		select {
+		case <-oldDone:
+			// Success - old goroutine exited
+		case <-waitCtx.Done():
+			t.Fatal("Timed out waiting for old goroutine to exit")
 		}
-	}()
 
-	// Wait for old goroutine to start
-	<-oldGoroutineStarted
+		// Verify the old goroutine actually exited
+		select {
+		case <-oldGoroutineExited:
+			// Success
+		default:
+			t.Fatal("Old goroutine did not properly exit")
+		}
 
-	// Now simulate the replacement logic from AddInstance
-	// Cancel the old goroutine
-	oldCancel()
-
-	// Wait for the old goroutine to exit (simulating the select in AddInstance)
-	waitCtx, waitCancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer waitCancel()
-
-	select {
-	case <-oldDone:
-		// Success - old goroutine exited
-	case <-waitCtx.Done():
-		t.Fatal("Timed out waiting for old goroutine to exit")
-	}
-
-	// Verify the old goroutine actually exited
-	select {
-	case <-oldGoroutineExited:
-		// Success
-	default:
-		t.Fatal("Old goroutine did not properly exit")
-	}
+	})
 }
 
 // Context Cancellation Tests - AddInstance context support
@@ -950,7 +963,11 @@ func TestResolveTargetSite(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			assert.Equal(t, c.want, resolveTargetSite(c.params))
+			synctest.Test(t, func(t *testing.T) {
+
+				assert.Equal(t, c.want, resolveTargetSite(c.params))
+
+			})
 		})
 	}
 }
@@ -1006,20 +1023,24 @@ func TestRefreshIntervalValidation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Calculate the refresh interval as done in AddInstance
-			refreshInterval := time.Duration(tt.inputInterval) * time.Minute
-			if refreshInterval <= 0 {
-				refreshInterval = 60 * time.Minute
-			}
+			synctest.Test(t, func(t *testing.T) {
 
-			// Create backoff and verify the interval is within expected bounds
-			b := newBackoff(refreshInterval, maxBackoffInterval)
-			interval := b.NextBackOff()
+				// Calculate the refresh interval as done in AddInstance
+				refreshInterval := time.Duration(tt.inputInterval) * time.Minute
+				if refreshInterval <= 0 {
+					refreshInterval = 60 * time.Minute
+				}
 
-			assert.GreaterOrEqual(t, interval, tt.expectedBounds.min,
-				"interval should be >= min expected")
-			assert.LessOrEqual(t, interval, tt.expectedBounds.max,
-				"interval should be <= max expected")
+				// Create backoff and verify the interval is within expected bounds
+				b := newBackoff(refreshInterval, maxBackoffInterval)
+				interval := b.NextBackOff()
+
+				assert.GreaterOrEqual(t, interval, tt.expectedBounds.min,
+					"interval should be >= min expected")
+				assert.LessOrEqual(t, interval, tt.expectedBounds.max,
+					"interval should be <= max expected")
+
+			})
 		})
 	}
 }
@@ -1027,26 +1048,30 @@ func TestRefreshIntervalValidation(t *testing.T) {
 func TestMergeIntoAdditionalEndpointsReplacesDirectiveOnFirstWrite(t *testing.T) {
 	for _, domain := range []string{"https://second-org.datadoghq.com", "//second-org.datadoghq.com"} {
 		t.Run(domain, func(t *testing.T) {
-			mockConfig := mock.New(t)
-			mockConfig.SetInTest("additional_endpoints", map[string][]string{
-				domain: {"DELA[second-org-uuid, aws]"},
+			synctest.Test(t, func(t *testing.T) {
+
+				mockConfig := mock.New(t)
+				mockConfig.SetInTest("additional_endpoints", map[string][]string{
+					domain: {"DELA[second-org-uuid, aws]"},
+				})
+
+				comp := &delegatedAuthComponent{config: mockConfig}
+				instance := &authInstance{
+					endpointRegistration: endpointRegistration{
+						targetSite:                   "https://second-org.datadoghq.com",
+						additionalEndpointDomain:     domain,
+						additionalEndpointsConfigKey: "additional_endpoints",
+					},
+					lastWrittenValue: "DELA[second-org-uuid, aws]",
+				}
+
+				require.NoError(t, comp.mergeIntoAdditionalEndpoints(instance, "real-api-key-1", false))
+
+				got := mockConfig.GetStringMapStringSlice("additional_endpoints")
+				assert.Equal(t, map[string][]string{domain: {"real-api-key-1"}}, got)
+				assert.Equal(t, "real-api-key-1", instance.lastWrittenValue)
+
 			})
-
-			comp := &delegatedAuthComponent{config: mockConfig}
-			instance := &authInstance{
-				endpointRegistration: endpointRegistration{
-					targetSite:                   "https://second-org.datadoghq.com",
-					additionalEndpointDomain:     domain,
-					additionalEndpointsConfigKey: "additional_endpoints",
-				},
-				lastWrittenValue: "DELA[second-org-uuid, aws]",
-			}
-
-			require.NoError(t, comp.mergeIntoAdditionalEndpoints(instance, "real-api-key-1", false))
-
-			got := mockConfig.GetStringMapStringSlice("additional_endpoints")
-			assert.Equal(t, map[string][]string{domain: {"real-api-key-1"}}, got)
-			assert.Equal(t, "real-api-key-1", instance.lastWrittenValue)
 		})
 	}
 }
@@ -1441,32 +1466,36 @@ func TestMergeIntoAdditionalEndpointsListFallsBackToValueScanWhenIndexStale(t *t
 func TestEndpointLookupSkipsNonMapListEntries(t *testing.T) {
 	for _, index := range []int{-1, 0, 3} {
 		t.Run(fmt.Sprintf("index_%d", index), func(t *testing.T) {
-			const configKey = "logs_config.additional_endpoints"
-			const directive = "DELA[logs-org-uuid, aws]"
-			entry := map[string]any{"API_KEY": directive, "host": "logs.datadoghq.com"}
-			identity, ok := common.ListEntryIdentity(entry)
-			require.True(t, ok)
-			mockConfig := mock.New(t)
-			mockConfig.SetInTest(configKey, []any{nil, "unrelated", entry})
-			comp := &delegatedAuthComponent{config: mockConfig}
-			instance := &authInstance{
-				endpointRegistration: endpointRegistration{
-					additionalEndpointsListConfigKey: configKey,
-					listEntryIndex:                   index,
-					additionalEndpointIdentity:       identity,
-					originalDirective:                directive,
-				},
-				lastWrittenValue: "previous-key",
-			}
+			synctest.Test(t, func(t *testing.T) {
 
-			require.NoError(t, comp.validateAdditionalEndpointTarget(instance))
-			require.NoError(t, comp.mergeIntoAdditionalEndpointsList(instance, "resolved-key", false))
-			entries, ok := common.NormalizeListShapeEntries(mockConfig.Get(configKey))
-			require.True(t, ok)
-			require.Len(t, entries, 3)
-			assert.Nil(t, entries[0])
-			assert.Equal(t, "unrelated", entries[1])
-			assert.Equal(t, map[string]any{"API_KEY": "resolved-key", "host": "logs.datadoghq.com"}, entries[2])
+				const configKey = "logs_config.additional_endpoints"
+				const directive = "DELA[logs-org-uuid, aws]"
+				entry := map[string]any{"API_KEY": directive, "host": "logs.datadoghq.com"}
+				identity, ok := common.ListEntryIdentity(entry)
+				require.True(t, ok)
+				mockConfig := mock.New(t)
+				mockConfig.SetInTest(configKey, []any{nil, "unrelated", entry})
+				comp := &delegatedAuthComponent{config: mockConfig}
+				instance := &authInstance{
+					endpointRegistration: endpointRegistration{
+						additionalEndpointsListConfigKey: configKey,
+						listEntryIndex:                   index,
+						additionalEndpointIdentity:       identity,
+						originalDirective:                directive,
+					},
+					lastWrittenValue: "previous-key",
+				}
+
+				require.NoError(t, comp.validateAdditionalEndpointTarget(instance))
+				require.NoError(t, comp.mergeIntoAdditionalEndpointsList(instance, "resolved-key", false))
+				entries, ok := common.NormalizeListShapeEntries(mockConfig.Get(configKey))
+				require.True(t, ok)
+				require.Len(t, entries, 3)
+				assert.Nil(t, entries[0])
+				assert.Equal(t, "unrelated", entries[1])
+				assert.Equal(t, map[string]any{"API_KEY": "resolved-key", "host": "logs.datadoghq.com"}, entries[2])
+
+			})
 		})
 	}
 }
@@ -2418,91 +2447,95 @@ func TestAddInstanceEndpointRegistration(t *testing.T) {
 	for _, state := range []string{"active", "recovery", "recovery with older instance"} {
 		for _, tt := range tests {
 			t.Run(state+"/"+tt.name, func(t *testing.T) {
-				params := delegatedauth.InstanceParams{
-					Config:                           mock.New(t),
-					OrgUUID:                          "test-org",
-					APIKeyConfigKey:                  "runtime_security_config.endpoints.additional_endpoints[0][test-org]",
-					AllowAsyncStartup:                true,
-					AdditionalEndpointDirective:      "DELA[test-org, aws]",
-					AdditionalEndpointsListConfigKey: "runtime_security_config.endpoints.additional_endpoints",
-					AdditionalEndpointIdentity:       identity(443),
-					TargetSite:                       "datadoghq.com",
-				}
-				comp := &delegatedAuthComponent{
-					instances:         make(map[string]*authInstance),
-					startupRecoveries: make(map[string]*startupRecovery),
-					clock:             clock.NewMock(),
-				}
-				t.Cleanup(func() { require.NoError(t, comp.stopStartupRecovery(context.Background(), params.APIKeyConfigKey)) })
+				synctest.Test(t, func(t *testing.T) {
 
-				var oldInstance *authInstance
-				if state != "recovery" {
-					oldParams := params
-					if state == "recovery with older instance" {
-						oldParams.TargetSite = "old.datadoghq.com"
+					params := delegatedauth.InstanceParams{
+						Config:                           mock.New(t),
+						OrgUUID:                          "test-org",
+						APIKeyConfigKey:                  "runtime_security_config.endpoints.additional_endpoints[0][test-org]",
+						AllowAsyncStartup:                true,
+						AdditionalEndpointDirective:      "DELA[test-org, aws]",
+						AdditionalEndpointsListConfigKey: "runtime_security_config.endpoints.additional_endpoints",
+						AdditionalEndpointIdentity:       identity(443),
+						TargetSite:                       "datadoghq.com",
 					}
-					oldInstance = newAuthInstance(oldParams, oldParams.ProviderConfig)
-					oldInstance.refreshCtx, oldInstance.refreshCancel = context.WithCancel(context.Background())
-					t.Cleanup(oldInstance.refreshCancel)
-					oldInstance.lastWrittenValue = "previously-resolved-key"
-					comp.instances[params.APIKeyConfigKey] = oldInstance
-				}
-				var recovery *startupRecovery
-				if state != "active" {
-					comp.startStartupRecovery(params, errors.New("provider unavailable"))
-					comp.mu.RLock()
-					recovery = comp.startupRecoveries[params.APIKeyConfigKey]
-					comp.mu.RUnlock()
-				}
+					comp := &delegatedAuthComponent{
+						instances:         make(map[string]*authInstance),
+						startupRecoveries: make(map[string]*startupRecovery),
+						clock:             clock.NewMock(),
+					}
+					t.Cleanup(func() { require.NoError(t, comp.stopStartupRecovery(context.Background(), params.APIKeyConfigKey)) })
 
-				var attempts []delegatedauth.InstanceParams
-				comp.addInstanceAttempt = func(ctx context.Context, p delegatedauth.InstanceParams) error {
-					attempts = append(attempts, p)
+					var oldInstance *authInstance
+					if state != "recovery" {
+						oldParams := params
+						if state == "recovery with older instance" {
+							oldParams.TargetSite = "old.datadoghq.com"
+						}
+						oldInstance = newAuthInstance(oldParams, oldParams.ProviderConfig)
+						oldInstance.refreshCtx, oldInstance.refreshCancel = context.WithCancel(context.Background())
+						t.Cleanup(oldInstance.refreshCancel)
+						oldInstance.lastWrittenValue = "previously-resolved-key"
+						comp.instances[params.APIKeyConfigKey] = oldInstance
+					}
+					var recovery *startupRecovery
 					if state != "active" {
-						return errors.New("provider unavailable")
+						comp.startStartupRecovery(params, errors.New("provider unavailable"))
+						comp.mu.RLock()
+						recovery = comp.startupRecoveries[params.APIKeyConfigKey]
+						comp.mu.RUnlock()
 					}
-					return comp.replaceInstance(ctx, p.APIKeyConfigKey, newAuthInstance(p, p.ProviderConfig))
-				}
 
-				require.NoError(t, comp.AddInstance(context.Background(), params))
-				require.Empty(t, attempts, "unchanged registration must not fetch again")
-				comp.mu.RLock()
-				currentInstance := comp.instances[params.APIKeyConfigKey]
-				currentRecovery := comp.startupRecoveries[params.APIKeyConfigKey]
-				comp.mu.RUnlock()
-				if oldInstance != nil {
-					assert.Same(t, oldInstance, currentInstance)
-				} else {
-					assert.Nil(t, currentInstance)
-				}
-				if recovery != nil {
-					assert.Same(t, recovery, currentRecovery)
-				} else {
-					assert.Nil(t, currentRecovery)
-				}
-
-				tt.change(&params)
-				require.NoError(t, comp.AddInstance(context.Background(), params))
-				require.Len(t, attempts, 1, "changed route must re-register even with the same directive")
-				assert.Equal(t, params, attempts[0])
-				if state == "active" {
-					assert.ErrorIs(t, oldInstance.refreshCtx.Err(), context.Canceled)
-					assert.NotSame(t, oldInstance, comp.instances[params.APIKeyConfigKey])
-				} else {
-					select {
-					case <-recovery.done:
-					default:
-						t.Fatal("old recovery was not stopped")
+					var attempts []delegatedauth.InstanceParams
+					comp.addInstanceAttempt = func(ctx context.Context, p delegatedauth.InstanceParams) error {
+						attempts = append(attempts, p)
+						if state != "active" {
+							return errors.New("provider unavailable")
+						}
+						return comp.replaceInstance(ctx, p.APIKeyConfigKey, newAuthInstance(p, p.ProviderConfig))
 					}
+
+					require.NoError(t, comp.AddInstance(context.Background(), params))
+					require.Empty(t, attempts, "unchanged registration must not fetch again")
 					comp.mu.RLock()
-					currentRecovery = comp.startupRecoveries[params.APIKeyConfigKey]
+					currentInstance := comp.instances[params.APIKeyConfigKey]
+					currentRecovery := comp.startupRecoveries[params.APIKeyConfigKey]
 					comp.mu.RUnlock()
-					require.NotNil(t, currentRecovery)
-					assert.NotSame(t, recovery, currentRecovery)
-				}
+					if oldInstance != nil {
+						assert.Same(t, oldInstance, currentInstance)
+					} else {
+						assert.Nil(t, currentInstance)
+					}
+					if recovery != nil {
+						assert.Same(t, recovery, currentRecovery)
+					} else {
+						assert.Nil(t, currentRecovery)
+					}
 
-				require.NoError(t, comp.AddInstance(context.Background(), params))
-				assert.Len(t, attempts, 1, "unchanged replacement must also be reused")
+					tt.change(&params)
+					require.NoError(t, comp.AddInstance(context.Background(), params))
+					require.Len(t, attempts, 1, "changed route must re-register even with the same directive")
+					assert.Equal(t, params, attempts[0])
+					if state == "active" {
+						assert.ErrorIs(t, oldInstance.refreshCtx.Err(), context.Canceled)
+						assert.NotSame(t, oldInstance, comp.instances[params.APIKeyConfigKey])
+					} else {
+						select {
+						case <-recovery.done:
+						default:
+							t.Fatal("old recovery was not stopped")
+						}
+						comp.mu.RLock()
+						currentRecovery = comp.startupRecoveries[params.APIKeyConfigKey]
+						comp.mu.RUnlock()
+						require.NotNil(t, currentRecovery)
+						assert.NotSame(t, recovery, currentRecovery)
+					}
+
+					require.NoError(t, comp.AddInstance(context.Background(), params))
+					assert.Len(t, attempts, 1, "unchanged replacement must also be reused")
+
+				})
 			})
 		}
 	}

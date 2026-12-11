@@ -475,7 +475,13 @@ impl ProcessManager {
         &self,
         exit_tx: &mpsc::Sender<ExitEvent>,
     ) -> Result<ReloadResult, Status> {
-        let catalog = self.config_loader.load();
+        let catalog = match self.config_loader.try_load() {
+            Ok(catalog) => catalog,
+            Err(e) => {
+                warn!("config reload refused, keeping the current catalog: {e:#}");
+                return Err(Status::unavailable(format!("config reload refused: {e:#}")));
+            }
+        };
         let valid_order: Vec<String> = catalog.processes.iter().map(|pd| pd.name.clone()).collect();
         let invalid_order: Vec<String> = catalog.invalid.iter().map(|e| e.name.clone()).collect();
         let mut valid: std::collections::HashMap<String, config::ProcessConfig> = catalog
@@ -1499,6 +1505,77 @@ mod tests {
         assert_eq!(result.state, ProcessState::Stopped);
         assert_eq!(mgr.supervisor_exit_code(), Some(0));
         Ok(())
+    }
+
+    /// A loader whose reload read fails, as an unreadable config directory does.
+    struct RefusedReloads(StaticConfigLoader);
+
+    impl ConfigLoader for RefusedReloads {
+        fn load(&self) -> LoadedCatalog {
+            self.0.load()
+        }
+
+        fn try_load(&self) -> anyhow::Result<LoadedCatalog> {
+            Err(anyhow::anyhow!("config directory unreadable"))
+        }
+
+        fn source(&self) -> &str {
+            "refused"
+        }
+
+        fn location(&self) -> String {
+            "refused".to_string()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_reload_keeps_the_running_catalog() {
+        let catalog = LoadedCatalog {
+            processes: vec![sleep_def("svc-a")],
+            invalid: vec![InvalidConfigEntry {
+                name: "broken".to_string(),
+                path: PathBuf::from("/tmp/broken.yaml"),
+                error: "bad yaml".to_string(),
+            }],
+        };
+        let loader = Arc::new(RefusedReloads(StaticConfigLoader::with_catalog(catalog)));
+        let mgr = ProcessManager::new(loader, uuid_gen());
+        let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+        mgr.start(&exit_tx).await;
+
+        let (pid_before, uuid_before) = {
+            let processes = mgr.processes().await;
+            (
+                processes[0].pid().expect("running process has a pid"),
+                processes[0].uuid().to_owned(),
+            )
+        };
+        let invalid_uuid_before = mgr.invalid_configs().await[0].uuid.clone();
+
+        let status = mgr
+            .handle_reload_config(&exit_tx)
+            .await
+            .err()
+            .expect("a refused reload must fail");
+
+        assert_eq!(status.code(), tonic::Code::Unavailable);
+        assert!(
+            status.message().contains("config reload refused"),
+            "{}",
+            status.message()
+        );
+        let processes = mgr.processes().await;
+        assert_eq!(processes.len(), 1, "the catalog must be kept");
+        assert_eq!(processes[0].state(), ProcessState::Running);
+        assert_eq!(processes[0].pid(), Some(pid_before));
+        assert_eq!(processes[0].uuid(), uuid_before);
+        drop(processes);
+        let invalid = mgr.invalid_configs().await;
+        assert_eq!(invalid.len(), 1, "invalid entries must be kept");
+        assert_eq!(invalid[0].name, "broken");
+        assert_eq!(invalid[0].uuid, invalid_uuid_before);
+        drop(invalid);
+        cleanup_first_process(&mgr).await;
     }
 
     #[tokio::test]

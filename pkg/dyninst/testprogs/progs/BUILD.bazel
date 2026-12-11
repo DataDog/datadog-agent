@@ -1,0 +1,30 @@
+load(":testprogs.bzl", "dyninst_testprogs_binaries")
+
+exports_files([
+    "go.mod",
+    "go.sum",
+])
+
+dyninst_testprogs_binaries(
+    name = "testprogs_binaries",
+    gomodcache_progs = [
+        "rc_tester",
+        "rc_tester_v1",
+        "sample",
+    ],
+    progs = {
+        "busyloop": ["//pkg/dyninst/testprogs/progs/busyloop:srcs"],
+        "drop_tester": ["//pkg/dyninst/testprogs/progs/drop_tester:srcs"],
+        "fault": ["//pkg/dyninst/testprogs/progs/fault:srcs"],
+        "panic_recover": ["//pkg/dyninst/testprogs/progs/panic_recover:srcs"],
+        "rc_tester": ["//pkg/dyninst/testprogs/progs/rc_tester:srcs"],
+        "rc_tester_v1": ["//pkg/dyninst/testprogs/progs/rc_tester_v1:srcs"],
+        "sample": [
+            "//pkg/dyninst/testprogs/progs/sample:srcs",
+            "//pkg/dyninst/testprogs/progs/sample/lib:srcs",
+            "//pkg/dyninst/testprogs/progs/sample/lib.v2:srcs",
+            "//pkg/dyninst/testprogs/progs/sample/lib2:srcs",
+        ],
+        "simple": ["//pkg/dyninst/testprogs/progs/simple:srcs"],
+    },
+)

@@ -26,7 +26,8 @@ import (
 
 // Replacer represents a replacement of sensitive information with a "clean" version.
 type Replacer struct {
-	// Regex must match the sensitive information
+	// Regex must match the sensitive information. The default replacers of all scrubbers share their Regex and
+	// YAMLKeyRegex, so never call Longest() on them.
 	Regex *regexp.Regexp
 	// YAMLKeyRegex matches the key of sensitive information in a dict/map. This is used when iterating over a
 	// map[string]interface{} to scrub data for all matching key before being serialized.

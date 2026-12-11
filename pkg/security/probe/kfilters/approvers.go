@@ -10,6 +10,7 @@ package kfilters
 
 import (
 	"fmt"
+	"math"
 	"path"
 	"strings"
 
@@ -50,6 +51,7 @@ const (
 )
 
 // Basename approver types — kept in sync with enum BASENAME_APPROVER_TYPE on the kernel side.
+// Each type needs a weight in basename.Weight, which panics on a type it doesn't know.
 const (
 	// leafBasename matches the event's own basename exactly.
 	leafBasename uint8 = iota
@@ -94,13 +96,21 @@ type basename struct {
 	key basenameApprover
 }
 
-// a parent-basename approver approves the files of every directory of that
-// name, it is weighed below the flags approvers
+// an affix approver approves every basename sharing 3 bytes with it, it is
+// weighed below an exact basename but above the flags approvers; a
+// parent-basename approver approves the files of every directory of that name,
+// it is weighed below the flags approvers
 func (a basename) Weight() int {
-	if a.key.kind == parentBasename {
+	switch a.key.kind {
+	case leafBasename:
+		return 300
+	case leafBasenamePrefix, leafBasenameSuffix:
+		return 200
+	case parentBasename:
 		return 20
+	default:
+		panic(fmt.Sprintf("basename approver kind %d has no weight", a.key.kind))
 	}
-	return 300
 }
 
 // bits approves the events whose flags have one of some bits set, the bits of a
@@ -137,6 +147,17 @@ type inetFamily struct {
 
 // less selective than one family
 func (inetFamily) Weight() int { return 40 }
+
+const maxPortApprovers = 64
+
+type port struct {
+	table       string
+	familyTable string
+	port        int
+	weight      int
+}
+
+func (a port) Weight() int { return a.weight }
 
 // auid approves the events of the processes of an audit uid.
 type auid struct {
@@ -206,6 +227,7 @@ func (bits) ApproverOnly() bool       { return false }
 func (rdonly) ApproverOnly() bool     { return false }
 func (enum) ApproverOnly() bool       { return false }
 func (inetFamily) ApproverOnly() bool { return false }
+func (port) ApproverOnly() bool       { return false }
 func (auid) ApproverOnly() bool       { return true }
 func (auidRange) ApproverOnly() bool  { return true }
 func (upperLayer) ApproverOnly() bool { return false }
@@ -256,6 +278,23 @@ func Basename(parent bool) rules.ApproverModel {
 	})
 }
 
+// Extension approves the extensions of the files on the suffix of their
+// basename, an extension being everything from the basename's last '.'. Like the
+// rule comparison, it adds the leading dot a value may omit (`"yml"` is `".yml"`).
+var Extension = rules.ApproverModel(func(c rules.Comparison) ([]rules.Approver, bool) {
+	ext, ok := c.Equal()
+	if !ok {
+		return nil, false
+	}
+	if !strings.HasPrefix(ext, ".") {
+		ext = "." + ext
+	}
+	if len(ext) < patternAffixSize {
+		return nil, false
+	}
+	return approvers(basename{key: basenameApprover{kind: leafBasenameSuffix, value: ext[len(ext)-patternAffixSize:]}})
+})
+
 // Bits approves the flags having one of some bits set. With zero, it approves
 // the flags having none set, `field == 0`.
 func Bits(table string, weight int, zero bool) rules.ApproverModel {
@@ -290,16 +329,24 @@ func Enum(table string, index uint32, weight int) rules.ApproverModel {
 	})
 }
 
+func Port(table, familyTable string, weight int) rules.ApproverModel {
+	return rules.ApproverModel(func(c rules.Comparison) ([]rules.Approver, bool) {
+		if value, ok := c.Int(); ok && value > 0 && value <= math.MaxUint16 {
+			return approvers(port{table: table, familyTable: familyTable, port: value, weight: weight})
+		}
+		return nil, false
+	})
+}
+
 // InetFamily approves the fields of an address on its family, the address being
 // of an INET socket for the values an address of another family doesn't have:
-// a port, an IP that isn't public, an IP or a hostname.
+// an IP that isn't public, an IP or a hostname.
 func InetFamily(table string) rules.ApproverModel {
 	return rules.ApproverModel(func(c rules.Comparison) ([]rules.Approver, bool) {
-		port, isPort := c.Int()
 		isPublic, isBool := c.Bool()
 		hostname, isHostname := c.Equal()
 		_, isIP := c.IP()
-		if isPort && port != 0 || isBool && !isPublic || isHostname && hostname != "" || isIP {
+		if isBool && !isPublic || isHostname && hostname != "" || isIP {
 			return approvers(inetFamily{table: table})
 		}
 		return nil, false
@@ -341,11 +388,16 @@ func NewKFilters(eventType eval.EventType, approvers rules.Approvers) (KFilters,
 		table string
 		index uint32
 	}
+	type portKey struct {
+		table       string
+		familyTable string
+	}
 	var (
 		kfilters    = newKFilters()
 		flags       = make(map[string]int)
 		noFlags     = make(map[string]bool)
 		enums       = make(map[enumKey]uint64)
+		ports       = make(map[portKey]map[int]struct{})
 		auids       *rules.RangeFilterValue
 		inetFamilys = []int{unix.AF_INET, unix.AF_INET6}
 	)
@@ -366,6 +418,12 @@ func NewKFilters(eventType eval.EventType, approvers rules.Approvers) (KFilters,
 				for _, family := range inetFamilys {
 					enums[enumKey{a.table, 0}] |= 1 << (family % 64)
 				}
+			case port:
+				key := portKey{a.table, a.familyTable}
+				if ports[key] == nil {
+					ports[key] = make(map[int]struct{})
+				}
+				ports[key][a.port] = struct{}{}
 			case auid:
 				kfilters.Add(&eventMaskKFilter{approverType: AUIDApproverType, tableName: auidApproversTable, tableKey: ebpf.Uint32MapItem(a.value), eventMask: eventMask})
 			case auidRange:
@@ -378,6 +436,18 @@ func NewKFilters(eventType eval.EventType, approvers rules.Approvers) (KFilters,
 			default:
 				return nil, fmt.Errorf("unknown approver %T of %s", value.Approver, value.Field)
 			}
+		}
+	}
+
+	for key, tablePorts := range ports {
+		if len(tablePorts) > maxPortApprovers {
+			for _, family := range inetFamilys {
+				enums[enumKey{key.familyTable, 0}] |= 1 << (family % 64)
+			}
+			continue
+		}
+		for p := range tablePorts {
+			kfilters.Add(&hashKFilter{approverType: FlagApproverType, tableName: key.table, tableKey: ebpf.Uint16MapItem(p), value: ebpf.BoolTrueMapItem})
 		}
 	}
 

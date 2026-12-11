@@ -23,8 +23,10 @@ the Agent callbacks in `AgentCheck`. One run goes through these files:
 
 `src/backend/` is where database integrations live. To support another database (for example
 MySQL), add `src/backend/<db>.rs` implementing `ScanEngine`, declare an `engine-<db>` feature in
-`[features]` of `Cargo.toml`, and register the engine in `engines()` behind that feature. The
-section below says when the feature goes into `default` and `_FEATURES`.
+`[features]` of `Cargo.toml`, and register the engine in `engines()` behind that feature. The engine
+applies its own default port when `connection.port` is unset. In `src/result.rs`, add one arm + one
+method: a `"<db>" => <db>_table(..)` arm in `build_sds_result` and the `<db>_table` builder next to
+`postgres_table`. The section below says when the feature goes into `default` and `_FEATURES`.
 
 ### New database engine and its feature flag
 
@@ -65,11 +67,11 @@ These rules cover this check and the autodiscovery provider in
   automatically when a path in `.on_data_security_or_e2e_changes` changes; both directories are in
   that list.
 - **Where a change's test belongs**, in this order (the Postgres tests are the current examples):
-  1. A Remote Config scenario in `test/new-e2e/tests/data-security/fixtures/rc/scenarios/`, run by
+  1. A Remote Config scenario in `test/new-e2e/tests/data-security/fixtures/postgres/rc/scenarios/`, run by
      `TestDataSecurityPostgresScanRC` (see
      `comp/core/autodiscovery/providers/datasecurity/AGENTS.md`). This is the default.
   2. If Remote Config can't reach the behavior, a scenario in
-     `test/new-e2e/tests/data-security/fixtures/scenarios/`, run by `TestDataSecurityPostgresScan`.
+     `test/new-e2e/tests/data-security/fixtures/postgres/scenarios/`, run by `TestDataSecurityPostgresScan`.
   3. If no scenario can exercise the path, unit tests. Say why in the PR.
 - **No local e2e runs, and don't poll CI.** `new-e2e-data-security` runs on its own in the PR
   pipeline. Don't fetch its status or logs; the reviewer and the author read the result there.

@@ -45,10 +45,11 @@ pub trait ScanEngine: Sync {
 /// Compiled engines. Add a new engine here behind its `engine-*` feature.
 fn engines() -> &'static [&'static dyn ScanEngine] {
     &[
-        #[cfg(feature = "engine-postgres")]
-        &postgres::ENGINE,
+        // First, so it answers `postgres` in tests.
         #[cfg(test)]
         &mock::ENGINE,
+        #[cfg(feature = "engine-postgres")]
+        &postgres::ENGINE,
     ]
 }
 

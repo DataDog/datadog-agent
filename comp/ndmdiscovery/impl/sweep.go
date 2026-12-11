@@ -264,8 +264,16 @@ func (s *sweeper) share(targets int) int64 {
 }
 
 func (s *sweeper) saveCursor(id string, state cursorState) {
+	state.UnscheduledAtMs = 0
 	if err := s.cursors.Save(id, state); err != nil {
 		s.log.Warnf("ndmdiscovery: failed to persist the cursor of range %s: %v", id, err)
+	}
+}
+
+// clearUnscheduled drops the mark a range's cursor got while the range was outside the configuration.
+func (s *sweeper) clearUnscheduled(id string) {
+	if saved, ok := s.cursors.Load(id); ok && saved.UnscheduledAtMs != 0 {
+		s.saveCursor(id, saved)
 	}
 }
 

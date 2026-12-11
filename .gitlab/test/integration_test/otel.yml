@@ -42,6 +42,9 @@ docker_image_build_otel:
     BUILD_ARG: |
       --build-arg AGENT_VERSION=$CI_COMMIT_REF_NAME
       --build-arg AGENT_GIT_REF=$CI_COMMIT_REF_NAME
+      --build-arg DD_GIT_COMMIT_SHA=$CI_COMMIT_SHA
+      --build-arg CI_SERVER_HOST=$CI_SERVER_HOST
+      --build-arg CI_PROJECT_PATH=$CI_PROJECT_PATH
       --build-arg AGENT_DOCKER_REPO=registry.datadoghq.com/agent-dev
       --build-arg AGENT_DOCKER_TAG=nightly-full-main-jmx
       --build-arg BASE_IMAGE_REGISTRY=registry.ddbuild.io/images/mirror
@@ -49,6 +52,7 @@ docker_image_build_otel:
       --build-arg GOPROXY
       --build-arg GONOSUMDB
       --build-arg GO_VERSION
+      --secret id=ci_job_token,env=CI_JOB_TOKEN
     BUILD_CONTEXT: /tmp/otel-ci
     IMAGE: registry.ddbuild.io/ci/datadog-agent/agent-byoc
     CACHE_TARGET: builder_base
@@ -159,7 +163,10 @@ docker_image_build_otel:
         --build-arg CI \
         --build-arg GOPROXY=$GOPROXY \
         --build-arg GONOSUMDB=$GONOSUMDB \
-        --build-arg GO_VERSION=$(cat .go-version)"
+        --build-arg GO_VERSION=$(cat .go-version) \
+        --build-arg CI_SERVER_HOST=$CI_SERVER_HOST \
+        --build-arg CI_PROJECT_PATH=$CI_PROJECT_PATH \
+        --secret id=ci_job_token,env=CI_JOB_TOKEN"
     - !reference [.ddot_byoc_build_cache_setup, script]
     # TODO: use staging package for AGENT_OCI until DDOT extension is released in 7.78.0
     - |
@@ -229,7 +236,10 @@ ddot_byoc_binary_build_test_ubuntu2004:
         --build-arg CI \
         --build-arg GOPROXY=$GOPROXY \
         --build-arg GONOSUMDB=$GONOSUMDB \
-        --build-arg GO_VERSION=$(cat .go-version)"
+        --build-arg GO_VERSION=$(cat .go-version) \
+        --build-arg CI_SERVER_HOST=$CI_SERVER_HOST \
+        --build-arg CI_PROJECT_PATH=$CI_PROJECT_PATH \
+        --secret id=ci_job_token,env=CI_JOB_TOKEN"
     - !reference [.ddot_byoc_build_cache_setup, script]
     - |
       docker buildx build \

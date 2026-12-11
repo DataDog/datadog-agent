@@ -8,8 +8,8 @@
 
 ##### Core config #####
 
-if [[ -z "$DD_API_KEY" ]]; then
-    echo "You must set an DD_API_KEY environment variable to run the Datadog Cluster Agent container"
+if [[ -z "$DD_API_KEY" ]] && [[ -z "$DD_DELEGATED_AUTH_ORG_UUID" ]]; then
+    echo "You must set either a DD_API_KEY or DD_DELEGATED_AUTH_ORG_UUID environment variable to run the Datadog Cluster Agent container"
     exit 1
 fi
 

@@ -5,6 +5,7 @@
 
 //! The stop request, readable before the shutdown future is polled.
 
+use std::io;
 #[cfg(unix)]
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
@@ -48,4 +49,10 @@ static LOGGED: std::sync::Once = std::sync::Once::new();
 /// Logs `received <signal>` once per process. A second caller waits for the first to finish.
 pub(crate) fn log_received(signal: &str) {
     LOGGED.call_once(|| log::info!("received {signal}"));
+}
+
+pub(crate) fn io_kinds(err: &anyhow::Error) -> impl Iterator<Item = io::ErrorKind> + '_ {
+    err.chain()
+        .filter_map(|cause| cause.downcast_ref::<io::Error>())
+        .map(io::Error::kind)
 }

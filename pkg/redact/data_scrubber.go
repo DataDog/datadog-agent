@@ -33,6 +33,7 @@ var (
 		"access_token", "auth_token",
 		"api_key", "apikey", "pwd",
 		"secret", "credentials", "stripetoken",
+		"access_key", "private_key",
 		// SNMP credentials\
 		"community_string", "authkey", "auth_key", "privkey", "priv_key", "authentication_key", "privacy_key"}
 
@@ -90,6 +91,14 @@ func (ds *DataScrubber) ContainsSensitiveWord(s string) bool {
 	return false
 }
 
+// IsSensitiveEnvVarName returns true if the value of the environment variable
+// with the given name should be redacted. On top of the sensitive words, it
+// matches names such as TOKEN or GITHUB_TOKEN but not MAX_TOKENS.
+func (ds *DataScrubber) IsSensitiveEnvVarName(name string) bool {
+	lowerName := strings.ToLower(name)
+	return ds.ContainsSensitiveWord(name) || lowerName == "token" || strings.HasSuffix(lowerName, "_token")
+}
+
 // ScrubAnnotationValue obfuscate sensitive information from an annotation
 // value.
 func (ds *DataScrubber) ScrubAnnotationValue(annotationValue string) string {
@@ -141,9 +150,12 @@ func (ds *DataScrubber) ScrubSimpleCommand(cmd, args []string) ([]string, []stri
 		newCmdline = append(newCmdline[:cmIndex], newCmdline[cmIndex+1:]...)
 	}
 
-	// preprocess, without the preprocessing we would need to strip until whitespaces.
-	// the first index can be skipped because it should be the program name.
-	for index := 1; index < len(newCmdline); index++ {
+	// Skip the executable only when a command is supplied.
+	firstArgument := 0
+	if len(cmd) > 0 {
+		firstArgument = 1
+	}
+	for index := firstArgument; index < len(newCmdline); index++ {
 		cmd := newCmdline[index]
 		lowerCmd := strings.ToLower(cmd)
 		for _, pattern := range ds.LiteralSensitivePatterns {

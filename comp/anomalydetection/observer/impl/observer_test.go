@@ -233,9 +233,13 @@ func requireSeriesCountTelemetry(t *testing.T, telemetryComp telemetry.Component
 	t.Fatalf("series-count telemetry gauge was not registered")
 }
 
-func TestBaselineCompletedCallbackSink_AccumulatesGroupsUntilAllBaselinesComplete(t *testing.T) {
+func TestBaselineCompletedCallbackSink_PublishesPerDetectorAndResetsAcrossRuns(t *testing.T) {
 	storage := newTimeSeriesStorage()
 	ref := storage.Add("ns", "cpu", 1.0, 100, nil).Ref
+	eng := mustNewEngine(engineConfig{
+		storage:  storage,
+		baseline: DefaultBaselineConfig(),
+	})
 
 	type callbackResult struct {
 		endSec int64
@@ -243,57 +247,67 @@ func TestBaselineCompletedCallbackSink_AccumulatesGroupsUntilAllBaselinesComplet
 	}
 	var callbacks []callbackResult
 	sink := &baselineCompletedCallbackSink{
-		engine: mustNewEngine(engineConfig{storage: storage}),
+		engine: eng,
 		callback: func(endSec int64, groups []string) {
 			callbacks = append(callbacks, callbackResult{endSec: endSec, groups: groups})
 		},
 	}
 
-	// The first detector finds a metric-backed anomaly. The final detector
-	// finishes without finding any additional noisy series.
+	// The first detector finishes with a muted series while another detector is
+	// still dormant (allComplete == false). Its muted group must be published
+	// immediately rather than waiting for dormant routes.
 	sink.onEngineEvent(engineEvent{
-		kind: eventBaselineCompleted,
+		kind:      eventBaselineCompleted,
+		timestamp: 150,
 		baselineCompleted: &baselineCompletedEvent{
 			mutedRefs: []observerdef.SeriesRef{ref},
 		},
 	})
+	require.Len(t, callbacks, 1)
+	require.Equal(t, int64(150), callbacks[0].endSec)
+	require.Equal(t, []string{"ns/cpu"}, callbacks[0].groups)
+
+	// A second detector finishing in the same run publishes the cumulative union.
+	secondRef := storage.Add("ns", "disk", 1.0, 180, nil).Ref
 	sink.onEngineEvent(engineEvent{
 		kind:      eventBaselineCompleted,
 		timestamp: 200,
 		baselineCompleted: &baselineCompletedEvent{
+			mutedRefs:   []observerdef.SeriesRef{secondRef},
 			allComplete: true,
 		},
 	})
+	require.Len(t, callbacks, 2)
+	require.Equal(t, int64(200), callbacks[1].endSec)
+	require.Equal(t, []string{"ns/cpu", "ns/disk"}, callbacks[1].groups)
 
-	if len(callbacks) != 1 || callbacks[0].endSec != 200 {
-		t.Fatalf("callbacks = %v, want one callback at 200", callbacks)
-	}
-	if len(callbacks[0].groups) != 1 || callbacks[0].groups[0] != "ns/cpu" {
-		t.Fatalf("first callback groups = %v, want [ns/cpu]", callbacks[0].groups)
-	}
-
-	// A second replay must not inherit groups accumulated for the first one.
-	secondRef := storage.Add("ns", "memory", 1.0, 300, nil).Ref
-	sink.onEngineEvent(engineEvent{
-		kind: eventBaselineCompleted,
-		baselineCompleted: &baselineCompletedEvent{
-			mutedRefs: []observerdef.SeriesRef{secondRef},
-		},
-	})
+	// A second replay that never reaches allComplete must still reset its
+	// accumulated groups once the engine allocates a new baseline controller.
+	eng.Reset()
+	thirdRef := storage.Add("ns", "memory", 1.0, 300, nil).Ref
 	sink.onEngineEvent(engineEvent{
 		kind:      eventBaselineCompleted,
-		timestamp: 400,
+		timestamp: 350,
 		baselineCompleted: &baselineCompletedEvent{
-			allComplete: true,
+			mutedRefs: []observerdef.SeriesRef{thirdRef},
 		},
 	})
+	require.Len(t, callbacks, 3)
+	require.Equal(t, int64(350), callbacks[2].endSec)
+	require.Equal(t, []string{"ns/memory"}, callbacks[2].groups)
 
-	if len(callbacks) != 2 || callbacks[1].endSec != 400 {
-		t.Fatalf("callbacks = %v, want second callback at 400", callbacks)
-	}
-	if len(callbacks[1].groups) != 1 || callbacks[1].groups[0] != "ns/memory" {
-		t.Fatalf("second callback groups = %v, want [ns/memory]", callbacks[1].groups)
-	}
+	eng.Reset()
+	fourthRef := storage.Add("ns", "net", 1.0, 400, nil).Ref
+	sink.onEngineEvent(engineEvent{
+		kind:      eventBaselineCompleted,
+		timestamp: 450,
+		baselineCompleted: &baselineCompletedEvent{
+			mutedRefs: []observerdef.SeriesRef{fourthRef},
+		},
+	})
+	require.Len(t, callbacks, 4)
+	require.Equal(t, int64(450), callbacks[3].endSec)
+	require.Equal(t, []string{"ns/net"}, callbacks[3].groups)
 }
 
 type countingSeriesDetector struct {

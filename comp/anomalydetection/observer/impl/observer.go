@@ -376,6 +376,11 @@ func settingsFromAgentConfig(catalog *componentCatalog, cfg config.Component) (C
 		return settings, err
 	}
 	settings.StablePipeline = stableConfig
+	linearConfig, err := readLinearPipelineConfig(cfg)
+	if err != nil {
+		return settings, err
+	}
+	settings.LinearPipeline = linearConfig
 	if cfg.IsConfigured("anomaly_detection.metric_pipeline.anomaly_cutoff") {
 		cutoff := cfg.GetBool("anomaly_detection.metric_pipeline.anomaly_cutoff")
 		settings.MetricPipelineAnomalyCutoff = &cutoff
@@ -521,6 +526,64 @@ func validateStableDetectorBlock(cfg config.Component, prefix string, allowedKey
 	return nil
 }
 
+// readLinearPipelineConfig reads the metric pipeline linear detector configuration.
+func readLinearPipelineConfig(cfg config.Component) (*LinearPipelineConfig, error) {
+	const linearPrefix = "anomaly_detection.metric_pipeline.linear"
+	prefix := linearPrefix + "."
+	if !cfg.HasSection(linearPrefix) {
+		return nil, nil
+	}
+
+	linear := DefaultLinearPipelineConfig()
+	allowedTop := map[string]struct{}{
+		"enabled":       {},
+		"holt_residual": {},
+	}
+	for key := range cfg.GetStringMap(linearPrefix) {
+		if _, known := allowedTop[key]; !known {
+			return nil, fmt.Errorf("unknown linear pipeline setting %q", key)
+		}
+	}
+	if cfg.IsConfigured(prefix + "enabled") {
+		linear.Enabled = cfg.GetBool(prefix + "enabled")
+	}
+
+	if cfg.HasSection(prefix + "holt_residual") {
+		holtPrefix := linearPrefix + ".holt_residual"
+		allowedHolt := map[string]struct{}{
+			"warmup_points":   {},
+			"residual_window": {},
+		}
+		for key := range cfg.GetStringMap(holtPrefix) {
+			if _, ok := allowedHolt[key]; !ok {
+				return nil, fmt.Errorf("unknown linear detector setting %q", key)
+			}
+		}
+		hPrefix := holtPrefix + "."
+		holt := &LinearHoltResidualConfig{}
+		if cfg.IsConfigured(hPrefix + "warmup_points") {
+			v := cfg.GetInt(hPrefix + "warmup_points")
+			if v <= 0 {
+				return nil, fmt.Errorf("linear holt_residual warmup_points must be > 0, got %d", v)
+			}
+			holt.WarmupPoints = v
+		}
+		if cfg.IsConfigured(hPrefix + "residual_window") {
+			v := cfg.GetInt(hPrefix + "residual_window")
+			if v <= 0 {
+				return nil, fmt.Errorf("linear holt_residual residual_window must be > 0, got %d", v)
+			}
+			holt.ResidualWindow = v
+		}
+		linear.HoltResidual = holt
+	}
+
+	if err := validateLinearPipelineConfig(linear); err != nil {
+		return nil, err
+	}
+	return &linear, nil
+}
+
 func logCountBucketConfigFromAgent(cfg config.Component) LogCountBucketConfig {
 	config := DefaultLogCountBucketConfig()
 	if cfg == nil {
@@ -544,11 +607,6 @@ func logCountBucketConfigFromAgent(cfg config.Component) LogCountBucketConfig {
 	}
 	return config
 }
-
-const (
-	scopedAnomalyScorerEnabled                    = false
-	scopedAnomalyScorerPerServiceTelemetryEnabled = false
-)
 
 // disabledObserver is the zero-overhead stub returned when config is absent.
 // It allocates nothing and starts no goroutines.
@@ -618,15 +676,15 @@ func NewComponent(deps Requires) (Provides, error) {
 		scorer = newAnomalyScorerWithTelemetry(rawScorer.config, obsTelemetry.scorerGauges)
 		logging.Infof("anomaly scorer registered (logs=%v, correlation_events=%v, cooldown=%ds)",
 			scorer.config.Logs, scorer.config.CorrelationEvents, scorer.config.CooldownSecs)
-		if scopedAnomalyScorerEnabled && anomalydetectionconfig.SmartSeverityProfilesEnabled(cfg) {
-			scopedCfg := ScopedAnomalyScorerConfig{
-				Scorer:         rawScorer.config,
-				OnScopeEvicted: obsTelemetry.recordScopedScorerEvicted,
-			}
-			if scopedAnomalyScorerPerServiceTelemetryEnabled {
+		if anomalydetectionconfig.AnomalyScorerScopedEnabled(cfg) {
+			scopedCfg, perServiceTelemetry := readScopedAnomalyScorerConfig(cfg, scopedScorerConfigPrefix, rawScorer.config)
+			scopedCfg.OnScopeEvicted = obsTelemetry.recordScopedScorerEvicted
+			if perServiceTelemetry {
 				scopedCfg.Gauges = obsTelemetry.scopedScorerGauges
 			}
 			scopedScorer = newScopedAnomalyScorer(scopedCfg)
+			logging.Infof("scoped anomaly scorer registered (max_scopes=%d, idle_eviction_ttl=%ds, per_service_telemetry=%v)",
+				scopedCfg.MaxScopes, scopedCfg.IdleEvictionSec, perServiceTelemetry)
 		}
 	}
 
@@ -1430,11 +1488,12 @@ func (s *baselineEventSink) onEngineEvent(evt engineEvent) {
 // the assertion ensures it is never silently dropped from observerImpl.
 var _ interface{ DebugSubscribeBaselineCompleted(func(int64, []string)) } = (*observerImpl)(nil)
 
-// DebugSubscribeBaselineCompleted registers a one-time callback invoked when the
-// baseline window closes. Testbench-only — never called by the live agent.
-// The callback receives the freeze timestamp (Unix seconds) and sorted
-// "namespace/metricName" group keys for all muted series, resolved from
-// storage while series are still alive (before reclaim).
+// DebugSubscribeBaselineCompleted registers a callback invoked whenever a
+// detector's baseline qualification window closes. Testbench-only — never
+// called by the live agent. The callback receives the completion timestamp
+// (Unix seconds) and the sorted cumulative "namespace/metricName" group keys
+// muted so far in the current run, resolved from storage while series are still
+// alive (before reclaim).
 func (o *observerImpl) DebugSubscribeBaselineCompleted(callback func(endSec int64, mutedGroups []string)) {
 	if o.engine.baseline == nil {
 		return
@@ -1464,16 +1523,18 @@ func (o *observerImpl) DebugBaselineStatus() BaselineDebugStatus {
 }
 
 type baselineCompletedCallbackSink struct {
-	engine      *engine
-	callback    func(int64, []string)
-	mutedGroups map[string]struct{}
+	engine       *engine
+	callback     func(int64, []string)
+	lastBaseline *baselineController
+	mutedGroups  map[string]struct{}
 }
 
 func (s *baselineCompletedCallbackSink) onEngineEvent(evt engineEvent) {
 	if evt.kind != eventBaselineCompleted || evt.baselineCompleted == nil {
 		return
 	}
-	if s.mutedGroups == nil {
+	if s.mutedGroups == nil || s.lastBaseline != s.engine.baseline {
+		s.lastBaseline = s.engine.baseline
 		s.mutedGroups = make(map[string]struct{})
 	}
 	for _, ref := range evt.baselineCompleted.mutedRefs {
@@ -1484,18 +1545,17 @@ func (s *baselineCompletedCallbackSink) onEngineEvent(evt engineEvent) {
 		key := meta.Namespace + "/" + meta.Name
 		s.mutedGroups[key] = struct{}{}
 	}
-	if !evt.baselineCompleted.allComplete {
-		return
-	}
 	groups := make([]string, 0, len(s.mutedGroups))
 	for group := range s.mutedGroups {
 		groups = append(groups, group)
 	}
 	sort.Strings(groups)
 	s.callback(evt.timestamp, groups)
-	// The sink is retained across testbench replays. Release this run's groups
-	// so a later replay reports only its own muted series.
-	s.mutedGroups = nil
+	if evt.baselineCompleted.allComplete {
+		// The sink is retained across testbench replays. Release this run's groups
+		// once every registered detector has finished.
+		s.mutedGroups = nil
+	}
 }
 
 // GetReplayProgress returns lock-free replay progress counters. Implements DebugView.

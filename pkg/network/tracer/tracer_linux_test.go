@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -2732,7 +2733,13 @@ func testPreexistingEmptyIncomingConnectionDirection(t *testing.T, config *confi
 func acceptedTCPConnPair(t *testing.T) (client, server net.Conn, serverPort, clientPort uint16) {
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	require.NoError(t, err)
+	return tcpConnPairOn(t, ln)
+}
+
+// tcpConnPairOn is acceptedTCPConnPair on the given listener, which it closes at the end of the test
+func tcpConnPairOn(t *testing.T, ln net.Listener) (client, server net.Conn, serverPort, clientPort uint16) {
 	t.Cleanup(func() { ln.Close() })
+	var err error
 	accepted := make(chan net.Conn, 1)
 	go func() {
 		c, err := ln.Accept()
@@ -3036,6 +3043,98 @@ func (s *TracerSuite) TestTCPFailureServerSideReset() {
 	connections, cleanup := getConnections(t, tr)
 	defer cleanup()
 	assert.Empty(t, network.FilterConnections(connections, isServerSide), "server side reported again")
+}
+
+// TestTCPFailureServerSideResetUnread covers an accepted connection whose reset
+// the server never reads: tcp_done reports the connection with the reset, and
+// sk_err still holds ECONNRESET when the server closes the socket. tcp_close
+// must not report that failure again, or it flushes a second, empty record for
+// the server side with no direction, which userspace reports as outgoing.
+func (s *TracerSuite) TestTCPFailureServerSideResetUnread() {
+	t := s.T()
+	checkSkipFailureConnectionsTests(t)
+	cfg := testConfig()
+	cfg.TCPFailedConnectionsEnabled = true
+	tr := setupTracer(t, cfg)
+
+	t.Run("ephemeral listening port", func(t *testing.T) {
+		testTCPFailureServerSideResetUnread(t, tr, acceptedTCPConnPair)
+	})
+	// A listener bound to a nonzero port keeps the accepted socket's port when
+	// tcp_done closes it, so tcp_close reads the same tuple with every build mode.
+	t.Run("bound listening port", func(t *testing.T) {
+		testTCPFailureServerSideResetUnread(t, tr, boundPortTCPConnPair)
+	})
+}
+
+// boundPortTCPConnPair is acceptedTCPConnPair with a listener bound to a port
+// chosen beforehand rather than to port 0.
+func boundPortTCPConnPair(t *testing.T) (client, server net.Conn, serverPort, clientPort uint16) {
+	var ln net.Listener
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		probe, err := net.Listen("tcp4", "127.0.0.1:0")
+		require.NoError(ct, err)
+		port := probe.Addr().(*net.TCPAddr).Port
+		require.NoError(ct, probe.Close())
+		ln, err = net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
+		require.NoError(ct, err) // another process may take the port in between
+	}, 5*time.Second, 10*time.Millisecond, "couldn't bind a free port")
+	return tcpConnPairOn(t, ln)
+}
+
+func testTCPFailureServerSideResetUnread(t *testing.T, tr *Tracer, connPair func(*testing.T) (net.Conn, net.Conn, uint16, uint16)) {
+	client, server, serverPort, clientPort := connPair(t)
+
+	_, err := client.Write([]byte("ping"))
+	require.NoError(t, err)
+	buf := make([]byte, 4)
+	_, err = io.ReadFull(server, buf)
+	require.NoError(t, err)
+
+	// closing with SO_LINGER 0 sends an RST, which tcp_done processes on the
+	// server socket while it is still open
+	require.NoError(t, client.(*net.TCPConn).SetLinger(0))
+	require.NoError(t, client.Close())
+
+	isServerSide := func(cs network.ConnectionStats) bool {
+		return cs.Type == network.TCP && cs.SPort == serverPort && cs.DPort == clientPort
+	}
+	var records []network.ConnectionStats
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		connections, cleanup := getConnections(ct, tr)
+		defer cleanup()
+		found := network.FilterConnections(connections, isServerSide)
+		// wait for tcp_done's report, not the connection's active record
+		require.True(ct, slices.ContainsFunc(found, func(cs network.ConnectionStats) bool {
+			return cs.TCPFailures[uint16(syscall.ECONNRESET)] > 0
+		}))
+		records = append(records, found...)
+	}, 3*time.Second, 100*time.Millisecond, "tcp_done didn't report the server side")
+
+	// Close without reading: a read (or SO_ERROR) would clear sk_err, and then
+	// tcp_close wouldn't see the failure at all.
+	require.NoError(t, server.Close())
+
+	// tcp_close flushed synchronously in Close, and getConnections flushes the
+	// pending closed connections, so one poll collects anything it reported
+	connections, cleanup := getConnections(t, tr)
+	records = append(records, network.FilterConnections(connections, isServerSide)...)
+	cleanup()
+
+	// The SK tracer keeps reporting the reset socket, under the same cookie, until
+	// the server closes it, so count connections by cookie. A duplicate flush has
+	// a cookie of its own.
+	byCookie := make(map[network.StatCookie]network.ConnectionStats)
+	for _, r := range records {
+		t.Logf("server-side record: %s established=%d closed=%d failures=%v", r, r.Monotonic.TCPEstablished, r.Monotonic.TCPClosed, r.TCPFailures)
+		byCookie[r.Cookie] = r
+	}
+	require.Len(t, byCookie, 1, "expected the server side to be reported once")
+	r := records[len(records)-1]
+	assert.Equal(t, network.INCOMING, r.Direction, "direction")
+	assert.Equal(t, uint16(1), r.Monotonic.TCPEstablished, "established")
+	assert.Equal(t, uint32(1), r.TCPFailures[uint16(syscall.ECONNRESET)], "expected 1 connection reset")
+	assert.Equal(t, uint64(4), r.Monotonic.RecvBytes, "received bytes")
 }
 
 func (s *TracerSuite) TestUDPIncomingDirectionFix() {
@@ -4992,11 +5091,15 @@ func (s *TracerSuite) TestTLSClassification() {
 // the way the socket filter looks it up (no PID or netns).
 func setConnectionProtocol(t *testing.T, tr *Tracer, conn net.Conn, stack netebpf.ProtocolStack) {
 	t.Helper()
+	setConnectionProtocolForAddrs(t, tr, conn.LocalAddr().(*net.TCPAddr), conn.RemoteAddr().(*net.TCPAddr), stack)
+}
+
+// setConnectionProtocolForAddrs is setConnectionProtocol for the connection between local and remote.
+func setConnectionProtocolForAddrs(t *testing.T, tr *Tracer, local, remote *net.TCPAddr, stack netebpf.ProtocolStack) {
+	t.Helper()
 	connProtocolMap, err := tr.GetMap(probes.ConnectionProtocolMap)
 	require.NoError(t, err)
 
-	local := conn.LocalAddr().(*net.TCPAddr)
-	remote := conn.RemoteAddr().(*net.TCPAddr)
 	// An IPv4 key on an IPv6 conn would never be looked up, silently turning the caller's test into a no-op.
 	require.NotNil(t, local.IP.To4(), "setConnectionProtocol only supports IPv4 connections, got %v", local)
 	require.NotNil(t, remote.IP.To4(), "setConnectionProtocol only supports IPv4 connections, got %v", remote)
@@ -5051,15 +5154,11 @@ func validateTLSTags(t *assert.CollectT, tr *Tracer, port uint16, scenario uint1
 				return false
 			}
 
+			// The TLS 1.3 clients here offer TLS 1.3 only. Their TLS 1.2 legacy version must not count as an offer
+			// when supported_versions is present (RFC 8446 Section 4.2.1).
 			if scenario == tls.VersionTLS13 {
-				expectedClientVersions := []string{
-					ddtls.ClientVersionTags[tls.VersionTLS12],
-					ddtls.ClientVersionTags[tls.VersionTLS13],
-				}
-				for _, tag := range expectedClientVersions {
-					if _, ok := tlsTags[tag]; !ok {
-						return false
-					}
+				if _, ok := tlsTags[ddtls.ClientVersionTags[tls.VersionTLS12]]; ok {
+					return false
 				}
 			}
 
@@ -6553,4 +6652,96 @@ func countingProgram(t *testing.T, counters *ebpf.Map, idx int32, tail *ebpf.Map
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = prog.Close() })
 	return prog
+}
+
+func init() {
+	beforeTCPClose = requireTCPSocketVisible
+	afterTCPClose = waitForTCPSocketTeardown
+}
+
+// requireTCPSocketVisible fails the test unless the TCP socket from laddr to raddr is listed in
+// /proc/net/tcp or /proc/net/tcp6. Call it before closing the socket, so that a lookup that can
+// never match (wrong address format, another network namespace) fails here instead of making
+// waitForTCPSocketTeardown return at once.
+func requireTCPSocketVisible(t *testing.T, laddr, raddr net.Addr) {
+	t.Helper()
+	_, found := procNetTCPState(t, laddr.(*net.TCPAddr), raddr.(*net.TCPAddr))
+	require.True(t, found, "TCP socket %s -> %s not found in /proc/net/tcp or /proc/net/tcp6", laddr, raddr)
+}
+
+// waitForTCPSocketTeardown waits until the TCP socket from laddr to raddr is gone from
+// /proc/net/tcp{,6}. tcp_done runs before the socket is unhashed, so once it's gone, the close
+// event from tcp_done has been sent. Call requireTCPSocketVisible before closing the socket, so
+// that "gone" can't come from a lookup that never matches.
+//
+// The local side must be the passive closer: read through the peer's EOF before closing, so the
+// socket goes LAST_ACK, then CLOSE. If the local side closes first, the socket ends in TIME_WAIT,
+// which can show up before tcp_done has run and stays listed for up to a minute, so this would
+// time out.
+func waitForTCPSocketTeardown(t *testing.T, laddr, raddr net.Addr) {
+	t.Helper()
+	l, r := laddr.(*net.TCPAddr), raddr.(*net.TCPAddr)
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		state, found := procNetTCPState(collect, l, r)
+		assert.False(collect, found, "socket state %#02x", state)
+	}, 5*time.Second, 10*time.Millisecond, "TCP socket %s -> %s was not torn down", laddr, raddr)
+}
+
+// procNetTCPState returns the state of the TCP socket from laddr to raddr. It looks in both
+// /proc/net/tcp and /proc/net/tcp6, since an IPv4 connection on an IPv6 socket is listed in
+// /proc/net/tcp6 with v4-mapped addresses.
+func procNetTCPState(t require.TestingT, laddr, raddr *net.TCPAddr) (state int64, found bool) {
+	for _, file := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
+		v6 := file == "/proc/net/tcp6"
+		local, lok := procNetTCPAddr(laddr, v6)
+		remote, rok := procNetTCPAddr(raddr, v6)
+		if !lok || !rok {
+			continue
+		}
+		if state, found = procNetTCPFileState(t, file, local, remote); found {
+			return state, true
+		}
+	}
+	return 0, false
+}
+
+// procNetTCPFileState returns the state of the socket from local to remote in file, with both
+// addresses already in the file's format.
+func procNetTCPFileState(t require.TestingT, file, local, remote string) (state int64, found bool) {
+	f, err := os.Open(file)
+	require.NoError(t, err)
+	defer f.Close()
+
+	scanner := bufio.NewScanner(f)
+	scanner.Scan() // header
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) < 4 || fields[1] != local || fields[2] != remote {
+			continue
+		}
+		state, err := strconv.ParseInt(fields[3], 16, 64)
+		require.NoError(t, err)
+		return state, true
+	}
+	require.NoError(t, scanner.Err())
+	return 0, false
+}
+
+// procNetTCPAddr formats addr the way /proc/net/tcp (v6 false) or /proc/net/tcp6 (v6 true) does:
+// each 32-bit word of the address in host byte order, then the port, all in hex. In tcp6 an IPv4
+// address is shown v4-mapped. It returns false if addr can't appear in that file.
+func procNetTCPAddr(addr *net.TCPAddr, v6 bool) (string, bool) {
+	ip := addr.IP.To4()
+	if v6 {
+		ip = addr.IP.To16()
+	}
+	if ip == nil {
+		return "", false
+	}
+	var b strings.Builder
+	for i := 0; i < len(ip); i += 4 {
+		fmt.Fprintf(&b, "%08X", binary.NativeEndian.Uint32(ip[i:i+4]))
+	}
+	fmt.Fprintf(&b, ":%04X", addr.Port)
+	return b.String(), true
 }

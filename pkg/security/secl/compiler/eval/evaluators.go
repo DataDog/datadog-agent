@@ -239,8 +239,8 @@ func (s *StringValuesEvaluator) SetFieldValues(values ...FieldValue) error {
 	return s.Values.SetFieldValues(values...)
 }
 
-// AppendMembers add members to the evaluator, literals of strings, patterns or
-// regexps
+// AppendMembers add members to the evaluator, literals of strings, patterns,
+// globs or regexps
 func (s *StringValuesEvaluator) AppendMembers(members ...*ast.Literal) {
 	for _, member := range members {
 		var value FieldValue
@@ -249,6 +249,11 @@ func (s *StringValuesEvaluator) AppendMembers(members ...*ast.Literal) {
 			value = FieldValue{
 				Value: ast.StringVal(member.Value),
 				Type:  PatternValueType,
+			}
+		case ast.Glob:
+			value = FieldValue{
+				Value: ast.StringVal(member.Value),
+				Type:  GlobValueType,
 			}
 		case ast.Regexp:
 			value = FieldValue{

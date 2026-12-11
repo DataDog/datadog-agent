@@ -15,6 +15,7 @@ import (
 
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/ec2"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
@@ -45,9 +46,17 @@ var (
 		e2eos.AmazonLinux2,
 		e2eos.Suse15,
 	}
+	// Databricks clusters only run Ubuntu
+	databricksSkippedFlavors = []e2eos.Descriptor{
+		e2eos.AmazonLinux2,
+		e2eos.Debian12,
+		e2eos.RedHat9,
+		e2eos.CentOS7,
+		e2eos.Suse15,
+	}
 	scriptTestsWithSkippedFlavors = []installerScriptTestsWithSkippedFlavors{
-		{t: testDatabricksScript},
-		{t: testDatabricksGPUScript},
+		{t: testDatabricksScript, skippedFlavors: databricksSkippedFlavors},
+		{t: testDatabricksGPUScript, skippedFlavors: databricksSkippedFlavors},
 		{t: testDefaultScript, skippedFlavors: []e2eos.Descriptor{e2eos.CentOS7}},
 		{t: testSSIScript},
 	}
@@ -172,7 +181,7 @@ func (s *installerScriptBaseSuite) RunInstallScriptWithError(url string, params 
 		time.Sleep(1 * time.Second)
 	}
 
-	scriptParams := append(params, "DD_API_KEY="+installer.GetAPIKey(), "DD_INSTALLER_REGISTRY_URL_INSTALLER_PACKAGE=installtesting.datad0g.com")
+	scriptParams := append(params, "DD_API_KEY="+packages.APIKey(), "DD_INSTALLER_REGISTRY_URL_INSTALLER_PACKAGE=installtesting.datad0g.com")
 	_, err = s.Env().RemoteHost.Execute(strings.Join(scriptParams, " ") + " bash install_script")
 	return err
 }

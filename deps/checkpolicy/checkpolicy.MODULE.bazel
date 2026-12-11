@@ -1,0 +1,24 @@
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+CHECKPOLICY_VERSION = "3.11"
+
+CHECKPOLICY_URL = "https://github.com/SELinuxProject/selinux/releases/download/{0}/checkpolicy-{0}.tar.gz".format(CHECKPOLICY_VERSION)
+
+# Read by the overlay BUILD file for the package_metadata purl.
+constants_repo(
+    name = "checkpolicy_constants",
+    items = {
+        "URL": CHECKPOLICY_URL,
+        "VERSION": CHECKPOLICY_VERSION,
+    },
+)
+
+http_archive(
+    name = "checkpolicy",
+    build_file = "//deps/checkpolicy:checkpolicy.BUILD.bazel",
+    sha256 = "9b81bfceef7fa9d02f9872e56a786f343dc58ef4b5713dce0d5c416e5b84cefa",
+    strip_prefix = "checkpolicy-{}".format(CHECKPOLICY_VERSION),
+    urls = [CHECKPOLICY_URL],
+)

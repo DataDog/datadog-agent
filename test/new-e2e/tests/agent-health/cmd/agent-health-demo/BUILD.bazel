@@ -23,6 +23,7 @@ go_library(
 
 go_binary(
     name = "agent-health-demo",
+    data = ["@pulumi//:home"],
     embed = [":agent-health-demo_lib"],
     visibility = ["//visibility:public"],
 )
