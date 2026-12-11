@@ -1,8 +1,9 @@
 ---
 fixes:
   - |
-    APM: Fix Redis obfuscation of ``LINSERT`` and ``COMMAND GETKEYS`` commands.
-    The pivot element of ``LINSERT``, and the arguments of the command passed to
-    ``COMMAND GETKEYS`` and ``COMMAND GETKEYSANDFLAGS`` (such as values or
-    ``MIGRATE`` passwords), were left in the span tag instead of being replaced
-    with ``?``.
+    APM: Fix Redis obfuscation of ``LINSERT``, ``COMMAND GETKEYS``, ``SSCAN`` and
+    ``ZSCAN`` commands. The pivot element of ``LINSERT``, the arguments of the
+    command passed to ``COMMAND GETKEYS`` and ``COMMAND GETKEYSANDFLAGS`` (such as
+    values or ``MIGRATE`` passwords), and the ``MATCH`` pattern of ``SSCAN`` and
+    ``ZSCAN``, which is matched against member values, were left in the span tag
+    instead of being replaced with ``?``.

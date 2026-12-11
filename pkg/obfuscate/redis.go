@@ -535,6 +535,20 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 			}
 		}
 
+	case "SSCAN", "ZSCAN":
+		// Obfuscate the MATCH pattern, which is matched against member values.
+		// • SSCAN key cursor [MATCH pattern] [COUNT count]
+		// • ZSCAN key cursor [MATCH pattern] [COUNT count]
+		for i := 2; i < len(args); i++ {
+			switch strings.ToUpper(args[i]) {
+			case "MATCH":
+				obfuscateRedisArgN(args, i+1)
+				i++
+			case "COUNT":
+				i++ // skip the count
+			}
+		}
+
 	case "ZRANGEBYLEX", "ZREVRANGEBYLEX", "ZLEXCOUNT", "ZREMRANGEBYLEX":
 		// Obfuscate the lexicographical range, made of member values.
 		// • ZRANGEBYLEX key min max [LIMIT offset count]

@@ -702,6 +702,26 @@ func TestRedisObfuscator(t *testing.T) {
 			"BITFIELD key SET i8 0 ? i8 0 ?",
 		},
 		{
+			"SSCAN users 0 MATCH alice@* COUNT 100",
+			"SSCAN users 0 MATCH ? COUNT 100",
+		},
+		{
+			"zscan leaderboard 42 count 10 match *@example.com",
+			"zscan leaderboard 42 count 10 match ?",
+		},
+		{
+			"SSCAN users 0 COUNT 100",
+			"SSCAN users 0 COUNT 100",
+		},
+		{
+			"SSCAN users 0 MATCH",
+			"SSCAN users 0 MATCH",
+		},
+		{
+			"SSCAN users 0",
+			"SSCAN users 0",
+		},
+		{
 			"ZRANGEBYLEX key [aaa (g LIMIT 0 10",
 			"ZRANGEBYLEX key ? ? LIMIT 0 10",
 		},
