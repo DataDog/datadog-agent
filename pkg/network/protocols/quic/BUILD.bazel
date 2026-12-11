@@ -69,6 +69,7 @@ dd_agent_go_test(
         "initial_test.go",
         "tracker_test.go",
     ],
+    data = glob(["testdata/**"]),
     embed = [":quic"],
     gotags_sets = [["bpf"]],
     deps = [
