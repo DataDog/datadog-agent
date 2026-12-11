@@ -11,4 +11,5 @@ fixes:
     Cloud Network Monitoring no longer reports a bogus TLS cipher suite on
     Linux and macOS connections whose data happens to look like a ServerHello.
     Records and hellos with an SSL 2.0 version, and ServerHellos that select
-    something other than a TLS version, are no longer parsed as TLS.
+    something other than TLS 1.3 or carry TLS 1.3 as their legacy version,
+    are no longer parsed as TLS.
