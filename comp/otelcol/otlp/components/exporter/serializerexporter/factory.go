@@ -348,9 +348,9 @@ func (f *factory) createMetricExporter(ctx context.Context, params exp.Settings,
 		return nil, err
 	}
 
-	var rttSettings resourcetotelemetry.Settings
+	var rttConfig resourcetotelemetry.Config
 	if cfg.Metrics.Metrics.ExporterConfig.ResourceAttributesAsTags {
-		rttSettings.Included = []string{"*"}
+		rttConfig.Included = []string{"*"}
 	}
-	return resourcetotelemetry.WrapMetricsExporter(rttSettings, exporter), nil
+	return resourcetotelemetry.WrapMetricsExporter(rttConfig, exporter), nil
 }
