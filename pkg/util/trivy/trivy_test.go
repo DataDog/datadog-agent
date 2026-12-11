@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -181,6 +182,100 @@ func (s *syncBuffer) String() string {
 // TestScanFilesystemUnreadable scans a root with a directory the scan cannot
 // list, as dd-agent cannot list an Oracle home, and a dpkg database it cannot
 // open in a directory it can list, and checks the log names both.
+func TestCheckRoot(t *testing.T) {
+	empty := t.TempDir()
+	full := writeAlpineRoot(t)
+	missing := filepath.Join(t.TempDir(), "missing")
+
+	assert.NoError(t, checkRoot(empty))
+	assert.NoError(t, checkRoot(full))
+
+	err := checkRoot(missing)
+	assert.ErrorIs(t, err, ErrRootUnreadable)
+	assert.ErrorIs(t, err, sbom.ErrScanNotSupported)
+	assert.ErrorIs(t, err, fs.ErrNotExist)
+	assert.ErrorContains(t, err, missing)
+
+	// Any other failure, here a root that is a file, stays retryable.
+	file := filepath.Join(full, "etc", "os-release")
+	err = checkRoot(file)
+	assert.ErrorContains(t, err, file)
+	assert.NotErrorIs(t, err, sbom.ErrScanNotSupported)
+
+	closeRoot(t, full)
+	err = checkRoot(full)
+	assert.ErrorIs(t, err, ErrRootUnreadable)
+	assert.ErrorIs(t, err, fs.ErrPermission)
+}
+
+// TestScanFilesystemRootUnreadable checks that the scan of a root the Agent
+// cannot read fails, where the OS scan of an unreadable root gave an empty
+// report.
+func TestScanFilesystemRootUnreadable(t *testing.T) {
+	root := writeAlpineRoot(t)
+	closeRoot(t, root)
+	c := NewCollectorForCLI()
+	for _, analyzers := range [][]string{{OSAnalyzers}, {OSAnalyzers, LanguagesAnalyzers}} {
+		_, err := c.ScanFilesystem(t.Context(), root, sbom.ScanOptions{Analyzers: analyzers}, true)
+		assert.ErrorIsf(t, err, ErrRootUnreadable, "analyzers %v", analyzers)
+	}
+}
+
+func TestScanFilesystemRootClosed(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a directory whatever its mode")
+	}
+	root := writeAlpineRoot(t)
+	require.NoError(t, os.Chmod(root, 0))
+	t.Cleanup(func() { assert.NoError(t, os.Chmod(root, 0o700)) })
+
+	_, err := NewCollectorForCLI().ScanFilesystem(t.Context(), root, sbom.ScanOptions{Analyzers: []string{OSAnalyzers}}, true)
+	assert.ErrorIs(t, err, ErrRootUnreadable)
+	assert.ErrorIs(t, err, fs.ErrPermission)
+}
+
+// TestScanFilesystemRootUnsearchable checks that the scan of a root the Agent
+// can list but not search fails, as the scan could reach nothing inside.
+func TestScanFilesystemRootUnsearchable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root searches a directory whatever its mode")
+	}
+	root := writeAlpineRoot(t)
+	require.NoError(t, os.Chmod(root, 0o444))
+	t.Cleanup(func() { assert.NoError(t, os.Chmod(root, 0o700)) })
+
+	_, err := NewCollectorForCLI().ScanFilesystem(t.Context(), root, sbom.ScanOptions{Analyzers: []string{OSAnalyzers}}, true)
+	assert.ErrorIs(t, err, ErrRootUnreadable)
+	assert.ErrorIs(t, err, fs.ErrPermission)
+}
+
+// writeAlpineRoot returns a root filesystem with one Alpine package.
+func writeAlpineRoot(t *testing.T) string {
+	root := t.TempDir()
+	for name, data := range map[string]string{
+		"etc/os-release":       "ID=alpine\nVERSION_ID=3.20.0\n",
+		"lib/apk/db/installed": "P:musl\nV:1.2.5-r0\nA:x86_64\no:musl\n\n",
+	} {
+		path := filepath.Join(root, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(data), 0o644))
+	}
+	return root
+}
+
+// closeRoot makes the Agent fail to open root, as a container root it cannot
+// trace, whatever user the test runs as.
+func closeRoot(t *testing.T, root string) {
+	open := openScanRoot
+	t.Cleanup(func() { openScanRoot = open })
+	openScanRoot = func(name string) (*os.File, error) {
+		if name == root {
+			return nil, &fs.PathError{Op: "open", Path: name, Err: syscall.EACCES}
+		}
+		return open(name)
+	}
+}
+
 func TestScanFilesystemUnreadable(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads every file")

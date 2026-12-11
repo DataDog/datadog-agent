@@ -13,7 +13,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"slices"
@@ -97,18 +96,13 @@ func (c *fakeContainer) Layers() []ftypes.LayerPath {
 // is missing or closed to the Agent.
 func checkLayers(layers []string) error {
 	for _, layer := range layers {
-		f, err := os.Open(layer)
-		if err == nil {
-			_, err = f.ReadDir(1)
-			f.Close()
-		}
-		if err == nil || err == io.EOF {
-			continue
-		}
+		err := listDir(os.Open, layer)
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
 			return fmt.Errorf("%w: %w", ErrLayerUnreadable, err)
 		}
-		return fmt.Errorf("unable to read image layer: %w", err)
+		if err != nil {
+			return fmt.Errorf("unable to read image layer: %w", err)
+		}
 	}
 	return nil
 }
