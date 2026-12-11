@@ -9,10 +9,12 @@ package software
 
 import (
 	"database/sql"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	// SQLite driver for MacPorts registry database
@@ -180,4 +182,77 @@ func (c *macPortsCollector) Collect() ([]*Entry, []*Warning, error) {
 	}
 
 	return entries, warnings, nil
+}
+
+// macPortsPrefix returns the MacPorts prefix (such as /opt/local) of an entry's
+// install path, which is the port's image under <prefix>/var/macports/software,
+// as a path or a file:// URL. It returns "" for any other path.
+func macPortsPrefix(installPath string) string {
+	path := strings.TrimPrefix(installPath, "file://")
+	if i := strings.Index(path, "/var/macports/software/"); i > 0 {
+		return path[:i]
+	}
+	return ""
+}
+
+// macPortsFiles tells whether a file belongs to an active port, from the files
+// table of a MacPorts registry. A port's image is an archive: activation copies its
+// files under the prefix, so they are not below the entry's install path.
+type macPortsFiles struct {
+	prefix         string // as the registry records paths
+	resolvedPrefix string // as the walk sees them
+	registryPath   string
+
+	openOnce sync.Once
+	db       *sql.DB
+	stmt     *sql.Stmt
+}
+
+func newMacPortsFiles(prefix string) *macPortsFiles {
+	resolved := prefix
+	if r, err := filepath.EvalSymlinks(prefix); err == nil {
+		resolved = r
+	}
+	return &macPortsFiles{
+		prefix:         prefix,
+		resolvedPrefix: resolved,
+		registryPath:   filepath.Join(prefix, "var", "macports", "registry", "registry.db"),
+	}
+}
+
+// activeFile reports whether resolvedPath is a file of an active port. The
+// registry is opened on the first file below the prefix.
+func (m *macPortsFiles) activeFile(resolvedPath string) bool {
+	if !isUnderDir(resolvedPath, m.resolvedPrefix) {
+		return false
+	}
+	m.openOnce.Do(m.open)
+	if m.stmt == nil {
+		return false
+	}
+	var found int
+	return m.stmt.QueryRow(m.prefix+strings.TrimPrefix(resolvedPath, m.resolvedPrefix)).Scan(&found) == nil
+}
+
+func (m *macPortsFiles) open() {
+	// Without the file: form, the driver drops mode=ro and opens read-write.
+	dsn := (&url.URL{Scheme: "file", Path: m.registryPath, RawQuery: "mode=ro"}).String()
+	db, err := sql.Open("sqlite3", dsn)
+	if err != nil {
+		return
+	}
+	stmt, err := db.Prepare(`SELECT 1 FROM files WHERE actual_path = ? AND active = 1 LIMIT 1`)
+	if err != nil {
+		_ = db.Close()
+		return
+	}
+	m.db, m.stmt = db, stmt
+}
+
+func (m *macPortsFiles) close() {
+	if m.stmt != nil {
+		_ = m.stmt.Close()
+		_ = m.db.Close()
+		m.db, m.stmt = nil, nil
+	}
 }

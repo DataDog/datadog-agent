@@ -154,27 +154,42 @@ func (c *bomCache) evictOldestLocked() {
 }
 
 // singleLsbom runs lsbom -sd for one BOM file and streams output directly into
-// digest accumulation. It bypasses the shell and is injection-safe for any name.
+// digest accumulation.
 func singleLsbom(bomPath string) bomFetchOutcome {
-	ctx, cancel := context.WithTimeout(context.Background(), lsbomSingleTimeout)
+	builder := newBomDigestBuilder()
+	if !streamLsbom(bomPath, []string{"-sd"}, builder.addLine) {
+		return bomFetchOutcome{}
+	}
+	return bomFetchOutcome{Digest: builder.result(), Cacheable: true}
+}
+
+// streamLsbom runs lsbom with args for one BOM file and hands each output line to
+// onLine. It bypasses the shell and is injection-safe for any name. It reports
+// whether the listing completed.
+func streamLsbom(bomPath string, args []string, onLine func(string)) bool {
+	return streamLsbomContext(context.Background(), bomPath, args, onLine)
+}
+
+// streamLsbomContext is streamLsbom stopped early when ctx is done.
+func streamLsbomContext(ctx context.Context, bomPath string, args []string, onLine func(string)) bool {
+	ctx, cancel := context.WithTimeout(ctx, lsbomSingleTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "lsbom", "-sd", bomPath)
+	cmd := exec.CommandContext(ctx, "lsbom", append(args[:len(args):len(args)], bomPath)...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		log.Warnf("failed to create lsbom stdout pipe for %s: %v", bomPath, err)
-		return bomFetchOutcome{}
+		return false
 	}
 	if err := cmd.Start(); err != nil {
 		log.Warnf("failed to start lsbom for %s: %v", bomPath, err)
-		return bomFetchOutcome{}
+		return false
 	}
 
-	builder := newBomDigestBuilder()
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 0, 64*1024), lsbomScannerMaxTokenSize)
 	for scanner.Scan() {
-		builder.addLine(scanner.Text())
+		onLine(scanner.Text())
 	}
 	scanErr := scanner.Err()
 	waitErr := cmd.Wait()
@@ -184,10 +199,7 @@ func singleLsbom(bomPath string) bomFetchOutcome {
 	if waitErr != nil {
 		log.Warnf("lsbom failed for %s: %v", bomPath, waitErr)
 	}
-	if scanErr != nil || waitErr != nil {
-		return bomFetchOutcome{}
-	}
-	return bomFetchOutcome{Digest: builder.result(), Cacheable: true}
+	return scanErr == nil && waitErr == nil
 }
 
 // batchLsbom fetches lsbom -sd output for all given BOM paths using direct
@@ -240,29 +252,50 @@ func (idx *appToPkgIndex) lookupPkgForApp(appPath string) string {
 	return idx.index[appPath]
 }
 
-// buildAppToPkgMap reads all PKG receipts and their BOM data (via the global cache)
-// to build a mapping from absolute app paths to package IDs.
-func buildAppToPkgMap() map[string]string {
-	receiptsDir := "/var/db/receipts"
+// cachedPkgForApp is lookupPkgForApp without building the index: ok is false when
+// the index is not built, has expired, or is locked by a build still running.
+func (idx *appToPkgIndex) cachedPkgForApp(appPath string) (pkgID string, ok bool) {
+	if !idx.mu.TryLock() {
+		return "", false
+	}
+	defer idx.mu.Unlock()
+
+	if !idx.built || time.Since(idx.builtAt) >= defaultBomCacheTTL {
+		return "", false
+	}
+	return idx.index[appPath], true
+}
+
+// receiptBom identifies one PKG receipt and its BOM file.
+type receiptBom struct {
+	pkgID      string
+	prefixPath string
+	bomPath    string
+}
+
+// listReceiptBoms reads the receipt plists in receiptsDir and returns each receipt
+// with its BOM path, plus the unique BOM paths. Receipts not read when ctx is done
+// are left out, and the folder is not listed if ctx is done already.
+func listReceiptBoms(ctx context.Context, receiptsDir string) ([]receiptBom, []string) {
+	if ctx.Err() != nil {
+		return nil, nil
+	}
 	dirEntries, err := os.ReadDir(receiptsDir)
 	if err != nil {
-		return nil
-	}
-
-	type receiptBom struct {
-		pkgID      string
-		prefixPath string
-		bomPath    string
+		return nil, nil
 	}
 
 	var items []receiptBom
 	bomPathSet := make(map[string]bool)
 
 	for _, de := range dirEntries {
+		if ctx.Err() != nil {
+			break
+		}
 		if !strings.HasSuffix(de.Name(), ".plist") {
 			continue
 		}
-		plistData, err := readPlistFile(filepath.Join(receiptsDir, de.Name()))
+		plistData, err := readPlistFileContext(ctx, filepath.Join(receiptsDir, de.Name()))
 		if err != nil {
 			continue
 		}
@@ -282,6 +315,16 @@ func buildAppToPkgMap() map[string]string {
 	bomPaths := make([]string, 0, len(bomPathSet))
 	for bp := range bomPathSet {
 		bomPaths = append(bomPaths, bp)
+	}
+	return items, bomPaths
+}
+
+// buildAppToPkgMap reads all PKG receipts and their BOM data (via the global cache)
+// to build a mapping from absolute app paths to package IDs.
+func buildAppToPkgMap() map[string]string {
+	items, bomPaths := listReceiptBoms(context.Background(), "/var/db/receipts")
+	if len(items) == 0 {
+		return nil
 	}
 
 	cache := getGlobalBomCache()

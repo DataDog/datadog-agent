@@ -14,6 +14,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 // defaultCollectorTimeout bounds how long a single collector may run before the
@@ -35,12 +37,25 @@ type Collector interface {
 	Collect() ([]*Entry, []*Warning, error)
 }
 
+// existingEntriesConsumer is a collector that must not report what other collectors
+// already report. getSoftwareInventory runs it after every other collector and hands it
+// a copy of the entries collected so far.
+type existingEntriesConsumer interface {
+	Collector
+	setExistingEntries(entries []Entry)
+}
+
 // Warning represents a non-fatal error during collection
 // that should be reported but doesn't prevent the overall collection
 // process from completing successfully.
 type Warning struct {
 	// Message contains a human-readable description of the warning
 	Message string
+}
+
+// String returns the message, so that a logged warning reads as plain text.
+func (w *Warning) String() string {
+	return w.Message
 }
 
 func warnf(format string, args ...interface{}) *Warning {
@@ -152,6 +167,14 @@ type Entry struct {
 	// field sent to the backend. Most sources populate a single-element list
 	// mirroring InstallPath; PKG receipts list all top-level install directories.
 	InstallPaths []string `json:"install_paths,omitempty"`
+
+	// uninstallFiles holds the files named by the DisplayIcon and uninstall command
+	// values of a Windows uninstall registry key, as stored: the additional paths
+	// scan expands environment variables for the entry's user, and uses their
+	// directories to recognise executables that belong to this entry. It is never
+	// sent.
+	//nolint:unused // only set and read on Windows
+	uninstallFiles []string
 }
 
 // GetID returns a unique identifier for the software entry.
@@ -254,10 +277,15 @@ func getSoftwareInventory(collectors []Collector, timeout time.Duration) ([]*Ent
 	var allWarnings []*Warning
 	var allEntries []*Entry
 	var allErrors error
+	collectionStart := time.Now()
 
-	// Collect from all sources
-	for _, collector := range collectors {
+	// Collectors run one after another inside a single system-probe request, so their
+	// durations add up against the Agent's check_system_probe_timeout.
+	run := func(collector Collector) {
+		start := time.Now()
 		entries, warnings, err := runCollectorWithDeadline(collector, timeout)
+		log.Debugf("software inventory collector %T took %s: %d entries, %d warnings, error: %v",
+			collector, time.Since(start).Round(time.Millisecond), len(entries), len(warnings), err)
 
 		// Add any warnings from the collector
 		allWarnings = append(allWarnings, warnings...)
@@ -265,11 +293,35 @@ func getSoftwareInventory(collectors []Collector, timeout time.Duration) ([]*Ent
 		if err != nil {
 			// Log error but continue with other collectors
 			allErrors = errors.Join(allErrors, err)
-			continue
+			return
 		}
 
 		// Add entries to result list
 		allEntries = append(allEntries, entries...)
+	}
+
+	// Collect from all independent sources first
+	var consumers []existingEntriesConsumer
+	for _, collector := range collectors {
+		if consumer, ok := collector.(existingEntriesConsumer); ok {
+			consumers = append(consumers, consumer)
+			continue
+		}
+		run(collector)
+	}
+
+	// Then from the collectors that skip what the others reported. A collector that
+	// failed above is missing from the copy, so for that run a consumer can report an
+	// item the failed collector normally covers.
+	for _, consumer := range consumers {
+		existing := make([]Entry, 0, len(allEntries))
+		for _, e := range allEntries {
+			if e != nil {
+				existing = append(existing, *e)
+			}
+		}
+		consumer.setExistingEntries(existing)
+		run(consumer)
 	}
 
 	// Mirror the internal scalar InstallPath into the backend-facing InstallPaths
@@ -280,6 +332,9 @@ func getSoftwareInventory(collectors []Collector, timeout time.Duration) ([]*Ent
 			e.InstallPaths = []string{e.InstallPath}
 		}
 	}
+
+	log.Infof("software inventory collection took %s across %d collectors: %d entries, %d warnings",
+		time.Since(collectionStart).Round(time.Millisecond), len(collectors), len(allEntries), len(allWarnings))
 
 	return allEntries, allWarnings, allErrors
 }

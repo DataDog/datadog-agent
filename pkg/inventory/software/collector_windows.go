@@ -14,8 +14,8 @@ import (
 )
 
 // defaultCollectors returns the default collectors for production use
-func defaultCollectors(_ Options) []Collector {
-	return []Collector{
+func defaultCollectors(opts Options) []Collector {
+	collectors := []Collector{
 		// desktopAppCollector aggregates MSI and Registry collectors
 		&desktopAppCollector{},
 		// msStoreAppsCollector collects Windows Store apps
@@ -25,6 +25,11 @@ func defaultCollectors(_ Options) []Collector {
 		// driverCollector collects registered kernel-mode drivers
 		&driverCollector{},
 	}
+	if len(opts.AdditionalPaths) > 0 {
+		// additionalPathsCollector reports executables under the configured paths
+		collectors = append(collectors, newAdditionalPathsCollector(opts.AdditionalPaths))
+	}
+	return collectors
 }
 
 // desktopAppCollector aggregates multiple sources to identify desktop apps.

@@ -8,12 +8,15 @@ package software
 import (
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
+// The values are documented in the software_inventory.additional_paths description
+// in pkg/config/schema/yaml/core_schema.yaml; update it when one changes.
 func TestAdditionalPathConstants(t *testing.T) {
 	assert.Equal(t, 4, DefaultAdditionalPathMaxDepth)
 	assert.Equal(t, 1, MinAdditionalPathMaxDepth)
@@ -58,7 +61,7 @@ func TestGetSoftwareInventoryWithOptionsPlumbing(t *testing.T) {
 	assert.Equal(t, Options{}, receivedOpts)
 }
 
-func TestDefaultCollectorsUnchangedByAdditionalPaths(t *testing.T) {
+func TestDefaultCollectorsAddAdditionalPathsCollector(t *testing.T) {
 	baseline := defaultCollectors(Options{})
 	withPaths := defaultCollectors(Options{
 		AdditionalPaths: []PathSpec{
@@ -66,8 +69,16 @@ func TestDefaultCollectorsUnchangedByAdditionalPaths(t *testing.T) {
 		},
 	})
 
-	require.Len(t, withPaths, len(baseline))
+	for _, c := range baseline {
+		assert.NotEqual(t, "*software.additionalPathsCollector", fmt.Sprintf("%T", c))
+	}
+	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+		require.Len(t, withPaths, len(baseline))
+		return
+	}
+	require.Len(t, withPaths, len(baseline)+1)
 	for i := range baseline {
 		assert.Equal(t, fmt.Sprintf("%T", baseline[i]), fmt.Sprintf("%T", withPaths[i]))
 	}
+	assert.Equal(t, "*software.additionalPathsCollector", fmt.Sprintf("%T", withPaths[len(baseline)]))
 }

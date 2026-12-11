@@ -18,9 +18,9 @@ const (
 	// for a software_inventory.additional_paths entry.
 	MaxAdditionalPathMaxDepth = 16
 
-	// MaxAdditionalPathEntries is the hardcoded maximum total number of software
-	// entries collected across all configured additional paths combined.
-	// Custom-path collection stops once this total limit is reached.
+	// MaxAdditionalPathEntries caps the entries reported across all additional paths
+	// combined. At the cap the scan stops with a warning. Not configurable, to bound
+	// payload size; also documented in core_schema.yaml, so change both together.
 	MaxAdditionalPathEntries = 2000
 )
 

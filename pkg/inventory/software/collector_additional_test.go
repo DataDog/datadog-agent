@@ -1,0 +1,588 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2016-present Datadog, Inc.
+
+//go:build darwin || windows
+
+package software
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// fakeScanner reports files ending in ".bin" as executables and directories ending
+// in ".bundle" as bundles. Paths in pathOwned are claimed before they are read,
+// paths in ownedPaths after; checked and read record the paths given to the path
+// rules and the paths that were read.
+type fakeScanner struct {
+	pathOwned  map[string]bool
+	ownedPaths map[string]bool
+	checked    []string
+	read       []string
+	finished   int
+	incomplete int
+}
+
+func (s *fakeScanner) isBundle(name string) bool { return strings.HasSuffix(name, ".bundle") }
+
+func (s *fakeScanner) ownedByPath(resolvedPath string, _ bool) bool {
+	s.checked = append(s.checked, resolvedPath)
+	return s.pathOwned[resolvedPath]
+}
+
+func (s *fakeScanner) candidate(path string, _ fs.FileInfo) bool {
+	return strings.HasSuffix(path, ".bin")
+}
+
+func (s *fakeScanner) bundleEntry(path string) (*Entry, *Warning) {
+	s.read = append(s.read, path)
+	return &Entry{DisplayName: filepath.Base(path), Source: "app", InstallPath: path}, nil
+}
+
+func (s *fakeScanner) executableEntry(path string, _ fs.FileInfo) *Entry {
+	s.read = append(s.read, path)
+	return &Entry{DisplayName: filepath.Base(path), Source: "file", InstallPath: path}
+}
+
+func (s *fakeScanner) owned(resolvedPath string) bool { return s.ownedPaths[resolvedPath] }
+func (s *fakeScanner) key(path string) string         { return path }
+func (s *fakeScanner) followFileLinks() bool          { return true }
+func (s *fakeScanner) descend(_, _ fs.FileInfo) bool  { return true }
+func (s *fakeScanner) accessWarning(path string, err error) *Warning {
+	return warnf("additional path %s: %v", path, err)
+}
+func (s *fakeScanner) finish([]*Entry, time.Time) int {
+	s.finished++
+	return s.incomplete
+}
+
+func writeFile(t *testing.T, path string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte("x"), 0o755))
+}
+
+func collectWith(t *testing.T, scanner *fakeScanner, paths ...PathSpec) ([]*Entry, []*Warning) {
+	t.Helper()
+	c := newAdditionalPathsCollector(paths)
+	c.newScanner = func([]Entry, time.Time) pathScanner { return scanner }
+	entries, warnings, err := c.Collect()
+	require.NoError(t, err)
+	return entries, warnings
+}
+
+func entryNames(entries []*Entry) []string {
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.DisplayName)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func TestAdditionalPathsDepthPerPath(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "top.bin"))
+	writeFile(t, filepath.Join(root, "a", "b", "deep.bin"))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "Slack.bundle"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "vendor", "Nested.bundle"), 0o755))
+
+	entries, warnings := collectWith(t, &fakeScanner{}, PathSpec{Path: root, MaxDepth: 1})
+	assert.Empty(t, warnings)
+	assert.Equal(t, []string{"Slack.bundle", "top.bin"}, entryNames(entries))
+
+	entries, _ = collectWith(t, &fakeScanner{}, PathSpec{Path: root, MaxDepth: 2})
+	assert.Equal(t, []string{"Nested.bundle", "Slack.bundle", "top.bin"}, entryNames(entries))
+
+	entries, _ = collectWith(t, &fakeScanner{}, PathSpec{Path: root, MaxDepth: 3})
+	assert.Equal(t, []string{"Nested.bundle", "Slack.bundle", "deep.bin", "top.bin"}, entryNames(entries))
+}
+
+func TestAdditionalPathsGlobAppliesSameDepth(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "alice", "Apps", "one.bin"))
+	writeFile(t, filepath.Join(root, "alice", "Apps", "sub", "two.bin"))
+	writeFile(t, filepath.Join(root, "bob", "Apps", "three.bin"))
+	writeFile(t, filepath.Join(root, "bob", "Other", "ignored.bin"))
+
+	entries, warnings := collectWith(t, &fakeScanner{}, PathSpec{Path: filepath.Join(root, "*", "Apps"), MaxDepth: 1})
+	assert.Empty(t, warnings)
+	assert.Equal(t, []string{"one.bin", "three.bin"}, entryNames(entries))
+}
+
+func TestAdditionalPathsSingleFileIgnoresDepth(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "tool.bin")
+	writeFile(t, file)
+
+	entries, warnings := collectWith(t, &fakeScanner{}, PathSpec{Path: file, MaxDepth: 1})
+	assert.Empty(t, warnings)
+	assert.Equal(t, []string{"tool.bin"}, entryNames(entries))
+}
+
+func TestAdditionalPathsDedupAcrossPathsAndOwned(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "a.bin"))
+	writeFile(t, filepath.Join(root, "owned.bin"))
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	require.NoError(t, err)
+
+	scanner := &fakeScanner{ownedPaths: map[string]bool{filepath.Join(resolvedRoot, "owned.bin"): true}}
+	entries, _ := collectWith(t, scanner,
+		PathSpec{Path: root, MaxDepth: 1},
+		PathSpec{Path: root, MaxDepth: 4},
+	)
+	assert.Equal(t, []string{"a.bin"}, entryNames(entries))
+	assert.Equal(t, 1, scanner.finished)
+}
+
+func TestAdditionalPathsPathRulesBeforeRead(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	writeFile(t, filepath.Join(root, "kept.bin"))
+	writeFile(t, filepath.Join(root, "installed.bin"))
+	writeFile(t, filepath.Join(root, "notes.txt"))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "Installed.bundle"), 0o755))
+
+	scanner := &fakeScanner{pathOwned: map[string]bool{
+		filepath.Join(root, "installed.bin"):    true,
+		filepath.Join(root, "Installed.bundle"): true,
+	}}
+	entries, _ := collectWith(t, scanner, PathSpec{Path: root, MaxDepth: 1})
+	assert.Equal(t, []string{"kept.bin"}, entryNames(entries))
+	assert.Equal(t, []string{filepath.Join(root, "kept.bin")}, scanner.read, "items claimed by path are never opened")
+	assert.NotContains(t, scanner.checked, filepath.Join(root, "notes.txt"), "files that cannot be executables get no check")
+}
+
+// Glob matches are files and bundles handed to the checks one by one, without a
+// directory walk; the deadline still stops them.
+func TestAdditionalPathsBudgetAcrossGlobMatches(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	writeFile(t, filepath.Join(root, "a.bin"))
+	writeFile(t, filepath.Join(root, "b.bin"))
+
+	start := time.Now()
+	current := start
+	scanner := &slowPathScanner{advance: func() { current = start.Add(additionalPathsScanBudget) }}
+	c := newAdditionalPathsCollector([]PathSpec{
+		{Path: filepath.Join(root, "*.bin"), MaxDepth: 1},
+		{Path: root, MaxDepth: 1},
+	})
+	c.newScanner = func([]Entry, time.Time) pathScanner { return scanner }
+	c.now = func() time.Time { return current }
+	entries, warnings, err := c.Collect()
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+	assert.Len(t, scanner.checked, 1, "no match is checked after the deadline")
+	require.Len(t, warnings, 1)
+	assert.Contains(t, warnings[0].Message, "results are partial")
+}
+
+// slowPathScanner claims every item by path, unless unclaimed is set, and moves
+// the clock past the deadline while doing so.
+type slowPathScanner struct {
+	fakeScanner
+	advance   func()
+	unclaimed bool
+}
+
+func (s *slowPathScanner) ownedByPath(resolvedPath string, _ bool) bool {
+	s.checked = append(s.checked, resolvedPath)
+	s.advance()
+	return !s.unclaimed
+}
+
+func TestAdditionalPathsFinishOutOfTime(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "a.bin"))
+
+	entries, warnings := collectWith(t, &fakeScanner{incomplete: 1}, PathSpec{Path: root, MaxDepth: 1})
+	assert.Len(t, entries, 1, "entries are kept without version and publisher")
+	require.Len(t, warnings, 1)
+	assert.Equal(t, "additional paths scan ran out of time; version and publisher were not read for 1 entries", warnings[0].Message)
+}
+
+func TestReadBefore(t *testing.T) {
+	open := make(chan struct{})
+	v, ok := readBefore(open, func() int { return 7 })
+	assert.True(t, ok)
+	assert.Equal(t, 7, v)
+
+	release := make(chan struct{})
+	defer close(release)
+	done := make(chan struct{})
+	started := make(chan struct{})
+	go func() {
+		<-started
+		close(done)
+	}()
+	_, ok = readBefore(done, func() int { close(started); <-release; return 1 })
+	assert.False(t, ok, "a blocked read is abandoned at the deadline")
+
+	called := false
+	_, ok = readBefore(done, func() int { called = true; return 1 })
+	assert.False(t, ok)
+	assert.False(t, called, "no read starts after the deadline")
+}
+
+func TestAdditionalPathsSymlinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating symlinks needs a privilege on Windows")
+	}
+	root := t.TempDir()
+	other := t.TempDir()
+	writeFile(t, filepath.Join(other, "real.bin"))
+	writeFile(t, filepath.Join(other, "dir", "behind_dir_link.bin"))
+	require.NoError(t, os.Symlink(filepath.Join(other, "real.bin"), filepath.Join(root, "link.bin")))
+	require.NoError(t, os.Symlink(filepath.Join(other, "dir"), filepath.Join(root, "dirlink")))
+	require.NoError(t, os.Symlink(filepath.Join(root, "loop2"), filepath.Join(root, "loop1")))
+	require.NoError(t, os.Symlink(filepath.Join(root, "loop1"), filepath.Join(root, "loop2")))
+
+	entries, warnings := collectWith(t, &fakeScanner{},
+		PathSpec{Path: root, MaxDepth: 4},
+		PathSpec{Path: other, MaxDepth: 1},
+	)
+	assert.Empty(t, warnings)
+	require.Len(t, entries, 1, "the link and its target are one entry; linked directories are not walked")
+	resolvedOther, err := filepath.EvalSymlinks(other)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(resolvedOther, "real.bin"), entries[0].InstallPath, "the target is reported, never the link")
+}
+
+func TestAdditionalPathsTotalCap(t *testing.T) {
+	first := t.TempDir()
+	second := t.TempDir()
+	for i := 0; i < 1500; i++ {
+		writeFile(t, filepath.Join(first, fmt.Sprintf("a%04d.bin", i)))
+		writeFile(t, filepath.Join(second, fmt.Sprintf("b%04d.bin", i)))
+	}
+	third := t.TempDir()
+	writeFile(t, filepath.Join(third, "never.bin"))
+
+	entries, warnings := collectWith(t, &fakeScanner{},
+		PathSpec{Path: first, MaxDepth: 1},
+		PathSpec{Path: second, MaxDepth: 1},
+		PathSpec{Path: third, MaxDepth: 1},
+	)
+	require.Len(t, entries, MaxAdditionalPathEntries)
+	var fromSecond int
+	for _, e := range entries {
+		if strings.HasPrefix(e.DisplayName, "b") {
+			fromSecond++
+		}
+		assert.NotEqual(t, "never.bin", e.DisplayName)
+	}
+	assert.Equal(t, MaxAdditionalPathEntries-1500, fromSecond)
+	require.Len(t, warnings, 1)
+	assert.Contains(t, warnings[0].Message, fmt.Sprintf("stopped at %d entries", MaxAdditionalPathEntries))
+	assert.Contains(t, warnings[0].Message, second)
+}
+
+func TestAdditionalPathsCapStopsAtLastEntry(t *testing.T) {
+	first := t.TempDir()
+	for i := 0; i < MaxAdditionalPathEntries; i++ {
+		writeFile(t, filepath.Join(first, fmt.Sprintf("a%04d.bin", i)))
+	}
+	second, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	writeFile(t, filepath.Join(second, "never.bin"))
+
+	scanner := &fakeScanner{}
+	entries, warnings := collectWith(t, scanner,
+		PathSpec{Path: first, MaxDepth: 1},
+		PathSpec{Path: second, MaxDepth: 1},
+	)
+	assert.Len(t, entries, MaxAdditionalPathEntries)
+	assert.NotContains(t, scanner.checked, filepath.Join(second, "never.bin"), "later paths are not walked")
+	require.Len(t, warnings, 1)
+	assert.Contains(t, warnings[0].Message, first)
+}
+
+func TestExpandGlobStopsAtDeadline(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "a", "bin", "x.bin"))
+	pattern := filepath.Join(root, "*", "bin")
+
+	matches, err := expandGlob(pattern, func() bool { return false })
+	require.NoError(t, err)
+	assert.Equal(t, []string{filepath.Join(root, "a", "bin")}, matches)
+
+	matches, err = expandGlob(pattern, func() bool { return true })
+	require.NoError(t, err)
+	assert.Empty(t, matches)
+}
+
+func TestAdditionalPathsMissingPath(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "nope")
+	entries, warnings := collectWith(t, &fakeScanner{},
+		PathSpec{Path: missing, MaxDepth: 1},
+		PathSpec{Path: filepath.Join(missing, "*", "bin"), MaxDepth: 1},
+	)
+	assert.Empty(t, entries)
+	require.Len(t, warnings, 2)
+	assert.Contains(t, warnings[0].Message, "no such file or directory")
+	assert.Contains(t, warnings[1].Message, "no such file or directory")
+}
+
+func TestAdditionalPathsDeniedFoldersFoldIntoOneWarning(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory mode bits do not deny access on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	writeFile(t, filepath.Join(root, "tool.bin"))
+	for _, name := range []string{"a", "b", "c"} {
+		locked := filepath.Join(root, name)
+		require.NoError(t, os.Mkdir(locked, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	}
+
+	entries, warnings := collectWith(t, &fakeScanner{}, PathSpec{Path: root, MaxDepth: 2})
+	assert.Equal(t, []string{"tool.bin"}, entryNames(entries))
+	require.Len(t, warnings, 1)
+	assert.Contains(t, warnings[0].Message, "additional path "+root+": 3 folders below it could not be read, first: ")
+	assert.Contains(t, warnings[0].Message, filepath.Join(root, "a"))
+}
+
+func TestAdditionalPathsBudget(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "a.bin"))
+
+	start := time.Now()
+	calls := 0
+	c := newAdditionalPathsCollector([]PathSpec{{Path: root, MaxDepth: 1}})
+	c.newScanner = func([]Entry, time.Time) pathScanner { return &fakeScanner{} }
+	c.now = func() time.Time {
+		calls++
+		if calls == 1 {
+			return start
+		}
+		return start.Add(additionalPathsScanBudget)
+	}
+	entries, warnings, err := c.Collect()
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+	require.Len(t, warnings, 1)
+	assert.Contains(t, warnings[0].Message, "results are partial")
+}
+
+// An item whose checks ran past the deadline is dropped: the rules may have
+// stopped loading their data part way.
+func TestAdditionalPathsBudgetDuringChecks(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "a.bin"))
+
+	start := time.Now()
+	current := start
+	scanner := &slowOwnedScanner{advance: func() { current = start.Add(additionalPathsScanBudget) }}
+	c := newAdditionalPathsCollector([]PathSpec{{Path: root, MaxDepth: 1}})
+	c.newScanner = func([]Entry, time.Time) pathScanner { return scanner }
+	c.now = func() time.Time { return current }
+	entries, warnings, err := c.Collect()
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+	require.Len(t, warnings, 1)
+	assert.Contains(t, warnings[0].Message, "results are partial")
+}
+
+// slowOwnedScanner moves the clock past the deadline while checking an item, and
+// claims it when claim is set.
+type slowOwnedScanner struct {
+	fakeScanner
+	advance func()
+	claim   bool
+}
+
+func (s *slowOwnedScanner) owned(string) bool {
+	s.advance()
+	return s.claim
+}
+
+// slowReadScanner moves the clock past the deadline while reading a file, and
+// then finds it is not an executable.
+type slowReadScanner struct {
+	fakeScanner
+	advance func()
+}
+
+func (s *slowReadScanner) executableEntry(path string, _ fs.FileInfo) *Entry {
+	s.read = append(s.read, path)
+	s.advance()
+	return nil
+}
+
+// The deadline is checked after each stage of an item's checks: no later stage
+// starts, and the scan reports that it stopped even when the item was its last.
+func TestAdditionalPathsBudgetAfterEachCheck(t *testing.T) {
+	tests := []struct {
+		name       string
+		newScanner func(advance func()) (pathScanner, *fakeScanner)
+		opened     bool
+	}{
+		{"claimed by path", func(advance func()) (pathScanner, *fakeScanner) {
+			s := &slowPathScanner{advance: advance}
+			return s, &s.fakeScanner
+		}, false},
+		{"not claimed by path", func(advance func()) (pathScanner, *fakeScanner) {
+			s := &slowPathScanner{advance: advance, unclaimed: true}
+			return s, &s.fakeScanner
+		}, false},
+		{"not an executable", func(advance func()) (pathScanner, *fakeScanner) {
+			s := &slowReadScanner{advance: advance}
+			return s, &s.fakeScanner
+		}, true},
+		{"claimed after the read", func(advance func()) (pathScanner, *fakeScanner) {
+			s := &slowOwnedScanner{advance: advance, claim: true}
+			return s, &s.fakeScanner
+		}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, "a.bin"))
+
+			start := time.Now()
+			current := start
+			scanner, fake := tt.newScanner(func() { current = start.Add(additionalPathsScanBudget) })
+			c := newAdditionalPathsCollector([]PathSpec{{Path: root, MaxDepth: 1}})
+			c.newScanner = func([]Entry, time.Time) pathScanner { return scanner }
+			c.now = func() time.Time { return current }
+			entries, warnings, err := c.Collect()
+			require.NoError(t, err)
+			assert.Empty(t, entries)
+			assert.Equal(t, tt.opened, len(fake.read) > 0, "the file is not opened after the deadline")
+			require.Len(t, warnings, 1)
+			assert.Contains(t, warnings[0].Message, "results are partial")
+		})
+	}
+}
+
+// A bundle read that ran past the deadline returns no entry. The scan still
+// reports that it stopped when that bundle was its last item.
+func TestAdditionalPathsBudgetDuringLastBundle(t *testing.T) {
+	bundle := filepath.Join(t.TempDir(), "Last.bundle")
+	require.NoError(t, os.MkdirAll(bundle, 0o755))
+
+	start := time.Now()
+	current := start
+	scanner := &slowBundleScanner{advance: func() { current = start.Add(additionalPathsScanBudget) }}
+	c := newAdditionalPathsCollector([]PathSpec{{Path: bundle, MaxDepth: 1}})
+	c.newScanner = func([]Entry, time.Time) pathScanner { return scanner }
+	c.now = func() time.Time { return current }
+	entries, warnings, err := c.Collect()
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+	require.Len(t, warnings, 1)
+	assert.Contains(t, warnings[0].Message, "results are partial")
+}
+
+// slowBundleScanner moves the clock past the deadline while reading a bundle, and
+// then returns no entry.
+type slowBundleScanner struct {
+	fakeScanner
+	advance func()
+}
+
+func (s *slowBundleScanner) bundleEntry(string) (*Entry, *Warning) {
+	s.advance()
+	return nil, nil
+}
+
+// A folder is not listed once the deadline has passed, whether it is the
+// configured folder or a folder below it. The folder cannot be read, so listing it
+// would add a permission warning.
+func TestAdditionalPathsBudgetBeforeFolderListing(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory mode bits do not deny access on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	tests := []struct {
+		name  string
+		below bool
+	}{
+		{"configured folder", false},
+		{"folder below it", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
+			locked := root
+			if tt.below {
+				locked = filepath.Join(root, "locked")
+				require.NoError(t, os.Mkdir(locked, 0o755))
+			}
+			require.NoError(t, os.Chmod(locked, 0o000))
+			t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+
+			start := time.Now()
+			current := start
+			scanner := &slowFolderScanner{advance: func() { current = start.Add(additionalPathsScanBudget) }, below: tt.below}
+			c := newAdditionalPathsCollector([]PathSpec{{Path: root, MaxDepth: 2}})
+			c.newScanner = func([]Entry, time.Time) pathScanner { return scanner }
+			c.now = func() time.Time { return current }
+			entries, warnings, err := c.Collect()
+			require.NoError(t, err)
+			assert.Empty(t, entries)
+			require.Len(t, warnings, 1)
+			assert.Contains(t, warnings[0].Message, "results are partial")
+		})
+	}
+}
+
+// slowFolderScanner moves the clock past the deadline while checking a folder:
+// whether the configured folder is a bundle, or, with below set, whether to enter
+// a folder below it.
+type slowFolderScanner struct {
+	fakeScanner
+	advance func()
+	below   bool
+}
+
+func (s *slowFolderScanner) isBundle(string) bool {
+	if !s.below {
+		s.advance()
+	}
+	return false
+}
+
+func (s *slowFolderScanner) descend(_, _ fs.FileInfo) bool {
+	if s.below {
+		s.advance()
+	}
+	return true
+}
+
+func TestIsUnderDir(t *testing.T) {
+	assert.True(t, isUnderDir("/opt/homebrew/Cellar/jq/1.7/bin/jq", "/opt/homebrew/Cellar/jq/1.7"))
+	assert.True(t, isUnderDir("/opt/homebrew/Cellar/jq/1.7", "/opt/homebrew/Cellar/jq/1.7/"))
+	assert.False(t, isUnderDir("/opt/homebrew/Cellar/jq/1.70/bin/jq", "/opt/homebrew/Cellar/jq/1.7"))
+	assert.True(t, isUnderDir(`c:\tools\tabby\tabby.exe`, `c:\tools\tabby`))
+	assert.False(t, isUnderDir(`c:\tools\tabby2\x.exe`, `c:\tools\tabby`))
+	assert.False(t, isUnderDir("/anything", ""))
+}
+
+func TestHasBundleAncestor(t *testing.T) {
+	assert.True(t, hasBundleAncestor("/Applications/Foo.app/Contents/MacOS/Foo", ".app"))
+	assert.True(t, hasBundleAncestor("/Applications/Foo.app/Contents/Helpers/Bar.app", ".app"))
+	assert.False(t, hasBundleAncestor("/Applications/Foo.app", ".app"))
+	assert.False(t, hasBundleAncestor("/usr/local/bin/tool", ".app"))
+}
