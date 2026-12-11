@@ -64,28 +64,31 @@ type PidTs struct {
 	Timestamp uint64
 }
 type Telemetry struct {
-	Tcp_sent_miscounts               uint64
-	Udp_sends_processed              uint64
-	Udp_sends_missed                 uint64
-	Udp_dropped_conns                uint64
-	Tcp_done_missing_pid             uint64
-	Tcp_connect_failed_tuple         uint64
-	Tcp_done_failed_tuple            uint64
-	Tcp_finish_connect_failed_tuple  uint64
-	Tcp_close_target_failures        uint64
-	Tcp_done_connection_flush        uint64
-	Tcp_close_connection_flush       uint64
-	Tcp_syn_retransmit               uint64
-	Tls_hello_parsed                 uint64
-	Tls_hello_multi_message          uint64
-	Tls_hello_record_longer_than_skb uint64
-	Tls_hello_truncated              uint64
-	Tls_hello_extension_limit        uint64
-	Tls_hello_malformed              uint64
-	Tls_alert_before_server_hello    uint64
-	Tls_hello_continued              uint64
-	Tls_cert_info_update_failed      uint64
-	Tls_cert_handshake_update_failed uint64
+	Tcp_sent_miscounts                    uint64
+	Udp_sends_processed                   uint64
+	Udp_sends_missed                      uint64
+	Udp_dropped_conns                     uint64
+	Tcp_done_missing_pid                  uint64
+	Tcp_connect_failed_tuple              uint64
+	Tcp_done_failed_tuple                 uint64
+	Tcp_finish_connect_failed_tuple       uint64
+	Tcp_close_target_failures             uint64
+	Tcp_done_connection_flush             uint64
+	Tcp_close_connection_flush            uint64
+	Tcp_syn_retransmit                    uint64
+	Tls_hello_parsed                      uint64
+	Tls_hello_multi_message               uint64
+	Tls_hello_record_longer_than_skb      uint64
+	Tls_hello_truncated                   uint64
+	Tls_hello_extension_limit             uint64
+	Tls_hello_malformed                   uint64
+	Tls_alert_before_server_hello         uint64
+	Tls_hello_continued                   uint64
+	Tls_cert_info_update_failed           uint64
+	Tls_cert_handshake_update_failed      uint64
+	Tls_peer_cert_flights                 uint64
+	Tls_peer_cert_info_update_failed      uint64
+	Tls_peer_cert_handshake_update_failed uint64
 }
 type PortBinding struct {
 	Netns     uint32

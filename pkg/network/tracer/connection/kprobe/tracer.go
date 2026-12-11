@@ -199,6 +199,15 @@ func loadTracerFromAsset(buf bytecode.AssetReader, runtimeTracer, coreTracer boo
 			EditorFlag: manager.EditType,
 		}
 	}
+	if !config.EnableCertCollection || !config.EnablePeerCertCollection {
+		// Likewise, kernels before 4.10 don't know about LRU maps.
+		for _, mapName := range []string{probes.SSLPeerHandshakeStateMap, probes.SSLPeerCertInfoMap} {
+			mgrOpts.MapSpecEditors[mapName] = manager.MapSpecEditor{
+				Type:       ebpf.Hash,
+				EditorFlag: manager.EditType,
+			}
+		}
+	}
 
 	if config.FailedConnectionsSupported() {
 		util.AddBoolConst(&mgrOpts, "tcp_failed_connections_enabled", true)

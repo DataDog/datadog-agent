@@ -17,27 +17,65 @@
 #include "tls-certs-statem.h"
 #include "tls-certs-parser.h"
 
+// The flights of each side live in their own maps; side is a constant at every call site, so each
+// inlined copy uses one map.
+static __always_inline ssl_handshake_state_t *cert_state_lookup(ssl_handshake_key_t *key) {
+    if (key->side == CERT_SIDE_PEER) {
+        return bpf_map_lookup_elem(&ssl_peer_handshake_state, key);
+    }
+    return bpf_map_lookup_elem(&ssl_handshake_state, key);
+}
+
+static __always_inline void cert_state_delete(ssl_handshake_key_t *key) {
+    if (key->side == CERT_SIDE_PEER) {
+        bpf_map_delete_elem(&ssl_peer_handshake_state, key);
+        return;
+    }
+    bpf_map_delete_elem(&ssl_handshake_state, key);
+}
+
+static __always_inline long cert_state_update(ssl_handshake_key_t *key, ssl_handshake_state_t *state) {
+    if (key->side == CERT_SIDE_PEER) {
+        return bpf_map_update_with_telemetry(ssl_peer_handshake_state, key, state, BPF_ANY);
+    }
+    return bpf_map_update_with_telemetry(ssl_handshake_state, key, state, BPF_ANY);
+}
+
+static __always_inline bool cert_info_exists(cert_side_t side, cert_id_t *cert_id) {
+    if (side == CERT_SIDE_PEER) {
+        return bpf_map_lookup_elem(&ssl_peer_cert_info, cert_id) != NULL;
+    }
+    return bpf_map_lookup_elem(&ssl_cert_info, cert_id) != NULL;
+}
+
+static __always_inline long cert_info_update(cert_side_t side, cert_id_t *cert_id, cert_item_t *item) {
+    if (side == CERT_SIDE_PEER) {
+        return bpf_map_update_with_telemetry(ssl_peer_cert_info, cert_id, item, BPF_ANY);
+    }
+    return bpf_map_update_with_telemetry(ssl_cert_info, cert_id, item, BPF_ANY);
+}
+
 // Points the connection's slot for the side at the flight in its handshake state. The first
 // report on a connection wins, so a certificate serialized later on the same SSL (for instance
 // into a session ticket) can't replace it.
 // This runs in the TCP probes on every kernel, where map helpers only take keys on the stack.
 static __always_inline void SSL_report_cert_side(conn_stats_ts_t *stats, void *ssl_ctx, cert_side_t side) {
     ssl_handshake_key_t key = { .ssl_ctx = (__u64)ssl_ctx, .side = side };
-    ssl_handshake_state_t *state = bpf_map_lookup_elem(&ssl_handshake_state, &key);
+    ssl_handshake_state_t *state = cert_state_lookup(&key);
     if (state == NULL) {
         return;
     }
 
     cert_id_t cert_id = state->cert_id;
     __u64 *slot = side == CERT_SIDE_PEER ? &stats->peer_cert_id : &stats->cert_id;
-    // only point at flights that made it into ssl_cert_info
-    if (cert_id && !*slot && bpf_map_lookup_elem(&ssl_cert_info, &cert_id)) {
+    // only point at flights that made it into the cert info map
+    if (cert_id && !*slot && cert_info_exists(side, &cert_id)) {
         *slot = cert_id;
         log_debug("SSL_report_cert: side=%llu cert id=%llx", key.side, cert_id);
     }
 
     // we don't need the handshake state anymore now that we've used it
-    bpf_map_delete_elem(&ssl_handshake_state, &key);
+    cert_state_delete(&key);
 }
 
 static __always_inline void SSL_report_cert(conn_stats_ts_t *stats) {
@@ -62,14 +100,14 @@ static __always_inline void SSL_report_cert(conn_stats_ts_t *stats) {
 }
 
 
-// Stores the flight in ssl_cert_info, where userspace reads it. It is stored again as each
-// certificate of the chain arrives, so it is complete by the time the flight is reported.
-static __always_inline void SSL_store_cert(ssl_handshake_state_t *state) {
+// Stores the flight in the side's cert info map, where userspace reads it. It is stored again as
+// each certificate of the chain arrives, so it is complete by the time the flight is reported.
+static __always_inline void SSL_store_cert(cert_side_t side, ssl_handshake_state_t *state) {
     if (!state->cert_id) {
         return;
     }
-    if (bpf_map_update_with_telemetry(ssl_cert_info, &state->cert_id, &state->cert_item, BPF_ANY)) {
-        increment_telemetry_count(tls_cert_info_update_failed);
+    if (cert_info_update(side, &state->cert_id, &state->cert_item)) {
+        increment_telemetry_count(side == CERT_SIDE_PEER ? tls_peer_cert_info_update_failed : tls_cert_info_update_failed);
     }
 }
 
@@ -94,7 +132,7 @@ static __always_inline void SSL_add_cert(void *ssl_ctx, cert_side_t side, data_t
     }
 
     ssl_handshake_key_t key = { .ssl_ctx = (__u64)ssl_ctx, .side = side };
-    ssl_handshake_state_t *state = bpf_map_lookup_elem(&ssl_handshake_state, &key);
+    ssl_handshake_state_t *state = cert_state_lookup(&key);
     if (!state || cert->ca_status == CERT_CA_NO) {
         // a leaf that fails to parse still starts a flight, with cert_id 0, so its chain isn't
         // mistaken for a leaf
@@ -111,11 +149,14 @@ static __always_inline void SSL_add_cert(void *ssl_ctx, cert_side_t side, data_t
         new_state->cert_item.aki = cert->aki;
         new_state->cert_item.top_aki = cert->aki;
 
-        if (bpf_map_update_with_telemetry(ssl_handshake_state, &key, new_state, BPF_ANY)) {
-            increment_telemetry_count(tls_cert_handshake_update_failed);
+        if (cert_state_update(&key, new_state)) {
+            increment_telemetry_count(side == CERT_SIDE_PEER ? tls_peer_cert_handshake_update_failed : tls_cert_handshake_update_failed);
             return;
         }
-        SSL_store_cert(new_state);
+        if (side == CERT_SIDE_PEER) {
+            increment_telemetry_count(tls_peer_cert_flights);
+        }
+        SSL_store_cert(side, new_state);
         return;
     }
 
@@ -127,7 +168,7 @@ static __always_inline void SSL_add_cert(void *ssl_ctx, cert_side_t side, data_t
         state->cert_item.chain_depth = depth + 1;
     }
     state->cert_item.top_aki = cert->aki;
-    SSL_store_cert(state);
+    SSL_store_cert(side, state);
 }
 
 SEC("uprobe/i2d_X509")
@@ -203,28 +244,60 @@ int BPF_BYPASSABLE_URETPROBE(uretprobe__i2d_X509) {
     return 0;
 }
 
-// X509_verify_cert can load trust store certificates through d2i_X509 inside the handshake, after
-// the peer's chain was decoded. Mark the thread so those aren't taken as part of the chain.
-SEC("uprobe/X509_verify_cert")
-int BPF_BYPASSABLE_UPROBE(uprobe__X509_verify_cert) {
+// Functions that decode certificates which are not the peer's but can run inside a handshake:
+// X509_verify_cert loads trust store certificates (a hashed CApath), and certificate, SNI and
+// verification callbacks can load files. d2i_X509 is ignored while a thread is inside one.
+static __always_inline void enter_not_peer_cert_loader(void) {
     __u64 pid_tgid = bpf_get_current_pid_tgid();
     if (!bpf_map_lookup_elem(&ssl_certs_statem_args, &pid_tgid)) {
-        return 0;
+        return;
     }
-    __u8 one = 1;
-    bpf_map_update_with_telemetry(ssl_certs_x509_verify, &pid_tgid, &one, BPF_ANY);
-    return 0;
+    // these functions call each other, so count the depth
+    __u32 *depth = bpf_map_lookup_elem(&ssl_certs_not_peer_depth, &pid_tgid);
+    if (depth) {
+        *depth += 1;
+        return;
+    }
+    __u32 one = 1;
+    bpf_map_update_with_telemetry(ssl_certs_not_peer_depth, &pid_tgid, &one, BPF_ANY);
 }
 
-SEC("uretprobe/X509_verify_cert")
-int BPF_BYPASSABLE_URETPROBE(uretprobe__X509_verify_cert) {
+static __always_inline void exit_not_peer_cert_loader(void) {
     __u64 pid_tgid = bpf_get_current_pid_tgid();
-    bpf_map_delete_elem(&ssl_certs_x509_verify, &pid_tgid);
-    return 0;
+    __u32 *depth = bpf_map_lookup_elem(&ssl_certs_not_peer_depth, &pid_tgid);
+    if (!depth) {
+        return;
+    }
+    if (*depth > 1) {
+        *depth -= 1;
+        return;
+    }
+    bpf_map_delete_elem(&ssl_certs_not_peer_depth, &pid_tgid);
 }
+
+#define NOT_PEER_CERT_LOADER(fn)                                \
+    SEC("uprobe/" #fn)                                          \
+    int BPF_BYPASSABLE_UPROBE(uprobe__##fn) {                   \
+        enter_not_peer_cert_loader();                           \
+        return 0;                                               \
+    }                                                           \
+    SEC("uretprobe/" #fn)                                       \
+    int BPF_BYPASSABLE_URETPROBE(uretprobe__##fn) {             \
+        exit_not_peer_cert_loader();                            \
+        return 0;                                               \
+    }
+
+NOT_PEER_CERT_LOADER(X509_verify_cert)
+// PEM_read_bio_X509 and PEM_read_bio_X509_AUX, used by the certificate file and chain loaders
+NOT_PEER_CERT_LOADER(PEM_ASN1_read_bio)
+NOT_PEER_CERT_LOADER(PEM_read_bio_X509)
+NOT_PEER_CERT_LOADER(PEM_read_bio_X509_AUX)
+// CA file loads (X509_load_cert_crl_file); the _ex variant exists from OpenSSL 3.0
+NOT_PEER_CERT_LOADER(PEM_X509_INFO_read_bio)
+NOT_PEER_CERT_LOADER(PEM_X509_INFO_read_bio_ex)
 
 // d2i_X509(X509 **a, const unsigned char **in, long len) decodes a certificate. Inside the SSL
-// state machine and outside verification, that is the peer's chain in wire order, in TLS 1.3 too
+// state machine and outside the loaders above, that is the peer's chain in wire order, in TLS 1.3 too
 // since it runs after decryption. The DER is complete at entry, and the parser rejects malformed DER.
 SEC("uprobe/d2i_X509")
 int BPF_BYPASSABLE_UPROBE(uprobe__d2i_X509) {
@@ -236,7 +309,7 @@ int BPF_BYPASSABLE_UPROBE(uprobe__d2i_X509) {
         return 0;
     }
     void *ssl_ctx = *ssl_ctx_mapval;
-    if (bpf_map_lookup_elem(&ssl_certs_x509_verify, &pid_tgid)) {
+    if (bpf_map_lookup_elem(&ssl_certs_not_peer_depth, &pid_tgid)) {
         return 0;
     }
 
@@ -270,7 +343,7 @@ int raw_tracepoint__sched_process_exit_ssl_cert(void *ctx) {
 
     bpf_map_delete_elem(&ssl_certs_statem_args, &pid_tgid);
     bpf_map_delete_elem(&ssl_certs_i2d_X509_args, &pid_tgid);
-    bpf_map_delete_elem(&ssl_certs_x509_verify, &pid_tgid);
+    bpf_map_delete_elem(&ssl_certs_not_peer_depth, &pid_tgid);
 
     return 0;
 }

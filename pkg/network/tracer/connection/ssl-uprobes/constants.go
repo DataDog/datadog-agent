@@ -17,7 +17,7 @@ import (
 )
 
 // OpenSSLUProbes is the list of uprobes installed by the ssluprobes attacher
-var OpenSSLUProbes = []probes.ProbeFuncName{
+var OpenSSLUProbes = append([]probes.ProbeFuncName{
 	probes.SSLDoHandshakeProbe,
 	probes.SSLDoHandshakeRetprobe,
 	probes.SSLReadProbe,
@@ -30,17 +30,27 @@ var OpenSSLUProbes = []probes.ProbeFuncName{
 	probes.SSLWriteExRetprobe,
 	probes.I2DX509Probe,
 	probes.I2DX509Retprobe,
-	probes.D2IX509Probe,
-	probes.X509VerifyCertProbe,
-	probes.X509VerifyCertRetprobe,
+}, peerCertUProbes...)
+
+// notPeerCertLoaderUProbes trace the functions that decode certificates which are not the peer's,
+// as uprobe and uretprobe pairs
+var notPeerCertLoaderUProbes = [][2]probes.ProbeFuncName{
+	{probes.X509VerifyCertProbe, probes.X509VerifyCertRetprobe},
+	{probes.PEMASN1ReadBioProbe, probes.PEMASN1ReadBioRetprobe},
+	{probes.PEMReadBioX509Probe, probes.PEMReadBioX509Retprobe},
+	{probes.PEMReadBioX509AuxProbe, probes.PEMReadBioX509AuxRetprobe},
+	{probes.PEMX509InfoReadBioProbe, probes.PEMX509InfoReadBioRetprobe},
+	{probes.PEMX509InfoReadBioExProbe, probes.PEMX509InfoReadBioExRetprobe},
 }
 
-// peerCertUProbes are the OpenSSLUProbes that collect the certificates received from the peer
-var peerCertUProbes = []probes.ProbeFuncName{
-	probes.D2IX509Probe,
-	probes.X509VerifyCertProbe,
-	probes.X509VerifyCertRetprobe,
-}
+// peerCertUProbes are the probes that collect the certificates received from the peer
+var peerCertUProbes = func() []probes.ProbeFuncName {
+	funcs := []probes.ProbeFuncName{probes.D2IX509Probe}
+	for _, pair := range notPeerCertLoaderUProbes {
+		funcs = append(funcs, pair[0], pair[1])
+	}
+	return funcs
+}()
 
 // IsProbeUsed reports whether the cert collection configuration loads the given OpenSSLUProbes probe
 func IsProbeUsed(cfg *config.Config, funcName probes.ProbeFuncName) bool {

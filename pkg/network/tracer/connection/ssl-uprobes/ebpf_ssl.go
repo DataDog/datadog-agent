@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/cilium/ebpf"
@@ -112,22 +113,25 @@ var cryptoProbes = []manager.ProbesSelector{
 	},
 }
 
-// peerCertProbes collect the certificates received from the peer
-var peerCertProbes = []manager.ProbesSelector{
-	&manager.AllOf{
-		Selectors: []manager.ProbesSelector{
-			&manager.ProbeSelector{
-				ProbeIdentificationPair: IDPairFromFuncName(probes.D2IX509Probe),
-			},
-			&manager.ProbeSelector{
-				ProbeIdentificationPair: IDPairFromFuncName(probes.X509VerifyCertProbe),
-			},
-			&manager.ProbeSelector{
-				ProbeIdentificationPair: IDPairFromFuncName(probes.X509VerifyCertRetprobe),
-			},
-		},
-	},
-}
+// peerCertProbes collect the certificates received from the peer. d2i_X509 and X509_verify_cert are
+// in every libcrypto; the PEM loaders differ by version, so each loader pair is attached if present.
+// A pair attaches both probes or neither, since a uprobe without its uretprobe would leave d2i_X509
+// ignored on that thread.
+var peerCertProbes = func() []manager.ProbesSelector {
+	required := &manager.AllOf{Selectors: []manager.ProbesSelector{
+		&manager.ProbeSelector{ProbeIdentificationPair: IDPairFromFuncName(probes.D2IX509Probe)},
+		&manager.ProbeSelector{ProbeIdentificationPair: IDPairFromFuncName(probes.X509VerifyCertProbe)},
+		&manager.ProbeSelector{ProbeIdentificationPair: IDPairFromFuncName(probes.X509VerifyCertRetprobe)},
+	}}
+	loaders := &manager.BestEffort{}
+	for _, pair := range notPeerCertLoaderUProbes[1:] {
+		loaders.Selectors = append(loaders.Selectors, &manager.AllOf{Selectors: []manager.ProbesSelector{
+			&manager.ProbeSelector{ProbeIdentificationPair: IDPairFromFuncName(pair[0])},
+			&manager.ProbeSelector{ProbeIdentificationPair: IDPairFromFuncName(pair[1])},
+		}})
+	}
+	return []manager.ProbesSelector{required, loaders}
+}()
 
 // ConfigureOptions applies ssluprobes options to the ebpf manager
 func ConfigureOptions(options *manager.Options, cfg *config.Config) error {
@@ -145,7 +149,7 @@ func ConfigureOptions(options *manager.Options, cfg *config.Config) error {
 		MaxEntries: cfg.MaxTrackedConnections / 32,
 		EditorFlag: manager.EditMaxEntries,
 	}
-	options.MapSpecEditors[probes.SSLCertsX509VerifyMap] = manager.MapSpecEditor{
+	options.MapSpecEditors[probes.SSLCertsNotPeerDepthMap] = manager.MapSpecEditor{
 		MaxEntries: cfg.MaxTrackedConnections / 32,
 		EditorFlag: manager.EditMaxEntries,
 	}
@@ -158,6 +162,17 @@ func ConfigureOptions(options *manager.Options, cfg *config.Config) error {
 		MaxEntries: cfg.CertCollectionMaxTrackedCerts,
 		EditorFlag: manager.EditMaxEntries,
 	}
+	if cfg.EnablePeerCertCollection {
+		// received flights get a budget of their own, the same size as the local one
+		options.MapSpecEditors[probes.SSLPeerHandshakeStateMap] = manager.MapSpecEditor{
+			MaxEntries: cfg.MaxTrackedConnections / 32,
+			EditorFlag: manager.EditMaxEntries,
+		}
+		options.MapSpecEditors[probes.SSLPeerCertInfoMap] = manager.MapSpecEditor{
+			MaxEntries: cfg.CertCollectionMaxTrackedCerts,
+			EditorFlag: manager.EditMaxEntries,
+		}
+	}
 
 	schedExitIDPair := IDPairFromFuncName(probes.RawTracepointSchedProcessExit)
 	options.ActivatedProbes = append(options.ActivatedProbes, &manager.ProbeSelector{ProbeIdentificationPair: schedExitIDPair})
@@ -167,11 +182,10 @@ func ConfigureOptions(options *manager.Options, cfg *config.Config) error {
 
 // SSLCertsProgram handles attaching SSL uprobes
 type SSLCertsProgram struct {
-	cfg                      *config.Config
-	ebpfManager              *manager.Manager
-	attacher                 *uprobes.UprobeAttacher
-	handshakeStateMapCleaner *ddebpf.MapCleaner[netebpf.SSLHandshakeKey, netebpf.SSLHandshakeState]
-	sslCertInfoMapCleaner    *ddebpf.MapCleaner[uint64, netebpf.CertItem]
+	cfg         *config.Config
+	ebpfManager *manager.Manager
+	attacher    *uprobes.UprobeAttacher
+	mapCleaners []interface{ Stop() }
 }
 
 // NewSSLCertsProgram creates an SSLCertsProgram for the given ebpf manager
@@ -185,6 +199,10 @@ func NewSSLCertsProgram(mgr *manager.Manager, cfg *config.Config) (*SSLCertsProg
 
 	procRoot := kernel.ProcFSRoot()
 
+	libcryptoProbes := cryptoProbes
+	if cfg.EnablePeerCertCollection {
+		libcryptoProbes = append(slices.Clone(cryptoProbes), peerCertProbes...)
+	}
 	rules := []*uprobes.AttachRule{
 		{
 			Targets:          uprobes.AttachToSharedLibraries,
@@ -193,16 +211,9 @@ func NewSSLCertsProgram(mgr *manager.Manager, cfg *config.Config) (*SSLCertsProg
 		},
 		{
 			Targets:          uprobes.AttachToSharedLibraries,
-			ProbesSelector:   cryptoProbes,
+			ProbesSelector:   libcryptoProbes,
 			LibraryNameRegex: regexp.MustCompile(`libcrypto.so`),
 		},
-	}
-	if cfg.EnablePeerCertCollection {
-		rules = append(rules, &uprobes.AttachRule{
-			Targets:          uprobes.AttachToSharedLibraries,
-			ProbesSelector:   peerCertProbes,
-			LibraryNameRegex: regexp.MustCompile(`libcrypto.so`),
-		})
 	}
 
 	program := &SSLCertsProgram{
@@ -220,16 +231,30 @@ func NewSSLCertsProgram(mgr *manager.Manager, cfg *config.Config) (*SSLCertsProg
 		ScanProcessesInterval:          30 * time.Second,
 		EnableDetailedLogging:          false,
 	}
-	err := program.setupHandshakeStateMapCleaner(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("error creating handshake map cleaner: %w", err)
+	handshakeStateMaps := []probes.BPFMapName{probes.SSLHandshakeStateMap}
+	certInfoMaps := []probes.BPFMapName{probes.SSLCertInfoMap}
+	if cfg.EnablePeerCertCollection {
+		handshakeStateMaps = append(handshakeStateMaps, probes.SSLPeerHandshakeStateMap)
+		certInfoMaps = append(certInfoMaps, probes.SSLPeerCertInfoMap)
+	}
+	for _, mapName := range handshakeStateMaps {
+		cleaner, err := newHandshakeStateMapCleaner(mgr, cfg, mapName)
+		if err != nil {
+			program.Stop()
+			return nil, fmt.Errorf("error creating handshake map cleaner: %w", err)
+		}
+		program.mapCleaners = append(program.mapCleaners, cleaner)
+	}
+	for _, mapName := range certInfoMaps {
+		cleaner, err := newCertInfoMapCleaner(mgr, cfg, mapName)
+		if err != nil {
+			program.Stop()
+			return nil, fmt.Errorf("error creating cert info map cleaner: %w", err)
+		}
+		program.mapCleaners = append(program.mapCleaners, cleaner)
 	}
 
-	err = program.setupSSLCertInfoMapCleaner(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("error creating cert info map cleaner: %w", err)
-	}
-
+	var err error
 	program.attacher, err = uprobes.NewUprobeAttacher(CNMModuleName, CNMTLSAttacherName, attacherConfig, mgr, uprobes.NopOnAttachCallback, uprobes.AttacherDependencies{
 		Inspector:      &uprobes.NativeBinaryInspector{},
 		ProcessMonitor: monitor.GetProcessMonitor(),
@@ -251,44 +276,44 @@ const (
 	certItemTTL = 2 * time.Minute
 )
 
-func (p *SSLCertsProgram) setupHandshakeStateMapCleaner(cfg *config.Config) error {
-	mapObj, _, err := p.ebpfManager.GetMap(probes.SSLHandshakeStateMap)
+func newHandshakeStateMapCleaner(mgr *manager.Manager, cfg *config.Config, mapName probes.BPFMapName) (*ddebpf.MapCleaner[netebpf.SSLHandshakeKey, netebpf.SSLHandshakeState], error) {
+	mapObj, _, err := mgr.GetMap(mapName)
 	if err != nil {
-		return fmt.Errorf("setupHandshakeStateMapCleaner failed to get map: %w", err)
+		return nil, fmt.Errorf("failed to get map %s: %w", mapName, err)
 	}
 
-	p.handshakeStateMapCleaner, err = ddebpf.NewMapCleaner[netebpf.SSLHandshakeKey, netebpf.SSLHandshakeState](mapObj, defaultMapCleanerBatchSize, probes.SSLHandshakeStateMap, CNMModuleName)
+	cleaner, err := ddebpf.NewMapCleaner[netebpf.SSLHandshakeKey, netebpf.SSLHandshakeState](mapObj, defaultMapCleanerBatchSize, mapName, CNMModuleName)
 	if err != nil {
-		return fmt.Errorf("setupHandshakeStateMapCleaner failed to create cleaner: %w", err)
+		return nil, fmt.Errorf("failed to create cleaner for %s: %w", mapName, err)
 	}
 
-	p.handshakeStateMapCleaner.Start(cfg.CertCollectionMapCleanerInterval, nil, nil, func(now int64, _ netebpf.SSLHandshakeKey, val netebpf.SSLHandshakeState) bool {
+	cleaner.Start(cfg.CertCollectionMapCleanerInterval, nil, nil, func(now int64, _ netebpf.SSLHandshakeKey, val netebpf.SSLHandshakeState) bool {
 		ts := int64(val.Item.Timestamp)
 		expired := ts > 0 && now-ts > handshakeStateTTL.Nanoseconds()
 		return expired
 	})
 
-	return nil
+	return cleaner, nil
 }
 
-func (p *SSLCertsProgram) setupSSLCertInfoMapCleaner(cfg *config.Config) error {
-	mapObj, _, err := p.ebpfManager.GetMap(probes.SSLCertInfoMap)
+func newCertInfoMapCleaner(mgr *manager.Manager, cfg *config.Config, mapName probes.BPFMapName) (*ddebpf.MapCleaner[uint64, netebpf.CertItem], error) {
+	mapObj, _, err := mgr.GetMap(mapName)
 	if err != nil {
-		return fmt.Errorf("setupSSLCertInfoMapCleaner failed to get map: %w", err)
+		return nil, fmt.Errorf("failed to get map %s: %w", mapName, err)
 	}
 
-	p.sslCertInfoMapCleaner, err = ddebpf.NewMapCleaner[uint64, netebpf.CertItem](mapObj, defaultMapCleanerBatchSize, probes.SSLCertInfoMap, CNMModuleName)
+	cleaner, err := ddebpf.NewMapCleaner[uint64, netebpf.CertItem](mapObj, defaultMapCleanerBatchSize, mapName, CNMModuleName)
 	if err != nil {
-		return fmt.Errorf("setupSSLCertInfoMapCleaner failed to create cleaner: %w", err)
+		return nil, fmt.Errorf("failed to create cleaner for %s: %w", mapName, err)
 	}
 
-	p.sslCertInfoMapCleaner.Start(cfg.CertCollectionMapCleanerInterval, nil, nil, func(now int64, _ uint64, val netebpf.CertItem) bool {
+	cleaner.Start(cfg.CertCollectionMapCleanerInterval, nil, nil, func(now int64, _ uint64, val netebpf.CertItem) bool {
 		ts := int64(val.Timestamp)
 		expired := ts > 0 && now-ts > certItemTTL.Nanoseconds()
 		return expired
 	})
 
-	return nil
+	return cleaner, nil
 }
 
 // Start starts the attachment process
@@ -298,7 +323,10 @@ func (p *SSLCertsProgram) Start() error {
 
 // Stop shuts down the attacher
 func (p *SSLCertsProgram) Stop() {
-	p.sslCertInfoMapCleaner.Stop()
-	p.handshakeStateMapCleaner.Stop()
-	p.attacher.Stop()
+	for _, cleaner := range p.mapCleaners {
+		cleaner.Stop()
+	}
+	if p.attacher != nil {
+		p.attacher.Stop()
+	}
 }
