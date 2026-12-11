@@ -68,4 +68,25 @@ func (storage *ActivityDumpRemoteStorageForwarder) Persist(request config.Storag
 }
 
 // SendTelemetry sends telemetry for the current storage
+// PersistImageTag forwards the activity dump of one image tag of a profile, with the header of the image tag
+func (storage *ActivityDumpRemoteStorageForwarder) PersistImageTag(request config.StorageRequest, p *profile.Profile, imageTag string, raw *bytes.Buffer) error {
+	selector := p.GetWorkloadSelector()
+	if selector == nil {
+		return ErrUnresolvedWorkloadSelector
+	}
+
+	headerData, err := json.Marshal(p.DumpHeaderForImageTag(imageTag))
+	if err != nil {
+		return errors.New("couldn't marshall event metadata")
+	}
+
+	if storage.activityDumpHandler == nil {
+		return nil
+	}
+
+	err = storage.activityDumpHandler.HandleActivityDump(selector.Image, imageTag, headerData, raw.Bytes())
+	seclog.Infof("[%s] file for activity dump [%s] of image tag %s was forwarded to the activity dump handler", request.Format, selector, imageTag)
+	return err
+}
+
 func (storage *ActivityDumpRemoteStorageForwarder) SendTelemetry(_ statsd.ClientInterface) {}
