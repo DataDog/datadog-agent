@@ -10,8 +10,6 @@ import (
 	"maps"
 	"strings"
 
-	"github.com/gobwas/glob"
-
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	taggerdef "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	k8smetadata "github.com/DataDog/datadog-agent/comp/core/tagger/k8s_metadata"
@@ -69,11 +67,11 @@ type WorkloadMetaCollector struct {
 	staticTags                    map[string][]string // for ECS, EKS Fargate, and DCA
 	k8sResourcesAnnotationsAsTags map[string]map[string]string
 	k8sResourcesLabelsAsTags      map[string]map[string]string
-	globContainerLabels           map[string]glob.Glob
-	globContainerEnvLabels        map[string]glob.Glob
-	globContainerImageAnnotations map[string]glob.Glob
-	globK8sResourcesAnnotations   map[string]map[string]glob.Glob
-	globK8sResourcesLabels        map[string]map[string]glob.Glob
+	globContainerLabels           map[string]k8smetadata.Glob
+	globContainerEnvLabels        map[string]k8smetadata.Glob
+	globContainerImageAnnotations map[string]k8smetadata.Glob
+	globK8sResourcesAnnotations   map[string]map[string]k8smetadata.Glob
+	globK8sResourcesLabels        map[string]map[string]k8smetadata.Glob
 
 	collectEC2ResourceTags            bool
 	collectPersistentVolumeClaimsTags bool
@@ -107,8 +105,8 @@ func (c *WorkloadMetaCollector) initContainerMetaAsTags(labelsAsTags, envAsTags,
 func (c *WorkloadMetaCollector) initK8sResourcesMetaAsTags(resourcesLabelsAsTags, resourcesAnnotationsAsTags map[string]map[string]string) {
 	c.k8sResourcesAnnotationsAsTags = map[string]map[string]string{}
 	c.k8sResourcesLabelsAsTags = map[string]map[string]string{}
-	c.globK8sResourcesAnnotations = map[string]map[string]glob.Glob{}
-	c.globK8sResourcesLabels = map[string]map[string]glob.Glob{}
+	c.globK8sResourcesAnnotations = map[string]map[string]k8smetadata.Glob{}
+	c.globK8sResourcesLabels = map[string]map[string]k8smetadata.Glob{}
 
 	for resource, labelsAsTags := range resourcesLabelsAsTags {
 		c.k8sResourcesLabelsAsTags[resource], c.globK8sResourcesLabels[resource] = k8smetadata.InitMetadataAsTags(labelsAsTags)

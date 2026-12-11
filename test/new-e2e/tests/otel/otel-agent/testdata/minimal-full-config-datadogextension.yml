@@ -130,6 +130,7 @@ extensions:
     keepalive:
       idle_timeout: 60000000000
     read_header_timeout: 60000000000
+    support_bundle: null
     transport: tcp
     write_timeout: 30000000000
 processors:
@@ -156,38 +157,28 @@ processors:
     error_mode: ignore
     log_conditions: null
     logs:
-      exclude: null
-      include: null
       log_record: null
       resource: null
+    metric_conditions:
+      - conditions:
+          - IsMatch(metric.name, "^scrape_.*$")
+          - IsMatch(metric.name, "^up$")
+          - IsMatch(metric.name, "^promhttp_metric_handler_errors_total$")
+        context: ''
+        error_mode: ''
     metrics:
       datapoint: null
-      exclude:
-        expressions: null
-        match_type: regexp
-        metric_names:
-          - ^scrape_.*$
-          - ^up$
-          - ^promhttp_metric_handler_errors_total$
-        regexp: null
-        resource_attributes: null
-      include: null
       metric: null
-      regexp: null
       resource: null
-    metric_conditions: null
+    profile_conditions: null
     profiles:
       profile: null
       resource: null
-    profile_conditions: null
-    spans:
-      exclude: null
-      include: null
+    trace_conditions: null
     traces:
       resource: null
       span: null
       spanevent: null
-    trace_conditions: null
 receivers:
   otlp:
     protocols:

@@ -20,13 +20,10 @@ processors:
     cumulativetodelta/dd-hp-internal: {}
     ddhostname/dd-autoconfigured: {}
     filter/dd-hp-drop-internal:
-        metrics:
-            exclude:
-                match_type: regexp
-                metric_names:
-                    - ^scrape_.*$
-                    - ^up$
-                    - ^promhttp_metric_handler_errors_total$
+        metric_conditions:
+            - IsMatch(metric.name, "^scrape_.*$")
+            - IsMatch(metric.name, "^up$")
+            - IsMatch(metric.name, "^promhttp_metric_handler_errors_total$")
     resource/dd-profiler-internal-metadata:
         attributes:
             - action: upsert

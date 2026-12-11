@@ -149,6 +149,8 @@ bitbucket.org/atlassian/go-asap/v2: Copyright 2015 Atlassian Pty Ltd
 
 # https://github.com/jcmturner/gokrb5/NOTICE
 github.com/jcmturner/*: Copyright 2016, Jonathan Turner <jt@jtnet.co.uk>
+# go-krb5/krb5 is a fork of jcmturner/gokrb5 with no NOTICE of its own: https://github.com/go-krb5/krb5#credits
+github.com/go-krb5/krb5/*: Copyright 2016, Jonathan Turner <jt@jtnet.co.uk>
 
 # https://github.com/signalfx/com_signalfx_metrics_protobuf/README.md
 github.com/signalfx/com_signalfx_metrics_protobuf/*: Copyright © 2015-2017 SignalFx
