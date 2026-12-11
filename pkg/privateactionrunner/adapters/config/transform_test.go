@@ -90,6 +90,16 @@ func TestGetBundleInheritedAllowedActions(t *testing.T) {
 			},
 		},
 		{
+			name: "returns encryption preparation for the http bundle",
+			actionsAllowlist: map[string]sets.Set[string]{
+				"com.datadoghq.http": sets.New[string]("rawRequest"),
+			},
+			expectedInheritedActions: map[string]sets.Set[string]{
+				"com.datadoghq.http":                  sets.New[string]("testConnection"),
+				"com.datadoghq.remoteaction.internal": sets.New[string]("prepareEncryption"),
+			},
+		},
+		{
 			name: "returns empty for similar looking integrations",
 			actionsAllowlist: map[string]sets.Set[string]{
 				"com.datadoghq.mongodbother":       sets.New[string]("find"),
