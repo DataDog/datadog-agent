@@ -1451,6 +1451,26 @@ func TestWorkloadProfile_EvictionRemovesOldProcessSubtree(t *testing.T) {
 	requireWPInvariants(t, tree)
 }
 
+// A parent stays as long as a child is recent enough: its last seen is at least as recent as its children's.
+func TestWorkloadProfile_EvictionKeepsActiveChains(t *testing.T) {
+	tree := newWPTree()
+	worker := wpProc("/usr/local/bin/redis-check-aof")
+	wpInsert(t, tree, wpTag1, wpEvent(model.ExecEventType, wpAt(1), wpEntrypoint, wpRedis, worker))
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(100), "/data/redis/part/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis, worker))
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/part/old.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis, worker))
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(100), "/data/redis/part/old.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis, worker))
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/part/stale.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis, worker))
+
+	wpEvict(tree, wpAt(101), 50*time.Second)
+	require.Len(t, tree.ProcessNodes, 1, "the root is kept: a process below it is active")
+	check := wpFindProcess(tree.ProcessNodes, worker.FileEvent.PathnameStr)
+	require.NotNil(t, check, "the active process is kept with its ancestors")
+	assert.NotNil(t, wpFile(check, "/data/redis/part/dump.rdb"))
+	assert.NotNil(t, wpFile(check, "/data/redis/part/old.rdb"))
+	assert.Nil(t, wpFile(check, "/data/redis/part/stale.rdb"), "a nested file too old is evicted")
+	requireWPInvariants(t, tree)
+}
+
 // A directory whose files are all too old is evicted with them.
 func TestWorkloadProfile_EvictionRemovesOldDirectories(t *testing.T) {
 	// With a threshold of 50s at t101:
@@ -1482,7 +1502,7 @@ func TestWorkloadProfile_EvictionIsPerTag(t *testing.T) {
 	//	└─ ...
 	//	   └─ <node of the activity>    7.2[t1-t1] 7.4[t100-t100]   → 7.4[t100-t100]
 
-	for _, activity := range wpActivitiesExcept("directory", "file") {
+	for _, activity := range wpActivities {
 		if activity.name == "mount" {
 			continue
 		}
@@ -1506,6 +1526,28 @@ func TestWorkloadProfile_EvictionIsPerTag(t *testing.T) {
 			requireWPInvariants(t, tree)
 		})
 	}
+}
+
+// An intermediate node with no remaining child that has a tag loses this tag.
+func TestWorkloadProfile_EvictionIntermediateLosesTag(t *testing.T) {
+	tree := newWPTree()
+	wpInsert(t, tree, wpTag1, wpBind(wpAt(1), "0.0.0.0", 6379, 0, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag2, wpConnect(wpAt(100), "10.0.1.8", 6379, 0, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpDNS(wpAt(1), "replica.redis.local", 1, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag2, wpDNS(wpAt(100), "replica.redis.local", 28, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag2, wpOpen(wpAt(100), "/data/redis/appendonly.aof", unix.O_RDONLY, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(100), "/tmp/alive", unix.O_RDONLY, wpEntrypoint, wpRedis))
+
+	wpEvict(tree, wpAt(101), 50*time.Second)
+	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
+	require.NotNil(t, redis)
+	require.Len(t, redis.Sockets, 1)
+	assert.Equal(t, []string{wpTag2}, wpTags(tree, &redis.Sockets[0].NodeBase), "the socket only has a child of %s left", wpTag2)
+	assert.Equal(t, []string{wpTag2}, wpTags(tree, &redis.DNSNames["replica.redis.local"].NodeBase))
+	assert.Equal(t, []string{wpTag2}, wpTags(tree, &wpFile(redis, "/data/redis").NodeBase))
+	assert.Equal(t, []string{wpTag2}, wpTags(tree, &wpFile(redis, "/data").NodeBase))
+	requireWPInvariants(t, tree)
 }
 
 // Mount nodes are never evicted by the tick.
@@ -1905,19 +1947,4 @@ func TestWorkloadProfile_SyncLastSeenIncludesNetworkFlows(t *testing.T) {
 	assert.Equal(t, wpNs(100), lastSeen)
 	_, lastSeen = wpSeen(t, tree, &tree.ProcessNodes[0].NodeBase, wpTag2)
 	assert.Equal(t, wpNs(200), lastSeen)
-}
-
-// wpActivitiesExcept returns the activities of wpActivities, without the named ones.
-func wpActivitiesExcept(names ...string) []wpActivity {
-	skip := map[string]bool{}
-	for _, name := range names {
-		skip[name] = true
-	}
-	var activities []wpActivity
-	for _, activity := range wpActivities {
-		if !skip[activity.name] {
-			activities = append(activities, activity)
-		}
-	}
-	return activities
 }
