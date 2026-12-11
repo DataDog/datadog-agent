@@ -50,6 +50,13 @@ func NewComponent(deps Requires) Provides {
 	return Provides{Comp: newServerDebugCompat(deps.Log, deps.Config)}
 }
 
+const (
+	// maxStatsContexts and maxStatsBytes keep memory used by metric stats bounded
+	// regardless of how many distinct contexts clients send.
+	maxStatsContexts = 100_000
+	maxStatsBytes    = 32 * 1024 * 1024
+)
+
 // metricStat holds how many times a metric has been
 // processed and when was the last time.
 type metricStat struct {
@@ -64,6 +71,9 @@ type serverDebugImpl struct {
 	log     log.Component
 	enabled *atomic.Bool
 	Stats   map[ckey.ContextKey]metricStat `json:"stats"`
+	// statsBytes is the total length of the names and tags held in Stats
+	statsBytes  int
+	limitWarned bool
 	// counting number of metrics processed last X seconds
 	metricsCounts metricsCountBuckets
 	// keyGen is used to generate hashes of the metrics received by dogstatsd
@@ -170,16 +180,32 @@ func (d *serverDebugImpl) StoreMetricStats(sample metrics.MetricSample) {
 	key := d.keyGen.Generate(sample.Name, "", d.tagsAccumulator)
 
 	// store
-	ms := d.Stats[key]
-	ms.Count++
-	ms.LastSeen = now
-	ms.Name = sample.Name
-	ms.Tags = strings.Join(d.tagsAccumulator.Get(), " ") // we don't want/need to share the underlying array
-	d.Stats[key] = ms
+	ms, found := d.Stats[key]
+	tags := strings.Join(d.tagsAccumulator.Get(), " ") // we don't want/need to share the underlying array
+	delta := len(sample.Name) + len(tags) - len(ms.Name) - len(ms.Tags)
+	fits := d.statsBytes+delta <= maxStatsBytes
+	tracked := found || (len(d.Stats) < maxStatsContexts && fits)
+	if !tracked {
+		d.warnLimitReached()
+	} else {
+		ms.Count++
+		ms.LastSeen = now
+		// tags that do not change the context key (e.g. empty ones) can still grow the text
+		if fits {
+			ms.Name = sample.Name
+			ms.Tags = tags
+			d.statsBytes += delta
+		}
+		d.Stats[key] = ms
+	}
 
 	if d.dogstatsdDebugLogger != nil {
-		logMessage := "Metric Name: %v | Tags: {%v} | Count: %v | Last Seen: %v "
-		d.dogstatsdDebugLogger.Infof(logMessage, ms.Name, ms.Tags, ms.Count, ms.LastSeen)
+		if tracked {
+			logMessage := "Metric Name: %v | Tags: {%v} | Count: %v | Last Seen: %v "
+			d.dogstatsdDebugLogger.Infof(logMessage, sample.Name, tags, ms.Count, now)
+		} else {
+			d.dogstatsdDebugLogger.Infof("Metric Name: %v | Tags: {%v} | Not tracked: metric stats limit reached | Last Seen: %v ", sample.Name, tags, now)
+		}
 	}
 
 	d.metricsCounts.metricChan <- struct{}{}
@@ -240,6 +266,14 @@ func (d *serverDebugImpl) enableMetricsStats() {
 	}()
 }
 
+func (d *serverDebugImpl) warnLimitReached() {
+	if d.limitWarned {
+		return
+	}
+	d.limitWarned = true
+	d.log.Warnf("DogStatsD metrics stats reached the limit of %d contexts or %d bytes of names and tags: new contexts are not tracked until metrics stats are disabled", maxStatsContexts, maxStatsBytes)
+}
+
 func (d *serverDebugImpl) hasSpike() bool {
 	// compare this one to the sum of all others
 	// if the difference is higher than all others sum, consider this
@@ -272,6 +306,10 @@ func (d *serverDebugImpl) disableMetricsStats() {
 		d.enabled.Store(false)
 		d.metricsCounts.closeChan <- struct{}{}
 	}
+	d.Stats = make(map[ckey.ContextKey]metricStat)
+	d.statsBytes = 0
+	d.limitWarned = false
+	d.tagsAccumulator = nil
 
 	d.log.Info("Disabling DogStatsD debug metrics stats.")
 }

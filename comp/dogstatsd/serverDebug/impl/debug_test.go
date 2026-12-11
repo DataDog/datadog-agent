@@ -8,7 +8,9 @@
 package serverdebugimpl
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +28,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/tagset"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
+	pkglog "github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 func fulfillDeps(t testing.TB, overrides map[string]interface{}) serverdebug.Component {
@@ -173,6 +176,133 @@ func TestDebugStats(t *testing.T) {
 	require.Equal(t, metric5.Tags, "c b")
 	require.Equal(t, hash4, hash5)
 
+}
+
+func newEnabledDebug(t *testing.T) *serverDebugImpl {
+	d := fulfillDeps(t, map[string]interface{}{"dogstatsd_logging_enabled": false}).(*serverDebugImpl)
+	d.clock = clock.NewMock()
+	d.SetMetricStatsEnabled(true)
+	t.Cleanup(func() { d.SetMetricStatsEnabled(false) })
+	return d
+}
+
+func getDebugStats(t *testing.T, d *serverDebugImpl) map[ckey.ContextKey]metricStat {
+	data, err := d.GetJSONDebugStats()
+	require.NoError(t, err)
+	var stats map[ckey.ContextKey]metricStat
+	require.NoError(t, json.Unmarshal(data, &stats))
+	return stats
+}
+
+func contextKey(sample metrics.MetricSample) ckey.ContextKey {
+	return ckey.NewKeyGenerator().Generate(sample.Name, "", tagset.NewHashingTagsAccumulatorWithTags(sample.Tags))
+}
+
+func TestDebugStatsContextLimit(t *testing.T) {
+	d := newEnabledDebug(t)
+
+	first := metrics.MetricSample{Name: "metric.0"}
+	for i := 0; i < maxStatsContexts; i++ {
+		d.StoreMetricStats(metrics.MetricSample{Name: fmt.Sprintf("metric.%d", i)})
+	}
+	extra := metrics.MetricSample{Name: "metric.extra"}
+	d.StoreMetricStats(extra)
+	d.StoreMetricStats(first)
+
+	stats := getDebugStats(t, d)
+	assert.Len(t, stats, maxStatsContexts)
+	assert.NotContains(t, stats, contextKey(extra))
+	assert.Equal(t, uint64(2), stats[contextKey(first)].Count)
+}
+
+func TestDebugStatsByteLimit(t *testing.T) {
+	d := newEnabledDebug(t)
+
+	bigName := strings.Repeat("x", 1<<20)
+	for i := 0; i < 40; i++ {
+		d.StoreMetricStats(metrics.MetricSample{Name: bigName, Tags: []string{fmt.Sprintf("i:%d", i)}})
+	}
+	small := metrics.MetricSample{Name: "small"}
+	d.StoreMetricStats(small)
+
+	stats := getDebugStats(t, d)
+	// 31 entries of ~1MiB fit in 32MiB, the 32nd does not; the small one still fits.
+	assert.Len(t, stats, 32)
+	assert.Contains(t, stats, contextKey(small))
+	assert.LessOrEqual(t, d.statsBytes, maxStatsBytes)
+
+	total := 0
+	for _, ms := range stats {
+		total += len(ms.Name) + len(ms.Tags)
+	}
+	assert.Equal(t, total, d.statsBytes)
+}
+
+func TestDebugStatsByteLimitExistingContext(t *testing.T) {
+	d := newEnabledDebug(t)
+
+	sample := metrics.MetricSample{Name: strings.Repeat("x", maxStatsBytes-1), Tags: []string{"a"}}
+	d.StoreMetricStats(sample)
+	// an empty tag does not change the context key but makes the tags text longer
+	grown := metrics.MetricSample{Name: sample.Name, Tags: []string{"a", ""}}
+	require.Equal(t, contextKey(sample), contextKey(grown))
+	d.StoreMetricStats(grown)
+
+	stats := getDebugStats(t, d)
+	require.Len(t, stats, 1)
+	ms := stats[contextKey(sample)]
+	assert.Equal(t, uint64(2), ms.Count)
+	assert.Equal(t, "a", ms.Tags)
+	assert.Equal(t, maxStatsBytes, d.statsBytes)
+}
+
+func TestDebugStatsLogUntrackedContext(t *testing.T) {
+	d := newEnabledDebug(t)
+	var buf bytes.Buffer
+	logger, err := pkglog.LoggerFromWriterWithMinLevel(&buf, pkglog.InfoLvl)
+	require.NoError(t, err)
+	d.dogstatsdDebugLogger = logger
+
+	for i := 0; i < maxStatsContexts; i++ {
+		d.StoreMetricStats(metrics.MetricSample{Name: fmt.Sprintf("metric.%d", i)})
+	}
+	buf.Reset()
+
+	d.StoreMetricStats(metrics.MetricSample{Name: "metric.extra"})
+	d.StoreMetricStats(metrics.MetricSample{Name: "metric.extra"})
+	d.StoreMetricStats(metrics.MetricSample{Name: "metric.0"})
+	logger.Flush()
+
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	require.Len(t, lines, 3)
+	for _, line := range lines[:2] {
+		assert.Contains(t, line, "Metric Name: metric.extra")
+		assert.Contains(t, line, "Not tracked: metric stats limit reached")
+		assert.NotContains(t, line, "Count:")
+	}
+	assert.Contains(t, lines[2], "Metric Name: metric.0")
+	assert.Contains(t, lines[2], "Count: 2")
+}
+
+func TestDebugStatsDisableClears(t *testing.T) {
+	d := newEnabledDebug(t)
+
+	for i := 0; i < maxStatsContexts; i++ {
+		d.StoreMetricStats(metrics.MetricSample{Name: fmt.Sprintf("metric.%d", i)})
+	}
+	require.Len(t, getDebugStats(t, d), maxStatsContexts)
+
+	d.SetMetricStatsEnabled(false)
+	assert.Empty(t, getDebugStats(t, d))
+	assert.Zero(t, d.statsBytes)
+	assert.Nil(t, d.tagsAccumulator)
+
+	d.SetMetricStatsEnabled(true)
+	extra := metrics.MetricSample{Name: "metric.extra"}
+	d.StoreMetricStats(extra)
+	stats := getDebugStats(t, d)
+	assert.Len(t, stats, 1)
+	assert.Contains(t, stats, contextKey(extra))
 }
 
 func TestFormatDebugStats(t *testing.T) {

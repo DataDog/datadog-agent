@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    DogStatsD metric stats (``dogstatsd_metrics_stats_enable``) in the Agent,
+    the standalone DogStatsD and serverless-init now keep at most 100,000
+    contexts and 32 MiB of metric names and tags. Contexts first seen after
+    the limit is reached are not listed by ``dogstatsd-stats``. Disabling
+    metric stats now releases the collected stats.
