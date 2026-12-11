@@ -38,6 +38,15 @@ func NewNodeBase() NodeBase {
 	return NodeBase{}
 }
 
+// refreshImageTag records that the node was seen for the image tag at timestamp, and charges stats with the
+// size of the seen element it may add. A nil stats skips the accounting.
+func (b *NodeBase) refreshImageTag(imageTagID uint64, timestamp time.Time, stats *Stats) {
+	delta := b.AppendImageTagID(imageTagID, timestamp)
+	if stats != nil {
+		stats.SizeBytes += delta
+	}
+}
+
 // AppendImageTagID adds a new entry in the slice or updates the LastSeen for the given imageTagID,
 // returning the change in seenBytes(b). ID 0 is the null sentinel and is a no-op.
 func (b *NodeBase) AppendImageTagID(imageTagID uint64, timestamp time.Time) int64 {

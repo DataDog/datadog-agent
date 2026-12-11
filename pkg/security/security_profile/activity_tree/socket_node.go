@@ -189,11 +189,8 @@ func (sn *SocketNode) InsertBindEvent(evt *model.BindEvent, event *model.Event, 
 		if evt.Addr.Port == n.Port && evtIP == n.IP && evt.Protocol == n.Protocol {
 			if !dryRun {
 				n.MatchedRules = model.AppendMatchedRule(n.MatchedRules, rules)
+				n.refreshImageTag(imageTagID, event.ResolveEventTime(), stats)
 			}
-			if imageTagID == 0 || n.HasImageTag(imageTagID) {
-				return false, &n.NodeBase
-			}
-			stats.SizeBytes += n.AppendImageTagID(imageTagID, event.ResolveEventTime())
 			return false, &n.NodeBase
 		}
 	}
@@ -234,11 +231,8 @@ func (sn *SocketNode) InsertConnectEvent(evt *model.ConnectEvent, event *model.E
 		if evt.Addr.Port == n.Port && evtIP == n.IP && evt.Protocol == n.Protocol {
 			if !dryRun {
 				n.MatchedRules = model.AppendMatchedRule(n.MatchedRules, rules)
+				n.refreshImageTag(imageTagID, event.ResolveEventTime(), stats)
 			}
-			if imageTagID == 0 || n.HasImageTag(imageTagID) {
-				return false, &n.NodeBase
-			}
-			stats.SizeBytes += n.AppendImageTagID(imageTagID, event.ResolveEventTime())
 			return false, &n.NodeBase
 		}
 	}
