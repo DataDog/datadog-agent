@@ -314,9 +314,9 @@ type testRemoteAgentServer struct {
 	remoteagent.RegistrationData
 
 	// Mock values
-	statusMain   map[string]string
-	statusNamed  map[string]map[string]string
-	flareFiles   map[string][]byte
+	statusMain  map[string]string
+	statusNamed map[string]map[string]string
+	flareFiles  map[string][]byte
 	// telemetryBlock, when set, holds GetTelemetry until it is closed. Set it with withTelemetryBlock.
 	telemetryBlock chan struct{}
 	// flareBlockOnCtx, when set, holds GetFlareFiles until its context is done,
