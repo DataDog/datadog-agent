@@ -36,7 +36,7 @@ func servePing(ctx context.Context, t *testing.T, fake func(context.Context, *pi
 }
 
 func TestPingReturnsQuietlyWhenTheClientIsGone(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	var pingCtx context.Context
 	rec := servePing(ctx, t, func(ctx context.Context, _ *pingcheck.Config, _ string) (*pingcheck.Result, error) {
 		pingCtx = ctx
@@ -51,7 +51,7 @@ func TestPingReturnsQuietlyWhenTheClientIsGone(t *testing.T) {
 }
 
 func TestPingStillReportsAFailureWhenTheClientIsGone(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	rec := servePing(ctx, t, func(context.Context, *pingcheck.Config, string) (*pingcheck.Result, error) {
 		cancel()
 		return nil, errors.New("socket: operation not permitted")

@@ -15,7 +15,7 @@ import (
 )
 
 func TestRunPingStopsAnInFlightPing(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	time.AfterFunc(100*time.Millisecond, cancel)
 
 	start := time.Now()
