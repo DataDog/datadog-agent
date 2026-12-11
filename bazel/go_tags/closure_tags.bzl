@@ -1684,6 +1684,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/pkg/security/resolvers/envvars": ["bpf", "clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/security/resolvers/file": None,
     "github.com/DataDog/datadog-agent/pkg/security/resolvers/hash": None,
+    "github.com/DataDog/datadog-agent/pkg/security/resolvers/inuse": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "pcap", "requirefips", "seclmax", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/security/resolvers/mount": None,
     "github.com/DataDog/datadog-agent/pkg/security/resolvers/netns": ["bpf", "clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "pcap", "requirefips", "seclmax", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/security/resolvers/path": None,
