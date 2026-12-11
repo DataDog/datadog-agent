@@ -58,8 +58,6 @@ func NewResourceCollector(resource registry.Resource, version string, d registry
 // and the collectors that do not watch a resource: the cluster and terminated pods. API discovery selects custom
 // resources.
 func NewResourceCollectorVersions(d registry.Dependencies) []collectors.CollectorVersions {
-	// The cluster collector shares the node informer. It comes first so that the bundle does not attach the deleted
-	// resource handler of the node collector to that informer, and deleted nodes are not sent.
 	resources := registry.Resources()
 	versions := make([]collectors.CollectorVersions, 0, len(resources)+2)
 	versions = append(versions, NewClusterCollectorVersions())
