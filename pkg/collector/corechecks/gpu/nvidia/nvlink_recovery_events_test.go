@@ -56,13 +56,14 @@ func TestNVLinkRecoveryTrackerFailedRecovery(t *testing.T) {
 	tracker.observe(map[int]*nvlinkRecoveryCounters{1: counters(5, 0), 2: counters(5, 0)}, now)
 
 	got := requireRecoveryEvents(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: counters(6, 1), 2: counters(5, 0)}, now.Add(time.Second)))
-	require.Len(t, got, 1, "only the link with new recoveries gets an event")
+	require.Len(t, got, 2, "only the link with new recoveries gets events")
 	e := got[0]
 	require.Equal(t, event.AlertTypeError, e.event.AlertType)
 	require.Equal(t, "GPU-1", e.event.AggregationKey)
 	require.Equal(t, []string{"nvlink_port:1", "recovery_outcome:failed"}, e.tags)
-	require.Contains(t, e.event.Text, "1 failed, 1 recovered")
+	require.Contains(t, e.event.Text, "(1 failed since")
 	require.Equal(t, now.Add(time.Second), e.occurredAt)
+	require.Contains(t, got[1].tags, "recovery_outcome:succeeded", "the recovery that worked is reported too")
 }
 
 func TestNVLinkRecoveryTrackerSuccessfulRecoveries(t *testing.T) {
@@ -87,8 +88,11 @@ func TestNVLinkRecoveryTrackerFailuresAndSuccessesInOneCollection(t *testing.T) 
 	tracker.observe(map[int]*nvlinkRecoveryCounters{1: counters(0, 0)}, now)
 
 	got := requireRecoveryEvents(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: counters(2, 1)}, now.Add(time.Second)))
-	require.Len(t, got, 1, "the failure event also reports the recoveries that worked")
-	require.Contains(t, got[0].event.Text, "1 failed, 2 recovered")
+	require.Len(t, got, 2, "a failure and the successes in the same poll are both reported")
+	require.Contains(t, got[0].tags, "recovery_outcome:failed")
+	require.Contains(t, got[0].event.Text, "(1 failed since")
+	require.Contains(t, got[1].tags, "recovery_outcome:succeeded")
+	require.Contains(t, got[1].event.Text, "(2 since")
 }
 
 func TestNVLinkRecoveryTrackerRecoveryInProgress(t *testing.T) {

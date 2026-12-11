@@ -93,8 +93,9 @@ func (t *nvlinkRecoveryTracker) observe(counters map[int]*nvlinkRecoveryCounters
 		total := state.total.delta(current.total)
 
 		if failed > 0 {
-			events = append(events, nvlinkRecoveryFailedEvent(t.deviceUUID, port, failed, successful, now))
-		} else if successful > 0 {
+			events = append(events, nvlinkRecoveryFailedEvent(t.deviceUUID, port, failed, now))
+		}
+		if successful > 0 {
 			events = append(events, nvlinkRecoverySucceededEvent(t.deviceUUID, port, successful, now))
 		}
 
@@ -108,12 +109,8 @@ func (t *nvlinkRecoveryTracker) observe(counters map[int]*nvlinkRecoveryCounters
 	return events
 }
 
-func nvlinkRecoveryFailedEvent(deviceUUID string, port int, failed, successful uint64, now time.Time) Sample {
-	text := fmt.Sprintf("NVLink port %d on GPU %s went into recovery and the link was declared down (%d failed", port, deviceUUID, failed)
-	if successful > 0 {
-		text += fmt.Sprintf(", %d recovered", successful)
-	}
-	text += " since the previous poll). Check the link state for whether it is still down."
+func nvlinkRecoveryFailedEvent(deviceUUID string, port int, failed uint64, now time.Time) Sample {
+	text := fmt.Sprintf("NVLink port %d on GPU %s went into recovery and the link was declared down (%d failed since the previous poll). Check the link state for whether it is still down.", port, deviceUUID, failed)
 
 	return NewEvent(event.Event{
 		Title:          "GPU NVLink port recovery failed",
