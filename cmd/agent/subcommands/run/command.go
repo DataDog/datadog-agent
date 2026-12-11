@@ -230,6 +230,19 @@ type cliParams struct {
 
 // Commands returns a slice of subcommands for the 'agent' command.
 func Commands(globalParams *command.GlobalParams) []*cobra.Command {
+	return commands(globalParams)
+}
+
+// CommandsWith returns Commands for an Agent that also runs extraOptions. The
+// core Agent uses it for components that other binaries sharing these
+// subcommands, such as the IoT Agent, don't include.
+func CommandsWith(extraOptions ...fx.Option) command.SubcommandFactory {
+	return func(globalParams *command.GlobalParams) []*cobra.Command {
+		return commands(globalParams, extraOptions...)
+	}
+}
+
+func commands(globalParams *command.GlobalParams, extraOptions ...fx.Option) []*cobra.Command {
 	cliParams := &cliParams{
 		GlobalParams: globalParams,
 	}
@@ -254,6 +267,7 @@ func Commands(globalParams *command.GlobalParams) []*cobra.Command {
 			fxinstrumentation.Module(),
 			getSharedFxOption(),
 			getPlatformModules(),
+			fx.Options(extraOptions...),
 		)
 	}
 

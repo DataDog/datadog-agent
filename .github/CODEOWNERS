@@ -482,6 +482,7 @@
 /deps/openscap/                                          @DataDog/agent-build @DataDog/agent-cspm @DataDog/agent-security
 /omnibus/config/software/datadog-agent-integrations-*.rb @DataDog/agent-integrations
 /deps/agent_integrations/                                @DataDog/agent-build @DataDog/agent-integrations
+/deps/libdd_rc/                                          @DataDog/agent-build @DataDog/remote-config
 
 /packages/                                               @DataDog/agent-build
 /packages/debian/                                        @DataDog/agent-build @DataDog/fleet

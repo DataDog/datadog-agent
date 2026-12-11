@@ -27,6 +27,9 @@ crate.annotation(
     crate = "winapi",
 )
 crate.annotation(
+    # On Windows, use AWS-LC's prebuilt assembly objects instead of requiring
+    # NASM; other platforms ignore this.
+    build_script_env = {"AWS_LC_SYS_PREBUILT_NASM": "1"},
     crate = "aws-lc-sys",
     gen_build_script = "on",  # silence rules_rs' well-known annotation warning
 )

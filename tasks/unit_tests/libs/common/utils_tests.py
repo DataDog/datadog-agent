@@ -251,6 +251,35 @@ class TestGetVersionLdflags(unittest.TestCase):
 
 class TestGetBuildFlags(unittest.TestCase):
     @mock.patch("tasks.libs.common.utils.get_version_ldflags", return_value="")
+    @mock.patch("tasks.libs.common.utils.get_rc_x509_build_path", return_value="/src/agent/dev/rc-x509")
+    def test_rc_x509_uses_the_build_directory_not_the_embedded_path(self, _build_path, _get_version_ldflags):
+        _, _, env = get_build_flags(
+            mock.Mock(), embedded_path="/opt/agent/embedded", include_rc_x509=True, target_platform="linux"
+        )
+
+        self.assertIn("-I/src/agent/dev/rc-x509/include", env["CGO_CFLAGS"].replace("\\", "/"))
+        self.assertIn("-L/src/agent/dev/rc-x509/lib", env["CGO_LDFLAGS"].replace("\\", "/"))
+        self.assertNotIn("/opt/agent/embedded/include", env["CGO_CFLAGS"].replace("\\", "/"))
+        self.assertNotIn("-static", env["CGO_LDFLAGS"])
+
+    @mock.patch("tasks.libs.common.utils.get_version_ldflags", return_value="")
+    @mock.patch("tasks.libs.common.utils.get_rc_x509_build_path", return_value="/src/agent/dev/rc-x509")
+    def test_rc_x509_links_the_mingw_runtime_statically_on_windows(self, _build_path, _get_version_ldflags):
+        _, _, env = get_build_flags(
+            mock.Mock(), embedded_path="/opt/agent/embedded", include_rc_x509=True, target_platform="win32"
+        )
+
+        self.assertIn("-L/src/agent/dev/rc-x509/lib -static", env["CGO_LDFLAGS"].replace("\\", "/"))
+
+    @mock.patch("tasks.libs.common.utils.get_version_ldflags", return_value="")
+    @mock.patch("tasks.libs.common.utils.get_rc_x509_build_path", return_value="/src/agent/dev/rc-x509")
+    def test_rc_x509_flags_are_not_added_by_default(self, _build_path, _get_version_ldflags):
+        _, _, env = get_build_flags(mock.Mock(), embedded_path="/opt/agent/embedded", target_platform="linux")
+
+        self.assertNotIn("rc-x509", env["CGO_CFLAGS"])
+        self.assertNotIn("rc-x509", env.get("CGO_LDFLAGS", ""))
+
+    @mock.patch("tasks.libs.common.utils.get_version_ldflags", return_value="")
     @mock.patch("tasks.libs.common.utils.get_rtloader_paths", return_value=(["/dev/embedded/lib"], "", ""))
     def test_infers_python_home_from_bazel_rtloader_path(self, _get_rtloader_paths, _get_version_ldflags):
         ldflags, _, _ = get_build_flags(mock.Mock(), embedded_path="/dev", include_python=True)

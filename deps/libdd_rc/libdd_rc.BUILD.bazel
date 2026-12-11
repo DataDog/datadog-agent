@@ -1,0 +1,130 @@
+load("@//compliance/rules:purl.bzl", "purl_for_generic")
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_license//rules:license.bzl", "license")
+load("@rules_pkg//pkg:install.bzl", "pkg_install")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_files")
+load("@rules_rust//rust:defs.bzl", "rust_static_library")
+
+package(
+    default_package_metadata = [
+        ":aws_lc_package_metadata",
+        ":libdd_rc_package_metadata",
+    ],
+)
+
+exports_files(["LICENSE"])
+
+package_metadata(
+    name = "libdd_rc_package_metadata",
+    attributes = [":libdd_rc_license"],
+    purl = purl_for_generic(
+        download_url = "https://github.com/DataDog/libdd-rc/archive/{version}.tar.gz",
+        package = "libdd-rc",
+        version = "6eda38d2b2ff8a166a8f5519dac81ae856286dcd",
+    ),
+)
+
+license(
+    name = "libdd_rc_license",
+    license_kinds = ["@rules_license//licenses/spdx:Apache-2.0"],
+    license_text = "LICENSE",
+)
+
+# aws-lc-sys builds AWS-LC, which is linked into librc_x509_ffi.a. Cargo's
+# generated BUILD file does not carry package_metadata, so attach its upstream
+# license to the libdd-rc wrapper targets that introduce it into the Agent.
+package_metadata(
+    name = "aws_lc_package_metadata",
+    attributes = [":aws_lc_license"],
+    purl = purl_for_generic(
+        download_url = "https://crates.io/api/v1/crates/aws-lc-sys/{version}/download",
+        package = "aws-lc-sys",
+        version = "0.46.0",
+    ),
+)
+
+license(
+    name = "aws_lc_license",
+    license_kinds = [
+        "@rules_license//licenses/spdx:Apache-2.0",
+        "@rules_license//licenses/spdx:ISC",
+        "@rules_license//licenses/spdx:OpenSSL",
+    ],
+    license_text = "@libdd_rc_aws_lc_license//file",
+)
+
+rust_static_library(
+    name = "rc_x509_ffi",
+    srcs = [
+        "lib/rc-x509-ffi/src/connection.rs",
+        "lib/rc-x509-ffi/src/ctx.rs",
+        "lib/rc-x509-ffi/src/io_handle.rs",
+        "lib/rc-x509-ffi/src/lib.rs",
+        "lib/rc-x509-ffi/src/log_sink.rs",
+    ],
+    compile_data = ["lib/rc-x509-ffi/README.md"],
+    crate_name = "rc_x509_ffi",
+    crate_root = "lib/rc-x509-ffi/src/lib.rs",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@crates//:futures",
+        "@crates//:rc-x509-client",
+        "@crates//:rc-x509-proto",
+        "@crates//:tokio",
+        "@crates//:tokio-stream",
+        "@crates//:tokio-util",
+        "@crates//:tracing",
+        "@crates//:tracing-subscriber",
+    ],
+)
+
+# The header and static library that `dda inv agent.build` installs into the
+# Agent's embedded directory for the Go build, built for the host.
+pkg_files(
+    name = "rc_x509_ffi_header_file",
+    srcs = ["include/libdd_rc.h"],
+    prefix = "include",
+    strip_prefix = "include",
+)
+
+# Only the header, for tasks that type-check the Go client with cgo but don't
+# link it (`dda inv linter.go`).
+pkg_install(
+    name = "install_rc_x509_ffi_header",
+    srcs = [":rc_x509_ffi_header_file"],
+    visibility = ["//visibility:public"],
+)
+
+pkg_files(
+    name = "rc_x509_ffi_library_file",
+    # AWS-LC is built into librc_x509_ffi.a.
+    srcs = [":rc_x509_ffi"],
+    prefix = "lib",
+)
+
+pkg_install(
+    name = "install_rc_x509_ffi_build_files",
+    srcs = [
+        ":rc_x509_ffi_header_file",
+        ":rc_x509_ffi_library_file",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+cc_library(
+    name = "rc_x509_ffi_cc",
+    hdrs = ["include/libdd_rc.h"],
+    includes = ["include"],
+    # On Windows the Rust library needs MinGW's libgcc unwinder and winpthread,
+    # which would otherwise link as DLLs the Agent doesn't ship. Link
+    # statically, as rtloader does; keep the -static in
+    # tasks/libs/common/utils.py's get_build_flags in sync.
+    linkopts = select({
+        "@platforms//os:windows": ["-static"],
+        "//conditions:default": [],
+    }),
+    visibility = ["//visibility:public"],
+    deps = [":rc_x509_ffi"],
+)

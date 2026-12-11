@@ -1,0 +1,26 @@
+[package]
+name = "libdd-rc-agent-deps"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+rust-version.workspace = true
+
+[lib]
+path = "lib.rs"
+
+# Direct dependencies of rc-x509-ffi, which Bazel builds from the libdd-rc source
+# archive (deps/libdd_rc/libdd_rc.BUILD.bazel) with rc-crypto's non-FIPS AWS-LC
+# backend. The x509 client is not built into FIPS-flavor Agents yet.
+[dependencies]
+# Not used directly: inheriting it applies the workspace's minimum (aws-lc-sys
+# 0.46), which rc-crypto's AWS-LC backend needs.
+aws-lc-rs.workspace = true
+futures.workspace = true
+rc-x509-client.workspace = true
+rc-x509-proto.workspace = true
+tokio = { workspace = true, features = ["macros", "parking_lot", "rt", "sync", "time"] }
+tokio-stream.workspace = true
+tokio-util.workspace = true
+tracing = { workspace = true, features = ["valuable"] }
+tracing-subscriber = { workspace = true, features = ["fmt", "env-filter"] }

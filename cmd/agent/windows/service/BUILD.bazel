@@ -9,6 +9,7 @@ go_library(
         "@rules_go//go/platform:windows": [
             "//cmd/agent/common",
             "//cmd/agent/subcommands/run",
+            "//comp/remote-config/rcx509client/fx",
             "//pkg/util/winutil/servicemain",
         ],
         "//conditions:default": [],

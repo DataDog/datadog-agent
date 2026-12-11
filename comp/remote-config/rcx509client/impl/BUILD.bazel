@@ -1,0 +1,48 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "impl",
+    srcs = [
+        "debug_ping.go",
+        "rcx509client.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/comp/remote-config/rcx509client/impl",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//comp/core/config",
+        "//comp/core/log/def",
+        "//comp/def",
+        "//comp/remote-config/rcservice/def",
+        "//comp/remote-config/rcx509client/def",
+        "//pkg/config/remote/api",
+        "//pkg/config/utils",
+        "//pkg/proto/pbgo/core",
+        "//pkg/util/flavor",
+        "//pkg/util/option",
+        "//pkg/version",
+        "@com_github_datadog_libdd_rc_ffi_hosts_go//rcproto/magic_tunnel/remote_config",
+        "@org_golang_google_protobuf//proto",
+        "@org_golang_google_protobuf//types/known/timestamppb",
+    ],
+)
+
+dd_agent_go_test(
+    name = "impl_test",
+    srcs = ["rcx509client_test.go"],
+    embed = [":impl"],
+    deps = [
+        "//comp/core/config",
+        "//comp/core/log/mock",
+        "//comp/def",
+        "//comp/remote-config/rcservice/def",
+        "//comp/remote-config/rcx509client/def",
+        "//pkg/proto/pbgo/core",
+        "//pkg/util/flavor",
+        "//pkg/util/option",
+        "//pkg/version",
+        "@com_github_datadog_libdd_rc_ffi_hosts_go//rcproto/magic_tunnel/remote_config",
+        "@com_github_stretchr_testify//require",
+        "@org_golang_google_protobuf//proto",
+    ],
+)

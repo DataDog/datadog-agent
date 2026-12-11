@@ -884,6 +884,8 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/comp/remote-config/rcstatus/impl": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/comp/remote-config/rctelemetryreporter/fx": ["functionaltests", "serverless", "test"],
     "github.com/DataDog/datadog-agent/comp/remote-config/rctelemetryreporter/impl": ["functionaltests", "serverless", "test"],
+    "github.com/DataDog/datadog-agent/comp/remote-config/rcx509client/fx": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "requirefips", "serverless", "test"],
+    "github.com/DataDog/datadog-agent/comp/remote-config/rcx509client/impl": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/comp/serializer/logscompression/fx": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test", "zlib"],
     "github.com/DataDog/datadog-agent/comp/serializer/logscompression/fx-mock": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test", "zlib"],
     "github.com/DataDog/datadog-agent/comp/serializer/logscompression/impl": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test", "zlib"],

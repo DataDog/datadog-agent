@@ -11,6 +11,7 @@ members = [
     "pkg/privateactionrunner/par-control",
     "pkg/procmgr/rust",
     "pkg/procmgr/rust/client",
+    "deps/libdd_rc",
 ]
 
 [workspace.package]
@@ -20,7 +21,9 @@ rust-version = "1.94"
 
 [workspace.dependencies]
 anyhow = "1.0.98"
-aws-lc-rs = { version = ">=1, <1.20", default-features = false, features = ["non-fips"] }
+# At least 1.18.2 (aws-lc-sys 0.46), which libdd-rc's x509 client needs; deps/libdd_rc
+# inherits it to apply the minimum.
+aws-lc-rs = { version = ">=1.18.2, <1.20", default-features = false, features = ["non-fips"] }
 base64 = "0.23"
 cap-std = "4.0"
 # Keep only the `dd-sds` feature and disable default features so we pull in just
@@ -69,15 +72,25 @@ serde_yaml = "0.9"
 datadog-agent-commons = { git = "https://github.com/DataDog/saluki", tag = "1.9.2" }
 dd-agent-log = { path = "comp/core/log/rust" }
 dd-procmgr-client = { path = "pkg/procmgr/rust/client" }
+futures = "0.3.32"
+# libdd-rc's x509 client crates (deps/libdd_rc), pinned exactly to the versions
+# released from LIBDD_RC_COMMIT in deps/libdd_rc/libdd_rc.MODULE.bazel
+# (v0.2.0-2026-12-09.6eda38d): rc-x509-ffi is built from that commit's source
+# archive against them, so they must match it.
+rc-x509-client = { version = "=0.6.0", default-features = false, features = ["non-fips"] }
+rc-x509-proto = "=0.6.0"
 time = { version = "0.3", features = ["formatting", "macros"] }
 thiserror = "2.0.12"
 tokio = "1"
 tokio-stream = "0.1"
+tokio-util = "0.7.18"
 tonic = "0.14"
 tonic-build = "0.14"
 tonic-prost = "0.14"
 tonic-prost-build = "0.14"
 tonic-reflection = "0.14"
+tracing = "0.1.44"
+tracing-subscriber = "0.3.23"
 # default-features off: avoid rustls/ring/webpki (ISC + CDLA) for cargo-deny; HTTP-only client.
 ureq = { version = "3.0", default-features = false, features = ["json"] }
 uzers = "0.12"
