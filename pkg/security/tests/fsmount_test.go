@@ -62,7 +62,7 @@ func TestFsmount(t *testing.T) {
 
 	t.Run("fsmount-tmpfs", func(t *testing.T) {
 
-		err = test.GetProbeEvent(func() error {
+		err = test.GetProbeEvent(t.Context(), func() error {
 			fsfd, err := unix.Fsopen("tmpfs", 0)
 			if err != nil {
 				t.Skip("This kernel doesn't have the new mount api")

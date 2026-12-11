@@ -47,12 +47,12 @@ func TestEndpointsChecksNodeNameRetried(t *testing.T) {
 	dca := &fakeEndpointsDCAClient{}
 	c.dcaClient = dca
 
-	_, err = c.Collect(context.Background())
+	_, err = c.Collect(t.Context())
 	assert.Error(t, err)
 	assert.Empty(t, dca.nodeNames)
 
 	cfg.SetInTest("bosh_id", "node-1")
-	configs, err := c.Collect(context.Background())
+	configs, err := c.Collect(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, []string{"node-1"}, dca.nodeNames)
 	assert.Len(t, configs, 1)

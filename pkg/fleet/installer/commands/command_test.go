@@ -6,7 +6,6 @@
 package commands
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -73,7 +72,7 @@ func TestState(t *testing.T) {
 	}
 	installer := exec.NewInstallerExec(env, installerBinary)
 
-	res, err := installer.State(context.TODO(), "datadog-agent")
+	res, err := installer.State(t.Context(), "datadog-agent")
 	assert.NoError(t, err)
 
 	expected := repository.State{
@@ -92,7 +91,7 @@ func TestConfigState(t *testing.T) {
 	}
 	installer := exec.NewInstallerExec(env, installerBinary)
 
-	res, err := installer.ConfigState(context.TODO(), "datadog-agent")
+	res, err := installer.ConfigState(t.Context(), "datadog-agent")
 	assert.NoError(t, err)
 
 	expected := repository.State{
@@ -111,7 +110,7 @@ func TestConfigAndPackageStates(t *testing.T) {
 	}
 	installer := exec.NewInstallerExec(env, installerBinary)
 
-	res, err := installer.ConfigAndPackageStates(context.TODO())
+	res, err := installer.ConfigAndPackageStates(t.Context())
 	assert.NoError(t, err)
 
 	expected := &repository.PackageStates{

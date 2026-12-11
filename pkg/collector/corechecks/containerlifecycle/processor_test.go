@@ -25,7 +25,7 @@ import (
 )
 
 func TestProcessQueues(t *testing.T) {
-	hname, _ := hostname.Get(context.TODO())
+	hname, _ := hostname.Get(t.Context())
 
 	tests := []struct {
 		name            string
@@ -84,7 +84,7 @@ func TestProcessQueues(t *testing.T) {
 			sender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return()
 			p.sender = sender
 
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(t.Context())
 			cancel() // To force the flush in p.processQueues
 
 			p.processQueues(ctx, 500*time.Millisecond)
@@ -148,7 +148,7 @@ func TestProcessContainer(t *testing.T) {
 		},
 	}, workloadmeta.SourceRuntime)
 
-	hostName, _ := hostname.Get(context.TODO())
+	hostName, _ := hostname.Get(t.Context())
 
 	assert.Len(t, p.containersQueue.data, 2)
 	assert.EqualValues(t, []*model.EventsPayload{
@@ -206,7 +206,7 @@ func TestFlushTags(t *testing.T) {
 	fakeTagger.SetTags(taggertypes.NewEntityID(taggertypes.ContainerID, "cont1"), "kubelet", []string{"kube_namespace:default"}, nil, []string{"kube_deployment:ben"}, nil)
 	fakeTagger.SetTags(taggertypes.NewEntityID(taggertypes.KubernetesPodUID, "pod1"), "kubelet", []string{"kube_namespace:default"}, nil, nil, nil)
 
-	hostName, _ := hostname.Get(context.TODO())
+	hostName, _ := hostname.Get(t.Context())
 
 	tests := []struct {
 		name         string

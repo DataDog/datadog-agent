@@ -389,9 +389,9 @@ func TestRoutingBarrierMetadataCopiesPreserveValues(t *testing.T) {
 	var original MessageMetadata
 	require.Nil(t, original.RoutingBarrier())
 	require.Nil(t, original.RoutingBarrierContext())
-	firstCtx, cancelFirst := context.WithCancel(context.Background())
+	firstCtx, cancelFirst := context.WithCancel(t.Context())
 	defer cancelFirst()
-	secondCtx, cancelSecond := context.WithCancel(context.Background())
+	secondCtx, cancelSecond := context.WithCancel(t.Context())
 	defer cancelSecond()
 	firstDone, secondDone := make(chan struct{}), make(chan struct{})
 	// Both setters must preserve the other value, regardless of setter order.

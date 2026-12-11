@@ -10,6 +10,7 @@ package hostimpl
 import (
 	"context"
 	"encoding/json"
+
 	"github.com/DataDog/datadog-agent/pkg/serializer/marshaler"
 
 	"github.com/DataDog/datadog-agent/comp/metadata/host/impl/utils"

@@ -34,7 +34,7 @@ func NewGoTLSClient(t *testing.T, serverAddr string, numRequests int, enableHTTP
 	// We're using the `flag` library, which requires the flags to be right after the binary name, and before positional arguments.
 	args = append(args, serverAddr, strconv.Itoa(numRequests))
 
-	timedCtx, cancel := context.WithTimeout(context.Background(), time.Second*60)
+	timedCtx, cancel := context.WithTimeout(t.Context(), time.Second*60)
 	commandLine := strings.Join(args, " ")
 	c, clientInput, err := nettestutil.StartCommandCtx(timedCtx, commandLine)
 

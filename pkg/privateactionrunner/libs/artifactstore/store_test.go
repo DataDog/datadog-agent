@@ -51,10 +51,10 @@ func TestAcquireCachesPopulatedArtifact(t *testing.T) {
 	}
 	validate := validateTestArtifact("valid")
 
-	first, err := store.Acquire(context.Background(), testKey, populate, validate)
+	first, err := store.Acquire(t.Context(), testKey, populate, validate)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, first.Release()) }()
-	second, err := store.Acquire(context.Background(), testKey, populate, validate)
+	second, err := store.Acquire(t.Context(), testKey, populate, validate)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, second.Release()) }()
 
@@ -72,13 +72,13 @@ func TestAcquireRepairsInvalidArtifact(t *testing.T) {
 		return os.WriteFile(filepath.Join(directory, "artifact"), []byte("valid"), 0o600)
 	}
 
-	lease, err := store.Acquire(context.Background(), testKey, populate, validateTestArtifact("valid"))
+	lease, err := store.Acquire(t.Context(), testKey, populate, validateTestArtifact("valid"))
 	require.NoError(t, err)
 	artifactDir := lease.Directory
 	require.NoError(t, lease.Release())
 	require.NoError(t, os.WriteFile(filepath.Join(artifactDir, "artifact"), []byte("corrupt"), 0o600))
 
-	repaired, err := store.Acquire(context.Background(), testKey, populate, validateTestArtifact("valid"))
+	repaired, err := store.Acquire(t.Context(), testKey, populate, validateTestArtifact("valid"))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, repaired.Release()) }()
 	assert.Equal(t, artifactDir, repaired.Directory)
@@ -114,7 +114,7 @@ func TestAcquireSerializesConcurrentPopulation(t *testing.T) {
 		go func() {
 			defer callersDone.Done()
 			callersStarted.Done()
-			lease, err := stores[index%len(stores)].Acquire(context.Background(), testKey, populate, validateTestArtifact("valid"))
+			lease, err := stores[index%len(stores)].Acquire(t.Context(), testKey, populate, validateTestArtifact("valid"))
 			if lease != nil {
 				err = errors.Join(err, lease.Release())
 			}
@@ -138,7 +138,7 @@ func TestAcquireCleansFailedPopulation(t *testing.T) {
 
 	expectedErr := errors.New("fetch failed")
 	_, err = store.Acquire(
-		context.Background(),
+		t.Context(),
 		testKey,
 		func(_ context.Context, directory string) error {
 			if err := os.WriteFile(filepath.Join(directory, "partial"), nil, 0o600); err != nil {
@@ -162,7 +162,7 @@ func TestAcquireRejectsUnsafeKey(t *testing.T) {
 		{Namespace: "sha256", ID: "", Variant: "variant"},
 		{Namespace: "sha256", ID: "id", Variant: "nested/variant"},
 	} {
-		_, err := store.Acquire(context.Background(), key, func(context.Context, string) error { return nil }, func(context.Context, string) error { return nil })
+		_, err := store.Acquire(t.Context(), key, func(context.Context, string) error { return nil }, func(context.Context, string) error { return nil })
 		require.ErrorContains(t, err, "single, non-empty path component")
 	}
 }

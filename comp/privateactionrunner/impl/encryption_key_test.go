@@ -101,7 +101,7 @@ func TestRegisterEncryptionKeyOnceWithWIF(t *testing.T) {
 	}}
 	runner, cfg, key := newRegistrationRunner(t, srv, "test-org", auth)
 
-	require.NoError(t, runner.registerEncryptionKeyOnce(context.Background(), cfg, key))
+	require.NoError(t, runner.registerEncryptionKeyOnce(t.Context(), cfg, key))
 
 	assert.Equal(t, []string{"/api/unstable/on-prem-management-service/runner/encryption-key"}, paths())
 	assert.Equal(t, []string{"par_enrollment"}, request.Grants)
@@ -117,7 +117,7 @@ func TestRegisterEncryptionKeyWithoutWIFDoesNothing(t *testing.T) {
 	runner, cfg, key := newRegistrationRunner(t, srv, "", auth)
 	cfg.EncryptionKeyring = runnerkey.NewKeyring(key, nil)
 
-	runner.registerEncryptionKey(context.Background(), cfg)
+	runner.registerEncryptionKey(t.Context(), cfg)
 
 	assert.Empty(t, paths(), "Datadog accepts the key only with a WIF workload token")
 }
@@ -129,7 +129,7 @@ func TestRegisterEncryptionKeyOnceTokenErrorIsRetried(t *testing.T) {
 	}}
 	runner, cfg, key := newRegistrationRunner(t, srv, "test-org", auth)
 
-	err := runner.registerEncryptionKeyOnce(context.Background(), cfg, key)
+	err := runner.registerEncryptionKeyOnce(t.Context(), cfg, key)
 	require.ErrorContains(t, err, "token service unavailable")
 	assert.False(t, errors.Is(stopRetryingRegistration(err), backoff.ErrPermanent))
 	assert.Empty(t, paths(), "nothing is registered without the token")

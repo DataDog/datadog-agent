@@ -239,7 +239,7 @@ func newDispatchingEnv(t *testing.T, configs []integration.Config) *dispatchingE
 	env.handler = handler
 	env.serveClusterAgentAPI()
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	handlerDone := make(chan struct{})
 	go func() {
 		defer close(handlerDone)

@@ -72,7 +72,7 @@ func TestDetectCloudProviderShortCircuitsNetworkCallsWhenDMIMatches(t *testing.T
 	}
 	cloudProviderDetectorResolutionOrder = []string{"network-detector"}
 
-	name, _ := DetectCloudProvider(context.TODO(), false)
+	name, _ := DetectCloudProvider(t.Context(), false)
 	assert.Equal(t, gce.CloudProviderName, name)
 	assert.False(t, networkCallbackCalled, "network callback should not be called when DMI already detected the cloud provider")
 }
@@ -98,7 +98,7 @@ func TestDetectCloudProviderFallsBackToNetworkWhenDMIInconclusive(t *testing.T) 
 	}
 	cloudProviderDetectorResolutionOrder = []string{"network-detector"}
 
-	name, _ := DetectCloudProvider(context.TODO(), false)
+	name, _ := DetectCloudProvider(t.Context(), false)
 	assert.Equal(t, "network-detector", name)
 }
 
@@ -137,7 +137,7 @@ func TestCloudProviderAliases(t *testing.T) {
 		},
 	}
 
-	aliases, cloudprovider := GetHostAliases(context.TODO())
+	aliases, cloudprovider := GetHostAliases(t.Context())
 	assert.True(t, detector1Called, "host alias callback for 'detector1' was not called")
 	assert.True(t, detector2Called, "host alias callback for 'detector2' was not called")
 	assert.True(t, detector3Called, "host alias callback for 'detector3' was not called")
@@ -191,7 +191,7 @@ func TestCloudProviderAliasesSkipsKubeletDependentDetectorsOnCLCRunner(t *testin
 		},
 	}
 
-	aliases, cloudprovider := GetHostAliases(context.TODO())
+	aliases, cloudprovider := GetHostAliases(t.Context())
 	assert.False(t, kubeletCalled, "kubelet host alias detector should be skipped on a Cluster Checks Runner")
 	assert.False(t, kubernetesDetectorCalled, "kubernetes host alias detector should be skipped on a Cluster Checks Runner")
 	assert.True(t, otherDetectorCalled, "non-kubelet-dependent host alias detectors should still run on a Cluster Checks Runner")
@@ -253,7 +253,7 @@ func TestGetHostAliasesUsesDMIDetectedProviderDirectly(t *testing.T) {
 		}},
 	}
 
-	aliases, cloudprovider := GetHostAliases(context.TODO())
+	aliases, cloudprovider := GetHostAliases(t.Context())
 	assert.True(t, configCalled, "non-cloud detectors should still run")
 	assert.True(t, ec2Called, "the DMI-detected provider's detector should run")
 	assert.False(t, gceCalled, "detectors for other cloud providers should not run once one is positively detected via DMI")
@@ -277,7 +277,7 @@ func TestGetHostAliasesDoesNotFallBackWhenDMIDetectedProviderFails(t *testing.T)
 		}},
 	}
 
-	aliases, cloudprovider := GetHostAliases(context.TODO())
+	aliases, cloudprovider := GetHostAliases(t.Context())
 	assert.False(t, gceCalled, "should not fall back to probing all providers when the DMI-detected provider's fetch fails")
 	assert.Equal(t, "", cloudprovider)
 	assert.Equal(t, []string{}, aliases)
@@ -320,7 +320,7 @@ func TestGetHostAliasesAlwaysRunsNonDMIDetectableDetectors(t *testing.T) {
 		}},
 	}
 
-	aliases, cloudprovider := GetHostAliases(context.TODO())
+	aliases, cloudprovider := GetHostAliases(t.Context())
 	assert.True(t, configCalled, "config detector should always run")
 	assert.True(t, cloudfoundryCalled, "cloudfoundry detector should always run, since it can't be detected via DMI")
 	assert.True(t, kubeletCalled, "kubelet detector should always run")
@@ -348,7 +348,7 @@ func TestGetPublicIPv4UsesDMIDetectedProviderDirectly(t *testing.T) {
 		},
 	}
 
-	ip, err := GetPublicIPv4(context.TODO())
+	ip, err := GetPublicIPv4(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, "1.2.3.4", ip)
 	assert.True(t, gceCalled, "the DMI-detected provider should be probed directly")
@@ -371,7 +371,7 @@ func TestGetPublicIPv4DoesNotFallBackWhenDMIDetectedProviderFails(t *testing.T) 
 		},
 	}
 
-	ip, err := GetPublicIPv4(context.TODO())
+	ip, err := GetPublicIPv4(t.Context())
 	assert.Error(t, err)
 	assert.Equal(t, "", ip)
 	assert.False(t, ec2Called, "should not fall back to probing all providers when the DMI-detected provider's fetch fails")
@@ -404,7 +404,7 @@ func TestGetPublicIPv4FallsBackToAllProvidersWhenDMIInconclusive(t *testing.T) {
 			},
 		}
 
-		ip, err := GetPublicIPv4(context.TODO())
+		ip, err := GetPublicIPv4(t.Context())
 		assert.Error(t, err)
 		assert.Equal(t, "", ip)
 		assert.True(t, ec2Called, "ec2 should be probed when DMI is inconclusive")
@@ -427,7 +427,7 @@ func TestGetPublicIPv4FallsBackToAllProvidersWhenDMIInconclusive(t *testing.T) {
 			},
 		}
 
-		ip, err := GetPublicIPv4(context.TODO())
+		ip, err := GetPublicIPv4(t.Context())
 		require.NoError(t, err)
 		assert.Equal(t, "1.2.3.4", ip)
 	})
@@ -449,7 +449,7 @@ func TestGetPublicIPv4WhenDMIDetectedProviderHasNoFetcher(t *testing.T) {
 		},
 	}
 
-	ip, err := GetPublicIPv4(context.TODO())
+	ip, err := GetPublicIPv4(t.Context())
 	assert.Error(t, err)
 	assert.Equal(t, "", ip)
 	assert.False(t, ec2Called, "providers ruled out by DMI should not be probed")
@@ -501,7 +501,7 @@ func TestGetHostAliasesSameOutputWithAndWithoutDMI(t *testing.T) {
 					}
 				}
 
-				aliases, cloudprovider := GetHostAliases(context.TODO())
+				aliases, cloudprovider := GetHostAliases(t.Context())
 				sort.Strings(probed)
 				return aliases, cloudprovider, probed
 			}
@@ -553,7 +553,7 @@ func TestGetPublicIPv4SameOutputWithAndWithoutDMI(t *testing.T) {
 					}
 				}
 
-				ip, err := GetPublicIPv4(context.TODO())
+				ip, err := GetPublicIPv4(t.Context())
 				sort.Strings(probed)
 				return ip, probed, err
 			}
@@ -596,27 +596,27 @@ func TestCloudProviderHostCCRID(t *testing.T) {
 		},
 	}
 
-	ccrid := GetHostCCRID(context.TODO(), "detector2")
+	ccrid := GetHostCCRID(t.Context(), "detector2")
 	assert.False(t, detector1Called, "host alias callback for 'detector1' should not be called")
 	assert.True(t, detector2Called, "host alias callback for 'detector2' was not called")
 	assert.Equal(t, "ccrid2", ccrid)
 	clearDetectors()
 
-	ccrid = GetHostCCRID(context.TODO(), "detector1")
+	ccrid = GetHostCCRID(t.Context(), "detector1")
 	assert.True(t, detector1Called, "host alias callback for 'detector1' was not called")
 	assert.False(t, detector2Called, "host alias callback for 'detector2' should not be called")
 	assert.Equal(t, "ccrid1", ccrid)
 	clearDetectors()
 
 	// If not a known environment, try everything
-	ccrid = GetHostCCRID(context.TODO(), "kubelet")
+	ccrid = GetHostCCRID(t.Context(), "kubelet")
 	assert.True(t, detector1Called, "host alias callback for 'detector1' was not called")
 	assert.True(t, detector2Called, "host alias callback for 'detector2' was not called")
 	assert.True(t, strings.HasPrefix(ccrid, "ccrid"))
 	clearDetectors()
 
 	// If an empty string, fail fast
-	ccrid = GetHostCCRID(context.TODO(), "")
+	ccrid = GetHostCCRID(t.Context(), "")
 	assert.False(t, detector1Called, "host alias callback for 'detector1' should not be called")
 	assert.False(t, detector2Called, "host alias callback for 'detector2' should not be called")
 	assert.Equal(t, "", ccrid)
@@ -627,7 +627,7 @@ func TestGetValidHostAliasesWithConfig(t *testing.T) {
 	config := configmock.New(t)
 	config.SetInTest("host_aliases", []string{"foo", "-bar"})
 
-	val, err := getValidHostAliases(context.TODO())
+	val, err := getValidHostAliases(t.Context())
 	require.NoError(t, err)
 	assert.EqualValues(t, []string{"foo"}, val)
 }
@@ -655,26 +655,26 @@ func TestCloudProviderInstanceType(t *testing.T) {
 	}
 
 	// Case 1: known cloud provider "detector2" should only call detector2
-	instanceType := GetInstanceType(context.TODO(), "detector2")
+	instanceType := GetInstanceType(t.Context(), "detector2")
 	assert.False(t, detector1Called, "instance type callback for 'detector1' should not be called")
 	assert.True(t, detector2Called, "instance type callback for 'detector2' was not called")
 	assert.Equal(t, "m5.large", instanceType)
 	clearDetectors()
 
 	// Case 2: known cloud provider "detector1" should only call detector1
-	instanceType = GetInstanceType(context.TODO(), "detector1")
+	instanceType = GetInstanceType(t.Context(), "detector1")
 	assert.True(t, detector1Called, "instance type callback for 'detector1' was not called")
 	assert.False(t, detector2Called, "instance type callback for 'detector2' should not be called")
 	assert.Equal(t, "t3.medium", instanceType)
 	clearDetectors()
 
 	// Case 3: unknown provider
-	instanceType = GetInstanceType(context.TODO(), "kubelet")
+	instanceType = GetInstanceType(t.Context(), "kubelet")
 	assert.Equal(t, "", instanceType)
 	clearDetectors()
 
 	// Case 4: empty detected cloud — should fail fast
-	instanceType = GetInstanceType(context.TODO(), "")
+	instanceType = GetInstanceType(t.Context(), "")
 	assert.False(t, detector1Called, "instance type callback for 'detector1' should not be called")
 	assert.False(t, detector2Called, "instance type callback for 'detector2' should not be called")
 	assert.Equal(t, "", instanceType)
@@ -706,7 +706,7 @@ func TestCloudProviderPreemptionTerminationTime(t *testing.T) {
 	}
 
 	// Case 1: known cloud provider "detector1" with termination scheduled
-	terminationTime, err := GetPreemptionTerminationTime(context.TODO(), "detector1")
+	terminationTime, err := GetPreemptionTerminationTime(t.Context(), "detector1")
 	assert.True(t, detector1Called, "preemption callback for 'detector1' was not called")
 	assert.False(t, detector2Called, "preemption callback for 'detector2' should not be called")
 	require.NoError(t, err)
@@ -714,7 +714,7 @@ func TestCloudProviderPreemptionTerminationTime(t *testing.T) {
 	clearDetectors()
 
 	// Case 2: known cloud provider "detector2" with no termination scheduled (returns error)
-	terminationTime, err = GetPreemptionTerminationTime(context.TODO(), "detector2")
+	terminationTime, err = GetPreemptionTerminationTime(t.Context(), "detector2")
 	assert.False(t, detector1Called, "preemption callback for 'detector1' should not be called")
 	assert.True(t, detector2Called, "preemption callback for 'detector2' was not called")
 	require.Error(t, err)
@@ -722,7 +722,7 @@ func TestCloudProviderPreemptionTerminationTime(t *testing.T) {
 	clearDetectors()
 
 	// Case 3: unknown provider should return error
-	terminationTime, err = GetPreemptionTerminationTime(context.TODO(), "unknown")
+	terminationTime, err = GetPreemptionTerminationTime(t.Context(), "unknown")
 	assert.False(t, detector1Called, "preemption callback for 'detector1' should not be called")
 	assert.False(t, detector2Called, "preemption callback for 'detector2' should not be called")
 	require.Error(t, err)
@@ -731,7 +731,7 @@ func TestCloudProviderPreemptionTerminationTime(t *testing.T) {
 	clearDetectors()
 
 	// Case 4: empty cloud provider should return error
-	terminationTime, err = GetPreemptionTerminationTime(context.TODO(), "")
+	terminationTime, err = GetPreemptionTerminationTime(t.Context(), "")
 	assert.False(t, detector1Called, "preemption callback for 'detector1' should not be called")
 	assert.False(t, detector2Called, "preemption callback for 'detector2' should not be called")
 	require.Error(t, err)

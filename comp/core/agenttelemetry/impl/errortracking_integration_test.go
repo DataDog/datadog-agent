@@ -144,8 +144,12 @@ func runIntegrationScenario(t *testing.T, localErrortracking string, scenario fu
 
 		lc := compdef.NewTestLifecycle(t)
 		provides := NewComponent(Requires{Config: cfg, Log: logComp, Telemetry: telComp, Lc: lc})
-		require.NoError(t, lc.Start(context.Background()))
-		t.Cleanup(func() { _ = lc.Stop(context.Background()) })
+		require.NoError(t, lc.Start(t.Context()))
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second) //nolint:usetesting
+			defer cancel()
+			_ = lc.Stop(ctx)
+		})
 
 		var flag pkgremoteflags.FlagHandler
 		for _, h := range provides.Subscriber.Handlers() {

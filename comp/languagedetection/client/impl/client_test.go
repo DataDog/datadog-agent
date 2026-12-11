@@ -24,7 +24,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
-	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	mocktelemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
@@ -165,7 +165,7 @@ func TestClientSend(t *testing.T) {
 	podName := "nginx"
 	client.currentBatch[podName] = podInfo
 
-	client.send(context.Background(), client.currentBatch.toProto())
+	client.send(t.Context(), client.currentBatch.toProto())
 
 	// wait that the mock dca client processes the message
 	req := <-respCh
@@ -282,7 +282,7 @@ func TestClientSendContainerWithoutLanguage(t *testing.T) {
 
 	// No event should be sent for pod with unsupported languages
 	assert.Nil(t, client.currentBatch.toProto())
-	client.send(context.Background(), client.currentBatch.toProto())
+	client.send(t.Context(), client.currentBatch.toProto())
 	assert.Empty(t, respCh)
 }
 
@@ -1256,10 +1256,10 @@ func TestRun(t *testing.T) {
 		client.periodicalFlushPeriod = 1 * time.Second
 		client.processesWithoutPodCleanupPeriod = 100 * time.Millisecond
 
-		err := client.start(context.Background())
+		err := client.start(t.Context())
 		require.NoError(t, err)
 		// Stop the client on any exit path so its goroutines cannot outlive the bubble.
-		t.Cleanup(func() { client.stop(context.Background()) })
+		t.Cleanup(func() { client.stop(t.Context()) })
 
 		container1 := &workloadmeta.Container{
 			EntityID: workloadmeta.EntityID{

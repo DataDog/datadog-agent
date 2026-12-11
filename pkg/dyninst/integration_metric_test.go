@@ -8,7 +8,6 @@
 package dyninst_test
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -254,7 +253,7 @@ func testMetricProbes(t *testing.T, cfg testprogs.Config) {
 	testServer, statsd, sendUpdate := startMetricProbesModule(t, tempDir)
 
 	bin := testprogs.MustGetBinary(t, "simple", cfg)
-	proc, stdin := dyninsttest.StartProcess(context.Background(), t, tempDir, bin)
+	proc, stdin := dyninsttest.StartProcess(t.Context(), t, tempDir, bin)
 	defer func() {
 		_ = proc.Process.Kill()
 		_ = proc.Wait()
@@ -369,7 +368,7 @@ func TestMetricReturnPanicRecovery(t *testing.T) {
 			defer cleanup()
 			testServer, statsd, sendUpdate := startMetricProbesModule(t, tempDir)
 			bin := testprogs.MustGetBinary(t, "panic_recover", cfg)
-			proc, stdin := dyninsttest.StartProcess(context.Background(), t, tempDir, bin)
+			proc, stdin := dyninsttest.StartProcess(t.Context(), t, tempDir, bin)
 			defer func() {
 				_ = proc.Process.Kill()
 				_ = proc.Wait()
@@ -426,7 +425,7 @@ func testMetricProbeCountGrows(t *testing.T, cfg testprogs.Config) {
 	testServer, statsd, sendUpdate := startMetricProbesModule(t, tempDir)
 
 	bin := testprogs.MustGetBinary(t, "rc_tester", cfg)
-	proc, _ := dyninsttest.StartProcess(context.Background(), t, tempDir, bin)
+	proc, _ := dyninsttest.StartProcess(t.Context(), t, tempDir, bin)
 	defer func() {
 		_ = proc.Process.Kill()
 		_ = proc.Wait()

@@ -75,7 +75,7 @@ func TestGenerateAuthProof(t *testing.T) {
 	token := makeJWT(t, scopedClaims())
 	auth, _ := newTestAuth(t, token)
 
-	proof, err := auth.GenerateAuthProof(context.Background(), nil, &common.AuthConfig{OrgUUID: testOrgUUID})
+	proof, err := auth.GenerateAuthProof(t.Context(), nil, &common.AuthConfig{OrgUUID: testOrgUUID})
 	require.NoError(t, err)
 	assert.Equal(t, "oidc-"+token, proof, "proof must not carry an :<org_uuid> suffix")
 }
@@ -85,7 +85,7 @@ func TestGenerateAuthProofRereadsRotatedFile(t *testing.T) {
 	auth, path := newTestAuth(t, first)
 	authConfig := &common.AuthConfig{OrgUUID: testOrgUUID}
 
-	proof, err := auth.GenerateAuthProof(context.Background(), nil, authConfig)
+	proof, err := auth.GenerateAuthProof(t.Context(), nil, authConfig)
 	require.NoError(t, err)
 	assert.Equal(t, "oidc-"+first, proof)
 
@@ -94,7 +94,7 @@ func TestGenerateAuthProofRereadsRotatedFile(t *testing.T) {
 	second := makeJWT(t, claims)
 	writeToken(t, path, second)
 
-	proof, err = auth.GenerateAuthProof(context.Background(), nil, authConfig)
+	proof, err = auth.GenerateAuthProof(t.Context(), nil, authConfig)
 	require.NoError(t, err)
 	assert.Equal(t, "oidc-"+second, proof)
 }
@@ -196,13 +196,13 @@ func TestGenerateAuthProofMissingFile(t *testing.T) {
 	auth, err := NewOIDCAuth(&cloudauthconfig.OIDCProviderConfig{TokenFile: filepath.Join(t.TempDir(), "absent")})
 	require.NoError(t, err, "a token file mounted after startup must not fail construction")
 
-	_, err = auth.GenerateAuthProof(context.Background(), nil, &common.AuthConfig{OrgUUID: testOrgUUID})
+	_, err = auth.GenerateAuthProof(t.Context(), nil, &common.AuthConfig{OrgUUID: testOrgUUID})
 	assert.Error(t, err)
 }
 
 func TestGenerateAuthProofHonorsCanceledContext(t *testing.T) {
 	auth, _ := newTestAuth(t, makeJWT(t, scopedClaims()))
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
 	_, err := auth.GenerateAuthProof(ctx, nil, &common.AuthConfig{OrgUUID: testOrgUUID})

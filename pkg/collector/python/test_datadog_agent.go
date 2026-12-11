@@ -62,7 +62,7 @@ func testGetHostname(t *testing.T) {
 	GetHostname(&h)
 	require.NotNil(t, h)
 
-	hname, _ := hostname.Get(context.Background())
+	hname, _ := hostname.Get(t.Context())
 	assert.Equal(t, hname, C.GoString(h))
 }
 
@@ -71,7 +71,7 @@ func testGetClusterName(t *testing.T) {
 	GetClusterName(&ch)
 	require.NotNil(t, ch)
 
-	assert.Equal(t, clustername.GetClusterName(context.Background(), ""), C.GoString(ch))
+	assert.Equal(t, clustername.GetClusterName(t.Context(), ""), C.GoString(ch))
 }
 
 func testHeaders(t *testing.T) {
@@ -317,7 +317,7 @@ func testReportIssueRealStore(t *testing.T) {
 			hostnameinterface.MockModule(),
 		)
 		stop := func() error {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second) //nolint:usetesting // also used in t.Cleanup, where t.Context() is already cancelled
 			defer cancel()
 			return app.Stop(ctx)
 		}

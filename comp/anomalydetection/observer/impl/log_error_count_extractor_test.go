@@ -6,17 +6,17 @@
 package observerimpl
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
-	"github.com/stretchr/testify/require"
 )
 
 func TestLogErrorCountSeverity(t *testing.T) {
@@ -226,7 +226,7 @@ anomaly_detection:
 					timestampMs: sec * 1000, tags: []string{"service:api"}})
 			}
 			require.Len(t, lc.hooks, 1)
-			require.NoError(t, lc.hooks[0].OnStop(context.Background()))
+			require.NoError(t, lc.hooks[0].OnStop(t.Context()))
 			found := false
 			for _, registration := range obs.engine.detectors {
 				found = found || registration.detector.Name() == LogFailureDetectorName

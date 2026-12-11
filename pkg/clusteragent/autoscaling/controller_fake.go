@@ -58,7 +58,7 @@ type ControllerFixture struct {
 
 // NewFixture creates a new fixture.
 func NewFixture(t *testing.T, gvr schema.GroupVersionResource, newController CreateControllerFunc) *ControllerFixture {
-	ctx := context.Background()
+	ctx := t.Context()
 	if testDeadline, found := t.Deadline(); found {
 		ctx, _ = context.WithDeadline(ctx, testDeadline.Add(-time.Second)) //nolint:govet
 	}

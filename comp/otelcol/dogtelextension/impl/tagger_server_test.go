@@ -109,7 +109,7 @@ func TestStopTaggerServer_ForcedStop(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { conn.Close() })
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 
 	client := pb.NewAgentSecureClient(conn)
@@ -177,7 +177,7 @@ func TestTaggerServerRequiresClientCert(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { noCertConn.Close() })
 
-	_, err = pb.NewAgentSecureClient(noCertConn).TaggerFetchEntity(context.Background(), &pb.FetchEntityRequest{
+	_, err = pb.NewAgentSecureClient(noCertConn).TaggerFetchEntity(t.Context(), &pb.FetchEntityRequest{
 		Id: &pb.EntityId{Prefix: "container_id", Uid: "nonexistent"},
 	})
 	require.Error(t, err, "the request would succeed without the client-certificate requirement")
@@ -196,7 +196,7 @@ func TestTaggerServerRequiresClientCert(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { foreignConn.Close() })
 
-	_, err = pb.NewAgentSecureClient(foreignConn).TaggerFetchEntity(context.Background(), &pb.FetchEntityRequest{
+	_, err = pb.NewAgentSecureClient(foreignConn).TaggerFetchEntity(t.Context(), &pb.FetchEntityRequest{
 		Id: &pb.EntityId{Prefix: "container_id", Uid: "nonexistent"},
 	})
 	require.Error(t, err, "the request would succeed without client-certificate verification")
@@ -206,7 +206,7 @@ func TestTaggerServerRequiresClientCert(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { certConn.Close() })
 
-	_, err = pb.NewAgentSecureClient(certConn).TaggerFetchEntity(context.Background(), &pb.FetchEntityRequest{
+	_, err = pb.NewAgentSecureClient(certConn).TaggerFetchEntity(t.Context(), &pb.FetchEntityRequest{
 		Id: &pb.EntityId{Prefix: "container_id", Uid: "nonexistent"},
 	})
 	require.NoError(t, err, "expected the tagger to serve the RPC")

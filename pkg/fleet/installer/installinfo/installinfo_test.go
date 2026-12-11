@@ -6,7 +6,6 @@
 package installinfo
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -36,7 +35,7 @@ func TestWriteInstallInfo(t *testing.T) {
 	// Call the internal writeInstallInfo function.
 	time := time.Now()
 	uuid := uuid.New().String()
-	err := writeInstallInfo(context.TODO(), infoPath, sigPath, testInstallType, time, uuid)
+	err := writeInstallInfo(t.Context(), infoPath, sigPath, testInstallType, time, uuid)
 	require.NoError(t, err)
 
 	yamlData, err := os.ReadFile(infoPath)

@@ -19,7 +19,7 @@ import (
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/tagset"
-	"github.com/DataDog/datadog-agent/pkg/util/compression/impl-noop"
+	noopimpl "github.com/DataDog/datadog-agent/pkg/util/compression/impl-noop"
 	"github.com/DataDog/datadog-agent/pkg/util/quantile"
 )
 

@@ -7,7 +7,6 @@ package secrethelper
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -55,7 +54,7 @@ func TestReadSecrets(t *testing.T) {
 			Data: map[string][]byte{"some_key": []byte("some_value")},
 		})
 
-		secret, err := kubeClient.CoreV1().Secrets(namespace).Get(context.TODO(), name, metav1.GetOptions{})
+		secret, err := kubeClient.CoreV1().Secrets(namespace).Get(t.Context(), name, metav1.GetOptions{})
 		if err != nil {
 			return nil, err
 		}

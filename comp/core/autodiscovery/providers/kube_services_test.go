@@ -8,7 +8,6 @@
 package providers
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -25,7 +24,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	providerTypes "github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/types"
 	acTelemetry "github.com/DataDog/datadog-agent/comp/core/autodiscovery/telemetry"
-	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	mocktelemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
 	healthplatformmock "github.com/DataDog/datadog-agent/comp/healthplatform/store/mock"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
@@ -340,7 +339,7 @@ func TestInvalidateIfChanged(t *testing.T) {
 		},
 	} {
 		t.Run("", func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			provider := &KubeServiceConfigProvider{upToDate: atomic.NewBool(true)}
 			provider.invalidateIfChanged(tc.old, tc.obj)
 
@@ -482,7 +481,7 @@ func TestGetConfigErrors_KubeServices(t *testing.T) {
 				upToDate:       atomic.NewBool(false),
 			}
 
-			configs, err := provider.Collect(context.TODO())
+			configs, err := provider.Collect(t.Context())
 			require.NoError(t, err)
 			require.Len(t, configs, test.expectedNumCollectedConfigs)
 			assert.Equal(t, test.expectedErrorsAfterCollect, provider.GetConfigErrors())

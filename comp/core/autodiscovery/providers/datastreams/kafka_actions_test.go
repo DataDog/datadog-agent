@@ -6,7 +6,6 @@
 package datastreams
 
 import (
-	"context"
 	"encoding/json"
 	"testing"
 
@@ -14,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	yaml "go.yaml.in/yaml/v3"
 
-	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/def"
+	autodiscovery "github.com/DataDog/datadog-agent/comp/core/autodiscovery/def"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	noopautoconfig "github.com/DataDog/datadog-agent/comp/core/autodiscovery/noopimpl"
 	rcmock "github.com/DataDog/datadog-agent/pkg/config/remote/client/mock"
@@ -112,7 +111,7 @@ func TestActionsController(t *testing.T) {
 	assert.Equal(t, state.ApplyStateAcknowledged, updateStatus["config_2"].State)
 
 	// Check the scheduled config
-	updates := c.Stream(context.Background())
+	updates := c.Stream(t.Context())
 	cfg := <-updates
 
 	require.Len(t, cfg.Schedule, 1)
@@ -314,7 +313,7 @@ func TestActionsControllerKeepsNumericTypes(t *testing.T) {
 	})
 	require.Equal(t, state.ApplyStateAcknowledged, updateStatus["config_1"].State)
 
-	cfg := <-c.Stream(context.Background())
+	cfg := <-c.Stream(t.Context())
 	require.Len(t, cfg.Schedule, 1)
 	require.Len(t, cfg.Schedule[0].Instances, 1)
 

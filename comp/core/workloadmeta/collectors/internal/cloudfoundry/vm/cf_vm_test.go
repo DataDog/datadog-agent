@@ -239,7 +239,7 @@ func TestStartError(t *testing.T) {
 		store:      workloadmetaStore,
 	}
 
-	err := c.Start(context.TODO(), workloadmetaStore)
+	err := c.Start(t.Context(), workloadmetaStore)
 	assert.Error(t, err)
 }
 
@@ -258,7 +258,7 @@ func TestPullNoContainers(t *testing.T) {
 		dcaEnabled: true,
 	}
 
-	err := c.Pull(context.TODO())
+	err := c.Pull(t.Context())
 	require.NoError(t, err)
 
 	assert.Empty(t, workloadmetaStore.ListContainers())
@@ -284,7 +284,7 @@ func TestPullActiveContainer(t *testing.T) {
 		dcaEnabled: true,
 	}
 
-	err := c.Pull(context.TODO())
+	err := c.Pull(t.Context())
 	require.NoError(t, err)
 
 	container, err := workloadmetaStore.GetContainer(activeContainerWithoutProperties.Handle())
@@ -318,7 +318,7 @@ func TestPullStoppedContainer(t *testing.T) {
 		dcaEnabled: true,
 	}
 
-	err := c.Pull(context.TODO())
+	err := c.Pull(t.Context())
 	require.NoError(t, err)
 
 	container, err := workloadmetaStore.GetContainer(stoppedContainer.Handle())
@@ -352,7 +352,7 @@ func TestPullDetectsDeletedContainers(t *testing.T) {
 		dcaEnabled: true,
 	}
 
-	err := c.Pull(context.TODO())
+	err := c.Pull(t.Context())
 	require.NoError(t, err)
 
 	_, err = workloadmetaStore.GetContainer(activeContainerWithoutProperties.Handle())
@@ -361,7 +361,7 @@ func TestPullDetectsDeletedContainers(t *testing.T) {
 	// remove containers
 	fakeGardenUtil.containers = nil
 
-	err = c.Pull(context.TODO())
+	err = c.Pull(t.Context())
 	require.NoError(t, err)
 
 	_, err = workloadmetaStore.GetContainer(activeContainerWithoutProperties.Handle())
@@ -388,7 +388,7 @@ func TestPullAppNameWithDCA(t *testing.T) {
 		dcaEnabled: true,
 	}
 
-	err := c.Pull(context.TODO())
+	err := c.Pull(t.Context())
 	require.NoError(t, err)
 
 	container, err := workloadmetaStore.GetContainer(activeContainerWithoutProperties.Handle())
@@ -431,9 +431,9 @@ func TestPullDCAConnectionFailureDoesNotPanic(t *testing.T) {
 	// The first Pull triggers a failed cluster agent connection. A second Pull
 	// must not panic: before the fix, the failed connection poisoned the cached
 	// dcaClient field with a typed nil.
-	require.NoError(t, c.Pull(context.TODO()))
+	require.NoError(t, c.Pull(t.Context()))
 	require.NotPanics(t, func() {
-		require.NoError(t, c.Pull(context.TODO()))
+		require.NoError(t, c.Pull(t.Context()))
 	})
 }
 
@@ -458,7 +458,7 @@ func TestPullNoAppNameWithoutDCA(t *testing.T) {
 		dcaEnabled: false, // disabled DCA
 	}
 
-	err := c.Pull(context.TODO())
+	err := c.Pull(t.Context())
 	require.NoError(t, err)
 
 	container, err := workloadmetaStore.GetContainer(activeContainerWithoutProperties.Handle())
@@ -490,7 +490,7 @@ func TestPullAppNameWithGardenPropertiesWithoutDCA(t *testing.T) {
 		dcaEnabled: false, // disabled DCA
 	}
 
-	err := c.Pull(context.TODO())
+	err := c.Pull(t.Context())
 	assert.NoError(t, err)
 
 	container, err := workloadmetaStore.GetContainer(activeContainerWithProperties.Handle())

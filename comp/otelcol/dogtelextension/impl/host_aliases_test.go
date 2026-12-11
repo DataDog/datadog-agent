@@ -120,7 +120,7 @@ func TestHostAliasesPayload(t *testing.T) {
 	})
 	payloads := expectPayload(s)
 
-	sender.collect(context.Background())
+	sender.collect(t.Context())
 
 	require.Len(t, *payloads, 1)
 	assert.JSONEq(t, `{
@@ -140,7 +140,7 @@ func TestHostAliasesPayloadOnEC2(t *testing.T) {
 	})
 	payloads := expectPayload(s)
 
-	sender.collect(context.Background())
+	sender.collect(t.Context())
 
 	require.Len(t, *payloads, 1)
 	assert.JSONEq(t, `{
@@ -174,7 +174,7 @@ func TestHostAliasesForceConfigAsCanonical(t *testing.T) {
 		sender.forceConfigHostname = true
 		payloads := expectPayload(s)
 
-		sender.collect(context.Background())
+		sender.collect(t.Context())
 
 		require.Len(t, *payloads, 1)
 		assert.JSONEq(t, `{
@@ -198,7 +198,7 @@ func TestHostAliasesForceConfigAsCanonical(t *testing.T) {
 			configure(sender)
 			payloads := expectPayload(s)
 
-			sender.collect(context.Background())
+			sender.collect(t.Context())
 
 			require.Len(t, *payloads, 1)
 			assert.NotContains(t, (*payloads)[0], "agent-hostname")
@@ -231,7 +231,7 @@ func TestHostAliasesNoneBesidesHostname(t *testing.T) {
 			sender, s := newTestHostAliasesSender(t, tt.env)
 			sender.hostname, _ = hostnameinterface.NewMock(hostnameinterface.MockHostname(tt.hostname))
 
-			next := sender.collect(context.Background())
+			next := sender.collect(t.Context())
 
 			s.AssertNotCalled(t, "SendHostMetadata", mock.Anything)
 			assert.Equal(t, defaultHostAliasesEarly, roundToEarly(next), "the schedule continues")
@@ -244,7 +244,7 @@ func TestHostAliasesEC2HostnameAlone(t *testing.T) {
 	sender, s := newTestHostAliasesSender(t, &fakeHostAliasesEnv{ec2Hostname: "ip-10-0-0-1.ec2.internal"})
 	payloads := expectPayload(s)
 
-	sender.collect(context.Background())
+	sender.collect(t.Context())
 
 	require.Len(t, *payloads, 1)
 	assert.JSONEq(t, `{
@@ -259,7 +259,7 @@ func TestHostAliasesWithoutHostname(t *testing.T) {
 	sender, s := newTestHostAliasesSender(t, &fakeHostAliasesEnv{kubernetes: true, aliases: []string{"i-0123456789abcdef0"}})
 	sender.hostname, _ = hostnameinterface.NewMock("")
 
-	next := sender.collect(context.Background())
+	next := sender.collect(t.Context())
 
 	s.AssertNotCalled(t, "SendHostMetadata", mock.Anything)
 	assert.Equal(t, defaultHostAliasesEarly, roundToEarly(next), "on the regular schedule")
@@ -275,13 +275,13 @@ func TestHostAliasesKubernetes(t *testing.T) {
 		payloads := expectPayload(s)
 
 		for range hostAliasesPodsWarnAfter + 1 {
-			assert.Equal(t, hostAliasesPodsRetry, sender.collect(context.Background()))
+			assert.Equal(t, hostAliasesPodsRetry, sender.collect(t.Context()))
 		}
 		assert.Empty(t, *payloads)
 		assert.Equal(t, hostAliasesPodsWarnAfter+1, sender.podsWaits)
 
 		env.pods = []*workloadmeta.KubernetesPod{ddotPod}
-		sender.collect(context.Background())
+		sender.collect(t.Context())
 		assert.Len(t, *payloads, 1)
 		assert.Zero(t, sender.podsWaits)
 	})
@@ -290,7 +290,7 @@ func TestHostAliasesKubernetes(t *testing.T) {
 		sender, s := newTestHostAliasesSender(t, &fakeHostAliasesEnv{kubernetes: true, pods: []*workloadmeta.KubernetesPod{ddotPod}, aliases: aliases})
 		payloads := expectPayload(s)
 
-		sender.collect(context.Background())
+		sender.collect(t.Context())
 		assert.Len(t, *payloads, 1)
 	})
 
@@ -302,7 +302,7 @@ func TestHostAliasesKubernetes(t *testing.T) {
 			aliases:    aliases,
 		})
 
-		next := sender.collect(context.Background())
+		next := sender.collect(t.Context())
 
 		s.AssertNotCalled(t, "SendHostMetadata", mock.Anything)
 		assert.Equal(t, defaultHostAliasesEarly, roundToEarly(next), "checks again on the regular schedule")
@@ -319,7 +319,7 @@ func TestHostAliasesKubernetes(t *testing.T) {
 			aliases:    aliases,
 		})
 
-		sender.collect(context.Background())
+		sender.collect(t.Context())
 		s.AssertNotCalled(t, "SendHostMetadata", mock.Anything)
 	})
 
@@ -331,7 +331,7 @@ func TestHostAliasesKubernetes(t *testing.T) {
 			aliases:    aliases,
 		})
 
-		sender.collect(context.Background())
+		sender.collect(t.Context())
 		s.AssertNotCalled(t, "SendHostMetadata", mock.Anything)
 	})
 
@@ -376,7 +376,7 @@ func TestHostAliasesKubernetes(t *testing.T) {
 			})
 			payloads := expectPayload(s)
 
-			sender.collect(context.Background())
+			sender.collect(t.Context())
 			assert.Len(t, *payloads, 1)
 		})
 	}
@@ -391,11 +391,11 @@ func TestHostAliasesKubernetes(t *testing.T) {
 		sender, s := newTestHostAliasesSender(t, env)
 		payloads := expectPayload(s)
 
-		sender.collect(context.Background())
+		sender.collect(t.Context())
 		assert.Empty(t, *payloads)
 
 		env.pods = []*workloadmeta.KubernetesPod{ddotPod}
-		sender.collect(context.Background())
+		sender.collect(t.Context())
 		assert.Len(t, *payloads, 1)
 	})
 
@@ -409,11 +409,11 @@ func TestHostAliasesKubernetes(t *testing.T) {
 		sender, s := newTestHostAliasesSender(t, env)
 		payloads := expectPayload(s)
 
-		sender.collect(context.Background())
+		sender.collect(t.Context())
 		assert.Empty(t, *payloads)
 
 		env.containers = containers(container("agent-id", false, workloadmeta.ContainerHealthUnhealthy), readyTraceAgent)
-		sender.collect(context.Background())
+		sender.collect(t.Context())
 		assert.Len(t, *payloads, 1)
 	})
 }
@@ -450,7 +450,7 @@ func TestHostAliasesLifecycle(t *testing.T) {
 			synctest.Wait()
 			assert.Len(t, *payloads, 2, "after the early interval")
 
-			sender.stop(context.Background())
+			sender.stop(t.Context())
 		})
 	})
 
@@ -461,10 +461,10 @@ func TestHostAliasesLifecycle(t *testing.T) {
 			return cloudHostNames{aliases: []string{"i-0123456789abcdef0"}}
 		}
 
-		synctest.Test(t, func(_ *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
 			sender.start()
 			synctest.Wait() // until the cloud providers' lookup blocks
-			sender.stop(context.Background())
+			sender.stop(t.Context())
 		})
 		s.AssertNotCalled(t, "SendHostMetadata", mock.Anything)
 	})
@@ -479,7 +479,7 @@ func TestHostAliasesLifecycle(t *testing.T) {
 			sender.start()
 			synctest.Wait() // until the payload is being sent
 
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			start := time.Now()
 			sender.stop(ctx)
@@ -501,7 +501,7 @@ func TestHostAliasesLifecycle(t *testing.T) {
 
 			// Like the context the otel-agent shuts extensions down with
 			start := time.Now()
-			sender.stop(context.Background())
+			sender.stop(t.Context())
 			assert.Equal(t, 30*time.Second, time.Since(start), "stop returns after the default metadata_provider_stop_timeout")
 
 			close(submitted)
@@ -511,7 +511,7 @@ func TestHostAliasesLifecycle(t *testing.T) {
 
 	t.Run("stop without start", func(t *testing.T) {
 		sender, _ := newTestHostAliasesSender(t, &fakeHostAliasesEnv{})
-		sender.stop(context.Background())
+		sender.stop(t.Context())
 	})
 }
 
@@ -595,21 +595,21 @@ func TestStart_StandaloneMode_HostAliases(t *testing.T) {
 		sent := make(chan struct{})
 		s.On("SendHostMetadata", mock.Anything).Run(func(mock.Arguments) { close(sent) }).Return(nil).Once()
 
-		require.NoError(t, ext.Start(context.Background(), nil))
+		require.NoError(t, ext.Start(t.Context(), nil))
 		select {
 		case <-sent:
 		case <-time.After(10 * time.Second):
 			assert.Fail(t, "no host aliases sent at startup")
 		}
-		require.NoError(t, ext.Shutdown(context.Background()))
+		require.NoError(t, ext.Shutdown(t.Context()))
 	})
 
 	t.Run("disabled", func(t *testing.T) {
 		ext, _ := newExtension(t, false)
 
-		require.NoError(t, ext.Start(context.Background(), nil))
+		require.NoError(t, ext.Start(t.Context(), nil))
 		assert.Nil(t, ext.hostAliases)
-		require.NoError(t, ext.Shutdown(context.Background()))
+		require.NoError(t, ext.Shutdown(t.Context()))
 	})
 }
 

@@ -9,7 +9,6 @@
 package integrations
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -302,7 +301,7 @@ func TestRemoveCustomIntegrations(t *testing.T) {
 		t.Fatalf("failed to create .installed_by_pkg.txt: %v", err)
 	}
 
-	if err := RemoveCustomIntegrations(context.TODO(), dir); err != nil {
+	if err := RemoveCustomIntegrations(t.Context(), dir); err != nil {
 		t.Fatalf("RemoveCustomIntegrations failed: %v", err)
 	}
 

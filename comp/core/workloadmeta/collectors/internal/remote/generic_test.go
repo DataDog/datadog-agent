@@ -100,8 +100,8 @@ func (nopHandler) HandleResponse(workloadmeta.Component, interface{}) ([]workloa
 func runFor(t *testing.T, cfg model.Reader, client *flakyClient, d time.Duration) []time.Duration {
 	ipc := ipcmock.New(t)
 	var gaps []time.Duration
-	synctest.Test(t, func(*testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
 		collector := &GenericCollector{
 			CollectorID:   "test",
 			StreamHandler: nopHandler{},

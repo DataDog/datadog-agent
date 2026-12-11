@@ -9,7 +9,6 @@
 package tests
 
 import (
-	"context"
 	"fmt"
 	"net"
 	"os"
@@ -2194,7 +2193,7 @@ func TestFilterBpfCmd(t *testing.T) {
 		assertTriggeredRule(t, rule, "test_bpf_map_create")
 	}, "test_bpf_map_create")
 
-	err = test.GetProbeEvent(func() error {
+	err = test.GetProbeEvent(t.Context(), func() error {
 		if m.Update(uint32(0), uint32(1), ebpf.UpdateAny) != nil {
 			return err
 		}
@@ -2306,7 +2305,7 @@ func TestFilterConnectAddrFamily(t *testing.T) {
 
 	test.WaitSignalFromRule(t, func() error {
 		return runSyscallTesterFunc(
-			context.Background(),
+			t.Context(),
 			t,
 			syscallTester,
 			"connect",
@@ -2320,9 +2319,9 @@ func TestFilterConnectAddrFamily(t *testing.T) {
 		assert.False(t, event.IsSavedByActivityDumps(), "matching connect should be approved by port approver, not sampler")
 	}, "test_connect")
 
-	err = test.GetProbeEvent(func() error {
+	err = test.GetProbeEvent(t.Context(), func() error {
 		if err := runSyscallTesterFunc(
-			context.Background(),
+			t.Context(),
 			t,
 			syscallTester,
 			"connect",
@@ -2334,7 +2333,7 @@ func TestFilterConnectAddrFamily(t *testing.T) {
 			return err
 		}
 		return runSyscallTesterFunc(
-			context.Background(),
+			t.Context(),
 			t,
 			syscallTester,
 			"connect",
@@ -2399,7 +2398,7 @@ func TestFilterBindAddrFamily(t *testing.T) {
 
 	test.WaitSignalFromRule(t, func() error {
 		return runSyscallTesterFunc(
-			context.Background(),
+			t.Context(),
 			t,
 			syscallTester,
 			"bind",
@@ -2413,9 +2412,9 @@ func TestFilterBindAddrFamily(t *testing.T) {
 		assert.False(t, event.IsSavedByActivityDumps(), "matching bind should be approved by port approver, not sampler")
 	}, "test_bind")
 
-	err = test.GetProbeEvent(func() error {
+	err = test.GetProbeEvent(t.Context(), func() error {
 		if err := runSyscallTesterFunc(
-			context.Background(),
+			t.Context(),
 			t,
 			syscallTester,
 			"bind",
@@ -2424,7 +2423,7 @@ func TestFilterBindAddrFamily(t *testing.T) {
 			return err
 		}
 		return runSyscallTesterFunc(
-			context.Background(),
+			t.Context(),
 			t,
 			syscallTester,
 			"bind",
@@ -2491,7 +2490,7 @@ func TestAuidDiscarder(t *testing.T) {
 
 	// 1. send first event not matching the rule to create a discarder.
 	// it's expected that we receive the event
-	err = test.GetProbeEvent(func() error {
+	err = test.GetProbeEvent(t.Context(), func() error {
 		fd, err := openTestFile(test, testFile, syscall.O_CREAT|syscall.O_RDONLY)
 		if err != nil {
 			return err
@@ -2510,7 +2509,7 @@ func TestAuidDiscarder(t *testing.T) {
 	}
 
 	// 2. Re-open testFile : event should be discarded now
-	err = test.GetProbeEvent(func() error {
+	err = test.GetProbeEvent(t.Context(), func() error {
 		fd, err := openTestFile(test, testFile, syscall.O_RDONLY)
 		if err != nil {
 			return err

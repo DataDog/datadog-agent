@@ -74,7 +74,7 @@ func TestNamespacesToWatch(t *testing.T) {
 			cfg.SetInTest("containerd_namespaces", test.containerdNamespaceVal)
 			cfg.SetInTest("containerd_exclude_namespaces", test.excludeNamespaceVal)
 
-			namespaces, err := NamespacesToWatch(context.TODO(), test.client)
+			namespaces, err := NamespacesToWatch(t.Context(), test.client)
 
 			if test.expectsError {
 				assert.Error(t, err)

@@ -66,10 +66,10 @@ func TestProgressGenerationAndBoundedAdmission(t *testing.T) {
 	}
 	defer p.Close()
 	old := progressMessage("file", "10")
-	if _, err := reserveWithSelection(context.Background(), p, old, 1, []string{"a"}); err != nil {
+	if _, err := reserveWithSelection(t.Context(), p, old, 1, []string{"a"}); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
 	defer cancel()
 	if _, err := reserveWithSelection(ctx, p, progressMessage("other", "1"), 1, []string{"a"}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("full capacity should not take ownership: %v", err)
@@ -82,7 +82,7 @@ func TestProgressGenerationAndBoundedAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	newer := progressMessage("file", "20")
-	if _, err := reserveWithSelection(context.Background(), p, newer, 2, []string{"a"}); err != nil {
+	if _, err := reserveWithSelection(t.Context(), p, newer, 2, []string{"a"}); err != nil {
 		t.Fatal(err)
 	}
 	p.CompleteReliableSuccess("a", terminalPayload(newer))
@@ -99,11 +99,11 @@ func TestInvalidSelectionHoldsLaterCheckpoint(t *testing.T) {
 	}
 	defer p.Close()
 	invalid := progressMessage("file", "10")
-	if err := p.HoldInvalid(context.Background(), invalid); err != nil {
+	if err := p.HoldInvalid(t.Context(), invalid); err != nil {
 		t.Fatal(err)
 	}
 	later := progressMessage("file", "20")
-	if _, err := reserveWithSelection(context.Background(), p, later, 1, []string{"a"}); err != nil {
+	if _, err := reserveWithSelection(t.Context(), p, later, 1, []string{"a"}); err != nil {
 		t.Fatal(err)
 	}
 	p.CompleteReliableSuccess("a", terminalPayload(later))
@@ -125,7 +125,7 @@ func TestInvalidBarriersDoNotRetainDeliveredWindows(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer p.Close()
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		for _, id := range []string{"bad-a", "bad-b"} {
 			if err := p.RegisterSource(id, 1); err != nil {
@@ -192,7 +192,7 @@ func TestInvalidationReleasesOnlyCompletedSuffix(t *testing.T) {
 		var records []*message.Message
 		for _, offset := range []string{"1", "2", "3", "4"} {
 			m := progressMessage("file", offset)
-			if _, err := p.Reserve(context.Background(), m, 1); err != nil {
+			if _, err := p.Reserve(t.Context(), m, 1); err != nil {
 				t.Fatal(err)
 			}
 			records = append(records, m)
@@ -201,7 +201,7 @@ func TestInvalidationReleasesOnlyCompletedSuffix(t *testing.T) {
 		p.CompleteLocal(records[3].RoutingToken())
 		admitted := make(chan error, 1)
 		go func() {
-			_, err := p.Reserve(context.Background(), progressMessage("other", "1"), 1)
+			_, err := p.Reserve(t.Context(), progressMessage("other", "1"), 1)
 			admitted <- err
 		}()
 		synctest.Wait()
@@ -240,10 +240,10 @@ func TestReplacementGenerationIgnoresOldCompletion(t *testing.T) {
 	defer p.Close()
 	old := progressMessage("file", "old-10")
 	newer := progressMessage("file", "new-1")
-	if _, err := reserveWithSelection(context.Background(), p, old, 1, []string{"a"}); err != nil {
+	if _, err := reserveWithSelection(t.Context(), p, old, 1, []string{"a"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reserveWithSelection(context.Background(), p, newer, 2, []string{"a"}); err != nil {
+	if _, err := reserveWithSelection(t.Context(), p, newer, 2, []string{"a"}); err != nil {
 		t.Fatal(err)
 	}
 	p.CompleteReliableSuccess("a", terminalPayload(newer))
@@ -271,7 +271,7 @@ func TestObsoleteGenerationCannotBecomeCurrentAgain(t *testing.T) {
 		message    *message.Message
 		generation uint64
 	}{{old, 42}, {newer, 7}} {
-		if _, err := reserveWithSelection(context.Background(), p, entry.message, entry.generation, []string{"a"}); err != nil {
+		if _, err := reserveWithSelection(t.Context(), p, entry.message, entry.generation, []string{"a"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -282,11 +282,11 @@ func TestObsoleteGenerationCannotBecomeCurrentAgain(t *testing.T) {
 	}
 	// The older producer can keep draining after replacement and queue drain.
 	late := progressMessage("file", "old-11")
-	if _, err := reserveWithSelection(context.Background(), p, late, 42, []string{"a"}); err != nil {
+	if _, err := reserveWithSelection(t.Context(), p, late, 42, []string{"a"}); err != nil {
 		t.Fatal(err)
 	}
 	latest := progressMessage("file", "new-2")
-	if _, err := reserveWithSelection(context.Background(), p, latest, 7, []string{"a"}); err != nil {
+	if _, err := reserveWithSelection(t.Context(), p, latest, 7, []string{"a"}); err != nil {
 		t.Fatal(err)
 	}
 	p.CompleteReliableSuccess("a", terminalPayload(latest))
@@ -302,7 +302,7 @@ func TestObsoleteGenerationCannotBecomeCurrentAgain(t *testing.T) {
 	if err := p.RetireSource("file", 42); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reserveWithSelection(context.Background(), p, progressMessage("file", "old-12"), 42, []string{"a"}); !errors.Is(err, ErrObsoleteGeneration) {
+	if _, err := reserveWithSelection(t.Context(), p, progressMessage("file", "old-12"), 42, []string{"a"}); !errors.Is(err, ErrObsoleteGeneration) {
 		t.Fatalf("retired generation accepted: %v", err)
 	}
 	if len(sink.ch) != 0 || p.Pending() != 0 {
@@ -318,14 +318,14 @@ func TestInvalidBarrierDoesNotPreventProducerRetirement(t *testing.T) {
 	}
 	defer p.Close()
 	m := progressMessage("file", "1")
-	if _, err := reserveWithSelection(context.Background(), p, m, 1, []string{"a"}); err != nil {
+	if _, err := reserveWithSelection(t.Context(), p, m, 1, []string{"a"}); err != nil {
 		t.Fatal(err)
 	}
 	p.CompleteReliableSuccess("a", terminalPayload(m))
 	if got := nextCheckpoint(t, sink.ch); got != "1" {
 		t.Fatal(got)
 	}
-	if err := p.HoldInvalid(context.Background(), progressMessage("file", "2")); err != nil {
+	if err := p.HoldInvalid(t.Context(), progressMessage("file", "2")); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.RetireSource("file", 1); err != nil {
@@ -334,7 +334,7 @@ func TestInvalidBarrierDoesNotPreventProducerRetirement(t *testing.T) {
 	if !p.OwnsSource("file") || p.Pending() != 1 {
 		t.Fatal("retirement released unresolved source barrier")
 	}
-	if _, err := reserveWithSelection(context.Background(), p, progressMessage("file", "3"), 1, []string{"a"}); !errors.Is(err, ErrObsoleteGeneration) {
+	if _, err := reserveWithSelection(t.Context(), p, progressMessage("file", "3"), 1, []string{"a"}); !errors.Is(err, ErrObsoleteGeneration) {
 		t.Fatalf("retired producer accepted: %v", err)
 	}
 	if len(sink.ch) != 0 {
@@ -351,7 +351,7 @@ func TestGenerationOwnershipIsBoundedUntilSourceRetires(t *testing.T) {
 	defer p.Close()
 	for _, id := range []string{"a", "b"} {
 		m := progressMessage(id, "1")
-		if _, err := reserveWithSelection(context.Background(), p, m, 1, []string{"g"}); err != nil {
+		if _, err := reserveWithSelection(t.Context(), p, m, 1, []string{"g"}); err != nil {
 			t.Fatal(err)
 		}
 		if err := p.RetireSource(id, 1); !errors.Is(err, ErrSourcePending) {
@@ -362,7 +362,7 @@ func TestGenerationOwnershipIsBoundedUntilSourceRetires(t *testing.T) {
 			t.Fatalf("%s checkpoint: %q", id, got)
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
 	defer cancel()
 	if _, err := reserveWithSelection(ctx, p, progressMessage("c", "1"), 1, []string{"g"}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("ownership capacity did not backpressure new source: %v", err)
@@ -370,7 +370,7 @@ func TestGenerationOwnershipIsBoundedUntilSourceRetires(t *testing.T) {
 	if err := p.RetireSource("a", 1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reserveWithSelection(context.Background(), p, progressMessage("c", "1"), 1, []string{"g"}); err != nil {
+	if _, err := reserveWithSelection(t.Context(), p, progressMessage("c", "1"), 1, []string{"g"}); err != nil {
 		t.Fatalf("retirement did not release ownership capacity: %v", err)
 	}
 }
@@ -384,7 +384,7 @@ func TestGenerationHistoryIsBoundedUntilSourceRetires(t *testing.T) {
 	defer p.Close()
 	for generation := uint64(1); generation <= 2; generation++ {
 		m := progressMessage("file", "1")
-		if _, err := reserveWithSelection(context.Background(), p, m, generation, []string{"g"}); err != nil {
+		if _, err := reserveWithSelection(t.Context(), p, m, generation, []string{"g"}); err != nil {
 			t.Fatal(err)
 		}
 		p.CompleteReliableSuccess("g", terminalPayload(m))
@@ -392,7 +392,7 @@ func TestGenerationHistoryIsBoundedUntilSourceRetires(t *testing.T) {
 			t.Fatalf("generation %d checkpoint: %q", generation, got)
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
 	defer cancel()
 	if _, err := reserveWithSelection(ctx, p, progressMessage("file", "2"), 3, []string{"g"}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("generation history did not backpressure new generation: %v", err)
@@ -400,7 +400,7 @@ func TestGenerationHistoryIsBoundedUntilSourceRetires(t *testing.T) {
 	if err := p.RetireSource("file", 1); err != nil {
 		t.Fatal(err)
 	}
-	ctxAgain, cancelAgain := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	ctxAgain, cancelAgain := context.WithTimeout(t.Context(), 10*time.Millisecond)
 	defer cancelAgain()
 	if _, err := reserveWithSelection(ctxAgain, p, progressMessage("file", "2"), 3, []string{"g"}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("retiring only old generation released current ownership: %v", err)
@@ -408,7 +408,7 @@ func TestGenerationHistoryIsBoundedUntilSourceRetires(t *testing.T) {
 	if err := p.RetireSource("file", 2); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reserveWithSelection(context.Background(), p, progressMessage("file", "2"), 3, []string{"g"}); err != nil {
+	if _, err := reserveWithSelection(t.Context(), p, progressMessage("file", "2"), 3, []string{"g"}); err != nil {
 		t.Fatalf("retirement did not release generation history: %v", err)
 	}
 }
@@ -424,10 +424,10 @@ func TestIndependentEndpointKeepsPreviouslyPersistedPrefix(t *testing.T) {
 	// record at 10 must hold the checkpoint even if a later A record completes.
 	first := progressMessage("file", "10")
 	later := progressMessage("file", "20")
-	if _, err := reserveWithSelection(context.Background(), p, first, 1, []string{"b"}); err != nil {
+	if _, err := reserveWithSelection(t.Context(), p, first, 1, []string{"b"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reserveWithSelection(context.Background(), p, later, 1, []string{"a"}); err != nil {
+	if _, err := reserveWithSelection(t.Context(), p, later, 1, []string{"a"}); err != nil {
 		t.Fatal(err)
 	}
 	p.CompleteReliableSuccess("a", terminalPayload(later))
@@ -449,7 +449,7 @@ func TestProgressCloseReleasesBlockedSink(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := progressMessage("file", "1")
-	if _, err := reserveWithSelection(context.Background(), p, m, 1, []string{"a"}); err != nil {
+	if _, err := reserveWithSelection(t.Context(), p, m, 1, []string{"a"}); err != nil {
 		t.Fatal(err)
 	}
 	p.CompleteReliableSuccess("a", terminalPayload(m))
@@ -472,13 +472,13 @@ func TestSourceBudgetWakesOnlyAfterSafePrefixRelease(t *testing.T) {
 	x := make([]*message.Message, SourcePendingLimit)
 	for i := range x {
 		x[i] = progressMessage("x", "1")
-		if _, err := reserveWithSelection(context.Background(), p, x[i], 1, []string{"a", "b"}); err != nil {
+		if _, err := reserveWithSelection(t.Context(), p, x[i], 1, []string{"a", "b"}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	blocked := progressMessage("x", "65")
 	registered := make(chan error, 1)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	go func() {
 		_, err := reserveWithSelection(ctx, p, blocked, 1, []string{"a", "b"})
@@ -490,7 +490,7 @@ func TestSourceBudgetWakesOnlyAfterSafePrefixRelease(t *testing.T) {
 	case <-time.After(20 * time.Millisecond):
 	}
 	y := progressMessage("y", "1")
-	if _, err := reserveWithSelection(context.Background(), p, y, 1, []string{"b"}); err != nil {
+	if _, err := reserveWithSelection(t.Context(), p, y, 1, []string{"b"}); err != nil {
 		t.Fatal(err)
 	}
 	p.CompleteReliableSuccess("b", terminalPayload(y))
@@ -526,11 +526,11 @@ func TestAggregateBudgetBackpressuresOtherSources(t *testing.T) {
 	defer p.Close()
 	x, y, xLater := progressMessage("x", "1"), progressMessage("y", "1"), progressMessage("x", "2")
 	for _, m := range []*message.Message{x, y, xLater} {
-		if _, err := reserveWithSelection(context.Background(), p, m, 1, []string{"b"}); err != nil {
+		if _, err := reserveWithSelection(t.Context(), p, m, 1, []string{"b"}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
 	if _, err := reserveWithSelection(ctx, p, progressMessage("z", "1"), 1, []string{"b"}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("aggregate exhaustion did not backpressure Z: %v", err)
@@ -539,7 +539,7 @@ func TestAggregateBudgetBackpressuresOtherSources(t *testing.T) {
 	if got := nextCheckpoint(t, sink.ch); got != "1" {
 		t.Fatal(got)
 	}
-	if _, err := reserveWithSelection(context.Background(), p, progressMessage("z", "1"), 1, []string{"b"}); err != nil {
+	if _, err := reserveWithSelection(t.Context(), p, progressMessage("z", "1"), 1, []string{"b"}); err != nil {
 		t.Fatalf("aggregate capacity did not wake Z: %v", err)
 	}
 }
@@ -558,7 +558,7 @@ func TestProgressCancellationUnblocksFullCheckpointQueue(t *testing.T) {
 			defer close(finished)
 			for i := 0; i < 3; i++ {
 				m := progressMessage("file", "10")
-				if _, err := reserveWithSelection(context.Background(), p, m, 1, []string{"a"}); err != nil {
+				if _, err := reserveWithSelection(t.Context(), p, m, 1, []string{"a"}); err != nil {
 					t.Error(err)
 					return
 				}
@@ -591,7 +591,7 @@ func TestRetireProducerWhoseFirstRecordIsInvalid(t *testing.T) {
 	if err := p.RegisterSource("file", 1); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.HoldInvalid(context.Background(), progressMessage("file", "bad-1")); err != nil {
+	if err := p.HoldInvalid(t.Context(), progressMessage("file", "bad-1")); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.RetireSource("file", 1); err != nil {
@@ -610,16 +610,16 @@ func TestRetireAfterCompletedRecordBehindBarrier(t *testing.T) {
 	}
 	defer p.Close()
 	first := progressMessage("file", "1")
-	if _, err := reserveWithSelection(context.Background(), p, first, 1, []string{"a"}); err != nil {
+	if _, err := reserveWithSelection(t.Context(), p, first, 1, []string{"a"}); err != nil {
 		t.Fatal(err)
 	}
 	p.CompleteReliableSuccess("a", terminalPayload(first))
 	_ = nextCheckpoint(t, sink.ch)
-	if err := p.HoldInvalid(context.Background(), progressMessage("file", "bad-2")); err != nil {
+	if err := p.HoldInvalid(t.Context(), progressMessage("file", "bad-2")); err != nil {
 		t.Fatal(err)
 	}
 	third := progressMessage("file", "3")
-	if _, err := reserveWithSelection(context.Background(), p, third, 1, []string{"a"}); err != nil {
+	if _, err := reserveWithSelection(t.Context(), p, third, 1, []string{"a"}); err != nil {
 		t.Fatal(err)
 	}
 	p.CompleteReliableSuccess("a", terminalPayload(third))
@@ -644,7 +644,7 @@ func TestRegisterSourceReservesOwnershipAndHistoryBeforeRecords(t *testing.T) {
 		}
 	}
 	old := progressMessage("file", "old")
-	if _, err := reserveWithSelection(context.Background(), p, old, 42, nil); err != nil {
+	if _, err := reserveWithSelection(t.Context(), p, old, 42, nil); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -653,7 +653,7 @@ func TestRegisterSourceReservesOwnershipAndHistoryBeforeRecords(t *testing.T) {
 	default:
 	}
 	current := progressMessage("file", "new")
-	if _, err := reserveWithSelection(context.Background(), p, current, 7, nil); err != nil {
+	if _, err := reserveWithSelection(t.Context(), p, current, 7, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := nextCheckpoint(t, sink.ch); got != "new" {
@@ -691,12 +691,12 @@ func TestProgressReservedSelectionOutcomes(t *testing.T) {
 			}
 			defer p.Close()
 			first, last := progressMessage("file:test", "1"), progressMessage("file:test", "2")
-			token, err := p.Reserve(context.Background(), first, 1)
+			token, err := p.Reserve(t.Context(), first, 1)
 			if err != nil {
 				t.Fatal(err)
 			}
 			// A later local outcome cannot pass the pending selection.
-			if _, err := reserveWithSelection(context.Background(), p, last, 1, nil); err != nil {
+			if _, err := reserveWithSelection(t.Context(), p, last, 1, nil); err != nil {
 				t.Fatal(err)
 			}
 			if p.Pending() != 2 || len(sink.ch) != 0 {
@@ -739,7 +739,7 @@ func TestProgressInvalidatesSameReservationAndReleasesProducer(t *testing.T) {
 	}
 	defer p.Close()
 	first := progressMessage("file:test", "1")
-	token, err := p.Reserve(context.Background(), first, 1)
+	token, err := p.Reserve(t.Context(), first, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -761,7 +761,7 @@ func TestProgressInvalidatesSameReservationAndReleasesProducer(t *testing.T) {
 		t.Fatal("retirement removed invalid barrier")
 	}
 	later := progressMessage("file:test", "2")
-	if _, err := p.Reserve(context.Background(), later, 2); err != nil {
+	if _, err := p.Reserve(t.Context(), later, 2); err != nil {
 		t.Fatal(err)
 	}
 	p.CompleteLocal(later.RoutingToken())
@@ -779,11 +779,11 @@ func TestProgressPendingSelectionBoundsAdmissionAndCancellation(t *testing.T) {
 		}
 		defer p.Close()
 		first := progressMessage("file:test", "1")
-		token, err := p.Reserve(context.Background(), first, 1)
+		token, err := p.Reserve(t.Context(), first, 1)
 		if err != nil {
 			t.Fatal(err)
 		}
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(t.Context())
 		reserved := make(chan error, 1)
 		go func() { _, err := p.Reserve(ctx, progressMessage("file:other", "2"), 1); reserved <- err }()
 		synctest.Wait()
@@ -809,7 +809,7 @@ func TestProgressAnonymousSelectionFailureReleasesCapacity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
-	token, err := p.Reserve(context.Background(), progressMessage("", ""), 0)
+	token, err := p.Reserve(t.Context(), progressMessage("", ""), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -828,13 +828,13 @@ func TestProgressSelectionCompletionUnblocksCapacity(t *testing.T) {
 		}
 		defer p.Close()
 		first := progressMessage("file:test", "1")
-		token, err := p.Reserve(context.Background(), first, 1)
+		token, err := p.Reserve(t.Context(), first, 1)
 		if err != nil {
 			t.Fatal(err)
 		}
 		reserved := make(chan error, 1)
 		later := progressMessage("file:test", "2")
-		go func() { _, err := p.Reserve(context.Background(), later, 1); reserved <- err }()
+		go func() { _, err := p.Reserve(t.Context(), later, 1); reserved <- err }()
 		synctest.Wait()
 		select {
 		case err := <-reserved:
@@ -879,7 +879,7 @@ func TestProgressNilSinkDoesNotBlockCompletion(t *testing.T) {
 					// Exceed both the publication queue and the single in-flight forward.
 					for i := 0; i < 4; i++ {
 						m := progressMessage("file:test", "1")
-						token, err := p.Reserve(context.Background(), m, 1)
+						token, err := p.Reserve(t.Context(), m, 1)
 						if err != nil {
 							t.Error(err)
 							return
@@ -933,7 +933,7 @@ func BenchmarkProgressReserveAttachComplete(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for range b.N {
-				token, err := p.Reserve(context.Background(), m, 1)
+				token, err := p.Reserve(b.Context(), m, 1)
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -965,14 +965,14 @@ func TestProgressWakesAllWaitingAdmissions(t *testing.T) {
 				}
 				defer p.Close()
 				first := progressMessage("file:test", "1")
-				token, err := p.Reserve(context.Background(), first, 1)
+				token, err := p.Reserve(t.Context(), first, 1)
 				if err != nil {
 					t.Fatal(err)
 				}
 				finished := make(chan error, 2)
 				for range 2 {
 					go func() {
-						token, err := p.Reserve(context.Background(), progressMessage("file:test", "later"), 1)
+						token, err := p.Reserve(t.Context(), progressMessage("file:test", "later"), 1)
 						if err == nil {
 							p.CompleteLocal(token)
 						}
@@ -1046,16 +1046,16 @@ func TestPendingReliableEndpointsOnlyIncludesUnresolvedSourceRecipients(t *testi
 	defer p.Close()
 	register := func(identifier, offset string, endpoints []string) *message.Message {
 		m := progressMessage(identifier, offset)
-		if _, err := reserveWithSelection(context.Background(), p, m, 1, endpoints); err != nil {
+		if _, err := reserveWithSelection(t.Context(), p, m, 1, endpoints); err != nil {
 			t.Fatal(err)
 		}
 		return m
 	}
 	first := register("file:test", "1", []string{"a", "b"})
-	if _, err := p.Reserve(context.Background(), progressMessage("file:test", "2"), 1); err != nil {
+	if _, err := p.Reserve(t.Context(), progressMessage("file:test", "2"), 1); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.HoldInvalid(context.Background(), progressMessage("file:test", "3")); err != nil {
+	if err := p.HoldInvalid(t.Context(), progressMessage("file:test", "3")); err != nil {
 		t.Fatal(err)
 	}
 	completed := register("file:test", "4", []string{"d"})

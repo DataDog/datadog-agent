@@ -46,7 +46,7 @@ func TestTCProbesLockOrder(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { handle.Close() })
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 
 	var wg sync.WaitGroup

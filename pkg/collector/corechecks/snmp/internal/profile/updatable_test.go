@@ -6,13 +6,14 @@
 package profile
 
 import (
+	"testing"
+	"time"
+
 	"github.com/DataDog/datadog-agent/pkg/networkdevice/profile/profiledefinition"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/benbjohnson/clock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"testing"
-	"time"
 )
 
 func makeMetrics(oids ...string) []profiledefinition.MetricsConfig {

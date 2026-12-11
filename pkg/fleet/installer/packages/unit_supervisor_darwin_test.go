@@ -197,7 +197,7 @@ func step(t *testing.T) bool {
 	t.Helper()
 
 	var pendingSince time.Time
-	done, err := superviseUnitsStep(context.Background(), &pendingSince)
+	done, err := superviseUnitsStep(t.Context(), &pendingSince)
 	require.NoError(t, err)
 	return done
 }
@@ -207,7 +207,7 @@ func step(t *testing.T) bool {
 func holdInstallerLock(t *testing.T) func() {
 	t.Helper()
 
-	command, err := db.New(context.Background(), configExperimentLockPath)
+	command, err := db.New(t.Context(), configExperimentLockPath)
 	require.NoError(t, err)
 	var once sync.Once
 	release := func() { once.Do(func() { require.NoError(t, command.Close()) }) }
@@ -219,7 +219,7 @@ func holdInstallerLock(t *testing.T) func() {
 func runSupervisor(t *testing.T) <-chan error {
 	t.Helper()
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- superviseUnits(ctx) }()
 	t.Cleanup(cancel)
@@ -399,13 +399,13 @@ func TestSupervisorWaitsForAStartingExperiment(t *testing.T) {
 	release := holdInstallerLock(t)
 
 	var pendingSince time.Time
-	done, err := superviseUnitsStep(context.Background(), &pendingSince)
+	done, err := superviseUnitsStep(t.Context(), &pendingSince)
 	require.NoError(t, err)
 	assert.False(t, done)
 	assert.FileExists(t, configExperimentDeadlinePath, "a start in progress must not be ended")
 
 	unitsStartGrace = 0
-	done, err = superviseUnitsStep(context.Background(), &pendingSince)
+	done, err = superviseUnitsStep(t.Context(), &pendingSince)
 	require.NoError(t, err)
 	assert.False(t, done, "the experiment is ended, but the daemon waits for the command")
 	release()
@@ -466,7 +466,7 @@ func TestSupervisorRemovesTheDaemonDefinitionLast(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(stuck, "keep"), 0o755))
 
 	var pendingSince time.Time
-	done, err := superviseUnitsStep(context.Background(), &pendingSince)
+	done, err := superviseUnitsStep(t.Context(), &pendingSince)
 	assert.Error(t, err)
 	assert.False(t, done)
 	assert.FileExists(t, filepath.Join(launchdJobDir, installerJob+"-exp.plist"))
@@ -540,7 +540,7 @@ func TestSuperviseUnitsSurvivesAPanic(t *testing.T) {
 	t.Cleanup(func() { launchdClient = original })
 
 	var pendingSince time.Time
-	done, err := superviseUnitsStep(context.Background(), &pendingSince)
+	done, err := superviseUnitsStep(t.Context(), &pendingSince)
 	assert.False(t, done)
 	assert.ErrorContains(t, err, "injected panic")
 }
@@ -551,7 +551,7 @@ func TestEnsureUnitSupervisorWritesTheEmbeddedDefinition(t *testing.T) {
 	l := stubLiveLaunchd(t)
 	dir := stubJobDir(t)
 
-	require.NoError(t, ensureUnitSupervisor(context.Background()))
+	require.NoError(t, ensureUnitSupervisor(t.Context()))
 	written, err := os.ReadFile(filepath.Join(dir, unitSupervisorJob+".plist"))
 	require.NoError(t, err)
 	assert.Equal(t, embedded.GetLaunchdUnitSupervisorJob(), written)
@@ -559,7 +559,7 @@ func TestEnsureUnitSupervisorWritesTheEmbeddedDefinition(t *testing.T) {
 	assert.Equal(t, 1, l.count("bootstrap", filepath.Join(dir, unitSupervisorJob+".plist")))
 	assert.Equal(t, 1, l.count("kickstart", "system/"+unitSupervisorJob))
 
-	require.NoError(t, ensureUnitSupervisor(context.Background()))
+	require.NoError(t, ensureUnitSupervisor(t.Context()))
 	assert.Equal(t, 1, l.count("bootstrap", filepath.Join(dir, unitSupervisorJob+".plist")), "a loaded supervisor is not reloaded")
 	assert.Equal(t, 2, l.count("kickstart", "system/"+unitSupervisorJob))
 	assert.Equal(t, 1, l.count("enable", "system/"+unitSupervisorJob), "a loaded supervisor is not enabled again")
@@ -572,7 +572,7 @@ func TestEnsureUnitSupervisorClearsADisabledOverride(t *testing.T) {
 	stubJobDir(t)
 	l.disabled["system/"+unitSupervisorJob] = true
 
-	require.NoError(t, ensureUnitSupervisor(context.Background()))
+	require.NoError(t, ensureUnitSupervisor(t.Context()))
 	assert.Equal(t, 1, l.count("kickstart", "system/"+unitSupervisorJob))
 }
 
@@ -622,7 +622,7 @@ func TestSupervisorHandsTheDaemonOverAsSoonAsTheCommandExits(t *testing.T) {
 	done := make(chan bool, 1)
 	go func() {
 		var pendingSince time.Time
-		finished, _ := superviseUnitsStep(context.Background(), &pendingSince)
+		finished, _ := superviseUnitsStep(t.Context(), &pendingSince)
 		done <- finished
 	}()
 	// The step retries the lock every installerLockRetry; for a few of them, the daemon running the

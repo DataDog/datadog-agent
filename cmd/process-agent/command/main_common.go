@@ -57,7 +57,7 @@ import (
 	agent "github.com/DataDog/datadog-agent/comp/process/agent/def"
 	apiserver "github.com/DataDog/datadog-agent/comp/process/apiserver/def"
 	expvars "github.com/DataDog/datadog-agent/comp/process/expvars/def"
-	"github.com/DataDog/datadog-agent/comp/process/hostinfo/def"
+	hostinfo "github.com/DataDog/datadog-agent/comp/process/hostinfo/def"
 	profiler "github.com/DataDog/datadog-agent/comp/process/profiler/def"
 	processstatusfx "github.com/DataDog/datadog-agent/comp/process/status/fx"
 	"github.com/DataDog/datadog-agent/comp/process/types"

@@ -59,7 +59,7 @@ func TestCollectProcessesSignalsReadinessAfterSuccessfulEmptyScan(t *testing.T) 
 	c.probe.EXPECT().ProcessesByPID(mock.Anything, false).Return(map[int32]*procutil.Process{}, nil).Once()
 	c.mockContainerProvider.EXPECT().GetPidToCid(cacheValidityNoRT).Return(nil).Times(1)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	processesReady := make(chan struct{})
 	done := make(chan struct{})
@@ -89,7 +89,7 @@ func TestCollectProcessesDoesNotSignalReadinessAfterFailedScan(t *testing.T) {
 		Return(nil, assert.AnError).
 		Once()
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	processesReady := make(chan struct{})
 	done := make(chan struct{})
 	go func() {
@@ -160,7 +160,7 @@ func TestBasicCreatedProcessesCollection(t *testing.T) {
 
 			c := setUpCollectorTest(t, cfg, nil, nil)
 
-			ctx, cancel := context.WithCancel(context.TODO())
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 
 			c.probe.On("ProcessesByPID", mock.Anything, mock.Anything).Return(tc.processesToCollect, nil).Times(1)
@@ -239,7 +239,7 @@ func TestCreatedProcessesCollectionWithLanguages(t *testing.T) {
 
 			c := setUpCollectorTest(t, cfg, nil, nil)
 
-			ctx, cancel := context.WithCancel(context.TODO())
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 
 			c.probe.On("ProcessesByPID", mock.Anything, mock.Anything).Return(tc.processesToCollect, nil).Times(1)
@@ -345,7 +345,7 @@ func TestCreatedProcessesCollectionWithContainers(t *testing.T) {
 
 			c := setUpCollectorTest(t, cfg, nil, nil)
 
-			ctx, cancel := context.WithCancel(context.TODO())
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 
 			c.probe.On("ProcessesByPID", mock.Anything, mock.Anything).Return(tc.processesToCollect, nil).Times(1)
@@ -526,7 +526,7 @@ func TestProcessLifecycleCollection(t *testing.T) {
 
 			c := setUpCollectorTest(t, cfg, nil, nil)
 
-			ctx, cancel := context.WithCancel(context.TODO())
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 
 			c.probe.On("ProcessesByPID", mock.Anything, mock.Anything).Return(tc.processesToCollectA, nil).Times(1)
@@ -649,7 +649,7 @@ func TestStartConfiguration(t *testing.T) {
 
 			c := setUpCollectorTest(t, cfg, tc.sysConfigOverrides, nil)
 
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 
 			// set up mocks as some configurations result in calls
@@ -789,7 +789,7 @@ func TestProcessDifferentCmdline(t *testing.T) {
 
 	c := setUpCollectorTest(t, cfg, nil, nil)
 
-	ctx, cancel := context.WithCancel(context.TODO())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
 	// First collection returns bash
@@ -1015,7 +1015,7 @@ func TestContainerIDRaceCondition(t *testing.T) {
 
 	c := setUpCollectorTest(t, cfg, nil, nil)
 
-	ctx, cancel := context.WithCancel(context.TODO())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
 	// Cycle 1: process exists but container ID is not yet available

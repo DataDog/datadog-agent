@@ -6,9 +6,10 @@
 package common
 
 import (
-	"github.com/stretchr/testify/require"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestWorkloadTokenRequestValidation(t *testing.T) {

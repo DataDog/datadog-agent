@@ -26,7 +26,7 @@ func TestFromContainerNotContainerized(t *testing.T) {
 	}()
 	configIsContainerized = func() bool { return false }
 
-	_, err := fromContainer(context.TODO(), "")
+	_, err := fromContainer(t.Context(), "")
 	assert.Error(t, err)
 }
 
@@ -46,7 +46,7 @@ func TestFromContainer(t *testing.T) {
 	dockerGetHostname = func(context.Context) (string, error) { return "docker-hostname", nil }
 	kubeletGetHostname = func(context.Context) (string, error) { return "kubelet-hostname", nil }
 
-	ctx := context.TODO()
+	ctx := t.Context()
 
 	// kubernetes
 
@@ -92,6 +92,6 @@ func TestFromContainerInvalidHostname(t *testing.T) {
 	dockerGetHostname = func(context.Context) (string, error) { return "hostname_with_underscore", nil }
 	kubeletGetHostname = func(context.Context) (string, error) { return "hostname_with_underscore", nil }
 
-	_, err := fromContainer(context.TODO(), "")
+	_, err := fromContainer(t.Context(), "")
 	require.Error(t, err)
 }

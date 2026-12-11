@@ -58,7 +58,7 @@ func Test_discoverAPIServerFeatures(t *testing.T) {
 					return false, nil, nil
 				})
 
-				ctx, cancel := context.WithCancel(context.Background())
+				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				if tt.canceled {
 					cancel()

@@ -41,7 +41,7 @@ import (
 
 func TestBundleDependencies(t *testing.T) {
 	fxutil.TestBundle(t, Bundle(),
-		fx.Provide(func() context.Context { return context.TODO() }), // fx.Supply(ctx) fails with a missing type error.
+		fx.Provide(func() context.Context { return t.Context() }), // fx.Supply(ctx) fails with a missing type error.
 		fx.Supply(core.BundleParams{}),
 		core.Bundle(),
 		workloadmetafx.Module(workloadmeta.NewParams()),
@@ -73,7 +73,7 @@ func TestMockBundleDependencies(t *testing.T) {
 	defer func() { os.Unsetenv("DDTEST_DEFAULT_LOG_FILE_PATH") }()
 
 	cfg := fxutil.Test[traceconfigdef.Component](t, fx.Options(
-		fx.Provide(func() context.Context { return context.TODO() }), // fx.Supply(ctx) fails with a missing type error.
+		fx.Provide(func() context.Context { return t.Context() }), // fx.Supply(ctx) fails with a missing type error.
 		fx.Supply(core.BundleParams{}),
 		fx.Provide(func() coreconfig.Component { return coreconfig.NewMock(t) }),
 		fx.Provide(func() secrets.Component { return secretsmock.New(t) }),

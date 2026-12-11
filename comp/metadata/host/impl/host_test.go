@@ -7,7 +7,6 @@ package hostimpl
 
 import (
 	"bytes"
-	"context"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -24,7 +23,7 @@ import (
 	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
-	"github.com/DataDog/datadog-agent/comp/metadata/resources/def"
+	resources "github.com/DataDog/datadog-agent/comp/metadata/resources/def"
 	resourcesmock "github.com/DataDog/datadog-agent/comp/metadata/resources/mock"
 	"github.com/DataDog/datadog-agent/pkg/serializer"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
@@ -231,7 +230,7 @@ func TestFlareProvider(t *testing.T) {
 
 	hostProvider := ret.Comp.(*host)
 	fbMock := flarehelpers.NewFlareBuilderMock(t, false)
-	hostProvider.fillFlare(context.Background(), fbMock)
+	hostProvider.fillFlare(t.Context(), fbMock)
 
 	fbMock.AssertFileExists(filepath.Join("metadata", "host.json"))
 }

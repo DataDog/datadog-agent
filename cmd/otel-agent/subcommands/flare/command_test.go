@@ -8,7 +8,6 @@ package flare
 import (
 	"archive/zip"
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -838,7 +837,7 @@ func TestLoadCustomerConfigEnvReference(t *testing.T) {
 			configContent := "exporters:\n  datadog:\n    api:\n      key: " + tt.reference + "\n"
 			require.NoError(t, os.WriteFile(configPath, []byte(configContent), 0644))
 
-			customerConfig, err := loadCustomerConfig(context.Background(), []string{"file:" + configPath})
+			customerConfig, err := loadCustomerConfig(t.Context(), []string{"file:" + configPath})
 			require.NoError(t, err)
 			assert.Contains(t, customerConfig, "key: "+tt.want, "the reference should stay a reference, like in the live flare")
 			assert.NotContains(t, customerConfig, testAPIKey, "the value of the environment should not be in the configuration")
@@ -863,7 +862,7 @@ func TestDiscoverDebugSources(t *testing.T) {
 	require.NoError(t, err)
 
 	// Discover debug sources
-	sources := discoverDebugSources(context.TODO(), []string{"file:" + configPath})
+	sources := discoverDebugSources(t.Context(), []string{"file:" + configPath})
 
 	// Verify all three extensions are discovered
 	assert.Contains(t, sources, "health_check", "health_check should be discovered")
@@ -1090,7 +1089,7 @@ func TestDiscoverDebugSourcesOddEndpoints(t *testing.T) {
 
 	var sources map[string]extensiontypes.OTelFlareSource
 	require.NotPanics(t, func() {
-		sources = discoverDebugSources(context.TODO(), []string{"file:" + configPath})
+		sources = discoverDebugSources(t.Context(), []string{"file:" + configPath})
 	})
 
 	assert.Len(t, sources, 2)

@@ -9,6 +9,7 @@
 package ddflareextensionimpl
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -44,7 +45,7 @@ func TestNewFactoryForAgent(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, ext)
 	t.Cleanup(func() {
-		require.NoError(t, ext.Shutdown(t.Context()))
+		require.NoError(t, ext.Shutdown(context.Background())) //nolint:usetesting
 	})
 
 	_, ok := ext.(*ddExtension)

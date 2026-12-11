@@ -6,7 +6,6 @@
 package cspm
 
 import (
-	"context"
 	"encoding/json"
 	"slices"
 	"strconv"
@@ -116,7 +115,7 @@ func processIDs(t *testing.T, env *environments.Kubernetes, pod, prefix string) 
 // podNode returns the node pod runs on.
 func podNode(t *testing.T, env *environments.Kubernetes, pod string) string {
 	t.Helper()
-	p, err := env.KubernetesCluster.Client().CoreV1().Pods("datadog").Get(context.Background(), pod, metav1.GetOptions{})
+	p, err := env.KubernetesCluster.Client().CoreV1().Pods("datadog").Get(t.Context(), pod, metav1.GetOptions{})
 	require.NoError(t, err)
 	return p.Spec.NodeName
 }

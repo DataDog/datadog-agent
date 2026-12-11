@@ -6,7 +6,6 @@
 package gpu
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,7 +41,7 @@ func TestCTracerVersion(t *testing.T) {
 }
 
 func TestSetupGPUCheck(t *testing.T) {
-	span, _ := telemetry.StartSpanFromContext(context.Background(), "test")
+	span, _ := telemetry.StartSpanFromContext(t.Context(), "test")
 	s := &common.Setup{Span: span, Out: &common.Output{}}
 
 	setupGPUCheck(s)
@@ -136,7 +135,7 @@ func TestSetupDatabricksHostTags(t *testing.T) {
 
 func TestSetupTracerEnv(t *testing.T) {
 	newSetup := func() *common.Setup {
-		span, _ := telemetry.StartSpanFromContext(context.Background(), "test")
+		span, _ := telemetry.StartSpanFromContext(t.Context(), "test")
 		return &common.Setup{Span: span, Out: &common.Output{}}
 	}
 
@@ -206,7 +205,7 @@ func TestSetupTracerEnv(t *testing.T) {
 
 func TestSetupTracerConfig(t *testing.T) {
 	newSetup := func() *common.Setup {
-		span, _ := telemetry.StartSpanFromContext(context.Background(), "test")
+		span, _ := telemetry.StartSpanFromContext(t.Context(), "test")
 		return &common.Setup{Span: span, Out: &common.Output{}}
 	}
 
@@ -263,7 +262,7 @@ func TestSetupDatabricksEnv(t *testing.T) {
 			if tt.currentEnv != "" {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, "datadog.yaml"), []byte("env: "+tt.currentEnv+"\n"), 0640))
 			}
-			span, _ := telemetry.StartSpanFromContext(context.Background(), "test")
+			span, _ := telemetry.StartSpanFromContext(t.Context(), "test")
 			s := &common.Setup{Span: span, Out: &common.Output{}}
 
 			setupDatabricksEnv(s, dir)
@@ -357,7 +356,7 @@ func TestSetupDatabricksLogs(t *testing.T) {
 			for k, v := range tt.env {
 				t.Setenv(k, v)
 			}
-			span, _ := telemetry.StartSpanFromContext(context.Background(), "test")
+			span, _ := telemetry.StartSpanFromContext(t.Context(), "test")
 			s := &common.Setup{Span: span, Out: &common.Output{}}
 			s.Config.IntegrationConfigs = map[string]config.IntegrationConfig{}
 

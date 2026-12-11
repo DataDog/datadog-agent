@@ -9,7 +9,6 @@ package resourcesimpl
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -22,7 +21,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameimpl"
-	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
+	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	"github.com/DataDog/datadog-agent/pkg/serializer"
@@ -132,7 +131,7 @@ func TestCollect(t *testing.T) {
 	r := ret.Comp.(*resourcesImpl)
 	r.hostname = "resources-test-hostname"
 
-	interval := r.collect(context.Background())
+	interval := r.collect(t.Context())
 	assert.Equal(t, defaultCollectInterval, interval)
 	s.AssertExpectations(t)
 }
@@ -155,7 +154,7 @@ func TestCollectError(t *testing.T) {
 	)
 
 	r := ret.Comp.(*resourcesImpl)
-	interval := r.collect(context.Background())
+	interval := r.collect(t.Context())
 	assert.Equal(t, defaultCollectInterval, interval)
 	s.AssertExpectations(t)
 }

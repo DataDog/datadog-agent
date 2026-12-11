@@ -28,7 +28,7 @@ func NewGoTLSServer(t *testing.T, serverAddr string) *exec.Cmd {
 	serverBin := buildGoTLSServerBin(t)
 	args := []string{serverBin, serverAddr}
 
-	timedCtx, cancel := context.WithTimeout(context.Background(), time.Second*60)
+	timedCtx, cancel := context.WithTimeout(t.Context(), time.Second*60)
 	commandLine := strings.Join(args, " ")
 
 	c, _, err := nettestutil.StartCommandCtx(timedCtx, commandLine)

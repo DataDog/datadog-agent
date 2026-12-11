@@ -102,7 +102,7 @@ func TestStreamingProvider_run(t *testing.T) {
 		},
 	})
 
-	ctx, cancel := context.WithCancel(context.TODO())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	go provider.run(ctx)
 
@@ -953,7 +953,7 @@ func TestStreamingProvider_KueueWorkloadTagsAfterWorkloadArrivesLate(t *testing.
 
 	// Start the tagger. It listens to workloadmeta and we record the tags it
 	// generates for each entity.
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	tags := &recordingTagProcessor{latest: make(map[taggertypes.EntityID]*taggertypes.TagInfo)}
 	go taggercollectors.NewWorkloadMetaCollector(ctx, configmock.New(t), wmetaMock, tags).Run(ctx)
@@ -1204,7 +1204,7 @@ func TestStreamingProvider_isActive(t *testing.T) {
 
 	require.False(t, provider.isActive())
 
-	ctx, cancel := context.WithCancel(context.TODO())
+	ctx, cancel := context.WithCancel(t.Context())
 	provider.start(ctx)
 	require.True(t, provider.isActive())
 
@@ -1233,7 +1233,7 @@ func TestStreamingProvider_isActive_unimplemented(t *testing.T) {
 		wmeta:     wmetaMock,
 	}
 
-	ctx, cancel := context.WithCancel(context.TODO())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	provider.start(ctx)
 

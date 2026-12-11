@@ -8,7 +8,6 @@
 package autoinstrumentation
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -511,7 +510,7 @@ func TestMutatePod_ReinvocationDropsConflictingLdSoPreloadMount(t *testing.T) {
 	rawPod, err := json.Marshal(pod)
 	require.NoError(t, err)
 
-	patchJSON, err := mutatecommon.Mutate(context.Background(), rawPod, pod.Namespace, "test", f.MutatePod, nil)
+	patchJSON, err := mutatecommon.Mutate(t.Context(), rawPod, pod.Namespace, "test", f.MutatePod, nil)
 	require.NoError(t, err)
 	patch, err := jsonpatch.DecodePatch(patchJSON)
 	require.NoError(t, err)

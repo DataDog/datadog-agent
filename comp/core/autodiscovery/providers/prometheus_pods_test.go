@@ -39,7 +39,7 @@ func TestStream(t *testing.T) {
 	provider, ok := providerInterface.(*PrometheusPodsConfigProvider)
 	require.True(t, ok)
 
-	ctx, cancel := context.WithCancel(context.TODO())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
 	configCh := provider.Stream(ctx)
@@ -145,7 +145,7 @@ func TestStream_NoAnnotations(t *testing.T) {
 	provider, ok := providerInterface.(*PrometheusPodsConfigProvider)
 	require.True(t, ok)
 
-	ctx, cancel := context.WithCancel(context.TODO())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
 	configCh := provider.Stream(ctx)

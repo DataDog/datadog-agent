@@ -26,7 +26,7 @@ func NewGRPCTLSServer(t *testing.T, addr string, useTLS bool) (*exec.Cmd, contex
 	if useTLS {
 		args = append(args, "-tls")
 	}
-	cancelCtx, cancel := context.WithCancel(context.Background())
+	cancelCtx, cancel := context.WithCancel(t.Context())
 	commandLine := strings.Join(args, " ")
 	c, _, err := nettestutil.StartCommandCtx(cancelCtx, commandLine)
 

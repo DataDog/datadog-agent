@@ -7,14 +7,13 @@
 package serverimpl
 
 import (
-	"context"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	"github.com/DataDog/datadog-agent/comp/dogstatsd/listeners"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/metrics/event"
@@ -459,7 +458,7 @@ func TestProcessedMetricsOrigin(t *testing.T) {
 
 		// Stop the server so the parser-only assertions below can't race with
 		// the worker goroutines started by fulfillDepsWithConfigOverride.
-		require.NoError(t, s.stop(context.Background()))
+		require.NoError(t, s.stop(t.Context()))
 
 		assert.Len(s.cachedOriginCounters, 0, "this cache must be empty")
 		assert.Len(s.cachedOrder, 0, "this cache list must be empty")

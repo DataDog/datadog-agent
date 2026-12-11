@@ -34,7 +34,7 @@ func RequireTrueBeforeTimeout(t *testing.T, frequency, timeout time.Duration, co
 }
 
 func assertTrueBeforeTimeout(t *testing.T, frequency, timeout time.Duration, condition func() bool) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	defer cancel()
 	r := make(chan bool, 1)
 

@@ -65,7 +65,7 @@ func TestStreamEntities(t *testing.T) {
 		store := newWorkloadmetaMock(t)
 		server := newTestServer(store)
 		testContainerID := "container-1"
-		ctx, cancel := context.WithCancel(context.TODO())
+		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		stream := &mockStream{ctx: ctx}
 
@@ -108,7 +108,7 @@ func TestStreamEntities(t *testing.T) {
 		store := newWorkloadmetaMock(t)
 		s := newTestServer(store)
 		testContainerID := "container-1"
-		ctx, cancel := context.WithCancel(context.TODO())
+		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		stream := &mockStream{ctx: ctx}
 
@@ -162,7 +162,7 @@ func TestStreamEntities(t *testing.T) {
 	t.Run("returns error when send fails", func(t *testing.T) {
 		store := newWorkloadmetaMock(t)
 		s := newTestServer(store)
-		ctx, cancel := context.WithCancel(context.TODO())
+		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 
 		stream := &mockStream{
@@ -191,7 +191,7 @@ func TestStreamEntities(t *testing.T) {
 	t.Run("returns without error when context is cancelled", func(t *testing.T) {
 		store := newWorkloadmetaMock(t)
 		s := newTestServer(store)
-		ctx, cancel := context.WithCancel(context.TODO())
+		ctx, cancel := context.WithCancel(t.Context())
 		stream := &mockStream{ctx: ctx}
 
 		done := make(chan error, 1)
@@ -214,7 +214,7 @@ func TestStreamEntities(t *testing.T) {
 		s := newTestServer(store)
 		s.sendQueueSize = 1 // Size 1 to test easily the queue full case
 
-		ctx, cancel := context.WithCancel(context.TODO())
+		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 
 		// Slow sender: takes longer than sendQueueTimeout to process each
@@ -269,7 +269,7 @@ func TestStreamEntities(t *testing.T) {
 func newWorkloadmetaMock(t *testing.T) workloadmetamock.Mock {
 	return fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 		core.MockBundle(),
-		fx.Supply(context.TODO()),
+		fx.Supply(t.Context()),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 }

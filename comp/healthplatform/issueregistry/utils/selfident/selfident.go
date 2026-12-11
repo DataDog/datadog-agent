@@ -17,6 +17,7 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/config/env"
 	containermetrics "github.com/DataDog/datadog-agent/pkg/util/containers/metrics/provider"
+
 	// Register the cgroup-based self-container collector without pulling in every runtime collector.
 	_ "github.com/DataDog/datadog-agent/pkg/util/containers/metrics/system"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"

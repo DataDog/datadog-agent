@@ -1103,7 +1103,7 @@ func TestProcessKillerConcurrentWarmupAndTicker(t *testing.T) {
 		require.NoError(t, err)
 		rule, ruleSet := craftKillRule(t, "test-rule", "process")
 
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		var wg sync.WaitGroup
 		pk.Start(ctx, &wg)

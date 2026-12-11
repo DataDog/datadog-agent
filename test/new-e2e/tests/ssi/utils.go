@@ -38,14 +38,14 @@ const datadogMutatingWebhookName = "datadog-webhook"
 var DefaultExpectedContainers = []string{DefaultAppName}
 
 func GetPodsInNamespace(t *testing.T, client kubeClient.Interface, namespace string) []corev1.Pod {
-	res, err := client.CoreV1().Pods(namespace).List(context.Background(), v1.ListOptions{})
+	res, err := client.CoreV1().Pods(namespace).List(t.Context(), v1.ListOptions{})
 	require.NoError(t, err, "received an error fetching pods")
 	return res.Items
 }
 
 func FindPodInNamespace(t *testing.T, client kubeClient.Interface, namespace string, appName string) *corev1.Pod {
 	t.Helper()
-	pod, err := findPodInNamespace(context.Background(), client, namespace, appName)
+	pod, err := findPodInNamespace(t.Context(), client, namespace, appName)
 	require.NoError(t, err)
 	return pod
 }
@@ -68,7 +68,7 @@ func findPodInNamespace(ctx context.Context, client kubeClient.Interface, namesp
 // is observed.
 func RestartPod(t *testing.T, client kubeClient.Interface, namespace string, appName string) {
 	t.Helper()
-	_, err := restartPod(context.Background(), client, namespace, appName)
+	_, err := restartPod(t.Context(), client, namespace, appName)
 	require.NoError(t, err)
 }
 
@@ -108,7 +108,7 @@ func restartPod(ctx context.Context, client kubeClient.Interface, namespace, app
 // behind the Helm release being reported ready.
 func WaitForAdmissionWebhookReady(t *testing.T, client kubeClient.Interface) {
 	require.Eventually(t, func() bool {
-		_, err := client.AdmissionregistrationV1().MutatingWebhookConfigurations().Get(context.Background(), datadogMutatingWebhookName, v1.GetOptions{})
+		_, err := client.AdmissionregistrationV1().MutatingWebhookConfigurations().Get(t.Context(), datadogMutatingWebhookName, v1.GetOptions{})
 		return err == nil
 	}, 5*time.Minute, 5*time.Second, "Datadog mutating webhook %q was not created in time", datadogMutatingWebhookName)
 }
@@ -156,7 +156,7 @@ func hasAPMInjectionAnnotation(pod *corev1.Pod) bool {
 // RestartUntil deletes and recreates the app pod until ready returns true.
 func RestartUntil(t *testing.T, client kubeClient.Interface, namespace, appName string, ready func(*corev1.Pod) bool) *corev1.Pod {
 	t.Helper()
-	pod, err := restartUntil(context.Background(), client, namespace, appName, ready)
+	pod, err := restartUntil(t.Context(), client, namespace, appName, ready)
 	require.NoError(t, err, "pod %s in namespace %s did not reach the expected admission state", appName, namespace)
 	return pod
 }

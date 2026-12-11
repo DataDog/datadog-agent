@@ -6,8 +6,9 @@
 package snmpparse
 
 import (
-	"github.com/stretchr/testify/assert"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
 )
 
 var vals = OptPairs[int]{
