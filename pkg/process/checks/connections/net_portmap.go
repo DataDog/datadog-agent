@@ -5,7 +5,7 @@
 
 //go:build linux || windows
 
-package checks
+package connections
 
 import (
 	"maps"

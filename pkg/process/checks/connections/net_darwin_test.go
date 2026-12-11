@@ -5,7 +5,7 @@
 
 //go:build darwin
 
-package checks
+package connections
 
 import (
 	"testing"

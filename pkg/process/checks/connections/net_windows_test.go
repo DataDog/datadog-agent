@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-package checks
+package connections
 
 import (
 	"testing"
@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/DataDog/datadog-agent/pkg/process/checks"
 	"github.com/DataDog/datadog-agent/pkg/process/metadata/parser"
 )
 
@@ -51,7 +52,7 @@ func TestRemoteServiceTags_IIS(t *testing.T) {
 		}
 
 		ex := parser.NewServiceExtractor(false, false, false)
-		chunks := batchConnections(&HostInfo{}, nil, nil, nil, 10, 0,
+		chunks := batchConnections(&checks.HostInfo{}, nil, nil, nil, 10, 0,
 			[]*model.Connection{conn}, nil, "nid", nil, nil,
 			model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, nil, nil, nil, nil,
 			ex, nil, nil, iisTags, nil, nil, nil)
@@ -78,7 +79,7 @@ func TestRemoteServiceTags_IIS(t *testing.T) {
 		}
 
 		ex := parser.NewServiceExtractor(false, false, false)
-		chunks := batchConnections(&HostInfo{}, nil, nil, nil, 10, 0,
+		chunks := batchConnections(&checks.HostInfo{}, nil, nil, nil, 10, 0,
 			[]*model.Connection{conn}, nil, "nid", nil, nil,
 			model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, nil, nil, nil, nil,
 			ex, nil, nil, iisTags, nil, nil, nil)

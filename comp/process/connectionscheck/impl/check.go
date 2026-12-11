@@ -17,12 +17,13 @@ import (
 	connectionscheck "github.com/DataDog/datadog-agent/comp/process/connectionscheck/def"
 	"github.com/DataDog/datadog-agent/comp/process/types"
 	"github.com/DataDog/datadog-agent/pkg/process/checks"
+	"github.com/DataDog/datadog-agent/pkg/process/checks/connections"
 )
 
 var _ types.CheckComponent = (*check)(nil)
 
 type check struct {
-	connectionsCheck *checks.ConnectionsCheck
+	connectionsCheck *connections.ConnectionsCheck
 }
 
 type dependencies struct {
@@ -46,7 +47,7 @@ type Provides struct {
 // NewComponent creates a new connectionscheck component.
 func NewComponent(deps dependencies) Provides {
 	c := &check{
-		connectionsCheck: checks.NewConnectionsCheck(deps.Config, deps.Sysconfig, deps.Sysconfig.SysProbeObject(), deps.WMeta, deps.NpCollector, deps.Tagger),
+		connectionsCheck: connections.NewConnectionsCheck(deps.Config, deps.Sysconfig, deps.Sysconfig.SysProbeObject(), deps.WMeta, deps.NpCollector, deps.Tagger),
 	}
 	return Provides{
 		Check: types.ProvidesCheck{

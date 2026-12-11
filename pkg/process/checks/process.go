@@ -172,7 +172,7 @@ func (p *ProcessCheck) Init(syscfg *SysProbeConfig, info *HostInfo, oneShot bool
 	// Network ID is enrichment for process payloads, not a prerequisite for
 	// starting other components. Resolve it on the check's first Run instead of
 	// blocking the process runner's OnStart hook with metadata retries.
-	p.initializeNetworkID = p.deferredNetworkIDLookup(retryGetNetworkID)
+	p.initializeNetworkID = p.deferredNetworkIDLookup(RetryGetNetworkID)
 
 	p.maxBatchSize = getMaxBatchSize(p.config)
 	p.maxBatchBytes = getMaxBatchBytes(p.config)
