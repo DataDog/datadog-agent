@@ -88,9 +88,9 @@ test --remote_download_minimal # Inherited by coverage, not build/run; CI regexe
 # Invocation diagnostics -----------------------------------------------------------------------------------------------
 # `build` is inherited by test, coverage, run, cquery, aquery and info. Keep these off `common` so `query` does not
 # overwrite the files, and disable the profile and remote gRPC log on `info` (which already ignores execution logs) so
-# `bazel info` preserves the preceding run's logs. Each invocation replaces all three; copy them first
-# (bazel/AGENTS.md). Run from the repo root: only --profile resolves against the workspace root, the other two against
-# the working directory.
+# `bazel info` preserves the preceding run's logs. Each invocation that writes diagnostics replaces the corresponding
+# files; copy them first (bazel/AGENTS.md). Run from the repo root: only --profile resolves against the workspace root,
+# the other two against the working directory.
 build --execution_log_compact_file=bazel-invocation.exec.zst
 build --profile=bazel-invocation.profile.gz
 build --remote_grpc_log=bazel-invocation.grpc.log
