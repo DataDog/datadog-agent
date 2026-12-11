@@ -1192,7 +1192,7 @@
 /test/new-e2e/tests/anomalydetection                            @DataDog/agent-anomaly-detection
 /test/new-e2e/tests/agent-platform                              @DataDog/agent-devx
 /test/new-e2e/tests/agent-platform/common/agent_integration.go  @DataDog/agent-integrations
-/test/new-e2e/tests/agent-platform/tests/aix*       @DataDog/agent-runtimes
+/test/new-e2e/tests/agent-platform/tests/aix*                   @DataDog/agent-runtimes
 /test/new-e2e/tests/agent-platform/tests/macos*                 @DataDog/windows-products
 /test/new-e2e/tests/agent-runtimes                              @DataDog/agent-runtimes
 /test/new-e2e/tests/agent-data-plane                            @DataDog/agent-data-plane

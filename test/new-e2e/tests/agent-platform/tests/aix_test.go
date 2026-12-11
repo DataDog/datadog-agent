@@ -51,6 +51,7 @@ type aixInstallSuite struct {
 
 func (s *aixInstallSuite) SetupSuite() {
 	s.BaseSuite.SetupSuite()
+	s.T().Log("AIX install suite: installing the package under test")
 	installAIXAgent(s.T(), s.Env(), aixTestPackage(s.T()), true, "")
 }
 
@@ -70,6 +71,7 @@ type aixUpgradeSuite struct {
 
 func (s *aixUpgradeSuite) SetupSuite() {
 	s.BaseSuite.SetupSuite()
+	s.T().Log("AIX upgrade suite: installing the base package")
 	installAIXAgent(s.T(), s.Env(), aixBasePackage(), true, "")
 }
 
@@ -79,6 +81,7 @@ func (s *aixUpgradeSuite) TestUpgrade() {
 	baseVRMF := installedAIXVRMF(s.T(), s.Env())
 	require.NotEmpty(s.T(), baseVRMF, "base agent should be running")
 
+	s.T().Logf("upgrading from %s to the package under test", baseVRMF)
 	installAIXAgent(s.T(), s.Env(), aixTestPackage(s.T()), false, "")
 
 	s.EventuallyWithT(func(c *assert.CollectT) {
@@ -98,13 +101,16 @@ type aixUninstallSuite struct {
 
 func (s *aixUninstallSuite) SetupSuite() {
 	s.BaseSuite.SetupSuite()
+	s.T().Log("AIX uninstall suite: installing the package under test")
 	installAIXAgent(s.T(), s.Env(), aixTestPackage(s.T()), true, "")
 }
 
 func (s *aixUninstallSuite) TestUninstall() {
 	require.True(s.T(), s.Env().Agent.Client.IsReady(), "agent should run before the uninstall")
 
+	s.T().Log("uninstalling the agent")
 	uninstallAIXAgent(s.T(), s.Env())
+	s.T().Log("agent uninstalled")
 
 	require.False(s.T(), aixAgentInstalled(s.T(), s.Env()), "the fileset should be removed")
 	exists, err := s.Env().RemoteHost.FileExists("/opt/datadog-agent/bin/agent/agent")
@@ -132,8 +138,9 @@ const (
 func (s *aixFunctionalSuite) SetupSuite() {
 	s.BaseSuite.SetupSuite()
 
-	pkg := aixTestPackage(s.T())
-	installAIXAgent(s.T(), s.Env(), pkg, true, "")
+	s.T().Log("AIX functional suite: installing the package under test")
+	installAIXAgent(s.T(), s.Env(), aixTestPackage(s.T()), true, "")
+	s.T().Log("writing the functional configuration")
 
 	host := s.Env().RemoteHost
 	_, err := host.Execute("mkdir -p /etc/datadog-agent/conf.d/custom_jmx.d /etc/datadog-agent/conf.d/custom_aix.d /etc/datadog-agent/conf.d/custom_logs.d /tmp/e2e-jmx")
@@ -149,14 +156,6 @@ init_config:
 instances:
   - name: fakeintake
     url: `+s.Env().FakeIntake.URL+`/fakeintake/payloads?endpoint=/api/v2/series
-`)
-
-	// process: a packaged python check using psutil
-	write("/etc/datadog-agent/conf.d/process.d/conf.yaml", `
-init_config: {}
-instances:
-  - name: sshd
-    search_string: ['sshd']
 `)
 
 	// a custom python check emitting a metric
@@ -220,15 +219,10 @@ logs:
     service: `+aixLogService+`
     source: `+aixLogService+`
 `)
-	// logs_dd_url: the logs agent ships to its own intake, not dd_url;
-	// logs_no_ssl: the fakeintake serves plain HTTP
-	fiHostPort := strings.TrimPrefix(s.Env().FakeIntake.URL, "http://")
-	functionalYaml := "logs_enabled: true\n" +
-		"apm_config:\n  apm_dd_url: " + s.Env().FakeIntake.URL + "\n" +
-		"logs_config:\n  logs_dd_url: " + fiHostPort + "\n  logs_no_ssl: true\n"
-	configureAIXAgent(s.T(), s.Env(), functionalYaml)
+	configureAIXAgent(s.T(), s.Env(), "")
 }
 func (s *aixFunctionalSuite) TestMetrics() {
+	s.T().Log("validating core and agent metrics")
 	metrics := []string{
 		"system.cpu.user",
 		"system.mem.total",
@@ -249,6 +243,7 @@ func (s *aixFunctionalSuite) TestMetrics() {
 }
 
 func (s *aixFunctionalSuite) TestCustomDogstatsdMetric() {
+	s.T().Log("sending a dogstatsd metric and validating it in fakeintake")
 	_, err := s.Env().RemoteHost.Execute(`/opt/freeware/bin/python3.12 -c "import socket; socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b'aix.custom.metric:123|g', ('127.0.0.1', 8125))"`)
 	require.NoError(s.T(), err, "sending the dogstatsd metric")
 
@@ -263,6 +258,7 @@ func (s *aixFunctionalSuite) TestCustomDogstatsdMetric() {
 }
 
 func (s *aixFunctionalSuite) TestLogs() {
+	s.T().Log("writing a log line and validating it in fakeintake")
 	_, err := s.Env().RemoteHost.Execute("echo 'aix e2e log line 2' >> " + aixLogPath)
 	require.NoError(s.T(), err, "writing a log line")
 
@@ -277,6 +273,7 @@ func (s *aixFunctionalSuite) TestLogs() {
 }
 
 func (s *aixFunctionalSuite) TestTraces() {
+	s.T().Log("validating the trace agent ships its internal metrics")
 	// the trace agent's internal metrics flow through the metrics pipeline
 	s.EventuallyWithT(func(c *assert.CollectT) {
 		m, err := s.Env().FakeIntake.Client().FilterMetrics("datadog.trace_agent.cpu_percent", client.WithMetricValueHigherThan(0))
@@ -288,18 +285,30 @@ func (s *aixFunctionalSuite) TestTraces() {
 	}, 3*time.Minute, 15*time.Second, "trace agent metrics should arrive in fakeintake")
 }
 
+// TestProcesses validates the live process monitoring: the process payload the
+// agent ships for the whole host, asserting the agent's own processes are in
+// it.
 func (s *aixFunctionalSuite) TestProcesses() {
+	s.T().Log("validating live process payloads in fakeintake")
 	s.EventuallyWithT(func(c *assert.CollectT) {
-		checks, err := s.Env().FakeIntake.Client().FilterCheckRuns("process.up")
+		procs, err := s.Env().FakeIntake.Client().GetProcesses()
 		if err != nil {
-			c.Errorf("filtering process check runs: %v", err)
+			c.Errorf("fetching process payloads: %v", err)
 			return
 		}
-		require.NotEmpty(c, checks, "no process check runs received")
-	}, 2*time.Minute, 15*time.Second, "process check runs should arrive in fakeintake")
+		for _, payload := range procs {
+			for _, proc := range payload.Processes {
+				if proc.Command != nil && strings.Contains(strings.Join(proc.Command.Args, " "), "datadog-agent") {
+					return
+				}
+			}
+		}
+		c.Errorf("no datadog-agent process found in %d payloads", len(procs))
+	}, 3*time.Minute, 15*time.Second, "process payloads should contain the agent processes")
 }
 
 func (s *aixFunctionalSuite) TestFlare() {
+	s.T().Log("sending a flare and validating it in fakeintake")
 	_, err := s.Env().RemoteHost.Execute("datadog-agent flare --email e2e-tests@datadog-agent --send --keep-archive")
 	require.NoError(s.T(), err, "running flare")
 
@@ -314,6 +323,7 @@ func (s *aixFunctionalSuite) TestFlare() {
 }
 
 func (s *aixFunctionalSuite) TestHttpCheck() {
+	s.T().Log("validating the http_check service checks")
 	s.EventuallyWithT(func(c *assert.CollectT) {
 		checks, err := s.Env().FakeIntake.Client().FilterCheckRuns("http.can_connect")
 		if err != nil {
@@ -325,6 +335,7 @@ func (s *aixFunctionalSuite) TestHttpCheck() {
 }
 
 func (s *aixFunctionalSuite) TestCustomPythonCheck() {
+	s.T().Log("validating the custom python check metric")
 	s.EventuallyWithT(func(c *assert.CollectT) {
 		m, err := s.Env().FakeIntake.Client().FilterMetrics("custom.aix.check", client.WithMetricValueHigherThan(0))
 		if err != nil {
@@ -336,6 +347,7 @@ func (s *aixFunctionalSuite) TestCustomPythonCheck() {
 }
 
 func (s *aixFunctionalSuite) TestJmxfetch() {
+	s.T().Log("validating jmxfetch collects the JMX target")
 	s.ensureJMXTargetUp()
 
 	s.EventuallyWithT(func(c *assert.CollectT) {

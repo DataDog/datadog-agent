@@ -16,6 +16,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
+	sshclient "github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client"
 )
 
 // aixPackage identifies a .bff the install script can install. Empty fields
@@ -68,27 +69,36 @@ func envDefault(name, def string) string {
 func installAIXAgent(t *testing.T, env *environments.Host, pkg aixPackage, replace bool, extraYaml string) {
 	t.Helper()
 
+	t.Log("installing the agent through the install script")
 	if replace && aixAgentInstalled(t, env) {
+		t.Log("an agent is installed, uninstalling it first")
 		uninstallAIXAgent(t, env)
 	}
 
 	// DD_INSTALL_ONLY leaves the agent stopped: configureAIXAgent starts it
 	// with the fakeintake configuration.
-	exportVars := []string{"DD_API_KEY=00000000000000000000000000000000", "DD_INSTALL_ONLY=1"}
-	for _, e := range []struct{ name, value string }{
-		{"DD_REPO_URL", pkg.repoURL},
-		{"DD_AGENT_DIST_CHANNEL", pkg.channel},
-		{"DD_AGENT_VERSION", pkg.version},
-		{"DD_AGENT_BUILD", pkg.build},
+	envVars := sshclient.EnvVar{
+		"DD_API_KEY":      "00000000000000000000000000000000",
+		"DD_INSTALL_ONLY": "1",
+	}
+	for name, value := range map[string]string{
+		"DD_REPO_URL":           pkg.repoURL,
+		"DD_AGENT_DIST_CHANNEL": pkg.channel,
+		"DD_AGENT_VERSION":      pkg.version,
+		"DD_AGENT_BUILD":        pkg.build,
 	} {
-		if e.value != "" {
-			exportVars = append(exportVars, e.name+"="+e.value)
+		if value != "" {
+			envVars[name] = value
 		}
 	}
-	exports := strings.Join(exportVars, " ")
-	_, err := env.RemoteHost.Execute(fmt.Sprintf(
-		"curl -fsSL https://install.datadoghq.com/scripts/install_aix.sh -o /tmp/e2e-install-aix.sh && %s ksh /tmp/e2e-install-aix.sh", exports))
+	// the pipeline runs inside ksh -c: the DD_* variables the framework
+	// prefixes to the command apply to the pipeline itself, not the piped
+	// script
+	_, err := env.RemoteHost.Execute(
+		"ksh -c 'curl -fsSL https://install.datadoghq.com/scripts/install_aix.sh | ksh'",
+		sshclient.WithEnvVariables(envVars))
 	require.NoError(t, err, "installing the agent through the install script")
+	t.Log("agent installed")
 
 	configureAIXAgent(t, env, extraYaml)
 
@@ -102,14 +112,32 @@ func installAIXAgent(t *testing.T, env *environments.Host, pkg aixPackage, repla
 func configureAIXAgent(t *testing.T, env *environments.Host, extraYaml string) {
 	t.Helper()
 
-	config := "api_key: 00000000000000000000000000000000\ndd_url: " + env.FakeIntake.URL + "\n" + extraYaml
+	t.Log("configuring the agent")
+	config := "api_key: 00000000000000000000000000000000\n" + aixFakeIntakeConfig(env) + extraYaml
 	_, err := env.RemoteHost.WriteFile("/etc/datadog-agent/datadog.yaml", []byte(config))
 	require.NoError(t, err, "writing datadog.yaml")
 
 	stopAIXAgentServices(t, env)
+	t.Log("restarting the agent services")
 	_, err = env.RemoteHost.Execute("startsrc -g datadog-agent")
 	require.NoError(t, err, "starting the agent services")
 	waitForAIXAgentReady(t, env)
+	t.Log("agent is ready")
+}
+
+// aixFakeIntakeConfig points every agent intake at the environment's
+// fakeintake, mirroring the agentparams primary-endpoint block (see
+// components/datadog/agentparams/params.go withIntakeHostname).
+func aixFakeIntakeConfig(env *environments.Host) string {
+	fi := env.FakeIntake
+	return fmt.Sprintf(`dd_url: %s://%s:%d
+logs_enabled: true
+logs_config.logs_dd_url: %s:%d
+logs_config.logs_no_ssl: true
+process_config.enabled: true
+process_config.process_dd_url: %s://%s:%d
+apm_config.apm_dd_url: %s://%s:%d
+`, fi.Scheme, fi.Host, fi.Port, fi.Host, fi.Port, fi.Scheme, fi.Host, fi.Port, fi.Scheme, fi.Host, fi.Port)
 }
 
 // aixAgentInstalled reports whether the datadog-agent fileset is installed.
@@ -119,6 +147,18 @@ func aixAgentInstalled(t *testing.T, env *environments.Host) bool {
 	out, err := env.RemoteHost.Execute("lslpp -c -l datadog-agent 2>/dev/null | grep -c datadog-agent || true")
 	require.NoError(t, err, "checking the installed fileset")
 	return strings.TrimSpace(out) != "0"
+}
+
+func uninstallAIXAgent(t *testing.T, env *environments.Host) {
+	t.Helper()
+
+	require.True(t, aixAgentInstalled(t, env), "the agent should be installed before uninstalling")
+	_, err := env.RemoteHost.Execute("stopsrc -g datadog-agent")
+	require.NoError(t, err, "stopping the agent services")
+	_, err = env.RemoteHost.Execute("installp -u datadog-agent")
+	require.NoError(t, err, "uninstalling the agent")
+	_, err = env.RemoteHost.Execute("rm -rf /opt/datadog-agent /etc/datadog-agent")
+	require.NoError(t, err, "removing the agent directories")
 }
 
 // stopAIXAgentServices stops all the agent services and waits for them to be
@@ -135,19 +175,7 @@ func stopAIXAgentServices(t *testing.T, env *environments.Host) {
 	}, 1*time.Minute, 2*time.Second, "agent services should stop")
 }
 
-func uninstallAIXAgent(t *testing.T, env *environments.Host) {
-	t.Helper()
-
-	require.True(t, aixAgentInstalled(t, env), "the agent should be installed before uninstalling")
-	stopAIXAgentServices(t, env)
-	_, err := env.RemoteHost.Execute("installp -u datadog-agent")
-	require.NoError(t, err, "uninstalling the agent")
-	_, err = env.RemoteHost.Execute("rm -rf /opt/datadog-agent /etc/datadog-agent")
-	require.NoError(t, err, "removing the agent directories")
-}
-
-// waitForAIXAgentReady waits for health and status: the status CLI blocks ~75s
-// while the agent starts up.
+// waitForAIXAgentReady waits for the health and status commands to succeed.
 func waitForAIXAgentReady(t *testing.T, env *environments.Host) {
 	t.Helper()
 

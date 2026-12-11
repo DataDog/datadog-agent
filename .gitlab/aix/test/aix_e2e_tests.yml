@@ -22,9 +22,9 @@ tests_aix-ppc64-e2e:
     - !reference [.on_scheduled_main]
     - changes:
         paths:
-          - .gitlab/aix/**/*
+          - .gitlab/aix/common/**/*
+          - .gitlab/aix/test/aix_e2e_tests.yml
           - test/new-e2e/tests/agent-platform/tests/aix*
-          - test/e2e-framework/testing/provisioners/local/host/byohost/**/*
         compare_to: $COMPARE_TO_BRANCH
     - !reference [.manual]
   needs:
