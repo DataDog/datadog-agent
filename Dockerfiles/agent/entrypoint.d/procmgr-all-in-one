@@ -280,7 +280,7 @@ if [[ ${#custom_services[@]} -gt 0 || ${#shipped_down[@]} -gt 0 ]]; then
         # is not copied. -H still follows a service directory that is itself a link. A read-only
         # source can be mode 0555, and chmod -R skips links, so it never reaches the source. run
         # alone is then copied through its link, so the chmod 0755 below does not either.
-        if ! cp -RH -- "$service_dir" "$stage" || ! chmod -R u+rwX "$stage" \
+        if ! cp -RH --preserve=mode -- "$service_dir" "$stage" || ! chmod -R u+rwX "$stage" \
             || ! rm -f "$stage/run" || ! cp -L -- "$service_dir/run" "$stage/run"; then
             echo "skipping /etc/services.d/$service_name: copy failed" >&2
             remove_tree "$stage" 2>/dev/null || true
