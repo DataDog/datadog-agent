@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Fix the container start time reported for containers on the containerd
+    runtime. The Agent no longer reports the container creation time as the
+    start time.
