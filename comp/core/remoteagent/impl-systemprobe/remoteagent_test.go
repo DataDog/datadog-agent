@@ -6,7 +6,6 @@
 package systemprobeimpl
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -25,7 +24,7 @@ func TestGetTelemetryForwardsInjectorCrashMetrics(t *testing.T) {
 	tel.NewGauge("injector", "not_forwarded", nil, "").WithValues().Set(1)
 	r := &remoteagentImpl{telemetry: tel}
 
-	resp, err := r.GetTelemetry(context.Background(), &pbcore.GetTelemetryRequest{})
+	resp, err := r.GetTelemetry(t.Context(), &pbcore.GetTelemetryRequest{})
 	require.NoError(t, err)
 
 	text := resp.GetPromText()
