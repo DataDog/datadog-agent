@@ -59,7 +59,7 @@ func TestExtractPeerInfo(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			if tt.addr != nil {
 				ctx = peer.NewContext(ctx, &peer.Peer{Addr: tt.addr})
 			}
