@@ -1613,3 +1613,103 @@ func TestLearnedNameConflictsAndScope(t *testing.T) {
 		assert.Equal(t, want, valueShapeName(v), "value %q", v)
 	}
 }
+
+// A waypoint's inbound HBONE connection from ztunnel that was open before the probes attached.
+// ztunnel is the HPACK encoder on Envoy's RX side, so the same strict shapes name forwarded
+// and traceparent, and the recovered terminate records carry the forwarded original source.
+// Envoy's own TX side (its encoder) never learns, and learned names stay on their stream.
+func TestDesyncedEnvoyTerminateLearnsNames(t *testing.T) {
+	dec := New(DefaultConfig())
+	in := makeTuple("100.64.132.19", 15008, "100.64.0.28", 55440, 4026532516)
+	out := makeTuple("100.64.132.19", 52290, "100.64.131.20", 15008, 4026532516)
+	var ibuf, obuf bytes.Buffer
+	ienc, oenc := hpack.NewEncoder(&ibuf), hpack.NewEncoder(&obuf)
+	_ = ztunnelConnectSensitiveMethod(t, ienc, &ibuf, 0) // before attach
+	_ = ztunnelConnectSensitiveMethod(t, oenc, &obuf, 0)
+
+	const n = 30
+	for i := 1; i <= n; i++ {
+		sid := uint32(2*i + 1)
+		dec.HandleEvent(dataEvent(in, mesh.ProxyTypeEnvoy, mesh.DirectionRX, 0x200, uint64(1000+2*i),
+			headersFrame(t, sid, ztunnelConnectSensitiveMethod(t, ienc, &ibuf, i)), true))
+		dec.HandleEvent(dataEvent(out, mesh.ProxyTypeEnvoy, mesh.DirectionTX, 0x300, uint64(1001+2*i),
+			headersFrame(t, sid, ztunnelConnectSensitiveMethod(t, oenc, &obuf, i)), true))
+	}
+
+	st := dec.Stats()
+	assert.Equal(t, uint64(2), st.H2HPACKNamesLearned, "forwarded and traceparent, on the RX stream only")
+	assert.Zero(t, st.H2HPACKNameLearnConflicts)
+	reported := 0
+	for _, r := range dec.Snapshot().Tunnels {
+		require.Equal(t, mesh.ProxyTypeEnvoy, r.ProxyType)
+		i := int(r.StreamID-1) / 2
+		if r.Dir == mesh.DirectionTX {
+			assert.Empty(t, r.OriginalSource, "TX stream %d", r.StreamID)
+			assert.Empty(t, r.Forwarded, "TX stream %d", r.StreamID)
+			assert.Empty(t, r.Traceparent, "TX stream %d", r.StreamID)
+			continue
+		}
+		reported++
+		fwd := fmt.Sprintf(`for="100.64.0.28:%d";host=direct-server.servers.svc.cluster.local`, 40000+i)
+		assert.Equal(t, fmt.Sprintf("100.64.131.%d:8080", 20+i%3), r.TunnelDestination, "stream %d", r.StreamID)
+		assert.Equal(t, fwd, r.Forwarded, "stream %d", r.StreamID)
+		assert.Equal(t, fmt.Sprintf("100.64.0.28:%d", 40000+i), r.OriginalSource, "stream %d", r.StreamID)
+		assert.Equal(t, "direct-server.servers.svc.cluster.local", r.DestinationService, "stream %d", r.StreamID)
+		assert.Equal(t, fmt.Sprintf("00-%032x-%016x-01", i+1, i+1), r.Traceparent, "stream %d", r.StreamID)
+	}
+	assert.GreaterOrEqual(t, reported, n-n/3)
+}
+
+// On an Envoy terminate stream, a forwarded chain that later carries a value of another shape
+// loses its learned name for good, so no later CONNECT gets an original source from it.
+func TestDesyncedEnvoyTerminateLearnConflict(t *testing.T) {
+	dec := New(DefaultConfig())
+	in := makeTuple("100.64.132.19", 15008, "100.64.0.28", 55440, 4026532516)
+	var hbuf bytes.Buffer
+	enc := hpack.NewEncoder(&hbuf)
+	connect := func(fwd string) []byte {
+		hbuf.Reset()
+		for _, hf := range []hpack.HeaderField{
+			{Name: ":method", Value: "CONNECT", Sensitive: true},
+			{Name: ":authority", Value: "100.64.131.20:8080", Sensitive: true},
+			{Name: "forwarded", Value: fwd},
+		} {
+			require.NoError(t, enc.WriteField(hf))
+		}
+		return append([]byte(nil), hbuf.Bytes()...)
+	}
+	_ = connect(`for="100.64.0.28:39999"`) // before attach
+	values := []string{`for="100.64.0.28:40001"`, `for="100.64.0.28:40002"`, "not-a-forwarded-value", `for="100.64.0.28:40004"`}
+	for i, v := range values {
+		dec.HandleEvent(dataEvent(in, mesh.ProxyTypeEnvoy, mesh.DirectionRX, 0x200, uint64(1000+i),
+			headersFrame(t, uint32(2*i+1), connect(v)), true))
+	}
+
+	st := dec.Stats()
+	assert.Equal(t, uint64(1), st.H2HPACKNamesLearned)
+	assert.Equal(t, uint64(1), st.H2HPACKNameLearnConflicts)
+	byStream := tunnelsByStream(dec.Snapshot())
+	assert.Equal(t, "100.64.0.28:40001", byStream[1].OriginalSource)
+	assert.Equal(t, "100.64.0.28:40002", byStream[3].OriginalSource)
+	assert.Empty(t, byStream[5].OriginalSource)
+	assert.Empty(t, byStream[7].OriginalSource, "a poisoned name is never learned again")
+}
+
+func TestLearnsNamesScope(t *testing.T) {
+	for _, tc := range []struct {
+		proxy mesh.ProxyType
+		dir   mesh.Direction
+		proto Protocol
+		want  bool
+	}{
+		{mesh.ProxyTypeZtunnel, mesh.DirectionTX, ProtocolHBONE, true},
+		{mesh.ProxyTypeZtunnel, mesh.DirectionRX, ProtocolHBONE, true},
+		{mesh.ProxyTypeEnvoy, mesh.DirectionRX, ProtocolHBONE, true},
+		{mesh.ProxyTypeEnvoy, mesh.DirectionTX, ProtocolHBONE, false},
+		{mesh.ProxyTypeEnvoy, mesh.DirectionRX, ProtocolHTTP2, false},
+		{mesh.ProxyTypeEnvoy, mesh.DirectionTX, ProtocolHTTP2, false},
+	} {
+		st := &streamState{key: streamKey{proxyType: tc.proxy, dir: tc.dir}, proto: tc.proto}
+		assert.Equal(t, tc.want, learnsNames(st), "%v %v %v", tc.proxy, tc.dir, tc.proto)
+	}
+}
