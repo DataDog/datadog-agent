@@ -27,13 +27,14 @@ import (
 
 // Agent is a cross platform wrapper around the agent commands for use in tests.
 type Agent struct {
-	t    func() *testing.T
-	host *environments.Host
+	t           func() *testing.T
+	host        *environments.Host
+	packageName string
 }
 
 // New creates a new instance of Agent.
 func New(t func() *testing.T, host *environments.Host) *Agent {
-	return &Agent{t: t, host: host}
+	return &Agent{t: t, host: host, packageName: "datadog-agent"}
 }
 
 // Version returns the version of the agent.

@@ -121,6 +121,11 @@ new-e2e-fleet-upgrade-history:
       - E2E_FLEET_PLATFORM_GROUP: [linux, windows]
         E2E_FLEET_UPGRADE_MINOR_OFFSET: ["1", "2", "3", "4"]
 
+new-e2e-fleet-gov-upgrade-history:
+  extends: new-e2e-fleet-upgrade-history
+  variables:
+    E2E_FLEET_GOV: "true"
+
 new-e2e-fleet-extensions:
   extends: .new_e2e_fleet_template
   timeout: 55m
