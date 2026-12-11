@@ -180,7 +180,6 @@
 /.gitlab/build/source_test/kmt_tasks.yml                                  @DataDog/ebpf-platform
 /.gitlab/build/binary_build/cluster_agent_cloudfoundry.yml                @DataDog/agent-integrations @DataDog/agent-build
 /.gitlab/build/binary_build/cluster_agent.yml                             @DataDog/container-platform @DataDog/agent-build
-/.gitlab/build/binary_build/fakeintake.yml                                @DataDog/agent-devx
 /.gitlab/build/binary_build/host_profiler.yml                             @DataDog/agent-build @DataDog/profiling-full-host
 /.gitlab/build/binary_build/system_probe.yml                              @DataDog/ebpf-platform @DataDog/agent-build
 /.gitlab/windows/build/binary_build/windows.yml                           @DataDog/agent-build @DataDog/windows-products
@@ -223,7 +222,6 @@
 /.gitlab/test/e2e/e2e_privateactionrunner.yml                             @DataDog/action-platform @DataDog/agent-devx
 /.gitlab/test/e2e/e2e_ebpf.yml                                            @DataDog/ebpf-platform @DataDog/agent-devx
 /.gitlab/test/e2e/e2e_gpu.yml                                             @DataDog/accelerator-telemetry @DataDog/agent-devx
-/.gitlab/build/binary_build/fakeintake.yml                                @DataDog/agent-devx
 /.gitlab/test/functional_test/oracle.yml                                  @DataDog/agent-devx @DataDog/database-monitoring
 /.gitlab/windows/deploy/choco_build/windows.yml                           @DataDog/agent-build @DataDog/windows-products
 /.gitlab/windows/test/integration_test/windows.yml                        @DataDog/agent-devx @DataDog/windows-products
