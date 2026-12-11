@@ -93,6 +93,10 @@ const (
 	K8sConfigMap = pkgorchestratormodel.K8sConfigMap
 	// K8sSecret alias for pkgorchestratormodel.K8sSecret
 	K8sSecret = pkgorchestratormodel.K8sSecret
+	// K8sValidatingWebhookConfiguration alias for pkgorchestratormodel.K8sValidatingWebhookConfiguration
+	K8sValidatingWebhookConfiguration = pkgorchestratormodel.K8sValidatingWebhookConfiguration
+	// K8sMutatingWebhookConfiguration alias for pkgorchestratormodel.K8sMutatingWebhookConfiguration
+	K8sMutatingWebhookConfiguration = pkgorchestratormodel.K8sMutatingWebhookConfiguration
 	// ECSTask alias for pkgorchestratormodel.ECSTask
 	ECSTask = pkgorchestratormodel.ECSTask
 )
