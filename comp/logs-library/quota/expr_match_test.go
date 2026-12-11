@@ -37,6 +37,36 @@ func TestExpressionOr(t *testing.T) {
 	assert.False(t, e.Check(newMsg("team:c")))
 }
 
+// TestExpressionUsesAllTwentyTerms checks the 17th to 20th leaves of a scope count, on both the tag snapshot path
+// and the reference, with and without a truth table.
+func TestExpressionUsesAllTwentyTerms(t *testing.T) {
+	leaves := make([]string, maxTerms)
+	for i := range leaves {
+		leaves[i] = fmt.Sprintf("k%d:v", i)
+	}
+	anyOf := strings.Join(leaves, " OR ")
+	allButLast := strings.Join(leaves[:maxTerms-1], " AND ") + " AND NOT " + leaves[maxTerms-1]
+	e := exprEnforcer(t, []string{anyOf})
+	for i := range leaves {
+		assert.True(t, e.Check(newMsg(leaves[i])), "only %s", leaves[i])
+	}
+	assert.False(t, e.Check(newMsg("k20:v")))
+
+	e = exprEnforcer(t, []string{allButLast})
+	assert.True(t, e.Check(newMsg(leaves[:maxTerms-1]...)))
+	assert.False(t, e.Check(newMsg(leaves...)), "the NOT on the 20th leaf must count")
+	assert.False(t, e.Check(newMsg(leaves[1:maxTerms-1]...)), "the 1st leaf is required")
+	assert.False(t, e.Check(newMsg(append(slices.Clone(leaves[:16]), leaves[17:maxTerms-1]...)...)), "the 17th leaf is required")
+
+	for _, s := range []string{anyOf, allButLast} {
+		x, err := compileScope(s)
+		require.NoError(t, err)
+		require.Len(t, x.leaves, maxTerms)
+		assert.Nil(t, x.table, "no 128 KiB table for %d leaves", maxTerms)
+		assert.Equal(t, s == anyOf, x.eval(1<<(maxTerms-1)))
+	}
+}
+
 func TestExpressionNotMissingKey(t *testing.T) {
 	e := exprEnforcer(t, []string{"NOT env:dev"})
 	assert.True(t, e.Check(newMsg()))
@@ -309,7 +339,7 @@ func referenceMatch(rs *ruleSet, o *message.Origin, logHostname, agentHostname s
 			}
 			continue
 		}
-		var mask uint16
+		var mask leafMask
 		for i, l := range q.expr.leaves {
 			if present(l) {
 				mask |= 1 << i
@@ -617,8 +647,12 @@ func TestEvalTableMatchesTree(t *testing.T) {
 		if err != nil {
 			continue
 		}
+		if len(x.leaves) > maxTableLeaves {
+			require.Nil(t, x.table, s)
+			continue
+		}
 		require.NotNil(t, x.table, s)
-		for m := range uint16(1) << len(x.leaves) {
+		for m := range leafMask(1) << len(x.leaves) {
 			require.Equal(t, x.root.eval(m), x.eval(m), "%s, mask %b", s, m)
 		}
 	}

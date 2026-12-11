@@ -158,8 +158,8 @@ func compileScope(s string) (*expr, error) {
 	return newExpr(root), nil
 }
 
-func maskOf(x *expr, tags []string) uint16 {
-	var m uint16
+func maskOf(x *expr, tags []string) leafMask {
+	var m leafMask
 	for i, l := range x.leaves {
 		if slices.Contains(tags, l) {
 			m |= 1 << i

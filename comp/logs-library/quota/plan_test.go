@@ -89,15 +89,18 @@ type planShape struct {
 
 func shapeOf(rs *ruleSet, p *plan) planShape {
 	var s planShape
-	view, delta := p.indexes(rs.compiled)
-	var skip bitset
+	view, delta, wide := p.indexes(rs.compiled)
+	var skip, skipWide bitset
 	if delta != nil {
 		skip = delta.skip
 	}
+	if wide != nil {
+		skipWide = wide.skip
+	}
 	for _, part := range []struct {
 		ix   *index
-		skip bitset
-	}{{view, skip}, {delta, nil}} {
+		skip excluded
+	}{{view, excluded{skip: skip, skipWide: skipWide}}, {delta, excluded{skipWide: skipWide}}, {wide, excluded{}}} {
 		if part.ix == nil {
 			continue
 		}

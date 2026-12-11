@@ -77,3 +77,43 @@ func BenchmarkPlanMemory(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkPlanMemoryPerPodTags reports the heap that plans hold when quotas name a per-tailer tag (pod_name), so
+// tailers past maxDeltas can't share a delta, alongside quotas naming a tag every tailer has.
+func BenchmarkPlanMemoryPerPodTags(b *testing.B) {
+	for _, tailers := range []int{200, 1000, 2000} {
+		b.Run(fmt.Sprintf("tailers=%d", tailers), func(b *testing.B) {
+			const shared = 500
+			var tagLists [][]string
+			for i := range tailers {
+				tagLists = append(tagLists, []string{"pod_name:p" + strconv.Itoa(i), "team:none"})
+			}
+			for i := range shared {
+				tagLists = append(tagLists, []string{"env:prod", "team:t" + strconv.Itoa(i)})
+			}
+			quotas, _, err := parseSnapshot(snap(t0.Add(time.Hour), tagLists...))
+			require.NoError(b, err)
+			rs := newRuleSet(quotas, t0, "agent-host", nil)
+			var held uint64
+			for b.Loop() {
+				srcs := make([]*snapshotSource, tailers)
+				for i := range srcs {
+					srcs[i] = newSnapshotSource([]string{"env:prod"}, []string{"pod_name:p" + strconv.Itoa(i)}, "")
+				}
+				before := heapAlloc()
+				msgs := make([]any, 0, tailers)
+				for _, s := range srcs {
+					m := s.msg(nil, nil)
+					rs.match(m.Origin, "")
+					msgs = append(msgs, m)
+				}
+				held = heapAlloc() - before
+				runtime.KeepAlive(msgs)
+				runtime.KeepAlive(srcs)
+			}
+			runtime.KeepAlive(rs)
+			b.ReportMetric(float64(held)/(1<<20), "MiB")
+			b.ReportMetric(float64(held)/float64(tailers), "B/tailer")
+		})
+	}
+}

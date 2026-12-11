@@ -61,12 +61,21 @@ type compiled struct {
 	byTag map[string][]int
 	self  weak.Pointer[compiled]
 
-	// mu guards viewSlots and deltaSlots. A published slot never changes.
-	mu         sync.Mutex
-	viewSlots  map[viewKey]int
-	views      [maxViews]atomic.Pointer[index]
-	deltaSlots map[deltaKey]int
-	deltas     [maxDeltas]atomic.Pointer[index]
+	// wideKeys holds the tag keys quotas name more than wideKeyValues values of, such as pod_name.
+	wideKeys map[string]bool
+
+	// mu guards viewSlots and the delta pools' keys. A published slot never changes.
+	mu        sync.Mutex
+	viewSlots map[viewKey]int
+	views     [maxViews]atomic.Pointer[index]
+	// common holds deltas for the snapshot tags whose key isn't wide; wide those for the quotas naming a wide one.
+	common, wide deltaPool
+}
+
+// deltaPool is a fixed number of delta slots.
+type deltaPool struct {
+	keys  map[deltaKey]int
+	slots [maxDeltas]atomic.Pointer[index]
 }
 
 // ruleSet is the live part of a compiled quota list and the earliest of their deadlines.
@@ -87,7 +96,7 @@ type hostView struct {
 	full     int
 	residual [][]string
 	// hostMask[i] has a bit set for each leaf of expression quota i that the host supplies.
-	hostMask []uint16
+	hostMask []leafMask
 }
 
 func newRuleSet(quotas []*quota, now time.Time, hostname string, hostTags []string) *ruleSet {
@@ -123,6 +132,16 @@ func newRuleSet(quotas []*quota, now time.Time, hostname string, hostTags []stri
 		}
 	}
 	rs.live = len(c.quotas)
+	values := map[string]int{}
+	for t := range c.byTag {
+		key, _, _ := strings.Cut(t, ":")
+		if values[key]++; values[key] == wideKeyValues+1 {
+			if c.wideKeys == nil {
+				c.wideKeys = map[string]bool{}
+			}
+			c.wideKeys[key] = true
+		}
+	}
 	if len(hostTags) > 0 {
 		c.local = newHostView(c.quotas, hostname, hostTags)
 		c.hostTags = hostTags
@@ -261,7 +280,7 @@ func newHostView(quotas []*quota, hostname string, hostTags []string) *hostView 
 	for i, q := range quotas {
 		if q.expr != nil {
 			if hv.hostMask == nil {
-				hv.hostMask = make([]uint16, len(quotas))
+				hv.hostMask = make([]leafMask, len(quotas))
 			}
 			for b, l := range q.expr.leaves {
 				if _, found := slices.BinarySearch(hostTags, l); found {

@@ -29,10 +29,24 @@ import (
 //
 // Views and deltas live in the compiled quotas, in a fixed number of slots, and plans name them by slot. A plan holds
 // its compiled quotas weakly, so plans left on idle snapshots don't keep a superseded rule set alive.
+//
+// A tag whose key quotas name many values of (pod_name, kube_container_name) tells snapshots apart, so a delta keyed by
+// it would rarely be shared and, once the slots ran out, each snapshot would build its own copy of every quota a
+// common tag names. Each snapshot's delta is split in two instead:
+//
+//   - a common delta classifies the quotas naming the snapshot's other tags, as if it held none of the wide ones.
+//     Snapshots that differ only by wide tags share it.
+//   - a wide delta classifies, against all the snapshot's tags, only the quotas naming one of its wide tags. It is
+//     keyed by all of them, but holds few quotas, so a snapshot's own copy past the slots stays small.
+//
+// The wide delta's quotas are a subset of what the others classify knowing fewer tags; as with the view, that only
+// loses plain matches, and the others skip its expressions.
 
 const (
 	maxViews  = 32
 	maxDeltas = 256
+	// wideKeyValues is the most values of one tag key quotas can name before deltas split it out.
+	wideKeyValues = 16
 )
 
 // index is what match walks per message for a set of quotas classified against one set of known tags.
@@ -84,14 +98,14 @@ type slowQuota struct {
 // those only the message tags or attributes can supply. Leaves that can't be present are in neither.
 type exprPlan struct {
 	i     int
-	known uint16
-	check uint16
+	known leafMask
+	check leafMask
 	// need is the part of check the expression requires; matchExpr tests it first.
-	need uint16
+	need leafMask
 	// attr is the part of check the message's service, source or hostname can supply.
-	attr uint16
+	attr leafMask
 	// only is the part of attr the message's tags can't supply, because the filter drops the tag.
-	only uint16
+	only leafMask
 }
 
 type bitset []uint64
@@ -108,13 +122,13 @@ func (s *bitset) set(i, n int) {
 	(*s)[i>>6] |= 1 << (i & 63)
 }
 
-// excluded is the quotas a lookup must pass over: expired ones, and for a view the expressions its delta replaces.
+// excluded is the quotas a lookup must pass over: expired ones, and the expressions a more specific delta replaces.
 type excluded struct {
-	dead, skip bitset
+	dead, skip, skipWide bitset
 }
 
 func (e excluded) has(i int) bool {
-	return e.dead.has(i) || e.skip.has(i)
+	return e.dead.has(i) || e.skip.has(i) || e.skipWide.has(i)
 }
 
 // attrs are the payload attributes a log reaches intake with. A field is empty when the plan already resolved it.
@@ -240,9 +254,9 @@ quotas:
 	for _, i := range exprIdx {
 		x := c.quotas[i].expr
 		ep := exprPlan{i: i}
-		var absent uint16
+		var absent leafMask
 		for bi, l := range x.leaves {
-			bit := uint16(1) << bi
+			bit := leafMask(1) << bi
 			if local && c.local.hostMask[i]&bit != 0 {
 				ep.known |= bit
 				continue
@@ -286,7 +300,7 @@ func (ix *index) indexExprs(c *compiled) {
 	for _, ep := range ix.exprs {
 		x := c.quotas[ep.i].expr
 		for m := ep.need &^ ep.attr; m != 0; m &= m - 1 {
-			shared[x.leaves[bits.TrailingZeros16(m)]]++
+			shared[x.leaves[bits.TrailingZeros32(m)]]++
 		}
 	}
 	for k, ep := range ix.exprs {
@@ -294,7 +308,7 @@ func (ix *index) indexExprs(c *compiled) {
 		if must := ep.need &^ ep.attr; must != 0 {
 			anchor := ""
 			for m := must; m != 0; m &= m - 1 {
-				if l := x.leaves[bits.TrailingZeros16(m)]; anchor == "" || shared[l] < shared[anchor] {
+				if l := x.leaves[bits.TrailingZeros32(m)]; anchor == "" || shared[l] < shared[anchor] {
 					anchor = l
 				}
 			}
@@ -309,7 +323,7 @@ func (ix *index) indexExprs(c *compiled) {
 			if ix.looseLeaves == nil {
 				ix.looseLeaves = map[string]bool{}
 			}
-			ix.looseLeaves[x.leaves[bits.TrailingZeros16(m)]] = true
+			ix.looseLeaves[x.leaves[bits.TrailingZeros32(m)]] = true
 		}
 	}
 }
@@ -397,13 +411,13 @@ next:
 		}
 		x := c.quotas[ep.i].expr
 		for m := ep.need; m != 0; m &= m - 1 {
-			if !ep.has(x, bits.TrailingZeros16(m), msgTags, a) {
+			if !ep.has(x, bits.TrailingZeros32(m), msgTags, a) {
 				continue next
 			}
 		}
 		mask := ep.known | ep.need
 		for m := ep.check &^ ep.need; m != 0; m &= m - 1 {
-			if b := bits.TrailingZeros16(m); ep.has(x, b, msgTags, a) {
+			if b := bits.TrailingZeros32(m); ep.has(x, b, msgTags, a) {
 				mask |= 1 << b
 			}
 		}
@@ -428,7 +442,7 @@ next:
 		x := c.quotas[ep.i].expr
 		mask := ep.known
 		for m := ep.attr; m != 0; m &= m - 1 {
-			b := bits.TrailingZeros16(m)
+			b := bits.TrailingZeros32(m)
 			if a.has(x.leaves[b]) {
 				mask |= 1 << b
 			} else if ep.need&(1<<b) != 0 {
@@ -526,21 +540,34 @@ type plan struct {
 	// other caches the opposite plan for snapshots shared by local and remote logs.
 	remote bool
 	other  atomic.Pointer[plan]
-	// view and delta are slots in c, or -1. ownView and ownDelta hold them instead when c's slots ran out.
-	view, delta int
-	ownView     *index
-	ownDelta    *index
+	// view is a slot in c, or -1 and ownView holds it when c's slots ran out.
+	view    int
+	ownView *index
+	// delta and wide are the snapshot's common and wide deltas.
+	delta, wide deltaRef
 }
 
-func (p *plan) indexes(c *compiled) (view, delta *index) {
-	view, delta = p.ownView, p.ownDelta
+// deltaRef names a delta by its slot in a pool, or holds it when the pool ran out. Both are empty without one.
+type deltaRef struct {
+	slot int
+	own  *index
+}
+
+var noDelta = deltaRef{slot: -1}
+
+func (r deltaRef) load(p *deltaPool) *index {
+	if r.slot >= 0 {
+		return p.slots[r.slot].Load()
+	}
+	return r.own
+}
+
+func (p *plan) indexes(c *compiled) (view, delta, wide *index) {
+	view = p.ownView
 	if p.view >= 0 {
 		view = c.views[p.view].Load()
 	}
-	if p.delta >= 0 {
-		delta = c.deltas[p.delta].Load()
-	}
-	return view, delta
+	return view, p.delta.load(&c.common), p.wide.load(&c.wide)
 }
 
 // viewKey identifies a view: views for tag filters with the same cache key behave the same.
@@ -591,34 +618,65 @@ func (c *compiled) viewFor(f sources.TagFilter, remote bool) (int, *index) {
 	return s, nil
 }
 
-// deltaFor returns the slot of the delta for snap under f and remote, or -1 and the delta when the slots ran out,
-// or -1 and nil when no quota names any of snap's tags.
-func (c *compiled) deltaFor(snap *message.TagSnapshot, f sources.TagFilter, remote bool) (int, *index) {
+// isWide reports whether quotas name more than wideKeyValues values of t's key.
+func (c *compiled) isWide(t string) bool {
+	if c.wideKeys == nil {
+		return false
+	}
+	key, _, _ := strings.Cut(t, ":")
+	return c.wideKeys[key]
+}
+
+// deltasFor returns snap's common and wide deltas under f and remote; either is noDelta when no quota names one of
+// the snapshot's tags of that kind.
+func (c *compiled) deltasFor(snap *message.TagSnapshot, f sources.TagFilter, remote bool) (common, wide deltaRef) {
 	var named []string
+	hasWide := false
 	for t := range snap.All() {
 		if _, ok := c.byTag[t]; ok {
 			named = append(named, t)
+			hasWide = hasWide || c.isWide(t)
 		}
 	}
 	if len(named) == 0 {
-		return -1, nil
+		return noDelta, noDelta
 	}
 	slices.Sort(named)
 	named = slices.Compact(named)
-	k := deltaKey{viewKey: viewKey{filter: filterKey(f), remote: remote}, hasService: snap.HasService(), tags: strings.Join(named, "\x00")}
+	k := deltaKey{viewKey: viewKey{filter: filterKey(f), remote: remote}, hasService: snap.HasService()}
 	if _, ok := c.byTag["service:"+snap.Service()]; ok && snap.HasService() {
 		k.service = snap.Service()
 	}
+	common, wide = noDelta, noDelta
+	narrow := named
+	if hasWide {
+		narrow = slices.DeleteFunc(slices.Clone(named), c.isWide)
+		wk := k
+		wk.tags = strings.Join(named, "\x00")
+		wide = c.delta(&c.wide, wk, snap, f, remote, named, func(t string) bool { return c.isWide(t) })
+	}
+	if len(narrow) > 0 {
+		k.tags = strings.Join(narrow, "\x00")
+		common = c.delta(&c.common, k, snap, f, remote, narrow, func(string) bool { return true })
+	}
+	return common, wide
+}
+
+// delta returns the slot in pool of the delta for k, building it if needed, or the delta itself when pool ran out.
+// The delta knows the tags in have and classifies the quotas naming one of them for which affects holds.
+func (c *compiled) delta(pool *deltaPool, k deltaKey, snap *message.TagSnapshot, f sources.TagFilter, remote bool, have []string, affects func(string) bool) deltaRef {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if s, ok := c.deltaSlots[k]; ok {
-		return s, nil
+	if s, ok := pool.keys[k]; ok {
+		return deltaRef{slot: s}
 	}
 	var affected []int
-	b := &planBuilder{c: c, filter: f, remote: remote, have: make(map[string]struct{}, len(named)), service: snap.Service()}
-	for _, t := range named {
+	b := &planBuilder{c: c, filter: f, remote: remote, have: make(map[string]struct{}, len(have)), service: snap.Service()}
+	for _, t := range have {
 		b.have[t] = struct{}{}
-		affected = append(affected, c.byTag[t]...)
+		if affects(t) {
+			affected = append(affected, c.byTag[t]...)
+		}
 	}
 	slices.Sort(affected)
 	affected = slices.Compact(affected)
@@ -632,22 +690,22 @@ func (c *compiled) deltaFor(snap *message.TagSnapshot, f sources.TagFilter, remo
 	}
 	d.coversExpr = exprs == len(c.exprIdx)
 	d.coversPlain = len(affected)-exprs == len(c.quotas)-len(c.exprIdx)
-	if len(c.deltaSlots) >= maxDeltas {
-		return -1, d
+	if len(pool.keys) >= maxDeltas {
+		return deltaRef{slot: -1, own: d}
 	}
-	s := len(c.deltaSlots)
-	if c.deltaSlots == nil {
-		c.deltaSlots = map[deltaKey]int{}
+	s := len(pool.keys)
+	if pool.keys == nil {
+		pool.keys = map[deltaKey]int{}
 	}
-	c.deltaSlots[k] = s
-	c.deltas[s].Store(d)
-	return s, nil
+	pool.keys[k] = s
+	pool.slots[s].Store(d)
+	return deltaRef{slot: s}
 }
 
 func (c *compiled) newPlan(snap *message.TagSnapshot, f sources.TagFilter, remote bool) *plan {
 	p := &plan{c: c.self, filter: f, remote: remote}
 	p.view, p.ownView = c.viewFor(f, remote)
-	p.delta, p.ownDelta = c.deltaFor(snap, f, remote)
+	p.delta, p.wide = c.deltasFor(snap, f, remote)
 	return p
 }
 
@@ -713,27 +771,49 @@ func (rs *ruleSet) match(o *message.Origin, hostname string) *quota {
 }
 
 // matchPlan returns the index of the first live quota that p's snapshot plus msgTags and a match, or len(rs.quotas).
+// Each index is walked unless a more specific one classifies all its quotas of that kind.
 func (rs *ruleSet) matchPlan(p *plan, msgTags []string, a attrs) int {
 	c := rs.compiled
-	view, delta := p.indexes(c)
+	view, delta, wide := p.indexes(c)
 	i := len(rs.quotas)
-	if delta == nil || !delta.coversPlain {
+	wideCovers := wide != nil && wide.coversPlain
+	if !wideCovers && (delta == nil || !delta.coversPlain) {
 		i = view.match(i, rs.dead, msgTags, a)
 	}
-	if delta != nil {
+	if delta != nil && !wideCovers {
 		i = delta.match(i, rs.dead, msgTags, a)
+	}
+	if wide != nil {
+		i = wide.match(i, rs.dead, msgTags, a)
 	}
 	if len(rs.exprIdx) == 0 {
 		return i
 	}
 	named := c.namesLeaf(msgTags)
-	if delta == nil {
+	if delta == nil && wide == nil {
 		return view.matchExpr(c, i, excluded{dead: rs.dead}, named, msgTags, a)
 	}
-	if !delta.coversExpr {
-		i = view.matchExpr(c, i, excluded{dead: rs.dead, skip: delta.skip}, named, msgTags, a)
+	ex := excluded{dead: rs.dead}
+	if wide != nil {
+		if wide.coversExpr {
+			return wide.matchExpr(c, i, ex, named, msgTags, a)
+		}
+		ex.skipWide = wide.skip
 	}
-	return delta.matchExpr(c, i, excluded{dead: rs.dead}, named, msgTags, a)
+	if delta == nil || !delta.coversExpr {
+		vx := ex
+		if delta != nil {
+			vx.skip = delta.skip
+		}
+		i = view.matchExpr(c, i, vx, named, msgTags, a)
+	}
+	if delta != nil {
+		i = delta.matchExpr(c, i, ex, named, msgTags, a)
+	}
+	if wide != nil {
+		i = wide.matchExpr(c, i, excluded{dead: rs.dead}, named, msgTags, a)
+	}
+	return i
 }
 
 // present reports whether t survives into o's transport tags or names one of its attributes a.
@@ -770,12 +850,12 @@ func (rs *ruleSet) fallbackExpr(o *message.Origin, hv *hostView, f sources.TagFi
 			continue
 		}
 		x := rs.quotas[i].expr
-		var mask uint16
+		var mask leafMask
 		if hv != nil {
 			mask = hv.hostMask[i]
 		}
 		for b, l := range x.leaves {
-			if bit := uint16(1) << b; mask&bit == 0 && present(o, f, a, l) {
+			if bit := leafMask(1) << b; mask&bit == 0 && present(o, f, a, l) {
 				mask |= bit
 			}
 		}

@@ -35,7 +35,16 @@ const (
 	maxScopeChars = 200
 	maxTerms      = 20
 	maxDepth      = 4
+	// maxTableLeaves is the most distinct leaves an expression gets a truth table for (2^12 bits, 512 B). Past it,
+	// eval walks the tree, so a scope of 20 distinct filters doesn't cost 128 KiB.
+	maxTableLeaves = 12
 )
+
+// leafMask has bit i set for leaf i of an expression. It holds maxTerms bits, the most distinct leaves a scope can have.
+type leafMask = uint32
+
+// A scope with more filters than leafMask has bits would lose its last leaves.
+var _ [32 - maxTerms]struct{}
 
 type scopeError struct {
 	code   string
@@ -389,8 +398,8 @@ type expr struct {
 	root   *scopeNode
 	leaves []string
 	// required has bit i set if the expression cannot hold without leaves[i].
-	required uint16
-	// table has bit m set if the expression holds when present == m, or is nil past maxTerms leaves.
+	required leafMask
+	// table has bit m set if the expression holds when present == m, or is nil past maxTableLeaves leaves.
 	table []uint64
 }
 
@@ -411,10 +420,10 @@ func newExpr(root *scopeNode) *expr {
 		}
 	}
 	walk(root)
-	if len(x.leaves) <= maxTerms {
+	if len(x.leaves) <= maxTableLeaves {
 		x.table = make([]uint64, (1<<len(x.leaves)+63)/64)
 		for m := range 1 << len(x.leaves) {
-			if root.eval(uint16(m)) {
+			if root.eval(leafMask(m)) {
 				x.table[m/64] |= 1 << (m % 64)
 			}
 		}
@@ -453,14 +462,14 @@ func (x *expr) positiveLeaves() []string {
 }
 
 // eval reports whether the expression holds when bit i of present is set iff leaves[i] is present.
-func (x *expr) eval(present uint16) bool {
+func (x *expr) eval(present leafMask) bool {
 	if x.table == nil {
 		return x.root.eval(present)
 	}
 	return x.table[present/64]>>(present%64)&1 != 0
 }
 
-func (n *scopeNode) eval(present uint16) bool {
+func (n *scopeNode) eval(present leafMask) bool {
 	switch n.op {
 	case opLeaf:
 		return present&(1<<n.leaf) != 0
