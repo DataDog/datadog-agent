@@ -9,6 +9,7 @@ package sbom
 import (
 	"errors"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/DataDog/agent-payload/v5/cyclonedx_v1_4"
@@ -214,7 +215,7 @@ func (result *ScanResult) ConvertScanResultToSBOM() *workloadmeta.SBOM {
 			log.Errorf("SBOM generation failed for image: %v", result.Error)
 		}
 		status = workloadmeta.Failed
-		reportedError = result.Error.Error()
+		reportedError = strings.ToValidUTF8(result.Error.Error(), "\uFFFD")
 	} else {
 		report = result.Report.ToCycloneDX()
 		index = UsageIndexOf(result.Report)

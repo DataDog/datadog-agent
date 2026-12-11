@@ -1492,6 +1492,28 @@ func TestHostSBOMCCRID(t *testing.T) {
 	}
 }
 
+// TestScanErrorValidUTF8 checks that the error of a failed host or procfs scan,
+// which can quote a path holding any bytes, goes out as valid UTF-8, as proto3
+// requires.
+func TestScanErrorValidUTF8(t *testing.T) {
+	p := &processor{
+		queue:                 make(chan *model.SBOMEntity, 2),
+		hostSBOM:              true,
+		hostname:              "host",
+		hostHeartbeatValidity: time.Hour,
+	}
+	scanErr := errors.New("unknown error with usr/lib/caf\xe9: permission denied")
+	p.processHostScanResult(sbom.ScanResult{Error: scanErr, CreatedAt: time.Unix(1700000000, 0)})
+	p.processProcfsScanResult(sbom.ScanResult{Error: scanErr, RequestID: "container", CreatedAt: time.Unix(1700000000, 0)})
+
+	for range 2 {
+		entity := <-p.queue
+		assert.Equal(t, "unknown error with usr/lib/caf\uFFFD: permission denied", entity.GetError())
+		_, err := proto.Marshal(entity)
+		assert.NoError(t, err)
+	}
+}
+
 const graceImageID = "sha256:9634b84c45c6ad220c3d0d2305aaa5523e47d6d43649c9bbeda46ff010b4aacd"
 
 // graceImage returns the image graceImageID with an SBOM of the given status

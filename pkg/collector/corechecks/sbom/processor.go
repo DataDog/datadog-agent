@@ -429,7 +429,7 @@ func (p *processor) sendHostScanResult(result sbom.ScanResult) {
 	if result.Error != nil {
 		log.Errorf("Scan error: %v", result.Error)
 		sbom.Sbom = &model.SBOMEntity_Error{
-			Error: result.Error.Error(),
+			Error: strings.ToValidUTF8(result.Error.Error(), "\uFFFD"),
 		}
 		sbom.Status = model.SBOMStatus_FAILED
 	} else {
@@ -580,7 +580,7 @@ func (p *processor) processProcfsScanResult(result sbom.ScanResult) {
 
 		log.Errorf("Scan error: %v", result.Error)
 		sbom.Sbom = &model.SBOMEntity_Error{
-			Error: result.Error.Error(),
+			Error: strings.ToValidUTF8(result.Error.Error(), "\uFFFD"),
 		}
 		sbom.Status = model.SBOMStatus_FAILED
 	} else {
