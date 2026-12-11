@@ -32,6 +32,69 @@ func ScrubCRManifest(r *unstructured.Unstructured, scrubber *DataScrubber) {
 	}
 }
 
+// ScrubUnstructured scrubs the metadata and content of an unstructured object.
+func ScrubUnstructured(r *unstructured.Unstructured, scrubber *DataScrubber) {
+	scrubUnstructuredMetadata(r, scrubber)
+	scrubUnstructuredPodSpec(r, scrubber)
+	ScrubCRManifest(r, scrubber)
+}
+
+func scrubUnstructuredMetadata(r *unstructured.Unstructured, scrubber *DataScrubber) {
+	if annotations := r.GetAnnotations(); len(annotations) > 0 {
+		RemoveSensitiveAnnotationsAndLabels(annotations, nil)
+		scrubAnnotations(annotations, scrubber)
+		r.SetAnnotations(annotations)
+	}
+	if labels := r.GetLabels(); len(labels) > 0 {
+		RemoveSensitiveAnnotationsAndLabels(nil, labels)
+		r.SetLabels(labels)
+	}
+}
+
+func scrubUnstructuredPodSpec(r *unstructured.Unstructured, scrubber *DataScrubber) {
+	var path []string
+	switch r.GroupVersionKind().GroupKind().String() {
+	case "Pod":
+		// Pods and pod templates share the metadata/spec layout.
+	case "PodTemplate":
+		path = []string{"template"}
+	case "ReplicationController", "Deployment.apps", "DaemonSet.apps", "StatefulSet.apps", "ReplicaSet.apps", "Job.batch",
+		"Deployment.extensions", "DaemonSet.extensions", "ReplicaSet.extensions":
+		path = []string{"spec", "template"}
+	case "CronJob.batch":
+		jobTemplate, _, err := unstructured.NestedFieldNoCopy(r.Object, "spec", "jobTemplate")
+		if jobTemplateMap, ok := jobTemplate.(map[string]interface{}); err == nil && ok {
+			scrubUnstructuredMetadata(&unstructured.Unstructured{Object: jobTemplateMap}, scrubber)
+		}
+		path = []string{"spec", "jobTemplate", "spec", "template"}
+	default:
+		return
+	}
+
+	template := r.Object
+	parent, key := r.Object, "spec"
+	for _, field := range path {
+		nested, ok := template[field].(map[string]interface{})
+		if !ok {
+			return
+		}
+		parent, key, template = template, field, nested
+	}
+	if err := scrubPodTemplateMap(template, scrubber); err != nil {
+		// Do not retain credentials if a recognized pod spec cannot be decoded.
+		parent[key] = redactedSecret
+	}
+}
+
+func scrubValue(v interface{}, scrubber *DataScrubber) {
+	switch val := v.(type) {
+	case map[string]interface{}:
+		scrubMap(val, scrubber, false)
+	case []interface{}:
+		scrubSlice(val, scrubber, false)
+	}
+}
+
 // scrubMap recursively scrubs sensitive values in a map
 func scrubMap(m map[string]interface{}, scrubber *DataScrubber, parentSensitive bool) {
 	for k, v := range m {

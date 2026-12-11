@@ -8,8 +8,10 @@ package observerimpl
 import (
 	"fmt"
 	"math/rand"
+	"sync/atomic"
 	"testing"
 
+	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/servicefilter"
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
@@ -401,4 +403,213 @@ func highLoadMetric(name string) *metricObs {
 			"orchestrator:ecs", "container_name:api", "kube_replica_set:api-123", "short_image:api",
 		}),
 	}
+}
+
+func benchmarkServiceTags(service string) tagset.CompositeTags {
+	return testCompositeTags([]string{
+		"pod_name:pod-123", "container_id:abc", "env:prod", "service:" + service,
+		"kube_namespace:default", "kube_deployment:" + service, "image_name:" + service, "image_tag:v1",
+		"cluster_name:prod-us1", "region:us-east-1", "team:core", "version:7.84.0",
+		"orchestrator:kubelet", "container_name:" + service, "kube_replica_set:rs-123", "short_image:" + service,
+		"availability_zone:us-east-1a", "cloud_provider:aws", "kube_cluster_name:prod", "kube_qos:Burstable",
+		"docker_image:" + service + ":v1", "kube_ownerref_kind:ReplicaSet", "app:" + service, "tier:backend",
+		"component:server",
+	})
+}
+
+func BenchmarkServiceAllowlist_ObserveMetric(b *testing.B) {
+	rejectedMetric := &metricObs{
+		name:      "system.cpu.user",
+		timestamp: 1000,
+		tags:      benchmarkServiceTags("other"),
+	}
+	allowedMetric := &metricObs{
+		name:      "system.cpu.user",
+		timestamp: 1000,
+		tags:      benchmarkServiceTags("api"),
+	}
+
+	b.Run("disabled_nil_filter", func(b *testing.B) {
+		metricsCh := make(chan observation, 1024)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for range metricsCh {
+			}
+		}()
+		filter := &metricsFilterRules{}
+		h := &handle{metricsCh: metricsCh, source: "dogstatsd", filter: filter}
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			h.ObserveMetric(rejectedMetric, uint64(i+1))
+		}
+		b.StopTimer()
+		close(metricsCh)
+		<-done
+	})
+
+	b.Run("rejected_cache_hit", func(b *testing.B) {
+		metricsCh := make(chan observation, 16)
+		filter := &metricsFilterRules{}
+		filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
+		h := &handle{metricsCh: metricsCh, source: "dogstatsd", filter: filter}
+		h.ObserveMetric(rejectedMetric, 4242)
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			h.ObserveMetric(rejectedMetric, 4242)
+		}
+	})
+
+	b.Run("rejected_cache_miss_no_key", func(b *testing.B) {
+		metricsCh := make(chan observation, 16)
+		filter := &metricsFilterRules{}
+		filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
+		h := &handle{metricsCh: metricsCh, source: "dogstatsd", filter: filter}
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			h.ObserveMetric(rejectedMetric, 0)
+		}
+	})
+
+	b.Run("rejected_high_cardinality_20k", func(b *testing.B) {
+		metricsCh := make(chan observation, 16)
+		filter := &metricsFilterRules{}
+		filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
+		h := &handle{metricsCh: metricsCh, source: "dogstatsd", filter: filter}
+
+		const cardinality = 20000
+		for idx := uint64(1); idx <= cardinality; idx++ {
+			h.ObserveMetric(rejectedMetric, idx*2654435761)
+		}
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			key := uint64((i%cardinality)+1) * 2654435761
+			h.ObserveMetric(rejectedMetric, key)
+		}
+	})
+
+	b.Run("parallel_99pct_rejected", func(b *testing.B) {
+		metricsCh := make(chan observation, 4096)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for range metricsCh {
+			}
+		}()
+		filter := &metricsFilterRules{}
+		filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
+		h := &handle{metricsCh: metricsCh, source: "dogstatsd", filter: filter}
+
+		const cardinality = 10000
+		for idx := uint64(1); idx <= cardinality; idx++ {
+			key := idx * 2654435761
+			if idx%100 == 0 {
+				h.ObserveMetric(allowedMetric, key)
+			} else {
+				h.ObserveMetric(rejectedMetric, key)
+			}
+		}
+
+		var counter atomic.Uint64
+		h.dropCount.Store(0)
+		b.ReportAllocs()
+		b.ResetTimer()
+		b.RunParallel(func(pb *testing.PB) {
+			local := counter.Add(1) * 131
+			for pb.Next() {
+				local++
+				idx := (local % cardinality) + 1
+				key := idx * 2654435761
+				if idx%100 == 0 {
+					h.ObserveMetric(allowedMetric, key)
+				} else {
+					h.ObserveMetric(rejectedMetric, key)
+				}
+			}
+		})
+		b.StopTimer()
+		b.ReportMetric(float64(h.dropCount.Load())/float64(b.N), "drops/op")
+		close(metricsCh)
+		<-done
+	})
+
+	b.Run("processing_rules_tag_filter_single", func(b *testing.B) {
+		filter, err := newMetricsFilterRules([]metricsProcessingRule{
+			{Type: includeAtMatch, Name: "keep_api", Tags: []string{"service:api"}},
+			{Type: excludeAtMatch, Name: "drop_all", NamePattern: "*"},
+		})
+		if err != nil {
+			b.Fatal(err)
+		}
+		metricsCh := make(chan observation, 1024)
+		done := make(chan struct{})
+		keyGen := NewSliceKeyGenerator()
+		go func() {
+			defer close(done)
+			for obs := range metricsCh {
+				_ = prepareMetricHandoff(obs.source, obs.metric, filter, keyGen)
+			}
+		}()
+		h := &handle{metricsCh: metricsCh, source: "dogstatsd", filter: filter}
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			h.ObserveMetric(rejectedMetric, uint64((i%10000)+1)*2654435761)
+		}
+		b.StopTimer()
+		b.ReportMetric(float64(h.dropCount.Load())/float64(b.N), "drops/op")
+		close(metricsCh)
+		<-done
+	})
+
+	b.Run("processing_rules_tag_filter_parallel_99pct_rejected", func(b *testing.B) {
+		filter, err := newMetricsFilterRules([]metricsProcessingRule{
+			{Type: includeAtMatch, Name: "keep_api", Tags: []string{"service:api"}},
+			{Type: excludeAtMatch, Name: "drop_all", NamePattern: "*"},
+		})
+		if err != nil {
+			b.Fatal(err)
+		}
+		metricsCh := make(chan observation, 4096)
+		done := make(chan struct{})
+		keyGen := NewSliceKeyGenerator()
+		go func() {
+			defer close(done)
+			for obs := range metricsCh {
+				_ = prepareMetricHandoff(obs.source, obs.metric, filter, keyGen)
+			}
+		}()
+		h := &handle{metricsCh: metricsCh, source: "dogstatsd", filter: filter}
+
+		const cardinality = 10000
+		var counter atomic.Uint64
+		b.ReportAllocs()
+		b.ResetTimer()
+		b.RunParallel(func(pb *testing.PB) {
+			local := counter.Add(1) * 131
+			for pb.Next() {
+				local++
+				idx := (local % cardinality) + 1
+				key := idx * 2654435761
+				if idx%100 == 0 {
+					h.ObserveMetric(allowedMetric, key)
+				} else {
+					h.ObserveMetric(rejectedMetric, key)
+				}
+			}
+		})
+		b.StopTimer()
+		b.ReportMetric(float64(h.dropCount.Load())/float64(b.N), "drops/op")
+		close(metricsCh)
+		<-done
+	})
 }

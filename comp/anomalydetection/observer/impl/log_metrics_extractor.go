@@ -6,8 +6,10 @@
 package observerimpl
 
 import (
+	"bytes"
 	"encoding/json"
 	"math"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -17,10 +19,18 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/tagset"
 )
 
+const (
+	maxRetainedJSONScratchBytes = 64 * 1024
+	maxRetainedJSONScratchKeys  = 128
+)
+
 // LogMetricsExtractorConfig holds configuration for the LogMetricsExtractor.
 type LogMetricsExtractorConfig struct {
 	MaxEvalBytes       int     `json:"max_eval_bytes,omitempty"`
 	MinTokenMatchRatio float64 `json:"min_token_match_ratio,omitempty"`
+	// MinClusterSizeBeforeEmit is the minimum number of logs matching a pattern
+	// before metrics are emitted for that pattern. Zero uses the default (5).
+	MinClusterSizeBeforeEmit int `json:"min_cluster_size_before_emit,omitempty"`
 
 	// Cache bounds are internal; non-positive values use the defaults.
 	maxPatterns           int
@@ -37,12 +47,13 @@ type LogMetricsExtractorConfig struct {
 // DefaultLogMetricsExtractorConfig returns a LogMetricsExtractorConfig with default values.
 func DefaultLogMetricsExtractorConfig() LogMetricsExtractorConfig {
 	return LogMetricsExtractorConfig{
-		MaxEvalBytes:          4096,
-		MinTokenMatchRatio:    0.6,
-		maxPatterns:           3000,
-		maxPatternsPerGroup:   1024,
-		maxTagGroups:          256,
-		patternIdleTTLSeconds: 4 * 60 * 60,
+		MaxEvalBytes:             4096,
+		MinTokenMatchRatio:       0.6,
+		MinClusterSizeBeforeEmit: 5,
+		maxPatterns:              3000,
+		maxPatternsPerGroup:      1024,
+		maxTagGroups:             256,
+		patternIdleTTLSeconds:    4 * 60 * 60,
 		ExcludeFields: map[string]struct{}{
 			"timestamp": {}, "ts": {}, "time": {},
 			"pid": {}, "ppid": {}, "uid": {}, "gid": {},
@@ -63,6 +74,8 @@ type LogMetricsExtractor struct {
 	config    LogMetricsExtractorConfig
 	patterns  *logsignature.Cache
 	telemetry *observerTelemetry
+	jsonBuf   []byte
+	jsonObj   map[string]json.RawMessage
 }
 
 // resolveLogMetricsExtractorConfig applies bounded defaults before ingestion.
@@ -73,6 +86,9 @@ func resolveLogMetricsExtractorConfig(config LogMetricsExtractorConfig) LogMetri
 	}
 	if config.MinTokenMatchRatio <= 0 || config.MinTokenMatchRatio > 1 || math.IsNaN(config.MinTokenMatchRatio) {
 		config.MinTokenMatchRatio = defaults.MinTokenMatchRatio
+	}
+	if config.MinClusterSizeBeforeEmit <= 0 {
+		config.MinClusterSizeBeforeEmit = defaults.MinClusterSizeBeforeEmit
 	}
 	if config.maxPatterns <= 0 {
 		config.maxPatterns = defaults.maxPatterns
@@ -96,12 +112,15 @@ func NewLogMetricsExtractor(config LogMetricsExtractorConfig) *LogMetricsExtract
 		MaxEvalBytes: config.MaxEvalBytes, MatchThreshold: config.MinTokenMatchRatio,
 		MaxPatterns: config.maxPatterns, MaxPatternsPerGroup: config.maxPatternsPerGroup,
 		MaxGroups: config.maxTagGroups, IdleTTLSeconds: config.patternIdleTTLSeconds,
+		MinEmitCount: uint64(config.MinClusterSizeBeforeEmit),
 	})}
 }
 
 // Reset drops cached representatives when the engine resets its series.
 func (a *LogMetricsExtractor) Reset() {
 	a.patterns.Reset()
+	a.jsonBuf = nil
+	a.jsonObj = nil
 	if a.telemetry != nil {
 		a.telemetry.setLogMetricsPatternCount(0)
 	}
@@ -115,49 +134,31 @@ func (a *LogMetricsExtractor) SetObserverTelemetry(t *observerTelemetry) {
 	}
 }
 
-func logMetricsGroup(rawTags []string, hostname, originService string) logsignature.Group {
-	var group logsignature.Group
-	for _, tag := range rawTags {
-		key, value, ok := strings.Cut(tag, ":")
-		if !ok {
-			continue
-		}
-		switch key {
-		case "source":
-			group.Source = value
-		case "service":
-			group.Service = value
-		case "env":
-			group.Env = value
-		case "host":
-			group.Host = value
-		}
-	}
-	if group.Host == "" {
-		group.Host = hostname
-	}
-	if originService != "" {
-		group.Service = originService
-	}
-	return group
-}
-
 func (a *LogMetricsExtractor) Name() string { return LogMetricsExtractorName }
 
 func (a *LogMetricsExtractor) ProcessLog(log observer.LogView) observer.LogMetricsExtractorOutput {
+	return a.processLogWithGroup(log, resolveLogGroup(log))
+}
+
+func (a *LogMetricsExtractor) processLogWithGroup(log observer.LogView, groupKey TagGroupByKey) observer.LogMetricsExtractorOutput {
 	content := log.GetContent()
-	rawTags := log.Tags()
-	group := logMetricsGroup(rawTags, log.GetHostname(), log.GetService())
-	tags := tagset.CompositeTagsFromSlice(rawTags)
+	group := logsignature.Group{
+		Source:  groupKey.Source,
+		Service: groupKey.Service,
+		Env:     groupKey.Env,
+		Host:    groupKey.Host,
+	}
+	tags := tagset.CompositeTagsFromSlice(log.Tags())
 
 	pattern, evicted := a.patterns.Match(group, content, log.GetTimestampUnixMilli()/1000)
 	if a.telemetry != nil {
 		a.telemetry.setLogMetricsPatternCount(a.patterns.Len())
 	}
-	if pattern == nil {
+	if pattern == nil || pattern.Count() < uint64(a.config.MinClusterSizeBeforeEmit) {
 		return observer.LogMetricsExtractorOutput{EvictedMetricNames: evicted}
 	}
 
+	example := truncate(content, 160)
 	metrics := []observer.MetricOutput{{
 		Name:       pattern.SeriesName,
 		Value:      1,
@@ -165,39 +166,48 @@ func (a *LogMetricsExtractor) ProcessLog(log observer.LogView) observer.LogMetri
 		Tags:       tags,
 		HasContext: true,
 		Context: observer.MetricContext{
-			Pattern: pattern.Signature,
-			Example: content,
+			Pattern: pattern.SignatureString(),
+			Example: example,
 			Source:  "log_metrics_extractor",
 			Service: group.Service,
 		},
 	}}
 
-	// For JSON logs, also extract numeric field metrics
-	if isJSONObject(content) {
-		metrics = append(metrics, a.extractJSONFieldMetrics(content, tags, group.Service)...)
+	// For JSON object logs, also extract numeric field metrics in a single parse.
+	trimmed := strings.TrimSpace(content)
+	if len(trimmed) >= 2 && trimmed[0] == '{' && trimmed[len(trimmed)-1] == '}' {
+		metrics = append(metrics, a.extractJSONFieldMetrics(trimmed, example, tags, group.Service)...)
 	}
 
 	return observer.LogMetricsExtractorOutput{Metrics: metrics, EvictedMetricNames: evicted}
 }
 
-func isJSONObject(s string) bool {
-	trimmed := strings.TrimSpace(s)
-	return len(trimmed) > 1 && trimmed[0] == '{' && json.Valid([]byte(trimmed))
-}
+// extractJSONFieldMetrics extracts numeric field metrics from a trimmed JSON
+// object in a single pass, skipping nested value decoding via json.RawMessage.
+func (a *LogMetricsExtractor) extractJSONFieldMetrics(trimmed, example string, tags tagset.CompositeTags, service string) []observer.MetricOutput {
+	a.jsonBuf = append(a.jsonBuf[:0], trimmed...)
+	if a.jsonObj == nil {
+		a.jsonObj = make(map[string]json.RawMessage)
+	} else {
+		clear(a.jsonObj)
+	}
+	defer func() {
+		if len(a.jsonObj) > maxRetainedJSONScratchKeys {
+			a.jsonObj = nil
+		} else {
+			clear(a.jsonObj)
+		}
+		if cap(a.jsonBuf) > maxRetainedJSONScratchBytes {
+			a.jsonBuf = nil
+		}
+	}()
 
-// extractJSONFieldMetrics extracts numeric field metrics from JSON content.
-func (a *LogMetricsExtractor) extractJSONFieldMetrics(content string, tags tagset.CompositeTags, service string) []observer.MetricOutput {
-	dec := json.NewDecoder(strings.NewReader(content))
-	dec.UseNumber()
-
-	var obj map[string]any
-	if err := dec.Decode(&obj); err != nil {
+	if err := json.Unmarshal(a.jsonBuf, &a.jsonObj); err != nil {
 		return nil
 	}
 
-	example := truncate(content, 160)
 	var out []observer.MetricOutput
-	for k, v := range obj {
+	for k, raw := range a.jsonObj {
 		if a.config.ExcludeFields != nil {
 			if _, ok := a.config.ExcludeFields[k]; ok {
 				continue
@@ -209,8 +219,12 @@ func (a *LogMetricsExtractor) extractJSONFieldMetrics(content string, tags tagse
 			}
 		}
 
-		f, ok := coerceNumber(v)
-		if !ok {
+		raw = bytes.TrimSpace(raw)
+		if len(raw) == 0 || (raw[0] != '-' && (raw[0] < '0' || raw[0] > '9')) {
+			continue
+		}
+		f, err := strconv.ParseFloat(string(raw), 64)
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
 			continue
 		}
 
@@ -232,37 +246,21 @@ func (a *LogMetricsExtractor) extractJSONFieldMetrics(content string, tags tagse
 	return out
 }
 
-func coerceNumber(v any) (float64, bool) {
-	switch n := v.(type) {
-	case json.Number:
-		// Prefer float to support decimals; json.Number will parse ints as well.
-		f, err := n.Float64()
-		return f, err == nil
-	case float64:
-		return n, true
-	case float32:
-		return float64(n), true
-	case int:
-		return float64(n), true
-	case int64:
-		return float64(n), true
-	case int32:
-		return float64(n), true
-	case uint64:
-		return float64(n), true
-	case uint32:
-		return float64(n), true
-	case uint:
-		return float64(n), true
-	default:
-		return 0, false
-	}
-}
-
 func sanitizeMetricFragment(s string) string {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return "unknown"
+	}
+	clean := true
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.') {
+			clean = false
+			break
+		}
+	}
+	if clean {
+		return s
 	}
 	var b strings.Builder
 	b.Grow(len(s))

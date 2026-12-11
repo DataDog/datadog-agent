@@ -101,28 +101,6 @@ ddot_deb-arm64-fips:
   variables:
     OMNIBUS_EXTRA_ARGS: "--flavor fips"
 
-installer_deb-amd64:
-  extends: [.package_deb_common, .package_deb_x86]
-  rules:
-    - !reference [.except_light_pipeline]
-    - when: on_success
-  needs: ["installer-amd64"]
-  variables:
-    DD_PROJECT: "installer"
-    # There are currently no files to check for in the installer so we
-    # explicitly disable the check
-    PACKAGE_REQUIRED_FILES_LIST: ""
-
-installer_deb-arm64:
-  extends: [.package_deb_common, .package_deb_arm64]
-  rules:
-    - !reference [.except_light_pipeline]
-    - when: on_success
-  needs: ["installer-arm64"]
-  variables:
-    DD_PROJECT: "installer"
-    PACKAGE_REQUIRED_FILES_LIST: ""
-
 .package_iot_deb_common:
   extends: .bazel:defs:cache:omnibus-transition
   rules:

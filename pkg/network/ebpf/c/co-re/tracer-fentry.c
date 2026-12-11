@@ -245,9 +245,10 @@ int BPF_PROG(tcp_close, struct sock *sk, long timeout) {
     skp_conn_tuple_t skp_conn = {.sk = sk, .tup = t};
     skp_conn.tup.pid = 0;
 
-    bpf_map_delete_elem(&tcp_ongoing_connect_pid, &skp_conn);
-
-    handle_tcp_failure_btf(sk, &t);
+    // tcp_done already reported the failure of a connection it claimed (see claim_tcp_ongoing_connect_for_done)
+    if (remove_tcp_ongoing_connect(&skp_conn) != TCP_ONGOING_CONNECT_DONE) {
+        handle_tcp_failure_btf(sk, &t);
+    }
 
     if (cleanup_conn(ctx, &t, sk) == 0) {
         increment_telemetry_count(tcp_close_connection_flush);
@@ -269,7 +270,7 @@ int BPF_PROG(tcp_disconnect, struct sock *sk, int flags) {
     }
     skp_conn_tuple_t skp_conn = {.sk = sk, .tup = t};
     skp_conn.tup.pid = 0;
-    if (bpf_map_delete_elem(&tcp_ongoing_connect_pid, &skp_conn) == 0) {
+    if (remove_tcp_ongoing_connect(&skp_conn) == TCP_ONGOING_CONNECT_REMOVED) {
         handle_tcp_failure_btf(sk, &t);
     }
 
@@ -316,7 +317,9 @@ int BPF_PROG(tcp_done, struct sock *sk) {
         // read the pid before deleting: preallocated elements are reused without an RCU grace
         // period, so this narrows (but doesn't close) the race with a concurrent delete
         t.pid = GET_USER_MODE_PID(failed_conn_pid->pid_tgid);
-        bpf_map_delete_elem(&tcp_ongoing_connect_pid, &skp_conn);
+        if (!claim_tcp_ongoing_connect_for_done(&skp_conn)) {
+            return 0;
+        }
     } else {
         increment_telemetry_count(tcp_done_missing_pid);
         return 0;
@@ -686,6 +689,12 @@ int socket__classifier_tls_handshake_client(struct __sk_buff *skb) {
 SEC("socket/classifier_tls_handshake_server")
 int socket__classifier_tls_handshake_server(struct __sk_buff *skb) {
     protocol_classifier_entrypoint_tls_handshake_server(skb);
+    return 0;
+}
+
+SEC("socket/classifier_tls_hello_continuation")
+int socket__classifier_tls_hello_continuation(struct __sk_buff *skb) {
+    protocol_classifier_entrypoint_tls_hello_continuation(skb);
     return 0;
 }
 

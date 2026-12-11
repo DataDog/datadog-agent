@@ -39,31 +39,34 @@ func InitializeDecoderForTest(source *sources.LogSource, parser parsers.Parser) 
 }
 
 func TestDecoderWithDockerHeader(t *testing.T) {
-	source := sources.NewLogSource("config", &config.LogsConfig{})
-	d := InitializeDecoderForTest(source, noop.New())
-	d.Start()
+	synctest.Test(t, func(t *testing.T) {
 
-	input := []byte("hello\n")
-	input = append(input, []byte{1, 0, 0, 0, 0, 10, 0, 0}...) // docker header
-	input = append(input, []byte("2018-06-14T18:27:03.246999277Z app logs\n")...)
-	d.InputChan() <- NewInput(input)
+		source := sources.NewLogSource("config", &config.LogsConfig{})
+		d := InitializeDecoderForTest(source, noop.New())
+		d.Start()
 
-	var output *message.Message
-	output = <-d.OutputChan()
-	assert.Equal(t, "hello", string(output.GetContent()))
-	assert.Equal(t, len("hello")+1, output.RawDataLen)
+		input := []byte("hello\n")
+		input = append(input, []byte{1, 0, 0, 0, 0, 10, 0, 0}...) // docker header
+		input = append(input, []byte("2018-06-14T18:27:03.246999277Z app logs\n")...)
+		d.InputChan() <- NewInput(input)
 
-	output = <-d.OutputChan()
-	expected := []byte{1, 0, 0, 0, 0}
-	assert.Equal(t, expected, output.GetContent())
-	assert.Equal(t, 6, output.RawDataLen)
+		var output *message.Message
+		output = <-d.OutputChan()
+		assert.Equal(t, "hello", string(output.GetContent()))
+		assert.Equal(t, len("hello")+1, output.RawDataLen)
 
-	output = <-d.OutputChan()
-	expected = append([]byte{0, 0}, []byte("2018-06-14T18:27:03.246999277Z app logs")...)
-	assert.Equal(t, expected, output.GetContent())
-	assert.Equal(t, len(expected)+1, output.RawDataLen)
+		output = <-d.OutputChan()
+		expected := []byte{1, 0, 0, 0, 0}
+		assert.Equal(t, expected, output.GetContent())
+		assert.Equal(t, 6, output.RawDataLen)
 
-	d.Stop()
+		output = <-d.OutputChan()
+		expected = append([]byte{0, 0}, []byte("2018-06-14T18:27:03.246999277Z app logs")...)
+		assert.Equal(t, expected, output.GetContent())
+		assert.Equal(t, len(expected)+1, output.RawDataLen)
+
+		d.Stop()
+	})
 }
 
 func TestDecoderWithDockerHeaderSingleline(t *testing.T) {
@@ -98,47 +101,50 @@ func TestDecoderWithDockerHeaderSingleline(t *testing.T) {
 }
 
 func TestDecoderWithDockerHeaderMultiline(t *testing.T) {
-	var output *message.Message
-	var line []byte
-	var lineLen int
+	synctest.Test(t, func(t *testing.T) {
 
-	c := &config.LogsConfig{
-		ProcessingRules: []*config.ProcessingRule{
-			{
-				Type:  config.MultiLine,
-				Regex: regexp.MustCompile("1234"),
+		var output *message.Message
+		var line []byte
+		var lineLen int
+
+		c := &config.LogsConfig{
+			ProcessingRules: []*config.ProcessingRule{
+				{
+					Type:  config.MultiLine,
+					Regex: regexp.MustCompile("1234"),
+				},
 			},
-		},
-	}
+		}
 
-	d := InitializeDecoderForTest(sources.NewLogSource("", c), dockerstream.New("abc123"))
-	d.Start()
-	defer d.Stop()
+		d := InitializeDecoderForTest(sources.NewLogSource("", c), dockerstream.New("abc123"))
+		d.Start()
+		defer d.Stop()
 
-	line = append([]byte{1, 0, 0, 0, 0, 0, 0, 0}, []byte("2019-06-06T16:35:55.930852911Z 1234 hello\n")...)
-	lineLen = len(line)
-	d.InputChan() <- NewInput(line)
+		line = append([]byte{1, 0, 0, 0, 0, 0, 0, 0}, []byte("2019-06-06T16:35:55.930852911Z 1234 hello\n")...)
+		lineLen = len(line)
+		d.InputChan() <- NewInput(line)
 
-	line = append([]byte{1, 0, 0, 0, 0, 0, 0, 0}, []byte("2019-06-06T16:35:55.930852912Z world\n")...)
-	lineLen += len(line)
-	d.InputChan() <- NewInput(line)
+		line = append([]byte{1, 0, 0, 0, 0, 0, 0, 0}, []byte("2019-06-06T16:35:55.930852912Z world\n")...)
+		lineLen += len(line)
+		d.InputChan() <- NewInput(line)
 
-	line = append([]byte{2, 0, 0, 0, 0, 0, 0, 0}, []byte("2019-06-06T16:35:55.930852913Z 1234 bye\n")...)
-	d.InputChan() <- NewInput(line)
+		line = append([]byte{2, 0, 0, 0, 0, 0, 0, 0}, []byte("2019-06-06T16:35:55.930852913Z 1234 bye\n")...)
+		d.InputChan() <- NewInput(line)
 
-	output = <-d.OutputChan()
-	assert.Equal(t, []byte("1234 hello\\nworld"), output.GetContent())
-	assert.Equal(t, lineLen, output.RawDataLen)
-	assert.Equal(t, message.StatusInfo, output.Status)
-	assert.Equal(t, "2019-06-06T16:35:55.930852912Z", output.ParsingExtra.Timestamp)
+		output = <-d.OutputChan()
+		assert.Equal(t, []byte("1234 hello\\nworld"), output.GetContent())
+		assert.Equal(t, lineLen, output.RawDataLen)
+		assert.Equal(t, message.StatusInfo, output.Status)
+		assert.Equal(t, "2019-06-06T16:35:55.930852912Z", output.ParsingExtra.Timestamp)
 
-	lineLen = len(line)
+		lineLen = len(line)
 
-	output = <-d.OutputChan()
-	assert.Equal(t, []byte("1234 bye"), output.GetContent())
-	assert.Equal(t, lineLen, output.RawDataLen)
-	assert.Equal(t, message.StatusError, output.Status)
-	assert.Equal(t, "2019-06-06T16:35:55.930852913Z", output.ParsingExtra.Timestamp)
+		output = <-d.OutputChan()
+		assert.Equal(t, []byte("1234 bye"), output.GetContent())
+		assert.Equal(t, lineLen, output.RawDataLen)
+		assert.Equal(t, message.StatusError, output.Status)
+		assert.Equal(t, "2019-06-06T16:35:55.930852913Z", output.ParsingExtra.Timestamp)
+	})
 }
 
 // A multi-line group is sent with the metadata of its last line, so an empty or
@@ -229,47 +235,50 @@ func TestDecoderWithDockerJSONSingleline(t *testing.T) {
 }
 
 func TestDecoderWithDockerJSONMultiline(t *testing.T) {
-	var output *message.Message
-	var line []byte
-	var lineLen int
+	synctest.Test(t, func(t *testing.T) {
 
-	c := &config.LogsConfig{
-		ProcessingRules: []*config.ProcessingRule{
-			{
-				Type:  config.MultiLine,
-				Regex: regexp.MustCompile("1234"),
+		var output *message.Message
+		var line []byte
+		var lineLen int
+
+		c := &config.LogsConfig{
+			ProcessingRules: []*config.ProcessingRule{
+				{
+					Type:  config.MultiLine,
+					Regex: regexp.MustCompile("1234"),
+				},
 			},
-		},
-	}
+		}
 
-	d := InitializeDecoderForTest(sources.NewLogSource("", c), dockerfile.New())
-	d.Start()
-	defer d.Stop()
+		d := InitializeDecoderForTest(sources.NewLogSource("", c), dockerfile.New())
+		d.Start()
+		defer d.Stop()
 
-	line = []byte(`{"log":"1234 hello\n","stream":"stdout","time":"2019-06-06T16:35:55.930852911Z"}` + "\n")
-	lineLen = len(line)
-	d.InputChan() <- NewInput(line)
+		line = []byte(`{"log":"1234 hello\n","stream":"stdout","time":"2019-06-06T16:35:55.930852911Z"}` + "\n")
+		lineLen = len(line)
+		d.InputChan() <- NewInput(line)
 
-	line = []byte(`{"log":"world\n","stream":"stdout","time":"2019-06-06T16:35:55.930852912Z"}` + "\n")
-	lineLen += len(line)
-	d.InputChan() <- NewInput(line)
+		line = []byte(`{"log":"world\n","stream":"stdout","time":"2019-06-06T16:35:55.930852912Z"}` + "\n")
+		lineLen += len(line)
+		d.InputChan() <- NewInput(line)
 
-	line = []byte(`{"log":"1234 bye\n","stream":"stderr","time":"2019-06-06T16:35:55.930852913Z"}` + "\n")
-	d.InputChan() <- NewInput(line)
+		line = []byte(`{"log":"1234 bye\n","stream":"stderr","time":"2019-06-06T16:35:55.930852913Z"}` + "\n")
+		d.InputChan() <- NewInput(line)
 
-	output = <-d.OutputChan()
-	assert.Equal(t, []byte("1234 hello\\nworld"), output.GetContent())
-	assert.Equal(t, lineLen, output.RawDataLen)
-	assert.Equal(t, message.StatusInfo, output.Status)
-	assert.Equal(t, "2019-06-06T16:35:55.930852912Z", output.ParsingExtra.Timestamp)
+		output = <-d.OutputChan()
+		assert.Equal(t, []byte("1234 hello\\nworld"), output.GetContent())
+		assert.Equal(t, lineLen, output.RawDataLen)
+		assert.Equal(t, message.StatusInfo, output.Status)
+		assert.Equal(t, "2019-06-06T16:35:55.930852912Z", output.ParsingExtra.Timestamp)
 
-	lineLen = len(line)
+		lineLen = len(line)
 
-	output = <-d.OutputChan()
-	assert.Equal(t, []byte("1234 bye"), output.GetContent())
-	assert.Equal(t, lineLen, output.RawDataLen)
-	assert.Equal(t, message.StatusError, output.Status)
-	assert.Equal(t, "2019-06-06T16:35:55.930852913Z", output.ParsingExtra.Timestamp)
+		output = <-d.OutputChan()
+		assert.Equal(t, []byte("1234 bye"), output.GetContent())
+		assert.Equal(t, lineLen, output.RawDataLen)
+		assert.Equal(t, message.StatusError, output.Status)
+		assert.Equal(t, "2019-06-06T16:35:55.930852913Z", output.ParsingExtra.Timestamp)
+	})
 }
 
 func TestDecoderWithDockerJSONSplittedByDocker(t *testing.T) {
@@ -559,46 +568,49 @@ func samplingTestConfig(autoMultiline bool) *config.LogsConfig {
 }
 
 func TestDecoderWithMultilineKubernetes(t *testing.T) {
-	var output *message.Message
-	var line []byte
-	var lineLen int
+	synctest.Test(t, func(t *testing.T) {
 
-	c := &config.LogsConfig{
-		ProcessingRules: []*config.ProcessingRule{
-			{
-				Type:  config.MultiLine,
-				Regex: regexp.MustCompile("1234"),
+		var output *message.Message
+		var line []byte
+		var lineLen int
+
+		c := &config.LogsConfig{
+			ProcessingRules: []*config.ProcessingRule{
+				{
+					Type:  config.MultiLine,
+					Regex: regexp.MustCompile("1234"),
+				},
 			},
-		},
-	}
-	d := InitializeDecoderForTest(sources.NewLogSource("", c), kubernetes.New())
-	d.Start()
-	defer d.Stop()
+		}
+		d := InitializeDecoderForTest(sources.NewLogSource("", c), kubernetes.New())
+		d.Start()
+		defer d.Stop()
 
-	line = []byte("2019-06-06T16:35:55.930852911Z stdout F 1234 hello\n")
-	lineLen = len(line)
-	d.InputChan() <- NewInput(line)
+		line = []byte("2019-06-06T16:35:55.930852911Z stdout F 1234 hello\n")
+		lineLen = len(line)
+		d.InputChan() <- NewInput(line)
 
-	line = []byte("2019-06-06T16:35:55.930852912Z stdout F world\n")
-	lineLen += len(line)
-	d.InputChan() <- NewInput(line)
+		line = []byte("2019-06-06T16:35:55.930852912Z stdout F world\n")
+		lineLen += len(line)
+		d.InputChan() <- NewInput(line)
 
-	line = []byte("2019-06-06T16:35:55.930852913Z stderr F 1234 bye\n")
-	d.InputChan() <- NewInput(line)
+		line = []byte("2019-06-06T16:35:55.930852913Z stderr F 1234 bye\n")
+		d.InputChan() <- NewInput(line)
 
-	output = <-d.OutputChan()
-	assert.Equal(t, []byte("1234 hello\\nworld"), output.GetContent())
-	assert.Equal(t, lineLen, output.RawDataLen)
-	assert.Equal(t, message.StatusInfo, output.Status)
-	assert.Equal(t, "2019-06-06T16:35:55.930852912Z", output.ParsingExtra.Timestamp)
+		output = <-d.OutputChan()
+		assert.Equal(t, []byte("1234 hello\\nworld"), output.GetContent())
+		assert.Equal(t, lineLen, output.RawDataLen)
+		assert.Equal(t, message.StatusInfo, output.Status)
+		assert.Equal(t, "2019-06-06T16:35:55.930852912Z", output.ParsingExtra.Timestamp)
 
-	lineLen = len(line)
+		lineLen = len(line)
 
-	output = <-d.OutputChan()
-	assert.Equal(t, []byte("1234 bye"), output.GetContent())
-	assert.Equal(t, lineLen, output.RawDataLen)
-	assert.Equal(t, message.StatusError, output.Status)
-	assert.Equal(t, "2019-06-06T16:35:55.930852913Z", output.ParsingExtra.Timestamp)
+		output = <-d.OutputChan()
+		assert.Equal(t, []byte("1234 bye"), output.GetContent())
+		assert.Equal(t, lineLen, output.RawDataLen)
+		assert.Equal(t, message.StatusError, output.Status)
+		assert.Equal(t, "2019-06-06T16:35:55.930852913Z", output.ParsingExtra.Timestamp)
+	})
 }
 
 func TestResolveTokenizerAndLabelerMaxInputBytes(t *testing.T) {
@@ -950,7 +962,7 @@ func TestSmartSeverityProfileWarningRegistry(t *testing.T) {
 
 	globalSourceDiscrepancy := sourceSmartSeverityProfileDiscrepancies(global)
 	require.Len(t, globalSourceDiscrepancy, 1)
-	assert.False(t, registry.markSourceProfile(global[severityeventsdef.SeverityLow]), "the global low-to-medium discrepancy should not be repeated for a source")
+	assert.False(t, registry.markSourceProfile(global), "the global low-to-medium discrepancy should not be repeated for a source")
 
 	burstOnly := profiles(
 		preprocessor.SamplerProfile{RateLimit: 1, BurstSize: 4},
@@ -959,8 +971,8 @@ func TestSmartSeverityProfileWarningRegistry(t *testing.T) {
 	)
 	burstDiscrepancy := sourceSmartSeverityProfileDiscrepancies(burstOnly)
 	require.Len(t, burstDiscrepancy, 1)
-	assert.True(t, registry.markSourceProfile(burstOnly[severityeventsdef.SeverityLow]), "a distinct source profile should be reported")
-	assert.False(t, registry.markSourceProfile(burstOnly[severityeventsdef.SeverityLow]), "an identical source profile should be deduplicated")
+	assert.True(t, registry.markSourceProfile(burstOnly), "a distinct source profile should be reported")
+	assert.False(t, registry.markSourceProfile(burstOnly), "an identical source profile should be deduplicated")
 
 	passThrough := profiles(
 		preprocessor.SamplerProfile{RateLimit: 10, BurstSize: 10},
@@ -1212,6 +1224,134 @@ func TestResolveAdaptiveSamplerConfig(t *testing.T) {
 
 		assert.Equal(t, preprocessor.SamplerProfile{RateLimit: 1.0, BurstSize: 1.0}, got.Profiles[severityeventsdef.SeverityHigh])
 	})
+
+	t.Run("smart severity profiles: source enabled=false opts out when global is enabled", func(t *testing.T) {
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", true, pkgconfigmodel.SourceAgentRuntime)
+		defer mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", false, pkgconfigmodel.SourceAgentRuntime)
+
+		sourceEnabled := false
+		got := resolveAdaptiveSamplerConfig(&config.SourceAdaptiveSamplingOptions{
+			SmartSeverityProfiles: &config.SourceSmartSeverityProfilesOptions{
+				Enabled: &sourceEnabled,
+			},
+		}, preprocessor.NewTokenizer(0))
+
+		assert.False(t, got.SmartSeverityProfilesEnabled)
+		assert.Nil(t, got.SeverityProvider)
+	})
+
+	t.Run("smart severity profiles: source enabled=true is ignored when global is disabled", func(t *testing.T) {
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", false, pkgconfigmodel.SourceAgentRuntime)
+
+		sourceEnabled := true
+		got := resolveAdaptiveSamplerConfig(&config.SourceAdaptiveSamplingOptions{
+			SmartSeverityProfiles: &config.SourceSmartSeverityProfilesOptions{
+				Enabled: &sourceEnabled,
+			},
+		}, preprocessor.NewTokenizer(0))
+
+		assert.False(t, got.SmartSeverityProfilesEnabled)
+		assert.Nil(t, got.SeverityProvider)
+	})
+
+	t.Run("smart severity profiles: field-level source overrides merge and cascade", func(t *testing.T) {
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", true, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.rate_limit", 5.0, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.burst_size", 200.0, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.high.rate_limit", pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.high.burst_size", 500.0, pkgconfigmodel.SourceAgentRuntime)
+		defer func() {
+			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", pkgconfigmodel.SourceAgentRuntime)
+			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.rate_limit", pkgconfigmodel.SourceAgentRuntime)
+			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.burst_size", pkgconfigmodel.SourceAgentRuntime)
+			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.high.burst_size", pkgconfigmodel.SourceAgentRuntime)
+		}()
+
+		lowRate := 2.0
+		medRate := 10.0
+		highPassThrough := true
+		got := resolveAdaptiveSamplerConfig(&config.SourceAdaptiveSamplingOptions{
+			RateLimit: &lowRate,
+			SmartSeverityProfiles: &config.SourceSmartSeverityProfilesOptions{
+				Medium: &config.SourceSmartSeverityProfileOptions{
+					RateLimit: &medRate,
+				},
+				High: &config.SourceSmartSeverityProfileOptions{
+					PassThrough: &highPassThrough,
+				},
+			},
+		}, preprocessor.NewTokenizer(0))
+
+		assert.True(t, got.SmartSeverityProfilesEnabled)
+		assert.NotNil(t, got.SeverityProvider)
+		assert.Equal(t, preprocessor.SamplerProfile{RateLimit: 2.0, BurstSize: 50.0}, got.Profiles[severityeventsdef.SeverityLow])
+		assert.Equal(t, preprocessor.SamplerProfile{RateLimit: 10.0, BurstSize: 200.0}, got.Profiles[severityeventsdef.SeverityMedium])
+		assert.Equal(t, preprocessor.SamplerProfile{RateLimit: 10.0, BurstSize: 500.0, PassThrough: true}, got.Profiles[severityeventsdef.SeverityHigh])
+	})
+
+	t.Run("smart severity profiles: non-positive source burst sizes are clamped to 1", func(t *testing.T) {
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", true, pkgconfigmodel.SourceAgentRuntime)
+		defer mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", false, pkgconfigmodel.SourceAgentRuntime)
+
+		medBurst := 0.0
+		highBurst := -10.0
+		got := resolveAdaptiveSamplerConfig(&config.SourceAdaptiveSamplingOptions{
+			SmartSeverityProfiles: &config.SourceSmartSeverityProfilesOptions{
+				Medium: &config.SourceSmartSeverityProfileOptions{BurstSize: &medBurst},
+				High:   &config.SourceSmartSeverityProfileOptions{BurstSize: &highBurst},
+			},
+		}, preprocessor.NewTokenizer(0))
+
+		assert.Equal(t, 1.0, got.Profiles[severityeventsdef.SeverityMedium].BurstSize)
+		assert.Equal(t, 1.0, got.Profiles[severityeventsdef.SeverityHigh].BurstSize)
+	})
+}
+
+func TestSourceSmartSeverityProfileDiscrepancies(t *testing.T) {
+	low := preprocessor.SamplerProfile{RateLimit: 1, BurstSize: 10}
+	cases := []struct {
+		name     string
+		profiles [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile
+		wantLen  int
+	}{
+		{
+			name: "medium rate_limit > high rate_limit",
+			profiles: [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile{
+				severityeventsdef.SeverityLow:    low,
+				severityeventsdef.SeverityMedium: {RateLimit: 20, BurstSize: 20},
+				severityeventsdef.SeverityHigh:   {RateLimit: 10, BurstSize: 30},
+			},
+			wantLen: 1,
+		},
+		{
+			name: "medium burst_size > high burst_size",
+			profiles: [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile{
+				severityeventsdef.SeverityLow:    low,
+				severityeventsdef.SeverityMedium: {RateLimit: 5, BurstSize: 100},
+				severityeventsdef.SeverityHigh:   {RateLimit: 10, BurstSize: 50},
+			},
+			wantLen: 1,
+		},
+		{
+			name: "medium pass_through without high pass_through",
+			profiles: [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile{
+				severityeventsdef.SeverityLow:    low,
+				severityeventsdef.SeverityMedium: {RateLimit: 5, BurstSize: 20, PassThrough: true},
+				severityeventsdef.SeverityHigh:   {RateLimit: 10, BurstSize: 30, PassThrough: false},
+			},
+			wantLen: 3,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			discrepancies := sourceFullSmartSeverityProfileDiscrepancies(tc.profiles)
+			assert.Len(t, discrepancies, tc.wantLen)
+			for _, d := range discrepancies {
+				assert.NotContains(t, d, "logs_config.experimental_adaptive_sampling")
+			}
+		})
+	}
 }
 
 func TestDecoderWithDockerJSONPartialLineMarksOversizedLogicalLineTruncated(t *testing.T) {

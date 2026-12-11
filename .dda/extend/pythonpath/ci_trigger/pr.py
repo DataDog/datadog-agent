@@ -27,6 +27,7 @@ class PullRequest:
     head_ref: str
     url: str
     state: str = "OPEN"
+    base_ref: str = "main"
 
     @property
     def slug(self) -> str:
@@ -43,9 +44,9 @@ def parse_pr_reference(reference: str) -> tuple[str | None, int]:
     raise PullRequestError(f"cannot parse pull request reference {reference!r} (use a number, owner/repo#N or a URL)")
 
 
-def _gh(args: list[str]) -> str:
+def _gh(args: list[str], stdin: str | None = None) -> str:
     try:
-        result = subprocess.run(["gh", *args], capture_output=True, text=True, check=False, timeout=120)
+        result = subprocess.run(["gh", *args], input=stdin, capture_output=True, text=True, check=False, timeout=120)
     except subprocess.TimeoutExpired as e:
         raise PullRequestError(f"`gh {' '.join(args)}` did not answer within {e.timeout:.0f}s") from e
     except FileNotFoundError as e:
@@ -64,7 +65,7 @@ def resolve_pull_request(reference: str | None = None, repo: str | None = None) 
         args.append(str(number))
     if repo:
         args += ["--repo", repo]
-    args += ["--json", "number,headRefOid,headRefName,url,state"]
+    args += ["--json", "number,headRefOid,headRefName,baseRefName,url,state"]
     try:
         data = json.loads(_gh(args))
     except PullRequestError as e:
@@ -82,4 +83,52 @@ def resolve_pull_request(reference: str | None = None, repo: str | None = None) 
         head_ref=data["headRefName"],
         url=data["url"],
         state=data.get("state", "OPEN"),
+        base_ref=data.get("baseRefName") or "main",
     )
+
+
+# -- PR comments ------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Comment:
+    id: int
+    body: str
+    author: str
+    url: str
+
+
+def current_user() -> str:
+    return _gh(["api", "user", "--jq", ".login"]).strip()
+
+
+def find_comment(pr: PullRequest, marker: str) -> Comment | None:
+    """The newest comment of the PR whose body contains `marker`."""
+    jq = ".[] | {id, body, user: .user.login, html_url} | @json"
+    out = _gh(["api", "--paginate", f"repos/{pr.slug}/issues/{pr.number}/comments", "--jq", jq])
+    found = None
+    # One JSON document per line, oldest comment first
+    for line in out.splitlines():
+        if not line.strip():
+            continue
+        data = json.loads(line)
+        if marker in (data.get("body") or ""):
+            found = Comment(data["id"], data["body"], data.get("user") or "", data["html_url"])
+    return found
+
+
+def upsert_comment(pr: PullRequest, existing: Comment | None, body: str) -> str:
+    """Edit `existing` or create a new comment; returns its URL.
+
+    Editing another person's comment needs write access to the repository: when it is refused, a new
+    comment is created (it carries the merged summary, so nothing is lost).
+    """
+    payload = json.dumps({"body": body})
+    if existing is not None:
+        try:
+            out = _gh(["api", "-X", "PATCH", f"repos/{pr.slug}/issues/comments/{existing.id}", "--input", "-"], payload)
+            return json.loads(out)["html_url"]
+        except PullRequestError:
+            pass
+    out = _gh(["api", "-X", "POST", f"repos/{pr.slug}/issues/{pr.number}/comments", "--input", "-"], payload)
+    return json.loads(out)["html_url"]

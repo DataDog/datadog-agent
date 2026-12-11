@@ -10,10 +10,12 @@ package interp
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"testing"
 	"time"
@@ -95,6 +97,10 @@ func runRemoteNoIOHelper(mode string) {
 		fmt.Fprintln(os.Stderr, "runtime eventfd not found")
 		os.Exit(1)
 	}
+	// A GC under the filters starts runtime threads; in a cgo build glibc's malloc then opens
+	// /sys/devices/system/cpu/online and the seccomp filter kills the helper. Disable GC and the memory limit.
+	debug.SetGCPercent(-1)
+	debug.SetMemoryLimit(math.MaxInt64)
 	// Keep each argument-filtered syscall in its own filter: the assembler does
 	// not restore the syscall-number accumulator after inspecting arguments.
 	for _, name := range []string{"read", "write"} {

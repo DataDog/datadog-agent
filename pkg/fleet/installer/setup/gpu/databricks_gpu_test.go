@@ -328,3 +328,49 @@ func TestNormalizeWorkspaceName(t *testing.T) {
 		})
 	}
 }
+
+func TestSetupDatabricksLogs(t *testing.T) {
+	tests := []struct {
+		name     string
+		env      map[string]string
+		wantLogs []config.IntegrationConfigLogs
+	}{
+		{name: "driver logs disabled by default", env: map[string]string{"DB_IS_DRIVER": "TRUE"}},
+		{name: "worker logs disabled by default", env: map[string]string{}},
+		{
+			name:     "driver logs without standard access mode",
+			env:      map[string]string{"DB_IS_DRIVER": "TRUE", "DRIVER_LOGS_ENABLED": "true", "STANDARD_ACCESS_MODE": "false"},
+			wantLogs: driverLogs,
+		},
+		{
+			name:     "worker logs without standard access mode",
+			env:      map[string]string{"WORKER_LOGS_ENABLED": "true", "STANDARD_ACCESS_MODE": "false"},
+			wantLogs: workerLogs,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, k := range []string{"DB_IS_DRIVER", "DRIVER_LOGS_ENABLED", "WORKER_LOGS_ENABLED", "STANDARD_ACCESS_MODE"} {
+				t.Setenv(k, "")
+				require.NoError(t, os.Unsetenv(k))
+			}
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+			span, _ := telemetry.StartSpanFromContext(context.Background(), "test")
+			s := &common.Setup{Span: span, Out: &common.Output{}}
+			s.Config.IntegrationConfigs = map[string]config.IntegrationConfig{}
+
+			setupDatabricksLogs(s)
+
+			if tt.wantLogs == nil {
+				assert.Nil(t, s.Config.DatadogYAML.LogsEnabled)
+				assert.NotContains(t, s.Config.IntegrationConfigs, "spark.d/databricks.yaml")
+				return
+			}
+			assert.Equal(t, config.BoolToPtr(true), s.Config.DatadogYAML.LogsEnabled)
+			assert.Equal(t, tt.wantLogs, s.Config.IntegrationConfigs["spark.d/databricks.yaml"].Logs)
+			assert.Nil(t, s.Config.SystemProbeYAML)
+		})
+	}
+}

@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library")
 go_library(
     name = "testutil",
     srcs = ["samples.go"],
+    data = ["//pkg/gpu/probe/cuda/testutil/testdata"],
     importpath = "github.com/DataDog/datadog-agent/pkg/gpu/probe/cuda/testutil",
     visibility = ["//visibility:public"],
     deps = select({

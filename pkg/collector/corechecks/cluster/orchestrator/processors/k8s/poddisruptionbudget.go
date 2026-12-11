@@ -24,7 +24,6 @@ func NewPodDisruptionBudgetHandlers(tagger tagger.Component) *PodDisruptionBudge
 	return common.NewModelHandlers(tagger, common.ModelSpec[*policyv1.PodDisruptionBudget, *model.PodDisruptionBudget]{
 		Extract: k8sTransformers.ExtractPodDisruptionBudget,
 		Tags:    func(m *model.PodDisruptionBudget) *[]string { return &m.Tags },
-		Entity:  common.MetadataEntity[*policyv1.PodDisruptionBudget],
 		Message: func(h common.MessageHeader, models []*model.PodDisruptionBudget) model.MessageBody {
 			return &model.CollectorPodDisruptionBudget{
 				ClusterName:          h.ClusterName,

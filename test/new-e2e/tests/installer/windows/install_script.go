@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
@@ -75,7 +76,7 @@ func (b *baseInstaller) getInstallerURL(params Params) (string, error) {
 // DD_REMOTE_UPDATES defaults to true so remote updates are enabled unless the extra variables override it.
 func (b *baseInstaller) getBaseEnvVars() map[string]string {
 	envVars := installer.InstallScriptEnv(e2eos.AMD64Arch)
-	envVars["DD_API_KEY"] = installer.GetAPIKey()
+	envVars["DD_API_KEY"] = packages.APIKey()
 	envVars["DD_REMOTE_UPDATES"] = "true"
 	// Skip the version-handoff in `setup` by default so each test exercises the
 	// locally-uploaded installer.exe rather than re-execing into the OCI-
