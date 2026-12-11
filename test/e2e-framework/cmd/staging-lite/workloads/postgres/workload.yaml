@@ -1,0 +1,8 @@
+category: integrations
+summary: PostgreSQL with a pgbench client running a light transaction mix, monitored by the postgres check through an Autodiscovery annotation, with a datadog user holding pg_monitor. A large database with real data is a follow-up.
+staging: postgres runs on 7 of the 39 staging clusters, and its logs are the third source of log volume there.
+source: https://github.com/DataDog/integrations-core/tree/master/postgres (check configuration and datadog user)
+evidence:
+  metrics:
+  - postgresql.connections
+  - postgresql.max_connections

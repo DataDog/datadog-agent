@@ -346,23 +346,7 @@ done`, service)
 				ignored++
 			}
 		}
-		// Recent Agents send the string-indexed format, older ones the legacy one.
-		for _, p := range payloads {
-			for _, tp := range p.TracerPayloads {
-				for _, chunk := range tp.Chunks {
-					for _, span := range chunk.Spans {
-						count(span.Service, span.Resource)
-					}
-				}
-			}
-			for _, tp := range p.IdxTracerPayloads {
-				for _, chunk := range tp.GetChunks() {
-					for _, span := range chunk.GetSpans() {
-						count(fakeintakeclient.IdxStr(tp.GetStrings(), span.GetServiceRef()), fakeintakeclient.IdxStr(tp.GetStrings(), span.GetResourceRef()))
-					}
-				}
-			}
-		}
+		forEachSpan(payloads, count)
 		// Enough traces to tell: the kept ones show the pipeline works.
 		if kept >= 10 {
 			break

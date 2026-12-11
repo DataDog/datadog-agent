@@ -1,0 +1,8 @@
+category: integrations
+summary: Redis with a client writing and reading keys, monitored by the redisdb check through an Autodiscovery annotation.
+staging: redisdb runs on 14 of the 39 staging clusters, the most common Python integration there.
+source: https://github.com/DataDog/integrations-core/tree/master/redisdb (check configuration)
+evidence:
+  metrics:
+  - redis.net.clients
+  - redis.mem.used
