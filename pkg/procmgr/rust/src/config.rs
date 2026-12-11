@@ -11,7 +11,7 @@ use log::{debug, info, warn};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -187,7 +187,14 @@ impl ConfigLoader for YamlConfigLoader {
 
     fn load(&self) -> LoadedCatalog {
         self.try_load().unwrap_or_else(|e| {
-            warn!("cannot read config directory {}: {e:#}", self.dir.display());
+            if crate::stop::is_stop_refusal(&e) {
+                debug!(
+                    "stop requested while reading config directory {}",
+                    self.dir.display()
+                );
+            } else {
+                warn!("cannot read config directory {}: {e:#}", self.dir.display());
+            }
             LoadedCatalog::default()
         })
     }
@@ -209,8 +216,11 @@ impl ConfigLoader for YamlConfigLoader {
             }
             Err(e) => return Err(e),
         };
-        let catalog =
-            load_configs_from_entries(&self.dir, entries.map(|e| e.map(|entry| entry.path())))?;
+        let catalog = load_configs_from_entries(
+            &self.dir,
+            entries.map(|e| e.map(|entry| entry.path())),
+            parse_config,
+        )?;
         info!(
             "loaded {} process config(s) ({} invalid) from {}",
             catalog.processes.len(),
@@ -383,12 +393,17 @@ pub fn config_dir() -> PathBuf {
 pub fn load_configs(dir: &Path) -> Result<LoadedCatalog> {
     let entries = std::fs::read_dir(dir)
         .with_context(|| format!("failed to read config directory: {}", dir.display()))?;
-    load_configs_from_entries(dir, entries.map(|e| e.map(|entry| entry.path())))
+    load_configs_from_entries(
+        dir,
+        entries.map(|e| e.map(|entry| entry.path())),
+        parse_config,
+    )
 }
 
-fn load_configs_from_entries<I>(dir: &Path, entries: I) -> Result<LoadedCatalog>
+fn load_configs_from_entries<I, P>(dir: &Path, entries: I, parse: P) -> Result<LoadedCatalog>
 where
     I: Iterator<Item = std::io::Result<PathBuf>>,
+    P: Fn(&Path) -> Result<ProcessConfig>,
 {
     let mut yaml_files: Vec<PathBuf> = Vec::new();
     for entry in entries {
@@ -413,13 +428,23 @@ where
     let mut processes = Vec::new();
     let mut invalid = Vec::new();
     for path in yaml_files {
+        // Check before the read as well as after it, so a stop recorded earlier refuses before
+        // opening a file.
+        if crate::stop::is_requested() {
+            return Err(stop_interrupted());
+        }
         let name = path
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("unknown")
             .to_string();
 
-        match parse_config(&path) {
+        let parsed = parse(&path);
+        if crate::stop::is_requested() {
+            // Stop reading once a stop is requested. The final check would refuse the catalog anyway.
+            return Err(stop_interrupted());
+        }
+        match parsed {
             Ok(config) => processes.push(ProcessDefinition { name, config }),
             Err(e) => {
                 let error = truncate_config_error(&format!("{e:#}"), STORED_CONFIG_ERROR_MAX_CHARS);
@@ -446,7 +471,20 @@ where
         false
     });
 
+    // A scan that finishes after a stop was requested must not return a catalog, even one with no
+    // files left to check.
+    if crate::stop::is_requested() {
+        return Err(stop_interrupted());
+    }
     Ok(LoadedCatalog { processes, invalid })
+}
+
+fn stop_interrupted() -> anyhow::Error {
+    io::Error::new(
+        ErrorKind::Interrupted,
+        "stop requested while reading the config directory",
+    )
+    .into()
 }
 
 fn parse_config(path: &Path) -> Result<ProcessConfig> {
@@ -469,6 +507,87 @@ fn validate_identity(identity: &RequestedIdentity, os: HostOs) -> Result<()> {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn a_stop_before_an_empty_scan_refuses_the_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let loader = YamlConfigLoader {
+            dir: dir.path().to_path_buf(),
+        };
+
+        // With no files there is no check before the final one, so the stop lands on it.
+        let _stop = crate::stop::testing::force_stop();
+        let err = loader
+            .try_load()
+            .err()
+            .expect("a stop before an empty scan returns must refuse the reload");
+
+        assert!(
+            crate::stop::io_kinds(&err).any(|k| k == ErrorKind::Interrupted),
+            "{err:#}"
+        );
+        assert!(
+            format!("{err:#}").contains("stop requested while reading the config directory"),
+            "{err:#}"
+        );
+    }
+
+    #[test]
+    fn a_stop_during_the_scan_refuses_the_load_instead_of_a_partial_catalog() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("first.yaml"), "command: /usr/bin/true\n").unwrap();
+        fs::write(dir.path().join("second.yaml"), "command: /usr/bin/true\n").unwrap();
+        let loader = YamlConfigLoader {
+            dir: dir.path().to_path_buf(),
+        };
+
+        // Both checks for the first file and the pre-read check for the second pass; the check
+        // after the second file refuses. Without per-file checks the final check would pass and
+        // return a catalog.
+        let _stop = crate::stop::testing::stop_after(3);
+        let err = loader
+            .try_load()
+            .err()
+            .expect("a stop during the scan must refuse the reload");
+
+        assert!(
+            crate::stop::io_kinds(&err).any(|k| k == ErrorKind::Interrupted),
+            "{err:#}"
+        );
+        assert!(
+            format!("{err:#}").contains("stop requested while reading the config directory"),
+            "{err:#}"
+        );
+    }
+
+    #[test]
+    fn a_stop_before_a_file_read_does_not_parse_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("svc.yaml"), "command: /usr/bin/true\n").unwrap();
+        let entries = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.map(|entry| entry.path()));
+        let parse_calls = std::cell::Cell::new(0);
+
+        let _stop = crate::stop::testing::force_stop();
+        let err = load_configs_from_entries(dir.path(), entries, |path| {
+            parse_calls.set(parse_calls.get() + 1);
+            parse_config(path)
+        })
+        .err()
+        .expect("a stop before the read must refuse the load");
+
+        // Without the check before the read, the regular file reaches the parser.
+        assert_eq!(
+            parse_calls.get(),
+            0,
+            "a stop must refuse before the file is parsed"
+        );
+        assert!(
+            crate::stop::io_kinds(&err).any(|k| k == ErrorKind::Interrupted),
+            "{err:#}"
+        );
+    }
 
     #[test]
     fn test_parse_full_config() {
@@ -802,7 +921,7 @@ condition_path_exists: /usr/bin/sleep
             Ok(valid),
             Err(std::io::Error::other("simulated readdir failure")),
         ];
-        let err = load_configs_from_entries(dir.path(), entries.into_iter())
+        let err = load_configs_from_entries(dir.path(), entries.into_iter(), parse_config)
             .err()
             .expect(
                 "a directory entry read error must fail the load, not return a partial catalog",
