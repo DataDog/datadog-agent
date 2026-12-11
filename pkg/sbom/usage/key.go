@@ -122,16 +122,25 @@ func pycSource(p string) (string, bool) {
 // into /usr.
 var mergedDirs = []string{"/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32"}
 
-// pathAlias returns p under the other prefix of a usr-merged layout, where /bin
-// and /usr/bin are one tree, or "" for other paths.
-func pathAlias(p string) string {
+// pathAliases returns the other paths of p in a usr-merged layout, where /bin
+// and /usr/bin are one tree, and with mergedSbin in one that merges /usr/sbin
+// into /usr/bin as well, as Fedora does from 42 on.
+func pathAliases(p string, mergedSbin bool) []string {
+	var aliases []string
 	if after, ok := strings.CutPrefix(p, "/usr"); ok && inMergedDir(after) {
-		return after
+		aliases = append(aliases, after)
+	} else if inMergedDir(p) {
+		aliases = append(aliases, "/usr"+p)
 	}
-	if inMergedDir(p) {
-		return "/usr" + p
+	if !mergedSbin {
+		return aliases
 	}
-	return ""
+	for _, sbin := range []string{"/usr/sbin/", "/sbin/"} {
+		if rest, ok := strings.CutPrefix(p, sbin); ok {
+			aliases = append(aliases, "/usr/bin/"+rest)
+		}
+	}
+	return aliases
 }
 
 // inMergedDir reports whether p lies under one of mergedDirs.

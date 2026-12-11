@@ -598,3 +598,15 @@ func TestNVLinkFieldsCollectorDecodesBERFields(t *testing.T) {
 		}
 	}
 }
+
+func TestNVLinkRecoveryFieldsShareMetricName(t *testing.T) {
+	// Blackwell reports recovery through field 215 (ERROR_DL_* is unsupported there),
+	// older architectures through the legacy fields. They must map to the same metric
+	// and not outrank the stateless collector (Medium).
+	m, ok := nvlinkFieldsMetrics[nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_EVENTS]
+	require.True(t, ok)
+	require.Equal(t, "nvlink.errors.recovery", m.name)
+	require.Equal(t, metrics.GaugeType, m.metricType)
+	require.Equal(t, MediumLow, m.priority)
+	require.Equal(t, nvlinkFieldsMetrics[nvml.FI_DEV_NVLINK_ERROR_DL_RECOVERY].name, m.name)
+}

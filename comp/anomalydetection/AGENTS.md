@@ -266,6 +266,10 @@ Keys below are declared in the main config schema (`pkg/config/schema/yaml/`).
 | `anomaly_detection.storage.inactive_series_ttl` | `5m` | Evict non-telemetry series inactive for this long; `0` disables inactivity eviction |
 | `anomaly_detection.storage.inactive_series_check_interval` | `5m` | Advance-time interval between inactivity scans; `0` disables inactivity eviction |
 
+Kubernetes pods can also dynamically add or block services via `ad.datadoghq.com/anomaly_detection`
+(`{"ingest": {"policy": "allow"|"block", "services": ["..."]}}`), watched by `observer` via
+`workloadmeta` and `tagger`.
+
 Per-source log rate limits and min severity live under
 `anomaly_detection.logs.{internal,kubelet,containers}.*`.
 

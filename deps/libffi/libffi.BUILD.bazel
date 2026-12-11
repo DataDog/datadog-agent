@@ -2,9 +2,9 @@ load("@@//compliance/rules:purl.bzl", "purl_for_generic")
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
 load("@libffi_constants//:constants.bzl", "URL", "VERSION")
+load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_library")
-load("@rules_license//rules:license.bzl", "license")
 
 package(
     default_package_metadata = [":package_metadata"],
@@ -25,8 +25,8 @@ package_metadata(
 
 license(
     name = "license",
-    license_kinds = ["@rules_license//licenses/spdx:GPL-2.0"],
-    license_text = "LICENSE",
+    kind = "@package_metadata//licenses/spdx:GPL-2.0",
+    text = "LICENSE",
     visibility = ["//visibility:public"],
 )
 

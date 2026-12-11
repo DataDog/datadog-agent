@@ -747,6 +747,10 @@ impl DaemonHandle {
         cmd.env("DD_CONF_DIR", isolated_dir.path())
             .env("DD_FLEET_POLICIES_DIR", isolated_dir.path());
         cmd.env("DD_LOG_LEVEL", "info");
+        // The cleanup variables are per-test opt-ins. Drop any inherited from the runner's shell,
+        // so a developer environment cannot make a test daemon remove a real directory.
+        cmd.env_remove("DD_PM_CLEANUP_DIR")
+            .env_remove("DD_PM_CLEANUP_TOKEN");
         for (k, v) in extra_env {
             cmd.env(k, v);
         }
