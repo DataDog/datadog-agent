@@ -63,36 +63,91 @@ func TestDarwinPrefixAssemblerReordersAndMergesOverlap(t *testing.T) {
 	require.Equal(t, "hello world!", string(assembler.bytes()))
 }
 
-func TestDarwinPrefixAssemblerReplacementRespectsLimit(t *testing.T) {
-	const half = darwinPrefixLimit / 2
-	storedBytes := func(assembler *darwinPrefixAssembler) int {
-		total := 0
-		for _, segment := range assembler.segments {
-			total += len(segment.data)
+func TestDarwinPrefixAssemblerWindow(t *testing.T) {
+	const mss = 1448
+	segment := func(index int) []byte {
+		data := make([]byte, mss)
+		for i := range data {
+			data[i] = byte(index)
 		}
-		return total
+		return data
 	}
 
-	t.Run("clamped", func(t *testing.T) {
+	t.Run("Bytes-Past-Window-Dropped", func(t *testing.T) {
 		var assembler darwinPrefixAssembler
-		require.True(t, assembler.add(0, make([]byte, half/2)))
-		require.True(t, assembler.add(half, make([]byte, half)))
-
-		require.True(t, assembler.add(0, make([]byte, half+half/2)))
-		require.Equal(t, darwinPrefixLimit, storedBytes(&assembler))
-		require.Len(t, assembler.segments[0].data, half)
+		for index := 0; index < 8; index++ {
+			assembler.add(1000+uint32(index*mss), segment(index))
+		}
 		require.True(t, assembler.truncated)
+		require.Len(t, assembler.buffer, darwinPrefixLimit)
+		require.Len(t, assembler.bytes(), darwinPrefixLimit)
+		require.False(t, assembler.add(1000+uint32(darwinPrefixLimit), []byte("past")))
 	})
 
-	t.Run("full", func(t *testing.T) {
+	t.Run("Late-First-Segment-Moves-Window", func(t *testing.T) {
 		var assembler darwinPrefixAssembler
-		require.True(t, assembler.add(0, make([]byte, half)))
-		require.True(t, assembler.add(half, make([]byte, half)))
+		for index := 1; index < 8; index++ {
+			assembler.add(1000+uint32(index*mss), segment(index))
+		}
+		// Without a SYN, the window starts at the lowest segment seen.
+		require.Equal(t, segment(1)[0], assembler.bytes()[0])
+		require.True(t, assembler.add(1000, segment(0)))
+		prefix := assembler.bytes()
+		require.Len(t, prefix, darwinPrefixLimit)
+		require.Equal(t, segment(0), prefix[:mss])
+		require.Equal(t, segment(4), prefix[4*mss:5*mss])
+		require.Len(t, assembler.buffer, darwinPrefixLimit)
+	})
 
-		require.False(t, assembler.add(0, make([]byte, half+half/2)))
-		require.Equal(t, darwinPrefixLimit, storedBytes(&assembler))
-		require.Len(t, assembler.segments[0].data, half)
+	t.Run("Anchored-Gap-Until-First-Segment", func(t *testing.T) {
+		var assembler darwinPrefixAssembler
+		assembler.anchor(1000)
+		for index := 1; index < 8; index++ {
+			assembler.add(1000+uint32(index*mss), segment(index))
+		}
+		require.Nil(t, assembler.bytes())
 		require.True(t, assembler.truncated)
+		require.True(t, assembler.add(1000, segment(0)))
+		require.Len(t, assembler.bytes(), darwinPrefixLimit)
+	})
+
+	t.Run("Anchored-Bytes-Before-Start-Dropped", func(t *testing.T) {
+		var assembler darwinPrefixAssembler
+		assembler.anchor(100)
+		require.True(t, assembler.add(90, []byte("0123456789abcdefghij")))
+		require.Equal(t, "abcdefghij", string(assembler.bytes()))
+		require.False(t, assembler.add(80, []byte("0123456789")))
+	})
+
+	t.Run("Anchor-After-Data", func(t *testing.T) {
+		var assembler darwinPrefixAssembler
+		require.True(t, assembler.add(105, []byte(" world")))
+		assembler.anchor(100)
+		require.Nil(t, assembler.bytes())
+		require.True(t, assembler.add(100, []byte("hello")))
+		require.Equal(t, "hello world", string(assembler.bytes()))
+	})
+
+	t.Run("Covered-Bytes-Not-Accepted", func(t *testing.T) {
+		var assembler darwinPrefixAssembler
+		require.True(t, assembler.add(100, []byte("hello world")))
+		require.False(t, assembler.add(100, []byte("hello")))
+		require.False(t, assembler.add(106, []byte("world")))
+		require.True(t, assembler.add(106, []byte("world!")))
+		require.Equal(t, "hello world!", string(assembler.bytes()))
+	})
+
+	t.Run("Range-Limit", func(t *testing.T) {
+		var assembler darwinPrefixAssembler
+		assembler.anchor(0)
+		for index := 0; index < 2*darwinSegmentLimit; index++ {
+			assembler.add(uint32(2*index+1), []byte{1})
+		}
+		require.Len(t, assembler.ranges, darwinSegmentLimit)
+		require.True(t, assembler.truncated)
+		// The lowest ranges are kept, and filling the gaps joins them.
+		require.True(t, assembler.add(0, make([]byte, 2*darwinSegmentLimit)))
+		require.Len(t, assembler.bytes(), 2*darwinSegmentLimit)
 	})
 }
 
@@ -304,6 +359,67 @@ func TestDarwinPacketAnalyzerServerFlightLargerThanPrefix(t *testing.T) {
 	analyzer.mu.Unlock()
 }
 
+// TestDarwinPacketAnalyzerServerFlightFirstSegmentLast sends the segments of a server flight larger than the
+// reassembly limit with the first one, which holds the ServerHello, last: it is still parsed, whether or not the
+// SYN-ACK was seen.
+func TestDarwinPacketAnalyzerServerFlightFirstSegmentLast(t *testing.T) {
+	serverHello := testDarwinHandshakeMessage(tlsServerHello, testDarwinServerHelloBody(tls.VersionTLS12, tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+		testDarwinExtension(0x0017, nil), // extended_master_secret
+	))
+	flight := testDarwinHandshakeRecord(serverHello, testDarwinHandshakeMessage(11, make([]byte, 3*darwinPrefixLimit/2)))
+	require.Greater(t, len(flight), darwinPrefixLimit+1448)
+	const mss = 1448
+	var offsets []int
+	for offset := mss; offset < len(flight); offset += mss {
+		offsets = append(offsets, offset)
+	}
+	offsets = append(offsets, 0)
+
+	for _, synAck := range []bool{true, false} {
+		t.Run(fmt.Sprintf("SYN-ACK-%t", synAck), func(t *testing.T) {
+			analyzer := newDarwinPacketAnalyzer(10)
+			analyzer.process(7, true, false, &layers.TCP{Seq: 99, SYN: true})
+			if synAck {
+				analyzer.process(7, false, false, &layers.TCP{Seq: 999, SYN: true, ACK: true})
+			}
+			var analysis darwinPacketAnalysis
+			for _, offset := range offsets {
+				segment := flight[offset:min(offset+mss, len(flight))]
+				analysis = analyzer.process(7, false, false, &layers.TCP{Seq: 1000 + uint32(offset), ACK: true, BaseLayer: layers.BaseLayer{Payload: segment}})
+				if offset != 0 {
+					require.Equal(t, protocols.Unknown, analysis.protocolStack.Encryption)
+				}
+			}
+			require.Equal(t, protocols.TLS, analysis.protocolStack.Encryption)
+			require.Equal(t, tlstags.Tags{ChosenVersion: tls.VersionTLS12, CipherSuite: tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256}, analysis.tlsTags)
+			require.True(t, analysis.prefixTruncate)
+			analyzer.mu.Lock()
+			require.Len(t, analyzer.flows[7].incomingPrefix.bytes(), darwinPrefixLimit)
+			analyzer.mu.Unlock()
+		})
+	}
+}
+
+// TestClassifyDarwinTLSServerHelloWithoutExtensions checks that a TLS 1.2 ServerHello with no extensions publishes its
+// legacy version as the chosen one, alone and followed by more handshake messages in its record.
+func TestClassifyDarwinTLSServerHelloWithoutExtensions(t *testing.T) {
+	body := testDarwinServerHelloBody(tls.VersionTLS12, tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256)
+	body = body[:len(body)-2] // no extensions length
+	serverHello := testDarwinHandshakeMessage(tlsServerHello, body)
+	want := tlstags.Tags{ChosenVersion: tls.VersionTLS12, CipherSuite: tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256}
+
+	for name, record := range map[string][]byte{
+		"Alone":                testDarwinHandshakeRecord(serverHello),
+		"Followed-By-Messages": testDarwinHandshakeRecord(serverHello, testDarwinHandshakeMessage(11, make([]byte, 64)), testDarwinHandshakeMessage(14, nil)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			stack, tags := classifyDarwinPrefix(record)
+			require.Equal(t, protocols.TLS, stack.Encryption)
+			require.Equal(t, want, tags)
+		})
+	}
+}
+
 // TestDarwinPacketAnalyzerPostQuantumClientHello reassembles a ClientHello with several post-quantum key shares,
 // sent in three segments with the last one first, and supported_versions after the key shares.
 func TestDarwinPacketAnalyzerPostQuantumClientHello(t *testing.T) {
@@ -451,6 +567,12 @@ func TestClassifyDarwinTLSTruncatedClientHello(t *testing.T) {
 // TestClassifyDarwinTLSRejectsInvalidHeaders checks that data starting with a handshake record type but with
 // inconsistent record or hello headers is not TLS: the whole record isn't required, so these checks replace that bound.
 func TestClassifyDarwinTLSRejectsInvalidHeaders(t *testing.T) {
+	// The hello the Session-Length-33 case uses is still TLS with a 32-byte session_id.
+	hello := testDarwinClientHelloWithSession(0, testDarwinExtension(0, make([]byte, 64)))
+	hello[43] = 32
+	stack, _ := classifyDarwinPrefix(hello)
+	require.Equal(t, protocols.TLS, stack.Encryption)
+
 	for _, tt := range []struct {
 		name   string
 		hello  func() []byte
@@ -464,7 +586,12 @@ func TestClassifyDarwinTLSRejectsInvalidHeaders(t *testing.T) {
 		{"Hello-Version-0x7F1C", testDarwinServerHello, func(b []byte) { binary.BigEndian.PutUint16(b[9:11], 0x7F1C) }},
 		// A hello split across records
 		{"Record-Shorter-Than-Hello", testDarwinClientHello, func(b []byte) { binary.BigEndian.PutUint16(b[3:5], 4) }},
-		{"Session-Length-33", testDarwinClientHello, func(b []byte) { b[43] = 33 }},
+		{
+			// Long enough to hold a 33-byte session_id, so only the 32-byte limit rejects it
+			"Session-Length-33",
+			func() []byte { return testDarwinClientHelloWithSession(0, testDarwinExtension(0, make([]byte, 64))) },
+			func(b []byte) { b[43] = 33 },
+		},
 		{
 			// A 32-byte session_id in a hello one byte shorter than the minimum that holds it
 			"Hello-Shorter-Than-Session",

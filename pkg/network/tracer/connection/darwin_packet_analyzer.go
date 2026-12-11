@@ -11,7 +11,6 @@ import (
 	"bytes"
 	"crypto/tls"
 	"encoding/binary"
-	"sort"
 	"sync"
 
 	"github.com/google/gopacket/layers"
@@ -101,16 +100,21 @@ func (a *darwinPacketAnalyzer) process(cookie uint64, outgoing bool, captureTrun
 		state.established = true
 	}
 
-	accepted := false
+	prefix := &state.incomingPrefix
 	if outgoing {
 		nextSeq := ebpfless.CalcNextSeq(tcp, uint16(len(tcp.Payload)))
 		if _, _, retransmit := state.sentSeq.Observe(tcp.Seq, nextSeq); retransmit {
 			state.retransmits++
 		}
-		accepted = state.outgoingPrefix.add(tcp.Seq, tcp.Payload)
-	} else {
-		accepted = state.incomingPrefix.add(tcp.Seq, tcp.Payload)
+		prefix = &state.outgoingPrefix
 	}
+	// The SYN takes one sequence number, so the stream, and any data the SYN carries, starts after it.
+	dataSeq := tcp.Seq
+	if tcp.SYN {
+		dataSeq++
+		prefix.anchor(dataSeq)
+	}
+	accepted := prefix.add(dataSeq, tcp.Payload)
 
 	var reset bool
 	if tcp.RST && !state.failureLatched {
@@ -147,86 +151,151 @@ func (s *darwinPacketFlowState) classify() {
 	}
 }
 
-type darwinPrefixSegment struct {
-	seq  uint32
-	data []byte
+// darwinPrefixRange is a range of stream offsets, relative to the assembler's start, whose bytes are in its buffer.
+type darwinPrefixRange struct {
+	lo, hi int
 }
 
+// darwinPrefixAssembler reassembles the first darwinPrefixLimit bytes of one direction of a TCP stream: the sequence
+// window [start, start+darwinPrefixLimit). The start is the sequence number after the SYN when one is seen, and
+// otherwise the lowest sequence number seen, so an earlier segment that arrives late moves the window down and
+// evicts what falls past its end. Bytes past the window are dropped, so a segment lost and retransmitted after later
+// ones still fills the start of the stream. The buffer grows to at most darwinPrefixLimit bytes, and holds at most
+// darwinSegmentLimit separate ranges.
 type darwinPrefixAssembler struct {
-	segments  []darwinPrefixSegment
+	start    uint32
+	hasStart bool
+	// anchored is set once start is the sequence number after the SYN, which no later segment moves.
+	anchored bool
+	buffer   []byte
+	ranges   []darwinPrefixRange
+	// truncated is set once bytes of the stream past the window, or past darwinSegmentLimit ranges, were dropped.
 	truncated bool
 }
 
+// anchor sets the start of the stream to the sequence number after the SYN, moving what was assembled so far.
+func (a *darwinPrefixAssembler) anchor(start uint32) {
+	if a.anchored {
+		return
+	}
+	if a.hasStart {
+		a.rebase(start)
+	}
+	a.start, a.hasStart, a.anchored = start, true, true
+}
+
+// rebase moves the window to start at start, keeping the assembled bytes that stay within it.
+func (a *darwinPrefixAssembler) rebase(start uint32) {
+	shift := int(int32(a.start - start)) // > 0 when the window moves down
+	a.start = start
+	if len(a.ranges) == 0 {
+		return
+	}
+	if shift >= darwinPrefixLimit || -shift >= len(a.buffer) {
+		a.truncated = a.truncated || shift > 0
+		a.buffer, a.ranges = a.buffer[:0], a.ranges[:0]
+		return
+	}
+	if shift > 0 {
+		kept := min(len(a.buffer), darwinPrefixLimit-shift)
+		a.truncated = a.truncated || kept < len(a.buffer)
+		moved := make([]byte, shift+kept)
+		copy(moved[shift:], a.buffer[:kept])
+		a.buffer = moved
+	} else {
+		a.buffer = append(a.buffer[:0:0], a.buffer[-shift:]...)
+	}
+	ranges := a.ranges[:0]
+	for _, r := range a.ranges {
+		r.lo, r.hi = max(r.lo+shift, 0), min(r.hi+shift, len(a.buffer))
+		if r.lo < r.hi {
+			ranges = append(ranges, r)
+		}
+	}
+	a.ranges = ranges
+}
+
+// add stores the payload of a segment starting at seq, and reports whether it added bytes not assembled before.
 func (a *darwinPrefixAssembler) add(seq uint32, payload []byte) bool {
-	if len(payload) == 0 || a.truncated {
+	if len(payload) == 0 {
 		return false
 	}
-	stored := 0
-	for _, segment := range a.segments {
-		stored += len(segment.data)
+	if !a.hasStart {
+		a.start, a.hasStart = seq, true
 	}
-	for index := range a.segments {
-		if a.segments[index].seq == seq {
-			existing := len(a.segments[index].data)
-			if len(payload) <= existing {
-				return false
-			}
-			if remaining := darwinPrefixLimit - (stored - existing); len(payload) > remaining {
-				a.truncated = true
-				if remaining <= existing {
-					return false
-				}
-				payload = payload[:remaining]
-			}
-			a.segments[index].data = append(a.segments[index].data[:0], payload...)
-			return true
-		}
-	}
-	if len(a.segments) >= darwinSegmentLimit {
-		a.truncated = true
-		return false
-	}
-	total := stored + len(payload)
-	if total > darwinPrefixLimit {
-		remaining := darwinPrefixLimit - (total - len(payload))
-		if remaining <= 0 {
-			a.truncated = true
+	offset := int(int32(seq - a.start))
+	if offset < 0 {
+		if !a.anchored {
+			a.rebase(seq)
+			offset = 0
+		} else if -offset >= len(payload) {
 			return false
+		} else {
+			payload, offset = payload[-offset:], 0
 		}
-		payload = payload[:remaining]
+	}
+	if offset >= darwinPrefixLimit {
+		a.truncated = true
+		return false
+	}
+	if offset+len(payload) > darwinPrefixLimit {
+		payload = payload[:darwinPrefixLimit-offset]
 		a.truncated = true
 	}
-	a.segments = append(a.segments, darwinPrefixSegment{
-		seq:  seq,
-		data: append([]byte(nil), payload...),
-	})
+	end := offset + len(payload)
+	if a.covers(offset, end) {
+		return false
+	}
+	if len(a.buffer) < end {
+		a.buffer = append(a.buffer, make([]byte, end-len(a.buffer))...)
+	}
+	copy(a.buffer[offset:end], payload)
+	a.insert(darwinPrefixRange{lo: offset, hi: end})
 	return true
 }
 
+func (a *darwinPrefixAssembler) covers(lo, hi int) bool {
+	for _, r := range a.ranges {
+		if r.lo <= lo && hi <= r.hi {
+			return true
+		}
+	}
+	return false
+}
+
+// insert adds a range, merging the ranges it overlaps or touches. Past darwinSegmentLimit ranges, it drops the last.
+func (a *darwinPrefixAssembler) insert(added darwinPrefixRange) {
+	ranges := make([]darwinPrefixRange, 0, len(a.ranges)+1)
+	for _, r := range a.ranges {
+		switch {
+		case r.hi < added.lo:
+			ranges = append(ranges, r)
+		case added.hi < r.lo:
+			if added.hi >= 0 {
+				ranges = append(ranges, added)
+				added.hi = -1
+			}
+			ranges = append(ranges, r)
+		default:
+			added.lo, added.hi = min(added.lo, r.lo), max(added.hi, r.hi)
+		}
+	}
+	if added.hi >= 0 {
+		ranges = append(ranges, added)
+	}
+	if len(ranges) > darwinSegmentLimit {
+		ranges = ranges[:darwinSegmentLimit]
+		a.truncated = true
+	}
+	a.ranges = ranges
+}
+
+// bytes returns the contiguous bytes assembled from the start of the window.
 func (a *darwinPrefixAssembler) bytes() []byte {
-	if len(a.segments) == 0 {
+	if len(a.ranges) == 0 || a.ranges[0].lo != 0 {
 		return nil
 	}
-	segments := append([]darwinPrefixSegment(nil), a.segments...)
-	sort.Slice(segments, func(i, j int) bool {
-		return ebpfless.IsSeqBefore(segments[i].seq, segments[j].seq)
-	})
-	result := append([]byte(nil), segments[0].data...)
-	next := segments[0].seq + uint32(len(segments[0].data))
-	for _, segment := range segments[1:] {
-		if ebpfless.IsSeqBefore(next, segment.seq) {
-			break
-		}
-		overlap := uint32(0)
-		if ebpfless.IsSeqBefore(segment.seq, next) {
-			overlap = next - segment.seq
-		}
-		if overlap < uint32(len(segment.data)) {
-			result = append(result, segment.data[overlap:]...)
-			next = segment.seq + uint32(len(segment.data))
-		}
-	}
-	return result
+	return a.buffer[:a.ranges[0].hi:a.ranges[0].hi]
 }
 
 func classifyDarwinPrefix(prefix []byte) (protocols.Stack, tlstags.Tags) {
