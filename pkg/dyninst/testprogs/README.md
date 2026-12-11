@@ -68,6 +68,8 @@ the Agent toolchain. Archive pins for explicitly requested versions are cached i
 the lockfile too.
 
 When changing the default matrix, review and add the corresponding golden
-snapshots in `gotype`, `irgen`, `compiler`, and `symdb`. Version-specific regression
-tests and probe skip/issue tags still describe particular compiler behaviors;
-those are not additional default matrix definitions.
+snapshots in `gotype`, `irgen`, `compiler`, `gosym`, and `symdb`. Changes to the
+fixture builder's source-path format also affect `gosym` snapshots and the stack
+frame normalization in `pkg/dyninst/json_redaction_test.go`. Version-specific
+regression tests and probe skip/issue tags still describe particular compiler
+behaviors; those are not additional default matrix definitions.
