@@ -16,6 +16,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	adprotov1 "github.com/DataDog/agent-payload/v5/cws/dumpsv1"
 
@@ -264,6 +265,42 @@ func profileToSecDumpProto(p *Profile) *adprotov1.SecDump {
 	return pad
 }
 
+// profileToSecDumpProtoForImageTag converts the profile of one image tag of a Profile to a SecDump protobuf object.
+// The dump carries the header of the image tag in the fields of the activity dump: the service of its workloads,
+// its tags, and its first and last seen as the start and end of the dump. The header syscalls have no field in the
+// SecDump: they are only carried by the syscall nodes of the tree.
+func profileToSecDumpProtoForImageTag(p *Profile, imageTag string) *adprotov1.SecDump {
+	if p == nil {
+		return nil
+	}
+
+	metadata := p.Metadata
+	var tags []string
+	var syscalls []uint32
+	if ctx, ok := p.versionContexts[imageTag]; ok {
+		metadata.Start = time.Unix(0, int64(ctx.FirstSeenNano))
+		metadata.End = time.Unix(0, int64(ctx.LastSeenNano))
+		tags = slices.Clone(ctx.Tags)
+		syscalls = slices.Clone(ctx.Syscalls)
+	}
+
+	pad := adprotov1.SecDumpFromVTPool()
+	*pad = adprotov1.SecDump{
+		Host:                 p.Header.Host,
+		Service:              p.serviceForImageTagLocked(imageTag),
+		Source:               p.Header.Source,
+		Metadata:             mtdt.ToProto(&metadata),
+		Tags:                 tags,
+		Tree:                 activity_tree.ToProtoForImageTag(p.ActivityTree, imageTag),
+		SecurityContexts:     securityContextsToProto(p.SecurityContexts),
+		Mounts:               activity_tree.MountsToProtoForImageTag(p.ActivityTree, imageTag),
+		UnattributedActivity: activity_tree.UnattributedActivityToProtoForImageTag(p.ActivityTree, imageTag),
+		Syscalls:             syscalls,
+	}
+
+	return pad
+}
+
 // secDumpProtoToProfile converts a SecDump protobuf object to a Profile
 func secDumpProtoToProfile(p *Profile, ad *adprotov1.SecDump) {
 	if ad == nil {
@@ -282,6 +319,22 @@ func secDumpProtoToProfile(p *Profile, ad *adprotov1.SecDump) {
 	activity_tree.ProtoDecodeActivityTree(p.ActivityTree, ad.Tree)
 	activity_tree.ProtoDecodeMounts(p.ActivityTree, ad.Mounts)
 	activity_tree.ProtoDecodeUnattributedActivity(p.ActivityTree, ad.UnattributedActivity)
+}
+
+// EncodeSecDumpProtobufForImageTag encodes the profile of one image tag of a Profile to its SecDump protobuf binary
+// representation
+func (p *Profile) EncodeSecDumpProtobufForImageTag(imageTag string) (*bytes.Buffer, error) {
+	p.Lock()
+	defer p.Unlock()
+
+	pad := profileToSecDumpProtoForImageTag(p, imageTag)
+	defer pad.ReturnToVTPool()
+
+	raw, err := pad.MarshalVT()
+	if err != nil {
+		return nil, fmt.Errorf("couldn't encode in protobuf: %v", err)
+	}
+	return bytes.NewBuffer(raw), nil
 }
 
 // EncodeSecDumpProtobuf encodes a Profile to its SecDump protobuf binary representation
@@ -421,6 +474,30 @@ func (p *Profile) EncodeSecurityProfileProtobuf() (*bytes.Buffer, error) {
 	defer p.Unlock()
 
 	profileProto, err := profileToSecurityProfileProto(p)
+	return encodeSecurityProfileProto(profileProto, err)
+}
+
+// EncodeSecurityProfileProtobufForImageTag encodes the profile of one image tag of a Profile to its SecurityProfile
+// protobuf binary representation: the nodes of the image tag, and the profile context of the image tag only.
+func (p *Profile) EncodeSecurityProfileProtobufForImageTag(imageTag string) (*bytes.Buffer, error) {
+	p.Lock()
+	defer p.Unlock()
+
+	profileProto, err := profileToSecurityProfileProto(p)
+	if err == nil {
+		profileProto.Tree = activity_tree.ToProtoForImageTag(p.ActivityTree, imageTag)
+		profileProto.Mounts = activity_tree.MountsToProtoForImageTag(p.ActivityTree, imageTag)
+		profileProto.UnattributedActivity = activity_tree.UnattributedActivityToProtoForImageTag(p.ActivityTree, imageTag)
+		for key := range profileProto.ProfileContexts {
+			if key != imageTag {
+				delete(profileProto.ProfileContexts, key)
+			}
+		}
+	}
+	return encodeSecurityProfileProto(profileProto, err)
+}
+
+func encodeSecurityProfileProto(profileProto *adprotov1.SecurityProfile, err error) (*bytes.Buffer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("Error while encoding security dump: %v", err)
 	}

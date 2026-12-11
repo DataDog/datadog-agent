@@ -324,6 +324,46 @@ func (p *Profile) Encode(format config.StorageFormat) (*bytes.Buffer, error) {
 	}
 }
 
+// EncodeForImageTag encodes the profile of one image tag in the given format: the nodes of the image tag, each with
+// the seen element of the image tag only, and the header of the image tag.
+func (p *Profile) EncodeForImageTag(format config.StorageFormat, imageTag string) (*bytes.Buffer, error) {
+	switch format {
+	case config.Protobuf:
+		return p.EncodeSecDumpProtobufForImageTag(imageTag)
+	case config.Profile:
+		return p.EncodeSecurityProfileProtobufForImageTag(imageTag)
+	default:
+		return nil, fmt.Errorf("couldn't encode the image tag %s of activity dump [%s] as [%s]: unsupported format", imageTag, p.GetSelectorStr(), format)
+	}
+}
+
+// DumpHeaderForImageTag returns the header of the activity dump of one image tag: the service and the tags of the
+// workloads of the image tag.
+func (p *Profile) DumpHeaderForImageTag(imageTag string) ActivityDumpHeader {
+	p.Lock()
+	defer p.Unlock()
+
+	header := p.Header
+	header.Service = p.serviceForImageTagLocked(imageTag)
+	if ctx, ok := p.versionContexts[imageTag]; ok {
+		header.DDTags = strings.Join(ctx.Tags, ",")
+	} else {
+		header.DDTags = ""
+	}
+	return header
+}
+
+// serviceForImageTagLocked returns the service of the workloads of the image tag, the service of the profile when
+// they have none
+func (p *Profile) serviceForImageTagLocked(imageTag string) string {
+	if ctx, ok := p.versionContexts[imageTag]; ok {
+		if service := utils.GetTagValue("service", ctx.Tags); service != "" {
+			return service
+		}
+	}
+	return p.Header.Service
+}
+
 // Decode decodes an activity dump from a file; a ".gz" file is decompressed in memory.
 func (p *Profile) Decode(inputFile string) error {
 	ext := filepath.Ext(inputFile)

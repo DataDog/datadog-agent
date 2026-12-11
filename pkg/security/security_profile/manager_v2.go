@@ -787,6 +787,16 @@ func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool
 				continue
 			}
 
+			// The backend receives one activity dump per profile: one per image tag of the security profile
+			if request.Type == config.RemoteStorage {
+				if err := m.persistImageTagsToRemoteStorage(p, request); err != nil {
+					errs = errors.Join(errs, err)
+				} else {
+					persistedAny = true
+				}
+				continue
+			}
+
 			data, ok := encoded[format]
 			if !ok {
 				var err error
@@ -809,6 +819,28 @@ func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool
 
 	if markSent && enabled && persistedAny {
 		p.SetHasAlreadyBeenSent()
+	}
+	return errs
+}
+
+// persistImageTagsToRemoteStorage splits the security profile into one activity dump per image tag, and forwards
+// each of them with the header of its image tag. The security profile itself isn't changed.
+func (m *ManagerV2) persistImageTagsToRemoteStorage(p *profile.Profile, request config.StorageRequest) error {
+	imageTags := p.GetVersions()
+	slices.Sort(imageTags)
+
+	var errs error
+	for _, imageTag := range imageTags {
+		data, err := p.EncodeForImageTag(request.Format, imageTag)
+		if err != nil {
+			seclog.Errorf("couldn't encode the image tag %s of profile [%s] to %s format: %v", imageTag, p.GetSelectorStr(), request.Format, err)
+			errs = errors.Join(errs, err)
+			continue
+		}
+		if err := m.remoteStorage.PersistImageTag(request, p, imageTag, data); err != nil {
+			seclog.Errorf("couldn't persist the image tag %s of [%s] to %s storage: %v", imageTag, p.GetSelectorStr(), request.Type, err)
+			errs = errors.Join(errs, err)
+		}
 	}
 	return errs
 }
