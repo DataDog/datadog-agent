@@ -14,8 +14,14 @@ import (
 const (
 	waypointCorrMaxEntries = 4096
 	waypointCorrTTLNs      = uint64(2 * time.Second)
-	l4FPMaxPrefixBytes     = 32
-	l4FPMinBytes           = 4
+	// waypointCorrFallbackMaxAgeNs bounds how much older than the outbound an inbound
+	// entry may be to qualify for fallback (tuple or fingerprint) pairing. Without it,
+	// one inbound that never gets its outbound stays the oldest entry and every later
+	// outbound takes the previous request's source until the TTL expires it. Envoy's
+	// inbound-to-outbound dispatch latency is well under this bound.
+	waypointCorrFallbackMaxAgeNs = uint64(50 * time.Millisecond)
+	l4FPMaxPrefixBytes           = 32
+	l4FPMinBytes                 = 4
 )
 
 type l4FPKey struct {
@@ -143,8 +149,9 @@ func (c *waypointL4Correlator) matchOutbound(pid, tid uint32, dstPort uint16, ts
 // worker outTID should pair with, or -1 if none qualifies. Callers pass only live
 // (unconsumed, unexpired) entries, in arrival order.
 //
-// Only entries with tsNs <= outTsNs qualify: an inbound read after the outbound write
-// cannot be its cause. Entries on the same worker TID are preferred, since Envoy
+// Only entries with outTsNs-waypointCorrFallbackMaxAgeNs <= tsNs <= outTsNs qualify: an
+// inbound read after the outbound write cannot be its cause, and one older than the
+// bound is treated as orphaned (it stays in the list until the TTL prunes it). Entries on the same worker TID are preferred, since Envoy
 // handles a downstream request and its upstream write on one worker. Within the
 // preferred set the oldest entry wins (FIFO). Picking the closest timestamp instead
 // swaps sources when one worker reads inA, inB and then writes outA, outB.
@@ -154,7 +161,7 @@ func pickFIFO(n int, outTID uint32, outTsNs uint64, at func(i int) (tid uint32, 
 	var bestTs uint64
 	for i := 0; i < n; i++ {
 		tid, ts := at(i)
-		if ts > outTsNs {
+		if ts > outTsNs || outTsNs-ts > waypointCorrFallbackMaxAgeNs {
 			continue
 		}
 		sameTID := tid == outTID

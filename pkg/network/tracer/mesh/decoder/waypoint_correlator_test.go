@@ -6,6 +6,7 @@
 package decoder
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -15,6 +16,7 @@ import (
 const (
 	corrTestPid = uint32(9921)
 	us          = uint64(1_000)
+	ms          = 1_000 * us
 )
 
 // --- L7 tuple fallback ---
@@ -93,6 +95,21 @@ func TestWaypointL7TupleTTL(t *testing.T) {
 	assert.Equal(t, "", l7Out(t, c, 10, base+waypointCorrTTLNs+2))
 }
 
+// An inbound that never gets its outbound must not shift every later pair by one.
+func TestWaypointL7TupleOrphanDoesNotCascade(t *testing.T) {
+	c := newWaypointL7Correlator()
+	base := uint64(1_000_000_000)
+	l7In(c, 10, base, "orphan")
+
+	start := base + 60*ms
+	for i := 0; i < 20; i++ {
+		in := start + uint64(i)*5*ms
+		src := fmt.Sprintf("req-%d", i)
+		l7In(c, 10, in, src)
+		assert.Equal(t, src, l7Out(t, c, 10, in+400*us), "outbound %d", i)
+	}
+}
+
 // --- L4 fingerprint ---
 
 var l4Payload = []byte("ping 0\n")
@@ -146,6 +163,22 @@ func TestWaypointL4IgnoresLaterInbound(t *testing.T) {
 	assert.Equal(t, "earlier-other-tid", l4Out(t, c, 10, base+80*us))
 	assert.Equal(t, "later", l4Out(t, c, 10, base+200*us))
 	assert.Equal(t, 0, c.count)
+}
+
+func TestWaypointL4OrphanDoesNotCascade(t *testing.T) {
+	c := newWaypointL4Correlator()
+	base := uint64(1_000_000_000)
+	l4In(c, 10, base, "orphan")
+
+	start := base + 60*ms
+	for i := 0; i < 20; i++ {
+		in := start + uint64(i)*5*ms
+		src := fmt.Sprintf("req-%d", i)
+		l4In(c, 10, in, src)
+		assert.Equal(t, src, l4Out(t, c, 10, in+400*us), "outbound %d", i)
+	}
+	// The orphan is left for the TTL to prune.
+	assert.Equal(t, 1, c.count)
 }
 
 func TestWaypointL4TTL(t *testing.T) {
