@@ -388,8 +388,10 @@ func profileToSecurityProfileProto(p *Profile) (*adprotov1.SecurityProfile, erro
 	for key, ctx := range p.versionContexts {
 		syscalls := ctx.Syscalls
 		if p.observedRollups {
+			// the syscalls of a version only grow: the ones of its syscall nodes are recorded on insertion, the
+			// union also covers the trees of profiles persisted before the recording
 			imageTagID := p.ActivityTree.GetImageTagID(key)
-			syscalls = syscallsByImageTagID[imageTagID]
+			syscalls = sortedUnion(ctx.Syscalls, syscallsByImageTagID[imageTagID])
 		}
 
 		outCtx := &adprotov1.ProfileContext{
@@ -510,4 +512,13 @@ func (p *Profile) DecodeSecurityProfileProtobuf(reader io.Reader) error {
 	protoToSecurityProfile(p, inter)
 
 	return nil
+}
+
+// sortedUnion returns the sorted union of two lists of syscalls, each syscall once
+func sortedUnion(a, b []uint32) []uint32 {
+	out := make([]uint32, 0, len(a)+len(b))
+	out = append(out, a...)
+	out = append(out, b...)
+	slices.Sort(out)
+	return slices.Compact(out)
 }

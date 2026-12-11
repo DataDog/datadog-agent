@@ -820,16 +820,17 @@ func (pn *ProcessNode) EvictImageTag(imageTagID uint64) (bool, int64) {
 // refresh covers the lineage of the process, to keep a parent at least as recent as its children. The file
 // path might not be sufficient to uniquely identify the node, but it's a good enough approximation: in
 // foo->bar->foo, the second foo is refreshed by the first one.
-func (pn *ProcessNode) refreshFromProcessCache(before, now time.Time, filepathsInProcessCache map[ImageProcessKey]bool, key ImageProcessKey, imageTags map[uint64]string, stats *Stats) {
+func (pn *ProcessNode) refreshFromProcessCache(before, now time.Time, filepathsInProcessCache map[ImageProcessKey]bool, key ImageProcessKey, imageTags map[uint64]string, refreshed map[uint64]bool, stats *Stats) {
 	key.Filepath = pn.Process.FileEvent.PathnameStr
 	for _, imageTagID := range pn.expiredImageTags(before) {
 		key.ImageTag = imageTags[imageTagID]
 		if key.ImageTag != "" && filepathsInProcessCache[key] {
 			pn.refreshLineage(imageTagID, now, stats)
+			refreshed[imageTagID] = true
 		}
 	}
 	for _, child := range pn.Children {
-		child.refreshFromProcessCache(before, now, filepathsInProcessCache, key, imageTags, stats)
+		child.refreshFromProcessCache(before, now, filepathsInProcessCache, key, imageTags, refreshed, stats)
 	}
 }
 
