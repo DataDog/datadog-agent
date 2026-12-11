@@ -16,6 +16,7 @@ import (
 	"hash/fnv"
 	"net"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -184,6 +185,74 @@ func wpTags(tree *ActivityTree, node *NodeBase) []string {
 		tags = append(tags, tree.GetTagFromID(id))
 	})
 	return tags
+}
+
+// wpEdge is a parent to child link of the tree.
+type wpEdge struct {
+	parent, child *NodeBase
+	label         string
+}
+
+// wpEdges returns every parent to child link of the tree, down to the leaves.
+func wpEdges(tree *ActivityTree) []wpEdge {
+	var edges []wpEdge
+	var walkFile func(parent *NodeBase, label string, fn *FileNode)
+	walkFile = func(parent *NodeBase, label string, fn *FileNode) {
+		label += "/" + fn.Name
+		edges = append(edges, wpEdge{parent: parent, child: &fn.NodeBase, label: label})
+		for _, child := range fn.Children {
+			walkFile(&fn.NodeBase, label, child)
+		}
+	}
+	var walkProcess func(pn *ProcessNode)
+	walkProcess = func(pn *ProcessNode) {
+		label := pn.Process.FileEvent.PathnameStr
+		for _, child := range pn.Children {
+			edges = append(edges, wpEdge{parent: &pn.NodeBase, child: &child.NodeBase, label: label + " > " + child.Process.FileEvent.PathnameStr})
+			walkProcess(child)
+		}
+		for _, fn := range pn.Files {
+			walkFile(&pn.NodeBase, label+" file ", fn)
+		}
+		for name, dns := range pn.DNSNames {
+			edges = append(edges, wpEdge{parent: &pn.NodeBase, child: &dns.NodeBase, label: label + " dns " + name})
+		}
+		for _, sock := range pn.Sockets {
+			edges = append(edges, wpEdge{parent: &pn.NodeBase, child: &sock.NodeBase, label: label + " socket " + sock.Family})
+			for _, bind := range sock.Bind {
+				edges = append(edges, wpEdge{parent: &sock.NodeBase, child: &bind.NodeBase, label: fmt.Sprintf("%s bind %s:%d", label, bind.IP, bind.Port)})
+			}
+			for _, connect := range sock.Connect {
+				edges = append(edges, wpEdge{parent: &sock.NodeBase, child: &connect.NodeBase, label: fmt.Sprintf("%s connect %s:%d", label, connect.IP, connect.Port)})
+			}
+		}
+		for nr, sc := range pn.Syscalls {
+			edges = append(edges, wpEdge{parent: &pn.NodeBase, child: &sc.NodeBase, label: fmt.Sprintf("%s syscall %d", label, nr)})
+		}
+		for _, capability := range pn.Capabilities {
+			edges = append(edges, wpEdge{parent: &pn.NodeBase, child: &capability.NodeBase, label: fmt.Sprintf("%s capability %d", label, capability.Capability)})
+		}
+	}
+	for _, root := range tree.ProcessNodes {
+		walkProcess(root)
+	}
+	return edges
+}
+
+// requireWPInvariants checks the invariants of the tree, for every image tag:
+//   - any parent's last seen for a tag is at least as recent as the last seen for that tag of each of its children
+//   - any parent's seen list contains at least all the image tags its children have
+func requireWPInvariants(t *testing.T, tree *ActivityTree) {
+	t.Helper()
+	for _, edge := range wpEdges(tree) {
+		edge.child.EachSeen(func(id uint64, _, childLastSeen int64) {
+			_, parentLastSeen, ok := edge.parent.GetSeenTimes(id)
+			if !assert.True(t, ok, "%s: the parent should carry the image tag %s of its child", edge.label, tree.GetTagFromID(id)) {
+				return
+			}
+			assert.GreaterOrEqual(t, parentLastSeen, childLastSeen, "%s: the parent's last seen for %s should be at least as recent as its child's", edge.label, tree.GetTagFromID(id))
+		})
+	}
 }
 
 func wpFindProcess(nodes []*ProcessNode, path string) *ProcessNode {
@@ -734,7 +803,7 @@ func TestWorkloadProfile_BaseNodeSeen(t *testing.T) {
 	//
 	//	<node of the activity>      7.2[t10-t20]
 
-	for _, activity := range wpActivitiesExcept("bind", "connect", "directory", "socket") {
+	for _, activity := range wpActivities {
 		t.Run(activity.name, func(t *testing.T) {
 			tree := newWPTree()
 			node := activity.insert(t, tree, wpTag1, wpAt(10))
@@ -765,7 +834,7 @@ func TestWorkloadProfile_BaseNodeLastAnomalySent(t *testing.T) {
 	//
 	//	<node of the activity>      7.2[t10-t20], last anomaly sent at t15
 
-	for _, activity := range wpActivitiesExcept("directory", "socket") {
+	for _, activity := range wpActivities {
 		t.Run(activity.name, func(t *testing.T) {
 			tree := newWPTree()
 			node := activity.insert(t, tree, wpTag1, wpAt(10))
@@ -834,6 +903,133 @@ func TestWorkloadProfile_BaseNodeMergedInto(t *testing.T) {
 }
 
 // --- Insertion ---
+
+// A missing node along the chain is created with the tag of the event and first seen = last seen = the
+// timestamp of the event, from the parent down to the activity.
+func TestWorkloadProfile_InsertCreatesChainWithEventTime(t *testing.T) {
+	sentinel := wpProc("/usr/local/bin/redis-sentinel")
+	sentinel.ExecTime = wpAt(1)
+
+	tree := newWPTree()
+	_, pn, _ := wpInsert(t, tree, wpTag1, wpOpen(wpAt(7), "/var/log/redis/sentinel.log", unix.O_WRONLY, wpEntrypoint, sentinel))
+	require.NotNil(t, pn)
+
+	chain := []*NodeBase{&tree.ProcessNodes[0].NodeBase, &pn.NodeBase}
+	for _, path := range []string{"/var", "/var/log", "/var/log/redis", "/var/log/redis/sentinel.log"} {
+		fn := wpFile(pn, path)
+		require.NotNil(t, fn, path)
+		chain = append(chain, &fn.NodeBase)
+	}
+	for i, node := range chain {
+		firstSeen, lastSeen := wpSeen(t, tree, node, wpTag1)
+		assert.Equal(t, wpNs(7), firstSeen, "node %d of the chain should be created at the timestamp of the event", i)
+		assert.Equal(t, wpNs(7), lastSeen, "node %d of the chain", i)
+	}
+	requireWPInvariants(t, tree)
+}
+
+// An event refreshes the last seen of every node along its chain, from the root of the tree down to the activity.
+func TestWorkloadProfile_InsertRefreshesChain(t *testing.T) {
+	type chainCase struct {
+		name   string
+		insert func(at time.Time) *model.Event
+		chain  func(tree *ActivityTree) []*NodeBase
+	}
+	worker := wpProc("/usr/local/bin/redis-check-aof")
+	lineage := []model.Process{wpEntrypoint, wpRedis, worker}
+	processChain := func(tree *ActivityTree) []*NodeBase {
+		entrypoint := tree.ProcessNodes[0]
+		redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
+		check := wpFindProcess(tree.ProcessNodes, worker.FileEvent.PathnameStr)
+		return []*NodeBase{&entrypoint.NodeBase, &redis.NodeBase, &check.NodeBase}
+	}
+	cases := []chainCase{
+		{"exec", func(at time.Time) *model.Event {
+			return wpEvent(model.ExecEventType, at, lineage...)
+		}, processChain},
+		{"file", func(at time.Time) *model.Event {
+			return wpOpen(at, "/data/redis/appendonly.aof", unix.O_RDONLY, lineage...)
+		}, func(tree *ActivityTree) []*NodeBase {
+			chain := processChain(tree)
+			check := wpFindProcess(tree.ProcessNodes, worker.FileEvent.PathnameStr)
+			for _, path := range []string{"/data", "/data/redis", "/data/redis/appendonly.aof"} {
+				chain = append(chain, &wpFile(check, path).NodeBase)
+			}
+			return chain
+		}},
+		{"dns", func(at time.Time) *model.Event {
+			return wpDNS(at, "replica.redis.local", 1, lineage...)
+		}, func(tree *ActivityTree) []*NodeBase {
+			check := wpFindProcess(tree.ProcessNodes, worker.FileEvent.PathnameStr)
+			return append(processChain(tree), &check.DNSNames["replica.redis.local"].NodeBase)
+		}},
+		{"bind", func(at time.Time) *model.Event {
+			return wpBind(at, "0.0.0.0", 6379, 0, lineage...)
+		}, func(tree *ActivityTree) []*NodeBase {
+			check := wpFindProcess(tree.ProcessNodes, worker.FileEvent.PathnameStr)
+			return append(processChain(tree), &check.Sockets[0].NodeBase, &check.Sockets[0].Bind[0].NodeBase)
+		}},
+		{"connect", func(at time.Time) *model.Event {
+			return wpConnect(at, "10.0.1.8", 6379, 0, lineage...)
+		}, func(tree *ActivityTree) []*NodeBase {
+			check := wpFindProcess(tree.ProcessNodes, worker.FileEvent.PathnameStr)
+			return append(processChain(tree), &check.Sockets[0].NodeBase, &check.Sockets[0].Connect[0].NodeBase)
+		}},
+		{"syscall", func(at time.Time) *model.Event {
+			return wpSyscalls(at, []model.Syscall{model.SysOpenat}, lineage...)
+		}, func(tree *ActivityTree) []*NodeBase {
+			check := wpFindProcess(tree.ProcessNodes, worker.FileEvent.PathnameStr)
+			return append(processChain(tree), &check.Syscalls[int(model.SysOpenat)].NodeBase)
+		}},
+		{"capability", func(at time.Time) *model.Event {
+			return wpCapability(at, unix.CAP_NET_ADMIN, true, lineage...)
+		}, func(tree *ActivityTree) []*NodeBase {
+			check := wpFindProcess(tree.ProcessNodes, worker.FileEvent.PathnameStr)
+			return append(processChain(tree), &check.Capabilities[0].NodeBase)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tree := newWPTree()
+			wpInsert(t, tree, wpTag1, tc.insert(wpAt(1)))
+			wpInsert(t, tree, wpTag1, tc.insert(wpAt(50)))
+			for i, node := range tc.chain(tree) {
+				firstSeen, lastSeen := wpSeen(t, tree, node, wpTag1)
+				assert.Equal(t, wpNs(1), firstSeen, "node %d of the chain keeps its first seen", i)
+				assert.Equal(t, wpNs(50), lastSeen, "node %d of the chain should be refreshed by the event", i)
+			}
+			requireWPInvariants(t, tree)
+		})
+	}
+}
+
+// The invariants hold after any sequence of insertions, of several image tags.
+func TestWorkloadProfile_InsertKeepsInvariants(t *testing.T) {
+	tree := newWPTree()
+	worker := wpProc("/usr/local/bin/redis-check-aof")
+	tags := []string{wpTag1, wpTag2}
+	for i := range 60 {
+		tag := tags[i%2]
+		at := wpAt(i)
+		switch i % 7 {
+		case 0:
+			wpInsert(t, tree, tag, wpEvent(model.ExecEventType, at, wpEntrypoint, wpRedis, worker))
+		case 1:
+			wpInsert(t, tree, tag, wpOpen(at, fmt.Sprintf("/data/redis/part-%d/dump.rdb", i%3), unix.O_RDONLY, wpEntrypoint, wpRedis))
+		case 2:
+			wpInsert(t, tree, tag, wpDNS(at, "replica.redis.local", uint16(1+27*(i%2)), wpEntrypoint, wpSentinel))
+		case 3:
+			wpInsert(t, tree, tag, wpBind(at, "0.0.0.0", uint16(6379+i%2), 0, wpEntrypoint, wpRedis, worker))
+		case 4:
+			wpInsert(t, tree, tag, wpConnect(at, "10.0.1.8", 6379, 0, wpEntrypoint, wpSentinel))
+		case 5:
+			wpInsert(t, tree, tag, wpSyscalls(at, []model.Syscall{model.SysOpenat, model.Syscall(i % 3)}, wpEntrypoint, wpRedis))
+		case 6:
+			wpInsert(t, tree, tag, wpCapability(at, unix.CAP_NET_BIND_SERVICE, i%2 == 0, wpEntrypoint, wpRedis, worker))
+		}
+		requireWPInvariants(t, tree)
+	}
+}
 
 // A field that is not part of the key keeps the value of the first insert: a later event, of any image tag,
 // does not overwrite it.
@@ -941,9 +1137,154 @@ func TestWorkloadProfile_InsertEnrichesSomeFieldsOutsideKey(t *testing.T) {
 
 // --- Eviction ---
 
+// wpSnapshot renders every node of the tree with its seen list, and the counters of the tree.
+func wpSnapshot(tree *ActivityTree) []string {
+	render := func(label string, node *NodeBase) string {
+		var seen []string
+		node.EachSeen(func(id uint64, firstSeen, lastSeen int64) {
+			seen = append(seen, fmt.Sprintf("%s[%d,%d]", tree.GetTagFromID(id), firstSeen, lastSeen))
+		})
+		slices.Sort(seen)
+		return label + " " + strings.Join(seen, " ")
+	}
+	var lines []string
+	for _, root := range tree.ProcessNodes {
+		lines = append(lines, render(root.Process.FileEvent.PathnameStr, &root.NodeBase))
+	}
+	for _, edge := range wpEdges(tree) {
+		lines = append(lines, render(edge.label, edge.child))
+	}
+	for eventType, count := range tree.Stats.counts {
+		for generationType, added := range count.addedCount {
+			if value := added.Load(); value > 0 {
+				lines = append(lines, fmt.Sprintf("added %s/%v %d", eventType, generationType, value))
+			}
+		}
+	}
+	lines = append(lines, fmt.Sprintf("size %d", tree.Stats.SizeBytes))
+	slices.Sort(lines)
+	return lines
+}
+
+// A lookup (Contains, a dry run of the insertion) never modifies the profile: no node, no image tag, no last seen
+// and no counter changes, whether or not the lookup would insert the missing processes.
+func TestWorkloadProfile_DryRunDoesNotModifyTree(t *testing.T) {
+	sentinel := wpProc("/usr/local/bin/redis-sentinel")
+	cli := wpProc("/usr/local/bin/redis-cli")
+
+	type lookup struct {
+		name  string
+		tag   string
+		event *model.Event
+		found *bool
+	}
+	yes, no := true, false
+	lookups := []lookup{
+		{name: "known activity under another tag", tag: wpTag2, event: wpOpen(wpAt(5), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis)},
+		{name: "known activity seen later", tag: wpTag1, event: wpOpen(wpAt(5), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis), found: &yes},
+		{name: "new file", tag: wpTag1, event: wpOpen(wpAt(5), "/data/redis/appendonly.aof", unix.O_RDONLY, wpEntrypoint, wpRedis), found: &no},
+		{name: "new process", tag: wpTag1, event: wpOpen(wpAt(5), "/tmp/cli.log", unix.O_WRONLY, wpEntrypoint, cli), found: &no},
+	}
+	for _, insertMissingProcesses := range []bool{false, true} {
+		for _, l := range lookups {
+			t.Run(fmt.Sprintf("%s/insertMissingProcesses=%v", l.name, insertMissingProcesses), func(t *testing.T) {
+				tree := newWPTree()
+				wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+				wpInsert(t, tree, wpTag2, wpEvent(model.ExecEventType, wpAt(2), wpEntrypoint, sentinel))
+				before := wpSnapshot(tree)
+
+				found, err := tree.Contains(l.event, insertMissingProcesses, l.tag, Runtime, nil)
+				require.NoError(t, err)
+				if l.found != nil {
+					assert.Equal(t, *l.found, found)
+				}
+				assert.Equal(t, before, wpSnapshot(tree), "a lookup should not modify the profile")
+			})
+		}
+	}
+}
+
 // wpEvict runs the eviction tick at now with the provided threshold, without any process in the process cache.
 func wpEvict(tree *ActivityTree, now time.Time, threshold time.Duration) int {
 	return tree.EvictUnusedNodes(now.Add(-threshold), nil, "redis")
+}
+
+// A node too old for a tag loses that tag, with every node under it. A node whose tag list is then empty is removed.
+func TestWorkloadProfile_EvictionRemovesOldNodes(t *testing.T) {
+	for _, activity := range wpActivities {
+		if activity.name == "mount" || activity.name == "process" || activity.name == "directory" || activity.name == "socket" {
+			continue
+		}
+		t.Run(activity.name, func(t *testing.T) {
+			tree := newWPTree()
+			node := activity.insert(t, tree, wpTag1, wpAt(1))
+			// keep the processes alive with another activity
+			wpInsert(t, tree, wpTag1, wpOpen(wpAt(100), "/tmp/alive", unix.O_RDONLY, wpEntrypoint, wpRedis))
+
+			wpEvict(tree, wpAt(101), 50*time.Second)
+			redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
+			require.NotNil(t, redis, "the process is alive")
+			for _, edge := range wpEdges(tree) {
+				assert.NotSame(t, node, edge.child, "the old %s node should be removed", activity.name)
+			}
+			assert.NotNil(t, wpFile(redis, "/tmp/alive"))
+			requireWPInvariants(t, tree)
+		})
+	}
+}
+
+// A process node too old for a tag is removed with its whole subtree.
+func TestWorkloadProfile_EvictionRemovesOldProcessSubtree(t *testing.T) {
+	tree := newWPTree()
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(100), "/var/log/sentinel.log", unix.O_RDONLY, wpEntrypoint, wpSentinel))
+
+	wpEvict(tree, wpAt(101), 50*time.Second)
+	require.Len(t, tree.ProcessNodes, 1)
+	assert.Nil(t, wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr), "redis-server and its files are too old")
+	assert.NotNil(t, wpFindProcess(tree.ProcessNodes, wpSentinel.FileEvent.PathnameStr))
+	requireWPInvariants(t, tree)
+}
+
+// A directory whose files are all too old is evicted with them.
+func TestWorkloadProfile_EvictionRemovesOldDirectories(t *testing.T) {
+	tree := newWPTree()
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(100), "/tmp/alive", unix.O_RDONLY, wpEntrypoint, wpRedis))
+
+	wpEvict(tree, wpAt(101), 50*time.Second)
+	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
+	require.NotNil(t, redis)
+	assert.Nil(t, wpFile(redis, "/data"), "the directories of an evicted file are evicted with it")
+	assert.NotNil(t, wpFile(redis, "/tmp/alive"))
+}
+
+// Eviction works per image tag: a node too old for a tag loses that tag and keeps the others.
+func TestWorkloadProfile_EvictionIsPerTag(t *testing.T) {
+	for _, activity := range wpActivitiesExcept("directory", "file") {
+		if activity.name == "mount" {
+			continue
+		}
+		t.Run(activity.name, func(t *testing.T) {
+			tree := newWPTree()
+			node := activity.insert(t, tree, wpTag1, wpAt(1))
+			again := activity.insert(t, tree, wpTag2, wpAt(100))
+			require.Same(t, node, again)
+
+			wpEvict(tree, wpAt(101), 50*time.Second)
+			require.Len(t, tree.ProcessNodes, 1, "the root process is still seen by %s", wpTag2)
+			assert.Equal(t, []string{wpTag2}, wpTags(tree, &tree.ProcessNodes[0].NodeBase), "the root loses %s and keeps %s", wpTag1, wpTag2)
+			require.NotEmpty(t, wpEdges(tree))
+			assert.Equal(t, []string{wpTag2}, wpTags(tree, node), "the node loses %s and keeps %s", wpTag1, wpTag2)
+			firstSeen, lastSeen := wpSeen(t, tree, node, wpTag2)
+			assert.Equal(t, wpNs(100), firstSeen)
+			assert.Equal(t, wpNs(100), lastSeen)
+			for _, edge := range wpEdges(tree) {
+				assert.False(t, edge.child.HasImageTag(tree.GetImageTagID(wpTag1)), "%s: no node keeps %s", edge.label, wpTag1)
+			}
+			requireWPInvariants(t, tree)
+		})
+	}
 }
 
 // Mount nodes are never evicted by the tick.
@@ -974,7 +1315,7 @@ func TestWorkloadProfile_MultiTagSeenPerTag(t *testing.T) {
 	//
 	//	<node of the activity>      7.2[t1-t4] 7.4[t5-t6]
 
-	for _, activity := range wpActivitiesExcept("bind", "connect", "directory", "process", "socket") {
+	for _, activity := range wpActivities {
 		t.Run(activity.name, func(t *testing.T) {
 			tree := newWPTree()
 			node := activity.insert(t, tree, wpTag1, wpAt(1))
@@ -992,6 +1333,65 @@ func TestWorkloadProfile_MultiTagSeenPerTag(t *testing.T) {
 			assert.Equal(t, wpNs(6), lastSeen)
 		})
 	}
+}
+
+// merged into is one pointer shared by every tag. A merge looks only at the dedup key, the seen entries of the
+// folded node move onto the survivor, and the fields outside the key stay the survivor's first values.
+func TestWorkloadProfile_MultiTagMerge(t *testing.T) {
+	tree := newWPTree()
+	var folded []*NodeBase
+	for i := range 4 {
+		tag := wpTag1
+		if i >= 2 {
+			tag = wpTag2
+		}
+		open := wpOpen(wpAt(i+1), fmt.Sprintf("/var/log/redis/session-%d.log", 1000+i), unix.O_RDONLY, wpEntrypoint, wpRedis)
+		open.Open.File.UID = uint32(1000 + i)
+		_, _, nodes := wpInsert(t, tree, tag, open)
+		folded = append(folded, nodes[0])
+	}
+
+	tree.FinalizePatterns()
+	dir := wpFile(wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr), "/var/log/redis")
+	require.Len(t, dir.Children, 1)
+	var survivor *FileNode
+	for _, child := range dir.Children {
+		survivor = child
+	}
+	for _, node := range folded {
+		assert.Same(t, &survivor.NodeBase, node.Live(), "every tag follows the same merged into")
+	}
+	assert.ElementsMatch(t, []string{wpTag1, wpTag2}, wpTags(tree, &survivor.NodeBase), "the tags that were separate end up on the pattern node")
+	firstSeen, lastSeen := wpSeen(t, tree, &survivor.NodeBase, wpTag1)
+	assert.Equal(t, wpNs(1), firstSeen)
+	assert.Equal(t, wpNs(2), lastSeen)
+	firstSeen, lastSeen = wpSeen(t, tree, &survivor.NodeBase, wpTag2)
+	assert.Equal(t, wpNs(3), firstSeen)
+	assert.Equal(t, wpNs(4), lastSeen)
+	requireWPInvariants(t, tree)
+}
+
+// Evicting an image tag from the tree removes it from every node; a node left without any tag is removed,
+// mounts included.
+func TestWorkloadProfile_MultiTagEvictImageTag(t *testing.T) {
+	tree := newWPTree()
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag2, wpOpen(wpAt(2), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(3), "/data/redis/v1-only", unix.O_RDONLY, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpMount(wpAt(1), "/v1-only", "/", "ext4", 0, wpEntrypoint))
+	wpInsert(t, tree, wpTag2, wpMount(wpAt(1), "/data", "/", "ext4", 0, wpEntrypoint))
+
+	tree.EvictImageTag(wpTag1)
+	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
+	require.NotNil(t, redis)
+	assert.Nil(t, wpFile(redis, "/data/redis/v1-only"))
+	assert.NotNil(t, wpFile(redis, "/data/redis/dump.rdb"))
+	require.Len(t, tree.Mounts, 1)
+	assert.Equal(t, "/data", tree.Mounts[0].MountPoint)
+	for _, edge := range wpEdges(tree) {
+		assert.Equal(t, []string{wpTag2}, wpTags(tree, edge.child), edge.label)
+	}
+	assert.Equal(t, uint64(0), tree.GetImageTagID(wpTag1))
 }
 
 // wpActivitiesExcept returns the activities of wpActivities, without the named ones.
