@@ -312,11 +312,9 @@ func (p *MetricPipeline) matchingAggregate(metricType metrics.MetricType) (obser
 }
 
 func (p *MetricPipeline) supportedMetricTypes() metricTypeFilter {
-	if len(p.registrations) == 0 {
-		bit, _ := metricTypeBit(metrics.GaugeType)
-		return metricTypeFilter(bit)
-	}
-	var mask metricTypeFilter
+	// Gauges always retain classification in matchingAggregate even when unconfigured.
+	gaugeBit, _ := metricTypeBit(metrics.GaugeType)
+	mask := metricTypeFilter(gaugeBit)
 	for _, registration := range p.registrations {
 		if len(registration.metricAggregations) == 0 {
 			// An empty policy accepts every metric type.

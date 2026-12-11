@@ -1270,6 +1270,20 @@ func TestMetricPipelineAutoTypeFilterAndSetDetectors(t *testing.T) {
 	require.Equal(t, "cpu.user", series[0].Name, "dropped metric types must not evict valid series")
 	require.True(t, eng.isMetricTypeAllowed(metrics.CountType), "LogFailureDetector keeps CountType allowed")
 
+	// Gauge-only pipeline plus LogFailureDetector exercises hasLogFailure adding CountType.
+	gaugeReg, _ := newPipelineStub(observer.STABLE, "scanmw")
+	gaugeReg.metricAggregations = map[metrics.MetricType]observer.Aggregate{metrics.GaugeType: observer.AggregateAverage}
+	gaugePipeline, err := newMetricPipeline([]pipelineRegistration{gaugeReg}, NewMetricKindMatcher(DefaultMetricKindMatcherConfig()))
+	require.NoError(t, err)
+	eng.SetDetectors([]detectorRegistration{
+		{detector: gaugePipeline},
+		{detector: NewLogFailureDetector()},
+	})
+	require.True(t, eng.isMetricTypeAllowed(metrics.GaugeType))
+	require.True(t, eng.isMetricTypeAllowed(metrics.CountType))
+	require.False(t, eng.isMetricTypeAllowed(metrics.CounterType))
+	require.False(t, eng.isMetricTypeAllowed(metrics.HistogramType))
+
 	// Switching to a legacy detector clears the pipeline allowlist.
 	eng.SetDetectors([]detectorRegistration{{detector: &pipelineStubDetector{name: "legacy"}}})
 	require.True(t, eng.isMetricTypeAllowed(metrics.HistogramType))
