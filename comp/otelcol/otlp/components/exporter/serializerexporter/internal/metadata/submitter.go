@@ -208,7 +208,7 @@ func (s *Submitter) send(ctx context.Context, client *http.Client, m Metadata) e
 	_, err := backoff.Retry(ctx, func() (struct{}, error) {
 		if body == nil {
 			var err error
-			if body, err = s.merge(ctx, client, endpoint, m); err != nil {
+			if body, err = s.merge(ctx, client, endpoint, m); err != nil || body == nil {
 				return struct{}{}, err
 			}
 		}
@@ -219,8 +219,10 @@ func (s *Submitter) send(ctx context.Context, client *http.Client, m Metadata) e
 }
 
 // merge returns the update body for m, keeping the current metadata that m does not set.
+// It returns a nil body if the current metadata already matches m.
 func (s *Submitter) merge(ctx context.Context, client *http.Client, endpoint string, m Metadata) ([]byte, error) {
 	var req request
+	unit, perUnit, _ := strings.Cut(m.Unit, "/")
 	status, body, err := s.do(ctx, client, http.MethodGet, endpoint, nil)
 	switch {
 	case status == http.StatusNotFound:
@@ -230,9 +232,12 @@ func (s *Submitter) merge(ctx context.Context, client *http.Client, endpoint str
 		if err := json.Unmarshal(body, &req); err != nil {
 			return nil, backoff.Permanent(err)
 		}
+		if req.Description == m.Description && (unit == "" || (deref(req.Unit) == unit && deref(req.PerUnit) == perUnit)) {
+			return nil, nil
+		}
 	}
 	req.Description = m.Description
-	if unit, perUnit, _ := strings.Cut(m.Unit, "/"); unit != "" {
+	if unit != "" {
 		req.Unit, req.PerUnit = nonEmpty(unit), nonEmpty(perUnit)
 	}
 	return json.Marshal(req)
@@ -243,6 +248,13 @@ func nonEmpty(s string) *string {
 		return nil
 	}
 	return &s
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 // do waits on the rate limiter, sends a request and returns the response status and body.

@@ -178,6 +178,39 @@ func TestSubmitMergesCurrentMetadata(t *testing.T) {
 	}
 }
 
+func TestSubmitSkipsUnchangedMetadata(t *testing.T) {
+	tests := []struct {
+		name    string
+		current string
+		unit    string
+		wantPut bool
+	}{
+		{"identical", `{"description":"Bytes read.","type":"gauge","unit":"byte","per_unit":"second"}`, "byte/second", false},
+		{"identical without per unit", `{"description":"Bytes read.","unit":"byte","per_unit":null}`, "byte", false},
+		{"different unit", `{"description":"Bytes read.","unit":"bit"}`, "byte", true},
+		{"different per unit", `{"description":"Bytes read.","unit":"byte","per_unit":"second"}`, "byte", true},
+		{"no unit", `{"description":"Bytes read.","unit":"bit"}`, "", false},
+		{"different description", `{"description":"Old.","unit":"byte"}`, "byte", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			endpoint, gets, puts := startMetadataServer(t, []response{{http.StatusOK, tt.current}})
+			s := startSubmitter(t, endpoint)
+
+			m := Metadata{Name: "test.metric", Description: "Bytes read.", Unit: tt.unit}
+			s.Submit(m)
+
+			assert.Equal(t, "/api/v1/metrics/test.metric", receive(t, gets).path)
+			if tt.wantPut {
+				assert.Equal(t, "/api/v1/metrics/test.metric", receive(t, puts).path)
+			}
+			waitUntilIdle(t, s)
+			s.Submit(m)
+			assertNoMoreRequests(t, s, puts)
+		})
+	}
+}
+
 func TestSubmitRetriesGet(t *testing.T) {
 	tests := []struct {
 		status    int
