@@ -1,0 +1,24 @@
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+LIBSELINUX_VERSION = "3.11"
+
+LIBSELINUX_URL = "https://github.com/SELinuxProject/selinux/releases/download/{0}/libselinux-{0}.tar.gz".format(LIBSELINUX_VERSION)
+
+# Read by the overlay BUILD file for the package_metadata purl.
+constants_repo(
+    name = "libselinux_constants",
+    items = {
+        "URL": LIBSELINUX_URL,
+        "VERSION": LIBSELINUX_VERSION,
+    },
+)
+
+http_archive(
+    name = "libselinux",
+    build_file = "//deps/libselinux:libselinux.BUILD.bazel",
+    sha256 = "73d419c6e20e874adaa4019372cbd097eecf4d276e13f27ec5e67d35c0bd203c",
+    strip_prefix = "libselinux-{}".format(LIBSELINUX_VERSION),
+    urls = [LIBSELINUX_URL],
+)

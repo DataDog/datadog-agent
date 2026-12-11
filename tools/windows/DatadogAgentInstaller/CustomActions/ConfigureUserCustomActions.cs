@@ -97,6 +97,13 @@ namespace Datadog.CustomActions
         /// </summary>
         internal void ConfigureUserGroups()
         {
+            // On domain controllers these are domain groups, and adding LocalSystem to them fails.
+            if (_ddAgentUserSID == new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null))
+            {
+                _session.Log("Agent user is LocalSystem, which already has the rights these groups grant, skipping group configuration.");
+                return;
+            }
+
             var isDomainController = false;
             try
             {

@@ -74,6 +74,9 @@ def _dd_strip_file(ctx, toolchain):
         arguments = [args],
         inputs = [original],
         outputs = [stripped, debug],
+        # Large stripped/debug outputs are cheap to rebuild locally and saturate
+        # remote cache uploads; local --disk_cache still caches them.
+        execution_requirements = {"no-remote-cache": ""},
         toolchain = _STRIPPER_TOOLCHAIN_TYPE,
     )
 
@@ -121,6 +124,9 @@ def _dd_strip_tree(ctx, toolchain):
         arguments = [args],
         inputs = [original],
         outputs = [stripped, debug],
+        # Large stripped/debug outputs are cheap to rebuild locally and saturate
+        # remote cache uploads; local --disk_cache still caches them.
+        execution_requirements = {"no-remote-cache": ""},
         toolchain = _STRIPPER_TOOLCHAIN_TYPE,
         tools = toolchain.tree_driver.tools,
     )

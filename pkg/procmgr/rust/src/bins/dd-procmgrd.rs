@@ -42,11 +42,7 @@ fn run() -> anyhow::Result<i32> {
     use log::info;
     use std::sync::Arc;
 
-    dd_agent_log::init(dd_agent_log::LogConfig {
-        logger_name: "PROCMGR",
-        level: log::Level::Info,
-        log_file: None,
-    })?;
+    dd_procmgrd::logging::init(None)?;
     info!("dd-procmgrd starting");
 
     let runtime = tokio::runtime::Runtime::new()?;

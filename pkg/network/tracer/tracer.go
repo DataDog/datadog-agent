@@ -338,18 +338,54 @@ func sharedConntrackNATMap(cfg *config.Config, c netlink.Conntracker, classifica
 	return ebpfCtk.ctMap.Map()
 }
 
+// Results of the eBPF conntracker init, used as the result tag of its
+// init_total counter.
+const (
+	// conntrackerInitResultOK is used when the eBPF conntracker initialized
+	conntrackerInitResultOK = "ok"
+	// conntrackerInitResultTimeoutEbpf is used when the eBPF conntracker's
+	// initial conntrack dump timed out and the netlink conntracker was used
+	conntrackerInitResultTimeoutEbpf = "timeout-ebpf"
+	// conntrackerInitResultFallbackNetlink is used when the eBPF conntracker
+	// failed to initialize for another reason and the netlink conntracker was
+	// used
+	conntrackerInitResultFallbackNetlink = "fallback-netlink"
+	// conntrackerInitResultFatal is used when no conntracker could be
+	// initialized, so the tracer either runs without conntrack or fails to start
+	conntrackerInitResultFatal = "fatal"
+)
+
 func newConntracker(cfg *config.Config, telemetryComponent telemetryComponent.Component) (netlink.Conntracker, error) {
 	if !cfg.EnableConntrack {
 		return netlink.NewNoOpConntracker(), nil
 	}
+
+	// report the init outcome once, on return, covering the whole init: the
+	// eBPF conntracker's own failures (before and during its initial dump) and
+	// the netlink fallback's. Only counted when the eBPF conntracker was
+	// actually attempted: not when it's disabled by config or in eBPF-less
+	// mode, where the netlink conntracker is the intended one.
+	reportInit := cfg.EnableEbpfConntracker && !cfg.EnableEbpfless
+	initOutcome := ""
+	defer func() {
+		if reportInit && initOutcome != "" {
+			conntrackerTelemetry.initTotal.Inc(initOutcome)
+		}
+	}()
 
 	var clb netlink.Conntracker
 	var c netlink.Conntracker
 	var err error
 	if !cfg.EnableEbpfless {
 		if c, err = loadEbpfConntracker(cfg, telemetryComponent); err != nil {
-			log.Warnf("error initializing ebpf conntracker: %s", err)
-			log.Info("falling back to netlink conntracker")
+			log.Warnf("error initializing ebpf conntracker: %s, falling back to netlink conntracker", err)
+			if errors.Is(err, context.DeadlineExceeded) {
+				initOutcome = conntrackerInitResultTimeoutEbpf
+			} else {
+				initOutcome = conntrackerInitResultFallbackNetlink
+			}
+		} else if c != nil {
+			initOutcome = conntrackerInitResultOK
 		}
 
 		if clb, err = newCiliumLoadBalancerConntracker(cfg); err != nil {
@@ -359,6 +395,7 @@ func newConntracker(cfg *config.Config, telemetryComponent telemetryComponent.Co
 
 	if c == nil {
 		if c, err = netlink.NewConntracker(cfg, telemetryComponent); err != nil {
+			initOutcome = conntrackerInitResultFatal
 			if errors.Is(err, netlink.ErrNotPermitted) || cfg.IgnoreConntrackInitFailure {
 				log.Warnf("could not initialize netlink conntracker: %s", err)
 			} else {

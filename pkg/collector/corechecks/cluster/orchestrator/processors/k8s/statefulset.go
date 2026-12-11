@@ -26,7 +26,6 @@ func NewStatefulSetHandlers(tagger tagger.Component) *StatefulSetHandlers {
 		Extract: k8sTransformers.ExtractStatefulSet,
 		Tags:    func(m *model.StatefulSet) *[]string { return &m.Tags },
 		YAML:    func(m *model.StatefulSet) *[]byte { return &m.Yaml },
-		Entity:  common.MetadataEntity[*appsv1.StatefulSet],
 		Scrub:   func(r *appsv1.StatefulSet, s *redact.DataScrubber) { redact.ScrubPodTemplateSpec(&r.Spec.Template, s) },
 		Message: func(h common.MessageHeader, models []*model.StatefulSet) model.MessageBody {
 			return &model.CollectorStatefulSet{

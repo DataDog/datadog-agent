@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "utils",
@@ -7,6 +8,7 @@ go_library(
         "docker_pipelines_utils.go",
         "dogtel_utils.go",
         "pipelines_utils.go",
+        "source_filter.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/test/new-e2e/tests/otel/utils",
     visibility = ["//visibility:public"],
@@ -27,5 +29,17 @@ go_library(
         "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
         "@io_k8s_apimachinery//pkg/fields",
         "@io_k8s_apimachinery//pkg/util/intstr",
+    ],
+)
+
+dd_agent_go_test(
+    name = "utils_test",
+    srcs = ["source_filter_test.go"],
+    embed = [":utils"],
+    deps = [
+        "//pkg/proto/pbgo/trace",
+        "//test/fakeintake/aggregator",
+        "@com_github_datadog_agent_payload_v5//gogen",
+        "@com_github_stretchr_testify//assert",
     ],
 )

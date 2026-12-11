@@ -345,13 +345,7 @@ func TestBindSampleAfterFailure(t *testing.T) {
 	}
 	defer test.CloseTest()
 
-	port, err := getFreePort("tcp")
-	if err != nil {
-		t.Fatalf("failed to get free port: %v", err)
-	}
-	sa := &unix.SockaddrInet4{Port: port, Addr: [4]byte{127, 0, 0, 1}}
-
-	// hold the port so that the first bind fails with EADDRINUSE
+	// hold a port on 0.0.0.0 so the first bind fails with EADDRINUSE, sparing `sa`'s sample slot
 	holder, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM, unix.IPPROTO_TCP)
 	if err != nil {
 		t.Fatal(err)
@@ -361,9 +355,15 @@ func TestBindSampleAfterFailure(t *testing.T) {
 			unix.Close(holder)
 		}
 	}()
-	if err := unix.Bind(holder, sa); err != nil {
+	if err := unix.Bind(holder, &unix.SockaddrInet4{}); err != nil {
 		t.Fatal(err)
 	}
+	holderAddr, err := unix.Getsockname(holder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := holderAddr.(*unix.SockaddrInet4).Port
+	sa := &unix.SockaddrInet4{Port: port, Addr: [4]byte{127, 0, 0, 1}}
 
 	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM, unix.IPPROTO_TCP)
 	if err != nil {
@@ -382,7 +382,8 @@ func TestBindSampleAfterFailure(t *testing.T) {
 		}
 		return unix.Bind(fd, sa)
 	}, func(event *model.Event) bool {
-		if event.Bind.Addr.Port != uint16(port) {
+		// skip the 0.0.0.0 bind, whose sample would hide a discarded bind to `sa`
+		if event.Bind.Addr.Port != uint16(port) || event.Bind.Addr.IPNet.String() != "127.0.0.1/32" {
 			return false
 		}
 		assert.Equal(t, int64(0), event.Bind.Retval, "the failed bind shouldn't be sampled")

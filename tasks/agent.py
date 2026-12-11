@@ -219,7 +219,7 @@ def build(
                 gcflags=gcflags,
                 ldflags=ldflags,
                 build_tags=build_tags,
-                check_deadcode=os.getenv("DEPLOY_AGENT") == "true",
+                check_deadcode=os.getenv("DEPLOY_AGENT") == "true" and target_platform != "aix",
                 coverage=os.getenv("E2E_COVERAGE_PIPELINE") == "true",
                 fips_backend=flavor.fips_backend(),
                 install_path=install_path,

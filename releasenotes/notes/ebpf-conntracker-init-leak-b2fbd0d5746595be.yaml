@@ -1,0 +1,19 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so it
+# does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    Cloud Network Monitoring: fix a resource leak in the eBPF conntracker
+    when the initial conntrack dump times out. Previously the conntrack kprobes
+    and maps stayed attached for the life of system-probe after a failed init,
+    and the interrupted dump kept running in the background; now they are
+    released, and the fallback to the netlink conntracker no longer competes
+    with the leftover dump. The conntracker init also emits telemetry: dump
+    duration, netlink messages and namespaces read, and its outcome (eBPF
+    conntracker initialized, timed out during its initial dump, netlink
+    fallback used, or nothing could be initialized).

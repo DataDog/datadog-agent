@@ -26,8 +26,6 @@ import (
 
 	remoteagentregistry "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/def"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
-
-	ddgrpc "github.com/DataDog/datadog-agent/pkg/util/grpc"
 )
 
 type remoteAgentServiceName = string
@@ -77,7 +75,6 @@ func (ra *remoteAgentRegistry) newRemoteAgentClient(registration *remoteagentreg
 	}
 
 	dialOpts = append(dialOpts,
-		grpc.WithPerRPCCredentials(ddgrpc.NewBearerTokenAuth(ra.ipc.GetAuthToken())),
 		// Set on the higher side to account for the fact that flare file data could be larger than the default 4MB limit.
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(64*1024*1024)),
 	)
@@ -221,7 +218,22 @@ func callAgentsForService[PbType any, StructuredType any](
 	grpcCall func(context.Context, *remoteAgentClient, ...grpc.CallOption) (PbType, error),
 	resultProcessor func(remoteagentregistry.RegisteredAgent, PbType, error) StructuredType,
 ) []StructuredType {
-	return callAgentsForServiceFiltered(context.Background(), registry, service, nil, grpcCall, resultProcessor)
+	queryTimeout := registry.conf.GetDuration("remote_agent.registry.query_timeout")
+	return callAgentsForServiceWithTimeout(context.Background(), registry, service, queryTimeout, grpcCall, resultProcessor)
+}
+
+// callAgentsForServiceWithTimeout is callAgentsForService with an explicit
+// query timeout, for services that need longer than the configured
+// remote_agent.registry.query_timeout to answer.
+func callAgentsForServiceWithTimeout[PbType any, StructuredType any](
+	ctx context.Context,
+	registry *remoteAgentRegistry,
+	service remoteAgentServiceName,
+	queryTimeout time.Duration,
+	grpcCall func(context.Context, *remoteAgentClient, ...grpc.CallOption) (PbType, error),
+	resultProcessor func(remoteagentregistry.RegisteredAgent, PbType, error) StructuredType,
+) []StructuredType {
+	return callAgentsForServiceFiltered(ctx, registry, service, nil, queryTimeout, grpcCall, resultProcessor)
 }
 
 // callAgentsForServiceFiltered is like callAgentsForService, but only calls agents accepted by agentFilter (when
@@ -231,11 +243,10 @@ func callAgentsForServiceFiltered[PbType any, StructuredType any](
 	registry *remoteAgentRegistry,
 	service remoteAgentServiceName,
 	agentFilter func(remoteagentregistry.RegisteredAgent) bool,
+	queryTimeout time.Duration,
 	grpcCall func(context.Context, *remoteAgentClient, ...grpc.CallOption) (PbType, error),
 	resultProcessor func(remoteagentregistry.RegisteredAgent, PbType, error) StructuredType,
 ) []StructuredType {
-	queryTimeout := registry.conf.GetDuration("remote_agent.registry.query_timeout")
-
 	var wg sync.WaitGroup
 
 	registry.agentMapMu.Lock()
@@ -263,7 +274,7 @@ func callAgentsForServiceFiltered[PbType any, StructuredType any](
 		return resultSlice
 	}
 
-	// Creates a context with a one second deadline for the RPC.
+	// Creates a context with the query timeout for the RPC.
 	callerCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()

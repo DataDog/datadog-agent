@@ -3,6 +3,19 @@
 load("@rules_go//go:def.bzl", "go_library")
 load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
+filegroup(
+    name = "testdata",
+    srcs = [
+        "testdata/cert.pem.0",
+        "testdata/docker-compose.yml",
+        "testdata/server.key",
+    ],
+    visibility = [
+        "//bazel/kmt:__subpackages__",
+        "//pkg/network/usm:__subpackages__",
+    ],
+)
+
 go_library(
     name = "testutil",
     srcs = [
@@ -10,6 +23,7 @@ go_library(
         "tcp_server.go",
         "testutil.go",
     ],
+    data = [":testdata"],
     importpath = "github.com/DataDog/datadog-agent/pkg/network/protocols/http/testutil",
     visibility = ["//visibility:public"],
     deps = [

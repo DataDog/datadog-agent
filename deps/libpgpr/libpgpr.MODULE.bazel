@@ -1,0 +1,26 @@
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+LIBPGPR_VERSION = "1.3"
+
+LIBPGPR_URL = "https://github.com/rpm-software-management/libpgpr/archive/refs/tags/{0}.tar.gz".format(LIBPGPR_VERSION)
+
+# Read by libpgpr.BUILD.bazel for the package_metadata purl.
+constants_repo(
+    name = "libpgpr_constants",
+    items = {
+        "URL": LIBPGPR_URL,
+        "VERSION": LIBPGPR_VERSION,
+    },
+)
+
+http_archive(
+    name = "libpgpr",
+    build_file = "//deps/libpgpr:libpgpr.BUILD.bazel",
+    sha256 = "b894a18f7f7b607d4ceb1e2e09b8eb15e06fc4ab4d9087ef85249e8218392055",
+    strip_prefix = "libpgpr-{}".format(LIBPGPR_VERSION),
+    urls = [
+        LIBPGPR_URL,
+    ],
+)

@@ -266,7 +266,7 @@ func (n *nodeImpl) dumpSettings(includeDefaults bool) map[string]interface{} {
 			if child.Source() == model.SourceDefault && !includeDefaults {
 				continue
 			}
-			res[k] = child.Get()
+			res[k] = copyIfNeeded(child.Get())
 		}
 
 		if child.IsInnerNode() {

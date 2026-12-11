@@ -1,0 +1,15 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    The Podman collector no longer logs a ``Could not get image for container``
+    warning on every poll for containers whose image name cannot be parsed,
+    such as pod infra containers created without an ``infra_image``, which
+    have no image. The message is now logged at debug level, as the
+    containerd and CRI-O collectors do.

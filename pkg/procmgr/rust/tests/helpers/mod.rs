@@ -696,8 +696,11 @@ impl DescribeClient {
 pub struct DaemonHandle {
     child: Child,
     log_lines: Arc<Mutex<Vec<String>>>,
-    _reader_thread: std::thread::JoinHandle<()>,
-    _stderr_thread: std::thread::JoinHandle<()>,
+    stdout_reader: Option<std::thread::JoinHandle<()>>,
+    stderr_reader: Option<std::thread::JoinHandle<()>>,
+    /// Empty directory `DD_CONF_DIR` and `DD_FLEET_POLICIES_DIR` point at, kept for the life
+    /// of the daemon.
+    _isolated_dir: tempfile::TempDir,
 }
 
 impl DaemonHandle {
@@ -732,6 +735,18 @@ impl DaemonHandle {
         for name in dd_procmgrd::config_gate::gate_env_var_names() {
             cmd.env_remove(name);
         }
+        // The daemon reads `log_level` from `datadog.yaml` and from a fleet policy, and tests
+        // wait on INFO lines. A fleet policy outranks `DD_LOG_LEVEL`, which outranks the file.
+        // So both locations point at an empty directory, and `DD_LOG_LEVEL` is pinned for what
+        // is left. On Windows the service environment and the registry still outrank the
+        // process environment, so this narrows the host's influence there without removing it.
+        // The daemon's child processes inherit all three variables. A test that needs a
+        // `fleet_policies_dir` of its own sets `DD_FLEET_POLICIES_DIR` in `extra_env`, because
+        // the environment outranks the file key.
+        let isolated_dir = tempfile::tempdir().expect("failed to create temp dir");
+        cmd.env("DD_CONF_DIR", isolated_dir.path())
+            .env("DD_FLEET_POLICIES_DIR", isolated_dir.path());
+        cmd.env("DD_LOG_LEVEL", "info");
         for (k, v) in extra_env {
             cmd.env(k, v);
         }
@@ -747,14 +762,15 @@ impl DaemonHandle {
         let stderr = child.stderr.take().expect("failed to capture stderr");
         let log_lines = Arc::new(Mutex::new(Vec::<String>::new()));
 
-        let _reader_thread = spawn_log_reader(stdout, "daemon", Arc::clone(&log_lines));
-        let _stderr_thread = spawn_log_reader(stderr, "daemon:err", Arc::clone(&log_lines));
+        let stdout_reader = spawn_log_reader(stdout, "daemon", Arc::clone(&log_lines));
+        let stderr_reader = spawn_log_reader(stderr, "daemon:err", Arc::clone(&log_lines));
 
         Self {
             child,
             log_lines,
-            _reader_thread,
-            _stderr_thread,
+            stdout_reader: Some(stdout_reader),
+            stderr_reader: Some(stderr_reader),
+            _isolated_dir: isolated_dir,
         }
     }
 
@@ -879,6 +895,42 @@ impl DaemonHandle {
             }
         }
         self.wait_with_timeout(DEFAULT_TIMEOUT)
+    }
+
+    /// Stop the daemon, then wait until both output readers have seen end of file, so
+    /// [`captured_logs`](Self::captured_logs) and [`count_log_matches`](Self::count_log_matches)
+    /// hold everything the daemon wrote.
+    ///
+    /// Only for daemons with no child processes: a child holding the daemon's pipes open
+    /// would keep the readers from reaching end of file, which fails the test after
+    /// `DEFAULT_TIMEOUT` instead of hanging it.
+    pub fn stop_and_drain_output(&mut self) -> ExitStatus {
+        let status = self.stop();
+        let deadline = Instant::now() + DEFAULT_TIMEOUT;
+        // A waiter per reader reports when it has joined, so the wait is event-driven.
+        let waiters: Vec<_> = [self.stdout_reader.take(), self.stderr_reader.take()]
+            .into_iter()
+            .flatten()
+            .map(|reader| {
+                let (done, finished) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = done.send(reader.join());
+                });
+                finished
+            })
+            .collect();
+        for finished in waiters {
+            let outcome = finished
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap_or_else(|_| {
+                    panic!(
+                        "daemon output did not reach end of file (does a child process hold its pipes?): {:?}",
+                        self.captured_logs()
+                    )
+                });
+            outcome.expect("daemon output reader panicked");
+        }
+        status
     }
 
     /// Wait for the daemon to exit within the given timeout.
@@ -1807,6 +1859,15 @@ impl TestEnv {
 
     pub fn stop_daemon(&mut self) -> ExitStatus {
         self.daemon.as_mut().expect("daemon not started").stop()
+    }
+
+    /// Stop the daemon and wait for its output to be fully captured. See
+    /// [`DaemonHandle::stop_and_drain_output`].
+    pub fn stop_daemon_and_drain_output(&mut self) -> ExitStatus {
+        self.daemon
+            .as_mut()
+            .expect("daemon not started")
+            .stop_and_drain_output()
     }
 }
 

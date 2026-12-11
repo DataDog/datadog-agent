@@ -6,9 +6,11 @@
 package installer
 
 import (
+	"encoding/json"
 	"fmt"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +22,7 @@ import (
 	scenec2 "github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/ec2"
 
 	awshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/procmgr"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/host"
 )
 
@@ -59,7 +62,7 @@ func testAgent(os e2eos.Descriptor, arch e2eos.Architecture, method InstallMetho
 // when procmgr is the active service manager (assertUnits checks it conditionally too).
 func (s *packageBaseSuite) waitForCoreUnitsActive() {
 	units := []string{agentUnit, traceUnit, probeUnit}
-	if s.host.ProcmgrEnabled() {
+	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
 		units = append(units, procmgrUnit)
 	}
 	s.host.WaitForUnitActive(s.T(), units...)
@@ -108,24 +111,24 @@ func (s *packageBaseSuite) testInstall() {
 
 func (s *packageBaseSuite) assertUnits(state host.State, oldUnits bool) {
 	loadedUnits := []string{agentUnit, traceUnit, processUnit, probeUnit, securityUnit, dataPlaneUnit}
-	if s.host.ProcmgrEnabled() {
+	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
 		loadedUnits = append(loadedUnits, procmgrUnit)
 	}
 	state.AssertUnitsLoaded(loadedUnits...)
 	state.AssertUnitsEnabled(agentUnit)
-	if s.host.ProcmgrEnabled() {
+	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
 		state.AssertProcessesLoaded(ddotProcess)
 	}
 
 	// we cannot assert here on process-agent/agent-data-plane/system-probe being either running or dead due to timing issues,
 	// so it has to be checked prior (i.e., using WaitForUnitExited)
 	runningUnits := []string{agentUnit, traceUnit}
-	if s.host.ProcmgrEnabled() {
+	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
 		runningUnits = append(runningUnits, procmgrUnit)
 	}
 	state.AssertUnitsRunning(runningUnits...)
 	state.AssertUnitsDead(securityUnit)
-	if s.host.ProcmgrEnabled() {
+	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
 		state.AssertProcessesDead(ddotProcess)
 	}
 
@@ -151,7 +154,7 @@ func (s *packageBaseSuite) assertUnits(state host.State, oldUnits bool) {
 		s.host.AssertUnitProperty(unit, "FragmentPath", filepath.Join(systemdPath, unit))
 	}
 
-	if s.host.ProcmgrEnabled() {
+	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
 		s.host.AssertUnitProperty(procmgrUnit, "KillMode", "mixed")
 	}
 }
@@ -185,7 +188,7 @@ restart: never
 func (s *packageAgentSuite) TestProcmgrStopsInDependencyOrder() {
 	s.RunInstallScript("DD_REMOTE_UPDATES=true")
 	defer s.Purge()
-	if !s.host.ProcmgrEnabled() {
+	if !procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
 		s.T().Skip("procmgr is not the active service manager")
 	}
 	s.host.WaitForUnitActive(s.T(), procmgrUnit)
@@ -230,7 +233,8 @@ func (s *packageAgentSuite) TestProcmgrStopsInDependencyOrder() {
 		s.host.Run(fmt.Sprintf("sudo install -m 0644 -o dd-agent -g dd-agent %s %s/%s.yaml && rm -f %s", tmp, procDir, fixture.name, tmp))
 	}
 	s.host.Run("sudo -u dd-agent " + procmgrBin + " reload")
-	s.host.WaitForProcessesRunning(s.T(), baseName, depName)
+	procmgr.AssertProcessRunning(s.T(), remote, baseName)
+	procmgr.AssertProcessRunning(s.T(), remote, depName)
 	// Running only means the shell was spawned. Wait for it to install its SIGTERM handler.
 	s.host.WaitForFileExists(false, fixtureDir+"/"+baseName+".ready", fixtureDir+"/"+depName+".ready")
 
@@ -240,6 +244,44 @@ func (s *packageAgentSuite) TestProcmgrStopsInDependencyOrder() {
 	s.Require().NoError(err, "expected the stop order log at %s", logPath)
 	assert.Equal(s.T(), []string{depName + "-term", depName + "-done", baseName + "-term"}, strings.Fields(output),
 		"the dependent must finish draining before its dependency receives SIGTERM")
+}
+
+// TestPARStopTimeout checks that procmgr loads the PAR process definitions with a 70s stop_timeout.
+func (s *packageAgentSuite) TestPARStopTimeout() {
+	s.RunInstallScript("DD_REMOTE_UPDATES=true")
+	defer s.Purge()
+	if !procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
+		s.T().Skip("procmgr is not the active service manager")
+	}
+	s.host.WaitForUnitActive(s.T(), procmgrUnit)
+
+	const (
+		installDir = "/opt/datadog-packages/datadog-agent/stable"
+		procmgrBin = installDir + "/embedded/bin/dd-procmgr"
+	)
+	remote := s.Env().RemoteHost
+	stopTimeoutRe := regexp.MustCompile(`(?m)^stop_timeout:\s*(\d+)\s*$`)
+
+	for _, name := range []string{"datadog-agent-par-control", "datadog-agent-action-executor"} {
+		var detail struct {
+			Name        string `json:"name"`
+			ConfigError string `json:"config_error"`
+		}
+		s.Require().EventuallyWithT(func(c *assert.CollectT) {
+			output, err := remote.Execute("sudo -u dd-agent " + procmgrBin + " describe --json " + name)
+			require.NoError(c, err, "dd-procmgrd does not know %s yet", name)
+			require.NoError(c, json.Unmarshal([]byte(output), &detail), output)
+		}, time.Minute, 2*time.Second)
+		assert.Equal(s.T(), name, detail.Name)
+		assert.Empty(s.T(), detail.ConfigError, "procmgr rejected the %s definition", name)
+
+		// stop_timeout is not exposed over RPC.
+		content, err := s.host.ReadFile(path.Join(installDir, "processes.d", name+".yaml"))
+		s.Require().NoError(err)
+		match := stopTimeoutRe.FindSubmatch(content)
+		s.Require().NotNil(match, "%s must set stop_timeout explicitly:\n%s", name, content)
+		assert.Equal(s.T(), "70", string(match[1]), "stop_timeout of %s", name)
+	}
 }
 
 func (s *packageAgentSuite) TestExperimentTimeout() {
@@ -699,7 +741,6 @@ func (s *packageAgentSuite) TestFleetUpgradeAndReboot() {
 			"sudo ls -ldZ /opt/datadog-packages/datadog-agent/stable/run; sudo ls -lZ /opt/datadog-packages/datadog-agent/stable/run/",
 			"sudo datadog-installer status",
 			"sudo journalctl -b -u datadog-agent-installer-exp --no-pager -n 200",
-			"cat /tmp/start_experiment.log /tmp/promote_experiment.log",
 			"sudo ausearch -m AVC,USER_AVC -ts boot",
 		} {
 			output, err := remote.Execute(command)
@@ -712,21 +753,19 @@ func (s *packageAgentSuite) TestFleetUpgradeAndReboot() {
 	remote.MustExecute("sudo systemctl restart datadog-agent")
 	s.host.WaitForUnitActive(s.T(), agentUnit, traceUnit, installerUnit)
 	upgrade := &upgradeScenarioSuite{packageBaseSuite: &s.packageBaseSuite}
-	upgrade.setCatalog(upgrade.testCatalog())
-	_, err := upgrade.startExperiment(datadogAgent, s.pipelineAgentVersion)
-	require.NoError(s.T(), err)
+	require.NoError(s.T(), upgrade.installerDaemon().SetCatalog(upgrade.testCatalog()))
+	require.NoError(s.T(), upgrade.installerDaemon().StartExperiment(datadogAgent, s.pipelineAgentVersion))
 	s.host.WaitForUnitActive(s.T(), agentUnitXP, traceUnitXP, "datadog-agent-installer-exp.service")
-	if s.host.ProcmgrEnabled() {
+	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
 		// The experiment unit is only written once the experiment starts.
 		// Stable and experiment are both pipeline builds here, so the stable processes.d check covers the experiment too.
 		s.host.AssertUnitProperty(procmgrUnitXP, "KillMode", "mixed")
 	}
 	s.EventuallyWithT(func(c *assert.CollectT) {
-		_, err := remote.Execute("sudo datadog-installer daemon rc-status")
+		_, err := upgrade.installerDaemon().RemoteConfigStatus()
 		require.NoError(c, err)
 	}, time.Minute, time.Second)
-	_, err = upgrade.promoteExperiment(datadogAgent)
-	require.NoError(s.T(), err)
+	require.NoError(s.T(), upgrade.installerDaemon().PromoteExperiment(datadogAgent))
 	s.host.WaitForUnitActive(s.T(), agentUnit, traceUnit, installerUnit)
 	s.EventuallyWithT(func(c *assert.CollectT) {
 		state := upgrade.getInstallerStatus().Packages.States["datadog-agent"]

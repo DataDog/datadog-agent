@@ -185,3 +185,94 @@ func TestWorkflowSurvivesTestbenchReset(t *testing.T) {
 		}
 	}
 }
+
+func TestBaselineWindowActive(t *testing.T) {
+	cases := []struct {
+		name   string
+		status observerimpl.BaselineDebugStatus
+		frozen bool
+		want   bool
+	}{
+		{
+			name:   "not started",
+			status: observerimpl.BaselineDebugStatus{},
+			want:   false,
+		},
+		{
+			name:   "started without detector breakdown",
+			status: observerimpl.BaselineDebugStatus{Started: true},
+			want:   true,
+		},
+		{
+			name:   "started without detector breakdown frozen",
+			status: observerimpl.BaselineDebugStatus{Started: true},
+			frozen: true,
+			want:   false,
+		},
+		{
+			name: "warming up before any route is ready",
+			status: observerimpl.BaselineDebugStatus{
+				Started: true,
+				Detectors: []observerimpl.BaselineDetectorDebugStatus{
+					{Name: "stable_pipeline:scanmw"},
+					{Name: "holt_residual"},
+				},
+			},
+			want: true,
+		},
+		{
+			name: "stable qualifying while holt dormant",
+			status: observerimpl.BaselineDebugStatus{
+				Started: true,
+				Detectors: []observerimpl.BaselineDetectorDebugStatus{
+					{Name: "stable_pipeline:scanmw", Ready: true},
+					{Name: "holt_residual"},
+				},
+			},
+			want: true,
+		},
+		{
+			name: "stable complete while holt dormant",
+			status: observerimpl.BaselineDebugStatus{
+				Started: true,
+				Detectors: []observerimpl.BaselineDetectorDebugStatus{
+					{Name: "stable_pipeline:scanmw", Ready: true, Completed: true},
+					{Name: "holt_residual"},
+				},
+			},
+			frozen: true,
+			want:   false,
+		},
+		{
+			name: "holt begins qualifying after stable completed",
+			status: observerimpl.BaselineDebugStatus{
+				Started: true,
+				Detectors: []observerimpl.BaselineDetectorDebugStatus{
+					{Name: "stable_pipeline:scanmw", Ready: true, Completed: true},
+					{Name: "holt_residual", Ready: true},
+				},
+			},
+			frozen: true,
+			want:   true,
+		},
+		{
+			name: "all routes complete",
+			status: observerimpl.BaselineDebugStatus{
+				Started:     true,
+				AllComplete: true,
+				Detectors: []observerimpl.BaselineDetectorDebugStatus{
+					{Name: "stable_pipeline:scanmw", Ready: true, Completed: true},
+					{Name: "holt_residual", Ready: true, Completed: true},
+				},
+			},
+			frozen: true,
+			want:   false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, baselineWindowActive(tc.status, tc.frozen))
+		})
+	}
+}

@@ -11,6 +11,8 @@ go_library(
         "//comp/core",
         "//comp/core/config",
         "//comp/core/flare/helpers",
+        "//comp/core/hostname/hostnameimpl",
+        "//comp/core/hostname/hostnameinterface/def",
         "//comp/core/ipc/def",
         "//comp/core/ipc/fx",
         "//comp/core/log/def",

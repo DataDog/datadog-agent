@@ -1,0 +1,84 @@
+"""Pinned Linux Go SDKs for building pkg/dyninst/testprogs/progs across historical toolchains."""
+
+dyninst_progs_gomodcache = use_repo_rule("//deps/dyninst_go_sdks:gomodcache.bzl", "dyninst_progs_gomodcache")
+
+dyninst_progs_gomodcache(
+    name = "dyninst_testprogs_gomodcache",
+    go_mod = "//pkg/dyninst/testprogs/progs:go.mod",
+    go_sum = "//pkg/dyninst/testprogs/progs:go.sum",
+)
+
+dyninst_go_sdk = use_extension("@rules_go//go:extensions.bzl", "go_sdk")
+dyninst_go_sdk.download(
+    name = "dyninst_go_sdk_go1_23_11_linux_amd64",
+    goarch = "amd64",
+    goos = "linux",
+    version = "1.23.11",
+)
+dyninst_go_sdk.download(
+    name = "dyninst_go_sdk_go1_23_11_linux_arm64",
+    goarch = "arm64",
+    goos = "linux",
+    version = "1.23.11",
+)
+dyninst_go_sdk.download(
+    name = "dyninst_go_sdk_go1_24_3_linux_amd64",
+    goarch = "amd64",
+    goos = "linux",
+    version = "1.24.3",
+)
+dyninst_go_sdk.download(
+    name = "dyninst_go_sdk_go1_24_3_linux_arm64",
+    goarch = "arm64",
+    goos = "linux",
+    version = "1.24.3",
+)
+dyninst_go_sdk.download(
+    name = "dyninst_go_sdk_go1_25_0_linux_amd64",
+    goarch = "amd64",
+    goos = "linux",
+    version = "1.25.0",
+)
+dyninst_go_sdk.download(
+    name = "dyninst_go_sdk_go1_25_0_linux_arm64",
+    goarch = "arm64",
+    goos = "linux",
+    version = "1.25.0",
+)
+dyninst_go_sdk.download(
+    name = "dyninst_go_sdk_go1_26rc1_linux_amd64",
+    goarch = "amd64",
+    goos = "linux",
+    version = "1.26rc1",
+)
+dyninst_go_sdk.download(
+    name = "dyninst_go_sdk_go1_26rc1_linux_arm64",
+    goarch = "arm64",
+    goos = "linux",
+    version = "1.26rc1",
+)
+dyninst_go_sdk.download(
+    name = "dyninst_go_sdk_go1_27_3_linux_amd64",
+    goarch = "amd64",
+    goos = "linux",
+    version = "1.27.3",
+)
+dyninst_go_sdk.download(
+    name = "dyninst_go_sdk_go1_27_3_linux_arm64",
+    goarch = "arm64",
+    goos = "linux",
+    version = "1.27.3",
+)
+use_repo(
+    dyninst_go_sdk,
+    "dyninst_go_sdk_go1_23_11_linux_amd64",
+    "dyninst_go_sdk_go1_23_11_linux_arm64",
+    "dyninst_go_sdk_go1_24_3_linux_amd64",
+    "dyninst_go_sdk_go1_24_3_linux_arm64",
+    "dyninst_go_sdk_go1_25_0_linux_amd64",
+    "dyninst_go_sdk_go1_25_0_linux_arm64",
+    "dyninst_go_sdk_go1_26rc1_linux_amd64",
+    "dyninst_go_sdk_go1_26rc1_linux_arm64",
+    "dyninst_go_sdk_go1_27_3_linux_amd64",
+    "dyninst_go_sdk_go1_27_3_linux_arm64",
+)

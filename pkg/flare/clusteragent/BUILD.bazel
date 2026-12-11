@@ -41,6 +41,7 @@ go_library(
         "//pkg/flare/common",
         "//pkg/status/render",
         "//pkg/util/defaultpaths",
+        "//pkg/util/hostname",
         "//pkg/util/kubernetes/apiserver",
         "//pkg/util/kubernetes/apiserver/common",
         "//pkg/util/kubernetes/apiserver/common/namespace",

@@ -352,6 +352,11 @@ func removeFromList(list []string, items ...string) []string {
 	})
 }
 
+func TestIsCollectorName(t *testing.T) {
+	require.True(t, IsCollectorName("gpm"))
+	require.False(t, IsCollectorName("non_existent"))
+}
+
 func TestDisabledCollectors(t *testing.T) {
 	numCollectors := NumCollectors()
 	allCollectorNames := make([]string, 0, numCollectors)

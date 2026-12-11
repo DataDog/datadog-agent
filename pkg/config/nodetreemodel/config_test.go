@@ -424,6 +424,32 @@ func TestAllSettingsWithoutDefaultOrSecrets(t *testing.T) {
 	assert.False(t, found)
 }
 
+func TestAllSettingsDoesNotLeakMutableLeafValues(t *testing.T) {
+	cfg := NewNodeTreeConfig("test", model.CoreSchema)
+	cfg.SetEnvPrefix("TEST")
+	cfg.SetDefault("network_devices.autodiscovery.configs", []interface{}{})
+	cfg.BuildSchema()
+
+	cfg.Set("network_devices.autodiscovery.configs", []interface{}{
+		map[string]interface{}{
+			"network_address":  "127.0.0.0/30",
+			"community_string": "cisco-nexus",
+		},
+	}, model.SourceFile)
+
+	for _, dump := range []map[string]interface{}{
+		cfg.AllSettingsWithoutDefaultOrSecrets(),
+		cfg.AllSettingsWithoutDefault(),
+		cfg.AllSettings(),
+	} {
+		configs := dump["network_devices"].(map[string]interface{})["autodiscovery"].(map[string]interface{})["configs"].([]interface{})
+		configs[0].(map[string]interface{})["community_string"] = "********"
+	}
+
+	got := cfg.Get("network_devices.autodiscovery.configs").([]interface{})
+	assert.Equal(t, "cisco-nexus", got[0].(map[string]interface{})["community_string"])
+}
+
 func TestIsConfigured(t *testing.T) {
 	cfg := NewNodeTreeConfig("test", model.CoreSchema)
 	cfg.SetEnvPrefix("TEST")

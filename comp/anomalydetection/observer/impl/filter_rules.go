@@ -26,6 +26,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/servicefilter"
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	config "github.com/DataDog/datadog-agent/comp/core/config"
 	"github.com/DataDog/datadog-agent/pkg/config/structure"
@@ -165,12 +166,37 @@ type metricsProcessingRule struct {
 
 // metricsFilterRules evaluates the ordered rule list against incoming metrics.
 type metricsFilterRules struct {
-	typeFilter metricTypeFilter
-	rules      []metricsCompiledRule
+	typeFilter   metricTypeFilter
+	rules        []metricsCompiledRule
+	serviceCache serviceDecisionCache
 
 	// muted tracks metrics that are muted by baseline analysis, these metrics are totally dropped from the storage/engine.
 	// It is used by the baseline analysis to reduce false positives.
 	muted atomic.Pointer[map[uint64]struct{}]
+}
+
+// setServiceFilter atomically updates the service filter and resets cached metric decisions.
+func (f *metricsFilterRules) setServiceFilter(filter *servicefilter.Filter) {
+	if f == nil {
+		return
+	}
+	f.serviceCache.setFilter(filter)
+}
+
+// maybeShrinkServiceCache periodically shrinks the service decision cache when usage stays low.
+func (f *metricsFilterRules) maybeShrinkServiceCache() {
+	if f == nil {
+		return
+	}
+	f.serviceCache.maybeShrink()
+}
+
+// isServiceAllowed returns true when the metric's service is permitted or bypasses service filtering.
+func (f *metricsFilterRules) isServiceAllowed(source string, sample observerdef.MetricView, contextKey uint64) bool {
+	if f == nil || source == LogMetricsExtractorName {
+		return true
+	}
+	return f.serviceCache.isAllowedView(sample, contextKey)
 }
 
 // isMetricTypeAllowed reports whether mt is permitted by the metric type allowlist.
@@ -251,6 +277,10 @@ func newDefaultMetricsFilterRules() (*metricsFilterRules, error) {
 }
 
 func loadMetricFilter(cfg config.Component) (*metricsFilterRules, error) {
+	return loadMetricFilterWithServiceFilter(cfg, servicefilter.LoadFromConfig(cfg))
+}
+
+func loadMetricFilterWithServiceFilter(cfg config.Component, serviceFilter *servicefilter.Filter) (*metricsFilterRules, error) {
 	var typeFilter metricTypeFilter
 	if cfg != nil && cfg.IsConfigured(metricAllowedTypesConfigKey) {
 		var rawTypes []string
@@ -278,6 +308,8 @@ func loadMetricFilter(cfg config.Component) (*metricsFilterRules, error) {
 		return nil, fmt.Errorf("%s: %w", metricProcessingRulesConfigKey, err)
 	}
 	filter.typeFilter = typeFilter
+	filter.setServiceFilter(serviceFilter)
+
 	return filter, nil
 }
 

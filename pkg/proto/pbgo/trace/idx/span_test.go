@@ -58,13 +58,27 @@ func TestUnmarshalStreamingString(t *testing.T) {
 		assert.Empty(t, o)
 		assert.Equal(t, "existing-string", strings.Get(1))
 	})
+	t.Run("duplicate inline string is rejected", func(t *testing.T) {
+		strings := NewStringTable()
+		bts := msgp.AppendString(nil, "a")
+		bts = msgp.AppendString(bts, "a")
+		_, bts, err := UnmarshalStreamingString(bts, strings)
+		require.NoError(t, err)
+		_, _, err = UnmarshalStreamingString(bts, strings)
+		assert.ErrorIs(t, err, ErrDuplicateStreamingString)
+		assert.EqualError(t, err, "duplicate streaming string at index 2 (first seen at index 1)")
+	})
+	t.Run("inline empty string is rejected", func(t *testing.T) {
+		_, _, err := UnmarshalStreamingString(msgp.AppendString(nil, ""), NewStringTable())
+		assert.ErrorIs(t, err, ErrDuplicateStreamingString)
+		assert.EqualError(t, err, "duplicate streaming string at index 1 (first seen at index 0)")
+	})
 }
 
 func TestUnmarshalStreamingStringUTF8(t *testing.T) {
 	for _, tc := range []struct {
 		name, input, want string
 	}{
-		{"empty", "", ""},
 		{"ascii", "elasticsearch.body", "elasticsearch.body"},
 		{"unicode", "café 日本語 🐶 �", "café 日本語 🐶 �"},
 		{"truncated two-byte rune", "caf\xc3", "caf�"},
@@ -118,6 +132,59 @@ func TestUnmarshalStreamingStringUTF8Collisions(t *testing.T) {
 				assert.Equal(t, s, strings.Get(index))
 			}
 		})
+	}
+}
+
+// TestUnmarshalStreamingStringUTF8Duplicates verifies that UTF-8 repair does not hide a re-sent
+// string: the same raw bytes sent twice are rejected, while strings that only became equal
+// through repair are accepted (see TestUnmarshalStreamingStringUTF8Collisions).
+func TestUnmarshalStreamingStringUTF8Duplicates(t *testing.T) {
+	for _, decoder := range []struct {
+		name string
+		read func([]string, *StringTable) error
+	}{
+		{"streaming", func(input []string, strings *StringTable) error {
+			for _, s := range input {
+				if _, _, err := UnmarshalStreamingString(msgp.AppendString(nil, s), strings); err != nil {
+					return err
+				}
+			}
+			return nil
+		}},
+		{"unknown field", func(input []string, strings *StringTable) error {
+			for _, s := range input {
+				if _, err := harvestUnknownFieldStrings(msgp.AppendString(nil, s), strings); err != nil {
+					return err
+				}
+			}
+			return nil
+		}},
+		{"string table", func(input []string, strings *StringTable) error {
+			bts := msgp.AppendArrayHeader(nil, uint32(len(input)+1))
+			bts = msgp.AppendString(bts, "")
+			for _, s := range input {
+				bts = msgp.AppendString(bts, s)
+			}
+			_, err := unmarshalStringTable(bts, strings)
+			return err
+		}},
+	} {
+		for _, tc := range []struct {
+			name    string
+			input   []string
+			wantErr string
+		}{
+			{"invalid string re-sent", []string{"bad\x80", "bad\x80"}, "duplicate streaming string at index 2 (first seen at index 1)"},
+			{"invalid string re-sent after a collision", []string{"bad\x80", "bad\x81", "bad\x81"}, "duplicate streaming string at index 3 (first seen at index 2)"},
+			{"valid string re-sent after repaired copy", []string{"bad\x80", "bad\uFFFD", "bad\uFFFD"}, "duplicate streaming string at index 3 (first seen at index 2)"},
+			{"valid string re-sent around repaired copy", []string{"bad\uFFFD", "bad\x80", "bad\uFFFD"}, "duplicate streaming string at index 3 (first seen at index 1)"},
+		} {
+			t.Run(decoder.name+"/"+tc.name, func(t *testing.T) {
+				err := decoder.read(tc.input, NewStringTable())
+				assert.ErrorIs(t, err, ErrDuplicateStreamingString)
+				assert.ErrorContains(t, err, tc.wantErr)
+			})
+		}
 	}
 }
 
@@ -530,6 +597,32 @@ func TestUnmarshalSpanUnknownFieldMapStrings(t *testing.T) {
 	assert.Equal(t, "mk3", strings.Get(6))
 	assert.Equal(t, 7, strings.Len(), "table holds \"\", svc and the 5 harvested strings; the bin scalar is not added")
 	assert.Equal(t, "av1", strings.Get(span.span.NameRef))
+}
+
+// TestUnmarshalSpanUnknownFieldDuplicateString verifies that a string already in
+// the table is rejected when it is re-sent inline inside an unknown field. This
+// includes "", which the table holds at index 0.
+func TestUnmarshalSpanUnknownFieldDuplicateString(t *testing.T) {
+	for _, tc := range []struct {
+		name, resent, wantErr string
+	}{
+		{"re-sent string", "svc", "duplicate streaming string at index 2 (first seen at index 1)"},
+		{"empty string", "", "duplicate streaming string at index 2 (first seen at index 0)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var bts []byte
+			bts = msgp.AppendMapHeader(bts, 2)
+			bts = msgp.AppendUint32(bts, 1)
+			bts = msgp.AppendString(bts, "svc") // service -> string index 1
+			bts = msgp.AppendUint32(bts, 99)
+			bts = msgp.AppendArrayHeader(bts, 1)
+			bts = msgp.AppendString(bts, tc.resent) // unknown field sends tc.resent inline
+			span := &InternalSpan{Strings: NewStringTable()}
+			_, err := span.UnmarshalMsg(bts)
+			assert.ErrorIs(t, err, ErrDuplicateStreamingString)
+			assert.ErrorContains(t, err, tc.wantErr)
+		})
+	}
 }
 
 // TestUnmarshalSpanListUnknownFieldSharedTable verifies harvesting keeps the

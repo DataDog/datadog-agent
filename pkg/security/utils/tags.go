@@ -38,6 +38,13 @@ func GetTagName(tag string) string {
 // GetContainerFilterTags returns the tags used for container filtering
 func GetContainerFilterTags(tags []string) (string, string, string) {
 	containerName := GetTagValue("container_name", tags)
+	if containerName == "" {
+		// CWS resolves workload tags at orchestrator cardinality, which drops the
+		// high cardinality `container_name` tag. Fall back to the low cardinality
+		// `kube_container_name` tag so that `name:` include/exclude filters still
+		// apply to Kubernetes containers.
+		containerName = GetTagValue("kube_container_name", tags)
+	}
 	imageName := GetTagValue("image_name", tags)
 	kubeNamespace := GetTagValue("kube_namespace", tags)
 

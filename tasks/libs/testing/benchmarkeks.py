@@ -384,9 +384,11 @@ def done_comment(
             f"{FAILED_BUTTON.markdown(benchmark_job_url)}\n\nThe benchmark of commit `{commit}` failed before comparing "
             f"the versions: see the log of [its job]({benchmark_job_url}).\n"
         )
+    # The report only has collapsed sections: the dashboard of the run is linked here
+    dashboard = f" Graphs and profiles of the run: [dashboard]({url})." if (url := report.get("dashboard_url")) else ""
     return (
         f"{outcome_button(report).markdown(benchmark_job_url)}\n\nResults of the benchmark of commit `{commit}`, in "
-        f"[its pipeline]({pipeline_url}).\n\n{report_markdown}"
+        f"[its pipeline]({pipeline_url}).{dashboard}\n\n{report_markdown}"
     )
 
 

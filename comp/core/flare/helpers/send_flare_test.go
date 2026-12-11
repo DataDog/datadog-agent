@@ -157,7 +157,7 @@ func TestSendToRejectsDDRAliasWithoutValidSite(t *testing.T) {
 			if site != "" {
 				cfg.SetInTest("site", site)
 			}
-			_, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", "https://org.mrf.datadoghq.com", FlareSource{})
+			_, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", "https://org.mrf.datadoghq.com", "test-hostname", FlareSource{})
 			require.ErrorContains(t, err, "site (DD_SITE)")
 			assert.False(t, requestReceived.Load(), "configuration errors must stop the request before credentials or archives are sent")
 		})
@@ -178,7 +178,7 @@ func TestSendToDDRAliasUsesConfiguredSite(t *testing.T) {
 			cfg := config.NewMock(t)
 			cfg.SetInTest("site", site)
 			cfg.SetInTest("proxy.https", proxy.URL)
-			_, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", "https://org.mrf.datadoghq.com", FlareSource{})
+			_, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", "https://org.mrf.datadoghq.com", "test-hostname", FlareSource{})
 			require.Error(t, err, "the local proxy deliberately rejects the connection")
 			select {
 			case target := <-targets:
@@ -256,7 +256,7 @@ func TestFlareHasRightForm(t *testing.T) {
 			apiKey := "abcdef"
 			source := FlareSource{}
 
-			_, err := SendTo(cfg, archivePath, caseID, email, apiKey, ddURL, source)
+			_, err := SendTo(cfg, archivePath, caseID, email, apiKey, ddURL, "test-hostname", source)
 
 			if testCase.fail {
 				assert.Error(t, err)
@@ -271,6 +271,7 @@ func TestFlareHasRightForm(t *testing.T) {
 				assert.Equal(t, caseID, lastRequest.FormValue("case_id"))
 				assert.Equal(t, email, lastRequest.FormValue("email"))
 				assert.Equal(t, av.String(), lastRequest.FormValue("agent_version"))
+				assert.Equal(t, "test-hostname", lastRequest.FormValue("hostname"))
 			}
 		})
 	}
@@ -388,6 +389,43 @@ func TestFlareBodyReleaseStopsAtDeadline(t *testing.T) {
 	case <-released:
 	case <-time.After(5 * time.Second):
 		assert.Fail(t, "release should return once the upload deadline has passed")
+	}
+}
+
+func TestSendToEmptyHostnameFallsBackToUnknown(t *testing.T) {
+	type formResult struct {
+		hostname string
+		err      error
+	}
+	// Buffered so the handler never blocks; the test reads it after the POST
+	// response is received, which establishes the happens-before relationship.
+	forms := make(chan formResult, 4)
+
+	cfg := config.NewMock(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			// The body can't be read once the handler returned.
+			if err := r.ParseMultipartForm(1000000); err != nil {
+				forms <- formResult{err: err}
+			} else {
+				forms <- formResult{hostname: r.FormValue("hostname")}
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(200)
+		_, _ = w.Write([]byte(`{"error": "", "case_id": 12345, "request_uuid": ""}`))
+	}))
+	defer server.Close()
+
+	_, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", server.URL, "", FlareSource{})
+	require.NoError(t, err)
+
+	select {
+	case form := <-forms:
+		require.NoError(t, form.err)
+		assert.Equal(t, "unknown", form.hostname)
+	default:
+		t.Fatal("the flare POST never reached the test server")
 	}
 }
 
@@ -651,7 +689,7 @@ func TestSendToRetryLogic(t *testing.T) {
 				io.WriteString(w, "Not Found")
 			}))
 			defer server.Close()
-			result, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", server.URL, FlareSource{})
+			result, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", server.URL, "test-hostname", FlareSource{})
 
 			assert.Equal(t, tc.expectedAttempts, attemptCount, "Unexpected number of attempts")
 
@@ -776,7 +814,7 @@ func TestSendToWithNetworkErrors(t *testing.T) {
 		}))
 		defer server.Close()
 
-		result, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", server.URL, FlareSource{})
+		result, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", server.URL, "test-hostname", FlareSource{})
 
 		assert.Error(t, err, "Expected error")
 		assert.Contains(t, err.Error(), "HTTP 500", "Expected the 500 to surface directly, not a retry-exhaustion error")
@@ -806,7 +844,7 @@ func TestSendToWithNetworkErrors(t *testing.T) {
 		}))
 		defer server.Close()
 
-		result, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", server.URL, FlareSource{})
+		result, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", server.URL, "test-hostname", FlareSource{})
 
 		assert.Error(t, err, "Expected error")
 		assert.Equal(t, 1, attemptCount, "Expected only 1 attempt (no retries)")

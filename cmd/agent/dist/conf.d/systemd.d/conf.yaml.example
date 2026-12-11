@@ -1,7 +1,8 @@
-init_config:
-
+## Every instance is scheduled independently of the others.
+#
 instances:
-    -
+
+  -
     ## @param unit_names - list of strings - optional
     ## List of systemd units to monitor.
     ## Full names must be used. Examples: ssh.service, docker.socket
@@ -9,27 +10,28 @@ instances:
     ## If you provide both fields, `unit_names` match first, then `unit_regexes`.
     #
     # unit_names:
-    #   - <UNIT_NAME>
+    #   - <UNIT_NAME_1>
+    #   - <UNIT_NAME_2>
 
     ## @param unit_regexes - list of strings - optional
     ## Regex pattern[s] matching the names of units to monitor.
     ## Patterns from Go's regexp package are supported: https://pkg.go.dev/regexp#pkg-overview
     ## You must specify at least one of `unit_names` or `unit_regexes`.
     ## If you provide both fields, `unit_names` match first, then `unit_regexes`.
-    ##
+    #
     # unit_regexes:
-    #   - ^<UNIT_NAME>$        # match exactly the unit name "<UNIT_NAME>"
-    #   - <PREFIX>.+                 # match any unit name that starts with "<PREFIX>"
+    #   - ^<UNIT_NAME>$
+    #   - <PREFIX>.+
 
     ## @param private_socket - string - optional
     ## Path to systemd private socket needed to retrieve systemd data.
     ## Defaults to `/run/systemd/private` or `/host/run/systemd/private` when
     ## using Docker Agent (https://docs.datadoghq.com/agent/docker/).
-    ##
+    #
     # private_socket: <PATH_TO_SYSTEMD_PRIVATE_SOCKET>
 
-    ## @param substate_status_mapping - object - optional
-    ## The integration will emits an additional `systemd.unit.substate` service check which value is
+    ## @param substate_status_mapping - mapping - optional
+    ## The integration will emit an additional `systemd.unit.substate` service check whose value is
     ## based on the provided mapping from systemd substate to service check status.
     ## This configuration option allows you to be alerted on the unit substate for some specific situations.
     ## Such a case includes units that are expected to be always running
@@ -37,6 +39,8 @@ instances:
     ## CRITICAL service check in that situation.
     ## Valid statuses are 'ok', 'warning', 'critical', and 'unknown'. If the substate is not mapped,
     ## the service check status will report 'unknown'.
+    ## Each top-level key is a unit name, and its value is a mapping of substate strings to one of:
+    ## 'ok', 'warning', 'critical', 'unknown'.
     #
     # substate_status_mapping:
     #   <UNIT_NAME_1>:
@@ -49,9 +53,7 @@ instances:
     #     exited: critical
     #     stopped: critical
 
-
-
-    ## @param tags  - list of key:value elements - optional
+    ## @param tags - list of strings - optional
     ## List of tags to attach to every metric, event, and service check emitted
     ## by this integration.
     ##

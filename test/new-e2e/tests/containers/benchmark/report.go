@@ -85,18 +85,19 @@ type ProfileComparison struct {
 	URL       string `json:"url"`
 }
 
-// mark returns the colored mark of the verdict in the Markdown report, to tell the verdicts apart at
-// a glance.
+// mark returns the mark of the verdict in the Markdown report, to tell the verdicts apart at a
+// glance. The marks are the ones of the other CI result comments of the pull requests, e.g. of
+// the static quality gates.
 func (v Verdict) mark() string {
 	switch v {
 	case VerdictImprovement:
-		return "\U0001F7E2" // large green circle
+		return "\u2705" // white heavy check mark
 	case VerdictRegression:
-		return "\U0001F534" // large red circle
+		return "\u274C" // cross mark
 	case VerdictError:
 		return "\u26A0\uFE0F" // warning sign
 	}
-	return "\u26AA" // medium white circle
+	return "\u2796" // heavy minus sign
 }
 
 // Result is the comparison of a metric of a component between the two versions.
@@ -194,18 +195,15 @@ func (r *Report) Write(dir string) error {
 }
 
 // Markdown renders the report in the Markdown of GitHub, for the pull request comment of the
-// benchmark.
+// benchmark: only collapsed sections, after which the publisher shows the result, a short
+// description and links, e.g. to DashboardURL.
 func (r *Report) Markdown() string {
 	var b strings.Builder
 	// No heading: whoever publishes the report, e.g. as a pull request comment, adds its own.
 	versions := []Version{r.Baseline, r.Comparison}
-	fmt.Fprintf(&b, "Resource usage of the comparison Agent against the baseline Agent, on the EKS cluster `%s`, in %d phases.", r.ClusterName, len(r.Phases))
-	if r.DashboardURL != "" {
-		fmt.Fprintf(&b, " Graphs and profiles of the run: [dashboard](%s)", r.DashboardURL)
-	}
-	b.WriteString("\n\n")
 
 	openDetails(&b, r.verdictSummary())
+	fmt.Fprintf(&b, "Resource usage of the comparison Agent against the baseline Agent, on the EKS cluster `%s`, in %d phases.\n\n", r.ClusterName, len(r.Phases))
 	b.WriteString("Between the phases, installations a and b, each with node pools of its own, swap their images:\n\n")
 	for i, phase := range r.Phases {
 		baselineOn, comparisonOn := SwapInPhase(i, "a", "b")
@@ -286,7 +284,9 @@ func (r *Report) Markdown() string {
 		comparisons := lo.Map(r.ProfileComparisons, func(comparison ProfileComparison, _ int) string {
 			return "[" + comparison.Component + "](" + comparison.URL + ")"
 		})
+		openDetails(&b, "CPU profiles")
 		fmt.Fprintf(&b, "CPU profiles of the baseline (A) and of the comparison (B) over the phases: %s\n", strings.Join(comparisons, ", "))
+		closeDetails(&b)
 	}
 	return b.String()
 }

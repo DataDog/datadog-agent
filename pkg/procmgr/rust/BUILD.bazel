@@ -13,6 +13,7 @@ _LIB_SRCS = glob(
 )
 
 _LIB_DEPS = [
+    "//comp/core/log/rust:dd-agent-log",
     "//pkg/procmgr/rust/client:dd-procmgr-client",
     "@crates//:anyhow",
     "@crates//:base64",
@@ -35,7 +36,6 @@ _LIB_DEPS = [
         "@crates//:nix",
     ],
     "@platforms//os:windows": [
-        "//comp/core/log/rust:dd-agent-log",
         "@crates//:windows-registry",
         "@crates//:windows-sys",
     ],
@@ -86,7 +86,6 @@ rust_binary(
     visibility = ["//visibility:public"],
     deps = [
         ":dd-procmgrd-lib",
-        "//comp/core/log/rust:dd-agent-log",
         "@crates//:anyhow",
         "@crates//:log",
         "@crates//:tokio",

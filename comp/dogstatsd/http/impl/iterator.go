@@ -8,7 +8,7 @@ package httpimpl
 import (
 	"fmt"
 
-	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/reader"
+	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/stream"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/metrics/metricname"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/dogstatsdhttp"
@@ -33,7 +33,7 @@ func (s *payloadStats) report(tlm *endpointTelemetry) {
 }
 
 type iteratorCommon struct {
-	reader     *reader.MetricDataReader
+	reader     *stream.Reader
 	origin     origin
 	hostname   string
 	filterList metricname.Matcher
@@ -45,37 +45,26 @@ type iteratorCommon struct {
 // the filter list. It returns false once the payload is exhausted or the reader
 // fails.
 func (it *iteratorCommon) nextUnfilteredMetric() bool {
-	for {
-		if it.err != nil {
-			return false
-		}
-
-		if !it.reader.HaveMoreMetrics() {
-			return false
-		}
-
-		it.err = it.reader.NextMetric()
-		if it.err != nil {
-			return false
-		}
-
-		// NextMetric drains any points left over from the previous metric, so
-		// skipping here keeps the reader's column indexes in sync.
+	if it.err != nil {
+		return false
+	}
+	for it.reader.NextMetric() {
 		if !it.filterList.Test(it.reader.Name()) {
 			return true
 		}
-
 		it.stats.filteredMetrics++
 		it.stats.filteredPoints += it.reader.NumPoints()
 	}
+	it.err = it.reader.Err()
+	return false
 }
 
 // processTags merges the origin tags with the tags sent by the client. The
 // reader has already dropped the legacy dd.internal.card tag from the tagset
 // dictionary, cardinality only comes from the type column.
 func (it *iteratorCommon) processTags() tagset.CompositeTags {
-	originTags := it.origin.getTagsWith(it.reader.TagCardinality())
-	return tagset.NewCompositeTags(originTags, it.reader.Tags())
+	originTags := it.origin.getTagsWith(it.reader.Cardinality())
+	return tagset.NewCompositeTags(originTags, it.reader.ClientTags())
 }
 
 type seriesIterator struct {
@@ -83,17 +72,15 @@ type seriesIterator struct {
 	buffer metrics.Serie
 }
 
-func newSeriesIterator(payload *pb.Payload, origin origin, hostname string, filterList metricname.Matcher) (*seriesIterator, error) {
-	it := &seriesIterator{
+func newSeriesIterator(reader *stream.Reader, origin origin, hostname string, filterList metricname.Matcher) *seriesIterator {
+	return &seriesIterator{
 		iteratorCommon: iteratorCommon{
-			reader:     reader.NewMetricDataReader(payload.MetricData),
+			reader:     reader,
 			origin:     origin,
 			hostname:   hostname,
 			filterList: filterList,
 		},
 	}
-
-	return it, it.reader.Initialize()
 }
 
 // MoveNext reads one entire metric record from the dogstatsd payload into the internal buffer.
@@ -141,21 +128,19 @@ func (it *seriesIterator) MoveNext() bool {
 				seenDevice = true
 			}
 		default:
-			b.Resources = append(b.Resources, *res)
+			b.Resources = append(b.Resources, metrics.Resource{Type: res.Type, Name: res.Name})
 		}
 	}
 
 	b.Points = b.Points[:0]
-	for it.reader.HaveMorePoints() {
-		it.err = it.reader.NextPoint()
-		if it.err != nil {
-			return false
-		}
-
+	for it.reader.NextPoint() {
 		b.Points = append(b.Points, metrics.Point{
 			Ts:    float64(it.reader.Timestamp()),
 			Value: it.reader.Value(),
 		})
+	}
+	if it.err = it.reader.Err(); it.err != nil {
+		return false
 	}
 
 	it.stats.metrics++

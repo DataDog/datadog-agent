@@ -176,6 +176,9 @@ type engine struct {
 	// only for ScoreState() introspection without a type assertion at read time.
 	scorer *anomalyScorer
 
+	// scopedScorer is the optional per-service scorer router (also in correlators).
+	scopedScorer *scopedAnomalyScorer
+
 	// scheduler decides when the engine should advance analysis.
 	scheduler schedulerPolicy
 
@@ -297,6 +300,8 @@ type engineConfig struct {
 	// scorer is the optional unified anomaly scorer. When non-nil, it is also
 	// appended to correlators so it participates in the normal correlator loop.
 	scorer *anomalyScorer
+	// scopedScorer is the optional per-service scorer router appended to correlators.
+	scopedScorer *scopedAnomalyScorer
 	// scheduler is the scheduling policy. If nil, defaults to currentBehaviorPolicy.
 	scheduler schedulerPolicy
 
@@ -336,6 +341,9 @@ func newEngine(cfg engineConfig) (*engine, error) {
 	if cfg.scorer != nil {
 		correlators = append(correlators, cfg.scorer)
 	}
+	if cfg.scopedScorer != nil {
+		correlators = append(correlators, cfg.scopedScorer)
+	}
 
 	e := &engine{
 		storage:           cfg.storage,
@@ -345,6 +353,7 @@ func newEngine(cfg engineConfig) (*engine, error) {
 		correlators:       correlators,
 		logKeyGenerator:   NewSliceKeyGenerator(),
 		scorer:            cfg.scorer,
+		scopedScorer:      cfg.scopedScorer,
 		scheduler:         sched,
 		metricFilter:      cfg.metricFilter,
 		normalizeCounters: usesMetricPipeline(cfg.detectors),
@@ -359,7 +368,7 @@ func newEngine(cfg engineConfig) (*engine, error) {
 		e.logCounts = newMaterializedLogCountBucketizer(cfg.logCountBuckets)
 	}
 	if cfg.baseline.Enabled {
-		e.baseline = newBaselineController(cfg.baseline, detectorNames(cfg.detectors))
+		e.baseline = newBaselineController(cfg.baseline, baselineDetectorNames(cfg.detectors))
 	}
 
 	// Cache log observers from detectors.
@@ -511,8 +520,19 @@ func (e *engine) IngestMetric(source string, m *metricObs) []advanceRequest {
 // detectors should advance. Returns advance requests that the caller should execute.
 func (e *engine) IngestLog(source string, l *logObs) []advanceRequest {
 	sourceTag := e.sourceTagForIngest(source)
+	var group TagGroupByKey
+	var groupReady bool
 	for _, extractor := range e.extractors {
-		out := extractor.ProcessLog(l)
+		var out observerdef.LogMetricsExtractorOutput
+		if grouped, ok := extractor.(groupedLogExtractor); ok {
+			if !groupReady {
+				group = resolveLogGroupFn(l)
+				groupReady = true
+			}
+			out = grouped.processLogWithGroup(l, group)
+		} else {
+			out = extractor.ProcessLog(l)
+		}
 		e.removeEvictedMetricSeries(extractor.Name(), out.EvictedMetricNames)
 		for _, m := range out.Metrics {
 			if !e.isMetricTypeAllowed(m.MetricType) {
@@ -872,7 +892,8 @@ func (e *engine) runDetectorsAndCorrelatorsSnapshot(upTo int64, detectors []dete
 		}
 
 		var result observerdef.DetectionResult
-		if _, pipeline := detector.(*MetricPipeline); pipeline {
+		pipeline, isPipeline := detector.(*MetricPipeline)
+		if isPipeline {
 			result = detector.Detect(storageForDetect, upTo, registration.filter)
 		} else {
 			start := time.Now()
@@ -887,8 +908,16 @@ func (e *engine) runDetectorsAndCorrelatorsSnapshot(upTo int64, detectors []dete
 		if e.trackDetectorOutputHistory && len(result.Anomalies) > 0 {
 			e.recordDetectorOutputs(detector.Name(), result.Anomalies)
 		}
-		if e.baseline != nil && detector.Ready() {
-			e.baseline.ready(detector.Name(), upTo)
+		if e.baseline != nil {
+			if isPipeline {
+				for _, route := range pipeline.registrations {
+					if route.detector.Ready() {
+						e.baseline.ready(route.detector.Name(), upTo)
+					}
+				}
+			} else if detector.Ready() {
+				e.baseline.ready(detector.Name(), upTo)
+			}
 		}
 
 		// Emit detect digest (captures raw result BEFORE dedup).
@@ -926,8 +955,12 @@ func (e *engine) runDetectorsAndCorrelatorsSnapshot(upTo int64, detectors []dete
 			// Baseline gate must precede acceptAnomaly: scan detectors re-emit
 			// the same anomaly (same {source ref,aggregate,detector,ts}) on consecutive advances,
 			// so acceptAnomaly would return false (duplicate) before we could mark it.
-			if e.baseline != nil && e.baseline.isAnalyzingAt(detector.Name(), upTo) {
-				e.baseline.mark(detector.Name(), e.anomalyStorageKey(anomaly))
+			baselineName := detector.Name()
+			if isPipeline {
+				baselineName = anomaly.DetectorName
+			}
+			if e.baseline != nil && e.baseline.isAnalyzingAt(baselineName, upTo) {
+				e.baseline.mark(baselineName, e.anomalyStorageKey(anomaly))
 				continue
 			}
 			if e.baseline != nil && e.baseline.config.MuteNoisyMetrics && len(e.baseline.mutedHashes) > 0 {
@@ -962,10 +995,12 @@ func (e *engine) runDetectorsAndCorrelatorsSnapshot(upTo int64, detectors []dete
 	// to avoid map writes + eviction scans on every live Advance.
 	//
 	// Two accumulation paths:
-	//  1. ActiveCorrelations() before Advance — captures currently-open episodes and
-	//     live cluster state (works for all correlators including the scorer's open episode).
+	//  1. ActiveCorrelations() before and after Advance — captures currently-open
+	//     episodes and live cluster state, including in-place updates (such as
+	//     replay pulling back an open episode's HistoricalFirstSeen).
 	//  2. EpisodeStarted/EpisodeEnded PendingEvents after Advance — captures scorer
-	//     episodes that closed during this tick (closedEpisodes no longer buffered in scorer).
+	//     episodes that opened or closed during this tick (closed episodes are no
+	//     longer buffered in the scorer).
 	var allCorrelatorEvents []observerdef.CorrelatorEvent
 	for _, correlator := range correlators {
 		if e.trackCorrelationHistory {
@@ -979,6 +1014,7 @@ func (e *engine) runDetectorsAndCorrelatorsSnapshot(upTo int64, detectors []dete
 					e.accumulateCorrelations([]observerdef.ActiveCorrelation{ce.Correlation})
 				}
 			}
+			e.accumulateCorrelations(correlator.ActiveCorrelations())
 		}
 		allCorrelatorEvents = append(allCorrelatorEvents, evts...)
 		e.emit(engineEvent{
@@ -1149,7 +1185,8 @@ func (e *engine) UniqueAnomalySourceCount() int {
 }
 
 // accumulateCorrelations merges active correlations into the engine's historical set.
-// Existing entries are updated if the new version has more anomalies or a later timestamp.
+// Existing entries are updated if the new version has more anomalies, a later timestamp,
+// or an earlier HistoricalFirstSeen from scorer replay.
 const maxAccumulatedCorrelations = 500
 
 func (e *engine) accumulateCorrelations(active []observerdef.ActiveCorrelation) {
@@ -1161,7 +1198,9 @@ func (e *engine) accumulateCorrelations(active []observerdef.ActiveCorrelation) 
 	}
 	for _, ac := range active {
 		existing, ok := e.accumulatedCorrelations[ac.Pattern]
-		if !ok || len(ac.Anomalies) > len(existing.Anomalies) || ac.LastUpdated > existing.LastUpdated {
+		earlierHistorical := ac.HistoricalFirstSeen > 0 &&
+			(existing.HistoricalFirstSeen == 0 || ac.HistoricalFirstSeen < existing.HistoricalFirstSeen)
+		if !ok || len(ac.Anomalies) > len(existing.Anomalies) || ac.LastUpdated > existing.LastUpdated || earlierHistorical {
 			e.accumulatedCorrelations[ac.Pattern] = ac
 		}
 	}
@@ -1370,7 +1409,7 @@ func (e *engine) Reset() {
 	e.resetPipelineKinds()
 
 	if e.baseline != nil {
-		e.baseline = newBaselineController(e.baseline.config, detectorNames(e.detectors))
+		e.baseline = newBaselineController(e.baseline.config, baselineDetectorNames(e.detectors))
 	}
 }
 
@@ -1460,7 +1499,7 @@ func (e *engine) resetAnalysisState() error {
 	// log ingestion and is needed by enrichAnomaly during replay.
 
 	if e.baseline != nil {
-		e.baseline = newBaselineController(e.baseline.config, detectorNames(e.detectors))
+		e.baseline = newBaselineController(e.baseline.config, baselineDetectorNames(e.detectors))
 	}
 	e.resetPipelineKinds()
 
@@ -1496,6 +1535,7 @@ func (e *engine) ResetForReplay(detectors []detectorRegistration, correlators []
 	e.SetCorrelators(allCorrelators)
 	e.mu.Lock()
 	e.scorer = scorer
+	e.scopedScorer = nil
 	e.mu.Unlock()
 	if err := e.SetExtractors(extractors); err != nil {
 		return err
@@ -1516,7 +1556,7 @@ func (e *engine) ResetForReplay(detectors []detectorRegistration, correlators []
 		return err
 	}
 	if baselineCfg.Enabled {
-		e.baseline = newBaselineController(baselineCfg, detectorNames(detectors))
+		e.baseline = newBaselineController(baselineCfg, baselineDetectorNames(detectors))
 	} else {
 		e.baseline = nil
 	}
@@ -1735,4 +1775,21 @@ func (e *engine) publishMetricKindTelemetry(t *observerTelemetry) {
 			registration.timing.publish(t, registration.detector.Name(), observerdef.UNSET.String())
 		}
 	}
+}
+
+// publishScopedScorerTelemetry pulls low-cardinality scoped scorer metrics on the dispatch loop.
+func (e *engine) publishScopedScorerTelemetry(t *observerTelemetry) {
+	if t == nil {
+		return
+	}
+	e.mu.RLock()
+	scopedScorer := e.scopedScorer
+	e.mu.RUnlock()
+	if scopedScorer == nil {
+		return
+	}
+	t.setScopedScorerActiveScopes(scopedScorer.ActiveScopeCount())
+	scoped, unscoped := scopedScorer.drainAnomalyCounts()
+	t.recordScopedScorerAnomalies("scoped", scoped)
+	t.recordScopedScorerAnomalies("unscoped", unscoped)
 }

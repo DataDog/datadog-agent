@@ -90,17 +90,6 @@ agent_suse-arm64-a7:
     DD_PROJECT: agent
     STATIC_QUALITY_GATE_NAME: "static_quality_gate_agent_suse_arm64"
 
-installer_rpm-amd64:
-  extends: [.package_rpm_common, .package_rpm_x86]
-  needs: ["installer-amd64"]
-  variables:
-    DD_PROJECT: installer
-    # There are currently no files to check for in the installer so we
-    # explicitly disable the check
-    PACKAGE_REQUIRED_FILES_LIST: ""
-    # TODO(agent-devx): Re-enable VPA by removing this when it will be possible to configure memory lower bound to avoid OOMs
-    DD_DISABLE_VPA: true
-
 agent_rpm-x64-a7-fips:
   extends: [.package_rpm_common, .package_rpm_x86]
   tags: ["arch:amd64", "specific:true"]
@@ -184,33 +173,6 @@ ddot_suse_rpm-arm64:
   variables:
     DD_PROJECT: ddot
     PACKAGE_REQUIRED_FILES_LIST: "test/required_files/ddot.txt"
-    # TODO(agent-devx): Re-enable VPA by removing this when it will be possible to configure memory lower bound to avoid OOMs
-    DD_DISABLE_VPA: true
-
-installer_rpm-arm64:
-  extends: [.package_rpm_common, .package_rpm_arm64]
-  needs: ["installer-arm64"]
-  variables:
-    DD_PROJECT: installer
-    PACKAGE_REQUIRED_FILES_LIST: ""
-    # TODO(agent-devx): Re-enable VPA by removing this when it will be possible to configure memory lower bound to avoid OOMs
-    DD_DISABLE_VPA: true
-
-installer_suse_rpm-amd64:
-  extends: [.package_suse_rpm_common, .package_rpm_x86]
-  needs: ["installer-amd64"]
-  variables:
-    DD_PROJECT: installer
-    PACKAGE_REQUIRED_FILES_LIST: ""
-    # TODO(agent-devx): Re-enable VPA by removing this when it will be possible to configure memory lower bound to avoid OOMs
-    DD_DISABLE_VPA: true
-
-installer_suse_rpm-arm64:
-  extends: [.package_suse_rpm_common, .package_rpm_arm64]
-  needs: ["installer-arm64"]
-  variables:
-    DD_PROJECT: installer
-    PACKAGE_REQUIRED_FILES_LIST: ""
     # TODO(agent-devx): Re-enable VPA by removing this when it will be possible to configure memory lower bound to avoid OOMs
     DD_DISABLE_VPA: true
 

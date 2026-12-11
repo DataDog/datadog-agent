@@ -11,6 +11,7 @@ import (
 	"context"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -1510,10 +1511,22 @@ func TestListECSTasks(t *testing.T) {
 }
 
 func TestResetProcesses(t *testing.T) {
+	process := func(id string, nsPid int32) *wmdef.Process {
+		return &wmdef.Process{
+			EntityID: wmdef.EntityID{
+				Kind: wmdef.KindProcess,
+				ID:   id,
+			},
+			NsPid: nsPid,
+		}
+	}
+
 	tests := []struct {
 		name         string
 		preEvents    []wmdef.CollectorEvent
 		newProcesses []*wmdef.Process
+		// events received by a subscriber after its initial snapshot
+		expectedEvents []wmdef.Event
 	}{
 		{
 			name:      "initially empty",
@@ -1525,6 +1538,9 @@ func TestResetProcesses(t *testing.T) {
 						ID:   "123",
 					},
 				},
+			},
+			expectedEvents: []wmdef.Event{
+				{Type: wmdef.EventTypeSet, Entity: process("123", 0), IsComplete: true},
 			},
 		},
 		{
@@ -1548,6 +1564,10 @@ func TestResetProcesses(t *testing.T) {
 						ID:   "345",
 					},
 				},
+			},
+			expectedEvents: []wmdef.Event{
+				{Type: wmdef.EventTypeUnset, Entity: process("123", 0), IsComplete: true},
+				{Type: wmdef.EventTypeSet, Entity: process("345", 0), IsComplete: true},
 			},
 		},
 		{
@@ -1579,6 +1599,24 @@ func TestResetProcesses(t *testing.T) {
 					},
 				},
 			},
+			expectedEvents: []wmdef.Event{
+				{Type: wmdef.EventTypeSet, Entity: process("123", 345), IsComplete: true},
+				{Type: wmdef.EventTypeSet, Entity: process("12", 0), IsComplete: true},
+			},
+		},
+		{
+			// A resync decodes new entities, so unchanged processes are equal
+			// but not the same pointers as the stored ones.
+			name: "old process unchanged",
+			preEvents: []wmdef.CollectorEvent{
+				{
+					Type:   wmdef.EventTypeSet,
+					Source: wmdef.SourceRemoteProcessCollector,
+					Entity: process("123", 345),
+				},
+			},
+			newProcesses:   []*wmdef.Process{process("123", 345)},
+			expectedEvents: nil,
 		},
 	}
 	for _, test := range tests {
@@ -1587,15 +1625,14 @@ func TestResetProcesses(t *testing.T) {
 			s.handleEvents(test.preEvents)
 
 			ch := s.Subscribe(dummySubscriber, wmdef.NormalPriority, nil)
+			(<-ch).Acknowledge() // Skip the initial snapshot
 			doneCh := make(chan struct{})
 
+			var actualEvents []wmdef.Event
 			go func() {
 				for bundle := range ch {
 					bundle.Acknowledge()
-
-					// nil the bundle's Ch so we can deep-equal just the events
-					// later
-					bundle.Ch = nil
+					actualEvents = append(actualEvents, bundle.Events...)
 				}
 
 				close(doneCh)
@@ -1615,8 +1652,41 @@ func TestResetProcesses(t *testing.T) {
 
 			<-doneCh
 
+			assert.Equal(t, test.expectedEvents, actualEvents)
 			processes := s.ListProcesses()
 			assert.ElementsMatch(t, processes, test.newProcesses)
+		})
+	}
+}
+
+func TestResetWithFullEventQueue(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		reset func(*workloadmeta, []wmdef.Entity, wmdef.Source)
+	}{
+		{name: "Reset", reset: (*workloadmeta).Reset},
+		{name: "ResetProcesses", reset: (*workloadmeta).ResetProcesses},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newWorkloadmetaObject(t)
+			synctest.Test(t, func(t *testing.T) {
+				s.eventCh = make(chan []wmdef.CollectorEvent, 1)
+				s.handleEvents([]wmdef.CollectorEvent{{Type: wmdef.EventTypeSet, Source: fooSource, Entity: &wmdef.Process{EntityID: wmdef.EntityID{Kind: wmdef.KindProcess, ID: "123"}}}})
+				s.eventCh <- nil // Fill the queue so the reset blocks in Notify
+
+				go tc.reset(s, nil, fooSource)
+				synctest.Wait()
+
+				// handleEvents needs the write lock to drain the queue.
+				if !s.storeMut.TryLock() {
+					<-s.eventCh // Free the blocked reset before failing the test
+					t.Fatal("reset holds the store lock while waiting for the event queue to drain")
+				}
+				s.storeMut.Unlock()
+				s.handleEvents(<-s.eventCh)
+				s.handleEvents(<-s.eventCh)
+				assert.Empty(t, s.ListProcesses())
+			})
 		})
 	}
 }

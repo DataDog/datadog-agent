@@ -47,10 +47,12 @@ The `strings.SplitN(reg, ",", 2)[0]` is not decoration: the parameter may hold a
 Real examples to copy from:
 
 - `test/new-e2e/tests/containers/docker_test.go` — DockerHub, from a test
-- `test/new-e2e/tests/agent-platform/tests/install_script_test.go` — `ecr-public`
+- `test/new-e2e/tests/agent-platform/tests/install_script_test.go` — `ecr-public` with local fallback
 - `test/e2e-framework/components/datadog/apps/etcd/k8s.go` — `quay`, from a Pulumi component
-- `test/new-e2e/tests/ndm/snmp/compose/snmpCompose.yaml` — a compose file with a rewritten `image:`
+- `test/new-e2e/tests/agent-health/fixtures/docker-compose.busybox.yaml` — a compose file with a parameterized `${DD_REGISTRY:-docker.io}` `image:`
 - `test/new-e2e/tests/installer/host/host.go` — the mirrored-with-upstream-fallback pair, for when you need both forms
+
+When a new test keeps a local-only `public.ecr.aws` fallback (for runs where `ImagePullRegistry` is unset), annotate that line with `// ast-grep-ignore: no-e2e-unproxied-registry-go -- local fallback when ImagePullRegistry is unset` so `dda inv linter.ast-grep` recognizes the deliberate exception.
 ///
 
 ### The Agent's own image

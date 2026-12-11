@@ -52,8 +52,17 @@ exports_files(glob(
 
 exports_files([
     "go.mod",
+    "LICENSE",
     "LICENSE-3rdparty.csv",
 ])
+
+exports_files(
+    [
+        ".github/CODEOWNERS",
+        "flakes.yaml",
+    ],
+    visibility = ["//bazel/kmt:__subpackages__"],
+)
 
 # Puts datadog-agent.map among the inputs of the Go link action, for binaries
 # passing "-Wl,--version-script=datadog-agent.map" through -extldflags.
@@ -307,12 +316,26 @@ config_setting(
     },
 )
 
-# bazel run //:write_all regenerates all protobuf-generated Go files in the repo.
+# `bazel run //:write_all` regenerates the mockgen, msgp, protobuf, and stringer outputs in the repo.
 write_source_files(
     name = "write_all",
     additional_update_targets = [
         "//comp/forwarder/defaultforwarder/internal/retry:write_pb_go",
         "//pkg/discovery/tracermetadata/model:tracer_metadata_gen",
+        "//pkg/dyninst/actuator:processstate_string",
+        "//pkg/dyninst/actuator:programstate_string",
+        "//pkg/dyninst/compiler:opcode_string",
+        "//pkg/dyninst/ir:cmp_kind_string",
+        "//pkg/dyninst/ir:cmp_op_string",
+        "//pkg/dyninst/ir:event_kind_string",
+        "//pkg/dyninst/ir:issuekind_string",
+        "//pkg/dyninst/ir:metric_kind_string",
+        "//pkg/dyninst/ir:probe_kind_string",
+        "//pkg/dyninst/rcjson:type_string",
+        "//pkg/gpu/probe/cuda:cubin_string",
+        "//pkg/gpu/probe/cuda:fatbin_string",
+        "//pkg/gpu/probe/ebpf:kprobe_types_string_linux",
+        "//pkg/network:event_common_string",
         "//pkg/proto/msgpgo:key_gen",
         "//pkg/proto/pbgo/core:remoteconfig_gen",
         "//pkg/proto/pbgo/core:write_pb_go",
@@ -336,6 +359,9 @@ write_source_files(
         "//pkg/proto/pbgo/trace:tracer_payload_gen",
         "//pkg/proto/pbgo/trace:write_pb_go",
         "//pkg/rshell/privilegedhelper:write_pb_go",
+        "//pkg/security/config:enum_string",
         "//pkg/security/proto/api:write_pb_go",
+        "//pkg/security/secl/model:model_string",
+        "//pkg/security/secl/model:syscall_table",
     ],
 )

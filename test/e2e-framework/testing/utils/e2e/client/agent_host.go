@@ -38,6 +38,9 @@ func newAgentHostExecutor(osFamily os.Family, host *Host, params *agentclientpar
 		// /usr/local/bin, where the .dmg links the binary. sudo is required for the same reason
 		// as on Linux: auth_token is only readable by root.
 		baseCommand = "sudo /usr/local/bin/datadog-agent"
+	case os.AIXFamily:
+		// /usr/bin/datadog-agent is on the default PATH and sessions run as root
+		baseCommand = "datadog-agent"
 	default:
 		panic(fmt.Sprintf("unsupported OS family: %v", osFamily))
 	}
@@ -62,6 +65,10 @@ func (ae agentHostExecutor) restart() error {
 	switch ae.host.osFamily {
 	case os.WindowsFamily:
 		cmd = "Restart-Service -Name datadogagent"
+	case os.AIXFamily:
+		// SRC: stopsrc is asynchronous, wait for the subsystem to be down
+		// before starting it again, or startsrc refuses with "already active"
+		cmd = "stopsrc -s datadog-agent; i=0; while lssrc -s datadog-agent 2>/dev/null | tail -1 | grep -qE 'active|stopping'; do sleep 1; i=`expr $i + 1`; [ $i -gt 30 ] && break; done; startsrc -s datadog-agent"
 	default:
 		cmd = "sudo systemctl restart datadog-agent"
 	}

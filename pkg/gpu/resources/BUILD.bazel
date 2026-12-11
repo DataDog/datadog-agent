@@ -4,6 +4,7 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "resources",
     srcs = [
+        "device_provider.go",
         "peering.go",
         "publisher.go",
         "snapshot.go",
@@ -14,6 +15,7 @@ go_library(
     deps = [
         "//comp/forwarder/eventplatform/def",
         "//pkg/proto/pbgo/genresources",
+        "//pkg/util/hostname",
         "@org_golang_google_protobuf//proto",
         "@org_golang_google_protobuf//types/known/timestamppb",
     ] + select({
@@ -39,6 +41,7 @@ dd_agent_go_test(
     name = "resources_test",
     srcs = [
         "contract_test.go",
+        "device_provider_test.go",
         "hardware_test.go",
         "peering_test.go",
         "publisher_test.go",
@@ -60,6 +63,7 @@ dd_agent_go_test(
             "//comp/core/tagger/taglist",
             "//comp/core/workloadmeta/def",
             "//pkg/gpu/safenvml",
+            "//pkg/gpu/safenvml/testutil",
             "//pkg/gpu/testutil",
             "//pkg/util/gpu",
             "@com_github_nvidia_go_nvml//pkg/nvml",
@@ -69,6 +73,7 @@ dd_agent_go_test(
             "//comp/core/tagger/taglist",
             "//comp/core/workloadmeta/def",
             "//pkg/gpu/safenvml",
+            "//pkg/gpu/safenvml/testutil",
             "//pkg/gpu/testutil",
             "//pkg/util/gpu",
             "@com_github_nvidia_go_nvml//pkg/nvml",

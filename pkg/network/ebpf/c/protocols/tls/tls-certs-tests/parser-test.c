@@ -1,6 +1,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <errno.h>
+#include <unistd.h>
 
 
 #define TEST_BUILD_NO_EBPF
@@ -77,6 +78,18 @@ bool matches_utc(char *test_name, char *kind, char *expected, char *actual) {
     return matches;
 }
 
+bool matches_oid(char *test_name, char *kind, cert_oid_t expected, cert_oid_t actual) {
+    if (memcmp_len((char *)expected.data, expected.len, (char *)actual.data, actual.len)) {
+        return true;
+    }
+    printf("[%s] mismatched %s oid.\n", test_name, kind);
+    printf("expected: ");
+    hexdump((char *)expected.data, expected.len);
+    printf("  actual: ");
+    hexdump((char *)actual.data, actual.len);
+    return false;
+}
+
 bool check_memcmp_len(char *test_name, cert_t expected, cert_t actual) {
     bool passed = true;
 
@@ -88,17 +101,17 @@ bool check_memcmp_len(char *test_name, cert_t expected, cert_t actual) {
         printf("  actual: %d\n", actual.is_ca);
     }
 
-    if (!memcmp_len(expected.serial.data, expected.serial.len, actual.serial.data, actual.serial.len)) {
+    if (!memcmp_len((char *)expected.serial.data, expected.serial.len, (char *)actual.serial.data, actual.serial.len)) {
         passed = false;
 
         printf("[%s] mismatched serial.\n", test_name);
         printf("expected: ");
-        hexdump(expected.serial.data, expected.serial.len);
+        hexdump((char *)expected.serial.data, expected.serial.len);
         printf("  actual: ");
-        hexdump(actual.serial.data, actual.serial.len);
+        hexdump((char *)actual.serial.data, actual.serial.len);
     }
 
-    if (!memcmp_len(expected.domain.data, expected.domain.len, actual.domain.data, actual.domain.len)) {
+    if (!memcmp_len((char *)expected.domain.data, expected.domain.len, (char *)actual.domain.data, actual.domain.len)) {
         passed = false;
 
         printf("[%s] mismatched domain.\n", test_name);
@@ -106,11 +119,25 @@ bool check_memcmp_len(char *test_name, cert_t expected, cert_t actual) {
         printf("  actual: '%.*s'\n", actual.domain.len, actual.domain.data);
     }
 
-    if (!matches_utc(test_name, "not_before", expected.validity.not_before, actual.validity.not_before)) {
+    if (!matches_utc(test_name, "not_before", (char *)expected.validity.not_before, (char *)actual.validity.not_before)) {
         passed = false;
     }
-    if (!matches_utc(test_name, "not_after", expected.validity.not_after, actual.validity.not_after)) {
+    if (!matches_utc(test_name, "not_after", (char *)expected.validity.not_after, (char *)actual.validity.not_after)) {
         passed = false;
+    }
+
+    if (!matches_oid(test_name, "key_algorithm", expected.algs.key_algorithm, actual.algs.key_algorithm)) {
+        passed = false;
+    }
+    if (!matches_oid(test_name, "key_params", expected.algs.key_params, actual.algs.key_params)) {
+        passed = false;
+    }
+    if (!matches_oid(test_name, "signature_algorithm", expected.algs.signature_algorithm, actual.algs.signature_algorithm)) {
+        passed = false;
+    }
+    if (expected.algs.key_bits != actual.algs.key_bits) {
+        passed = false;
+        printf("[%s] mismatched key_bits. expected: %u actual: %u\n", test_name, expected.algs.key_bits, actual.algs.key_bits);
     }
 
     if (!passed) {
@@ -120,67 +147,135 @@ bool check_memcmp_len(char *test_name, cert_t expected, cert_t actual) {
     return passed;
 }
 
-bool test_datadoghq() {
-    char *buffer;
-    long size = read_file("datadoghq.der", &buffer);
+#define OID(...) ((cert_oid_t){ .len = sizeof((__u8[]){ __VA_ARGS__ }), .data = { __VA_ARGS__ } })
+#define NO_OID ((cert_oid_t){0})
 
-    data_t data = { buffer, buffer + size };
+// 1.2.840.113549.1.1.1
+#define OID_RSA_ENCRYPTION OID(0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01)
+// 1.2.840.113549.1.1.11
+#define OID_SHA256_RSA OID(0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x0B)
+// 1.2.840.113549.1.1.12
+#define OID_SHA384_RSA OID(0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x0C)
+// 1.2.840.10045.2.1
+#define OID_EC_PUBLIC_KEY OID(0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01)
+// 1.2.840.10045.3.1.7
+#define OID_P256 OID(0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07)
+// 1.3.132.0.34
+#define OID_P384 OID(0x2B, 0x81, 0x04, 0x00, 0x22)
+// 1.2.840.10045.4.3.2
+#define OID_ECDSA_SHA256 OID(0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02)
+// 1.2.840.10045.4.3.3
+#define OID_ECDSA_SHA384 OID(0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x03)
+// 1.3.101.112
+#define OID_ED25519 OID(0x2B, 0x65, 0x70)
+// 2.16.840.1.101.3.4.3.18
+#define OID_ML_DSA_65 OID(0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12)
+
+bool run_test(char *test_name, char *path, cert_t expected) {
+    char *buffer;
+    long size = read_file(path, &buffer);
+
+    data_t data = { (__u8 *)buffer, (__u8 *)buffer + size };
     cert_t actual = {0};
     bool failed = parse_cert(data, &actual);
+    free(buffer);
     if (failed) {
-        printf("datadoghq parse_cert failed\n");
+        printf("[%s] parse_cert failed\n", test_name);
         return false;
     }
-    free(buffer);
 
-    cert_t dd_cert = {0};
-    char expected_serial[] = {0x07, 0x7C, 0x68, 0xDF, 0xBA, 0x21, 0x15, 0x28, 0xFA, 0xB6, 0x4E, 0x47, 0xC5, 0x1C, 0x7E, 0xB7};
-    dd_cert.serial.len = sizeof(expected_serial);
-    memcpy(dd_cert.serial.data, expected_serial, sizeof(expected_serial));
-    strncpy(dd_cert.validity.not_before, "250702000000", UTC_ZONELESS_LEN);
-    strncpy(dd_cert.validity.not_after, "260702235959", UTC_ZONELESS_LEN);
-
-    const char *domain = "*.datadoghq.com";
-    dd_cert.domain.len = strlen(domain);
-    strcpy(dd_cert.domain.data, domain);
-
-
-    return check_memcmp_len("datadoghq", dd_cert, actual);
+    return check_memcmp_len(test_name, expected, actual);
 }
 
+void set_serial(cert_t *cert, __u8 *serial, size_t len) {
+    cert->serial.len = len;
+    memcpy(cert->serial.data, serial, len);
+}
+
+void set_domain(cert_t *cert, const char *domain) {
+    cert->domain.len = strlen(domain);
+    memcpy(cert->domain.data, domain, cert->domain.len);
+}
+
+void set_validity(cert_t *cert, const char *not_before, const char *not_after) {
+    memcpy(cert->validity.not_before, not_before, UTC_ZONELESS_LEN);
+    memcpy(cert->validity.not_after, not_after, UTC_ZONELESS_LEN);
+}
+
+bool test_datadoghq() {
+    cert_t expected = {0};
+    __u8 serial[] = {0x07, 0x7C, 0x68, 0xDF, 0xBA, 0x21, 0x15, 0x28, 0xFA, 0xB6, 0x4E, 0x47, 0xC5, 0x1C, 0x7E, 0xB7};
+    set_serial(&expected, serial, sizeof(serial));
+    set_validity(&expected, "250702000000", "260702235959");
+    set_domain(&expected, "*.datadoghq.com");
+    expected.algs.key_algorithm = OID_RSA_ENCRYPTION;
+    expected.algs.signature_algorithm = OID_SHA256_RSA;
+    expected.algs.key_bits = 2048;
+
+    return run_test("datadoghq", "datadoghq.der", expected);
+}
 
 bool test_digicert_ca() {
-    char *buffer;
-    long size = read_file("digicert_ca.der", &buffer);
+    cert_t expected = {0};
+    expected.is_ca = true;
+    __u8 serial[] = {0x0C, 0xF5, 0xBD, 0x06, 0x2B, 0x56, 0x02, 0xF4, 0x7A, 0xB8, 0x50, 0x2C, 0x23, 0xCC, 0xF0, 0x66};
+    set_serial(&expected, serial, sizeof(serial));
+    set_validity(&expected, "210330000000", "310329235959");
+    expected.algs.key_algorithm = OID_RSA_ENCRYPTION;
+    expected.algs.signature_algorithm = OID_SHA256_RSA;
+    expected.algs.key_bits = 2048;
 
-    data_t data = { buffer, buffer + size };
-    cert_t actual = {0};
-    bool failed = parse_cert(data, &actual);
-    if (failed) {
-        printf("datadoghq parse_cert failed\n");
-        return false;
-    }
-    free(buffer);
+    return run_test("digicert_ca", "digicert_ca.der", expected);
+}
 
-    cert_t dd_cert = {0};
-    dd_cert.is_ca = true;
-    char expected_serial[] = {0x0C, 0xF5, 0xBD, 0x06, 0x2B, 0x56, 0x02, 0xF4, 0x7A, 0xB8, 0x50, 0x2C, 0x23, 0xCC, 0xF0, 0x66};
-    dd_cert.serial.len = sizeof(expected_serial);
-    memcpy(dd_cert.serial.data, expected_serial, sizeof(expected_serial));
-    strncpy(dd_cert.validity.not_before, "210330000000", UTC_ZONELESS_LEN);
-    strncpy(dd_cert.validity.not_after, "310329235959", UTC_ZONELESS_LEN);
+/*
+ * The fixtures below are self-signed leaf certs generated with openssl 3.5:
+ *   openssl req -x509 -new -newkey <alg> -nodes -subj "/CN=<name>.example" \
+ *     -addext "subjectAltName=DNS:<name>.example" -addext "keyUsage=critical,digitalSignature" \
+ *     -addext "basicConstraints=critical,CA:FALSE" -set_serial <serial> \
+ *     -not_before 20260101000000Z -not_after 20270101000000Z -outform DER -out <name>.der
+ */
+bool test_generated(char *name, __u8 serial_lo, cert_oid_t key_alg, cert_oid_t key_params, cert_oid_t sig_alg, __u16 key_bits) {
+    cert_t expected = {0};
+    __u8 serial[] = {0x10, serial_lo};
+    set_serial(&expected, serial, sizeof(serial));
+    set_validity(&expected, "260101000000", "270101000000");
 
-    return check_memcmp_len("digicert_ca", dd_cert, actual);
+    char domain[DOMAIN_LEN];
+    snprintf(domain, sizeof(domain), "%s.example", name);
+    set_domain(&expected, domain);
+
+    expected.algs.key_algorithm = key_alg;
+    expected.algs.key_params = key_params;
+    expected.algs.signature_algorithm = sig_alg;
+    expected.algs.key_bits = key_bits;
+
+    char path[64];
+    snprintf(path, sizeof(path), "%s.der", name);
+    return run_test(name, path, expected);
 }
 
 int main(int argc, char **argv) {
+    // under bazel, the fixtures directory is passed as an argument
+    if (argc > 1 && chdir(argv[1])) {
+        bail("failed to chdir to '%s': %d", argv[1], errno);
+    }
+
     int fails = 0;
-    if (!test_datadoghq()) {
-        fails++;
-    }
-    if (!test_digicert_ca()) {
-        fails++;
-    }
+    fails += !test_datadoghq();
+    fails += !test_digicert_ca();
+    // -newkey rsa:2048 -sha256
+    fails += !test_generated("rsa2048", 0x01, OID_RSA_ENCRYPTION, NO_OID, OID_SHA256_RSA, 2048);
+    // -newkey rsa:3072 -sha384
+    fails += !test_generated("rsa3072", 0x02, OID_RSA_ENCRYPTION, NO_OID, OID_SHA384_RSA, 3072);
+    // -newkey ec -pkeyopt ec_paramgen_curve:P-256 -sha256
+    fails += !test_generated("p256", 0x03, OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0);
+    // -newkey ec -pkeyopt ec_paramgen_curve:P-384 -sha384
+    fails += !test_generated("p384", 0x04, OID_EC_PUBLIC_KEY, OID_P384, OID_ECDSA_SHA384, 0);
+    // -newkey ed25519
+    fails += !test_generated("ed25519", 0x05, OID_ED25519, NO_OID, OID_ED25519, 0);
+    // -newkey ml-dsa-65
+    fails += !test_generated("mldsa65", 0x06, OID_ML_DSA_65, NO_OID, OID_ML_DSA_65, 0);
 
     if (fails > 0) {
         printf("%d tests failed\n", fails);

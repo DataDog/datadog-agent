@@ -17,7 +17,6 @@ import (
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/kubernetesagentparams"
-	scenariokindvm "github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/kindvm"
 	awskindvm "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/kubernetes/kindvm"
 )
 
@@ -34,17 +33,13 @@ func (suite *k8sSuite) TestZzzClusterAgentAPIKeyRefresh() {
 	// apply secret containing the old API key which is used by the agent
 	suite.applySecret(namespace, secretName, map[string][]byte{"apikey": []byte(apiKeyOld)})
 
-	// install the agent with old API key
+	// install the agent with old API key, keeping the suite's workloads so that only the agent is redeployed
 	suite.UpdateEnv(
 		awskindvm.Provisioner(
-			awskindvm.WithRunOptions(
-				// TODO: Mirror Kubernetes component and workload images internally.
-				scenariokindvm.WithInternetAccess(),
-				scenariokindvm.WithAgentOptions(
-					kubernetesagentparams.WithNamespace(namespace),
-					kubernetesagentparams.WithHelmValues(fmt.Sprintf(agentAPIKeyRefreshValuesFmt, suite.Env().FakeIntake.URL)),
-				),
-			),
+			awskindvm.WithRunOptions(kindSuiteRunOptions(
+				kubernetesagentparams.WithNamespace(namespace),
+				kubernetesagentparams.WithHelmValues(fmt.Sprintf(agentAPIKeyRefreshValuesFmt, suite.Env().FakeIntake.URL)),
+			)...),
 		),
 	)
 

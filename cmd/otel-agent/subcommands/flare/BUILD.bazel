@@ -19,6 +19,7 @@ go_library(
         "//comp/core/delegatedauth/fx-noop",
         "//comp/core/flare",
         "//comp/core/flare/helpers",
+        "//comp/core/hostname/hostnameimpl",
         "//comp/core/ipc/def",
         "//comp/core/ipc/fx",
         "//comp/core/ipc/httphelpers",

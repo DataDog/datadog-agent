@@ -26,6 +26,9 @@ const (
 	String
 	// Pattern is a glob pattern: `~"/etc/*"`.
 	Pattern
+	// Glob is a glob pattern of a path, a `*` not matching a `/`: `~"/etc/*"`
+	// compared with a path field.
+	Glob
 	// Regexp is a regular expression: `r"/etc/.*"`.
 	Regexp
 	// IP is an IP: `127.0.0.1`.
@@ -46,6 +49,8 @@ func (k Kind) String() string {
 		return "string"
 	case Pattern:
 		return "pattern"
+	case Glob:
+		return "glob"
 	case Regexp:
 		return "regexp"
 	case IP:
@@ -65,7 +70,7 @@ const (
 	BoolFamily Family = iota + 1
 	// IntFamily is the family of Int and Duration.
 	IntFamily
-	// StringFamily is the family of String, Pattern and Regexp.
+	// StringFamily is the family of String, Pattern, Glob and Regexp.
 	StringFamily
 	// IPFamily is the family of IP and CIDR.
 	IPFamily
@@ -78,7 +83,7 @@ func (k Kind) Family() Family {
 		return BoolFamily
 	case Int, Duration:
 		return IntFamily
-	case String, Pattern, Regexp:
+	case String, Pattern, Glob, Regexp:
 		return StringFamily
 	case IP, CIDR:
 		return IPFamily
@@ -107,6 +112,7 @@ type (
 	durationVal int
 	stringVal   string
 	patternVal  string
+	globVal     string
 	regexpVal   string
 	ipVal       string
 	cidrVal     string
@@ -126,6 +132,9 @@ func MakeString(value string) Value { return stringVal(value) }
 
 // MakePattern returns the Pattern value of a glob pattern, unquoted.
 func MakePattern(value string) Value { return patternVal(value) }
+
+// MakeGlob returns the Glob value of a glob pattern of a path, unquoted.
+func MakeGlob(value string) Value { return globVal(value) }
 
 // MakeRegexp returns the Regexp value of a regular expression, unquoted.
 func MakeRegexp(value string) Value { return regexpVal(value) }
@@ -156,7 +165,7 @@ func IntVal(v Value) int {
 	panic(fmt.Sprintf("IntVal of a %s value", v.Kind()))
 }
 
-// StringVal returns the string of a String, Pattern or Regexp value, unquoted,
+// StringVal returns the string of a String, Pattern, Glob or Regexp value, unquoted,
 // the textual representation of an IP or CIDR value. It panics for any other
 // kind.
 func StringVal(v Value) string {
@@ -164,6 +173,8 @@ func StringVal(v Value) string {
 	case stringVal:
 		return string(v)
 	case patternVal:
+		return string(v)
+	case globVal:
 		return string(v)
 	case regexpVal:
 		return string(v)
@@ -180,6 +191,7 @@ func (intVal) Kind() Kind      { return Int }
 func (durationVal) Kind() Kind { return Duration }
 func (stringVal) Kind() Kind   { return String }
 func (patternVal) Kind() Kind  { return Pattern }
+func (globVal) Kind() Kind     { return Glob }
 func (regexpVal) Kind() Kind   { return Regexp }
 func (ipVal) Kind() Kind       { return IP }
 func (cidrVal) Kind() Kind     { return CIDR }
@@ -189,6 +201,7 @@ func (v intVal) String() string      { return strconv.Itoa(int(v)) }
 func (v durationVal) String() string { return strconv.Itoa(int(v)) + "ns" }
 func (v stringVal) String() string   { return strconv.Quote(string(v)) }
 func (v patternVal) String() string  { return "~" + strconv.Quote(string(v)) }
+func (v globVal) String() string     { return "~" + strconv.Quote(string(v)) }
 func (v regexpVal) String() string   { return "r" + strconv.Quote(string(v)) }
 func (v ipVal) String() string       { return string(v) }
 func (v cidrVal) String() string     { return string(v) }
@@ -198,6 +211,7 @@ func (intVal) value()      {}
 func (durationVal) value() {}
 func (stringVal) value()   {}
 func (patternVal) value()  {}
+func (globVal) value()     {}
 func (regexpVal) value()   {}
 func (ipVal) value()       {}
 func (cidrVal) value()     {}

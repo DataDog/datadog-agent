@@ -27,6 +27,7 @@ import (
 	secretsmock "github.com/DataDog/datadog-agent/comp/core/secrets/mock"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
 	telemetrymock "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
+	workloadfilter "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
 	workloadfilterfxmock "github.com/DataDog/datadog-agent/comp/core/workloadfilter/fx-mock"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
@@ -94,6 +95,9 @@ func (s *preparationTestScheduler) Schedule(configs []integration.Config) {
 }
 func (*preparationTestScheduler) Unschedule([]integration.Config) {}
 func (*preparationTestScheduler) Stop()                           {}
+func (*preparationTestScheduler) ExclusionScopes() []workloadfilter.Scope {
+	return nil
+}
 
 func TestLoadAndRunDefaultAndManualProviders(t *testing.T) {
 	for _, preload := range []bool{false, true} {

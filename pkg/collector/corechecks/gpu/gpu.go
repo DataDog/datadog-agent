@@ -73,7 +73,6 @@ var _ check.IssueAwareCheck = (*Check)(nil)
 type Check struct {
 	core.CheckBase
 	resourcePublisher   *gpuresources.Publisher
-	peeringScanner      *gpuresources.PeeringScanner
 	readiness           *Readiness
 	collectors          []nvidia.Collector               // collectors for NVML metrics
 	collectorBuilder    *nvidia.CollectorBuilder         // collectorBuilder builds the collectors and retries the ones that failed to be created
@@ -122,6 +121,7 @@ type checkTelemetryMetrics struct {
 	missingContainerGpuMapping telemetry.Counter
 	containerMappingFailurePct telemetry.Gauge
 	deviceCount                telemetry.Gauge // emitted as a telemetry metric too in order to send it through COAT
+	gdsReadErrors              telemetry.Counter
 }
 
 // NewReadiness registers GPU readiness before the health probe server and checks start.
@@ -200,6 +200,7 @@ func newCheckTelemetryMetrics(tm telemetry.Component) *checkTelemetryMetrics {
 		missingContainerGpuMapping: tm.NewCounter(CheckName, "missing_container_gpu_mapping", []string{"container_name"}, "Number of containers with no matching GPU device"),
 		containerMappingFailurePct: tm.NewGauge(CheckName, "container_gpu_mapping_failure_pct", nil, "Percentage of GPU containers whose devices could not be fully matched in the last check run"),
 		deviceCount:                tm.NewGauge(CheckName, "device_total", append([]string{"gpu_sharing_mode"}, nvidia.DeviceTelemetryTagNames...), "Number of physical GPU devices"),
+		gdsReadErrors:              tm.NewCounter(CheckName, "gds_read_errors", []string{"reason"}, "Number of failures reading or parsing the GPUDirect Storage driver stats"),
 	}
 }
 
@@ -219,6 +220,10 @@ func (c *Check) Configure(senderManager sender.SenderManager, _ uint64, config, 
 		return err
 	}
 	for _, collectorName := range c.gpuConfig.DisabledCollectors {
+		if collectorName != gdsCollectorName && !nvidia.IsCollectorName(collectorName) {
+			log.Warnf("invalid disabled collector: %s", collectorName)
+			continue
+		}
 		log.Infof("Collector %s is disabled by configuration", collectorName)
 	}
 	c.excludedDeviceUUIDs = make(map[string]struct{})
@@ -425,6 +430,17 @@ func (c *Check) Run() error {
 		return nil
 	}
 
+	// GPUDirect Storage driver stats do not depend on NVML, so they are
+	// collected before the NVML release window and NVML failures below, keeping
+	// their series continuous through a GPU reset. AMD/TPU-only hosts (returned
+	// above) have no nvidia-fs. Reading the procfs file never blocks on NVML.
+	snd, sndErr := c.GetSender()
+	if sndErr == nil {
+		// Commit the metrics even in case of an error
+		defer snd.Commit()
+		c.emitGDSMetrics(snd)
+	}
+
 	// While an NVML release window is active, release NVML and skip
 	// collection so a GPU reset can proceed; re-acquire when the signals clear.
 	if c.shouldReleaseNVML() {
@@ -489,18 +505,17 @@ func (c *Check) Run() error {
 		}
 	}
 
-	snd, err := c.GetSender()
-	if err != nil {
-		return fmt.Errorf("get metric sender: %w", err)
+	if sndErr != nil {
+		return fmt.Errorf("get metric sender: %w", sndErr)
 	}
-	// Commit the metrics even in case of an error
-	defer snd.Commit()
 
 	if err := c.deviceCache.Refresh(); err != nil {
 		return fmt.Errorf("failed to refresh device cache: %w", err)
 	}
-	if err := c.publishResources(snd, currentExecutionTime); err != nil {
-		_ = c.Warnf("GPU resource publication failed: %v", err)
+	if c.resourcePublisher != nil {
+		if err := c.resourcePublisher.Publish(currentExecutionTime, snd); err != nil {
+			_ = c.Warnf("GPU resource publication failed: %v", err)
+		}
 	}
 
 	physicalDevices, err := c.deviceCache.AllPhysicalDevices()

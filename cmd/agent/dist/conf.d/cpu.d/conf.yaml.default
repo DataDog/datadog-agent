@@ -1,15 +1,38 @@
 ## This file is overwritten upon Agent upgrade.
 ## To make modifications to the check configuration, copy this file
 ## to `cpu.yaml` and make your changes on that file.
-
-init_config:
-
+##
 ## The Cpu check only supports one configured instance.
 
+## Every instance is scheduled independently of the others.
+#
 instances:
-  - 
 
-    ## @param report_total_percpu - boolean - required
+  -
+    ## @param report_total_percpu - boolean - optional - default: false
     ## Set to true to report cpu total metrics for each cpu.
+    ## This option has no effect on Windows.
     #
     # report_total_percpu: false
+
+    ## @param tags - list of strings - optional
+    ## A list of tags to attach to every metric, event, and service check emitted by this instance.
+    ##
+    ## Learn more about tagging at https://docs.datadoghq.com/tagging/
+    #
+    # tags:
+    #   - <KEY_1>:<VALUE_1>
+    #   - <KEY_2>:<VALUE_2>
+
+    ## @param min_collection_interval - number - optional - default: 15
+    ## This changes the collection interval of the check. For more information, see:
+    ## https://docs.datadoghq.com/developers/write_agent_check/#collection-interval
+    #
+    # min_collection_interval: 15
+
+    ## @param empty_default_hostname - boolean - optional - default: false
+    ## This forces the check to send metrics with no hostname.
+    ##
+    ## This is useful for cluster-level checks.
+    #
+    # empty_default_hostname: false

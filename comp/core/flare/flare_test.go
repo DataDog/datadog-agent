@@ -117,7 +117,7 @@ func getFlareComponent(t *testing.T, params Params, overrides map[string]interfa
 
 // CreateFlareBuilderMockFactory generates a FlareBuilderFactory that will output mocked builders when called.
 func setupMockBuilder(t *testing.T) func() {
-	fbFactory = func(localFlare bool, flareArgs types.FlareArgs) (types.FlareBuilder, error) {
+	fbFactory = func(_ string, localFlare bool, flareArgs types.FlareArgs) (types.FlareBuilder, error) {
 		return helpers.NewFlareBuilderMockWithArgs(t, localFlare, flareArgs), nil
 	}
 
@@ -170,7 +170,7 @@ func TestRunProviders(t *testing.T) {
 
 	cliProviderTimeout := time.Nanosecond
 
-	fb, err := helpers.NewFlareBuilder(false, flarebuilder.FlareArgs{})
+	fb, err := helpers.NewFlareBuilder("test-hostname", false, flarebuilder.FlareArgs{})
 	require.NoError(t, err)
 
 	start := time.Now()
@@ -200,7 +200,7 @@ func TestRunProviders_CancelsSubprocessOnTimeout(t *testing.T) {
 		}),
 	}
 
-	fb, err := helpers.NewFlareBuilder(false, flarebuilder.FlareArgs{})
+	fb, err := helpers.NewFlareBuilder("test-hostname", false, flarebuilder.FlareArgs{})
 	require.NoError(t, err)
 
 	flare.runProviders(fb, time.Nanosecond)
@@ -378,7 +378,7 @@ func TestAgentTaskFlareSourceAndTags(t *testing.T) {
 			flareComp.providers = nil
 
 			var capturedSource helpers.FlareSource
-			sendToFunc = func(_ model.Reader, _, _, _, _, _ string, src helpers.FlareSource) (string, error) {
+			sendToFunc = func(_ model.Reader, _, _, _, _, _, _ string, src helpers.FlareSource) (string, error) {
 				capturedSource = src
 				return "ok", nil
 			}
@@ -402,7 +402,7 @@ func TestSendRemovesArchiveAfterSuccess(t *testing.T) {
 
 	origSendTo := sendToFunc
 	defer func() { sendToFunc = origSendTo }()
-	sendToFunc = func(_ model.Reader, _ string, _ string, _ string, _ string, _ string, _ helpers.FlareSource) (string, error) {
+	sendToFunc = func(_ model.Reader, _ string, _ string, _ string, _ string, _ string, _ string, _ helpers.FlareSource) (string, error) {
 		return "success", nil
 	}
 
@@ -421,7 +421,7 @@ func TestSendKeepsArchiveWhenKeepArchiveAfterSend(t *testing.T) {
 
 	origSendTo := sendToFunc
 	defer func() { sendToFunc = origSendTo }()
-	sendToFunc = func(_ model.Reader, _ string, _ string, _ string, _ string, _ string, _ helpers.FlareSource) (string, error) {
+	sendToFunc = func(_ model.Reader, _ string, _ string, _ string, _ string, _ string, _ string, _ helpers.FlareSource) (string, error) {
 		return "success", nil
 	}
 
@@ -440,7 +440,7 @@ func TestSendKeepsArchiveWhenSendFails(t *testing.T) {
 
 	origSendTo := sendToFunc
 	defer func() { sendToFunc = origSendTo }()
-	sendToFunc = func(_ model.Reader, _ string, _ string, _ string, _ string, _ string, _ helpers.FlareSource) (string, error) {
+	sendToFunc = func(_ model.Reader, _ string, _ string, _ string, _ string, _ string, _ string, _ helpers.FlareSource) (string, error) {
 		return "", errors.New("upload failed")
 	}
 
@@ -474,7 +474,7 @@ func TestAgentTaskFlareArchiveRemovedAfterUpload(t *testing.T) {
 			flareComp.providers = nil
 
 			var archivePaths []string
-			sendToFunc = func(_ model.Reader, archivePath, _, _, _, _ string, _ helpers.FlareSource) (string, error) {
+			sendToFunc = func(_ model.Reader, archivePath, _, _, _, _, _ string, _ helpers.FlareSource) (string, error) {
 				require.FileExists(t, archivePath)
 				t.Cleanup(func() { os.Remove(archivePath) })
 				archivePaths = append(archivePaths, archivePath)
@@ -557,7 +557,7 @@ func runFlareTestScenarios(t *testing.T, testCfg map[string]interface{}, scenari
 
 func TestLocalFlareFileContent(t *testing.T) {
 	var mockBuilder *helpers.FlareBuilderMock
-	fbFactory = func(localFlare bool, flareArgs types.FlareArgs) (types.FlareBuilder, error) {
+	fbFactory = func(_ string, localFlare bool, flareArgs types.FlareArgs) (types.FlareBuilder, error) {
 		mockBuilder = helpers.NewFlareBuilderMockWithArgs(t, localFlare, flareArgs)
 		return mockBuilder, nil
 	}

@@ -52,6 +52,13 @@ const (
 	stateChanges    CollectorName = "state_changes"
 )
 
+// IsCollectorName reports whether name is a per-device collector that
+// gpu.disabled_collectors can list.
+func IsCollectorName(name string) bool {
+	_, ok := factory[CollectorName(name)]
+	return ok
+}
+
 // subsystemBuilder is a function that creates a new subsystem Collector. device the device it should collect metrics from. It also receives
 // the tags associated with the device, the collector should use them when generating metrics.
 type subsystemBuilder func(device ddnvml.Device, deps *CollectorDependencies) (Collector, error)
@@ -161,14 +168,6 @@ func (b *CollectorBuilder) Build(devices []ddnvml.Device, deps *CollectorDepende
 	}
 
 	builders := b.builders
-
-	// Check that the disabled collectors are valid
-	for _, disabled := range deps.Config.DisabledCollectors {
-		if _, ok := builders[CollectorName(disabled)]; !ok {
-			log.Warnf("invalid disabled collector: %s", disabled)
-			continue
-		}
-	}
 
 	var collectors []Collector
 

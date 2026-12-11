@@ -25,7 +25,6 @@ func NewIngressHandlers(tagger tagger.Component) *IngressHandlers {
 		Extract: k8sTransformers.ExtractIngress,
 		Tags:    func(m *model.Ingress) *[]string { return &m.Tags },
 		YAML:    func(m *model.Ingress) *[]byte { return &m.Yaml },
-		Entity:  common.MetadataEntity[*netv1.Ingress],
 		Message: func(h common.MessageHeader, models []*model.Ingress) model.MessageBody {
 			return &model.CollectorIngress{
 				ClusterName:  h.ClusterName,

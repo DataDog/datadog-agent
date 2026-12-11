@@ -976,6 +976,42 @@ func TestReceiverV1DecodingError(t *testing.T) {
 	assert.EqualValues(traceCount, r.Stats.GetTagStats(info.Tags{EndpointVersion: "v1.0"}).TracesDropped.DecodingError.Load())
 }
 
+// TestReceiverV1DuplicateStreamingString verifies that a v1 payload re-sending a string inline is
+// counted as dropped with the duplicate_streaming_string reason, not as a generic decoding error.
+func TestReceiverV1DuplicateStreamingString(t *testing.T) {
+	conf := newTestReceiverConfig()
+	r := newTestReceiverFromConfig(conf)
+	server := httptest.NewServer(r.handleWithVersion(V10, r.handleTraces))
+	defer server.Close()
+
+	// A tracer payload whose explicit string table (field 1) lists "a" twice.
+	var data []byte
+	data = msgp.AppendMapHeader(data, 1)
+	data = msgp.AppendUint32(data, 1)
+	data = msgp.AppendArrayHeader(data, 3)
+	data = msgp.AppendString(data, "")
+	data = msgp.AppendString(data, "a")
+	data = msgp.AppendString(data, "a")
+
+	req, err := http.NewRequest("POST", server.URL, bytes.NewBuffer(data))
+	require.NoError(t, err)
+	traceCount := 10
+	req.Header.Set(header.TraceCount, strconv.Itoa(traceCount))
+	req.Header.Set("Content-Type", "application/msgpack")
+
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	resp.Body.Close()
+
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	assert.Contains(t, string(body), "duplicate streaming string")
+	dropped := r.Stats.GetTagStats(info.Tags{EndpointVersion: "v1.0"}).TracesDropped
+	assert.EqualValues(t, traceCount, dropped.DuplicateStreamingString.Load())
+	assert.Zero(t, dropped.DecodingError.Load())
+}
+
 func TestReceiverTagStatsBoundsKeyLength(t *testing.T) {
 	r := newTestReceiverFromConfig(newTestReceiverConfig())
 

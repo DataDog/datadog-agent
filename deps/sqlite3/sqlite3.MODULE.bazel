@@ -1,0 +1,44 @@
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+SQLITE3_VERSION = "3.54.1"
+
+# sqlite.org files each release under the year it was published.
+SQLITE3_RELEASE_YEAR = "2026"
+
+# The amalgamation encodes X.Y.Z as XYYZZ00, e.g. 3.54.1 -> 3540100.
+SQLITE3_AMALGAMATION = "sqlite-amalgamation-{}00".format("".join(SQLITE3_VERSION.split(".")[:1] + [("0" + v)[-2:] for v in SQLITE3_VERSION.split(".")[1:]]))
+
+SQLITE3_URL = "https://www.sqlite.org/{}/{}.zip".format(SQLITE3_RELEASE_YEAR, SQLITE3_AMALGAMATION)
+
+# Read by sqlite3.BUILD.bazel (package_metadata purl, packaged library version).
+constants_repo(
+    name = "sqlite3_constants",
+    items = {
+        "URL": SQLITE3_URL,
+        "VERSION": SQLITE3_VERSION,
+    },
+)
+
+http_archive(
+    name = "sqlite3",
+    files = {
+        "BUILD.bazel": "//deps/sqlite3:sqlite3.BUILD.bazel",
+        "LICENSE.md": "@sqlite3_license//file:LICENSE.md",
+    },
+    sha256 = "0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9",
+    strip_prefix = SQLITE3_AMALGAMATION,
+    url = SQLITE3_URL,
+)
+
+http_file(
+    name = "sqlite3_license",
+    downloaded_file_path = "LICENSE.md",
+    sha256 = "ee6af51062b30d532991face5164136ae6f84e265ecf8abe89dc69dac45ca1e7",
+    urls = [
+        "https://raw.githubusercontent.com/sqlite/sqlite/version-{}/LICENSE.md".format(SQLITE3_VERSION),
+    ],
+)

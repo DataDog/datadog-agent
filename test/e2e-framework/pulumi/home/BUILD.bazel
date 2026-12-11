@@ -1,0 +1,20 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "home",
+    srcs = [
+        "home.go",
+        "home_nix.go",
+        "home_windows.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/test/e2e-framework/pulumi/home",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@rules_go//go/runfiles",
+    ] + select({
+        "@rules_go//go/platform:windows": [
+            "@org_golang_x_sys//windows",
+        ],
+        "//conditions:default": [],
+    }),
+)

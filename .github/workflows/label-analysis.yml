@@ -28,6 +28,8 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
+      # linter.releasenote reads the PR's labels and files.
+      pull-requests: read
     steps:
       # Checkout base repo for trusted code (tasks, dda install)
       # NOTE: Do NOT use sparse-checkout here — reno uses dulwich which doesn't
@@ -39,11 +41,18 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       # Fetch and checkout only releasenotes folders from PR (data only, no code execution)
-      # Using refs/pull/NUMBER/head works for both fork and non-fork PRs
+      # Using refs/pull/NUMBER/head works for both fork and non-fork PRs.
+      # Checkout doesn't keep credentials, which a private copy of the repo needs: pass
+      # the read-only token to this fetch only, through the environment as checkout does.
       - name: Fetch PR head
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: git fetch origin "refs/pull/${PR_NUMBER}/head"
+        run: |
+          auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git fetch origin "refs/pull/${PR_NUMBER}/head"
       - name: Checkout releasenotes from PR
         run: git checkout FETCH_HEAD -- releasenotes releasenotes-dca 2>/dev/null || true
       - name: Install dda
@@ -60,6 +69,8 @@ jobs:
     if: github.triggering_actor != 'dd-devflow[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      pull-requests: read
     outputs:
       LABELS: ${{ steps.pr-labels.outputs.LABELS }}
     steps:
@@ -68,6 +79,8 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         id: pr-labels
         run: |
+          # An API error must fail here: empty labels make the checks below fail misleadingly.
+          set -o pipefail
           labels="$(curl --retry 4 -fsSL \
             -H "Accept: application/vnd.github+json" \
             -H "Authorization: Bearer $GITHUB_TOKEN" \
@@ -76,12 +89,22 @@ jobs:
           echo "Fetched labels for PR $PR_NUMBER: $labels"
           echo "LABELS=$labels" >> "$GITHUB_OUTPUT"
 
+  # The checks below gate merging (skip-qa-check is required), and GitHub accepts a
+  # skipped required check: they run, and fail, when fetch-labels fails.
   team-label-check:
     needs: fetch-labels
-    if: github.triggering_actor != 'dd-devflow[bot]'
+    if: ${{ !cancelled() && github.triggering_actor != 'dd-devflow[bot]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - name: Check the labels were fetched
+        env:
+          FETCH_RESULT: ${{ needs.fetch-labels.result }}
+        run: |
+          if [[ "$FETCH_RESULT" != success ]]; then
+            echo "Could not read the PR labels (fetch-labels: $FETCH_RESULT)"
+            exit 1
+          fi
       - name: Check team assignment
         run: |
           for label in $LABELS; do
@@ -101,12 +124,20 @@ jobs:
 
   skip-qa-check:
     needs: fetch-labels
-    if: github.triggering_actor != 'dd-devflow[bot]'
+    if: ${{ !cancelled() && github.triggering_actor != 'dd-devflow[bot]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
     steps:
+      - name: Check the labels were fetched
+        env:
+          FETCH_RESULT: ${{ needs.fetch-labels.result }}
+        run: |
+          if [[ "$FETCH_RESULT" != success ]]; then
+            echo "Could not read the PR labels (fetch-labels: $FETCH_RESULT)"
+            exit 1
+          fi
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -132,6 +163,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
+      pull-requests: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

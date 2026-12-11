@@ -3,7 +3,7 @@
 # - metric_prefix: string prepended to all emitted metric names
 # - metrics.<metric_name>:
 #   - metadata:
-#       - metric_type: Datadog metric type used for metadata.csv generation
+#       - metric_type: Datadog metric type used for metadata.csv generation (gauge, count for interval deltas such as monotonic counts, counter for rates, histogram)
 #       - unit (optional): unit string, optionally with per-unit suffix like byte/second
 #       - description: metric description used for metadata.csv generation
 #   - tagsets: list of tagset names declared in tags.yaml
@@ -995,6 +995,516 @@ metrics:
         mig_parent: true
         physical: true
         vgpu: false
+  # GPUDirect Storage, from the nvidia-fs driver statistics (/proc/driver/nvidia-fs/stats).
+  # Only reported on hosts where the nvidia-fs kernel module is loaded, so all optional.
+  # Host-level metrics have no device tags; the per-GPU ones only exist for GPUs that did GDS IO.
+  gds.driver.info:
+    metadata:
+      metric_type: gauge
+      description: >-
+        Always 1 on hosts where the NVIDIA GPUDirect Storage kernel driver
+        (nvidia-fs) is loaded. Tagged with the GDS and driver versions and with
+        whether the driver's read/write and peer statistics are enabled, which
+        decides which other gds metrics are reported.
+      aggregation: absolute_usage
+    tagsets: []
+    custom_tags:
+      - gds_version
+      - nvfs_driver_version
+      - nvfs_stats_version
+      - rw_stats_enabled
+      - peer_stats_enabled
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.read.errors:
+    metadata:
+      metric_type: count
+      unit: error
+      description: >-
+        GPUDirect Storage reads that failed in the nvidia-fs driver.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.read.io_state_errors:
+    metadata:
+      metric_type: count
+      unit: error
+      description: >-
+        GPUDirect Storage reads whose completion reported an error in the
+        nvidia-fs driver's IO completion routine, for synchronous and
+        asynchronous IO. Counted separately from gds.read.errors.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.write.errors:
+    metadata:
+      metric_type: count
+      unit: error
+      description: >-
+        GPUDirect Storage writes that failed in the nvidia-fs driver.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.write.io_state_errors:
+    metadata:
+      metric_type: count
+      unit: error
+      description: >-
+        GPUDirect Storage writes whose completion reported an error in the
+        nvidia-fs driver's IO completion routine, for synchronous and
+        asynchronous IO. Counted separately from gds.write.errors.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.write.page_cache.hits:
+    metadata:
+      metric_type: count
+      unit: write
+      description: >-
+        Page cache hits found by the nvidia-fs driver while flushing GPUDirect
+        Storage writes, meaning O_DIRECT was not fully honored. Counted per
+        flush attempt, so retries count again; on kernels without
+        filemap_range_has_page every write counts.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.write.page_cache.failures:
+    metadata:
+      metric_type: count
+      unit: write
+      description: >-
+        Flush attempts of GPUDirect Storage writes found in the page cache that
+        failed, counted per attempt.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.write.page_cache.eio:
+    metadata:
+      metric_type: count
+      unit: write
+      description: >-
+        GPUDirect Storage writes found in the page cache that still could not be
+        flushed after retries and failed with EIO. A data integrity risk.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.sparse_read.holes:
+    metadata:
+      metric_type: count
+      description: >-
+        Holes found by GPUDirect Storage reads of sparse files, which the driver
+        fills with zeros without reading the disk.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.mmap.errors:
+    metadata:
+      metric_type: count
+      unit: error
+      description: >-
+        Failed mmap calls on the nvidia-fs driver.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.bar1.map.count:
+    metadata:
+      metric_type: count
+      unit: operation
+      description: >-
+        Times GPU memory was pinned in the BAR1 window for GPUDirect Storage
+        DMA. A rate close to the IO rate means buffers are registered for
+        every IO, which is slow.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.bar1.map.errors:
+    metadata:
+      metric_type: count
+      unit: error
+      description: >-
+        Failed pinnings of GPU memory in the BAR1 window for GPUDirect Storage,
+        for example when BAR1 is exhausted.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.bar1.callbacks:
+    metadata:
+      metric_type: count
+      description: >-
+        Times the NVIDIA driver revoked a GPUDirect Storage pin, when a process
+        crashed or was killed, or freed a buffer without deregistering it.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.bar1.active_maps:
+    metadata:
+      metric_type: gauge
+      description: >-
+        GPU memory regions currently pinned in the BAR1 window for GPUDirect
+        Storage. A count of regions, not bytes.
+      aggregation: absolute_usage
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.dma.errors:
+    metadata:
+      metric_type: count
+      unit: error
+      description: >-
+        DMA errors in the nvidia-fs driver, tagged with gds_error_type: IOs
+        mixing CPU and GPU pages, scatter-gather lists too long to expand, DMA
+        mapping failures and DMA reference failures.
+      aggregation: interval_count
+    tagsets: []
+    custom_tags:
+      - gds_error_type
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.shadow_buffer.memory:
+    metadata:
+      metric_type: gauge
+      unit: byte
+      description: >-
+        Host memory of the nvidia-fs driver's shadow buffers: the pages the
+        driver maps to registered GPU buffers so the kernel IO stack can address
+        them. Direct GPUDirect Storage IO uses them, so a nonzero value is
+        expected while GDS is in use and does not indicate a fallback to the CPU
+        path.
+      aggregation: absolute_usage
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.processes.active:
+    metadata:
+      metric_type: gauge
+      unit: process
+      description: >-
+        Processes using the nvidia-fs driver, as reported by the driver.
+      aggregation: absolute_usage
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.read.count:
+    metadata:
+      metric_type: count
+      unit: read
+      description: >-
+        GPUDirect Storage read requests handled by the nvidia-fs driver. Only
+        reported when the nvidia-fs module parameter rw_stats_enabled is 1.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.read.bytes:
+    metadata:
+      metric_type: count
+      unit: byte
+      description: >-
+        Bytes read into GPU memory through the nvidia-fs driver, in 1 MiB steps.
+        Its rate is the GPUDirect Storage read bandwidth. Only reported when the
+        nvidia-fs module parameter rw_stats_enabled is 1.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.write.count:
+    metadata:
+      metric_type: count
+      unit: write
+      description: >-
+        GPUDirect Storage write requests handled by the nvidia-fs driver. Only
+        reported when the nvidia-fs module parameter rw_stats_enabled is 1.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.write.bytes:
+    metadata:
+      metric_type: count
+      unit: byte
+      description: >-
+        Bytes written from GPU memory through the nvidia-fs driver, in 1 MiB
+        steps. Its rate is the GPUDirect Storage write bandwidth. Only reported
+        when the nvidia-fs module parameter rw_stats_enabled is 1.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.batch.count:
+    metadata:
+      metric_type: count
+      unit: operation
+      description: >-
+        GPUDirect Storage batch IO submissions handled by the nvidia-fs driver.
+        Only reported when the nvidia-fs module parameter rw_stats_enabled is 1.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.batch.errors:
+    metadata:
+      metric_type: count
+      unit: error
+      description: >-
+        Failed GPUDirect Storage batch IO submissions. Only reported when the
+        nvidia-fs module parameter rw_stats_enabled is 1.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.ops.in_flight:
+    metadata:
+      metric_type: gauge
+      unit: operation
+      description: >-
+        GPUDirect Storage IOs in flight in the nvidia-fs driver, tagged with
+        gds_op (read, write or batch). Only reported when the nvidia-fs module
+        parameter rw_stats_enabled is 1. After a stats reset with batches in
+        flight, the batch value stays low by that number until the module
+        reloads.
+      aggregation: absolute_usage
+    tagsets: []
+    custom_tags:
+      - gds_op
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.memory.registered:
+    metadata:
+      metric_type: gauge
+      unit: byte
+      description: >-
+        GPU memory pinned for GPUDirect Storage on this GPU, summed over
+        processes. Close to the BAR1 size means the next buffer registration
+        fails.
+      aggregation: absolute_usage
+    tagsets:
+      - device
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: false
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.memory.bounce_buffer:
+    metadata:
+      metric_type: gauge
+      unit: byte
+      description: >-
+        GPU memory used by GPUDirect Storage as internal bounce buffers on this
+        GPU. Growing means unaligned or unregistered IO.
+      aggregation: absolute_usage
+    tagsets:
+      - device
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: false
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.memory.max_pinned:
+    metadata:
+      metric_type: gauge
+      unit: byte
+      description: >-
+        Peak GPU memory pinned for GPUDirect Storage on this GPU since the
+        driver was loaded or its statistics were reset.
+      aggregation: absolute_usage
+    tagsets:
+      - device
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: false
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.cross_root_port.ratio:
+    metadata:
+      metric_type: gauge
+      unit: fraction
+      description: >-
+        Share of the GPUDirect Storage DMA IOs of this GPU that crossed PCIe
+        root ports instead of a PCIe switch, cumulative since the driver was
+        loaded or its statistics were reset, not the current traffic. High
+        values mean poor storage to GPU locality, with lower bandwidth and
+        higher tail latency. Only reported when the nvidia-fs module parameter
+        peer_stats_enabled is 1.
+      aggregation: relative_activity
+    tagsets:
+      - device
+    validator:
+      range:
+        min: 0
+        max: 1
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: false
+        mig_parent: true
+        physical: true
+        vgpu: true
   gr_engine_active:
     metadata:
       metric_type: gauge
@@ -1501,8 +2011,11 @@ metrics:
     metadata:
       metric_type: gauge
       description: >-
-        Per-link NVLink recovery error counter for the NVLink port. The counter
-        reports the device lifetime total reported by NVML.
+        Per-link NVLink recovery counter for the NVLink port. On NVLink 4.0 and
+        earlier it is the data link recovery error counter. On NVLink 5.0
+        (Blackwell) it is the number of times the link went from Up to recovery,
+        irrespective of the result. The counter reports the device lifetime
+        total reported by NVML.
     tagsets:
       - device
       - nvlink
@@ -1519,7 +2032,6 @@ metrics:
         vgpu: false
       capabilities_required:
         nvlink: 1
-        max_nvlink: 6
   nvlink.errors.replay:
     metadata:
       metric_type: gauge
