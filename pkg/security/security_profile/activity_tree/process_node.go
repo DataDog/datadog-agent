@@ -437,6 +437,9 @@ func (pn *ProcessNode) InsertFileEvent(fileEvent *model.FileEvent, event *model.
 		if child.IsPattern && child.Name != parent && stats != nil {
 			stats.FilePatternLookupHits++
 		}
+		if !dryRun {
+			child.refreshImageTag(imageTagID, event.ResolveEventTime(), stats)
+		}
 		rest := filePath[nextParentIndex:]
 		filePath = withPatternComponent(filePath, filePath, parent, child.Name)
 		return child.InsertFileEvent(fileEvent, event, rest, rawRest, imageTagID, generationType, stats, dryRun, filePath, resolvers)
@@ -453,11 +456,13 @@ func (pn *ProcessNode) InsertFileEvent(fileEvent *model.FileEvent, event *model.
 			node.MatchedRules = model.AppendMatchedRule(node.MatchedRules, event.Rules)
 			stats.FileNodes++
 			owner := insertChildAndMerge(pn.Files, &pn.filesIndex, parent, node, stats)
+			owner.refreshImageTag(imageTagID, event.ResolveEventTime(), stats)
 			return true, &owner.NodeBase
 		}
 		newChild := NewFileNode(nil, nil, parent, isPattern, imageTagID, generationType, filePath, resolvers)
 		stats.FileNodes++
 		owner := insertChildAndMerge(pn.Files, &pn.filesIndex, parent, newChild, stats)
+		owner.refreshImageTag(imageTagID, event.ResolveEventTime(), stats)
 		rest := filePath[nextParentIndex:]
 		filePath = withPatternComponent(filePath, filePath, parent, owner.Name)
 		_, leafNodeBase := owner.InsertFileEvent(fileEvent, event, rest, rawRest, imageTagID, generationType, stats, dryRun, filePath, resolvers)
@@ -581,31 +586,12 @@ func (pn *ProcessNode) InsertBindEvent(evt *model.Event, imageTagID uint64, gene
 	if evt.Bind.SyscallEvent.Retval != 0 {
 		return false, nil
 	}
-	var newNode bool
-	evtFamily := model.AddressFamily(evt.Bind.AddrFamily).String()
-
-	var sock *SocketNode
-	for _, s := range pn.Sockets {
-		if s.Family == evtFamily {
-			sock = s
-		}
+	sock, newSocket := pn.socketNode(model.AddressFamily(evt.Bind.AddrFamily).String(), generationType, stats, dryRun)
+	newBind, bindNodeBase := sock.InsertBindEvent(&evt.Bind, evt, imageTagID, generationType, evt.Rules, stats, dryRun)
+	if !dryRun {
+		sock.refreshImageTag(imageTagID, evt.ResolveEventTime(), stats)
 	}
-	if sock == nil {
-		sock = NewSocketNode(evtFamily, generationType)
-		if !dryRun {
-			stats.SocketNodes++
-			stats.SizeBytes += sock.size()
-			pn.Sockets = append(pn.Sockets, sock)
-		}
-		newNode = true
-	}
-
-	bindNew, bindNodeBase := sock.InsertBindEvent(&evt.Bind, evt, imageTagID, generationType, evt.Rules, stats, dryRun)
-	if bindNew {
-		newNode = true
-	}
-
-	return newNode, bindNodeBase
+	return newSocket || newBind, bindNodeBase
 }
 
 // InsertConnectEvent inserts a connect event in a process node. Returns whether a new entry was
@@ -616,31 +602,29 @@ func (pn *ProcessNode) InsertConnectEvent(evt *model.Event, imageTagID uint64, g
 		evt.Connect.SyscallEvent.Retval != -int64(syscall.EAGAIN) {
 		return false, nil
 	}
-	var newNode bool
-	evtFamily := model.AddressFamily(evt.Connect.AddrFamily).String()
+	sock, newSocket := pn.socketNode(model.AddressFamily(evt.Connect.AddrFamily).String(), generationType, stats, dryRun)
+	newConnect, connectNodeBase := sock.InsertConnectEvent(&evt.Connect, evt, imageTagID, generationType, evt.Rules, stats, dryRun)
+	if !dryRun {
+		sock.refreshImageTag(imageTagID, evt.ResolveEventTime(), stats)
+	}
+	return newSocket || newConnect, connectNodeBase
+}
 
-	var sock *SocketNode
-	for _, s := range pn.Sockets {
-		if s.Family == evtFamily {
-			sock = s
+// socketNode returns the socket node of the address family, and creates it when it doesn't exist yet. A dry run
+// doesn't add the new socket node to the process. Returns true when the socket node is new.
+func (pn *ProcessNode) socketNode(family string, generationType NodeGenerationType, stats *Stats, dryRun bool) (*SocketNode, bool) {
+	for _, sock := range pn.Sockets {
+		if sock.Family == family {
+			return sock, false
 		}
 	}
-	if sock == nil {
-		sock = NewSocketNode(evtFamily, generationType)
-		if !dryRun {
-			stats.SocketNodes++
-			stats.SizeBytes += sock.size()
-			pn.Sockets = append(pn.Sockets, sock)
-		}
-		newNode = true
+	sock := NewSocketNode(family, generationType)
+	if !dryRun {
+		stats.SocketNodes++
+		stats.SizeBytes += sock.size()
+		pn.Sockets = append(pn.Sockets, sock)
 	}
-
-	connectNew, connectNodeBase := sock.InsertConnectEvent(&evt.Connect, evt, imageTagID, generationType, evt.Rules, stats, dryRun)
-	if connectNew {
-		newNode = true
-	}
-
-	return newNode, connectNodeBase
+	return sock, true
 }
 
 // InsertCapabilitiesUsageEvent inserts a capabilities usage event in a process node.
@@ -688,17 +672,13 @@ nextCapability:
 	return hasNewCapabilitiesUsage, nodes
 }
 
-func (pn *ProcessNode) applyImageTagOnLineageIfNeeded(imageTagID uint64) int64 {
-	if pn.HasImageTag(imageTagID) {
-		return 0
+// refreshLineage records that the process and all its ancestors were seen for the image tag at timestamp: an
+// insertion refreshes the whole chain of nodes that leads to the activity.
+func (pn *ProcessNode) refreshLineage(imageTagID uint64, timestamp time.Time, stats *Stats) {
+	pn.refreshImageTag(imageTagID, timestamp, stats)
+	if parent, ok := pn.Parent.(*ProcessNode); ok && parent != nil {
+		parent.refreshLineage(imageTagID, timestamp, stats)
 	}
-	delta := pn.AppendImageTagID(imageTagID, pn.Process.ExecTime)
-	parent := pn.GetParent()
-	for parent != nil {
-		delta += parent.AppendImageTagID(imageTagID, pn.Process.ExecTime)
-		parent = parent.GetParent()
-	}
-	return delta
 }
 
 // TagAllNodes tags this process, its files/dns/socks and childrens with the given image tag
