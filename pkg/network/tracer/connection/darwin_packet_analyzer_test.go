@@ -241,6 +241,23 @@ func TestClassifyDarwinTLSRejectsInvalidVersions(t *testing.T) {
 			"ServerHello-Selects-Garbage",
 			testDarwinServerHelloWithExtensions(testDarwinExtension(tlsSupportedVersion, binary.BigEndian.AppendUint16(nil, 0x5c36))),
 		},
+		{
+			// Only TLS 1.3 is selected through supported_versions.
+			"ServerHello-Selects-TLS12",
+			testDarwinServerHelloWithExtensions(testDarwinExtension(tlsSupportedVersion, binary.BigEndian.AppendUint16(nil, tls.VersionTLS12))),
+		},
+		{
+			// Longer than a selected version: its first two bytes are what counts.
+			"ServerHello-Selects-Garbage-In-Longer-Extension",
+			testDarwinServerHelloWithExtensions(testDarwinExtension(tlsSupportedVersion, []byte{0x5c, 0x36, 0x03, 0x04})),
+		},
+		{
+			"ServerHello-Empty-Supported-Versions",
+			testDarwinServerHelloWithExtensions(testDarwinExtension(tlsSupportedVersion, nil)),
+		},
+		// TLS 1.3 sets legacy_version to TLS 1.2.
+		{"ServerHello-Legacy-TLS13", withVersionAt(testDarwinServerHello(), helloVersionOffset, tls.VersionTLS13)},
+		{"ServerHello-Legacy-TLS13-No-Extensions", withVersionAt(testDarwinServerHelloWithExtensions(), helloVersionOffset, tls.VersionTLS13)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			stack, tags := classifyDarwinPrefix(tt.record)

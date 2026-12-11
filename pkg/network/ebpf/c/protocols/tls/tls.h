@@ -661,7 +661,11 @@ static __always_inline tls_hello_status_t parse_client_hello(struct __sk_buff *s
 static __always_inline tls_hello_status_t parse_server_hello_version(struct __sk_buff *skb, __u32 offset, __u32 hello_end, __u32 data_end, __u16 server_version, tls_info_t *tags) {
     tls_read_status_t status;
 
-    // TLS 1.2 is the highest version we will see in the header. Lower versions (1.0, 1.1) will not have extensions.
+    // TLS 1.3 sets legacy_version to TLS 1.2 (RFC 8446 Section 4.1.3), so a ServerHello with TLS 1.3 there is not
+    // a real one. Lower versions (1.0, 1.1) will not have extensions.
+    if (server_version == TLS_VERSION13) {
+        return TLS_HELLO_MALFORMED;
+    }
     if (server_version != TLS_VERSION12) {
         tags->chosen_version = server_version;
         return TLS_HELLO_PARSED;
@@ -685,8 +689,9 @@ static __always_inline tls_hello_status_t parse_server_hello_version(struct __sk
 
         tls_hello_resume_t unused_resume = {0};
         tls_hello_status_t hello_status = parse_tls_extensions(skb, offset, extensions_end, data_end, &found, &supported_versions_found, false, &unused_resume);
-        // A ServerHello that selects something other than a TLS version is not a real one.
-        if (hello_status == TLS_HELLO_PARSED && supported_versions_found && !is_valid_tls_version(found.chosen_version)) {
+        // A ServerHello can only select TLS 1.3 in supported_versions (RFC 8446 Section 4.2.1), so one that selects
+        // anything else is not a real one.
+        if (hello_status == TLS_HELLO_PARSED && supported_versions_found && found.chosen_version != TLS_VERSION13) {
             return TLS_HELLO_MALFORMED;
         }
         // Like the cipher suite, the group is published once read, unless the hello is malformed. A

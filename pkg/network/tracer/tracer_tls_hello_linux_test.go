@@ -507,6 +507,20 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			counters: []tlsTelemetryCounter{helloMalformedCounter},
 		},
 		{
+			// Only TLS 1.3 is selected through supported_versions (RFC 8446 Section 4.2.1).
+			name:     "ServerHello-Selects-TLS12",
+			run:      rawClientHello(serverHelloWithVersions(tls.VersionTLS12, tls.VersionTLS12, bogusVersion)),
+			validate: expectTLS(nil, []string{chosenTLS12, chosenTLS13, bogusCipherTag}, cipherAbsent),
+			counters: []tlsTelemetryCounter{helloMalformedCounter},
+		},
+		{
+			// TLS 1.3 sets legacy_version to TLS 1.2 (RFC 8446 Section 4.1.3).
+			name:     "ServerHello-Legacy-TLS13",
+			run:      rawClientHello(serverHelloWithVersions(tls.VersionTLS13, 0, bogusVersion)),
+			validate: expectTLS(nil, []string{chosenTLS12, chosenTLS13, bogusCipherTag}, cipherAbsent),
+			counters: []tlsTelemetryCounter{helloMalformedCounter},
+		},
+		{
 			// Data that looks like a ServerHello later in the connection must not replace the handshake's tags.
 			name:     "ServerHello-Selecting-Invalid-Version-After-Handshake",
 			run:      rawHellos(serverHelloRecord(false), serverHelloWithVersions(tls.VersionTLS12, bogusVersion, bogusVersion)),

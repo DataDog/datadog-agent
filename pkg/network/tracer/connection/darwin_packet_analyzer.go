@@ -344,7 +344,8 @@ func parseDarwinServerHello(body []byte) (tlstags.Tags, bool) {
 		return tlstags.Tags{}, false
 	}
 	chosenVersion := binary.BigEndian.Uint16(body[:2])
-	if !isDarwinTLSVersion(chosenVersion) {
+	// TLS 1.3 sets legacy_version to TLS 1.2 (RFC 8446 Section 4.1.3).
+	if !isDarwinTLSVersion(chosenVersion) || chosenVersion == tls.VersionTLS13 {
 		return tlstags.Tags{}, false
 	}
 	offset := 34
@@ -358,12 +359,13 @@ func parseDarwinServerHello(body []byte) (tlstags.Tags, bool) {
 	offset += 3 // cipher suite plus compression method
 	var keyExchangeGroup uint16
 	if extensions, ok := darwinTLSExtensions(body, offset); ok {
-		if supported := extensions[tlsSupportedVersion]; len(supported) == 2 {
-			chosenVersion = binary.BigEndian.Uint16(supported)
-			// A ServerHello that selects something other than a TLS version is not a real one.
-			if !isDarwinTLSVersion(chosenVersion) {
+		if supported, found := extensions[tlsSupportedVersion]; found {
+			// A ServerHello can only select TLS 1.3 here (RFC 8446 Section 4.2.1). Like the socket filter, read the
+			// first two bytes of a longer extension.
+			if len(supported) < 2 || binary.BigEndian.Uint16(supported) != tls.VersionTLS13 {
 				return tlstags.Tags{}, false
 			}
+			chosenVersion = tls.VersionTLS13
 		}
 		// A ServerHello key_share starts with the group, and a HelloRetryRequest's is the selected group alone.
 		if keyShare := extensions[tlsKeyShare]; len(keyShare) >= 2 {
