@@ -131,7 +131,9 @@ int aws_lc_0_46_0_EVP_AEAD_CTX_seal(
 	const uint8_t *in, size_t in_len,
 	const uint8_t *ad, size_t ad_len
 ) {
-	(void)ctx; (void)max_out_len; (void)nonce; (void)nonce_len; (void)ad; (void)ad_len;
+	(void)ctx; (void)max_out_len; (void)nonce; (void)nonce_len; (void)ad_len;
+	// Real AEADs read ad; without this, GCC 15 sinks the caller's ad stores past the call.
+	asm volatile("" : : "r"(ad), "r"(in) : "memory");
 	for (size_t i = 0; i < in_len; i++) out[i] = in[i] ^ 0x5A;
 	for (size_t i = 0; i < 16; i++) out[in_len + i] = (uint8_t)(0xA0 + i);
 	*out_len = in_len + 16;
@@ -145,7 +147,8 @@ int aws_lc_0_46_0_EVP_AEAD_CTX_open(
 	const uint8_t *in, size_t in_len,
 	const uint8_t *ad, size_t ad_len
 ) {
-	(void)ctx; (void)max_out_len; (void)nonce; (void)nonce_len; (void)ad; (void)ad_len;
+	(void)ctx; (void)max_out_len; (void)nonce; (void)nonce_len; (void)ad_len;
+	asm volatile("" : : "r"(ad), "r"(in) : "memory");
 	if (in_len < 16) return 0;
 	size_t plen = in_len - 16;
 	for (size_t i = 0; i < plen; i++) out[i] = in[i] ^ 0x5A;
