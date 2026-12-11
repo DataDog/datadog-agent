@@ -42,7 +42,7 @@ const (
 	defaultRingBufferSize = 8 * 1024 * 1024 // 8 MiB
 	defaultChannelSize    = 4096
 	defaultScanInterval   = 30 * time.Second
-	bpfStatCount          = 16
+	bpfStatCount          = 18
 )
 
 // CaptureConfig configures the eBPF mesh capture manager.
@@ -216,6 +216,10 @@ func NewCaptureManager(cfg CaptureConfig, onEvent func(Event)) (*CaptureManager,
 			HookFuncName:            "tcp_recvmsg",
 		},
 		{
+			ProbeIdentificationPair: meshIDPair("kprobe__mesh_tcp_close"),
+			HookFuncName:            "tcp_close",
+		},
+		{
 			ProbeIdentificationPair: meshIDPair("raw_tracepoint__mesh_sched_process_exit"),
 			HookFuncName:            "sched_process_exit",
 		},
@@ -223,6 +227,7 @@ func NewCaptureManager(cfg CaptureConfig, onEvent func(Event)) (*CaptureManager,
 	activatedProbes := []manager.ProbesSelector{
 		&manager.ProbeSelector{ProbeIdentificationPair: meshIDPair("kprobe__mesh_tcp_sendmsg")},
 		&manager.ProbeSelector{ProbeIdentificationPair: meshIDPair("kprobe__mesh_tcp_recvmsg")},
+		&manager.ProbeSelector{ProbeIdentificationPair: meshIDPair("kprobe__mesh_tcp_close")},
 		&manager.ProbeSelector{ProbeIdentificationPair: meshIDPair("raw_tracepoint__mesh_sched_process_exit")},
 	}
 	if cfg.EnableZtunnel || (cfg.EnableEnvoy && cfg.EnvoyCapturePort > 0) {
@@ -459,5 +464,7 @@ func (cm *CaptureManager) Stats() BPFStats {
 		TxFPMatched:       vals[13],
 		RxFPMatched:       vals[14],
 		Truncated:         vals[15],
+		HandleRebinds:     vals[16],
+		SockCloseUnbinds:  vals[17],
 	}
 }

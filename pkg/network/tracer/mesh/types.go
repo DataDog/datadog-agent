@@ -60,6 +60,8 @@ const (
 	FlagCloseNotify EventFlags = 1 << 2
 	// FlagPlaintext indicates a plaintext Leg 1 capture on Envoy's inbound sidecar listener (e.g., port 15001).
 	FlagPlaintext EventFlags = 1 << 3
+	// FlagSockClose indicates the close event came from tcp_close on the bound socket.
+	FlagSockClose EventFlags = 1 << 4
 )
 
 // MaxPayload matches MESH_MAX_PAYLOAD in pkg/network/ebpf/c/mesh/types.h.
@@ -194,4 +196,8 @@ type BPFStats struct {
 	TxFPMatched       uint64 `json:"tx_fp_matched"`
 	RxFPMatched       uint64 `json:"rx_fp_matched"`
 	Truncated         uint64 `json:"truncated"`
+	// HandleRebinds counts bindings replaced because the handle now belongs to a different socket.
+	HandleRebinds uint64 `json:"handle_rebinds"`
+	// SockCloseUnbinds counts bindings dropped by tcp_close on the bound socket.
+	SockCloseUnbinds uint64 `json:"sock_close_unbinds"`
 }

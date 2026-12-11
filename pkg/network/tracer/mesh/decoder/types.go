@@ -29,6 +29,8 @@ const (
 	CloseReasonCloseNotify CloseReason = "close_notify"
 	// CloseReasonSSLShutdown indicates Envoy SSL_shutdown / SSL_free closed the connection.
 	CloseReasonSSLShutdown CloseReason = "ssl_shutdown"
+	// CloseReasonSocketClose indicates tcp_close on the bound socket closed the connection.
+	CloseReasonSocketClose CloseReason = "socket_close"
 )
 
 // Protocol classifies the L7 protocol detected on an Envoy or inner-HBONE stream.

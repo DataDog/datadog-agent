@@ -16,6 +16,9 @@ BPF_ARRAY_MAP(mesh_stats, __u64, MESH_STAT_MAX)
 // Active handle -> CNM-normalized conn_tuple_t correlation cache.
 BPF_LRU_MAP(mesh_handle_tuples, mesh_handle_key_t, conn_tuple_t, 65536)
 
+// Socket -> handle reverse index, used to drop bindings when the socket closes.
+BPF_LRU_MAP(mesh_sock_handles, mesh_sock_handle_key_t, mesh_handle_key_t, 65536)
+
 // Per-TID in-flight call stashes (cleaned up on return or sched_process_exit).
 BPF_HASH_MAP(mesh_envoy_calls, __u64, mesh_envoy_call_t, 16384)
 BPF_HASH_MAP(mesh_aead_open_calls, __u64, mesh_aead_open_call_t, 16384)
@@ -31,6 +34,35 @@ static __always_inline void mesh_bump_stat(__u32 idx) {
     if (val) {
         __sync_fetch_and_add(val, 1);
     }
+}
+
+// Same socket, ignoring the pid of the task that read the tuple.
+static __always_inline bool mesh_tuple_same_conn(const conn_tuple_t *a, const conn_tuple_t *b) {
+    return a->saddr_h == b->saddr_h && a->saddr_l == b->saddr_l &&
+           a->daddr_h == b->daddr_h && a->daddr_l == b->daddr_l &&
+           a->sport == b->sport && a->dport == b->dport &&
+           a->netns == b->netns && a->metadata == b->metadata;
+}
+
+// Binds a handle to the live connection's tuple. Replaces a binding that points at a
+// different socket (handle address reused after a close we did not observe).
+// Returns true when the binding was created or changed.
+static __always_inline bool mesh_bind_handle(const mesh_handle_key_t *hk, const conn_tuple_t *tuple, __u8 slot) {
+    conn_tuple_t *cur = bpf_map_lookup_elem(&mesh_handle_tuples, hk);
+    if (cur) {
+        if (mesh_tuple_same_conn(cur, tuple)) {
+            return false;
+        }
+        mesh_bump_stat(MESH_STAT_HANDLE_REBIND);
+    }
+    bpf_map_update_elem(&mesh_handle_tuples, hk, tuple, BPF_ANY);
+
+    mesh_sock_handle_key_t sk_key = {};
+    sk_key.tuple = *tuple;
+    sk_key.tuple.pid = 0;
+    sk_key.slot = slot;
+    bpf_map_update_elem(&mesh_sock_handles, &sk_key, hk, BPF_ANY);
+    return true;
 }
 
 static __always_inline __u8 mesh_lookup_proxy_type(__u32 tgid) {
