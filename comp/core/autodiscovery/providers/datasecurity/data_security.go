@@ -393,9 +393,19 @@ func setMySQLSSL(conn *connection, instance map[string]any, enforceSSL bool) {
 				conn.SSLMode = sslVerifyCA
 			}
 		}
-		// Forwarded so the check reports client certificates as unsupported in the sub task's result.
+		// The client certificate and key, in PEM; the key may be encrypted with `password`.
 		conn.SSLCert = instanceString(ssl, "cert")
 		conn.SSLKey = instanceString(ssl, "key")
+		conn.SSLPassword = instanceString(ssl, "password")
+		// The integration passes these to pymysql; the check has no equivalent.
+		for _, key := range []string{"capath", "verify_mode"} {
+			if _, ok := ssl[key]; ok {
+				log.Warnf("mysql host %q: ssl option %q is not supported by the data security scan and is ignored", conn.Host, key)
+			}
+		}
+	}
+	if _, ok := instance["defaults_file"]; ok {
+		log.Warnf("mysql host %q: defaults_file is not supported by the data security scan, its settings (ssl-* included) are ignored", conn.Host)
 	}
 	if enforceSSL && conn.SSLMode == "" {
 		log.Infof("data_security.enforce_ssl enabled: requiring TLS for mysql host %q", conn.Host)

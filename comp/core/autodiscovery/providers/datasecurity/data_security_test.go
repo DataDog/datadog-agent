@@ -6,6 +6,7 @@
 package datasecurity
 
 import (
+	"bytes"
 	"context"
 	"strings"
 	"testing"
@@ -23,6 +24,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/config/remote/data"
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 type mockedAutodiscovery struct {
@@ -304,8 +306,8 @@ func TestBuildMySQLConnection(t *testing.T) {
 		},
 		{
 			name:     "client certificate is forwarded",
-			instance: map[string]any{"host": "db", "ssl": map[string]any{"cert": "/c.pem", "key": "/k.pem"}},
-			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "require", SSLCert: "/c.pem", SSLKey: "/k.pem"},
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"cert": "/c.pem", "key": "/k.pem", "password": "pw"}},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "require", SSLCert: "/c.pem", SSLKey: "/k.pem", SSLPassword: "pw"},
 		},
 		{
 			name:       "enforcing requires TLS without a mapping",
@@ -334,6 +336,43 @@ func TestBuildMySQLConnection(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// captureWarnings sends warnings and errors to the returned buffer until the test ends.
+func captureWarnings(t *testing.T) *bytes.Buffer {
+	var buf bytes.Buffer
+	logger, err := log.LoggerFromWriterWithMinLevelAndLvlMsgFormat(&buf, log.WarnLvl)
+	require.NoError(t, err)
+	log.SetupLogger(logger, "warn")
+	t.Cleanup(func() { log.SetupLogger(log.Default(), "info") })
+	return &buf
+}
+
+func TestMySQLSSLWarnsOnUnsupportedOptions(t *testing.T) {
+	e := entity{Platform: mysqlPlatform, Database: "shop", Table: "users"}
+	tests := []struct {
+		name     string
+		instance map[string]any
+		want     string
+	}{
+		{"capath", map[string]any{"host": "db", "ssl": map[string]any{"capath": "/certs"}}, `ssl option "capath" is not supported`},
+		{"verify_mode", map[string]any{"host": "db", "ssl": map[string]any{"verify_mode": "CERT_REQUIRED"}}, `ssl option "verify_mode" is not supported`},
+		{"defaults_file", map[string]any{"host": "db", "defaults_file": "/etc/my.cnf"}, "defaults_file is not supported"},
+		{"supported options", map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "cert": "/c.pem", "key": "/k.pem"}}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			warnings := captureWarnings(t)
+			_, err := buildMySQLConnection(tt.instance, e, false)
+			require.NoError(t, err)
+			log.Flush()
+			if tt.want == "" {
+				assert.Empty(t, warnings.String())
+			} else {
+				assert.Contains(t, warnings.String(), tt.want)
+			}
 		})
 	}
 }
