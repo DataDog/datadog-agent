@@ -127,9 +127,11 @@ Interface inventory (metadata and `snmp.interface.status`) includes interfaces
 discovered from profile interface metric paths (metrics tagged with `interface:`)
 as well as metadata paths.
 
-Metadata payloads use `Integration: snmp` for NDM backend compatibility. Interface
-metadata has `RawIDType: gnmi` and `RawID: <interface_name>`; the backend derives
-`<device_id>:gnmi-<interface_name>`. Interface IPs, topology local interface
+Metadata payloads, devices, interfaces and topology links use `Integration: gnmi`,
+the NDM backend's gNMI integration. Interface metadata has `RawIDType: gnmi` and
+`RawID: <interface_name>`; the backend derives `<device_id>:gnmi-<interface_name>`
+only for raw-ID integrations and only from the interface's own `integration`
+field (an empty value means `snmp`, keyed by ifIndex). Interface IPs, topology local interface
 DDIDs, and metric resource tags must all use that same derived ID, even when
 an interface has no ifindex.
 

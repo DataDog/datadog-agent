@@ -68,7 +68,7 @@ func buildTopologyLinks(deviceID string, topology config.TopologyConfig, snapsho
 		links = append(links, devicemetadata.TopologyLinkMetadata{
 			ID:          linkID,
 			SourceType:  topologyLinkSourceTypeLLDP,
-			Integration: string(integrations.SNMP),
+			Integration: string(integrations.Gnmi),
 			Remote: &devicemetadata.TopologyLinkSide{
 				Device: remoteDevice,
 				Interface: &devicemetadata.TopologyLinkInterface{

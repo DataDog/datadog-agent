@@ -97,7 +97,7 @@ func ReportMetadata(s Sender, cfg *config.CheckConfig, snapshot []client.CachedV
 	}
 
 	payloads := devicemetadata.BatchPayloads(
-		integrations.SNMP,
+		integrations.Gnmi,
 		defaultDeviceNamespace,
 		"",
 		collectTime,
@@ -241,7 +241,7 @@ func buildDeviceMetadata(deviceID string, cfg *config.CheckConfig, snapshot []cl
 		OsVersion:    softwareVersion,
 		Tags:         tags,
 		Status:       devicemetadata.DeviceStatusReachable,
-		Integration:  string(integrations.SNMP),
+		Integration:  string(integrations.Gnmi),
 	}
 }
 
@@ -302,6 +302,10 @@ func buildInterfaceMetadata(deviceID string, metadata config.MetadataConfig, sna
 			OperStatus:  operStatus,
 			Type:        ifType,
 			IsPhysical:  isPhysical,
+			// The backend only applies RawIDType for raw-ID integrations; without
+			// this, interfaces are keyed by ifIndex and IPs, interface metrics and
+			// topology referencing <device_id>:gnmi-<name> do not attach.
+			Integration: string(integrations.Gnmi),
 		})
 	}
 
