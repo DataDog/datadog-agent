@@ -62,12 +62,16 @@ func ParseLocalSessionManagerXML(raw []byte, serviceAccount string) (Observation
 	if err != nil || occurred.UnixMilli() <= 0 || record.System.Record == 0 || record.UserData.SessionID == nil {
 		return Observation{}, errInvalidEvent
 	}
+	domain, name, split := strings.Cut(user, "\\")
+	if !split {
+		domain, name = "", user
+	}
 	return Observation{
 		Kind:             record.System.Kind,
 		OccurredAt:       occurred.UnixMilli(),
 		WindowsSessionID: *record.UserData.SessionID,
 		RecordID:         record.System.Record,
-		Account:          parseAccount(user, serviceAccount),
+		Account:          eligibleAccount(lifecycleevents.User{Name: name, Domain: domain}, serviceAccount),
 	}, nil
 }
 
@@ -75,11 +79,8 @@ func accountName(value string) string {
 	return value[strings.LastIndexByte(value, '\\')+1:]
 }
 
-func parseAccount(value, serviceAccount string) Account {
-	domain, name, split := strings.Cut(value, "\\")
-	if !split {
-		domain, name = "", value
-	}
+func eligibleAccount(user lifecycleevents.User, serviceAccount string) Account {
+	name, domain := user.Name, user.Domain
 	serviceName := accountName(strings.TrimSpace(serviceAccount))
 	if name == "" || serviceName == "" || strings.HasSuffix(name, "$") || strings.EqualFold(name, serviceName) {
 		return Account{}
@@ -89,7 +90,6 @@ func parseAccount(value, serviceAccount string) Account {
 			return Account{}
 		}
 	}
-	user := lifecycleevents.User{Name: name, Domain: domain}
 	if user.Validate() != nil {
 		return Account{}
 	}

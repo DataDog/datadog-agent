@@ -22,10 +22,11 @@ type Tracker struct {
 	now     func() time.Time
 }
 
-// MarkGap marks currently open lifetimes partial without ending them.
+// MarkGap marks open lifetimes partial and clears accounts because a gap can hide session ID reuse.
 func (t *Tracker) MarkGap() {
 	for id, s := range t.state.Open {
 		s.Partial = true
+		s.UserName, s.UserDomain = "", ""
 		t.state.Open[id] = s
 	}
 }

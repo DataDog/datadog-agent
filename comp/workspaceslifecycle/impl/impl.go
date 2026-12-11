@@ -116,7 +116,12 @@ func run(ctx context.Context, reqs Requires, bootTime func() (uint64, error), ag
 		reqs.Log.Warn("WorkSpaces lifecycle events: could not read checkpoint")
 		return
 	}
-	tracker, err := workspaces.Restore(cached, time.Unix(int64(boot), 0), time.Now)
+	serviceAccount, err := agentAccount()
+	if err != nil {
+		reqs.Log.Warn("WorkSpaces lifecycle events: Agent account unavailable; omitting user attribution")
+		serviceAccount = ""
+	}
+	tracker, err := workspaces.Restore(cached, time.Unix(int64(boot), 0), serviceAccount, time.Now)
 	if err != nil {
 		reqs.Log.Warn("WorkSpaces lifecycle events: invalid checkpoint")
 		return
@@ -147,19 +152,11 @@ func run(ctx context.Context, reqs Requires, bootTime func() (uint64, error), ag
 			reqs.Log.Warn("WorkSpaces lifecycle events: Event Log coverage is partial")
 		}
 	}
-	serviceAccount, err := agentAccount()
-	if err != nil {
-		reqs.Log.Warn("WorkSpaces lifecycle events: Agent account unavailable; omitting user attribution")
-		serviceAccount = ""
-	}
 	visit := func(raw []byte) error {
 		o, err := workspaces.ParseLocalSessionManagerXML(raw, serviceAccount)
 		switch {
 		case err == nil:
 			eventType, err := tracker.Process(o, func(ev lifecycleevents.Event) error {
-				if serviceAccount == "" {
-					ev.User = nil
-				}
 				return lifecycleevents.Submit(fwd, hostname, ev)
 			})
 			if err != nil && dropWarnings.Allow() {

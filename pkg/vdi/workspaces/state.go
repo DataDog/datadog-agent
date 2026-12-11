@@ -41,7 +41,8 @@ type lifetime struct {
 }
 
 // Restore restores a checkpoint, or creates an identity for an empty cache.
-func Restore(raw string, boot time.Time, now func() time.Time) (*Tracker, error) {
+// It discards cached accounts that are ineligible for the current service account.
+func Restore(raw string, boot time.Time, serviceAccount string, now func() time.Time) (*Tracker, error) {
 	var state checkpoint
 	if raw != "" {
 		if err := json.Unmarshal([]byte(raw), &state); err != nil || len(state.Incarnation) != 32 ||
@@ -70,7 +71,7 @@ func Restore(raw string, boot time.Time, now func() time.Time) (*Tracker, error)
 	}
 	for id, s := range state.Open {
 		user := lifecycleevents.User{Name: s.UserName, Domain: s.UserDomain}
-		if user.Name == "" || user.Validate() != nil {
+		if eligibleAccount(user, serviceAccount).Name == "" {
 			s.UserName, s.UserDomain = "", ""
 			state.Open[id] = s
 		}

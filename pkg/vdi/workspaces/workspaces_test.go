@@ -101,7 +101,7 @@ func TestParseSessionAccount(t *testing.T) {
 
 func newTracker(t *testing.T, cached string, boot time.Time) *Tracker {
 	t.Helper()
-	tracker, err := Restore(cached, boot, func() time.Time { return fixtureBoot.Add(time.Minute) })
+	tracker, err := Restore(cached, boot, fixtureAgentAccount, func() time.Time { return fixtureBoot.Add(time.Minute) })
 	require.NoError(t, err)
 	return tracker
 }
@@ -198,10 +198,16 @@ func TestRestoreWithoutValidAccount(t *testing.T) {
 	applyAll(t, tracker, records[0])
 	old := snapshot(t, tracker)
 	require.NotContains(t, old, "user_name")
-	invalid := strings.Replace(old, `"started_at":`, `"user_name":"S-1-5-21-000-000-000-000","user_domain":"EXAMPLE","started_at":`, 1)
-	require.NotEqual(t, old, invalid)
-	for _, cached := range []string{old, invalid} {
-		restored := newTracker(t, cached, fixtureBoot)
+	valid := strings.Replace(old, `"started_at":`, `"user_name":"alice","user_domain":"EXAMPLE","started_at":`, 1)
+	invalid := strings.Replace(valid, `"user_name":"alice"`, `"user_name":"S-1-5-21-000-000-000-000"`, 1)
+	require.NotEqual(t, old, valid)
+	for _, tc := range []struct{ cached, serviceAccount string }{
+		{old, fixtureAgentAccount},
+		{invalid, fixtureAgentAccount},
+		{valid, `.\ALICE`},
+	} {
+		restored, err := Restore(tc.cached, fixtureBoot, tc.serviceAccount, func() time.Time { return fixtureBoot.Add(time.Minute) })
+		require.NoError(t, err)
 		require.NotContains(t, snapshot(t, restored), "user_name")
 		require.NotContains(t, snapshot(t, restored), "user_domain")
 		ev := applyAll(t, restored, records[1])[0]
@@ -242,6 +248,30 @@ func TestReusedSessionIDHasNewAccount(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReusedSessionIDWithoutBoundariesAfterGap(t *testing.T) {
+	records := fixtures(t)
+	tracker := newTracker(t, "", fixtureBoot)
+	alice := applyAll(t, tracker, records[0])[0]
+	cached := snapshot(t, tracker)
+	tracker.MarkGap()
+	tracker = newTracker(t, snapshot(t, tracker), fixtureBoot)
+
+	// The gap hides Alice's logoff and Bob's logon on the same session ID.
+	disconnect := records[1]
+	disconnect.RecordID = records[0].RecordID + 3
+	disconnect.OccurredAt = records[3].OccurredAt + time.Second.Milliseconds()
+	disconnect.Account = Account{}
+	events := applyAll(t, tracker, disconnect)
+	require.Len(t, events, 1)
+	require.Equal(t, alice.SessionUID, events[0].SessionUID)
+	withoutGap := applyAll(t, newTracker(t, cached, fixtureBoot), disconnect)
+	require.Equal(t, withoutGap[0].EventUID, events[0].EventUID)
+	body, err := lifecycleevents.BuildPayload("fixture-host", events[0])
+	require.NoError(t, err)
+	require.Contains(t, string(body), "WorkSpaces Personal: Windows session disconnected")
+	require.Nil(t, events[0].User)
 }
 
 func TestIdentityIsolationAndUnmatchedEnd(t *testing.T) {

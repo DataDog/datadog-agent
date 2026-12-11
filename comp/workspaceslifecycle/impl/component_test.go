@@ -87,19 +87,21 @@ func (f *dropFirst) SendEventPlatformEvent(msg *message.Message, eventType strin
 
 func TestComponentCheckpointAndDrop(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		err  error
+		name       string
+		newAccount string
+		err        error
 	}{
 		{name: "known Agent account"},
 		{name: "Agent account lookup fails", err: errors.New("account-lookup-private-fixture-marker")},
+		{name: "Agent account changes to the cached user", newAccount: `.\ALICE`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			testComponentCheckpointAndDrop(t, tc.err)
+			testComponentCheckpointAndDrop(t, tc.newAccount, tc.err)
 		})
 	}
 }
 
-func testComponentCheckpointAndDrop(t *testing.T, accountErr error) {
+func testComponentCheckpointAndDrop(t *testing.T, newAccount string, accountErr error) {
 	t.Helper()
 	configmock.New(t).SetInTest("run_path", t.TempDir())
 	var lc hooks
@@ -127,7 +129,11 @@ func testComponentCheckpointAndDrop(t *testing.T, accountErr error) {
 		processed <- visit(record(23, 2))
 		<-ctx.Done()
 	}
-	agentAccount := func() (string, error) { return serviceAccount, accountErr }
+	account := serviceAccount
+	if newAccount != "" {
+		account = newAccount
+	}
+	agentAccount := func() (string, error) { return account, accountErr }
 	newComponent(reqs, boot, agentAccount, source)
 	require.Len(t, lc, 1)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -151,9 +157,12 @@ func testComponentCheckpointAndDrop(t *testing.T, accountErr error) {
 	require.NotContains(t, body, `"coverage_status"`)
 	warnings := []string{"WorkSpaces lifecycle events: could not enqueue session.started; event dropped"}
 	if accountErr != nil {
+		warnings = append(warnings, "WorkSpaces lifecycle events: Agent account unavailable; omitting user attribution")
+	}
+	if accountErr != nil || newAccount != "" {
 		require.NotContains(t, body, `"user"`)
 		require.Contains(t, body, "WorkSpaces Personal: Windows session ended")
-		warnings = append(warnings, "WorkSpaces lifecycle events: Agent account unavailable; omitting user attribution")
+		require.Contains(t, body, `"message":"Windows session ended on fixture-host."`)
 	} else {
 		require.Contains(t, body, `"user":{"name":"alice","domain":"EXAMPLE"}`)
 		require.Contains(t, body, `WorkSpaces Personal: EXAMPLE\\alice signed out`)
