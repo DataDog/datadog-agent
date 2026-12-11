@@ -41,6 +41,9 @@ const (
 
 	// maxAlignment bounds the zero padding a retained section can add.
 	maxAlignment = 1 << 20
+	// maxOutputGrowth bounds the padding and headers an output can add beyond
+	// the input bytes it copies.
+	maxOutputGrowth = 1 << 20
 	// maxSectionNames bounds the section-name table read into memory. It matches
 	// the profiler's own ELF reader (pfelf's maxBytesLargeSection).
 	maxSectionNames = 16 << 20
@@ -91,7 +94,7 @@ func NewELFStream(ctx context.Context, input io.ReaderAt, inputSize int64, opts 
 	if err := s.planProgramHeaders(); err != nil {
 		return nil, err
 	}
-	if err := s.planLayout(); err != nil {
+	if err := s.planLayout(inputSize); err != nil {
 		return nil, err
 	}
 	// Some steps read nothing more and don't check ctx: don't return a plan
