@@ -410,7 +410,7 @@ func (m *defaultMapper) getSketchBuckets(
 		lowerBound, upperBound := getBounds(explicitBounds, j)
 		originalLowerBound, originalUpperBound := lowerBound, upperBound
 
-		// Compute temporary bucketTags to have unique keys in the m.prevPts cache for each bucket
+		// Compute temporary bucketTags to have unique keys in the m.histPts cache for each bucket
 		// The bucketTags are computed from the bounds before the InsertInterpolate fix is done,
 		// otherwise in the case where p.MExplicitBounds() has a size of 1 (eg. [0]), the two buckets
 		// would have the same bucketTags (lower_bound:0 and upper_bound:0), resulting in a buggy behavior.

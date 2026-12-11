@@ -2996,7 +2996,7 @@ func TestMapCumulativeHistogramExtremaNameShared(t *testing.T) {
 					}
 					consumer = &mockFullConsumer{}
 					require.NotPanics(t, func() {
-						_, err := tr.MapMetrics(context.Background(), md, consumer, nil)
+						_, err := tr.MapMetrics(t.Context(), md, consumer, nil)
 						require.NoError(t, err)
 					})
 				}
@@ -3059,7 +3059,7 @@ func TestMapCumulativeCrossTypeCounterIsolation(t *testing.T) {
 			md := pmetric.NewMetrics()
 			add(md.ResourceMetrics().AppendEmpty().ScopeMetrics().AppendEmpty().Metrics(), i)
 			c = &mockFullConsumer{}
-			_, err := tr.MapMetrics(context.Background(), md, c, nil)
+			_, err := tr.MapMetrics(t.Context(), md, c, nil)
 			require.NoError(t, err)
 		}
 		return c
