@@ -195,13 +195,16 @@ pidfile_matches_process() {
 
 lifecycle_lock_is_held() {
   python3 - "$LOCK_FILE" <<'PY'
-import os, sys
+import fcntl, os, sys
 try:
     st_fd = os.fstat(9)
     st_path = os.stat(sys.argv[1])
+    if (st_fd.st_dev, st_fd.st_ino) != (st_path.st_dev, st_path.st_ino):
+        sys.exit(1)
+    fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
 except OSError:
     sys.exit(1)
-sys.exit(0 if (st_fd.st_dev, st_fd.st_ino) == (st_path.st_dev, st_path.st_ino) else 1)
+sys.exit(0)
 PY
 }
 
