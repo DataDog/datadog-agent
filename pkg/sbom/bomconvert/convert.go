@@ -29,7 +29,7 @@ func ConvertBOM(in *cyclonedx.BOM, simplifyBomRefs bool) *cyclonedx_v1_4.Bom {
 
 	b := newBomConvertor(simplifyBomRefs)
 
-	return &cyclonedx_v1_4.Bom{
+	bom := &cyclonedx_v1_4.Bom{
 		SpecVersion:        cyclonedx.SpecVersion1_4.String(),
 		Version:            pointer.Ptr(int32(in.Version)),
 		SerialNumber:       stringPtr(in.SerialNumber),
@@ -41,6 +41,10 @@ func ConvertBOM(in *cyclonedx.BOM, simplifyBomRefs bool) *cyclonedx_v1_4.Bom {
 		Compositions:       convertArray(in.Compositions, convertComposition),
 		Vulnerabilities:    convertArray(in.Vulnerabilities, b.convertVulnerability),
 	}
+	// Trivy reads strings from package databases and file paths, which can
+	// hold any bytes.
+	toValidUTF8(bom.ProtoReflect())
+	return bom
 }
 
 type bomConvertor struct {
