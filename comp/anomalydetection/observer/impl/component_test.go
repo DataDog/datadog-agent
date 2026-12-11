@@ -11,14 +11,22 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/servicefilter"
+	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	recorderdef "github.com/DataDog/datadog-agent/comp/anomalydetection/recorder/def"
+	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
+	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
+	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	"github.com/DataDog/datadog-agent/pkg/metrics"
+	"github.com/DataDog/datadog-agent/pkg/tagset"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"time"
 )
 
 type testLifecycle struct {
@@ -391,4 +399,130 @@ anomaly_detection:
 		assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryFilteredLogs, nil).GetCounter().GetValue())
 		assert.Greater(t, observerMetric(t, telComp, telemetryLogsAcceptedBytes, map[string]string{"source": "containers"}).GetCounter().GetValue(), 0.0)
 	})
+}
+
+type componentFakeWmeta struct {
+	workloadmeta.Component
+	*fakePodWmeta
+}
+
+func (w *componentFakeWmeta) Subscribe(name string, priority workloadmeta.SubscriberPriority, filter *workloadmeta.Filter) chan workloadmeta.EventBundle {
+	return w.fakePodWmeta.Subscribe(name, priority, filter)
+}
+
+func (w *componentFakeWmeta) Unsubscribe(ch chan workloadmeta.EventBundle) {
+	w.fakePodWmeta.Unsubscribe(ch)
+}
+
+type componentFakeTagger struct {
+	tagger.Component
+	*fakePodTagger
+}
+
+func (t *componentFakeTagger) Tag(entityID taggertypes.EntityID, card taggertypes.TagCardinality) ([]string, error) {
+	return t.fakePodTagger.Tag(entityID, card)
+}
+
+func (t *componentFakeTagger) Subscribe(id string, filter *taggertypes.Filter) (taggertypes.Subscription, error) {
+	return t.fakePodTagger.Subscribe(id, filter)
+}
+
+type componentMetricView struct {
+	observerdef.MetricView
+	name       string
+	metricType metrics.MetricType
+	tags       tagset.CompositeTags
+}
+
+func (m *componentMetricView) GetName() string                   { return m.name }
+func (m *componentMetricView) GetValue() float64                 { return 1 }
+func (m *componentMetricView) GetTags() tagset.CompositeTags     { return m.tags }
+func (m *componentMetricView) GetHost() string                   { return "" }
+func (m *componentMetricView) GetTimestampUnix() int64           { return 0 }
+func (m *componentMetricView) GetSampleRate() float64            { return 1 }
+func (m *componentMetricView) GetMetricType() metrics.MetricType { return m.metricType }
+
+func TestNewComponentPodAnnotationDynamicServiceFilter(t *testing.T) {
+	cfg := configmock.NewFromYAML(t, `
+logs_config:
+  experimental_adaptive_sampling:
+    smart_severity_profiles:
+      enabled: true
+anomaly_detection:
+  ingest:
+    default_service_policy: block
+`)
+	lc := &testLifecycle{}
+	telComp := telemetryimpl.NewMock(t)
+	wmeta := &componentFakeWmeta{fakePodWmeta: newFakePodWmeta()}
+	taggerComp := &componentFakeTagger{fakePodTagger: newFakePodTagger()}
+
+	provides, err := NewComponent(Requires{
+		Config:    cfg,
+		Telemetry: telComp,
+		WMeta:     option.New[workloadmeta.Component](wmeta),
+		Tagger:    option.New[tagger.Component](taggerComp),
+		Recorder:  option.None[recorderdef.Component](),
+		Lifecycle: lc,
+	})
+	require.NoError(t, err)
+	for _, h := range lc.hooks {
+		if h.OnStart != nil {
+			require.NoError(t, h.OnStart(context.Background()))
+		}
+	}
+	t.Cleanup(func() {
+		for idx := len(lc.hooks) - 1; idx >= 0; idx-- {
+			if lc.hooks[idx].OnStop != nil {
+				_ = lc.hooks[idx].OnStop(context.Background())
+			}
+		}
+	})
+
+	obs := provides.Comp.(*observerImpl)
+	metricsHandle := obs.GetHandle("dogstatsd")
+	logsHandle := obs.GetHandle("logs")
+
+	sample := &componentMetricView{
+		name:       "req.count",
+		metricType: metrics.GaugeType,
+		tags:       tagset.CompositeTagsFromSlice([]string{"service:payments"}),
+	}
+	acceptedMetricTags := map[string]string{"kind": "metrics", "source": "dogstatsd"}
+
+	// Initially blocked by default_service_policy=block.
+	require.False(t, obs.metricFilter.isServiceAllowed("dogstatsd", sample, 101))
+	metricsHandle.ObserveMetric(sample, 101)
+	logsHandle.ObserveLog(&countingTagsLogView{source: "docker", service: "payments", status: "error", content: "before"})
+	obs.Flush()
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryFilteredLogs, nil).GetCounter().GetValue())
+
+	// Annotated pod enables payments dynamically.
+	taggerComp.setTags(taggertypes.NewEntityID(taggertypes.KubernetesPodUID, "pod-1"), []string{"service:payments"}, false)
+	wmeta.sendSet(makeTestPod("pod-1", "pay-1", map[string]string{
+		servicefilter.PodAnnotationKey: `{"ingest": {"policy": "allow"}}`,
+	}, nil, "ctr-1"))
+	require.Eventually(t, func() bool {
+		f := obs.logFilter.activeServiceFilter()
+		return f != nil && f.AllowsService("payments")
+	}, 2*time.Second, 10*time.Millisecond)
+
+	metricsHandle.ObserveMetric(sample, 101)
+	logsHandle.ObserveLog(&countingTagsLogView{source: "docker", service: "payments", status: "error", content: "during"})
+	obs.Flush()
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryObservationsAccepted, acceptedMetricTags).GetCounter().GetValue())
+	assert.Greater(t, observerMetric(t, telComp, telemetryLogsAcceptedBytes, map[string]string{"source": "containers"}).GetCounter().GetValue(), 0.0)
+
+	// Removing pod blocks payments again.
+	wmeta.sendUnset("pod-1")
+	require.Eventually(t, func() bool {
+		f := obs.logFilter.activeServiceFilter()
+		return f != nil && f.BlocksAll()
+	}, 2*time.Second, 10*time.Millisecond)
+
+	metricsHandle.ObserveMetric(sample, 101)
+	logsHandle.ObserveLog(&countingTagsLogView{source: "docker", service: "payments", status: "error", content: "after"})
+	obs.Flush()
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryObservationsAccepted, acceptedMetricTags).GetCounter().GetValue())
+	assert.Equal(t, 2.0, observerMetric(t, telComp, telemetryFilteredLogs, nil).GetCounter().GetValue())
 }
