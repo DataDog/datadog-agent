@@ -1390,16 +1390,47 @@ func TestOpenShiftConfig(t *testing.T) {
 	})
 }
 
-// Every list in the kube-apiserver configuration is a flag of several values.
-func TestAPIServerListFlags(t *testing.T) {
-	typ := reflect.TypeFor[K8sKubeApiserverConfig]()
-	for i := range typ.NumField() {
-		f := typ.Field(i)
-		if f.Type.Kind() != reflect.Slice {
-			continue
+// Every list in the configuration of a component is a flag of several values.
+func TestListFlags(t *testing.T) {
+	for _, config := range []any{
+		K8sKubeApiserverConfig{},
+		K8sKubeControllerManagerConfig{},
+		K8sKubeSchedulerConfig{},
+		K8sKubeletConfig{},
+		K8sKubeProxyConfig{},
+		K8sEtcdConfig{},
+	} {
+		typ := reflect.TypeOf(config)
+		for i := range typ.NumField() {
+			f := typ.Field(i)
+			if f.Type.Kind() != reflect.Slice {
+				continue
+			}
+			name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+			assert.True(t, listFlags["--"+name], "%s --%s", typ.Name(), name)
 		}
-		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-		assert.True(t, apiserverListFlags["--"+name], "--%s", name)
+	}
+}
+
+// The kube-controller-manager operator of OpenShift passes each value of an
+// argument as a flag of its own, and kubeadm lets extraArgs repeat a flag. The
+// node reports every value of a repeated flag of several values, and the last
+// value of any other flag, as pflag parses them.
+func TestRepeatedFlags(t *testing.T) {
+	procs := procTable(`kube-controller-manager --controllers=* --controllers -bootstrapsigner --controllers=-ttl --feature-gates=AdminNetworkPolicy=true --feature-gates=RotateKubeletServerCertificate=true --profiling=true --profiling=false --tls-cipher-suites=TLS_AES_128_GCM_SHA256 --tls-cipher-suites=TLS_AES_256_GCM_SHA384
+kubelet --node-labels=eks.amazonaws.com/nodegroup=ng --node-labels=node-role.kubernetes.io/worker=
+`)
+	l := &loader{hostroot: t.TempDir()}
+	_, node := l.load(t.Context(), func(context.Context) []proc { return procs })
+	kcm := node.Components.KubeControllerManager
+	require.NotNil(t, kcm)
+	assert.Equal(t, new("AdminNetworkPolicy=true,RotateKubeletServerCertificate=true"), kcm.FeatureGates)
+	assert.Equal(t, "*,-bootstrapsigner,-ttl", kcm.SkippedFlags["--controllers"])
+	assert.Equal(t, []string{"TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384"}, kcm.TlsCipherSuites)
+	assert.Equal(t, new(false), kcm.Profiling)
+	// The label of EKS sits in the first --node-labels.
+	if assert.NotNil(t, node.ManagedEnvironment) {
+		assert.Equal(t, "eks", node.ManagedEnvironment.Name)
 	}
 }
 
