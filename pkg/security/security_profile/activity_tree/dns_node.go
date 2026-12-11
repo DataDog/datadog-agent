@@ -13,10 +13,10 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"time"
 	"unsafe"
 
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
-	"github.com/DataDog/datadog-agent/pkg/security/utils"
 )
 
 const (
@@ -184,14 +184,7 @@ func dnsFilterSubdomains(name string, maxDepth int) string {
 	return result
 }
 
-func (dn *DNSNode) evictImageTag(imageTagID uint64, DNSNames *utils.StringKeys) bool {
-	IsNodeEmpty := dn.EvictImageTag(imageTagID)
-	if IsNodeEmpty {
-		return true
-	}
-	// reconstruct the list of all DNS requests
-	if len(dn.Requests) > 0 {
-		DNSNames.Insert(dn.Requests[0].Question.Name)
-	}
-	return false
+// evictBefore runs the eviction tick on the DNS node. Returns whether it has no image tag left.
+func (dn *DNSNode) evictBefore(before time.Time) bool {
+	return dn.evictLeafBefore(before)
 }

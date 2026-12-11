@@ -127,6 +127,24 @@ func (b *NodeBase) HasImageTag(imageTagID uint64) bool {
 	return false
 }
 
+// expiredImageTags returns the image tags whose last seen is before the given timestamp
+func (b *NodeBase) expiredImageTags(before time.Time) []uint64 {
+	beforeNs := timeToNanos(before)
+	var expired []uint64
+	for _, entry := range b.seen {
+		if entry.lastSeen < beforeNs {
+			expired = append(expired, entry.id)
+		}
+	}
+	return expired
+}
+
+// evictLeafBefore runs the eviction tick on a node without children. Returns whether it has no image tag left.
+func (b *NodeBase) evictLeafBefore(before time.Time) bool {
+	b.EvictBeforeTimestamp(before)
+	return b.SeenIsEmpty()
+}
+
 // SeenIsEmpty returns true if no image tags are recorded.
 func (b *NodeBase) SeenIsEmpty() bool {
 	return len(b.seen) == 0

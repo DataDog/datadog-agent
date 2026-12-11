@@ -114,6 +114,7 @@ func (sn *SocketNode) Matches(toMatch *SocketNode) bool {
 // of bindSize() for every dropped BindNode — the caller subtracts this from Stats.SizeBytes
 // and additionally subtracts sn.size() if the socket itself ends up empty.
 func (sn *SocketNode) evictImageTag(imageTagID uint64) (bool, int64) {
+	sn.EvictImageTag(imageTagID)
 	var removed int64
 	// Filter in place, then clear the tail so we don't pin evicted *BindNode pointers in the
 	// backing array (they'd otherwise stay alive until the SocketNode itself is GC'd).
@@ -142,17 +143,22 @@ func (sn *SocketNode) evictImageTag(imageTagID uint64) (bool, int64) {
 	return len(newBind) == 0 && len(newConnect) == 0, removed
 }
 
-// evictBeforeTimestamp evicts bind/connect children by their own NodeBase timestamps (a
-// SocketNode's base is only stamped by TagAllNodes, not on insert, so it can't drive child
-// eviction). Returns (socketIsEmpty, bytesRemoved): the caller subtracts bytesRemoved and, when
-// empty, sn.size(). A childless socket carries no info, so it's reported empty regardless of base.
-func (sn *SocketNode) evictBeforeTimestamp(before time.Time) (bool, int64) {
+// evictBefore runs the eviction tick on the socket node: an image tag whose last seen is before the given
+// timestamp is removed from the socket and from all its bind and connect nodes, then the bind and connect nodes
+// run the tick for the image tags they still hold. Returns (socketIsEmpty, bytesRemoved): the caller subtracts
+// bytesRemoved and, when empty, sn.size(). A childless socket carries no info, so it's reported empty regardless
+// of its own seen elements, which a decoded profile doesn't hold.
+func (sn *SocketNode) evictBefore(before time.Time) (bool, int64) {
 	var removed int64
+	for _, imageTagID := range sn.expiredImageTags(before) {
+		_, bytes := sn.evictImageTag(imageTagID)
+		removed += bytes
+	}
 
 	// Filter in place, clearing the tail so evicted pointers aren't pinned (mirrors evictImageTag).
 	newBind := sn.Bind[:0]
 	for _, bind := range sn.Bind {
-		if bind.NodeBase.EvictBeforeTimestamp(before) > 0 && bind.SeenIsEmpty() {
+		if bind.evictLeafBefore(before) {
 			removed += bindSize(bind)
 			continue
 		}
@@ -163,7 +169,7 @@ func (sn *SocketNode) evictBeforeTimestamp(before time.Time) (bool, int64) {
 
 	newConnect := sn.Connect[:0]
 	for _, conn := range sn.Connect {
-		if conn.NodeBase.EvictBeforeTimestamp(before) > 0 && conn.SeenIsEmpty() {
+		if conn.evictLeafBefore(before) {
 			removed += connectSize(conn)
 			continue
 		}
@@ -171,9 +177,6 @@ func (sn *SocketNode) evictBeforeTimestamp(before time.Time) (bool, int64) {
 	}
 	clear(sn.Connect[len(newConnect):])
 	sn.Connect = newConnect
-
-	// Age out the socket's own image-tag timestamps so stale tags don't accumulate.
-	sn.NodeBase.EvictBeforeTimestamp(before)
 
 	return len(sn.Bind) == 0 && len(sn.Connect) == 0, removed
 }
