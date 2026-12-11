@@ -5,7 +5,8 @@
 
 //go:build kubeapiserver
 
-package k8s
+// Package sources provides the event sources of the resources that the orchestrator check does not store.
+package sources
 
 import (
 	"context"
@@ -31,22 +32,21 @@ const (
 	backoffResetInterval = 2 * time.Minute
 )
 
-// PodDeletionWatcher watches for pod deletion events using the Kubernetes watch API.
-// It uses client-go's RetryWatcher for automatic retry handling and performs client-side
+// PodDeletionSource is the event source of the deleted pods. It watches for pod deletion events using the Kubernetes
+// watch API. It uses client-go's RetryWatcher for automatic retry handling and performs client-side
 // filtering to process only deletion events. This ensures complete coverage of all pod
 // deletions regardless of phase, including force-deleted pods.
-type PodDeletionWatcher struct {
-	backoff      wait.Backoff
-	client       kubernetes.Interface
-	clock        clock.Clock
-	eventHandler func(*v1.Pod)
-	stopCh       chan struct{}
-	wg           sync.WaitGroup
+type PodDeletionSource struct {
+	backoff  wait.Backoff
+	client   kubernetes.Interface
+	clock    clock.Clock
+	mu       sync.Mutex
+	handlers []cache.ResourceEventHandler
 }
 
-// NewPodDeletionWatcher creates a new pod deletion event watcher that will run until the provided stop channel is closed.
-// The watcher will use exponential backoff to retry 410 Gone errors (resource version expired).
-func NewPodDeletionWatcher(client kubernetes.Interface, eventHandler func(*v1.Pod), stopCh chan struct{}) *PodDeletionWatcher {
+// NewPodDeletionSource creates a new pod deletion event source, which watches from Run until its stop channel is
+// closed. The watcher will use exponential backoff to retry 410 Gone errors (resource version expired).
+func NewPodDeletionSource(client kubernetes.Interface) *PodDeletionSource {
 	// Same as reflectors
 	backoff := wait.Backoff{
 		Cap:      30 * time.Second,
@@ -56,26 +56,24 @@ func NewPodDeletionWatcher(client kubernetes.Interface, eventHandler func(*v1.Po
 		Steps:    math.MaxInt32,
 	}
 
-	watcher := &PodDeletionWatcher{
-		backoff:      backoff,
-		client:       client,
-		clock:        clock.RealClock{},
-		eventHandler: eventHandler,
-		stopCh:       stopCh,
+	return &PodDeletionSource{
+		backoff: backoff,
+		client:  client,
+		clock:   clock.RealClock{},
 	}
-
-	watcher.start()
-	return watcher
 }
 
-// AwaitStop blocks until [PodDeletionWatcher] has stopped, it must be only be called after closing the stop channel.
-func (w *PodDeletionWatcher) AwaitStop() {
-	w.wg.Wait()
+// AddEventHandler adds a handler of the deleted pods.
+func (w *PodDeletionSource) AddEventHandler(handler cache.ResourceEventHandler) (cache.ResourceEventHandlerRegistration, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.handlers = append(w.handlers, handler)
+	return nil, nil
 }
 
 // getInitialResourceVersion gets the current resource version using a cheap List operation.
 // Using limit=1 ensures minimal data transfer while getting the current resource version.
-func (w *PodDeletionWatcher) getInitialResourceVersion(ctx context.Context) (string, error) {
+func (w *PodDeletionSource) getInitialResourceVersion(ctx context.Context) (string, error) {
 	listOpts := metav1.ListOptions{
 		Limit: 1,
 	}
@@ -90,7 +88,7 @@ func (w *PodDeletionWatcher) getInitialResourceVersion(ctx context.Context) (str
 
 // runWatch is used to watch events until the context is cancelled or an error not retried by the underlying
 // RetryWatcher occurs. In the later case the [errors.StatusError] object is returned.
-func (w *PodDeletionWatcher) runWatch(ctx context.Context, resourceVersion string) error {
+func (w *PodDeletionSource) runWatch(ctx context.Context, resourceVersion string) error {
 	watchFunc := func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
 		return w.client.CoreV1().Pods(metav1.NamespaceAll).Watch(ctx, options)
 	}
@@ -121,8 +119,7 @@ func (w *PodDeletionWatcher) runWatch(ctx context.Context, resourceVersion strin
 					log.Warnf("Delete event with non-pod object: %T", event.Object)
 					continue
 				}
-				// Invoke pod event handler
-				w.eventHandler(pod)
+				w.notifyDeletion(pod)
 
 			// Error not retried by RetryWatcher
 			case watch.Error:
@@ -137,33 +134,15 @@ func (w *PodDeletionWatcher) runWatch(ctx context.Context, resourceVersion strin
 	}
 }
 
-// start is used to run the pod deletion event watch loop. It creates two goroutines:
-//   - One that watches for stop signal and cancels the watch context
-//   - One that runs the watch loop which handles the watch lifecycle
-func (w *PodDeletionWatcher) start() {
-	// Create cancellable context for the watch loop
-	watchCtx, cancel := context.WithCancel(context.Background())
-
-	// Goroutine 1: cancel context on stop
-	w.wg.Go(func() {
-		select {
-		case <-w.stopCh:
-			cancel()
-		case <-watchCtx.Done():
-			cancel()
-		}
-	})
-
-	// Goroutine 2: run watch loop until context is cancelled or unhandled error occurs
-	w.wg.Go(func() {
-		if err := w.watchLoop(watchCtx); err != nil && err != context.Canceled {
-			log.Errorf("Watch loop exited with error: %v", err)
-		}
-	})
+// Run runs the pod deletion event watch loop until stopCh is closed or an unhandled error occurs.
+func (w *PodDeletionSource) Run(stopCh <-chan struct{}) {
+	if err := w.watchLoop(wait.ContextForChannel(stopCh)); err != nil && err != context.Canceled {
+		log.Errorf("Watch loop exited with error: %v", err)
+	}
 }
 
 // watchLoop uses exponential backoff to retry the list+watch operation on errors.
-func (w *PodDeletionWatcher) watchLoop(ctx context.Context) error {
+func (w *PodDeletionSource) watchLoop(ctx context.Context) error {
 	delayFunc := w.backoff.DelayWithReset(w.clock, backoffResetInterval)
 
 	return delayFunc.Until(ctx, true, true, func(context.Context) (done bool, err error) {
@@ -186,4 +165,13 @@ func (w *PodDeletionWatcher) watchLoop(ctx context.Context) error {
 		// We should continue only when the context is not cancelled, the delay function will handle that.
 		return false, nil
 	})
+}
+
+func (w *PodDeletionSource) notifyDeletion(pod *v1.Pod) {
+	w.mu.Lock()
+	handlers := w.handlers
+	w.mu.Unlock()
+	for _, handler := range handlers {
+		handler.OnDelete(pod)
+	}
 }

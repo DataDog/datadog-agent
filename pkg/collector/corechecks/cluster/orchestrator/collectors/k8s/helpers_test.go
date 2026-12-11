@@ -155,8 +155,8 @@ func RunCollectorTest(t *testing.T, config CollectorTestConfig, collector collec
 
 	// Wait for the informer to sync
 	if k8sCollector, ok := collector.(collectors.K8sCollector); ok {
-		informer := k8sCollector.Informer()
-		require.NotNil(t, informer, "the collector has no informer")
+		informer, stored := k8sCollector.Source().(cache.SharedInformer)
+		require.True(t, stored, "the collector has no informer")
 		cache.WaitForCacheSync(stopCh, informer.HasSynced)
 	}
 

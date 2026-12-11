@@ -254,6 +254,27 @@ func NewProcessor(h Handlers) *Processor {
 	}
 }
 
+// ListProcessor processes the listed resources of a collector: with handlers, one resource at a time, or with a custom
+// processor, like the cluster processor that aggregates the nodes into one cluster. It returns the numbers of listed and
+// processed resources, with processed at -1 after a panic.
+type ListProcessor interface {
+	Process(ctx ProcessorContext, list interface{}) (result ProcessResult, listed, processed int, err error)
+}
+
+// NewHandlerListProcessor returns the list processor of handlers, which cannot fail.
+func NewHandlerListProcessor(h Handlers) ListProcessor {
+	return handlerListProcessor{processor: NewProcessor(h)}
+}
+
+type handlerListProcessor struct {
+	processor *Processor
+}
+
+func (p handlerListProcessor) Process(ctx ProcessorContext, list interface{}) (ProcessResult, int, int, error) {
+	result, listed, processed := p.processor.Process(ctx, list)
+	return result, listed, processed, nil
+}
+
 // Handlers returns handlers used by the processor.
 func (p *Processor) Handlers() Handlers {
 	return p.h

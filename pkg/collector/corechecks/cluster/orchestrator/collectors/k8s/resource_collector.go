@@ -5,6 +5,7 @@
 
 //go:build kubeapiserver
 
+// Package k8s builds the collectors of the Kubernetes resources of the registry.
 package k8s
 
 import (
@@ -21,12 +22,14 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
-// ResourceCollector collects one version of a resource of the registry, from its informer.
+// ResourceCollector collects one version of a resource of the registry, from its source.
 type ResourceCollector struct {
 	resource  registry.Resource
 	metadata  *collectors.CollectorMetadata
-	processor *processors.Processor
-	informer  cache.SharedIndexInformer
+	processor processors.ListProcessor
+	// source reports the events of the resources: their informer, which also stores them, or the event source of
+	// resources that are not stored. It is nil until Init, and after an informer error.
+	source collectors.EventSource
 	// initErr is the informer error. The collector then sends nothing.
 	initErr error
 }
@@ -51,17 +54,15 @@ func NewResourceCollector(resource registry.Resource, version string, d registry
 			NodeType:                             resource.NodeType,
 			MaxMessageBytes:                      resource.MaxMessageBytes,
 		},
-		processor: processors.NewProcessor(processing.Handlers),
+		processor: processing.Processor,
 	}
 }
 
-// NewResourceCollectorVersions returns the collectors of the built-in resources of the registry, one for each version,
-// and the collectors that do not watch a resource: the cluster and terminated pods. API discovery selects custom
-// resources.
+// NewResourceCollectorVersions returns the collectors of the built-in resources of the registry, one for each version.
+// API discovery selects custom resources.
 func NewResourceCollectorVersions(d registry.Dependencies) []collectors.CollectorVersions {
 	resources := registry.Resources()
-	versions := make([]collectors.CollectorVersions, 0, len(resources)+2)
-	versions = append(versions, NewClusterCollectorVersions())
+	versions := make([]collectors.CollectorVersions, 0, len(resources))
 	for _, resource := range resources {
 		if resource.IsCustomResource() {
 			continue
@@ -72,7 +73,7 @@ func NewResourceCollectorVersions(d registry.Dependencies) []collectors.Collecto
 		}
 		versions = append(versions, collectors.NewCollectorVersions(resourceCollectors...))
 	}
-	return append(versions, NewTerminatedPodCollectorVersions(d.Config, d.Store, d.Tagger))
+	return versions
 }
 
 // GVR returns the group, version and API resource that the collector watches.
@@ -80,21 +81,24 @@ func (c *ResourceCollector) GVR() schema.GroupVersionResource {
 	return c.resource.GVR(c.metadata.Version)
 }
 
-// Informer returns the shared informer.
-func (c *ResourceCollector) Informer() cache.SharedInformer {
-	if c.informer == nil {
-		return nil
-	}
-	return c.informer
+// Source returns the informer or the event source of the resource.
+func (c *ResourceCollector) Source() collectors.EventSource {
+	return c.source
 }
 
-// Init gets the informer of the resource.
+// Init gets the source of the resource: its event source, or its informer.
 func (c *ResourceCollector) Init(rcfg *collectors.CollectorRunConfig) {
-	c.informer, c.initErr = c.resource.NewInformer(rcfg.OrchestratorInformerFactory, c.GVR())
-	if c.initErr != nil {
-		c.initErr = fmt.Errorf("unable to get the informer of %s: %w", c.metadata.FullName(), c.initErr)
-		_ = log.Errorc(c.initErr.Error(), orchestrator.ExtraLogContext...)
+	if c.resource.Watch.EventSource != nil {
+		c.source = c.resource.Watch.EventSource(rcfg)
+		return
 	}
+	informer, err := c.resource.NewInformer(rcfg.OrchestratorInformerFactory, c.GVR())
+	if err != nil {
+		c.initErr = fmt.Errorf("unable to get the informer of %s: %w", c.metadata.FullName(), err)
+		_ = log.Errorc(c.initErr.Error(), orchestrator.ExtraLogContext...)
+		return
+	}
+	c.source = informer
 }
 
 // Metadata is used to access information about the collector.
@@ -107,7 +111,11 @@ func (c *ResourceCollector) Run(rcfg *collectors.CollectorRunConfig) (*collector
 	if c.initErr != nil {
 		return nil, c.initErr
 	}
-	list := c.informer.GetIndexer().List()
+	// A resource that is not stored lists nothing.
+	list := []interface{}{}
+	if informer, ok := c.source.(cache.SharedInformer); ok {
+		list = informer.GetStore().List()
+	}
 	if maxCount := c.resource.MaxCount; maxCount != nil && len(list) > *maxCount {
 		return nil, collectors.NewListingError(fmt.Errorf("crd collector %s/%s has reached to the limit %d, skipping it", c.metadata.GroupVersion(), c.metadata.Name, *maxCount))
 	}
@@ -122,9 +130,13 @@ func (c *ResourceCollector) Process(rcfg *collectors.CollectorRunConfig, list in
 	}
 	ctx := collectors.NewK8sProcessorContext(rcfg, c.metadata)
 
-	processResult, listed, processed := c.processor.Process(ctx, list)
+	processResult, listed, processed, err := c.processor.Process(ctx, list)
 	if processed == -1 {
 		return nil, collectors.ErrProcessingPanic
+	}
+	// A custom processor can fail, for example when it reads extra information from the API server.
+	if err != nil {
+		return nil, collectors.NewProcessingError(err)
 	}
 
 	return &collectors.CollectorRunResult{

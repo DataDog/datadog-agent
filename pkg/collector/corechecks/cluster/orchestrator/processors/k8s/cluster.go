@@ -44,9 +44,10 @@ var (
 // This is why that processor is custom and not following the generic logic like
 // other resources.
 type ClusterProcessor struct {
-	processors.Processor
 	nodeHandlers processors.Handlers
 }
+
+var _ processors.ListProcessor = (*ClusterProcessor)(nil)
 
 // NewClusterProcessor creates a new processor for the Kubernetes cluster
 // resource.
@@ -56,9 +57,9 @@ func NewClusterProcessor() *ClusterProcessor {
 	}
 }
 
-// Process is used to process a list of node resources forming a cluster.
-func (p *ClusterProcessor) Process(ctx processors.ProcessorContext, list interface{}) (processResult processors.ProcessResult, processed int, err error) {
-	processed = -1
+// Process is used to process a list of node resources forming a cluster. It lists one resource: the cluster.
+func (p *ClusterProcessor) Process(ctx processors.ProcessorContext, list interface{}) (processResult processors.ProcessResult, listed, processed int, err error) {
+	listed, processed = 1, -1
 
 	processResult = processors.ProcessResult{
 		MetadataMessages: []model.MessageBody{},
@@ -134,12 +135,12 @@ func (p *ClusterProcessor) Process(ctx processors.ProcessorContext, list interfa
 
 	kubeSystemCreationTimestamp, err := getKubeSystemCreationTimeStamp(pctx.APIClient.Cl.CoreV1())
 	if err != nil {
-		return processResult, 0, fmt.Errorf("error getting server kube system creation timestamp: %s", err.Error())
+		return processResult, listed, 0, fmt.Errorf("error getting server kube system creation timestamp: %s", err.Error())
 	}
 
 	apiVersion, err := pctx.APIClient.Cl.Discovery().ServerVersion()
 	if err != nil {
-		return processResult, 0, fmt.Errorf("error getting server apiVersion: %s", err.Error())
+		return processResult, listed, 0, fmt.Errorf("error getting server apiVersion: %s", err.Error())
 	}
 
 	clusterModel.ApiServerVersions = map[string]int32{apiVersion.String(): 1}
@@ -149,7 +150,7 @@ func (p *ClusterProcessor) Process(ctx processors.ProcessorContext, list interfa
 	}
 
 	if err := fillClusterResourceVersion(clusterModel); err != nil {
-		return processResult, 0, fmt.Errorf("failed to compute resource version: %s", err.Error())
+		return processResult, listed, 0, fmt.Errorf("failed to compute resource version: %s", err.Error())
 	}
 
 	if orchestrator.SkipKubernetesResource(types.UID(pctx.ClusterID), clusterModel.ResourceVersion, orchestrator.K8sCluster) {
@@ -159,13 +160,13 @@ func (p *ClusterProcessor) Process(ctx processors.ProcessorContext, list interfa
 			NodeType:  orchestrator.K8sCluster,
 		}
 		orchestrator.KubernetesResourceCache.Set(orchestrator.BuildStatsKey(orchestrator.K8sCluster), stats, orchestrator.NoExpiration)
-		return processResult, 0, nil
+		return processResult, listed, 0, nil
 	}
 
 	yaml, err := json.Marshal(clusterModel)
 	if err != nil {
 		log.Warnc(processors.NewMarshallingError(err).Error(), orchestrator.ExtraLogContext...)
-		return processResult, 0, nil
+		return processResult, listed, 0, nil
 	}
 
 	metadataMessages := []model.MessageBody{
@@ -207,7 +208,7 @@ func (p *ClusterProcessor) Process(ctx processors.ProcessorContext, list interfa
 		ManifestMessages: manifestMessages,
 	}
 
-	return processResult, 1, nil
+	return processResult, listed, 1, nil
 }
 
 func fillClusterResourceVersion(c *model.Cluster) error {
