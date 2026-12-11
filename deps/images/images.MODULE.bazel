@@ -1,0 +1,14 @@
+pull = use_repo_rule("@rules_img//img:pull.bzl", "pull")
+
+# fakeintake runtime base: sh and curl for the ECS health check
+pull(
+    name = "curlimages_curl",
+    digest = "sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c",
+    platforms = [
+        "linux/amd64",
+        "linux/arm64",
+    ],
+    registry = "index.docker.io",
+    repository = "curlimages/curl",
+    tag = "8.24.0",
+)
