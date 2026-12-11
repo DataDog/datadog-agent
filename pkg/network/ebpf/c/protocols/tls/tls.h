@@ -845,6 +845,7 @@ static __always_inline tls_hello_status_t parse_tls_hello(struct __sk_buff *skb,
             wrapper->info.key_exchange_group = 0;
             wrapper->info.dhe_prime_size = 0;
             wrapper->info.alert_description = 0;
+            wrapper->server_flight_walked = 0;
             wrapper->client_random = client_random;
         }
         status = parse_client_hello(skb, offset, hello_end, data_end, &wrapper->info, resume);
@@ -890,6 +891,9 @@ static __always_inline tls_hello_status_t parse_tls_hello(struct __sk_buff *skb,
 // flight in one segment takes 4 to 9 steps. Each step is about 230 instructions, and the program must stay under
 // the 4,096 instructions that kernels before 5.2 allow.
 #define TLS_FLIGHT_MAX_STEPS 12
+// Times the walk tail-calls itself to go on in the same packet once its steps are used up. A packet that GRO or TSO
+// merged can hold a whole flight, and short records take two steps each.
+#define TLS_FLIGHT_MAX_REENTRIES 4
 // The ServerKeyExchange must start within this many bytes after the ServerHello
 #define TLS_FLIGHT_MAX_BYTES 16384
 // Segments of the server flight walked, the ServerHello's included
@@ -921,6 +925,8 @@ typedef enum {
     // Too many steps, bytes or segments
     TLS_FLIGHT_LIMIT,
     TLS_FLIGHT_MALFORMED,
+    // The steps for one call are used up before the end of the packet: the walk goes on in the same packet
+    TLS_FLIGHT_OUT_OF_STEPS,
 } tls_flight_status_t;
 
 // tls12_key_exchange tells whether a TLS 1.2 cipher suite has an ECDHE or DHE ServerKeyExchange. PSK suites are
@@ -966,9 +972,10 @@ static __always_inline tls_key_exchange_t tls12_key_exchange(__u16 cipher_suite)
 // field, into found.
 // ECDHE (RFC 8422 Section 5.4): curve_type(1), then for a named curve the NamedCurve(2), which goes to
 // key_exchange_group. Explicit curves are reported as the code points that stand for them.
-// DHE (RFC 5246 Section 7.4.3): the length(2) of dh_p, in bytes. It goes to dhe_prime_size in 64-bit units, rounded
-// to the nearest, which also absorbs a leading zero byte.
-static __always_inline tls_flight_status_t parse_server_key_exchange(__u32 field, __u8 key_exchange, tls_info_t *found) {
+// DHE (RFC 5246 Section 7.4.3): the length(2) of dh_p, in bytes, which must fit in the message of length msg_length.
+// It goes to dhe_prime_size in 64-bit units, rounded to the nearest, which also absorbs a leading zero byte. A prime
+// too large for the byte, above 16,320 bits, is left unknown.
+static __always_inline tls_flight_status_t parse_server_key_exchange(__u32 field, __u32 msg_length, __u8 key_exchange, tls_info_t *found) {
     if (key_exchange == TLS_KEY_EXCHANGE_ECDHE) {
         __u16 group = 0;
         switch (field >> 24) {
@@ -989,11 +996,14 @@ static __always_inline tls_flight_status_t parse_server_key_exchange(__u32 field
         return TLS_FLIGHT_PARSED;
     }
 
-    __u32 units = ((field >> 16) + 4) / 8;
-    if (units == 0) {
+    __u32 prime_length = field >> 16;
+    __u32 units = (prime_length + 4) / 8;
+    if (units == 0 || prime_length + 2 > msg_length) {
         return TLS_FLIGHT_MALFORMED;
     }
-    found->dhe_prime_size = units > 0xFF ? 0xFF : units;
+    if (units <= 0xFF) {
+        found->dhe_prime_size = units;
+    }
     return TLS_FLIGHT_PARSED;
 }
 
@@ -1016,7 +1026,7 @@ static __always_inline tls_flight_status_t tls_flight_field(tls_flight_progress_
     __u32 field = flight->hs_acc;
     flight->hs_read = 0;
     if (flight->phase == TLS_FLIGHT_SKE) {
-        return parse_server_key_exchange(field, flight->key_exchange, found);
+        return parse_server_key_exchange(field, flight->msg_remaining, flight->key_exchange, found);
     }
 
     __u32 length = field & 0xFFFFFF;
@@ -1025,6 +1035,7 @@ static __always_inline tls_flight_status_t tls_flight_field(tls_flight_progress_
         if (length < TLS_FLIGHT_FIELD_LENGTH) {
             return TLS_FLIGHT_MALFORMED;
         }
+        flight->msg_remaining = length;
         flight->phase = TLS_FLIGHT_SKE;
         return TLS_FLIGHT_WALKING;
     case TLS_HANDSHAKE_SERVER_HELLO_DONE:
@@ -1121,7 +1132,7 @@ static __always_inline tls_flight_status_t tls_flight_walk(struct __sk_buff *skb
 
     if (status == TLS_FLIGHT_WALKING) {
         // The last step may have read the end of the packet.
-        status = *offset >= data_end ? TLS_FLIGHT_CONTINUES : TLS_FLIGHT_LIMIT;
+        status = *offset >= data_end ? TLS_FLIGHT_CONTINUES : TLS_FLIGHT_OUT_OF_STEPS;
     }
     return status;
 }

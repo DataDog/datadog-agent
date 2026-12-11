@@ -367,6 +367,7 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
     // Zeroed as a whole: old verifiers reject padding left uninitialized in a map value on the stack.
     tls_handshake_continuation_t pending;
     bpf_memset(&pending, 0, sizeof(pending));
+    pending.started = bpf_ktime_get_ns();
     pending.expected_seq = skb_info.tcp_seq + (skb_info.data_end - skb_info.data_off);
     pending.sport = sport;
     tls_hello_bounds_t bounds = {0};
@@ -376,6 +377,7 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
     }
 
     if (bpf_map_update_elem(&tls_handshake_continuation, &normalized_tup, &pending, BPF_ANY) < 0) {
+        increment_telemetry_count(tls_continuation_insert_failed);
         increment_telemetry_count(tls_hello_truncated);
         return;
     }
@@ -408,6 +410,7 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_he
     }
     pending = *entry;
     if (pending.kind == TLS_CONTINUATION_SERVER_FLIGHT) {
+        classification_ctx->tls_flight_reentries = 0;
         bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_SERVER_FLIGHT_PROG);
         return;
     }
@@ -585,6 +588,7 @@ __maybe_unused static __always_inline void start_tls_server_flight(struct __sk_b
     // Zeroed as a whole: old verifiers reject padding left uninitialized in a map value on the stack.
     tls_handshake_continuation_t pending;
     bpf_memset(&pending, 0, sizeof(pending));
+    pending.started = bpf_ktime_get_ns();
     pending.expected_seq = skb_info.tcp_seq + (bounds->hello_end - skb_info.data_off);
     pending.sport = classification_ctx->tuple.sport;
     // The walk counts the segments it walks, and this one only if the flight goes on in it.
@@ -594,6 +598,7 @@ __maybe_unused static __always_inline void start_tls_server_flight(struct __sk_b
     pending.flight.phase = TLS_FLIGHT_MSG_HEADER;
     pending.flight.key_exchange = key_exchange;
     if (bpf_map_update_elem(&tls_handshake_continuation, normalized_tup, &pending, BPF_ANY) < 0) {
+        increment_telemetry_count(tls_continuation_insert_failed);
         increment_telemetry_count(tls_ske_truncated);
         return;
     }
@@ -605,6 +610,7 @@ __maybe_unused static __always_inline void start_tls_server_flight(struct __sk_b
     }
     stack->flags |= FLAG_TLS_CONTINUATION;
     if (walk_now) {
+        classification_ctx->tls_flight_reentries = 0;
         bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_SERVER_FLIGHT_PROG);
     }
 }
@@ -630,10 +636,11 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
         return;
     }
     __u8 key_exchange = tls12_key_exchange(tls_info->info.cipher_suite);
-    // Nothing to do either if a copy of this ServerHello already led to the ServerKeyExchange.
-    if (key_exchange == TLS_KEY_EXCHANGE_NONE || tls_info->info.key_exchange_group != 0 || tls_info->info.dhe_prime_size != 0) {
+    // Nothing to do either if a copy of this ServerHello already started a walk, whether or not it ended.
+    if (key_exchange == TLS_KEY_EXCHANGE_NONE || tls_info->server_flight_walked) {
         return;
     }
+    tls_info->server_flight_walked = 1;
     start_tls_server_flight(skb, classification_ctx, &normalized_tup, &bounds, key_exchange);
 }
 
@@ -648,41 +655,52 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_se
     }
     conn_tuple_t normalized_tup = classification_ctx->tuple;
     normalize_tuple(&normalized_tup);
-    tls_handshake_continuation_t *entry = bpf_map_lookup_elem(&tls_handshake_continuation, &normalized_tup);
-    if (!entry) {
-        // Deleted when the connection closed
-        clear_tls_continuation(&normalized_tup);
-        return;
-    }
     // The walk works on a copy in the per-CPU classification context (see tls_flight_walk).
     tls_handshake_continuation_t *pending = &classification_ctx->tls_continuation;
-    *pending = *entry;
-    if (pending->kind != TLS_CONTINUATION_SERVER_FLIGHT || pending->sport != classification_ctx->tuple.sport) {
-        return;
-    }
-
     skb_info_t skb_info = classification_ctx->skb_info;
     __u32 payload_length = skb_info.data_end - skb_info.data_off;
-    __s32 seq_delta = (__s32)(pending->expected_seq - skb_info.tcp_seq);
-    if (seq_delta < 0) {
-        end_tls_server_flight(&normalized_tup, TLS_FLIGHT_TRUNCATED);
-        return;
-    }
-    if ((__u32)seq_delta >= payload_length) {
-        return;
-    }
-    pending->segments++;
-    if (pending->segments > TLS_FLIGHT_MAX_SEGMENTS) {
-        end_tls_server_flight(&normalized_tup, TLS_FLIGHT_LIMIT);
-        return;
-    }
-    if (pending->segments == 2) {
-        increment_telemetry_count(tls_server_flight_continued);
+
+    // A call that goes on in the same packet finds the walk where the previous one left it.
+    if (classification_ctx->tls_flight_reentries == 0) {
+        tls_handshake_continuation_t *entry = bpf_map_lookup_elem(&tls_handshake_continuation, &normalized_tup);
+        if (!entry) {
+            // Deleted when the connection closed, or by the map cleaner
+            clear_tls_continuation(&normalized_tup);
+            return;
+        }
+        *pending = *entry;
+        if (pending->kind != TLS_CONTINUATION_SERVER_FLIGHT || pending->sport != classification_ctx->tuple.sport) {
+            return;
+        }
+
+        __s32 seq_delta = (__s32)(pending->expected_seq - skb_info.tcp_seq);
+        if (seq_delta < 0) {
+            end_tls_server_flight(&normalized_tup, TLS_FLIGHT_TRUNCATED);
+            return;
+        }
+        if ((__u32)seq_delta >= payload_length) {
+            return;
+        }
+        pending->segments++;
+        if (pending->segments > TLS_FLIGHT_MAX_SEGMENTS) {
+            end_tls_server_flight(&normalized_tup, TLS_FLIGHT_LIMIT);
+            return;
+        }
+        if (pending->segments == 2) {
+            increment_telemetry_count(tls_server_flight_continued);
+        }
+        classification_ctx->tls_flight_offset = skb_info.data_off + seq_delta;
     }
 
-    classification_ctx->tls_flight_offset = skb_info.data_off + seq_delta;
     tls_info_t found = {0};
     tls_flight_status_t status = tls_flight_walk(skb, &pending->flight, &classification_ctx->tls_flight_offset, skb_info.data_end, &found);
+    if (status == TLS_FLIGHT_OUT_OF_STEPS) {
+        if (classification_ctx->tls_flight_reentries < TLS_FLIGHT_MAX_REENTRIES) {
+            classification_ctx->tls_flight_reentries++;
+            bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_SERVER_FLIGHT_PROG);
+        }
+        status = TLS_FLIGHT_LIMIT;
+    }
     if (status == TLS_FLIGHT_CONTINUES) {
         pending->expected_seq = skb_info.tcp_seq + payload_length;
         tls_handshake_continuation_t next = *pending;

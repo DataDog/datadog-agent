@@ -54,6 +54,10 @@ typedef struct {
     // Two handshakes share it with a probability of 1 in 2^32. Placed before info to avoid an interior hole.
     __u32 client_random;
     tls_info_t info;
+    // Whether the server flight of the handshake in info was walked for its ServerKeyExchange, so that a ServerHello
+    // seen again after the walk ended doesn't start another one
+    __u8 server_flight_walked;
+    __u8 _pad;
 } tls_info_wrapper_t;
 
 // What a ClientHello parse resumes in the next segment
@@ -118,6 +122,8 @@ typedef enum {
 // server flight of a TLS 1.2 handshake up to its ServerKeyExchange. The server speaks only after the whole
 // ClientHello, so a connection never needs both.
 typedef struct {
+    // When the parse started, in bpf_ktime_get_ns time, so that the map cleaner can remove parses that never end
+    __u64 started;
     // CLIENT_HELLO: sequence number of the next segment from the client. SERVER_FLIGHT: sequence number of the
     // next byte to walk.
     __u32 expected_seq;
@@ -126,7 +132,7 @@ typedef struct {
     __u16 segments;
     // A tls_continuation_kind_t
     __u8 kind;
-    __u8 _pad[3];
+    __u8 _pad[7];
     union {
         tls_hello_resume_t resume;
         tls_flight_progress_t flight;
@@ -244,6 +250,7 @@ typedef struct {
     __u64 tls_ske_limit;
     __u64 tls_ske_malformed;
     __u64 tls_server_flight_continued;
+    __u64 tls_continuation_insert_failed;
 } telemetry_t;
 
 typedef struct {

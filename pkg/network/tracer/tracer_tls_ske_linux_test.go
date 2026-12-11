@@ -43,8 +43,10 @@ const (
 	tlsHandshakeServerKeyExchange  = 12
 	tlsHandshakeCertificateStatus  = 22
 	tlsECCurveTypeExplicitPrime    = 1
+	tlsECCurveTypeExplicitChar2    = 2
 	tlsECCurveTypeNamedCurve       = 3
 	tlsGroupArbitraryExplicitPrime = 0xFF01
+	tlsGroupArbitraryExplicitChar2 = 0xFF02
 	// Cipher suites without ECDHE or DHE ServerKeyExchange parameters to parse
 	tlsRSAWithAES128GCMSHA256       = 0x009C
 	tlsECDHEPSKWithAES128CBCSHA256  = 0xC037
@@ -52,6 +54,7 @@ const (
 	tlsFlightMaxBytes               = 16384
 	tlsFlightMaxSegments            = 16
 	tlsFlightMaxStepsPerSegment     = 12
+	tlsFlightMaxReentries           = 4
 	skeWalkFirstPort                = 21000
 	skeWalkServerAddressLastByte    = 1
 	skeWalkClientAddressLastByte    = 2
@@ -107,6 +110,10 @@ func (s *TracerSuite) TestTLSServerKeyExchangeWalk() {
 					clientSeq += skeWalkClientSegmentPayloadSize
 					runClassifier(t, prog, frame)
 				}
+				if hello, ok := tt.clientHellos[j]; ok {
+					runClassifier(t, prog, ipv4TCPFrame(skeWalkClientAddressLastByte, skeWalkServerAddressLastByte, clientPort, serverPort, clientSeq, hello))
+					clientSeq += uint32(len(hello))
+				}
 				seq := uint32(skeWalkInitialSequenceNumber + seg[0])
 				runClassifier(t, prog, ipv4TCPFrame(skeWalkServerAddressLastByte, skeWalkClientAddressLastByte, serverPort, clientPort, seq, tt.flight[seg[0]:seg[1]]))
 			}
@@ -119,7 +126,7 @@ func (s *TracerSuite) TestTLSServerKeyExchangeWalk() {
 			assert.Equal(t, tt.pending, skeWalkPending(t, tr, serverPort, clientPort), "walk pending")
 			for _, counter := range skeOutcomeCounters {
 				if tt.outcome != nil && counter.name == tt.outcome.name {
-					assert.Equal(t, counter.get(before)+1, counter.get(after), "telemetry counter %s", counter.name)
+					assert.Equal(t, counter.get(before)+max(tt.walks, 1), counter.get(after), "telemetry counter %s", counter.name)
 				} else {
 					assert.Equal(t, counter.get(before), counter.get(after), "telemetry counter %s grew", counter.name)
 				}
@@ -139,10 +146,14 @@ type skeWalkTest struct {
 	segments [][2]int
 	// clientBefore lists the segments before which the client sends one of its own
 	clientBefore []int
+	// clientHellos holds the ClientHello records the client sends before the segment of each index
+	clientHellos map[int][]byte
 	group        uint16
 	primeSize    uint8
 	// outcome is the counter that grows when the walk ends, or nil if the flight isn't walked or is still pending
 	outcome *tlsTelemetryCounter
+	// walks is how many walks end with outcome, if more than one
+	walks uint64
 	// pending is set when the walk waits for a later segment
 	pending   bool
 	continued bool
@@ -164,6 +175,7 @@ func skeWalkTests() []skeWalkTest {
 	skeMessage := skeRecord + tlsRecordHeaderLen
 	skeBody := skeMessage + tlsHandshakeHeaderLen
 	whole := func(flight []byte) [][2]int { return [][2]int{{0, len(flight)}} }
+	dheFlightLen := len(recordPerMessage(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dheServerKeyExchange(256), done))
 	// Two cuts in the Certificate, so the ServerKeyExchange is in the third segment
 	firstCut, secondCut := skeRecord/2, skeRecord-64
 
@@ -244,6 +256,32 @@ func skeWalkTests() []skeWalkTest {
 			flight:   recordPerMessage(hello, cert, ecdheServerKeyExchange(tlsECCurveTypeExplicitPrime, 0), done),
 			segments: whole(recordPerMessage(hello, cert, ecdheServerKeyExchange(tlsECCurveTypeExplicitPrime, 0), done)),
 			group:    tlsGroupArbitraryExplicitPrime,
+			outcome:  parsed,
+		},
+		{
+			name:     "ECDHE-Explicit-Char2-Curve",
+			flight:   recordPerMessage(hello, cert, ecdheServerKeyExchange(tlsECCurveTypeExplicitChar2, 0), done),
+			segments: whole(recordPerMessage(hello, cert, ecdheServerKeyExchange(tlsECCurveTypeExplicitChar2, 0), done)),
+			group:    tlsGroupArbitraryExplicitChar2,
+			outcome:  parsed,
+		},
+		{
+			name:     "DHE-Zero-Length-Prime",
+			flight:   recordPerMessage(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dheServerKeyExchange(0), done),
+			segments: whole(recordPerMessage(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dheServerKeyExchange(0), done)),
+			outcome:  malformed,
+		},
+		{
+			name:     "DHE-Prime-Longer-Than-Message",
+			flight:   recordPerMessage(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dhePrimeOnly(256, 100), done),
+			segments: whole(recordPerMessage(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dhePrimeOnly(256, 100), done)),
+			outcome:  malformed,
+		},
+		{
+			// 16,384 bits is more than the byte holds, so the size is left unknown.
+			name:     "DHE-Prime-Too-Large-To-Report",
+			flight:   recordPerMessage(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), certificateMessage(100), dhePrimeOnly(2048, 2048), done),
+			segments: whole(recordPerMessage(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), certificateMessage(100), dhePrimeOnly(2048, 2048), done)),
 			outcome:  parsed,
 		},
 		{
@@ -335,11 +373,37 @@ func skeWalkTests() []skeWalkTest {
 			outcome:  limit,
 		},
 		{
-			// Each record is a step, and the steps per segment are bounded.
-			name:     "Too-Many-Steps-In-A-Segment",
+			// Short records take two steps each, more than one call has, so the walk goes on in the same segment.
+			name:     "Short-Records-In-One-Segment",
 			flight:   fragmentedRecords(100, hello, certificateMessage(tlsFlightMaxStepsPerSegment*100), p256, done),
 			segments: whole(fragmentedRecords(100, hello, certificateMessage(tlsFlightMaxStepsPerSegment*100), p256, done)),
+			group:    uint16(tls.CurveP256),
+			outcome:  parsed,
+		},
+		{
+			// The calls on one segment are bounded too.
+			name:     "Too-Many-Steps-In-A-Segment",
+			flight:   fragmentedRecords(30, hello, certificateMessage(tlsFlightMaxStepsPerSegment*(tlsFlightMaxReentries+1)*30), p256, done),
+			segments: whole(fragmentedRecords(30, hello, certificateMessage(tlsFlightMaxStepsPerSegment*(tlsFlightMaxReentries+1)*30), p256, done)),
 			outcome:  limit,
+		},
+		{
+			// A ServerHello seen again after the walk ended, such as on a bridge and its veth, doesn't walk again.
+			name:     "ServerHello-Seen-Again-After-The-Walk",
+			flight:   recordPerMessage(hello, cert, done),
+			segments: [][2]int{{0, len(recordPerMessage(hello, cert, done))}, {0, len(recordPerMessage(hello, cert, done))}},
+			outcome:  absent,
+		},
+		{
+			// A new connection on the tuple, told by its ClientHello random, gets its own walk and none of the
+			// previous connection's tags.
+			name:         "Tuple-Reuse-DHE-Then-ECDHE",
+			flight:       slices.Concat(recordPerMessage(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dheServerKeyExchange(256), done), perMessage),
+			segments:     [][2]int{{0, dheFlightLen}, {dheFlightLen, dheFlightLen + len(perMessage)}},
+			clientHellos: map[int][]byte{0: dheClientHello(0x3c), 1: dheClientHello(0x3d)},
+			group:        uint16(tls.CurveP256),
+			outcome:      parsed,
+			walks:        2,
 		},
 		{
 			name:     "RSA-Key-Exchange-Not-Walked",
@@ -621,6 +685,13 @@ func dheServerKeyExchange(primeLen int) []byte {
 	return handshakeMessage(tlsHandshakeServerKeyExchange, signedParams(params))
 }
 
+// dhePrimeOnly returns a DHE ServerKeyExchange that declares a prime of primeLen bytes and holds only bodyLen bytes
+// of it.
+func dhePrimeOnly(primeLen, bodyLen int) []byte {
+	params := binary.BigEndian.AppendUint16(nil, uint16(primeLen))
+	return handshakeMessage(tlsHandshakeServerKeyExchange, append(params, bytes.Repeat([]byte{0xff}, bodyLen)...))
+}
+
 // RFC 3526 group 14, the 2048-bit MODP group
 const dhParams2048 = `-----BEGIN DH PARAMETERS-----
 MIIBCAKCAQEA///////////JD9qiIWjCNMTGYouA3BzRKQJOCIpnzHQCC76mOxOb
@@ -706,6 +777,13 @@ func (s *TracerSuite) TestTLSServerKeyExchange() {
 			name:     "OpenSSL-DHE-1024",
 			run:      openSSLDHEHandshake(dhParams1024),
 			present:  []string{chosenTLS12, bitsTag(1024)},
+			counters: []tlsTelemetryCounter{skeParsedCounter},
+		},
+		{
+			// Short records take more steps than one call of the walk has.
+			name:     "OpenSSL-ECDHE-Short-Records-In-One-Packet",
+			run:      openSSLShortRecordsHandshake,
+			present:  []string{chosenTLS12, groupTag(tls.CurveP256)},
 			counters: []tlsTelemetryCounter{skeParsedCounter},
 		},
 		{
@@ -851,60 +929,16 @@ func (c *chunkFirstWriteConn) Write(b []byte) (int, error) {
 // crypto/tls has no DHE suites.
 func openSSLDHEHandshake(dhParams string) func(t *testing.T) uint16 {
 	return func(t *testing.T) uint16 {
-		openssl, err := exec.LookPath("openssl")
-		if err != nil {
-			t.Skipf("openssl not found: %s", err)
-		}
-		crtPath, keyPath, err := usmtestutil.GetCertsPaths()
-		require.NoError(t, err)
 		paramsPath := filepath.Join(t.TempDir(), "dhparams.pem")
 		require.NoError(t, os.WriteFile(paramsPath, []byte(dhParams), 0o600))
+		addr, _ := startOpenSSLServer(t, "DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES128-SHA", "-dhparam", paramsPath)
 
-		version, err := exec.Command(openssl, "version").Output()
+		conn, err := tracertestutil.DialTCP("tcp", addr)
 		require.NoError(t, err)
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		require.NoError(t, err)
-		port := portOf(t, ln.Addr().String())
-		require.NoError(t, ln.Close())
-
-		ciphers := "DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES128-SHA"
-		accept := strconv.Itoa(int(port))
-		if !strings.HasPrefix(string(version), "OpenSSL 1.0.") {
-			// Security levels, which reject 1024-bit DH parameters on some distributions, and host:port listen
-			// addresses came with OpenSSL 1.1.0. Older versions listen on IPv4.
-			ciphers += ":@SECLEVEL=0"
-			accept = "127.0.0.1:" + accept
-		}
-
-		cmd := exec.Command(openssl, "s_server", "-accept", accept, "-cert", crtPath, "-key", keyPath,
-			"-dhparam", paramsPath, "-cipher", ciphers, "-tls1_2", "-quiet")
-		// s_server stops at the end of its input.
-		stdin, err := cmd.StdinPipe()
-		require.NoError(t, err)
-		var output bytes.Buffer
-		cmd.Stdout = &output
-		cmd.Stderr = &output
-		require.NoError(t, cmd.Start())
-		t.Cleanup(func() {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-			_ = stdin.Close()
-			if t.Failed() {
-				t.Logf("openssl s_server output:\n%s", output.String())
-			}
-		})
-
-		addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port)))
-		var conn net.Conn
-		require.EventuallyWithT(t, func(ct *assert.CollectT) {
-			var err error
-			conn, err = tracertestutil.DialTCP("tcp", addr)
-			require.NoError(ct, err)
-		}, 10*time.Second, 100*time.Millisecond, "openssl s_server didn't start")
 		defer tracertestutil.GracefulCloseTCP(conn)
 		tracertestutil.SetTestDeadline(conn)
 
-		_, err = conn.Write(dheClientHello())
+		_, err = conn.Write(dheClientHello(0x3c))
 		require.NoError(t, err)
 		var header [tlsRecordHeaderLen]byte
 		var messages []byte
@@ -917,19 +951,108 @@ func openSSLDHEHandshake(dhParams string) func(t *testing.T) uint16 {
 			require.NoError(t, err)
 			messages = append(messages, body...)
 		}
-		return port
+		return portOf(t, addr)
 	}
 }
 
-// dheClientHello returns a TLS 1.2 ClientHello record offering DHE_RSA suites and SHA-256 and SHA-1 RSA signatures.
-func dheClientHello() []byte {
+// openSSLShortRecordsHandshake makes a Go TLS 1.2 ECDHE P-256 handshake with an OpenSSL server that sends a chain
+// of five certificates in records of at most 512 bytes, and returns the server's port. OpenSSL
+// writes the flight at once, so on loopback it arrives in one packet holding about 15 records.
+func openSSLShortRecordsHandshake(t *testing.T) uint16 {
+	crtPath, _, err := usmtestutil.GetCertsPaths()
+	require.NoError(t, err)
+	crt, err := os.ReadFile(crtPath)
+	require.NoError(t, err)
+	// The client skips verification, so the chain can repeat the certificate.
+	chainPath := filepath.Join(t.TempDir(), "chain.pem")
+	require.NoError(t, os.WriteFile(chainPath, bytes.Repeat(crt, 4), 0o600))
+	addr, openSSL10 := startOpenSSLServer(t, "ECDHE-RSA-AES128-GCM-SHA256", "-cert_chain", chainPath, "-max_send_frag", "512")
+	if openSSL10 {
+		t.Skip("-max_send_frag needs OpenSSL 1.1.0")
+	}
+
+	conn, err := tracertestutil.DialTCP("tcp", addr)
+	require.NoError(t, err)
+	defer conn.Close()
+	tracertestutil.SetTestDeadline(conn)
+	tlsConn := tls.Client(conn, &tls.Config{
+		MinVersion:             tls.VersionTLS12,
+		MaxVersion:             tls.VersionTLS12,
+		CurvePreferences:       []tls.CurveID{tls.CurveP256},
+		InsecureSkipVerify:     true,
+		SessionTicketsDisabled: true,
+	})
+	require.NoError(t, tlsConn.Handshake())
+	require.Len(t, tlsConn.ConnectionState().PeerCertificates, 5, "certificate chain")
+	return portOf(t, addr)
+}
+
+// startOpenSSLServer starts a TLS 1.2 openssl s_server with the test certificate, the given ciphers and extra
+// arguments, and returns its address once it accepts connections, and whether it is OpenSSL 1.0. It skips the test
+// if openssl isn't installed.
+func startOpenSSLServer(t *testing.T, ciphers string, args ...string) (string, bool) {
+	openssl, err := exec.LookPath("openssl")
+	if err != nil {
+		t.Skipf("openssl not found: %s", err)
+	}
+	crtPath, keyPath, err := usmtestutil.GetCertsPaths()
+	require.NoError(t, err)
+	version, err := exec.Command(openssl, "version").Output()
+	require.NoError(t, err)
+	openSSL10 := strings.HasPrefix(string(version), "OpenSSL 1.0.")
+	if openSSL10 && slices.Contains(args, "-max_send_frag") {
+		return "", true
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	port := portOf(t, ln.Addr().String())
+	require.NoError(t, ln.Close())
+	accept := strconv.Itoa(int(port))
+	if !openSSL10 {
+		// Security levels, which reject 1024-bit DH parameters on some distributions, and host:port listen
+		// addresses came with OpenSSL 1.1.0. Older versions listen on IPv4.
+		ciphers += ":@SECLEVEL=0"
+		accept = "127.0.0.1:" + accept
+	}
+
+	cmd := exec.Command(openssl, append([]string{"s_server", "-accept", accept, "-cert", crtPath, "-key", keyPath,
+		"-cipher", ciphers, "-tls1_2", "-quiet"}, args...)...)
+	// s_server stops at the end of its input.
+	stdin, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	cmd.Stderr = &output
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		_ = stdin.Close()
+		if t.Failed() {
+			t.Logf("openssl s_server output:\n%s", output.String())
+		}
+	})
+
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port)))
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		conn, err := net.DialTimeout("tcp", addr, time.Second)
+		require.NoError(ct, err)
+		_ = conn.Close()
+	}, 10*time.Second, 100*time.Millisecond, "openssl s_server didn't start")
+	return addr, openSSL10
+}
+
+// dheClientHello returns a TLS 1.2 ClientHello record offering DHE_RSA suites and SHA-256 and SHA-1 RSA signatures,
+// with a random of the given byte repeated.
+func dheClientHello(random byte) []byte {
 	sigAlgs := []byte{0, 6, 0x04, 0x01, 0x08, 0x04, 0x02, 0x01}
 	extensions := slices.Concat(tlsExtension(0x000d, sigAlgs), tlsExtension(0xff01, []byte{0}))
 	var hello []byte
 	hello = binary.BigEndian.AppendUint16(hello, tls.VersionTLS12)
-	hello = append(hello, bytes.Repeat([]byte{0x3c}, 32)...) // random
-	hello = append(hello, 0)                                 // session_id
-	hello = append(hello, 0, 4)                              // cipher_suites
+	hello = append(hello, bytes.Repeat([]byte{random}, 32)...)
+	hello = append(hello, 0)    // session_id
+	hello = append(hello, 0, 4) // cipher_suites
 	hello = binary.BigEndian.AppendUint16(hello, tlsDHERSAWithAES128GCMSHA256)
 	hello = binary.BigEndian.AppendUint16(hello, 0x0033) // TLS_DHE_RSA_WITH_AES_128_CBC_SHA
 	hello = append(hello, 1, 0)                          // compression_methods: null
