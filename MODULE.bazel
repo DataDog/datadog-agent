@@ -86,7 +86,7 @@ bazel_dep(name = "apple_support", version = "2.13.0")  # provides --platforms=@a
 bazel_dep(name = "bazel_features", version = "1.57.0")
 bazel_dep(name = "bazel_lib", version = "3.9.0")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
-bazel_dep(name = "buildozer", version = "10.1.0.bcr.1")
+bazel_dep(name = "buildozer", version = "10.3.0")
 bazel_dep(name = "gawk", version = "5.4.0.bcr.5")
 bazel_dep(name = "gazelle", version = "0.54.0")
 bazel_dep(name = "gcc_toolchain", version = "0.12.1")
