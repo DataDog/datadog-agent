@@ -264,133 +264,238 @@ func isDarwinHTTPPrefix(prefix []byte) bool {
 	return false
 }
 
+// darwinHelloStatus is the outcome of parsing a ClientHello or ServerHello.
+type darwinHelloStatus uint8
+
+const (
+	// darwinHelloParsed: parsed to the end of the hello, or to a ClientHello's supported_versions.
+	darwinHelloParsed darwinHelloStatus = iota
+	// darwinHelloTruncated: the hello continues past the bytes reassembled so far.
+	darwinHelloTruncated
+	// darwinHelloMalformed: a length points past the end of the structure that contains it.
+	darwinHelloMalformed
+)
+
+const (
+	tlsRecordHeaderLength = 5
+	tlsHelloHeaderLength  = 4
+	// version(2) + random(32) + session_id length(1) + cipher_suites length(2) + compression_methods length(1)
+	tlsMinHelloLength   = 38
+	tlsMaxSessionLength = 32
+)
+
+// darwinHelloReader reads hello fields bounded by end, the end of the structure that contains them, and by the
+// reassembled bytes in data.
+type darwinHelloReader struct {
+	data []byte
+}
+
+func (r darwinHelloReader) read(offset, size, end int) ([]byte, darwinHelloStatus) {
+	if offset+size > end {
+		return nil, darwinHelloMalformed
+	}
+	if offset+size > len(r.data) {
+		return nil, darwinHelloTruncated
+	}
+	return r.data[offset : offset+size], darwinHelloParsed
+}
+
+// parseDarwinTLSHandshake parses the ClientHello or ServerHello that starts the handshake record at the start of data.
+// The record can hold more handshake messages and continue past data: only the hello's own bytes are needed. It
+// reports whether data starts with a hello, and the tags known so far. A tag is published only once it is final, so a
+// later call with more bytes only adds tags.
 func parseDarwinTLSHandshake(data []byte) (tlstags.Tags, bool) {
-	if len(data) < 9 || data[0] != tlsHandshakeRecord {
+	// The record and hello headers and the hello fields up to the session_id length
+	const fixedLength = tlsRecordHeaderLength + tlsHelloHeaderLength + 2 + 32 + 1
+	if len(data) < fixedLength || data[0] != tlsHandshakeRecord {
 		return tlstags.Tags{}, false
 	}
 	recordLength := int(binary.BigEndian.Uint16(data[3:5]))
-	if recordLength < 4 || recordLength+5 > len(data) {
-		return tlstags.Tags{}, false
-	}
 	handshakeType := data[5]
 	handshakeLength := int(data[6])<<16 | int(data[7])<<8 | int(data[8])
-	if handshakeLength+4 > recordLength || handshakeLength+9 > len(data) {
+	if handshakeType != tlsClientHello && handshakeType != tlsServerHello {
 		return tlstags.Tags{}, false
 	}
-	body := data[9 : 9+handshakeLength]
-	switch handshakeType {
-	case tlsClientHello:
-		tags, ok := parseDarwinClientHello(body)
-		return tags, ok
-	case tlsServerHello:
-		tags, ok := parseDarwinServerHello(body)
-		return tags, ok
-	default:
+	// A hello split across records has a record header in the middle of it.
+	if handshakeLength < tlsMinHelloLength || handshakeLength+tlsHelloHeaderLength > recordLength {
 		return tlstags.Tags{}, false
 	}
+	if sessionLength := int(data[fixedLength-1]); sessionLength > tlsMaxSessionLength || handshakeLength < tlsMinHelloLength+sessionLength {
+		return tlstags.Tags{}, false
+	}
+
+	reader := darwinHelloReader{data: data}
+	offset := tlsRecordHeaderLength + tlsHelloHeaderLength
+	helloEnd := offset + handshakeLength
+	if handshakeType == tlsClientHello {
+		return reader.parseClientHello(offset, helloEnd), true
+	}
+	return reader.parseServerHello(offset, helloEnd), true
 }
 
-func parseDarwinClientHello(body []byte) (tlstags.Tags, bool) {
-	if len(body) < 35 {
-		return tlstags.Tags{}, false
+// skipFixedFields skips the version, the random and the session_id of a hello at offset, and returns the version.
+func (r darwinHelloReader) skipFixedFields(offset *int, helloEnd int) (uint16, darwinHelloStatus) {
+	field, status := r.read(*offset, 2+32+1, helloEnd)
+	if status != darwinHelloParsed {
+		return 0, status
 	}
-	legacyVersion := binary.BigEndian.Uint16(body[:2])
-	offset := 34
-	sessionLength := int(body[offset])
-	offset++
-	if offset+sessionLength+2 > len(body) {
-		return tlstags.Tags{}, false
-	}
-	offset += sessionLength
-	cipherLength := int(binary.BigEndian.Uint16(body[offset : offset+2]))
-	offset += 2
-	if cipherLength%2 != 0 || offset+cipherLength+1 > len(body) {
-		return tlstags.Tags{}, false
-	}
-	offset += cipherLength
-	compressionLength := int(body[offset])
-	offset++
-	if offset+compressionLength > len(body) {
-		return tlstags.Tags{}, false
-	}
-	offset += compressionLength
+	version := binary.BigEndian.Uint16(field)
+	*offset += len(field) + int(field[len(field)-1])
+	return version, darwinHelloParsed
+}
 
-	// The legacy version is an offer only without supported_versions (RFC 8446 Section 4.2.1): TLS 1.3 clients set it
-	// to TLS 1.2 whatever they offer.
-	tags := tlstags.Tags{OfferedVersions: offeredDarwinTLSVersion(legacyVersion)}
-	extensions, ok := darwinTLSExtensions(body, offset)
-	if !ok {
-		return tags, true
+// skipVector skips a vector with a lengthSize-byte length at offset.
+func (r darwinHelloReader) skipVector(offset *int, lengthSize, end int) (int, darwinHelloStatus) {
+	field, status := r.read(*offset, lengthSize, end)
+	if status != darwinHelloParsed {
+		return 0, status
 	}
-	if supported, found := extensions[tlsSupportedVersion]; found {
-		tags.OfferedVersions = 0
-		if len(supported) >= 1 {
-			length := int(supported[0])
-			if length <= len(supported)-1 && length%2 == 0 {
-				for pos := 1; pos < 1+length; pos += 2 {
-					tags.OfferedVersions |= offeredDarwinTLSVersion(binary.BigEndian.Uint16(supported[pos : pos+2]))
-				}
+	length := int(field[0])
+	if lengthSize == 2 {
+		length = int(binary.BigEndian.Uint16(field))
+	}
+	*offset += lengthSize + length
+	if *offset > end {
+		return 0, darwinHelloMalformed
+	}
+	return length, darwinHelloParsed
+}
+
+// darwinExtension delimits the data of an extension found by walkExtensions.
+type darwinExtension struct {
+	start, end int
+}
+
+func (e darwinExtension) found() bool { return e.end != 0 }
+
+// walkExtensions walks the extensions of a hello from the extensions length at offset, and returns where
+// supported_versions and key_share are. A ClientHello walk stops at supported_versions, the only one it needs. The walk
+// is bounded by the hello length, so unlike the eBPF parser it needs no limit on the number of extensions, and an
+// extension listed after many others is still found.
+func (r darwinHelloReader) walkExtensions(offset, helloEnd int, clientHello bool) (supportedVersions, keyShare darwinExtension, status darwinHelloStatus) {
+	length, status := r.skipVector(&offset, 2, helloEnd)
+	if status != darwinHelloParsed {
+		return supportedVersions, keyShare, status
+	}
+	extensionsEnd := offset
+	for offset -= length; offset < extensionsEnd; {
+		header, status := r.read(offset, 4, extensionsEnd)
+		if status != darwinHelloParsed {
+			return supportedVersions, keyShare, status
+		}
+		extension := darwinExtension{start: offset + 4, end: offset + 4 + int(binary.BigEndian.Uint16(header[2:]))}
+		if extension.end > extensionsEnd {
+			return supportedVersions, keyShare, darwinHelloMalformed
+		}
+		offset = extension.end
+		switch binary.BigEndian.Uint16(header) {
+		case tlsSupportedVersion:
+			supportedVersions = extension
+			if clientHello {
+				return supportedVersions, keyShare, darwinHelloParsed
 			}
+		case tlsKeyShare:
+			keyShare = extension
 		}
 	}
-	return tags, true
+	return supportedVersions, keyShare, darwinHelloParsed
 }
 
-func parseDarwinServerHello(body []byte) (tlstags.Tags, bool) {
-	if len(body) < 38 {
-		return tlstags.Tags{}, false
+// parseClientHello returns the versions a ClientHello offers. When supported_versions is present it lists them and the
+// legacy version must be ignored (RFC 8446 Section 4.2.1): TLS 1.3 clients set it to TLS 1.2 whatever they offer. So
+// the offered versions are published only once supported_versions has been read, or is known to be absent.
+func (r darwinHelloReader) parseClientHello(offset, helloEnd int) tlstags.Tags {
+	legacyVersion, status := r.skipFixedFields(&offset, helloEnd)
+	if status != darwinHelloParsed {
+		return tlstags.Tags{}
 	}
-	chosenVersion := binary.BigEndian.Uint16(body[:2])
-	offset := 34
-	sessionLength := int(body[offset])
-	offset++
-	if offset+sessionLength+3 > len(body) {
-		return tlstags.Tags{}, false
+	cipherLength, status := r.skipVector(&offset, 2, helloEnd)
+	if status != darwinHelloParsed || cipherLength%2 != 0 {
+		return tlstags.Tags{}
 	}
-	offset += sessionLength
-	cipherSuite := binary.BigEndian.Uint16(body[offset : offset+2])
-	offset += 3 // cipher suite plus compression method
-	var keyExchangeGroup uint16
-	if extensions, ok := darwinTLSExtensions(body, offset); ok {
-		if supported := extensions[tlsSupportedVersion]; len(supported) == 2 {
-			chosenVersion = binary.BigEndian.Uint16(supported)
-		}
-		// A ServerHello key_share starts with the group, and a HelloRetryRequest's is the selected group alone.
-		if keyShare := extensions[tlsKeyShare]; len(keyShare) >= 2 {
-			keyExchangeGroup = binary.BigEndian.Uint16(keyShare)
-		}
+	if _, status = r.skipVector(&offset, 1, helloEnd); status != darwinHelloParsed {
+		return tlstags.Tags{}
 	}
-	return tlstags.Tags{
-		ChosenVersion:    chosenVersion,
-		CipherSuite:      cipherSuite,
-		KeyExchangeGroup: keyExchangeGroup,
-	}, true
+	// The extensions are optional.
+	if offset == helloEnd {
+		return tlstags.Tags{OfferedVersions: offeredDarwinTLSVersion(legacyVersion)}
+	}
+	supportedVersions, _, status := r.walkExtensions(offset, helloEnd, true)
+	if status != darwinHelloParsed {
+		return tlstags.Tags{}
+	}
+	if !supportedVersions.found() {
+		return tlstags.Tags{OfferedVersions: offeredDarwinTLSVersion(legacyVersion)}
+	}
+
+	// A one-byte list length, then at least one version
+	field, status := r.read(supportedVersions.start, 1, supportedVersions.end)
+	if status != darwinHelloParsed {
+		return tlstags.Tags{}
+	}
+	length := int(field[0])
+	if length < 2 || length%2 != 0 || supportedVersions.start+1+length != supportedVersions.end {
+		return tlstags.Tags{}
+	}
+	list, status := r.read(supportedVersions.start+1, length, supportedVersions.end)
+	if status != darwinHelloParsed {
+		return tlstags.Tags{}
+	}
+	var tags tlstags.Tags
+	for pos := 0; pos < len(list); pos += 2 {
+		tags.OfferedVersions |= offeredDarwinTLSVersion(binary.BigEndian.Uint16(list[pos:]))
+	}
+	return tags
 }
 
-func darwinTLSExtensions(body []byte, offset int) (map[uint16][]byte, bool) {
-	if offset == len(body) {
-		return nil, false
+// parseServerHello returns the version, cipher suite and key exchange group a ServerHello chose. The cipher suite and
+// the group are published once read. In TLS 1.3 the legacy version is TLS 1.2 and the chosen one is in
+// supported_versions, so the legacy version is published only once supported_versions is known to be absent. A
+// malformed hello publishes nothing.
+func (r darwinHelloReader) parseServerHello(offset, helloEnd int) tlstags.Tags {
+	legacyVersion, status := r.skipFixedFields(&offset, helloEnd)
+	if status != darwinHelloParsed {
+		return tlstags.Tags{}
 	}
-	if offset+2 > len(body) {
-		return nil, false
+	// cipher_suite(2) and compression_method(1)
+	field, status := r.read(offset, 3, helloEnd)
+	if status != darwinHelloParsed {
+		return tlstags.Tags{}
 	}
-	length := int(binary.BigEndian.Uint16(body[offset : offset+2]))
-	offset += 2
-	if offset+length > len(body) {
-		return nil, false
+	tags := tlstags.Tags{CipherSuite: binary.BigEndian.Uint16(field)}
+	offset += len(field)
+	// The extensions are optional.
+	if offset == helloEnd {
+		tags.ChosenVersion = legacyVersion
+		return tags
 	}
-	extensions := make(map[uint16][]byte)
-	for end := offset + length; offset+4 <= end; {
-		typ := binary.BigEndian.Uint16(body[offset : offset+2])
-		extensionLength := int(binary.BigEndian.Uint16(body[offset+2 : offset+4]))
-		offset += 4
-		if offset+extensionLength > end {
-			return nil, false
+
+	supportedVersions, keyShare, walkStatus := r.walkExtensions(offset, helloEnd, false)
+	if walkStatus == darwinHelloMalformed {
+		return tlstags.Tags{}
+	}
+	// A ServerHello key_share starts with the group, and a HelloRetryRequest's is the selected group alone.
+	if keyShare.found() {
+		group, status := r.read(keyShare.start, 2, keyShare.end)
+		if status == darwinHelloMalformed {
+			return tlstags.Tags{}
 		}
-		extensions[typ] = body[offset : offset+extensionLength]
-		offset += extensionLength
+		if status == darwinHelloParsed {
+			tags.KeyExchangeGroup = binary.BigEndian.Uint16(group)
+		}
 	}
-	return extensions, true
+	if supportedVersions.found() {
+		if supportedVersions.end != supportedVersions.start+2 {
+			return tlstags.Tags{}
+		}
+		version, status := r.read(supportedVersions.start, 2, supportedVersions.end)
+		if status == darwinHelloParsed {
+			tags.ChosenVersion = binary.BigEndian.Uint16(version)
+		}
+	} else if walkStatus == darwinHelloParsed {
+		tags.ChosenVersion = legacyVersion
+	}
+	return tags
 }
 
 func offeredDarwinTLSVersion(version uint16) uint8 {
