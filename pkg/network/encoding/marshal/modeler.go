@@ -123,5 +123,17 @@ func (c *ConnectionsModeler) modelConnections(builder *model.ConnectionsBuilder,
 	for _, asset := range conns.PrebuiltAssets {
 		builder.AddPrebuiltEBPFAssets(asset)
 	}
+	for i := range conns.ProxyTunnels {
+		t := &conns.ProxyTunnels[i]
+		builder.AddProxyTunnels(func(w *model.ProxyTunnelBuilder) {
+			FormatProxyTunnel(w, t)
+		})
+	}
+	for i := range conns.ProxyL7Requests {
+		r := &conns.ProxyL7Requests[i]
+		builder.AddProxyL7Requests(func(w *model.ProxyL7RequestBuilder) {
+			FormatProxyL7Request(w, r)
+		})
+	}
 
 }

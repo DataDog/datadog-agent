@@ -22,6 +22,7 @@ go_library(
         "gateway_lookup.go",
         "gateway_lookup_linux.go",
         "gateway_lookup_unsupported.go",
+        "mesh_types.go",
         "mock_gateway_lookup.go",
         "nat.go",
         "port.go",

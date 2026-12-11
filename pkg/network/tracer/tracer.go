@@ -114,6 +114,9 @@ type Tracer struct {
 
 	// set while the connection tracer shares the eBPF conntracker's map
 	closedNATTranslations *deferredTranslationDeletes
+
+	// CNM-owned Envoy/ztunnel flow stitching (independent of USM)
+	meshStitcher *meshStitcher
 }
 
 // NewTracer creates a Tracer
@@ -263,6 +266,11 @@ func newTracer(cfg *config.Config, telemetryComponent telemetryComponent.Compone
 		cfg.DNSMonitoringPortList,
 	)
 
+	tr.meshStitcher, err = newMeshStitcher(cfg)
+	if err != nil {
+		log.Warnf("disabling CNM mesh flow stitching: %s", err)
+	}
+
 	return tr, nil
 }
 
@@ -278,6 +286,14 @@ func (t *Tracer) start() error {
 	if err = t.reverseDNS.Start(); err != nil {
 		t.Stop()
 		return fmt.Errorf("could not start reverse dns monitor: %w", err)
+	}
+
+	if t.meshStitcher != nil {
+		if err = t.meshStitcher.Start(); err != nil {
+			log.Warnf("failed to start CNM mesh flow stitching, disabling: %s", err)
+			t.meshStitcher.Stop()
+			t.meshStitcher = nil
+		}
 	}
 
 	return nil
@@ -532,12 +548,20 @@ func (t *Tracer) Resume() error {
 	return nil
 }
 
+// DebugMeshStitching returns a non-destructive snapshot of CNM mesh flow stitching state.
+func (t *Tracer) DebugMeshStitching() *MeshStitchingDebugSnapshot {
+	return t.meshStitcher.DebugSnapshot()
+}
+
 // PrepareStop does nothing here. Only the Windows tracer has a collection path
 // that shutdown can be left waiting on; see the Windows implementation.
 func (t *Tracer) PrepareStop() {}
 
 // Stop stops the tracer
 func (t *Tracer) Stop() {
+	if t.meshStitcher != nil {
+		t.meshStitcher.Stop()
+	}
 	if t.reverseDNS != nil {
 		t.reverseDNS.Close()
 	}
@@ -615,6 +639,9 @@ func (t *Tracer) GetActiveConnections(clientID string) (*network.Connections, fu
 	conns.KernelHeaderFetchResult = int32(headers.HeaderProvider.GetResult())
 	conns.CORETelemetryByAsset = ddebpf.GetCORETelemetryByAsset()
 	conns.PrebuiltAssets = netebpf.GetModulesInUse()
+	if t.meshStitcher != nil {
+		t.meshStitcher.DrainInto(conns)
+	}
 	t.lastCheck.Store(time.Now().Unix())
 
 	return conns, cleanup, nil

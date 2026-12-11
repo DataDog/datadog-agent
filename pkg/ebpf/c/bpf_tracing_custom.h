@@ -22,11 +22,17 @@
 #define PT_REGS_PARM8(x) PT_REGS_STACK_PARM(x, 2)
 #define PT_REGS_PARM9(x) PT_REGS_STACK_PARM(x, 3)
 #define PT_REGS_PARM10(x) PT_REGS_STACK_PARM(x, 4)
+#define PT_REGS_PARM11(x) PT_REGS_STACK_PARM(x, 5)
+#define PT_REGS_PARM12(x) PT_REGS_STACK_PARM(x, 6)
+#define PT_REGS_PARM13(x) PT_REGS_STACK_PARM(x, 7)
 
 #define PT_REGS_USER_PARM7(x, ret) PT_REGS_USER_STACK_PARM(x, 1, ret)
 #define PT_REGS_USER_PARM8(x, ret) PT_REGS_USER_STACK_PARM(x, 2, ret)
 #define PT_REGS_USER_PARM9(x, ret) PT_REGS_USER_STACK_PARM(x, 3, ret)
 #define PT_REGS_USER_PARM10(x, ret) PT_REGS_USER_STACK_PARM(x, 4, ret)
+#define PT_REGS_USER_PARM11(x, ret) PT_REGS_USER_STACK_PARM(x, 5, ret)
+#define PT_REGS_USER_PARM12(x, ret) PT_REGS_USER_STACK_PARM(x, 6, ret)
+#define PT_REGS_USER_PARM13(x, ret) PT_REGS_USER_STACK_PARM(x, 7, ret)
 
 // The following order of registers follows the x86_64 DWARF register number mapping
 // https://refspecs.linuxfoundation.org/elf/x86_64-abi-0.95.pdf#page=56
@@ -81,6 +87,9 @@
 #define PT_REGS_PARM8(x) (__PT_REGS_CAST(x)->regs[7])
 #define PT_REGS_PARM9(x) PT_REGS_STACK_PARM(__PT_REGS_CAST(x), 0)
 #define PT_REGS_PARM10(x) PT_REGS_STACK_PARM(__PT_REGS_CAST(x), 1)
+#define PT_REGS_PARM11(x) PT_REGS_STACK_PARM(__PT_REGS_CAST(x), 2)
+#define PT_REGS_PARM12(x) PT_REGS_STACK_PARM(__PT_REGS_CAST(x), 3)
+#define PT_REGS_PARM13(x) PT_REGS_STACK_PARM(__PT_REGS_CAST(x), 4)
 #define PT_REGS_PARM7_CORE(x) BPF_CORE_READ(__PT_REGS_CAST(x), regs[6])
 #define PT_REGS_PARM8_CORE(x) BPF_CORE_READ(__PT_REGS_CAST(x), regs[7])
 
@@ -95,6 +104,9 @@
 
 #define PT_REGS_USER_PARM9(x, ret) PT_REGS_USER_STACK_PARM(__PT_REGS_CAST(x), 0, ret)
 #define PT_REGS_USER_PARM10(x, ret) PT_REGS_USER_STACK_PARM(__PT_REGS_CAST(x), 1, ret)
+#define PT_REGS_USER_PARM11(x, ret) PT_REGS_USER_STACK_PARM(__PT_REGS_CAST(x), 2, ret)
+#define PT_REGS_USER_PARM12(x, ret) PT_REGS_USER_STACK_PARM(__PT_REGS_CAST(x), 3, ret)
+#define PT_REGS_USER_PARM13(x, ret) PT_REGS_USER_STACK_PARM(__PT_REGS_CAST(x), 4, ret)
 
 #endif /* defined(bpf_target_x86) */
 

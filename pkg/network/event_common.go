@@ -148,6 +148,8 @@ type Connections struct {
 	CORETelemetryByAsset        map[string]int32
 	PrebuiltAssets              []string
 	USMData                     USMProtocolsData
+	ProxyTunnels                []ProxyTunnel
+	ProxyL7Requests             []ProxyL7Request
 }
 
 // NewConnections create a new Connections object

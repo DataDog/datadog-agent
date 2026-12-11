@@ -487,6 +487,43 @@ func TestEnableCertCollection(t *testing.T) {
 	})
 }
 
+func TestMeshStitchingConfig(t *testing.T) {
+	t.Run("default values", func(t *testing.T) {
+		mock.NewSystemProbe(t)
+		cfg := New()
+
+		assert.False(t, cfg.EnableMeshEnvoyStitching)
+		assert.False(t, cfg.EnableMeshZtunnelStitching)
+		assert.Equal(t, uint16(15008), cfg.MeshStitchingHBONEPort)
+		assert.Equal(t, uint16(15001), cfg.MeshStitchingEnvoyCapturePort)
+		assert.Equal(t, 8*1024*1024, cfg.MeshStitchingRingBufferSize)
+	})
+
+	t.Run("via YAML", func(t *testing.T) {
+		mockSystemProbe := mock.NewSystemProbe(t)
+		mockSystemProbe.SetInTest("network_config.enable_mesh_envoy_stitching", true)
+		mockSystemProbe.SetInTest("network_config.enable_mesh_ztunnel_stitching", true)
+		mockSystemProbe.SetInTest("network_config.mesh_stitching_hbone_port", 15009)
+		mockSystemProbe.SetInTest("network_config.mesh_stitching_ring_buffer_size", 4*1024*1024)
+		cfg := New()
+
+		assert.True(t, cfg.EnableMeshEnvoyStitching)
+		assert.True(t, cfg.EnableMeshZtunnelStitching)
+		assert.Equal(t, uint16(15009), cfg.MeshStitchingHBONEPort)
+		assert.Equal(t, 4*1024*1024, cfg.MeshStitchingRingBufferSize)
+	})
+
+	t.Run("via ENV variables", func(t *testing.T) {
+		mock.NewSystemProbe(t)
+		t.Setenv("DD_NETWORK_CONFIG_ENABLE_MESH_ENVOY_STITCHING", "true")
+		t.Setenv("DD_NETWORK_CONFIG_ENABLE_MESH_ZTUNNEL_STITCHING", "true")
+		cfg := New()
+
+		assert.True(t, cfg.EnableMeshEnvoyStitching)
+		assert.True(t, cfg.EnableMeshZtunnelStitching)
+	})
+}
+
 func TestEnableCertCollectionMapCleanerInterval(t *testing.T) {
 	t.Run("default value", func(t *testing.T) {
 		mock.NewSystemProbe(t)

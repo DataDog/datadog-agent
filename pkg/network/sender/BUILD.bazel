@@ -179,6 +179,7 @@ dd_agent_go_test(
         "batches_bench_test.go",
         "batches_reference_test.go",
         "docker_proxy_test.go",
+        "mesh_test.go",
         "sender_bench_test.go",
         "sender_host_tags_test.go",
         "sender_test.go",
