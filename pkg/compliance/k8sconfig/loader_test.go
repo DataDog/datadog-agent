@@ -750,6 +750,44 @@ users:
 	},
 }
 
+// The etcd static pod of OpenShift runs etcd grpc-proxy beside the server, in
+// its etcd-metrics container. See bindata/etcd/pod.gotpl.yaml in
+// openshift/cluster-etcd-operator.
+const openshiftEtcdServer = `
+etcd \
+	--logger=zap \
+	--log-level=info \
+	--snapshot-count=10000 \
+	--initial-advertise-peer-urls=https://10.0.0.3:2380 \
+	--cert-file=/etc/kubernetes/static-pod-certs/secrets/etcd-all-certs/etcd-serving-master-0.crt \
+	--key-file=/etc/kubernetes/static-pod-certs/secrets/etcd-all-certs/etcd-serving-master-0.key \
+	--trusted-ca-file=/etc/kubernetes/static-pod-certs/configmaps/etcd-all-bundles/server-ca-bundle.crt \
+	--client-cert-auth=true \
+	--peer-cert-file=/etc/kubernetes/static-pod-certs/secrets/etcd-all-certs/etcd-peer-master-0.crt \
+	--peer-key-file=/etc/kubernetes/static-pod-certs/secrets/etcd-all-certs/etcd-peer-master-0.key \
+	--peer-trusted-ca-file=/etc/kubernetes/static-pod-certs/configmaps/etcd-all-bundles/server-ca-bundle.crt \
+	--peer-client-cert-auth=true \
+	--advertise-client-urls=https://10.0.0.3:2379 \
+	--listen-client-urls=https://0.0.0.0:2379 \
+	--listen-peer-urls=https://0.0.0.0:2380 \
+	--metrics=extensive \
+	--listen-metrics-urls=https://0.0.0.0:9978
+`
+
+const openshiftEtcdGrpcProxy = `
+etcd grpc-proxy start \
+	--endpoints https://10.0.0.3:9978 \
+	--metrics-addr https://0.0.0.0:9979 \
+	--listen-addr 127.0.0.1:9977 \
+	--key /etc/kubernetes/static-pod-certs/secrets/etcd-all-certs/etcd-peer-master-0.key \
+	--key-file /etc/kubernetes/static-pod-certs/secrets/etcd-all-certs/etcd-serving-metrics-master-0.key \
+	--cert /etc/kubernetes/static-pod-certs/secrets/etcd-all-certs/etcd-peer-master-0.crt \
+	--cert-file /etc/kubernetes/static-pod-certs/secrets/etcd-all-certs/etcd-serving-metrics-master-0.crt \
+	--cacert /etc/kubernetes/static-pod-certs/configmaps/etcd-all-bundles/server-ca-bundle.crt \
+	--trusted-ca-file /etc/kubernetes/static-pod-certs/configmaps/etcd-all-bundles/metrics-ca-bundle.crt \
+	--tls-min-version TLS1.2
+`
+
 func procTable(str string) []proc {
 	var table []proc
 	str = strings.ReplaceAll(str, "\\\n", "")
@@ -1110,6 +1148,38 @@ func TestKubOpenshiftConfigLoader(t *testing.T) {
 	anonymous, ok := authentication["anonymous"].(map[string]interface{})
 	require.True(t, ok)
 	assert.Equal(t, false, anonymous["enabled"])
+}
+
+// The node reports the etcd server, whatever the order of the processes, and
+// leaves out the etcd proxies.
+func TestEtcdProxies(t *testing.T) {
+	const gateway = "\netcd gateway start --endpoints=https://10.0.0.3:2379 --listen-addr=127.0.0.1:23790\n"
+	tests := []struct {
+		name   string
+		table  string
+		server bool
+	}{
+		{"grpc-proxy after server", openshiftEtcdServer + openshiftEtcdGrpcProxy, true},
+		{"grpc-proxy before server", openshiftEtcdGrpcProxy + openshiftEtcdServer, true},
+		{"gateway after server", openshiftEtcdServer + gateway, true},
+		{"grpc-proxy alone", openshiftEtcdGrpcProxy, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			conf := loadTestConfiguration(t, t.TempDir(), tt.table)
+			etcd := conf.Components.Etcd
+			if !tt.server {
+				assert.Nil(t, etcd)
+				return
+			}
+			require.NotNil(t, etcd)
+			enabled := true
+			assert.Equal(t, &enabled, etcd.ClientCertAuth)
+			assert.Equal(t, &enabled, etcd.PeerClientCertAuth)
+			require.NotNil(t, etcd.CertFile)
+			assert.Equal(t, "/etc/kubernetes/static-pod-certs/secrets/etcd-all-certs/etcd-serving-master-0.crt", etcd.CertFile.Path)
+		})
+	}
 }
 
 // Kubernetes components read a flag spelled with underscores as the same flag

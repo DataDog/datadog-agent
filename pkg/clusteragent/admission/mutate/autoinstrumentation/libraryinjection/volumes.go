@@ -8,7 +8,13 @@
 package libraryinjection
 
 import (
+	"path"
+	"slices"
+
 	corev1 "k8s.io/api/core/v1"
+
+	mutatecommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 // Volume and mount path constants shared across injection providers.
@@ -41,8 +47,8 @@ const (
 )
 
 // asAbsPath converts a relative path to an absolute path.
-func asAbsPath(path string) string {
-	return "/" + path
+func asAbsPath(relPath string) string {
+	return "/" + relPath
 }
 
 // injectorFilePath returns the full path to an injector file.
@@ -78,4 +84,35 @@ func addEtcLdSoPreloadVolumeAndMounts(patcher *PodPatcher) corev1.VolumeMount {
 		Name:      EtcVolumeName,
 		MountPath: etcMountPath,
 	}
+}
+
+// DropConflictingLdSoPreloadMounts removes our /etc/ld.so.preload mount from containers where
+// another volume is mounted on the same path, e.g. by another vendor's injection webhook.
+// The API server rejects pods with duplicate mount paths. Without our mount, the injector is
+// still loaded through LD_PRELOAD.
+func DropConflictingLdSoPreloadMounts(pod *corev1.Pod) {
+	for i := range pod.Spec.Containers {
+		ctr := &pod.Spec.Containers[i]
+		hasForeignMount := slices.ContainsFunc(ctr.VolumeMounts, func(m corev1.VolumeMount) bool {
+			return isLdSoPreloadMount(m) && m.Name != EtcVolumeName
+		})
+		if !hasForeignMount {
+			continue
+		}
+
+		count := len(ctr.VolumeMounts)
+		ctr.VolumeMounts = slices.DeleteFunc(ctr.VolumeMounts, func(m corev1.VolumeMount) bool {
+			return isLdSoPreloadMount(m) && m.Name == EtcVolumeName
+		})
+		if len(ctr.VolumeMounts) < count {
+			log.Infof("Another volume is mounted on %s in container %q of pod %s, removing ours and relying on LD_PRELOAD", ldSoPreloadMountPath, ctr.Name, mutatecommon.PodString(pod))
+		}
+	}
+}
+
+// isLdSoPreloadMount reports whether m is mounted on /etc/ld.so.preload. The API server accepts
+// "/etc/ld.so.preload/" next to "/etc/ld.so.preload", but the container runtime rejects them as
+// duplicate mount points.
+func isLdSoPreloadMount(m corev1.VolumeMount) bool {
+	return path.Clean(m.MountPath) == ldSoPreloadMountPath
 }

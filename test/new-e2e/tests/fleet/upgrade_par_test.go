@@ -17,6 +17,7 @@ import (
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/agent"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/backend"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
 )
 
 // parScriptConfigMarker is a script name that never appears in the packaged example config,
@@ -57,26 +58,26 @@ func (s *upgradeSuite) TestPARScriptConfigPreservedOnUpgrade() {
 
 	originalVersion, err := s.Agent.Version()
 	s.Require().NoError(err)
-	targetVersion := s.Backend.Catalog().Latest(backend.BranchTesting, "datadog-agent")
+	targetVersion := backend.LoadCatalog(s.T()).Latest(backend.BranchTesting, "datadog-agent")
 
 	// Rollback: start an experiment, then stop it.
-	s.Require().NoError(s.Backend.StartExperiment("datadog-agent", targetVersion))
+	s.Require().NoError(s.StartAgentExperiment(targetVersion))
 	s.assertPARScriptConfig(configPath, customConfig, "during experiment")
-	s.Require().NoError(s.Backend.StopExperiment("datadog-agent"))
+	s.Require().NoError(s.Daemon.StopExperiment("datadog-agent", daemon.WithRestartWait()))
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
 		version, err := s.Agent.Version()
 		require.NoError(c, err)
 		require.Equal(c, originalVersion, version)
-		status, err := s.Backend.RemoteConfigStatusPackage("datadog-agent")
+		status, err := s.Daemon.RemoteConfigStatusPackage("datadog-agent")
 		require.NoError(c, err)
 		require.Empty(c, status.ExperimentVersion, "experiment should be fully stopped")
 	}, 300*time.Second, 30*time.Second)
 	s.assertPARScriptConfig(configPath, customConfig, "after experiment rollback")
 
 	// Promotion: start the experiment again and promote it.
-	s.Require().NoError(s.Backend.StartExperiment("datadog-agent", targetVersion))
+	s.Require().NoError(s.StartAgentExperiment(targetVersion))
 	s.assertPARScriptConfig(configPath, customConfig, "during second experiment")
-	s.Require().NoError(s.Backend.PromoteExperiment("datadog-agent"))
+	s.Require().NoError(s.Daemon.PromoteExperiment("datadog-agent"))
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
 		packageVersion, err := s.Agent.PackageVersion()
 		require.NoError(c, err)

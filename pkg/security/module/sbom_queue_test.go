@@ -54,21 +54,6 @@ func TestSBOMQueueDropsOldest(t *testing.T) {
 	}
 }
 
-func TestSBOMQueueRequeueKeepsNewer(t *testing.T) {
-	q := newSBOMQueue(10)
-	q.push(report("a", "1"))
-	q.push(report("b", "1"))
-	sent := q.take()
-	q.push(report("a", "2"))
-	if dropped := q.requeue(sent); dropped != 0 {
-		t.Errorf("requeue dropped %d reports below the size of the queue", dropped)
-	}
-
-	if got, want := queued(q), []string{"b@1", "a@2"}; !slices.Equal(got, want) {
-		t.Errorf("queued = %v, want %v", got, want)
-	}
-}
-
 func TestSBOMQueueSignals(t *testing.T) {
 	q := newSBOMQueue(10)
 	q.push(report("a", "1"))
@@ -86,18 +71,51 @@ func TestSBOMQueueSignals(t *testing.T) {
 	}
 }
 
-func TestSBOMQueueRequeueDropsOldest(t *testing.T) {
-	q := newSBOMQueue(2)
-	q.push(report("a", "1"))
-	q.push(report("b", "1"))
-	sent := q.take()
-	q.push(report("c", "1"))
-	q.push(report("d", "1"))
-
-	if dropped := q.requeue(sent); dropped != 2 {
-		t.Errorf("requeue dropped %d reports, want 2", dropped)
+func TestSBOMStreamsBroadcast(t *testing.T) {
+	s := newSBOMStreams(10)
+	first, second := s.subscribe(), s.subscribe()
+	if dropped := s.push(report("a", "1")); dropped != 0 {
+		t.Errorf("push dropped %d reports below the size of the queues", dropped)
 	}
-	if got, want := queued(q), []string{"c@1", "d@1"}; !slices.Equal(got, want) {
+
+	for name, q := range map[string]*sbomQueue{"first": first, "second": second} {
+		if got, want := queued(q), []string{"a@1"}; !slices.Equal(got, want) {
+			t.Errorf("%s stream: queued = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestSBOMStreamsKeepReportsForNextStream(t *testing.T) {
+	s := newSBOMStreams(10)
+	s.push(report("a", "1"))
+
+	if got, want := queued(s.subscribe()), []string{"a@1"}; !slices.Equal(got, want) {
 		t.Errorf("queued = %v, want %v", got, want)
+	}
+	if got := queued(s.subscribe()); len(got) != 0 {
+		t.Errorf("second stream: queued = %v, want none", got)
+	}
+}
+
+// TestSBOMStreamsLastStreamLeavesReports checks that the reports a stream
+// leaves wait for the next stream when no other stream is open, behind the
+// newer reports of the same workloads.
+func TestSBOMStreamsLastStreamLeavesReports(t *testing.T) {
+	s := newSBOMStreams(10)
+	first, second := s.subscribe(), s.subscribe()
+	s.push(report("a", "1"))
+	s.push(report("b", "1"))
+
+	if dropped := s.unsubscribe(first, nil); dropped != 0 {
+		t.Errorf("unsubscribe dropped %d reports with a stream open", dropped)
+	}
+	unsent := second.take()
+	s.push(report("b", "2"))
+	if dropped := s.unsubscribe(second, unsent); dropped != 0 {
+		t.Errorf("unsubscribe dropped %d reports below the size of the queue", dropped)
+	}
+
+	if got, want := queued(s.subscribe()), []string{"a@1", "b@2"}; !slices.Equal(got, want) {
+		t.Errorf("next stream: queued = %v, want %v", got, want)
 	}
 }

@@ -9,13 +9,16 @@
 package trivy
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -31,6 +34,7 @@ import (
 
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/sbom"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/ddtrivy"
 )
 
@@ -156,6 +160,126 @@ func TestScanFilesystemLicenseFile(t *testing.T) {
 	assert.True(t, found, "the SBOM lacks the example package")
 }
 
+// A syncBuffer collects the output of a logger.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// TestScanFilesystemUnreadable scans a root with a directory the scan cannot
+// list, as dd-agent cannot list an Oracle home, and a dpkg database it cannot
+// open in a directory it can list, and checks the log names both.
+func TestScanFilesystemUnreadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	root := t.TempDir()
+	oracle := filepath.Join(root, "opt", "oracle")
+	require.NoError(t, os.MkdirAll(filepath.Join(oracle, "lib"), 0o755))
+	require.NoError(t, os.Chmod(oracle, 0))
+	t.Cleanup(func() { os.Chmod(oracle, 0o755) })
+	status := filepath.Join(root, "var", "lib", "dpkg", "status")
+	require.NoError(t, os.MkdirAll(filepath.Dir(status), 0o755))
+	require.NoError(t, os.WriteFile(status, []byte("Package: example\n"), 0o644))
+	require.NoError(t, os.Chmod(status, 0))
+
+	var out syncBuffer
+	logger, err := log.LoggerFromWriterWithMinLevel(&out, log.InfoLvl)
+	require.NoError(t, err)
+	log.SetupLogger(logger, "info")
+	t.Cleanup(func() { log.SetupLogger(log.Disabled(), "off") })
+
+	c := NewCollectorForCLI()
+	_, err = c.ScanFilesystem(t.Context(), root, sbom.ScanOptions{Analyzers: []string{OSAnalyzers, LanguagesAnalyzers}}, true)
+	require.NoError(t, err)
+	log.Flush()
+	assert.Contains(t, out.String(), fmt.Sprintf("SBOM scan of %s could not read 2 paths: %q, %q", root, oracle, status))
+}
+
+func TestUnreadablePaths(t *testing.T) {
+	errStop := errors.New("stop the walk")
+	var handled []string
+	var opt artifact.Option
+	opt.WalkerOption.ErrorCallback = func(pathname string, _ error) error {
+		handled = append(handled, pathname)
+		if pathname == "home/oracle" {
+			return errStop
+		}
+		return nil
+	}
+	var u unreadablePaths
+	u.watch(&opt)
+
+	denied := fmt.Errorf("failed to analyze file: %w", &fs.PathError{Op: "open", Path: "b.jar", Err: fs.ErrPermission})
+	for _, p := range []string{"opt/oracle/lib/b.jar", "root", "opt/oracle/lib/b.jar"} {
+		require.NoError(t, opt.WalkerOption.ErrorCallback(p, denied))
+	}
+	require.ErrorIs(t, opt.WalkerOption.ErrorCallback("home/oracle", denied), errStop, "the answer of the error callback of the scan stands")
+	require.NoError(t, opt.WalkerOption.ErrorCallback("proc/1/fd/3", fs.ErrNotExist))
+
+	assert.Len(t, handled, 5, "the error callback of the scan handles every error")
+	assert.Equal(t, `3 paths: "/opt/oracle/lib/b.jar", "/root", "/home/oracle"`, u.summary("/"))
+}
+
+func TestUnreadablePathsOrder(t *testing.T) {
+	var u unreadablePaths
+	for i := range maxUnreadableNamed {
+		u.add(fmt.Sprintf("etc/private%02d", i))
+	}
+	for _, p := range []string{"root", "usr/share/polkit-1/rules.d", "u01/app/oracle", "usr/local/app/lib", "srv/www", "opt/oracle"} {
+		u.add(p)
+	}
+	msg := u.summary("/")
+	assert.True(t, strings.HasPrefix(msg, fmt.Sprintf(`%d paths: "/opt/oracle", "/srv/www", "/u01/app/oracle", "/usr/local/app/lib", "/root", "/etc/private00", `, maxUnreadableNamed+6)), msg)
+	assert.True(t, strings.HasSuffix(msg, " and 6 more"), msg)
+	assert.NotContains(t, msg, "polkit")
+}
+
+func TestUnreadablePathsQuoted(t *testing.T) {
+	var u unreadablePaths
+	u.add("var/crash/x\n2026-12-10 12:00:00 UTC | CORE | ERROR | forged")
+	assert.Equal(t, `1 path: "/var/crash/x\n2026-12-10 12:00:00 UTC | CORE | ERROR | forged"`, u.summary("/"))
+}
+
+func TestUnreadablePathsBounds(t *testing.T) {
+	var u unreadablePaths
+	for i := range maxUnreadableKept {
+		u.add(fmt.Sprintf("opt/app/lib/%04d.jar", i))
+	}
+	u.add("opt/app/lib/0000.jar")
+	msg := u.summary("/")
+	assert.True(t, strings.HasPrefix(msg, fmt.Sprintf(`%d paths: "/opt/app/lib/0000.jar", "/opt/app/lib/0001.jar", `, maxUnreadableKept)), msg)
+	assert.True(t, strings.HasSuffix(msg, fmt.Sprintf(" and %d more", maxUnreadableKept-maxUnreadableNamed)), msg)
+	assert.Equal(t, maxUnreadableNamed, strings.Count(msg, "/opt/"))
+
+	// A shallow path past the bound comes first all the same.
+	u.add("opt/oracle")
+	msg = u.summary("/")
+	assert.True(t, strings.HasPrefix(msg, fmt.Sprintf(`more than %d paths: "/opt/oracle", "/opt/app/lib/0000.jar", `, maxUnreadableKept)), msg)
+	assert.True(t, strings.HasSuffix(msg, " and others"), msg)
+	assert.Equal(t, maxUnreadableNamed, strings.Count(msg, "/opt/"))
+}
+
+func TestUnreadablePathsWithoutCallback(t *testing.T) {
+	var opt artifact.Option
+	var u unreadablePaths
+	u.watch(&opt)
+	assert.Nil(t, opt.WalkerOption.ErrorCallback)
+	assert.Empty(t, u.summary("/"))
+}
+
 func TestGetDefaultArtifactOption(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -185,9 +309,11 @@ func TestGetDefaultArtifactOption(t *testing.T) {
 }
 
 func TestScanWithOSFallback(t *testing.T) {
-	osReport := &types.Report{ArtifactName: "os"}
+	osReport := &types.Report{ArtifactName: "os", Metadata: types.Metadata{OS: &ftypes.OS{Family: "debian", Name: "12"}}}
+	noOSReport := &types.Report{ArtifactName: "scratch"}
 	appReport := &types.Report{ArtifactName: "app"}
 	errScan := errors.New("scan failed")
+	errOSScan := errors.New("OS scan failed")
 
 	// Each scan step plays one call to scan.
 	finish := func(report *types.Report) func(context.Context) (*types.Report, error) {
@@ -222,11 +348,12 @@ func TestScanWithOSFallback(t *testing.T) {
 	tests := []struct {
 		name         string
 		analyzers    []string
+		afterTimeout bool          // stand in for an application scan that ran out of time
 		timeout      time.Duration // 0 for no deadline
 		cancel       bool          // cancel the context in the first call
 		scans        []func(context.Context) (*types.Report, error)
 		want         *types.Report
-		wantFallback bool
+		wantFallback fallback
 		wantErr      error
 		wantCalls    []call
 	}{
@@ -244,6 +371,25 @@ func TestScanWithOSFallback(t *testing.T) {
 			scans:     []func(context.Context) (*types.Report, error){finish(osReport)},
 			want:      osReport,
 			wantCalls: []call{{analyzers: osOnly}},
+		},
+		{
+			name:         "after a timeout",
+			analyzers:    app,
+			afterTimeout: true,
+			timeout:      12 * time.Minute,
+			scans:        []func(context.Context) (*types.Report, error){finish(osReport)},
+			want:         osReport,
+			wantFallback: timeoutFallback,
+			wantCalls:    []call{{left: 12 * time.Minute, analyzers: osOnly}},
+		},
+		{
+			name:         "after a timeout, the OS scan fails",
+			analyzers:    app,
+			afterTimeout: true,
+			timeout:      12 * time.Minute,
+			scans:        []func(context.Context) (*types.Report, error){fail(errOSScan)},
+			wantErr:      errOSScan,
+			wantCalls:    []call{{left: 12 * time.Minute, analyzers: osOnly}},
 		},
 		{
 			name:      "no deadline",
@@ -266,7 +412,7 @@ func TestScanWithOSFallback(t *testing.T) {
 			timeout:      12 * time.Minute,
 			scans:        []func(context.Context) (*types.Report, error){block, finish(osReport)},
 			want:         osReport,
-			wantFallback: true,
+			wantFallback: timeoutFallback,
 			wantCalls:    []call{{left: 10 * time.Minute, analyzers: app}, {left: 2 * time.Minute, analyzers: osOnly}},
 		},
 		{
@@ -275,7 +421,7 @@ func TestScanWithOSFallback(t *testing.T) {
 			timeout:      12 * time.Minute,
 			scans:        []func(context.Context) (*types.Report, error){blockFail, finish(osReport)},
 			want:         osReport,
-			wantFallback: true,
+			wantFallback: timeoutFallback,
 			wantCalls:    []call{{left: 10 * time.Minute, analyzers: app}, {left: 2 * time.Minute, analyzers: osOnly}},
 		},
 		{
@@ -287,12 +433,38 @@ func TestScanWithOSFallback(t *testing.T) {
 			wantCalls: []call{{left: 10 * time.Minute, analyzers: app}, {left: 2 * time.Minute, analyzers: osOnly}},
 		},
 		{
-			name:      "application scan fails",
+			name:         "application scan fails",
+			analyzers:    app,
+			timeout:      12 * time.Minute,
+			scans:        []func(context.Context) (*types.Report, error){fail(errScan), finish(osReport)},
+			want:         osReport,
+			wantFallback: errorFallback,
+			wantCalls:    []call{{left: 10 * time.Minute, analyzers: app}, {left: 12 * time.Minute, analyzers: osOnly}},
+		},
+		{
+			name:      "application scan fails on a target without an OS",
 			analyzers: app,
 			timeout:   12 * time.Minute,
-			scans:     []func(context.Context) (*types.Report, error){fail(errScan)},
+			scans:     []func(context.Context) (*types.Report, error){fail(errScan), finish(noOSReport)},
 			wantErr:   errScan,
-			wantCalls: []call{{left: 10 * time.Minute, analyzers: app}},
+			wantCalls: []call{{left: 10 * time.Minute, analyzers: app}, {left: 12 * time.Minute, analyzers: osOnly}},
+		},
+		{
+			name:         "application scan runs out of time on a target without an OS",
+			analyzers:    app,
+			timeout:      12 * time.Minute,
+			scans:        []func(context.Context) (*types.Report, error){block, finish(noOSReport)},
+			want:         noOSReport,
+			wantFallback: timeoutFallback,
+			wantCalls:    []call{{left: 10 * time.Minute, analyzers: app}, {left: 2 * time.Minute, analyzers: osOnly}},
+		},
+		{
+			name:      "application scan and OS rescan fail",
+			analyzers: app,
+			timeout:   12 * time.Minute,
+			scans:     []func(context.Context) (*types.Report, error){fail(errScan), fail(errOSScan)},
+			wantErr:   errOSScan,
+			wantCalls: []call{{left: 10 * time.Minute, analyzers: app}, {left: 12 * time.Minute, analyzers: osOnly}},
 		},
 		{
 			name:      "application scan overruns the wall",
@@ -317,7 +489,7 @@ func TestScanWithOSFallback(t *testing.T) {
 			timeout:      2*time.Minute + 10*time.Second,
 			scans:        []func(context.Context) (*types.Report, error){block, finish(osReport)},
 			want:         osReport,
-			wantFallback: true,
+			wantFallback: timeoutFallback,
 			wantCalls:    []call{{left: 10 * time.Second, analyzers: app}, {left: 2 * time.Minute, analyzers: osOnly}},
 		},
 		{
@@ -334,7 +506,7 @@ func TestScanWithOSFallback(t *testing.T) {
 			timeout:      2 * time.Minute,
 			scans:        []func(context.Context) (*types.Report, error){block, finish(osReport)},
 			want:         osReport,
-			wantFallback: true,
+			wantFallback: timeoutFallback,
 			wantCalls:    []call{{left: time.Minute, analyzers: app}, {left: time.Minute, analyzers: osOnly}},
 		},
 		{
@@ -351,7 +523,7 @@ func TestScanWithOSFallback(t *testing.T) {
 			timeout:      time.Minute,
 			scans:        []func(context.Context) (*types.Report, error){block, finish(osReport)},
 			want:         osReport,
-			wantFallback: true,
+			wantFallback: timeoutFallback,
 			wantCalls:    []call{{left: 30 * time.Second, analyzers: app}, {left: 30 * time.Second, analyzers: osOnly}},
 		},
 		{
@@ -360,7 +532,7 @@ func TestScanWithOSFallback(t *testing.T) {
 			timeout:      10 * time.Second,
 			scans:        []func(context.Context) (*types.Report, error){block, finish(osReport)},
 			want:         osReport,
-			wantFallback: true,
+			wantFallback: timeoutFallback,
 			wantCalls:    []call{{left: 5 * time.Second, analyzers: app}, {left: 5 * time.Second, analyzers: osOnly}},
 		},
 	}
@@ -377,7 +549,7 @@ func TestScanWithOSFallback(t *testing.T) {
 
 				var calls []call
 				var options []artifact.Option
-				report, osFallback, err := scanWithOSFallback(ctx, "target", sbom.ScanOptions{Analyzers: tt.analyzers}, func(ctx context.Context, option artifact.Option) (*types.Report, error) {
+				report, fb, err := scanWithOSFallback(ctx, "target", sbom.ScanOptions{Analyzers: tt.analyzers, AfterTimeout: tt.afterTimeout}, func(ctx context.Context, option artifact.Option) (*types.Report, error) {
 					var left time.Duration
 					if deadline, ok := ctx.Deadline(); ok {
 						left = time.Until(deadline)
@@ -394,7 +566,7 @@ func TestScanWithOSFallback(t *testing.T) {
 				})
 
 				assert.Equal(t, tt.want, report)
-				assert.Equal(t, tt.wantFallback, osFallback, "OS fallback")
+				assert.Equal(t, tt.wantFallback, fb, "OS fallback")
 				if tt.wantErr != nil {
 					assert.ErrorIs(t, err, tt.wantErr)
 				} else {
@@ -505,12 +677,13 @@ func TestReportHash(t *testing.T) {
 }
 
 // TestReportOSFallback checks that a report built from a fallback tells so,
-// and carries the metadata property for the readers of the SBOM.
+// and why, and carries the metadata property for the readers of the SBOM.
 func TestReportOSFallback(t *testing.T) {
-	for _, osFallback := range []bool{false, true} {
-		report, err := newReport("id", &types.Report{ArtifactName: "root", ArtifactType: ftypes.TypeFilesystem}, cyclonedx.NewMarshaler(""), reportOptions{osFallback: osFallback})
+	for _, fb := range []fallback{noFallback, errorFallback, timeoutFallback} {
+		report, err := newReport("id", &types.Report{ArtifactName: "root", ArtifactType: ftypes.TypeFilesystem}, cyclonedx.NewMarshaler(""), reportOptions{fallback: fb})
 		require.NoError(t, err)
-		assert.Equal(t, osFallback, report.OSFallback())
+		assert.Equal(t, fb != noFallback, report.OSFallback(), "fallback %d", fb)
+		assert.Equal(t, fb == timeoutFallback, report.OSFallbackAfterTimeout(), "fallback %d", fb)
 
 		var values []string
 		for _, property := range report.ToCycloneDX().GetMetadata().GetProperties() {
@@ -518,7 +691,7 @@ func TestReportOSFallback(t *testing.T) {
 				values = append(values, property.GetValue())
 			}
 		}
-		if osFallback {
+		if fb != noFallback {
 			assert.Equal(t, []string{"true"}, values)
 		} else {
 			assert.Empty(t, values)
