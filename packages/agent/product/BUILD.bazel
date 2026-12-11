@@ -80,6 +80,8 @@ pkg_filegroup(
             "//cmd/loader:trace_loader_all_files",
         ],
         "@platforms//os:macos": [
+            ":system_probe_binary",
+            ":system_probe_files",
             "//cmd/loader:trace_loader_all_files",
             "//packages/macos/app:all_files",
             "//pkg/procmgr/rust:all_files",
@@ -301,7 +303,10 @@ pkg_filegroup(
 # Temporary during omnibus migration.
 pkg_install(
     name = "install_system_probe",
-    srcs = [":system_probe_files"],
+    srcs = [":system_probe_files"] + select({
+        "@platforms//os:macos": [":system_probe_binary"],
+        "//conditions:default": [],
+    }),
     visibility = ["//visibility:public"],
 )
 
