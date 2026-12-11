@@ -33,12 +33,13 @@ type DNSNode struct {
 	NodeBase
 	MatchedRules   []*model.MatchedRule
 	GenerationType NodeGenerationType
-	Requests       []DNSRequestNode
+	Requests       []*DNSRequestNode
 }
 
 // DNSRequestNode is one question observed for a domain, together with everything that came back
-// for it. A DNSNode holds at most one of these per question type.
+// for it. A DNSNode holds at most one of these per question type: the question type is its key.
 type DNSRequestNode struct {
+	NodeBase
 	Question model.DNSQuestion
 	Response *DNSResponseAggregate
 }
@@ -55,12 +56,20 @@ type DNSResponseAggregate struct {
 func (dn *DNSNode) size() int64 {
 	s := int64(unsafe.Sizeof(*dn))
 	s += seenBytes(dn.NodeBase)
-	s += sliceBackingBytes(cap(dn.Requests), unsafe.Sizeof(DNSRequestNode{}))
+	s += sliceBackingBytes(cap(dn.Requests), unsafe.Sizeof((*DNSRequestNode)(nil)))
 	s += sliceBackingBytes(cap(dn.MatchedRules), unsafe.Sizeof((*model.MatchedRule)(nil)))
 	for _, req := range dn.Requests {
-		s += int64(len(req.Question.Name))
-		s += req.Response.size()
+		s += req.size()
 	}
+	return s
+}
+
+// size approximates the heap footprint of a DNS request
+func (req *DNSRequestNode) size() int64 {
+	s := int64(unsafe.Sizeof(*req))
+	s += seenBytes(req.NodeBase)
+	s += int64(len(req.Question.Name))
+	s += req.Response.size()
 	return s
 }
 
@@ -150,11 +159,14 @@ func containsIPNet(list []net.IPNet, target net.IPNet) bool {
 
 // newDNSRequestEntry builds the node-owned entry for a DNS event. Events are pooled and reused by
 // the probe, so nothing may be retained by reference.
-func newDNSRequestEntry(event *model.DNSEvent) DNSRequestNode {
-	return DNSRequestNode{
+func newDNSRequestEntry(event *model.DNSEvent, imageTagID uint64, timestamp time.Time) *DNSRequestNode {
+	req := &DNSRequestNode{
+		NodeBase: NewNodeBase(),
 		Question: event.Question,
 		Response: newDNSResponseAggregate(event.Response),
 	}
+	req.AppendImageTagID(imageTagID, timestamp)
+	return req
 }
 
 // NewDNSNode returns a new DNSNode instance
@@ -162,7 +174,7 @@ func NewDNSNode(event *model.DNSEvent, evt *model.Event, rules []*model.MatchedR
 	node := &DNSNode{
 		MatchedRules:   rules,
 		GenerationType: generationType,
-		Requests:       []DNSRequestNode{newDNSRequestEntry(event)},
+		Requests:       []*DNSRequestNode{newDNSRequestEntry(event, imageTagID, evt.ResolveEventTime())},
 	}
 	node.NodeBase = NewNodeBase()
 	node.AppendImageTagID(imageTagID, evt.ResolveEventTime())
@@ -184,7 +196,35 @@ func dnsFilterSubdomains(name string, maxDepth int) string {
 	return result
 }
 
-// evictBefore runs the eviction tick on the DNS node. Returns whether it has no image tag left.
-func (dn *DNSNode) evictBefore(before time.Time) bool {
-	return dn.evictLeafBefore(before)
+// evictBefore runs the eviction tick on the DNS node: an image tag whose last seen is before the given timestamp
+// is removed from the node and from all its requests, then the requests run the tick for the image tags they
+// still hold. Returns whether the node has to be removed and, when it doesn't, the bytes freed.
+func (dn *DNSNode) evictBefore(before time.Time) (bool, int64) {
+	sizeBefore := dn.size()
+	for _, imageTagID := range dn.expiredImageTags(before) {
+		if remove, _ := dn.evictImageTag(imageTagID); remove {
+			return true, 0
+		}
+	}
+	dn.Requests = slices.DeleteFunc(dn.Requests, func(req *DNSRequestNode) bool {
+		return req.evictLeafBefore(before)
+	})
+	if dn.SeenIsEmpty() || len(dn.Requests) == 0 {
+		return true, 0
+	}
+	return false, sizeBefore - dn.size()
+}
+
+// evictImageTag removes the image tag from the DNS node and from all its requests. Returns whether the node has
+// to be removed and, when it doesn't, the bytes freed.
+func (dn *DNSNode) evictImageTag(imageTagID uint64) (bool, int64) {
+	sizeBefore := dn.size()
+	dn.EvictImageTag(imageTagID)
+	dn.Requests = slices.DeleteFunc(dn.Requests, func(req *DNSRequestNode) bool {
+		return req.EvictImageTag(imageTagID)
+	})
+	if dn.SeenIsEmpty() || len(dn.Requests) == 0 {
+		return true, 0
+	}
+	return false, sizeBefore - dn.size()
 }
