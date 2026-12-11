@@ -533,12 +533,14 @@ type HookPointArg struct {
 type PolicyDef struct {
 	Version string `yaml:"version,omitempty" json:"version"`
 	// Type is the type of content served by the policy (e.g. "policy" for a default policy, "content_pack" or empty for others)
-	Type                string             `yaml:"type,omitempty" json:"type,omitempty"`
-	ReplacePolicyID     string             `yaml:"replace_policy_id,omitempty" json:"replace_policy_id,omitempty"`
-	OverrideSpecificity int                `yaml:"override_specificity,omitempty" json:"override_specificity,omitempty"`
-	UpdatedAt           int64              `yaml:"updated_at,omitempty" json:"updated_at,omitempty"`
-	Macros              []*MacroDefinition `yaml:"macros,omitempty" json:"macros,omitempty"`
-	Rules               []*RuleDefinition  `yaml:"rules" json:"rules"`
+	Type            string `yaml:"type,omitempty" json:"type,omitempty"`
+	ReplacePolicyID string `yaml:"replace_policy_id,omitempty" json:"replace_policy_id,omitempty"`
+	// OverrideSpecificity defines override precedence (0 = untargeted, 100 + min tag count = tag-targeted, 1000 = explicit host target)
+	OverrideSpecificity int `yaml:"override_specificity,omitempty" json:"override_specificity,omitempty"`
+	// UpdatedAt is the Unix timestamp in seconds of the last update to the policy
+	UpdatedAt int64              `yaml:"updated_at,omitempty" json:"updated_at,omitempty"`
+	Macros    []*MacroDefinition `yaml:"macros,omitempty" json:"macros,omitempty"`
+	Rules     []*RuleDefinition  `yaml:"rules" json:"rules"`
 }
 
 // HumanReadableDuration represents a duration that can unmarshalled from YAML from a human readable format (like `10m`)

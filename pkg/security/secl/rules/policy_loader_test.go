@@ -3800,6 +3800,153 @@ func TestPolicyLoader_MultiOverridePrecedence(t *testing.T) {
 			},
 			want: map[eval.RuleID]*Rule{},
 		},
+		{
+			name: "custom-defined rule with base action + higher-precedence override => preserves base action",
+			policies: []*testPolicyDef{
+				{
+					name:       "custom-base.policy",
+					source:     PolicyProviderTypeRC,
+					policyType: CustomPolicyType,
+					def: PolicyDef{
+						Rules: []*RuleDefinition{
+							{
+								ID:         "rule_1",
+								Expression: "exec.file.path == \"/etc/custom/foo\"",
+								Actions:    []*ActionDefinition{baseSetAction},
+							},
+						},
+					},
+				},
+				{
+					name:       "tag-kill.policy",
+					source:     PolicyProviderTypeRC,
+					policyType: CustomPolicyType,
+					def: PolicyDef{
+						OverrideSpecificity: 101,
+						UpdatedAt:           100,
+						Rules: []*RuleDefinition{
+							{
+								ID:      "rule_1",
+								Combine: OverridePolicy,
+								OverrideOptions: OverrideOptions{
+									Fields: []OverrideField{OverrideActionFields},
+								},
+								Actions: []*ActionDefinition{killAction},
+							},
+						},
+					},
+				},
+				{
+					name:       "host-monitor.policy",
+					source:     PolicyProviderTypeRC,
+					policyType: CustomPolicyType,
+					def: PolicyDef{
+						OverrideSpecificity: 1000,
+						UpdatedAt:           100,
+						Rules: []*RuleDefinition{
+							{
+								ID:      "rule_1",
+								Combine: OverridePolicy,
+								OverrideOptions: OverrideOptions{
+									Fields: []OverrideField{OverrideActionFields},
+								},
+								Actions: []*ActionDefinition{},
+							},
+						},
+					},
+				},
+			},
+			want: map[eval.RuleID]*Rule{
+				"rule_1": {
+					PolicyRule: &PolicyRule{
+						Def: &RuleDefinition{
+							ID:         "rule_1",
+							Expression: "exec.file.path == \"/etc/custom/foo\"",
+							Combine:    OverridePolicy,
+							Actions:    []*ActionDefinition{baseSetAction},
+						},
+						Policy: PolicyInfo{
+							Name:         "host-monitor.policy",
+							Source:       PolicyProviderTypeRC,
+							InternalType: CustomPolicyType,
+						},
+						Accepted: true,
+					},
+				},
+			},
+		},
+		{
+			name: "metadata-less override with empty actions does not clear host-targeted kill",
+			policies: []*testPolicyDef{
+				{
+					name:       DefaultPolicyName,
+					source:     PolicyProviderTypeRC,
+					policyType: DefaultPolicyType,
+					def: PolicyDef{
+						Rules: []*RuleDefinition{
+							{
+								ID:         "rule_1",
+								Expression: "exec.file.path == \"/etc/default/foo\"",
+							},
+						},
+					},
+				},
+				{
+					name:       "host-kill.policy",
+					source:     PolicyProviderTypeRC,
+					policyType: CustomPolicyType,
+					def: PolicyDef{
+						OverrideSpecificity: 1000,
+						UpdatedAt:           100,
+						Rules: []*RuleDefinition{
+							{
+								ID:      "rule_1",
+								Combine: OverridePolicy,
+								OverrideOptions: OverrideOptions{
+									Fields: []OverrideField{OverrideActionFields},
+								},
+								Actions: []*ActionDefinition{killAction},
+							},
+						},
+					},
+				},
+				{
+					name:       "local-empty.policy",
+					source:     PolicyProviderTypeDir,
+					policyType: CustomPolicyType,
+					def: PolicyDef{
+						Rules: []*RuleDefinition{
+							{
+								ID:      "rule_1",
+								Combine: OverridePolicy,
+								OverrideOptions: OverrideOptions{
+									Fields: []OverrideField{OverrideActionFields},
+								},
+								Actions: []*ActionDefinition{},
+							},
+						},
+					},
+				},
+			},
+			want: map[eval.RuleID]*Rule{
+				"rule_1": {
+					PolicyRule: &PolicyRule{
+						Def: &RuleDefinition{
+							ID:         "rule_1",
+							Expression: "exec.file.path == \"/etc/default/foo\"",
+							Combine:    OverridePolicy,
+							Actions:    []*ActionDefinition{killAction},
+						},
+						Policy: PolicyInfo{
+							Name:         "host-kill.policy",
+							Source:       PolicyProviderTypeRC,
+							InternalType: CustomPolicyType,
+						},
+						Accepted: true,
+					},
+				},
+			},
+		},
 	}
 
 	for _, tt := range tests {

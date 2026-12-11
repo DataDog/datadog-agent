@@ -63,7 +63,7 @@ type PolicyRule struct {
 	// UsedBy includes policy information for all the policies that this rule is part of. These shouldn't change based when a rule is modified.
 	UsedBy      []PolicyInfo
 	EnableCount int // tracks the number of times the rule was enabled/disabled.It is only updated when merging conflicting rules.
-	// BaseActions snapshots the rule's non-custom actions before custom overrides modify them.
+	// BaseActions snapshots the rule's initial actions before custom overrides modify them.
 	BaseActions    []*ActionDefinition
 	HasBaseActions bool
 }
@@ -154,7 +154,7 @@ func applyOverride(rd1, rd2 *PolicyRule) {
 	} else {
 		if slices.Contains(rd2.Def.OverrideOptions.Fields, OverrideActionFields) {
 			if rd2.Policy.InternalType == CustomPolicyType && rd1.Policy.InternalType == CustomPolicyType &&
-				(rd2.Policy.supersedesOverride(rd1.Policy) || (rd2.Def.Actions != nil && len(rd2.Def.Actions) == 0)) {
+				(rd2.Policy.supersedesOverride(rd1.Policy) || (!rd1.Policy.hasOverridePrecedence() && rd2.Def.Actions != nil && len(rd2.Def.Actions) == 0)) {
 				rd1.Def.Actions = slices.Clone(rd1.BaseActions)
 				wasOverridden = true
 			}
@@ -192,7 +192,7 @@ func applyOverride(rd1, rd2 *PolicyRule) {
 
 // MergeWith merges rule r2 into r
 func (r *PolicyRule) MergeWith(r2 *PolicyRule) {
-	if !r.HasBaseActions && r.Policy.InternalType != CustomPolicyType && r2.Policy.InternalType == CustomPolicyType {
+	if !r.HasBaseActions && r2.Policy.InternalType == CustomPolicyType {
 		r.BaseActions = slices.Clone(r.Def.Actions)
 		r.HasBaseActions = true
 	}
