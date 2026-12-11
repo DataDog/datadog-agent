@@ -8,16 +8,11 @@
 package platformtest
 
 import (
-	"encoding/json"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
-	"github.com/bazelbuild/rules_go/go/runfiles"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -25,25 +20,15 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/gpu/safenvml"
 )
 
-const (
-	// mokkaLibEnv is the runfiles path of Mokka's library, set by BUILD.bazel.
-	mokkaLibEnv = "PLATFORMTEST_MOKKA_LIB"
-	// mokkaPlatformEnv and mokkaObservedEnv tell TestMokkaChild which platform
-	// to replay and where to write what the readers observed.
-	mokkaPlatformEnv = "PLATFORMTEST_MOKKA_PLATFORM"
-	mokkaVariantEnv  = "PLATFORMTEST_MOKKA_VARIANT"
-	mokkaObservedEnv = "PLATFORMTEST_MOKKA_OBSERVED"
-)
-
 type mokkaObserved struct {
-	Devices  []mokkaDeviceObserved        `json:"devices"`
-	Peerings map[string]resources.Peering `json:"peerings"`
+	Devices  []mokkaDeviceObserved
+	Peerings map[string]resources.Peering
 }
 
 type mokkaDeviceObserved struct {
-	Index           int    `json:"index"`
-	UUID            string `json:"uuid"`
-	NVLinkLinkCount int    `json:"nvlink_link_count"`
+	Index           int
+	UUID            string
+	NVLinkLinkCount int
 }
 
 func observeDevices(devices []safenvml.Device) mokkaObserved {
@@ -82,81 +67,30 @@ func mokkaVariants(p *Platform) map[string][]Mutator {
 	return variants
 }
 
-// mokkaVariant returns the named variant of the named platform.
-func mokkaVariant(t *testing.T, name, variant string) *Platform {
-	p, ok := Get(name)
-	require.True(t, ok, "no platform %q", name)
-	mutators, ok := mokkaVariants(p)[variant]
-	require.True(t, ok, "no variant %q", variant)
-	p, err := Apply(p, mutators...)
-	require.NoError(t, err)
-	return p
-}
-
 // TestMokka checks that every platform round-trips builder -> Mokka profile
-// -> Mokka's libnvidia-ml.so -> readers: what the readers observe from Mokka
-// matches SetupMockNVML replaying MokkaAnswers. Each platform runs in a child
-// process, which loads the library once.
+// -> Mokka's Go engine -> readers: what the readers observe from Mokka
+// matches SetupMockNVML replaying MokkaAnswers.
 func TestMokka(t *testing.T) {
-	lib := mokkaLibrary(t)
 	for name, p := range All() {
-		for variant := range mokkaVariants(p) {
+		for variant, mutators := range mokkaVariants(p) {
 			t.Run(name+"/"+variant, func(t *testing.T) {
-				p := mokkaVariant(t, name, variant)
-				dir := t.TempDir()
-				profile, err := MokkaProfile(p)
+				mutated, err := Apply(p, mutators...)
 				require.NoError(t, err)
-				profilePath := filepath.Join(dir, "profile.yaml")
-				require.NoError(t, os.WriteFile(profilePath, profile, 0o644))
-				obsPath := filepath.Join(dir, "observed.json")
-				cmd := exec.Command(os.Args[0], "-test.run=^TestMokkaChild$", "-test.v")
-				cmd.Env = append(os.Environ(),
-					"MOCK_NVML_DEBUG=1",
-					MokkaProfileEnv+"="+profilePath,
-					mokkaLibEnv+"="+lib,
-					mokkaPlatformEnv+"="+name,
-					mokkaVariantEnv+"="+variant,
-					mokkaObservedEnv+"="+obsPath,
-				)
-				output, err := cmd.CombinedOutput()
-				require.NoError(t, err, "replaying through Mokka:\n%s", output)
-				got, err := os.ReadFile(obsPath)
-				require.NoError(t, err, "child output:\n%s", output)
 
-				_, devices := replayedDevices(t, MokkaAnswers(p))
-				want, err := json.Marshal(observeDevices(devices))
+				ReplayMokka(t, mutated)
+				cache := safenvml.NewDeviceCache()
+				require.NoError(t, cache.Refresh())
+				mokkaDevices, err := cache.AllPhysicalDevices()
 				require.NoError(t, err)
-				assert.JSONEq(t, string(want), string(got), "child output:\n%s", output)
+				slices.SortFunc(mokkaDevices, func(a, b safenvml.Device) int {
+					return a.GetDeviceInfo().Index - b.GetDeviceInfo().Index
+				})
+				got := observeDevices(mokkaDevices)
+
+				_, mockDevices := replayedDevices(t, MokkaAnswers(mutated))
+				want := observeDevices(mockDevices)
+				assert.Equal(t, want, got)
 			})
 		}
 	}
-}
-
-// TestMokkaChild is TestMokka's child process, and does nothing otherwise.
-func TestMokkaChild(t *testing.T) {
-	name := os.Getenv(mokkaPlatformEnv)
-	if name == "" {
-		return
-	}
-	ReplayMokka(t, mokkaVariant(t, name, os.Getenv(mokkaVariantEnv)), os.Getenv(mokkaLibEnv))
-
-	cache := safenvml.NewDeviceCache()
-	require.NoError(t, cache.Refresh())
-	devices, err := cache.AllPhysicalDevices()
-	require.NoError(t, err)
-	slices.SortFunc(devices, func(a, b safenvml.Device) int {
-		return a.GetDeviceInfo().Index - b.GetDeviceInfo().Index
-	})
-	obs, err := json.Marshal(observeDevices(devices))
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(os.Getenv(mokkaObservedEnv), obs, 0o644))
-}
-
-// mokkaLibrary returns the path of the library //deps/mokka builds.
-func mokkaLibrary(t *testing.T) string {
-	location := os.Getenv(mokkaLibEnv)
-	require.NotEmpty(t, location, "%s is unset: run the test with Bazel, which builds //deps/mokka", mokkaLibEnv)
-	lib, err := runfiles.Rlocation(location)
-	require.NoError(t, err)
-	return lib
 }
