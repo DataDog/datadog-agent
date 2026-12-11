@@ -19,6 +19,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/agent"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/backend"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/suite"
 )
 
@@ -157,8 +158,8 @@ func (s *integrationPreservationSuite) TestIntegrationPreservationStableToOCIExp
 	s.Require().NoError(err)
 	s.Require().Equal("1.0.2", installedIntegrations["ping"], "integration should be installed on released stable before experiment")
 
-	testingVersion := s.Backend.Catalog().Latest(backend.BranchTesting, "datadog-agent")
-	err = s.Backend.StartExperiment("datadog-agent", testingVersion)
+	testingVersion := backend.LoadCatalog(s.T()).Latest(backend.BranchTesting, "datadog-agent")
+	err = s.StartAgentExperiment(testingVersion)
 	s.Require().NoError(err)
 	snapshotIntegrationState(s.T(), s.Env(), "StableToOCIExperiment: after StartExperiment to pipeline testing")
 
@@ -185,7 +186,7 @@ func (s *integrationPreservationSuite) TestIntegrationPreservationStableToOCIExp
 	s.Assert().Equal("dd-agent", integrationCheckDirOwner(s.Env(), "experiment", "ping"),
 		"datadog_checks/ping should be owned by dd-agent after restoration; root ownership prevents dd-agent from writing __pycache__ entries")
 
-	err = s.Backend.PromoteExperiment("datadog-agent")
+	err = s.Daemon.PromoteExperiment("datadog-agent")
 	s.Require().NoError(err)
 	snapshotIntegrationState(s.T(), s.Env(), "StableToOCIExperiment: after PromoteExperiment")
 
@@ -228,10 +229,10 @@ func (s *integrationPreservationSuite) TestIntegrationPreservationSurvivesTmpRea
 
 	// Reach an OCI stable running the pipeline build (which writes the baseline to the
 	// persistent run dir) by promoting the testing experiment to stable.
-	testingVersion := s.Backend.Catalog().Latest(backend.BranchTesting, "datadog-agent")
-	err := s.Backend.StartExperiment("datadog-agent", testingVersion)
+	testingVersion := backend.LoadCatalog(s.T()).Latest(backend.BranchTesting, "datadog-agent")
+	err := s.StartAgentExperiment(testingVersion)
 	s.Require().NoError(err)
-	err = s.Backend.PromoteExperiment("datadog-agent")
+	err = s.Daemon.PromoteExperiment("datadog-agent")
 	s.Require().NoError(err)
 	snapshotIntegrationState(s.T(), s.Env(), "TmpReaping: after preparatory promote to pipeline testing")
 
@@ -263,11 +264,11 @@ func (s *integrationPreservationSuite) TestIntegrationPreservationSurvivesTmpRea
 	s.Require().Equal("PURGED", strings.TrimSpace(tmpBaseline), "legacy tmp baseline should be gone after the simulated reaper purge")
 	snapshotIntegrationState(s.T(), s.Env(), "TmpReaping: after purging /opt/datadog-packages/tmp (simulated reaper)")
 
-	targetVersion := s.Backend.Catalog().Latest(backend.BranchStable, "datadog-agent")
+	targetVersion := backend.LoadCatalog(s.T()).Latest(backend.BranchStable, "datadog-agent")
 	if targetVersion == testingVersion {
-		targetVersion = s.Backend.Catalog().LatestMinus(backend.BranchStable, "datadog-agent", 1)
+		targetVersion = backend.LoadCatalog(s.T()).LatestMinus(backend.BranchStable, "datadog-agent", 1)
 	}
-	err = s.Backend.StartExperiment("datadog-agent", targetVersion)
+	err = s.StartAgentExperiment(targetVersion)
 	s.Require().NoError(err)
 	snapshotIntegrationState(s.T(), s.Env(), "TmpReaping: after StartExperiment to released stable")
 
@@ -281,7 +282,7 @@ func (s *integrationPreservationSuite) TestIntegrationPreservationSurvivesTmpRea
 		assert.NoError(c, showErr, "integration show should succeed after restoration despite the reaped tmp dir")
 	}, 60*time.Second, 5*time.Second)
 
-	err = s.Backend.PromoteExperiment("datadog-agent")
+	err = s.Daemon.PromoteExperiment("datadog-agent")
 	s.Require().NoError(err)
 	snapshotIntegrationState(s.T(), s.Env(), "TmpReaping: after PromoteExperiment")
 
@@ -316,8 +317,8 @@ func (s *integrationPreservationSuite) TestIntegrationPreservationOnExperimentRo
 	originalVersion, err := s.Agent.Version()
 	s.Require().NoError(err)
 
-	testingVersion := s.Backend.Catalog().Latest(backend.BranchTesting, "datadog-agent")
-	err = s.Backend.StartExperiment("datadog-agent", testingVersion)
+	testingVersion := backend.LoadCatalog(s.T()).Latest(backend.BranchTesting, "datadog-agent")
+	err = s.StartAgentExperiment(testingVersion)
 	s.Require().NoError(err)
 	snapshotIntegrationState(s.T(), s.Env(), "Rollback: after StartExperiment to pipeline testing")
 
@@ -333,7 +334,7 @@ func (s *integrationPreservationSuite) TestIntegrationPreservationOnExperimentRo
 		assert.NoError(c, showErr, "integration show should succeed while experiment is running")
 	}, 60*time.Second, 5*time.Second)
 
-	err = s.Backend.StopExperiment("datadog-agent")
+	err = s.Daemon.StopExperiment("datadog-agent", daemon.WithRestartWait())
 	s.Require().NoError(err)
 	snapshotIntegrationState(s.T(), s.Env(), "Rollback: after StopExperiment (rollback triggered)")
 
@@ -374,12 +375,12 @@ func (s *integrationPreservationSuite) TestIntegrationPreservationMultiHop() {
 	s.Require().Equal("1.0.2", installedIntegrations["ping"], "integration should be installed before any hop")
 
 	// Hop 1: released stable -> pipeline testing -> promote.
-	testingVersion := s.Backend.Catalog().Latest(backend.BranchTesting, "datadog-agent")
-	err = s.Backend.StartExperiment("datadog-agent", testingVersion)
+	testingVersion := backend.LoadCatalog(s.T()).Latest(backend.BranchTesting, "datadog-agent")
+	err = s.StartAgentExperiment(testingVersion)
 	s.Require().NoError(err)
 	snapshotIntegrationState(s.T(), s.Env(), "MultiHop: after StartExperiment hop 1 (testing)")
 
-	err = s.Backend.PromoteExperiment("datadog-agent")
+	err = s.Daemon.PromoteExperiment("datadog-agent")
 	s.Require().NoError(err)
 	snapshotIntegrationState(s.T(), s.Env(), "MultiHop: after PromoteExperiment hop 1")
 
@@ -398,15 +399,15 @@ func (s *integrationPreservationSuite) TestIntegrationPreservationMultiHop() {
 	}, 60*time.Second, 5*time.Second)
 
 	// Hop 2: now-stable pipeline testing -> a different released stable -> promote.
-	hop2Target := s.Backend.Catalog().Latest(backend.BranchStable, "datadog-agent")
+	hop2Target := backend.LoadCatalog(s.T()).Latest(backend.BranchStable, "datadog-agent")
 	if hop2Target == testingVersion {
-		hop2Target = s.Backend.Catalog().LatestMinus(backend.BranchStable, "datadog-agent", 1)
+		hop2Target = backend.LoadCatalog(s.T()).LatestMinus(backend.BranchStable, "datadog-agent", 1)
 	}
-	err = s.Backend.StartExperiment("datadog-agent", hop2Target)
+	err = s.StartAgentExperiment(hop2Target)
 	s.Require().NoError(err)
 	snapshotIntegrationState(s.T(), s.Env(), "MultiHop: after StartExperiment hop 2")
 
-	err = s.Backend.PromoteExperiment("datadog-agent")
+	err = s.Daemon.PromoteExperiment("datadog-agent")
 	s.Require().NoError(err)
 	snapshotIntegrationState(s.T(), s.Env(), "MultiHop: after PromoteExperiment hop 2")
 
@@ -446,8 +447,8 @@ func (s *integrationPreservationSuite) TestIntegrationPreservationMixedCustomiza
 	s.Require().Equal("1.0.2", installedIntegrations["ping"], "ping should be installed before experiment")
 	s.Require().Equal("2.0.0", installedIntegrations["puma"], "puma should be installed before experiment")
 
-	testingVersion := s.Backend.Catalog().Latest(backend.BranchTesting, "datadog-agent")
-	err = s.Backend.StartExperiment("datadog-agent", testingVersion)
+	testingVersion := backend.LoadCatalog(s.T()).Latest(backend.BranchTesting, "datadog-agent")
+	err = s.StartAgentExperiment(testingVersion)
 	s.Require().NoError(err)
 	snapshotIntegrationState(s.T(), s.Env(), "MixedCustomization: after StartExperiment to pipeline testing")
 
@@ -460,7 +461,7 @@ func (s *integrationPreservationSuite) TestIntegrationPreservationMixedCustomiza
 		assert.Equal(c, "2.0.0", intgs["puma"], "puma should be preserved in experiment")
 	}, 60*time.Second, 5*time.Second)
 
-	err = s.Backend.PromoteExperiment("datadog-agent")
+	err = s.Daemon.PromoteExperiment("datadog-agent")
 	s.Require().NoError(err)
 	snapshotIntegrationState(s.T(), s.Env(), "MixedCustomization: after PromoteExperiment")
 
@@ -501,8 +502,8 @@ func (s *integrationPreservationSuite) runIntegrationOwnershipTest(installUser, 
 	s.Require().NoError(err)
 	s.Require().Equal("1.0.2", installedIntegrations["ping"], "integration should be installed before experiment")
 
-	testingVersion := s.Backend.Catalog().Latest(backend.BranchTesting, "datadog-agent")
-	err = s.Backend.StartExperiment("datadog-agent", testingVersion)
+	testingVersion := backend.LoadCatalog(s.T()).Latest(backend.BranchTesting, "datadog-agent")
+	err = s.StartAgentExperiment(testingVersion)
 	s.Require().NoError(err)
 	snapshotIntegrationState(s.T(), s.Env(), label+": after StartExperiment to pipeline testing")
 
@@ -522,7 +523,7 @@ func (s *integrationPreservationSuite) runIntegrationOwnershipTest(installUser, 
 	s.Assert().Equal("dd-agent", integrationCheckDirOwner(s.Env(), "experiment", "ping"),
 		"datadog_checks/ping should be owned by dd-agent after restoration (installed as "+installUser+")")
 
-	err = s.Backend.PromoteExperiment("datadog-agent")
+	err = s.Daemon.PromoteExperiment("datadog-agent")
 	s.Require().NoError(err)
 	snapshotIntegrationState(s.T(), s.Env(), label+": after PromoteExperiment")
 

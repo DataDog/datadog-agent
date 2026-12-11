@@ -7,7 +7,7 @@ load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@curl_constants//:constants.bzl", "URL", "VERSION")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_shared_library")
-load("@rules_license//rules:license.bzl", "license")
+load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup", "pkg_files")
 load(
     "lib_contents.bzl",
@@ -41,8 +41,8 @@ package_metadata(
 license(
     name = "license",
     # The "curl" license is a specially designated type.
-    license_kinds = ["@rules_license//licenses/spdx:curl"],
-    license_text = "COPYING",
+    kind = "@package_metadata//licenses/spdx:curl",
+    text = "COPYING",
     visibility = ["//visibility:public"],
 )
 

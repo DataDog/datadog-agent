@@ -37,12 +37,62 @@ typedef struct {
     __u16 chosen_version;
     __u16 cipher_suite;
     __u8  offered_versions;
+    // Description of the first fatal alert seen before a ServerHello, or 0 if none
+    __u8  alert_description;
+    // TLS 1.3 key exchange group from the ServerHello key_share extension
+    __u16 key_exchange_group;
 } tls_info_t;
 
 typedef struct {
     __u64 updated;
+    // The last 4 bytes of the random of the ClientHello that started the handshake in info, or 0 if none was seen.
+    // Two handshakes share it with a probability of 1 in 2^32. Placed before info to avoid an interior hole.
+    __u32 client_random;
     tls_info_t info;
 } tls_info_wrapper_t;
+
+// What a ClientHello parse resumes in the next segment
+typedef enum {
+    TLS_HELLO_RESUME_NONE,
+    // The extension walk, at the next extension header
+    TLS_HELLO_RESUME_EXTENSIONS,
+    // An extension header that the segment boundary splits
+    TLS_HELLO_RESUME_EXTENSION_HEADER,
+    // The supported_versions list
+    TLS_HELLO_RESUME_SUPPORTED_VERSIONS,
+} tls_hello_resume_mode_t;
+
+// Where a ClientHello parse resumes in the next segment. Offsets count bytes from the start of that segment.
+typedef struct {
+    // EXTENSIONS: bytes before the next extension header
+    __u32 skip;
+    // Bytes before the end of the extensions
+    __u32 remaining;
+    // SUPPORTED_VERSIONS: bytes before the end of the list, or of the extension if the list length is unread
+    __u32 versions_end;
+    __u8 mode;
+    // EXTENSION_HEADER: the bytes of the header before the boundary
+    __u8 header_length;
+    __u8 header[3];
+    // SUPPORTED_VERSIONS: the parse state of the list, and the versions read before the boundary
+    __u8 versions_need_length;
+    __u8 versions_read;
+    __u8 versions_has_carry;
+    // The first byte of a version that the boundary splits
+    __u8 versions_carry;
+    __u8 offered_versions;
+    __u8 _pad[2];
+} tls_hello_resume_t;
+
+// A ClientHello whose parse continues in a later segment, keyed by the normalized tuple
+typedef struct {
+    // Sequence number of the next segment from the client
+    __u32 expected_seq;
+    // Source port of the client's segments, to ignore the server's
+    __u16 sport;
+    __u16 segments;
+    tls_hello_resume_t resume;
+} tls_hello_continuation_t;
 
 typedef struct {
     __u64 sent_bytes;
@@ -70,7 +120,10 @@ typedef struct {
     __u8 flags;
     __u8 direction;
     tls_info_t tls_tags;
+    __u8 _pad[2]; // explicit padding so Go map decoding matches the C size
     __u32 cert_id;
+    // The client_random of the handshake that tls_tags come from
+    __u32 tls_client_random;
 } conn_stats_ts_t;
 
 // Connection flags
@@ -139,6 +192,14 @@ typedef struct {
     __u64 tcp_done_connection_flush;
     __u64 tcp_close_connection_flush;
     __u64 tcp_syn_retransmit;
+    __u64 tls_hello_parsed;
+    __u64 tls_hello_multi_message;
+    __u64 tls_hello_record_longer_than_skb;
+    __u64 tls_hello_truncated;
+    __u64 tls_hello_extension_limit;
+    __u64 tls_hello_malformed;
+    __u64 tls_alert_before_server_hello;
+    __u64 tls_hello_continued;
 } telemetry_t;
 
 typedef struct {

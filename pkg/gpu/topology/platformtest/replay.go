@@ -21,7 +21,8 @@ import (
 
 // Replayed is a platform being served to the code under test.
 type Replayed struct {
-	// Platform is the platform as served, a copy of the one passed to Replay.
+	// Platform is the platform as served, mutators applied. The one passed
+	// to Replay is not changed.
 	Platform *Platform
 	// NVML is the mock answering NVML; nil when Mokka does.
 	NVML *testutil.MockNVML
@@ -31,14 +32,16 @@ type Replayed struct {
 	ProcRoot string
 }
 
-// Replay serves p until the end of the test: NVML through the temporary
-// SetupMockNVML backend (replay_mock.go; will switch to Mokka once AXT-202
-// closes its remaining fidelity gaps), /sys behind HOST_SYS and safenvml's PCI
-// reader, and /proc behind HOST_PROC through kernel.WithFakeProcFS. It changes
-// process-wide state, so tests that replay must not run in parallel.
-func Replay(tb testing.TB, p *Platform) *Replayed {
+// Replay serves p, with the mutators applied, until the end of the test: NVML
+// through the temporary SetupMockNVML backend (replay_mock.go; will switch to
+// Mokka once AXT-202 closes its remaining fidelity gaps), /sys behind HOST_SYS
+// and safenvml's PCI reader, and /proc behind HOST_PROC through
+// kernel.WithFakeProcFS. It changes process-wide state, so tests that replay
+// must not run in parallel.
+func Replay(tb testing.TB, p *Platform, mutators ...Mutator) *Replayed {
 	tb.Helper()
-	p = p.Clone()
+	p, err := Apply(p, mutators...)
+	require.NoError(tb, err)
 
 	r := replayFiles(tb, p)
 	r.NVML = safenvmltestutil.SetupMockNVML(tb, NVMLOptions(p)...)

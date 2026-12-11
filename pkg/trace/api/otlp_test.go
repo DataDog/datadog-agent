@@ -876,6 +876,63 @@ func TestCreateChunks(t *testing.T) {
 	}
 }
 
+// TestCreateChunksDecisionMakerOnlyOnKeep checks that createChunks sets the `_dd.p.dm` decision
+// maker only for the keep priorities (1 and 2): a user priority outside of them, such as 3, is kept
+// on the chunk as is, without a decision maker.
+func TestCreateChunksDecisionMakerOnlyOnKeep(t *testing.T) {
+	cfg := NewTestConfig(t)
+	cfg.ProbabilisticSamplerEnabled = false // otherwise no sampling decision is made here
+	o := NewOTLPReceiver(nil, cfg, &statsd.NoOpClient{}, &timing.NoopReporter{})
+	traces := map[uint64]pb.Trace{
+		1: {{TraceID: 1, SpanID: 1}},
+		2: {{TraceID: 2, SpanID: 1}},
+		3: {{TraceID: 3, SpanID: 1}},
+		4: {{TraceID: 4, SpanID: 1}},
+	}
+	priorities := map[uint64]sampler.SamplingPriority{
+		1: sampler.PriorityAutoKeep,
+		2: sampler.PriorityUserKeep,
+		3: sampler.SamplingPriority(3),
+		4: sampler.PriorityUserDrop,
+	}
+	chunks := o.createChunks(traces, priorities)
+	require.Len(t, chunks, len(traces))
+	for _, c := range chunks {
+		id := c.Spans[0].TraceID
+		require.Equal(t, int32(priorities[id]), c.Priority, "trace %d: priority", id)
+		dm, ok := c.Spans[0].Meta["_dd.p.dm"]
+		if id == 1 || id == 2 {
+			require.Equal(t, "-4", dm, "trace %d: a keep priority must set the decision maker", id)
+		} else {
+			require.False(t, ok, "trace %d: a priority that isn't a keep priority must not set the decision maker, got %q", id, dm)
+		}
+	}
+}
+
+// TestReceiveResourceSpansV2ChunkGrouping checks that receiveResourceSpansV2 creates one chunk per
+// trace, even when the spans of a trace aren't adjacent. The order of the chunks is unspecified.
+func TestReceiveResourceSpansV2ChunkGrouping(t *testing.T) {
+	traceID := func(n byte) [16]byte { return [16]byte{15: n} }
+	var spans []*testutil.OTLPSpan
+	for i, tid := range []byte{3, 1, 3, 2, 1, 3} {
+		spans = append(spans, &testutil.OTLPSpan{TraceID: traceID(tid), SpanID: [8]byte{7: byte(i + 1)}, Name: "span"})
+	}
+	rspans := testutil.NewOTLPTracesRequest([]testutil.OTLPResourceSpan{
+		{LibName: "libname", LibVersion: "1.2", Spans: spans},
+	}).Traces().ResourceSpans().At(0)
+	o := NewOTLPReceiver(nil, NewTestConfig(t), &statsd.NoOpClient{}, &timing.NoopReporter{})
+	p, _ := o.receiveResourceSpansV2(context.Background(), rspans, false, nil)
+	spansByTrace := map[uint64]int{}
+	for _, c := range p.TracerPayload.Chunks {
+		for _, sp := range c.Spans {
+			assert.Equal(t, c.Spans[0].TraceID, sp.TraceID, "every span of a chunk must belong to its trace")
+		}
+		spansByTrace[c.Spans[0].TraceID] = len(c.Spans)
+	}
+	assert.Len(t, p.TracerPayload.Chunks, 3)
+	assert.Equal(t, map[uint64]int{1: 2, 2: 1, 3: 3}, spansByTrace)
+}
+
 func TestOTLPReceiveResourceSpans(t *testing.T) {
 	t.Run("ReceiveResourceSpansV1", func(t *testing.T) {
 		testOTLPReceiveResourceSpans(false, t)

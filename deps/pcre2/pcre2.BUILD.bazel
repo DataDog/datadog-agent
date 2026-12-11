@@ -30,7 +30,7 @@ package_metadata(
 
 license(
     name = "license",
-    kind = "@rules_license//licenses/spdx:BSD-3-Clause",
+    kind = "@package_metadata//licenses/spdx:BSD-3-Clause",
     text = "LICENCE.md",
     visibility = ["//visibility:public"],
 )

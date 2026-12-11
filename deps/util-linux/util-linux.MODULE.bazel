@@ -1,0 +1,27 @@
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+UTIL_LINUX_VERSION = "2.42.4"
+
+UTIL_LINUX_URL = "https://mirrors.edge.kernel.org/pub/linux/utils/util-linux/v2.42/util-linux-{0}.tar.gz".format(UTIL_LINUX_VERSION)
+
+# Read by the overlay BUILD file for the package_metadata purl and the blkid.h version.
+constants_repo(
+    name = "util-linux_constants",
+    items = {
+        "URL": UTIL_LINUX_URL,
+        "VERSION": UTIL_LINUX_VERSION,
+    },
+)
+
+http_archive(
+    name = "util-linux",
+    build_file = "//deps/util-linux:util-linux.BUILD.bazel",
+    files = {
+        "generated/config.h": "//deps/util-linux:config.h",
+    },
+    sha256 = "af3241e7776964dcb6bb9a811ca7b0d93000b563e2ae2a8df8f80a7cd6e04d56",
+    strip_prefix = "util-linux-{}".format(UTIL_LINUX_VERSION),
+    urls = [UTIL_LINUX_URL],
+)

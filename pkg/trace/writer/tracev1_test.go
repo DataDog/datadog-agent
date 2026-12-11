@@ -741,3 +741,26 @@ func TestTraceWriterV1UpdateAPIKey(t *testing.T) {
 	assert.Equal("foo", tw.senders[0].apiKeyManager.Get())
 	assert.Equal(url, tw.senders[0].cfg.url)
 }
+
+// BenchmarkTraceWriterV1Parallel measures WriteChunksV1 called from concurrent goroutines,
+// as the agent's processing goroutines do. All of them write the same payload, which the
+// writer only reads.
+func BenchmarkTraceWriterV1Parallel(b *testing.B) {
+	srv := newTestServer()
+	defer srv.Close()
+	cfg := &config.AgentConfig{
+		Hostname:    testHostname,
+		DefaultEnv:  testEnv,
+		Endpoints:   []*config.Endpoint{{APIKey: "123", Host: srv.URL}},
+		TraceWriter: &config.WriterConfig{ConnectionLimit: 200, QueueSize: 40, FlushPeriodSeconds: 1_000},
+	}
+	tw := NewTraceWriterV1(cfg, mockSampler, mockSampler, mockSampler, telemetry.NewNoopCollector(), &statsd.NoOpClient{}, &timing.NoopReporter{}, zstd.NewComponent())
+	defer tw.Stop()
+	chunks := randomSampledSpansV1(50, 0)
+	b.ReportAllocs()
+	b.RunParallel(func(p *testing.PB) {
+		for p.Next() {
+			tw.WriteChunksV1(chunks)
+		}
+	})
+}

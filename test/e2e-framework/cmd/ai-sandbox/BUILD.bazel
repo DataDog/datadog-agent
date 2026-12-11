@@ -18,6 +18,7 @@ go_library(
 
 go_binary(
     name = "ai-sandbox",
+    data = ["@pulumi//:home"],
     embed = [":ai-sandbox_lib"],
     visibility = ["//visibility:public"],
 )

@@ -33,8 +33,12 @@ func TestStatusDisabledWhenADPEnabled(t *testing.T) {
 }
 
 func TestStatusOutputPresent(t *testing.T) {
+	config := configmock.New(t)
+	// The status provider is nil when the data plane owns DogStatsD.
+	config.SetInTest("data_plane.enabled", false)
+
 	deps := Requires{
-		Config: configmock.New(t),
+		Config: config,
 	}
 	provides := NewComponent(deps)
 

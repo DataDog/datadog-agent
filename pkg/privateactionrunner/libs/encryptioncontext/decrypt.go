@@ -6,12 +6,19 @@
 package encryptioncontext
 
 import (
+	"context"
 	"crypto/hpke"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
+
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/runnerkey"
 )
+
+// runnerKeyLookupTimeout bounds a storage reload when a task names an unknown runner key.
+const runnerKeyLookupTimeout = 10 * time.Second
 
 const KeyTypeHPKE = "hpke-p256-hkdf-sha256-aes256gcm"
 
@@ -25,22 +32,23 @@ type EncryptionContext struct {
 	EncryptionContextID string `json:"encryptionContextId"`
 }
 
-// Decrypt opens the base64-encoded, HPKE-sealed encryptedInput using the
-// private key evicted from store for encryptionContext.
+// Decrypt opens the base64-encoded, HPKE-sealed encryptedInput. Inputs sealed
+// to a one-time key use the private key evicted from store; inputs sealed to the
+// runner key use the store's runner keyring.
 func Decrypt(store *Store, encryptionContext EncryptionContext, encryptedInput string) (string, error) {
 	if encryptionContext.EncryptionContextID == "" {
 		return "", errors.New("encryptionContext.encryptionContextId is required")
 	}
-	if encryptionContext.KeyType != KeyTypeHPKE {
-		return "", fmt.Errorf("unsupported keyType %q (expected %q)", encryptionContext.KeyType, KeyTypeHPKE)
+	if encryptionContext.KeyType != KeyTypeHPKE && encryptionContext.KeyType != runnerkey.KeyType {
+		return "", fmt.Errorf("unsupported keyType %q (expected %q or %q)", encryptionContext.KeyType, KeyTypeHPKE, runnerkey.KeyType)
 	}
 	if encryptedInput == "" {
 		return "", errors.New("encryptedInput is required")
 	}
 
-	privateKey, found := store.GetAndDelete(encryptionContext.EncryptionContextID)
-	if !found {
-		return "", fmt.Errorf("no private key found for encryptionContextId %q", encryptionContext.EncryptionContextID)
+	privateKey, info, err := openingKey(store, encryptionContext)
+	if err != nil {
+		return "", err
 	}
 
 	ciphertext, err := base64.StdEncoding.DecodeString(encryptedInput)
@@ -48,11 +56,34 @@ func Decrypt(store *Store, encryptionContext EncryptionContext, encryptedInput s
 		return "", fmt.Errorf("encryptedInput is not valid base64: %w", err)
 	}
 
-	plaintext, err := hpke.Open(privateKey, hpke.HKDFSHA256(), hpke.AES256GCM(), hpkeInfo, ciphertext)
+	plaintext, err := hpke.Open(privateKey, hpke.HKDFSHA256(), hpke.AES256GCM(), info, ciphertext)
 	if err != nil {
 		return "", fmt.Errorf("failed to open sealed input: %w", err)
 	}
 	return string(plaintext), nil
+}
+
+// openingKey returns the private key and HPKE info for encryptionContext.
+func openingKey(store *Store, encryptionContext EncryptionContext) (hpke.PrivateKey, []byte, error) {
+	if encryptionContext.KeyType == runnerkey.KeyType {
+		keyring := store.RunnerKeyring()
+		if keyring == nil {
+			return nil, nil, errors.New("task was sealed to the runner encryption key, but this runner has no encryption key")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), runnerKeyLookupTimeout)
+		defer cancel()
+		key, err := keyring.Lookup(ctx, encryptionContext.EncryptionContextID)
+		if err != nil {
+			return nil, nil, err
+		}
+		return key.HPKEPrivateKey(), runnerkey.HPKEInfo, nil
+	}
+
+	privateKey, found := store.GetAndDelete(encryptionContext.EncryptionContextID)
+	if !found {
+		return nil, nil, fmt.Errorf("no private key found for encryptionContextId %q", encryptionContext.EncryptionContextID)
+	}
+	return privateKey, hpkeInfo, nil
 }
 
 // DecryptInto decrypts encryptedInput like Decrypt, then unmarshals the

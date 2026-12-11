@@ -59,11 +59,11 @@ func (cr *CRHandlers) BuildManifestMessageBody(ctx processors.ProcessorContext, 
 	}
 }
 
-// ExtractResource is a handler called to extract the resource model out of a raw resource.
+// ExtractResource returns the resource itself for manifest tag extraction.
 //
 //nolint:revive // TODO(CAPP) Fix revive linter
-func (cr *CRHandlers) ExtractResource(ctx processors.ProcessorContext, resource interface{}) (resourceModel interface{}) {
-	return nil
+func (cr *CRHandlers) ExtractResource(_ processors.ProcessorContext, resource interface{}) interface{} {
+	return resource
 }
 
 // ResourceList is a handler called to convert a list passed as a generic
@@ -74,11 +74,13 @@ func (cr *CRHandlers) ResourceList(_ processors.ProcessorContext, list interface
 	return common.RuntimeObjectList(list)
 }
 
-// GetMetadataTags returns the tags in the metadata model.
+// GetMetadataTags returns the resource's autoscaler tags for its manifest.
+// For custom resources, GetAutoscalerTags currently supports only Argo Rollouts
+// (API group argoproj.io, kind Rollout); other custom resources get no additional tags.
 //
 //nolint:revive // TODO(CAPP) Fix revive linter
 func (cr *CRHandlers) GetMetadataTags(ctx processors.ProcessorContext, resourceMetadataModel interface{}) []string {
-	return nil
+	return processors.GetAutoscalerTags(ctx.(*processors.K8sProcessorContext).Tagger, resourceMetadataModel)
 }
 
 // ScrubBeforeExtraction is a handler called to redact the raw resource before

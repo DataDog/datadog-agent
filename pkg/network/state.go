@@ -17,6 +17,7 @@ import (
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	"github.com/DataDog/datadog-agent/pkg/network/dns"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols"
+	"github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
 	"github.com/DataDog/datadog-agent/pkg/network/slice"
 	"github.com/DataDog/datadog-agent/pkg/process/util"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -1140,6 +1141,12 @@ func (a *connectionAggregator) canAggregateProtocolStack(p1, p2 protocols.Stack)
 	return p1.IsUnknown() || p2.IsUnknown() || p1 == p2
 }
 
+// canAggregateTLSTags keeps connections with different TLS tags apart, so an aggregated connection never reports
+// a version from one connection and a cipher suite from another.
+func (a *connectionAggregator) canAggregateTLSTags(t1, t2 tls.Tags) bool {
+	return t1.IsEmpty() || t2.IsEmpty() || t1 == t2
+}
+
 func (a *connectionAggregator) dns(c *ConnectionStats) map[dns.Hostname]map[dns.QueryType]dns.Stats {
 	key, isDNS := DNSKey(c, a.dnsMonitoringPorts)
 	if !isDNS {
@@ -1164,6 +1171,7 @@ func (a *connectionAggregator) dns(c *ConnectionStats) map[dns.Hostname]map[dns.
 //   - the protocol stack is all unknown OR
 //   - the other connection's protocol stack is unknown
 //   - the other connection's protocol stack is not unknown AND equal
+//   - the TLS tags of either connection are empty OR equal
 func (a *connectionAggregator) Aggregate(c *ConnectionStats) bool {
 	key, sportRolledUp, dportRolledUp := a.key(c)
 
@@ -1185,7 +1193,8 @@ func (a *connectionAggregator) Aggregate(c *ConnectionStats) bool {
 
 	for _, aggrConn := range aggrConns {
 		if !a.canAggregateIPTranslation(aggrConn.IPTranslation, c.IPTranslation, sportRolledUp, dportRolledUp) ||
-			!a.canAggregateProtocolStack(aggrConn.ProtocolStack, c.ProtocolStack) {
+			!a.canAggregateProtocolStack(aggrConn.ProtocolStack, c.ProtocolStack) ||
+			!a.canAggregateTLSTags(aggrConn.TLSTags, c.TLSTags) {
 			continue
 		}
 

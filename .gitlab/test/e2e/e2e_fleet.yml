@@ -45,6 +45,8 @@ new-e2e-fleet-config:
 
 # Exercises Remote Config-driven config experiments (start/promote, stop/rollback, multiple
 # concurrent configs, JQ tag replacement, crash handling) on the macOS installer daemon.
+# macOS host capacity is low, so it only runs by itself on the nightly deploy pipeline and on
+# branches that change the test. Elsewhere, main included, it is manual.
 new-e2e-fleet-config-macos:
   extends: .new_e2e_template
   before_script:
@@ -61,10 +63,16 @@ new-e2e-fleet-config-macos:
   rules:
     - !reference [.except_disable_e2e_tests]
     - !reference [.on_deploy]
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH # Temporary execution + allow failure for main branch, to stress test the system. NOT_NIGHTLY is used to skip all the main run if we need to disable with the feature flag. It would not handle the load
-      allow_failure: true
+    # Keep main pushes manual before evaluating the path-based rule.
+    - !reference [.on_main_manual]
+    - !reference [.except_light_pipeline]
+    # NOT_NIGHTLY lets the macOS pool feature flag skip these runs (see script).
+    - changes:
+        paths:
+          - test/new-e2e/tests/fleet/config_macos_test.go
+        compare_to: $COMPARE_TO_BRANCH
       variables:
-        NOT_NIGHTLY: true
+        NOT_NIGHTLY: "true"
     - !reference [.manual]
   needs:
     - !reference [.needs_new_e2e_template]

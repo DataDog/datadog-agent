@@ -1,0 +1,10 @@
+---
+features:
+  - |
+    Add ``admission_controller.auto_instrumentation.excluded_containers`` to
+    add to the built-in APM container exclusion list. The setting defaults to an
+    empty list; ``istio-proxy`` is always excluded.
+    Exact-name matches skip library and tracing configuration injection while
+    preserving Agent connection settings, socket mounts, and standard tags.
+    The comma-separated environment variable is
+    ``DD_ADMISSION_CONTROLLER_AUTO_INSTRUMENTATION_EXCLUDED_CONTAINERS``.

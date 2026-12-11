@@ -38,6 +38,8 @@ type CertItem C.cert_item_t
 type CertSerial C.cert_serial_t
 type CertDomain C.cert_domain_t
 type CertValidity C.cert_validity_t
+type CertOID C.cert_oid_t
+type CertAlgs C.cert_algs_t
 type SSLHandshakeState C.ssl_handshake_state_t
 
 // udp_recv_sock_t have *sock and *msghdr struct members, we make them opaque here
@@ -66,9 +68,10 @@ type ClassificationProgram = uint32
 type ClassificationTLSProgram = uint32
 
 const (
-	ClassificationTLSClient ClassificationTLSProgram = C.CLASSIFICATION_TLS_CLIENT_PROG
-	ClassificationTLSServer ClassificationTLSProgram = C.CLASSIFICATION_TLS_SERVER_PROG
-	ClassificationQueues    ClassificationProgram    = C.CLASSIFICATION_QUEUES_PROG
-	ClassificationDBs       ClassificationProgram    = C.CLASSIFICATION_DBS_PROG
-	ClassificationGRPC      ClassificationProgram    = C.CLASSIFICATION_GRPC_PROG
+	ClassificationTLSClient            ClassificationTLSProgram = C.CLASSIFICATION_TLS_CLIENT_PROG
+	ClassificationTLSServer            ClassificationTLSProgram = C.CLASSIFICATION_TLS_SERVER_PROG
+	ClassificationTLSHelloContinuation ClassificationTLSProgram = C.CLASSIFICATION_TLS_HELLO_CONTINUATION_PROG
+	ClassificationQueues               ClassificationProgram    = C.CLASSIFICATION_QUEUES_PROG
+	ClassificationDBs                  ClassificationProgram    = C.CLASSIFICATION_DBS_PROG
+	ClassificationGRPC                 ClassificationProgram    = C.CLASSIFICATION_GRPC_PROG
 )

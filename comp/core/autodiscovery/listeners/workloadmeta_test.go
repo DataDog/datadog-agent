@@ -45,7 +45,7 @@ type testWorkloadmetaListener struct {
 }
 
 // Listen is not implemented
-func (l *testWorkloadmetaListener) Listen(_ chan<- Service, _ chan<- Service) {
+func (l *testWorkloadmetaListener) Listen(_, _ chan<- Service, _ chan<- ServiceUpdate) {
 	panic("not implemented")
 }
 
@@ -245,4 +245,31 @@ func newTestListenerWithWait(
 	require.NoError(t, err)
 
 	return listener.(*workloadmetaListenerImpl)
+}
+
+func TestAddServiceSendsUpdateAsOneEvent(t *testing.T) {
+	listener := newTestListenerWithWait(t, func(workloadmeta.Entity) {}, nil, time.Second)
+	newSvc := make(chan Service, 2)
+	delSvc := make(chan Service, 2)
+	updSvc := make(chan ServiceUpdate, 2)
+	listener.newService = newSvc
+	listener.delService = delSvc
+	listener.updService = updSvc
+
+	container := &workloadmeta.Container{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "foo"},
+		Runtime:  workloadmeta.ContainerRuntimeContainerd,
+	}
+	running := &WorkloadService{entity: container}
+	stopped := &WorkloadService{entity: container, metricsExcluded: true}
+	svcID := running.GetServiceID()
+
+	listener.AddService(svcID, running, "")
+	require.Equal(t, running, <-newSvc)
+
+	listener.AddService(svcID, stopped, "")
+	require.Equal(t, ServiceUpdate{Old: running, New: stopped}, <-updSvc)
+	require.Empty(t, newSvc)
+	require.Empty(t, delSvc)
+	require.Same(t, stopped, listener.services[svcID])
 }

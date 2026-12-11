@@ -36,13 +36,13 @@ var (
 		"Number of sbom failures by (source, type, reason)",
 		commonOpts,
 	)
-	// SBOMOSFallbacks tracks sbom scans with application analyzers that ran
-	// out of time and reported the OS packages alone.
+	// SBOMOSFallbacks tracks sbom scans with application analyzers that
+	// reported the OS packages alone, by reason: error or timeout.
 	SBOMOSFallbacks = telemetryimpl.GetCompatComponent().NewCounterWithOpts(
 		Subsystem,
 		"os_fallbacks",
-		[]string{"source", "type"},
-		"Number of sbom scans that reported the OS packages alone by (source, type)",
+		[]string{"source", "type", "reason"},
+		"Number of sbom scans that reported the OS packages alone by (source, type, reason)",
 		commonOpts,
 	)
 
@@ -64,6 +64,17 @@ var (
 		[]string{"source", "scan_ref"},
 		"Size of the archive written on disk",
 		[]float64{10_000_000, 50_000_000, 100_000_000, 200_000_000, 400_000_000, 600_000_000, 800_000_000, 1_000_000_000, 1_500_000_000},
+		commonOpts,
+	)
+
+	// SBOMUsageIndexSize is the size in bytes of the usage index of each SBOM,
+	// which runtime usage enrichment builds with its scan.
+	SBOMUsageIndexSize = telemetryimpl.GetCompatComponent().NewHistogramWithOpts(
+		Subsystem,
+		"usage_index_size",
+		[]string{},
+		"Size in bytes of the usage index of an SBOM",
+		[]float64{10_000, 50_000, 100_000, 250_000, 500_000, 1_000_000, 2_500_000, 5_000_000, 10_000_000},
 		commonOpts,
 	)
 

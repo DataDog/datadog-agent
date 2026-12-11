@@ -372,6 +372,9 @@ func CreatePdhQuery() (*PdhQuery, error) {
 	var q PdhQuery
 
 	pdherror := pfnPdhOpenQuery(uintptr(0), uintptr(0), &q.Handle)
+	if pdherror == PDH_FUNCTION_NOT_FOUND {
+		return nil, fmt.Errorf("failed to open PDH query handle: %w", ErrPdhNotAvailable)
+	}
 	if windows.ERROR_SUCCESS != windows.Errno(pdherror) {
 		err := fmt.Errorf("failed to open PDH query handle %#x", pdherror)
 		return nil, err
