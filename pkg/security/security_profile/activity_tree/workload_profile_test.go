@@ -874,7 +874,9 @@ func TestWorkloadProfile_BaseNodeSeen(t *testing.T) {
 	}
 }
 
-// The last anomaly sent of a node is unset until an anomaly is sent, and it is not the last seen.
+// The last anomaly sent of a node is unset until an anomaly is sent, and it is not the last seen. It is stored per
+// image tag: an anomaly sent for a tag doesn't set the last anomaly sent of the others, and the eviction of a tag
+// removes its last anomaly sent.
 func TestWorkloadProfile_BaseNodeLastAnomalySent(t *testing.T) {
 	// For each activity (see wpActivities):
 	//
@@ -884,20 +886,64 @@ func TestWorkloadProfile_BaseNodeLastAnomalySent(t *testing.T) {
 		t.Run(activity.name, func(t *testing.T) {
 			tree := newWPTree()
 			node := activity.insert(t, tree, wpTag1, wpAt(10))
-			_, sent := node.GetLastAnomalySent()
+			activity.insert(t, tree, wpTag2, wpAt(10))
+			tag1, tag2 := tree.GetImageTagID(wpTag1), tree.GetImageTagID(wpTag2)
+			_, sent := node.GetLastAnomalySentForImageTag(tag1)
 			assert.False(t, sent, "the last anomaly sent is unset until an anomaly is sent")
 
-			node.RecordAnomalySent(wpAt(15))
-			lastAnomalySent, sent := node.GetLastAnomalySent()
+			node.RecordAnomalySentForImageTag(tag1, wpAt(15))
+			lastAnomalySent, sent := node.GetLastAnomalySentForImageTag(tag1)
 			require.True(t, sent)
 			assert.Equal(t, wpNs(15), lastAnomalySent.UnixNano())
+			_, sent = node.GetLastAnomalySentForImageTag(tag2)
+			assert.False(t, sent, "an anomaly sent for %s doesn't set the last anomaly sent of %s", wpTag1, wpTag2)
 			_, lastSeen := wpSeen(t, tree, node, wpTag1)
 			assert.Equal(t, wpNs(10), lastSeen, "sending an anomaly doesn't refresh the node")
 
 			activity.insert(t, tree, wpTag1, wpAt(20))
-			lastAnomalySent, _ = node.GetLastAnomalySent()
+			lastAnomalySent, _ = node.GetLastAnomalySentForImageTag(tag1)
 			assert.Equal(t, wpNs(15), lastAnomalySent.UnixNano(), "refreshing the node doesn't move the last anomaly sent")
+
+			node.EvictImageTag(tag1)
+			_, sent = node.GetLastAnomalySentForImageTag(tag1)
+			assert.False(t, sent, "the eviction of %s removes its last anomaly sent", wpTag1)
 		})
+	}
+}
+
+// The encoding of a node carries the last anomaly sent of each image tag: once decoded, the cooldown of a tag still
+// doesn't apply to the others. A node written when the last anomaly sent was a single value keeps it for every tag.
+func TestWorkloadProfile_BaseNodeLastAnomalySentEncoding(t *testing.T) {
+	tags := map[uint64]string{1: wpTag1, 2: wpTag2}
+	ids := map[string]uint64{wpTag1: 1, wpTag2: 2}
+	node := NewNodeBase()
+	node.RecordWithTimestamps(1, wpAt(1), wpAt(2))
+	node.RecordWithTimestamps(2, wpAt(3), wpAt(4))
+	node.RecordAnomalySentForImageTag(1, wpAt(5))
+
+	encoded := nodeBaseToProto(&node, func(id uint64) string { return tags[id] })
+	assert.Equal(t, uint64(wpNs(5)), encoded.GetSeen()[wpTag1].GetLastAnomalySent())
+	assert.Zero(t, encoded.GetSeen()[wpTag2].GetLastAnomalySent())
+	assert.Equal(t, uint64(wpNs(5)), encoded.GetLastAnomalySent(), "the node holds the most recent one of its tags")
+
+	decoded := NewNodeBase()
+	protoDecodeNodeBase(&decoded, encoded, func(tag string) uint64 { return ids[tag] })
+	lastAnomalySent, sent := decoded.GetLastAnomalySentForImageTag(1)
+	require.True(t, sent)
+	assert.Equal(t, wpNs(5), lastAnomalySent.UnixNano())
+	_, sent = decoded.GetLastAnomalySentForImageTag(2)
+	assert.False(t, sent, "the cooldown of %s doesn't apply to %s once decoded", wpTag1, wpTag2)
+
+	// written when the last anomaly sent was a single value: it applies to every tag
+	for _, times := range encoded.GetSeen() {
+		times.LastAnomalySent = 0
+	}
+	legacy := NewNodeBase()
+	protoDecodeNodeBase(&legacy, encoded, func(tag string) uint64 { return ids[tag] })
+	for _, id := range []uint64{1, 2} {
+		lastAnomalySent, sent := legacy.GetLastAnomalySentForImageTag(id)
+		require.True(t, sent, tags[id])
+		assert.Equal(t, wpNs(5), lastAnomalySent.UnixNano())
 	}
 }
 
