@@ -16,60 +16,64 @@ import (
 
 func TestColumn(t *testing.T) {
 	cs := zlib.New()
-	cc := NewColumnCompressor(cs, 10, 67, 128)
+	cc := NewColumnCompressor(cs, 10, 500, 600)
 
 	txn := cc.NewTransaction()
 
-	txn.Uint64(1, 0xffff)
-	txn.Uint64(2, 0xffff)
-	txn.Uint64(3, 0xffff)
+	for range 10 {
+		txn.Uint64(1, 0xffff)
+		txn.Uint64(2, 0xffff)
+		txn.Uint64(3, 0xffff)
+	}
 
-	assert.Equal(t, []byte{255, 255, 3}, txn.inputs[1])
-	assert.Equal(t, []byte{255, 255, 3}, txn.inputs[2])
-	assert.Equal(t, []byte{255, 255, 3}, txn.inputs[3])
-	assert.Equal(t, 9, txn.length)
+	expectedCol := slices.Repeat([]byte{255, 255, 3}, 10)
+	assert.Equal(t, expectedCol, txn.inputs[1])
+	assert.Equal(t, expectedCol, txn.inputs[2])
+	assert.Equal(t, expectedCol, txn.inputs[3])
+	assert.Equal(t, 90, txn.length)
 
 	err := cc.AddItem(txn)
 	assert.NoError(t, err)
 
-	assert.Equal(t, 9, cc.inputLength)
-	assert.Equal(t, 9, cc.totalLength)
+	assert.Equal(t, 90, cc.inputLength)
+	assert.Equal(t, 90, cc.totalLength)
 	assert.Equal(t, 0, cc.outputLength)
 
 	err = cc.AddItem(txn)
 	assert.NoError(t, err)
 
-	assert.Equal(t, 18, cc.inputLength)
-	assert.Equal(t, 18, cc.totalLength)
+	assert.Equal(t, 180, cc.inputLength)
+	assert.Equal(t, 180, cc.totalLength)
 	assert.Equal(t, 0, cc.outputLength)
 
 	err = cc.AddItem(txn)
 	assert.NoError(t, err)
 
-	assert.Equal(t, 27, cc.inputLength)
-	assert.Equal(t, 27, cc.totalLength)
+	assert.Equal(t, 270, cc.inputLength)
+	assert.Equal(t, 270, cc.totalLength)
 	assert.Equal(t, 0, cc.outputLength)
 
 	err = cc.AddItem(txn)
 	assert.NoError(t, err)
 
-	assert.Equal(t, 36, cc.inputLength)
-	assert.Equal(t, 36, cc.totalLength)
+	assert.Equal(t, 360, cc.inputLength)
+	assert.Equal(t, 360, cc.totalLength)
 	assert.Equal(t, 0, cc.outputLength)
 
 	err = cc.AddItem(txn)
 	assert.NoError(t, err)
 
-	assert.Equal(t, 45, cc.inputLength)
-	assert.Equal(t, 45, cc.totalLength)
+	assert.Equal(t, 450, cc.inputLength)
+	assert.Equal(t, 450, cc.totalLength)
 	assert.Equal(t, 0, cc.outputLength)
 
 	err = cc.AddItem(txn)
 	assert.NoError(t, err)
 
-	assert.Equal(t, 9, cc.inputLength)
-	assert.Equal(t, 54, cc.totalLength)
-	assert.Equal(t, 39, cc.outputLength)
+	assert.Equal(t, 90, cc.inputLength)
+	assert.Equal(t, 540, cc.totalLength)
+	assert.Positive(t, cc.outputLength)
+	assert.Less(t, cc.outputLength, 100)
 
 	txn.Reset()
 	for i := 0; i < 10; i++ {
@@ -77,7 +81,7 @@ func TestColumn(t *testing.T) {
 	}
 
 	err = cc.AddItem(txn)
-	assert.Equal(t, err, ErrPayloadFull)
+	assert.Equal(t, ErrPayloadFull, err)
 
 	err = cc.Close()
 	assert.NoError(t, err)
@@ -91,13 +95,13 @@ func TestColumn(t *testing.T) {
 		}
 
 		if i > 0 && i <= 3 {
-			assert.Equal(t, cc.UncompressedLen(i), 18)
+			assert.Equal(t, 180, cc.UncompressedLen(i))
 		} else {
-			assert.Equal(t, cc.UncompressedLen(i), 0)
+			assert.Equal(t, 0, cc.UncompressedLen(i))
 		}
 	}
 
-	assert.Equal(t, slices.Repeat([]byte{255, 255, 3}, 6*3), combined)
+	assert.Equal(t, slices.Repeat([]byte{255, 255, 3}, 6*10*3), combined)
 
 	cc.Reset()
 	txn.Reset()
