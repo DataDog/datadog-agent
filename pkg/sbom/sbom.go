@@ -80,6 +80,11 @@ func UsageEnrichmentEnabled(agentConfig model.Reader) bool {
 	return runtime.GOOS == "linux" && agentConfig.GetBool("sbom.enrichment.usage.enabled")
 }
 
+// UsageGracePeriod bounds how long the first SBOM of a workload waits for the
+// runtime usage system-probe reports, so that the SBOM reaches the back end
+// once, already carrying its usage.
+const UsageGracePeriod = 2 * time.Minute
+
 // HostKind is the kind of the runtime usage report that system-probe forwards
 // for the host. The report of a container carries the workloadmeta container
 // kind.

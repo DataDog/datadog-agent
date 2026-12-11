@@ -51,11 +51,6 @@ var /* const */ (
 	sourceAgent = "agent"
 )
 
-// usageGracePeriod bounds how long the first SBOM of a workload waits for the
-// runtime usage system-probe reports, so that the SBOM reaches the back end
-// once, already carrying its usage.
-const usageGracePeriod = 2 * time.Minute
-
 // usageReachWait bounds how long system-probe may stay out of reach before the
 // SBOMs stop waiting for its usage. It covers the start of system-probe, which
 // waits for the core agent, loads its eBPF programs and scans the host before it
@@ -88,7 +83,7 @@ type processor struct {
 	hostUsage             *cyclonedx_v1_4.Bom // Latest runtime usage report of the host, merged into the host scans
 
 	// The first SBOM of a workload waits for its runtime usage when
-	// usageEnrichment is on, for usageGracePeriod at most, and while
+	// usageEnrichment is on, for sbom.UsageGracePeriod at most, and while
 	// usageStream tells that usage can come.
 	usageEnrichment      bool
 	usageStream          *sbom.UsageStream    // Stream of usage reports, nil when usage can always come
@@ -385,8 +380,8 @@ func (p *processor) processHostScanResult(result sbom.ScanResult) {
 
 // hostWaitsForUsage reports whether the host scan result waits for the runtime
 // usage of the host before it goes out, as the first successful one does until
-// system-probe reports the usage, for usageGracePeriod at most and while usage
-// can come. A newer result replaces the one held and keeps its deadline.
+// system-probe reports the usage, for sbom.UsageGracePeriod at most and while
+// usage can come. A newer result replaces the one held and keeps its deadline.
 func (p *processor) hostWaitsForUsage(result sbom.ScanResult, now time.Time) bool {
 	if !p.usageEnrichment || result.Error != nil || p.hostUsage != nil || !p.hostLastFullSBOM.IsZero() {
 		return false
@@ -395,7 +390,7 @@ func (p *processor) hostWaitsForUsage(result sbom.ScanResult, now time.Time) boo
 	if p.hostHeld == nil {
 		p.hostHeldSince = now
 	}
-	if now.Sub(p.hostHeldSince) >= usageGracePeriod || !p.usageAvailable(now) {
+	if now.Sub(p.hostHeldSince) >= sbom.UsageGracePeriod || !p.usageAvailable(now) {
 		p.hostHeld = nil
 		return false
 	}
@@ -485,17 +480,17 @@ func (p *processor) processHostUsage(usage *cyclonedx_v1_4.Bom) {
 	}
 }
 
-// releaseExpiredHolds sends the SBOMs that waited usageGracePeriod for their
-// runtime usage as they are, and all the SBOMs waiting once usage is
+// releaseExpiredHolds sends the SBOMs that waited sbom.UsageGracePeriod for
+// their runtime usage as they are, and all the SBOMs waiting once usage is
 // unavailable.
 func (p *processor) releaseExpiredHolds(now time.Time) {
 	available := p.usageAvailable(now)
-	reason := "after waiting " + usageGracePeriod.String() + " for it"
+	reason := "after waiting " + sbom.UsageGracePeriod.String() + " for it"
 	if !available {
 		reason = "as system-probe serves none or is out of reach"
 	}
 
-	if p.hostHeld != nil && (!available || now.Sub(p.hostHeldSince) >= usageGracePeriod) {
+	if p.hostHeld != nil && (!available || now.Sub(p.hostHeldSince) >= sbom.UsageGracePeriod) {
 		held := p.hostHeld
 		p.hostHeld = nil
 		log.Infof("The host SBOM goes out without runtime usage %s", reason)
@@ -504,7 +499,7 @@ func (p *processor) releaseExpiredHolds(now time.Time) {
 
 	var expired []string
 	for imgID, since := range p.heldImages {
-		if !available || now.Sub(since) >= usageGracePeriod {
+		if !available || now.Sub(since) >= sbom.UsageGracePeriod {
 			expired = append(expired, imgID)
 		}
 	}
@@ -755,11 +750,11 @@ func (p *processor) processImageSBOM(img *workloadmeta.ContainerImageMetadata, r
 
 // imageWaitsForUsage reports whether the SBOM of the image imgID waits for the
 // runtime usage of the image before it goes out, as the first successful SBOM
-// of an image in use does until its usage merges, for usageGracePeriod at most,
-// counted from the first time it waited, and while usage can come. Usage covers
-// the OS packages alone, so the SBOM waits when it lists one. The remote SBOM
-// collector merges usage into full SBOMs only, so an SBOM of the OS packages
-// alone goes out at once.
+// of an image in use does until its usage merges, for sbom.UsageGracePeriod at
+// most, counted from the first time it waited, and while usage can come. Usage
+// covers the OS packages alone, so the SBOM waits when it lists one. The
+// remote SBOM collector merges usage into full SBOMs only, so an SBOM of the
+// OS packages alone goes out at once.
 func (p *processor) imageWaitsForUsage(imgID string, s *workloadmeta.SBOM, inUse bool, now time.Time) bool {
 	if !p.usageEnrichment || !inUse || s.Status != workloadmeta.Success || s.OSFallback || !p.usageAvailable(now) {
 		return false
@@ -779,7 +774,7 @@ func (p *processor) imageWaitsForUsage(imgID string, s *workloadmeta.SBOM, inUse
 		return true
 	}
 
-	return now.Sub(since) < usageGracePeriod
+	return now.Sub(since) < sbom.UsageGracePeriod
 }
 
 func (p *processor) stop() {

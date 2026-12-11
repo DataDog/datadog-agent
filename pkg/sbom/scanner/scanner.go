@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -28,6 +29,10 @@ import (
 const (
 	defaultScanTimeout = 30 * time.Second
 	sendTimeout        = 5 * time.Second
+	// memoryReleaseDelay leaves the sbom check time to send the SBOMs of the
+	// last scans, which it holds for their runtime usage up to
+	// sbom.UsageGracePeriod, before the scanner returns their memory.
+	memoryReleaseDelay = sbom.UsageGracePeriod + 30*time.Second
 )
 
 var (
@@ -67,6 +72,9 @@ type Scanner struct {
 	// scanSlot holds a token while a scan runs: a flare's PerformScan waits
 	// for the queue's scan, which caps the scanner at the memory of one scan.
 	scanSlot chan struct{}
+	// freeOSMemory returns the heap that the last scans freed to the OS,
+	// which the Go runtime otherwise keeps up to its next heap goal.
+	freeOSMemory func()
 
 	wmeta      option.Option[workloadmeta.Component]
 	collectors map[string]collectors.Collector
@@ -86,10 +94,11 @@ func NewScanner(cfg config.Component, collectors map[string]collectors.Collector
 				MetricsProvider: telemetry.QueueMetricsProvider,
 			},
 		),
-		scanSlot:   make(chan struct{}, 1),
-		disk:       filesystem.NewDisk(),
-		wmeta:      wmeta,
-		collectors: collectors,
+		scanSlot:     make(chan struct{}, 1),
+		freeOSMemory: debug.FreeOSMemory,
+		disk:         filesystem.NewDisk(),
+		wmeta:        wmeta,
+		collectors:   collectors,
 	}
 }
 
@@ -204,14 +213,30 @@ func (s *Scanner) startScanRequestHandler(ctx context.Context) {
 		s.scanQueue.ShutDown()
 	}()
 	go func() {
+		// release returns the memory of the scans once the queue has stayed
+		// empty for memoryReleaseDelay. A request that arrives first stops
+		// it, and the release waits for the next time the queue drains.
+		release := time.AfterFunc(memoryReleaseDelay, s.freeOSMemory)
+		release.Stop()
+		pending := false
 		for {
 			r, shutdown := s.scanQueue.Get()
 			if shutdown {
 				break
 			}
-			s.handleScanRequest(ctx, r)
+			if release.Stop() {
+				pending = true
+			}
+			if s.handleScanRequest(ctx, r) {
+				pending = true
+			}
 			s.scanQueue.Done(r)
+			if pending && s.scanQueue.Len() == 0 {
+				release.Reset(memoryReleaseDelay)
+				pending = false
+			}
 		}
+		release.Stop()
 		for _, collector := range s.collectors {
 			collector.Shutdown()
 		}
@@ -223,12 +248,14 @@ func (s *Scanner) GetCollector(collector string) collectors.Collector {
 	return s.collectors[collector]
 }
 
-func (s *Scanner) handleScanRequest(ctx context.Context, request sbom.ScanRequest) {
+// handleScanRequest scans the target of request, or skips it, and reports
+// whether it scanned.
+func (s *Scanner) handleScanRequest(ctx context.Context, request sbom.ScanRequest) bool {
 	collector := s.GetCollector(request.Collector())
 	if collector == nil {
 		log.Errorf("invalid collector '%s'", request.Collector())
 		s.scanQueue.Forget(request)
-		return
+		return false
 	}
 
 	var imgMeta *workloadmeta.ContainerImageMetadata
@@ -236,7 +263,7 @@ func (s *Scanner) handleScanRequest(ctx context.Context, request sbom.ScanReques
 	case collectors.ContainerImageScanType:
 		if imgMeta = s.getImageMetadata(request); imgMeta == nil {
 			s.scanQueue.Forget(request)
-			return
+			return false
 		}
 		// The collectors request scans of images whose SBOM is missing or
 		// pending, and the queue retries the scans that failed or whose
@@ -245,19 +272,20 @@ func (s *Scanner) handleScanRequest(ctx context.Context, request sbom.ScanReques
 		if hasFullSBOM(imgMeta.SBOM) {
 			log.Debugf("skipping the SBOM scan of image %s, which has its full SBOM", request.ID())
 			s.scanQueue.Forget(request)
-			return
+			return false
 		}
 	case collectors.ProcfsScanType:
 		// A procfs scan reads the root of a process of the container.
 		if !s.containerRunning(request.ID()) {
 			log.Debugf("skipping the SBOM scan of container %s, which is missing or stopped", request.ID())
 			s.scanQueue.Forget(request)
-			return
+			return false
 		}
 	}
 
 	telemetry.SBOMAttempts.Inc(request.Collector(), request.Type())
 	s.processScan(ctx, request, imgMeta, collector)
+	return true
 }
 
 // hasFullSBOM reports whether s lists all the packages of its image.

@@ -1381,7 +1381,7 @@ func TestHostSBOMWaitsForUsage(t *testing.T) {
 		p, scanner := newHostProcessor()
 
 		p.processHostScanResult(newHostScan(scanned))
-		p.releaseExpiredHolds(time.Now().Add(usageGracePeriod))
+		p.releaseExpiredHolds(time.Now().Add(sbom.UsageGracePeriod))
 		entity := <-p.queue
 		require.NotNil(t, entity.GetCyclonedx(), "the scan goes out once the wait ends")
 		assert.Empty(t, lastSeenRunning(entity.GetCyclonedx(), "bash"))
@@ -1449,7 +1449,7 @@ func TestHostSBOMWaitsForUsage(t *testing.T) {
 		now := time.Now()
 		// system-probe has stayed out of reach for a grace period, as while it
 		// loads its eBPF programs and scans the host.
-		p.usageStream.Lost(now.Add(-usageGracePeriod))
+		p.usageStream.Lost(now.Add(-sbom.UsageGracePeriod))
 		p.releaseExpiredHolds(now)
 		assert.Empty(t, p.queue, "the scan waits for system-probe to start")
 	})
@@ -1666,7 +1666,7 @@ func TestImageSBOMWaitsForUsage(t *testing.T) {
 			p.releaseExpiredHolds(time.Now())
 			assertNoSBOM(t, sent)
 
-			p.releaseExpiredHolds(time.Now().Add(usageGracePeriod))
+			p.releaseExpiredHolds(time.Now().Add(sbom.UsageGracePeriod))
 			entity := receiveSBOM(t, sent)
 			assert.True(t, entity.GetInUse())
 			assert.False(t, sbom.IsEnriched(entity.GetCyclonedx()))
@@ -1698,7 +1698,7 @@ func TestImageSBOMWaitsForUsage(t *testing.T) {
 			img := graceImage(t, workloadmeta.Success, debPackage())
 			notify(p, store, set(img))
 			notify(p, store, workloadmeta.Event{Type: workloadmeta.EventTypeUnset, Entity: img})
-			p.releaseExpiredHolds(time.Now().Add(usageGracePeriod))
+			p.releaseExpiredHolds(time.Now().Add(sbom.UsageGracePeriod))
 			assertNoSBOM(t, sent)
 		})
 	})
@@ -1731,7 +1731,7 @@ func TestImageSBOMWaitsForUsage(t *testing.T) {
 			assertNoSBOM(t, sent)
 
 			store.Unset(container)
-			p.releaseExpiredHolds(time.Now().Add(usageGracePeriod))
+			p.releaseExpiredHolds(time.Now().Add(sbom.UsageGracePeriod))
 			assert.False(t, receiveSBOM(t, sent).GetInUse(), "the wait ends with the image unused")
 
 			notify(p, store, set(runGraceImage(store)))

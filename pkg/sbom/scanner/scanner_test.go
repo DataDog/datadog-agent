@@ -985,3 +985,69 @@ func TestRecordResult(t *testing.T) {
 		}
 	})
 }
+
+// newReleaseScanner returns a started scanner with a mock host collector that
+// answers every scan with result, and a channel that receives a value each
+// time the scanner returns the memory of its scans.
+func newReleaseScanner(t *testing.T, result sbom.ScanResult) (*Scanner, chan sbom.ScanResult, chan struct{}) {
+	cfg := configmock.New(t)
+	mockCollector := collectors.NewMockCollector()
+	resultCh := make(chan sbom.ScanResult, 4)
+	mockCollector.On("Options").Return(sbom.ScanOptions{})
+	mockCollector.On("Scan", mock.Anything, mock.Anything).Return(result)
+	mockCollector.On("Channel").Return(resultCh)
+	mockCollector.On("Shutdown")
+	mockCollector.On("Type").Return(collectors.HostScanType)
+
+	released := make(chan struct{}, 4)
+	scanner := NewScanner(cfg, map[string]collectors.Collector{"mock": mockCollector}, option.None[workloadmeta.Component]())
+	scanner.freeOSMemory = func() { released <- struct{}{} }
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	scanner.Start(ctx)
+	return scanner, resultCh, released
+}
+
+// TestFreeOSMemoryOnceScansDrain checks that the scanner returns the memory of
+// a burst of scans once, memoryReleaseDelay after its queue drains.
+func TestFreeOSMemoryOnceScansDrain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		scanner, resultCh, released := newReleaseScanner(t, sbom.ScanResult{Report: mockReport{id: "/"}})
+
+		require.NoError(t, scanner.Scan(&scanRequest{collectorName: "mock", id: "/a", scanRequestType: sbom.ScanFilesystemType}))
+		require.NoError(t, scanner.Scan(&scanRequest{collectorName: "mock", id: "/b", scanRequestType: sbom.ScanFilesystemType}))
+		receiveScanResult(t, resultCh, "first scan")
+		receiveScanResult(t, resultCh, "second scan")
+
+		select {
+		case <-released:
+			t.Fatal("memory returned before memoryReleaseDelay")
+		case <-time.After(memoryReleaseDelay - time.Second):
+		}
+		select {
+		case <-released:
+		case <-time.After(2 * time.Second):
+			t.Fatal("memory not returned after memoryReleaseDelay")
+		}
+		select {
+		case <-released:
+			t.Fatal("memory returned twice for one burst of scans")
+		case <-time.After(2 * memoryReleaseDelay):
+		}
+	})
+}
+
+// TestFreeOSMemoryWaitsForScans checks that a request the scanner skips leaves
+// the memory alone.
+func TestFreeOSMemoryWaitsForScans(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		scanner, _, released := newReleaseScanner(t, sbom.ScanResult{Report: mockReport{id: "/"}})
+
+		require.NoError(t, scanner.Scan(&scanRequest{collectorName: "missing", id: "/", scanRequestType: sbom.ScanFilesystemType}))
+		select {
+		case <-released:
+			t.Fatal("memory returned without a scan")
+		case <-time.After(2 * memoryReleaseDelay):
+		}
+	})
+}
