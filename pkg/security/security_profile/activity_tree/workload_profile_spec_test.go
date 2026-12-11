@@ -19,6 +19,7 @@ import (
 	"hash/fnv"
 	"net"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 	"testing"
@@ -209,6 +210,9 @@ func specEdges(tree *ActivityTree) []specEdge {
 		}
 		for name, dns := range pn.DNSNames {
 			edges = append(edges, specEdge{parent: &pn.NodeBase, child: &dns.NodeBase, label: label + " dns " + name})
+			for _, request := range dns.Requests {
+				edges = append(edges, specEdge{parent: &dns.NodeBase, child: &request.NodeBase, label: fmt.Sprintf("%s dns %s request %d", label, name, request.Question.Type)})
+			}
 		}
 		for _, sock := range pn.Sockets {
 			edges = append(edges, specEdge{parent: &pn.NodeBase, child: &sock.NodeBase, label: label + " socket " + sock.Family})
@@ -591,6 +595,10 @@ var specActivities = []specActivity{
 		_, _, nodes := specInsert(t, tree, tag, specDNS(at, "replica.redis.local", 1, specEntrypoint, specRedis))
 		return nodes[0]
 	}},
+	{"dns request", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
+		_, pn, _ := specInsert(t, tree, tag, specDNS(at, "replica.redis.local", 1, specEntrypoint, specRedis))
+		return &pn.DNSNames["replica.redis.local"].Requests[0].NodeBase
+	}},
 	{"socket", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
 		_, pn, _ := specInsert(t, tree, tag, specBind(at, "0.0.0.0", 6379, 0, specEntrypoint, specRedis))
 		return &pn.Sockets[0].NodeBase
@@ -757,7 +765,8 @@ func TestWorkloadProfileSpec_InsertRefreshesChain(t *testing.T) {
 			return specDNS(at, "replica.redis.local", 1, lineage...)
 		}, func(tree *ActivityTree) []*NodeBase {
 			check := specFindProcess(tree.ProcessNodes, worker.FileEvent.PathnameStr)
-			return append(processChain(tree), &check.DNSNames["replica.redis.local"].NodeBase)
+			dns := check.DNSNames["replica.redis.local"]
+			return append(processChain(tree), &dns.NodeBase, &dns.Requests[0].NodeBase)
 		}},
 		{"bind", func(at time.Time) *model.Event {
 			return specBind(at, "0.0.0.0", 6379, 0, lineage...)
@@ -987,6 +996,20 @@ func TestWorkloadProfileSpec_EvictionRemovesOldDirectories(t *testing.T) {
 	assert.NotNil(t, specFile(redis, "/tmp/alive"))
 }
 
+// A DNS request too old is evicted, a recent one of the same DNS node is kept.
+func TestWorkloadProfileSpec_EvictionRemovesOldDNSRequests(t *testing.T) {
+	tree := newSpecTree()
+	specInsert(t, tree, specTag1, specDNS(specAt(1), "replica.redis.local", 1, specEntrypoint, specRedis))
+	specInsert(t, tree, specTag1, specDNS(specAt(100), "replica.redis.local", 28, specEntrypoint, specRedis))
+
+	specEvict(tree, specAt(101), 50*time.Second)
+	redis := specFindProcess(tree.ProcessNodes, specRedis.FileEvent.PathnameStr)
+	require.NotNil(t, redis)
+	dns := redis.DNSNames["replica.redis.local"]
+	require.NotNil(t, dns)
+	assert.Equal(t, []uint16{28}, specRequestTypes(dns), "the A request is too old")
+}
+
 // Eviction works per image tag: a node too old for a tag loses that tag and keeps the others.
 func TestWorkloadProfileSpec_EvictionIsPerTag(t *testing.T) {
 	for _, activity := range specActivities {
@@ -1133,3 +1156,259 @@ func TestWorkloadProfileSpec_MultiTagEvictImageTag(t *testing.T) {
 }
 
 // --- The example of the specification ---
+
+// specExampleEvent is one event of the example of the specification, with the image tag of its workload.
+type specExampleEvent struct {
+	tag   string
+	event *model.Event
+}
+
+// specExampleEvents returns the events of the example of the "Implementation" section of the specification: redis
+// 7.2 runs from t0 to t4, redis 7.4 from t5 to t6.
+func specExampleEvents() []specExampleEvent {
+	model.SECLConstants() // the names of the address families of the socket nodes
+	server := []model.Process{specEntrypoint, specRedis}
+	sentinel := []model.Process{specEntrypoint, specSentinel}
+	return []specExampleEvent{
+		// redis 7.2
+		{specTag1, specEvent(model.ExecEventType, specAt(0), specEntrypoint)},
+		{specTag1, specMount(specAt(0), "/data", "/", "ext4", 0, specEntrypoint)},
+		{specTag1, specBind(specAt(1), "0.0.0.0", 6379, 0, server...)},
+		{specTag1, specCapability(specAt(1), unix.CAP_NET_BIND_SERVICE, true, server...)},
+		{specTag1, specSyscalls(specAt(1), []model.Syscall{model.SysBind}, server...)},
+		{specTag1, specOpen(specAt(2), "/data/redis/dump.rdb", unix.O_RDONLY, server...)},
+		{specTag1, specDNS(specAt(2), "replica.redis.local", 1, server...)},
+		{specTag1, specSyscalls(specAt(2), []model.Syscall{model.SysOpenat, model.SysFstat}, server...)},
+		{specTag1, specOpen(specAt(3), "/data/redis/appendonly.aof", unix.O_RDONLY, server...)},
+		{specTag1, specDNS(specAt(3), "replica.redis.local", 28, server...)},
+		{specTag1, specConnect(specAt(3), "10.0.1.8", 6379, 0, server...)},
+		{specTag1, specSyscalls(specAt(3), []model.Syscall{model.SysOpenat, model.SysConnect}, server...)},
+		{specTag1, specDNS(specAt(4), "backup.redis.local", 1, server...)},
+		{specTag1, specConnect(specAt(4), "10.0.2.4", 6379, -int64(syscall.EINPROGRESS), server...)},
+		{specTag1, specSyscalls(specAt(4), []model.Syscall{model.SysWrite, model.SysConnect}, server...)},
+		{specTag1, specCapability(specAt(4), unix.CAP_NET_ADMIN, true, server...)},
+		{specTag1, specOpen(specAt(4), "/var/log/sentinel.log", unix.O_WRONLY, sentinel...)},
+		{specTag1, specSyscalls(specAt(4), []model.Syscall{model.SysOpenat}, sentinel...)},
+		// redis 7.4
+		{specTag2, specMount(specAt(5), "/data", "/", "ext4", 0, specEntrypoint)},
+		{specTag2, specBind(specAt(5), "0.0.0.0", 26379, 0, sentinel...)},
+		{specTag2, specCapability(specAt(5), unix.CAP_NET_BIND_SERVICE, true, sentinel...)},
+		{specTag2, specSyscalls(specAt(5), []model.Syscall{model.SysBind}, sentinel...)},
+		{specTag2, specOpen(specAt(6), "/var/log/sentinel.log", unix.O_WRONLY, sentinel...)},
+		{specTag2, specDNS(specAt(6), "sentinel.redis.local", 1, sentinel...)},
+		{specTag2, specConnect(specAt(6), "10.0.1.8", 6379, 0, sentinel...)},
+		{specTag2, specSyscalls(specAt(6), []model.Syscall{model.SysOpenat, model.SysWrite, model.SysConnect}, sentinel...)},
+	}
+}
+
+// specExampleTree is the security profile of the example of the "Implementation" section of the specification. Each
+// node lists its seen entries as tag[first seen-last seen], tN being N seconds after specT0.
+const specExampleTree = `* docker-entrypoint.sh 7.2[t0-t4] 7.4[t5-t6]
+  * redis-sentinel 7.2[t4-t4] 7.4[t5-t6]
+    / var 7.2[t4-t4] 7.4[t6-t6]
+      / log 7.2[t4-t4] 7.4[t6-t6]
+        / sentinel.log 7.2[t4-t4] 7.4[t6-t6]
+    ? sentinel.redis.local 7.4[t6-t6]
+      A 7.4[t6-t6]
+    & AF_INET 7.4[t5-t6]
+      > 0.0.0.0:26379 7.4[t5-t5]
+      < 10.0.1.8:6379 7.4[t6-t6]
+    # bind 7.4[t5-t5]
+    # connect 7.4[t6-t6]
+    # openat 7.2[t4-t4] 7.4[t6-t6]
+    # write 7.4[t6-t6]
+    ^ CAP_NET_BIND_SERVICE 7.4[t5-t5]
+  * redis-server 7.2[t1-t4]
+    / data 7.2[t2-t3]
+      / redis 7.2[t2-t3]
+        / appendonly.aof 7.2[t3-t3]
+        / dump.rdb 7.2[t2-t2]
+    ? backup.redis.local 7.2[t4-t4]
+      A 7.2[t4-t4]
+    ? replica.redis.local 7.2[t2-t3]
+      A 7.2[t2-t2]
+      AAAA 7.2[t3-t3]
+    & AF_INET 7.2[t1-t4]
+      > 0.0.0.0:6379 7.2[t1-t1]
+      < 10.0.1.8:6379 7.2[t3-t3]
+      < 10.0.2.4:6379 7.2[t4-t4]
+    # bind 7.2[t1-t1]
+    # connect 7.2[t3-t4]
+    # fstat 7.2[t2-t2]
+    # openat 7.2[t2-t3]
+    # write 7.2[t4-t4]
+    ^ CAP_NET_ADMIN 7.2[t4-t4]
+    ^ CAP_NET_BIND_SERVICE 7.2[t1-t1]
+~ /data 7.2[t0-t0] 7.4[t5-t5]
+`
+
+var specCapabilityNames = map[uint64]string{
+	unix.CAP_NET_BIND_SERVICE: "CAP_NET_BIND_SERVICE",
+	unix.CAP_NET_ADMIN:        "CAP_NET_ADMIN",
+}
+
+var specDNSTypeNames = map[uint16]string{1: "A", 28: "AAAA"}
+
+// specSeenLabel renders the seen entries of a node as the specification draws them: tag[first seen-last seen].
+func specSeenLabel(tree *ActivityTree, node *NodeBase) string {
+	var entries []string
+	node.EachSeen(func(id uint64, firstSeen, lastSeen int64) {
+		entries = append(entries, fmt.Sprintf("%s[t%d-t%d]", tree.GetTagFromID(id), (firstSeen-specT0.UnixNano())/int64(time.Second), (lastSeen-specT0.UnixNano())/int64(time.Second)))
+	})
+	sort.Strings(entries)
+	return strings.Join(entries, " ")
+}
+
+// specRenderBlock is a node of the rendering, with the lines of its subtree.
+type specRenderBlock struct {
+	line     string
+	children []specRenderBlock
+}
+
+func (b specRenderBlock) write(sb *strings.Builder, depth int) {
+	sb.WriteString(strings.Repeat("  ", depth) + b.line + "\n")
+	for _, child := range b.children {
+		child.write(sb, depth+1)
+	}
+}
+
+func sortedSpecBlocks(blocks []specRenderBlock) []specRenderBlock {
+	sort.Slice(blocks, func(i, j int) bool { return blocks[i].line < blocks[j].line })
+	return blocks
+}
+
+func specRenderFile(tree *ActivityTree, fn *FileNode) specRenderBlock {
+	block := specRenderBlock{line: "/ " + fn.Name + " " + specSeenLabel(tree, &fn.NodeBase)}
+	for _, child := range fn.Children {
+		block.children = append(block.children, specRenderFile(tree, child))
+	}
+	block.children = sortedSpecBlocks(block.children)
+	return block
+}
+
+func specRenderProcess(tree *ActivityTree, pn *ProcessNode) specRenderBlock {
+	block := specRenderBlock{line: "* " + pn.Process.FileEvent.BasenameStr + " " + specSeenLabel(tree, &pn.NodeBase)}
+	var processes, files, dns, sockets, syscalls, capabilities []specRenderBlock
+	for _, child := range pn.Children {
+		processes = append(processes, specRenderProcess(tree, child))
+	}
+	for _, fn := range pn.Files {
+		files = append(files, specRenderFile(tree, fn))
+	}
+	for name, dnsNode := range pn.DNSNames {
+		dnsBlock := specRenderBlock{line: "? " + name + " " + specSeenLabel(tree, &dnsNode.NodeBase)}
+		for i := range dnsNode.Requests {
+			dnsBlock.children = append(dnsBlock.children, specRenderBlock{line: specDNSRequestLine(tree, dnsNode, i)})
+		}
+		dnsBlock.children = sortedSpecBlocks(dnsBlock.children)
+		dns = append(dns, dnsBlock)
+	}
+	for _, sock := range pn.Sockets {
+		sockBlock := specRenderBlock{line: "& " + sock.Family + " " + specSeenLabel(tree, &sock.NodeBase)}
+		var binds, connects []specRenderBlock
+		for _, bind := range sock.Bind {
+			binds = append(binds, specRenderBlock{line: fmt.Sprintf("> %s:%d %s", bind.IP, bind.Port, specSeenLabel(tree, &bind.NodeBase))})
+		}
+		for _, connect := range sock.Connect {
+			connects = append(connects, specRenderBlock{line: fmt.Sprintf("< %s:%d %s", connect.IP, connect.Port, specSeenLabel(tree, &connect.NodeBase))})
+		}
+		sockBlock.children = append(sortedSpecBlocks(binds), sortedSpecBlocks(connects)...)
+		sockets = append(sockets, sockBlock)
+	}
+	for _, sc := range pn.Syscalls {
+		name := strings.ToLower(strings.TrimPrefix(model.Syscall(sc.Syscall).String(), "Sys"))
+		syscalls = append(syscalls, specRenderBlock{line: "# " + name + " " + specSeenLabel(tree, &sc.NodeBase)})
+	}
+	for _, capability := range pn.Capabilities {
+		name, ok := specCapabilityNames[capability.Capability]
+		if !ok {
+			name = fmt.Sprintf("cap %d", capability.Capability)
+		}
+		capabilities = append(capabilities, specRenderBlock{line: "^ " + name + " " + specSeenLabel(tree, &capability.NodeBase)})
+	}
+	for _, group := range [][]specRenderBlock{processes, files, dns, sockets, syscalls, capabilities} {
+		block.children = append(block.children, sortedSpecBlocks(group)...)
+	}
+	return block
+}
+
+// specRender draws the tree as the specification does: one line per node, below its parent, with the seen entries
+// of each image tag.
+func specRender(tree *ActivityTree) string {
+	var sb strings.Builder
+	var roots []specRenderBlock
+	for _, root := range tree.ProcessNodes {
+		roots = append(roots, specRenderProcess(tree, root))
+	}
+	for _, block := range sortedSpecBlocks(roots) {
+		block.write(&sb, 0)
+	}
+	var mounts []specRenderBlock
+	for _, mount := range tree.Mounts {
+		mounts = append(mounts, specRenderBlock{line: "~ " + mount.MountPoint + " " + specSeenLabel(tree, &mount.NodeBase)})
+	}
+	for _, block := range sortedSpecBlocks(mounts) {
+		block.write(&sb, 0)
+	}
+	return sb.String()
+}
+
+// The example of the "Implementation" section of the specification: the events of redis 7.2 then 7.4 build the
+// security profile it draws, with the seen entries of each image tag on every node, and the invariants hold.
+func TestWorkloadProfileSpec_ExampleSecurityProfile(t *testing.T) {
+	tree := newSpecTree()
+	for _, e := range specExampleEvents() {
+		specInsert(t, tree, e.tag, e.event)
+	}
+	assert.Equal(t, specExampleTree, specRender(tree))
+	requireSpecInvariants(t, tree)
+}
+
+// The example of the "Definition" section of the specification is the profile redis x 7.2: evicting the image tag
+// 7.4 from the security profile of the example leaves it.
+func TestWorkloadProfileSpec_ExampleProfile(t *testing.T) {
+	tree := newSpecTree()
+	for _, e := range specExampleEvents() {
+		specInsert(t, tree, e.tag, e.event)
+	}
+	tree.EvictImageTag(specTag2)
+	assert.Equal(t, specExampleProfile72, specRender(tree))
+	requireSpecInvariants(t, tree)
+}
+
+// specExampleProfile72 is the profile redis x 7.2 of the example of the "Definition" section of the specification.
+const specExampleProfile72 = `* docker-entrypoint.sh 7.2[t0-t4]
+  * redis-sentinel 7.2[t4-t4]
+    / var 7.2[t4-t4]
+      / log 7.2[t4-t4]
+        / sentinel.log 7.2[t4-t4]
+    # openat 7.2[t4-t4]
+  * redis-server 7.2[t1-t4]
+    / data 7.2[t2-t3]
+      / redis 7.2[t2-t3]
+        / appendonly.aof 7.2[t3-t3]
+        / dump.rdb 7.2[t2-t2]
+    ? backup.redis.local 7.2[t4-t4]
+      A 7.2[t4-t4]
+    ? replica.redis.local 7.2[t2-t3]
+      A 7.2[t2-t2]
+      AAAA 7.2[t3-t3]
+    & AF_INET 7.2[t1-t4]
+      > 0.0.0.0:6379 7.2[t1-t1]
+      < 10.0.1.8:6379 7.2[t3-t3]
+      < 10.0.2.4:6379 7.2[t4-t4]
+    # bind 7.2[t1-t1]
+    # connect 7.2[t3-t4]
+    # fstat 7.2[t2-t2]
+    # openat 7.2[t2-t3]
+    # write 7.2[t4-t4]
+    ^ CAP_NET_ADMIN 7.2[t4-t4]
+    ^ CAP_NET_BIND_SERVICE 7.2[t1-t1]
+~ /data 7.2[t0-t0]
+`
+
+// specDNSRequestLine renders the i-th request of a DNS node, keyed by its type, with its seen entries.
+func specDNSRequestLine(tree *ActivityTree, dns *DNSNode, i int) string {
+	request := dns.Requests[i]
+	return specDNSTypeNames[request.Question.Type] + " " + specSeenLabel(tree, &request.NodeBase)
+}
