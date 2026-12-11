@@ -47,17 +47,24 @@ func (s *TracerSuite) TestQUICTLSTags() {
 		clientCurves []tls.CurveID
 		serverCurves []tls.CurveID
 		group        tls.CurveID
+		// greaseServer clears the fixed bit in the server's Initials (RFC 9287)
+		greaseServer bool
 	}{
-		{"v1", quic.Version1, []tls.CurveID{tls.X25519}, nil, tls.X25519},
-		{"v2 post-quantum", quic.Version2, []tls.CurveID{tls.X25519MLKEM768, tls.X25519}, []tls.CurveID{tls.X25519MLKEM768}, tls.X25519MLKEM768},
-		{"hello retry request", quic.Version1, []tls.CurveID{tls.X25519, tls.CurveP256}, []tls.CurveID{tls.CurveP256}, tls.CurveP256},
+		{"v1", quic.Version1, []tls.CurveID{tls.X25519}, nil, tls.X25519, false},
+		{"v2 post-quantum", quic.Version2, []tls.CurveID{tls.X25519MLKEM768, tls.X25519}, []tls.CurveID{tls.X25519MLKEM768}, tls.X25519MLKEM768, false},
+		{"hello retry request", quic.Version1, []tls.CurveID{tls.X25519, tls.CurveP256}, []tls.CurveID{tls.CurveP256}, tls.CurveP256, false},
+		{"server greases the fixed bit", quic.Version1, []tls.CurveID{tls.X25519}, nil, tls.X25519, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dcid, scid := make([]byte, 8), make([]byte, 8)
 			_, _ = rand.Read(dcid)
 			_, _ = rand.Read(scid)
-			clientDatagrams, serverDatagrams := quic.HandshakeDatagrams(t, tt.version, dcid, scid, tt.clientCurves, tt.serverCurves)
+			handshake := quic.HandshakeDatagrams
+			if tt.greaseServer {
+				handshake = quic.HandshakeDatagramsGreasedServer
+			}
+			clientDatagrams, serverDatagrams := handshake(t, tt.version, dcid, scid, tt.clientCurves, tt.serverCurves)
 
 			server, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 			require.NoError(t, err)

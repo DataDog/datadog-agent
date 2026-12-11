@@ -34,10 +34,22 @@ const (
 // scid. Client datagrams are padded to the 1200-byte minimum.
 func HandshakeDatagrams(t testing.TB, version uint32, dcid, scid []byte, clientCurves, serverCurves []gotls.CurveID) (client, server [][]byte) {
 	t.Helper()
+	return handshakeDatagrams(t, version, dcid, scid, clientCurves, serverCurves, fixedBit)
+}
+
+// HandshakeDatagramsGreasedServer is HandshakeDatagrams with the fixed bit cleared in the server's Initials, as a
+// server that greases it (RFC 9287) may send once it has the client's transport parameters.
+func HandshakeDatagramsGreasedServer(t testing.TB, version uint32, dcid, scid []byte, clientCurves, serverCurves []gotls.CurveID) (client, server [][]byte) {
+	t.Helper()
+	return handshakeDatagrams(t, version, dcid, scid, clientCurves, serverCurves, 0)
+}
+
+func handshakeDatagrams(t testing.TB, version uint32, dcid, scid []byte, clientCurves, serverCurves []gotls.CurveID, serverFixed byte) (client, server [][]byte) {
+	t.Helper()
 	ch, sh := handshakeInitials(t, clientCurves, serverCurves)
 	ck, sk, err := deriveInitialKeys(version, dcid)
 	require.NoError(t, err)
-	return initials(t, version, ck, dcid, scid, ch, 1100, minClientInitial), initials(t, version, sk, scid, dcid, sh, 1100, 0)
+	return sealInitials(version, ck, dcid, scid, ch, 1100, minClientInitial, fixedBit), sealInitials(version, sk, scid, dcid, sh, 1100, 0, serverFixed)
 }
 
 // handshakeInitials runs a TLS 1.3 handshake through crypto/tls's QUIC API and returns the CRYPTO data each side
@@ -124,13 +136,21 @@ func encodeCryptoFrame(offset uint64, data []byte) []byte {
 	return append(f, data...)
 }
 
+// fixedBit is the long header's fixed bit, which a peer that greases it (RFC 9287) may clear
+const fixedBit = 0x40
+
 // sealPacket builds a protected Initial packet carrying frames, padded to at least minLen bytes.
 func sealPacket(version uint32, keys *initialKeys, dcid, scid, token []byte, pn uint32, frames []byte, minLen int) []byte {
+	return sealPacketFixed(version, keys, dcid, scid, token, pn, frames, minLen, fixedBit)
+}
+
+// sealPacketFixed is sealPacket with the fixed bit given, either fixedBit or 0.
+func sealPacketFixed(version uint32, keys *initialKeys, dcid, scid, token []byte, pn uint32, frames []byte, minLen int, fixed byte) []byte {
 	typeBits := byte(0)
 	if version == versionV2 {
 		typeBits = 1
 	}
-	hdr := []byte{0xc0 | typeBits<<4 | 0x03}
+	hdr := []byte{0x80 | fixed | typeBits<<4 | 0x03}
 	hdr = binary.BigEndian.AppendUint32(hdr, version)
 	hdr = append(hdr, byte(len(dcid)))
 	hdr = append(hdr, dcid...)
@@ -166,11 +186,17 @@ func sealPacket(version uint32, keys *initialKeys, dcid, scid, token []byte, pn 
 }
 
 // initials splits data into Initial packets of at most chunk bytes of CRYPTO data each.
-func initials(t testing.TB, version uint32, keys *initialKeys, dcid, scid, data []byte, chunk, minLen int) [][]byte {
+func initials(_ testing.TB, version uint32, keys *initialKeys, dcid, scid, data []byte, chunk, minLen int) [][]byte {
+	return sealInitials(version, keys, dcid, scid, data, chunk, minLen, fixedBit)
+}
+
+// sealInitials is initials with the fixed bit given, either fixedBit or 0.
+func sealInitials(version uint32, keys *initialKeys, dcid, scid, data []byte, chunk, minLen int, fixed byte) [][]byte {
 	var out [][]byte
 	for off := 0; off < len(data); off += chunk {
 		end := min(off+chunk, len(data))
-		out = append(out, sealInitial(t, version, keys, dcid, scid, uint32(len(out)), uint64(off), data[off:end], minLen))
+		frames := encodeCryptoFrame(uint64(off), data[off:end])
+		out = append(out, sealPacketFixed(version, keys, dcid, scid, nil, uint32(len(out)), frames, minLen, fixed))
 	}
 	return out
 }
