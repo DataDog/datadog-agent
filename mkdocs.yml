@@ -73,6 +73,9 @@ nav:
         - how-to/test/e2e/benchmarkeks/index.md
         - How it works: how-to/test/e2e/benchmarkeks/how-it-works.md
         - How the test decides: how-to/test/e2e/benchmarkeks/statistics.md
+    - EDR dogfooding:
+      - Readiness checklist: how-to/test/edr-dogfooding/index.md
+      - Verification guide: how-to/test/edr-dogfooding/verification.md
     - Manual QA: 
       - how-to/test/manual-qa/index.md
       - AWS: 
