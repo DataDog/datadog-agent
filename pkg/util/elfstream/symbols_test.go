@@ -21,7 +21,7 @@ import (
 // goFuncOptions adds a .gofunc section and its go:func.* marker.
 func goFuncOptions() StreamOptions {
 	return StreamOptions{
-		Sections: []StreamSection{{Name: ".gofunc", Address: 0x600000, Data: []byte("gofunc")}},
+		Sections: []StreamSection{{Name: ".gofunc", Address: 0x600000, Data: sectionData("gofunc")}},
 		Symbols:  []StreamSymbol{{Name: "go:func.*", Section: ".gofunc", Value: 0x600000}},
 	}
 }
@@ -36,7 +36,7 @@ func TestELFStreamSyntheticGoSectionsAndSymbols(t *testing.T) {
 				changeSection(t, input, 9, func(sh *elf.Section64) { sh.Type, sh.Name = uint32(elf.SHT_NOBITS), 0 })
 			}
 			opts := goFuncOptions()
-			opts.Sections = append(opts.Sections, StreamSection{Name: ".gopclntab", Address: 0x500000, Data: []byte("pclntab")})
+			opts.Sections = append(opts.Sections, StreamSection{Name: ".gopclntab", Address: 0x500000, Data: sectionData("pclntab")})
 			opts.Symbols = append(opts.Symbols, StreamSymbol{Name: "runtime.text", Section: ".text", Value: 0x401000})
 			_, ef := exportELF(t, input, opts)
 			pcln, err := ef.Section(".gopclntab").Data()
