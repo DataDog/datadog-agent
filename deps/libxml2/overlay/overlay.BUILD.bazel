@@ -1,11 +1,10 @@
 load("@@//bazel/rules/dd_packaging:dd_cc_packaged.bzl", "dd_cc_packaged")
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
+load("@libxml2_constants//:constants.bzl", "VERSION")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_shared_library")
 load("@rules_license//rules:license.bzl", "license")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup", "pkg_files")
-
-VERSION = "2.15.4"
 
 PUBLIC_HEADERS = glob(["include/libxml/*.h"]) + [":xmlversion_h"]
 
@@ -19,11 +18,16 @@ license(
 copy_file(
     name = "copy_config_h",
     src = select({
-        "@@//:linux_x86_64": "config-linux-x86_64.h",
+        "@@//:macos_arm64": "macos/config.h",
+        "@@//:macos_x86_64": "macos/config.h",
         "@@//:linux_arm64": "config-linux-arm64.h",
+        "@@//:linux_x86_64": "config-linux-x86_64.h",
     }),
     out = "config.h",
-    target_compatible_with = ["@platforms//os:linux"],
+    target_compatible_with = select({
+        "@platforms//os:windows": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
 )
 
 expand_template(
@@ -125,8 +129,6 @@ cc_library(
     copts = [
         "-O2",
         "-std=gnu11",
-        "-Wno-array-bounds",
-        "-Wno-format-extra-args",
     ],
     implementation_deps = [
         ":xml2_config_h",

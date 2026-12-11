@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
@@ -19,6 +20,7 @@ import (
 	log "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/logging"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/modes"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/regions"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/runnerkey"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/opms"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/util"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
@@ -37,6 +39,9 @@ type Result struct {
 	APIKeyHash    string
 	WIFOrgUUID    string
 	WIFSite       string
+	// EncryptionKey is generated when the identity is first persisted, so a new
+	// identity always comes with a new encryption key.
+	EncryptionKey *runnerkey.Key
 }
 
 type AgentIdentifier struct {
@@ -54,6 +59,21 @@ type PersistedIdentity struct {
 	// The configured WIF organization and site used for successful enrollment.
 	WIFOrgUUID string `json:"wif_org_uuid,omitempty"`
 	WIFSite    string `json:"wif_site,omitempty"`
+	// The runner's HPKE encryption key, encoded by runnerkey. Missing for identities
+	// persisted before the encryption key existed.
+	EncryptionPrivateKey string `json:"encryption_private_key,omitempty"`
+}
+
+// ensureEncryptionKey generates the encryption key of a new identity and returns it encoded.
+func ensureEncryptionKey(result *Result) (string, error) {
+	if result.EncryptionKey == nil {
+		key, err := runnerkey.Generate()
+		if err != nil {
+			return "", err
+		}
+		result.EncryptionKey = key
+	}
+	return result.EncryptionKey.Encode()
 }
 
 func HashAPIKey(apiKey string) string {
@@ -93,6 +113,19 @@ func ShouldReenroll(agentIdentifier *AgentIdentifier, identity *PersistedIdentit
 		return true
 	}
 	return false
+}
+
+// MatchesPAROverrides reports whether an identity can be reused with explicit PAR overrides.
+// Legacy identities retain their existing reuse behavior when no overrides are configured.
+func (identity *PersistedIdentity) MatchesPAROverrides(cfg configModel.Reader) bool {
+	if strings.TrimSpace(cfg.GetString(par.APIKey)) != "" && identity.WIFOrgUUID != "" {
+		return false
+	}
+	if strings.TrimSpace(cfg.GetString(par.RunnerSite)) != "" {
+		parts, err := util.ParseRunnerURN(identity.URN)
+		return err == nil && parts.Region == regions.GetRegionFromDDSite(par.Site(cfg))
+	}
+	return true
 }
 
 // SelfEnroll performs self-registration using API key + application key.
@@ -162,7 +195,7 @@ func SelfEnroll(
 // Enroll performs self-enrollment using config and an agent identifier.
 func Enroll(ctx context.Context, cfg configModel.Reader, agentIdentifier *AgentIdentifier) (*Result, error) {
 	ddSite := par.Site(cfg)
-	apiKey := cfg.GetString("api_key")
+	apiKey := par.EnrollmentAPIKey(cfg)
 	extraHeaders := cfg.GetStringMapString(par.OPMSExtraHeaders)
 
 	runnerNamePrefix := getRunnerNamePrefix(ctx, agentIdentifier)

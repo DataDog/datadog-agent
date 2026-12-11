@@ -112,3 +112,40 @@ func TestMockNVMLGpmMetricValues(t *testing.T) {
 	require.Equal(t, 0.0, metrics.Metrics[2].Value)
 	require.Equal(t, uint32(nvml.SUCCESS), metrics.Metrics[2].NvmlReturn)
 }
+
+func TestMockNVMLGPUCores(t *testing.T) {
+	uuids := make([]string, len(GPUCores)+2)
+	for i := range uuids {
+		uuids[i] = GPUUUIDs[i%len(GPUUUIDs)]
+	}
+
+	mock := NewMockNVML(
+		WithPhysicalDeviceUUIDs(uuids),
+		WithDeviceOptions(1, WithGPUCores(16384), WithMIGEnabled(), WithMIGChildUUIDs(MIGChildrenUUIDs[DefaultMIGParentDeviceIdx])),
+	)
+
+	// Unconfigured devices within GPUCores use GPUCores[i].
+	cores, ret := mock.Device(0).GetNumGpuCores()
+	require.Equal(t, nvml.SUCCESS, ret)
+	require.Equal(t, GPUCores[0], cores)
+
+	// Devices beyond len(GPUCores) fall back to DefaultGpuCores instead of wrapping modulo len(GPUCores).
+	for _, idx := range []int{len(GPUCores), len(GPUCores) + 1} {
+		cores, ret = mock.Device(idx).GetNumGpuCores()
+		require.Equal(t, nvml.SUCCESS, ret)
+		require.Equal(t, DefaultGpuCores, cores)
+	}
+
+	// WithGPUCores overrides GetNumGpuCores, GetGpuInstanceProfileInfo, and MIG child GetAttributes.
+	cores, ret = mock.Device(1).GetNumGpuCores()
+	require.Equal(t, nvml.SUCCESS, ret)
+	require.Equal(t, 16384, cores)
+
+	profile, ret := mock.Device(1).GetGpuInstanceProfileInfo(0)
+	require.Equal(t, nvml.SUCCESS, ret)
+	require.Equal(t, uint32(16384/128/2), profile.MultiprocessorCount)
+
+	attrs, ret := mock.MIGDevice(1, 0).GetAttributes()
+	require.Equal(t, nvml.SUCCESS, ret)
+	require.Equal(t, uint32(16384/128/2), attrs.MultiprocessorCount)
+}

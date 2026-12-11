@@ -1,5 +1,6 @@
 """Toolchains for splitting stripped/debug outputs from binaries."""
 
+load("@rules_python//python:defs.bzl", "py_binary")
 load(":configure.bzl", "linux_dd_strip_driver", "macos_dd_strip_driver", "windows_dd_strip_driver")
 load(":toolchain.bzl", "dd_strip_toolchain")
 
@@ -31,6 +32,7 @@ macos_dd_strip_driver(
     name = "macos_driver",
 )
 
+# macos provides no tree_driver: tree inputs pass through unsplit
 dd_strip_toolchain(
     name = "macos_dd_strip_toolchain",
     debug_is_directory = True,
@@ -49,6 +51,7 @@ windows_dd_strip_driver(
     name = "windows_driver",
 )
 
+# windows provides no tree_driver: tree inputs pass through unsplit
 dd_strip_toolchain(
     name = "windows_dd_strip_toolchain",
     driver = ":windows_driver",
@@ -60,4 +63,10 @@ toolchain(
     target_compatible_with = ["@platforms//os:windows"],
     toolchain = ":windows_dd_strip_toolchain",
     toolchain_type = ":dd_strip_toolchain_type",
+)
+
+py_binary(
+    name = "strip_symbols",
+    srcs = ["strip_symbols.py"],
+    main = "strip_symbols.py",
 )

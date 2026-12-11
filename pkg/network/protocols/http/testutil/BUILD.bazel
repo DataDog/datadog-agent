@@ -1,4 +1,20 @@
+# gazelle:exclude testdata
+
 load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+filegroup(
+    name = "testdata",
+    srcs = [
+        "testdata/cert.pem.0",
+        "testdata/docker-compose.yml",
+        "testdata/server.key",
+    ],
+    visibility = [
+        "//bazel/kmt:__subpackages__",
+        "//pkg/network/usm:__subpackages__",
+    ],
+)
 
 go_library(
     name = "testutil",
@@ -7,6 +23,7 @@ go_library(
         "tcp_server.go",
         "testutil.go",
     ],
+    data = [":testdata"],
     importpath = "github.com/DataDog/datadog-agent/pkg/network/protocols/http/testutil",
     visibility = ["//visibility:public"],
     deps = [
@@ -17,4 +34,11 @@ go_library(
         "@com_github_stretchr_testify//require",
         "@org_golang_x_net//netutil",
     ],
+)
+
+dd_agent_go_test(
+    name = "testutil_test",
+    srcs = ["curdir_test.go"],
+    embed = [":testutil"],
+    deps = ["@com_github_stretchr_testify//require"],
 )

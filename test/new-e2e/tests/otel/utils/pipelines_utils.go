@@ -90,38 +90,35 @@ func TestTraces(s OTelTestSuite, iaParams IAParams) {
 	require.NoError(s.T(), err)
 
 	var traces []*aggregator.TracePayload
+	var own []*trace.TracerPayload
+	var foreignHosts []string
 	s.T().Log("Waiting for traces")
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
 		traces, err = s.Env().FakeIntake.Client().GetTraces()
 		if !assert.NoError(c, err) {
 			return
 		}
-		if !assert.NotEmpty(c, traces) {
+		ownPods := calendarAppPodUIDs(c, s)
+		own, foreignHosts = ownTracerPayloads(traces, ownPods)
+		if !assert.NotEmpty(c, own, "no traces besides other pods'") {
 			return
 		}
-		trace := traces[0]
-		if !assert.NotEmpty(s.T(), trace.TracerPayloads) {
+		tp := own[0]
+		if !assert.NotEmpty(c, tp.Chunks) || !assert.NotEmpty(c, tp.Chunks[0].Spans) {
 			return
 		}
-		tp := trace.TracerPayloads[0]
-		if !assert.NotEmpty(s.T(), tp.Chunks) {
-			return
-		}
-		if !assert.NotEmpty(s.T(), tp.Chunks[0].Spans) {
-			return
-		}
-		assert.Equal(s.T(), CalendarService, tp.Chunks[0].Spans[0].Service)
+		assert.Equal(c, CalendarService, tp.Chunks[0].Spans[0].Service)
 		if iaParams.InfraAttributes {
-			ctags, ok := getContainerTags(s.T(), tp)
-			assert.True(s.T(), ok)
-			assert.NotNil(s.T(), ctags["kube_ownerref_kind"])
+			ctags, ok := getContainerTags(c, tp)
+			assert.True(c, ok)
+			assert.NotNil(c, ctags["kube_ownerref_kind"])
 		}
 	}, 5*time.Minute, 10*time.Second)
-	require.NotEmpty(s.T(), traces)
+	logForeignHosts(s, "traces", foreignHosts)
 	s.T().Log("Got traces", s.T().Name(), traces)
 
 	// Verify tags on traces and spans
-	tp := traces[0].TracerPayloads[0]
+	tp := own[0]
 	assert.Equal(s.T(), env, tp.Env)
 	assert.Equal(s.T(), version, tp.AppVersion)
 	require.NotEmpty(s.T(), tp.Chunks)
@@ -156,6 +153,8 @@ func TestTraces(s OTelTestSuite, iaParams IAParams) {
 func TestTracesWithSpanReceiverV2(s OTelTestSuite) {
 	var err error
 	var traces []*aggregator.TracePayload
+	var own []*trace.TracerPayload
+	var foreignHosts []string
 	s.T().Log("Waiting for traces")
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
 		traces, err = s.Env().FakeIntake.Client().GetTraces()
@@ -163,28 +162,23 @@ func TestTracesWithSpanReceiverV2(s OTelTestSuite) {
 			s.T().Log("Error getting traces", s.T().Name(), err)
 			return
 		}
-		if !assert.NotEmpty(c, traces) {
-			s.T().Log("Traces empty", s.T().Name())
+		ownPods := calendarAppPodUIDs(c, s)
+		own, foreignHosts = ownTracerPayloads(traces, ownPods)
+		if !assert.NotEmpty(c, own, "no traces besides other pods'") {
+			s.T().Log("No traces besides other pods'", s.T().Name())
 			return
 		}
-		trace := traces[0]
-		if !assert.NotEmpty(s.T(), trace.TracerPayloads) {
+		tp := own[0]
+		if !assert.NotEmpty(c, tp.Chunks) || !assert.NotEmpty(c, tp.Chunks[0].Spans) {
 			return
 		}
-		tp := trace.TracerPayloads[0]
-		if !assert.NotEmpty(s.T(), tp.Chunks) {
-			return
-		}
-		if !assert.NotEmpty(s.T(), tp.Chunks[0].Spans) {
-			return
-		}
-		assert.Equal(s.T(), CalendarService, tp.Chunks[0].Spans[0].Service)
+		assert.Equal(c, CalendarService, tp.Chunks[0].Spans[0].Service)
 	}, 5*time.Minute, 10*time.Second)
-	require.NotEmpty(s.T(), traces)
+	logForeignHosts(s, "traces", foreignHosts)
 	s.T().Log("Got traces", s.T().Name(), traces)
 
 	// Verify tags on traces and spans
-	tp := traces[0].TracerPayloads[0]
+	tp := own[0]
 	assert.Equal(s.T(), env, tp.Env)
 	assert.Equal(s.T(), version, tp.AppVersion)
 	require.NotEmpty(s.T(), tp.Chunks)
@@ -234,6 +228,8 @@ func TestTracesWithOperationAndResourceName(
 ) {
 	var err error
 	var traces []*aggregator.TracePayload
+	var own []*trace.TracerPayload
+	var foreignHosts []string
 	s.T().Log("Waiting for traces")
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
 		traces, err = s.Env().FakeIntake.Client().GetTraces()
@@ -241,27 +237,22 @@ func TestTracesWithOperationAndResourceName(
 			s.T().Log("Error getting traces", s.T().Name(), err)
 			return
 		}
-		if !assert.NotEmpty(c, traces) {
-			s.T().Log("Traces empty", s.T().Name())
+		ownPods := calendarAppPodUIDs(c, s)
+		own, foreignHosts = ownTracerPayloads(traces, ownPods)
+		if !assert.NotEmpty(c, own, "no traces besides other pods'") {
+			s.T().Log("No traces besides other pods'", s.T().Name())
 			return
 		}
-		trace := traces[0]
-		if !assert.NotEmpty(s.T(), trace.TracerPayloads) {
+		tp := own[0]
+		if !assert.NotEmpty(c, tp.Chunks) || !assert.NotEmpty(c, tp.Chunks[0].Spans) {
 			return
 		}
-		tp := trace.TracerPayloads[0]
-		if !assert.NotEmpty(s.T(), tp.Chunks) {
-			return
-		}
-		if !assert.NotEmpty(s.T(), tp.Chunks[0].Spans) {
-			return
-		}
-		assert.Equal(s.T(), CalendarService, tp.Chunks[0].Spans[0].Service)
+		assert.Equal(c, CalendarService, tp.Chunks[0].Spans[0].Service)
 	}, 5*time.Minute, 10*time.Second)
-	require.NotEmpty(s.T(), traces)
+	logForeignHosts(s, "traces", foreignHosts)
 	s.T().Log("Got traces", s.T().Name(), traces)
 
-	tp := traces[0].TracerPayloads[0]
+	tp := own[0]
 	require.NotEmpty(s.T(), tp.Chunks)
 	require.NotEmpty(s.T(), tp.Chunks[0].Spans)
 	spans := tp.Chunks[0].Spans
@@ -284,6 +275,7 @@ func TestMetrics(s OTelTestSuite, iaParams IAParams) {
 	require.NoError(s.T(), err)
 
 	var metrics []*aggregator.MetricSeries
+	var foreignHosts []string
 	s.T().Log("Waiting for metrics")
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
 		tags := []string{fmt.Sprintf("service:%v", CalendarService)}
@@ -292,8 +284,11 @@ func TestMetrics(s OTelTestSuite, iaParams IAParams) {
 		}
 		metrics, err = s.Env().FakeIntake.Client().FilterMetrics("calendar-rest-go.api.counter", fakeintake.WithTags[*aggregator.MetricSeries](tags))
 		assert.NoError(c, err)
-		assert.NotEmpty(c, metrics)
+		ownPods := calendarAppPodUIDs(c, s)
+		metrics, foreignHosts = ownMetrics(metrics, ownPods)
+		assert.NotEmpty(c, metrics, "no metrics besides other pods'")
 	}, 5*time.Minute, 10*time.Second)
+	logForeignHosts(s, "metrics", foreignHosts)
 	s.T().Log("Got metrics", s.T().Name(), metrics)
 
 	for _, metricSeries := range metrics {
@@ -367,6 +362,7 @@ func TestLogs(s OTelTestSuite, iaParams IAParams) {
 	require.NoError(s.T(), err)
 
 	var logs []*aggregator.Log
+	var foreignHosts []string
 	s.T().Log("Waiting for logs")
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
 		if iaParams.InfraAttributes {
@@ -375,8 +371,11 @@ func TestLogs(s OTelTestSuite, iaParams IAParams) {
 			logs, err = s.Env().FakeIntake.Client().FilterLogs(CalendarService, fakeintake.WithMessageContaining(log2Body))
 		}
 		assert.NoError(c, err)
-		assert.NotEmpty(c, logs)
+		ownPods := calendarAppPodUIDs(c, s)
+		logs, foreignHosts = ownLogs(logs, ownPods)
+		assert.NotEmpty(c, logs, "no logs besides other pods'")
 	}, 5*time.Minute, 10*time.Second)
+	logForeignHosts(s, "logs", foreignHosts)
 	for _, l := range logs {
 		s.T().Log("Got log", l)
 	}
@@ -409,28 +408,33 @@ func TestHosts(s OTelTestSuite) {
 	err := s.Env().FakeIntake.Client().FlushServerAndResetAggregators()
 	require.NoError(s.T(), err)
 
-	var traces []*aggregator.TracePayload
+	var tracerPayloads []*trace.TracerPayload
 	var metrics []*aggregator.MetricSeries
 	var logs []*aggregator.Log
+	var foreignTraceHosts, foreignMetricHosts, foreignLogHosts []string
 	s.T().Log("Waiting for telemetry")
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
-		traces, err = s.Env().FakeIntake.Client().GetTraces()
+		ownPods := calendarAppPodUIDs(c, s)
+		traces, err := s.Env().FakeIntake.Client().GetTraces()
 		assert.NoError(c, err)
-		assert.NotEmpty(c, traces)
+		tracerPayloads, foreignTraceHosts = ownTracerPayloads(traces, ownPods)
+		assert.NotEmpty(c, tracerPayloads, "no traces besides other pods'")
 
 		metrics, err = s.Env().FakeIntake.Client().FilterMetrics("calendar-rest-go.api.counter", fakeintake.WithTags[*aggregator.MetricSeries]([]string{fmt.Sprintf("service:%v", CalendarService)}))
 		assert.NoError(c, err)
-		assert.NotEmpty(c, metrics)
+		metrics, foreignMetricHosts = ownMetrics(metrics, ownPods)
+		assert.NotEmpty(c, metrics, "no metrics besides other pods'")
 
 		logs, err = s.Env().FakeIntake.Client().FilterLogs(CalendarService, fakeintake.WithMessageContaining(log2Body))
 		assert.NoError(c, err)
-		assert.NotEmpty(c, logs)
+		logs, foreignLogHosts = ownLogs(logs, ownPods)
+		assert.NotEmpty(c, logs, "no logs besides other pods'")
 	}, 2*time.Minute, 10*time.Second)
+	logForeignHosts(s, "traces", foreignTraceHosts)
+	logForeignHosts(s, "metrics", foreignMetricHosts)
+	logForeignHosts(s, "logs", foreignLogHosts)
 	s.T().Log("Got telemetry")
-	trace := traces[0]
-	require.NotEmpty(s.T(), trace.TracerPayloads)
-	tp := trace.TracerPayloads[0]
-	traceHostname := tp.Hostname
+	traceHostname := tracerPayloads[0].Hostname
 
 	var metricHostname string
 	metric := metrics[0]
@@ -863,7 +867,7 @@ func TestCalendarApp(s OTelTestSuite, ust bool, service string) {
 
 func createCalendarApp(ctx context.Context, s OTelTestSuite, ust bool, service string) {
 	var replicas int32 = 1
-	name := fmt.Sprintf("%v-%v", service, strings.ReplaceAll(strings.ToLower(s.T().Name()), "/", "-"))
+	name := calendarAppName(s, service)
 
 	otlpEndpoint := fmt.Sprintf("http://%v:4317", s.Env().Agent.LinuxNodeAgent.LabelSelectors["app"])
 	serviceSpec := &corev1.Service{
@@ -1074,7 +1078,7 @@ func testCustomLabelAsTag(t *testing.T, log *aggregator.Log, logsTagsAsDDTags bo
 	assert.Equal(t, customLabelValue, fmt.Sprint(attrs[customLabelTag]))
 }
 
-func getContainerTags(t *testing.T, tp *trace.TracerPayload) (map[string]string, bool) {
+func getContainerTags(t assert.TestingT, tp *trace.TracerPayload) (map[string]string, bool) {
 	ctags, ok := tp.Tags["_dd.tags.container"]
 	if !ok {
 		return nil, false

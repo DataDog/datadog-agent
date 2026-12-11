@@ -12,7 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	windowscommon "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/procmgr"
 	windowsagent "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common/agent"
 )
 
@@ -31,7 +31,7 @@ func (s *BaseSuite) assertManagedByProcmgr(processName string) {
 	s.Require().Host(s.Env().RemoteHost).FileExists(s.procmgrConfigPath(processName),
 		"%s should have a processes.d config", processName)
 
-	windowsagent.AssertProcmgrProcessRunning(s.T(), s.Env().RemoteHost, processName)
+	procmgr.AssertProcessRunning(s.T(), s.Env().RemoteHost, processName)
 }
 
 // restartUnderProcmgr cycles a supervised process so it rereads its configuration.
@@ -57,19 +57,19 @@ func (s *BaseSuite) procmgrCommandUntilState(processName, verb, wantState string
 	command := fmt.Sprintf(`& '%s' %s %s`, strings.ReplaceAll(cli, `'`, `''`), verb, processName)
 
 	s.Require().EventuallyWithT(func(c *assert.CollectT) {
-		state, err := windowscommon.ProcmgrDescribeField(s.Env().RemoteHost, cli, processName, "State")
-		if err != nil || state != wantState {
+		process, err := procmgr.Describe(s.Env().RemoteHost, processName)
+		if err != nil || process.State != wantState {
 			// dd-procmgr rejects a verb the state has already reached, so this only runs while
 			// the process still needs it, or while the state cannot be read at all.
 			if _, execErr := s.Env().RemoteHost.Execute(command); execErr != nil {
 				s.T().Logf("dd-procmgr %s %s failed: %v", verb, processName, execErr)
 			}
-			state, err = windowscommon.ProcmgrDescribeField(s.Env().RemoteHost, cli, processName, "State")
+			process, err = procmgr.Describe(s.Env().RemoteHost, processName)
 		}
 		if !assert.NoError(c, err) {
 			return
 		}
-		assert.Equalf(c, wantState, state, "%s should be %s under dd-procmgrd", processName, wantState)
+		assert.Equalf(c, wantState, process.State, "%s should be %s under dd-procmgrd", processName, wantState)
 	}, 2*time.Minute, 5*time.Second)
 }
 
@@ -90,8 +90,8 @@ func (s *BaseSuite) assertNotRunningUnderProcmgr(processName string) {
 	// passes through, so a retry could only mask a process that was started and stopped again.
 	var state string
 	s.Require().EventuallyWithT(func(c *assert.CollectT) {
-		var err error
-		state, err = windowscommon.ProcmgrDescribeField(s.Env().RemoteHost, s.procmgrCLIPath(), processName, "State")
+		process, err := procmgr.Describe(s.Env().RemoteHost, processName)
+		state = process.State
 		assert.NoError(c, err)
 	}, 1*time.Minute, 5*time.Second, "should be able to read the %s state from dd-procmgrd", processName)
 

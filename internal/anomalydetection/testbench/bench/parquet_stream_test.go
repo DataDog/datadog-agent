@@ -58,6 +58,7 @@ func TestStreamOrderedLogsV1MatchesBatchReader(t *testing.T) {
 	batch, err := readAllLogs(dir)
 	require.NoError(t, err)
 	require.Equal(t, batch, got)
+	require.Equal(t, "", (&logDataView{data: &got[0]}).GetService())
 }
 
 func TestStreamOrderedLogsV1ReordersDisorder(t *testing.T) {

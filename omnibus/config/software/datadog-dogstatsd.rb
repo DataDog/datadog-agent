@@ -29,6 +29,10 @@ build do
     env["GOMODCACHE"] = gomodcache.to_path
   end
 
+  if linux_target?
+    env['CGO_CFLAGS'] = "-O2 -fstack-protector"
+  end
+
   # we assume the go deps are already installed before running omnibus
   command "invoke dogstatsd.build", env: env, :live_stream => Omnibus.logger.live_stream(:info)
 

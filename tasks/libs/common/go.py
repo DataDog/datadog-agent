@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import os.path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -17,7 +18,7 @@ from tasks.flavor import FipsBackend
 from tasks.libs.build.bazel import bazel
 from tasks.libs.common.color import color_message
 from tasks.libs.common.retry import run_command_with_retry
-from tasks.libs.common.utils import join_command, timed
+from tasks.libs.common.utils import join_command, msgo_embedded_lib_rpath, timed
 from tasks.schema.generate import schema_codegen
 
 
@@ -76,6 +77,25 @@ def download_go_dependencies(
                 future.result()  # Raises if module failed
 
 
+def _with_msgo_embedded_lib_rpath(ldflags: str, install_dir: str) -> str:
+    """
+    Add the Agent's embedded lib directories to the ``-r`` of a Linux msgo binary, which dlopens OpenSSL from there.
+
+    Go's linker honors only the last ``-r``, and `get_build_flags` can already add one (rtloader), so merge every ``-r``
+    into a single one, keeping the existing directories first.
+    """
+    rpath = []
+
+    def collect(match: re.Match) -> str:
+        rpath.extend(match.group(1).split(":"))
+        return ""
+
+    ldflags = re.sub(r"(?:^|\s)-r\s+(\S+)", collect, ldflags).strip()
+    rpath.extend(msgo_embedded_lib_rpath(install_dir).split(":"))
+    merged = ":".join(dict.fromkeys(path for path in rpath if path))
+    return f"{ldflags} -r {merged}" if ldflags else f"-r {merged}"
+
+
 def _with_pdb_extldflag(ldflags: str, bin_path: str) -> str:
     """
     Insert ``-Wl,--pdb=<abs(bin_path)>.pdb`` into the linker's external-
@@ -99,7 +119,7 @@ def _with_pdb_extldflag(ldflags: str, bin_path: str) -> str:
     return (ldflags + suffix) if ldflags else suffix.lstrip()
 
 
-def _with_hermetic_mingw_path(ctx: Context, env: dict[str, str] | None) -> dict[str, str]:
+def _with_hermetic_mingw_path(ctx: Context, env: dict[str, str] | None, fips_backend: FipsBackend) -> dict[str, str]:
     """
     Prepend the Bazel hermetic MinGW (GNU ld >= 2.44) to PATH for a Windows cgo
     build, so the linker emits PDBs that Microsoft dbghelp/symstore can read. The
@@ -109,8 +129,10 @@ def _with_hermetic_mingw_path(ctx: Context, env: dict[str, str] | None) -> dict[
     TODO: remove once migrated fully to the Bazel MinGW toolchain.
     """
     # bazel cquery is idempotent: it fetches/extracts @winlibs_mingw64 only if missing.
-    gcc = bazel("cquery", "@winlibs_mingw64//:gcc", "--output=files", capture_output=True).strip()
-    output_base = bazel("info", "output_base", capture_output=True).strip()
+    gcc = bazel(
+        "cquery", "@winlibs_mingw64//:gcc", "--output=files", capture_output=True, fips_backend=fips_backend
+    ).strip()
+    output_base = bazel("info", "output_base", capture_output=True, fips_backend=fips_backend).strip()
     mingw_bin = Path(output_base, gcc).parent
     path = (env or {}).get("PATH") or os.environ.get("PATH", "")
     return {**(env or {}), "PATH": f"{mingw_bin}{os.pathsep}{path}"}
@@ -133,6 +155,7 @@ def go_build(
     coverage: bool = False,
     trimpath: bool = True,
     fips_backend: FipsBackend = FipsBackend.none,
+    install_path: str | None = None,
 ) -> None:
     env = env or {}
     with_bazel = fips_backend == FipsBackend.msgo or shutil.which("bazelisk") is not None
@@ -154,7 +177,14 @@ def go_build(
         if os.environ.get("DD_GO_PDB", "1") != "0":
             ldflags = _with_pdb_extldflag(ldflags or "", str(bin_path))
             if sys.platform == "win32":
-                env = _with_hermetic_mingw_path(ctx, env)
+                env = _with_hermetic_mingw_path(ctx, env, fips_backend)
+
+    if fips_backend == FipsBackend.msgo and target_os == "linux":
+        # Microsoft Go's OpenSSL backend dlopens libcrypto: point every binary to the Agent's embedded one, as Bazel's
+        # dd_agent_go_binary does with EMBEDDED_LIB_DIRS from //:install_dir.
+        if not install_path:
+            raise Exit("Linux msgo builds need an install path, to load OpenSSL from its embedded/lib")
+        ldflags = _with_msgo_embedded_lib_rpath(ldflags or "", install_path)
 
     args = ["build"]
     if coverage:
@@ -190,18 +220,19 @@ def go_build(
     if fips_backend == FipsBackend.boringcrypto:
         env = env | {"GOEXPERIMENT": "boringcrypto"}
     elif fips_backend == FipsBackend.msgo and target_os == "linux":
-        env = env | {"GOEXPERIMENT": "ms_nocgo_opensslcrypto"}
+        env = env | {"GOEXPERIMENT": "ms_nocgo_opensslcrypto"}  # TODO(agent-build): remove with Go 1.27
 
     if with_bazel:
         stderr = bazel(
             "run",
-            "//:msgo" if fips_backend == FipsBackend.msgo else "@rules_go//go",
+            "@rules_go//go",
             "--",
             "-C",
             os.getcwd(),
             *args,
             capture_stderr=check_deadcode,
             env=env,
+            fips_backend=fips_backend.strip_boringcrypto(),
         )
     else:  # AIX and the Docker images building the OTel agent
         ctx.run(join_command(["go", *args]), env=env)
@@ -218,6 +249,7 @@ def go_build(
             "--ignore-unrecognized-input",
             input=stderr,
             capture_output=True,
+            fips_backend=fips_backend.strip_boringcrypto(),
         )
     ):
         print(

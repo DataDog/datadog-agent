@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/DataDog/datadog-agent/comp/core/delegatedauth/common"
@@ -129,4 +130,29 @@ func TestGetWorkloadTokenStopsBeforeExchange(t *testing.T) {
 	require.ErrorContains(t, err, "HTTPS")
 	_, err = GetWorkloadToken(context.Background(), cfg, provider, nil, common.WorkloadTokenRequest{}, "datadoghq.com")
 	require.ErrorContains(t, err, "grants")
+}
+
+func TestGetWorkloadTokenVerifiesTLSForOIDCProofDespiteSkipSSLValidation(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer server.Close()
+	cfg := mock.New(t)
+	cfg.SetInTest("dd_url", server.URL)
+	cfg.SetInTest("skip_ssl_validation", true)
+	provider := workloadProofFunc(func(context.Context, pkgconfigmodel.Reader, *common.AuthConfig, common.WorkloadTokenRequest) (string, error) {
+		return "oidc-header.payload.signature", nil
+	})
+	request := common.WorkloadTokenRequest{Grants: []string{"par_enrollment"}}
+
+	_, err := GetWorkloadToken(context.Background(), cfg, provider, &common.AuthConfig{OrgUUID: "org"}, request, "")
+	require.ErrorContains(t, err, "certificate")
+	require.Zero(t, calls.Load(), "the workload token reached an unverified server")
+
+	TrustOIDCExchangeCertificate(t, server.Certificate())
+	_, err = GetWorkloadToken(context.Background(), cfg, provider, &common.AuthConfig{OrgUUID: "org"}, request, "")
+	require.Error(t, err)
+	require.EqualValues(t, 1, calls.Load())
 }

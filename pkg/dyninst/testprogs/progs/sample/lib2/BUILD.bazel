@@ -7,3 +7,12 @@ go_library(
     visibility = ["//visibility:public"],
     deps = ["//pkg/dyninst/testprogs/progs/sample/lib"],
 )
+
+filegroup(
+    name = "srcs",
+    srcs = glob(
+        ["*.go"],
+        exclude = ["*_test.go"],
+    ),
+    visibility = ["//pkg/dyninst/testprogs/progs:__pkg__"],
+)

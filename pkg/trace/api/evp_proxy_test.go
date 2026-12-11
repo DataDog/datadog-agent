@@ -147,6 +147,28 @@ func TestEVPProxyForwarder(t *testing.T) {
 		assert.ElementsMatch(t, expectedTags, stats.CountCalls[1].Tags)
 	})
 
+	t.Run("unknown content length", func(t *testing.T) {
+		stats.Reset()
+
+		conf := newTestReceiverConfig()
+		conf.Site = "us3.datadoghq.com"
+		conf.Endpoints[0].APIKey = "test_api_key"
+
+		// A chunked upload has no Content-Length, which the server reports as -1.
+		req := httptest.NewRequest("POST", "/mypath/mysubpath", io.NopCloser(bytes.NewReader(randBodyBuf)))
+		req.Header.Set("X-Datadog-EVP-Subdomain", "my.subdomain")
+		require.Equal(t, int64(-1), req.ContentLength)
+		proxyreqs, resp, _ := sendRequestThroughForwarderWithMockRoundTripper(conf, req, stats)
+
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		resp.Body.Close()
+		require.Len(t, proxyreqs, 1)
+
+		for _, call := range stats.CountCalls {
+			assert.GreaterOrEqual(t, call.Value, float64(0), "%s must not be negative", call.Name)
+		}
+	})
+
 	t.Run("containerID", func(t *testing.T) {
 		conf := newTestReceiverConfig()
 		conf.Site = "us3.datadoghq.com"

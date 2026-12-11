@@ -1,3 +1,12 @@
+// Enables the handle_*_btf / *_btf wrappers in tracer/stats.h. The *_btf field and tuple readers in sock.h, netns.h,
+// skb.h and stats.h are not gated by this define: they exist in every CO-RE object. Only the fentry/fexit/tp_btf
+// handlers call *_btf helpers, with BTF pointers (arguments, return values, or pointers loaded directly from them, like
+// skb->sk). The kprobe and raw tracepoint programs in this file keep the probe-read helpers.
+// Never pass a *_btf helper a pointer that came from a map, a probe read or PT_REGS: the direct loads in its body
+// are only valid on BTF-typed pointers, and the verifier rejects them otherwise, so the fentry tracer fails to load.
+// With network_config.allow_kprobe_fallback (on by default), system-probe then loads the kprobe tracer instead, so
+// the mistake shows up only as lost performance; with it off, the network tracer fails to start.
+#define SOCK_PTR_IS_BTF
 #include "ktypes.h"
 #include "bpf_telemetry.h"
 #include "bpf_endian.h"
@@ -25,32 +34,31 @@
 
 #define TCP_SKB_CB(__skb)	((struct tcp_skb_cb *)&((__skb)->cb[0]))
 
-BPF_PERCPU_HASH_MAP(udp_send_skb_args, u64, conn_tuple_t, 1024)
+// Plain hash: a per-CPU hash insert initializes a value for every possible
+// CPU, an O(CPUs) cost on every UDP send. Entry and exit run in the same task,
+// so the key needs no per-CPU slot.
+BPF_HASH_MAP(udp_send_skb_args, u64, conn_tuple_t, 1024)
 
 static __always_inline int read_conn_tuple_partial_from_flowi4(conn_tuple_t *t, struct flowi4 *fl4, u64 pid_tgid, metadata_mask_t type) {
     t->pid = GET_USER_MODE_PID(pid_tgid);
     t->metadata = type;
 
-    if (t->saddr_l == 0) {
-        t->saddr_l = BPF_CORE_READ(fl4, saddr);
-    }
-    if (t->daddr_l == 0) {
-        t->daddr_l = BPF_CORE_READ(fl4, daddr);
-    }
+    // The flow is IPv4 and fl4 holds what the kernel actually sends with. The
+    // failed socket read may have left IPv6 address bits (an AF_INET6 socket
+    // sending to an IPv4-mapped address) or a source that a per-send override
+    // (IP_PKTINFO/IPV6_PKTINFO) replaced, so take everything from fl4.
+    t->saddr_h = 0;
+    t->daddr_h = 0;
+    t->saddr_l = fl4->saddr;
+    t->daddr_l = fl4->daddr;
 
     if (t->saddr_l == 0 || t->daddr_l == 0) {
         log_debug("ERR(fl4): src/dst addr not set src:%llu,dst:%llu", t->saddr_l, t->daddr_l);
         return 0;
     }
 
-    if (t->sport == 0) {
-        t->sport = BPF_CORE_READ(fl4, fl4_sport);
-        t->sport = bpf_ntohs(t->sport);
-    }
-    if (t->dport == 0) {
-        t->dport = BPF_CORE_READ(fl4, fl4_dport);
-        t->dport = bpf_ntohs(t->dport);
-    }
+    t->sport = bpf_ntohs(fl4->fl4_sport);
+    t->dport = bpf_ntohs(fl4->fl4_dport);
 
     if (t->sport == 0 || t->dport == 0) {
         log_debug("ERR(fl4): src/dst port not set: src:%d, dst:%d", t->sport, t->dport);
@@ -64,14 +72,13 @@ static __always_inline int read_conn_tuple_partial_from_flowi6(conn_tuple_t *t, 
     t->pid = GET_USER_MODE_PID(pid_tgid);
     t->metadata = type;
 
-    struct in6_addr addr = BPF_CORE_READ(fl6, saddr);
-    if (t->saddr_l == 0 || t->saddr_h == 0) {
-        read_in6_addr(&t->saddr_h, &t->saddr_l, &addr);
-    }
-    if (t->daddr_l == 0 || t->daddr_h == 0) {
-        addr = BPF_CORE_READ(fl6, daddr);
-        read_in6_addr(&t->daddr_h, &t->daddr_l, &addr);
-    }
+    // fl6 holds what the kernel actually sends with. The failed socket read may
+    // have left the bound source, which a per-send override (IPV6_PKTINFO)
+    // replaced, so take everything from fl6.
+    struct in6_addr saddr = fl6->saddr;
+    copy_in6_addr_from_stack(&t->saddr_h, &t->saddr_l, &saddr);
+    struct in6_addr daddr = fl6->daddr;
+    copy_in6_addr_from_stack(&t->daddr_h, &t->daddr_l, &daddr);
 
     if (!(t->saddr_h || t->saddr_l)) {
         log_debug("ERR(fl6): src addr not set src_l:%llu,src_h:%llu", t->saddr_l, t->saddr_h);
@@ -93,14 +100,8 @@ static __always_inline int read_conn_tuple_partial_from_flowi6(conn_tuple_t *t, 
         t->metadata |= CONN_V6;
     }
 
-    if (t->sport == 0) {
-        t->sport = BPF_CORE_READ(fl6, fl6_sport);
-        t->sport = bpf_ntohs(t->sport);
-    }
-    if (t->dport == 0) {
-        t->dport = BPF_CORE_READ(fl6, fl6_dport);
-        t->dport = bpf_ntohs(t->dport);
-    }
+    t->sport = bpf_ntohs(fl6->fl6_sport);
+    t->dport = bpf_ntohs(fl6->fl6_dport);
 
     if (t->sport == 0 || t->dport == 0) {
         log_debug("ERR(fl6): src/dst port not set: src:%d, dst:%d", t->sport, t->dport);
@@ -122,15 +123,16 @@ int BPF_PROG(tcp_sendmsg_exit, struct sock *sk, struct msghdr *msg, size_t size,
     log_debug("fexit/tcp_sendmsg: pid_tgid: %llu, sent: %d, sock: %p", pid_tgid, sent, sk);
 
     conn_tuple_t t = {};
-    if (!read_conn_tuple(&t, sk, pid_tgid, CONN_TYPE_TCP)) {
+    if (!read_conn_tuple_btf(&t, sk, pid_tgid, CONN_TYPE_TCP)) {
         return 0;
     }
 
-    handle_tcp_stats(&t, sk, 0);
+    struct tcp_sock *tp = tcp_sk_btf(sk);
+    handle_tcp_stats_btf(&t, sk, tp, 0);
 
     __u32 packets_in = 0;
     __u32 packets_out = 0;
-    get_tcp_segment_counts(sk, &packets_in, &packets_out);
+    get_tcp_segment_counts_btf(sk, tp, &packets_in, &packets_out);
 
     return handle_message(&t, sent, 0, CONN_DIRECTION_UNKNOWN, packets_out, packets_in, PACKET_COUNT_ABSOLUTE, sk);
 }
@@ -146,15 +148,16 @@ int BPF_PROG(tcp_sendpage_exit, struct sock *sk, struct page *page, int offset, 
     log_debug("fexit/tcp_sendpage: pid_tgid: %llu, sent: %d, sock: %p", pid_tgid, sent, sk);
 
     conn_tuple_t t = {};
-    if (!read_conn_tuple(&t, sk, pid_tgid, CONN_TYPE_TCP)) {
+    if (!read_conn_tuple_btf(&t, sk, pid_tgid, CONN_TYPE_TCP)) {
         return 0;
     }
 
-    handle_tcp_stats(&t, sk, 0);
+    struct tcp_sock *tp = tcp_sk_btf(sk);
+    handle_tcp_stats_btf(&t, sk, tp, 0);
 
     __u32 packets_in = 0;
     __u32 packets_out = 0;
-    get_tcp_segment_counts(sk, &packets_in, &packets_out);
+    get_tcp_segment_counts_btf(sk, tp, &packets_in, &packets_out);
 
     return handle_message(&t, sent, 0, CONN_DIRECTION_UNKNOWN, packets_out, packets_in, PACKET_COUNT_ABSOLUTE, sk);
 }
@@ -170,7 +173,7 @@ int BPF_PROG(udp_sendpage_exit, struct sock *sk, struct page *page, int offset, 
     log_debug("fexit/udp_sendpage: pid_tgid: %llu, sent: %d, sock: %p", pid_tgid, sent, sk);
 
     conn_tuple_t t = {};
-    if (!read_conn_tuple(&t, sk, pid_tgid, CONN_TYPE_UDP)) {
+    if (!read_conn_tuple_btf(&t, sk, pid_tgid, CONN_TYPE_UDP)) {
         return 0;
     }
 
@@ -182,9 +185,14 @@ int BPF_PROG(tcp_recvmsg_exit, struct sock *sk, struct msghdr *msg, size_t len, 
     if (copied < 0) { // error
         return 0;
     }
+    // A peek leaves the data in the receive queue, and the receive that later
+    // consumes it is counted. Counting the peek too would double the received bytes.
+    if (flags & MSG_PEEK) {
+        return 0;
+    }
 
     u64 pid_tgid = bpf_get_current_pid_tgid();
-    return handle_tcp_recv(pid_tgid, sk, copied);
+    return handle_tcp_recv_btf(pid_tgid, sk, copied);
 }
 
 // The addr_len argument was removed upstream after 7.0 and backported to some
@@ -195,9 +203,12 @@ int BPF_PROG(tcp_recvmsg_exit_no_addr_len, struct sock *sk, struct msghdr *msg, 
     if (copied < 0) { // error
         return 0;
     }
+    if (flags & MSG_PEEK) { // see tcp_recvmsg_exit
+        return 0;
+    }
 
     u64 pid_tgid = bpf_get_current_pid_tgid();
-    return handle_tcp_recv(pid_tgid, sk, copied);
+    return handle_tcp_recv_btf(pid_tgid, sk, copied);
 }
 
 SEC("fexit/tcp_recvmsg")
@@ -205,9 +216,12 @@ int BPF_PROG(tcp_recvmsg_exit_pre_5_19_0, struct sock *sk, struct msghdr *msg, s
     if (copied < 0) { // error
         return 0;
     }
+    if (flags & MSG_PEEK) { // see tcp_recvmsg_exit
+        return 0;
+    }
 
     u64 pid_tgid = bpf_get_current_pid_tgid();
-    return handle_tcp_recv(pid_tgid, sk, copied);
+    return handle_tcp_recv_btf(pid_tgid, sk, copied);
 }
 
 SEC("fentry/tcp_close")
@@ -217,7 +231,7 @@ int BPF_PROG(tcp_close, struct sock *sk, long timeout) {
 
     // Get network namespace id
     log_debug("fentry/tcp_close: kernel thread id: %llu, user mode pid: %llu", GET_KERNEL_THREAD_ID(pid_tgid), GET_USER_MODE_PID(pid_tgid));
-    if (!read_conn_tuple(&t, sk, pid_tgid, CONN_TYPE_TCP)) {
+    if (!read_conn_tuple_btf(&t, sk, pid_tgid, CONN_TYPE_TCP)) {
         return 0;
     }
     log_debug("fentry/tcp_close: netns: %u, sport: %u, dport: %u", t.netns, t.sport, t.dport);
@@ -225,15 +239,40 @@ int BPF_PROG(tcp_close, struct sock *sk, long timeout) {
     // Pass the entry-time tuple to fexit/tcp_close for protocol-classification
     // cleanup. sk is guaranteed valid here; at fexit it may not be.
     if (is_protocol_classification_supported()) {
-        bpf_map_update_with_telemetry(tcp_close_args, &pid_tgid, &t, BPF_ANY);
+        store_tcp_close_args(pid_tgid, &t);
     }
 
     skp_conn_tuple_t skp_conn = {.sk = sk, .tup = t};
     skp_conn.tup.pid = 0;
 
-    bpf_map_delete_elem(&tcp_ongoing_connect_pid, &skp_conn);
+    // tcp_done already reported the failure of a connection it claimed (see claim_tcp_ongoing_connect_for_done)
+    if (remove_tcp_ongoing_connect(&skp_conn) != TCP_ONGOING_CONNECT_DONE) {
+        handle_tcp_failure_btf(sk, &t);
+    }
 
-    handle_tcp_failure(sk, &t);
+    if (cleanup_conn(ctx, &t, sk) == 0) {
+        increment_telemetry_count(tcp_close_connection_flush);
+    }
+    return 0;
+}
+
+// tcp_disconnect zeroes the destination port and source address, so tcp_close
+// can no longer read the tuple. Flush the connection here instead. When called
+// from tcp_close (SO_LINGER 0) the entries are already gone, so nothing is emitted.
+// A still-present tcp_ongoing_connect_pid entry means tcp_close hasn't reported
+// a failure yet, e.g. shutdown() cancelling a SYN_SENT connect.
+SEC("fentry/tcp_disconnect")
+int BPF_PROG(tcp_disconnect, struct sock *sk, int flags) {
+    conn_tuple_t t = {};
+    u64 pid_tgid = bpf_get_current_pid_tgid();
+    if (!read_conn_tuple_btf(&t, sk, pid_tgid, CONN_TYPE_TCP)) {
+        return 0;
+    }
+    skp_conn_tuple_t skp_conn = {.sk = sk, .tup = t};
+    skp_conn.tup.pid = 0;
+    if (remove_tcp_ongoing_connect(&skp_conn) == TCP_ONGOING_CONNECT_REMOVED) {
+        handle_tcp_failure_btf(sk, &t);
+    }
 
     if (cleanup_conn(ctx, &t, sk) == 0) {
         increment_telemetry_count(tcp_close_connection_flush);
@@ -248,12 +287,12 @@ int BPF_PROG(tcp_close_exit, struct sock *sk, long timeout) {
     }
 
     u64 pid_tgid = bpf_get_current_pid_tgid();
-    conn_tuple_t *t = bpf_map_lookup_elem(&tcp_close_args, &pid_tgid);
-    if (t == NULL) {
+    tcp_close_args_t *args = bpf_map_lookup_elem(&tcp_close_args, &pid_tgid);
+    if (args == NULL) {
         return 0;
     }
 
-    clean_protocol_classification(t);
+    clean_protocol_classification(args);
     bpf_map_delete_elem(&tcp_close_args, &pid_tgid);
     return 0;
 }
@@ -262,7 +301,7 @@ SEC("fentry/tcp_done")
 int BPF_PROG(tcp_done, struct sock *sk) {
     conn_tuple_t t = {};
 
-    if (!read_conn_tuple(&t, sk, 0, CONN_TYPE_TCP)) {
+    if (!read_conn_tuple_btf(&t, sk, 0, CONN_TYPE_TCP)) {
         increment_telemetry_count(tcp_done_failed_tuple);
         return 0;
     }
@@ -278,16 +317,19 @@ int BPF_PROG(tcp_done, struct sock *sk) {
         // read the pid before deleting: preallocated elements are reused without an RCU grace
         // period, so this narrows (but doesn't close) the race with a concurrent delete
         t.pid = GET_USER_MODE_PID(failed_conn_pid->pid_tgid);
-        bpf_map_delete_elem(&tcp_ongoing_connect_pid, &skp_conn);
+        if (!claim_tcp_ongoing_connect_for_done(&skp_conn)) {
+            return 0;
+        }
     } else {
         increment_telemetry_count(tcp_done_missing_pid);
         return 0;
     }
 
-    if (!handle_tcp_failure(sk, &t)) {
+    if (!handle_tcp_failure_btf(sk, &t)) {
         return 0;
     }
 
+    clean_skb_tuple_protocol_classification(&t);
     if (cleanup_conn(ctx, &t, sk) == 0) {
         increment_telemetry_count(tcp_done_connection_flush);
     }
@@ -318,9 +360,9 @@ static __always_inline int handle_udp_send(struct sock *sk, int sent) {
 SEC("fentry/udp_v6_send_skb")
 int BPF_PROG(udp_v6_send_skb_entry, struct sk_buff *skb, struct flowi6 *fl6) {
     u64 pid_tgid = bpf_get_current_pid_tgid();
-    struct sock *sk = BPF_CORE_READ(skb, sk);
+    struct sock *sk = skb->sk;
     conn_tuple_t t;
-    if (!read_conn_tuple(&t, sk, pid_tgid, CONN_TYPE_UDP) &&
+    if (!read_conn_tuple_btf(&t, sk, pid_tgid, CONN_TYPE_UDP) &&
         !read_conn_tuple_partial_from_flowi6(&t, fl6, pid_tgid, CONN_TYPE_UDP)) {
         goto miss;
     }
@@ -343,9 +385,9 @@ int BPF_PROG(udpv6_sendmsg_exit, struct sock *sk, struct msghdr *msg, size_t len
 SEC("fentry/udp_send_skb")
 int BPF_PROG(udp_send_skb_entry, struct sk_buff *skb, struct flowi4 *fl4) {
     u64 pid_tgid = bpf_get_current_pid_tgid();
-    struct sock *sk = BPF_CORE_READ(skb, sk);
+    struct sock *sk = skb->sk;
     conn_tuple_t t;
-    if (!read_conn_tuple(&t, sk, pid_tgid, CONN_TYPE_UDP) &&
+    if (!read_conn_tuple_btf(&t, sk, pid_tgid, CONN_TYPE_UDP) &&
         !read_conn_tuple_partial_from_flowi4(&t, fl4, pid_tgid, CONN_TYPE_UDP)) {
         goto miss;
     }
@@ -434,17 +476,17 @@ int BPF_PROG(udpv6_recvmsg_exit_pre_5_19_0, struct sock *sk, struct msghdr *msg,
 
 SEC("fentry/skb_free_datagram_locked")
 int BPF_PROG(skb_free_datagram_locked, struct sock *sk, struct sk_buff *skb) {
-    return handle_skb_consume_udp(sk, skb, 0);
+    return handle_skb_consume_udp_btf(sk, skb, 0);
 }
 
 SEC("fentry/__skb_free_datagram_locked")
 int BPF_PROG(__skb_free_datagram_locked, struct sock *sk, struct sk_buff *skb, int len) {
-    return handle_skb_consume_udp(sk, skb, len);
+    return handle_skb_consume_udp_btf(sk, skb, len);
 }
 
 SEC("fentry/skb_consume_udp")
 int BPF_PROG(skb_consume_udp, struct sock *sk, struct sk_buff *skb, int len) {
-    return handle_skb_consume_udp(sk, skb, len);
+    return handle_skb_consume_udp_btf(sk, skb, len);
 }
 
 SEC("fexit/tcp_retransmit_skb")
@@ -455,7 +497,7 @@ int BPF_PROG(tcp_retransmit_skb_exit, struct sock *sk, struct sk_buff *skb, int 
     }
 
     u16 skb_pcount = TCP_SKB_CB(skb)->tcp_gso_segs;
-    return handle_retransmit(sk, skb_pcount);
+    return handle_retransmit_btf(sk, skb_pcount);
 }
 
 SEC("fentry/tcp_connect")
@@ -464,7 +506,7 @@ int BPF_PROG(tcp_connect, struct sock *sk) {
     log_debug("fentry/tcp_connect: kernel thread id: %llu, user mode pid: %llu", GET_KERNEL_THREAD_ID(pid_tgid), GET_USER_MODE_PID(pid_tgid));
 
     conn_tuple_t t = {};
-    if (!read_conn_tuple(&t, sk, 0, CONN_TYPE_TCP)) {
+    if (!read_conn_tuple_btf(&t, sk, 0, CONN_TYPE_TCP)) {
         increment_telemetry_count(tcp_connect_failed_tuple);
         return 0;
     }
@@ -479,7 +521,7 @@ int BPF_PROG(tcp_connect, struct sock *sk) {
 SEC("fentry/tcp_finish_connect")
 int BPF_PROG(tcp_finish_connect, struct sock *sk, struct sk_buff *skb, int rc) {
     conn_tuple_t t = {};
-    if (!read_conn_tuple(&t, sk, 0, CONN_TYPE_TCP)) {
+    if (!read_conn_tuple_btf(&t, sk, 0, CONN_TYPE_TCP)) {
         increment_telemetry_count(tcp_finish_connect_failed_tuple);
         return 0;
     }
@@ -492,7 +534,7 @@ int BPF_PROG(tcp_finish_connect, struct sock *sk, struct sk_buff *skb, int rc) {
     t.pid = GET_USER_MODE_PID(pid_tgid);
     log_debug("fentry/tcp_finish_connect: kernel thread id: %llu, user mode pid: %llu", GET_KERNEL_THREAD_ID(pid_tgid), GET_USER_MODE_PID(pid_tgid));
 
-    handle_tcp_stats(&t, sk, TCP_ESTABLISHED);
+    handle_tcp_stats_btf(&t, sk, tcp_sk_btf(sk), TCP_ESTABLISHED);
     handle_message(&t, 0, 0, CONN_DIRECTION_OUTGOING, 0, 0, PACKET_COUNT_NONE, sk);
 
     log_debug("fentry/tcp_connect: netns: %u, sport: %u, dport: %u", t.netns, t.sport, t.dport);
@@ -509,10 +551,10 @@ static __always_inline int handle_inet_csk_accept_exit(struct sock *sk) {
     log_debug("fexit/inet_csk_accept: kernel thread id: %llu, user mode pid: %llu", GET_KERNEL_THREAD_ID(pid_tgid), GET_USER_MODE_PID(pid_tgid));
 
     conn_tuple_t t = {};
-    if (!read_conn_tuple(&t, sk, pid_tgid, CONN_TYPE_TCP)) {
+    if (!read_conn_tuple_btf(&t, sk, pid_tgid, CONN_TYPE_TCP)) {
         return 0;
     }
-    handle_tcp_stats(&t, sk, TCP_ESTABLISHED);
+    handle_tcp_stats_btf(&t, sk, tcp_sk_btf(sk), TCP_ESTABLISHED);
     handle_message(&t, 0, 0, CONN_DIRECTION_INCOMING, 0, 0, PACKET_COUNT_NONE, sk);
 
     port_binding_t pb = {};
@@ -542,14 +584,14 @@ int BPF_PROG(inet_csk_accept_exit, struct sock *_sk, struct proto_accept_arg *ar
 
 SEC("fentry/inet_csk_listen_stop")
 int BPF_PROG(inet_csk_listen_stop_enter, struct sock *sk) {
-    __u16 lport = read_sport(sk);
+    __u16 lport = read_sport_btf(sk);
     if (lport == 0) {
         log_debug("ERR(inet_csk_listen_stop): lport is 0 ");
         return 0;
     }
 
     port_binding_t pb = {};
-    pb.netns = get_netns_from_sock(sk);
+    pb.netns = get_netns_from_sock_btf(sk);
     pb.port = lport;
     remove_port_bind(&pb, &port_bindings);
     log_debug("fentry/inet_csk_listen_stop: net ns: %u, lport: %u", pb.netns, pb.port);
@@ -559,7 +601,7 @@ int BPF_PROG(inet_csk_listen_stop_enter, struct sock *sk) {
 static __always_inline int handle_udp_destroy_sock(void *ctx, struct sock *sk) {
     conn_tuple_t tup = {};
     u64 pid_tgid = bpf_get_current_pid_tgid();
-    int valid_tuple = read_conn_tuple(&tup, sk, pid_tgid, CONN_TYPE_UDP);
+    int valid_tuple = read_conn_tuple_btf(&tup, sk, pid_tgid, CONN_TYPE_UDP);
 
     __u16 lport = 0;
     if (valid_tuple) {
@@ -567,7 +609,7 @@ static __always_inline int handle_udp_destroy_sock(void *ctx, struct sock *sk) {
         lport = tup.sport;
     } else {
         // get the port for the current sock
-        lport = read_sport(sk);
+        lport = read_sport_btf(sk);
     }
 
     if (lport == 0) {
@@ -576,7 +618,7 @@ static __always_inline int handle_udp_destroy_sock(void *ctx, struct sock *sk) {
     }
 
     port_binding_t pb = {};
-    pb.netns = get_netns_from_sock(sk);
+    pb.netns = get_netns_from_sock_btf(sk);
     pb.port = lport;
     remove_port_bind(&pb, &udp_port_bindings);
 
@@ -628,7 +670,7 @@ int BPF_PROG(tcp_read_sock_exit, struct sock *sk, read_descriptor_t *desc, sk_re
     }
 
     u64 pid_tgid = bpf_get_current_pid_tgid();
-    return handle_tcp_recv(pid_tgid, sk, recv);
+    return handle_tcp_recv_btf(pid_tgid, sk, recv);
 }
 
 // Protocol classification socket filters
@@ -647,6 +689,12 @@ int socket__classifier_tls_handshake_client(struct __sk_buff *skb) {
 SEC("socket/classifier_tls_handshake_server")
 int socket__classifier_tls_handshake_server(struct __sk_buff *skb) {
     protocol_classifier_entrypoint_tls_handshake_server(skb);
+    return 0;
+}
+
+SEC("socket/classifier_tls_hello_continuation")
+int socket__classifier_tls_hello_continuation(struct __sk_buff *skb) {
+    protocol_classifier_entrypoint_tls_hello_continuation(skb);
     return 0;
 }
 
@@ -674,15 +722,20 @@ static __always_inline struct sock *fentry_sk_buff_sk(struct sk_buff *skb) {
     return sk;
 }
 
-static __always_inline int fentry_handle_net_dev_queue(struct sk_buff* skb) {
-    struct sock *sk = fentry_sk_buff_sk(skb);
+static __always_inline struct sock *fentry_sk_buff_sk_btf(struct sk_buff *skb) {
+    return skb->sk;
+}
+
+// With btf set, skb must be a BTF-typed pointer (tp_btf argument).
+static __always_inline int fentry_handle_net_dev_queue(struct sk_buff* skb, const bool btf) {
+    struct sock *sk = BTF_OR_PROBE_READ(btf, fentry_sk_buff_sk, skb);
     if (!sk) {
         return 0;
     }
 
     conn_tuple_t skb_tup;
     bpf_memset(&skb_tup, 0, sizeof(conn_tuple_t));
-    if (sk_buff_to_tcp_tuple(skb, &skb_tup) <= 0) {
+    if (BTF_OR_PROBE_READ(btf, sk_buff_to_tcp_tuple, skb, &skb_tup) <= 0) {
         return 0;
     }
 
@@ -692,17 +745,34 @@ static __always_inline int fentry_handle_net_dev_queue(struct sk_buff* skb) {
 
     conn_tuple_t sock_tup;
     // netns and pid stay zero: the map is keyed without them.
-    if (!read_conn_tuple_no_netns(&sock_tup, sk, 0, CONN_TYPE_TCP)) {
+    if (!BTF_OR_PROBE_READ(btf, read_conn_tuple_no_netns, &sock_tup, sk, 0, CONN_TYPE_TCP)) {
         return 0;
     }
 
     if (!is_equal(&skb_tup, &sock_tup)) {
-        normalize_tuple(&skb_tup);
+        // the key is normalized, but the value keeps the packet's orientation, with the socket's end as the
+        // source: get_skb_tuple normalizes it and uses the orientation to tell the ends apart when the ports are
+        // equal.
+        // Look up first and write only when the entry is missing or differs, so the last value wins (a stale value,
+        // e.g. from a reused 4-tuple, doesn't stick) without a write on every egress packet: the lookup doesn't take
+        // the bucket lock that an update takes.
         normalize_tuple(&sock_tup);
-        bpf_map_update_with_telemetry(conn_tuple_to_socket_skb_conn_tuple, &sock_tup, &skb_tup, BPF_NOEXIST, -EEXIST);
+        conn_tuple_t *cur = bpf_map_lookup_elem(&conn_tuple_to_socket_skb_conn_tuple, &sock_tup);
+        if (!cur || !is_equal(cur, &skb_tup)) {
+            bpf_map_update_with_telemetry(conn_tuple_to_socket_skb_conn_tuple, &sock_tup, &skb_tup, BPF_ANY);
+        }
     }
 
     return 0;
+}
+
+// Preferred over the raw tracepoint when the kernel can load it.
+SEC("tp_btf/net_dev_queue")
+int BPF_PROG(tp_btf__net__net_dev_queue, struct sk_buff *skb) {
+    if (!skb) {
+        return 0;
+    }
+    return fentry_handle_net_dev_queue(skb, true);
 }
 
 // fentry requires 5.8+ which always supports raw tracepoints (4.17+),
@@ -712,7 +782,7 @@ int BPF_PROG(raw_tracepoint__net__net_dev_queue, struct sk_buff *skb) {
     if (!skb) {
         return 0;
     }
-    return fentry_handle_net_dev_queue(skb);
+    return fentry_handle_net_dev_queue(skb, false);
 }
 
 // tcp_enter_loss, tcp_enter_recovery, and tcp_send_probe0 are static kernel

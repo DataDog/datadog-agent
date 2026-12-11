@@ -49,7 +49,15 @@ const (
 	nvlinkStateless CollectorName = "nvlink_stateless"
 	nvlinkGPM       CollectorName = "nvlink_gpm"
 	sharing         CollectorName = "sharing"
+	stateChanges    CollectorName = "state_changes"
 )
+
+// IsCollectorName reports whether name is a per-device collector that
+// gpu.disabled_collectors can list.
+func IsCollectorName(name string) bool {
+	_, ok := factory[CollectorName(name)]
+	return ok
+}
 
 // subsystemBuilder is a function that creates a new subsystem Collector. device the device it should collect metrics from. It also receives
 // the tags associated with the device, the collector should use them when generating metrics.
@@ -72,16 +80,22 @@ var factory = map[CollectorName]subsystemBuilder{
 	deviceEvents:    newDeviceEventsCollector,
 	ebpf:            newEbpfCollector,
 	sharing:         newSharingCollector,
+	stateChanges:    newStateChangesCollector,
 }
 
 // CollectorDependencies holds the dependencies needed to create a set of collectors.
 type CollectorDependencies struct {
 	// DeviceEventsGatherer acts like a cache for the most recent device events
 	DeviceEventsGatherer *DeviceEventsGatherer
+	// StateChangesGatherer reads the watched values of the devices every second and keeps
+	// the events of their changes
+	StateChangesGatherer *StateChangesGatherer
 	// SystemProbeCache is a (optional) cache of the latest metrics obtained from system probe
 	SystemProbeCache *SystemProbeCache
 	// PRMCache is a cache of privileged PRM metrics obtained from system-probe
 	PRMCache *PRMCache
+	// MigGrEngineActive (optional) returns the GPM GRAPHICS_UTIL of a MIG device as read by system-probe
+	MigGrEngineActive func(uuid string) (float64, error)
 	// NodeUnschedulable is an (optional) cache of the node unschedulable state, refreshed by the check
 	NodeUnschedulable *nodeunschedulable.Cache
 	// Telemetry is the telemetry component to use for collecting metrics
@@ -155,14 +169,6 @@ func (b *CollectorBuilder) Build(devices []ddnvml.Device, deps *CollectorDepende
 
 	builders := b.builders
 
-	// Check that the disabled collectors are valid
-	for _, disabled := range deps.Config.DisabledCollectors {
-		if _, ok := builders[CollectorName(disabled)]; !ok {
-			log.Warnf("invalid disabled collector: %s", disabled)
-			continue
-		}
-	}
-
 	var collectors []Collector
 
 	// Step 1: Build NVML collectors for physical devices only,
@@ -232,7 +238,7 @@ func (b *CollectorBuilder) buildCollector(name CollectorName, builder subsystemB
 
 	c, err := builder(dev, deps)
 	if errors.Is(err, errUnsupportedDevice) {
-		log.Warnf("device %s does not support collector %s", deviceUUID, name)
+		log.Debugf("device %s does not support collector %s", deviceUUID, name)
 		deps.Telemetry.addCollectorCreation(name, "unsupported", dev)
 		b.clearFailure(deviceUUID, name)
 		return nil
@@ -286,8 +292,11 @@ func collectorDisabled(name CollectorName, config gpuconfig.Config) bool {
 	case nvlinkPLR:
 		return !config.Enabled || !config.PRMEndpointEnabled
 	case sharing:
-		// Only KAI Scheduler fractions assign containers a share of a GPU.
-		return !config.KAISchedulerEnabled
+		// KAI Scheduler fractions and shared-device replicas (time-slicing,
+		// MPS) are reported through the sharing collector. It walks only the
+		// containers holding a GPU share or replicas, so it costs nothing on
+		// nodes without shared GPUs and needs no gate of its own.
+		return false
 	default:
 		return false
 	}
@@ -315,8 +324,8 @@ func NewCollectorTelemetry(tm telemetry.Component) *CollectorTelemetry {
 	}
 }
 
-var collectorTelemetryTagNames = []string{
-	"collector",
+// DeviceTelemetryTagNames are the NVML device labels shared by GPU telemetry.
+var DeviceTelemetryTagNames = []string{
 	"gpu_device",
 	"gpu_virtualization_mode",
 	"gpu_architecture",
@@ -325,6 +334,8 @@ var collectorTelemetryTagNames = []string{
 	"gpu_nvlink_version",
 	"gpu_driver_version",
 }
+
+var collectorTelemetryTagNames = append([]string{"collector"}, DeviceTelemetryTagNames...)
 
 var (
 	cachedDriverVersion     string
@@ -339,9 +350,13 @@ func CollectorTelemetryTags(collector Collector) []string {
 }
 
 func collectorTelemetryTags(name CollectorName, device ddnvml.Device) []string {
+	return append([]string{string(name)}, DeviceTelemetryTags(device)...)
+}
+
+// DeviceTelemetryTags returns values in DeviceTelemetryTagNames order.
+func DeviceTelemetryTags(device ddnvml.Device) []string {
 	deviceInfo := device.GetDeviceInfo()
 	return []string{
-		string(name),
 		gpuutil.NormalizeGPUDeviceName(deviceInfo.Name),
 		gpuutil.VirtualizationModeToString(deviceInfo.VirtualizationMode),
 		gpuutil.ArchToString(deviceInfo.Architecture),
@@ -371,14 +386,18 @@ func driverVersionForTelemetry() string {
 	return cachedDriverVersion
 }
 
+// isMIGParent returns true for a GPU that hosts MIG devices.
+func isMIGParent(device ddnvml.Device) bool {
+	physicalDevice, ok := device.(*ddnvml.PhysicalDevice)
+	return ok && len(physicalDevice.MIGChildren) > 0
+}
+
 func slicingModeTag(device ddnvml.Device) string {
-	switch device := device.(type) {
-	case *ddnvml.MIGDevice:
+	if physicalDevice, ok := device.(*ddnvml.PhysicalDevice); ok && (physicalDevice.HasMIGFeatureEnabled || isMIGParent(device)) {
+		return "mig-parent"
+	}
+	if _, ok := device.(*ddnvml.MIGDevice); ok {
 		return "mig"
-	case *ddnvml.PhysicalDevice:
-		if len(device.MIGChildren) > 0 {
-			return "mig-parent"
-		}
 	}
 	return "none"
 }

@@ -20,3 +20,12 @@ go_binary(
     }),
     visibility = ["//visibility:public"],
 )
+
+filegroup(
+    name = "srcs",
+    srcs = glob(
+        ["*.go"],
+        exclude = ["*_test.go"],
+    ),
+    visibility = ["//pkg/dyninst/testprogs/progs:__pkg__"],
+)

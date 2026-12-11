@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import time
 from collections import Counter
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -22,9 +22,75 @@ from tasks.libs.package.metadata import read_deb_metadata, read_rpm_metadata
 from tasks.libs.package.size import CENTOS_OS, DEBIAN_OS, extract_package
 from tasks.static_quality_gates.experimental_gates import FileInfo, FileUtilities
 
-PRODUCTS = {'datadog-agent': 'agent'}
-ARCHITECTURES = {'amd64': {'deb': 'amd64', 'rpm': 'x86_64'}}
+
+@dataclass(frozen=True)
+class Build:
+    bazel_job: str
+    omnibus_jobs: tuple[str, ...]
+    formats: tuple[str, ...] = ('deb', 'rpm')
+
+
+@dataclass(frozen=True)
+class Product:
+    package: str
+    bazel_package: str
+    builds: dict[str, Build]
+
+    def bazel_targets(self, arch: str) -> list[str]:
+        return [f'{self.bazel_package}:{BAZEL_TARGETS[package_format]}' for package_format in self.builds[arch].formats]
+
+
+PRODUCTS = {
+    'agent': Product(
+        'datadog-agent',
+        '//packages/agent/linux',
+        builds={
+            'amd64': Build('bazel:package:linux-amd64', ('agent_deb-x64-a7', 'agent_rpm-x64-a7')),
+            'arm64': Build('bazel:package:linux-arm64', ('agent_deb-arm64-a7', 'agent_rpm-arm64-a7')),
+        },
+    ),
+    'fips': Product(
+        'datadog-fips-agent',
+        '//packages/agent/linux',
+        builds={
+            'amd64': Build('bazel:package:fips:linux-amd64', ('agent_deb-x64-a7-fips', 'agent_rpm-x64-a7-fips')),
+        },
+    ),
+    'iot': Product(
+        'datadog-iot-agent',
+        '//packages/iot',
+        builds={
+            'amd64': Build('bazel:package:iot:linux-amd64', ('iot_agent_deb-x64', 'iot_agent_rpm-x64')),
+            'arm64': Build('bazel:package:iot:linux-arm64', ('iot_agent_deb-arm64', 'iot_agent_rpm-arm64')),
+        },
+    ),
+    'heroku': Product(
+        'datadog-heroku-agent',
+        '//packages/heroku',
+        builds={
+            'amd64': Build('bazel:package:heroku:linux-amd64', ('agent_heroku_deb-x64-a7',), formats=('deb',)),
+        },
+    ),
+    'dogstatsd': Product(
+        'datadog-dogstatsd',
+        '//packages/dogstatsd',
+        builds={
+            'amd64': Build('bazel:package:dogstatsd:linux-amd64', ('dogstatsd_deb-x64', 'dogstatsd_rpm-x64')),
+            'arm64': Build('bazel:package:dogstatsd:linux-arm64', ('dogstatsd_deb-arm64',), formats=('deb',)),
+        },
+    ),
+    'ddot': Product(
+        'datadog-agent-ddot',
+        '//packages/ddot',
+        builds={
+            'amd64': Build('bazel:package:ddot:linux-amd64', ('ddot_deb-x64', 'ddot_rpm-x64')),
+            'arm64': Build('bazel:package:ddot:linux-arm64', ('ddot_deb-arm64', 'ddot_rpm-arm64')),
+        },
+    ),
+}
+ARCHITECTURES = {'amd64': {'deb': 'amd64', 'rpm': 'x86_64'}, 'arm64': {'deb': 'arm64', 'rpm': 'aarch64'}}
 FORMATS = {'deb': read_deb_metadata, 'rpm': read_rpm_metadata}
+BAZEL_TARGETS = {'deb': 'debian', 'rpm': 'rpm'}
 LOG_PREFIX = 'BAZEL_PARITY'
 # Derived from file sizes, which legitimately differ between builds: only require a value.
 PRESENCE_ONLY_FIELDS = {'installed-size'}
@@ -221,15 +287,16 @@ def metadata_differs(field: str, old_value: str, new_value: str) -> bool:
 
 def build_report(ctx, omnibus_dir: str, bazel_dir: str, readelf: str) -> dict:
     report: dict[str, Any] = {'packages': [], 'tasks': []}
-    for product in PRODUCTS:
-        for package_format, reader in FORMATS.items():
-            for arch in ARCHITECTURES:
-                scope = {'product': product, 'format': package_format, 'arch': arch}
+    for product in PRODUCTS.values():
+        for arch, build in product.builds.items():
+            for package_format in build.formats:
+                reader = FORMATS[package_format]
+                scope = {'product': product.package, 'format': package_format, 'arch': arch}
                 package = {**scope}
                 report['packages'].append(package)
                 try:
-                    old = find_packages(omnibus_dir, product, package_format, arch)
-                    new = find_packages(bazel_dir, product, package_format, arch)
+                    old = find_packages(omnibus_dir, product.package, package_format, arch)
+                    new = find_packages(bazel_dir, product.package, package_format, arch)
                     package.update(omnibus=str(old) if old else None, bazel=str(new) if new else None)
                     if old is None or new is None:
                         raise ValueError(f'Missing {"omnibus" if old is None else "Bazel"} package')
@@ -298,16 +365,20 @@ def format_difference(item: dict, difference: dict) -> str:
     return f'metadata {field} omnibus_only={json.dumps(omnibus_only)} bazel_only={json.dumps(bazel_only)}'
 
 
+def scope_attributes(scope: dict) -> str:
+    return f'product={scope["product"]} format={scope["format"]} arch={scope["arch"]}'
+
+
 def print_report(report: dict) -> None:
     for item in report['tasks']:
         scope = f'{item["product"]}/{item["format"]}/{item["arch"]}'
         for difference in item['differences']:
-            print(f'{LOG_PREFIX} {scope} {format_difference(item, difference)}')
+            print(f'{LOG_PREFIX} {scope} {format_difference(item, difference)} {scope_attributes(item)}')
     for package in report['packages']:
         scope = f'{package["product"]}/{package["format"]}/{package["arch"]}'
         if 'files' in package:
             counts = ' '.join(f'{result}={count}' for result, count in package['files'].items())
-            print(f'{LOG_PREFIX} {scope} counts {counts}')
+            print(f'{LOG_PREFIX} {scope} counts {counts} {scope_attributes(package)}')
     summary = report['summary']
     total = summary['done'] + summary['remaining']
     print(f'{LOG_PREFIX} summary {summary["done"]}/{total} tasks complete; {summary["remaining"]} remaining')

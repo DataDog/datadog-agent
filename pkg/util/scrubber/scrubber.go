@@ -26,7 +26,8 @@ import (
 
 // Replacer represents a replacement of sensitive information with a "clean" version.
 type Replacer struct {
-	// Regex must match the sensitive information
+	// Regex must match the sensitive information. The default replacers of all scrubbers share their Regex and
+	// YAMLKeyRegex, so never call Longest() on them.
 	Regex *regexp.Regexp
 	// YAMLKeyRegex matches the key of sensitive information in a dict/map. This is used when iterating over a
 	// map[string]interface{} to scrub data for all matching key before being serialized.
@@ -52,7 +53,19 @@ type Replacer struct {
 	// LastUpdated is the last version when the replacer was updated.
 	// This is used to track when a replacer was last updated to compare with the flare version on the rapid side to decide to apply the replacer or not.
 	LastUpdated *version.Version
+
+	// jsonKey is the key pattern of a replacer built by a matchYAMLKey* helper. Such a replacer also gets a
+	// replacer for the key written in JSON, see matchJSONKey.
+	jsonKey string
+	// jsonOnly marks a replacer that only matches a JSON key, skipped on text that holds none
+	jsonOnly bool
+	// hintSlot, when not 0, is the slot of the hint answer shared by a key replacer and its JSON form, which have
+	// the same hints: scrub looks for them once per text
+	hintSlot int
 }
+
+// maxHintSlots is the number of hint answer slots, a replacer with a higher hintSlot looks for its hints itself
+const maxHintSlots = 32
 
 func parseVersion(versionString string) *version.Version {
 	v, err := version.New(versionString, "")
@@ -269,7 +282,17 @@ func (c *Scrubber) scrubReader(file io.Reader, sizeHint int) ([]byte, error) {
 // If isSingleLineReplacer is true, replacers will skip matches that contain valid ENC[] patterns.
 // This should be true for single-line replacers and false for multiline replacers when preserving ENC.
 func (c *Scrubber) scrub(data []byte, replacers []Replacer, isSingleLineReplacer bool) []byte {
+	// What scrub learns about data, forgotten once a replacer has changed it: whether it may hold a JSON key, and
+	// whether it holds the hints of the replacers of each hint slot (0 not checked, 1 found, -1 not found)
+	jsonKeyChecked, mayHoldJSONKey := false, false
+	var hintAnswers [maxHintSlots]int8
+	changed := false
 	for _, repl := range replacers {
+		if changed {
+			jsonKeyChecked, changed = false, false
+			clear(hintAnswers[:]) // all hint answers back to "not checked"
+		}
+
 		if repl.Regex == nil {
 			// ignoring YAML only replacers
 			continue
@@ -279,15 +302,20 @@ func (c *Scrubber) scrub(data []byte, replacers []Replacer, isSingleLineReplacer
 			continue
 		}
 
-		containsHint := false
-		for _, hint := range repl.Hints {
-			if bytes.Contains(data, []byte(hint)) {
-				containsHint = true
-				break
+		// The replacers of JSON keys skip text without a JSON key: a cheap check shared by all of them saves most
+		// log lines their hint searches and regexes.
+		if repl.jsonOnly {
+			if !jsonKeyChecked {
+				jsonKeyChecked, mayHoldJSONKey = true, holdsJSONKey(data)
+			}
+			if !mayHoldJSONKey {
+				continue
 			}
 		}
-		if len(repl.Hints) == 0 || containsHint {
+
+		if containsHint(data, repl, &hintAnswers) {
 			data = repl.Regex.ReplaceAllFunc(data, func(match []byte) []byte {
+				changed = true
 				if isSingleLineReplacer && c.preserveENC && containsValidENC(match) {
 					return match
 				}
@@ -299,6 +327,32 @@ func (c *Scrubber) scrub(data []byte, replacers []Replacer, isSingleLineReplacer
 		}
 	}
 	return data
+}
+
+// containsHint tells if data holds one of the hints of repl, or if repl has none. The answer is kept in the hint
+// slot of repl, for the other replacer of the slot.
+func containsHint(data []byte, repl Replacer, hintAnswers *[maxHintSlots]int8) bool {
+	if len(repl.Hints) == 0 {
+		return true
+	}
+	shared := repl.hintSlot > 0 && repl.hintSlot < maxHintSlots
+	if shared && hintAnswers[repl.hintSlot] != 0 {
+		return hintAnswers[repl.hintSlot] > 0
+	}
+	found := false
+	for _, hint := range repl.Hints {
+		if bytes.Contains(data, []byte(hint)) {
+			found = true
+			break
+		}
+	}
+	if shared {
+		hintAnswers[repl.hintSlot] = -1
+		if found {
+			hintAnswers[repl.hintSlot] = 1
+		}
+	}
+	return found
 }
 
 // IsEnc returns true is the string match the 'ENC[...]' format

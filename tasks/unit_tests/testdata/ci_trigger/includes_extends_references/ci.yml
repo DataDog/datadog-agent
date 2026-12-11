@@ -1,0 +1,7 @@
+# `conf/**.yml` pulls in every file of conf/ and its subfolders; conf/top.yml is also listed by name.
+include:
+  - local: conf/**.yml
+  - conf/top.yml
+
+variables:
+  A: "1"

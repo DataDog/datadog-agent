@@ -11,6 +11,7 @@ string_flag(
     # These values match omnibus, minus fips.
     values = [
         "base",
+        "dogstatsd",
         "heroku",
         "iot",
         "recorder",
@@ -28,6 +29,11 @@ config_setting(
 )
 
 config_setting(
+    name = "dogstatsd_flavor",
+    flag_values = {"//packages/agent:flavor": "dogstatsd"},
+)
+
+config_setting(
     name = "iot_flavor",
     flag_values = {"//packages/agent:flavor": "iot"},
 )
@@ -38,6 +44,12 @@ config_setting(
         "@platforms//os:linux",
         "//bazel/platforms:fips",
     ],
+)
+
+config_setting(
+    name = "linux_iot",
+    constraint_values = ["@platforms//os:linux"],
+    flag_values = {"//packages/agent:flavor": "iot"},
 )
 
 selects.config_setting_group(

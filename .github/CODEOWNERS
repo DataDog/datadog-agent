@@ -20,8 +20,12 @@
 /.claude/rules/allium.md                        @DataDog/single-machine-performance
 /.claude/rules/bazel.md                         @DataDog/agent-build
 /.claude/rules/msi.md                           @DataDog/windows-products
+/.claude/rules/ndm-testing.md                   @DataDog/network-device-monitoring-core @DataDog/network-device-monitoring-integrations
+/.claude/rules/network-path-testing.md          @DataDog/network-path
 /.claude/rules/systemd.md                       @DataDog/agent-runtimes
+/.claude/rules/system-probe-testing.md          @DataDog/ebpf-platform @DataDog/cloud-network-monitoring
 /.cursor/rules/bazel-buildifier.mdc             @DataDog/agent-build
+/.cursor/rules/system_probe_testing.mdc         @DataDog/ebpf-platform @DataDog/cloud-network-monitoring
 /.agents/*                                      @DataDog/agent-devx
 /.agents/skills/*                               @DataDog/agent-devx
 /.agents/skills/allium/                         @DataDog/single-machine-performance
@@ -50,10 +54,12 @@
 /.agents/skills/review-pr-comments/             @DataDog/agent-devx
 /.agents/skills/run-e2e/                        @DataDog/agent-devx
 /.agents/skills/run-jira/                       @DataDog/agent-devx
+/.agents/skills/run-macos-e2e/                  @DataDog/windows-products
 /.agents/skills/run-windows-e2e/                @DataDog/windows-products
 /.agents/skills/update-3rd-party-libs           @DataDog/agent-build
 /.agents/skills/update-otel-deps/               @DataDog/opentelemetry-agent
 /.agents/skills/write-e2e/                      @DataDog/agent-devx
+/.agents/skills/write-test/                     @DataDog/agent-devx
 /.agents/skills/locate-config-setting/          @DataDog/fleet-automation
 # changing the config of mockery will regenerate the mocks, so owners will have to review anyway
 /.mockery.yaml                                  # do not notify anyone
@@ -70,7 +76,7 @@
 /CHANGELOG-DCA.rst                              @DataDog/container-integrations @DataDog/container-platform
 /CHANGELOG-INSTALLSCRIPT.rst                    @DataDog/agent-delivery
 /*.md                                           @DataDog/agent-devx
-/CHANGELOG-AIX.md                               @DataDog/agent-runtimes
+/CHANGELOG-SERVERLESS-INIT.md                   @DataDog/serverless-azure-and-gcp
 /AGENTS.md                                      @DataDog/agent-devx
 /CLAUDE.md                                      @DataDog/agent-devx
 /NOTICE                                         @DataDog/agent-delivery
@@ -89,6 +95,7 @@
 /Cargo.lock                                     @DataDog/agent-build @DataDog/agent-devx
 /datadog-agent.map                              @DataDog/agent-log-pipelines
 /flakes.yaml                                    @DataDog/agent-devx
+/test-groups.yaml                               @DataDog/agent-devx
 /k8s_versions.json                              @DataDog/container-integrations
 /modules.yml                                    @DataDog/agent-runtimes
 # if go.work changes then either .go-version or modules.yml changed too, so ASC might as well own it
@@ -118,15 +125,16 @@
 /.github/CODEOWNERS                                  # do not notify anyone
 /.github/*_TEMPLATE.md                               @DataDog/agent-devx
 /.github/chainguard/**                               @DataDog/agent-devx
+/.github/workflows/agenttelemetry-metric-reminder.yml @DataDog/fleet-remediation
 /.github/workflows/cws-btfhub-sync.yml               @DataDog/agent-security @DataDog/agent-devx
 /.github/workflows/gohai.yml                         @DataDog/fleet-automation @DataDog/agent-devx
 /.github/workflows/go-update-commenter.yml           @DataDog/agent-runtimes @DataDog/agent-devx
-/.github/workflows/update-dependencies.yml           @DataDog/agent-runtimes @DataDog/agent-devx
 /.github/workflows/upgrade-python-patch-version.yml  @DataDog/agent-integrations @DataDog/agent-devx
 /.github/workflows/buildimages-update.yml            @DataDog/agent-build @DataDog/agent-runtimes @DataDog/agent-devx
 /.github/workflows/collector-generate-and-update.yml @DataDog/opentelemetry-agent @DataDog/agent-devx
 /.github/workflows/update-kubernetes-versions.yml    @DataDog/container-integrations @DataDog/agent-devx
 /.github/workflows/update-changelog.yml              @DataDog/agent-delivery @DataDog/agent-devx
+/.github/workflows/update-generatedsettings.yml      @DataDog/agent-delivery @DataDog/fleet-automation @DataDog/agent-devx
 
 # Gitlab files
 # Files containing job contents are owned by teams in charge of the jobs + agent-devx or agent-delivery or agent-build
@@ -134,7 +142,7 @@
 
 /.gitlab/.ci-linters.yml                                                  @DataDog/agent-devx @DataDog/agent-build
 /.gitlab/.pre/*                                                           @DataDog/agent-devx
-/.gitlab/aix/*                                                            @DataDog/agent-build @DataDog/agent-runtimes
+/.gitlab/aix/aix.yml                                                      @DataDog/agent-devx @DataDog/agent-build @DataDog/agent-delivery
 /.gitlab/.post/*                                                        @DataDog/agent-devx
 /.gitlab/build/bazel/*                                                    @DataDog/agent-build @DataDog/agent-devx
 /.gitlab/build/package_build/*                                            @DataDog/agent-build @Datadog/agent-delivery
@@ -164,7 +172,6 @@
 /.gitlab/test/integration_test/otel.yml                                   @DataDog/agent-devx @DataDog/opentelemetry-agent
 /.gitlab/deploy/internal_image_deploy/internal_image_deploy.yml           @DataDog/agent-delivery
 /.gitlab/deploy/internal_kubernetes_deploy/internal_kubernetes_deploy.yml @DataDog/agent-delivery
-/.gitlab/build/package_deps_build/package_deps_build.yml                  @DataDog/agent-devx @DataDog/ebpf-platform
 /.gitlab/build/source_test/golang_deps_diff.yml                           @DataDog/agent-runtimes
 /.gitlab/build/source_test/*                                              @DataDog/agent-devx
 /.gitlab/build/source_test/linux.yml                                      @DataDog/agent-devx @Datadog/agent-build
@@ -243,6 +250,8 @@
 /.gitlab/deploy/network_device_build/                                     @DataDog/agent-delivery
 /.gitlab/test/benchmarks/benchmarks.yml                                   @DataDog/agent-apm
 /.gitlab/test/functional_test/regression_detector.yml                     @DataDog/single-machine-performance
+/.gitlab/test/functional_test/kjob.yml                                    @DataDog/single-machine-performance
+/.gitlab/childs/smp-kjob-child-pipeline.yml                               @DataDog/single-machine-performance
 /.gitlab/childs/smp-regression-child-pipeline.yml                         @DataDog/single-machine-performance
 
 /chocolatey/ @DataDog/windows-products
@@ -295,7 +304,7 @@
 /cmd/agent/dist/conf.d/agentprofiling.d/               @DataDog/agent-runtimes
 /cmd/agent/dist/conf.d/apm.yaml.default               @DataDog/agent-apm
 /cmd/agent/dist/conf.d/battery.d/                      @DataDog/windows-products
-/cmd/agent/dist/conf.d/cisco_sdwan.d/                  @DataDog/ndm-integrations
+/cmd/agent/dist/conf.d/cisco_sdwan.d/                  @DataDog/network-device-monitoring-integrations
 /cmd/agent/dist/conf.d/cloud_hostinfo.d/               @DataDog/agent-runtimes @DataDog/container-autoscaling
 /cmd/agent/dist/conf.d/container.d/                    @DataDog/container-integrations
 /cmd/agent/dist/conf.d/containerd.d/                   @DataDog/container-integrations
@@ -304,7 +313,7 @@
 /cmd/agent/dist/conf.d/cpu.d/                          @DataDog/agent-runtimes
 /cmd/agent/dist/conf.d/cri.d/                          @DataDog/container-integrations
 /cmd/agent/dist/conf.d/datadog_csi_driver.d/           @DataDog/container-platform
-/cmd/agent/dist/conf.d/discovery.d/                    @DataDog/agent-discovery
+/cmd/agent/dist/conf.d/discovery.d/                    @DataDog/agent-log-pipelines
 /cmd/agent/dist/conf.d/disk.d/                         @DataDog/agent-runtimes
 /cmd/agent/dist/conf.d/docker.d/                       @DataDog/container-integrations
 /cmd/agent/dist/conf.d/file_handle.d/                  @DataDog/agent-runtimes
@@ -319,9 +328,10 @@
 /cmd/agent/dist/conf.d/myapp.d/                        @DataDog/agent-log-pipelines
 /cmd/agent/dist/conf.d/mysql.d/                        @DataDog/database-monitoring
 /cmd/agent/dist/conf.d/amd_gpu.d/                      @DataDog/accelerator-telemetry
+/cmd/agent/dist/conf.d/tpu.d/                          @DataDog/accelerator-telemetry
 /cmd/agent/dist/conf.d/nccl.d/                         @DataDog/accelerator-telemetry
 /cmd/agent/dist/conf.d/network.d/                      @DataDog/agent-runtimes
-/cmd/agent/dist/conf.d/network_config_management.d/    @DataDog/ndm-integrations
+/cmd/agent/dist/conf.d/network_config_management.d/    @DataDog/network-device-monitoring-integrations
 /cmd/agent/dist/conf.d/network_path.d/                 @DataDog/network-path
 /cmd/agent/dist/conf.d/noisy_neighbor.d/               @DataDog/container-experiences
 /cmd/agent/dist/conf.d/ntp.d/                          @DataDog/agent-runtimes
@@ -343,7 +353,7 @@
 /cmd/agent/dist/conf.d/thermal.d/                      @DataDog/windows-products
 /cmd/agent/dist/conf.d/uptime.d/                       @DataDog/agent-runtimes
 /cmd/agent/dist/conf.d/vdi.d/                          @DataDog/windows-products
-/cmd/agent/dist/conf.d/versa.d/                        @DataDog/ndm-integrations
+/cmd/agent/dist/conf.d/versa.d/                        @DataDog/network-device-monitoring-integrations
 /cmd/agent/dist/conf.d/win32_event_log.d/              @DataDog/windows-products
 /cmd/agent/dist/conf.d/wincrashdetect.d/               @DataDog/windows-products
 /cmd/agent/dist/conf.d/windows_certificate.d/          @DataDog/windows-products
@@ -354,6 +364,7 @@
 /cmd/agent/dist/assets/cpu/                            @DataDog/agent-runtimes
 /cmd/agent/dist/assets/cri/                            @DataDog/container-integrations
 /cmd/agent/dist/assets/file_handle/                    @DataDog/agent-runtimes
+/cmd/agent/dist/assets/io/                             @DataDog/agent-runtimes
 /cmd/agent/dist/assets/load/                           @DataDog/agent-runtimes
 /cmd/agent/dist/assets/network_path/                   @DataDog/network-path
 /cmd/agent/dist/assets/ntp/                            @DataDog/agent-runtimes
@@ -399,6 +410,7 @@
 /cmd/system-probe/modules/dynamic_instrumentation*  @DataDog/debugger-go
 /cmd/system-probe/modules/noisy_neighbor*           @DataDog/container-experiences
 /cmd/system-probe/modules/gpu*                      @DataDog/accelerator-telemetry
+/cmd/system-probe/modules/privileged_logs*          @DataDog/agent-log-pipelines
 /cmd/system-probe/windows/                          @DataDog/windows-products
 /cmd/system-probe/windows_resources/                @DataDog/windows-products
 /cmd/system-probe/main_windows*.go                  @DataDog/windows-products
@@ -451,6 +463,7 @@
 /doc/guidelines/components.md                                @DataDog/agent-runtimes
 /doc/reference/components/                                   @DataDog/agent-runtimes
 /doc/how-to/run-jmxfetch.md                                  @DataDog/agent-runtimes
+/doc/how-to/actions/                                        @DataDog/action-platform
 /docs/public/hostname/                                       @DataDog/agent-runtimes
 /doc/architecture/dogstatsd/                                 @DataDog/agent-metric-pipelines
 /doc/how-to/test/e2e/benchmarkeks/                           @DataDog/container-integrations
@@ -466,7 +479,6 @@
 /omnibus/package-scripts/agent-rpm/                      @DataDog/agent-build @DataDog/fleet
 /omnibus/package-scripts/agent-deb/                      @DataDog/agent-build @DataDog/fleet
 /omnibus/package-scripts/agent-dmg/                      @DataDog/agent-build @DataDog/windows-products
-/omnibus/python-scripts/                                 @DataDog/agent-integrations @DataDog/windows-products
 /deps/openscap/                                          @DataDog/agent-build @DataDog/agent-cspm @DataDog/agent-security
 /omnibus/config/software/datadog-agent-integrations-*.rb @DataDog/agent-integrations
 /deps/agent_integrations/                                @DataDog/agent-build @DataDog/agent-integrations
@@ -477,6 +489,7 @@
 /packages/macos                                          @DataDog/agent-build @DataDog/windows-products
 /packages/windows                                        @DataDog/agent-build @DataDog/windows-products
 /packages/installer                                      @DataDog/agent-build @DataDog/fleet
+/packages/agent/python-scripts/                          @DataDog/agent-integrations @DataDog/windows-products
 
 # AIX
 /packaging/aix/ @DataDog/agent-build
@@ -499,7 +512,7 @@
 /comp/logs-library @DataDog/agent-log-pipelines
 /comp/metadata @DataDog/fleet-automation
 /comp/ndmtmp @DataDog/network-device-monitoring-core
-/comp/netflow @DataDog/ndm-integrations
+/comp/netflow @DataDog/network-device-monitoring-integrations
 /comp/networkpath @DataDog/network-path
 /comp/otelcol @DataDog/opentelemetry-agent
 /comp/process @DataDog/container-experiences
@@ -516,7 +529,6 @@
 /comp/core/agenttelemetry @DataDog/fleet-remediation
 /comp/core/autodiscovery @DataDog/container-platform
 /comp/core/config @DataDog/fleet-automation
-/comp/core/configfilesdiscovery @DataDog/agent-discovery
 /comp/core/configstream @DataDog/fleet-automation
 /comp/core/configstreamconsumer @DataDog/fleet-automation
 /comp/core/configsync @DataDog/fleet-automation
@@ -568,14 +580,14 @@
 /comp/metriclookback @DataDog/q-branch
 /comp/ndmconnectivitycheck @DataDog/network-device-monitoring-core
 /comp/ndmdiscovery @DataDog/network-device-monitoring-core
-/comp/networkconfigmanagement @DataDog/ndm-integrations
+/comp/networkconfigmanagement @DataDog/network-device-monitoring-integrations
 /comp/networkpcap/uploader @DataDog/cloud-network-monitoring
 /comp/notableevents @DataDog/windows-products
 /comp/offlinereporter @DataDog/agent-metric-pipelines
 /comp/privateactionrunner @DataDog/action-platform
 /comp/privateactionrunner/phonehome @DataDog/action-platform
 /comp/publishermetadatacache @DataDog/windows-products
-/comp/rdnsquerier @DataDog/ndm-integrations @DataDog/network-path
+/comp/rdnsquerier @DataDog/network-device-monitoring-integrations @DataDog/network-path
 /comp/serializer/logscompression @DataDog/agent-log-pipelines
 /comp/serializer/metricscompression @DataDog/agent-metric-pipelines
 /comp/snmpscan @DataDog/network-device-monitoring-core
@@ -590,10 +602,9 @@
 # Per-team ownership of individual event platform pipeline descriptor files.
 # Each file holds the passthroughPipelineDesc entries for one owning team so
 # that teams can merge pipeline config changes without Logs team review.
-/comp/forwarder/eventplatform/impl/pipelines_agentdiscovery.go    @DataDog/agent-discovery
 /comp/forwarder/eventplatform/impl/pipelines_dbm.go               @DataDog/database-monitoring
 /comp/forwarder/eventplatform/impl/pipelines_ndm_core.go          @DataDog/network-device-monitoring-core
-/comp/forwarder/eventplatform/impl/pipelines_ndm_integrations.go  @DataDog/ndm-integrations
+/comp/forwarder/eventplatform/impl/pipelines_ndm_integrations.go  @DataDog/network-device-monitoring-integrations
 /comp/forwarder/eventplatform/impl/pipelines_networkpath.go       @DataDog/network-path
 /comp/forwarder/eventplatform/impl/pipelines_container.go         @DataDog/container-integrations
 /comp/forwarder/eventplatform/impl/pipelines_sbom.go              @DataDog/agent-security
@@ -652,9 +663,24 @@
 /pkg/cli/subcommands/workloadfilter                                   @DataDog/container-platform
 /pkg/cli/subcommands/autoscalerlist                                   @DataDog/container-autoscaling @DataDog/container-integrations
 /pkg/cli/subcommands/processchecks                                    @DataDog/container-experiences
-/pkg/discovery/                                                       @DataDog/agent-discovery
+/pkg/discovery/                                                       @DataDog/ebpf-platform
+/pkg/discovery/core/                                                  @DataDog/agent-discovery
+/pkg/discovery/language/                                              @DataDog/agent-discovery
+/pkg/discovery/model/                                                 @DataDog/agent-discovery
+/pkg/discovery/usm/                                                   @DataDog/agent-discovery
+/pkg/discovery/module/rust/src/params.rs                              @DataDog/agent-discovery
+/pkg/discovery/module/rust/src/ust.rs                                 @DataDog/agent-discovery
+/pkg/discovery/tracermetadata/                                        @DataDog/debugger-go
+/pkg/discovery/module/rust/src/comm.rs                                @DataDog/agent-discovery
+/pkg/discovery/module/rust/src/procfs/fd.rs                           @DataDog/agent-discovery
+/pkg/discovery/module/rust/src/services.rs                            @DataDog/agent-discovery
+/pkg/discovery/module/rust/src/service_name*                          @DataDog/agent-discovery
+/pkg/discovery/module/rust/src/language.rs                            @DataDog/agent-discovery
+/pkg/discovery/module/rust/src/apm.rs                                 @DataDog/agent-discovery
+/pkg/discovery/module/rust/src/procfs/maps.rs                         @DataDog/agent-discovery
+/pkg/discovery/module/rust/src/tracer_metadata.rs                     @DataDog/agent-discovery
 /pkg/errors/                                                          @DataDog/agent-runtimes
-/pkg/privileged-logs/                                                 @DataDog/agent-discovery @DataDog/agent-log-pipelines
+/pkg/privileged-logs/                                                 @DataDog/agent-log-pipelines
 /pkg/fips                                                             @DataDog/agent-runtimes
 /pkg/gohai                                                            @DataDog/fleet-automation
 /pkg/gpu/                                                             @DataDog/accelerator-telemetry
@@ -691,11 +717,12 @@
 /comp/core/autodiscovery/listeners/                                   @DataDog/container-platform
 /comp/core/autodiscovery/listeners/cloudfoundry*.go                   @DataDog/agent-integrations
 /comp/core/autodiscovery/listeners/snmp*.go                           @DataDog/network-device-monitoring-core
+/comp/core/autodiscovery/listeners/dbm_*.go                           @DataDog/database-monitoring
 /comp/core/autodiscovery/providers/                                   @DataDog/container-platform
 /comp/core/autodiscovery/providers/file*.go                           @DataDog/agent-log-pipelines
 /comp/core/autodiscovery/providers/config_reader*.go                  @DataDog/container-platform @DataDog/agent-log-pipelines
 /comp/core/autodiscovery/providers/cloudfoundry*.go                   @DataDog/agent-integrations
-/comp/core/autodiscovery/providers/process_log*.go                    @DataDog/agent-discovery @DataDog/agent-log-pipelines
+/comp/core/autodiscovery/providers/process_log*.go                    @DataDog/agent-log-pipelines
 /comp/core/autodiscovery/providers/datastreams                        @DataDog/data-streams-monitoring
 /comp/core/autodiscovery/providers/datasecurity                       @DataDog/sensitive-data-scanner
 /comp/core/autodiscovery/providers/networkpath                        @DataDog/network-path @DataDog/container-platform
@@ -725,11 +752,13 @@
 /pkg/collector/corechecks/cluster/orchestrator/collectors/ecs/        @DataDog/ecs-experiences
 /pkg/collector/corechecks/cluster/orchestrator/processors/ecs/        @DataDog/ecs-experiences
 /pkg/collector/corechecks/cluster/orchestrator/transformers/ecs/      @DataDog/ecs-experiences
+/pkg/collector/corechecks/cluster/schedulerevents/                    @DataDog/accelerator-telemetry
+/Dockerfiles/cluster-agent/conf.d/job_scheduler_events.d/             @DataDog/accelerator-telemetry
 /pkg/collector/corechecks/containers/                                 @DataDog/container-integrations
 /pkg/collector/corechecks/containers/csi_driver/                      @DataDog/container-platform
 /pkg/collector/corechecks/containerimage/                             @DataDog/container-integrations
 /pkg/collector/corechecks/containerlifecycle/                         @DataDog/container-integrations
-/pkg/collector/corechecks/discovery/                                  @DataDog/agent-discovery
+/pkg/collector/corechecks/discovery/                                  @DataDog/agent-log-pipelines
 /pkg/collector/corechecks/ebpf/                                       @DataDog/container-integrations
 /pkg/collector/corechecks/ebpf/ebpf*                                  @DataDog/ebpf-platform
 /pkg/collector/corechecks/ebpf/noisyneighbor/                         @DataDog/container-experiences
@@ -741,8 +770,8 @@
 /pkg/collector/corechecks/embed/apm/                                  @DataDog/agent-apm
 /pkg/collector/corechecks/embed/process/                              @DataDog/container-experiences
 /pkg/collector/corechecks/gpu/                                        @DataDog/accelerator-telemetry
-/pkg/collector/corechecks/networkconfigmanagement/                    @DataDog/ndm-integrations
-/pkg/collector/corechecks/network-devices/                            @DataDog/ndm-integrations
+/pkg/collector/corechecks/networkconfigmanagement/                    @DataDog/network-device-monitoring-integrations
+/pkg/collector/corechecks/network-devices/                            @DataDog/network-device-monitoring-integrations
 /pkg/collector/corechecks/orchestrator/                               @DataDog/kubernetes-experiences
 /pkg/collector/corechecks/orchestrator/ecs/                           @DataDog/ecs-experiences
 /pkg/collector/corechecks/net/                                        @DataDog/agent-runtimes
@@ -814,7 +843,10 @@
 /pkg/flare/certificates*.go                                           @DataDog/agent-runtimes
 /pkg/fleet/                                                           @DataDog/fleet
 /pkg/fleet/**/*_windows*.go                                           @DataDog/fleet @DataDog/windows-products
+/pkg/fleet/installer/msi/                                             @DataDog/fleet @DataDog/windows-products
+/pkg/fleet/**/windows/                                                @DataDog/fleet @DataDog/windows-products
 /pkg/fleet/installer/setup/djm/                                       @DataDog/fleet @DataDog/data-observability
+/pkg/fleet/installer/setup/gpu/                                       @DataDog/accelerator-telemetry @DataDog/fleet
 /pkg/inventory/                                                       @DataDog/windows-products
 /pkg/inventory/software/                                              @DataDog/windows-products
 /pkg/inventory/systeminfo/                                            @DataDog/windows-products
@@ -829,12 +861,13 @@
 /pkg/rshell/                                                         @DataDog/dd-agent-mcp @DataDog/fleet-remediation
 /.github/workflows/rshell-analysis.yml                               @DataDog/dd-agent-mcp @DataDog/fleet-remediation
 /.gitlab/test/rshell.yml                                             @DataDog/fleet-remediation
-/pkg/privateactionrunner/bundles/remoteaction/networkconfigmanagement @DataDog/action-platform @DataDog/ndm-integrations
+/pkg/privateactionrunner/bundles/remoteaction/networkconfigmanagement @DataDog/action-platform @DataDog/network-device-monitoring-integrations
 /pkg/privateactionrunner/bundles/remoteaction/networkdevices          @DataDog/action-platform @DataDog/network-device-monitoring-core
 /pkg/privateactionrunner/bundles/remoteaction/networks                @DataDog/action-platform @Datadog/network-path
 /pkg/privateactionrunner/bundles/remoteaction/pcap                    @DataDog/action-platform @DataDog/cloud-network-monitoring
 /pkg/proto/                                                           @DataDog/agent-runtimes
 /pkg/proto/datadog/dogstatsdhttp                                      @DataDog/agent-metric-pipelines
+/pkg/proto/datadog/genresources                                      @DataDog/accelerator-telemetry
 /pkg/proto/datadog/kubemetadata                                       @DataDog/container-platform
 /pkg/proto/datadog/languagedetection                                  @DataDog/container-experiences
 /pkg/proto/datadog/privateactionrunner                                @DataDog/action-platform
@@ -881,13 +914,16 @@
 /pkg/util/ktime                                                       @DataDog/agent-security
 /pkg/util/kubelet/                                                    @DataDog/container-integrations @DataDog/container-platform @DataDog/kubernetes-experiences
 /pkg/util/kubernetes/                                                 @DataDog/container-integrations @DataDog/container-platform @DataDog/kubernetes-experiences
+/pkg/util/kubernetes/autoscalers/                                     @DataDog/container-integrations @Datadog/container-autoscaling @DataDog/kubernetes-experiences
 /pkg/util/kubernetes/nodename/                                        @DataDog/opentelemetry-agent
+/pkg/util/pci/                                                         @DataDog/accelerator-telemetry
 /pkg/util/podman/                                                     @DataDog/container-integrations
-/pkg/util/port/                                                       @DataDog/agent-runtimes
+/pkg/util/port/                                                       @DataDog/cloud-network-monitoring
 /pkg/util/port/portlist/*windows*.go                                  @DataDog/windows-products
 /pkg/util/prometheus                                                  @DataDog/container-integrations
 /pkg/util/quantile/                                                   @DataDog/opentelemetry-agent
 /pkg/util/tags/                                                       @DataDog/container-platform
+/pkg/util/telemetry/                                                  @DataDog/fleet-remediation
 /pkg/util/tmplvar/                                                    @DataDog/container-platform
 /pkg/util/trivy/                                                      @DataDog/agent-security @DataDog/container-integrations
 /pkg/util/uuid/                                                       @DataDog/agent-runtimes
@@ -962,7 +998,7 @@
 /pkg/network/tracer/*_windows*.go                                     @DataDog/windows-products
 /pkg/network/usm/                                                     @DataDog/ebpf-platform
 /pkg/network/usm/tests/*_windows*.go                                  @DataDog/windows-products @DataDog/ebpf-platform
-/pkg/networkconfigmanagement/                                         @DataDog/ndm-integrations
+/pkg/networkconfigmanagement/                                         @DataDog/network-device-monitoring-integrations
 /pkg/ebpf/                                                            @DataDog/ebpf-platform
 /pkg/ebpf/map_cleaner*.go                                             @DataDog/ebpf-platform
 /pkg/compliance/                                                      @DataDog/agent-cspm @DataDog/agent-security
@@ -991,6 +1027,7 @@
 /comp/core/workloadmeta/collectors/internal/process                   @DataDog/container-experiences
 /comp/core/workloadmeta/collectors/internal/remote/sbomcollector      @DataDog/agent-security
 /comp/core/workloadmeta/collectors/sbomutil                           @DataDog/agent-security
+/comp/core/workloadmeta/collectors/util/kube_object_entity*.go        @DataDog/container-platform @DataDog/container-integrations
 /comp/core/tagger/collectors                                          @DataDog/container-platform @DataDog/container-integrations
 /comp/core/tagger/types/entity_id.go                                  @DataDog/container-platform @DataDog/agent-data-plane
 /pkg/sbom/                                                            @DataDog/agent-security @DataDog/container-integrations
@@ -1008,9 +1045,12 @@
 /runbooks/ @DataDog/agent-build
 
 /tasks/                                                         @DataDog/agent-devx
+/tasks/oracle.py                                                @DataDog/database-monitoring
 /tasks/macos.py                                                 @DataDog/windows-products
 /tasks/msi.py                                                   @DataDog/windows-products
 /tasks/agent.py                                                 @DataDog/agent-runtimes
+/tasks/checks.py                                               @DataDog/agent-runtimes
+/tasks/core_checks.py                                           @DataDog/agent-runtimes
 /tasks/bazel.py                                                 @DataDog/agent-build
 /tasks/bazel_parity.py                                          @DataDog/agent-build
 /tasks/libs/package/metadata.py                                 @DataDog/agent-build
@@ -1027,6 +1067,9 @@
 /tasks/go_deps.py                                               @DataDog/agent-runtimes
 /tasks/gotest.py                                                @DataDog/agent-devx @DataDog/agent-build
 /tasks/dogstatsd.py                                             @DataDog/agent-metric-pipelines
+/tasks/serverless_init.py                                       @DataDog/serverless-azure-and-gcp
+/tasks/libs/serverless_init/                                    @DataDog/serverless-azure-and-gcp
+/tasks/unit_tests/serverless_init_tests.py                      @DataDog/serverless-azure-and-gcp
 /tasks/update_go.py                                             @DataDog/agent-runtimes
 /tasks/python_version.py                                        @DataDog/agent-integrations
 /tasks/unit_tests/update_go_tests.py                            @DataDog/agent-runtimes
@@ -1126,13 +1169,14 @@
 /test/e2e-framework/components/datadog/agent/ecsFargate.go      @DataDog/ecs-experiences
 /test/e2e-framework/components/datadog/ecsagentparams/          @DataDog/ecs-experiences
 /test/e2e-framework/components/datadog/otel-standalone/         @DataDog/opentelemetry-agent
+/test/e2e-framework/components/kubernetes/mokka/                @DataDog/accelerator-telemetry @DataDog/agent-devx
 /test/e2e-framework/components/windows/                         @DataDog/windows-products
 /test/fakeintake/                                               @DataDog/agent-devx
 /test/fakeintake/version/VERSION                                # do not notify anyone
 /test/fakeintake/aggregator/ndmAggregator.go                    @DataDog/network-device-monitoring-core
 /test/fakeintake/aggregator/ndmAggregator_test.go               @DataDog/network-device-monitoring-core
-/test/fakeintake/aggregator/ndmflowAggregator.go                @DataDog/ndm-integrations
-/test/fakeintake/aggregator/ndmflowAggregator_test.go           @DataDog/ndm-integrations
+/test/fakeintake/aggregator/ndmflowAggregator.go                @DataDog/network-device-monitoring-integrations
+/test/fakeintake/aggregator/ndmflowAggregator_test.go           @DataDog/network-device-monitoring-integrations
 /test/fakeintake/aggregator/agenthealthAggregator.go            @DataDog/fleet-remediation
 /test/fakeintake/aggregator/agenthealthAggregator_test.go       @DataDog/fleet-remediation
 /test/fakeintake/client/fixtures/api_v2_agenthealth_response    @DataDog/fleet-remediation
@@ -1173,8 +1217,8 @@
 /test/new-e2e/tests/ha-agent                                    @DataDog/network-device-monitoring-core
 /test/new-e2e/tests/language-detection                          @DataDog/container-experiences
 /test/new-e2e/tests/ndm                                         @DataDog/network-device-monitoring-core
-/test/new-e2e/tests/ndm/netflow                                 @DataDog/ndm-integrations
-/test/new-e2e/tests/netpath                                     @DataDog/windows-products @DataDog/network-path
+/test/new-e2e/tests/ndm/netflow                                 @DataDog/network-device-monitoring-integrations
+/test/new-e2e/tests/netpath                                     @DataDog/network-path @DataDog/windows-products
 /test/new-e2e/tests/npm                                         @DataDog/cloud-network-monitoring
 /test/new-e2e/tests/npm/ec2_1host_wkit_test.go                  @DataDog/cloud-network-monitoring @DataDog/windows-products
 /test/new-e2e/tests/npm/ecs_1host_test.go                       @DataDog/ecs-experiences
@@ -1199,6 +1243,7 @@
 /test/new-e2e/tests/fleet                                       @DataDog/fleet
 /test/new-e2e/tests/installer                                   @DataDog/fleet
 /test/new-e2e/tests/installer/script                            @DataDog/fleet @DataDog/data-observability
+/test/new-e2e/tests/installer/script/databricks_gpu_test.go     @DataDog/accelerator-telemetry @DataDog/fleet
 /test/new-e2e/tests/sbom                                        @DataDog/agent-security
 # windows-products primary owner for windows tests so we get failure notifications
 /test/new-e2e/tests/installer/windows                           @DataDog/windows-products @DataDog/fleet
@@ -1218,8 +1263,13 @@
 /test/regression/container/quality_gates/quality_gate_private_action_runner* @DataDog/single-machine-performance @DataDog/action-platform
 /test/regression/container/selection.yaml                         @DataDog/single-machine-performance
 /test/regression/container/logs/                                  @DataDog/agent-log-pipelines
+/test/regression/container/metrics/                               @DataDog/agent-metric-pipelines
+/test/regression/container/agent-metric-pipelines/                @DataDog/agent-metric-pipelines
+/test/regression/container/anomalydetection/                      @DataDog/agent-anomaly-detection
+/test/regression/container/openmetrics/                         @DataDog/single-machine-performance @DataDog/agent-integrations
 
 /tools/                                                              @DataDog/agent-devx
+/tools/privateactionrunner/                                          @DataDog/action-platform
 /tools/host-profiler/                                                @DataDog/profiling-full-host
 /tools/bazel*                                                        @DataDog/agent-build
 /tools/ci                                                            @DataDog/agent-devx
@@ -1255,7 +1305,9 @@
 # Temporary during Bazel migration
 # This needs to go after all other rules that may include BUILD.bazel files, it otherwise gets overridden
 /**/*.bzl       @DataDog/agent-build
+/cmd/agent/dist/core_checks.bzl  @DataDog/agent-runtimes
 /tasks/agent_payload_version.bzl # do not notify anyone
+/bazel/go_tags/closure_tags.bzl  # do not notify anyone
 
 # Packaging rules (which files go into which package) for the main agent binary, owned by agent-build.
 # Must stay last for the same reason as the /**/*.bzl rule above.

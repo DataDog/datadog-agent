@@ -39,6 +39,15 @@ namespace Datadog.CustomActions.Native
                 throw new Exception($"Unexpected Start value for service {_service.ServiceName}");
             }
         }
+
+        public string StartName
+        {
+            get
+            {
+                using var key = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{_service.ServiceName}", RegistryKeyPermissionCheck.ReadSubTree, RegistryRights.ReadKey);
+                return key?.GetValue("ObjectName")?.ToString();
+            }
+        }
         public void Refresh() => _service.Refresh();
     }
 }

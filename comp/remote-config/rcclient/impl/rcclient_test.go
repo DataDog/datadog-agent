@@ -160,7 +160,6 @@ func TestAgentConfigCallback(t *testing.T) {
 	rc.client, _ = client.NewUnverifiedGRPCClient(
 		ipcAddress,
 		pkgconfighelper.GetIPCPort(pkgconfigsetup.Datadog()),
-		ipcComp.GetAuthToken(),
 		ipcComp.GetTLSClientConfig(),
 		client.WithAgent("test-agent", "9.99.9"),
 		client.WithProducts(state.ProductAgentConfig),
@@ -267,7 +266,6 @@ func TestAgentMRFConfigCallback(t *testing.T) {
 	rc.client, _ = client.NewUnverifiedGRPCClient(
 		ipcAddress,
 		pkgconfighelper.GetIPCPort(pkgconfigsetup.Datadog()),
-		ipcComp.GetAuthToken(),
 		ipcComp.GetTLSClientConfig(),
 		client.WithAgent("test-agent", "9.99.9"),
 		client.WithProducts(state.ProductAgentConfig),

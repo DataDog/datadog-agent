@@ -44,11 +44,29 @@ properties:
         - os
         items:
           type: string
+        visibility: public
+        description: |-
+          Analyzers of the host scan, and of the container scans of an Agent
+          deployed as a sidecar. os reads the packages of the OS package manager.
+          languages also reads application packages, such as Java archives, Go and
+          Rust binaries, installed Python, Node.js, Ruby and PHP packages, and
+          lockfiles. A host install of the Agent scans as the dd-agent user, so the
+          scan reads the files that user can read.
+        tags:
+        - platform_only:linux
       scan_timeout:
         node_type: setting
         type: integer
         default: 600
         comment: Integer seconds
+        visibility: public
+        description: |-
+          Time limit of a host scan, and of a container scan of an Agent deployed
+          as a sidecar, in seconds. When a scan with the languages analyzer runs
+          out of it, the Agent spends up to two more minutes scanning the OS
+          packages alone and reports them.
+        tags:
+        - platform_only:linux
   container_image:
     node_type: section
     type: object
@@ -83,6 +101,13 @@ properties:
         - os
         items:
           type: string
+        visibility: public
+        description: |-
+          Analyzers of the container image scan. os reads the packages of the OS
+          package manager. languages also reads application packages, such as Java
+          archives, Go and Rust binaries, installed Python, Node.js, Ruby and PHP
+          packages, and lockfiles. An Agent deployed as a sidecar reads
+          sbom.host.analyzers instead.
       check_disk_usage:
         node_type: setting
         type: boolean
@@ -127,10 +152,18 @@ properties:
         type: integer
         default: 600
         comment: Integer seconds
+        visibility: public
+        description: |-
+          Time limit of a container image scan, in seconds. When a scan with the
+          languages analyzer runs out of it, the Agent spends up to two more
+          minutes scanning the OS packages alone and reports them. An Agent
+          deployed as a sidecar reads sbom.host.scan_timeout instead.
       use_mount:
         node_type: setting
         type: boolean
         default: false
+        deprecated: true
+        comment: deprecated and ignored, sbom.container_image.overlayfs_direct_scan replaces it
       use_spread_refresher:
         node_type: setting
         type: boolean

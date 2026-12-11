@@ -15,12 +15,20 @@ static __always_inline bool is_protocol_classification_supported() {
     return val > 0;
 }
 
-static __always_inline protocol_stack_t* __get_protocol_stack_if_exists(conn_tuple_t* tuple) {
+__maybe_unused static __always_inline protocol_stack_wrapper_t* __get_protocol_stack_wrapper_if_exists(conn_tuple_t* tuple) {
     protocol_stack_wrapper_t *wrapper = bpf_map_lookup_elem(&connection_protocol, tuple);
     if (!wrapper) {
         return NULL;
     }
     wrapper->updated = bpf_ktime_get_ns();
+    return wrapper;
+}
+
+static __always_inline protocol_stack_t* __get_protocol_stack_if_exists(conn_tuple_t* tuple) {
+    protocol_stack_wrapper_t *wrapper = __get_protocol_stack_wrapper_if_exists(tuple);
+    if (!wrapper) {
+        return NULL;
+    }
     return &wrapper->stack;
 }
 
@@ -32,9 +40,9 @@ static __always_inline protocol_stack_t* get_protocol_stack_if_exists(conn_tuple
     return __get_protocol_stack_if_exists(&normalized_tup);
 }
 
-// Like get_or_create_protocol_stack, for a tuple that is already normalized.
-static __always_inline protocol_stack_t* __get_or_create_protocol_stack(conn_tuple_t *normalized_tup) {
-    protocol_stack_t *wrapper = __get_protocol_stack_if_exists(normalized_tup);
+// Returns the connection_protocol entry for a tuple that is already normalized, creating it if needed.
+__maybe_unused static __always_inline protocol_stack_wrapper_t* __get_or_create_protocol_stack_wrapper(conn_tuple_t *normalized_tup) {
+    protocol_stack_wrapper_t *wrapper = __get_protocol_stack_wrapper_if_exists(normalized_tup);
     if (wrapper) {
         return wrapper;
     }
@@ -57,7 +65,16 @@ static __always_inline protocol_stack_t* __get_or_create_protocol_stack(conn_tup
     // above scenario.
     // However the EBUSY error does not carry any signal for us since this is caused by a kernel bug.
     bpf_map_update_with_telemetry(connection_protocol, normalized_tup, &empty_wrapper, BPF_NOEXIST, -EEXIST, -EBUSY);
-    return __get_protocol_stack_if_exists(normalized_tup);
+    return __get_protocol_stack_wrapper_if_exists(normalized_tup);
+}
+
+// Like get_or_create_protocol_stack, for a tuple that is already normalized.
+static __always_inline protocol_stack_t* __get_or_create_protocol_stack(conn_tuple_t *normalized_tup) {
+    protocol_stack_wrapper_t *wrapper = __get_or_create_protocol_stack_wrapper(normalized_tup);
+    if (!wrapper) {
+        return NULL;
+    }
+    return &wrapper->stack;
 }
 
 // Returns the protocol_stack_t associated with the given connection tuple.

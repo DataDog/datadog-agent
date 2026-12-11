@@ -24,6 +24,10 @@ import (
 // An array of identifiers, `[O_RDONLY, O_WRONLY]`, is replaced by the array of
 // the trees they refer to, which must all be literals.
 //
+// A name and its iterator variables are never replaced: `process` and `A` in
+// `process.ancestors[A]`, even with a constant `A`. Its other subscripts are
+// resolved: `O_CREAT` in `process.argv[O_CREAT + 1]`.
+//
 // Once the identifiers are resolved, the names left refer to fields, see
 // ResolveFields.
 func ResolveIdents(lookup func(name string) (ast.Node, bool)) Pass {
@@ -56,9 +60,15 @@ func (e *identEditor) edit(node ast.Node) ast.Node {
 			return copyAt(tree, n.Pos)
 		}
 		return node
-	case *ast.Selector, *ast.Index, *ast.Interpolation:
-		// the name of a macro or of a constant is a lone identifier, a dotted
-		// or subscripted name is a field, and so is a name in a `%{}`
+	case *ast.Selector, *ast.Index:
+		// the name of a macro or of a constant is a lone identifier
+		e.editSubscripts(node)
+		return node
+	case *ast.Interpolation:
+		// a name in a `%{}` is a field, even a lone identifier
+		for _, part := range n.Parts {
+			e.editSubscripts(part)
+		}
 		return node
 	case *ast.IdentArray:
 		array, err := e.resolveIdentArray(n)
@@ -73,18 +83,32 @@ func (e *identEditor) edit(node ast.Node) ast.Node {
 	return node
 }
 
+// editSubscripts resolves the subscripts of a name that aren't iterator
+// variables.
+func (e *identEditor) editSubscripts(node ast.Node) {
+	switch n := node.(type) {
+	case *ast.Selector:
+		e.editSubscripts(n.Base)
+	case *ast.Index:
+		e.editSubscripts(n.Base)
+		if _, ok := n.Subscript.(*ast.Ident); !ok {
+			n.Subscript = e.edit(n.Subscript)
+		}
+	}
+}
+
 // resolveIdentArray returns the array of the trees the identifiers of an array
 // of identifiers refer to.
 func (e *identEditor) resolveIdentArray(node *ast.IdentArray) (ast.Node, error) {
-	members := make([]*ast.Literal, 0, len(node.Names))
-	for _, name := range node.Names {
-		tree, ok := e.lookup(name)
+	members := make([]*ast.Literal, 0, len(node.Members))
+	for _, member := range node.Members {
+		tree, ok := e.lookup(member.Name)
 		if !ok {
-			return nil, fmt.Errorf("`%s` is not a constant, the members of an array of identifiers have to be constants", name)
+			return nil, fmt.Errorf("`%s` is not a constant, the members of an array of identifiers have to be constants", member.Name)
 		}
-		literal, ok := copyAt(tree, node.Pos).(*ast.Literal)
+		literal, ok := copyAt(tree, member.Pos).(*ast.Literal)
 		if !ok {
-			return nil, fmt.Errorf("`%s` can't be a member of an array, it isn't a literal", name)
+			return nil, fmt.Errorf("`%s` can't be a member of an array, it isn't a literal", member.Name)
 		}
 		members = append(members, literal)
 	}

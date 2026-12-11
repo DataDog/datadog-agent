@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    Fix the parsing of byte sizes such as ``5B``, which was read as 1 byte.
+    This affected the ``memory_threshold`` option of the ``agentprofiling``
+    check when it was set to a single digit followed by ``B``.
+    A unit with no value, such as ``B``, ``kb`` or ``MB``, is now parsed as 0
+    instead of 1.

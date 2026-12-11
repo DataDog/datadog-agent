@@ -3,6 +3,7 @@ $id: https://raw.githubusercontent.com/DataDog/datadog-agent/main/pkg/config/sch
 title: System Probe configuration schema
 description: The schema to validate the system-probe.yaml configuration for the DataDog
   Agent
+type: object
 properties:
   system_probe_config:
     node_type: section
@@ -838,6 +839,10 @@ properties:
         - 15008
         items:
           type: integer
+      share_conntrack_nat_map:
+        node_type: setting
+        type: boolean
+        default: true
   service_monitoring_config:
     $ref: system-probe-usm.yaml
   ping:
@@ -920,12 +925,12 @@ properties:
 
             - 'gh-[a-zA-Z0-9]+'
 
-          # @param envs_with_value - list of strings - optional - default: ["LD_PRELOAD", "LD_LIBRARY_PATH", "PATH", "HISTSIZE", "HISTFILESIZE", "GLIBC_TUNABLES", "SSH_CLIENT"]
-          # @env DD_EVENT_MONITORING_CONFIG_ENVS_WITH_VALUE - space-separated list of strings - optional - default: 'LD_PRELOAD LD_LIBRARY_PATH PATH HISTSIZE HISTFILESIZE GLIBC_TUNABLES SSH_CLIENT'
-          # @env DD_RUNTIME_SECURITY_CONFIG_ENVS_WITH_VALUE - space-separated list of strings - optional - default: 'LD_PRELOAD LD_LIBRARY_PATH PATH HISTSIZE HISTFILESIZE GLIBC_TUNABLES SSH_CLIENT'
+          # @param envs_with_value - list of strings - optional - default: ["LD_PRELOAD", "LD_LIBRARY_PATH", "PATH", "HISTSIZE", "HISTFILESIZE", "GLIBC_TUNABLES", "SSH_CLIENT", "DD_SERVICE", "OTEL_SERVICE_NAME", "CLAUDECODE", "RUNNER_TRACKING_ID", "npm_lifecycle_event", "npm_package_version", "npm_package_name", "npm_package_integrity", "npm_config_registry"]
+          # @env DD_EVENT_MONITORING_CONFIG_ENVS_WITH_VALUE - space-separated list of strings - optional - default: 'LD_PRELOAD LD_LIBRARY_PATH PATH HISTSIZE HISTFILESIZE GLIBC_TUNABLES SSH_CLIENT DD_SERVICE OTEL_SERVICE_NAME CLAUDECODE RUNNER_TRACKING_ID npm_lifecycle_event npm_package_version npm_package_name npm_package_integrity npm_config_registry'
+          # @env DD_RUNTIME_SECURITY_CONFIG_ENVS_WITH_VALUE - space-separated list of strings - optional - default: 'LD_PRELOAD LD_LIBRARY_PATH PATH HISTSIZE HISTFILESIZE GLIBC_TUNABLES SSH_CLIENT DD_SERVICE OTEL_SERVICE_NAME CLAUDECODE RUNNER_TRACKING_ID npm_lifecycle_event npm_package_version npm_package_name npm_package_integrity npm_config_registry'
           # Define your own list of non-sensitive environment variable names whose value will not be
           # concealed by the runtime security module.
-          # Default: LD_PRELOAD, LD_LIBRARY_PATH, PATH, HISTSIZE, HISTFILESIZE, GLIBC_TUNABLES, OTEL_SERVICE_NAME, DD_SERVICE
+          # Default: LD_PRELOAD, LD_LIBRARY_PATH, PATH, HISTSIZE, HISTFILESIZE, GLIBC_TUNABLES, SSH_CLIENT, DD_SERVICE, OTEL_SERVICE_NAME, CLAUDECODE, RUNNER_TRACKING_ID, npm_lifecycle_event, npm_package_version, npm_package_name, npm_package_integrity, npm_config_registry
 
           envs_with_value:
             - LD_PRELOAD
@@ -933,8 +938,17 @@ properties:
             - PATH
             - HISTSIZE
             - HISTFILESIZE
-            - OTEL_SERVICE_NAME
+            - GLIBC_TUNABLES
+            - SSH_CLIENT
             - DD_SERVICE
+            - OTEL_SERVICE_NAME
+            - CLAUDECODE
+            - RUNNER_TRACKING_ID
+            - npm_lifecycle_event
+            - npm_package_version
+            - npm_package_name
+            - npm_package_integrity
+            - npm_config_registry
       network:
         node_type: section
         type: object
@@ -1092,6 +1106,31 @@ properties:
                 env_vars:
                 - DD_EVENT_MONITORING_CONFIG_NETWORK_SK_LOOKUP_PID_RESOLUTION_ENABLED
                 - DD_RUNTIME_SECURITY_CONFIG_NETWORK_SK_LOOKUP_PID_RESOLUTION_ENABLED
+          tcx:
+            node_type: section
+            type: object
+            properties:
+              enabled:
+                node_type: setting
+                type: boolean
+                default: false
+                env_vars:
+                - DD_EVENT_MONITORING_CONFIG_NETWORK_TCX_ENABLED
+                - DD_RUNTIME_SECURITY_CONFIG_NETWORK_TCX_ENABLED
+                description: |-
+                  Set to true to attach the network classifiers with TCX on kernels that support it.
+                  Ignored on other kernels, where the classifiers are attached as legacy tc filters.
+                  With TCX, the classifier priority and handle settings are ignored.
+              settle_delay:
+                node_type: setting
+                type: string
+                default: 5s
+                env_vars:
+                - DD_EVENT_MONITORING_CONFIG_NETWORK_TCX_SETTLE_DELAY
+                - DD_RUNTIME_SECURITY_CONFIG_NETWORK_TCX_SETTLE_DELAY
+                comment: |-
+                  With TCX, how long a new device of a kind that container runtimes move into another network namespace
+                  is left alone before its classifiers are attached, since TCX links follow moved devices.
       basename_approvers_size:
         node_type: setting
         type: integer
@@ -1200,6 +1239,11 @@ properties:
         - OTEL_SERVICE_NAME
         - CLAUDECODE
         - RUNNER_TRACKING_ID
+        - npm_lifecycle_event
+        - npm_package_version
+        - npm_package_name
+        - npm_package_integrity
+        - npm_config_registry
         env_vars:
         - DD_EVENT_MONITORING_CONFIG_ENVS_WITH_VALUE
         - DD_RUNTIME_SECURITY_CONFIG_ENVS_WITH_VALUE
@@ -1447,7 +1491,12 @@ properties:
       cgroup_reapply_infinitely:
         node_type: setting
         type: boolean
-        default: false
+        default: true
+        description: |-
+          When gpu_monitoring.configure_cgroup_perms is enabled, re-apply the GPU device
+          permissions of the Agent every gpu_monitoring.cgroup_reapply_interval, so that they
+          are restored after the Agent container restarts or systemd reloads its configuration.
+          When false, they are applied at startup and once more after cgroup_reapply_interval.
       cgroup_reapply_interval:
         node_type: setting
         type: string
@@ -1485,6 +1534,15 @@ properties:
         node_type: setting
         type: boolean
         default: true
+      mig_gr_endpoint_enabled:
+        node_type: setting
+        type: boolean
+        default: true
+        visibility: public
+        description: |-
+          Read gpu.gr_engine_active (and its gpu.sm_active alias) of NVIDIA MIG devices
+          through system-probe, which needs CAP_SYS_ADMIN, when the core Agent lacks the
+          MIG config capability needed to read it.
       nvml_lib_path:
         node_type: setting
         type: string

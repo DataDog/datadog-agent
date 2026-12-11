@@ -1,0 +1,45 @@
+id: no-e2e-unproxied-registry-yaml
+valid:
+  - |
+    # Comments mentioning public.ecr.aws/foo and mirror.gcr.io are ignored.
+    services:
+      app:
+        image: ${DD_REGISTRY:-docker.io}/library/busybox:1.37.0
+  - |
+    services:
+      app:
+        image: "ghcr.io/datadog/apps-fips-server:v0.0.10"
+  - |
+    services:
+      app:
+        image: not-public.ecr.aws/library/busybox:1.37.0
+invalid:
+  - |
+    services:
+      app:
+        image: public.ecr.aws/docker/library/busybox:1.37.0
+  - |
+    services:
+      app:
+        image: "mirror.gcr.io/library/alpine:3.20.3"
+  - |
+    services:
+      app:
+        image: 'public.ecr.aws/ubuntu/ubuntu:22.04_stable'
+  - |
+    services:
+      app:
+        build:
+          dockerfile_inline: |
+            ARG DD_REGISTRY=public.ecr.aws/docker
+            FROM ${DD_REGISTRY}/library/alpine:3.20.3
+  - |
+    services:
+      app:
+        build:
+          args:
+            DD_REGISTRY: ${DD_REGISTRY:-public.ecr.aws/docker}
+  - |
+    services:
+      app:
+        image: ${DD_REGISTRY-public.ecr.aws/docker}/library/busybox:1.37.0

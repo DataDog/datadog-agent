@@ -1,11 +1,26 @@
 load("@@//bazel/rules/dd_packaging:dd_cc_packaged.bzl", "dd_cc_packaged")
+load("@@//compliance/rules:purl.bzl", "purl_for_generic")
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
+load("@libxslt_constants//:constants.bzl", "URL", "VERSION")
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_shared_library")
 load("@rules_license//rules:license.bzl", "license")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup", "pkg_files")
 
-XSLT_VERSION = "1.1.45"
+package(default_package_metadata = [":package_metadata"])
+
+package_metadata(
+    name = "package_metadata",
+    attributes = [
+        ":license",
+    ],
+    purl = purl_for_generic(
+        download_url = URL,
+        package = "libxslt",
+        version = VERSION,
+    ),
+)
 
 EXSLT_VERSION = "0.8.25"
 
@@ -30,7 +45,7 @@ expand_template(
     name = "xsltconfig_h",
     out = "libxslt/xsltconfig.h",
     substitutions = {
-        "@VERSION@": XSLT_VERSION,
+        "@VERSION@": VERSION,
         "@LIBXSLT_VERSION_NUMBER@": "10145",
         "@LIBXSLT_VERSION_EXTRA@": "",
         "@WITH_XSLT_DEBUG@": "0",
@@ -132,7 +147,7 @@ dd_cc_packaged(
     data = [":xslt_headers"],
     dest_dir = "embedded/lib",
     input = ":xslt",
-    version = XSLT_VERSION,
+    version = VERSION,
     visibility = ["//visibility:public"],
 )
 

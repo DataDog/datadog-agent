@@ -40,7 +40,7 @@ func (r *recorderImpl) RecordLog(source string, msg observer.LogView) {
 		timestampMs = time.Now().UnixMilli()
 	}
 	r.logs.WriteLog(recorder.LogData{
-		Source: source, TimestampMs: timestampMs,
+		Source: source, Service: msg.GetService(), TimestampMs: timestampMs,
 		Content: []byte(msg.GetContent()), Status: msg.GetStatus(),
 		Hostname: msg.GetHostname(), Tags: slices.Clone(msg.Tags()),
 	})

@@ -44,6 +44,8 @@
       - E2E_MSI_TEST: TestProcmgrLocalSystem
       - E2E_MSI_TEST: TestRepair
       - E2E_MSI_TEST: TestUpgrade
+      - E2E_MSI_TEST: TestUpgradeWithSecretAPIKey
+      - E2E_MSI_TEST: TestUpgradeFromBeforeProcmgr
       - E2E_MSI_TEST: TestUpgradeFromLatest
       - E2E_MSI_TEST: TestPersistingIntegrations
       - E2E_MSI_TEST: TestPersistingIntegrationsDuringUninstall
@@ -51,8 +53,10 @@
       - E2E_MSI_TEST: TestIntegrationFolderPermissions
       - E2E_MSI_TEST: TestIntegrationRollback
       - E2E_MSI_TEST: TestUpgradeRollback
+      - E2E_MSI_TEST: TestUpgradeRollbackFromBeforeProcmgr
       - E2E_MSI_TEST: TestUpgradeRollbackWithoutCWS
       - E2E_MSI_TEST: TestUpgradeChangeUser
+      - E2E_MSI_TEST: TestUpgradeStoredUserNotServiceUser
       - E2E_MSI_TEST: TestUpgradeFromV5
       - E2E_MSI_TEST: TestAgentUser/user_only
       - E2E_MSI_TEST: TestAgentUser/dotslash_user
@@ -170,7 +174,6 @@ new-e2e-windows-ddot-package-a7-x86_64:
     - .new-e2e_agent_a7
   variables:
     TARGETS: ./tests/installer/windows
-    EXTRA_PARAMS: --run "TestDDOTInstalls|TestAgentMSIInstallsDDOTPackage"
     TEAM: windows-products
   needs:
     - setup_agent_version
@@ -189,6 +192,7 @@ new-e2e-windows-ddot-package-a7-x86_64:
       - EXTRA_PARAMS: --run "TestDDOTExtensionMSIUpgrade$/TestUpgradePreservesDDOTExtension$"
       - EXTRA_PARAMS: --run "TestDDOTExtensionViaInstallScript$/TestInstallAndPurgeDDOTExtension$"
       - EXTRA_PARAMS: --run "TestDDOTExtensionViaSubcommand$/TestInstallDDOTSubcommand$"
+      - EXTRA_PARAMS: --run "TestDDOTExtensionViaSubcommandProcessManagerDisabled$/TestInstallSkipsFleetProcmgrConfigAndUsesLegacySCM$"
   rules:
     - !reference [.on_deploy]
     - !reference [.on_e2e_or_windows_installer_changes]
@@ -226,7 +230,7 @@ new-e2e-windows-eudm-package-a7-x86_64:
   timeout: 45m
 
 new-e2e-installer-windows:
-  extends: .new_e2e_template
+  extends: .new-e2e_with_version
   rules:
     - !reference [.on_installer_or_e2e_changes]
     - !reference [.manual]
@@ -271,7 +275,6 @@ new-e2e-installer-windows:
       - EXTRA_PARAMS: --run "TestAgentUpgrades$/TestRunAgentMSIAfterExperiment$"
       - EXTRA_PARAMS: --run "TestAgentUpgrades$/TestUpgradeWithAgentUser$"
       - EXTRA_PARAMS: --run "TestAgentUpgrades$/TestUpgradeWithLocalSystemUser$"
-      - EXTRA_PARAMS: --run "TestAgentUpgrades$/TestDowngradeWithMissingInstallSource$"
       - EXTRA_PARAMS: --run "TestAgentUpgrades$/TestUpgradeAgentPackageOCIBootstrap$"
       - EXTRA_PARAMS: --run "TestAgentUpgrades$/TestUpgradeAgentPackageMSIBootstrap$"
       - EXTRA_PARAMS: --run "TestAgentUpgradesOnDC$/TestUpgradeMSI$"
@@ -294,7 +297,6 @@ new-e2e-installer-windows:
       - EXTRA_PARAMS: --run "TestAgentConfig$/TestConfigUpgradeNewAgents$"
       - EXTRA_PARAMS: --run "TestAgentConfig$/TestRevertsConfigExperimentWhenServiceDies$"
       - EXTRA_PARAMS: --run "TestAgentConfig$/TestRevertsConfigExperimentWhenTimeout$"
-      - EXTRA_PARAMS: --run "TestAgentConfig$/TestManagedConfigActiveAfterUpgrade$"
       - EXTRA_PARAMS: --run "TestAgentConfig$/TestConfigAltDir$"
       - EXTRA_PARAMS: --run "TestAgentConfig$/TestConfigCustomUser$"
       - EXTRA_PARAMS: --run "TestAgentConfig$/TestConfigCustomUserAndAltDir$"
@@ -311,14 +313,13 @@ new-e2e-installer-windows:
       - EXTRA_PARAMS: --run "TestInstallExe$/TestConfigValuesNotOverwrittenByDefaults$"
       - EXTRA_PARAMS: --run "TestInstallExe$/TestInstallUpgradeReinstallLifecycle$"
       - EXTRA_PARAMS: --run "TestInstallExe$/TestReinstallAfterMSIUninstall$"
+      - EXTRA_PARAMS: --run "TestInstallExe$/TestSetupHandoffToStableVersion$"
       - EXTRA_PARAMS: --run "TestInstallExeWithProxy$/TestInstallAgentPackageWithProxy$"
       - EXTRA_PARAMS: --run "TestInstallExeWithAgentUser$/TestInstallExeWithAgentUser"
       - EXTRA_PARAMS: --run "TestInstallExeWithAgentUser$/TestInstallExeChangesAgentUser$"
       - EXTRA_PARAMS: --run "TestInstallExeWithAgentUserOnDC$"
       # installer-package
       - EXTRA_PARAMS: --run "TestInstaller$"
-      # TODO: disabling tests during MSI merge, should be covered by regular Agent MSI tests
-      # - EXTRA_PARAMS: --run "TestInstallerRollback$"
       # apm-library-dotnet
       - EXTRA_PARAMS: --run "TestDotnetLibraryInstalls$"
       - EXTRA_PARAMS: --run "TestDotnetLibraryInstallsWithoutIIS/TestInstallDotnetLibraryPackageWithoutIIS$"
@@ -330,11 +331,13 @@ new-e2e-installer-windows:
       - EXTRA_PARAMS: --run "TestAgentMSIInstallsDotnetLibrary/TestUninstallKeepsLibrary$"
       - EXTRA_PARAMS: --run "TestAgentMSIInstallsDotnetLibrary/TestUninstallScript$"
       - EXTRA_PARAMS: --run "TestAgentMSIInstallsDotnetLibrary/TestMSIPurge$"
+      - EXTRA_PARAMS: --run "TestAgentMSIInstallsDotnetLibrary/TestMSIPurgeDisabled$"
       - EXTRA_PARAMS: --run "TestAgentMSIInstallsDotnetLibrary/TestDisableEnableScript$"
       - EXTRA_PARAMS: --run "TestAgentMSIInstallsDotnetLibrary/TestEnableSSIOnReinstall$"
       - EXTRA_PARAMS: --run "TestAgentScriptInstallsDotnetLibrary/TestInstallFromScript$"
       # apm-inject-package
-      - EXTRA_PARAMS: --run "TestAPMInjectInstall/TestInstallUninstallAPMInjectPackage$"
+      - EXTRA_PARAMS: --run "TestAPMInjectInstalls$/TestExperiment$"
+      - EXTRA_PARAMS: --run "TestAPMInjectInstalls$/TestStopExperiment$"
       - EXTRA_PARAMS: --run "TestAgentScriptInstallsAPMInject/TestInstallFromScript$"
       - EXTRA_PARAMS: --run "TestAgentMSIInstallsAPMInject/TestInstallFromMSI$"
       - EXTRA_PARAMS: --run "TestAgentMSIInstallsAPMInject/TestEnableDisable$"

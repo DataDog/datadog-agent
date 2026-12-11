@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/gopacket"
@@ -45,6 +46,11 @@ const (
 
 	// packetChannelSize is the buffer size for the merged packet channel
 	packetChannelSize = 1000
+
+	// A filter an interface failed to install is retried after
+	// bpfFilterRetryMin, doubling up to bpfFilterRetryMax.
+	bpfFilterRetryMin = time.Second
+	bpfFilterRetryMax = time.Minute
 )
 
 // Telemetry
@@ -52,10 +58,12 @@ var packetSourceTelemetry = struct {
 	processed *telemetrydef.StatCounterWrapper
 	captured  *telemetrydef.StatCounterWrapper
 	dropped   *telemetrydef.StatCounterWrapper
+	truncated *telemetrydef.StatCounterWrapper
 }{
 	telemetrydef.NewStatCounterWrapper(telemetryimpl.GetCompatComponent(), telemetryModuleName, "processed_packets", []string{}, "Counter measuring the number of processed packets"),
 	telemetrydef.NewStatCounterWrapper(telemetryimpl.GetCompatComponent(), telemetryModuleName, "captured_packets", []string{}, "Counter measuring the number of captured packets"),
 	telemetrydef.NewStatCounterWrapper(telemetryimpl.GetCompatComponent(), telemetryModuleName, "dropped_packets", []string{}, "Counter measuring the number of dropped packets"),
+	telemetrydef.NewStatCounterWrapper(telemetryimpl.GetCompatComponent(), telemetryModuleName, "truncated_packets", []string{}, "Counter measuring the number of captured packets truncated to the snapshot length"),
 }
 
 // packetWithInfo wraps copied packet data with metadata
@@ -88,6 +96,14 @@ type interfaceHandle struct {
 	// dirDecoder decodes link-layer frames to extract IPs for direction classification.
 	dirDecoder *directionDecoder
 
+	// bpfFilter is the filter expression last installed on handle.
+	bpfFilter *string
+	// failedBPFFilter is the filter expression handle last failed to
+	// install, tried again at bpfFilterRetry.
+	failedBPFFilter     *string
+	bpfFilterRetry      time.Time
+	bpfFilterRetryDelay time.Duration
+
 	// localAddrs contains the local IP addresses for this interface
 	localAddrs   map[netip.Addr]struct{}
 	localAddrsMu sync.RWMutex
@@ -99,7 +115,9 @@ type LibpcapSource struct {
 	interfaces    map[string]*interfaceHandle // keyed by interface name
 	snapLen       int
 	bpfBufferSize int
-	bpfFilter     string
+	// bpfFilter is the filter expression of every capture. Each reader
+	// installs a new one on its own handle.
+	bpfFilter atomic.Pointer[string]
 
 	exit      chan struct{}
 	closeOnce sync.Once // ensures Close() is safe to call multiple times
@@ -117,8 +135,9 @@ type LibpcapSource struct {
 
 	// bufPool reuses packet copy buffers of exactly snapLen bytes to reduce
 	// GC pressure. The pool is initialized in NewLibpcapSource with the
-	// configured snapLen so that buf[:len(data)] is always safe (libpcap
-	// truncates captured data to snapLen).
+	// configured snapLen. copyPacket bounds every copy to that capacity,
+	// because libpcap does not guarantee that captures are truncated to
+	// snapLen on every macOS interface.
 	bufPool *ddsync.TypedPool[[]byte]
 }
 
@@ -214,6 +233,7 @@ func isEligibleInterface(iface net.Interface) bool {
 		"stf",    // 6to4 IPv6 transition tunnel — rarely used
 		"anpi",   // Apple Network Processing Interconnect (Thunderbolt internal)
 		"vmenet", // virtualization network interfaces
+		"pktap",  // packet tap pseudo-interface (DLT_PKTAP): mirrors other interfaces with non-Ethernet framing
 	} {
 		if strings.HasPrefix(name, prefix) {
 			return false
@@ -244,10 +264,10 @@ func NewLibpcapSource(opts ...Option) (*LibpcapSource, error) {
 		interfaces:    make(map[string]*interfaceHandle),
 		snapLen:       snapLen,
 		bpfBufferSize: cfg.bpfBufferSize,
-		bpfFilter:     cfg.bpfFilter,
 		exit:          make(chan struct{}),
 		packetChan:    make(chan packetWithInfo, packetChannelSize),
 	}
+	ps.SetBPFFilter(cfg.bpfFilter)
 	ps.bufPool = ddsync.NewSlicePool[byte](snapLen, snapLen)
 
 	ifaces, err := net.Interfaces()
@@ -326,7 +346,8 @@ func (p *LibpcapSource) addInterface(iface net.Interface) error {
 		return fmt.Errorf("error activating pcap handle on %s: %w", ifaceName, err)
 	}
 
-	if err := handle.SetBPFFilter(p.bpfFilter); err != nil {
+	bpfFilter := p.bpfFilter.Load()
+	if err := handle.SetBPFFilter(*bpfFilter); err != nil {
 		handle.Close()
 		p.readerWg.Done()
 		return fmt.Errorf("error setting BPF filter on %s: %w", ifaceName, err)
@@ -340,6 +361,7 @@ func (p *LibpcapSource) addInterface(iface net.Interface) error {
 		linkType:          lt,
 		goPacketLayerType: linkTypeToLayerType(lt),
 		dirDecoder:        newDirectionDecoder(),
+		bpfFilter:         bpfFilter,
 		localAddrs:        make(map[netip.Addr]struct{}),
 	}
 
@@ -392,6 +414,21 @@ func (p *LibpcapSource) getBuffer() []byte {
 func (p *LibpcapSource) putBuffer(buf []byte) {
 	buf = buf[:cap(buf)]
 	p.bufPool.Put(&buf)
+}
+
+// copyPacket copies data into buf, truncating to cap(buf). libpcap does not
+// guarantee that the captured length is bounded by the requested snapLen on
+// every macOS interface (e.g. pktap pseudo-interfaces), so the bound must be
+// enforced here: slicing past cap(buf) panics and takes down system-probe.
+func copyPacket(buf, data []byte) (out []byte, truncated bool) {
+	n := len(data)
+	if n > cap(buf) {
+		n = cap(buf)
+		truncated = true
+	}
+	out = buf[:n]
+	copy(out, data)
+	return out, truncated
 }
 
 // VisitPackets reads packets from the persistent channel and invokes the visitor
@@ -456,6 +493,7 @@ func (p *LibpcapSource) readPacketsFromInterface(ih *interfaceHandle) {
 			p.collectStats(ih, &prevStats)
 		default:
 		}
+		p.updateBPFFilter(ih)
 
 		// Zero-copy read — buffer is only valid until next read
 		data, ci, err := ih.handle.ZeroCopyReadPacketData()
@@ -489,9 +527,10 @@ func (p *LibpcapSource) readPacketsFromInterface(ih *interfaceHandle) {
 
 		// Copy data to a pooled buffer immediately (before the zero-copy
 		// buffer is reused by the next ZeroCopyReadPacketData call).
-		buf := p.getBuffer()
-		buf = buf[:len(data)]
-		copy(buf, data)
+		buf, truncated := copyPacket(p.getBuffer(), data)
+		if truncated {
+			packetSourceTelemetry.truncated.Add(1)
+		}
 
 		select {
 		case p.packetChan <- packetWithInfo{
@@ -500,7 +539,7 @@ func (p *LibpcapSource) readPacketsFromInterface(ih *interfaceHandle) {
 			direction:   direction,
 			layerType:   ih.goPacketLayerType,
 			originalLen: ci.Length,
-			capturedLen: ci.CaptureLength,
+			capturedLen: len(buf),
 		}:
 		case <-p.exit:
 			p.putBuffer(buf)
@@ -531,6 +570,45 @@ func (p *LibpcapSource) collectStats(ih *interfaceHandle, prev *struct{ captured
 
 	prev.captured = uint64(stats.PacketsReceived)
 	prev.dropped = uint64(stats.PacketsDropped)
+}
+
+// SetBPFFilter replaces the filter expression of every capture, including the
+// captures of interfaces found later. Readers install it within pcapTimeout.
+// Installing a filter discards the packets the kernel buffered for a handle,
+// so an unchanged expression is ignored.
+func (p *LibpcapSource) SetBPFFilter(expr string) {
+	if current := p.bpfFilter.Load(); current != nil && *current == expr {
+		return
+	}
+	p.bpfFilter.Store(&expr)
+}
+
+// updateBPFFilter installs the current filter expression on ih if it changed.
+// A filter that fails to install is retried with backoff. Only the reader
+// goroutine that owns ih calls it, since a pcap handle is not safe for
+// concurrent use.
+func (p *LibpcapSource) updateBPFFilter(ih *interfaceHandle) {
+	bpfFilter := p.bpfFilter.Load()
+	if bpfFilter == ih.bpfFilter {
+		return
+	}
+	now := time.Now()
+	if bpfFilter == ih.failedBPFFilter && now.Before(ih.bpfFilterRetry) {
+		return
+	}
+	if err := ih.handle.SetBPFFilter(*bpfFilter); err != nil {
+		if bpfFilter == ih.failedBPFFilter {
+			ih.bpfFilterRetryDelay = min(2*ih.bpfFilterRetryDelay, bpfFilterRetryMax)
+		} else {
+			log.Warnf("error setting BPF filter on %s, keeping the previous one: %v", ih.ifaceName, err)
+			ih.failedBPFFilter = bpfFilter
+			ih.bpfFilterRetryDelay = bpfFilterRetryMin
+		}
+		ih.bpfFilterRetry = now.Add(ih.bpfFilterRetryDelay)
+		return
+	}
+	ih.bpfFilter = bpfFilter
+	ih.failedBPFFilter = nil
 }
 
 // CapturesInterfaceIndex reports whether packets on the interface with the

@@ -15,6 +15,10 @@ permissions:
 jobs:
   detect-changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read # list the PR's changed files; anonymous access only works on public repos
     outputs:
       changes: "${{ steps.images.outputs.changed == 'true' || steps.files.outputs.changed == 'true' }}"
 
@@ -24,6 +28,7 @@ jobs:
       env:
         GH_TOKEN: "${{ github.token }}"
       run: |
+        set -o pipefail
         gh api repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files --paginate \
         | jq -s 'add' > pr-files.json
 
@@ -71,6 +76,7 @@ jobs:
     needs: detect-changes
     if: ${{ needs.detect-changes.outputs.changes == 'true' }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -88,7 +94,7 @@ jobs:
       run: printf '\ncommon --downloader_config=\n' >> user.bazelrc
 
     - name: Setup Node.js
-      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
 
     - name: Install dda
       uses: ./.github/actions/install-dda

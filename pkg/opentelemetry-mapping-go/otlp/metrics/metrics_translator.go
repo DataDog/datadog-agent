@@ -63,6 +63,10 @@ var (
 		"kafka.replication.unclean_leader_elections.rate": {},
 		"kafka.log.flush_rate.rate":                       {},
 	}
+	metricsWithoutUnits = map[string]struct{}{
+		// Shared with Agent checks (nanocore); kubeletstats uses {cpu}.
+		"container.cpu.usage": {},
+	}
 )
 
 // inferDeltaInterval calculates the interval for Datadog counts from OTLP delta sums.
@@ -548,7 +552,7 @@ func (t *defaultTranslator) MapMetrics(ctx context.Context, md pmetric.Metrics, 
 
 		var host string
 		if src.Kind == source.HostnameKind {
-			host = src.Identifier //nolint:staticcheck // SA1019: intentional during Step 1 of the Source.Identifier migration (datadog-agent#51116); this call site migrates to SourceIdentifier.Primary in Step 2
+			host = src.SourceIdentifier.Primary
 			// Don't consume the host yet, first check if we have any nonAPM metrics.
 		}
 
@@ -681,7 +685,7 @@ func (t *defaultTranslator) mapToDDFormat(ctx context.Context, md pmetric.Metric
 		originSubProduct:    OriginSubProductOTLP,
 		originProductDetail: originProductDetailFromScopeName(scopeName),
 	}
-	if t.cfg.withUnits {
+	if _, skip := metricsWithoutUnits[md.Name()]; t.cfg.withUnits && !skip {
 		if unit, ok := t.unitMapper.Map(md.Unit()); ok {
 			baseDims.unit = unit
 		}

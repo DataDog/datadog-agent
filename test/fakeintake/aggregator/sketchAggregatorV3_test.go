@@ -6,12 +6,13 @@
 package aggregator
 
 import (
+	"github.com/DataDog/datadog-agent/pkg/zstd"
+
 	"encoding/binary"
 	"math"
 	"testing"
 	"time"
 
-	"github.com/DataDog/zstd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"

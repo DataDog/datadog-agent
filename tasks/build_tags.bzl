@@ -287,7 +287,6 @@ AIX_EXCLUDED_TAGS = set([
     "cri",
     "docker",
     "fargateprocess",
-    "jmx",
     "kubeapiserver",
     "kubelet",
     "npm",

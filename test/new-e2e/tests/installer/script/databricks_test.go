@@ -33,6 +33,7 @@ func testDatabricksScript(os e2eos.Descriptor, arch e2eos.Architecture) installe
 }
 
 func (s *installScriptDatabricksSuite) TestDatabricksWorkerInstallScript() {
+	defer s.Purge()
 	s.RunInstallScript(s.url)
 	state := s.host.State()
 	agentPath := "/opt/datadog-packages/datadog-agent/" + databricksAgentVersion
@@ -43,6 +44,7 @@ func (s *installScriptDatabricksSuite) TestDatabricksWorkerInstallScript() {
 }
 
 func (s *installScriptDatabricksSuite) TestDatabricksDriverInstallScript() {
+	defer s.Purge()
 	s.RunInstallScript(s.url, "DB_IS_DRIVER=TRUE")
 	state := s.host.State()
 	agentPath := "/opt/datadog-packages/datadog-agent/" + databricksAgentVersion

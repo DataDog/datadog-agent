@@ -96,7 +96,9 @@ Two settings adjust it:
 
 ### API Key and API Site
 
-If `api_key` is unset, set to an empty string or set to a secret, the converter will fetch the api key from the agent configuration. It will also fetch the the site from the agent config if unset in collector.
+For every `datadog` exporter and `datadog` extension, if `api::key` is unset, set to an empty string or set to an unresolved secret (`ENC[...]`), the converter uses the API key from the agent configuration. If `api::site` is unset or empty, it uses the agent `site`, or `datadoghq.com` when the agent has none.
+
+In standalone mode, a `DD-API-KEY` header of an `opamp` extension (`server::http` or `server::ws`) that holds the same `ENC[...]` handle as the `DD_API_KEY` environment variable, typically through `${env:DD_API_KEY}`, gets the key resolved from it. Other headers, and handles to other secrets, are left unchanged, since an OpAMP server may not be Datadog's.
 
 ## Opting out of converter
 

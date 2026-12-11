@@ -10,12 +10,17 @@ package storeimpl
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -25,6 +30,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	flarebuilder "github.com/DataDog/datadog-agent/comp/core/flare/builder"
 	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
+	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	telemetrymock "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
@@ -38,6 +44,7 @@ type memPersistence struct {
 	state     *PersistedState
 	loadErr   error
 	loadCalls int
+	saveCalls int
 }
 
 func (m *memPersistence) load(context.Context) (*PersistedState, error) {
@@ -51,7 +58,31 @@ func (m *memPersistence) save(state *PersistedState) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.state = state
+	m.saveCalls++
 	return nil
+}
+
+func (m *memPersistence) saved() (*PersistedState, int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.state, m.saveCalls
+}
+
+// blockingPersistence holds every save until release is closed, standing in
+// for a slow or hung disk.
+type blockingPersistence struct {
+	memPersistence
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingPersistence) save(state *PersistedState) error {
+	select {
+	case b.entered <- struct{}{}:
+	default:
+	}
+	<-b.release
+	return b.memPersistence.save(state)
 }
 
 // mockHostname implements hostnameinterface.Component in tests.
@@ -112,23 +143,38 @@ func (f *mockFlareBuilder) Save() (string, error)                    { return ""
 
 var _ flarebuilder.FlareBuilder = (*mockFlareBuilder)(nil)
 
+// newUnstartedTestStore returns a store whose worker isn't running yet:
+// mutations queue up until it starts.
+func newUnstartedTestStore(t *testing.T) *healthPlatformImpl {
+	t.Helper()
+	return newHealthPlatform(logmock.New(t), telemetrymock.New(t), &mockHostname{name: "test-host"},
+		"agent", selfident.New(nil), &memPersistence{})
+}
+
+// startTestStore runs h's start hook and stops h when the test ends.
+func startTestStore(t *testing.T, h *healthPlatformImpl) {
+	t.Helper()
+	require.NoError(t, h.start(context.Background()))
+	t.Cleanup(func() { assert.NoError(t, h.stop(context.Background())) })
+}
+
+// newTestStore returns a started store.
 func newTestStore(t *testing.T) *healthPlatformImpl {
 	t.Helper()
-	tel := telemetrymock.New(t)
-	return &healthPlatformImpl{
-		log:              logmock.New(t),
-		telemetry:        tel,
-		hostnameProvider: &mockHostname{name: "test-host"},
-		agentFlavor:      "agent",
-		selfIdent:        selfident.New(nil),
-		issues:           make(map[string]*storedIssue),
-		issuesByName:     make(map[string][]string),
-		persistedIssues:  make(map[string]*PersistedIssue),
-		persistence:      &memPersistence{},
-		metrics: telemetryMetrics{
-			issuesCounter: tel.NewCounter(
-				"health_platform", "issues_detected", []string{"issue_type", "severity"}, ""),
-		},
+	h := newUnstartedTestStore(t)
+	startTestStore(t, h)
+	return h
+}
+
+// flush waits until the worker has applied every change made before it.
+func flush(t *testing.T, h *healthPlatformImpl) {
+	t.Helper()
+	done := make(chan struct{})
+	h.afterPendingApplied(func() { close(done) })
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("worker did not apply queued mutations")
 	}
 }
 
@@ -181,11 +227,11 @@ func TestNewComponentPersistence(t *testing.T) {
 }
 
 func TestStartFailsOpenWhenPersistenceLoadFails(t *testing.T) {
-	h := newTestStore(t)
+	h := newUnstartedTestStore(t)
 	persistence := &memPersistence{loadErr: assert.AnError}
 	h.persistence = persistence
 
-	require.NoError(t, h.start(context.Background()))
+	startTestStore(t, h)
 	assert.Equal(t, 1, persistence.loadCalls)
 }
 
@@ -220,6 +266,7 @@ func TestReportIssueStoresProto(t *testing.T) {
 		Tags:      []string{"env:prod"},
 	})
 	require.NoError(t, err)
+	flush(t, h)
 
 	issue := h.GetIssue("check-failure:mysql:abc")
 	require.NotNil(t, issue)
@@ -241,6 +288,7 @@ func TestReportIssueMinimalProto(t *testing.T) {
 		Source:    "my-component",
 	})
 	require.NoError(t, err)
+	flush(t, h)
 
 	issue := h.GetIssue("custom:id-1")
 	require.NotNil(t, issue)
@@ -259,6 +307,7 @@ func TestReportIssuePreservesIssueType(t *testing.T) {
 		IssueName: "Some Issue Name",
 		IssueType: "custom_caller_chosen_type",
 	}))
+	flush(t, h)
 
 	issue := h.GetIssue("id-1")
 	require.NotNil(t, issue)
@@ -274,6 +323,7 @@ func TestReportIssueAllowsEmptyIssueType(t *testing.T) {
 		Id:        "id-2",
 		IssueName: "Some Issue Name",
 	}))
+	flush(t, h)
 
 	issue := h.GetIssue("id-2")
 	require.NotNil(t, issue)
@@ -285,12 +335,14 @@ func TestReportIssueStateTransition(t *testing.T) {
 	issue := &healthplatformpayload.Issue{Id: "t:id", IssueName: "t"}
 
 	require.NoError(t, h.ReportIssue(issue))
+	flush(t, h)
 	persisted := h.persistedIssues["t:id"]
 	require.NotNil(t, persisted)
 	assert.Equal(t, IssueStateActive, persisted.State)
 	firstSeen := persisted.FirstSeen
 
 	require.NoError(t, h.ReportIssue(issue))
+	flush(t, h)
 	persisted = h.persistedIssues["t:id"]
 	assert.Equal(t, IssueStateActive, persisted.State)
 	assert.Equal(t, firstSeen, persisted.FirstSeen, "FirstSeen must not change on re-report")
@@ -305,11 +357,11 @@ func TestResolveIssueRemovesFromActive(t *testing.T) {
 	h.RegisterIssuesObserver(storedef.IssuesObserver{ResolvedCh: ch})
 
 	h.ResolveIssue("t:id")
+	flush(t, h)
 
 	// Issue must be removed from the active set; resolved snapshot written to ResolvedCh.
 	assert.Nil(t, h.GetIssue("t:id"), "issue must be removed from active set after ResolveIssue")
-	require.Len(t, ch, 1, "resolved issue must be written to ResolvedCh")
-	got := <-ch
+	got := receiveResolved(t, ch)
 	require.NotNil(t, got.PersistedIssue)
 	assert.Equal(t, IssueStateResolved, got.PersistedIssue.State)
 
@@ -328,9 +380,9 @@ func TestResolveIssuePreservesIssueTypeAndCategory(t *testing.T) {
 	h.RegisterIssuesObserver(storedef.IssuesObserver{ResolvedCh: ch})
 
 	h.ResolveIssue("t:id")
+	flush(t, h)
 
-	require.Len(t, ch, 1)
-	got := <-ch
+	got := receiveResolved(t, ch)
 	assert.Equal(t, "custom_type", got.IssueType)
 	assert.Equal(t, "configuration", got.Category)
 }
@@ -345,9 +397,9 @@ func TestResolveAllIssuesPreservesIssueTypeAndCategory(t *testing.T) {
 	h.RegisterIssuesObserver(storedef.IssuesObserver{ResolvedCh: ch})
 
 	h.ResolveAllIssues()
+	flush(t, h)
 
-	require.Len(t, ch, 1)
-	got := <-ch
+	got := receiveResolved(t, ch)
 	assert.Equal(t, "custom_type", got.IssueType)
 	assert.Equal(t, "configuration", got.Category)
 }
@@ -355,6 +407,7 @@ func TestResolveAllIssuesPreservesIssueTypeAndCategory(t *testing.T) {
 func TestResolveIssueUnknownIDIsNoop(t *testing.T) {
 	h := newTestStore(t)
 	h.ResolveIssue("nonexistent") // must not panic or error
+	flush(t, h)
 }
 
 func TestResolveAllIssues(t *testing.T) {
@@ -363,6 +416,7 @@ func TestResolveAllIssues(t *testing.T) {
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:2", IssueName: "t"}))
 
 	h.ResolveAllIssues()
+	flush(t, h)
 
 	count, issues := h.GetAllIssues()
 	assert.Equal(t, 0, count)
@@ -380,6 +434,7 @@ func TestGetIssueNilForUnknown(t *testing.T) {
 func TestGetAllIssuesDeepCopy(t *testing.T) {
 	h := newTestStore(t)
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:id", IssueName: "t", Source: "orig"}))
+	flush(t, h)
 
 	_, issues := h.GetAllIssues()
 	got := issues["t:id"]
@@ -396,6 +451,7 @@ func TestMultiInstanceSameType(t *testing.T) {
 
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "db-error:prod-1", IssueName: "db-error"}))
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "db-error:prod-2", IssueName: "db-error"}))
+	flush(t, h)
 
 	count, issues := h.GetAllIssues()
 	assert.Equal(t, 2, count)
@@ -408,6 +464,7 @@ func TestMultiTypeSameSource(t *testing.T) {
 
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "a:id", IssueName: "type-a", Source: "mysrc"}))
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "b:id", IssueName: "type-b", Source: "mysrc"}))
+	flush(t, h)
 
 	count, _ := h.GetAllIssues()
 	assert.Equal(t, 2, count)
@@ -418,16 +475,20 @@ func TestPersistenceRoundTrip(t *testing.T) {
 	path := filepath.Join(dir, "issues.json")
 	logger := logmock.New(t)
 
-	h1 := newTestStore(t)
+	h1 := newUnstartedTestStore(t)
 	h1.persistence = newDiskPersistence(path, logger)
+	require.NoError(t, h1.start(context.Background()))
 	require.NoError(t, h1.ReportIssue(&healthplatformpayload.Issue{
 		Id: "t:id", IssueName: "t", IssueType: "custom_type", Category: "configuration", Title: "Test Issue", Source: "test-src",
+		Severity: healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_HIGH,
 	}))
+	// stop applies the queued report and saves it.
+	require.NoError(t, h1.stop(context.Background()))
 	firstSeen := h1.persistedIssues["t:id"].FirstSeen
 
-	h2 := newTestStore(t)
+	h2 := newUnstartedTestStore(t)
 	h2.persistence = newDiskPersistence(path, logger)
-	require.NoError(t, h2.loadPersistedState(context.Background()))
+	startTestStore(t, h2)
 
 	// Detailed proto payload is not persisted — it is repopulated when the check re-runs.
 	// What must survive is the lifecycle state so that storeIssue can correctly
@@ -440,11 +501,16 @@ func TestPersistenceRoundTrip(t *testing.T) {
 	assert.Equal(t, "configuration", persisted.Category)
 	assert.Equal(t, firstSeen, persisted.FirstSeen)
 	assert.Equal(t, IssueStateActive, persisted.State)
+	// Severity survives too, so the restored issue counts under it before its check reports it again.
+	high := healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_HIGH.String()
+	assert.Equal(t, high, persisted.Severity, "severity must survive persistence round-trip")
+	assert.Equal(t, 1.0, h2.metrics.activeIssues.WithValues("custom_type", high).Get())
 
 	// Re-reporting the same issue picks up the persisted firstSeen.
 	require.NoError(t, h2.ReportIssue(&healthplatformpayload.Issue{
 		Id: "t:id", IssueName: "t", Category: "permissions", Title: "Test Issue", Source: "test-src",
 	}))
+	flush(t, h2)
 	assert.Equal(t, firstSeen, h2.persistedIssues["t:id"].FirstSeen, "firstSeen must be preserved across restart")
 	assert.Equal(t, IssueStateActive, h2.persistedIssues["t:id"].State)
 	assert.Equal(t, "permissions", h2.persistedIssues["t:id"].Category, "category must reflect the latest report")
@@ -455,21 +521,22 @@ func TestLoadPersistedStatePreservesIssueTypeAndCategoryOnResolvedTombstone(t *t
 	path := filepath.Join(dir, "issues.json")
 	logger := logmock.New(t)
 
-	h1 := newTestStore(t)
+	h1 := newUnstartedTestStore(t)
 	h1.persistence = newDiskPersistence(path, logger)
+	require.NoError(t, h1.start(context.Background()))
 	require.NoError(t, h1.ReportIssue(&healthplatformpayload.Issue{
 		Id: "t:id", IssueName: "t", IssueType: "custom_type", Category: "configuration",
 	}))
 	h1.ResolveIssue("t:id")
+	require.NoError(t, h1.stop(context.Background()))
 
-	h2 := newTestStore(t)
+	h2 := newUnstartedTestStore(t)
 	h2.persistence = newDiskPersistence(path, logger)
 	ch := make(chan *healthplatformpayload.Issue, 1)
 	h2.RegisterIssuesObserver(storedef.IssuesObserver{ResolvedCh: ch})
 	require.NoError(t, h2.loadPersistedState(context.Background()))
 
-	require.Len(t, ch, 1)
-	got := <-ch
+	got := receiveResolved(t, ch)
 	assert.Equal(t, "custom_type", got.IssueType)
 	assert.Equal(t, "configuration", got.Category)
 }
@@ -494,7 +561,7 @@ func TestPersistenceVersionMismatch(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, data, 0644))
 
-	h := newTestStore(t)
+	h := newUnstartedTestStore(t)
 	h.persistence = newDiskPersistence(path, logmock.New(t))
 	require.NoError(t, h.loadPersistedState(context.Background()))
 
@@ -507,13 +574,15 @@ func TestPersistenceVersionMismatch(t *testing.T) {
 func TestResolvedTTLPruning(t *testing.T) {
 	h := newTestStore(t)
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:id", IssueName: "t"}))
+	flush(t, h)
 
 	// Back-date the resolved-at timestamp so it's older than the TTL.
+	h.issuesMux.Lock()
 	h.persistedIssues["t:id"].State = IssueStateResolved
 	h.persistedIssues["t:id"].ResolvedAt = time.Now().Add(-25 * time.Hour).Format(time.RFC3339)
+	h.issuesMux.Unlock()
 
-	mem := &memPersistence{}
-	h.persistence = mem
+	mem := h.persistence.(*memPersistence)
 	require.NoError(t, h.saveToDisk())
 
 	require.NotNil(t, mem.state)
@@ -525,6 +594,7 @@ func TestGetIssuesHTTPEndpoint(t *testing.T) {
 	h := newTestStore(t)
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t"}))
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:2", IssueName: "t"}))
+	flush(t, h)
 
 	req := httptest.NewRequest(http.MethodGet, "/health-platform/issues", nil)
 	rec := httptest.NewRecorder()
@@ -554,6 +624,7 @@ func TestFillFlareSkipsWhenEmpty(t *testing.T) {
 func TestFillFlareWritesWhenNonEmpty(t *testing.T) {
 	h := newTestStore(t)
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:id", IssueName: "t"}))
+	flush(t, h)
 
 	fb := newMockFlareBuilder()
 	require.NoError(t, h.fillFlare(context.Background(), fb))
@@ -563,38 +634,242 @@ func TestFillFlareWritesWhenNonEmpty(t *testing.T) {
 	assert.Contains(t, string(data), "t:id")
 }
 
-func TestTelemetryCounterIncrements(t *testing.T) {
-	tel := telemetrymock.New(t)
-	counter := tel.NewCounter("health_platform", "issues_detected", []string{"issue_type", "severity"}, "")
-	h := &healthPlatformImpl{
-		log:              logmock.New(t),
-		telemetry:        tel,
-		hostnameProvider: &mockHostname{name: "test-host"},
-		agentFlavor:      "agent",
-		selfIdent:        selfident.New(nil),
-		issues:           make(map[string]*storedIssue),
-		issuesByName:     make(map[string][]string),
-		persistedIssues:  make(map[string]*PersistedIssue),
-		persistence:      &memPersistence{},
-		metrics:          telemetryMetrics{issuesCounter: counter},
-	}
-
-	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:id", IssueName: "t"}))
-
-	assert.Equal(t, 1.0, counter.WithValues("t", "ISSUE_SEVERITY_UNSPECIFIED").Get())
-}
-
 func TestGetActiveIssueIDsByIssueName(t *testing.T) {
 	h := newTestStore(t)
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t"}))
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:2", IssueName: "t"}))
+	flush(t, h)
 
 	ids := h.GetActiveIssueIDsByIssueName("t")
 	assert.ElementsMatch(t, []string{"t:1", "t:2"}, ids)
 
 	h.ResolveIssue("t:1")
+	flush(t, h)
 	ids = h.GetActiveIssueIDsByIssueName("t")
 	assert.ElementsMatch(t, []string{"t:2"}, ids)
+}
+
+// receiveResolved waits for the next tombstone an observer receives.
+func receiveResolved(t *testing.T, ch <-chan *healthplatformpayload.Issue) *healthplatformpayload.Issue {
+	t.Helper()
+	select {
+	case got := <-ch:
+		return got
+	case <-time.After(5 * time.Second):
+		t.Fatal("observer did not receive a resolved issue")
+		return nil
+	}
+}
+
+func TestIssueLifecycleTelemetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newTestStore(t)
+		unspecified := healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_UNSPECIFIED.String()
+		first := &healthplatformpayload.Issue{Id: "test:1", IssueName: "Test Issue", IssueType: "test_issue"}
+		second := &healthplatformpayload.Issue{Id: "test:2", IssueName: "Test Issue", IssueType: "test_issue"}
+		other := &healthplatformpayload.Issue{Id: "other:1", IssueName: "Other Issue", IssueType: "other_issue"}
+		gauge := h.metrics.activeIssues.WithValues("test_issue", unspecified)
+		resolved := h.metrics.issuesResolved.WithValues("test_issue")
+
+		require.NoError(t, h.ReportIssue(first))
+		flush(t, h)
+		assert.Equal(t, 1.0, gauge.Get())
+		require.NoError(t, h.ReportIssue(first))
+		flush(t, h)
+		assert.Equal(t, 1.0, gauge.Get())
+		require.NoError(t, h.ReportIssue(second))
+		require.NoError(t, h.ReportIssue(other))
+		flush(t, h)
+		assert.Equal(t, 2.0, gauge.Get())
+		assert.Equal(t, 1.0, h.metrics.activeIssues.WithValues("other_issue", unspecified).Get())
+
+		time.Sleep(time.Hour)
+		h.ResolveIssue(first.Id)
+		flush(t, h)
+		assert.Equal(t, 1.0, gauge.Get())
+		assert.Equal(t, 1.0, resolved.Get())
+
+		h.ResolveIssue(first.Id)
+		h.ResolveIssue("unknown")
+		flush(t, h)
+		assert.Equal(t, 1.0, resolved.Get())
+
+		h.ResolveAllIssues()
+		flush(t, h)
+		assert.Zero(t, gauge.Get())
+		assert.Zero(t, h.metrics.activeIssues.WithValues("other_issue", unspecified).Get())
+		assert.Equal(t, 2.0, resolved.Get())
+		assert.Equal(t, 1.0, h.metrics.issuesResolved.WithValues("other_issue").Get())
+		h.ResolveAllIssues()
+		flush(t, h)
+		assert.Equal(t, 2.0, resolved.Get())
+
+		require.NoError(t, h.ReportIssue(first))
+		flush(t, h)
+		assert.Equal(t, 1.0, gauge.Get())
+		h.ResolveIssue(first.Id)
+		flush(t, h)
+		assert.Equal(t, 3.0, resolved.Get())
+	})
+}
+
+func TestRestoreActiveIssuesTelemetry(t *testing.T) {
+	h := newTestStore(t)
+	high := healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_HIGH
+	require.NoError(t, h.restorePersistedState(&PersistedState{
+		Version: persistedStateVersion,
+		Issues: map[string]*PersistedIssue{
+			"test:1":     {IssueType: "Test Issue", ProtoIssueType: "test_issue", Severity: high.String(), State: IssueStateActive},
+			"test:2":     {IssueType: "Test Issue", ProtoIssueType: "test_issue", Severity: high.String(), State: IssueStateActive},
+			"other:1":    {IssueType: "Other Issue", ProtoIssueType: "other_issue", Severity: high.String(), State: IssueStateActive},
+			"resolved:1": {IssueType: "Resolved Issue", ProtoIssueType: "resolved_issue", Severity: high.String(), State: IssueStateResolved},
+		},
+	}))
+	gauge := func(issueType string) float64 {
+		return h.metrics.activeIssues.WithValues(issueType, high.String()).Get()
+	}
+	assert.Equal(t, 2.0, gauge("test_issue"))
+	assert.Equal(t, 1.0, gauge("other_issue"))
+	assert.Zero(t, gauge("resolved_issue"))
+	assert.Zero(t, h.metrics.issuesResolved.WithValues("resolved_issue").Get())
+
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "test:1", IssueName: "Test Issue", IssueType: "test_issue", Severity: high}))
+	flush(t, h)
+	assert.Equal(t, 2.0, gauge("test_issue"))
+	h.ResolveIssue("test:2")
+	flush(t, h)
+	assert.Equal(t, 1.0, gauge("test_issue"))
+	h.ResolveAllIssues()
+	flush(t, h)
+	assert.Zero(t, gauge("test_issue"))
+	assert.Zero(t, gauge("other_issue"))
+}
+
+func TestActiveGaugeTracksProtoTypeChanges(t *testing.T) {
+	h := newTestStore(t)
+	// State written before proto types and severities were persisted.
+	require.NoError(t, h.restorePersistedState(&PersistedState{
+		Version: persistedStateVersion,
+		Issues: map[string]*PersistedIssue{
+			"test:1":         {IssueType: "Test Issue", State: IssueStateActive},
+			"other:1":        {IssueType: "Other Issue", State: IssueStateActive},
+			"missing-name:1": {State: IssueStateActive},
+		},
+	}))
+	unspecified := healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_UNSPECIFIED.String()
+	// Restored records without a severity share a series with issues reported without one.
+	unknown := h.metrics.activeIssues.WithValues("unknown", unspecified)
+	assert.Equal(t, 2.0, unknown.Get())
+
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "test:1", IssueName: "Test Issue", IssueType: "test_issue"}))
+	flush(t, h)
+	assert.Equal(t, 1.0, unknown.Get())
+	assert.Equal(t, 1.0, h.metrics.activeIssues.WithValues("test_issue", unspecified).Get())
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "test:1", IssueName: "Changed Issue", IssueType: "changed_issue"}))
+	flush(t, h)
+	assert.Zero(t, h.metrics.activeIssues.WithValues("test_issue", unspecified).Get())
+	assert.Equal(t, 1.0, h.metrics.activeIssues.WithValues("changed_issue", unspecified).Get())
+
+	// The restored other:1 and the reported unknown:1 are counted together.
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "unknown:1", IssueName: "Unknown Issue"}))
+	flush(t, h)
+	assert.Equal(t, 2.0, unknown.Get())
+	h.ResolveIssue("other:1")
+	flush(t, h)
+	assert.Equal(t, 1.0, unknown.Get())
+	h.ResolveAllIssues()
+	flush(t, h)
+	assert.Zero(t, unknown.Get())
+	assert.Zero(t, h.metrics.activeIssues.WithValues("changed_issue", unspecified).Get())
+}
+
+// TestActiveCountsMatchPersistedIssues verifies that the active_issues counts, kept up to date on each change, match a
+// count of the persisted active issues after reports, type, severity and name changes, resolutions, reopenings and
+// ResolveAllIssues.
+func TestActiveCountsMatchPersistedIssues(t *testing.T) {
+	h := newTestStore(t)
+	scanned := func() map[activeGaugeKey]int {
+		counts := make(map[activeGaugeKey]int)
+		for _, persisted := range h.persistedIssues {
+			if key, active := activeKeyOf(persisted); active {
+				counts[key]++
+			}
+		}
+		return counts
+	}
+	check := func(step string) {
+		t.Helper()
+		flush(t, h)
+		h.issuesMux.RLock()
+		defer h.issuesMux.RUnlock()
+		assert.Equal(t, scanned(), h.activeCounts, step)
+		for key, count := range h.activeCounts {
+			assert.Equal(t, float64(count), h.metrics.activeIssues.WithValues(key.issueType, key.severity).Get(), step)
+		}
+	}
+	high := healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_HIGH
+	for i := range 20 {
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("t:%d", i), IssueName: "t", IssueType: fmt.Sprintf("type-%d", i%3)}))
+	}
+	check("reported")
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:0", IssueName: "t", IssueType: "type-1", Severity: high}))
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "renamed", IssueType: "type-1"}))
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:2", IssueName: "t"}))
+	check("changed")
+	require.NoError(t, h.ResolveIssue("t:3"))
+	require.NoError(t, h.ResolveIssue("t:3"))
+	require.NoError(t, h.ResolveIssue("unknown"))
+	check("resolved")
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:3", IssueName: "t", IssueType: "type-2"}))
+	check("reopened")
+	// Issues without an IssueType are tagged unknown, so they share a series with issues of IssueType unknown.
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "untyped:1", IssueName: "t"}))
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "unknown:1", IssueName: "t", IssueType: "unknown"}))
+	require.NoError(t, h.ResolveIssue("unknown:1"))
+	check("shared series")
+	unspecified := healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_UNSPECIFIED.String()
+	assert.Equal(t, 2.0, h.metrics.activeIssues.WithValues("unknown", unspecified).Get(), "t:2 and untyped:1 are still active")
+
+	h.ResolveAllIssues()
+	check("all resolved")
+	assert.Empty(t, h.activeCounts)
+}
+
+func TestActiveGaugeTracksSeverity(t *testing.T) {
+	h := newTestStore(t)
+	high := healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_HIGH
+	low := healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_LOW
+	gauge := func(h *healthPlatformImpl, severity healthplatformpayload.IssueSeverity) float64 {
+		return h.metrics.activeIssues.WithValues("test_issue", severity.String()).Get()
+	}
+	report := func(id string, severity healthplatformpayload.IssueSeverity) {
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: id, IssueName: "Test Issue", IssueType: "test_issue", Severity: severity}))
+		flush(t, h)
+	}
+
+	report("test:1", high)
+	report("test:2", high)
+	assert.Equal(t, 2.0, gauge(h, high))
+
+	// A re-report with a new severity moves the instance between series.
+	report("test:1", low)
+	assert.Equal(t, 1.0, gauge(h, high))
+	assert.Equal(t, 1.0, gauge(h, low))
+
+	// Severity is persisted, so a restarted Agent restores the same series.
+	data, err := json.Marshal(&PersistedState{Version: persistedStateVersion, Issues: h.persistedIssues})
+	require.NoError(t, err)
+	var state PersistedState
+	require.NoError(t, json.Unmarshal(data, &state))
+	restarted := newTestStore(t)
+	require.NoError(t, restarted.restorePersistedState(&state))
+	assert.Equal(t, 1.0, gauge(restarted, high))
+	assert.Equal(t, 1.0, gauge(restarted, low))
+
+	h.ResolveIssue("test:1")
+	flush(t, h)
+	assert.Equal(t, 1.0, gauge(h, high))
+	assert.Zero(t, gauge(h, low))
 }
 
 func newTestObserver(resolvedSz int) storedef.IssuesObserver {
@@ -611,9 +886,9 @@ func TestIssuesObserverResolvedNotification(t *testing.T) {
 
 	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "i:1", IssueName: "t"}))
 	h.ResolveIssue("i:1")
+	flush(t, h)
 
-	require.Len(t, obs.ResolvedCh, 1)
-	got := <-obs.ResolvedCh
+	got := receiveResolved(t, obs.ResolvedCh)
 	assert.Equal(t, IssueStateResolved, got.PersistedIssue.GetState())
 }
 
@@ -625,4 +900,1302 @@ func TestResourceIdentityHost(t *testing.T) {
 	resourceType, resourceID := h.ResourceIdentity("test-host")
 	assert.Equal(t, "host", resourceType)
 	assert.Equal(t, "test-host", resourceID)
+}
+
+// TestMutationsDoNotWaitForSlowPersistence verifies that a hung save blocks
+// neither callers nor the worker: reports and resolutions keep applying while
+// the persister is stuck.
+func TestMutationsDoNotWaitForSlowPersistence(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		persistence := &blockingPersistence{entered: make(chan struct{}, 1), release: make(chan struct{})}
+		h := newUnstartedTestStore(t)
+		h.persistence = persistence
+		startTestStore(t, h)
+		// Registered after startTestStore, so it runs first and lets stop's final save finish.
+		t.Cleanup(func() { close(persistence.release) })
+
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:0", IssueName: "t"}))
+		time.Sleep(persistInterval) // advance virtual time to trigger the first save
+		synctest.Wait()             // the worker applies t:0 and the persister blocks in save()
+
+		// Verify callers don't block while the persister is stuck.
+		for i := 1; i <= 100; i++ {
+			assert.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("t:%d", i), IssueName: "t"}))
+		}
+		h.ResolveIssue("t:0")
+		h.ResolveAllIssues()
+		synctest.Wait() // the worker applies mutations while the persister is still blocked
+
+		count, _ := h.GetAllIssues()
+		assert.Zero(t, count, "the worker kept applying mutations while the save was stuck")
+	})
+}
+
+// TestBurstOfReportsIsPersistedOnce verifies that persistence is driven by the
+// timer rather than by each mutation: a burst costs no writes until the
+// interval elapses, and stop saves everything still pending exactly once.
+func TestBurstOfReportsIsPersistedOnce(t *testing.T) {
+	h := newUnstartedTestStore(t)
+	h.persistInterval = time.Hour
+	mem := h.persistence.(*memPersistence)
+	require.NoError(t, h.start(context.Background()))
+
+	for i := 0; i < 100; i++ {
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("t:%d", i%10), IssueName: "t"}))
+	}
+	h.ResolveIssue("t:0")
+	flush(t, h)
+	_, saves := mem.saved()
+	assert.Zero(t, saves, "nothing is written before the persist interval elapses")
+
+	require.NoError(t, h.stop(context.Background()))
+	state, saves := mem.saved()
+	assert.Equal(t, 1, saves, "stop saves pending changes once")
+	require.NotNil(t, state)
+	assert.Len(t, state.Issues, 10)
+	assert.Equal(t, IssueStateResolved, state.Issues["t:0"].State)
+}
+
+// TestStopTimeoutKeepsFinalSaveAfterDrain verifies that when stop's context
+// expires before the worker finishes draining, the final save still waits for
+// the drain, so it includes every mutation accepted before stop.
+func TestStopTimeoutKeepsFinalSaveAfterDrain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newUnstartedTestStore(t)
+		h.persistInterval = time.Hour
+		mem := h.persistence.(*memPersistence)
+		// Start only the persister: the worker stands in for one still draining.
+		go h.runPersister()
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:0", IssueName: "t"}))
+		h.ResolveIssue("t:0")
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		require.ErrorIs(t, h.stop(ctx), context.Canceled)
+		synctest.Wait()
+		select {
+		case <-h.persisterDone:
+			t.Fatal("the final save must wait for the worker to drain")
+		default:
+		}
+
+		go h.runWorker()
+		select {
+		case <-h.persisterDone:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the persister did not stop after the drain")
+		}
+		state, saves := mem.saved()
+		assert.Equal(t, 1, saves)
+		require.NotNil(t, state)
+		assert.Equal(t, IssueStateResolved, state.Issues["t:0"].State, "the final save must include the drained resolution")
+	})
+}
+
+// TestPersistsOnTimerOnlyWhenChanged verifies that the persister saves on its
+// interval once state changed, and skips ticks where nothing changed.
+func TestPersistsOnTimerOnlyWhenChanged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newTestStore(t)
+		mem := h.persistence.(*memPersistence)
+
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:id", IssueName: "t"}))
+		synctest.Wait()
+		_, saves := mem.saved()
+		assert.Zero(t, saves)
+
+		time.Sleep(persistInterval)
+		synctest.Wait()
+		state, saves := mem.saved()
+		assert.Equal(t, 1, saves)
+		require.NotNil(t, state)
+		assert.Equal(t, IssueStateActive, state.Issues["t:id"].State)
+
+		time.Sleep(10 * persistInterval)
+		synctest.Wait()
+		_, saves = mem.saved()
+		assert.Equal(t, 1, saves, "no save while nothing changed")
+
+		h.ResolveIssue("t:id")
+		time.Sleep(persistInterval)
+		synctest.Wait()
+		state, saves = mem.saved()
+		assert.Equal(t, 2, saves)
+		assert.Equal(t, IssueStateResolved, state.Issues["t:id"].State)
+	})
+}
+
+// TestFailedSaveIsRetried verifies that a failed save is retried on the next
+// tick even when nothing else changes.
+func TestFailedSaveIsRetried(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newUnstartedTestStore(t)
+		persistence := &failingPersistence{failures: 1}
+		h.persistence = persistence
+		startTestStore(t, h)
+
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:id", IssueName: "t"}))
+		time.Sleep(persistInterval)
+		synctest.Wait()
+		_, saves := persistence.saved()
+		assert.Zero(t, saves, "first save failed")
+
+		time.Sleep(persistInterval)
+		synctest.Wait()
+		state, saves := persistence.saved()
+		assert.Equal(t, 1, saves, "retried on the next tick")
+		require.NotNil(t, state)
+		assert.Contains(t, state.Issues, "t:id")
+	})
+}
+
+// failingPersistence fails its first failures saves, then stores in memory.
+type failingPersistence struct {
+	memPersistence
+	failures int
+}
+
+func (f *failingPersistence) save(state *PersistedState) error {
+	f.mu.Lock()
+	if f.failures > 0 {
+		f.failures--
+		f.mu.Unlock()
+		return assert.AnError
+	}
+	f.mu.Unlock()
+	return f.memPersistence.save(state)
+}
+
+// fillNewIssues reports maxPendingNewIssuesPerType new issues of type name, named name, to a store whose worker doesn't
+// apply them, so that the type is at its bound.
+func fillNewIssues(t *testing.T, h *healthPlatformImpl, name string) {
+	t.Helper()
+	for i := range maxPendingNewIssuesPerType {
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("%s:%d", name, i), IssueName: name, IssueType: name}))
+	}
+}
+
+// TestNewIssuesAreBoundedPerType verifies that once an IssueType has too many new issues pending, its next new issue
+// is dropped without waiting, while other IssueTypes' new issues are still admitted.
+func TestNewIssuesAreBoundedPerType(t *testing.T) {
+	h := newUnstartedTestStore(t) // no worker, so nothing applies the changes
+	fillNewIssues(t, h, "noisy")
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		assert.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "noisy:overflow", IssueName: "noisy", IssueType: "noisy"}),
+			storedef.ErrQueueFull, "a dropped report must return an error")
+		assert.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "quiet:1", IssueName: "quiet", IssueType: "quiet"}),
+			"another IssueType must not be crowded out")
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("callers blocked on a full IssueType")
+	}
+	assert.Equal(t, 1.0, h.metrics.droppedOperations.WithValues("report_issue").Get())
+
+	startTestStore(t, h)
+	flush(t, h)
+	assert.NotNil(t, h.GetIssue("noisy:0"))
+	assert.Nil(t, h.GetIssue("noisy:overflow"))
+	assert.NotNil(t, h.GetIssue("quiet:1"))
+}
+
+// TestNewIssuesAreBoundedInTotal verifies that new issues are bounded across IssueNames too, as remote reporters
+// choose their IssueName.
+func TestNewIssuesAreBoundedInTotal(t *testing.T) {
+	h := newUnstartedTestStore(t)
+	for i := range maxPendingNewIssues {
+		name := fmt.Sprintf("name-%d", i/maxPendingNewIssuesPerType)
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("%s:%d", name, i), IssueName: name, IssueType: name}))
+	}
+	assert.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "fresh:1", IssueName: "fresh"}), storedef.ErrQueueFull)
+}
+
+// TestChangesToHeldIssuesAreKeptUnderLoad verifies that resolutions and updates of issues the store holds are admitted
+// and applied however many new issues are pending, so that a busy reporter can't leave an issue active.
+func TestChangesToHeldIssuesAreKeptUnderLoad(t *testing.T) {
+	gate := GateWorker(t)
+	h := newTestStore(t)
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "held:resolved", IssueName: "noisy"}))
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "held:updated", IssueName: "noisy", Title: "before"}))
+	flush(t, h)
+
+	gate.Hold()
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "noisy:parked", IssueName: "noisy"}))
+	gate.WaitParked(t)
+	refused := false
+	for i := 0; i < 2*maxPendingNewIssuesPerType && !refused; i++ {
+		err := h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("noisy:%d", i), IssueName: "noisy"})
+		if err != nil {
+			require.ErrorIs(t, err, storedef.ErrQueueFull)
+			refused = true
+		}
+	}
+	require.True(t, refused, "new noisy issues were never refused")
+
+	require.NoError(t, h.ResolveIssue("held:resolved"), "a resolution must not be dropped under load")
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "held:updated", IssueName: "noisy", Title: "after"}),
+		"an update of a held issue must not be dropped under load")
+	assert.Zero(t, h.metrics.droppedOperations.WithValues("resolve_issue").Get())
+
+	gate.Release()
+	flush(t, h)
+	assert.Nil(t, h.GetIssue("held:resolved"))
+	assert.Equal(t, "after", h.GetIssue("held:updated").GetTitle())
+}
+
+// TestResolutionOfIssueBeingAppliedIsKept verifies that a resolution made while the worker applies the issue's report
+// is kept: the report is then in neither the pending changes nor the store, and taking the resolution for a no-op
+// would leave the issue active.
+func TestResolutionOfIssueBeingAppliedIsKept(t *testing.T) {
+	gate := GateWorker(t)
+	h := newTestStore(t)
+	gate.Hold()
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t"}))
+	gate.WaitParked(t) // the worker took the report and waits before applying it
+
+	require.NoError(t, h.ResolveIssue("t:1"))
+	gate.Release()
+	flush(t, h)
+	assert.Nil(t, h.GetIssue("t:1"), "the resolution must apply after the report")
+}
+
+// TestResolutionBeforeStartResolvesRestoredIssue verifies that a resolution made before the store restored its saved
+// issues is kept and applied after the restore, rather than taken for a no-op on an issue the store doesn't hold yet.
+func TestResolutionBeforeStartResolvesRestoredIssue(t *testing.T) {
+	h := newUnstartedTestStore(t)
+	h.persistence = &memPersistence{state: &PersistedState{
+		Version: persistedStateVersion,
+		Issues:  map[string]*PersistedIssue{"t:saved": {IssueType: "t", State: IssueStateActive}},
+	}}
+	require.NoError(t, h.ResolveIssue("t:saved"))
+	startTestStore(t, h)
+	flush(t, h)
+	assert.Empty(t, h.GetActiveIssueIDsByIssueName("t"), "the saved issue must be resolved")
+}
+
+// stallingLogger blocks the warnings containing match until unblock is called.
+type stallingLogger struct {
+	log.Component
+	match       string
+	entered     chan struct{}
+	release     chan struct{}
+	releaseOnce sync.Once
+}
+
+func (l *stallingLogger) Warnf(format string, params ...interface{}) error {
+	if strings.Contains(format, l.match) {
+		select {
+		case l.entered <- struct{}{}:
+		default:
+		}
+		<-l.release
+	}
+	return l.Component.Warnf(format, params...)
+}
+
+func (l *stallingLogger) unblock() { l.releaseOnce.Do(func() { close(l.release) }) }
+
+// TestAdmissionDoesNotWaitForWorker verifies that reporting and resolving never wait for the worker, even while it is
+// stuck writing to the store, for example on a stalled log write: callers may be on a critical path.
+func TestAdmissionDoesNotWaitForWorker(t *testing.T) {
+	logger := &stallingLogger{Component: logmock.New(t), match: "changed type", entered: make(chan struct{}, 1), release: make(chan struct{})}
+	h := newHealthPlatform(logger, telemetrymock.New(t), &mockHostname{name: "test-host"}, "agent", selfident.New(nil), &memPersistence{})
+	startTestStore(t, h)
+	// Registered after the store's stop, so it runs first: stop waits for a worker stalled in the logger.
+	t.Cleanup(logger.unblock)
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "first"}))
+	flush(t, h)
+
+	// The worker logs the type change while it writes the issue, and stalls there.
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "second"}))
+	select {
+	case <-logger.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the worker never logged the type change")
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		assert.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:2", IssueName: "first"}))
+		assert.NoError(t, h.ResolveIssue("t:1"))
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("ReportIssue or ResolveIssue waited for the worker")
+	}
+	logger.unblock()
+	flush(t, h)
+	assert.Nil(t, h.GetIssue("t:1"))
+	assert.NotNil(t, h.GetIssue("t:2"))
+}
+
+// TestReportsAfterEarlyResolutionsStayWithinBounds verifies that reports of issues resolved before the store restored
+// its saved issues still count against their IssueType's bound.
+func TestReportsAfterEarlyResolutionsStayWithinBounds(t *testing.T) {
+	h := newUnstartedTestStore(t)
+	for i := range maxPendingNewIssuesPerType + 1 {
+		require.NoError(t, h.ResolveIssue(fmt.Sprintf("early:%d", i)))
+	}
+	for i := range maxPendingNewIssuesPerType {
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("early:%d", i), IssueName: "early", IssueType: "early"}))
+	}
+	assert.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("early:%d", maxPendingNewIssuesPerType), IssueName: "early", IssueType: "early"}),
+		storedef.ErrQueueFull)
+	assert.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "other:1", IssueName: "other", IssueType: "other"}), "another IssueType must not be crowded out")
+}
+
+// pendingKinds returns the kinds of the changes h has pending.
+func pendingKinds(h *healthPlatformImpl) []pendingKind {
+	h.pendingMu.Lock()
+	defer h.pendingMu.Unlock()
+	var kinds []pendingKind
+	for _, change := range h.pendingState.changes {
+		kinds = append(kinds, change.kind)
+	}
+	return kinds
+}
+
+// TestNewIssueLimitRaisesBoundForItsType verifies that a declared new issue limit raises the bound on pending new
+// issues for its IssueType only: other types keep the default.
+func TestNewIssueLimitRaisesBoundForItsType(t *testing.T) {
+	h := newUnstartedTestStore(t) // no worker, so the reports stay pending
+	h.setNewIssueLimits([]storedef.NewIssueLimits{{"bursty": 250}})
+	report := func(name string, i int) error {
+		return h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("%s:%d", name, i), IssueName: name, IssueType: name})
+	}
+	for i := range 250 {
+		require.NoError(t, report("bursty", i))
+	}
+	assert.ErrorIs(t, report("bursty", 250), storedef.ErrQueueFull)
+	for i := range maxPendingNewIssuesPerType {
+		require.NoError(t, report("quiet", i))
+	}
+	assert.ErrorIs(t, report("quiet", maxPendingNewIssuesPerType), storedef.ErrQueueFull, "other types keep the default")
+}
+
+// TestNewIssueLimitsAreValidated verifies that a limit that isn't positive, or has no IssueType, is ignored, that one
+// above the total bound is lowered to it, and that the highest of the limits several providers set for a type wins.
+func TestNewIssueLimitsAreValidated(t *testing.T) {
+	h := newUnstartedTestStore(t)
+	h.setNewIssueLimits([]storedef.NewIssueLimits{
+		{"": 5, "zero": 0, "negative": -1, "huge": maxPendingNewIssues * 10, "twice": 200},
+		{"twice": 150},
+	})
+	h.pendingMu.Lock()
+	defer h.pendingMu.Unlock()
+	s := &h.pendingState
+	assert.Equal(t, maxPendingNewIssuesPerType, s.newIssueLimit("zero"))
+	assert.Equal(t, maxPendingNewIssuesPerType, s.newIssueLimit("negative"))
+	assert.Equal(t, maxPendingNewIssues, s.newIssueLimit("huge"))
+	assert.Equal(t, 200, s.newIssueLimit("twice"))
+	assert.NotContains(t, s.newLimits, "")
+}
+
+// TestUnknownSeveritiesCountAsUnspecified verifies that a severity outside IssueSeverity, which proto3 accepts, is
+// stored as unspecified, so that the active_issues gauge keeps a bounded set of severity series.
+func TestUnknownSeveritiesCountAsUnspecified(t *testing.T) {
+	h := newTestStore(t)
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{
+		Id: "t:1", IssueName: "t", IssueType: "t", Severity: healthplatformpayload.IssueSeverity(999),
+	}))
+	flush(t, h)
+	assert.Equal(t, healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_UNSPECIFIED, h.GetIssue("t:1").GetSeverity())
+	assert.Equal(t, 1.0, h.metrics.activeIssues.WithValues("t", "ISSUE_SEVERITY_UNSPECIFIED").Get())
+}
+
+// TestRepeatedReportsMerge verifies that a report with the same IssueName as the issue's pending one replaces it, as
+// applying both would only leave the later one, and that a ResolveAllIssues right after another is dropped. Before
+// the store restored its saved issues, a repeated resolution merges too, as it would apply right after the first.
+func TestRepeatedReportsMerge(t *testing.T) {
+	h := newUnstartedTestStore(t)
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t", Title: "first"}))
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t", Title: "latest"}))
+	require.NoError(t, h.ResolveIssue("t:2"))
+	require.NoError(t, h.ResolveIssue("t:2"))
+	h.ResolveAllIssues()
+	h.ResolveAllIssues()
+	assert.Equal(t, []pendingKind{pendingReport, pendingResolve, pendingResolveAll}, pendingKinds(h))
+}
+
+// fillUnknownResolutions holds the worker and fills the bound on resolutions that may change nothing, so that a
+// resolution counted against it is refused until the gate is released.
+func fillUnknownResolutions(t *testing.T, h *healthPlatformImpl, gate *WorkerGate) {
+	t.Helper()
+	gate.Hold()
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "parked:1", IssueName: "parked"}))
+	gate.WaitParked(t)
+	for i := range maxPendingUnknownResolutions {
+		require.NoError(t, h.ResolveIssue(fmt.Sprintf("unknown:%d", i)))
+	}
+	require.ErrorIs(t, h.ResolveIssue("unknown:fresh"), storedef.ErrQueueFull, "the bound must be full")
+}
+
+// TestRetriedResolutionRecoversLostNotification verifies that a caller retrying a resolution whose notification was
+// lost to a full observer channel notifies observers again, even when unrelated resolutions of unknown issues filled
+// their bound, and when a report of the issue was refused meanwhile: the issue was resolved recently, so the retry
+// isn't counted against that bound.
+func TestRetriedResolutionRecoversLostNotification(t *testing.T) {
+	gate := GateWorker(t)
+	h := newTestStore(t)
+	obs := newTestObserver(1)
+	h.RegisterIssuesObserver(obs)
+	obs.ResolvedCh <- &healthplatformpayload.Issue{Id: "filler"} // full: the first resolution's notification is lost
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "victim:1", IssueName: "t", IssueType: "t"}))
+	require.NoError(t, h.ResolveIssue("victim:1"))
+	flush(t, h)
+	require.Equal(t, "filler", receiveResolved(t, obs.ResolvedCh).GetId(), "the first notification was lost")
+
+	fillUnknownResolutions(t, h, gate)
+	fillNewIssues(t, h, "t")
+	require.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "victim:1", IssueName: "t", IssueType: "t"}), storedef.ErrQueueFull,
+		"a refused report must not end the retry window")
+	require.NoError(t, h.ResolveIssue("victim:1"), "a retry must not be refused by unrelated unknown resolutions")
+	gate.Release()
+	flush(t, h)
+	assert.Equal(t, "victim:1", receiveResolved(t, obs.ResolvedCh).GetId(), "the retry must notify")
+}
+
+// TestResolutionBeforeRestoreOpensRetryWindow verifies that a resolution made before the store restored the issue it
+// resolves opens a retry window once the worker applied it: the window starts when the issue is resolved, not when
+// the resolution was admitted.
+func TestResolutionBeforeRestoreOpensRetryWindow(t *testing.T) {
+	gate := GateWorker(t)
+	h := newUnstartedTestStore(t)
+	h.persistence = &memPersistence{state: &PersistedState{
+		Version: persistedStateVersion,
+		Issues:  map[string]*PersistedIssue{"saved:1": {IssueType: "t", State: IssueStateActive}},
+	}}
+	require.NoError(t, h.ResolveIssue("saved:1"))
+	startTestStore(t, h)
+	flush(t, h)
+	require.Nil(t, h.GetIssue("saved:1"))
+
+	fillUnknownResolutions(t, h, gate)
+	assert.NoError(t, h.ResolveIssue("saved:1"), "a retry must be admitted")
+	gate.Release()
+}
+
+// TestRetryDoesNotExtendRetryWindow verifies that the retry window runs from the issue's first resolution: a retry
+// doesn't restart it, so the record of resolved issues can't be kept alive by retries.
+func TestRetryDoesNotExtendRetryWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := GateWorker(t)
+		h := newTestStore(t)
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t"}))
+		require.NoError(t, h.ResolveIssue("t:1"))
+		flush(t, h)
+
+		time.Sleep(resolvedIssueTTL - time.Hour)
+		require.NoError(t, h.ResolveIssue("t:1"))
+		flush(t, h)
+		time.Sleep(2 * time.Hour)
+		fillUnknownResolutions(t, h, gate)
+		assert.ErrorIs(t, h.ResolveIssue("t:1"), storedef.ErrQueueFull, "the window ran out a day after the first resolution")
+		gate.Release()
+	})
+}
+
+// TestExpiredRetryDoesNotReopenRetryWindow verifies that a resolution retried once the window ran out, which counts
+// as unknown, doesn't open a new one when applied: the window comes from the issue's ResolvedAt, which a retry leaves
+// as it was.
+func TestExpiredRetryDoesNotReopenRetryWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := GateWorker(t)
+		h := newTestStore(t)
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t"}))
+		require.NoError(t, h.ResolveIssue("t:1"))
+		flush(t, h)
+
+		time.Sleep(resolvedIssueTTL + time.Minute)
+		require.NoError(t, h.ResolveIssue("t:1"), "a late retry is admitted, counted as unknown")
+		flush(t, h)
+		fillUnknownResolutions(t, h, gate)
+		assert.ErrorIs(t, h.ResolveIssue("t:1"), storedef.ErrQueueFull, "the late retry must not reopen the window")
+		gate.Release()
+	})
+}
+
+// TestResolveAllAndRetriesStayBounded verifies that alternating ResolveAllIssues with retries of a recently resolved
+// issue can't grow the pending changes without bound while the worker is stalled: with a ResolveAllIssues pending,
+// a retry counts against the bound on resolutions that may change nothing.
+func TestResolveAllAndRetriesStayBounded(t *testing.T) {
+	gate := GateWorker(t)
+	h := newTestStore(t)
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t"}))
+	require.NoError(t, h.ResolveIssue("t:1"))
+	flush(t, h)
+
+	gate.Hold()
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "parked:1", IssueName: "parked"}))
+	gate.WaitParked(t)
+	for range 3 * maxPendingUnknownResolutions {
+		h.ResolveAllIssues()
+		_ = h.ResolveIssue("t:1")
+	}
+	assert.LessOrEqual(t, len(pendingKinds(h)), 2*maxPendingUnknownResolutions+1)
+	gate.Release()
+}
+
+// TestRestoredTombstoneWithoutResolvedAtIsNoRetry verifies that a tombstone restored without a valid ResolvedAt gets
+// no retry window: a fallback to the current time would renew it on every retry.
+func TestRestoredTombstoneWithoutResolvedAtIsNoRetry(t *testing.T) {
+	gate := GateWorker(t)
+	h := newUnstartedTestStore(t)
+	h.persistence = &memPersistence{state: &PersistedState{
+		Version: persistedStateVersion,
+		Issues:  map[string]*PersistedIssue{"saved:1": {IssueType: "t", State: IssueStateResolved, ResolvedAt: "not a time"}},
+	}}
+	startTestStore(t, h)
+	fillUnknownResolutions(t, h, gate)
+	assert.ErrorIs(t, h.ResolveIssue("saved:1"), storedef.ErrQueueFull)
+	gate.Release()
+}
+
+// changeLogger records the state-change messages the store logs.
+type changeLogger struct {
+	log.Component
+	mu      sync.Mutex
+	changes []string
+}
+
+func (l *changeLogger) Info(v ...interface{}) {
+	if msg := fmt.Sprint(v...); strings.Contains(msg, "issue CHANGED") {
+		l.mu.Lock()
+		l.changes = append(l.changes, msg)
+		l.mu.Unlock()
+	}
+	l.Component.Info(v...)
+}
+
+// TestMergedReportsLogOneTransition verifies the documented logging of merged reports: a report replacing a pending
+// one is applied in its place, so the store logs one transition, from the stored issue to the latest report, and
+// none for the report it replaced.
+func TestMergedReportsLogOneTransition(t *testing.T) {
+	gate := GateWorker(t)
+	logger := &changeLogger{Component: logmock.New(t)}
+	h := newHealthPlatform(logger, telemetrymock.New(t), &mockHostname{name: "test-host"}, "agent", selfident.New(nil), &memPersistence{})
+	startTestStore(t, h)
+	low := healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_LOW
+	high := healthplatformpayload.IssueSeverity_ISSUE_SEVERITY_HIGH
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t", Severity: low}))
+	flush(t, h)
+
+	gate.Hold()
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "parked:1", IssueName: "parked"}))
+	gate.WaitParked(t)
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t", Severity: high}))
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t", Severity: low}))
+	gate.Release()
+	flush(t, h)
+
+	logger.mu.Lock()
+	defer logger.mu.Unlock()
+	assert.Empty(t, logger.changes, "the replaced high-severity report must not be logged")
+	assert.Equal(t, low, h.GetIssue("t:1").GetSeverity())
+}
+
+// TestRestoredTombstoneResolutionIsARetry verifies that resolving an issue restored as resolved isn't counted
+// against the bound on resolutions that may change nothing: it is a retry of a resolution made before the restart.
+func TestRestoredTombstoneResolutionIsARetry(t *testing.T) {
+	gate := GateWorker(t)
+	h := newUnstartedTestStore(t)
+	h.persistence = &memPersistence{state: &PersistedState{
+		Version: persistedStateVersion,
+		Issues: map[string]*PersistedIssue{"saved:1": {
+			IssueType: "t", State: IssueStateResolved, ResolvedAt: time.Now().Add(-time.Hour).Format(time.RFC3339),
+		}},
+	}}
+	startTestStore(t, h)
+	fillUnknownResolutions(t, h, gate)
+	assert.NoError(t, h.ResolveIssue("saved:1"))
+	gate.Release()
+}
+
+// TestOldResolutionRetryCountsAsUnknown verifies that a resolution retried after resolvedIssueTTL, when the store
+// pruned the tombstone, counts against the bound on resolutions that may change nothing again, so the record of
+// resolved issues stays bounded.
+func TestOldResolutionRetryCountsAsUnknown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := GateWorker(t)
+		h := newTestStore(t)
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t"}))
+		require.NoError(t, h.ResolveIssue("t:1"))
+		flush(t, h)
+
+		time.Sleep(resolvedIssueTTL + time.Minute)
+		fillUnknownResolutions(t, h, gate)
+		assert.ErrorIs(t, h.ResolveIssue("t:1"), storedef.ErrQueueFull)
+		gate.Release()
+	})
+}
+
+// TestBoundsCountChangesUntilApplied verifies that a change counts against its bound until the worker applied it,
+// not only until the worker took it, so a stalled worker can't let a second full batch in.
+func TestBoundsCountChangesUntilApplied(t *testing.T) {
+	gate := GateWorker(t)
+	h := newTestStore(t)
+	gate.Hold()
+	fillNewIssues(t, h, "full")
+	gate.WaitParked(t) // the worker took some of them and waits before applying the first
+	assert.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "full:overflow", IssueName: "full", IssueType: "full"}), storedef.ErrQueueFull)
+}
+
+// TestFullBoundsReopenOnceApplied verifies that every bound admits changes again once the worker applied what filled
+// it: a change that isn't released when applied would leave the store refusing that kind of change for good.
+func TestFullBoundsReopenOnceApplied(t *testing.T) {
+	for name, fill := range map[string]struct {
+		fill  func(t *testing.T, h *healthPlatformImpl)
+		fresh func(h *healthPlatformImpl) error
+	}{
+		"new issues of one type": {
+			fill: func(t *testing.T, h *healthPlatformImpl) { fillNewIssues(t, h, "full") },
+			fresh: func(h *healthPlatformImpl) error {
+				return h.ReportIssue(&healthplatformpayload.Issue{Id: "full:fresh", IssueName: "full", IssueType: "full"})
+			},
+		},
+		"new issues in total": {
+			fill: func(t *testing.T, h *healthPlatformImpl) {
+				// The parked report counts until applied, so one fewer fills the total.
+				for i := range maxPendingNewIssues - 1 {
+					name := fmt.Sprintf("name-%d", i/maxPendingNewIssuesPerType)
+					require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("%s:%d", name, i), IssueName: name, IssueType: name}))
+				}
+			},
+			fresh: func(h *healthPlatformImpl) error {
+				return h.ReportIssue(&healthplatformpayload.Issue{Id: "fresh:1", IssueName: "fresh", IssueType: "fresh"})
+			},
+		},
+		"resolutions that may change nothing": {
+			fill: func(t *testing.T, h *healthPlatformImpl) {
+				for i := range maxPendingUnknownResolutions {
+					require.NoError(t, h.ResolveIssue(fmt.Sprintf("unknown:%d", i)))
+				}
+			},
+			fresh: func(h *healthPlatformImpl) error { return h.ResolveIssue("unknown:fresh") },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gate := GateWorker(t)
+			h := newTestStore(t)
+			gate.Hold()
+			require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "parked:1", IssueName: "parked", IssueType: "parked"}))
+			gate.WaitParked(t)
+			fill.fill(t, h)
+			require.ErrorIs(t, fill.fresh(h), storedef.ErrQueueFull, "the bound must be full")
+
+			gate.Release()
+			flush(t, h)
+			assert.NoError(t, fill.fresh(h), "the bound must admit changes again once the worker applied them")
+		})
+	}
+}
+
+// TestChangesApplyInCallOrder verifies that alternating changes to one issue are all kept, so each applies as if
+// applied right away.
+func TestChangesApplyInCallOrder(t *testing.T) {
+	h := newUnstartedTestStore(t)
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t"}))
+	require.NoError(t, h.ResolveIssue("t:1"))
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t", Title: "reopened"}))
+	assert.Equal(t, []pendingKind{pendingReport, pendingResolve, pendingReport}, pendingKinds(h))
+
+	startTestStore(t, h)
+	flush(t, h)
+	assert.Equal(t, "reopened", h.GetIssue("t:1").GetTitle())
+}
+
+// TestReportsCountUnderTheirOwnType verifies that each report of a new issue counts under the IssueType it was made
+// with, so that changing an issue's type between reports can't move a charge off a full IssueType.
+func TestReportsCountUnderTheirOwnType(t *testing.T) {
+	h := newUnstartedTestStore(t)
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "a", IssueType: "a"}))
+	require.NoError(t, h.ResolveIssue("t:1"))
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "b", IssueType: "b"}))
+	h.pendingMu.Lock()
+	defer h.pendingMu.Unlock()
+	assert.Equal(t, map[string]int{"a": 1, "b": 1}, h.pendingState.newPerType)
+}
+
+// TestRepeatChangingTypeMovesItsCharge verifies that a report replacing a pending report of a new issue with another
+// IssueType moves its charge to that type, as it is applied under it, and is refused when that type is full, so that
+// changing types on a pending report can't bypass a type's bound.
+func TestRepeatChangingTypeMovesItsCharge(t *testing.T) {
+	h := newUnstartedTestStore(t)
+	fillNewIssues(t, h, "full")
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "n", IssueType: "a"}))
+	assert.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "n", IssueType: "full"}), storedef.ErrQueueFull,
+		"moving into a full type must be refused")
+
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "n", IssueType: "b"}))
+	h.pendingMu.Lock()
+	defer h.pendingMu.Unlock()
+	assert.NotContains(t, h.pendingState.newPerType, "a", "the charge left its old type")
+	assert.Equal(t, 1, h.pendingState.newPerType["b"], "the charge moved to the type the report is applied under")
+	assert.Equal(t, maxPendingNewIssuesPerType, h.pendingState.newPerType["full"])
+}
+
+// TestIssuesOfOneTypeShareItsBound verifies that the issues of one IssueType count against one bound whatever their
+// IDs, as an integration reports one issue per instance, and that issues reported without an IssueType share one.
+func TestIssuesOfOneTypeShareItsBound(t *testing.T) {
+	h := newUnstartedTestStore(t)
+	for i := range maxPendingNewIssuesPerType {
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{
+			Id: fmt.Sprintf("postgres_connectivity:instance-%d", i), IssueName: "Postgres Connectivity", IssueType: "postgres_connectivity",
+		}))
+	}
+	assert.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{
+		Id: "postgres_connectivity:instance-new", IssueName: "Postgres Connectivity", IssueType: "postgres_connectivity",
+	}), storedef.ErrQueueFull, "another instance of a full type must be refused")
+	assert.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "other:1", IssueName: "Other", IssueType: "other"}))
+
+	for i := range maxPendingNewIssuesPerType {
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("untyped:%d", i), IssueName: fmt.Sprintf("name-%d", i)}))
+	}
+	assert.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "untyped:new", IssueName: "fresh"}), storedef.ErrQueueFull,
+		"issues without an IssueType share one bound")
+}
+
+// TestRenamingAnIssueCountsAsNew verifies that a report under another IssueName than the issue's counts as a new
+// issue, as it starts a new lifecycle, so that alternating names on one issue can't bypass the bounds.
+func TestRenamingAnIssueCountsAsNew(t *testing.T) {
+	h := newUnstartedTestStore(t)
+	fillNewIssues(t, h, "full")
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "a", IssueType: "a"}))
+	assert.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "full", IssueType: "full"}), storedef.ErrQueueFull,
+		"a rename into a full IssueType must be refused")
+
+	refused := false
+	for i := 0; i < 3*maxPendingNewIssuesPerType && !refused; i++ {
+		name := []string{"a", "b"}[i%2]
+		refused = h.ReportIssue(&healthplatformpayload.Issue{Id: "t:2", IssueName: name, IssueType: name}) != nil
+	}
+	assert.True(t, refused, "alternating IssueNames on one issue must reach a bound")
+}
+
+// TestUnknownResolutionsAreBounded verifies that, once the store restored its saved issues, resolutions of issues it
+// neither holds nor has a pending change of are bounded, by a bound of their own, while a resolution of a pending
+// issue is still admitted.
+func TestUnknownResolutionsAreBounded(t *testing.T) {
+	gate := GateWorker(t)
+	h := newTestStore(t)
+	gate.Hold()
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "parked", IssueName: "t"}))
+	gate.WaitParked(t)
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "pending:1", IssueName: "t"}))
+	for i := range maxPendingUnknownResolutions {
+		require.NoError(t, h.ResolveIssue(fmt.Sprintf("unknown:%d", i)))
+	}
+	assert.ErrorIs(t, h.ResolveIssue("unknown:overflow"), storedef.ErrQueueFull)
+	assert.NoError(t, h.ResolveIssue("pending:1"), "a resolution of a pending issue must be admitted")
+	assert.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "new:1", IssueName: "t"}), "new issues have their own bound")
+}
+
+// TestResolveAllBeforeRestoreIsHonored verifies that issues restored while a ResolveAllIssues is pending aren't
+// taken as held: they will be resolved, so reporting one again counts as a new issue.
+func TestResolveAllBeforeRestoreIsHonored(t *testing.T) {
+	h := newUnstartedTestStore(t)
+	h.ResolveAllIssues()
+	fillNewIssues(t, h, "saved")
+	require.NoError(t, h.restorePersistedState(&PersistedState{
+		Version: persistedStateVersion,
+		Issues:  map[string]*PersistedIssue{"saved:restored": {IssueType: "saved", State: IssueStateActive}},
+	}))
+	assert.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "saved:restored", IssueName: "saved", IssueType: "saved"}), storedef.ErrQueueFull)
+}
+
+// TestReplacedReportLatestApplies verifies that the worker applies the latest payload of a report that replaced a
+// pending one.
+func TestReplacedReportLatestApplies(t *testing.T) {
+	h := newUnstartedTestStore(t)
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t", Title: "first"}))
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t", Title: "latest"}))
+	assert.Equal(t, []pendingKind{pendingReport}, pendingKinds(h))
+
+	startTestStore(t, h)
+	flush(t, h)
+	assert.Equal(t, "latest", h.GetIssue("t:1").GetTitle())
+}
+
+// TestInvalidUTF8NamesAreRejected verifies that an issue whose IssueName or IssueType isn't valid UTF-8 is rejected
+// when reported, as both become telemetry labels, which panic on it, while one with another such field is stored:
+// egress sends JSON, which replaces the invalid bytes.
+func TestInvalidUTF8NamesAreRejected(t *testing.T) {
+	h := newTestStore(t)
+	for name, issue := range map[string]*healthplatformpayload.Issue{
+		"IssueName": {Id: "bad:name", IssueName: "\xff"},
+		"IssueType": {Id: "bad:type", IssueName: "t", IssueType: "\xff"},
+	} {
+		err := h.ReportIssue(issue)
+		require.Error(t, err, name)
+		assert.NotErrorIs(t, err, storedef.ErrQueueFull, name)
+	}
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:title", IssueName: "t", Title: "\xff"}))
+	flush(t, h)
+	count, _ := h.GetAllIssues()
+	assert.Equal(t, 1, count, "only the issue with valid names is stored")
+	assert.NotNil(t, h.GetIssue("t:title"), "an invalid title must not drop the issue")
+}
+
+// TestPanicWhileStoringReleasesIssuesLock verifies that a panic while storing an issue, which the worker recovers,
+// doesn't leave issuesMux locked: every later change and read would block on it for the Agent's lifetime. Prometheus
+// panics on a label that isn't valid UTF-8, as the active_issues gauge's issue_type is when the issue's IssueType
+// isn't; ReportIssue rejects such issues, so this stores one directly.
+func TestPanicWhileStoringReleasesIssuesLock(t *testing.T) {
+	h := newUnstartedTestStore(t)
+	h.apply(func() {
+		h.storeIssue("t", &healthplatformpayload.Issue{Id: "bad:1", IssueName: "t", IssueType: "\xff"})
+	})
+
+	read := make(chan struct{})
+	go func() {
+		defer close(read)
+		h.GetAllIssues()
+	}()
+	select {
+	case <-read:
+	case <-time.After(5 * time.Second):
+		t.Fatal("issuesMux is still locked after the panic")
+	}
+	// The gauge is set before the issue is added, so an absent issue shows the panic did happen.
+	assert.Nil(t, h.GetIssue("bad:1"), "storing must have panicked on the gauge label")
+}
+
+// TestRepeatedResolutionResendsIt verifies that resolving an issue already resolved notifies observers again, as it
+// did before, so a reporter retrying a resolution can recover one whose notification was lost.
+func TestRepeatedResolutionResendsIt(t *testing.T) {
+	h := newTestStore(t)
+	obs := newTestObserver(4)
+	h.RegisterIssuesObserver(obs)
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t"}))
+	require.NoError(t, h.ResolveIssue("t:1"))
+	flush(t, h)
+	assert.Equal(t, "t:1", receiveResolved(t, obs.ResolvedCh).GetId())
+
+	require.NoError(t, h.ResolveIssue("t:1"))
+	flush(t, h)
+	assert.Equal(t, "t:1", receiveResolved(t, obs.ResolvedCh).GetId(), "a repeated resolution must notify again")
+}
+
+// TestNameChangeBetweenPendingReportsResetsLifecycle verifies that reports of one issue under different IssueNames
+// aren't merged: each name change resets its lifecycle, as if applied right away, so its FirstSeen is refreshed.
+func TestNameChangeBetweenPendingReportsResetsLifecycle(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := GateWorker(t)
+		h := newTestStore(t)
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "a"}))
+		flush(t, h)
+		firstSeen := h.GetIssue("t:1").GetPersistedIssue().GetFirstSeen()
+		time.Sleep(time.Hour)
+
+		gate.Hold()
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "parked", IssueName: "a"}))
+		gate.WaitParked(t)
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "b"}))
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "a"}))
+		gate.Release()
+		flush(t, h)
+
+		issue := h.GetIssue("t:1")
+		assert.Equal(t, "a", issue.GetIssueName())
+		assert.NotEqual(t, firstSeen, issue.GetPersistedIssue().GetFirstSeen(), "the name changes must reset the lifecycle")
+	})
+}
+
+// TestResolutionsBeforeRestoreAreBounded verifies that resolutions made before the store restored its saved issues
+// can't grow without bound: repeats of a pending resolution add nothing, and distinct ones count against the bound
+// on resolutions that may change nothing, which new issues filling their own bounds don't take from. A resolution of
+// an issue with a pending report changes it, so it is still admitted.
+// TestResolutionBeforeStartResolvesRestoredIssue covers a saved issue's resolution applying once restored.
+func TestResolutionsBeforeRestoreAreBounded(t *testing.T) {
+	h := newUnstartedTestStore(t)
+	for i := range maxPendingNewIssues {
+		name := fmt.Sprintf("name-%d", i/maxPendingNewIssuesPerType)
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("%s:%d", name, i), IssueName: name, IssueType: name}))
+	}
+	require.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "fresh:1", IssueName: "fresh"}), storedef.ErrQueueFull)
+	before := len(pendingKinds(h))
+
+	for i := range maxPendingUnknownResolutions {
+		require.NoError(t, h.ResolveIssue(fmt.Sprintf("unknown:%d", i)), "new issues must not crowd out resolutions")
+	}
+	require.NoError(t, h.ResolveIssue("unknown:0"), "a repeat of a pending resolution is accepted")
+	assert.Equal(t, before+maxPendingUnknownResolutions, len(pendingKinds(h)), "a repeat adds nothing")
+	assert.ErrorIs(t, h.ResolveIssue("unknown:overflow"), storedef.ErrQueueFull, "distinct resolutions are bounded")
+
+	require.NoError(t, h.ResolveIssue("name-0:0"), "the resolution of an issue with a pending report changes it")
+	kinds := pendingKinds(h)
+	assert.Equal(t, pendingResolve, kinds[len(kinds)-1])
+}
+
+// TestResolveAllResolvesHeldIssueOnce verifies that an update of a held issue pending when ResolveAllIssues is called
+// applies first, so the issue is resolved once, with the FirstSeen it had, rather than resolved, reported again and
+// resolved again.
+func TestResolveAllResolvesHeldIssueOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := GateWorker(t)
+		h := newTestStore(t)
+		obs := newTestObserver(16)
+		h.RegisterIssuesObserver(obs)
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "held", IssueName: "t"}))
+		flush(t, h)
+		firstSeen := h.GetIssue("held").GetPersistedIssue().GetFirstSeen()
+		time.Sleep(time.Hour) // a FirstSeen reset would show
+
+		gate.Hold()
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "parked", IssueName: "t"}))
+		gate.WaitParked(t)
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "held", IssueName: "t", Title: "updated"}))
+		h.ResolveAllIssues()
+		gate.Release()
+		flush(t, h)
+		synctest.Wait()
+
+		var held []*healthplatformpayload.Issue
+		for len(obs.ResolvedCh) > 0 {
+			if resolved := <-obs.ResolvedCh; resolved.GetId() == "held" {
+				held = append(held, resolved)
+			}
+		}
+		require.Len(t, held, 1, "the held issue must be resolved once")
+		assert.Equal(t, firstSeen, held[0].GetPersistedIssue().GetFirstSeen())
+	})
+}
+
+// TestResolveAllAppliesBeforeLaterChanges verifies that ResolveAllIssues resolves what was reported before it and
+// leaves what is reported after it active.
+func TestResolveAllAppliesBeforeLaterChanges(t *testing.T) {
+	gate := GateWorker(t)
+	h := newTestStore(t)
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "held", IssueName: "t"}))
+	flush(t, h)
+
+	gate.Hold()
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "parked", IssueName: "t"}))
+	gate.WaitParked(t)
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "before", IssueName: "t"}))
+	h.ResolveAllIssues()
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "after", IssueName: "t"}))
+	gate.Release()
+	flush(t, h)
+
+	assert.Nil(t, h.GetIssue("held"))
+	assert.Nil(t, h.GetIssue("parked"))
+	assert.Nil(t, h.GetIssue("before"))
+	assert.NotNil(t, h.GetIssue("after"))
+}
+
+// TestMutationsApplyInCallOrder verifies that the worker applies reports and
+// resolutions for the same issue in the order they were made.
+func TestMutationsApplyInCallOrder(t *testing.T) {
+	h := newTestStore(t)
+
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "a", IssueName: "t"}))
+	h.ResolveIssue("a")
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "a", IssueName: "t"}))
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "b", IssueName: "t"}))
+	h.ResolveIssue("b")
+	flush(t, h)
+
+	assert.NotNil(t, h.GetIssue("a"), "re-reported after its resolution")
+	assert.Nil(t, h.GetIssue("b"), "resolved after its report")
+}
+
+// TestReportIssueCopiesCallerIssue verifies that the queued issue is detached
+// from the caller's, so a reporter reusing its *Issue can't change what's stored.
+func TestReportIssueCopiesCallerIssue(t *testing.T) {
+	h := newTestStore(t)
+	issue := &healthplatformpayload.Issue{Id: "t:id", IssueName: "t", Title: "original"}
+
+	require.NoError(t, h.ReportIssue(issue))
+	issue.Title = "reused"
+	flush(t, h)
+
+	assert.Equal(t, "original", h.GetIssue("t:id").GetTitle())
+	assert.Empty(t, issue.DetectedAt, "the store must not write to the caller's issue")
+}
+
+// TestReportsQueuedBeforeStartApplyAfterRestore verifies that the worker only
+// starts once persisted state is restored, so an early report updates the
+// restored record instead of being overwritten by it.
+func TestReportsQueuedBeforeStartApplyAfterRestore(t *testing.T) {
+	old := time.Now().Add(-time.Hour).Format(time.RFC3339)
+	h := newUnstartedTestStore(t)
+	h.persistence = &memPersistence{state: &PersistedState{
+		Version: persistedStateVersion,
+		Issues: map[string]*PersistedIssue{
+			"t:id": {IssueType: "t", State: IssueStateActive, FirstSeen: old, LastSeen: old},
+		},
+	}}
+
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:id", IssueName: "t"}))
+	startTestStore(t, h)
+	flush(t, h)
+
+	persisted := h.persistedIssues["t:id"]
+	require.NotNil(t, persisted)
+	assert.Equal(t, old, persisted.FirstSeen, "FirstSeen comes from the restored record")
+	assert.NotEqual(t, old, persisted.LastSeen, "the report applied on top of the restored record")
+	assert.NotNil(t, h.GetIssue("t:id"))
+}
+
+// TestReportsRacingStopAreAllAppliedAndSaved verifies that every report
+// ReportIssue accepts while stop runs concurrently is applied and included in
+// the final save: closing admission and sending must be one step relative to
+// stop, or a report could land after the worker drained and be lost. Reporters
+// keep reporting until after stop returns, and stop starts only once reports
+// are flowing, so reports overlap the closing transition; the scenario repeats
+// to widen that window.
+func TestReportsRacingStopAreAllAppliedAndSaved(t *testing.T) {
+	for range 20 {
+		h := newUnstartedTestStore(t)
+		h.persistInterval = time.Hour // only the final save on stop
+		mem := h.persistence.(*memPersistence)
+		require.NoError(t, h.start(context.Background()))
+
+		var (
+			mu         sync.Mutex
+			accepted   []string
+			unexpected []error
+			flowing    atomic.Int32
+			wg         sync.WaitGroup
+		)
+		stopped := make(chan struct{})
+		for r := range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := 0; ; i++ {
+					select {
+					case <-stopped:
+						return
+					default:
+					}
+					id := fmt.Sprintf("t:%d:%d", r, i)
+					err := h.ReportIssue(&healthplatformpayload.Issue{Id: id, IssueName: "t"})
+					mu.Lock()
+					switch {
+					case err == nil:
+						accepted = append(accepted, id)
+						flowing.Add(1)
+					case !errors.Is(err, storedef.ErrQueueFull):
+						unexpected = append(unexpected, err)
+					}
+					mu.Unlock()
+				}
+			}()
+		}
+		require.Eventually(t, func() bool { return flowing.Load() >= 50 }, 5*time.Second, time.Millisecond)
+		require.NoError(t, h.stop(context.Background()))
+		close(stopped)
+		wg.Wait()
+
+		mu.Lock()
+		require.Empty(t, unexpected)
+		state, _ := mem.saved()
+		require.NotNil(t, state, "reports were accepted, so stop must save")
+		for _, id := range accepted {
+			require.NotNil(t, h.GetIssue(id), "accepted report %s must be applied", id)
+			require.Contains(t, state.Issues, id, "accepted report %s must be in the final save", id)
+		}
+		mu.Unlock()
+	}
+}
+
+// TestMutationsAfterStopAreDroppedAndCounted verifies that once stop began,
+// mutations are rejected without blocking and counted as dropped.
+func TestMutationsAfterStopAreDroppedAndCounted(t *testing.T) {
+	h := newUnstartedTestStore(t)
+	require.NoError(t, h.start(context.Background()))
+	require.NoError(t, h.stop(context.Background()))
+
+	require.ErrorIs(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:1", IssueName: "t"}), storedef.ErrQueueFull)
+	require.ErrorIs(t, h.ResolveIssue("t:1"), storedef.ErrQueueFull)
+	h.ResolveAllIssues()
+
+	dropped := h.metrics.droppedOperations
+	assert.Equal(t, 1.0, dropped.WithValues("report_issue").Get())
+	assert.Equal(t, 1.0, dropped.WithValues("resolve_issue").Get())
+	assert.Equal(t, 1.0, dropped.WithValues("resolve_all_issues").Get())
+	assert.Nil(t, h.GetIssue("t:1"))
+}
+
+// TestReadsRaceWithWorkerAndPersister exercises every read path while the
+// worker applies mutations and the persister saves, so the race detector
+// (dda inv test --race) catches any read that skips the store's locks.
+func TestReadsRaceWithWorkerAndPersister(t *testing.T) {
+	h := newUnstartedTestStore(t)
+	h.persistInterval = time.Millisecond
+	startTestStore(t, h)
+
+	const rounds = 200
+	var wg sync.WaitGroup
+	for w := range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range rounds {
+				id := fmt.Sprintf("t:%d:%d", w, i%10)
+				_ = h.ReportIssue(&healthplatformpayload.Issue{Id: id, IssueName: "t", IssueType: "t_type"})
+				if i%3 == 0 {
+					h.ResolveIssue(id)
+				}
+				if i%50 == 0 {
+					h.ResolveAllIssues()
+				}
+			}
+		}()
+	}
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range rounds {
+				h.GetAllIssues()
+				h.GetIssue(fmt.Sprintf("t:0:%d", i%10))
+				h.GetActiveIssueIDsByIssueName("t")
+				h.getIssuesHandler(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/health-platform/issues", nil))
+				assert.NoError(t, h.fillFlare(context.Background(), newMockFlareBuilder()))
+			}
+		}()
+	}
+	// No flush: the writers can leave the queue full, and stop in the
+	// cleanup drains it.
+	wg.Wait()
+}
+
+// TestChangeAppliedDuringSaveIsSavedNextTick verifies that a change applied
+// while a save is in progress is not lost: the next tick saves it.
+func TestChangeAppliedDuringSaveIsSavedNextTick(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		persistence := &blockingPersistence{entered: make(chan struct{}, 1), release: make(chan struct{})}
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(persistence.release) }) }
+		h := newUnstartedTestStore(t)
+		h.persistence = persistence
+		require.NoError(t, h.start(context.Background()))
+		// On any failure, unblock the persister and stop the store so the
+		// bubble exits with the real assertion message.
+		defer func() {
+			release()
+			_ = h.stop(context.Background())
+		}()
+
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:before", IssueName: "t"}))
+		time.Sleep(persistInterval)
+		synctest.Wait()
+		select {
+		case <-persistence.entered: // the persister snapshotted t:before and blocks in save
+		default:
+			t.Fatal("the save never started")
+		}
+
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:during", IssueName: "t"}))
+		flush(t, h)
+		release()
+		synctest.Wait()
+		state, _ := persistence.saved()
+		require.NotNil(t, state)
+		require.Contains(t, state.Issues, "t:before")
+		require.NotContains(t, state.Issues, "t:during", "the in-progress save snapshotted before the change")
+
+		time.Sleep(persistInterval)
+		synctest.Wait()
+		state, _ = persistence.saved()
+		assert.Contains(t, state.Issues, "t:during", "the next tick must save the change applied during the save")
+	})
+}
+
+// TestWorkerSurvivesPanickingChange verifies that a panic while applying one
+// change is recovered and the worker keeps applying the next ones.
+func TestWorkerSurvivesPanickingChange(t *testing.T) {
+	previous := beforeApply
+	var panicked atomic.Bool
+	beforeApply = func() {
+		if panicked.CompareAndSwap(false, true) {
+			panic("boom")
+		}
+	}
+	t.Cleanup(func() { beforeApply = previous })
+	h := newTestStore(t)
+
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:panics", IssueName: "t"}))
+	require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: "t:after", IssueName: "t"}))
+	flush(t, h)
+	require.True(t, panicked.Load())
+	assert.Nil(t, h.GetIssue("t:panics"), "the change that panicked is not applied")
+	assert.NotNil(t, h.GetIssue("t:after"), "the worker must keep running after a panic")
+}
+
+// dropWarningPrefix starts the warning the store logs for a dropped change
+const dropWarningPrefix = "health platform: dropping "
+
+// blockingDropLogger blocks the warnings for dropped changes until unblock is called, standing in for a stalled log
+// sink. Every other message goes straight through, so only the drop warning can stall.
+type blockingDropLogger struct {
+	log.Component
+	entered     chan struct{}
+	release     chan struct{}
+	releaseOnce sync.Once
+}
+
+func (l *blockingDropLogger) Warnf(format string, params ...interface{}) error {
+	if strings.HasPrefix(format, dropWarningPrefix) {
+		select {
+		case l.entered <- struct{}{}:
+		default:
+		}
+		<-l.release
+		return nil
+	}
+	return l.Component.Warnf(format, params...)
+}
+
+func (l *blockingDropLogger) unblock() { l.releaseOnce.Do(func() { close(l.release) }) }
+
+// TestStalledDropLogDoesNotHoldUpStop verifies that the warning logged for a dropped change is written after closeMu
+// is released: a stalled log write must not keep stop, which needs the write lock, from completing. It uses real time:
+// a regression would block stop on a mutex, which never lets a testing/synctest bubble advance.
+func TestStalledDropLogDoesNotHoldUpStop(t *testing.T) {
+	logger := &blockingDropLogger{Component: logmock.New(t), entered: make(chan struct{}, 1), release: make(chan struct{})}
+	h := newHealthPlatform(logger, telemetrymock.New(t), &mockHostname{name: "test-host"}, "agent", selfident.New(nil), &memPersistence{})
+	for i := range maxPendingNewIssuesPerType { // no worker yet, so nothing applies them
+		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("t:%d", i), IssueName: "t"}))
+	}
+
+	// The next report is dropped, and its warning blocks. The test waits for this goroutine before returning, on every
+	// path, so nothing logs after it ends.
+	reported := make(chan struct{})
+	go func() {
+		defer close(reported)
+		_ = h.ReportIssue(&healthplatformpayload.Issue{Id: "t:overflow", IssueName: "t"})
+	}()
+	select {
+	case <-logger.entered:
+	case <-time.After(5 * time.Second):
+		logger.unblock()
+		<-reported
+		t.Fatal("the dropped report was not logged")
+	}
+
+	require.NoError(t, h.start(context.Background()))
+	stopped := make(chan error, 1)
+	go func() { stopped <- h.stop(context.Background()) }()
+	var stopErr error
+	select {
+	case stopErr = <-stopped:
+	case <-time.After(5 * time.Second):
+		logger.unblock()
+		<-stopped
+		<-reported
+		t.Fatal("stop waited for a stalled log write")
+	}
+	logger.unblock()
+	<-reported
+	require.NoError(t, stopErr)
 }

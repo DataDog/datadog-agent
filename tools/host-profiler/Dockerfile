@@ -7,8 +7,9 @@ RUN ARCH=$(dpkg --print-architecture) && \
     DDA_VERSION="v$(cat /tmp/dda.version)" && \
     if [ "$ARCH" = "amd64" ]; then DDA_ARCH="x86_64"; \
     elif [ "$ARCH" = "arm64" ]; then DDA_ARCH="aarch64"; fi && \
-    curl -fsSL --retry 4 "https://github.com/DataDog/datadog-agent-dev/releases/download/${DDA_VERSION}/dda-${DDA_ARCH}-unknown-linux-gnu.tar.gz" \
-    | tar -xzf - -C /usr/local/bin && \
+    curl -fsSL --retry 4 --retry-all-errors -o /tmp/dda.tgz "https://github.com/DataDog/datadog-agent-dev/releases/download/${DDA_VERSION}/dda-${DDA_ARCH}-unknown-linux-gnu.tar.gz" && \
+    tar -xzf /tmp/dda.tgz -C /usr/local/bin && \
+    rm /tmp/dda.tgz && \
     chmod +x /usr/local/bin/dda
 
 FROM golang:1.26.11-trixie

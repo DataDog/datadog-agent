@@ -24,6 +24,7 @@ Platform semantics mirror omnibus's Stripper
 """
 
 load("@rules_cc//cc:find_cc_toolchain.bzl", "CC_TOOLCHAIN_ATTRS", "find_cc_toolchain", "use_cc_toolchain")
+load(":toolchain.bzl", "TreeStripperInfo")
 
 def _linux_driver_impl(ctx):
     cc_toolchain = find_cc_toolchain(ctx)
@@ -52,16 +53,31 @@ STRIP="{strip}"
             strip = cc_toolchain.strip_executable,
         ),
     )
-    return [DefaultInfo(
-        executable = driver,
-        files = depset([driver], transitive = [cc_toolchain.all_files]),
-        runfiles = ctx.runfiles(transitive_files = cc_toolchain.all_files),
-    )]
+    return [
+        DefaultInfo(
+            executable = driver,
+            files = depset([driver], transitive = [cc_toolchain.all_files]),
+            runfiles = ctx.runfiles(transitive_files = cc_toolchain.all_files),
+        ),
+        TreeStripperInfo(
+            executable = ctx.attr._strip_symbols[DefaultInfo].files_to_run,
+            args = ["--objcopy", cc_toolchain.objcopy_executable],
+            tools = cc_toolchain.all_files,
+        ),
+    ]
 
 linux_dd_strip_driver = rule(
     implementation = _linux_driver_impl,
     doc = "Generates the Linux objcopy/strip debug-split driver from the resolved cc_toolchain.",
-    attrs = CC_TOOLCHAIN_ATTRS,
+    attrs = CC_TOOLCHAIN_ATTRS |
+            {
+                "_strip_symbols": attr.label(
+                    default = ":strip_symbols",
+                    doc = "executable target that applies symbol stripping to a tree",
+                    cfg = "exec",
+                    executable = True,
+                ),
+            },
     toolchains = use_cc_toolchain(),
     fragments = ["cpp"],
 )

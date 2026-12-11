@@ -24,6 +24,7 @@ type deviceOptions struct {
 	migChildIndex           *int
 	migComputeInstanceIndex *int
 	minorNumber             *int
+	gpuCores                *int
 	uuid                    *string
 	archSet                 bool
 	architecture            nvml.DeviceArchitecture
@@ -39,6 +40,9 @@ type deviceOptions struct {
 	scopedFieldValues       map[uint32]map[uint32]MockFieldValue
 	nvlinkStates            []nvml.EnableState
 	nvlinkStateErrors       map[int]nvml.Return
+	nvlinkRemotes           map[int]NVLinkRemote
+	p2pStatuses             map[string]map[nvml.GpuP2PCapsIndex]MockP2PStatus
+	pciInfo                 *nvml.PciInfo
 	migChildUUIDs           map[int]string
 	gridFeatures            *nvml.GridLicensableFeatures
 	gridFeaturesReturn      *nvml.Return
@@ -77,12 +81,20 @@ func (o deviceOptions) isVGPU() bool {
 	return o.mode == DeviceFeatureVGPU
 }
 
-func (o deviceOptions) shouldMarkMIGUnsupported() bool {
+// shouldMarkMIGChildUnsupported returns true for the APIs that MIG children do not support. The GPU in
+// MIG mode that hosts them (the MIG parent) still supports them.
+func (o deviceOptions) shouldMarkMIGChildUnsupported() bool {
+	return o.isMIGChild()
+}
+
+// shouldMarkAnyMIGUnsupported returns true for the APIs that neither MIG children nor their parent
+// support while it is in MIG mode.
+func (o deviceOptions) shouldMarkAnyMIGUnsupported() bool {
 	return o.isMIGMode() || o.isMIGChild()
 }
 
-func (o deviceOptions) shouldMarkMIGOrVGPUUnsupported() bool {
-	return o.shouldMarkMIGUnsupported() || o.isVGPU()
+func (o deviceOptions) shouldMarkMIGChildOrVGPUUnsupported() bool {
+	return o.shouldMarkMIGChildUnsupported() || o.isVGPU()
 }
 
 func (o deviceOptions) nvlinkSupported() bool {
@@ -98,6 +110,13 @@ func (o deviceOptions) effectiveArchitecture() (nvml.DeviceArchitecture, int, in
 
 func (o deviceOptions) effectiveUUID() string {
 	return *o.uuid
+}
+
+func (o deviceOptions) effectiveGPUCores(deviceIdx int) int {
+	if o.gpuCores != nil {
+		return *o.gpuCores
+	}
+	return gpuCores(deviceIdx)
 }
 
 func (o deviceOptions) migDeviceCount(deviceIdx int) int {
@@ -141,14 +160,19 @@ func configureDeviceMock(mock *MockDevice, deviceIdx int, opts deviceOptions, mi
 	fieldValuesCounter := uint64(0)
 	fieldValuesCounterMu := sync.Mutex{}
 	arch, major, minor := opts.effectiveArchitecture()
-	isMIGUnsupported := opts.shouldMarkMIGUnsupported()
-	isMIGOrVGPUUnsupported := opts.shouldMarkMIGOrVGPUUnsupported()
+	// A GPU in MIG mode (the MIG parent) still supports most APIs, so the isMIGChild* variables only apply to
+	// MIG children (and vGPU). The isAnyMIG* variables also apply to the parent: it does not support the APIs
+	// behind fan speed, remapped rows, process utilization or utilization samples.
+	isMIGChildUnsupported := opts.shouldMarkMIGChildUnsupported()
+	isMIGChildOrVGPUUnsupported := opts.shouldMarkMIGChildOrVGPUUnsupported()
+	isAnyMIGUnsupported := opts.shouldMarkAnyMIGUnsupported()
+	isAnyMIGOrVGPUUnsupported := isAnyMIGUnsupported || opts.isVGPU()
 	deviceUUID := opts.effectiveUUID()
 	deviceMigChildren := opts.migChildUUIDs
 
 	mock.Device = nvmlmock.Device{
 		GetNumGpuCoresFunc: func() (int, nvml.Return) {
-			return GPUCores[deviceIdx], nvml.SUCCESS
+			return opts.effectiveGPUCores(deviceIdx), nvml.SUCCESS
 		},
 		GetCudaComputeCapabilityFunc: func() (int, int, nvml.Return) {
 			if opts.isMIGChild() {
@@ -171,9 +195,6 @@ func configureDeviceMock(mock *MockDevice, deviceIdx int, opts deviceOptions, mi
 		GetSerialFunc: func() (string, nvml.Return) {
 			return "", nvml.ERROR_NOT_SUPPORTED
 		},
-		GetNumaNodeIdFunc: func() (int, nvml.Return) {
-			return 0, nvml.ERROR_NOT_SUPPORTED
-		},
 		GetNameFunc: func() (string, nvml.Return) {
 			if opts.isMIGChild() {
 				return DefaultGPUName + " MIG 3g.40gb", nvml.SUCCESS
@@ -192,7 +213,7 @@ func configureDeviceMock(mock *MockDevice, deviceIdx int, opts deviceOptions, mi
 					return nvml.DeviceAttributes{}, nvml.ERROR_NOT_SUPPORTED
 				}
 
-				profileInfo := getGpuInstanceProfileInfo(deviceIdx, len(deviceMigChildren))
+				profileInfo := getGpuInstanceProfileInfo(opts.effectiveGPUCores(deviceIdx), len(deviceMigChildren))
 				return nvml.DeviceAttributes{
 					MultiprocessorCount: profileInfo.MultiprocessorCount,
 					MemorySizeMB:        profileInfo.MemorySizeMB,
@@ -204,10 +225,8 @@ func configureDeviceMock(mock *MockDevice, deviceIdx int, opts deviceOptions, mi
 			if opts.isMIGChild() || !opts.migEnabled {
 				return nvml.DEVICE_MIG_DISABLE, 0, nvml.SUCCESS
 			}
-			if opts.migDeviceCount(deviceIdx) > 0 {
-				return nvml.DEVICE_MIG_ENABLE, 0, nvml.SUCCESS
-			}
-			return nvml.DEVICE_MIG_DISABLE, 0, nvml.SUCCESS
+			// MIG mode is enabled even if no MIG devices have been created yet.
+			return nvml.DEVICE_MIG_ENABLE, 0, nvml.SUCCESS
 		},
 		GetMaxMigDeviceCountFunc: func() (int, nvml.Return) {
 			if opts.isMIGChild() || !opts.migEnabled {
@@ -243,7 +262,7 @@ func configureDeviceMock(mock *MockDevice, deviceIdx int, opts deviceOptions, mi
 			return DefaultMemoryBusWidth, nvml.SUCCESS
 		},
 		GetMaxClockInfoFunc: func(clockType nvml.ClockType) (uint32, nvml.Return) {
-			if isMIGOrVGPUUnsupported {
+			if isMIGChildOrVGPUUnsupported {
 				return 0, nvml.ERROR_NOT_SUPPORTED
 			}
 			rate, ok := DefaultMaxClockRates[clockType]
@@ -253,7 +272,7 @@ func configureDeviceMock(mock *MockDevice, deviceIdx int, opts deviceOptions, mi
 			return rate, nvml.SUCCESS
 		},
 		GetClockInfoFunc: func(clockType nvml.ClockType) (uint32, nvml.Return) {
-			if isMIGUnsupported {
+			if isMIGChildUnsupported {
 				return 0, nvml.ERROR_NOT_SUPPORTED
 			}
 			rate, ok := DefaultMaxClockRates[clockType]
@@ -263,25 +282,25 @@ func configureDeviceMock(mock *MockDevice, deviceIdx int, opts deviceOptions, mi
 			return rate / 2, nvml.SUCCESS
 		},
 		GetCurrentClocksThrottleReasonsFunc: func() (uint64, nvml.Return) {
-			if isMIGOrVGPUUnsupported {
+			if isMIGChildOrVGPUUnsupported {
 				return 0, nvml.ERROR_NOT_SUPPORTED
 			}
 			return 0, nvml.SUCCESS
 		},
 		GetPowerManagementLimitFunc: func() (uint32, nvml.Return) {
-			if isMIGOrVGPUUnsupported {
+			if isMIGChildOrVGPUUnsupported {
 				return 0, nvml.ERROR_NOT_SUPPORTED
 			}
 			return 250000, nvml.SUCCESS
 		},
 		GetPowerUsageFunc: func() (uint32, nvml.Return) {
-			if isMIGOrVGPUUnsupported {
+			if isMIGChildOrVGPUUnsupported {
 				return 0, nvml.ERROR_NOT_SUPPORTED
 			}
 			return 150000, nvml.SUCCESS
 		},
 		GetTotalEnergyConsumptionFunc: func() (uint64, nvml.Return) {
-			if isMIGOrVGPUUnsupported {
+			if isMIGChildOrVGPUUnsupported {
 				return 0, nvml.ERROR_NOT_SUPPORTED
 			}
 			if arch < nvml.DEVICE_ARCH_VOLTA {
@@ -290,64 +309,76 @@ func configureDeviceMock(mock *MockDevice, deviceIdx int, opts deviceOptions, mi
 			return 12345, nvml.SUCCESS
 		},
 		GetTemperatureFunc: func(_ nvml.TemperatureSensors) (uint32, nvml.Return) {
-			if isMIGOrVGPUUnsupported {
+			if isMIGChildOrVGPUUnsupported {
 				return 0, nvml.ERROR_NOT_SUPPORTED
 			}
 			return 60, nvml.SUCCESS
 		},
 		GetFanSpeedFunc: func() (uint32, nvml.Return) {
-			if isMIGOrVGPUUnsupported {
+			if isAnyMIGOrVGPUUnsupported {
 				return 0, nvml.ERROR_NOT_SUPPORTED
 			}
 			return 40, nvml.SUCCESS
 		},
 		GetPerformanceStateFunc: func() (nvml.Pstates, nvml.Return) {
-			if isMIGUnsupported {
+			if isMIGChildUnsupported {
 				return 0, nvml.ERROR_NOT_SUPPORTED
 			}
 			return nvml.PSTATE_0, nvml.SUCCESS
 		},
 		GetPcieThroughputFunc: func(_ nvml.PcieUtilCounter) (uint32, nvml.Return) {
-			if isMIGOrVGPUUnsupported {
+			if isMIGChildOrVGPUUnsupported {
 				return 0, nvml.ERROR_NOT_SUPPORTED
 			}
 			return 42, nvml.SUCCESS
 		},
 		GetPcieReplayCounterFunc: func() (int, nvml.Return) {
-			if isMIGOrVGPUUnsupported {
+			if isMIGChildOrVGPUUnsupported {
 				return 0, nvml.ERROR_NOT_SUPPORTED
 			}
 			return 0, nvml.SUCCESS
 		},
 		GetCurrPcieLinkGenerationFunc: func() (int, nvml.Return) {
-			if isMIGOrVGPUUnsupported {
+			if isMIGChildOrVGPUUnsupported {
 				return 0, nvml.ERROR_NOT_SUPPORTED
 			}
 			return 1, nvml.SUCCESS
 		},
 		GetMaxPcieLinkGenerationFunc: func() (int, nvml.Return) {
-			if isMIGOrVGPUUnsupported {
+			if isMIGChildOrVGPUUnsupported {
 				return 0, nvml.ERROR_NOT_SUPPORTED
 			}
 			return 4, nvml.SUCCESS
 		},
+		GetGpuMaxPcieLinkGenerationFunc: func() (int, nvml.Return) {
+			if isMIGChildOrVGPUUnsupported {
+				return 0, nvml.ERROR_NOT_SUPPORTED
+			}
+			return 4, nvml.SUCCESS
+		},
+		GetBoardPartNumberFunc: func() (string, nvml.Return) {
+			return "", nvml.ERROR_NOT_SUPPORTED
+		},
 		GetCurrPcieLinkWidthFunc: func() (int, nvml.Return) {
-			if isMIGOrVGPUUnsupported {
+			if isMIGChildOrVGPUUnsupported {
 				return 0, nvml.ERROR_NOT_SUPPORTED
 			}
 			return 8, nvml.SUCCESS
 		},
 		GetMaxPcieLinkWidthFunc: func() (int, nvml.Return) {
-			if isMIGOrVGPUUnsupported {
+			if isMIGChildOrVGPUUnsupported {
 				return 0, nvml.ERROR_NOT_SUPPORTED
 			}
 			return 16, nvml.SUCCESS
 		},
 		GetPciInfoFunc: func() (nvml.PciInfo, nvml.Return) {
+			if opts.pciInfo != nil {
+				return *opts.pciInfo, nvml.SUCCESS
+			}
 			return DefaultPCIBusIDFields, nvml.SUCCESS
 		},
 		GetRemappedRowsFunc: func() (int, int, bool, bool, nvml.Return) {
-			if isMIGOrVGPUUnsupported {
+			if isAnyMIGOrVGPUUnsupported {
 				return 0, 0, false, false, nvml.ERROR_NOT_SUPPORTED
 			}
 			if arch < nvml.DEVICE_ARCH_AMPERE {
@@ -356,7 +387,7 @@ func configureDeviceMock(mock *MockDevice, deviceIdx int, opts deviceOptions, mi
 			return 0, 0, false, false, nvml.SUCCESS
 		},
 		GetRetiredPages_v2Func: func(_ nvml.PageRetirementCause) ([]uint64, []uint64, nvml.Return) {
-			if isMIGOrVGPUUnsupported {
+			if isMIGChildOrVGPUUnsupported {
 				return nil, nil, nvml.ERROR_NOT_SUPPORTED
 			}
 			// Dynamic page retirement is supported from Kepler to Turing; Ampere and
@@ -367,7 +398,7 @@ func configureDeviceMock(mock *MockDevice, deviceIdx int, opts deviceOptions, mi
 			return nil, nil, nvml.SUCCESS
 		},
 		GetRepairStatusFunc: func() (nvml.RepairStatus, nvml.Return) {
-			if isMIGOrVGPUUnsupported {
+			if isMIGChildOrVGPUUnsupported {
 				return nvml.RepairStatus{}, nvml.ERROR_NOT_SUPPORTED
 			}
 			if arch < nvml.DEVICE_ARCH_TURING {
@@ -376,7 +407,7 @@ func configureDeviceMock(mock *MockDevice, deviceIdx int, opts deviceOptions, mi
 			return nvml.RepairStatus{}, nvml.SUCCESS
 		},
 		GetNvLinkStateFunc: func(link int) (nvml.EnableState, nvml.Return) {
-			if isMIGUnsupported || !opts.nvlinkSupported() {
+			if isMIGChildUnsupported || !opts.nvlinkSupported() {
 				return 0, nvml.ERROR_NOT_SUPPORTED
 			}
 			if ret, ok := opts.nvlinkStateErrors[link]; ok && ret != nvml.SUCCESS {
@@ -394,19 +425,47 @@ func configureDeviceMock(mock *MockDevice, deviceIdx int, opts deviceOptions, mi
 			return nvml.FEATURE_ENABLED, nvml.SUCCESS
 		},
 		GetNvLinkVersionFunc: func(link int) (uint32, nvml.Return) {
-			if isMIGUnsupported || !opts.nvlinkSupported() || link >= opts.nvlinkLinkCount {
+			if isMIGChildUnsupported || !opts.nvlinkSupported() || link >= opts.nvlinkLinkCount {
 				return 0, nvml.ERROR_NOT_SUPPORTED
 			}
 			return uint32(opts.nvlinkGeneration), nvml.SUCCESS
 		},
+		GetNvLinkRemoteDeviceTypeFunc: func(link int) (nvml.IntNvLinkDeviceType, nvml.Return) {
+			remote, ok := opts.nvlinkRemotes[link]
+			if isMIGChildOrVGPUUnsupported || !opts.nvlinkSupported() || !ok {
+				return 0, nvml.ERROR_NOT_SUPPORTED
+			}
+			return remote.Type, remote.TypeReturn
+		},
+		GetNvLinkRemotePciInfoFunc: func(link int) (nvml.PciInfo, nvml.Return) {
+			remote, ok := opts.nvlinkRemotes[link]
+			if isMIGChildOrVGPUUnsupported || !opts.nvlinkSupported() || !ok {
+				return nvml.PciInfo{}, nvml.ERROR_NOT_SUPPORTED
+			}
+			return remote.PCI, remote.PCIReturn
+		},
+		GetP2PStatusFunc: func(peer nvml.Device, index nvml.GpuP2PCapsIndex) (nvml.GpuP2PStatus, nvml.Return) {
+			if isMIGChildOrVGPUUnsupported {
+				return 0, nvml.ERROR_NOT_SUPPORTED
+			}
+			peerUUID, ret := peer.GetUUID()
+			if ret != nvml.SUCCESS {
+				return 0, ret
+			}
+			status, ok := opts.p2pStatuses[peerUUID][index]
+			if !ok {
+				return 0, nvml.ERROR_NOT_SUPPORTED
+			}
+			return status.Status, status.Return
+		},
 		GetNvLinkUtilizationCounterFunc: func(_, _ int) (uint64, uint64, nvml.Return) {
-			if isMIGOrVGPUUnsupported || !opts.nvlinkSupported() || opts.nvlinkLinkCount == 0 {
+			if isMIGChildOrVGPUUnsupported || !opts.nvlinkSupported() || opts.nvlinkLinkCount == 0 {
 				return 0, 0, nvml.ERROR_NOT_SUPPORTED
 			}
 			return 100, 200, nvml.SUCCESS
 		},
 		GetNvLinkErrorCounterFunc: func(_ int, _ nvml.NvLinkErrorCounter) (uint64, nvml.Return) {
-			if isMIGOrVGPUUnsupported || !opts.nvlinkSupported() || opts.nvlinkLinkCount == 0 {
+			if isMIGChildOrVGPUUnsupported || !opts.nvlinkSupported() || opts.nvlinkLinkCount == 0 {
 				return 0, nvml.ERROR_NOT_SUPPORTED
 			}
 			// Blackwell+ does not report the data-link error counters: B200 returns NOT_SUPPORTED
@@ -419,14 +478,15 @@ func configureDeviceMock(mock *MockDevice, deviceIdx int, opts deviceOptions, mi
 		GetBAR1MemoryInfoFunc: func() (nvml.BAR1Memory, nvml.Return) {
 			return nvml.BAR1Memory{}, nvml.SUCCESS
 		},
-		GetMemoryErrorCounterFunc: func(_ nvml.MemoryErrorType, _ nvml.EccCounterType, _ nvml.MemoryLocation) (uint64, nvml.Return) {
-			if isMIGUnsupported {
+		GetMemoryErrorCounterFunc: func(errorType nvml.MemoryErrorType, counterType nvml.EccCounterType, _ nvml.MemoryLocation) (uint64, nvml.Return) {
+			// MIG devices only report their uncorrected volatile counters.
+			if isMIGChildUnsupported && (errorType != nvml.MEMORY_ERROR_TYPE_UNCORRECTED || counterType != nvml.VOLATILE_ECC) {
 				return 0, nvml.ERROR_NOT_SUPPORTED
 			}
 			return 0, nvml.SUCCESS
 		},
 		GetSramEccErrorStatusFunc: func() (nvml.EccSramErrorStatus, nvml.Return) {
-			if isMIGUnsupported || arch < nvml.DEVICE_ARCH_AMPERE {
+			if isMIGChildUnsupported || arch < nvml.DEVICE_ARCH_AMPERE {
 				return nvml.EccSramErrorStatus{}, nvml.ERROR_NOT_SUPPORTED
 			}
 			return nvml.EccSramErrorStatus{}, nvml.SUCCESS
@@ -461,7 +521,7 @@ func configureDeviceMock(mock *MockDevice, deviceIdx int, opts deviceOptions, mi
 			return 0, nvml.SUCCESS
 		},
 		GetProcessUtilizationFunc: func(lastSeenTimestamp uint64) ([]nvml.ProcessUtilizationSample, nvml.Return) {
-			if isMIGUnsupported {
+			if isAnyMIGUnsupported {
 				return nil, nvml.ERROR_NOT_FOUND
 			}
 			if opts.processDataCallback != nil {
@@ -479,7 +539,7 @@ func configureDeviceMock(mock *MockDevice, deviceIdx int, opts deviceOptions, mi
 			if opts.samplesUnsupported {
 				return nvml.VALUE_TYPE_UNSIGNED_INT, nil, nvml.ERROR_NOT_SUPPORTED
 			}
-			if isMIGUnsupported {
+			if isAnyMIGUnsupported {
 				return nvml.VALUE_TYPE_UNSIGNED_INT, nil, nvml.ERROR_NOT_FOUND
 			}
 			if opts.isVGPU() && (samplingType == nvml.ENC_UTILIZATION_SAMPLES || samplingType == nvml.DEC_UTILIZATION_SAMPLES) {
@@ -592,7 +652,7 @@ func configureDeviceMock(mock *MockDevice, deviceIdx int, opts deviceOptions, mi
 			if profile != 0 {
 				return nvml.GpuInstanceProfileInfo{}, nvml.ERROR_INVALID_ARGUMENT
 			}
-			return getGpuInstanceProfileInfo(deviceIdx, max(1, len(deviceMigChildren))), nvml.SUCCESS
+			return getGpuInstanceProfileInfo(opts.effectiveGPUCores(deviceIdx), max(1, len(deviceMigChildren))), nvml.SUCCESS
 		},
 		ReadWritePRM_v1Func: func(buffer *nvml.PRMTLV_v1) nvml.Return {
 			if opts.isVGPU() || opts.isMIGMode() || arch < nvml.DEVICE_ARCH_BLACKWELL {
@@ -647,12 +707,12 @@ func fillMockPLRPRMResponse(buffer *nvml.PRMTLV_v1) {
 	}
 }
 
-func getGpuInstanceProfileInfo(deviceIdx int, migChildCount int) nvml.GpuInstanceProfileInfo {
+func getGpuInstanceProfileInfo(cores int, migChildCount int) nvml.GpuInstanceProfileInfo {
 	// build a profile info consistent with the number of cores per multiprocessor
 	// and the mig children count for this device
 	// Hopper has 128 cores per multiprocessor, and that's the default arch we have.
 	// If this is wrong, unit tests will fail as they ensure the core count is correct.
-	parentMultiprocessorCount := uint32(GPUCores[deviceIdx]) / 128
+	parentMultiprocessorCount := uint32(cores) / 128
 	parentMemorySizeMB := DefaultTotalMemory / 1024 / 1024
 
 	return nvml.GpuInstanceProfileInfo{

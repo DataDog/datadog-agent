@@ -81,7 +81,7 @@ properties:
       Define the endpoint and port to hit when using a proxy for APM. The traces are forwarded in TCP
       therefore the proxy must be able to handle TCP connections.
     example: <ENDPOINT>:<PORT>
-    pattern: ^(https?://)?([a-zA-Z0-9\.-]+)(:[0-9]{1,5})?([/\w \.-]*)*/?$
+    format: url
   max_traces_per_second:
     node_type: setting
     type: number
@@ -880,10 +880,12 @@ properties:
           enabled:
             node_type: setting
             type: boolean
-            default: false
+            default: true
             env_vars:
             - DD_APM_INSTRUMENTATION_APM_BASIC_ENABLED
-            description: Set to true to inject dd-trace-c into workloads opted into APM Basic.
+            description: |-
+              Enable the APM Basic target for workloads with the admission.datadoghq.com/apm-basic.enabled label.
+              Set to false to disable this target. Workloads without the opt-in label are not instrumented by it.
           tracer_versions:
             node_type: setting
             type: object
@@ -1442,6 +1444,13 @@ properties:
         node_type: setting
         type: integer
         default: 0
+      flush_period_seconds:
+        node_type: setting
+        type: number
+        default: 0
+        description: |-
+          How often, in seconds, the trace writer flushes buffered traces to the intake.
+          Fractions are permitted. 0 keeps the built-in default of 5 seconds.
       queue_size:
         node_type: setting
         type: integer

@@ -4,10 +4,15 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "config",
     srcs = [
+        "account.go",
+        "account_darwin.go",
         "config.go",
         "config_nix.go",
         "config_rollback_windows.go",
         "config_windows.go",
+        "exchange_darwin.go",
+        "exchange_linux.go",
+        "exchange_other.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/fleet/installer/config",
     visibility = ["//visibility:public"],
@@ -17,6 +22,7 @@ go_library(
         "@in_yaml_go_yaml_v2//:yaml",
     ] + select({
         "@rules_go//go/platform:aix": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
@@ -24,20 +30,25 @@ go_library(
             "//pkg/util/log",
         ],
         "@rules_go//go/platform:android": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
             "//pkg/fleet/installer/telemetry",
             "//pkg/util/log",
+            "@org_golang_x_sys//unix",
         ],
         "@rules_go//go/platform:darwin": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
             "//pkg/fleet/installer/telemetry",
             "//pkg/util/log",
+            "@org_golang_x_sys//unix",
         ],
         "@rules_go//go/platform:dragonfly": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
@@ -45,6 +56,7 @@ go_library(
             "//pkg/util/log",
         ],
         "@rules_go//go/platform:freebsd": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
@@ -52,6 +64,7 @@ go_library(
             "//pkg/util/log",
         ],
         "@rules_go//go/platform:illumos": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
@@ -59,13 +72,16 @@ go_library(
             "//pkg/util/log",
         ],
         "@rules_go//go/platform:ios": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
             "//pkg/fleet/installer/telemetry",
             "//pkg/util/log",
+            "@org_golang_x_sys//unix",
         ],
         "@rules_go//go/platform:js": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
@@ -73,13 +89,16 @@ go_library(
             "//pkg/util/log",
         ],
         "@rules_go//go/platform:linux": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
             "//pkg/fleet/installer/telemetry",
             "//pkg/util/log",
+            "@org_golang_x_sys//unix",
         ],
         "@rules_go//go/platform:netbsd": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
@@ -87,6 +106,7 @@ go_library(
             "//pkg/util/log",
         ],
         "@rules_go//go/platform:openbsd": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
@@ -94,6 +114,7 @@ go_library(
             "//pkg/util/log",
         ],
         "@rules_go//go/platform:osx": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
@@ -101,6 +122,7 @@ go_library(
             "//pkg/util/log",
         ],
         "@rules_go//go/platform:plan9": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
@@ -108,6 +130,7 @@ go_library(
             "//pkg/util/log",
         ],
         "@rules_go//go/platform:qnx": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
@@ -115,6 +138,7 @@ go_library(
             "//pkg/util/log",
         ],
         "@rules_go//go/platform:solaris": [
+            "//pkg/fleet/installer/errors",
             "//pkg/fleet/installer/packages/file",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/symlink",
@@ -125,6 +149,7 @@ go_library(
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/telemetry",
             "//pkg/util/log",
+            "@com_github_microsoft_go_winio//:go-winio",
             "@org_golang_x_sys//windows",
         ],
         "//conditions:default": [],
@@ -141,12 +166,13 @@ dd_agent_go_test(
     ],
     embed = [":config"],
     deps = [
+        "//pkg/fleet/installer/paths",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@in_yaml_go_yaml_v2//:yaml",
     ] + select({
         "@rules_go//go/platform:windows": [
-            "//pkg/fleet/installer/paths",
+            "@com_github_microsoft_go_winio//:go-winio",
             "@org_golang_x_sys//windows",
         ],
         "//conditions:default": [],

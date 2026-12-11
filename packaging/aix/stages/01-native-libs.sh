@@ -8,11 +8,6 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 
 STAGE_NAME="01-native-libs"
 SENTINEL="$BUILD_DIR/.done/$STAGE_NAME"
-LOG="$BUILD_DIR/logs/$STAGE_NAME.log"
-
-# Redirect all output to log file (follow with: tail -f "$LOG")
-mkdir -p "$BUILD_DIR/logs"
-exec > "$LOG" 2>&1
 
 log "=== Stage: $STAGE_NAME ==="
 
@@ -64,9 +59,16 @@ mkdir -p "$EMBEDDED_DESTDIR/share"
 #
 ZLIB_VERSION="1.3.2"
 BZIP2_VERSION="1.0.8"
-OPENSSL_VERSION="3.5.9"
+OPENSSL_VERSION="3.5.10"
+OPENSSL_PATCH="openssl-3.5.10-aix-initfini-gcc.patch"
+# The AIX patch of 3.5.10 is part of the cache key so that editing or dropping
+# it rebuilds OpenSSL instead of restoring a stale archive from the cache
+OPENSSL_CACHE_KEY="${OPENSSL_VERSION}-$(cksum < "$SCRIPT_DIR/../patches/$OPENSSL_PATCH" | cut -d' ' -f1)"
 XZ_VERSION="5.8.4"
 LIBXML2_VERSION="2.15.4"    # built from source (AIX Toolbox also available but we build)
+LIBXML2_CONFIGURE_FLAGS="--without-python --with-schematron --disable-static"
+# Flags are part of the cache key so a flag change rebuilds libxml2
+LIBXML2_CACHE_KEY="${LIBXML2_VERSION}-$(echo "$LIBXML2_CONFIGURE_FLAGS" | cksum | cut -d' ' -f1)"
 LIBXSLT_VERSION="1.1.45"   # from AIX Toolbox (yum install libxslt-devel; source build fails on AIX)
 
 # These are sourced from AIX Toolbox (build from source fails on AIX)
@@ -106,7 +108,8 @@ lib_mark() {
 # after their first successful build. On subsequent clean builds, if the pinned
 # version matches, the archive is restored directly into $STAGING — no recompile.
 #
-# Cache key: $LIB_CACHE/<name>-<version>.tar.gz
+# Cache key: $LIB_CACHE/<name>-<version>.tar.gz (libxml2 adds a hash of its
+# configure flags, OpenSSL a hash of its patch to the same end)
 # Format:    cpio archive (relative to $STAGING), gzip-compressed.
 #
 # Toolbox libraries (libffi, ncurses, readline, sqlite, libxslt) are not
@@ -247,9 +250,9 @@ else
 fi
 
 # ── OpenSSL (build from source) ───────────────────────────────────────────────
-if lib_done openssl "$OPENSSL_VERSION"; then
-    log "OpenSSL ${OPENSSL_VERSION} already installed — skipping"
-elif lib_cache_restore openssl "$OPENSSL_VERSION"; then
+if lib_done openssl "$OPENSSL_CACHE_KEY"; then
+    log "OpenSSL ${OPENSSL_CACHE_KEY} already installed — skipping"
+elif lib_cache_restore openssl "$OPENSSL_CACHE_KEY"; then
     :
 else
     CURRENT_LIB="openssl-${OPENSSL_VERSION}"
@@ -265,7 +268,11 @@ else
     rm -rf "$BUILD_DIR/build/openssl-${OPENSSL_VERSION}"
     extract_gz "$TARBALL" "$BUILD_DIR/build"
     cd "$BUILD_DIR/build/openssl-${OPENSSL_VERSION}"
-    # Hardening flags match the Linux omnibus/bazel build (deps/openssl.BUILD.bazel
+    # Fix the AIX regression of 3.5.10 (-binitfini breaks gcc targets and
+    # module unload tears down libcrypto). See the patch file header and
+    # openssl/openssl#34201, openssl/openssl#34188. Drop when past 3.5.10.
+    patch -p1 < "$SCRIPT_DIR/../patches/$OPENSSL_PATCH"
+    # Hardening flags match the Linux omnibus/bazel build (deps/openssl/openssl.BUILD.bazel
     # DEFAULT_CONFIG): strip legacy/weak algorithms and the GOST engine.
     # no-zlib (not zlib-dynamic like Linux, on purpose): shared zlib can't be
     # dlopen'd on AIX.
@@ -295,11 +302,11 @@ else
         no-zlib
     make -j"$NPROC"
     make install_sw DESTDIR="$STAGING"
-    lib_cache_save openssl "$OPENSSL_VERSION" "$_pre"
+    lib_cache_save openssl "$OPENSSL_CACHE_KEY" "$_pre"
     rm -f "$_pre"
     cd "$BUILD_DIR"
-    lib_mark openssl "$OPENSSL_VERSION"
-    log "OpenSSL ${OPENSSL_VERSION} done"
+    lib_mark openssl "$OPENSSL_CACHE_KEY"
+    log "OpenSSL ${OPENSSL_CACHE_KEY} done"
     CURRENT_LIB=
 fi
 
@@ -459,9 +466,9 @@ else
 fi
 
 # ── libxml2 (build from source) ───────────────────────────────────────────────
-if lib_done libxml2 "$LIBXML2_VERSION"; then
+if lib_done libxml2 "$LIBXML2_CACHE_KEY"; then
     log "libxml2 ${LIBXML2_VERSION} already installed — skipping"
-elif lib_cache_restore libxml2 "$LIBXML2_VERSION"; then
+elif lib_cache_restore libxml2 "$LIBXML2_CACHE_KEY"; then
     :
 else
     CURRENT_LIB="libxml2-${LIBXML2_VERSION}"
@@ -476,16 +483,17 @@ else
     rm -rf "$BUILD_DIR/build/libxml2-${LIBXML2_VERSION}"
     extract_xz "$TARBALL" "$BUILD_DIR/build"
     cd "$BUILD_DIR/build/libxml2-${LIBXML2_VERSION}"
-    ./configure \
-        --prefix="$EMBEDDED" \
-        --without-python \
-        --disable-static
+    # shellcheck disable=SC2086
+    ./configure --prefix="$EMBEDDED" $LIBXML2_CONFIGURE_FLAGS
     make -j"$NPROC"
     make install DESTDIR="$STAGING"
-    lib_cache_save libxml2 "$LIBXML2_VERSION" "$_pre"
+    # lxml needs Schematron symbols from our libxml2
+    dump -X64 -Tv "$EMBEDDED_DESTDIR/lib/libxml2.so" | grep -q 'EXP.*xmlSchematronParse$' \
+        || { log "ERROR: libxml2.so does not export xmlSchematronParse"; exit 1; }
+    lib_cache_save libxml2 "$LIBXML2_CACHE_KEY" "$_pre"
     rm -f "$_pre"
     cd "$BUILD_DIR"
-    lib_mark libxml2 "$LIBXML2_VERSION"
+    lib_mark libxml2 "$LIBXML2_CACHE_KEY"
     log "libxml2 ${LIBXML2_VERSION} done"
     CURRENT_LIB=
 fi

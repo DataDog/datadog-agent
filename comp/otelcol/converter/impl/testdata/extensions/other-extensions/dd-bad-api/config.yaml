@@ -1,0 +1,25 @@
+receivers:
+    otlp:
+
+exporters:
+    nop:
+
+extensions:
+    # The invalid api section is left to the collector's validation; the other
+    # extension still gets the core API key and site.
+    datadog/invalid:
+        api: not-a-map
+    datadog/valid:
+
+service:
+    extensions: [datadog/invalid, datadog/valid]
+    pipelines:
+        traces:
+            receivers: [nop]
+            exporters: [nop]
+        metrics:
+            receivers: [nop]
+            exporters: [nop]
+        logs:
+            receivers: [nop]
+            exporters: [nop]

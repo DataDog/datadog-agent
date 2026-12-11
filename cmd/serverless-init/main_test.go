@@ -77,6 +77,10 @@ func TestTagsSetup(t *testing.T) {
 	assert.ElementsMatch(t, slices.Concat(tagConfig.ConfiguredTags, baseTags, serverlessTag.MapToArray(cloudServiceEnhancedMetricTags), enhancedMetricVersionTags), serverlessTag.MapToArray(tagConfig.EnhancedMetricTags))
 	// The usage metric gets env, service, and version, but not other configured tags.
 	assert.ElementsMatch(t, slices.Concat(baseTags, serverlessTag.MapToArray(cloudServiceEnhancedUsageMetricTags), enhancedMetricVersionTags), serverlessTag.MapToArray(tagConfig.EnhancedUsageMetricTags))
+	// Function tags on traces get configured tags plus env, service, and version, sorted.
+	expectedFunctionTags := slices.Concat(tagConfig.ConfiguredTags, baseTags)
+	slices.Sort(expectedFunctionTags)
+	assert.Equal(t, expectedFunctionTags, tagConfig.FunctionTags)
 }
 
 // TestApplyCloudServiceOverrides verifies that AWS Lambda MicroVM keeps the 1ms
@@ -193,7 +197,7 @@ func TestSetupOtlpAgentNoPanic(t *testing.T) {
 	t.Setenv("DD_OTLP_CONFIG_RECEIVER_PROTOCOLS_GRPC_ENDPOINT", "0.0.0.0:4317")
 
 	configmock.New(t)
-	_ = pkgconfigsetup.LoadDatadog(pkgconfigsetup.Datadog(), secretsmock.New(t), delegatedauthmock.New(t), &schemanoopimpl.SchemaNoop{})
+	_ = pkgconfigsetup.LoadDatadog(pkgconfigsetup.Datadog(), secretsmock.New(t), delegatedauthmock.New(t), &schemanoopimpl.SchemaNoop{}, false)
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
 	bundle := metricstest.New(t, fakeTagger)
 	metricAgent := metrics.New(bundle.Demux, metrics.Tags{})

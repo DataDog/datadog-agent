@@ -317,12 +317,11 @@ container_image.logs_dd_url: %[1]s:%[2]d
 container_image.logs_no_ssl: true
 sbom.logs_dd_url: %[1]s:%[2]d
 sbom.logs_no_ssl: true
+genresources.logs_dd_url: %[3]s://%[1]s:%[2]d
 sds_result.forwarder.logs_dd_url: %[1]s:%[2]d
 sds_result.forwarder.logs_no_ssl: true
 service_discovery.forwarder.logs_dd_url: %[1]s:%[2]d
 service_discovery.forwarder.logs_no_ssl: true
-config_files_discovery.forwarder.logs_dd_url: %[1]s:%[2]d
-config_files_discovery.forwarder.logs_no_ssl: true
 software_inventory.forwarder.logs_dd_url: %[1]s:%[2]d
 software_inventory.forwarder.logs_no_ssl: true
 data_streams.forwarder.logs_dd_url: %[1]s:%[2]d

@@ -94,7 +94,7 @@ func appendReferenceLogCount(s *timeSeriesStorage, sparse bool, key uint64, valu
 	if sparse {
 		width = 5
 	}
-	result := s.addWithKeyAndHost("logs", "errors", "", value, timestamp, tagset.CompositeTags{}, key, metrics.CountType, width)
+	result := s.addWithKeyAndHost("logs", "errors", "", value, timestamp, tagset.CompositeTags{}, key, metrics.CountType, width, false)
 	s.SetSupportedAggregations(result.Ref, observer.AggregateAverage)
 	return result.Ref
 }
@@ -130,6 +130,12 @@ func compareLogCountReaders(t *testing.T, dense, sparse *timeSeriesStorage, ref 
 				require.EqualValues(t, len(want.Points), len(got))
 				if len(got) > 0 {
 					require.Equal(t, want.Points, got)
+				}
+				for _, n := range []int{1, 7, 24} {
+					wantFirst, wantExpired := dense.snapshotFirstPointsFrom(ref, start, end, n, agg, nil)
+					gotFirst, gotExpired := sparse.snapshotFirstPointsFrom(ref, start, end, n, agg, nil)
+					require.Equal(t, wantExpired, gotExpired)
+					require.Equal(t, wantFirst, gotFirst)
 				}
 			}
 			for _, n := range []int{1, 7, 24} {

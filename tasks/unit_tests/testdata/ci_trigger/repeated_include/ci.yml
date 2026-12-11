@@ -1,0 +1,5 @@
+# a.yml is included twice: GitLab uses the last inclusion, so `job` needs from_a.
+include:
+  - a.yml
+  - b.yml
+  - a.yml

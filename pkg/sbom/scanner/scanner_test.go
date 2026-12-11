@@ -43,6 +43,22 @@ import (
 	"go.uber.org/fx"
 )
 
+// receiveScanResult returns the next scan result, waiting for the scanner to
+// publish it on the bubble's fake clock (its retries are delayed by a backoff).
+// A result that never comes fails the test at the virtual-time deadline: the
+// timers of the scanner's work queue keep the fake clock moving, so a bare
+// receive would block forever instead of failing.
+func receiveScanResult(t *testing.T, resultCh <-chan sbom.ScanResult, what string) sbom.ScanResult {
+	t.Helper()
+	select {
+	case res := <-resultCh:
+		return res
+	case <-time.After(10 * time.Second):
+		t.Fatalf("no %s result received", what)
+		return sbom.ScanResult{}
+	}
+}
+
 // TestMain makes the done channel of the Agent's main context, which
 // workloadmeta stores share, outside every synctest bubble.
 func TestMain(m *testing.M) {
@@ -63,7 +79,7 @@ func (s *scanRequest) Collector() string {
 }
 
 // Type returns the scan request type
-func (s *scanRequest) Type(sbom.ScanOptions) string {
+func (s *scanRequest) Type() string {
 	return s.scanRequestType
 }
 
@@ -75,9 +91,10 @@ func (s *scanRequest) ID() string {
 var _ sbom.ScanRequest = (*scanRequest)(nil)
 
 type mockReport struct {
-	id         string
-	tags       []string
-	osFallback bool
+	id                string
+	tags              []string
+	osFallback        bool
+	osFallbackTimeout bool
 }
 
 // ToCycloneDX returns a mock BOM
@@ -88,6 +105,12 @@ func (m mockReport) ToCycloneDX() *cyclonedx_v1_4.Bom {
 // OSFallback reports whether the report lists the OS packages alone
 func (m mockReport) OSFallback() bool {
 	return m.osFallback
+}
+
+// OSFallbackAfterTimeout reports whether the report lists the OS packages
+// alone because its application scan ran out of time
+func (m mockReport) OSFallbackAfterTimeout() bool {
+	return m.osFallbackTimeout
 }
 
 // ID returns the report ID
@@ -112,23 +135,6 @@ func TestEnoughDiskSpace(t *testing.T) {
 
 // Test retry handling in case of an error
 func TestRetryLogic_Error(t *testing.T) {
-	// Create a workload meta global store
-	workloadmetaStore := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
-		fx.Provide(func() log.Component { return logmock.New(t) }),
-		fx.Provide(func() compConfig.Component { return compConfig.NewMock(t) }),
-		fx.Supply(context.Background()),
-		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
-	))
-
-	// Store the image
-	imageID := "id"
-	workloadmetaStore.Set(&workloadmeta.ContainerImageMetadata{
-		EntityID: workloadmeta.EntityID{
-			ID:   imageID,
-			Kind: workloadmeta.KindContainerImageMetadata,
-		},
-	})
-
 	for _, tt := range []struct {
 		name string
 		st   collectors.ScanType
@@ -143,51 +149,69 @@ func TestRetryLogic_Error(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := configmock.New(t)
+			synctest.Test(t, func(t *testing.T) {
+				cfg := configmock.New(t)
 
-			// Create a mock collector
-			collName := "mock"
-			mockCollector := collectors.NewMockCollector()
-			resultCh := make(chan sbom.ScanResult, 1)
-			errorResult := sbom.ScanResult{Error: errors.New("scan error")}
-			expectedResult := sbom.ScanResult{Report: mockReport{id: imageID}}
-			mockCollector.On("Options").Return(sbom.ScanOptions{})
-			mockCollector.On("Scan", mock.Anything, mock.Anything).Return(errorResult).Twice()
-			mockCollector.On("Scan", mock.Anything, mock.Anything).Return(expectedResult).Once()
-			mockCollector.On("Channel").Return(resultCh)
-			shutdown := mockCollector.On("Shutdown")
-			shutdown.After(5 * time.Second)
-			mockCollector.On("Type").Return(tt.st)
+				// Create a workload meta global store
+				workloadmetaStore := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
+					fx.Provide(func() log.Component { return logmock.New(t) }),
+					fx.Provide(func() compConfig.Component { return compConfig.NewMock(t) }),
+					fx.Supply(context.Background()),
+					workloadmetafxmock.MockModule(workloadmeta.NewParams()),
+				))
 
-			// Set up the configuration as the default one is too slow
-			cfg.Set("sbom.scan_queue.base_backoff", "200ms", model.SourceAgentRuntime)
-			cfg.Set("sbom.scan_queue.max_backoff", "600ms", model.SourceAgentRuntime)
+				// Store the image
+				imageID := "id"
+				workloadmetaStore.Set(&workloadmeta.ContainerImageMetadata{
+					EntityID: workloadmeta.EntityID{
+						ID:   imageID,
+						Kind: workloadmeta.KindContainerImageMetadata,
+					},
+				})
 
-			// Create a scanner and start it
-			scanner := NewScanner(cfg, map[string]collectors.Collector{collName: mockCollector}, option.New[workloadmeta.Component](workloadmetaStore))
-			ctx, cancel := context.WithCancel(context.Background())
-			scanner.Start(ctx)
+				// Create a mock collector
+				collName := "mock"
+				mockCollector := collectors.NewMockCollector()
+				resultCh := make(chan sbom.ScanResult, 1)
+				errorResult := sbom.ScanResult{Error: errors.New("scan error")}
+				expectedResult := sbom.ScanResult{Report: mockReport{id: imageID}}
+				mockCollector.On("Options").Return(sbom.ScanOptions{})
+				mockCollector.On("Scan", mock.Anything, mock.Anything).Return(errorResult).Twice()
+				mockCollector.On("Scan", mock.Anything, mock.Anything).Return(expectedResult).Once()
+				mockCollector.On("Channel").Return(resultCh)
+				mockCollector.On("Shutdown")
+				mockCollector.On("Type").Return(tt.st)
 
-			// Enqueue a scan request for container images
-			err := scanner.Scan(sbom.ScanRequest(&scanRequest{collectorName: collName, id: imageID, scanRequestType: sbom.ScanFilesystemType}))
-			assert.NoError(t, err)
+				// Set up the configuration as the default one is too slow
+				cfg.Set("sbom.scan_queue.base_backoff", "200ms", model.SourceAgentRuntime)
+				cfg.Set("sbom.scan_queue.max_backoff", "600ms", model.SourceAgentRuntime)
 
-			// Assert error results
-			res := <-resultCh
-			assert.Equal(t, errorResult.Error, res.Error)
-			res = <-resultCh
-			assert.Equal(t, errorResult.Error, res.Error)
-			// Assert expected result
-			res = <-resultCh
-			assert.Equal(t, expectedResult.Report, res.Report)
+				// Create a scanner and start it
+				scanner := NewScanner(cfg, map[string]collectors.Collector{collName: mockCollector}, option.New[workloadmeta.Component](workloadmetaStore))
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel() // also stops the scanner if an assertion below fails early
+				scanner.Start(ctx)
 
-			// Make sure we don't receive anything afterward
-			select {
-			case res := <-resultCh:
-				t.Errorf("unexpected result received %v", res)
-			case <-time.After(time.Second):
-			}
-			cancel()
+				// Enqueue a scan request for container images
+				err := scanner.Scan(sbom.ScanRequest(&scanRequest{collectorName: collName, id: imageID, scanRequestType: sbom.ScanFilesystemType}))
+				assert.NoError(t, err)
+
+				// Assert error results
+				res := receiveScanResult(t, resultCh, "first error")
+				assert.Equal(t, errorResult.Error, res.Error)
+				res = receiveScanResult(t, resultCh, "second error")
+				assert.Equal(t, errorResult.Error, res.Error)
+				// Assert expected result
+				res = receiveScanResult(t, resultCh, "expected")
+				assert.Equal(t, expectedResult.Report, res.Report)
+
+				// Make sure we don't receive anything afterward
+				select {
+				case res := <-resultCh:
+					t.Errorf("unexpected result received %v", res)
+				case <-time.After(time.Second):
+				}
+			})
 		})
 	}
 }
@@ -195,213 +219,217 @@ func TestRetryLogic_Error(t *testing.T) {
 // TestRetryLogic_NotSupported checks that a scan reported as unsupported is
 // delivered once and then dropped, not retried.
 func TestRetryLogic_NotSupported(t *testing.T) {
-	workloadmetaStore := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
-		fx.Provide(func() log.Component { return logmock.New(t) }),
-		fx.Provide(func() compConfig.Component { return compConfig.NewMock(t) }),
-		fx.Supply(context.Background()),
-		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
-	))
+	synctest.Test(t, func(t *testing.T) {
+		workloadmetaStore := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
+			fx.Provide(func() log.Component { return logmock.New(t) }),
+			fx.Provide(func() compConfig.Component { return compConfig.NewMock(t) }),
+			fx.Supply(context.Background()),
+			workloadmetafxmock.MockModule(workloadmeta.NewParams()),
+		))
 
-	imageID := "id"
-	workloadmetaStore.Set(&workloadmeta.ContainerImageMetadata{
-		EntityID: workloadmeta.EntityID{
-			ID:   imageID,
-			Kind: workloadmeta.KindContainerImageMetadata,
-		},
+		imageID := "id"
+		workloadmetaStore.Set(&workloadmeta.ContainerImageMetadata{
+			EntityID: workloadmeta.EntityID{
+				ID:   imageID,
+				Kind: workloadmeta.KindContainerImageMetadata,
+			},
+		})
+
+		cfg := configmock.New(t)
+		collName := "mock"
+		mockCollector := collectors.NewMockCollector()
+		resultCh := make(chan sbom.ScanResult, 1)
+		unsupported := sbom.ScanResult{Error: fmt.Errorf("%w: nydus", sbom.ErrScanNotSupported)}
+		mockCollector.On("Options").Return(sbom.ScanOptions{})
+		mockCollector.On("Scan", mock.Anything, mock.Anything).Return(unsupported)
+		mockCollector.On("Channel").Return(resultCh)
+		mockCollector.On("Shutdown")
+		mockCollector.On("Type").Return(collectors.ContainerImageScanType)
+
+		// Keep the backoff short so a mistaken retry would show up quickly.
+		cfg.Set("sbom.scan_queue.base_backoff", "200ms", model.SourceAgentRuntime)
+		cfg.Set("sbom.scan_queue.max_backoff", "600ms", model.SourceAgentRuntime)
+
+		scanner := NewScanner(cfg, map[string]collectors.Collector{collName: mockCollector}, option.New[workloadmeta.Component](workloadmetaStore))
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		scanner.Start(ctx)
+
+		err := scanner.Scan(sbom.ScanRequest(&scanRequest{collectorName: collName, id: imageID, scanRequestType: sbom.ScanFilesystemType}))
+		assert.NoError(t, err)
+
+		res := receiveScanResult(t, resultCh, "scan")
+		assert.ErrorIs(t, res.Error, sbom.ErrScanNotSupported)
+
+		// A retried scan would deliver a second result within the backoff window.
+		select {
+		case res := <-resultCh:
+			t.Errorf("unsupported scan was retried, unexpected result: %v", res)
+		case <-time.After(time.Second):
+		}
+		mockCollector.AssertNumberOfCalls(t, "Scan", 1)
 	})
-
-	cfg := configmock.New(t)
-	collName := "mock"
-	mockCollector := collectors.NewMockCollector()
-	resultCh := make(chan sbom.ScanResult, 1)
-	unsupported := sbom.ScanResult{Error: fmt.Errorf("%w: nydus", sbom.ErrScanNotSupported)}
-	mockCollector.On("Options").Return(sbom.ScanOptions{})
-	mockCollector.On("Scan", mock.Anything, mock.Anything).Return(unsupported)
-	mockCollector.On("Channel").Return(resultCh)
-	shutdown := mockCollector.On("Shutdown")
-	shutdown.After(5 * time.Second)
-	mockCollector.On("Type").Return(collectors.ContainerImageScanType)
-
-	// Keep the backoff short so a mistaken retry would show up quickly.
-	cfg.Set("sbom.scan_queue.base_backoff", "200ms", model.SourceAgentRuntime)
-	cfg.Set("sbom.scan_queue.max_backoff", "600ms", model.SourceAgentRuntime)
-
-	scanner := NewScanner(cfg, map[string]collectors.Collector{collName: mockCollector}, option.New[workloadmeta.Component](workloadmetaStore))
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	scanner.Start(ctx)
-
-	err := scanner.Scan(sbom.ScanRequest(&scanRequest{collectorName: collName, id: imageID, scanRequestType: sbom.ScanFilesystemType}))
-	assert.NoError(t, err)
-
-	res := <-resultCh
-	assert.ErrorIs(t, res.Error, sbom.ErrScanNotSupported)
-
-	// A retried scan would deliver a second result within the backoff window.
-	select {
-	case res := <-resultCh:
-		t.Errorf("unsupported scan was retried, unexpected result: %v", res)
-	case <-time.After(time.Second):
-	}
-	mockCollector.AssertNumberOfCalls(t, "Scan", 1)
 }
 
 // TestRetryLogic_OSFallback checks that a scan listing the OS packages alone
-// is delivered and then retried, except the host scan, which waits for its
-// periodic refresh.
+// is delivered, and retried when its application scan failed. One whose
+// application scan ran out of time keeps the OS packages, since a retry would
+// run out of time too.
 func TestRetryLogic_OSFallback(t *testing.T) {
-	workloadmetaStore := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
-		fx.Provide(func() log.Component { return logmock.New(t) }),
-		fx.Provide(func() compConfig.Component { return compConfig.NewMock(t) }),
-		fx.Supply(context.Background()),
-		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
-	))
-
-	imageID := "id"
-	workloadmetaStore.Set(&workloadmeta.ContainerImageMetadata{
-		EntityID: workloadmeta.EntityID{
-			ID:   imageID,
-			Kind: workloadmeta.KindContainerImageMetadata,
-		},
-	})
-	workloadmetaStore.Set(&workloadmeta.Container{
-		EntityID: workloadmeta.EntityID{
-			ID:   imageID,
-			Kind: workloadmeta.KindContainer,
-		},
-		State: workloadmeta.ContainerState{Running: true},
-	})
-
 	for _, tt := range []struct {
 		name        string
 		st          collectors.ScanType
+		timeout     bool
 		wantRetried bool
 	}{
-		{
-			name:        "container image scan",
-			st:          collectors.ContainerImageScanType,
-			wantRetried: true,
-		},
-		{
-			name:        "procfs scan",
-			st:          collectors.ProcfsScanType,
-			wantRetried: true,
-		},
-		{
-			name: "host scan",
-			st:   collectors.HostScanType,
-		},
+		{name: "container image scan after an error", st: collectors.ContainerImageScanType, wantRetried: true},
+		{name: "container image scan after a timeout", st: collectors.ContainerImageScanType, timeout: true},
+		{name: "procfs scan after an error", st: collectors.ProcfsScanType, wantRetried: true},
+		{name: "procfs scan after a timeout", st: collectors.ProcfsScanType, timeout: true},
+		{name: "host scan after an error", st: collectors.HostScanType, wantRetried: true},
+		{name: "host scan after a timeout", st: collectors.HostScanType, timeout: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := configmock.New(t)
-			collName := "mock"
-			mockCollector := collectors.NewMockCollector()
-			resultCh := make(chan sbom.ScanResult, 1)
-			fallbackResult := sbom.ScanResult{Report: mockReport{id: imageID, osFallback: true}}
-			fullResult := sbom.ScanResult{Report: mockReport{id: imageID}}
-			mockCollector.On("Options").Return(sbom.ScanOptions{})
-			mockCollector.On("Scan", mock.Anything, mock.Anything).Return(fallbackResult).Once()
-			mockCollector.On("Scan", mock.Anything, mock.Anything).Return(fullResult).Once()
-			mockCollector.On("Channel").Return(resultCh)
-			shutdown := mockCollector.On("Shutdown")
-			shutdown.After(5 * time.Second)
-			mockCollector.On("Type").Return(tt.st)
+			synctest.Test(t, func(t *testing.T) {
+				cfg := configmock.New(t)
 
-			// Keep the backoff short so that the retry shows up quickly.
-			cfg.Set("sbom.scan_queue.base_backoff", "200ms", model.SourceAgentRuntime)
-			cfg.Set("sbom.scan_queue.max_backoff", "600ms", model.SourceAgentRuntime)
+				workloadmetaStore := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
+					fx.Provide(func() log.Component { return logmock.New(t) }),
+					fx.Provide(func() compConfig.Component { return compConfig.NewMock(t) }),
+					fx.Supply(context.Background()),
+					workloadmetafxmock.MockModule(workloadmeta.NewParams()),
+				))
 
-			scanner := NewScanner(cfg, map[string]collectors.Collector{collName: mockCollector}, option.New[workloadmeta.Component](workloadmetaStore))
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			scanner.Start(ctx)
+				imageID := "id"
+				workloadmetaStore.Set(&workloadmeta.ContainerImageMetadata{
+					EntityID: workloadmeta.EntityID{
+						ID:   imageID,
+						Kind: workloadmeta.KindContainerImageMetadata,
+					},
+				})
+				workloadmetaStore.Set(&workloadmeta.Container{
+					EntityID: workloadmeta.EntityID{
+						ID:   imageID,
+						Kind: workloadmeta.KindContainer,
+					},
+					State: workloadmeta.ContainerState{Running: true},
+				})
 
-			err := scanner.Scan(sbom.ScanRequest(&scanRequest{collectorName: collName, id: imageID, scanRequestType: sbom.ScanFilesystemType}))
-			assert.NoError(t, err)
+				collName := "mock"
+				mockCollector := collectors.NewMockCollector()
+				resultCh := make(chan sbom.ScanResult, 1)
+				fallbackResult := sbom.ScanResult{Report: mockReport{id: imageID, osFallback: true, osFallbackTimeout: tt.timeout}}
+				fullResult := sbom.ScanResult{Report: mockReport{id: imageID}}
+				mockCollector.On("Options").Return(sbom.ScanOptions{})
+				mockCollector.On("Scan", mock.Anything, mock.Anything).Return(fallbackResult).Once()
+				mockCollector.On("Scan", mock.Anything, mock.Anything).Return(fullResult).Once()
+				mockCollector.On("Channel").Return(resultCh)
+				mockCollector.On("Shutdown")
+				mockCollector.On("Type").Return(tt.st)
 
-			res := <-resultCh
-			assert.Equal(t, fallbackResult.Report, res.Report)
-			if tt.wantRetried {
+				// Keep the backoff short so that the retry shows up quickly.
+				cfg.Set("sbom.scan_queue.base_backoff", "200ms", model.SourceAgentRuntime)
+				cfg.Set("sbom.scan_queue.max_backoff", "600ms", model.SourceAgentRuntime)
+
+				scanner := NewScanner(cfg, map[string]collectors.Collector{collName: mockCollector}, option.New[workloadmeta.Component](workloadmetaStore))
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				scanner.Start(ctx)
+
+				err := scanner.Scan(sbom.ScanRequest(&scanRequest{collectorName: collName, id: imageID, scanRequestType: sbom.ScanFilesystemType}))
+				assert.NoError(t, err)
+
+				res := receiveScanResult(t, resultCh, "scan")
+				assert.Equal(t, fallbackResult.Report, res.Report)
+				if tt.wantRetried {
+					select {
+					case res := <-resultCh:
+						assert.Equal(t, fullResult.Report, res.Report)
+					case <-time.After(5 * time.Second):
+						t.Fatal("the scan listing the OS packages alone was not retried")
+					}
+				}
+
 				select {
 				case res := <-resultCh:
-					assert.Equal(t, fullResult.Report, res.Report)
-				case <-time.After(5 * time.Second):
-					t.Fatal("the scan listing the OS packages alone was not retried")
+					t.Errorf("unexpected result received %v", res)
+				case <-time.After(time.Second):
 				}
-			}
-
-			select {
-			case res := <-resultCh:
-				t.Errorf("unexpected result received %v", res)
-			case <-time.After(time.Second):
-			}
+			})
 		})
 	}
 }
 
 func TestRetryLogic_ImageDeleted(t *testing.T) {
-	cfg := configmock.New(t)
+	synctest.Test(t, func(t *testing.T) {
+		cfg := configmock.New(t)
 
-	// Create a workload meta global store
-	workloadmetaStore := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
-		fx.Provide(func() log.Component { return logmock.New(t) }),
-		fx.Provide(func() compConfig.Component { return compConfig.NewMock(t) }),
-		fx.Supply(context.Background()),
-		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
-	))
+		// Create a workload meta global store
+		workloadmetaStore := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
+			fx.Provide(func() log.Component { return logmock.New(t) }),
+			fx.Provide(func() compConfig.Component { return compConfig.NewMock(t) }),
+			fx.Supply(context.Background()),
+			workloadmetafxmock.MockModule(workloadmeta.NewParams()),
+		))
 
-	// Store the image
-	imageID := "id"
-	img := &workloadmeta.ContainerImageMetadata{
-		EntityID: workloadmeta.EntityID{
-			ID:   imageID,
-			Kind: workloadmeta.KindContainerImageMetadata,
-		},
-	}
-	workloadmetaStore.Set(img)
-
-	// Create a mock collector
-	collName := "mock"
-	mockCollector := collectors.NewMockCollector()
-	resultCh := make(chan sbom.ScanResult, 1)
-	errorResult := sbom.ScanResult{Error: errors.New("scan error")}
-	mockCollector.On("Options").Return(sbom.ScanOptions{})
-	mockCollector.On("Scan", mock.Anything, mock.Anything).Return(errorResult).Twice()
-	mockCollector.On("Channel").Return(resultCh)
-	shutdown := mockCollector.On("Shutdown")
-	mockCollector.On("Type").Return(collectors.ContainerImageScanType)
-
-	// Set up the configuration as the default one is too slow
-	cfg.Set("sbom.scan_queue.base_backoff", "200ms", model.SourceAgentRuntime)
-	cfg.Set("sbom.scan_queue.max_backoff", "600ms", model.SourceAgentRuntime)
-
-	// Create a scanner and start it
-	scanner := NewScanner(cfg, map[string]collectors.Collector{collName: mockCollector}, option.New[workloadmeta.Component](workloadmetaStore))
-	ctx, cancel := context.WithCancel(context.Background())
-	scanner.Start(ctx)
-
-	// Enqueue a scan request for container images
-	err := scanner.Scan(sbom.ScanRequest(&scanRequest{collectorName: collName, id: imageID, scanRequestType: sbom.ScanFilesystemType}))
-	assert.NoError(t, err)
-
-	// Assert error results
-	res := <-resultCh
-	assert.Equal(t, errorResult.Error, res.Error)
-
-	// Stop retrying after the image is unset
-	workloadmetaStore.Unset(img)
-	assert.Eventually(t, func() bool {
-		select {
-		case res := <-resultCh:
-			assert.Equal(t, errorResult.Error, res.Error)
-			return false
-		case <-time.After(time.Second):
-			return true
+		// Store the image
+		imageID := "id"
+		img := &workloadmeta.ContainerImageMetadata{
+			EntityID: workloadmeta.EntityID{
+				ID:   imageID,
+				Kind: workloadmeta.KindContainerImageMetadata,
+			},
 		}
-	}, 5*time.Second, 200*time.Millisecond)
-	cancel()
-	// Ensure the collector is stopped
-	shutdown.WaitUntil(time.After(5 * time.Second))
+		workloadmetaStore.Set(img)
+
+		// Create a mock collector
+		collName := "mock"
+		mockCollector := collectors.NewMockCollector()
+		resultCh := make(chan sbom.ScanResult, 1)
+		errorResult := sbom.ScanResult{Error: errors.New("scan error")}
+		mockCollector.On("Options").Return(sbom.ScanOptions{})
+		mockCollector.On("Scan", mock.Anything, mock.Anything).Return(errorResult).Twice()
+		mockCollector.On("Channel").Return(resultCh)
+		mockCollector.On("Shutdown")
+		mockCollector.On("Type").Return(collectors.ContainerImageScanType)
+
+		// Set up the configuration as the default one is too slow
+		cfg.Set("sbom.scan_queue.base_backoff", "200ms", model.SourceAgentRuntime)
+		cfg.Set("sbom.scan_queue.max_backoff", "600ms", model.SourceAgentRuntime)
+
+		// Create a scanner and start it
+		scanner := NewScanner(cfg, map[string]collectors.Collector{collName: mockCollector}, option.New[workloadmeta.Component](workloadmetaStore))
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel() // also stops the scanner if an assertion below fails early
+		scanner.Start(ctx)
+
+		// Enqueue a scan request for container images
+		err := scanner.Scan(sbom.ScanRequest(&scanRequest{collectorName: collName, id: imageID, scanRequestType: sbom.ScanFilesystemType}))
+		assert.NoError(t, err)
+
+		// Assert error results
+		res := receiveScanResult(t, resultCh, "scan")
+		assert.Equal(t, errorResult.Error, res.Error)
+
+		// Stop retrying after the image is unset
+		workloadmetaStore.Unset(img)
+		// An in-flight retry may still deliver a result, but then nothing more
+		// may arrive for a full second.
+		for quiet := false; !quiet; {
+			select {
+			case res := <-resultCh:
+				assert.Equal(t, errorResult.Error, res.Error)
+			case <-time.After(time.Second):
+				quiet = true
+			}
+		}
+		// Stop the scanner now rather than through the deferred cancel, which only
+		// runs at the end of the test: Shutdown is checked right below.
+		cancel()
+		// Ensure the collector is stopped
+		synctest.Wait()
+		mockCollector.AssertCalled(t, "Shutdown")
+	})
 }
 
 // TestPerformScanReturnsWhenContextEnds checks that a scan waiting for the
@@ -633,6 +661,7 @@ sbom:
   container_image:
     overlayfs_disable_cache: false
     additional_directories: [/opt/app]
+    use_mount: true
   host:
     additional_directories: [/opt/app]
 `)
@@ -741,62 +770,70 @@ func TestImageScanPublishedSBOM(t *testing.T) {
 		{name: "overtaken by a full SBOM", overtaken: true, result: osOnlyResult, wantScans: 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
-				fx.Provide(func() log.Component { return logmock.New(t) }),
-				fx.Provide(func() compConfig.Component { return compConfig.NewMock(t) }),
-				fx.Supply(context.Background()),
-				workloadmetafxmock.MockModule(workloadmeta.NewParams()),
-			))
-			image := func(s *workloadmeta.CompressedSBOM) *workloadmeta.ContainerImageMetadata {
-				return &workloadmeta.ContainerImageMetadata{
-					EntityID: workloadmeta.EntityID{ID: "id", Kind: workloadmeta.KindContainerImageMetadata},
-					SBOM:     s,
+			synctest.Test(t, func(t *testing.T) {
+				store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
+					fx.Provide(func() log.Component { return logmock.New(t) }),
+					fx.Provide(func() compConfig.Component { return compConfig.NewMock(t) }),
+					fx.Supply(context.Background()),
+					workloadmetafxmock.MockModule(workloadmeta.NewParams()),
+				))
+				image := func(s *workloadmeta.CompressedSBOM) *workloadmeta.ContainerImageMetadata {
+					return &workloadmeta.ContainerImageMetadata{
+						EntityID: workloadmeta.EntityID{ID: "id", Kind: workloadmeta.KindContainerImageMetadata},
+						SBOM:     s,
+					}
 				}
-			}
-			store.Set(image(tt.published))
+				store.Set(image(tt.published))
 
-			var scans atomic.Int32
-			resultCh := make(chan sbom.ScanResult, 10)
-			mockCollector := collectors.NewMockCollector()
-			mockCollector.On("Options").Return(sbom.ScanOptions{})
-			mockCollector.On("Scan", mock.Anything, mock.Anything).Return(tt.result).Run(func(mock.Arguments) {
-				scans.Add(1)
-				if tt.overtaken {
-					store.Set(image(full))
+				scanned := make(chan struct{}, 16) // one signal per scan attempt
+				resultCh := make(chan sbom.ScanResult, 10)
+				mockCollector := collectors.NewMockCollector()
+				mockCollector.On("Options").Return(sbom.ScanOptions{})
+				mockCollector.On("Scan", mock.Anything, mock.Anything).Return(tt.result).Run(func(mock.Arguments) {
+					scanned <- struct{}{}
+					if tt.overtaken {
+						store.Set(image(full))
+					}
+				})
+				mockCollector.On("Channel").Return(resultCh)
+				mockCollector.On("Shutdown")
+				mockCollector.On("Type").Return(collectors.ContainerImageScanType)
+
+				cfg := configmock.New(t)
+				cfg.Set("sbom.scan_queue.base_backoff", "200ms", model.SourceAgentRuntime)
+				cfg.Set("sbom.scan_queue.max_backoff", "600ms", model.SourceAgentRuntime)
+				scanner := NewScanner(cfg, map[string]collectors.Collector{"mock": mockCollector}, option.New[workloadmeta.Component](store))
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				scanner.Start(ctx)
+
+				require.NoError(t, scanner.Scan(sbom.ScanRequest(&scanRequest{collectorName: "mock", id: "id", scanRequestType: sbom.ScanFilesystemType})))
+				for range tt.wantSent {
+					select {
+					case <-resultCh:
+					case <-time.After(5 * time.Second):
+						t.Fatal("no scan result")
+					}
+				}
+				if tt.wantScans > 1 {
+					for range tt.wantScans {
+						select {
+						case <-scanned:
+						case <-time.After(5 * time.Second):
+							t.Fatal("the scan was not retried")
+						}
+					}
+				}
+
+				select {
+				case res := <-resultCh:
+					t.Errorf("unexpected result received %v", res)
+				case <-time.After(time.Second):
+				}
+				if tt.wantScans <= 1 {
+					assert.Len(t, scanned, tt.wantScans, "scans")
 				}
 			})
-			mockCollector.On("Channel").Return(resultCh)
-			mockCollector.On("Shutdown")
-			mockCollector.On("Type").Return(collectors.ContainerImageScanType)
-
-			cfg := configmock.New(t)
-			cfg.Set("sbom.scan_queue.base_backoff", "200ms", model.SourceAgentRuntime)
-			cfg.Set("sbom.scan_queue.max_backoff", "600ms", model.SourceAgentRuntime)
-			scanner := NewScanner(cfg, map[string]collectors.Collector{"mock": mockCollector}, option.New[workloadmeta.Component](store))
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			scanner.Start(ctx)
-
-			require.NoError(t, scanner.Scan(sbom.ScanRequest(&scanRequest{collectorName: "mock", id: "id", scanRequestType: sbom.ScanFilesystemType})))
-			for range tt.wantSent {
-				select {
-				case <-resultCh:
-				case <-time.After(5 * time.Second):
-					t.Fatal("no scan result")
-				}
-			}
-			if tt.wantScans > 1 {
-				assert.Eventually(t, func() bool { return int(scans.Load()) >= tt.wantScans }, 5*time.Second, 50*time.Millisecond, "the scan was not retried")
-			}
-
-			select {
-			case res := <-resultCh:
-				t.Errorf("unexpected result received %v", res)
-			case <-time.After(time.Second):
-			}
-			if tt.wantScans <= 1 {
-				assert.Equal(t, tt.wantScans, int(scans.Load()), "scans")
-			}
 		})
 	}
 }
@@ -837,4 +874,114 @@ func TestScanLeavesReportUnbuilt(t *testing.T) {
 		t.Fatal("no scan result")
 	}
 	assert.Zero(t, calls.Load())
+}
+
+// osOnlyCollector is a mock collector that tells whether the scanner asked it
+// to scan the OS packages of its target alone.
+type osOnlyCollector struct {
+	*collectors.MockCollector
+	osOnly chan struct{}
+}
+
+func (c osOnlyCollector) ScanOSOnly() { c.osOnly <- struct{}{} }
+
+// TestScanOSOnlyAfterTimeout checks that the scanner asks a collector to scan
+// the OS packages of its target alone once its application scan ran out of
+// time, and leaves it be after an error.
+func TestScanOSOnlyAfterTimeout(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		timeout    bool
+		wantOSOnly bool
+	}{
+		{name: "after a timeout", timeout: true, wantOSOnly: true},
+		{name: "after an error"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				cfg := configmock.New(t)
+				cfg.Set("sbom.scan_queue.base_backoff", "200ms", model.SourceAgentRuntime)
+				cfg.Set("sbom.scan_queue.max_backoff", "600ms", model.SourceAgentRuntime)
+
+				mockCollector := collectors.NewMockCollector()
+				collector := osOnlyCollector{MockCollector: mockCollector, osOnly: make(chan struct{}, 2)}
+				resultCh := make(chan sbom.ScanResult, 2)
+				fallbackResult := sbom.ScanResult{Report: mockReport{id: "/", osFallback: true, osFallbackTimeout: tt.timeout}}
+				mockCollector.On("Options").Return(sbom.ScanOptions{})
+				mockCollector.On("Scan", mock.Anything, mock.Anything).Return(fallbackResult).Once()
+				mockCollector.On("Scan", mock.Anything, mock.Anything).Return(sbom.ScanResult{Report: mockReport{id: "/"}}).Once()
+				mockCollector.On("Channel").Return(resultCh)
+				mockCollector.On("Shutdown")
+				mockCollector.On("Type").Return(collectors.HostScanType)
+
+				scanner := NewScanner(cfg, map[string]collectors.Collector{"mock": collector}, option.None[workloadmeta.Component]())
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				scanner.Start(ctx)
+
+				require.NoError(t, scanner.Scan(&scanRequest{collectorName: "mock", id: "/", scanRequestType: sbom.ScanFilesystemType}))
+				receiveScanResult(t, resultCh, "fallback scan")
+				select {
+				case <-collector.osOnly:
+					assert.True(t, tt.wantOSOnly, "OS-only scans asked after an error")
+				case <-time.After(5 * time.Second):
+					assert.False(t, tt.wantOSOnly, "OS-only scans not asked after a timeout")
+				}
+			})
+		})
+	}
+}
+
+// recordingCollector is a mock collector that keeps the results the scanner's
+// queue hands it.
+type recordingCollector struct {
+	*collectors.MockCollector
+	recorded chan sbom.ScanResult
+}
+
+func (c recordingCollector) RecordResult(result sbom.ScanResult) { c.recorded <- result }
+
+// TestRecordResult checks that the scanner's queue hands a ResultRecorder the
+// results of its scans, failed and successful.
+func TestRecordResult(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := configmock.New(t)
+		cfg.Set("sbom.scan_queue.base_backoff", "200ms", model.SourceAgentRuntime)
+		cfg.Set("sbom.scan_queue.max_backoff", "600ms", model.SourceAgentRuntime)
+
+		mockCollector := collectors.NewMockCollector()
+		collector := recordingCollector{MockCollector: mockCollector, recorded: make(chan sbom.ScanResult, 2)}
+		resultCh := make(chan sbom.ScanResult, 2)
+		failResult := sbom.ScanResult{Error: errors.New("scan failed")}
+		okResult := sbom.ScanResult{Report: mockReport{id: "/"}}
+		mockCollector.On("Options").Return(sbom.ScanOptions{})
+		mockCollector.On("Scan", mock.Anything, mock.Anything).Return(failResult).Once()
+		mockCollector.On("Scan", mock.Anything, mock.Anything).Return(okResult).Once()
+		mockCollector.On("Channel").Return(resultCh)
+		mockCollector.On("Shutdown")
+		mockCollector.On("Type").Return(collectors.HostScanType)
+
+		scanner := NewScanner(cfg, map[string]collectors.Collector{"mock": collector}, option.None[workloadmeta.Component]())
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		scanner.Start(ctx)
+
+		require.NoError(t, scanner.Scan(&scanRequest{collectorName: "mock", id: "/", scanRequestType: sbom.ScanFilesystemType}))
+		receiveScanResult(t, resultCh, "failed scan")
+		receiveScanResult(t, resultCh, "retried scan")
+		for _, want := range []sbom.ScanResult{failResult, okResult} {
+			select {
+			case got := <-collector.recorded:
+				assert.Equal(t, want.Error, got.Error)
+				assert.Equal(t, want.Report, got.Report)
+			case <-time.After(5 * time.Second):
+				t.Fatal("a scan was not recorded")
+			}
+		}
+		select {
+		case got := <-collector.recorded:
+			t.Errorf("unexpected recorded result %v", got)
+		case <-time.After(time.Second):
+		}
+	})
 }

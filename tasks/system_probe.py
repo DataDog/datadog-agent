@@ -14,7 +14,6 @@ from pathlib import Path
 from subprocess import check_output
 
 import requests
-import yaml
 from invoke.context import Context
 from invoke.exceptions import Exit
 from invoke.tasks import task
@@ -22,9 +21,8 @@ from invoke.tasks import task
 from tasks.bazel import bazel_build_with_bindir
 from tasks.build_tags import UNIT_TEST_TAGS, get_default_build_tags
 from tasks.flavor import FipsBackend
-from tasks.libs.build.bazel import bazel
+from tasks.libs.build.bazel import bazel, build_binary_with_bazel
 from tasks.libs.build.ninja import NinjaWriter
-from tasks.libs.ciproviders.gitlab_api import ReferenceTag
 from tasks.libs.common.color import color_message
 from tasks.libs.common.go import go_build
 from tasks.libs.common.utils import (
@@ -42,6 +40,8 @@ from tasks.schema.generate import schema_codegen
 BIN_DIR = os.path.join(".", "bin", "system-probe")
 BIN_PATH = os.path.join(BIN_DIR, bin_name("system-probe"))
 
+BAZEL_TARGET = "//cmd/system-probe:system-probe"
+
 BPF_TAG = "bpf"
 BUNDLE_TAG = "ebpf_bindata"
 NPM_TAG = "npm"
@@ -54,7 +54,7 @@ TEST_PACKAGES_LIST = [
     "./pkg/discovery/module/...",
     "./pkg/process/monitor/...",
     "./pkg/dyninst/...",
-    "./pkg/gpu/...",
+    "./pkg/gpu/probe",
     "./pkg/logs/launchers/file/",
     "./pkg/privileged-logs/test/...",
     "./pkg/system-probe/config/...",
@@ -113,7 +113,6 @@ def get_ebpf_runtime_dir() -> Path:
 
 def ninja_define_ebpf_compiler(
     nw: NinjaWriter,
-    strip_object_files=False,
     kernel_release=None,
     with_unit_test=False,
     arch: Arch | None = None,
@@ -133,15 +132,6 @@ def ninja_define_ebpf_compiler(
         depfile="$out.d",
     )
 
-    strip = "/opt/datadog-agent/embedded/bin/llvm-strip -g --remove-section=.rel.BTF.ext $out"
-    strip_lbb = "/opt/datadog-agent/embedded/bin/llvm-strip -w -N \"LBB*\" $out"
-    strip_part = f"&& {strip} && {strip_lbb}" if strip_object_files else ""
-
-    nw.rule(
-        name="llc",
-        command=f"/opt/datadog-agent/embedded/bin/llc-bpf -march=bpf -filetype=obj -o $out $in {strip_part}",
-    )
-
 
 def ninja_define_exe_compiler(nw: NinjaWriter, compiler='clang'):
     nw.rule(
@@ -152,7 +142,7 @@ def ninja_define_exe_compiler(nw: NinjaWriter, compiler='clang'):
 
 
 @task
-def build_libpcap(ctx, env: dict, arch: Arch | None = None):
+def build_libpcap(ctx, env: dict, arch: Arch | None = None, fips_backend: FipsBackend = FipsBackend.none):
     """Download and build libpcap as a static library in the agent dev directory.
     The library is not rebuilt if it already exists.
     """
@@ -164,7 +154,7 @@ def build_libpcap(ctx, env: dict, arch: Arch | None = None):
             ctx.run(f"echo 'libpcap version {version} already exists at {target_file}'")
             return
 
-    bazel("run", "--", "@libpcap//:install", f"--destdir={embedded_path}")
+    bazel("run", "--", "@libpcap//:install", f"--destdir={embedded_path}", fips_backend=fips_backend)
     ctx.run(f"strip -g {target_file}")
     return
 
@@ -190,12 +180,13 @@ def build(
     static=False,
     fips_backend=FipsBackend.none,
     glibc=True,
+    enable_bazel=False,
 ):
     """
     Build the system-probe
     """
-    if not is_macos:
-        build_object_files(ctx)
+    if not is_macos and not (is_windows and enable_bazel):
+        build_object_files(ctx, fips_backend=fips_backend)
 
     build_sysprobe_binary(
         ctx,
@@ -208,6 +199,7 @@ def build(
         static=static,
         fips_backend=fips_backend,
         glibc=glibc,
+        enable_bazel=enable_bazel,
     )
 
 
@@ -235,8 +227,34 @@ def build_sysprobe_binary(
     fips_backend=FipsBackend.none,
     static=False,
     glibc=True,
+    enable_bazel=False,
 ) -> None:
     arch_obj = Arch.from_str(arch)
+
+    if enable_bazel:
+        if race:
+            raise NotImplementedError("--enable-bazel does not support --race.")
+        if bundle_ebpf:
+            raise NotImplementedError("--enable-bazel does not support --bundle-ebpf.")
+        if strip_binary:
+            raise NotImplementedError("--enable-bazel does not support --strip-binary.")
+        if static:
+            raise NotImplementedError("--enable-bazel does not support --static.")
+        if not glibc:
+            raise NotImplementedError("--enable-bazel does not support --no-glibc.")
+        if arch_obj.is_cross_compiling():
+            raise NotImplementedError("--enable-bazel does not support cross-compilation.")
+
+        bazel_args = [f"--//:install_dir={install_path}"] if install_path else []
+        # abspath so a bare filename (e.g. --binary=system-probe) has a directory to create.
+        build_binary_with_bazel(
+            BAZEL_TARGET,
+            args=bazel_args,
+            bin_path=os.path.abspath(binary),
+            fips_backend=fips_backend,
+            require_pdb=is_windows,
+        )
+        return
 
     ldflags, gcflags, env = get_build_flags(
         ctx,
@@ -259,7 +277,7 @@ def build_sysprobe_binary(
         build_tags = list(set(build_tags).difference({"nvml"}))
 
     if not is_windows and "pcap" in build_tags:
-        build_libpcap(ctx, arch=arch_obj, env=env)
+        build_libpcap(ctx, arch=arch_obj, env=env, fips_backend=fips_backend)
         cgo_flags = get_libpcap_cgo_flags()
         # append libpcap cgo-related environment variables to any existing ones
         for k, v in cgo_flags.items():
@@ -285,6 +303,7 @@ def build_sysprobe_binary(
         coverage=os.getenv("E2E_COVERAGE_PIPELINE") == "true",
         env=env,
         fips_backend=fips_backend,
+        install_path=install_path,
     )
 
 
@@ -336,7 +355,7 @@ def test(
         )
 
     if not skip_object_files:
-        build_object_files(ctx)
+        build_object_files(ctx, tests=True)
 
     build_tags = get_sysprobe_test_buildtags(is_windows, bundle_ebpf)
 
@@ -404,7 +423,7 @@ def test_debug(
         )
 
     if not skip_object_files:
-        build_object_files(ctx)
+        build_object_files(ctx, tests=True)
 
     build_tags = [NPM_TAG]
     build_tags.extend(UNIT_TEST_TAGS)
@@ -664,69 +683,18 @@ def check_for_inline(ctx):
         raise Exit(code=1)
 
 
-def get_clang_version_and_build_version() -> tuple[str, str]:
-    gitlab_ci_file = Path(__file__).parent.parent / ".gitlab-ci.yml"
-    yaml.SafeLoader.add_constructor(ReferenceTag.yaml_tag, ReferenceTag.from_yaml)
-    with open(gitlab_ci_file) as f:
-        ci_config = yaml.safe_load(f)
-
-    ci_vars = ci_config['variables']
-    return ci_vars['CLANG_LLVM_VER'], ci_vars['CLANG_BUILD_VERSION']
-
-
 def setup_runtime_clang(
     ctx: Context, arch: Arch | None = None, target_dir: Path | str = "/opt/datadog-agent/embedded/bin"
 ) -> None:
     target_dir = Path(target_dir)
-    needs_sudo = not os.access(target_dir, os.W_OK)
-    sudo = "sudo" if not is_root() and needs_sudo else ""
+    needs_sudo = not is_root() and not os.access(target_dir, os.W_OK)
 
     if arch is None:
         arch = Arch.local()
 
-    clang_version, clang_build_version = get_clang_version_and_build_version()
-
-    runtime_binaries = {
-        "clang-bpf": {"url_prefix": "clang", "version_line": 0, "needs_download": False},
-        "llc-bpf": {"url_prefix": "llc", "version_line": 1, "needs_download": False},
-        "llvm-strip": {"url_prefix": "llvm-strip", "version_line": 2, "needs_download": False},
-    }
-
-    for binary, meta in runtime_binaries.items():
-        binary_path = target_dir / binary
-        if not arch.is_cross_compiling() and sys.platform == "linux":
-            if not binary_path.exists() or binary_path.stat().st_size == 0:
-                print(f"'{binary}' missing")
-                runtime_binaries[binary]["needs_download"] = True
-                continue
-
-            # We can check the version of clang and llc on the system, we have the same arch and can
-            # execute the binaries. This way we can omit the download if the binaries exist and the version
-            # matches the desired one
-            res = ctx.run(f"{sudo} {binary_path} --version", warn=True, hide=True)
-            if res is not None and res.ok:
-                version_str = res.stdout.split("\n")[meta["version_line"]].strip().split(" ")[2].strip()
-                if version_str != clang_version:
-                    print(f"'{binary}' version '{version_str}' is not required version '{clang_version}'")
-                    runtime_binaries[binary]["needs_download"] = True
-        else:
-            # If we're cross-compiling we cannot check the version of clang and llc on the system,
-            # so we download them only if they don't exist
-            runtime_binaries[binary]["needs_download"] = not binary_path.exists() or binary_path.stat().st_size == 0
-
-    if not target_dir.exists():
-        ctx.run(f"{sudo} mkdir -p {target_dir}")
-
-    for binary, meta in runtime_binaries.items():
-        if not meta["needs_download"]:
-            continue
-
-        # download correct version from dd-agent-omnibus S3 bucket
-        binary_url = f"https://dd-agent-omnibus.s3.amazonaws.com/llvm/{meta['url_prefix']}-{clang_version}.{arch.name}.{clang_build_version}"
-        binary_path = target_dir / binary
-        print(f"'{binary}' downloading...")
-        ctx.run(f"{sudo} wget -nv {binary_url} -O {binary_path}")
-        ctx.run(f"{sudo} chmod 0755 {binary_path}")
+    _bazel_install(
+        ctx, f"@llvm_bpf_{arch.name}//:install", str(target_dir), sudo=needs_sudo, fips_backend=FipsBackend.none
+    )
 
 
 @task
@@ -768,6 +736,38 @@ _EBPF_INSTALL_TARGET = "//pkg/ebpf:install_object_files"
 # Same, with the CWS objects built for Baloum unit tests.
 _EBPF_BALOUM_INSTALL_TARGET = "//pkg/ebpf:install_object_files_baloum"
 
+# DEBUG=1 variants of the ebpf_program_suite programs, installed only on request.
+_EBPF_DEBUG_INSTALL_TARGET = "//pkg/ebpf:install_debug_object_files"
+# The filegroups it installs, with their directory under get_ebpf_build_dir().
+_EBPF_DEBUG_GROUPS = (("//pkg/ebpf:prebuilt_debug_objects", ""), ("//pkg/ebpf:co_re_debug_objects", "co-re"))
+
+# Test-only eBPF objects and runtime sources, installed only on request.
+_EBPF_TEST_INSTALL_TARGET = "//pkg/ebpf:install_test_object_files"
+# The object filegroups it installs, with their directory under get_ebpf_build_dir().
+_EBPF_TEST_GROUPS = (
+    ("//pkg/ebpf:prebuilt_test_objects", ""),
+    ("//pkg/ebpf:co_re_test_objects", "co-re"),
+    ("//pkg/ebpf:dyninst_debug_objects", "co-re"),
+)
+# The runtime sources it installs into get_ebpf_runtime_dir().
+_EBPF_TEST_RUNTIME_GROUP = "//pkg/ebpf:runtime_test_sources"
+
+
+def _staged_objects(groups: tuple[tuple[str, str], ...]) -> list[str]:
+    """Return the staging paths of the objects in groups, relative to the build dir."""
+    paths = []
+    for group, subdir in groups:
+        labels = bazel("query", f"labels(srcs, {group})", capture_output=True).split()
+        paths += [os.path.join(subdir, label.rsplit(":", 1)[1].removesuffix(".stripped") + ".o") for label in labels]
+    return paths
+
+
+def _staged_runtime_sources(group: str) -> list[str]:
+    """Return the staging paths of the runtime sources in group, relative to the runtime dir."""
+    outs = bazel("query", f"labels(outs, labels(srcs, {group}))", capture_output=True).split()
+    return [os.path.basename(label.rsplit(":", 1)[1]) for label in outs]
+
+
 # Targets installed into their own source directory, not build_dir/co-re/
 _BAZEL_EBPF_INPLACE_TARGETS = {
     "//pkg/ebpf/kernelbugs:uprobe-trigger": "pkg/ebpf/kernelbugs/c",
@@ -783,24 +783,33 @@ _BAZEL_RUNTIME_GEN_TARGETS = [
     "//pkg/ebpf/bytecode:conntrack_gen",
     "//pkg/ebpf/bytecode:tracer_gen",
     "//pkg/ebpf/bytecode:offsetguess-test_gen",
+    "//pkg/ebpf/bytecode:skb-parse-test_gen",
     "//pkg/ebpf/bytecode:runtime-security_gen",
     "//pkg/ebpf/bytecode:gpu_gen",
 ]
 
 
-def ebpf_bazel_flags(arch: Arch) -> list[str]:
-    """Return extra Bazel flags needed for eBPF cross-compilation."""
-    if arch.is_cross_compiling():
-        return [f"--//bazel/rules/ebpf:target_arch={arch.gcc_arch}"]
-    return []
+def ebpf_install_target(target: str, arch: Arch) -> str:
+    """Return the install target that stages objects for `arch`.
+
+    `--platforms` would build the installer for `arch` too, and it could not run here.
+    """
+    return f"{target}_{arch.bazel_cpu}" if arch.is_cross_compiling() else target
 
 
-def _bazel_install(ctx: Context, target: str, destdir: str, *flags: str, sudo: bool = False) -> None:
+def _bazel_install(
+    ctx: Context,
+    target: str,
+    destdir: str,
+    *flags: str,
+    sudo: bool = False,
+    fips_backend: FipsBackend,
+) -> None:
     """Run a pkg_install target's installer outside Bazel, so only the installer needs sudo."""
     with tempfile.NamedTemporaryFile(prefix="bazel-install-", suffix=".sh", delete=False) as tmp:
         script = tmp.name
     try:
-        bazel("run", f"--script_path={script}", *flags, target)
+        bazel("run", f"--script_path={script}", *flags, target, fips_backend=fips_backend)
         # Keep the Python launcher from creating root-owned bytecode in Bazel's user-owned runfiles.
         prefix = ["sudo", "env", "PYTHONDONTWRITEBYTECODE=1"] if sudo else ["env"]
         ctx.run(join_command([*prefix, script, f"--destdir={destdir}"]))
@@ -814,16 +823,29 @@ def bazel_build_ebpf(
     arch: Arch,
     *,
     verify: bool = False,
+    debug: bool = False,
+    tests: bool = False,
     extra_targets: list[str] | tuple[str, ...] = (),
     install_target: str = _EBPF_INSTALL_TARGET,
+    fips_backend: FipsBackend = FipsBackend.none,
 ) -> None:
-    """Build all eBPF artifacts in one Bazel invocation, then install them into the repository."""
-    targets = [install_target, *extra_targets]
+    """Build all eBPF artifacts in one Bazel invocation, then install them into the repository.
+
+    With debug, the <name>-debug.o variants are built and installed as well.
+    With tests, the test-only objects and runtime sources are built and installed as well.
+    """
+    install_targets = [install_target]
+    if debug:
+        install_targets.append(_EBPF_DEBUG_INSTALL_TARGET)
+    if tests:
+        install_targets.append(_EBPF_TEST_INSTALL_TARGET)
+    install_targets = [ebpf_install_target(target, arch) for target in install_targets]
+    targets = [*install_targets, *extra_targets]
     if verify:
         targets.append("//pkg/ebpf:verify_generated_files")
-    extra_flags = ebpf_bazel_flags(arch)
-    bazel("test" if verify else "build", *extra_flags, *targets)
-    _bazel_install(ctx, install_target, os.getcwd(), *extra_flags)
+    bazel("test" if verify else "build", *targets, fips_backend=fips_backend)
+    for target in install_targets:
+        _bazel_install(ctx, target, os.getcwd(), fips_backend=fips_backend)
 
 
 # Paths under bazel-bin -> repo-relative destinations (also removed by clean_object_files).
@@ -839,6 +861,7 @@ def bazel_build_windows_resources(
     *,
     verify: bool = False,
     extra_flags: list[str] | tuple[str, ...] = (),
+    fips_backend: FipsBackend,
 ) -> None:
     """Build Windows resource files (.syso) via Bazel and copy to the source tree.
 
@@ -856,7 +879,8 @@ def bazel_build_windows_resources(
     if verify:
         targets.append("//pkg/ebpf:verify_generated_files")
     subcommand = "test" if verify else "build"
-    bazel_bin = bazel_build_with_bindir(subcommand, *extra_flags, *targets)
+    download_flags = ("--remote_download_toplevel",) if verify else ()
+    bazel_bin = bazel_build_with_bindir(subcommand, *download_flags, *extra_flags, *targets, fips_backend=fips_backend)
 
     copies = [(os.path.join(bazel_bin, bazel_rel), dst) for bazel_rel, dst in _BAZEL_WINDOWS_RESOURCE_COPIES]
     for src, dst in copies:
@@ -882,45 +906,81 @@ def _rust_install_targets(output_dir: Path | None = None, packages: list[str] | 
     return targets
 
 
-@task(aliases=["object-files"])
+@task(
+    aliases=["object-files"],
+    help={
+        "debug": "Also build and stage the DEBUG=1 <name>-debug.o variants",
+        "tests": "Also build and stage the test-only objects and runtime sources, and dyninst_event-debug.o",
+    },
+)
 def build_object_files(
     ctx,
     arch: str = CURRENT_ARCH,
+    debug: bool = False,
+    tests: bool = False,
+    fips_backend: FipsBackend = FipsBackend.none,
 ) -> None:
     arch_obj = Arch.from_str(arch)
     build_dir = get_ebpf_build_dir(arch_obj)
     runtime_dir = get_ebpf_runtime_dir()
 
-    arch_flags = ebpf_bazel_flags(arch_obj)
+    stale_objects = [] if debug or is_windows else _staged_objects(_EBPF_DEBUG_GROUPS)
+    stale_sources = []
+    if not tests and not is_windows:
+        stale_objects += _staged_objects(_EBPF_TEST_GROUPS)
+        stale_sources = _staged_runtime_sources(_EBPF_TEST_RUNTIME_GROUP)
 
     if not is_windows:
         check_for_inline(ctx)
         ctx.run(f"mkdir -p -m 0755 {runtime_dir}")
         ctx.run(f"mkdir -p -m 0755 {build_dir}/co-re")
 
-        extra_targets = ["@llvm_bpf//:install"]
+        extra_targets = ["//bazel/toolchains/llvm_bpf:install"]
         if not arch_obj.is_cross_compiling():
             extra_targets.extend(t for t, _ in _rust_install_targets())
 
-        bazel_build_ebpf(ctx, arch_obj, verify=True, extra_targets=extra_targets)
+        bazel_build_ebpf(
+            ctx,
+            arch_obj,
+            verify=True,
+            debug=debug,
+            tests=tests,
+            extra_targets=extra_targets,
+            fips_backend=fips_backend,
+        )
+        stale_paths = [os.path.join(build_dir, rel) for rel in stale_objects]
+        stale_paths += [os.path.join(runtime_dir, name) for name in stale_sources]
+        for stale in stale_paths:
+            if os.path.exists(stale):
+                os.remove(stale)
 
         # Install Bazel-managed LLVM BPF tools (needed for stripping and runtime compilation).
         # Keep Bazel unprivileged: its sandbox needs access to the caller's repository cache.
         needs_sudo = not is_root()
         sudo = "sudo" if needs_sudo else ""
         ctx.run(f"{sudo} mkdir -p /opt/datadog-agent/embedded/bin")
-        _bazel_install(ctx, "@llvm_bpf//:install", "/opt/datadog-agent", *arch_flags, sudo=needs_sudo)
+        _bazel_install(
+            ctx,
+            "//bazel/toolchains/llvm_bpf:install",
+            "/opt/datadog-agent/embedded/bin",
+            sudo=needs_sudo,
+            fips_backend=fips_backend,
+        )
 
     if is_windows:
-        bazel_build_windows_resources(ctx, verify=True, extra_flags=arch_flags)
+        bazel_build_windows_resources(ctx, verify=True, fips_backend=fips_backend)
 
     validate_object_file_metadata(ctx, build_dir, verbose=False)
 
-    build_rust_binaries(ctx, arch=arch_obj)
+    build_rust_binaries(ctx, arch=arch_obj, fips_backend=fips_backend)
 
     if not is_windows:
         sudo = "" if is_root() else "sudo"
         ctx.run(f"{sudo} mkdir -p {EMBEDDED_SHARE_DIR}")
+        if stale_objects or stale_sources:
+            stale_paths = [os.path.join(EMBEDDED_SHARE_DIR, rel) for rel in stale_objects]
+            stale_paths += [os.path.join(EMBEDDED_SHARE_DIR, "runtime", name) for name in stale_sources]
+            ctx.run(f"{sudo} rm -f {' '.join(stale_paths)}")
 
         if ctx.run("command -v rsync >/dev/null 2>&1", warn=True, hide=True).ok:
             rsync_filter = "--filter='+ */' --filter='+ *.o' --filter='+ *.c' --filter='- *'"
@@ -952,7 +1012,13 @@ def build_object_files(
                 ctx.run(f"{sudo} find ./ -maxdepth 1 -type f -name '*.c' {cp_cmd('runtime')}")
 
 
-def build_rust_binaries(ctx: Context, arch: Arch, output_dir: Path | None = None, packages: list[str] | None = None):
+def build_rust_binaries(
+    ctx: Context,
+    arch: Arch,
+    output_dir: Path | None = None,
+    packages: list[str] | None = None,
+    fips_backend: FipsBackend = FipsBackend.none,
+):
     rust_targets = _rust_install_targets(output_dir=output_dir, packages=packages)
     if not rust_targets:
         return
@@ -967,7 +1033,7 @@ def build_rust_binaries(ctx: Context, arch: Arch, output_dir: Path | None = None
         platform_flags.append(f"--platforms={platform_map[arch.kmt_arch]}")
 
     for target, dest in rust_targets:
-        bazel("run", *platform_flags, "--", f"@{target}", f"--destdir={dest}")
+        bazel("run", *platform_flags, "--", f"@{target}", f"--destdir={dest}", fips_backend=fips_backend)
 
 
 def build_cws_object_files(
@@ -1040,83 +1106,6 @@ def check_for_ninja(ctx):
     ctx.run("ninja --version")
 
 
-# list of programs we do not want to minimize against
-no_minimize = ["lock_contention.o"]
-
-
-@task(iterable=['bpf_programs'])
-def generate_minimized_btfs(ctx, source_dir, output_dir, bpf_programs):
-    """
-    Given an input directory containing compressed full-sized BTFs, generates an identically-structured
-    output directory containing compressed minimized versions of those BTFs, tailored to the given
-    bpf program(s).
-    """
-
-    # If there are no input programs, we don't need to actually do anything; however, in order to
-    # prevent CI jobs from failing, we'll create a dummy output directory
-    if len(bpf_programs) == 0:
-        ctx.run(f"mkdir -p {output_dir}/dummy_data")
-        return
-
-    if len(bpf_programs) == 1 and os.path.isdir(bpf_programs[0]):
-        programs_dir = os.path.abspath(bpf_programs[0])
-        print(f"using all object files from directory {programs_dir}")
-        bpf_programs = glob.glob(f"{programs_dir}/*.o")
-
-    newlist = []
-    for prog_path in bpf_programs:
-        prog = os.path.basename(prog_path)
-        if prog not in no_minimize:
-            newlist.append(prog_path)
-
-    bpf_programs = newlist
-
-    ctx.run(f"mkdir -p {output_dir}")
-
-    check_for_ninja(ctx)
-
-    ninja_file_path = os.path.join(ctx.cwd, 'generate-minimized-btfs.ninja')
-    with open(ninja_file_path, 'w') as ninja_file:
-        nw = NinjaWriter(ninja_file, width=180)
-
-        nw.rule(name="decompress_btf", command="tar -xf $in -C $target_directory")
-        nw.rule(name="minimize_btf", command="bpftool gen min_core_btf $in $out $input_bpf_programs")
-
-        for root, dirs, files in os.walk(source_dir):
-            path_from_root = os.path.relpath(root, source_dir)
-
-            for d in dirs:
-                output_subdir = os.path.join(output_dir, path_from_root, d)
-                os.makedirs(output_subdir, exist_ok=True)
-
-            for file in files:
-                if not file.endswith(".btf.tar.xz"):
-                    continue
-
-                btf_filename = file.removesuffix(".tar.xz")
-                minimized_btf_path = os.path.join(output_dir, path_from_root, btf_filename)
-
-                nw.build(
-                    rule="decompress_btf",
-                    inputs=[os.path.join(root, file)],
-                    outputs=[os.path.join(root, btf_filename)],
-                    variables={
-                        "target_directory": root,
-                    },
-                )
-
-                nw.build(
-                    rule="minimize_btf",
-                    inputs=[os.path.join(root, btf_filename)],
-                    outputs=[minimized_btf_path],
-                    variables={
-                        "input_bpf_programs": bpf_programs,
-                    },
-                )
-
-    ctx.run(f"ninja -f {ninja_file_path}", env={"NINJA_STATUS": "(%r running) (%c/s) (%es) [%f/%t] "})
-
-
 def compute_go_parallelism(debug: bool = False, ci: bool | None = None) -> int:
     """
     Compute Go build parallelism.
@@ -1170,87 +1159,6 @@ def compute_go_parallelism(debug: bool = False, ci: bool | None = None) -> int:
             + " override with NINJA_GO_PARALLELISM"
         )
     return go_parallelism
-
-
-@task
-def process_btfhub_archive(ctx, branch="main"):
-    """
-    process btfhub-archive repo to only select BTF tarball files of a single architecture
-    :param ctx: invoke context
-    :param branch: branch of DataDog/btfhub-archive to clone
-    """
-    output_dir = os.getcwd()
-    with tempfile.TemporaryDirectory() as temp_dir:
-        with ctx.cd(temp_dir):
-            clone_cmd = (
-                f"git clone --depth=1 --single-branch --branch={branch} https://github.com/DataDog/btfhub-archive.git"
-            )
-            retries = 2
-            downloaded = False
-
-            while not downloaded and retries > 0:
-                res = ctx.run(clone_cmd, warn=True)
-                downloaded = res is not None and res.ok
-
-                if not downloaded:
-                    retries -= 1
-                    print(f"Failed to clone btfhub-archive. Remaining retries: {retries}")
-
-            if not downloaded:
-                raise Exit("Failed to clone btfhub-archive")
-
-            with ctx.cd("btfhub-archive"):
-                # iterate over all top-level directories, which are platforms (amzn, ubuntu, etc.)
-                with os.scandir(ctx.cwd) as pit:
-                    for pdir in pit:
-                        if not pdir.is_dir() or pdir.name.startswith("."):
-                            continue
-
-                        # iterate over second-level directories, which are release versions (2, 20.04, etc.)
-                        with os.scandir(pdir.path) as rit:
-                            for rdir in rit:
-                                if not rdir.is_dir() or rdir.is_symlink():
-                                    continue
-
-                                # iterate over arch directories
-                                with os.scandir(rdir.path) as ait:
-                                    for adir in ait:
-                                        if not adir.is_dir() or adir.name not in {"x86_64", "arm64"}:
-                                            continue
-
-                                        print(f"{pdir.name}/{rdir.name}/{adir.name}")
-                                        src_dir = adir.path
-                                        # list BTF .tar.xz files in arch dir
-                                        btf_files = os.listdir(src_dir)
-                                        for file in btf_files:
-                                            if not file.endswith(".tar.xz"):
-                                                continue
-                                            src_file = os.path.join(src_dir, file)
-
-                                            # remove release and arch from destination
-                                            btfs_dir = os.path.join(temp_dir, f"btfs-{adir.name}")
-                                            dst_dir = os.path.join(btfs_dir, pdir.name)
-                                            # ubuntu retains release version
-                                            if pdir.name == "ubuntu":
-                                                dst_dir = os.path.join(btfs_dir, pdir.name, rdir.name)
-
-                                            os.makedirs(dst_dir, exist_ok=True)
-                                            dst_file = os.path.join(dst_dir, file)
-                                            if os.path.exists(dst_file):
-                                                raise Exit(message=f"{dst_file} already exists")
-
-                                            shutil.move(src_file, dst_file)
-
-        # generate both tarballs
-        for arch in ["x86_64", "arm64"]:
-            btfs_dir = os.path.join(temp_dir, f"btfs-{arch}")
-            output_path = os.path.join(output_dir, f"btfs-{arch}.tar")
-            # at least one file needs to be moved for directory to exist
-            if os.path.exists(btfs_dir):
-                with ctx.cd(temp_dir):
-                    # include btfs-$ARCH as prefix for all paths
-                    # set modification time to zero to ensure deterministic tarball
-                    ctx.run(f"tar --mtime=@0 -cf {output_path} btfs-{arch}")
 
 
 @task
@@ -1444,7 +1352,6 @@ def copy_ebpf_and_related_files(ctx: Context, target: Path | str, arch: Arch | N
     ctx.run(f"cp {runtime_dir}/*.c {target}")
     ctx.run(f"chmod 0444 {target}/*.o {target}/*.c {target}/co-re/*.o")
     ctx.run(f"cp /opt/datadog-agent/embedded/bin/clang-bpf {target}")
-    ctx.run(f"cp /opt/datadog-agent/embedded/bin/llc-bpf {target}")
 
 
 @task
@@ -1453,7 +1360,7 @@ def build_usm_debugger(
     arch: str = CURRENT_ARCH,
     strip_binary=False,
 ):
-    build_object_files(ctx)
+    build_object_files(ctx, debug=True)
 
     build_dir = os.path.join("pkg", "ebpf", "bytecode", "build", arch)
 
@@ -1486,7 +1393,7 @@ def build_usm_debugger(
 
 @task
 def build_gpu_event_viewer(ctx):
-    build_dir = Path("pkg/gpu/testutil/event-viewer")
+    build_dir = Path("pkg/gpu/probe/testutil/event-viewer")
 
     tags = get_default_build_tags("system-probe")
     if "test" not in tags:

@@ -14,7 +14,7 @@ def create_test_selection_gotest_regex(test_names: list[str]) -> str:
 
     Note that in some cases the produced regex might select tests that are not in the original list.
     For example, if the input is ["TestFoo", "TestBar/Ba", "TestBar/Baz"], the produced regex will be:
-    `"^(?:TestFoo|TestBar)$/^(?:Ba|Baz)$"`
+    `^(?:TestFoo|TestBar)$/^(?:Ba|Baz)$`
     But this regex would also match "TestFoo/Ba" for example, which is not in the original list.
 
     Ex: ["TestFoo", "TestBar/Ba", "TestBar/Baz"] -> "^(?:TestFoo|TestBar)$/^(?:Ba|Baz)$"
@@ -45,7 +45,7 @@ def create_test_selection_gotest_regex(test_names: list[str]) -> str:
         regex_components.append(component)
 
     regex_body = '/'.join(regex_components)
-    return f'"{regex_body}"'
+    return regex_body
 
 
 def filter_only_leaf_tests(tests: Iterable[tuple[str, str]]) -> set[tuple[str, str]]:

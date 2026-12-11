@@ -7,10 +7,12 @@ package scrubber
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -48,41 +50,96 @@ func (c *Scrubber) walkSlice(data []interface{}, prefix string, callback scrubCa
 	}
 }
 
-func (c *Scrubber) walkHash(data map[interface{}]interface{}, prefix string, callback scrubCallback) {
-	for k, v := range data {
-		keyString, isString := k.(string)
-		path := joinPath(prefix, c.scrubYamlText(fmt.Sprint(k)))
-		if isString {
-			if match, newValue := callback(keyString, path, v); match {
-				data[keyString] = newValue
-				continue
-			}
-		}
+type keyRename struct {
+	oldKey string
+	newKey string
+	val    interface{}
+}
 
-		switch v := data[k].(type) {
-		case map[interface{}]interface{}:
-			c.walkHash(v, path, callback)
-		case []interface{}:
-			c.walkSlice(v, path, callback)
+// applyKeyRenames moves each renamed value to its scrubbed key in deterministic order, appending a numeric suffix on collisions.
+func applyKeyRenames[K comparable](data map[K]interface{}, renames []keyRename, toKey func(string) K) {
+	if len(renames) == 0 {
+		return
+	}
+	slices.SortFunc(renames, func(a, b keyRename) int { return cmp.Compare(a.oldKey, b.oldKey) })
+	for _, r := range renames {
+		delete(data, toKey(r.oldKey))
+	}
+	for _, r := range renames {
+		key := r.newKey
+		for i := 1; ; i++ {
+			if _, taken := data[toKey(key)]; !taken {
+				break
+			}
+			key = r.newKey + "_" + strconv.Itoa(i)
 		}
+		data[toKey(key)] = r.val
 	}
 }
 
-func (c *Scrubber) walkStringMap(data map[string]interface{}, prefix string, callback scrubCallback) {
+func (c *Scrubber) walkHash(data map[interface{}]interface{}, prefix string, callback scrubCallback) {
+	var renames []keyRename
 	for k, v := range data {
-		path := joinPath(prefix, c.scrubYamlText(k))
+		keyString, isString := k.(string)
+		scrubbedKey := ""
+		if isString {
+			scrubbedKey = keyString
+			if !IsEnc(keyString) {
+				scrubbedKey = c.scrubYamlText(keyString)
+			}
+		} else {
+			scrubbedKey = c.scrubYamlText(fmt.Sprint(k))
+		}
+		path := joinPath(prefix, scrubbedKey)
+		matched := false
+		if isString {
+			if match, newValue := callback(keyString, path, v); match {
+				data[keyString] = newValue
+				matched = true
+			}
+		}
+		if !matched {
+			switch v := data[k].(type) {
+			case map[interface{}]interface{}:
+				c.walkHash(v, path, callback)
+			case map[string]interface{}:
+				c.walkStringMap(v, path, callback)
+			case []interface{}:
+				c.walkSlice(v, path, callback)
+			}
+		}
+		if isString && scrubbedKey != keyString {
+			renames = append(renames, keyRename{oldKey: keyString, newKey: scrubbedKey, val: data[keyString]})
+		}
+	}
+	applyKeyRenames(data, renames, func(k string) interface{} { return k })
+}
+
+func (c *Scrubber) walkStringMap(data map[string]interface{}, prefix string, callback scrubCallback) {
+	var renames []keyRename
+	for k, v := range data {
+		scrubbedKey := k
+		if !IsEnc(k) {
+			scrubbedKey = c.scrubYamlText(k)
+		}
+		path := joinPath(prefix, scrubbedKey)
 		if match, newValue := callback(k, path, v); match {
 			data[k] = newValue
-			continue
+		} else {
+			switch v := data[k].(type) {
+			case map[string]interface{}:
+				c.walkStringMap(v, path, callback)
+			case map[interface{}]interface{}:
+				c.walkHash(v, path, callback)
+			case []interface{}:
+				c.walkSlice(v, path, callback)
+			}
 		}
-		switch v := data[k].(type) {
-		case map[string]interface{}:
-			c.walkStringMap(v, path, callback)
-		case []interface{}:
-			c.walkSlice(v, path, callback)
+		if scrubbedKey != k {
+			renames = append(renames, keyRename{oldKey: k, newKey: scrubbedKey, val: data[k]})
 		}
-
 	}
+	applyKeyRenames(data, renames, func(k string) string { return k })
 }
 
 // walk will go through loaded data and call callback on every strings allowing
@@ -247,55 +304,61 @@ func (c *Scrubber) ScrubYaml(input []byte) ([]byte, error) {
 // Invalid YAML is rejected instead of falling back to the text scrubber. The
 // fallback cannot apply YAML-only replacers and is therefore not safe for data
 // that is sent automatically as metadata.
-func (c *Scrubber) ScrubYamlPreserveStructure(input []byte) ([]byte, error) {
+//
+// Returned secret declarations belong only to this call. Raw declarations identify
+// replaced fields, including whole containers; ENC declarations retain every
+// original path and handle.
+func (c *Scrubber) ScrubYamlPreserveStructure(input []byte) ([]byte, []ConfigSecret, error) {
+	secrets := []ConfigSecret{}
 	if len(input) == 0 {
-		return []byte{}, nil
+		return []byte{}, secrets, nil
 	}
 
 	decoder := yaml.NewDecoder(bytes.NewReader(input))
 	var document yaml.Node
 	if err := decoder.Decode(&document); err != nil {
 		if err == io.EOF {
-			return []byte{}, nil
+			return []byte{}, secrets, nil
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	var trailing yaml.Node
 	if err := decoder.Decode(&trailing); err != io.EOF {
 		if err == nil {
-			return nil, errors.New("multiple YAML documents are not supported")
+			return nil, nil, errors.New("multiple YAML documents are not supported")
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	if len(document.Content) == 0 {
-		return []byte{}, nil
+		return []byte{}, secrets, nil
 	}
 	if containsYamlAlias(&document) {
-		return nil, errors.New("YAML aliases are not supported")
+		return nil, nil, errors.New("YAML aliases are not supported")
 	}
 	var validation interface{}
 	if err := document.Decode(&validation); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	c.collectYamlEncSecrets(&document, "", &secrets)
 
-	if err := c.scrubYamlNode(&document, "", make(map[*yaml.Node]struct{})); err != nil {
-		return nil, err
+	if err := c.scrubYamlNode(&document, "", make(map[*yaml.Node]struct{}), &secrets); err != nil {
+		return nil, nil, err
 	}
 
 	var buffer bytes.Buffer
 	encoder := yaml.NewEncoder(&buffer)
 	encoder.SetIndent(2)
 	if err := encoder.Encode(&document); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := encoder.Close(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return buffer.Bytes(), nil
+	return buffer.Bytes(), secrets, nil
 }
 
 // scrubYamlNode scrubs node, whose dotted path is path (see scrubCallback)
-func (c *Scrubber) scrubYamlNode(node *yaml.Node, path string, visited map[*yaml.Node]struct{}) error {
+func (c *Scrubber) scrubYamlNode(node *yaml.Node, path string, visited map[*yaml.Node]struct{}, secrets *[]ConfigSecret) error {
 	if node == nil {
 		return nil
 	}
@@ -311,13 +374,13 @@ func (c *Scrubber) scrubYamlNode(node *yaml.Node, path string, visited map[*yaml
 	switch node.Kind {
 	case yaml.DocumentNode:
 		for _, child := range node.Content {
-			if err := c.scrubYamlNode(child, path, visited); err != nil {
+			if err := c.scrubYamlNode(child, path, visited, secrets); err != nil {
 				return err
 			}
 		}
 	case yaml.SequenceNode:
 		for i, child := range node.Content {
-			if err := c.scrubYamlNode(child, joinPath(path, strconv.Itoa(i)), visited); err != nil {
+			if err := c.scrubYamlNode(child, joinPath(path, strconv.Itoa(i)), visited, secrets); err != nil {
 				return err
 			}
 		}
@@ -332,7 +395,7 @@ func (c *Scrubber) scrubYamlNode(node *yaml.Node, path string, visited map[*yaml
 			if decodedKeyString, ok := decodedKey.(string); ok {
 				keyValue = decodedKeyString
 			}
-			if err := c.scrubYamlNode(key, path, visited); err != nil {
+			if err := c.scrubYamlNode(key, path, visited, nil); err != nil {
 				return err
 			}
 
@@ -340,13 +403,22 @@ func (c *Scrubber) scrubYamlNode(node *yaml.Node, path string, visited map[*yaml
 			if err := value.Decode(&decoded); err != nil {
 				return err
 			}
-			valuePath := joinPath(path, keyValue)
+			valuePath := joinPath(path, c.scrubYamlText(keyValue))
 			if matched, replacement := c.scrubYamlDataValue(keyValue, valuePath, decoded); matched {
+				childSecrets := secrets
+				if secrets != nil {
+					// Replacers may mutate decoded maps; read the original node
+					// to check whether the field actually changed.
+					var before interface{}
+					if err := value.Decode(&before); err == nil && recordRawSecret(secrets, valuePath, before, replacement) {
+						childSecrets = nil
+					}
+				}
 				replaceYamlNode(value, replacement)
-				if err := c.scrubYamlNode(value, valuePath, visited); err != nil {
+				if err := c.scrubYamlNode(value, valuePath, visited, childSecrets); err != nil {
 					return err
 				}
-			} else if err := c.scrubYamlNode(value, valuePath, visited); err != nil {
+			} else if err := c.scrubYamlNode(value, valuePath, visited, secrets); err != nil {
 				return err
 			}
 		}
@@ -357,6 +429,7 @@ func (c *Scrubber) scrubYamlNode(node *yaml.Node, path string, visited map[*yaml
 		}
 		if str, ok := decoded.(string); ok {
 			if matched, replacement := c.scrubDataValue("", path, str); matched {
+				recordRawSecret(secrets, path, str, replacement)
 				replaceYamlNode(node, replacement)
 			}
 		}

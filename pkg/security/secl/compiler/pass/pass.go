@@ -15,13 +15,17 @@
 // by the rules using it.
 package pass
 
-import "github.com/DataDog/datadog-agent/pkg/security/secl/compiler/ast"
+import (
+	"fmt"
+
+	"github.com/DataDog/datadog-agent/pkg/security/secl/compiler/ast"
+)
 
 // Pass is a compilation pass.
 type Pass func(ast.Node) (ast.Node, error)
 
 // Run runs the passes, in order, over a copy of the tree. It stops at the first
-// pass returning an error.
+// pass returning an error, or returning a tree deeper than ast.MaxDepth.
 func Run(node ast.Node, passes ...Pass) (ast.Node, error) {
 	node = ast.DeepCopy(node)
 	for _, pass := range passes {
@@ -29,6 +33,23 @@ func Run(node ast.Node, passes ...Pass) (ast.Node, error) {
 		if node, err = pass(node); err != nil {
 			return nil, err
 		}
+		// the parser rejects a tree deeper than ast.MaxDepth, but a pass can
+		// deepen it, expanding macros, and the next passes walk it recursively
+		if tooDeep(node) {
+			return nil, fmt.Errorf("expression too deep once compiled, its tree has more than %d levels", ast.MaxDepth)
+		}
 	}
 	return node, nil
+}
+
+// tooDeep returns whether the tree of an expression is deeper than ast.MaxDepth.
+func tooDeep(node ast.Node) bool {
+	switch n := node.(type) {
+	case *ast.Rule:
+		node = n.Root
+	case *ast.Macro:
+		node = n.Root
+	}
+	_, ok := ast.TooDeep(node, ast.MaxDepth)
+	return ok
 }

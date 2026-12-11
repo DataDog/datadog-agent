@@ -16,7 +16,6 @@ unless do_repackage?
   # creates required build directories
   dependency 'datadog-agent-prepare'
 
-  dependency "python3"
   dependency 'datadog-agent-integrations-py3'
 
   host_distribution = ""
@@ -72,9 +71,8 @@ build do
     'PATH' => ["#{gopath.to_path}/bin", env['PATH']].join(File::PATH_SEPARATOR),
   }
   unless windows_target?
-    env['LDFLAGS'] = "-Wl,-rpath,#{install_dir}/embedded/lib -L#{install_dir}/embedded/lib"
-    env['CGO_CFLAGS'] = "-I. -I#{install_dir}/embedded/include"
-    env['CGO_LDFLAGS'] = "-Wl,-rpath,#{install_dir}/embedded/lib -L#{install_dir}/embedded/lib"
+    env['CGO_CFLAGS'] = "-O2 -fstack-protector -I. -I#{install_dir}/embedded/include"
+    env['CGO_LDFLAGS'] = "-L#{install_dir}/embedded/lib"
   end
 
   unless ENV["OMNIBUS_GOMODCACHE"].nil? || ENV["OMNIBUS_GOMODCACHE"].empty?
@@ -83,6 +81,12 @@ build do
   end
 
   env = with_standard_compiler_flags(env)
+  env.delete('LDFLAGS')
+  env_rpath = env.dup
+  unless windows_target?
+    env_rpath['CGO_LDFLAGS'] = "-Wl,-rpath,#{install_dir}/embedded/lib #{env['CGO_LDFLAGS']}"
+    env.delete('LD_RUN_PATH')
+  end
 
   # we assume the go deps are already installed before running omnibus
   if windows_target?
@@ -96,10 +100,13 @@ build do
     command "bazel run #{omnibazel_flags} -- //rtloader:install_static --destdir=\"#{project_dir}/rtloader/build/rtloader\"",
       :live_stream => Omnibus.logger.live_stream(:info)
     command "dda inv -- -e agent.build --exclude-rtloader --no-development --install-path=#{install_dir} --embedded-path=#{install_dir}/embedded #{do_windows_sysprobe} --flavor #{flavor_arg}", env: env, :live_stream => Omnibus.logger.live_stream(:info)
-    command "dda inv -- -e systray.build #{fips_args}", env: env, :live_stream => Omnibus.logger.live_stream(:info)
   else
     command "bazel run #{omnibazel_flags} -- //rtloader:install --destdir='#{install_dir}'",
       :live_stream => Omnibus.logger.live_stream(:info)
+    if linux_target?
+      command "bazel run #{omnibazel_flags} -- @systemd//:install --destdir='#{install_dir}'",
+        :live_stream => Omnibus.logger.live_stream(:info)
+    end
     command "dda inv -- -e agent.build --exclude-rtloader --no-development --install-path=#{install_dir} --embedded-path=#{install_dir}/embedded --flavor #{flavor_arg}", env: env, :live_stream => Omnibus.logger.live_stream(:info)
   end
 
@@ -112,13 +119,7 @@ build do
   # target with bazel.
   delete 'bin/agent/dist/datadog.yaml'
 
-  if osx_target?
-    conf_dir = "#{install_dir}/etc"
-  else
-    conf_dir = "#{install_dir}/etc/datadog-agent"
-  end
-
-  command "bazel run #{omnibazel_flags} //packages/agent/product:install_conf_dir_files -- --destdir=\"#{conf_dir}\"", env: env,
+  command "bazel run #{omnibazel_flags} //packages/agent/product:install_conf_dir_files -- --destdir=\"#{install_dir}\"", env: env,
     :live_stream => Omnibus.logger.live_stream(:info)
 
   # TODO(agent-build): sort out the use of bin/agen/dist/conf.d
@@ -141,7 +142,6 @@ build do
   unless windows_target?
     copy 'bin/agent', "#{install_dir}/bin/"
   else
-    copy 'bin/agent/ddtray.exe', "#{install_dir}/bin/agent"
     copy 'bin/agent/agent.exe', "#{install_dir}/bin/agent"
     copy 'bin/agent/agent.exe.pdb', "#{install_dir}/bin/agent"
     copy 'bin/agent/dist', "#{install_dir}/bin/agent"
@@ -194,7 +194,7 @@ build do
 
   # Process agent
   if not heroku_target?
-    command "dda inv -- -e process-agent.build --install-path=#{install_dir} --flavor #{flavor_arg}", :env => env, :live_stream => Omnibus.logger.live_stream(:info)
+    command "dda inv -- -e process-agent.build --install-path=#{install_dir} --flavor #{flavor_arg}", :env => env_rpath, :live_stream => Omnibus.logger.live_stream(:info)
   end
 
   if windows_target?
@@ -228,41 +228,31 @@ build do
   if sysprobe_enabled? || osx_target? || (windows_target? && do_windows_sysprobe != "")
     if linux_target?
       command "dda inv -- -e system-probe.build-sysprobe-binary #{fips_args} --install-path=#{install_dir}", env: env, :live_stream => Omnibus.logger.live_stream(:info)
-      command "!(objdump -p ./bin/system-probe/system-probe | egrep 'GLIBC_2\.(1[8-9]|[2-9][0-9])')"
-    else
+      # A failing objdump must fail these checks: without the capture, egrep sees no input and the negation passes.
+      command "out=$(objdump -p ./bin/system-probe/system-probe) && ! printf '%s\\n' \"$out\" | egrep 'GLIBC_2\.(1[8-9]|[2-9][0-9])'"
+      unless fips_mode?
+        # embedded/lib is owned by dd-agent; system-probe runs as root, so a DT_RPATH/DT_RUNPATH
+        # on that directory would load a library planted there as root. FIPS builds keep it to
+        # dlopen the embedded OpenSSL.
+        command "out=$(objdump -p ./bin/system-probe/system-probe) && ! printf '%s\\n' \"$out\" | egrep '^[[:space:]]*(RPATH|RUNPATH)[[:space:]]'"
+      end
+      copy "bin/system-probe/system-probe", "#{install_dir}/embedded/bin"
+    elsif windows_target?
       command "dda inv -- -e system-probe.build #{fips_args}", env: env, :live_stream => Omnibus.logger.live_stream(:info)
-    end
-
-    if windows_target?
       copy 'bin/system-probe/system-probe.exe', "#{install_dir}/bin/agent"
       copy 'bin/system-probe/system-probe.exe.pdb', "#{install_dir}/bin/agent"
-    else
-      copy "bin/system-probe/system-probe", "#{install_dir}/embedded/bin"
     end
 
-    command "bazel run #{omnibazel_flags} #{host_distribution} //packages/agent/product:install_system_probe -- --destdir=\"#{conf_dir}\"", env: env
+    command "bazel run #{omnibazel_flags} #{host_distribution} //packages/agent/product:install_system_probe -- --destdir=\"#{install_dir}\"", env: env, :live_stream => Omnibus.logger.live_stream(:info)
   end
 
   # System-probe eBPF files
   if sysprobe_enabled?
-    mkdir "#{install_dir}/embedded/share/system-probe/ebpf"
-    mkdir "#{install_dir}/embedded/share/system-probe/ebpf/runtime"
-    mkdir "#{install_dir}/embedded/share/system-probe/ebpf/co-re"
     mkdir "#{install_dir}/embedded/share/system-probe/ebpf/co-re/btf"
 
-    arch = `uname -m`.strip
-    if arch == "aarch64"
-      arch = "arm64"
-    end
-    copy "pkg/ebpf/bytecode/build/#{arch}/*.o", "#{install_dir}/embedded/share/system-probe/ebpf/"
-    delete "#{install_dir}/embedded/share/system-probe/ebpf/usm_events_test*.o"
-    copy "pkg/ebpf/bytecode/build/#{arch}/co-re/*.o", "#{install_dir}/embedded/share/system-probe/ebpf/co-re/"
-    copy "pkg/ebpf/bytecode/build/runtime/*.c", "#{install_dir}/embedded/share/system-probe/ebpf/runtime/"
-    copy "#{ENV['SYSTEM_PROBE_BIN']}/clang-bpf", "#{install_dir}/embedded/bin/clang-bpf"
+    command "bazel run #{omnibazel_flags} //packages/agent/product:install_system_probe_ebpf -- --destdir=\"#{install_dir}\"", env: env
+    command "bazel run #{omnibazel_flags} //packages/agent/product:install_system_probe_llvm_bpf -- --destdir=\"#{install_dir}\"", env: env
     copy "#{ENV['SYSTEM_PROBE_BIN']}/minimized-btfs.tar.xz", "#{install_dir}/embedded/share/system-probe/ebpf/co-re/btf/minimized-btfs.tar.xz"
-
-    copy 'pkg/ebpf/c/COPYING', "#{install_dir}/embedded/share/system-probe/ebpf/"
-
   end
 
   # sd-agent (service discovery agent)
@@ -277,7 +267,7 @@ build do
 
   # Security agent
   unless heroku_target?
-    command "dda inv -- -e security-agent.build #{fips_args} --install-path=#{install_dir}", :env => env, :live_stream => Omnibus.logger.live_stream(:info)
+    command "dda inv -- -e security-agent.build #{fips_args} --install-path=#{install_dir}", :env => env_rpath, :live_stream => Omnibus.logger.live_stream(:info)
     if windows_target?
       copy 'bin/security-agent/security-agent.exe', "#{install_dir}/bin/agent"
       copy 'bin/security-agent/security-agent.exe.pdb', "#{install_dir}/bin/agent"
@@ -289,13 +279,13 @@ build do
   # CWS Instrumentation
   cws_inst_support = !heroku_target? && linux_target?
   if cws_inst_support
-    command "dda inv -- -e cws-instrumentation.build #{fips_args}", :env => env, :live_stream => Omnibus.logger.live_stream(:info)
+    command "dda inv -- -e cws-instrumentation.build #{fips_args} --install-path=#{install_dir}", :env => env, :live_stream => Omnibus.logger.live_stream(:info)
     copy 'bin/cws-instrumentation/cws-instrumentation', "#{install_dir}/embedded/bin"
   end
 
 # Secret Generic Connector
   if !heroku_target?
-    command "dda inv -- -e secret-generic-connector.build #{fips_args}", :env => env, :live_stream => Omnibus.logger.live_stream(:info)
+    command "dda inv -- -e secret-generic-connector.build #{fips_args} --install-path=#{install_dir}", :env => env, :live_stream => Omnibus.logger.live_stream(:info)
     if windows_target?
       copy 'bin/secret-generic-connector/secret-generic-connector.exe', "#{install_dir}/bin/agent"
     else
@@ -342,21 +332,15 @@ build do
         "embedded/bin/system-probe",
         "embedded/bin/installer",
         "embedded/bin/secret-generic-connector",
+        "embedded/bin/trace-loader",
       ]
 
       LINUX_BINARIES.each do |bin|
         fips_check_binary_for_expected_symbol(File.join(install_dir, bin))
       end
-    end
-  end
 
-  block do
-    python_scripts_dir = "#{project_dir}/omnibus/python-scripts"
-    mkdir "#{install_dir}/python-scripts"
-    Dir.glob("#{python_scripts_dir}/*").each do |file|
-      unless File.basename(file).end_with?('_tests.py')
-        copy file, "#{install_dir}/python-scripts"
-      end
+      # cws-instrumentation is stripped at build time, so only its build tags can be checked.
+      fips_check_binary_build_tags(File.join(install_dir, "embedded/bin/cws-instrumentation"))
     end
   end
 end

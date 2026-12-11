@@ -27,7 +27,9 @@ type DBMRdsListener struct {
 	sync.RWMutex
 	newService   chan<- Service
 	delService   chan<- Service
+	updService   chan<- ServiceUpdate
 	stop         chan bool
+	done         chan struct{}
 	services     map[string]Service
 	config       aws.Config
 	awsRdsClient aws.RdsClient
@@ -78,15 +80,20 @@ func newDBMRdsListener(config aws.Config, awsClient aws.RdsClient, ticks <-chan 
 }
 
 // Listen listens for new and deleted rds endpoints
-func (l *DBMRdsListener) Listen(newSvc, delSvc chan<- Service) {
+func (l *DBMRdsListener) Listen(newSvc, delSvc chan<- Service, updSvc chan<- ServiceUpdate) {
 	l.newService = newSvc
 	l.delService = delSvc
+	l.done = make(chan struct{})
+	l.updService = updSvc
 	go l.run()
 }
 
 // Stop stops the listener
 func (l *DBMRdsListener) Stop() {
-	l.stop <- true
+	close(l.stop)
+	if l.done != nil {
+		<-l.done
+	}
 	if l.ticker != nil {
 		l.ticker.Stop()
 	}
@@ -94,6 +101,7 @@ func (l *DBMRdsListener) Stop() {
 
 // run is the main loop for the rds listener discovery
 func (l *DBMRdsListener) run() {
+	defer close(l.done)
 	for {
 		l.discoverRdsInstances()
 		select {
@@ -142,19 +150,29 @@ func (l *DBMRdsListener) createService(entityID string, instance aws.Instance) {
 		if existingSvc, ok := existing.(*DBMRdsService); ok && existingSvc.Equal(svc) {
 			return
 		}
-		// If the cached service is not equal to the new service then metadata has changed
-		// Delete the cached service first and then send the updated one to the newSvc channel.
-		l.delService <- existing
-		delete(l.services, entityID)
+		l.services[entityID] = svc
+		select {
+		case l.updService <- ServiceUpdate{Old: existing, New: svc}:
+		case <-l.stop:
+		}
+		return
 	}
 	l.services[entityID] = svc
-	l.newService <- svc
+	select {
+	case l.newService <- svc:
+	case <-l.stop:
+		return
+	}
 }
 
 func (l *DBMRdsListener) deleteServices(entityIDs []string) {
 	for _, entityID := range entityIDs {
 		if svc, present := l.services[entityID]; present {
-			l.delService <- svc
+			select {
+			case l.delService <- svc:
+			case <-l.stop:
+				return
+			}
 			delete(l.services, entityID)
 		}
 	}

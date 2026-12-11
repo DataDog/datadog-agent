@@ -6,8 +6,7 @@ args:
   - --ipc-cert-file
   - '{{.EtcDir}}/ipc_cert.pem'
 auto_start: true
-# par-control drains for at most 170 seconds, including terminal publication.
-stop_timeout: 180
+stop_timeout: 70
 condition_path_exists: '{{.InstallDir}}/bin/agent/par-control.exe'
 restart: on-failure
 restart_sec: 2

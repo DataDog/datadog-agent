@@ -1,0 +1,33 @@
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+OPENSSL_VERSION = "3.5.10"
+
+OPENSSL_URL = "https://github.com/openssl/openssl/releases/download/openssl-{0}/openssl-{0}.tar.gz".format(OPENSSL_VERSION)
+
+# Read by openssl.BUILD.bazel (package_metadata purl, packaged library versions) and cpython.BUILD.bazel.
+constants_repo(
+    name = "openssl_constants",
+    items = {
+        "URL": OPENSSL_URL,
+        "VERSION": OPENSSL_VERSION,
+    },
+)
+
+http_archive(
+    name = "openssl",
+    build_file = "//deps/openssl:openssl.BUILD.bazel",
+    patch_strip = 1,
+    patches = [
+        "//deps/openssl:0001-Set-the-install-name-to-use-rpath-instead-of-absolut.patch",
+        "//deps/openssl:0002-Strip-the-build-root-from-the-embedded-compiler-flags.patch",
+        "//deps/openssl:0003-Resolve-the-default-directories-relative-to-the-install-prefix.patch",
+    ],
+    sha256 = "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03",
+    strip_prefix = "openssl-{}".format(OPENSSL_VERSION),
+    urls = [
+        OPENSSL_URL,
+        "https://www.openssl.org/source/openssl-{}.tar.gz".format(OPENSSL_VERSION),
+    ],
+)

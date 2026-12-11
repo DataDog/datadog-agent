@@ -1,0 +1,17 @@
+# Issued to: rapid-agent-devx/datadog-agent-ci-automation-worker on us1.ddbuild.staging.dog
+# The worker exchanges a Sycamore identity token, the ddoctostspool default.
+issuer: https://ticino.identity.local-cluster.local-dc.fabric.dog:8443/v1/issuer/sycamore
+subject: rapid-agent-devx.datadog-agent-ci-automation-worker@kubernetes.us1.ddbuild.staging.dog
+claim_pattern:
+  email: '^rapid-agent-devx\.datadog-agent-ci-automation-worker@kubernetes\.us1\.ddbuild\.staging\.dog$'
+
+# Read-only: staging must not change the live repository
+permissions:
+  # Read commits and branches
+  contents: read
+  # Read pull requests, their reviews and labels
+  pull_requests: read
+  # Read check runs on pull requests and branches
+  checks: read
+  # Read commit statuses on pull requests and branches
+  statuses: read

@@ -6,6 +6,7 @@
 package observerimpl
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,8 @@ import (
 
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	"github.com/DataDog/datadog-agent/pkg/metrics"
+	pkglog "github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 // TestDefaultCatalog_DetectorTeardownContract is the structural guard that
@@ -96,6 +99,41 @@ func TestDetectorWorkflowSelection(t *testing.T) {
 	}
 }
 
+func TestMetricPipelineOwnsDefaultHolt(t *testing.T) {
+	settings, err := ParseTestbenchSettingsFromJSON(map[string]json.RawMessage{
+		"holt_residual": json.RawMessage(`{"enabled":false,"alpha":0.9,"warmup_points":6,"residual_window":18}`),
+	})
+	require.NoError(t, err)
+	settings.UseMetricPipeline = true
+	linearCfg := DefaultLinearPipelineConfig()
+	linearCfg.Enabled = true
+	settings.LinearPipeline = &linearCfg
+
+	detectors, _, _, _, _ := instantiateForTest(t, defaultCatalog(), settings)
+	pipeline := detectors[0].detector.(*MetricPipeline)
+	require.Len(t, pipeline.registrations, 2)
+	registration := pipeline.registrations[pipeline.byKind[observerdef.LINEAR]]
+	linear, ok := registration.detector.(*LinearPipeline)
+	require.True(t, ok)
+	require.Equal(t, "linear_pipeline:holt_residual", linear.Name())
+	holt, ok := linear.detector.(*HoltResidualDetector)
+	require.True(t, ok)
+	require.Equal(t, DefaultHoltResidualConfig(), holt.config,
+		"legacy enablement and testbench overrides must not configure the linear route")
+	require.Equal(t, map[metrics.MetricType]observerdef.Aggregate{
+		metrics.GaugeType:          observerdef.AggregateAverage,
+		metrics.CountType:          observerdef.AggregateSum,
+		metrics.CounterType:        observerdef.AggregateSum,
+		metrics.MonotonicCountType: observerdef.AggregateSum,
+	}, registration.metricAggregations)
+
+	other, _, _, _, _ := instantiateForTest(t, defaultCatalog(), settings)
+	otherPipeline := other[0].detector.(*MetricPipeline)
+	otherLinear := otherPipeline.registrations[otherPipeline.byKind[observerdef.LINEAR]].detector.(*LinearPipeline)
+	require.NotSame(t, holt, otherLinear.detector,
+		"each composition owns its detector state")
+}
+
 func TestSettingsFromAgentConfigWorkflow(t *testing.T) {
 	cfg := configmock.NewFromYAML(t, `
 anomaly_detection:
@@ -104,7 +142,8 @@ anomaly_detection:
       min_points: 42
       max_points: 84
 `)
-	settings := settingsFromAgentConfig(defaultCatalog(), cfg)
+	settings, err := settingsFromAgentConfig(defaultCatalog(), cfg)
+	require.NoError(t, err)
 	require.False(t, settings.UseMetricPipeline)
 
 	cfg = configmock.NewFromYAML(t, `
@@ -116,17 +155,99 @@ anomaly_detection:
   metric_pipeline:
     enabled: true
 `)
-	settings = settingsFromAgentConfig(defaultCatalog(), cfg)
+	settings, err = settingsFromAgentConfig(defaultCatalog(), cfg)
+	require.NoError(t, err)
 	require.True(t, settings.UseMetricPipeline)
 	require.Nil(t, settings.StablePipeline, "absent setting must select defaults")
+	require.Nil(t, settings.LinearPipeline, "absent linear setting must select defaults")
 	require.Nil(t, settings.MetricPipelineAnomalyCutoff)
 	detectors, _, _, _, _ := instantiateForTest(t, defaultCatalog(), settings)
 	require.Equal(t, []string{"stable_pipeline:scanmw"}, detectorNames(detectors))
 	pipeline := detectors[0].detector.(*MetricPipeline)
+	require.Len(t, pipeline.registrations, 1, "linear route must be disabled by default")
 	stable := pipeline.registrations[0].detector.(*StablePipeline)
 	require.Equal(t, observerdef.DetectorPointWindow{MinPoints: 30, MaxPoints: 120}, pipeline.DetectorPointWindow())
 	require.NotNil(t, stable.gate, "absent stable config selects the default gate")
 	require.True(t, pipeline.anomalyCutoff)
+}
+
+func TestSettingsFromAgentConfigLinearPipeline(t *testing.T) {
+	cfg := configmock.NewFromYAML(t, `
+anomaly_detection:
+  metric_pipeline:
+    enabled: true
+    linear:
+      enabled: true
+      holt_residual:
+        warmup_points: 15
+        residual_window: 25
+`)
+	settings, err := settingsFromAgentConfig(defaultCatalog(), cfg)
+	require.NoError(t, err)
+	require.NotNil(t, settings.LinearPipeline)
+	require.True(t, settings.LinearPipeline.Enabled)
+
+	detectors, _, _, _, _ := instantiateForTest(t, defaultCatalog(), settings)
+	pipeline := detectors[0].detector.(*MetricPipeline)
+	require.Len(t, pipeline.registrations, 2)
+	require.Equal(t, observerdef.DetectorPointWindow{MinPoints: 15, MaxPoints: 120}, pipeline.DetectorPointWindow())
+	linear := pipeline.registrations[pipeline.byKind[observerdef.LINEAR]].detector.(*LinearPipeline)
+	require.Equal(t, "linear_pipeline:holt_residual", linear.Name())
+	holt := linear.detector.(*HoltResidualDetector)
+	require.Equal(t, 15, holt.config.WarmupPoints)
+	require.Equal(t, 25, holt.config.ResidualWindow)
+
+	// Explicitly disabled linear block must keep LINEAR unrouted.
+	cfg = configmock.NewFromYAML(t, `
+anomaly_detection:
+  metric_pipeline:
+    enabled: true
+    linear:
+      enabled: false
+      holt_residual:
+        warmup_points: 15
+`)
+	settings, err = settingsFromAgentConfig(defaultCatalog(), cfg)
+	require.NoError(t, err)
+	detectors, _, _, _, _ = instantiateForTest(t, defaultCatalog(), settings)
+	pipeline = detectors[0].detector.(*MetricPipeline)
+	require.Len(t, pipeline.registrations, 1)
+}
+
+func TestSettingsFromAgentConfigLinearPipelineErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{
+			name: "unknown top setting",
+			yaml: "      bogus: true\n",
+			want: `unknown linear pipeline setting "bogus"`,
+		},
+		{
+			name: "unknown holt setting",
+			yaml: "      holt_residual:\n        alpha: 0.1\n",
+			want: `unknown linear detector setting "alpha"`,
+		},
+		{
+			name: "zero warmup_points",
+			yaml: "      holt_residual:\n        warmup_points: 0\n",
+			want: "linear holt_residual warmup_points must be > 0, got 0",
+		},
+		{
+			name: "zero residual_window",
+			yaml: "      holt_residual:\n        residual_window: 0\n",
+			want: "linear holt_residual residual_window must be > 0, got 0",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := configmock.NewFromYAML(t, "anomaly_detection:\n  metric_pipeline:\n    enabled: true\n    linear:\n"+tc.yaml)
+			_, err := settingsFromAgentConfig(defaultCatalog(), cfg)
+			require.EqualError(t, err, tc.want)
+		})
+	}
 }
 
 func TestSettingsFromAgentConfigStablePipeline(t *testing.T) {
@@ -137,7 +258,8 @@ anomaly_detection:
     stable:
       min_relative_change: 0
 `)
-	settings := settingsFromAgentConfig(defaultCatalog(), cfg)
+	settings, err := settingsFromAgentConfig(defaultCatalog(), cfg)
+	require.NoError(t, err)
 	require.NotNil(t, settings.StablePipeline)
 	require.Zero(t, settings.StablePipeline.MinRelativeChange)
 	detectors, _, _, _, _ := instantiateForTest(t, defaultCatalog(), settings)
@@ -153,7 +275,8 @@ anomaly_detection:
     stable:
       min_relative_change: 0.2
 `)
-	settings = settingsFromAgentConfig(defaultCatalog(), cfg)
+	settings, err = settingsFromAgentConfig(defaultCatalog(), cfg)
+	require.NoError(t, err)
 	require.NotNil(t, settings.StablePipeline)
 	require.InDelta(t, 0.2, settings.StablePipeline.MinRelativeChange, 1e-12)
 	detectors, _, _, _, _ = instantiateForTest(t, defaultCatalog(), settings)
@@ -169,6 +292,7 @@ func TestScanDetectors_CatalogConfiguration(t *testing.T) {
 			for _, enabled := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%s/enabled=%t", name, source, enabled), func(t *testing.T) {
 					var settings ComponentSettings
+					var err error
 					if source == "agent" {
 						cfg := configmock.NewFromYAML(t, fmt.Sprintf(`
 anomaly_detection:
@@ -178,16 +302,15 @@ anomaly_detection:
       min_points: 42
       max_points: 84
 `, name, enabled))
-						settings = settingsFromAgentConfig(defaultCatalog(), cfg)
+						settings, err = settingsFromAgentConfig(defaultCatalog(), cfg)
 					} else {
-						var err error
 						settings, err = ParseSettingsFromJSON(map[string]json.RawMessage{
 							name: json.RawMessage(fmt.Sprintf(
 								`{"enabled":%t,"min_points":42,"max_points":84}`,
 								enabled)),
 						})
-						require.NoError(t, err)
 					}
+					require.NoError(t, err)
 					detectors, _, _, _, components := instantiateForTest(t, defaultCatalog(), settings)
 					var want, got any
 					switch d := components[name].instance.(type) {
@@ -213,6 +336,180 @@ anomaly_detection:
 				})
 			}
 		}
+	}
+}
+
+func TestSettingsFromAgentConfigStableDetectorSelection(t *testing.T) {
+	tests := []struct {
+		name           string
+		block          string
+		wantDetector   string
+		wantMinPoints  int
+		wantMaxPoints  int
+		wantMinSegment int
+		wantWarmup     int
+		wantMaxRun     int
+	}{
+		{name: "scanmw", block: "scanmw:\n        min_points: 42\n        max_points: 84\n        min_segment: 6", wantDetector: "scanmw", wantMinPoints: 42, wantMaxPoints: 84, wantMinSegment: 6},
+		{name: "scanmw_default_min_segment", block: "scanmw:\n        min_points: 15", wantDetector: "scanmw", wantMinPoints: 15, wantMaxPoints: 120, wantMinSegment: 12},
+		{name: "scanwelch", block: "scanwelch:\n        min_points: 43\n        max_points: 85\n        min_segment: 7", wantDetector: "scanwelch", wantMinPoints: 43, wantMaxPoints: 85, wantMinSegment: 7},
+		{name: "bocpd", block: "bocpd:\n        warmup_points: 44\n        max_run_length: 86", wantDetector: "bocpd", wantWarmup: 44, wantMaxRun: 86},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := configmock.NewFromYAML(t, fmt.Sprintf(`
+anomaly_detection:
+  metric_pipeline:
+    enabled: true
+    stable:
+      %s
+`, test.block))
+			settings, err := settingsFromAgentConfig(defaultCatalog(), cfg)
+			require.NoError(t, err)
+			require.NotNil(t, settings.StablePipeline)
+			detectors, _, _, _, _ := instantiateForTest(t, defaultCatalog(), settings)
+			require.Len(t, detectors, 1)
+			pipeline := detectors[0].detector.(*MetricPipeline)
+			stable := pipeline.registrations[0].detector.(*StablePipeline)
+			require.Equal(t, "stable_pipeline:"+test.wantDetector, stable.Name())
+			switch detector := stable.detector.(type) {
+			case *ScanMWDetector:
+				require.Equal(t, test.wantMinPoints, detector.config.MinPoints)
+				require.Equal(t, test.wantMaxPoints, detector.config.MaxPoints)
+				require.Equal(t, test.wantMinSegment, detector.config.MinSegment)
+			case *ScanWelchDetector:
+				require.Equal(t, test.wantMinPoints, detector.config.MinPoints)
+				require.Equal(t, test.wantMaxPoints, detector.config.MaxPoints)
+				require.Equal(t, test.wantMinSegment, detector.config.MinSegment)
+			case *BOCPDDetector:
+				require.Equal(t, test.wantWarmup, detector.config.WarmupPoints)
+				require.Equal(t, test.wantMaxRun, detector.config.MaxRunLength)
+				require.True(t, detector.stablePipelineEnabled)
+			default:
+				t.Fatalf("unexpected detector type %T", detector)
+			}
+		})
+	}
+}
+
+func TestSettingsFromAgentConfigStableDetectorErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{
+			name: "multiple blocks",
+			yaml: `
+      scanmw:
+        min_points: 42
+      bocpd:
+        warmup_points: 42
+`,
+			want: "stable pipeline accepts at most one detector block",
+		},
+		{
+			name: "unknown detector",
+			yaml: `
+      holt_residual:
+        warmup_points: 42
+`,
+			want: "unknown stable pipeline detector \"holt_residual\"",
+		},
+		{
+			name: "unknown field",
+			yaml: `
+      scanmw:
+        min_points: 42
+        enabled: true
+`,
+			want: "unknown stable detector setting \"enabled\"",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := configmock.NewFromYAML(t, "anomaly_detection:\n  metric_pipeline:\n    enabled: true\n    stable:\n"+test.yaml)
+			_, err := settingsFromAgentConfig(defaultCatalog(), cfg)
+			require.EqualError(t, err, test.want)
+		})
+	}
+}
+
+func TestSettingsFromAgentConfigStableDetectorMinSegmentFallbackWarning(t *testing.T) {
+	level, err := pkglog.GetLogLevelSpec()
+	require.NoError(t, err)
+	var output bytes.Buffer
+	logger, err := pkglog.LoggerFromWriterWithMinLevelAndMsgFormat(&output, pkglog.WarnLvl)
+	require.NoError(t, err)
+	pkglog.SetupLogger(logger, "warn")
+	t.Cleanup(func() { pkglog.SetupLogger(pkglog.Default(), level) })
+
+	tests := []struct {
+		name           string
+		yaml           string
+		wantMinSegment int
+		wantWarn       string
+	}{
+		{
+			name: "scanmw non-positive min_segment",
+			yaml: `
+      scanmw:
+        min_segment: 0
+`,
+			wantMinSegment: 12,
+			wantWarn:       "anomaly_detection.metric_pipeline.stable.scanmw.min_segment=0 must be > 0; using 12",
+		},
+		{
+			name: "scanmw min_segment exceeds half max_points",
+			yaml: `
+      scanmw:
+        min_segment: 61
+`,
+			wantMinSegment: 12,
+			wantWarn:       "ScanMW min_segment=61 exceeds half of max_points=120; using 12",
+		},
+		{
+			name: "scanwelch non-positive min_segment",
+			yaml: `
+      scanwelch:
+        min_segment: -1
+`,
+			wantMinSegment: 12,
+			wantWarn:       "anomaly_detection.metric_pipeline.stable.scanwelch.min_segment=-1 must be > 0; using 12",
+		},
+		{
+			name: "scanwelch min_segment exceeds half max_points",
+			yaml: `
+      scanwelch:
+        max_points: 40
+        min_segment: 21
+`,
+			wantMinSegment: 12,
+			wantWarn:       "ScanWelch min_segment=21 exceeds half of max_points=40; using 12",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			output.Reset()
+			cfg := configmock.NewFromYAML(t, "anomaly_detection:\n  metric_pipeline:\n    enabled: true\n    stable:\n"+test.yaml)
+			settings, err := settingsFromAgentConfig(defaultCatalog(), cfg)
+			require.NoError(t, err)
+			detectors, _, _, _, _ := instantiateForTest(t, defaultCatalog(), settings)
+			require.Len(t, detectors, 1)
+			pipeline := detectors[0].detector.(*MetricPipeline)
+			stable := pipeline.registrations[0].detector.(*StablePipeline)
+			switch d := stable.detector.(type) {
+			case *ScanMWDetector:
+				require.Equal(t, test.wantMinSegment, d.config.MinSegment)
+			case *ScanWelchDetector:
+				require.Equal(t, test.wantMinSegment, d.config.MinSegment)
+			default:
+				t.Fatalf("unexpected detector type %T", d)
+			}
+			pkglog.Flush()
+			require.Contains(t, output.String(), test.wantWarn)
+		})
 	}
 }
 
@@ -285,13 +582,13 @@ func TestValidateDetectorTeardownContract_FlagsBareDetector(t *testing.T) {
 func TestApplyTestbenchDefaults(t *testing.T) {
 	settings := ApplyTestbenchDefaults(ComponentSettings{})
 
-	require.Equal(t, 40, settings.configs["bocpd"].(BOCPDConfig).WarmupPoints)
+	require.Equal(t, 20, settings.configs["bocpd"].(BOCPDConfig).WarmupPoints)
 	holt := settings.configs["holt_residual"].(HoltResidualConfig)
 	require.Equal(t, 15, holt.WarmupPoints)
 	require.Equal(t, 25, holt.ResidualWindow)
 	tukey := settings.configs["tukey_biweight"].(TukeyBiweightConfig)
 	require.Equal(t, 40, tukey.WindowSize)
-	require.Equal(t, 40, tukey.MinPoints)
+	require.Equal(t, 20, tukey.MinPoints)
 	require.True(t, settings.Enabled["anomaly_scorer"])
 	require.NotContains(t, settings.Enabled, "time_cluster")
 	scorer := settings.configs["anomaly_scorer"].(AnomalyScorerConfig)
@@ -299,6 +596,8 @@ func TestApplyTestbenchDefaults(t *testing.T) {
 	require.Equal(t, DefaultAnomalyScorerConfig().CooldownSecs, scorer.CooldownSecs)
 	require.NotNil(t, settings.StablePipeline)
 	require.InDelta(t, defaultStableMinRelativeChange, settings.StablePipeline.MinRelativeChange, 1e-12)
+	require.NotNil(t, settings.LinearPipeline)
+	require.False(t, settings.LinearPipeline.Enabled)
 }
 
 func TestApplyTestbenchDefaults_PreservesExplicitConfig(t *testing.T) {
@@ -349,14 +648,14 @@ func TestParseTestbenchSettingsFromJSON(t *testing.T) {
 	settings, err := ParseTestbenchSettingsFromJSON(overrides)
 	require.NoError(t, err)
 	bocpd := settings.configs["bocpd"].(BOCPDConfig)
-	require.Equal(t, 40, bocpd.WarmupPoints)
+	require.Equal(t, 20, bocpd.WarmupPoints)
 	require.Equal(t, 0.08, bocpd.Hazard)
 	holt := settings.configs["holt_residual"].(HoltResidualConfig)
 	require.Equal(t, 15, holt.WarmupPoints)
 	require.Equal(t, 25, holt.ResidualWindow)
 	require.Equal(t, 0.4, holt.Alpha)
 	tukey := settings.configs["tukey_biweight"].(TukeyBiweightConfig)
-	require.Equal(t, 40, tukey.MinPoints)
+	require.Equal(t, 20, tukey.MinPoints)
 	require.Equal(t, 40, tukey.WindowSize)
 	require.Equal(t, 6.0, tukey.ZThreshold)
 	require.Equal(t, 30, settings.configs["scanmw"].(ScanMWConfig).MinPoints)
@@ -395,6 +694,28 @@ func TestParseTestbenchSettingsFromJSON(t *testing.T) {
 	require.False(t, explicit.configs["anomaly_scorer"].(AnomalyScorerConfig).CorrelationEvents)
 }
 
+func TestTestbenchScorerReorderProfileAndValidation(t *testing.T) {
+	settings := ApplyTestbenchDefaults(ComponentSettings{})
+	scorer := settings.configs["anomaly_scorer"].(AnomalyScorerConfig)
+	require.Equal(t, int64(600), scorer.ReorderingWindowSecs)
+	require.Equal(t, "clamp", scorer.LateAnomalyBehavior)
+
+	explicit, err := ParseTestbenchSettingsFromJSON(map[string]json.RawMessage{
+		"anomaly_scorer": json.RawMessage(`{"anomaly_reordering_window_secs":0}`),
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(0), explicit.configs["anomaly_scorer"].(AnomalyScorerConfig).ReorderingWindowSecs)
+
+	for _, raw := range []json.RawMessage{
+		json.RawMessage(`{"anomaly_reordering_window_secs":3601}`),
+		json.RawMessage(`{"anomaly_reordering_window_secs":-1}`),
+		json.RawMessage(`{"late_anomaly_behavior":"backfill"}`),
+	} {
+		_, err := ParseTestbenchSettingsFromJSON(map[string]json.RawMessage{"anomaly_scorer": raw})
+		require.Error(t, err)
+	}
+}
+
 func instantiateForTest(t testing.TB, catalog *componentCatalog, settings ComponentSettings) (
 	[]detectorRegistration,
 	[]observerdef.Correlator,
@@ -405,4 +726,14 @@ func instantiateForTest(t testing.TB, catalog *componentCatalog, settings Compon
 	detectors, correlators, scorer, extractors, components, err := catalog.Instantiate(settings)
 	require.NoError(t, err)
 	return detectors, correlators, scorer, extractors, components
+}
+
+func TestDefaultCatalogPreservesBothLogExtractors(t *testing.T) {
+	_, _, _, extractors, components := instantiateForTest(t, defaultCatalog(), ComponentSettings{})
+	require.Len(t, extractors, 2)
+	require.Equal(t, LogMetricsExtractorName, extractors[0].Name())
+	require.Equal(t, LogPatternExtractorName, extractors[1].Name())
+	require.Contains(t, components, LogPatternExtractorName)
+	require.Equal(t, 0.6, extractors[0].(*LogMetricsExtractor).config.MinTokenMatchRatio)
+	require.Equal(t, DefaultLogPatternExtractorConfig(), extractors[1].(*LogPatternExtractor).config)
 }

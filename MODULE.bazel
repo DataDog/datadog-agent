@@ -38,6 +38,13 @@ release_json = use_repo_rule("//bazel/repo:release_json.bzl", "release_json")
 
 release_json(name = "dd_release_json")
 
+# Select the named host platform (e.g. //bazel/platforms:linux_x86_64 on Linux x86_64)
+# so local builds and RBE builds share execution platform exec_properties and cache keys.
+# TODO(agent-build): Expand to other platforms (Linux arm64, macOS, Windows) once we start working on RBE for them.
+host_platform = use_repo_rule("//bazel/platforms:host_platform.bzl", "host_platform")
+
+host_platform(name = "host_platform")
+
 # Instead of the canonical rules_license, we use the version from supply-chain.
 # This allows mixing both old and new license rules during the multi-year
 # migration between the two styles. The rules_license overlay will never be
@@ -46,10 +53,10 @@ release_json(name = "dd_release_json")
 
 # Do not update any of these individually. They are essentially a hand matched set as of Q3 2026.
 # That will improve over the next year.
-bazel_dep(name = "package_metadata", version = "0.0.13")
+bazel_dep(name = "package_metadata", version = "0.0.15")
 bazel_dep(name = "rules_license", version = "1.0.0")
 bazel_dep(name = "supply_chain_tools", version = "0.0.3")
-bazel_dep(name = "supply-chain-go", version = "0.0.7")
+bazel_dep(name = "supply-chain-go", version = "0.0.11")
 
 # We are temporarily using a development fork which is ahead of the release.
 archive_override(
@@ -75,36 +82,40 @@ archive_override(
     url = "https://github.com/bazel-contrib/supply-chain/releases/download/supply-chain-go-0.0.11/supply-chain-go-0.0.11.tar.gz",
 )
 
-bazel_dep(name = "apple_support", version = "2.12.0")  # provides --platforms=@apple_support//platforms:macos_x86_64
-bazel_dep(name = "bazel_features", version = "1.55.0")
-bazel_dep(name = "bazel_lib", version = "3.8.0")
+bazel_dep(name = "apple_support", version = "2.13.0")  # provides --platforms=@apple_support//platforms:macos_x86_64
+bazel_dep(name = "bazel_features", version = "1.57.0")
+bazel_dep(name = "bazel_lib", version = "3.9.0")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
+bazel_dep(name = "buildozer", version = "10.3.0")
 bazel_dep(name = "gawk", version = "5.4.0.bcr.5")
 bazel_dep(name = "gazelle", version = "0.54.0")
 bazel_dep(name = "gcc_toolchain", version = "0.12.1")
 bazel_dep(name = "libarchive", version = "3.8.1.bcr.3")
-bazel_dep(name = "llvm", version = "0.8.26")
+bazel_dep(name = "llvm", version = "0.8.27")
 bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "protobuf", version = "35.1")
-bazel_dep(name = "re.bzl", version = "0.4.1")
-bazel_dep(name = "rules_bison", version = "0.4.bcr.1")
+bazel_dep(name = "re.bzl", version = "0.5.0")
+bazel_dep(name = "rules_bison", version = "0.4.bcr.2")
 bazel_dep(name = "rules_cc", version = "0.2.27")
 bazel_dep(name = "rules_flex", version = "0.4.1")
 bazel_dep(name = "rules_foreign_cc", version = "0.17.0")
 bazel_dep(name = "rules_go", version = "0.65.0")
 bazel_dep(name = "rules_jvm_external", version = "7.2")
 bazel_dep(name = "rules_m4", version = "0.3.bcr.1")
+bazel_dep(name = "rules_multirun", version = "0.14.0")
 bazel_dep(name = "rules_multitool", version = "1.11.1")
 bazel_dep(name = "rules_perl", version = "2.1.0")
 bazel_dep(name = "rules_pkg", version = "1.3.0")
-bazel_dep(name = "rules_python", version = "2.5.1")
+bazel_dep(name = "rules_python", version = "2.5.2")
 bazel_dep(name = "rules_rs", version = "0.1.3")
-bazel_dep(name = "rules_shell", version = "0.8.0")
+bazel_dep(name = "rules_shell", version = "0.10.0")
 bazel_dep(name = "rules_wine", version = "0.1.3")
-bazel_dep(name = "toml.bzl", version = "0.5.0")
+bazel_dep(name = "tar.bzl", version = "0.10.9")
+bazel_dep(name = "toml.bzl", version = "0.6.1")
 bazel_dep(name = "toolchains_msvc", version = "0.1.0")
 bazel_dep(name = "with_cfg.bzl", version = "1.1.0")
 
+bazel_dep(name = "pigz", version = "2.8.bcr.3", dev_dependency = True)
 bazel_dep(name = "rules_testing", version = "0.9.0", dev_dependency = True)
 
 single_version_override(
@@ -122,8 +133,13 @@ single_version_override(
     patches = [
         # Additional -L directory so -static links find real glibc archives; upstream proposal pending
         "//bazel/patches:llvm/0001-glibc-additional-library-search-directory.patch",
+        "//bazel/patches:llvm/0002-fpu-vfpv3-d16.patch",  # hermeticbuild/hermetic-llvm#1003, drop on the next release
+        # Avoid DT_NEEDED libunwind.so.1 on Linux dynamic links; drop once hermetic-llvm#758 (llvm-libgcc) lands
+        "//bazel/patches:llvm/0003-use-static-libunwind-in-dynamic-runtime-lib.patch",
+        # Avoid unused DT_NEEDED entries (e.g. libstdc++.so.6 on pure C binaries) on Linux dynamic links
+        "//bazel/patches:llvm/0004-link-linux-as-needed.patch",
     ],
-    version = "0.8.26",
+    version = "0.8.27",
 )
 
 single_version_override(
@@ -150,8 +166,18 @@ single_version_override(
         "//bazel/patches:rules_go-windows-symlink-workaround.patch",
         # https://github.com/bazel-contrib/rules_go/pull/4727
         "//bazel/patches:rules_go-link-resource-set.patch",
+        # https://github.com/bazel-contrib/rules_go/pull/4795
+        "//bazel/patches:rules_go-test2json-output.patch",
+        # https://github.com/bazel-contrib/rules_go/pull/4695
+        "//bazel/patches:rules_go-stamped-vcs-buildinfo.patch",
         # Local only: loads //bazel/go_tags:transition.bzl from the main repository.
         "//bazel/patches:rules_go-project-library-tags.patch",
+        # Microsoft Go stdlib FIPS tags (requirefips, ms_skipfipscheck) are not in upstream Go.
+        "//bazel/patches:rules_go-msgo-fips-stdlib-tags.patch",
+        # https://github.com/bazel-contrib/rules_go/issues/4838
+        "//bazel/patches:rules_go-windows-pdb.patch",
+        # Standalone go_binary Go 1.20+ covdata builds: skip lcov bincov exit hook and C --coverage extldflag.
+        "//bazel/patches:rules_go-go-cover-binary.patch",
     ],
 )
 
@@ -173,9 +199,9 @@ single_version_override(
 # once they're all merged.
 archive_override(
     module_name = "rules_pkg",
-    sha256 = "7d46f995e23284ade241c0c9af6131568722a2f279490f1e2fb924d5976a3a2b",
-    strip_prefix = "rules_pkg-12239bd1bd045a17ad6aa84b119be83bae4f3f3b",
-    urls = ["https://github.com/chouquette/rules_pkg/archive/12239bd1bd045a17ad6aa84b119be83bae4f3f3b.tar.gz"],
+    sha256 = "7693085fbd0f31f2774110b630b9d5faaa5d1dfd7025919eab05adf22baf09b1",
+    strip_prefix = "rules_pkg-a38b5ef6059c5156ba7565b7f2aa01d585dd380f",
+    urls = ["https://github.com/chouquette/rules_pkg/archive/a38b5ef6059c5156ba7565b7f2aa01d585dd380f.tar.gz"],
 )
 
 single_version_override(
@@ -185,6 +211,13 @@ single_version_override(
         "//bazel/patches:rules_rs-windows-gnu.patch",
     ],
     version = "0.1.3",
+)
+
+# some modules (e.g. protobuf) depend on zlib as a BCR module. Point
+# it at a shim that forwards to our own zlib (//deps/zlib:zlib.MODULE.bazel).
+local_path_override(
+    module_name = "zlib",
+    path = "deps/zlib/bcr_shim",
 )
 
 ##########################################
@@ -264,6 +297,7 @@ http_file(
 )
 
 multitool = use_extension("@rules_multitool//multitool:extension.bzl", "multitool")
+multitool.hub(lockfile = "//bazel:prebuilt_ast_grep.json")
 multitool.hub(lockfile = "//bazel:prebuilt_buildtools.json")
 multitool.hub(lockfile = "//bazel:prebuilt_jq.json")
 use_repo(multitool, "multitool")
@@ -300,19 +334,17 @@ llvm_bpf_ext.configure(
     sha256s = {
         "clang.amd64": "fe8b6949807895ef99d112db3c83b8d093d4d4b6bc6c7cd59a4fd93a86651e7c",
         "clang.arm64": "18fc009137b869c9b207f38c05d2651886307eecef2bb9d3aa63b8d6ca357100",
-        "llc.amd64": "cffbb2d24b0d04091bc6d12dc01ee2ae9adc2459f1b20f7f06aa3ea2aaaa65a4",
-        "llc.arm64": "7d14c81e996722f9366f70296fdf0e9120aad4c97a9b6fca6499e7f4a321121e",
         "llvm-strip.amd64": "aea858c07cc9b719f2de087e4387d4f30a6c064d4d13cc7bf6d04d92c69339bb",
         "llvm-strip.arm64": "8a0497a6a951f0d049f80ff318ffd09039b24075f3f5562c078b269ef9c0fc32",
     },
 )
-use_repo(llvm_bpf_ext, "llvm_bpf")
+use_repo(llvm_bpf_ext, "llvm_bpf_amd64", "llvm_bpf_arm64")
 
-register_toolchains("@llvm_bpf//:llvm_bpf_toolchain")
+register_toolchains("//bazel/toolchains/llvm_bpf:all")
 
 ## Linux kernel headers for eBPF prebuilt compilation
-## Registers three repos: host auto-detect + explicit x86_64 + explicit aarch64
-## for cross-compilation via --//bazel/rules/ebpf:target_arch=<arch>.
+## Registers three repos: host auto-detect + explicit x86_64 + explicit aarch64,
+## the latter two selected by the eBPF rules from the target platform.
 linux_headers_ext = use_extension("//bazel/toolchains/linux_headers:hermetic_linux_headers.bzl", "linux_headers_extension")
 linux_headers_ext.configure(
     arch_sha256s = {
@@ -366,6 +398,8 @@ archive_override(
         "//bazel/patches:gcc-toolchain/0003-add-nostdinc-to-asmflags.patch",
         "//bazel/patches:gcc-toolchain/0006-independent-exec-target-arch.patch",
         "//bazel/patches:gcc-toolchain/0007-link-cxx-against-libstdcxx-by-default.patch",  # f0rmiga/gcc-toolchain#221
+        "//bazel/patches:gcc-toolchain/0008-link-default-libs-as-needed.patch",
+        "//bazel/patches:gcc-toolchain/0009-keep-sandbox-paths-out-of-debug-info.patch",
     ],
     sha256 = "9602cf9a7f854a9a70758e6eac241e269996d2a1eb941479e8886f4ccf127412",
     strip_prefix = "gcc-toolchain-0.12.1",
@@ -431,6 +465,10 @@ llvm_toolchain.exec(
 llvm_toolchain.target(
     arch = "aarch64",
     os = "macos",
+)
+llvm_toolchain.target(
+    arch = "armv7",
+    os = "linux",
 )
 llvm_toolchain.target(
     arch = "x86_64",
@@ -554,6 +592,10 @@ use_repo(toolchains, "default_rust_toolchains")
 register_toolchains("@default_rust_toolchains//...")
 
 rules_rust_shim = use_extension("@rules_rs//rs:rules_rust.bzl", "rules_rust")
+rules_rust_shim.patch(
+    patches = ["//bazel/patches:rules_rust-cdylib-lib-name.patch"],
+    strip = 1,
+)
 use_repo(rules_rust_shim, "rules_rust")
 
 rules_rust_prost_shim = use_extension("@rules_rs//rs:rules_rust_prost.bzl", "rules_rust_prost")
@@ -576,6 +618,9 @@ include("//deps:crates.MODULE.bazel")
 include("//deps:repos.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/openssl:openssl.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/openssl:openssl_sys.MODULE.bazel")
 
 # buildifier: leave-alone
@@ -585,7 +630,19 @@ include("//deps/acl:acl.MODULE.bazel")
 include("//deps/agent_data_plane:agent_data_plane.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/attr:attr.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/btfhub:btfhub.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/bzip2:bzip2.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/cacerts:cacerts.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/checkpolicy:checkpolicy.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/compile_policy:compile_policy.MODULE.bazel")
@@ -597,31 +654,97 @@ include("//deps/cpython:cpython.MODULE.bazel")
 include("//deps/curl:curl.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/dbus:dbus.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/dyninst_go_sdks:dyninst_go_sdks.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/freetds:freetds.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/gcrypt:gcrypt.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/gpg-error:gpg-error.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/gstatus:gstatus.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/jemalloc:jemalloc.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/krb5:krb5.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/libffi:libffi.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/libseccomp:libseccomp.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/libselinux:libselinux.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/libsepol:libsepol.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/libxslt:libxslt.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/lua:lua.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/maven:maven.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/musl_i686:musl_i686.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/nfsiostat:nfsiostat.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/nghttp2:nghttp2.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/openscap:openscap.MODULE.bazel")
 
 # buildifier: leave-alone
-include("//deps/pulumi_plugins:pulumi_plugins.MODULE.bazel")
+include("//deps/popt:popt.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/patchelf:patchelf.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/pcre2:pcre2.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/pulumi:pulumi.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/libpcap:libpcap.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/libpgpr:libpgpr.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/libxml2:libxml2.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/libyaml:libyaml.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/rpm:rpm.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/s6_overlay:s6_overlay.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/security_agent_policies:security_agent_policies.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/semodule_utils:semodule_utils.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/setuptools:setuptools.MODULE.bazel")
@@ -630,7 +753,28 @@ include("//deps/setuptools:setuptools.MODULE.bazel")
 include("//deps/snmp_traps:snmp_traps.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/sqlite3:sqlite3.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/unixodbc:unixodbc.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/systemd:systemd.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/windows:drivers.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/zstd:zstd.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/zlib:zlib.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/xz:xz.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/xmlsec:xmlsec.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/msodbcsql18:msodbcsql18.MODULE.bazel")
@@ -654,3 +798,14 @@ register_toolchains(
 )
 
 use_extension("//bazel/tools:bazelisk_check.bzl", "bazelisk_check")
+
+# Standard third-party license texts for LICENSE-3rdparty.csv.
+third_party_licenses = use_repo_rule(
+    "//compliance:third_party_licenses.bzl",
+    "third_party_licenses_repository",
+)
+
+third_party_licenses(
+    name = "third_party_licenses",
+    manifest = "//compliance:LICENSE-3rdparty-names.txt",
+)

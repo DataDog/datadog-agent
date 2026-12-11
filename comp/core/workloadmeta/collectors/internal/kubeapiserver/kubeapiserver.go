@@ -11,7 +11,6 @@ package kubeapiserver
 import (
 	"context"
 	"math"
-	"strings"
 	"time"
 
 	"go.uber.org/fx"
@@ -23,6 +22,7 @@ import (
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
+	"github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/util"
 	kubernetesresourceparsers "github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/util/kubernetes_resource_parsers"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/autoscalinggate"
@@ -67,9 +67,10 @@ func podsRequiredAtStartup(cfg config.Reader) bool {
 	return cfg.GetBool("cluster_agent.collect_kubernetes_tags") ||
 		cfg.GetBool("autoscaling.cluster.spot.enabled") ||
 		// The kube metadata stream sends each node the KAI PodGroups and Kueue
-		// Workloads of its pods.
+		// Workloads of its pods, and the autoscalers of its workloads.
 		shouldHaveKAIMetadata(cfg) ||
-		shouldScopeKueueWorkloadsPerNode(cfg) ||
+		shouldHaveKueueMetadata(cfg) ||
+		shouldHaveAutoscalerStores(cfg) ||
 		len(metadataAsTags.GetPodLabelsAsTags()) > 0 ||
 		len(metadataAsTags.GetPodAnnotationsAsTags()) > 0
 }
@@ -110,7 +111,7 @@ func resourcesWithRequiredMetadataCollection(cfg config.Reader) []string {
 
 	for groupResource, labelsAsTags := range metadataAsTags.GetResourcesLabelsAsTags() {
 
-		if strings.HasPrefix(groupResource, "pods") || strings.HasPrefix(groupResource, "deployments") || groupResource == "nodes" || len(labelsAsTags) == 0 {
+		if isDedicatedGroupResource(groupResource) || len(labelsAsTags) == 0 {
 			continue
 		}
 		requestedResource := groupResourceToGVRString(groupResource)
@@ -120,7 +121,7 @@ func resourcesWithRequiredMetadataCollection(cfg config.Reader) []string {
 	}
 
 	for groupResource, annotationsAsTags := range metadataAsTags.GetResourcesAnnotationsAsTags() {
-		if strings.HasPrefix(groupResource, "pods") || strings.HasPrefix(groupResource, "deployments") || groupResource == "nodes" || len(annotationsAsTags) == 0 {
+		if isDedicatedGroupResource(groupResource) || len(annotationsAsTags) == 0 {
 			continue
 		}
 		requestedResource := groupResourceToGVRString(groupResource)
@@ -159,18 +160,8 @@ func resourcesWithExplicitMetadataCollectionEnabled(cfg config.Reader) []string 
 	var resources []string
 	requestedResources := cfg.GetStringSlice("cluster_agent.kube_metadata_collection.resources")
 	for _, resource := range requestedResources {
-		if strings.HasSuffix(resource, "pods") {
-			log.Debugf("skipping pods from metadata collection because a separate pod store is initialised in workload metadata store.")
-			continue
-		}
-
-		if strings.HasSuffix(resource, "deployments") {
-			log.Debugf("skipping deployments from metadata collection because a separate deployment store is initialised in workload metadata store.")
-			continue
-		}
-
-		if group, _, resourceName := parseRequestedResource(resource); group == "" && resourceName == "nodes" {
-			log.Debugf("skipping nodes from metadata collection because a separate node store is initialised in workload metadata store.")
+		if group, _, resourceName := parseRequestedResource(resource); util.IsDedicatedResource(group, resourceName) {
+			log.Debugf("skipping %s from metadata collection because a separate store is initialised in workload metadata store.", resource)
 			continue
 		}
 
@@ -355,7 +346,7 @@ func (c *collector) Start(ctx context.Context, wlmetaStore workloadmeta.Componen
 				// Not added to objectStores: the PodGroups RBAC may be missing
 				// with older Helm charts or Operators, and it must not block
 				// readiness.
-				reflector, _ := newKAIPodGroupStore(wlmetaStore, apiserverClient.DynamicInformerCl, gvr)
+				reflector, _ := newKAIPodGroupStore(wlmetaStore, apiserverClient.DynamicInformerCl, gvr, c.config)
 				go reflector.Run(ctx.Done())
 			}
 		}

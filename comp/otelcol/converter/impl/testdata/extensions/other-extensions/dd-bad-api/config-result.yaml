@@ -1,0 +1,26 @@
+receivers:
+  otlp:
+
+exporters:
+  nop:
+
+extensions:
+  datadog/invalid:
+    api: not-a-map
+  datadog/valid:
+    api:
+      key: ggggg77777
+      site: datadoghq.com
+
+service:
+  extensions: [datadog/invalid, datadog/valid]
+  pipelines:
+    traces:
+      receivers: [nop]
+      exporters: [nop]
+    metrics:
+      receivers: [nop]
+      exporters: [nop]
+    logs:
+      receivers: [nop]
+      exporters: [nop]

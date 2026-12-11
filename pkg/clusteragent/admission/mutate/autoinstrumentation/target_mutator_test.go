@@ -8,9 +8,12 @@
 package autoinstrumentation
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
 
+	jsonpatch "github.com/evanphx/json-patch/v5"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 	corev1 "k8s.io/api/core/v1"
@@ -465,6 +468,69 @@ func TestMutatePod(t *testing.T) {
 			require.Equal(t, injected, test.in)
 		})
 	}
+}
+
+// TestMutatePod_ReinvocationDropsConflictingLdSoPreloadMount covers a webhook that runs after us
+// and mounts its own /etc/ld.so.preload. On reinvocation we must drop our mount, otherwise the API
+// server rejects the pod for a duplicate mount path.
+func TestMutatePod_ReinvocationDropsConflictingLdSoPreloadMount(t *testing.T) {
+	mockConfig := configmock.NewFromFile(t, "testdata/filter_simple_namespace.yaml")
+	mockConfig.SetInTest("admission_controller.auto_instrumentation.container_registry", "registry")
+	config, err := NewConfig(mockConfig)
+	require.NoError(t, err)
+
+	wmeta := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
+		fx.Supply(coreconfig.Params{}),
+		fx.Provide(func() log.Component { return logmock.New(t) }),
+		fx.Provide(func() coreconfig.Component { return coreconfig.NewMock(t) }),
+		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
+	))
+	ns := newTestNamespace("application", nil)
+	wmeta.Set(&ns)
+
+	f, err := NewTargetMutator(config, wmeta, imageresolver.NewNoOpResolver(), nil, nil, make(mockDDIProvider))
+	require.NoError(t, err)
+
+	pod := mutatecommon.FakePodWithNamespace("foo-service", "application")
+	mutated, err := f.MutatePod(pod, pod.Namespace, nil)
+	require.NoError(t, err)
+	require.True(t, mutated)
+	ldPreload := envValue(pod.Spec.Containers[0].Env, "LD_PRELOAD")
+	require.NotEmpty(t, ldPreload)
+
+	var expectedMounts []corev1.VolumeMount
+	for _, m := range pod.Spec.Containers[0].VolumeMounts {
+		if m.Name != libraryinjection.EtcVolumeName {
+			expectedMounts = append(expectedMounts, m)
+		}
+	}
+	require.Less(t, len(expectedMounts), len(pod.Spec.Containers[0].VolumeMounts), "our /etc/ld.so.preload mount should be present after the first pass")
+	foreignMount := corev1.VolumeMount{Name: "other-vendor-config", MountPath: "/etc/ld.so.preload", SubPath: "ld.so.preload", ReadOnly: true}
+	expectedMounts = append(expectedMounts, foreignMount)
+	pod.Spec.Containers[0].VolumeMounts = append(pod.Spec.Containers[0].VolumeMounts, foreignMount)
+	rawPod, err := json.Marshal(pod)
+	require.NoError(t, err)
+
+	patchJSON, err := mutatecommon.Mutate(context.Background(), rawPod, pod.Namespace, "test", f.MutatePod, nil)
+	require.NoError(t, err)
+	patch, err := jsonpatch.DecodePatch(patchJSON)
+	require.NoError(t, err)
+	patchedJSON, err := patch.Apply(rawPod)
+	require.NoError(t, err)
+	var patched corev1.Pod
+	require.NoError(t, json.Unmarshal(patchedJSON, &patched))
+
+	require.Equal(t, expectedMounts, patched.Spec.Containers[0].VolumeMounts)
+	require.Equal(t, ldPreload, envValue(patched.Spec.Containers[0].Env, "LD_PRELOAD"))
+}
+
+func envValue(envs []corev1.EnvVar, name string) string {
+	for _, env := range envs {
+		if env.Name == name {
+			return env.Value
+		}
+	}
+	return ""
 }
 
 func TestShouldMutatePod(t *testing.T) {

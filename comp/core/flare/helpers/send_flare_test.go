@@ -14,6 +14,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -155,7 +157,7 @@ func TestSendToRejectsDDRAliasWithoutValidSite(t *testing.T) {
 			if site != "" {
 				cfg.SetInTest("site", site)
 			}
-			_, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", "https://org.mrf.datadoghq.com", FlareSource{})
+			_, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", "https://org.mrf.datadoghq.com", "test-hostname", FlareSource{})
 			require.ErrorContains(t, err, "site (DD_SITE)")
 			assert.False(t, requestReceived.Load(), "configuration errors must stop the request before credentials or archives are sent")
 		})
@@ -176,7 +178,7 @@ func TestSendToDDRAliasUsesConfiguredSite(t *testing.T) {
 			cfg := config.NewMock(t)
 			cfg.SetInTest("site", site)
 			cfg.SetInTest("proxy.https", proxy.URL)
-			_, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", "https://org.mrf.datadoghq.com", FlareSource{})
+			_, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", "https://org.mrf.datadoghq.com", "test-hostname", FlareSource{})
 			require.Error(t, err, "the local proxy deliberately rejects the connection")
 			select {
 			case target := <-targets:
@@ -254,7 +256,7 @@ func TestFlareHasRightForm(t *testing.T) {
 			apiKey := "abcdef"
 			source := FlareSource{}
 
-			_, err := SendTo(cfg, archivePath, caseID, email, apiKey, ddURL, source)
+			_, err := SendTo(cfg, archivePath, caseID, email, apiKey, ddURL, "test-hostname", source)
 
 			if testCase.fail {
 				assert.Error(t, err)
@@ -269,8 +271,161 @@ func TestFlareHasRightForm(t *testing.T) {
 				assert.Equal(t, caseID, lastRequest.FormValue("case_id"))
 				assert.Equal(t, email, lastRequest.FormValue("email"))
 				assert.Equal(t, av.String(), lastRequest.FormValue("agent_version"))
+				assert.Equal(t, "test-hostname", lastRequest.FormValue("hostname"))
 			}
 		})
+	}
+}
+
+// lateCloseTransport leaves the request body open after RoundTrip returns, which the
+// RoundTripper contract allows and net/http's transport does.
+type lateCloseTransport struct {
+	err  error
+	body io.Closer
+}
+
+func (rt *lateCloseTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	rt.body = req.Body
+	// Read past the form fields so the archive is open and still being uploaded.
+	if _, err := io.ReadFull(req.Body, make([]byte, 64<<10)); err != nil {
+		return nil, err
+	}
+	if rt.err != nil {
+		return nil, rt.err
+	}
+	return &http.Response{
+		StatusCode: http.StatusBadRequest,
+		Status:     "400 Bad Request",
+		Header:     http.Header{},
+		Body:       io.NopCloser(strings.NewReader("Bad Request")),
+	}, nil
+}
+
+func assertUploadOver(t *testing.T, rt *lateCloseTransport) {
+	t.Helper()
+	body, ok := rt.body.(*flareBody)
+	require.True(t, ok, "the request body should be the flare body")
+	select {
+	case <-body.done:
+	default:
+		assert.Fail(t, "the upload should be over when the call returns")
+	}
+}
+
+func TestReadAndPostFlareFileClosesArchiveWhenTransportClosesBodyLate(t *testing.T) {
+	testCases := []struct {
+		name         string
+		transportErr error
+	}{
+		{name: "response before the upload completes"},
+		{name: "transport error", transportErr: errors.New("connection reset")},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			archivePath := filepath.Join(t.TempDir(), "flare.zip")
+			require.NoError(t, os.WriteFile(archivePath, make([]byte, 1<<20), 0600))
+
+			rt := &lateCloseTransport{err: tc.transportErr}
+			resp, err := readAndPostFlareFile(archivePath, "12345", "test@example.com", "hostname", "http://flare.invalid/support/flare/12345", FlareSource{}, &http.Client{Transport: rt}, "test-api-key")
+			if tc.transportErr != nil {
+				require.ErrorIs(t, err, tc.transportErr)
+			} else {
+				require.NoError(t, err)
+				_, err = analyzeResponse(resp, "test-api-key")
+				require.ErrorContains(t, err, "HTTP 400")
+				resp.Body.Close()
+			}
+
+			assertUploadOver(t, rt)
+			assertArchiveClosed(t, archivePath)
+			rt.body.Close()
+		})
+	}
+}
+
+// removeDuringUploadTransport removes the archive while the upload still has it open.
+type removeDuringUploadTransport struct {
+	path      string
+	removeErr error
+}
+
+func (rt *removeDuringUploadTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	defer req.Body.Close()
+	// Read past the form fields so the archive is open and still being uploaded.
+	if _, err := io.ReadFull(req.Body, make([]byte, 64<<10)); err != nil {
+		return nil, err
+	}
+	rt.removeErr = os.Remove(rt.path)
+	return nil, errors.New("connection reset")
+}
+
+func TestReadAndPostFlareFileArchiveCanBeRemovedDuringUpload(t *testing.T) {
+	archivePath := filepath.Join(t.TempDir(), "flare.zip")
+	require.NoError(t, os.WriteFile(archivePath, make([]byte, 1<<20), 0600))
+
+	rt := &removeDuringUploadTransport{path: archivePath}
+	resp, err := readAndPostFlareFile(archivePath, "12345", "test@example.com", "hostname", "http://flare.invalid/support/flare/12345", FlareSource{}, &http.Client{Transport: rt}, "test-api-key")
+	if resp != nil {
+		resp.Body.Close()
+	}
+	require.Error(t, err)
+	require.NoError(t, rt.removeErr, "the archive should be removable while it is being uploaded")
+	_, err = os.Stat(archivePath)
+	assert.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestFlareBodyReleaseStopsAtDeadline(t *testing.T) {
+	reader, _ := io.Pipe()
+	// The upload never finishes, as when a read of the archive blocks.
+	body := newFlareBody(reader, make(chan struct{}), time.Now())
+
+	released := make(chan struct{})
+	go func() {
+		body.release()
+		close(released)
+	}()
+	select {
+	case <-released:
+	case <-time.After(5 * time.Second):
+		assert.Fail(t, "release should return once the upload deadline has passed")
+	}
+}
+
+func TestSendToEmptyHostnameFallsBackToUnknown(t *testing.T) {
+	type formResult struct {
+		hostname string
+		err      error
+	}
+	// Buffered so the handler never blocks; the test reads it after the POST
+	// response is received, which establishes the happens-before relationship.
+	forms := make(chan formResult, 4)
+
+	cfg := config.NewMock(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			// The body can't be read once the handler returned.
+			if err := r.ParseMultipartForm(1000000); err != nil {
+				forms <- formResult{err: err}
+			} else {
+				forms <- formResult{hostname: r.FormValue("hostname")}
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(200)
+		_, _ = w.Write([]byte(`{"error": "", "case_id": 12345, "request_uuid": ""}`))
+	}))
+	defer server.Close()
+
+	_, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", server.URL, "", FlareSource{})
+	require.NoError(t, err)
+
+	select {
+	case form := <-forms:
+		require.NoError(t, form.err)
+		assert.Equal(t, "unknown", form.hostname)
+	default:
+		t.Fatal("the flare POST never reached the test server")
 	}
 }
 
@@ -534,7 +689,7 @@ func TestSendToRetryLogic(t *testing.T) {
 				io.WriteString(w, "Not Found")
 			}))
 			defer server.Close()
-			result, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", server.URL, FlareSource{})
+			result, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", server.URL, "test-hostname", FlareSource{})
 
 			assert.Equal(t, tc.expectedAttempts, attemptCount, "Unexpected number of attempts")
 
@@ -659,7 +814,7 @@ func TestSendToWithNetworkErrors(t *testing.T) {
 		}))
 		defer server.Close()
 
-		result, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", server.URL, FlareSource{})
+		result, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", server.URL, "test-hostname", FlareSource{})
 
 		assert.Error(t, err, "Expected error")
 		assert.Contains(t, err.Error(), "HTTP 500", "Expected the 500 to surface directly, not a retry-exhaustion error")
@@ -689,7 +844,7 @@ func TestSendToWithNetworkErrors(t *testing.T) {
 		}))
 		defer server.Close()
 
-		result, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", server.URL, FlareSource{})
+		result, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", server.URL, "test-hostname", FlareSource{})
 
 		assert.Error(t, err, "Expected error")
 		assert.Equal(t, 1, attemptCount, "Expected only 1 attempt (no retries)")

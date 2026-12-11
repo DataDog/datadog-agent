@@ -113,6 +113,10 @@ func DefaultBOCPDConfig() BOCPDConfig {
 type BOCPDDetector struct {
 	config BOCPDConfig
 	ready  bool
+	// stablePipelineEnabled opt-in level-change evidence using detector-local scratch.
+	stablePipelineEnabled bool
+	stableScratch         []observer.Point
+	stableWorkspace       stableDetectorWorkspace
 
 	// per-(series, aggregation) state.
 	series map[bocpdStateKey]*bocpdSeriesState
@@ -120,13 +124,17 @@ type BOCPDDetector struct {
 	// Refresh refs on series generation changes.
 	// Holding []SeriesRef instead of []SeriesMeta avoids retaining the Tags []string
 	// backing array for every series (~5.8 MiB at 50k series).
-	cachedRefs []observer.SeriesRef
-	cachedGen  uint64
+	selection detectorSeriesSelection
 }
 
 // NewBOCPDDetector creates a streaming BOCPD detector with the given config.
 // Zero-valued fields are filled from DefaultBOCPDConfig().
 func NewBOCPDDetector(config BOCPDConfig) *BOCPDDetector {
+	return newBOCPDDetector(config, false)
+}
+
+// newBOCPDDetector creates a detector, optionally with median evidence.
+func newBOCPDDetector(config BOCPDConfig, stablePipelineEnabled bool) *BOCPDDetector {
 	defaults := DefaultBOCPDConfig()
 	// Warmup needs at least 2 points for Bessel's correction (n-1 denominator).
 	if config.WarmupPoints < 2 {
@@ -161,8 +169,9 @@ func NewBOCPDDetector(config BOCPDConfig) *BOCPDDetector {
 		config.RecoveryPoints = defaults.RecoveryPoints
 	}
 	return &BOCPDDetector{
-		config: config,
-		series: make(map[bocpdStateKey]*bocpdSeriesState),
+		config:                config,
+		stablePipelineEnabled: stablePipelineEnabled,
+		series:                make(map[bocpdStateKey]*bocpdSeriesState),
 	}
 }
 
@@ -185,18 +194,17 @@ func (b *BOCPDDetector) DetectorPointWindow() observer.DetectorPointWindow {
 // points into existing history, so this detector gates incremental work on
 // visible point counts rather than raw slice positions.
 func (b *BOCPDDetector) Detect(storage observer.StorageReader, dataTime int64, filter observer.DetectionFilter) observer.DetectionResult {
-	aggregations, numAggregations := detectorAggregations(filter.Aggregations)
-	gen := storage.SeriesGeneration()
-	if b.cachedRefs == nil || gen != b.cachedGen {
-		b.cachedRefs = listSeriesRefs(storage, detectorSeriesFilter(filter), b.cachedRefs)
-		b.cachedGen = gen
-	}
+	aggregations, numAggregations := detectorAggregationCandidates(filter)
+	b.selection.refresh(storage, filter)
 
 	var allAnomalies []observer.Anomaly
 
-	for _, ref := range b.cachedRefs {
+	for i, ref := range b.selection.refs {
 		visibleCount := storage.PointCountUpTo(ref, dataTime)
 		for _, agg := range aggregations[:numAggregations] {
+			if !b.selection.allows(i, agg) {
+				continue
+			}
 			if !supportsSeriesAggregate(storage, ref, agg) {
 				continue
 			}
@@ -226,6 +234,9 @@ func (b *BOCPDDetector) Detect(storage observer.StorageReader, dataTime int64, f
 			storage.ForEachPoint(ref, state.lastProcessedTime, dataTime, agg, func(series *observer.Series, p observer.Point) {
 				anomaly := b.processPoint(state, p, series, agg, visibleCount >= b.config.WarmupPoints)
 				if anomaly != nil {
+					if b.stablePipelineEnabled {
+						b.attachMedianEvidence(storage, state, anomaly, ref, agg)
+					}
 					allAnomalies = append(allAnomalies, *anomaly)
 				}
 				state.lastProcessedTime = p.Timestamp
@@ -243,11 +254,68 @@ func (b *BOCPDDetector) Detect(storage observer.StorageReader, dataTime int64, f
 	return observer.DetectionResult{Anomalies: allAnomalies}
 }
 
+// attachMedianEvidence adds pre/post medians from retained history at alert onset.
+func (b *BOCPDDetector) attachMedianEvidence(
+	storage observer.StorageReader,
+	state *bocpdSeriesState,
+	anomaly *observer.Anomaly,
+	ref observer.SeriesRef,
+	agg observer.Aggregate,
+) {
+	debug := anomaly.DebugInfo
+	if debug == nil || state == nil {
+		return
+	}
+	postCount := 1
+	if debug.BOCPDTrigger == observer.BOCPDTriggerShortRunMass {
+		postCount = b.shortRunPostCount(state)
+	}
+	if postCount <= 0 {
+		return
+	}
+
+	_, points := collectLastPoints(
+		storage,
+		ref,
+		anomaly.Timestamp,
+		b.config.MaxRunLength,
+		agg,
+		b.stableScratch,
+	)
+	b.stableScratch = points
+	if len(b.stableScratch) <= postCount {
+		return
+	}
+
+	values := b.stableWorkspace.valuesFromPoints(b.stableScratch)
+	postStart := len(values) - postCount
+	before := b.stableWorkspace.median(values[:postStart])
+	after := b.stableWorkspace.median(values[postStart:])
+	if math.IsNaN(before) || math.IsInf(before, 0) ||
+		math.IsNaN(after) || math.IsInf(after, 0) {
+		return
+	}
+	anomaly.LevelChange = &observer.LevelChangeEvidence{
+		BeforeMedian: before,
+		AfterMedian:  after,
+	}
+}
+
+// shortRunPostCount converts the most probable short-run index to sample count.
+func (b *BOCPDDetector) shortRunPostCount(state *bocpdSeriesState) int {
+	bestIdx := 0
+	for idx := 1; idx <= min(b.config.ShortRunLength, len(state.runProbs)-1); idx++ {
+		if state.runProbs[idx] > state.runProbs[bestIdx] {
+			bestIdx = idx
+		}
+	}
+	return bestIdx + 1
+}
+
 // Reset clears all per-series state for replay/reanalysis.
 func (b *BOCPDDetector) Reset() {
 	b.series = make(map[bocpdStateKey]*bocpdSeriesState)
-	b.cachedRefs = nil
-	b.cachedGen = 0
+	b.selection = detectorSeriesSelection{}
 	b.ready = false
 }
 
@@ -268,8 +336,7 @@ func (b *BOCPDDetector) RemoveSeries(refs []observer.SeriesRef) {
 	}
 	// Drop the cached series snapshot so the next Detect re-lists from
 	// storage and we don't iterate over removed refs.
-	b.cachedRefs = nil
-	b.cachedGen = 0
+	b.selection = detectorSeriesSelection{}
 }
 
 // processPoint handles a single new observation for a series.

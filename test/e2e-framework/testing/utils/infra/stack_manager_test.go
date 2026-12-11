@@ -3,8 +3,6 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-//go:build e2eunit
-
 // Package infra implements utilities to interact with a Pulumi infrastructure
 package infra
 
@@ -230,6 +228,48 @@ func TestStackManager(t *testing.T) {
 		assert.Contains(t, mockDatadogEventSender.events[0].Title, fmt.Sprintf("[E2E] Stack %s : timeout on Pulumi stack up", stackName))
 		assert.Contains(t, mockDatadogEventSender.events[1].Title, fmt.Sprintf("[E2E] Stack %s : error on Pulumi stack up", stackName))
 		assert.Contains(t, mockDatadogEventSender.events[2].Title, fmt.Sprintf("[E2E] Stack %s : success on Pulumi stack up", stackName))
+	})
+
+	t.Run("should-cancel-and-give-up-on-parent-timeout", func(t *testing.T) {
+		mockWriter := &mockWriter{
+			logs: []string{},
+		}
+		mockDatadogEventSender := &mockDatadogEventSender{
+			events: []datadogV1.EventCreateRequest{},
+		}
+		stackName := "test-cancel-give-up-parent-timeout"
+		// the parent deadline carries its own cause, like the go test timeout of e2e suites
+		parentTimeout := 20 * time.Second
+		parentCtx, cancel := context.WithTimeoutCause(ctx, parentTimeout, errors.New("parent deadline reached"))
+		defer cancel()
+		stack, _, err := stackManager.GetStackNoDeleteOnFailure(
+			parentCtx,
+			stackName,
+			func(*pulumi.Context) error {
+				<-parentCtx.Done()
+				return nil
+			},
+			WithLogWriter(mockWriter),
+			WithDatadogEventSender(mockDatadogEventSender),
+		)
+
+		assert.Error(t, err)
+		require.NotNil(t, stack)
+		defer func() {
+			err := stackManager.DeleteStack(ctx, stackName, mockWriter)
+			require.NoError(t, err)
+		}()
+		timeoutLogs := []string{}
+		for _, log := range mockWriter.logs {
+			if strings.Contains(log, "Timeout during stack up, trying to cancel stack's operation") {
+				timeoutLogs = append(timeoutLogs, log)
+			}
+		}
+		assert.Len(t, timeoutLogs, 1)
+		assert.Empty(t, filterRetryOnErrorLogs(mockWriter.logs))
+		require.Len(t, mockDatadogEventSender.events, 2)
+		assert.Contains(t, mockDatadogEventSender.events[0].Title, fmt.Sprintf("[E2E] Stack %s : timeout on Pulumi stack up", stackName))
+		assert.Contains(t, mockDatadogEventSender.events[1].Title, fmt.Sprintf("[E2E] Stack %s : error on Pulumi stack up", stackName))
 	})
 
 	t.Run("should-retry-good-number-of-times", func(t *testing.T) {

@@ -47,6 +47,8 @@ func (tp *InternalTracerPayload) UnmarshalMsg(bts []byte) (o []byte, err error) 
 	if tp.Strings == nil {
 		tp.Strings = NewStringTable()
 	}
+	// Native v1 payloads may override env/app version per chunk through chunk attributes.
+	tp.chunkEnvVersionOverrides = true
 	var numFields uint32
 	numFields, o, err = limitedReadMapHeaderBytes(bts)
 	if err != nil {
@@ -171,18 +173,19 @@ func unmarshalStringTable(bts []byte, strings *StringTable) (o []byte, err error
 		err = msgp.WrapError(err, "Failed to read string list header")
 		return
 	}
-	for numStrings > 0 {
-		numStrings--
+	for i := uint32(0); i < numStrings; i++ {
 		var str string
 		str, o, err = msgp.ReadStringBytes(o)
 		if err != nil {
 			err = msgp.WrapError(err, "Failed to read string")
 			return
 		}
-		if str == "" {
-			continue // Skip empty strings, we already have an empty string at index 0
+		if i == 0 && str == "" {
+			continue // The table already holds "" at index 0
 		}
-		strings.addUnchecked(str) //We don't need to check for duplicates because the string table should arrive with only unique strings
+		if _, err = strings.addStreaming(str); err != nil {
+			return
+		}
 	}
 	return
 }

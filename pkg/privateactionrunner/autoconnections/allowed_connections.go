@@ -30,14 +30,8 @@ var supportedConnections = map[string]ConnectionDefinition{
 			},
 		},
 	},
-	"remoteaction": {
-		FQNPrefix:       "com.datadoghq.remoteaction",
-		IntegrationType: "RemoteAction",
-		Credentials: CredentialConfig{
-			Type:             "RemoteAction",
-			AdditionalFields: nil,
-		},
-	},
+	// Remote Actions are not listed: Datadog rejects them on stored connections and
+	// authorizes them only through Execution Policies on ownerless runners.
 }
 
 func actionsAllowlistContainsBundle(actionsAllowlist []string, fqnPrefix string) bool {

@@ -33,6 +33,86 @@ fn status_ready_without_config_dir() {
     status.assert_processes_count(StatusProcessesCount::zeros());
 }
 
+/// An unusable `log_file_max_rolls` is held until the logger is up. With `log_level: error`
+/// the report still has to get through, and the INFO lines have to stay out.
+#[test]
+fn log_level_error_hides_info_but_reports_an_ignored_setting() {
+    let env = TestEnv::new()
+        .with_daemon_env(&[("DD_LOG_LEVEL", "error"), ("DD_LOG_FILE_MAX_ROLLS", "many")])
+        .start();
+
+    assert!(
+        env.daemon()
+            .wait_for_log_default("invalid log_file_max_rolls"),
+        "the ignored setting was not reported: {:?}",
+        env.daemon().captured_logs()
+    );
+    assert_eq!(
+        env.daemon().count_log_matches("| INFO |"),
+        0,
+        "INFO lines at log_level error: {:?}",
+        env.daemon().captured_logs()
+    );
+}
+
+/// `off` asked for silence, so not even the report of an ignored setting is logged.
+#[test]
+fn log_level_off_silences_the_daemon() {
+    let mut env = TestEnv::new()
+        .with_daemon_env(&[("DD_LOG_LEVEL", "off"), ("DD_LOG_FILE_MAX_ROLLS", "many")])
+        .start();
+
+    // Everything the daemon wrote has to be captured before it is counted.
+    env.stop_daemon_and_drain_output();
+
+    assert_eq!(
+        env.daemon().count_log_matches("| PROCMGR |"),
+        0,
+        "output at log_level off: {:?}",
+        env.daemon().captured_logs()
+    );
+}
+
+/// `DD_LOG_LEVEL=debug` has the daemon log at debug, which the harness's `info` pin hides.
+#[test]
+fn log_level_debug_from_the_environment_shows_debug_lines() {
+    let env = TestEnv::new()
+        .with_daemon_env(&[("DD_LOG_LEVEL", "debug")])
+        .start();
+
+    assert!(
+        env.daemon().wait_for_log_default("| DEBUG |"),
+        "no debug line at log_level debug: {:?}",
+        env.daemon().captured_logs()
+    );
+}
+
+/// `log_level` in `datadog.yaml` is read from `DD_CONF_DIR`. Windows reads it from the
+/// ProgramData directory instead, so this runs where the variable applies.
+#[cfg(not(windows))]
+#[test]
+fn log_level_debug_from_datadog_yaml_shows_debug_lines() {
+    let env = TestEnv::new();
+    std::fs::write(env.env_root().join("datadog.yaml"), "log_level: debug\n")
+        .expect("failed to write datadog.yaml");
+    let conf_dir = env
+        .env_root()
+        .to_str()
+        .expect("temp dir is not UTF-8")
+        .to_owned();
+    // An empty `DD_LOG_LEVEL` counts as unset, which takes off the harness's `info` pin so
+    // the file decides.
+    let env = env
+        .with_daemon_env(&[("DD_CONF_DIR", &conf_dir), ("DD_LOG_LEVEL", "")])
+        .start();
+
+    assert!(
+        env.daemon().wait_for_log_default("| DEBUG |"),
+        "no debug line with log_level: debug in datadog.yaml: {:?}",
+        env.daemon().captured_logs()
+    );
+}
+
 #[test]
 fn test_cli_daemon_nonexistent_config_dir() {
     let env = TestEnv::with_missing_config_dir();
@@ -73,6 +153,289 @@ fn test_cli_daemon_shutdown_stops_children() {
 }
 
 #[cfg(unix)]
+mod startup_stop {
+    use crate::helpers::{DaemonHandle, TestEnv, pid_is_alive, wait_for_pid_gone};
+    use dd_procmgrd::test_helpers;
+    use nix::sys::signal::Signal;
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::path::{Path, PathBuf};
+    use std::process::ExitStatus;
+    use std::sync::mpsc::{Receiver, Sender, channel};
+    use std::thread::JoinHandle;
+    use std::time::Duration;
+
+    const TIMEOUT: Duration = Duration::from_secs(10);
+    const GATE_OPEN: &str = "apm_config:\n  enabled: true\n";
+
+    /// A FIFO the daemon blocks on until `release` writes `content` to it. Dropping the guard
+    /// releases the writer and waits for it, so a panic does not leave a thread blocked in open(2).
+    struct BlockedFifo {
+        path: PathBuf,
+        opened: Receiver<()>,
+        release: Option<Sender<()>>,
+        writer: Option<JoinHandle<()>>,
+    }
+
+    impl BlockedFifo {
+        fn new(path: &Path, content: String) -> Self {
+            let status = std::process::Command::new("mkfifo").arg(path).status();
+            assert!(
+                status.is_ok_and(|s| s.success()),
+                "mkfifo {}",
+                path.display()
+            );
+            let (opened_tx, opened) = channel();
+            let (release, release_rx) = channel::<()>();
+            let open_path = path.to_owned();
+            let writer = std::thread::spawn(move || {
+                let mut fifo = std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(open_path)
+                    .expect("open FIFO for writing");
+                let _ = opened_tx.send(());
+                // A dropped sender makes recv fail, so the writer returns without writing.
+                if release_rx.recv().is_ok() {
+                    let _ = fifo.write_all(content.as_bytes());
+                }
+            });
+            Self {
+                path: path.to_owned(),
+                opened,
+                release: Some(release),
+                writer: Some(writer),
+            }
+        }
+
+        /// Waits until the daemon has opened the FIFO, so it is blocked on it.
+        fn wait_opened(&self, daemon: &DaemonHandle) {
+            self.opened.recv_timeout(TIMEOUT).unwrap_or_else(|e| {
+                panic!(
+                    "daemon never opened {} ({e})\n{}",
+                    self.path.display(),
+                    logs(daemon)
+                )
+            });
+        }
+
+        fn release(&mut self) {
+            if let Some(release) = self.release.take() {
+                let _ = release.send(());
+            }
+            if let Some(writer) = self.writer.take() {
+                writer.join().expect("writer thread panicked");
+            }
+        }
+    }
+
+    impl Drop for BlockedFifo {
+        fn drop(&mut self) {
+            // Dropping the sender releases the writer without writing.
+            drop(self.release.take());
+            let Some(writer) = self.writer.take() else {
+                return;
+            };
+            // Keep a reader open so a writer still in open(2) can finish before the join.
+            let _reader = std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&self.path);
+            let _ = writer.join();
+        }
+    }
+
+    /// Kills a child's process group when dropped, unless disarmed. The child leads its own group.
+    struct KillGroupOnDrop(Option<u32>);
+
+    impl KillGroupOnDrop {
+        /// Stops the guard from killing the group. Call it once the child has exited, since the PID
+        /// may be reused after that.
+        fn disarm(&mut self) {
+            self.0 = None;
+        }
+    }
+
+    impl Drop for KillGroupOnDrop {
+        fn drop(&mut self) {
+            if let Some(pid) = self.0 {
+                // A pid of 0 or 1 would name this test's own group or every process we can signal.
+                if pid > 1 {
+                    // SAFETY: a negative PID targets only the process group led by the child.
+                    unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
+                }
+            }
+        }
+    }
+
+    fn logs(daemon: &DaemonHandle) -> String {
+        daemon.captured_logs().join("\n")
+    }
+
+    fn assert_logged(daemon: &DaemonHandle, line: &str) {
+        assert!(
+            daemon.wait_for_log(line, TIMEOUT),
+            "{line:?} was not logged\n{}",
+            logs(daemon)
+        );
+    }
+
+    /// PID of a spawned process, read from its `[name] spawned (pid=N, ...)` log line.
+    fn spawned_pid(daemon: &DaemonHandle, name: &str) -> u32 {
+        let prefix = format!("[{name}] spawned (pid=");
+        let text = logs(daemon);
+        let (_, rest) = text
+            .split_once(&prefix)
+            .unwrap_or_else(|| panic!("no spawn line for {name}"));
+        let (pid, _) = rest.split_once(',').expect("pid is followed by a comma");
+        pid.parse().expect("pid is a number")
+    }
+
+    fn start_daemon(env: &TestEnv) -> DaemonHandle {
+        DaemonHandle::start(env.config_dir(), env.socket_path())
+    }
+
+    /// A process that starts after `after`, once `gate` has a key set.
+    fn gated_config(after: &str, gate: &Path) -> String {
+        format!(
+            "command: {}\nauto_start: true\nafter:\n  - {after}\ncondition_config_any:\n  - path: {}\n    keys:\n      - apm_config.enabled\n",
+            test_helpers::true_cmd().0,
+            gate.display()
+        )
+    }
+
+    /// Sends SIGTERM while startup is blocked on `fifo`, and returns the daemon's exit status. The
+    /// FIFO is released only after the watcher logs the signal, so the start pass sees the stop
+    /// first.
+    fn stop_during_startup(daemon: &mut DaemonHandle, fifo: &mut BlockedFifo) -> ExitStatus {
+        daemon.send_signal(Signal::SIGTERM);
+        assert_logged(daemon, "received SIGTERM");
+        fifo.release();
+        daemon
+            .wait_for_exit(TIMEOUT)
+            .expect("daemon did not exit after SIGTERM")
+    }
+
+    /// Asserts a daemon that exited with `code` logged its stop once and its final line.
+    fn assert_stopped_with(daemon: &DaemonHandle, status: ExitStatus, code: i32) {
+        assert_eq!(
+            status.code(),
+            Some(code),
+            "unexpected exit status {status:?}"
+        );
+        assert_logged(daemon, &format!("dd-procmgrd stopped (exit code {code})"));
+        assert_eq!(
+            daemon.count_log_matches("received SIGTERM"),
+            1,
+            "stop signal should be logged once\n{}",
+            logs(daemon)
+        );
+    }
+
+    /// A SIGTERM during a gate read stops the start pass and tears down an earlier child.
+    #[test]
+    fn test_cli_daemon_shutdown_during_startup_exits_cleanly() {
+        let env = TestEnv::new();
+        let gate = env.env_root().join("gate.fifo");
+        let env = env
+            .with_config(
+                "earlier",
+                &format!("{}auto_start: true\n", test_helpers::sleep_config_yaml()),
+            )
+            .with_config("gated", &gated_config("earlier", &gate));
+        // Declared before the daemon, so on a panic the daemon is stopped before the child.
+        let mut fifo = BlockedFifo::new(&gate, GATE_OPEN.into());
+        let mut kill_earlier = KillGroupOnDrop(None);
+        let mut daemon = start_daemon(&env);
+        fifo.wait_opened(&daemon);
+        assert_logged(&daemon, "[earlier] spawned");
+        let earlier_pid = spawned_pid(&daemon, "earlier");
+        // The daemon handle only kills the daemon, so this guard kills the child group on a panic.
+        kill_earlier.0 = Some(earlier_pid);
+        assert!(
+            pid_is_alive(earlier_pid),
+            "earlier PID {earlier_pid} should be alive"
+        );
+
+        let status = stop_during_startup(&mut daemon, &mut fifo);
+        assert!(
+            wait_for_pid_gone(earlier_pid, Duration::from_secs(5)),
+            "earlier PID {earlier_pid} should be stopped by teardown after a stop during startup"
+        );
+        // Disarm once the child is gone, so a failed assertion cannot signal a reused PID.
+        kill_earlier.disarm();
+        assert_stopped_with(&daemon, status, 0);
+        // The gate opened, so "gated" would have started without the check after the gate read.
+        assert_eq!(
+            daemon.count_log_matches("[gated] spawned"),
+            0,
+            "a gated process started after a stop during the start pass"
+        );
+        assert_eq!(
+            daemon.count_log_matches("stop requested during startup"),
+            1,
+            "the pending stop should end the start pass"
+        );
+    }
+
+    /// A startup stop preserves an earlier critical spawn failure's exit code.
+    #[test]
+    fn test_cli_daemon_startup_stop_keeps_critical_spawn_failure_exit_code() {
+        let env = TestEnv::new();
+        let gate = env.env_root().join("gate.fifo");
+        let env = env
+            .with_config(
+                "critical",
+                "command: /nonexistent/dd-procmgr-missing-binary\nauto_start: true\nexit_with_supervisor: true\n",
+            )
+            .with_config("gated", &gated_config("critical", &gate));
+        let mut fifo = BlockedFifo::new(&gate, GATE_OPEN.into());
+        let mut daemon = start_daemon(&env);
+        fifo.wait_opened(&daemon);
+        assert_logged(&daemon, "critical process failed to start");
+
+        let status = stop_during_startup(&mut daemon, &mut fifo);
+        // 1 is the critical spawn failure exit code. The stop must not replace it with 0.
+        assert_stopped_with(&daemon, status, 1);
+        assert_eq!(
+            daemon.count_log_matches("[gated] spawned"),
+            0,
+            "gated process started after a stop during the start pass"
+        );
+        assert_eq!(
+            daemon.count_log_matches("stop requested during startup"),
+            1,
+            "the pending stop should end the start pass"
+        );
+    }
+
+    /// A SIGTERM during catalog loading starts nothing.
+    #[test]
+    fn test_cli_daemon_shutdown_during_catalog_load_starts_nothing() {
+        let env = TestEnv::new();
+        let content = format!(
+            "command: {}\nauto_start: true\n",
+            test_helpers::true_cmd().0
+        );
+        let mut fifo = BlockedFifo::new(&env.config_dir().join("blocked.yaml"), content);
+        let mut daemon = start_daemon(&env);
+        fifo.wait_opened(&daemon);
+
+        let status = stop_during_startup(&mut daemon, &mut fifo);
+        assert_stopped_with(&daemon, status, 0);
+        assert_eq!(
+            daemon.count_log_matches("[blocked] spawned"),
+            0,
+            "a process started after a stop during catalog load"
+        );
+        assert_eq!(
+            daemon.count_log_matches("stop requested before startup"),
+            1,
+            "the pending stop should skip the start pass"
+        );
+    }
+}
+
+#[cfg(unix)]
 #[test]
 fn test_cli_daemon_shutdown_via_sigint() {
     let env = TestEnv::new()
@@ -88,6 +451,12 @@ fn test_cli_daemon_shutdown_via_sigint() {
     assert!(pid_is_alive(daemon_pid), "daemon should be alive");
 
     env.daemon().send_signal(nix::sys::signal::Signal::SIGINT);
+    assert!(
+        env.daemon()
+            .wait_for_log("received SIGINT", Duration::from_secs(10)),
+        "daemon should log the SIGINT stop\n{}",
+        env.daemon().captured_logs().join("\n")
+    );
     drop(env);
 
     assert!(

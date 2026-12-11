@@ -13,6 +13,7 @@ end
 class Dumpbin
   include Singleton
   include Omnibus::Logging
+  include Omnibus::Util
 
   def path
     if !@dumpbin
@@ -45,7 +46,7 @@ class Dumpbin
   end
 
   def call(binary_path)
-    `"#{path()}" /SYMBOLS "#{binary_path}"`.encode("UTF-8", invalid: :replace)
+    shellout!(%Q("#{path()}" /SYMBOLS "#{binary_path}")).stdout.encode("UTF-8", invalid: :replace)
   end
 end
 
@@ -70,16 +71,17 @@ end
 # the symbols in Go binaries using the go tool `nm`
 class GoSymbolsInspector
   include Omnibus::Logging
+  include Omnibus::Util
 
-  def initialize(omnibazel_flags, fips_mode, binary, &block)
+  def initialize(omnibazel_flags, binary, go_command = "tool nm", &block)
     @omnibazel_flags = omnibazel_flags
-    @fips_mode = fips_mode
     @binary = binary
+    @go_command = go_command
     @block = block
   end
 
   def inspect()
     log.info(self.class.name) { "Inspecting binary #{@binary}" }
-    @block.call(`bazel run #{@omnibazel_flags} #{@fips_mode ? '//:msgo' : '@rules_go//go'} tool nm #{@binary}`)
+    @block.call(shellout!("bazel run #{@omnibazel_flags} @rules_go//go -- #{@go_command} #{@binary}").stdout)
   end
 end

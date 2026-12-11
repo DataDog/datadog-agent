@@ -100,14 +100,14 @@ func TestLogParquetV1Format(t *testing.T) {
 	w, err := (Factory{}).NewLogWriter(recorder.WriterConfig{OutputDir: dir, FlushInterval: time.Hour})
 	require.NoError(t, err)
 	require.True(t, w.WriteLog(recorder.LogData{
-		Source: "logs", TimestampMs: 1234567, Content: []byte{0, 'x', 255},
+		Source: "logs", Service: "checkout", TimestampMs: 1234567, Content: []byte{0, 'x', 255},
 		Status: "error", Hostname: "test-host", Tags: []string{"service:api"},
 	}))
 	require.NoError(t, w.Close())
 
 	readOneBatch(t, filepath.Join(dir, "observer-logs-*.parquet"), []string{"Status"}, func(rec arrow.RecordBatch) {
-		require.Equal(t, []string{"RunID", "Time", "Content", "Status", "Hostname", "Tags"}, fieldNames(rec.Schema()))
-		require.Equal(t, []string{"utf8", "int64", "binary", "utf8", "utf8", "list<element: utf8, nullable>"}, fieldTypes(rec.Schema()))
+		require.Equal(t, []string{"RunID", "Time", "Content", "Status", "Hostname", "Tags", "Service"}, fieldNames(rec.Schema()))
+		require.Equal(t, []string{"utf8", "int64", "binary", "utf8", "utf8", "list<element: utf8, nullable>", "utf8"}, fieldTypes(rec.Schema()))
 		require.Equal(t, int64(1), rec.NumRows())
 		require.Equal(t, "logs", rec.Column(0).(*array.String).Value(0))
 		require.Equal(t, int64(1234567), rec.Column(1).(*array.Int64).Value(0))
@@ -115,6 +115,7 @@ func TestLogParquetV1Format(t *testing.T) {
 		require.Equal(t, "error", rec.Column(3).(*array.String).Value(0))
 		require.Equal(t, "test-host", rec.Column(4).(*array.String).Value(0))
 		require.Equal(t, []string{"service:api"}, listValues(rec.Column(5).(*array.List), 0))
+		require.Equal(t, "checkout", rec.Column(6).(*array.String).Value(0))
 	})
 }
 

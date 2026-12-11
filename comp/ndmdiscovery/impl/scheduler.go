@@ -8,26 +8,45 @@ package ndmdiscoveryimpl
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 )
 
+var (
+	// errUnknownRange is returned for a range this Agent does not sweep.
+	errUnknownRange = errors.New("unknown autodiscovery id")
+	// errAlreadySweeping is returned for a range whose sweep is in flight.
+	errAlreadySweeping = errors.New("a sweep is already running")
+)
+
+// staleCursorCheckInterval paces the retirement of cursors outside the configuration.
+const staleCursorCheckInterval = time.Hour
+
 // schedulerOptions are the agent-wide settings the scheduler needs.
 type schedulerOptions struct {
-	// Workers is the global sweep worker budget, shared by every range.
-	Workers      int64
-	MaxAddresses int
-	Defaults     rangeDefaults
+	Defaults rangeDefaults
 	// Credentials resolves a range's credential ids once per cycle.
 	Credentials credentialStore
 }
 
-// scheduledRange is one active range and the goroutine sweeping it.
+// scheduledRange is one active range and the goroutine sweeping it. The fields
+// after cancel are guarded by scheduler.mu.
 type scheduledRange struct {
 	cfg    rangeConfig
 	cancel context.CancelFunc
+
+	// trigger carries an out-of-band request to sweep now. Buffered, so a
+	// second request while one is pending is dropped rather than queued twice.
+	trigger chan struct{}
+	// prepared is what the latest wake found unusable, refreshed so it tracks credential rotations.
+	prepared []string
+	// sweepErr is the failure of the last sweep that ran.
+	sweepErr string
+	// sweeping is whether a sweep of this range is running now.
+	sweeping bool
 }
 
 // scheduler owns the sweep schedule: one goroutine per range, sharing one worker budget.
@@ -37,6 +56,7 @@ type scheduler struct {
 	opts    schedulerOptions
 
 	newTimer func(d time.Duration) (<-chan time.Time, func())
+	now      func() time.Time
 
 	mu     sync.Mutex
 	ranges map[string]*scheduledRange
@@ -45,16 +65,11 @@ type scheduler struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+	// lastStaleCheck is when retireCursors last ran.
+	lastStaleCheck time.Time
 }
 
 func newScheduler(sw *sweeper, logger log.Component, opts schedulerOptions) *scheduler {
-	if opts.Workers < 1 {
-		opts.Workers = 1
-	}
-	// A share larger than the semaphore could never be acquired.
-	if sw != nil && opts.Workers > sw.budget {
-		opts.Workers = sw.budget
-	}
 	return &scheduler{
 		sweeper: sw,
 		log:     logger,
@@ -65,6 +80,7 @@ func newScheduler(sw *sweeper, logger log.Component, opts schedulerOptions) *sch
 			t := time.NewTimer(d)
 			return t.C, func() { t.Stop() }
 		},
+		now: time.Now,
 	}
 }
 
@@ -110,25 +126,9 @@ func (s *scheduler) count() int {
 	return len(s.ranges)
 }
 
-// workerShare is this dispatch's slice of the global budget, recomputed per dispatch.
-func (s *scheduler) workerShare() int64 {
-	s.mu.Lock()
-	active := int64(len(s.ranges))
-	s.mu.Unlock()
-
-	if active < 1 {
-		active = 1
-	}
-	share := s.opts.Workers / active
-	if share < 1 {
-		share = 1
-	}
-	return share
-}
-
-// set adds or replaces a range. A range that is too large is rejected.
+// set adds or replaces a range. An invalid range is rejected.
 func (s *scheduler) set(cfg rangeConfig) error {
-	if _, err := newChunkPlan(cfg.NetworkAddress, cfg.IgnoredIPAddresses, s.opts.MaxAddresses); err != nil {
+	if _, err := newChunkPlan(cfg.NetworkAddress, cfg.IgnoredIPAddresses); err != nil {
 		return err
 	}
 
@@ -139,10 +139,15 @@ func (s *scheduler) set(cfg rangeConfig) error {
 	}
 	var replaced context.CancelFunc
 	if existing, ok := s.ranges[cfg.AutodiscoveryID]; ok {
+		if existing.cfg.equal(cfg) {
+			s.mu.Unlock()
+			return nil
+		}
 		replaced = existing.cancel
 	}
 	rangeCtx, rangeCancel := context.WithCancel(s.ctx)
-	s.ranges[cfg.AutodiscoveryID] = &scheduledRange{cfg: cfg, cancel: rangeCancel}
+	sr := &scheduledRange{cfg: cfg, cancel: rangeCancel, trigger: make(chan struct{}, 1)}
+	s.ranges[cfg.AutodiscoveryID] = sr
 	previous := s.cycles[cfg.AutodiscoveryID]
 	done := make(chan struct{})
 	s.cycles[cfg.AutodiscoveryID] = done
@@ -165,8 +170,30 @@ func (s *scheduler) set(cfg rangeConfig) error {
 		if rangeCtx.Err() != nil {
 			return
 		}
-		s.run(rangeCtx, cfg)
+		s.run(rangeCtx, sr)
 	}()
+	return nil
+}
+
+// triggerNow asks a scheduled range to sweep immediately. It refuses a range
+// that is already sweeping; the caller is expected to retry later.
+func (s *scheduler) triggerNow(autodiscoveryID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	r, ok := s.ranges[autodiscoveryID]
+	if !ok {
+		return fmt.Errorf("%w: no range %q is scheduled on this Agent", errUnknownRange, autodiscoveryID)
+	}
+	if r.sweeping {
+		return fmt.Errorf("%w: range %q is already sweeping", errAlreadySweeping, autodiscoveryID)
+	}
+
+	select {
+	case r.trigger <- struct{}{}:
+	default:
+		// A request is already pending, and one sweep satisfies both.
+	}
 	return nil
 }
 
@@ -180,44 +207,93 @@ func (s *scheduler) finishCycles(autodiscoveryID string, done chan struct{}) {
 	close(done)
 }
 
-// remove stops a range and drops its cursor once the range has unwound.
+// remove stops a range and keeps its cursor.
 func (s *scheduler) remove(autodiscoveryID string) {
 	s.mu.Lock()
 	r, ok := s.ranges[autodiscoveryID]
 	delete(s.ranges, autodiscoveryID)
-	done := s.cycles[autodiscoveryID]
-	if ok {
-		s.wg.Add(1)
-	}
 	s.mu.Unlock()
 
 	if !ok {
 		return
 	}
 	r.cancel()
+}
 
-	go func() {
-		defer s.wg.Done()
-		if done != nil {
-			<-done
+// retireCursors, at most once per staleCursorCheckInterval, marks the cursors
+// of ranges outside keep and deletes those marked for longer than cursorRetention.
+// An empty keep set is ignored.
+func (s *scheduler) retireCursors(keep map[string]struct{}) {
+	if len(keep) == 0 {
+		return
+	}
+	now := s.now()
+	s.mu.Lock()
+	due := s.lastStaleCheck.IsZero() || now.Sub(s.lastStaleCheck) >= staleCursorCheckInterval
+	if due {
+		s.lastStaleCheck = now
+	}
+	s.mu.Unlock()
+	if !due {
+		return
+	}
+
+	cursors := s.sweeper.cursors
+	ids, err := cursors.Outside(keep)
+	if err != nil {
+		s.log.Warnf("ndmdiscovery: failed to list the cursors to retire: %v", err)
+		return
+	}
+	deleted := 0
+	var firstErr error
+	for _, id := range ids {
+		s.mu.Lock()
+		_, unwinding := s.cycles[id]
+		s.mu.Unlock()
+		if unwinding {
+			// A canceled sweep may still save its progress; the next check handles it.
+			continue
 		}
-		if err := s.sweeper.cursors.Clear(autodiscoveryID); err != nil {
-			s.log.Warnf("ndmdiscovery: failed to clear the cursor of range %s: %v", autodiscoveryID, err)
+		saved, _ := cursors.Load(id)
+		switch {
+		case saved.UnscheduledAtMs == 0:
+			saved.UnscheduledAtMs = now.UnixMilli()
+			err = cursors.Save(id, saved)
+		case now.Sub(time.UnixMilli(saved.UnscheduledAtMs)) >= cursorRetention:
+			if err = cursors.Delete(id); err == nil {
+				deleted++
+			}
+		default:
+			err = nil
 		}
-	}()
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if firstErr != nil {
+		s.log.Warnf("ndmdiscovery: failed to retire some cursors: %v", firstErr)
+	}
+	if deleted > 0 {
+		s.log.Infof("ndmdiscovery: deleted %d cursor(s) of ranges outside the configuration for more than %s", deleted, cursorRetention)
+	}
 }
 
 // run sweeps one range once per interval, sequentially, counting from the end
 // of the last completed cycle.
-func (s *scheduler) run(ctx context.Context, cfg rangeConfig) {
+func (s *scheduler) run(ctx context.Context, sr *scheduledRange) {
+	s.sweeper.clearUnscheduled(sr.cfg.AutodiscoveryID)
+
 	// A non-positive interval would spin.
-	interval := time.Duration(cfg.IntervalSec) * time.Second
+	interval := time.Duration(sr.cfg.IntervalSec) * time.Second
 	if floor := time.Duration(minIntervalSec) * time.Second; interval < floor {
 		interval = floor
 	}
 
+	// fresh carries a request to sweep now into the cycle that follows it.
+	fresh := false
 	for {
-		wait := s.runCycle(ctx, cfg, interval)
+		wait := s.runCycle(ctx, sr, interval, fresh)
+		fresh = false
 		if wait <= 0 {
 			wait = interval
 		}
@@ -228,6 +304,9 @@ func (s *scheduler) run(ctx context.Context, cfg rangeConfig) {
 			stopTimer()
 			return
 		case <-tick:
+		case <-sr.trigger:
+			fresh = true
+			s.log.Infof("ndmdiscovery: sweeping range %s now, on request", sr.cfg.AutodiscoveryID)
 		}
 		stopTimer()
 	}
@@ -235,34 +314,40 @@ func (s *scheduler) run(ctx context.Context, cfg rangeConfig) {
 
 // runCycle sweeps the range when it is due, and otherwise returns how long is
 // left before it is.
-func (s *scheduler) runCycle(ctx context.Context, cfg rangeConfig, interval time.Duration) time.Duration {
+func (s *scheduler) runCycle(ctx context.Context, sr *scheduledRange, interval time.Duration, fresh bool) time.Duration {
 	if ctx.Err() != nil {
 		return 0
 	}
 
-	plan, err := newChunkPlan(cfg.NetworkAddress, cfg.IgnoredIPAddresses, s.opts.MaxAddresses)
+	cfg := sr.cfg
+	id := cfg.AutodiscoveryID
+
+	plan, err := newChunkPlan(cfg.NetworkAddress, cfg.IgnoredIPAddresses)
 	if err != nil {
-		s.log.Warnf("ndmdiscovery: skipping range %s: %v", cfg.AutodiscoveryID, err)
+		s.log.Warnf("ndmdiscovery: skipping range %s: %v", id, err)
+		s.locked(func() { sr.prepared = []string{"skipped: " + err.Error()} })
 		return 0
 	}
 
 	// Resolved per cycle, so a credential rotation lands without a restart.
 	opts, dropped := cfg.Probes.resolve(s.opts.Credentials)
 	for _, reason := range dropped {
-		s.log.Warnf("ndmdiscovery: range %s: %s", cfg.AutodiscoveryID, reason)
+		s.log.Warnf("ndmdiscovery: range %s: %s", id, reason)
 	}
 	if opts.Empty() {
-		s.log.Warnf("ndmdiscovery: skipping range %s: it has no usable probe", cfg.AutodiscoveryID)
+		s.log.Warnf("ndmdiscovery: skipping range %s: it has no usable probe", id)
+		s.locked(func() { sr.prepared = append(dropped, "skipped: it has no usable probe") })
 		return 0
 	}
+	s.locked(func() { sr.prepared = dropped })
 
 	req := sweepRequest{
 		Config:   cfg,
 		Options:  opts,
 		Plan:     plan,
 		Digest:   rangeDigest(cfg, opts.Fingerprints()),
-		Workers:  s.workerShare(),
 		Interval: interval,
+		Fresh:    fresh,
 	}
 
 	if wait := s.sweeper.dueIn(req); wait > 0 {
@@ -270,8 +355,50 @@ func (s *scheduler) runCycle(ctx context.Context, cfg rangeConfig, interval time
 		return wait
 	}
 
-	if err := s.sweeper.sweep(ctx, req); err != nil && ctx.Err() == nil {
-		s.log.Warnf("ndmdiscovery: sweep of range %s failed: %v", cfg.AutodiscoveryID, err)
+	s.locked(func() { sr.sweeping = true })
+	err = s.sweeper.sweep(ctx, req)
+	s.locked(func() {
+		sr.sweeping = false
+		switch {
+		case err == nil:
+			sr.sweepErr = ""
+		case ctx.Err() == nil:
+			sr.sweepErr = err.Error()
+		}
+	})
+	if err != nil && ctx.Err() == nil {
+		s.log.Warnf("ndmdiscovery: sweep of range %s failed: %v", id, err)
 	}
 	return 0
+}
+
+// locked runs fn under the scheduler lock.
+func (s *scheduler) locked(fn func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fn()
+}
+
+// rangeSnapshot is one scheduled range as the status page shows it.
+type rangeSnapshot struct {
+	cfg      rangeConfig
+	sweeping bool
+	issues   []string
+}
+
+// snapshot returns every scheduled range, with whether it is sweeping and its latest issues.
+func (s *scheduler) snapshot() []rangeSnapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	out := make([]rangeSnapshot, 0, len(s.ranges))
+	for _, r := range s.ranges {
+		issues := append([]string(nil), r.cfg.Probes.Dropped...)
+		issues = append(issues, r.prepared...)
+		if r.sweepErr != "" {
+			issues = append(issues, "last sweep failed: "+r.sweepErr)
+		}
+		out = append(out, rangeSnapshot{cfg: r.cfg, sweeping: r.sweeping, issues: issues})
+	}
+	return out
 }

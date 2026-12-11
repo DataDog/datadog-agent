@@ -70,10 +70,15 @@ type Resolver struct {
 	networkNamespaces   *simplelru.LRU[uint32, *NetworkNamespace]
 	tcRequests          chan TcClassifierRequest
 	netnsHandleRequests chan networkNamespaceHandleRequest
+	netnsMountRequests  chan networkNamespaceMountRequest
 	errorCounters       map[string]*atomic.Int64
 	ctx                 context.Context
 	cancel              context.CancelFunc
 	wg                  sync.WaitGroup
+
+	// settler and hostSnapshotRequests are only set with TCX links, which follow moved devices
+	settler              *deviceSettler
+	hostSnapshotRequests chan struct{}
 }
 
 // NewResolver returns a new instance of Resolver
@@ -87,8 +92,13 @@ func NewResolver(config *config.Config, manager *manager.Manager, statsdClient s
 		ctx:        context.Background(),
 
 		netnsHandleRequests: make(chan networkNamespaceHandleRequest, 1024),
+		netnsMountRequests:  make(chan networkNamespaceMountRequest, 64),
 
 		errorCounters: newErrorCounters(),
+	}
+	if nr.usesTCX() {
+		nr.settler = newDeviceSettler(config.NetworkTCXSettleDelay)
+		nr.hostSnapshotRequests = make(chan struct{}, 1)
 	}
 
 	lru, err := simplelru.NewLRU(1024, func(_ uint32, value *NetworkNamespace) {
@@ -99,7 +109,6 @@ func NewResolver(config *config.Config, manager *manager.Manager, statsdClient s
 		// must only release the resources and never mutate the LRU (doing so would
 		// re-enter this callback and deadlock on value's lock)
 		nr.flushNetworkNamespaceResources(value)
-		tcResolver.FlushNetworkNamespaceID(value.nsID, manager)
 	})
 	if err != nil {
 		return nil, err
@@ -207,8 +216,7 @@ func (nr *Resolver) ResolveNetworkNamespace(nsID uint32) *NetworkNamespace {
 	return nil
 }
 
-// snapshotNetworkDevices snapshots the network devices of the provided network namespace. This function returns the
-// number of non-loopback network devices to which egress and ingress TC classifiers were successfully attached.
+// snapshotNetworkDevices attaches the devices of a namespace, and returns how many attached devices keep it in use
 func (nr *Resolver) snapshotNetworkDevices(netns *NetworkNamespace) int {
 	handle, err := netns.GetNamespaceHandleDup()
 	if err != nil {
@@ -234,7 +242,7 @@ func (nr *Resolver) snapshotNetworkDevices(netns *NetworkNamespace) int {
 		return 0
 	}
 
-	var attachedDeviceCountNoLazyDeletion int
+	var keepingDeviceCount int
 	for _, link := range links {
 		attrs := link.Attrs()
 		if attrs == nil {
@@ -248,16 +256,15 @@ func (nr *Resolver) snapshotNetworkDevices(netns *NetworkNamespace) int {
 		}
 
 		if err = nr.tcResolver.SetupNewTCClassifierWithNetNSHandle(device, handle, nr.manager); err == nil {
-			// ignore interfaces that are lazily deleted
-			if !nr.IsLazyDeletionInterface(device.Name) && attrs.HardwareAddr.String() != "" {
-				attachedDeviceCountNoLazyDeletion++
+			if nr.keepsNetworkNamespace(link) {
+				keepingDeviceCount++
 			}
 		} else {
 			nr.reportTCClassifierError(err, device)
 		}
 	}
 
-	return attachedDeviceCountNoLazyDeletion
+	return keepingDeviceCount
 }
 
 // IsLazyDeletionInterface returns true if an interface name is in the list of interfaces that aren't explicitly deleted by the
@@ -269,6 +276,17 @@ func (nr *Resolver) IsLazyDeletionInterface(name string) bool {
 		}
 	}
 	return false
+}
+
+// keepsNetworkNamespace returns true for the devices that keep their network namespace from being flushed, the ones
+// deleted along with their container
+func (nr *Resolver) keepsNetworkNamespace(device netlink.Link) bool {
+	attrs := device.Attrs()
+	if attrs == nil || nr.IsLazyDeletionInterface(attrs.Name) {
+		return false
+	}
+	// the fallback tunnels the kernel adds to each namespace have no MAC address, nor do L3 netkit devices
+	return len(attrs.HardwareAddr) > 0 || device.Type() == "netkit"
 }
 
 // SyncCache snapshots /proc to populate the namespace cache. This method returns true if it updated the namespace cache.
@@ -329,6 +347,9 @@ func (nr *Resolver) SyncCache() bool {
 		nr.snapshotNetworkDevices(entry.netns)
 	}
 
+	// the check needs the host network namespace and its classifiers set up above
+	nr.warnAboutBlindHooks()
+
 	return len(newEntries) > 0
 }
 
@@ -378,7 +399,7 @@ func (nr *Resolver) Stop() {
 }
 
 func (nr *Resolver) manualFlushNamespaces() {
-	probesCount := nr.tcResolver.FlushInactiveProbes(nr.manager, nr.IsLazyDeletionInterface)
+	probesCount := nr.tcResolver.FlushInactiveProbes(nr.manager, nr.keepsNetworkNamespace)
 
 	// There is a possible race condition if we lose all network device creations but do notice the new network
 	// namespace: we will create a handle that will never be flushed by `nr.probe.flushInactiveNamespaces()`.
@@ -386,6 +407,8 @@ func (nr *Resolver) manualFlushNamespaces() {
 	// device. Defer a snapshot process for each of those namespaces, and delete them if the snapshot yields
 	// no new device.
 	nr.preventNetworkNamespaceDrift(probesCount)
+
+	nr.requestHostSnapshot()
 }
 
 func (nr *Resolver) flushNamespaces(ctx context.Context) {
@@ -403,7 +426,6 @@ func (nr *Resolver) flushNamespaces(ctx context.Context) {
 }
 
 // FlushNetworkNamespace flushes the cached entries for the provided network namespace.
-// (WARNING: you probably want to use probe.FlushNetworkNamespace instead)
 func (nr *Resolver) FlushNetworkNamespace(netns *NetworkNamespace) {
 	nr.Lock()
 	defer nr.Unlock()
@@ -449,7 +471,7 @@ func (nr *Resolver) flushNetworkNamespaceResources(netns *NetworkNamespace) {
 	}
 
 	// remove all references to this network namespace from the manager
-	_ = nr.manager.CleanupNetworkNamespace(netns.nsID)
+	nr.tcResolver.CleanupNetworkNamespace(netns.nsID, nr.manager)
 }
 
 // preventNetworkNamespaceDrift ensures that we do not keep network namespace handles indefinitely
@@ -490,10 +512,9 @@ func (nr *Resolver) preventNetworkNamespaceDrift(probesCount map[uint32]int) {
 		netns.Unlock()
 
 		if shouldSnapshot {
-			deviceCountNoLoopbackNoDummy := nr.snapshotNetworkDevices(netns)
-			if deviceCountNoLoopbackNoDummy == 0 {
+			keepingDeviceCount := nr.snapshotNetworkDevices(netns)
+			if keepingDeviceCount == 0 {
 				nr.flushNetworkNamespace(netns)
-				nr.tcResolver.FlushNetworkNamespaceID(netns.nsID, nr.manager)
 			}
 		}
 	}
@@ -565,8 +586,9 @@ func newTmpFile(prefix string) (*os.File, error) {
 
 // NetworkDeviceDump is used to dump a network namespace
 type NetworkDeviceDump struct {
-	IfName  string
-	IfIndex int
+	IfName   string
+	IfIndex  int
+	Programs []tc.ProgramDump `json:",omitempty"`
 }
 
 // NetworkNamespaceDump is used to dump a network namespce
@@ -596,9 +618,13 @@ func (nr *Resolver) dump(params *api.DumpNetworkNamespaceParams) []NetworkNamesp
 
 		netnsDump := NetworkNamespaceDump{
 			NsID:          netns.nsID,
-			HandleFD:      int(netns.handle.Fd()),
-			HandlePath:    netns.handle.Name(),
+			HandleFD:      -1,
 			LonelyTimeout: netns.lonelyTimeout,
+		}
+		// namespaces holding queued devices may have no handle yet
+		if netns.hasValidHandle() {
+			netnsDump.HandleFD = int(netns.handle.Fd())
+			netnsDump.HandlePath = netns.handle.Name()
 		}
 
 		for _, dev := range netns.networkDevicesQueue {
@@ -619,10 +645,12 @@ func (nr *Resolver) dump(params *api.DumpNetworkNamespaceParams) []NetworkNamesp
 			if err == nil {
 				links, err = listLinks(ntl.Sock)
 				if err == nil {
+					programs := nr.tcResolver.DumpNetworkNamespacePrograms(netns.nsID, handle, ntl)
 					for _, link := range links {
 						netnsDump.Devices = append(netnsDump.Devices, NetworkDeviceDump{
-							IfName:  link.Attrs().Name,
-							IfIndex: link.Attrs().Index,
+							IfName:   link.Attrs().Name,
+							IfIndex:  link.Attrs().Index,
+							Programs: programs[uint32(link.Attrs().Index)],
 						})
 					}
 				}

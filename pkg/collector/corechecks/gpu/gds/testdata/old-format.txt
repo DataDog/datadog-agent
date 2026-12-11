@@ -1,0 +1,7 @@
+NVFS Driver(version: 2:7:47)
+Active Shadow-Buffer (MB): 3
+NVFS statistics(ver: 3.0)
+Reads				: n=10 ok=10 err=0 readmb=20 io_state_err=0
+Writes				: n=5 ok=5 err=0 writemb=6 io_state_err=0 pg-cache=0 pg-cache-fail=0 pg-cache-eio=0
+GPU 0000:41:00.0  uuid:aabbccdd-0011-2233-4455-66778899aabb : pinned_MB=8 cache_MB=2 max_pinned_MB=16
+GPU 0000:42:00.0  uuid:11223344-5566-7788-99aa-bbccddeeff00 : Registered_MB=5 Cache_MB=1

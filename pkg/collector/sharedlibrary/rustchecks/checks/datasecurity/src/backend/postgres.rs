@@ -1,3 +1,8 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2026-present Datadog, Inc.
+
 //! Postgres scan engine.
 
 use anyhow::{Context, Result, bail};
@@ -14,6 +19,8 @@ mod tls;
 
 use error::PostgresError;
 use text::TextCell;
+
+const DEFAULT_PORT: u16 = 5432;
 
 pub struct PostgresEngine;
 pub const ENGINE: PostgresEngine = PostgresEngine;
@@ -59,7 +66,7 @@ fn connect(sub_task: &SubTask) -> Result<Client> {
 
     let mut config = Config::new();
     config
-        .port(conn.port)
+        .port(conn.port.unwrap_or(DEFAULT_PORT))
         .dbname(&conn.dbname)
         .user(&conn.username)
         .password(&conn.password)

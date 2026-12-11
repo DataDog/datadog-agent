@@ -7,10 +7,8 @@ load(
     "pkg_filegroup",
     "pkg_mkdirs",
 )
-load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
 load("@supply_chain_tools//sbom:sbom.bzl", "sbom")
 load("@supply_chain_tools//sbom:spdx.bzl", "spdx")
-load("//bazel/rules:compression.bzl", "get_compression_level")
 load("//bazel/rules:dd_agent_pkg_mklink.bzl", "dd_agent_pkg_mklink")
 load("//bazel/rules/dd_strip:get_debug_symbols.bzl", "get_debug_symbols")
 load("//bazel/tools/healthcheck:gate.bzl", "healthcheck_gate")
@@ -18,6 +16,7 @@ load("//compliance:package_licenses.bzl", "package_licenses")
 load("//packages/rules:dd_pkg_deb.bzl", "dd_pkg_deb")
 load("//packages/rules:dd_pkg_rpm.bzl", "dd_pkg_rpm")
 load("//packages/rules:package_naming.bzl", "make_version", "package_name_variables")
+load("//packages/rules:project_license.bzl", "project_license")
 
 package(default_visibility = ["//packages:__subpackages__"])
 
@@ -50,6 +49,11 @@ pkg_filegroup(
     ],
 )
 
+project_license(
+    name = "project_license",
+    project = "agent",
+)
+
 # Gather licenses for all the pieces of the distribuion
 package_licenses(
     name = "license_files",
@@ -76,6 +80,9 @@ pkg_filegroup(
     srcs = [
         ":everything_checked",
         ":license_files",
+        ":project_license",
+        "//packages:third_party_license_texts",
+        "//packages/install_dir:install_root",
     ],
     package_variables = ":variables",
     prefix = "$(install_dir)",
@@ -107,12 +114,23 @@ forwards metrics from your applications as well as system services.
 See http://www.datadoghq.com/ for more information
 """
 
+get_debug_symbols(
+    name = "debug_symbols",
+    srcs = [":whole_distro"],
+    prefix = "{install_dir}/.debug",
+    tags = ["manual"],
+)
+
 # TODO: Look at omnibus/config/projects/agent.rb for more content here.
 dd_pkg_deb(
     name = "debian",
-    srcs = [":whole_distro"],
+    srcs = [
+        ":whole_distro",
+        "//packages/debian/etc:all_files",
+    ],
     out = "debian.deb",
     conflicts = ["datadog-iot-agent"],
+    debug_symbols = ":debug_symbols",
     description = _DESCRIPTION,
     homepage = "http://www.datadoghq.com",
     license = "Apache License Version 2.0",
@@ -147,18 +165,18 @@ spdx(
 dd_pkg_rpm(
     name = "rpm",
     package_name = "{product_name}",
-    srcs = [":whole_distro"],
-    # glibc-common < 2.17 conflict applies to RHEL-based distros only;
-    # TODO: use select() when a RHEL vs SUSE constraint is defined.
-    conflicts = [
-        "datadog-iot-agent",
-        "glibc-common < 2.17",
+    srcs = [
+        ":whole_distro",
+        "//packages/redhat/etc:all_files",
     ],
-    # brp-strip corrupts eBPF objects, and fails on the read-only files that
-    # pkg_rpm copies from TreeArtifacts (Python extension modules).
-    defines = {
-        "__strip": "/bin/true",
-    },
+    conflicts = select({
+        "//packages/agent:distribution_suse": ["datadog-iot-agent"],
+        "//conditions:default": [
+            "datadog-iot-agent",
+            "glibc-common < 2.17",
+        ],
+    }),
+    debug_symbols = ":debug_symbols",
     description = _DESCRIPTION,
     epoch = "1",
     group = "System Environment/Daemons",
@@ -170,18 +188,22 @@ dd_pkg_rpm(
     preun_scriptlet_file = "//omnibus:package-scripts/agent-rpm/prerm",
     release = "1",
     # Packages needed during %pre scriptlet execution (from agent.rb runtime_script_dependency).
-    # coreutils, findutils, grep are common to RHEL and SUSE.
-    # glibc-common and shadow-utils are RHEL-specific; SUSE uses glibc and shadow.
-    # TODO: use select() when a RHEL vs SUSE constraint is defined.
-    requires_contextual = {
-        "pre": [
+    requires_contextual = select({
+        "//packages/agent:distribution_suse": {"pre": [
+            "coreutils",
+            "findutils",
+            "glibc",
+            "grep",
+            "shadow",
+        ]},
+        "//conditions:default": {"pre": [
             "coreutils",
             "findutils",
             "glibc-common",
             "grep",
             "shadow-utils",
-        ],
-    },
+        ]},
+    }),
     summary = "Datadog Monitoring Agent",
     url = "http://www.datadoghq.com",
     version = make_version(),
@@ -193,7 +215,6 @@ pkg_mkdirs(
     name = "dirs",
     attributes = pkg_attributes(mode = "755"),
     dirs = [
-        "opt/datadog-packages",
         "opt/datadog-packages/datadog-agent",
         "opt/datadog-packages/run",
         "opt/datadog-packages/run/datadog-agent",
@@ -255,19 +276,4 @@ pkg_filegroup(
 pkg_install(
     name = "install",
     srcs = [":all_files"],
-)
-
-get_debug_symbols(
-    name = "everything_debug",
-    srcs = [":everything"],
-    tags = ["manual"],
-)
-
-pkg_tar(
-    name = "debug_tar",
-    srcs = [":everything_debug"],
-    compression_level = get_compression_level(),
-    extension = "tar.xz",
-    owner = "0.0",
-    tags = ["manual"],
 )

@@ -273,10 +273,7 @@ func (v *ssiSuite) TestInjectionMode() {
 				podValidator.RequireCSIDriverStatus(v.T(), testutils.CSIDriverStatusAPMEnabled)
 			}
 
-			require.Eventually(v.T(), func() bool {
-				traces := FindTracesForService(v.T(), intake, tc.name)
-				return traces != 0
-			}, 1*time.Minute, 10*time.Second, "did not find any traces at intake for DD_SERVICE %s", tc.name)
+			RequireTracesForService(v.T(), intake, tc.name)
 		})
 	}
 }
@@ -350,10 +347,7 @@ func (v *ssiSuite) TestLocalSDKInjection() {
 		podValidator.RequireInjectedLibraries(v.T(), map[string]string{"injector": "injected", "python": "injected"})
 
 		// Ensure the service has traces.
-		require.Eventually(v.T(), func() bool {
-			traces := FindTracesForService(v.T(), intake, "local-sdk-injection-app")
-			return traces != 0
-		}, 1*time.Minute, 10*time.Second, "did not find any traces at intake for DD_SERVICE %s", "local-sdk-injection-app")
+		RequireTracesForService(v.T(), intake, "local-sdk-injection-app")
 	})
 
 	v.Run("ExpectNoInjection", func() {
@@ -420,10 +414,7 @@ func (v *ssiSuite) TestNamespaceSelection() {
 		podValidator.RequireInjectedLibraries(v.T(), map[string]string{"injector": "injected", "python": "injected"})
 
 		// Ensure the service has traces.
-		require.Eventually(v.T(), func() bool {
-			traces := FindTracesForService(v.T(), intake, "namespace-selection-inject")
-			return traces != 0
-		}, 1*time.Minute, 10*time.Second, "did not find any traces at intake for DD_SERVICE %s", "namespace-selection-inject")
+		RequireTracesForService(v.T(), intake, "namespace-selection-inject")
 	})
 	v.Run("ExpectNoInjection", func() {
 		pods := GetPodsInNamespace(v.T(), v.Env().KubernetesCluster.Client(), "expect-no-injection")
@@ -490,10 +481,7 @@ func (v *ssiSuite) TestWorkloadSelection() {
 		podValidator.RequireInjectedLibraries(v.T(), map[string]string{"injector": "injected", "python": "injected"})
 
 		// Ensure the service has traces.
-		require.Eventually(v.T(), func() bool {
-			traces := FindTracesForService(v.T(), intake, "workload-selection-inject")
-			return traces != 0
-		}, 1*time.Minute, 10*time.Second, "did not find any traces at intake for DD_SERVICE %s", "workload-selection-inject")
+		RequireTracesForService(v.T(), intake, "workload-selection-inject")
 	})
 
 	v.Run("ExpectNoInjection", func() {
@@ -573,10 +561,7 @@ func (v *ssiSuite) TestRegistryAllowList() {
 		podValidator.RequireInjectionStatus(v.T(), testutils.InjectionStatusInjected)
 		podValidator.RequireInjectedLibraries(v.T(), map[string]string{"injector": "injected", "python": "injected"})
 
-		require.Eventually(v.T(), func() bool {
-			traces := FindTracesForService(v.T(), intake, "registry-allow-list-allowed")
-			return traces != 0
-		}, 1*time.Minute, 10*time.Second, "did not find any traces at intake for DD_SERVICE %s", "registry-allow-list-allowed")
+		RequireTracesForService(v.T(), intake, "registry-allow-list-allowed")
 	})
 
 	v.Run("InjectorRegistryBlockedByAllowList", func() {
@@ -700,9 +685,7 @@ func (v *ssiSuite) testDatadogInstrumentation() {
 	validator.RequireEnvs(v.T(), map[string]string{"DD_SERVICE": ddiAPMService, "DD_TRACE_ENABLED": "true"}, []string{ddiApp})
 	validator.RequireAppliedConfigName(v.T(), "datadoginstrumentation:"+ddiNamespace+"/"+ddiAPMName)
 	validator.RequireAnnotations(v.T(), map[string]string{testutils.InjectionSourceAnnotation: "datadog-instrumentation"})
-	require.Eventually(v.T(), func() bool {
-		return FindTracesForService(v.T(), fi, ddiAPMService) != 0
-	}, time.Minute, 10*time.Second, "did not find traces for DDI-configured service %s", ddiAPMService)
+	RequireTracesForService(v.T(), fi, ddiAPMService)
 }
 
 func (v *ssiSuite) TestRemoteConfig() {
@@ -764,7 +747,8 @@ func (v *ssiSuite) TestRemoteConfig() {
 
 	fi := v.Env().FakeIntake.Client()
 	// RestartUntil re-admits pods until the expected outcome appears so we do not race
-	// the cluster-agent RC client.
+	// the cluster-agent RC clients. Each replica applies updates independently, so wait
+	// for every workload's expected admission state even after another workload converges.
 
 	// Host-only RC cannot match K8s admission facts. A matching policy is published first so
 	// the annotated pod leaves the helm baseline; replacing that same RC document with the
@@ -789,8 +773,7 @@ func (v *ssiSuite) TestRemoteConfig() {
 		podValidator.RequireMissingAnnotations(v.T(), []string{testutils.AppliedConfigAnnotation})
 		podValidator.RequireAnnotations(v.T(), map[string]string{testutils.InjectionSourceAnnotation: "annotation"})
 
-		RestartPod(v.T(), k8s, rcOtherNamespace, rcUnannotatedPodApp)
-		unannotated := FindPodInNamespace(v.T(), k8s, rcOtherNamespace, rcUnannotatedPodApp)
+		unannotated := RestartUntil(v.T(), k8s, rcOtherNamespace, rcUnannotatedPodApp, noInjection(rcUnannotatedPodApp))
 		unannotatedValidator := testutils.NewPodValidator(unannotated, testutils.InjectionModeAuto)
 		unannotatedValidator.RequireNoInjection(v.T())
 		unannotatedValidator.RequireMissingAnnotations(v.T(), []string{testutils.AppliedConfigAnnotation})
@@ -816,8 +799,7 @@ func (v *ssiSuite) TestRemoteConfig() {
 		podValidator.RequireMissingAnnotations(v.T(), []string{testutils.AppliedConfigAnnotation})
 		podValidator.RequireAnnotations(v.T(), map[string]string{testutils.InjectionSourceAnnotation: "annotation"})
 
-		RestartPod(v.T(), k8s, rcOtherNamespace, rcUnannotatedPodApp)
-		unannotated := WaitForMutatedPodInNamespace(v.T(), k8s, rcOtherNamespace, rcUnannotatedPodApp)
+		unannotated := RestartUntil(v.T(), k8s, rcOtherNamespace, rcUnannotatedPodApp, hasInstallType(rcUnannotatedPodApp, "k8s_single_step"))
 		unannotatedValidator := testutils.NewPodValidator(unannotated, testutils.InjectionModeAuto)
 		unannotatedValidator.RequireInjection(v.T(), []string{rcUnannotatedPodApp})
 		unannotatedValidator.RequireInstallType(v.T(), "k8s_single_step", []string{rcUnannotatedPodApp})
@@ -849,8 +831,7 @@ func (v *ssiSuite) TestRemoteConfig() {
 		annotatedValidator.RequireMissingEnvs(v.T(), []string{"DD_TRACE_ENABLED"}, []string{rcAnnotatedPodApp})
 		annotatedValidator.RequireMissingAnnotations(v.T(), []string{testutils.AppliedConfigAnnotation})
 
-		RestartPod(v.T(), k8s, rcOtherNamespace, rcUnannotatedPodApp)
-		unannotated := FindPodInNamespace(v.T(), k8s, rcOtherNamespace, rcUnannotatedPodApp)
+		unannotated := RestartUntil(v.T(), k8s, rcOtherNamespace, rcUnannotatedPodApp, noInjection(rcUnannotatedPodApp))
 		unannotatedValidator := testutils.NewPodValidator(unannotated, testutils.InjectionModeAuto)
 		unannotatedValidator.RequireNoInjection(v.T())
 		unannotatedValidator.RequireMissingAnnotations(v.T(), []string{testutils.AppliedConfigAnnotation})
@@ -882,8 +863,7 @@ func (v *ssiSuite) TestRemoteConfig() {
 		unannotatedValidator.RequireInjectionStatus(v.T(), testutils.InjectionStatusBlocked)
 		unannotatedValidator.RequireAppliedConfigName(v.T(), rcLastWinsOtherDenyPolicyName)
 
-		RestartPod(v.T(), k8s, rcOtherNamespace, rcAnnotatedPodApp)
-		annotated := WaitForMutatedPodInNamespace(v.T(), k8s, rcOtherNamespace, rcAnnotatedPodApp)
+		annotated := RestartUntil(v.T(), k8s, rcOtherNamespace, rcAnnotatedPodApp, hasInstallType(rcAnnotatedPodApp, "k8s_lib_injection"))
 		annotatedValidator := testutils.NewPodValidator(annotated, testutils.InjectionModeAuto)
 		annotatedValidator.RequireInjection(v.T(), []string{rcAnnotatedPodApp})
 		annotatedValidator.RequireInstallType(v.T(), "k8s_lib_injection", []string{rcAnnotatedPodApp})

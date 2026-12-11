@@ -55,10 +55,10 @@ type registryState struct {
 	RegistryLength int64 `json:"RegistryLength"`
 }
 
-// TestRegistryDurability verifies that an acknowledged registry update survives an abrupt
+// TestWindowsRegistryDurability verifies that an acknowledged registry update survives an abrupt
 // machine stop. The Agent service is configured for manual startup so the test can inspect the
 // registry after boot, before the Agent has a chance to recover or rewrite it.
-func TestRegistryDurability(t *testing.T) {
+func TestWindowsRegistryDurability(t *testing.T) {
 	e2e.Run(t, &registryDurabilitySuite{}, e2e.WithProvisioner(
 		awshost.Provisioner(
 			awshost.WithRunOptions(
@@ -93,6 +93,10 @@ func (s *registryDurabilitySuite) TestRegistrySurvivesAbruptPowerLoss() {
 	s.prepareLogFile()
 	s.waitForRegistryOffset()
 	s.seedLargeRegistry()
+
+	// Provisioned files such as the integration config are not flushed, and a hard stop can zero them.
+	_, err = host.Execute(`Write-VolumeCache -DriveLetter C`)
+	require.NoError(t, err, "failed to flush the system volume before power cycling")
 
 	ctx := t.Context()
 	awsCfg, err := awsconfig.LoadDefaultConfig(ctx)

@@ -69,7 +69,6 @@
           ${DOCKER_NO_CACHE} \
           --build-arg AGENT_BASE_IMAGE_TAG=${AGENT_BASE_IMAGE_TAG} \
           --build-arg CI \
-          --build-arg GENERAL_ARTIFACTS_CACHE_BUCKET_URL=${GENERAL_ARTIFACTS_CACHE_BUCKET_URL} \
           --build-arg DD_GIT_REPOSITORY_URL=https://github.com/${CI_PROJECT_PATH} \
           --build-arg DD_GIT_COMMIT_SHA=${CI_COMMIT_SHA} \
           --build-arg BASE_IMAGE_REGISTRY \
@@ -96,7 +95,6 @@
         ${DOCKER_NO_CACHE} \
         --build-arg AGENT_BASE_IMAGE_TAG=${AGENT_BASE_IMAGE_TAG} \
         --build-arg CI \
-        --build-arg GENERAL_ARTIFACTS_CACHE_BUCKET_URL=${GENERAL_ARTIFACTS_CACHE_BUCKET_URL} \
         --build-arg BASE_IMAGE_REGISTRY \
         $BUILD_ARG \
         $TARGET_ARG \
@@ -174,6 +172,7 @@
   before_script:
     - !reference [.docker_build_artifact, before_script]
     - mv -vf Dockerfiles/nosys-seccomp/nosys.so ${ARTIFACTS_BUILD_CONTEXT}/
+    - bazel run //deps/s6_overlay:install_${ARCH} -- --destdir=${BUILD_CONTEXT}
     - |
       if [[ "$BUILD_ARG" == *WITH_JMX_FIPS=true* ]]; then
         bazel run //deps/maven:install_bouncycastle_fips_jars -- --destdir=${BUILD_CONTEXT}/bouncycastle-fips
@@ -456,6 +455,12 @@ docker_build_host_profiler_standalone_arm64:
       --strip-components 2 \
       --transform 's|\.example||' \
       etc/datadog-agent/otel-config.yaml.example
+    # Only the non-FIPS jobs need the secret-generic-connector build; the FIPS base
+    # image already ships it. The Dockerfile fails if neither provides it.
+    - |
+      if [[ -f $SECRET_GENERIC_CONNECTOR_BINARIES_DIR/secret-generic-connector.$ARCH ]]; then
+        cp -v $SECRET_GENERIC_CONNECTOR_BINARIES_DIR/secret-generic-connector.$ARCH $BUILD_CONTEXT/secret-generic-connector
+      fi
   rules:
     - !reference [.except_light_pipeline]
     - when: on_success
@@ -472,6 +477,7 @@ docker_build_ot_agent_standalone_amd64:
   needs:
     - job: docker_build_base_image_amd64
     - job: datadog-otel-agent-x64
+    - job: secret_generic_connector-build_amd64
 
 docker_build_ot_agent_standalone_arm64:
   extends:
@@ -479,6 +485,7 @@ docker_build_ot_agent_standalone_arm64:
   needs:
     - job: docker_build_base_image_arm64
     - job: datadog-otel-agent-arm64
+    - job: secret_generic_connector-build_arm64
 
 docker_build_ot_agent_standalone_fips_amd64:
   extends:
@@ -490,6 +497,7 @@ docker_build_ot_agent_standalone_fips_amd64:
     TAG_SUFFIX: -7-fips
     BASE_IMAGE_NAME: agent
     BASE_IMAGE_TAG_SUFFIX: -7-fips
+    BUILD_ARG: --target release-fips
 
 docker_build_ot_agent_standalone_fips_arm64:
   extends:
@@ -501,6 +509,7 @@ docker_build_ot_agent_standalone_fips_arm64:
     TAG_SUFFIX: -7-fips
     BASE_IMAGE_NAME: agent
     BASE_IMAGE_TAG_SUFFIX: -7-fips
+    BUILD_ARG: --target release-fips
 
 docker_build_agent7_full:
   extends: [.docker_build_amd64, .docker_build_agent7]

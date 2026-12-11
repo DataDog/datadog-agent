@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -167,12 +168,16 @@ type engine struct {
 	detectors       []detectorRegistration
 	correlators     []observerdef.Correlator
 	logCounts       *materializedLogCountBucketizer
+	errorCounts     *materializedLogCountBucketizer
 	logKeyGenerator *SliceKeyGenerator
 
 	// scorer is a typed pointer to the anomaly scorer (when present).
 	// It is also included in correlators for processing; this pointer is used
 	// only for ScoreState() introspection without a type assertion at read time.
 	scorer *anomalyScorer
+
+	// scopedScorer is the optional per-service scorer router (also in correlators).
+	scopedScorer *scopedAnomalyScorer
 
 	// scheduler decides when the engine should advance analysis.
 	scheduler schedulerPolicy
@@ -233,10 +238,11 @@ type engine struct {
 	emissionCounts map[emissionKey]uint64
 
 	// Optional callbacks for direct telemetry emission.
-	onStorageSeriesEvicted func(reason string, count int)
-	onStorageCapacityHit   func()
-	onAnomalyDedupEvicted  func(reason string, count int)
-	onAdvanceSkipped       func(reason string)
+	onStorageSeriesEvicted  func(reason string, count int)
+	onStorageCapacityHit    func()
+	onErrorCountCapacityHit func()
+	onAnomalyDedupEvicted   func(reason string, count int)
+	onAdvanceSkipped        func(reason string)
 
 	// Event subscription management.
 	sinks   []eventSink
@@ -273,6 +279,8 @@ type engine struct {
 	// metricFilter provides package-wide metric-type filtering for both external
 	// and log-derived metrics.
 	metricFilter *metricsFilterRules
+	// normalizeCounters is enabled only for the opt-in metric pipeline.
+	normalizeCounters bool
 }
 
 // emissionKey identifies a detector emission telemetry series.
@@ -292,6 +300,8 @@ type engineConfig struct {
 	// scorer is the optional unified anomaly scorer. When non-nil, it is also
 	// appended to correlators so it participates in the normal correlator loop.
 	scorer *anomalyScorer
+	// scopedScorer is the optional per-service scorer router appended to correlators.
+	scopedScorer *scopedAnomalyScorer
 	// scheduler is the scheduling policy. If nil, defaults to currentBehaviorPolicy.
 	scheduler schedulerPolicy
 
@@ -331,16 +341,22 @@ func newEngine(cfg engineConfig) (*engine, error) {
 	if cfg.scorer != nil {
 		correlators = append(correlators, cfg.scorer)
 	}
+	if cfg.scopedScorer != nil {
+		correlators = append(correlators, cfg.scopedScorer)
+	}
 
 	e := &engine{
-		storage:         cfg.storage,
-		extractors:      cfg.extractors,
-		detectors:       cfg.detectors,
-		correlators:     correlators,
-		logKeyGenerator: NewSliceKeyGenerator(),
-		scorer:          cfg.scorer,
-		scheduler:       sched,
-		metricFilter:    cfg.metricFilter,
+		storage:           cfg.storage,
+		extractors:        cfg.extractors,
+		errorCounts:       errorCountBucketizer(cfg.extractors),
+		detectors:         withLogFailureFilters(cfg.detectors),
+		correlators:       correlators,
+		logKeyGenerator:   NewSliceKeyGenerator(),
+		scorer:            cfg.scorer,
+		scopedScorer:      cfg.scopedScorer,
+		scheduler:         sched,
+		metricFilter:      cfg.metricFilter,
+		normalizeCounters: usesMetricPipeline(cfg.detectors),
 
 		anomalyDeduper:             deduper,
 		trackAnomalyHistory:        cfg.trackAnomalyHistory,
@@ -352,7 +368,7 @@ func newEngine(cfg engineConfig) (*engine, error) {
 		e.logCounts = newMaterializedLogCountBucketizer(cfg.logCountBuckets)
 	}
 	if cfg.baseline.Enabled {
-		e.baseline = newBaselineController(cfg.baseline, detectorNames(cfg.detectors))
+		e.baseline = newBaselineController(cfg.baseline, baselineDetectorNames(cfg.detectors))
 	}
 
 	// Cache log observers from detectors.
@@ -484,7 +500,7 @@ func (e *engine) IngestMetric(source string, m *metricObs) []advanceRequest {
 	if !e.isMetricTypeAllowed(m.metricType) {
 		return nil
 	}
-	addResult := e.storage.AddWithKeyAndHostComposite(source, m.name, m.host, m.value, m.timestamp, m.tags, m.storageKey, m.metricType)
+	addResult := e.storage.addWithKeyAndHost(source, m.name, m.host, m.value, m.timestamp, m.tags, m.storageKey, m.metricType, 0, e.normalizeCounters)
 	e.handleCapacityEvictions(addResult.CapacityEvictedRefs)
 	// Track points that arrive after their timestamp was already analyzed.
 	// These points are in storage but were invisible to detectors at analysis time.
@@ -504,8 +520,19 @@ func (e *engine) IngestMetric(source string, m *metricObs) []advanceRequest {
 // detectors should advance. Returns advance requests that the caller should execute.
 func (e *engine) IngestLog(source string, l *logObs) []advanceRequest {
 	sourceTag := e.sourceTagForIngest(source)
+	var group TagGroupByKey
+	var groupReady bool
 	for _, extractor := range e.extractors {
-		out := extractor.ProcessLog(l)
+		var out observerdef.LogMetricsExtractorOutput
+		if grouped, ok := extractor.(groupedLogExtractor); ok {
+			if !groupReady {
+				group = resolveLogGroupFn(l)
+				groupReady = true
+			}
+			out = grouped.processLogWithGroup(l, group)
+		} else {
+			out = extractor.ProcessLog(l)
+		}
 		e.removeEvictedMetricSeries(extractor.Name(), out.EvictedMetricNames)
 		for _, m := range out.Metrics {
 			if !e.isMetricTypeAllowed(m.MetricType) {
@@ -520,15 +547,29 @@ func (e *engine) IngestLog(source string, l *logObs) []advanceRequest {
 			if host == "" {
 				host = l.hostname
 			}
-			seriesKey := storageKeyForContextKey(extractor.Name(), e.contextKeyForLogComposite(m.Name, host, tags))
+			contextKey := e.contextKeyForLogComposite(m.Name, host, tags)
+			if l.service != "" && !hasExactServiceTag(tags, l.service) {
+				contextKey ^= fnv64aString(l.service)
+			}
+			seriesKey := storageKeyForContextKey(extractor.Name(), contextKey)
 			if e.baseline != nil && e.baseline.config.MuteNoisyMetrics && len(e.baseline.mutedHashes) > 0 {
 				if _, ok := e.baseline.mutedHashes[seriesKey]; ok {
 					continue
 				}
 			}
 			timestamp := l.timestampMs / 1000
-			if e.logCounts != nil && e.logCounts.handlesMetric(m) {
-				if !e.logCounts.observe(extractor.Name(), m, host, timestamp, tags, seriesKey) {
+			buckets := e.logCounts
+			if extractor.Name() == LogErrorCountExtractorName {
+				buckets = e.errorCounts
+				if buckets != nil && !buckets.hasErrorCountCapacity(seriesKey, timestamp) {
+					if e.onErrorCountCapacityHit != nil {
+						e.onErrorCountCapacityHit()
+					}
+					continue
+				}
+			}
+			if buckets != nil && buckets.handlesMetric(m) {
+				if !buckets.observe(extractor.Name(), m, host, timestamp, tags, seriesKey) {
 					e.latePoints.Add(1)
 					if e.latePointsBySource == nil {
 						e.latePointsBySource = make(map[string]int64)
@@ -556,6 +597,14 @@ func (e *engine) contextKeyForLogComposite(name, host string, tags tagset.Compos
 	return uint64(e.logKeyGenerator.GenerateComposite(name, host, tags))
 }
 
+func hasExactServiceTag(tags tagset.CompositeTags, service string) bool {
+	return tags.Find(func(tag string) bool {
+		return len(tag) == len("service:")+len(service) &&
+			strings.HasPrefix(tag, "service:") &&
+			tag[len("service:"):] == service
+	})
+}
+
 // removeEvictedMetricSeries removes all storage series for the given metric
 // names in namespace. Called when an extractor GC/LRU evicts a pattern cluster.
 func (e *engine) removeEvictedMetricSeries(namespace string, evictedNames []string) {
@@ -564,8 +613,11 @@ func (e *engine) removeEvictedMetricSeries(namespace string, evictedNames []stri
 		if name == "" {
 			continue
 		}
-		if e.logCounts != nil {
-			e.logCounts.removeMetricName(namespace, name)
+		for _, buckets := range []*materializedLogCountBucketizer{e.logCounts, e.errorCounts} {
+			if buckets == nil {
+				continue
+			}
+			buckets.removeMetricName(namespace, name)
 		}
 		freedAll = append(freedAll, e.storage.RemoveSeriesByMetricName(namespace, name)...)
 	}
@@ -582,8 +634,10 @@ func (e *engine) handleCapacityEvictions(freed []observerdef.SeriesRef) {
 	if len(freed) == 0 {
 		return
 	}
-	if e.logCounts != nil {
-		e.logCounts.removeSeriesByRefs(freed)
+	for _, buckets := range []*materializedLogCountBucketizer{e.logCounts, e.errorCounts} {
+		if buckets != nil {
+			buckets.removeSeriesByRefs(freed)
+		}
 	}
 	if e.onStorageCapacityHit != nil {
 		e.onStorageCapacityHit()
@@ -723,8 +777,10 @@ func (e *engine) advanceWithReason(upToSec int64, reason advanceReason) advanceR
 		// series globally before a slower detector can process them again.
 		e.completeDueBaselines(upToSec)
 	}
-	if e.logCounts != nil {
-		e.handleCapacityEvictions(e.logCounts.flush(e.storage, upToSec))
+	for _, buckets := range []*materializedLogCountBucketizer{e.logCounts, e.errorCounts} {
+		if buckets != nil {
+			e.handleCapacityEvictions(buckets.flush(e.storage, upToSec))
+		}
 	}
 	// Inactivity eviction happens after materialized log-count buckets have
 	// restored their real last-observation activity time, and before detectors
@@ -779,8 +835,11 @@ func (e *engine) evictInactiveSeries(upToSec int64, detectors []detectorRegistra
 	if len(freed) == 0 {
 		return
 	}
-	if e.logCounts != nil {
-		e.logCounts.removeSeriesByRefs(freed)
+	for _, buckets := range []*materializedLogCountBucketizer{e.logCounts, e.errorCounts} {
+		if buckets == nil {
+			continue
+		}
+		buckets.removeSeriesByRefs(freed)
 	}
 	if e.onStorageSeriesEvicted != nil {
 		e.onStorageSeriesEvicted("inactive", len(freed))
@@ -833,7 +892,8 @@ func (e *engine) runDetectorsAndCorrelatorsSnapshot(upTo int64, detectors []dete
 		}
 
 		var result observerdef.DetectionResult
-		if _, pipeline := detector.(*MetricPipeline); pipeline {
+		pipeline, isPipeline := detector.(*MetricPipeline)
+		if isPipeline {
 			result = detector.Detect(storageForDetect, upTo, registration.filter)
 		} else {
 			start := time.Now()
@@ -848,8 +908,16 @@ func (e *engine) runDetectorsAndCorrelatorsSnapshot(upTo int64, detectors []dete
 		if e.trackDetectorOutputHistory && len(result.Anomalies) > 0 {
 			e.recordDetectorOutputs(detector.Name(), result.Anomalies)
 		}
-		if e.baseline != nil && detector.Ready() {
-			e.baseline.ready(detector.Name(), upTo)
+		if e.baseline != nil {
+			if isPipeline {
+				for _, route := range pipeline.registrations {
+					if route.detector.Ready() {
+						e.baseline.ready(route.detector.Name(), upTo)
+					}
+				}
+			} else if detector.Ready() {
+				e.baseline.ready(detector.Name(), upTo)
+			}
 		}
 
 		// Emit detect digest (captures raw result BEFORE dedup).
@@ -879,11 +947,20 @@ func (e *engine) runDetectorsAndCorrelatorsSnapshot(upTo int64, detectors []dete
 				continue // invalid detector output: no storage series to identify it
 			}
 			e.enrichAnomaly(&anomaly)
+			if anomaly.Source.Namespace == LogErrorCountExtractorName {
+				if detector.Name() != LogFailureDetectorName && hasLogFailureDetector(e.detectors) {
+					continue
+				}
+			}
 			// Baseline gate must precede acceptAnomaly: scan detectors re-emit
 			// the same anomaly (same {source ref,aggregate,detector,ts}) on consecutive advances,
 			// so acceptAnomaly would return false (duplicate) before we could mark it.
-			if e.baseline != nil && e.baseline.isAnalyzingAt(detector.Name(), upTo) {
-				e.baseline.mark(detector.Name(), e.anomalyStorageKey(anomaly))
+			baselineName := detector.Name()
+			if isPipeline {
+				baselineName = anomaly.DetectorName
+			}
+			if e.baseline != nil && e.baseline.isAnalyzingAt(baselineName, upTo) {
+				e.baseline.mark(baselineName, e.anomalyStorageKey(anomaly))
 				continue
 			}
 			if e.baseline != nil && e.baseline.config.MuteNoisyMetrics && len(e.baseline.mutedHashes) > 0 {
@@ -956,7 +1033,7 @@ func (e *engine) runDetectorsAndCorrelatorsSnapshot(upTo int64, detectors []dete
 func (e *engine) advancePipelineKinds(detectors []detectorRegistration, dataTime int64) {
 	for _, registration := range detectors {
 		if pipeline, ok := registration.detector.(*MetricPipeline); ok {
-			pipeline.advanceKinds(e.storage, dataTime)
+			pipeline.advanceKinds(e.storage, dataTime, registration.filter.ExcludeNamespaces...)
 		}
 	}
 }
@@ -1165,8 +1242,12 @@ func (e *engine) completeDueBaselines(dataSec int64) {
 
 func (e *engine) completeBaseline(detectorName string, upToSec int64) {
 	newHashes, snapshotChanged, windowAnomalyCount, allComplete := e.baseline.complete(detectorName)
-	if e.logCounts != nil && e.baseline.config.MuteNoisyMetrics && len(newHashes) > 0 {
-		e.logCounts.removeSeriesByHashes(newHashes)
+	if e.baseline.config.MuteNoisyMetrics && len(newHashes) > 0 {
+		for _, buckets := range []*materializedLogCountBucketizer{e.logCounts, e.errorCounts} {
+			if buckets != nil {
+				buckets.removeSeriesByHashes(newHashes)
+			}
+		}
 	}
 
 	needRefs := e.baseline.config.MuteNoisyMetrics || e.baseline.config.Verbose
@@ -1229,6 +1310,15 @@ func (e *engine) Storage() *timeSeriesStorage {
 	return e.storage
 }
 
+func usesMetricPipeline(detectors []detectorRegistration) bool {
+	for _, registration := range detectors {
+		if _, ok := registration.detector.(*MetricPipeline); ok {
+			return true
+		}
+	}
+	return false
+}
+
 // SetDetectors replaces the engine's detectors. Used when testbench components
 // are toggled. Also refreshes the cached log observers list.
 func (e *engine) SetDetectors(detectors []detectorRegistration) {
@@ -1238,7 +1328,8 @@ func (e *engine) SetDetectors(detectors []detectorRegistration) {
 	for i := range detectors {
 		detectors[i].timing = &detectorTiming{}
 	}
-	e.detectors = detectors
+	e.detectors = withLogFailureFilters(detectors)
+	e.normalizeCounters = usesMetricPipeline(detectors)
 	e.emissionCounts = make(map[emissionKey]uint64)
 	e.logObservers = nil
 	for _, registration := range e.detectors {
@@ -1268,6 +1359,7 @@ func (e *engine) SetExtractors(extractors []observerdef.LogMetricsExtractor) err
 		return err
 	}
 	e.extractors = extractors
+	e.errorCounts = errorCountBucketizer(extractors)
 	return nil
 }
 
@@ -1303,13 +1395,15 @@ func (e *engine) Reset() {
 			resetter.Reset()
 		}
 	}
-	if e.logCounts != nil {
-		e.logCounts.reset()
+	for _, buckets := range []*materializedLogCountBucketizer{e.logCounts, e.errorCounts} {
+		if buckets != nil {
+			buckets.reset()
+		}
 	}
 	e.resetPipelineKinds()
 
 	if e.baseline != nil {
-		e.baseline = newBaselineController(e.baseline.config, detectorNames(e.detectors))
+		e.baseline = newBaselineController(e.baseline.config, baselineDetectorNames(e.detectors))
 	}
 }
 
@@ -1399,7 +1493,7 @@ func (e *engine) resetAnalysisState() error {
 	// log ingestion and is needed by enrichAnomaly during replay.
 
 	if e.baseline != nil {
-		e.baseline = newBaselineController(e.baseline.config, detectorNames(e.detectors))
+		e.baseline = newBaselineController(e.baseline.config, baselineDetectorNames(e.detectors))
 	}
 	e.resetPipelineKinds()
 
@@ -1435,6 +1529,7 @@ func (e *engine) ResetForReplay(detectors []detectorRegistration, correlators []
 	e.SetCorrelators(allCorrelators)
 	e.mu.Lock()
 	e.scorer = scorer
+	e.scopedScorer = nil
 	e.mu.Unlock()
 	if err := e.SetExtractors(extractors); err != nil {
 		return err
@@ -1455,7 +1550,7 @@ func (e *engine) ResetForReplay(detectors []detectorRegistration, correlators []
 		return err
 	}
 	if baselineCfg.Enabled {
-		e.baseline = newBaselineController(baselineCfg, detectorNames(detectors))
+		e.baseline = newBaselineController(baselineCfg, baselineDetectorNames(detectors))
 	} else {
 		e.baseline = nil
 	}
@@ -1674,4 +1769,21 @@ func (e *engine) publishMetricKindTelemetry(t *observerTelemetry) {
 			registration.timing.publish(t, registration.detector.Name(), observerdef.UNSET.String())
 		}
 	}
+}
+
+// publishScopedScorerTelemetry pulls low-cardinality scoped scorer metrics on the dispatch loop.
+func (e *engine) publishScopedScorerTelemetry(t *observerTelemetry) {
+	if t == nil {
+		return
+	}
+	e.mu.RLock()
+	scopedScorer := e.scopedScorer
+	e.mu.RUnlock()
+	if scopedScorer == nil {
+		return
+	}
+	t.setScopedScorerActiveScopes(scopedScorer.ActiveScopeCount())
+	scoped, unscoped := scopedScorer.drainAnomalyCounts()
+	t.recordScopedScorerAnomalies("scoped", scoped)
+	t.recordScopedScorerAnomalies("unscoped", unscoped)
 }

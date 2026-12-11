@@ -9,6 +9,8 @@ package agentimpl
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"testing"
 
 	healthplatformpayload "github.com/DataDog/agent-payload/v5/healthplatform"
@@ -103,6 +105,25 @@ func TestReportHealthIssue_EmptyIssueName(t *testing.T) {
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
 }
 
+// TestReportHealthIssue_QueueFull verifies that a report the store drops on a full queue is returned to the remote
+// reporter as ResourceExhausted, so it can tell backpressure from an invalid issue and retry, while other store
+// errors stay Internal.
+func TestReportHealthIssue_QueueFull(t *testing.T) {
+	issue := &healthplatformpayload.Issue{Id: "test-issue", IssueName: "test-issue"}
+
+	for _, queueFull := range []error{healthplatformstore.ErrQueueFull, fmt.Errorf("dropped: %w", healthplatformstore.ErrQueueFull)} {
+		srv := serverWithStore(healthplatformmock.New(t, healthplatformmock.WithReportIssueError("test-issue", queueFull)))
+		_, err := srv.ReportHealthIssue(context.Background(), &pb.ReportHealthIssueRequest{Issue: issue})
+		require.Error(t, err)
+		assert.Equal(t, codes.ResourceExhausted, status.Code(err), "for %v", queueFull)
+	}
+
+	srv := serverWithStore(healthplatformmock.New(t, healthplatformmock.WithReportIssueError("test-issue", errors.New("store failure"))))
+	_, err := srv.ReportHealthIssue(context.Background(), &pb.ReportHealthIssueRequest{Issue: issue})
+	require.Error(t, err)
+	assert.Equal(t, codes.Internal, status.Code(err))
+}
+
 // TestReportHealthIssue_ValidSession verifies that a registered remote agent with a
 // valid session ID can report issues successfully.
 func TestReportHealthIssue_ValidSession(t *testing.T) {
@@ -171,6 +192,20 @@ func TestResolveHealthIssue_ClearsIssue(t *testing.T) {
 	_, err := srv.ResolveHealthIssue(context.Background(), &pb.ResolveHealthIssueRequest{IssueId: "to-resolve"})
 	require.NoError(t, err)
 	assert.Nil(t, storeMock.GetIssue("to-resolve"))
+}
+
+// TestResolveHealthIssue_QueueFull verifies that a resolution the store drops on a full queue is returned to the
+// remote reporter as ResourceExhausted rather than reported as a success.
+func TestResolveHealthIssue_QueueFull(t *testing.T) {
+	storeMock := healthplatformmock.New(t)
+	srv := serverWithStore(storeMock)
+	require.NoError(t, storeMock.ReportIssue(&healthplatformpayload.Issue{Id: "to-resolve", IssueName: "to-resolve"}))
+	storeMock.SetResolveIssueError(healthplatformstore.ErrQueueFull)
+
+	_, err := srv.ResolveHealthIssue(context.Background(), &pb.ResolveHealthIssueRequest{IssueId: "to-resolve"})
+	require.Error(t, err)
+	assert.Equal(t, codes.ResourceExhausted, status.Code(err))
+	assert.NotNil(t, storeMock.GetIssue("to-resolve"))
 }
 
 func TestResolveHealthIssue_EmptyIssueID(t *testing.T) {

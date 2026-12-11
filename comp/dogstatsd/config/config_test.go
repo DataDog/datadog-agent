@@ -64,9 +64,13 @@ func TestTruthTable(t *testing.T) {
 			if tc.useDogstatsd != nil {
 				cfg.SetInTest("use_dogstatsd", *tc.useDogstatsd)
 			}
+			// Pin data_plane.enabled off unless a row sets it, so the rows that
+			// leave it unset are deterministic.
+			dpEnabled := false
 			if tc.dpEnabled != nil {
-				cfg.SetInTest("data_plane.enabled", *tc.dpEnabled)
+				dpEnabled = *tc.dpEnabled
 			}
+			cfg.SetInTest("data_plane.enabled", dpEnabled)
 			if tc.dpDogstatsd != nil {
 				cfg.SetInTest("data_plane.dogstatsd.enabled", *tc.dpDogstatsd)
 			}

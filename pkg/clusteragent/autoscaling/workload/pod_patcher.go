@@ -105,7 +105,8 @@ func (pa podPatcher) ApplyRecommendations(pod *corev1.Pod) (bool, error) {
 	}
 
 	// Use the active scaling values hash (mirrored to the DPA status) so the annotation stays
-	// identical across replicas; not the recomputed constrained hash.
+	// identical across replicas; not the recomputed constrained hash. It does not depend on the
+	// admitted pod, so every pod of the workload gets the ID the controller expects.
 	effectiveRecommendationID := autoscaler.ScalingValues().Vertical.ResourcesHash
 	patched = patchAnnotation(pod, model.RecommendationIDAnnotation, effectiveRecommendationID) || patched
 
@@ -215,8 +216,8 @@ func (pa podPatcher) observedPodCallback(ctx context.Context, pod *workloadmeta.
 	log.Debugf("Event sent and POD %s/%s patched with event annotation", pod.Namespace, pod.Name)
 }
 
-// K8s guarantees that the name for an init container or normal container are unique among all containers.
-// It means that dispatching recommendations just by container names is sufficient
+// K8s guarantees that container names are unique across regular and init containers.
+// Dispatching recommendations by container name is sufficient.
 func patchPod(reco datadoghqcommon.DatadogPodAutoscalerContainerResources, pod *corev1.Pod) (patched bool) {
 	for i := range pod.Spec.Containers {
 		cont := &pod.Spec.Containers[i]
@@ -225,13 +226,10 @@ func patchPod(reco datadoghqcommon.DatadogPodAutoscalerContainerResources, pod *
 		}
 	}
 
-	// recommendation can be also applied to sidecar containers
-	// kubernetes implements sidecar containers as a special case of init containers (see https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/)
+	// Patch both sidecar and non-sidecar init containers on new pods.
 	for i := range pod.Spec.InitContainers {
 		cont := &pod.Spec.InitContainers[i]
-		// sidecar container by definition is an init container with `restartPolicy: Always`
-		isInitSidecarContainer := cont.RestartPolicy != nil && *cont.RestartPolicy == corev1.ContainerRestartPolicyAlways
-		if cont.Name == reco.Name && isInitSidecarContainer {
+		if cont.Name == reco.Name {
 			return patchContainerResources(reco, cont)
 		}
 	}
@@ -266,7 +264,7 @@ func patchContainerResources(reco datadoghqcommon.DatadogPodAutoscalerContainerR
 		cont.Resources.Requests = corev1.ResourceList{}
 	}
 	for resourceName, limit := range reco.Limits {
-		if limit.Cmp(removeLimitSentinel) == 0 {
+		if isRemoveLimit(limit) {
 			// Sentinel: applyVerticalConstraints signalled that this limit must be actively
 			// removed from the pod (e.g. CPURequestsRemoveLimitsMemoryRequestsAndLimits).
 			if _, exists := cont.Resources.Limits[resourceName]; exists {

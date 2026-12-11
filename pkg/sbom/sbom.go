@@ -131,17 +131,25 @@ const OSFallbackTimeout = 2 * time.Minute
 
 // OSFallbackProperty names the CycloneDX metadata property, set to "true", of
 // an SBOM that lists the OS packages alone because its scan with application
-// analyzers ran out of time. It tells readers of the SBOM outside the Agent
-// that the SBOM is partial: application packages missing from it may still be
-// installed.
+// analyzers failed or ran out of time. It tells readers of the SBOM outside
+// the Agent that the SBOM is partial: application packages missing from it may
+// still be installed.
 const OSFallbackProperty = "datadog:scan:OSFallback"
 
 // IsOSFallback reports whether report lists the OS packages alone because its
-// scan with application analyzers ran out of time, which a report tells with
-// an OSFallback method.
+// scan with application analyzers failed or ran out of time, which a report
+// tells with an OSFallback method.
 func IsOSFallback(report Report) bool {
 	r, ok := report.(interface{ OSFallback() bool })
 	return ok && r.OSFallback()
+}
+
+// IsOSFallbackAfterTimeout reports whether report lists the OS packages alone
+// because its scan with application analyzers ran out of time, which a report
+// tells with an OSFallbackAfterTimeout method.
+func IsOSFallbackAfterTimeout(report Report) bool {
+	r, ok := report.(interface{ OSFallbackAfterTimeout() bool })
+	return ok && r.OSFallbackAfterTimeout()
 }
 
 // ScanOptionsFromConfigForContainers loads the scanning options from the configuration
@@ -152,7 +160,6 @@ func ScanOptionsFromConfigForContainers(cfg config.Component) ScanOptions {
 		Timeout:          time.Duration(cfg.GetInt("sbom.container_image.scan_timeout")) * time.Second,
 		WaitAfter:        time.Duration(cfg.GetInt("sbom.container_image.scan_interval")) * time.Second,
 		Analyzers:        cfg.GetStringSlice("sbom.container_image.analyzers"),
-		UseMount:         cfg.GetBool("sbom.container_image.use_mount"),
 		OverlayFsScan:    cfg.GetBool("sbom.container_image.overlayfs_direct_scan"),
 	}
 }

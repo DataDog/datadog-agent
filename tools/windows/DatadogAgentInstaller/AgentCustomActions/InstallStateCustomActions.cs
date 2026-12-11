@@ -40,7 +40,12 @@ namespace Datadog.AgentCustomActions
                     _registryServices.OpenRegistryKey(Registries.LocalMachine, Constants.DatadogAgentRegistryKey);
                 if (subkey != null)
                 {
-                    LoadAgentUserProperty(subkey);
+                    var storedAgentUserName = LoadAgentUserProperty(subkey);
+                    if (!string.IsNullOrEmpty(storedAgentUserName))
+                    {
+                        // Lets ProcessDdAgentUserCredentials tell a stored name from one the operator provided.
+                        _session[ProcessUserCustomActions.AgentUserNameFromRegistryProperty] = storedAgentUserName;
+                    }
                     RegistryValueProperty(_session, "PROJECTLOCATION", subkey, "InstallPath");
                     RegistryValueProperty(_session, "APPLICATIONDATADIRECTORY", subkey, "ConfigRoot");
                     RegistryValueProperty(_session, ConfigureUserCustomActions.KeepRightsPropertyName, subkey, KeepRightsRegistryValueName);

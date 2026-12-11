@@ -1,0 +1,17 @@
+---
+upgrade:
+  - |
+    The setting ``cluster_agent.kueue.workloads_per_node`` is removed. With
+    ``cluster_agent.kueue.enabled``, the Cluster Agent now sends each node Agent
+    only the Kueue Workloads of the pods that run on it, including the node that
+    runs the ``kueue`` check. Before, nodes that ran the check received every
+    Workload. The ``kueue`` check can no longer tag the events of Workloads that
+    have no pod on its node, and loses the Workload-based tags from the node
+    tagger (labels and annotations as tags, flavor tags). To keep them, send the
+    events from the Cluster Agent with ``cluster_agent.kueue.events.enabled`` and
+    set ``collect_workload_events: false`` on the ``kueue`` check (Cluster Agent
+    7.87.0 or newer). The Cluster Agent now collects pods whenever
+    ``cluster_agent.kueue.enabled`` is on, also with cluster checks disabled, to
+    route each Workload to the nodes of its pods. Its service account needs
+    ``list`` and ``watch`` on pods. The Helm chart and the Operator already grant
+    it, but a custom ClusterRole may not.

@@ -11,6 +11,7 @@ import (
 	"context"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -25,6 +26,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/config/env"
 	"github.com/DataDog/datadog-agent/pkg/errors"
 	"github.com/DataDog/datadog-agent/pkg/languagedetection/languagemodels"
+	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
 )
 
 const (
@@ -1509,10 +1511,22 @@ func TestListECSTasks(t *testing.T) {
 }
 
 func TestResetProcesses(t *testing.T) {
+	process := func(id string, nsPid int32) *wmdef.Process {
+		return &wmdef.Process{
+			EntityID: wmdef.EntityID{
+				Kind: wmdef.KindProcess,
+				ID:   id,
+			},
+			NsPid: nsPid,
+		}
+	}
+
 	tests := []struct {
 		name         string
 		preEvents    []wmdef.CollectorEvent
 		newProcesses []*wmdef.Process
+		// events received by a subscriber after its initial snapshot
+		expectedEvents []wmdef.Event
 	}{
 		{
 			name:      "initially empty",
@@ -1524,6 +1538,9 @@ func TestResetProcesses(t *testing.T) {
 						ID:   "123",
 					},
 				},
+			},
+			expectedEvents: []wmdef.Event{
+				{Type: wmdef.EventTypeSet, Entity: process("123", 0), IsComplete: true},
 			},
 		},
 		{
@@ -1547,6 +1564,10 @@ func TestResetProcesses(t *testing.T) {
 						ID:   "345",
 					},
 				},
+			},
+			expectedEvents: []wmdef.Event{
+				{Type: wmdef.EventTypeUnset, Entity: process("123", 0), IsComplete: true},
+				{Type: wmdef.EventTypeSet, Entity: process("345", 0), IsComplete: true},
 			},
 		},
 		{
@@ -1578,6 +1599,24 @@ func TestResetProcesses(t *testing.T) {
 					},
 				},
 			},
+			expectedEvents: []wmdef.Event{
+				{Type: wmdef.EventTypeSet, Entity: process("123", 345), IsComplete: true},
+				{Type: wmdef.EventTypeSet, Entity: process("12", 0), IsComplete: true},
+			},
+		},
+		{
+			// A resync decodes new entities, so unchanged processes are equal
+			// but not the same pointers as the stored ones.
+			name: "old process unchanged",
+			preEvents: []wmdef.CollectorEvent{
+				{
+					Type:   wmdef.EventTypeSet,
+					Source: wmdef.SourceRemoteProcessCollector,
+					Entity: process("123", 345),
+				},
+			},
+			newProcesses:   []*wmdef.Process{process("123", 345)},
+			expectedEvents: nil,
 		},
 	}
 	for _, test := range tests {
@@ -1586,15 +1625,14 @@ func TestResetProcesses(t *testing.T) {
 			s.handleEvents(test.preEvents)
 
 			ch := s.Subscribe(dummySubscriber, wmdef.NormalPriority, nil)
+			(<-ch).Acknowledge() // Skip the initial snapshot
 			doneCh := make(chan struct{})
 
+			var actualEvents []wmdef.Event
 			go func() {
 				for bundle := range ch {
 					bundle.Acknowledge()
-
-					// nil the bundle's Ch so we can deep-equal just the events
-					// later
-					bundle.Ch = nil
+					actualEvents = append(actualEvents, bundle.Events...)
 				}
 
 				close(doneCh)
@@ -1614,8 +1652,41 @@ func TestResetProcesses(t *testing.T) {
 
 			<-doneCh
 
+			assert.Equal(t, test.expectedEvents, actualEvents)
 			processes := s.ListProcesses()
 			assert.ElementsMatch(t, processes, test.newProcesses)
+		})
+	}
+}
+
+func TestResetWithFullEventQueue(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		reset func(*workloadmeta, []wmdef.Entity, wmdef.Source)
+	}{
+		{name: "Reset", reset: (*workloadmeta).Reset},
+		{name: "ResetProcesses", reset: (*workloadmeta).ResetProcesses},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newWorkloadmetaObject(t)
+			synctest.Test(t, func(t *testing.T) {
+				s.eventCh = make(chan []wmdef.CollectorEvent, 1)
+				s.handleEvents([]wmdef.CollectorEvent{{Type: wmdef.EventTypeSet, Source: fooSource, Entity: &wmdef.Process{EntityID: wmdef.EntityID{Kind: wmdef.KindProcess, ID: "123"}}}})
+				s.eventCh <- nil // Fill the queue so the reset blocks in Notify
+
+				go tc.reset(s, nil, fooSource)
+				synctest.Wait()
+
+				// handleEvents needs the write lock to drain the queue.
+				if !s.storeMut.TryLock() {
+					<-s.eventCh // Free the blocked reset before failing the test
+					t.Fatal("reset holds the store lock while waiting for the event queue to drain")
+				}
+				s.storeMut.Unlock()
+				s.handleEvents(<-s.eventCh)
+				s.handleEvents(<-s.eventCh)
+				assert.Empty(t, s.ListProcesses())
+			})
 		})
 	}
 }
@@ -2336,4 +2407,155 @@ func TestStartSignalsInitializedWhenNoCollectorApplicable(t *testing.T) {
 	w.pull(ctx)
 	w.updateCollectorStatus(wmdef.CollectorsInitialized)
 	require.True(t, w.IsInitialized())
+}
+
+func TestGetKubernetesKueueWorkloadForPod(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		namespace   string
+		podUID      string
+		managed     string
+		annotations map[string]string
+		labels      map[string]string
+		duplicate   bool
+		want        string
+	}{
+		{name: "pod UID", managed: "true", namespace: "team-a", podUID: "pod-uid", want: "by-uid"},
+		{name: "unmanaged pod", namespace: "team-a", podUID: "pod-uid"},
+		{name: "managed label false", namespace: "team-a", podUID: "pod-uid", managed: "false"},
+		{name: "admission annotation", namespace: "team-a", podUID: "pod-uid", annotations: map[string]string{kubernetes.KueueWorkloadAnnotationKey: "by-name"}, want: "by-name"},
+		{name: "group label", namespace: "team-a", labels: map[string]string{kubernetes.KueuePodGroupNameLabelKey: "by-name"}, want: "by-name"},
+		{name: "group annotation", namespace: "team-a", annotations: map[string]string{kubernetes.KueuePodGroupNameLabelKey: "by-name"}, want: "by-name"},
+		{name: "prebuilt label", namespace: "team-a", labels: map[string]string{kubernetes.KueuePrebuiltWorkloadNameKey: "by-name"}, want: "by-name"},
+		{name: "prebuilt annotation", namespace: "team-a", annotations: map[string]string{kubernetes.KueuePrebuiltWorkloadNameKey: "by-name"}, want: "by-name"},
+		{name: "group annotation precedes label", namespace: "team-a", annotations: map[string]string{kubernetes.KueuePodGroupNameLabelKey: "by-name"}, labels: map[string]string{kubernetes.KueuePodGroupNameLabelKey: "missing"}, want: "by-name"},
+		{name: "prebuilt annotation precedes label", namespace: "team-a", annotations: map[string]string{kubernetes.KueuePrebuiltWorkloadNameKey: "by-name"}, labels: map[string]string{kubernetes.KueuePrebuiltWorkloadNameKey: "missing"}, want: "by-name"},
+		{name: "admission annotation precedes group", namespace: "team-a", annotations: map[string]string{kubernetes.KueueWorkloadAnnotationKey: "by-name"}, labels: map[string]string{kubernetes.KueuePodGroupNameLabelKey: "missing"}, want: "by-name"},
+		{name: "explicit reference overrides ambiguous UID", managed: "true", namespace: "team-a", podUID: "pod-uid", duplicate: true, annotations: map[string]string{kubernetes.KueueWorkloadAnnotationKey: "by-name"}, want: "by-name"},
+		{name: "explicit reference is namespaced", namespace: "team-b", annotations: map[string]string{kubernetes.KueueWorkloadAnnotationKey: "by-name"}},
+		{name: "explicit reference missing", managed: "true", namespace: "team-a", podUID: "pod-uid", annotations: map[string]string{kubernetes.KueueWorkloadAnnotationKey: "missing"}},
+		{name: "other namespace", managed: "true", namespace: "team-b", podUID: "pod-uid"},
+		{name: "recreated pod", managed: "true", namespace: "team-a", podUID: "replacement-uid"},
+		{name: "no UID", managed: "true", namespace: "team-a"},
+		{name: "ambiguous UID", managed: "true", namespace: "team-a", podUID: "pod-uid", duplicate: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newWorkloadmetaObject(t)
+			for _, name := range []string{"by-name", "by-uid", "duplicate"} {
+				if name == "duplicate" && !tt.duplicate {
+					continue
+				}
+				wl := &wmdef.KubernetesKueueWorkload{
+					EntityID:   wmdef.EntityID{Kind: wmdef.KindKubernetesKueueWorkload, ID: wmdef.GenerateKueueWorkloadEntityID("team-a", name)},
+					EntityMeta: wmdef.EntityMeta{Name: name, Namespace: "team-a", UID: "uid-" + name},
+				}
+				if name != "by-name" {
+					wl.Labels = map[string]string{kubernetes.KueueJobUIDLabelKey: "pod-uid"}
+				}
+				s.handleEvents([]wmdef.CollectorEvent{{Type: wmdef.EventTypeSet, Source: fooSource, Entity: wl}})
+			}
+			if tt.managed != "" {
+				if tt.labels == nil {
+					tt.labels = make(map[string]string)
+				}
+				tt.labels[kubernetes.KueueManagedLabelKey] = tt.managed
+			}
+			pod := &wmdef.KubernetesPod{
+				EntityID:   wmdef.EntityID{Kind: wmdef.KindKubernetesPod, ID: tt.podUID},
+				EntityMeta: wmdef.EntityMeta{Namespace: tt.namespace, Labels: tt.labels, Annotations: tt.annotations},
+			}
+			wl, err := s.GetKubernetesKueueWorkloadForPod(pod)
+			if tt.want == "" {
+				require.Error(t, err)
+				assert.Nil(t, wl)
+				if tt.duplicate {
+					assert.False(t, errors.IsNotFound(err), "ambiguous associations must be distinguishable from missing Workloads")
+					assert.ErrorContains(t, err, "multiple Kueue Workloads")
+				} else {
+					assert.True(t, errors.IsNotFound(err))
+				}
+			} else {
+				require.NoError(t, err)
+				require.NotNil(t, wl)
+				assert.Equal(t, tt.want, wl.Name)
+			}
+		})
+	}
+}
+
+func TestKueuePodWorkloadSourceLifecycle(t *testing.T) {
+	s := newWorkloadmetaObject(t)
+	wl := &wmdef.KubernetesKueueWorkload{
+		EntityID: wmdef.EntityID{Kind: wmdef.KindKubernetesKueueWorkload, ID: "team-a/workload"},
+		EntityMeta: wmdef.EntityMeta{Name: "workload", Namespace: "team-a", Labels: map[string]string{
+			kubernetes.KueueJobUIDLabelKey: "pod-uid",
+		}},
+	}
+	pod := &wmdef.KubernetesPod{EntityID: wmdef.EntityID{ID: "pod-uid"}, EntityMeta: wmdef.EntityMeta{Namespace: "team-a", Labels: map[string]string{kubernetes.KueueManagedLabelKey: "true"}}}
+	for _, source := range []wmdef.Source{fooSource, barSource} {
+		s.handleEvents([]wmdef.CollectorEvent{{Type: wmdef.EventTypeSet, Source: source, Entity: wl}})
+	}
+	// ID-only unsets must use the stored metadata, and keep the association
+	// while another source still reports the Workload.
+	idOnly := &wmdef.KubernetesKueueWorkload{EntityID: wl.EntityID}
+	s.handleEvents([]wmdef.CollectorEvent{{Type: wmdef.EventTypeUnset, Source: fooSource, Entity: idOnly}})
+	got, err := s.GetKubernetesKueueWorkloadForPod(pod)
+	require.NoError(t, err)
+	assert.Equal(t, wl.Name, got.Name)
+	s.handleEvents([]wmdef.CollectorEvent{{Type: wmdef.EventTypeUnset, Source: barSource, Entity: idOnly}})
+	_, err = s.GetKubernetesKueueWorkloadForPod(pod)
+	require.Error(t, err)
+}
+
+// The UID index must reflect the merged entity after source changes, rather
+// than whichever collector event happened to arrive last.
+func TestKueueWorkloadIndexMergedLifecycle(t *testing.T) {
+	s := newWorkloadmetaObject(t)
+	workload := func(name, uid string) *wmdef.KubernetesKueueWorkload {
+		return &wmdef.KubernetesKueueWorkload{
+			EntityID:   wmdef.EntityID{Kind: wmdef.KindKubernetesKueueWorkload, ID: "team-a/" + name},
+			EntityMeta: wmdef.EntityMeta{Name: name, Namespace: "team-a", Labels: map[string]string{kubernetes.KueueJobUIDLabelKey: uid}},
+		}
+	}
+	check := func(uid, want string) {
+		t.Helper()
+		pod := &wmdef.KubernetesPod{EntityID: wmdef.EntityID{ID: uid}, EntityMeta: wmdef.EntityMeta{Namespace: "team-a", Labels: map[string]string{kubernetes.KueueManagedLabelKey: "true"}}}
+		got, err := s.GetKubernetesKueueWorkloadForPod(pod)
+		if want == "" {
+			require.Error(t, err)
+			require.Nil(t, got)
+			return
+		}
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assert.Equal(t, want, got.Name)
+	}
+	set := func(source wmdef.Source, name, uid string) {
+		s.handleEvents([]wmdef.CollectorEvent{{Type: wmdef.EventTypeSet, Source: source, Entity: workload(name, uid)}})
+	}
+	unset := func(source wmdef.Source, name string) {
+		s.handleEvents([]wmdef.CollectorEvent{{Type: wmdef.EventTypeUnset, Source: source, Entity: &wmdef.KubernetesKueueWorkload{EntityID: workload(name, "").EntityID}}})
+	}
+	set(fooSource, "first", "foo-uid")
+	check("foo-uid", "first")
+	// bar has alphabetical priority over foo, even when foo reports again.
+	set(barSource, "first", "bar-uid")
+	set(fooSource, "first", "updated-foo-uid")
+	check("foo-uid", "")
+	check("updated-foo-uid", "")
+	check("bar-uid", "first")
+	unset(barSource, "first")
+	check("bar-uid", "")
+	check("updated-foo-uid", "first")
+	// Ambiguity clears when a claim moves to another UID.
+	set(fooSource, "second", "updated-foo-uid")
+	check("updated-foo-uid", "")
+	set(fooSource, "second", "second-uid")
+	check("updated-foo-uid", "first")
+	check("second-uid", "second")
+	// Removing a label must remove the claim, even if the entity remains.
+	set(fooSource, "second", "")
+	check("second-uid", "")
+	unset(fooSource, "first")
+	require.Empty(t, s.kueueWorkloadsByJob)
 }

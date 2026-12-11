@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    CWS: decoding a gzip-compressed activity dump (``.gz``) no longer writes
+    the decompressed copy next to the input file; the file is now
+    decompressed in memory.

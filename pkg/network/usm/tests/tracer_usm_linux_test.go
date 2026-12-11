@@ -1049,10 +1049,9 @@ func testMySQLProtocolClassificationInner(t *testing.T, tr *tracer.Tracer, clien
 				require.NoError(t, err)
 				ctx.extras["conn"] = c
 			},
-			// We classify on MySQL's Server Greeting messages,
-			// which are sent in plaintext, before a TLS handshake
-			// could occur.
-			validation: validateProtocolConnection(&protocols.Stack{Application: protocols.MySQL}),
+			// We classify on MySQL's Server Greeting messages, which are sent in plaintext, and keep looking for the
+			// TLS handshake that can follow them.
+			validation: validateProtocolConnection(expectedStack),
 			teardown:   mysqlTeardown,
 		},
 		{

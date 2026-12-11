@@ -11,7 +11,7 @@ import "time"
 // ScanRequest defines the scan request interface
 type ScanRequest interface {
 	Collector() string
-	Type(ScanOptions) string
+	Type() string
 	ID() string
 }
 
@@ -23,8 +23,10 @@ type ScanOptions struct {
 	Timeout          time.Duration
 	WaitAfter        time.Duration
 	Fast             bool
-	UseMount         bool
 	OverlayFsScan    bool
+	// AfterTimeout reads the OS packages alone, in place of an application
+	// scan of the target that ran out of time, and marks the SBOM so.
+	AfterTimeout bool
 }
 
 // OSOnly reports whether the scan runs the OS package analyzers alone, that is
