@@ -1,5 +1,7 @@
 import shutil
+import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from subprocess import CalledProcessError
@@ -58,6 +60,32 @@ class TestSplitJUnitXML(unittest.TestCase):
         xml_file = Path("./tasks/unit_tests/testdata/secret.tar.gz/-go-src-datadog-agent-junit-out-base.xml")
         owners = read_owners("./tasks/unit_tests/testdata/TEST_JUNIT_CODEOWNERS")
         self.assertEqual(junit.split_junitxml(xml_file.parent, xml_file, owners, {}, {}), 27)
+
+    def test_bazel_suite_names_use_package_owner(self):
+        # rules_go names suites "<import path>.<TestFunc>"; ownership must come from the package
+        # CODEOWNERS entry, not from the broader "/pkg/collector/" one.
+        prefix = junit.REPO_NAME_PREFIX
+        suites = {
+            f"{prefix}pkg/collector/corechecks/containerimage.TestProcessEvents": "container-integrations",
+            f"{prefix}pkg/collector/corechecks/containerlifecycle.TestProcessQueues": "container-integrations",
+            f"{prefix}pkg/collector/scheduler.TestSchedule": "agent-runtimes",
+            # gotestsum suite name: a plain package path, whose last element may contain a dot
+            f"{prefix}pkg/dyninst/testprogs/progs/sample/lib.v2": "debugger-go",
+        }
+        xml = "".join(
+            f'<testsuite name="{name}" tests="1"><testcase classname="{name.rsplit("/", 1)[1]}" name="TestX"/></testsuite>'
+            for name in suites
+        )
+        owners = read_owners("./tasks/unit_tests/testdata/TEST_JUNIT_CODEOWNERS")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            xml_file = root / "junit-bazel.xml"
+            xml_file.write_text(f"<testsuites>{xml}</testsuites>")
+
+            self.assertEqual(junit.split_junitxml(root, xml_file, owners, {}, {}), 3)
+            for name, owner in suites.items():
+                split_tree = ET.parse(root / f"{owner}_base" / xml_file.name)
+                self.assertIn(name, [s.get("name") for s in split_tree.iter("testsuite")])
 
 
 class TestGroupPerTag(unittest.TestCase):
