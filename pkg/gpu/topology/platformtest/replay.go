@@ -8,13 +8,11 @@
 package platformtest
 
 import (
-	"os"
 	"testing"
 
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
 	"github.com/stretchr/testify/require"
 
-	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	ddnvml "github.com/DataDog/datadog-agent/pkg/gpu/safenvml"
 	safenvmltestutil "github.com/DataDog/datadog-agent/pkg/gpu/safenvml/testutil"
 	"github.com/DataDog/datadog-agent/pkg/gpu/testutil"
@@ -53,26 +51,15 @@ func Replay(tb testing.TB, p *Platform, mutators ...Mutator) *Replayed {
 	return r
 }
 
-// ReplayMokka serves p like Replay, but NVML through Mokka's library at lib,
-// loaded the way the agent loads libnvidia-ml.so, with gpu.nvml_lib_path.
-// Mokka answers MokkaAnswers(p), not p.
-//
-// Mokka reads its profile once, from the environment the process started
-// with: setting MOCK_NVML_CONFIG in a test is too late. The process must
-// have been started with MOCK_NVML_CONFIG naming MokkaProfile(p), so it
-// replays at most one platform this way.
-func ReplayMokka(tb testing.TB, p *Platform, lib string) *Replayed {
+// ReplayMokka serves p like Replay, but answers NVML through Mokka's Go engine
+// in-process. Mokka answers MokkaAnswers(p), not p.
+func ReplayMokka(tb testing.TB, p *Platform, mutators ...Mutator) *Replayed {
 	tb.Helper()
-	want, err := MokkaProfile(p)
+	p, err := Apply(p, mutators...)
 	require.NoError(tb, err)
-	profilePath := os.Getenv(MokkaProfileEnv)
-	require.NotEmpty(tb, profilePath, "start the process with %s naming the platform's profile", MokkaProfileEnv)
-	got, err := os.ReadFile(profilePath)
-	require.NoError(tb, err)
-	require.Equal(tb, string(want), string(got), "%s is not the platform's profile", MokkaProfileEnv)
 
 	r := replayFiles(tb, MokkaAnswers(p))
-	configmock.New(tb).SetInTest("gpu.nvml_lib_path", lib)
+	r.NVML = safenvmltestutil.SetupMockNVML(tb, mokkaNVMLOptions(tb, p)...)
 	ddnvml.WithMockPCISysfs(tb, r.SysRoot)
 	return r
 }

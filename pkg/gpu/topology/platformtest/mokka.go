@@ -8,25 +8,133 @@
 package platformtest
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"maps"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
+	"testing"
 
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
+	nvmlmock "github.com/NVIDIA/go-nvml/pkg/nvml/mock"
+	mokkaengine "github.com/NVIDIA/k8s-test-infra/pkg/gpu/mocknvml/engine"
+	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/gpu/testutil"
 )
 
-// Mokka is NVIDIA's mock libnvidia-ml.so (github.com/NVIDIA/k8s-test-infra,
-// pkg/gpu/mocknvml), which //deps/mokka builds from a pinned commit. It
-// answers from a YAML profile named by MOCK_NVML_CONFIG, and models a host
-// less finely than a Platform: MokkaProfile renders what it can express, and
-// MokkaAnswers says what Mokka answers in return.
+// Mokka is NVIDIA's mock NVML engine (github.com/NVIDIA/k8s-test-infra,
+// pkg/gpu/mocknvml/engine). It answers from a YAML profile named by
+// MOCK_NVML_CONFIG, and models a host less finely than a Platform:
+// MokkaProfile renders what it can express, and MokkaAnswers says what Mokka
+// answers in return.
 
 // MokkaProfileEnv names the profile Mokka loads.
 const MokkaProfileEnv = "MOCK_NVML_CONFIG"
+
+// mokkaNVMLOptions builds a fresh Mokka engine from MokkaProfile(p) and adapts
+// it to SetupMockNVML so safenvml queries Mokka in-process without a second
+// Go runtime.
+func mokkaNVMLOptions(tb testing.TB, p *Platform) []testutil.NvmlMockOption {
+	tb.Helper()
+	profile, err := MokkaProfile(p)
+	require.NoError(tb, err)
+
+	profilePath := filepath.Join(tb.TempDir(), "profile.yaml")
+	require.NoError(tb, os.WriteFile(profilePath, profile, 0o644))
+
+	mokkaengine.ClearConfigCache()
+	tb.Setenv(MokkaProfileEnv, profilePath)
+	eng := mokkaengine.NewEngine(mokkaengine.LoadConfig())
+	require.Equal(tb, nvml.SUCCESS, eng.Init())
+	tb.Cleanup(func() {
+		_ = eng.Shutdown()
+		mokkaengine.ClearConfigCache()
+	})
+
+	count, ret := eng.DeviceGetCount()
+	require.Equal(tb, nvml.SUCCESS, ret)
+	uuids := make([]string, count)
+	devs := make([]*mokkaengine.ConfigurableDevice, count)
+	for i := range count {
+		h, ret := eng.DeviceGetHandleByIndex(i)
+		require.Equal(tb, nvml.SUCCESS, ret)
+		dev := eng.LookupConfigurableDevice(h)
+		require.NotNil(tb, dev)
+		devs[i] = dev
+		uuid, ret := dev.GetUUID()
+		require.Equal(tb, nvml.SUCCESS, ret)
+		uuids[i] = uuid
+	}
+
+	opts := []testutil.NvmlMockOption{
+		testutil.WithPhysicalDeviceUUIDs(uuids),
+		testutil.WithCustomLibHook(func(lib *nvmlmock.Interface) {
+			lib.SystemGetDriverVersionFunc = eng.SystemGetDriverVersion
+			lib.DeviceGetCountFunc = eng.DeviceGetCount
+		}),
+	}
+	for i, dev := range devs {
+		mdev := dev
+		opts = append(opts, testutil.WithDeviceOptions(i, testutil.WithCustomHook(func(d *testutil.MockDevice) {
+			d.GetUUIDFunc = mdev.GetUUID
+			d.GetNameFunc = mdev.GetName
+			d.GetArchitectureFunc = mdev.GetArchitecture
+			d.GetPciInfoFunc = mdev.GetPciInfo
+			d.GetCudaComputeCapabilityFunc = mdev.GetCudaComputeCapability
+			d.GetVirtualizationModeFunc = mdev.GetVirtualizationMode
+			d.GetNumGpuCoresFunc = mdev.GetNumGpuCores
+			d.GetFieldValuesFunc = func(values []nvml.FieldValue) nvml.Return {
+				return mokkaGetFieldValues(mdev, values)
+			}
+			d.GetNvLinkStateFunc = mdev.GetNvLinkState
+			d.GetNvLinkVersionFunc = mdev.GetNvLinkVersion
+			d.GetNvLinkRemoteDeviceTypeFunc = mdev.GetNvLinkRemoteDeviceType
+			d.GetNvLinkRemotePciInfoFunc = mdev.GetNvLinkRemotePciInfo
+			d.GetP2PStatusFunc = func(peer nvml.Device, capIndex nvml.GpuP2PCapsIndex) (nvml.GpuP2PStatus, nvml.Return) {
+				if peer == nil {
+					return nvml.P2P_STATUS_UNKNOWN, nvml.ERROR_INVALID_ARGUMENT
+				}
+				peerIdx, ret := peer.GetIndex()
+				if ret != nvml.SUCCESS {
+					return nvml.P2P_STATUS_UNKNOWN, ret
+				}
+				if peerIdx < 0 || peerIdx >= len(devs) {
+					return nvml.P2P_STATUS_UNKNOWN, nvml.ERROR_INVALID_ARGUMENT
+				}
+				return mdev.GetP2PStatus(devs[peerIdx], capIndex)
+			}
+		})))
+	}
+	return opts
+}
+
+func mokkaGetFieldValues(cdev *mokkaengine.ConfigurableDevice, values []nvml.FieldValue) nvml.Return {
+	for i := range values {
+		vt, val, ret := cdev.GetFieldValue(values[i].FieldId, values[i].ScopeId)
+		values[i].NvmlReturn = uint32(ret)
+		if ret != nvml.SUCCESS {
+			continue
+		}
+		binary.LittleEndian.PutUint64(values[i].Value[:], val)
+		switch vt {
+		case mokkaengine.FieldValueUint:
+			values[i].ValueType = uint32(nvml.VALUE_TYPE_UNSIGNED_INT)
+		case mokkaengine.FieldValueUint64:
+			values[i].ValueType = uint32(nvml.VALUE_TYPE_UNSIGNED_LONG_LONG)
+		case mokkaengine.FieldValueDouble:
+			values[i].ValueType = uint32(nvml.VALUE_TYPE_DOUBLE)
+		case mokkaengine.FieldValueInt:
+			values[i].ValueType = uint32(nvml.VALUE_TYPE_SIGNED_INT)
+		default:
+			values[i].NvmlReturn = uint32(nvml.ERROR_NOT_SUPPORTED)
+		}
+	}
+	return nvml.SUCCESS
+}
 
 // MokkaProfile renders p as a Mokka profile. Mokka reads YAML through JSON
 // field names, so the profile is written as JSON, which is also YAML.
