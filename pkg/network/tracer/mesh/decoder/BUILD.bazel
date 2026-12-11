@@ -21,7 +21,10 @@ go_library(
 
 dd_agent_go_test(
     name = "decoder_test",
-    srcs = ["decoder_test.go"],
+    srcs = [
+        "decoder_test.go",
+        "waypoint_correlator_test.go",
+    ],
     embed = [":decoder"],
     deps = [
         "//pkg/network/tracer/mesh",

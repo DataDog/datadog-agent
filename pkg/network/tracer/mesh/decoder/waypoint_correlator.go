@@ -14,8 +14,14 @@ import (
 const (
 	waypointCorrMaxEntries = 4096
 	waypointCorrTTLNs      = uint64(2 * time.Second)
-	l4FPMaxPrefixBytes     = 32
-	l4FPMinBytes           = 4
+	// waypointCorrFallbackMaxAgeNs bounds how much older than the outbound an inbound
+	// entry may be to qualify for fallback (tuple or fingerprint) pairing. Without it,
+	// one inbound that never gets its outbound stays the oldest entry and every later
+	// outbound takes the previous request's source until the TTL expires it. Envoy's
+	// inbound-to-outbound dispatch latency is well under this bound.
+	waypointCorrFallbackMaxAgeNs = uint64(50 * time.Millisecond)
+	l4FPMaxPrefixBytes           = 32
+	l4FPMinBytes                 = 4
 )
 
 type l4FPKey struct {
@@ -38,6 +44,7 @@ type l4InEntry struct {
 
 // waypointL4Correlator pairs inbound and outbound L4 (opaque_tcp) HBONE tunnels inside
 // an Envoy waypoint by fingerprinting the first bytes of forwarded inner DATA frames.
+// Identical payloads collide on one fingerprint; those are paired by pickFIFO.
 type waypointL4Correlator struct {
 	entries map[l4FPKey][]l4InEntry
 	order   []l4FPKey
@@ -105,12 +112,7 @@ func (c *waypointL4Correlator) matchOutbound(pid, tid uint32, dstPort uint16, ts
 		return l4InEntry{}, false
 	}
 
-	bestIdx := -1
-	bestSameTID := false
-	var bestDelta uint64
-
-	// Prune expired entries while finding the best candidate (preferring same worker TID,
-	// then closest preceding timestamp within waypointCorrTTLNs).
+	// Prune expired entries while picking the candidate. See pickFIFO for the policy.
 	kept := list[:0]
 	for _, e := range list {
 		if tsNs > e.tsNs && tsNs-e.tsNs > waypointCorrTTLNs {
@@ -118,20 +120,10 @@ func (c *waypointL4Correlator) matchOutbound(pid, tid uint32, dstPort uint16, ts
 			continue
 		}
 		kept = append(kept, e)
-		idx := len(kept) - 1
-		sameTID := e.tid == tid
-		var delta uint64
-		if tsNs >= e.tsNs {
-			delta = tsNs - e.tsNs
-		} else {
-			delta = e.tsNs - tsNs
-		}
-		if bestIdx < 0 || (sameTID && !bestSameTID) || (sameTID == bestSameTID && delta < bestDelta) {
-			bestIdx = idx
-			bestSameTID = sameTID
-			bestDelta = delta
-		}
 	}
+	bestIdx := pickFIFO(len(kept), tid, tsNs, func(i int) (uint32, uint64) {
+		return kept[i].tid, kept[i].tsNs
+	})
 
 	if bestIdx < 0 {
 		if len(kept) == 0 {
@@ -151,6 +143,35 @@ func (c *waypointL4Correlator) matchOutbound(pid, tid uint32, dstPort uint16, ts
 		c.entries[fk] = kept
 	}
 	return matched, true
+}
+
+// pickFIFO returns the index of the inbound entry an outbound event at outTsNs on
+// worker outTID should pair with, or -1 if none qualifies. Callers pass only live
+// (unconsumed, unexpired) entries, in arrival order.
+//
+// Only entries with outTsNs-waypointCorrFallbackMaxAgeNs <= tsNs <= outTsNs qualify: an
+// inbound read after the outbound write cannot be its cause, and one older than the
+// bound is treated as orphaned (it stays in the list until the TTL prunes it). Entries on the same worker TID are preferred, since Envoy
+// handles a downstream request and its upstream write on one worker. Within the
+// preferred set the oldest entry wins (FIFO). Picking the closest timestamp instead
+// swaps sources when one worker reads inA, inB and then writes outA, outB.
+func pickFIFO(n int, outTID uint32, outTsNs uint64, at func(i int) (tid uint32, tsNs uint64)) int {
+	bestIdx := -1
+	bestSameTID := false
+	var bestTs uint64
+	for i := 0; i < n; i++ {
+		tid, ts := at(i)
+		if ts > outTsNs || outTsNs-ts > waypointCorrFallbackMaxAgeNs {
+			continue
+		}
+		sameTID := tid == outTID
+		if bestIdx < 0 || (sameTID && !bestSameTID) || (sameTID == bestSameTID && ts < bestTs) {
+			bestIdx = i
+			bestSameTID = sameTID
+			bestTs = ts
+		}
+	}
+	return bestIdx
 }
 
 // --- L7 cross-waypoint pairing ---
@@ -178,7 +199,9 @@ type l7InEntry struct {
 }
 
 // waypointL7Correlator pairs inbound and outbound inner-HBONE L7 requests inside
-// an Envoy waypoint using traceparent, x-request-id, or (proto, method, host, path) FIFO.
+// an Envoy waypoint by traceparent, then x-request-id, then the (proto, method, host,
+// path) tuple. Plain clients send neither ID (Envoy adds x-request-id after the inbound
+// read), so identical concurrent requests share one tuple list and are paired by pickFIFO.
 type waypointL7Correlator struct {
 	byTraceparent map[l7IDKey]*l7InEntry
 	byReqID       map[l7IDKey]*l7InEntry
@@ -272,32 +295,24 @@ func (c *waypointL7Correlator) matchOutbound(pid, tid uint32, rec *L7Record) (or
 		return "", 0, false
 	}
 
-	bestIdx := -1
-	bestSameTID := false
-	var bestDelta uint64
+	// Drop consumed and expired entries, then pick the candidate. See pickFIFO for the policy.
 	kept := list[:0]
 	for _, e := range list {
 		if e.consumed || (rec.TsNs > e.tsNs && rec.TsNs-e.tsNs > waypointCorrTTLNs) {
 			continue
 		}
 		kept = append(kept, e)
-		idx := len(kept) - 1
-		sameTID := e.tid == tid
-		var delta uint64
-		if rec.TsNs >= e.tsNs {
-			delta = rec.TsNs - e.tsNs
-		} else {
-			delta = e.tsNs - rec.TsNs
-		}
-		if bestIdx < 0 || (sameTID && !bestSameTID) || (sameTID == bestSameTID && delta < bestDelta) {
-			bestIdx = idx
-			bestSameTID = sameTID
-			bestDelta = delta
-		}
 	}
+	bestIdx := pickFIFO(len(kept), tid, rec.TsNs, func(i int) (uint32, uint64) {
+		return kept[i].tid, kept[i].tsNs
+	})
 
 	if bestIdx < 0 {
-		delete(c.byTuple, tk)
+		if len(kept) == 0 {
+			delete(c.byTuple, tk)
+		} else {
+			c.byTuple[tk] = kept
+		}
 		return "", 0, false
 	}
 	matched := kept[bestIdx]
