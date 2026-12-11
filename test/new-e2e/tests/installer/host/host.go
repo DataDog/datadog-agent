@@ -7,8 +7,6 @@
 package host
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os/user"
@@ -28,6 +26,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner/parameters"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/procmgr"
 )
 
 // Host is a remote host environment.
@@ -73,16 +72,6 @@ func New(t func() *testing.T, remote *components.RemoteHost, os e2eos.Descriptor
 // GetPkgManager returns the package manager of the host.
 func (h *Host) GetPkgManager() string {
 	return h.pkgManager
-}
-
-// Procmgr enabled returns true if the procmgr is enabled on the host, ie if the folder processes.d exists
-func (h *Host) ProcmgrEnabled() bool {
-	_, err := h.remote.ReadDir("/opt/datadog-packages/datadog-agent/stable/processes.d")
-	if errors.Is(err, fs.ErrNotExist) {
-		return false
-	}
-	require.NoError(h.t(), err)
-	return true
 }
 
 func (h *Host) setSystemdVersion() {
@@ -271,31 +260,6 @@ func (h *Host) WaitForUnitActive(t *testing.T, units ...string) {
 
 			return err == nil
 		}, time.Second*90, time.Second*2, "unit %s did not become active. logs: %s", unit, h.remote.MustExecute("sudo journalctl -xeu "+unit))
-	}
-}
-
-// WaitForProcessesRunning waits for procmgr-supervised processes to report a Running state.
-// Unlike State.AssertProcessesRunning (a static snapshot check with no retry), this polls
-// dd-procmgrd directly: becoming Running takes a few extra hops after the hosting systemd unit
-// itself is active (daemon init, processes.d read, condition_path_exists check, process spawn), so
-// a plain WaitForUnitActive on the procmgr unit is not enough to avoid a race with State().
-func (h *Host) WaitForProcessesRunning(t *testing.T, names ...string) {
-	const procmgrBin = "/opt/datadog-packages/datadog-agent/stable/embedded/bin/dd-procmgr"
-	for _, rawName := range names {
-		name := processName(rawName)
-		require.EventuallyWithT(t, func(c *assert.CollectT) {
-			out, err := h.remote.Execute("sudo -u dd-agent " + procmgrBin + " describe --json " + name)
-			if !assert.NoError(c, err, "dd-procmgr describe failed for process %s", name) {
-				return
-			}
-			var detail struct {
-				State string `json:"state"`
-			}
-			if !assert.NoError(c, json.Unmarshal([]byte(out), &detail), "failed to parse dd-procmgr describe output for %s", name) {
-				return
-			}
-			assert.Equal(c, "Running", detail.State, "process %s is not running", name)
-		}, 2*time.Minute, 5*time.Second)
 	}
 }
 
@@ -572,9 +536,9 @@ func (h *Host) getSystemdUnitInfo() map[string]SystemdUnitInfo {
 	return units
 }
 
-func (h *Host) getProcessesUnitInfo() map[string]ProcessesUnitInfo {
-	processes := make(map[string]ProcessesUnitInfo)
-	if !h.ProcmgrEnabled() {
+func (h *Host) getProcessesUnitInfo() map[string]procmgr.Process {
+	processes := make(map[string]procmgr.Process)
+	if !procmgr.ProcmgrConfigured(h.t(), h.remote) {
 		return processes
 	}
 	// Return early if procmgr is not running
@@ -582,43 +546,10 @@ func (h *Host) getProcessesUnitInfo() map[string]ProcessesUnitInfo {
 		return processes
 	}
 
-	const procmgrBin = "/opt/datadog-packages/datadog-agent/stable/embedded/bin/dd-procmgr"
-	listOutput := h.remote.MustExecute("sudo -u dd-agent " + procmgrBin + " list --json")
-
-	var entries []struct {
-		Name         string   `json:"name"`
-		UUID         string   `json:"uuid"`
-		State        string   `json:"state"`
-		PID          int      `json:"pid"`
-		Command      string   `json:"command"`
-		Args         []string `json:"args"`
-		RestartCount int      `json:"restart_count"`
-		LastExitCode *int     `json:"last_exit_code"`
-		LastSignal   *int     `json:"last_signal"`
-	}
-	require.NoError(h.t(), json.Unmarshal([]byte(listOutput), &entries))
-
-	for _, e := range entries {
-		info := ProcessesUnitInfo{
-			Name:         e.Name,
-			UUID:         e.UUID,
-			State:        e.State,
-			PID:          e.PID,
-			Command:      e.Command,
-			Args:         e.Args,
-			RestartCount: e.RestartCount,
-			LastExitCode: e.LastExitCode,
-			LastSignal:   e.LastSignal,
-		}
-
-		describeOutput := h.remote.MustExecute("sudo -u dd-agent " + procmgrBin + " describe --json " + e.Name)
-		var detail struct {
-			AutoStart bool `json:"auto_start"`
-		}
-		require.NoError(h.t(), json.Unmarshal([]byte(describeOutput), &detail))
-		info.AutoStart = detail.AutoStart
-
-		processes[e.Name] = info
+	listed, err := procmgr.List(h.remote)
+	require.NoError(h.t(), err)
+	for _, process := range listed {
+		processes[process.Name] = process
 	}
 
 	return processes
@@ -718,20 +649,6 @@ type SystemdUnitInfo struct {
 	LoadState LoadState
 }
 
-// ProcessesUnitInfo is the info of a process managed by procmgr.
-type ProcessesUnitInfo struct {
-	Name         string
-	UUID         string
-	State        string
-	PID          int
-	Command      string
-	Args         []string
-	RestartCount int
-	LastExitCode *int
-	LastSignal   *int
-	AutoStart    bool
-}
-
 // FileInfo struct mimics os.FileInfo
 type FileInfo struct {
 	Name      string
@@ -752,7 +669,7 @@ type State struct {
 	Groups    []user.Group
 	FS        map[string]FileInfo
 	Units     map[string]SystemdUnitInfo
-	Processes map[string]ProcessesUnitInfo
+	Processes map[string]procmgr.Process
 }
 
 // Stat returns the FileInfo of a path on the host.

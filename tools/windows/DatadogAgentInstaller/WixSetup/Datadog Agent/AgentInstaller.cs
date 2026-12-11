@@ -202,12 +202,13 @@ namespace WixSetup.Datadog_Agent
                 {
                     AttributesDefinition = "Secure=yes"
                 },
-                // Add a checkbox at the end of the setup to launch the Datadog Agent Manager
+                // Add a checkbox at the end of the setup to launch the Datadog Agent Manager.
+                // --launch-gui-source must be one of the sources in cmd/agent/subcommands/launchgui/guisource/guisource.go.
                 new LaunchCustomApplicationFromExitDialog(
                     _agentBinaries.TrayId,
                     "!(loc.LaunchAgentManager)",
                     "AGENT",
-                    "\"[AGENT]ddtray.exe\" \"--launch-gui\""),
+                    "\"[AGENT]ddtray.exe\" \"--launch-gui\" \"--launch-gui-source=installer\""),
                 new CloseApplication(new Id("CloseTrayApp"),
                     Path.GetFileName(_agentBinaries.Tray),
                     closeMessage: true,
@@ -307,7 +308,8 @@ namespace WixSetup.Datadog_Agent
                     {
                         Name = "Datadog Agent Manager",
                         Target = "[AGENT]ddtray.exe",
-                        Arguments = "\"--launch-gui\"",
+                        // --launch-gui-source must be one of the sources in cmd/agent/subcommands/launchgui/guisource/guisource.go.
+                        Arguments = "\"--launch-gui\" \"--launch-gui-source=app-drawer\"",
                         WorkingDirectory = "AGENT",
                     }
                 )

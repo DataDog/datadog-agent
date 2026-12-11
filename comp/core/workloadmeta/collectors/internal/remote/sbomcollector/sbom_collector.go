@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"sync"
 	"time"
 
@@ -67,39 +68,39 @@ func (c *client) StreamEntities(ctx context.Context) (remote.Stream, error) {
 		&sbompb.SBOMStreamParams{},
 	)
 	if err != nil {
-		c.usage.OpenFailed(time.Now())
+		c.usage.Lost(time.Now())
 		return nil, err
 	}
-	return &stream{cl: streamcl, usage: c.usage}, nil
+	c.usage.Opened(time.Now())
+	return &stream{ctx: ctx, cl: streamcl, usage: c.usage}, nil
 }
 
 type stream struct {
+	ctx   context.Context // of the stream, which the collector cancels
 	cl    sbompb.SBOMCollector_GetSBOMStreamClient
 	usage *sbompkg.UsageStream
-	// served is set once a report arrived, which shows the server took the
-	// stream: the server answers the call at the first Recv alone.
-	served bool
 }
 
 // Recv returns the next report of the stream. A server without the usage
-// service ends the stream at once with codes.Unimplemented. A server that ends
-// the stream before its first report, as one that rejects the credentials of
-// the client does, fails the attempt to open it. The other errors end one
-// stream, and the next attempt to open one tells whether system-probe is still
-// out of reach.
+// service ends each stream at once with codes.Unimplemented, which Recv warns
+// of once and returns as io.EOF, so that the collector opens the next stream
+// quietly. A stream that system-probe ends, as when it stops or rejects the
+// token of the client, puts it out of reach until the next stream opens. A
+// stream that the collector cancels itself, as at its receive timeout, tells
+// nothing of system-probe.
 func (s *stream) Recv() (interface{}, error) {
 	log.Trace("calling stream recv")
 	msg, err := s.cl.Recv()
 	switch {
 	case err == nil:
-		s.served = true
 		s.usage.Reported()
 	case status.Code(err) == codes.Unimplemented:
 		if s.usage.Unserved() {
 			log.Warnf("system-probe serves no runtime usage of packages, SBOMs go out without waiting for it: %v", err)
 		}
-	case !s.served:
-		s.usage.OpenFailed(time.Now())
+		return msg, io.EOF
+	case s.ctx.Err() == nil:
+		s.usage.Lost(time.Now())
 	}
 	return msg, err
 }
@@ -378,7 +379,8 @@ func readyImage(store workloadmeta.Component, id string) (*workloadmeta.Containe
 
 	// A failed scan merged here would outlive the retry that replaces it, since
 	// this collector's source takes precedence in the store. So would an SBOM
-	// of the OS packages alone, left by a scan that ran out of time.
+	// of the OS packages alone, left by a scan that failed or ran out of time,
+	// which a later scan replaces.
 	if existingImage.SBOM.Status != workloadmeta.Success {
 		return nil, "", fmt.Errorf("image %s SBOM is in state %q: %w", imageID, existingImage.SBOM.Status, errNotReady)
 	}
