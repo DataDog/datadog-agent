@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/logsfilter"
+	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/servicefilter"
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	recorderdef "github.com/DataDog/datadog-agent/comp/anomalydetection/recorder/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
@@ -400,4 +401,192 @@ func TestObserverFlushCtxCancellationWaitingForLogBarrier(t *testing.T) {
 	require.ErrorIs(t, <-done, context.Canceled)
 	// A cancelled caller does not prevent the worker acknowledging later.
 	close(logBarrier.flush)
+}
+
+type servicePrecheckLogView struct {
+	service   string
+	tags      []string
+	tagsCalls int
+}
+
+func (*servicePrecheckLogView) GetSource() string    { panic("source must not be read") }
+func (l *servicePrecheckLogView) GetService() string { return l.service }
+func (*servicePrecheckLogView) GetStatus() string    { panic("status must not be read") }
+func (l *servicePrecheckLogView) Tags() []string {
+	l.tagsCalls++
+	return l.tags
+}
+func (*servicePrecheckLogView) GetContent() string           { panic("content must not be read") }
+func (*servicePrecheckLogView) GetHostname() string          { panic("hostname must not be read") }
+func (*servicePrecheckLogView) GetTimestampUnixMilli() int64 { panic("timestamp must not be read") }
+
+type countingTagsLogView struct {
+	source    string
+	service   string
+	status    string
+	tags      []string
+	content   string
+	tagsCalls int
+}
+
+func (l *countingTagsLogView) GetSource() string  { return l.source }
+func (l *countingTagsLogView) GetService() string { return l.service }
+func (l *countingTagsLogView) GetStatus() string  { return l.status }
+func (l *countingTagsLogView) Tags() []string {
+	l.tagsCalls++
+	return l.tags
+}
+func (l *countingTagsLogView) GetContent() string           { return l.content }
+func (l *countingTagsLogView) GetHostname() string          { return "host-1" }
+func (l *countingTagsLogView) GetTimestampUnixMilli() int64 { return 1234 }
+
+func TestLogHandoffServiceFilter(t *testing.T) {
+	telComp := telemetryimpl.NewMock(t)
+	tel := newObserverTelemetry(telComp)
+	filter := &logAdmissionFilter{
+		containers: newLogSourceRateState("trace", -1, -1, -1),
+	}
+	filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
+
+	ch := make(chan observation, 2)
+	h := &handle{logsCh: ch, source: "logs", telemetry: tel, logFilter: filter}
+
+	// Disallowed non-empty GetService rejects before reading any other LogView fields.
+	h.ObserveLog(&servicePrecheckLogView{service: "billing", tags: []string{"service:api"}})
+	assert.Empty(t, ch)
+	tel.flush()
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryFilteredLogs, nil).GetCounter().GetValue())
+
+	// Empty GetService falls back to Tags; disallowed or missing service tag rejects lazily.
+	disallowedTagsView := &servicePrecheckLogView{tags: []string{"service:worker"}}
+	h.ObserveLog(disallowedTagsView)
+	assert.Empty(t, ch)
+	assert.Equal(t, 1, disallowedTagsView.tagsCalls)
+	tel.flush()
+	assert.Equal(t, 2.0, observerMetric(t, telComp, telemetryFilteredLogs, nil).GetCounter().GetValue())
+
+	missingTagsView := &servicePrecheckLogView{tags: []string{"env:prod"}}
+	h.ObserveLog(missingTagsView)
+	assert.Empty(t, ch)
+	assert.Equal(t, 1, missingTagsView.tagsCalls)
+	tel.flush()
+	assert.Equal(t, 3.0, observerMetric(t, telComp, telemetryFilteredLogs, nil).GetCounter().GetValue())
+
+	// Empty GetService with allowed service tag enqueues and reads Tags only once even when logSource == "".
+	allowedTagsView := &countingTagsLogView{
+		source:  "custom",
+		status:  "info",
+		tags:    []string{"env:prod", "service:api"},
+		content: "ok",
+	}
+	h.ObserveLog(allowedTagsView)
+	require.Len(t, ch, 1)
+	assert.Equal(t, 1, allowedTagsView.tagsCalls)
+	queued := <-ch
+	assert.Equal(t, []string{"env:prod", "service:api"}, queued.log.tags)
+
+	// Allowed non-empty GetService enqueues without reading Tags during filter check.
+	allowedServiceView := &countingTagsLogView{
+		source:  "docker",
+		service: "api",
+		status:  "info",
+		tags:    []string{"env:prod"},
+		content: "ok",
+	}
+	h.ObserveLog(allowedServiceView)
+	require.Len(t, ch, 1)
+	assert.Equal(t, 1, allowedServiceView.tagsCalls)
+	<-ch
+
+	// Rejected log does not trigger channel-drop telemetry when logsCh is full.
+	fullCh := make(chan observation, 1)
+	fullCh <- observation{}
+	fullHandle := &handle{logsCh: fullCh, source: "logs", telemetry: tel, logFilter: filter}
+	fullHandle.ObserveLog(&servicePrecheckLogView{service: "billing"})
+	assert.Zero(t, fullHandle.dropCount.Load())
+}
+
+func TestLogHandoffServiceBlockAllAndBlocklist(t *testing.T) {
+	telComp := telemetryimpl.NewMock(t)
+	tel := newObserverTelemetry(telComp)
+	filter := &logAdmissionFilter{
+		containers: newLogSourceRateState("trace", -1, -1, -1),
+	}
+	ch := make(chan observation, 4)
+	h := &handle{logsCh: ch, source: "logs", telemetry: tel, logFilter: filter}
+
+	// Block-all rejects before reading GetService or Tags.
+	filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, nil))
+	h.ObserveLog(&sourceOnlyPrecheckLogView{source: "docker"})
+	assert.Empty(t, ch)
+	tel.flush()
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryFilteredLogs, nil).GetCounter().GetValue())
+
+	// PolicyAllow blocklist rejects listed service and tag, allows others and untagged logs.
+	filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyAllow, servicefilter.UntaggedInherit, []string{"load-gen"}))
+	h.ObserveLog(&servicePrecheckLogView{service: "load-gen", tags: []string{"service:other"}})
+	assert.Empty(t, ch)
+	tel.flush()
+	assert.Equal(t, 2.0, observerMetric(t, telComp, telemetryFilteredLogs, nil).GetCounter().GetValue())
+
+	blockedByTag := &servicePrecheckLogView{tags: []string{"service:load-gen"}}
+	h.ObserveLog(blockedByTag)
+	assert.Empty(t, ch)
+	assert.Equal(t, 1, blockedByTag.tagsCalls)
+	tel.flush()
+	assert.Equal(t, 3.0, observerMetric(t, telComp, telemetryFilteredLogs, nil).GetCounter().GetValue())
+
+	h.ObserveLog(&countingTagsLogView{source: "docker", service: "checkout", status: "info", content: "ok"})
+	h.ObserveLog(&countingTagsLogView{source: "agent_logs", status: "info", tags: []string{"source:agent_logs"}, content: "ok"})
+	assert.Len(t, ch, 2)
+	<-ch
+	<-ch
+
+	// PolicyBlock with UntaggedAllow admits untagged logs and blocks unlisted services.
+	filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedAllow, []string{"api"}))
+	h.ObserveLog(&countingTagsLogView{source: "docker", status: "info", tags: []string{"env:prod"}, content: "ok"})
+	assert.Len(t, ch, 1)
+	<-ch
+	h.ObserveLog(&servicePrecheckLogView{service: "other"})
+	assert.Empty(t, ch)
+	tel.flush()
+	assert.Equal(t, 4.0, observerMetric(t, telComp, telemetryFilteredLogs, nil).GetCounter().GetValue())
+}
+
+func TestReplayLogIngestionAppliesServiceFilter(t *testing.T) {
+	cfg := configmock.NewFromYAML(t, `
+logs_config:
+  experimental_adaptive_sampling:
+    smart_severity_profiles:
+      enabled: true
+anomaly_detection:
+  ingest:
+    default_service_policy: block
+    allowed_services:
+      - checkout
+`)
+	telComp := telemetryimpl.NewMock(t)
+	lc := &testLifecycle{}
+	provides, err := NewComponent(Requires{
+		Config:    cfg,
+		Telemetry: telComp,
+		Recorder:  option.None[recorderdef.Component](),
+		Lifecycle: lc,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		for idx := len(lc.hooks) - 1; idx >= 0; idx-- {
+			if lc.hooks[idx].OnStop != nil {
+				_ = lc.hooks[idx].OnStop(context.Background())
+			}
+		}
+	})
+	obs := provides.Comp.(*observerImpl)
+
+	obs.IngestLogForReplay("docker", &countingTagsLogView{source: "docker", service: "billing", status: "error", content: "drop"})
+	obs.IngestLogAndAdvance("docker", &countingTagsLogView{source: "docker", service: "billing", status: "error", content: "drop"})
+	assert.Equal(t, 2.0, observerMetric(t, telComp, telemetryFilteredLogs, nil).GetCounter().GetValue())
+
+	obs.IngestLogForReplay("docker", &countingTagsLogView{source: "docker", service: "checkout", status: "error", content: "accept"})
+	assert.Greater(t, observerMetric(t, telComp, telemetryLogsAcceptedBytes, map[string]string{"source": "containers"}).GetCounter().GetValue(), 0.0)
 }

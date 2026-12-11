@@ -23,6 +23,7 @@ files:
       value:
         type: string
         example: "MY"
+        display_default: null
       description: |
         The certificate store to query from when verifying the Windows certificates.
         This check can only query from local machine certificates.
@@ -132,63 +133,69 @@ files:
       fleet_configurable: true
       value:
         type: object
-        properties:
-          enabled:
-            type: boolean
-            example: false
-            default: false
-            description: |
-              Set to `true` to enable certificate chain validation.
+        example:
+          enabled: false
           policy_validation_flags:
-            type: array
-            items:
-              type: string
-              enum:
-                - "CERT_CHAIN_POLICY_IGNORE_NOT_TIME_VALID_FLAG"
-                - "CERT_CHAIN_POLICY_IGNORE_CTL_NOT_TIME_VALID_FLAG"
-                - "CERT_CHAIN_POLICY_IGNORE_NOT_TIME_NESTED_FLAG"
-                - "CERT_CHAIN_POLICY_IGNORE_ALL_NOT_TIME_VALID_FLAGS"
-                - "CERT_CHAIN_POLICY_IGNORE_INVALID_BASIC_CONSTRAINTS_FLAG"
-                - "CERT_CHAIN_POLICY_ALLOW_UNKNOWN_CA_FLAG"
-                - "CERT_CHAIN_POLICY_IGNORE_WRONG_USAGE_FLAG"
-                - "CERT_CHAIN_POLICY_IGNORE_INVALID_NAME_FLAG"
-                - "CERT_CHAIN_POLICY_IGNORE_INVALID_POLICY_FLAG"
-                - "CERT_CHAIN_POLICY_IGNORE_END_REV_UNKNOWN_FLAG"
-                - "CERT_CHAIN_POLICY_IGNORE_CTL_SIGNER_REV_UNKNOWN_FLAG"
-                - "CERT_CHAIN_POLICY_IGNORE_CA_REV_UNKNOWN_FLAG"
-                - "CERT_CHAIN_POLICY_IGNORE_ROOT_REV_UNKNOWN_FLAG"
-                - "CERT_CHAIN_POLICY_IGNORE_ALL_REV_UNKNOWN_FLAGS"
-            example: ["CERT_CHAIN_POLICY_IGNORE_ALL_NOT_TIME_VALID_FLAGS", "CERT_CHAIN_POLICY_IGNORE_ALL_REV_UNKNOWN_FLAGS"]
-            description: |
-              A list of certificate chain policy validation flags to ignore during validation.
-              These flags allow you to suppress specific validation errors that may not be relevant
-              to your environment or use case. Available flags include:
-              
-              Time-related flags:
-              - `CERT_CHAIN_POLICY_IGNORE_NOT_TIME_VALID_FLAG`: Ignore certificates that are not yet valid or have expired
-              - `CERT_CHAIN_POLICY_IGNORE_CTL_NOT_TIME_VALID_FLAG`: Ignore Certificate Trust Lists (CTLs) that are not time valid
-              - `CERT_CHAIN_POLICY_IGNORE_NOT_TIME_NESTED_FLAG`: Ignore certificates in the chain that are not time nested
-              - `CERT_CHAIN_POLICY_IGNORE_ALL_NOT_TIME_VALID_FLAGS`: Ignore all time-related validation errors
-              
-              Constraint and usage flags:
-              - `CERT_CHAIN_POLICY_IGNORE_INVALID_BASIC_CONSTRAINTS_FLAG`: Ignore invalid basic constraints
-              - `CERT_CHAIN_POLICY_ALLOW_UNKNOWN_CA_FLAG`: Allow unknown Certificate Authorities
-              - `CERT_CHAIN_POLICY_IGNORE_WRONG_USAGE_FLAG`: Ignore wrong usage errors
-              - `CERT_CHAIN_POLICY_IGNORE_INVALID_NAME_FLAG`: Ignore invalid name errors
-              - `CERT_CHAIN_POLICY_IGNORE_INVALID_POLICY_FLAG`: Ignore invalid policy errors
-              
-              Revocation-related flags:
-              - `CERT_CHAIN_POLICY_IGNORE_END_REV_UNKNOWN_FLAG`: Ignore end entity certificate revocation unknown errors
-              - `CERT_CHAIN_POLICY_IGNORE_CTL_SIGNER_REV_UNKNOWN_FLAG`: Ignore CTL signer revocation unknown errors
-              - `CERT_CHAIN_POLICY_IGNORE_CA_REV_UNKNOWN_FLAG`: Ignore CA certificate revocation unknown errors
-              - `CERT_CHAIN_POLICY_IGNORE_ROOT_REV_UNKNOWN_FLAG`: Ignore root certificate revocation unknown errors
-              - `CERT_CHAIN_POLICY_IGNORE_ALL_REV_UNKNOWN_FLAGS`: Ignore all revocation unknown errors
-              
-              For detailed documentation, see the following resources:
-                - https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/ns-wincrypt-cert_chain_policy_para
-                - https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certverifycertificatechainpolicy
+            - CERT_CHAIN_POLICY_IGNORE_ALL_NOT_TIME_VALID_FLAGS
+            - CERT_CHAIN_POLICY_IGNORE_ALL_REV_UNKNOWN_FLAGS
+        properties:
+        - name: enabled
+          type: boolean
+          example: false
+          default: false
+          description: |
+            Set to `true` to enable certificate chain validation.
+        - name: policy_validation_flags
+          type: array
+          items:
+            type: string
+            enum:
+              - "CERT_CHAIN_POLICY_IGNORE_NOT_TIME_VALID_FLAG"
+              - "CERT_CHAIN_POLICY_IGNORE_CTL_NOT_TIME_VALID_FLAG"
+              - "CERT_CHAIN_POLICY_IGNORE_NOT_TIME_NESTED_FLAG"
+              - "CERT_CHAIN_POLICY_IGNORE_ALL_NOT_TIME_VALID_FLAGS"
+              - "CERT_CHAIN_POLICY_IGNORE_INVALID_BASIC_CONSTRAINTS_FLAG"
+              - "CERT_CHAIN_POLICY_ALLOW_UNKNOWN_CA_FLAG"
+              - "CERT_CHAIN_POLICY_IGNORE_WRONG_USAGE_FLAG"
+              - "CERT_CHAIN_POLICY_IGNORE_INVALID_NAME_FLAG"
+              - "CERT_CHAIN_POLICY_IGNORE_INVALID_POLICY_FLAG"
+              - "CERT_CHAIN_POLICY_IGNORE_END_REV_UNKNOWN_FLAG"
+              - "CERT_CHAIN_POLICY_IGNORE_CTL_SIGNER_REV_UNKNOWN_FLAG"
+              - "CERT_CHAIN_POLICY_IGNORE_CA_REV_UNKNOWN_FLAG"
+              - "CERT_CHAIN_POLICY_IGNORE_ROOT_REV_UNKNOWN_FLAG"
+              - "CERT_CHAIN_POLICY_IGNORE_ALL_REV_UNKNOWN_FLAGS"
+          example: ["CERT_CHAIN_POLICY_IGNORE_ALL_NOT_TIME_VALID_FLAGS", "CERT_CHAIN_POLICY_IGNORE_ALL_REV_UNKNOWN_FLAGS"]
+          description: |
+            Certificate chain policy validation flags to ignore; the option description lists the available flags.
       description: |
-        Configure Certificate Chain and Certificate Chain Policy validation
+        Configure certificate chain and certificate chain policy validation.
+        `enabled`: set to `true` to enable certificate chain validation.
+        `policy_validation_flags`: policy validation flags to ignore during validation. These flags
+        suppress specific validation errors that may not be relevant to your environment or use case.
+
+        Time-related flags:
+        - `CERT_CHAIN_POLICY_IGNORE_NOT_TIME_VALID_FLAG`: Ignore certificates that are not yet valid or expired
+        - `CERT_CHAIN_POLICY_IGNORE_CTL_NOT_TIME_VALID_FLAG`: Ignore Certificate Trust Lists not time valid
+        - `CERT_CHAIN_POLICY_IGNORE_NOT_TIME_NESTED_FLAG`: Ignore certificates in the chain not time nested
+        - `CERT_CHAIN_POLICY_IGNORE_ALL_NOT_TIME_VALID_FLAGS`: Ignore all time-related validation errors
+
+        Constraint and usage flags:
+        - `CERT_CHAIN_POLICY_IGNORE_INVALID_BASIC_CONSTRAINTS_FLAG`: Ignore invalid basic constraints
+        - `CERT_CHAIN_POLICY_ALLOW_UNKNOWN_CA_FLAG`: Allow unknown Certificate Authorities
+        - `CERT_CHAIN_POLICY_IGNORE_WRONG_USAGE_FLAG`: Ignore wrong usage errors
+        - `CERT_CHAIN_POLICY_IGNORE_INVALID_NAME_FLAG`: Ignore invalid name errors
+        - `CERT_CHAIN_POLICY_IGNORE_INVALID_POLICY_FLAG`: Ignore invalid policy errors
+
+        Revocation-related flags:
+        - `CERT_CHAIN_POLICY_IGNORE_END_REV_UNKNOWN_FLAG`: Ignore end entity certificate revocation unknown errors
+        - `CERT_CHAIN_POLICY_IGNORE_CTL_SIGNER_REV_UNKNOWN_FLAG`: Ignore CTL signer revocation unknown errors
+        - `CERT_CHAIN_POLICY_IGNORE_CA_REV_UNKNOWN_FLAG`: Ignore CA certificate revocation unknown errors
+        - `CERT_CHAIN_POLICY_IGNORE_ROOT_REV_UNKNOWN_FLAG`: Ignore root certificate revocation unknown errors
+        - `CERT_CHAIN_POLICY_IGNORE_ALL_REV_UNKNOWN_FLAGS`: Ignore all revocation unknown errors
+
+        For detailed documentation, see:
+        - https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/ns-wincrypt-cert_chain_policy_para
+        - https://learn.microsoft.com/en-us/windows/win32/api/wincrypt/nf-wincrypt-certverifycertificatechainpolicy
       required: false
     - name: certificate_template_tag
       fleet_configurable: true
@@ -267,28 +274,54 @@ files:
       fleet_configurable: true
       value:
         type: object
-        properties:
+        example:
           include:
-            type: object
-            additionalProperties:
-              type: string
-            example: {"certificate_thumbprint": "^3a7b9c"}
-            description: |
-              A mapping of tag key to Go regexp pattern. A certificate must match ALL include rules
-              to be reported. A certificate with no tag for a given include key is excluded.
-              Note: `certificate_store` and `server` are not supported as filter keys.
+            certificate_thumbprint: "^3a7b9c"
           exclude:
-            type: object
-            additionalProperties:
-              type: string
-            example: {"subject_CN": "internal\\.example\\.com$"}
-            description: |
-              A mapping of tag key to Go regexp pattern. A certificate is dropped if ANY exclude
-              rule matches one of its tag values.
-              Note: `certificate_store` and `server` are not supported as filter keys.
+            subject_CN: "staging"
+        properties:
+        - name: include
+          type: object
+          additionalProperties:
+            type: string
+          example: {"certificate_thumbprint": "^3a7b9c"}
+          description: |
+            A mapping of tag key to Go regexp pattern; a certificate must match ALL rules to be reported.
+        - name: exclude
+          type: object
+          additionalProperties:
+            type: string
+          example: {"subject_CN": "internal\\.example\\.com$"}
+          description: |
+            A mapping of tag key to Go regexp pattern; a certificate is dropped if ANY rule matches.
       description: |
         Each rule maps a tag key to a Go regexp pattern matched against the tag's value.
         Invalid regexp patterns cause the check to fail at configuration time.
+
+        `include`: a certificate must match ALL include rules to be reported; a certificate
+        with no tag for a given include key fails that rule and is excluded.
+        `exclude`: a certificate is dropped if ANY exclude rule matches one of its tag values.
+        When both are specified, include is evaluated first, then exclude.
+        `certificate_store` and `server` are not supported as filter keys; use the
+        `certificate_store` / `certificate_store_regex` and `server` options instead.
+
+        Examples:
+          # Report only certificates with a specific thumbprint:
+          filters:
+            include:
+              certificate_thumbprint: "^3a7b9c"
+
+          # Exclude internal-only certificates by CN:
+          filters:
+            exclude:
+              subject_CN: "internal\\.example\\.com$"
+
+          # Scope to IIS certificates and exclude staging:
+          filters:
+            include:
+              certificate_template_name: "WebServer"
+            exclude:
+              subject_CN: "staging"
 
         Supported filter keys:
           certificate_thumbprint     SHA-1 hex thumbprint
@@ -351,18 +384,21 @@ files:
     - name: metric_patterns
       fleet_configurable: true
       value:
+        example:
+          include:
+            - <INCLUDE_REGEX>
+          exclude:
+            - <EXCLUDE_REGEX>
         type: object
         properties:
-          include:
-            type: array
-            items:
-              type: string
-            example: ["<INCLUDE_REGEX>"]
-          exclude:
-            type: array
-            items:
-              type: string
-            example: ["<EXCLUDE_REGEX>"]
+        - name: include
+          type: array
+          items:
+            type: string
+        - name: exclude
+          type: array
+          items:
+            type: string
       description: |
         A mapping of metrics to include or exclude, with each entry being a regular expression.
         

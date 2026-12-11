@@ -966,22 +966,41 @@ func TestManagerV2_insertEventIntoProfile_evictsLeastRecentlySeenVersion(t *test
 }
 
 func TestManagerV2_versionEviction_freesSpaceBeforeSizeCheck(t *testing.T) {
-	m, _ := newInsertionTestManagerV2(t)
-	m.config.RuntimeSecurity.SecurityProfileMaxImageTags = 1
+	eventTypes := append(append([]model.EventType(nil), testEventTypesV2...), model.SyscallsEventType, model.CapabilitiesEventType)
+	for _, eventType := range eventTypes {
+		t.Run(eventType.String(), func(t *testing.T) {
+			m, _ := newInsertionTestManagerV2(t)
+			m.config.RuntimeSecurity.SecurityProfileMaxImageTags = 1
+			m.config.RuntimeSecurity.SecurityProfileV2EventTypes = eventTypes
 
-	p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
-	require.NotNil(t, p)
-	require.True(t, inserted)
-	maxSize := int(p.ComputeHeapSize())
-	require.Positive(t, maxSize)
-	m.config.RuntimeSecurity.SecurityProfileV2MaxDumpSize = func() int { return maxSize }
+			makeEvent := func(tag string) *model.Event {
+				evt := newTestEventV2(eventType, tag, "known")
+				switch eventType {
+				case model.SyscallsEventType:
+					evt.Syscalls.Syscalls = []model.Syscall{unix.SYS_OPENAT}
+				case model.CapabilitiesEventType:
+					evt.CapabilitiesUsage.Attempted = 1 << unix.CAP_NET_ADMIN
+				}
+				return evt
+			}
 
-	for i := 2; i < 25; i++ {
-		p, inserted, _ = m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, fmt.Sprintf("v%d", i), "known"))
-		require.NotNil(t, p, "evicting the previous version must free room for the next one")
-		require.True(t, inserted)
-		assert.Len(t, p.GetVersions(), 1)
-		assert.Positive(t, p.ComputeHeapSize())
+			p, inserted, _ := m.insertEventIntoProfile(makeEvent("v1"))
+			require.NotNil(t, p)
+			require.True(t, inserted)
+			maxSize := int(p.ComputeHeapSize())
+			require.Positive(t, maxSize)
+			m.config.RuntimeSecurity.SecurityProfileV2MaxDumpSize = func() int { return maxSize }
+
+			// Enough versions for any eviction drift to matter: the tracked size must never go negative.
+			for i := 2; i < 55; i++ {
+				p, inserted, _ = m.insertEventIntoProfile(makeEvent(fmt.Sprintf("v%d", i)))
+				require.NotNil(t, p, "evicting the previous version must free room for the next one")
+				require.True(t, inserted)
+				assert.Len(t, p.GetVersions(), 1)
+				assert.Positive(t, p.ComputeHeapSize())
+				assert.GreaterOrEqual(t, p.ActivityTree.Stats.SizeBytes, int64(0))
+			}
+		})
 	}
 }
 

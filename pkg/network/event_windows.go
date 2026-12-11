@@ -137,6 +137,7 @@ func FlowToConnStat(cs *ConnectionStats, flow *driver.PerFlowData, enableMonoton
 	// The header does not document the encoding of the chosen version and
 	// cipher suite; the agent's observed output matches the standard TLS
 	// encodings, so they are passed through unchanged.
+	// The driver doesn't report the key exchange group yet, so it stays zero.
 	cs.TLSTags = tls.Tags{
 		ChosenVersion:   flow.Tls_version_chosen,
 		OfferedVersions: offeredTLSVersions(flow.Tls_versions_offered),

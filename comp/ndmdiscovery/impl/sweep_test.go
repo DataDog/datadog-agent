@@ -157,7 +157,7 @@ func testSweepRequestWithOptions(t *testing.T, cidr string, ignored []string, op
 		NetworkAddress:     cidr,
 		IgnoredIPAddresses: ignored,
 	}
-	plan, err := newChunkPlan(cidr, ignored, 65536)
+	plan, err := newChunkPlan(cidr, ignored)
 	require.NoError(t, err)
 
 	return sweepRequest{
@@ -190,7 +190,7 @@ func TestSweepDueInCountsFromTheLastCycleEnd(t *testing.T) {
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			require.NoError(t, cursors.Clear("ad-1"))
+			cursors.remove("ad-1")
 			if tc.state != (cursorState{}) {
 				require.NoError(t, cursors.Save("ad-1", tc.state))
 			}
@@ -787,4 +787,17 @@ func TestToDiscoveredDevicesReportsTheKindsInProbeOrder(t *testing.T) {
 	assert.Equal(t, "from-snmp", got[0].Name)
 	assert.Equal(t, []string{kindPing, kindSNMP},
 		[]string{got[0].ProbeResults[0].Kind, got[0].ProbeResults[1].Kind})
+}
+
+func TestSweepClearsTheUnscheduledMark(t *testing.T) {
+	cursors := newMemCursorStore()
+	s := newTestSweeper(t, answerAll(), &recordingReporter{}, cursors, 10)
+	require.NoError(t, cursors.Save("ad-1", cursorState{RunID: "run-1", UnscheduledAtMs: 1}))
+
+	s.clearUnscheduled("ad-1")
+	s.clearUnscheduled("never-saved")
+
+	assert.Zero(t, cursors.get("ad-1").UnscheduledAtMs)
+	assert.Equal(t, "run-1", cursors.get("ad-1").RunID)
+	assert.False(t, cursors.has("never-saved"))
 }

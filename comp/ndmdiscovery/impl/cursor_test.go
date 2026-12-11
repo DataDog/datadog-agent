@@ -6,6 +6,8 @@
 package ndmdiscoveryimpl
 
 import (
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	"github.com/DataDog/datadog-agent/pkg/persistentcache"
 )
 
 var _ cursorStore = newMemCursorStore()
@@ -43,11 +46,42 @@ func (m *memCursorStore) Save(id string, s cursorState) error {
 	return nil
 }
 
-func (m *memCursorStore) Clear(id string) error {
+func (m *memCursorStore) Delete(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.states, id)
 	return nil
+}
+
+func (m *memCursorStore) Outside(keep map[string]struct{}) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var ids []string
+	for id := range m.states {
+		if _, ok := keep[id]; !ok {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+func (m *memCursorStore) get(id string) cursorState {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.states[id]
+}
+
+func (m *memCursorStore) remove(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.states, id)
+}
+
+func (m *memCursorStore) has(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.states[id]
+	return ok
 }
 
 func TestPersistentCursorStoreRoundTrip(t *testing.T) {
@@ -70,17 +104,56 @@ func TestPersistentCursorStoreRoundTrip(t *testing.T) {
 	got, ok := store.Load("ad-1")
 	require.True(t, ok)
 	assert.Equal(t, want, got)
-
-	require.NoError(t, store.Clear("ad-1"))
-	_, ok = store.Load("ad-1")
-	assert.False(t, ok)
 }
 
-func TestPersistentCursorStoreClearIsIdempotent(t *testing.T) {
+func TestPersistentCursorStoreKeepsTheUnscheduledMark(t *testing.T) {
 	cfg := configmock.New(t)
 	cfg.SetInTest("run_path", t.TempDir())
 	store := newPersistentCursorStore()
-	assert.NoError(t, store.Clear("never-written"))
+
+	require.NoError(t, store.Save("ad-1", cursorState{RunID: "run-1", UnscheduledAtMs: 1700000000000}))
+	got, ok := store.Load("ad-1")
+
+	require.True(t, ok)
+	assert.Equal(t, int64(1700000000000), got.UnscheduledAtMs)
+}
+
+func TestPersistentCursorStoreDeleteRemovesTheFile(t *testing.T) {
+	cfg := configmock.New(t)
+	cfg.SetInTest("run_path", t.TempDir())
+	store := newPersistentCursorStore()
+	require.NoError(t, store.Save("ad-1", cursorState{RunID: "run-1"}))
+
+	require.NoError(t, store.Delete("ad-1"))
+	require.NoError(t, store.Delete("ad-1"), "deleting a missing cursor is a no-op")
+
+	path, err := persistentcache.GetFileForKey(cursorKey("ad-1"))
+	require.NoError(t, err)
+	_, err = os.Stat(path)
+	assert.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestPersistentCursorStoreListsTheCursorsOutsideTheKeepSet(t *testing.T) {
+	cfg := configmock.New(t)
+	cfg.SetInTest("run_path", t.TempDir())
+	store := newPersistentCursorStore()
+	for _, id := range []string{"kept", "gone"} {
+		require.NoError(t, store.Save(id, cursorState{RunID: id}))
+	}
+	require.NoError(t, persistentcache.Write(cursorKey("cleared"), ""))
+
+	ids, err := store.Outside(map[string]struct{}{"kept": {}})
+
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"gone", "cleared"}, ids)
+}
+
+func TestPersistentCursorStoreListsNothingWithoutADirectory(t *testing.T) {
+	cfg := configmock.New(t)
+	cfg.SetInTest("run_path", filepath.Join(t.TempDir(), "missing"))
+	ids, err := newPersistentCursorStore().Outside(nil)
+	require.NoError(t, err)
+	assert.Empty(t, ids)
 }
 
 func TestRangeDigestIsStable(t *testing.T) {

@@ -1,0 +1,4 @@
+---
+fixes:
+  - |
+    GPU Monitoring: fix missing GPU metrics on NVIDIA MIG-backed vGPU where the smallest GPU instance profile is not supported.
