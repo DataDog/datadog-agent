@@ -66,25 +66,27 @@ func (s *ELFStream) assignSectionOffsets(inputSize int64) error {
 }
 
 // planProgramHeaders keeps segment addresses for address lookup, but maps no
-// file bytes, except the generated headers when a LOAD covered them.
-func (s *ELFStream) planProgramHeaders() error {
-	headersLoad, err := s.unmapSegments()
+// file bytes, except the generated headers when a LOAD covered them, and the
+// notes. It runs after layout, so inputPhoff is where the input's program
+// headers were.
+func (s *ELFStream) planProgramHeaders(inputPhoff uint64) error {
+	headersLoad, err := s.unmapSegments(inputPhoff)
 	if err != nil {
 		return err
 	}
 	return s.relocatePHDR(headersLoad)
 }
 
-// unmapSegments clears the file bytes of every segment, and returns the index of
-// the first LOAD that covered the headers, now mapping the generated headers,
-// or -1.
-func (s *ELFStream) unmapSegments() (int, error) {
+// unmapSegments clears the file bytes of every segment, except notes still held
+// by retained sections, and returns the index of the first LOAD that covered the
+// headers, now mapping the generated headers, or -1.
+func (s *ELFStream) unmapSegments(inputPhoff uint64) (int, error) {
 	hdr := &s.elfHeader
 	headersSize := ehdrSize + uint64(hdr.Phnum)*phdrSize
 	headersLoad := -1
 	for i := range s.programHeaders {
 		prog := &s.programHeaders[i]
-		coversHeaders := prog.Type == uint32(elf.PT_LOAD) && prog.Off == 0 && prog.Filesz >= hdr.Phoff+uint64(hdr.Phnum)*phdrSize
+		coversHeaders := prog.Type == uint32(elf.PT_LOAD) && prog.Off == 0 && prog.Filesz >= inputPhoff+uint64(hdr.Phnum)*phdrSize
 		if prog.Align != 0 && prog.Align&(prog.Align-1) != 0 {
 			return -1, errors.New("invalid program alignment")
 		}
@@ -92,6 +94,14 @@ func (s *ELFStream) unmapSegments() (int, error) {
 			// There is no interpreter path in the output; keep the slot.
 			*prog = elf.Prog64{Type: uint32(elf.PT_NULL)}
 			continue
+		}
+		if prog.Type == uint32(elf.PT_NOTE) {
+			// As objcopy does, keep pointing at the notes, so readers that find
+			// build IDs through program headers still do.
+			if offset, ok := s.outputRange(prog.Off, prog.Filesz); ok && (prog.Align <= 1 || offset%prog.Align == prog.Vaddr%prog.Align) {
+				prog.Off = offset
+				continue
+			}
 		}
 		// Off and Vaddr must stay congruent modulo Align.
 		prog.Off, prog.Filesz = 0, 0
@@ -108,6 +118,31 @@ func (s *ELFStream) unmapSegments() (int, error) {
 		}
 	}
 	return headersLoad, nil
+}
+
+// outputRange returns where the input range [offset, offset+size) is in the
+// output, when retained sections cover it exactly, in order and contiguously.
+func (s *ELFStream) outputRange(offset, size uint64) (uint64, bool) {
+	if size == 0 || size > math.MaxUint64-offset {
+		return 0, false
+	}
+	var covered, start uint64
+	for i := 1; i < len(s.sections); i++ {
+		sec := &s.sections[i]
+		if sec.typ() == elf.SHT_NOBITS || sec.inputSize == 0 || sec.inputOffset < offset || sec.inputOffset >= offset+size {
+			continue
+		}
+		// Sections are laid out in index order, so each one must start where the
+		// previous one ended, in the input and in the output.
+		if sec.inputOffset != offset+covered || sec.inputSize > size-covered || (covered != 0 && sec.header.Off != start+covered) {
+			return 0, false
+		}
+		if covered == 0 {
+			start = sec.header.Off
+		}
+		covered += sec.inputSize
+	}
+	return start, covered == size
 }
 
 // relocatePHDR points PT_PHDR at the generated program headers, inside

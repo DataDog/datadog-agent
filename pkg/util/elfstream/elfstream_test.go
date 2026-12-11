@@ -159,8 +159,9 @@ func TestELFStreamMetadataPhase(t *testing.T) {
 	r.size, r.maxRead = 0, 0
 	require.NoError(t, s.selectSections(nil))
 	require.NoError(t, s.checkRetainedSections(int64(len(input))))
-	require.NoError(t, s.planProgramHeaders())
+	inputPhoff := s.elfHeader.Phoff
 	require.NoError(t, s.planLayout(int64(len(input))))
+	require.NoError(t, s.planProgramHeaders(inputPhoff))
 	require.Zero(t, r.maxRead)
 }
 
@@ -214,6 +215,45 @@ func TestELFStreamProgramHeaderMapping(t *testing.T) {
 		require.Zero(t, emitted.Progs[1].Filesz)
 		require.Zero(t, emitted.Progs[1].Memsz)
 	})
+}
+
+// PT_NOTE keeps pointing at the notes, as objcopy's does, when retained
+// sections hold all of its bytes at an offset its alignment allows; otherwise it
+// maps none.
+func TestELFStreamMapsNoteSegments(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		first, last int
+		align       uint64
+		want        string // Mapped bytes, or "" for none.
+	}{
+		"notes":          {4, 4, 1, "build-id"},
+		"several":        {3, 4, 1, "debug informationbuild-id"}, // .debug_info, then the note.
+		"omitted":        {2, 2, 1, ""},                          // .rodata
+		"partly_omitted": {4, 5, 1, ""},                          // The note, then .gdb_index.
+		"misaligned":     {4, 4, maxAlignment, ""},               // Vaddr is 1 below a multiple of the alignment.
+	} {
+		t.Run(name, func(t *testing.T) {
+			input := testELF(t, binary.LittleEndian)
+			original, err := elf.NewFile(bytes.NewReader(input))
+			require.NoError(t, err)
+			first, last := original.Sections[tc.first], original.Sections[tc.last]
+			size := last.Offset + last.Size - first.Offset
+			vaddr := 0x400000 + first.Offset
+			if tc.align > 1 {
+				vaddr = 0x400000 + tc.align - 1
+			}
+			var ph bytes.Buffer
+			require.NoError(t, binary.Write(&ph, binary.LittleEndian, elf.Prog64{Type: uint32(elf.PT_NOTE), Flags: uint32(elf.PF_R), Off: first.Offset, Vaddr: vaddr, Paddr: vaddr, Filesz: size, Memsz: size, Align: tc.align}))
+			copy(input[ehdrSize:], ph.Bytes())
+			_, ef := exportELF(t, input, StreamOptions{})
+			prog := ef.Progs[0]
+			require.Equal(t, elf.PT_NOTE, prog.Type)
+			notes, err := io.ReadAll(prog.Open())
+			require.NoError(t, err)
+			require.Equal(t, tc.want, string(notes))
+		})
+	}
 }
 
 func TestELFStreamPreservesCompressedSectionBytes(t *testing.T) {
