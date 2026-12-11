@@ -220,7 +220,8 @@ func (at *ActivityTree) insertMount(cgroupInode uint64, nsID uint32, mountPoint,
 	if mn, ok := at.mountIndex[key]; ok {
 		if !dryRun {
 			before := mn.size()
-			mn.MountRoot = mountRoot
+			// the mount root is not part of the key: like every field outside the key, it keeps the value of the
+			// first insert
 			if isBase && nsID != 0 {
 				mn.addBaseNamespaceID(nsID)
 			}

@@ -72,10 +72,10 @@ func TestInsertMountDifferentRootDedups(t *testing.T) {
 	now := time.Unix(0, 1000)
 
 	require.True(t, at.InsertMount(testCgroupA, testNsA, "/merged", "/run/a", "overlay", 0, tagID, Runtime, now, false))
-	// same point/fs/flags but a different (per-run) root dedups and refreshes the root
+	// same point/fs/flags but a different (per-run) root dedups and keeps the root of the first insert
 	require.False(t, at.InsertMount(testCgroupA, testNsA, "/merged", "/run/b", "overlay", 0, tagID, Runtime, now, false))
 	require.Len(t, at.Mounts, 1)
-	assert.Equal(t, "/run/b", at.Mounts[0].MountRoot)
+	assert.Equal(t, "/run/a", at.Mounts[0].MountRoot)
 }
 
 func TestInsertMountFlagDifferenceKeepsBoth(t *testing.T) {
