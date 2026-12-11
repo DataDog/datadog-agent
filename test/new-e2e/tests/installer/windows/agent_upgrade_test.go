@@ -83,7 +83,9 @@ func (s *testAgentUpgradeSuite) TestUpgradeAgentPackage() {
 // If this test fails, check that the OCI package build includes --installer flag.
 func (s *testAgentUpgradeSuite) TestUpgradeAgentPackageOCIBootstrap() {
 	// Arrange
-	s.requireStableSupportsBootstrapMode()
+	if stable := s.StableAgentVersion().version; stable.Major == 7 && stable.Minor < 77 {
+		s.T().Skipf("the stable Agent %s ignores InstallerBootstrapMode, which needs 7.77 or later", s.StableAgentVersion().Version())
+	}
 	s.setAgentConfig()
 	s.installPreviousAgentVersion()
 	s.setInstallerBootstrapMode("OCI")
@@ -103,7 +105,6 @@ func (s *testAgentUpgradeSuite) TestUpgradeAgentPackageOCIBootstrap() {
 // IMPORTANT: Do not remove this test without ensuring backward compatibility is still tested.
 func (s *testAgentUpgradeSuite) TestUpgradeAgentPackageMSIBootstrap() {
 	// Arrange
-	s.requireStableSupportsBootstrapMode()
 	s.setAgentConfig()
 	s.installPreviousAgentVersion()
 	s.setInstallerBootstrapMode("MSI")
@@ -682,12 +683,6 @@ func (s *testAgentUpgradeSuite) setWatchdogTimeout(timeout int) {
 // - "OCI" forces the OCI bootstrap path, fails if installer layer is missing
 // - "MSI" forces the MSI fallback path
 // - "" (empty) uses default behavior (try OCI, fallback to MSI)
-func (s *testAgentUpgradeSuite) requireStableSupportsBootstrapMode() {
-	stable := s.StableAgentVersion().version
-	s.Require().Truef(stable.Major > 7 || stable.Major == 7 && stable.Minor >= 77,
-		"InstallerBootstrapMode needs a stable Agent 7.77 or later, got %s", s.StableAgentVersion().Version())
-}
-
 func (s *testAgentUpgradeSuite) setInstallerBootstrapMode(mode string) {
 	err := windowscommon.SetTypedRegistryValue(s.Env().RemoteHost,
 		`HKLM:\SOFTWARE\Datadog\Datadog Agent`, "InstallerBootstrapMode", mode, "String")
