@@ -14,6 +14,8 @@
 // first few long-header datagrams of each UDP flow that starts with a client Initial.
 
 #define QUIC_LONG_HEADER_FIXED 0xc0 // header form and fixed bits
+// BPF_F_CURRENT_CPU, which the headers that runtime compilation uses on older kernels lack
+#define QUIC_CURRENT_CPU 0xffffffffULL
 #define QUIC_V1 0x00000001
 #define QUIC_V2 0x6b3343cf
 // RFC 9000 Section 14.1: a client pads every datagram that carries an Initial to at least 1200 bytes
@@ -142,7 +144,7 @@ static __always_inline void quic_copy_initials(struct __sk_buff *skb) {
         event.len = skb_info.data_off + QUIC_MAX_COPY;
     }
     // For socket filters, the upper 32 bits of flags ask the kernel to append that many bytes of the packet.
-    __u64 flags = BPF_F_CURRENT_CPU | ((__u64)event.len << 32);
+    __u64 flags = QUIC_CURRENT_CPU | ((__u64)event.len << 32);
     bpf_perf_event_output(skb, &quic_initial_events, flags, &event, sizeof(event));
 }
 
