@@ -18,9 +18,21 @@ new-e2e-base:
   extends: .new_e2e_template
   needs:
     - agent_deb-x64-a7
+    - !reference [.needs_fakeintake_publish]
   rules:
     - !reference [.except_light_pipeline]
+    - !reference [.except_disable_e2e_tests]
     - !reference [.except_coverage_pipeline]
+    # Fakeintake, e2e-framework, and test-definition changes always run it; otherwise it is manual
+    # on PRs when DISABLE_PRE_MERGE_TESTS_AGENT is "true".
+    - !reference [.on_e2e_infra_changes]
+    - if: $DISABLE_PRE_MERGE_TESTS_AGENT == "true"
+      changes:
+        paths:
+          - test/new-e2e/tests/agent-devx/**/*
+        compare_to: $COMPARE_TO_BRANCH
+      when: on_success
+    - !reference [.on_e2e_pr_manual]
     - when: on_success
   variables:
     TARGETS: ./tests/agent-devx
