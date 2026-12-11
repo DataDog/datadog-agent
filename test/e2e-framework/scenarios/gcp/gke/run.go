@@ -63,6 +63,7 @@ func Run(ctx *pulumi.Context) error {
 		k8sAgentOptions = append(
 			k8sAgentOptions,
 			kubernetesagentparams.WithNamespace("datadog"),
+			kubernetesagentparams.WithGkeCos(),
 		)
 
 		if env.GKEAutopilot() {
