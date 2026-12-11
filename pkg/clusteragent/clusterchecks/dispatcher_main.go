@@ -217,6 +217,11 @@ func newDispatcher(tagger tagger.Component) *dispatcher {
 func (d *dispatcher) Stop() {
 }
 
+// ExclusionScopes implements scheduler.Scheduler#ExclusionScopes.
+func (d *dispatcher) ExclusionScopes() []workloadfilter.Scope {
+	return []workloadfilter.Scope{workloadfilter.MetricsFilter}
+}
+
 // Schedule implements the scheduler.Scheduler interface
 func (d *dispatcher) Schedule(configs []integration.Config) {
 	var failedConfigs, excludedConfigs int

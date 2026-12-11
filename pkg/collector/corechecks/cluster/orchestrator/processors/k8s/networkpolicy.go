@@ -25,7 +25,6 @@ func NewNetworkPolicyHandlers(tagger tagger.Component) *NetworkPolicyHandlers {
 		Extract: k8sTransformers.ExtractNetworkPolicy,
 		Tags:    func(m *model.NetworkPolicy) *[]string { return &m.Tags },
 		YAML:    func(m *model.NetworkPolicy) *[]byte { return &m.Yaml },
-		Entity:  common.MetadataEntity[*netv1.NetworkPolicy],
 		Message: func(h common.MessageHeader, models []*model.NetworkPolicy) model.MessageBody {
 			return &model.CollectorNetworkPolicy{
 				ClusterName:     h.ClusterName,

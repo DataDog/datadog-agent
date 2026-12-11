@@ -26,6 +26,7 @@ import (
 	connlib "github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/connection"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/httpdomain"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/privateconnection"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/runnerkey"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 	privateactionspb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/privateactions"
 )
@@ -53,7 +54,8 @@ func allowsAction(task *types.Task, patterns []string) bool {
 }
 
 type privateCredentialResolver struct {
-	config model.Reader
+	config  model.Reader
+	keyring *runnerkey.Keyring
 }
 
 type PrivateConnectionConfig struct {
@@ -70,14 +72,15 @@ type Credential struct {
 
 // NewPrivateCredentialResolver validates configured credentials and retains the
 // live config so subsequent tasks pick up secret refreshes. A nil config supports
-// connections that do not reference runner credentials.
-func NewPrivateCredentialResolver(config model.Reader) (PrivateCredentialResolver, error) {
+// connections that do not reference runner credentials. keyring opens secrets
+// Datadog seals to the runner encryption key; it is nil for runners without one.
+func NewPrivateCredentialResolver(config model.Reader, keyring *runnerkey.Keyring) (PrivateCredentialResolver, error) {
 	if config != nil {
 		if _, err := readCredentialValues(config); err != nil {
 			return nil, err
 		}
 	}
-	return &privateCredentialResolver{config: config}, nil
+	return &privateCredentialResolver{config: config, keyring: keyring}, nil
 }
 
 func readCredentialValues(config model.Reader) (map[string]par.CredentialConfig, error) {
@@ -143,7 +146,7 @@ func (p *privateCredentialResolver) ResolveCredentials(ctx context.Context, task
 		}, nil
 	case privateactionspb.CredentialsType_BASIC_AUTH:
 		if len(connInfo.GetTokensV2()) > 0 {
-			resolvedTokens, err := p.resolveConnectionTokensV2(connInfo.GetTokensV2(), task)
+			resolvedTokens, err := p.resolveConnectionTokensV2(ctx, connInfo.GetTokensV2(), task)
 			if err != nil {
 				return nil, err
 			}
@@ -164,7 +167,7 @@ func (p *privateCredentialResolver) ResolveCredentials(ctx context.Context, task
 			HttpDetails: details,
 		}, nil
 	case privateactionspb.CredentialsType_CONNECTION_TOKENS_V2:
-		resolvedTokens, err := p.resolveConnectionTokensV2(connInfo.GetTokensV2(), task)
+		resolvedTokens, err := p.resolveConnectionTokensV2(ctx, connInfo.GetTokensV2(), task)
 		if err != nil {
 			return nil, err
 		}
@@ -178,7 +181,7 @@ func (p *privateCredentialResolver) ResolveCredentials(ctx context.Context, task
 	return nil, fmt.Errorf("unsupported credential type: %s", connInfo.CredentialsType)
 }
 
-func (p *privateCredentialResolver) resolveConnectionTokensV2(tokens []*privateactionspb.ConnectionTokenV2, task *types.Task) ([]*privateactionspb.ConnectionToken, error) {
+func (p *privateCredentialResolver) resolveConnectionTokensV2(ctx context.Context, tokens []*privateactionspb.ConnectionTokenV2, task *types.Task) ([]*privateactionspb.ConnectionToken, error) {
 	resolved := make([]*privateactionspb.ConnectionToken, 0, len(tokens))
 	var domainRestrictions [][]string
 	var credentialValues map[string]par.CredentialConfig
@@ -217,6 +220,12 @@ func (p *privateCredentialResolver) resolveConnectionTokensV2(tokens []*privatea
 				domainRestrictions = append(domainRestrictions, credential.AllowedHTTPDomains)
 			}
 			value = credential.Value
+		case *privateactionspb.ConnectionTokenV2_Sealed_:
+			opened, err := p.openSealedToken(ctx, source.Sealed)
+			if err != nil {
+				return nil, fmt.Errorf("could not resolve connection token %q: %w", connlib.GetName(token), err)
+			}
+			value = opened
 		default:
 			return nil, fmt.Errorf("unsupported source for connection token %q", connlib.GetName(token))
 		}
@@ -235,6 +244,26 @@ func (p *privateCredentialResolver) resolveConnectionTokensV2(tokens []*privatea
 		}
 	}
 	return resolved, nil
+}
+
+// openSealedToken opens a secret Datadog sealed to the runner encryption key.
+// Errors never include the plaintext.
+func (p *privateCredentialResolver) openSealedToken(ctx context.Context, sealed *privateactionspb.ConnectionTokenV2_Sealed) (string, error) {
+	if keyType := sealed.GetKeyType(); keyType != privateactionspb.ConnectionTokenV2_Sealed_RUNNER_ENCRYPTION_KEY {
+		return "", fmt.Errorf("unsupported sealed key type %s", keyType)
+	}
+	if p.keyring == nil {
+		return "", errors.New("secret is sealed to a runner encryption key, but this runner has no encryption key")
+	}
+	key, err := p.keyring.Lookup(ctx, sealed.GetKeyId())
+	if err != nil {
+		return "", err
+	}
+	plaintext, err := key.Open(sealed.GetEncryptedValue())
+	if err != nil {
+		return "", err
+	}
+	return string(plaintext), nil
 }
 
 // httpDestination reads only the verified payload. It does not constrain

@@ -41,6 +41,7 @@ func TestDeploymentHandlers_BeforeCacheCheck(t *testing.T) {
 	}
 
 	ctx := processorstest.NewProcessorContextBeforeCacheCheck("apps", "deployments")
+	ctx.Kind = "Deployment"
 	entityID := taggertypes.NewEntityID(
 		taggertypes.KubernetesDeployment,
 		resource.Namespace+"/"+resource.Name,

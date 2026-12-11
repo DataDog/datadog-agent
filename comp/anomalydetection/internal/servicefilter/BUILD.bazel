@@ -1,0 +1,38 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "servicefilter",
+    srcs = [
+        "annotation.go",
+        "filter.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/comp/anomalydetection/internal/servicefilter",
+    visibility = [
+        "//comp/anomalydetection:__subpackages__",
+        "@com_github_datadog_datadog_agent_comp_anomalydetection_observer_def//:__subpackages__",
+        "@com_github_datadog_datadog_agent_comp_anomalydetection_recorder_def//:__subpackages__",
+        "@com_github_datadog_datadog_agent_comp_anomalydetection_severityevents_def//:__subpackages__",
+    ],
+    deps = [
+        "//comp/anomalydetection/internal/logging",
+        "//pkg/config/model",
+        "//pkg/tagset",
+    ],
+)
+
+dd_agent_go_test(
+    name = "servicefilter_test",
+    srcs = [
+        "annotation_test.go",
+        "filter_test.go",
+    ],
+    embed = [":servicefilter"],
+    deps = [
+        "//pkg/config/model",
+        "//pkg/tagset",
+        "//pkg/util/log",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)

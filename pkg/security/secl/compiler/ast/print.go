@@ -76,9 +76,11 @@ func (p printer) sprint(node Node) {
 		}
 		p.sprintArray(members)
 	case *IdentArray:
-		sb.WriteString("[")
-		sb.WriteString(strings.Join(node.Names, " "))
-		sb.WriteString("]")
+		members := make([]Node, 0, len(node.Members))
+		for _, member := range node.Members {
+			members = append(members, member)
+		}
+		p.sprintArray(members)
 	default:
 		fmt.Fprintf(sb, "<%T>", node)
 	}

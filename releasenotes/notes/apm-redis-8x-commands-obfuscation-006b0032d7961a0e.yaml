@@ -1,0 +1,13 @@
+---
+fixes:
+  - |
+    APM: Fix Redis obfuscation of several commands, most of them added in
+    Redis 8.4 to 8.12. The values compared by ``SET`` and ``DELEX`` conditions
+    (``IFEQ``, ``IFNE``, ``IFDEQ``, ``IFDNE``), the values of ``MSETEX``,
+    ``HIMPORT SET`` and the array commands (``ARSET``, ``ARMSET``,
+    ``ARINSERT``, ``ARRING``, ``AROP``, ``ARGREP``), the members of ``SADDEX``,
+    ``ZMOVEMEMBER`` and the set member expiration commands (``SEXPIRE``,
+    ``STTL``, ``SPERSIST`` and others), the serialized values of
+    ``RESTORE-ASKING`` and ``FUNCTION RESTORE``, the arguments of ``MODULE LOAD``
+    and ``MODULE LOADEX``, and the messages of ``ECHO`` and ``PING`` were left
+    in the span tag instead of being replaced with ``?``.

@@ -1,0 +1,35 @@
+load("@@//compliance/rules:purl.bzl", "purl_for_generic")
+load("@package_metadata//licenses/rules:license.bzl", "license")
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
+load("@rules_cc//cc:defs.bzl", "cc_binary")
+load("@semodule_utils_constants//:constants.bzl", "URL", "VERSION")
+
+package(default_package_metadata = [":package_metadata"])
+
+package_metadata(
+    name = "package_metadata",
+    attributes = [
+        ":license",
+    ],
+    purl = purl_for_generic(
+        download_url = URL,
+        package = "semodule_utils",
+        version = VERSION,
+    ),
+)
+
+license(
+    name = "license",
+    kind = "@package_metadata//licenses/spdx:GPL-2.0",
+    text = "LICENSE",
+    visibility = ["//visibility:public"],
+)
+
+cc_binary(
+    name = "semodule_package",
+    srcs = ["semodule_package/semodule_package.c"],
+    copts = ["-O2"],
+    local_defines = ["_GNU_SOURCE"],
+    visibility = ["//visibility:public"],
+    deps = ["@libsepol"],
+)

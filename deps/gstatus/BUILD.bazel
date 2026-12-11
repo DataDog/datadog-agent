@@ -1,6 +1,6 @@
 # gstatus - GlusterFS status tool run by the glusterfs integration.
 
-load("@rules_license//rules:license.bzl", "license")
+load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_filegroup", "pkg_files", "strip_prefix")
 load("//bazel/rules:dd_agent_expand_template.bzl", "dd_agent_expand_template")
 
@@ -11,16 +11,16 @@ package(
 
 license(
     name = "license",
-    license_kinds = ["@rules_license//licenses/spdx:GPL-3.0-only"],
-    license_text = "@gstatus_license//file",
+    kind = "@package_metadata//licenses/spdx:GPL-3.0-only",
+    text = "@gstatus_license//file",
     visibility = ["//visibility:public"],
 )
 
 # glustercli is "GPLv2 or LGPLv3+", the latter being the GPLv3-compatible option taken.
 license(
     name = "glustercli_license",
-    license_kinds = ["@rules_license//licenses/spdx:LGPL-3.0-or-later"],
-    license_text = "@gstatus//:glustercli-COPYING-LGPLV3",
+    kind = "@package_metadata//licenses/spdx:LGPL-3.0-or-later",
+    text = "@gstatus//:glustercli-COPYING-LGPLV3",
 )
 
 dd_agent_expand_template(

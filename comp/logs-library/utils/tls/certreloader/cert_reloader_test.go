@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -150,17 +151,19 @@ func TestShouldReload_AfterErrorCacheTimeout(t *testing.T) {
 }
 
 func TestCancelStopsBackground(t *testing.T) {
-	dir := t.TempDir()
-	certFile, keyFile := writeTestCert(t, dir, "cancel-test")
+	synctest.Test(t, func(t *testing.T) {
+		dir := t.TempDir()
+		certFile, keyFile := writeTestCert(t, dir, "cancel-test")
 
-	ctx, cancel := context.WithCancel(context.Background())
-	r := New(ctx, certFile, keyFile, RealClock())
-	cancel()
+		ctx, cancel := context.WithCancel(context.Background())
+		r := New(ctx, certFile, keyFile, RealClock())
+		cancel()
 
-	time.Sleep(50 * time.Millisecond)
-	cert, err := r.GetCertificate(nil)
-	require.NoError(t, err)
-	assert.NotNil(t, cert, "certificate should still be available after cancel")
+		synctest.Wait() // let the reloader's loop observe the cancellation
+		cert, err := r.GetCertificate(nil)
+		require.NoError(t, err)
+		assert.NotNil(t, cert, "certificate should still be available after cancel")
+	})
 }
 
 func TestReloadPicksUpNewCert(t *testing.T) {

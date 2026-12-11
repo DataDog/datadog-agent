@@ -420,8 +420,7 @@ func (p *parser) parsePrimary() ast.Node {
 
 	switch tok.Kind {
 	case Ident:
-		p.next()
-		return p.parseName(tok)
+		return p.parseName(p.parseIdent())
 	case Int:
 		return p.parseInt(nil)
 	case String:
@@ -462,16 +461,23 @@ func (p *parser) parsePrimary() ast.Node {
 	return nil
 }
 
-// parseName parses a name: an identifier, the token of which is already
-// consumed, and the chain of the selectors and the subscripts over it.
+// parseIdent parses an identifier, the current token being one.
+func (p *parser) parseIdent() *ast.Ident {
+	ident := &ast.Ident{Meta: ast.At(p.tok.Pos), Name: p.tok.Text}
+	p.next()
+	return ident
+}
+
+// parseName parses a name: an identifier, already parsed, and the chain of the
+// selectors and the subscripts over it.
 //
 //	Name → Ident { "." Ident | "[" Operation(0) "]" }
 //
 // A subscript isn't a comparison or a logical operation: the recovery of the
 // logical levels only stops at a `)`, it would skip the `]`.
-func (p *parser) parseName(tok Token) ast.Node {
-	meta := ast.At(tok.Pos)
-	var node ast.Node = &ast.Ident{Meta: meta, Name: tok.Text}
+func (p *parser) parseName(ident *ast.Ident) ast.Node {
+	meta := ident.Meta
+	var node ast.Node = ident
 	for {
 		switch p.tok.Kind {
 		case Dot:
@@ -515,9 +521,7 @@ func (p *parser) parseFieldRef() ast.Node {
 		p.errorExpected("field name after `%{`", "")
 		return nil
 	}
-	ident := p.tok
-	p.next()
-	name := p.parseName(ident)
+	name := p.parseName(p.parseIdent())
 	if name == nil {
 		// already reported
 		return nil
@@ -691,7 +695,7 @@ func (p *parser) parseArray() ast.Node {
 
 	var (
 		members []*ast.Literal
-		idents  []string
+		idents  []*ast.Ident
 	)
 
 	for {
@@ -702,23 +706,13 @@ func (p *parser) parseArray() ast.Node {
 		}
 
 		if kind == identArray {
-			// a member is a constant, its name is kept as written
-			tok := p.tok
-			p.next()
-			name := p.parseName(tok)
-			if name == nil || len(p.errs) > 0 {
-				// already reported
+			// a member is the name of a constant, a lone identifier
+			idents = append(idents, p.parseIdent())
+			if p.tok.Kind == Dot || p.tok.Kind == LBracket {
+				p.errorExpected("`,` or `]`", "the members of an array of identifiers are constants")
 				p.skipArray()
 				return nil
 			}
-			// printed recursively, before parse checks the depth of the tree
-			if _, ok := name.(*ast.Ident); !ok {
-				if node, ok := ast.TooDeep(name, ast.MaxDepth); ok {
-					p.errorTooDeep(node)
-					panic(bailout{})
-				}
-			}
-			idents = append(idents, ast.Sprint(name))
 		} else if member, ok := p.parseMember().(*ast.Literal); ok {
 			members = append(members, member)
 		} else {
@@ -740,7 +734,7 @@ func (p *parser) parseArray() ast.Node {
 	}
 
 	if kind == identArray {
-		return &ast.IdentArray{Meta: meta, Names: idents}
+		return &ast.IdentArray{Meta: meta, Members: idents}
 	}
 	return &ast.Array{Meta: meta, Members: members}
 }

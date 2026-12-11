@@ -12,6 +12,8 @@ export PATH
 
 BUILD_DIR=/opt/dd-build
 DNF=/opt/freeware/bin/dnf-3
+PIP_CACHE_DIR=$BUILD_DIR/pip-cache
+export PIP_CACHE_DIR
 # Run this script from within the agent repo; AGENT_SRC is the nearest .git
 # ancestor of the current directory.
 AGENT_SRC=$PWD
@@ -36,7 +38,7 @@ dnf_install() {
 # ── Preflight ─────────────────────────────────────────────────────────────────
 [ "$(id -u)" -eq 0 ] || { echo "ERROR: run as root" >&2; exit 1; }
 
-mkdir -p "$BUILD_DIR/.done" "$BUILD_DIR/bin" "$BUILD_DIR/gocache" "$BUILD_DIR/buildtmp" "$BUILD_DIR/logs"
+mkdir -p "$BUILD_DIR/.done" "$BUILD_DIR/bin" "$BUILD_DIR/gocache" "$BUILD_DIR/buildtmp" "$BUILD_DIR/logs" "$PIP_CACHE_DIR"
 
 # ── Step 1: grow /opt ────────────────────────────────────────────────────────
 _opt_cur=$(lsfs /opt 2>/dev/null | awk 'NR==2{print $5}')

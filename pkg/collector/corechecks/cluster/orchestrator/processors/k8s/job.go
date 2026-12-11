@@ -26,7 +26,6 @@ func NewJobHandlers(tagger tagger.Component) *JobHandlers {
 		Extract: k8sTransformers.ExtractJob,
 		Tags:    func(m *model.Job) *[]string { return &m.Tags },
 		YAML:    func(m *model.Job) *[]byte { return &m.Yaml },
-		Entity:  common.MetadataEntity[*batchv1.Job],
 		Scrub:   func(r *batchv1.Job, s *redact.DataScrubber) { redact.ScrubPodTemplateSpec(&r.Spec.Template, s) },
 		Message: func(h common.MessageHeader, models []*model.Job) model.MessageBody {
 			return &model.CollectorJob{

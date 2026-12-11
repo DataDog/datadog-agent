@@ -14,66 +14,6 @@ register_toolchains(
 )
 
 http_archive(
-    name = "util-linux",
-    build_file = "//deps:util-linux.BUILD.bazel",
-    files = {
-        "generated/config.h": "//deps:util-linux/config.h",
-    },
-    sha256 = "af3241e7776964dcb6bb9a811ca7b0d93000b563e2ae2a8df8f80a7cd6e04d56",
-    strip_prefix = "util-linux-2.42.4",
-    urls = [
-        "https://mirrors.edge.kernel.org/pub/linux/utils/util-linux/v2.42/util-linux-2.42.4.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "checkpolicy",
-    build_file = "//deps:checkpolicy.BUILD.bazel",
-    sha256 = "9b81bfceef7fa9d02f9872e56a786f343dc58ef4b5713dce0d5c416e5b84cefa",
-    strip_prefix = "checkpolicy-3.11",
-    urls = [
-        "https://github.com/SELinuxProject/selinux/releases/download/3.11/checkpolicy-3.11.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "semodule_utils",
-    build_file = "//deps:semodule_utils.BUILD.bazel",
-    sha256 = "0c574e15413ff7ed660c45e011befe248bb89eaa273db6f56eb297d61deb2ed6",
-    strip_prefix = "semodule-utils-3.11",
-    urls = [
-        "https://github.com/SELinuxProject/selinux/releases/download/3.11/semodule-utils-3.11.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "nghttp2",
-    files = {
-        "BUILD.bazel": "//deps:nghttp2/nghttp2.BUILD.bazel",
-        "config.h": "//deps:nghttp2/config.h",
-    },
-    sha256 = "aa317e2cf9dca6afa0aed68f8fad6ff303ec6982e25a78c75c0b65e2b9b3ded5",
-    strip_prefix = "nghttp2-1.70.0",
-    urls = [
-        "https://github.com/nghttp2/nghttp2/releases/download/v1.70.0/nghttp2-1.70.0.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "libxslt",
-    files = {
-        "config-linux-x86_64.h": "//deps:libxslt/config-linux-x86_64.h",
-        "config-linux-arm64.h": "//deps:libxslt/config-linux-arm64.h",
-        "BUILD.bazel": "//deps:libxslt/overlay.BUILD.bazel",
-    },
-    sha256 = "9acfe68419c4d06a45c550321b3212762d92f41465062ca4ea19e632ee5d216e",
-    strip_prefix = "libxslt-1.1.45",
-    urls = [
-        "https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.45.tar.xz",
-    ],
-)
-
-http_archive(
     name = "openssl_fips",
     files = {
         "BUILD.bazel": "//deps/openssl_fips:openssl_fips.BUILD.bazel",

@@ -1,0 +1,48 @@
+# Start the KJob Kubernetes performance tests of SMP in a child pipeline, when a PR
+# label selects the run. test/regression/kjob/README.md explains the labels and retries.
+# The parent pipeline does not wait for the child (no strategy: depend), as for the
+# regression detector, so a labeled run does not delay this pipeline.
+# - smp-run-k8s-experiments: single_machine_performance-kjob-trigger, with the default images.
+# - smp-run-k8s-experiments-with-build: single_machine_performance-kjob-with-build-trigger,
+#   with the images of this commit. This label wins when the PR has both labels.
+.single_machine_performance-kjob-trigger:
+  stage: functional_test
+  allow_failure: true
+  variables:
+    # The trigger passes the global variables to the child pipeline, and they win over job
+    # variables there. The pr-commenter image of the comment job needs this value, as in
+    # trigger-single-machine-performance-regression_detector.
+    FF_KUBERNETES_HONOR_ENTRYPOINT: false
+  trigger:
+    include:
+      - local: .gitlab/childs/smp-kjob-child-pipeline.yml
+
+single_machine_performance-kjob-trigger:
+  extends: .single_machine_performance-kjob-trigger
+  needs: []
+  rules:
+    - !reference [.except_coverage_pipeline]
+    - !reference [.on_dev_branches]
+    - when: on_success
+  variables:
+    KJOB_MODE: default
+
+single_machine_performance-kjob-with-build-trigger:
+  extends: .single_machine_performance-kjob-trigger
+  needs:
+    - job: single_machine_performance-full-amd64-a7
+      artifacts: false
+      optional: true
+    - job: single_machine_performance-cluster-agent-amd64
+      artifacts: false
+      optional: true
+  rules:
+    - !reference [.except_coverage_pipeline]
+    # The same rules as single_machine_performance-full-amd64-a7, so the trigger waits for the images.
+    - !reference [.on_dev_branches_with_artifact_changes]
+    # The pipeline builds no Node Agent image. The trigger starts at once, and the KJob job fails if the PR has its label.
+    - when: on_success
+      variables:
+        KJOB_NO_IMAGE_BUILD: "true"
+  variables:
+    KJOB_MODE: with-build

@@ -7,6 +7,7 @@
 package pinger
 
 import (
+	"context"
 	"errors"
 	"time"
 )
@@ -43,9 +44,9 @@ type (
 		Count int
 	}
 
-	// Pinger is an interface for sending an ICMP ping to a host
+	// Pinger sends ICMP pings to a host, returning early with the context error when ctx is done.
 	Pinger interface {
-		Ping(host string) (*Result, error)
+		Ping(ctx context.Context, host string) (*Result, error)
 	}
 
 	// Result encapsulates the results of a single run
