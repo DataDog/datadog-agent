@@ -65,9 +65,10 @@ type Module struct {
 type Option func(*options)
 
 type options struct {
-	statsd            ddgostatsd.ClientInterface
-	metricProbeStatsd ddgostatsd.ClientInterface
-	workloadMeta      workloadmeta.Component
+	statsd                   ddgostatsd.ClientInterface
+	metricProbeStatsd        ddgostatsd.ClientInterface
+	metricProbeStatsdFactory func() (ddgostatsd.ClientInterface, error)
+	workloadMeta             workloadmeta.Component
 }
 
 // WithStatsd sets the statsd client that the module reports metrics to. Without
@@ -83,6 +84,14 @@ func WithMetricProbeStatsd(client ddgostatsd.ClientInterface) Option {
 	return func(o *options) { o.metricProbeStatsd = client }
 }
 
+// WithMetricProbeStatsdFactory defers client construction until metric probes
+// first report. Construction failures are retried on subsequent reports. The
+// module owns and closes a successfully constructed client. Do not combine this
+// option with WithMetricProbeStatsd.
+func WithMetricProbeStatsdFactory(factory func() (ddgostatsd.ClientInterface, error)) Option {
+	return func(o *options) { o.metricProbeStatsdFactory = factory }
+}
+
 // WithWorkloadMeta sets the workloadmeta store used to find the Kubernetes pods
 // of the processes that metric probes report about. Without one, metric probe
 // metrics are not tagged with the target's pod.
@@ -96,6 +105,9 @@ func NewModule(
 	remoteConfigSubscriber procsubscribe.RemoteConfigSubscriber,
 	opts ...Option,
 ) (_ *Module, err error) {
+	if err := prepareStorage(config); err != nil {
+		return nil, fmt.Errorf("dynamic instrumentation requires secure writable storage: %w", err)
+	}
 	var o options
 	for _, opt := range opts {
 		opt(&o)
@@ -112,12 +124,15 @@ func NewModule(
 		deps.IRGenerator = override(deps.IRGenerator)
 	}
 	var moduleOpts []newUnstartedModuleOption
-	if o.metricProbeStatsd != nil {
+	if o.metricProbeStatsd != nil || o.metricProbeStatsdFactory != nil {
 		var lookupContainer func(string) (string, bool)
 		if o.workloadMeta != nil {
 			lookupContainer = podLookup(o.workloadMeta)
 		}
 		moduleOpts = append(moduleOpts, withMetricsClient(o.metricProbeStatsd, lookupContainer))
+		moduleOpts = append(moduleOpts, func(rt *runtimeImpl) {
+			rt.metrics.newClient = o.metricProbeStatsdFactory
+		})
 	}
 	if k := config.TestingKnobs; k.SinkOverride != nil || k.OnProgramLoaded != nil {
 		moduleOpts = append(moduleOpts, withRuntimeTestingKnobs(&runtimeTestingKnobs{
@@ -243,8 +258,7 @@ type realDependencies struct {
 	logUploader    *uploader.LogsUploaderFactory
 	diagsUploader  *uploader.DiagnosticsUploader
 	actuator       *actuator.Actuator
-	dispatcher     *dispatcher.Dispatcher
-	loader         *loader.Loader
+	probeRuntime   *lazyProbeRuntime
 	attacher       *defaultAttacher
 	symdbManager   *symdbManager
 	procSubscriber *procsubscribe.Subscriber
@@ -260,11 +274,11 @@ func (c *realDependencies) asDependencies() dependencies {
 	return dependencies{
 		Actuator:            c.actuator,
 		ProcessSubscriber:   c.procSubscriber,
-		Dispatcher:          c.dispatcher,
+		Dispatcher:          c.probeRuntime,
 		DecoderFactory:      c.decoderFactory,
 		IRGenerator:         c.irGenerator,
 		ProgramCompiler:     c.programCompiler,
-		KernelLoader:        c.loader,
+		KernelLoader:        c.probeRuntime,
 		Attacher:            c.attacher,
 		LogsFactory:         logsUploaderFactoryImpl[*uploader.LogsUploader]{factory: c.logUploader},
 		DiagnosticsUploader: c.diagsUploader,
@@ -278,13 +292,10 @@ func (c *realDependencies) shutdown() {
 			log.Warnf("error shutting down actuator: %v", err)
 		}
 	}
-	if c.dispatcher != nil {
-		if err := c.dispatcher.Shutdown(); err != nil {
-			log.Warnf("error shutting down dispatcher: %v", err)
+	if c.probeRuntime != nil {
+		if err := c.probeRuntime.Shutdown(); err != nil {
+			log.Warnf("error shutting down probe runtime: %v", err)
 		}
-	}
-	if c.loader != nil {
-		c.loader.Close()
 	}
 	if c.logUploader != nil {
 		c.logUploader.Stop()
@@ -338,12 +349,29 @@ func makeRealDependencies(
 	if config.TestingKnobs.LoaderOptions != nil {
 		loaderOpts = config.TestingKnobs.LoaderOptions
 	}
-	ret.loader, err = loader.NewLoader(loaderOpts...)
-	if err != nil {
-		return ret, fmt.Errorf("error creating loader: %w", err)
+	newLoader := loader.NewLoader
+	if override := config.TestingKnobs.NewLoader; override != nil {
+		newLoader = override
 	}
-	if cb := config.TestingKnobs.OnLoaderReady; cb != nil {
-		cb(ret.loader)
+	preflight := loader.Preflight
+	if override := config.TestingKnobs.LoaderPreflight; override != nil {
+		preflight = override
+	}
+	if err := preflight(loaderOpts...); err != nil {
+		return ret, fmt.Errorf("error checking loader prerequisites: %w", err)
+	}
+	ret.probeRuntime = &lazyProbeRuntime{
+		initialize: func() (KernelLoader, Dispatcher, func() error, error) {
+			l, err := newLoader(loaderOpts...)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			if cb := config.TestingKnobs.OnLoaderReady; cb != nil {
+				cb(l)
+			}
+			d := dispatcher.NewDispatcher(l.OutputReader(), l.DropNotifyReader())
+			return l, d, l.Close, nil
+		},
 	}
 	var irgenOptions []irgen.Option
 	if config.DiskCacheEnabled {
@@ -366,8 +394,6 @@ func makeRealDependencies(
 	if err = unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts); err != nil {
 		return ret, fmt.Errorf("error getting monotonic time: %w", err)
 	}
-	ret.dispatcher = dispatcher.NewDispatcher(
-		ret.loader.OutputReader(), ret.loader.DropNotifyReader())
 	ret.procSubscriber = procsubscribe.NewSubscriber(
 		remoteConfigSubscriber,
 		procsubscribe.WithStatsd(statsd),

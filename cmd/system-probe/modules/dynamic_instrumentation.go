@@ -14,17 +14,12 @@ import (
 
 	ddgostatsd "github.com/DataDog/datadog-go/v5/statsd"
 
-	coreconfig "github.com/DataDog/datadog-agent/comp/core/config"
-	statsdimpl "github.com/DataDog/datadog-agent/comp/dogstatsd/statsd/impl"
 	pkgconfighelper "github.com/DataDog/datadog-agent/pkg/config/helper"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
-	configutils "github.com/DataDog/datadog-agent/pkg/config/utils"
 	dimod "github.com/DataDog/datadog-agent/pkg/dyninst/module"
 	"github.com/DataDog/datadog-agent/pkg/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/system-probe/api/module"
 	sysconfigtypes "github.com/DataDog/datadog-agent/pkg/system-probe/config/types"
-	ddgrpc "github.com/DataDog/datadog-agent/pkg/util/grpc"
-	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 func init() { registerModule(DynamicInstrumentation) }
@@ -33,7 +28,10 @@ func init() { registerModule(DynamicInstrumentation) }
 // running Go services without restarts.
 var DynamicInstrumentation = &module.Factory{
 	Name: sysconfigtypes.DynamicInstrumentationModule,
-	Fn: func(agentConfiguration *sysconfigtypes.Config, deps module.FactoryDependencies) (module.Module, error) {
+	Fn: func(agentConfiguration *sysconfigtypes.Config, deps module.FactoryDependencies) (_ module.Module, retErr error) {
+		if err := dynamicInstrumentationIPCReady(deps); err != nil {
+			return nil, err
+		}
 		config, err := dimod.NewConfig(agentConfiguration)
 		if err != nil {
 			return nil, fmt.Errorf("invalid dynamic instrumentation module configuration: %w", err)
@@ -42,56 +40,61 @@ var DynamicInstrumentation = &module.Factory{
 		if err != nil {
 			return nil, fmt.Errorf("failed to get ipc address: %w", err)
 		}
-		client, err := ddgrpc.GetDDAgentSecureClient(
+		client, conn, err := newDISubscriptionClient(
 			context.Background(),
 			ipcAddress,
 			pkgconfighelper.GetIPCPort(pkgconfigsetup.Datadog()),
-			deps.Ipc.GetTLSClientConfig().Clone(),
+			deps.Ipc,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create gRPC client for RC subscription: %w", err)
 		}
 
+		defer func() {
+			if retErr != nil {
+				_ = conn.Close()
+			}
+		}()
+
 		opts := []dimod.Option{
 			dimod.WithStatsd(deps.Statsd),
 			dimod.WithWorkloadMeta(deps.WMeta),
 		}
-		metricProbeStatsd, err := newMetricProbeStatsdClient(deps.CoreConfig)
-		if err != nil {
-			log.Warnf("metric probes will not report metrics: failed to create statsd client: %v", err)
-		} else {
-			opts = append(opts, dimod.WithMetricProbeStatsd(metricProbeStatsd))
-		}
+		opts = append(opts, dimod.WithMetricProbeStatsdFactory(func() (ddgostatsd.ClientInterface, error) {
+			return newMetricProbeStatsdClient(deps.CoreConfig)
+		}))
 		m, err := dimod.NewModule(config, client, opts...)
 		if err != nil {
-			if metricProbeStatsd != nil {
-				_ = metricProbeStatsd.Close()
-			}
 			if errors.Is(err, ebpf.ErrNotImplemented) {
 				return nil, module.ErrNotEnabled
 			}
 			return nil, err
 		}
 
-		return m, nil
+		return &dynamicInstrumentationModule{Module: m, closeClient: conn.Close}, nil
 	},
 	NeedsEBPF: func() bool {
 		return true
 	},
 }
 
-// newMetricProbeStatsdClient reports metrics about other processes without
-// inheriting system-probe's container, pod, or service identity.
-func newMetricProbeStatsdClient(cfg coreconfig.Component) (ddgostatsd.ClientInterface, error) {
-	provides, err := statsdimpl.NewComponent()
-	if err != nil {
-		return nil, err
+// Standalone system-probe intentionally uses a no-op IPC component without
+// credentials. Missing credentials or TLS configuration are module prerequisites,
+// never a reason to attempt an unauthenticated connection or panic.
+func dynamicInstrumentationIPCReady(deps module.FactoryDependencies) error {
+	if deps.SysprobeConfig == nil || !deps.SysprobeConfig.GetBool("system_probe_config.core_agent_ipc.enabled") ||
+		deps.Ipc == nil || deps.Ipc.GetTLSClientConfig() == nil || deps.Ipc.GetAuthToken() == "" {
+		return errors.New("dynamic instrumentation requires authenticated core-Agent IPC")
 	}
-	return provides.Comp.CreateForHostPort(
-		configutils.GetBindHost(cfg),
-		cfg.GetInt("dogstatsd_port"),
-		ddgostatsd.WithoutOriginDetection(),
-		ddgostatsd.WithoutEntityID(),
-		ddgostatsd.WithoutEnvTags(),
-	)
+	return nil
+}
+
+type dynamicInstrumentationModule struct {
+	module.Module
+	closeClient func() error
+}
+
+func (m *dynamicInstrumentationModule) Close() {
+	m.Module.Close()
+	_ = m.closeClient()
 }

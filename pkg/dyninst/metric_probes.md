@@ -513,8 +513,10 @@ covers the periodic reports: it puts a count probe on
 sends 3 requests and then 2 more, and checks that later reports bring the count
 from 3 to 5 with only positive increments.
 
-dyninst needs Linux 5.17 or later (`bpf_loop`). CI runs the dyninst tests in the
-KMT jobs' `no_usm` test set, on about 20 distributions for each of x86_64 and
+dyninst requires Linux 5.18 or later. Although `bpf_loop` was introduced in
+5.17, the DI program was observed to fail loading there; 5.18 is the minimum
+used by the kernel tests. CI runs the dyninst tests in the KMT jobs' `no_usm`
+test set, on about 20 distributions for each of x86_64 and
 arm64 (`.gitlab/test/kernel_matrix_testing/system_probe.yml`); on older kernels
 the tests skip themselves. That covers kernels that attach one uprobe per
 address and kernels at 6.10 or later, which use `uprobe_multi`.

@@ -42,6 +42,11 @@ type Config struct {
 	Enabled        bool
 	EnabledModules map[ModuleName]struct{}
 
+	// DynamicInstrumentationAutoEnabled distinguishes an opportunistic DI attempt
+	// from an explicit request. Its eBPF prerequisites must not become mandatory
+	// for the originally enabled modules.
+	DynamicInstrumentationAutoEnabled bool
+
 	// When the system-probe is enabled in a separate container, we need a way to also disable the system-probe
 	// packaged in the main agent container (without disabling network collection on the process-agent).
 	ExternalSystemProbe bool

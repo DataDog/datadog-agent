@@ -61,6 +61,9 @@ func makeSubscriberState() subscriberState {
 }
 
 func (s *subscriberState) onStreamEstablished(effects effects) {
+	// Only live runtimes need tracking on a fresh stream. Never replay stale
+	// TRACK/UNTRACK requests accumulated on a previous connection.
+	effects.clearPendingRequests()
 	s.streamEstablished = true
 	toTrack := make([]string, 0, len(s.tracked))
 	for _, entry := range s.tracked {
@@ -70,6 +73,13 @@ func (s *subscriberState) onStreamEstablished(effects effects) {
 	for _, runtimeID := range toTrack {
 		effects.track(runtimeID)
 	}
+}
+
+func (s *subscriberState) onStreamDisconnected(effects effects) {
+	s.streamEstablished = false
+	effects.clearPendingRequests()
+	// Keep processes and their last RC definitions; reconnection re-tracks the
+	// current live set. Scanner churn must not queue requests while offline.
 }
 
 func (s *subscriberState) onScanUpdate(

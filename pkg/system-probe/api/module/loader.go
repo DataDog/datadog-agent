@@ -12,6 +12,7 @@ import (
 	"maps"
 	"net/http"
 	"runtime/pprof"
+	"slices"
 	"sync"
 	"time"
 
@@ -81,10 +82,13 @@ func Register(cfg *sysconfigtypes.Config, httpMux *http.ServeMux, factories []*F
 		enabledModulesFactories = append(enabledModulesFactories, factory)
 	}
 
-	if err := preRegister(cfg, rcclient, deps.Telemetry, enabledModulesFactories); err != nil {
+	// The platform hook can withdraw an opportunistic module from this local
+	// startup list without mutating configuration shared with other components.
+	var err error
+	enabledModulesFactories, err = preRegister(cfg, rcclient, deps.Telemetry, enabledModulesFactories)
+	if err != nil {
 		return fmt.Errorf("error in pre-register hook: %w", err)
 	}
-
 	for _, factory := range enabledModulesFactories {
 		var err error
 		var module Module
@@ -96,7 +100,11 @@ func Register(cfg *sysconfigtypes.Config, httpMux *http.ServeMux, factories []*F
 		// Let `system-probe` run the other modules.
 		if err != nil {
 			l.moduleError(factory.Name, err)
-			log.Errorf("error creating module %s: %s", factory.Name, err)
+			if cfg.DynamicInstrumentationAutoEnabled && factory.Name == sysconfigtypes.DynamicInstrumentationModule {
+				log.Warnf("automatic dynamic instrumentation skipped: %s; check DI prerequisites or set dynamic_instrumentation.enabled: false to opt out", err)
+			} else {
+				log.Errorf("error creating module %s: %s", factory.Name, err)
+			}
 			continue
 		}
 
@@ -104,6 +112,8 @@ func Register(cfg *sysconfigtypes.Config, httpMux *http.ServeMux, factories []*F
 		if err = module.Register(subRouter); err != nil {
 			l.moduleError(factory.Name, err)
 			log.Errorf("error registering HTTP endpoints for module %s: %s", factory.Name, err)
+			subRouter.Unregister()
+			module.Close()
 			continue
 		}
 
@@ -163,8 +173,20 @@ func GetStats() map[string]any {
 	l.Lock()
 	defer l.Unlock()
 
-	// Copy the stats map to avoid race conditions
-	return maps.Clone(l.stats)
+	// Copy the stats map to avoid race conditions. Loaded modules come from
+	// the registry, not the asynchronously refreshed stats (which can also
+	// contain entries for failed modules).
+	stats := maps.Clone(l.stats)
+	if stats == nil {
+		stats = make(map[string]any)
+	}
+	loaded := make([]sysconfigtypes.ModuleName, 0, len(l.modules))
+	for name := range l.modules {
+		loaded = append(loaded, name)
+	}
+	slices.Sort(loaded)
+	stats["loaded_modules"] = loaded
+	return stats
 }
 
 // Close each registered module

@@ -26,7 +26,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/ebpf"
 	sysconfig "github.com/DataDog/datadog-agent/pkg/system-probe/config"
 	sysconfigtypes "github.com/DataDog/datadog-agent/pkg/system-probe/config/types"
-	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -57,6 +56,8 @@ type Config struct {
 	ActuatorConfig actuator.Config
 
 	TestingKnobs struct {
+		NewLoader                 func(...loader.Option) (*loader.Loader, error)
+		LoaderPreflight           func(...loader.Option) error
 		LoaderOptions             []loader.Option
 		IRGeneratorOverride       func(IRGenerator) IRGenerator
 		ProcessSubscriberOverride func(ProcessSubscriber) ProcessSubscriber
@@ -72,7 +73,7 @@ type Config struct {
 			buffer *eventbuf.Buffer,
 			budget *eventbuf.Budget,
 		) dispatcher.Sink
-		// OnLoaderReady, if set, is invoked once during module construction
+		// OnLoaderReady, if set, is invoked on the first probe load
 		// after the loader has been created (and before the dispatcher takes
 		// ownership of its readers). Tests use this to observe
 		// OutputReader().AvailableBytes().
@@ -112,11 +113,11 @@ func NewConfig(_ *sysconfigtypes.Config) (*Config, error) {
 
 // dynamicInstrumentationStateDir returns the directory under which dynamic
 // instrumentation persists its writable state (tombstone and SymDB upload
-// cache). It lives under run_path (a root-owned directory) rather than a
-// world-writable location like /tmp, so an unprivileged user cannot pre-create
-// the path or plant symlinks that root would follow when writing.
+// cache). Keep it outside the dd-agent-owned installation and run directories:
+// all existing ancestors must be trusted before root creates private storage.
+// The debug-cache default in the system-probe schema uses the same location.
 func dynamicInstrumentationStateDir() string {
-	return filepath.Join(defaultpaths.GetDefaultRunPath(), "system-probe", "dynamic-instrumentation")
+	return "/var/lib/datadog-system-probe/dynamic-instrumentation"
 }
 
 const diNS = "dynamic_instrumentation"

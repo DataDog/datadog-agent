@@ -51,6 +51,7 @@ go_library(
 dd_agent_go_test(
     name = "impl_test",
     srcs = [
+        "dynamic_instrumentation_test.go",
         "inventoryagent_integration_test.go",
         "inventoryagent_test.go",
         "remoteflag_test.go",

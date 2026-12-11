@@ -1,0 +1,31 @@
+---
+enhancements:
+  - |
+    On supported Linux deployments, system-probe now attempts to enable Go
+    Dynamic Instrumentation when another module is enabled. Missing DI
+    prerequisites do not prevent unrelated modules from starting. Discovery-only
+    system-probe-lite deployments are unchanged. Set
+    ``dynamic_instrumentation.enabled: false`` or
+    ``DD_DYNAMIC_INSTRUMENTATION_ENABLED=false`` to opt out.
+    Idle instances defer full BPF loader and dispatcher initialization until a
+    probe is requested, and create a lightweight metric-probe DogStatsD client
+    only when metric probes first report. Startup performs basic BPF and object
+    preflight checks; full probe-loading failures remain isolated to DI.
+fixes:
+  - |
+    Go Dynamic Instrumentation no longer accumulates process-tracking requests
+    while waiting for the core Agent's initial subscription response. Once the
+    connection is ready, it tracks only processes that are still running.
+  - |
+    Agent inventory includes automatic Go Dynamic Instrumentation selection in
+    its enablement flag. Like the other inventory feature flags, this reports
+    enablement intent, not successful module initialization. Unavailable
+    system-probe configuration falls back to local configuration.
+  - |
+    Go Dynamic Instrumentation now validates secure writable storage before
+    initialization for both automatic and explicit enablement. Default state and
+    debug-cache storage move to
+    ``/var/lib/datadog-system-probe/dynamic-instrumentation``, outside the
+    Agent-owned run directory. Read-only deployments must mount writable,
+    root-owned storage there; custom debug-cache paths must also have trusted
+    ancestry. Files at the previous default location are not migrated.

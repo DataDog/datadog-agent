@@ -105,6 +105,10 @@ func load() (*types.Config, error) {
 	cfg := pkgconfigsetup.GlobalSystemProbeConfigBuilder()
 	coreCfg := pkgconfigsetup.Datadog()
 
+	// Automatic DI publishes effective enablement for inventory and diagnostics.
+	// Recompute it on every load so it cannot become an explicit opt-in, mask a
+	// new opt-out, or keep DI enabled after its prerequisites change.
+	cfg.UnsetForSource(diNS("enabled"), pkgconfigmodel.SourceAgentRuntime)
 	Adjust(cfg)
 
 	c := &types.Config{
@@ -150,7 +154,7 @@ func load() (*types.Config, error) {
 		(usmEnabled && cfg.GetBool(smNS("enable_event_stream"))) ||
 		(c.ModuleIsEnabled(types.NetworkTracerModule) && cfg.GetBool(evNS("network_process.enabled"))) ||
 		gpuEBPFProbesEnabled ||
-		diEnabled {
+		(diEnabled && runtime.GOOS != "linux") {
 		c.EnabledModules[types.EventMonitorModule] = struct{}{}
 	}
 	complianceEnabled := coreCfg.GetBool(compNS("enabled"))
@@ -247,6 +251,9 @@ func load() (*types.Config, error) {
 			c.EnabledModules[types.InjectorModule] = struct{}{}
 		}
 	}
+
+	// Decide from the original module set, before DI can affect startup or lite selection.
+	enableAutomaticDynamicInstrumentation(cfg, coreCfg, c, automaticDynamicInstrumentationSupported())
 
 	c.Enabled = len(c.EnabledModules) > 0
 	// only allowed raw config adjustments here, otherwise use Adjust function

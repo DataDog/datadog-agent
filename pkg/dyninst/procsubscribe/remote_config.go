@@ -119,6 +119,9 @@ type Subscriber struct {
 	scanInterval time.Duration
 	wait         func(ctx context.Context, duration time.Duration) error
 
+	// Only the stream-manager goroutine accesses this timestamp.
+	lastConnectionWarning time.Time
+
 	stats scannerStats
 
 	start sync.Once
@@ -382,29 +385,31 @@ func (s *Subscriber) runStreamManager(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			log.Warnf(
-				"process subscriber: failed to create remote config subscription: %v",
-				err,
-			)
+			s.warnConnectionError(err)
 			reconnectDelay = nextReconnectDelay(reconnectDelay)
 			continue
 		}
 		log.Debug("process subscriber: remote config stream opened")
-		s.withlocked(func(l *lockedSubscriber) {
-			l.mu.state.onStreamEstablished(l)
-		})
 		_, err = stream.Header()
 		if err != nil {
-			log.Warnf("process subscriber: failed to get stream header: %v", err)
+			s.withlocked(func(l *lockedSubscriber) { l.mu.state.onStreamDisconnected(l) })
+			s.warnConnectionError(err)
 			reconnectDelay = nextReconnectDelay(reconnectDelay)
 			continue
 		}
 
+		// An opened RPC is not ready until the Agent responds. Until then,
+		// keep only the live process set, rather than queuing process churn
+		// for a send loop that has not started yet.
+		s.withlocked(func(l *lockedSubscriber) {
+			l.mu.state.onStreamEstablished(l)
+		})
 		err = s.runConnectedStream(ctx, stream)
+		s.withlocked(func(l *lockedSubscriber) { l.mu.state.onStreamDisconnected(l) })
 		if ctx.Err() != nil {
 			return
 		}
-		log.Warnf("process subscriber: remote config stream error: %v", err)
+		s.warnConnectionError(err)
 		reconnectDelay = nextReconnectDelay(reconnectDelay)
 		if s.clk.Since(lastConnected) > reconnectDelay {
 			reconnectDelay = 0
@@ -412,12 +417,23 @@ func (s *Subscriber) runStreamManager(ctx context.Context) {
 	}
 }
 
+// RC may be disabled or the Agent may be absent for the lifetime of an
+// opportunistic DI instance. Keep retrying asynchronously, but bound diagnostics
+// across all connection failure stages, including immediate stream rejection.
+func (s *Subscriber) warnConnectionError(err error) {
+	const warningInterval = 5 * time.Minute
+	if s.lastConnectionWarning.IsZero() || s.clk.Since(s.lastConnectionWarning) >= warningInterval {
+		s.lastConnectionWarning = s.clk.Now()
+		log.Warnf("dynamic instrumentation cannot subscribe to core-Agent remote config: %v; check Agent IPC/authentication and remote_configuration.enabled (retries continue; warnings limited to once per 5 minutes)", err)
+	}
+}
+
 func (s *Subscriber) runConnectedStream(
 	ctx context.Context,
 	stream pbgo.AgentSecure_CreateConfigSubscriptionClient,
 ) error {
-	log.Infof("runConnectedStream started")
-	defer func() { log.Infof("runConnectedStream done") }()
+	log.Debug("runConnectedStream started")
+	defer func() { log.Debug("runConnectedStream done") }()
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	ctx, cancel := context.WithCancel(ctx)

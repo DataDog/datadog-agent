@@ -332,8 +332,6 @@ func (ia *inventoryagent) fetchSystemProbeMetadata() {
 	ia.data.Set("system_probe_protocol_classification_enabled", sysProbeConf.GetBool("network_config.enable_protocol_classification"))
 	ia.data.Set("system_probe_gateway_lookup_enabled", sysProbeConf.GetBool("network_config.enable_gateway_lookup"))
 	ia.data.Set("system_probe_root_namespace_enabled", sysProbeConf.GetBool("network_config.enable_root_netns"))
-
-	ia.data.Set("feature_dynamic_instrumentation_enabled", sysProbeConf.GetBool("dynamic_instrumentation.enabled"))
 }
 
 func (ia *inventoryagent) fetchApplicationMonitoringMetadata() {

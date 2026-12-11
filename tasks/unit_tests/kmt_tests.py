@@ -13,11 +13,30 @@ import invoke.exceptions as ie
 from tasks import kmt
 from tasks.kernel_matrix_testing import compiler, infra, platforms, tool, vmconfig
 from tasks.kernel_matrix_testing.vars import KMT_SUPPORTED_ARCHS
+from tasks.kmt import build_target_packages
 from tasks.libs.types.arch import Arch
 
 if TYPE_CHECKING:
     from tasks.kernel_matrix_testing.types import Component
     from tasks.libs.types.arch import KMTArchName
+
+
+class TestTargetPackages(unittest.TestCase):
+    @staticmethod
+    def _expand_packages(packages, _build_tags):
+        # Exercise KMT's real selection entry point without running go list.
+        return [package.removeprefix("./").removesuffix("/...") for package in packages]
+
+    @patch("tasks.kmt.go_package_dirs", side_effect=_expand_packages)
+    def test_module_loader_in_default_packages(self, _go_package_dirs):
+        self.assertIn("pkg/system-probe/api/module", build_target_packages([], ["bpf"]))
+
+    @patch("tasks.kmt.go_package_dirs", side_effect=_expand_packages)
+    def test_module_loader_can_be_selected_explicitly(self, _go_package_dirs):
+        self.assertEqual(
+            ["pkg/system-probe/api/module"],
+            build_target_packages(["./pkg/system-probe/api/module"], ["bpf"]),
+        )
 
 
 class TestVmconfig(unittest.TestCase):

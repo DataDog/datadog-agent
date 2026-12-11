@@ -15,11 +15,11 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
-func preRegister(_ *sysconfigtypes.Config, _ rcclient.Component, _ telemetry.Component, _ []*Factory) error {
+func preRegister(_ *sysconfigtypes.Config, _ rcclient.Component, _ telemetry.Component, factories []*Factory) ([]*Factory, error) {
 	if err := driver.Init(); err != nil {
-		return fmt.Errorf("failed to load driver subsystem: %v", err)
+		return factories, fmt.Errorf("failed to load driver subsystem: %v", err)
 	}
-	return nil
+	return factories, nil
 }
 
 func postRegister(_ *sysconfigtypes.Config, _ []*Factory) error {

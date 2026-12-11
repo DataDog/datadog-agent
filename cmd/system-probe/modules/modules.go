@@ -23,7 +23,7 @@ var moduleOrder = []types.ModuleName{
 	types.OOMKillProbeModule,
 	types.EventMonitorModule, // there is a dependency from EventMonitor -> NetworkTracer, so EventMonitor has to follow NetworkTracer
 	types.ProcessModule,
-	types.DynamicInstrumentationModule, // dynamic instrumentation needs to be after EventMonitor
+	types.DynamicInstrumentationModule,
 	types.LanguageDetectionModule,
 	types.ComplianceModule,
 	types.PingModule,

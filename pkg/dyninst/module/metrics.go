@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	ddgostatsd "github.com/DataDog/datadog-go/v5/statsd"
 	"golang.org/x/time/rate"
 
 	"github.com/DataDog/datadog-agent/pkg/dyninst/decode"
@@ -41,6 +42,13 @@ type metricsClient interface {
 // DogStatsD.
 type metricsReporter struct {
 	client metricsClient
+	// newClient is invoked only while metric probes are registered. Failed
+	// construction is retried on the next report without consuming probe state.
+	newClient   func() (ddgostatsd.ClientInterface, error)
+	closeClient func() error
+	interval    time.Duration
+	started     bool
+	closed      bool
 	// onEmitting is called the first time a probe's metric is reported, with
 	// mu held.
 	onEmitting func(ir.ProgramID, ir.ProbeDefinition)
@@ -107,8 +115,8 @@ const metricErrorEventInterval = 5 * time.Minute
 
 var metricsReportErrorLogLimiter = rate.NewLimiter(rate.Every(time.Minute), 10)
 
-// newMetricsReporter creates a metrics reporter that reports every interval
-// until close is called.
+// newMetricsReporter creates a metrics reporter. Its reporting goroutine starts
+// only when a program with metric probes is registered, and runs until close.
 func newMetricsReporter(
 	client metricsClient,
 	interval time.Duration,
@@ -117,6 +125,7 @@ func newMetricsReporter(
 ) *metricsReporter {
 	r := &metricsReporter{
 		client:          client,
+		interval:        interval,
 		onEmitting:      onEmitting,
 		lookupContainer: lookupContainer,
 		now:             time.Now,
@@ -124,7 +133,6 @@ func newMetricsReporter(
 		stop:            make(chan struct{}),
 		done:            make(chan struct{}),
 	}
-	go r.run(interval)
 	return r
 }
 
@@ -145,8 +153,21 @@ func (r *metricsReporter) run(interval time.Duration) {
 // close stops the periodic reports. Programs that are still registered are
 // not reported again.
 func (r *metricsReporter) close() {
-	r.stopOnce.Do(func() { close(r.stop) })
-	<-r.done
+	r.stopOnce.Do(func() {
+		r.mu.Lock()
+		r.closed = true
+		started := r.started
+		close(r.stop)
+		r.mu.Unlock()
+		if started {
+			<-r.done
+		}
+		if r.closeClient != nil {
+			if err := r.closeClient(); err != nil {
+				log.Warnf("error closing the metric probes statsd client: %v", err)
+			}
+		}
+	})
 }
 
 // register starts reporting the metric probes of a program. It does nothing if
@@ -192,12 +213,19 @@ func (r *metricsReporter) register(
 	if ci := runtimeID.containerInfo; ci != nil {
 		p.containerID = ci.ContainerID
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return
+	}
 	if newErrorUploader != nil {
 		p.errorEvents = newErrorUploader()
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.programs[programID] = p
+	if !r.started {
+		r.started = true
+		go r.run(r.interval)
+	}
 }
 
 // report reports the metric probes of a program that were hit since the
@@ -240,6 +268,20 @@ func (r *metricsReporter) reportAll() {
 // previous report. It returns the probes that were reported for the first
 // time.
 func (r *metricsReporter) reportLocked(p *metricsProgram) (newlyEmitting []*reportedMetricProbe) {
+	if r.closed {
+		return nil
+	}
+	if r.client == nil {
+		client, err := r.newClient()
+		if err != nil {
+			if metricsReportErrorLogLimiter.Allow() {
+				log.Warnf("failed to create metric probes statsd client: %v", err)
+			}
+			return nil
+		}
+		r.client = client
+		r.closeClient = client.Close
+	}
 	r.resolveContainerLocked(p)
 	states := p.readStates()
 	for _, probe := range p.probes {

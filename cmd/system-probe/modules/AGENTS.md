@@ -34,7 +34,8 @@ func init() {
   ```
 
 - **NeedsEBPF**: Function returning whether the module requires eBPF support
-  - Used to determine if module should be loaded based on system capabilities
+  - Shared eBPF setup runs before constructors; failures are fatal when an originally enabled module requires it.
+  - Auto-enabled DI is opportunistic: a shared setup failure skips DI rather than making a non-BPF module's startup fatal. Explicit DI enablement retains its eBPF requirement.
 
 ## Module Interface
 
@@ -44,7 +45,7 @@ Modules must implement the `module.Module` interface:
 type Module interface {
     Register(router *module.Router) error
     GetStats() map[string]interface{}
-    Close() error  // Optional, for cleanup
+    Close()        // Required, releases module-owned resources
 }
 ```
 
@@ -80,16 +81,15 @@ func (m *myModule) GetStats() map[string]interface{} {
 
 Use atomic operations for concurrent-safe counters.
 
-### Close() (Optional)
+### Close()
 
-Cleanup resources when module shuts down:
+Release module-owned resources when the module shuts down. The interface requires this method even when it is a no-op:
 
 ```go
-func (m *myModule) Close() error {
+func (m *myModule) Close() {
     if m.tracer != nil {
         m.tracer.Close()
     }
-    return nil
 }
 ```
 
@@ -202,8 +202,13 @@ See `network_tracer.go` for large-scale eBPF-based network monitoring
 
 ## Testing
 
-Modules are tested indirectly through their probe tests:
-- Probe tests verify eBPF functionality
+Test module startup directly with fake dependencies where possible:
+- Factory and loader tests verify prerequisite failures and startup isolation without loading eBPF.
+- Keep connection/authentication tests independent of BPF construction so they can run natively. Exercise the production client against local TLS with valid and invalid credentials; checking that credentials exist does not prove they are sent.
+- Test failed endpoint registration through the loader, not just the router helper: endpoints must be removed, the failed module closed, and other modules allowed to start.
+- DI storage-security checks apply equally to automatic and explicit enablement. Keep root-owned state outside the `dd-agent`-owned installation/run tree; only failure reporting depends on enablement mode.
+- For lazily initialized modules, distinguish startup preflight from successful probe loading: a small capability check cannot guarantee full-sized allocations or verifier acceptance. Keep shutdown safe before first use and after failed initialization; test that idle startup never calls expensive factories.
+- Probe tests verify eBPF functionality on supported Linux/KMT targets
 - Integration tests verify end-to-end agent check communication
 - Module registration is tested via system-probe startup tests
 
@@ -222,9 +227,8 @@ Modules are tested indirectly through their probe tests:
 
 3. **Resource Cleanup**: Implement Close() for proper shutdown
    ```go
-   func (m *myModule) Close() error {
+   func (m *myModule) Close() {
        m.tracer.Close()
-       return nil
    }
    ```
 
@@ -249,7 +253,7 @@ Modules are tested indirectly through their probe tests:
 2. **Startup**: System-probe calls factory `Fn` if module is enabled
 3. **Registration**: Module's `Register()` sets up HTTP routes
 4. **Runtime**: Agent makes HTTP requests to module endpoints
-5. **Shutdown**: Module's `Close()` (if implemented) cleans up resources
+5. **Shutdown**: Module's `Close()` cleans up resources. Constructors must also clean up partial initialization before returning an error.
 
 ## Debugging
 

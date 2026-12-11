@@ -89,11 +89,19 @@ func GetDDAgentClient(ctx context.Context, ipcAddress string, cmdPort string, tl
 // GetDDAgentSecureClient creates a pb.AgentSecureClient for IPC with the main agent via gRPC. This call is blocking by default, so
 // it is up to the caller to supply a context with appropriate timeout/cancel options
 func GetDDAgentSecureClient(ctx context.Context, ipcAddress string, cmdPort string, tlsConfig *tls.Config, opts ...grpc.DialOption) (pb.AgentSecureClient, error) {
+	client, _, err := GetDDAgentSecureClientWithConn(ctx, ipcAddress, cmdPort, tlsConfig, opts...)
+	return client, err
+}
+
+// GetDDAgentSecureClientWithConn is GetDDAgentSecureClient with an explicitly
+// owned connection. The caller must close the connection, including when a
+// later initialization step fails. Dialing is nonblocking unless opts requests otherwise.
+func GetDDAgentSecureClientWithConn(ctx context.Context, ipcAddress string, cmdPort string, tlsConfig *tls.Config, opts ...grpc.DialOption) (pb.AgentSecureClient, *grpc.ClientConn, error) {
 	conn, err := getGRPCClientConn(ctx, ipcAddress, cmdPort, tlsConfig, opts...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	log.Debug("grpc agent secure client created")
-	return pb.NewAgentSecureClient(conn), nil
+	return pb.NewAgentSecureClient(conn), conn, nil
 }

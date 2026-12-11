@@ -8,10 +8,40 @@
 package module
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/DataDog/datadog-agent/pkg/config/mock"
+	sysconfigtypes "github.com/DataDog/datadog-agent/pkg/system-probe/config/types"
 )
+
+func TestDefaultStorageLocation(t *testing.T) {
+	mock.New(t)
+	cfg := mock.NewSystemProbe(t)
+	// The core Agent's run directory is dd-agent-owned. Neither DI state nor
+	// the default debug cache may inherit that location.
+	cfg.SetInTest("run_path", "/opt/datadog-agent/run")
+	for _, automatic := range []bool{false, true} {
+		c, err := NewConfig(&sysconfigtypes.Config{DynamicInstrumentationAutoEnabled: automatic})
+		require.NoError(t, err)
+		require.Equal(t, "/var/lib/datadog-system-probe/dynamic-instrumentation", dynamicInstrumentationStateDir())
+		require.Equal(t, filepath.Join(dynamicInstrumentationStateDir(), "debugger-probes-tombstone.json"), c.ProbeTombstoneFilePath)
+		require.Equal(t, filepath.Join(dynamicInstrumentationStateDir(), "symdb-uploads"), c.SymDBCacheDir)
+		require.Equal(t, filepath.Join(dynamicInstrumentationStateDir(), "decompressed-debug-info"), c.DiskCacheConfig.DirPath)
+	}
+}
+
+func TestCustomDebugCacheDirectory(t *testing.T) {
+	mock.New(t)
+	cfg := mock.NewSystemProbe(t)
+	cfg.SetInTest("dynamic_instrumentation.debug_info_disk_cache.dir", "/srv/di-cache")
+	c, err := NewConfig(nil)
+	require.NoError(t, err)
+	require.Equal(t, "/srv/di-cache", c.DiskCacheConfig.DirPath)
+}
 
 func TestGetTraceAgentURL(t *testing.T) {
 	tests := []struct {
