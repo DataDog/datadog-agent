@@ -365,6 +365,15 @@ func NewScoped(global, source *Filters) *Scoped {
 	return &Scoped{source: source, global: global}
 }
 
+// CacheKey returns a comparable value equal for every Scoped pairing the same source and global filters, so
+// consumers can share what they derive from filters that behave the same.
+func (s *Scoped) CacheKey() any {
+	if s == nil {
+		return nil
+	}
+	return *s
+}
+
 // Keep returns the tags that survive s, preserving order.
 func (s *Scoped) Keep(tags []string) []string {
 	if s == nil {

@@ -26,8 +26,10 @@ dd_agent_go_test(
         "enforcer_test.go",
         "expr_match_test.go",
         "host_test.go",
+        "plan_mem_test.go",
         "plan_test.go",
         "scope_test.go",
+        "share_test.go",
     ],
     embed = [":quota"],
     deps = [

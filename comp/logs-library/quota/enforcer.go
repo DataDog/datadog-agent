@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"weak"
 
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
@@ -42,12 +43,12 @@ type configEntry struct {
 	err      error
 }
 
-// ruleSet holds the unexpired quotas and the earliest of their deadlines.
-type ruleSet struct {
-	quotas     []*quota
-	exprIdx    []int
-	nextExpiry time.Time
-	local      *hostView // nil when no host tags are known
+// compiled is a quota list and the indexes match builds over it. Rule sets that differ only by which of its quotas
+// expired share it, so expiry doesn't rebuild the plans that tag snapshots cache.
+type compiled struct {
+	quotas  []*quota
+	exprIdx []int
+	local   *hostView // nil when no host tags are known
 	// hostname is the agent's, which the encoder sends with every log that has no hostname of its own.
 	hostname string
 	// hostTag is host:<hostname>.
@@ -55,6 +56,28 @@ type ruleSet struct {
 	usesSource bool
 	usesHost   bool // a quota names host:
 	exprLeaves map[string]bool
+	hostTags   []string
+	// byTag lists, for each tag a quota names, the quotas naming it, ascending.
+	byTag map[string][]int
+	self  weak.Pointer[compiled]
+
+	// mu guards viewSlots and deltaSlots. A published slot never changes.
+	mu         sync.Mutex
+	viewSlots  map[viewKey]int
+	views      [maxViews]atomic.Pointer[index]
+	deltaSlots map[deltaKey]int
+	deltas     [maxDeltas]atomic.Pointer[index]
+}
+
+// ruleSet is the live part of a compiled quota list and the earliest of their deadlines.
+type ruleSet struct {
+	*compiled
+	// dead has a bit set for each quota that expired since compiled was built.
+	dead       bitset
+	live       int
+	nextExpiry time.Time
+	// localFirst is the first live quota that local logs match on the host's tags alone, or -1.
+	localFirst int
 }
 
 // hostView is what local logs must still carry for each quota once the host's tags are removed.
@@ -68,45 +91,159 @@ type hostView struct {
 }
 
 func newRuleSet(quotas []*quota, now time.Time, hostname string, hostTags []string) *ruleSet {
-	rs := &ruleSet{}
+	c := &compiled{byTag: map[string][]int{}}
+	c.self = weak.Make(c)
+	rs := &ruleSet{compiled: c}
 	for _, q := range quotas {
 		if q.expired(now) {
 			continue
 		}
+		i := len(c.quotas)
 		tags := q.tags
 		if q.expr != nil {
-			rs.exprIdx = append(rs.exprIdx, len(rs.quotas))
+			c.exprIdx = append(c.exprIdx, i)
 			tags = q.expr.leaves
-			if rs.exprLeaves == nil {
-				rs.exprLeaves = map[string]bool{}
+			if c.exprLeaves == nil {
+				c.exprLeaves = map[string]bool{}
 			}
 			for _, l := range tags {
-				rs.exprLeaves[l] = true
+				c.exprLeaves[l] = true
 			}
 		}
 		for _, t := range tags {
-			rs.usesSource = rs.usesSource || strings.HasPrefix(t, "source:")
-			rs.usesHost = rs.usesHost || strings.HasPrefix(t, "host:")
+			c.usesSource = c.usesSource || strings.HasPrefix(t, "source:")
+			c.usesHost = c.usesHost || strings.HasPrefix(t, "host:")
+			if l := c.byTag[t]; len(l) == 0 || l[len(l)-1] != i {
+				c.byTag[t] = append(l, i)
+			}
 		}
-		rs.quotas = append(rs.quotas, q)
+		c.quotas = append(c.quotas, q)
 		if rs.nextExpiry.IsZero() || q.deadline.Before(rs.nextExpiry) {
 			rs.nextExpiry = q.deadline
 		}
 	}
+	rs.live = len(c.quotas)
 	if len(hostTags) > 0 {
-		rs.local = newHostView(rs.quotas, hostname, hostTags)
+		c.local = newHostView(c.quotas, hostname, hostTags)
+		c.hostTags = hostTags
 	}
-	rs.hostname = hostname
+	c.hostname = hostname
 	if hostname != "" {
-		rs.hostTag = "host:" + hostname
+		c.hostTag = "host:" + hostname
 	}
+	rs.setLocalFirst()
 	return rs
 }
 
+func (rs *ruleSet) setLocalFirst() {
+	rs.localFirst = -1
+	if rs.local == nil {
+		return
+	}
+	for i, q := range rs.quotas {
+		if rs.dead.has(i) {
+			continue
+		}
+		if q.expr == nil && len(rs.local.residual[i]) == 0 {
+			rs.localFirst = i
+		}
+		return
+	}
+}
+
+// expire returns rs with the quotas expired by now marked dead, or rs itself if none newly expired.
+func (rs *ruleSet) expire(now time.Time) *ruleSet {
+	if rs.live == 0 || now.Before(rs.nextExpiry) {
+		return rs
+	}
+	n := &ruleSet{compiled: rs.compiled, dead: slices.Clone(rs.dead)}
+	for i, q := range rs.quotas {
+		if n.dead.has(i) {
+			continue
+		}
+		if q.expired(now) {
+			n.dead.set(i, len(rs.quotas))
+			continue
+		}
+		n.live++
+		if n.nextExpiry.IsZero() || q.deadline.Before(n.nextExpiry) {
+			n.nextExpiry = q.deadline
+		}
+	}
+	n.setLocalFirst()
+	return n
+}
+
+// liveQuotas returns the quotas that haven't expired, in order.
+func (rs *ruleSet) liveQuotas() []*quota {
+	if rs.dead == nil {
+		return rs.quotas
+	}
+	out := make([]*quota, 0, rs.live)
+	for i, q := range rs.quotas {
+		if !rs.dead.has(i) {
+			out = append(out, q)
+		}
+	}
+	return out
+}
+
+// quotaKey identifies a parsed quota: two with the same key are interchangeable.
+type quotaKey struct {
+	id, scope string
+	index     int
+	deadline  int64
+}
+
+func (q *quota) key() quotaKey {
+	return quotaKey{id: q.id, scope: q.scope, index: q.index, deadline: q.deadline.Unix()}
+}
+
+// reusable indexes the live quotas of rs by key, or returns nil for a nil rs.
+func (rs *ruleSet) reusable() map[quotaKey]*quota {
+	if rs == nil {
+		return nil
+	}
+	m := make(map[quotaKey]*quota, rs.live)
+	for i, q := range rs.quotas {
+		if !rs.dead.has(i) {
+			m[q.key()] = q
+		}
+	}
+	return m
+}
+
+// sameLive reports whether rs is what newRuleSet would build from quotas, now, hostname and hostTags.
+func (rs *ruleSet) sameLive(quotas []*quota, now time.Time, hostname string, hostTags []string) bool {
+	if rs == nil || rs.hostname != hostname || (rs.local == nil) != (len(hostTags) == 0) ||
+		(rs.local != nil && !slices.Equal(rs.hostTags, hostTags)) || !now.Before(rs.nextExpiry) && rs.live > 0 {
+		return false
+	}
+	k := 0
+	for _, q := range quotas {
+		if q.expired(now) {
+			continue
+		}
+		for k < len(rs.quotas) && rs.dead.has(k) {
+			k++
+		}
+		if k == len(rs.quotas) || rs.quotas[k] != q {
+			return false
+		}
+		k++
+	}
+	for ; k < len(rs.quotas); k++ {
+		if !rs.dead.has(k) {
+			return false
+		}
+	}
+	return true
+}
+
 // namesLeaf reports whether any of tags is a leaf of an expression quota.
-func (rs *ruleSet) namesLeaf(tags []string) bool {
+func (c *compiled) namesLeaf(tags []string) bool {
 	for _, t := range tags {
-		if rs.exprLeaves[t] {
+		if c.exprLeaves[t] {
 			return true
 		}
 	}
@@ -224,10 +361,18 @@ func (e *Enforcer) update(configs map[string][]byte) map[string]error {
 	}
 	e.lastSync = e.now()
 
+	prev := e.active.Load()
+	reuse := prev.reusable()
 	var quotas []*quota
 	stats := map[string]*quotaStats{}
 	for _, path := range slices.Sorted(maps.Keys(e.configs)) {
-		for _, q := range e.configs[path].quotas {
+		entry := e.configs[path]
+		for j, q := range entry.quotas {
+			// Keep the quota the active rule set already holds, so an unchanged config leaves it as is.
+			if old := reuse[q.key()]; old != nil {
+				q = old
+				entry.quotas[j] = old
+			}
 			if stats[q.id] == nil {
 				stats[q.id] = e.stats[q.id]
 				if r, ok := e.retired[q.id]; ok && stats[q.id] == nil {
@@ -241,7 +386,9 @@ func (e *Enforcer) update(configs map[string][]byte) map[string]error {
 					}
 				}
 			}
-			q.stats = stats[q.id]
+			if q.stats != stats[q.id] {
+				q.stats = stats[q.id]
+			}
 			quotas = append(quotas, q)
 		}
 	}
@@ -252,7 +399,9 @@ func (e *Enforcer) update(configs map[string][]byte) map[string]error {
 		}
 	}
 	e.stats = stats
-	e.active.Store(newRuleSet(quotas, e.lastSync, e.hostname, e.hostTags))
+	if !prev.sameLive(quotas, e.lastSync, e.hostname, e.hostTags) {
+		e.active.Store(newRuleSet(quotas, e.lastSync, e.hostname, e.hostTags))
+	}
 	if e.advance(e.lastSync) && e.tickEvery > 0 && !e.ticking {
 		e.ticking = true
 		go e.runClock()
@@ -270,7 +419,7 @@ func (e *Enforcer) SetHostTags(tags []string, hostname string) {
 	}
 	e.hostname, e.hostTags = hostname, norm
 	if rs := e.active.Load(); rs != nil {
-		e.active.Store(newRuleSet(rs.quotas, e.now(), hostname, norm))
+		e.active.Store(newRuleSet(rs.liveQuotas(), e.now(), hostname, norm))
 	}
 }
 
@@ -295,7 +444,7 @@ func (e *Enforcer) HostTags() (hostname string, tags []string) {
 // Active reports whether any quota is enforcing.
 func (e *Enforcer) Active() bool {
 	rs := e.active.Load()
-	return rs != nil && len(rs.quotas) > 0
+	return rs != nil && rs.live > 0
 }
 
 func (e *Enforcer) runClock() {
@@ -324,8 +473,12 @@ func (e *Enforcer) tick() bool {
 func (e *Enforcer) advance(now time.Time) bool {
 	e.clock.Store(now.Unix())
 	rs := e.active.Load()
-	if len(rs.quotas) > 0 && !now.Before(rs.nextExpiry) {
-		rs = newRuleSet(rs.quotas, now, e.hostname, e.hostTags)
+	if next := rs.expire(now); next != rs {
+		rs = next
+		// Compact once at least half the compiled quotas expired, so their plans' memory goes with them.
+		if rs.live <= len(rs.quotas)/2 {
+			rs = newRuleSet(rs.liveQuotas(), now, e.hostname, e.hostTags)
+		}
 		e.active.Store(rs)
 	}
 	for k, r := range e.retired {
@@ -335,7 +488,7 @@ func (e *Enforcer) advance(now time.Time) bool {
 			delete(e.retired, k)
 		}
 	}
-	return len(rs.quotas) > 0 || len(e.retired) > 0
+	return rs.live > 0 || len(e.retired) > 0
 }
 
 // Check reports whether msg should be dropped, counting msg.Size() bytes when it is.
@@ -347,7 +500,7 @@ func (e *Enforcer) Check(msg *message.Message) bool {
 // bytes to count: the processor passes the uncompressed size msg would have been sent with.
 func (e *Enforcer) CheckAs(msg *message.Message, hostname string, size func() int64) bool {
 	rs := e.active.Load()
-	if rs == nil || len(rs.quotas) == 0 {
+	if rs == nil || rs.live == 0 {
 		return false
 	}
 	q := rs.match(msg.Origin, hostname)

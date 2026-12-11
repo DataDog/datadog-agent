@@ -485,9 +485,9 @@ func TestExpressionAnchors(t *testing.T) {
 		assert.Same(t, rs.quotas[c.want], rs.match(src.fallbackMsg(nil, c.msgTags).Origin, ""), "fallback %v", c.msgTags)
 	}
 	snap, _, _, _ := src.msg(nil, nil).Origin.TagSnapshot()
-	p := rs.planFor(snap, nil, false)
-	assert.Equal(t, map[string][]int{"team:q0": {0}, "team:q1": {1}}, p.exprAnchors)
-	assert.Len(t, p.loose, 2)
+	shape := shapeOf(rs, rs.planFor(snap, nil, false))
+	assert.Equal(t, map[string][]int{"team:q0": {0}, "team:q1": {1}}, shape.exprAnchors)
+	assert.Equal(t, []int{2, 3}, shape.loose)
 }
 
 // BenchmarkCheckExprMessageLeaf measures expressions sharing a leaf that the message's own tags name.
@@ -548,7 +548,7 @@ func TestPlanSkipsExpressionWithFilteredRequiredLeaf(t *testing.T) {
 		setFilter(t, src.source, nil, []string{exclude})
 		snap, _, _, _ := src.msg(nil, nil).Origin.TagSnapshot()
 		f, _ := src.source.TagFilter()
-		assert.Len(t, rs.planFor(snap, f, false).exprs, want, exclude)
+		assert.Len(t, shapeOf(rs, rs.planFor(snap, f, false)).exprs, want, exclude)
 	}
 }
 
@@ -561,10 +561,9 @@ func TestPlanFixesExpressionsMessagesCannotChange(t *testing.T) {
 		return o
 	}
 	snap, _, _, _ := msg("").TagSnapshot()
-	p := rs.planFor(snap, nil, false)
-	assert.Equal(t, 2, p.exprFixed)
-	require.Len(t, p.exprAttr, 1)
-	assert.Equal(t, 1, p.exprAttr[0].i)
+	shape := shapeOf(rs, rs.planFor(snap, nil, false))
+	assert.Equal(t, []int{2}, shape.fixed)
+	assert.Equal(t, []int{1}, shape.attr)
 
 	for _, c := range []struct {
 		source  string
@@ -592,13 +591,14 @@ func TestPlanServiceLeafFixedWhenSnapshotHoldsService(t *testing.T) {
 		{"", "web", 1, true},
 		{"", "api", 1, false},
 		{"web", "", 0, true},
-		{"api", "web", 0, false},
+		// The shared view keeps service:web as an attribute, but the snapshot's service hides the message's.
+		{"api", "web", 1, false},
 	} {
 		src := newServiceSource(nil, nil, "", c.configService)
 		src.msgService = c.msgService
 		o := src.msg(nil, nil).Origin
 		snap, _, _, _ := o.TagSnapshot()
-		assert.Len(t, rs.planFor(snap, nil, false).exprAttr, c.attr, "%+v", c)
+		assert.Len(t, shapeOf(rs, rs.planFor(snap, nil, false)).attr, c.attr, "%+v", c)
 		assert.Equal(t, c.match, rs.match(o, "") != nil, "%+v", c)
 	}
 }

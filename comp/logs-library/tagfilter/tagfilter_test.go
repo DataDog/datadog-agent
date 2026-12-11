@@ -215,3 +215,11 @@ func TestScopedKeepDoesNotMutateInput(t *testing.T) {
 	assert.Equal(t, []string{"keep:1"}, got)
 	assert.Equal(t, original, tags)
 }
+
+func TestScopedCacheKey(t *testing.T) {
+	global, _ := Compile(nil, []string{"drop:*"})
+	source, _ := Compile(nil, []string{"other:*"})
+	assert.Equal(t, NewScoped(global, nil).CacheKey(), NewScoped(global, nil).CacheKey(), "sources with only the global filter share a key")
+	assert.NotEqual(t, NewScoped(global, nil).CacheKey(), NewScoped(global, source).CacheKey())
+	assert.Nil(t, (*Scoped)(nil).CacheKey())
+}

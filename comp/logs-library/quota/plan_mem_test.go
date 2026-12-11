@@ -1,0 +1,79 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2016-present Datadog, Inc.
+
+package quota
+
+import (
+	"fmt"
+	"runtime"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+// planMemoryCases are quota shapes whose plans used to grow with tailers × quotas.
+var planMemoryCases = []struct {
+	name  string
+	scope func(i int) []string
+}{
+	{"plain", func(i int) []string { return []string{"team:t" + strconv.Itoa(i), "service:svc" + strconv.Itoa(i)} }},
+	{"plain-shared-tag", func(i int) []string { return []string{"env:prod", "team:t" + strconv.Itoa(i)} }},
+	{"expr", func(i int) []string {
+		return []string{"team:t" + strconv.Itoa(i) + " AND (env:a" + strconv.Itoa(i) + " OR env:b" + strconv.Itoa(i) + ")"}
+	}},
+	{"expr-shared-tag", func(i int) []string {
+		return []string{"env:prod AND (team:a" + strconv.Itoa(i) + " OR team:b" + strconv.Itoa(i) + ")"}
+	}},
+}
+
+func heapAlloc() uint64 {
+	var m runtime.MemStats
+	runtime.GC()
+	runtime.GC()
+	runtime.ReadMemStats(&m)
+	return m.HeapAlloc
+}
+
+// BenchmarkPlanMemory reports the heap that plans for 1,000 tailers hold, each with its own container tags,
+// with host tags set and logs from both the agent's and another hostname.
+func BenchmarkPlanMemory(b *testing.B) {
+	const tailers = 1000
+	for _, n := range []int{100, 1000} {
+		for _, c := range planMemoryCases {
+			b.Run(fmt.Sprintf("%s/quotas=%d", c.name, n), func(b *testing.B) {
+				tagLists := make([][]string, n)
+				for i := range tagLists {
+					tagLists[i] = c.scope(i)
+				}
+				quotas, _, err := parseSnapshot(snap(t0.Add(time.Hour), tagLists...))
+				require.NoError(b, err)
+				rs := newRuleSet(quotas, t0, "agent-host", normalizeHostTags([]string{"region:us"}))
+				var held uint64
+				for b.Loop() {
+					// Fresh tailers each round, so every snapshot builds its plan.
+					srcs := make([]*snapshotSource, tailers)
+					for i := range srcs {
+						srcs[i] = newSnapshotSource([]string{"env:prod"}, []string{"container_id:" + strconv.Itoa(i)}, "")
+					}
+					before := heapAlloc()
+					msgs := make([]any, 0, 2*tailers)
+					for i, s := range srcs {
+						m := s.msg([]string{"kube_namespace:ns" + strconv.Itoa(i%10)}, nil)
+						rs.match(m.Origin, "")
+						rs.match(m.Origin, "other-host")
+						msgs = append(msgs, m)
+					}
+					held = heapAlloc() - before
+					runtime.KeepAlive(msgs)
+					runtime.KeepAlive(srcs)
+				}
+				runtime.KeepAlive(rs)
+				b.ReportMetric(float64(held)/(1<<20), "MiB")
+			})
+		}
+	}
+}

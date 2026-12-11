@@ -81,6 +81,64 @@ func transportMatch(rs *ruleSet, o *message.Origin) *quota {
 	return nil
 }
 
+// planShape is the quotas a plan's indexes reach: the view's, less the expressions its delta replaces, plus the delta's.
+type planShape struct {
+	exprs, fixed, attr, loose []int
+	exprAnchors               map[string][]int
+}
+
+func shapeOf(rs *ruleSet, p *plan) planShape {
+	var s planShape
+	view, delta := p.indexes(rs.compiled)
+	var skip bitset
+	if delta != nil {
+		skip = delta.skip
+	}
+	for _, part := range []struct {
+		ix   *index
+		skip bitset
+	}{{view, skip}, {delta, nil}} {
+		if part.ix == nil {
+			continue
+		}
+		ix := part.ix
+		for _, ep := range ix.exprs {
+			if !part.skip.has(ep.i) {
+				s.exprs = append(s.exprs, ep.i)
+			}
+		}
+		for _, i := range ix.fixed {
+			if !part.skip.has(i) {
+				s.fixed = append(s.fixed, i)
+			}
+		}
+		for _, ep := range ix.exprAttr {
+			if !part.skip.has(ep.i) {
+				s.attr = append(s.attr, ep.i)
+			}
+		}
+		for _, k := range ix.loose {
+			if i := ix.exprs[k].i; !part.skip.has(i) {
+				s.loose = append(s.loose, i)
+			}
+		}
+		for anchor, ks := range ix.exprAnchors {
+			for _, k := range ks {
+				if i := ix.exprs[k].i; !part.skip.has(i) {
+					if s.exprAnchors == nil {
+						s.exprAnchors = map[string][]int{}
+					}
+					s.exprAnchors[anchor] = append(s.exprAnchors[anchor], i)
+				}
+			}
+		}
+	}
+	for _, l := range []*[]int{&s.exprs, &s.fixed, &s.attr, &s.loose} {
+		slices.Sort(*l)
+	}
+	return s
+}
+
 func ruleSetOf(t *testing.T, tagLists ...[]string) *ruleSet {
 	quotas, _, err := parseSnapshot(snap(t0.Add(time.Hour), tagLists...))
 	require.NoError(t, err)
@@ -229,8 +287,8 @@ func TestPlanCachedPerFilter(t *testing.T) {
 	unfiltered := rs.planFor(snap, nil, false)
 	filtered := rs.planFor(snap, scoped, false)
 	assert.NotSame(t, unfiltered, filtered)
-	assert.Equal(t, 0, unfiltered.match(nil, attrs{}))
-	assert.Equal(t, 1, filtered.match(nil, attrs{}))
+	assert.Equal(t, 0, rs.matchPlan(unfiltered, nil, attrs{}))
+	assert.Equal(t, 1, rs.matchPlan(filtered, nil, attrs{}))
 	assert.Same(t, filtered, rs.planFor(snap, scoped, false))
 }
 
