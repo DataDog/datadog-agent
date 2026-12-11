@@ -1,9 +1,9 @@
 // Unless explicitly stated otherwise all files in this repository are licensed
 // under the Apache License Version 2.0.
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
-// Copyright 2016-present Datadog, Inc.
+// Copyright 2026-present Datadog, Inc.
 
-package checks
+package process
 
 import (
 	"math/rand"
@@ -12,6 +12,7 @@ import (
 	"github.com/DataDog/agent-payload/v5/process"
 	"github.com/stretchr/testify/assert"
 
+	"github.com/DataDog/datadog-agent/pkg/process/checks"
 	"github.com/DataDog/datadog-agent/pkg/process/procutil"
 )
 
@@ -38,8 +39,8 @@ func TestMergeProcWithSysprobeStats(t *testing.T) {
 	}
 
 	t.Run("pids match", func(t *testing.T) {
-		proc1 := makeProcess(1, "git clone google.com")
-		proc2 := makeProcess(2, "mine-bitcoins -all -x")
+		proc1 := checks.MakeProcess(1, "git clone google.com")
+		proc2 := checks.MakeProcess(2, "mine-bitcoins -all -x")
 
 		proc1Stats := makeProcStatsWithPerm(1)
 		proc2Stats := makeProcStatsWithPerm(2)
@@ -53,8 +54,8 @@ func TestMergeProcWithSysprobeStats(t *testing.T) {
 	})
 
 	t.Run("missing pid", func(t *testing.T) {
-		proc1 := makeProcess(1, "git clone google.com")
-		proc2 := makeProcess(2, "mine-bitcoins -all -x")
+		proc1 := checks.MakeProcess(1, "git clone google.com")
+		proc2 := checks.MakeProcess(2, "mine-bitcoins -all -x")
 
 		proc1Stats := makeProcStatsWithPerm(1)
 
@@ -67,7 +68,7 @@ func TestMergeProcWithSysprobeStats(t *testing.T) {
 	})
 
 	t.Run("missing proc", func(t *testing.T) {
-		proc2 := makeProcess(2, "mine-bitcoins -all -x")
+		proc2 := checks.MakeProcess(2, "mine-bitcoins -all -x")
 
 		proc1Stats := makeProcStatsWithPerm(1)
 		proc2Stats := makeProcStatsWithPerm(2)
@@ -80,7 +81,7 @@ func TestMergeProcWithSysprobeStats(t *testing.T) {
 	})
 
 	t.Run("zombie stats remain empty", func(t *testing.T) {
-		proc := makeProcess(1, "zombie")
+		proc := checks.MakeProcess(1, "zombie")
 		proc.Stats.Status = "Z"
 		proc.Stats.OpenFdCount = 0
 		proc.Stats.IOStat = &procutil.IOCountersStat{}
@@ -95,8 +96,8 @@ func TestMergeProcWithSysprobeStats(t *testing.T) {
 }
 
 func TestPIDsForSystemProbeStats(t *testing.T) {
-	running := makeProcess(1, "running")
-	zombie := makeProcess(2, "zombie")
+	running := checks.MakeProcess(1, "running")
+	zombie := checks.MakeProcess(2, "zombie")
 	zombie.Stats.Status = "Z"
 
 	assert.ElementsMatch(t, []int32{1}, pidsForSystemProbeStats(map[int32]*procutil.Process{

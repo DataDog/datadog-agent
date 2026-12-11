@@ -29,6 +29,7 @@ import (
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/process/checks"
 	checkmocks "github.com/DataDog/datadog-agent/pkg/process/checks/mocks"
+	"github.com/DataDog/datadog-agent/pkg/process/checks/process"
 	processmocks "github.com/DataDog/datadog-agent/pkg/process/runner/mocks"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
@@ -42,7 +43,7 @@ func TestUpdateRTStatus(t *testing.T) {
 
 	assert := assert.New(t)
 	wmeta := fxutil.Test[workloadmeta.Component](t, core.MockBundle(), hostnameimpl.MockModule(), workloadmetafxmock.MockModule(workloadmeta.NewParams()))
-	c, err := NewRunner(cfg, nil, &checks.HostInfo{}, []checks.Check{checks.NewProcessCheck(cfg, cfg, wmeta, nil, &statsd.NoOpClient{}, ipcMock.GetTLSServerConfig(), taggerMock)}, nil)
+	c, err := NewRunner(cfg, nil, &checks.HostInfo{}, []checks.Check{process.NewProcessCheck(cfg, cfg, wmeta, nil, &statsd.NoOpClient{}, ipcMock.GetTLSServerConfig(), taggerMock)}, nil)
 	assert.NoError(err)
 	// XXX: Give the collector a big channel so it never blocks.
 	c.rtIntervalCh = make(chan time.Duration, 1000)
@@ -82,7 +83,7 @@ func TestUpdateRTInterval(t *testing.T) {
 	ipcMock := ipcmock.New(t)
 	taggerMock := fxutil.Test[taggermock.Mock](t, core.MockBundle(), hostnameimpl.MockModule(), taggerfxmock.MockModule(), workloadmetafxmock.MockModule(workloadmeta.NewParams()))
 	wmeta := fxutil.Test[workloadmeta.Component](t, core.MockBundle(), hostnameimpl.MockModule(), workloadmetafxmock.MockModule(workloadmeta.NewParams()))
-	c, err := NewRunner(configmock.New(t), nil, &checks.HostInfo{}, []checks.Check{checks.NewProcessCheck(cfg, cfg, wmeta, nil, &statsd.NoOpClient{}, ipcMock.GetTLSServerConfig(), taggerMock)}, nil)
+	c, err := NewRunner(configmock.New(t), nil, &checks.HostInfo{}, []checks.Check{process.NewProcessCheck(cfg, cfg, wmeta, nil, &statsd.NoOpClient{}, ipcMock.GetTLSServerConfig(), taggerMock)}, nil)
 	assert.NoError(err)
 	// XXX: Give the collector a big channel so it never blocks.
 	c.rtIntervalCh = make(chan time.Duration, 1000)
@@ -223,7 +224,7 @@ func TestDisableRealTimeProcessCheck(t *testing.T) {
 
 			assert := assert.New(t)
 			taggerMock := fxutil.Test[taggermock.Mock](t, core.MockBundle(), hostnameimpl.MockModule(), taggerfxmock.MockModule(), workloadmetafxmock.MockModule(workloadmeta.NewParams()))
-			expectedChecks := []checks.Check{checks.NewProcessCheck(mockConfig, mockConfig, wmeta, nil, &statsd.NoOpClient{}, ipcMock.GetTLSServerConfig(), taggerMock)}
+			expectedChecks := []checks.Check{process.NewProcessCheck(mockConfig, mockConfig, wmeta, nil, &statsd.NoOpClient{}, ipcMock.GetTLSServerConfig(), taggerMock)}
 
 			c, err := NewRunner(mockConfig, nil, &checks.HostInfo{}, expectedChecks, nil)
 			assert.NoError(err)

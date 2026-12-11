@@ -1,11 +1,11 @@
 // Unless explicitly stated otherwise all files in this repository are licensed
 // under the Apache License Version 2.0.
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
-// Copyright 2016-present Datadog, Inc.
+// Copyright 2026-present Datadog, Inc.
 
 //go:build linux
 
-package checks
+package process
 
 import (
 	"errors"
@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/DataDog/datadog-agent/pkg/process/checks"
 	"github.com/DataDog/datadog-agent/pkg/process/procutil"
 	processpb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/process"
 )
@@ -51,8 +52,8 @@ func newRecordingProcessStatsClient() (*http.Client, *recordingProcessStatsTrans
 func TestFetchSystemProbeStatsForProcesses(t *testing.T) {
 	t.Run("mixed processes only request live pid", func(t *testing.T) {
 		client, transport := newRecordingProcessStatsClient()
-		running := makeProcess(1, "running")
-		zombie := makeProcess(2, "zombie")
+		running := checks.MakeProcess(1, "running")
+		zombie := checks.MakeProcess(2, "zombie")
 		zombie.Stats.Status = "Z"
 
 		_, err := fetchSystemProbeStatsForProcesses(client, map[int32]*procutil.Process{1: running, 2: zombie})
@@ -64,7 +65,7 @@ func TestFetchSystemProbeStatsForProcesses(t *testing.T) {
 
 	t.Run("all zombies skip request", func(t *testing.T) {
 		client, transport := newRecordingProcessStatsClient()
-		zombie := makeProcess(2, "zombie")
+		zombie := checks.MakeProcess(2, "zombie")
 		zombie.Stats.Status = "Z"
 
 		stats, err := fetchSystemProbeStatsForProcesses(client, map[int32]*procutil.Process{2: zombie})

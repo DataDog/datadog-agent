@@ -5,7 +5,7 @@
 
 //go:build windows
 
-package checks
+package process
 
 import (
 	"testing"
@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	"github.com/DataDog/datadog-agent/pkg/process/checks"
 	"github.com/DataDog/datadog-agent/pkg/process/procutil"
 )
 
@@ -22,14 +23,14 @@ func TestPerfCountersConfigSetting(t *testing.T) {
 	t.Run("use toolhelp API", func(t *testing.T) {
 		cfg := configmock.New(t)
 		cfg.SetInTest("process_config.windows.use_perf_counters", false)
-		probe := NewProcessProbe(cfg, procutil.WithPermission(false))
+		probe := checks.NewProcessProbe(cfg, procutil.WithPermission(false))
 		assert.IsType(t, procutil.NewWindowsToolhelpProbe(), probe)
 	})
 
 	t.Run("use PDH api", func(t *testing.T) {
 		cfg := configmock.New(t)
 		cfg.SetInTest("process_config.windows.use_perf_counters", true)
-		probe := NewProcessProbe(cfg, procutil.WithPermission(false))
+		probe := checks.NewProcessProbe(cfg, procutil.WithPermission(false))
 		assert.IsType(t, procutil.NewProcessProbe(), probe)
 	})
 }

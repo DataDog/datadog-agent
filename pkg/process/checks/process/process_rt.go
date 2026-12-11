@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-package checks
+package process
 
 import (
 	"net/http"
@@ -12,6 +12,7 @@ import (
 	model "github.com/DataDog/agent-payload/v5/process"
 	"github.com/shirou/gopsutil/v4/cpu"
 
+	"github.com/DataDog/datadog-agent/pkg/process/checks"
 	"github.com/DataDog/datadog-agent/pkg/process/net"
 	"github.com/DataDog/datadog-agent/pkg/process/procutil"
 	proccontainers "github.com/DataDog/datadog-agent/pkg/process/util/containers"
@@ -20,7 +21,7 @@ import (
 
 // runRealtime runs the realtime ProcessCheck to collect statistics about the running processes.
 // Underlying procutil.Probe is responsible for the actual implementation
-func (p *ProcessCheck) runRealtime(groupID int32) (RunResult, error) {
+func (p *ProcessCheck) runRealtime(groupID int32) (checks.RunResult, error) {
 	start := p.clock.Now()
 	cpuTimes, err := cpu.Times(false)
 	if err != nil {
@@ -32,7 +33,7 @@ func (p *ProcessCheck) runRealtime(groupID int32) (RunResult, error) {
 
 	// if processCheck haven't fetched any PIDs, return early
 	if len(p.lastPIDs) == 0 {
-		return CombinedRunResult{}, nil
+		return checks.CombinedRunResult{}, nil
 	}
 
 	procs, err := p.probe.StatsForPIDs(p.lastPIDs, start)
@@ -48,7 +49,7 @@ func (p *ProcessCheck) runRealtime(groupID int32) (RunResult, error) {
 	var containers []*model.Container
 	var pidToCid map[int]string
 	var lastContainerRates map[string]*proccontainers.ContainerRateMetrics
-	containers, lastContainerRates, pidToCid, err = p.containerProvider.GetContainers(CacheValidityRT, p.realtimeLastContainerRates)
+	containers, lastContainerRates, pidToCid, err = p.containerProvider.GetContainers(checks.CacheValidityRT, p.realtimeLastContainerRates)
 	if err == nil {
 		p.realtimeLastContainerRates = lastContainerRates
 	} else {
@@ -61,13 +62,13 @@ func (p *ProcessCheck) runRealtime(groupID int32) (RunResult, error) {
 		p.realtimeLastCPUTime = cpuTimes[0]
 		p.realtimeLastRun = start
 		log.Debug("first run of rtprocess check - no stats to report")
-		return CombinedRunResult{}, nil
+		return checks.CombinedRunResult{}, nil
 	}
 
 	pidToGPUTags := p.gpuSubscriber.GetGPUTags()
 	chunkedStats := fmtProcessStats(p.maxBatchSize, procs, p.realtimeLastProcs, pidToCid, pidToGPUTags, p.submitAllZombies, cpuTimes[0], p.realtimeLastCPUTime, p.realtimeLastRun, start)
 	groupSize := len(chunkedStats)
-	chunkedCtrStats := ConvertAndChunkContainers(containers, groupSize)
+	chunkedCtrStats := checks.ConvertAndChunkContainers(containers, groupSize)
 
 	messages := make([]model.MessageBody, 0, groupSize)
 	for i := 0; i < groupSize; i++ {
@@ -88,7 +89,7 @@ func (p *ProcessCheck) runRealtime(groupID int32) (RunResult, error) {
 	p.realtimeLastProcs = procs
 	p.realtimeLastCPUTime = cpuTimes[0]
 
-	return CombinedRunResult{Realtime: messages}, nil
+	return checks.CombinedRunResult{Realtime: messages}, nil
 }
 
 // fmtProcessStats formats and chunks a slice of ProcessStat into chunks.

@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-package checks
+package process
 
 import (
 	"context"
@@ -35,6 +35,7 @@ import (
 	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
 	gpusubscriberfxmock "github.com/DataDog/datadog-agent/comp/process/gpusubscriber/fx-mock"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	"github.com/DataDog/datadog-agent/pkg/process/checks"
 	"github.com/DataDog/datadog-agent/pkg/process/metadata"
 	"github.com/DataDog/datadog-agent/pkg/process/metadata/parser"
 	"github.com/DataDog/datadog-agent/pkg/process/procutil"
@@ -57,7 +58,7 @@ func processCheckWithMocks(t *testing.T) (*ProcessCheck, *mocks.Probe, workloadm
 			{CoreId: "4"},
 		},
 	}
-	hostInfo := &HostInfo{
+	hostInfo := &checks.HostInfo{
 		SystemInfo: sysInfo,
 	}
 	serviceExtractorEnabled := true
@@ -78,7 +79,7 @@ func processCheckWithMocks(t *testing.T) (*ProcessCheck, *mocks.Probe, workloadm
 		scrubber:          procutil.NewDefaultDataScrubber(),
 		hostInfo:          hostInfo,
 		containerProvider: mockContainerProvider(t),
-		sysProbeConfig:    &SysProbeConfig{},
+		sysProbeConfig:    &checks.SysProbeConfig{},
 		checkCount:        0,
 		skipAmount:        2,
 		serviceExtractor:  serviceExtractor,
@@ -168,14 +169,14 @@ func TestProcessCheckDeferredNetworkID(t *testing.T) {
 			require.Zero(t, calls, "creating the initializer must not query metadata")
 			require.Empty(t, check.networkID)
 
-			proc := makeProcessWithCreateTime(1, "example", time.Now().Unix())
+			proc := checks.MakeProcessWithCreateTime(1, "example", time.Now().Unix())
 			mockProcesses(check.WLMProcessCollectionEnabled(), probe, wmeta,
 				map[int32]*procutil.Process{1: proc}, map[int32]*procutil.Stats{1: proc.Stats})
-			first, err := check.Run(GetTestGroupID(0), nil)
+			first, err := check.Run(checks.GetTestGroupID(0), nil)
 			require.NoError(t, err)
 			require.Empty(t, first.Payloads()) // First sample establishes rates.
 			require.Equal(t, 1, calls)
-			second, err := check.Run(GetTestGroupID(0), nil)
+			second, err := check.Run(checks.GetTestGroupID(0), nil)
 			require.NoError(t, err)
 			require.Equal(t, 1, calls, "both successful and exhausted lookups are cached")
 			require.NotEmpty(t, second.Payloads())
@@ -198,9 +199,9 @@ func TestProcessCheckStatusName(t *testing.T) {
 		expected                 []string
 	}{
 		{name: "neither enabled", expected: []string{}},
-		{name: "process collection enabled", processCollectionEnabled: true, expected: []string{ProcessCheckName}},
-		{name: "service discovery enabled", serviceDiscoveryEnabled: true, expected: []string{ServiceDiscoveryCheckName}},
-		{name: "both enabled", processCollectionEnabled: true, serviceDiscoveryEnabled: true, expected: []string{ProcessCheckName, ServiceDiscoveryCheckName}},
+		{name: "process collection enabled", processCollectionEnabled: true, expected: []string{checks.ProcessCheckName}},
+		{name: "service discovery enabled", serviceDiscoveryEnabled: true, expected: []string{checks.ServiceDiscoveryCheckName}},
+		{name: "both enabled", processCollectionEnabled: true, serviceDiscoveryEnabled: true, expected: []string{checks.ProcessCheckName, checks.ServiceDiscoveryCheckName}},
 	}
 
 	for _, tc := range tests {
@@ -220,11 +221,11 @@ func TestProcessCheckFirstRunWithProbe(t *testing.T) {
 	processCheck, probe, wmeta := processCheckWithMocks(t)
 
 	now := time.Now().Unix()
-	proc1 := makeProcessWithCreateTime(1, "git clone google.com", now)
-	proc2 := makeProcessWithCreateTime(2, "mine-bitcoins -all -x", now+1)
-	proc3 := makeProcessWithCreateTime(3, "foo --version", now+2)
-	proc4 := makeProcessWithCreateTime(4, "foo -bar -bim", now+3)
-	proc5 := makeProcessWithCreateTime(5, "datadog-process-agent --cfgpath datadog.conf", now+2)
+	proc1 := checks.MakeProcessWithCreateTime(1, "git clone google.com", now)
+	proc2 := checks.MakeProcessWithCreateTime(2, "mine-bitcoins -all -x", now+1)
+	proc3 := checks.MakeProcessWithCreateTime(3, "foo --version", now+2)
+	proc4 := checks.MakeProcessWithCreateTime(4, "foo -bar -bim", now+3)
+	proc5 := checks.MakeProcessWithCreateTime(5, "datadog-process-agent --cfgpath datadog.conf", now+2)
 	processesByPid := map[int32]*procutil.Process{1: proc1, 2: proc2, 3: proc3, 4: proc4, 5: proc5}
 	statsByPid := map[int32]*procutil.Stats{
 		1: proc1.Stats, 2: proc2.Stats, 3: proc3.Stats, 4: proc4.Stats, 5: proc5.Stats,
@@ -233,7 +234,7 @@ func TestProcessCheckFirstRunWithProbe(t *testing.T) {
 	mockProcesses(processCheck.WLMProcessCollectionEnabled(), probe, wmeta, processesByPid, statsByPid)
 
 	// The first run returns nothing because processes must be observed on two consecutive runs
-	expected := CombinedRunResult{}
+	expected := checks.CombinedRunResult{}
 
 	actual, err := processCheck.run(0, false)
 	require.NoError(t, err)
@@ -244,11 +245,11 @@ func TestProcessCheckSecondRunWithProbe(t *testing.T) {
 	processCheck, probe, wmeta := processCheckWithMocks(t)
 
 	now := time.Now().Unix()
-	proc1 := makeProcessWithCreateTime(1, "git clone google.com", now)
-	proc2 := makeProcessWithCreateTime(2, "mine-bitcoins -all -x", now+1)
-	proc3 := makeProcessWithCreateTime(3, "foo --version", now+2)
-	proc4 := makeProcessWithCreateTime(4, "foo -bar -bim", now+3)
-	proc5 := makeProcessWithCreateTime(5, "datadog-process-agent --cfgpath datadog.conf", now+2)
+	proc1 := checks.MakeProcessWithCreateTime(1, "git clone google.com", now)
+	proc2 := checks.MakeProcessWithCreateTime(2, "mine-bitcoins -all -x", now+1)
+	proc3 := checks.MakeProcessWithCreateTime(3, "foo --version", now+2)
+	proc4 := checks.MakeProcessWithCreateTime(4, "foo -bar -bim", now+3)
+	proc5 := checks.MakeProcessWithCreateTime(5, "datadog-process-agent --cfgpath datadog.conf", now+2)
 
 	processesByPid := map[int32]*procutil.Process{1: proc1, 2: proc2, 3: proc3, 4: proc4, 5: proc5}
 	statsByPid := map[int32]*procutil.Stats{
@@ -260,7 +261,7 @@ func TestProcessCheckSecondRunWithProbe(t *testing.T) {
 	// The first run returns nothing because processes must be observed on two consecutive runs
 	first, err := processCheck.run(0, false)
 	require.NoError(t, err)
-	assert.Equal(t, CombinedRunResult{}, first)
+	assert.Equal(t, checks.CombinedRunResult{}, first)
 
 	expected := []model.MessageBody{
 		&model.CollectorProc{
@@ -326,11 +327,11 @@ func TestProcessCheckChunking(t *testing.T) {
 
 			// mock processes
 			now := time.Now().Unix()
-			proc1 := makeProcessWithCreateTime(1, "git clone google.com", now)
-			proc2 := makeProcessWithCreateTime(2, "mine-bitcoins -all -x", now+1)
-			proc3 := makeProcessWithCreateTime(3, "foo --version", now+2)
-			proc4 := makeProcessWithCreateTime(4, "foo -bar -bim", now+3)
-			proc5 := makeProcessWithCreateTime(5, "datadog-process-agent --cfgpath datadog.conf", now+2)
+			proc1 := checks.MakeProcessWithCreateTime(1, "git clone google.com", now)
+			proc2 := checks.MakeProcessWithCreateTime(2, "mine-bitcoins -all -x", now+1)
+			proc3 := checks.MakeProcessWithCreateTime(3, "foo --version", now+2)
+			proc4 := checks.MakeProcessWithCreateTime(4, "foo -bar -bim", now+3)
+			proc5 := checks.MakeProcessWithCreateTime(5, "datadog-process-agent --cfgpath datadog.conf", now+2)
 
 			processesByPid := map[int32]*procutil.Process{1: proc1, 2: proc2, 3: proc3, 4: proc4, 5: proc5}
 			statsByPid := map[int32]*procutil.Stats{
@@ -339,8 +340,8 @@ func TestProcessCheckChunking(t *testing.T) {
 			mockProcesses(processCheck.WLMProcessCollectionEnabled(), probe, wmeta, processesByPid, statsByPid)
 
 			// Test second check runs without error and has correct number of chunks
-			processCheck.Run(GetTestGroupID(0), GetChunkingOption(tc.noChunking))
-			actual, err := processCheck.Run(GetTestGroupID(0), GetChunkingOption(tc.noChunking))
+			processCheck.Run(checks.GetTestGroupID(0), checks.GetChunkingOption(tc.noChunking))
+			actual, err := processCheck.Run(checks.GetTestGroupID(0), checks.GetChunkingOption(tc.noChunking))
 			require.NoError(t, err)
 			assert.Len(t, actual.Payloads(), tc.expectedPayloadLength)
 		})
@@ -355,11 +356,11 @@ func TestProcessCheckEmpty(t *testing.T) {
 	// The first run returns nothing because processes must be observed on two consecutive runs
 	first, err := processCheck.run(0, false)
 	require.NoError(t, err)
-	assert.Equal(t, CombinedRunResult{}, first)
+	assert.Equal(t, checks.CombinedRunResult{}, first)
 
 	actual, err := processCheck.run(0, false)
 	require.NoError(t, err)
-	assert.Equal(t, CombinedRunResult{}, actual)
+	assert.Equal(t, checks.CombinedRunResult{}, actual)
 }
 
 func TestProcessCheckEmptyWithRealtime(t *testing.T) {
@@ -370,20 +371,20 @@ func TestProcessCheckEmptyWithRealtime(t *testing.T) {
 	// The first run returns nothing because processes must be observed on two consecutive runs
 	first, err := processCheck.run(0, true)
 	require.NoError(t, err)
-	assert.Equal(t, CombinedRunResult{}, first)
+	assert.Equal(t, checks.CombinedRunResult{}, first)
 
 	actual, err := processCheck.run(0, true)
 	require.NoError(t, err)
-	assert.Equal(t, CombinedRunResult{}, actual)
+	assert.Equal(t, checks.CombinedRunResult{}, actual)
 }
 
 func TestProcessCheckWithRealtime(t *testing.T) {
 	processCheck, probe, wmeta := processCheckWithMocks(t)
-	proc1 := makeProcess(1, "git clone google.com")
-	proc2 := makeProcess(2, "mine-bitcoins -all -x")
-	proc3 := makeProcess(3, "foo --version")
-	proc4 := makeProcess(4, "foo -bar -bim")
-	proc5 := makeProcess(5, "datadog-process-agent --cfgpath datadog.conf")
+	proc1 := checks.MakeProcess(1, "git clone google.com")
+	proc2 := checks.MakeProcess(2, "mine-bitcoins -all -x")
+	proc3 := checks.MakeProcess(3, "foo --version")
+	proc4 := checks.MakeProcess(4, "foo -bar -bim")
+	proc5 := checks.MakeProcess(5, "datadog-process-agent --cfgpath datadog.conf")
 
 	processesByPid := map[int32]*procutil.Process{1: proc1, 2: proc2, 3: proc3, 4: proc4, 5: proc5}
 	statsByPid := map[int32]*procutil.Stats{
@@ -395,7 +396,7 @@ func TestProcessCheckWithRealtime(t *testing.T) {
 	// The first run returns nothing because processes must be observed on two consecutive runs
 	first, err := processCheck.run(0, true)
 	require.NoError(t, err)
-	assert.Equal(t, CombinedRunResult{}, first)
+	assert.Equal(t, checks.CombinedRunResult{}, first)
 
 	expectedProcs := []model.MessageBody{
 		&model.CollectorProc{
@@ -447,7 +448,7 @@ func TestOnlyEnvConfigArgsScrubbingEnabled(t *testing.T) {
 	t.Setenv("DD_CUSTOM_SENSITIVE_WORDS", "*password*,consul_token,*api_key")
 
 	scrubber := procutil.NewDefaultDataScrubber()
-	InitScrubber(cfg, scrubber)
+	checks.InitScrubber(cfg, scrubber)
 
 	assert.True(t, scrubber.Enabled)
 
@@ -474,7 +475,7 @@ func TestOnlyEnvConfigArgsScrubbingDisabled(t *testing.T) {
 	t.Setenv("DD_CUSTOM_SENSITIVE_WORDS", "*password*,consul_token,*api_key")
 
 	scrubber := procutil.NewDefaultDataScrubber()
-	InitScrubber(cfg, scrubber)
+	checks.InitScrubber(cfg, scrubber)
 
 	assert.False(t, scrubber.Enabled)
 
@@ -550,7 +551,7 @@ func TestProcessCheckHints(t *testing.T) {
 	processCheck, probe, wmeta := processCheckWithMocks(t)
 
 	now := time.Now().Unix()
-	proc1 := makeProcessWithCreateTime(1, "git clone google.com", now)
+	proc1 := checks.MakeProcessWithCreateTime(1, "git clone google.com", now)
 	processesByPid := map[int32]*procutil.Process{1: proc1}
 	statsByPid := map[int32]*procutil.Stats{1: proc1.Stats}
 
@@ -559,7 +560,7 @@ func TestProcessCheckHints(t *testing.T) {
 	// The first run returns nothing because processes must be observed on two consecutive runs
 	first, err := processCheck.run(0, false)
 	require.NoError(t, err)
-	assert.Equal(t, CombinedRunResult{}, first)
+	assert.Equal(t, checks.CombinedRunResult{}, first)
 
 	expected := []model.MessageBody{
 		&model.CollectorProc{
@@ -604,7 +605,7 @@ func TestProcessCheckHints(t *testing.T) {
 
 func TestProcessWithNoCommandline(t *testing.T) {
 	var procMap = map[int32]*procutil.Process{
-		1: makeProcess(1, ""),
+		1: checks.MakeProcess(1, ""),
 	}
 	procMap[1].Cmdline = nil
 	procMap[1].Exe = "datadog-process-agent --cfgpath datadog.conf"
@@ -629,17 +630,17 @@ func TestProcessWithNoCommandline(t *testing.T) {
 }
 
 func TestProcessCheckObservationTimestamps(t *testing.T) {
-	standard := RunOptions{RunStandard: true}
-	combined := RunOptions{RunStandard: true, RunRealtime: true}
-	realtime := RunOptions{RunRealtime: true}
+	standard := checks.RunOptions{RunStandard: true}
+	combined := checks.RunOptions{RunStandard: true, RunRealtime: true}
+	realtime := checks.RunOptions{RunRealtime: true}
 	for _, tc := range []struct {
 		name string
-		runs []RunOptions
+		runs []checks.RunOptions
 	}{
-		{"standard", []RunOptions{standard, standard}},
-		{"combined", []RunOptions{combined, combined}},
-		{"dedicated realtime", []RunOptions{realtime, realtime}},
-		{"alternating realtime", []RunOptions{combined, realtime, combined}},
+		{"standard", []checks.RunOptions{standard, standard}},
+		{"combined", []checks.RunOptions{combined, combined}},
+		{"dedicated realtime", []checks.RunOptions{realtime, realtime}},
+		{"alternating realtime", []checks.RunOptions{combined, realtime, combined}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			check, probe, wmeta := processCheckWithMocks(t)
@@ -652,7 +653,7 @@ func TestProcessCheckObservationTimestamps(t *testing.T) {
 			}
 			const pid int32 = 100
 			check.lastPIDs = []int32{pid}
-			current := makeProcessWithCreateTime(pid, "parent", 1000)
+			current := checks.MakeProcessWithCreateTime(pid, "parent", 1000)
 			var needsStandard, needsDedicatedRealtime bool
 			for _, options := range tc.runs {
 				needsStandard = needsStandard || options.RunStandard
@@ -676,7 +677,7 @@ func TestProcessCheckObservationTimestamps(t *testing.T) {
 			for i, options := range tc.runs {
 				observationTime = start.Add(time.Duration(i) * 10 * time.Second)
 				clk.Set(observationTime)
-				current = makeProcessWithCreateTime(pid, "parent", 1000)
+				current = checks.MakeProcessWithCreateTime(pid, "parent", 1000)
 				n := int64(i + 1)
 				current.Stats.IOStat = &procutil.IOCountersStat{ReadCount: 100 * n, WriteCount: 200 * n, ReadBytes: 1000 * n, WriteBytes: 2000 * n}
 				result, err := check.Run(func() int32 { return 0 }, &options)
@@ -689,7 +690,7 @@ func TestProcessCheckObservationTimestamps(t *testing.T) {
 					assert.Equal(t, observationTime, check.realtimeLastRun)
 				}
 				if i == 0 {
-					assert.Equal(t, CombinedRunResult{}, result)
+					assert.Equal(t, checks.CombinedRunResult{}, result)
 					continue
 				}
 				wantIO := &model.IOStat{ReadRate: 10, WriteRate: 20, ReadBytesRate: 100, WriteBytesRate: 200}
@@ -715,11 +716,11 @@ func BenchmarkProcessCheck(b *testing.B) {
 	processCheck, probe, wmeta := processCheckWithMocks(testingT)
 
 	now := time.Now().Unix()
-	proc1 := makeProcessWithCreateTime(1, "git clone google.com", now)
-	proc2 := makeProcessWithCreateTime(2, "mine-bitcoins -all -x", now+1)
-	proc3 := makeProcessWithCreateTime(3, "foo --version", now+2)
-	proc4 := makeProcessWithCreateTime(4, "foo -bar -bim", now+3)
-	proc5 := makeProcessWithCreateTime(5, "datadog-process-agent --cfgpath datadog.conf", now+2)
+	proc1 := checks.MakeProcessWithCreateTime(1, "git clone google.com", now)
+	proc2 := checks.MakeProcessWithCreateTime(2, "mine-bitcoins -all -x", now+1)
+	proc3 := checks.MakeProcessWithCreateTime(3, "foo --version", now+2)
+	proc4 := checks.MakeProcessWithCreateTime(4, "foo -bar -bim", now+3)
+	proc5 := checks.MakeProcessWithCreateTime(5, "datadog-process-agent --cfgpath datadog.conf", now+2)
 	processesByPid := map[int32]*procutil.Process{1: proc1, 2: proc2, 3: proc3, 4: proc4, 5: proc5}
 	statsByPid := map[int32]*procutil.Stats{
 		1: proc1.Stats, 2: proc2.Stats, 3: proc3.Stats, 4: proc4.Stats, 5: proc5.Stats,
@@ -802,14 +803,14 @@ func TestProcessCheckZombieConfigControlsAggregation(t *testing.T) {
 			processCheck.loadZombieConfig()
 
 			now := processCheck.clock.Now().UnixMilli()
-			parent := makeProcessWithCreateTime(1, "parent", now)
-			zombie1 := makeProcessWithCreateTime(2, "zombie-1", now+1)
+			parent := checks.MakeProcessWithCreateTime(1, "parent", now)
+			zombie1 := checks.MakeProcessWithCreateTime(2, "zombie-1", now+1)
 			zombie1.Ppid = parent.Pid
 			zombie1.Stats.Status = "Z"
-			zombie2 := makeProcessWithCreateTime(3, "zombie-2", now+2)
+			zombie2 := checks.MakeProcessWithCreateTime(3, "zombie-2", now+2)
 			zombie2.Ppid = parent.Pid
 			zombie2.Stats.Status = "Z"
-			emptyTaggedZombie := makeProcessWithCreateTime(4, "empty-tagged-zombie", now+3)
+			emptyTaggedZombie := checks.MakeProcessWithCreateTime(4, "empty-tagged-zombie", now+3)
 			emptyTaggedZombie.Ppid = parent.Pid
 			emptyTaggedZombie.Stats.Status = "Z"
 			processCheck.gpuSubscriber = gpuTagsSubscriber{
@@ -840,7 +841,7 @@ func TestProcessCheckZombieConfigControlsAggregation(t *testing.T) {
 			}
 			first, err := processCheck.run(0, tc.collectRealtime)
 			require.NoError(t, err)
-			assert.Equal(t, CombinedRunResult{}, first)
+			assert.Equal(t, checks.CombinedRunResult{}, first)
 			assert.ElementsMatch(t, wantPIDs, processCheck.lastPIDs)
 			assert.Equal(t, wantRealtimeState, processCheck.realtimeLastProcs)
 
@@ -951,15 +952,15 @@ func TestAggregateZombiesByParent(t *testing.T) {
 	})
 
 	t.Run("persistent zombie is not a new creation after scrubbing", func(t *testing.T) {
-		previousParent := makeProcessWithCreateTime(100, "parent --password=********", 1000)
-		previousZombie := makeProcessWithCreateTime(200, "zombie --password=********", 2000)
+		previousParent := checks.MakeProcessWithCreateTime(100, "parent --password=********", 1000)
+		previousZombie := checks.MakeProcessWithCreateTime(200, "zombie --password=********", 2000)
 		previousZombie.Ppid = previousParent.Pid
 		previousZombie.Stats.Status = "Z"
 		previous := map[int32]*procutil.Process{100: previousParent, 200: previousZombie}
 		check := newCheck(previous)
 
-		currentParent := makeProcessWithCreateTime(100, "parent --password=secret", 1000)
-		currentZombie := makeProcessWithCreateTime(200, "zombie --password=secret", 2000)
+		currentParent := checks.MakeProcessWithCreateTime(100, "parent --password=secret", 1000)
+		currentZombie := checks.MakeProcessWithCreateTime(200, "zombie --password=secret", 2000)
 		currentZombie.Ppid = currentParent.Pid
 		currentZombie.Stats.Status = "Z"
 		current := map[int32]*procutil.Process{100: currentParent, 200: currentZombie}
@@ -990,12 +991,12 @@ func TestAggregateZombiesByParent(t *testing.T) {
 	})
 
 	t.Run("reaping uses parent start time after scrubbing", func(t *testing.T) {
-		previousParent := makeProcessWithCreateTime(100, "parent --password=********", 1000)
+		previousParent := checks.MakeProcessWithCreateTime(100, "parent --password=********", 1000)
 		previousZombie := process(200, 100, "Z", 2000)
 		previous := map[int32]*procutil.Process{100: previousParent, 200: previousZombie}
 		check := newCheck(previous)
 
-		currentParent := makeProcessWithCreateTime(100, "parent --password=secret", 1000)
+		currentParent := checks.MakeProcessWithCreateTime(100, "parent --password=secret", 1000)
 		current := map[int32]*procutil.Process{100: currentParent}
 		got := check.aggregateZombiesByParent(current, now)
 		require.Contains(t, got, int32(100))
@@ -1003,12 +1004,12 @@ func TestAggregateZombiesByParent(t *testing.T) {
 	})
 
 	t.Run("changed parent command does not affect reaping", func(t *testing.T) {
-		previousParent := makeProcessWithCreateTime(100, "parent --password=old", 1000)
+		previousParent := checks.MakeProcessWithCreateTime(100, "parent --password=old", 1000)
 		previousZombie := process(200, 100, "Z", 2000)
 		previous := map[int32]*procutil.Process{100: previousParent, 200: previousZombie}
 		check := newCheck(previous)
 
-		currentParent := makeProcessWithCreateTime(100, "parent --password=new", 1000)
+		currentParent := checks.MakeProcessWithCreateTime(100, "parent --password=new", 1000)
 		current := map[int32]*procutil.Process{100: currentParent}
 
 		got := check.aggregateZombiesByParent(current, now)
@@ -1050,13 +1051,13 @@ func TestAggregateZombiesByParent(t *testing.T) {
 func TestProcessContextCollection(t *testing.T) {
 	processCheck, probe, wmeta := processCheckWithMocks(t)
 	now := time.Now().Unix()
-	proc1 := makeProcessWithCreateTime(1, "/bin/bash/usr/local/bin/cilium-agent-bpf-map-metrics.sh", now)
+	proc1 := checks.MakeProcessWithCreateTime(1, "/bin/bash/usr/local/bin/cilium-agent-bpf-map-metrics.sh", now)
 	processesByPid := map[int32]*procutil.Process{1: proc1}
 	statsByPid := map[int32]*procutil.Stats{1: proc1.Stats}
 	mockProcesses(processCheck.WLMProcessCollectionEnabled(), probe, wmeta, processesByPid, statsByPid)
 	first, err := processCheck.run(0, false)
 	require.NoError(t, err)
-	assert.Equal(t, CombinedRunResult{}, first)
+	assert.Equal(t, checks.CombinedRunResult{}, first)
 
 	expected := []model.MessageBody{
 		&model.CollectorProc{
@@ -1078,9 +1079,9 @@ func TestProcessTaggerIntegration(t *testing.T) {
 	syst1, syst2 := cpu.TimesStat{}, cpu.TimesStat{}
 
 	// Create test processes using the proper helper function
-	proc1 := makeProcessWithCreateTime(1234, "test-process --config server.conf", now.Unix())
-	proc2 := makeProcessWithCreateTime(5678, "another-process --worker", now.Unix())
-	proc3 := makeProcessWithCreateTime(9101, "yet-another-process --worker", now.Unix())
+	proc1 := checks.MakeProcessWithCreateTime(1234, "test-process --config server.conf", now.Unix())
+	proc2 := checks.MakeProcessWithCreateTime(5678, "another-process --worker", now.Unix())
+	proc3 := checks.MakeProcessWithCreateTime(9101, "yet-another-process --worker", now.Unix())
 
 	procs := map[int32]*procutil.Process{
 		1234: proc1,

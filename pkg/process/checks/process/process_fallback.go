@@ -5,7 +5,7 @@
 
 //go:build !linux || !systemprobechecks
 
-package checks
+package process
 
 import (
 	"time"

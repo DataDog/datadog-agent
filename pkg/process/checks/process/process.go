@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-package checks
+package process
 
 import (
 	"crypto/tls"
@@ -27,6 +27,7 @@ import (
 	gpusubscriber "github.com/DataDog/datadog-agent/comp/process/gpusubscriber/def"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
+	"github.com/DataDog/datadog-agent/pkg/process/checks"
 	"github.com/DataDog/datadog-agent/pkg/process/metadata"
 	"github.com/DataDog/datadog-agent/pkg/process/metadata/parser"
 	"github.com/DataDog/datadog-agent/pkg/process/metadata/workloadmeta"
@@ -41,13 +42,10 @@ import (
 )
 
 const (
-	emptyCtrID                 = ""
-	configCustomSensitiveWords = "process_config.custom_sensitive_words"
-	configScrubArgs            = "process_config.scrub_args"
-	configStripProcArgs        = "process_config.strip_proc_arguments"
-	configDisallowList         = "process_config.blacklist_patterns"
-	configIgnoreZombies        = "process_config.ignore_zombie_processes"
-	configEnableAllZombies     = "process_config.enable_all_zombie_processes"
+	emptyCtrID             = ""
+	configDisallowList     = "process_config.blacklist_patterns"
+	configIgnoreZombies    = "process_config.ignore_zombie_processes"
+	configEnableAllZombies = "process_config.enable_all_zombie_processes"
 )
 
 // NewProcessCheck returns an instance of the ProcessCheck.
@@ -59,7 +57,7 @@ func NewProcessCheck(config pkgconfigmodel.Reader, sysprobeYamlConfig pkgconfigm
 		config:              config,
 		sysConfig:           sysprobeYamlConfig,
 		scrubber:            procutil.NewDefaultDataScrubber(),
-		lookupIDProbe:       NewLookupIDProbe(config),
+		lookupIDProbe:       checks.NewLookupIDProbe(config),
 		serviceExtractor:    parser.NewServiceExtractor(serviceExtractorEnabled, useWindowsServiceName, useImprovedAlgorithm),
 		wmeta:               wmeta,
 		gpuSubscriber:       gpuSubscriber,
@@ -99,7 +97,7 @@ type ProcessCheck struct {
 	// ignoreZombieProcesses is.
 	submitAllZombies bool
 
-	hostInfo                   *HostInfo
+	hostInfo                   *checks.HostInfo
 	clock                      clock.Clock
 	lastCPUTime                cpu.TimesStat
 	lastProcs                  map[int32]*procutil.Process
@@ -120,7 +118,7 @@ type ProcessCheck struct {
 	// will be reused by RT process collection to get stats
 	lastPIDs []int32
 
-	sysProbeConfig *SysProbeConfig
+	sysProbeConfig *checks.SysProbeConfig
 
 	maxBatchSize  int
 	maxBatchBytes int
@@ -128,7 +126,7 @@ type ProcessCheck struct {
 	checkCount uint32
 	skipAmount uint32
 
-	lookupIDProbe *LookupIDProbe
+	lookupIDProbe *checks.LookupIDProbe
 
 	extractors []metadata.Extractor
 
@@ -150,11 +148,11 @@ type ProcessCheck struct {
 }
 
 // Init initializes the singleton ProcessCheck.
-func (p *ProcessCheck) Init(syscfg *SysProbeConfig, info *HostInfo, oneShot bool) error {
+func (p *ProcessCheck) Init(syscfg *checks.SysProbeConfig, info *checks.HostInfo, oneShot bool) error {
 	p.hostInfo = info
 	p.sysProbeConfig = syscfg
 	p.loadZombieConfig()
-	p.probe = NewProcessProbe(p.config,
+	p.probe = checks.NewProcessProbe(p.config,
 		procutil.WithPermission(syscfg.ProcessModuleEnabled),
 		procutil.WithIgnoreZombieProcesses(p.ignoreZombieProcesses))
 	sharedContainerProvider, err := proccontainers.GetSharedContainerProvider()
@@ -172,10 +170,10 @@ func (p *ProcessCheck) Init(syscfg *SysProbeConfig, info *HostInfo, oneShot bool
 	// Network ID is enrichment for process payloads, not a prerequisite for
 	// starting other components. Resolve it on the check's first Run instead of
 	// blocking the process runner's OnStart hook with metadata retries.
-	p.initializeNetworkID = p.deferredNetworkIDLookup(RetryGetNetworkID)
+	p.initializeNetworkID = p.deferredNetworkIDLookup(checks.RetryGetNetworkID)
 
-	p.maxBatchSize = GetMaxBatchSize(p.config)
-	p.maxBatchBytes = getMaxBatchBytes(p.config)
+	p.maxBatchSize = checks.GetMaxBatchSize(p.config)
+	p.maxBatchBytes = checks.GetMaxBatchBytes(p.config)
 
 	p.skipAmount = uint32(p.config.GetInt32("process_config.process_discovery.hint_frequency"))
 	if p.skipAmount == 0 {
@@ -184,7 +182,7 @@ func (p *ProcessCheck) Init(syscfg *SysProbeConfig, info *HostInfo, oneShot bool
 		p.skipAmount = pkgconfigsetup.DefaultProcessDiscoveryHintFrequency
 	}
 
-	InitScrubber(p.config, p.scrubber)
+	checks.InitScrubber(p.config, p.scrubber)
 
 	p.disallowList = initDisallowList(p.config)
 
@@ -218,7 +216,7 @@ func (p *ProcessCheck) IsEnabled() bool {
 	if coreagent.ProcessChecksRunInCoreAgent() && flavor.GetFlavor() == flavor.ProcessAgent {
 		return false
 	}
-	return IsProcessCheckEnabled(p.config, p.sysConfig)
+	return checks.IsProcessCheckEnabled(p.config, p.sysConfig)
 }
 
 // SupportsRunOptions returns true if the check supports RunOptions
@@ -227,16 +225,16 @@ func (p *ProcessCheck) SupportsRunOptions() bool {
 }
 
 // Name returns the operational name of the ProcessCheck.
-func (p *ProcessCheck) Name() string { return ProcessCheckName }
+func (p *ProcessCheck) Name() string { return checks.ProcessCheckName }
 
 // StatusNames returns the user-facing names of the features using the ProcessCheck for Agent status.
 func (p *ProcessCheck) StatusNames() []string {
 	names := make([]string, 0, 2)
 	if p.config.GetBool("process_config.process_collection.enabled") {
-		names = append(names, ProcessCheckName)
+		names = append(names, checks.ProcessCheckName)
 	}
 	if p.sysConfig.GetBool("discovery.enabled") {
-		names = append(names, ServiceDiscoveryCheckName)
+		names = append(names, checks.ServiceDiscoveryCheckName)
 	}
 	return names
 }
@@ -254,7 +252,7 @@ func (p *ProcessCheck) Cleanup() {
 	}
 }
 
-func (p *ProcessCheck) run(groupID int32, collectRealTime bool) (RunResult, error) {
+func (p *ProcessCheck) run(groupID int32, collectRealTime bool) (checks.RunResult, error) {
 	start := p.clock.Now()
 	cpuTimes, err := cpu.Times(false)
 	if err != nil {
@@ -270,7 +268,7 @@ func (p *ProcessCheck) run(groupID int32, collectRealTime bool) (RunResult, erro
 	}
 	if len(procs) == 0 {
 		log.Tracef("No processes found")
-		return CombinedRunResult{}, nil
+		return checks.CombinedRunResult{}, nil
 	}
 
 	// Store PIDs for RTProcess, retaining collected zombies for payload-time zombie filtering.
@@ -294,9 +292,9 @@ func (p *ProcessCheck) run(groupID int32, collectRealTime bool) (RunResult, erro
 	var containers []*model.Container
 	var pidToCid map[int]string
 	var lastContainerRates map[string]*proccontainers.ContainerRateMetrics
-	cacheValidity := CacheValidityNoRT
+	cacheValidity := checks.CacheValidityNoRT
 	if collectRealTime {
-		cacheValidity = CacheValidityRT
+		cacheValidity = checks.CacheValidityRT
 	}
 
 	containers, lastContainerRates, pidToCid, err = p.containerProvider.GetContainers(cacheValidity, p.lastContainerRates)
@@ -326,7 +324,7 @@ func (p *ProcessCheck) run(groupID int32, collectRealTime bool) (RunResult, erro
 			p.realtimeLastProcs = procsToStats(procs, p.ignoreZombieProcesses)
 			p.realtimeLastRun = p.lastRun
 		}
-		return CombinedRunResult{}, nil
+		return checks.CombinedRunResult{}, nil
 	}
 
 	collectorProcHints := p.generateHints()
@@ -348,7 +346,7 @@ func (p *ProcessCheck) run(groupID int32, collectRealTime bool) (RunResult, erro
 	p.lastCPUTime = cpuTimes[0]
 	p.lastRun = start
 
-	result := &CombinedRunResult{
+	result := &checks.CombinedRunResult{
 		Standard: messages,
 	}
 	if collectRealTime {
@@ -358,7 +356,7 @@ func (p *ProcessCheck) run(groupID int32, collectRealTime bool) (RunResult, erro
 			// TODO: deduplicate chunking with RT collection
 			chunkedStats := fmtProcessStats(p.maxBatchSize, stats, p.realtimeLastProcs, pidToCid, pidToGPUTags, p.submitAllZombies, cpuTimes[0], p.realtimeLastCPUTime, p.realtimeLastRun, start)
 			groupSize := len(chunkedStats)
-			chunkedCtrStats := ConvertAndChunkContainers(containers, groupSize)
+			chunkedCtrStats := checks.ConvertAndChunkContainers(containers, groupSize)
 
 			messages := make([]model.MessageBody, 0, groupSize)
 			for i := 0; i < groupSize; i++ {
@@ -493,7 +491,7 @@ func (p *ProcessCheck) deferredNetworkIDLookup(lookup func(*http.Client) (string
 }
 
 // Run collects process data (regular metadata + stats) and/or realtime process data (stats only)
-func (p *ProcessCheck) Run(nextGroupID func() int32, options *RunOptions) (RunResult, error) {
+func (p *ProcessCheck) Run(nextGroupID func() int32, options *checks.RunOptions) (checks.RunResult, error) {
 	if p.initializeNetworkID != nil {
 		p.initializeNetworkID()
 	}
@@ -528,7 +526,7 @@ func (p *ProcessCheck) Run(nextGroupID func() int32, options *RunOptions) (RunRe
 }
 
 func createProcCtrMessages(
-	hostInfo *HostInfo,
+	hostInfo *checks.HostInfo,
 	procsByCtr map[string][]*model.Process,
 	containers []*model.Container,
 	maxBatchSize int,
@@ -596,7 +594,7 @@ func fmtProcesses(
 	ctrByProc map[int]string,
 	syst2, syst1 cpu.TimesStat,
 	lastRun time.Time,
-	lookupIDProbe *LookupIDProbe,
+	lookupIDProbe *checks.LookupIDProbe,
 	zombiesByPPID map[int32]zombieAggregate,
 	zombiesIgnored bool,
 	submitAllZombies bool,
@@ -626,8 +624,8 @@ func fmtProcesses(
 		proc := &model.Process{
 			Pid:                    fp.Pid,
 			NsPid:                  fp.NsPid,
-			Command:                FormatCommand(fp),
-			User:                   FormatUser(fp, lookupIDProbe),
+			Command:                checks.FormatCommand(fp),
+			User:                   checks.FormatUser(fp, lookupIDProbe),
 			Memory:                 formatMemory(fp.Stats),
 			Cpu:                    formatCPU(fp.Stats, lastProcs[fp.Pid].Stats, syst2, syst1),
 			CreateTime:             fp.Stats.CreateTime,
@@ -670,19 +668,6 @@ func fmtProcesses(
 	scrubber.IncrementCacheAge()
 
 	return procsByCtr
-}
-
-// FormatCommand returns a Command model
-func FormatCommand(fp *procutil.Process) *model.Command {
-	return &model.Command{
-		Args:   fp.Cmdline,
-		Cwd:    fp.Cwd,
-		Root:   "",    // TODO
-		OnDisk: false, // TODO
-		Ppid:   fp.Ppid,
-		Exe:    fp.Exe,
-		Comm:   fp.Comm,
-	}
 }
 
 func formatIO(fp *procutil.Stats, lastIO *procutil.IOCountersStat, now time.Time, before time.Time) *model.IOStat {
@@ -749,16 +734,6 @@ func formatMemory(fp *procutil.Stats) *model.MemoryStat {
 		ms.Dirty = fp.MemInfoEx.Dirty
 	}
 	return ms
-}
-
-func formatNetworks(conns []*model.Connection, interval int) *model.ProcessNetworks {
-	connRate := float32(len(conns)) / float32(interval)
-	totalTraffic := uint64(0)
-	for _, conn := range conns {
-		totalTraffic += conn.LastBytesSent + conn.LastBytesReceived
-	}
-	bytesRate := float32(totalTraffic) / float32(interval)
-	return &model.ProcessNetworks{ConnectionRate: connRate, BytesRate: bytesRate}
 }
 
 func formatCPU(statsNow, statsBefore *procutil.Stats, syst2, syst1 cpu.TimesStat) *model.CPUStat {
@@ -835,27 +810,6 @@ func mergeProcWithSysprobeStats(procs map[int32]*procutil.Process, pStats *model
 			proc.Stats.IOStat.ReadBytes = s.ReadBytes
 			proc.Stats.IOStat.WriteBytes = s.WriteBytes
 		}
-	}
-}
-
-func InitScrubber(config pkgconfigmodel.Reader, scrubber *procutil.DataScrubber) {
-	// Enable/Disable the DataScrubber to obfuscate process args
-	scrubber.Enabled = config.GetBool(configScrubArgs)
-
-	if scrubber.Enabled { // Scrubber is enabled by default when it's created
-		log.Debug("Starting process collection with Scrubber enabled")
-	}
-
-	// A custom word list to enhance the default one used by the DataScrubber
-	if words := config.GetStringSlice(configCustomSensitiveWords); len(words) > 0 {
-		scrubber.AddCustomSensitiveWords(words)
-		log.Debug("Adding custom sensitives words to Scrubber:", words)
-	}
-
-	// Strips all process arguments
-	if config.GetBool(configStripProcArgs) {
-		log.Debug("Strip all process arguments enabled")
-		scrubber.StripAllArguments = true
 	}
 }
 

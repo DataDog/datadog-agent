@@ -26,20 +26,20 @@ func GetChunkingOption(noChunking bool) *RunOptions {
 }
 
 func MakeProcessWithCreateTime(pid int32, cmdline string, createTime int64) *procutil.Process {
-	p := makeProcess(pid, cmdline)
+	p := MakeProcess(pid, cmdline)
 	p.Stats.CreateTime = createTime
 	return p
 }
 
-func makeProcess(pid int32, cmdline string) *procutil.Process {
+func MakeProcess(pid int32, cmdline string) *procutil.Process {
 	return &procutil.Process{
 		Pid:     pid,
 		Cmdline: strings.Split(cmdline, " "),
-		Stats:   makeProcessStats(),
+		Stats:   MakeProcessStats(),
 	}
 }
 
-func makeProcessStats() *procutil.Stats {
+func MakeProcessStats() *procutil.Stats {
 	return &procutil.Stats{
 		CPUPercent: &procutil.CPUPercentStat{
 			UserPct:   float64(rand.Uint64()),

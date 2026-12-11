@@ -5,7 +5,7 @@
 
 //go:build linux && systemprobechecks
 
-package checks
+package process
 
 import (
 	"math/rand/v2"
@@ -15,6 +15,10 @@ import (
 	"time"
 
 	model "github.com/DataDog/agent-payload/v5/process"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
+	"go.uber.org/fx"
+
 	"github.com/DataDog/datadog-agent/comp/core"
 	wmdef "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
@@ -25,9 +29,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/process/procutil"
 	probemocks "github.com/DataDog/datadog-agent/pkg/process/procutil/mocks"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/mock"
-	"go.uber.org/fx"
 )
 
 // TestProcessesByPIDWLM tests processesByPID map creation when WLM collection is ON

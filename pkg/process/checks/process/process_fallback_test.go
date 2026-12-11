@@ -5,15 +5,16 @@
 
 //go:build !linux
 
-package checks
+package process
 
 import (
 	"testing"
 	"time"
 
-	probemocks "github.com/DataDog/datadog-agent/pkg/process/procutil/mocks"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+
+	probemocks "github.com/DataDog/datadog-agent/pkg/process/procutil/mocks"
 )
 
 // TestProcessByPID ensures the usage of the probe when wlm collection is ON/OFF

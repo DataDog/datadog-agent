@@ -5,12 +5,10 @@
 
 //go:build !windows
 
-package checks
+package process
 
 import (
 	"math"
-	"os/user"
-	"strconv"
 
 	model "github.com/DataDog/agent-payload/v5/process"
 	"github.com/shirou/gopsutil/v4/cpu"
@@ -23,38 +21,6 @@ var (
 	// overridden in tests
 	hostCPUCount = system.HostCPUCount
 )
-
-// FormatUser returns a ProcessUser model
-func FormatUser(fp *procutil.Process, uidProbe *LookupIDProbe) *model.ProcessUser {
-	var username string
-	var uid, gid int32
-	if len(fp.Uids) > 0 {
-		var (
-			u   *user.User
-			err error
-		)
-		uidString := strconv.Itoa(int(fp.Uids[0]))
-		if uidProbe == nil {
-			// If the probe is nil, skip it and call user.LookupId directly.
-			u, err = user.LookupId(uidString)
-		} else {
-			u, err = uidProbe.LookupID(uidString)
-		}
-		if err == nil {
-			username = u.Username
-		}
-		uid = fp.Uids[0]
-	}
-	if len(fp.Gids) > 0 {
-		gid = fp.Gids[0]
-	}
-
-	return &model.ProcessUser{
-		Name: username,
-		Uid:  uid,
-		Gid:  gid,
-	}
-}
 
 func formatCPUTimes(fp *procutil.Stats, t2, t1 *procutil.CPUTimesStat, syst2, syst1 cpu.TimesStat) *model.CPUStat {
 	numCPU := float64(hostCPUCount())

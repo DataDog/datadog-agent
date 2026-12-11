@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-package checks
+package process
 
 import (
 	"math"
@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	"github.com/DataDog/datadog-agent/pkg/process/checks"
 	"github.com/DataDog/datadog-agent/pkg/process/procutil"
 )
 
@@ -24,7 +25,7 @@ func TestProcessCheckRealtimeBeforeStandard(t *testing.T) {
 	processCheck, _, _ := processCheckWithMocks(t)
 
 	// If the standard process check hasn't run yet, nothing is returned
-	expected := CombinedRunResult{}
+	expected := checks.CombinedRunResult{}
 
 	actual, err := processCheck.runRealtime(0)
 	require.NoError(t, err)
@@ -34,11 +35,11 @@ func TestProcessCheckRealtimeBeforeStandard(t *testing.T) {
 func TestProcessCheckRealtimeFirstRun(t *testing.T) {
 	processCheck, probe, wmeta := processCheckWithMocks(t)
 
-	proc1 := makeProcess(1, "git clone google.com")
-	proc2 := makeProcess(2, "mine-bitcoins -all -x")
-	proc3 := makeProcess(3, "foo --version")
-	proc4 := makeProcess(4, "foo -bar -bim")
-	proc5 := makeProcess(5, "datadog-process-agent --cfgpath datadog.conf")
+	proc1 := checks.MakeProcess(1, "git clone google.com")
+	proc2 := checks.MakeProcess(2, "mine-bitcoins -all -x")
+	proc3 := checks.MakeProcess(3, "foo --version")
+	proc4 := checks.MakeProcess(4, "foo -bar -bim")
+	proc5 := checks.MakeProcess(5, "datadog-process-agent --cfgpath datadog.conf")
 	processesByPid := map[int32]*procutil.Process{1: proc1, 2: proc2, 3: proc3, 4: proc4, 5: proc5}
 	statsByPid := map[int32]*procutil.Stats{
 		1: proc1.Stats, 2: proc2.Stats, 3: proc3.Stats, 4: proc4.Stats, 5: proc5.Stats,
@@ -51,7 +52,7 @@ func TestProcessCheckRealtimeFirstRun(t *testing.T) {
 	processCheck.run(0, false)
 
 	// The first realtime check returns nothing
-	expected := CombinedRunResult{}
+	expected := checks.CombinedRunResult{}
 
 	actual, err := processCheck.runRealtime(0)
 	require.NoError(t, err)
@@ -61,11 +62,11 @@ func TestProcessCheckRealtimeFirstRun(t *testing.T) {
 func TestProcessCheckRealtimeSecondRun(t *testing.T) {
 	processCheck, probe, wmeta := processCheckWithMocks(t)
 
-	proc1 := makeProcess(1, "git clone google.com")
-	proc2 := makeProcess(2, "mine-bitcoins -all -x")
-	proc3 := makeProcess(3, "foo --version")
-	proc4 := makeProcess(4, "foo -bar -bim")
-	proc5 := makeProcess(5, "datadog-process-agent --cfgpath datadog.conf")
+	proc1 := checks.MakeProcess(1, "git clone google.com")
+	proc2 := checks.MakeProcess(2, "mine-bitcoins -all -x")
+	proc3 := checks.MakeProcess(3, "foo --version")
+	proc4 := checks.MakeProcess(4, "foo -bar -bim")
+	proc5 := checks.MakeProcess(5, "datadog-process-agent --cfgpath datadog.conf")
 	processesByPid := map[int32]*procutil.Process{1: proc1, 2: proc2, 3: proc3, 4: proc4, 5: proc5}
 	statsByPid := map[int32]*procutil.Stats{
 		1: proc1.Stats, 2: proc2.Stats, 3: proc3.Stats, 4: proc4.Stats, 5: proc5.Stats,
@@ -80,7 +81,7 @@ func TestProcessCheckRealtimeSecondRun(t *testing.T) {
 	// The first realtime check returns nothing
 	first, err := processCheck.runRealtime(0)
 	require.NoError(t, err)
-	assert.Equal(t, CombinedRunResult{}, first)
+	assert.Equal(t, checks.CombinedRunResult{}, first)
 
 	expected := makeProcessStatModels(t, proc1, proc2, proc3, proc4, proc5)
 	actual, err := processCheck.runRealtime(0)
@@ -138,12 +139,12 @@ func TestRunRealtimeFiltersProcessThatBecameZombie(t *testing.T) {
 			processCheck.config = cfg
 			processCheck.loadZombieConfig()
 			processCheck.lastPIDs = []int32{1, 2}
-			processCheck.realtimeLastProcs = map[int32]*procutil.Stats{1: makeProcessStats(), 2: makeProcessStats()}
+			processCheck.realtimeLastProcs = map[int32]*procutil.Stats{1: checks.MakeProcessStats(), 2: checks.MakeProcessStats()}
 			processCheck.realtimeLastRun = processCheck.clock.Now().Add(-time.Second)
 
-			zombie := makeProcessStats()
+			zombie := checks.MakeProcessStats()
 			zombie.Status = "Z"
-			live := makeProcessStats()
+			live := checks.MakeProcessStats()
 			probe.On("StatsForPIDs", []int32{1, 2}, mock.Anything).Return(map[int32]*procutil.Stats{1: zombie, 2: live}, nil).Once()
 
 			actual, err := processCheck.runRealtime(0)
@@ -169,14 +170,14 @@ func TestRunRealtimeFiltersProcessThatBecameZombie(t *testing.T) {
 }
 
 func TestFmtProcessStatsDropsNonGPUZombies(t *testing.T) {
-	live := makeProcessStats()
-	zombie := makeProcessStats()
+	live := checks.MakeProcessStats()
+	zombie := checks.MakeProcessStats()
 	zombie.Status = "Z"
 
 	chunked := fmtProcessStats(
 		10,
 		map[int32]*procutil.Stats{1: live, 2: zombie, 3: nil},
-		map[int32]*procutil.Stats{1: makeProcessStats(), 2: makeProcessStats(), 3: makeProcessStats()},
+		map[int32]*procutil.Stats{1: checks.MakeProcessStats(), 2: checks.MakeProcessStats(), 3: checks.MakeProcessStats()},
 		map[int]string{},
 		nil,
 		false,
@@ -193,7 +194,7 @@ func TestFmtProcessStatsDropsNonGPUZombies(t *testing.T) {
 	allZombies := fmtProcessStats(
 		10,
 		map[int32]*procutil.Stats{2: zombie},
-		map[int32]*procutil.Stats{2: makeProcessStats()},
+		map[int32]*procutil.Stats{2: checks.MakeProcessStats()},
 		map[int]string{},
 		nil,
 		false,
@@ -207,7 +208,7 @@ func TestFmtProcessStatsDropsNonGPUZombies(t *testing.T) {
 	submitted := fmtProcessStats(
 		10,
 		map[int32]*procutil.Stats{1: live, 2: zombie, 3: nil},
-		map[int32]*procutil.Stats{1: makeProcessStats(), 2: makeProcessStats(), 3: makeProcessStats()},
+		map[int32]*procutil.Stats{1: checks.MakeProcessStats(), 2: checks.MakeProcessStats(), 3: checks.MakeProcessStats()},
 		map[int]string{},
 		nil,
 		true,
@@ -228,8 +229,8 @@ func TestFmtProcessStatsDropsNonGPUZombies(t *testing.T) {
 }
 
 func TestFilterRealtimeStats(t *testing.T) {
-	live := makeProcessStats()
-	zombie := makeProcessStats()
+	live := checks.MakeProcessStats()
+	zombie := checks.MakeProcessStats()
 	zombie.Status = "Z"
 	stats := map[int32]*procutil.Stats{1: live, 2: zombie, 3: nil}
 
@@ -240,14 +241,14 @@ func TestFilterRealtimeStats(t *testing.T) {
 // TestFmtProcessStats test the chunking logic of fmtProcessStats
 func TestFmtProcessStats(t *testing.T) {
 	procs := map[int32]*procutil.Stats{
-		1: makeProcessStats(),
-		2: makeProcessStats(),
-		3: makeProcessStats(),
+		1: checks.MakeProcessStats(),
+		2: checks.MakeProcessStats(),
+		3: checks.MakeProcessStats(),
 	}
 	lastProcs := map[int32]*procutil.Stats{
-		1: makeProcessStats(),
-		2: makeProcessStats(),
-		3: makeProcessStats(),
+		1: checks.MakeProcessStats(),
+		2: checks.MakeProcessStats(),
+		3: checks.MakeProcessStats(),
 	}
 
 	type testCase struct {

@@ -5,7 +5,7 @@
 
 //go:build windows
 
-package checks
+package process
 
 import (
 	"math"
@@ -15,6 +15,7 @@ import (
 
 	model "github.com/DataDog/agent-payload/v5/process"
 
+	"github.com/DataDog/datadog-agent/pkg/process/checks"
 	"github.com/DataDog/datadog-agent/pkg/process/procutil"
 )
 
@@ -23,7 +24,7 @@ var (
 	numCPU = runtime.NumCPU
 )
 
-func formatUser(fp *procutil.Process, _ *LookupIDProbe) *model.ProcessUser {
+func formatUser(fp *procutil.Process, _ *checks.LookupIDProbe) *model.ProcessUser {
 	return &model.ProcessUser{
 		Name: fp.Username,
 	}

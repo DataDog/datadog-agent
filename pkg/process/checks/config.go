@@ -24,8 +24,8 @@ func ensureValidMaxBatchSize(batchSize int) int {
 	return batchSize
 }
 
-// getMaxBatchBytes returns the maximum number of bytes in a check payload
-var getMaxBatchBytes = func(config model.Reader) int {
+// GetMaxBatchBytes returns the maximum number of bytes in a check payload
+var GetMaxBatchBytes = func(config model.Reader) int {
 	return ensureValidMaxBatchBytes(config.GetInt("process_config.max_message_bytes"))
 }
 
