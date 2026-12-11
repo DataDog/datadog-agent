@@ -467,9 +467,11 @@ func DefaultAnomalyScorerConfig() AnomalyScorerConfig {
 			SaturationK:         5.0,
 			WindowSecs:          window,
 			LateAnomalyBehavior: lateAnomalyClamp,
-			LowThreshold:        0.15,
-			HighThreshold:       0.40,
-			MarginPct:           0.20,
+			// Future default: ScoringAlgorithmMaxWeightSaturation after no-fault validation.
+			ScoringAlgorithm: ScoringAlgorithmMeanSaturation,
+			LowThreshold:     0.15,
+			HighThreshold:    0.40,
+			MarginPct:        0.20,
 			// MaxBuckets intentionally left at zero: the trim logic defaults to WindowSecs.
 			DetectorThresholds: map[string][4]float64{
 				// tukey_biweight scores cap hard at ~50 across all scenarios.
@@ -715,6 +717,9 @@ func newAnomalyScorerBase(cfg AnomalyScorerConfig) *anomalyScorer {
 	}
 	if !validLateAnomalyBehavior(cfg.LateAnomalyBehavior) {
 		cfg.LateAnomalyBehavior = defaults.LateAnomalyBehavior
+	}
+	if !ValidScoringAlgorithm(cfg.ScoringAlgorithm) {
+		cfg.ScoringAlgorithm = defaults.ScoringAlgorithm
 	}
 	if cfg.Alpha <= 0 || cfg.Alpha >= 1 {
 		cfg.Alpha = defaults.Alpha
@@ -1311,8 +1316,7 @@ func scoreSecond(sec int64, inputs []scoringInput, cfg observerdef.AnomalyScorer
 
 	var input float64
 	if count > 0 {
-		meanWeight := weightSum / float64(count)
-		input = meanWeight * (1 - math.Exp(-float64(count)/cfg.SaturationK))
+		input = computeScoreInput(bins, count, weightSum, cfg.SaturationK, cfg.ScoringAlgorithm)
 	}
 
 	// Fresh failure evidence sets a floor rather than adding to the input, so
@@ -1353,10 +1357,85 @@ const (
 	maxAnomalyReorderingWindowSecs = 60 * 60
 	lateAnomalyIgnore              = "ignore"
 	lateAnomalyClamp               = "clamp"
+
+	ScoringAlgorithmMeanSaturation      = "mean_saturation"
+	ScoringAlgorithmStrongestSubset     = "strongest_subset"
+	ScoringAlgorithmMaxWeightSaturation = "max_weight_saturation"
+	ScoringAlgorithmPerLevelMax         = "per_level_max"
+	ScoringAlgorithmSumSaturation       = "sum_saturation"
 )
 
 func validLateAnomalyBehavior(behavior string) bool {
 	return behavior == lateAnomalyIgnore || behavior == lateAnomalyClamp
+}
+
+// ValidScoringAlgorithm reports whether algorithm is a supported scorer input formula.
+func ValidScoringAlgorithm(algorithm string) bool {
+	switch algorithm {
+	case ScoringAlgorithmMeanSaturation,
+		ScoringAlgorithmStrongestSubset,
+		ScoringAlgorithmMaxWeightSaturation,
+		ScoringAlgorithmPerLevelMax,
+		ScoringAlgorithmSumSaturation:
+		return true
+	default:
+		return false
+	}
+}
+
+func computeScoreInput(bins [5]int, count int, weightSum float64, saturationK float64, algorithm string) float64 {
+	if count <= 0 || saturationK <= 0 {
+		return 0
+	}
+	switch algorithm {
+	case ScoringAlgorithmStrongestSubset:
+		best := 0.0
+		subCount := 0
+		subSum := 0.0
+		for level := len(bins) - 1; level >= 0; level-- {
+			for i := 0; i < bins[level]; i++ {
+				subCount++
+				subSum += levelWeights[level]
+				candidate := (subSum / float64(subCount)) * (1 - math.Exp(-float64(subCount)/saturationK))
+				if candidate > best {
+					best = candidate
+				}
+			}
+		}
+		return best
+	case ScoringAlgorithmMaxWeightSaturation:
+		maxWeight := 0.0
+		for level := len(bins) - 1; level >= 0; level-- {
+			if bins[level] > 0 {
+				maxWeight = levelWeights[level]
+				break
+			}
+		}
+		if maxWeight <= 0 {
+			return 0
+		}
+		return maxWeight * (1 - math.Exp(-weightSum/(maxWeight*saturationK)))
+	case ScoringAlgorithmPerLevelMax:
+		best := 0.0
+		countAtOrAbove := 0
+		for level := len(bins) - 1; level >= 0; level-- {
+			countAtOrAbove += bins[level]
+			if countAtOrAbove == 0 {
+				continue
+			}
+			candidate := levelWeights[level] * (1 - math.Exp(-float64(countAtOrAbove)/saturationK))
+			if candidate > best {
+				best = candidate
+			}
+		}
+		return best
+	case ScoringAlgorithmSumSaturation:
+		maxLevelWeight := levelWeights[len(levelWeights)-1]
+		return maxLevelWeight * (1 - math.Exp(-weightSum/(maxLevelWeight*saturationK)))
+	default:
+		meanWeight := weightSum / float64(count)
+		return meanWeight * (1 - math.Exp(-float64(count)/saturationK))
+	}
 }
 
 func validReorderingWindow(seconds int64) bool {
