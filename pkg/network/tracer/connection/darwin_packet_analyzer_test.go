@@ -11,6 +11,7 @@ import (
 	"crypto/tls"
 	"encoding/binary"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/google/gopacket/layers"
@@ -119,6 +120,22 @@ func TestDarwinPrefixAssemblerWindow(t *testing.T) {
 		require.False(t, assembler.add(80, []byte("0123456789")))
 	})
 
+	t.Run("Anchor-Above-Data", func(t *testing.T) {
+		var assembler darwinPrefixAssembler
+		require.True(t, assembler.add(90, []byte("0123456789abcdefghij")))
+		assembler.anchor(100)
+		require.Equal(t, "abcdefghij", string(assembler.bytes()))
+	})
+
+	t.Run("Anchor-Above-All-Data", func(t *testing.T) {
+		var assembler darwinPrefixAssembler
+		require.True(t, assembler.add(90, []byte("0123")))
+		assembler.anchor(100)
+		require.Nil(t, assembler.bytes())
+		require.True(t, assembler.add(100, []byte("fresh")))
+		require.Equal(t, "fresh", string(assembler.bytes()))
+	})
+
 	t.Run("Anchor-After-Data", func(t *testing.T) {
 		var assembler darwinPrefixAssembler
 		require.True(t, assembler.add(105, []byte(" world")))
@@ -139,6 +156,21 @@ func TestDarwinPrefixAssemblerWindow(t *testing.T) {
 		// Within a window before the start, it moves the start down.
 		require.True(t, assembler.add(1_000_000-5, []byte("say, ")))
 		require.Equal(t, "say, hello", string(assembler.bytes()))
+	})
+
+	t.Run("Unanchored-No-Move-Down-After-Wrap", func(t *testing.T) {
+		var assembler darwinPrefixAssembler
+		start := uint32(1_000_000)
+		require.True(t, assembler.add(start, []byte("hello")))
+		// The stream advances through the whole sequence space, in steps under half of it.
+		seq := start
+		for step := 0; step < 4; step++ {
+			seq += 1 << 30
+			assembler.add(seq, []byte("x"))
+		}
+		// Back within a window below the start, 4 GB later
+		require.False(t, assembler.add(start-100, []byte("GET / HTTP/1.1\r\n")))
+		require.Equal(t, "hello", string(assembler.bytes()))
 	})
 
 	t.Run("Covered-Bytes-Not-Accepted", func(t *testing.T) {
@@ -409,11 +441,76 @@ func TestDarwinPacketAnalyzerRangeLimitStopsClassify(t *testing.T) {
 	for index := 0; index < darwinSegmentLimit; index++ {
 		send(2*index + 1)
 	}
-	require.Equal(t, darwinSegmentLimit, classifyCount())
+	analyzer.mu.Lock()
+	require.Len(t, analyzer.flows[9].outgoingPrefix.ranges, darwinSegmentLimit)
+	analyzer.mu.Unlock()
+	before := classifyCount()
 	for index := darwinSegmentLimit; index < 4*darwinSegmentLimit; index++ {
 		send(2*index + 1)
 	}
-	require.Equal(t, darwinSegmentLimit, classifyCount())
+	require.Equal(t, before, classifyCount())
+}
+
+// TestDarwinPacketAnalyzerClassifyBoundedForSmallSegments sends 8 KB per direction in small segments, as interactive
+// protocols do, and checks how often each prefix is classified: a TLS hello a few times, and other data at most
+// darwinSegmentLimit times, while the tags still come out right.
+func TestDarwinPacketAnalyzerClassifyBoundedForSmallSegments(t *testing.T) {
+	sendAll := func(analyzer *darwinPacketAnalyzer, cookie uint64, outgoing bool, data []byte, size int) darwinPacketAnalysis {
+		var analysis darwinPacketAnalysis
+		for offset := 0; offset < len(data); offset += size {
+			analysis = analyzer.process(cookie, outgoing, false, &layers.TCP{
+				Seq: 100 + uint32(offset), ACK: true, BaseLayer: layers.BaseLayer{Payload: data[offset:min(offset+size, len(data))]},
+			})
+		}
+		return analysis
+	}
+	classifyCount := func(analyzer *darwinPacketAnalyzer, cookie uint64) int {
+		analyzer.mu.Lock()
+		defer analyzer.mu.Unlock()
+		return analyzer.flows[cookie].classifyCount
+	}
+
+	for _, size := range []int{10, 40} {
+		t.Run(fmt.Sprintf("Opaque-%d", size), func(t *testing.T) {
+			analyzer := newDarwinPacketAnalyzer(10)
+			analyzer.process(1, true, false, &layers.TCP{Seq: 99, SYN: true})
+			data := append([]byte("SSH-2.0-OpenSSH_9.6\r\n"), make([]byte, darwinPrefixLimit)...)
+			analysis := sendAll(analyzer, 1, true, data, size)
+			require.Equal(t, protocols.Stack{}, analysis.protocolStack)
+			require.LessOrEqual(t, classifyCount(analyzer, 1), darwinSegmentLimit)
+		})
+
+		t.Run(fmt.Sprintf("HTTP-%d", size), func(t *testing.T) {
+			analyzer := newDarwinPacketAnalyzer(10)
+			analyzer.process(2, true, false, &layers.TCP{Seq: 99, SYN: true})
+			request := []byte("GET / HTTP/1.1\r\nHost: example.com\r\n" + strings.Repeat("X-Header: value\r\n", 500) + "\r\n")
+			analysis := sendAll(analyzer, 2, true, request, size)
+			require.Equal(t, protocols.HTTP, analysis.protocolStack.Application)
+			require.LessOrEqual(t, classifyCount(analyzer, 2), 2)
+		})
+
+		t.Run(fmt.Sprintf("ClientHello-%d", size), func(t *testing.T) {
+			analyzer := newDarwinPacketAnalyzer(10)
+			analyzer.process(3, true, false, &layers.TCP{Seq: 99, SYN: true})
+			hello := testDarwinClientHelloWithExtensions(
+				testDarwinClientKeyShareExtension(testDarwinKeyShareEntry(tls.X25519MLKEM768, 1216), testDarwinKeyShareEntry(tls.X25519, 32)),
+				testDarwinClientSupportedVersionsExtension(tls.VersionTLS13, tls.VersionTLS12),
+			)
+			analysis := sendAll(analyzer, 3, true, append(hello, make([]byte, darwinPrefixLimit)...), size)
+			require.Equal(t, protocols.TLS, analysis.protocolStack.Encryption)
+			require.Equal(t, tlstags.OfferedTLSVersion12|tlstags.OfferedTLSVersion13, analysis.tlsTags.OfferedVersions)
+			require.LessOrEqual(t, classifyCount(analyzer, 3), 8)
+		})
+
+		t.Run(fmt.Sprintf("ServerHello-%d", size), func(t *testing.T) {
+			analyzer := newDarwinPacketAnalyzer(10)
+			analyzer.process(4, true, false, &layers.TCP{Seq: 99, SYN: true})
+			hello := testDarwinServerHelloWithExtensions(testDarwinKeyShareExtension(tls.X25519MLKEM768, 1120), testDarwinSupportedVersionsExtension())
+			analysis := sendAll(analyzer, 4, false, append(hello, make([]byte, darwinPrefixLimit)...), size)
+			require.Equal(t, tlstags.Tags{ChosenVersion: tls.VersionTLS13, CipherSuite: tls.TLS_AES_128_GCM_SHA256, KeyExchangeGroup: uint16(tls.X25519MLKEM768)}, analysis.tlsTags)
+			require.LessOrEqual(t, classifyCount(analyzer, 4), 8)
+		})
+	}
 }
 
 // TestDarwinPacketAnalyzerServerFlightFirstSegmentLast sends the segments of a server flight larger than the

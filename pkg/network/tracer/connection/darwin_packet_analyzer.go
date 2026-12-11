@@ -22,8 +22,12 @@ import (
 )
 
 const (
-	darwinPrefixLimit   = 8192
-	darwinSegmentLimit  = 32
+	darwinPrefixLimit  = 8192
+	darwinSegmentLimit = 32
+	// darwinReorderLimit is how far a stream seen without its SYN can advance before a segment that arrives late
+	// can no longer move the start of its window down: past it, a lower sequence number is the stream wrapping, not
+	// a late first segment.
+	darwinReorderLimit  = 64 << 10
 	tlsHandshakeRecord  = 22
 	tlsClientHello      = 1
 	tlsServerHello      = 2
@@ -51,11 +55,26 @@ type darwinPacketFlowState struct {
 	retransmits      uint32
 	captureTruncated bool
 
-	outgoingPrefix darwinPrefixAssembler
-	incomingPrefix darwinPrefixAssembler
-	protocolStack  protocols.Stack
-	tlsTags        tlstags.Tags
-	classifyCount  int
+	outgoingPrefix     darwinPrefixAssembler
+	incomingPrefix     darwinPrefixAssembler
+	outgoingClassifier darwinPrefixClassifier
+	incomingClassifier darwinPrefixClassifier
+	protocolStack      protocols.Stack
+	tlsTags            tlstags.Tags
+	// classifyCount counts the classifications run on either prefix.
+	classifyCount int
+}
+
+// darwinPrefixClassifier tracks the classification of one direction's prefix, so it runs only while it can still
+// change something: a few times per hello, and at most darwinSegmentLimit times for the application checks. A window
+// that moves down starts the prefix over, but runs stay counted, at most 2*darwinSegmentLimit in all.
+type darwinPrefixClassifier struct {
+	start   uint32 // window start of the prefix looked at
+	seen    int    // prefix length last looked at
+	parsed  int    // prefix length of the last hello parse
+	appRuns int    // application checks run
+	runs    int    // classifications run
+	settled bool
 }
 
 // darwinPacketAnalyzer derives only packet-owned fields. It intentionally has
@@ -100,13 +119,13 @@ func (a *darwinPacketAnalyzer) process(cookie uint64, outgoing bool, captureTrun
 		state.established = true
 	}
 
-	prefix := &state.incomingPrefix
+	prefix, classifier := &state.incomingPrefix, &state.incomingClassifier
 	if outgoing {
 		nextSeq := ebpfless.CalcNextSeq(tcp, uint16(len(tcp.Payload)))
 		if _, _, retransmit := state.sentSeq.Observe(tcp.Seq, nextSeq); retransmit {
 			state.retransmits++
 		}
-		prefix = &state.outgoingPrefix
+		prefix, classifier = &state.outgoingPrefix, &state.outgoingClassifier
 	}
 	// The SYN takes one sequence number, so the stream, and any data the SYN carries, starts after it.
 	dataSeq := tcp.Seq
@@ -123,7 +142,7 @@ func (a *darwinPacketAnalyzer) process(cookie uint64, outgoing bool, captureTrun
 	}
 
 	if accepted {
-		state.classify()
+		state.classify(prefix, classifier)
 	}
 	return darwinPacketAnalysis{
 		direction:      state.direction,
@@ -142,13 +161,56 @@ func (a *darwinPacketAnalyzer) remove(cookie uint64) {
 	delete(a.flows, cookie)
 }
 
-func (s *darwinPacketFlowState) classify() {
-	s.classifyCount++
-	for _, prefix := range [][]byte{s.outgoingPrefix.bytes(), s.incomingPrefix.bytes()} {
-		stack, tags := classifyDarwinPrefix(prefix)
-		s.protocolStack.MergeWith(stack)
-		s.tlsTags.MergeWith(tags)
+// classify classifies the prefix of one direction when it has grown. A TLS hello is parsed when first seen, then
+// only once the prefix has doubled, holds the whole hello or fills the window, since tags are published only once
+// settled. Otherwise the application checks run until the application is known, at most darwinSegmentLimit times.
+func (s *darwinPacketFlowState) classify(prefix *darwinPrefixAssembler, c *darwinPrefixClassifier) {
+	if c.start != prefix.start {
+		c.start, c.seen, c.parsed, c.settled = prefix.start, 0, 0, false
 	}
+	data := prefix.bytes()
+	if c.settled || len(data) <= c.seen {
+		return
+	}
+	c.seen = len(data)
+	if c.runs >= 2*darwinSegmentLimit {
+		c.settled = true
+		return
+	}
+	full := len(data) >= darwinPrefixLimit
+
+	if data[0] == tlsHandshakeRecord {
+		if len(data) < tlsHelloFixedLength {
+			return
+		}
+		_, helloEnd, ok := darwinTLSHelloHeader(data)
+		if !ok {
+			c.settled = true
+			return
+		}
+		complete := full || len(data) >= helloEnd
+		if !complete && c.parsed > 0 && len(data) < 2*c.parsed {
+			return
+		}
+		c.parsed = len(data)
+		c.settled = complete
+		c.runs++
+		s.classifyCount++
+		tags, _ := parseDarwinTLSHandshake(data)
+		s.protocolStack.MergeWith(protocols.Stack{Encryption: protocols.TLS})
+		s.tlsTags.MergeWith(tags)
+		return
+	}
+
+	if s.protocolStack.Application != protocols.Unknown || c.appRuns >= darwinSegmentLimit {
+		c.settled = true
+		return
+	}
+	c.appRuns++
+	c.runs++
+	c.settled = full
+	s.classifyCount++
+	s.protocolStack.MergeWith(protocols.Stack{Application: classifyDarwinApplication(data)})
 }
 
 // darwinPrefixRange is a range of stream offsets, relative to the assembler's start, whose bytes are in its buffer.
@@ -169,6 +231,9 @@ type darwinPrefixAssembler struct {
 	anchored bool
 	buffer   []byte
 	ranges   []darwinPrefixRange
+	// highest is the end of the furthest segment seen, and progressed how far it has moved from the first start.
+	highest    uint32
+	progressed uint64
 	// truncated is set once bytes of the stream past the window, or past darwinSegmentLimit ranges, were dropped.
 	truncated bool
 }
@@ -221,13 +286,18 @@ func (a *darwinPrefixAssembler) add(seq uint32, payload []byte) bool {
 		return false
 	}
 	if !a.hasStart {
-		a.start, a.hasStart = seq, true
+		a.start, a.hasStart, a.highest = seq, true, seq
+	}
+	if end := seq + uint32(len(payload)); ebpfless.IsSeqBefore(a.highest, end) {
+		a.progressed += uint64(end - a.highest)
+		a.highest = end
 	}
 	offset := int(int32(seq - a.start))
 	if offset < 0 {
-		// Without a SYN, only a segment within a window of the start moves it down: one further back, or one whose
-		// sequence number wrapped past half the space from the start, is not the start of the stream.
-		if !a.anchored && -offset < darwinPrefixLimit {
+		// Without a SYN, only a segment within a window of the start moves it down, and only until the stream has
+		// advanced darwinReorderLimit: one further back, or one that comes after the sequence numbers wrapped, is not
+		// the start of the stream.
+		if !a.anchored && -offset < darwinPrefixLimit && a.progressed < darwinReorderLimit {
 			a.rebase(seq)
 			offset = 0
 		} else if !a.anchored || -offset >= len(payload) {
@@ -314,16 +384,21 @@ func classifyDarwinPrefix(prefix []byte) (protocols.Stack, tlstags.Tags) {
 		stack.Encryption = protocols.TLS
 		tags.MergeWith(parsed)
 	}
+	stack.Application = classifyDarwinApplication(prefix)
+	return stack, tags
+}
 
+func classifyDarwinApplication(prefix []byte) protocols.ProtocolType {
 	upper := bytes.ToUpper(prefix)
 	if bytes.HasPrefix(prefix, []byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")) ||
 		(bytes.HasPrefix(upper, []byte("HTTP/1.1 101")) &&
 			bytes.Contains(upper, []byte("UPGRADE: H2C"))) {
-		stack.Application = protocols.HTTP2
-	} else if isDarwinHTTPPrefix(upper) {
-		stack.Application = protocols.HTTP
+		return protocols.HTTP2
 	}
-	return stack, tags
+	if isDarwinHTTPPrefix(upper) {
+		return protocols.HTTP
+	}
+	return protocols.Unknown
 }
 
 func isDarwinHTTPPrefix(prefix []byte) bool {
@@ -382,38 +457,47 @@ func (r darwinHelloReader) read(offset, size, end int) ([]byte, darwinHelloStatu
 // settle it, so a later call with more bytes only adds tags, unless it finds the hello malformed: it then publishes
 // nothing, and tags merged from an earlier, shorter prefix stay.
 func parseDarwinTLSHandshake(data []byte) (tlstags.Tags, bool) {
-	// The record and hello headers and the hello fields up to the session_id length
-	const fixedLength = tlsRecordHeaderLength + tlsHelloHeaderLength + 2 + 32 + 1
-	if len(data) < fixedLength || data[0] != tlsHandshakeRecord {
+	handshakeType, helloEnd, ok := darwinTLSHelloHeader(data)
+	if !ok {
 		return tlstags.Tags{}, false
+	}
+	reader := darwinHelloReader{data: data}
+	offset := tlsRecordHeaderLength + tlsHelloHeaderLength
+	if handshakeType == tlsClientHello {
+		return reader.parseClientHello(offset, helloEnd), true
+	}
+	return reader.parseServerHello(offset, helloEnd), true
+}
+
+// tlsHelloFixedLength is the length of the record and hello headers and the hello fields up to the session_id length.
+const tlsHelloFixedLength = tlsRecordHeaderLength + tlsHelloHeaderLength + 2 + 32 + 1
+
+// darwinTLSHelloHeader checks that data starts with a handshake record holding a ClientHello or ServerHello, and
+// returns its type and where it ends in data.
+func darwinTLSHelloHeader(data []byte) (byte, int, bool) {
+	if len(data) < tlsHelloFixedLength || data[0] != tlsHandshakeRecord {
+		return 0, 0, false
 	}
 	// The whole record isn't required, so its version, length and hello version guard against data that only starts
 	// like a handshake record.
 	recordLength := int(binary.BigEndian.Uint16(data[3:5]))
 	if !isValidDarwinTLSVersion(binary.BigEndian.Uint16(data[1:3])) || recordLength > tlsMaxRecordLength ||
 		!isValidDarwinTLSVersion(binary.BigEndian.Uint16(data[9:11])) {
-		return tlstags.Tags{}, false
+		return 0, 0, false
 	}
 	handshakeType := data[5]
 	handshakeLength := int(data[6])<<16 | int(data[7])<<8 | int(data[8])
 	if handshakeType != tlsClientHello && handshakeType != tlsServerHello {
-		return tlstags.Tags{}, false
+		return 0, 0, false
 	}
 	// A hello split across records has a record header in the middle of it.
 	if handshakeLength < tlsMinHelloLength || handshakeLength+tlsHelloHeaderLength > recordLength {
-		return tlstags.Tags{}, false
+		return 0, 0, false
 	}
-	if sessionLength := int(data[fixedLength-1]); sessionLength > tlsMaxSessionLength || handshakeLength < tlsMinHelloLength+sessionLength {
-		return tlstags.Tags{}, false
+	if sessionLength := int(data[tlsHelloFixedLength-1]); sessionLength > tlsMaxSessionLength || handshakeLength < tlsMinHelloLength+sessionLength {
+		return 0, 0, false
 	}
-
-	reader := darwinHelloReader{data: data}
-	offset := tlsRecordHeaderLength + tlsHelloHeaderLength
-	helloEnd := offset + handshakeLength
-	if handshakeType == tlsClientHello {
-		return reader.parseClientHello(offset, helloEnd), true
-	}
-	return reader.parseServerHello(offset, helloEnd), true
+	return handshakeType, tlsRecordHeaderLength + tlsHelloHeaderLength + handshakeLength, true
 }
 
 // skipFixedFields skips the version, the random and the session_id of a hello at offset, and returns the version.
