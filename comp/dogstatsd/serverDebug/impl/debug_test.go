@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/benbjohnson/clock"
@@ -41,62 +42,69 @@ func fulfillDeps(t testing.TB, overrides map[string]interface{}) serverdebug.Com
 }
 
 func TestDebugStatsSpike(t *testing.T) {
-	cfg := make(map[string]interface{})
-	cfg["dogstatsd_logging_enabled"] = false
-	debug := fulfillDeps(t, cfg)
-	d := debug.(*serverDebugImpl)
+	synctest.Test(t, func(t *testing.T) {
 
-	assert := assert.New(t)
+		cfg := make(map[string]interface{})
+		cfg["dogstatsd_logging_enabled"] = false
+		debug := fulfillDeps(t, cfg)
+		d := debug.(*serverDebugImpl)
 
-	clk := clock.NewMock()
-	d.clock = clk
+		assert := assert.New(t)
 
-	d.SetMetricStatsEnabled(true)
-	sample := metrics.MetricSample{Name: "some.metric1", Tags: make([]string, 0)}
+		clk := clock.NewMock()
+		d.clock = clk
 
-	send := func(count int) {
-		for i := 0; i < count; i++ {
-			d.StoreMetricStats(sample)
+		// A failed assertion must not leave the debug loop goroutine alive:
+		// it would keep the synctest bubble from exiting.
+		t.Cleanup(func() { d.SetMetricStatsEnabled(false) })
+
+		d.SetMetricStatsEnabled(true)
+		sample := metrics.MetricSample{Name: "some.metric1", Tags: make([]string, 0)}
+
+		send := func(count int) {
+			for i := 0; i < count; i++ {
+				d.StoreMetricStats(sample)
+			}
 		}
-	}
 
-	send(10)
+		send(10)
 
-	clk.Add(1050 * time.Millisecond)
-	send(10)
+		clk.Add(1050 * time.Millisecond)
+		send(10)
 
-	clk.Add(1050 * time.Millisecond)
-	send(10)
+		clk.Add(1050 * time.Millisecond)
+		send(10)
 
-	clk.Add(1050 * time.Millisecond)
-	send(10)
+		clk.Add(1050 * time.Millisecond)
+		send(10)
 
-	clk.Add(1050 * time.Millisecond)
-	send(500)
+		clk.Add(1050 * time.Millisecond)
+		send(500)
 
-	// stop the debug loop to avoid data race
-	d.SetMetricStatsEnabled(false)
-	time.Sleep(500 * time.Millisecond)
+		// stop the debug loop to avoid data race
+		d.SetMetricStatsEnabled(false)
+		time.Sleep(500 * time.Millisecond)
 
-	assert.True(d.hasSpike())
+		assert.True(d.hasSpike())
 
-	d.SetMetricStatsEnabled(true)
-	// This sleep is necessary as we need to wait for the goroutine function within 'EnableMetricsStats' to start.
-	// If we remove the sleep, the debug loop ticker will not be triggered by the clk.Add() call and the 500 samples
-	// added with 'send(500)' will be considered as if they had been added in the same second as the previous 500 samples.
-	// This will lead to a spike because we have 1000 samples in 1 second instead of having 500 and 500 in 2 different seconds.
-	time.Sleep(1050 * time.Millisecond)
+		d.SetMetricStatsEnabled(true)
+		// This sleep is necessary as we need to wait for the goroutine function within 'EnableMetricsStats' to start.
+		// If we remove the sleep, the debug loop ticker will not be triggered by the clk.Add() call and the 500 samples
+		// added with 'send(500)' will be considered as if they had been added in the same second as the previous 500 samples.
+		// This will lead to a spike because we have 1000 samples in 1 second instead of having 500 and 500 in 2 different seconds.
+		time.Sleep(1050 * time.Millisecond)
 
-	clk.Add(1050 * time.Millisecond)
-	send(500)
+		clk.Add(1050 * time.Millisecond)
+		send(500)
 
-	// stop the debug loop to avoid data race
-	d.SetMetricStatsEnabled(false)
-	time.Sleep(500 * time.Millisecond)
+		// stop the debug loop to avoid data race
+		d.SetMetricStatsEnabled(false)
+		time.Sleep(500 * time.Millisecond)
 
-	// it is no more considered a spike because we had another second with 500 metrics
-	assert.False(d.hasSpike())
+		// it is no more considered a spike because we had another second with 500 metrics
+		assert.False(d.hasSpike())
 
+	})
 }
 
 func TestDebugStats(t *testing.T) {

@@ -24,7 +24,6 @@
   "comp/dogstatsd/listeners/named_pipe_windows_test.go": 1,
   "comp/dogstatsd/listeners/udp_integration_test.go": 1,
   "comp/dogstatsd/server/impl/server_integration_test.go": 2,
-  "comp/dogstatsd/serverDebug/impl/debug_test.go": 3,
   "comp/forwarder/defaultforwarder/impl/forwarder_test.go": 3,
   "comp/forwarder/defaultforwarder/impl/worker_test.go": 3,
   "comp/healthplatform/egress/impl/egress_test.go": 1,
