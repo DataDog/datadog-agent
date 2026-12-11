@@ -132,8 +132,53 @@ func newTestSweeper(t *testing.T, scanner *recordingScanner, reporter discoveryR
 	s := newSweeper(scanner.scan, reporter, cursors, semaphore.NewWeighted(workers), workers, logmock.New(t))
 	s.now = func() int64 { return 1700000000000 }
 	s.newRunID = func() string { return "run-fixed" }
+	s.jitter = func() float64 { return 1 }
 	return s
 }
+
+// fakeClock is a settable millisecond clock.
+type fakeClock struct{ ms atomic.Int64 }
+
+func newFakeClock() *fakeClock {
+	c := &fakeClock{}
+	c.ms.Store(1700000000000)
+	return c
+}
+
+func (c *fakeClock) now() int64 { return c.ms.Load() }
+
+func (c *fakeClock) advance(d time.Duration) { c.ms.Add(d.Milliseconds()) }
+
+// timedScanner takes perChunk on clock for every chunk it probes.
+func timedScanner(clock *fakeClock, perChunk time.Duration) *recordingScanner {
+	return &recordingScanner{respond: func(scanCall) ([]probe.Result, error) {
+		clock.advance(perChunk)
+		return nil, nil
+	}}
+}
+
+// progressScanned lists the scanned count of every in_progress report.
+func progressScanned(runs []metadata.AutodiscoveryRunMetadata) []int64 {
+	var scanned []int64
+	for _, run := range runs {
+		if run.Status == metadata.AutodiscoveryRunInProgress {
+			scanned = append(scanned, run.AddressesScanned)
+		}
+	}
+	return scanned
+}
+
+// everyNthChunk is the scanned count after every nth chunk, up to but excluding the last chunk.
+func everyNthChunk(n, chunks int) []int64 {
+	var scanned []int64
+	for k := n; k < chunks; k += n {
+		scanned = append(scanned, int64(k*chunkSize))
+	}
+	return scanned
+}
+
+// noTicks disables the progress heartbeat.
+func noTicks(time.Duration) (<-chan time.Time, func()) { return nil, func() {} }
 
 func testSNMPOptions() *snmpprobe.Options {
 	return &snmpprobe.Options{
@@ -206,7 +251,7 @@ func TestSweepCompletesAndReportsRunLifecycle(t *testing.T) {
 	cursors := newMemCursorStore()
 	s := newTestSweeper(t, scanner, reporter, cursors, 10)
 
-	require.NoError(t, s.sweep(context.Background(), testSweepRequest(t, "10.0.0.0/26", nil)))
+	require.NoError(t, s.sweep(t.Context(), testSweepRequest(t, "10.0.0.0/26", nil)))
 
 	require.Len(t, reporter.runs, 2)
 	assert.Equal(t, metadata.AutodiscoveryRunInProgress, reporter.runs[0].Status)
@@ -232,7 +277,7 @@ func TestSweepReportsPerChunkNotAtTheEnd(t *testing.T) {
 	reporter := &recordingReporter{}
 	s := newTestSweeper(t, scanner, reporter, newMemCursorStore(), 10)
 
-	require.NoError(t, s.sweep(context.Background(), testSweepRequest(t, "10.0.0.0/24", nil)))
+	require.NoError(t, s.sweep(t.Context(), testSweepRequest(t, "10.0.0.0/24", nil)))
 
 	assert.Equal(t, 4, reporter.batches, "one report per chunk, so memory stays bounded")
 	assert.Len(t, reporter.devices, 4, "one answering address per chunk")
@@ -244,7 +289,7 @@ func TestSweepSendsTheRunWithEveryDeviceBatch(t *testing.T) {
 	reporter := &recordingReporter{}
 	s := newTestSweeper(t, scanner, reporter, newMemCursorStore(), 10)
 
-	require.NoError(t, s.sweep(context.Background(), testSweepRequest(t, "10.0.0.0/24", nil)))
+	require.NoError(t, s.sweep(t.Context(), testSweepRequest(t, "10.0.0.0/24", nil)))
 
 	require.Len(t, reporter.deviceRuns, 4)
 	for _, run := range reporter.deviceRuns {
@@ -268,22 +313,25 @@ func TestSweepReportsProgressWhileAChunkIsStillRunning(t *testing.T) {
 		return nil, nil
 	}}
 
+	clock := newFakeClock()
 	reporter := &recordingReporter{}
 	s := newTestSweeper(t, scanner, reporter, newMemCursorStore(), 10)
+	s.now = clock.now
 	s.newProgressTicker = func(time.Duration) (<-chan time.Time, func()) { return ticks, func() {} }
 
 	swept := make(chan error, 1)
-	go func() { swept <- s.sweep(context.Background(), testSweepRequest(t, "10.0.0.0/24", nil)) }()
+	go func() { swept <- s.sweep(t.Context(), testSweepRequest(t, "10.0.0.0/24", nil)) }()
 
 	<-entered
+	clock.advance(progressInterval)
 	ticks <- time.Time{}
-	// The second send lands only once the first tick has been reported.
+	// The second send lands only once the first tick has been handled.
 	ticks <- time.Time{}
 	close(release)
 	require.NoError(t, <-swept)
 
 	runs := reporter.recordedRuns()
-	require.GreaterOrEqual(t, len(runs), 3)
+	require.Len(t, runs, 3, "the second tick follows a report, so it stays quiet")
 	assert.Equal(t, metadata.AutodiscoveryRunInProgress, runs[1].Status)
 	assert.Equal(t, "run-fixed", runs[1].RunID)
 	assert.Equal(t, int64(64), runs[1].AddressesScanned)
@@ -293,22 +341,121 @@ func TestSweepReportsProgressWhileAChunkIsStillRunning(t *testing.T) {
 	assert.Equal(t, int64(256), last.AddressesScanned)
 }
 
-func TestSweepReportsNoProgressWithinTheInterval(t *testing.T) {
+func TestSweepReportsNoProgressFasterThanTheMinGap(t *testing.T) {
 	reporter := &recordingReporter{}
 	s := newTestSweeper(t, answerAll(), reporter, newMemCursorStore(), 10)
 
-	require.NoError(t, s.sweep(context.Background(), testSweepRequest(t, "10.0.0.0/24", nil)))
+	require.NoError(t, s.sweep(t.Context(), testSweepRequest(t, "10.0.0.0/24", nil)))
 
 	require.Len(t, reporter.runs, 2)
 	assert.Equal(t, metadata.AutodiscoveryRunInProgress, reporter.runs[0].Status)
 	assert.Equal(t, metadata.AutodiscoveryRunCompleted, reporter.runs[1].Status)
 }
 
+func TestSweepPacesProgressByRangeSize(t *testing.T) {
+	tests := map[string]struct {
+		cidr     string
+		perChunk time.Duration
+		jitter   float64
+		want     []int64
+	}{
+		// The gap is a whole number of chunks here, so a jitter just under 1 keeps it off the boundary.
+		"a /24 reports every chunk":           {cidr: "10.0.0.0/24", perChunk: 35 * time.Second, jitter: 0.99, want: everyNthChunk(1, 4)},
+		"a /22 reports every chunk":           {cidr: "10.0.0.0/22", perChunk: 35 * time.Second, jitter: 0.99, want: everyNthChunk(1, 16)},
+		"a /20 reports 16 times":              {cidr: "10.0.0.0/20", perChunk: 35 * time.Second, jitter: 0.99, want: everyNthChunk(4, 64)},
+		"a /16 reports at the ceiling":        {cidr: "10.0.0.0/16", perChunk: 35 * time.Second, jitter: 0.99, want: everyNthChunk(9, 1024)},
+		"fast chunks report at the floor":     {cidr: "10.0.0.0/24", perChunk: 5 * time.Second, jitter: 0.99, want: everyNthChunk(3, 4)},
+		"the jitter stretches the gap":        {cidr: "10.0.0.0/20", perChunk: 35 * time.Second, jitter: 1.2, want: everyNthChunk(5, 64)},
+		"the jitter never goes under a floor": {cidr: "10.0.0.0/24", perChunk: 5 * time.Second, jitter: 0.8, want: everyNthChunk(3, 4)},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			clock := newFakeClock()
+			reporter := &recordingReporter{}
+			s := newTestSweeper(t, timedScanner(clock, tc.perChunk), reporter, newMemCursorStore(), 10)
+			s.now = clock.now
+			s.newProgressTicker = noTicks
+			s.jitter = func() float64 { return tc.jitter }
+
+			require.NoError(t, s.sweep(t.Context(), testSweepRequest(t, tc.cidr, nil)))
+
+			runs := reporter.recordedRuns()
+			require.NotEmpty(t, runs)
+			assert.Equal(t, tc.want, progressScanned(runs[1:]), "the first report is the run start")
+			assert.Equal(t, metadata.AutodiscoveryRunCompleted, runs[len(runs)-1].Status)
+		})
+	}
+}
+
+func TestSweepPacesAResumedRunFromTheResume(t *testing.T) {
+	clock := newFakeClock()
+	cursors := newMemCursorStore()
+	reporter := &recordingReporter{}
+	s := newTestSweeper(t, timedScanner(clock, 35*time.Second), reporter, cursors, 10)
+	s.now = clock.now
+	s.newProgressTicker = noTicks
+	s.jitter = func() float64 { return 0.99 }
+
+	req := testSweepRequest(t, "10.0.0.0/20", nil)
+	startedAt := clock.now() - (24 * time.Hour).Milliseconds()
+	require.NoError(t, cursors.Save("ad-1", cursorState{
+		RunID:        "run-old",
+		NextChunk:    32,
+		Scanned:      32 * chunkSize,
+		StartedAtMs:  startedAt,
+		ConfigDigest: req.Digest,
+	}))
+
+	require.NoError(t, s.sweep(t.Context(), req))
+
+	runs := reporter.recordedRuns()
+	require.NotEmpty(t, runs)
+	// Counted from the run start, the day of downtime would push every gap to the ceiling.
+	assert.Equal(t, []int64{36 * 64, 40 * 64, 44 * 64, 48 * 64, 52 * 64, 56 * 64, 60 * 64}, progressScanned(runs))
+	for _, run := range runs {
+		assert.Equal(t, "run-old", run.RunID)
+		assert.Equal(t, startedAt, run.StartedAtMs)
+	}
+}
+
+func TestProgressHeartbeatReportsOnlyWhenQuiet(t *testing.T) {
+	clock := newFakeClock()
+	reporter := &recordingReporter{}
+	s := newTestSweeper(t, answerAll(), reporter, newMemCursorStore(), 10)
+	s.now = clock.now
+	s.newProgressTicker = noTicks
+
+	p, stop := s.startProgress(t.Context(), testSweepRequest(t, "10.0.0.0/16", nil), cursorState{RunID: "run-fixed", StartedAtMs: clock.now()})
+	defer stop()
+
+	clock.advance(200 * time.Second)
+	p.heartbeat()
+	assert.Empty(t, reporter.recordedRuns(), "a report went out 200s ago")
+
+	clock.advance(100 * time.Second)
+	p.heartbeat()
+	require.Len(t, reporter.recordedRuns(), 1)
+
+	clock.advance(progressInterval - progressMinGap)
+	p.heartbeat()
+	assert.Len(t, reporter.recordedRuns(), 2, "a tick a little early still reports")
+}
+
+func TestSweeperJitterStaysWithinBounds(t *testing.T) {
+	s := newSweeper(silentAll().scan, &recordingReporter{}, newMemCursorStore(), semaphore.NewWeighted(1), 1, logmock.New(t))
+	for range 1000 {
+		f := s.jitter()
+		assert.GreaterOrEqual(t, f, 1-progressJitter)
+		assert.Less(t, f, 1+progressJitter)
+	}
+}
+
 func TestSweepCountsIgnoredAddressesTowardsProgress(t *testing.T) {
 	reporter := &recordingReporter{}
 	s := newTestSweeper(t, answerAll(), reporter, newMemCursorStore(), 10)
 
-	require.NoError(t, s.sweep(context.Background(), testSweepRequest(t, "10.0.0.0/26", []string{"10.0.0.1", "10.0.0.2"})))
+	require.NoError(t, s.sweep(t.Context(), testSweepRequest(t, "10.0.0.0/26", []string{"10.0.0.1", "10.0.0.2"})))
 
 	final := reporter.runs[len(reporter.runs)-1]
 	assert.Equal(t, int64(64), final.AddressesScanned, "ignored addresses still count, so progress reaches 100%")
@@ -325,7 +472,7 @@ func TestSweepFullyIgnoredChunkHasNoTargets(t *testing.T) {
 	reporter := &recordingReporter{}
 	s := newTestSweeper(t, scanner, reporter, newMemCursorStore(), 10)
 
-	require.NoError(t, s.sweep(context.Background(), testSweepRequest(t, "10.0.0.0/26", ignored)))
+	require.NoError(t, s.sweep(t.Context(), testSweepRequest(t, "10.0.0.0/26", ignored)))
 
 	final := reporter.runs[len(reporter.runs)-1]
 	assert.Equal(t, metadata.AutodiscoveryRunCompleted, final.Status)
@@ -349,7 +496,7 @@ func TestSweepResumesFromCursor(t *testing.T) {
 		ConfigDigest: req.Digest,
 	}))
 
-	require.NoError(t, s.sweep(context.Background(), req))
+	require.NoError(t, s.sweep(t.Context(), req))
 
 	assert.Len(t, scanner.recorded(), 2, "the first two chunks were already done")
 	final := reporter.runs[len(reporter.runs)-1]
@@ -372,7 +519,7 @@ func TestSweepDiscardsCursorOnDigestChange(t *testing.T) {
 		ConfigDigest: "a-different-digest",
 	}))
 
-	require.NoError(t, s.sweep(context.Background(), req))
+	require.NoError(t, s.sweep(t.Context(), req))
 
 	assert.Len(t, scanner.recorded(), 4, "the range changed, so the partial results are void")
 	assert.Equal(t, "run-fixed", reporter.runs[0].RunID)
@@ -395,7 +542,7 @@ func TestSweepFailedChunkKeepsCursor(t *testing.T) {
 	cursors := newMemCursorStore()
 	s := newTestSweeper(t, scanner, reporter, cursors, 10)
 
-	err := s.sweep(context.Background(), testSweepRequest(t, "10.0.0.0/24", nil))
+	err := s.sweep(t.Context(), testSweepRequest(t, "10.0.0.0/24", nil))
 	require.Error(t, err)
 
 	final := reporter.runs[len(reporter.runs)-1]
@@ -412,7 +559,7 @@ func TestSweepFailedChunkKeepsCursor(t *testing.T) {
 }
 
 func TestSweepCancellationDoesNotReportFailure(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	scanner := &recordingScanner{respond: func(_ scanCall) ([]probe.Result, error) {
 		cancel()
 		return nil, context.Canceled
@@ -436,7 +583,7 @@ func TestSweepCancellationDoesNotReportFailure(t *testing.T) {
 }
 
 func TestSweepCancellationMidRangeResumesWithTheSameRunID(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	calls := 0
 	scanner := &recordingScanner{respond: func(call scanCall) ([]probe.Result, error) {
 		calls++
@@ -468,7 +615,7 @@ func TestSweepCancellationMidRangeResumesWithTheSameRunID(t *testing.T) {
 	resumeScanner := answerAll()
 	s2 := newTestSweeper(t, resumeScanner, reporter, cursors, 10)
 	s2.newRunID = func() string { return "run-should-not-be-used" }
-	require.NoError(t, s2.sweep(context.Background(), req))
+	require.NoError(t, s2.sweep(t.Context(), req))
 
 	assert.Len(t, resumeScanner.recorded(), 2, "only the remaining chunks are swept")
 	final := reporter.runs[len(reporter.runs)-1]
@@ -497,7 +644,7 @@ func TestSweepResumesARunInterruptedBeforeItsFirstChunk(t *testing.T) {
 		ConfigDigest: req.Digest,
 	}))
 
-	require.NoError(t, s.sweep(context.Background(), req))
+	require.NoError(t, s.sweep(t.Context(), req))
 
 	runs := reporter.recordedRuns()
 	for _, run := range runs {
@@ -527,7 +674,7 @@ func TestSweepStartsANewRunAfterACompletedOne(t *testing.T) {
 		ConfigDigest: req.Digest,
 	}))
 
-	require.NoError(t, s.sweep(context.Background(), req))
+	require.NoError(t, s.sweep(t.Context(), req))
 
 	runs := reporter.recordedRuns()
 	assert.Equal(t, 1, countRunStatus(runs, metadata.AutodiscoveryRunInProgress))
@@ -552,7 +699,7 @@ func TestSweepResumeAfterFailureOpensANewRun(t *testing.T) {
 	s := newTestSweeper(t, scanner, reporter, cursors, 10)
 
 	req := testSweepRequest(t, "10.0.0.0/24", nil)
-	require.Error(t, s.sweep(context.Background(), req))
+	require.Error(t, s.sweep(t.Context(), req))
 
 	saved, ok := cursors.Load("ad-1")
 	require.True(t, ok)
@@ -561,7 +708,7 @@ func TestSweepResumeAfterFailureOpensANewRun(t *testing.T) {
 	// The next tick resumes the remaining chunks.
 	s2 := newTestSweeper(t, answerAll(), reporter, cursors, 10)
 	s2.newRunID = func() string { return "run-second" }
-	require.NoError(t, s2.sweep(context.Background(), req))
+	require.NoError(t, s2.sweep(t.Context(), req))
 
 	byRun := map[string][]metadata.AutodiscoveryRunStatus{}
 	for _, run := range reporter.runs {
@@ -585,7 +732,7 @@ func TestSweepAloneUsesTheWholeBudget(t *testing.T) {
 	scanner := answerAll()
 	s := newTestSweeper(t, scanner, &recordingReporter{}, newMemCursorStore(), 10)
 
-	require.NoError(t, s.sweep(context.Background(), testSweepRequest(t, "10.0.0.0/26", nil)))
+	require.NoError(t, s.sweep(t.Context(), testSweepRequest(t, "10.0.0.0/26", nil)))
 
 	sent := scanner.recorded()
 	require.Len(t, sent, 1)
@@ -596,7 +743,7 @@ func TestSweepShareIsCappedAtTheChunkSize(t *testing.T) {
 	scanner := answerAll()
 	s := newTestSweeper(t, scanner, &recordingReporter{}, newMemCursorStore(), 100)
 
-	require.NoError(t, s.sweep(context.Background(), testSweepRequest(t, "10.0.0.0/30", nil)))
+	require.NoError(t, s.sweep(t.Context(), testSweepRequest(t, "10.0.0.0/30", nil)))
 
 	sent := scanner.recorded()
 	require.Len(t, sent, 1)
@@ -622,7 +769,7 @@ func TestSweepCountsItselfOnlyWhileSweeping(t *testing.T) {
 
 	req := testSweepRequest(t, "10.0.0.0/26", nil)
 	done := make(chan error, 1)
-	go func() { done <- s.sweep(context.Background(), req) }()
+	go func() { done <- s.sweep(t.Context(), req) }()
 	<-scanner.entered
 	assert.Equal(t, int64(1), s.sweeping.Load())
 
@@ -638,7 +785,7 @@ func TestSweepContinuesWhenAChunkReportFails(t *testing.T) {
 
 	req := testSweepRequest(t, "10.0.0.0/24", nil)
 	reporter.failNextDeviceReports(1)
-	require.NoError(t, s.sweep(context.Background(), req))
+	require.NoError(t, s.sweep(t.Context(), req))
 
 	final := reporter.runs[len(reporter.runs)-1]
 	assert.Equal(t, metadata.AutodiscoveryRunCompleted, final.Status)
@@ -667,7 +814,7 @@ func TestSweepPassesTheResolvedOptionsToTheScanner(t *testing.T) {
 		Ping: &pingprobe.Options{Count: 1, Interval: time.Second, Timeout: time.Second},
 		SNMP: testSNMPOptions(),
 	})
-	require.NoError(t, s.sweep(context.Background(), req))
+	require.NoError(t, s.sweep(t.Context(), req))
 
 	sent := scanner.recorded()
 	require.Len(t, sent, 1)
@@ -680,7 +827,7 @@ func TestSweepReportsNothingWhenNoAddressAnswers(t *testing.T) {
 	reporter := &recordingReporter{}
 	s := newTestSweeper(t, silentAll(), reporter, newMemCursorStore(), 10)
 
-	require.NoError(t, s.sweep(context.Background(), testSweepRequest(t, "10.0.0.0/26", nil)))
+	require.NoError(t, s.sweep(t.Context(), testSweepRequest(t, "10.0.0.0/26", nil)))
 
 	assert.Empty(t, reporter.devices)
 	assert.Equal(t, 0, reporter.batches)

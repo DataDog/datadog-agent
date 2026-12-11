@@ -76,7 +76,7 @@ class Selector:
         raise ValueError(f"selection mode {self.mode!r} needs its jobs resolved")
 
     def __str__(self) -> str:
-        return f"--{self.mode} {self.value}"
+        return f"--{self.mode} {self.value}" if self.value else f"--{self.mode}"
 
 
 @dataclass

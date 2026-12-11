@@ -15,17 +15,33 @@ import (
 // from system-probe fares, so that the sbom check waits for usage only while
 // some can come. Its methods are safe for concurrent use.
 type UsageStream struct {
-	mu           sync.Mutex
-	unserved     bool      // system-probe answered without the usage service
-	failingSince time.Time // first failed attempt, in a row, to open a stream
+	mu       sync.Mutex
+	unserved bool          // system-probe answered without the usage service
+	lostAt   time.Time     // when system-probe went out of reach, zero while a stream is open
+	lostFor  time.Duration // time out of reach before the open stream, since the last report
 }
 
-// OpenFailed records that an attempt to open a stream failed at now.
-func (s *UsageStream) OpenFailed(now time.Time) {
+// Opened records that a stream opened at now, which puts system-probe within
+// reach until the stream ends. The time out of reach adds up from one stream
+// to the next until a report, so that streams that system-probe rejects at once
+// still run it out.
+func (s *UsageStream) Opened(now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.failingSince.IsZero() {
-		s.failingSince = now
+	if !s.lostAt.IsZero() {
+		s.lostFor += now.Sub(s.lostAt)
+		s.lostAt = time.Time{}
+	}
+}
+
+// Lost records that system-probe went out of reach at now: an attempt to open
+// a stream failed, or a stream ended. A loss in a row keeps the time of the
+// first.
+func (s *UsageStream) Lost(now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lostAt.IsZero() {
+		s.lostAt = now
 	}
 }
 
@@ -39,30 +55,34 @@ func (s *UsageStream) Unserved() bool {
 	return news
 }
 
-// Reported records that a usage report arrived.
+// Reported records that a usage report arrived, which clears the time out of
+// reach.
 func (s *UsageStream) Reported() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.unserved = false
-	s.failingSince = time.Time{}
+	s.lostAt = time.Time{}
+	s.lostFor = 0
 }
 
 // Available reports whether usage can still come at now. It stops once
 // system-probe answers without the usage service, until a report arrives, or
-// once the attempts to open a stream have failed for wait in a row.
+// once system-probe has been out of reach for wait in all since its last
+// report.
 func (s *UsageStream) Available(now time.Time, wait time.Duration) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	failing := !s.failingSince.IsZero() && now.Sub(s.failingSince) >= wait
-	return !s.unserved && !failing
+	lost := !s.lostAt.IsZero() && s.lostFor+now.Sub(s.lostAt) >= wait
+	return !s.unserved && !lost
 }
 
-// usage is the state of the stream of runtime usage reports of the core agent.
-var usage UsageStream
+// stream is the state of the stream of runtime usage reports of the core
+// agent.
+var stream UsageStream
 
 // Usage returns the state of the stream of runtime usage reports from
 // system-probe, which the remote SBOM collector records and the sbom check
 // consults.
 func Usage() *UsageStream {
-	return &usage
+	return &stream
 }

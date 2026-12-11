@@ -14,7 +14,7 @@ the Agent callbacks in `AgentCheck`. One run goes through these files:
 | `src/check.rs` | Entry point. Parses the config, builds the scanner, runs each sub task in order. A failed query or scan is sent as a payload with `status=ERROR` and the next sub task runs; a failed event submission stops the run |
 | `src/config.rs` | Instance config: `task_id`, `scanning_rules`, `scan_data` (one sub task each: connection, entity, `query`, `timeout_seconds`) |
 | `src/backend/mod.rs` | `ScanEngine` trait and the list of compiled engines (`engines()`); picks the engine from `entity.platform` |
-| `src/backend/<db>.rs` | One engine per database, behind an `engine-<db>` feature. It connects, runs the sub task's query and returns columns and rows. Postgres (`postgres.rs`) is the current engine |
+| `src/backend/<db>.rs` | One engine per database, behind an `engine-<db>` feature. It connects, runs the sub task's query and returns columns and rows: `postgres.rs`, and `mysql.rs` (TCP only, no TLS yet) |
 | `src/backend/mock.rs` | Test-only engine returning fixed rows |
 | `src/scanning/` | Builds the `dd_sds` scanner from the rules and maps matches back to columns |
 | `src/result.rs` | Builds the `SdsResultPayload` for one sub task |
@@ -22,7 +22,7 @@ the Agent callbacks in `AgentCheck`. One run goes through these files:
 | `src/constants.rs` | `SDS_RESULT_EVENT_TYPE`, must equal Go `EventTypeSDSResult` |
 
 `src/backend/` is where database integrations live. To support another database (for example
-MySQL), add `src/backend/<db>.rs` implementing `ScanEngine`, declare an `engine-<db>` feature in
+SQL Server), add `src/backend/<db>.rs` implementing `ScanEngine`, declare an `engine-<db>` feature in
 `[features]` of `Cargo.toml`, and register the engine in `engines()` behind that feature. The engine
 applies its own default port when `connection.port` is unset. In `src/result.rs`, add one arm + one
 method: a `"<db>" => <db>_table(..)` arm in `build_sds_result` and the `<db>_table` builder next to

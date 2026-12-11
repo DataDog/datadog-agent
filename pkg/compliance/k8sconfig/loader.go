@@ -88,16 +88,16 @@ func (l *loader) load(ctx context.Context, loadProcesses procsLoader) (types.Res
 	if c, ok := l.loadKubeconfigMeta(filepath.Join(k8sKubeconfigsDir, "admin.conf")); ok {
 		node.AdminKubeconfig = c
 	}
-	if c, ok := l.loadConfigFileMeta(filepath.Join(k8sManifestsDir, "kube-apiserver.yaml")); ok {
+	if c, ok := l.loadManifestMeta("kube-apiserver"); ok {
 		node.Manifests.KubeApiserver = c
 	}
-	if c, ok := l.loadConfigFileMeta(filepath.Join(k8sManifestsDir, "kube-controller-manager.yaml")); ok {
+	if c, ok := l.loadManifestMeta("kube-controller-manager"); ok {
 		node.Manifests.KubeControllerManager = c
 	}
-	if c, ok := l.loadConfigFileMeta(filepath.Join(k8sManifestsDir, "kube-scheduler.yaml")); ok {
+	if c, ok := l.loadManifestMeta("kube-scheduler"); ok {
 		node.Manifests.KubeScheduler = c
 	}
-	if c, ok := l.loadConfigFileMeta(filepath.Join(k8sManifestsDir, "etcd.yaml")); ok {
+	if c, ok := l.loadManifestMeta("etcd"); ok {
 		node.Manifests.Etcd = c
 	}
 
@@ -331,6 +331,15 @@ func (l *loader) loadConfigFileMeta(name string) (*K8sConfigFileMeta, bool) {
 		Mode:    uint32(info.Mode()),
 		Content: content,
 	}, true
+}
+
+// loadManifestMeta loads the static pod manifest of a control plane component,
+// which kubeadm names name.yaml and OpenShift name-pod.yaml.
+func (l *loader) loadManifestMeta(name string) (*K8sConfigFileMeta, bool) {
+	if c, ok := l.loadConfigFileMeta(filepath.Join(k8sManifestsDir, name+".yaml")); ok {
+		return c, true
+	}
+	return l.loadConfigFileMeta(filepath.Join(k8sManifestsDir, name+"-pod.yaml"))
 }
 
 func (l *loader) getConfigFromPath(meta *K8sConfigFileMeta, path string) (map[string]interface{}, string, bool) {

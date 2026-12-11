@@ -3,15 +3,15 @@ load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
 load("@libxml2_constants//:constants.bzl", "VERSION")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_shared_library")
-load("@rules_license//rules:license.bzl", "license")
+load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup", "pkg_files")
 
 PUBLIC_HEADERS = glob(["include/libxml/*.h"]) + [":xmlversion_h"]
 
 license(
     name = "license",
-    license_kinds = ["@rules_license//licenses/spdx:MIT"],
-    license_text = "Copyright",
+    kind = "@package_metadata//licenses/spdx:MIT",
+    text = "Copyright",
     visibility = ["//visibility:public"],
 )
 

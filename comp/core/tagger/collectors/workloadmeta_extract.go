@@ -1768,7 +1768,7 @@ func (c *WorkloadMetaCollector) retagAutoscalerDependentPods(targets map[workloa
 func (c *WorkloadMetaCollector) handleAutoscaledWorkloads(targets map[workloadmeta.AutoscalerTarget]struct{}) []*types.TagInfo {
 	tagInfos := make([]*types.TagInfo, 0, len(targets))
 	for target := range targets {
-		entityID := types.NewKubernetesAutoscaledWorkloadEntityID(string(target.Kind), target.Namespace, target.Name)
+		entityID := common.BuildAutoscaledWorkloadEntityID(target)
 
 		kinds := c.autoscalersByTarget[target]
 		if len(kinds) == 0 {

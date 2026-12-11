@@ -158,6 +158,10 @@ Kernel code needs a Linux kernel to test, and results hold only for the build mo
 - Use `/write-e2e` skill or read those docs directly to write new E2E tests
 - Run locally: `dda inv new-e2e-tests.run --targets=./tests/<area>/...`, or use the `/run-e2e`
   skill, which runs the test in a `dda env dev` sandbox and triages setup failures
+- Run in CI on a PR: E2E and KMT jobs that are manual on the PR pipeline (all of them once
+  pre-merge tests are disabled) are started on the PR's existing pipeline with
+  `dda test trigger --changed` (or `--job`, `--team`, `--group`); `--json` and the exit codes are
+  meant for agents. See `doc/how-to/test/ci-trigger.md`
 
 #### When to run an E2E test locally
 

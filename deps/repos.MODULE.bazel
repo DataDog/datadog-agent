@@ -14,19 +14,6 @@ register_toolchains(
 )
 
 http_archive(
-    name = "util-linux",
-    build_file = "//deps:util-linux.BUILD.bazel",
-    files = {
-        "generated/config.h": "//deps:util-linux/config.h",
-    },
-    sha256 = "af3241e7776964dcb6bb9a811ca7b0d93000b563e2ae2a8df8f80a7cd6e04d56",
-    strip_prefix = "util-linux-2.42.4",
-    urls = [
-        "https://mirrors.edge.kernel.org/pub/linux/utils/util-linux/v2.42/util-linux-2.42.4.tar.gz",
-    ],
-)
-
-http_archive(
     name = "openssl_fips",
     files = {
         "BUILD.bazel": "//deps/openssl_fips:openssl_fips.BUILD.bazel",
