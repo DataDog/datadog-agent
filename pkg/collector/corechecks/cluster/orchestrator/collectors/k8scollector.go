@@ -84,6 +84,7 @@ func NewK8sProcessorContext(rcfg *CollectorRunConfig, metadata *CollectorMetadat
 			TerminatedResources: rcfg.TerminatedResources,
 			AgentVersion:        rcfg.AgentVersion,
 			Clock:               clock.New(),
+			MaxMessageBytes:     metadata.MaxMessageBytes,
 		},
 		APIClient: rcfg.APIClient,
 		Tagger:    rcfg.Tagger,

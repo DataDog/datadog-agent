@@ -9,7 +9,10 @@ package k8s
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -105,8 +108,12 @@ func TestResourceCollectorMetadata(t *testing.T) {
 		}),
 		builtin(orchestrator.K8sDaemonSet, kubernetes.DaemonSetKind, utilTypes.DaemonSetGroup, utilTypes.DaemonSetVersion, utilTypes.DaemonSetName, nil),
 		builtin(orchestrator.K8sDeployment, kubernetes.DeploymentKind, utilTypes.DeploymentGroup, utilTypes.DeploymentVersion, utilTypes.DeploymentName, nil),
-		// The Helm release setting is off by default.
-		builtin(orchestrator.K8sConfigMap, kubernetes.ConfigMapKind, utilTypes.ConfigMapGroup, utilTypes.ConfigMapVersion, utilTypes.HelmReleaseConfigMapName, manifestOnlyUnstable),
+		// The Helm release setting is off by default, and Helm releases have their own message size budget.
+		builtin(orchestrator.K8sConfigMap, kubernetes.ConfigMapKind, utilTypes.ConfigMapGroup, utilTypes.ConfigMapVersion, utilTypes.HelmReleaseConfigMapName, func(m *collectors.CollectorMetadata) {
+			manifestOnlyUnstable(m)
+			helmMaxMessageBytes := 4500000
+			m.SupportsManifestBuffering, m.MaxMessageBytes = false, &helmMaxMessageBytes
+		}),
 		builtin(orchestrator.K8sHorizontalPodAutoscaler, kubernetes.HorizontalPodAutoscalerKind, utilTypes.HpaGroup, utilTypes.HpaVersion, utilTypes.HpaName, nil),
 		builtin(orchestrator.K8sIngress, kubernetes.IngressKind, utilTypes.IngressGroup, utilTypes.IngressVersion, utilTypes.IngressName, nil),
 		builtin(orchestrator.K8sJob, kubernetes.JobKind, utilTypes.JobGroup, utilTypes.JobVersion, utilTypes.JobName, nil),
@@ -564,4 +571,49 @@ func TestSecretCollectorFailsClosed(t *testing.T) {
 	result, err = collector.Process(rcfg, []*metav1.PartialObjectMetadata{secret})
 	assert.Error(t, err)
 	assert.Nil(t, result)
+}
+
+// TestHelmReleaseConfigMapMessageBudget checks that Helm releases are chunked with their own message size budget.
+func TestHelmReleaseConfigMapMessageBudget(t *testing.T) {
+	cfg := mockconfig.New(t)
+	cfg.SetInTest("orchestrator_explorer.helm_releases.configmaps.max_message_bytes", 2000)
+
+	release := func(version, dataSize int) *corev1.ConfigMap {
+		return &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:            fmt.Sprintf("sh.helm.release.v1.my-app.v%d", version),
+				Namespace:       "namespace",
+				UID:             types.UID(fmt.Sprintf("uid-%d", version)),
+				ResourceVersion: "1",
+				Labels:          map[string]string{"owner": "helm", "name": "my-app", "version": strconv.Itoa(version)},
+			},
+			Data: map[string]string{"release": strings.Repeat("x", dataSize)},
+		}
+	}
+
+	orchestrator.KubernetesResourceCache.Flush()
+	t.Cleanup(orchestrator.KubernetesResourceCache.Flush)
+
+	collector := MustBuiltinCollector(utilTypes.HelmReleaseConfigMapName, utilTypes.ConfigMapVersion, registry.Dependencies{})
+	RunCollectorTest(t, CollectorTestConfig{
+		// Each release fits the budget alone but not with another one.
+		Resources:                  []runtime.Object{release(1, 1200), release(2, 1200), release(3, 1200)},
+		ExpectedResourcesListed:    3,
+		ExpectedResourcesProcessed: 3,
+		ExpectedMetadataMessages:   3,
+		ExpectedManifestMessages:   3,
+		AssertionsFn: func(t *testing.T, _ *collectors.CollectorRunConfig, result *collectors.CollectorRunResult) {
+			var uids [][]string
+			for _, message := range result.Result.ManifestMessages {
+				collectorManifest, ok := message.(*model.CollectorManifest)
+				require.True(t, ok)
+				var chunk []string
+				for _, manifest := range collectorManifest.Manifests {
+					chunk = append(chunk, manifest.Uid)
+				}
+				uids = append(uids, chunk)
+			}
+			assert.ElementsMatch(t, [][]string{{"uid-1"}, {"uid-2"}, {"uid-3"}}, uids)
+		},
+	}, collector)
 }
