@@ -58,7 +58,7 @@ func TestRunCommandWindows(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Run("stdin stdout stderr", func(t *testing.T) {
-				cmd := secretHelperCommand(context.Background(), executable, "stdio", tc.token)
+				cmd := secretHelperCommand(t.Context(), executable, "stdio", tc.token)
 				cmd.Stdin = strings.NewReader("secret request")
 				var stdout, stderr bytes.Buffer
 				cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -72,7 +72,7 @@ func TestRunCommandWindows(t *testing.T) {
 				require.True(t, cmd.ProcessState.Success())
 			})
 			t.Run("exit error", func(t *testing.T) {
-				cmd := secretHelperCommand(context.Background(), executable, "exit23", tc.token)
+				cmd := secretHelperCommand(t.Context(), executable, "exit23", tc.token)
 				err := runCommand(cmd)
 				if errors.Is(err, windows.ERROR_PRIVILEGE_NOT_HELD) {
 					t.Skip("CreateProcessAsUser privileges unavailable")
@@ -82,7 +82,7 @@ func TestRunCommandWindows(t *testing.T) {
 				require.Equal(t, 23, exitErr.ExitCode())
 			})
 			t.Run("start error", func(t *testing.T) {
-				cmd := exec.CommandContext(context.Background(), filepath.Join(t.TempDir(), "missing.exe"))
+				cmd := exec.CommandContext(t.Context(), filepath.Join(t.TempDir(), "missing.exe"))
 				if tc.token != 0 {
 					cmd.SysProcAttr = &syscall.SysProcAttr{Token: syscall.Token(tc.token)}
 				}
@@ -90,7 +90,7 @@ func TestRunCommandWindows(t *testing.T) {
 				require.Nil(t, cmd.Process)
 			})
 			t.Run("context cancellation", func(t *testing.T) {
-				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 				defer cancel()
 				cmd := secretHelperCommand(ctx, executable, "wait_stdin", tc.token)
 				input, writer, err := os.Pipe()
@@ -138,7 +138,7 @@ func (w secretReadyWriter) Write(p []byte) (int, error) {
 }
 
 func TestRunCommandInvalidToken(t *testing.T) {
-	cmd := secretHelperCommand(context.Background(), filepath.Join(t.TempDir(), "unused.exe"), "stdio", windows.Token(0xdeadbeef))
+	cmd := secretHelperCommand(t.Context(), filepath.Join(t.TempDir(), "unused.exe"), "stdio", windows.Token(0xdeadbeef))
 	require.ErrorContains(t, runCommand(cmd), "could not duplicate secret backend impersonation token")
 	require.Nil(t, cmd.Process, "must not fall back to executing as SYSTEM")
 }
