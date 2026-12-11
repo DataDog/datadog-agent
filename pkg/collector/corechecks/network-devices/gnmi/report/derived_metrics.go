@@ -28,6 +28,8 @@ const (
 	metricBandwidthInUsage  = "snmp.ifBandwidthInUsage.rate"
 	metricBandwidthOutUsage = "snmp.ifBandwidthOutUsage.rate"
 	metricMemoryUsage       = "snmp.memory.usage"
+	// metricSysUpTime matches the SNMP sysUpTime metric used by NDM for device uptime.
+	metricSysUpTime = "snmp.sysUpTimeInstance"
 )
 
 // ReportDerivedMetrics emits evaluated NDM metrics such as interface utilization and memory usage.
@@ -50,8 +52,72 @@ func ReportDerivedMetrics(s Sender, cfg *config.CheckConfig, snapshot []client.C
 	reportCounterRates(s, cfg.Profile, baseTags, deviceID, snapshot, interfaceInventory, bandwidthState)
 	reportInterfaceBandwidthUsage(s, baseTags, deviceID, cfg.Profile, snapshot, interfaceInventory, bandwidthState)
 	reportMemoryUsage(s, cfg.Profile, snapshot, baseTags)
+	reportSysUpTime(s, cfg.Profile, snapshot, baseTags)
 
 	return nil
+}
+
+// reportSysUpTime emits snmp.sysUpTimeInstance in hundredths of a second, the
+// SNMP sysUpTime unit. The device up_time path is preferred; otherwise uptime
+// is derived from boot_time and the boot_time sample's device timestamp, which
+// keeps agent/device clock skew out of the result. The agent clock is only used
+// when the sample carries no timestamp.
+func reportSysUpTime(s Sender, profile config.ProfileDefinition, snapshot []client.CachedValue, baseTags []string) {
+	device := profile.Metadata.Resolved().Device
+	index := indexSnapshot(snapshot)
+
+	uptime, ok := uptimeFromUpTime(index, device.UpTime)
+	if !ok {
+		uptime, ok = uptimeFromBootTime(index, device.BootTime)
+	}
+	if !ok {
+		return
+	}
+	s.Gauge(metricSysUpTime, uptime.Seconds()*100, "", ndmutils.CopyStrings(baseTags))
+}
+
+func uptimeFromUpTime(index snapshotIndex, path string) (time.Duration, bool) {
+	cached, ok := firstDeviceNumericValue(index, path)
+	if !ok {
+		return 0, false
+	}
+	value, _ := decodeNumericValue(cached.Entry.Value)
+	if value <= 0 {
+		return 0, false
+	}
+	return time.Duration(value), true
+}
+
+func uptimeFromBootTime(index snapshotIndex, path string) (time.Duration, bool) {
+	cached, ok := firstDeviceNumericValue(index, path)
+	if !ok {
+		return 0, false
+	}
+	value, _ := decodeNumericValue(cached.Entry.Value)
+	if value <= 0 {
+		return 0, false
+	}
+	now := cached.Entry.Timestamp
+	if now.IsZero() {
+		now = bandwidthTimeNow()
+	}
+	uptime := now.Sub(time.Unix(0, int64(value)))
+	if uptime <= 0 {
+		return 0, false
+	}
+	return uptime, true
+}
+
+func firstDeviceNumericValue(index snapshotIndex, path string) (client.CachedValue, bool) {
+	if path == "" {
+		return client.CachedValue{}, false
+	}
+	for _, cached := range selectSnapshotValues(index, path) {
+		if _, ok := decodeNumericValue(cached.Entry.Value); ok {
+			return cached, true
+		}
+	}
+	return client.CachedValue{}, false
 }
 
 type interfaceBandwidthMetrics struct {

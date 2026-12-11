@@ -241,6 +241,12 @@ func mergeDeviceMetadataConfig(base, override DeviceMetadataConfig) DeviceMetada
 	if override.HardwareVersion != "" {
 		base.HardwareVersion = override.HardwareVersion
 	}
+	if override.UpTime != "" {
+		base.UpTime = override.UpTime
+	}
+	if override.BootTime != "" {
+		base.BootTime = override.BootTime
+	}
 	return base
 }
 
