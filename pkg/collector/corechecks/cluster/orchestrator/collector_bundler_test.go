@@ -12,11 +12,13 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	crdfake "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/fake"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -1634,4 +1636,71 @@ func TestImportBuiltinHelmReleaseConfigMapCollector(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestInitializeSendsDeletedNodes checks that the bundle attaches the deleted resource handler of the node collector to
+// the informer that it shares with the cluster collector, whatever the order of the two collectors in the check
+// configuration.
+func TestInitializeSendsDeletedNodes(t *testing.T) {
+	for _, order := range [][]string{{utilTypes.ClusterName, utilTypes.NodeName}, {utilTypes.NodeName, utilTypes.ClusterName}} {
+		t.Run(strings.Join(order, "-"), func(t *testing.T) {
+			testInitializeSendsDeletedNodes(t, order)
+		})
+	}
+}
+
+func testInitializeSendsDeletedNodes(t *testing.T, order []string) {
+	synctest.Test(t, func(t *testing.T) {
+		node := &corev1.Node{ObjectMeta: v1.ObjectMeta{Name: "node", UID: "node-uid", ResourceVersion: "1"}}
+		client := k8sfake.NewClientset(node)
+		apiClient := &apiserver.APIClient{Cl: client, InformerCl: client}
+		stopCh := make(chan struct{})
+		// Stop the informers, also when an assertion fails, so the bubble goroutines exit before the test returns.
+		defer func() {
+			close(stopCh)
+			synctest.Wait()
+		}()
+
+		stable := inventory.NewCollectorInventory(mockconfig.New(t), nil, nil).StableCollectors()
+		var selected []collectors.K8sCollector
+		for _, name := range order {
+			for _, collector := range stable {
+				if collector.Metadata().Name == name {
+					selected = append(selected, collector)
+				}
+			}
+		}
+		runCfg := &collectors.CollectorRunConfig{
+			Config: &orchcfg.OrchestratorConfig{MaxPerMessage: 10},
+			K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
+				APIClient:                   apiClient,
+				OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient),
+			},
+		}
+		terminatedResources := NewTerminatedResourceBundle(&OrchestratorCheck{}, runCfg, &ManifestBuffer{})
+		terminatedResources.Enable()
+		cb := CollectorBundle{
+			collectors:               selected,
+			extraSyncTimeout:         defaultExtraSyncTimeout,
+			initializedCollectors:    map[string]struct{}{},
+			runCfg:                   runCfg,
+			startedInformers:         map[cache.Store]struct{}{},
+			stopCh:                   stopCh,
+			terminatedResourceBundle: terminatedResources,
+		}
+		cb.Initialize()
+		synctest.Wait()
+
+		require.NoError(t, client.CoreV1().Nodes().Delete(t.Context(), node.Name, v1.DeleteOptions{}))
+		// Waits until the informer delivered the event and every bubble goroutine is idle.
+		synctest.Wait()
+
+		deleted := map[string][]string{}
+		for collector, resources := range terminatedResources.terminatedResources {
+			for _, resource := range resources {
+				deleted[collector.Metadata().FullName()] = append(deleted[collector.Metadata().FullName()], resource.(*corev1.Node).Name)
+			}
+		}
+		require.Equal(t, map[string][]string{"v1/nodes": {"node"}}, deleted)
+	})
 }
