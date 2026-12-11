@@ -33,10 +33,14 @@
 #define QUIC_RATE_WINDOW_NS 1000000000ULL
 
 // DTLS record header (RFC 6347 Section 4.1): content type, version, epoch, sequence number, length. The handshake
-// message type follows it.
+// header follows it: type, length, message_seq, fragment_offset, fragment_length.
 #define DTLS_RECORD_HEADER 13
+#define DTLS_HANDSHAKE_HEADER 12
 #define DTLS_CONTENT_HANDSHAKE 22
 #define DTLS_CLIENT_HELLO 1
+// A ClientHello's fixed fields: version, random, empty session ID and cookie, one cipher suite, and one compression
+// method.
+#define DTLS_MIN_CLIENT_HELLO 42
 
 static __always_inline bool quic_new_flow_allowed(__u64 now) {
     __u64 limit = 0;
@@ -53,6 +57,7 @@ static __always_inline bool quic_new_flow_allowed(__u64 now) {
         rl->new_flows = 0;
     }
     if (rl->new_flows >= limit) {
+        __sync_fetch_and_add(&rl->rejected, 1);
         return false;
     }
     __sync_fetch_and_add(&rl->new_flows, 1);
@@ -82,11 +87,12 @@ static __always_inline bool is_quic_long_header(struct __sk_buff *skb, __u32 off
     return true;
 }
 
-// is_dtls_handshake matches an epoch 0 DTLS 1.0, 1.2, or 1.3 handshake record, where the hellos are sent, and reports
-// whether its message is a ClientHello.
-static __always_inline bool is_dtls_handshake(struct __sk_buff *skb, __u32 off, bool *client_hello) {
-    __u8 hdr[DTLS_RECORD_HEADER + 1] = {0};
-    if (bpf_skb_load_bytes(skb, off, hdr, sizeof(hdr)) < 0) {
+// is_dtls_handshake matches an epoch 0 DTLS 1.0, 1.2, or 1.3 handshake record, where the hellos are sent. It reports
+// whether the record starts a ClientHello that can start a flow: its first fragment, at least a minimal hello long, in
+// a record that fits the datagram. Any of these alone spends a new-flow token, so short look-alikes don't.
+static __always_inline bool is_dtls_handshake(struct __sk_buff *skb, __u32 off, __u32 payload_len, bool *client_hello) {
+    __u8 hdr[DTLS_RECORD_HEADER + DTLS_HANDSHAKE_HEADER] = {0};
+    if (bpf_skb_load_bytes(skb, off, hdr, DTLS_RECORD_HEADER + 1) < 0) {
         return false;
     }
     if (hdr[0] != DTLS_CONTENT_HANDSHAKE || hdr[1] != 0xfe || (hdr[2] != 0xff && hdr[2] != 0xfd && hdr[2] != 0xfc)) {
@@ -95,7 +101,18 @@ static __always_inline bool is_dtls_handshake(struct __sk_buff *skb, __u32 off, 
     if (hdr[3] != 0 || hdr[4] != 0) {
         return false;
     }
-    *client_hello = hdr[DTLS_RECORD_HEADER] == DTLS_CLIENT_HELLO;
+    *client_hello = false;
+    if (hdr[DTLS_RECORD_HEADER] != DTLS_CLIENT_HELLO || payload_len < DTLS_RECORD_HEADER + DTLS_HANDSHAKE_HEADER + DTLS_MIN_CLIENT_HELLO) {
+        return true;
+    }
+    if (bpf_skb_load_bytes(skb, off, hdr, sizeof(hdr)) < 0) {
+        return true;
+    }
+    __u32 record_len = (__u32)hdr[11] << 8 | hdr[12];
+    __u32 frag_off = (__u32)hdr[19] << 16 | (__u32)hdr[20] << 8 | hdr[21];
+    __u32 frag_len = (__u32)hdr[22] << 16 | (__u32)hdr[23] << 8 | hdr[24];
+    *client_hello = frag_off == 0 && frag_len >= DTLS_MIN_CLIENT_HELLO && DTLS_HANDSHAKE_HEADER + frag_len <= record_len &&
+                    DTLS_RECORD_HEADER + record_len <= payload_len;
     return true;
 }
 
@@ -121,7 +138,7 @@ static __always_inline void quic_copy_initials(struct __sk_buff *skb) {
     bool is_quic = quic_enabled && is_quic_long_header(skb, skb_info.data_off, &initial, &dcid_len);
     if (is_quic) {
         initial = initial && payload_len >= QUIC_MIN_CLIENT_INITIAL && dcid_len >= QUIC_MIN_CLIENT_DCID;
-    } else if (!dtls_enabled || !is_dtls_handshake(skb, skb_info.data_off, &initial)) {
+    } else if (!dtls_enabled || !is_dtls_handshake(skb, skb_info.data_off, payload_len, &initial)) {
         return;
     }
 

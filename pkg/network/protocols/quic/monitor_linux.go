@@ -58,6 +58,7 @@ var (
 	datagramsRead  = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "datagrams", []string{}, "Counter measuring the QUIC datagrams copied to userspace")
 	datagramsLost  = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "datagrams_lost", []string{}, "Counter measuring the QUIC datagrams lost in the perf buffer")
 	handshakesRead = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "handshakes", []string{}, "Counter measuring the QUIC handshakes whose TLS tags were read")
+	flowsRejected  = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "new_flows_rejected", []string{}, "Counter measuring the QUIC and DTLS flows not copied because of the new flows per second limit")
 	dtlsDropped    = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "dtls_fragments_dropped", []string{}, "Counter measuring the DTLS hello fragments dropped because the reassembly buffers were full")
 	dtlsHandshakes = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "dtls_handshakes", []string{}, "Counter measuring the DTLS handshakes whose TLS tags were read")
 	flowsEvicted   = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "flows_evicted", []string{}, "Counter measuring the QUIC handshakes forgotten to make room for newer ones")
@@ -188,8 +189,11 @@ type Monitor struct {
 	cleaner    *ddebpf.MapCleaner[netebpf.ConnTuple, netebpf.QUICFlowBudget]
 	tracker    *Tracker[netebpf.ConnTuple]
 	dtls       *DTLSTracker[netebpf.ConnTuple]
-	wg         sync.WaitGroup
-	started    bool
+	rateLimit  *maps.GenericMap[uint32, rateLimit]
+	// rejected is the kernel's count of rate-limited flows at the last purge
+	rejected uint32
+	wg       sync.WaitGroup
+	started  bool
 }
 
 // RemoveTailCall clears the QUIC program's tail-call slot, so a tracer without a Monitor doesn't copy datagrams nobody
@@ -230,6 +234,10 @@ func NewMonitor(m *manager.Manager, c *config.Config) (*Monitor, error) {
 	if err != nil {
 		return nil, err
 	}
+	rateLimitMap, err := maps.GetMap[uint32, rateLimit](m, probes.QUICRateLimitMap)
+	if err != nil {
+		return nil, err
+	}
 	reader, err := perf.NewReader(events, max(perCPUBufferBytes/os.Getpagesize(), 1)*os.Getpagesize())
 	if err != nil {
 		return nil, fmt.Errorf("opening QUIC perf reader: %w", err)
@@ -250,6 +258,7 @@ func NewMonitor(m *manager.Manager, c *config.Config) (*Monitor, error) {
 		cleaner:    cleaner,
 		tracker:    NewTracker[netebpf.ConnTuple](maxFlows, flowIdle),
 		dtls:       NewDTLSTracker[netebpf.ConnTuple](maxFlows, flowIdle),
+		rateLimit:  rateLimitMap,
 	}, nil
 }
 
@@ -424,6 +433,13 @@ func (m *Monitor) markEncrypted(key *netebpf.ConnTuple, ts int64, now time.Time)
 	m.written[*key] = e
 }
 
+// rateLimit is quic_rate_limit_t.
+type rateLimit struct {
+	WindowStart uint64
+	NewFlows    uint32
+	Rejected    uint32
+}
+
 // sharedEntries records when a flow last wrote the shared maps, and which entries it created. An entry it only added
 // to belongs to whoever created it, so it isn't deleted.
 type sharedEntries struct {
@@ -432,8 +448,15 @@ type sharedEntries struct {
 	tags      bool
 }
 
-// purge deletes the shared map entries the monitor created, once sharedEntryTTL has passed since they were last written.
+// purge deletes the shared map entries the monitor created, once sharedEntryTTL has passed since they were last
+// written, and reports the flows the kernel rate-limited since the last purge.
 func (m *Monitor) purge(now time.Time) {
+	var rl rateLimit
+	if m.rateLimit.Lookup(new(uint32), &rl) == nil {
+		// unsigned subtraction keeps the delta right when the kernel's count wraps
+		flowsRejected.Add(float64(rl.Rejected - m.rejected))
+		m.rejected = rl.Rejected
+	}
 	for k, e := range m.written {
 		if now.Sub(e.at) < sharedEntryTTL {
 			continue

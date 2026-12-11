@@ -240,14 +240,45 @@ func (s *TracerSuite) TestDTLSTLSTagsIgnoreServerFirst() {
 	// a tagged flow replayed after it means the monitor has read past the ignored one
 	requireTagged(t, tr, replayUDP(t, quic.DTLSCapture(t, c.Name)), dtlsAppData, c.Tags.GetDynamicTags())
 	requireUntagged(t, tr, ignored, dtlsAppData)
+	requireNoBudgetEntry(t, tr, ignored.port)
+}
 
+// TestDTLSTLSTagsIgnoreShortLookalike checks that datagrams shorter than a ClientHello, with a ClientHello's first
+// bytes, don't take a budget entry, so they can't spend the new-flow budget.
+func (s *TracerSuite) TestDTLSTLSTagsIgnoreShortLookalike() {
+	t := s.T()
+	tr := setupUDPTLSTagsTracer(t, false, true)
+	lookalike := []byte{0x16, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0x01}
+	ignored := replayUDP(t, []quic.CapturedDatagram{{FromClient: true, Payload: lookalike}, {FromClient: true, Payload: lookalike}})
+	c := quic.DTLSCaptures[0]
+	requireTagged(t, tr, replayUDP(t, quic.DTLSCapture(t, c.Name)), dtlsAppData, c.Tags.GetDynamicTags())
+	requireUntagged(t, tr, ignored, dtlsAppData)
+	requireNoBudgetEntry(t, tr, ignored.port)
+}
+
+// TestUDPTLSTagsBothOn checks that QUIC and DTLS flows are both tagged when both flags are on, so the program with
+// both branches loads and runs.
+func (s *TracerSuite) TestUDPTLSTagsBothOn() {
+	t := s.T()
+	tr := setupUDPTLSTagsTracer(t, true, true)
+	require.True(t, tr.config.EnableQUICTLSTags, "the tracer loaded without QUIC TLS tags")
+	require.True(t, tr.config.EnableDTLSTLSTags, "the tracer loaded without DTLS TLS tags")
+	quicFlow := replayUDP(t, quicHandshake(t))
+	c := quic.DTLSCaptures[len(quic.DTLSCaptures)-1]
+	dtlsFlow := replayUDP(t, quic.DTLSCapture(t, c.Name))
+	requireTagged(t, tr, quicFlow, quicOneRTT, quicTags())
+	requireTagged(t, tr, dtlsFlow, dtlsAppData, c.Tags.GetDynamicTags())
+}
+
+// requireNoBudgetEntry checks that no flow to or from port has a QUIC budget entry.
+func requireNoBudgetEntry(t *testing.T, tr *Tracer, port uint16) {
 	budget, err := tr.GetMap(probes.QUICFlowBudgetMap)
 	require.NoError(t, err)
 	var key netebpf.ConnTuple
 	var entry netebpf.QUICFlowBudget
 	it := budget.Iterate()
 	for it.Next(unsafe.Pointer(&key), unsafe.Pointer(&entry)) {
-		assert.False(t, key.Sport == ignored.port || key.Dport == ignored.port, "server-first flow took a budget entry: %+v", key)
+		assert.False(t, key.Sport == port || key.Dport == port, "flow took a budget entry: %+v", key)
 	}
 	require.NoError(t, it.Err())
 }
