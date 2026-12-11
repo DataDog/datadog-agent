@@ -5,10 +5,13 @@ upgrade:
     default. The larger TLS ClientHello can span several TCP segments, and
     some firewalls and intrusion prevention systems block it when a drop or
     reject rule applies to the first segment before the complete
-    ClientHello is received. To check whether your network is affected,
-    how to fix it, and how to disable post-quantum key exchange with
+    ClientHello is received. On affected networks, the Cluster Agent cannot
+    connect to Datadog. To check whether your network is affected, how to
+    fix it, and how to disable post-quantum key exchange with
     ``GODEBUG=tlsmlkem=0``, see
     `Post-quantum TLS key exchange <https://docs.datadoghq.com/agent/configuration/network/#post-quantum-tls-key-exchange>`__.
+    The FIPS image is not affected: it only allows the P-256, P-384 and
+    P-521 curves for TLS key exchange.
 security:
   - |
     The Cluster Agent uses hybrid post-quantum key exchange (X25519MLKEM768)
