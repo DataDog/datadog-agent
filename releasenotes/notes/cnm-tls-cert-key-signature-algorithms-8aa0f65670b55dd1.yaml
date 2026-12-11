@@ -1,0 +1,17 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+enhancements:
+  - |
+    Cloud Network Monitoring TLS certificate collection, enabled with
+    ``network_config.enable_cert_collection``, now reports the key and
+    signature algorithms of the server certificate and of its issuing CA,
+    including post-quantum ML-DSA, SLH-DSA, and composite ML-DSA algorithms.
+    New tags: ``tls_cert_key_algorithm``, ``tls_cert_key_size``,
+    ``tls_cert_curve``, ``tls_cert_signature_algorithm``, and the matching
+    ``tls_ca_*`` tags.
