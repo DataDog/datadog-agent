@@ -282,6 +282,8 @@ const (
 	// version(2) + random(32) + session_id length(1) + cipher_suites length(2) + compression_methods length(1)
 	tlsMinHelloLength   = 38
 	tlsMaxSessionLength = 32
+	// A plaintext record holds at most 2^14 bytes (RFC 8446 Section 5.1).
+	tlsMaxRecordLength = 1 << 14
 )
 
 // darwinHelloReader reads hello fields bounded by end, the end of the structure that contains them, and by the
@@ -302,15 +304,22 @@ func (r darwinHelloReader) read(offset, size, end int) ([]byte, darwinHelloStatu
 
 // parseDarwinTLSHandshake parses the ClientHello or ServerHello that starts the handshake record at the start of data.
 // The record can hold more handshake messages and continue past data: only the hello's own bytes are needed. It
-// reports whether data starts with a hello, and the tags known so far. A tag is published only once it is final, so a
-// later call with more bytes only adds tags.
+// reports whether data starts with a hello, and the tags known so far. A tag is published only once the bytes so far
+// settle it, so a later call with more bytes only adds tags, unless it finds the hello malformed: it then publishes
+// nothing, and tags merged from an earlier, shorter prefix stay.
 func parseDarwinTLSHandshake(data []byte) (tlstags.Tags, bool) {
 	// The record and hello headers and the hello fields up to the session_id length
 	const fixedLength = tlsRecordHeaderLength + tlsHelloHeaderLength + 2 + 32 + 1
 	if len(data) < fixedLength || data[0] != tlsHandshakeRecord {
 		return tlstags.Tags{}, false
 	}
+	// The whole record isn't required, so its version, length and hello version guard against data that only starts
+	// like a handshake record.
 	recordLength := int(binary.BigEndian.Uint16(data[3:5]))
+	if !isValidDarwinTLSVersion(binary.BigEndian.Uint16(data[1:3])) || recordLength > tlsMaxRecordLength ||
+		!isValidDarwinTLSVersion(binary.BigEndian.Uint16(data[9:11])) {
+		return tlstags.Tags{}, false
+	}
 	handshakeType := data[5]
 	handshakeLength := int(data[6])<<16 | int(data[7])<<8 | int(data[8])
 	if handshakeType != tlsClientHello && handshakeType != tlsServerHello {
@@ -450,8 +459,9 @@ func (r darwinHelloReader) parseClientHello(offset, helloEnd int) tlstags.Tags {
 
 // parseServerHello returns the version, cipher suite and key exchange group a ServerHello chose. The cipher suite and
 // the group are published once read. In TLS 1.3 the legacy version is TLS 1.2 and the chosen one is in
-// supported_versions, so the legacy version is published only once supported_versions is known to be absent. A
-// malformed hello publishes nothing.
+// supported_versions, so the legacy version is published only once supported_versions is known to be absent. A hello
+// found malformed in the bytes reassembled so far publishes nothing, but tags published from an earlier, shorter prefix
+// stay merged into the flow.
 func (r darwinHelloReader) parseServerHello(offset, helloEnd int) tlstags.Tags {
 	legacyVersion, status := r.skipFixedFields(&offset, helloEnd)
 	if status != darwinHelloParsed {
@@ -496,6 +506,11 @@ func (r darwinHelloReader) parseServerHello(offset, helloEnd int) tlstags.Tags {
 		tags.ChosenVersion = legacyVersion
 	}
 	return tags
+}
+
+// isValidDarwinTLSVersion reports whether version is an SSL or TLS version a record or hello can carry.
+func isValidDarwinTLSVersion(version uint16) bool {
+	return version == 0x0200 /* SSL 2.0 */ || offeredDarwinTLSVersion(version) != 0
 }
 
 func offeredDarwinTLSVersion(version uint16) uint8 {

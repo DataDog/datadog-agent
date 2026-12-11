@@ -1,8 +1,9 @@
 ---
 fixes:
   - |
-    On macOS, Cloud Network Monitoring now reports TLS version, cipher suite, and key exchange group tags for
-    handshakes whose first record is larger than 8 KB, such as a TLS 1.2 server flight with a long certificate chain
-    or a ClientHello with several post-quantum key shares. The hello is parsed as soon as its own bytes arrive.
+    On macOS, Cloud Network Monitoring now reports TLS version, cipher suite, and key exchange group tags when the
+    first handshake record is larger than 8 KB but the hello in it is small, such as a TLS 1.2 ServerHello coalesced
+    with a long certificate chain. The hello is parsed as soon as its own bytes arrive. A ClientHello larger than
+    8 KB reports its offered versions only when its supported_versions extension is within the first 8 KB.
     A ClientHello's legacy version is no longer reported as an offered version when its extensions can't be read,
-    and a malformed ServerHello reports no tags, matching Linux.
+    and a ServerHello found malformed reports no further tags, matching Linux.
