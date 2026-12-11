@@ -116,7 +116,7 @@ func (s *packageApmInjectMultilibSuite) TestMultilibLauncher() {
 		"DD_APM_INSTRUMENTATION_LIBRARIES=python",
 		envForceVersion("datadog-apm-inject", releasedMultilibInjectorTag),
 	)
-	defer install.Purge(s.Env().RemoteHost)
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 
 	host := s.Env().RemoteHost
 	content, err := s.host.ReadFile("/etc/ld.so.preload")

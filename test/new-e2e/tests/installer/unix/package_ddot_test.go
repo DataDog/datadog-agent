@@ -59,7 +59,7 @@ func (s *packageDDOTSuite) RunInstallScript(params ...string) {
 func (s *packageDDOTSuite) TestInstallDDOTInstallScript() {
 	// Install agent and DDOT together via environment variable
 	s.RunInstallScript("DD_REMOTE_UPDATES=true", "DD_OTELCOLLECTOR_ENABLED=true", envForceInstall("datadog-agent"))
-	defer install.Purge(s.Env().RemoteHost)
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 
 	// Verify agent is installed
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
@@ -86,7 +86,7 @@ func (s *packageDDOTSuite) TestInstallDDOTInstallScript() {
 func (s *packageDDOTSuite) TestInstallDDOTLegacyPackageInstaller() {
 	// Install datadog-agent (base infrastructure)
 	s.RunInstallScript("DD_REMOTE_UPDATES=true", envForceInstall("datadog-agent"))
-	defer install.Purge(s.Env().RemoteHost)
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 
 	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
@@ -127,7 +127,7 @@ func (s *packageDDOTSuite) TestInstallDDOTLegacyPackageInstaller() {
 func (s *packageDDOTSuite) TestInstallDDOTWithoutDatadogYAML() {
 	testAPIKey := packages.APIKey()
 	testSite := "datadoghq.com"
-	defer install.Purge(s.Env().RemoteHost)
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 
 	// Step 1: install the agent via the standard install script
 	// and creates /etc/datadog-agent/datadog.yaml.
@@ -196,7 +196,7 @@ func (s *packageDDOTSuite) TestInstallDDOTWithoutDatadogYAML() {
 
 func (s *packageDDOTSuite) TestInstallDDOTSubcommand() {
 	// Install the base agent without DDOT.
-	defer install.Purge(s.Env().RemoteHost)
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	s.RunInstallScript()
 	s.host.AssertPackageInstalledByInstaller("datadog-agent")
 	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {

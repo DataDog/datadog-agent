@@ -63,7 +63,7 @@ func (s *packageApmInjectSuite) SetupTest() {
 
 func (s *packageApmInjectSuite) TestInstall() {
 	s.host.PrepareDocker()
-	defer install.Purge(s.Env().RemoteHost)
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	s.RunInstallScript("DD_APM_INSTRUMENTATION_ENABLED=all", "DD_APM_INSTRUMENTATION_LIBRARIES=python")
 	s.host.WaitForUnitActive(s.T(), "datadog-agent.service", "datadog-agent-trace.service")
 
@@ -103,7 +103,7 @@ func (s *packageApmInjectSuite) TestInstall() {
 func (s *packageApmInjectSuite) TestUninstall() {
 	s.host.PrepareDocker()
 	s.RunInstallScript("DD_APM_INSTRUMENTATION_ENABLED=all", "DD_APM_INSTRUMENTATION_LIBRARIES=python")
-	install.Purge(s.Env().RemoteHost)
+	install.Purge(s.T(), s.Env().RemoteHost)
 
 	s.assertLDPreloadNotInstrumented()
 	s.assertDockerdNotInstrumented()
@@ -121,7 +121,7 @@ func (s *packageApmInjectSuite) TestDockerAdditionalFields() {
 	s.host.SetBrokenDockerConfigAdditionalFields()
 	defer s.host.RemoveBrokenDockerConfig()
 	_ = s.RunInstallScriptWithError("DD_APM_INSTRUMENTATION_ENABLED=all", "DD_APM_INSTRUMENTATION_LIBRARIES=python")
-	defer install.Purge(s.Env().RemoteHost)
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 
 	s.assertLDPreloadNotInstrumented()
 	s.assertDockerdNotInstrumented()
@@ -133,7 +133,7 @@ func (s *packageApmInjectSuite) TestDockerBrokenJSON() {
 	s.host.SetBrokenDockerConfig()
 	defer s.host.RemoveBrokenDockerConfig()
 	_ = s.RunInstallScriptWithError("DD_APM_INSTRUMENTATION_ENABLED=all", "DD_APM_INSTRUMENTATION_LIBRARIES=python")
-	defer install.Purge(s.Env().RemoteHost)
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 
 	s.assertLDPreloadNotInstrumented()
 	s.assertDockerdNotInstrumented()
@@ -142,7 +142,7 @@ func (s *packageApmInjectSuite) TestDockerBrokenJSON() {
 func (s *packageApmInjectSuite) TestInstrumentDocker() {
 	s.host.PrepareDocker()
 	s.RunInstallScript("DD_APM_INSTRUMENTATION_ENABLED=docker", "DD_APM_INSTRUMENTATION_LIBRARIES=python")
-	defer install.Purge(s.Env().RemoteHost)
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 
 	s.assertLDPreloadNotInstrumented()
 	s.assertDockerdInstrumented(injectOCIPath)
@@ -150,7 +150,7 @@ func (s *packageApmInjectSuite) TestInstrumentDocker() {
 
 func (s *packageApmInjectSuite) TestInstrumentHost() {
 	s.RunInstallScript("DD_APM_INSTRUMENTATION_ENABLED=host", "DD_APM_INSTRUMENTATION_LIBRARIES=python")
-	defer install.Purge(s.Env().RemoteHost)
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 
 	s.assertLDPreloadInstrumented(injectOCIPath)
 	s.assertDockerdNotInstrumented()
@@ -158,7 +158,7 @@ func (s *packageApmInjectSuite) TestInstrumentHost() {
 
 func (s *packageApmInjectSuite) TestInstrumentProfilingEnabled() {
 	s.RunInstallScript("DD_APM_INSTRUMENTATION_ENABLED=host", "DD_APM_INSTRUMENTATION_LIBRARIES=python", "DD_PROFILING_ENABLED=auto", "DD_DATA_STREAMS_ENABLED=true")
-	defer install.Purge(s.Env().RemoteHost)
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	s.assertStableConfig(map[string]interface{}{
 		"DD_PROFILING_ENABLED":    "auto",
 		"DD_DATA_STREAMS_ENABLED": true,
@@ -168,7 +168,7 @@ func (s *packageApmInjectSuite) TestInstrumentProfilingEnabled() {
 func (s *packageApmInjectSuite) TestInstrumentDefault() {
 	s.host.PrepareDocker()
 	s.RunInstallScript("DD_APM_INSTRUMENTATION_ENABLED=all", "DD_APM_INSTRUMENTATION_LIBRARIES=python")
-	defer install.Purge(s.Env().RemoteHost)
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 
 	s.assertLDPreloadInstrumented(injectOCIPath)
 	s.assertDockerdInstrumented(injectOCIPath)
@@ -177,7 +177,7 @@ func (s *packageApmInjectSuite) TestInstrumentDefault() {
 func (s *packageApmInjectSuite) TestSystemdReload() {
 	s.host.PrepareDocker()
 	s.RunInstallScript()
-	defer install.Purge(s.Env().RemoteHost)
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 
 	s.RunInstallScript("DD_APM_INSTRUMENTATION_ENABLED=all", "DD_APM_INSTRUMENTATION_LIBRARIES=python")
 	s.host.WaitForUnitActive(s.T(), "datadog-agent.service", "datadog-agent-trace.service")
@@ -209,7 +209,7 @@ func (s *packageApmInjectSuite) TestUpgrade_InjectorDeb_To_InjectorOCI() {
 	s.host.Run("sudo apt-get install -y datadog-apm-inject datadog-apm-library-python || sudo yum install -y datadog-apm-inject datadog-apm-library-python")
 	s.host.Run("sudo dd-container-install --no-agent-restart")
 	s.host.Run("sudo dd-host-install --no-agent-restart")
-	defer install.Purge(s.Env().RemoteHost)
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	defer s.purgeInjectorDebInstall()
 
 	s.assertLDPreloadInstrumented(injectDebPath)
@@ -246,7 +246,7 @@ func (s *packageApmInjectSuite) TestUpgrade_InjectorOCI_To_InjectorDeb() {
 		"DD_APM_INSTRUMENTATION_ENABLED=all",
 		"DD_APM_INSTRUMENTATION_LIBRARIES=python",
 	)
-	defer install.Purge(s.Env().RemoteHost)
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 
 	s.assertLDPreloadInstrumented(injectOCIPath)
 	s.assertSocketPath()
@@ -284,7 +284,7 @@ func (s *packageApmInjectSuite) TestVersionBump() {
 		"DD_APM_INSTRUMENTATION_LIBRARIES=python:"+prevApmLibraryPythonVersion,
 		envForceVersion("datadog-apm-inject", prevApmInjectVersion),
 	)
-	defer install.Purge(s.Env().RemoteHost)
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	s.host.WaitForUnitActive(s.T(), "datadog-agent.service", "datadog-agent-trace.service")
 
 	state := s.host.State()
@@ -336,7 +336,7 @@ func (s *packageApmInjectSuite) TestInstrument() {
 		"DD_APM_INSTRUMENTATION_ENABLED=host",
 		"DD_APM_INSTRUMENTATION_LIBRARIES=python",
 	)
-	defer install.Purge(s.Env().RemoteHost)
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	s.assertLDPreloadInstrumented(injectOCIPath)
 	s.assertSocketPath()
 	s.assertDockerdNotInstrumented()
@@ -361,7 +361,7 @@ func (s *packageApmInjectSuite) TestPackagePinning() {
 		"DD_APM_INSTRUMENTATION_ENABLED=all",
 		"DD_APM_INSTRUMENTATION_LIBRARIES=python:"+prevApmLibraryPythonVersion+",dotnet",
 	)
-	defer install.Purge(s.Env().RemoteHost)
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	defer s.purgeInjectorDebInstall()
 
 	s.assertLDPreloadInstrumented(injectOCIPath)
@@ -378,7 +378,7 @@ func (s *packageApmInjectSuite) TestUninstrument() {
 		"DD_APM_INSTRUMENTATION_ENABLED=all",
 		"DD_APM_INSTRUMENTATION_LIBRARIES=python",
 	)
-	defer install.Purge(s.Env().RemoteHost)
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 
 	s.assertLDPreloadInstrumented(injectOCIPath)
 	s.assertSocketPath()
@@ -427,7 +427,7 @@ func (s *packageApmInjectSuite) TestInstrumentScripts() {
 		"DD_APM_INSTRUMENTATION_ENABLED=host",
 		"DD_APM_INSTRUMENTATION_LIBRARIES=python",
 	)
-	defer install.Purge(s.Env().RemoteHost)
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 
 	// Old commands still work
 	s.Env().RemoteHost.MustExecute("dd-host-install --uninstall")
@@ -448,7 +448,7 @@ func (s *packageApmInjectSuite) TestInstrumentDockerInactive() {
 	s.Env().RemoteHost.MustExecute("sudo systemctl stop docker")
 
 	s.RunInstallScript("DD_APM_INSTRUMENTATION_ENABLED=all", "DD_APM_INSTRUMENTATION_LIBRARIES=python")
-	defer install.Purge(s.Env().RemoteHost)
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 
 	s.host.PrepareDocker() // Restart docker cleanly
 
@@ -458,7 +458,7 @@ func (s *packageApmInjectSuite) TestInstrumentDockerInactive() {
 }
 
 func (s *packageApmInjectSuite) TestDefaultPackageVersion() {
-	defer install.Purge(s.Env().RemoteHost)
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	s.RunInstallScript(
 		"DD_APM_INSTRUMENTATION_ENABLED=host",
 		"DD_APM_INSTRUMENTATION_LIBRARIES=python",
@@ -488,7 +488,7 @@ func (s *packageApmInjectSuite) TestAppArmor() {
 		"DD_APM_INSTRUMENTATION_ENABLED=host",
 		"DD_APM_INSTRUMENTATION_LIBRARIES=python",
 	)
-	defer install.Purge(s.Env().RemoteHost)
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 	s.assertAppArmorProfile()
 	baseAfter, err := s.host.ReadFile(appArmorBaseProfile)
 	require.NoError(s.T(), err)
@@ -502,7 +502,7 @@ func (s *packageApmInjectSuite) TestAppArmor() {
 	res := s.Env().RemoteHost.MustExecute("sudo DD_APM_INSTRUMENTATION_DEBUG=true /usr/sbin/dhclient 2>&1")
 	assert.Contains(s.T(), res, "not injecting")
 
-	install.Purge(s.Env().RemoteHost)
+	install.Purge(s.T(), s.Env().RemoteHost)
 	baseAfterPurge, err := s.host.ReadFile(appArmorBaseProfile)
 	require.NoError(s.T(), err)
 	assert.Equal(s.T(), baseBefore, baseAfterPurge)
@@ -684,7 +684,7 @@ func (s *packageApmInjectSuite) TestSystemdService() {
 	}
 
 	s.RunInstallScript("DD_APM_INSTRUMENTATION_ENABLED=host", "DD_APM_INSTRUMENTATION_LIBRARIES=python")
-	defer install.Purge(s.Env().RemoteHost)
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 
 	// After install: service is enabled (will start on next boot) and ld.so.preload is
 	// already written by direct instrumentation during install.
@@ -789,7 +789,7 @@ func (s *packageApmInjectSuite) TestSystemdServiceStopBrokenInjector() {
 	}
 
 	s.RunInstallScript("DD_APM_INSTRUMENTATION_ENABLED=host", "DD_APM_INSTRUMENTATION_LIBRARIES=python")
-	defer install.Purge(s.Env().RemoteHost)
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 
 	s.host.WaitForUnitActive(s.T(), "datadog-apm-inject.service")
 	s.assertLDPreloadInstrumented(injectOCIPath)
@@ -841,7 +841,7 @@ func (s *packageApmInjectSuite) TestInstrumentHost_NoSystemd() {
 	}
 
 	s.RunInstallScript("DD_APM_INSTRUMENTATION_ENABLED=host", "DD_APM_INSTRUMENTATION_LIBRARIES=python")
-	defer install.Purge(s.Env().RemoteHost)
+	defer install.Purge(s.T(), s.Env().RemoteHost)
 
 	s.Env().RemoteHost.MustExecute("sudo datadog-installer apm uninstrument host")
 	s.assertLDPreloadNotInstrumented()

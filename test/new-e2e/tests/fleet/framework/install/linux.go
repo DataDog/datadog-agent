@@ -45,7 +45,7 @@ func Script(t *testing.T, host *components.RemoteHost, scriptURL string, env map
 			return fmt.Errorf("reexecuting systemd: %w", err)
 		}
 	}
-	resetFailedUnits(host)
+	resetFailedUnits(t, host)
 	// The env prefix only applies to the first command of a list, so the download and the run share one bash.
 	command := fmt.Sprintf(`bash -c 'curl -fsSL --retry 5 -o /tmp/datadog-install-script.sh %s && bash /tmp/datadog-install-script.sh'`, scriptURL)
 	_, err := backoff.Retry(t.Context(), func() (struct{}, error) {
@@ -65,8 +65,8 @@ func Script(t *testing.T, host *components.RemoteHost, scriptURL string, env map
 }
 
 // Purge removes every Datadog package and the Agent configuration from a Linux host, best effort.
-func Purge(host *components.RemoteHost) {
-	resetFailedUnits(host)
+func Purge(t *testing.T, host *components.RemoteHost) {
+	resetFailedUnits(t, host)
 	// The datadog-installer symlink is not guaranteed to exist.
 	for _, installer := range []string{
 		"datadog-installer",
@@ -81,8 +81,12 @@ func Purge(host *components.RemoteHost) {
 	_, _ = host.Execute("sudo rm -rf /etc/datadog-agent")
 }
 
-func resetFailedUnits(host *components.RemoteHost) {
-	_, _ = host.Execute(`sudo systemctl list-units --type=service --all --no-legend --no-pager --output=json | jq -r '.[] | .unit | select(test("^datadog-.*\\.service$"))' | xargs -r -n1 sudo systemctl reset-failed`)
+// resetFailedUnits relies on reset-failed expanding the glob against the loaded units, which systemd 219
+// (CentOS7, AmazonLinux2) already does; its list-units has no JSON output to filter on.
+func resetFailedUnits(t *testing.T, host *components.RemoteHost) {
+	if output, err := host.Execute("sudo systemctl reset-failed 'datadog*'"); err != nil {
+		t.Logf("resetting failed datadog units: %v\n%s", err, output)
+	}
 }
 
 // Ansible installs the Agent with the datadog.dd collection's agent role, passing env to the role

@@ -472,8 +472,7 @@ remote_configuration.director_root: '%s'
 func (a *Agent) Uninstall() error {
 	switch a.host.RemoteHost.OSFamily {
 	case e2eos.LinuxFamily:
-		install.Purge(a.host.RemoteHost)
-		return nil
+		return a.uninstallLinux()
 	case e2eos.WindowsFamily:
 		return a.uninstallWindows()
 	default:
@@ -485,6 +484,22 @@ func (a *Agent) Uninstall() error {
 func (a *Agent) MustUninstall() {
 	err := a.Uninstall()
 	require.NoError(a.t(), err)
+}
+
+// uninstallLinux purges best effort, then fails if the Agent is still installed.
+func (a *Agent) uninstallLinux() error {
+	install.Purge(a.t(), a.host.RemoteHost)
+	var leftovers []string
+	if _, err := a.host.RemoteHost.Execute(`dpkg-query -W -f='${Status}' datadog-agent 2>/dev/null | grep -q 'ok installed' || rpm -q datadog-agent >/dev/null 2>&1`); err == nil {
+		leftovers = append(leftovers, "the datadog-agent native package")
+	}
+	if _, err := a.host.RemoteHost.Execute("test -e /opt/datadog-packages/datadog-agent"); err == nil {
+		leftovers = append(leftovers, "/opt/datadog-packages/datadog-agent")
+	}
+	if len(leftovers) > 0 {
+		return fmt.Errorf("the Agent is still installed after purge: %s", strings.Join(leftovers, ", "))
+	}
+	return nil
 }
 
 func (a *Agent) uninstallWindows() error {
