@@ -6,7 +6,9 @@ go_library(
     srcs = [
         "bools.go",
         "fields.go",
+        "globs.go",
         "idents.go",
+        "matches.go",
         "nnf.go",
         "pass.go",
         "project.go",
@@ -21,7 +23,9 @@ dd_agent_go_test(
     srcs = [
         "bools_test.go",
         "fields_test.go",
+        "globs_test.go",
         "idents_test.go",
+        "matches_test.go",
         "nnf_test.go",
         "pass_test.go",
         "project_test.go",

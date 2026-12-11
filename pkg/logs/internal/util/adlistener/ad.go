@@ -10,6 +10,7 @@ import (
 	autodiscovery "github.com/DataDog/datadog-agent/comp/core/autodiscovery/def"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/scheduler"
+	workloadfilter "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
 )
 
 // ADListener implements comp/core/autodiscovery/scheduler.Scheduler.
@@ -65,4 +66,9 @@ func (l *ADListener) Schedule(configs []integration.Config) {
 // Unschedule implements comp/core/autodiscovery/scheduler.Scheduler#Unschedule.
 func (l *ADListener) Unschedule(configs []integration.Config) {
 	l.unschedule(configs)
+}
+
+// ExclusionScopes implements scheduler.Scheduler#ExclusionScopes.
+func (l *ADListener) ExclusionScopes() []workloadfilter.Scope {
+	return []workloadfilter.Scope{workloadfilter.LogsFilter}
 }

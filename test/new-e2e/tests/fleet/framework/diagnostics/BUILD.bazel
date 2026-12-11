@@ -1,0 +1,32 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "diagnostics",
+    srcs = [
+        "diagnostics.go",
+        "linux.go",
+        "windows.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/diagnostics",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//test/e2e-framework/components/os",
+        "//test/e2e-framework/testing/components",
+        "//test/e2e-framework/testing/utils/common",
+        "//test/e2e-framework/testing/utils/e2e/client",
+        "//test/new-e2e/tests/windows/common",
+        "@com_github_cenkalti_backoff_v7//:backoff",
+    ],
+)
+
+dd_agent_go_test(
+    name = "diagnostics_test",
+    srcs = ["diagnostics_test.go"],
+    embed = [":diagnostics"],
+    deps = [
+        "//test/e2e-framework/testing/utils/e2e/client",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)

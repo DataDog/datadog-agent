@@ -76,7 +76,7 @@ class Selector:
         raise ValueError(f"selection mode {self.mode!r} needs its jobs resolved")
 
     def __str__(self) -> str:
-        return f"--{self.mode} {self.value}"
+        return f"--{self.mode} {self.value}" if self.value else f"--{self.mode}"
 
 
 @dataclass
@@ -89,6 +89,9 @@ class StartedJob:
     # played | failed | would_play (dry run)
     state: str
     error: str = ""
+    project_path: str = ""
+    # The selections that picked it (role "selected" only)
+    selected_by: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -209,7 +212,7 @@ class Trigger:
             if target.done:
                 continue
             instances = [j for j in manual_by_base.get(target.name, []) if target.matches(j.name)]
-            if any(self._play(j, "selected") for j in instances):
+            if any(self._play(j, "selected", [str(s) for s in target.selectors]) for j in instances):
                 target.state, target.reason = "failed", "it could not be started"
                 continue
             progress = bool(instances)
@@ -292,14 +295,22 @@ class Trigger:
         memo[name] = status
         return status, f"waiting for {', '.join(sorted(set(waiting_on)))}" if waiting_on else ""
 
-    def _play(self, job: ManualJob, role: str) -> bool:
+    def _play(self, job: ManualJob, role: str, selected_by: list[str] | None = None) -> bool:
         """Start one job; returns True when it failed. Never retried: a lost response must not start it twice."""
         if self.auth_error:
             # The next plays would fail the same way.
             return True
         self._played_ids.add(job.native_id)
         self._played_bases.add(base_job_name(job.name))
-        started = StartedJob(name=job.name, stage=job.stage, native_id=job.native_id, role=role, state="would_play")
+        started = StartedJob(
+            name=job.name,
+            stage=job.stage,
+            native_id=job.native_id,
+            role=role,
+            state="would_play",
+            project_path=job.project_path,
+            selected_by=list(selected_by or []),
+        )
         self.started.append(started)
         if self.dry_run:
             self._on_event("would_play", f"{job.name} ({role})")

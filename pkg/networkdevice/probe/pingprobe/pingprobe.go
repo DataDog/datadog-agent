@@ -7,6 +7,8 @@
 package pingprobe
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -35,9 +37,12 @@ func (o Options) Fingerprint() string {
 	return fmt.Sprintf("ping:count=%d interval=%s timeout=%s raw=%t", o.Count, o.Interval, o.Timeout, o.UseRawSocket)
 }
 
-// Run pings one address. A failure is a Reading, not an error.
-func Run(target string, opts Options) *Reading {
-	p, err := pinger.New(pinger.Config{
+// newPinger builds the platform pinger; tests replace it.
+var newPinger = pinger.New
+
+// Run pings one address, stopping when ctx is done. A failure is a Reading, not an error.
+func Run(ctx context.Context, target string, opts Options) *Reading {
+	p, err := newPinger(pinger.Config{
 		UseRawSocket: opts.UseRawSocket,
 		Count:        opts.Count,
 		Interval:     opts.Interval,
@@ -50,10 +55,10 @@ func Run(target string, opts Options) *Reading {
 		}
 	}
 
-	res, err := p.Ping(target)
+	res, err := p.Ping(ctx, target)
 	if err != nil {
 		return &Reading{
-			FailureReason: failure.Unreachable,
+			FailureReason: failureReason(err),
 			Error:         fmt.Sprintf("Failed to reach host '%s': %s", target, err.Error()),
 		}
 	}
@@ -65,6 +70,18 @@ func Run(target string, opts Options) *Reading {
 	}
 
 	return &Reading{Success: true, RTT: res.AvgRtt, FailureReason: failure.None}
+}
+
+// failureReason classifies a ping that returned an error rather than a reading.
+func failureReason(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return failure.Timeout
+	case errors.Is(err, context.Canceled):
+		return failure.Unknown
+	default:
+		return failure.Unreachable
+	}
 }
 
 // DefaultRawSocket is the socket type goos pings with: Windows only has raw ICMP

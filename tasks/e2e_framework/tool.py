@@ -1,5 +1,4 @@
 import contextlib
-import functools
 import getpass
 import json
 import os
@@ -253,7 +252,7 @@ def pulumi_env(
 def run_pulumi(
     *args: str,
     stack: str | None = None,
-    project_dir: bool | str = True,
+    project_dir: bool = True,
     config_path: str | None = None,
     ci: bool = False,
     env: dict[str, str] | None = None,
@@ -268,23 +267,16 @@ def run_pulumi(
     Every Pulumi invocation in the e2e tasks goes through here, so the project directory,
     the passphrase and the rest of the environment are resolved in a single place.
 
-    `project_dir` drives the -C flag: True picks the e2e-framework Pulumi project, False
-    omits it (for commands that aren't project scoped, such as `login` or `version`), and
-    a path uses that directory.
+    `project_dir` drives the target: True picks the e2e-framework Pulumi project, False
+    omits it (for commands that aren't project scoped, such as `login` or `version`).
     """
-    install_pulumi()
-    cmd_args = []
-    if project_dir is True:
-        cmd_args += get_pulumi_dir_flag()
-    elif project_dir is not False:
-        cmd_args += ["-C", str(project_dir)]
-    cmd_args += args
+    cmd_args = list(args)
     if stack is not None:
         cmd_args += ["-s", stack]
 
     return bazel(
         "run",
-        "@pulumi",
+        {True: "//test/e2e-framework/run:e2elocal", False: "@pulumi"}[project_dir],
         "--",
         *cmd_args,
         env=pulumi_env(config_path=config_path, ci=ci, overrides=env),
@@ -298,7 +290,7 @@ def run_pulumi(
 def pulumi_json(
     *args: str,
     stack: str | None = None,
-    project_dir: bool | str = True,
+    project_dir: bool = True,
     config_path: str | None = None,
     ci: bool = False,
     warn: bool = False,
@@ -329,7 +321,7 @@ def pulumi_json(
 def pulumi_stack_names(
     *,
     project: str | None = None,
-    project_dir: bool | str = True,
+    project_dir: bool = True,
     config_path: str | None = None,
 ) -> list[str]:
     """
@@ -464,36 +456,6 @@ def copy_to_clipboard_if_supported(text: str, prompt: str | None = None) -> bool
         input(prompt)
     pyperclip.copy(text)
     return True
-
-
-# ensure we run pulumi from a directory with a Pulumi.yaml file
-# defaults to the project root directory
-def get_pulumi_dir_flag() -> list[str]:
-    root_path = get_pulumi_run_folder()
-    current_path = os.getcwd()
-    if not os.path.isfile(os.path.join(current_path, "Pulumi.yaml")):
-        return ["-C", root_path]
-    return []
-
-
-def _get_root_path() -> str:
-    folder = pathlib.Path(__file__).parent.parent.resolve()
-    return str(folder.parent)
-
-
-def get_pulumi_run_folder() -> str:
-    return os.path.join(_get_root_path(), "test", "e2e-framework", "run")
-
-
-@functools.cache
-def install_pulumi() -> None:
-    """Install the Pulumi CLI and plugins where Pulumi looks for them, once per process."""
-    bazel(
-        "run",
-        "@pulumi//:install",
-        "--",
-        f"--destdir={os.environ.get('PULUMI_HOME') or os.path.expanduser('~/.pulumi')}",
-    )
 
 
 class RemoteHost:

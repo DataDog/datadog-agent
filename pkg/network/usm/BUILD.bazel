@@ -129,6 +129,21 @@ go_library(
     }),
 )
 
+filegroup(
+    name = "testdata",
+    srcs = [
+        "testdata/bio_leak_test/Makefile",
+        "testdata/bio_leak_test/bio_leak.c",
+        "testdata/bio_leak_test/docker-compose.yml",
+        "testdata/musl/docker-compose.yml",
+        "testdata/ssl_threadpool_test/Makefile",
+        "testdata/ssl_threadpool_test/docker-compose.yml",
+        "testdata/ssl_threadpool_test/ssl_threadpool.c",
+        "//pkg/network/usm/testdata/site-packages/ddtrace:testdata",
+    ],
+    visibility = ["//bazel/kmt:__subpackages__"],
+)
+
 dd_agent_go_test(
     name = "usm_test",
     srcs = [
@@ -149,6 +164,12 @@ dd_agent_go_test(
         "usm_grpc_monitor_test.go",
         "usm_http2_monitor_test.go",
         "usm_http_monitor_test.go",
+    ],
+    data = [
+        ":testdata",
+        "//pkg/network/protocols/kafka:testdata",
+        "//pkg/network/protocols/postgres:testdata",
+        "//pkg/network/protocols/redis:testdata",
     ],
     embed = [":usm"],
     gotags_sets = [

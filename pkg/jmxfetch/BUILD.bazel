@@ -52,6 +52,7 @@ dd_agent_go_test(
     gotags_sets = [["jmx"]],
     deps = [
         "//comp/core/autodiscovery/integration",
+        "//comp/core/ipc/mock",
         "//pkg/config/mock",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",

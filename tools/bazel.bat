@@ -1,4 +1,7 @@
 @echo off
+setlocal DisableDelayedExpansion
+:: Resolve checkout path before EnableDelayedExpansion so literal '!' in paths is preserved.
+for %%i in ("%~dp0..\bazel\configs\remote_grpc_service_config.json") do set "_grpc_cfg=%%~fi"
 setlocal EnableDelayedExpansion
 >nul chcp 65001
 
@@ -58,6 +61,11 @@ if defined CI (
 ) else (
   set "startup_options=!startup_options! --max_idle_secs=28800"
 )
+
+:: Bazel 9.3.3 does not expand %workspace% on --remote_grpc_service_config and
+:: resolves relative paths against CWD, so inject an absolute path here.
+if defined extra_args (set extra_args=!extra_args! "--remote_grpc_service_config=!_grpc_cfg!") else set extra_args="--remote_grpc_service_config=!_grpc_cfg!"
+set "_grpc_cfg="
 
 :: Local developer remote cache selection (CI selects its own endpoint above).
 if not defined CI call :remote_cache_select
@@ -196,8 +204,9 @@ exit /b %errorlevel%
 :: until %TEMP% is cleared; a negative result is cached for 60s so a VPN
 :: reconnect is picked up quickly without re-probing on every build.
 :remote_cache_reachable
+set "_buildbarn_host=buildbarn-frontend-datadog-agent-cdc.us1.ddbuild.io"
 set "_dir=%TEMP%\datadog-agent"
-set "_probe=%_dir%\remote-cache-probe"
+set "_probe=%_dir%\remote-cache-probe-%_buildbarn_host%"
 if exist "%_probe%" (
   set "_r="
   set /p _r=<"%_probe%"
@@ -209,7 +218,7 @@ if exist "%_probe%" (
   )
 )
 if not exist "%_dir%" mkdir "%_dir%" >nul 2>&1
-curl.exe --silent --output NUL --connect-timeout 2 --max-time 4 "https://buildbarn-frontend-datadog-agent.us1.ddbuild.io/" >nul 2>&1
+curl.exe --silent --output NUL --connect-timeout 2 --max-time 4 "https://%_buildbarn_host%/" >nul 2>&1
 if !errorlevel! neq 0 (
   >"%_probe%" echo no
   exit /b 1

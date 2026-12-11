@@ -30,7 +30,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
 	"github.com/DataDog/datadog-agent/test/fakeintake/client"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/agent"
-	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/backend"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
 	fleethost "github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/host"
 )
 
@@ -38,9 +38,9 @@ import (
 // stopping and rolling back a config experiment, and the on-disk/launchd state that results.
 //
 // Unlike configSuite (Linux/Windows), every state change here goes through Remote Config via
-// fakeintake -- never the installer daemon's local CLI (backend.Backend's runDaemonCommand). That
+// fakeintake -- never the installer daemon's local CLI (daemon.Client). That
 // CLI path skips the verifyState reconciliation that only Remote Config exercises. Consequently
-// this suite does not embed suite.FleetSuite or use its Backend: FleetSuite's dispatch methods are
+// this suite does not embed suite.FleetSuite or use its Daemon: FleetSuite's dispatch methods are
 // CLI-only by design, and this suite never calls them.
 //
 // The suite installs the Agent itself (see SetupSuite) rather than relying on the provisioner's
@@ -198,7 +198,7 @@ func (s *configMacOSSuite) clearPendingUpdaterTasks() {
 //
 // The shapes below mirror pkg/fleet/daemon/remote_config.go's installerConfig/remoteAPIRequest/
 // expectedState/experimentTaskParams exactly (those types are unexported, so they can't be
-// imported). backend.FileOperation is reused as-is: its JSON tags (file_op/file_path/patch/
+// imported). daemon.FileOperation is reused as-is: its JSON tags (file_op/file_path/patch/
 // transform/arguments) already match installerConfigFileOperation's wire format byte for byte.
 
 var macOSTaskCounter atomic.Int64
@@ -218,8 +218,8 @@ func nextID(prefix string) string {
 }
 
 type installerConfigData struct {
-	ID             string                  `json:"id"`
-	FileOperations []backend.FileOperation `json:"file_operations"`
+	ID             string                 `json:"id"`
+	FileOperations []daemon.FileOperation `json:"file_operations"`
 }
 
 type expectedState struct {
@@ -251,15 +251,15 @@ type updaterTaskData struct {
 
 // tryReadStatus reads the installer daemon's local API /status, for use inside polling loops
 // where a transient failure should be retried, not fail the test outright.
-func (s *configMacOSSuite) tryReadStatus() (backend.RemoteConfigState, error) {
+func (s *configMacOSSuite) tryReadStatus() (daemon.RemoteConfigState, error) {
 	out, err := s.Env().RemoteHost.Execute(
 		`sudo curl -sS -H 'Content-Type: application/json' --unix-socket /opt/datadog-agent/run/installer.sock http://installer/status`)
 	if err != nil {
-		return backend.RemoteConfigState{}, err
+		return daemon.RemoteConfigState{}, err
 	}
-	var status backend.RemoteConfigState
+	var status daemon.RemoteConfigState
 	if err := json.Unmarshal([]byte(out), &status); err != nil {
-		return backend.RemoteConfigState{}, fmt.Errorf("unmarshal /status output %q: %w", out, err)
+		return daemon.RemoteConfigState{}, fmt.Errorf("unmarshal /status output %q: %w", out, err)
 	}
 	return status, nil
 }
@@ -279,8 +279,8 @@ func (s *configMacOSSuite) waitForDaemon() {
 // It retries until the daemon answers: a start, stop or promote swaps the installer daemon between
 // its stable and experiment jobs shortly after reporting the outcome, and for the ExitTimeOut of
 // the job it leaves no daemon is listening on the socket.
-func (s *configMacOSSuite) readStatus() backend.RemoteConfigState {
-	var status backend.RemoteConfigState
+func (s *configMacOSSuite) readStatus() daemon.RemoteConfigState {
+	var status daemon.RemoteConfigState
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
 		var err error
 		status, err = s.tryReadStatus()
@@ -289,7 +289,7 @@ func (s *configMacOSSuite) readStatus() backend.RemoteConfigState {
 	return status
 }
 
-func (s *configMacOSSuite) packageState(status backend.RemoteConfigState) backend.RemoteConfigStatePackage {
+func (s *configMacOSSuite) packageState(status daemon.RemoteConfigState) daemon.RemoteConfigStatePackage {
 	require.Len(s.T(), status.Packages, 1, "expected exactly one package in remote config state")
 	return status.Packages[0]
 }
@@ -312,11 +312,11 @@ func (s *configMacOSSuite) currentExpectedState() expectedState {
 // Like Fleet's backend, it appends a merge patch setting config_id to the deployment ID in
 // datadog.yaml, which the installer daemon then reports as the running configuration
 // (CreateConfig in dd-source's installer_config_client.go).
-func (s *configMacOSSuite) pushInstallerConfig(deploymentID string, fileOps []backend.FileOperation) {
+func (s *configMacOSSuite) pushInstallerConfig(deploymentID string, fileOps []daemon.FileOperation) {
 	configID, err := json.Marshal(map[string]string{"config_id": deploymentID})
 	require.NoError(s.T(), err)
-	fileOps = append(append([]backend.FileOperation{}, fileOps...), backend.FileOperation{
-		FileOperationType: backend.FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: configID,
+	fileOps = append(append([]daemon.FileOperation{}, fileOps...), daemon.FileOperation{
+		FileOperationType: daemon.FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: configID,
 	})
 	data, err := json.Marshal(installerConfigData{ID: deploymentID, FileOperations: fileOps})
 	require.NoError(s.T(), err)
@@ -344,19 +344,19 @@ func (s *configMacOSSuite) pushTask(method string, expected expectedState, param
 // It re-pushes under a fresh id for the same reason pushTaskUntil does: a task that arrives before
 // its INSTALLER_CONFIG fails with "not found in available configs", which is the push race and not
 // an outcome of the task itself.
-func (s *configMacOSSuite) pushTaskUntilExecuted(method string, params *experimentTaskParams, description string) backend.RemoteConfigStateTask {
+func (s *configMacOSSuite) pushTaskUntilExecuted(method string, params *experimentTaskParams, description string) daemon.RemoteConfigStateTask {
 	const (
 		attempts = 3
 		perTry   = 25 * time.Second
 	)
 	for attempt := 1; attempt <= attempts; attempt++ {
 		taskID := s.pushTask(method, s.currentExpectedState(), params)
-		var task *backend.RemoteConfigStateTask
-		s.waitForPackageState(func(pkg backend.RemoteConfigStatePackage) bool {
+		var task *daemon.RemoteConfigStateTask
+		s.waitForPackageState(func(pkg daemon.RemoteConfigStatePackage) bool {
 			if pkg.Task == nil || pkg.Task.ID != taskID {
 				return false
 			}
-			if pkg.Task.State != backend.TaskStateDone && pkg.Task.State != backend.TaskStateError {
+			if pkg.Task.State != daemon.TaskStateDone && pkg.Task.State != daemon.TaskStateError {
 				return false
 			}
 			task = pkg.Task
@@ -373,13 +373,13 @@ func (s *configMacOSSuite) pushTaskUntilExecuted(method string, params *experime
 		}
 	}
 	require.FailNow(s.T(), description+": the daemon never finished executing the task")
-	return backend.RemoteConfigStateTask{}
+	return daemon.RemoteConfigStateTask{}
 }
 
 // pushTaskExpectingFailure is pushTaskUntilExecuted for a task the daemon is expected to fail.
-func (s *configMacOSSuite) pushTaskExpectingFailure(method string, params *experimentTaskParams, description string) backend.RemoteConfigStateTask {
+func (s *configMacOSSuite) pushTaskExpectingFailure(method string, params *experimentTaskParams, description string) daemon.RemoteConfigStateTask {
 	task := s.pushTaskUntilExecuted(method, params, description)
-	require.Equal(s.T(), backend.TaskStateError, task.State, "%s: the task succeeded, but it was expected to fail", description)
+	require.Equal(s.T(), daemon.TaskStateError, task.State, "%s: the task succeeded, but it was expected to fail", description)
 	return task
 }
 
@@ -397,7 +397,7 @@ func (s *configMacOSSuite) pushTaskExpectingFailure(method string, params *exper
 // The expected_state is rebuilt per attempt, since a refused task leaves the state untouched but a
 // partially applied one does not.
 func (s *configMacOSSuite) pushTaskUntil(method string, params *experimentTaskParams,
-	applied func(backend.RemoteConfigStatePackage) bool, description string) {
+	applied func(daemon.RemoteConfigStatePackage) bool, description string) {
 	const (
 		attempts = 3
 		perTry   = 25 * time.Second
@@ -437,7 +437,7 @@ func pollUntil(timeout, interval time.Duration, done func() bool) bool {
 // waitForPackageState polls the daemon's /status until applied accepts the package state, and
 // reports whether it did. It is deliberately non-fatal: pushTaskUntil treats a timeout as a reason
 // to push again, not as a test failure.
-func (s *configMacOSSuite) waitForPackageState(applied func(backend.RemoteConfigStatePackage) bool, timeout time.Duration) bool {
+func (s *configMacOSSuite) waitForPackageState(applied func(daemon.RemoteConfigStatePackage) bool, timeout time.Duration) bool {
 	return pollUntil(timeout, 2*time.Second, func() bool {
 		// /status is read straight through rather than via packageState, whose require.Len would turn
 		// a transient read into a failure in the middle of a poll loop.
@@ -449,7 +449,7 @@ func (s *configMacOSSuite) waitForPackageState(applied func(backend.RemoteConfig
 // startConfigExperimentRC pushes the INSTALLER_CONFIG carrying fileOps under deploymentID, then a
 // start_experiment_config task referencing it, and waits for the daemon to report the experiment
 // live.
-func (s *configMacOSSuite) startConfigExperimentRC(deploymentID string, fileOps []backend.FileOperation, secrets map[string]string) {
+func (s *configMacOSSuite) startConfigExperimentRC(deploymentID string, fileOps []daemon.FileOperation, secrets map[string]string) {
 	var encryptedSecrets []encryptedSecret
 	if len(secrets) > 0 {
 		// The key pair is the daemon process's own (pkg/fleet/daemon/daemon.go). An experiment
@@ -472,13 +472,13 @@ func (s *configMacOSSuite) startConfigExperimentRC(deploymentID string, fileOps 
 	s.pushInstallerConfig(deploymentID, fileOps)
 	s.pushTaskUntil("start_experiment_config",
 		&experimentTaskParams{Version: deploymentID, EncryptedSecrets: encryptedSecrets},
-		func(pkg backend.RemoteConfigStatePackage) bool { return pkg.ExperimentConfigVersion == deploymentID },
+		func(pkg daemon.RemoteConfigStatePackage) bool { return pkg.ExperimentConfigVersion == deploymentID },
 		"start_experiment_config "+deploymentID)
 }
 
 func (s *configMacOSSuite) promoteConfigExperimentRC() {
 	before := s.currentExpectedState()
-	s.pushTaskUntil("promote_experiment_config", nil, func(pkg backend.RemoteConfigStatePackage) bool {
+	s.pushTaskUntil("promote_experiment_config", nil, func(pkg daemon.RemoteConfigStatePackage) bool {
 		// The promoted experiment becomes the stable configuration, and nothing is left deployed.
 		return pkg.StableConfigVersion == before.ExperimentConfig && pkg.ExperimentConfigVersion == ""
 	}, "promote_experiment_config "+before.ExperimentConfig)
@@ -486,7 +486,7 @@ func (s *configMacOSSuite) promoteConfigExperimentRC() {
 
 func (s *configMacOSSuite) stopConfigExperimentRC() {
 	before := s.currentExpectedState()
-	s.pushTaskUntil("stop_experiment_config", nil, func(pkg backend.RemoteConfigStatePackage) bool {
+	s.pushTaskUntil("stop_experiment_config", nil, func(pkg daemon.RemoteConfigStatePackage) bool {
 		// A stop rolls the experiment back, so the stable configuration is the one it already was.
 		return pkg.StableConfigVersion == before.StableConfig && pkg.ExperimentConfigVersion == ""
 	}, "stop_experiment_config "+before.ExperimentConfig)
@@ -915,9 +915,9 @@ const detachedProcessPattern = "package-command datadog-agent (superviseUnits|wa
 
 // logLevelPatch is the experiment most tests deploy when what it changes does not matter: a
 // merge patch setting datadog.yaml's log_level.
-func logLevelPatch(level string) []backend.FileOperation {
-	return []backend.FileOperation{
-		{FileOperationType: backend.FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: []byte(`{"log_level": "` + level + `"}`)},
+func logLevelPatch(level string) []daemon.FileOperation {
+	return []daemon.FileOperation{
+		{FileOperationType: daemon.FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: []byte(`{"log_level": "` + level + `"}`)},
 	}
 }
 
@@ -928,8 +928,8 @@ func logLevelPatch(level string) []backend.FileOperation {
 // EventMonitorModule (what runtime_security_config.enabled maps to) has no darwin factory -- only
 // eventmonitor_linux.go and eventmonitor_windows.go exist -- so enabling it makes system-probe exit
 // immediately with "no module could be loaded".
-func sysprobePatch() backend.FileOperation {
-	return backend.FileOperation{FileOperationType: backend.FileOperationMergePatch, FilePath: "/system-probe.yaml",
+func sysprobePatch() daemon.FileOperation {
+	return daemon.FileOperation{FileOperationType: daemon.FileOperationMergePatch, FilePath: "/system-probe.yaml",
 		Patch: []byte(`{"network_config": {"enabled": true}}`)}
 }
 
@@ -1059,7 +1059,7 @@ func (s *configMacOSSuite) TestConfigPromoteLifecycleMacOS() {
 	require.False(s.T(), s.etcExpResting(), "etc-exp should be a real directory during the experiment")
 	s.requireInstallerDaemon(installerDaemonExperimentLabel, installerDaemonLabel)
 	// installer-exp runs on etc-exp, whose config_id is the deployment.
-	require.True(s.T(), s.waitForPackageState(func(pkg backend.RemoteConfigStatePackage) bool {
+	require.True(s.T(), s.waitForPackageState(func(pkg daemon.RemoteConfigStatePackage) bool {
 		return pkg.RunningConfigVersion == deploymentID
 	}, 60*time.Second), "the experiment daemon should report the experiment as the running configuration")
 	s.requireSingleSupervisor()
@@ -1079,7 +1079,7 @@ func (s *configMacOSSuite) TestConfigPromoteLifecycleMacOS() {
 	require.NotEqual(s.T(), stableDaemonPID, s.jobPID(installerDaemonLabel), "the stable daemon should have been restarted")
 	require.False(s.T(), s.pathExists(experimentPlistPath(installerDaemonLabel)), "the experiment daemon's definition should be removed")
 	// The stable daemon now runs on the promoted configuration.
-	require.True(s.T(), s.waitForPackageState(func(pkg backend.RemoteConfigStatePackage) bool {
+	require.True(s.T(), s.waitForPackageState(func(pkg daemon.RemoteConfigStatePackage) bool {
 		return pkg.RunningConfigVersion == deploymentID
 	}, 60*time.Second), "the stable daemon should report the promoted configuration as running")
 	require.Equal(s.T(), deploymentID, s.packageState(s.readStatus()).StableConfigVersion,
@@ -1129,7 +1129,7 @@ func (s *configMacOSSuite) TestConfigStopRollbackMacOS() {
 	require.True(s.T(), s.etcExpResting(), "etc-exp should be a symlink again after the stop")
 	require.Equal(s.T(), initialStableConfigVersion, s.packageState(s.readStatus()).StableConfigVersion,
 		"stable_config_version must be back to its prior value after the stop")
-	require.True(s.T(), s.waitForPackageState(func(pkg backend.RemoteConfigStatePackage) bool {
+	require.True(s.T(), s.waitForPackageState(func(pkg daemon.RemoteConfigStatePackage) bool {
 		return pkg.RunningConfigVersion != deploymentID
 	}, 60*time.Second), "the stable daemon should report the stable configuration as running after the stop")
 	require.Equal(s.T(), stableFingerprint, s.stableConfigFingerprint(), "stop must leave the stable configuration untouched")
@@ -1152,18 +1152,18 @@ func (s *configMacOSSuite) TestConfigContentAppliedMacOS() {
 	s.requireResting()
 
 	// The jq transform below rewrites tags the stable configuration holds, so they are promoted first.
-	s.startConfigExperimentRC(nextID("cfg-content-seed"), []backend.FileOperation{
-		{FileOperationType: backend.FileOperationMergePatch, FilePath: "/datadog.yaml",
+	s.startConfigExperimentRC(nextID("cfg-content-seed"), []daemon.FileOperation{
+		{FileOperationType: daemon.FileOperationMergePatch, FilePath: "/datadog.yaml",
 			Patch: []byte(`{"tags": ["env:staging", "team:fleet", "service:installer"]}`)},
 	}, nil)
 	s.promoteConfigExperimentRC()
 
-	s.startConfigExperimentRC(nextID("cfg-content"), []backend.FileOperation{
-		{FileOperationType: backend.FileOperationJQ, FilePath: "/datadog.yaml",
+	s.startConfigExperimentRC(nextID("cfg-content"), []daemon.FileOperation{
+		{FileOperationType: daemon.FileOperationJQ, FilePath: "/datadog.yaml",
 			Transform: `.tags|=map(if(.==$old)then($new)else(.)end)`,
 			Arguments: []byte(`{"old":"env:staging","new":"env:prod"}`)},
-		{FileOperationType: backend.FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: []byte(`{"log_level": "SEC[log_level]"}`)},
-		{FileOperationType: backend.FileOperationMergePatch, FilePath: "/conf.d/nginx.yaml",
+		{FileOperationType: daemon.FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: []byte(`{"log_level": "SEC[log_level]"}`)},
+		{FileOperationType: daemon.FileOperationMergePatch, FilePath: "/conf.d/nginx.yaml",
 			Patch: []byte(`{"init_config": {}, "instances": [{"nginx_status_url": "http://localhost:8080/nginx_status"}]}`)},
 		sysprobePatch(),
 	}, map[string]string{"log_level": "warn"})
@@ -1254,8 +1254,8 @@ func (s *configMacOSSuite) TestConfigOwnershipMacOS() {
 
 	// The experiment also writes a check configuration in a folder the stable configuration does not
 	// have, which the installer creates.
-	ownershipOps := append(logLevelPatch("debug"), backend.FileOperation{
-		FileOperationType: backend.FileOperationMergePatch, FilePath: "/conf.d/e2e_ownership.d/conf.yaml", Patch: []byte(`{"instances":[{}]}`),
+	ownershipOps := append(logLevelPatch("debug"), daemon.FileOperation{
+		FileOperationType: daemon.FileOperationMergePatch, FilePath: "/conf.d/e2e_ownership.d/conf.yaml", Patch: []byte(`{"instances":[{}]}`),
 	})
 	s.startConfigExperimentRC(nextID("cfg-ownership"), ownershipOps, nil)
 	// The start is reported before the installer daemon is handed over to its experiment job, and
@@ -1427,7 +1427,7 @@ func (s *configMacOSSuite) TestExperimentJobCrashRevertsMacOS() {
 	s.runIsolated("sysprobe", func() {
 		s.requireResting()
 		deploymentID := nextID("cfg-sysprobe-crash")
-		s.startConfigExperimentRC(deploymentID, []backend.FileOperation{sysprobePatch()}, nil)
+		s.startConfigExperimentRC(deploymentID, []daemon.FileOperation{sysprobePatch()}, nil)
 		s.requireInstallerDaemon(installerDaemonExperimentLabel, installerDaemonLabel)
 		s.requireSingleSupervisor()
 		var pid string
@@ -1513,8 +1513,8 @@ func (s *configMacOSSuite) TestRejectedTasksLeaveNoTraceMacOS() {
 	require.NotEmpty(s.T(), stableAgentPID, "the stable Agent should be running before the test starts")
 
 	deploymentID := nextID("cfg-rejected")
-	s.pushInstallerConfig(deploymentID, []backend.FileOperation{
-		{FileOperationType: backend.FileOperationMergePatch, FilePath: "/not-allowed.yaml", Patch: []byte(`{"log_level": "debug"}`)},
+	s.pushInstallerConfig(deploymentID, []daemon.FileOperation{
+		{FileOperationType: daemon.FileOperationMergePatch, FilePath: "/not-allowed.yaml", Patch: []byte(`{"log_level": "debug"}`)},
 	})
 	task := s.pushTaskExpectingFailure("start_experiment_config", &experimentTaskParams{Version: deploymentID},
 		"start_experiment_config "+deploymentID)
@@ -1566,8 +1566,8 @@ func (s *configMacOSSuite) TestLaunchdBootoutBootstrapRaceRegressionMacOS() {
 	const cycles = 5
 	for i := range cycles {
 		deploymentID := nextID(fmt.Sprintf("cfg-race-%d", i))
-		s.startConfigExperimentRC(deploymentID, []backend.FileOperation{
-			{FileOperationType: backend.FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: []byte(`{"tags": ["fleet_exp:race"]}`)},
+		s.startConfigExperimentRC(deploymentID, []daemon.FileOperation{
+			{FileOperationType: daemon.FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: []byte(`{"tags": ["fleet_exp:race"]}`)},
 		}, nil)
 		loaded := s.launchdLabelsLoaded(experimentLabels()...)
 		for _, label := range experimentLabels() {
@@ -1671,7 +1671,7 @@ func (s *configMacOSSuite) TestUnfinishedExperimentWaitsForFleetMacOS() {
 	s.runIsolated("abrupt-shutdown", func() {
 		s.requireResting()
 		deploymentID := nextID("cfg-shutdown")
-		s.startConfigExperimentRC(deploymentID, []backend.FileOperation{sysprobePatch()}, nil)
+		s.startConfigExperimentRC(deploymentID, []daemon.FileOperation{sysprobePatch()}, nil)
 		s.requireInstallerDaemon(installerDaemonExperimentLabel, installerDaemonLabel)
 		s.requireSupervisorRunning("the experiment is live")
 
@@ -1918,7 +1918,7 @@ func (s *configMacOSSuite) TestStopEdgeCasesMacOS() {
 		s.requireInstallerDaemon(installerDaemonExperimentLabel, installerDaemonLabel)
 		s.requireSingleSupervisor()
 		// The experiment daemon has just been swapped in; wait for its own report before pushing.
-		require.True(s.T(), s.waitForPackageState(func(pkg backend.RemoteConfigStatePackage) bool {
+		require.True(s.T(), s.waitForPackageState(func(pkg daemon.RemoteConfigStatePackage) bool {
 			return pkg.ExperimentConfigVersion == deploymentID && pkg.RunningConfigVersion == deploymentID
 		}, 60*time.Second), "the experiment daemon should report the experiment as running")
 
@@ -2125,8 +2125,8 @@ func (s *configMacOSSuite) releaseInstallerLock() {
 // before the lock was taken, and the lock's release function, which the caller defers.
 func (s *configMacOSSuite) startExperimentAndCrashIt(prefix string) (string, expectedState, func()) {
 	deploymentID := nextID(prefix)
-	s.startConfigExperimentRC(deploymentID, []backend.FileOperation{
-		{FileOperationType: backend.FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: []byte(`{"log_level": "debug"}`)},
+	s.startConfigExperimentRC(deploymentID, []daemon.FileOperation{
+		{FileOperationType: daemon.FileOperationMergePatch, FilePath: "/datadog.yaml", Patch: []byte(`{"log_level": "debug"}`)},
 	}, nil)
 	var pid string
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {

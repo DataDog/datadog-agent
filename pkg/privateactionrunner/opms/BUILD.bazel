@@ -4,6 +4,7 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "opms",
     srcs = [
+        "encryption_key.go",
         "opms.go",
         "public_opms.go",
     ],
@@ -18,6 +19,7 @@ go_library(
         "//pkg/privateactionrunner/adapters/modes",
         "//pkg/privateactionrunner/adapters/parversion",
         "//pkg/privateactionrunner/libs/par",
+        "//pkg/privateactionrunner/libs/runnerkey",
         "//pkg/privateactionrunner/types",
         "//pkg/privateactionrunner/util",
         "//pkg/proto/pbgo/privateactionrunner/actionsclient",
@@ -26,12 +28,14 @@ go_library(
         "//pkg/util/http",
         "@com_github_datadog_jsonapi//:jsonapi",
         "@com_github_go_jose_go_jose_v4//:go-jose",
+        "@com_github_golang_jwt_jwt_v5//:jwt",
     ],
 )
 
 dd_agent_go_test(
     name = "opms_test",
     srcs = [
+        "encryption_key_test.go",
         "opms_test.go",
         "workload_enrollment_test.go",
     ],
@@ -40,12 +44,15 @@ dd_agent_go_test(
         "//comp/core/config",
         "//pkg/config/mock",
         "//pkg/privateactionrunner/adapters/config",
+        "//pkg/privateactionrunner/adapters/constants",
         "//pkg/privateactionrunner/adapters/modes",
         "//pkg/privateactionrunner/libs/par",
+        "//pkg/privateactionrunner/libs/runnerkey",
         "//pkg/privateactionrunner/util",
         "//pkg/proto/pbgo/privateactionrunner/actionsclient",
         "@com_github_datadog_jsonapi//:jsonapi",
         "@com_github_go_jose_go_jose_v4//:go-jose",
+        "@com_github_golang_jwt_jwt_v5//:jwt",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],

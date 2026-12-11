@@ -21,6 +21,7 @@ go_library(
         "//test/e2e-framework/testing/utils/e2e/client",
         "//test/e2e-framework/testing/utils/e2e/client/agentclient",
         "//test/e2e-framework/testing/utils/e2e/client/agentclientparams",
+        "//test/new-e2e/tests/fleet/framework/daemon",
         "//test/new-e2e/tests/installer/windows/consts",
         "//test/new-e2e/tests/windows/common",
         "//test/new-e2e/tests/windows/common/agent",

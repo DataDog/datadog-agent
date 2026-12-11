@@ -4,9 +4,9 @@ load("@@//bazel/rules/dd_packaging:dd_cc_packaged.bzl", "dd_cc_packaged")
 load("@@//compliance/rules:purl.bzl", "purl_for_generic")
 load("@bazel_skylib//lib:selects.bzl", "selects")
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
+load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_shared_library")
-load("@rules_license//rules:license.bzl", "license")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup", "pkg_files")
 load("@xz_constants//:constants.bzl", "URL", "VERSION")
 
@@ -33,11 +33,11 @@ package_metadata(
 )
 
 # Warning: starting from 5.5.2, the license switches to BSD-0
+# Copyright (C) The XZ Utils authors and contributors
 license(
     name = "license",
-    copyright_notice = "Copyright (C) The XZ Utils authors and contributors",
-    license_kinds = ["@rules_license//licenses/spdx:0BSD"],
-    license_text = "COPYING.0BSD",
+    kind = "@package_metadata//licenses/spdx:0BSD",
+    text = "COPYING.0BSD",
     visibility = ["//visibility:public"],
 )
 

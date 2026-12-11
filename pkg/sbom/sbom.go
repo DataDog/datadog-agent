@@ -16,6 +16,7 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/sbom/types"
+	"github.com/DataDog/datadog-agent/pkg/sbom/usage"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -131,17 +132,35 @@ const OSFallbackTimeout = 2 * time.Minute
 
 // OSFallbackProperty names the CycloneDX metadata property, set to "true", of
 // an SBOM that lists the OS packages alone because its scan with application
-// analyzers ran out of time. It tells readers of the SBOM outside the Agent
-// that the SBOM is partial: application packages missing from it may still be
-// installed.
+// analyzers failed or ran out of time. It tells readers of the SBOM outside
+// the Agent that the SBOM is partial: application packages missing from it may
+// still be installed.
 const OSFallbackProperty = "datadog:scan:OSFallback"
 
 // IsOSFallback reports whether report lists the OS packages alone because its
-// scan with application analyzers ran out of time, which a report tells with
-// an OSFallback method.
+// scan with application analyzers failed or ran out of time, which a report
+// tells with an OSFallback method.
 func IsOSFallback(report Report) bool {
 	r, ok := report.(interface{ OSFallback() bool })
 	return ok && r.OSFallback()
+}
+
+// IsOSFallbackAfterTimeout reports whether report lists the OS packages alone
+// because its scan with application analyzers ran out of time, which a report
+// tells with an OSFallbackAfterTimeout method.
+func IsOSFallbackAfterTimeout(report Report) bool {
+	r, ok := report.(interface{ OSFallbackAfterTimeout() bool })
+	return ok && r.OSFallbackAfterTimeout()
+}
+
+// UsageIndexOf returns the usage index of the SBOM of report, which a report
+// gives with a UsageIndex method, nil for a report without one.
+func UsageIndexOf(report Report) *usage.Index {
+	r, ok := report.(interface{ UsageIndex() *usage.Index })
+	if !ok {
+		return nil
+	}
+	return r.UsageIndex()
 }
 
 // ScanOptionsFromConfigForContainers loads the scanning options from the configuration
@@ -186,6 +205,7 @@ func (result *ScanResult) ConvertScanResultToSBOM() *workloadmeta.SBOM {
 	status := workloadmeta.Success
 	reportedError := ""
 	var report *cyclonedx_v1_4.Bom
+	var index *usage.Index
 
 	if result.Error != nil {
 		// Unsupported images (e.g. nydus) are expected; the scanner already
@@ -197,6 +217,7 @@ func (result *ScanResult) ConvertScanResultToSBOM() *workloadmeta.SBOM {
 		reportedError = result.Error.Error()
 	} else {
 		report = result.Report.ToCycloneDX()
+		index = UsageIndexOf(result.Report)
 	}
 
 	sbom := &workloadmeta.SBOM{
@@ -207,6 +228,7 @@ func (result *ScanResult) ConvertScanResultToSBOM() *workloadmeta.SBOM {
 		Status:             status,
 		Error:              reportedError,
 		OSFallback:         result.Error == nil && IsOSFallback(result.Report),
+		UsageIndex:         index,
 	}
 
 	return sbom
