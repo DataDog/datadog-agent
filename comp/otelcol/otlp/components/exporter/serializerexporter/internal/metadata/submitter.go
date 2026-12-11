@@ -36,6 +36,8 @@ const (
 	queueSize = 1000
 	// cacheSize is the number of metrics whose last submitted metadata the cache remembers.
 	cacheSize = 1 << 14
+	// maxTries caps the attempts to send each metadata.
+	maxTries = 5
 )
 
 // Metadata is the metadata of a metric.
@@ -196,7 +198,7 @@ func (s *Submitter) send(ctx context.Context, client *http.Client, m Metadata) e
 			return struct{}{}, backoff.Permanent(err)
 		}
 		return struct{}{}, s.put(ctx, client, endpoint, body)
-	}, backoff.WithBackOff(s.backOff))
+	}, backoff.WithBackOff(s.backOff), backoff.WithMaxTries(maxTries))
 	return err
 }
 

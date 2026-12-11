@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -193,6 +194,26 @@ func TestSubmitAfterFailure(t *testing.T) {
 			assert.Equal(t, wantNext, receive(t, requests).path)
 		})
 	}
+}
+
+func TestSubmitGivesUpAfterMaxTries(t *testing.T) {
+	endpoint, requests := startServer(t, slices.Repeat([]int{http.StatusServiceUnavailable}, 2*maxTries)...)
+	s := startSubmitter(t, endpoint)
+
+	m := Metadata{Name: "first.metric", Description: "First."}
+	s.Submit(m)
+	for range maxTries {
+		assert.Equal(t, "/api/v1/metrics/first.metric", receive(t, requests).path)
+	}
+	require.Eventually(t, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return len(s.pending) == 0
+	}, 10*time.Second, time.Millisecond)
+	assert.Empty(t, requests, "retried more than maxTries times")
+
+	s.Submit(m)
+	assert.Equal(t, "/api/v1/metrics/first.metric", receive(t, requests).path)
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
