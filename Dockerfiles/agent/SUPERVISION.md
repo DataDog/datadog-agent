@@ -86,9 +86,10 @@ Setting the container environment variable `ENTRYPOINT=procmgr-all-in-one` runs 
 under `dd-procmgrd`, the Datadog process manager, instead of s6. It is an environment variable
 read by the image, not Docker's `--entrypoint`.
 
-`procmgr-all-in-one` runs the cont-init scripts, then execs `dd-procmgrd`, which reads the
-catalog in the image. The daemon is PID 1, or the main process when the container uses
-`pid: host`.
+`procmgr-all-in-one` runs the cont-init scripts, then execs `dd-procmgrd`. When there are
+custom services or shipped `down` files, it first stages a copy of the catalog and the
+custom services. Otherwise the daemon reads the catalog in the image. The daemon is PID 1,
+or the main process when the container uses `pid: host`.
 
 ### Processes
 
@@ -150,6 +151,19 @@ script fails, and when the entrypoint receives `SIGTERM` or `SIGINT` during cont
   process group is not signaled. A script that ignores SIGTERM gets SIGKILL 5 seconds
   later, so the container exits with code 143 before Docker's default 10-second timeout.
   A `docker stop -t` under 5 seconds ends the container first, with code 137.
+
+### Custom services
+
+A directory under `/etc/services.d/` that is not a shipped name and contains a `run` file
+starts as a custom service. Its name must be a valid process name and must not match a catalog
+process. The entrypoint copies the whole directory and runs the copy, so the working directory
+is the staged copy. Links inside it are copied as links, so a relative link must point inside
+the service directory or be replaced by an absolute one. `run` itself is copied as a file.
+Custom services use `restart: always` (1 second after every exit, no limit) and run with
+`S6_KEEP_ENV=1`. A `down` file leaves one stopped until `dd-procmgr start <name>`.
+
+Not supported: `finish` scripts (not run), `notification-fd`, and nested `log/` directories.
+Edits to a shipped service's `run` file have no effect.
 
 ### Useful commands
 
