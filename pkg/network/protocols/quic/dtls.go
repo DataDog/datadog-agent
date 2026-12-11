@@ -21,9 +21,12 @@ const (
 	dtlsHandshake       = 22
 	// a ClientHello with several post-quantum key shares fits
 	maxDTLSMessage = 16 << 10
-	// messages being reassembled per side: a ClientHello can be retransmitted, or resent with a cookie, while an
-	// earlier one is incomplete
+	// messages being reassembled per side. A hello's message_seq is 0, or 1 when it follows a HelloVerifyRequest or a
+	// HelloRetryRequest, so a side starting a third is not sending a handshake we can read.
 	maxDTLSPending = 2
+	maxHelloSeq    = 1
+	// bytes held for fragmented hellos across all flows: a few dozen post-quantum ClientHellos
+	maxDTLSHeldBytes = 1 << 20
 	// records read from one datagram
 	maxDTLSRecords = 16
 )
@@ -35,16 +38,19 @@ func IsDTLS(payload []byte) bool {
 }
 
 type dtlsMessage struct {
-	typ  uint8
-	seq  uint16
-	body []byte
-	have []uint64 // a bit per body byte received
-	got  int
+	typ    uint8
+	seq    uint16
+	length int    // the declared length
+	body   []byte // grows to the end of the furthest fragment received
+	have   []uint64
+	got    int
 }
 
 type dtlsFlow struct {
 	// pending messages per side, indexed by the tuple direction they were sent in: each side numbers its own
-	pending   [2][]*dtlsMessage
+	pending [2][]*dtlsMessage
+	// held counts the bytes of pending message bodies
+	held      int
 	tags      tls.Tags
 	sawClient bool
 	sawServer bool
@@ -55,6 +61,7 @@ type dtlsFlow struct {
 // DTLSTracker reads the ClientHello and ServerHello of DTLS flows. It is not safe for concurrent use.
 type DTLSTracker[K comparable] struct {
 	flows    map[K]*dtlsFlow
+	held     int // pending bytes across flows
 	finished map[K]time.Time
 	maxFlows int
 	idle     time.Duration
@@ -80,7 +87,7 @@ func (t *DTLSTracker[K]) Len() int {
 func (t *DTLSTracker[K]) Expire(now time.Time) {
 	for k, f := range t.flows {
 		if now.Sub(f.lastSeen) > t.idle {
-			delete(t.flows, k)
+			t.forget(k, f)
 		}
 	}
 	for k, at := range t.finished {
@@ -133,7 +140,7 @@ func (t *DTLSTracker[K]) Datagram(key K, flipped bool, payload []byte, now time.
 		if epoch != 0 {
 			continue
 		}
-		if f.records(side, record, &res) {
+		if t.records(f, side, record, &res) {
 			t.finish(key, now)
 			if !res.Done {
 				return Result{Failed: true, Evicted: evicted}
@@ -151,15 +158,23 @@ func (t *DTLSTracker[K]) Forget(key K) {
 }
 
 func (t *DTLSTracker[K]) finish(key K, now time.Time) {
-	delete(t.flows, key)
+	if f := t.flows[key]; f != nil {
+		t.forget(key, f)
+	}
 	if len(t.finished) < 4*t.maxFlows {
 		t.finished[key] = now
 	}
 }
 
+// forget drops the flow key and the bytes it held.
+func (t *DTLSTracker[K]) forget(key K, f *dtlsFlow) {
+	t.held -= f.held
+	delete(t.flows, key)
+}
+
 // records handles the handshake messages of one epoch 0 handshake record. It reports whether the flow is over:
 // either both hellos were read (res.Done), or a hello can't be read.
-func (f *dtlsFlow) records(side int, record []byte, res *Result) bool {
+func (t *DTLSTracker[K]) records(f *dtlsFlow, side int, record []byte, res *Result) bool {
 	for len(record) >= dtlsHandshakeHeader {
 		typ := record[0]
 		length := int(uint24(record[1:]))
@@ -174,13 +189,16 @@ func (f *dtlsFlow) records(side int, record []byte, res *Result) bool {
 		if (typ != handshakeClientHello || f.sawClient) && (typ != handshakeServerHello || f.sawServer) {
 			continue
 		}
-		if offset+fragLen > length {
+		if offset+fragLen > length || seq > maxHelloSeq {
 			continue
 		}
 		if length > maxDTLSMessage {
 			return true
 		}
-		body := f.add(side, typ, seq, length, offset, frag)
+		body, ok := t.add(f, side, typ, seq, length, offset, frag)
+		if !ok {
+			return true
+		}
 		if body == nil {
 			continue
 		}
@@ -208,6 +226,10 @@ func (f *dtlsFlow) records(side int, record []byte, res *Result) bool {
 			res.Updated = true
 		}
 		// the other side's fragments of its hello are kept
+		for _, m := range f.pending[side] {
+			f.held -= len(m.body)
+			t.held -= len(m.body)
+		}
 		f.pending[side] = nil
 		if f.sawClient && f.sawServer {
 			res.Done = true
@@ -217,11 +239,12 @@ func (f *dtlsFlow) records(side int, record []byte, res *Result) bool {
 	return false
 }
 
-// add stores a fragment of a hello, and returns the message body once every byte of it was received.
-func (f *dtlsFlow) add(side int, typ uint8, seq uint16, length, offset int, frag []byte) []byte {
+// add stores a fragment of a hello, and returns the message body once every byte of it was received. It reports
+// false when the side started more messages than a handshake has.
+func (t *DTLSTracker[K]) add(f *dtlsFlow, side int, typ uint8, seq uint16, length, offset int, frag []byte) ([]byte, bool) {
 	var m *dtlsMessage
 	for _, p := range f.pending[side] {
-		if p.typ == typ && p.seq == seq && len(p.body) == length {
+		if p.typ == typ && p.seq == seq && p.length == length {
 			m = p
 			break
 		}
@@ -229,13 +252,24 @@ func (f *dtlsFlow) add(side int, typ uint8, seq uint16, length, offset int, frag
 	if m == nil {
 		if offset == 0 && len(frag) == length {
 			// unfragmented, the usual case
-			return frag
+			return frag, true
 		}
-		m = &dtlsMessage{typ: typ, seq: seq, body: make([]byte, length), have: make([]uint64, (length+63)/64)}
 		if len(f.pending[side]) == maxDTLSPending {
-			f.pending[side] = append(f.pending[side][:0], f.pending[side][1:]...)
+			return nil, false
 		}
+		m = &dtlsMessage{typ: typ, seq: seq, length: length}
 		f.pending[side] = append(f.pending[side], m)
+	}
+	if end := offset + len(frag); end > len(m.body) {
+		grow := end - len(m.body)
+		if t.held+grow > maxDTLSHeldBytes {
+			// dropped: a retransmission may bring it once other flows finish
+			return nil, true
+		}
+		m.body = append(m.body, make([]byte, grow)...)
+		m.have = append(m.have, make([]uint64, (end+63)/64-len(m.have))...)
+		f.held += grow
+		t.held += grow
 	}
 	copy(m.body[offset:], frag)
 	for i := offset; i < offset+len(frag); i++ {
@@ -244,10 +278,10 @@ func (f *dtlsFlow) add(side int, typ uint8, seq uint16, length, offset int, frag
 			m.got++
 		}
 	}
-	if m.got < length {
-		return nil
+	if m.got < m.length {
+		return nil, true
 	}
-	return m.body
+	return m.body, true
 }
 
 func uint24(b []byte) uint32 {
@@ -268,6 +302,6 @@ func (t *DTLSTracker[K]) evictOldest(keep K) {
 		}
 	}
 	if !first {
-		delete(t.flows, oldest)
+		t.forget(oldest, t.flows[oldest])
 	}
 }

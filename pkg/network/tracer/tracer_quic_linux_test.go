@@ -13,13 +13,17 @@ import (
 	"fmt"
 	"maps"
 	"net"
+	"slices"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/network"
+	netebpf "github.com/DataDog/datadog-agent/pkg/network/ebpf"
+	"github.com/DataDog/datadog-agent/pkg/network/ebpf/probes"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/quic"
 	ddtls "github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
@@ -174,86 +178,176 @@ func (s *TracerSuite) TestQUICTLSTagsIgnoresOtherUDP() {
 // suite, and key exchange group read from their hellos, including hellos fragmented over several datagrams.
 func (s *TracerSuite) TestDTLSTLSTags() {
 	t := s.T()
-	cfg := testConfig()
-	cfg.EnableDTLSTLSTags = true
-	if !kprobe.ClassificationSupported(cfg) || !quic.Supported(cfg) {
-		t.Skip("DTLS TLS tags not supported")
-	}
-	tr := setupTracer(t, cfg)
-	if tr.ebpfTracer.Type() == connection.TracerTypeSK {
-		t.Skip("the SK tracer doesn't load the QUIC program")
-	}
-
+	tr := setupUDPTLSTagsTracer(t, false, true)
 	for _, c := range quic.DTLSCaptures {
 		t.Run(c.Name, func(t *testing.T) {
 			want := c.Tags.GetDynamicTags()
 			require.NotEmpty(t, want)
-			client, server, port := replayUDP(t, quic.DTLSCapture(t, c.Name))
-			// The tags reach the connection stats on the flow's next packet, as application data does after a real
-			// handshake. An epoch 1 record doesn't go to userspace.
-			appData := []byte{0x17, 0xfe, 0xfd, 0, 1, 0, 0, 0, 0, 0, 1, 0, 4, 1, 2, 3, 4}
-			buf := make([]byte, 2048)
-			require.EventuallyWithT(t, func(ct *assert.CollectT) {
-				_, err := client.Write(appData)
-				require.NoError(ct, err)
-				_, _, err = server.ReadFromUDP(buf)
-				require.NoError(ct, err)
-				tags, encrypted := udpConnectionTags(ct, tr, port)
-				for tag := range want {
-					assert.Contains(ct, tags, tag)
-				}
-				assert.True(ct, encrypted, "DTLS flow isn't classified as TLS")
-			}, 3*time.Second, 100*time.Millisecond)
+			f := replayUDP(t, quic.DTLSCapture(t, c.Name))
+			requireTagged(t, tr, f, dtlsAppData, want)
 		})
 	}
+}
+
+// TestDTLSTLSTagsAfterSTUN checks that a DTLS flow is tagged when STUN, as WebRTC sends, precedes its ClientHello.
+func (s *TracerSuite) TestDTLSTLSTagsAfterSTUN() {
+	t := s.T()
+	tr := setupUDPTLSTagsTracer(t, false, true)
+	c := quic.DTLSCaptures[0]
+	request := slices.Concat([]byte{0x00, 0x01, 0x00, 0x00, 0x21, 0x12, 0xa4, 0x42}, make([]byte, 12))
+	response := slices.Concat([]byte{0x01, 0x01, 0x00, 0x00, 0x21, 0x12, 0xa4, 0x42}, make([]byte, 12))
+	datagrams := slices.Concat([]quic.CapturedDatagram{{FromClient: true, Payload: request}, {Payload: response}}, quic.DTLSCapture(t, c.Name))
+	f := replayUDP(t, datagrams)
+	requireTagged(t, tr, f, dtlsAppData, c.Tags.GetDynamicTags())
+}
+
+// TestDTLSTLSTagsIgnoreServerFirst checks that a flow whose first datagrams are a DTLS server's flight, without a
+// ClientHello, neither takes a budget entry nor gets tagged.
+func (s *TracerSuite) TestDTLSTLSTagsIgnoreServerFirst() {
+	t := s.T()
+	tr := setupUDPTLSTagsTracer(t, false, true)
+	c := quic.DTLSCaptures[0]
+	var serverFlight []quic.CapturedDatagram
+	for _, d := range quic.DTLSCapture(t, c.Name) {
+		if !d.FromClient {
+			serverFlight = append(serverFlight, d)
+		}
+	}
+	ignored := replayUDP(t, serverFlight)
+	// a tagged flow replayed after it means the monitor has read past the ignored one
+	requireTagged(t, tr, replayUDP(t, quic.DTLSCapture(t, c.Name)), dtlsAppData, c.Tags.GetDynamicTags())
+	requireUntagged(t, tr, ignored, dtlsAppData)
+
+	budget, err := tr.GetMap(probes.QUICFlowBudgetMap)
+	require.NoError(t, err)
+	var key netebpf.ConnTuple
+	var entry netebpf.QUICFlowBudget
+	it := budget.Iterate()
+	for it.Next(unsafe.Pointer(&key), unsafe.Pointer(&entry)) {
+		assert.False(t, key.Sport == ignored.port || key.Dport == ignored.port, "server-first flow took a budget entry: %+v", key)
+	}
+	require.NoError(t, it.Err())
 }
 
 // TestDTLSTLSTagsNeedTheirFlag checks that DTLS flows aren't tagged when only QUIC TLS tags are on.
 func (s *TracerSuite) TestDTLSTLSTagsNeedTheirFlag() {
 	t := s.T()
+	tr := setupUDPTLSTagsTracer(t, true, false)
+	ignored := replayUDP(t, quic.DTLSCapture(t, quic.DTLSCaptures[0].Name))
+	// a tagged QUIC flow replayed after it means the monitor has read past the DTLS one
+	requireTagged(t, tr, replayUDP(t, quicHandshake(t)), quicOneRTT, quicTags())
+	requireUntagged(t, tr, ignored, dtlsAppData)
+}
+
+// TestQUICTLSTagsNeedTheirFlag checks that QUIC flows aren't tagged when only DTLS TLS tags are on.
+func (s *TracerSuite) TestQUICTLSTagsNeedTheirFlag() {
+	t := s.T()
+	tr := setupUDPTLSTagsTracer(t, false, true)
+	ignored := replayUDP(t, quicHandshake(t))
+	c := quic.DTLSCaptures[0]
+	requireTagged(t, tr, replayUDP(t, quic.DTLSCapture(t, c.Name)), dtlsAppData, c.Tags.GetDynamicTags())
+	requireUntagged(t, tr, ignored, quicOneRTT)
+}
+
+var (
+	// an epoch 1 DTLS record, which doesn't go to userspace
+	dtlsAppData = []byte{0x17, 0xfe, 0xfd, 0, 1, 0, 0, 0, 0, 0, 1, 0, 4, 1, 2, 3, 4}
+	// a QUIC short-header datagram, which doesn't go to userspace
+	quicOneRTT = append([]byte{0x40}, make([]byte, 63)...)
+)
+
+func setupUDPTLSTagsTracer(t *testing.T, quicOn, dtlsOn bool) *Tracer {
 	cfg := testConfig()
-	cfg.EnableQUICTLSTags = true
+	cfg.EnableQUICTLSTags = quicOn
+	cfg.EnableDTLSTLSTags = dtlsOn
 	if !kprobe.ClassificationSupported(cfg) || !quic.Supported(cfg) {
-		t.Skip("QUIC TLS tags not supported")
+		t.Skip("QUIC and DTLS TLS tags not supported")
 	}
 	tr := setupTracer(t, cfg)
 	if tr.ebpfTracer.Type() == connection.TracerTypeSK {
 		t.Skip("the SK tracer doesn't load the QUIC program")
 	}
+	return tr
+}
 
-	client, server, port := replayUDP(t, quic.DTLSCapture(t, quic.DTLSCaptures[0].Name))
-	appData := []byte{0x17, 0xfe, 0xfd, 0, 1, 0, 0, 0, 0, 0, 1, 0, 4, 1, 2, 3, 4}
+// quicHandshake returns a QUIC v1 handshake's Initial datagrams, the client's then the server's.
+func quicHandshake(t *testing.T) []quic.CapturedDatagram {
+	dcid, scid := make([]byte, 8), make([]byte, 8)
+	_, _ = rand.Read(dcid)
+	_, _ = rand.Read(scid)
+	client, server := quic.HandshakeDatagrams(t, quic.Version1, dcid, scid, []tls.CurveID{tls.X25519}, nil)
+	var out []quic.CapturedDatagram
+	for _, d := range client {
+		out = append(out, quic.CapturedDatagram{FromClient: true, Payload: d})
+	}
+	for _, d := range server {
+		out = append(out, quic.CapturedDatagram{Payload: d})
+	}
+	return out
+}
+
+func quicTags() map[string]struct{} {
+	return map[string]struct{}{
+		ddtls.VersionTags[tls.VersionTLS13]:                                            {},
+		ddtls.ClientVersionTags[tls.VersionTLS13]:                                      {},
+		fmt.Sprintf("%s0x%04X", ddtls.TagTLSCipherSuiteID, tls.TLS_AES_128_GCM_SHA256): {},
+	}
+}
+
+// udpFlow is a loopback UDP flow and its server's port.
+type udpFlow struct {
+	client *net.UDPConn
+	server *net.UDPConn
+	port   uint16
+}
+
+// nudge sends payload from the client, so the flow's connection stats pick up tags written since its last packet.
+func (f udpFlow) nudge(ct *assert.CollectT, payload []byte) {
+	_, err := f.client.Write(payload)
+	require.NoError(ct, err)
 	buf := make([]byte, 2048)
+	_, _, err = f.server.ReadFromUDP(buf)
+	require.NoError(ct, err)
+}
+
+func requireTagged(t *testing.T, tr *Tracer, f udpFlow, nudge []byte, want map[string]struct{}) {
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
-		_, err := client.Write(appData)
-		require.NoError(ct, err)
-		_, _, err = server.ReadFromUDP(buf)
-		require.NoError(ct, err)
+		f.nudge(ct, nudge)
+		tags, encrypted := udpConnectionTags(ct, tr, f.port)
+		for tag := range want {
+			assert.Contains(ct, tags, tag)
+		}
+		assert.True(ct, encrypted, "flow isn't classified as TLS")
+	}, 3*time.Second, 100*time.Millisecond)
+}
+
+func requireUntagged(t *testing.T, tr *Tracer, f udpFlow, nudge []byte) {
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		f.nudge(ct, nudge)
 		conns, cleanup := getConnections(ct, tr)
 		defer cleanup()
 		found := false
 		for _, c := range conns.Conns {
-			if c.Type == network.UDP && (c.DPort == port || c.SPort == port) {
+			if c.Type == network.UDP && (c.DPort == f.port || c.SPort == f.port) {
 				found = true
-				assert.False(ct, c.ProtocolStack.Contains(protocols.TLS), "DTLS classified as TLS with its flag off")
-				assert.True(ct, c.TLSTags.IsEmpty(), "DTLS got TLS tags with its flag off")
+				assert.False(ct, c.ProtocolStack.Contains(protocols.TLS), "flow classified as TLS")
+				assert.True(ct, c.TLSTags.IsEmpty(), "flow got TLS tags: %v", c.TLSTags.GetDynamicTags())
 			}
 		}
 		assert.True(ct, found, "UDP connection not found")
 	}, 3*time.Second, 100*time.Millisecond)
 }
 
-// replayUDP sends datagrams over a new loopback UDP flow, each from the side that sent it, and returns the flow's
-// sockets and the server's port.
-func replayUDP(t *testing.T, datagrams []quic.CapturedDatagram) (*net.UDPConn, *net.UDPConn, uint16) {
+// replayUDP sends datagrams over a new loopback UDP flow, each from the side that sent it.
+func replayUDP(t *testing.T, datagrams []quic.CapturedDatagram) udpFlow {
 	server, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	require.NoError(t, err)
 	t.Cleanup(func() { server.Close() })
 	client, err := net.DialUDP("udp4", nil, server.LocalAddr().(*net.UDPAddr))
 	require.NoError(t, err)
 	t.Cleanup(func() { client.Close() })
-	require.NoError(t, server.SetDeadline(time.Now().Add(5*time.Second)))
-	require.NoError(t, client.SetDeadline(time.Now().Add(5*time.Second)))
+	require.NoError(t, server.SetDeadline(time.Now().Add(10*time.Second)))
+	require.NoError(t, client.SetDeadline(time.Now().Add(10*time.Second)))
 
 	buf := make([]byte, 2048)
 	clientAddr := client.LocalAddr().(*net.UDPAddr)
@@ -270,5 +364,5 @@ func replayUDP(t *testing.T, datagrams []quic.CapturedDatagram) (*net.UDPConn, *
 			require.NoError(t, err)
 		}
 	}
-	return client, server, uint16(server.LocalAddr().(*net.UDPAddr).Port)
+	return udpFlow{client: client, server: server, port: uint16(server.LocalAddr().(*net.UDPAddr).Port)}
 }

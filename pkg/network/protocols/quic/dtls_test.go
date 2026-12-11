@@ -229,3 +229,75 @@ func FuzzDTLS(f *testing.F) {
 		tr.Datagram(1, !flipped, b, now)
 	})
 }
+
+// DTLS 1.0 hellos have no supported_versions extension: the legacy versions are the versions.
+func TestDTLS10(t *testing.T) {
+	random := make([]byte, 32)
+	ch := slices.Concat([]byte{0xfe, 0xff}, random, []byte{0, 0, 0, 2, 0xc0, 0x14, 1, 0})
+	sh := slices.Concat([]byte{0xfe, 0xff}, random, []byte{0, 0xc0, 0x14, 0})
+	res, starts := feedDTLS(t, []CapturedDatagram{
+		{FromClient: true, Payload: dtlsFragment(handshakeClientHello, len(ch), 0, ch)},
+		{Payload: dtlsFragment(handshakeServerHello, len(sh), 0, sh)},
+	}, 1)
+	require.True(t, res.Done)
+	assert.Equal(t, 1, starts)
+	assert.Equal(t, tls.Tags{
+		ChosenVersion:   tls.VersionDTLS10,
+		CipherSuite:     gotls.TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,
+		OfferedVersions: tls.OfferedDTLSVersion10,
+	}, res.Tags)
+}
+
+// A datagram packed with fragments of many messages holds at most two messages' worth, and only as far as their
+// fragments reach.
+func TestDTLSFragmentsBounded(t *testing.T) {
+	tr := NewDTLSTracker[int](4, time.Minute)
+	now := time.Now()
+
+	// a hello's first fragment holds only its own bytes, not the declared length
+	tr.Datagram(1, false, dtlsFragment(handshakeClientHello, maxDTLSMessage, 0, make([]byte, 100)), now)
+	assert.Equal(t, 100, tr.held)
+
+	// fragments whose message_seq no hello has are ignored
+	var d []byte
+	for seq := uint16(2); seq < 12; seq++ {
+		d = append(d, dtlsFragmentSeq(handshakeClientHello, seq, maxDTLSMessage, maxDTLSMessage-10, make([]byte, 10))...)
+	}
+	assert.Equal(t, Result{}, tr.Datagram(1, false, d, now))
+	assert.Equal(t, 100, tr.held)
+
+	// a second message on the same side is held, a third fails the flow and releases its bytes
+	assert.False(t, tr.Datagram(1, false, dtlsFragmentSeq(handshakeClientHello, 1, 500, 0, make([]byte, 10)), now).Failed)
+	assert.Equal(t, 110, tr.held)
+	assert.True(t, tr.Datagram(1, false, dtlsFragmentSeq(handshakeServerHello, 0, 500, 0, make([]byte, 10)), now).Failed)
+	assert.Zero(t, tr.Len())
+	assert.Zero(t, tr.held)
+}
+
+// Fragments reaching far into long messages across many flows hold at most maxDTLSHeldBytes, and expiring the flows
+// releases them.
+func TestDTLSHeldBytesCapped(t *testing.T) {
+	tr := NewDTLSTracker[int](1024, time.Minute)
+	now := time.Now()
+	frag := make([]byte, 10)
+	for k := range 200 {
+		for side := range 2 {
+			for seq := range uint16(2) {
+				tr.Datagram(k, side == 1, dtlsFragmentSeq(handshakeClientHello, seq, maxDTLSMessage, maxDTLSMessage-len(frag), frag), now)
+			}
+		}
+	}
+	assert.Equal(t, 200, tr.Len())
+	assert.LessOrEqual(t, tr.held, maxDTLSHeldBytes)
+	assert.Greater(t, tr.held, maxDTLSHeldBytes-4*maxDTLSMessage)
+	tr.Expire(now.Add(2 * time.Minute))
+	assert.Zero(t, tr.Len())
+	assert.Zero(t, tr.held)
+}
+
+// dtlsFragmentSeq is dtlsFragment with a message_seq.
+func dtlsFragmentSeq(typ uint8, seq uint16, length, offset int, frag []byte) []byte {
+	d := dtlsFragment(typ, length, offset, frag)
+	d[dtlsRecordHeader+4], d[dtlsRecordHeader+5] = byte(seq>>8), byte(seq)
+	return d
+}

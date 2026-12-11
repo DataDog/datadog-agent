@@ -986,6 +986,7 @@
 /pkg/network/ebpf/c/shared-libraries/                                 @DataDog/ebpf-platform
 /pkg/network/ebpf/c/protocols/                                        @DataDog/ebpf-platform
 /pkg/network/ebpf/c/protocols/tls                                     @DataDog/cloud-network-monitoring @DataDog/ebpf-platform
+/pkg/network/ebpf/c/protocols/quic/                                   @DataDog/cloud-network-monitoring @DataDog/ebpf-platform
 /pkg/network/encoding/marshal/*usm*                                   @DataDog/ebpf-platform
 /pkg/network/encoding/marshal/*_windows*.go                           @DataDog/windows-products
 /pkg/network/encoding/marshal/*usm*windows*.go                        @DataDog/windows-products @DataDog/ebpf-platform
@@ -994,6 +995,7 @@
 /pkg/network/protocols/http/driver_*.go                               @DataDog/windows-products @DataDog/ebpf-platform
 /pkg/network/protocols/http/etw*.go                                   @DataDog/windows-products @DataDog/ebpf-platform
 /pkg/network/protocols/http/*_windows*.go                             @DataDog/windows-products @DataDog/ebpf-platform
+/pkg/network/protocols/quic/                                          @DataDog/cloud-network-monitoring @DataDog/ebpf-platform
 /pkg/network/tracer/testutil/proxy/                                   @DataDog/ebpf-platform
 /pkg/network/tracer/*_windows*.go                                     @DataDog/windows-products
 /pkg/network/usm/                                                     @DataDog/ebpf-platform
