@@ -162,29 +162,30 @@ func (s *Socket) ReceiveIter() iter.Seq2[netlink.Message, error] {
 
 // ReceiveAndDiscard reads netlink messages off the socket & discards them.
 // If the NLMSG_DONE flag is found in one of the messages, returns true.
+// It returns the number of messages read so far, including on error.
 func (s *Socket) ReceiveAndDiscard() (bool, uint32, error) {
+	nmsgs := uint32(0)
 	for {
 		n, _, err := s.recvmsg()
 		if err != nil {
-			return false, 0, os.NewSyscallError("recvmsg", err)
+			return false, nmsgs, os.NewSyscallError("recvmsg", err)
 		}
 
 		n = nlmsgAlign(n)
 		i := 0
-		nmsgs := uint32(0)
 		var multi bool
 		for n >= unix.NLMSG_HDRLEN {
 			header := (*netlink.Header)(unsafe.Pointer(&s.recvbuf[i]))
 			msgLen := nlmsgAlign(int(header.Length))
 			if msgLen < syscall.NLMSG_HDRLEN {
-				return false, 0, syscall.EINVAL
+				return false, nmsgs, syscall.EINVAL
 			}
 
 			if err := checkMessage(netlink.Message{
 				Header: *header,
 				Data:   s.recvbuf[i+unix.NLMSG_HDRLEN : i+unix.NLMSG_HDRLEN+msgLen],
 			}); err != nil {
-				return false, 0, err
+				return false, nmsgs, err
 			}
 
 			n -= msgLen

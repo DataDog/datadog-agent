@@ -2366,6 +2366,361 @@ func TestPolicyLoader_LoadPolicies(t *testing.T) {
 				return checkOverrideResult(t, expected, got)
 			},
 		},
+		{
+			name: "P0.DR set action private=true, P1.CR same set action private=false + new action => P1.CR keeps P0 set action + new action",
+			fields: fields{
+				Providers: []PolicyProvider{
+					dummyRCProvider{
+						dummyLoadPoliciesFunc: func() ([]*Policy, *multierror.Error) {
+							policies, _ := testPoliciesToPolicies([]*testPolicyDef{
+								{
+									name:       DefaultPolicyName,
+									source:     PolicyProviderTypeRC,
+									policyType: DefaultPolicyType,
+									def: PolicyDef{
+										Rules: []*RuleDefinition{
+											{
+												ID:         "imds_v1_usage",
+												Expression: "exec.file.path == \"/etc/default/foo\"",
+												Disabled:   true,
+												Actions: []*ActionDefinition{
+													{
+														Set: &SetDefinition{
+															Name:         "imds_v1_usage_services",
+															Field:        "process.file.path",
+															DefaultValue: "",
+															Append:       true,
+															Private:      true,
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+								{
+									name:       "P1.policy",
+									source:     PolicyProviderTypeRC,
+									policyType: CustomPolicyType,
+									def: PolicyDef{
+										Rules: []*RuleDefinition{
+											{
+												ID:         "imds_v1_usage",
+												Expression: "exec.file.path == \"/etc/default/foo\"",
+												Combine:    OverridePolicy,
+												OverrideOptions: OverrideOptions{
+													Fields: []OverrideField{OverrideActionFields},
+												},
+												Actions: []*ActionDefinition{
+													{
+														Set: &SetDefinition{
+															Name:         "imds_v1_usage_services",
+															Field:        "process.file.path",
+															DefaultValue: "",
+															Append:       true,
+															Private:      false,
+														},
+													},
+													{
+														Kill: &KillDefinition{
+															Signal: "SIGUSR2",
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							})
+							return policies, nil
+						},
+					},
+				},
+			},
+			want: func(t assert.TestingT, got map[eval.RuleID]*Rule, _ ...interface{}) bool {
+				expected := map[eval.RuleID]*Rule{
+					"imds_v1_usage": {
+						PolicyRule: &PolicyRule{
+							Def: &RuleDefinition{
+								ID:         "imds_v1_usage",
+								Expression: "exec.file.path == \"/etc/default/foo\"",
+								Combine:    OverridePolicy,
+								Actions: []*ActionDefinition{
+									{
+										Set: &SetDefinition{
+											Name:         "imds_v1_usage_services",
+											Field:        "process.file.path",
+											DefaultValue: "",
+											Append:       true,
+											Private:      true,
+										},
+									},
+									{
+										Kill: &KillDefinition{
+											Signal: "SIGUSR2",
+										},
+									},
+								},
+							},
+							Policy: PolicyInfo{
+								Name:         "P1.policy",
+								Source:       PolicyProviderTypeRC,
+								InternalType: CustomPolicyType,
+							},
+							UsedBy: []PolicyInfo{{
+								Name:         "P1.policy",
+								Source:       PolicyProviderTypeRC,
+								InternalType: CustomPolicyType,
+							}},
+							Accepted: true,
+						},
+					},
+				}
+				return checkOverrideResult(t, expected, got)
+			},
+		},
+		{
+			name: "P0.DR set action private=true, P1.CR stale duplicate + distinct write to same variable => P1.CR keeps both distinct writes",
+			fields: fields{
+				Providers: []PolicyProvider{
+					dummyRCProvider{
+						dummyLoadPoliciesFunc: func() ([]*Policy, *multierror.Error) {
+							policies, _ := testPoliciesToPolicies([]*testPolicyDef{
+								{
+									name:       DefaultPolicyName,
+									source:     PolicyProviderTypeRC,
+									policyType: DefaultPolicyType,
+									def: PolicyDef{
+										Rules: []*RuleDefinition{
+											{
+												ID:         "imds_v1_usage",
+												Expression: "exec.file.path == \"/etc/default/foo\"",
+												Disabled:   true,
+												Actions: []*ActionDefinition{
+													{
+														Set: &SetDefinition{
+															Name:         "imds_v1_usage_services",
+															Field:        "process.file.path",
+															DefaultValue: "",
+															Append:       true,
+															Private:      true,
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+								{
+									name:       "P1.policy",
+									source:     PolicyProviderTypeRC,
+									policyType: CustomPolicyType,
+									def: PolicyDef{
+										Rules: []*RuleDefinition{
+											{
+												ID:         "imds_v1_usage",
+												Expression: "exec.file.path == \"/etc/default/foo\"",
+												Combine:    OverridePolicy,
+												OverrideOptions: OverrideOptions{
+													Fields: []OverrideField{OverrideActionFields},
+												},
+												Actions: []*ActionDefinition{
+													{
+														Set: &SetDefinition{
+															Name:         "imds_v1_usage_services",
+															Field:        "process.file.path",
+															DefaultValue: "",
+															Append:       true,
+															Private:      false,
+														},
+													},
+													{
+														Set: &SetDefinition{
+															Name:         "imds_v1_usage_services",
+															Field:        "process.parent.file.path",
+															DefaultValue: "",
+															Append:       true,
+															Private:      false,
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							})
+							return policies, nil
+						},
+					},
+				},
+			},
+			want: func(t assert.TestingT, got map[eval.RuleID]*Rule, _ ...interface{}) bool {
+				expected := map[eval.RuleID]*Rule{
+					"imds_v1_usage": {
+						PolicyRule: &PolicyRule{
+							Def: &RuleDefinition{
+								ID:         "imds_v1_usage",
+								Expression: "exec.file.path == \"/etc/default/foo\"",
+								Combine:    OverridePolicy,
+								Actions: []*ActionDefinition{
+									{
+										Set: &SetDefinition{
+											Name:         "imds_v1_usage_services",
+											Field:        "process.file.path",
+											DefaultValue: "",
+											Append:       true,
+											Private:      true,
+										},
+									},
+									{
+										Set: &SetDefinition{
+											Name:         "imds_v1_usage_services",
+											Field:        "process.parent.file.path",
+											DefaultValue: "",
+											Append:       true,
+											Private:      true,
+										},
+									},
+								},
+							},
+							Policy: PolicyInfo{
+								Name:         "P1.policy",
+								Source:       PolicyProviderTypeRC,
+								InternalType: CustomPolicyType,
+							},
+							UsedBy: []PolicyInfo{{
+								Name:         "P1.policy",
+								Source:       PolicyProviderTypeRC,
+								InternalType: CustomPolicyType,
+							}},
+							Accepted: true,
+						},
+					},
+				}
+				return checkOverrideResult(t, expected, got)
+			},
+		},
+		{
+			name: "P0.DR set action private=false, P1.CR same set action private=true + distinct write private=true => P1.CR keeps P0 private=false on both",
+			fields: fields{
+				Providers: []PolicyProvider{
+					dummyRCProvider{
+						dummyLoadPoliciesFunc: func() ([]*Policy, *multierror.Error) {
+							policies, _ := testPoliciesToPolicies([]*testPolicyDef{
+								{
+									name:       DefaultPolicyName,
+									source:     PolicyProviderTypeRC,
+									policyType: DefaultPolicyType,
+									def: PolicyDef{
+										Rules: []*RuleDefinition{
+											{
+												ID:         "imds_v1_usage",
+												Expression: "exec.file.path == \"/etc/default/foo\"",
+												Disabled:   true,
+												Actions: []*ActionDefinition{
+													{
+														Set: &SetDefinition{
+															Name:         "imds_v1_usage_services",
+															Field:        "process.file.path",
+															DefaultValue: "",
+															Append:       true,
+															Private:      false,
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+								{
+									name:       "P1.policy",
+									source:     PolicyProviderTypeRC,
+									policyType: CustomPolicyType,
+									def: PolicyDef{
+										Rules: []*RuleDefinition{
+											{
+												ID:         "imds_v1_usage",
+												Expression: "exec.file.path == \"/etc/default/foo\"",
+												Combine:    OverridePolicy,
+												OverrideOptions: OverrideOptions{
+													Fields: []OverrideField{OverrideActionFields},
+												},
+												Actions: []*ActionDefinition{
+													{
+														Set: &SetDefinition{
+															Name:         "imds_v1_usage_services",
+															Field:        "process.file.path",
+															DefaultValue: "",
+															Append:       true,
+															Private:      true,
+														},
+													},
+													{
+														Set: &SetDefinition{
+															Name:         "imds_v1_usage_services",
+															Field:        "process.parent.file.path",
+															DefaultValue: "",
+															Append:       true,
+															Private:      true,
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							})
+							return policies, nil
+						},
+					},
+				},
+			},
+			want: func(t assert.TestingT, got map[eval.RuleID]*Rule, _ ...interface{}) bool {
+				expected := map[eval.RuleID]*Rule{
+					"imds_v1_usage": {
+						PolicyRule: &PolicyRule{
+							Def: &RuleDefinition{
+								ID:         "imds_v1_usage",
+								Expression: "exec.file.path == \"/etc/default/foo\"",
+								Combine:    OverridePolicy,
+								Actions: []*ActionDefinition{
+									{
+										Set: &SetDefinition{
+											Name:         "imds_v1_usage_services",
+											Field:        "process.file.path",
+											DefaultValue: "",
+											Append:       true,
+											Private:      false,
+										},
+									},
+									{
+										Set: &SetDefinition{
+											Name:         "imds_v1_usage_services",
+											Field:        "process.parent.file.path",
+											DefaultValue: "",
+											Append:       true,
+											Private:      false,
+										},
+									},
+								},
+							},
+							Policy: PolicyInfo{
+								Name:         "P1.policy",
+								Source:       PolicyProviderTypeRC,
+								InternalType: CustomPolicyType,
+							},
+							UsedBy: []PolicyInfo{{
+								Name:         "P1.policy",
+								Source:       PolicyProviderTypeRC,
+								InternalType: CustomPolicyType,
+							}},
+							Accepted: true,
+						},
+					},
+				}
+				return checkOverrideResult(t, expected, got)
+			},
+		},
 	}
 
 	replacePolicyTestCases := []struct {
@@ -2995,4 +3350,35 @@ func checkOverrideResult(t assert.TestingT, expected map[eval.RuleID]*Rule, got 
 		}
 	}
 	return true
+}
+
+func TestPolicyLoader_LoadPoliciesSkipsNilPolicy(t *testing.T) {
+	providerErr := multierror.Append(nil, errors.New("unable to load policy"))
+	p := &PolicyLoader{
+		Providers: []PolicyProvider{
+			dummyRCProvider{
+				dummyLoadPoliciesFunc: func() ([]*Policy, *multierror.Error) {
+					policies, _ := testPoliciesToPolicies([]*testPolicyDef{{
+						name:       "myRC.policy",
+						source:     PolicyProviderTypeRC,
+						policyType: CustomPolicyType,
+						def: PolicyDef{
+							Rules: []*RuleDefinition{{ID: "foo", Expression: "open.file.path == \"/etc/foo\""}},
+						},
+					}})
+					return append([]*Policy{nil}, policies...), providerErr
+				},
+			},
+		},
+	}
+
+	var (
+		policies []*Policy
+		errs     *multierror.Error
+	)
+	assert.NotPanics(t, func() { policies, errs = p.LoadPolicies(PolicyLoaderOpts{}) })
+	if assert.Len(t, policies, 1) {
+		assert.Equal(t, "myRC.policy", policies[0].Info.Name)
+	}
+	assert.Error(t, errs.ErrorOrNil())
 }

@@ -14,7 +14,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	winawshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host/windows"
-	installer "github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/unix"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/consts"
 	windowsagent "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common/agent"
 )
@@ -41,7 +41,7 @@ func (s *testDDOTExtensionMSI) TestInstallAndUninstallDDOTExtension() {
 	s.Require().NoError(s.Installer().Install(
 		WithOption(WithInstallerURL(s.CurrentAgentVersion().MSIPackage().URL)),
 		WithMSILogFile("install-ddot-extension.log"),
-		WithMSIArg("APIKEY="+installer.GetAPIKey()),
+		WithMSIArg("APIKEY="+packages.APIKey()),
 		WithMSIArg("SITE=datadoghq.com"),
 		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+consts.PipelineOCIRegistry),
 		WithMSIArg("DD_OTELCOLLECTOR_ENABLED=true"),
@@ -102,7 +102,7 @@ func (s *testDDOTExtensionMSI) installPreviousAgentVersion(opts ...MsiOption) {
 	options := []MsiOption{
 		WithOption(WithInstallerURL(s.StableAgentVersion().MSIPackage().URL)),
 		WithMSILogFile("install-previous-version.log"),
-		WithMSIArg("APIKEY=" + installer.GetAPIKey()),
+		WithMSIArg("APIKEY=" + packages.APIKey()),
 		WithMSIArg("SITE=datadoghq.com"),
 	}
 	options = append(options, opts...)

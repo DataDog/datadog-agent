@@ -35,10 +35,7 @@ var HaveIteratorType = funcs.MemoizeArgNoError(func(iteratorType string) error {
 		},
 		License: "GPL",
 	}
-
-	prog, err := ebpf.NewProgramWithOptions(spec, ebpf.ProgramOptions{
-		LogDisabled: true,
-	})
+	prog, closer, err := FeatureCheck(spec)
 	if err != nil {
 		switch {
 		// EINVAL occurs when attempting to create a program with an unknown type.
@@ -50,7 +47,7 @@ var HaveIteratorType = funcs.MemoizeArgNoError(func(iteratorType string) error {
 		}
 		return err
 	}
-	defer prog.Close()
+	defer closer.Close()
 
 	l, err := link.AttachIter(link.IterOptions{
 		Program: prog,

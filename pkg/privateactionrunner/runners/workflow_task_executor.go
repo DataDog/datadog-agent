@@ -62,7 +62,7 @@ func NewWorkflowTaskExecutor(
 	ha helmactions.Component,
 	ka kubeactions.Component,
 ) (*WorkflowTaskExecutor, error) {
-	credentialResolver, err := resolver.NewPrivateCredentialResolver(coreConfig)
+	credentialResolver, err := resolver.NewPrivateCredentialResolver(coreConfig, configuration.EncryptionKeyring)
 	if err != nil {
 		return nil, err
 	}
@@ -142,14 +142,33 @@ func (e *WorkflowTaskExecutor) RunPrepared(
 	preparedTask *PreparedWorkflowTask,
 ) (interface{}, error) {
 	logger := log.FromContext(ctx)
+	action, err := e.getAllowedAction(preparedTask.Task)
+	if err != nil {
+		return nil, err
+	}
 	timeoutSeconds := e.config.TaskTimeoutSeconds
+	if action, ok := action.(types.WithCustomTimeout); ok {
+		if actionTimeout := action.CustomTimeoutSeconds(); actionTimeout > 0 {
+			timeoutSeconds = actionTimeout
+		}
+	}
+	if ceiling := e.config.MaxTaskTimeoutSeconds; ceiling == nil || *ceiling <= 0 {
+		timeoutSeconds = 0
+	} else if timeoutSeconds <= 0 || *ceiling < timeoutSeconds {
+		timeoutSeconds = *ceiling
+	}
 
-	timeoutCtx, timeoutCancel := util.CreateTimeoutContext(ctx, timeoutSeconds)
+	timeoutCtx, timeoutCancel := util.CreateTimeoutContext(ctx, &timeoutSeconds)
 	defer timeoutCancel()
 
 	output, err := e.RunTask(timeoutCtx, preparedTask)
-	if isTimeout, timeoutErr := util.HandleTimeoutError(timeoutCtx, err, timeoutSeconds, logger); isTimeout {
-		return nil, timeoutErr
+	deadline, hasDeadline := timeoutCtx.Deadline()
+	parentDeadline, hasParentDeadline := ctx.Deadline()
+	// Attribute the timeout to this executor only when it supplied the effective deadline.
+	if hasDeadline && (!hasParentDeadline || deadline.Before(parentDeadline)) {
+		if isTimeout, timeoutErr := util.HandleTimeoutError(timeoutCtx, err, &timeoutSeconds, logger); isTimeout {
+			return nil, timeoutErr
+		}
 	}
 	return output, err
 }

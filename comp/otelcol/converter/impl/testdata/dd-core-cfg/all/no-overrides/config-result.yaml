@@ -4,14 +4,17 @@ exporters:
             key: abc123
             site: us1.datadoghq.com
 extensions:
-    datadog/user-defined: null
+    datadog/user-defined:
+        api:
+            key: ggggg77777
+            site: datadoghq.eu
     ddflare/user-defined: null
     health_check/user-defined: null
     pprof/user-defined: null
     zpages/user-defined:
         endpoint: localhost:55679
 processors:
-    cumulativetodelta/dd-autoconfigured: null
+    cumulative_to_delta/dd-autoconfigured: null
     infraattributes/user-defined: null
 receivers:
     otlp: null
@@ -45,7 +48,7 @@ service:
                 - datadog
             processors:
                 - infraattributes/user-defined
-                - cumulativetodelta/dd-autoconfigured
+                - cumulative_to_delta/dd-autoconfigured
             receivers:
                 - prometheus/user-defined
         traces:

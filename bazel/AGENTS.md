@@ -35,6 +35,15 @@ Datadog workspace: `ddtool auth login --datacenter us1.ddbuild.io`) or a token
 injected via the `BUILDBARN_ID_TOKEN` environment variable (minted on the host
 from Vault).
 
+Per-method gRPC remote cache deadlines live in `bazel/configs/remote_grpc_service_config.json`
+and are injected via `extra_args` by `tools/bazel` and `tools/bazel.bat` (Bazel 9.3.3 does not
+expand `%workspace%` on `--remote_grpc_service_config`). CLI `--config=rbe` and
+`--remote_grpc_service_config=` (which reverts to Bazel's generated defaults from
+`--remote_timeout`) override it natively; to load a custom JSON file, pass
+`--remote_grpc_service_config=<path>` on the CLI. Because CLI flags win over rc files, users
+enabling `--config=rbe` or a custom service config from `user.bazelrc` must pass the matching
+override on the CLI as well.
+
 The `.bazelrc` is managed by `@DataDog/agent-build`. Do not edit it without their review. Per-user options belong in
 `user.bazelrc`, which is `.gitignore`d and auto-imported via `try-import %workspace%/user.bazelrc`.
 
@@ -140,7 +149,7 @@ Preserve the files and report to `@DataDog/agent-build` (Slack: `#agent-build`) 
 - `DEADLINE_EXCEEDED` on a remote cache or execution call, or timeouts that persist across retries. Do not just raise
   `--remote_timeout` to make it pass.
 - gRPC status `UNAVAILABLE`, `RESOURCE_EXHAUSTED`, `INTERNAL`, `ABORTED` or `CANCELLED`, connection resets or TLS errors
-  against `buildbarn-frontend-datadog-agent.us1.ddbuild.io`, while the network and VPN are fine.
+  against `buildbarn-frontend-datadog-agent-cdc.us1.ddbuild.io`, while the network and VPN are fine.
 - `UNAUTHENTICATED` or `PERMISSION_DENIED` after a fresh login (`ddtool auth login --datacenter us1.ddbuild.io`) or
   with a valid `BUILDBARN_ID_TOKEN`; an expired or missing token is a local problem to fix first.
 - Missing or evicted blobs: `BulkTransferException`, "Failed to fetch blobs because they do not exist remotely", digest
@@ -198,7 +207,7 @@ This repo uses **Bzlmod** (MODULE.bazel). WORKSPACE is fully removed in Bazel 9 
 - Keep `use_repo(...)` lists accurate. Run `bazel mod tidy` after extension changes to update them automatically.
 - `bazel mod explain <module>` shows why a version is selected. `bazel mod graph` visualises the full dependency graph.
 - CI checks lock freshness with `bazel mod deps --lockfile_mode=refresh` followed by `git diff --exit-code`
-  (see `.gitlab/build/bazel/lint.yml`). Prefer that over `--lockfile_mode=error`, which can miss stale cached
+  (see `tools/ci/bazel_lint.py`, invoked by `.gitlab/build/bazel/lint.yml`). Prefer that over `--lockfile_mode=error`, which can miss stale cached
   repository checks and does not report discrepancies exhaustively. Only `registryFileHashes` sections are safe
   to resolve manually in merge conflicts.
 
@@ -307,21 +316,33 @@ A `# keep` comment is only useful when Gazelle would rewrite or drop the value i
 To check whether a `# keep` is needed, remove it, run `bazel run //:gazelle -- ./path/to/package`, and keep it only if
 the resulting diff is non-empty. If you do add one, explain why on the same line (`# keep: <reason>`).
 
-#### `test/new-e2e/tests/` is not migrated — exclude new suite directories
+#### E2E suites are `dd_agent_go_test` targets tagged `manual`
 
-Most of `test/new-e2e/tests/` is listed in the root `BUILD.bazel` `# gazelle:exclude` block. Those suites provision real
-cloud infrastructure via Pulumi; CI runs `bazel test --config=no-dd-agent-go-tests //...`, so a `go_test` target for a
-suite would be *executed* by that job and fail in the sandbox (no credentials, no network). Only the helper
-`go_library` packages under `test/new-e2e/` are migrated — no e2e suite has a `go_test` target.
+Each suite under `test/new-e2e/tests/` is a `dd_agent_go_test` with `tags = ["manual"]`. `manual` drops the target
+from wildcard patterns such as `//...`. The macro in `//bazel/rules/go:dd_agent_go_test.bzl` also appends the
+`dd_agent_go_test` tag, and builds the suite with the Go SDK patched for CI Visibility, so no command needs
+`--@rules_go//go/toolchain:sdk_name`, whose changes discard the analysis cache.
 
-When adding a suite directory, add a matching `# gazelle:exclude test/new-e2e/tests/<area>` to the root `BUILD.bazel`
-in the same change. Without it Gazelle generates a `go_test` on the next `bazel run //:gazelle` and keeps re-adding it
-after every deletion.
+Linux and macOS CI run `bazel test //...` (`.gitlab/build/bazel/test.yml`). Windows splits that pattern across
+`--config=no-dd-agent-go-tests` and `--config=dd-agent-go-tests-only` (`bazel/configs/go_tests.bazelrc`). A suite
+without `manual` is part of `//...`, so the Linux and macOS jobs and the Windows Go-test lane would run it. Those
+jobs do not provision the cloud hosts a suite needs. The GitLab e2e jobs run the suites.
+`--config=no-dd-agent-go-tests` filters `dd_agent_go_test` out; it is not what keeps a suite from running.
 
-Do not reach for `select()` on `deps` to keep a platform-specific suite file out of the build. E2E test binaries are
-cross-platform by design: the binary runs on the CI host while the *target VM* is Windows/Linux. Files like
-`foo_win_test.go` carry no Go build constraint (`_win` is not a `GOOS` — only `_windows` is), and constraining them
-would stop Windows suites from ever running from Linux CI.
+Gazelle does not manage `tags` (see above), so it keeps `tags = ["manual"]` and does not add it. The extension adds
+`manual` on its own only when a test's sources match no supported build-tag set, which is not the e2e case: suite
+files carry no `//go:build` constraint. After `bazel run //:gazelle -- <suite>`, add `tags = ["manual"]` on the new
+`dd_agent_go_test`. The root `# gazelle:exclude` block does not list `test/new-e2e/tests/`. Excluding a suite
+directory there would hide its `go_library` too.
+
+A package that also has ordinary unit tests keeps those files out of the `manual` target with
+`# gazelle:exclude <file>` and gives them a separate `dd_agent_go_test` without `manual`, which the Bazel test jobs
+do run. `test/new-e2e/tests/installer/windows/` is the example: `windows_test` is `manual`, `installer_test` is not.
+Suite layout and the `_win` / `_nix` filenames are in `test/new-e2e/AGENTS.md`.
+
+Do not `select()` a platform-specific suite file out of the build. The test binary runs on the CI host and provisions
+a Windows or Linux VM. `foo_win_test.go` has no Go build constraint (`_win` is not a `GOOS` suffix; `_windows` is).
+A constraint on those files would stop a Windows suite from building on Linux CI.
 
 #### A directory-scoped run deletes `write_pb_go` rules
 
@@ -340,14 +361,17 @@ So for any directory with checked-in generated `.pb.go` files (`pkg/proto/pbgo/.
 repo-wide, or `git diff` the BUILD file afterwards and restore the `write_pb_go` rule plus its
 `load("//bazel/rules/write_pb_go:defs.bzl", "write_pb_go")`.
 
-#### `@//` in a generated dep means Gazelle found no target
+#### An in-repo import resolves only to an indexed `go_library`
 
-A label like `"@//test/new-e2e/tests/windows/common"` (rather than `"//test/..."`) is Gazelle's module-path fallback: the
-import matched a local `go.work` module, but no `go_library` was indexed at that path, so no rule was found to point at.
-It always fails at analysis with `no such target '//...:<dir>'`. The usual cause is a `# gazelle:ignore` in the target
-package — e.g. `test/new-e2e/tests/windows/common`, which cannot be migrated while its
-`//go:embed fixtures/get-acl-helpers.ps1` refers to a `gazelle:exclude`d directory (no `embedsrcs` is generated, so the
-package does not compile). Fix the dependency's package or exclude the consumer; never hand-edit the `@//` label.
+Gazelle emits a `//pkg` dep when its index has a `go_library` for that import. With library indexing on, which is the
+default for `bazel run //:gazelle`, a miss is not rewritten into a guessed in-repo label. The `//pkg` guess
+(`label.New("", pkg, name)` in Gazelle's Go resolver) runs only when indexing is off. A label whose repo component is
+the sentinel `@` prints as `@//pkg` (`Label.String` in gazelle 0.54). Hand-editing either form does not survive the next
+Gazelle run.
+
+`# gazelle:ignore` makes Gazelle leave that BUILD file alone, so a missing library stays missing. Fix that package, or
+exclude the importer. `test/new-e2e/tests/windows/common` is not in that state: it is an indexed `go_library`, and its
+`//go:embed` PowerShell fixtures are `embedsrcs` on that rule.
 
 ### Always name files `BUILD.bazel`, never `BUILD`
 
@@ -366,8 +390,8 @@ case-sensitive filesystem — Docker Desktop can expose the two as the same inod
 ### Formatting and structure
 
 - `buildifier` is mandatory. When a change touches `BUILD`, `BUILD.bazel`, `*.bzl`, `MODULE.bazel`,
-  or `*.bazelrc`, run `bazel run //bazel/buildifier:test` before committing. That is what
-  `bazel:run-buildifier-test` runs. If it fails, `bazel run //bazel/buildifier` and re-run the test.
+  or `*.bazelrc`, run `bazel run //bazel/buildifier:test` before committing. That is part of what
+  `bazel:lint` runs. If it fails, `bazel run //bazel/buildifier` and re-run the test.
   Do not debate style in code review.
 - File structure order: package description comment → `load()` statements → `package()` → rules (leaves first).
 - Standalone comments (not attached to a specific rule) require an empty line after them; attached comments do not.
@@ -467,17 +491,19 @@ short suffix for the combination to `_TAG_SET_SUFFIX_ALIASES` in
 `//bazel/rules/go:dd_agent_go_test.bzl`.
 
 A `go_library` does not always inherit the tags of the test or binary above it. A patched-in
-incoming transition (`//bazel/go_tags:transition.bzl`) drops all of them when its transitive closure
-reads none in `//go:build` lines and none affects the standard library, so tag-insensitive
-libraries are configured once. A library that reads any of them keeps them all: a subset would
-create a configuration no root has, and every configuration repeats toolchain resolution and costs
-analysis memory. The per-import-path tag lists live in the generated
+incoming transition (`//bazel/go_tags:transition.bzl`) drops all non-stdlib root tags when its
+transitive closure reads none of them in `//go:build` lines, keeping only any stdlib-affecting tags
+(such as `netcgo`, `netgo`, `osusergo`). Tag-insensitive libraries therefore share a configuration across root `gotags` sets with the same
+stdlib tag subset whenever the rest of the configuration (including any saved original tags needed
+by non-Go dependency edges) also matches. A library that reads any non-stdlib root
+tag keeps all of them: arbitrary subsets would multiply configurations and repeat toolchain
+resolution. The per-import-path tag lists live in the generated
 `bazel/go_tags/closure_tags.bzl`, which lists only the packages whose closure reads a root tag (or
 contains a generated source it can't scan, `None`: keep all tags). A package missing from it is
 treated as reading no root tag, so a stale manifest silently drops tags: a new package gated on
 `//go:build docker` compiles without those files, and its tests may pass vacuously. Run
 `dda inv go.write-tag-manifest` (or `dda inv tidy`) after adding a package or changing a build
-constraint or a dependency; the `go-mod-tidy` pre-push hook does it too, and `bazel:run-gazelle`
+constraint or a dependency; the `go-mod-tidy` pre-push hook does it too, and `bazel:lint`
 fails on a stale manifest. Resolve merge conflicts in the file by rerunning the command.
 
 ## Starlark language
@@ -867,6 +893,15 @@ local regeneration only: tag the Wine target, the alias and its
 `write_source_file` `manual`, and check the committed output with a `diff_test`
 against the native target, which only runs on Windows.
 
+`cgo_godefs` with `platform = "windows"` needs no Wine: it only runs the C
+compiler on headers. On a Windows exec platform it uses winlibs gcc; elsewhere
+hermetic clang targets `x86_64-w64-mingw32` with the winlibs headers as sysroot,
+and the output is the same. `bazel run //pkg/network/driver:types_godefs`
+regenerates `types_windows.go` from Linux or macOS; the `_test` diff stays
+Windows-only. Include Windows headers in lowercase (`<windef.h>`, not
+`<WinDef.h>`): Linux filesystems are case-sensitive and MinGW names them in
+lowercase.
+
 ## Depsets and rule performance
 
 Accumulating deps with plain lists is O(n²). Use depsets.
@@ -1115,6 +1150,13 @@ bazel test --test_tag_filters= //pkg/util/kernel/headers:headers_test_bpf
 
 Check the reported executed test count; building a filtered target does not run it.
 
+### Debugging Go tests
+
+`dd_agent_go_test` links test binaries with `-s -w`, so they carry no symbol table or DWARF. To debug one (e.g. with
+delve), keep the symbols with `--//bazel/rules/go:keep_test_symbols` (or add it to `user.bazelrc`). It only changes the
+test link actions, so library compiles still hit the remote cache. `-c dbg` and `--@rules_go//go/config:debug` also
+keep the symbols, but rebuild everything without remote cache hits.
+
 ### Testing rules (Starlark unit tests)
 
 Use `bazel-skylib`'s `unittest.bzl` to test rule analysis behavior (providers, actions) without running a full build:
@@ -1230,11 +1272,20 @@ cover the most common workflows:
 # Build every eBPF .o program and runtime flattened .c file at once
 bazel build //pkg/ebpf:all_ebpf_programs
 
+# Build the DEBUG=1 <name>-debug variants (not part of all_ebpf_programs)
+bazel build //pkg/ebpf:debug_ebpf_programs
+
 # Verify all committed cgo godefs files are up to date.
 # Covers both Linux and Windows targets; incompatible tests are
 # skipped automatically via target_compatible_with.
 bazel test //pkg/ebpf:verify_generated_files
 ```
+
+`dda inv system-probe.object-files` stages only the shipped objects and runtime
+sources into `pkg/ebpf/bytecode/build/` (`//pkg/ebpf:install_object_files`). Pass
+`--tests` to also stage the test-only ones (`install_test_object_files`), and
+`--debug` for the `-debug` variants (`install_debug_object_files`). A run without
+a flag removes the matching stale files. `system-probe.test` and KMT pass `--tests`.
 
 When a `verify_generated_files` test fails, run the corresponding
 `write_source_file` target to update the committed file:
@@ -1247,6 +1298,14 @@ bazel run //pkg/ebpf/lockcontention:types_godefs
 Runtime compilation integrity hash files (`pkg/ebpf/bytecode/runtime/*.go`) are
 `.gitignored` and generated during the build by `bazel_build_ebpf()`.  To update
 one locally: `bazel run //pkg/ebpf/bytecode:<name>_verify`.
+
+The eBPF target arch (x86_64 or aarch64) always comes from the target platform, never from a flag
+or the host. To stage objects for another arch, run `//pkg/ebpf:install_object_files_{arm64,x86_64}`
+(also `_baloum` and `install_debug_object_files`) instead of passing `--platforms` to the plain
+install: `--platforms` would build the installer for that arch too, which cannot run on this host.
+`ebpf_pkg_install` generates these variants. On an arm64 host, `install_object_files_x86_64` and
+`install_object_files_baloum_x86_64` fail at analysis: they include the native
+`detect-seccomp-bug` helper, which needs an x86_64 C toolchain.
 
 Key Bazel macros:
 - `ebpf_prog` / `ebpf_program_suite` (`bazel/rules/ebpf/ebpf.bzl`) — compile `.c` → `.o`

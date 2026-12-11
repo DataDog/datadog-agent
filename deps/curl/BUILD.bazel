@@ -10,6 +10,7 @@ generate_module_bazel(
     strip_prefix = "curl-%s" % VERSION,
     tags = ["manual"],
     url = "https://curl.haxx.se/download/curl-%s.tar.gz" % VERSION,
+    version = VERSION,
 )
 
 write_source_file(

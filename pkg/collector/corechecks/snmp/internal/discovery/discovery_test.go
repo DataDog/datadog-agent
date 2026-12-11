@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	agentconfig "github.com/DataDog/datadog-agent/comp/core/config"
@@ -36,168 +37,177 @@ func waitForDiscoveredDevices(discovery *Discovery, expectedDeviceCount int, tim
 }
 
 func TestDiscovery(t *testing.T) {
-	config := agentconfig.NewMock(t)
-	config.SetInTest("run_path", t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		config := agentconfig.NewMock(t)
+		config.SetInTest("run_path", t.TempDir())
 
-	sess := session.CreateMockSession()
-	sessionFactory := func(*checkconfig.CheckConfig) (session.Session, error) {
-		return sess, nil
-	}
+		sess := session.CreateMockSession()
+		sessionFactory := func(*checkconfig.CheckConfig) (session.Session, error) {
+			return sess, nil
+		}
 
-	packet := gosnmp.SnmpPacket{
-		Variables: []gosnmp.SnmpPDU{
-			{
-				Name:  "1.3.6.1.2.1.1.2.0",
-				Type:  gosnmp.ObjectIdentifier,
-				Value: "1.3.6.1.4.1.3375.2.1.3.4.1",
+		packet := gosnmp.SnmpPacket{
+			Variables: []gosnmp.SnmpPDU{
+				{
+					Name:  "1.3.6.1.2.1.1.2.0",
+					Type:  gosnmp.ObjectIdentifier,
+					Value: "1.3.6.1.4.1.3375.2.1.3.4.1",
+				},
 			},
-		},
-	}
-	sess.On("Get", []string{"1.3.6.1.2.1.1.2.0"}).Return(&packet, nil)
+		}
+		sess.On("Get", []string{"1.3.6.1.2.1.1.2.0"}).Return(&packet, nil)
 
-	checkConfig := &checkconfig.CheckConfig{
-		Network:            "192.168.0.0/29",
-		CommunityString:    "public",
-		DiscoveryInterval:  3600,
-		DiscoveryWorkers:   1,
-		IgnoredIPAddresses: map[string]bool{"192.168.0.5": true},
-		ProfileProvider:    profile.StaticProvider(nil),
-	}
-	discovery := NewDiscovery(checkConfig, sessionFactory, config, nil)
-	discovery.Start()
-	assert.NoError(t, waitForDiscoveredDevices(discovery, 7, 2*time.Second))
-	discovery.Stop()
+		checkConfig := &checkconfig.CheckConfig{
+			Network:            "192.168.0.0/29",
+			CommunityString:    "public",
+			DiscoveryInterval:  3600,
+			DiscoveryWorkers:   1,
+			IgnoredIPAddresses: map[string]bool{"192.168.0.5": true},
+			ProfileProvider:    profile.StaticProvider(nil),
+		}
+		discovery := NewDiscovery(checkConfig, sessionFactory, config, nil)
+		discovery.Start()
+		assert.NoError(t, waitForDiscoveredDevices(discovery, 7, 2*time.Second))
+		discovery.Stop()
 
-	deviceConfigs := discovery.GetDiscoveredDeviceConfigs()
+		deviceConfigs := discovery.GetDiscoveredDeviceConfigs()
 
-	var actualDiscoveredIps []string
-	for _, deviceCk := range deviceConfigs {
-		actualDiscoveredIps = append(actualDiscoveredIps, deviceCk.GetIPAddress())
-	}
-	expectedDiscoveredIps := []string{
-		"192.168.0.0",
-		"192.168.0.1",
-		"192.168.0.2",
-		"192.168.0.3",
-		"192.168.0.4",
-		// 192.168.0.5 is ignored
-		"192.168.0.6",
-		"192.168.0.7",
-	}
-	assert.ElementsMatch(t, expectedDiscoveredIps, actualDiscoveredIps)
+		var actualDiscoveredIps []string
+		for _, deviceCk := range deviceConfigs {
+			actualDiscoveredIps = append(actualDiscoveredIps, deviceCk.GetIPAddress())
+		}
+		expectedDiscoveredIps := []string{
+			"192.168.0.0",
+			"192.168.0.1",
+			"192.168.0.2",
+			"192.168.0.3",
+			"192.168.0.4",
+			// 192.168.0.5 is ignored
+			"192.168.0.6",
+			"192.168.0.7",
+		}
+		assert.ElementsMatch(t, expectedDiscoveredIps, actualDiscoveredIps)
+
+	})
 }
 
 func TestDiscoveryCache(t *testing.T) {
-	config := agentconfig.NewMock(t)
-	config.SetInTest("run_path", t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		config := agentconfig.NewMock(t)
+		config.SetInTest("run_path", t.TempDir())
 
-	sess := session.CreateMockSession()
-	sessionFactory := func(*checkconfig.CheckConfig) (session.Session, error) {
-		return sess, nil
-	}
+		sess := session.CreateMockSession()
+		sessionFactory := func(*checkconfig.CheckConfig) (session.Session, error) {
+			return sess, nil
+		}
 
-	packet := gosnmp.SnmpPacket{
-		Variables: []gosnmp.SnmpPDU{
-			{
-				Name:  "1.3.6.1.2.1.1.2.0",
-				Type:  gosnmp.ObjectIdentifier,
-				Value: "1.3.6.1.4.1.3375.2.1.3.4.1",
+		packet := gosnmp.SnmpPacket{
+			Variables: []gosnmp.SnmpPDU{
+				{
+					Name:  "1.3.6.1.2.1.1.2.0",
+					Type:  gosnmp.ObjectIdentifier,
+					Value: "1.3.6.1.4.1.3375.2.1.3.4.1",
+				},
 			},
-		},
-	}
-	sess.On("Get", []string{"1.3.6.1.2.1.1.2.0"}).Return(&packet, nil)
+		}
+		sess.On("Get", []string{"1.3.6.1.2.1.1.2.0"}).Return(&packet, nil)
 
-	checkConfig := &checkconfig.CheckConfig{
-		Network:           "192.168.0.0/30",
-		CommunityString:   "public",
-		DiscoveryInterval: 3600,
-		DiscoveryWorkers:  1,
-		ProfileProvider:   profile.StaticProvider(nil),
-	}
-	discovery := NewDiscovery(checkConfig, sessionFactory, config, nil)
-	discovery.Start()
-	assert.NoError(t, waitForDiscoveredDevices(discovery, 4, 2*time.Second))
-	discovery.Stop()
+		checkConfig := &checkconfig.CheckConfig{
+			Network:           "192.168.0.0/30",
+			CommunityString:   "public",
+			DiscoveryInterval: 3600,
+			DiscoveryWorkers:  1,
+			ProfileProvider:   profile.StaticProvider(nil),
+		}
+		discovery := NewDiscovery(checkConfig, sessionFactory, config, nil)
+		discovery.Start()
+		assert.NoError(t, waitForDiscoveredDevices(discovery, 4, 2*time.Second))
+		discovery.Stop()
 
-	deviceConfigs := discovery.GetDiscoveredDeviceConfigs()
+		deviceConfigs := discovery.GetDiscoveredDeviceConfigs()
 
-	var actualDiscoveredIps []string
-	for _, deviceCk := range deviceConfigs {
-		actualDiscoveredIps = append(actualDiscoveredIps, deviceCk.GetIPAddress())
-	}
-	expectedDiscoveredIps := []string{
-		"192.168.0.0",
-		"192.168.0.1",
-		"192.168.0.2",
-		"192.168.0.3",
-	}
-	assert.ElementsMatch(t, expectedDiscoveredIps, actualDiscoveredIps)
+		var actualDiscoveredIps []string
+		for _, deviceCk := range deviceConfigs {
+			actualDiscoveredIps = append(actualDiscoveredIps, deviceCk.GetIPAddress())
+		}
+		expectedDiscoveredIps := []string{
+			"192.168.0.0",
+			"192.168.0.1",
+			"192.168.0.2",
+			"192.168.0.3",
+		}
+		assert.ElementsMatch(t, expectedDiscoveredIps, actualDiscoveredIps)
 
-	// test cache
-	// session is never used, the devices are loaded from cache
-	sess2 := session.CreateMockSession()
-	discovery.sessionFactory = func(*checkconfig.CheckConfig) (session.Session, error) {
-		return sess2, nil
-	}
+		// test cache
+		// session is never used, the devices are loaded from cache
+		sess2 := session.CreateMockSession()
+		discovery.sessionFactory = func(*checkconfig.CheckConfig) (session.Session, error) {
+			return sess2, nil
+		}
 
-	checkConfig = &checkconfig.CheckConfig{
-		Network:           "192.168.0.0/30",
-		CommunityString:   "public",
-		DiscoveryInterval: 3600,
-		DiscoveryWorkers:  0, // no workers, the devices will be loaded from cache
-		ProfileProvider:   profile.StaticProvider(nil),
-	}
-	discovery2 := NewDiscovery(checkConfig, sessionFactory, config, nil)
-	discovery2.Start()
-	assert.NoError(t, waitForDiscoveredDevices(discovery2, 4, 2*time.Second))
-	discovery2.Stop()
+		checkConfig = &checkconfig.CheckConfig{
+			Network:           "192.168.0.0/30",
+			CommunityString:   "public",
+			DiscoveryInterval: 3600,
+			DiscoveryWorkers:  0, // no workers, the devices will be loaded from cache
+			ProfileProvider:   profile.StaticProvider(nil),
+		}
+		discovery2 := NewDiscovery(checkConfig, sessionFactory, config, nil)
+		discovery2.Start()
+		assert.NoError(t, waitForDiscoveredDevices(discovery2, 4, 2*time.Second))
+		discovery2.Stop()
 
-	deviceConfigsFromCache := discovery2.GetDiscoveredDeviceConfigs()
+		deviceConfigsFromCache := discovery2.GetDiscoveredDeviceConfigs()
 
-	var actualDiscoveredIpsFromCache []string
-	for _, deviceCk := range deviceConfigsFromCache {
-		actualDiscoveredIpsFromCache = append(actualDiscoveredIpsFromCache, deviceCk.GetIPAddress())
-	}
-	assert.ElementsMatch(t, expectedDiscoveredIps, actualDiscoveredIpsFromCache)
+		var actualDiscoveredIpsFromCache []string
+		for _, deviceCk := range deviceConfigsFromCache {
+			actualDiscoveredIpsFromCache = append(actualDiscoveredIpsFromCache, deviceCk.GetIPAddress())
+		}
+		assert.ElementsMatch(t, expectedDiscoveredIps, actualDiscoveredIpsFromCache)
+
+	})
 }
 
 func TestDiscoveryTicker(t *testing.T) {
-	t.Skip() // TODO: FIX ME, currently this test is leading to data race when ran with other tests
+	synctest.Test(t, func(t *testing.T) {
+		t.Skip() // TODO: FIX ME, currently this test is leading to data race when ran with other tests
 
-	config := agentconfig.NewMock(t)
-	config.SetInTest("run_path", t.TempDir())
+		config := agentconfig.NewMock(t)
+		config.SetInTest("run_path", t.TempDir())
 
-	sess := session.CreateMockSession()
-	sessionFactory := func(*checkconfig.CheckConfig) (session.Session, error) {
-		return sess, nil
-	}
+		sess := session.CreateMockSession()
+		sessionFactory := func(*checkconfig.CheckConfig) (session.Session, error) {
+			return sess, nil
+		}
 
-	packet := gosnmp.SnmpPacket{
-		Variables: []gosnmp.SnmpPDU{
-			{
-				Name:  "1.3.6.1.2.1.1.2.0",
-				Type:  gosnmp.ObjectIdentifier,
-				Value: "1.3.6.1.4.1.3375.2.1.3.4.1",
+		packet := gosnmp.SnmpPacket{
+			Variables: []gosnmp.SnmpPDU{
+				{
+					Name:  "1.3.6.1.2.1.1.2.0",
+					Type:  gosnmp.ObjectIdentifier,
+					Value: "1.3.6.1.4.1.3375.2.1.3.4.1",
+				},
 			},
-		},
-	}
-	sess.On("Get", []string{"1.3.6.1.2.1.1.2.0"}).Return(&packet, nil)
+		}
+		sess.On("Get", []string{"1.3.6.1.2.1.1.2.0"}).Return(&packet, nil)
 
-	checkConfig := &checkconfig.CheckConfig{
-		Network:           "192.168.0.0/32",
-		CommunityString:   "public",
-		DiscoveryInterval: 1,
-		DiscoveryWorkers:  1,
-		ProfileProvider:   profile.StaticProvider(nil),
-	}
-	discovery := NewDiscovery(checkConfig, sessionFactory, config, nil)
-	discovery.Start()
-	time.Sleep(1500 * time.Millisecond)
-	discovery.Stop()
+		checkConfig := &checkconfig.CheckConfig{
+			Network:           "192.168.0.0/32",
+			CommunityString:   "public",
+			DiscoveryInterval: 1,
+			DiscoveryWorkers:  1,
+			ProfileProvider:   profile.StaticProvider(nil),
+		}
+		discovery := NewDiscovery(checkConfig, sessionFactory, config, nil)
+		discovery.Start()
+		time.Sleep(1500 * time.Millisecond)
+		discovery.Stop()
 
-	// expected to be called 3 times for 1.5 sec
-	// first time on discovery.Start, then once every second for the first 1 sec
-	assert.Equal(t, 2, len(sess.Calls))
+		// expected to be called 3 times for 1.5 sec
+		// first time on discovery.Start, then once every second for the first 1 sec
+		assert.Equal(t, 2, len(sess.Calls))
+
+	})
 }
 
 func TestDiscovery_checkDevice(t *testing.T) {
@@ -382,54 +392,57 @@ func TestDiscovery_createDevice(t *testing.T) {
 }
 
 func TestDeviceScansAreRequested(t *testing.T) {
-	config := agentconfig.NewMock(t)
-	config.SetInTest("run_path", t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		config := agentconfig.NewMock(t)
+		config.SetInTest("run_path", t.TempDir())
 
-	sess := session.CreateMockSession()
-	sessionFactory := func(*checkconfig.CheckConfig) (session.Session, error) {
-		return sess, nil
-	}
+		sess := session.CreateMockSession()
+		sessionFactory := func(*checkconfig.CheckConfig) (session.Session, error) {
+			return sess, nil
+		}
 
-	packet := gosnmp.SnmpPacket{
-		Variables: []gosnmp.SnmpPDU{
-			{
-				Name:  "1.3.6.1.2.1.1.2.0",
-				Type:  gosnmp.ObjectIdentifier,
-				Value: "1.3.6.1.4.1.3375.2.1.3.4.1",
+		packet := gosnmp.SnmpPacket{
+			Variables: []gosnmp.SnmpPDU{
+				{
+					Name:  "1.3.6.1.2.1.1.2.0",
+					Type:  gosnmp.ObjectIdentifier,
+					Value: "1.3.6.1.4.1.3375.2.1.3.4.1",
+				},
 			},
-		},
-	}
-	sess.On("Get", []string{"1.3.6.1.2.1.1.2.0"}).Return(&packet, nil)
+		}
+		sess.On("Get", []string{"1.3.6.1.2.1.1.2.0"}).Return(&packet, nil)
 
-	checkConfig := &checkconfig.CheckConfig{
-		Network:           "192.168.0.0/30",
-		CommunityString:   "public",
-		DiscoveryInterval: 3600,
-		DiscoveryWorkers:  1,
-		ProfileProvider:   profile.StaticProvider(nil),
-	}
+		checkConfig := &checkconfig.CheckConfig{
+			Network:           "192.168.0.0/30",
+			CommunityString:   "public",
+			DiscoveryInterval: 3600,
+			DiscoveryWorkers:  1,
+			ProfileProvider:   profile.StaticProvider(nil),
+		}
 
-	scanManager := snmpscanmanagermock.Mock(t)
-	mockScanManager, ok := scanManager.(*snmpscanmanagermock.SnmpScanManagerMock)
-	assert.True(t, ok)
+		scanManager := snmpscanmanagermock.Mock(t)
+		mockScanManager, ok := scanManager.(*snmpscanmanagermock.SnmpScanManagerMock)
+		assert.True(t, ok)
 
-	mockScanManager.On("RequestScan", snmpscanmanager.ScanRequest{
-		DeviceIP: "192.168.0.0",
-	}, false).Once()
-	mockScanManager.On("RequestScan", snmpscanmanager.ScanRequest{
-		DeviceIP: "192.168.0.1",
-	}, false).Once()
-	mockScanManager.On("RequestScan", snmpscanmanager.ScanRequest{
-		DeviceIP: "192.168.0.2",
-	}, false).Once()
-	mockScanManager.On("RequestScan", snmpscanmanager.ScanRequest{
-		DeviceIP: "192.168.0.3",
-	}, false).Once()
+		mockScanManager.On("RequestScan", snmpscanmanager.ScanRequest{
+			DeviceIP: "192.168.0.0",
+		}, false).Once()
+		mockScanManager.On("RequestScan", snmpscanmanager.ScanRequest{
+			DeviceIP: "192.168.0.1",
+		}, false).Once()
+		mockScanManager.On("RequestScan", snmpscanmanager.ScanRequest{
+			DeviceIP: "192.168.0.2",
+		}, false).Once()
+		mockScanManager.On("RequestScan", snmpscanmanager.ScanRequest{
+			DeviceIP: "192.168.0.3",
+		}, false).Once()
 
-	discovery := NewDiscovery(checkConfig, sessionFactory, config, scanManager)
-	discovery.Start()
-	assert.NoError(t, waitForDiscoveredDevices(discovery, 4, 2*time.Second))
-	discovery.Stop()
+		discovery := NewDiscovery(checkConfig, sessionFactory, config, scanManager)
+		discovery.Start()
+		assert.NoError(t, waitForDiscoveredDevices(discovery, 4, 2*time.Second))
+		discovery.Stop()
 
-	mockScanManager.AssertExpectations(t)
+		mockScanManager.AssertExpectations(t)
+
+	})
 }

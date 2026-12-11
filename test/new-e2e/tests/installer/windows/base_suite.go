@@ -14,10 +14,13 @@ import (
 	"time"
 
 	"github.com/cenkalti/backoff/v7"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/common"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/consts"
 	suiteasserts "github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/suite-assertions"
 	windowscommon "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common"
@@ -447,8 +450,8 @@ func (s *BaseSuite) SetCatalogWithCustomPackage(opts ...PackageOption) (TestPack
 	s.Require().NoError(err)
 
 	// Set catalog so daemon can find the package
-	_, err = s.Installer().SetCatalog(Catalog{
-		Packages: []PackageEntry{
+	_, err = s.Installer().SetCatalog(daemon.Catalog{
+		Packages: []daemon.PackageEntry{
 			{
 				Package: packageConfig.Name,
 				Version: packageConfig.Version,
@@ -635,34 +638,6 @@ func (s *BaseSuite) collectProcdumps(ps *windowscommon.ProcdumpSession) {
 	}
 }
 
-// InstallWithXperf installs the MSI with xperf tracing to diagnose service startup issues.
-// This wraps the MSI installation with performance tracing and service status checking.
-//
-// Usage:
-//
-//	s.InstallWithXperf(
-//	    installerwindows.WithMSILogFile("install.log"),
-//	)
-//
-// The xperf trace will be collected automatically if the test fails.
-func (s *BaseSuite) InstallWithXperf(opts ...MsiOption) {
-	s.T().Helper()
-
-	s.T().Log("Starting xperf tracing")
-	s.startxperf()
-	defer s.collectxperf()
-
-	s.T().Log("Installing MSI")
-	err := s.Installer().Install(opts...)
-	s.Require().NoError(err, "MSI installation failed")
-
-	s.T().Log("Checking agent service status after MSI installation")
-	err = s.WaitForAgentService("Running")
-	s.Require().NoError(err, "Agent service status check failed")
-
-	s.T().Log("MSI installation and service startup completed successfully")
-}
-
 // InstallWithDiagnostics installs the MSI with comprehensive diagnostics collection:
 // - xperf tracing for system-wide performance analysis
 // - procdump collection to capture agent memory dump if it crashes during startup
@@ -815,17 +790,21 @@ func (s *BaseSuite) AssertSuccessfulConfigPromoteExperiment(configID string) {
 		HasARunningDatadogAgentService()
 }
 
-// AssertSuccessfulConfigStopExperiment that config experiment was stopped successfully
+// AssertSuccessfulConfigStopExperiment waits until the config experiment is stopped successfully.
 func (s *BaseSuite) AssertSuccessfulConfigStopExperiment() {
 	s.T().Helper()
 
-	err := s.WaitForInstallerService("Running")
-	s.Require().NoError(err)
-
-	s.Require().Host(s.Env().RemoteHost).HasDatadogInstaller().Status().
-		HasConfigState(consts.AgentPackage).
-		WithExperimentConfigEqual("").
-		HasARunningDatadogAgentService()
+	// The Installer can be running before the background watchdog has finished
+	// restoring stable config. Wait for rollback state, not just service startup,
+	// within the same 15-minute budget used by WaitForInstallerService.
+	s.Require().EventuallyWithT(func(c *assert.CollectT) {
+		assertions := suiteasserts.New(s, require.New(c))
+		assertions.Host(s.Env().RemoteHost).HasAService(consts.ServiceName).WithStatus("Running")
+		assertions.Host(s.Env().RemoteHost).HasDatadogInstaller().Status().
+			HasConfigState(consts.AgentPackage).
+			WithExperimentConfigEqual("").
+			HasARunningDatadogAgentService()
+	}, 15*time.Minute, 30*time.Second, "config experiment should be rolled back and services running")
 }
 
 // WaitForDaemonToStop waits for the daemon service PID or start time to change after the function is called.

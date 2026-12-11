@@ -143,5 +143,5 @@ func clearConfigurationErrors(hp healthplatformdef.Component, entityName string)
 	if hp == nil {
 		return
 	}
-	hp.ResolveIssue(adAnnotationIssueID(entityName))
+	_ = hp.ResolveIssue(adAnnotationIssueID(entityName))
 }

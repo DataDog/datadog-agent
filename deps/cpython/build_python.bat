@@ -10,7 +10,7 @@ set response_file=%sourcedir%\PCbuild\msbuild.rsp
 
 set script_errorlevel=0
 
-:: Avoid import-time bytecode writes during the build and ensurepip bootstrap.
+:: Avoid import-time bytecode writes during the build.
 set PYTHONDONTWRITEBYTECODE=1
 
 :: Point MSBuild at the hermetic MSVC, Windows SDK and VC project system from
@@ -58,6 +58,7 @@ echo "/p:TclVersion=%TCL_VERSION%" >> %response_file%
 :: Without DisableRegistryUse, the VC props fall back to registry lookups and a
 :: host Visual Studio silently wins over everything set below.
 echo "/p:DisableRegistryUse=true" >> %response_file%
+echo "/p:VcpkgEnabled=false" >> %response_file%
 :: The VC props expect these roots to keep their trailing separator, and MSBuild reads
 :: \" in a response file as an escaped quote, so the final backslash has to be doubled.
 echo "/p:VCTargetsPath=%VCTARGETS_PATH%\" >> %response_file%
@@ -131,6 +132,8 @@ if %errorlevel% neq 0 (
    set script_errorlevel=%errorlevel%
    goto :cleanup
 )
+
+rmdir /q /s %destdir%Lib\ensurepip || set script_errorlevel=1
 
 :cleanup
 :: Clean so that no artifacts produced by the build remain

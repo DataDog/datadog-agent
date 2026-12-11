@@ -17,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/discovery"
 
+	"github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/util"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -38,6 +39,13 @@ func groupResourceToGVRString(groupResource string) string {
 	// invalid group resource format
 	log.Errorf("invalid group resource %q. must be a valid RFC1123 subdomain in the format `{resource}.{group}` or `{resource}`", groupResource)
 	return ""
+}
+
+// isDedicatedGroupResource reports whether a `{resource}.{group}` or `{resource}` string names a resource that
+// workloadmeta never collects as Kubernetes metadata.
+func isDedicatedGroupResource(groupResource string) bool {
+	resource, group, _ := strings.Cut(groupResource, ".")
+	return util.IsDedicatedResource(group, resource)
 }
 
 // cleanDuplicateVersions detects if different versions are requested for the same resource within the same group

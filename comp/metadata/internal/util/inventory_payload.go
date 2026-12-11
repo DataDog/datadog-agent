@@ -179,11 +179,7 @@ func (i *InventoryPayload) FlareProvider() flaretypes.Provider {
 			// key-name-based) rather than the builder's default ScrubBytes, which applies
 			// regex replacers to raw text and corrupts JSON when a key name contains a
 			// pattern substring (e.g. "pass" in "cache_bypass_limit").
-			data, err := i.GetAsJSON()
-			if err != nil {
-				return err
-			}
-			scrubbed, err := scrubber.ScrubJSON(data)
+			scrubbed, err := i.GetAsScrubbedJSON()
 			if err != nil {
 				return err
 			}
@@ -214,11 +210,7 @@ func (i *InventoryPayload) Collect(_ context.Context) time.Duration {
 		return i.MinInterval
 	}
 
-	// Collect is called every MinInterval second. To maintain the same order of request as we did in 7.50.0
-	// We need to warranty that metadata information gets sent to the backend at least 1 minute past the startup time.
-	// The backend is resposible for creating the host entry in the DB using the information gathered by the agent.
-	// Since we upload the information to different endpoints, we could run into a race condition.
-	// Ensuring the request order and timeframe reduces the likelihood of hitting that race condition.
+	// Wait for the first run delay (inventories_first_run_delay, or SetFirstRunDelay) before the first payload.
 	if timeSince(i.createdAt) < i.firstRunDelay {
 		return i.firstRunDelay - timeSince(i.createdAt)
 	}
@@ -328,4 +320,15 @@ func (i *InventoryPayload) GetAsJSON() ([]byte, error) {
 	defer i.m.Unlock()
 
 	return json.MarshalIndent(i.getPayload(), "", "  ")
+}
+
+// GetAsScrubbedJSON returns the payload as a JSON string, scrubbed by key name. Use it whenever the payload is
+// displayed outside of the intake (CLI, flare, API endpoint): fields such as the secret hashes under
+// 'enc_info.hash_secret_id' are only meant for the backend and are removed here.
+func (i *InventoryPayload) GetAsScrubbedJSON() ([]byte, error) {
+	data, err := i.GetAsJSON()
+	if err != nil {
+		return nil, err
+	}
+	return scrubber.ScrubJSON(data)
 }

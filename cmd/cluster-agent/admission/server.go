@@ -18,6 +18,7 @@ import (
 	stdLog "log"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/DataDog/dd-trace-go/v2/ddtrace/ext"
@@ -135,11 +136,9 @@ func (s *Server) Register(uri string, webhookName string, webhookType admicommon
 	})
 }
 
-// Run starts the kubernetes admission webhook server.
-func (s *Server) Run(mainCtx context.Context) error {
-	// Registered before listening so that a failure to start leaves the server unhealthy.
-	healthHandle := health.RegisterReadiness("admission-controller-webhook")
-
+// Run starts the kubernetes admission webhook server. healthHandle is only
+// read once the server listens, so that a failure to start leaves it unhealthy.
+func (s *Server) Run(mainCtx context.Context, healthHandle *health.Handle) error {
 	var tlsMinVersion uint16 = tls.VersionTLS13
 	if pkgconfigsetup.Datadog().GetBool("cluster_agent.allow_legacy_tls") {
 		tlsMinVersion = tls.VersionTLS10
@@ -310,24 +309,24 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, webhookName stri
 		admissionReview := &admiv1.AdmissionReview{}
 		admissionReview.SetGroupVersionKind(*gvk)
 
+		admissionRequest := Request{
+			Context:       r.Context(),
+			UID:           admissionReviewReq.Request.UID,
+			Kind:          admissionReviewReq.Request.Kind,
+			Name:          admissionReviewReq.Request.Name,
+			Namespace:     admissionReviewReq.Request.Namespace,
+			Operation:     admissionregistrationv1.OperationType(admissionReviewReq.Request.Operation),
+			UserInfo:      &admissionReviewReq.Request.UserInfo,
+			Object:        admissionReviewReq.Request.Object.Raw,
+			OldObject:     admissionReviewReq.Request.OldObject.Raw,
+			DryRun:        admissionReviewReq.Request.DryRun,
+			DynamicClient: dc,
+			APIClient:     apiClient,
+		}
 		var admissionResponse *admiv1.AdmissionResponse
-		if probeResp := probeResponse(admissionReviewReq.Request.Object.Raw); probeResp != nil {
+		if probeResp := probeResponse(webhookType, &admissionRequest); probeResp != nil {
 			admissionResponse = probeResp
 		} else {
-			admissionRequest := Request{
-				Context:       r.Context(),
-				UID:           admissionReviewReq.Request.UID,
-				Kind:          admissionReviewReq.Request.Kind,
-				Name:          admissionReviewReq.Request.Name,
-				Namespace:     admissionReviewReq.Request.Namespace,
-				Operation:     admissionregistrationv1.OperationType(admissionReviewReq.Request.Operation),
-				UserInfo:      &admissionReviewReq.Request.UserInfo,
-				Object:        admissionReviewReq.Request.Object.Raw,
-				OldObject:     admissionReviewReq.Request.OldObject.Raw,
-				DryRun:        admissionReviewReq.Request.DryRun,
-				DynamicClient: dc,
-				APIClient:     apiClient,
-			}
 			admissionResponse = webhookFunc(&admissionRequest)
 			processingFailed = admissionRequest.ProcessingFailed
 		}
@@ -356,24 +355,24 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, webhookName stri
 		admissionReview := &admiv1beta1.AdmissionReview{}
 		admissionReview.SetGroupVersionKind(*gvk)
 
+		admissionRequest := Request{
+			Context:       r.Context(),
+			UID:           admissionReviewReq.Request.UID,
+			Kind:          admissionReviewReq.Request.Kind,
+			Name:          admissionReviewReq.Request.Name,
+			Namespace:     admissionReviewReq.Request.Namespace,
+			Operation:     admissionregistrationv1.OperationType(admissionReviewReq.Request.Operation),
+			UserInfo:      &admissionReviewReq.Request.UserInfo,
+			Object:        admissionReviewReq.Request.Object.Raw,
+			OldObject:     admissionReviewReq.Request.OldObject.Raw,
+			DryRun:        admissionReviewReq.Request.DryRun,
+			DynamicClient: dc,
+			APIClient:     apiClient,
+		}
 		var admissionResponse *admiv1.AdmissionResponse
-		if probeResp := probeResponse(admissionReviewReq.Request.Object.Raw); probeResp != nil {
+		if probeResp := probeResponse(webhookType, &admissionRequest); probeResp != nil {
 			admissionResponse = probeResp
 		} else {
-			admissionRequest := Request{
-				Context:       r.Context(),
-				UID:           admissionReviewReq.Request.UID,
-				Kind:          admissionReviewReq.Request.Kind,
-				Name:          admissionReviewReq.Request.Name,
-				Namespace:     admissionReviewReq.Request.Namespace,
-				Operation:     admissionregistrationv1.OperationType(admissionReviewReq.Request.Operation),
-				UserInfo:      &admissionReviewReq.Request.UserInfo,
-				Object:        admissionReviewReq.Request.Object.Raw,
-				OldObject:     admissionReviewReq.Request.OldObject.Raw,
-				DryRun:        admissionReviewReq.Request.DryRun,
-				DynamicClient: dc,
-				APIClient:     apiClient,
-			}
 			admissionResponse = webhookFunc(&admissionRequest)
 			processingFailed = admissionRequest.ProcessingFailed
 		}
@@ -404,37 +403,42 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, webhookName stri
 // probeMeta is used for lightweight partial unmarshalling of an object's metadata.
 type probeMeta struct {
 	Metadata struct {
-		Labels map[string]string `json:"labels"`
+		Labels      map[string]string `json:"labels"`
+		Annotations map[string]string `json:"annotations"`
 	} `json:"metadata"`
 }
 
-// isProbe checks whether the raw object carries the admission probe label.
-func isProbe(raw []byte) bool {
-	var meta probeMeta
-	if err := json.Unmarshal(raw, &meta); err != nil {
-		return false
-	}
-	return meta.Metadata.Labels[admicommon.ProbeLabelKey] == "true"
-}
+var probeKind = metav1.GroupVersionKind{Group: "", Version: "v1", Kind: "ConfigMap"}
 
-// probeResponse returns a short-circuit AdmissionResponse for probe objects,
-// adding the probe-received annotation without running any mutation logic.
-// Returns nil for non-probe objects.
-func probeResponse(raw []byte) *admiv1.AdmissionResponse {
-	if !isProbe(raw) {
+// probeResponse returns a short-circuit AdmissionResponse for the ConfigMap
+// creations the probe webhook routes here, adding the probe-received annotation
+// without running any webhook logic. Returns nil for every other request.
+func probeResponse(webhookType admicommon.WebhookType, req *Request) *admiv1.AdmissionResponse {
+	if webhookType != admicommon.MutatingWebhook ||
+		req.Kind != probeKind ||
+		req.Operation != admissionregistrationv1.Create {
 		return nil
 	}
 
-	patch := []byte(`[{"op":"add","path":"/metadata/annotations","value":{"` +
-		admicommon.ProbeReceivedAnnotationKey + `":"true"}}]`)
-	patchType := admiv1.PatchTypeJSONPatch
-
-	return &admiv1.AdmissionResponse{
-		Allowed:   true,
-		Patch:     patch,
-		PatchType: &patchType,
+	var meta probeMeta
+	if err := json.Unmarshal(req.Object, &meta); err != nil || meta.Metadata.Labels[admicommon.ProbeLabelKey] != "true" {
+		return nil
 	}
+
+	if !pkgconfigsetup.Datadog().GetBool("admission_controller.probe.enabled") ||
+		req.Namespace != namespace.GetResourcesNamespace() {
+		return nil
+	}
+
+	patch := `[{"op":"add","path":"/metadata/annotations","value":{"` + admicommon.ProbeReceivedAnnotationKey + `":"true"}}]`
+	if meta.Metadata.Annotations != nil {
+		patch = `[{"op":"add","path":"/metadata/annotations/` + jsonPointerEscaper.Replace(admicommon.ProbeReceivedAnnotationKey) + `","value":"true"}]`
+	}
+	return admicommon.MutationResponse([]byte(patch), nil)
 }
+
+// jsonPointerEscaper escapes a JSON Pointer reference token (RFC 6901).
+var jsonPointerEscaper = strings.NewReplacer("~", "~0", "/", "~1")
 
 // responseV1ToV1beta1 converts a v1.AdmissionResponse into a v1beta1.AdmissionResponse.
 func responseV1ToV1beta1(resp *admiv1.AdmissionResponse) *admiv1beta1.AdmissionResponse {

@@ -6,9 +6,12 @@
 package auditorimpl
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,6 +22,8 @@ import (
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	kubehealthmock "github.com/DataDog/datadog-agent/comp/logs-library/kubehealth/mock"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
+	auditor "github.com/DataDog/datadog-agent/comp/logs/auditor/def"
+	"github.com/DataDog/datadog-agent/pkg/logs/message"
 	"github.com/DataDog/datadog-agent/pkg/logs/sources"
 	"github.com/DataDog/datadog-agent/pkg/logs/types"
 )
@@ -270,6 +275,184 @@ func (suite *AuditorTestSuite) TestAuditorRegistryWriterSelection() {
 	}
 	auditor = newAuditor(deps)
 	suite.Equal("*auditorimpl.nonAtomicRegistryWriter", fmt.Sprintf("%T", auditor.registryWriter))
+}
+
+func (suite *AuditorTestSuite) TestAuditorFlushPeriodFromConfig() {
+	tests := []struct {
+		name     string
+		set      bool
+		seconds  float64
+		expected time.Duration
+	}{
+		{name: "unset uses the schema default", expected: defaultFlushPeriod},
+		{name: "whole seconds", set: true, seconds: 30, expected: 30 * time.Second},
+		{name: "fractional seconds", set: true, seconds: 0.25, expected: 250 * time.Millisecond},
+		{name: "zero falls back to the default", set: true, seconds: 0, expected: defaultFlushPeriod},
+		{name: "negative falls back to the default", set: true, seconds: -1, expected: defaultFlushPeriod},
+	}
+	for _, tt := range tests {
+		suite.Run(tt.name, func() {
+			configComponent := configmock.NewMock(suite.T())
+			configComponent.SetInTest("logs_config.run_path", suite.testRunPathDir)
+			if tt.set {
+				configComponent.SetInTest("logs_config.auditor_flush_interval", tt.seconds)
+			}
+			auditor := newAuditor(Dependencies{
+				Config: configComponent,
+				Log:    logmock.New(suite.T()),
+			})
+			suite.Equal(tt.expected, auditor.flushPeriod)
+		})
+	}
+}
+
+func (suite *AuditorTestSuite) ackPayload(identifier, offset string, ingestionTimestamp int64) *message.Payload {
+	origin := message.NewOrigin(suite.source)
+	origin.Identifier = identifier
+	origin.Offset = offset
+	return message.NewPayload([]*message.MessageMetadata{{
+		Origin:             origin,
+		IngestionTimestamp: ingestionTimestamp,
+	}}, nil, "", 0)
+}
+
+// TestShutdownFlushPersistsBufferedAcks queues acknowledgements, closes the
+// input the way Stop does, and checks the registry file written afterward.
+// The run loop must apply every buffered payload before it treats the closed
+// channel as exit, or those offsets never reach disk.
+func (suite *AuditorTestSuite) TestShutdownFlushPersistsBufferedAcks() {
+	suite.a.health = kubehealthmock.NewMockRegistrar().RegisterLiveness("logs-agent")
+	suite.a.registry = make(map[string]*RegistryEntry)
+	suite.a.entryTTL = 23 * time.Hour
+	suite.a.messageChannelSize = 4
+	suite.a.createChannels()
+
+	suite.a.inputChan <- suite.ackPayload("file:/var/log/a.log", "10", 1)
+	suite.a.inputChan <- suite.ackPayload("file:/var/log/b.log", "40", 2)
+	close(suite.a.inputChan)
+
+	go suite.a.run()
+	select {
+	case <-suite.a.done:
+	case <-time.After(time.Second):
+		suite.FailNow("auditor did not exit after its input channel closed")
+	}
+
+	suite.a.cleanupRegistry()
+	suite.Require().NoError(suite.a.flushRegistry())
+
+	data, err := os.ReadFile(suite.testRegistryPath)
+	suite.Require().NoError(err)
+	var registry JSONRegistry
+	suite.Require().NoError(json.Unmarshal(data, &registry))
+	suite.Equal("10", registry.Registry["file:/var/log/a.log"].Offset)
+	suite.Equal("40", registry.Registry["file:/var/log/b.log"].Offset)
+}
+
+func (suite *AuditorTestSuite) TestStopWritesRegistry() {
+	suite.a.entryTTL = 23 * time.Hour
+	suite.a.Start()
+	suite.a.SetOffset("file:/var/log/app.log", "25")
+	suite.a.Stop()
+
+	data, err := os.ReadFile(suite.testRegistryPath)
+	suite.Require().NoError(err)
+	var registry JSONRegistry
+	suite.Require().NoError(json.Unmarshal(data, &registry))
+	suite.Equal("25", registry.Registry["file:/var/log/app.log"].Offset)
+}
+
+func (suite *AuditorTestSuite) TestStopRewritesRegistry() {
+	suite.a.entryTTL = 23 * time.Hour
+	suite.a.Start()
+	suite.Require().NoError(suite.a.flushRegistry())
+	suite.Require().NoError(os.Remove(suite.testRegistryPath))
+
+	suite.a.Stop()
+	_, err := os.Stat(suite.testRegistryPath)
+	suite.NoError(err, "Stop did not rewrite the registry")
+}
+
+func (suite *AuditorTestSuite) TestFlushRewritesRegistry() {
+	suite.a.entryTTL = 23 * time.Hour
+	suite.a.Start()
+	defer suite.a.Stop()
+	suite.Require().NoError(suite.a.flushRegistry())
+	suite.Require().NoError(os.Remove(suite.testRegistryPath))
+
+	suite.a.Flush()
+	_, err := os.Stat(suite.testRegistryPath)
+	suite.NoError(err, "Flush did not rewrite the registry")
+}
+
+// TestFlushRegistryWithConcurrentUpdates flushes while tailers and the file
+// provider update entries, for the race detector to check that every entry
+// is read under registryMutex.
+func (suite *AuditorTestSuite) TestFlushRegistryWithConcurrentUpdates() {
+	suite.a.registry = manyEntries(4*registryEncodeBatchSize + 3)
+	identifiers := make([]string, 0, len(suite.a.registry))
+	for identifier := range suite.a.registry {
+		identifiers = append(identifiers, identifier)
+	}
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for updater := 0; updater < 3; updater++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; ; i++ {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				identifier := identifiers[i%len(identifiers)]
+				switch updater {
+				case 0:
+					suite.a.SetOffset(identifier, strconv.Itoa(i))
+				case 1:
+					suite.a.SetTailed(identifier, i%2 == 0)
+				default:
+					suite.a.KeepAlive(identifier)
+				}
+			}
+		}()
+	}
+	for i := 0; i < 5; i++ {
+		suite.Require().NoError(suite.a.flushRegistry())
+	}
+	close(stop)
+	wg.Wait()
+
+	suite.Len(suite.a.recoverRegistry(), len(identifiers))
+}
+
+// TestFlushRegistryRoundTripsThroughEachWriter writes a registry larger than
+// the write buffer and the batch size with each writer and reads it back.
+func (suite *AuditorTestSuite) TestFlushRegistryRoundTripsThroughEachWriter() {
+	for name, writer := range map[string]auditor.RegistryWriter{
+		"atomic":     NewAtomicRegistryWriter(),
+		"non-atomic": NewNonAtomicRegistryWriter(),
+	} {
+		suite.Run(name, func() {
+			registry := manyEntries(3*registryEncodeBatchSize + 11)
+			suite.a.registryWriter = writer
+			suite.a.registry = registry
+			suite.Require().NoError(suite.a.flushRegistry())
+
+			info, err := os.Stat(suite.testRegistryPath)
+			suite.Require().NoError(err)
+			suite.Greater(info.Size(), int64(64<<10), "the registry was not larger than the write buffers")
+
+			recovered := suite.a.recoverRegistry()
+			suite.Require().Len(recovered, len(registry))
+			for identifier, entry := range registry {
+				suite.Require().Contains(recovered, identifier)
+				suite.Equal(*entry, *recovered[identifier])
+			}
+		})
+	}
 }
 
 func TestScannerTestSuite(t *testing.T) {

@@ -20,6 +20,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -29,6 +30,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
+	"github.com/twmb/franz-go/pkg/kmsg"
 
 	"github.com/DataDog/datadog-agent/pkg/ebpf/ebpftest"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/kernelbugs"
@@ -39,6 +41,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/http"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/http/testutil"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/http2"
+	"github.com/DataDog/datadog-agent/pkg/network/protocols/kafka"
 	ebpftls "github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
 	gotlstestutil "github.com/DataDog/datadog-agent/pkg/network/protocols/tls/gotls/testutil"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/tls/nodejs"
@@ -722,6 +725,110 @@ func TestLimitListenerRegression(t *testing.T) {
 	})
 }
 
+// TestGoTLSWriteParsedOncePerCall checks that each Go TLS write is parsed once, including when growing the stack
+// restarts the prologue of crypto/tls.(*Conn).Write, which fires its entry probe again.
+func TestGoTLSWriteParsedOncePerCall(t *testing.T) {
+	modes := []ebpftest.BuildMode{ebpftest.RuntimeCompiled, ebpftest.CORE}
+	ebpftest.TestBuildModes(t, modes, "", func(t *testing.T) {
+		if !gotlstestutil.GoTLSSupported(t, NewUSMEmptyConfig()) {
+			t.Skip("GoTLS not supported for this setup")
+		}
+
+		certPath, keyPath, err := testutil.GetCertsPaths()
+		require.NoError(t, err)
+		cert, err := tls.LoadX509KeyPair(certPath, keyPath)
+		require.NoError(t, err)
+		ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{cert}})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = ln.Close() })
+		go func() {
+			for {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				go func() {
+					defer conn.Close()
+					tlsConn := conn.(*tls.Conn)
+					if tlsConn.Handshake() != nil {
+						return
+					}
+					_, _ = io.Copy(io.Discard, tlsConn.NetConn()) // raw, so the traced tls.Conn.Read doesn't parse requests again
+				}()
+			}
+		}()
+
+		cfg := NewUSMEmptyConfig()
+		cfg.EnableKafkaMonitoring = true
+		cfg.EnableGoTLSSupport = true
+		cfg.GoTLSExcludeSelf = false
+		usmMonitor := setupUSMTLSMonitor(t, cfg, useExistingConsumer)
+		utils.WaitForProgramsToBeTraced(t, consts.USMModuleName, GoTLSAttacherName, os.Getpid(),
+			utils.ManualTracingFallbackEnabled)
+
+		conn, err := tls.Dial("tcp", ln.Addr().String(), &tls.Config{InsecureSkipVerify: true})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = conn.Close() })
+		require.NoError(t, conn.Handshake())
+
+		recordBatch := makeRecordBatch(makeRecord())
+
+		partition := kmsg.NewProduceRequestTopicPartition()
+		partition.Records = recordBatch.AppendTo(partition.Records)
+
+		reqTopic := kmsg.NewProduceRequestTopic()
+		reqTopic.Partitions = append(reqTopic.Partitions, partition)
+		reqTopic.Topic = strings.Repeat("a", 5)
+
+		req := kmsg.NewProduceRequest()
+		req.SetVersion(8)
+		req.Acks = 1 // Leader Ack
+		req.TimeoutMillis = 1000
+		req.Topics = append(req.Topics, reqTopic)
+
+		formatter := kmsg.NewRequestFormatter(kmsg.FormatterClientID("kgo"))
+		reqData := formatter.AppendRequest(make([]byte, 0), &req, 1)
+
+		const expectedBucketIndex = 0 // topic sizes 1 to 10
+		bucket := func() uint64 {
+			telemetryMap, err := kafka.GetKernelTelemetryMap(usmMonitor.ebpfProgram.Manager.Manager)
+			require.NoError(t, err)
+			return telemetryMap.Topic_name_size_buckets[expectedBucketIndex]
+		}
+		before := bucket()
+
+		// Each write starts from a new goroutine's small stack and is made at a growing depth, so that some of them
+		// reach crypto/tls.(*Conn).Write right where its prologue has to grow the stack.
+		const writes = 2000
+		for depth := range writes {
+			done := make(chan error)
+			go func() {
+				done <- atStackDepth(depth, func() error {
+					_, err := conn.Write(reqData)
+					return err
+				})
+			}()
+			require.NoError(t, <-done)
+		}
+
+		require.Equal(t, before+writes, bucket(), "each write must be parsed exactly once")
+	})
+}
+
+// atStackDepth calls f below depth additional frames.
+//
+//go:noinline
+func atStackDepth(depth int, f func() error) error {
+	var frame [64]byte
+	if depth == 0 {
+		return f()
+	}
+	frame[depth%len(frame)] = byte(depth)
+	err := atStackDepth(depth-1, f)
+	runtime.KeepAlive(&frame)
+	return err
+}
+
 // Test that we can capture HTTPS traffic from Go processes started after the
 // tracer.
 func testHTTPGoTLSCaptureNewProcess(t *testing.T, cfg *config.Config, isHTTP2 bool) {
@@ -951,6 +1058,15 @@ const (
 	// useExistingConsumer is used to indicate that we should use the existing consumer instance
 	useExistingConsumer = false
 )
+
+// bpfDebugValues returns the BPFDebug values that load distinct programs in
+// the current build mode: only runtime compilation adds -DDEBUG=1.
+func bpfDebugValues() map[string]bool {
+	if ebpftest.GetBuildMode() == ebpftest.RuntimeCompiled {
+		return map[string]bool{"enabled": true, "disabled": false}
+	}
+	return map[string]bool{"disabled": false}
+}
 
 func setupUSMTLSMonitor(t *testing.T, cfg *config.Config, reinit bool) *Monitor {
 	usmMonitor, err := NewMonitor(cfg, nil, nil)

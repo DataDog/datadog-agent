@@ -336,8 +336,8 @@ func (s *testAgentConfigSuite) TestRevertsConfigExperimentWhenServiceDies() {
 		HasARunningDatadogAgentService().RuntimeConfig("--all").
 		WithValueEqual("log_to_console", false)
 
-	// Stop the agent service to trigger watchdog rollback
-	windowscommon.StopService(s.Env().RemoteHost, consts.ServiceName)
+	// Stop the Installer service to trigger watchdog rollback
+	s.Require().NoError(windowscommon.StopService(s.Env().RemoteHost, consts.ServiceName))
 
 	// Assert
 	s.AssertSuccessfulConfigStopExperiment()
@@ -563,57 +563,6 @@ func (s *testAgentConfigSuite) TestFailedConfigWriteRollsBack() {
 	s.mustPromoteConfigExperiment(config)
 }
 
-// TestManagedConfigActiveAfterUpgrade tests that the Agent's config is preserved after a package update.
-//
-// Partial regression test for WINA-1556, making sure that installation does not
-// modify the managed config or its permissions, preventing the Agent from accessing it.
-func (s *testAgentConfigSuite) TestManagedConfigActiveAfterUpgrade() {
-	s.T().Skip("Skipping test during migration to new config experiment")
-	// Arrange - Start with previous version and custom config
-	s.setAgentConfig()
-	s.installPreviousAgentVersion()
-
-	s.AssertSuccessfulConfigPromoteExperiment("empty")
-	s.Require().Host(s.Env().RemoteHost).
-		HasARunningDatadogAgentService().RuntimeConfig().
-		WithValueEqual("log_to_console", true)
-
-	// Set up a custom configuration
-	config := ConfigExperiment{
-		ID: "pre-upgrade-config",
-		Files: []ConfigExperimentFile{
-			{
-				Path:     "/datadog.yaml",
-				Contents: json.RawMessage(`{"log_to_console": false}`),
-			},
-		},
-	}
-
-	// Start and promote the config experiment to make it the stable config
-	s.mustStartConfigExperiment(config)
-	s.mustPromoteConfigExperiment(config)
-
-	s.Require().Host(s.Env().RemoteHost).
-		HasARunningDatadogAgentService().RuntimeConfig().
-		WithValueEqual("log_to_console", false)
-
-	// Act - Perform a package upgrade to current version
-	s.MustStartExperimentCurrentVersion()
-	s.AssertSuccessfulAgentStartExperiment(s.CurrentAgentVersion().PackageVersion())
-	_, err := s.Installer().PromoteExperiment(consts.AgentPackage)
-	s.Require().NoError(err, "daemon should respond to request")
-	s.AssertSuccessfulAgentPromoteExperiment(s.CurrentAgentVersion().PackageVersion())
-
-	// Assert - Verify that the configuration is preserved after the upgrade
-	// The promoted config should still be active after upgrade
-	s.AssertSuccessfulConfigPromoteExperiment(config.ID)
-
-	// Verify the runtime config values are still preserved after upgrade
-	s.Require().Host(s.Env().RemoteHost).
-		HasARunningDatadogAgentService().RuntimeConfig("--all").
-		WithValueEqual("log_to_console", false)
-}
-
 // TestConfigAltDir tests that the Agent's config can be updated
 // when using an alternate config and install path.
 func (s *testAgentConfigSuite) TestConfigAltDir() {
@@ -712,7 +661,7 @@ func (s *testAgentConfigSuite) TestConfigCustomUser() {
 	s.mustPromoteConfigExperiment(config)
 
 	s.Require().Host(s.Env().RemoteHost).
-		HasARunningDatadogAgentService().RuntimeConfig("all").
+		HasARunningDatadogAgentService().RuntimeConfig("--all").
 		WithValueEqual("log_to_console", false).
 		HasDDAgentUserFileAccess(agentUser).
 		HasRegistryKey(consts.RegistryKeyPath).
@@ -763,7 +712,7 @@ func (s *testAgentConfigSuite) TestConfigCustomUserAndAltDir() {
 	s.mustPromoteConfigExperiment(config)
 
 	s.Require().Host(s.Env().RemoteHost).
-		HasARunningDatadogAgentService().RuntimeConfig("all").
+		HasARunningDatadogAgentService().RuntimeConfig("--all").
 		WithValueEqual("log_to_console", false).
 		HasDDAgentUserFileAccess(agentUser).
 		HasRegistryKey(consts.RegistryKeyPath).

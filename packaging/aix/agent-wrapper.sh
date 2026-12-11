@@ -11,4 +11,6 @@ export LIBPATH=/opt/datadog-agent/rtloader:/opt/datadog-agent/embedded/lib:/opt/
 # "Failed to find error message id") instead of the real message.
 export NLSPATH=/opt/mqm/msg/%L/%N:/opt/mqm/msg/%L/%N.cat:/usr/mqm/msg/%L/%N:/usr/mqm/msg/%L/%N.cat${NLSPATH:+:$NLSPATH}
 export PATH=/opt/datadog-agent/embedded/bin:/opt/freeware/bin:/usr/sbin:/usr/bin:/bin:"${PATH}"
+# IBM J9 Java 8 (shipped with AIX) for JMXFetch.
+export PATH="$PATH:/usr/java8_64/jre/bin:/usr/java8_64/bin"
 exec /opt/datadog-agent/bin/agent/agent-bin "$@"

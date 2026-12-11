@@ -193,7 +193,7 @@ func (ts *TagStats) publishAndReset(statsd statsd.ClientInterface, sendAllStats 
 		count := counter.Swap(0)
 		if count > 0 {
 			_ = statsd.Count("datadog.trace_agent.normalizer.spans_malformed",
-				counter.Swap(0), append(tags, "reason:"+reason), 1)
+				count, append(tags, "reason:"+reason), 1)
 		}
 	}
 
@@ -250,19 +250,23 @@ type TracesDropped struct {
 	EOF atomic.Int64
 	// MSGPShortBytes is when a msgp payload is bad due to missing bytes
 	MSGPShortBytes atomic.Int64
+	// DuplicateStreamingString is when a v1 payload sends a string inline that it already sent,
+	// which would shift every later positional string reference.
+	DuplicateStreamingString atomic.Int64
 }
 
 func (s *TracesDropped) tagCounters() map[string]*atomic.Int64 {
 	return map[string]*atomic.Int64{
-		"payload_too_large": &s.PayloadTooLarge,
-		"decoding_error":    &s.DecodingError,
-		"empty_trace":       &s.EmptyTrace,
-		"trace_id_zero":     &s.TraceIDZero,
-		"span_id_zero":      &s.SpanIDZero,
-		"foreign_span":      &s.ForeignSpan,
-		"timeout":           &s.Timeout,
-		"unexpected_eof":    &s.EOF,
-		"msgp_short_bytes":  &s.MSGPShortBytes,
+		"payload_too_large":          &s.PayloadTooLarge,
+		"decoding_error":             &s.DecodingError,
+		"empty_trace":                &s.EmptyTrace,
+		"trace_id_zero":              &s.TraceIDZero,
+		"span_id_zero":               &s.SpanIDZero,
+		"foreign_span":               &s.ForeignSpan,
+		"timeout":                    &s.Timeout,
+		"unexpected_eof":             &s.EOF,
+		"msgp_short_bytes":           &s.MSGPShortBytes,
+		"duplicate_streaming_string": &s.DuplicateStreamingString,
 	}
 }
 
@@ -467,6 +471,7 @@ func (s *Stats) update(recent *Stats) {
 	s.TracesDropped.Timeout.Add(recent.TracesDropped.Timeout.Load())
 	s.TracesDropped.EOF.Add(recent.TracesDropped.EOF.Load())
 	s.TracesDropped.MSGPShortBytes.Add(recent.TracesDropped.MSGPShortBytes.Load())
+	s.TracesDropped.DuplicateStreamingString.Add(recent.TracesDropped.DuplicateStreamingString.Load())
 	s.SpansMalformed.DuplicateSpanID.Add(recent.SpansMalformed.DuplicateSpanID.Load())
 	s.SpansMalformed.ServiceEmpty.Add(recent.SpansMalformed.ServiceEmpty.Load())
 	s.SpansMalformed.ServiceTruncate.Add(recent.SpansMalformed.ServiceTruncate.Load())

@@ -11,6 +11,7 @@ generate_module_bazel(
     strip_prefix = "libxml2-%s" % VERSION,
     tags = ["manual"],
     url = "https://download.gnome.org/sources/libxml2/2.15/libxml2-%s.tar.xz" % VERSION,
+    version = VERSION,
 )
 
 write_source_file(

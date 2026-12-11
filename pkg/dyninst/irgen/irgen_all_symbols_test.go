@@ -65,6 +65,9 @@ func TestIRGenAllProbes(t *testing.T) {
 			continue
 		}
 		t.Run(pkg, func(t *testing.T) {
+			if pkg == "sample" && os.Getenv("IRGEN_SKIP_ALL_PROBES_SAMPLE") == "1" {
+				t.Skip("IRGEN_SKIP_ALL_PROBES_SAMPLE=1: exhaustive sample IR generation disabled for this environment")
+			}
 			for _, cfg := range cfgs {
 				t.Run(cfg.String(), func(t *testing.T) {
 					t.Parallel()

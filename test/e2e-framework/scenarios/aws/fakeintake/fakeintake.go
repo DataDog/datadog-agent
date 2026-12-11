@@ -61,7 +61,7 @@ func NewECSFargateInstance(e aws.Environment, name string, option ...Option) (*f
 
 		taskDef, err := ecs.FargateTaskDefinitionWithAgent(e,
 			namer.ResourceName("taskdef"),
-			pulumi.String("fakeintake-ecs"),
+			pulumi.String(params.TaskFamilyName),
 			params.CPU, params.Memory,
 			map[string]awsxEcs.TaskDefinitionContainerDefinitionArgs{"fakeintake": *fargateLinuxContainerDefinition(apiKeyParam.Name, params)},
 			apiKeyParam.Name,
@@ -74,7 +74,7 @@ func NewECSFargateInstance(e aws.Environment, name string, option ...Option) (*f
 		if err != nil {
 			return err
 		}
-		e.Ctx().Log.Info(fmt.Sprintf("Fakeintake dashboard available at: https://dddev.datadoghq.com/dashboard/xzy-ybs-wz4/e2e-tests--fake-intake?fromUser=true&tpl_var_fake_intake_task_family[0]=%s-fakeintake-ecs", e.Ctx().Stack()), nil)
+		e.Ctx().Log.Info(fmt.Sprintf("Fakeintake dashboard available at: https://dddev.datadoghq.com/dashboard/xzy-ybs-wz4/e2e-tests--fake-intake?fromUser=true&tpl_var_fake_intake_task_family[0]=%s-%s", e.Ctx().Stack(), params.TaskFamilyName), nil)
 		useLoadBalancer := false
 		if params.LoadBalancerEnabled {
 			if len(e.DefaultFakeintakeLBs()) != 0 {
@@ -222,18 +222,7 @@ func fargateSvcLB(e aws.Environment, namer namer.Namer, taskDef *awsxEcs.Fargate
 }
 
 func fargateLinuxContainerDefinition(apiKeySSMParamName pulumi.StringInput, params *Params) *awsxEcs.TaskDefinitionContainerDefinitionArgs {
-	command := []string{}
-	if params.DDDevForwarding {
-		command = append(command, "--dddev-forward")
-	}
-
-	if params.RetentionPeriod != "" {
-		command = append(command, "-retention-period="+params.RetentionPeriod)
-	}
-
-	// Always supply the global RC signing key so fakeintake's TUF root is
-	// deterministic and matches what the agent is configured with at provision time.
-	command = append(command, "--rc-key-data="+fakeintake.DefaultRCSigningKeySeed)
+	command := serverArgs(params)
 
 	return &awsxEcs.TaskDefinitionContainerDefinitionArgs{
 		Name:        pulumi.String(containerName),

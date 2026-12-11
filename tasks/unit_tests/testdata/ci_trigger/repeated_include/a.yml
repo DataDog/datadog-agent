@@ -1,0 +1,2 @@
+job:
+  needs: [from_a]

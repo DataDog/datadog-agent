@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -70,6 +71,38 @@ type Directories struct {
 type State struct {
 	StableDeploymentID     string
 	ExperimentDeploymentID string
+}
+
+// WaitForExperimentRemoval waits until the experiment in progress when it is called is no
+// longer recorded, because it was removed or replaced. It returns an error if that doesn't
+// happen within the timeout.
+func (d *Directories) WaitForExperimentRemoval(ctx context.Context, timeout, interval time.Duration) error {
+	state, err := d.GetState()
+	if err != nil {
+		return fmt.Errorf("error getting state: %w", err)
+	}
+	experimentID := state.ExperimentDeploymentID
+	if experimentID == "" {
+		return nil
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+			return fmt.Errorf("experiment %s still in progress after %s", experimentID, timeout)
+		case <-ticker.C:
+			state, err := d.GetState()
+			// Reading the state can fail while the experiment directory is being removed.
+			if err == nil && state.ExperimentDeploymentID != experimentID {
+				return nil
+			}
+		}
+	}
 }
 
 // Operations is the list of operations to perform on the configs.
@@ -144,7 +177,9 @@ func (o *Operations) Apply(ctx context.Context, rootPath string) error {
 // under root as they are before any operation is applied.
 //
 // A placeholder is either RES[a.b.c], which reads the dotted key from /datadog.yaml, or
-// RES[/conf.d/x.d/conf.yaml:a.b.c], which reads it from the given config file. A
+// RES[/conf.d/x.d/conf.yaml:a.b.c], which reads it from the given config file. A key part
+// that traverses a list is a zero-based index, e.g. RES[instances.1.host]; an index past
+// the end of a non-empty list selects its last element. A
 // placeholder must make up an entire JSON string ("RES[...]") and is replaced by the
 // original value as JSON, keeping its type; a missing file or key yields null, which removes
 // the key in a merge patch.
@@ -176,12 +211,20 @@ func replaceRestores(operations *Operations, root *os.Root) error {
 		}
 		var value any = content
 		for _, part := range strings.Split(key, ".") {
-			m, ok := value.(map[string]any)
-			if !ok {
-				return nil, nil
-			}
-			value, ok = m[part]
-			if !ok {
+			switch v := value.(type) {
+			case map[string]any:
+				var ok bool
+				value, ok = v[part]
+				if !ok {
+					return nil, nil
+				}
+			case []any:
+				index, err := strconv.Atoi(part)
+				if err != nil || index < 0 || len(v) == 0 {
+					return nil, nil
+				}
+				value = v[min(index, len(v)-1)]
+			default:
 				return nil, nil
 			}
 		}
@@ -516,14 +559,14 @@ type configFileSpec struct {
 
 var (
 	allowedConfigFiles = []configFileSpec{
-		{pattern: "/datadog.yaml", owner: "dd-agent", group: "dd-agent", mode: 0640},
-		{pattern: "/otel-config.yaml", owner: "dd-agent", group: "dd-agent", mode: 0640},
-		{pattern: "/security-agent.yaml", owner: "root", group: "dd-agent", mode: 0640},
-		{pattern: "/system-probe.yaml", owner: "root", group: "dd-agent", mode: 0640},
+		{pattern: "/datadog.yaml", owner: AgentUser, group: AgentGroup, mode: 0640},
+		{pattern: "/otel-config.yaml", owner: AgentUser, group: AgentGroup, mode: 0640},
+		{pattern: "/security-agent.yaml", owner: "root", group: AgentGroup, mode: 0640},
+		{pattern: "/system-probe.yaml", owner: "root", group: AgentGroup, mode: 0640},
 		{pattern: "/application_monitoring.yaml", owner: "root", group: "root", mode: 0644},
-		{pattern: "/conf.d/*.yaml", owner: "dd-agent", group: "dd-agent", mode: 0640},
-		{pattern: "/conf.d/*.d/*.yaml", owner: "dd-agent", group: "dd-agent", mode: 0640},
-		{pattern: "/conf.d/snmp.d/credentials/*.yaml", owner: "dd-agent", group: "dd-agent", mode: 0640},
+		{pattern: "/conf.d/*.yaml", owner: AgentUser, group: AgentGroup, mode: 0640},
+		{pattern: "/conf.d/*.d/*.yaml", owner: AgentUser, group: AgentGroup, mode: 0640},
+		{pattern: "/conf.d/snmp.d/credentials/*.yaml", owner: AgentUser, group: AgentGroup, mode: 0640},
 	}
 
 	legacyPathPrefix = filepath.Join("managed", "datadog-agent", "stable")
@@ -558,7 +601,7 @@ func getConfigFileSpec(file string) *configFileSpec {
 				}
 			}
 		}
-		return &configFileSpec{pattern: normalizedFile, owner: "dd-agent", group: "dd-agent", mode: 0640}
+		return &configFileSpec{pattern: normalizedFile, owner: AgentUser, group: AgentGroup, mode: 0640}
 	}
 
 	for _, spec := range allowedConfigFiles {

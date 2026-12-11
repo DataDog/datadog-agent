@@ -36,25 +36,118 @@ or for instance add it in the `go.testEnvVars` if you are using a VSCode-based I
 
 ## Test with Local Agent Packages
 
-/// admonition | Limitations
-    type: warning
+**By default, an E2E run doesn't test your local checkout.** It installs an Agent that CI built:
+the packages of a CI pipeline for your commit, or the latest nightly when there is none. To test
+local changes, build a package from your checkout and pass it with `--local-package`, which
+installs it instead: the framework copies it to the
+host and installs it with the package manager (`apt-get install ./<file>.deb`; `yum`, `dnf` or
+`zypper` for RPMs; the MSI installer on Windows). It skips the install script and package
+repositories, and it doesn't check signatures, so an unsigned local build works.
 
-Local packaging is curently limited to DEB packages, only for Linux and Macos computers.
-This method relies on updating an existing agent package with the local Go binaries. As a consequence, this is incompatible with tests related to the agent packaging or the python integration.
-///
+### 1. Build the package
 
-From a developer environment (see [Using developer environments](../../../tutorials/dev/env.md)), you can create the agent package with your local code using:
+Bazel is the recommended way: it builds a complete package from your checkout, without root, and
+without touching `/opt/datadog-agent` on your machine.
+
 ```bash
-dda inv omnibus.build-repackaged-agent
+export PACKAGE_VERSION="$(dda inv -- agent.version --url-safe)"   # otherwise the version is the milestone plus "localbuild"
+bazel build //packages/agent/linux:debian    # or //packages/agent/linux:rpm
+# Run from the repository root. bin/ is git-ignored, and it is inside the checkout, which a
+# dev env mounts. debian.deb points at this build's versioned package; start from an empty
+# folder, since a folder holding two packages for the same architecture is refused
+rm -rf bin/e2e-pkg && mkdir -p bin/e2e-pkg/pkg
+cp "$(readlink -f bazel-bin/packages/agent/linux/debian.deb)" bin/e2e-pkg/pkg/
 ```
 
-You can then execute your E2E tests with the associated command:
+Build it on Linux (a developer environment or a workspace). With the remote cache it takes a few
+minutes. Bazel builds for the machine it runs on, so an arm64 machine, such as an arm64
+workspace, produces an `arm64` package.
+
+Release packages are still built by omnibus, and the Bazel package still differs from them in a
+few ways, one of which a test can notice (`agent version` reports `Commit: dev`): see
+[Bazel package limitations](bazel-package-limitations.md).
+
+The omnibus alternative replaces the binaries in the latest nightly package with your local
+build. It only produces DEB packages, overwrites `/opt/datadog-agent` on the machine it runs on
+(use a [developer environment](../../../tutorials/dev/env.md)), and it can't be used to test
+packaging or Python integration changes:
+
 ```bash
-# Run tests with a specific agent version
-dda inv new-e2e-tests.run --targets ./examples --run TestVMSuiteEx5 --local-package $(pwd)/omnibus
+dda inv omnibus.build-repackaged-agent     # then pass --local-package $(pwd)/omnibus
 ```
 
-Make sure to replace `examples` with the package you want to test and to target the test you want to run with `--run`.
+### 2. Run the test with the package
+
+`--local-package` takes a file, or a directory with the package under `pkg/` (`suse/pkg/` for
+SUSE). A directory may hold FIPS and non-FIPS packages: the one matching the Agent flavor is
+picked, and `-dbg` packages are ignored. Blank `E2E_PIPELINE_ID` so the run doesn't also pick up
+a pipeline's artifacts for your commit:
+
+```bash
+E2E_PIPELINE_ID="" dda inv new-e2e-tests.run \
+  --targets=./tests/agent-subcommands/status --run='^TestLinuxStatusSuite$' \
+  --local-package=bin/e2e-pkg
+```
+
+The run log shows `Found local package to install <path>` for each host it provisions.
+
+### Match the host to the package
+
+The package architecture must match the test host. A suite that doesn't set an OS in its code gets
+a host of the package's architecture. For an `arm64` package, also pick an OS that has an arm64
+AMI, since the default `ubuntu:22-04` has none:
+
+```bash
+E2E_PIPELINE_ID="" dda inv new-e2e-tests.run \
+  --targets=./tests/agent-subcommands/status --run='^TestLinuxStatusSuite$' \
+  --local-package=bin/e2e-pkg -c ddinfra:osDescriptor=debian:12
+```
+
+The run log shows the host chosen for each provisioning, for example
+`host OS: debian:12:arm64 (OS from ddinfra:osDescriptor, architecture from local package <file>)`.
+For suites that pin their OS (`-c ddinfra:osArch` moves a pinned Linux host) and the full rules, see
+`test/e2e-framework/AGENTS.md` § "Choosing the host OS at run time".
+
+### Which tests can use a local package
+
+Suites that can use a local package include those that let the framework install the Agent on a
+VM (`awshost.Provisioner` and the other host provisioners, with their default Agent version). That
+covers most suites that test Agent behavior on a host: subcommands, configuration, checks,
+fakeintake payloads, and so on.
+
+It is ignored, or can't apply, in these cases:
+
+| Suites | Why | What to use instead |
+|---|---|---|
+| Install script, upgrade and step-by-step tests (`tests/agent-platform/tests/`) | They provision the VM without an Agent and install it themselves, from the pipeline's repository | A CI pipeline (`--pipeline-id`) |
+| Installer and Fleet tests (`tests/installer/`, `tests/fleet/`) | They install packages through the installer, from the pipeline's OCI artifacts | A CI pipeline |
+| Suites that pin a version in code with `agentparams.WithVersion` | It replaces the local package. `WithPipeline` and `WithLatest` don't, so suites with those still install the local package | Remove the option locally, or use a pipeline |
+| Docker, Kubernetes and ECS suites | They run the Agent image, not a package | `--agent-image` (see [below](#test-with-local-agent-image)) |
+| `ddagent:version` set in the config | It takes precedence over `--local-package` | Unset it |
+| Suites that require `E2E_PIPELINE_ID` (e.g. `tests/fips-compliance/`) | They pull pipeline-built images and fail fast without one | A CI pipeline, or run the job in the PR's pipeline |
+
+### Validating a test-only change
+
+A change to test code alone, such as switching a suite to `ProvisionerNoFakeIntake` or
+removing an `UpdateEnv`, doesn't need a local package, but the Agent version still matters:
+a suite can pass with a released Agent and fail with the one the PR's pipeline builds. Run it
+both ways:
+
+- Locally, pin the Agent so that the run can be repeated: `-c ddagent:version=<release>` (for
+  example the latest stable), or `--pipeline-id <id>` to install the PR pipeline's packages.
+  Without either, you get whatever nightly is latest at the time, and the run doesn't record
+  which one: on Linux only the `Setting up datadog-agent (...)` line of the install output shows
+  it, and Windows doesn't log it.
+- In CI, re-run the suite's job in the PR's own pipeline and wait for it to succeed. A suite
+  that passes inside a failed job doesn't count, and neither does a local pass. A test that
+  passed only after gotestsum re-ran it is a failure to investigate, not a pass. Compare with
+  the same test on `main` in CI Visibility before calling a failure flaky.
+
+Separate suites can run in parallel from one worktree each, but each new worktree builds the test
+binary with a cold Bazel cache first, which takes about 15 minutes before anything is
+provisioned. Each run must also hold valid AWS credentials until teardown, because an expired
+SSO session makes Pulumi's `credential_process` time out partway through. If you kill a run,
+the stack stays locked: run `pulumi cancel` and `pulumi destroy` on it before running it again.
 
 ## Test with Local Agent Image
 
@@ -88,4 +181,25 @@ And finally, execute your E2E tests with the associated command:
 dda inv -e new-e2e-tests.run --targets ./tests/containers \
   --run TestDockerSuite/TestDSDWithUDP \
   --agent-image 376334461865.dkr.ecr.us-east-1.amazonaws.com/agent-e2e-tests:$USER
+```
+
+## Monitoring a local run
+
+A run goes through four phases: compiling the test binary (several silent minutes on a cold
+cache), provisioning with Pulumi, running the tests, and destroying the stack. These are the
+ways to follow it and look at it afterwards.
+
+| What | Where | Notes |
+|---|---|---|
+| Live console | The task's output (`--verbose` is on by default; `--no-verbose` shortens it) | Streams the Pulumi resource events (`creating`, `created`, `**failed**`) and the test output, prefixed `multi.go:` |
+| Test events as they happen | `e2e_test_output.json.<attempt>.part` at the repository root, while the run is going | `go test -json` lines. `run` events stream live; with testify suites, the subtests' `pass`/`fail` events only arrive when the whole suite finishes |
+| Final results | `e2e_test_output.json` and `junit-out-*.xml` at the repository root | `--result-json` moves the JSON file; `--junit-tar` adds a tarball of the JUnit files, which stay where they are |
+| Per-test output and diagnostics | `~/e2e-output/<Suite>_<timestamp>/<Test>/`, with `~/e2e-output/latest` pointing at the last run | Change it with `E2E_OUTPUT_DIR` or `configParams.outputDir`. A failed test leaves an Agent flare here (`datadog-agent-<time>-info.zip`) |
+| Command telemetry | One `dda` span per command, sent by `dda` | Resource `inv new-e2e-tests.run`, with duration, exit code, the tail of the error output, and who ran it (`exec.actor`: `human`, `claude`, …). No per-test data. `dda self telemetry show log` shows submission errors |
+
+For example, to list test progress from another terminal:
+
+```bash
+jq -r 'select(.Test != null and (.Action == "run" or .Action == "pass" or .Action == "fail"))
+       | "\(.Time[11:19]) \(.Action) \(.Test) \(.Elapsed // "")"' e2e_test_output.json.0.part
 ```

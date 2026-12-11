@@ -1,11 +1,22 @@
 load("@rules_go//go:def.bzl", "go_library")
 
+filegroup(
+    name = "testdata",
+    srcs = [
+        "testdata/docker-compose.yml",
+        "testdata/plaintext.conf",
+        "testdata/tls.conf",
+    ],
+    visibility = ["//bazel/kmt:__subpackages__"],
+)
+
 go_library(
     name = "amqp",
     srcs = [
         "client.go",
         "server.go",
     ],
+    data = [":testdata"],
     importpath = "github.com/DataDog/datadog-agent/pkg/network/protocols/amqp",
     visibility = ["//visibility:public"],
     deps = [

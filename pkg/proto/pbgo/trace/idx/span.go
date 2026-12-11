@@ -460,7 +460,7 @@ func UnmarshalStreamingString(bts []byte, strings *StringTable) (index uint32, o
 			err = msgp.WrapError(err, "Failed to read streaming string as a string")
 			return
 		}
-		index = strings.Add(s)
+		index, err = strings.addStreaming(s)
 	} else {
 		index, o, err = msgp.ReadUint32Bytes(bts)
 		if err != nil {
@@ -471,6 +471,7 @@ func UnmarshalStreamingString(bts []byte, strings *StringTable) (index uint32, o
 			err = fmt.Errorf("Streaming string referenced an unseen string index %d (string table length: %d)", index, strings.Len())
 			return
 		}
+		index = strings.resolveWire(index)
 	}
 	return
 }
@@ -508,7 +509,7 @@ func harvestUnknownFieldStringsDepth(bts []byte, strings *StringTable, depth int
 			err = msgp.WrapError(err, "Failed to read string in unknown field")
 			return
 		}
-		strings.Add(s)
+		_, err = strings.addStreaming(s)
 	case msgp.ArrayType:
 		var sz uint32
 		sz, o, err = limitedReadArrayHeaderBytes(bts)
@@ -1878,6 +1879,11 @@ func (s *InternalSpan) handlePromotedMetaFields(metaKey, metaVal uint32, convert
 	case "_dd.git.commit.sha":
 		convertedFields.GitCommitShaRef = metaVal
 	case "_dd.p.dm":
+		// The first non-zero decision maker of the chunk wins. Mechanism 0 ("-0") is the tracer's
+		// startup fallback and is indistinguishable from unset, so a later real decision replaces it.
+		if convertedFields.SamplingMechanism != 0 {
+			return
+		}
 		payloadDecisionMaker := s.Strings.Get(metaVal)
 		payloadDecisionMaker, _ = strings.CutPrefix(payloadDecisionMaker, "-")
 		var err error

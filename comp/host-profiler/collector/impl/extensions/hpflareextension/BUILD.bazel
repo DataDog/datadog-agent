@@ -30,6 +30,7 @@ dd_agent_go_test(
     srcs = [
         "config_test.go",
         "extension_test.go",
+        "server_test.go",
     ],
     embed = [":hpflareextension"],
     deps = [

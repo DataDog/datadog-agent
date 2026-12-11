@@ -1,0 +1,30 @@
+receivers:
+    otlp:
+
+exporters:
+    nop:
+
+extensions:
+    # api.key: ${env:DD_API_KEY} with DD_API_KEY=ENC[...]: the handle is replaced
+    # by the resolved core API key, the explicit site is kept.
+    datadog:
+        api:
+            key: "ENC[vault://dd-api-key]"
+            site: datadoghq.eu
+    # A plain key is kept; the unset site is filled from the core config.
+    datadog/plain:
+        api:
+            key: user-supplied-key
+
+service:
+    extensions: [datadog, datadog/plain]
+    pipelines:
+        traces:
+            receivers: [nop]
+            exporters: [nop]
+        metrics:
+            receivers: [nop]
+            exporters: [nop]
+        logs:
+            receivers: [nop]
+            exporters: [nop]

@@ -9,6 +9,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
@@ -54,4 +55,18 @@ func GetAMI(descriptor *e2eos.Descriptor) (string, error) {
 	}
 
 	return platforms[descriptor.Flavor.String()][string(descriptor.Architecture)][descriptor.Version], nil
+}
+
+// AvailableVersions returns the sorted versions of flavor that have an AMI for arch in platforms.json.
+func AvailableVersions(flavor e2eos.Flavor, arch e2eos.Architecture) []string {
+	platforms, err := getPlatforms()
+	if err != nil {
+		return nil
+	}
+	versions := make([]string, 0, len(platforms[flavor.String()][string(arch)]))
+	for version := range platforms[flavor.String()][string(arch)] {
+		versions = append(versions, version)
+	}
+	slices.Sort(versions)
+	return versions
 }

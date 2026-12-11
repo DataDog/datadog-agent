@@ -1,3 +1,5 @@
+load("@bazel_lib//lib:write_source_files.bzl", "write_source_file")
+load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
 load("@rules_python//python:py_binary.bzl", "py_binary")
 load("@rules_python//python:py_library.bzl", "py_library")
 load("@rules_python//python:py_test.bzl", "py_test")
@@ -8,6 +10,53 @@ py_library(
     name = "gather_licenses_lib",
     srcs = ["gather_licenses.py"],
     deps = ["//tasks:licenses"],
+)
+
+py_binary(
+    name = "license_names",
+    srcs = ["license_names.py"],
+    visibility = ["//visibility:public"],
+)
+
+py_test(
+    name = "license_names_test",
+    srcs = [
+        "license_names.py",
+        "license_names_test.py",
+    ],
+)
+
+py_binary(
+    name = "project_license",
+    srcs = ["project_license.py"],
+    visibility = ["//visibility:public"],
+)
+
+py_test(
+    name = "project_license_test",
+    srcs = [
+        "project_license.py",
+        "project_license_test.py",
+    ],
+)
+
+run_binary(
+    name = "gen_third_party_license_names",
+    srcs = ["//:LICENSE-3rdparty.csv"],
+    outs = ["LICENSE-3rdparty-names.txt.new"],
+    args = [
+        "--csv",
+        "$(execpath //:LICENSE-3rdparty.csv)",
+        "--out",
+        "$(execpath LICENSE-3rdparty-names.txt.new)",
+    ],
+    tool = ":license_names",
+)
+
+write_source_file(
+    name = "write_third_party_license_names",
+    in_file = ":gen_third_party_license_names",
+    out_file = "LICENSE-3rdparty-names.txt",
 )
 
 py_binary(

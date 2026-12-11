@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    When the Private Action Runner stops, in-flight actions now get up to 60 seconds to finish, down from 170, whatever
+    ``task_timeout`` is. After that, the executor cancels the actions that are still running and the control plane
+    (``par-control``) reports them as interrupted instead of dropping their results. Both processes stop within
+    70 seconds, which fits systemd's default 90-second stop timeout.

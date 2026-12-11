@@ -59,8 +59,6 @@ var (
 	tracerOffsetGuesserRunner = offsetguess.TracerOffsets.Offsets
 
 	errCORETracerNotSupported = errors.New("CO-RE tracer not supported on this platform")
-
-	rhel9KernelVersion = kernel.VersionCode(5, 14, 0)
 )
 
 // ClassificationSupported returns true if the current kernel version supports the classification feature.
@@ -79,23 +77,7 @@ func ClassificationSupported(config *config.Config) bool {
 		return false
 	}
 
-	if currentKernelVersion < classificationMinimumKernel {
-		return false
-	}
-
-	// TODO: fix protocol classification is not supported on RHEL 9+
-	family, err := kernel.Family()
-	if err != nil {
-		log.Warnf("could not determine OS family: %s", err)
-		return false
-	}
-
-	if family == "rhel" && currentKernelVersion >= rhel9KernelVersion {
-		log.Warn("protocol classification is currently not supported on RHEL 9+")
-		return false
-	}
-
-	return true
+	return currentKernelVersion >= classificationMinimumKernel
 }
 
 // LoadTracer loads the co-re/prebuilt/runtime compiled network tracer, depending on config
@@ -173,6 +155,7 @@ func loadTracerFromAsset(buf bytecode.AssetReader, runtimeTracer, coreTracer boo
 	var closeProtocolClassifierSocketFilterFn func()
 	classificationSupported := ClassificationSupported(config)
 	util.AddBoolConst(&mgrOpts, "protocol_classification_enabled", classificationSupported)
+	util.AddBoolConst(&mgrOpts, "cert_collection_enabled", config.EnableCertCollection)
 	var tailCallsIdentifiersSet map[manager.ProbeIdentificationPair]struct{}
 
 	if classificationSupported {
@@ -209,13 +192,25 @@ func loadTracerFromAsset(buf bytecode.AssetReader, runtimeTracer, coreTracer boo
 		}
 	}
 
+	if !config.EnableCertCollection {
+		// Kernels before 4.7 don't know about per-cpu array maps, which would prevent
+		// loading the tracer even though the cert scratch map is unused without cert collection.
+		mgrOpts.MapSpecEditors[probes.SSLCertScratchMap] = manager.MapSpecEditor{
+			Type:       ebpf.Array,
+			EditorFlag: manager.EditType,
+		}
+	}
+
 	if config.FailedConnectionsSupported() {
 		util.AddBoolConst(&mgrOpts, "tcp_failed_connections_enabled", true)
 	}
 
 	// Use the config to determine what kernel probes should be enabled
-	enabledProbes, err := enabledProbes(config, runtimeTracer, coreTracer)
+	enabledProbes, err := enabledProbes(config, runtimeTracer, coreTracer, mgrOpts.MapEditors[probes.ConntrackMap] != nil)
 	if err != nil {
+		if closeProtocolClassifierSocketFilterFn != nil {
+			closeProtocolClassifierSocketFilterFn()
+		}
 		return nil, nil, fmt.Errorf("invalid probe configuration: %v", err)
 	}
 
@@ -250,6 +245,14 @@ func loadTracerFromAsset(buf bytecode.AssetReader, runtimeTracer, coreTracer boo
 	}
 
 	if err := m.InitWithOptions(buf, &mgrOpts); err != nil {
+		if closeProtocolClassifierSocketFilterFn != nil {
+			closeProtocolClassifierSocketFilterFn()
+		}
+		// The caller may load again, so release what this failed attempt registered. Stop is a no-op
+		// if the load itself failed, and releases the maps and programs if an AfterInit modifier failed.
+		_ = m.Manager.Stop(manager.CleanAll)
+		ebpftelemetry.ClearHelperErrorKeys(m.Name)
+		ebpftelemetry.UnregisterTelemetry(m.Manager)
 		return nil, nil, fmt.Errorf("failed to init ebpf manager: %w", err)
 	}
 
@@ -259,16 +262,20 @@ func loadTracerFromAsset(buf bytecode.AssetReader, runtimeTracer, coreTracer boo
 func loadCORETracer(config *config.Config, mgrOpts manager.Options, connCloseEventHandler *perf.EventHandler) (*ddebpf.Manager, func(), error) {
 	var m *ddebpf.Manager
 	var closeFn func()
-	var err error
-	err = ddebpf.LoadCOREAsset(netebpf.ModuleFileName("tracer", config.BPFDebug), func(ar bytecode.AssetReader, o manager.Options) error {
+	err := ddebpf.LoadCOREAsset("tracer.o", func(ar bytecode.AssetReader, o manager.Options) error {
 		o.RemoveRlimit = mgrOpts.RemoveRlimit
 		o.MapSpecEditors = mgrOpts.MapSpecEditors
+		o.MapEditors = mgrOpts.MapEditors
 		o.ConstantEditors = mgrOpts.ConstantEditors
 		o.DefaultKprobeAttachMethod = mgrOpts.DefaultKprobeAttachMethod
 		o.DefaultKProbeMaxActive = mgrOpts.DefaultKProbeMaxActive
 		o.BypassEnabled = mgrOpts.BypassEnabled
-		m, closeFn, err = tracerLoaderFromAsset(ar, false, true, config, o, connCloseEventHandler)
-		return err
+		// The tp_btf trial load can pass while the verifier rejects the full program.
+		return util.RetryWithoutTPBTF(probes.NetDevQueueTPBTF, func() error {
+			var err error
+			m, closeFn, err = tracerLoaderFromAsset(ar, false, true, config, o, connCloseEventHandler)
+			return err
+		})
 	})
 
 	return m, closeFn, err
@@ -285,7 +292,7 @@ func loadRuntimeCompiledTracer(config *config.Config, mgrOpts manager.Options, c
 }
 
 func loadPrebuiltTracer(config *config.Config, mgrOpts manager.Options, connCloseEventHandler *perf.EventHandler) (*ddebpf.Manager, func(), error) {
-	buf, err := netebpf.ReadBPFModule(config.BPFDir, config.BPFDebug)
+	buf, err := netebpf.ReadBPFModule(config.BPFDir)
 	if err != nil {
 		return nil, nil, fmt.Errorf("could not read bpf module: %w", err)
 	}

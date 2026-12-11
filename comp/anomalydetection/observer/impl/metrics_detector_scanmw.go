@@ -65,11 +65,10 @@ type ScanMWDetector struct {
 	series map[scanmwStateKey]*scanmwSeriesState
 	// Shared scratch avoids retaining a scan buffer per series and aggregation.
 	scanBuf   []observer.Point
-	workspace scanDetectorWorkspace
+	workspace stableDetectorWorkspace
 
 	// Cache the discovered series list across Detect calls.
-	cachedRefs []observer.SeriesRef
-	cachedGen  uint64
+	selection detectorSeriesSelection
 }
 
 // NewScanMWDetector normalizes and copies configuration once at construction.
@@ -87,6 +86,14 @@ func NewScanMWDetector(cfg ScanMWConfig) *ScanMWDetector {
 	if cfg.MaxPoints < cfg.MinPoints {
 		logging.Warnf("ScanMW max_points=%d is below min_points=%d; using %d", cfg.MaxPoints, cfg.MinPoints, cfg.MinPoints)
 		cfg.MaxPoints = cfg.MinPoints
+	}
+	if cfg.MinSegment > cfg.MaxPoints/2 {
+		fallback := defaults.MinSegment
+		if fallback > cfg.MaxPoints/2 {
+			fallback = max(1, cfg.MaxPoints/2)
+		}
+		logging.Warnf("ScanMW min_segment=%d exceeds half of max_points=%d; using %d", cfg.MinSegment, cfg.MaxPoints, fallback)
+		cfg.MinSegment = fallback
 	}
 	if cfg.SignificanceThreshold <= 0 {
 		cfg.SignificanceThreshold = defaults.SignificanceThreshold
@@ -118,8 +125,7 @@ func (d *ScanMWDetector) DetectorPointWindow() observer.DetectorPointWindow {
 // Reset clears all per-series state for replay/reanalysis.
 func (d *ScanMWDetector) Reset() {
 	d.series = make(map[scanmwStateKey]*scanmwSeriesState)
-	d.cachedRefs = nil
-	d.cachedGen = 0
+	d.selection = detectorSeriesSelection{}
 	d.ready = false
 }
 
@@ -133,8 +139,7 @@ func (d *ScanMWDetector) RemoveSeries(refs []observer.SeriesRef) {
 			delete(d.series, scanmwStateKey{ref: ref, agg: agg})
 		}
 	}
-	d.cachedRefs = nil
-	d.cachedGen = 0
+	d.selection = detectorSeriesSelection{}
 }
 
 // Detect implements Detector. It discovers series, reads segment data,
@@ -144,22 +149,21 @@ func (d *ScanMWDetector) RemoveSeries(refs []observer.SeriesRef) {
 // Iteration pattern is the same as BOCPD (metrics_detector_bocpd.go Detect loop)
 // and ScanWelch — consider dedup if more scan-based detectors are added.
 func (d *ScanMWDetector) Detect(storage observer.StorageReader, dataTime int64, filter observer.DetectionFilter) observer.DetectionResult {
-	aggregations, numAggregations := detectorAggregations(filter.Aggregations)
-	gen := storage.SeriesGeneration()
-	if d.cachedRefs == nil || gen != d.cachedGen {
-		d.cachedRefs = listSeriesRefs(storage, detectorSeriesFilter(filter), d.cachedRefs)
-		d.cachedGen = gen
-	}
+	aggregations, numAggregations := detectorAggregationCandidates(filter)
+	d.selection.refresh(storage, filter)
 
 	// Bulk-fetch visible point counts for series activation.
-	bulkStatus := bulkSeriesStatus(storage, d.cachedRefs, dataTime)
+	bulkStatus := bulkSeriesStatus(storage, d.selection.refs, dataTime)
 
 	var allAnomalies []observer.Anomaly
 
-	for i, ref := range d.cachedRefs {
+	for i, ref := range d.selection.refs {
 		status := bulkStatus[i]
 
 		for _, agg := range aggregations[:numAggregations] {
+			if !d.selection.allows(i, agg) {
+				continue
+			}
 			if !supportsSeriesAggregate(storage, ref, agg) {
 				continue
 			}
@@ -226,13 +230,16 @@ func (d *ScanMWDetector) Detect(storage observer.StorageReader, dataTime int64, 
 // Returns (anomaly, changeIndex, found). Pure function over the input data.
 func (d *ScanMWDetector) scanMW(points []observer.Point, series *observer.Series, agg observer.Aggregate) (observer.Anomaly, int, bool) {
 	n := len(points)
+	minSeg := d.config.MinSegment
+	if minSeg <= 0 || minSeg > n/2 {
+		return observer.Anomaly{}, 0, false
+	}
 
 	values := d.workspace.valuesFromPoints(points)
 
 	// Efficient O(n log n) scan: assign ranks once, then slide the split point.
 	ranks, tieCorrection := d.workspace.assignRanks(values)
 
-	minSeg := d.config.MinSegment
 	var R1 float64
 	for i := 0; i < minSeg; i++ {
 		R1 += ranks[i]

@@ -1,0 +1,46 @@
+id: no-e2e-hardcoded-ecr-go
+valid:
+  - |
+    package sample
+
+    // Comment mentioning 669783387624.dkr.ecr.us-east-1.amazonaws.com is ignored.
+    func imageRef(reg string) string {
+        return reg + "/dockerhub/library/busybox:1.37.0"
+    }
+  - |
+    package sample
+
+    const registry = "ghcr.io/datadog/apps-fips-server:v0.0.10"
+invalid:
+  - |
+    package sample
+
+    const registry = "669783387624.dkr.ecr.us-east-1.amazonaws.com"
+  - |
+    package sample
+
+    const img = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/dockerhub/library/alpine:3.20"
+  - |
+    package sample
+
+    const compose = `
+    services:
+      app:
+        image: 669783387624.dkr.ecr.us-east-1.amazonaws.com/dockerhub/library/busybox:1.37.0
+    `
+  - |
+    package sample
+
+    const fips = "669783387624.dkr.ecr-fips.us-east-1.amazonaws.com/dockerhub/library/alpine:3.20"
+  - |
+    package sample
+
+    const cn = "669783387624.dkr.ecr.cn-north-1.amazonaws.com.cn/dockerhub/library/alpine:3.20"
+  - |
+    package sample
+
+    const dualStack = "123456789012.dkr-ecr.us-east-1.on.aws/dockerhub/library/alpine:3.20"
+  - |
+    package sample
+
+    const dualStackFips = "123456789012.dkr-ecr-fips.us-east-1.on.aws/dockerhub/library/alpine:3.20"

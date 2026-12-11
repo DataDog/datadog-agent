@@ -15,12 +15,9 @@ from pathlib import Path
 from invoke.exceptions import Exit
 from invoke.tasks import task
 
+from tasks.libs.build.bazel import bazel
 from tasks.libs.common.color import Color, color_message
 from tasks.schema.generate import codegen as schema_codegen
-
-E2E_FRAMEWORK_DIR = "test/e2e-framework"
-CLI_PACKAGE = "./cmd/ai-sandbox"
-CLI_BIN = "bin/ai-sandbox"
 
 
 @task(
@@ -91,7 +88,7 @@ def run(
     # their shell rc.
     from tasks.e2e_framework import tool as e2e_tool
 
-    env_vars = e2e_tool.pulumi_env(skip_update_check=False)
+    env_vars = e2e_tool.pulumi_env()
 
     # Resolve paths to absolute so they are independent of the binary's working directory.
     local_output_dir = str(Path(local_output_dir).expanduser().absolute())
@@ -105,53 +102,41 @@ def run(
         prompt_file = tmp_prompt
     prompt_file = str(Path(prompt_file).expanduser().absolute())
 
-    # `go build -o` does not create the output's parent directory, and bin/ is
-    # gitignored (absent in a clean checkout), so create it first.
-    os.makedirs(os.path.join(E2E_FRAMEWORK_DIR, os.path.dirname(CLI_BIN)), exist_ok=True)
-
     # TODO: remove once Bazel is used to build the Agent
     schema_codegen(ctx)
 
     try:
-        with ctx.cd(E2E_FRAMEWORK_DIR):
-            ctx.run(f"go build -o {CLI_BIN} {CLI_PACKAGE}")
+        args = [
+            f"--tool={tool}",
+            f"--prompt-file={prompt_file}",
+            f"--os={os_descriptor}",
+            f"--arch={arch}",
+            f"--stack-name={stack_name}",
+            f"--remote-output-dir={remote_output_dir}",
+            f"--local-output-dir={local_output_dir}",
+        ]
+        if model:
+            args.append(f"--model={model}")
+        if effort:
+            args.append(f"--effort={effort}")
+        if tool_args:
+            args.append(f"--tool-args={tool_args}")
+        if install_cmd:
+            args.append(f"--install-cmd={install_cmd}")
+        if instance_type:
+            args.append(f"--instance-type={instance_type}")
+        if agent_version:
+            args.append(f"--agent-version={agent_version}")
+        if agent_config:
+            args.append(f"--agent-config={agent_config}")
+        if no_fakeintake:
+            args.append("--no-fakeintake")
+        if keep:
+            args.append("--keep")
 
-            args = [
-                f"--tool {_q(tool)}",
-                f"--prompt-file {_q(prompt_file)}",
-                f"--os {_q(os_descriptor)}",
-                f"--arch {_q(arch)}",
-                f"--stack-name {_q(stack_name)}",
-                f"--remote-output-dir {_q(remote_output_dir)}",
-                f"--local-output-dir {_q(local_output_dir)}",
-            ]
-            if model:
-                args.append(f"--model {_q(model)}")
-            if effort:
-                args.append(f"--effort {_q(effort)}")
-            if tool_args:
-                args.append(f"--tool-args {_q(tool_args)}")
-            if install_cmd:
-                args.append(f"--install-cmd {_q(install_cmd)}")
-            if instance_type:
-                args.append(f"--instance-type {_q(instance_type)}")
-            if agent_version:
-                args.append(f"--agent-version {_q(agent_version)}")
-            if agent_config:
-                args.append(f"--agent-config {_q(agent_config)}")
-            if no_fakeintake:
-                args.append("--no-fakeintake")
-            if keep:
-                args.append("--keep")
-
-            ctx.run(f"./{CLI_BIN} {' '.join(args)}", env=env_vars, pty=True)
+        bazel("run", "//test/e2e-framework/cmd/ai-sandbox", "--", *args, env=env_vars)
     finally:
         if tmp_prompt and os.path.exists(tmp_prompt):
             os.remove(tmp_prompt)
 
     print(color_message(f"Output retrieved into {local_output_dir}", Color.GREEN))
-
-
-def _q(value: str) -> str:
-    """Single-quote a value for safe use in the shell command line."""
-    return "'" + value.replace("'", "'\\''") + "'"

@@ -33,6 +33,7 @@ def build(
     fips_backend=FipsBackend.none,
     arch_suffix=False,
     enable_bazel=False,
+    install_path=None,
 ):
     """
     Build the secret-generic-connector binary.
@@ -46,6 +47,8 @@ def build(
             )
         if race:
             raise NotImplementedError("--enable-bazel does not support --race. Use bazel build directly.")
+        if install_path is not None:
+            raise NotImplementedError("--enable-bazel does not support --install-path.")
         build_binary_with_bazel(
             "//cmd/secret-generic-connector:secret-generic-connector", bin_path=BIN_PATH, fips_backend=fips_backend
         )
@@ -106,6 +109,7 @@ def build(
         env=env,
         check_deadcode=os.getenv("DEPLOY_AGENT") == "true",
         fips_backend=fips_backend,
+        install_path=install_path,
     )
 
 

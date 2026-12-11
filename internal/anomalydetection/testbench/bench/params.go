@@ -39,6 +39,8 @@ import (
 type TestbenchParamsFile struct {
 	UseMetricPipeline bool                       `json:"use_metric_pipeline"`
 	AnomalyCutoff     *bool                      `json:"anomaly_cutoff"`
+	Stable            json.RawMessage            `json:"stable,omitempty"`
+	Linear            json.RawMessage            `json:"linear,omitempty"`
 	Components        map[string]json.RawMessage `json:"components"`
 	LogTimeBuckets    json.RawMessage            `json:"log_time_buckets,omitempty"`
 }
@@ -70,6 +72,26 @@ func LoadTestbenchParams(path string) (observerimpl.ComponentSettings, error) {
 	}
 	settings.UseMetricPipeline = file.UseMetricPipeline
 	settings.MetricPipelineAnomalyCutoff = file.AnomalyCutoff
+	stablePipeline, err := observerimpl.ParseStablePipelineConfigJSON(file.Stable)
+	if err != nil {
+		return settings, err
+	}
+	if stablePipeline != nil {
+		settings.StablePipeline = stablePipeline
+	} else if file.UseMetricPipeline && settings.StablePipeline == nil {
+		stable := observerimpl.DefaultStablePipelineConfig()
+		settings.StablePipeline = &stable
+	}
+	linearPipeline, err := observerimpl.ParseLinearPipelineConfigJSON(file.Linear)
+	if err != nil {
+		return settings, err
+	}
+	if linearPipeline != nil {
+		settings.LinearPipeline = linearPipeline
+	} else if file.UseMetricPipeline && settings.LinearPipeline == nil {
+		linear := observerimpl.DefaultLinearPipelineConfig()
+		settings.LinearPipeline = &linear
+	}
 	if len(file.LogTimeBuckets) > 0 && string(file.LogTimeBuckets) != "null" {
 		buckets := observerimpl.DefaultLogCountBucketConfig()
 		if err := json.Unmarshal(file.LogTimeBuckets, &buckets); err != nil {

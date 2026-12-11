@@ -10,6 +10,11 @@ namespace Datadog.CustomActions.Interfaces
         ServiceControllerStatus Status { get; }
         ServiceStartMode StartType { get; }
 
+        /// <summary>
+        /// Account the service logs on as, as stored by the SCM (e.g. LocalSystem, .\user, DOMAIN\user).
+        /// </summary>
+        string StartName { get; }
+
         void Refresh();
     }
 }

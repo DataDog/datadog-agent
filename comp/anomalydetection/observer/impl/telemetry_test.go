@@ -11,6 +11,7 @@ import (
 	"time"
 
 	observer "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
+	severityeventsdef "github.com/DataDog/datadog-agent/comp/anomalydetection/severityevents/def"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	noopsimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl/noops"
@@ -25,6 +26,7 @@ func TestObserverTelemetry_NoopsDoNotPanic(_ *testing.T) {
 	tel.recordObservationAccepted("logs", "containers")
 	tel.recordObservationDropped("logs", "containers")
 	tel.setLogPatternCount(1)
+	tel.setLogMetricsPatternCount(2)
 	tel.recordLogAccepted("internal", 256)
 	tel.recordFilteredLog()
 	tel.recordMetricAccepted("dogstatsd")
@@ -41,7 +43,12 @@ func TestObserverTelemetry_NoopsDoNotPanic(_ *testing.T) {
 	tel.recordInputRateLimiterDropped("internal", "high")
 	tel.recordFreshSeries(3)
 	tel.recordDetectorEmission("bocpd", "unset", "medium", 1)
-	tel.scorerSeverity.Set(2, "anomaly_scorer")
+	tel.scorerGauges.record("anomaly_scorer", 0, severityeventsdef.SeverityHigh, 1, true)
+	tel.setScopedScorerActiveScopes(2)
+	tel.recordScopedScorerEvicted("idle")
+	tel.recordScopedScorerAnomalies("scoped", 1)
+	tel.scopedScorerGauges.record("checkout", 0.5, severityeventsdef.SeverityHigh, 0.4, true)
+	tel.scopedScorerGauges.deleteAll("checkout")
 }
 
 func TestObserverTelemetry_EmitsNewMetrics(t *testing.T) {
@@ -60,8 +67,9 @@ func TestObserverTelemetry_EmitsNewMetrics(t *testing.T) {
 	tel.recordAnomalyDedupEvicted(anomalyDedupEvictionReasonSeries, 4)
 	tel.recordAnomalyDedupEvicted(anomalyDedupEvictionReasonRetention, 5)
 	tel.setLogPatternCount(3)
+	tel.setLogMetricsPatternCount(7)
 	tel.recordFreshSeries(2)
-	tel.scorerSeverity.Set(2, "anomaly_scorer")
+	tel.scorerGauges.record("anomaly_scorer", 0, severityeventsdef.SeverityHigh, 3, true)
 
 	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "logs", "source": "kubelet"}).GetCounter().GetValue())
 	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": "dogstatsd"}).GetCounter().GetValue())
@@ -77,8 +85,120 @@ func TestObserverTelemetry_EmitsNewMetrics(t *testing.T) {
 	assert.Equal(t, 4.0, observerMetric(t, telComp, telemetryAnomalyDedupEvicted, map[string]string{"reason": anomalyDedupEvictionReasonSeries}).GetCounter().GetValue())
 	assert.Equal(t, 5.0, observerMetric(t, telComp, telemetryAnomalyDedupEvicted, map[string]string{"reason": anomalyDedupEvictionReasonRetention}).GetCounter().GetValue())
 	assert.Equal(t, 3.0, observerMetric(t, telComp, telemetryLogPatternExtractorPatternCount, nil).GetGauge().GetValue())
+	assert.Equal(t, 7.0, observerMetric(t, telComp, telemetryLogMetricsExtractorPatternCount, nil).GetGauge().GetValue())
 	assert.Equal(t, 2.0, observerMetric(t, telComp, telemetrySeriesFresh, nil).GetCounter().GetValue())
 	assert.Equal(t, 2.0, observerMetric(t, telComp, telemetryScorerSeverity, map[string]string{"scorer": "anomaly_scorer"}).GetGauge().GetValue())
+	assert.Equal(t, 3.0, observerMetric(t, telComp, telemetryScorerEWMAFinalized, map[string]string{"scorer": "anomaly_scorer"}).GetGauge().GetValue())
+}
+
+func TestObserverTelemetry_ScopedScorerMetrics(t *testing.T) {
+	telComp := telemetryimpl.NewMock(t)
+	tel := newObserverTelemetry(telComp)
+
+	tel.setScopedScorerActiveScopes(3)
+	tel.recordScopedScorerEvicted("idle")
+	tel.recordScopedScorerEvicted("capacity")
+	tel.recordScopedScorerEvicted("")
+	tel.recordScopedScorerAnomalies("scoped", 0)
+	tel.recordScopedScorerAnomalies("scoped", 4)
+	tel.recordScopedScorerAnomalies("unscoped", 2)
+
+	assert.Equal(t, 3.0, observerMetric(t, telComp, telemetryScopedScorerActiveScopes, nil).GetGauge().GetValue())
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryScopedScorerEvictedScopes, map[string]string{"reason": "idle"}).GetCounter().GetValue())
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryScopedScorerEvictedScopes, map[string]string{"reason": "capacity"}).GetCounter().GetValue())
+	assert.Equal(t, 4.0, observerMetric(t, telComp, telemetryScopedScorerAnomalies, map[string]string{"status": "scoped"}).GetCounter().GetValue())
+	assert.Equal(t, 2.0, observerMetric(t, telComp, telemetryScopedScorerAnomalies, map[string]string{"status": "unscoped"}).GetCounter().GetValue())
+
+	tel.scopedScorerGauges.record("checkout", 0.42, severityeventsdef.SeverityHigh, 0.31, true)
+	assert.Equal(t, 0.42, observerMetric(t, telComp, telemetryScopedScorerEWMA, map[string]string{"service": "checkout"}).GetGauge().GetValue())
+	assert.Equal(t, 0.31, observerMetric(t, telComp, telemetryScopedScorerEWMAFinalized, map[string]string{"service": "checkout"}).GetGauge().GetValue())
+	assert.Equal(t, 2.0, observerMetric(t, telComp, telemetryScopedScorerSeverity, map[string]string{"service": "checkout"}).GetGauge().GetValue())
+
+	tel.scopedScorerGauges.deleteAll("checkout")
+	metrics, err := telComp.Gather(telemetry.NoFilter)
+	require.NoError(t, err)
+	for _, family := range metrics {
+		if family.GetName() == "observer__"+telemetryScopedScorerEWMA ||
+			family.GetName() == "observer__"+telemetryScopedScorerEWMAFinalized ||
+			family.GetName() == "observer__"+telemetryScopedScorerSeverity {
+			assert.Empty(t, family.GetMetric(), "expected %s series to be deleted", family.GetName())
+		}
+	}
+}
+
+func TestEnginePublishScopedScorerTelemetry(t *testing.T) {
+	telComp := telemetryimpl.NewMock(t)
+	tel := newObserverTelemetry(telComp)
+
+	// No-op when scopedScorer or telemetry is nil.
+	plainEngine := mustNewEngine(engineConfig{storage: newDetectorTestStorage()})
+	plainEngine.publishScopedScorerTelemetry(nil)
+	plainEngine.publishScopedScorerTelemetry(tel)
+	before, err := telComp.Gather(telemetry.NoFilter)
+	require.NoError(t, err)
+	for _, family := range before {
+		assert.NotEqual(t, "observer__"+telemetryScopedScorerActiveScopes, family.GetName())
+		assert.NotEqual(t, "observer__"+telemetryScopedScorerAnomalies, family.GetName())
+	}
+
+	cfg := fastScopedScorerConfig()
+	cfg.MaxScopes = 1
+	cfg.IdleEvictionSec = 1
+	cfg.Scorer.WindowSecs = 1
+	cfg.Scorer.ReorderingWindowSecs = 0
+	cfg.OnScopeEvicted = tel.recordScopedScorerEvicted
+	router := newScopedAnomalyScorer(cfg)
+
+	eng := mustNewEngine(engineConfig{
+		storage:      newDetectorTestStorage(),
+		scopedScorer: router,
+	})
+
+	router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 100, "service:checkout"))
+	router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 100))
+	eng.publishScopedScorerTelemetry(tel)
+
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryScopedScorerActiveScopes, nil).GetGauge().GetValue())
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryScopedScorerAnomalies, map[string]string{"status": "scoped"}).GetCounter().GetValue())
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryScopedScorerAnomalies, map[string]string{"status": "unscoped"}).GetCounter().GetValue())
+
+	// Idle drain must not emit extra anomaly samples.
+	afterFirst, err := telComp.Gather(telemetry.NoFilter)
+	require.NoError(t, err)
+	eng.publishScopedScorerTelemetry(tel)
+	afterIdle, err := telComp.Gather(telemetry.NoFilter)
+	require.NoError(t, err)
+	require.Len(t, afterIdle, len(afterFirst))
+
+	// Trigger capacity eviction and idle eviction via OnScopeEvicted.
+	router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 101, "service:billing"))
+	for sec := int64(101); sec <= 125; sec++ {
+		router.Advance(sec)
+	}
+	eng.publishScopedScorerTelemetry(tel)
+	assert.Equal(t, 0.0, observerMetric(t, telComp, telemetryScopedScorerActiveScopes, nil).GetGauge().GetValue())
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryScopedScorerEvictedScopes, map[string]string{"reason": "capacity"}).GetCounter().GetValue())
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryScopedScorerEvictedScopes, map[string]string{"reason": "idle"}).GetCounter().GetValue())
+}
+
+func TestLogExtractorsPublishIndependentPatternCounts(t *testing.T) {
+	telComp := telemetryimpl.NewMock(t)
+	tel := newObserverTelemetry(telComp)
+	legacy := NewLogPatternExtractor(DefaultLogPatternExtractorConfig())
+	modern := NewLogMetricsExtractor(DefaultLogMetricsExtractorConfig())
+	legacy.SetObserverTelemetry(tel)
+	modern.SetObserverTelemetry(tel)
+
+	first := &logObs{content: "WARN alpha", timestampMs: 1000}
+	legacy.ProcessLog(first)
+	legacy.ProcessLog(&logObs{content: "ERROR beta gamma", timestampMs: 2000})
+	modern.ProcessLog(first)
+	require.Equal(t, 2.0, observerMetric(t, telComp, telemetryLogPatternExtractorPatternCount, nil).GetGauge().GetValue())
+	require.Equal(t, 1.0, observerMetric(t, telComp, telemetryLogMetricsExtractorPatternCount, nil).GetGauge().GetValue())
+
+	modern.Reset()
+	require.Equal(t, 2.0, observerMetric(t, telComp, telemetryLogPatternExtractorPatternCount, nil).GetGauge().GetValue())
+	require.Equal(t, 0.0, observerMetric(t, telComp, telemetryLogMetricsExtractorPatternCount, nil).GetGauge().GetValue())
 }
 
 func observerMetric(t *testing.T, telemetryComp telemetry.Component, metricName string, wantLabels map[string]string) *dto.Metric {
@@ -387,10 +507,9 @@ func TestMetricPipelineGatedTelemetry(t *testing.T) {
 	stable, err := newStablePipeline(inner, DefaultStablePipelineConfig())
 	require.NoError(t, err)
 	registration := pipelineRegistration{
-		kind:         observer.STABLE,
-		metricType:   metrics.GaugeType,
-		detector:     stable,
-		aggregations: []observer.Aggregate{observer.AggregateAverage},
+		kind:               observer.STABLE,
+		metricAggregations: map[metrics.MetricType]observer.Aggregate{metrics.GaugeType: observer.AggregateAverage},
+		detector:           stable,
 	}
 	p, err := newMetricPipeline([]pipelineRegistration{registration}, NewMetricKindMatcher(DefaultMetricKindMatcherConfig()))
 	require.NoError(t, err)

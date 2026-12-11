@@ -211,33 +211,23 @@ func TestPodsRequiredAtStartup(t *testing.T) {
 			expected: true,
 		},
 		{
-			name: "Kueue alone",
+			name: "Kueue",
 			cfg: map[string]interface{}{
 				"cluster_agent.kueue.enabled": true,
-			},
-			expected: false,
-		},
-		{
-			name: "Kueue with cluster checks",
-			cfg: map[string]interface{}{
-				"cluster_agent.kueue.enabled": true,
-				"cluster_checks.enabled":      true,
 			},
 			expected: true,
-		},
-		{
-			name: "Kueue with cluster checks and Workloads per node disabled",
-			cfg: map[string]interface{}{
-				"cluster_agent.kueue.enabled":            true,
-				"cluster_agent.kueue.workloads_per_node": false,
-				"cluster_checks.enabled":                 true,
-			},
-			expected: false,
 		},
 		{
 			name: "KAI Scheduler",
 			cfg: map[string]interface{}{
 				"cluster_agent.kai_scheduler.enabled": true,
+			},
+			expected: true,
+		},
+		{
+			name: "autoscaler tags",
+			cfg: map[string]interface{}{
+				"cluster_agent.autoscaler_tags.enabled": true,
 			},
 			expected: true,
 		},
@@ -723,6 +713,22 @@ func TestResourcesWithMetadataCollectionEnabled(t *testing.T) {
 				"cluster_agent.kube_metadata_collection.resources": "apps/deployments apps/statefulsets example.com/custom",
 			},
 			expectedResources: []string{"apps//statefulsets", "example.com//custom"},
+		},
+		{
+			name: "resources whose name merely starts with pods or deployments should not be excluded",
+			cfg: map[string]interface{}{
+				"kubernetes_resources_labels_as_tags":      `{"podsets.example.com": {"x-team": "team"}, "pods": {"x-team": "team"}}`,
+				"kubernetes_resources_annotations_as_tags": `{"deploymentsets.example.com": {"x-team": "team"}, "deployments.apps": {"x-team": "team"}}`,
+			},
+			expectedResources: []string{"example.com//podsets", "example.com//deploymentsets"},
+		},
+		{
+			name: "pods and deployments outside their built-in API groups should not be excluded",
+			cfg: map[string]interface{}{
+				"cluster_agent.kube_metadata_collection.enabled":   true,
+				"cluster_agent.kube_metadata_collection.resources": "example.com/vmpods metrics.k8s.io/pods example.com/deployments",
+			},
+			expectedResources: []string{"example.com//vmpods", "metrics.k8s.io//pods", "example.com//deployments"},
 		},
 		{
 			name: "non-core resources whose name merely ends in nodes should not be excluded",

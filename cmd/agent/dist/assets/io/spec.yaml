@@ -1,0 +1,72 @@
+name: io
+fleet_configurable: true
+version: 1.0.0
+files:
+- name: io.yaml
+  example_name: conf.yaml.default
+  options:
+  - template: init_config
+    options:
+    - name: device_exclude_re
+      fleet_configurable: true
+      required: false
+      value:
+        type: string
+        example: "^dm-[0-9]+"
+        display_default: null
+      description: |
+        By default, stats for all block devices (listed in /proc/diskstats on Linux)
+        are collected. You might want to ignore sub-devices and transient devices
+        for more accurate accounting, by providing a Go regular expression pattern
+        acting as an exclusion list.
+
+        This example regexp excludes LVM logical volumes: "^dm-[0-9]+"
+    - name: lowercase_device_tag
+      fleet_configurable: true
+      required: false
+      value:
+        type: boolean
+        example: false
+        default: false
+      description: |
+        Windows only. By default, on Windows, the value of the `device` tag sent by
+        the io check can have uppercase characters (example: `device:C:`), which is
+        inconsistent with the `device` tag sent by the `disk` check.
+
+        Set this to `true` to send a lowercased `device` tag value.
+        This option has no effect on non-Windows platforms.
+  - template: instances
+    options:
+    - name: tags
+      fleet_configurable: true
+      required: false
+      value:
+        type: array
+        items:
+          type: string
+        example: ["<KEY_1>:<VALUE_1>", "<KEY_2>:<VALUE_2>"]
+      description: |
+        A list of tags to attach to every metric, event, and service check emitted by this instance.
+
+        Learn more about tagging at https://docs.datadoghq.com/tagging/
+    - name: min_collection_interval
+      fleet_configurable: true
+      value:
+        type: number
+        example: 15
+        default: 15
+      description: |
+        This changes the collection interval of the check. For more information, see:
+        https://docs.datadoghq.com/developers/write_agent_check/#collection-interval
+      required: false
+    - name: empty_default_hostname
+      fleet_configurable: true
+      value:
+        type: boolean
+        example: false
+        default: false
+      description: |
+        This forces the check to send metrics with no hostname.
+
+        This is useful for cluster-level checks.
+      required: false

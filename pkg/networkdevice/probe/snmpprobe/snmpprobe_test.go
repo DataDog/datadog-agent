@@ -7,6 +7,7 @@ package snmpprobe
 
 import (
 	"context"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -157,6 +158,40 @@ func TestRunStopsOnACancelledContext(t *testing.T) {
 
 	require.NotNil(t, r)
 	assert.False(t, r.Success)
+}
+
+func TestRunStopsAnInFlightRequestWhenItsContextIsCancelled(t *testing.T) {
+	silent, err := net.ListenPacket("udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = silent.Close() })
+
+	opts := testOptions()
+	opts.Port = uint16(silent.LocalAddr().(*net.UDPAddr).Port)
+	opts.Timeout = 30 * time.Second
+	opts.Retries = 0
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	received := make(chan struct{})
+	go func() {
+		// Cancel only once the request is on the wire, so Run is waiting on the reply.
+		if _, _, err := silent.ReadFrom(make([]byte, 1500)); err == nil {
+			close(received)
+			cancel()
+		}
+	}()
+
+	start := time.Now()
+	r := Run(ctx, "127.0.0.1", opts)
+
+	select {
+	case <-received:
+	default:
+		require.Fail(t, "Run returned before its request reached the agent")
+	}
+	assert.Less(t, time.Since(start), 5*time.Second, "the request unwinds on cancel instead of waiting out its timeout")
+	assert.False(t, r.Success)
+	assert.Equal(t, failure.Unknown, r.FailureReason)
 }
 
 func sysNamePacket(status gosnmp.SNMPError, name string) *gosnmp.SnmpPacket {

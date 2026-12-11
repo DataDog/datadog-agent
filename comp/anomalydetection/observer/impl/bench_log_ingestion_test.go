@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/logsfilter"
+	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/servicefilter"
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
@@ -333,4 +334,139 @@ anomaly_detection:
 	obs.Flush()
 	totalDrops := metricHandle.(*handle).dropCount.Load() + logHandle.(*handle).dropCount.Load()
 	b.ReportMetric(float64(totalDrops)/float64(b.N), "drops/op")
+}
+
+func BenchmarkServiceAllowlist_ObserveLog(b *testing.B) {
+	allowedLog := &logObs{
+		source:      "docker",
+		service:     "api",
+		status:      "info",
+		content:     `{"msg":"request completed","status":200}`,
+		tags:        []string{"env:prod", "service:api"},
+		hostname:    "host-1",
+		timestampMs: 1_700_000_000_000,
+	}
+	rejectedServiceLog := &logObs{
+		source:      "docker",
+		service:     "worker",
+		status:      "info",
+		content:     `{"msg":"job completed","status":200}`,
+		tags:        []string{"env:prod", "service:worker"},
+		hostname:    "host-1",
+		timestampMs: 1_700_000_000_000,
+	}
+	rejectedTagsLog := &logObs{
+		source:      "docker",
+		status:      "info",
+		content:     `{"msg":"job completed","status":200}`,
+		tags:        []string{"env:prod", "service:worker"},
+		hostname:    "host-1",
+		timestampMs: 1_700_000_000_000,
+	}
+
+	b.Run("disabled_nil_allowlist", func(b *testing.B) {
+		logsCh := make(chan observation, 1024)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for range logsCh {
+			}
+		}()
+		filter := &logAdmissionFilter{containers: newLogSourceRateState("trace", -1, -1, -1)}
+		h := &handle{logsCh: logsCh, source: "logs", logFilter: filter}
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			h.ObserveLog(rejectedServiceLog)
+		}
+		close(logsCh)
+		<-done
+		b.StopTimer()
+		b.ReportMetric(float64(h.dropCount.Load())/float64(b.N), "drops/op")
+	})
+
+	b.Run("rejected_by_service", func(b *testing.B) {
+		logsCh := make(chan observation, 16)
+		filter := &logAdmissionFilter{containers: newLogSourceRateState("trace", -1, -1, -1)}
+		filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
+		tel := newObserverTelemetry(telemetryimpl.NewMock(b))
+		h := &handle{logsCh: logsCh, source: "logs", telemetry: tel, logFilter: filter}
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			h.ObserveLog(rejectedServiceLog)
+		}
+	})
+
+	b.Run("rejected_by_tags", func(b *testing.B) {
+		logsCh := make(chan observation, 16)
+		filter := &logAdmissionFilter{containers: newLogSourceRateState("trace", -1, -1, -1)}
+		filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
+		tel := newObserverTelemetry(telemetryimpl.NewMock(b))
+		h := &handle{logsCh: logsCh, source: "logs", telemetry: tel, logFilter: filter}
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			h.ObserveLog(rejectedTagsLog)
+		}
+	})
+
+	b.Run("allowed_by_service", func(b *testing.B) {
+		logsCh := make(chan observation, 1024)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for range logsCh {
+			}
+		}()
+		filter := &logAdmissionFilter{containers: newLogSourceRateState("trace", -1, -1, -1)}
+		filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
+		h := &handle{logsCh: logsCh, source: "logs", logFilter: filter}
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			h.ObserveLog(allowedLog)
+		}
+		close(logsCh)
+		<-done
+		b.StopTimer()
+		b.ReportMetric(float64(h.dropCount.Load())/float64(b.N), "drops/op")
+	})
+
+	b.Run("processing_rules_tag_filter_rejected", func(b *testing.B) {
+		rules, err := logsfilter.NewRules([]logsfilter.ProcessingRule{
+			{Name: "keep_api", Type: "include_at_match", Tags: []string{"service:api"}},
+			{Name: "drop_all", Type: "exclude_at_match"},
+		})
+		if err != nil {
+			b.Fatal(err)
+		}
+		filter := &logAdmissionFilter{
+			rules:      rules,
+			containers: newLogSourceRateState("trace", -1, -1, -1),
+		}
+		logsCh := make(chan observation, 1024)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for obs := range logsCh {
+				_, _ = filter.admit(obs.log)
+			}
+		}()
+		h := &handle{logsCh: logsCh, source: "logs", logFilter: filter}
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			h.ObserveLog(rejectedServiceLog)
+		}
+		close(logsCh)
+		<-done
+		b.StopTimer()
+		b.ReportMetric(float64(h.dropCount.Load())/float64(b.N), "drops/op")
+	})
 }

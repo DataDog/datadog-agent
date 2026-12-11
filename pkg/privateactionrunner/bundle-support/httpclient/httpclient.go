@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/httpclient"
@@ -18,19 +20,31 @@ import (
 
 const (
 	minTLSVersion = tls.VersionTLS12
+	// defaultMaxRedirects matches the limit net/http applies when CheckRedirect is nil.
+	defaultMaxRedirects = 10
 )
 
 type RunnerHttpClient struct{}
 
 type RunnerHttpClientConfig struct {
-	MaxRedirect        int
+	MaxRedirect int
+	// DisableRedirects returns 3xx responses to the caller instead of following
+	// them. MaxRedirect can't express it: 0 keeps http.Client's default of 10
+	// redirects, and a positive value fails the request instead of returning the 3xx.
+	DisableRedirects   bool
 	Transport          *RunnerHttpTransportConfig
 	AllowIMDSEndpoints bool
 	HTTPTimeout        time.Duration
+	// SameOriginRedirectsOnly makes the client refuse redirects that leave the
+	// scheme, host and port of the first request, except an http to https
+	// upgrade on the same host and default ports.
+	SameOriginRedirectsOnly bool
 }
 
 type RunnerHttpTransportConfig struct {
 	AllowExpiredCertificate bool
+	// DisableCompression returns the response body as the server encoded it.
+	DisableCompression bool
 }
 
 func NewRunnerHttpClient(clientConfig *RunnerHttpClientConfig) (*http.Client, error) {
@@ -41,6 +55,7 @@ func NewRunnerHttpClient(clientConfig *RunnerHttpClientConfig) (*http.Client, er
 	}
 
 	if clientConfig.Transport != nil {
+		transport.DisableCompression = clientConfig.Transport.DisableCompression
 		if clientConfig.Transport.AllowExpiredCertificate {
 			// crypto/tls cannot relax only the validity-period check, so verification moves to VerifyConnection.
 			transport.TLSClientConfig.InsecureSkipVerify = true
@@ -52,7 +67,25 @@ func NewRunnerHttpClient(clientConfig *RunnerHttpClientConfig) (*http.Client, er
 		Timeout:   clientConfig.HTTPTimeout,
 		Transport: transport,
 	}
-	if clientConfig.MaxRedirect != 0 {
+	if clientConfig.DisableRedirects {
+		client.CheckRedirect = func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}
+	} else if clientConfig.SameOriginRedirectsOnly {
+		maxRedirect := clientConfig.MaxRedirect
+		if maxRedirect == 0 {
+			maxRedirect = defaultMaxRedirects
+		}
+		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if len(via) >= maxRedirect {
+				return fmt.Errorf("stopped after %d redirects", maxRedirect)
+			}
+			if !isSameOriginRedirect(via[0].URL, req.URL) {
+				return fmt.Errorf("refusing redirect from %s to a different origin %s", via[0].URL.Host, req.URL.Host)
+			}
+			return nil
+		}
+	} else if clientConfig.MaxRedirect != 0 {
 		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 			if len(via) >= clientConfig.MaxRedirect {
 				return fmt.Errorf("stopped after %d redirects", clientConfig.MaxRedirect)
@@ -97,4 +130,32 @@ func verifyAllowingExpiredCertificate(roots *x509.CertPool, now func() time.Time
 		})
 		return err
 	}
+}
+
+// isSameOriginRedirect reports whether a redirect to target keeps the origin of
+// the first request. Upgrading http to https on default ports is accepted since
+// reverse proxies in front of a service commonly enforce it.
+func isSameOriginRedirect(first, target *url.URL) bool {
+	if !strings.EqualFold(first.Hostname(), target.Hostname()) {
+		return false
+	}
+	firstScheme, targetScheme := strings.ToLower(first.Scheme), strings.ToLower(target.Scheme)
+	firstPort, targetPort := effectivePort(first), effectivePort(target)
+	if firstScheme == targetScheme {
+		return firstPort != "" && firstPort == targetPort
+	}
+	return firstScheme == "http" && targetScheme == "https" && firstPort == "80" && targetPort == "443"
+}
+
+func effectivePort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http":
+		return "80"
+	case "https":
+		return "443"
+	}
+	return ""
 }

@@ -1,0 +1,7 @@
+---
+enhancements:
+  - |
+    Private Action Runner adds a 600-second custom timeout for connectivity checks
+    and a ``private_action_runner.max_task_timeout_seconds`` ceiling (default: 600).
+    ``private_action_runner.task_timeout_seconds`` defaults to 60; increase it
+    to retain longer ordinary action budgets.

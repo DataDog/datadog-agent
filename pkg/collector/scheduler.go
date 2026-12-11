@@ -176,6 +176,11 @@ func (s *CheckScheduler) Unschedule(configs []integration.Config) {
 // Stop satisfies the autodiscovery scheduler interface.
 func (s *CheckScheduler) Stop() {}
 
+// ExclusionScopes implements scheduler.Scheduler#ExclusionScopes.
+func (s *CheckScheduler) ExclusionScopes() []filter.Scope {
+	return []filter.Scope{filter.MetricsFilter}
+}
+
 // addLoader adds a new Loader that AutoConfig can use to load a check.
 func (s *CheckScheduler) addLoader(loader check.Loader) {
 	if slices.Contains(s.loaders, loader) {

@@ -13,6 +13,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -39,10 +42,10 @@ import (
 	rcclient "github.com/DataDog/datadog-agent/comp/remote-config/rcclient/def"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	configutils "github.com/DataDog/datadog-agent/pkg/config/utils"
-	"github.com/DataDog/datadog-agent/pkg/fips"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/telemetry"
 	par "github.com/DataDog/datadog-agent/pkg/privateactionrunner"
 	parconfig "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
+	parconstants "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/constants"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/parversion"
 	pkgrcclient "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/rcclient"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/autoconnections"
@@ -50,6 +53,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/enrollment"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/executor"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/encryptioncontext"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/runnerkey"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/observability"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/opms"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/runners"
@@ -137,6 +141,10 @@ func NewComponent(reqs Requires) (Provides, error) {
 	}
 	mode, err := deployment.Resolve(reqs.Config)
 	if err != nil {
+		if errors.Is(err, deployment.ErrFIPSUnsupported) {
+			reqs.Log.Error("private-action-runner is enabled but not supported in FIPS mode; it will not start. Set private_action_runner.enabled: false to disable this message.")
+			reqs.Log.Flush()
+		}
 		return Provides{}, err
 	}
 	if mode == deployment.Split {
@@ -250,12 +258,20 @@ func (p *PrivateActionRunner) getRunnerConfig(ctx context.Context) (*parconfig.C
 		persistedIdentity != nil && !persistedIdentity.MatchesWIFConfig(p.coreConfig) {
 		persistedIdentity = nil
 	}
-	if enrollment.ShouldReenroll(agentIdentifier, persistedIdentity, p.coreConfig.GetString("api_key")) {
+	if persistedIdentity != nil && !persistedIdentity.MatchesPAROverrides(p.coreConfig) {
 		persistedIdentity = nil
 	}
+	if enrollment.ShouldReenroll(agentIdentifier, persistedIdentity, par.EnrollmentAPIKey(p.coreConfig)) {
+		persistedIdentity = nil
+	}
+	// Only identities the runner stores itself carry an encryption key: one set in
+	// config has nowhere to keep it.
+	ownsIdentity := persistedIdentity != nil
+	var storedEncryptionKey string
 	if persistedIdentity != nil {
 		p.coreConfig.Set(par.PrivateKey, persistedIdentity.PrivateKey, model.SourceAgentRuntime)
 		p.coreConfig.Set(par.URN, persistedIdentity.URN, model.SourceAgentRuntime)
+		storedEncryptionKey = persistedIdentity.EncryptionPrivateKey
 	}
 
 	cfg, err := parconfig.FromDDConfig(p.coreConfig, p.metricsClient)
@@ -273,8 +289,12 @@ func (p *PrivateActionRunner) getRunnerConfig(ctx context.Context) (*parconfig.C
 		p.coreConfig.Set(par.PrivateKey, updatedCfg.PrivateKey, model.SourceAgentRuntime)
 		p.coreConfig.Set(par.URN, updatedCfg.Urn, model.SourceAgentRuntime)
 		cfg = updatedCfg
+		ownsIdentity = true
 	} else if cfg.IdentityIsIncomplete() {
 		return nil, errors.New("identity not found and self-enrollment disabled. Please provide a valid URN and private key")
+	}
+	if ownsIdentity && cfg.EncryptionKeyring == nil {
+		p.setupEncryptionKeyring(ctx, cfg, storedEncryptionKey)
 	}
 	return cfg, nil
 }
@@ -341,10 +361,7 @@ func (p *PrivateActionRunner) startExecutor(ctx context.Context) error {
 	p.logger.Info("Private action runner executor listening on " + socketPath)
 
 	p.executorDone = make(chan struct{})
-	drainTimeout := 60 * time.Second
-	if cfg != nil && cfg.TaskTimeoutSeconds != nil {
-		drainTimeout = time.Duration(*cfg.TaskTimeoutSeconds) * time.Second
-	}
+	drainTimeout := executorDrainTimeout(os.Getenv(parconstants.InternalDrainTimeoutSecondsEnvVar))
 	idleTimeout := executorIdleTimeout(p.coreConfig.GetInt(par.IdleTimeoutSeconds))
 	if cfg == nil {
 		idleTimeout = time.Minute
@@ -365,7 +382,7 @@ func (p *PrivateActionRunner) startExecutor(ctx context.Context) error {
 
 	// The executor has its own span buffer; start its sender only after setup succeeds.
 	if cfg != nil {
-		p.startTelemetry(cfg)
+		p.startTelemetry()
 	}
 
 	go func() {
@@ -384,12 +401,8 @@ func (p *PrivateActionRunner) configureExecutor(ctx, runCtx context.Context) (co
 		p.executorServer = executor.NewServer(nil, parversion.RunnerVersion)
 		return runCtx, nil, nil
 	}
-	buildFIPS, err := fips.Enabled()
-	if err != nil {
+	if err := deployment.EnsureSupported(p.coreConfig); err != nil {
 		return runCtx, nil, err
-	}
-	if buildFIPS || p.coreConfig.GetBool("fips.enabled") {
-		return runCtx, nil, errors.New("private_action_runner.split_enabled is not supported in FIPS mode")
 	}
 	cfg, err := p.getRunnerConfig(ctx)
 	if errors.Is(err, opms.ErrEnrollmentRejected) {
@@ -411,6 +424,8 @@ func (p *PrivateActionRunner) configureExecutor(ctx, runCtx context.Context) (co
 	keysManager := p.getKeysManager()
 	taskVerifier := taskverifier.NewTaskVerifier(keysManager, cfg)
 	p.encryptionStore = encryptioncontext.NewStore()
+	p.encryptionStore.SetRunnerKeyring(cfg.EncryptionKeyring)
+	p.registerEncryptionKey(runCtx, cfg)
 	taskExecutor, err := runners.NewWorkflowTaskExecutor(cfg, p.coreConfig, p.rcClient, taskVerifier, p.traceroute, p.eventPlatform, p.pcapUploader, p.hostnameGetter, p.ipc.GetClient(), p.encryptionStore, p.ha, p.ka)
 	if err != nil {
 		return runCtx, nil, err
@@ -431,6 +446,26 @@ func (p *PrivateActionRunner) getKeysManager() taskverifier.KeysManager {
 		p.keysManager = taskverifier.NewKeyManager(p.rcClient)
 	}
 	return p.keysManager
+}
+
+// parControlDrainTimeout matches par-control's drain timeout.
+const parControlDrainTimeout = 60 * time.Second
+
+// executorDrainMargin keeps the executor up after par-control's drain, so that par-control
+// reports the remaining actions as interrupted before the executor cancels them.
+const executorDrainMargin = 5 * time.Second
+
+// executorDrainTimeout returns par-control's drain timeout plus executorDrainMargin.
+// overrideSeconds lowers par-control's drain timeout, parsed like par-control does.
+func executorDrainTimeout(overrideSeconds string) time.Duration {
+	drain := parControlDrainTimeout
+	if overrideSeconds != "" {
+		secs, err := strconv.ParseUint(strings.TrimSpace(overrideSeconds), 10, 64)
+		if err == nil && secs > 0 && secs <= uint64(parControlDrainTimeout/time.Second) {
+			drain = time.Duration(secs) * time.Second
+		}
+	}
+	return drain + executorDrainMargin
 }
 
 func executorIdleTimeout(idleSeconds int) time.Duration {
@@ -481,10 +516,21 @@ func (p *PrivateActionRunner) StopExecutor(ctx context.Context) error {
 	return stopErr
 }
 
-func (p *PrivateActionRunner) start(ctx context.Context) error {
+func (p *PrivateActionRunner) start(ctx context.Context) (err error) {
 	// Keep the parent context's deadline for the startup phase (config, enrollment, etc.)
-	// but allow Stop() to cancel as well.
-	ctx, p.cancelStart = context.WithCancel(ctx)
+	// but allow Stop() to cancel as well. runCtx outlives startup for background work
+	// that must run until Stop(), not until the fx start timeout.
+	runCtx, cancelRun := context.WithCancel(context.WithoutCancel(ctx))
+	ctx, cancelStartup := context.WithCancel(ctx)
+	p.cancelStart = func() {
+		cancelStartup()
+		cancelRun()
+	}
+	defer func() {
+		if err != nil {
+			cancelRun()
+		}
+	}()
 	defer p.logger.Flush()
 	cfg, err := p.getRunnerConfig(ctx)
 	if errors.Is(err, opms.ErrEnrollmentRejected) {
@@ -509,12 +555,13 @@ func (p *PrivateActionRunner) start(ctx context.Context) error {
 		ExtraTags:     cfg.Tags,
 	}
 	ctx = observability.AddCommonTagsToLogs(ctx, commonTags)
+	runCtx = observability.AddCommonTagsToLogs(runCtx, commonTags)
 	// Stamp runner identity (runner_id, runner_version, modes) on every PAR metric so
 	// executions are attributable to the runner that produced them. Done here because
 	// runner_id is only finalized after enrollment.
 	cfg.MetricsClient = observability.NewTaggedMetricsClient(cfg.MetricsClient, commonTags.AsMetricTags())
 
-	p.startTelemetry(cfg)
+	p.startTelemetry()
 
 	p.logger.Info("Private action runner starting")
 	p.logger.Info("==> Version : " + parversion.RunnerVersion)
@@ -527,6 +574,7 @@ func (p *PrivateActionRunner) start(ctx context.Context) error {
 	keysManager := p.getKeysManager()
 	taskVerifier := taskverifier.NewTaskVerifier(keysManager, cfg)
 	opmsClient := opms.NewClient(p.coreConfig, cfg)
+	p.registerEncryptionKey(runCtx, cfg)
 
 	p.workflowRunner, err = runners.NewWorkflowRunner(cfg, p.coreConfig, p.rcClient, keysManager, taskVerifier, opmsClient, p.traceroute, p.eventPlatform, p.pcapUploader, p.hostnameGetter, p.ipc.GetClient(), p.ha, p.ka)
 	if err != nil {
@@ -581,11 +629,11 @@ func (p *PrivateActionRunner) Stop(ctx context.Context) error {
 	return stopErr
 }
 
-func (p *PrivateActionRunner) startTelemetry(cfg *parconfig.Config) {
+func (p *PrivateActionRunner) startTelemetry() {
 	p.telemetry = telemetry.NewTelemetry(
 		&http.Client{Transport: httputils.CreateHTTPTransport(p.coreConfig)},
 		configutils.SanitizeAPIKey(p.coreConfig.GetString("api_key")),
-		cfg.DatadogSite,
+		par.AgentSite(p.coreConfig),
 		observability.ParService,
 	)
 }
@@ -607,8 +655,8 @@ func (p *PrivateActionRunner) waitForStartup(ctx context.Context) error {
 	return nil
 }
 
-// wifEnrollmentEnabled follows primary intake authentication. WIF configured
-// only for another endpoint (for example logs) does not select PAR enrollment.
+// wifEnrollmentEnabled follows primary intake authentication unless PAR overrides its API key.
+// WIF configured only for another endpoint (for example logs) does not select PAR enrollment.
 func (p *PrivateActionRunner) wifEnrollmentEnabled() bool {
 	return enrollment.UsesWIF(p.coreConfig)
 }
@@ -629,7 +677,7 @@ func (p *PrivateActionRunner) performSelfEnrollment(ctx context.Context, cfg *pa
 		}
 		return p.saveEnrollmentIdentity(ctx, cfg, result)
 	}
-	apiKey := p.coreConfig.GetString("api_key")
+	apiKey := par.EnrollmentAPIKey(p.coreConfig)
 	apiKeyOnlyEnrollment := p.coreConfig.GetBool(par.APIKeyOnlyEnrollment)
 
 	if apiKeyOK, err := util.ValidateAPIKey(apiKey); err != nil {
@@ -680,6 +728,12 @@ func (p *PrivateActionRunner) saveEnrollmentIdentity(ctx context.Context, cfg *p
 
 	cfg.Urn = enrollmentResult.URN
 	cfg.PrivateKey = enrollmentResult.PrivateKey
+	// Persist generated the encryption key, unless a Cluster Agent follower skipped the write.
+	if enrollmentResult.EncryptionKey != nil {
+		cfg.EncryptionKeyring = runnerkey.NewKeyring(enrollmentResult.EncryptionKey, func(ctx context.Context) (*runnerkey.Key, error) {
+			return p.identityStorage.LoadEncryptionKey(ctx, enrollmentResult.URN)
+		})
+	}
 
 	urnParts, err := util.ParseRunnerURN(enrollmentResult.URN)
 	if err != nil {

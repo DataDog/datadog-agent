@@ -71,6 +71,27 @@ func TestUnits(t *testing.T) {
 	}
 }
 
+func TestMetricsWithoutUnits(t *testing.T) {
+	set := componenttest.NewNopTelemetrySettings()
+	attributesTranslator, err := attributes.NewTranslator(set)
+	require.NoError(t, err)
+	minimal, err := NewMinimalTranslator(zap.NewNop(), attributesTranslator, WithFallbackSourceProvider(testProvider(fallbackHostname)), WithUnits())
+	require.NoError(t, err)
+
+	for name, tr := range map[string]Provider{
+		"default": newTranslatorWithOptions(t, WithUnits()),
+		"minimal": minimal,
+	} {
+		t.Run(name, func(t *testing.T) {
+			consumer := newTestConsumer()
+			_, err := tr.MapMetrics(context.Background(), gaugeMetricsWithUnit("container.cpu.usage", "{cpu}"), &consumer, nil)
+			require.NoError(t, err)
+			require.Len(t, consumer.data.Metrics.TimeSeries, 1)
+			assert.Empty(t, consumer.data.Metrics.TimeSeries[0].Unit)
+		})
+	}
+}
+
 func TestNoUnits(t *testing.T) {
 	tr := newTranslatorWithOptions(t)
 	consumer := newTestConsumer()

@@ -11,6 +11,7 @@ import (
 	"sort"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	adtypes "github.com/DataDog/datadog-agent/comp/core/autodiscovery/common/types"
 	workloadfilterfxmock "github.com/DataDog/datadog-agent/comp/core/workloadfilter/fx-mock"
@@ -708,7 +709,7 @@ func (f *fakeServiceTracker) set(namespace, name string, tracked bool) {
 // newTrackerTestListener builds a listener backed by indexer-driven listers seeded with
 // svc and slice, wired to tracker and buffered new/del channels. The returned indexer
 // lets a test mutate the Service in the cache mid-run (mimicking an informer update).
-func newTrackerTestListener(t *testing.T, tracker adtypes.ServiceTracker, svc *v1.Service, slice *discv1.EndpointSlice) (*KubeEndpointSlicesListener, cache.Indexer, chan Service, chan Service) {
+func newTrackerTestListener(t *testing.T, tracker adtypes.ServiceTracker, svc *v1.Service, slice *discv1.EndpointSlice) (*KubeEndpointSlicesListener, cache.Indexer, chan Service, chan Service, chan ServiceUpdate) {
 	svcIndexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
 	require.NoError(t, svcIndexer.Add(svc))
 	sliceIndexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
@@ -716,6 +717,7 @@ func newTrackerTestListener(t *testing.T, tracker adtypes.ServiceTracker, svc *v
 
 	newCh := make(chan Service, 10)
 	delCh := make(chan Service, 10)
+	updCh := make(chan ServiceUpdate, 10)
 	l := &KubeEndpointSlicesListener{
 		endpointsBySlice:    make(map[types.UID][]*KubeEndpointService),
 		sliceToService:      make(map[types.UID]string),
@@ -725,9 +727,10 @@ func newTrackerTestListener(t *testing.T, tracker adtypes.ServiceTracker, svc *v
 		serviceTracker:      tracker,
 		newService:          newCh,
 		delService:          delCh,
+		updService:          updCh,
 	}
 	l.promInclAnnot = getPrometheusIncludeAnnotations()
-	return l, svcIndexer, newCh, delCh
+	return l, svcIndexer, newCh, delCh, updCh
 }
 
 // TestReconcileServiceOnTrackerChange verifies that when a Service's tracked-state
@@ -750,7 +753,7 @@ func TestReconcileServiceOnTrackerChange(t *testing.T) {
 	}
 
 	tracker := &fakeServiceTracker{tracked: map[string]bool{}}
-	l, _, newCh, delCh := newTrackerTestListener(t, tracker, svc, slice)
+	l, _, newCh, delCh, _ := newTrackerTestListener(t, tracker, svc, slice)
 	// Subscribe as Listen() does, so tracker.set() drives the reconcile via the callback.
 	l.serviceTracker.NotifyOnChange(l.processServiceUpdate)
 
@@ -791,7 +794,7 @@ func TestReconcilesServiceOnUpdatedTags(t *testing.T) {
 	}
 
 	tracker := &fakeServiceTracker{tracked: map[string]bool{"default/mysvc": true}}
-	l, svcIndexer, newCh, delCh := newTrackerTestListener(t, tracker, svcOld, slice)
+	l, svcIndexer, newCh, delCh, updCh := newTrackerTestListener(t, tracker, svcOld, slice)
 
 	// Initial emission carries the current standard tags.
 	l.processServiceUpdate("default", "mysvc")
@@ -807,10 +810,15 @@ func TestReconcilesServiceOnUpdatedTags(t *testing.T) {
 
 	l.serviceUpdated(svcOld, svcNew)
 
-	// The stale endpoint is removed and re-emitted with the updated standard tags.
-	require.Len(t, delCh, 1, "stale endpoint should be removed")
-	require.Len(t, newCh, 1, "endpoint should be re-emitted")
-	newTags, err := (<-newCh).(*KubeEndpointService).GetTags()
+	// The endpoint is replaced by one with the updated standard tags.
+	require.Empty(t, delCh)
+	require.Empty(t, newCh)
+	require.Len(t, updCh, 1, "endpoint should be re-emitted")
+	update := <-updCh
+	oldTags, err := update.Old.GetTags()
+	require.NoError(t, err)
+	assert.Contains(t, oldTags, "env:prod")
+	newTags, err := update.New.GetTags()
 	require.NoError(t, err)
 	assert.Contains(t, newTags, "env:staging")
 	assert.NotContains(t, newTags, "env:prod")
@@ -834,7 +842,7 @@ func TestEndpointSlicesServiceUpdatedPrometheusAnnotations(t *testing.T) {
 
 	t.Run("annotation added", func(t *testing.T) {
 		svcOld := &v1.Service{ObjectMeta: metav1.ObjectMeta{Name: "nginx-svc", Namespace: "default"}}
-		l, svcIndexer, newCh, _ := newTrackerTestListener(t, nil, svcOld, slice)
+		l, svcIndexer, newCh, _, _ := newTrackerTestListener(t, nil, svcOld, slice)
 
 		svcNew := svcOld.DeepCopy()
 		svcNew.Annotations = map[string]string{"prometheus.io/scrape": "true"}
@@ -846,7 +854,7 @@ func TestEndpointSlicesServiceUpdatedPrometheusAnnotations(t *testing.T) {
 
 	t.Run("scrape annotation value changed", func(t *testing.T) {
 		svcOld := &v1.Service{ObjectMeta: metav1.ObjectMeta{Name: "nginx-svc", Namespace: "default", Annotations: map[string]string{"prometheus.io/scrape": "false"}}}
-		l, svcIndexer, newCh, _ := newTrackerTestListener(t, nil, svcOld, slice)
+		l, svcIndexer, newCh, _, _ := newTrackerTestListener(t, nil, svcOld, slice)
 
 		svcNew := svcOld.DeepCopy()
 		svcNew.Annotations["prometheus.io/scrape"] = "true"
@@ -854,5 +862,89 @@ func TestEndpointSlicesServiceUpdatedPrometheusAnnotations(t *testing.T) {
 		l.serviceUpdated(svcOld, svcNew)
 
 		require.Len(t, newCh, 2, "endpoint services should be emitted when scrape annotation value changes")
+	})
+}
+
+func TestEndpointSliceUpdatedWithNewUID(t *testing.T) {
+	svc := &v1.Service{ObjectMeta: metav1.ObjectMeta{Name: "mysvc", Namespace: "default"}}
+	oldSlice := &discv1.EndpointSlice{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            "mysvc-abc",
+			Namespace:       "default",
+			UID:             types.UID("slice-1"),
+			ResourceVersion: "1",
+			Labels:          map[string]string{"kubernetes.io/service-name": "mysvc"},
+		},
+		Endpoints: []discv1.Endpoint{{Addresses: []string{"10.0.0.1"}}},
+	}
+	tracker := &fakeServiceTracker{tracked: map[string]bool{"default/mysvc": true}}
+	l, _, newCh, delCh, _ := newTrackerTestListener(t, tracker, svc, oldSlice)
+
+	l.createServiceFromSlice(oldSlice)
+	require.Len(t, newCh, 1)
+	oldEp := <-newCh
+
+	newSlice := oldSlice.DeepCopy()
+	newSlice.UID = types.UID("slice-2")
+	newSlice.ResourceVersion = "2"
+	newSlice.Endpoints = []discv1.Endpoint{{Addresses: []string{"10.0.0.2"}}}
+	l.endpointSliceUpdated(oldSlice, newSlice)
+
+	require.Len(t, delCh, 1)
+	assert.Same(t, oldEp, <-delCh)
+	require.Len(t, newCh, 1)
+	newEp, ok := (<-newCh).(*KubeEndpointService)
+	require.True(t, ok)
+	assert.Equal(t, map[string]string{"endpoint": "10.0.0.2"}, newEp.hosts)
+	assert.NotContains(t, l.endpointsBySlice, oldSlice.UID)
+	assert.Len(t, l.endpointsBySlice[newSlice.UID], 1)
+}
+
+func TestEndpointSliceAndServiceCallbacksAreSerialized(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const envLabel = "tags.datadoghq.com/env"
+		svcOld := &v1.Service{ObjectMeta: metav1.ObjectMeta{
+			Name:      "mysvc",
+			Namespace: "default",
+			Labels:    map[string]string{envLabel: "prod"},
+		}}
+		sliceOld := &discv1.EndpointSlice{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:            "mysvc-abc",
+				Namespace:       "default",
+				UID:             types.UID("slice-1"),
+				ResourceVersion: "1",
+				Labels:          map[string]string{"kubernetes.io/service-name": "mysvc"},
+			},
+			Endpoints: []discv1.Endpoint{{Addresses: []string{"10.0.0.1"}}},
+		}
+		tracker := &fakeServiceTracker{tracked: map[string]bool{"default/mysvc": true}}
+		l, svcIndexer, newCh, _, _ := newTrackerTestListener(t, tracker, svcOld, sliceOld)
+		l.createServiceFromSlice(sliceOld)
+		require.Len(t, newCh, 1)
+		<-newCh
+
+		updCh := make(chan ServiceUpdate)
+		l.updService = updCh
+
+		sliceNew := sliceOld.DeepCopy()
+		sliceNew.ResourceVersion = "2"
+		port := int32(80)
+		sliceNew.Ports = []discv1.EndpointPort{{Port: &port}}
+		go l.endpointSliceUpdated(sliceOld, sliceNew)
+		synctest.Wait()
+
+		svcNew := svcOld.DeepCopy()
+		svcNew.Labels[envLabel] = "staging"
+		require.NoError(t, svcIndexer.Update(svcNew))
+		go l.serviceUpdated(svcOld, svcNew)
+
+		first := <-updCh
+		second := <-updCh
+		assert.Same(t, first.New, second.Old, "the second update must replace the service the first one sent")
+		tags, err := second.New.GetTags()
+		require.NoError(t, err)
+		assert.Contains(t, tags, "env:staging")
+		assert.Same(t, second.New, l.endpointsBySlice[sliceOld.UID][0])
 	})
 }

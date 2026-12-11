@@ -1,3 +1,8 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2026-present Datadog, Inc.
+
 //! Backend scan engines: run a sub task's query and return its rows.
 
 use anyhow::{Context, Result};
@@ -40,10 +45,11 @@ pub trait ScanEngine: Sync {
 /// Compiled engines. Add a new engine here behind its `engine-*` feature.
 fn engines() -> &'static [&'static dyn ScanEngine] {
     &[
-        #[cfg(feature = "engine-postgres")]
-        &postgres::ENGINE,
+        // First, so it answers `postgres` in tests.
         #[cfg(test)]
         &mock::ENGINE,
+        #[cfg(feature = "engine-postgres")]
+        &postgres::ENGINE,
     ]
 }
 

@@ -16,15 +16,12 @@ from tasks.libs.ciproviders.gitlab_api import (
     MultiGitlabCIDiff,
 )
 from tasks.libs.common.color import Color, color_message
-from tasks.libs.common.datadog_api import send_metrics
 from tasks.libs.common.utils import gitlab_section, is_conductor_scheduled_pipeline
-from tasks.libs.notify import alerts, failure_summary
+from tasks.libs.notify import failure_summary
 from tasks.libs.notify.jira_failing_tests import close_issue, get_failing_tests_names, get_jira
-from tasks.libs.notify.utils import PROJECT_NAME, should_notify
 from tasks.libs.pipeline.notifications import (
     check_for_missing_owners_slack_and_jira,
 )
-from tasks.libs.pipeline.stats import compute_failed_jobs_series
 
 
 @task
@@ -38,60 +35,6 @@ def check_teams(_):
         raise Exit(code=1)
     else:
         print("All CODEOWNERS teams have their slack notification channel and jira project specified !!")
-
-
-@task
-def send_stats(_, dry_run=False):
-    """
-    Send statistics to Datadog for the current pipeline. CI-only task.
-    Use the --dry-run option to test this locally, without sending
-    data points to Datadog.
-    """
-    if not (dry_run or os.environ.get("DD_API_KEY")):
-        print("DD_API_KEY environment variable not set, cannot send pipeline metrics to the backend")
-        raise Exit(code=1)
-
-    series = compute_failed_jobs_series(PROJECT_NAME)
-
-    if not dry_run:
-        send_metrics(series)
-        print(f"Sent pipeline metrics: {series}")
-    else:
-        print(f"Would send: {series}")
-
-
-@task
-def check_consistent_failures(ctx, pipeline_id, job_failures_file="job_executions.v2.json"):
-    # Retrieve the stored document in aws s3. It has the following format:
-    # {
-    #     "pipeline_id": 123,
-    #     "jobs": {
-    #         "job1": {"consecutive_failures": 2, "jobs_info": [{"id": null, "failing": false, "commit": "abcdef42"}, {"id": 314618, "failing": true, "commit": "abcdef42"}, {"id": 618314, "failing": true, "commit": "abcdef42"}]},
-    #         "job2": {"consecutive_failures": 0, "cumulative_failures": [{"id": 314618, "failing": true, "commit": "abcdef42"}, {"id": null, "failing": false, "commit": "abcdef42"}]},
-    #         "job3": {"consecutive_failures": 1, "cumulative_failures": [{"id": 314618, "failing": true, "commit": "abcdef42"}]},
-    #     }
-    # }
-    # NOTE: this format is described by the Executions class
-    # The pipeline_id is used to by-pass the check if the pipeline chronological order is not respected
-    # The jobs dictionary contains the consecutive and cumulative failures for each job
-    # The consecutive failures are reset to 0 when the job is not failing, and are raising an alert when reaching the CONSECUTIVE_THRESHOLD (3)
-    # The cumulative failures list contains 1 for failures, 0 for succes. They contain only then CUMULATIVE_LENGTH(10) last executions and raise alert when 50% failure rate is reached
-    if not should_notify(pipeline_id) or os.environ.get('CI_COMMIT_BRANCH') != os.environ['CI_DEFAULT_BRANCH']:
-        print("Consistent failures check is only run on the not-downstream default branch")
-        return
-
-    job_executions = alerts.retrieve_job_executions(ctx, job_failures_file)
-
-    # By-pass if the pipeline chronological order is not respected
-    if job_executions.pipeline_id > int(pipeline_id):
-        return
-    job_executions.pipeline_id = int(pipeline_id)
-
-    alert_jobs, job_executions = alerts.update_statistics(job_executions)
-
-    alerts.send_notification(ctx, alert_jobs)
-
-    alerts.upload_job_executions(ctx, job_executions, job_failures_file)
 
 
 @task

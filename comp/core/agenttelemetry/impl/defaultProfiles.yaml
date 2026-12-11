@@ -46,7 +46,7 @@ profiles:
           - check_name
           - kind
       - name: pymem.inuse
-      - name: health_platform.issues_detected
+      - name: health_platform.active_issues
         preserve_tags:
           - issue_type
           - severity
@@ -122,9 +122,11 @@ profiles:
       - name: serializer.metadata_payload_dropped
         preserve_tags:
           - reason
+          - payload_type
       - name: serializer.metadata_payload_dropped_bytes
         preserve_tags:
           - compressed
+          - payload_type
       - name: transactions.input_count
         preserve_tags:
           - domain
@@ -289,6 +291,25 @@ profiles:
     start_after: 600
     iterations: 0
     period: 14400
+- name: forwarder_stats
+  metric:
+    exclude:
+      zero_metric: true
+    metrics:
+      - name: forwarder.http_errors
+        preserve_tags:
+          - code
+          - endpoint
+          - forwarder
+      - name: forwarder.errors
+        preserve_tags:
+          - error_type
+          - endpoint
+          - forwarder
+  schedule:
+    start_after: 30
+    iterations: 0
+    period: 900
 - name: csi-driver
   metric:
     exclude:
@@ -477,6 +498,15 @@ profiles:
         - status:disabled
     metrics:
       - name: gpu.device_total
+        preserve_tags:
+          - gpu_device
+          - gpu_virtualization_mode
+          - gpu_architecture
+          - gpu_slicing_mode
+          - gpu_nvlink_capable
+          - gpu_nvlink_version
+          - gpu_driver_version
+          - gpu_sharing_mode
       - name: amd_gpu.device_total
       # GPU telemetry uses nested subsystems (e.g. "gpu__collectors"), and only the first
       # "__" of the Prometheus name is normalized, so the second one must be kept here.
@@ -559,14 +589,13 @@ profiles:
       - name: cluster_checks.unscheduled_check
         preserve_tags:
           - config_source
+      - name: instrumentation_controller.resources
+      - name: instrumentation_controller.section_resources
+        preserve_tags:
+          - section
       - name: language_detection_patcher.patches
         preserve_tags:
           - owner_kind
-          - status
-      - name: instrumentation_controller.resources
-      - name: instrumentation_controller.reconciliations
-        preserve_tags:
-          - section
           - status
       - name: metadata_streaming.history_resyncs
       - name: workloadmeta.stored_entities
@@ -590,11 +619,16 @@ profiles:
           - proxy_type
           - operation
           - success
+          - reason
       - name: appsec_injector.sidecar_mutations
         preserve_tags:
           - proxy_type
           - outcome
           - reason
+      - name: appsec_injector.enabled
+        preserve_tags:
+          - proxy_type
+          - mode
   schedule:
     start_after: 30
     iterations: 0
@@ -766,11 +800,26 @@ profiles:
       # only populated for the `errors_in_log` and `warnings_in_log` findings; every other finding carries them
       # empty. They are bounded on the producing side: the values come from ADP's `file!()`/`line!()` rather than
       # from any log message, and the number of distinct locations reported per finding is capped.
+      #
+      # `config_key` and `worker_name` say what the problem is about, for the few log sites where the location alone
+      # cannot: the configuration key ADP's compatibility check warned about or rejected, and the name of the child
+      # that the supervisor reported as failed. Every other point carries them empty. They are bounded on the
+      # producing side too: each is only read from records logged by specific ADP modules, and those modules fill it
+      # from a closed set. Config keys come from ADP's generated configuration classifier and are never values.
+      # Worker names are string constants in ADP's source. See `subjectTargets` in
+      # `comp/dataplane/preflightmode/impl/capture.go`.
+      #
+      # `spawn_stage` and `spawn_error` are the step a `spawn_failed` run failed at and the class of its error, and
+      # are only populated for that finding. Both come from closed sets of constants, never from error text.
       - name: data_plane.preflight_mode_finding
         preserve_tags:
           - finding
           - source_file
           - source_line
+          - config_key
+          - worker_name
+          - spawn_stage
+          - spawn_error
       - name: data_plane.preflight_mode_duration_seconds
   schedule:
     # Preflight mode runs once at startup, for at least minPreflightModeDuration (90s, see
@@ -785,6 +834,27 @@ profiles:
     start_after: 120 # 2 minutes
     iterations: 0
     period: 900
+- name: config-schema
+  metric:
+    exclude:
+      zero_metric: true
+    metrics:
+      # Settings of datadog.yaml and system-probe.yaml violating their schema, see comp/core/schema/impl/telemetry.go.
+      # `setting` is a schema-declared key (`unknown` otherwise) and `error` is derived from the schema only, so
+      # neither carries the configured value.
+      - name: config.schema_violations
+        preserve_tags:
+          - config
+          - setting
+          - source
+          - install_method
+          - error
+  schedule:
+    # The configuration is validated once at startup: the gauge doesn't change afterwards, so it's only reported
+    # periodically for long-running Agents to keep showing up in queries.
+    start_after: 30
+    iterations: 0
+    period: 43200 # 12 hours
 # Support troubleshooting bundle, gated behind a remote flag.
 - name: troubleshooting
   remote_flag: troubleshooting_coat_bundle

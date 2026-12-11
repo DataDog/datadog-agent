@@ -20,7 +20,6 @@ needs-rules:
     - build_clang_arm64
     - build_clang_x64
     - build_dogstatsd_static-binary_x64
-    - build_processed_btfhub_archive
     - check_already_deployed_version_7
     - compute_gitlab_ci_config
     - dogstatsd_x64_size_test
@@ -34,7 +33,6 @@ needs-rules:
     - lint_macos_gitlab_amd64
     - new-e2e-cleanup-on-failure
     - lint_macos_gitlab_arm64
-    - jev-dyntest-evaluate
     - publish_winget_7_x64
     - revert_latest_7
     - security_go_generate_check
@@ -60,8 +58,6 @@ needs-rules:
 job-owners:
   allowed-jobs:
     - index-consolidation
-    - jev-dyntest-evaluate
-    - jev-pr-summary
     - benchmark
     - benchmark_commenter
     - build_dogstatsd-binary_arm64
@@ -81,13 +77,10 @@ job-owners:
     - generate-flakes-finder-pipeline
     - generate-fips-e2e-pipeline
     - go_deps
-    - go_e2e_deps
     - go_mod_tidy_check
     - go_tools_deps
     - go_tools_deps_arm64
-    - installer-amd64
     - installer-amd64-oci
-    - installer-arm64
     - installer-arm64-oci
     - installer-fips-amd64-oci
     - installer-fips-arm64-oci
@@ -98,11 +91,9 @@ job-owners:
     - new-e2e-otel
     - new-e2e-package-signing-debian-a7-x86_64
     - new-e2e-package-signing-suse-a7-x86_64
-    - new-e2e-unit-tests
     - publish_fakeintake
     - publish_fakeintake_latest
     - revert_latest_7
-    - send_pipeline_stats
     - send_pkg_size
     - setup_agent_version
     - single-machine-performance-regression_detector

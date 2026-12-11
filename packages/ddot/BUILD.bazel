@@ -4,6 +4,7 @@ load(
     "@rules_pkg//pkg:mappings.bzl",
     "pkg_filegroup",
 )
+load("//bazel/rules/dd_packaging:agent_binary.bzl", "agent_binary_for_package")
 load("//compliance:package_licenses.bzl", "package_licenses")
 load("//packages/rules:dd_pkg_deb.bzl", "dd_pkg_deb")
 load("//packages/rules:dd_pkg_rpm.bzl", "dd_pkg_rpm")
@@ -16,14 +17,17 @@ package_name_variables(
     product_name = "datadog-agent-ddot",
 )
 
-# TODO: Add the ddot binary and component targets here, analogous to
-# //packages/agent/dependencies:all_files and //packages/install_dir:embedded.
-# The main build dependency from ddot.rb is 'datadog-otel-agent'.
+agent_binary_for_package(
+    name = "otel_agent_binary",
+    prefix = "embedded/bin",
+    target = "//cmd/otel-agent",
+)
+
 pkg_filegroup(
     name = "ddot_components",
     srcs = [
-        # TODO: //packages/ddot/dependencies:all_files
-        # TODO: //packages/install_dir:embedded (ddot-specific variant)
+        ":otel_agent_binary",
+        "//cmd/otel-agent/dist:all_files",
     ],
 )
 
@@ -56,7 +60,10 @@ _DESCRIPTION = "Datadog Distribution of OpenTelemetry Collector"
 
 dd_pkg_deb(
     name = "debian",
-    srcs = [":whole_distro"],
+    srcs = [
+        ":whole_distro",
+        "//packages/ddot/debian:all_files",
+    ],
     out = "debian.deb",
     # datadog-agent version dependency is stamped at build time; the version
     # must match exactly (epoch 1, same version, release 1).
@@ -82,7 +89,10 @@ dd_pkg_deb(
 dd_pkg_rpm(
     name = "rpm",
     package_name = "{product_name}",
-    srcs = [":whole_distro"],
+    srcs = [
+        ":whole_distro",
+        "//packages/ddot/redhat:all_files",
+    ],
     description = _DESCRIPTION,
     epoch = "1",
     group = "System Environment/Daemons",

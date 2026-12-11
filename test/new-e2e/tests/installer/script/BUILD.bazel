@@ -4,6 +4,7 @@ dd_agent_go_test(
     name = "script_test",
     srcs = [
         "all_scripts_test.go",
+        "databricks_gpu_test.go",
         "databricks_test.go",
         "default_script_test.go",
         "ssi_script_test.go",
@@ -16,6 +17,7 @@ dd_agent_go_test(
         "//test/e2e-framework/testing/environments",
         "//test/e2e-framework/testing/provisioners/aws/host",
         "//test/e2e-framework/testing/utils/e2e/client",
+        "//test/new-e2e/tests/fleet/framework/packages",
         "//test/new-e2e/tests/installer/host",
         "//test/new-e2e/tests/installer/unix",
         "@com_github_stretchr_testify//assert",

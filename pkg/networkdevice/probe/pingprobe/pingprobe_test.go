@@ -6,6 +6,7 @@
 package pingprobe
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/DataDog/datadog-agent/pkg/networkdevice/pinger"
 	"github.com/DataDog/datadog-agent/pkg/networkdevice/probe/failure"
 )
 
@@ -21,7 +23,7 @@ func testOptions() Options {
 }
 
 func TestRunReportsAnUnresolvableHostAsAReading(t *testing.T) {
-	r := Run("ndm-probe-test.invalid", testOptions())
+	r := Run(context.Background(), "ndm-probe-test.invalid", testOptions())
 
 	require.NotNil(t, r)
 	assert.False(t, r.Success)
@@ -31,7 +33,7 @@ func TestRunReportsAnUnresolvableHostAsAReading(t *testing.T) {
 }
 
 func TestRunNeverReportsSuccessWithoutAnAnswer(t *testing.T) {
-	r := Run("ndm-probe-test.invalid", testOptions())
+	r := Run(context.Background(), "ndm-probe-test.invalid", testOptions())
 
 	require.NotNil(t, r)
 	assert.NotEqual(t, failure.None, r.FailureReason)
@@ -57,12 +59,54 @@ func TestFingerprintIsPrefixedWithTheProbeKind(t *testing.T) {
 	assert.True(t, strings.HasPrefix(testOptions().Fingerprint(), "ping:"))
 }
 
-func TestDetectReportsAReasonWhenItIsNotAvailable(t *testing.T) {
-	c := Detect()
+func TestDefaultRawSocketFollowsTheOS(t *testing.T) {
+	assert.True(t, DefaultRawSocket("windows"), "windows has no unprivileged pinger")
+	assert.False(t, DefaultRawSocket("darwin"), "macOS has no raw pinger")
+	assert.False(t, DefaultRawSocket("linux"))
+}
 
-	if c.Available {
-		assert.Empty(t, c.Reason)
-		return
-	}
-	assert.NotEmpty(t, c.Reason)
+func TestResolveRawSocketHonorsTheOverrideOnlyOnLinux(t *testing.T) {
+	raw, udp := true, false
+
+	assert.True(t, ResolveRawSocket("linux", &raw))
+	assert.False(t, ResolveRawSocket("linux", &udp))
+	assert.False(t, ResolveRawSocket("linux", nil))
+	assert.True(t, ResolveRawSocket("windows", &udp))
+	assert.False(t, ResolveRawSocket("darwin", &raw))
+}
+
+// waitingPinger answers only when its context is done.
+type waitingPinger struct{}
+
+func (waitingPinger) Ping(ctx context.Context, _ string) (*pinger.Result, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func withWaitingPinger(t *testing.T) {
+	previous := newPinger
+	newPinger = func(pinger.Config) (pinger.Pinger, error) { return waitingPinger{}, nil }
+	t.Cleanup(func() { newPinger = previous })
+}
+
+func TestRunReportsACancelledPingAsUnknownNotUnreachable(t *testing.T) {
+	withWaitingPinger(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(20*time.Millisecond, cancel)
+
+	r := Run(ctx, "192.0.2.1", Options{Count: 1, Timeout: time.Minute})
+
+	assert.False(t, r.Success)
+	assert.Equal(t, failure.Unknown, r.FailureReason)
+}
+
+func TestRunReportsAPingPastItsDeadlineAsATimeout(t *testing.T) {
+	withWaitingPinger(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+
+	r := Run(ctx, "192.0.2.1", Options{Count: 1, Timeout: time.Minute})
+
+	assert.False(t, r.Success)
+	assert.Equal(t, failure.Timeout, r.FailureReason)
 }

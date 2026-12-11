@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -79,7 +80,7 @@ type MockListener struct {
 	stopReceived bool
 }
 
-func (l *MockListener) Listen(_, _ chan<- listeners.Service) {
+func (l *MockListener) Listen(_, _ chan<- listeners.Service, _ chan<- listeners.ServiceUpdate) {
 	l.ListenCount++
 }
 
@@ -164,6 +165,11 @@ func (ms *MockScheduler) Unschedule(configs []integration.Config) {
 
 // Stop implements scheduler.Scheduler#Stop.
 func (ms *MockScheduler) Stop() {}
+
+// ExclusionScopes implements scheduler.Scheduler#ExclusionScopes.
+func (ms *MockScheduler) ExclusionScopes() []workloadfilter.Scope {
+	return nil
+}
 
 func (ms *MockScheduler) scheduledSize() int {
 	ms.mutex.Lock()
@@ -997,4 +1003,75 @@ func createDeps(t *testing.T) Deps {
 
 func TestAutoConfigTestSuite(t *testing.T) {
 	suite.Run(t, new(AutoConfigTestSuite))
+}
+
+type recordingScheduler struct {
+	MockScheduler
+	scope       workloadfilter.Scope
+	unscheduled int
+}
+
+func (s *recordingScheduler) Schedule(configs []integration.Config) {
+	for _, cfg := range configs {
+		if s.scope != "" && cfg.HasFilter(s.scope) {
+			continue
+		}
+		s.MockScheduler.Schedule([]integration.Config{cfg})
+	}
+}
+
+func (s *recordingScheduler) Unschedule(configs []integration.Config) {
+	s.mutex.Lock()
+	s.unscheduled += len(configs)
+	s.mutex.Unlock()
+	s.MockScheduler.Unschedule(configs)
+}
+
+func (s *recordingScheduler) unscheduledCount() int {
+	s.mutex.RLock()
+	defer s.mutex.RUnlock()
+	return s.unscheduled
+}
+
+type metricsRecordingScheduler struct {
+	recordingScheduler
+}
+
+func (s *metricsRecordingScheduler) ExclusionScopes() []workloadfilter.Scope {
+	return []workloadfilter.Scope{workloadfilter.MetricsFilter}
+}
+
+func TestProcessUpdatedServiceExclusionChange(t *testing.T) {
+	deps := createDeps(t)
+
+	synctest.Test(t, func(t *testing.T) {
+		controller := scheduler.NewControllerAndStart()
+
+		checks := &metricsRecordingScheduler{recordingScheduler{
+			MockScheduler: MockScheduler{scheduled: make(map[string]integration.Config)},
+			scope:         workloadfilter.MetricsFilter,
+		}}
+		logs := &recordingScheduler{MockScheduler: MockScheduler{scheduled: make(map[string]integration.Config)}}
+		controller.Register("checks", checks, false)
+		controller.Register("logs", logs, false)
+
+		ac := getAutoConfig(controller, &MockSecretResolver{t: t}, deps.WMeta, deps.TaggerComp, deps.LogsComp, deps.Telemetry, deps.FilterComp)
+		defer ac.stop()
+
+		ac.processNewConfig(integration.Config{Name: "redis", ADIdentifiers: []string{"redis"}})
+		running := &dummyService{ID: "docker://abcd", ADIdentifiers: []string{"redis"}}
+		ac.processNewService(running)
+		synctest.Wait()
+		require.Equal(t, 1, checks.scheduledSize())
+		require.Equal(t, 1, logs.scheduledSize())
+
+		stopped := &dummyService{ID: "docker://abcd", ADIdentifiers: []string{"redis"}, MetricsExcluded: true}
+		ac.processUpdatedService(running, stopped)
+		synctest.Wait()
+
+		assert.Equal(t, 0, checks.scheduledSize())
+		assert.Equal(t, 1, checks.unscheduledCount())
+		assert.Equal(t, 0, logs.unscheduledCount())
+		assert.Equal(t, 1, logs.scheduledSize())
+	})
 }

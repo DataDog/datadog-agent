@@ -18,14 +18,6 @@ if TYPE_CHECKING:
     SelftestResult = tuple[bool | None, str]
 
 
-def selftest_pulumi(ctx: Context, _: bool) -> SelftestResult:
-    """Tests that pulumi is installed and can be run."""
-    res = ctx.run("pulumi --non-interactive plugin ls", hide=True, warn=True)
-    if res is None or not res.ok:
-        return False, "Cannot run pulumi, check installation"
-    return True, "pulumi is installed"
-
-
 def selftest_platforms_json(ctx: Context, _: bool) -> SelftestResult:
     """Checks that platforms.json file is readable and correct."""
     try:
@@ -147,7 +139,6 @@ def selftest(ctx: Context, allow_infra_changes: bool = False, filter: str | None
     :param filter: If set, only run selftests that match the regex filter
     """
     all_selftests = [
-        ("pulumi", selftest_pulumi),
         ("platforms.json", selftest_platforms_json),
         ("sysprobe-prepare", functools.partial(selftest_prepare, component="system-probe", cross_compile=False)),
         ("secagent-prepare", functools.partial(selftest_prepare, component="security-agent", cross_compile=False)),

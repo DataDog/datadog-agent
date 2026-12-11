@@ -167,6 +167,7 @@ func TestContainerTagFromResourceAttributes(t *testing.T) {
 			string(semconv127.AWSECSTaskFamilyKey):      "sample_task_family",
 			string(semconv127.AWSECSClusterARNKey):      "sample_ecs_cluster_name",
 			string(semconv127.AWSECSContainerARNKey):    "sample_ecs_container_name",
+			string(semconv127.AWSEKSClusterARNKey):      "sample_eks_cluster_arn",
 			"datadog.container.tag.custom.team":         "otel",
 		})
 		assert.NoError(t, err)
@@ -184,6 +185,7 @@ func TestContainerTagFromResourceAttributes(t *testing.T) {
 			"task_family":         "sample_task_family",
 			"ecs_cluster_name":    "sample_ecs_cluster_name",
 			"ecs_container_name":  "sample_ecs_container_name",
+			"eks_cluster_arn":     "sample_eks_cluster_arn",
 			"custom.team":         "otel",
 		}, ContainerTagsFromResourceAttributes(attributes))
 		fmt.Println(ContainerTagsFromResourceAttributes(attributes))
@@ -324,6 +326,7 @@ func TestContainerTagFromAttributes(t *testing.T) {
 		string(semconv127.AWSECSTaskFamilyKey):      "sample_task_family",
 		string(semconv127.AWSECSClusterARNKey):      "sample_ecs_cluster_name",
 		string(semconv127.AWSECSContainerARNKey):    "sample_ecs_container_name",
+		string(semconv127.AWSEKSClusterARNKey):      "sample_eks_cluster_arn",
 		"custom_tag":                                "example_custom_tag",
 		"":                                          "empty_string_key",
 		"empty_string_val":                          "",
@@ -343,6 +346,7 @@ func TestContainerTagFromAttributes(t *testing.T) {
 		"task_family":         "sample_task_family",
 		"ecs_cluster_name":    "sample_ecs_cluster_name",
 		"ecs_container_name":  "sample_ecs_container_name",
+		"eks_cluster_arn":     "sample_eks_cluster_arn",
 	}, ContainerTagFromAttributes(attributeMap))
 }
 
@@ -1037,4 +1041,58 @@ func TestParseAzureResourceID(t *testing.T) {
 			assert.Equal(t, tt.expected, actual)
 		})
 	}
+}
+
+func TestECSClusterNameFromARN(t *testing.T) {
+	tests := []struct {
+		name    string
+		value   string
+		want    string
+		wantARN string
+	}{
+		{"cluster ARN", "arn:aws:ecs:us-east-1:123456789012:cluster/my-cluster", "my-cluster", "arn:aws:ecs:us-east-1:123456789012:cluster/my-cluster"},
+		{"GovCloud cluster ARN", "arn:aws-us-gov:ecs:us-gov-west-1:123456789012:cluster/my-cluster", "my-cluster", "arn:aws-us-gov:ecs:us-gov-west-1:123456789012:cluster/my-cluster"},
+		{"plain name", "my-cluster", "my-cluster", ""},
+		{"ARN without cluster resource", "arn:aws:ecs:us-east-1:123456789012:task/my-cluster/abc", "arn:aws:ecs:us-east-1:123456789012:task/my-cluster/abc", ""},
+		{"ARN with empty cluster name", "arn:aws:ecs:us-east-1:123456789012:cluster/", "arn:aws:ecs:us-east-1:123456789012:cluster/", ""},
+		{"malformed ARN", "arn:aws:ecs:cluster", "arn:aws:ecs:cluster", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			key := string(semconv127.AWSECSClusterARNKey)
+			attrs := pcommon.NewMap()
+			attrs.PutStr(key, tt.value)
+
+			assertECSClusterTags(t, ContainerTagsFromResourceAttributes(attrs), tt.want, tt.wantARN)
+			assertECSClusterTags(t, ContainerTagFromAttributes(map[string]string{key: tt.value}), tt.want, tt.wantARN)
+			assert.Contains(t, TagsFromAttributes(attrs), "ecs_cluster_name:"+tt.want)
+			if tt.wantARN != "" {
+				assert.Contains(t, TagsFromAttributes(attrs), "cluster_arn:"+tt.wantARN)
+			}
+
+			res := pcommon.NewResource()
+			attrs.CopyTo(res.Attributes())
+			tags, _ := ConsumeContainerTagsFromResource(res)
+			assertECSClusterTags(t, tags, tt.want, tt.wantARN)
+		})
+	}
+}
+
+func assertECSClusterTags(t *testing.T, tags map[string]string, wantName, wantARN string) {
+	t.Helper()
+	assert.Equal(t, wantName, tags["ecs_cluster_name"])
+	gotARN, ok := tags["cluster_arn"]
+	if wantARN == "" {
+		assert.False(t, ok)
+		return
+	}
+	assert.True(t, ok)
+	assert.Equal(t, wantARN, gotARN)
+}
+
+func TestECSClusterNameFromARNOnlyForClusterTag(t *testing.T) {
+	// ARN values of other tags must not be rewritten.
+	attrs := pcommon.NewMap()
+	attrs.PutStr(string(semconv127.AWSECSTaskARNKey), "arn:aws:ecs:us-east-1:123456789012:cluster/not-a-task")
+	assert.Equal(t, "arn:aws:ecs:us-east-1:123456789012:cluster/not-a-task", ContainerTagsFromResourceAttributes(attrs)["task_arn"])
 }

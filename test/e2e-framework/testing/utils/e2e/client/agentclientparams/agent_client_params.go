@@ -149,7 +149,7 @@ func WithWaitForTick(d time.Duration) Option {
 
 func defaultAuthTokenPath(osfam osComp.Family) string {
 	switch osfam {
-	case osComp.LinuxFamily:
+	case osComp.LinuxFamily, osComp.AIXFamily:
 		return "/etc/datadog-agent/auth_token"
 	case osComp.WindowsFamily:
 		return "C:\\ProgramData\\Datadog\\auth_token"

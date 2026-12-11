@@ -21,6 +21,8 @@ type ObserverOutput struct {
 	Metadata          ObserverMetadata         `json:"metadata"`
 	AnomalyPeriods    []ObserverCorrelation    `json:"anomaly_periods"`
 	DetectorAnomalies *[]DetectorOutputAnomaly `json:"detector_anomalies,omitempty"`
+	// AcceptedAnomalies preserves scorer inputs, including their evidence meaning.
+	AcceptedAnomalies *[]ObserverAnomaly `json:"accepted_anomalies,omitempty"`
 }
 
 // ObserverMetadata describes the scenario and pipeline configuration.
@@ -50,22 +52,29 @@ type DetectorOutputAnomaly struct {
 
 // ObserverCorrelation is one correlation cluster.
 type ObserverCorrelation struct {
-	Pattern      string            `json:"pattern"`
-	PeriodStart  int64             `json:"period_start"`
-	PeriodEnd    int64             `json:"period_end"`
-	Title        string            `json:"title,omitempty"`
-	Message      string            `json:"message,omitempty"`
-	Tags         []string          `json:"tags,omitempty"`
-	MemberSeries []string          `json:"member_series,omitempty"`
-	Anomalies    []ObserverAnomaly `json:"anomalies,omitempty"`
+	Pattern     string `json:"pattern"`
+	PeriodStart int64  `json:"period_start"`
+	PeriodEnd   int64  `json:"period_end"`
+	// TriggerTimestamp is the delivered episode start. It matches period_start;
+	// both are kept for backward compatibility with existing consumers.
+	TriggerTimestamp int64 `json:"trigger_timestamp,omitempty"`
+	// HistoricalTimestamp is the corrected historical High crossing, when the
+	// episode was delivered after the threshold crossing.
+	HistoricalTimestamp int64             `json:"historical_timestamp,omitempty"`
+	Title               string            `json:"title,omitempty"`
+	Message             string            `json:"message,omitempty"`
+	Tags                []string          `json:"tags,omitempty"`
+	MemberSeries        []string          `json:"member_series,omitempty"`
+	Anomalies           []ObserverAnomaly `json:"anomalies,omitempty"`
 }
 
 // ObserverAnomaly is a single anomaly nested inside a correlation (verbose only).
 type ObserverAnomaly struct {
-	Timestamp      int64  `json:"timestamp"`
-	Source         string `json:"source"`
-	SourceSeriesID string `json:"source_series_id"`
-	Detector       string `json:"detector"`
+	Timestamp      int64                    `json:"timestamp"`
+	Source         string                   `json:"source"`
+	SourceSeriesID string                   `json:"source_series_id"`
+	Detector       string                   `json:"detector"`
+	Evidence       observerdef.EvidenceKind `json:"evidence,omitempty"`
 }
 
 // WriteObserverOutput collects correlations and metadata from the Bench
@@ -157,9 +166,11 @@ func (tb *Bench) WriteObserverOutput(path string, verbose bool) error {
 	outCorrelations := make([]ObserverCorrelation, len(correlations))
 	for i, corr := range correlations {
 		oc := ObserverCorrelation{
-			Pattern:     corr.Pattern,
-			PeriodStart: corr.FirstSeen,
-			PeriodEnd:   corr.LastUpdated,
+			Pattern:             corr.Pattern,
+			PeriodStart:         corr.FirstSeen,
+			PeriodEnd:           corr.LastUpdated,
+			TriggerTimestamp:    corr.FirstSeen,
+			HistoricalTimestamp: corr.HistoricalFirstSeen,
 		}
 
 		if verbose {
@@ -177,6 +188,7 @@ func (tb *Bench) WriteObserverOutput(path string, verbose bool) error {
 					Source:         a.Source.String(),
 					SourceSeriesID: a.SourceRef.CompactID(),
 					Detector:       a.DetectorName,
+					Evidence:       a.Evidence,
 				}
 			}
 		}
@@ -200,6 +212,20 @@ func (tb *Bench) WriteObserverOutput(path string, verbose bool) error {
 		AnomalyPeriods: outCorrelations,
 	}
 	if tb.config.IncludeDetectorAnomalies {
+		accepted := make([]ObserverAnomaly, 0)
+		for _, a := range sv.Anomalies() {
+			if a.SourceRef == nil {
+				continue
+			}
+			accepted = append(accepted, ObserverAnomaly{Timestamp: a.Timestamp, Source: a.Source.Key(), SourceSeriesID: a.SourceRef.CompactID(), Detector: a.DetectorName, Evidence: a.Evidence})
+		}
+		sort.Slice(accepted, func(i, j int) bool {
+			if accepted[i].Timestamp != accepted[j].Timestamp {
+				return accepted[i].Timestamp < accepted[j].Timestamp
+			}
+			return accepted[i].Source < accepted[j].Source
+		})
+		output.AcceptedAnomalies = &accepted
 		output.DetectorAnomalies = &detectorAnomalies
 		totalDetectorAnomalies := len(detectorAnomalies)
 		output.Metadata.TotalDetectorAnomalies = &totalDetectorAnomalies

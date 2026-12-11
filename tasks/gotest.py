@@ -43,6 +43,7 @@ from tasks.libs.common.utils import (
 from tasks.libs.releasing.json import _get_release_json_value
 from tasks.libs.testing.result_json import ActionType, ResultJson
 from tasks.modules import GoModule, get_module_by_path
+from tasks.schema.generate import compress as schema_compress
 from tasks.schema.generate import schema_codegen
 from tasks.test_core import DEFAULT_TEST_OUTPUT_JSON, TestResult, process_input_args, process_result
 from tasks.testwasher import TestWasher
@@ -120,6 +121,17 @@ def _minimize_bazel_patterns(patterns: list[str]) -> list[str]:
     return result
 
 
+def raise_on_interrupt(res: subprocess.CompletedProcess) -> None:
+    """Stop early on SIGINT, i.e. exit code 128 + signal number, SIGINT being 2, so 130."""
+    if res.returncode in (130, -signal.SIGINT):
+        raise KeyboardInterrupt()
+
+
+def ran_no_tests(res: subprocess.CompletedProcess) -> bool:
+    """Whether gotestsum reported running no test, in its last line."""
+    return 'DONE 0 tests' in res.stdout.splitlines()[-1]
+
+
 def test_flavor(
     ctx,
     flavor: AgentFlavor,
@@ -188,22 +200,19 @@ def test_flavor(
                 env=env,  # contains secrets, so passing each variable through `--run_env=` would print their values
                 ignore_errors=True,
             )
-        # early stop on SIGINT: exit code is 128 + signal number, SIGINT is 2, so 130
-        if res is not None and res.returncode in (130, -signal.SIGINT):
-            raise KeyboardInterrupt()
+        if res is not None:
+            raise_on_interrupt(res)
 
     if res is not None and res.returncode != 0:
         result.failed = True
-    else:
-        lines = res.stdout.splitlines()
-        if lines is not None and 'DONE 0 tests' in lines[-1]:
-            cov_path = os.path.join(result.path, PROFILE_COV)
-            print(color_message(f"No tests were run, skipping coverage report. Removing {cov_path}.", "orange"))
-            try:
-                os.remove(cov_path)
-            except FileNotFoundError as e:
-                print(f"Could not remove coverage file {cov_path}\n{e}")
-            return
+    elif ran_no_tests(res):
+        cov_path = os.path.join(result.path, PROFILE_COV)
+        print(color_message(f"No tests were run, skipping coverage report. Removing {cov_path}.", "orange"))
+        try:
+            os.remove(cov_path)
+        except FileNotFoundError as e:
+            print(f"Could not remove coverage file {cov_path}\n{e}")
+        return
 
     if result_junit:
         enrich_junitxml(result_junit, flavor)  # type: ignore
@@ -330,6 +339,14 @@ def test_legacy(
 
     # TODO: remove once Bazel is used to build the Agent
     schema_codegen(ctx)
+
+    # Without Bazel, `go test` embeds whatever schema files are already on
+    # disk (pkg/config/schema/compressed/, gitignored). On the persistent AIX
+    # CI host those can be left over from a packaging build of a different
+    # commit, so regenerate them to match the tree under test. Linux CI gets
+    # fresh schemas from the agent.build step its test-legacy jobs run first.
+    if sys.platform == "aix":
+        schema_compress(ctx)
 
     modules, flavor = process_input_args(ctx, module, targets, flavor)
 

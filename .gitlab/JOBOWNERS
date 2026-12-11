@@ -6,6 +6,7 @@ observer-ablation-driver-tests        @DataDog/agent-anomaly-detection
 test_and_lint_gitlab_configuration   @DataDog/agent-devx
 test_gitlab_compare_to               @DataDog/agent-devx
 invoke_unit_tests                    @DataDog/agent-devx
+post-validation                      @DataDog/agent-devx
 skip-ci-check                        @DataDog/agent-devx
 slack_teams_channels_check           @DataDog/agent-devx
 lint*                                @DataDog/agent-devx
@@ -16,7 +17,6 @@ publish_fakeintake_pinned            @DataDog/agent-devx
 
 # Deps build
 build_clang_*                        @DataDog/ebpf-platform
-build_processed_btfhub_archive       @DataDog/ebpf-platform
 
 # Source test
 # Notifications are handled separately for more fine-grained control on go tests
@@ -59,13 +59,11 @@ build_windows_container_entrypoint   @DataDog/windows-products
 cross_build_agent-binary_aix_ppc64        @DataDog/agent-build
 cross_build_trace_agent-binary_aix_ppc64  @DataDog/agent-build
 # AIX/ppc64 jobs
-tests_aix-ppc64                       @DataDog/agent-devx @DataDog/agent-runtimes
-package_aix-ppc64                     @DataDog/agent-build @DataDog/agent-runtimes
-deploy_packages_aix-ppc64             @DataDog/agent-delivery @DataDog/agent-runtimes
-deploy_aix_install_script              @DataDog/agent-delivery
-
-# Package deps build
-generate_minimized_btfs_*            @DataDog/ebpf-platform
+tests_aix-ppc64                       @DataDog/agent-devx
+package_aix-ppc64                     @DataDog/agent-build
+cleanup_aix-ppc64                     @DataDog/agent-devx
+deploy_packages_aix-ppc64             @DataDog/agent-delivery
+deploy_aix_install_script             @DataDog/agent-delivery
 
 # Package build
 *agent_dmg*                          @DataDog/agent-build
@@ -162,6 +160,8 @@ qa_installer_script*                   @DataDog/agent-delivery
 generate_config_templates              @DataDog/fleet-automation
 generate_config_json_schema            @DataDog/fleet-automation
 lint_config_schema                     @DataDog/fleet-automation
+lint_config_examples_not_edited        @DataDog/fleet-automation
+lint_generatedsettings_not_edited      @DataDog/fleet-automation
 
 # Deploy containers and tags
 deploy_containers*                     @Datadog/agent-delivery
@@ -222,7 +222,6 @@ e2e_pre_test*                     @DataDog/agent-devx
 new-e2e*                          @DataDog/agent-devx
 # --- E2E framework / infra ---
 new-e2e-base*                           @DataDog/agent-devx
-new-e2e-unit-tests                      @DataDog/agent-devx
 new-e2e-cleanup-on-failure              @DataDog/agent-devx
 # --- Agent core ---
 new-e2e-agent-configuration*            @DataDog/fleet-automation
@@ -244,7 +243,7 @@ new-e2e-ssi*                            @DataDog/injection-platform
 # --- Networking ---
 new-e2e-npm*                            @DataDog/cloud-network-monitoring
 new-e2e-netpath*                        @DataDog/network-path
-new-e2e-ndm-netflow*                    @DataDog/ndm-integrations
+new-e2e-ndm-netflow*                    @DataDog/network-device-monitoring-integrations
 new-e2e-ndm-snmp*                       @DataDog/network-device-monitoring-core
 new-e2e-ha-agent*                       @DataDog/network-device-monitoring-core
 # --- Pipelines (metrics / logs / traces) ---
@@ -256,7 +255,7 @@ new-e2e-apm*                            @DataDog/agent-apm
 # --- Security ---
 new-e2e-cws*                            @DataDog/agent-security
 new-e2e-sbom*                           @DataDog/agent-security
-new-e2e-cspm                            @DataDog/agent-cspm @DataDog/agent-security
+new-e2e-cspm*                           @DataDog/agent-cspm @DataDog/agent-security
 new-e2e-data-security*                  @DataDog/sensitive-data-scanner
 # --- OpenTelemetry ---
 new-e2e-otel*                           @DataDog/opentelemetry-agent
@@ -283,7 +282,6 @@ all-artifacts                     @DataDog/agent-devx
 
 # Kernel matrix testing
 upload_dependencies*              @DataDog/ebpf-platform
-upload_minimized_btfs*            @DataDog/ebpf-platform
 kmt_*                             @DataDog/ebpf-platform
 upload_secagent_tests*            @DataDog/ebpf-platform
 upload_sysprobe_tests*            @DataDog/ebpf-platform

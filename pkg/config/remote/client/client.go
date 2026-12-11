@@ -20,7 +20,6 @@ import (
 	"go.uber.org/atomic"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"github.com/DataDog/datadog-agent/pkg/config/remote/meta"
@@ -179,32 +178,29 @@ var defaultOptions = Options{pollInterval: 5 * time.Second}
 // agentGRPCConfigFetcher defines how to retrieve config updates over a
 // datadog-agent's secure GRPC client
 type agentGRPCConfigFetcher struct {
-	authToken    string
 	fetchConfigs fetchConfigs
 }
 
 // NewAgentGRPCConfigFetcher returns a gRPC config fetcher using the secure agent client
-func NewAgentGRPCConfigFetcher(ipcAddress string, cmdPort string, authToken string, tlsConfig *tls.Config) (ConfigFetcher, error) {
+func NewAgentGRPCConfigFetcher(ipcAddress string, cmdPort string, tlsConfig *tls.Config) (ConfigFetcher, error) {
 	c, err := newAgentGRPCClient(ipcAddress, cmdPort, tlsConfig)
 	if err != nil {
 		return nil, err
 	}
 
 	return &agentGRPCConfigFetcher{
-		authToken:    authToken,
 		fetchConfigs: c.ClientGetConfigs,
 	}, nil
 }
 
 // NewMRFAgentGRPCConfigFetcher returns a gRPC config fetcher using the secure agent MRF client
-func NewMRFAgentGRPCConfigFetcher(ipcAddress string, cmdPort string, authToken string, tlsConfig *tls.Config) (ConfigFetcher, error) {
+func NewMRFAgentGRPCConfigFetcher(ipcAddress string, cmdPort string, tlsConfig *tls.Config) (ConfigFetcher, error) {
 	c, err := newAgentGRPCClient(ipcAddress, cmdPort, tlsConfig)
 	if err != nil {
 		return nil, err
 	}
 
 	return &agentGRPCConfigFetcher{
-		authToken:    authToken,
 		fetchConfigs: c.ClientGetConfigsHA,
 	}, nil
 }
@@ -221,12 +217,6 @@ func newAgentGRPCClient(ipcAddress string, cmdPort string, tlsConfig *tls.Config
 
 // ClientGetConfigs implements the ConfigFetcher interface for agentGRPCConfigFetcher
 func (g *agentGRPCConfigFetcher) ClientGetConfigs(ctx context.Context, request *pbgo.ClientGetConfigsRequest) (*pbgo.ClientGetConfigsResponse, error) {
-	md := metadata.MD{
-		"authorization": []string{"Bearer " + g.authToken},
-	}
-
-	ctx = metadata.NewOutgoingContext(ctx, md)
-
 	return g.fetchConfigs(ctx, request)
 }
 
@@ -236,8 +226,8 @@ func NewClient(updater ConfigFetcher, opts ...func(o *Options)) (*Client, error)
 }
 
 // NewGRPCClient creates a new client that retrieves updates over the datadog-agent's secure GRPC client
-func NewGRPCClient(ipcAddress string, cmdPort string, authToken string, tlsConfig *tls.Config, opts ...func(o *Options)) (*Client, error) {
-	grpcClient, err := NewAgentGRPCConfigFetcher(ipcAddress, cmdPort, authToken, tlsConfig)
+func NewGRPCClient(ipcAddress string, cmdPort string, tlsConfig *tls.Config, opts ...func(o *Options)) (*Client, error) {
+	grpcClient, err := NewAgentGRPCConfigFetcher(ipcAddress, cmdPort, tlsConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -246,8 +236,8 @@ func NewGRPCClient(ipcAddress string, cmdPort string, authToken string, tlsConfi
 }
 
 // NewUnverifiedMRFGRPCClient creates a new client that does not perform any TUF verification and gets failover configs via gRPC
-func NewUnverifiedMRFGRPCClient(ipcAddress string, cmdPort string, authToken string, tlsConfig *tls.Config, opts ...func(o *Options)) (*Client, error) {
-	grpcClient, err := NewMRFAgentGRPCConfigFetcher(ipcAddress, cmdPort, authToken, tlsConfig)
+func NewUnverifiedMRFGRPCClient(ipcAddress string, cmdPort string, tlsConfig *tls.Config, opts ...func(o *Options)) (*Client, error) {
+	grpcClient, err := NewMRFAgentGRPCConfigFetcher(ipcAddress, cmdPort, tlsConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -257,8 +247,8 @@ func NewUnverifiedMRFGRPCClient(ipcAddress string, cmdPort string, authToken str
 }
 
 // NewUnverifiedGRPCClient creates a new client that does not perform any TUF verification
-func NewUnverifiedGRPCClient(ipcAddress string, cmdPort string, authToken string, tlsConfig *tls.Config, opts ...func(o *Options)) (*Client, error) {
-	grpcClient, err := NewAgentGRPCConfigFetcher(ipcAddress, cmdPort, authToken, tlsConfig)
+func NewUnverifiedGRPCClient(ipcAddress string, cmdPort string, tlsConfig *tls.Config, opts ...func(o *Options)) (*Client, error) {
+	grpcClient, err := NewAgentGRPCConfigFetcher(ipcAddress, cmdPort, tlsConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -468,6 +458,9 @@ func (c *Client) pollLoop() {
 		case <-time.After(interval):
 			err := c.update()
 			if err != nil {
+				if c.ctx.Err() != nil {
+					return
+				}
 				consecutiveFailures++
 				if status.Code(err) == codes.Unimplemented {
 					// Remote Configuration is disabled as the server isn't initialized

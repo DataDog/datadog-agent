@@ -16,8 +16,9 @@ const (
 )
 
 type controllerTelemetry struct {
-	resources       telemetry.Gauge
-	reconciliations telemetry.Counter
+	resources        telemetry.Gauge
+	sectionResources telemetry.Gauge
+	reconciliations  telemetry.Counter
 }
 
 func newControllerTelemetry(telemetryComp telemetry.Component) *controllerTelemetry {
@@ -27,6 +28,13 @@ func newControllerTelemetry(telemetryComp telemetry.Component) *controllerTeleme
 			"resources",
 			nil,
 			"Number of DatadogInstrumentation resources tracked by the controller.",
+			telemetry.DefaultOptions,
+		),
+		sectionResources: telemetryComp.NewGaugeWithOpts(
+			telemetrySubsystem,
+			"section_resources",
+			[]string{"section"},
+			"Number of DatadogInstrumentation resources using each section.",
 			telemetry.DefaultOptions,
 		),
 		reconciliations: telemetryComp.NewCounterWithOpts(
