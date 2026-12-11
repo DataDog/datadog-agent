@@ -79,7 +79,7 @@ func TestSchedulerTriggerSweepsThroughAnUnexpiredCursor(t *testing.T) {
 	})
 
 	s := newScheduler(sw, logmock.New(t), schedulerOptions{
-		Defaults:    rangeDefaults{Namespace: "default", IntervalSec: 3600},
+		Defaults:    rangeDefaults{Namespace: "default"},
 		Credentials: store,
 	})
 	waits := cycleWaits(s)
@@ -115,7 +115,7 @@ func TestSchedulerTriggerRescansTheChunksAResumeWouldSkip(t *testing.T) {
 	})
 
 	s := newScheduler(sw, logmock.New(t), schedulerOptions{
-		Defaults:    rangeDefaults{Namespace: "default", IntervalSec: 3600},
+		Defaults:    rangeDefaults{Namespace: "default"},
 		Credentials: store,
 	})
 	waits := cycleWaits(s)

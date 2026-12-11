@@ -19,7 +19,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/networkdevice/probe/pingprobe"
 )
 
-var testDefaults = rangeDefaults{Namespace: "default", IntervalSec: 3600}
+var testDefaults = rangeDefaults{Namespace: "default"}
 
 func testProbes() map[string]json.RawMessage {
 	return map[string]json.RawMessage{"snmp": json.RawMessage(`{"cred_ids":["cred-a"]}`)}
