@@ -51,6 +51,8 @@ func (s *TracerSuite) TestTLSVersionFromRecordHeader() {
 	}{
 		{"TLS10-Application-Data", [][]byte{tlsRecord(tlsContentApplicationData, tls.VersionTLS10, 32)}, tls10},
 		{"TLS11-Application-Data", [][]byte{tlsRecord(tlsContentApplicationData, tls.VersionTLS11, 32)}, tls11},
+		// Encryption can take a full 16 KB record past the plaintext limit.
+		{"TLS10-Application-Data-Over-16KB", [][]byte{tlsRecord(tlsContentApplicationData, tls.VersionTLS10, 16436)}, tls10},
 		// TLS 1.2 and 1.3 both write 0x0303, so it says nothing.
 		{"TLS12-Application-Data", [][]byte{tlsRecord(tlsContentApplicationData, tls.VersionTLS12, 32)}, ""},
 		{"SSL30-Application-Data", [][]byte{tlsRecord(tlsContentApplicationData, tls.VersionSSL30, 32)}, ""}, //nolint:staticcheck // SA1019: the test covers an SSL 3.0 record version on purpose

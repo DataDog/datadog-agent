@@ -44,6 +44,9 @@
 
 // Maximum TLS record payload size (16 KB)
 #define TLS_MAX_PAYLOAD_LENGTH (1 << 14)
+// Maximum length of an encrypted record: up to 2048 bytes of padding and MAC on top of the plaintext limit (RFC 5246
+// Section 6.2.3)
+#define TLS_MAX_CIPHERTEXT_LENGTH (TLS_MAX_PAYLOAD_LENGTH + 2048)
 
 // The following field lengths and message formats are defined by the TLS specifications
 // For TLS 1.2 (and earlier) see:
@@ -159,6 +162,10 @@ static __always_inline bool read_tls_record_header(struct __sk_buff *skb, __u32 
     // Validate version and length
     if (!is_valid_tls_version(tls_hdr->version)) {
         return false;
+    }
+    // Application data is encrypted, so it can exceed the plaintext limit.
+    if (tls_hdr->content_type == TLS_APPLICATION_DATA) {
+        return tls_hdr->length <= TLS_MAX_CIPHERTEXT_LENGTH;
     }
     return tls_hdr->length <= TLS_MAX_PAYLOAD_LENGTH;
 }
