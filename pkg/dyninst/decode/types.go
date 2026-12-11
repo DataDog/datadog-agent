@@ -2232,13 +2232,11 @@ func decodeGoTime(
 func (c *goChannelType) irType() ir.Type { return (*ir.GoChannelType)(c) }
 func (c *goChannelType) encodeValueFields(
 	_ *encodingContext,
-	enc *jsontext.Encoder,
+	_ *jsontext.Encoder,
 	_ []byte,
 ) error {
-	return writeTokens(enc,
-		tokenNotCapturedReason,
-		tokenNotCapturedReasonUnimplemented,
-	)
+	// The channel's type is all we capture
+	return nil
 }
 func (c *goChannelType) formatValueFields(
 	_ *encodingContext, buf *bytes.Buffer, _ []byte, limits *formatLimits,
@@ -2565,13 +2563,11 @@ func formatInterface(
 func (s *goSubroutineType) irType() ir.Type { return (*ir.GoSubroutineType)(s) }
 func (s *goSubroutineType) encodeValueFields(
 	_ *encodingContext,
-	enc *jsontext.Encoder,
+	_ *jsontext.Encoder,
 	_ []byte,
 ) error {
-	return writeTokens(enc,
-		tokenNotCapturedReason,
-		tokenNotCapturedReasonUnimplemented,
-	)
+	// The function's signature is all we capture
+	return nil
 }
 
 func (s *goSubroutineType) formatValueFields(

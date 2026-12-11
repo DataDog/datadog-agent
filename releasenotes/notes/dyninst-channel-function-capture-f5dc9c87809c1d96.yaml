@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Live Debugger no longer reports channels and functions as not captured when
+    only their type or signature is available, since omitting their contents is
+    expected.
