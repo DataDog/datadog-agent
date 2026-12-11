@@ -68,3 +68,21 @@ func TestSecurityAgentConfigMergedWithConfigStream(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, cfg.GetBool("runtime_security_config.enabled"))
 }
+
+// The core Agent only streams its own fleet policy, so the security agent's has to be merged too.
+func TestSecurityAgentFleetPolicyMergedWithConfigStream(t *testing.T) {
+	dir := t.TempDir()
+	securityAgentPath := filepath.Join(dir, "security-agent.yaml")
+	require.NoError(t, os.WriteFile(securityAgentPath, []byte("runtime_security_config:\n  enabled: false\n"), 0o600))
+	fleetDir := filepath.Join(dir, "fleet")
+	require.NoError(t, os.Mkdir(fleetDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(fleetDir, "security-agent.yaml"), []byte("runtime_security_config:\n  enabled: true\n"), 0o600))
+
+	cfg, err := newConfig(dependencies{
+		Params:    NewSecurityAgentParams([]string{filepath.Join(dir, "datadog.yaml"), securityAgentPath}, WithFleetPoliciesDirPath(fleetDir)),
+		Cfgstream: activeConfigStream{},
+	})
+	require.NoError(t, err)
+	require.True(t, cfg.GetBool("runtime_security_config.enabled"))
+	require.Equal(t, model.SourceFleetPolicies, cfg.GetSource("runtime_security_config.enabled"))
+}
