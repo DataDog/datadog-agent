@@ -115,6 +115,26 @@ returns to 2 seconds after a run of at least 1 second. A process that exits 0 st
 
 `DD_PM_*` variables are not passed to the processes, except `DD_PM_SOCKET_PATH`.
 
+### Shipped down files
+
+A `down` file in a shipped directory under `/etc/services.d/` holds its catalog process
+stopped at start. The entrypoint stages a copy of the catalog in a directory for each launch,
+sets `auto_start` to `false` in the copy, and gives that copy to `dd-procmgrd`. Only
+`dd-procmgr start <process>` runs the process. While a `down` file is applied,
+`dd-procmgr reload` re-reads the staged copy, so later edits to `processes.d/aio` take effect
+only after a restart. The staging directory is created in the first writable directory of
+`${TMPDIR:-/tmp}`, `/var/run/s6`, or `/opt/datadog-agent/run`. `dd-procmgrd` removes it on a
+graceful stop when its parent is owned by the daemon user or `root` and is private or sticky
+(for example, a sticky `/tmp`). On a non-sticky `emptyDir` `/tmp`, a non-sticky
+group-writable fallback parent (such as the image's `/var/run/s6`), or after a `SIGKILL`, it
+stays until the filesystem or volume is removed. The directories are `data-plane`, `otel`,
+`privateactionrunner`, `process`, `security`, `sysprobe`, and `trace`. `privateactionrunner`
+covers `datadog-agent-par` and `datadog-agent-par-control`. The `agent` down file is ignored
+with a warning, because the core Agent always starts. A catalog file replaced in a derived
+image must keep a top-level `auto_start: true` or `auto_start: false` line (a YAML boolean,
+optionally followed by a `#` comment), or startup stops with an error when its `down` file is
+present.
+
 ### Cont-init scripts
 
 Before `dd-procmgrd` starts, the entrypoint copies each regular file in `/etc/cont-init.d/`
