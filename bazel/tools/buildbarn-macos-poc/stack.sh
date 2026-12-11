@@ -12,8 +12,7 @@ CONFIG_DIR="$SCRIPT_DIR/config"
 WORK_DIR="${WORK_DIR:-$HOME/.cache/buildbarn-macos-poc.noindex}"
 SOCKET_DIR="/tmp/bb"
 OWNER_FILE="$SOCKET_DIR/.owner"
-LOCK_DIR="$SOCKET_DIR/.lifecycle.lock"
-LOCK_HELD=0
+LOCK_FILE="$SOCKET_DIR/.lifecycle.lock"
 MODE="${MODE:-native-4dir}"
 SLOTS="${SLOTS:-4}"
 ENABLE_FALLBACK="${ENABLE_FALLBACK:-0}"
@@ -46,6 +45,7 @@ if [[ $# -lt 1 ]]; then
   exit 2
 fi
 
+ORIG_ARGS=("$@")
 SUBCMD="$1"
 shift
 
@@ -123,29 +123,25 @@ validate_trusted_upstream() {
   python3 - "$UPSTREAM_FRONTEND" <<'PY'
 import re, sys
 
-endpoint = sys.argv[1].strip()
-parts = endpoint.split(":")
-if len(parts) != 2 or not parts[1].isdigit():
+endpoint = sys.argv[1]
+m = re.fullmatch(
+    r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*"
+    r"\.ddbuild\.io:([0-9]{1,5})",
+    endpoint,
+    flags=re.ASCII,
+)
+if not m:
     sys.stderr.write(
-        f"Error: invalid upstream endpoint '{endpoint}' (expected <host>.ddbuild.io:<port>).\n"
+        f"Error: refusing to send Datadog credentials to untrusted or malformed upstream '{endpoint}' "
+        "(expected ASCII <host>.ddbuild.io:<port>).\n"
     )
     sys.exit(1)
 
-host = parts[0].lower()
-port = int(parts[1])
+port = int(m.group(1))
 if not (1 <= port <= 65535):
     sys.stderr.write(
         f"Error: invalid port in upstream endpoint '{endpoint}' (must be 1..65535).\n"
-    )
-    sys.exit(1)
-
-if not re.fullmatch(
-    r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.ddbuild\.io",
-    host,
-):
-    sys.stderr.write(
-        f"Error: refusing to send Datadog credentials to untrusted upstream '{endpoint}' "
-        "(host must match *.ddbuild.io).\n"
     )
     sys.exit(1)
 PY
@@ -197,49 +193,48 @@ pidfile_matches_process() {
   return 0
 }
 
-acquire_lifecycle_lock() {
-  if [[ "$LOCK_HELD" -eq 1 ]]; then
-    return 0
-  fi
+# Kernel-held fcntl.flock(LOCK_EX) wrapper: lock FD stays exclusively in the parent
+# Python process (close_fds=True) so background daemons never inherit it and the
+# kernel releases the lock automatically on normal exit, signals, or SIGKILL.
+run_with_lifecycle_lock() {
   mkdir -p "$SOCKET_DIR"
   chmod 700 "$SOCKET_DIR"
-  local deadline=$((SECONDS + 15))
-  local seen_without_pid=0
-  while (( SECONDS < deadline )); do
-    if mkdir "$LOCK_DIR" 2>/dev/null; then
-      write_pidfile "$LOCK_DIR/owner.pid" "$$" "stack.sh"
-      LOCK_HELD=1
-      return 0
-    fi
-    if [[ -f "$LOCK_DIR/owner.pid" ]]; then
-      seen_without_pid=0
-      if ! pidfile_matches_process "$LOCK_DIR/owner.pid"; then
-        rm -rf "$LOCK_DIR"
-        continue
-      fi
-    else
-      seen_without_pid=$((seen_without_pid + 1))
-      if [[ "$seen_without_pid" -ge 10 ]]; then
-        rm -rf "$LOCK_DIR"
-        seen_without_pid=0
-        continue
-      fi
-    fi
-    sleep 0.1
-  done
-  local holder="(unknown)"
-  if [[ -f "$LOCK_DIR/owner.pid" ]]; then
-    IFS= read -r holder <"$LOCK_DIR/owner.pid" || true
+  # Migrate any legacy directory lock from older runs.
+  if [[ -d "$LOCK_FILE" ]]; then
+    rm -rf "$LOCK_FILE"
   fi
-  >&2 echo "Error: timed out waiting for lifecycle lock $LOCK_DIR (held by pid=$holder)."
-  return 1
-}
+  exec python3 -c '
+import fcntl, os, signal, subprocess, sys, time
 
-release_lifecycle_lock() {
-  if [[ "$LOCK_HELD" -eq 1 ]]; then
-    rm -rf "$LOCK_DIR"
-    LOCK_HELD=0
-  fi
+lock_path = sys.argv[1]
+cmd = sys.argv[2:]
+fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+deadline = time.monotonic() + 15.0
+while True:
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        break
+    except BlockingIOError:
+        if time.monotonic() >= deadline:
+            sys.stderr.write(f"Error: timed out waiting for lifecycle lock {lock_path}.\n")
+            sys.exit(1)
+        time.sleep(0.1)
+
+env = os.environ.copy()
+env["BB_LIFECYCLE_LOCKED"] = "1"
+proc = subprocess.Popen(cmd, env=env, close_fds=True)
+
+def _forward(signum, _frame):
+    if proc.poll() is None:
+        proc.send_signal(signum)
+
+signal.signal(signal.SIGINT, _forward)
+signal.signal(signal.SIGTERM, _forward)
+rc = proc.wait()
+if rc < 0:
+    sys.exit(128 + (-rc))
+sys.exit(rc)
+' "$LOCK_FILE" /bin/bash "$0" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
 }
 
 work_dir_has_live_processes() {
@@ -577,8 +572,6 @@ _stop_stack_locked() {
 }
 
 cmd_stop() {
-  acquire_lifecycle_lock
-  trap release_lifecycle_lock EXIT INT TERM
   _stop_stack_locked
 }
 
@@ -602,14 +595,20 @@ _start_stack_locked() {
   unmount_stale_builds
 
   STARTED_OK=0
+  CLEANUP_DONE=0
   cleanup_on_error() {
+    if [[ "${CLEANUP_DONE:-0}" -eq 1 ]]; then
+      return 0
+    fi
+    CLEANUP_DONE=1
     if [[ "${STARTED_OK:-0}" -eq 0 ]]; then
       >&2 echo "Startup failed; cleaning up partial stack..."
       _stop_stack_locked >/dev/null 2>&1 || true
     fi
-    release_lifecycle_lock
   }
-  trap cleanup_on_error EXIT INT TERM
+  trap cleanup_on_error EXIT
+  trap 'cleanup_on_error; exit 130' INT
+  trap 'cleanup_on_error; exit 143' TERM
 
   if [[ "$ENABLE_FALLBACK" == "1" ]]; then
     start_token_refresher
@@ -639,19 +638,15 @@ WORK_DIR=$WORK_DIR
 EOF
 
   STARTED_OK=1
-  trap release_lifecycle_lock EXIT INT TERM
+  trap - EXIT INT TERM
   echo "macOS Buildbarn PoC stack started (mode=$MODE, slots=$SLOTS, fallback=$ENABLE_FALLBACK, frontend=grpc://127.0.0.1:8980)."
 }
 
 cmd_start() {
-  acquire_lifecycle_lock
-  trap release_lifecycle_lock EXIT INT TERM
   _start_stack_locked
 }
 
 cmd_reset_worker() {
-  acquire_lifecycle_lock
-  trap release_lifecycle_lock EXIT INT TERM
   acquire_socket_owner
   if [[ ! -f "$RUN_DIR/bb_storage.pid" ]] || ! pidfile_matches_process "$RUN_DIR/bb_storage.pid"; then
     echo "bb_storage not running; performing full start..."
@@ -716,7 +711,9 @@ cmd_preflight_fallback() {
       rm -f "$AUTH_DIR/authorization" "$AUTH_DIR"/authorization.tmp.*
     fi
   }
-  trap cleanup_preflight_auth EXIT INT TERM
+  trap cleanup_preflight_auth EXIT
+  trap 'cleanup_preflight_auth; exit 130' INT
+  trap 'cleanup_preflight_auth; exit 143' TERM
 
   echo "1. Checking credential helper ($REPO_ROOT/bazel/tools/credential-helper)..."
   refresh_auth_header
@@ -742,6 +739,12 @@ cmd_preflight_fallback() {
 
   echo "Preflight passed: $UPSTREAM_FRONTEND is reachable and authenticated (read-only)."
 }
+
+if [[ "${BB_LIFECYCLE_LOCKED:-0}" != "1" ]]; then
+  case "$SUBCMD" in
+    start|stop|reset-worker) run_with_lifecycle_lock ;;
+  esac
+fi
 
 case "$SUBCMD" in
   start) cmd_start ;;

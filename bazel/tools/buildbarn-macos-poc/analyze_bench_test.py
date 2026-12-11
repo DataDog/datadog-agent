@@ -89,7 +89,7 @@ def _build_compact_log(
 
         metrics_msg = (
             _field_bytes(1, _make_duration(sp.get("total_ms", 200)))
-            + _field_bytes(4, _make_duration(sp.get("fetch_ms", 3)))
+            + _field_bytes(4, _make_duration(sp.get("client_download_ms", 3)))
             + _field_bytes(5, _make_duration(sp.get("queue_ms", 5)))
             + _field_bytes(6, _make_duration(sp.get("setup_ms", 25)))
             + _field_bytes(7, _make_duration(sp.get("client_upload_ms", 12)))
@@ -166,12 +166,14 @@ def _write_run_fixture(
 class AnalyzeBenchTest(unittest.TestCase):
     def test_positive_stage_timing_separation_concurrency_and_zero_upstream_writes(self) -> None:
         prom_before = (
+            "process_start_time_seconds 1700000100.5\n"
             'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
             '{backend_type="grpc",name="ContentAddressableStorage",operation="Get"} 10\n'
             'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
             '{backend_type="grpc",name="ContentAddressableStorage",operation="Put"} 0\n'
         )
         prom_after = (
+            "process_start_time_seconds 1700000100.5\n"
             'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
             '{backend_type="grpc",name="ContentAddressableStorage",operation="Get"} 14\n'
             'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
@@ -183,11 +185,11 @@ class AnalyzeBenchTest(unittest.TestCase):
                 "mnemonic": "GoCompilePkg",
                 "runner": "remote",
                 "start_s": 1700000000,
-                "fetch_ms": 19,
                 "setup_ms": 340,
                 "exec_ms": 1500,
                 "process_outputs_ms": 480,
                 "client_upload_ms": 11,
+                "client_download_ms": 2,
                 "outputs": [(f"bazel-out/t{i}.a", f"deadbeef{i}", 42)],
             }
             for i in range(4)
@@ -224,20 +226,20 @@ class AnalyzeBenchTest(unittest.TestCase):
             self.assertEqual(len(report["summary"]), 4)
             row0 = report["summary"][0]
             self.assertEqual(row0["max_concurrency_overlap"], 4)
-            # Worker stage timings must be distinct from fetch_time and client upload timings.
-            self.assertEqual(row0["fetch_p50_ms"], 19.0)
+            # Worker stage timings must be distinct from client input-upload / output-download timings.
             self.assertEqual(row0["worker_setup_p50_ms"], 340.0)
             self.assertEqual(row0["worker_output_upload_p50_ms"], 480.0)
             self.assertEqual(row0["client_upload_p50_ms"], 11.0)
+            self.assertEqual(row0["client_download_p50_ms"], 2.0)
             self.assertEqual(row0["bb_runner_cpu_mean_pct"], 4.5)
             self.assertEqual(row0["bb_storage_cpu_mean_pct"], 5.0)
             self.assertEqual(row0["secondary_reads"], 4.0)
             self.assertEqual(row0["secondary_writes"], 0.0)
             md = md_out.read_text(encoding="utf-8")
-            self.assertIn("Fetch p50/p95", md)
-            self.assertIn("Worker Setup p50/p95", md)
+            self.assertIn("Worker Setup+Fetch p50/p95", md)
             self.assertIn("Worker OutUp p50/p95", md)
-            self.assertIn("Client Up p50/p95", md)
+            self.assertIn("Client InUp p50/p95", md)
+            self.assertIn("Client DL p50/p95", md)
 
     def test_test_runner_timestamp_metadata_excluded_from_parity(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -507,6 +509,68 @@ class AnalyzeBenchTest(unittest.TestCase):
         prom_after = (
             'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
             '{backend_type="grpc",name="ContentAddressableStorage",operation="Get"} 3\n'
+            'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
+            '{backend_type="grpc",name="ContentAddressableStorage",operation="Put"} 0\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_run_fixture(
+                root, "compile", "native-1dir", 1, spawns, 500.0, prom_before=prom_before, prom_after=prom_after
+            )
+            rc = analyze_bench.main([str(root), "--markdown-out", str(root / "r.md"), "--check-zero-upstream-writes"])
+            self.assertNotEqual(rc, 0)
+
+    def test_negative_primary_only_prometheus_scrape_rejected(self) -> None:
+        spawns = [
+            {
+                "target": "//pkg:a",
+                "mnemonic": "Genrule",
+                "runner": "remote",
+                "outputs": [("bazel-out/a.txt", "aaaa1111", 10)],
+            }
+        ]
+        primary_only = (
+            "process_start_time_seconds 1700000100.5\n"
+            'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
+            '{backend_type="local",name="ContentAddressableStorage",operation="Get"} 100\n'
+            'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
+            '{backend_type="local",name="ContentAddressableStorage",operation="Put"} 20\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_run_fixture(
+                root,
+                "compile",
+                "native-1dir",
+                1,
+                spawns,
+                500.0,
+                prom_before=primary_only,
+                prom_after=primary_only,
+            )
+            rc = analyze_bench.main([str(root), "--markdown-out", str(root / "r.md"), "--check-zero-upstream-writes"])
+            self.assertNotEqual(rc, 0)
+
+    def test_negative_process_start_time_mismatch_rejected(self) -> None:
+        spawns = [
+            {
+                "target": "//pkg:a",
+                "mnemonic": "Genrule",
+                "runner": "remote",
+                "outputs": [("bazel-out/a.txt", "aaaa1111", 10)],
+            }
+        ]
+        prom_before = (
+            "process_start_time_seconds 1700000100.0\n"
+            'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
+            '{backend_type="grpc",name="ContentAddressableStorage",operation="Get"} 10\n'
+            'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
+            '{backend_type="grpc",name="ContentAddressableStorage",operation="Put"} 0\n'
+        )
+        prom_after = (
+            "process_start_time_seconds 1700000200.0\n"
+            'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
+            '{backend_type="grpc",name="ContentAddressableStorage",operation="Get"} 12\n'
             'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
             '{backend_type="grpc",name="ContentAddressableStorage",operation="Put"} 0\n'
         )

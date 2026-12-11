@@ -81,6 +81,10 @@ mkdir -p "$OUT_DIR"
 OUT_DIR=$(CDPATH='' cd -- "$OUT_DIR" && pwd -P)
 
 OUTPUT_BASE="$WORK_DIR/bazel-output-base"
+if [[ -L "$OUTPUT_BASE" ]]; then
+  >&2 echo "Error: refusing to use symlinked output base: $OUTPUT_BASE"
+  exit 1
+fi
 IFS=',' read -r -a MODES <<< "$MODES_CSV"
 IFS=',' read -r -a SCENARIOS <<< "$SCENARIOS_CSV"
 
@@ -151,14 +155,46 @@ run_bazel_isolated() {
   )
 }
 
+safe_rm_under_work_dir() {
+  local target
+  for target in "$@"; do
+    [[ -e "$target" || -L "$target" ]] || continue
+    if [[ -L "$target" ]]; then
+      >&2 echo "Error: refusing to remove symlink path: $target"
+      return 1
+    fi
+    python3 - "$WORK_DIR" "$target" <<'PY'
+import os, sys
+work_dir = os.path.realpath(sys.argv[1])
+resolved = os.path.realpath(sys.argv[2])
+if not resolved.startswith(work_dir + os.sep):
+    sys.stderr.write(
+        f"Error: refusing to remove path outside WORK_DIR ({work_dir}): {sys.argv[2]} -> {resolved}\n"
+    )
+    sys.exit(1)
+PY
+    rm -rf "$target"
+  done
+}
+
 # Clear only the isolated output base's local action cache & outputs after shutting down its server
 # (keeps external/ repos warm and obeys the repo's ban on `bazel clean`).
 reset_isolated_action_cache() {
+  if [[ -L "$OUTPUT_BASE" ]]; then
+    >&2 echo "Error: refusing to reset symlinked output base: $OUTPUT_BASE"
+    return 1
+  fi
   (
     cd "$REPO_ROOT"
     DD_BAZEL_REMOTE_CACHE=off bazel --output_base="$OUTPUT_BASE" --max_idle_secs=5 shutdown >/dev/null
   )
-  rm -rf "$OUTPUT_BASE/action_cache" "$OUTPUT_BASE/execroot"/*/bazel-out
+  local -a targets=("$OUTPUT_BASE/action_cache")
+  local d
+  for d in "$OUTPUT_BASE/execroot"/*/bazel-out; do
+    [[ -e "$d" || -L "$d" ]] || continue
+    targets+=("$d")
+  done
+  safe_rm_under_work_dir "${targets[@]}"
 }
 
 STACK_EXTRA_ARGS=()
