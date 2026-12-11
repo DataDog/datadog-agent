@@ -8,6 +8,8 @@ package processcheckimpl
 
 import (
 	compdef "github.com/DataDog/datadog-agent/comp/def"
+	"github.com/DataDog/datadog-agent/pkg/process/checks/process"
+
 	"github.com/DataDog/datadog-go/v5/statsd"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
@@ -24,7 +26,7 @@ import (
 var _ types.CheckComponent = (*check)(nil)
 
 type check struct {
-	processCheck *checks.ProcessCheck
+	processCheck *process.ProcessCheck
 }
 
 type dependencies struct {
@@ -49,7 +51,7 @@ type Provides struct {
 // NewComponent creates a new processcheck component.
 func NewComponent(deps dependencies) Provides {
 	c := &check{
-		processCheck: checks.NewProcessCheck(deps.Config, deps.Sysconfig, deps.WMmeta, deps.GpuSubscriber, deps.Statsd, deps.IPC.GetTLSServerConfig(), deps.Tagger),
+		processCheck: process.NewProcessCheck(deps.Config, deps.Sysconfig, deps.WMmeta, deps.GpuSubscriber, deps.Statsd, deps.IPC.GetTLSServerConfig(), deps.Tagger),
 	}
 	return Provides{
 		Check: types.ProvidesCheck{

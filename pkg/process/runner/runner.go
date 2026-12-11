@@ -20,6 +20,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/process/types"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/process/checks"
+	"github.com/DataDog/datadog-agent/pkg/process/hostinfo"
 	"github.com/DataDog/datadog-agent/pkg/process/status"
 	"github.com/DataDog/datadog-agent/pkg/process/util/api"
 	sysconfigtypes "github.com/DataDog/datadog-agent/pkg/system-probe/config/types"
@@ -55,7 +56,7 @@ type Runner interface{}
 type CheckRunner struct {
 	config      pkgconfigmodel.Reader
 	sysProbeCfg *checks.SysProbeConfig
-	hostInfo    *checks.HostInfo
+	hostInfo    *hostinfo.HostInfo
 
 	// required for being able to start and stop the collector
 	wg   *sync.WaitGroup
@@ -96,7 +97,7 @@ func (l *CheckRunner) RunRealTime() bool {
 func NewRunner(
 	config pkgconfigmodel.Reader,
 	sysCfg *sysconfigtypes.Config,
-	hostInfo *checks.HostInfo,
+	hostInfo *hostinfo.HostInfo,
 	enabledChecks []checks.Check,
 	rtNotifier *types.RTNotifier,
 ) (*CheckRunner, error) {
@@ -118,7 +119,7 @@ func NewRunner(
 func NewRunnerWithChecks(
 	config pkgconfigmodel.Reader,
 	sysProbeCfg *checks.SysProbeConfig,
-	hostInfo *checks.HostInfo,
+	hostInfo *hostinfo.HostInfo,
 	checks []checks.Check,
 	runRealTime bool,
 	rtNotifier *types.RTNotifier,
@@ -363,8 +364,8 @@ func (l *CheckRunner) runnerForCheck(c checks.Check) (func(), error) {
 		rtInterval = defaultRTInterval
 	}
 
-	return checks.NewRunnerWithRealTime(
-		checks.RunnerConfig{
+	return NewRunnerWithRealTime(
+		RunnerConfig{
 			CheckInterval:  interval,
 			RtInterval:     rtInterval,
 			ExitChan:       l.stop,

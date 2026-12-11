@@ -8,6 +8,7 @@ package rtcontainercheckimpl
 
 import (
 	compdef "github.com/DataDog/datadog-agent/comp/def"
+	"github.com/DataDog/datadog-agent/pkg/process/checks/container"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	sysprobeconfig "github.com/DataDog/datadog-agent/comp/core/sysprobeconfig/def"
@@ -20,7 +21,7 @@ import (
 var _ types.CheckComponent = (*check)(nil)
 
 type check struct {
-	rtContainerCheck *checks.RTContainerCheck
+	rtContainerCheck *container.RTContainerCheck
 }
 
 type dependencies struct {
@@ -41,7 +42,7 @@ type Provides struct {
 // NewComponent creates a new rtcontainercheck component.
 func NewComponent(deps dependencies) Provides {
 	c := &check{
-		rtContainerCheck: checks.NewRTContainerCheck(deps.Config, deps.Sysconfig, deps.WMmeta),
+		rtContainerCheck: container.NewRTContainerCheck(deps.Config, deps.Sysconfig, deps.WMmeta),
 	}
 	return Provides{
 		Check: types.ProvidesCheck{

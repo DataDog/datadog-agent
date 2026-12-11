@@ -21,7 +21,7 @@ go_library(
         "//pkg/config/setup",
         "//pkg/orchestrator",
         "//pkg/orchestrator/config",
-        "//pkg/process/checks",
+        "//pkg/process/hostinfo",
         "//pkg/util/clusteragent",
         "//pkg/util/hostname",
         "//pkg/util/kubernetes/clustername",

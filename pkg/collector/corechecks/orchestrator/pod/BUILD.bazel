@@ -23,7 +23,7 @@ go_library(
         "//pkg/collector/corechecks/cluster/orchestrator/util",
         "//pkg/orchestrator",
         "//pkg/orchestrator/config",
-        "//pkg/process/checks",
+        "//pkg/process/hostinfo",
         "//pkg/util/hostname",
         "//pkg/util/kubernetes",
         "//pkg/util/kubernetes/clustername",

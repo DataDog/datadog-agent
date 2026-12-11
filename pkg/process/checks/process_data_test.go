@@ -35,8 +35,8 @@ func newMockExtractor() *mockExtractor {
 func TestProcessDataFetch(t *testing.T) {
 	probe := mocks.NewProbe(t)
 
-	proc1 := makeProcess(1, "git clone google.com")
-	proc2 := makeProcess(2, "mine-bitcoins -all -x")
+	proc1 := MakeProcess(1, "git clone google.com")
+	proc2 := MakeProcess(2, "mine-bitcoins -all -x")
 	processesByPid := map[int32]*procutil.Process{
 		proc1.Pid: proc1,
 		proc2.Pid: proc2,

@@ -24,7 +24,7 @@ type ProcessData struct {
 // NewProcessData returns a new ProcessData from the given config
 func NewProcessData(cfg pkgconfigmodel.Reader) *ProcessData {
 	return &ProcessData{
-		probe: newProcessProbe(cfg),
+		probe: NewProcessProbe(cfg),
 	}
 }
 

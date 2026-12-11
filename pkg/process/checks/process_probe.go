@@ -12,6 +12,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/process/procutil"
 )
 
-func newProcessProbe(_ pkgconfigmodel.Reader, options ...procutil.Option) procutil.Probe {
+// NewProcessProbe returns a process probe
+func NewProcessProbe(_ pkgconfigmodel.Reader, options ...procutil.Option) procutil.Probe {
 	return procutil.NewProcessProbe(options...)
 }

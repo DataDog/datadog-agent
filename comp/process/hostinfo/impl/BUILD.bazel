@@ -12,6 +12,6 @@ go_library(
         "//comp/core/log/def",
         "//comp/def",
         "//comp/process/hostinfo/def",
-        "//pkg/process/checks",
+        "//pkg/process/hostinfo",
     ],
 )

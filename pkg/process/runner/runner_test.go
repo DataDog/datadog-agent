@@ -29,6 +29,8 @@ import (
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/process/checks"
 	checkmocks "github.com/DataDog/datadog-agent/pkg/process/checks/mocks"
+	"github.com/DataDog/datadog-agent/pkg/process/checks/process"
+	"github.com/DataDog/datadog-agent/pkg/process/hostinfo"
 	processmocks "github.com/DataDog/datadog-agent/pkg/process/runner/mocks"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
@@ -42,7 +44,7 @@ func TestUpdateRTStatus(t *testing.T) {
 
 	assert := assert.New(t)
 	wmeta := fxutil.Test[workloadmeta.Component](t, core.MockBundle(), hostnameimpl.MockModule(), workloadmetafxmock.MockModule(workloadmeta.NewParams()))
-	c, err := NewRunner(cfg, nil, &checks.HostInfo{}, []checks.Check{checks.NewProcessCheck(cfg, cfg, wmeta, nil, &statsd.NoOpClient{}, ipcMock.GetTLSServerConfig(), taggerMock)}, nil)
+	c, err := NewRunner(cfg, nil, &hostinfo.HostInfo{}, []checks.Check{process.NewProcessCheck(cfg, cfg, wmeta, nil, &statsd.NoOpClient{}, ipcMock.GetTLSServerConfig(), taggerMock)}, nil)
 	assert.NoError(err)
 	// XXX: Give the collector a big channel so it never blocks.
 	c.rtIntervalCh = make(chan time.Duration, 1000)
@@ -82,7 +84,7 @@ func TestUpdateRTInterval(t *testing.T) {
 	ipcMock := ipcmock.New(t)
 	taggerMock := fxutil.Test[taggermock.Mock](t, core.MockBundle(), hostnameimpl.MockModule(), taggerfxmock.MockModule(), workloadmetafxmock.MockModule(workloadmeta.NewParams()))
 	wmeta := fxutil.Test[workloadmeta.Component](t, core.MockBundle(), hostnameimpl.MockModule(), workloadmetafxmock.MockModule(workloadmeta.NewParams()))
-	c, err := NewRunner(configmock.New(t), nil, &checks.HostInfo{}, []checks.Check{checks.NewProcessCheck(cfg, cfg, wmeta, nil, &statsd.NoOpClient{}, ipcMock.GetTLSServerConfig(), taggerMock)}, nil)
+	c, err := NewRunner(configmock.New(t), nil, &hostinfo.HostInfo{}, []checks.Check{process.NewProcessCheck(cfg, cfg, wmeta, nil, &statsd.NoOpClient{}, ipcMock.GetTLSServerConfig(), taggerMock)}, nil)
 	assert.NoError(err)
 	// XXX: Give the collector a big channel so it never blocks.
 	c.rtIntervalCh = make(chan time.Duration, 1000)
@@ -223,9 +225,9 @@ func TestDisableRealTimeProcessCheck(t *testing.T) {
 
 			assert := assert.New(t)
 			taggerMock := fxutil.Test[taggermock.Mock](t, core.MockBundle(), hostnameimpl.MockModule(), taggerfxmock.MockModule(), workloadmetafxmock.MockModule(workloadmeta.NewParams()))
-			expectedChecks := []checks.Check{checks.NewProcessCheck(mockConfig, mockConfig, wmeta, nil, &statsd.NoOpClient{}, ipcMock.GetTLSServerConfig(), taggerMock)}
+			expectedChecks := []checks.Check{process.NewProcessCheck(mockConfig, mockConfig, wmeta, nil, &statsd.NoOpClient{}, ipcMock.GetTLSServerConfig(), taggerMock)}
 
-			c, err := NewRunner(mockConfig, nil, &checks.HostInfo{}, expectedChecks, nil)
+			c, err := NewRunner(mockConfig, nil, &hostinfo.HostInfo{}, expectedChecks, nil)
 			assert.NoError(err)
 			assert.Equal(!tc.disableRealtime, c.runRealTime)
 			assert.EqualValues(expectedChecks, c.enabledChecks)
@@ -254,7 +256,7 @@ func TestIgnoreResponseBody(t *testing.T) {
 func TestCollectorRunCheckWithRealTime(t *testing.T) {
 	check := checkmocks.NewCheck(t)
 
-	c, err := NewRunner(configmock.New(t), nil, &checks.HostInfo{}, []checks.Check{}, nil)
+	c, err := NewRunner(configmock.New(t), nil, &hostinfo.HostInfo{}, []checks.Check{}, nil)
 	assert.NoError(t, err)
 	submitter := processmocks.NewSubmitter(t)
 	c.Submitter = submitter
@@ -295,7 +297,7 @@ func TestCollectorRunCheckWithRealTime(t *testing.T) {
 func TestCollectorRunCheck(t *testing.T) {
 	check := checkmocks.NewCheck(t)
 
-	hostInfo := &checks.HostInfo{HostName: testHostName}
+	hostInfo := &hostinfo.HostInfo{HostName: testHostName}
 
 	c, err := NewRunner(configmock.New(t), nil, hostInfo, []checks.Check{}, nil)
 	require.NoError(t, err)
@@ -320,7 +322,7 @@ func TestRunnerReadsLatestRTStatusAfterWakeupsCollapse(t *testing.T) {
 		deps := getSubmitterDeps(t, nil, nil)
 		s, err := NewSubmitter(deps.Config, deps.Log, deps.Forwarders, deps.Statsd, testHostName, deps.SysProbeConfig)
 		require.NoError(t, err)
-		c, err := NewRunnerWithChecks(deps.Config, nil, &checks.HostInfo{}, nil, true, s.GetRTNotifier())
+		c, err := NewRunnerWithChecks(deps.Config, nil, &hostinfo.HostInfo{}, nil, true, s.GetRTNotifier())
 		require.NoError(t, err)
 		t.Cleanup(c.Stop)
 
@@ -357,7 +359,7 @@ func TestListenerSkipsOlderRTSequence(t *testing.T) {
 			mu.Unlock()
 			updates <- struct{}{}
 		}
-		c, err := NewRunnerWithChecks(configmock.New(t), nil, &checks.HostInfo{}, nil, true, notifier)
+		c, err := NewRunnerWithChecks(configmock.New(t), nil, &hostinfo.HostInfo{}, nil, true, notifier)
 		require.NoError(t, err)
 		c.listenForRTUpdates()
 		t.Cleanup(c.Stop)
