@@ -115,10 +115,20 @@ impl ProcessManager {
         proc: &mut ManagedProcess,
         exit_tx: &mpsc::Sender<ExitEvent>,
     ) -> Result<()> {
+        // A stop that arrived after the caller picked this process must not start it, whichever
+        // path called, including reload restarts.
+        if crate::stop::is_requested() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "stop requested before the process started",
+            )
+            .into());
+        }
         match proc.spawn(exit_tx.clone()) {
             Ok(()) => Ok(()),
             Err(e) => {
-                if proc.config().exit_with_supervisor {
+                // A stop that refused the spawn is not a start failure.
+                if proc.config().exit_with_supervisor && !crate::stop::is_stop_refusal(&e) {
                     warn!("[{}] critical process failed to start", proc.name());
                     self.request_supervisor_exit(proc.name(), SPAWN_FAILURE_EXIT_CODE);
                 }
@@ -159,8 +169,10 @@ impl ProcessManager {
 
     /// Runs until `shutdown` resolves. Create `shutdown` before [`ProcessManager::new`] so a stop
     /// during the catalog load is kept. On Windows, Ctrl+C is registered on the first poll, so an
-    /// earlier Ctrl+C is not caught. The stop flag is checked only during startup and is never
-    /// cleared, so a stop recorded by an earlier run also ends this one.
+    /// earlier Ctrl+C is not caught. A recorded stop ends startup (via the stop flag on Unix, and
+    /// via `shutdown_notify` on Windows), and the start pass for create and reload skips spawning
+    /// once a stop is requested. On Unix, the flag is never cleared, so a stop recorded by an
+    /// earlier run also ends this one.
     pub async fn run_with_shutdown(&self, shutdown: impl Future<Output = ()>) -> Result<i32> {
         tokio::pin!(shutdown);
 
@@ -329,7 +341,11 @@ impl ProcessManager {
             return;
         }
         if let Err(e) = self.spawn_process(proc, exit_tx) {
-            warn!("[{}] restart failed: {e:#}", proc.name());
+            if crate::stop::is_stop_refusal(&e) {
+                debug!("[{}] restart refused during shutdown: {e:#}", proc.name());
+            } else {
+                warn!("[{}] restart failed: {e:#}", proc.name());
+            }
         }
     }
 
@@ -478,7 +494,13 @@ impl ProcessManager {
         let catalog = match self.config_loader.try_load() {
             Ok(catalog) => catalog,
             Err(e) => {
-                warn!("config reload refused, keeping the current catalog: {e:#}");
+                if crate::stop::is_stop_refusal(&e) {
+                    info!(
+                        "config reload refused during shutdown, keeping the current catalog: {e:#}"
+                    );
+                } else {
+                    warn!("config reload refused, keeping the current catalog: {e:#}");
+                }
                 return Err(Status::unavailable(format!("config reload refused: {e:#}")));
             }
         };
@@ -506,6 +528,15 @@ impl ProcessManager {
         let mut critical_stopped: Vec<String> = Vec::new();
         {
             let mut procs = self.processes.write().await;
+            // The catalog was read before this lock was taken, and a stop can arrive in between.
+            // Refuse the commit so a reload cannot remove or replace running processes during
+            // shutdown.
+            if crate::stop::is_requested() {
+                info!(
+                    "config reload refused during shutdown, keeping the current catalog: stop requested"
+                );
+                return Err(Status::unavailable("config reload refused: stop requested"));
+            }
             let mut i = 0;
             while i < procs.len() {
                 if procs[i].origin() == ProcessOrigin::Config
@@ -780,9 +811,17 @@ impl ProcessManager {
                     continue;
                 }
                 let name = proc.name().to_owned();
-                info!("[{name}] restarting with updated config");
-                if let Err(e) = self.spawn_process(proc, exit_tx) {
-                    warn!("[{name}] failed to restart: {e:#}");
+                if crate::stop::is_requested() {
+                    debug!("[{name}] stop requested, not restarting after reload");
+                } else {
+                    info!("[{name}] restarting with updated config");
+                    if let Err(e) = self.spawn_process(proc, exit_tx) {
+                        if crate::stop::is_stop_refusal(&e) {
+                            debug!("[{name}] restart refused during shutdown: {e:#}");
+                        } else {
+                            warn!("[{name}] failed to restart: {e:#}");
+                        }
+                    }
                 }
                 decided.insert(idx);
             }
@@ -841,11 +880,19 @@ impl ProcessManager {
                     continue;
                 }
                 let name = proc.name().to_owned();
+                if crate::stop::is_requested() {
+                    debug!("[{name}] stop requested, not starting after reload");
+                    continue;
+                }
                 info!("[{name}] start conditions now met after reload, starting");
                 // After burst check; before `spawn` (clears the skip reason).
                 proc.record_recovered_restart();
                 if let Err(e) = self.spawn_process(proc, exit_tx) {
-                    warn!("[{name}] failed to start after gate re-eval: {e:#}");
+                    if crate::stop::is_stop_refusal(&e) {
+                        debug!("[{name}] start refused during shutdown: {e:#}");
+                    } else {
+                        warn!("[{name}] failed to start after gate re-eval: {e:#}");
+                    }
                 }
             }
             finalize_start_holds(&mut procs, &order, &decided);
@@ -909,8 +956,14 @@ impl ProcessManager {
                 return None;
             }
             if holds.is_empty() {
-                if let Err(e) = self.spawn_process(proc, exit_tx) {
-                    warn!("{e:#}");
+                if crate::stop::is_requested() {
+                    debug!("[{}] stop requested, not spawning", proc.name());
+                } else if let Err(e) = self.spawn_process(proc, exit_tx) {
+                    if crate::stop::is_stop_refusal(&e) {
+                        debug!("[{}] spawn refused during shutdown: {e:#}", proc.name());
+                    } else {
+                        warn!("{e:#}");
+                    }
                 }
                 // A spawn can block on a stdio or env file, so check once more.
                 if stop_requested(shutdown, interruptible).await {
@@ -924,7 +977,8 @@ impl ProcessManager {
         Some(decided)
     }
 
-    /// Start pass for create and reload, which ignores stops.
+    /// Start pass for create and reload, which does not end on a stop but skips spawning once one is
+    /// requested.
     async fn run_start_pass_uninterrupted(
         &self,
         procs: &mut [ManagedProcess],
@@ -1507,7 +1561,7 @@ mod tests {
         Ok(())
     }
 
-    /// A loader whose reload read fails, as an unreadable config directory does.
+    /// A loader whose reload read fails, as a stalled or unreadable config directory does.
     struct RefusedReloads(StaticConfigLoader);
 
     impl ConfigLoader for RefusedReloads {
@@ -1516,7 +1570,7 @@ mod tests {
         }
 
         fn try_load(&self) -> anyhow::Result<LoadedCatalog> {
-            Err(anyhow::anyhow!("config directory unreadable"))
+            Err(anyhow::anyhow!("config directory stalled"))
         }
 
         fn source(&self) -> &str {
@@ -1576,6 +1630,64 @@ mod tests {
         assert_eq!(invalid[0].uuid, invalid_uuid_before);
         drop(invalid);
         cleanup_first_process(&mgr).await;
+    }
+
+    #[tokio::test]
+    async fn a_stop_before_a_reload_commit_keeps_the_running_catalog() {
+        let loader = Arc::new(MutableConfigLoader::new(vec![sleep_def("svc-a")]));
+        let mgr = ProcessManager::new(loader.clone(), uuid_gen());
+        let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+        mgr.start(&exit_tx).await;
+        // The reload would remove `svc-a` if it were committed, so the catalog check below fails
+        // without the commit check.
+        loader.set(vec![]);
+
+        // The loader reads fine, so only the check right before the commit can refuse the reload.
+        let stop = crate::stop::testing::force_stop();
+        let status = mgr
+            .handle_reload_config(&exit_tx)
+            .await
+            .err()
+            .expect("a stop before the commit must refuse the reload");
+        drop(stop);
+
+        assert_eq!(status.code(), tonic::Code::Unavailable);
+        assert!(
+            status.message().contains("stop requested"),
+            "{}",
+            status.message()
+        );
+        let processes = mgr.processes().await;
+        assert_eq!(processes.len(), 1, "the catalog must be kept");
+        assert_eq!(processes[0].state(), ProcessState::Running);
+        drop(processes);
+        cleanup_first_process(&mgr).await;
+    }
+
+    #[tokio::test]
+    async fn a_stop_that_refuses_a_critical_spawn_is_not_a_start_failure() {
+        let loader = Arc::new(StaticConfigLoader::new(vec![critical_def("crit")]));
+        let mgr = ProcessManager::new(loader, uuid_gen());
+        let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+
+        // The manager's own check passes, so the stop is seen inside the spawn, by the request's
+        // check.
+        let _stop = crate::stop::testing::stop_after(1);
+        let mut procs = mgr.processes.write().await;
+        let err = mgr
+            .spawn_process(&mut procs[0], &exit_tx)
+            .expect_err("a stop during setup must refuse the spawn");
+        drop(procs);
+
+        assert!(
+            crate::stop::io_kinds(&err).any(|k| k == std::io::ErrorKind::Interrupted),
+            "{err:#}"
+        );
+        assert_eq!(
+            mgr.supervisor_exit_code(),
+            None,
+            "a refused spawn must not end the supervisor"
+        );
     }
 
     #[tokio::test]
