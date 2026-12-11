@@ -29,7 +29,9 @@ import (
 	reporterdef "github.com/DataDog/datadog-agent/comp/anomalydetection/reporter/def"
 	severityeventsdef "github.com/DataDog/datadog-agent/comp/anomalydetection/severityevents/def"
 	config "github.com/DataDog/datadog-agent/comp/core/config"
+	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/tagset"
@@ -41,6 +43,9 @@ type Requires struct {
 	Lifecycle compdef.Lifecycle
 	Config    config.Component
 	Telemetry telemetry.Component
+
+	WMeta  option.Option[workloadmeta.Component]
+	Tagger option.Option[tagger.Component]
 
 	// Recorder is an optional component that records handle observations.
 	Recorder option.Option[recorderdef.Component]
@@ -651,7 +656,10 @@ func NewComponent(deps Requires) (Provides, error) {
 
 	storageCfg := storageConfigFromAgentConfig(cfg, detectors)
 
-	compiledMetricFilter, err := loadMetricFilter(cfg)
+	baseServiceConfig := servicefilter.LoadConfig(cfg)
+	serviceFilter := baseServiceConfig.BuildFilter(nil)
+
+	compiledMetricFilter, err := loadMetricFilterWithServiceFilter(cfg, serviceFilter)
 	if err != nil {
 		return Provides{}, err
 	}
@@ -727,7 +735,6 @@ func NewComponent(deps Requires) (Provides, error) {
 	recordingOnly := recorderEnabled && anomalydetectionconfig.RecordingOnly(cfg)
 	logFilter := loadLogAdmissionFilter(cfg, (observerRequired || recorderEnabled) && logsEnabled, agentLogsEnabled)
 	logFilter.admitDeclaredErrors = hasLogErrorCountExtractor(extractors)
-	serviceFilter := compiledMetricFilter.activeServiceFilter()
 	logFilter.setServiceFilter(serviceFilter)
 
 	obs := &observerImpl{
@@ -803,6 +810,24 @@ func NewComponent(deps Requires) (Provides, error) {
 		deps.Lifecycle.Append(compdef.Hook{
 			OnStop: func(ctx context.Context) error {
 				return obs.flushCtx(ctx)
+			},
+		})
+	}
+
+	if wmeta, ok := deps.WMeta.Get(); ok && deps.Lifecycle != nil {
+		var taggerStore podTaggerStore
+		if taggerComp, hasTagger := deps.Tagger.Get(); hasTagger {
+			taggerStore = taggerComp
+		}
+		watcher := newPodServiceWatcher(baseServiceConfig, wmeta, taggerStore, obs.setServiceFilter)
+		deps.Lifecycle.Append(compdef.Hook{
+			OnStart: func(_ context.Context) error {
+				watcher.start(context.Background())
+				return nil
+			},
+			OnStop: func(_ context.Context) error {
+				watcher.stop()
+				return nil
 			},
 		})
 	}

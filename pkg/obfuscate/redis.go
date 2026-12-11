@@ -186,7 +186,7 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		obfuscateRedisArgN(args, 3)
 
 	case "GEOHASH", "GEOPOS", "GEODIST", "LPUSH", "LPUSHX", "RPUSH",
-		"RPUSHX", "SREM", "ZREM", "SADD", "SMISMEMBER", "ZMSCORE":
+		"RPUSHX", "SREM", "ZREM", "SADD", "SMISMEMBER", "ZMSCORE", "PFADD":
 		// Obfuscate all arguments after the first one.
 		// • GEOHASH key member [member ...]
 		// • GEOPOS key member [member ...]
@@ -200,6 +200,7 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		// • ZREM key member [member ...]
 		// • SADD key member [member ...]
 		// • ZMSCORE key member [member ...]
+		// • PFADD key element [element ...]
 		if len(args) > 1 {
 			args[1] = "?"
 			args = args[:2]

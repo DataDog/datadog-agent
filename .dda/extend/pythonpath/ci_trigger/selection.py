@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026-present Datadog, Inc. <dev@datadoghq.com>
 #
 # SPDX-License-Identifier: MIT
-"""Build the selectors that resolve to a set of configuration jobs up front (`--team`, `--group`)."""
+"""Build the selectors that resolve to a set of configuration jobs up front (`--team`, `--group`, `--changed`)."""
 
 from __future__ import annotations
 
@@ -12,6 +12,11 @@ from utils.jobowners import JobOwners, normalize_team
 
 from ci_trigger.gitlab_config import GitlabConfig
 from ci_trigger.plan import Selector, glob_match
+from ci_trigger.rules import Context, Pipeline, RulesError
+
+# The pipeline `--changed` evaluates: the same PR pipeline with pre-merge tests enabled, i.e. the jobs
+# that ran before E2E and KMT jobs became manual on PRs (DISABLE_PRE_MERGE_TESTS_AGENT, ACIX-2276).
+PRE_MERGE_ENABLED = {"DISABLE_PRE_MERGE_TESTS_AGENT": "false"}
 
 GROUPS_PATH = "test-groups.yaml"
 
@@ -120,3 +125,37 @@ def _strings(group: str, value: dict, key: str) -> tuple[str, ...]:
 def group_selector(name: str, groups: Groups, config: GitlabConfig) -> Selector:
     """The test jobs of a group of `test-groups.yaml`."""
     return Selector("group", name, jobs=frozenset(groups.resolve(name, select_test_jobs(config))))
+
+
+def pr_pipeline_variables(*, branch: str, base_branch: str, commit_message: str) -> dict[str, str]:
+    """The variables of the push pipeline DDCI creates for a PR branch (what the rules read)."""
+    return {
+        "CI_PIPELINE_SOURCE": "push",
+        "CI_COMMIT_BRANCH": branch,
+        "CI_COMMIT_REF_NAME": branch,
+        "CI_DEFAULT_BRANCH": "main",
+        "CI_COMMIT_MESSAGE": commit_message,
+        # Set by DDCI to the PR's base branch: stacked PRs get light pipelines
+        "GIT_BASE_BRANCH": base_branch,
+        **PRE_MERGE_ENABLED,
+    }
+
+
+def changed_selector(config: GitlabConfig, context: Context) -> tuple[Selector, list[str]]:
+    """The test jobs that would run automatically for the PR's changes, and the jobs whose rules can't be read.
+
+    A job whose rules use an unsupported construct is selected anyway (with a warning): starting a test
+    too many is cheaper than missing one.
+    """
+    pipeline = Pipeline(config, context)
+    jobs, unsupported = set(), []
+    for name in select_test_jobs(config):
+        try:
+            decision = pipeline.job(name)
+        except RulesError as e:
+            unsupported.append(f"{name}: {e}")
+            jobs.add(name)
+            continue
+        if decision.automatic:
+            jobs.add(name)
+    return Selector("changed", "", jobs=frozenset(jobs)), unsupported

@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	model "github.com/DataDog/agent-payload/v5/process"
+	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator/config"
@@ -136,6 +137,8 @@ type K8sProcessorContext struct {
 	HostName   string
 	SystemInfo *model.SystemInfo
 	NodeName   string
+	// Tagger also serves dynamically discovered resources, whose handlers are not constructed with a tagger.
+	Tagger tagger.Component
 }
 
 // ECSProcessorContext holds ECS resource processing attributes

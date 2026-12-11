@@ -74,22 +74,30 @@ func TestSourceKey(t *testing.T) {
 	}
 }
 
-func TestPathAlias(t *testing.T) {
-	for _, tc := range []struct{ in, want string }{
-		{"/bin/bash", "/usr/bin/bash"},
-		{"/usr/bin/bash", "/bin/bash"},
-		{"/sbin/ip", "/usr/sbin/ip"},
-		{"/lib64/libc.so.6", "/usr/lib64/libc.so.6"},
-		{"/usr/lib/x86_64-linux-gnu/libc.so.6", "/lib/x86_64-linux-gnu/libc.so.6"},
-		{"/usr/share/zoneinfo/UTC", ""},
-		{"/opt/app/bin/app", ""},
-		{"/usr/libexec/sudo/sudoers.so", ""},
-		{"/libexec/sudo/sudoers.so", ""},
-		{"/binaries/app", ""},
-		{"/usr/libx32/libc.so.6", "/libx32/libc.so.6"},
+func TestPathAliases(t *testing.T) {
+	for _, tc := range []struct {
+		in         string
+		mergedSbin bool
+		want       []string
+	}{
+		{"/bin/bash", false, []string{"/usr/bin/bash"}},
+		{"/usr/bin/bash", false, []string{"/bin/bash"}},
+		{"/sbin/ip", false, []string{"/usr/sbin/ip"}},
+		{"/sbin/ip", true, []string{"/usr/sbin/ip", "/usr/bin/ip"}},
+		{"/usr/sbin/sshd", false, []string{"/sbin/sshd"}},
+		{"/usr/sbin/sshd", true, []string{"/sbin/sshd", "/usr/bin/sshd"}},
+		{"/usr/bin/sshd", true, []string{"/bin/sshd"}},
+		{"/lib64/libc.so.6", false, []string{"/usr/lib64/libc.so.6"}},
+		{"/usr/lib/x86_64-linux-gnu/libc.so.6", false, []string{"/lib/x86_64-linux-gnu/libc.so.6"}},
+		{"/usr/share/zoneinfo/UTC", true, nil},
+		{"/opt/app/bin/app", true, nil},
+		{"/usr/libexec/sudo/sudoers.so", false, nil},
+		{"/libexec/sudo/sudoers.so", false, nil},
+		{"/binaries/app", false, nil},
+		{"/usr/libx32/libc.so.6", false, []string{"/libx32/libc.so.6"}},
 	} {
-		if got := pathAlias(tc.in); got != tc.want {
-			t.Errorf("pathAlias(%q) = %q, want %q", tc.in, got, tc.want)
+		if got := pathAliases(tc.in, tc.mergedSbin); !slices.Equal(got, tc.want) {
+			t.Errorf("pathAliases(%q, %t) = %q, want %q", tc.in, tc.mergedSbin, got, tc.want)
 		}
 	}
 }

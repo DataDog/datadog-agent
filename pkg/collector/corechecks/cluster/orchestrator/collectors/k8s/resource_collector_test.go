@@ -45,6 +45,7 @@ import (
 	model "github.com/DataDog/agent-payload/v5/process"
 	"github.com/DataDog/datadog-agent/comp/core"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
+	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
 	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
@@ -377,13 +378,14 @@ func TestResourceCollectors(t *testing.T) {
 		"endpointslices/v1":                            {object: endpointSlice},
 	}
 
+	tagger := taggerfxmock.SetupFakeTagger(t)
 	deps := registry.Dependencies{
 		Config: mockconfig.New(t),
 		Store: fxutil.Test[workloadmetamock.Mock](t, fx.Options(
 			core.MockBundle(),
 			workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 		)),
-		Tagger: taggerfxmock.SetupFakeTagger(t),
+		Tagger: tagger,
 	}
 
 	run := func(t *testing.T, tc testCase, collector *ResourceCollector) {
@@ -395,6 +397,9 @@ func TestResourceCollectors(t *testing.T) {
 			ExpectedResourcesProcessed: 1,
 			ExpectedMetadataMessages:   1,
 			ExpectedManifestMessages:   1,
+			SetupFn: func(rcfg *collectors.CollectorRunConfig) {
+				rcfg.Tagger = tagger
+			},
 			AssertionsFn: func(t *testing.T, _ *collectors.CollectorRunConfig, result *collectors.CollectorRunResult) {
 				if tc.cached != nil {
 					cached := collector.Informer().GetStore().List()
@@ -475,22 +480,55 @@ func TestResourceCollectors(t *testing.T) {
 	}
 
 	// Custom resources that API discovery selects have their own payload envelope.
-	t.Run("custom resource", func(t *testing.T) {
-		// Discovery sets the kind, which the manifest must carry.
-		entry, err := registry.CustomResource("widgets", "example.com/v1", "Widget")
-		require.NoError(t, err)
-		collector := NewResourceCollector(entry, entry.Versions[0], deps)
-		run(t, testCase{
-			object: &unstructured.Unstructured{Object: map[string]interface{}{
-				"apiVersion": "example.com/v1",
-				"kind":       "Widget",
-				"metadata":   map[string]interface{}{"name": "widget", "namespace": "namespace", "uid": "widget-uid", "resourceVersion": "1"},
-				"spec":       map[string]interface{}{"replicas": int64(3)},
-			}},
-			manifestType: &model.CollectorManifestCR{},
-			kind:         "Widget",
-		}, collector)
-	})
+	const (
+		namespace     = "namespace"
+		objectName    = "test-cr"
+		autoscalerTag = "kube_autoscaler_kind:horizontalpodautoscaler"
+	)
+	tagger.SetTags(taggertypes.NewKubernetesAutoscaledWorkloadEntityID("argo_rollout", namespace, objectName), "test", []string{autoscalerTag}, nil, nil, nil)
+	for _, test := range []struct {
+		name       string
+		apiVersion string
+		kind       string
+		resource   string
+		wantTags   []string
+	}{
+		// Argo Rollouts are the only custom resources currently supported for autoscaler tags.
+		{
+			name:       "argo rollout",
+			apiVersion: "argoproj.io/v1alpha1",
+			kind:       "Rollout",
+			resource:   "rollouts",
+			wantTags:   []string{autoscalerTag},
+		},
+		{
+			name:       "other custom resource",
+			apiVersion: "example.com/v1",
+			kind:       "Widget",
+			resource:   "widgets",
+			wantTags:   nil,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			uid := t.Name()
+			t.Cleanup(func() { orchestrator.KubernetesResourceCache.Delete(uid) })
+			// Discovery sets the kind, which the manifest must carry.
+			entry, err := registry.CustomResource(test.resource, test.apiVersion, test.kind)
+			require.NoError(t, err)
+			collector := NewResourceCollector(entry, entry.Versions[0], deps)
+			run(t, testCase{
+				object: &unstructured.Unstructured{Object: map[string]interface{}{
+					"apiVersion": test.apiVersion,
+					"kind":       test.kind,
+					"metadata":   map[string]interface{}{"name": objectName, "namespace": namespace, "uid": uid, "resourceVersion": "1"},
+					"spec":       map[string]interface{}{"replicas": int64(3)},
+				}},
+				manifestType: &model.CollectorManifestCR{},
+				kind:         test.kind,
+				manifestTags: test.wantTags,
+			}, collector)
+		})
+	}
 }
 
 // TestSecretCollectorFailsClosed checks that the Secret collector refuses to run when it cannot set the transform that

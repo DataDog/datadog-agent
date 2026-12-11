@@ -417,6 +417,12 @@ func sendSBOMs(stream sbompb.SBOMCollector_GetSBOMStreamServer, reports []*sbomp
 	return nil, nil
 }
 
+// servesUsage reports whether the server sends the runtime usage of packages:
+// the probe must resolve SBOMs, as the eBPF probe does.
+func (a *SBOMAPIServer) servesUsage() bool {
+	return a.sbomResolver() != nil
+}
+
 // sbomResolver returns the SBOM resolver of the probe, if any.
 func (a *SBOMAPIServer) sbomResolver() *sbom.Resolver {
 	if a.probe == nil {
