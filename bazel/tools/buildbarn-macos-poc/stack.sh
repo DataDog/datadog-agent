@@ -193,6 +193,18 @@ pidfile_matches_process() {
   return 0
 }
 
+lifecycle_lock_is_held() {
+  python3 - "$LOCK_FILE" <<'PY'
+import os, sys
+try:
+    st_fd = os.fstat(9)
+    st_path = os.stat(sys.argv[1])
+except OSError:
+    sys.exit(1)
+sys.exit(0 if (st_fd.st_dev, st_fd.st_ino) == (st_path.st_dev, st_path.st_ino) else 1)
+PY
+}
+
 # Acquire kernel-held fcntl.flock(LOCK_EX) on FD 9 and exec /bin/bash directly so
 # the mutating stack.sh process itself owns the lock FD (zero wrapper process).
 # Every background daemon launch closes FD 9 (9>&-) so daemons never hold the lock.
@@ -733,11 +745,14 @@ cmd_preflight_fallback() {
   echo "Preflight passed: $UPSTREAM_FRONTEND is reachable and authenticated (read-only)."
 }
 
-if [[ "${BB_STACK_LOCKED:-0}" != "1" ]]; then
-  case "$SUBCMD" in
-    start|stop|reset-worker) run_with_lifecycle_lock ;;
-  esac
-fi
+case "$SUBCMD" in
+  start|stop|reset-worker)
+    if [[ "${BB_STACK_LOCKED:-0}" != "1" ]] || ! lifecycle_lock_is_held; then
+      run_with_lifecycle_lock
+    fi
+    unset BB_STACK_LOCKED
+    ;;
+esac
 
 case "$SUBCMD" in
   start) cmd_start ;;

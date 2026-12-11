@@ -443,7 +443,9 @@ _FALLBACK_BACKEND_TYPES = frozenset(("grpc", "read_fallback"))
 def _extract_process_start_time(metrics: dict[tuple[str, tuple[tuple[str, str], ...]], float]) -> float | None:
     for (name, _labels), val in metrics.items():
         if name == "process_start_time_seconds":
-            return val
+            if math.isfinite(val) and val > 0.0:
+                return val
+            return None
     return None
 
 

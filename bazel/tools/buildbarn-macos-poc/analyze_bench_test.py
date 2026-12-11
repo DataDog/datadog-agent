@@ -661,6 +661,31 @@ class AnalyzeBenchTest(unittest.TestCase):
             rc = analyze_bench.main([str(root), "--markdown-out", str(root / "r.md"), "--check-zero-upstream-writes"])
             self.assertNotEqual(rc, 0)
 
+    def test_negative_non_finite_or_non_positive_process_start_time_rejected(self) -> None:
+        spawns = [
+            {
+                "target": "//pkg:a",
+                "mnemonic": "Genrule",
+                "runner": "remote",
+                "outputs": [("bazel-out/a.txt", "aaaa1111", 10)],
+            }
+        ]
+        grpc_body = (
+            'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
+            '{backend_type="grpc",name="ContentAddressableStorage",operation="Get"} 10\n'
+            'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
+            '{backend_type="grpc",name="ContentAddressableStorage",operation="Put"} 0\n'
+        )
+        for bad_ts in ("0", "-5", "+Inf", "-Inf", "NaN"):
+            prom = f"process_start_time_seconds {bad_ts}\n" + grpc_body
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                _write_run_fixture(root, "compile", "native-1dir", 1, spawns, 500.0, prom_before=prom, prom_after=prom)
+                rc = analyze_bench.main(
+                    [str(root), "--markdown-out", str(root / "r.md"), "--check-zero-upstream-writes"]
+                )
+                self.assertNotEqual(rc, 0, f"Expected rejection for process_start_time_seconds={bad_ts}")
+
 
 if __name__ == "__main__":
     unittest.main()
