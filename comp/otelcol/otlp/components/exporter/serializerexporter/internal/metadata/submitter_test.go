@@ -465,14 +465,12 @@ func TestSubmitRateLimit(t *testing.T) {
 			s.run(ctx, client)
 		}()
 
-		// Check a tenth of the interval: the queue cannot hold twice rateLimitRequests.
-		const wantRequests = rateLimitRequests / 10
-		for i := range 2 * wantRequests {
+		for i := range 2 * rateLimitRequests {
 			s.Submit(Metadata{Name: fmt.Sprintf("metric.%d", i), Description: "A metric."})
 		}
-		time.Sleep(rateLimitInterval/10 - time.Nanosecond)
+		time.Sleep(rateLimitInterval - time.Nanosecond)
 		synctest.Wait()
-		assert.EqualValues(t, wantRequests, requests.Load())
+		assert.EqualValues(t, rateLimitRequests, requests.Load())
 
 		cancel()
 		<-done

@@ -31,7 +31,7 @@ import (
 
 const (
 	// rateLimitRequests per rateLimitInterval cap the requests to the API, retries included.
-	rateLimitRequests = 1000
+	rateLimitRequests = 200
 	rateLimitInterval = 20 * time.Second
 	// queueSize is the maximum number of metadata waiting to be sent.
 	queueSize = 1000
