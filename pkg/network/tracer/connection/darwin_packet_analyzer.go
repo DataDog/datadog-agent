@@ -405,8 +405,8 @@ func darwinTLSExtensions(body []byte, offset int) (map[uint16][]byte, bool) {
 	return extensions, true
 }
 
-// isDarwinTLSVersion reports whether version is SSL 3.0 through TLS 1.3. SSL 2.0 has its own record format, so a TLS
-// record never carries it.
+// isDarwinTLSVersion reports whether version is SSL 3.0 through TLS 1.3. SSL 2.0 (0x0002) has its own record format,
+// so a TLS record never carries it.
 func isDarwinTLSVersion(version uint16) bool {
 	return version >= tlstags.VersionSSL30 && version <= tls.VersionTLS13
 }

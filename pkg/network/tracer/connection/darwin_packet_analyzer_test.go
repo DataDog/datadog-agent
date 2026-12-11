@@ -232,10 +232,10 @@ func TestClassifyDarwinTLSRejectsInvalidVersions(t *testing.T) {
 		name   string
 		record []byte
 	}{
-		{"Record-SSL20", withVersionAt(testDarwinServerHello(), recordVersionOffset, 0x0200)},
+		{"Record-Version-0200", withVersionAt(testDarwinServerHello(), recordVersionOffset, 0x0200)},
 		{"Record-Garbage", withVersionAt(testDarwinClientHello(), recordVersionOffset, 0x5c36)},
-		{"ClientHello-SSL20", withVersionAt(testDarwinClientHello(), helloVersionOffset, 0x0200)},
-		{"ServerHello-SSL20", withVersionAt(testDarwinServerHello(), helloVersionOffset, 0x0200)},
+		{"ClientHello-Version-0200", withVersionAt(testDarwinClientHello(), helloVersionOffset, 0x0200)},
+		{"ServerHello-Version-0200", withVersionAt(testDarwinServerHello(), helloVersionOffset, 0x0200)},
 		{"ServerHello-Garbage", withVersionAt(testDarwinServerHello(), helloVersionOffset, 0x5c36)},
 		{
 			"ServerHello-Selects-Garbage",
@@ -245,6 +245,14 @@ func TestClassifyDarwinTLSRejectsInvalidVersions(t *testing.T) {
 			// Only TLS 1.3 is selected through supported_versions.
 			"ServerHello-Selects-TLS12",
 			testDarwinServerHelloWithExtensions(testDarwinExtension(tlsSupportedVersion, binary.BigEndian.AppendUint16(nil, tls.VersionTLS12))),
+		},
+		{
+			// A rejected ServerHello reports no key exchange group either.
+			"ServerHello-Selects-TLS12-With-Key-Share",
+			testDarwinServerHelloWithExtensions(
+				testDarwinKeyShareExtension(tls.X25519, 32),
+				testDarwinExtension(tlsSupportedVersion, binary.BigEndian.AppendUint16(nil, tls.VersionTLS12)),
+			),
 		},
 		{
 			// Longer than a selected version: its first two bytes are what counts.
