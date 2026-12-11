@@ -3,6 +3,7 @@ set -euo pipefail
 
 # Lifecycle manager for the local macOS Buildbarn RBE PoC stack.
 # Manages bb_storage, bb_scheduler, bb_frontend, bb_runner (1..4), and bb_worker.
+# Compatible with stock macOS /bin/bash (3.2).
 
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/../../.." && pwd)
@@ -10,6 +11,7 @@ CONFIG_DIR="$SCRIPT_DIR/config"
 
 WORK_DIR="${WORK_DIR:-$HOME/.cache/buildbarn-macos-poc.noindex}"
 SOCKET_DIR="/tmp/bb"
+OWNER_FILE="$SOCKET_DIR/.owner"
 MODE="${MODE:-native-4dir}"
 SLOTS="${SLOTS:-4}"
 ENABLE_FALLBACK="${ENABLE_FALLBACK:-0}"
@@ -29,11 +31,11 @@ Usage:
 
 Options:
   --mode <mode>            native-1dir | native-4dir | nfsv4.0-4dir | nfsv4.1-4dir (default: native-4dir)
-  --slots <N>              Runner/concurrency count (default: 4; use 1 for Phase 1 smoke)
+  --slots <N>              Runner/concurrency count in 1..4 (default: 4; use 1 for Phase 1 smoke)
   --work-dir <dir>         Spotlight-excluded state root ending in .noindex
-  --enable-fallback        Enable read-only readFallback in bb_storage
+  --enable-fallback        Enable read-only readFallback in bb_storage (requires *.ddbuild.io upstream)
   --fallback-ac            Also enable AC readFallback (off by default)
-  --upstream <host:port>   Upstream Datadog Buildbarn frontend
+  --upstream <host:port>   Upstream Datadog Buildbarn frontend (*.ddbuild.io)
 EOF
 }
 
@@ -91,15 +93,43 @@ case "$MODE" in
     ;;
 esac
 
+if ! [[ "$SLOTS" =~ ^[1-4]$ ]]; then
+  >&2 echo "Error: --slots must be an integer between 1 and 4 (got: '$SLOTS'; shared filePool is 16 GiB at 4 GiB/slot)."
+  exit 2
+fi
+
 if [[ "$WORK_DIR" != *.noindex ]]; then
   >&2 echo "Error: WORK_DIR must end with .noindex to exclude Spotlight indexing (got: $WORK_DIR)."
   exit 1
 fi
 
+# Canonicalize WORK_DIR so owner-lock and mount-prefix comparisons match consistently.
+canonicalize_work_dir() {
+  python3 - "$1" <<'PY'
+import os, sys
+print(os.path.realpath(os.path.expanduser(sys.argv[1])))
+PY
+}
+WORK_DIR=$(canonicalize_work_dir "$WORK_DIR")
+
 BIN_DIR="$WORK_DIR/bin"
 LOG_DIR="$WORK_DIR/logs"
 RUN_DIR="$WORK_DIR/run"
 AUTH_DIR="$WORK_DIR/auth"
+
+validate_trusted_upstream() {
+  python3 - "$UPSTREAM_FRONTEND" <<'PY'
+import re, sys
+endpoint = sys.argv[1].strip()
+host = endpoint.split(":", 1)[0].lower()
+if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*.ddbuild.io", host):
+    sys.stderr.write(
+        f"Error: refusing to send Datadog credentials to untrusted upstream '{endpoint}' "
+        "(host must match *.ddbuild.io).\n"
+    )
+    sys.exit(1)
+PY
+}
 
 ensure_dirs() {
   mkdir -p "$WORK_DIR" "$LOG_DIR" "$RUN_DIR" "$AUTH_DIR"
@@ -107,47 +137,149 @@ ensure_dirs() {
   touch "$WORK_DIR/.metadata_never_index"
   mkdir -p "$SOCKET_DIR"
   chmod 700 "$SOCKET_DIR"
-  mkdir -p \
-    "$WORK_DIR/storage/cas/persistent_state" \
-    "$WORK_DIR/storage/ac/persistent_state" \
-    "$WORK_DIR/storage/iscc/persistent_state" \
-    "$WORK_DIR/storage/fsac/persistent_state" \
-    "$WORK_DIR/worker/cas/persistent_state"
+  mkdir -p     "$WORK_DIR/storage/cas/persistent_state"     "$WORK_DIR/storage/ac/persistent_state"     "$WORK_DIR/storage/iscc/persistent_state"     "$WORK_DIR/storage/fsac/persistent_state"     "$WORK_DIR/worker/cas/persistent_state"
+}
+
+is_pid_alive() {
+  local pid="$1"
+  [[ -n "$pid" ]] && [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null
+}
+
+write_pidfile() {
+  local pf="$1" pid="$2" expected="$3"
+  local lstart
+  lstart=$(ps -p "$pid" -o lstart= 2>/dev/null | sed 's/^[[:space:]]*//' || true)
+  printf '%s\n%s\n%s\n' "$pid" "$expected" "$lstart" >"$pf"
+}
+
+pidfile_matches_process() {
+  local pf="$1"
+  [[ -f "$pf" ]] || return 1
+  local pid expected recorded_lstart
+  {
+    IFS= read -r pid || true
+    IFS= read -r expected || true
+    IFS= read -r recorded_lstart || true
+  } <"$pf"
+  is_pid_alive "$pid" || return 1
+
+  local cmd cur_lstart
+  cmd=$(ps -p "$pid" -o command= 2>/dev/null || true)
+  cur_lstart=$(ps -p "$pid" -o lstart= 2>/dev/null | sed 's/^[[:space:]]*//' || true)
+
+  if [[ -n "$expected" ]]; then
+    case "$cmd" in
+      *"$expected"*) ;;
+      *) return 1 ;;
+    esac
+  fi
+  if [[ -n "$recorded_lstart" && "$cur_lstart" != "$recorded_lstart" ]]; then
+    return 1
+  fi
+  return 0
+}
+
+work_dir_has_live_processes() {
+  local dir="$1"
+  local pf
+  for pf in "$dir/run"/*.pid; do
+    [[ -f "$pf" ]] || continue
+    if pidfile_matches_process "$pf"; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+acquire_socket_owner() {
+  mkdir -p "$SOCKET_DIR"
+  chmod 700 "$SOCKET_DIR"
+  if [[ -f "$OWNER_FILE" ]]; then
+    local owner
+    owner=$(cat "$OWNER_FILE" 2>/dev/null || true)
+    if [[ -n "$owner" && "$owner" != "$WORK_DIR" ]]; then
+      if work_dir_has_live_processes "$owner"; then
+        >&2 echo "Error: $SOCKET_DIR and local Buildbarn ports (8980-8984/9980-9986) are owned by active WORK_DIR: $owner"
+        >&2 echo "Stop that stack first: $0 stop --work-dir '$owner'"
+        return 1
+      fi
+      echo "Reclaiming stale $SOCKET_DIR ownership from stopped WORK_DIR: $owner"
+    fi
+  fi
+  local tmp_owner="$SOCKET_DIR/.owner.tmp.$$"
+  (umask 077 && printf '%s\n' "$WORK_DIR" >"$tmp_owner")
+  mv -f "$tmp_owner" "$OWNER_FILE"
+}
+
+is_socket_owner() {
+  if [[ ! -f "$OWNER_FILE" ]]; then
+    return 0
+  fi
+  local owner
+  owner=$(cat "$OWNER_FILE" 2>/dev/null || true)
+  [[ -z "$owner" || "$owner" == "$WORK_DIR" ]]
+}
+
+# Parse macOS `mount` output without splitting mountpoints on whitespace.
+list_owned_mounts() {
+  mount | python3 -c '
+import sys
+prefix = sys.argv[1]
+for line in sys.stdin:
+    line = line.rstrip("\n")
+    if " on " not in line or " (" not in line:
+        continue
+    _, rest = line.split(" on ", 1)
+    mp, _ = rest.rsplit(" (", 1)
+    if mp.startswith(prefix):
+        print(mp)
+' "$WORK_DIR/worker/build-"
 }
 
 unmount_stale_builds() {
   local mp
   while IFS= read -r mp; do
     [[ -n "$mp" ]] || continue
-    echo "Unmounting stale mount: $mp"
+    echo "Unmounting mount: $mp"
     /sbin/umount -f "$mp" 2>/dev/null || /sbin/umount "$mp" 2>/dev/null || true
-  done < <(mount | awk -v prefix="$WORK_DIR/worker/build-" 'index($3, prefix) == 1 { print $3 }')
-}
+  done < <(list_owned_mounts)
 
-is_pid_alive() {
-  local pid="$1"
-  [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null
+  local remaining
+  remaining=$(list_owned_mounts)
+  if [[ -n "$remaining" ]]; then
+    >&2 echo "Error: failed to unmount owned build directory mount(s); refusing to proceed:"
+    >&2 printf '  %s\n' "$remaining"
+    return 1
+  fi
+  return 0
 }
 
 stop_pidfile() {
   local pf="$1"
   [[ -f "$pf" ]] || return 0
   local pid name
-  pid=$(cat "$pf" 2>/dev/null || true)
+  IFS= read -r pid <"$pf" || true
   name=$(basename "$pf" .pid)
-  if is_pid_alive "$pid"; then
-    kill -TERM "$pid" 2>/dev/null || true
-    local i
-    for ((i = 0; i < 40; i++)); do
-      if ! is_pid_alive "$pid"; then
-        break
-      fi
-      sleep 0.1
-    done
+
+  if ! pidfile_matches_process "$pf"; then
     if is_pid_alive "$pid"; then
-      echo "Force-killing $name (pid $pid)"
-      kill -KILL "$pid" 2>/dev/null || true
+      >&2 echo "Warning: skipping pidfile $pf (pid $pid no longer matches expected $name process)."
     fi
+    rm -f "$pf"
+    return 0
+  fi
+
+  kill -TERM "$pid" 2>/dev/null || true
+  local i
+  for ((i = 0; i < 40; i++)); do
+    if ! is_pid_alive "$pid"; then
+      break
+    fi
+    sleep 0.1
+  done
+  if is_pid_alive "$pid" && pidfile_matches_process "$pf"; then
+    echo "Force-killing $name (pid $pid)"
+    kill -KILL "$pid" 2>/dev/null || true
   fi
   rm -f "$pf"
 }
@@ -160,9 +292,7 @@ wait_http() {
       return 0
     fi
     if [[ -f "$pidfile" ]]; then
-      local pid
-      pid=$(cat "$pidfile" 2>/dev/null || true)
-      if ! is_pid_alive "$pid"; then
+      if ! pidfile_matches_process "$pidfile"; then
         >&2 echo "Error: $name exited prematurely. Recent log:"
         >&2 tail -n 40 "$LOG_DIR/$name.log" 2>/dev/null || true
         return 1
@@ -183,9 +313,7 @@ wait_socket() {
       return 0
     fi
     if [[ -f "$pidfile" ]]; then
-      local pid
-      pid=$(cat "$pidfile" 2>/dev/null || true)
-      if ! is_pid_alive "$pid"; then
+      if ! pidfile_matches_process "$pidfile"; then
         >&2 echo "Error: $name exited prematurely. Recent log:"
         >&2 tail -n 40 "$LOG_DIR/$name.log" 2>/dev/null || true
         return 1
@@ -197,31 +325,39 @@ wait_socket() {
   return 1
 }
 
+# Writes Authorization header atomically via stdin so tokens never appear on any CLI argv.
 refresh_auth_header() {
+  validate_trusted_upstream
   local helper="$REPO_ROOT/bazel/tools/credential-helper"
   if [[ ! -x "$helper" ]]; then
     >&2 echo "Error: credential helper not executable at $helper"
     return 1
   fi
-  local raw auth_val tmp
-  raw=$(printf '{"uri":"https://%s"}' "$UPSTREAM_FRONTEND" | "$helper")
-  auth_val=$(python3 - "$raw" <<'PY'
-import json, sys
-data = json.loads(sys.argv[1])
-vals = data.get("headers", {}).get("Authorization", [])
-if not vals:
+  printf '{"uri":"https://%s"}' "$UPSTREAM_FRONTEND" \
+    | "$helper" \
+    | python3 -c '
+import json, os, sys
+target = sys.argv[1]
+raw = sys.stdin.read()
+if not raw.strip():
+    sys.stderr.write("Error: credential helper produced empty output\n")
     sys.exit(1)
-print(vals[0], end="")
-PY
-  )
-  if [[ -z "$auth_val" ]]; then
-    >&2 echo "Error: credential helper returned no Authorization header"
-    return 1
-  fi
-  tmp="$AUTH_DIR/authorization.tmp.$$"
-  umask 077
-  printf '%s' "$auth_val" >"$tmp"
-  mv -f "$tmp" "$AUTH_DIR/authorization"
+data = json.loads(raw)
+vals = data.get("headers", {}).get("Authorization", [])
+if not vals or not vals[0]:
+    sys.stderr.write("Error: credential helper returned no Authorization header\n")
+    sys.exit(1)
+tmp = f"{target}.tmp.{os.getpid()}"
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(vals[0])
+    os.replace(tmp, target)
+except Exception:
+    if os.path.exists(tmp):
+        os.unlink(tmp)
+    raise
+' "$AUTH_DIR/authorization"
 }
 
 start_token_refresher() {
@@ -232,7 +368,7 @@ start_token_refresher() {
       refresh_auth_header || true
     done
   ) >"$LOG_DIR/token-refresher.log" 2>&1 &
-  echo $! >"$RUN_DIR/token-refresher.pid"
+  write_pidfile "$RUN_DIR/token-refresher.pid" "$!" "stack.sh"
 }
 
 runner_count_for_mode() {
@@ -267,16 +403,8 @@ start_runners_and_worker() {
     local runner_tmp="$WORK_DIR/worker/tmp-$i"
     mkdir -p "$runner_tmp"
 
-    TMPDIR="$runner_tmp" \
-      BB_RUNNER_SLOT="$i" \
-      BB_RUNNER_BUILD_DIR="$build_dir" \
-      BB_RUNNER_SOCKET="$sock" \
-      BB_RUNNER_METRICS_PORT="$metrics_port" \
-      BB_RUNNER_UID="$uid_val" \
-      BB_RUNNER_GID="$gid_val" \
-      "$BIN_DIR/bb_runner" "$CONFIG_DIR/runner.jsonnet" \
-      >"$LOG_DIR/bb_runner-$i.log" 2>&1 &
-    echo $! >"$RUN_DIR/bb_runner-$i.pid"
+    TMPDIR="$runner_tmp"       BB_RUNNER_SLOT="$i"       BB_RUNNER_BUILD_DIR="$build_dir"       BB_RUNNER_SOCKET="$sock"       BB_RUNNER_METRICS_PORT="$metrics_port"       BB_RUNNER_UID="$uid_val"       BB_RUNNER_GID="$gid_val"       "$BIN_DIR/bb_runner" "$CONFIG_DIR/runner.jsonnet"       >"$LOG_DIR/bb_runner-$i.log" 2>&1 &
+    write_pidfile "$RUN_DIR/bb_runner-$i.pid" "$!" "$BIN_DIR/bb_runner $CONFIG_DIR/runner.jsonnet"
   done
 
   for ((i = 0; i < n; i++)); do
@@ -284,20 +412,15 @@ start_runners_and_worker() {
     wait_http "bb_runner-$i" "http://127.0.0.1:$((9990 + i))/metrics" "$RUN_DIR/bb_runner-$i.pid" 15
   done
 
-  BB_WORK_DIR="$WORK_DIR" \
-    BB_MODE="$MODE" \
-    BB_SLOTS="$SLOTS" \
-    BB_SOCKET_DIR="$SOCKET_DIR" \
-    "$BIN_DIR/bb_worker" "$CONFIG_DIR/worker.jsonnet" \
-    >"$LOG_DIR/bb_worker.log" 2>&1 &
-  echo $! >"$RUN_DIR/bb_worker.pid"
+  BB_WORK_DIR="$WORK_DIR"     BB_MODE="$MODE"     BB_SLOTS="$SLOTS"     BB_SOCKET_DIR="$SOCKET_DIR"     "$BIN_DIR/bb_worker" "$CONFIG_DIR/worker.jsonnet"     >"$LOG_DIR/bb_worker.log" 2>&1 &
+  write_pidfile "$RUN_DIR/bb_worker.pid" "$!" "$BIN_DIR/bb_worker $CONFIG_DIR/worker.jsonnet"
   wait_http "bb_worker" "http://127.0.0.1:9986/metrics" "$RUN_DIR/bb_worker.pid" 30
 
   if [[ "$MODE" == nfsv4.* ]]; then
     local deadline=$((SECONDS + 20))
     local mounted=0
     while (( SECONDS < deadline )); do
-      mounted=$(mount | awk -v prefix="$WORK_DIR/worker/build-" 'index($3, prefix) == 1 { c++ } END { print c+0 }')
+      mounted=$(list_owned_mounts | awk 'NF { c++ } END { print c+0 }')
       if [[ "$mounted" -ge "$n" ]]; then
         break
       fi
@@ -310,27 +433,39 @@ start_runners_and_worker() {
     fi
   fi
 
-  # Wait until bb_scheduler reports expected worker threads registered.
+  # Fail closed until all expected distinct workerId slots register on bb_scheduler.
   local deadline=$((SECONDS + 20))
-  local expected_workers="$SLOTS"
+  local expected_distinct_slots="$n"
+  local last_diag="(no response from bb_scheduler)"
   while (( SECONDS < deadline )); do
     local workers_json
     if workers_json=$(grpcurl -plaintext -d '{"filter":{"all":{"platform_queue_name":{"instance_name_prefix":"ci/datadog-agent","platform":{"properties":[{"name":"ISA","value":"arm64"},{"name":"OSFamily","value":"macos"}]}},"size_class":0}},"page_size":100}' 127.0.0.1:8984 buildbarn.buildqueuestate.BuildQueueState/ListWorkers 2>/dev/null); then
-      local count
-      count=$(python3 - "$workers_json" <<'PY'
+      last_diag=$(printf '%s' "$workers_json" | python3 -c '
 import json, sys
-data = json.loads(sys.argv[1] or "{}")
-print(len(data.get("workers", [])))
-PY
-      )
-      if [[ "$count" -ge "$expected_workers" ]]; then
-        echo "Registered $count worker thread(s) on bb_scheduler (mode=$MODE, slots=$SLOTS)"
-        return 0
-      fi
+exp_distinct = int(sys.argv[1])
+exp_threads = int(sys.argv[2])
+data = json.loads(sys.stdin.read() or "{}")
+workers = data.get("workers", [])
+slots = sorted({w.get("id", {}).get("slot", "") for w in workers if w.get("id", {}).get("slot", "") != ""})
+expected = [str(i) for i in range(exp_distinct)]
+ok = (slots == expected) and (len(workers) >= exp_distinct)
+status = "OK" if ok else "WAIT"
+exp_s = ",".join(expected)
+seen_s = ",".join(slots)
+print(f"{status} workers={len(workers)} expected_slots={exp_s} seen_slots={seen_s} target_concurrency={exp_threads}")
+' "$expected_distinct_slots" "$SLOTS")
+      case "$last_diag" in
+        "OK "*)
+          echo "Registered workers on bb_scheduler (mode=$MODE, slots=$SLOTS): $last_diag"
+          return 0
+          ;;
+      esac
     fi
     sleep 0.25
   done
-  >&2 echo "Warning: bb_worker is up, but scheduler worker registration check timed out (expected $expected_workers)"
+  >&2 echo "Error: timed out waiting for distinct workerId slots on bb_scheduler (mode=$MODE, slots=$SLOTS): $last_diag"
+  >&2 tail -n 40 "$LOG_DIR/bb_worker.log" 2>/dev/null || true
+  return 1
 }
 
 stop_worker_and_scheduler() {
@@ -343,17 +478,28 @@ stop_worker_and_scheduler() {
   done
   stop_pidfile "$RUN_DIR/bb_scheduler.pid"
   unmount_stale_builds
-  rm -f "$SOCKET_DIR"/runner-*.sock "$SOCKET_DIR"/nfs-*.sock
+  if is_socket_owner; then
+    rm -f "$SOCKET_DIR"/runner-*.sock "$SOCKET_DIR"/nfs-*.sock
+  fi
 }
 
 cmd_stop() {
-  stop_worker_and_scheduler
+  local rc=0
+  stop_worker_and_scheduler || rc=$?
   stop_pidfile "$RUN_DIR/bb_frontend.pid"
   stop_pidfile "$RUN_DIR/bb_storage.pid"
   stop_pidfile "$RUN_DIR/token-refresher.pid"
   rm -f "$RUN_DIR/state.env"
-  unmount_stale_builds
-  rm -f "$SOCKET_DIR"/runner-*.sock "$SOCKET_DIR"/nfs-*.sock
+  rm -f "$AUTH_DIR/authorization" "$AUTH_DIR"/authorization.tmp.*
+  unmount_stale_builds || rc=$?
+  if is_socket_owner; then
+    rm -f "$SOCKET_DIR"/runner-*.sock "$SOCKET_DIR"/nfs-*.sock "$OWNER_FILE"
+  else
+    echo "Note: leaving $SOCKET_DIR intact (owned by $(cat "$OWNER_FILE" 2>/dev/null || echo unknown))."
+  fi
+  if [[ "$rc" -ne 0 ]]; then
+    return "$rc"
+  fi
   echo "Stopped macOS Buildbarn PoC stack."
 }
 
@@ -366,11 +512,16 @@ cmd_start() {
     fi
   done
 
+  if [[ "$ENABLE_FALLBACK" == "1" ]]; then
+    validate_trusted_upstream
+  fi
+
+  acquire_socket_owner
   cmd_stop >/dev/null 2>&1 || true
   ensure_dirs
+  acquire_socket_owner
   unmount_stale_builds
 
-  # Trap cleanup if startup fails mid-way.
   STARTED_OK=0
   cleanup_on_error() {
     if [[ "${STARTED_OK:-0}" -eq 0 ]]; then
@@ -384,23 +535,16 @@ cmd_start() {
     start_token_refresher
   fi
 
-  BB_WORK_DIR="$WORK_DIR" \
-    BB_ENABLE_FALLBACK="$ENABLE_FALLBACK" \
-    BB_FALLBACK_AC="$FALLBACK_AC" \
-    BB_UPSTREAM_FRONTEND="$UPSTREAM_FRONTEND" \
-    "$BIN_DIR/bb_storage" "$CONFIG_DIR/storage.jsonnet" \
-    >"$LOG_DIR/bb_storage.log" 2>&1 &
-  echo $! >"$RUN_DIR/bb_storage.pid"
+  BB_WORK_DIR="$WORK_DIR"     BB_ENABLE_FALLBACK="$ENABLE_FALLBACK"     BB_FALLBACK_AC="$FALLBACK_AC"     BB_UPSTREAM_FRONTEND="$UPSTREAM_FRONTEND"     "$BIN_DIR/bb_storage" "$CONFIG_DIR/storage.jsonnet"     >"$LOG_DIR/bb_storage.log" 2>&1 &
+  write_pidfile "$RUN_DIR/bb_storage.pid" "$!" "$BIN_DIR/bb_storage $CONFIG_DIR/storage.jsonnet"
   wait_http "bb_storage" "http://127.0.0.1:9981/metrics" "$RUN_DIR/bb_storage.pid" 30
 
-  "$BIN_DIR/bb_scheduler" "$CONFIG_DIR/scheduler.jsonnet" \
-    >"$LOG_DIR/bb_scheduler.log" 2>&1 &
-  echo $! >"$RUN_DIR/bb_scheduler.pid"
+  "$BIN_DIR/bb_scheduler" "$CONFIG_DIR/scheduler.jsonnet"     >"$LOG_DIR/bb_scheduler.log" 2>&1 &
+  write_pidfile "$RUN_DIR/bb_scheduler.pid" "$!" "$BIN_DIR/bb_scheduler $CONFIG_DIR/scheduler.jsonnet"
   wait_http "bb_scheduler" "http://127.0.0.1:9982/metrics" "$RUN_DIR/bb_scheduler.pid" 30
 
-  "$BIN_DIR/bb_storage" "$CONFIG_DIR/frontend.jsonnet" \
-    >"$LOG_DIR/bb_frontend.log" 2>&1 &
-  echo $! >"$RUN_DIR/bb_frontend.pid"
+  "$BIN_DIR/bb_storage" "$CONFIG_DIR/frontend.jsonnet"     >"$LOG_DIR/bb_frontend.log" 2>&1 &
+  write_pidfile "$RUN_DIR/bb_frontend.pid" "$!" "$BIN_DIR/bb_storage $CONFIG_DIR/frontend.jsonnet"
   wait_http "bb_frontend" "http://127.0.0.1:9980/metrics" "$RUN_DIR/bb_frontend.pid" 30
 
   start_runners_and_worker
@@ -420,19 +564,20 @@ EOF
 }
 
 cmd_reset_worker() {
-  if [[ ! -f "$RUN_DIR/bb_storage.pid" ]] || ! is_pid_alive "$(cat "$RUN_DIR/bb_storage.pid")"; then
+  acquire_socket_owner
+  if [[ ! -f "$RUN_DIR/bb_storage.pid" ]] || ! pidfile_matches_process "$RUN_DIR/bb_storage.pid"; then
     echo "bb_storage not running; performing full start..."
     cmd_start
     return
   fi
 
   stop_worker_and_scheduler
+  # unmount_stale_builds inside stop_worker_and_scheduler fails closed before any rm -rf.
   rm -rf "$WORK_DIR/worker/cas" "$WORK_DIR"/worker/cache-* "$WORK_DIR/worker/filepool" "$WORK_DIR"/worker/build-* "$WORK_DIR"/worker/tmp-*
   mkdir -p "$WORK_DIR/worker/cas/persistent_state"
 
-  "$BIN_DIR/bb_scheduler" "$CONFIG_DIR/scheduler.jsonnet" \
-    >"$LOG_DIR/bb_scheduler.log" 2>&1 &
-  echo $! >"$RUN_DIR/bb_scheduler.pid"
+  "$BIN_DIR/bb_scheduler" "$CONFIG_DIR/scheduler.jsonnet"     >"$LOG_DIR/bb_scheduler.log" 2>&1 &
+  write_pidfile "$RUN_DIR/bb_scheduler.pid" "$!" "$BIN_DIR/bb_scheduler $CONFIG_DIR/scheduler.jsonnet"
   wait_http "bb_scheduler" "http://127.0.0.1:9982/metrics" "$RUN_DIR/bb_scheduler.pid" 30
 
   start_runners_and_worker
@@ -451,43 +596,53 @@ EOF
 cmd_status() {
   echo "=== State ($RUN_DIR/state.env) ==="
   cat "$RUN_DIR/state.env" 2>/dev/null || echo "(stopped)"
+  echo "=== Socket dir owner ($OWNER_FILE) ==="
+  cat "$OWNER_FILE" 2>/dev/null || echo "(unowned)"
   echo "=== Processes ==="
   local pf pid name
   for pf in "$RUN_DIR"/*.pid; do
     [[ -f "$pf" ]] || continue
-    pid=$(cat "$pf" 2>/dev/null || true)
+    IFS= read -r pid <"$pf" || true
     name=$(basename "$pf" .pid)
-    if is_pid_alive "$pid"; then
+    if pidfile_matches_process "$pf"; then
       echo "  UP   $name (pid=$pid)"
     else
       echo "  DEAD $name (stale pid=$pid)"
     fi
   done
   echo "=== Mounts under $WORK_DIR/worker/build-* ==="
-  mount | awk -v prefix="$WORK_DIR/worker/build-" 'index($3, prefix) == 1 { print "  " $0 }' || true
+  list_owned_mounts | sed 's/^/  /' || true
   echo "=== Sockets in $SOCKET_DIR ==="
   ls -la "$SOCKET_DIR" 2>/dev/null || true
 }
 
 cmd_preflight_fallback() {
+  validate_trusted_upstream
   ensure_dirs
+  local had_live_stack=0
+  if work_dir_has_live_processes "$WORK_DIR"; then
+    had_live_stack=1
+  fi
+  cleanup_preflight_auth() {
+    if [[ "$had_live_stack" -eq 0 ]]; then
+      rm -f "$AUTH_DIR/authorization" "$AUTH_DIR"/authorization.tmp.*
+    fi
+  }
+  trap cleanup_preflight_auth EXIT INT TERM
+
   echo "1. Checking credential helper ($REPO_ROOT/bazel/tools/credential-helper)..."
   refresh_auth_header
-  local auth_header
-  auth_header=$(cat "$AUTH_DIR/authorization")
-  echo "   OK: obtained Authorization header via credential-helper"
+  echo "   OK: obtained Authorization header via credential-helper (stored mode 0600)"
 
   echo "2. Checking REv2 GetCapabilities on $UPSTREAM_FRONTEND (instance=ci/datadog-agent)..."
-  grpcurl -H "authorization: $auth_header" \
-    -d '{"instance_name":"ci/datadog-agent"}' \
-    "$UPSTREAM_FRONTEND" \
-    build.bazel.remote.execution.v2.Capabilities/GetCapabilities
+  # grpcurl -expand-headers expands BB_AUTH_HEADER internally so tokens stay off argv.
+  # shellcheck disable=SC2016
+  BB_AUTH_HEADER=$(cat "$AUTH_DIR/authorization")     grpcurl -expand-headers -H 'authorization: ${BB_AUTH_HEADER}'       -d '{"instance_name":"ci/datadog-agent"}'       "$UPSTREAM_FRONTEND"       build.bazel.remote.execution.v2.Capabilities/GetCapabilities
 
   echo "3. Checking authenticated FindMissingBlobs (read-only probe of empty blob SHA-256)..."
-  grpcurl -H "authorization: $auth_header" \
-    -d '{"instance_name":"ci/datadog-agent","blob_digests":[{"hash":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","size_bytes":"0"}]}' \
-    "$UPSTREAM_FRONTEND" \
-    build.bazel.remote.execution.v2.ContentAddressableStorage/FindMissingBlobs
+  # grpcurl -expand-headers expands BB_AUTH_HEADER internally so tokens stay off argv.
+  # shellcheck disable=SC2016
+  BB_AUTH_HEADER=$(cat "$AUTH_DIR/authorization")     grpcurl -expand-headers -H 'authorization: ${BB_AUTH_HEADER}'       -d '{"instance_name":"ci/datadog-agent","blob_digests":[{"hash":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","size_bytes":"0"}]}'       "$UPSTREAM_FRONTEND"       build.bazel.remote.execution.v2.ContentAddressableStorage/FindMissingBlobs
 
   echo "Preflight passed: $UPSTREAM_FRONTEND is reachable and authenticated (read-only)."
 }

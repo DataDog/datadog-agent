@@ -119,6 +119,36 @@ def _parse_directory_entry(buf: bytes) -> tuple[str, list[tuple[str, str, int]]]
     return dir_path, files
 
 
+def _parse_symlink_entry(buf: bytes) -> tuple[str, str]:
+    path = ""
+    target_path = ""
+    for fnum, wtype, val in _iter_proto_fields(buf):
+        if fnum == 1 and wtype == 2:
+            path = val.decode("utf-8", errors="replace")
+        elif fnum == 2 and wtype == 2:
+            target_path = val.decode("utf-8", errors="replace")
+    return path, target_path
+
+
+def _is_test_runner_metadata(mnemonic: str, out_path: str) -> bool:
+    """TestRunner writes wall-clock timestamps and optional failure logs; keep build artifacts strict."""
+    if mnemonic != "TestRunner":
+        return False
+    return (
+        out_path.endswith("/test.log")
+        or out_path.endswith("/test.xml")
+        or out_path.endswith("/test.cache_status")
+        or out_path.endswith("/test.exited_prematurely")
+        or out_path.endswith("/test.warnings")
+        or out_path.endswith("/test.unused_runfiles_log")
+        or out_path.endswith("/test.infrastructure_failure")
+        or out_path.endswith("/test.raw_splitlogs/test.splitlogs")
+        or "/test.outputs_manifest/" in out_path
+        or out_path.endswith("test.outputs_manifest__MANIFEST")
+        or "/test.attempts/" in out_path
+    )
+
+
 @dataclass
 class SpawnRecord:
     target_label: str = ""
@@ -128,14 +158,17 @@ class SpawnRecord:
     exit_code: int = 0
     status: str = ""
     total_ms: float = 0.0
-    queue_ms: float = 0.0
-    fetch_ms: float = 0.0
-    setup_ms: float = 0.0
-    upload_ms: float = 0.0
-    exec_ms: float = 0.0
-    process_outputs_ms: float = 0.0
+    # Worker-side stage timings (Bazel SpawnMetrics mapped from REv2 ExecutedActionMetadata):
+    queue_ms: float = 0.0  # field 5: queue_time
+    setup_ms: float = 0.0  # field 6: setup_time (worker input fetch & build-dir setup)
+    exec_ms: float = 0.0  # field 8: execution_wall_time (worker process execution)
+    process_outputs_ms: float = 0.0  # field 9: process_outputs_time (worker output upload)
+    # Client-side transfer timings (reported separately from worker stages):
+    client_download_ms: float = 0.0  # field 4: fetch_time (client downloading outputs)
+    client_upload_ms: float = 0.0  # field 7: upload_time (client uploading inputs to CAS)
     start_s: float = 0.0
     outputs: dict[str, str] = field(default_factory=dict)
+    unsupported_outputs: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -143,6 +176,7 @@ class ExecLogSummary:
     spawns: list[SpawnRecord] = field(default_factory=list)
     output_digests: dict[str, str] = field(default_factory=dict)
     non_remote_spawns: list[SpawnRecord] = field(default_factory=list)
+    unsupported_outputs: list[str] = field(default_factory=list)
     max_concurrency_overlap: int = 0
 
 
@@ -163,6 +197,7 @@ def parse_compact_exec_log(data: bytes) -> ExecLogSummary:
     """Parse Bazel compact execution log (delimited ExecLogEntry protos)."""
     file_entries: dict[int, tuple[str, str, int]] = {}
     dir_entries: dict[int, tuple[str, list[tuple[str, str, int]]]] = {}
+    symlink_entries: dict[int, tuple[str, str]] = {}
     spawns: list[SpawnRecord] = []
 
     pos = 0
@@ -180,23 +215,19 @@ def parse_compact_exec_log(data: bytes) -> ExecLogSummary:
                 file_entries[entry_id] = _parse_file_entry(val)
             elif fnum == 4 and wtype == 2:
                 dir_entries[entry_id] = _parse_directory_entry(val)
+            elif fnum == 5 and wtype == 2:
+                symlink_entries[entry_id] = _parse_symlink_entry(val)
             elif fnum == 7 and wtype == 2:
-                spawns.append(_parse_spawn(val, file_entries, dir_entries))
+                spawns.append(_parse_spawn(val, file_entries, dir_entries, symlink_entries))
 
     summary = ExecLogSummary(spawns=spawns)
     intervals: list[tuple[float, int]] = []
     for sp in spawns:
         for out_path, digest in sp.outputs.items():
-            # TestRunner embeds wall-clock timestamps in test.log/test.xml; keep build artifacts strict.
-            is_test_metadata = sp.mnemonic == "TestRunner" and (
-                out_path.endswith("/test.log")
-                or out_path.endswith("/test.xml")
-                or out_path.endswith("/test.cache_status")
-                or out_path.endswith("test.outputs_manifest__MANIFEST")
-                or "/test.attempts/" in out_path
-            )
-            if not is_test_metadata:
+            if not _is_test_runner_metadata(sp.mnemonic, out_path):
                 summary.output_digests[out_path] = digest
+        if sp.unsupported_outputs:
+            summary.unsupported_outputs.extend(sp.unsupported_outputs)
         if sp.runner != "remote":
             summary.non_remote_spawns.append(sp)
         if sp.start_s > 0.0 and sp.exec_ms > 0.0:
@@ -219,14 +250,17 @@ def _parse_spawn(
     buf: bytes,
     file_entries: dict[int, tuple[str, str, int]],
     dir_entries: dict[int, tuple[str, list[tuple[str, str, int]]]],
+    symlink_entries: dict[int, tuple[str, str]],
 ) -> SpawnRecord:
     rec = SpawnRecord()
-    output_ids: list[int] = []
+    output_refs: list[tuple[int, Any]] = []
     for fnum, wtype, val in _iter_proto_fields(buf):
         if fnum == 6 and wtype == 2:
-            for ofnum, owtype, oval in _iter_proto_fields(val):
-                if ofnum == 5 and owtype == 0:
-                    output_ids.append(oval)
+            out_fields = _iter_proto_fields(val)
+            if not out_fields:
+                rec.unsupported_outputs.append("empty Output message")
+            for ofnum, owtype, oval in out_fields:
+                output_refs.append((ofnum, oval if owtype in (0, 2) else None))
         elif fnum == 7 and wtype == 2:
             rec.target_label = val.decode("utf-8", errors="replace")
         elif fnum == 8 and wtype == 2:
@@ -246,13 +280,13 @@ def _parse_spawn(
                 if mfnum == 1:
                     rec.total_ms = _parse_duration_ms(mval)
                 elif mfnum == 4:
-                    rec.fetch_ms = _parse_duration_ms(mval)
+                    rec.client_download_ms = _parse_duration_ms(mval)
                 elif mfnum == 5:
                     rec.queue_ms = _parse_duration_ms(mval)
                 elif mfnum == 6:
                     rec.setup_ms = _parse_duration_ms(mval)
                 elif mfnum == 7:
-                    rec.upload_ms = _parse_duration_ms(mval)
+                    rec.client_upload_ms = _parse_duration_ms(mval)
                 elif mfnum == 8:
                     rec.exec_ms = _parse_duration_ms(mval)
                 elif mfnum == 9:
@@ -260,15 +294,30 @@ def _parse_spawn(
                 elif mfnum == 20:
                     rec.start_s = _parse_timestamp_s(mval)
 
-    for oid in output_ids:
-        if oid in file_entries:
-            fpath, fhash, fsize = file_entries[oid]
-            rec.outputs[fpath] = f"{fhash}/{fsize}" if fhash else f"empty/{fsize}"
-        elif oid in dir_entries:
-            dpath, dfiles = dir_entries[oid]
-            for rel, fhash, fsize in dfiles:
-                full = f"{dpath}/{rel}" if dpath else rel
-                rec.outputs[full] = f"{fhash}/{fsize}" if fhash else f"empty/{fsize}"
+    for ofnum, oval in output_refs:
+        if ofnum in (1, 2, 3, 5) and isinstance(oval, int):
+            oid = oval
+            if oid in file_entries:
+                fpath, fhash, fsize = file_entries[oid]
+                rec.outputs[fpath] = f"{fhash}/{fsize}" if fhash else f"empty/{fsize}"
+            elif oid in dir_entries:
+                dpath, dfiles = dir_entries[oid]
+                if not dfiles:
+                    rec.outputs[dpath] = "empty_dir"
+                for rel, fhash, fsize in dfiles:
+                    full = f"{dpath}/{rel}" if dpath else rel
+                    rec.outputs[full] = f"{fhash}/{fsize}" if fhash else f"empty/{fsize}"
+            elif oid in symlink_entries:
+                spath, target = symlink_entries[oid]
+                rec.outputs[spath] = f"symlink:{target}"
+            else:
+                rec.unsupported_outputs.append(f"{rec.mnemonic}: unresolved output_id={oid} (field={ofnum})")
+        elif ofnum == 4 and isinstance(oval, bytes):
+            inv_path = oval.decode("utf-8", errors="replace")
+            if not _is_test_runner_metadata(rec.mnemonic, inv_path):
+                rec.outputs[inv_path] = "invalid_output"
+        else:
+            rec.unsupported_outputs.append(f"{rec.mnemonic}: unsupported Output field={ofnum}")
     return rec
 
 
@@ -354,7 +403,7 @@ def parse_prometheus_text(text: str) -> dict[tuple[str, tuple[tuple[str, str], .
     return metrics
 
 
-def summarize_upstream_storage_deltas(before_text: str, after_text: str) -> dict[str, float]:
+def summarize_upstream_storage_deltas(before_text: str, after_text: str) -> dict[str, Any]:
     """Compute gRPC secondary read/write counter deltas from bb_storage Prometheus scrapes."""
     before = parse_prometheus_text(before_text)
     after = parse_prometheus_text(after_text)
@@ -379,6 +428,8 @@ def summarize_upstream_storage_deltas(before_text: str, after_text: str) -> dict
             secondary_writes += delta
 
     return {
+        "before_metric_count": len(before),
+        "after_metric_count": len(after),
         "secondary_reads": secondary_reads,
         "secondary_find_missing": secondary_find_missing,
         "secondary_writes": secondary_writes,
@@ -431,9 +482,24 @@ def analyze_runs(
             exec_log_path = results_dir / exec_log_path
         exec_summary = parse_compact_exec_log(read_compact_exec_log_bytes(exec_log_path))
 
+        remote_spawns = [s for s in exec_summary.spawns if s.runner == "remote"]
+        if len(exec_summary.spawns) == 0:
+            errors.append(f"Zero spawns recorded in scenario={scenario} mode={mode} run={run_idx}")
+        elif require_remote and len(remote_spawns) == 0:
+            errors.append(f"Zero remote spawns recorded in scenario={scenario} mode={mode} run={run_idx}")
+
         if require_remote and exec_summary.non_remote_spawns:
             bad = ", ".join(f"{s.mnemonic}:{s.runner}" for s in exec_summary.non_remote_spawns[:5])
             errors.append(f"Non-remote spawn detected in scenario={scenario} mode={mode} run={run_idx}: {bad}")
+
+        if exec_summary.unsupported_outputs:
+            sample = ", ".join(exec_summary.unsupported_outputs[:5])
+            errors.append(f"Unsupported output record(s) in scenario={scenario} mode={mode} run={run_idx}: {sample}")
+
+        if len(exec_summary.output_digests) == 0:
+            errors.append(
+                f"Zero comparable outputs recorded for parity in scenario={scenario} mode={mode} run={run_idx}"
+            )
 
         profile_stats = {"profile_wall_ms": wall_ms, "critical_path_ms": 0.0}
         if meta.get("profile"):
@@ -451,14 +517,18 @@ def analyze_runs(
             if csv_path.is_file():
                 cpu_rss = parse_cpu_rss_csv(csv_path)
 
-        upstream_deltas = {
+        upstream_deltas: dict[str, Any] = {
+            "before_metric_count": 0,
+            "after_metric_count": 0,
             "secondary_reads": 0.0,
             "secondary_find_missing": 0.0,
             "secondary_writes": 0.0,
         }
-        if meta.get("storage_metrics_before") and meta.get("storage_metrics_after"):
-            before_p = Path(meta["storage_metrics_before"])
-            after_p = Path(meta["storage_metrics_after"])
+        before_ref = meta.get("storage_metrics_before")
+        after_ref = meta.get("storage_metrics_after")
+        if before_ref and after_ref:
+            before_p = Path(before_ref)
+            after_p = Path(after_ref)
             if not before_p.is_absolute():
                 before_p = results_dir / before_p
             if not after_p.is_absolute():
@@ -468,11 +538,28 @@ def analyze_runs(
                     before_p.read_text(encoding="utf-8", errors="replace"),
                     after_p.read_text(encoding="utf-8", errors="replace"),
                 )
-                if check_zero_upstream_writes and upstream_deltas["secondary_writes"] > 0:
-                    errors.append(
-                        f"Upstream secondary writes > 0 in scenario={scenario} mode={mode} "
-                        f"run={run_idx}: {upstream_deltas['secondary_writes']}"
-                    )
+                if check_zero_upstream_writes:
+                    if upstream_deltas["before_metric_count"] == 0 or upstream_deltas["after_metric_count"] == 0:
+                        errors.append(
+                            f"Missing or unparseable Prometheus scrape in scenario={scenario} mode={mode} "
+                            f"run={run_idx} (before={upstream_deltas['before_metric_count']}, "
+                            f"after={upstream_deltas['after_metric_count']})"
+                        )
+                    elif upstream_deltas["secondary_writes"] > 0:
+                        errors.append(
+                            f"Upstream secondary writes > 0 in scenario={scenario} mode={mode} "
+                            f"run={run_idx}: {upstream_deltas['secondary_writes']}"
+                        )
+            elif check_zero_upstream_writes:
+                errors.append(
+                    f"Missing Prometheus scrape file(s) for --check-zero-upstream-writes in "
+                    f"scenario={scenario} mode={mode} run={run_idx}"
+                )
+        elif check_zero_upstream_writes:
+            errors.append(
+                f"Missing storage_metrics_before/after metadata for --check-zero-upstream-writes in "
+                f"scenario={scenario} mode={mode} run={run_idx}"
+            )
 
         prev = digests_by_scenario.setdefault(scenario, {}).get(mode)
         if prev is None:
@@ -480,7 +567,7 @@ def analyze_runs(
         elif prev != exec_summary.output_digests:
             errors.append(f"Output digest drift across runs for scenario={scenario} mode={mode} run={run_idx}")
 
-        remote_spawns = [s for s in exec_summary.spawns if s.runner == "remote"]
+        stage_spawns = remote_spawns if remote_spawns else exec_summary.spawns
         entry = {
             "run": run_idx,
             "wall_ms": wall_ms if wall_ms > 0 else profile_stats["profile_wall_ms"],
@@ -488,14 +575,18 @@ def analyze_runs(
             "spawn_count": len(exec_summary.spawns),
             "remote_spawn_count": len(remote_spawns),
             "max_concurrency_overlap": exec_summary.max_concurrency_overlap,
-            "queue_p50_ms": round(percentile([s.queue_ms for s in remote_spawns], 50.0), 2),
-            "queue_p95_ms": round(percentile([s.queue_ms for s in remote_spawns], 95.0), 2),
-            "fetch_p50_ms": round(percentile([s.fetch_ms + s.setup_ms for s in remote_spawns], 50.0), 2),
-            "fetch_p95_ms": round(percentile([s.fetch_ms + s.setup_ms for s in remote_spawns], 95.0), 2),
-            "exec_p50_ms": round(percentile([s.exec_ms for s in remote_spawns], 50.0), 2),
-            "exec_p95_ms": round(percentile([s.exec_ms for s in remote_spawns], 95.0), 2),
-            "upload_p50_ms": round(percentile([s.upload_ms for s in remote_spawns], 50.0), 2),
-            "upload_p95_ms": round(percentile([s.upload_ms for s in remote_spawns], 95.0), 2),
+            "queue_p50_ms": round(percentile([s.queue_ms for s in stage_spawns], 50.0), 2),
+            "queue_p95_ms": round(percentile([s.queue_ms for s in stage_spawns], 95.0), 2),
+            "worker_setup_p50_ms": round(percentile([s.setup_ms for s in stage_spawns], 50.0), 2),
+            "worker_setup_p95_ms": round(percentile([s.setup_ms for s in stage_spawns], 95.0), 2),
+            "worker_exec_p50_ms": round(percentile([s.exec_ms for s in stage_spawns], 50.0), 2),
+            "worker_exec_p95_ms": round(percentile([s.exec_ms for s in stage_spawns], 95.0), 2),
+            "worker_output_upload_p50_ms": round(percentile([s.process_outputs_ms for s in stage_spawns], 50.0), 2),
+            "worker_output_upload_p95_ms": round(percentile([s.process_outputs_ms for s in stage_spawns], 95.0), 2),
+            "client_upload_p50_ms": round(percentile([s.client_upload_ms for s in stage_spawns], 50.0), 2),
+            "client_upload_p95_ms": round(percentile([s.client_upload_ms for s in stage_spawns], 95.0), 2),
+            "client_download_p50_ms": round(percentile([s.client_download_ms for s in stage_spawns], 50.0), 2),
+            "client_download_p95_ms": round(percentile([s.client_download_ms for s in stage_spawns], 95.0), 2),
             "cpu_rss": cpu_rss,
             "upstream": upstream_deltas,
         }
@@ -507,6 +598,8 @@ def analyze_runs(
         baseline_mode = "native-1dir" if "native-1dir" in mode_digests else modes[0]
         baseline = mode_digests[baseline_mode]
         mismatches: list[str] = []
+        if len(baseline) == 0:
+            mismatches.append(f"{scenario}: baseline mode '{baseline_mode}' produced 0 comparable outputs")
         for mode in modes:
             if mode == baseline_mode:
                 continue
@@ -515,12 +608,12 @@ def analyze_runs(
             for k in all_keys:
                 if baseline.get(k) != cand.get(k):
                     mismatches.append(
-                        f"{scenario}: {mode} vs {baseline_mode} path={k} " f"({cand.get(k)} != {baseline.get(k)})"
+                        f"{scenario}: {mode} vs {baseline_mode} path={k} ({cand.get(k)} != {baseline.get(k)})"
                     )
         parity_report[scenario] = {
             "baseline_mode": baseline_mode,
             "output_count": len(baseline),
-            "parity_ok": len(mismatches) == 0,
+            "parity_ok": len(mismatches) == 0 and len(baseline) > 0,
             "mismatches": mismatches,
         }
         errors.extend(mismatches)
@@ -529,14 +622,9 @@ def analyze_runs(
     for (scenario, mode), runs in sorted(grouped.items()):
         wall_med, wall_iqr = median_and_iqr([r["wall_ms"] for r in runs])
         crit_med, crit_iqr = median_and_iqr([r["critical_path_ms"] for r in runs])
-        q50, _ = median_and_iqr([r["queue_p50_ms"] for r in runs])
-        q95, _ = median_and_iqr([r["queue_p95_ms"] for r in runs])
-        f50, _ = median_and_iqr([r["fetch_p50_ms"] for r in runs])
-        f95, _ = median_and_iqr([r["fetch_p95_ms"] for r in runs])
-        e50, _ = median_and_iqr([r["exec_p50_ms"] for r in runs])
-        e95, _ = median_and_iqr([r["exec_p95_ms"] for r in runs])
-        u50, _ = median_and_iqr([r["upload_p50_ms"] for r in runs])
-        u95, _ = median_and_iqr([r["upload_p95_ms"] for r in runs])
+
+        def _med(field_key: str, mode_runs: list[dict[str, Any]] = runs) -> float:
+            return median_and_iqr([r[field_key] for r in mode_runs])[0]
 
         def _proc_med(proc_name: str, key: str, mode_runs: list[dict[str, Any]] = runs) -> float:
             vals = [r["cpu_rss"][proc_name][key] for r in mode_runs if proc_name in r["cpu_rss"]]
@@ -553,17 +641,24 @@ def analyze_runs(
                 "wall_iqr_ms": wall_iqr,
                 "critical_path_median_ms": crit_med,
                 "critical_path_iqr_ms": crit_iqr,
-                "queue_p50_ms": q50,
-                "queue_p95_ms": q95,
-                "fetch_p50_ms": f50,
-                "fetch_p95_ms": f95,
-                "exec_p50_ms": e50,
-                "exec_p95_ms": e95,
-                "upload_p50_ms": u50,
-                "upload_p95_ms": u95,
+                "queue_p50_ms": _med("queue_p50_ms"),
+                "queue_p95_ms": _med("queue_p95_ms"),
+                "worker_setup_p50_ms": _med("worker_setup_p50_ms"),
+                "worker_setup_p95_ms": _med("worker_setup_p95_ms"),
+                "worker_exec_p50_ms": _med("worker_exec_p50_ms"),
+                "worker_exec_p95_ms": _med("worker_exec_p95_ms"),
+                "worker_output_upload_p50_ms": _med("worker_output_upload_p50_ms"),
+                "worker_output_upload_p95_ms": _med("worker_output_upload_p95_ms"),
+                "client_upload_p50_ms": _med("client_upload_p50_ms"),
+                "client_upload_p95_ms": _med("client_upload_p95_ms"),
+                "client_download_p50_ms": _med("client_download_p50_ms"),
+                "client_download_p95_ms": _med("client_download_p95_ms"),
                 "kernel_task_cpu_mean_pct": _proc_med("kernel_task", "cpu_mean_pct"),
                 "bb_worker_cpu_mean_pct": _proc_med("bb_worker", "cpu_mean_pct"),
                 "bb_worker_rss_peak_mib": _proc_med("bb_worker", "rss_peak_mib"),
+                "bb_runner_cpu_mean_pct": _proc_med("bb_runner", "cpu_mean_pct"),
+                "bb_runner_rss_peak_mib": _proc_med("bb_runner", "rss_peak_mib"),
+                "bb_storage_cpu_mean_pct": _proc_med("bb_storage", "cpu_mean_pct"),
                 "bb_storage_rss_peak_mib": _proc_med("bb_storage", "rss_peak_mib"),
                 "secondary_reads": sum(r["upstream"]["secondary_reads"] for r in runs),
                 "secondary_writes": sum(r["upstream"]["secondary_writes"] for r in runs),
@@ -582,10 +677,10 @@ def render_markdown(report: dict[str, Any]) -> str:
     lines = [
         "# macOS Buildbarn RBE VFS vs. Native Benchmark Report",
         "",
-        "## Latency & Stage Timings (median / IQR in ms)",
+        "## Worker Stage & Client Transfer Timings (median / IQR in ms)",
         "",
-        "| Scenario | Mode | Runs | Spawns | Peak Conc. | Wall ms (IQR) | Crit Path ms (IQR) | Queue p50/p95 | Fetch/Setup p50/p95 | Exec p50/p95 | Upload p50/p95 |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Scenario | Mode | Runs | Spawns | Peak Conc. | Wall ms (IQR) | Crit Path ms (IQR) | Queue p50/p95 | Worker Setup p50/p95 | Worker Exec p50/p95 | Worker OutUp p50/p95 | Client Up p50/p95 | Client Down p50/p95 |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for row in report.get("summary", []):
         lines.append(
@@ -594,18 +689,20 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"{row['wall_median_ms']:.1f} ({row['wall_iqr_ms']:.1f}) | "
             f"{row['critical_path_median_ms']:.1f} ({row['critical_path_iqr_ms']:.1f}) | "
             f"{row['queue_p50_ms']:.1f}/{row['queue_p95_ms']:.1f} | "
-            f"{row['fetch_p50_ms']:.1f}/{row['fetch_p95_ms']:.1f} | "
-            f"{row['exec_p50_ms']:.1f}/{row['exec_p95_ms']:.1f} | "
-            f"{row['upload_p50_ms']:.1f}/{row['upload_p95_ms']:.1f} |"
+            f"{row['worker_setup_p50_ms']:.1f}/{row['worker_setup_p95_ms']:.1f} | "
+            f"{row['worker_exec_p50_ms']:.1f}/{row['worker_exec_p95_ms']:.1f} | "
+            f"{row['worker_output_upload_p50_ms']:.1f}/{row['worker_output_upload_p95_ms']:.1f} | "
+            f"{row['client_upload_p50_ms']:.1f}/{row['client_upload_p95_ms']:.1f} | "
+            f"{row['client_download_p50_ms']:.1f}/{row['client_download_p95_ms']:.1f} |"
         )
 
     lines.extend(
         [
             "",
-            "## System CPU, Memory & Upstream Fallback Counters",
+            "## Sampled Process CPU/Memory & Upstream Fallback Counters",
             "",
-            "| Scenario | Mode | kernel_task CPU% | bb_worker CPU% | bb_worker RSS MiB | bb_storage RSS MiB | Upstream Reads | Upstream Writes |",
-            "|---|---|---:|---:|---:|---:|---:|---:|",
+            "| Scenario | Mode | kernel_task CPU% (mean) | bb_worker CPU% (mean) | bb_worker RSS MiB (peak) | bb_runner CPU% (mean) | bb_runner RSS MiB (peak) | bb_storage CPU% (mean) | bb_storage RSS MiB (peak) | Upstream Reads | Upstream Writes |",
+            "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
         ]
     )
     for row in report.get("summary", []):
@@ -614,6 +711,9 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"{row['kernel_task_cpu_mean_pct']:.1f} | "
             f"{row['bb_worker_cpu_mean_pct']:.1f} | "
             f"{row['bb_worker_rss_peak_mib']:.1f} | "
+            f"{row['bb_runner_cpu_mean_pct']:.1f} | "
+            f"{row['bb_runner_rss_peak_mib']:.1f} | "
+            f"{row['bb_storage_cpu_mean_pct']:.1f} | "
             f"{row['bb_storage_rss_peak_mib']:.1f} | "
             f"{int(row['secondary_reads'])} | "
             f"{int(row['secondary_writes'])} |"
@@ -623,7 +723,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     for scenario, pdata in sorted(report.get("parity", {}).items()):
         status = "PASS" if pdata["parity_ok"] else "FAIL"
         baseline = pdata["baseline_mode"]
-        lines.append(f"- **{scenario}**: {status} ({pdata['output_count']} outputs compared against " f"'{baseline}')")
+        lines.append(f"- **{scenario}**: {status} ({pdata['output_count']} outputs compared against '{baseline}')")
         for mismatch in pdata.get("mismatches", []):
             lines.append(f"  - MISMATCH: {mismatch}")
 
@@ -648,7 +748,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--check-zero-upstream-writes",
         action="store_true",
-        help="Fail if Prometheus metrics record any secondary upstream Put operations",
+        help="Fail if Prometheus scrapes are missing/unparseable or record any secondary upstream Put operations",
     )
     args = parser.parse_args(argv)
 

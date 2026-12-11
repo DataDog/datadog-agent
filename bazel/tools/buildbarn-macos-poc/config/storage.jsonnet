@@ -39,6 +39,10 @@ local localBlockStore(subdir, klmBytes, blocksBytes, newBlocks, hierarchical) = 
 };
 
 local upstreamHost = std.split(upstreamFrontend, ':')[0];
+local isTrustedDatadogHost =
+  std.endsWith(upstreamHost, '.ddbuild.io') && std.length(upstreamHost) > std.length('.ddbuild.io');
+
+assert !enableFallback || isTrustedDatadogHost : 'BB_UPSTREAM_FRONTEND must end with .ddbuild.io when BB_ENABLE_FALLBACK=1 so Datadog credentials are never sent to untrusted hosts';
 
 local upstreamGrpc = {
   grpc: {
@@ -81,6 +85,7 @@ local acBackend = if (enableFallback && fallbackAc) then {
 } else acLocal;
 
 {
+  // Unauthenticated loopback-only gRPC for a trusted single-user macOS host; never bind non-loopback.
   grpcServers: [{
     listenAddresses: ['127.0.0.1:8981'],
     authenticationPolicy: { allow: {} },

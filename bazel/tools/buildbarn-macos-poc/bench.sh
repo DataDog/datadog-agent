@@ -2,8 +2,9 @@
 set -euo pipefail
 
 # Repeatable 4-mode VFS-vs-native benchmark harness for macOS Buildbarn RBE.
-# Uses an isolated --output_base inside WORK_DIR.noindex (never cleans the main output base)
+# Uses an isolated --output_base inside WORK_DIR.noindex (never invokes `bazel clean`)
 # and neutralizes tools/bazel auto-injected disk/remote caches.
+# Compatible with stock macOS /bin/bash (3.2).
 
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/../../.." && pwd)
@@ -16,8 +17,9 @@ RUNS=5
 SLOTS=4
 MODES_CSV="native-1dir,native-4dir,nfsv4.0-4dir,nfsv4.1-4dir"
 SCENARIOS_CSV="light,compile,warm"
+# light: runfiles-heavy Python test action; compile/warm: pure-Go macOS compile-and-link binary target.
 LIGHT_TARGET="//bazel/tests:does_python_work"
-COMPILE_TARGET="//pkg/util/log:log"
+COMPILE_TARGET="//pkg/util/log:log_test"
 ENABLE_FALLBACK=0
 UPSTREAM_FRONTEND="${UPSTREAM_FRONTEND:-buildbarn-frontend-datadog-agent.us1.ddbuild.io:443}"
 
@@ -27,15 +29,15 @@ Usage: bench.sh [options]
 
 Options:
   --runs <N>               Measured runs per mode per scenario (default: 5)
-  --slots <N>              Worker concurrency / runner slots (default: 4)
+  --slots <N>              Worker concurrency / runner slots in 1..4 (default: 4)
   --modes <csv>            Comma-separated modes (default: native-1dir,native-4dir,nfsv4.0-4dir,nfsv4.1-4dir)
   --scenarios <csv>        Comma-separated scenarios: light,compile,warm (default: light,compile,warm)
-  --light-target <label>   Target for light/fanout scenario
-  --compile-target <label> Target for compile and warm scenarios
+  --light-target <label>   Target for light/runfiles scenario (default: //bazel/tests:does_python_work)
+  --compile-target <label> Pure-Go macOS compile-and-link target for compile/warm (default: //pkg/util/log:log_test)
   --work-dir <dir>         Spotlight-excluded state root (.noindex)
   --out-dir <dir>          Directory for logs, profiles, and reports
-  --enable-fallback        Enable bb_storage read-only readFallback to Datadog Buildbarn
-  --upstream <host:port>   Upstream Datadog Buildbarn frontend
+  --enable-fallback        Enable bb_storage read-only readFallback to Datadog Buildbarn (*.ddbuild.io)
+  --upstream <host:port>   Upstream Datadog Buildbarn frontend (*.ddbuild.io)
 EOF
 }
 
@@ -55,6 +57,11 @@ while [[ $# -gt 0 ]]; do
     *) >&2 echo "Unknown option: $1"; usage >&2; exit 2 ;;
   esac
 done
+
+if ! [[ "$SLOTS" =~ ^[1-4]$ ]]; then
+  >&2 echo "Error: --slots must be an integer between 1 and 4 (got: '$SLOTS')."
+  exit 2
+fi
 
 if [[ "$WORK_DIR" != *.noindex ]]; then
   >&2 echo "Error: WORK_DIR must end with .noindex (got: $WORK_DIR)."
@@ -129,48 +136,31 @@ run_bazel_isolated() {
   if [[ "$scenario" == "light" ]] && [[ "$target" == "//bazel/tests:does_python_work" || "$target" == *_test ]]; then
     verb="test"
   elif [[ "$scenario" != "light" ]]; then
-    extra_flags+=(--@rules_go//go/config:pure)
+    extra_flags=(--@rules_go//go/config:pure)
   fi
   (
     cd "$REPO_ROOT"
-    DD_BAZEL_REMOTE_CACHE=off bazel \
-      --output_base="$OUTPUT_BASE" \
-      --max_idle_secs=5 \
-      "$verb" \
-      --announce_rc \
-      --disk_cache= \
-      --remote_grpc_service_config= \
-      --noremote_cache_compression \
-      --remote_cache=grpc://127.0.0.1:8980 \
-      --remote_executor=grpc://127.0.0.1:8980 \
-      --remote_instance_name=ci/datadog-agent \
-      --jobs="$SLOTS" \
-      --spawn_strategy=remote \
-      --noremote_local_fallback \
-      --noremote_accept_cached \
-      --remote_download_outputs=minimal \
-      --extra_execution_platforms=//bazel/tools/buildbarn-macos-poc:macos_arm64_rbe \
-      --execution_log_compact_file="$exec_log" \
-      --profile="$profile" \
-      "${extra_flags[@]}" \
-      "$target"
+    DD_BAZEL_REMOTE_CACHE=off bazel       --output_base="$OUTPUT_BASE"       --max_idle_secs=5       "$verb"       --announce_rc       --disk_cache=       --remote_grpc_service_config=       --noremote_cache_compression       --remote_cache=grpc://127.0.0.1:8980       --remote_executor=grpc://127.0.0.1:8980       --remote_instance_name=ci/datadog-agent       --jobs="$SLOTS"       --spawn_strategy=remote       --noremote_local_fallback       --noremote_accept_cached       --remote_download_outputs=minimal       --extra_execution_platforms=//bazel/tools/buildbarn-macos-poc:macos_arm64_rbe       --execution_log_compact_file="$exec_log"       --profile="$profile"       ${extra_flags[@]+"${extra_flags[@]}"}       "$target"
   )
 }
 
-clean_isolated_output_base() {
+# Clear only the isolated output base's local action cache & outputs after shutting down its server
+# (keeps external/ repos warm and obeys the repo's ban on `bazel clean`).
+reset_isolated_action_cache() {
   (
     cd "$REPO_ROOT"
-    DD_BAZEL_REMOTE_CACHE=off bazel --output_base="$OUTPUT_BASE" --max_idle_secs=5 clean >/dev/null
+    DD_BAZEL_REMOTE_CACHE=off bazel --output_base="$OUTPUT_BASE" --max_idle_secs=5 shutdown >/dev/null 2>&1 || true
   )
+  rm -rf "$OUTPUT_BASE/action_cache" "$OUTPUT_BASE/execroot"/*/bazel-out
 }
 
 STACK_EXTRA_ARGS=()
 if [[ "$ENABLE_FALLBACK" -eq 1 ]]; then
-  STACK_EXTRA_ARGS+=(--enable-fallback --upstream "$UPSTREAM_FRONTEND")
+  STACK_EXTRA_ARGS=(--enable-fallback --upstream "$UPSTREAM_FRONTEND")
 fi
 
 echo "Starting Buildbarn stack (initial mode=${MODES[0]}, slots=$SLOTS, fallback=$ENABLE_FALLBACK)..."
-"$STACK_SH" start --mode "${MODES[0]}" --slots "$SLOTS" --work-dir "$WORK_DIR" "${STACK_EXTRA_ARGS[@]}"
+"$STACK_SH" start --mode "${MODES[0]}" --slots "$SLOTS" --work-dir "$WORK_DIR" ${STACK_EXTRA_ARGS[@]+"${STACK_EXTRA_ARGS[@]}"}
 
 echo "Pre-warming isolated output base and local bb_storage..."
 for scenario in "${SCENARIOS[@]}"; do
@@ -192,30 +182,23 @@ for ((run = 1; run <= RUNS; run++)); do
       case "$scenario" in
         light)
           tgt="$LIGHT_TARGET"
-          cold_reset=1
+          "$STACK_SH" reset-worker --mode "$mode" --slots "$SLOTS" --work-dir "$WORK_DIR" ${STACK_EXTRA_ARGS[@]+"${STACK_EXTRA_ARGS[@]}"}
+          reset_isolated_action_cache
           ;;
         compile)
           tgt="$COMPILE_TARGET"
-          cold_reset=1
+          "$STACK_SH" reset-worker --mode "$mode" --slots "$SLOTS" --work-dir "$WORK_DIR" ${STACK_EXTRA_ARGS[@]+"${STACK_EXTRA_ARGS[@]}"}
+          reset_isolated_action_cache
           ;;
         warm)
           tgt="$COMPILE_TARGET"
-          cold_reset=0
+          # Always run an identical preconditioning pass on the active mode regardless of scenario order.
+          "$STACK_SH" reset-worker --mode "$mode" --slots "$SLOTS" --work-dir "$WORK_DIR" ${STACK_EXTRA_ARGS[@]+"${STACK_EXTRA_ARGS[@]}"}
+          reset_isolated_action_cache
+          run_bazel_isolated "$scenario" "$tgt" "$OUT_DIR/prewarm-$mode-$scenario-r$run.binpb.zst" "$OUT_DIR/prewarm-$mode-$scenario-r$run.profile.gz" >/dev/null
+          reset_isolated_action_cache
           ;;
       esac
-
-      if [[ "$cold_reset" -eq 1 ]]; then
-        "$STACK_SH" reset-worker --mode "$mode" --slots "$SLOTS" --work-dir "$WORK_DIR" "${STACK_EXTRA_ARGS[@]}"
-      else
-        current_mode=$(awk -F= '$1=="MODE"{print $2}' "$WORK_DIR/run/state.env" 2>/dev/null || true)
-        if [[ "$current_mode" != "$mode" ]]; then
-          "$STACK_SH" reset-worker --mode "$mode" --slots "$SLOTS" --work-dir "$WORK_DIR" "${STACK_EXTRA_ARGS[@]}"
-          clean_isolated_output_base
-          run_bazel_isolated "$scenario" "$tgt" "$OUT_DIR/prewarm-$mode-$scenario-r$run.binpb.zst" "$OUT_DIR/prewarm-$mode-$scenario-r$run.profile.gz" >/dev/null
-        fi
-      fi
-
-      clean_isolated_output_base
 
       stem="$scenario-$mode-r$run"
       exec_log="$OUT_DIR/$stem.binpb.zst"
@@ -224,7 +207,7 @@ for ((run = 1; run <= RUNS; run++)); do
       prom_before="$OUT_DIR/$stem.storage.before.prom"
       prom_after="$OUT_DIR/$stem.storage.after.prom"
 
-      curl -fsS http://127.0.0.1:9981/metrics >"$prom_before" 2>/dev/null || true
+      curl -fsS http://127.0.0.1:9981/metrics >"$prom_before"
       start_cpu_rss_sampler "$cpu_csv"
 
       echo "=== Run $run/$RUNS | mode=$mode | scenario=$scenario | target=$tgt ==="
@@ -233,14 +216,12 @@ for ((run = 1; run <= RUNS; run++)); do
       t1=$(python3 -c 'import time; print(time.monotonic_ns())')
 
       stop_cpu_rss_sampler
-      curl -fsS http://127.0.0.1:9981/metrics >"$prom_after" 2>/dev/null || true
+      curl -fsS http://127.0.0.1:9981/metrics >"$prom_after"
 
       wall_ms=$(python3 -c "print(round(($t1 - $t0) / 1e6, 2))")
       echo "    wall_ms=$wall_ms"
 
-      python3 - "$OUT_DIR/run-$stem.json" "$scenario" "$mode" "$run" "$wall_ms" \
-        "$(basename "$exec_log")" "$(basename "$profile")" "$(basename "$cpu_csv")" \
-        "$(basename "$prom_before")" "$(basename "$prom_after")" <<'PY'
+      python3 - "$OUT_DIR/run-$stem.json" "$scenario" "$mode" "$run" "$wall_ms"         "$(basename "$exec_log")" "$(basename "$profile")" "$(basename "$cpu_csv")"         "$(basename "$prom_before")" "$(basename "$prom_after")" <<'PY'
 import json, sys
 out, scenario, mode, run, wall_ms, exec_log, profile, cpu_csv, pb, pa = sys.argv[1:11]
 payload = {
@@ -271,6 +252,6 @@ if [[ "$ENABLE_FALLBACK" -eq 1 ]]; then
   ANALYZER_ARGS+=(--check-zero-upstream-writes)
 fi
 
-python3 "$ANALYZER" "${ANALYZER_ARGS[@]}"
+python3 "$ANALYZER" ${ANALYZER_ARGS[@]+"${ANALYZER_ARGS[@]}"}
 cat "$OUT_DIR/report.md"
 echo "Full benchmark artifacts saved in $OUT_DIR"
