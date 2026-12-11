@@ -823,7 +823,7 @@ func TestRedisObfuscator(t *testing.T) {
 		},
 		{
 			"MSETEX numkeys key value [key value ...]",
-			"MSETEX ?",
+			"MSETEX numkeys ?",
 		},
 		{
 			"MSETEX 1 key value",
@@ -839,11 +839,11 @@ func TestRedisObfuscator(t *testing.T) {
 		},
 		{
 			"MSETEX EX 60 NX 1 key value",
-			"MSETEX EX 60 NX 1 key ?",
+			"MSETEX EX ?",
 		},
 		{
 			"MSETEX 2 k1 v1 k2",
-			"MSETEX 2 k1 ? k2",
+			"MSETEX 2 ?",
 		},
 		{
 			"MSETEX 1 k1 v1 k2 v2",
@@ -855,7 +855,7 @@ func TestRedisObfuscator(t *testing.T) {
 		},
 		{
 			"MSETEX k1 v1 k2 v2",
-			"MSETEX ?",
+			"MSETEX k1 ?",
 		},
 		{
 			"MSETEX 1",
@@ -879,7 +879,7 @@ func TestRedisObfuscator(t *testing.T) {
 		},
 		{
 			"SADDEX key EX 60",
-			"SADDEX key EX 60",
+			"SADDEX key ?",
 		},
 		{
 			"SEXPIRE key 60 NX MEMBERS 2 member1 member2",
@@ -1003,7 +1003,7 @@ func TestRedisObfuscator(t *testing.T) {
 		},
 		{
 			"ARGREP key 0 10 UNKNOWN secret",
-			"ARGREP key ?",
+			"ARGREP key 0 10 ?",
 		},
 		{
 			"ARGREP key 0 10",
@@ -1100,6 +1100,38 @@ func TestRedisObfuscator(t *testing.T) {
 		{
 			"PING",
 			"PING",
+		},
+		{
+			"SET key IFEQ IFEQ ifeq",
+			"SET key ? IFEQ ?",
+		},
+		{
+			"DELEX ifeq IFNE value",
+			"DELEX ifeq IFNE ?",
+		},
+		{
+			"DELEX key value",
+			"DELEX key value",
+		},
+		{
+			"MSETEX 3 k1 v1 k2 v2",
+			"MSETEX 3 ?",
+		},
+		{
+			"MSETEX 0 key value",
+			"MSETEX 0 ?",
+		},
+		{
+			"MSETEX 18446744073709551615 k1 v1",
+			"MSETEX 18446744073709551615 ?",
+		},
+		{
+			"SADDEX key m1 m2",
+			"SADDEX key ?",
+		},
+		{
+			"ARGREP k 0 -1 EXACT foo UNKNOWN bar",
+			"ARGREP k 0 -1 EXACT ? ?",
 		},
 		{
 			`

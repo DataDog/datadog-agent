@@ -184,18 +184,12 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		// Obfuscate the value, and the value or digest compared by a condition.
 		// • SET key value [NX|XX|IFEQ ifeq-value|IFNE ifne-value|IFDEQ ifdeq-digest|IFDNE ifdne-digest] [GET] [EX seconds|PX milliseconds|EXAT unix-time-seconds|PXAT unix-time-milliseconds|KEEPTTL]
 		obfuscateRedisArgN(args, 1)
-		for i := 2; i < len(args)-1; i++ {
-			switch strings.ToUpper(args[i]) {
-			case "IFEQ", "IFNE", "IFDEQ", "IFDNE":
-				i++
-				args[i] = "?"
-			}
-		}
+		obfuscateRedisCompareValues(args, 2)
 
 	case "DELEX":
 		// Obfuscate the value or digest compared by the condition.
 		// • DELEX key [IFEQ ifeq-value|IFNE ifne-value|IFDEQ ifdeq-digest|IFDNE ifdne-digest]
-		obfuscateRedisArgN(args, 2)
+		obfuscateRedisCompareValues(args, 1)
 
 	case "LINSERT":
 		// Obfuscate 4th argument:
@@ -258,14 +252,21 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		if strings.ToUpper(cmd) == "ZMOVEMEMBER" {
 			start = 2 // skip source and destination
 		}
+		members := -1
 		for i := start; i < len(args); i++ {
 			if strings.ToUpper(args[i]) == "MEMBERS" {
-				if i+2 < len(args) {
-					args[i+2] = "?"
-					args = args[:i+3]
-				}
+				members = i + 2 // skip MEMBERS and nummembers
 				break
 			}
+		}
+		if members == -1 {
+			// No MEMBERS block, likely due to an unknown option:
+			// fail closed by obfuscating everything from start.
+			members = start
+		}
+		if members < len(args) {
+			args[members] = "?"
+			args = args[:members+1]
 		}
 
 	case "ARMSET":
@@ -297,9 +298,9 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 				// continue
 			default:
 				// Unknown token, likely an unknown predicate or option:
-				// fail closed by obfuscating everything after the key.
-				args[1] = "?"
-				args = args[:2]
+				// fail closed by obfuscating everything from it.
+				args[i] = "?"
+				args = args[:i+1]
 				break argrepArgs
 			}
 		}
@@ -457,25 +458,21 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		}
 
 	case "MSETEX":
-		// Every 2nd argument of the numkeys key/value pairs, skipping the
-		// condition and expiration flags, which can appear in any order.
+		// Every 2nd argument of the numkeys key/value pairs. The condition and
+		// expiration flags that follow can appear in any order.
 		// • MSETEX numkeys key value [key value ...] [NX|XX] [EX seconds|PX milliseconds|EXAT unix-time-seconds|PXAT unix-time-milliseconds|KEEPTTL]
-		i := skipRedisMsetexFlags(args, 0)
-		if i >= len(args) {
+		numkeys, err := strconv.Atoi(args[0])
+		if err != nil || numkeys <= 0 || numkeys > (len(args)-1)/2 {
+			// numkeys is invalid or doesn't match the arguments:
+			// fail closed by obfuscating everything after numkeys.
+			if len(args) > 1 {
+				args[1] = "?"
+				args = args[:2]
+			}
 			break
 		}
-		numkeys, err := strconv.Atoi(args[i])
-		if err != nil || numkeys <= 0 {
-			// Can't locate the key/value pairs: fail closed by obfuscating everything.
-			args[0] = "?"
-			args = args[:1]
-			break
-		}
-		// clamp numkeys so that a huge value can't overflow end
-		end := i + 1 + 2*min(numkeys, len(args))
-		for j := i + 2; j < len(args) && j < end; j += 2 {
-			args[j] = "?"
-		}
+		end := 1 + 2*numkeys
+		obfuscateRedisArgsStep(args[:end], 1, 2)
 		if end < len(args) && skipRedisMsetexFlags(args, end) < len(args) {
 			// Unknown arguments after the pairs, likely because numkeys is wrong:
 			// fail closed by obfuscating everything after the pairs.
@@ -611,6 +608,20 @@ func (*Obfuscator) RemoveAllRedisArgs(rediscmd string) string {
 	}
 
 	return out.String()
+}
+
+// obfuscateRedisCompareValues obfuscates the value or digest following every
+// IFEQ, IFNE, IFDEQ and IFDNE condition, starting at start. Digests are
+// obfuscated too, since the XXH3 digest of a guessable value reveals it.
+func obfuscateRedisCompareValues(args []string, start int) {
+	for i := start; i < len(args)-1; i++ {
+		switch strings.ToUpper(args[i]) {
+		case "IFEQ", "IFNE", "IFDEQ", "IFDNE":
+			// skip the value, so that a value spelled like a condition isn't taken for one
+			i++
+			args[i] = "?"
+		}
+	}
 }
 
 // skipRedisMsetexFlags returns the index of the first argument at or after i
