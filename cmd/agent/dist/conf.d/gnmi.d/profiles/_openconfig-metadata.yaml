@@ -15,6 +15,10 @@ metadata:
     platform: /openconfig/components/component/state/model-name
     software_version: /openconfig/system/state/software-version
     hardware_version: /openconfig/components/component/state/part-no
+    # Reported as snmp.sysUpTimeInstance (hundredths of a second, like SNMP sysUpTime).
+    # up_time is preferred; boot_time is the fallback for targets without up-time.
+    up_time: /openconfig/system/state/up-time
+    boot_time: /openconfig/system/state/boot-time
   interface:
     keys:
       interface: name

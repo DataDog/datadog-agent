@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
@@ -630,4 +631,176 @@ func TestRepeatedParentCounterHistoryRemainsDistinct(t *testing.T) {
 		rates = append(rates, metric.Value)
 	}
 	require.ElementsMatch(t, []float64{1, 20}, rates)
+}
+
+func sysUpTimeTestConfig(address string) (*config.CheckConfig, []string) {
+	deviceID := buildDeviceIDFromConfigAddress(address)
+	baseTags := []string{
+		deviceNamespaceTag,
+		"device_ip:" + address,
+		"device_id:" + deviceID,
+		"snmp_device:" + address,
+		integrationSourceGNMITag,
+		internalDeviceResourceTag(deviceID),
+	}
+	return &config.CheckConfig{Instance: config.InstanceConfig{Address: address}}, baseTags
+}
+
+func TestReportDerivedMetricsSysUpTime(t *testing.T) {
+	sampleTime := time.Date(2026, 12, 11, 13, 0, 0, 0, time.UTC)
+	bootTime := sampleTime.Add(-58 * 24 * time.Hour)
+	upTimePath := "/openconfig/system/state/up-time"
+	bootTimePath := "/openconfig/system/state/boot-time"
+
+	tests := []struct {
+		name     string
+		snapshot []client.CachedValue
+		now      time.Time
+		want     []float64
+	}{
+		{
+			name: "up-time nanoseconds become hundredths of a second",
+			snapshot: []client.CachedValue{
+				{Key: client.CacheKey{Path: upTimePath}, Entry: client.CacheEntry{Value: uint64(7129202000000), Timestamp: sampleTime}},
+			},
+			want: []float64{712920.2},
+		},
+		{
+			name: "up-time wins over boot-time",
+			snapshot: []client.CachedValue{
+				{Key: client.CacheKey{Path: bootTimePath}, Entry: client.CacheEntry{Value: uint64(bootTime.UnixNano()), Timestamp: sampleTime}},
+				{Key: client.CacheKey{Path: upTimePath}, Entry: client.CacheEntry{Value: uint64(1500 * time.Second), Timestamp: sampleTime}},
+			},
+			want: []float64{150000},
+		},
+		{
+			name: "json_ietf string encoded up-time",
+			snapshot: []client.CachedValue{
+				{Key: client.CacheKey{Path: upTimePath}, Entry: client.CacheEntry{Value: "5025999411000000", Timestamp: sampleTime}},
+			},
+			want: []float64{502599941.1},
+		},
+		{
+			name: "boot-time fallback uses the sample device timestamp",
+			snapshot: []client.CachedValue{
+				{Key: client.CacheKey{Path: bootTimePath}, Entry: client.CacheEntry{Value: uint64(bootTime.UnixNano()), Timestamp: sampleTime}},
+			},
+			now:  sampleTime.Add(time.Hour), // agent clock skew must not leak into the result
+			want: []float64{(58 * 24 * time.Hour).Seconds() * 100},
+		},
+		{
+			name: "boot-time without sample timestamp uses the agent clock",
+			snapshot: []client.CachedValue{
+				{Key: client.CacheKey{Path: bootTimePath}, Entry: client.CacheEntry{Value: uint64(bootTime.UnixNano())}},
+			},
+			now:  sampleTime,
+			want: []float64{(58 * 24 * time.Hour).Seconds() * 100},
+		},
+		{
+			// IOS-XE 17.18 reports boot-time in seconds instead of nanoseconds.
+			name: "boot-time in seconds",
+			snapshot: []client.CachedValue{
+				{Key: client.CacheKey{Path: bootTimePath}, Entry: client.CacheEntry{Value: uint64(1792589066), Timestamp: time.Unix(1796996934, 0)}},
+			},
+			want: []float64{(1796996934 - 1792589066) * 100},
+		},
+		{
+			name: "json_ietf string encoded boot-time in seconds",
+			snapshot: []client.CachedValue{
+				{Key: client.CacheKey{Path: bootTimePath}, Entry: client.CacheEntry{Value: "1792589066", Timestamp: time.Unix(1796996934, 0)}},
+			},
+			want: []float64{(1796996934 - 1792589066) * 100},
+		},
+		{
+			name: "boot-time in milliseconds",
+			snapshot: []client.CachedValue{
+				{Key: client.CacheKey{Path: bootTimePath}, Entry: client.CacheEntry{Value: uint64(bootTime.UnixMilli()), Timestamp: sampleTime}},
+			},
+			want: []float64{(58 * 24 * time.Hour).Seconds() * 100},
+		},
+		{
+			name: "boot-time before 2000 is ignored",
+			snapshot: []client.CachedValue{
+				{Key: client.CacheKey{Path: bootTimePath}, Entry: client.CacheEntry{Value: uint64(5), Timestamp: sampleTime}},
+			},
+		},
+		{
+			name: "boot-time in the future is ignored",
+			snapshot: []client.CachedValue{
+				{Key: client.CacheKey{Path: bootTimePath}, Entry: client.CacheEntry{Value: uint64(sampleTime.Add(time.Minute).UnixNano()), Timestamp: sampleTime}},
+			},
+		},
+		{
+			name: "zero up-time falls back to boot-time",
+			snapshot: []client.CachedValue{
+				{Key: client.CacheKey{Path: upTimePath}, Entry: client.CacheEntry{Value: uint64(0), Timestamp: sampleTime}},
+				{Key: client.CacheKey{Path: bootTimePath}, Entry: client.CacheEntry{Value: uint64(bootTime.UnixNano()), Timestamp: sampleTime}},
+			},
+			want: []float64{(58 * 24 * time.Hour).Seconds() * 100},
+		},
+		{
+			name: "no uptime paths",
+			snapshot: []client.CachedValue{
+				{Key: client.CacheKey{Path: "/openconfig/system/state/hostname"}, Entry: client.CacheEntry{Value: "srl1", Timestamp: sampleTime}},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if !tt.now.IsZero() {
+				originalTimeNow := bandwidthTimeNow
+				t.Cleanup(func() { bandwidthTimeNow = originalTimeNow })
+				bandwidthTimeNow = func() time.Time { return tt.now }
+			}
+			cfg, baseTags := sysUpTimeTestConfig("10.0.0.5")
+			mockSender := mocksender.NewMockSender(t, checkid.ID("gnmi"))
+			mockSender.SetupAcceptAll()
+
+			require.NoError(t, ReportDerivedMetrics(mockSender, cfg, tt.snapshot, NewBandwidthState()))
+
+			got := gaugeValues(mockSender, metricSysUpTime)
+			require.Len(t, got, len(tt.want))
+			for i := range tt.want {
+				assert.InDelta(t, tt.want[i], got[i], 0.001)
+			}
+			if len(tt.want) > 0 {
+				mockSender.AssertMetric(t, "Gauge", metricSysUpTime, got[0], "", baseTags)
+			}
+		})
+	}
+}
+
+func TestReportDerivedMetricsSysUpTimeUsesProfilePath(t *testing.T) {
+	cfg, baseTags := sysUpTimeTestConfig("10.0.0.5")
+	nativePath := "native:/system/uptime-ns"
+	cfg.Profile.Metadata = config.DefaultOpenConfigMetadata()
+	cfg.Profile.Metadata.Device.UpTime = nativePath
+	cfg.Profile.Metadata.Device.BootTime = ""
+	snapshot := []client.CachedValue{
+		// The OpenConfig default must not be read once the profile overrides it.
+		{Key: client.CacheKey{Path: "/openconfig/system/state/up-time"}, Entry: client.CacheEntry{Value: uint64(time.Hour)}},
+		{Key: client.CacheKey{Path: nativePath}, Entry: client.CacheEntry{Value: uint64(2 * time.Second)}},
+	}
+	mockSender := mocksender.NewMockSender(t, checkid.ID("gnmi"))
+	mockSender.SetupAcceptAll()
+
+	require.NoError(t, ReportDerivedMetrics(mockSender, cfg, snapshot, NewBandwidthState()))
+
+	mockSender.AssertMetric(t, "Gauge", metricSysUpTime, 200.0, "", baseTags)
+}
+
+func TestReportDerivedMetricsSysUpTimeHonorsMetricPrefix(t *testing.T) {
+	cfg, baseTags := sysUpTimeTestConfig("10.0.0.5")
+	cfg.Instance.MetricPrefix = "gnmi"
+	snapshot := []client.CachedValue{
+		{Key: client.CacheKey{Path: "/openconfig/system/state/up-time"}, Entry: client.CacheEntry{Value: uint64(2 * time.Second)}},
+	}
+	mockSender := mocksender.NewMockSender(t, checkid.ID("gnmi"))
+	mockSender.SetupAcceptAll()
+
+	require.NoError(t, ReportDerivedMetrics(mockSender, cfg, snapshot, NewBandwidthState()))
+
+	mockSender.AssertMetric(t, "Gauge", "gnmi.sysUpTimeInstance", 200.0, "", baseTags)
+	mockSender.AssertNotCalled(t, "Gauge", metricSysUpTime, mock.Anything, mock.Anything, mock.Anything)
 }

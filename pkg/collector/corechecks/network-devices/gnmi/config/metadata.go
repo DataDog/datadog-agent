@@ -29,6 +29,12 @@ type DeviceMetadataConfig struct {
 	Platform        string            `yaml:"platform"`
 	SoftwareVersion string            `yaml:"software_version"`
 	HardwareVersion string            `yaml:"hardware_version"`
+	// UpTime is a device-level path reporting time since boot in nanoseconds
+	// (openconfig-system up-time). It takes precedence over BootTime.
+	UpTime string `yaml:"up_time"`
+	// BootTime is a device-level path reporting the boot instant in nanoseconds
+	// since the Unix epoch (openconfig-system boot-time).
+	BootTime string `yaml:"boot_time"`
 }
 
 // InterfaceMetadataConfig maps logical interface metadata fields to gNMI paths.
@@ -73,6 +79,8 @@ func DefaultOpenConfigMetadata() MetadataConfig {
 			Platform:        "/openconfig/components/component/state/model-name",
 			SoftwareVersion: "/openconfig/system/state/software-version",
 			HardwareVersion: "/openconfig/components/component/state/part-no",
+			UpTime:          "/openconfig/system/state/up-time",
+			BootTime:        "/openconfig/system/state/boot-time",
 		},
 		Interface: InterfaceMetadataConfig{
 			Keys: map[string]string{
@@ -134,7 +142,9 @@ func deviceMetadataConfigIsZero(device DeviceMetadataConfig) bool {
 		device.SerialNumber == "" &&
 		device.Platform == "" &&
 		device.SoftwareVersion == "" &&
-		device.HardwareVersion == ""
+		device.HardwareVersion == "" &&
+		device.UpTime == "" &&
+		device.BootTime == ""
 }
 
 // SubscriptionPaths returns deduplicated metadata paths to subscribe to.
@@ -148,6 +158,8 @@ func (m MetadataConfig) SubscriptionPaths() []PathSubscriptionConfig {
 		resolved.Device.Platform,
 		resolved.Device.SoftwareVersion,
 		resolved.Device.HardwareVersion,
+		resolved.Device.UpTime,
+		resolved.Device.BootTime,
 		resolved.Interface.Name,
 		resolved.Interface.Description,
 		resolved.Interface.AdminStatus,
@@ -293,6 +305,8 @@ func validateMetadataConfig(metadata MetadataConfig) error {
 		{"device.platform", resolved.Device.Platform},
 		{"device.software_version", resolved.Device.SoftwareVersion},
 		{"device.hardware_version", resolved.Device.HardwareVersion},
+		{"device.up_time", resolved.Device.UpTime},
+		{"device.boot_time", resolved.Device.BootTime},
 		{"interface.name", resolved.Interface.Name},
 		{"interface.description", resolved.Interface.Description},
 		{"interface.admin_status", resolved.Interface.AdminStatus},
