@@ -6,6 +6,7 @@
 package scrubber
 
 import (
+	"bytes"
 	"fmt"
 	"math/bits"
 	"regexp"
@@ -364,6 +365,45 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 	)
 	privateKeyReplacer.LastUpdated = parseVersion("7.76.0")
 
+	// AWS credentials. Based on the Kingfisher AWS rules the Datadog laptop secret scanner uses. They show up as
+	// environment variables (`ENV AWS_SECRET_ACCESS_KEY=...`) in workload-list.log, on command lines
+	// (`--conf spark.hadoop.fs.s3a.secret.key=...`) and in JSON or YAML.
+	//
+	// The value of a key that names an AWS secret is masked no matter what it looks like.
+	awsSecretKeyNameReplacer := Replacer{
+		Regex: regexp.MustCompile(`(?i)(` + awsSecretKeyNames + `[\\"']*\s*(?::|=>|=)\s*[\\"']*)[^\s"'\\,;]+`),
+		// matched against the lowercased key of data objects, see compileYAMLKeyRegex
+		YAMLKeyRegex: compileYAMLKeyRegex(awsSecretKeyNames),
+		Hints:        []string{"ecret", "SECRET", "ession", "SESSION", "ecurity", "SECURITY"},
+		Repl:         []byte(`${1}` + defaultReplacement),
+		LastUpdated:  parseVersion("7.87.0"),
+	}
+	// A key name can also be followed by its value after whitespace only, as in a legacy Dockerfile
+	// `ENV AWS_SESSION_TOKEN <token>` or a `--aws-session-token <token>` flag. Prose also follows key names with
+	// whitespace (`AWS_SECRET_ACCESS_KEY is not set`), so only values that look like a credential are masked.
+	awsSecretKeyNameSpaceReplacer := Replacer{
+		Regex:       awsSecretKeyNameSpaceRegex,
+		Hints:       awsSecretKeyNameReplacer.Hints,
+		ReplFunc:    scrubAWSSecretKeyNameSpace,
+		LastUpdated: parseVersion("7.87.0"),
+	}
+	// Access key IDs are not actually secret, but they make the secret next to them easy to find and use. The
+	// prefix is retained to identify the key type, and the last 4 characters are kept to identify the key.
+	awsAccessKeyIDReplacer := Replacer{
+		Regex:       regexp.MustCompile(`\b(` + awsAccessKeyIDPrefixes + `)[A-Z2-7]{12}([A-Z2-7]{4})\b`),
+		Hints:       awsAccessKeyIDPrefixHints,
+		Repl:        []byte(`${1}************${2}`),
+		LastUpdated: parseVersion("7.87.0"),
+	}
+	// A secret access key is 40 base64 characters. As such strings are common, only those shortly after an AWS
+	// keyword or an access key ID are masked, like Kingfisher's kingfisher.aws.2 rule does.
+	awsSecretAccessKeyReplacer := Replacer{
+		Regex:       awsSecretAccessKeyRegex,
+		Hints:       append([]string{"aws", "AWS", "Aws", "amazon", "Amazon", "AMAZON", "amzn", "AMZN"}, awsAccessKeyIDPrefixHints...),
+		ReplFunc:    scrubAWSSecretAccessKey,
+		LastUpdated: parseVersion("7.87.0"),
+	}
+
 	for _, replacer := range []Replacer{
 		delaFallbackReplacer,
 		hintedAPIKeyReplacer,
@@ -377,6 +417,12 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 		httpHeaderSecretReplacer,
 		exactKeyReplacer,
 		privateKeyReplacer,
+		// before the other value replacers so they mask a whole secret, and the key name one first so the others
+		// don't mask part of a value it masks whole
+		awsSecretKeyNameReplacer,
+		awsSecretKeyNameSpaceReplacer,
+		awsAccessKeyIDReplacer,
+		awsSecretAccessKeyReplacer,
 		apiKeyReplacerYAML,
 		apiKeyReplacer,
 		appKeyReplacerYAML,
@@ -715,3 +761,73 @@ func GetStrippedKeys() []string {
 func ClearStrippedKeys() {
 	DefaultScrubber.ClearStrippedKeys()
 }
+
+const (
+	// awsSecretKeyNames matches the names of the keys and variables that hold an AWS secret: AWS_SECRET_ACCESS_KEY,
+	// aws_secret_key, secretAccessKey, AWS_SESSION_TOKEN, SessionToken, AWS_SECURITY_TOKEN, fs.s3a.secret.key, ... A
+	// session token may have no AWS prefix, as in the SessionToken field of STS and SDK credentials. It is lowercase
+	// so that it can also match the lowercased keys of data objects.
+	awsSecretKeyNames = `(?:aws[_.-]?secret[_.-]?(?:access[_.-]?)?key|secret[_.-]?access[_.-]?key|(?:aws[_.-]?)?session[_.-]?token|aws[_.-]?security[_.-]?token|s3a[_.-]secret[_.-]key)`
+
+	// awsAccessKeyIDPrefixes are the prefixes of AWS access key IDs: AKIA for long-term keys, ASIA for temporary ones,
+	// and the prefixes of other IAM unique IDs Kingfisher also matches
+	awsAccessKeyIDPrefixes = `A3T[A-Z0-9]|AKIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA|ASIA`
+
+	// awsSecretDelimiter is a character that can't be part of a secret access key or what surrounds it, from Kingfisher
+	awsSecretDelimiter = `[^A-Za-z0-9_+!@#$%^&*()\]./]`
+)
+
+var (
+	awsAccessKeyIDPrefixHints = []string{"A3T", "AKIA", "AGPA", "AIDA", "AROA", "AIPA", "ANPA", "ANVA", "ASIA"}
+
+	// awsSecretAccessKeyRegex matches 40 base64 characters at most 64 characters after an AWS keyword or an access key
+	// ID. Go regexps have no lookahead, so the delimiter after the secret is captured and put back.
+	awsSecretAccessKeyRegex = regexp.MustCompile(
+		`((?:\b(?i:aws|amazon|amzn)|\b(?:` + awsAccessKeyIDPrefixes + `)).{0,64}?` + awsSecretDelimiter + `)` +
+			`([A-Za-z0-9/+]{40})` +
+			`(` + awsSecretDelimiter + `|$)`)
+
+	// awsSecretKeyNameSpaceRegex matches a key name that names an AWS secret, whitespace, and a value of at least 16
+	// characters, optionally quoted. Session tokens are hundreds of characters long, and secret access keys 40. The
+	// value runs to the next whitespace, quote, separator or bracket, so a secret is masked whole even when it has
+	// characters outside of base64.
+	awsSecretKeyNameSpaceRegex = regexp.MustCompile(
+		`((?i:` + awsSecretKeyNames + `)\s+["']?)` +
+			`([^\s"'\\,;()\[\]{}<>]{16,})`)
+)
+
+// scrubAWSSecretKeyNameSpace masks the value of an awsSecretKeyNameSpaceRegex match if it looks random: upper and
+// lower case letters, and a digit, `/` or `+`. Words like `RefreshCredentialsFailed` are left as is.
+func scrubAWSSecretKeyNameSpace(match []byte) []byte {
+	sub := awsSecretKeyNameSpaceRegex.FindSubmatchIndex(match)
+	if sub == nil {
+		return match
+	}
+	value := match[sub[4]:sub[5]]
+	if !bytes.ContainsFunc(value, isASCIIUpper) || !bytes.ContainsFunc(value, isASCIILower) ||
+		!bytes.ContainsAny(value, "0123456789/+") {
+		return match
+	}
+	masked := append([]byte{}, match[:sub[4]]...)
+	masked = append(masked, defaultReplacement...)
+	return append(masked, match[sub[5]:]...)
+}
+
+// scrubAWSSecretAccessKey masks the secret of an awsSecretAccessKeyRegex match. Random secrets mix upper and lower
+// case letters, so a match without both, like a lowercase path or a hexadecimal hash, is left as is.
+func scrubAWSSecretAccessKey(match []byte) []byte {
+	sub := awsSecretAccessKeyRegex.FindSubmatchIndex(match)
+	if sub == nil {
+		return match
+	}
+	secret := match[sub[4]:sub[5]]
+	if !bytes.ContainsFunc(secret, isASCIIUpper) || !bytes.ContainsFunc(secret, isASCIILower) {
+		return match
+	}
+	masked := append([]byte{}, match[:sub[4]]...)
+	masked = append(masked, defaultReplacement...)
+	return append(masked, match[sub[5]:]...)
+}
+
+func isASCIIUpper(r rune) bool { return 'A' <= r && r <= 'Z' }
+func isASCIILower(r rune) bool { return 'a' <= r && r <= 'z' }
