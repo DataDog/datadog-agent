@@ -87,7 +87,6 @@ dd_agent_go_test(
         "//pkg/util/log",
         "//pkg/util/log/errortracking",
         "//pkg/util/log/setup",
-        "//pkg/version",
         "@com_github_datadog_zstd//:zstd",
         "@com_github_prometheus_client_golang//prometheus",
         "@com_github_prometheus_client_model//go",

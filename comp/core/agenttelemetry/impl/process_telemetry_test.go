@@ -18,7 +18,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	"github.com/DataDog/datadog-agent/pkg/util/installinfo"
-	"github.com/DataDog/datadog-agent/pkg/version"
 )
 
 func setTestInstallInfo(t *testing.T, info *installinfo.InstallInfo, err error) {
@@ -26,13 +25,6 @@ func setTestInstallInfo(t *testing.T, info *installinfo.InstallInfo, err error) 
 	previous := installInfoGetter
 	installInfoGetter = func(model.Reader) (*installinfo.InstallInfo, error) { return info, err }
 	t.Cleanup(func() { installInfoGetter = previous })
-}
-
-func testAgentVersion(t *testing.T) string {
-	t.Helper()
-	v, err := version.Agent()
-	require.NoError(t, err)
-	return v.GetNumberAndPre()
 }
 
 func labelPairsMap(labels []*dto.LabelPair) map[string]string {
@@ -55,7 +47,6 @@ func TestProcessRunningLabels(t *testing.T) {
 			setTestInstallInfo(t, testCase.info, testCase.err)
 
 			assert.Equal(t, map[string]string{
-				"version":                testAgentVersion(t),
 				"install_method":         testCase.method,
 				"install_method_version": testCase.methodVersion,
 			}, labelPairsMap(processRunningLabels(configmock.New(t))))
@@ -119,7 +110,6 @@ func TestDefaultProfilesExportProcessRunning(t *testing.T) {
 	assert.Equal(t, 1.0, metric.GetGauge().GetValue())
 	assert.Equal(t, map[string]string{
 		"emitter":                "trace-agent",
-		"version":                testAgentVersion(t),
 		"install_method":         "operator",
 		"install_method_version": "1.12.0",
 	}, metricLabels(metric))
