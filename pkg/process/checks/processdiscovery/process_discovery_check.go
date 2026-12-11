@@ -27,7 +27,7 @@ func NewProcessDiscoveryCheck(config pkgconfigmodel.Reader, sysConfig pkgconfigm
 		config:    config,
 		sysConfig: sysConfig,
 		scrubber:  procutil.NewDefaultDataScrubber(),
-		userProbe: checks.NewLookupIDProbe(config),
+		userProbe: checks.NewLookupIDProbe(config.GetBool("process_config.cache_lookupid")),
 	}
 }
 

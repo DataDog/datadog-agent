@@ -28,7 +28,6 @@ import (
 	taggermock "github.com/DataDog/datadog-agent/comp/core/tagger/mock"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
-	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/process/checks"
 	"github.com/DataDog/datadog-agent/pkg/process/metadata/parser"
 	"github.com/DataDog/datadog-agent/pkg/process/procutil"
@@ -40,8 +39,7 @@ func TestFormatUserUsesHostPasswdAndPreservesUnresolvedName(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "passwd"), []byte("host-user:x:432:543::/:/bin/sh\n"), 0o600))
 	t.Setenv("HOST_ETC", dir)
 
-	cfg := configmock.New(t)
-	probe := checks.NewLookupIDProbe(cfg)
+	probe := checks.NewLookupIDProbe(false)
 	probe.SetLookupFunc(func(string) (*user.User, error) { return nil, errors.New("unknown user") })
 
 	resolved := checks.FormatUser(&procutil.Process{Uids: []int32{432}, Gids: []int32{543}}, probe)

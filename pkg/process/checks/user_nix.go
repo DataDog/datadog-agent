@@ -13,28 +13,27 @@ import (
 
 	"github.com/patrickmn/go-cache"
 
-	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 // LookupIDProbe resolves users with an optional per-UID cache.
 type LookupIDProbe struct {
-	config pkgconfigmodel.Reader
+	cacheLookup bool
 
 	lookupIDCache *cache.Cache
 	lookupID      func(uid string) (*user.User, error)
 }
 
 // NewLookupIDProbe returns a new LookupIDProbe from the config
-func NewLookupIDProbe(coreConfig pkgconfigmodel.Reader) *LookupIDProbe {
-	if coreConfig.GetBool("process_config.cache_lookupid") {
+func NewLookupIDProbe(cacheLookup bool) *LookupIDProbe {
+	var lookupIDCache *cache.Cache
+	if cacheLookup {
 		log.Debug("Using cached user lookups")
+		lookupIDCache = cache.New(time.Hour, time.Hour) // Used by lookupIDWithCache
 	}
 	return &LookupIDProbe{
-		// Inject global logger and config to make it easy to use components
-		config: coreConfig,
-
-		lookupIDCache: cache.New(time.Hour, time.Hour), // Used by lookupIDWithCache
+		cacheLookup:   cacheLookup,
+		lookupIDCache: lookupIDCache,
 		lookupID:      user.LookupId,
 	}
 }
@@ -74,7 +73,7 @@ func (p *LookupIDProbe) lookupIDUncached(uid string) (*user.User, error) {
 // when HOST_ETC is unset, the file cannot be read, or no matching entry is found.
 // The optional cache retains results and errors for one hour, including local fallbacks.
 func (p *LookupIDProbe) LookupID(uid string) (*user.User, error) {
-	if p.config.GetBool("process_config.cache_lookupid") {
+	if p.cacheLookup {
 		return p.lookupIDWithCache(uid)
 	}
 	return p.lookupIDUncached(uid)

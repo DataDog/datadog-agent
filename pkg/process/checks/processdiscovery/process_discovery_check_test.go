@@ -39,7 +39,7 @@ func processDiscoveryCheckWithMockProbe(t *testing.T) (*ProcessDiscoveryCheck, *
 		probe:      probe,
 		scrubber:   procutil.NewDefaultDataScrubber(),
 		info:       info,
-		userProbe:  checks.NewLookupIDProbe(configmock.New(t)),
+		userProbe:  checks.NewLookupIDProbe(false),
 		initCalled: true,
 	}, probe
 }
