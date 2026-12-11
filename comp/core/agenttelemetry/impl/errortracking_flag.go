@@ -29,7 +29,7 @@ func (a *atel) newErrortrackingFlag() pkgremoteflags.FlagHandler {
 
 // followErrortrackingKey switches errortracking whenever the local setting
 // changes, from any source. The callback must not block, and the switch only
-// takes errortrackingMu briefly: the release of a queue runs in the background.
+// takes lifecycleMu briefly: the release of a queue runs in the background.
 func (a *atel) followErrortrackingKey() {
 	a.cfgComp.OnUpdate(func(setting string, _ model.Source, _, _ any, _ uint64, _ model.Source) {
 		if setting == errortrackingEnabledKey {

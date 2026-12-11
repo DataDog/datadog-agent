@@ -46,7 +46,7 @@ func TestCommandGPUEnabled(t *testing.T) {
 			require.Contains(t, health.GetReady().Unhealthy, gpu.CheckName)
 			require.NotContains(t, health.GetLive().Unhealthy, gpu.CheckName)
 
-			commonchecks.RegisterChecks(wmeta, filterStore, tagger, cfg, telemetryimpl.NewMockComponent(), nil, nil, nil, nil, option.None[networkconfigmanagement.Component](), readiness)
+			commonchecks.RegisterChecks(wmeta, filterStore, tagger, cfg, telemetryimpl.NewMockComponent(), nil, nil, nil, nil, nil, option.None[networkconfigmanagement.Component](), readiness)
 			loader, err := corecheckLoader.NewGoCheckLoader()
 			require.NoError(t, err)
 			loadedCheck, err := loader.Load(mocksender.CreateDefaultDemultiplexer(t), integration.Config{Name: gpu.CheckName}, integration.Data{}, 0)

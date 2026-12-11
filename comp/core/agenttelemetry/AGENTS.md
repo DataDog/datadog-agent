@@ -161,12 +161,16 @@ schedule:
 > upgrade won't apply new defaults while the override is in place.
 
 ## Adding an event (not a metric)
-Events go through `Component.SendEvent(eventType string, eventPayload []byte) error` (see
-`def/component.go`). The call marshals the already-encoded `[]byte` payload into a JSON object
-and flushes **synchronously** — events do not honor the profile `schedule`. The
-event type is defined by an `events[]` entry under a profile in `defaultProfiles.yaml` (each
-entry sets `name` / `request_type` / `payload_key` / `message`); `impl/config.go` only defines
-and compiles that schema, it is not a separate registration table.
+Events go through `Component.SubmitEvent(eventType string, eventPayload []byte)` or
+`Component.SendEvent(eventType string, eventPayload []byte) error` (see `def/component.go`).
+Prefer `SubmitEvent` on hot or check-execution paths: it validates and enqueues into a bounded
+buffer drained immediately by a background worker while running and flushed concurrently with
+errortracking within one bounded timeout on shutdown. Overflow and post-stop events are dropped
+silently and permanently; use `SendEvent` only when the caller needs synchronous delivery feedback.
+Neither honors the profile `schedule`. The event type is defined by an `events[]` entry under a
+profile in `defaultProfiles.yaml` (each entry sets `name` / `request_type` / `payload_key` /
+`message`); `impl/config.go` only defines and compiles that schema, it is not a separate
+registration table.
 
 ## Pitfalls
 - **Don't edit generated config.** `defaultProfiles.yaml` is hand-edited and embedded; no

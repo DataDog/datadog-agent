@@ -44,6 +44,7 @@ dd_agent_go_test(
     include_default = False,
     deps = [
         "//comp/core",
+        "//comp/core/agenttelemetry/def",
         "//comp/core/autodiscovery/common/types",
         "//comp/core/hostname/hostnameimpl",
         "//comp/core/ipc/def",
