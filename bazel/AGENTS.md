@@ -113,9 +113,9 @@ Personal `--config` names should start with `_` to avoid conflicts.
 
 The workspace `.bazelrc` sets these on `build`. `test`, `coverage`, `run`, `cquery`, `aquery` and `info` inherit
 `build`, so a `bazel test` or `bazel coverage` writes the same three files at the repo root, next to `.bazelrc`
-(gitignored), while `info` explicitly disables them (`--execution_log_compact_file=`,
-`--nogenerate_json_trace_profile`, `--remote_grpc_log=`) so it does not overwrite them. Leave them on `build`: under
-`common`, `query` would also overwrite the files and wipe the run you meant to keep.
+(gitignored), while `info` disables the profile and remote gRPC log (`--nogenerate_json_trace_profile`,
+`--remote_grpc_log=`) so it does not overwrite them. Leave them on `build`: under `common`, `query` would also
+overwrite the files and wipe the run you meant to keep.
 
 | File | Content | Use it to |
 |------|---------|-----------|
