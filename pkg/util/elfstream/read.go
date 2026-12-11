@@ -22,8 +22,8 @@ import (
 // byte-order-dependent field.
 func readByteOrder(input io.ReaderAt) (binary.ByteOrder, error) {
 	var identification [elf.EI_NIDENT]byte
-	if _, err := input.ReadAt(identification[:], 0); err != nil {
-		return nil, err
+	if err := readFull(input, identification[:], 0); err != nil {
+		return nil, fmt.Errorf("read ELF identification: %w", err)
 	}
 	if string(identification[:4]) != elf.ELFMAG {
 		return nil, errors.New("not an ELF file")
@@ -62,8 +62,8 @@ func readELF64(ctx context.Context, input io.ReaderAt, inputSize int64) (*ELFStr
 	hdr := &s.elfHeader
 	s.programHeaders = make([]elf.Prog64, hdr.Phnum)
 	if len(s.programHeaders) != 0 {
-		if err := binary.Read(io.NewSectionReader(s.input, int64(hdr.Phoff), int64(hdr.Phnum)*phdrSize), s.byteOrder, s.programHeaders); err != nil {
-			return nil, err
+		if err := readTable(s.input, s.byteOrder, hdr.Phoff, s.programHeaders); err != nil {
+			return nil, fmt.Errorf("read program headers: %w", err)
 		}
 	}
 	return s, nil
@@ -75,8 +75,8 @@ func (s *ELFStream) readHeader() error {
 		return err
 	}
 	s.byteOrder = byteOrder
-	if err := binary.Read(io.NewSectionReader(s.input, 0, ehdrSize), byteOrder, &s.elfHeader); err != nil {
-		return err
+	if err := readTable(s.input, byteOrder, 0, &s.elfHeader); err != nil {
+		return fmt.Errorf("read ELF header: %w", err)
 	}
 
 	hdr := &s.elfHeader
@@ -111,8 +111,8 @@ func (s *ELFStream) readHeader() error {
 func (s *ELFStream) readSections(ctx context.Context, inputSize int64) error {
 	hdr := &s.elfHeader
 	sectionHeaders := make([]elf.Section64, hdr.Shnum)
-	if err := binary.Read(io.NewSectionReader(s.input, int64(hdr.Shoff), int64(hdr.Shnum)*shdrSize), s.byteOrder, sectionHeaders); err != nil {
-		return err
+	if err := readTable(s.input, s.byteOrder, hdr.Shoff, sectionHeaders); err != nil {
+		return fmt.Errorf("read section headers: %w", err)
 	}
 	// Slot zero must be the reserved null section. Without extended numbering,
 	// rejected above, its other fields are meaningless; post-link tools can leave
@@ -127,14 +127,14 @@ func (s *ELFStream) readSections(ctx context.Context, inputSize int64) error {
 	}
 	// Bound the allocation before reading the table.
 	if !withinInput(nameTableHeader.Off, nameTableHeader.Size, inputSize) {
-		return fmt.Errorf("ELF section name table is outside the input: %w", io.ErrUnexpectedEOF)
+		return fmt.Errorf("read section name table: %w", io.ErrUnexpectedEOF)
 	}
 	if nameTableHeader.Size > maxSectionNames {
 		return unsupported("section name table of %d bytes exceeds %d", nameTableHeader.Size, maxSectionNames)
 	}
 	nameTable := make([]byte, int(nameTableHeader.Size))
-	if _, err := s.input.ReadAt(nameTable, int64(nameTableHeader.Off)); err != nil {
-		return err
+	if err := readFull(s.input, nameTable, nameTableHeader.Off); err != nil {
+		return fmt.Errorf("read section name table: %w", err)
 	}
 	if nameTable[0] != 0 {
 		return errors.New("invalid ELF section name table")
@@ -198,6 +198,25 @@ func (s *ELFStream) checkRetainedSections(inputSize int64) error {
 func validSymbolTable(header elf.Section64) bool {
 	return header.Entsize == symSize && header.Size >= symSize && header.Size%symSize == 0 &&
 		uint64(header.Info) <= header.Size/symSize
+}
+
+// readFull reads len(p) bytes at off. A full read is success even with io.EOF;
+// a short one is io.ErrUnexpectedEOF.
+func readFull(input io.ReaderAt, p []byte, off uint64) error {
+	_, err := io.ReadFull(io.NewSectionReader(input, int64(off), int64(len(p))), p)
+	if errors.Is(err, io.EOF) {
+		return io.ErrUnexpectedEOF
+	}
+	return err
+}
+
+// readTable decodes data at off, failing like readFull.
+func readTable(input io.ReaderAt, byteOrder binary.ByteOrder, off uint64, data any) error {
+	err := binary.Read(io.NewSectionReader(input, int64(off), int64(binary.Size(data))), byteOrder, data)
+	if errors.Is(err, io.EOF) {
+		return io.ErrUnexpectedEOF
+	}
+	return err
 }
 
 func withinInput(offset, length uint64, inputSize int64) bool {
