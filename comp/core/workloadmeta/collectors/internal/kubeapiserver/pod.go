@@ -89,10 +89,29 @@ type MinimalVolume struct {
 
 // MinimalPodStatus contains only the pod status fields we need
 type MinimalPodStatus struct {
-	Phase      corev1.PodPhase       `json:"phase,omitempty"`
-	Conditions []corev1.PodCondition `json:"conditions,omitempty"`
-	PodIP      string                `json:"podIP,omitempty"`
-	QOSClass   corev1.PodQOSClass    `json:"qosClass,omitempty"`
+	Phase                 corev1.PodPhase          `json:"phase,omitempty"`
+	Conditions            []corev1.PodCondition    `json:"conditions,omitempty"`
+	PodIP                 string                   `json:"podIP,omitempty"`
+	QOSClass              corev1.PodQOSClass       `json:"qosClass,omitempty"`
+	InitContainerStatuses []MinimalContainerStatus `json:"initContainerStatuses,omitempty"`
+	ContainerStatuses     []MinimalContainerStatus `json:"containerStatuses,omitempty"`
+}
+
+// MinimalContainerStatus contains only the container status fields we need
+type MinimalContainerStatus struct {
+	Name                 string                `json:"name"`
+	LastTerminationState MinimalContainerState `json:"lastState,omitempty"`
+}
+
+// MinimalContainerState contains only the container state fields we need
+type MinimalContainerState struct {
+	Terminated *MinimalContainerStateTerminated `json:"terminated,omitempty"`
+}
+
+// MinimalContainerStateTerminated contains only the terminated container state fields we need
+type MinimalContainerStateTerminated struct {
+	Reason     string      `json:"reason,omitempty"`
+	FinishedAt metav1.Time `json:"finishedAt,omitempty"`
 }
 
 // DeepCopyObject deep copies (required to implement kubernetes runtime.Object
@@ -146,7 +165,31 @@ func (p *MinimalPod) DeepCopyObject() runtime.Object {
 
 	out.Status.PodIP = p.Status.PodIP
 	out.Status.QOSClass = p.Status.QOSClass
+	out.Status.InitContainerStatuses = deepCopyMinimalContainerStatuses(p.Status.InitContainerStatuses)
+	out.Status.ContainerStatuses = deepCopyMinimalContainerStatuses(p.Status.ContainerStatuses)
 
+	return out
+}
+
+func deepCopyMinimalContainerStatuses(in []MinimalContainerStatus) []MinimalContainerStatus {
+	if in == nil {
+		return nil
+	}
+	out := make([]MinimalContainerStatus, len(in))
+	for i := range in {
+		out[i].Name = in[i].Name
+		out[i].LastTerminationState = deepCopyMinimalContainerState(in[i].LastTerminationState)
+	}
+	return out
+}
+
+func deepCopyMinimalContainerState(in MinimalContainerState) MinimalContainerState {
+	var out MinimalContainerState
+	if in.Terminated != nil {
+		terminated := *in.Terminated
+		terminated.FinishedAt = *in.Terminated.FinishedAt.DeepCopy()
+		out.Terminated = &terminated
+	}
 	return out
 }
 
@@ -314,10 +357,10 @@ func (p minimalPodParser) Parse(obj interface{}) workloadmeta.Entity {
 		gpuVendorList = append(gpuVendorList, gpuVendor)
 	}
 
-	containersList := parseMinimalContainers(pod.Spec.Containers)
+	containersList := parseMinimalContainers(pod.Spec.Containers, pod.Status.ContainerStatuses)
 	var initContainersList []workloadmeta.OrchestratorContainer
 	if len(pod.Spec.InitContainers) > 0 {
-		initContainersList = parseMinimalContainers(pod.Spec.InitContainers)
+		initContainersList = parseMinimalContainers(pod.Spec.InitContainers, pod.Status.InitContainerStatuses)
 	}
 
 	conditions := kubernetesresourceparsers.ResizeConditionsFromPodConditions(pod.Status.Conditions)
@@ -352,13 +395,28 @@ func (p minimalPodParser) Parse(obj interface{}) workloadmeta.Entity {
 	}
 }
 
-func parseMinimalContainers(containers []MinimalContainer) []workloadmeta.OrchestratorContainer {
+func parseMinimalContainers(containers []MinimalContainer, statuses []MinimalContainerStatus) []workloadmeta.OrchestratorContainer {
 	list := make([]workloadmeta.OrchestratorContainer, 0, len(containers))
 	for i := range containers {
 		c := &containers[i]
-		list = append(list, kubernetesresourceparsers.OrchestratorContainerFromSpec(c.Name, c.Image, c.Resources, c.ResizePolicy, c.RestartPolicy))
+		finishedAt, lastTerminatedReason := lastTerminatedFrom(statuses, c.Name)
+		list = append(list, kubernetesresourceparsers.NewOrchestratorContainer(c.Name, c.Image, c.Resources, c.ResizePolicy, c.RestartPolicy, finishedAt, lastTerminatedReason))
 	}
 	return list
+}
+
+// lastTerminatedFrom returns when the previous instance of the container called name terminated, and why,
+// from the last termination state of its [MinimalContainerStatus] in statuses.
+// Both are zero when the container has no status or never terminated.
+func lastTerminatedFrom(statuses []MinimalContainerStatus, name string) (finishedAt time.Time, reason string) {
+	i := slices.IndexFunc(statuses, func(s MinimalContainerStatus) bool { return s.Name == name })
+	if i < 0 {
+		return time.Time{}, ""
+	}
+	if t := statuses[i].LastTerminationState.Terminated; t != nil {
+		return t.FinishedAt.Time, t.Reason
+	}
+	return time.Time{}, ""
 }
 
 func newPodStore(wlm workloadmeta.Component, config config.Reader, client kubernetes.Interface) (*cache.Reflector, *reflectorStore) {

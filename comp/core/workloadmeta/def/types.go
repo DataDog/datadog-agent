@@ -580,6 +580,13 @@ type OrchestratorContainer struct {
 	Resources     ContainerResources    `proto:"ignore"`
 	ResizePolicy  ContainerResizePolicy `proto:"ignore"`
 	RestartPolicy string                `proto:"ignore"`
+
+	// LastTerminatedFinishedAt is when the previous instance of the container terminated. It is zero if the container never
+	// terminated. The cluster agent sets it only for a container with the resize policy RestartContainer for CPU or memory.
+	LastTerminatedFinishedAt time.Time `proto:"ignore"`
+	// LastTerminatedReason is the reason why the previous instance of the container terminated, for example OOMKilled.
+	// The cluster agent sets it only for a container with the resize policy RestartContainer for CPU or memory.
+	LastTerminatedReason string `proto:"ignore"`
 }
 
 // String returns a string representation of OrchestratorContainer.
@@ -591,6 +598,12 @@ func (o OrchestratorContainer) String(verbose bool) string {
 		_, _ = fmt.Fprintln(&sb, "Image:", o.Image.Name)
 		if o.RestartPolicy != "" {
 			_, _ = fmt.Fprintln(&sb, "RestartPolicy:", o.RestartPolicy)
+		}
+		if !o.LastTerminatedFinishedAt.IsZero() {
+			_, _ = fmt.Fprintln(&sb, "LastTerminatedFinishedAt:", o.LastTerminatedFinishedAt)
+		}
+		if o.LastTerminatedReason != "" {
+			_, _ = fmt.Fprintln(&sb, "LastTerminatedReason:", o.LastTerminatedReason)
 		}
 		_, _ = fmt.Fprintln(&sb, "----------- Resources -----------")
 		_, _ = fmt.Fprint(&sb, o.Resources.String(true))

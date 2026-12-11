@@ -161,7 +161,7 @@ type PodAutoscalerInternal struct {
 	// inPlacePDBBlockedCount is the number of times eviction was blocked by a PodDisruptionBudget
 	inPlacePDBBlockedCount uint
 
-	// inPlaceDisruptionThrottledCount is the number of disruptive in-place resizes deferred to stay within the disruption budget
+	// inPlaceDisruptionThrottledCount is the number of disruptive in-place resizes deferred to stay within the disruption tolerance or the stabilization period after a restart
 	inPlaceDisruptionThrottledCount uint
 
 	// inPlaceResizeCompletedCount is the number of times all pods in a resize cycle completed successfully
@@ -942,7 +942,7 @@ func (p *PodAutoscalerInternal) InPlacePDBBlockedInc() {
 }
 
 // InPlaceDisruptionThrottledCount returns the number of disruptive in-place resizes deferred
-// because the disruption budget was already consumed.
+// because the disruption tolerance was already used up, or because their containers restarted less than the stabilization period ago.
 func (p *PodAutoscalerInternal) InPlaceDisruptionThrottledCount() uint {
 	return p.inPlaceDisruptionThrottledCount
 }

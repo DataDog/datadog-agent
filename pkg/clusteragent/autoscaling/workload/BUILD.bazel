@@ -84,6 +84,7 @@ dd_agent_go_test(
         "controller_test.go",
         "controller_vertical_helpers_test.go",
         "controller_vertical_progress_test.go",
+        "controller_vertical_stabilization_test.go",
         "controller_vertical_test.go",
         "dump_test.go",
         "forced_resources_test.go",
