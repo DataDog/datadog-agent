@@ -336,8 +336,10 @@ Area-specific review rules live in `codereview_guideline.md` files co-located wi
 The Agent is in the scope of Datadog's FedRAMP Moderate (GovCloud) authorization, so some changes need
 an assessment by the compliance team, and possibly approval by the FedRAMP sponsor, before they ship.
 This applies to changes to:
-- cryptography: the OpenSSL FIPS provider or OpenSSL version, the Go crypto backend, and the TLS
-  versions, cipher suites or key exchange algorithms the Agent uses or enables by default;
+- cryptography, in any language: the crypto libraries and providers Agent binaries use or build with
+  (for example OpenSSL and its FIPS provider, the Go crypto backend, the Rust rustls providers and the
+  FIPS or non-FIPS build of `aws-lc-rs`, Windows CNG), and the TLS versions, cipher suites or key
+  exchange algorithms the Agent uses or enables by default;
 - authentication: how the Agent authenticates, or how it handles API keys and other credentials;
 - data flows: data sent to a new destination, data other than system monitoring data, or new commands
   sent from Datadog to the Agent;
