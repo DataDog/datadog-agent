@@ -28,9 +28,9 @@ LICENSE_HEADER = """// Unless explicitly stated otherwise all files in this repo
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 """
-OCB_VERSION = "0.166.0"
+OCB_VERSION = "0.167.0"
 # The version the core collector and collector-contrib may or may not match
-OTEL_CONTRIB_VERSION = "0.166.0"
+OTEL_CONTRIB_VERSION = "0.167.0"
 
 # Module path prefixes whose releases are cut in lockstep with the collector (and
 # therefore with OCB). Custom components outside of these repositories follow their own

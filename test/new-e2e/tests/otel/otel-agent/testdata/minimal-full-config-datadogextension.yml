@@ -130,6 +130,7 @@ extensions:
     keepalive:
       idle_timeout: 60000000000
     read_header_timeout: 60000000000
+    support_bundle: null
     transport: tcp
     write_timeout: 30000000000
 processors:
