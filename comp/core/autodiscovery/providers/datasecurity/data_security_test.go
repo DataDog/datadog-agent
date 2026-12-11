@@ -377,6 +377,22 @@ func TestMySQLSSLWarnsOnUnsupportedOptions(t *testing.T) {
 	}
 }
 
+func TestMySQLVerifyCAWarnsAboutSystemRoots(t *testing.T) {
+	e := entity{Platform: mysqlPlatform, Database: "shop", Table: "users"}
+	for _, checkHostname := range []bool{false, true} {
+		warnings := captureWarnings(t)
+		instance := map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "check_hostname": checkHostname}}
+		_, err := buildMySQLConnection(instance, e, false)
+		require.NoError(t, err)
+		log.Flush()
+		if checkHostname {
+			assert.Empty(t, warnings.String())
+		} else {
+			assert.Contains(t, warnings.String(), "also trusts the system CA store")
+		}
+	}
+}
+
 func TestControllerSubscribesWithMySQLOnly(t *testing.T) {
 	rc, _ := newTestController(t, []integration.Config{mysqlIntegration()})
 
