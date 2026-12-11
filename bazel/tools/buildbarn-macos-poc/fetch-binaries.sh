@@ -99,12 +99,16 @@ fi
 
 export_commit() {
   local name="$1" url="$2" commit="$3" local_repo="$4" dest="$5"
+  if [[ -f "$dest/.pinned_commit" && "$(cat "$dest/.pinned_commit")" == "$commit" ]]; then
+    return 0
+  fi
   rm -rf "$dest"
   mkdir -p "$dest"
 
   if [[ -n "$local_repo" && -d "$local_repo/.git" ]] && git -C "$local_repo" cat-file -e "$commit^{commit}" 2>/dev/null; then
     echo "Exporting $name@$commit from local repo $local_repo ..."
     git -C "$local_repo" archive "$commit" | tar -x -C "$dest"
+    printf '%s' "$commit" >"$dest/.pinned_commit"
     return 0
   fi
 
@@ -118,6 +122,7 @@ export_commit() {
     git -C "$mirror" fetch --depth=1 origin "$commit"
   fi
   git -C "$mirror" archive "$commit" | tar -x -C "$dest"
+  printf '%s' "$commit" >"$dest/.pinned_commit"
 }
 
 LOCAL_BB_STORAGE="${BB_STORAGE_LOCAL_REPO:-$HOME/REPOS/bb-storage}"
@@ -126,18 +131,31 @@ LOCAL_BB_RE="${BB_RE_LOCAL_REPO:-$HOME/REPOS/bb-remote-execution}"
 export_commit "bb-storage" "$BB_STORAGE_REPO_URL" "$BB_STORAGE_COMMIT" "$LOCAL_BB_STORAGE" "$SRC_DIR/bb-storage"
 export_commit "bb-remote-execution" "$BB_RE_REPO_URL" "$BB_RE_COMMIT" "$LOCAL_BB_RE" "$SRC_DIR/bb-remote-execution"
 
-echo "Building bb_storage (darwin/arm64) ..."
-(
-  cd "$SRC_DIR/bb-storage"
-  GOOS=darwin GOARCH=arm64 GOTOOLCHAIN=auto go build -trimpath -o "$BIN_DIR/bb_storage" ./cmd/bb_storage
-)
-
-for bin in bb_scheduler bb_worker bb_runner; do
-  echo "Building $bin (darwin/arm64) ..."
+# Buildbarn patches golang.org/x/sys (O_SEARCH on darwin) via its Bazel module overrides,
+# so build with Bazel using isolated output bases inside WORK_DIR.noindex.
+build_with_bazel() {
+  local repo_dir="$1" out_base="$2"
+  shift 2
   (
-    cd "$SRC_DIR/bb-remote-execution"
-    GOOS=darwin GOARCH=arm64 GOTOOLCHAIN=auto go build -trimpath -o "$BIN_DIR/$bin" "./cmd/$bin"
+    cd "$repo_dir"
+    bazel --output_base="$out_base" --max_idle_secs=5 build "$@"
+    bazel --output_base="$out_base" shutdown >/dev/null 2>&1 || true
   )
+}
+
+echo "Building bb_storage (darwin/arm64 via Bazel) ..."
+build_with_bazel "$SRC_DIR/bb-storage" "$WORK_DIR/src-outbase-storage" //cmd/bb_storage:bb_storage
+cp -f "$SRC_DIR/bb-storage/bazel-bin/cmd/bb_storage/bb_storage_/bb_storage" "$BIN_DIR/bb_storage"
+chmod 755 "$BIN_DIR/bb_storage"
+
+echo "Building bb_scheduler, bb_worker, bb_runner (darwin/arm64 via Bazel) ..."
+build_with_bazel "$SRC_DIR/bb-remote-execution" "$WORK_DIR/src-outbase-re" \
+  //cmd/bb_scheduler:bb_scheduler \
+  //cmd/bb_worker:bb_worker \
+  //cmd/bb_runner:bb_runner
+for bin in bb_scheduler bb_worker bb_runner; do
+  cp -f "$SRC_DIR/bb-remote-execution/bazel-bin/cmd/$bin/${bin}_/$bin" "$BIN_DIR/$bin"
+  chmod 755 "$BIN_DIR/$bin"
 done
 
 python3 - "$MANIFEST" "$BIN_DIR" "$BB_STORAGE_COMMIT" "$BB_RE_COMMIT" <<'PY'
