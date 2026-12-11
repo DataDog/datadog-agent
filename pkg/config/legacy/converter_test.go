@@ -241,6 +241,8 @@ func TestConverter(t *testing.T) {
 	err = FromAgentConfig(cfg, configConverter)
 	require.NoError(err)
 	c := mockConfig
+	// The removed trace API key must not be carried over from Agent 5.
+	require.False(c.IsConfigured("apm_config.api_key"))
 	require.Equal([]string{
 		"GET|POST /healthcheck",
 		"GET /V1",
@@ -249,7 +251,6 @@ func TestConverter(t *testing.T) {
 	// string values
 	for k, v := range map[string]string{
 		"api_key":                      "",
-		"apm_config.api_key":           "1234",          // trace.api.api_key
 		"apm_config.apm_dd_url":        "http://ip.url", // trace.api.endpoint
 		"apm_config.env":               "staging",       // trace.config.env
 		"apm_config.log_level":         "warn",          // trace.config.log_level
