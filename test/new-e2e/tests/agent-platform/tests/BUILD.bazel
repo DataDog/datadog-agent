@@ -3,6 +3,8 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 dd_agent_go_test(
     name = "tests_test",
     srcs = [
+        "aix_install_test.go",
+        "aix_test.go",
         "ddot_install_test.go",
         "flags_test.go",
         "install_script_test.go",
