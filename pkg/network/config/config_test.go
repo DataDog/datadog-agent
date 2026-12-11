@@ -8,6 +8,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"runtime"
 	"strconv"
@@ -535,6 +536,23 @@ func TestCertCollectionMaxTrackedCerts(t *testing.T) {
 
 		assert.Equal(t, uint32(2048), cfg.CertCollectionMaxTrackedCerts)
 	})
+
+	for _, tc := range []struct {
+		value    int
+		expected uint32
+	}{
+		{0, 4096},
+		{-1, 4096},
+		{1 << 30, 1 << 20},
+	} {
+		t.Run(fmt.Sprintf("out of range %d", tc.value), func(t *testing.T) {
+			mockSystemProbe := mock.NewSystemProbe(t)
+			mockSystemProbe.SetInTest("network_config.cert_collection_max_tracked_certs", tc.value)
+			cfg := New()
+
+			assert.Equal(t, tc.expected, cfg.CertCollectionMaxTrackedCerts)
+		})
+	}
 }
 
 func TestEnableContainerStore(t *testing.T) {

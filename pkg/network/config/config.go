@@ -384,7 +384,7 @@ func New() *Config {
 
 		EnableCertCollection:             cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_cert_collection")),
 		CertCollectionMapCleanerInterval: cfg.GetDuration(sysconfig.FullKeyPath(netNS, "cert_collection_map_cleaner_interval")),
-		CertCollectionMaxTrackedCerts:    uint32(cfg.GetInt64(sysconfig.FullKeyPath(netNS, "cert_collection_max_tracked_certs"))),
+		CertCollectionMaxTrackedCerts:    certCollectionMaxTrackedCerts(cfg.GetInt64(sysconfig.FullKeyPath(netNS, "cert_collection_max_tracked_certs"))),
 
 		DirectSend: cfg.GetBool(sysconfig.FullKeyPath(netNS, "direct_send")),
 	}
@@ -498,4 +498,23 @@ func (c *Config) FailedConnectionsSupported() bool {
 		return false
 	}
 	return true
+}
+
+const (
+	defaultCertCollectionMaxTrackedCerts = 4096
+	// a cert item is under 512 bytes, so this caps the map at a few hundred MB
+	maxCertCollectionMaxTrackedCerts = 1 << 20
+)
+
+// certCollectionMaxTrackedCerts bounds the cert map size, since a map with no entries fails to load
+func certCollectionMaxTrackedCerts(value int64) uint32 {
+	if value <= 0 {
+		log.Warnf("network_config.cert_collection_max_tracked_certs must be positive, using %d", defaultCertCollectionMaxTrackedCerts)
+		return defaultCertCollectionMaxTrackedCerts
+	}
+	if value > maxCertCollectionMaxTrackedCerts {
+		log.Warnf("network_config.cert_collection_max_tracked_certs is capped at %d", maxCertCollectionMaxTrackedCerts)
+		return maxCertCollectionMaxTrackedCerts
+	}
+	return uint32(value)
 }
