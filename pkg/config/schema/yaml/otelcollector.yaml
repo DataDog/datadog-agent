@@ -48,6 +48,7 @@ properties:
         node_type: setting
         type: integer
         default: 60
+        comment: The value is in seconds.
   gateway:
     node_type: section
     type: object

@@ -1003,6 +1003,7 @@ properties:
               period:
                 node_type: setting
                 type: string
+                format: duration
                 default: 10s
                 env_vars:
                 - DD_EVENT_MONITORING_CONFIG_NETWORK_FLOW_MONITOR_PERIOD
@@ -1124,6 +1125,7 @@ properties:
               settle_delay:
                 node_type: setting
                 type: string
+                format: duration
                 default: 5s
                 env_vars:
                 - DD_EVENT_MONITORING_CONFIG_NETWORK_TCX_SETTLE_DELAY
@@ -1152,6 +1154,7 @@ properties:
           period:
             node_type: setting
             type: string
+            format: duration
             default: 5s
             env_vars:
             - DD_EVENT_MONITORING_CONFIG_CAPABILITIES_MONITORING_PERIOD
@@ -1351,6 +1354,7 @@ properties:
             env_vars:
             - DD_EVENT_MONITORING_CONFIG_EVENTS_STATS_POLLING_INTERVAL
             - DD_RUNTIME_SECURITY_CONFIG_EVENTS_STATS_POLLING_INTERVAL
+            comment: The value is in seconds.
           tags_cardinality:
             node_type: setting
             type: string
@@ -1637,6 +1641,9 @@ properties:
         node_type: setting
         type: integer
         default: 60
+        comment: |-
+          Time (in seconds) delay during which the auto exit validates that the selected method continuously detects an exit condition, before exiting.
+          The value is verified every 30s. By default, three consecutive checks need to return true to trigger an automatic exit.
   bind_host:
     node_type: setting
     type: string
@@ -1687,6 +1694,7 @@ properties:
       service_collection_interval:
         node_type: setting
         type: string
+        format: duration
         default: 60s
       service_collection_max_consecutive_timeouts:
         node_type: setting
@@ -2019,6 +2027,7 @@ properties:
     node_type: setting
     type: integer
     default: 30
+    comment: The timeout to execute the command, in seconds.
   syslog_rfc:
     node_type: setting
     type: boolean

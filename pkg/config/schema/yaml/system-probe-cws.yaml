@@ -88,6 +88,7 @@ properties:
       dump_duration:
         node_type: setting
         type: string
+        format: duration
         default: 900s
         visibility: public
         description: Defines the duration of cgroups learning phase. Minimum value
@@ -109,17 +110,21 @@ properties:
         node_type: setting
         type: integer
         default: 900
+        comment: The value is in minutes.
       cgroup_wait_list_timeout:
         node_type: setting
         type: string
+        format: duration
         default: 4500s
       cleanup_period:
         node_type: setting
         type: string
+        format: duration
         default: 30s
       load_controller_period:
         node_type: setting
         type: string
+        format: duration
         default: 60s
       local_storage:
         node_type: section
@@ -155,6 +160,7 @@ properties:
       min_timeout:
         node_type: setting
         type: string
+        format: duration
         default: 10m
       rate_limiter:
         node_type: setting
@@ -167,10 +173,12 @@ properties:
           delay:
             node_type: setting
             type: string
+            format: duration
             default: 10s
           ticker:
             node_type: setting
             type: string
+            format: duration
             default: 10s
       syscall_monitor:
         node_type: section
@@ -179,6 +187,7 @@ properties:
           period:
             node_type: setting
             type: string
+            format: duration
             default: 60s
       tag_rules:
         node_type: section
@@ -191,6 +200,7 @@ properties:
       tags_resolution_period:
         node_type: setting
         type: string
+        format: duration
         default: 60s
       trace_systemd_cgroups:
         node_type: setting
@@ -295,6 +305,7 @@ properties:
               period:
                 node_type: setting
                 type: string
+                format: duration
                 default: 1m
           executable:
             node_type: section
@@ -311,6 +322,7 @@ properties:
               period:
                 node_type: setting
                 type: string
+                format: duration
                 default: 1m
       enabled:
         node_type: setting
@@ -433,6 +445,7 @@ properties:
       retention:
         node_type: setting
         type: string
+        format: duration
         default: 6s
   exclude_pause_container:
     node_type: setting
@@ -564,10 +577,12 @@ properties:
       enrichment_interval:
         node_type: setting
         type: string
+        format: duration
         default: 30m
       forward_interval:
         node_type: setting
         type: string
+        format: duration
         default: 1m
       generate_policies:
         node_type: setting
@@ -584,6 +599,7 @@ properties:
       refresh_interval:
         node_type: setting
         type: string
+        format: duration
         default: 3s
       workloads_cache_size:
         node_type: setting
@@ -600,6 +616,7 @@ properties:
           default_minimum_stable_period:
             node_type: setting
             type: string
+            format: duration
             default: 900s
           enabled:
             node_type: setting
@@ -608,6 +625,7 @@ properties:
           event_cooldown:
             node_type: setting
             type: string
+            format: duration
             default: 0s
             description: |
               Minimum time between two anomaly detection events for the same
@@ -626,10 +644,12 @@ properties:
               dns:
                 node_type: setting
                 type: string
+                format: duration
                 default: 900s
               exec:
                 node_type: setting
                 type: string
+                format: duration
                 default: 900s
           rate_limiter:
             node_type: section
@@ -646,6 +666,7 @@ properties:
               period:
                 node_type: setting
                 type: string
+                format: duration
                 default: 1s
           silent_rule_events:
             node_type: section
@@ -670,10 +691,12 @@ properties:
           unstable_profile_time_threshold:
             node_type: setting
             type: string
+            format: duration
             default: 1h
           workload_warmup_period:
             node_type: setting
             type: string
+            format: duration
             default: 180s
       auto_suppression:
         node_type: section
@@ -723,10 +746,12 @@ properties:
       node_eviction_timeout:
         node_type: setting
         type: string
+        format: duration
         default: 0s
       profile_cleanup_delay:
         node_type: setting
         type: string
+        format: duration
         default: 60m
       v2:
         node_type: section
@@ -823,6 +848,7 @@ properties:
               duration:
                 node_type: setting
                 type: string
+                format: duration
                 default: 0s
                 description: |
                   Duration after a workload's security profile is created
@@ -841,6 +867,7 @@ properties:
           profiling_startup_delay:
             node_type: setting
             type: string
+            format: duration
             default: 0s
             description: |
               Duration after system-probe starts during which v2 workload
@@ -851,6 +878,7 @@ properties:
           sample_refresh_period:
             node_type: setting
             type: string
+            format: duration
             default: 30s
           tag_resolution:
             node_type: section
@@ -939,6 +967,7 @@ properties:
           period:
             node_type: setting
             type: string
+            format: duration
             default: 1h
   tags_resolver:
     node_type: section
@@ -995,6 +1024,7 @@ properties:
   windows_write_event_rate_limiter_period:
     node_type: setting
     type: string
+    format: duration
     default: 1s
     tags:
     - no-env
