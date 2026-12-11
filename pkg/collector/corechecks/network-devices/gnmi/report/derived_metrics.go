@@ -178,7 +178,7 @@ func collectInterfaceBandwidthData(
 			}
 
 			scopeID := keysID
-			if path, err := config.CompilePath(metric.Path, nil); err == nil && path.Origin != "" && path.Origin != "openconfig" {
+			if path, err := config.ParsePath(metric.Path, nil); err == nil && path.Origin != "" && path.Origin != "openconfig" {
 				scopeID = path.Origin + "\x00" + keysID
 			}
 			entry := interfaces[scopeID]

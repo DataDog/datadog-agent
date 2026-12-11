@@ -100,5 +100,5 @@ func normalizeSubscriptionPath(path string) string {
 }
 
 func subscribePathFromSpec(spec SubscriptionSpec) (*gnmipb.Path, error) {
-	return config.CompilePath(spec.Path, spec.Keys)
+	return CompilePath(spec.Path, spec.Keys)
 }

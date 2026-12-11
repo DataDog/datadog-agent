@@ -310,7 +310,7 @@ func validateMetricConfig(metric MetricConfig, index int) error {
 }
 
 func validateProfilePath(path string, bindings map[string]string, field string) error {
-	if _, err := CompilePath(path, bindings); err != nil {
+	if _, err := ParsePath(path, bindings); err != nil {
 		return fmt.Errorf("%s: invalid selector %q: %w", field, path, err)
 	}
 	return nil

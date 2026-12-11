@@ -10,9 +10,21 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-
-	gnmipb "github.com/openconfig/gnmi/proto/gnmi"
 )
+
+// Path is a parsed gNMI path: an optional origin and ordered elements. It
+// mirrors the wire message without depending on the protobuf package, so the
+// configuration stays free of gRPC; the client converts it to the wire form.
+type Path struct {
+	Origin string
+	Elem   []*PathElem
+}
+
+// PathElem is one path element with its list keys.
+type PathElem struct {
+	Name string
+	Key  map[string]string
+}
 
 // NormalizePath preserves an explicit origin:/path while accepting older paths
 // without a leading slash. It does not rewrite response paths or namespaces.
@@ -33,14 +45,14 @@ func originSeparator(value string) int {
 	return index
 }
 
-// CompilePath compiles a profile selector into protocol-native ordered elements.
+// ParsePath compiles a profile selector into protocol-native ordered elements.
 // The historical /openconfig wrapper is accepted only at this configuration
 // boundary. Explicit origins always win: native:/openconfig/x retains that root.
 // List predicates can express composite keys and values containing slashes.
 // Legacy segment -> key-name bindings add wildcard keys without flattening them.
-func CompilePath(value string, bindings map[string]string) (*gnmipb.Path, error) {
+func ParsePath(value string, bindings map[string]string) (*Path, error) {
 	value = NormalizePath(value)
-	path := &gnmipb.Path{}
+	path := &Path{}
 	explicitOrigin := false
 	if index := originSeparator(value); index >= 0 {
 		path.Origin, value = value[:index], value[index+1:]
@@ -133,12 +145,12 @@ func splitPathElements(value string) ([]string, error) {
 	return elements, nil
 }
 
-func parsePathElement(value string) (*gnmipb.PathElem, error) {
+func parsePathElement(value string) (*PathElem, error) {
 	name, tail, _ := strings.Cut(value, "[")
 	if name == "" || strings.ContainsAny(name, "]\" \t\r\n") {
 		return nil, fmt.Errorf("invalid path element %q", value)
 	}
-	elem := &gnmipb.PathElem{Name: name}
+	elem := &PathElem{Name: name}
 	if tail == "" && value == name {
 		return elem, nil
 	}

@@ -16,22 +16,22 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/client"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/config"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/model"
 )
 
 // Snapshot is a copy of the latest cached value of every subscribed path.
-type Snapshot = []client.CachedValue
+type Snapshot = []model.CachedValue
 
 // CredentialProvider supplies the username and password for a device. Nothing
 // should assume the values are inline in the instance config.
-type CredentialProvider = client.CredentialProvider
+type CredentialProvider = model.CredentialProvider
 
 // InlineCredentials returns a CredentialProvider for values already resolved
 // from the instance config (including ENC[] secrets). Its formatted form never
 // includes the password.
 func InlineCredentials(username, password string) CredentialProvider {
-	return client.InlineCredentials{Username: username, Password: password}
+	return model.InlineCredentials{Username: username, Password: password}
 }
 
 // ConnectionConfig holds the settings needed to reach a device.
@@ -132,7 +132,7 @@ type DeviceStatus struct {
 	CollectTopology   bool
 	Started           bool
 	Synchronized      bool
-	StreamState       client.StreamState
+	StreamState       model.StreamState
 	Transport         string
 	ReconnectCount    int
 	ReceivedSamples   int

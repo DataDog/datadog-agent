@@ -94,18 +94,6 @@ func WithClock(clk clock.Clock) Option {
 	}
 }
 
-// StreamState describes the current gNMI subscribe stream lifecycle.
-type StreamState int
-
-const (
-	// StreamStateNotReady means the client has not yet established a subscribe stream.
-	StreamStateNotReady StreamState = iota
-	// StreamStateConnected means the client is actively receiving updates.
-	StreamStateConnected
-	// StreamStateReconnecting means the client lost its stream and is reconnecting.
-	StreamStateReconnecting
-)
-
 // ConnectionStatus exposes connection diagnostics for status reporting.
 type ConnectionStatus struct {
 	LastError       string
@@ -124,20 +112,6 @@ type ConnectionStatus struct {
 	ConsecutiveFailures int
 	// LastUpdate is when the last sample was received; zero if none.
 	LastUpdate time.Time
-}
-
-// String returns a stable string representation of the stream state.
-func (s StreamState) String() string {
-	switch s {
-	case StreamStateNotReady:
-		return "not_ready"
-	case StreamStateConnected:
-		return "connected"
-	case StreamStateReconnecting:
-		return "reconnecting"
-	default:
-		return "unknown"
-	}
 }
 
 // Client maintains a streaming gNMI subscription and a latest-value cache.
@@ -205,7 +179,7 @@ func New(cfg Config, opts ...Option) (*Client, error) {
 
 	// Reject malformed selectors before starting an endless reconnect loop.
 	for _, spec := range buildSubscriptionSpecs(cfg) {
-		if _, err := config.CompilePath(spec.Path, spec.Keys); err != nil {
+		if _, err := CompilePath(spec.Path, spec.Keys); err != nil {
 			return nil, fmt.Errorf("subscription path %q: %w", spec.Path, err)
 		}
 	}
@@ -300,12 +274,6 @@ func (c *Client) Get(path string, keys map[string]string) (CacheEntry, bool) {
 		return CacheEntry{}, false
 	}
 	return c.cache.get(selector, keys)
-}
-
-// CachedValue pairs a cache key with its latest entry.
-type CachedValue struct {
-	Key   CacheKey
-	Entry CacheEntry
 }
 
 // Snapshot returns a copy of all cached entries.
@@ -612,7 +580,7 @@ func (c *Client) dial(ctx context.Context) (*grpc.ClientConn, error) {
 func (c *Client) buildSubscribeRequestForSpecs(specs []SubscriptionSpec) (*gnmipb.SubscribeRequest, error) {
 	subscriptions := make([]*gnmipb.Subscription, 0, len(specs))
 	for _, spec := range specs {
-		path, err := config.CompilePath(spec.Path, spec.Keys)
+		path, err := CompilePath(spec.Path, spec.Keys)
 		if err != nil {
 			return nil, fmt.Errorf("path %q: %w", spec.Path, err)
 		}

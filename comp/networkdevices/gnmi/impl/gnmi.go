@@ -3,6 +3,8 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
+//go:build gnmi
+
 // Package gnmiimpl implements the gnmi component interface.
 package gnmiimpl
 

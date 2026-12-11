@@ -4,6 +4,7 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "client",
     srcs = [
+        "aliases.go",
         "cache.go",
         "client.go",
         "credentials.go",
@@ -19,6 +20,7 @@ go_library(
     deps = [
         "//pkg/collector/corechecks/network-devices/gnmi/admission",
         "//pkg/collector/corechecks/network-devices/gnmi/config",
+        "//pkg/collector/corechecks/network-devices/gnmi/model",
         "//pkg/util/backoff",
         "@com_github_benbjohnson_clock//:clock",
         "@com_github_openconfig_gnmi//proto/gnmi",

@@ -590,7 +590,7 @@ func TestReportMatchesGetAfterEquivalentOpenConfigUpdates(t *testing.T) {
 				startClient(t, c)
 				event := waitSubscribeEvent(t, server)
 				send := func(path string, value int64) {
-					wire, err := config.CompilePath(path, map[string]string{"interface": "name"})
+					wire, err := client.CompilePath(path, map[string]string{"interface": "name"})
 					require.NoError(t, err)
 					wire.Elem[1].Key["name"] = "eth0"
 					require.NoError(t, server.SendUpdate(event.StreamID, &gnmipb.Update{
@@ -683,7 +683,7 @@ profile: %q
 			startClient(t, c)
 			event := waitSubscribeEvent(t, server)
 			for i, path := range []string{tt.wrongKey, tt.foreign, tt.matching} {
-				wire, err := config.CompilePath(path, nil)
+				wire, err := client.CompilePath(path, nil)
 				require.NoError(t, err)
 				require.NoError(t, server.SendUpdate(event.StreamID, &gnmipb.Update{
 					Path: wire, Val: &gnmipb.TypedValue{Value: &gnmipb.TypedValue_IntVal{IntVal: int64(i + 1)}},
@@ -708,9 +708,9 @@ profile: %q
 func TestRejectedQualifiedPathKeepsHealthyHostname(t *testing.T) {
 	const rejected = "/openconfig-system:system/state/hostname"
 	const accepted = "/openconfig/system/state/hostname"
-	qualifiedWire, err := config.CompilePath(rejected, nil)
+	qualifiedWire, err := client.CompilePath(rejected, nil)
 	require.NoError(t, err)
-	acceptedWire, err := config.CompilePath(accepted, nil)
+	acceptedWire, err := client.CompilePath(accepted, nil)
 	require.NoError(t, err)
 	require.False(t, proto.Equal(qualifiedWire, acceptedWire), "the two spellings must stay distinct on the wire")
 	for _, inBand := range []bool{false, true} {
@@ -741,7 +741,7 @@ func TestRejectedQualifiedPathKeepsHealthyHostname(t *testing.T) {
 			require.True(t, proto.Equal(qualifiedWire, subs[0].GetPath()))
 			require.True(t, proto.Equal(acceptedWire, subs[1].GetPath()))
 			// The qualified and legacy OpenConfig spellings compile to different wire
-			// paths (see config.CompilePath); only the rejected one may be excluded.
+			// paths (see CompilePath); only the rejected one may be excluded.
 			for i, wire := range []*gnmipb.Path{qualifiedWire, acceptedWire} {
 				probe := waitSubscribeEvent(t, server)
 				subs := probe.Request.GetSubscribe().GetSubscription()

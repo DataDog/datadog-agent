@@ -3,6 +3,8 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
+//go:build gnmi
+
 // Package gnmitest provides a real gNMI component for tests.
 package gnmitest
 

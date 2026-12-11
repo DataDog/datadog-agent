@@ -178,7 +178,7 @@ func TestJSONRootUpdatesRetainOrigins(t *testing.T) {
 func TestRepeatedSegmentKeysRetainParentIdentity(t *testing.T) {
 	c := &Client{cache: newCache(), opt: options{clock: clock.NewMock()}}
 	for i, selector := range []string{"native:/entry[name=A]/entry[name=B]/counter", "native:/entry[name=C]/entry[name=B]/counter"} {
-		path, err := config.CompilePath(selector, nil)
+		path, err := CompilePath(selector, nil)
 		require.NoError(t, err)
 		c.applyUpdate(c.cache, nil, &gnmipb.Update{Path: path, Val: &gnmipb.TypedValue{Value: &gnmipb.TypedValue_IntVal{IntVal: int64(i + 1)}}}, time.Unix(100, 0))
 	}
@@ -216,7 +216,7 @@ func TestOpenConfigQualifiedLeafDelete(t *testing.T) {
 func TestScopedSnapshotKeysAreCloned(t *testing.T) {
 	c := &Client{cache: newCache(), opt: options{clock: clock.NewMock()}}
 	selector := "native:/entry[name=A]/entry[name=B]/counter"
-	path, err := config.CompilePath(selector, nil)
+	path, err := CompilePath(selector, nil)
 	require.NoError(t, err)
 	c.applyUpdate(c.cache, nil, &gnmipb.Update{Path: path, Val: &gnmipb.TypedValue{Value: &gnmipb.TypedValue_IntVal{IntVal: 1}}}, time.Unix(100, 0))
 	snapshot := c.Snapshot()

@@ -569,7 +569,7 @@ func TestLoadProfileBareMetadataSelectorBindings(t *testing.T) {
 					}
 					require.NotNil(t, subscription)
 					assert.Equal(t, map[string]string{tc.segment: "name"}, subscription.Tags)
-					_, err = CompilePath(subscription.Path, subscription.Tags)
+					_, err = ParsePath(subscription.Path, subscription.Tags)
 					require.NoError(t, err)
 				})
 			}
