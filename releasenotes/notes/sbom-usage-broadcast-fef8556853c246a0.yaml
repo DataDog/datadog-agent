@@ -1,0 +1,10 @@
+---
+fixes:
+  - |
+    With runtime usage enrichment (``sbom.enrichment.usage.enabled``),
+    system-probe now sends each usage report to every open stream, and the
+    current report of every SBOM to a stream that opens. The core agent gets
+    them all while a command that collects workloads, such as
+    ``agent check`` or ``agent flare``, runs, and gets the usage of every
+    SBOM as soon as it reconnects or restarts, where it waited for the next
+    report of each, up to an hour for a package in steady use.

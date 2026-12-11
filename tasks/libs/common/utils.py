@@ -28,7 +28,7 @@ from invoke.context import Context
 from invoke.exceptions import Exit
 
 from tasks.libs.common.color import Color, color_message
-from tasks.libs.common.constants import ALLOWED_REPO_ALL_BRANCHES, REPO_PATH
+from tasks.libs.common.constants import ALLOWED_REPO_ALL_BRANCHES, GITHUB_REPO_NAME, REPO_PATH
 from tasks.libs.common.get_payload_version import get_payload_version
 from tasks.libs.common.git import get_commit_sha, get_default_branch, set_git_config
 from tasks.libs.releasing.version import get_version
@@ -619,7 +619,7 @@ def set_gitconfig_in_ci(ctx):
         set_git_config(ctx, 'user.email', 'github-actions[bot]@users.noreply.github.com')
 
 
-DEFAULT_GITLAB_PROJECT_URL = "https://gitlab.ddbuild.io/DataDog/datadog-agent"
+DEFAULT_GITLAB_PROJECT_URL = f"https://gitlab.ddbuild.io/{GITHUB_REPO_NAME}"
 
 
 def gitlab_project_url() -> str:

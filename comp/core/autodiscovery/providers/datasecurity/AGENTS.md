@@ -14,9 +14,9 @@ check configs. The check lives in `pkg/collector/sharedlibrary/rustchecks/checks
     the new one, even when the payload is unchanged.
   - `buildCheckInstance` handles each sub task by its `entity.platform`. For a supported platform, it
     resolves the connection from the local DBM integration config whose host matches the entity's
-    `database_host_name`. Sub tasks with an unsupported platform or no matching host fail. Postgres
-    is the only supported platform today (`resolvePostgresConnection`). Another database is added
-    here, with its own platform and resolver.
+    `database_host_name` (`resolveConnection`). Sub tasks with an unsupported platform or no matching
+    host fail. Each supported platform is an entry of `platforms`: its integration name and its
+    connection builder. Postgres is the only one today.
   - With `enforceSSL` (`data_security.enforce_ssl`), the resolver requires an encrypted connection.
   - Apply state: `ApplyStateAcknowledged` when every sub task builds; otherwise `ApplyStateError`,
     and the error must name each failed sub task by its `sub_task_id` (`failedSubTasks.Error`).

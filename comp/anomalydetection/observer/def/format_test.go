@@ -37,6 +37,8 @@ func TestFormatAnomaly(t *testing.T) {
 			"BOCPD changepoint detected: cpu.user:avg", "cpu.user:avg short-run posterior mass 0.70 exceeded threshold 0.50 (cp=0.20, short-run<=3 mass=0.70)"},
 		{"holt", Anomaly{Source: series, DetectorName: "holt_residual", DebugInfo: &AnomalyDebugInfo{CurrentValue: 25, Forecast: 12, Residual: 13, DeviationSigma: 4.2, HoltLevel: 11, HoltTrend: 1, ValueMADs: 5}},
 			"Holt residual: cpu.user:avg", "cpu.user:avg deviated from forecast (observed=25.0000, forecast=12.0000, residual=13.0000, |z|=4.20, level=11.0000, trend=1.0000, 5.0 valueMADs)"},
+		{"linear holt", Anomaly{Source: series, DetectorName: "linear_pipeline:holt_residual", DebugInfo: &AnomalyDebugInfo{CurrentValue: 25, Forecast: 12, Residual: 13, DeviationSigma: 4.2, HoltLevel: 11, HoltTrend: 1, ValueMADs: 5}},
+			"Holt residual: cpu.user:avg", "cpu.user:avg deviated from forecast (observed=25.0000, forecast=12.0000, residual=13.0000, |z|=4.20, level=11.0000, trend=1.0000, 5.0 valueMADs)"},
 		{"tukey down", Anomaly{Source: series, DetectorName: "tukey_biweight", DebugInfo: &AnomalyDebugInfo{BaselineMedian: 10, BaselineMAD: 0.5, TukeyBiweightZScore: -5, TukeyBiweightSampleCount: 80}},
 			"Tukey biweight: cpu.user:avg", "below biweight baseline (z=-5.00, mu=10.0000, sigma=0.5000, n=80)"},
 		{"tukey up no aggregate", Anomaly{Source: SeriesDescriptor{Name: "requests"}, DetectorName: "tukey_biweight", DebugInfo: &AnomalyDebugInfo{BaselineMedian: 10, BaselineMAD: 0.5, TukeyBiweightZScore: 5, TukeyBiweightSampleCount: 80}},

@@ -865,10 +865,9 @@ func TestProcessUpdatedService(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
 		metricsExcluded bool
-		batches         int
 	}{
-		{name: "same exclusion", batches: 1},
-		{name: "metrics exclusion changed", metricsExcluded: true, batches: 2},
+		{name: "same exclusion"},
+		{name: "metrics exclusion changed", metricsExcluded: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var published []integration.ConfigChanges
@@ -884,20 +883,11 @@ func TestProcessUpdatedService(t *testing.T) {
 
 			cm.processUpdatedService(old, svc)
 
-			require.Len(t, published, tc.batches)
-			var unscheduled, scheduled []integration.Config
-			for _, changes := range published {
-				unscheduled = append(unscheduled, changes.Unschedule...)
-				scheduled = append(scheduled, changes.Schedule...)
-			}
-			require.Len(t, unscheduled, 1)
-			require.Len(t, scheduled, 1)
-			assert.False(t, unscheduled[0].MetricsExcluded)
-			assert.Equal(t, tc.metricsExcluded, scheduled[0].MetricsExcluded)
-			if tc.batches == 2 {
-				assert.Len(t, published[0].Unschedule, 1)
-				assert.Len(t, published[1].Schedule, 1)
-			}
+			require.Len(t, published, 1)
+			require.Len(t, published[0].Unschedule, 1)
+			require.Len(t, published[0].Schedule, 1)
+			assert.False(t, published[0].Unschedule[0].MetricsExcluded)
+			assert.Equal(t, tc.metricsExcluded, published[0].Schedule[0].MetricsExcluded)
 		})
 	}
 }

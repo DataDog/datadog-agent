@@ -5,6 +5,18 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 load("@rules_python//python:py_binary.bzl", "py_binary")
 
 bool_flag(
+    name = "e2e_coverage",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "e2e_coverage_enabled",
+    flag_values = {":e2e_coverage": "true"},
+    visibility = ["//visibility:public"],
+)
+
+bool_flag(
     name = "keep_test_symbols",
     build_setting_default = False,
     visibility = ["//visibility:public"],

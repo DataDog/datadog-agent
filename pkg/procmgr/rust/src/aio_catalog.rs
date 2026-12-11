@@ -12,7 +12,14 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const PATH_ENV: &str = "/opt/datadog-agent/bin/agent:/opt/datadog-agent/embedded/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+// The only shipped processes that pin PATH: the split-mode Private Action Runner pair. The action
+// executor runs user-supplied scripts, so their PATH leaves out /opt/datadog-agent/bin/agent, and
+// par-control (the control plane) matches it. Every other process, including the datadog-agent-par
+// monolith, inherits the container PATH, as under s6.
+const NARROW_PATH_PROCESSES: &[&str] =
+    &["datadog-agent-action-executor", "datadog-agent-par-control"];
+const NARROW_PATH_ENV: &str =
+    "/opt/datadog-agent/embedded/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
 const AGENT_BIN: &str = "/opt/datadog-agent/bin/agent/agent";
 const TRACE_LOADER: &str = "/opt/datadog-agent/embedded/bin/trace-loader";
@@ -132,7 +139,6 @@ fn load_shipped_catalog() -> HashMap<String, ProcessConfig> {
 fn assert_shared_stdio(config: &ProcessConfig) {
     assert_eq!(config.stdout, "inherit");
     assert_eq!(config.stderr, "inherit");
-    assert_eq!(config.env.get("PATH").map(String::as_str), Some(PATH_ENV));
     assert!(config.after.is_empty(), "after: {:?}", config.after);
     assert!(config.before.is_empty(), "before: {:?}", config.before);
     assert_eq!(config.stop_timeout, None);
@@ -567,6 +573,23 @@ fn aio_directory_keeps_par_beside_the_new_catalog() {
 
     let catalog = load_configs(aio_dir.path()).expect("aio directory parses");
     assert!(catalog.invalid.is_empty());
+    for process in &catalog.processes {
+        let path = process.config.env.get("PATH").map(String::as_str);
+        if NARROW_PATH_PROCESSES.contains(&process.name.as_str()) {
+            assert_eq!(
+                path,
+                Some(NARROW_PATH_ENV),
+                "{} keeps its narrow PATH",
+                process.name
+            );
+        } else {
+            assert_eq!(
+                path, None,
+                "{} must not pin PATH: it inherits the container PATH",
+                process.name
+            );
+        }
+    }
     let mut names: Vec<_> = catalog
         .processes
         .iter()

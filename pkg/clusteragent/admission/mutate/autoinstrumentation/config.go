@@ -78,8 +78,8 @@ type staticConfig struct {
 	// whether or not given pod containers should be mutated by
 	// this webhook.
 	//
-	// At the moment it is based on [[excludedContainerNames]].
-	// See [[excludedContainerNamesContainerFilter]].
+	// Uses admission_controller.auto_instrumentation.excluded_containers via
+	// [[excludedContainerNamesContainerFilter]].
 	//
 	// This should be used in conjunction with containerMutators
 	// via [[filteredContainerMutator]] and [[mutatePodContainers]]
@@ -117,13 +117,16 @@ type runtimeConfig struct {
 	isOpenShift bool
 }
 
-var excludedContainerNames = map[string]bool{
-	"istio-proxy": true, // https://datadoghq.atlassian.net/browse/INPLAT-454
-}
-
-func excludedContainerNamesContainerFilter(c *corev1.Container) bool {
-	_, exclude := excludedContainerNames[c.Name]
-	return !exclude
+func excludedContainerNamesContainerFilter(names []string) containerFilter {
+	excludedContainerNames := map[string]bool{
+		"istio-proxy": true, // https://datadoghq.atlassian.net/browse/INPLAT-454
+	}
+	for _, name := range names {
+		excludedContainerNames[name] = true
+	}
+	return func(c *corev1.Container) bool {
+		return !excludedContainerNames[c.Name]
+	}
 }
 
 // NewConfig creates a new Config from the datadog config. It returns an error if the configuration is invalid.
@@ -169,8 +172,9 @@ func NewConfig(datadogConfig config.Component) (*Config, error) {
 			defaultResourceRequirements:   defaultResourceRequirements,
 			securityClientLibraryMutator:  securityClientLibraryConfigMutators(datadogConfig),
 			profilingClientLibraryMutator: profilingClientLibraryConfigMutators(datadogConfig),
-			containerFilter:               excludedContainerNamesContainerFilter,
-			podMetaAsTags:                 getPodMetaAsTags(datadogConfig),
+			containerFilter: excludedContainerNamesContainerFilter(
+				datadogConfig.GetStringSlice("admission_controller.auto_instrumentation.excluded_containers")),
+			podMetaAsTags: getPodMetaAsTags(datadogConfig),
 		},
 	}, nil
 }
