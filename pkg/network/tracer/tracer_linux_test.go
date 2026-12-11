@@ -12,7 +12,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/binary"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -5367,16 +5369,79 @@ func (s *TracerSuite) TestTCPSynRst() {
 	assert.Equal(t, uint16(1), conn.Monotonic.TCPClosed)
 }
 
-func getExampleCertPaths() (string, string, error) {
-	curDir, err := usmtestutil.CurDir()
-	if err != nil {
-		return "", "", err
-	}
-
-	return filepath.Join(curDir, "testdata/example.com.crt"), filepath.Join(curDir, "testdata/example.com.key"), nil
+// tlsCertTestCase is a server certificate chain and the CertInfo the tracer should report for it
+type tlsCertTestCase struct {
+	serverAddr string
+	certFile   string
+	keyFile    string
+	expected   network.CertInfo
+	tags       []string
 }
 
-func testTLSCertParsing(t *testing.T, client *http.Client, matcher func(c *network.ConnectionStats) bool) {
+func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
+	return map[string]tlsCertTestCase{
+		// self-signed RSA-2048 leaf, no CA sent
+		"rsa": {
+			serverAddr: "127.0.0.1:8002",
+			certFile:   "example.com.crt",
+			keyFile:    "example.com.key",
+			expected: network.CertInfo{
+				SerialNumber: "4dcfeb0a16bcfddba47a1fae9d28b4bd0b9212e7",
+				Domain:       "example.com",
+				Validity: network.CertValidity{
+					NotBefore: time.Date(2025, time.October, 2, 18, 5, 2, 0, time.UTC),
+					NotAfter:  time.Date(2026, time.November, 6, 18, 5, 2, 0, time.UTC),
+				},
+				Algorithms: network.CertAlgorithms{KeyAlgorithm: "rsa", KeySize: 2048, SignatureAlgorithm: "sha256-rsa"},
+			},
+			tags: []string{
+				"tls_cert_key_algorithm:rsa",
+				"tls_cert_key_size:2048",
+				"tls_cert_signature_algorithm:sha256-rsa",
+			},
+		},
+		// ECDSA P-256 leaf issued by an ECDSA P-384 CA, sent as a chain
+		"ecdsa chain": {
+			serverAddr: "127.0.0.1:8003",
+			certFile:   "ecdsa-chain.crt",
+			keyFile:    "ecdsa-chain.key",
+			expected: network.CertInfo{
+				SerialNumber: "5eed",
+				Domain:       "ecdsa.example.com",
+				Validity:     leafValidity(t, "ecdsa-chain.crt"),
+				Algorithms:   network.CertAlgorithms{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha384"},
+				CAAlgorithms: network.CertAlgorithms{KeyAlgorithm: "ecdsa", Curve: "p384", SignatureAlgorithm: "ecdsa-sha384"},
+			},
+			tags: []string{
+				"tls_cert_key_algorithm:ecdsa",
+				"tls_cert_curve:p256",
+				"tls_cert_signature_algorithm:ecdsa-sha384",
+				"tls_ca_key_algorithm:ecdsa",
+				"tls_ca_curve:p384",
+				"tls_ca_signature_algorithm:ecdsa-sha384",
+			},
+		},
+	}
+}
+
+func certTestdataPath(t *testing.T, name string) string {
+	curDir, err := usmtestutil.CurDir()
+	require.NoError(t, err)
+	return filepath.Join(curDir, "testdata", name)
+}
+
+// leafValidity reads the validity of the first certificate in a PEM file
+func leafValidity(t *testing.T, certFile string) network.CertValidity {
+	pemData, err := os.ReadFile(certTestdataPath(t, certFile))
+	require.NoError(t, err)
+	block, _ := pem.Decode(pemData)
+	require.NotNil(t, block)
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	require.NoError(t, err)
+	return network.CertValidity{NotBefore: leaf.NotBefore.UTC(), NotAfter: leaf.NotAfter.UTC()}
+}
+
+func testTLSCertParsing(t *testing.T, tc tlsCertTestCase, client *http.Client, matcher func(c *network.ConnectionStats) bool) {
 	cfg := testConfig()
 	cfg.EnableCertCollection = true
 	if isPrebuilt(cfg) {
@@ -5393,14 +5458,10 @@ func testTLSCertParsing(t *testing.T, client *http.Client, matcher func(c *netwo
 
 	tr := setupTracer(t, cfg)
 
-	serverAddr := "127.0.0.1:8002"
-
-	certPath, keyPath, err := getExampleCertPaths()
-	require.NoError(t, err)
-	cmd := usmtestutil.HTTPPythonServer(t, serverAddr, usmtestutil.Options{
+	cmd := usmtestutil.HTTPPythonServer(t, tc.serverAddr, usmtestutil.Options{
 		EnableTLS: true,
-		CertPath:  certPath,
-		KeyPath:   keyPath,
+		CertPath:  certTestdataPath(t, tc.certFile),
+		KeyPath:   certTestdataPath(t, tc.keyFile),
 	})
 
 	// The cert is captured only if both the libssl uprobes (SSL_do_handshake etc.) and the
@@ -5409,7 +5470,7 @@ func testTLSCertParsing(t *testing.T, client *http.Client, matcher func(c *netwo
 	usmutils.WaitForLibrariesToBeTraced(t, ssluprobes.CNMModuleName, ssluprobes.CNMTLSAttacherName, cmd.Process.Pid,
 		[]string{"libssl.so", "libcrypto.so"}, usmutils.ManualTracingFallbackEnabled)
 
-	code, _, err := tracertestutil.HTTPGet(client, "https://"+serverAddr+"/status/200/foobar")
+	code, _, err := tracertestutil.HTTPGet(client, "https://"+tc.serverAddr+"/status/200/foobar")
 	require.NoError(t, err)
 	require.Equal(t, 200, code)
 
@@ -5418,7 +5479,7 @@ func testTLSCertParsing(t *testing.T, client *http.Client, matcher func(c *netwo
 		conns, cleanup := getConnections(collect, tr)
 		defer cleanup()
 		c := network.FirstConnection(conns, func(c network.ConnectionStats) bool {
-			server := netip.MustParseAddrPort(serverAddr)
+			server := netip.MustParseAddrPort(tc.serverAddr)
 			addrMatches := server.Addr() == c.Source.Addr && server.Port() == c.SPort
 			return addrMatches && c.HasCertInfo() && matcher(&c)
 		})
@@ -5426,40 +5487,48 @@ func testTLSCertParsing(t *testing.T, client *http.Client, matcher func(c *netwo
 		cert = c.CertInfo.Value()
 	}, time.Second*5, time.Millisecond*200)
 
-	assert.Equal(t, "4dcfeb0a16bcfddba47a1fae9d28b4bd0b9212e7", cert.SerialNumber)
-	assert.Equal(t, "example.com", cert.Domain)
-	assert.Equal(t, time.Date(2025, time.October, 2, 18, 5, 2, 0, time.UTC), cert.Validity.NotBefore)
-	assert.Equal(t, time.Date(2026, time.November, 6, 18, 5, 2, 0, time.UTC), cert.Validity.NotAfter)
+	assert.Equal(t, tc.expected, cert)
 
+	tags := cert.GetDynamicTags()
+	for _, tag := range tc.tags {
+		assert.Contains(t, tags, tag)
+	}
+	for tag := range tags {
+		if strings.HasPrefix(tag, "tls_ca_") {
+			assert.Contains(t, tc.tags, tag, "unexpected CA tag")
+		}
+	}
 }
 
 func (s *TracerSuite) TestTLSCertParsing() {
-
 	t := s.T()
 
-	t.Run("closed connection", func(t *testing.T) {
-		transport := &http.Transport{
-			TLSClientConfig:   &tls.Config{InsecureSkipVerify: true},
-			DisableKeepAlives: true,
-		}
-		client := &http.Client{Transport: transport}
+	for name, tc := range tlsCertTestCases(t) {
+		t.Run(name, func(t *testing.T) {
+			t.Run("closed connection", func(t *testing.T) {
+				transport := &http.Transport{
+					TLSClientConfig:   &tls.Config{InsecureSkipVerify: true},
+					DisableKeepAlives: true,
+				}
+				client := &http.Client{Transport: transport}
 
-		testTLSCertParsing(t, client, func(c *network.ConnectionStats) bool {
-			return c.IsClosed
+				testTLSCertParsing(t, tc, client, func(c *network.ConnectionStats) bool {
+					return c.IsClosed
+				})
+			})
+
+			t.Run("long-lived connection", func(t *testing.T) {
+				transport := &http.Transport{
+					TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+				}
+				client := &http.Client{Transport: transport}
+
+				testTLSCertParsing(t, tc, client, func(c *network.ConnectionStats) bool {
+					return !c.IsClosed
+				})
+			})
 		})
-	})
-
-	t.Run("long-lived connection", func(t *testing.T) {
-		transport := &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-		}
-		client := &http.Client{Transport: transport}
-
-		testTLSCertParsing(t, client, func(c *network.ConnectionStats) bool {
-			return !c.IsClosed
-		})
-	})
-
+	}
 }
 
 func (s *TracerSuite) TestTCPRetransmitSyncOnClose() {

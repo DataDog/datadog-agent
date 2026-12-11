@@ -1,8 +1,8 @@
 load("@@//compliance/rules:purl.bzl", "purl_for_generic")
 load("@@//compliance/rules:ship_source_offer.bzl", "ship_source_offer")
+load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_library")
-load("@rules_license//rules:license.bzl", "license")
 load("@rules_pkg//pkg:install.bzl", "pkg_install")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup", "pkg_files")
 load("@systemd_constants//:constants.bzl", "URL", "VERSION")
@@ -27,8 +27,8 @@ package_metadata(
 
 license(
     name = "license",
-    license_kinds = ["@rules_license//licenses/spdx:LGPL-2.1-or-later"],
-    license_text = "LICENSE.LGPL2.1",
+    kind = "@package_metadata//licenses/spdx:LGPL-2.1-or-later",
+    text = "LICENSE.LGPL2.1",
     visibility = ["//visibility:public"],
 )
 

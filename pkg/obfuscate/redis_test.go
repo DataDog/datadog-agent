@@ -310,6 +310,18 @@ func TestRedisObfuscator(t *testing.T) {
 			"SADD key ?",
 		},
 		{
+			"PFADD key element [element ...]",
+			"PFADD key ?",
+		},
+		{
+			"PFADD visitors alice@example.com 203.0.113.7",
+			"PFADD visitors ?",
+		},
+		{
+			"PFADD visitors",
+			"PFADD visitors",
+		},
+		{
 			"GEODIST key member1 member2 [unit]",
 			"GEODIST key ?",
 		},
@@ -760,6 +772,142 @@ func TestRedisObfuscator(t *testing.T) {
 		{
 			"GEOSEARCH key FROMMEMBER FROMMEMBER BYRADIUS 10 km",
 			"GEOSEARCH key FROMMEMBER ? BYRADIUS 10 km",
+		},
+		{
+			"SET session:42 new-token ifeq old-token GET EX 60",
+			"SET session:42 ? ifeq ? GET EX 60",
+		},
+		{
+			"SET key value IFDEQ ifdeq-digest",
+			"SET key ? IFDEQ ?",
+		},
+		{
+			"SET key IFEQ IFEQ ifeq",
+			"SET key ? IFEQ ?",
+		},
+		{
+			"SET key value IFEQ",
+			"SET key ? IFEQ",
+		},
+		{
+			"DELEX ifeq IFNE value",
+			"DELEX ifeq IFNE ?",
+		},
+		{
+			"MSETEX 2 user:1 alice@example.com user:2 bob@example.com nx ex 60",
+			"MSETEX 2 user:1 ? user:2 ? nx ex 60",
+		},
+		{
+			"MSETEX 1 k1 v1 k2 v2",
+			"MSETEX 1 k1 ? ?",
+		},
+		{
+			"MSETEX 3 k1 v1 k2 v2",
+			"MSETEX 3 ?",
+		},
+		{
+			"MSETEX 0 key value",
+			"MSETEX 0 ?",
+		},
+		{
+			"MSETEX k1 v1 k2 v2",
+			"MSETEX k1 ?",
+		},
+		{
+			"saddex online:users mnx ex 300 members 2 alice@example.com bob",
+			"saddex online:users mnx ex 300 members 2 ?",
+		},
+		{
+			"SEXPIRE key 60 NX MEMBERS 2 member1 member2",
+			"SEXPIRE key 60 NX MEMBERS 2 ?",
+		},
+		{
+			"SADDEX key m1 m2",
+			"SADDEX key ?",
+		},
+		{
+			"zmovemember members queue:done xx members 1 job-alice",
+			"zmovemember members queue:done xx members 1 ?",
+		},
+		{
+			"ARSET key 0 value1 value2",
+			"ARSET key 0 ?",
+		},
+		{
+			"ARRING events 100 user-alice-login",
+			"ARRING events 100 ?",
+		},
+		{
+			"ARMSET key 0 value1 5 value2",
+			"ARMSET key 0 ? 5 ?",
+		},
+		{
+			"ARINSERT key value1 value2",
+			"ARINSERT key ?",
+		},
+		{
+			"arop key 0 -1 match secret",
+			"arop key 0 -1 match ?",
+		},
+		{
+			"ARGREP logs - + MATCH alice GLOB *@example.com RE ^bob OR LIMIT 10 WITHVALUES NOCASE",
+			"ARGREP logs - + MATCH ? GLOB ? RE ? OR LIMIT 10 WITHVALUES NOCASE",
+		},
+		{
+			"argrep key 0 10 exact limit and match and",
+			"argrep key 0 10 exact ? and match ?",
+		},
+		{
+			"ARGREP k 0 -1 EXACT foo UNKNOWN bar",
+			"ARGREP k 0 -1 EXACT ? ?",
+		},
+		{
+			"ARGREP key 0 10 EXACT",
+			"ARGREP key 0 10 EXACT",
+		},
+		{
+			"himport set user:1 profile alice alice@example.com",
+			"himport set user:1 profile ?",
+		},
+		{
+			"HIMPORT PREPARE fieldset-name field1 field2",
+			"HIMPORT PREPARE fieldset-name field1 field2",
+		},
+		{
+			"RESTORE-ASKING key 0 serialized-value REPLACE",
+			"RESTORE-ASKING key 0 ? REPLACE",
+		},
+		{
+			"FUNCTION RESTORE serialized-value REPLACE",
+			"FUNCTION RESTORE ? REPLACE",
+		},
+		{
+			"MODULE LOAD /path/to/module.so arg1 arg2",
+			"MODULE LOAD /path/to/module.so ?",
+		},
+		{
+			"module loadex /path/to/module.so config password secret config name2 value2 args arg1 arg2",
+			"module loadex /path/to/module.so config password ? config name2 ? args ?",
+		},
+		{
+			"MODULE LOADEX /path/to/module.so UNKNOWN secret",
+			"MODULE LOADEX /path/to/module.so ?",
+		},
+		{
+			"MODULE LOADEX /path/to/module.so CONFIG name",
+			"MODULE LOADEX /path/to/module.so CONFIG name",
+		},
+		{
+			"echo \"hello alice@example.com\"",
+			"echo ?",
+		},
+		{
+			"PING message",
+			"PING ?",
+		},
+		{
+			"PING",
+			"PING",
 		},
 		{
 			`

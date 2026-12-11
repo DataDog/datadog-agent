@@ -57,4 +57,7 @@ const (
 
 	// SSLCertInfoMap associates cert IDs with certificate data
 	SSLCertInfoMap BPFMapName = "ssl_cert_info"
+
+	// SSLCertScratchMap is per-CPU scratch space for parsing certificates
+	SSLCertScratchMap BPFMapName = "ssl_cert_scratch"
 )
