@@ -128,6 +128,19 @@ func TestDarwinPrefixAssemblerWindow(t *testing.T) {
 		require.Equal(t, "hello world", string(assembler.bytes()))
 	})
 
+	t.Run("Unanchored-Far-Segments-Ignored", func(t *testing.T) {
+		var assembler darwinPrefixAssembler
+		require.True(t, assembler.add(1_000_000, []byte("hello")))
+		// More than a window before the start
+		require.False(t, assembler.add(1_000_000-darwinPrefixLimit, []byte("stale")))
+		// Half the sequence space after the start, which int32 arithmetic sees as before it
+		require.False(t, assembler.add(1_000_000+1<<31+5, []byte("wrapped")))
+		require.Equal(t, "hello", string(assembler.bytes()))
+		// Within a window before the start, it moves the start down.
+		require.True(t, assembler.add(1_000_000-5, []byte("say, ")))
+		require.Equal(t, "say, hello", string(assembler.bytes()))
+	})
+
 	t.Run("Covered-Bytes-Not-Accepted", func(t *testing.T) {
 		var assembler darwinPrefixAssembler
 		require.True(t, assembler.add(100, []byte("hello world")))
@@ -145,6 +158,8 @@ func TestDarwinPrefixAssemblerWindow(t *testing.T) {
 		}
 		require.Len(t, assembler.ranges, darwinSegmentLimit)
 		require.True(t, assembler.truncated)
+		// A range past the limit is dropped and not reported as added.
+		require.False(t, assembler.add(uint32(4*darwinSegmentLimit+1), []byte{1}))
 		// The lowest ranges are kept, and filling the gaps joins them.
 		require.True(t, assembler.add(0, make([]byte, 2*darwinSegmentLimit)))
 		require.Len(t, assembler.bytes(), 2*darwinSegmentLimit)
@@ -359,6 +374,48 @@ func TestDarwinPacketAnalyzerServerFlightLargerThanPrefix(t *testing.T) {
 	analyzer.mu.Unlock()
 }
 
+// TestDarwinPacketAnalyzerSYNWithData sends a ClientHello in a SYN, as TCP Fast Open does. Its data starts after the
+// SYN's sequence number, so the retransmission of the same bytes in the next segment adds nothing.
+func TestDarwinPacketAnalyzerSYNWithData(t *testing.T) {
+	hello := testDarwinClientHello()
+	analyzer := newDarwinPacketAnalyzer(10)
+	analysis := analyzer.process(8, true, false, &layers.TCP{Seq: 99, SYN: true, BaseLayer: layers.BaseLayer{Payload: hello}})
+	require.Equal(t, protocols.TLS, analysis.protocolStack.Encryption)
+	require.Equal(t, tlstags.OfferedTLSVersion12|tlstags.OfferedTLSVersion13, analysis.tlsTags.OfferedVersions)
+
+	analyzer.mu.Lock()
+	classified := analyzer.flows[8].classifyCount
+	analyzer.mu.Unlock()
+	analyzer.process(8, true, false, &layers.TCP{Seq: 100, ACK: true, BaseLayer: layers.BaseLayer{Payload: hello}})
+	analyzer.mu.Lock()
+	require.Equal(t, classified, analyzer.flows[8].classifyCount)
+	analyzer.mu.Unlock()
+}
+
+// TestDarwinPacketAnalyzerRangeLimitStopsClassify checks that segments dropped at the range limit don't classify the
+// flow again.
+func TestDarwinPacketAnalyzerRangeLimitStopsClassify(t *testing.T) {
+	analyzer := newDarwinPacketAnalyzer(10)
+	analyzer.process(9, true, false, &layers.TCP{Seq: 99, SYN: true})
+	send := func(offset int) {
+		analyzer.process(9, true, false, &layers.TCP{Seq: 100 + uint32(offset), ACK: true, BaseLayer: layers.BaseLayer{Payload: []byte{1}}})
+	}
+	classifyCount := func() int {
+		analyzer.mu.Lock()
+		defer analyzer.mu.Unlock()
+		return analyzer.flows[9].classifyCount
+	}
+	// Disjoint one-byte segments, none at the start of the stream
+	for index := 0; index < darwinSegmentLimit; index++ {
+		send(2*index + 1)
+	}
+	require.Equal(t, darwinSegmentLimit, classifyCount())
+	for index := darwinSegmentLimit; index < 4*darwinSegmentLimit; index++ {
+		send(2*index + 1)
+	}
+	require.Equal(t, darwinSegmentLimit, classifyCount())
+}
+
 // TestDarwinPacketAnalyzerServerFlightFirstSegmentLast sends the segments of a server flight larger than the
 // reassembly limit with the first one, which holds the ServerHello, last: it is still parsed, whether or not the
 // SYN-ACK was seen.
@@ -485,6 +542,32 @@ func TestClassifyDarwinTLSClientHelloManyExtensions(t *testing.T) {
 	extensions = append(extensions, testDarwinClientSupportedVersionsExtension(tls.VersionTLS13))
 	_, tags := classifyDarwinPrefix(testDarwinClientHelloWithExtensions(extensions...))
 	require.Equal(t, tlstags.OfferedTLSVersion13, tags.OfferedVersions)
+}
+
+// TestClassifyDarwinTLSClientHelloWithoutSupportedVersions checks the common TLS 1.2 ClientHello, with extensions but no
+// supported_versions: its legacy version is the offer once every extension header is read, and nothing before.
+func TestClassifyDarwinTLSClientHelloWithoutSupportedVersions(t *testing.T) {
+	hello := testDarwinClientHelloWithExtensions(
+		testDarwinExtension(0x0000, make([]byte, 20)), // server_name
+		testDarwinExtension(0x000b, []byte{1, 0}),     // ec_point_formats
+		testDarwinExtension(0x000d, make([]byte, 10)), // signature_algorithms
+	)
+	stack, tags := classifyDarwinPrefix(hello)
+	require.Equal(t, protocols.TLS, stack.Encryption)
+	require.Equal(t, tlstags.Tags{OfferedVersions: tlstags.OfferedTLSVersion12}, tags)
+
+	// Cut inside the last extension's data: every extension header is read, so supported_versions is known to be
+	// absent.
+	for _, cut := range []int{1, 10} {
+		_, tags = classifyDarwinPrefix(hello[:len(hello)-cut])
+		require.Equal(t, tlstags.Tags{OfferedVersions: tlstags.OfferedTLSVersion12}, tags, "cut %d", cut)
+	}
+	// Cut inside or before an extension header: supported_versions may be in what is missing.
+	for _, cut := range []int{11, 14, 20} {
+		stack, tags = classifyDarwinPrefix(hello[:len(hello)-cut])
+		require.Equal(t, protocols.TLS, stack.Encryption)
+		require.True(t, tags.IsEmpty(), "cut %d: %+v", cut, tags)
+	}
 }
 
 // TestClassifyDarwinTLSClientHelloUnreadExtensions checks that the legacy version is not published as an offer when

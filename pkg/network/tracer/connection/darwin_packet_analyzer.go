@@ -225,10 +225,12 @@ func (a *darwinPrefixAssembler) add(seq uint32, payload []byte) bool {
 	}
 	offset := int(int32(seq - a.start))
 	if offset < 0 {
-		if !a.anchored {
+		// Without a SYN, only a segment within a window of the start moves it down: one further back, or one whose
+		// sequence number wrapped past half the space from the start, is not the start of the stream.
+		if !a.anchored && -offset < darwinPrefixLimit {
 			a.rebase(seq)
 			offset = 0
-		} else if -offset >= len(payload) {
+		} else if !a.anchored || -offset >= len(payload) {
 			return false
 		} else {
 			payload, offset = payload[-offset:], 0
@@ -250,8 +252,7 @@ func (a *darwinPrefixAssembler) add(seq uint32, payload []byte) bool {
 		a.buffer = append(a.buffer, make([]byte, end-len(a.buffer))...)
 	}
 	copy(a.buffer[offset:end], payload)
-	a.insert(darwinPrefixRange{lo: offset, hi: end})
-	return true
+	return a.insert(darwinPrefixRange{lo: offset, hi: end})
 }
 
 func (a *darwinPrefixAssembler) covers(lo, hi int) bool {
@@ -264,23 +265,26 @@ func (a *darwinPrefixAssembler) covers(lo, hi int) bool {
 }
 
 // insert adds a range, merging the ranges it overlaps or touches. Past darwinSegmentLimit ranges, it drops the last.
-func (a *darwinPrefixAssembler) insert(added darwinPrefixRange) {
+// It reports whether the added range was kept.
+func (a *darwinPrefixAssembler) insert(added darwinPrefixRange) bool {
 	ranges := make([]darwinPrefixRange, 0, len(a.ranges)+1)
+	index := -1 // where the added range, merged with those it touches, is in ranges
 	for _, r := range a.ranges {
 		switch {
 		case r.hi < added.lo:
 			ranges = append(ranges, r)
 		case added.hi < r.lo:
-			if added.hi >= 0 {
+			if index < 0 {
+				index = len(ranges)
 				ranges = append(ranges, added)
-				added.hi = -1
 			}
 			ranges = append(ranges, r)
 		default:
 			added.lo, added.hi = min(added.lo, r.lo), max(added.hi, r.hi)
 		}
 	}
-	if added.hi >= 0 {
+	if index < 0 {
+		index = len(ranges)
 		ranges = append(ranges, added)
 	}
 	if len(ranges) > darwinSegmentLimit {
@@ -288,6 +292,7 @@ func (a *darwinPrefixAssembler) insert(added darwinPrefixRange) {
 		a.truncated = true
 	}
 	a.ranges = ranges
+	return index < darwinSegmentLimit
 }
 
 // bytes returns the contiguous bytes assembled from the start of the window.
