@@ -49,6 +49,7 @@ var (
 	globalKubeUtilMutex         sync.Mutex
 	errFailedKubeletClientHTTPS = errors.New("failed to use HTTPS for kubelet client")
 	errKubeletDisabled          = errors.New("kubelet access is disabled: otel-agent in DDOT standalone mode with otelcollector.standalone.use_kubelet_collector not set to true")
+	httpsRetryInitialDelay      = 10 * time.Second
 
 	// kubeletDisabledRetrier is the retrier GetKubeUtilWithRetrier returns
 	// when ddot.KubeletDisabled: it failed permanently, without contacting the
@@ -268,7 +269,7 @@ func GetKubeUtilWithRetrier() (KubeUtilInterface, *retry.Retrier) {
 			Name:              "kubeutil with HTTPS",
 			AttemptMethod:     globalKubeUtil.initKubeletClientHTTPS, // call init(), returns an error until it uses HTTPS
 			Strategy:          retry.Backoff,
-			InitialRetryDelay: 10 * time.Second,
+			InitialRetryDelay: httpsRetryInitialDelay,
 			MaxRetryDelay:     30 * time.Hour,
 		})
 	}
