@@ -20,6 +20,16 @@ func TestGetTags(t *testing.T) {
 	})
 }
 
+func TestGetTagsWithoutDevice(t *testing.T) {
+	packet := CreateTestPacket(NetSNMPExampleHeartbeatNotification)
+	packet.Tags = []string{"application:my-app"}
+	assert.Equal(t, []string{
+		"snmp_version:2",
+		"device_namespace:totoro",
+		"application:my-app",
+	}, packet.GetTagsWithoutDevice())
+}
+
 func TestGetTagsSNMPV1(t *testing.T) {
 	packet := CreateTestV1GenericPacket()
 	assert.Equal(t, packet.GetTags(), []string{
