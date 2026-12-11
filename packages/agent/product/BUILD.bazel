@@ -304,9 +304,11 @@ pkg_filegroup(
 pkg_install(
     name = "install_system_probe",
     srcs = [":system_probe_files"] + select({
+        "@platforms//os:linux": [":system_probe_install_dir_files"],
         "@platforms//os:macos": [":system_probe_binary"],
         "//conditions:default": [],
     }),
+    destdir_flag = "//:install_dir",
     visibility = ["//visibility:public"],
 )
 
@@ -358,17 +360,6 @@ pkg_files(
     prefix = "embedded/share/system-probe/ebpf/runtime",
 )
 
-# Temporary during omnibus migration.
-pkg_install(
-    name = "install_system_probe_ebpf",
-    srcs = [
-        ":system_probe_co_re_objects",
-        ":system_probe_ebpf_objects",
-        ":system_probe_runtime_sources",
-    ],
-    target_compatible_with = ["@platforms//os:linux"],
-)
-
 dd_strip_symbols(
     name = "clang_bpf_stripped",
     src = select({
@@ -391,12 +382,6 @@ pkg_files(
     prefix = "embedded/bin",
 )
 
-# Temporary during omnibus migration.
-pkg_install(
-    name = "install_system_probe_llvm_bpf",
-    srcs = [":system_probe_llvm_bpf"],
-)
-
 pkg_files(
     name = "system_probe_dist_config",
     srcs = ["//pkg/config:system_probe_config"],
@@ -404,27 +389,17 @@ pkg_files(
     prefix = "bin/agent/dist",
 )
 
-# Not wired into Omnibus. FIPS omits the binary.
 pkg_filegroup(
     name = "system_probe_install_dir_files",
     srcs = [
+        ":system_probe_binary",
         ":system_probe_co_re_objects",
         ":system_probe_dist_config",
         ":system_probe_ebpf_objects",
         ":system_probe_llvm_bpf",
         ":system_probe_runtime_sources",
     ] + select({
-        "//bazel/platforms:fips": [],
-        "//conditions:default": [":system_probe_binary"],
-    }) + select({
         "//bazel/rules/ebpf:package_minimized_btfs_linux": [":system_probe_minimized_btfs"],
         "//conditions:default": [],
     }),
-)
-
-pkg_install(
-    name = "install_system_probe_install_dir",
-    srcs = [":system_probe_install_dir_files"],
-    destdir_flag = "//:install_dir",
-    target_compatible_with = ["@platforms//os:linux"],
 )
