@@ -379,12 +379,12 @@ type udpRecvMsgVariants struct {
 
 // selectUDPRecvMsg picks the udp_recvmsg or udpv6_recvmsg programs matching the kernel's signature, given the
 // function's parameter count from the kernel BTF: 5.19 dropped the noblock argument, some later kernels drop
-// addr_len, and distributions backport such changes. As with tcp_recvmsg, the fexit program must declare exactly the
-// kernel's parameters, since it reads the return value from the slot after the last one. When the BTF has no entry
-// for the function (udpv6_recvmsg is in the ipv6 module when IPv6 isn't built in, and module BTF is searched too),
-// the kernel version decides, as it did before. Any other lookup failure returns ErrorUnsupported rather than
-// deciding by version: it isn't evidence the function is missing, and the version-based choice may pick a variant
-// the kernel's signature rejects.
+// addr_len, and distributions backport such changes. The fexit program declares exactly the kernel's parameters, so
+// that reading the return value (the slot after the last one) stays correct if the exit handler ever needs it. When
+// the BTF has no entry for the function (udpv6_recvmsg is in the ipv6 module when IPv6 isn't built in, and module
+// BTF is searched too), the kernel version decides, as it did before. Any other lookup failure returns
+// ErrorUnsupported rather than deciding by version: it isn't evidence the function is missing, and the version-based
+// choice may pick a variant the kernel's signature rejects.
 func selectUDPRecvMsg(funcName, moduleName string, kv kernel.Version, current, noAddrLen, pre5190 udpRecvMsgVariants) (string, string, error) {
 	n, err := kernelFuncArgCount(funcName, moduleName)
 	if err != nil {
