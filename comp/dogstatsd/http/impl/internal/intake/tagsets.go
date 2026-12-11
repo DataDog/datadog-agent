@@ -136,9 +136,10 @@ func (d *tagsetDict) compare(a, b int) int {
 	return compareUnions(d.client(a), d.origin(a), d.client(b), d.origin(b))
 }
 
-// orderOf returns the order of items 0 to n-1 under compare: the rank of each
-// item among the distinct items, so that equal items have equal order.
-func orderOf(n int, compare func(a, b int) int) []uint32 {
+// orderOf returns an array α of n numbers, such that for all i, j < n:
+// - α[i] < α[j] iff compare(i, j) < 0
+// - α[i] == α[j] iff compare(i, j) == 0
+func orderOf(n int, compare func(i, j int) int) []uint32 {
 	items := make([]int, n)
 	for i := range items {
 		items[i] = i
