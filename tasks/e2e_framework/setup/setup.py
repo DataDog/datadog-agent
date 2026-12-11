@@ -146,7 +146,7 @@ def setup(
         install_gcloud_auth_plugin(ctx)
 
     run_pulumi("login", "--local", project_dir=False)
-    info("✓ Pulumi CLI and plugins installed; local backend configured")
+    info("✓ Pulumi local backend configured")
 
     try:
         cfg = config.get_local_config(config_path)
@@ -447,9 +447,6 @@ def debug_env(ctx, config_path: str | None = None):
     Debug E2E and test-infra-definitions required tools and configuration
     """
     from tasks.e2e_framework.setup.aws import DEFAULT_AWS_REGION
-
-    out = run_pulumi("version", project_dir=False, capture_output=True)
-    info(f"Pulumi version: {out.strip()}")
 
     # Check pulumi credentials
     if run_pulumi("whoami", project_dir=False, ignore_errors=True).returncode != 0:

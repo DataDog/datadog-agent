@@ -8,13 +8,15 @@
 package admission
 
 import (
+	"context"
+
 	"github.com/DataDog/datadog-agent/pkg/errors"
 	"k8s.io/client-go/discovery"
 )
 
 // UseAdmissionV1 discovers which admissionregistration version should be used between v1beta1 and v1.
-func UseAdmissionV1(client discovery.DiscoveryInterface) (bool, error) {
-	groups, err := client.ServerGroups()
+func UseAdmissionV1(ctx context.Context, client discovery.ServerGroupsInterfaceWithContext) (bool, error) {
+	groups, err := client.ServerGroupsWithContext(ctx)
 	if err != nil {
 		return false, err
 	}

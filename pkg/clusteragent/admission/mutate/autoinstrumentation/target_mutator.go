@@ -178,8 +178,13 @@ func (m *TargetMutator) MutatePod(pod *corev1.Pod, ns string, _ dynamic.Interfac
 	// The instrumentation volume is added by every injection mode (init_container, image_volume and
 	// CSI), so checking for it guards all modes. The CSI mode in particular has no init container,
 	// so the per-init-container checks below would miss it.
+	//
+	// A webhook that ran after us may have mounted its own /etc/ld.so.preload. Drop ours so the
+	// pod is not rejected for a duplicate mount path. The patch is still applied when we return
+	// false.
 	if containsVolume(pod, libraryinjection.InstrumentationVolumeName) {
 		log.Debugf("Instrumentation volume %q already exists in pod %q", libraryinjection.InstrumentationVolumeName, mutatecommon.PodString(pod))
+		libraryinjection.DropConflictingLdSoPreloadMounts(pod)
 		return false, nil
 	}
 	// Check for the init_container mode's per-language init containers.

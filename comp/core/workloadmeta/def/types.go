@@ -2062,7 +2062,7 @@ type SBOM struct {
 	GenerationMethod   string // method used to generate the SBOM, converted to the `scan_method` tag: tarball or overlayfs for an image, as reported by the collector of its container runtime (docker, containerd or cri-o), and filesystem for a container scanned through procfs.
 	Status             SBOMStatus
 	Error              string // needs to be stored as a string otherwise the merge() will favor the nil value
-	OSFallback         bool   // the SBOM lists the OS packages alone because its scan with application analyzers ran out of time, until a retry replaces it
+	OSFallback         bool   // the SBOM lists the OS packages alone because its scan with application analyzers failed or ran out of time, until a later scan replaces it
 }
 
 // CompressedSBOM represents a compressed version of the Software Bill Of Materials (SBOM) of a container
@@ -2150,7 +2150,7 @@ func (i ContainerImageMetadata) String(verbose bool) string {
 			case Success:
 				_, _ = fmt.Fprintf(&sb, "Generated in: %.2f seconds\n", i.SBOM.GenerationDuration.Seconds())
 				if i.SBOM.OSFallback {
-					_, _ = fmt.Fprintln(&sb, "OS packages alone: the scan with application analyzers ran out of time")
+					_, _ = fmt.Fprintln(&sb, "OS packages alone: the scan with application analyzers failed or ran out of time")
 				}
 			case Failed:
 				_, _ = fmt.Fprintf(&sb, "Error: %s\n", i.SBOM.Error)

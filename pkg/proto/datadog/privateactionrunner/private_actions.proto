@@ -89,6 +89,7 @@ message ConnectionTokenV2 {
   oneof source {
     PlainText plain_text = 2;
     RunnerCredential runner_credential = 5;
+    Sealed sealed = 6;
   }
 
   message PlainText {
@@ -98,6 +99,17 @@ message ConnectionTokenV2 {
   message RunnerCredential {
     // Identifier in the runner credential catalog.
     string key = 1;
+  }
+
+  // A secret Datadog holds, sealed to a key the runner registered.
+  message Sealed {
+    bytes encrypted_value = 1;        // HPKE single-shot ciphertext
+    string key_id = 2; // ID of the key it is sealed to
+    KeyType key_type = 3;
+    enum KeyType {
+      KEY_TYPE_UNSPECIFIED = 0;
+      RUNNER_ENCRYPTION_KEY = 1;      // runnerkey suite: hpke-mlkem768p256-hkdf-sha256-aes256gcm, info runnerkey.HPKEInfo
+    }
   }
 }
 

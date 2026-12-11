@@ -142,7 +142,7 @@ def diff(
     Exactly one of --target-ref, --target-pipeline, or --pull-request-id must be provided.
     """
 
-    repo = get_gitlab_repo("DataDog/datadog-agent")
+    repo = get_gitlab_repo()
     base_pipeline_id = get_pipeline_id(ctx, repo, base_ref, base_pipeline, pull_request_id, base=True)
     target_pipeline_id = get_pipeline_id(ctx, repo, target_ref, target_pipeline, pull_request_id, base=False)
     print(f"Comparing package from pipeline {base_pipeline_id} with pipeline {target_pipeline_id}")
@@ -219,7 +219,7 @@ def download(
     repo = None
     if pull_request_id is not None:
         assert pipeline is None, "Only one of --pipeline or --pull-request-id may be provided"
-        repo = get_gitlab_repo("DataDog/datadog-agent")
+        repo = get_gitlab_repo()
         pipeline = get_pipeline_id(ctx, repo, None, None, pull_request_id, base=False)
 
     assert pipeline is not None, "One of --pipeline or --pull-request-id must be provided"
@@ -250,7 +250,7 @@ def download(
                 image_url = get_installer_oci_url(int(pipeline))
             else:
                 if repo is None:
-                    repo = get_gitlab_repo("DataDog/datadog-agent")
+                    repo = get_gitlab_repo()
                 gitlab_pipeline = repo.pipelines.get(int(pipeline))
                 commit_short_sha = gitlab_pipeline.sha[:8]
                 image_url = get_docker_image_url(

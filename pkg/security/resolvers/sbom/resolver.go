@@ -962,37 +962,73 @@ func (r *Resolver) forward(sbom *SBOM) {
 	sbom.Lock()
 	defer sbom.Unlock()
 
-	if sbom.state.Load() == stoppedState {
+	report := sbom.report(true)
+	if report == nil {
 		return
 	}
-
-	if sbom.data == nil || len(sbom.data.packages) == 0 {
-		return
-	}
-
 	seclog.Debugf("Forwarding SBOM with LastAccess for container %s (%d packages)", sbom.ContainerID, len(sbom.data.packages))
+	r.Notifier.NotifyListeners(SBOMComputed, report)
+}
+
+// Replay hands a stream that opens the current report of every SBOM, as
+// forward does, since the reports forwarded before went to the streams open
+// then. For each SBOM, it calls push with the report while it holds the lock of
+// the SBOM, so that a later forward supersedes the report, then flush, which
+// sends it. It leaves the time of the last forward as it is, and returns the
+// first error of flush.
+func (r *Resolver) Replay(push func(*sbompkg.ScanResult), flush func() error) error {
+	r.sbomsLock.RLock()
+	sboms := r.sboms.Values()
+	r.sbomsLock.RUnlock()
+	if r.hostSBOM != nil {
+		sboms = append(sboms, r.hostSBOM)
+	}
+
+	for _, sbom := range sboms {
+		sbom.Lock()
+		report := sbom.report(false)
+		if report != nil {
+			push(report)
+		}
+		sbom.Unlock()
+		if report == nil {
+			continue
+		}
+		if err := flush(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// report returns the current report of s, or nil for a stopped SBOM or one
+// without packages. A forward records its time. The lock of s must be held.
+func (s *SBOM) report(forward bool) *sbompkg.ScanResult {
+	if s.state.Load() == stoppedState || s.data == nil || len(s.data.packages) == 0 {
+		return nil
+	}
 
 	// Snapshot the package metadata: the forwarded report outlives the
 	// lock and the backing slice keeps being mutated (LastAccess) at runtime.
 	// Take the Data lock because *Data is shared across SBOMs via the data
 	// cache, so the SBOM lock alone does not protect the packages slice.
-	sbom.data.mu.Lock()
-	packages := make([]sbomtypes.Package, len(sbom.data.packages))
-	copy(packages, sbom.data.packages)
-	observedSince := sbom.data.observedSince
-	sbom.data.forwardedAt = time.Now()
-	sbom.data.mu.Unlock()
+	s.data.mu.Lock()
+	packages := make([]sbomtypes.Package, len(s.data.packages))
+	copy(packages, s.data.packages)
+	observedSince := s.data.observedSince
+	if forward {
+		s.data.forwardedAt = time.Now()
+	}
+	s.data.mu.Unlock()
 
-	// Create SBOM report and notify listeners
-	packagesReport := NewPackagesReport(packages, sbom.ContainerID)
+	packagesReport := NewPackagesReport(packages, s.ContainerID)
 	packagesReport.observedSince = observedSince
-	scanResult := &sbompkg.ScanResult{
+	return &sbompkg.ScanResult{
 		Report:           packagesReport,
 		CreatedAt:        time.Now(),
 		GenerationMethod: "security-agent",
-		RequestID:        string(sbom.ContainerID),
+		RequestID:        string(s.ContainerID),
 	}
-	r.Notifier.NotifyListeners(SBOMComputed, scanResult)
 }
 
 // generateSBOM calls the collector to generate the SBOM of a sbom

@@ -29,6 +29,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
+	ipcmock "github.com/DataDog/datadog-agent/comp/core/ipc/mock"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	"github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/internal/remote"
@@ -661,7 +662,7 @@ func TestPendingReportsMerge(t *testing.T) {
 }
 
 // osFallbackImage marks the SBOM of img as listing the OS packages alone,
-// left by a scan that ran out of time.
+// left by a scan that failed or ran out of time.
 func osFallbackImage(img *workloadmeta.ContainerImageMetadata) *workloadmeta.ContainerImageMetadata {
 	img.SBOM.OSFallback = true
 	return img
@@ -922,6 +923,42 @@ func TestIsEnabled(t *testing.T) {
 				assert.Equal(t, usage && runtime.GOOS == "linux", handler.IsEnabled())
 			})
 		}
+	}
+}
+
+// TestCredentials checks that the collector uses TLS only on a TCP command socket,
+// which system-probe serves with TLS and the IPC auth token.
+func TestCredentials(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix sockets are not supported on Windows")
+	}
+
+	tests := []struct {
+		name        string
+		socket      string
+		cmdSocket   string
+		expectedTLS bool
+	}{
+		{name: "unix socket", socket: "/opt/datadog-agent/run/runtime-security.sock"},
+		{name: "vsock socket", socket: "vsock:5678"},
+		{name: "tcp socket", socket: "localhost:3335", expectedTLS: true},
+		{name: "tcp cmd socket", socket: "/opt/datadog-agent/run/runtime-security.sock", cmdSocket: "localhost:3336", expectedTLS: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			systemProbeConfig := configmock.NewSystemProbe(t)
+			systemProbeConfig.Set("runtime_security_config.socket", tt.socket, model.SourceFile)
+			systemProbeConfig.Set("runtime_security_config.cmd_socket", tt.cmdSocket, model.SourceFile)
+
+			handler := &streamHandler{systemProbeConfig: systemProbeConfig, ipc: ipcmock.New(t)}
+			protocol := handler.Credentials().Info().SecurityProtocol
+			if tt.expectedTLS {
+				assert.Equal(t, "tls", protocol)
+			} else {
+				assert.Equal(t, "insecure", protocol)
+			}
+		})
 	}
 }
 

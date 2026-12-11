@@ -91,10 +91,10 @@ func checkExportSpace(dir string, size int64) error {
 // image ID and, in most cases, the config file from ImageInspect, and exports
 // the image the first time Trivy reads a layer or the raw config. Each Trivy
 // scan starts with an empty cache and reads every layer. The image is exported
-// once, so the OS rescan after an application scan runs out of time reads the
-// layers from the same export, or gets the error of a failed one: the export
-// went to the temporary file, which a second export would append to or find
-// closed.
+// once, so the OS rescan after an application scan fails or runs out of time
+// reads the layers from the same export, or gets the error of a failed one:
+// the export went to the temporary file, which a second export would append to
+// or find closed.
 type image struct {
 	v1.Image
 	name    string

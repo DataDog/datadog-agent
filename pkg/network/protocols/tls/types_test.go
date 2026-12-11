@@ -24,7 +24,9 @@ func TestParseOfferedVersions(t *testing.T) {
 		{OfferedTLSVersion13, []string{"tls.client_version:tls_1.3"}},
 		{OfferedTLSVersion10 | OfferedTLSVersion12, []string{"tls.client_version:tls_1.0", "tls.client_version:tls_1.2"}},
 		{OfferedTLSVersion11 | OfferedTLSVersion13, []string{"tls.client_version:tls_1.1", "tls.client_version:tls_1.3"}},
-		{0xFF, []string{"tls.client_version:tls_1.0", "tls.client_version:tls_1.1", "tls.client_version:tls_1.2", "tls.client_version:tls_1.3"}}, // All bits set
+		{OfferedSSLVersion30, []string{"tls.client_version:ssl_3.0"}},
+		{OfferedSSLVersion30 | OfferedTLSVersion10, []string{"tls.client_version:ssl_3.0", "tls.client_version:tls_1.0"}},
+		{0xFF, []string{"tls.client_version:ssl_3.0", "tls.client_version:tls_1.0", "tls.client_version:tls_1.1", "tls.client_version:tls_1.2", "tls.client_version:tls_1.3"}}, // All bits set
 		{0x40, []string{}}, // Undefined bit set
 		{0x80, []string{}}, // Undefined bit set
 	}
@@ -100,6 +102,19 @@ func TestGetTLSDynamicTags(t *testing.T) {
 			},
 		},
 		{
+			name: "SSL30",
+			tlsTags: &Tags{
+				ChosenVersion:   VersionSSL30,
+				CipherSuite:     0x000A,
+				OfferedVersions: OfferedSSLVersion30,
+			},
+			expected: map[string]struct{}{
+				"tls.version:ssl_3.0":        {},
+				"tls.cipher_suite_id:0x000A": {},
+				"tls.client_version:ssl_3.0": {},
+			},
+		},
+		{
 			name: "All_Bits_Set_In_Offered_Versions",
 			tlsTags: &Tags{
 				ChosenVersion:   tls.VersionTLS12,
@@ -109,6 +124,7 @@ func TestGetTLSDynamicTags(t *testing.T) {
 			expected: map[string]struct{}{
 				"tls.version:tls_1.2":        {},
 				"tls.cipher_suite_id:0xC02F": {},
+				"tls.client_version:ssl_3.0": {},
 				"tls.client_version:tls_1.0": {},
 				"tls.client_version:tls_1.1": {},
 				"tls.client_version:tls_1.2": {},
@@ -139,6 +155,27 @@ func TestGetTLSDynamicTags(t *testing.T) {
 				"tls.key_exchange_group:0x001D": {},
 			},
 		},
+		{
+			// A server rejecting a TLS 1.2-only client with protocol_version (70)
+			name: "Rejected_With_Alert",
+			tlsTags: &Tags{
+				OfferedVersions:  OfferedTLSVersion12,
+				AlertDescription: 70,
+			},
+			expected: map[string]struct{}{
+				"tls.client_version:tls_1.2": {},
+				"tls.alert:0x46":             {},
+			},
+		},
+		{
+			name: "Alert_Padded_To_Two_Digits",
+			tlsTags: &Tags{
+				AlertDescription: 10,
+			},
+			expected: map[string]struct{}{
+				"tls.alert:0x0A": {},
+			},
+		},
 	}
 
 	for _, test := range tests {
@@ -156,7 +193,7 @@ func TestTagsKeyExchangeGroup(t *testing.T) {
 	if onlyGroup.IsEmpty() {
 		t.Errorf("IsEmpty() = true for %v", &onlyGroup)
 	}
-	if got, want := onlyGroup.String(), "ChosenVersion: 0, CipherSuite: 0, OfferedVersions: 0, KeyExchangeGroup: 23"; got != want {
+	if got, want := onlyGroup.String(), "ChosenVersion: 0, CipherSuite: 0, OfferedVersions: 0, KeyExchangeGroup: 23, AlertDescription: 0"; got != want {
 		t.Errorf("String() = %q; want %q", got, want)
 	}
 
@@ -171,5 +208,24 @@ func TestTagsKeyExchangeGroup(t *testing.T) {
 	merged.MergeWith(Tags{KeyExchangeGroup: uint16(tls.X25519)})
 	if merged.KeyExchangeGroup != uint16(tls.X25519MLKEM768) {
 		t.Errorf("MergeWith replaced KeyExchangeGroup with 0x%04X", merged.KeyExchangeGroup)
+	}
+}
+
+func TestTagsAlertDescription(t *testing.T) {
+	onlyAlert := Tags{AlertDescription: 40}
+	if onlyAlert.IsEmpty() {
+		t.Errorf("IsEmpty() = true for %v", &onlyAlert)
+	}
+
+	merged := Tags{OfferedVersions: OfferedTLSVersion12}
+	merged.MergeWith(Tags{AlertDescription: 40})
+	if merged.AlertDescription != 40 {
+		t.Errorf("MergeWith set AlertDescription to %d; want 40", merged.AlertDescription)
+	}
+
+	// An alert already set is kept.
+	merged.MergeWith(Tags{AlertDescription: 71})
+	if merged.AlertDescription != 40 {
+		t.Errorf("MergeWith replaced AlertDescription with %d", merged.AlertDescription)
 	}
 }

@@ -7,6 +7,7 @@
 package devicecheck
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -317,7 +318,7 @@ func (d *DeviceCheck) Run(collectionTime time.Time) error {
 	// Get a system appropriate ping check
 	if d.devicePinger != nil {
 		log.Tracef("%s: pinging host", d.config.IPAddress)
-		pingResult, err := d.devicePinger.Ping(d.config.IPAddress)
+		pingResult, err := d.devicePinger.Ping(context.Background(), d.config.IPAddress)
 		if err != nil {
 			// if the ping fails, send no metrics/metadata, log and add diagnosis
 			log.Errorf("%s: failed to ping device: %s", d.config.IPAddress, err.Error())

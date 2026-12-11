@@ -119,6 +119,7 @@ def dd_agent_go_test(
             # Strip despite --strip=never: thousands of CI jobs download these binaries, and DWARF and the symbol table
             # make up about a third of their size, while stack traces only need .gopclntab.
             kwargs["gc_linkopts"] = kwargs.get("gc_linkopts", []) + ["-s", "-w"]
+            kwargs["data"] = (kwargs.get("data") or []) + ["@pulumi//:home"]
     visibility = [
         "//bazel/kmt:__subpackages__",
         "//test/new-e2e/tests:__subpackages__",
