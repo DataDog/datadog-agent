@@ -696,6 +696,34 @@ func TestReportDerivedMetricsSysUpTime(t *testing.T) {
 			want: []float64{(58 * 24 * time.Hour).Seconds() * 100},
 		},
 		{
+			// IOS-XE 17.18 reports boot-time in seconds instead of nanoseconds.
+			name: "boot-time in seconds",
+			snapshot: []client.CachedValue{
+				{Key: client.CacheKey{Path: bootTimePath}, Entry: client.CacheEntry{Value: uint64(1792589066), Timestamp: time.Unix(1796996934, 0)}},
+			},
+			want: []float64{(1796996934 - 1792589066) * 100},
+		},
+		{
+			name: "json_ietf string encoded boot-time in seconds",
+			snapshot: []client.CachedValue{
+				{Key: client.CacheKey{Path: bootTimePath}, Entry: client.CacheEntry{Value: "1792589066", Timestamp: time.Unix(1796996934, 0)}},
+			},
+			want: []float64{(1796996934 - 1792589066) * 100},
+		},
+		{
+			name: "boot-time in milliseconds",
+			snapshot: []client.CachedValue{
+				{Key: client.CacheKey{Path: bootTimePath}, Entry: client.CacheEntry{Value: uint64(bootTime.UnixMilli()), Timestamp: sampleTime}},
+			},
+			want: []float64{(58 * 24 * time.Hour).Seconds() * 100},
+		},
+		{
+			name: "boot-time before 2000 is ignored",
+			snapshot: []client.CachedValue{
+				{Key: client.CacheKey{Path: bootTimePath}, Entry: client.CacheEntry{Value: uint64(5), Timestamp: sampleTime}},
+			},
+		},
+		{
 			name: "boot-time in the future is ignored",
 			snapshot: []client.CachedValue{
 				{Key: client.CacheKey{Path: bootTimePath}, Entry: client.CacheEntry{Value: uint64(sampleTime.Add(time.Minute).UnixNano()), Timestamp: sampleTime}},

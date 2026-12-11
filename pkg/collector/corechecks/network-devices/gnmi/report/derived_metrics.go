@@ -94,18 +94,48 @@ func uptimeFromBootTime(index snapshotIndex, path string) (time.Duration, bool) 
 		return 0, false
 	}
 	value, _ := decodeNumericValue(cached.Entry.Value)
-	if value <= 0 {
+	bootTime, ok := epochFromBootTime(value)
+	if !ok {
 		return 0, false
 	}
 	now := cached.Entry.Timestamp
 	if now.IsZero() {
 		now = bandwidthTimeNow()
 	}
-	uptime := now.Sub(time.Unix(0, int64(value)))
+	uptime := now.Sub(bootTime)
 	if uptime <= 0 {
 		return 0, false
 	}
 	return uptime, true
+}
+
+// minPlausibleBootTime rejects boot instants that cannot be real, such as a
+// counter misread as an epoch timestamp.
+var minPlausibleBootTime = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// epochFromBootTime converts an openconfig-system boot-time to an instant.
+// The model specifies nanoseconds since the Unix epoch, but some targets
+// (IOS-XE 17.18) report seconds. Any boot after 2001 is at least 1e18 in
+// nanoseconds and below 1e11 in seconds, so the magnitude selects the unit
+// unambiguously.
+func epochFromBootTime(value float64) (time.Time, bool) {
+	var bootTime time.Time
+	switch {
+	case value <= 0:
+		return time.Time{}, false
+	case value < 1e11:
+		bootTime = time.Unix(0, int64(value*float64(time.Second)))
+	case value < 1e14:
+		bootTime = time.Unix(0, int64(value*float64(time.Millisecond)))
+	case value < 1e17:
+		bootTime = time.Unix(0, int64(value*float64(time.Microsecond)))
+	default:
+		bootTime = time.Unix(0, int64(value))
+	}
+	if bootTime.Before(minPlausibleBootTime) {
+		return time.Time{}, false
+	}
+	return bootTime, true
 }
 
 func firstDeviceNumericValue(index snapshotIndex, path string) (client.CachedValue, bool) {
