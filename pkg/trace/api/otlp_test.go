@@ -921,7 +921,7 @@ func TestReceiveResourceSpansV2ChunkGrouping(t *testing.T) {
 		{LibName: "libname", LibVersion: "1.2", Spans: spans},
 	}).Traces().ResourceSpans().At(0)
 	o := NewOTLPReceiver(nil, NewTestConfig(t), &statsd.NoOpClient{}, &timing.NoopReporter{})
-	p, _ := o.receiveResourceSpansV2(context.Background(), rspans, false, nil)
+	p, _ := o.receiveResourceSpansV2(t.Context(), rspans, false, nil)
 	spansByTrace := map[uint64]int{}
 	for _, c := range p.TracerPayload.Chunks {
 		for _, sp := range c.Spans {
