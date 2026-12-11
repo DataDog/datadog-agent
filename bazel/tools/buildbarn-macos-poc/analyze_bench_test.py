@@ -189,6 +189,38 @@ class AnalyzeBenchTest(unittest.TestCase):
             self.assertEqual(report["summary"][0]["secondary_writes"], 0.0)
             self.assertIn("Output Digest Parity", md_out.read_text(encoding="utf-8"))
 
+    def test_test_runner_timestamp_metadata_excluded_from_parity(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            spawns_a = [
+                {
+                    "target": "//bazel/tests:does_python_work",
+                    "mnemonic": "TestRunner",
+                    "runner": "remote",
+                    "outputs": [
+                        ("bazel-testlogs/bazel/tests/does_python_work/test.log", "aaa111", 10),
+                        ("bazel-testlogs/bazel/tests/does_python_work/test.xml", "bbb111", 10),
+                        ("bazel-bin/bazel/tests/does_python_work.validated", "same_hash", 10),
+                    ],
+                }
+            ]
+            spawns_b = [
+                {
+                    "target": "//bazel/tests:does_python_work",
+                    "mnemonic": "TestRunner",
+                    "runner": "remote",
+                    "outputs": [
+                        ("bazel-testlogs/bazel/tests/does_python_work/test.log", "ccc999", 10),
+                        ("bazel-testlogs/bazel/tests/does_python_work/test.xml", "ddd999", 10),
+                        ("bazel-bin/bazel/tests/does_python_work.validated", "same_hash", 10),
+                    ],
+                }
+            ]
+            _write_run_fixture(root, "light", "native-1dir", 1, spawns_a, 500.0)
+            _write_run_fixture(root, "light", "nfsv4.1-4dir", 1, spawns_b, 480.0)
+            rc = analyze_bench.main([str(root), "--markdown-out", str(root / "r.md")])
+            self.assertEqual(rc, 0)
+
     def test_negative_digest_mismatch_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

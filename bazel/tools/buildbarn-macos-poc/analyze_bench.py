@@ -187,7 +187,16 @@ def parse_compact_exec_log(data: bytes) -> ExecLogSummary:
     intervals: list[tuple[float, int]] = []
     for sp in spawns:
         for out_path, digest in sp.outputs.items():
-            summary.output_digests[out_path] = digest
+            # TestRunner embeds wall-clock timestamps in test.log/test.xml; keep build artifacts strict.
+            is_test_metadata = sp.mnemonic == "TestRunner" and (
+                out_path.endswith("/test.log")
+                or out_path.endswith("/test.xml")
+                or out_path.endswith("/test.cache_status")
+                or out_path.endswith("test.outputs_manifest__MANIFEST")
+                or "/test.attempts/" in out_path
+            )
+            if not is_test_metadata:
+                summary.output_digests[out_path] = digest
         if sp.runner != "remote":
             summary.non_remote_spawns.append(sp)
         if sp.start_s > 0.0 and sp.exec_ms > 0.0:

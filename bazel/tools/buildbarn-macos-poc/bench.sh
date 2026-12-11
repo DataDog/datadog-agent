@@ -103,6 +103,11 @@ start_cpu_rss_sampler() {
           }
         }
       ' >>"$csv_out" 2>/dev/null || true
+      # macOS ps hides PID 0 (kernel_task); sample it via top so NFS client kernel CPU is recorded.
+      top -l 2 -s 0 -stats pid,cpu,command -pid 0 2>/dev/null | awk -v ts="$ts" '
+        $1 == "0" && $3 == "kernel_task" { val = $2 }
+        END { if (val != "") printf "%s,kernel_task,%.2f,0\n", ts, val + 0 }
+      ' >>"$csv_out" 2>/dev/null || true
       sleep 0.5
     done
   ) &
@@ -118,13 +123,20 @@ stop_cpu_rss_sampler() {
 }
 
 run_bazel_isolated() {
-  local target="$1" exec_log="$2" profile="$3"
+  local scenario="$1" target="$2" exec_log="$3" profile="$4"
+  local verb="build"
+  local -a extra_flags=()
+  if [[ "$scenario" == "light" ]]; then
+    verb="test"
+  else
+    extra_flags+=(--@rules_go//go/config:pure)
+  fi
   (
     cd "$REPO_ROOT"
     DD_BAZEL_REMOTE_CACHE=off bazel \
       --output_base="$OUTPUT_BASE" \
       --max_idle_secs=5 \
-      build \
+      "$verb" \
       --announce_rc \
       --disk_cache= \
       --remote_grpc_service_config= \
@@ -140,6 +152,7 @@ run_bazel_isolated() {
       --extra_execution_platforms=//bazel/tools/buildbarn-macos-poc:macos_arm64_rbe \
       --execution_log_compact_file="$exec_log" \
       --profile="$profile" \
+      "${extra_flags[@]}" \
       "$target"
   )
 }
@@ -166,7 +179,7 @@ for scenario in "${SCENARIOS[@]}"; do
     compile|warm) tgt="$COMPILE_TARGET" ;;
     *) >&2 echo "Unknown scenario: $scenario"; exit 2 ;;
   esac
-  run_bazel_isolated "$tgt" "$OUT_DIR/warmup-$scenario.binpb.zst" "$OUT_DIR/warmup-$scenario.profile.gz" >/dev/null
+  run_bazel_isolated "$scenario" "$tgt" "$OUT_DIR/warmup-$scenario.binpb.zst" "$OUT_DIR/warmup-$scenario.profile.gz" >/dev/null
 done
 
 num_modes=${#MODES[@]}
@@ -198,7 +211,7 @@ for ((run = 1; run <= RUNS; run++)); do
         if [[ "$current_mode" != "$mode" ]]; then
           "$STACK_SH" reset-worker --mode "$mode" --slots "$SLOTS" --work-dir "$WORK_DIR" "${STACK_EXTRA_ARGS[@]}"
           clean_isolated_output_base
-          run_bazel_isolated "$tgt" "$OUT_DIR/prewarm-$mode-$scenario-r$run.binpb.zst" "$OUT_DIR/prewarm-$mode-$scenario-r$run.profile.gz" >/dev/null
+          run_bazel_isolated "$scenario" "$tgt" "$OUT_DIR/prewarm-$mode-$scenario-r$run.binpb.zst" "$OUT_DIR/prewarm-$mode-$scenario-r$run.profile.gz" >/dev/null
         fi
       fi
 
@@ -216,7 +229,7 @@ for ((run = 1; run <= RUNS; run++)); do
 
       echo "=== Run $run/$RUNS | mode=$mode | scenario=$scenario | target=$tgt ==="
       t0=$(python3 -c 'import time; print(time.monotonic_ns())')
-      run_bazel_isolated "$tgt" "$exec_log" "$profile" >"$OUT_DIR/$stem.bazel.log" 2>&1
+      run_bazel_isolated "$scenario" "$tgt" "$exec_log" "$profile" >"$OUT_DIR/$stem.bazel.log" 2>&1
       t1=$(python3 -c 'import time; print(time.monotonic_ns())')
 
       stop_cpu_rss_sampler
