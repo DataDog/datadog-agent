@@ -54,7 +54,7 @@ func BenchmarkPlanMemory(b *testing.B) {
 				rs := newRuleSet(quotas, t0, "agent-host", normalizeHostTags([]string{"region:us"}))
 				var held uint64
 				for b.Loop() {
-					// Fresh tailers each round, so every snapshot builds its plan.
+					// Fresh tailers each round, so every snapshot fills its cache.
 					srcs := make([]*snapshotSource, tailers)
 					for i := range srcs {
 						srcs[i] = newSnapshotSource([]string{"env:prod"}, []string{"container_id:" + strconv.Itoa(i)}, "")
@@ -78,8 +78,8 @@ func BenchmarkPlanMemory(b *testing.B) {
 	}
 }
 
-// BenchmarkPlanMemoryPerPodTags reports the heap that plans hold when quotas name a per-tailer tag (pod_name), so
-// tailers past maxDeltas can't share a delta, alongside quotas naming a tag every tailer has.
+// BenchmarkPlanMemoryPerPodTags reports the heap that snapshots hold when quotas name a per-tailer tag (pod_name),
+// alongside quotas naming a tag every tailer has.
 func BenchmarkPlanMemoryPerPodTags(b *testing.B) {
 	for _, tailers := range []int{200, 1000, 2000} {
 		b.Run(fmt.Sprintf("tailers=%d", tailers), func(b *testing.B) {

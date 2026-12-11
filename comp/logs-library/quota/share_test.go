@@ -32,9 +32,9 @@ func scopedFilter(t testing.TB, exclude []string) sources.TagFilter {
 	return tagfilter.NewScoped(f, nil)
 }
 
-// TestSharedPlansMatchReference runs many tailers against one rule set, so they share views and deltas, while its
-// quotas expire one by one, and checks every log against the matching rule written out directly.
-func TestSharedPlansMatchReference(t *testing.T) {
+// TestManyTailersMatchReference runs many tailers against one rule set while its quotas expire one by one, and checks
+// every log against the matching rule written out directly.
+func TestManyTailersMatchReference(t *testing.T) {
 	rng := rand.New(rand.NewPCG(11, 12))
 	excludes := [][]string{nil, {"env:*"}, {"team:*", "app:*"}, {"region:*", "service:*"}, {"host:*", "source:*"}}
 	hostnames := []string{"", "my-host", "other"}
@@ -68,7 +68,6 @@ func TestSharedPlansMatchReference(t *testing.T) {
 		}
 		hostTags := normalizeHostTags(pick(2))
 		rs := newRuleSet(quotas, t0, "my-host", hostTags)
-		compiledAtStart := rs.compiled
 		srcs := make([]*snapshotSource, 2+rng.IntN(10))
 		for i := range srcs {
 			srcs[i] = newServiceSource(pick(2), pick(2), []string{"", "cat"}[rng.IntN(2)], []string{"", "web", "api"}[rng.IntN(3)])
@@ -82,26 +81,23 @@ func TestSharedPlansMatchReference(t *testing.T) {
 			if step%10 == 9 {
 				now = now.Add(time.Minute)
 				rs = rs.expire(now)
-				require.Same(t, compiledAtStart, rs.compiled, "expiry must not rebuild the compiled quotas")
 			}
-			ref := newRuleSet(rs.liveQuotas(), now, "my-host", hostTags)
+			ref := newRuleSet(rs.quotas, now, "my-host", hostTags)
 			src := srcs[rng.IntN(len(srcs))]
 			src.msgService = []string{"", "web", "api"}[rng.IntN(3)]
 			dynamic, msgTags := pick(2), pick(2)
 			hostname := hostnames[rng.IntN(len(hostnames))]
 			msg := src.msg(dynamic, msgTags)
 			want := referenceMatch(ref, msg.Origin, hostname, "my-host", hostTags)
-			ctx := fmt.Sprintf("round %d step %d quotas %v dead %v host %v hostname %q tags %v", round, step, tagLists, rs.dead, hostTags, hostname, msg.Origin.Tags())
+			ctx := fmt.Sprintf("round %d step %d quotas %v host %v hostname %q tags %v", round, step, tagLists, hostTags, hostname, msg.Origin.Tags())
 			require.Same(t, want, rs.match(msg.Origin, hostname), ctx)
 			require.Same(t, want, rs.match(src.fallbackMsg(dynamic, msgTags).Origin, hostname), "fallback "+ctx)
 		}
-		assert.LessOrEqual(t, len(rs.viewSlots), 2*len(excludes))
 	}
 }
 
-// TestTailerChurnKeepsSlotsBounded starts and stops more tailers than there are slots, each with its own filter
-// and tags, and checks that matching stays right once plans hold their own indexes and that slots stay bounded.
-func TestTailerChurnKeepsSlotsBounded(t *testing.T) {
+// TestTailerChurnMatchesFallback starts and stops many tailers, each with its own filter and tags.
+func TestTailerChurnMatchesFallback(t *testing.T) {
 	var tagLists [][]string
 	for i := range 50 {
 		n := strconv.Itoa(i)
@@ -109,7 +105,7 @@ func TestTailerChurnKeepsSlotsBounded(t *testing.T) {
 	}
 	tagLists = append(tagLists, []string{"env:prod"})
 	rs := ruleSetOf(t, tagLists...)
-	for gen := range 3 * maxDeltas {
+	for gen := range 800 {
 		n := strconv.Itoa(gen % 50)
 		src := newSnapshotSource([]string{"env:prod"}, []string{"pod:p" + n, "container_id:" + strconv.Itoa(gen)}, "")
 		// A filter per tailer, as sources with their own tag_filters have.
@@ -122,37 +118,9 @@ func TestTailerChurnKeepsSlotsBounded(t *testing.T) {
 			require.Same(t, want, rs.match(msg.Origin, ""), "gen %d tags %v", gen, msgTags)
 		}
 	}
-	assert.Len(t, rs.viewSlots, maxViews)
-	assert.LessOrEqual(t, len(rs.common.keys), maxDeltas)
-	assert.LessOrEqual(t, len(rs.wide.keys), maxDeltas)
 }
 
-func TestSnapshotsShareViewsAndDeltas(t *testing.T) {
-	rs := ruleSetOf(t, []string{"env:prod", "team:a"}, []string{"team:b AND NOT env:dev"}, []string{"app:x"})
-	global, report := tagfilter.Compile(nil, []string{"region:*"})
-	require.Empty(t, report.Rejected)
-	var plans []*plan
-	for i := range 10 {
-		src := newSnapshotSource([]string{"env:prod"}, []string{"container_id:" + strconv.Itoa(i)}, "")
-		// Each source resolves its own Scoped, as ResolveSourceTagFilter does, around the same global filter.
-		require.True(t, src.source.SetTagFilterIfUnset(tagfilter.NewScoped(global, nil)))
-		msg := src.msg(nil, []string{"team:a"})
-		require.Same(t, rs.quotas[0], rs.match(msg.Origin, ""))
-		snap, _, _, _ := msg.Origin.TagSnapshot()
-		plans = append(plans, snap.Cached().(*plan))
-	}
-	for _, p := range plans {
-		assert.Equal(t, plans[0].view, p.view)
-		assert.Equal(t, plans[0].delta, p.delta)
-		assert.Nil(t, p.ownView)
-		assert.Nil(t, p.delta.own)
-		assert.Equal(t, noDelta, p.wide)
-	}
-	assert.Len(t, rs.viewSlots, 1)
-	assert.Len(t, rs.common.keys, 1, "container_id names no quota, so it must not split the delta")
-}
-
-func TestExpiryKeepsPlansUntilHalfExpire(t *testing.T) {
+func TestExpiryDropsQuotasOneByOne(t *testing.T) {
 	now := t0
 	e := newTestEnforcer(&now)
 	var tagLists []string
@@ -163,21 +131,15 @@ func TestExpiryKeepsPlansUntilHalfExpire(t *testing.T) {
 	src := newSnapshotSource(nil, []string{"team:t1"}, "")
 	msg := src.msg(nil, nil)
 	require.True(t, e.Check(msg))
-	snap, _, _, _ := msg.Origin.TagSnapshot()
-	p := snap.Cached()
-	c := e.active.Load().compiled
 
 	now = t0.Add(time.Minute)
 	e.tick()
-	assert.Same(t, c, e.active.Load().compiled, "one of four expired: keep the compiled quotas")
 	assert.True(t, e.Check(src.msg(nil, nil)))
-	assert.Same(t, p, snap.Cached(), "expiry must not rebuild the plan")
 
 	now = t0.Add(2 * time.Minute)
 	e.tick()
-	assert.NotSame(t, c, e.active.Load().compiled, "half expired: compact")
 	assert.False(t, e.Check(src.msg(nil, nil)))
-	assert.Equal(t, 2, e.active.Load().live)
+	assert.Len(t, e.active.Load().quotas, 2)
 	assert.True(t, e.Active())
 
 	now = t0.Add(4 * time.Minute)
@@ -214,9 +176,8 @@ func slicesClone(b []byte) []byte {
 	return append([]byte(nil), b...)
 }
 
-// TestPlansDontPinRuleSet checks that a snapshot whose tailer went idle doesn't keep a superseded rule set's
-// compiled quotas, views or deltas alive.
-func TestPlansDontPinRuleSet(t *testing.T) {
+// TestSnapshotCacheDoesntPinRuleSet checks that a snapshot whose tailer went idle doesn't keep a superseded rule set alive.
+func TestSnapshotCacheDoesntPinRuleSet(t *testing.T) {
 	tagLists := make([][]string, 200)
 	for i := range tagLists {
 		tagLists[i] = []string{"team:t" + strconv.Itoa(i), "env:prod"}
@@ -227,17 +188,16 @@ func TestPlansDontPinRuleSet(t *testing.T) {
 	require.Same(t, rs.quotas[3], rs.match(msg.Origin, ""))
 	snap, _, _, _ := msg.Origin.TagSnapshot()
 	require.NotNil(t, snap.Cached())
-	gone := weak.Make(rs.compiled)
+	gone := weak.Make(rs)
 	rs = nil
 	for range 3 {
 		runtime.GC()
 	}
-	assert.Nil(t, gone.Value(), "the snapshot's plan must not keep the compiled quotas alive")
+	assert.Nil(t, gone.Value(), "the snapshot's cache must not keep the rule set alive")
 	runtime.KeepAlive(snap)
 }
 
-// podQuotas names pod_name:p0 to p<pods-1>, more values than wideKeyValues, plainly and in expressions, alongside quotas
-// on tags every tailer shares.
+// podQuotas names pod_name:p0 to p<pods-1>, plainly and in expressions, alongside quotas on tags every tailer shares.
 func podQuotas(rng *rand.Rand, pods int) [][]string {
 	var tagLists [][]string
 	for range 4 + rng.IntN(20) {
@@ -256,18 +216,17 @@ func podQuotas(rng *rand.Rand, pods int) [][]string {
 			tagLists = append(tagLists, []string{randomScope(rng, 2)})
 		}
 	}
-	// Every pod is named, so pod_name is wide and the pods outnumber the wide delta slots.
 	for i := range pods {
 		tagLists = append(tagLists, []string{"pod_name:p" + strconv.Itoa(i), "team:none"})
 	}
 	return tagLists
 }
 
-// TestWideTagsMatchReference checks plans whose snapshots hold a wide tag (pod_name) against the matching rule
-// written out directly, with more pods than delta slots so some plans hold their own wide deltas.
-func TestWideTagsMatchReference(t *testing.T) {
+// TestPerPodQuotasMatchReference checks tailers told apart by a pod_name that quotas name against the matching rule
+// written out directly.
+func TestPerPodQuotasMatchReference(t *testing.T) {
 	rng := rand.New(rand.NewPCG(21, 22))
-	const pods = maxDeltas + 40
+	const pods = 300
 	for round := range 40 {
 		tagLists := podQuotas(rng, pods)
 		var quotas []*quota
@@ -279,7 +238,6 @@ func TestWideTagsMatchReference(t *testing.T) {
 			}
 		}
 		rs := newRuleSet(quotas, t0, "my-host", nil)
-		require.True(t, rs.wideKeys["pod_name"])
 		for pod := range pods {
 			var tags []string
 			for _, i := range rng.Perm(len(exprVocab))[:rng.IntN(3)] {
@@ -296,14 +254,11 @@ func TestWideTagsMatchReference(t *testing.T) {
 				require.Same(t, want, rs.match(msg.Origin, ""), "round %d pod %d quotas %v tags %v", round, pod, tagLists, msg.Origin.Tags())
 			}
 		}
-		assert.Len(t, rs.wide.keys, maxDeltas, "some plans must hold their own wide delta")
 	}
 }
 
-// TestWideTagsShareTheCommonDelta checks that tailers told apart only by a wide tag share one common delta, and that
-// a tailer past the wide slots holds a delta of only the quotas naming its own pod.
-func TestWideTagsShareTheCommonDelta(t *testing.T) {
-	const pods = maxDeltas + 50
+func TestPerPodQuotas(t *testing.T) {
+	const pods = 300
 	var tagLists [][]string
 	for i := range pods {
 		tagLists = append(tagLists, []string{"pod_name:p" + strconv.Itoa(i), "team:none"})
@@ -312,28 +267,11 @@ func TestWideTagsShareTheCommonDelta(t *testing.T) {
 		tagLists = append(tagLists, []string{"env:prod", "team:t" + strconv.Itoa(i)})
 	}
 	rs := ruleSetOf(t, tagLists...)
-	var plans []*plan
 	for i := range pods {
 		src := newSnapshotSource([]string{"env:prod"}, []string{"pod_name:p" + strconv.Itoa(i)}, "")
 		msg := src.msg(nil, []string{"team:t7"})
 		require.Same(t, rs.quotas[pods+7], rs.match(msg.Origin, ""))
 		msg = src.msg(nil, []string{"team:none"})
 		require.Same(t, rs.quotas[i], rs.match(msg.Origin, ""))
-		snap, _, _, _ := msg.Origin.TagSnapshot()
-		plans = append(plans, snap.Cached().(*plan))
-	}
-	assert.Len(t, rs.common.keys, 1)
-	assert.Len(t, rs.wide.keys, maxDeltas)
-	for i, p := range plans {
-		assert.Equal(t, plans[0].delta, p.delta)
-		if i < maxDeltas {
-			assert.Nil(t, p.wide.own)
-			continue
-		}
-		require.NotNil(t, p.wide.own)
-		assert.Len(t, p.wide.own.anchors, 1, "pod %d", i)
-		require.Len(t, p.wide.own.anchors["team:none"], 1, "pod %d", i)
-		assert.Equal(t, i, p.wide.own.anchors["team:none"][0].i)
-		assert.Empty(t, p.wide.own.anchors["team:none"][0].rest)
 	}
 }

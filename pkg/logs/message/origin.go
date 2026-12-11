@@ -6,7 +6,6 @@
 package message
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/DataDog/datadog-agent/pkg/logs/sources"
@@ -45,22 +44,10 @@ func (o *Origin) Tags() []string {
 	return o.tagsToStringArray()
 }
 
-// HasTag reports whether Tags would contain tag, or tag is service:<Service()>, without allocating.
-func (o *Origin) HasTag(tag string) bool {
-	if o == nil || o.LogSource == nil {
-		return false
-	}
-	if slices.Contains(o.tags, tag) || slices.Contains(o.LogSource.Config.Tags, tag) {
-		return true
-	}
-	if tag == "" || tag[0] != 's' {
-		return false
-	}
-	if service, ok := strings.CutPrefix(tag, "service:"); ok {
-		return service != "" && service == o.Service()
-	}
-	category, ok := strings.CutPrefix(tag, "sourcecategory:")
-	return ok && category != "" && category == o.LogSource.Config.SourceCategory
+// OwnTags returns the tags set on the origin, without its source's config tags or sourcecategory.
+// The returned slice must not be modified by the caller.
+func (o *Origin) OwnTags() []string {
+	return o.tags
 }
 
 // TransportTags returns tags after filtering for intake encoders. Tags remains unfiltered.

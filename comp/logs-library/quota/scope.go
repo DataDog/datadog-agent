@@ -397,8 +397,6 @@ func parseScope(s string) (*scopeNode, error) {
 type expr struct {
 	root   *scopeNode
 	leaves []string
-	// required has bit i set if the expression cannot hold without leaves[i].
-	required leafMask
 	// table has bit m set if the expression holds when present == m, or is nil past maxTableLeaves leaves.
 	table []uint64
 }
@@ -425,16 +423,6 @@ func newExpr(root *scopeNode) *expr {
 		for m := range 1 << len(x.leaves) {
 			if root.eval(leafMask(m)) {
 				x.table[m/64] |= 1 << (m % 64)
-			}
-		}
-	}
-	switch root.op {
-	case opLeaf:
-		x.required = 1 << root.leaf
-	case opAnd:
-		for _, k := range root.kids {
-			if k.op == opLeaf {
-				x.required |= 1 << k.leaf
 			}
 		}
 	}

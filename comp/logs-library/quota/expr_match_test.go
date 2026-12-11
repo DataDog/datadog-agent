@@ -514,10 +514,6 @@ func TestExpressionAnchors(t *testing.T) {
 		assert.Same(t, rs.quotas[c.want], rs.match(src.msg(nil, c.msgTags).Origin, ""), "%v", c.msgTags)
 		assert.Same(t, rs.quotas[c.want], rs.match(src.fallbackMsg(nil, c.msgTags).Origin, ""), "fallback %v", c.msgTags)
 	}
-	snap, _, _, _ := src.msg(nil, nil).Origin.TagSnapshot()
-	shape := shapeOf(rs, rs.planFor(snap, nil, false))
-	assert.Equal(t, map[string][]int{"team:q0": {0}, "team:q1": {1}}, shape.exprAnchors)
-	assert.Equal(t, []int{2, 3}, shape.loose)
 }
 
 // BenchmarkCheckExprMessageLeaf measures expressions sharing a leaf that the message's own tags name.
@@ -545,44 +541,45 @@ func BenchmarkCheckExprMessageLeaf(b *testing.B) {
 	}
 }
 
-func TestRequiredLeaves(t *testing.T) {
+func TestCoverLeaves(t *testing.T) {
 	for _, c := range []struct {
 		elements []string
 		want     []string
 	}{
 		{[]string{"scase:s07 AND (env:prod OR team:web)"}, []string{"scase:s07"}},
 		{[]string{"scase:s07 AND NOT env:dev"}, []string{"scase:s07"}},
-		{[]string{"env:prod", "team:a OR team:b"}, []string{"env:prod"}},
-		{[]string{"a:1 AND (b:2 AND c:3)"}, []string{"a:1", "b:2", "c:3"}},
-		{[]string{"Team:A"}, []string{"Team:A"}},
-		{[]string{"env:prod OR team:web"}, nil},
+		{[]string{"(a:1 OR b:2) AND (c:3 OR d:4 OR e:5)"}, []string{"a:1", "b:2"}},
+		{[]string{"(a:1 OR NOT b:2) AND c:3"}, []string{"c:3"}},
+		{[]string{"env:prod OR team:web"}, []string{"env:prod", "team:web"}},
 		{[]string{"NOT env:dev"}, nil},
 		{[]string{"NOT (env:dev AND team:a)"}, nil},
 	} {
 		x, err := compileScope(andScope(c.elements...))
 		require.NoError(t, err, c.elements)
+		ids := make([]tagID, len(x.leaves))
+		for i := range ids {
+			ids[i] = tagID(i)
+		}
+		under, _, _ := cover(x.root, ids, func(tagID) int { return 1 })
 		var got []string
-		for i, l := range x.leaves {
-			if x.required&(1<<i) != 0 {
-				got = append(got, l)
-			}
+		for _, id := range under {
+			got = append(got, x.leaves[id])
 		}
 		assert.ElementsMatch(t, c.want, got, c.elements)
 	}
 }
 
-func TestPlanSkipsExpressionWithFilteredRequiredLeaf(t *testing.T) {
+func TestExpressionWithFilteredRequiredLeaf(t *testing.T) {
 	rs := ruleSetOf(t, []string{"team:a AND (env:x OR app:y)"})
-	for exclude, want := range map[string]int{"team:*": 0, "env:*": 1} {
-		src := newSnapshotSource(nil, nil, "")
+	for exclude, want := range map[string]bool{"team:*": false, "env:*": true} {
+		src := newSnapshotSource(nil, []string{"team:a", "env:x", "app:y"}, "")
 		setFilter(t, src.source, nil, []string{exclude})
-		snap, _, _, _ := src.msg(nil, nil).Origin.TagSnapshot()
-		f, _ := src.source.TagFilter()
-		assert.Len(t, shapeOf(rs, rs.planFor(snap, f, false)).exprs, want, exclude)
+		assert.Equal(t, want, rs.match(src.msg(nil, nil).Origin, "") != nil, exclude)
+		assert.Equal(t, want, rs.match(src.fallbackMsg(nil, nil).Origin, "") != nil, "fallback "+exclude)
 	}
 }
 
-func TestPlanFixesExpressionsMessagesCannotChange(t *testing.T) {
+func TestExpressionSourceAndMessageLeaves(t *testing.T) {
 	rs := ruleSetOf(t, []string{"team:x OR stream:stderr"}, []string{"source:nginx OR team:y"}, []string{"team:a OR team:b"})
 	src := newSnapshotSource(nil, []string{"team:b"}, "")
 	msg := func(source string, msgTags ...string) *message.Origin {
@@ -590,11 +587,6 @@ func TestPlanFixesExpressionsMessagesCannotChange(t *testing.T) {
 		o.SetSource(source)
 		return o
 	}
-	snap, _, _, _ := msg("").TagSnapshot()
-	shape := shapeOf(rs, rs.planFor(snap, nil, false))
-	assert.Equal(t, []int{2}, shape.fixed)
-	assert.Equal(t, []int{1}, shape.attr)
-
 	for _, c := range []struct {
 		source  string
 		msgTags []string
@@ -611,25 +603,21 @@ func TestPlanFixesExpressionsMessagesCannotChange(t *testing.T) {
 	}
 }
 
-func TestPlanServiceLeafFixedWhenSnapshotHoldsService(t *testing.T) {
+func TestServiceLeafUsesConfiguredService(t *testing.T) {
 	rs := ruleSetOf(t, []string{"service:web OR team:x"})
 	for _, c := range []struct {
 		configService, msgService string
-		attr                      int
 		match                     bool
 	}{
-		{"", "web", 1, true},
-		{"", "api", 1, false},
-		{"web", "", 0, true},
-		// The shared view keeps service:web as an attribute, but the snapshot's service hides the message's.
-		{"api", "web", 1, false},
+		{"", "web", true},
+		{"", "api", false},
+		{"web", "", true},
+		{"api", "web", false},
 	} {
 		src := newServiceSource(nil, nil, "", c.configService)
 		src.msgService = c.msgService
-		o := src.msg(nil, nil).Origin
-		snap, _, _, _ := o.TagSnapshot()
-		assert.Len(t, shapeOf(rs, rs.planFor(snap, nil, false)).attr, c.attr, "%+v", c)
-		assert.Equal(t, c.match, rs.match(o, "") != nil, "%+v", c)
+		assert.Equal(t, c.match, rs.match(src.msg(nil, nil).Origin, "") != nil, "%+v", c)
+		assert.Equal(t, c.match, rs.match(src.fallbackMsg(nil, nil).Origin, "") != nil, "fallback %+v", c)
 	}
 }
 

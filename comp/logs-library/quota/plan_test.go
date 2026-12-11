@@ -81,74 +81,13 @@ func transportMatch(rs *ruleSet, o *message.Origin) *quota {
 	return nil
 }
 
-// planShape is the quotas a plan's indexes reach: the view's, less the expressions its delta replaces, plus the delta's.
-type planShape struct {
-	exprs, fixed, attr, loose []int
-	exprAnchors               map[string][]int
-}
-
-func shapeOf(rs *ruleSet, p *plan) planShape {
-	var s planShape
-	view, delta, wide := p.indexes(rs.compiled)
-	var skip, skipWide bitset
-	if delta != nil {
-		skip = delta.skip
-	}
-	if wide != nil {
-		skipWide = wide.skip
-	}
-	for _, part := range []struct {
-		ix   *index
-		skip excluded
-	}{{view, excluded{skip: skip, skipWide: skipWide}}, {delta, excluded{skipWide: skipWide}}, {wide, excluded{}}} {
-		if part.ix == nil {
-			continue
-		}
-		ix := part.ix
-		for _, ep := range ix.exprs {
-			if !part.skip.has(ep.i) {
-				s.exprs = append(s.exprs, ep.i)
-			}
-		}
-		for _, i := range ix.fixed {
-			if !part.skip.has(i) {
-				s.fixed = append(s.fixed, i)
-			}
-		}
-		for _, ep := range ix.exprAttr {
-			if !part.skip.has(ep.i) {
-				s.attr = append(s.attr, ep.i)
-			}
-		}
-		for _, k := range ix.loose {
-			if i := ix.exprs[k].i; !part.skip.has(i) {
-				s.loose = append(s.loose, i)
-			}
-		}
-		for anchor, ks := range ix.exprAnchors {
-			for _, k := range ks {
-				if i := ix.exprs[k].i; !part.skip.has(i) {
-					if s.exprAnchors == nil {
-						s.exprAnchors = map[string][]int{}
-					}
-					s.exprAnchors[anchor] = append(s.exprAnchors[anchor], i)
-				}
-			}
-		}
-	}
-	for _, l := range []*[]int{&s.exprs, &s.fixed, &s.attr, &s.loose} {
-		slices.Sort(*l)
-	}
-	return s
-}
-
 func ruleSetOf(t *testing.T, tagLists ...[]string) *ruleSet {
 	quotas, _, err := parseSnapshot(snap(t0.Add(time.Hour), tagLists...))
 	require.NoError(t, err)
 	return newRuleSet(quotas, t0, "", nil)
 }
 
-func TestPlanMatchesLinear(t *testing.T) {
+func TestMatchesTransportTags(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
 	vocab := []string{"env:prod", "env:dev", "ENV:prod", "team:a", "team:b", "stream:stderr", "stream:stdout", "app:x", "sourcecategory:cat", "sourcecategory:other", "region:us", "service:web", "service:api", "Service:WEB", "Host:a", "Team:A", "source:nginx", "Source:NGINX", "source:apache"}
 	filters := []struct{ include, exclude []string }{
@@ -196,7 +135,7 @@ func TestPlanMatchesLinear(t *testing.T) {
 	}
 }
 
-func TestPlanEarlierPartialBeatsLaterFull(t *testing.T) {
+func TestEarlierPartialBeatsLaterFull(t *testing.T) {
 	rs := ruleSetOf(t, []string{"env:prod", "stream:stderr"}, []string{"env:prod"})
 	src := newSnapshotSource(nil, []string{"env:prod"}, "")
 	assert.Same(t, rs.quotas[0], rs.match(src.msg(nil, []string{"stream:stderr"}).Origin, ""))
@@ -280,22 +219,17 @@ func TestFilteredMessageTagSkipsQuota(t *testing.T) {
 	assert.Same(t, rs.quotas[1], rs.match(src.fallbackMsg(nil, []string{"stream:stderr"}).Origin, ""))
 }
 
-func TestPlanCachedPerFilter(t *testing.T) {
+func TestSnapshotCacheFollowsFilter(t *testing.T) {
 	rs := ruleSetOf(t, []string{"team:a"})
 	src := newSnapshotSource(nil, []string{"team:a"}, "")
-	snap, _, _, _ := src.msg(nil, nil).Origin.TagSnapshot()
-	f, _ := tagfilter.Compile(nil, []string{"team:*"})
-	scoped := tagfilter.NewScoped(f, nil)
+	msg := src.msg(nil, nil)
+	require.Same(t, rs.quotas[0], rs.match(msg.Origin, ""))
 
-	unfiltered := rs.planFor(snap, nil, false)
-	filtered := rs.planFor(snap, scoped, false)
-	assert.NotSame(t, unfiltered, filtered)
-	assert.Equal(t, 0, rs.matchPlan(unfiltered, nil, attrs{}))
-	assert.Equal(t, 1, rs.matchPlan(filtered, nil, attrs{}))
-	assert.Same(t, filtered, rs.planFor(snap, scoped, false))
+	setFilter(t, src.source, nil, []string{"team:*"})
+	assert.Nil(t, rs.match(msg.Origin, ""), "a filter resolved after the first log must not reuse the unfiltered tags")
 }
 
-func TestPlanReusedUntilSnapshotOrRuleSetChanges(t *testing.T) {
+func TestSnapshotCacheReusedUntilSnapshotOrRuleSetChanges(t *testing.T) {
 	rs := ruleSetOf(t, []string{"team:a"})
 	src := newSnapshotSource(nil, nil, "")
 	m1 := src.msg([]string{"team:a"}, nil)
@@ -303,7 +237,10 @@ func TestPlanReusedUntilSnapshotOrRuleSetChanges(t *testing.T) {
 	s1, _, _, _ := m1.Origin.TagSnapshot()
 	s2, _, _, _ := m2.Origin.TagSnapshot()
 	require.Same(t, s1, s2)
-	assert.Same(t, rs.planFor(s1, nil, false), rs.planFor(s2, nil, false))
+	rs.match(m1.Origin, "")
+	cached := s1.Cached()
+	rs.match(m2.Origin, "")
+	assert.Same(t, cached, s1.Cached())
 
 	m3 := src.msg([]string{"team:b"}, nil)
 	assert.Nil(t, rs.match(m3.Origin, ""))
@@ -511,6 +448,60 @@ func TestFilteredPayloadTagMatchesOnlyAttribute(t *testing.T) {
 				m := (&snapshotSource{source: src.source, msgService: src.msgService}).msg(nil, []string{key + ":stale", "env:prod"})
 				assert.Equal(t, c.drop, rs.match(m.Origin, "") != nil, "%s, %s service, message tag", c.tag, service)
 			}
+		}
+	}
+}
+
+// BenchmarkCheckSharedAttribute measures plain quotas that all name one source or service value, which every log of
+// that source carries, and differ by a tag no log has.
+func BenchmarkCheckSharedAttribute(b *testing.B) {
+	for _, attr := range []string{"source:nginx", "service:web"} {
+		for _, n := range []int{10, 100, 1000} {
+			configs := make(map[string][]byte, n)
+			for i := range n {
+				configs[strconv.Itoa(i)] = snap(time.Now().Add(time.Hour), []string{attr, "team:t" + strconv.Itoa(i)})
+			}
+			e := NewEnforcer()
+			e.Update(configs)
+			src := newServiceSource(nil, []string{"env:prod", "team:other"}, "", "web")
+			src.source.Config.Source = "nginx"
+			snapshotted, linear := src.msg(nil, nil), src.fallbackMsg(nil, nil)
+			for name, msg := range map[string]*message.Message{"snapshot": snapshotted, "linear": linear} {
+				b.Run(fmt.Sprintf("%s/quotas=%d/%s", attr, n, name), func(b *testing.B) {
+					b.ReportAllocs()
+					for b.Loop() {
+						if e.Check(msg) {
+							b.Fatal("dropped")
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+// BenchmarkCheckPerMessageTags measures a source that attaches its own tag to every log, as use_sourcehost_tag does,
+// against quotas naming one of the snapshot's tags.
+func BenchmarkCheckPerMessageTags(b *testing.B) {
+	src := newSnapshotSource([]string{"env:prod"}, []string{"kube_namespace:ns", "pod_name:p0"}, "")
+	for _, n := range []int{10, 100, 1000} {
+		configs := make(map[string][]byte, n)
+		for i := range n {
+			configs[strconv.Itoa(i)] = snap(time.Now().Add(time.Hour), []string{"env:prod", "team:t" + strconv.Itoa(i)})
+		}
+		e := NewEnforcer()
+		e.Update(configs)
+		msgTags := []string{"source_host:10.0.0.1"}
+		snapshotted, linear := src.msg(nil, msgTags), src.fallbackMsg(nil, msgTags)
+		for name, msg := range map[string]*message.Message{"snapshot": snapshotted, "linear": linear} {
+			b.Run(fmt.Sprintf("quotas=%d/%s", n, name), func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					if e.Check(msg) {
+						b.Fatal("dropped")
+					}
+				}
+			})
 		}
 	}
 }

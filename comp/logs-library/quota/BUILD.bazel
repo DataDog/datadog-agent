@@ -5,7 +5,7 @@ go_library(
     name = "quota",
     srcs = [
         "enforcer.go",
-        "plan.go",
+        "index.go",
         "rule.go",
         "scope.go",
     ],

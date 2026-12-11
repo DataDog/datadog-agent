@@ -100,20 +100,17 @@ func TestHostTagMatching(t *testing.T) {
 	}
 }
 
-func TestNoHostTagsHasNoHostView(t *testing.T) {
-	rs := hostRuleSet(t, "my-host", nil, []string{"env:prod"})
-	assert.Nil(t, rs.local)
-	rs = hostRuleSet(t, "my-host", []string{"", ""}, []string{"env:prod"})
-	assert.Nil(t, rs.local)
+func TestBlankHostTagsMatchNothing(t *testing.T) {
+	rs := hostRuleSet(t, "my-host", []string{"", ""}, []string{"env:prod"})
+	assert.Nil(t, rs.match(nil, ""))
 }
 
-func TestHostViewFull(t *testing.T) {
+func TestHostOnlyQuota(t *testing.T) {
 	rs := hostRuleSet(t, "h", []string{"env:prod"}, []string{"app:x"}, []string{"env:prod"}, []string{})
-	assert.Equal(t, 1, rs.local.full)
-	assert.Equal(t, [][]string{{"app:x"}, {}, {}}, rs.local.residual)
+	assert.Same(t, rs.quotas[1], rs.match(nil, ""))
+	assert.Same(t, rs.quotas[2], rs.match(nil, "other"))
 
 	rs = hostRuleSet(t, "h", []string{"env:prod"}, []string{"env:prod"})
-	assert.Equal(t, 0, rs.local.full)
 	assert.Same(t, rs.quotas[0], rs.match(nil, ""))
 }
 
@@ -187,23 +184,18 @@ func TestHostMatchesReference(t *testing.T) {
 	}
 }
 
-func TestPlansCachedPerLocality(t *testing.T) {
+func TestSnapshotSharedByLocalAndRemoteLogs(t *testing.T) {
 	now := t0
 	e := newTestEnforcer(&now)
 	e.SetHostTags([]string{"env:prod"}, "h")
 	e.Update(map[string][]byte{"c": snap(t0.Add(time.Hour), []string{"env:prod", "app:x"})})
 	src := newSnapshotSource(nil, []string{"app:x"}, "")
 	local, remote := src.msg(nil, nil), withHostname(src.msg(nil, nil), "other")
-	shared, _, _, _ := local.Origin.TagSnapshot()
 
 	assert.True(t, e.Check(local))
 	assert.False(t, e.Check(remote))
-	rs := e.active.Load()
-	lp, rp := rs.planFor(shared, nil, false), rs.planFor(shared, nil, true)
-	assert.NotSame(t, lp, rp)
 	assert.True(t, e.Check(local))
-	assert.Same(t, lp, rs.planFor(shared, nil, false), "a remote log must not evict the local plan")
-	assert.Same(t, rp, rs.planFor(shared, nil, true))
+	assert.False(t, e.Check(remote))
 }
 
 func TestSetHostTagsRebuildsOnlyOnChange(t *testing.T) {
@@ -219,7 +211,7 @@ func TestSetHostTagsRebuildsOnlyOnChange(t *testing.T) {
 	assert.True(t, e.Check(msg))
 
 	e.SetHostTags([]string{"team:a", "team:a"}, "h")
-	assert.Same(t, rs, e.active.Load(), "equivalent tags keep the rule set and its plans")
+	assert.Same(t, rs, e.active.Load(), "equivalent tags keep the rule set")
 
 	e.SetHostTags(nil, "h")
 	assert.NotSame(t, rs, e.active.Load())
@@ -265,7 +257,6 @@ func TestHostTagsSurviveUpdateAndExpiry(t *testing.T) {
 	now = t0.Add(2 * time.Minute)
 	e.tick()
 	require.Len(t, e.active.Load().quotas, 1)
-	assert.Equal(t, 0, e.active.Load().local.full)
 	assert.True(t, e.Check(newMsg()))
 }
 
