@@ -40,15 +40,13 @@ func (d *dispatcher) getClusterCheckConfigs(nodeName string) ([]integration.Conf
 // processNodeStatus keeps the node's status in the store, and returns true
 // if the last configuration change matches the one sent by the node agent.
 func (d *dispatcher) processNodeStatus(nodeName, clientIP string, status types.NodeStatus) bool {
-	var warmingUp bool
-
+	// Hold the store lock until the heartbeat is recorded, so that expireNodes
+	// can't remove the node in between.
 	d.store.Lock()
-	if !d.store.active {
-		warmingUp = true
-	}
+	defer d.store.Unlock()
+	warmingUp := !d.store.active
 	node := d.store.getOrCreateNodeStore(nodeName, clientIP)
 	d.updateGroup(nodeName, node, status.Group)
-	d.store.Unlock()
 
 	node.Lock()
 	defer node.Unlock()
@@ -180,35 +178,16 @@ func (d *dispatcher) expireNodes() {
 
 	for name, node := range d.store.nodes {
 		node.RLock()
-		if node.heartbeat < cutoffTimestamp {
-			if name != "" {
-				// Don't report on the dummy "" host for unscheduled configs
-				log.Infof("Expiring out node %s, last status report %d seconds ago", name, timestampNow()-node.heartbeat)
-			}
-			for digest, config := range node.digestToConfig {
-				delete(d.store.digestToNode, digest)
-				log.Debugf("Adding %s:%s as a dangling Cluster Check config", config.Name, digest)
-				d.store.danglingConfigs[digest] = createDanglingConfig(config)
-				danglingConfigs.Inc(le.JoinLeaderValue)
-
-				// TODO: Use partial label matching when it becomes available:
-				// Replace the loop by a single function call (delete by node name).
-				// Requires https://github.com/prometheus/client_golang/pull/1013
-				for k, v := range d.store.idToDigest {
-					if v == digest {
-						configsInfo.Delete(name, config.Name, string(k), le.JoinLeaderValue)
-					}
-				}
-			}
-			delete(d.store.nodes, name)
-
-			// Remove metrics linked to this node
-			nodeAgents.Dec(le.JoinLeaderValue)
-			dispatchedConfigs.Delete(name, le.JoinLeaderValue)
-			statsCollectionFails.Delete(name, le.JoinLeaderValue)
-			busyness.Delete(name, le.JoinLeaderValue)
-		}
+		heartbeat := node.heartbeat
 		node.RUnlock()
+		if heartbeat >= cutoffTimestamp {
+			continue
+		}
+		if name != "" {
+			// Don't report on the dummy "" host for unscheduled configs
+			log.Infof("Expiring out node %s, last status report %d seconds ago", name, timestampNow()-heartbeat)
+		}
+		d.store.removeNode(name)
 	}
 
 	if initialNodeCount != 0 && len(d.store.nodes) == 0 {

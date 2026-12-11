@@ -15,7 +15,6 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/clusterchecks/types"
 	checkid "github.com/DataDog/datadog-agent/pkg/collector/check/id"
-	le "github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/leaderelection/metrics"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -214,90 +213,14 @@ func (d *dispatcher) unassignedReason(checkName string) string {
 func (d *dispatcher) addConfig(config integration.Config, targetNodeName string) bool {
 	d.store.Lock()
 	defer d.store.Unlock()
-	return d.addConfigLocked(config, targetNodeName)
-}
-
-// addConfigLocked must be called with the store locked.
-func (d *dispatcher) addConfigLocked(config integration.Config, targetNodeName string) bool {
-	// Register config
-	digest := config.Digest()
-	fastDigest := config.FastDigest()
-	d.store.digestToConfig[digest] = config
-	for _, instance := range config.Instances {
-		checkID := checkid.BuildID(config.Name, fastDigest, instance, config.InitConfig)
-		d.store.idToDigest[checkID] = digest
-		if targetNodeName != "" {
-			configsInfo.Set(1.0, targetNodeName, config.Name, string(checkID), le.JoinLeaderValue)
-		}
-	}
-
-	// No target node specified: store in danglingConfigs
-	if targetNodeName == "" {
-		// Only update if it's a new dangling config
-		if _, found := d.store.danglingConfigs[digest]; !found {
-			danglingConfigs.Inc(le.JoinLeaderValue)
-			d.store.danglingConfigs[digest] = createDanglingConfig(config)
-		}
-		return false
-	}
-
-	currentNode, foundCurrent := d.store.getNodeStore(d.store.digestToNode[digest])
-	targetNode := d.store.getOrCreateNodeStore(targetNodeName, "")
-
-	// Dispatch to target node
-	targetNode.Lock()
-	targetNode.addConfig(config)
-	targetNode.Unlock()
-	d.store.digestToNode[digest] = targetNodeName
-
-	// Remove config from previous node if found
-	// We double-check the config actually changed nodes, to
-	// prevent de-scheduling the check we just scheduled.
-	// See https://github.com/DataDog/datadog-agent/pull/3023
-	if foundCurrent && currentNode != targetNode {
-		currentNode.Lock()
-		currentNode.removeConfig(digest)
-		currentNode.Unlock()
-	}
-
-	return true
+	d.store.put(config, targetNodeName)
+	return targetNodeName != ""
 }
 
 func (d *dispatcher) removeConfig(digest string) {
 	d.store.Lock()
 	defer d.store.Unlock()
-
-	node, found := d.store.getNodeStore(d.store.digestToNode[digest])
-
-	checkName := d.store.digestToConfig[digest].Name
-
-	delete(d.store.digestToNode, digest)
-	delete(d.store.digestToConfig, digest)
-	d.deleteDangling([]string{digest})
-
-	// This is a list because each instance in a config has its own check ID and
-	// all of them need to be deleted.
-	var checkIDsToRemove []checkid.ID
-	for checkID, checkDigest := range d.store.idToDigest {
-		if checkDigest == digest {
-			checkIDsToRemove = append(checkIDsToRemove, checkID)
-			delete(d.store.idToDigest, checkID)
-		}
-	}
-
-	if !found { // Dangling config. Not assigned to any node.
-		return
-	}
-
-	// Remove from node configs if assigned
-	node.Lock()
-	nodeName := node.name
-	node.removeConfig(digest)
-	node.Unlock()
-
-	for _, checkID := range checkIDsToRemove {
-		configsInfo.Delete(nodeName, checkName, string(checkID), le.JoinLeaderValue)
-	}
+	d.store.remove(digest)
 }
 
 // shouldDispatchDangling returns true if there are dangling configs
@@ -307,19 +230,6 @@ func (d *dispatcher) shouldDispatchDangling() bool {
 	defer d.store.RUnlock()
 
 	return len(d.store.danglingConfigs) > 0 && len(d.store.nodes) > 0
-}
-
-// deleteDangling clears the dangling configs from the store
-func (d *dispatcher) deleteDangling(ids []string) {
-	for _, id := range ids {
-		if c, found := d.store.danglingConfigs[id]; found {
-			delete(d.store.danglingConfigs, id)
-			danglingConfigs.Dec(le.JoinLeaderValue)
-			if c.unscheduledCheck {
-				unscheduledCheck.Dec(le.JoinLeaderValue, c.config.Name, c.config.Source)
-			}
-		}
-	}
 }
 
 // patchConfiguration transforms the configuration from AD into a config

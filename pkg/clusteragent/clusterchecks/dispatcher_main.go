@@ -362,8 +362,7 @@ func (d *dispatcher) dispatchDangling() {
 			continue
 		}
 		log.Infof("Dispatching dangling configuration %s:%s to node %s", c.config.Name, digest, target)
-		d.addConfigLocked(c.config, target)
-		d.deleteDangling([]string{digest})
+		d.store.assign(digest, target)
 	}
 }
 
@@ -373,7 +372,7 @@ func (d *dispatcher) add(config integration.Config) bool {
 	// otherwise be recreated by addConfig, without IP or heartbeat.
 	d.store.Lock()
 	target, anyNode := d.getNodeToScheduleCheck(config.Name)
-	added := d.addConfigLocked(config, target)
+	d.store.put(config, target)
 	d.store.Unlock()
 
 	if target == "" {
@@ -385,7 +384,7 @@ func (d *dispatcher) add(config integration.Config) bool {
 		log.Infof("Dispatching configuration %s:%s to node %s", config.Name, config.Digest(), target)
 	}
 
-	return added
+	return target != ""
 }
 
 // reset empties the store and resets all states
