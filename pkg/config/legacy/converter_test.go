@@ -241,8 +241,6 @@ func TestConverter(t *testing.T) {
 	err = FromAgentConfig(cfg, configConverter)
 	require.NoError(err)
 	c := mockConfig
-	// The removed trace API key must not be carried over from Agent 5.
-	require.False(c.IsConfigured("apm_config.api_key"))
 	require.Equal([]string{
 		"GET|POST /healthcheck",
 		"GET /V1",

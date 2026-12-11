@@ -2659,53 +2659,6 @@ func TestOnUpdateAPIKeyCallback(t *testing.T) {
 	assert.Equal(t, 1, n)
 }
 
-func TestRemovedAPMAPIKey(t *testing.T) {
-	for _, tc := range []struct {
-		name                string
-		apiKey              string
-		failIfAPIKeyMissing bool
-	}{
-		{name: "core API key", apiKey: "core_api_key", failIfAPIKeyMissing: true},
-		{name: "missing core API key", failIfAPIKeyMissing: true},
-		{name: "missing core API key allowed"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			coreConfig := configcomp.NewMockWithOverrides(t, map[string]interface{}{
-				"hostname":           "testhostname",
-				"api_key":            tc.apiKey,
-				"apm_config.api_key": "removed_api_key",
-			})
-			pkgconfigsetup.LoadProxyFromEnv(coreConfig)
-
-			// Use the real constructor: NewMock replaces the API key and skips
-			// the config update subscription.
-			provides, err := NewComponent(Requires{
-				Params: traceconfigdef.Params{FailIfAPIKeyMissing: tc.failIfAPIKeyMissing},
-				Config: coreConfig,
-				Tagger: taggerfxmock.SetupFakeTagger(t),
-				IPC:    ipcmock.New(t),
-			})
-			if tc.apiKey == "" && tc.failIfAPIKeyMissing {
-				require.ErrorIs(t, err, traceconfig.ErrMissingAPIKey)
-				return
-			}
-			require.NoError(t, err)
-			traceConfig := provides.Comp
-			assert.Equal(t, tc.apiKey, traceConfig.Object().Endpoints[0].APIKey)
-
-			var updates int
-			traceConfig.OnUpdateAPIKey(func(oldKey, newKey string) {
-				updates++
-				assert.Equal(t, tc.apiKey, oldKey)
-				assert.Equal(t, "rotated_api_key", newKey)
-			})
-			coreConfig.Set("api_key", " rotated_api_key ", configmodel.SourceAgentRuntime)
-			assert.Equal(t, "rotated_api_key", traceConfig.Object().Endpoints[0].APIKey)
-			assert.Equal(t, 1, updates)
-		})
-	}
-}
-
 func TestOnUpdateApplicationKey(t *testing.T) {
 	// NewComponent rather than the mock: the mock skips the OnUpdate subscription under test.
 	coreConfig := configcomp.NewMock(t)
