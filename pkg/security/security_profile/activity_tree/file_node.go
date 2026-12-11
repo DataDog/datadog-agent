@@ -249,9 +249,8 @@ func (fn *FileNode) InsertFileEvent(fileEvent *model.FileEvent, event *model.Eve
 			currentFn = child
 			currentPath = currentPath[nextParentIndex:]
 			currentRawPath = currentRawPath[nextRawParentIndex:]
-			delta := currentFn.AppendImageTagID(imageTagID, event.ResolveEventTime())
-			if stats != nil {
-				stats.SizeBytes += delta
+			if !dryRun {
+				currentFn.refreshImageTag(imageTagID, event.ResolveEventTime(), stats)
 			}
 			continue
 		}
@@ -268,10 +267,13 @@ func (fn *FileNode) InsertFileEvent(fileEvent *model.FileEvent, event *model.Eve
 			leafNode := NewFileNode(fileEvent, event, parent, isPattern, imageTagID, generationType, reducedPath, resolvers)
 			stats.FileNodes++
 			currentFn = insertChildAndMerge(currentFn.Children, &currentFn.childrenIndex, parent, leafNode, stats)
+			currentFn.refreshImageTag(imageTagID, event.ResolveEventTime(), stats)
 			break
 		}
+		// a directory is part of the chain of the file: it is seen with the event
 		newChild := NewFileNode(nil, nil, parent, isPattern, imageTagID, generationType, "", resolvers)
 		currentFn = insertChildAndMerge(currentFn.Children, &currentFn.childrenIndex, parent, newChild, stats)
+		currentFn.refreshImageTag(imageTagID, event.ResolveEventTime(), stats)
 		reducedPath = withPatternComponent(reducedPath, currentPath, parent, currentFn.Name)
 		currentPath = currentPath[nextParentIndex:]
 		currentRawPath = currentRawPath[nextRawParentIndex:]
