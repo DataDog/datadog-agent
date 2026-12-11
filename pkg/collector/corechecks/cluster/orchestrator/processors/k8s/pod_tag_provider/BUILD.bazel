@@ -13,6 +13,7 @@ go_library(
     deps = [
         "//comp/core/config",
         "//comp/core/tagger/collectors",
+        "//comp/core/tagger/common",
         "//comp/core/tagger/def",
         "//comp/core/tagger/types",
         "//comp/core/tagger/utils",

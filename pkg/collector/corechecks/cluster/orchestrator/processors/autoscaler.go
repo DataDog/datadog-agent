@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
+	taggercommon "github.com/DataDog/datadog-agent/comp/core/tagger/common"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
@@ -31,7 +32,7 @@ func GetAutoscalerTags(t tagger.Component, resource interface{}) []string {
 	if !ok || target.Namespace == "" || target.Name == "" {
 		return nil
 	}
-	entityID := taggertypes.NewKubernetesAutoscaledWorkloadEntityID(string(target.Kind), target.Namespace, target.Name)
+	entityID := taggercommon.BuildAutoscaledWorkloadEntityID(target)
 	tags, _ := t.Tag(entityID, taggertypes.LowCardinality)
 	return tags
 }

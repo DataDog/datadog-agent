@@ -10,6 +10,7 @@ package podtagprovider
 import (
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	"github.com/DataDog/datadog-agent/comp/core/tagger/collectors"
+	taggercommon "github.com/DataDog/datadog-agent/comp/core/tagger/common"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	taggerutils "github.com/DataDog/datadog-agent/comp/core/tagger/utils"
@@ -45,7 +46,7 @@ func (p *clcTagProvider) GetTags(pod *corev1.Pod, cardinality taggertypes.TagCar
 	// The local extractor derives tags from the Pod but does not track autoscalers.
 	// Look up the Pod's parent workload in the remote tagger to add kube_autoscaler_kind.
 	if target, ok := podEntity.AutoscalerTarget(); ok && p.tagger != nil {
-		id := taggertypes.NewKubernetesAutoscaledWorkloadEntityID(string(target.Kind), target.Namespace, target.Name)
+		id := taggercommon.BuildAutoscaledWorkloadEntityID(target)
 		autoscalerTags, _ := p.tagger.Tag(id, cardinality)
 		taggerTags = taggerutils.AppendUniqueTags(taggerTags, autoscalerTags...)
 	}

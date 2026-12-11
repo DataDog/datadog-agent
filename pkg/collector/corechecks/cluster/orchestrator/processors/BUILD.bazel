@@ -12,6 +12,7 @@ go_library(
     importpath = "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors",
     visibility = ["//visibility:public"],
     deps = [
+        "//comp/core/tagger/common",
         "//comp/core/tagger/def",
         "//comp/core/tagger/types",
         "//comp/core/workloadmeta/def",
