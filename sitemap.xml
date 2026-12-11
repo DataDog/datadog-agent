@@ -100,6 +100,9 @@
         <loc>https://datadoghq.dev/datadog-agent/how-to/run-jmxfetch/</loc>
       </url>
       <url>
+        <loc>https://datadoghq.dev/datadog-agent/how-to/test/ci-trigger/</loc>
+      </url>
+      <url>
         <loc>https://datadoghq.dev/datadog-agent/how-to/test/e2e/</loc>
       </url>
       <url>
