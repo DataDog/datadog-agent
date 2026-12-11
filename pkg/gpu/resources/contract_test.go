@@ -6,9 +6,15 @@
 package resources
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
@@ -17,9 +23,14 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/DataDog/datadog-agent/pkg/util/jsonquery"
 )
 
-// contractProperty mirrors a gpu_device.yaml property, pinned in testdata.
+// The testdata/*_contract.json fixtures are generated from the dd-source UDM specs by
+// `dda inv gpu.sync-redapl-contract`; never edit them by hand.
+
+// contractProperty mirrors a UDM spec property, as pinned in testdata.
 type contractProperty struct {
 	Type       string                      `json:"type"`
 	Required   bool                        `json:"required"`
@@ -28,18 +39,145 @@ type contractProperty struct {
 	Properties map[string]contractProperty `json:"properties"`
 }
 
-func TestPublishedDeviceMatchesREDAPLSchema(t *testing.T) {
-	data, err := os.ReadFile("testdata/gpu_device_contract.json")
+// contractRelationship mirrors a UDM spec relationship: Source is the jq expression UDM runs on
+// the published fields to find the keys of the referenced resources.
+type contractRelationship struct {
+	Cardinality string `json:"cardinality"`
+	References  string `json:"references"`
+	Type        string `json:"type"`
+	Direction   string `json:"direction"`
+	Source      string `json:"source"`
+}
+
+type contract struct {
+	DDSourceRef   string                      `json:"dd_source_ref"`
+	SchemaPath    string                      `json:"schema_path"`
+	ResourceType  string                      `json:"resource_type"`
+	Relationships []contractRelationship      `json:"relationships"`
+	Properties    map[string]contractProperty `json:"properties"`
+}
+
+func (c contract) source() string { return "dd-source " + c.DDSourceRef + ":" + c.SchemaPath }
+
+// loadContract reads a generated fixture and fails if it was edited by hand.
+func loadContract(t *testing.T, path string) contract {
+	t.Helper()
+	data, err := os.ReadFile(path)
 	require.NoError(t, err)
-	var contract struct {
-		Source           string `json:"source"`
-		ResourceType     string `json:"resource_type"`
-		HostRelationship struct {
-			Source string `json:"source"`
-		} `json:"host_relationship"`
-		Properties map[string]contractProperty `json:"properties"`
+	require.NoError(t, verifyContentHash(data), "%s was edited by hand; regenerate it with `dda inv gpu.sync-redapl-contract`", path)
+	var c contract
+	require.NoError(t, json.Unmarshal(data, &c))
+	require.NotEmpty(t, c.DDSourceRef, path)
+	require.NotEmpty(t, c.Properties, path)
+	return c
+}
+
+// verifyContentHash recomputes content_sha256 the way tasks/libs/gpu/redapl_contract.py does:
+// SHA-256 of the fixture without content_sha256, as JSON with sorted keys and no whitespace.
+func verifyContentHash(data []byte) error {
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return err
 	}
-	require.NoError(t, json.Unmarshal(data, &contract))
+	want, ok := doc["content_sha256"].(string)
+	if !ok || want == "" {
+		return errors.New("content_sha256 is missing")
+	}
+	delete(doc, "content_sha256")
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(doc); err != nil {
+		return err
+	}
+	sum := sha256.Sum256(bytes.TrimSuffix(buf.Bytes(), []byte("\n")))
+	if got := hex.EncodeToString(sum[:]); got != want {
+		return fmt.Errorf("content_sha256 is %s, content hashes to %s", want, got)
+	}
+	return nil
+}
+
+// relationshipRefs returns the keys a relationship references in published fields, following
+// UDM's JqExtractor.Extract and Relationship.transform in dd-source: a jq runtime error or a null
+// result references nothing, more than one result is an error; a single relationship takes a
+// string, a many relationship takes an array whose null and empty items are skipped.
+func relationshipRefs(rel contractRelationship, fieldsJSON []byte) ([]string, error) {
+	code, err := jsonquery.Parse(rel.Source)
+	if err != nil {
+		return nil, err
+	}
+	var fields any
+	if err := json.Unmarshal(fieldsJSON, &fields); err != nil {
+		return nil, err
+	}
+	var result any
+	found := false
+	iter := code.Run(fields)
+	for {
+		value, ok := iter.Next()
+		if !ok {
+			break
+		}
+		if _, isErr := value.(error); isErr {
+			return []string{}, nil
+		}
+		if found {
+			return nil, fmt.Errorf("%s returns multiple values", rel.Source)
+		}
+		result, found = value, true
+	}
+	refs := []string{}
+	if !found || result == nil {
+		return refs, nil
+	}
+	switch rel.Cardinality {
+	case "single":
+		key, ok := result.(string)
+		if !ok {
+			return nil, fmt.Errorf("%s yields %T, not a string", rel.Source, result)
+		}
+		if key != "" {
+			refs = append(refs, key)
+		}
+	case "many":
+		items, ok := result.([]any)
+		if !ok {
+			return nil, fmt.Errorf("%s yields %T, not an array", rel.Source, result)
+		}
+		for _, item := range items {
+			if item == nil {
+				continue
+			}
+			key, ok := item.(string)
+			if !ok {
+				return nil, fmt.Errorf("%s yields item %v, not a string", rel.Source, item)
+			}
+			if key != "" {
+				refs = append(refs, key)
+			}
+		}
+	default:
+		return nil, fmt.Errorf("unknown cardinality %q", rel.Cardinality)
+	}
+	return refs, nil
+}
+
+// requireRelationships checks that every relationship of c resolves, on the published fields, to
+// exactly the expected keys. A relationship without an expectation fails, so a new one in the
+// schema has to be covered here.
+func requireRelationships(t *testing.T, c contract, fieldsJSON []byte, want map[string][]string) {
+	t.Helper()
+	for _, rel := range c.Relationships {
+		expected, ok := want[rel.References]
+		require.True(t, ok, "add an expectation for the %s relationship (%s) of %s", rel.References, rel.Source, c.source())
+		refs, err := relationshipRefs(rel, fieldsJSON)
+		require.NoError(t, err, rel.Source)
+		require.ElementsMatch(t, expected, refs, "%s relationship %s", rel.References, rel.Source)
+	}
+}
+
+func TestPublishedDeviceMatchesREDAPLSchema(t *testing.T) {
+	contract := loadContract(t, "testdata/gpu_device_contract.json")
 	require.Contains(t, contract.Properties, "gpu_nvlink_partition")
 	require.Equal(t, "string", contract.Properties["gpu_nvlink_partition"].Type)
 	require.False(t, contract.Properties["gpu_nvlink_partition"].Required)
@@ -51,6 +189,7 @@ func TestPublishedDeviceMatchesREDAPLSchema(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		device Device
+		peers  []string // expected gpu_device references
 	}{
 		{name: "required fields", device: Device{UUID: testUUID}},
 		{name: "clique zero", device: Device{
@@ -78,7 +217,7 @@ func TestPublishedDeviceMatchesREDAPLSchema(t *testing.T) {
 				DirectNVLinks:   []DirectNVLink{{Port: 0, RemotePCIBusID: "0000:19:00.0", Version: "3.1"}},
 			}},
 			UnresolvedNVLinks: []UnresolvedNVLink{{Port: math.MaxInt32, RemoteType: "switch", RemotePCIBusID: "0000:80:00.0", Version: "4.0"}},
-		}},
+		}, peers: []string{"gpu-00000000-0000-0000-0000-000000000002"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sender := &recordingSender{}
@@ -108,10 +247,14 @@ func TestPublishedDeviceMatchesREDAPLSchema(t *testing.T) {
 				require.NoError(t, json.Unmarshal(fields["host_link"], &hostLink))
 				require.Len(t, hostLink, reflect.TypeOf(HostLink{}).NumField(), "exercise every host_link field")
 			}
-			requireMatchesContract(t, contract.Source, contract.Properties, fields)
+			requireMatchesContract(t, contract.source(), contract.Properties, fields)
 			require.JSONEq(t, strconv.Quote(event.Resource.Key), string(fields["gpu_uuid"]))
 			require.Equal(t, strings.ToLower(testUUID), event.Resource.Key)
-			require.JSONEq(t, `"canonical-host"`, string(fields[strings.TrimPrefix(contract.HostRelationship.Source, ".")]))
+			requireRelationships(t, contract, event.Resource.FieldsJson, map[string][]string{
+				"host_v2":      {"canonical-host"},
+				"gpu_device":   tc.peers,
+				"gpu_nvswitch": {},
+			})
 		})
 	}
 }
@@ -166,5 +309,97 @@ func requireValueMatches(t *testing.T, source, name string, property contractPro
 		require.NoError(t, json.Unmarshal(value, &flag), name)
 	default:
 		t.Fatalf("add contract coverage for emitted %s of type %s", name, property.Type)
+	}
+}
+
+func TestContractFixturesAreGenerated(t *testing.T) {
+	paths, err := filepath.Glob("testdata/*_contract.json")
+	require.NoError(t, err)
+	require.NotEmpty(t, paths)
+	for _, path := range paths {
+		t.Run(path, func(t *testing.T) {
+			c := loadContract(t, path)
+			require.Equal(t, strings.TrimSuffix(filepath.Base(path), "_contract.json"), c.ResourceType)
+		})
+	}
+}
+
+func TestVerifyContentHashDetectsHandEdit(t *testing.T) {
+	data, err := os.ReadFile("testdata/gpu_device_contract.json")
+	require.NoError(t, err)
+	require.NoError(t, verifyContentHash(data))
+
+	edit := func(change func(doc map[string]any)) []byte {
+		var doc map[string]any
+		require.NoError(t, json.Unmarshal(data, &doc))
+		change(doc)
+		out, err := json.MarshalIndent(doc, "", "  ")
+		require.NoError(t, err)
+		return out
+	}
+	for name, tampered := range map[string][]byte{
+		"property type changed": edit(func(doc map[string]any) {
+			doc["properties"].(map[string]any)["hostname"].(map[string]any)["type"] = "int64"
+		}),
+		"property added": edit(func(doc map[string]any) {
+			doc["properties"].(map[string]any)["nvswitch_uuid"] = map[string]any{"type": "string"}
+		}),
+		"relationship source changed": edit(func(doc map[string]any) {
+			doc["relationships"].([]any)[0].(map[string]any)["source"] = ".host"
+		}),
+		"ref changed":  edit(func(doc map[string]any) { doc["dd_source_ref"] = strings.Repeat("0", 40) }),
+		"hash removed": edit(func(doc map[string]any) { delete(doc, "content_sha256") }),
+		"not json":     []byte("{"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Error(t, verifyContentHash(tampered))
+		})
+	}
+	t.Run("reformatted", func(t *testing.T) {
+		require.NoError(t, verifyContentHash(edit(func(map[string]any) {})), "the hash covers content, not formatting")
+	})
+}
+
+func TestRelationshipRefs(t *testing.T) {
+	single := func(source string) contractRelationship {
+		return contractRelationship{Cardinality: "single", Source: source}
+	}
+	many := func(source string) contractRelationship {
+		return contractRelationship{Cardinality: "many", Source: source}
+	}
+	switches := many("[.switch_connections[]?.switch_id] | unique")
+	for _, tc := range []struct {
+		name    string
+		rel     contractRelationship
+		fields  string
+		want    []string
+		wantErr bool
+	}{
+		{name: "single key", rel: single(".hostname"), fields: `{"hostname":"h1"}`, want: []string{"h1"}},
+		{name: "absent single key", rel: single(".hostname"), fields: `{}`, want: []string{}},
+		{name: "empty single key", rel: single(".hostname"), fields: `{"hostname":""}`, want: []string{}},
+		{name: "list of keys", rel: many("[.gpu_peers[]?.gpu_uuid] | unique"), fields: `{"gpu_peers":[{"gpu_uuid":"b"},{"gpu_uuid":"a"},{"gpu_uuid":"a"}]}`, want: []string{"a", "b"}},
+		{name: "absent list", rel: many("[.gpu_peers[]?.gpu_uuid] | unique"), fields: `{}`, want: []string{}},
+		// The #62488 regression: switch identity published under a name the schema does not read
+		// yields [null], which UDM skips, so no GPU-to-switch reference is created.
+		{name: "switch key under another name", rel: switches, fields: `{"switch_connections":[{"nvlink_port":1,"nvswitch_uuid":"swx-a"}]}`, want: []string{}},
+		{name: "switch key where the schema reads it", rel: switches, fields: `{"switch_connections":[{"switch_id":"swx-a","nvlinks":[{"nvlink_port":1}]}]}`, want: []string{"swx-a"}},
+		{name: "jq runtime error references nothing", rel: single(".a | keys"), fields: `{"a":1}`, want: []string{}},
+		{name: "single number", rel: single(".hostname"), fields: `{"hostname":3}`, wantErr: true},
+		{name: "many not an array", rel: many(".hostname"), fields: `{"hostname":"h1"}`, wantErr: true},
+		{name: "many non-string item", rel: many("[.ports[]]"), fields: `{"ports":[1,2]}`, wantErr: true},
+		{name: "multiple values", rel: many(".peers[]"), fields: `{"peers":[["a"],["b"]]}`, wantErr: true},
+		{name: "invalid source", rel: single("[.a"), fields: `{}`, wantErr: true},
+		{name: "unknown cardinality", rel: contractRelationship{Cardinality: "some", Source: ".hostname"}, fields: `{"hostname":"h1"}`, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			refs, err := relationshipRefs(tc.rel, []byte(tc.fields))
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, refs)
+		})
 	}
 }

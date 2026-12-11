@@ -14,6 +14,17 @@ from invoke.tasks import task
 
 from tasks.libs.common.auth import datadog_infra_token, dd_auth_api_app_keys
 from tasks.libs.common.utils import join_command
+from tasks.libs.gpu.redapl_contract import (
+    DD_SOURCE_REPO,
+    FIXTURE_DIR,
+    FIXTURE_SUFFIX,
+    ContractError,
+    build_contract,
+    fixture_path,
+    render,
+    same_schema,
+    spec_path,
+)
 from tasks.schema.generate import schema_codegen
 
 SPEC_PACKAGE = "./pkg/collector/corechecks/gpu/spec"
@@ -268,3 +279,89 @@ def generate_metrics_list(
     command = f"{shlex.quote(binary_path)} --output-path {shlex.quote(output_path)}"
     print(f"== Generating GPU metrics list TSV at {output_path} ==")
     ctx.run(command)
+
+
+def _resolve_redapl_ref(ctx, ref: str, dd_source: str | None) -> str:
+    """Resolve ref to a dd-source commit SHA, from a local checkout or through the GitHub API."""
+    if dd_source:
+        cmd = ["git", "-C", dd_source, "rev-parse", "--verify", f"{ref}^{{commit}}"]
+        hint = f"{ref} is not a commit in {dd_source}; fetch it from {DD_SOURCE_REPO} first"
+    else:
+        cmd = ["gh", "api", f"repos/{DD_SOURCE_REPO}/commits/{ref}", "--jq", ".sha"]
+        hint = (
+            f"cannot resolve {ref} in {DD_SOURCE_REPO} through gh; authenticate gh with an account that can read it "
+            "(for example GH_TOKEN=$(gh auth token -u <account>)) or pass --dd-source"
+        )
+    result = ctx.run(join_command(cmd), hide=True, warn=True)
+    if not result or not result.ok or not result.stdout.strip():
+        raise Exit(hint, code=1)
+    return result.stdout.strip()
+
+
+def _read_redapl_spec(ctx, commit: str, resource_type: str, dd_source: str | None) -> str:
+    """Return the UDM spec of resource_type at commit."""
+    path = spec_path(resource_type)
+    if dd_source:
+        cmd = ["git", "-C", dd_source, "show", f"{commit}:{path}"]
+    else:
+        cmd = [
+            "gh",
+            "api",
+            "-H",
+            "Accept: application/vnd.github.raw",
+            f"repos/{DD_SOURCE_REPO}/contents/{path}?ref={commit}",
+        ]
+    result = ctx.run(join_command(cmd), hide=True, warn=True)
+    if not result or not result.ok:
+        raise Exit(f"{path} does not exist at {DD_SOURCE_REPO}@{commit}", code=1)
+    return result.stdout
+
+
+@task(
+    name="sync-redapl-contract",
+    help={
+        "ref": "dd-source commit, branch or tag to pin; it is resolved to a commit SHA",
+        "dd_source": "Path to a local dd-source checkout; without it, the specs are read with `gh api`",
+        "types": "Comma-separated resource types (default: every existing pkg/gpu/resources/testdata/*_contract.json)",
+        "check": "Do not write; exit 1 if the contract a fixture pins differs from the one the ref generates",
+    },
+)
+def sync_redapl_contract(ctx, ref: str, dd_source: str | None = None, types: str | None = None, check: bool = False):
+    """
+    Generate pkg/gpu/resources/testdata/<type>_contract.json from the dd-source REDAPL UDM specs.
+
+    The fixtures are generated, never edited: the contract test fails on a hand edit.
+    """
+    if types:
+        resource_types = [t.strip() for t in types.split(",") if t.strip()]
+    else:
+        resource_types = sorted(
+            p.name.removesuffix(FIXTURE_SUFFIX) for p in Path(FIXTURE_DIR).glob(f"*{FIXTURE_SUFFIX}")
+        )
+    if not resource_types:
+        raise Exit(f"no resource types: pass --types or add a fixture under {FIXTURE_DIR}", code=1)
+
+    commit = _resolve_redapl_ref(ctx, ref, dd_source)
+    stale = []
+    for resource_type in resource_types:
+        text = _read_redapl_spec(ctx, commit, resource_type, dd_source)
+        try:
+            contract = build_contract(text, commit, resource_type)
+        except ContractError as err:
+            raise Exit(str(err), code=1) from err
+        rendered = render(contract)
+        target = Path(fixture_path(resource_type))
+        current = target.read_text() if target.exists() else None
+        if current == rendered:
+            print(f"{target}: up to date with {commit}")
+        elif check:
+            if same_schema(current, contract):
+                print(f"{target}: pinned to another commit, same contract as {commit}")
+            else:
+                stale.append(str(target))
+                print(f"{target}: differs from {commit}")
+        else:
+            target.write_text(rendered)
+            print(f"{target}: written from {commit}")
+    if stale:
+        raise Exit(f"stale contract fixtures: {', '.join(stale)}; run dda inv gpu.sync-redapl-contract", code=1)
