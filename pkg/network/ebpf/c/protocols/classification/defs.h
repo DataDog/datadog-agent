@@ -36,8 +36,8 @@
 #define FLAG_SOCKET_FILTER_DELETION 1 << 4
 #define FLAG_SERVER_SIDE            1 << 5
 #define FLAG_CLIENT_SIDE            1 << 6
-// A ClientHello continues in a later segment (see tls_hello_continuation)
-#define FLAG_TLS_HELLO_CONTINUATION 1 << 7
+// A TLS ClientHello or TLS 1.2 server flight is parsed across segments (see tls_handshake_continuation)
+#define FLAG_TLS_CONTINUATION 1 << 7
 
 // The enum below represents all different protocols we're able to
 // classify. Entries are segmented such that it is possible to infer the
@@ -147,6 +147,7 @@ typedef enum {
     CLASSIFICATION_TLS_CLIENT_PROG = CLASSIFICATION_PROG_UNKNOWN,
     CLASSIFICATION_TLS_SERVER_PROG = __PROG_APPLICATION,
     CLASSIFICATION_TLS_HELLO_CONTINUATION_PROG = __PROG_API,
+    CLASSIFICATION_TLS_SERVER_FLIGHT_PROG = __PROG_ENCRYPTION,
 } classification_tls_prog_t;
 
 typedef enum {

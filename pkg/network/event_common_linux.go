@@ -140,6 +140,7 @@ func (c *ConnectionStats) FromTupleAndStats(t *netebpf.ConnTuple, s *netebpf.Con
 		CipherSuite:      s.Tls_tags.Cipher_suite,
 		OfferedVersions:  s.Tls_tags.Offered_versions,
 		KeyExchangeGroup: s.Tls_tags.Key_exchange_group,
+		DHEPrimeBits:     uint16(s.Tls_tags.Dhe_prime_size) * 64,
 		AlertDescription: s.Tls_tags.Alert_description,
 	}
 

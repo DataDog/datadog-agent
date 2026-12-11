@@ -137,7 +137,7 @@ BPF_HASH_MAP(tls_enhanced_tags, conn_tuple_t, tls_info_wrapper_t, 0)
 
 // ClientHellos whose extensions continue in a later segment. An entry lives until that segment arrives or the
 // connection closes.
-BPF_HASH_MAP(tls_hello_continuation, conn_tuple_t, tls_hello_continuation_t, 1024)
+BPF_HASH_MAP(tls_handshake_continuation, conn_tuple_t, tls_handshake_continuation_t, 1024)
 
 // Map to store telemetry for TCP failures [code -> count]
 BPF_HASH_MAP(tcp_failure_telemetry, int, __u64, 1024)

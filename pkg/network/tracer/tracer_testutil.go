@@ -8,6 +8,7 @@
 package tracer
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/cilium/ebpf"
@@ -40,6 +41,20 @@ func (t *Tracer) ProbeRunning(name probes.ProbeFuncName) (bool, error) {
 		return false, fmt.Errorf("%T does not expose its probes", t.ebpfTracer)
 	}
 	return pr.ProbeRunning(name), nil
+}
+
+// classifierEntryProgram returns the protocol classifier's entry socket filter.
+func (t *Tracer) classifierEntryProgram() (*ebpf.Program, error) {
+	ce, ok := t.ebpfTracer.(interface {
+		ClassifierEntryProgram() *ebpf.Program
+	})
+	if !ok {
+		return nil, fmt.Errorf("%T does not expose its probes", t.ebpfTracer)
+	}
+	if prog := ce.ClassifierEntryProgram(); prog != nil {
+		return prog, nil
+	}
+	return nil, errors.New("the protocol classifier isn't loaded")
 }
 
 // setMax sets how many closed NAT translations can be deferred; 0 deletes each one when its connection closes.

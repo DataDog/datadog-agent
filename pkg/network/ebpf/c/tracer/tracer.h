@@ -39,8 +39,13 @@ typedef struct {
     __u8  offered_versions;
     // Description of the first fatal alert seen before a ServerHello, or 0 if none
     __u8  alert_description;
-    // TLS 1.3 key exchange group from the ServerHello key_share extension
+    // Key exchange group: from the ServerHello key_share extension in TLS 1.3, or the named curve of the
+    // ServerKeyExchange in TLS 1.2 ECDHE
     __u16 key_exchange_group;
+    // DHE prime size of a TLS 1.2 ServerKeyExchange, in 64-bit units (2048 bits is 32), or 0 if unknown
+    __u8  dhe_prime_size;
+    // Post-quantum groups offered in the ClientHello supported_groups extension, as TLS_PQ_GROUP_* bits
+    __u8  offered_pq_groups;
 } tls_info_t;
 
 typedef struct {
@@ -49,6 +54,10 @@ typedef struct {
     // Two handshakes share it with a probability of 1 in 2^32. Placed before info to avoid an interior hole.
     __u32 client_random;
     tls_info_t info;
+    // Whether the server flight of the handshake in info was walked for its ServerKeyExchange, so that a ServerHello
+    // seen again after the walk ended doesn't start another one
+    __u8 server_flight_walked;
+    __u8 _pad;
 } tls_info_wrapper_t;
 
 // What a ClientHello parse resumes in the next segment
@@ -84,15 +93,51 @@ typedef struct {
     __u8 _pad[2];
 } tls_hello_resume_t;
 
-// A ClientHello whose parse continues in a later segment, keyed by the normalized tuple
+// Where the walk of a TLS 1.2 server flight from the end of the ServerHello to the ServerKeyExchange stands
 typedef struct {
-    // Sequence number of the next segment from the client
+    // The bytes read so far of a record header, in the low bits
+    __u64 rec_acc;
+    // Bytes walked since the end of the ServerHello
+    __u32 walked;
+    // Bytes left in the current record, or 0 at a record header
+    __u32 record_remaining;
+    // SKIP: bytes left in the handshake message being skipped
+    __u32 msg_remaining;
+    // The bytes read so far of a handshake header or ServerKeyExchange prefix, in the low bits
+    __u32 hs_acc;
+    // A tls_flight_phase_t
+    __u8 phase;
+    __u8 hs_read;
+    __u8 rec_read;
+    // A tls_key_exchange_t
+    __u8 key_exchange;
+} tls_flight_progress_t;
+
+typedef enum {
+    TLS_CONTINUATION_CLIENT_HELLO,
+    TLS_CONTINUATION_SERVER_FLIGHT,
+} tls_continuation_kind_t;
+
+// A TLS handshake whose parse continues in a later segment, keyed by the normalized tuple: a ClientHello, or the
+// server flight of a TLS 1.2 handshake up to its ServerKeyExchange. The server speaks only after the whole
+// ClientHello, so a connection never needs both.
+typedef struct {
+    // When the parse started, in bpf_ktime_get_ns time, so that the map cleaner can remove parses that never end
+    __u64 started;
+    // CLIENT_HELLO: sequence number of the next segment from the client. SERVER_FLIGHT: sequence number of the
+    // next byte to walk.
     __u32 expected_seq;
-    // Source port of the client's segments, to ignore the server's
+    // Source port of the segments to parse, to ignore those of the other side
     __u16 sport;
     __u16 segments;
-    tls_hello_resume_t resume;
-} tls_hello_continuation_t;
+    // A tls_continuation_kind_t
+    __u8 kind;
+    __u8 _pad[7];
+    union {
+        tls_hello_resume_t resume;
+        tls_flight_progress_t flight;
+    };
+} tls_handshake_continuation_t;
 
 typedef struct {
     __u64 sent_bytes;
@@ -120,7 +165,6 @@ typedef struct {
     __u8 flags;
     __u8 direction;
     tls_info_t tls_tags;
-    __u8 _pad[2]; // explicit padding so Go map decoding matches the C size
     __u32 cert_id;
     // The client_random of the handshake that tls_tags come from
     __u32 tls_client_random;
@@ -200,6 +244,13 @@ typedef struct {
     __u64 tls_hello_malformed;
     __u64 tls_alert_before_server_hello;
     __u64 tls_hello_continued;
+    __u64 tls_ske_parsed;
+    __u64 tls_ske_absent;
+    __u64 tls_ske_truncated;
+    __u64 tls_ske_limit;
+    __u64 tls_ske_malformed;
+    __u64 tls_server_flight_continued;
+    __u64 tls_continuation_insert_failed;
 } telemetry_t;
 
 typedef struct {

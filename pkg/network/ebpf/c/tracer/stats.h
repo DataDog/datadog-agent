@@ -25,7 +25,7 @@ static __always_inline __u64 offset_rtt();
 static __always_inline __u64 offset_rtt_var();
 #endif
 
-// Like get_tls_enhanced_tags_wrapper, for a tuple that is already normalized.
+// Looks up the TLS tags of a normalized tuple and marks them as updated.
 static __always_inline tls_info_wrapper_t* __get_tls_enhanced_tags_wrapper(conn_tuple_t* normalized_tup) {
     tls_info_wrapper_t *wrapper = bpf_map_lookup_elem(&tls_enhanced_tags, normalized_tup);
     if (!wrapper) {
@@ -33,12 +33,6 @@ static __always_inline tls_info_wrapper_t* __get_tls_enhanced_tags_wrapper(conn_
     }
     wrapper->updated = bpf_ktime_get_ns();
     return wrapper;
-}
-
-static __always_inline tls_info_wrapper_t* get_tls_enhanced_tags_wrapper(conn_tuple_t* tuple) {
-    conn_tuple_t normalized_tup = *tuple;
-    normalize_tuple(&normalized_tup);
-    return __get_tls_enhanced_tags_wrapper(&normalized_tup);
 }
 
 static __always_inline tls_info_t* __get_tls_enhanced_tags(conn_tuple_t* normalized_tup) {
@@ -85,6 +79,11 @@ static __always_inline void merge_tls_info(tls_info_t *this, tls_info_t *that) {
     // Merge key_exchange_group if not already set
     if (this->key_exchange_group == 0 && that->key_exchange_group != 0) {
         this->key_exchange_group = that->key_exchange_group;
+    }
+
+    // Merge dhe_prime_size if not already set
+    if (this->dhe_prime_size == 0 && that->dhe_prime_size != 0) {
+        this->dhe_prime_size = that->dhe_prime_size;
     }
 
     // Merge alert_description if not already set
@@ -265,11 +264,12 @@ static __always_inline void update_conn_stats(conn_tuple_t *t, size_t sent_bytes
     __u32 packets_out, __u32 packets_in, packet_count_increment_t segs_type, struct sock *sk) {
     conn_stats_ts_t *val = NULL;
     val = get_conn_stats(t, sk);
+    // The 4.4 verifier marks only the checked register as non-null, not a copy made before the check, so make the
+    // compiler check the register it then uses, and take its copies of val after the check.
+    barrier_var(val);
     if (!val) {
         return;
     }
-    // The 4.4 verifier marks only the checked register as non-null, not a copy spilled before the check, so make the
-    // compiler take its copies of val after the check.
     barrier_var(val);
 
     SSL_report_cert(val);

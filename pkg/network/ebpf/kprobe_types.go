@@ -34,6 +34,9 @@ type ProtocolStack C.protocol_stack_t
 type ProtocolStackWrapper C.protocol_stack_wrapper_t
 type TLSTags C.tls_info_t
 type TLSTagsWrapper C.tls_info_wrapper_t
+type TLSHelloResume C.tls_hello_resume_t
+type TLSFlightProgress C.tls_flight_progress_t
+type TLSHandshakeContinuation C.tls_handshake_continuation_t
 type CertItem C.cert_item_t
 type CertSerial C.cert_serial_t
 type CertDomain C.cert_domain_t
@@ -71,6 +74,7 @@ const (
 	ClassificationTLSClient            ClassificationTLSProgram = C.CLASSIFICATION_TLS_CLIENT_PROG
 	ClassificationTLSServer            ClassificationTLSProgram = C.CLASSIFICATION_TLS_SERVER_PROG
 	ClassificationTLSHelloContinuation ClassificationTLSProgram = C.CLASSIFICATION_TLS_HELLO_CONTINUATION_PROG
+	ClassificationTLSServerFlight      ClassificationTLSProgram = C.CLASSIFICATION_TLS_SERVER_FLIGHT_PROG
 	ClassificationQueues               ClassificationProgram    = C.CLASSIFICATION_QUEUES_PROG
 	ClassificationDBs                  ClassificationProgram    = C.CLASSIFICATION_DBS_PROG
 	ClassificationGRPC                 ClassificationProgram    = C.CLASSIFICATION_GRPC_PROG

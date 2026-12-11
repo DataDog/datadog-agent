@@ -168,6 +168,33 @@ func TestGetTLSDynamicTags(t *testing.T) {
 			},
 		},
 		{
+			// A TLS 1.2 ECDHE curve shares the TLS 1.3 group tag.
+			name: "TLS12_ECDHE_Curve",
+			tlsTags: &Tags{
+				ChosenVersion:    tls.VersionTLS12,
+				CipherSuite:      tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+				KeyExchangeGroup: uint16(tls.CurveP384),
+			},
+			expected: map[string]struct{}{
+				"tls.version:tls_1.2":           {},
+				"tls.cipher_suite_id:0xC02F":    {},
+				"tls.key_exchange_group:0x0018": {},
+			},
+		},
+		{
+			name: "TLS12_DHE_Prime_Bits",
+			tlsTags: &Tags{
+				ChosenVersion: tls.VersionTLS12,
+				CipherSuite:   0x009E,
+				DHEPrimeBits:  1024,
+			},
+			expected: map[string]struct{}{
+				"tls.version:tls_1.2":        {},
+				"tls.cipher_suite_id:0x009E": {},
+				"tls.dhe_prime_bits:1024":    {},
+			},
+		},
+		{
 			name: "Alert_Padded_To_Two_Digits",
 			tlsTags: &Tags{
 				AlertDescription: 10,
@@ -193,7 +220,7 @@ func TestTagsKeyExchangeGroup(t *testing.T) {
 	if onlyGroup.IsEmpty() {
 		t.Errorf("IsEmpty() = true for %v", &onlyGroup)
 	}
-	if got, want := onlyGroup.String(), "ChosenVersion: 0, CipherSuite: 0, OfferedVersions: 0, KeyExchangeGroup: 23, AlertDescription: 0"; got != want {
+	if got, want := onlyGroup.String(), "ChosenVersion: 0, CipherSuite: 0, OfferedVersions: 0, KeyExchangeGroup: 23, DHEPrimeBits: 0, AlertDescription: 0"; got != want {
 		t.Errorf("String() = %q; want %q", got, want)
 	}
 
@@ -227,5 +254,24 @@ func TestTagsAlertDescription(t *testing.T) {
 	merged.MergeWith(Tags{AlertDescription: 71})
 	if merged.AlertDescription != 40 {
 		t.Errorf("MergeWith replaced AlertDescription with %d", merged.AlertDescription)
+	}
+}
+
+func TestTagsDHEPrimeBits(t *testing.T) {
+	onlyBits := Tags{DHEPrimeBits: 2048}
+	if onlyBits.IsEmpty() {
+		t.Errorf("IsEmpty() = true for %v", &onlyBits)
+	}
+
+	merged := Tags{ChosenVersion: tls.VersionTLS12}
+	merged.MergeWith(Tags{DHEPrimeBits: 2048})
+	if merged.DHEPrimeBits != 2048 {
+		t.Errorf("MergeWith set DHEPrimeBits to %d; want 2048", merged.DHEPrimeBits)
+	}
+
+	// A size already set is kept.
+	merged.MergeWith(Tags{DHEPrimeBits: 1024})
+	if merged.DHEPrimeBits != 2048 {
+		t.Errorf("MergeWith replaced DHEPrimeBits with %d", merged.DHEPrimeBits)
 	}
 }

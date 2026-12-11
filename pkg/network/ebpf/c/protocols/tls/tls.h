@@ -787,32 +787,41 @@ static __always_inline void count_tls_hello_status(tls_hello_status_t status) {
     }
 }
 
+// Where a hello and the record that holds it end, as packet offsets
+typedef struct {
+    __u32 hello_end;
+    __u32 record_end;
+} tls_hello_bounds_t;
+
 // parse_tls_hello parses the ClientHello or ServerHello that starts the handshake record at record_offset, which
 // is_tls has already accepted, populates the tags in wrapper, and counts the outcome.
 // A ClientHello with a new random starts a new handshake, so it clears the tags of the previous one, which a new
 // connection on a reused tuple would otherwise inherit. A retransmitted ClientHello, or the one that answers a
 // HelloRetryRequest, has the same random (RFC 8446 Section 4.1.2) and keeps them. A ServerHello overwrites the version,
 // cipher suite and key exchange group. resume is filled if a ClientHello continues in the next segment and its parse
-// can resume there; the outcome is then counted once that segment is parsed.
-static __always_inline void parse_tls_hello(struct __sk_buff *skb, __u32 record_offset, __u32 data_end, tls_info_wrapper_t *wrapper, bool is_client_hello, tls_hello_resume_t *resume) {
+// can resume there; the outcome is then counted once that segment is parsed. bounds tells where the hello and its
+// record end. Hellos that can't be read return TLS_HELLO_MALFORMED.
+static __always_inline tls_hello_status_t parse_tls_hello(struct __sk_buff *skb, __u32 record_offset, __u32 data_end, tls_info_wrapper_t *wrapper, bool is_client_hello, tls_hello_resume_t *resume, tls_hello_bounds_t *bounds) {
     tls_record_header_t record_header;
     if (bpf_skb_load_bytes(skb, record_offset, &record_header, sizeof(record_header)) < 0) {
-        return;
+        return TLS_HELLO_MALFORMED;
     }
     __u32 offset = record_offset + sizeof(record_header);
     tls_hello_prefix_t prefix;
     if (bpf_skb_load_bytes(skb, offset, &prefix, sizeof(prefix)) < 0) {
-        return;
+        return TLS_HELLO_MALFORMED;
     }
 
     // is_tls accepts only hellos, but the type must match the program parsing it.
     if (prefix.handshake_type != (is_client_hello ? TLS_HANDSHAKE_CLIENT_HELLO : TLS_HANDSHAKE_SERVER_HELLO)) {
-        return;
+        return TLS_HELLO_MALFORMED;
     }
 
     __u32 record_end = offset + bpf_ntohs(record_header.length);
     offset += TLS_HELLO_MESSAGE_HEADER_SIZE;
     __u32 hello_end = offset + tls_handshake_length(&prefix);
+    bounds->hello_end = hello_end;
+    bounds->record_end = record_end;
 
     if (hello_end < record_end) {
         increment_telemetry_count(tls_hello_multi_message);
@@ -827,14 +836,16 @@ static __always_inline void parse_tls_hello(struct __sk_buff *skb, __u32 record_
         // and earlier (RFC 5246 Section 7.4.1.2), so its last ones tell handshakes apart.
         __u32 client_random;
         if (bpf_skb_load_bytes(skb, offset + PROTOCOL_VERSION_LENGTH + RANDOM_LENGTH - sizeof(client_random), &client_random, sizeof(client_random)) < 0) {
-            return;
+            return TLS_HELLO_MALFORMED;
         }
         if (client_random != wrapper->client_random) {
             wrapper->info.chosen_version = 0;
             wrapper->info.cipher_suite = 0;
             wrapper->info.offered_versions = 0;
             wrapper->info.key_exchange_group = 0;
+            wrapper->info.dhe_prime_size = 0;
             wrapper->info.alert_description = 0;
+            wrapper->server_flight_walked = 0;
             wrapper->client_random = client_random;
         }
         status = parse_client_hello(skb, offset, hello_end, data_end, &wrapper->info, resume);
@@ -845,12 +856,285 @@ static __always_inline void parse_tls_hello(struct __sk_buff *skb, __u32 record_
         }
         if (resume->mode != TLS_HELLO_RESUME_NONE) {
             increment_telemetry_count(tls_hello_continued);
-            return;
+            return status;
         }
     } else {
         status = parse_server_hello(skb, offset, hello_end, data_end, &wrapper->info);
     }
     count_tls_hello_status(status);
+    return status;
+}
+
+// TLS 1.2 ServerKeyExchange
+//
+// In TLS 1.2 the key exchange parameters of a (EC)DHE cipher suite are in the ServerKeyExchange, which follows the
+// ServerHello and the Certificate (RFC 5246 Section 7.3), usually a few KB into the server flight. The walk below
+// reads only record and handshake headers and skips everything else, so it works whether the server sends one
+// record per message or several messages per record, and whatever the segment boundaries split.
+
+#define TLS_HANDSHAKE_SERVER_KEY_EXCHANGE 12
+#define TLS_HANDSHAKE_SERVER_HELLO_DONE   14
+
+// ECParameters curve types (RFC 8422 Section 5.4)
+#define TLS_EC_CURVE_TYPE_EXPLICIT_PRIME 1
+#define TLS_EC_CURVE_TYPE_EXPLICIT_CHAR2 2
+#define TLS_EC_CURVE_TYPE_NAMED_CURVE    3
+// NamedCurve code points that stand for explicit curves (RFC 8422 Section 5.1.1)
+#define TLS_GROUP_ARBITRARY_EXPLICIT_PRIME 0xFF01
+#define TLS_GROUP_ARBITRARY_EXPLICIT_CHAR2 0xFF02
+
+// A handshake header and the start of a ServerKeyExchange are both read as 4 bytes. A ServerKeyExchange is longer:
+// ECDHE has curve_type(1) + named_curve(2) + public key length(1) + key, DHE has dh_p length(2) + dh_p + dh_g...
+#define TLS_FLIGHT_FIELD_LENGTH 4
+
+// Steps of the walk per segment. A step reads a header or skips to the end of a message, record or segment. A
+// flight in one segment takes 4 to 9 steps. Each step is about 230 instructions, and the program must stay under
+// the 4,096 instructions that kernels before 5.2 allow.
+#define TLS_FLIGHT_MAX_STEPS 12
+// Times the walk tail-calls itself to go on in the same packet once its steps are used up. A packet that GRO or TSO
+// merged can hold a whole flight, and short records take two steps each.
+#define TLS_FLIGHT_MAX_REENTRIES 4
+// The ServerKeyExchange must start within this many bytes after the ServerHello
+#define TLS_FLIGHT_MAX_BYTES 16384
+// Segments of the server flight walked, the ServerHello's included
+#define TLS_FLIGHT_MAX_SEGMENTS 16
+
+typedef enum {
+    TLS_KEY_EXCHANGE_NONE,
+    TLS_KEY_EXCHANGE_ECDHE,
+    TLS_KEY_EXCHANGE_DHE,
+} tls_key_exchange_t;
+
+// What the walk reads next, once the record header, if any, is read
+typedef enum {
+    TLS_FLIGHT_MSG_HEADER,
+    TLS_FLIGHT_SKIP,
+    TLS_FLIGHT_SKE,
+} tls_flight_phase_t;
+
+typedef enum {
+    // Still walking: only seen inside tls_flight_walk
+    TLS_FLIGHT_WALKING,
+    // Reached the end of the segment: the walk goes on in the next one
+    TLS_FLIGHT_CONTINUES,
+    TLS_FLIGHT_PARSED,
+    // The flight has no ServerKeyExchange: a resumed session, or a static key exchange
+    TLS_FLIGHT_ABSENT,
+    // A segment is missing
+    TLS_FLIGHT_TRUNCATED,
+    // Too many steps, bytes or segments
+    TLS_FLIGHT_LIMIT,
+    TLS_FLIGHT_MALFORMED,
+    // The steps for one call are used up before the end of the packet: the walk goes on in the same packet
+    TLS_FLIGHT_OUT_OF_STEPS,
+} tls_flight_status_t;
+
+// tls12_key_exchange tells whether a TLS 1.2 cipher suite has an ECDHE or DHE ServerKeyExchange. PSK suites are
+// left out, as their ServerKeyExchange starts with a PSK identity hint. A static (EC)DH suite in the list would
+// only make the walk end at ServerHelloDone.
+static __always_inline tls_key_exchange_t tls12_key_exchange(__u16 cipher_suite) {
+    switch (cipher_suite) {
+    // ECDHE_ECDSA and ECDHE_RSA with NULL, RC4, 3DES, AES-128 and AES-256 (RFC 8422)
+    case 0xC006: case 0xC007: case 0xC008: case 0xC009: case 0xC00A:
+    case 0xC010: case 0xC011: case 0xC012: case 0xC013: case 0xC014:
+    // AES with SHA-2 and GCM (RFC 5289)
+    case 0xC023: case 0xC024: case 0xC027: case 0xC028:
+    case 0xC02B: case 0xC02C: case 0xC02F: case 0xC030:
+    // Camellia (RFC 6367)
+    case 0xC072: case 0xC073: case 0xC076: case 0xC077:
+    case 0xC086: case 0xC087: case 0xC08A: case 0xC08B:
+    // AES-CCM (RFC 7251)
+    case 0xC0AC: case 0xC0AD: case 0xC0AE: case 0xC0AF:
+    // ChaCha20-Poly1305 (RFC 7905)
+    case 0xCCA8: case 0xCCA9:
+        return TLS_KEY_EXCHANGE_ECDHE;
+    // DHE_DSS and DHE_RSA with export, DES and 3DES (RFC 4346)
+    case 0x0011: case 0x0012: case 0x0013: case 0x0014: case 0x0015: case 0x0016:
+    // AES (RFC 5246, RFC 5288)
+    case 0x0032: case 0x0033: case 0x0038: case 0x0039:
+    case 0x0040: case 0x0067: case 0x006A: case 0x006B:
+    case 0x009E: case 0x009F: case 0x00A2: case 0x00A3:
+    // Camellia (RFC 5932, RFC 6367)
+    case 0x0044: case 0x0045: case 0x0087: case 0x0088:
+    case 0x00BD: case 0x00BE: case 0x00C3: case 0x00C4:
+    case 0xC07C: case 0xC07D:
+    // AES-CCM (RFC 6655)
+    case 0xC09E: case 0xC09F: case 0xC0A2: case 0xC0A3:
+    // ChaCha20-Poly1305 (RFC 7905)
+    case 0xCCAA:
+        return TLS_KEY_EXCHANGE_DHE;
+    default:
+        return TLS_KEY_EXCHANGE_NONE;
+    }
+}
+
+// parse_server_key_exchange reads the first TLS_FLIGHT_FIELD_LENGTH bytes of a ServerKeyExchange, as a big-endian
+// field, into found.
+// ECDHE (RFC 8422 Section 5.4): curve_type(1), then for a named curve the NamedCurve(2), which goes to
+// key_exchange_group. Explicit curves are reported as the code points that stand for them.
+// DHE (RFC 5246 Section 7.4.3): the length(2) of dh_p, in bytes, which must fit in the message of length msg_length.
+// It goes to dhe_prime_size in 64-bit units, rounded to the nearest, which also absorbs a leading zero byte. A prime
+// too large for the byte, above 16,320 bits, is left unknown.
+static __always_inline tls_flight_status_t parse_server_key_exchange(__u32 field, __u32 msg_length, __u8 key_exchange, tls_info_t *found) {
+    if (key_exchange == TLS_KEY_EXCHANGE_ECDHE) {
+        __u16 group = 0;
+        switch (field >> 24) {
+        case TLS_EC_CURVE_TYPE_NAMED_CURVE:
+            group = (field >> 8) & 0xFFFF;
+            break;
+        case TLS_EC_CURVE_TYPE_EXPLICIT_PRIME:
+            group = TLS_GROUP_ARBITRARY_EXPLICIT_PRIME;
+            break;
+        case TLS_EC_CURVE_TYPE_EXPLICIT_CHAR2:
+            group = TLS_GROUP_ARBITRARY_EXPLICIT_CHAR2;
+            break;
+        }
+        if (group == 0) {
+            return TLS_FLIGHT_MALFORMED;
+        }
+        found->key_exchange_group = group;
+        return TLS_FLIGHT_PARSED;
+    }
+
+    __u32 prime_length = field >> 16;
+    __u32 units = (prime_length + 4) / 8;
+    if (units == 0 || prime_length + 2 > msg_length) {
+        return TLS_FLIGHT_MALFORMED;
+    }
+    if (units <= 0xFF) {
+        found->dhe_prime_size = units;
+    }
+    return TLS_FLIGHT_PARSED;
+}
+
+// tls_flight_record_header moves the walk into the record whose header was just read.
+static __always_inline tls_flight_status_t tls_flight_record_header(tls_flight_progress_t *flight, __u8 content_type, __u16 version, __u16 length) {
+    flight->rec_read = 0;
+    // An abbreviated handshake goes on with ChangeCipherSpec, and a server can end the handshake with an alert.
+    if (content_type != TLS_HANDSHAKE) {
+        return TLS_FLIGHT_ABSENT;
+    }
+    if (!is_valid_tls_version(version) || length == 0 || length > TLS_MAX_PAYLOAD_LENGTH) {
+        return TLS_FLIGHT_MALFORMED;
+    }
+    flight->record_remaining = length;
+    return TLS_FLIGHT_WALKING;
+}
+
+// tls_flight_field acts on a handshake header, or on the start of the ServerKeyExchange, once all its bytes are read.
+static __always_inline tls_flight_status_t tls_flight_field(tls_flight_progress_t *flight, tls_info_t *found) {
+    __u32 field = flight->hs_acc;
+    flight->hs_read = 0;
+    if (flight->phase == TLS_FLIGHT_SKE) {
+        return parse_server_key_exchange(field, flight->msg_remaining, flight->key_exchange, found);
+    }
+
+    __u32 length = field & 0xFFFFFF;
+    switch (field >> 24) {
+    case TLS_HANDSHAKE_SERVER_KEY_EXCHANGE:
+        if (length < TLS_FLIGHT_FIELD_LENGTH) {
+            return TLS_FLIGHT_MALFORMED;
+        }
+        flight->msg_remaining = length;
+        flight->phase = TLS_FLIGHT_SKE;
+        return TLS_FLIGHT_WALKING;
+    case TLS_HANDSHAKE_SERVER_HELLO_DONE:
+        return TLS_FLIGHT_ABSENT;
+    }
+    if (length != 0) {
+        flight->msg_remaining = length;
+        flight->phase = TLS_FLIGHT_SKIP;
+    }
+    return TLS_FLIGHT_WALKING;
+}
+
+// tls_flight_walk walks the server flight in the packet from *offset, which it moves as it goes, until it finds the
+// ServerKeyExchange, which it parses into found, or reaches the end of the packet.
+// Each step skips to the end of a message, record or packet, or reads as much as the packet (and, inside a record,
+// the record) holds of a record header, a handshake header or the start of the ServerKeyExchange. A header split
+// by the end of a segment or record is accumulated in flight across the boundary.
+// flight and offset must point to map memory: each step reloads them, so that neither the compiler nor the verifier
+// specializes the code that follows for what the previous step found, which would make both grow with each step.
+static __always_inline tls_flight_status_t tls_flight_walk(struct __sk_buff *skb, tls_flight_progress_t *flight, __u32 *offset, __u32 data_end, tls_info_t *found) {
+    tls_flight_status_t status = TLS_FLIGHT_WALKING;
+
+    #pragma unroll(TLS_FLIGHT_MAX_STEPS)
+    for (int i = 0; i < TLS_FLIGHT_MAX_STEPS; i++) {
+        barrier();
+        __u32 off = *offset;
+        if (off >= data_end) {
+            break;
+        }
+        if (flight->walked >= TLS_FLIGHT_MAX_BYTES) {
+            status = TLS_FLIGHT_LIMIT;
+            break;
+        }
+        __u32 available = data_end - off;
+        bool in_record_header = flight->record_remaining == 0;
+        __u32 taken;
+
+        if (!in_record_header && flight->phase == TLS_FLIGHT_SKIP) {
+            taken = available;
+            if (taken > flight->record_remaining) {
+                taken = flight->record_remaining;
+            }
+            if (taken > flight->msg_remaining) {
+                taken = flight->msg_remaining;
+            }
+            flight->record_remaining -= taken;
+            flight->msg_remaining -= taken;
+            if (flight->msg_remaining == 0) {
+                flight->phase = TLS_FLIGHT_MSG_HEADER;
+            }
+        } else {
+            __u32 wanted;
+            if (in_record_header) {
+                wanted = sizeof(tls_record_header_t) - flight->rec_read;
+            } else {
+                wanted = TLS_FLIGHT_FIELD_LENGTH - flight->hs_read;
+                if (available > flight->record_remaining) {
+                    available = flight->record_remaining;
+                }
+            }
+            taken = wanted < available ? wanted : available;
+            // From 1 to 5 bytes. The mask lets the verifier bound the read to the buffer.
+            barrier_var(taken);
+            taken = ((taken - 1) & 7) + 1;
+            __u64 buffer = 0;
+            if (bpf_skb_load_bytes(skb, off, &buffer, taken) < 0) {
+                status = TLS_FLIGHT_TRUNCATED;
+                break;
+            }
+            __u64 bytes = bpf_be64_to_cpu(buffer) >> (64 - 8 * taken);
+            if (in_record_header) {
+                __u64 header = flight->rec_acc << (8 * taken) | bytes;
+                flight->rec_acc = header;
+                flight->rec_read += taken;
+                if (flight->rec_read >= sizeof(tls_record_header_t)) {
+                    status = tls_flight_record_header(flight, header >> 32, header >> 16, header);
+                }
+            } else {
+                flight->hs_acc = (__u64)flight->hs_acc << (8 * taken) | bytes;
+                flight->hs_read += taken;
+                flight->record_remaining -= taken;
+                if (flight->hs_read >= TLS_FLIGHT_FIELD_LENGTH) {
+                    status = tls_flight_field(flight, found);
+                }
+            }
+        }
+
+        *offset = off + taken;
+        flight->walked += taken;
+        if (status != TLS_FLIGHT_WALKING) {
+            break;
+        }
+    }
+
+    if (status == TLS_FLIGHT_WALKING) {
+        // The last step may have read the end of the packet.
+        status = *offset >= data_end ? TLS_FLIGHT_CONTINUES : TLS_FLIGHT_OUT_OF_STEPS;
+    }
+    return status;
 }
 
 // is_tls_handshake_type checks if the handshake type at the given offset matches the expected type (e.g., ClientHello or ServerHello)

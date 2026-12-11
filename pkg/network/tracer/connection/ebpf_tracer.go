@@ -54,6 +54,10 @@ const (
 var tcpOngoingConnectMapTTL = 30 * time.Minute.Nanoseconds()
 var tlsTagsMapTTL = 3 * time.Minute.Nanoseconds()
 
+// A TLS handshake parse that continues in a later segment ends within a few round trips, so one that has gone on
+// this long missed its end.
+var tlsHandshakeContinuationTTL = time.Minute.Nanoseconds()
+
 var (
 	// these primarily exist for mocking out in tests
 	skTracerLoader     = sk.LoadTracer
@@ -86,6 +90,13 @@ type EbpfTracerTelemetryData struct {
 	tlsHelloMalformed           *prometheus.Desc
 	tlsAlertBeforeServerHello   *prometheus.Desc
 	tlsHelloContinued           *prometheus.Desc
+	tlsSKEParsed                *prometheus.Desc
+	tlsSKEAbsent                *prometheus.Desc
+	tlsSKETruncated             *prometheus.Desc
+	tlsSKELimit                 *prometheus.Desc
+	tlsSKEMalformed             *prometheus.Desc
+	tlsServerFlightContinued    *prometheus.Desc
+	tlsContinuationInsertFailed *prometheus.Desc
 	ongoingConnectPidCleaned    telemetryComponent.Counter
 	PidCollisions               *telemetryComponent.StatCounterWrapper
 	iterationDups               telemetryComponent.Counter
@@ -117,6 +128,13 @@ var EbpfTracerTelemetry = EbpfTracerTelemetryData{
 	prometheus.NewDesc(connTracerModuleName+"__tls_hello_malformed", "Counter measuring the number of TLS hellos with inconsistent length fields", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_alert_before_server_hello", "Counter measuring the number of fatal TLS alerts seen before a ServerHello, i.e. rejected handshakes", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_hello_continued", "Counter measuring the number of TLS client hellos whose parse continued in a later segment; the outcome is counted once it ends", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tls_ske_parsed", "Counter measuring the number of TLS 1.2 ServerKeyExchange messages whose ECDHE curve or DHE prime size was read", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tls_ske_absent", "Counter measuring the number of TLS 1.2 (EC)DHE server flights that ended without a ServerKeyExchange, such as resumed sessions", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tls_ske_truncated", "Counter measuring the number of TLS 1.2 server flight walks abandoned on a missing segment", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tls_ske_limit", "Counter measuring the number of TLS 1.2 server flight walks abandoned after too many steps, bytes or segments", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tls_ske_malformed", "Counter measuring the number of TLS 1.2 server flights with inconsistent record, handshake or ServerKeyExchange fields", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tls_server_flight_continued", "Counter measuring the number of TLS 1.2 server flight walks that went on past the ServerHello's segment", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tls_continuation_insert_failed", "Counter measuring the number of TLS handshake parses that couldn't continue in a later segment because the continuation map update failed", nil, nil),
 	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "ongoing_connect_pid_cleaned", []string{}, "Counter measuring the number of tcp_ongoing_connect_pid entries cleaned in userspace"),
 	telemetryComponent.NewStatCounterWrapper(telemetryimpl.GetCompatComponent(), connTracerModuleName, "pid_collisions", []string{}, "Counter measuring number of process collisions"),
 	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "iteration_dups", []string{}, "Counter measuring the number of connections iterated more than once"),
@@ -145,6 +163,9 @@ type ebpfTracer struct {
 	ongoingConnectCleaner *ddebpf.MapCleaner[netebpf.SkpConn, netebpf.PidTs]
 	// periodically clean the enhanced TLS tags map
 	TLSTagsCleaner *ddebpf.MapCleaner[netebpf.ConnTuple, netebpf.TLSTagsWrapper]
+	// TLSContinuationCleaner removes TLS handshake parses that never ended, such as on a connection that was never
+	// seen closing
+	TLSContinuationCleaner *ddebpf.MapCleaner[netebpf.ConnTuple, netebpf.TLSHandshakeContinuation]
 
 	removeTuple *netebpf.ConnTuple
 
@@ -605,6 +626,7 @@ func (t *ebpfTracer) Stop() {
 		t.closeConsumer.Stop()
 		t.ongoingConnectCleaner.Stop()
 		t.TLSTagsCleaner.Stop()
+		t.TLSContinuationCleaner.Stop()
 		if t.closeTracer != nil {
 			t.closeTracer()
 		}
@@ -890,6 +912,13 @@ func (t *ebpfTracer) Describe(ch chan<- *prometheus.Desc) {
 	ch <- EbpfTracerTelemetry.tlsHelloMalformed
 	ch <- EbpfTracerTelemetry.tlsAlertBeforeServerHello
 	ch <- EbpfTracerTelemetry.tlsHelloContinued
+	ch <- EbpfTracerTelemetry.tlsSKEParsed
+	ch <- EbpfTracerTelemetry.tlsSKEAbsent
+	ch <- EbpfTracerTelemetry.tlsSKETruncated
+	ch <- EbpfTracerTelemetry.tlsSKELimit
+	ch <- EbpfTracerTelemetry.tlsSKEMalformed
+	ch <- EbpfTracerTelemetry.tlsServerFlightContinued
+	ch <- EbpfTracerTelemetry.tlsContinuationInsertFailed
 	ch <- EbpfTracerTelemetry.tcpFailedConnections
 }
 
@@ -932,6 +961,13 @@ func (t *ebpfTracer) Collect(ch chan<- prometheus.Metric) {
 		{EbpfTracerTelemetry.tlsHelloMalformed, ebpfTelemetry.Tls_hello_malformed},
 		{EbpfTracerTelemetry.tlsAlertBeforeServerHello, ebpfTelemetry.Tls_alert_before_server_hello},
 		{EbpfTracerTelemetry.tlsHelloContinued, ebpfTelemetry.Tls_hello_continued},
+		{EbpfTracerTelemetry.tlsSKEParsed, ebpfTelemetry.Tls_ske_parsed},
+		{EbpfTracerTelemetry.tlsSKEAbsent, ebpfTelemetry.Tls_ske_absent},
+		{EbpfTracerTelemetry.tlsSKETruncated, ebpfTelemetry.Tls_ske_truncated},
+		{EbpfTracerTelemetry.tlsSKELimit, ebpfTelemetry.Tls_ske_limit},
+		{EbpfTracerTelemetry.tlsSKEMalformed, ebpfTelemetry.Tls_ske_malformed},
+		{EbpfTracerTelemetry.tlsServerFlightContinued, ebpfTelemetry.Tls_server_flight_continued},
+		{EbpfTracerTelemetry.tlsContinuationInsertFailed, ebpfTelemetry.Tls_continuation_insert_failed},
 	} {
 		ch <- prometheus.MustNewConstMetric(c.desc, prometheus.CounterValue, float64(c.value))
 	}
@@ -1190,6 +1226,7 @@ func (t *ebpfTracer) getTCPEventStats(tuple *netebpf.ConnTuple, stats *netebpf.T
 func (t *ebpfTracer) setupMapCleaners(m *manager.Manager) {
 	t.setupOngoingConnectMapCleaner(m)
 	t.setupTLSTagsMapCleaner(m)
+	t.setupTLSContinuationMapCleaner(m)
 }
 
 // setupOngoingConnectMapCleaner sets up a map cleaner for the tcp_ongoing_connect_pid map
@@ -1243,4 +1280,28 @@ func (t *ebpfTracer) setupTLSTagsMapCleaner(m *manager.Manager) {
 	})
 
 	t.TLSTagsCleaner = TLSTagsMapCleaner
+}
+
+// setupTLSContinuationMapCleaner sets up a map cleaner for the tls_handshake_continuation map
+func (t *ebpfTracer) setupTLSContinuationMapCleaner(m *manager.Manager) {
+	continuationMap, ok, err := m.GetMap(probes.TLSHandshakeContinuationMap)
+	if err != nil {
+		log.Errorf("error getting %v map: %s", probes.TLSHandshakeContinuationMap, err)
+		return
+	}
+	if !ok {
+		return
+	}
+
+	cleaner, err := ddebpf.NewMapCleaner[netebpf.ConnTuple, netebpf.TLSHandshakeContinuation](continuationMap, 1024, probes.TLSHandshakeContinuationMap, "npm_tracer")
+	if err != nil {
+		log.Errorf("error creating map cleaner: %s", err)
+		return
+	}
+	cleaner.Start(time.Second*31, nil, nil, func(now int64, _ netebpf.ConnTuple, val netebpf.TLSHandshakeContinuation) bool {
+		started := int64(val.Started)
+		return started > 0 && now-started > tlsHandshakeContinuationTTL
+	})
+
+	t.TLSContinuationCleaner = cleaner
 }
