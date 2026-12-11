@@ -617,6 +617,34 @@ var specActivities = []specActivity{
 	}},
 }
 
+// The first seen of a node is set once, to the timestamp of the event that created it. The last seen is the
+// timestamp of the most recent event that refreshed the node.
+func TestWorkloadProfileSpec_BaseNodeSeen(t *testing.T) {
+	for _, activity := range specActivitiesExcept("bind", "connect", "directory", "socket") {
+		t.Run(activity.name, func(t *testing.T) {
+			tree := newSpecTree()
+			node := activity.insert(t, tree, specTag1, specAt(10))
+			firstSeen, lastSeen := specSeen(t, tree, node, specTag1)
+			assert.Equal(t, specNs(10), firstSeen, "the first seen is the timestamp of the event that created the node")
+			assert.Equal(t, specNs(10), lastSeen)
+
+			again := activity.insert(t, tree, specTag1, specAt(20))
+			require.Same(t, node, again, "the same activity reaches the same node")
+			firstSeen, lastSeen = specSeen(t, tree, node, specTag1)
+			assert.Equal(t, specNs(10), firstSeen, "a later event does not move the first seen")
+			assert.Equal(t, specNs(20), lastSeen, "the last seen is the timestamp of the most recent event")
+
+			assert.Equal(t, []string{specTag1}, specTags(tree, node), "the seen element holds the tag of the profile")
+
+			// an event that arrives late doesn't move the last seen back, nor the first seen
+			activity.insert(t, tree, specTag1, specAt(5))
+			firstSeen, lastSeen = specSeen(t, tree, node, specTag1)
+			assert.Equal(t, specNs(10), firstSeen, "the first seen is set once")
+			assert.Equal(t, specNs(20), lastSeen, "the last seen is the timestamp of the most recent event")
+		})
+	}
+}
+
 // The last anomaly sent of a node is unset until an anomaly is sent, and it is not the last seen.
 func TestWorkloadProfileSpec_BaseNodeLastAnomalySent(t *testing.T) {
 	for _, activity := range specActivitiesExcept("directory", "socket") {
