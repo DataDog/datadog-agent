@@ -2615,25 +2615,25 @@ func TestScoringAlgorithmsExactAndProperties(t *testing.T) {
 	fiveMedium := [5]int{0, 0, 5, 0, 0}
 	fiveMediumOneVeryLow := [5]int{1, 0, 5, 0, 0}
 
-	require.InDelta(t, 1.0*(1-math.Exp(-5.0/k)), computeScoreInput(fiveMedium, 5, 5.0, k, ScoringAlgorithmMeanSaturation), 1e-12)
-	require.InDelta(t, (5.2/6.0)*(1-math.Exp(-6.0/k)), computeScoreInput(fiveMediumOneVeryLow, 6, 5.2, k, ScoringAlgorithmMeanSaturation), 1e-12)
-	require.InDelta(t, 1.0*(1-math.Exp(-5.2/(1.0*k))), computeScoreInput(fiveMediumOneVeryLow, 6, 5.2, k, ScoringAlgorithmMaxWeightSaturation), 1e-12)
+	require.InDelta(t, 1.0*(1-math.Exp(-5.0/k)), computeScoreInput(fiveMedium, 5, 5.0, k, scoringAlgoMeanSaturation), 1e-12)
+	require.InDelta(t, (5.2/6.0)*(1-math.Exp(-6.0/k)), computeScoreInput(fiveMediumOneVeryLow, 6, 5.2, k, scoringAlgoMeanSaturation), 1e-12)
+	require.InDelta(t, 1.0*(1-math.Exp(-5.2/(1.0*k))), computeScoreInput(fiveMediumOneVeryLow, 6, 5.2, k, scoringAlgoMaxWeightSaturation), 1e-12)
 
 	// Mixed-level bins from lock-contention: [23, 22, 4, 8, 10], count=67, weightSum=65.6.
 	mixed := [5]int{23, 22, 4, 8, 10}
 	mixedWeightSum := 23*0.2 + 22*0.5 + 4*1.0 + 8*2.0 + 10*3.0
 	require.Less(t,
-		computeScoreInput(mixed, 67, mixedWeightSum, k, ScoringAlgorithmMeanSaturation),
-		computeScoreInput(mixed, 67, mixedWeightSum, k, ScoringAlgorithmMaxWeightSaturation),
+		computeScoreInput(mixed, 67, mixedWeightSum, k, scoringAlgoMeanSaturation),
+		computeScoreInput(mixed, 67, mixedWeightSum, k, scoringAlgoMaxWeightSaturation),
 	)
-	require.InDelta(t, 3.0*(1-math.Exp(-mixedWeightSum/(3.0*k))), computeScoreInput(mixed, 67, mixedWeightSum, k, ScoringAlgorithmMaxWeightSaturation), 1e-12)
+	require.InDelta(t, 3.0*(1-math.Exp(-mixedWeightSum/(3.0*k))), computeScoreInput(mixed, 67, mixedWeightSum, k, scoringAlgoMaxWeightSaturation), 1e-12)
 
 	// Monotonicity: adding a single anomaly at any level never decreases max_weight_saturation.
-	baseScore := computeScoreInput(fiveMedium, 5, 5.0, k, ScoringAlgorithmMaxWeightSaturation)
+	baseScore := computeScoreInput(fiveMedium, 5, 5.0, k, scoringAlgoMaxWeightSaturation)
 	for addLevel := 0; addLevel < len(levelWeights); addLevel++ {
 		nextBins := fiveMedium
 		nextBins[addLevel]++
-		nextScore := computeScoreInput(nextBins, 6, 5.0+levelWeights[addLevel], k, ScoringAlgorithmMaxWeightSaturation)
+		nextScore := computeScoreInput(nextBins, 6, 5.0+levelWeights[addLevel], k, scoringAlgoMaxWeightSaturation)
 		require.GreaterOrEqual(t, nextScore, baseScore, "addLevel=%d", addLevel)
 	}
 
@@ -2643,22 +2643,22 @@ func TestScoringAlgorithmsExactAndProperties(t *testing.T) {
 		bins[level] = 4
 		wSum := 4 * levelWeights[level]
 		want := levelWeights[level] * (1 - math.Exp(-4.0/k))
-		for _, algo := range []string{
-			ScoringAlgorithmMeanSaturation,
-			ScoringAlgorithmMaxWeightSaturation,
+		for _, algo := range []scoringAlgorithm{
+			scoringAlgoMeanSaturation,
+			scoringAlgoMaxWeightSaturation,
 		} {
-			require.InDelta(t, want, computeScoreInput(bins, 4, wSum, k, algo), 1e-12, "level=%d algo=%s", level, algo)
+			require.InDelta(t, want, computeScoreInput(bins, 4, wSum, k, algo), 1e-12, "level=%d algo=%d", level, algo)
 		}
 	}
 
 	// Noise cap: 50 VeryLow series stay <= 0.2 for both algorithms.
 	noiseBins := [5]int{50, 0, 0, 0, 0}
 	noiseSum := 50 * levelWeights[0]
-	for _, algo := range []string{
-		ScoringAlgorithmMeanSaturation,
-		ScoringAlgorithmMaxWeightSaturation,
+	for _, algo := range []scoringAlgorithm{
+		scoringAlgoMeanSaturation,
+		scoringAlgoMaxWeightSaturation,
 	} {
-		require.LessOrEqual(t, computeScoreInput(noiseBins, 50, noiseSum, k, algo), levelWeights[0]+1e-12, "algo=%s", algo)
+		require.LessOrEqual(t, computeScoreInput(noiseBins, 50, noiseSum, k, algo), levelWeights[0]+1e-12, "algo=%d", algo)
 	}
 }
 

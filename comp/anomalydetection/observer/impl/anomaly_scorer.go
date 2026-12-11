@@ -638,6 +638,8 @@ type anomalyScorer struct {
 	dispatchersMu sync.RWMutex
 
 	config AnomalyScorerConfig
+	// algorithm caches the parsed ScoringAlgorithm enum for the per-second hot path.
+	algorithm scoringAlgorithm
 
 	// history is populated only for interactive replay introspection.
 	history *scorerHistory
@@ -746,6 +748,7 @@ func newAnomalyScorerBase(cfg AnomalyScorerConfig) *anomalyScorer {
 	}
 	scorer := &anomalyScorer{
 		config:        cfg,
+		algorithm:     parseScoringAlgorithm(cfg.ScoringAlgorithm),
 		pending:       make(map[int64][]observerdef.Anomaly),
 		windowMap:     make(map[string]windowEntry),
 		failureFloors: make(map[string]failureFloor),
@@ -1239,7 +1242,7 @@ func (s *anomalyScorer) advanceSecond(sec int64, recognize bool) secState {
 		s.replay.firstSecond = sec
 		s.replay.saveCheckpoint(sec-1, s.score, true)
 	}
-	bucket, next := scoreSecond(sec, inputs, cfg, s.windowMap, s.failureFloors, s.score)
+	bucket, next := scoreSecond(sec, inputs, cfg, s.algorithm, s.windowMap, s.failureFloors, s.score)
 	var discovery severityDiscovery
 	if next.level > s.score.level {
 		discovery = severityDiscovery{level: next.level, crossing: sec}
@@ -1282,7 +1285,7 @@ func mergeScoringInputs(sec int64, inputs []scoringInput, window map[string]wind
 
 // scoreSecond updates the evidence window in place and computes the next score
 // and raw severity from the previous second.
-func scoreSecond(sec int64, inputs []scoringInput, cfg observerdef.AnomalyScorerConfig, window map[string]windowEntry, floors map[string]failureFloor, previous scoringState) (observerdef.AnomalyScoreBucket, scoringState) {
+func scoreSecond(sec int64, inputs []scoringInput, cfg observerdef.AnomalyScorerConfig, algorithm scoringAlgorithm, window map[string]windowEntry, floors map[string]failureFloor, previous scoringState) (observerdef.AnomalyScoreBucket, scoringState) {
 	mergeScoringInputs(sec, inputs, window, floors)
 
 	// A newer, weaker anomaly must not extend the lifetime of an older peak.
@@ -1322,7 +1325,7 @@ func scoreSecond(sec int64, inputs []scoringInput, cfg observerdef.AnomalyScorer
 
 	var input float64
 	if count > 0 {
-		input = computeScoreInput(bins, count, weightSum, cfg.SaturationK, cfg.ScoringAlgorithm)
+		input = computeScoreInput(bins, count, weightSum, cfg.SaturationK, algorithm)
 	}
 
 	// Fresh failure evidence sets a floor rather than adding to the input, so
@@ -1359,6 +1362,13 @@ func scoreSecond(sec int64, inputs []scoringInput, cfg observerdef.AnomalyScorer
 	}, scoringState{ewma: ewma, level: level, initialized: true}
 }
 
+type scoringAlgorithm uint8
+
+const (
+	scoringAlgoMaxWeightSaturation scoringAlgorithm = iota
+	scoringAlgoMeanSaturation
+)
+
 const (
 	maxAnomalyReorderingWindowSecs = 60 * 60
 	lateAnomalyIgnore              = "ignore"
@@ -1377,12 +1387,19 @@ func ValidScoringAlgorithm(algorithm string) bool {
 	return algorithm == ScoringAlgorithmMeanSaturation || algorithm == ScoringAlgorithmMaxWeightSaturation
 }
 
-func computeScoreInput(bins [5]int, count int, weightSum float64, saturationK float64, algorithm string) float64 {
+func parseScoringAlgorithm(algorithm string) scoringAlgorithm {
+	if algorithm == ScoringAlgorithmMeanSaturation {
+		return scoringAlgoMeanSaturation
+	}
+	return scoringAlgoMaxWeightSaturation
+}
+
+func computeScoreInput(bins [5]int, count int, weightSum float64, saturationK float64, algorithm scoringAlgorithm) float64 {
 	if count <= 0 || saturationK <= 0 {
 		return 0
 	}
 	switch algorithm {
-	case ScoringAlgorithmMaxWeightSaturation:
+	case scoringAlgoMaxWeightSaturation:
 		maxWeight := 0.0
 		for level := len(bins) - 1; level >= 0; level-- {
 			if bins[level] > 0 {
@@ -1598,7 +1615,7 @@ func (s *anomalyScorer) replayScoredSeconds(start int64, forward []secState) sev
 	sawHighDiscovery := false
 	forwardStart := forward[0].sec
 	for sec := start; sec <= s.lastAdvancedSec; sec++ {
-		bucket, next := scoreSecond(sec, h.journal[sec], cfg, s.windowMap, s.failureFloors, previous)
+		bucket, next := scoreSecond(sec, h.journal[sec], cfg, s.algorithm, s.windowMap, s.failureFloors, previous)
 		var ordinary severityDiscovery
 		if sec >= forwardStart {
 			st := &forward[sec-forwardStart]
