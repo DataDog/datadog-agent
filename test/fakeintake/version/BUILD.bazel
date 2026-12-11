@@ -40,11 +40,11 @@ run_binary(
     ],
     outs = ["VERSION.gen"],
     args = [
+        "--go-sum=$(execpath //test/fakeintake:go.sum)",
+        "--output=$(execpath VERSION.gen)",
         "$(execpath :reference_server)",
         "$(execpath //pkg/zstd:zstd_cgo.go)",
         "$(execpath //test/fakeintake:Dockerfile)",
-        "$(execpath //test/fakeintake:go.sum)",
-        "$(execpath VERSION.gen)",
     ],
     tool = ":version_tool",
 )
