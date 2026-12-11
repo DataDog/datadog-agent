@@ -10,3 +10,19 @@ cc_test(
     target_compatible_with = ["@platforms//os:linux"],
     deps = ["//pkg/network/ebpf/c:ebpf_c_network"],
 )
+
+# Replays the fuzz target over the fixtures, their truncations and single-byte corruptions.
+cc_test(
+    name = "parser_fuzz_test",
+    size = "small",
+    srcs = ["parser-fuzz.c"],
+    args = ["$(rootpaths :fixtures)"],
+    data = [":fixtures"],
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["//pkg/network/ebpf/c:ebpf_c_network"],
+)
+
+filegroup(
+    name = "fixtures",
+    srcs = glob(["*.der"]),
+)

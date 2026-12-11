@@ -636,6 +636,15 @@ properties:
         format: duration
         tags:
         - golang_type:duration
+      cert_collection_max_tracked_certs:
+        node_type: setting
+        type: integer
+        default: 4096
+        description: |-
+          Maximum number of distinct TLS certificates, sent or received, that TLS
+          certificate collection tracks at once.
+        tags:
+        - golang_type:int64
       closed_buffer_wakeup_count:
         node_type: setting
         type: integer

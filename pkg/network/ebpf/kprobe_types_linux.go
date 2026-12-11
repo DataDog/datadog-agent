@@ -46,9 +46,9 @@ type ConnStats struct {
 	Direction         uint8
 	Tls_tags          TLSTags
 	X_pad             [2]uint8
-	Cert_id           uint32
 	Tls_client_random uint32
-	Pad_cgo_0         [4]byte
+	Cert_id           uint64
+	Peer_cert_id      uint64
 }
 type Conn struct {
 	Tup        ConnTuple
@@ -84,6 +84,8 @@ type Telemetry struct {
 	Tls_hello_malformed              uint64
 	Tls_alert_before_server_hello    uint64
 	Tls_hello_continued              uint64
+	Tls_cert_info_update_failed      uint64
+	Tls_cert_handshake_update_failed uint64
 }
 type PortBinding struct {
 	Netns     uint32
@@ -128,13 +130,16 @@ type TLSTagsWrapper struct {
 	Pad_cgo_0 [4]byte
 }
 type CertItem struct {
-	Timestamp uint64
-	Serial    CertSerial
-	Domain    CertDomain
-	Validity  CertValidity
-	Algs      CertAlgs
-	Ca_algs   CertAlgs
-	Pad_cgo_0 [6]byte
+	Timestamp   uint64
+	Serial      CertSerial
+	Domain      CertDomain
+	Validity    CertValidity
+	Algs        CertAlgs
+	Aki         CertKeyID
+	Top_aki     CertKeyID
+	Ca_algs     [3]CertAlgs
+	Chain_depth uint8
+	Pad_cgo_0   [7]byte
 }
 type CertSerial struct {
 	Len  uint8
@@ -156,12 +161,20 @@ type CertAlgs struct {
 	Key_algorithm       CertOID
 	Key_params          CertOID
 	Signature_algorithm CertOID
+	Signature_hash      CertOID
 	Key_bits            uint16
 }
+type SSLHandshakeKey struct {
+	Ctx  uint64
+	Side uint64
+}
 type SSLHandshakeState struct {
-	Item      CertItem
-	Id        uint32
-	Pad_cgo_0 [4]byte
+	Item CertItem
+	Id   uint64
+}
+type CertKeyID struct {
+	Len  uint8
+	Data [20]uint8
 }
 
 type _Ctype_struct_sock uint64
@@ -183,7 +196,7 @@ const (
 	Assured ConnFlags = 0x4
 )
 
-const SizeofConn = 0xa8
+const SizeofConn = 0xb0
 
 type ClassificationProgram = uint32
 type ClassificationTLSProgram = uint32

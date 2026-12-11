@@ -132,8 +132,9 @@ func ConfigureOptions(options *manager.Options, cfg *config.Config) error {
 		MaxEntries: cfg.MaxTrackedConnections / 32,
 		EditorFlag: manager.EditMaxEntries,
 	}
+	// one entry per distinct certificate flight on the host, local or peer, not per connection
 	options.MapSpecEditors[probes.SSLCertInfoMap] = manager.MapSpecEditor{
-		MaxEntries: cfg.MaxTrackedConnections / 32,
+		MaxEntries: cfg.CertCollectionMaxTrackedCerts,
 		EditorFlag: manager.EditMaxEntries,
 	}
 
@@ -148,8 +149,8 @@ type SSLCertsProgram struct {
 	cfg                      *config.Config
 	ebpfManager              *manager.Manager
 	attacher                 *uprobes.UprobeAttacher
-	handshakeStateMapCleaner *ddebpf.MapCleaner[uint64, netebpf.SSLHandshakeState]
-	sslCertInfoMapCleaner    *ddebpf.MapCleaner[uint32, netebpf.CertItem]
+	handshakeStateMapCleaner *ddebpf.MapCleaner[netebpf.SSLHandshakeKey, netebpf.SSLHandshakeState]
+	sslCertInfoMapCleaner    *ddebpf.MapCleaner[uint64, netebpf.CertItem]
 }
 
 // NewSSLCertsProgram creates an SSLCertsProgram for the given ebpf manager
@@ -228,12 +229,12 @@ func (p *SSLCertsProgram) setupHandshakeStateMapCleaner(cfg *config.Config) erro
 		return fmt.Errorf("setupHandshakeStateMapCleaner failed to get map: %w", err)
 	}
 
-	p.handshakeStateMapCleaner, err = ddebpf.NewMapCleaner[uint64, netebpf.SSLHandshakeState](mapObj, defaultMapCleanerBatchSize, probes.SSLHandshakeStateMap, CNMModuleName)
+	p.handshakeStateMapCleaner, err = ddebpf.NewMapCleaner[netebpf.SSLHandshakeKey, netebpf.SSLHandshakeState](mapObj, defaultMapCleanerBatchSize, probes.SSLHandshakeStateMap, CNMModuleName)
 	if err != nil {
 		return fmt.Errorf("setupHandshakeStateMapCleaner failed to create cleaner: %w", err)
 	}
 
-	p.handshakeStateMapCleaner.Start(cfg.CertCollectionMapCleanerInterval, nil, nil, func(now int64, _ uint64, val netebpf.SSLHandshakeState) bool {
+	p.handshakeStateMapCleaner.Start(cfg.CertCollectionMapCleanerInterval, nil, nil, func(now int64, _ netebpf.SSLHandshakeKey, val netebpf.SSLHandshakeState) bool {
 		ts := int64(val.Item.Timestamp)
 		expired := ts > 0 && now-ts > handshakeStateTTL.Nanoseconds()
 		return expired
@@ -248,12 +249,12 @@ func (p *SSLCertsProgram) setupSSLCertInfoMapCleaner(cfg *config.Config) error {
 		return fmt.Errorf("setupSSLCertInfoMapCleaner failed to get map: %w", err)
 	}
 
-	p.sslCertInfoMapCleaner, err = ddebpf.NewMapCleaner[uint32, netebpf.CertItem](mapObj, defaultMapCleanerBatchSize, probes.SSLCertInfoMap, CNMModuleName)
+	p.sslCertInfoMapCleaner, err = ddebpf.NewMapCleaner[uint64, netebpf.CertItem](mapObj, defaultMapCleanerBatchSize, probes.SSLCertInfoMap, CNMModuleName)
 	if err != nil {
 		return fmt.Errorf("setupSSLCertInfoMapCleaner failed to create cleaner: %w", err)
 	}
 
-	p.sslCertInfoMapCleaner.Start(cfg.CertCollectionMapCleanerInterval, nil, nil, func(now int64, _ uint32, val netebpf.CertItem) bool {
+	p.sslCertInfoMapCleaner.Start(cfg.CertCollectionMapCleanerInterval, nil, nil, func(now int64, _ uint64, val netebpf.CertItem) bool {
 		ts := int64(val.Timestamp)
 		expired := ts > 0 && now-ts > certItemTTL.Nanoseconds()
 		return expired
