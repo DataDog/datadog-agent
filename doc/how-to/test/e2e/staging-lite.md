@@ -15,35 +15,47 @@ This is a prototype. Its workloads reproduce three past regressions, see [Reprod
 
 ## Prerequisites
 
-The [E2E one-time setup](index.md#one-time-setup) (`dda inv e2e.setup --team=<github-team>`) and, to deploy a
-locally built image, Docker on the machine running the commands.
+- The [E2E one-time setup](index.md#one-time-setup) (`dda inv e2e.setup --team=<github-team>`): the keypair, the
+  Pulumi passphrase and the AWS SSO profiles staging-lite uses.
+- The Pulumi CLI the Agent pins, installed once in the Pulumi home:
+  `bazel run @pulumi//:install -- --destdir=$HOME/.pulumi`.
+- To deploy a locally built image, Docker on the machine running the commands.
+
+staging-lite is a standalone Go command, run with Bazel, which builds it when its sources change; the examples
+below use this alias:
+
+```bash
+alias staging-lite='bazel run //test/e2e-framework/cmd/staging-lite --'
+```
+
+The `dda inv staging-lite.*` tasks still call it, and are deprecated.
 
 ## Commands
 
 ```bash
 # Once: the VM, the kind cluster and the fakeintake, without any Agent.
-dda inv staging-lite.up --name my-sbx
+staging-lite up --name my-sbx
 
 # Install or upgrade the Agent, from one of:
-dda inv staging-lite.deploy --name my-sbx                     # the latest nightly of main
-dda inv staging-lite.deploy --name my-sbx --flags="--agent-image <registry>/agent:<tag>"
-dda inv staging-lite.deploy --name my-sbx --flags="--local-image my-agent:dev"
-dda inv staging-lite.deploy --name my-sbx \
-  --flags="--overlay ./bin/agent/agent=/opt/datadog-agent/bin/agent/agent"
+staging-lite deploy --name my-sbx                     # the latest nightly of main
+staging-lite deploy --name my-sbx --agent-image <registry>/agent:<tag>
+staging-lite deploy --name my-sbx --local-image my-agent:dev
+staging-lite deploy --name my-sbx \
+  --overlay ./bin/agent/agent=/opt/datadog-agent/bin/agent/agent
 
 # Create short-lived pods and check that each one's log line reaches fakeintake.
-dda inv staging-lite.churn --name my-sbx --flags="--pods 50 --lifetime 2s"
+staging-lite churn --name my-sbx --pods 50 --lifetime 2s
 
 # Both, timed: the loop to run after each change.
-dda inv staging-lite.iterate --name my-sbx --flags="--overlay ./bin/agent/agent=/opt/datadog-agent/bin/agent/agent"
+staging-lite iterate --name my-sbx --overlay ./bin/agent/agent=/opt/datadog-agent/bin/agent/agent
 
 # When done.
-dda inv staging-lite.down --name my-sbx
+staging-lite down --name my-sbx
 ```
 
 Each command prints a JSON summary on stdout, with the time spent in each step; `churn` and `iterate`
 exit with a non-zero status when fewer pods than `--min-coverage` (default: all of them) had their log line
-in fakeintake. Run `test/e2e-framework/bin/staging-lite <command> -h` for every flag.
+in fakeintake. Run `staging-lite <command> -h` for every flag.
 
 ### Deploying a change without a CI pipeline
 
@@ -71,15 +83,15 @@ A pipeline publishes its Agent image as `agent-qa:<pipeline-id>-<first 8 charact
 Cluster Agent image as `cluster-agent-qa:<…>`, in the agent-qa ECR. Pass them like any other image:
 
 ```bash
-dda inv staging-lite.deploy --name my-sbx \
-  --flags="--agent-image 669783387624.dkr.ecr.us-east-1.amazonaws.com/agent-qa:<pipeline-id>-<sha8>"
+staging-lite deploy --name my-sbx \
+  --agent-image 669783387624.dkr.ecr.us-east-1.amazonaws.com/agent-qa:<pipeline-id>-<sha8>
 # Or your change overlaid on the build of a pipeline, e.g. of main:
-dda inv staging-lite.iterate --name my-sbx \
-  --flags="--overlay-base 669783387624.dkr.ecr.us-east-1.amazonaws.com/agent-qa:<pipeline-id>-<sha8> --overlay ./bin/agent/agent=/opt/datadog-agent/bin/agent/agent"
+staging-lite iterate --name my-sbx \
+  --overlay-base 669783387624.dkr.ecr.us-east-1.amazonaws.com/agent-qa:<pipeline-id>-<sha8> --overlay ./bin/agent/agent=/opt/datadog-agent/bin/agent/agent
 ```
 
-When an image flag names the agent-qa or the agent-sandbox ECR, the tasks get a token for it, as `new-e2e-tests.run`
-does, with the profile `dda inv e2e.setup` configures. Both installers make it the `registry-credentials` image pull
+When an image flag names the agent-qa or the agent-sandbox ECR, staging-lite gets a token for it, as `new-e2e-tests.run`
+does, with the AWS profiles `dda inv e2e.setup` configures. Both installers make it the `registry-credentials` image pull
 Secret of the Agent workloads, and the VM logs in with it to pull an `--overlay-base`. The token lasts 12 hours, and
 the next `deploy` or `iterate` naming such an image renews it.
 
@@ -91,9 +103,9 @@ product pointed at fakeintake, the Kubernetes resources sent to dddev with `--dd
 same way.
 
 ```bash
-dda inv staging-lite.deploy --name my-sbx --flags="--installer operator"
-dda inv staging-lite.iterate --name my-sbx \
-  --flags="--installer operator --datadog-agent dda.yaml --overlay ./bin/agent/agent=/opt/datadog-agent/bin/agent/agent"
+staging-lite deploy --name my-sbx --installer operator
+staging-lite iterate --name my-sbx \
+  --installer operator --datadog-agent dda.yaml --overlay ./bin/agent/agent=/opt/datadog-agent/bin/agent/agent
 ```
 
 `--datadog-agent` deep-merges a `DatadogAgent` YAML file over the defaults, the operator counterpart of
@@ -123,7 +135,7 @@ container on the VM at port 9080 (`kindvm.WithFakeintakeOnHost`): there is no EC
 and the Agent reaches fakeintake inside the VM. The commands reach it at the VM's private IP, as they reach the VM over
 SSH: the VM's security group lets the Appgate gateway in on every port. An environment created before fakeintake moved
 onto the VM gets the new one on its next `up`, which then asks for a `deploy`, as its Agent still sends to the old one.
-`--flags="--instance-type …"` gives it another machine, for a manual validation that needs one.
+`--instance-type …` gives it another machine, for a manual validation that needs one.
 
 There is no `arm64` environment yet: it needs a kind AMI for arm64, which `resources/aws/platforms.json` doesn't have
 (see [Custom AMIs](custom-amis.md)).
@@ -134,8 +146,11 @@ There is no `arm64` environment yet: it needs a kind AMI for arm64, which `resou
 [dddev](https://dddev.datadoghq.com) org, where you look at it as in staging:
 
 ```bash
-dda inv staging-lite.up --name my-sbx --dddev
+staging-lite up --name my-sbx --dddev
 ```
+
+The dashboard and the log index below are set up through `dd-auth --domain dddev.datadoghq.com`, which gives the
+command a short-lived personal access token: sign in with `dd-auth --domain dddev.datadoghq.com -- true` when it asks.
 
 - **The API key** is one dddev key shared by every staging-lite environment, kept in the SSM parameter
   `/datadog-agent-sandbox/staging-lite/dd-api-key-dddev` (`SecureString`) of the agent-sandbox account. The commands
@@ -177,7 +192,7 @@ VM refreshes that tag whenever an SSH session opens (`ddinfra:aws/trackSSHActivi
 `churn` and `repro` opens one, so an environment in use stays. One left unused, over a weekend for instance, loses its VM. AWS soon gives the VM's private IP to someone else's instance, while the Pulumi state still holds the
 commands that ran on the VM over SSH at that address. `up` and `down` detect it, and drop those commands from the
 state before anything else, so that their delete scripts never run against the other instance: `up` then recreates
-the VM and the cluster. `dda inv staging-lite.recover --name my-sbx` does only that repair.
+the VM and the cluster. `staging-lite recover --name my-sbx` does only that repair.
 
 ## Reproducing regressions
 
@@ -186,10 +201,10 @@ result, then does the same with the version that fixed it. The regression is rep
 fails and the second passes. Each variant also counts a log line characteristic of the regression.
 
 ```bash
-dda inv staging-lite.repro --name my-sbx --scenario trace-agent-container-env
-dda inv staging-lite.repro --name my-sbx --scenario all
+staging-lite repro --name my-sbx --scenario trace-agent-container-env
+staging-lite repro --name my-sbx --scenario all
 # Check a fix candidate against the scenario's workload:
-dda inv staging-lite.repro --name my-sbx --scenario ad-short-lived-pod-logs --flags="--only bad --agent-version <version>"
+staging-lite repro --name my-sbx --scenario ad-short-lived-pod-logs --only bad --agent-version <version>
 ```
 
 | Scenario | Affected → fixed | Workload and check | Evidence in the logs |

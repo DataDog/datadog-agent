@@ -622,7 +622,8 @@ func buildWorkspace(ctx context.Context, profile runner.Profile, stackName strin
 		return nil, fmt.Errorf("%w, install it with `bazel run @pulumi//:install -- --destdir=%s`", err, pulumiHome)
 	}
 
-	fmt.Printf("Creating workspace for stack: %s at %s\n", stackName, workspaceStackDir)
+	// On stderr: the stdout of a command can be its machine-readable output.
+	fmt.Fprintf(os.Stderr, "Creating workspace for stack: %s at %s\n", stackName, workspaceStackDir)
 	return auto.NewLocalWorkspace(ctx,
 		auto.Pulumi(pulumiCommand),
 		auto.Project(project),
@@ -649,6 +650,19 @@ func recordStackName(outputDir, stackName string) error {
 // with the runner profile's owner, so that callers outside the stack manager agree with it.
 func StackName(name string) string {
 	return buildStackName(runner.GetProfile().NamePrefix(), name)
+}
+
+// SelectStack opens the existing stack the stack manager uses for name, without running its program, e.g.
+// to export, import or refresh its state. It returns an error satisfying auto.IsSelectStack404Error when the
+// stack doesn't exist.
+func SelectStack(ctx context.Context, name string) (auto.Stack, error) {
+	profile := runner.GetProfile()
+	stackName := buildStackName(profile.NamePrefix(), name)
+	workspace, err := buildWorkspace(ctx, profile, stackName, nil)
+	if err != nil {
+		return auto.Stack{}, err
+	}
+	return auto.SelectStack(ctx, stackName, workspace)
 }
 
 func buildStackName(namePrefix, stackName string) string {

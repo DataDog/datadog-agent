@@ -58,10 +58,9 @@ import (
 )
 
 const (
-	// Public registries that need no credentials by default: an image of the internal ECRs only
-	// gets an image pull Secret when the tasks mint a token for it (`_image_pull_env` in
-	// tasks/staging_lite.py). public.ecr.aws mirrors Docker Hub's official images without its
-	// rate limits.
+	// Public registries that need no credentials by default: an image of the internal ECRs gets an
+	// image pull Secret from the token setImagePullCredentials mints for it. public.ecr.aws mirrors
+	// Docker Hub's official images without its rate limits.
 	defaultRegistry = "registry.datadoghq.com"
 	defaultBusybox  = "public.ecr.aws/docker/library/busybox:1.36"
 	agentNamespace  = "datadog"
@@ -116,8 +115,15 @@ func (e *sandboxEnv) kubernetes() *environments.Kubernetes {
 }
 
 func main() {
+	// Under `bazel run`, relative paths (--overlay, --values, --datadog-agent) are the caller's.
+	if dir := os.Getenv("BUILD_WORKING_DIRECTORY"); dir != "" {
+		if err := os.Chdir(dir); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+	}
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: staging-lite <up|deploy|churn|iterate|repro|down> [flags]")
+		fmt.Fprintln(os.Stderr, "usage: staging-lite <up|deploy|churn|iterate|repro|recover|down> [flags]")
 		os.Exit(2)
 	}
 	var err error
@@ -136,6 +142,10 @@ func main() {
 		err = cmdRepro(args)
 	case "stack-name":
 		err = cmdStackName(args)
+	case "recover":
+		err = cmdRecover(args)
+	case "dddev-setup":
+		err = cmdDDDevSetup(args)
 	default:
 		err = fmt.Errorf("unknown subcommand %q", cmd)
 	}
@@ -245,11 +255,24 @@ func cmdUp(args []string) error {
 	var c commonFlags
 	c.register(fs)
 	instanceType := fs.String("instance-type", defaultInstanceType, "EC2 instance type of the kind VM, with its single kind node")
+	dddev := fs.Bool("dddev", false, "Forward what fakeintake receives to dddev, with the API key every staging-lite environment shares, and set up the dddev dashboard and log index (through dd-auth)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if err := setPulumiPassphrase(); err != nil {
+		return err
+	}
+	if *dddev {
+		if err := setupDDDev(c); err != nil {
+			return err
+		}
+	}
 	c.resolve()
 	if err := loadDDDevKey(); err != nil {
+		return err
+	}
+	// Before anything runs against the VM of the state: it may be gone, and its IP someone else's.
+	if _, err := forgetDeadVM(context.Background(), c.name); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(c.stateDir, 0o700); err != nil {
@@ -307,10 +330,16 @@ func cmdDown(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if err := setPulumiPassphrase(); err != nil {
+		return err
+	}
 	c.resolve()
 	// Tearing down must work without the key: the stack only needs one for its configuration.
 	if err := loadDDDevKey(); err != nil {
 		fmt.Fprintln(os.Stderr, "warning:", err)
+	}
+	if _, err := forgetDeadVM(context.Background(), c.name); err != nil {
+		return err
 	}
 	ctx := standalone.NewContext(c.stateDir)
 	start := time.Now()
@@ -467,6 +496,10 @@ func deploy(env *sandboxEnv, d deployFlags) (map[string]float64, error) {
 			d.overlayBase = nightly
 		}
 	}
+	// Before anything reads the runner profile's registry credentials.
+	if err := setImagePullCredentials(context.Background(), d.agentImage, d.clusterAgentImage, d.overlayBase); err != nil {
+		return nil, err
+	}
 	image := d.agentImage
 	pullPolicy := "IfNotPresent"
 
@@ -618,6 +651,22 @@ func copyToVM(env *sandboxEnv, src, dst string) (err error) {
 	return nil
 }
 
+// setPulumiPassphrase sets PULUMI_CONFIG_PASSPHRASE from the runner profile (the passphrase of
+// ~/.test_infra_config.yaml locally) when the environment has none, as the CI profile does.
+func setPulumiPassphrase() error {
+	if _, ok := os.LookupEnv("PULUMI_CONFIG_PASSPHRASE"); ok {
+		return nil
+	}
+	if _, ok := os.LookupEnv("PULUMI_CONFIG_PASSPHRASE_FILE"); ok {
+		return nil
+	}
+	passphrase, err := runner.GetProfile().SecretStore().GetWithDefault(parameters.PulumiPassword, "")
+	if err != nil || passphrase == "" {
+		return err
+	}
+	return os.Setenv("PULUMI_CONFIG_PASSPHRASE", passphrase)
+}
+
 // versionTag matches the tags the datadog chart reads an Agent version from: 7.86.0, 7.86.0-rc.2,
 // 7.86.0-jmx, and the floating latest, 7 and 7-jmx.
 var versionTag = regexp.MustCompile(`^(latest|\d+(-jmx)?|\d+\.\d+\.\d+([-.].*)?)$`)
@@ -625,7 +674,7 @@ var versionTag = regexp.MustCompile(`^(latest|\d+(-jmx)?|\d+\.\d+\.\d+([-.].*)?)
 func isVersionTag(tag string) bool { return versionTag.MatchString(tag) }
 
 // registryCredential returns the runner profile's credential for the registry of image, if it has one
-// (see `_image_pull_env` in tasks/staging_lite.py), e.g. for an --overlay-base built by CI.
+// (see setImagePullCredentials), e.g. for an --overlay-base built by CI.
 func registryCredential(image string) (*utils.ImagePullCredential, error) {
 	store := runner.GetProfile().ParamStore()
 	registry, err := store.GetWithDefault(parameters.ImagePullRegistry, "")
