@@ -13,6 +13,7 @@ go_library(
         "//comp/process/processdiscoverycheck/def",
         "//comp/process/types",
         "//pkg/process/checks",
+        "//pkg/process/checks/processdiscovery",
     ],
 )
 

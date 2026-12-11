@@ -1,0 +1,41 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "container",
+    srcs = [
+        "container.go",
+        "container_rt.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/pkg/process/checks/container",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//comp/core/workloadmeta/def",
+        "//pkg/config/env",
+        "//pkg/config/model",
+        "//pkg/process/checks",
+        "//pkg/process/util/containers",
+        "//pkg/process/util/coreagent",
+        "//pkg/system-probe/api/client",
+        "//pkg/util/flavor",
+        "//pkg/util/log",
+        "//pkg/util/system",
+        "@com_github_datadog_agent_payload_v5//process",
+        "@com_github_datadog_datadog_go_v5//statsd",
+    ],
+)
+
+dd_agent_go_test(
+    name = "container_test",
+    srcs = ["container_check_test.go"],
+    embed = [":container"],
+    deps = [
+        "//pkg/process/checks",
+        "//pkg/process/util/containers/mocks",
+        "@com_github_datadog_agent_payload_v5//process",
+        "@com_github_datadog_datadog_go_v5//statsd",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@org_uber_go_mock//gomock",
+    ],
+)
