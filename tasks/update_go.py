@@ -84,6 +84,8 @@ def update_go(
                 raise
 
     _update_references(warn, version)
+    if is_minor_update:
+        _bump_fakeintake_version()
     _update_go_mods(warn, version, include_otel_modules)
     bazel("run", "//pkg/template:generate")
     tidy(ctx)
@@ -153,6 +155,15 @@ def _get_pattern(pre_pattern: str, post_pattern: str, is_bugfix: bool) -> str:
     version_pattern = PATTERN_MAJOR_MINOR_BUGFIX if is_bugfix else PATTERN_MAJOR_MINOR
     pattern = rf'({re.escape(pre_pattern)}){version_pattern}({re.escape(post_pattern)})'
     return pattern
+
+
+def _bump_fakeintake_version() -> None:
+    from tasks.fakeintake import VERSION_FILE
+
+    with open(VERSION_FILE) as f:
+        current = int(f.read().strip()[1:])
+    with open(VERSION_FILE, "w") as f:
+        f.write(f"v{current + 1}\n")
 
 
 def _update_references(warn: bool, version: str, dry_run: bool = False):
