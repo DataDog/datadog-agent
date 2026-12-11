@@ -899,20 +899,7 @@ fn procmgr_all_in_one_entrypoint_cleans_up_staging_on_failing_hook() {
     fs::create_dir(&staging_parent).expect("create staging parent");
     fs::create_dir(&cont_init_dir).expect("create cont-init.d");
 
-    // The shipped script reads /etc/cont-init.d. Run a copy that reads the temp hook directory
-    // instead. Only that one glob changes, so the rest of the script runs as shipped.
-    let shipped_glob = "printf '%s\\0' /etc/cont-init.d/*";
-    assert_eq!(
-        ENTRYPOINT_PROCMGR_ALL_IN_ONE.matches(shipped_glob).count(),
-        1,
-        "the hook glob must appear exactly once for the test to redirect it"
-    );
-    // The directory reaches bash through an environment variable, so no path text is spliced
-    // into the script, whatever characters TMPDIR contains.
-    let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE
-        .replace(shipped_glob, "printf '%s\\0' \"$TEST_CONT_INIT_DIR\"/*");
-    let entrypoint = root.path().join("procmgr-all-in-one");
-    fs::write(&entrypoint, script).expect("write entrypoint");
+    let entrypoint = write_entrypoint_copy(root.path());
 
     // Non-executable on purpose: the entrypoint must stage an executable copy before running it.
     let hook = cont_init_dir.join("90-fail");
@@ -959,5 +946,148 @@ fn procmgr_all_in_one_entrypoint_cleans_up_staging_on_failing_hook() {
     assert!(
         leftovers.is_empty(),
         "staging directory must be removed after a failing hook, found: {leftovers:?}"
+    );
+}
+
+/// Writes a copy of the entrypoint that reads hooks from the directory named by the
+/// `TEST_CONT_INIT_DIR` environment variable. Only the hook glob changes, so the rest of the
+/// script runs as shipped. The variable keeps path text out of the script.
+#[cfg(target_os = "linux")]
+fn write_entrypoint_copy(dir: &Path) -> PathBuf {
+    let shipped_glob = "printf '%s\\0' /etc/cont-init.d/*";
+    assert_eq!(
+        ENTRYPOINT_PROCMGR_ALL_IN_ONE.matches(shipped_glob).count(),
+        1,
+        "the hook glob must appear exactly once for the test to redirect it"
+    );
+    let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE
+        .replace(shipped_glob, "printf '%s\\0' \"$TEST_CONT_INIT_DIR\"/*");
+    let entrypoint = dir.join("procmgr-all-in-one");
+    fs::write(&entrypoint, script).expect("write entrypoint");
+    entrypoint
+}
+
+/// Reports whether `pid` has exited. A zombie has exited and is only waiting to be reaped, so it
+/// counts as gone.
+#[cfg(target_os = "linux")]
+fn process_is_gone(pid: u32) -> bool {
+    let stat = match fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => stat,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return true,
+        // A process reaped between open and read fails with ESRCH instead.
+        Err(e) if e.raw_os_error() == Some(nix::errno::Errno::ESRCH as i32) => return true,
+        // Any other error means the state is unknown, so it must not pass as "gone".
+        Err(e) => panic!("cannot read /proc/{pid}/stat: {e}"),
+    };
+    // The state field follows the last ')', because the command name can contain spaces or ')'.
+    let state = stat
+        .rsplit(')')
+        .next()
+        .and_then(|rest| rest.trim_start().chars().next());
+    matches!(state, Some('Z' | 'X'))
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn procmgr_all_in_one_entrypoint_kills_term_ignoring_child_on_stop() {
+    use nix::sys::signal::{Signal, kill};
+    use nix::unistd::Pid;
+    use std::process::{Command, Stdio};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    let root = tempfile::tempdir().expect("tempdir");
+    let staging_parent = root.path().join("staging");
+    let cont_init_dir = root.path().join("cont-init.d");
+    let child_pid_file = root.path().join("child.pid");
+    fs::create_dir(&staging_parent).expect("create staging parent");
+    fs::create_dir(&cont_init_dir).expect("create cont-init.d");
+    let entrypoint = write_entrypoint_copy(root.path());
+
+    // The hook dies on TERM, but the child it starts ignores TERM and keeps the process group
+    // alive. Only the entrypoint's watchdog SIGKILL can end that child before the drain deadline.
+    // The child publishes its own pid only after it ignores TERM, so the test cannot signal it
+    // before the disposition is set. The pid file is renamed into place, so a read sees all or
+    // nothing. The child's streams go to /dev/null, so it does not hold the test's output pipes
+    // open after the entrypoint exits.
+    let hook = cont_init_dir.join("90-term-ignoring-child");
+    fs::write(
+        &hook,
+        "#!/bin/sh\nsh -c 'trap \"\" TERM; echo $$ > \"$PROCMGR_TEST_CHILD_PID.tmp\" && mv \"$PROCMGR_TEST_CHILD_PID.tmp\" \"$PROCMGR_TEST_CHILD_PID\"; exec sleep 300' </dev/null >/dev/null 2>&1 &\nwait\n",
+    )
+    .expect("write hook");
+
+    let mut child = Command::new("bash")
+        .arg(&entrypoint)
+        .env_remove("BASH_ENV")
+        .env_remove("ENV")
+        .env("TMPDIR", &staging_parent)
+        .env("TEST_CONT_INIT_DIR", &cont_init_dir)
+        .env("PROCMGR_TEST_CHILD_PID", &child_pid_file)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn procmgr-all-in-one");
+
+    // Wait until the child has published its pid, so the TERM below arrives while the hook blocks
+    // and after the child ignores TERM.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let child_pid: u32 = loop {
+        let pid = fs::read_to_string(&child_pid_file)
+            .ok()
+            .and_then(|text| text.trim().parse().ok());
+        if let Some(pid) = pid {
+            break pid;
+        }
+        if Instant::now() >= deadline {
+            // Stop the entrypoint as Docker would, so its handler also stops the hook's process
+            // group. Force-kill it if it does not exit in time.
+            let _ = kill(Pid::from_raw(child.id() as i32), Signal::SIGTERM);
+            let stop_deadline = Instant::now() + Duration::from_secs(15);
+            while child.try_wait().ok().flatten().is_none() && Instant::now() < stop_deadline {
+                thread::sleep(Duration::from_millis(50));
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the hook never published its child pid");
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+
+    kill(Pid::from_raw(child.id() as i32), Signal::SIGTERM).expect("send TERM to the entrypoint");
+
+    // Bounded, so a regression that keeps the entrypoint alive fails the test instead of hanging.
+    let exit_deadline = Instant::now() + Duration::from_secs(20);
+    while child.try_wait().expect("poll procmgr-all-in-one").is_none() {
+        if Instant::now() >= exit_deadline {
+            let _ = kill(Pid::from_raw(child_pid as i32), Signal::SIGKILL);
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("procmgr-all-in-one did not exit within 20 seconds of TERM");
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let output = child
+        .wait_with_output()
+        .expect("wait for procmgr-all-in-one");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    // Checked after the entrypoint exited, so a pass cannot come from the child still running
+    // when the entrypoint's own deadline fired. Cleanup runs before the assertions, so a failed
+    // assertion does not leave the child running.
+    let gone = process_is_gone(child_pid);
+    if !gone {
+        let _ = kill(Pid::from_raw(child_pid as i32), Signal::SIGKILL);
+    }
+    assert_eq!(
+        output.status.code(),
+        Some(143),
+        "expected exit status 143 after TERM, got {:?}\nstdout:\n{stdout}\nstderr:\n{stderr}",
+        output.status.code()
+    );
+    assert!(
+        gone,
+        "TERM-ignoring child {child_pid} still running after the entrypoint exited\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
