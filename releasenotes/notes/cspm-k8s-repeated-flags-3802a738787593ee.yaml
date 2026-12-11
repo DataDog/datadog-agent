@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    CSM Misconfigurations: the Kubernetes node configuration now reports every
+    value of a list flag that a component's command line repeats, such as the
+    feature gates and controllers that OpenShift passes to
+    kube-controller-manager one flag at a time. It reported the last value
+    alone.

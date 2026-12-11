@@ -464,7 +464,7 @@ func (l *loader) foldOpenShiftConfig(flags map[string]string) bool {
 		}
 		cli, onCommandLine := flags[f]
 		switch {
-		case apiserverListFlags[f]:
+		case listFlags[f]:
 			if cli != "" {
 				v = append([]string{cli}, v...)
 			}
@@ -507,19 +507,33 @@ func (l *loader) openShiftKeyFiles(config string, names []string) []string {
 	return files
 }
 
-// apiserverListFlags are the kube-apiserver flags of several values, slices,
-// arrays and maps, to which pflag adds the values of each one given. Any other
-// flag takes the last value given.
-var apiserverListFlags = map[string]bool{
+// listFlags are the flags of several values of the Kubernetes components,
+// slices, arrays and maps, to which pflag adds the values of each one given.
+// Any other flag takes the last value given, as etcd takes every flag.
+var listFlags = map[string]bool{
+	"--allowed-unsafe-sysctls":               true,
 	"--api-audiences":                        true,
 	"--authorization-mode":                   true,
+	"--cluster-dns":                          true,
+	"--controllers":                          true,
 	"--cors-allowed-origins":                 true,
 	"--disable-admission-plugins":            true,
 	"--enable-admission-plugins":             true,
+	"--enforce-node-allocatable":             true,
 	"--etcd-servers":                         true,
 	"--etcd-servers-overrides":               true,
+	"--eviction-hard":                        true,
+	"--eviction-minimum-reclaim":             true,
+	"--eviction-soft":                        true,
+	"--eviction-soft-grace-period":           true,
 	"--feature-gates":                        true,
+	"--ipvs-exclude-cidrs":                   true,
+	"--kube-reserved":                        true,
 	"--kubelet-preferred-address-types":      true,
+	"--node-labels":                          true,
+	"--nodeport-addresses":                   true,
+	"--qos-reserved":                         true,
+	"--register-with-taints":                 true,
 	"--requestheader-allowed-names":          true,
 	"--requestheader-extra-headers-prefix":   true,
 	"--requestheader-group-headers":          true,
@@ -527,6 +541,7 @@ var apiserverListFlags = map[string]bool{
 	"--requestheader-username-headers":       true,
 	"--runtime-config":                       true,
 	"--strict-transport-security-directives": true,
+	"--system-reserved":                      true,
 	"--tls-cipher-suites":                    true,
 	"--tls-sni-cert-key":                     true,
 	"--watch-cache-sizes":                    true,
@@ -1062,35 +1077,38 @@ func (l *loader) parseDuration(v string) *time.Duration {
 
 func buildProc(name string, cmdline []string) proc {
 	p := proc{name: name}
-	if len(cmdline) > 1 {
-		cmdline = normalizeFlagNames(cmdline[1:])
-		p.flags = make(map[string]string)
-		pendingFlagValue := false
-		for i, arg := range cmdline {
-			if strings.HasPrefix(arg, "--") && len(arg) > 2 {
-				if pendingFlagValue {
-					p.flags[cmdline[i-1]] = "true"
-				}
-				pendingFlagValue = false
-				parts := strings.SplitN(arg, "=", 2)
-				if len(parts) == 2 {
-					p.flags[parts[0]] = parts[1]
-				} else {
-					p.flags[parts[0]] = ""
-					pendingFlagValue = true
-				}
-			} else {
-				if pendingFlagValue {
-					p.flags[cmdline[i-1]] = arg
-					pendingFlagValue = false
-				} else {
-					p.flags[arg] = ""
-				}
+	if len(cmdline) <= 1 {
+		return p
+	}
+	p.flags = make(map[string]string)
+	set := func(k, v string) {
+		if old := p.flags[k]; old != "" && listFlags[k] {
+			v = old + "," + v
+		}
+		p.flags[k] = v
+	}
+	pending := ""
+	for _, arg := range normalizeFlagNames(cmdline[1:]) {
+		switch {
+		case strings.HasPrefix(arg, "--") && len(arg) > 2:
+			if pending != "" {
+				set(pending, "true")
 			}
+			pending = ""
+			if k, v, ok := strings.Cut(arg, "="); ok {
+				set(k, v)
+			} else {
+				pending = arg
+			}
+		case pending != "":
+			set(pending, arg)
+			pending = ""
+		default:
+			p.flags[arg] = ""
 		}
-		if pendingFlagValue {
-			p.flags[cmdline[len(cmdline)-1]] = "true"
-		}
+	}
+	if pending != "" {
+		set(pending, "true")
 	}
 	return p
 }
