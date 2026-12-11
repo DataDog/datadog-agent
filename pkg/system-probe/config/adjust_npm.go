@@ -117,7 +117,6 @@ func adjustNetwork(cfg model.Config) {
 
 	if ebpflessEnabled {
 		const notSupportedEbpfless = "not supported when ebpf-less is enabled"
-		disableConfig(cfg, netNS("enable_protocol_classification"), notSupportedEbpfless)
 		disableConfig(cfg, evNS("network_process", "enabled"), notSupportedEbpfless)
 	}
 	if !cfg.GetBool(spNS("enable_co_re")) {
