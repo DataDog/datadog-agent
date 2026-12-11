@@ -94,7 +94,6 @@ func (p *pinger) Register(httpMux *module.Router) error {
 		// Run ping using raw socket
 		result, err := runPing(req.Context(), &cfg, host)
 		if ctxErr := req.Context().Err(); ctxErr != nil && errors.Is(err, ctxErr) {
-			log.Debugf("ping for host %s stopped: %s", host, err)
 			return
 		}
 		if err != nil {
