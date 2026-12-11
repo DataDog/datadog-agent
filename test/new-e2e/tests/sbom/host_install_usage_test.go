@@ -393,8 +393,8 @@ func (s *hostInstallUsageSuite) TestHostUsage() {
 	})
 
 	// dpkg installs a package once the Agent runs, and root runs its binary
-	// right away, before system-probe indexes the package. system-probe
-	// checks the package databases every minute, and the scan that indexes
+	// right away, before a host scan of the core agent indexes the package.
+	// system-probe records the run all the same, and the scan that indexes
 	// the package credits it the run.
 	s.T().Cleanup(func() {
 		_, _ = host.Execute("sudo dpkg --purge " + installedPackage)
@@ -421,7 +421,8 @@ func (s *hostInstallUsageSuite) TestHostUsage() {
 	})
 
 	// The upgrade of the package carries its usage over to the new version,
-	// which system-probe indexes within a minute.
+	// which the next host scan indexes, as the usage of a file holds for the
+	// files at its path.
 	s.Run("upgraded", func() {
 		s.Require().Positivef(ranAt, "%s never ran", installedPackage)
 		deb := strings.TrimSpace(host.MustExecute(buildDeb(installedPackage, "2.0", "/usr/bin/true", "/usr/bin/"+installedPackage)))

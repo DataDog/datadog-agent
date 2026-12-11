@@ -16,19 +16,19 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/DataDog/agent-payload/v5/cyclonedx_v1_4"
 	"github.com/cenkalti/backoff/v7"
 	"github.com/stretchr/testify/assert"
 
-	sbompkg "github.com/DataDog/datadog-agent/pkg/sbom"
+	"github.com/DataDog/datadog-agent/pkg/sbom/usage"
 	"github.com/DataDog/datadog-agent/pkg/security/metrics"
 	sprobe "github.com/DataDog/datadog-agent/pkg/security/probe"
-	"github.com/DataDog/datadog-agent/pkg/security/resolvers/sbom"
+	"github.com/DataDog/datadog-agent/pkg/security/resolvers/inuse"
 	"github.com/DataDog/datadog-agent/pkg/security/rules/bundled"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/rules"
@@ -92,7 +92,7 @@ const (
 // TestSBOMHostRefresh checks the bundled refresh rules against the package
 // manager of the host: a query leaves the host index as it is, a write scans
 // the host packages again, and on a dpkg host a package installed resolves
-// once that scan is over.
+// once that scan is over. The usage recorder records the run of its daemon.
 func TestSBOMHostRefresh(t *testing.T) {
 	SkipIfNotAvailable(t)
 
@@ -204,29 +204,21 @@ func TestSBOMHostRefresh(t *testing.T) {
 			}
 		})
 
-		reports, err := hostReports(p.Resolvers.SBOMResolver)
-		if err != nil {
-			t.Fatal(err)
+		recorder := p.Resolvers.UsageRecorder
+		if recorder == nil {
+			t.Fatal("the usage recorder is off")
 		}
 		run("--install", deb)
 
-		// The daemon of the package started before the scan the installation
-		// fired, so the scan records it.
-		err = waitHostComponent(reports, sbomTestPackage, 90*time.Second, func(c *cyclonedx_v1_4.Component) error {
-			props := make(map[string]string)
-			for _, prop := range c.Properties {
-				props[prop.Name] = prop.GetValue()
+		// The recorder records the run of the daemon the postinst of the
+		// package starts, as root.
+		err := retry(t, func() error {
+			report := hostUsage(recorder)
+			if report == nil {
+				return errors.New("no host usage report")
 			}
-			switch {
-			case c.Version != sbomTestVersion:
-				return fmt.Errorf("%s has version %s", c.Name, c.Version)
-			case props[sbom.LastAccessProperty] == "0":
-				return fmt.Errorf("%s is unused, with its daemon running", c.Name)
-			case props[sbom.RunningAsRootProperty] != "true":
-				return fmt.Errorf("%s runs as root, and %s is %q", c.Name, sbom.RunningAsRootProperty, props[sbom.RunningAsRootProperty])
-			}
-			return nil
-		})
+			return ranAsRoot(report, "/bin/"+sbomTestPackage, "/usr/bin/"+sbomTestPackage)
+		}, backoff.WithBackOff(backoff.NewConstantBackOff(time.Second)), backoff.WithMaxTries(90))
 		assert.NoError(t, err)
 
 		var got packageFields
@@ -463,42 +455,30 @@ func dpkg(args ...string) ([]byte, error) {
 	}
 }
 
-// hostReports returns the host SBOM reports resolver forwards from now on. A
-// resolver keeps its listeners and calls them with the SBOM locked, so the
-// listener drops a report while the channel is full.
-func hostReports(resolver *sbom.Resolver) (<-chan sbompkg.Report, error) {
-	reports := make(chan sbompkg.Report, 8)
-	err := resolver.RegisterListener(sbom.SBOMComputed, func(result *sbompkg.ScanResult) {
-		if result.RequestID != "" {
-			return
-		}
-		select {
-		case reports <- result.Report:
-		default:
+// hostUsage returns the current usage report of the host of recorder, or nil
+// while it holds none.
+func hostUsage(recorder *inuse.Recorder) *usage.Report {
+	var host *usage.Report
+	recorder.Replay(func(report *usage.Report) {
+		if report.KeyKind == usage.KeyHost {
+			host = report
 		}
 	})
-	return reports, err
+	return host
 }
 
-// waitHostComponent waits for a host report in which check accepts the
-// component name, and returns the last error of check on timeout.
-func waitHostComponent(reports <-chan sbompkg.Report, name string, timeout time.Duration, check func(*cyclonedx_v1_4.Component) error) error {
-	err := fmt.Errorf("no host report in %s", timeout)
-	deadline := time.After(timeout)
-	for {
-		select {
-		case report := <-reports:
-			err = fmt.Errorf("the host report lists no %s", name)
-			for _, c := range report.ToCycloneDX().Components {
-				if c.Name != name {
-					continue
-				}
-				if err = check(c); err == nil {
-					return nil
-				}
-			}
-		case <-deadline:
-			return err
+// ranAsRoot returns an error unless report holds the key of one of paths, run
+// as root.
+func ranAsRoot(report *usage.Report, paths ...string) error {
+	for _, p := range paths {
+		i, ok := slices.BinarySearch(report.Keys, usage.Key(usage.Clean(p)))
+		if !ok {
+			continue
 		}
+		if report.Flags[i]&usage.FlagRoot == 0 {
+			return fmt.Errorf("%s ran as a user other than root", p)
+		}
+		return nil
 	}
+	return fmt.Errorf("the host usage report holds none of %v", paths)
 }

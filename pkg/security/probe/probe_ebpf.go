@@ -1100,6 +1100,9 @@ func (p *EBPFProbe) resetRawPacketDropStats() error {
 func (p *EBPFProbe) Start() error {
 	// Apply rules to the already stored data before starting the event stream to avoid concurrency issues
 	p.replayEvents(true)
+	if recorder := p.Resolvers.UsageRecorder; recorder != nil {
+		recorder.Replayed()
+	}
 
 	if p.config.RuntimeSecurity.IsSysctlSnapshotEnabled() {
 		// start sysctl snapshot loop
@@ -1153,8 +1156,9 @@ func (p *EBPFProbe) replayEvents(notifyConsumers bool) {
 		var mmapedFiles []procfs.MmapedFile
 		var script string
 
-		// Replay mmaped files and the script (only needed if SBOM resolver is enabled)
-		if p.config.RuntimeSecurity.SBOMResolverEnabled {
+		// Replay mmaped files and the script, for the package fields of CWS and
+		// the usage recorder
+		if p.config.RuntimeSecurity.SBOMResolverEnabled || p.Resolvers.UsageRecorder != nil {
 			var err error
 			if mmapedFiles, err = procfs.GetMmapedFiles(entry.Pid); err != nil {
 				seclog.Debugf("mmaped files snapshot failed for (pid: %v): %s", entry.Pid, err)
@@ -1226,17 +1230,16 @@ func procfsScript(entry *model.ProcessCacheEntry) string {
 }
 
 // creditScript records the run of script by entry, a process read from procfs,
-// as usage of the package that owns the script, behind the gate DispatchEvent
-// puts on the SBOM resolution of an event. The path comes from the arguments of
-// the process, resolved through its root, so it goes to the SBOM resolver alone
-// rather than to the rule engine and its discarders, which take the paths the
-// kernel resolves.
+// with the usage recorder. The path comes from the arguments of the process,
+// resolved through its root, so it goes to the recorder alone rather than to
+// the rule engine and its discarders, which take the paths the kernel
+// resolves.
 func (p *EBPFProbe) creditScript(entry *model.ProcessCacheEntry, script string) {
-	if p.Resolvers.SBOMResolver == nil || (entry.ContainerContext.IsNull() && !p.config.RuntimeSecurity.SBOMResolverHostEnabled) {
+	if p.Resolvers.UsageRecorder == nil {
 		return
 	}
 	file := procfs.StatScript(entry.Pid, script)
-	p.Resolvers.SBOMResolver.ResolvePackage(&entry.ProcessContext, &file)
+	p.Resolvers.UsageRecorder.RecordRun(&entry.ProcessContext, &file)
 }
 
 // newSyntheticUnknownLoaderEntry returns a transient PCE used as the anchor for
@@ -1310,35 +1313,32 @@ func (p *EBPFProbe) DispatchEvent(event *model.Event, notifyConsumers bool) {
 		p.probe.sendEventToConsumers(event)
 	}
 
-	// handle sbom resolution
-	if p.Resolvers.SBOMResolver != nil {
-		if !event.ProcessContext.Process.ContainerContext.IsNull() || p.config.RuntimeSecurity.SBOMResolverHostEnabled {
-			if event.GetEventType() == model.ExecEventType {
-				p.Resolvers.SBOMResolver.ResolvePackage(event.ProcessContext, &event.Exec.Process.FileEvent)
-				// The kernel runs a script through its interpreter, which LinuxBinprm names.
-				if event.Exec.Process.HasInterpreter() {
-					p.Resolvers.SBOMResolver.ResolvePackage(event.ProcessContext, &event.Exec.Process.LinuxBinprm.FileEvent)
+	// record the files that run, for the runtime usage enrichment of SBOMs
+	if recorder := p.Resolvers.UsageRecorder; recorder != nil {
+		if event.GetEventType() == model.ExecEventType {
+			recorder.RecordRun(event.ProcessContext, &event.Exec.Process.FileEvent)
+			// The kernel runs a script through its interpreter, which LinuxBinprm names.
+			if event.Exec.Process.HasInterpreter() {
+				recorder.RecordRun(event.ProcessContext, &event.Exec.Process.LinuxBinprm.FileEvent)
+			}
+		} else if event.GetEventType() == model.FileOpenEventType && readsFile(&event.Open) {
+			// Resolve the path on a copy of the file, which keeps the error of a
+			// path the recorder fails to resolve off the event: the v1 profiles
+			// skip an event carrying an error, and the probe monitor reports it
+			// as an abnormal path.
+			file := event.Open.File
+			if !file.IsPathnameStrResolved && len(file.PathnameStr) == 0 {
+				if path, _, _, _, err := p.Resolvers.PathResolver.ResolveFullFilePath(&file.FileFields, &event.PIDContext); err == nil {
+					file.SetPathnameStr(path)
 				}
-			} else if event.GetEventType() == model.FileOpenEventType && readsFile(&event.Open) {
-				// Resolve the path on a copy of the file, which keeps the error of a
-				// path the SBOM resolver fails to resolve off the event: the v1
-				// profiles skip an event carrying an error, and the probe monitor
-				// reports it as an abnormal path.
-				file := event.Open.File
-				if !file.IsPathnameStrResolved && len(file.PathnameStr) == 0 {
-					if path, _, _, _, err := p.Resolvers.PathResolver.ResolveFullFilePath(&file.FileFields, &event.PIDContext); err == nil {
-						file.SetPathnameStr(path)
-					}
-				}
+			}
 
-				// NOTE(safchain) pass the file path & the required metadata to the resolver instead of the file event
-				if event.IsEventFromReplay() {
-					// A replayed open stands for an executable mapping of a
-					// running process, which runs whatever becomes of the file.
-					p.Resolvers.SBOMResolver.ResolvePackage(event.ProcessContext, &file)
-				} else {
-					p.Resolvers.SBOMResolver.ResolveOpen(event.ProcessContext, &file)
-				}
+			if event.IsEventFromReplay() {
+				// A replayed open stands for an executable mapping of a
+				// running process, which runs whatever becomes of the file.
+				recorder.RecordRun(event.ProcessContext, &file)
+			} else {
+				recorder.RecordOpen(event.ProcessContext, &file)
 			}
 		}
 	}

@@ -30,7 +30,7 @@ import (
 	workloadfilter "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
 	compression "github.com/DataDog/datadog-agent/comp/serializer/logscompression/def"
 	sbomapi "github.com/DataDog/datadog-agent/pkg/proto/pbgo/sbom"
-	sbompkg "github.com/DataDog/datadog-agent/pkg/sbom"
+	"github.com/DataDog/datadog-agent/pkg/sbom/usage"
 	"github.com/DataDog/datadog-agent/pkg/security/common"
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 	"github.com/DataDog/datadog-agent/pkg/security/events"
@@ -207,16 +207,15 @@ type SBOMAPIServer struct {
 	sbomapi.UnimplementedSBOMCollectorServer
 
 	sboms    *sbomStreams
-	replayer sbomReplayer // the SBOM resolver of the probe, if any
+	replayer usageReplayer // the usage recorder of the probe, if any
 	probe    *sprobe.Probe
 	stopChan chan struct{}
 }
 
-// sbomReplayer hands a stream that opens the current report of every SBOM,
-// pushing each report and then flushing it to the stream, as the SBOM
-// resolver does.
-type sbomReplayer interface {
-	Replay(push func(*sbompkg.ScanResult), flush func() error) error
+// usageReplayer hands a stream that opens the current usage report of every
+// workload, as the usage recorder does.
+type usageReplayer interface {
+	Replay(push func(*usage.Report))
 }
 
 // APIServer represents a gRPC server in charge of receiving events sent by
@@ -999,11 +998,16 @@ func NewAPIServer(cfg *config.RuntimeSecurityConfig, probe *sprobe.Probe, msgSen
 	return as, nil
 }
 
+// usageQueueSize bounds the usage reports waiting for each SBOM stream: twice
+// the workloads a usage recorder holds, for the last reports of the workloads
+// it lets go, so that each workload keeps its place.
+const usageQueueSize = 2048
+
 // NewSBOMAPIServer returns a new gRPC SBOM server
 func NewSBOMAPIServer(probe *sprobe.Probe, stopChan chan struct{}) *SBOMAPIServer {
 	as := &SBOMAPIServer{
 		probe:    probe,
-		sboms:    newSBOMStreams(100),
+		sboms:    newSBOMStreams(usageQueueSize),
 		stopChan: stopChan,
 	}
 

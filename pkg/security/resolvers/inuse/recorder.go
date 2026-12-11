@@ -60,6 +60,9 @@ const (
 	// workload and its root mount, and maxContainers the containers.
 	maxPendingRecords = 2048
 	maxContainers     = 1024
+	// kernelInterval is how often the files of the running kernel count as
+	// run again.
+	kernelInterval = time.Hour
 )
 
 // Config holds the bounds and the intervals of a Recorder.
@@ -222,6 +225,10 @@ type Recorder struct {
 	droppedOpens   atomic.Int64
 	forwarded      atomic.Int64
 	forwardDropped atomic.Int64
+
+	// held holds the reports until the probe replays the processes that ran
+	// before it started, so that the first ones carry their files.
+	held atomic.Bool
 }
 
 // New returns a Recorder that names the image of a container with image, and
@@ -238,7 +245,14 @@ func New(cfg Config, statsdClient statsd.ClientInterface, image func(id string) 
 	}
 	r := newRecorder(cfg, image, nil, hostRoot, stat.Dev, stat.Ino, fsStat.Type == unix.OVERLAYFS_SUPER_MAGIC)
 	r.statsdClient = statsdClient
+	r.held.Store(true)
 	return r, nil
+}
+
+// Replayed lets the reports go, once the probe replayed the processes that
+// ran before it started.
+func (r *Recorder) Replayed() {
+	r.held.Store(false)
 }
 
 // newRecorder returns a Recorder of the host whose root is at hostRoot, on the
@@ -265,25 +279,20 @@ func newRecorder(cfg Config, image imageResolver, send func(*usage.Report) bool,
 	return r
 }
 
-// Start records the files of the running kernel on the host, and reports the
-// workloads that change every ForwardInterval until ctx is done.
+// Start records the files of the running kernel on the host, again every
+// kernelInterval, and reports the workloads that change every ForwardInterval
+// until ctx is done.
 func (r *Recorder) Start(ctx context.Context) {
 	seclog.Infof("usage recorder started (host: %t)", r.cfg.Host)
-	if r.cfg.Host {
-		now := r.now().Unix()
-		r.mu.Lock()
-		w := r.workload(workloadID{kind: usage.KeyHost})
-		for _, p := range KernelFiles(r.hostRoot, r.kernelRelease, r.loadedModules) {
-			r.recordKeys(w, usage.AppendKeys(nil, usage.Clean(p)), now, usage.FlagRoot)
-		}
-		r.mu.Unlock()
-	}
+	r.recordKernel()
 
 	go func() {
 		forward := time.NewTicker(r.cfg.ForwardInterval)
 		defer forward.Stop()
 		settle := time.NewTicker(time.Second)
 		defer settle.Stop()
+		kernel := time.NewTicker(kernelInterval)
+		defer kernel.Stop()
 		for {
 			select {
 			case <-ctx.Done():
@@ -293,9 +302,27 @@ func (r *Recorder) Start(ctx context.Context) {
 			case now := <-forward.C:
 				r.retryPending(now)
 				r.Forward(now)
+			case <-kernel.C:
+				r.recordKernel()
 			}
 		}
 	}()
+}
+
+// recordKernel records the files of the running kernel and of its loaded
+// modules as run by root on the host.
+func (r *Recorder) recordKernel() {
+	if !r.cfg.Host {
+		return
+	}
+	files := KernelFiles(r.hostRoot, r.kernelRelease, r.loadedModules)
+	now := r.now().Unix()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	w := r.workload(workloadID{kind: usage.KeyHost})
+	for _, p := range files {
+		r.recordKeys(w, usage.AppendKeys(nil, usage.Clean(p)), now, usage.FlagRoot)
+	}
 }
 
 // RecordRun records that the process of pc runs file: its executable, its
@@ -700,7 +727,7 @@ func (r *Recorder) SetSend(send func(*usage.Report) bool) {
 func (r *Recorder) Forward(now time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.send == nil {
+	if r.send == nil || r.held.Load() {
 		return
 	}
 	// The send happens under r.mu, so that the reports of a workload reach
@@ -728,13 +755,17 @@ func (r *Recorder) sendReport(w *workload, now time.Time) {
 	w.forwardedAt = now
 }
 
-// Resend marks every workload to report, as a new stream of the core agent
-// holds none of them.
-func (r *Recorder) Resend() {
+// Replay hands push the report of every workload, for a stream that opens
+// and holds none of them. While the reports wait for the replay of the probe,
+// it hands none, and the first forward after that replay sends them all.
+func (r *Recorder) Replay(push func(*usage.Report)) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.held.Load() {
+		return
+	}
 	for _, w := range r.workloads {
-		w.dirty = true
+		push(r.report(w))
 	}
 }
 

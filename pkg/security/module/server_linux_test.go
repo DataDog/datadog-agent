@@ -21,12 +21,11 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	sbompb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/sbom"
 	sbompkg "github.com/DataDog/datadog-agent/pkg/sbom"
+	"github.com/DataDog/datadog-agent/pkg/sbom/usage"
 	"github.com/DataDog/datadog-agent/pkg/security/probe"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers"
-	"github.com/DataDog/datadog-agent/pkg/security/resolvers/sbom"
-	sbomtypes "github.com/DataDog/datadog-agent/pkg/security/resolvers/sbom/types"
+	"github.com/DataDog/datadog-agent/pkg/security/resolvers/inuse"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/usersessions"
-	"github.com/DataDog/datadog-agent/pkg/security/secl/containerutils"
 	"github.com/DataDog/datadog-agent/pkg/security/serializers"
 )
 
@@ -91,67 +90,29 @@ func (s *sbomStream) Send(msg *sbompb.SBOMMessage) error {
 	return nil
 }
 
-// TestGetSBOMStreamKind checks that the report of the host, the one with an
-// empty container ID, reaches the core agent under the host kind, and the
-// report of a container under the container kind.
-func TestGetSBOMStreamKind(t *testing.T) {
+// TestUsageMessage checks that a usage report reaches the core agent under the
+// kind and the ID of its workload.
+func TestUsageMessage(t *testing.T) {
 	tests := []struct {
-		requestID string
-		want      string
+		report   *usage.Report
+		kind, id string
 	}{
-		{requestID: "", want: sbompkg.HostKind},
-		{requestID: "0123456789ab", want: string(workloadmeta.KindContainer)},
+		{&usage.Report{KeyKind: usage.KeyHost}, sbompkg.HostKind, ""},
+		{&usage.Report{KeyKind: usage.KeyImage, ImageID: "sha256:abc", ContainerIDs: []string{"0123456789ab"}}, string(workloadmeta.KindContainerImageMetadata), "sha256:abc"},
+		{&usage.Report{KeyKind: usage.KeyContainer, ContainerIDs: []string{"0123456789ab"}}, string(workloadmeta.KindContainer), "0123456789ab"},
 	}
 
 	for _, tt := range tests {
-		t.Run(tt.want, func(t *testing.T) {
-			server := &SBOMAPIServer{
-				sboms:    newSBOMStreams(1),
-				stopChan: make(chan struct{}),
-			}
-			server.sboms.push(&sbompkg.ScanResult{
-				Report:    sbom.NewPackagesReport(nil, containerutils.ContainerID(tt.requestID)),
-				RequestID: tt.requestID,
-			})
-
-			stream := &sbomStream{sent: make(chan *sbompb.SBOMMessage, 1)}
-			done := make(chan error)
-			go func() {
-				done <- server.GetSBOMStream(&sbompb.SBOMStreamParams{}, stream)
-			}()
-
-			var msg *sbompb.SBOMMessage
-			select {
-			case msg = <-stream.sent:
-			case err := <-done:
-				t.Fatalf("GetSBOMStream returned before sending: %v", err)
-			}
-
-			close(server.stopChan)
-			if err := <-done; err != nil {
-				t.Fatalf("GetSBOMStream: %v", err)
-			}
-
-			if msg.Kind != tt.want {
-				t.Errorf("kind = %q, want %q", msg.Kind, tt.want)
-			}
-			if msg.ID != tt.requestID {
-				t.Errorf("ID = %q, want %q", msg.ID, tt.requestID)
-			}
+		t.Run(tt.kind, func(t *testing.T) {
+			msg := usageMessage(tt.report)
+			assert.Equal(t, tt.kind, msg.Kind)
+			assert.Equal(t, tt.id, msg.ID)
+			assert.Empty(t, msg.Data)
+			got, err := sbompkg.UsageFromProto(msg.Usage)
+			require.NoError(t, err)
+			assert.Equal(t, tt.report.KeyKind, got.KeyKind)
 		})
 	}
-}
-
-// TestSendSBOMDropsUnmarshalableReport checks that a report that fails to
-// marshal goes nowhere and reads as unsent.
-func TestSendSBOMDropsUnmarshalableReport(t *testing.T) {
-	stream := &sbomStream{sent: make(chan *sbompb.SBOMMessage, 1)}
-	report := sbom.NewPackagesReport([]sbomtypes.Package{{Name: "\xff"}}, "0123456789ab")
-
-	sent, err := sendSBOM(stream, &sbompkg.ScanResult{Report: report, RequestID: "0123456789ab"})
-	require.NoError(t, err)
-	assert.False(t, sent)
-	assert.Empty(t, stream.sent)
 }
 
 // TestGetSBOMStreamRequeuesFailedSend checks that a report the stream fails to
@@ -161,10 +122,7 @@ func TestGetSBOMStreamRequeuesFailedSend(t *testing.T) {
 		sboms:    newSBOMStreams(1),
 		stopChan: make(chan struct{}),
 	}
-	server.sboms.push(&sbompkg.ScanResult{
-		Report:    sbom.NewPackagesReport(nil, "0123456789ab"),
-		RequestID: "0123456789ab",
-	})
+	server.sboms.push(&usage.Report{KeyKind: usage.KeyContainer, ContainerIDs: []string{"0123456789ab"}})
 
 	broken := &sbomStream{broken: true}
 	if err := server.GetSBOMStream(&sbompb.SBOMStreamParams{}, broken); err == nil {
@@ -194,18 +152,14 @@ func TestGetSBOMStreamRequeuesFailedSend(t *testing.T) {
 	}
 }
 
-// replayedSBOMs replays its reports to each stream that opens, as the SBOM
-// resolver does.
-type replayedSBOMs []*sbompkg.ScanResult
+// replayedUsage replays its reports to each stream that opens, as the usage
+// recorder does.
+type replayedUsage []*usage.Report
 
-func (r replayedSBOMs) Replay(push func(*sbompkg.ScanResult), flush func() error) error {
-	for _, result := range r {
-		push(result)
-		if err := flush(); err != nil {
-			return err
-		}
+func (r replayedUsage) Replay(push func(*usage.Report)) {
+	for _, report := range r {
+		push(report)
 	}
-	return nil
 }
 
 // streamOnce runs GetSBOMStream on stream until it waits, stops it, and returns
@@ -227,15 +181,13 @@ func streamOnce(server *SBOMAPIServer, stream *sbomStream) (*sbompb.SBOMMessage,
 }
 
 // TestGetSBOMStreamReplays checks that a stream that opens gets the current
-// report of every SBOM, as the core agent does when it reconnects or restarts.
+// usage report of every workload, as the core agent does when it reconnects or
+// restarts.
 func TestGetSBOMStreamReplays(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		server := &SBOMAPIServer{
-			sboms: newSBOMStreams(1),
-			replayer: replayedSBOMs{{
-				Report:    sbom.NewPackagesReport(nil, "0123456789ab"),
-				RequestID: "0123456789ab",
-			}},
+			sboms:    newSBOMStreams(1),
+			replayer: replayedUsage{{KeyKind: usage.KeyContainer, ContainerIDs: []string{"0123456789ab"}}},
 			stopChan: make(chan struct{}),
 		}
 
@@ -272,10 +224,7 @@ func TestGetSBOMStreamBroadcast(t *testing.T) {
 		}
 		synctest.Wait()
 
-		server.sboms.push(&sbompkg.ScanResult{
-			Report:    sbom.NewPackagesReport(nil, "0123456789ab"),
-			RequestID: "0123456789ab",
-		})
+		server.sboms.push(&usage.Report{KeyKind: usage.KeyContainer, ContainerIDs: []string{"0123456789ab"}})
 		synctest.Wait()
 
 		for i, stream := range streams {
@@ -299,7 +248,7 @@ func TestGetSBOMStreamBroadcast(t *testing.T) {
 }
 
 // TestRegisterSBOMCollector checks that system-probe serves the SBOM collector
-// where its probe resolves SBOMs, whose usage the core agent waits for.
+// where its probe records usage, which the core agent waits for.
 func TestRegisterSBOMCollector(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -307,12 +256,12 @@ func TestRegisterSBOMCollector(t *testing.T) {
 		served bool
 	}{
 		{
-			name:   "eBPF probe with an SBOM resolver",
-			probe:  &probe.Probe{PlatformProbe: &probe.EBPFProbe{Resolvers: &resolvers.EBPFResolvers{SBOMResolver: &sbom.Resolver{}}}},
+			name:   "eBPF probe with a usage recorder",
+			probe:  &probe.Probe{PlatformProbe: &probe.EBPFProbe{Resolvers: &resolvers.EBPFResolvers{UsageRecorder: &inuse.Recorder{}}}},
 			served: true,
 		},
 		{
-			name:  "eBPF probe without an SBOM resolver",
+			name:  "eBPF probe without a usage recorder",
 			probe: &probe.Probe{PlatformProbe: &probe.EBPFProbe{Resolvers: &resolvers.EBPFResolvers{}}},
 		},
 		{

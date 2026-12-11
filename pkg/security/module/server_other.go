@@ -32,7 +32,7 @@ func (a *APIServer) fillStatusPlatform(_ *api.Status) error {
 	return nil
 }
 
-func (a *SBOMAPIServer) collectSBOMS() sbomReplayer {
+func (a *SBOMAPIServer) collectSBOMS() usageReplayer {
 	return nil
 }
 
