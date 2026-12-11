@@ -58,7 +58,7 @@ var (
 	datagramsRead  = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "datagrams", []string{}, "Counter measuring the QUIC datagrams copied to userspace")
 	datagramsLost  = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "datagrams_lost", []string{}, "Counter measuring the QUIC datagrams lost in the perf buffer")
 	handshakesRead = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "handshakes", []string{}, "Counter measuring the QUIC handshakes whose TLS tags were read")
-	flowsRejected  = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "new_flows_rejected", []string{}, "Counter measuring the QUIC and DTLS flows not copied because of the new flows per second limit")
+	flowsRejected  = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "new_flow_datagrams_rejected", []string{}, "Counter measuring the datagrams that would have started a QUIC or DTLS flow but were refused by the new flows per second limit. A flow's copies on each interface and its retransmissions each count.")
 	dtlsDropped    = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "dtls_fragments_dropped", []string{}, "Counter measuring the DTLS hello fragments dropped because the reassembly buffers were full")
 	dtlsHandshakes = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "dtls_handshakes", []string{}, "Counter measuring the DTLS handshakes whose TLS tags were read")
 	flowsEvicted   = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "flows_evicted", []string{}, "Counter measuring the QUIC handshakes forgotten to make room for newer ones")
@@ -190,7 +190,7 @@ type Monitor struct {
 	tracker    *Tracker[netebpf.ConnTuple]
 	dtls       *DTLSTracker[netebpf.ConnTuple]
 	rateLimit  *maps.GenericMap[uint32, rateLimit]
-	// rejected is the kernel's count of rate-limited flows at the last purge
+	// rejected is the kernel's count of rate-limited datagrams at the last purge
 	rejected uint32
 	wg       sync.WaitGroup
 	started  bool
@@ -449,7 +449,7 @@ type sharedEntries struct {
 }
 
 // purge deletes the shared map entries the monitor created, once sharedEntryTTL has passed since they were last
-// written, and reports the flows the kernel rate-limited since the last purge.
+// written, and reports the datagrams the kernel rate-limited since the last purge.
 func (m *Monitor) purge(now time.Time) {
 	var rl rateLimit
 	if m.rateLimit.Lookup(new(uint32), &rl) == nil {

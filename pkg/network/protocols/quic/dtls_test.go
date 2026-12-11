@@ -9,6 +9,7 @@ package quic
 
 import (
 	gotls "crypto/tls"
+	"encoding/binary"
 	"slices"
 	"testing"
 	"time"
@@ -340,8 +341,8 @@ func TestDTLSEvictsOldest(t *testing.T) {
 	_, ok := tr.flows[1]
 	assert.False(t, ok)
 
-	assert.Equal(t, Result{}, tr.Datagram(1, false, certificate, now.Add(3*time.Millisecond)))
-	assert.True(t, tr.Datagram(1, false, certificate, now.Add(time.Second)).Finished)
+	// right away, since nothing marked it done in the kernel
+	assert.True(t, tr.Datagram(1, false, certificate, now.Add(3*time.Millisecond)).Finished)
 	assert.Equal(t, 2, tr.Len())
 	_, ok = tr.flows[1]
 	assert.False(t, ok)
@@ -356,4 +357,81 @@ func dtlsFragmentSeq(typ uint8, seq uint16, length, offset int, frag []byte) []b
 	d := dtlsFragment(typ, length, offset, frag)
 	d[dtlsRecordHeader+4], d[dtlsRecordHeader+5] = byte(seq>>8), byte(seq)
 	return d
+}
+
+// A HelloRetryRequest is skipped: the tags come from the ServerHello after it. The captured one carries the same key
+// share group as the ServerHello, so it is stripped to a cookie-only one, as servers that only want a cookie send.
+func TestDTLS13HelloRetryRequestSkipped(t *testing.T) {
+	datagrams := DTLSCapture(t, "dtls13_hello_retry")
+	hrr := -1
+	for i, d := range datagrams {
+		if !d.FromClient && hrr < 0 {
+			hrr = i
+			datagrams[i].Payload = stripExtension(t, d.Payload, extKeyShare)
+		}
+	}
+	require.GreaterOrEqual(t, hrr, 0)
+	tr := NewDTLSTracker[int](4, time.Minute)
+	now := time.Now()
+	for i, d := range datagrams {
+		res := tr.Datagram(1, !d.FromClient, d.Payload, now)
+		require.False(t, res.Failed)
+		if res.Done {
+			assert.Greater(t, i, hrr+1, "finished before the ServerHello")
+			assert.Equal(t, dtls13Tags(uint16(gotls.CurveP521)), res.Tags)
+			return
+		}
+	}
+	t.Fatal("handshake not finished")
+}
+
+// stripExtension removes an extension from the unfragmented ServerHello that starts a datagram's first record.
+func stripExtension(t *testing.T, datagram []byte, ext uint16) []byte {
+	recordLen := int(binary.BigEndian.Uint16(datagram[11:]))
+	record := datagram[dtlsRecordHeader : dtlsRecordHeader+recordLen]
+	require.Equal(t, handshakeServerHello, record[0])
+	length := int(uint24(record[1:]))
+	require.Equal(t, length, int(uint24(record[9:])), "fragmented")
+	body := record[dtlsHandshakeHeader : dtlsHandshakeHeader+length]
+	off := 35 + int(body[34]) + 3
+	extsLen := int(binary.BigEndian.Uint16(body[off:]))
+	var exts []byte
+	for e := body[off+2 : off+2+extsLen]; len(e) >= 4; {
+		l := 4 + int(binary.BigEndian.Uint16(e[2:]))
+		if binary.BigEndian.Uint16(e) != ext {
+			exts = append(exts, e[:l]...)
+		}
+		e = e[l:]
+	}
+	require.Less(t, len(exts), extsLen, "extension not found")
+	newBody := slices.Concat(body[:off], binary.BigEndian.AppendUint16(nil, uint16(len(exts))), exts, body[off+2+extsLen:])
+	out := dtlsFragment(handshakeServerHello, len(newBody), 0, newBody)
+	copy(out[:11], datagram[:11]) // the record's version, epoch, and sequence number
+	return slices.Concat(out, datagram[dtlsRecordHeader+recordLen:])
+}
+
+// A whole retransmission of a hello partly received is read even when the tracker holds as many bytes as it may.
+func TestDTLSWholeRetransmissionUnderPressure(t *testing.T) {
+	ch, _ := handshakeInitials(t, []gotls.CurveID{gotls.X25519}, nil)
+	body := toDTLS13Hello(t, handshakeClientHello, ch[4:4+int(uint24(ch[1:]))])
+	tr := NewDTLSTracker[int](1024, time.Minute)
+	now := time.Now()
+	require.False(t, tr.Datagram(0, false, dtlsFragment(handshakeClientHello, len(body), 0, body[:100]), now).Started)
+	held := tr.held
+	k := 1
+	for ; tr.held+1000+bitsetBytes(maxDTLSMessage) <= maxDTLSHeldBytes; k++ {
+		tr.Datagram(k, false, dtlsFragment(handshakeClientHello, maxDTLSMessage, 0, make([]byte, 1000)), now)
+	}
+	// leave less room than the hello takes
+	n := maxDTLSHeldBytes - tr.held
+	for n > 0 && n+bitsetBytes(n+1) > maxDTLSHeldBytes-tr.held-10 {
+		n--
+	}
+	tr.Datagram(k, false, dtlsFragment(handshakeClientHello, n+1, 0, make([]byte, n)), now)
+	require.Less(t, maxDTLSHeldBytes-tr.held, len(body))
+	res := tr.Datagram(0, false, dtlsFragment(handshakeClientHello, len(body), 0, body), now)
+	assert.False(t, res.Dropped)
+	assert.True(t, res.Started)
+	assert.Equal(t, tls.OfferedDTLSVersion13, res.Tags.OfferedVersions)
+	assert.LessOrEqual(t, tr.held, maxDTLSHeldBytes-held)
 }

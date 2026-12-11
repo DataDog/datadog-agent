@@ -8,6 +8,7 @@ package quic
 import (
 	"bytes"
 	"encoding/binary"
+	"slices"
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
@@ -195,13 +196,13 @@ func (t *DTLSTracker[K]) Forget(key K) {
 	t.finish(key, time.Now())
 }
 
-// finish forgets the flow key, and remembers it finished.
-func (t *DTLSTracker[K]) finish(key K, now time.Time) {
+// finish forgets the flow key, and remembers it finished at.
+func (t *DTLSTracker[K]) finish(key K, at time.Time) {
 	if f := t.flows[key]; f != nil {
 		t.forget(key, f)
 	}
 	if len(t.finished) < 4*t.maxFlows {
-		t.finished[key] = now
+		t.finished[key] = at
 	}
 }
 
@@ -283,17 +284,23 @@ func (t *DTLSTracker[K]) records(f *dtlsFlow, side int, record []byte, res *Resu
 // maxDTLSHeldBytes is dropped and reported in res.Dropped.
 func (t *DTLSTracker[K]) add(f *dtlsFlow, side int, typ uint8, seq uint16, length, offset int, frag []byte, res *Result) ([]byte, bool) {
 	var m *dtlsMessage
-	for _, p := range f.pending[side] {
+	at := -1
+	for i, p := range f.pending[side] {
 		if p.typ == typ && p.seq == seq && p.length == length {
-			m = p
+			m, at = p, i
 			break
 		}
 	}
-	if m == nil {
-		if offset == 0 && len(frag) == length {
-			// unfragmented, the usual case
-			return frag, true
+	if offset == 0 && len(frag) == length {
+		// unfragmented, the usual case, or a whole retransmission of a message partly received
+		if m != nil {
+			f.held -= m.held
+			t.held -= m.held
+			f.pending[side] = slices.Delete(f.pending[side], at, at+1)
 		}
+		return frag, true
+	}
+	if m == nil {
 		if len(f.pending[side]) == maxDTLSPending {
 			return nil, false
 		}
@@ -343,8 +350,9 @@ func uint24(b []byte) uint32 {
 	return uint32(b[0])<<16 | uint32(b[1])<<8 | uint32(b[2])
 }
 
-// evictOldest forgets the flow that started first, other than keep, and remembers it finished so its later datagrams
-// report Finished and get it marked done instead of starting it again.
+// evictOldest forgets the flow that started first, other than keep, and remembers it finished. Its next datagram
+// reports Finished, so the kernel marks it done and stops copying it, instead of starting it again: unlike a flow that
+// finished, nothing marked it done yet.
 func (t *DTLSTracker[K]) evictOldest(keep K, now time.Time) {
 	var oldest K
 	var oldestStart time.Time
@@ -358,6 +366,6 @@ func (t *DTLSTracker[K]) evictOldest(keep K, now time.Time) {
 		}
 	}
 	if !first {
-		t.finish(oldest, now)
+		t.finish(oldest, now.Add(-finishedRecopy))
 	}
 }

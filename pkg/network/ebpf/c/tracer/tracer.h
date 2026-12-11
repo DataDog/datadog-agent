@@ -120,7 +120,7 @@ typedef struct {
 typedef struct {
     __u64 window_start;
     __u32 new_flows;
-    __u32 rejected; // new flows refused by the limit since load, read by userspace for telemetry
+    __u32 rejected; // datagrams that would have started a flow but were refused, read by userspace for telemetry
 } quic_rate_limit_t;
 
 typedef struct {

@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/network"
+	"github.com/DataDog/datadog-agent/pkg/network/config"
 	netebpf "github.com/DataDog/datadog-agent/pkg/network/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/network/ebpf/probes"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols"
@@ -178,7 +179,7 @@ func (s *TracerSuite) TestQUICTLSTagsIgnoresOtherUDP() {
 // suite, and key exchange group read from their hellos, including hellos fragmented over several datagrams.
 func (s *TracerSuite) TestDTLSTLSTags() {
 	t := s.T()
-	tr := setupUDPTLSTagsTracer(t, false, true)
+	tr := setupUDPTLSTagsTracer(t, false, true, nil)
 	for _, c := range quic.DTLSCaptures {
 		t.Run(c.Name, func(t *testing.T) {
 			want := c.Tags.GetDynamicTags()
@@ -192,7 +193,7 @@ func (s *TracerSuite) TestDTLSTLSTags() {
 // TestDTLSTLSTagsAfterSTUN checks that a DTLS flow is tagged when STUN, as WebRTC sends, precedes its ClientHello.
 func (s *TracerSuite) TestDTLSTLSTagsAfterSTUN() {
 	t := s.T()
-	tr := setupUDPTLSTagsTracer(t, false, true)
+	tr := setupUDPTLSTagsTracer(t, false, true, nil)
 	c := quic.DTLSCaptures[0]
 	request := slices.Concat([]byte{0x00, 0x01, 0x00, 0x00, 0x21, 0x12, 0xa4, 0x42}, make([]byte, 12))
 	response := slices.Concat([]byte{0x01, 0x01, 0x00, 0x00, 0x21, 0x12, 0xa4, 0x42}, make([]byte, 12))
@@ -205,7 +206,7 @@ func (s *TracerSuite) TestDTLSTLSTagsAfterSTUN() {
 // server on an ephemeral one, as a WebRTC media server does when it answers as the DTLS client.
 func (s *TracerSuite) TestDTLSTLSTagsClientOnFixedPort() {
 	t := s.T()
-	tr := setupUDPTLSTagsTracer(t, false, true)
+	tr := setupUDPTLSTagsTracer(t, false, true, nil)
 	c := quic.DTLSCaptures[0]
 	f := replayUDPFrom(t, fixedPortConn(t), quic.DTLSCapture(t, c.Name))
 	requireTagged(t, tr, f, dtlsAppData, c.Tags.GetDynamicTags())
@@ -228,7 +229,7 @@ func fixedPortConn(t *testing.T) *net.UDPConn {
 // ClientHello, neither takes a budget entry nor gets tagged.
 func (s *TracerSuite) TestDTLSTLSTagsIgnoreServerFirst() {
 	t := s.T()
-	tr := setupUDPTLSTagsTracer(t, false, true)
+	tr := setupUDPTLSTagsTracer(t, false, true, nil)
 	c := quic.DTLSCaptures[0]
 	var serverFlight []quic.CapturedDatagram
 	for _, d := range quic.DTLSCapture(t, c.Name) {
@@ -240,27 +241,89 @@ func (s *TracerSuite) TestDTLSTLSTagsIgnoreServerFirst() {
 	// a tagged flow replayed after it means the monitor has read past the ignored one
 	requireTagged(t, tr, replayUDP(t, quic.DTLSCapture(t, c.Name)), dtlsAppData, c.Tags.GetDynamicTags())
 	requireUntagged(t, tr, ignored, dtlsAppData)
-	requireNoBudgetEntry(t, tr, ignored.port)
+	assert.False(t, hasBudgetEntry(t, tr, ignored.port), "server-first flow took a budget entry")
 }
 
-// TestDTLSTLSTagsIgnoreShortLookalike checks that datagrams shorter than a ClientHello, with a ClientHello's first
-// bytes, don't take a budget entry, so they can't spend the new-flow budget.
-func (s *TracerSuite) TestDTLSTLSTagsIgnoreShortLookalike() {
+// TestDTLSTLSTagsIgnoreLookalikes checks that datagrams with a ClientHello's first bytes don't take a budget entry,
+// so they can't spend the new-flow budget, unless they start a ClientHello that fits the datagram.
+func (s *TracerSuite) TestDTLSTLSTagsIgnoreLookalikes() {
 	t := s.T()
-	tr := setupUDPTLSTagsTracer(t, false, true)
-	lookalike := []byte{0x16, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0x01}
-	ignored := replayUDP(t, []quic.CapturedDatagram{{FromClient: true, Payload: lookalike}, {FromClient: true, Payload: lookalike}})
+	tr := setupUDPTLSTagsTracer(t, false, true, nil)
+	var laterFragment []byte
+	clientSeen := 0
+	for _, d := range quic.DTLSCapture(t, "dtls12_fragmented") {
+		if d.FromClient {
+			if clientSeen++; clientSeen == 2 {
+				laterFragment = d.Payload
+			}
+		}
+	}
+	require.NotNil(t, laterFragment)
+	tests := []struct {
+		name    string
+		payload []byte
+		starts  bool
+	}{
+		{"shorter than a hello", clientHelloLookalike(1, 0, 1, 14), false},
+		{"later fragment", laterFragment, false},
+		{"fragment shorter than a hello", clientHelloLookalike(67, 0, 10, 80), false},
+		{"record past the datagram", clientHelloLookalike(200, 0, 60, 80), false},
+		{"fragment past the record", clientHelloLookalike(67, 0, 60, 80), false},
+		// the control: the kernel can't tell it from a real ClientHello
+		{"fits", clientHelloLookalike(67, 0, 55, 80), true},
+	}
+	flows := make([]udpFlow, len(tests))
+	for i, tt := range tests {
+		d := quic.CapturedDatagram{FromClient: true, Payload: tt.payload}
+		flows[i] = replayUDP(t, []quic.CapturedDatagram{d, d})
+	}
 	c := quic.DTLSCaptures[0]
 	requireTagged(t, tr, replayUDP(t, quic.DTLSCapture(t, c.Name)), dtlsAppData, c.Tags.GetDynamicTags())
-	requireUntagged(t, tr, ignored, dtlsAppData)
-	requireNoBudgetEntry(t, tr, ignored.port)
+	for i, tt := range tests {
+		assert.Equal(t, tt.starts, hasBudgetEntry(t, tr, flows[i].port), tt.name)
+	}
+}
+
+// clientHelloLookalike returns size bytes starting with an epoch 0 DTLS 1.2 record of recordLen bytes holding a
+// fragment of a 200-byte ClientHello, then zeros.
+func clientHelloLookalike(recordLen, fragOff, fragLen, size int) []byte {
+	d := []byte{0x16, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 0, byte(recordLen >> 8), byte(recordLen), 0x01, 0, 0, 200, 0, 0,
+		byte(fragOff >> 16), byte(fragOff >> 8), byte(fragOff), byte(fragLen >> 16), byte(fragLen >> 8), byte(fragLen)}
+	if size < len(d) {
+		return d[:size]
+	}
+	return append(d, make([]byte, size-len(d))...)
+}
+
+// TestUDPTLSTagsRateLimit checks that a flow over the new flows per second limit takes no budget entry, and that the
+// kernel counts it.
+func (s *TracerSuite) TestUDPTLSTagsRateLimit() {
+	t := s.T()
+	// small connection maps lower the limit to one new flow per second
+	tr := setupUDPTLSTagsTracer(t, false, true, func(cfg *config.Config) { cfg.MaxTrackedConnections = 64 })
+	c := quic.DTLSCaptures[0]
+	first := replayUDP(t, quic.DTLSCapture(t, c.Name))
+	second := replayUDP(t, quic.DTLSCapture(t, c.Name))
+	assert.True(t, hasBudgetEntry(t, tr, first.port), "the first flow took no budget entry")
+	assert.False(t, hasBudgetEntry(t, tr, second.port), "the second flow took a budget entry")
+
+	m, err := tr.GetMap(probes.QUICRateLimitMap)
+	require.NoError(t, err)
+	var rl struct {
+		WindowStart uint64
+		NewFlows    uint32
+		Rejected    uint32
+	}
+	var key uint32
+	require.NoError(t, m.Lookup(unsafe.Pointer(&key), unsafe.Pointer(&rl)))
+	assert.GreaterOrEqual(t, rl.Rejected, uint32(1))
 }
 
 // TestUDPTLSTagsBothOn checks that QUIC and DTLS flows are both tagged when both flags are on, so the program with
 // both branches loads and runs.
 func (s *TracerSuite) TestUDPTLSTagsBothOn() {
 	t := s.T()
-	tr := setupUDPTLSTagsTracer(t, true, true)
+	tr := setupUDPTLSTagsTracer(t, true, true, nil)
 	require.True(t, tr.config.EnableQUICTLSTags, "the tracer loaded without QUIC TLS tags")
 	require.True(t, tr.config.EnableDTLSTLSTags, "the tracer loaded without DTLS TLS tags")
 	quicFlow := replayUDP(t, quicHandshake(t))
@@ -270,23 +333,25 @@ func (s *TracerSuite) TestUDPTLSTagsBothOn() {
 	requireTagged(t, tr, dtlsFlow, dtlsAppData, c.Tags.GetDynamicTags())
 }
 
-// requireNoBudgetEntry checks that no flow to or from port has a QUIC budget entry.
-func requireNoBudgetEntry(t *testing.T, tr *Tracer, port uint16) {
+// hasBudgetEntry reports whether a flow to or from port has a QUIC budget entry.
+func hasBudgetEntry(t *testing.T, tr *Tracer, port uint16) bool {
 	budget, err := tr.GetMap(probes.QUICFlowBudgetMap)
 	require.NoError(t, err)
 	var key netebpf.ConnTuple
 	var entry netebpf.QUICFlowBudget
+	found := false
 	it := budget.Iterate()
 	for it.Next(unsafe.Pointer(&key), unsafe.Pointer(&entry)) {
-		assert.False(t, key.Sport == port || key.Dport == port, "flow took a budget entry: %+v", key)
+		found = found || key.Sport == port || key.Dport == port
 	}
 	require.NoError(t, it.Err())
+	return found
 }
 
 // TestDTLSTLSTagsNeedTheirFlag checks that DTLS flows aren't tagged when only QUIC TLS tags are on.
 func (s *TracerSuite) TestDTLSTLSTagsNeedTheirFlag() {
 	t := s.T()
-	tr := setupUDPTLSTagsTracer(t, true, false)
+	tr := setupUDPTLSTagsTracer(t, true, false, nil)
 	ignored := replayUDP(t, quic.DTLSCapture(t, quic.DTLSCaptures[0].Name))
 	// a tagged QUIC flow replayed after it means the monitor has read past the DTLS one
 	requireTagged(t, tr, replayUDP(t, quicHandshake(t)), quicOneRTT, quicTags())
@@ -296,7 +361,7 @@ func (s *TracerSuite) TestDTLSTLSTagsNeedTheirFlag() {
 // TestQUICTLSTagsNeedTheirFlag checks that QUIC flows aren't tagged when only DTLS TLS tags are on.
 func (s *TracerSuite) TestQUICTLSTagsNeedTheirFlag() {
 	t := s.T()
-	tr := setupUDPTLSTagsTracer(t, false, true)
+	tr := setupUDPTLSTagsTracer(t, false, true, nil)
 	ignored := replayUDP(t, quicHandshake(t))
 	c := quic.DTLSCaptures[0]
 	requireTagged(t, tr, replayUDP(t, quic.DTLSCapture(t, c.Name)), dtlsAppData, c.Tags.GetDynamicTags())
@@ -310,10 +375,13 @@ var (
 	quicOneRTT = append([]byte{0x40}, make([]byte, 63)...)
 )
 
-func setupUDPTLSTagsTracer(t *testing.T, quicOn, dtlsOn bool) *Tracer {
+func setupUDPTLSTagsTracer(t *testing.T, quicOn, dtlsOn bool, configure func(*config.Config)) *Tracer {
 	cfg := testConfig()
 	cfg.EnableQUICTLSTags = quicOn
 	cfg.EnableDTLSTLSTags = dtlsOn
+	if configure != nil {
+		configure(cfg)
+	}
 	if !kprobe.ClassificationSupported(cfg) || !quic.Supported(cfg) {
 		t.Skip("QUIC and DTLS TLS tags not supported")
 	}
