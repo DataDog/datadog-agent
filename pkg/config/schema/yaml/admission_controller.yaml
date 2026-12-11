@@ -349,6 +349,7 @@ properties:
           cache_ttl:
             node_type: setting
             type: string
+            format: duration
             default: 1h
           enabled:
             node_type: setting
@@ -716,6 +717,7 @@ properties:
         node_type: setting
         type: integer
         default: 2
+        comment: The value is in seconds.
   kubernetes_admission_events:
     node_type: section
     type: object

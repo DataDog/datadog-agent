@@ -66,6 +66,7 @@ properties:
       flush_interval:
         node_type: setting
         type: string
+        format: duration
         default: 0s
   autodiscovery:
     node_type: section
@@ -130,6 +131,7 @@ properties:
           from discovered SNMP devices.
           For more information, see:
           https://docs.datadoghq.com/developers/write_agent_check/#collection-interval
+          The value is in seconds.
       use_device_id_as_hostname:
         node_type: setting
         type: boolean
@@ -672,6 +674,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -684,6 +687,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -832,10 +836,12 @@ properties:
         comment: |-
           The default behavior for this value is to copy the "aggregator_flush_interval" when absent/zero. This is to avoid
           expiring flows too early when the flush interval is increased, while still allowing to set a custom TTL when needed.
+          The value is in seconds.
       aggregator_flush_interval:
         node_type: setting
         type: integer
         default: 300
+        comment: The value is in seconds.
       aggregator_port_rollup_threshold:
         node_type: setting
         type: integer
@@ -844,6 +850,7 @@ properties:
         node_type: setting
         type: integer
         default: 300
+        comment: The value is in seconds.
       entropy:
         node_type: section
         type: object
@@ -911,6 +918,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -923,6 +931,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -1008,6 +1017,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -1020,6 +1030,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -1127,6 +1138,7 @@ properties:
         node_type: setting
         type: number
         default: 5
+        comment: The value is in seconds, and can be fractional.
       compression_kind:
         node_type: setting
         type: string
@@ -1139,6 +1151,7 @@ properties:
         node_type: setting
         type: integer
         default: 0
+        comment: The value is in seconds.
       dd_url:
         node_type: setting
         type: string

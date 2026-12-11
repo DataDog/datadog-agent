@@ -190,197 +190,83 @@ negative_boolean:
 
 # String settings holding a duration without 'format: duration'.
 string_duration:
-  - admission_controller.appsec.sidecar.resources.requests.cpu
-  - admission_controller.auto_instrumentation.gradual_rollout.cache_ttl
-  - anomaly_detection.baseline_analysis.duration
+  # Durations not read with GetDuration: 'format: duration' makes their stored value a time.Duration, so each reader
+  # must be checked before adding it.
+  # Read with GetString, then parsed with time.ParseDuration.
   - anomaly_detection.recording.flush_interval
-  - anomaly_detection.recording.retention
-  - autoscaling.cluster.spot.fallback_duration
-  - autoscaling.cluster.spot.rebalance_stabilization_period
-  - autoscaling.cluster.spot.schedule_timeout
-  - cluster_agent.appsec.injector.base_backoff
-  - cluster_agent.appsec.injector.max_backoff
-  - cluster_agent.language_detection.cleanup.language_ttl
-  - cluster_agent.language_detection.cleanup.period
-  - cluster_agent.language_detection.patcher.base_backoff
-  - cluster_agent.language_detection.patcher.max_backoff
-  - discovery.cpu_usage_update_delay
-  - discovery.service_collection_interval
-  - event_monitoring_config.capabilities_monitoring.period
-  - event_monitoring_config.network.flow_monitor.period
-  - event_monitoring_config.network.tcx.settle_delay
-  - language_detection.reporting.buffer_period
-  - language_detection.reporting.refresh_period
-  - leader_lease_duration
-  - logs_config.container_runtime_waiting_timeout
-  - logs_config.experimental_adaptive_sampling.smart_severity_profiles.cooldown
-  - logs_config.http_connectivity_retry_interval_max
-  - logs_config.kubelet_api_client_read_timeout
-  - network_devices.default_scan.flush_interval
-  - network_path.collector.flush_interval
-  - network_path.collector.pathtest_interval
-  - network_path.collector.pathtest_max_burst_duration
-  - network_path.collector.pathtest_ttl
+  # Read in a section map passed to the OpenTelemetry collector, which decodes the value.
   - otlp_config.logs.batch.flush_timeout
   - otlp_config.metrics.batch.flush_timeout
   - otlp_config.receiver.protocols.grpc.keepalive.enforcement_policy.min_time
-  - remote_configuration.refresh_interval
-  - runtime_security_config.activity_dump.cgroup_wait_list_timeout
-  - runtime_security_config.activity_dump.cleanup_period
-  - runtime_security_config.activity_dump.dump_duration
-  - runtime_security_config.activity_dump.load_controller_period
-  - runtime_security_config.activity_dump.min_timeout
-  - runtime_security_config.activity_dump.silent_workloads.delay
-  - runtime_security_config.activity_dump.silent_workloads.ticker
-  - runtime_security_config.activity_dump.syscall_monitor.period
-  - runtime_security_config.activity_dump.tags_resolution_period
-  - runtime_security_config.enforcement.disarmer.container.period
-  - runtime_security_config.enforcement.disarmer.executable.period
-  - runtime_security_config.event_server.retention
-  - runtime_security_config.sbom.enrichment_interval
-  - runtime_security_config.sbom.forward_interval
-  - runtime_security_config.sbom.refresh_interval
-  - runtime_security_config.security_profile.anomaly_detection.default_minimum_stable_period
-  - runtime_security_config.security_profile.anomaly_detection.event_cooldown
-  - runtime_security_config.security_profile.anomaly_detection.minimum_stable_period.dns
-  - runtime_security_config.security_profile.anomaly_detection.minimum_stable_period.exec
-  - runtime_security_config.security_profile.anomaly_detection.rate_limiter.period
-  - runtime_security_config.security_profile.anomaly_detection.unstable_profile_time_threshold
-  - runtime_security_config.security_profile.anomaly_detection.workload_warmup_period
-  - runtime_security_config.security_profile.node_eviction_timeout
-  - runtime_security_config.security_profile.profile_cleanup_delay
-  - runtime_security_config.security_profile.v2.profile_reporting_delay.duration
-  - runtime_security_config.security_profile.v2.profiling_startup_delay
-  - runtime_security_config.security_profile.v2.sample_refresh_period
-  - runtime_security_config.sysctl.snapshot.period
-  - runtime_security_config.windows_write_event_rate_limiter_period
+  # Not durations.
+  # A Kubernetes CPU quantity: its default '10m' means 10 millicores, but also parses as a duration (10 minutes).
+  - admission_controller.appsec.sidecar.resources.requests.cpu
+  # Integer seconds (GetInt(...) * time.Second), declared as a string.
+  - leader_lease_duration
+  # Never read.
+  # Deprecated: only checked with IsConfigured, to warn that it is set.
   - sbom.cache.clean_interval
-  - sbom.scan_queue.base_backoff
-  - sbom.scan_queue.max_backoff
-  - synthetics.collector.flush_interval
-  - telemetry.offlinereporter.heartbeat_interval
+  # Its last reader was removed in #39417.
+  - discovery.cpu_usage_update_delay
 
 # Number settings holding a duration whose unit is in neither their name, description nor comment.
 duration_unit:
-  - GUI_session_expiration
-  - admission_controller.cws_instrumentation.timeout
-  - agent_ipc.config_refresh_interval
-  - agent_telemetry.batch_wait
-  - agent_telemetry.connection_reset_interval
-  - agent_telemetry.sender_recovery_interval
-  - anomaly_detection.debug.dump_interval
+  # Never read, so they have no unit to document.
+  # Replaced by a hardcoded 2s (ClientStatsFlushInterval in pkg/trace/config).
   - apm_config.client_stats_flush_interval
-  - apm_config.decoder_timeout
-  - apm_config.receiver_timeout
-  - apm_config.watchdog_check_delay
-  - auto_exit.validation_period
-  - clc_runner_server_readheader_timeout
-  - clc_runner_server_write_timeout
-  - cloud_foundry_container_tagger.retry_interval
-  - compliance_config.endpoints.batch_wait
-  - compliance_config.endpoints.connection_reset_interval
-  - compliance_config.endpoints.sender_recovery_interval
-  - container_image.batch_wait
-  - container_image.connection_reset_interval
-  - container_image.sender_recovery_interval
-  - container_lifecycle.batch_wait
-  - container_lifecycle.connection_reset_interval
-  - container_lifecycle.sender_recovery_interval
-  - data_observability.forwarder.batch_wait
-  - data_observability.forwarder.connection_reset_interval
-  - data_observability.forwarder.sender_recovery_interval
-  - data_streams.forwarder.batch_wait
-  - data_streams.forwarder.connection_reset_interval
-  - data_streams.forwarder.sender_recovery_interval
-  - database_monitoring.activity.batch_wait
-  - database_monitoring.activity.connection_reset_interval
-  - database_monitoring.activity.sender_recovery_interval
-  - database_monitoring.autodiscovery.aurora.discovery_interval
-  - database_monitoring.autodiscovery.aurora.query_timeout
-  - database_monitoring.autodiscovery.rds.discovery_interval
-  - database_monitoring.autodiscovery.rds.query_timeout
-  - database_monitoring.metrics.batch_wait
-  - database_monitoring.metrics.connection_reset_interval
-  - database_monitoring.metrics.sender_recovery_interval
-  - database_monitoring.samples.batch_wait
-  - database_monitoring.samples.connection_reset_interval
-  - database_monitoring.samples.sender_recovery_interval
-  - default_integration_http_timeout
-  - docker_query_timeout
-  - event_management.forwarder.batch_wait
-  - event_management.forwarder.connection_reset_interval
-  - event_management.forwarder.sender_recovery_interval
-  - event_monitoring_config.events_stats.polling_interval
-  - evp_proxy_config.receiver_timeout
-  - forwarder_recovery_interval
-  - genresources.batch_wait
-  - genresources.connection_reset_interval
-  - genresources.sender_recovery_interval
-  - hostprofiler.ddprofiling.period
-  - inventories_max_interval
-  - inventories_min_interval
-  - kubeactions.forwarder.batch_wait
-  - kubeactions.forwarder.connection_reset_interval
-  - kubeactions.forwarder.sender_recovery_interval
-  - kubernetes_apiserver_client_timeout
-  - kubernetes_apiserver_informer_client_timeout
-  - logging_frequency
-  - logs_config.aggregation_timeout
-  - logs_config.sender_recovery_interval
-  - logs_config.stop_grace_period
-  - logs_config.windows_open_file_timeout
-  - network_devices.autodiscovery.min_collection_interval
-  - network_devices.config_management.forwarder.batch_wait
-  - network_devices.config_management.forwarder.connection_reset_interval
-  - network_devices.config_management.forwarder.sender_recovery_interval
-  - network_devices.metadata.batch_wait
-  - network_devices.metadata.connection_reset_interval
-  - network_devices.metadata.sender_recovery_interval
-  - network_devices.netflow.aggregator_flow_context_ttl
-  - network_devices.netflow.aggregator_flush_interval
-  - network_devices.netflow.aggregator_rollup_tracker_refresh_interval
-  - network_devices.netflow.forwarder.batch_wait
-  - network_devices.netflow.forwarder.connection_reset_interval
-  - network_devices.netflow.forwarder.sender_recovery_interval
-  - network_devices.snmp_traps.forwarder.batch_wait
-  - network_devices.snmp_traps.forwarder.connection_reset_interval
-  - network_devices.snmp_traps.forwarder.sender_recovery_interval
-  - network_path.collector.max_ttl
-  - network_path.collector.reverse_dns_enrichment.timeout
-  - network_path.forwarder.batch_wait
-  - network_path.forwarder.connection_reset_interval
-  - network_path.forwarder.sender_recovery_interval
+  # Built into endpoints that the network pcap uploader never uses.
   - network_pcap.forwarder.batch_wait
   - network_pcap.forwarder.connection_reset_interval
   - network_pcap.forwarder.sender_recovery_interval
-  - otelcollector.flare.timeout
-  - process_config.process_discovery.hint_frequency
-  - runtime_security_config.activity_dump.cgroup_dump_timeout
-  - runtime_security_config.activity_dump.remote_storage.endpoints.batch_wait
-  - runtime_security_config.activity_dump.remote_storage.endpoints.connection_reset_interval
-  - runtime_security_config.activity_dump.remote_storage.endpoints.sender_recovery_interval
-  - runtime_security_config.endpoints.batch_wait
-  - runtime_security_config.endpoints.connection_reset_interval
-  - runtime_security_config.endpoints.sender_recovery_interval
-  - sbom.batch_wait
-  - sbom.connection_reset_interval
-  - sbom.sender_recovery_interval
-  - sds_result.forwarder.batch_wait
-  - sds_result.forwarder.connection_reset_interval
-  - sds_result.forwarder.sender_recovery_interval
-  - secret_backend_timeout
+  # No pipeline reads the service_discovery.forwarder prefix.
   - service_discovery.forwarder.batch_wait
   - service_discovery.forwarder.connection_reset_interval
   - service_discovery.forwarder.sender_recovery_interval
-  - snmp_listener.discovery_interval
-  - snmp_listener.min_collection_interval
-  - snmp_listener.ping.interval
-  - snmp_listener.ping.timeout
-  - snmp_listener.timeout
-  - software_inventory.forwarder.batch_wait
-  - software_inventory.forwarder.connection_reset_interval
+  # Read in seconds, but with no effect: their siblings are documented, these stay until the setting is removed or used.
+  # The agent telemetry sender only uses the endpoints' host, port, path and API key.
+  - agent_telemetry.batch_wait
+  - agent_telemetry.connection_reset_interval
+  # These pipelines send each payload on its own (stream strategy), so they never batch.
+  - event_management.forwarder.batch_wait
+  - genresources.batch_wait
+  - sds_result.forwarder.batch_wait
+  # Read with GetDuration and no multiplier: a bare integer is a number of nanoseconds, likely a bug to fix first.
+  - GUI_session_expiration
+  - anomaly_detection.debug.dump_interval
+  # Read in seconds in comp/logs/agent/impl/agent.go, but in nanoseconds in agent_restart.go.
+  - logs_config.stop_grace_period
+  # No Go reader besides the Agent 5 config importer, and no known reader in the Python checks.
+  - default_integration_http_timeout
+  # Not durations: their name looks like one, but their value isn't a time, so no unit applies.
+  # Number of backoff error steps removed after each successful send (ExpBackoffPolicy.DecError in
+  # pkg/util/backoff).
+  - agent_telemetry.sender_recovery_interval
+  - compliance_config.endpoints.sender_recovery_interval
+  - container_image.sender_recovery_interval
+  - container_lifecycle.sender_recovery_interval
+  - data_observability.forwarder.sender_recovery_interval
+  - data_streams.forwarder.sender_recovery_interval
+  - database_monitoring.activity.sender_recovery_interval
+  - database_monitoring.metrics.sender_recovery_interval
+  - database_monitoring.samples.sender_recovery_interval
+  - event_management.forwarder.sender_recovery_interval
+  - genresources.sender_recovery_interval
+  - kubeactions.forwarder.sender_recovery_interval
+  - logs_config.sender_recovery_interval
+  - network_devices.config_management.forwarder.sender_recovery_interval
+  - network_devices.metadata.sender_recovery_interval
+  - network_devices.netflow.forwarder.sender_recovery_interval
+  - network_devices.snmp_traps.forwarder.sender_recovery_interval
+  - network_path.forwarder.sender_recovery_interval
+  - runtime_security_config.activity_dump.remote_storage.endpoints.sender_recovery_interval
+  - runtime_security_config.endpoints.sender_recovery_interval
+  - sbom.sender_recovery_interval
+  - sds_result.forwarder.sender_recovery_interval
   - software_inventory.forwarder.sender_recovery_interval
-  - software_inventory.interval
-  - synthetics.forwarder.batch_wait
-  - synthetics.forwarder.connection_reset_interval
   - synthetics.forwarder.sender_recovery_interval
+  - forwarder_recovery_interval
+  # Log, or run, once every N transactions or check runs.
+  - logging_frequency
+  - process_config.process_discovery.hint_frequency
+  # Maximum number of hops of a traceroute (IP TTL).
+  - network_path.collector.max_ttl

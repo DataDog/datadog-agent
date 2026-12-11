@@ -1980,6 +1980,7 @@ properties:
           pathtest_ttl:
             node_type: setting
             type: string
+            format: duration
             default: 70m
             visibility: public
             description: |-
@@ -1991,6 +1992,7 @@ properties:
           pathtest_interval:
             node_type: setting
             type: string
+            format: duration
             default: 30m
             visibility: public
             description: The traceroute run interval for monitored connections.
@@ -2103,6 +2105,7 @@ properties:
           flush_interval:
             node_type: setting
             type: string
+            format: duration
             default: 10s
           icmp_mode:
             node_type: setting
@@ -2115,6 +2118,7 @@ properties:
           pathtest_max_burst_duration:
             node_type: setting
             type: string
+            format: duration
             default: 30s
           pathtest_max_per_minute:
             node_type: setting
@@ -2132,6 +2136,7 @@ properties:
                 node_type: setting
                 type: integer
                 default: 5000
+                comment: The value is in milliseconds.
           source_excludes:
             node_type: setting
             type: object
@@ -2175,6 +2180,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -2187,6 +2193,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -2410,6 +2417,7 @@ properties:
           flush_interval:
             node_type: setting
             type: string
+            format: duration
             default: 10s
             visibility: public
             description: The `flush_interval` refers to the synthetics run interval
@@ -2441,6 +2449,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -2453,6 +2462,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -3641,7 +3651,7 @@ properties:
     type: integer
     default: 5
     visibility: public
-    description: Set the default timeout value when connecting to the Docker daemon.
+    description: Set the default timeout value when connecting to the Docker daemon. The value is in seconds.
     tags:
     - golang_type:int64
     - template_section:CoreAgent
@@ -4279,7 +4289,7 @@ properties:
     default: 10
     visibility: public
     description: Set the timeout for the Agent when connecting to the Kubernetes API
-      server.
+      server. The value is in seconds.
     tags:
     - template_section:KubeApiServer
   collect_kubernetes_events:
@@ -5340,6 +5350,7 @@ properties:
         node_type: setting
         type: integer
         default: 0
+        comment: The value is in seconds.
       grpc_max_message_size:
         node_type: setting
         type: integer
@@ -5536,6 +5547,7 @@ properties:
           duration:
             node_type: setting
             type: string
+            format: duration
             default: 10m
           enabled:
             node_type: setting
@@ -5958,6 +5970,7 @@ properties:
           retention:
             node_type: setting
             type: string
+            format: duration
             default: 24h
       reporting:
         node_type: section
@@ -6204,14 +6217,17 @@ properties:
               fallback_duration:
                 node_type: setting
                 type: string
+                format: duration
                 default: 2m
               rebalance_stabilization_period:
                 node_type: setting
                 type: string
+                format: duration
                 default: 1m
               schedule_timeout:
                 node_type: setting
                 type: string
+                format: duration
                 default: 1m
       endpoint:
         node_type: section
@@ -6541,12 +6557,14 @@ properties:
     default: 10
     tags:
     - full-agent-only:true
+    comment: The value is in seconds.
   clc_runner_server_write_timeout:
     node_type: setting
     type: integer
     default: 15
     tags:
     - full-agent-only:true
+    comment: The value is in seconds.
   cloud_foundry:
     node_type: setting
     type: boolean
@@ -6567,6 +6585,7 @@ properties:
         node_type: setting
         type: integer
         default: 10
+        comment: The value is in seconds.
       shell_path:
         node_type: setting
         type: string
@@ -6735,6 +6754,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -6747,6 +6767,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -7026,7 +7047,7 @@ properties:
             node_type: setting
             type: number
             default: 0.1
-            comment: 100ms for low-latency forwarding
+            comment: 100ms for low-latency forwarding. The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -7039,6 +7060,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -7128,6 +7150,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -7140,6 +7163,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -7210,6 +7234,7 @@ properties:
                 node_type: setting
                 type: integer
                 default: 300
+                comment: The value is in seconds.
               enabled:
                 node_type: setting
                 type: boolean
@@ -7222,6 +7247,7 @@ properties:
                 node_type: setting
                 type: integer
                 default: 10
+                comment: The value is in seconds.
               region:
                 node_type: setting
                 type: string
@@ -7245,6 +7271,7 @@ properties:
                 node_type: setting
                 type: integer
                 default: 300
+                comment: The value is in seconds.
               enabled:
                 node_type: setting
                 type: boolean
@@ -7257,6 +7284,7 @@ properties:
                 node_type: setting
                 type: integer
                 default: 10
+                comment: The value is in seconds.
               region:
                 node_type: setting
                 type: string
@@ -7295,6 +7323,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -7307,6 +7336,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -7388,6 +7418,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -7400,6 +7431,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -7912,6 +7944,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -8032,6 +8065,7 @@ properties:
         node_type: setting
         type: integer
         default: 0
+        comment: The value is in seconds.
   experimental:
     node_type: section
     type: object
@@ -8265,6 +8299,7 @@ properties:
         node_type: setting
         type: integer
         default: 0
+        comment: The value is in seconds.
       dd_url:
         node_type: setting
         type: string
@@ -8457,6 +8492,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           port:
             node_type: setting
             type: integer
@@ -8892,11 +8928,12 @@ properties:
     comment: |-
       when updating the default here also update pkg/metadata/inventories/README.md
       0 == default interval from inventories
+      The value is in seconds.
   inventories_min_interval:
     node_type: setting
     type: integer
     default: 0
-    comment: 0 == default interval from inventories
+    comment: 0 == default interval from inventories. The value is in seconds.
   iot_host:
     node_type: setting
     type: boolean
@@ -8989,6 +9026,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -9001,6 +9039,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -9107,6 +9146,7 @@ properties:
     node_type: setting
     type: integer
     default: 0
+    comment: The value is in seconds.
   kubernetes_events_source_detection:
     node_type: section
     type: object
@@ -9211,6 +9251,7 @@ properties:
           buffer_period:
             node_type: setting
             type: string
+            format: duration
             default: 10s
             comment: buffer period represents how frequently newly detected languages
               buffer is flushed by reporting its content to the language detection
@@ -9222,6 +9263,7 @@ properties:
           refresh_period:
             node_type: setting
             type: string
+            format: duration
             default: 20m
             comment: TTL refresh period represents how frequently actively detected
               languages are refreshed by reporting them again to the language detection
@@ -9652,6 +9694,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -10156,6 +10199,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -10168,6 +10212,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -10226,6 +10271,7 @@ properties:
         node_type: setting
         type: integer
         default: 10
+        comment: The value is in minutes.
       jitter:
         node_type: setting
         type: integer
@@ -10320,6 +10366,7 @@ properties:
           heartbeat_interval:
             node_type: setting
             type: string
+            format: duration
             default: 5s
       python_memory:
         node_type: setting
