@@ -823,6 +823,7 @@ func (tb *Bench) captureEffectiveConfigLocked() error {
 		UseMetricPipeline: obsCfg.UseMetricPipeline,
 		AnomalyCutoff:     obsCfg.MetricPipelineAnomalyCutoff,
 		Stable:            obsCfg.StablePipeline,
+		Linear:            obsCfg.LinearPipeline,
 		Components:        components,
 		LogTimeBuckets:    obsCfg.LogCountBuckets,
 		Baseline:          obsCfg.Baseline,

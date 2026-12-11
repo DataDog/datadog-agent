@@ -25,6 +25,7 @@ import (
 
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/network/dns"
+	"github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
 	"github.com/DataDog/datadog-agent/pkg/network/slice"
 	"github.com/DataDog/datadog-agent/pkg/process/util"
 )
@@ -2473,6 +2474,63 @@ func TestConnectionRollup(t *testing.T) {
 		TCPEstablished: 1,
 	}, c.Monotonic)
 	assert.Equal(t, uint32(5652), c.Pid)
+}
+
+func TestConnectionRollupTLSTags(t *testing.T) {
+	tls13 := tls.Tags{ChosenVersion: 0x0304, CipherSuite: 0x1301, OfferedVersions: tls.OfferedTLSVersion12 | tls.OfferedTLSVersion13}
+	tls12 := tls.Tags{ChosenVersion: 0x0303, CipherSuite: 0xC02F, OfferedVersions: tls.OfferedTLSVersion12}
+	// Only the offered versions of the TLS 1.3 handshake
+	tls13ClientHelloOnly := tls.Tags{OfferedVersions: tls13.OfferedVersions}
+
+	conn := func(sport uint16, cookie StatCookie, tags tls.Tags) ConnectionStats {
+		return ConnectionStats{
+			ConnectionTuple: ConnectionTuple{
+				Source:    util.AddressFromString("10.0.0.1"),
+				SPort:     sport,
+				Dest:      util.AddressFromString("10.0.0.2"),
+				DPort:     443,
+				Family:    AFINET,
+				Type:      TCP,
+				Direction: OUTGOING,
+			},
+			SPortIsEphemeral: EphemeralTrue,
+			Monotonic:        StatCounters{SentBytes: 100, RecvBytes: 200},
+			TLSTags:          tags,
+			Cookie:           cookie,
+			Duration:         time.Second,
+			IsClosed:         true,
+		}
+	}
+
+	conns := []ConnectionStats{
+		conn(50000, 1, tls13),
+		conn(50001, 2, tls12),
+		conn(50002, 3, tls13),
+		conn(50003, 4, tls.Tags{}),
+		conn(50004, 5, tls13ClientHelloOnly),
+		conn(50005, 6, tls12),
+	}
+
+	ns := newDefaultState()
+	ns.enableConnectionRollup = true
+	ns.RegisterClient("foo")
+	delta := ns.GetDelta("foo", 0, conns, nil, nil)
+
+	byTags := make(map[tls.Tags]ConnectionStats)
+	for _, c := range delta.Conns {
+		_, dup := byTags[c.TLSTags]
+		require.False(t, dup, "two aggregated connections with tags %v", c.TLSTags)
+		byTags[c.TLSTags] = c
+	}
+	require.Len(t, byTags, 3, "connections: %v", delta.Conns)
+
+	// The connection without tags joins the first one it can
+	assert.Equal(t, uint64(300), byTags[tls13].Monotonic.SentBytes)
+	assert.Equal(t, uint16(0), byTags[tls13].SPort)
+	assert.Equal(t, uint64(200), byTags[tls12].Monotonic.SentBytes)
+	assert.Equal(t, uint16(0), byTags[tls12].SPort)
+	assert.Equal(t, uint64(100), byTags[tls13ClientHelloOnly].Monotonic.SentBytes)
+	assert.Equal(t, uint16(50004), byTags[tls13ClientHelloOnly].SPort)
 }
 
 func TestFilterConnections(t *testing.T) {

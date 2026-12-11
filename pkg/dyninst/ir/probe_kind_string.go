@@ -21,9 +21,9 @@ const _ProbeKind_name = "ProbeKindLogProbeKindSpanProbeKindMetricProbeKindSnapsh
 var _ProbeKind_index = [...]uint8{0, 12, 25, 40, 57, 83, 107}
 
 func (i ProbeKind) String() string {
-	idx := int(i) - 1
-	if i < 1 || idx >= len(_ProbeKind_index)-1 {
+	if i < 1 || i > 6 {
 		return "ProbeKind(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
+	idx := uint64(i) - 1
 	return _ProbeKind_name[_ProbeKind_index[idx]:_ProbeKind_index[idx+1]]
 }

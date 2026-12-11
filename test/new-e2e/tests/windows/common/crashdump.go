@@ -174,8 +174,9 @@ type DownloadedWERDump struct {
 
 // DefaultIgnoredCrashDumpImages is the denylist of process image names whose
 // WER crash dumps are recorded as artifacts but do NOT fail tests that use
-// PartitionDownloadedWERDumps. These are third-party processes whose crashes
-// have routinely been observed to be unrelated to Datadog agent behavior.
+// PartitionDownloadedWERDumps. These are non-Agent processes whose crashes
+// can occur independently of the Datadog Agent; their dumps remain available
+// as artifacts for investigation.
 //
 // Add entries here when a new noisy image is observed in CI. Comparison is
 // case-insensitive and tolerates names with or without a ".exe" suffix.
@@ -184,6 +185,7 @@ var DefaultIgnoredCrashDumpImages = []string{
 	"WmiPrvSE.exe",
 	"powershell.exe",
 	"TiWorker.exe",
+	"conhost.exe",
 }
 
 // IsIgnoredCrashDump reports whether the dump's image name appears in ignore

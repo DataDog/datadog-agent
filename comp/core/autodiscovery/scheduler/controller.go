@@ -6,6 +6,7 @@
 package scheduler
 
 import (
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/common/types"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
+	workloadfilter "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
 	"github.com/DataDog/datadog-agent/pkg/status/health"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
@@ -179,8 +181,12 @@ func (ms *Controller) processNextWorkItem() bool {
 		currentState = Scheduled
 	}
 	if desiredState == currentState {
-		ms.queue.Done(configDigest)               // no action needed
-		ms.configStateStore.Cleanup(configDigest) // cleanup the config state if it is unscheduled already
+		if desiredState == Scheduled {
+			ms.applyExclusionChange(configDigest, desiredConfigState.config)
+		} else {
+			ms.configStateStore.Cleanup(configDigest)
+		}
+		ms.queue.Done(configDigest)
 		return true
 	}
 	log.Tracef("Controller starts processing config %s: currentState: %d, desiredState: %d", configName, currentState, desiredState)
@@ -189,13 +195,19 @@ func (ms *Controller) processNextWorkItem() bool {
 	ms.schedulerOperationStartTime.Store(time.Now().Unix())
 
 	ms.m.Lock() //lock on activeSchedulers
+	// Unschedule the config the schedulers were given: a pending update may
+	// have changed its exclusions, and schedulers skip excluded configs.
+	unscheduled := desiredConfigState.config
+	if scheduled, ok := ms.scheduledConfigs[configDigest]; ok {
+		unscheduled = scheduled
+	}
 	for _, scheduler := range ms.activeSchedulers {
 		if desiredState == Scheduled {
 			//to be scheduled
 			scheduler.Schedule(([]integration.Config{*desiredConfigState.config})) // TODO: check status of action
 		} else {
 			//to be unscheduled
-			scheduler.Unschedule(([]integration.Config{*desiredConfigState.config})) // TODO: check status of action
+			scheduler.Unschedule(([]integration.Config{*unscheduled})) // TODO: check status of action
 		}
 	}
 	if desiredState == Scheduled {
@@ -212,6 +224,37 @@ func (ms *Controller) processNextWorkItem() bool {
 
 	ms.queue.Done(configDigest)
 	return true
+}
+
+// applyExclusionChange reschedules an already-scheduled config on the
+// schedulers whose exclusion scope changed between the scheduled config and
+// the desired one. Both share a digest, since the digest ignores exclusions.
+func (ms *Controller) applyExclusionChange(configDigest Digest, desired *integration.Config) {
+	ms.m.Lock()
+	defer ms.m.Unlock()
+
+	scheduled := ms.scheduledConfigs[configDigest]
+	if scheduled == nil {
+		return
+	}
+	changed := func(scope workloadfilter.Scope) bool {
+		return scheduled.HasFilter(scope) != desired.HasFilter(scope)
+	}
+	if !changed(workloadfilter.MetricsFilter) && !changed(workloadfilter.LogsFilter) {
+		return
+	}
+
+	ms.schedulerOperationStartTime.Store(time.Now().Unix())
+	for _, s := range ms.activeSchedulers {
+		if !slices.ContainsFunc(s.ExclusionScopes(), changed) {
+			continue
+		}
+		s.Unschedule([]integration.Config{*scheduled})
+		s.Schedule([]integration.Config{*desired})
+	}
+	ms.schedulerOperationStartTime.Store(0)
+
+	ms.scheduledConfigs[configDigest] = desired
 }
 
 // Stop handles clean stop of registered schedulers

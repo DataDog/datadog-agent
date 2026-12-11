@@ -204,7 +204,6 @@ type remoteAPIRequest struct {
 }
 
 type expectedState struct {
-	InstallerVersion string `json:"installer_version"`
 	Stable           string `json:"stable"`
 	Experiment       string `json:"experiment"`
 	StableConfig     string `json:"stable_config"`

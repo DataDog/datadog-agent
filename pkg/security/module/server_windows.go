@@ -99,4 +99,12 @@ func (a *APIServer) RunSelfTest(_ context.Context, _ *api.RunSelfTestParams) (*a
 
 func (a *APIServer) collectOSReleaseData() {}
 
-func (a *SBOMAPIServer) collectSBOMS() {}
+func (a *SBOMAPIServer) collectSBOMS() sbomReplayer {
+	return nil
+}
+
+// servesUsage reports whether the server sends the runtime usage of packages,
+// which it does on Linux alone.
+func (a *SBOMAPIServer) servesUsage() bool {
+	return false
+}

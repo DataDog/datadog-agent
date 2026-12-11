@@ -20,6 +20,7 @@ type EffectiveObserverConfig struct {
 	UseMetricPipeline           bool                      `json:"use_metric_pipeline"`
 	MetricPipelineAnomalyCutoff *bool                     `json:"anomaly_cutoff,omitempty"`
 	StablePipeline              *StablePipelineConfig     `json:"stable,omitempty"`
+	LinearPipeline              *LinearPipelineConfig     `json:"linear,omitempty"`
 	Components                  map[string]map[string]any `json:"components"`
 	LogCountBuckets             LogCountBucketConfig      `json:"log_time_buckets"`
 	Baseline                    BaselineConfig            `json:"baseline"`
@@ -84,6 +85,7 @@ func buildEffectiveObserverConfig(
 				eff.UseMetricPipeline = true
 				eff.MetricPipelineAnomalyCutoff = &cutoff
 				eff.StablePipeline = resolveEffectiveStablePipeline(pipeline)
+				eff.LinearPipeline = resolveEffectiveLinearPipeline(pipeline)
 				break
 			}
 		}
@@ -117,6 +119,20 @@ func resolveEffectiveStablePipeline(pipeline *MetricPipeline) *StablePipelineCon
 		}
 	}
 	return nil
+}
+
+func resolveEffectiveLinearPipeline(pipeline *MetricPipeline) *LinearPipelineConfig {
+	for _, reg := range pipeline.registrations {
+		if reg.kind != observerdef.LINEAR {
+			continue
+		}
+		if linear, ok := reg.detector.(*LinearPipeline); ok {
+			cfg := linear.effectiveConfig()
+			return &cfg
+		}
+	}
+	cfg := DefaultLinearPipelineConfig()
+	return &cfg
 }
 
 // resolveEffectiveComponentConfig returns the component's effective config as

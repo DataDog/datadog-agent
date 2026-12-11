@@ -21,9 +21,9 @@ const _processState_name = "InvalidWaitingForProgramAttachingAttachedDetachingFa
 var _processState_index = [...]uint8{0, 7, 24, 33, 41, 50, 56}
 
 func (i processState) String() string {
-	idx := int(i) - 0
-	if i < 0 || idx >= len(_processState_index)-1 {
+	if i < 0 || i > 5 {
 		return "processState(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
+	idx := uint64(i) - 0
 	return _processState_name[_processState_index[idx]:_processState_index[idx+1]]
 }

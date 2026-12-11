@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Fixed a bug in the disk Go check (diskv2) where the ``service`` option of
+    an instance was ignored: its metrics were sent without the
+    ``service:<name>`` tag. The tag is now added, as with the Python check.

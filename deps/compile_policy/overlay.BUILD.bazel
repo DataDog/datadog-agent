@@ -1,5 +1,5 @@
 # dd-compile-policy - BUILD file simply to make the files public.
-load("@rules_license//rules:license.bzl", "license")
+load("@package_metadata//licenses/rules:license.bzl", "license")
 
 package(
     default_package_metadata = [":license"],
@@ -8,8 +8,8 @@ package(
 
 license(
     name = "license",
-    license_kinds = ["@rules_license//licenses/spdx:Apache-2"],
-    license_text = "LICENSE",
+    kind = "@package_metadata//licenses/spdx:Apache-2.0",
+    text = "LICENSE",
     visibility = ["//visibility:public"],
 )
 

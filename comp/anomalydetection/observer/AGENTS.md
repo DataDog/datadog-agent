@@ -10,10 +10,11 @@ Handle → Storage → Detect → Correlate → Report
 ```
 
 Data enters through lightweight **Handles** (non-blocking scalar snapshot on
-send). Metric handles reject name/source/host-only processing rules before
+send). Metric handles evaluate `anomaly_detection.ingest.*` service/untagged
+filtering (cached by `contextKey`) and name/source/host-only rules before
 enqueueing, retain immutable resolved-tag views, and defer tag-dependent
-filtering, muting, and context-key generation when needed to the dispatch
-goroutine; log handles reject conclusive source-only rules and below-threshold
+processing-rule filtering, muting, and context-key generation when needed to the
+dispatch goroutine; log handles reject conclusive source-only rules and below-threshold
 severities before snapshotting scalar fields and retaining immutable tags,
 then defer tag-based `processing_rules`, per-source priority rate limiting,
 and log recording to the dispatch goroutine.
@@ -99,9 +100,11 @@ shared storage series budget remains separate.
 `anomaly_detection.detectors.log_metrics_extractor` separately configures the
 shared-tokenizer cache. Structural matching uses `min_token_match_ratio`
 (default 0.6) within each source/service/env/host group. Internal limits are 3,000
-patterns globally, 1,024 per group and 256 groups. Patterns expire on the next
-ingested log after four hours of data-time inactivity. Evictions clear the
-associated storage, detector and bucketizer state.
+patterns globally, 1,024 per group and 256 groups; patterns must match at least
+`min_cluster_size_before_emit` logs (default 5) before emitting metrics. Patterns
+expire on the next ingested log after four hours of data-time inactivity.
+Evictions of emitted patterns clear the associated storage, detector and
+bucketizer state.
 The log metrics extractor's pattern-count gauge is separate from the log pattern
 extractor's gauge. Both extractors remain enabled by default.
 
@@ -269,9 +272,13 @@ After reactivation to a supported kind, only anomalies after the cutoff are
 emitted; suppressed candidates are not retained. Direct `UNSET` assignments are
 not gated. Engine resets clear kinds, and series eviction clears pipeline state.
 
-The default pipeline routes `STABLE` series to the configured stable pipeline
-and `LINEAR` series to a Holt residual detector (constructor defaults, no extra
-pipeline gate; Holt's own gates apply). Each kind has one registration sharing
+The default pipeline routes `STABLE` series to the configured stable pipeline.
+`LINEAR` routing is configured under `anomaly_detection.metric_pipeline.linear`
+(`enabled: false` by default; testbench params use `linear`). When enabled,
+`LINEAR` series route to a `LinearPipeline` wrapping `HoltResidualDetector`
+(`linear_pipeline:holt_residual`) with optional `linear.holt_residual` window
+overrides (`warmup_points`, `residual_window`).
+Each kind has one registration sharing
 the same type-to-aggregation policy for `GaugeType` (average) and `CountType`,
 `CounterType`, and `MonotonicCountType` (sum); `AggregateCount` counts
 submissions rather than event values. Other types remain unrouted.

@@ -30,6 +30,10 @@ import (
 
 const matchAllPackages = "*"
 
+// Set via Bazel x_defs on //test/new-e2e/system-probe/test-runner:test-runner;
+// empty when built by legacy tasks/kmt.py.
+var bazelBuilt string
+
 func init() {
 	color.NoColor = false
 }
@@ -233,6 +237,22 @@ func collectEnvVars(testConfig *testConfig, bpfDir string) []string {
 	return env
 }
 
+func packageEnvVars(pkg, suiteDir string, envVars []string, isBazelBuild bool) []string {
+	if !isBazelBuild || filepath.ToSlash(pkg) != "pkg/network/go/bininspect" {
+		return envVars
+	}
+	const fixtureEnvPrefix = "BININSPECT_PCLNTAB_FIXTURE="
+	for _, entry := range envVars {
+		if strings.HasPrefix(entry, fixtureEnvPrefix) {
+			return envVars
+		}
+	}
+	res := make([]string, len(envVars)+1)
+	copy(res, envVars)
+	res[len(envVars)] = fixtureEnvPrefix + filepath.Join(suiteDir, "testdata", "pclntab_fixture")
+	return res
+}
+
 func testPass(testConfig *testConfig, props map[string]string) error {
 	testsuites, err := glob(testConfig.testDirRoot, "testsuite", func(path string) bool {
 		dir, _ := filepath.Rel(testConfig.testDirRoot, filepath.Dir(path))
@@ -277,18 +297,20 @@ func testPass(testConfig *testConfig, props map[string]string) error {
 	}
 
 	for _, testsuite := range testsuites {
-		pkg, err := filepath.Rel(testConfig.testDirRoot, filepath.Dir(testsuite))
+		suiteDir := filepath.Dir(testsuite)
+		pkg, err := filepath.Rel(testConfig.testDirRoot, suiteDir)
 		if err != nil {
 			return fmt.Errorf("could not get relative path for %s: %w", testsuite, err)
 		}
 		junitfilePrefix := strings.ReplaceAll(pkg, "/", "-")
+		pkgEnvVars := packageEnvVars(pkg, suiteDir, envVars, bazelBuilt == "true")
 
 		testsuiteArgs := []string{testsuite}
 		if testContainer != nil {
-			testsuiteArgs = testContainer.buildDockerExecArgs(testsuite, envVars)
+			testsuiteArgs = testContainer.buildDockerExecArgs(testsuite, pkgEnvVars)
 		}
 
-		for _, group := range testPasses(pkg, testsuiteArgs, envVars, filepath.Dir(testsuite)) {
+		for _, group := range testPasses(pkg, testsuiteArgs, pkgEnvVars, suiteDir) {
 			suffix, groupArgs := groupPass(testsuiteArgs, group)
 			xmlpath := filepath.Join(xmlDir, junitfilePrefix+suffix+".xml")
 			jsonpath := filepath.Join(jsonDir, junitfilePrefix+suffix+".json")
@@ -296,9 +318,9 @@ func testPass(testConfig *testConfig, props map[string]string) error {
 			args := buildCommandArgs(pkg, xmlpath, jsonpath, groupArgs, testConfig)
 			cmd := exec.Command(filepath.Join(testConfig.testingTools, "go/bin/gotestsum"), args...)
 
-			cmd.Env = append(cmd.Environ(), envVars...)
+			cmd.Env = append(cmd.Environ(), pkgEnvVars...)
 
-			cmd.Dir = filepath.Dir(testsuite)
+			cmd.Dir = suiteDir
 			cmd.Stdout = os.Stdout
 			cmd.Stderr = os.Stderr
 

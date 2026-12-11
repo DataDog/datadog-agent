@@ -256,6 +256,7 @@ func TestHeadlessEffectiveConfigRoundTrip(t *testing.T) {
 				require.False(t, eff.UseMetricPipeline)
 				require.Nil(t, eff.AnomalyCutoff)
 				require.Nil(t, eff.Stable)
+				require.Nil(t, eff.Linear)
 				require.False(t, eff.Replay.RetainParquet)
 				require.Greater(t, eff.Storage.PointRetentionSecs, int64(0))
 				require.Equal(t, int64(60), eff.Baseline.DurationSec)
@@ -267,6 +268,7 @@ func TestHeadlessEffectiveConfigRoundTrip(t *testing.T) {
 				"use_metric_pipeline": true,
 				"anomaly_cutoff": false,
 				"stable": {"min_relative_change": 0.1, "bocpd": {"warmup_points": 30, "max_run_length": 120}},
+				"linear": {"enabled": true, "holt_residual": {"warmup_points": 18, "residual_window": 48}},
 				"components": {
 					"log_failure": {"enabled": true},
 					"passthrough": {"enabled": true},
@@ -285,6 +287,11 @@ func TestHeadlessEffectiveConfigRoundTrip(t *testing.T) {
 				require.NotNil(t, eff.Stable.BOCPD)
 				require.Equal(t, 30, eff.Stable.BOCPD.WarmupPoints)
 				require.Equal(t, 120, eff.Stable.BOCPD.MaxRunLength)
+				require.NotNil(t, eff.Linear)
+				require.True(t, eff.Linear.Enabled)
+				require.NotNil(t, eff.Linear.HoltResidual)
+				require.Equal(t, 18, eff.Linear.HoltResidual.WarmupPoints)
+				require.Equal(t, 48, eff.Linear.HoltResidual.ResidualWindow)
 				require.Equal(t, true, eff.Components["log_failure"]["enabled"])
 				require.Equal(t, true, eff.Components["log_error_count_extractor"]["enabled"])
 				require.Equal(t, true, eff.Components["passthrough"]["enabled"])

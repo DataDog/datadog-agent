@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    APM: Fix Redis obfuscation of ``PFADD`` commands. The elements added to the
+    HyperLogLog, such as user IDs or email addresses, were left in the span tag
+    instead of being replaced with ``?``.

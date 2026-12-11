@@ -1,0 +1,8 @@
+---
+enhancements:
+  - |
+    SBOM scans of a filesystem, such as the host scan, log the paths they
+    cannot read for lack of permission. A host install of the Agent scans as
+    the ``dd-agent`` user, so with the ``languages`` analyzer the packages
+    under a directory that user cannot read, such as an Oracle home, are
+    missing from the host SBOM, and the log now names that directory.

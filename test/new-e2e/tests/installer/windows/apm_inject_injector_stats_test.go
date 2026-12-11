@@ -59,8 +59,8 @@ func TestInjectorStats(t *testing.T) {
 }
 
 func (s *testInjectorStats) AfterTest(suiteName, testName string) {
-	s.Installer().Purge()
 	s.baseAPMInjectSuite.AfterTest(suiteName, testName)
+	s.Installer().Purge()
 }
 
 // TestQueryStatsViaSystemProbe tests querying injector stats through system-probe HTTP endpoint

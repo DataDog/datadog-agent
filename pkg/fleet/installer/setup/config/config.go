@@ -303,6 +303,13 @@ type LogProcessingRule struct {
 // DatadogAPMConfig represents the config for the APM agent
 type DatadogAPMConfig struct {
 	ObfuscationConfig *ObfuscationConfig `yaml:"obfuscation,omitempty"`
+	TraceWriter       *TraceWriterConfig `yaml:"trace_writer,omitempty"`
+}
+
+// TraceWriterConfig represents the configuration for the trace-agent's trace writer
+type TraceWriterConfig struct {
+	// FlushPeriodSeconds is how often the trace writer flushes buffered traces to intake; fractions are permitted
+	FlushPeriodSeconds float64 `yaml:"flush_period_seconds,omitempty"`
 }
 
 // ObfuscationConfig represents the configuration for obfuscation
