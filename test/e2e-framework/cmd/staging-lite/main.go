@@ -66,8 +66,8 @@ const (
 	defaultBusybox  = "public.ecr.aws/docker/library/busybox:1.36"
 	agentNamespace  = "datadog"
 	defaultName     = "staging-lite"
-	// One kind node: enough for regressions that depend on conditions, not size.
-	defaultInstanceType = "t3.xlarge"
+	// One kind node, with room for the Agent, fakeintake and the workloads next to it.
+	defaultInstanceType = "t3.2xlarge"
 )
 
 // sandboxEnv is environments.Kubernetes plus the VM running kind, needed to side-load
@@ -186,8 +186,10 @@ func pulumiProvisioner(name, instanceType string) provisioners.Provisioner {
 	runOpts := []kindvm.RunOption{
 		kindvm.WithName(name),
 		kindvm.WithInternetAccess(),
-		// An environment lives for hours: bound fakeintake's memory with a retention period, and
-		// put it behind the load balancer so that its URL survives a task restart.
+		// fakeintake runs as a container on the VM, rather than as an ECS task behind a load balancer:
+		// one instance per environment, a faster up, and no per-stack API key parameter in SSM, which
+		// test-infra-cleaner reaps on an environment that lives for days.
+		kindvm.WithFakeintakeOnHost(),
 		kindvm.WithFakeintakeOptions(fakeintakeOptions()...),
 	}
 	if instanceType != "" {
@@ -208,18 +210,34 @@ func pulumiProvisioner(name, instanceType string) provisioners.Provisioner {
 }
 
 // fakeintakeOptions bounds fakeintake's memory with a retention period, as an environment lives for
-// hours, and puts it behind the load balancer so that its URL survives a task restart. It forwards
-// to dddev only when `dda inv staging-lite.up --dddev` set the environment up for it.
+// hours. It forwards to dddev only when `up --dddev` set the environment up for it: the fakeintake on
+// the VM doesn't by default.
 func fakeintakeOptions() []fakeintakescenario.Option {
 	opts := []fakeintakescenario.Option{
 		fakeintakescenario.WithMemory(4096),
 		fakeintakescenario.WithRetentionPeriod("15m"),
-		fakeintakescenario.WithLoadBalancer(),
 	}
-	if os.Getenv("STAGING_LITE_DDDEV_URL") == "" {
-		opts = append(opts, fakeintakescenario.WithoutDDDevForwarding())
+	if os.Getenv("STAGING_LITE_DDDEV_URL") != "" {
+		opts = append(opts, fakeintakescenario.WithDDDevForwarding())
 	}
 	return opts
+}
+
+// savedFakeintakeURL returns the fakeintake URL of the environment's state, or "" without one.
+func savedFakeintakeURL(c commonFlags) string {
+	b, err := os.ReadFile(c.statePath())
+	if err != nil {
+		return ""
+	}
+	var state struct {
+		FakeIntake struct {
+			URL string `json:"url"`
+		} `json:"fakeIntake"`
+	}
+	if json.Unmarshal(b, &state) != nil {
+		return ""
+	}
+	return state.FakeIntake.URL
 }
 
 func cmdUp(args []string) error {
@@ -239,6 +257,7 @@ func cmdUp(args []string) error {
 	}
 	ctx := standalone.NewContext(c.stateDir)
 	start := time.Now()
+	previousFakeintake := savedFakeintakeURL(c)
 	env, err := standalone.Provision[sandboxEnv](ctx, c.name, pulumiProvisioner(c.name, *instanceType))
 	if err != nil {
 		return err
@@ -257,7 +276,14 @@ func cmdUp(args []string) error {
 	if err := os.WriteFile(c.statePath(), b, 0o600); err != nil {
 		return err
 	}
-	return report(map[string]any{"step": "up", "environment": c.name, "instance_type": *instanceType, "seconds": time.Since(start).Seconds(), "state": c.statePath(), "fakeintake": env.FakeIntake.URL})
+	res := map[string]any{"step": "up", "environment": c.name, "instance_type": *instanceType, "seconds": time.Since(start).Seconds(), "state": c.statePath(), "fakeintake": env.FakeIntake.URL}
+	if previousFakeintake != "" && previousFakeintake != env.FakeIntake.URL {
+		// An Agent already deployed keeps sending to the previous fakeintake, e.g. the ECS one of an environment
+		// created before fakeintake moved onto the VM, until the next deploy.
+		res["redeploy_needed"] = fmt.Sprintf("fakeintake moved from %s: run deploy so that the Agent sends to it", previousFakeintake)
+		fmt.Fprintln(os.Stderr, "warning:", res["redeploy_needed"])
+	}
+	return report(res)
 }
 
 // cmdStackName prints the full Pulumi stack name of an environment, for the Python tasks, which

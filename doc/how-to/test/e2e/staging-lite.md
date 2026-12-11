@@ -118,8 +118,12 @@ A first `up` creates the VM in about 3 minutes, then kind pulls its node image: 
 
 ## Machine
 
-`up` creates one kind node on a t3.xlarge (4 vCPU, 16 GB): enough for the regressions that depend on conditions, not
-size. `--flags="--instance-type …"` gives it another machine, for a manual validation that needs one.
+`up` creates one EC2 instance, a t3.2xlarge (8 vCPU, 32 GB), with one kind node and fakeintake next to it, as a
+container on the VM at port 9080 (`kindvm.WithFakeintakeOnHost`): there is no ECS task nor load balancer to provision,
+and the Agent reaches fakeintake inside the VM. The commands reach it at the VM's private IP, as they reach the VM over
+SSH: the VM's security group lets the Appgate gateway in on every port. An environment created before fakeintake moved
+onto the VM gets the new one on its next `up`, which then asks for a `deploy`, as its Agent still sends to the old one.
+`--flags="--instance-type …"` gives it another machine, for a manual validation that needs one.
 
 There is no `arm64` environment yet: it needs a kind AMI for arm64, which `resources/aws/platforms.json` doesn't have
 (see [Custom AMIs](custom-amis.md)).
@@ -136,9 +140,10 @@ dda inv staging-lite.up --name my-sbx --dddev
 - **The API key** is one dddev key shared by every staging-lite environment, kept in the SSM parameter
   `/datadog-agent-sandbox/staging-lite/dd-api-key-dddev` (`SecureString`) of the agent-sandbox account. The commands
   that need it read it with your agent-sandbox credentials and keep it in memory: no file holds it, and fakeintake
-  gets it through its own SSM parameter. To rotate it, create a new key in dddev, overwrite the parameter
+  gets it on the standard input of the command that starts its container: Docker keeps it in the container's
+  configuration, so `docker inspect` on the VM shows it. To rotate it, create a new key in dddev, overwrite the parameter
   (`aws ssm put-parameter --overwrite --type SecureString`), recreate the environments that forward to dddev
-  (`down`, `up --dddev`, then `deploy` again: a running fakeintake task and running Agent pods keep the value
+  (`down`, `up --dddev`, then `deploy` again: a running fakeintake container and running Agent pods keep the value
   they started with),
   then revoke the old key. `up --dddev` marks the environment with `~/.cache/staging-lite/<name>.dddev`, which
   destroying it removes.
