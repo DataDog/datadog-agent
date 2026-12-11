@@ -37,6 +37,12 @@ const (
 	I2DX509Probe ProbeFuncName = "uprobe__i2d_X509"
 	// I2DX509Retprobe traces the return of i2d_X509
 	I2DX509Retprobe ProbeFuncName = "uretprobe__i2d_X509"
+	// D2IX509Probe traces d2i_X509, which decodes the certificates received from the peer
+	D2IX509Probe ProbeFuncName = "uprobe__d2i_X509"
+	// X509VerifyCertProbe traces X509_verify_cert, which can decode trust store certificates
+	X509VerifyCertProbe ProbeFuncName = "uprobe__X509_verify_cert"
+	// X509VerifyCertRetprobe traces the return of X509_verify_cert
+	X509VerifyCertRetprobe ProbeFuncName = "uretprobe__X509_verify_cert"
 
 	// cleanup probes
 
@@ -51,6 +57,9 @@ const (
 
 	// SSLCertsI2DX509ArgsMap stores the out parameter that i2d_X509 writes its result to
 	SSLCertsI2DX509ArgsMap BPFMapName = "ssl_certs_i2d_X509_args"
+
+	// SSLCertsX509VerifyMap holds the threads inside X509_verify_cert
+	SSLCertsX509VerifyMap BPFMapName = "ssl_certs_x509_verify"
 
 	// SSLHandshakeStateMap associates an SSL handle with certificate data and a kernel socket.
 	SSLHandshakeStateMap BPFMapName = "ssl_handshake_state"

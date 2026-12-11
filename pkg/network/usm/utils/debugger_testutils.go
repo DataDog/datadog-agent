@@ -91,7 +91,7 @@ func WaitForProgramsToBeTraced(t *testing.T, moduleName, programType string, pid
 
 // attachManually attaches pid through the attacher registered for programType. It returns
 // AttachPID's error, except ErrPathIsAlreadyRegistered, which means the pid was already attached.
-func attachManually(t *testing.T, moduleName, programType string, pid int) error {
+func attachManually(t testing.TB, moduleName, programType string, pid int) error {
 	t.Helper()
 	attacher, ok := debugger.attachers[moduleName][programType]
 	require.True(t, ok, "attacher for %v not found", programType)
@@ -131,7 +131,7 @@ func missingTracedLibraries(moduleName, programType string, pid int, libPrefixes
 // ones that are already registered, so it fills in whichever library was missed. An AttachPID
 // error is only logged: it can come from an unrelated matching library, so the wait that
 // follows decides whether the listed libraries are traced.
-func WaitForLibrariesToBeTraced(t *testing.T, moduleName, programType string, pid int, libPrefixes []string, traceManually TraceMethod) {
+func WaitForLibrariesToBeTraced(t testing.TB, moduleName, programType string, pid int, libPrefixes []string, traceManually TraceMethod) {
 	t.Helper()
 	allTraced := func() bool {
 		return len(missingTracedLibraries(moduleName, programType, pid, libPrefixes)) == 0

@@ -705,6 +705,14 @@ properties:
         node_type: setting
         type: boolean
         default: false
+      enable_peer_cert_collection:
+        node_type: setting
+        type: boolean
+        default: false
+        description: |-
+          Also collect the certificates a process receives from its peer during an OpenSSL
+          handshake, such as the server certificate seen by a TLS client. Requires
+          network_config.enable_cert_collection.
       enable_cilium_lb_conntracker:
         node_type: setting
         type: boolean

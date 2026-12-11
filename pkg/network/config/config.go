@@ -276,6 +276,10 @@ type Config struct {
 	// EnableCertCollection enables the collection of TLS certificates via userspace probing
 	EnableCertCollection bool
 
+	// EnablePeerCertCollection also collects the certificates received from the peer, through d2i_X509.
+	// It has no effect unless EnableCertCollection is set.
+	EnablePeerCertCollection bool
+
 	// CertCollectionMapCleanerInterval is the interval between eBPF map cleaning for TLS cert collection
 	CertCollectionMapCleanerInterval time.Duration
 
@@ -383,6 +387,7 @@ func New() *Config {
 		ExpectedTagsDuration: cfg.GetDuration(sysconfig.FullKeyPath(spNS, "expected_tags_duration")),
 
 		EnableCertCollection:             cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_cert_collection")),
+		EnablePeerCertCollection:         cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_peer_cert_collection")),
 		CertCollectionMapCleanerInterval: cfg.GetDuration(sysconfig.FullKeyPath(netNS, "cert_collection_map_cleaner_interval")),
 		CertCollectionMaxTrackedCerts:    certCollectionMaxTrackedCerts(cfg.GetInt64(sysconfig.FullKeyPath(netNS, "cert_collection_max_tracked_certs"))),
 

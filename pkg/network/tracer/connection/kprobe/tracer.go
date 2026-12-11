@@ -10,7 +10,6 @@ package kprobe
 import (
 	"errors"
 	"fmt"
-	"slices"
 
 	manager "github.com/DataDog/ebpf-manager"
 	"github.com/cilium/ebpf"
@@ -218,7 +217,7 @@ func loadTracerFromAsset(buf bytecode.AssetReader, runtimeTracer, coreTracer boo
 	for _, p := range m.Probes {
 		if _, enabled := enabledProbes[p.ProbeIdentificationPair]; !enabled {
 			// OpenSSLProbes will get used later by the uprobe attacher
-			if config.EnableCertCollection && slices.Contains(ssluprobes.OpenSSLUProbes, p.EBPFFuncName) {
+			if ssluprobes.IsProbeUsed(config, p.EBPFFuncName) {
 				continue
 			}
 			mgrOpts.ExcludedFunctions = append(mgrOpts.ExcludedFunctions, p.EBPFFuncName)

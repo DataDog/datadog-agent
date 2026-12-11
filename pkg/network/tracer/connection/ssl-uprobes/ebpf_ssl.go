@@ -112,6 +112,23 @@ var cryptoProbes = []manager.ProbesSelector{
 	},
 }
 
+// peerCertProbes collect the certificates received from the peer
+var peerCertProbes = []manager.ProbesSelector{
+	&manager.AllOf{
+		Selectors: []manager.ProbesSelector{
+			&manager.ProbeSelector{
+				ProbeIdentificationPair: IDPairFromFuncName(probes.D2IX509Probe),
+			},
+			&manager.ProbeSelector{
+				ProbeIdentificationPair: IDPairFromFuncName(probes.X509VerifyCertProbe),
+			},
+			&manager.ProbeSelector{
+				ProbeIdentificationPair: IDPairFromFuncName(probes.X509VerifyCertRetprobe),
+			},
+		},
+	},
+}
+
 // ConfigureOptions applies ssluprobes options to the ebpf manager
 func ConfigureOptions(options *manager.Options, cfg *config.Config) error {
 	if !cfg.EnableCertCollection {
@@ -125,6 +142,10 @@ func ConfigureOptions(options *manager.Options, cfg *config.Config) error {
 		EditorFlag: manager.EditMaxEntries,
 	}
 	options.MapSpecEditors[probes.SSLCertsI2DX509ArgsMap] = manager.MapSpecEditor{
+		MaxEntries: cfg.MaxTrackedConnections / 32,
+		EditorFlag: manager.EditMaxEntries,
+	}
+	options.MapSpecEditors[probes.SSLCertsX509VerifyMap] = manager.MapSpecEditor{
 		MaxEntries: cfg.MaxTrackedConnections / 32,
 		EditorFlag: manager.EditMaxEntries,
 	}
@@ -175,6 +196,13 @@ func NewSSLCertsProgram(mgr *manager.Manager, cfg *config.Config) (*SSLCertsProg
 			ProbesSelector:   cryptoProbes,
 			LibraryNameRegex: regexp.MustCompile(`libcrypto.so`),
 		},
+	}
+	if cfg.EnablePeerCertCollection {
+		rules = append(rules, &uprobes.AttachRule{
+			Targets:          uprobes.AttachToSharedLibraries,
+			ProbesSelector:   peerCertProbes,
+			LibraryNameRegex: regexp.MustCompile(`libcrypto.so`),
+		})
 	}
 
 	program := &SSLCertsProgram{

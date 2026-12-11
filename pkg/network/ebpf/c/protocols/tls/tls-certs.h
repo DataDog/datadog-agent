@@ -203,6 +203,63 @@ int BPF_BYPASSABLE_URETPROBE(uretprobe__i2d_X509) {
     return 0;
 }
 
+// X509_verify_cert can load trust store certificates through d2i_X509 inside the handshake, after
+// the peer's chain was decoded. Mark the thread so those aren't taken as part of the chain.
+SEC("uprobe/X509_verify_cert")
+int BPF_BYPASSABLE_UPROBE(uprobe__X509_verify_cert) {
+    __u64 pid_tgid = bpf_get_current_pid_tgid();
+    if (!bpf_map_lookup_elem(&ssl_certs_statem_args, &pid_tgid)) {
+        return 0;
+    }
+    __u8 one = 1;
+    bpf_map_update_with_telemetry(ssl_certs_x509_verify, &pid_tgid, &one, BPF_ANY);
+    return 0;
+}
+
+SEC("uretprobe/X509_verify_cert")
+int BPF_BYPASSABLE_URETPROBE(uretprobe__X509_verify_cert) {
+    __u64 pid_tgid = bpf_get_current_pid_tgid();
+    bpf_map_delete_elem(&ssl_certs_x509_verify, &pid_tgid);
+    return 0;
+}
+
+// d2i_X509(X509 **a, const unsigned char **in, long len) decodes a certificate. Inside the SSL
+// state machine and outside verification, that is the peer's chain in wire order, in TLS 1.3 too
+// since it runs after decryption. The DER is complete at entry, and the parser rejects malformed DER.
+SEC("uprobe/d2i_X509")
+int BPF_BYPASSABLE_UPROBE(uprobe__d2i_X509) {
+    __u64 pid_tgid = bpf_get_current_pid_tgid();
+
+    // certificates decoded outside a handshake (config loads, CA bundles) belong to no connection
+    void **ssl_ctx_mapval = bpf_map_lookup_elem(&ssl_certs_statem_args, &pid_tgid);
+    if (!ssl_ctx_mapval) {
+        return 0;
+    }
+    void *ssl_ctx = *ssl_ctx_mapval;
+    if (bpf_map_lookup_elem(&ssl_certs_x509_verify, &pid_tgid)) {
+        return 0;
+    }
+
+    __u8 **in = (__u8 **)PT_REGS_PARM2(ctx);
+    long len = (long)PT_REGS_PARM3(ctx);
+    if (!in || len <= 0) {
+        return 0;
+    }
+
+    __u8 *der = 0;
+    int err = bpf_probe_read_user_with_telemetry(&der, sizeof(der), in);
+    if (err || !der) {
+        log_debug("d2i_X509 failed to read *in at %p: %d", in, err);
+        return 0;
+    }
+    log_debug("uprobe/d2i_X509: pid=%u tgid=%u len=%ld", PID_FROM(pid_tgid), TGID_FROM(pid_tgid), len);
+
+    data_t data = { der, der + len };
+    SSL_add_cert(ssl_ctx, CERT_SIDE_PEER, data);
+
+    return 0;
+}
+
 
 SEC("raw_tracepoint/sched_process_exit")
 int raw_tracepoint__sched_process_exit_ssl_cert(void *ctx) {
@@ -213,6 +270,7 @@ int raw_tracepoint__sched_process_exit_ssl_cert(void *ctx) {
 
     bpf_map_delete_elem(&ssl_certs_statem_args, &pid_tgid);
     bpf_map_delete_elem(&ssl_certs_i2d_X509_args, &pid_tgid);
+    bpf_map_delete_elem(&ssl_certs_x509_verify, &pid_tgid);
 
     return 0;
 }

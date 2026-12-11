@@ -36,6 +36,7 @@ func initManager(mgr *ddebpf.Manager) {
 		// SSL cert maps
 		{Name: probes.SSLCertsStatemArgsMap},
 		{Name: probes.SSLCertsI2DX509ArgsMap},
+		{Name: probes.SSLCertsX509VerifyMap},
 		{Name: probes.SSLHandshakeStateMap},
 		{Name: probes.SSLCertInfoMap},
 		{Name: probes.SSLCertScratchMap},
