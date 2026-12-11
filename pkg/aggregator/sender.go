@@ -10,11 +10,13 @@ import (
 	"sync"
 	"time"
 
+	eventplatform "github.com/DataDog/datadog-agent/comp/forwarder/eventplatform/def"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/sender"
 	checkid "github.com/DataDog/datadog-agent/pkg/collector/check/id"
 	"github.com/DataDog/datadog-agent/pkg/collector/check/stats"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	configutils "github.com/DataDog/datadog-agent/pkg/config/utils"
+	"github.com/DataDog/datadog-agent/pkg/logs/message"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/metrics/event"
 	"github.com/DataDog/datadog-agent/pkg/metrics/servicecheck"
@@ -45,10 +47,12 @@ type checkSender struct {
 	orchestratorMetadataOut chan<- senderOrchestratorMetadata
 	orchestratorManifestOut chan<- senderOrchestratorManifest
 	eventPlatformOut        chan<- senderEventPlatformEvent
-	checkTags               []string
-	service                 string
-	noIndex                 bool
-	infraTagger             *infratags.MetricTagger // nil = no infra mode tagging
+	// eventPlatformForwarder, when set, lets TryEventPlatformEvent send genresources events directly.
+	eventPlatformForwarder eventplatform.Component
+	checkTags              []string
+	service                string
+	noIndex                bool
+	infraTagger            *infratags.MetricTagger // nil = no infra mode tagging
 	// infraModeEventTags is `infra_mode:<mode>` for marked modes, else nil.
 	// Resolved at construction and appended on Event only. Kept separate from
 	// infraTagger so event marking does not use the metrics allowlist.
@@ -445,6 +449,39 @@ func (s *checkSender) EventPlatformEvent(rawEvent []byte, eventType string) {
 	s.metricStats.EventPlatformEvents[eventType] = s.metricStats.EventPlatformEvents[eventType] + 1
 }
 
+// TryEventPlatformEvent submits an event platform event without blocking and reports whether it was accepted.
+// genresources events are sent straight to the forwarder from the caller's goroutine, so a full pipeline
+// is reported to the check (which can retry) instead of being dropped in the aggregator loop.
+// Other event types go through EventPlatformEvent and always return nil.
+func (s *checkSender) TryEventPlatformEvent(rawEvent []byte, eventType string) error {
+	if eventType != eventplatform.EventTypeGenResources || s.eventPlatformForwarder == nil {
+		s.EventPlatformEvent(rawEvent, eventType)
+		return nil
+	}
+	err := errors.New("event platform forwarder not initialized")
+	if forwarder, found := s.eventPlatformForwarder.Get(); found {
+		err = forwarder.SendEventPlatformEvent(message.NewMessage(rawEvent, nil, "", 0), eventType)
+	}
+	if errors.Is(err, eventplatform.ErrPipelineFull) {
+		// Not lost yet: the caller is expected to retry. Count it apart from errors.
+		aggregatorEventPlatformEventsFull.Add(eventType, 1)
+		return err
+	}
+	tlmProcessed.Inc("", eventType)
+	aggregatorEventPlatformEvents.Add(eventType, 1)
+	state := stateOk
+	if err != nil {
+		state = stateError
+		aggregatorEventPlatformEventsErrors.Add(eventType, 1)
+		log.Debugf("error submitting event platform event: %s", err)
+	}
+	tlmFlush.Add(1, eventType, state)
+	s.statsLock.Lock()
+	s.metricStats.EventPlatformEvents[eventType]++
+	s.statsLock.Unlock()
+	return err
+}
+
 // OrchestratorMetadata submit orchestrator metadata messages
 func (s *checkSender) OrchestratorMetadata(msgs []types.ProcessMessageBody, clusterID string, nodeType int) {
 	om := senderOrchestratorMetadata{
@@ -488,6 +525,7 @@ func (sp *checkSenderPool) mkSender(id checkid.ID) (sender.Sender, error) {
 		sp.agg.orchestratorManifestIn,
 		sp.agg.eventPlatformIn,
 	)
+	sender.eventPlatformForwarder = sp.agg.eventPlatformForwarder
 	sp.senders[id] = sender
 	return sender, err
 }

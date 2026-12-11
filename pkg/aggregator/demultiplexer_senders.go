@@ -64,7 +64,7 @@ func (s *senders) GetDefaultSender() (sender.Sender, error) {
 	s.senderInit.Do(func() {
 		var defaultCheckID checkid.ID        // the default value is the zero value
 		s.agg.registerSender(defaultCheckID) //nolint:errcheck
-		s.defaultSender = newCheckSender(defaultCheckID,
+		defaultSender := newCheckSender(defaultCheckID,
 			s.agg.hostname,
 			s.agg.checkItems,
 			s.agg.serviceCheckIn,
@@ -73,6 +73,8 @@ func (s *senders) GetDefaultSender() (sender.Sender, error) {
 			s.agg.orchestratorManifestIn,
 			s.agg.eventPlatformIn,
 		)
+		defaultSender.eventPlatformForwarder = s.agg.eventPlatformForwarder
+		s.defaultSender = defaultSender
 	})
 	return s.defaultSender, nil
 }
