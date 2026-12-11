@@ -42,9 +42,9 @@ typedef struct {
     // Key exchange group: from the ServerHello key_share extension in TLS 1.3, or the named curve of the
     // ServerKeyExchange in TLS 1.2 ECDHE
     __u16 key_exchange_group;
-    // TLS 1.2 DHE prime size from the ServerKeyExchange, in 64-bit units, or 0 if unknown
+    // DHE prime size of a TLS 1.2 ServerKeyExchange, in 64-bit units (2048 bits is 32), or 0 if unknown
     __u8  dhe_prime_size;
-    // Bitmask of the post-quantum groups the ClientHello offers
+    // Post-quantum groups offered in the ClientHello supported_groups extension, as TLS_PQ_GROUP_* bits
     __u8  offered_pq_groups;
 } tls_info_t;
 
