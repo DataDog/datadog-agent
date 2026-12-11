@@ -172,7 +172,12 @@ func run(ctx context.Context, reqs Requires, bootTime func() (uint64, error), ag
 		}
 		return err
 	}
-	source(ctx, visit, gap)
+	source(ctx, visit, func() {
+		gap()
+		if err := save(); err != nil && checkpointWarnings.Allow() {
+			reqs.Log.Warn("WorkSpaces lifecycle events: could not save checkpoint after Event Log gap")
+		}
+	})
 	if err := save(); err != nil && checkpointWarnings.Allow() {
 		reqs.Log.Warn("WorkSpaces lifecycle events: could not save checkpoint on shutdown")
 	}

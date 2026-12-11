@@ -170,6 +170,45 @@ func testComponentCheckpointAndDrop(t *testing.T, newAccount string, accountErr 
 	require.Equal(t, warnings, logger.warnings)
 }
 
+func TestSourceGapPersistsCheckpointBeforeRestart(t *testing.T) {
+	configmock.New(t).SetInTest("run_path", t.TempDir())
+	fwd := eventplatformimpl.NewNoopEventPlatformForwarder(nil)
+	reqs := Requires{Hostname: testHostname{}, Log: &testLog{}}
+	boot := func() (uint64, error) { return uint64(time.Date(2026, 1, 15, 8, 0, 0, 0, time.UTC).Unix()), nil }
+	account := func() (string, error) { return `.\ddagentuser`, nil }
+	record := func(kind, seq int, name string) []byte {
+		return []byte(fmt.Sprintf(`<Event><System>
+<Provider Name="Microsoft-Windows-TerminalServices-LocalSessionManager"/>
+<EventID>%d</EventID><EventRecordID>%d</EventRecordID>
+<TimeCreated SystemTime="2026-01-15T08:00:0%dZ"/>
+</System><UserData><EventXML><User>%s</User><SessionID>7</SessionID></EventXML></UserData></Event>`, kind, seq, seq, name))
+	}
+
+	run(t.Context(), reqs, boot, account, func(_ context.Context, visit func([]byte) error, gap func()) {
+		require.NoError(t, visit(record(21, 1, `EXAMPLE\alice`)))
+		require.Len(t, fwd.Purge()[eventplatform.EventTypeEventManagement], 1)
+		before, err := persistentcache.Read(stateKey)
+		require.NoError(t, err)
+		require.Contains(t, before, `"user_name":"alice"`)
+		require.NoError(t, persistentcache.WriteAtomic(bookmarkKey, "fixture-bookmark"))
+
+		gap()
+		savedBookmark, err := persistentcache.Read(bookmarkKey)
+		require.NoError(t, err)
+		require.Equal(t, "fixture-bookmark", savedBookmark)
+		// Restore before the original source returns and its shutdown save can run.
+		run(t.Context(), reqs, boot, account, func(_ context.Context, visit func([]byte) error, _ func()) {
+			require.NoError(t, visit(record(24, 4, "")))
+		}, fwd)
+	}, fwd)
+
+	msgs := fwd.Purge()[eventplatform.EventTypeEventManagement]
+	require.Len(t, msgs, 1)
+	body := string(msgs[0].GetContent())
+	require.Contains(t, body, `"title":"WorkSpaces Personal: Windows session disconnected"`)
+	require.NotContains(t, body, `"user"`)
+}
+
 func TestWindowsSubscriptionSavesBookmarkAfterVisit(t *testing.T) {
 	if !slices.Contains(eventlogtest.GetEnabledAPITesters(), "Windows") {
 		t.Skip("requires opt-in Windows Event Log tester")
