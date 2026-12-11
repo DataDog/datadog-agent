@@ -6,14 +6,12 @@ go_library(
     srcs = [
         "authtag.go",
         "logging.go",
-        "source.go",
         "telemetry.go",
         "utils.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/comp/api/api/apiimpl/observability",
     visibility = ["//visibility:public"],
     deps = [
-        "//cmd/agent/subcommands/launchgui/guisource",
         "//comp/core/telemetry/def",
         "//pkg/util/log",
         "@com_github_benbjohnson_clock//:clock",
@@ -31,7 +29,6 @@ dd_agent_go_test(
     ],
     embed = [":observability"],
     deps = [
-        "//cmd/agent/subcommands/launchgui/guisource",
         "//comp/core/ipc/mock",
         "//comp/core/telemetry/def",
         "//comp/core/telemetry/mock",

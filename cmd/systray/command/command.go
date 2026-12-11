@@ -123,9 +123,6 @@ func MakeCommand() *cobra.Command {
 
 	cmd.PersistentFlags().BoolVar(&systrayParams.LaunchGuiFlag, "launch-gui", false, "Launch browser configuration and exit")
 
-	// What launched the GUI with --launch-gui (e.g. "installer" or "app-drawer"), reported in the agent's API telemetry.
-	cmd.PersistentFlags().StringVar(&systrayParams.LaunchGuiSource, "launch-gui-source", "", "What launched the browser configuration, internal use only")
-
 	// launch-elev=true only means the process should be elevated so that it will not elevate again. If the
 	// parameter is specified but the process is not elevated, some operation will fail due to access denied.
 	cmd.PersistentFlags().BoolVar(&systrayParams.LaunchElevatedFlag, "launch-elev", false, "Launch program as elevated, internal use only")
