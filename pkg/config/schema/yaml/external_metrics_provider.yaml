@@ -122,7 +122,7 @@ properties:
   split_batches_with_backoff:
     node_type: setting
     type: boolean
-    default: false
+    default: true
     comment: Splits batches and runs queries with errors individually with an exponential
       backoff
   startup_retry_delay:
