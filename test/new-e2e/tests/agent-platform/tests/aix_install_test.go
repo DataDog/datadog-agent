@@ -6,7 +6,6 @@
 package agentplatform
 
 import (
-	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -17,6 +16,8 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	sshclient "github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client"
+
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agentparams"
 )
 
 // aixPackage identifies a .bff the install script can install. Empty fields
@@ -126,18 +127,12 @@ func configureAIXAgent(t *testing.T, env *environments.Host, extraYaml string) {
 }
 
 // aixFakeIntakeConfig points every agent intake at the environment's
-// fakeintake, mirroring the agentparams primary-endpoint block (see
-// components/datadog/agentparams/params.go withIntakeHostname).
+// fakeintake: the agentparams primary-endpoint block plus the AIX extras
+// (logs collection and live process monitoring).
 func aixFakeIntakeConfig(env *environments.Host) string {
 	fi := env.FakeIntake
-	return fmt.Sprintf(`dd_url: %s://%s:%d
-logs_enabled: true
-logs_config.logs_dd_url: %s:%d
-logs_config.logs_no_ssl: true
-process_config.enabled: true
-process_config.process_dd_url: %s://%s:%d
-apm_config.apm_dd_url: %s://%s:%d
-`, fi.Scheme, fi.Host, fi.Port, fi.Host, fi.Port, fi.Scheme, fi.Host, fi.Port, fi.Scheme, fi.Host, fi.Port)
+	return agentparams.IntakeHostnameConfig(fi.Scheme, fi.Host, int(fi.Port)) +
+		"logs_enabled: true\nprocess_config.enabled: true\n"
 }
 
 // aixAgentInstalled reports whether the datadog-agent fileset is installed.
