@@ -13,11 +13,19 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 )
 
+// Dependencies supplies the services used by this bundle.
+type Dependencies interface {
+	GetHelmActions() helmactions.Component
+	GetKubeActions() kubeactions.Component
+}
+
 type KubernetesHelmActions struct {
 	actions map[string]types.Action
 }
 
-func NewKubernetesHelmActions(ha helmactions.Component, ka kubeactions.Component) *KubernetesHelmActions {
+func NewKubernetesHelmActions(deps Dependencies) *KubernetesHelmActions {
+	ha := deps.GetHelmActions()
+	ka := deps.GetKubeActions()
 	return &KubernetesHelmActions{
 		actions: map[string]types.Action{
 			// Manual actions

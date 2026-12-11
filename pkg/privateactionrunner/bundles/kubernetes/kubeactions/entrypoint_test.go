@@ -16,10 +16,18 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 )
 
+type testDependencies struct {
+	actions kubeactions.Component
+}
+
+func (d testDependencies) GetKubeActions() kubeactions.Component {
+	return d.actions
+}
+
 func TestGetAction(t *testing.T) {
 	// A nil component is fine here: GetAction only looks up handlers, it does
 	// not invoke them.
-	b := NewKubernetesKubeActions(nil)
+	b := NewKubernetesKubeActions(testDependencies{})
 
 	for _, name := range []string{
 		kubeactions.ActionNameDeletePod,

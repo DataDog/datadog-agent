@@ -25,6 +25,19 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 )
 
+type testDependencies struct {
+	uploader pcapuploader.Component
+	hostname hostnameinterface.Component
+}
+
+func (d testDependencies) GetPcapUploader() pcapuploader.Component {
+	return d.uploader
+}
+
+func (d testDependencies) GetHostname() hostnameinterface.Component {
+	return d.hostname
+}
+
 // noopCaptureTrigger is a captureTrigger stand-in for unit tests so that
 // Run() can be exercised end-to-end without a real system-probe socket.
 type noopCaptureTrigger struct{}
@@ -354,13 +367,13 @@ func TestRunCaptureDefaults(t *testing.T) {
 }
 
 func TestGetAction_RunCapture(t *testing.T) {
-	bundle := NewPcap(pcapuploadermock.New(), newTestHostname())
+	bundle := NewPcap(testDependencies{uploader: pcapuploadermock.New(), hostname: newTestHostname()})
 	action := bundle.GetAction("runCapture")
 	assert.NotNil(t, action, "GetAction('runCapture') should return a non-nil Action")
 }
 
 func TestGetAction_Unknown(t *testing.T) {
-	bundle := NewPcap(pcapuploadermock.New(), newTestHostname())
+	bundle := NewPcap(testDependencies{uploader: pcapuploadermock.New(), hostname: newTestHostname()})
 	action := bundle.GetAction("nonexistent")
 	assert.Nil(t, action, "GetAction('nonexistent') should return nil")
 }

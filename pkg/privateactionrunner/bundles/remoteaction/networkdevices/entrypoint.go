@@ -12,13 +12,21 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 )
 
+// Dependencies supplies the services used by this bundle.
+type Dependencies interface {
+	GetEncryptionStore() *encryptioncontext.Store
+	GetIPCClient() ipc.HTTPClient
+}
+
 // NetworkDevicesBundle holds the actions for the network devices bundle.
 type NetworkDevicesBundle struct {
 	actions map[string]types.Action
 }
 
 // NewNetworkDevices creates a new network devices bundle.
-func NewNetworkDevices(encryptionStore *encryptioncontext.Store, ipcClient ipc.HTTPClient) types.Bundle {
+func NewNetworkDevices(deps Dependencies) types.Bundle {
+	encryptionStore := deps.GetEncryptionStore()
+	ipcClient := deps.GetIPCClient()
 	return &NetworkDevicesBundle{
 		actions: map[string]types.Action{
 			"connectivityCheck":   NewConnectivityCheckHandler(encryptionStore, ipcClient),

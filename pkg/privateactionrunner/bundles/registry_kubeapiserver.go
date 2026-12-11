@@ -55,12 +55,22 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 )
 
+// Dependencies combines the service requirements of the bundles supported by this build.
+type Dependencies interface {
+	com_datadoghq_helm.Dependencies
+	com_datadoghq_kubernetes_kubeactions.Dependencies
+	com_datadoghq_http.Dependencies
+	com_datadoghq_remoteaction_internal.Dependencies
+	com_datadoghq_remoteaction_networkconfigmanagement.Dependencies
+	com_datadoghq_remoteaction_networks.Dependencies
+}
+
 type Registry struct {
 	Bundles map[string]types.Bundle
 }
 
 // NewRegistry constructs the action bundles supported by this build.
-func NewRegistry(configuration config.Config, deps RegistryDeps) (*Registry, error) {
+func NewRegistry(configuration config.Config, deps Dependencies) (*Registry, error) {
 	return &Registry{
 		Bundles: map[string]types.Bundle{
 			"com.datadoghq.gitlab.branches":                   com_datadoghq_gitlab_branches.NewGitlabBranches(),
@@ -83,8 +93,8 @@ func NewRegistry(configuration config.Config, deps RegistryDeps) (*Registry, err
 			"com.datadoghq.gitlab.repositoryfiles":            com_datadoghq_gitlab_repository_files.NewGitlabRepositoryFiles(),
 			"com.datadoghq.gitlab.tags":                       com_datadoghq_gitlab_tags.NewGitlabTags(),
 			"com.datadoghq.gitlab.users":                      com_datadoghq_gitlab_users.NewGitlabUsers(),
-			"com.datadoghq.helm":                              com_datadoghq_helm.NewKubernetesHelmActions(deps.HelmActions, deps.KubeActions),
-			"com.datadoghq.http":                              com_datadoghq_http.NewHttpBundle(configuration, deps.EncryptionStore),
+			"com.datadoghq.helm":                              com_datadoghq_helm.NewKubernetesHelmActions(deps),
+			"com.datadoghq.http":                              com_datadoghq_http.NewHttpBundle(configuration, deps),
 			"com.datadoghq.jenkins":                           com_datadoghq_jenkins.NewJenkins(configuration),
 			"com.datadoghq.kubernetes.admissionregistration":  com_datadoghq_kubernetes_admissionregistration.NewKubernetesAdmissionregistration(),
 			"com.datadoghq.kubernetes.apiextensions":          com_datadoghq_kubernetes_apiextensions.NewKubernetesApiExtensions(),
@@ -94,16 +104,16 @@ func NewRegistry(configuration config.Config, deps RegistryDeps) (*Registry, err
 			"com.datadoghq.kubernetes.core":                   com_datadoghq_kubernetes_core.NewKubernetesCore(),
 			"com.datadoghq.kubernetes.customresources":        com_datadoghq_kubernetes_customresources.NewKubernetesCustomResources(configuration.KubernetesAllowedCustomResources()),
 			"com.datadoghq.kubernetes.discovery":              com_datadoghq_kubernetes_discovery.NewKubernetesDiscovery(),
-			"com.datadoghq.kubernetes.kubeactions":            com_datadoghq_kubernetes_kubeactions.NewKubernetesKubeActions(deps.KubeActions),
+			"com.datadoghq.kubernetes.kubeactions":            com_datadoghq_kubernetes_kubeactions.NewKubernetesKubeActions(deps),
 			"com.datadoghq.kubernetes.networking":             com_datadoghq_kubernetes_networking.NewKubernetesNetworking(),
 			"com.datadoghq.kubernetes.rbac":                   com_datadoghq_kubernetes_rbac.NewKubernetesRbac(),
 			"com.datadoghq.kubernetes.watermarkpodautoscaler": com_datadoghq_kubernetes_watermarkpodautoscaler.NewKubernetesWatermarkPodAutoscaler(),
 
 			"com.datadoghq.mongodb":                              com_datadoghq_mongodb.NewMongoDB(),
 			"com.datadoghq.remoteaction":                         com_datadoghq_remoteaction.NewRemoteAction(configuration),
-			"com.datadoghq.remoteaction.internal":                com_datadoghq_remoteaction_internal.NewInternal(deps.EncryptionStore),
-			"com.datadoghq.remoteaction.networkconfigmanagement": com_datadoghq_remoteaction_networkconfigmanagement.NewNetworkConfigManagement(deps.IPCClient),
-			"com.datadoghq.remoteaction.networks":                com_datadoghq_remoteaction_networks.NewNetworks(deps.Traceroute, deps.EventPlatform),
+			"com.datadoghq.remoteaction.internal":                com_datadoghq_remoteaction_internal.NewInternal(deps),
+			"com.datadoghq.remoteaction.networkconfigmanagement": com_datadoghq_remoteaction_networkconfigmanagement.NewNetworkConfigManagement(deps),
+			"com.datadoghq.remoteaction.networks":                com_datadoghq_remoteaction_networks.NewNetworks(deps),
 			"com.datadoghq.script":                               com_datadoghq_script.NewScript(),
 			"com.datadoghq.temporal":                             com_datadoghq_temporal.NewTemporal(),
 		},
