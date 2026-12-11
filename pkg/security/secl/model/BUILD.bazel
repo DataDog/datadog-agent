@@ -83,6 +83,7 @@ write_source_files(
         ":syscalls_linux_arm64",
         ":syscalls_string_linux_arm64",
     ],
+    visibility = ["//visibility:public"],
 )
 
 exports_files(

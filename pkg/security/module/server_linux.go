@@ -315,24 +315,32 @@ func createSSHSessionPatcher(ev *model.Event, p *probe.Probe) sshSessionPatcher 
 	return nil
 }
 
-func (a *SBOMAPIServer) collectSBOMS() {
+// collectSBOMS queues the reports of the SBOM resolver of the probe for the
+// streams, and returns the resolver, which replays them to a stream that
+// opens, or nil without one.
+func (a *SBOMAPIServer) collectSBOMS() sbomReplayer {
 	ebpfProbe, ok := a.probe.PlatformProbe.(*probe.EBPFProbe)
 	if !ok {
-		return
+		return nil
+	}
+	sbomResolver := ebpfProbe.Resolvers.SBOMResolver
+	if sbomResolver == nil {
+		return nil
 	}
 
-	if sbomResolver := ebpfProbe.Resolvers.SBOMResolver; sbomResolver != nil {
-		seclog.Debugf("registering SBOM listener")
-		if err := sbomResolver.RegisterListener(sbom.SBOMComputed, func(sbom *sbompkg.ScanResult) {
-			if a.sboms.push(sbom) {
+	seclog.Debugf("registering SBOM listener")
+	if err := sbomResolver.RegisterListener(sbom.SBOMComputed, func(sbom *sbompkg.ScanResult) {
+		if dropped := a.sboms.push(sbom); dropped > 0 {
+			for range dropped {
 				sbomResolver.CountEnrichedSBOMForwardDropped()
-				seclog.Warnf("dropping the oldest SBOM report waiting to be sent")
 			}
-			seclog.Debugf("SBOM for %s queued for the core agent", sbomWorkload(sbom))
-		}); err != nil {
-			seclog.Errorf("failed to register SBOM listener: %s", err)
+			seclog.Warnf("dropping the oldest SBOM report waiting to be sent")
 		}
+		seclog.Debugf("SBOM for %s queued for the core agent", sbomWorkload(sbom))
+	}); err != nil {
+		seclog.Errorf("failed to register SBOM listener: %s", err)
 	}
+	return sbomResolver
 }
 
 // sbomWorkload names the workload of an SBOM report in logs. The report of the
@@ -344,38 +352,69 @@ func sbomWorkload(report *sbompkg.ScanResult) string {
 	return report.RequestID
 }
 
-// GetSBOMStream handles SBOM stream requests
+// GetSBOMStream handles SBOM stream requests. A stream starts with the current
+// report of every SBOM, then gets each report that comes while it is open.
 func (a *SBOMAPIServer) GetSBOMStream(_ *sbompb.SBOMStreamParams, stream sbompb.SBOMCollector_GetSBOMStreamServer) error {
+	resolver := a.sbomResolver()
+	q := a.sboms.subscribe()
+	var unsent []*sbompkg.ScanResult
+	defer func() {
+		for range a.sboms.unsubscribe(q, unsent) {
+			if resolver != nil {
+				resolver.CountEnrichedSBOMForwardDropped()
+			}
+		}
+	}()
+
+	if a.replayer != nil {
+		push := func(report *sbompkg.ScanResult) {
+			if q.push(report) && resolver != nil {
+				resolver.CountEnrichedSBOMForwardDropped()
+			}
+		}
+		flush := func() error {
+			var err error
+			unsent, err = sendSBOMs(stream, q.take(), resolver)
+			return err
+		}
+		if err := a.replayer.Replay(push, flush); err != nil {
+			return err
+		}
+	}
+
 	for {
 		select {
 		case <-stream.Context().Done():
 			return nil
 		case <-a.stopChan:
 			return nil
-		case <-a.sboms.ready:
-			resolver := a.sbomResolver()
-			reports := a.sboms.take()
-			for i, sbom := range reports {
-				sent, err := sendSBOM(stream, sbom)
-				if err != nil {
-					for range a.sboms.requeue(reports[i:]) {
-						if resolver != nil {
-							resolver.CountEnrichedSBOMForwardDropped()
-						}
-					}
-					return err
-				}
-				if resolver == nil {
-					continue
-				}
-				if sent {
-					resolver.CountEnrichedSBOMForwarded()
-				} else {
-					resolver.CountEnrichedSBOMForwardDropped()
-				}
+		case <-q.ready:
+			var err error
+			if unsent, err = sendSBOMs(stream, q.take(), resolver); err != nil {
+				return err
 			}
 		}
 	}
+}
+
+// sendSBOMs sends reports on stream, and counts them on resolver, if any. It
+// returns the reports from the first that it failed to send.
+func sendSBOMs(stream sbompb.SBOMCollector_GetSBOMStreamServer, reports []*sbompkg.ScanResult, resolver *sbom.Resolver) ([]*sbompkg.ScanResult, error) {
+	for i, report := range reports {
+		sent, err := sendSBOM(stream, report)
+		if err != nil {
+			return reports[i:], err
+		}
+		if resolver == nil {
+			continue
+		}
+		if sent {
+			resolver.CountEnrichedSBOMForwarded()
+		} else {
+			resolver.CountEnrichedSBOMForwardDropped()
+		}
+	}
+	return nil, nil
 }
 
 // sbomResolver returns the SBOM resolver of the probe, if any.

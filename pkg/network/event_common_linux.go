@@ -140,6 +140,7 @@ func (c *ConnectionStats) FromTupleAndStats(t *netebpf.ConnTuple, s *netebpf.Con
 		CipherSuite:      s.Tls_tags.Cipher_suite,
 		OfferedVersions:  s.Tls_tags.Offered_versions,
 		KeyExchangeGroup: s.Tls_tags.Key_exchange_group,
+		AlertDescription: s.Tls_tags.Alert_description,
 	}
 
 	if t.Type() == netebpf.TCP {

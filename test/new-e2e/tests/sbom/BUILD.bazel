@@ -6,6 +6,7 @@ dd_agent_go_test(
         "base_test.go",
         "docker_test.go",
         "eks_test.go",
+        "host_applications_test.go",
         "host_install_usage_test.go",
         "k8s_test.go",
         "kind_helm_test.go",
