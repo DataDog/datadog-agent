@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"os/user"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"syscall"
@@ -109,6 +110,12 @@ func (g *Server) Start() error {
 		seclog.Infof("starting runtime security agent gRPC server on vsock port %d with host context", port)
 		ln, err = vsock.ListenContextID(cid, uint32(port), &vsock.Config{})
 	} else {
+		if g.family == "unix" {
+			// the socket directory may not exist yet, for instance for the default cmd socket of a vsock setup
+			if err := os.MkdirAll(filepath.Dir(g.address), 0755); err != nil {
+				return fmt.Errorf("unable to create the runtime security socket directory: %w", err)
+			}
+		}
 		ln, err = net.Listen(g.family, g.address)
 	}
 

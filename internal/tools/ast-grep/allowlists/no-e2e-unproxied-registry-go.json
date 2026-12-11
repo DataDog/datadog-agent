@@ -1,5 +1,4 @@
 {
-  "test/new-e2e/tests/agent-platform/tests/install_script_test.go": 1,
   "test/new-e2e/tests/cws/fargate_test.go": 3,
   "test/new-e2e/tests/installer/host/host.go": 1,
   "test/new-e2e/tests/ssi-gradual-rollout/registry.go": 1

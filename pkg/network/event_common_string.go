@@ -17,10 +17,10 @@ const _ConnectionType_name = "TCPUDP"
 var _ConnectionType_index = [...]uint8{0, 3, 6}
 
 func (i ConnectionType) String() string {
-	idx := int(i) - 0
-	if i < 0 || idx >= len(_ConnectionType_index)-1 {
+	if i < 0 || i > 1 {
 		return "ConnectionType(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
+	idx := uint64(i) - 0
 	return _ConnectionType_name[_ConnectionType_index[idx]:_ConnectionType_index[idx+1]]
 }
 func _() {
@@ -36,10 +36,10 @@ const _ConnectionFamily_name = "v4v6"
 var _ConnectionFamily_index = [...]uint8{0, 2, 4}
 
 func (i ConnectionFamily) String() string {
-	idx := int(i) - 0
-	if i < 0 || idx >= len(_ConnectionFamily_index)-1 {
+	if i < 0 || i > 1 {
 		return "ConnectionFamily(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
+	idx := uint64(i) - 0
 	return _ConnectionFamily_name[_ConnectionFamily_index[idx]:_ConnectionFamily_index[idx+1]]
 }
 func _() {
@@ -58,10 +58,10 @@ const _ConnectionDirection_name = "UNKNOWNincomingoutgoinglocalnone"
 var _ConnectionDirection_index = [...]uint8{0, 7, 15, 23, 28, 32}
 
 func (i ConnectionDirection) String() string {
-	idx := int(i) - 0
-	if i < 0 || idx >= len(_ConnectionDirection_index)-1 {
+	if i < 0 || i > 4 {
 		return "ConnectionDirection(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
+	idx := uint64(i) - 0
 	return _ConnectionDirection_name[_ConnectionDirection_index[idx]:_ConnectionDirection_index[idx+1]]
 }
 func _() {
@@ -78,9 +78,9 @@ const _EphemeralPortType_name = "unspecifiedephemeralnot ephemeral"
 var _EphemeralPortType_index = [...]uint8{0, 11, 20, 33}
 
 func (i EphemeralPortType) String() string {
-	idx := int(i) - 0
-	if i < 0 || idx >= len(_EphemeralPortType_index)-1 {
+	if i < 0 || i > 2 {
 		return "EphemeralPortType(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
+	idx := uint64(i) - 0
 	return _EphemeralPortType_name[_EphemeralPortType_index[idx]:_EphemeralPortType_index[idx+1]]
 }

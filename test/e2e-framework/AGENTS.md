@@ -341,6 +341,31 @@ dda inv new-e2e-tests.run --targets=./tests/<area>/...
 Use `e2e.WithDevMode()` to keep infrastructure alive after a failure so you can
 SSH in and inspect the agent directly.
 
+### Supporting Dev Mode with `bazel test`
+
+`bazel test` recreates `TEST_TMPDIR`, its default `HOME`, before each attempt,
+and `home.SetTestEnv` puts the Pulumi backend in `HOME` and the stack
+workspaces in `TEST_TMPDIR`.
+
+Moving to `bazel test` would therefore need:
+1. forwarding the caller's `HOME`, for the Pulumi backend in `~/.pulumi`,
+   `~/.test_infra_config.yaml` and `~/.aws`, `REAL_USER` and `WORKSPACE_NAME`,
+   which name the stacks on a Datadog workspace, `E2E_DEV_MODE`, and
+   `E2E_PIPELINE_ID`, for the packages of a CI pipeline, either:
+    - as `--test_env` flags that `dda inv new-e2e-tests.run` passes,
+    - or in the `env_inherit` of the E2E targets of `dd_agent_go_test`, which
+      takes exact names only,
+2. as the sandbox mounts the home read-only, one of:
+    - `bazel test --sandbox_writable_path=$HOME/.pulumi`,
+    - or the `no-sandbox` tag on E2E targets,
+    - or the `local` tag on E2E targets,
+3. `PULUMI_FALLBACK_TO_STATE_SECRETS_MANAGER=true` in the `auto.EnvVars` of
+   `buildWorkspace`, so a missing `Pulumi.<stack>.yaml` gets its salt from the
+   state (https://github.com/pulumi/pulumi/issues/16412),
+4. so a rerun isn't a cached pass, either:
+    - the `external` tag on E2E targets,
+    - or `bazel test --nocache_test_results`.
+
 ## macOS hosts
 
 `awshost.Provisioner` supports macOS (`ec2.WithOS(e2eos.MacOSDefault)`), but two
@@ -348,17 +373,22 @@ constraints shape how a macOS suite must be wired into CI:
 
 - **Dedicated hosts.** `scenarios/aws/ec2/vm.go` allocates a `mac1.metal`
   (amd64) or `mac2.metal` (arm64) dedicated host, which AWS bills with a 24-hour
-  minimum. Keep macOS jobs manual.
+  minimum. Keep macOS jobs manual, except on the nightly deploy pipeline
+  (`.on_deploy`) and, at most, on branches that change the suite itself.
 - **The agent comes from a DMG in the macOS testing bucket.** `host_macos.go`
   installs via the install script with `DD_REPO_URL` pointing at
   `pipeline-<id>-<arch>`, which only exists once `deploy_dmg_testing-a7_<arch>`
-  has run. That job has its own rules, so a macOS e2e job must gate on
-  `.on_deploy` and mark the `needs` optional. Note the arch segment there is
-  `x64`, not the descriptor's `x86_64` — `macosPipelineArch` does the mapping.
+  has run. That job has its own rules, so a macOS e2e job must either gate on
+  `.on_deploy` and mark the `needs` optional, or add its own trigger to the
+  rules of `agent_dmg-<arch>-a7` and `deploy_dmg_testing-a7_<arch>`, as
+  `new-e2e-fleet-config-macos` does with `.on_fleet_config_macos_test_changes`.
+  Note the arch segment there is `x64`, not the descriptor's `x86_64` —
+  `macosPipelineArch` does the mapping.
 
 Existing macOS suites: `tests/agent-platform/tests/macos_install_test.go`
-(installs by hand, `ec2.WithoutAgent()`) and
-`tests/agent-data-plane/preflight-mode` (stock provisioner with agentparams).
+(installs by hand, `ec2.WithoutAgent()`), `tests/fleet/config_macos_test.go`
+(installs by hand) and `tests/agent-data-plane/preflight-mode` (stock
+provisioner with agentparams).
 
 ## Default image registry
 

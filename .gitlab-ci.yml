@@ -1211,6 +1211,16 @@ workflow:
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
 
+.on_windows_security_events_or_e2e_changes:
+  - !reference [.on_e2e_main_release_or_rc]
+  - changes:
+      paths:
+        - cmd/agent/dist/conf.d/win32_event_log.d/**/*
+        - comp/checks/windowseventlog/**/*
+        - test/new-e2e/tests/windows/security-events/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+
 .on_windows_certificate_or_e2e_changes:
   - !reference [.on_e2e_main_release_or_rc]
   - changes:
@@ -1327,6 +1337,15 @@ workflow:
       compare_to: $COMPARE_TO_BRANCH
   - changes:
       paths: *bazel_paths
+      compare_to: $COMPARE_TO_BRANCH
+
+# new-e2e-fleet-config-macos runs on branches that change its test, so the x64 dmg it installs
+# must be built and deployed there too.
+.on_fleet_config_macos_test_changes:
+  - !reference [.except_light_pipeline] # The prerequisites are not run in the light pipeline so we need to skip this rule
+  - changes:
+      paths:
+        - test/new-e2e/tests/fleet/config_macos_test.go
       compare_to: $COMPARE_TO_BRANCH
 
 .on_go-version_change:

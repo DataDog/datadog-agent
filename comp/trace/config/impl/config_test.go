@@ -978,7 +978,7 @@ func TestFileLoggingDisabled(t *testing.T) {
 }
 
 func TestUndocumentedYamlConfig(t *testing.T) {
-	config := buildConfigComponentFromYAML(t, true, "./testdata/undocumented.yaml")
+	config, coreConfig := buildConfigComponentAndCoreFromYAML(t, true, "./testdata/undocumented.yaml")
 	cfg := config.Object()
 
 	require.NotNil(t, cfg)
@@ -1001,6 +1001,8 @@ func TestUndocumentedYamlConfig(t *testing.T) {
 	// Assert Trace Writer
 	assert.Equal(t, 1, cfg.TraceWriter.ConnectionLimit)
 	assert.Equal(t, 2, cfg.TraceWriter.QueueSize)
+	assert.Equal(t, 0.5, cfg.TraceWriter.FlushPeriodSeconds)
+	assert.True(t, coreConfig.IsKnown("apm_config.trace_writer.flush_period_seconds"))
 	assert.Equal(t, 5, cfg.StatsWriter.ConnectionLimit)
 	assert.Equal(t, 6, cfg.StatsWriter.QueueSize)
 	// analysis legacy

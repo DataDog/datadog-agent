@@ -64,8 +64,9 @@ func retrieveAndStoreConfig(ctx context.Context, dc *DeviceContext, conn ncmremo
 	return &conf, stored, nil
 }
 
-// retrieveAndStoreBothConfigs runs retrieveAndStoreConfig for both running and
-// startup config. It returns the configs that were successfully fetched, a
+// retrieveAndStoreBothConfigs runs retrieveAndStoreConfig for the running config
+// and, if the profile defines a startup command, the startup config.
+// It returns the configs that were successfully fetched, a
 // boolean indicating if anything new was written to the configstore, and a list
 // of errors that happened during processing. Note that if either the startup or
 // the running config fails, the other will still be attempted; thus, configs
@@ -78,6 +79,10 @@ func retrieveAndStoreBothConfigs(ctx context.Context, dc *DeviceContext, conn nc
 	} else {
 		storeChanged = storeChanged || stored
 		configs = append(configs, *runningConfig)
+	}
+
+	if dc.profile.Commands.GetStartup == nil {
+		return configs, storeChanged, errors
 	}
 
 	if startupConfig, stored, err := retrieveAndStoreConfig(ctx, dc, conn, store, ncmtypes.STARTUP, ncmSender); err != nil {

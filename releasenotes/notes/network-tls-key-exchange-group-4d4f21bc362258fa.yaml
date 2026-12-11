@@ -1,0 +1,7 @@
+---
+features:
+  - |
+    Cloud Network Monitoring on Linux and macOS now reports the key exchange group of TLS 1.3
+    connections as a ``tls.key_exchange_group`` tag, such as ``tls.key_exchange_group:0x11EC``
+    for the X25519MLKEM768 post-quantum hybrid. The group is read from the key_share extension of
+    the ServerHello, or of the HelloRetryRequest. Windows does not report it yet.

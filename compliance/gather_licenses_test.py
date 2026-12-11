@@ -2,7 +2,7 @@
 
 import unittest
 
-from compliance.gather_licenses import origin_to_module, purl_to_package
+from compliance.gather_licenses import license_identifier, origin_to_module, purl_to_package
 
 
 class TestOriginToModule(unittest.TestCase):
@@ -136,6 +136,50 @@ class TestPurlToPackage(unittest.TestCase):
     def test_purl_with_hyphens_in_name(self):
         """Test PURL where package name has hyphens"""
         self.assertEqual(purl_to_package("pkg:generic/gpg-error@1.45?download_url=https://example.com"), "gpg-error")
+
+
+class TestLicenseIdentifier(unittest.TestCase):
+    """Tests for the license_identifier function."""
+
+    def test_rules_license_kinds(self):
+        attr = {"license_kinds": [{"identifier": "@rules_license+//licenses/spdx:Zlib", "name": "zlib License"}]}
+        self.assertEqual(license_identifier(attr), "Zlib")
+
+    def test_rules_license_multiple_kinds(self):
+        attr = {
+            "license_kinds": [
+                {"identifier": "@rules_license+//licenses/spdx:GPL-2.0", "name": "x"},
+                {"identifier": "@rules_license+//licenses/spdx:LGPL-2.0", "name": "y"},
+            ]
+        }
+        self.assertEqual(license_identifier(attr), "GPL-2.0+LGPL-2.0")
+
+    def test_package_metadata_kind(self):
+        attr = {"kind": {"identifier": "BSD-3-Clause", "name": "BSD 3-Clause"}, "label": "@@//:license"}
+        self.assertEqual(license_identifier(attr), "BSD-3-Clause")
+
+    def test_package_metadata_expression(self):
+        attr = {
+            "expression": {
+                "operator": "OR",
+                "operands": [
+                    {"kind": {"identifier": "MIT", "name": "MIT"}},
+                    {
+                        "operator": "AND",
+                        "operands": [
+                            {"kind": {"identifier": "GPL-2.0-only", "name": "x"}, "or_later": True},
+                            {
+                                "operator": "WITH",
+                                "operands": [{"kind": {"identifier": "Apache-2.0", "name": "y"}}],
+                                "exception": {"identifier": "LLVM-exception", "name": "z"},
+                            },
+                        ],
+                    },
+                ],
+            },
+            "kind": None,
+        }
+        self.assertEqual(license_identifier(attr), "MIT OR (GPL-2.0-only+ AND Apache-2.0 WITH LLVM-exception)")
 
 
 if __name__ == '__main__':

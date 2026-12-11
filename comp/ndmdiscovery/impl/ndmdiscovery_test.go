@@ -131,9 +131,8 @@ func TestNewComponentClampsANonPositiveWorkerCount(t *testing.T) {
 func TestNewComponentReadsTheRangeDefaults(t *testing.T) {
 	cfg := config.NewMockWithOverrides(t, map[string]interface{}{
 		"network_devices.discovery.enabled":              true,
-		"network_devices.discovery.default_namespace":    "lab",
+		"network_devices.namespace":                      "lab",
 		"network_devices.discovery.default_interval_sec": 900,
-		"network_devices.discovery.max_range_addresses":  1024,
 	})
 
 	reqs, _ := testRequires(t, cfg)
@@ -141,9 +140,8 @@ func TestNewComponentReadsTheRangeDefaults(t *testing.T) {
 	require.NoError(t, err)
 
 	comp := provides.Comp.(*ndmDiscovery)
-	assert.Equal(t, rangeDefaults{Namespace: "lab", IntervalSec: 900, MaxAddresses: 1024}, comp.sched.opts.Defaults)
-	assert.Equal(t, 1024, comp.sched.opts.MaxAddresses)
-	assert.Equal(t, rangeDefaults{Namespace: "lab", IntervalSec: 900, MaxAddresses: 1024}, comp.defaults)
+	assert.Equal(t, rangeDefaults{Namespace: "lab", IntervalSec: 900}, comp.sched.opts.Defaults)
+	assert.Equal(t, rangeDefaults{Namespace: "lab", IntervalSec: 900}, comp.defaults)
 }
 
 func TestStartsAndStops(t *testing.T) {

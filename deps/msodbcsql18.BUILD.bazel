@@ -1,10 +1,10 @@
 load("@@//bazel/rules:foreign_cc_shared_wrapper.bzl", "foreign_cc_shared_wrapper")
 load("@@//bazel/rules/dd_packaging:dd_cc_packaged.bzl", "dd_cc_packaged")
 load("@@//compliance/rules:purl.bzl", "purl_for_generic")
+load("@package_metadata//licenses/rules:license.bzl", "license")
+load("@package_metadata//licenses/rules:license_kind.bzl", "license_kind")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_import")
-load("@rules_license//rules:license.bzl", "license")
-load("@rules_license//rules:license_kind.bzl", "license_kind")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_filegroup", "pkg_files", "pkg_mklink")
 
 package(
@@ -49,13 +49,14 @@ package_metadata(
 # under any URL.
 license_kind(
     name = "msodbcsql18_eula_license",
-    conditions = [],
+    full_name = "Microsoft ODBC Driver 18 for SQL Server EULA",
+    identifier = "LicenseRef-msodbcsql18-EULA",
 )
 
 license(
     name = "license",
-    license_kinds = [":msodbcsql18_eula_license"],
-    license_text = LICENSE_PATH,
+    kind = ":msodbcsql18_eula_license",
+    text = LICENSE_PATH,
     visibility = ["//visibility:public"],
 )
 

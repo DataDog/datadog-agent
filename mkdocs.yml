@@ -62,6 +62,7 @@ nav:
     - Unit tests: how-to/test/unit.md
     - OTTL log processing experiment: how-to/test/log-processing-ottl.md
     - Static analysis: how-to/test/static-analysis.md
+    - Starting E2E and KMT tests on a PR: how-to/test/ci-trigger.md
     - End-to-end tests:
       - how-to/test/e2e/index.md
       - Running tests: how-to/test/e2e/running.md

@@ -149,7 +149,7 @@ Preserve the files and report to `@DataDog/agent-build` (Slack: `#agent-build`) 
 - `DEADLINE_EXCEEDED` on a remote cache or execution call, or timeouts that persist across retries. Do not just raise
   `--remote_timeout` to make it pass.
 - gRPC status `UNAVAILABLE`, `RESOURCE_EXHAUSTED`, `INTERNAL`, `ABORTED` or `CANCELLED`, connection resets or TLS errors
-  against `buildbarn-frontend-datadog-agent.us1.ddbuild.io`, while the network and VPN are fine.
+  against `buildbarn-frontend-datadog-agent-cdc.us1.ddbuild.io`, while the network and VPN are fine.
 - `UNAUTHENTICATED` or `PERMISSION_DENIED` after a fresh login (`ddtool auth login --datacenter us1.ddbuild.io`) or
   with a valid `BUILDBARN_ID_TOKEN`; an expired or missing token is a local problem to fix first.
 - Missing or evicted blobs: `BulkTransferException`, "Failed to fetch blobs because they do not exist remotely", digest
@@ -1152,6 +1152,13 @@ bazel test --test_tag_filters= //pkg/util/kernel/headers:headers_test_bpf
 ```
 
 Check the reported executed test count; building a filtered target does not run it.
+
+### Debugging Go tests
+
+`dd_agent_go_test` links test binaries with `-s -w`, so they carry no symbol table or DWARF. To debug one (e.g. with
+delve), keep the symbols with `--//bazel/rules/go:keep_test_symbols` (or add it to `user.bazelrc`). It only changes the
+test link actions, so library compiles still hit the remote cache. `-c dbg` and `--@rules_go//go/config:debug` also
+keep the symbols, but rebuild everything without remote cache hits.
 
 ### Testing rules (Starlark unit tests)
 

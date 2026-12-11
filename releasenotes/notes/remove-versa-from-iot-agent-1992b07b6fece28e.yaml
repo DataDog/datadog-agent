@@ -1,0 +1,4 @@
+---
+enhancements:
+  - |
+    The Versa SD-WAN core check (``versa``) is no longer included in the IoT Agent binary, reducing its binary size. Agent flavors that previously included the Versa check are unchanged.

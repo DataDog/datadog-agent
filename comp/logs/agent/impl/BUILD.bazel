@@ -87,6 +87,7 @@ go_library(
 dd_agent_go_test(
     name = "impl_test",
     srcs = [
+        "ad_exclusion_integration_test.go",
         "agent_core_init_test.go",
         "agent_intakerouting_test.go",
         "agent_restart_test.go",
@@ -95,6 +96,10 @@ dd_agent_go_test(
     ],
     embed = [":impl"],
     deps = [
+        "//comp/core/autodiscovery/def",
+        "//comp/core/autodiscovery/integration",
+        "//comp/core/autodiscovery/providers/names",
+        "//comp/core/autodiscovery/scheduler",
         "//comp/core/config",
         "//comp/core/flare/types",
         "//comp/core/hostname",
@@ -132,6 +137,7 @@ dd_agent_go_test(
         "//pkg/config/model",
         "//pkg/config/setup",
         "//pkg/logs/schedulers",
+        "//pkg/logs/schedulers/ad",
         "//pkg/logs/service",
         "//pkg/logs/sources",
         "//pkg/logs/status",
@@ -139,6 +145,8 @@ dd_agent_go_test(
         "//pkg/util/fxutil",
         "//pkg/util/option",
         "//pkg/util/testutil",
+        "//test/fakeintake/client",
+        "//test/fakeintake/server",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@com_github_stretchr_testify//suite",

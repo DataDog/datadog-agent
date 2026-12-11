@@ -1544,6 +1544,26 @@ func TestGivenMultipleDiskInstances_WhenConfiguredWithDifferentTags_ThenEachInst
 			"shared IDs cause a shared sender, which leaks custom tags between instances")
 }
 
+func TestGivenADiskCheckWithServiceConfigured_WhenCheckIsConfigured_ThenServiceTagIsFinalized(t *testing.T) {
+	setupDefaultMocks()
+	diskCheck := createDiskCheck(t)
+	config := integration.Data([]byte(`service: my-service`))
+
+	// The check builds its ID from its config: build it first so that Configure
+	// uses the mock sender registered under that ID.
+	diskCheck.(interface {
+		BuildID(uint64, integration.Data, integration.Data)
+	}).BuildID(integration.FakeConfigHash, config, nil)
+	m := mocksender.NewMockSender(t, diskCheck.ID())
+	m.SetupAcceptAll()
+
+	err := diskCheck.Configure(m.GetSenderManager(), integration.FakeConfigHash, config, nil, "test", "")
+
+	require.NoError(t, err)
+	m.AssertCalled(t, "SetCheckService", "my-service")
+	m.AssertCalled(t, "FinalizeCheckServiceTag")
+}
+
 func TestGivenADiskCheckWithDefaultConfiguration_WhenCheckRuns_ThenNoPhysicalDiskTagIsReported(t *testing.T) {
 	setupDefaultMocks()
 	diskCheck := createDiskCheck(t)

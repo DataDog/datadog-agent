@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"math/rand/v2"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -27,8 +28,14 @@ const (
 	statusUnreachable = "unreachable"
 )
 
-// progressInterval is how often a running sweep reports its progress.
-const progressInterval = 300 * time.Second
+// Progress reporting pace: about progressUpdates reports per sweep, spaced
+// between progressMinGap and progressInterval, with progressJitter applied.
+const (
+	progressInterval = 300 * time.Second
+	progressMinGap   = 15 * time.Second
+	progressUpdates  = 16
+	progressJitter   = 0.2
+)
 
 // scanFunc probes a batch of addresses.
 type scanFunc func(ctx context.Context, workers int, targets []string, opts probe.Options) ([]probe.Result, error)
@@ -58,9 +65,11 @@ type sweeper struct {
 	// sweeping counts the sweeps in progress, which split the budget between them.
 	sweeping atomic.Int64
 	log      log.Component
-	// progressEvery paces the in_progress reports, and disables them at zero.
+	// progressEvery caps the gap between in_progress reports, and disables them at zero.
 	progressEvery     time.Duration
 	newProgressTicker func(d time.Duration) (<-chan time.Time, func())
+	// jitter returns the factor applied to each progress gap.
+	jitter func() float64
 
 	now      func() int64
 	newRunID func() string
@@ -81,6 +90,9 @@ func newSweeper(scan scanFunc, reporter discoveryReporter, cursors cursorStore, 
 		newProgressTicker: func(d time.Duration) (<-chan time.Time, func()) {
 			t := time.NewTicker(d)
 			return t.C, t.Stop
+		},
+		jitter: func() float64 {
+			return 1 + progressJitter*(2*rand.Float64()-1)
 		},
 		now:      func() int64 { return time.Now().UnixMilli() },
 		newRunID: func() string { return uuid.New().String() },
@@ -105,9 +117,7 @@ func (s *sweeper) sweep(ctx context.Context, r sweepRequest) error {
 			id, r.Config.NetworkAddress, state.NextChunk, total, state.RunID)
 	}
 
-	scanned := &atomic.Int64{}
-	scanned.Store(state.Scanned)
-	stopProgress := s.startProgress(ctx, r, state, scanned)
+	progress, stopProgress := s.startProgress(ctx, r, state)
 	defer stopProgress()
 
 	// reported is a lower bound after a restart: a resumed run inherits no count.
@@ -152,8 +162,10 @@ func (s *sweeper) sweep(ctx context.Context, r sweepRequest) error {
 
 		state.NextChunk++
 		state.Scanned += int64(len(chunk.Targets))
-		scanned.Store(state.Scanned)
 		s.saveCursor(id, state)
+		if state.NextChunk < total {
+			progress.chunkDone(state.Scanned)
+		}
 	}
 
 	stopProgress()
@@ -277,11 +289,42 @@ func (s *sweeper) clearUnscheduled(id string) {
 	}
 }
 
-// startProgress reports the run's progress every progressEvery until the returned
-// stop is called. Stop is idempotent and waits for the reporter to go quiet.
-func (s *sweeper) startProgress(ctx context.Context, r sweepRequest, state cursorState, scanned *atomic.Int64) func() {
+// progressTracker paces the in_progress reports of one sweep.
+type progressTracker struct {
+	s           *sweeper
+	r           sweepRequest
+	runID       string
+	startedAtMs int64
+	// probed is the number of addresses the sweep probes, ignored ones excluded.
+	probed int64
+
+	mu      sync.Mutex
+	scanned int64
+	lastMs  int64
+	factor  float64
+	// sessionMs and sessionScanned are where this process picked the run up.
+	sessionMs      int64
+	sessionScanned int64
+}
+
+// startProgress tracks the run's progress until the returned stop is called.
+// Stop is idempotent and waits for the reporter to go quiet.
+func (s *sweeper) startProgress(ctx context.Context, r sweepRequest, state cursorState) (*progressTracker, func()) {
+	now := s.now()
+	p := &progressTracker{
+		s:              s,
+		r:              r,
+		runID:          state.RunID,
+		startedAtMs:    state.StartedAtMs,
+		probed:         max(int64(r.Plan.totalAddresses()-r.Plan.ignoredCount()), 1),
+		scanned:        state.Scanned,
+		lastMs:         now,
+		factor:         s.jitter(),
+		sessionMs:      now,
+		sessionScanned: state.Scanned,
+	}
 	if s.progressEvery <= 0 {
-		return func() {}
+		return p, func() {}
 	}
 
 	tick, stopTicker := s.newProgressTicker(s.progressEvery)
@@ -297,19 +340,61 @@ func (s *sweeper) startProgress(ctx context.Context, r sweepRequest, state curso
 			case <-done:
 				return
 			case <-tick:
-				s.reportRun(r, inProgressRun(r.Config.AutodiscoveryID, state.RunID, scanned.Load(), state.StartedAtMs))
+				p.heartbeat()
 			}
 		}
 	}()
 
 	var once sync.Once
-	return func() {
+	return p, func() {
 		once.Do(func() {
 			close(done)
 			stopTicker()
 		})
 		<-finished
 	}
+}
+
+// chunkDone records the progress after a chunk and reports it once the gap has elapsed.
+func (p *progressTracker) chunkDone(scanned int64) {
+	if p.s.progressEvery <= 0 {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.scanned = scanned
+	now := p.s.now()
+	if time.Duration(now-p.lastMs)*time.Millisecond >= p.gap(now) {
+		p.report(now)
+	}
+}
+
+// heartbeat reports the progress when nothing was reported for about progressEvery.
+func (p *progressTracker) heartbeat() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := p.s.now()
+	if time.Duration(now-p.lastMs)*time.Millisecond >= p.s.progressEvery-progressMinGap {
+		p.report(now)
+	}
+}
+
+// gap is the wait before the next chunk report: a share of the estimated sweep duration.
+func (p *progressTracker) gap(now int64) time.Duration {
+	done := p.scanned - p.sessionScanned
+	elapsed := time.Duration(now-p.sessionMs) * time.Millisecond
+	if done <= 0 || elapsed <= 0 {
+		return p.s.progressEvery
+	}
+	estimate := float64(elapsed) * float64(p.probed) / float64(done)
+	gap := estimate / progressUpdates * p.factor
+	return time.Duration(min(max(gap, float64(progressMinGap)), float64(p.s.progressEvery)))
+}
+
+func (p *progressTracker) report(now int64) {
+	p.s.reportRun(p.r, inProgressRun(p.r.Config.AutodiscoveryID, p.runID, p.scanned, p.startedAtMs))
+	p.lastMs = now
+	p.factor = p.s.jitter()
 }
 
 // inProgressRun is the record a cycle reports while it is still scanning, and

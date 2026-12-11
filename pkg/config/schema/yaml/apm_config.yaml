@@ -1444,6 +1444,13 @@ properties:
         node_type: setting
         type: integer
         default: 0
+      flush_period_seconds:
+        node_type: setting
+        type: number
+        default: 0
+        description: |-
+          How often, in seconds, the trace writer flushes buffered traces to the intake.
+          Fractions are permitted. 0 keeps the built-in default of 5 seconds.
       queue_size:
         node_type: setting
         type: integer
