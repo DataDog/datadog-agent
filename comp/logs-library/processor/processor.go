@@ -262,8 +262,6 @@ func (p *Processor) processMessage(msg *message.Message) {
 		metrics.TlmLogsProcessed.Inc()
 
 		if p.selectForRouting != nil {
-			// Prepare existing metadata while structured attributes are still available.
-			p.resolveTagFilter(msg)
 			if !p.selectForRouting(msg) {
 				forwarded = true // The callback owns exclusion or unresolved selection.
 				return
