@@ -71,6 +71,11 @@ fn log_level_off_silences_the_daemon() {
         "output at log_level off: {:?}",
         env.daemon().captured_logs()
     );
+    #[cfg(not(windows))]
+    assert!(
+        !env.daemon().isolated_log_file().exists(),
+        "the log file exists although log_level is off"
+    );
 }
 
 /// `DD_LOG_LEVEL=debug` has the daemon log at debug, which the harness's `info` pin hides.
@@ -109,6 +114,133 @@ fn log_level_debug_from_datadog_yaml_shows_debug_lines() {
     assert!(
         env.daemon().wait_for_log_default("| DEBUG |"),
         "no debug line with log_level: debug in datadog.yaml: {:?}",
+        env.daemon().captured_logs()
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_daemon_writes_no_log_file_even_with_dd_pm_log_file_set() {
+    let env = TestEnv::new().start();
+
+    assert!(
+        env.daemon().wait_for_log_default("dd-procmgrd starting"),
+        "no start line on stdout: {:?}",
+        env.daemon().captured_logs()
+    );
+    assert!(
+        !env.daemon().isolated_log_file().exists(),
+        "macOS daemon should not create a log file even when DD_PM_LOG_FILE is set"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn daemon_logs_to_its_file_and_to_stdout_by_default() {
+    let env = TestEnv::new().start();
+
+    assert!(
+        env.daemon().wait_for_log_default("dd-procmgrd starting"),
+        "no start line on stdout: {:?}",
+        env.daemon().captured_logs()
+    );
+    assert!(
+        env.daemon()
+            .wait_for_file_containing(&env.daemon().isolated_log_file(), "dd-procmgrd starting")
+            .is_some(),
+        "no start line in the log file"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn log_to_console_false_logs_only_to_the_file() {
+    let mut env = TestEnv::new()
+        .with_daemon_env(&[("DD_LOG_TO_CONSOLE", "false")])
+        .start();
+    let log_file = env.daemon().isolated_log_file();
+
+    assert!(
+        env.daemon()
+            .wait_for_file_containing(&log_file, "dd-procmgrd starting")
+            .is_some(),
+        "no start line in the log file: {:?}",
+        env.daemon().captured_logs()
+    );
+    env.stop_daemon_and_drain_output();
+
+    assert_eq!(
+        env.daemon().count_log_matches("| PROCMGR |"),
+        0,
+        "stdout lines with the console off: {:?}",
+        env.daemon().captured_logs()
+    );
+}
+
+#[cfg(not(windows))]
+#[test]
+fn disable_file_logging_writes_no_log_file() {
+    let env = TestEnv::new()
+        .with_daemon_env(&[("DD_DISABLE_FILE_LOGGING", "true")])
+        .start();
+
+    assert!(
+        env.daemon().wait_for_log_default("dd-procmgrd starting"),
+        "no start line on stdout: {:?}",
+        env.daemon().captured_logs()
+    );
+    assert!(
+        !env.daemon().isolated_log_file().exists(),
+        "the log file exists although file logging is disabled"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_unopenable_log_file_falls_back_to_stdout_even_with_the_console_off() {
+    let env = TestEnv::new();
+    let blocker = env.env_root().join("blocker");
+    std::fs::write(&blocker, "").expect("failed to write blocker");
+    let log_file = blocker
+        .join("dd-procmgr.log")
+        .to_str()
+        .expect("temp dir is not UTF-8")
+        .to_owned();
+    let env = env
+        .with_daemon_env(&[
+            ("DD_PM_LOG_FILE", &log_file),
+            ("DD_LOG_TO_CONSOLE", "false"),
+        ])
+        .start();
+
+    assert!(
+        env.daemon().wait_for_log_default("could not open log file"),
+        "the open failure was not reported: {:?}",
+        env.daemon().captured_logs()
+    );
+    assert!(
+        env.daemon().wait_for_log_default("dd-procmgrd starting"),
+        "the logs were lost with the console off and no file: {:?}",
+        env.daemon().captured_logs()
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_log_file_rolls_over_at_log_file_max_size() {
+    let env = TestEnv::new()
+        .with_daemon_env(&[("DD_LOG_FILE_MAX_SIZE", "200")])
+        .start();
+    let mut rolled = env.daemon().isolated_log_file().into_os_string();
+    rolled.push(".1");
+
+    let content = env
+        .daemon()
+        .wait_for_file_containing(std::path::Path::new(&rolled), "| PROCMGR | INFO |");
+
+    assert!(
+        content.is_some(),
+        "the log file did not roll at 200 bytes: {:?}",
         env.daemon().captured_logs()
     );
 }

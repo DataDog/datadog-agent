@@ -698,8 +698,8 @@ pub struct DaemonHandle {
     log_lines: Arc<Mutex<Vec<String>>>,
     stdout_reader: Option<std::thread::JoinHandle<()>>,
     stderr_reader: Option<std::thread::JoinHandle<()>>,
-    /// Empty directory `DD_CONF_DIR` and `DD_FLEET_POLICIES_DIR` point at, kept for the life
-    /// of the daemon.
+    /// Directory `DD_CONF_DIR` and `DD_FLEET_POLICIES_DIR` point at, empty but for the
+    /// daemon's own log file, kept for the life of the daemon.
     _isolated_dir: tempfile::TempDir,
 }
 
@@ -747,6 +747,8 @@ impl DaemonHandle {
         cmd.env("DD_CONF_DIR", isolated_dir.path())
             .env("DD_FLEET_POLICIES_DIR", isolated_dir.path());
         cmd.env("DD_LOG_LEVEL", "info");
+        // Isolate the Linux log file from `/var/log/datadog` (ignored on macOS and Windows).
+        cmd.env("DD_PM_LOG_FILE", isolated_dir.path().join("dd-procmgr.log"));
         for (k, v) in extra_env {
             cmd.env(k, v);
         }
@@ -772,6 +774,12 @@ impl DaemonHandle {
             stderr_reader: Some(stderr_reader),
             _isolated_dir: isolated_dir,
         }
+    }
+
+    /// The daemon's own log file on Linux and macOS. Windows ignores `DD_PM_LOG_FILE`.
+    #[cfg(not(windows))]
+    pub fn isolated_log_file(&self) -> std::path::PathBuf {
+        self._isolated_dir.path().join("dd-procmgr.log")
     }
 
     pub fn pid(&self) -> u32 {
@@ -818,6 +826,23 @@ impl DaemonHandle {
     /// Wait until a log line containing `pattern` appears using the default timeout.
     pub fn wait_for_log_default(&self, pattern: &str) -> bool {
         self.wait_for_log(pattern, DEFAULT_TIMEOUT)
+    }
+
+    /// Wait until `path` contains `pattern`, or `DEFAULT_TIMEOUT`.
+    #[cfg(target_os = "linux")]
+    pub fn wait_for_file_containing(&self, path: &Path, pattern: &str) -> Option<String> {
+        let deadline = Instant::now() + DEFAULT_TIMEOUT;
+        loop {
+            if let Ok(content) = std::fs::read_to_string(path)
+                && content.contains(pattern)
+            {
+                return Some(content);
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     /// Count how many log lines contain `pattern`.

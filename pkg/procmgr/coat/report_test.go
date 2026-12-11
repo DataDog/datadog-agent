@@ -108,8 +108,13 @@ func TestReportNotesPointAtALogThisPlatformActuallyHas(t *testing.T) {
 		return
 	}
 
-	assert.NotContains(t, notes, "dd-procmgr.log",
-		"nothing writes this file off Windows, so pointing support at it sends them nowhere")
+	if runtime.GOOS == "linux" {
+		assert.Contains(t, notes, "dd-procmgr.log",
+			"the Linux daemon writes this file, and the flare collects it when the Agent logs to its default directory")
+	} else {
+		assert.NotContains(t, notes, "dd-procmgr.log",
+			"nothing writes this file off Linux and Windows, so pointing support at it sends them nowhere")
+	}
 	assert.Contains(t, notes, "journalctl",
 		"the daemon logs to stdout and systemd captures it, so the journal is where the reason is")
 }

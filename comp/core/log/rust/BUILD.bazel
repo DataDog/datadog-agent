@@ -9,7 +9,10 @@ rust_library(
     deps = [
         "@crates//:log",
         "@crates//:time",
-    ],
+    ] + select({
+        "@platforms//os:windows": [],
+        "//conditions:default": ["@crates//:libc"],
+    }),
 )
 
 rust_test(
