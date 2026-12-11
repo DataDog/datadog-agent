@@ -23,6 +23,11 @@ type DistributionMetadata struct {
 	Source   MetricSource         `json:"-"` // This is only used by api V2
 }
 
+// GetSource returns how the distribution made it into the Agent
+func (m *DistributionMetadata) GetSource() MetricSource {
+	return m.Source
+}
+
 // A SketchSeries is a timeseries of quantile sketches.
 type SketchSeries struct {
 	DistributionMetadata

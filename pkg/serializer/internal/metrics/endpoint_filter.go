@@ -11,17 +11,22 @@ import (
 )
 
 // EndpointMetricFilter admits metric names matching an endpoint allowlist.
+// When dogstatsdOnly is set, metrics not received through Dogstatsd are always admitted.
 type EndpointMetricFilter struct {
-	matcher metricname.Matcher
+	matcher       metricname.Matcher
+	dogstatsdOnly bool
 }
 
-// Len returns the number of stored matcher entries.
-func (f *EndpointMetricFilter) Len() int {
-	return f.matcher.Len()
+// DropsAll reports whether the filter admits no metrics at all.
+func (f *EndpointMetricFilter) DropsAll() bool {
+	return f.matcher.Len() == 0 && !f.dogstatsdOnly
 }
 
 // Filter implements Filter.
 func (f *EndpointMetricFilter) Filter(metric Filterable) bool {
+	if f.dogstatsdOnly && !metric.GetSource().IsDogstatsd() {
+		return true
+	}
 	return f.matcher.Test(metric.GetName())
 }
 
@@ -44,7 +49,7 @@ func CompileEndpointMetricFilters(routing configutils.MetricsEndpointRouting) ma
 			key := matcher.Key()
 			filter, exists := groups[key]
 			if !exists {
-				filter = &EndpointMetricFilter{matcher: matcher}
+				filter = &EndpointMetricFilter{matcher: matcher, dogstatsdOnly: routing.DogstatsdOnly}
 				groups[key] = filter
 			}
 			filters[endpoint] = filter

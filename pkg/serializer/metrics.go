@@ -239,7 +239,7 @@ func (s *Serializer) buildPipelinesWithMRF(kind metricsKind, rng prng, mrfFilter
 		default:
 			var filter metrics.Filter = metrics.AllowAllFilter{}
 			if endpointFilter, exists := s.endpointMetricFilters[resolver.GetConfigName()]; exists {
-				if endpointFilter.Len() == 0 {
+				if endpointFilter.DropsAll() {
 					continue
 				}
 				filter = endpointFilter

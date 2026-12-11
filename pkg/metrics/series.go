@@ -68,6 +68,11 @@ func (serie *Serie) GetName() string {
 	return serie.Name
 }
 
+// GetSource returns how the Serie made it into the Agent
+func (serie *Serie) GetSource() MetricSource {
+	return serie.Source
+}
+
 // Metadata holds metadata about the metric
 type Metadata struct {
 	Origin Origin `json:"origin,omitempty"`
