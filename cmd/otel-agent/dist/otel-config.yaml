@@ -17,8 +17,8 @@ exporters:
     verbosity: detailed
   datadog:
     api:
-      key: ${env:DD_API_KEY}
-      site: ${env:DD_SITE}
+      key: "${env:DD_API_KEY}"
+      site: "${env:DD_SITE}"
     sending_queue:
       batch:
 processors:
