@@ -1001,7 +1001,7 @@ func (s *procmgrAIODockerSuite) TestSharedVolumeLaunchesStageIndependently() {
 
 	run := func(name string) {
 		s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-			"docker run -d --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/s6 -v %s:/etc/services.d/%s:ro %s",
+			"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/s6 -v %s:/etc/services.d/%s:ro %s",
 			shSingleQuote(name),
 			shSingleQuote(aioThrowawayAPIKey),
 			shSingleQuote(aioBareHostname),
