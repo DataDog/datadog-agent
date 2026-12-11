@@ -4,11 +4,17 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "quic",
     srcs = [
+        "dtls.go",
+        "dtls_testutil.go",
         "hello.go",
         "initial.go",
         "monitor_linux.go",
         "testutil.go",
         "tracker.go",
+    ],
+    embedsrcs = [
+        "testdata/dtls12_fragmented.txt",
+        "testdata/dtls12_hello_verify.txt",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/network/protocols/quic",
     visibility = ["//visibility:public"],
@@ -55,6 +61,7 @@ go_library(
 dd_agent_go_test(
     name = "quic_test",
     srcs = [
+        "dtls_test.go",
         "fuzz_test.go",
         "initial_test.go",
         "tracker_test.go",
@@ -63,6 +70,7 @@ dd_agent_go_test(
     gotags_sets = [["bpf"]],
     deps = [
         "//pkg/network/protocols/tls",
+        "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],
 )

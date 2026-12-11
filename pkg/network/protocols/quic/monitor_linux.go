@@ -58,6 +58,7 @@ var (
 	datagramsRead  = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "datagrams", []string{}, "Counter measuring the QUIC datagrams copied to userspace")
 	datagramsLost  = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "datagrams_lost", []string{}, "Counter measuring the QUIC datagrams lost in the perf buffer")
 	handshakesRead = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "handshakes", []string{}, "Counter measuring the QUIC handshakes whose TLS tags were read")
+	dtlsHandshakes = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "dtls_handshakes", []string{}, "Counter measuring the DTLS handshakes whose TLS tags were read")
 	flowsEvicted   = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "flows_evicted", []string{}, "Counter measuring the QUIC handshakes forgotten to make room for newer ones")
 	sharedMapsFull = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "shared_maps_full", []string{}, "Counter measuring the QUIC flows not tagged because they already hold their share of the connection maps")
 	mapErrors      = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "map_errors", []string{"map"}, "Counter measuring failed writes to the QUIC tags and budget maps")
@@ -66,10 +67,15 @@ var (
 	supportedErr  error
 )
 
-// Supported reports whether QUIC TLS tagging is enabled and the kernel lets socket filters copy packets with
+// Enabled reports whether QUIC or DTLS TLS tagging is enabled.
+func Enabled(c *config.Config) bool {
+	return c.EnableQUICTLSTags || c.EnableDTLSTLSTags
+}
+
+// Supported reports whether QUIC or DTLS TLS tagging is enabled and the kernel lets socket filters copy packets with
 // bpf_perf_event_output.
 func Supported(c *config.Config) bool {
-	if !c.EnableQUICTLSTags || !(c.CollectUDPv4Conns || c.CollectUDPv6Conns) {
+	if !Enabled(c) || !(c.CollectUDPv4Conns || c.CollectUDPv6Conns) {
 		return false
 	}
 	supportedOnce.Do(func() {
@@ -78,7 +84,7 @@ func Supported(c *config.Config) bool {
 			supportedErr = features.HaveMapType(ebpf.LRUHash)
 		}
 		if supportedErr != nil {
-			log.Warnf("QUIC TLS tags are not supported on this kernel: %s", supportedErr)
+			log.Warnf("QUIC and DTLS TLS tags are not supported on this kernel: %s", supportedErr)
 		}
 	})
 	return supportedErr == nil
@@ -94,8 +100,17 @@ func AddConstants(o *manager.Options, c *config.Config) {
 	}
 	o.ConstantEditors = append(o.ConstantEditors,
 		manager.ConstantEditor{Name: "quic_new_flows_per_second", Value: newFlowsPerSecond(c.MaxTrackedConnections)},
-		manager.ConstantEditor{Name: "quic_tls_tags_enabled", Value: uint64(1)},
+		manager.ConstantEditor{Name: "udp_tls_tags_enabled", Value: uint64(1)},
+		manager.ConstantEditor{Name: "quic_tags_enabled", Value: boolConst(c.EnableQUICTLSTags)},
+		manager.ConstantEditor{Name: "dtls_tags_enabled", Value: boolConst(c.EnableDTLSTLSTags)},
 	)
+}
+
+func boolConst(b bool) uint64 {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // newFlowsPerSecond lowers the limit for small connection maps, so the entries written for QUIC flows within
@@ -111,13 +126,13 @@ func onlineCPUs() int {
 	return 1
 }
 
-// LoadFallingBack runs load, and when it fails with QUIC TLS tags on, turns them off in c and runs it again. They are
-// optional, so a kernel that rejects their programs shouldn't cost the tracer or move it to another tracer type. Any
-// failure other than unavailable retries, since an error may not name the program a verifier rejected. If load fails
-// without them too, they are turned back on for the next tracer type to try.
+// LoadFallingBack runs load, and when it fails with QUIC or DTLS TLS tags on, turns them off in c and runs it again.
+// They are optional, so a kernel that rejects their program shouldn't cost the tracer or move it to another tracer
+// type. Any failure other than unavailable retries, since an error may not name the program a verifier rejected. If
+// load fails without them too, they are turned back on for the next tracer type to try.
 func LoadFallingBack(c *config.Config, name string, load func() (*ddebpf.Manager, func(), error), unavailable ...error) (*ddebpf.Manager, func(), error) {
 	m, closeFn, err := load()
-	if err == nil || !c.EnableQUICTLSTags {
+	if err == nil || !Enabled(c) {
 		return m, closeFn, err
 	}
 	for _, u := range unavailable {
@@ -125,13 +140,14 @@ func LoadFallingBack(c *config.Config, name string, load func() (*ddebpf.Manager
 			return m, closeFn, err
 		}
 	}
-	log.Warnf("%s tracer failed to load with QUIC TLS tags, loading without them until system-probe restarts: %s", name, err)
-	c.EnableQUICTLSTags = false
+	log.Warnf("%s tracer failed to load with QUIC or DTLS TLS tags, loading without them until system-probe restarts: %s", name, err)
+	quicOn, dtlsOn := c.EnableQUICTLSTags, c.EnableDTLSTLSTags
+	c.EnableQUICTLSTags, c.EnableDTLSTLSTags = false, false
 	m, closeFn, retryErr := load()
 	if retryErr != nil {
-		c.EnableQUICTLSTags = true
+		c.EnableQUICTLSTags, c.EnableDTLSTLSTags = quicOn, dtlsOn
 		// the first error isn't wrapped: a verifier rejection of the QUIC program would stop the next fallback
-		return nil, nil, fmt.Errorf("%w (with QUIC TLS tags: %v)", retryErr, err)
+		return nil, nil, fmt.Errorf("%w (with QUIC or DTLS TLS tags: %v)", retryErr, err)
 	}
 	return m, closeFn, nil
 }
@@ -158,8 +174,8 @@ func TailCall(uid string) manager.TailCallRoute {
 	}
 }
 
-// Monitor reads the QUIC datagrams the kernel copies, and writes each flow's TLS tags to the map the connection
-// stats read them from.
+// Monitor reads the QUIC and DTLS datagrams the kernel copies, and writes each flow's TLS tags to the map the
+// connection stats read them from.
 type Monitor struct {
 	reader    *perf.Reader
 	tags      *maps.GenericMap[netebpf.ConnTuple, netebpf.TLSTagsWrapper]
@@ -170,6 +186,7 @@ type Monitor struct {
 	budget     *maps.GenericMap[netebpf.ConnTuple, netebpf.QUICFlowBudget]
 	cleaner    *ddebpf.MapCleaner[netebpf.ConnTuple, netebpf.QUICFlowBudget]
 	tracker    *Tracker[netebpf.ConnTuple]
+	dtls       *DTLSTracker[netebpf.ConnTuple]
 	wg         sync.WaitGroup
 	started    bool
 }
@@ -231,6 +248,7 @@ func NewMonitor(m *manager.Manager, c *config.Config) (*Monitor, error) {
 		budget:     budget,
 		cleaner:    cleaner,
 		tracker:    NewTracker[netebpf.ConnTuple](maxFlows, flowIdle),
+		dtls:       NewDTLSTracker[netebpf.ConnTuple](maxFlows, flowIdle),
 	}, nil
 }
 
@@ -275,6 +293,7 @@ func (m *Monitor) run() {
 		if now.Sub(lastPurge) >= purgeInterval {
 			m.purge(now)
 			m.tracker.Expire(now)
+			m.dtls.Expire(now)
 			lastPurge = now
 		}
 		if err != nil {
@@ -305,7 +324,15 @@ func (m *Monitor) handle(sample []byte, now time.Time) {
 	}
 	datagramsRead.Inc()
 	key := event.Tup
-	res := m.tracker.Datagram(key, event.Client != 0, event.Flipped != 0, data[event.Off:event.Len], now)
+	payload := data[event.Off:event.Len]
+	// a QUIC long header's first bit is set, and a DTLS record's isn't
+	isDTLS := IsDTLS(payload)
+	var res Result
+	if isDTLS {
+		res = m.dtls.Datagram(key, event.Flipped != 0, payload, now)
+	} else {
+		res = m.tracker.Datagram(key, event.Client != 0, event.Flipped != 0, payload, now)
+	}
 	if res.Evicted {
 		flowsEvicted.Inc()
 	}
@@ -323,7 +350,11 @@ func (m *Monitor) handle(sample []byte, now time.Time) {
 	}
 	if _, ok := m.written[key]; !ok && len(m.written) >= m.maxWritten {
 		sharedMapsFull.Inc()
-		m.tracker.Forget(key)
+		if isDTLS {
+			m.dtls.Forget(key)
+		} else {
+			m.tracker.Forget(key)
+		}
 		m.markDone(&key, ts)
 		return
 	}
@@ -349,13 +380,17 @@ func (m *Monitor) handle(sample []byte, now time.Time) {
 	wrapper := netebpf.TLSTagsWrapper{Updated: uint64(ts), Info: info}
 	if err := m.tags.Put(&key, &wrapper); err != nil {
 		mapErrors.Inc(probes.EnhancedTLSTagsMap)
-		log.Debugf("writing QUIC TLS tags: %s", err)
+		log.Debugf("writing QUIC or DTLS TLS tags: %s", err)
 		return
 	}
 	w := m.written[key]
 	w.at, w.tags = now, w.tags || !merged
 	m.written[key] = w
-	handshakesRead.Inc()
+	if isDTLS {
+		dtlsHandshakes.Inc()
+	} else {
+		handshakesRead.Inc()
+	}
 	m.markDone(&key, ts)
 }
 
@@ -368,8 +403,8 @@ func (m *Monitor) markDone(key *netebpf.ConnTuple, ts int64) {
 	}
 }
 
-// markEncrypted adds TLS to the flow's protocol stack, since QUIC always runs TLS 1.3 whether or not its handshake is
-// read.
+// markEncrypted adds TLS to the flow's protocol stack once the flow is known to be QUIC, which always runs TLS 1.3
+// whether or not its handshake is read, or once its DTLS ClientHello was read.
 func (m *Monitor) markEncrypted(key *netebpf.ConnTuple, ts int64, now time.Time) {
 	var w netebpf.ProtocolStackWrapper
 	merged := m.protocols.Lookup(key, &w) == nil

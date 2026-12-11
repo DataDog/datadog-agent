@@ -283,6 +283,10 @@ type Config struct {
 	// their Initial packets
 	EnableQUICTLSTags bool
 
+	// EnableDTLSTLSTags tags DTLS flows with the DTLS version, cipher suite, and key exchange group read from their
+	// hellos. It shares the QUIC program and its limits.
+	EnableDTLSTLSTags bool
+
 	// DirectSend controls whether we send payloads directly from system-probe or they are queried from process-agent.
 	// Not supported on Windows
 	DirectSend bool
@@ -386,6 +390,7 @@ func New() *Config {
 		EnableCertCollection:             cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_cert_collection")),
 		CertCollectionMapCleanerInterval: cfg.GetDuration(sysconfig.FullKeyPath(netNS, "cert_collection_map_cleaner_interval")),
 		EnableQUICTLSTags:                cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_quic_tls_tags")),
+		EnableDTLSTLSTags:                cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_dtls_tls_tags")),
 
 		DirectSend: cfg.GetBool(sysconfig.FullKeyPath(netNS, "direct_send")),
 	}

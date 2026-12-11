@@ -593,7 +593,7 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result, sc *scratch) 
 			if m.typ != handshakeClientHello {
 				continue
 			}
-			ch, err := parseClientHello(m.body)
+			ch, err := parseClientHello(m.body, false)
 			if err != nil {
 				continue
 			}
@@ -704,6 +704,12 @@ func offeredVersions(versions []uint16) uint8 {
 			mask |= tls.OfferedTLSVersion12
 		case 0x0304:
 			mask |= tls.OfferedTLSVersion13
+		case tls.VersionDTLS10:
+			mask |= tls.OfferedDTLSVersion10
+		case tls.VersionDTLS12:
+			mask |= tls.OfferedDTLSVersion12
+		case tls.VersionDTLS13:
+			mask |= tls.OfferedDTLSVersion13
 		}
 	}
 	return mask

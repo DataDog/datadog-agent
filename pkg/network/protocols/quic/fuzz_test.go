@@ -57,7 +57,8 @@ func FuzzFrames(f *testing.F) {
 func FuzzHellos(f *testing.F) {
 	f.Add([]byte{3, 3})
 	f.Fuzz(func(_ *testing.T, b []byte) {
-		_, _ = parseClientHello(b)
+		_, _ = parseClientHello(b, false)
+		_, _ = parseClientHello(b, true)
 		_, _ = parseServerHello(b)
 		var s cryptoStream
 		s.add([]cryptoFrame{{offset: 0, data: b}}, maxCryptoStream)

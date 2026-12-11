@@ -10,8 +10,9 @@
 #include "tracer/tracer.h"
 
 // QUIC Initial packets are encrypted with keys derived from the client's first Destination Connection ID, so
-// userspace can decrypt them and read the ClientHello and ServerHello (RFC 9001 Section 5.2). This program copies the
-// first few long-header datagrams of each UDP flow that starts with a client Initial.
+// userspace can decrypt them and read the ClientHello and ServerHello (RFC 9001 Section 5.2). DTLS sends its hellos in
+// plaintext records. This program copies the first few QUIC long-header or DTLS handshake datagrams of each UDP flow
+// that starts with a client Initial or a ClientHello.
 
 #define QUIC_LONG_HEADER_FIXED 0xc0 // header form and fixed bits
 // BPF_F_CURRENT_CPU, which the headers that runtime compilation uses on older kernels lack
@@ -23,12 +24,19 @@
 // RFC 9000 Section 7.2: a client's first Destination Connection ID is at least 8 bytes
 #define QUIC_MIN_CLIENT_DCID 8
 // Per side. The socket filter sees a datagram once per interface it crosses, twice on loopback and three or more times
-// across veth and a bridge, and a post-quantum ClientHello can take 3 Initials.
+// across veth and a bridge, and a post-quantum ClientHello can take 3 Initials or DTLS records. Only one complete
+// ClientHello is needed, so a DTLS client resending it with a server's cookie fits too.
 #define QUIC_MAX_DATAGRAMS 12
 #define QUIC_FLOW_DONE 0xff
 // A GSO batch reaches the socket filter unsplit on loopback and veth; copy the first few datagrams' worth
 #define QUIC_MAX_COPY 8192
 #define QUIC_RATE_WINDOW_NS 1000000000ULL
+
+// DTLS record header (RFC 6347 Section 4.1): content type, version, epoch, sequence number, length. The handshake
+// message type follows it.
+#define DTLS_RECORD_HEADER 13
+#define DTLS_CONTENT_HANDSHAKE 22
+#define DTLS_CLIENT_HELLO 1
 
 static __always_inline bool quic_new_flow_allowed(__u64 now) {
     __u64 limit = 0;
@@ -74,6 +82,23 @@ static __always_inline bool is_quic_long_header(struct __sk_buff *skb, __u32 off
     return true;
 }
 
+// is_dtls_handshake matches an epoch 0 DTLS 1.0, 1.2, or 1.3 handshake record, where the hellos are sent, and reports
+// whether its message is a ClientHello.
+static __always_inline bool is_dtls_handshake(struct __sk_buff *skb, __u32 off, bool *client_hello) {
+    __u8 hdr[DTLS_RECORD_HEADER + 1] = {0};
+    if (bpf_skb_load_bytes(skb, off, hdr, sizeof(hdr)) < 0) {
+        return false;
+    }
+    if (hdr[0] != DTLS_CONTENT_HANDSHAKE || hdr[1] != 0xfe || (hdr[2] != 0xff && hdr[2] != 0xfd && hdr[2] != 0xfc)) {
+        return false;
+    }
+    if (hdr[3] != 0 || hdr[4] != 0) {
+        return false;
+    }
+    *client_hello = hdr[DTLS_RECORD_HEADER] == DTLS_CLIENT_HELLO;
+    return true;
+}
+
 static __always_inline void quic_copy_initials(struct __sk_buff *skb) {
     skb_info_t skb_info = {0};
     conn_tuple_t tup = {0};
@@ -85,9 +110,17 @@ static __always_inline void quic_copy_initials(struct __sk_buff *skb) {
         return;
     }
     __u32 payload_len = skb_info.data_end - skb_info.data_off;
+    // initial is set for a datagram that may start a flow: a client Initial padded as RFC 9000 requires, or a DTLS
+    // ClientHello
     bool initial = false;
     __u8 dcid_len = 0;
-    if (!is_quic_long_header(skb, skb_info.data_off, &initial, &dcid_len)) {
+    __u64 quic_enabled = 0;
+    __u64 dtls_enabled = 0;
+    LOAD_CONSTANT("quic_tags_enabled", quic_enabled);
+    LOAD_CONSTANT("dtls_tags_enabled", dtls_enabled);
+    if (quic_enabled && is_quic_long_header(skb, skb_info.data_off, &initial, &dcid_len)) {
+        initial = initial && payload_len >= QUIC_MIN_CLIENT_INITIAL && dcid_len >= QUIC_MIN_CLIENT_DCID;
+    } else if (!dtls_enabled || !is_dtls_handshake(skb, skb_info.data_off, &initial)) {
         return;
     }
 
@@ -100,11 +133,11 @@ static __always_inline void quic_copy_initials(struct __sk_buff *skb) {
     quic_flow_budget_t *budget = bpf_map_lookup_elem(&quic_flow_budget, &normalized);
     bool from_client = true;
     if (!budget) {
-        // Only a padded Initial starts a flow, and not one that looks like a server's reply, which would spend a token
-        // on a flow whose first Initial was missed. A server pads its Initials too, and may use connection IDs as long
-        // as a client's, so userspace swaps the sides when the other side's Initial is the one that decrypts as the
-        // client's.
-        if (!initial || payload_len < QUIC_MIN_CLIENT_INITIAL || dcid_len < QUIC_MIN_CLIENT_DCID) {
+        // Only a padded Initial or a ClientHello starts a flow, and not one that looks like a server's reply, which
+        // would spend a token on a flow whose first Initial was missed. A QUIC server pads its Initials too, and may
+        // use connection IDs as long as a client's, so userspace swaps the sides when the other side's Initial is the
+        // one that decrypts as the client's.
+        if (!initial) {
             return;
         }
         if (!is_ephemeral_port(tup.sport) && is_ephemeral_port(tup.dport)) {

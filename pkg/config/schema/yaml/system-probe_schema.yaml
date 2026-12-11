@@ -759,6 +759,10 @@ properties:
         node_type: setting
         type: boolean
         default: false
+      enable_dtls_tls_tags:
+        node_type: setting
+        type: boolean
+        default: false
       enable_ringbuffers:
         node_type: setting
         type: boolean
