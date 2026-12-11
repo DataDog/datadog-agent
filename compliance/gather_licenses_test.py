@@ -138,7 +138,6 @@ class TestPurlToPackage(unittest.TestCase):
         self.assertEqual(purl_to_package("pkg:generic/gpg-error@1.45?download_url=https://example.com"), "gpg-error")
 
 
-
 class TestLicenseIdentifier(unittest.TestCase):
     """Tests for the license_identifier function."""
 

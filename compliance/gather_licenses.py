@@ -81,9 +81,7 @@ def license_identifier(attr):
         return _render_expression(attr["expression"])
     if isinstance(attr.get("kind"), dict):
         return attr["kind"]["identifier"]
-    return "+".join(
-        k["identifier"].replace(_RULES_LICENSE_SPDX_PREFIX, "") for k in attr.get("license_kinds", [])
-    )
+    return "+".join(k["identifier"].replace(_RULES_LICENSE_SPDX_PREFIX, "") for k in attr.get("license_kinds", []))
 
 
 def _render_expression(node):
