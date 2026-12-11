@@ -931,7 +931,7 @@ workflow:
   - when: manual
     allow_failure: true
 
-.if_windows_installer_changes: &if_windows_installer_changes
+.if_windows_msi_changes: &if_windows_msi_changes
   changes:
     paths:
       - tools/windows/DatadogAgentInstaller/**/*
@@ -955,8 +955,8 @@ workflow:
       - cmd/agent/subcommands/run/dependent_services_windows.go
     compare_to: $COMPARE_TO_BRANCH
 
-.except_windows_installer_changes:
-  - <<: *if_windows_installer_changes
+.except_windows_msi_changes:
+  - <<: *if_windows_msi_changes
     when: never
 
 .system_probe_change_paths: &system_probe_change_paths
@@ -1049,13 +1049,13 @@ workflow:
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
 
-.on_e2e_or_windows_installer_changes:
+.on_e2e_or_windows_msi_changes:
   - !reference [.on_e2e_main_release_or_rc]
-  - <<: *if_windows_installer_changes
+  - <<: *if_windows_msi_changes
     when: on_success
 
-.on_e2e_or_windows_installer_extension_changes:
-  - !reference [.on_e2e_or_windows_installer_changes]
+.on_e2e_or_windows_msi_or_installer_test_changes:
+  - !reference [.on_e2e_or_windows_msi_changes]
   - changes:
       paths:
         - test/new-e2e/tests/installer/windows/**/*
