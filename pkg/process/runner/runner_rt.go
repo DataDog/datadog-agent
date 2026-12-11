@@ -3,12 +3,13 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-package checks
+package runner
 
 import (
 	"errors"
 	"time"
 
+	"github.com/DataDog/datadog-agent/pkg/process/checks"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -20,7 +21,7 @@ type RunnerConfig struct {
 	ExitChan       chan struct{}
 	RtIntervalChan chan time.Duration
 	RtEnabled      func() bool
-	RunCheck       func(options RunOptions)
+	RunCheck       func(options checks.RunOptions)
 }
 
 type runnerWithRealTime struct {
@@ -56,7 +57,7 @@ func (r *runnerWithRealTime) run() {
 	}
 
 	// Run the check the first time to prime the caches.
-	r.RunCheck(RunOptions{
+	r.RunCheck(checks.RunOptions{
 		RunStandard: true,
 	})
 
@@ -70,7 +71,7 @@ func (r *runnerWithRealTime) run() {
 
 			rtEnabled := r.RtEnabled()
 			if rtEnabled || r.counter == 0 {
-				r.RunCheck(RunOptions{
+				r.RunCheck(checks.RunOptions{
 					RunStandard: r.counter == 0,
 					RunRealtime: rtEnabled,
 				})

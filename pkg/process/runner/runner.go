@@ -364,8 +364,8 @@ func (l *CheckRunner) runnerForCheck(c checks.Check) (func(), error) {
 		rtInterval = defaultRTInterval
 	}
 
-	return checks.NewRunnerWithRealTime(
-		checks.RunnerConfig{
+	return NewRunnerWithRealTime(
+		RunnerConfig{
 			CheckInterval:  interval,
 			RtInterval:     rtInterval,
 			ExitChan:       l.stop,

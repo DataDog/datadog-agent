@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-package checks
+package runner
 
 import (
 	"sync"
@@ -11,18 +11,20 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/DataDog/datadog-agent/pkg/process/checks"
 )
 
 var (
-	runOptionsWithStandard = RunOptions{
+	runOptionsWithStandard = checks.RunOptions{
 		RunStandard: true,
 		RunRealtime: false,
 	}
-	runOptionsWithRealTime = RunOptions{
+	runOptionsWithRealTime = checks.RunOptions{
 		RunStandard: false,
 		RunRealtime: true,
 	}
-	runOptionsWithBoth = RunOptions{
+	runOptionsWithBoth = checks.RunOptions{
 		RunStandard: true,
 		RunRealtime: true,
 	}
@@ -32,12 +34,12 @@ func TestRunnerWithRealTime(t *testing.T) {
 	tests := []struct {
 		desc       string
 		rtEnabled  bool
-		expectRuns []RunOptions
+		expectRuns []checks.RunOptions
 	}{
 		{
 			desc:      "rt-enabled",
 			rtEnabled: true,
-			expectRuns: []RunOptions{
+			expectRuns: []checks.RunOptions{
 				runOptionsWithStandard,
 				runOptionsWithBoth,
 				runOptionsWithRealTime,
@@ -51,7 +53,7 @@ func TestRunnerWithRealTime(t *testing.T) {
 		{
 			desc:      "rt-disabled",
 			rtEnabled: false,
-			expectRuns: []RunOptions{
+			expectRuns: []checks.RunOptions{
 				runOptionsWithStandard,
 				runOptionsWithStandard,
 				runOptionsWithStandard,
@@ -65,8 +67,8 @@ func TestRunnerWithRealTime(t *testing.T) {
 			rtIntervalChan := make(chan time.Duration)
 			defer close(rtIntervalChan)
 
-			var runs []RunOptions
-			runCheck := func(options RunOptions) {
+			var runs []checks.RunOptions
+			runCheck := func(options checks.RunOptions) {
 				runs = append(runs, options)
 			}
 
@@ -129,7 +131,7 @@ func TestRunnerWithRealTime_ReconfigureInterval(t *testing.T) {
 			ExitChan:       exitChan,
 			RtIntervalChan: rtIntervalChan,
 			RtEnabled:      func() bool { return true },
-			RunCheck:       func(_ RunOptions) {},
+			RunCheck:       func(_ checks.RunOptions) {},
 		},
 		newTicker:  func(time.Duration) *time.Ticker { return ticker },
 		stopTicker: func(_ *time.Ticker) {},

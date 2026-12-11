@@ -5,6 +5,7 @@ go_library(
     name = "runner",
     srcs = [
         "runner.go",
+        "runner_rt.go",
         "submitter.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/process/runner",
@@ -41,6 +42,7 @@ dd_agent_go_test(
     srcs = [
         "collector_api_test.go",
         "endpoints_test.go",
+        "runner_rt_test.go",
         "runner_test.go",
         "submitter_test.go",
     ],
