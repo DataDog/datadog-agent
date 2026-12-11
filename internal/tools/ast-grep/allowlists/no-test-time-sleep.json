@@ -33,7 +33,6 @@
   "comp/healthplatform/issueregistry/utils/selfident/selfident_test.go": 2,
   "comp/logs-library/pipeline/provider_failover_integration_test.go": 3,
   "comp/logs-library/pipeline/provider_failover_test.go": 2,
-  "comp/logs-library/utils/tls/certreloader/cert_reloader_test.go": 1,
   "comp/logs/agent/impl/agent_restart_test.go": 1,
   "comp/metadata/runner/impl/runner_test.go": 1,
   "comp/netflow/flowaggregator/aggregator_test.go": 1,
