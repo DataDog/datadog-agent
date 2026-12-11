@@ -37,6 +37,9 @@ type formatLimits struct {
 	maxBytes           int
 	maxCollectionItems int
 	maxFields          int
+	// onError records formatting failures independently of the message byte
+	// budget. It is also shared by nested value formatters.
+	onError func(string)
 }
 
 const (
@@ -48,7 +51,6 @@ const (
 
 // Formatting constants for consistent output.
 const (
-	formatUnavailable     = "{unavailable}"
 	formatNil             = "nil"
 	formatCycle           = "{cycle}"
 	formatTruncated       = "{truncated}"
@@ -95,6 +97,21 @@ func writeBoundedString(
 // writeBoundedError writes an error message wrapped in braces, truncating the
 // inner message if needed to preserve the braces.
 func writeBoundedError(
+	buf *bytes.Buffer, limits *formatLimits, prefix, msg string,
+) bool {
+	if limits.onError != nil {
+		message := msg
+		if prefix != "" {
+			message = prefix + ": " + msg
+		}
+		limits.onError(message)
+	}
+	return writeBoundedMarker(buf, limits, prefix, msg)
+}
+
+// writeBoundedMarker renders a diagnostic without reporting an evaluation
+// failure. Capture limits, unlike errors, are expected partial results.
+func writeBoundedMarker(
 	buf *bytes.Buffer, limits *formatLimits, prefix, msg string,
 ) bool {
 	var errorMsg string
@@ -1320,7 +1337,7 @@ func (s *goSwissMapHeaderType) formatValueFields(
 			groupDataItem, ok := c.getPtr(dirPtr, s.groupTypeID)
 			if !ok {
 				// formatMapEntries will handle truncation if we return 0 items.
-				writeBoundedError(buf, limits, "swiss map", "failed to capture group")
+				writeBoundedMarker(buf, limits, "swiss map", "failed to capture group")
 				return 0, nil
 			}
 			groupData, ok := groupDataItem.Data()
@@ -1333,7 +1350,7 @@ func (s *goSwissMapHeaderType) formatValueFields(
 		// Large swiss map with multiple groups.
 		tablePtrSliceDataItem, ok := c.getPtr(dirPtr, s.TablePtrSliceType.GetID())
 		if !ok {
-			writeBoundedError(buf, limits, "swiss map", "failed to capture tables")
+			writeBoundedMarker(buf, limits, "swiss map", "failed to capture tables")
 			return 0, nil
 		}
 		tablePtrSliceData, ok := tablePtrSliceDataItem.Data()
@@ -1448,7 +1465,7 @@ func formatPointer(
 		item, ok := c.getPtr(addr, pointee)
 		if !ok {
 			msg := fmt.Sprintf("not captured at 0x%x", addr)
-			writeBoundedError(buf, limits, "pointer", msg)
+			writeBoundedMarker(buf, limits, "pointer", msg)
 			return nil
 		}
 
@@ -1901,7 +1918,7 @@ func (s *goSliceHeaderType) formatValueFields(
 		item, ok := c.getPtr(ptr, s.Data.GetID())
 		if !ok {
 			msg := fmt.Sprintf("failed to capture slice: %d elements", length)
-			writeBoundedError(buf, limits, "", msg)
+			writeBoundedMarker(buf, limits, "", msg)
 			return nil
 		}
 
@@ -2090,7 +2107,7 @@ func (s *goStringHeaderType) formatValueFields(
 	// Look up string data using encodingContext.
 	item, ok := c.getPtr(ptr, s.Data.GetID())
 	if !ok {
-		writeBoundedError(buf, limits, "string", "failed to capture string data")
+		writeBoundedMarker(buf, limits, "string", "failed to capture string data")
 		return nil
 	}
 
@@ -2531,7 +2548,11 @@ func formatInterface(
 			c.missingTypeCollector.RecordMissingType(name)
 		}
 		msg := "unknown type " + name
-		writeBoundedError(buf, limits, "interface", msg)
+		if err == nil {
+			writeBoundedMarker(buf, limits, "interface", msg)
+		} else {
+			writeBoundedError(buf, limits, "interface", msg)
+		}
 		return nil
 	}
 

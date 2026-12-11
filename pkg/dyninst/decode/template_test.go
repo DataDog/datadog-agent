@@ -89,6 +89,148 @@ func TestFormatBaseType(t *testing.T) {
 	}
 }
 
+func TestFormatPointerCaptureDepth(t *testing.T) {
+	pointee := &ir.BaseType{
+		TypeCommon:       ir.TypeCommon{ID: 1, Name: "int64", ByteSize: 8},
+		GoTypeAttributes: ir.GoTypeAttributes{GoKind: reflect.Int64},
+	}
+	pointer := &ir.PointerType{
+		TypeCommon: ir.TypeCommon{ID: 2, Name: "*int64", ByteSize: 8},
+		Pointee:    pointee,
+	}
+	ctx := &encodingContext{
+		typesByID: map[ir.TypeID]decoderType{
+			1: (*baseType)(pointee),
+			2: (*pointerType)(pointer),
+		},
+		currentlyEncoding: make(map[typeAndAddr]struct{}),
+		dataItems:         make(map[typeAndAddr]output.DataItem),
+	}
+	var errors []string
+	limits := &formatLimits{
+		maxBytes: maxLogLineBytes,
+		onError:  func(msg string) { errors = append(errors, msg) },
+	}
+	var buf bytes.Buffer
+	// A non-nil pointer without a captured pointee is the normal encoding
+	// for reaching the configured capture depth, not an evaluation failure.
+	err := formatType(ctx, &buf, pointer, uint64ToBytes(0xdeadbeef), limits)
+	assert.NoError(t, err)
+	assert.Equal(t, "{pointer: not captured at 0xdeadbeef}", buf.String())
+	assert.Empty(t, errors)
+}
+
+// Missing pointer-chased data is a normal capture limit. A captured item
+// explicitly marked as a failed read must still report an evaluation error.
+func TestFormatCaptureLimitsAndReadFailures(t *testing.T) {
+	const address = 0xdeadbeef
+	stringHeader := binary.NativeEndian.AppendUint64(uint64ToBytes(address), 2)
+	sliceHeader := binary.NativeEndian.AppendUint64(stringHeader, 2)
+	mapHeader := binary.NativeEndian.AppendUint64(uint64ToBytes(1), address)
+	smallMapHeader := binary.NativeEndian.AppendUint64(mapHeader, 0)
+	largeMapHeader := binary.NativeEndian.AppendUint64(mapHeader, 1)
+	mapType := &goSwissMapHeaderType{
+		GoSwissMapHeaderType: &ir.GoSwissMapHeaderType{
+			StructureType:     &ir.StructureType{TypeCommon: ir.TypeCommon{ID: 2, Name: "swiss map", ByteSize: 24}},
+			TablePtrSliceType: &ir.GoSliceDataType{TypeCommon: ir.TypeCommon{ID: 1}},
+		},
+		usedOffset: 0, usedSize: 8,
+		dirPtrOffset: 8, dirPtrSize: 8,
+		dirLenOffset: 16, dirLenSize: 8,
+		groupTypeID: 1,
+	}
+	tests := []struct {
+		name        string
+		typ         decoderType
+		data        []byte
+		marker      string
+		readMarker  string
+		readFailure string
+	}{
+		{
+			name: "string",
+			typ: &goStringHeaderType{GoStringHeaderType: &ir.GoStringHeaderType{
+				StructureType: &ir.StructureType{TypeCommon: ir.TypeCommon{ID: 2, Name: "string", ByteSize: 16}},
+				Data:          &ir.GoStringDataType{TypeCommon: ir.TypeCommon{ID: 1}},
+			}},
+			data:        stringHeader,
+			marker:      "{string: failed to capture string data}",
+			readMarker:  "{string: failed to capture string data}",
+			readFailure: "string: failed to capture string data",
+		},
+		{
+			name: "slice",
+			typ: &goSliceHeaderType{
+				StructureType: &ir.StructureType{TypeCommon: ir.TypeCommon{ID: 2, Name: "[]int64", ByteSize: 24}},
+				Data: &ir.GoSliceDataType{
+					TypeCommon: ir.TypeCommon{ID: 1},
+					Element:    &ir.BaseType{TypeCommon: ir.TypeCommon{ID: 3, ByteSize: 8}},
+				},
+			},
+			data:        sliceHeader,
+			marker:      "{failed to capture slice: 2 elements}",
+			readMarker:  "{failed to capture slice data: read failed}",
+			readFailure: "failed to capture slice data: read failed",
+		},
+		{
+			name:        "swiss map group",
+			typ:         mapType,
+			data:        smallMapHeader,
+			marker:      "map[{swiss map: failed to capture group}, ...]",
+			readMarker:  "map[{swiss map: failed to read group}, ...]",
+			readFailure: "swiss map: failed to read group",
+		},
+		{
+			name:        "swiss map tables",
+			typ:         mapType,
+			data:        largeMapHeader,
+			marker:      "map[{swiss map: failed to capture tables}, ...]",
+			readMarker:  "map[{swiss map: failed to read tables}, ...]",
+			readFailure: "swiss map: failed to read tables",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, state := range []string{"capture limit", "failed read"} {
+				t.Run(state, func(t *testing.T) {
+					ctx := &encodingContext{
+						typesByID:         map[ir.TypeID]decoderType{2: tt.typ},
+						currentlyEncoding: make(map[typeAndAddr]struct{}),
+						dataItems:         make(map[typeAndAddr]output.DataItem),
+					}
+					expected := tt.marker
+					var expectedErrors []string
+					if state == "failed read" {
+						input := buildEvent([]eventDataItem{{
+							typeID: ir.TypeID(1 | output.DataItemFailedReadMask), address: address,
+						}})
+						for item, err := range output.Event(input).DataItems() {
+							if !assert.NoError(t, err) {
+								return
+							}
+							ctx.dataItems[typeAndAddr{addr: address, irType: 1}] = item
+						}
+						expected = tt.readMarker
+						expectedErrors = []string{tt.readFailure}
+					}
+					var errors []string
+					limits := &formatLimits{
+						maxBytes:           maxLogLineBytes,
+						maxCollectionItems: maxLogCollectionItems,
+						maxFields:          maxLogFieldCount,
+						onError:            func(msg string) { errors = append(errors, msg) },
+					}
+					var buf bytes.Buffer
+					err := formatType(ctx, &buf, tt.typ.irType(), tt.data, limits)
+					assert.NoError(t, err)
+					assert.Equal(t, expected, buf.String())
+					assert.Equal(t, expectedErrors, errors)
+				})
+			}
+		})
+	}
+}
+
 func TestFormatStruct(t *testing.T) {
 	// Create a simple struct type: User { ID: int64, Age: int32 }
 	userType := &ir.StructureType{

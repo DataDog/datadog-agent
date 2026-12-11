@@ -294,6 +294,10 @@ var defaultRedactors = []jsonRedactor{
 		),
 	),
 	redactor(
+		matchRegexp(`/debugger/snapshot/evaluationErrors/[[:digit:]]+/message$`),
+		regexpStringReplacer(`0x[[:xdigit:]]+`, `0x[addr]`),
+	),
+	redactor(
 		exactMatcher(`/message`),
 		regexpStringReplacer(
 			`map\[.*, \.\.\.\]`,

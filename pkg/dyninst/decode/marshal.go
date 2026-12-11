@@ -53,6 +53,7 @@ type messageData struct {
 	entryOrLine *captureEvent
 	_return     *captureEvent
 	template    *ir.Template
+	rendered    string
 	// returnMissingReason is non-empty when the probe expected a return
 	// event but none arrived, carrying the human-readable pairing-failure
 	// reason. Used to produce a specific message when a template segment
@@ -67,18 +68,31 @@ func isDurationRef(e exprlang.Expr) bool {
 }
 
 func (m *messageData) MarshalJSONTo(enc *jsontext.Encoder) error {
+	return writeTokens(enc, jsontext.String(m.rendered))
+}
+
+// evaluate renders the template before snapshot serialization, so template
+// errors are included even though debugger.snapshot precedes message in JSON.
+// Keeping serialization side-effect free also avoids duplicates on capture retries.
+func (m *messageData) evaluate(evalErrors *[]evaluationError) error {
 	var result bytes.Buffer
+	var expression string
 	limits := &formatLimits{
 		maxBytes:           maxLogLineBytes,
 		maxCollectionItems: maxLogCollectionItems,
 		maxFields:          maxLogFieldCount,
+		onError: func(msg string) {
+			*evalErrors = append(*evalErrors, evaluationError{
+				Expression: expression,
+				Message:    msg,
+			})
+		},
 	}
 
 	for _, segment := range m.template.Segments {
-		// Check if we've exceeded the total byte limit.
-		if result.Len() >= maxLogLineBytes {
-			break
-		}
+		// Continue evaluating after the message fills up: the byte limit
+		// must not hide evaluation errors from subsequent segments.
+		limits.maxBytes = maxLogLineBytes - result.Len()
 
 		switch seg := segment.(type) {
 		case ir.StringSegment:
@@ -87,6 +101,7 @@ func (m *messageData) MarshalJSONTo(enc *jsontext.Encoder) error {
 				string(seg), maxLogLineBytes-result.Len(),
 			))
 		case *ir.JSONSegment:
+			expression = seg.DSL
 			savedLen := result.Len()
 			// Update limits to reflect remaining bytes.
 			limits.maxBytes = maxLogLineBytes - savedLen
@@ -94,12 +109,13 @@ func (m *messageData) MarshalJSONTo(enc *jsontext.Encoder) error {
 				// Reset buffer to saved length and write error.
 				result.Truncate(savedLen)
 				limits.maxBytes = maxLogLineBytes - savedLen
-				writeBoundedError(&result, limits, "error", err.Error())
+				writeBoundedError(&result, limits, "", err.Error())
 			}
 			// Update limits after processing segment.
 			limits.maxBytes = maxLogLineBytes - result.Len()
 		case ir.InvalidSegment:
-			writeBoundedError(&result, limits, "error", seg.Error)
+			expression = seg.DSL
+			writeBoundedError(&result, limits, "", seg.Error)
 		default:
 			return fmt.Errorf(
 				"unexpected segment type: %T: %+#v", seg, seg,
@@ -107,9 +123,8 @@ func (m *messageData) MarshalJSONTo(enc *jsontext.Encoder) error {
 		}
 	}
 	// Sanitizing widens invalid bytes, so the limit has to be applied again.
-	return writeTokens(enc, jsontext.String(
-		utilstrings.TruncateUTF8(safeText(result.String()), maxLogLineBytes),
-	))
+	m.rendered = utilstrings.TruncateUTF8(safeText(result.String()), maxLogLineBytes)
+	return nil
 }
 
 func (m *messageData) processJSONSegment(
@@ -134,34 +149,18 @@ func (m *messageData) processJSONSegment(
 	if ev == nil || ev.rootType == nil || ev.rootData == nil {
 		// If the missing event is the return event and the segment
 		// references @duration, surface the specific pairing-failure
-		// reason instead of the generic "UNAVAILABLE" marker.
+		// reason instead of the generic unavailable-expression error.
 		if seg.EventKind == ir.EventKindReturn && isDurationRef(seg.JSON) &&
 			m.returnMissingReason != "" {
-			msg := "@duration is not available: " + m.returnMissingReason
-			if !limits.canWrite(len(msg)) {
-				return nil
-			}
-			result.WriteString(msg)
-			limits.consume(len(msg))
-			return nil
+			return errors.New("@duration is not available: " + m.returnMissingReason)
 		}
-		if !limits.canWrite(len(formatUnavailable)) {
-			return nil
-		}
-		result.WriteString(formatUnavailable)
-		limits.consume(len(formatUnavailable))
-		return nil
+		return errExpressionUnavailable
 	}
 
 	// Expression reference - format the captured value.
 	exprIdx := seg.EventExpressionIndex
-	if exprIdx >= len(ev.rootType.Expressions) {
-		if !limits.canWrite(len(formatUnavailable)) {
-			return nil
-		}
-		result.WriteString(formatUnavailable)
-		limits.consume(len(formatUnavailable))
-		return nil
+	if exprIdx < 0 || exprIdx >= len(ev.rootType.Expressions) {
+		return errExpressionUnavailable
 	}
 	expr := ev.rootType.Expressions[exprIdx]
 	if expr.Redacted {
@@ -191,20 +190,9 @@ func (m *messageData) processJSONSegment(
 		return errIndexOutOfBounds
 	default: // ExprStatusAbsent
 		if _, ok := expr.Expression.Type.(*ir.DurationType); ok {
-			msg := "@duration is not available: " + ir.ErrDurationNotOnReturn
-			if !limits.canWrite(len(msg)) {
-				return nil
-			}
-			result.WriteString(msg)
-			limits.consume(len(msg))
-			return nil
+			return errors.New("@duration is not available: " + ir.ErrDurationNotOnReturn)
 		}
-		if !limits.canWrite(len(formatUnavailable)) {
-			return nil
-		}
-		result.WriteString(formatUnavailable)
-		limits.consume(len(formatUnavailable))
-		return nil
+		return errExpressionUnavailable
 	}
 
 	// Resolve the type for formatting — use concrete type if dict resolution
@@ -442,6 +430,11 @@ func (ce *captureEvent) init(
 	if rootType.ExprStatusArraySize > 0 && int(rootType.ExprStatusArraySize) <= len(rootData) {
 		statusArray := bitset(rootData[:rootType.ExprStatusArraySize])
 		for i, expr := range rootType.Expressions {
+			// Template evaluation reports these using the segment's DSL
+			// and renders them inline. Do not report them twice.
+			if expr.Kind == ir.RootExpressionKindTemplateSegment {
+				continue
+			}
 			switch statusArray.getExprStatus(i) {
 			case ir.ExprStatusNilDeref:
 				ce.skippedIndices.set(i)
@@ -502,6 +495,7 @@ func (ddDebuggerSource) MarshalJSONTo(enc *jsontext.Encoder) error {
 }
 
 var errEvaluation = errors.New("evaluation error")
+var errExpressionUnavailable = errors.New("expression is not available")
 var errNilPointerEvaluating = errors.New("nil pointer dereference")
 var errIndexOutOfBounds = errors.New("index out of bounds")
 

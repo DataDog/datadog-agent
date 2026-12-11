@@ -20,6 +20,7 @@ import (
 	"github.com/go-json-experiment/json/jsontext"
 	"github.com/stretchr/testify/require"
 
+	"github.com/DataDog/datadog-agent/pkg/dyninst/exprlang"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/gotype"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/ir"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/irgen"
@@ -1340,6 +1341,29 @@ func (r *noopTypeNameResolver) ResolveTypeName(
 	return fmt.Sprintf("type%#x", typeID), nil
 }
 
+func TestDecoderMissingInterfaceTypeInfo(t *testing.T) {
+	const runtimeType = 0x1234
+	irProg := generateIrForProbes(t, "sample", goVersionSwissMap, "testInterface")
+	decoder, err := NewDecoder(irProg, &noopTypeNameResolver{}, time.Now())
+	require.NoError(t, err)
+	var missingTypes recordingMissingTypeCollector
+	buf, _, err := decoder.Decode(Event{
+		EntryOrLine: output.SingleEvent(interfaceArgEvent(t, irProg, runtimeType)),
+		ServiceName: "foo",
+	}, &noopSymbolicator{}, &missingTypes, []byte{})
+	require.NoError(t, err)
+	var e eventCaptures
+	require.NoError(t, json.Unmarshal(buf, &e))
+	require.Empty(t, e.Debugger.Snapshot.EvaluationErrors)
+	require.Contains(t, e.Message, "{interface: unknown type type0x1234}")
+	require.Contains(t, missingTypes.names, "type0x1234")
+	fields, ok := argument(t, e, "b")["fields"].(map[string]any)
+	require.True(t, ok)
+	data, ok := fields["data"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "missing type information", data["notCapturedReason"])
+}
+
 type panicDecoderType struct {
 	decoderType
 }
@@ -1498,10 +1522,9 @@ func TestDecoderFailsOnEvaluationErrorAndRetainsPassedBuffer(t *testing.T) {
 func TestDecoderMissingReturnEventEvaluationError(t *testing.T) {
 	// The stringArg probe does not reference @duration, so an unpaired
 	// return no longer produces a synthetic @duration evaluation error.
-	// When the probe actually references @duration (via template or
-	// captureExpression) the missing-return case is surfaced through the
-	// template rendering / expression-status-absent paths instead — see
-	// TestDecoderMissingDurationReference below.
+	// When a template actually references @duration, the missing-return
+	// case is reported inline and in evaluationErrors instead — see
+	// TestDecoderTemplateEvaluationErrors.
 	tests := []struct {
 		name               string
 		pairingExpectation output.EventPairingExpectation
@@ -1611,29 +1634,209 @@ func TestDecoderNilPointerCaptureExpression(t *testing.T) {
 	require.True(t, found, "expected nil pointer evaluation error, got: %+v", e.Debugger.Snapshot.EvaluationErrors)
 }
 
-// TestDecoderNilPointerTemplateExpression tests that a nil pointer dereference
-// during template expression evaluation is formatted as an error in the message.
-func TestDecoderNilPointerTemplateExpression(t *testing.T) {
-	irProg := generateIrForProbes(t, "simple", goVersionHmap, "stringArg")
-	decoder, err := NewDecoder(irProg, &noopTypeNameResolver{}, time.Now())
-	require.NoError(t, err)
-	input := simpleStringArgEvent(t, irProg)
-
-	// Flip bitset so expression 0 (the template segment) has nil-deref.
-	bitsetOffset := int(unsafe.Sizeof(output.EventHeader{}) + unsafe.Sizeof(output.DataItemHeader{}))
-	copy(input[bitsetOffset:], packExprStatuses(ir.ExprStatusNilDeref, ir.ExprStatusPresent))
-
-	buf, probe, err := decoder.Decode(Event{
-		EntryOrLine: output.SingleEvent(input),
-		ServiceName: "foo",
-	}, &noopSymbolicator{}, nil, []byte{})
-	require.NoError(t, err)
-	require.Equal(t, "stringArg", probe.GetID())
-
-	var e eventCaptures
-	require.NoError(t, json.Unmarshal(buf, &e))
-
-	// The template message should contain the error, not {nil}.
-	require.Contains(t, e.Message, "nil pointer dereference")
-	require.NotContains(t, e.Message, "{nil}")
+// Java's StringTemplateBuilder reports template failures both inline and in
+// snapshot.evaluationErrors. Exercise the emitted JSON, not just the renderer:
+// snapshot is serialized before message, and capture failures can cause retries.
+func TestDecoderTemplateEvaluationErrors(t *testing.T) {
+	for _, kind := range []ir.ProbeKind{ir.ProbeKindSnapshot, ir.ProbeKindLog} {
+		t.Run(fmt.Sprint(kind), func(t *testing.T) {
+			tests := []struct {
+				name    string
+				status  ir.ExprStatus
+				mutate  func(*ir.ProbeInstance, []byte)
+				message string
+				errors  []evaluationError
+			}{
+				{
+					name: "success", status: ir.ExprStatusPresent,
+					message: "s: abcdefghijklmnop",
+				},
+				{
+					name: "unavailable variable", status: ir.ExprStatusAbsent,
+					message: "s: {expression is not available}",
+					errors:  []evaluationError{{Expression: "s", Message: "expression is not available"}},
+				},
+				{
+					name: "unavailable after message limit", status: ir.ExprStatusAbsent,
+					mutate: func(inst *ir.ProbeInstance, _ []byte) {
+						inst.Template.Segments[0] = ir.StringSegment(strings.Repeat("x", maxLogLineBytes))
+					},
+					message: strings.Repeat("x", maxLogLineBytes),
+					errors:  []evaluationError{{Expression: "s", Message: "expression is not available"}},
+				},
+				{
+					name: "missing return capture", status: ir.ExprStatusPresent,
+					mutate: func(inst *ir.ProbeInstance, _ []byte) {
+						inst.Template.Segments[1].(*ir.JSONSegment).EventKind = ir.EventKindReturn
+					},
+					message: "s: {expression is not available}",
+					errors:  []evaluationError{{Expression: "s", Message: "expression is not available"}},
+				},
+				{
+					name: "missing expression slot", status: ir.ExprStatusPresent,
+					mutate: func(inst *ir.ProbeInstance, _ []byte) {
+						inst.Template.Segments[1].(*ir.JSONSegment).EventExpressionIndex = len(inst.Events[0].Type.Expressions)
+					},
+					message: "s: {expression is not available}",
+					errors:  []evaluationError{{Expression: "s", Message: "expression is not available"}},
+				},
+				{
+					name: "negative expression slot", status: ir.ExprStatusPresent,
+					mutate: func(inst *ir.ProbeInstance, _ []byte) {
+						inst.Template.Segments[1].(*ir.JSONSegment).EventExpressionIndex = -1
+					},
+					message: "s: {expression is not available}",
+					errors:  []evaluationError{{Expression: "s", Message: "expression is not available"}},
+				},
+				{
+					name: "redacted unavailable variable", status: ir.ExprStatusAbsent,
+					mutate: func(inst *ir.ProbeInstance, _ []byte) {
+						inst.Events[0].Type.Expressions[0].Redacted = true
+					},
+					message: "s: {redacted}",
+				},
+				{
+					name: "nil dereference", status: ir.ExprStatusNilDeref,
+					message: "s: {nil pointer dereference}",
+					errors:  []evaluationError{{Expression: "s", Message: "nil pointer dereference"}},
+				},
+				{
+					name: "out of bounds", status: ir.ExprStatusOOB,
+					message: "s: {index out of bounds}",
+					errors:  []evaluationError{{Expression: "s", Message: "index out of bounds"}},
+				},
+				{
+					name: "invalid segment", status: ir.ExprStatusPresent,
+					mutate: func(inst *ir.ProbeInstance, _ []byte) {
+						inst.Template.Segments[1] = ir.InvalidSegment{DSL: "missing", Error: "cannot resolve missing"}
+					},
+					message: "s: {cannot resolve missing}",
+					errors:  []evaluationError{{Expression: "missing", Message: "cannot resolve missing"}},
+				},
+				{
+					name: "string capture limit", status: ir.ExprStatusPresent,
+					mutate: func(_ *ir.ProbeInstance, data []byte) {
+						// Only the template's string points at missing data.
+						// Missing captured items are normal capture limits.
+						binary.NativeEndian.PutUint64(data[1:9], 0xbad)
+					},
+					message: "s: {string: failed to capture string data}",
+				},
+				{
+					name: "nested formatting failure", status: ir.ExprStatusPresent,
+					mutate: func(inst *ir.ProbeInstance, data []byte) {
+						// An existing data item marked as a failed read is an
+						// evaluation failure, unlike an uncaptured data item.
+						offset := (int(inst.Events[0].Type.GetByteSize()) + 7) &^ 7
+						typ := binary.NativeEndian.Uint32(data[offset:])
+						binary.NativeEndian.PutUint32(data[offset:], typ|output.DataItemFailedReadMask)
+					},
+					message: "s: {string: failed to capture string data}",
+					errors:  []evaluationError{{Expression: "s", Message: "string: failed to capture string data"}},
+				},
+				{
+					name: "invalid expression data", status: ir.ExprStatusPresent,
+					mutate: func(inst *ir.ProbeInstance, data []byte) {
+						inst.Events[0].Type.Expressions[0].Offset = uint32(len(data))
+					},
+					message: "s: {expression data out of bounds}",
+					errors:  []evaluationError{{Expression: "s", Message: "expression data out of bounds"}},
+				},
+				{
+					name: "multiple segments", status: ir.ExprStatusNilDeref,
+					mutate: func(inst *ir.ProbeInstance, _ []byte) {
+						inst.Template.Segments = append(inst.Template.Segments,
+							ir.StringSegment("; "),
+							ir.InvalidSegment{DSL: "missing", Error: "cannot resolve missing"},
+						)
+					},
+					message: "s: {nil pointer dereference}; {cannot resolve missing}",
+					errors: []evaluationError{
+						{Expression: "s", Message: "nil pointer dereference"},
+						{Expression: "missing", Message: "cannot resolve missing"},
+					},
+				},
+				{
+					name: "message limit does not hide errors", status: ir.ExprStatusNilDeref,
+					mutate: func(inst *ir.ProbeInstance, _ []byte) {
+						inst.Template.Segments[0] = ir.StringSegment(strings.Repeat("x", maxLogLineBytes))
+					},
+					message: strings.Repeat("x", maxLogLineBytes),
+					errors:  []evaluationError{{Expression: "s", Message: "nil pointer dereference"}},
+				},
+				{
+					name: "redacted", status: ir.ExprStatusPresent,
+					mutate: func(inst *ir.ProbeInstance, _ []byte) {
+						inst.Events[0].Type.Expressions[0].Redacted = true
+					},
+					message: "s: {redacted}",
+				},
+				{
+					name: "missing duration return", status: ir.ExprStatusPresent,
+					mutate: func(inst *ir.ProbeInstance, _ []byte) {
+						seg := inst.Template.Segments[1].(*ir.JSONSegment)
+						seg.DSL, seg.JSON, seg.EventKind = "@duration", &exprlang.RefExpr{Ref: "@duration"}, ir.EventKindReturn
+					},
+					message: "s: {@duration is not available: return event not received}",
+					errors:  []evaluationError{{Expression: "@duration", Message: "@duration is not available: return event not received"}},
+				},
+			}
+			for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) {
+					irProg := generateIrForProbes(t, "simple", goVersionHmap, "stringArg")
+					p := irProg.Probes[slices.IndexFunc(irProg.Probes, func(p *ir.Probe) bool {
+						return p.GetID() == "stringArg"
+					})]
+					p.ProbeDefinition = templateTestProbe{ProbeDefinition: p.ProbeDefinition, kind: kind}
+					input := simpleStringArgEvent(t, irProg)
+					rootOffset := int(unsafe.Sizeof(output.EventHeader{}) + unsafe.Sizeof(output.DataItemHeader{}))
+					copy(input[rootOffset:], packExprStatuses(tt.status, ir.ExprStatusPresent))
+					if tt.mutate != nil {
+						tt.mutate(&p.Instances[0], input[rootOffset:])
+					}
+					header, err := output.Event(input).Header()
+					require.NoError(t, err)
+					header.Event_pairing_expectation = uint8(output.EventPairingExpectationReturnPairingExpected)
+					decoder, err := NewDecoder(irProg, &noopTypeNameResolver{}, time.Now())
+					require.NoError(t, err)
+					// A bad argument capture forces serialization to retry. It
+					// must not duplicate the independently evaluated template errors.
+					if kind == ir.ProbeKindSnapshot {
+						p.Instances[0].Events[0].Type.Expressions[1].Offset = uint32(len(input))
+					}
+					// Reuse the decoder: template errors must not leak to the next event.
+					for range 2 {
+						buf, _, err := decoder.Decode(Event{
+							EntryOrLine: output.SingleEvent(input), ServiceName: "foo",
+						}, &noopSymbolicator{}, nil, nil)
+						require.NoError(t, err)
+						var e struct {
+							Message  string
+							Debugger struct {
+								Snapshot struct{ EvaluationErrors []evaluationError }
+							}
+						}
+						require.NoError(t, json.Unmarshal(buf, &e))
+						// Ignore unrelated stack/capture errors; check every
+						// template error, its DSL, order, and multiplicity.
+						errors := slices.DeleteFunc(e.Debugger.Snapshot.EvaluationErrors, func(e evaluationError) bool {
+							return e.Expression != "s" && e.Expression != "missing" && e.Expression != "@duration"
+						})
+						require.Len(t, errors, len(tt.errors))
+						for i := range tt.errors {
+							require.Equal(t, tt.errors[i], errors[i])
+						}
+						require.Equal(t, tt.message, e.Message)
+					}
+				})
+			}
+		})
+	}
 }
+
+type templateTestProbe struct {
+	ir.ProbeDefinition
+	kind ir.ProbeKind
+}
+
+func (p templateTestProbe) GetKind() ir.ProbeKind { return p.kind }

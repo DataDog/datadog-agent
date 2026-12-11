@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    Go Live Debugger now reports message-template evaluation failures, including
+    unavailable values, as structured evaluation errors as well as inline in
+    the message. Errors remain visible when the message is truncated, without
+    treating normal partial captures as evaluation failures. References to
+    floats held only in floating-point registers explain that reading those
+    registers is not supported, rather than reporting an unknown reference.

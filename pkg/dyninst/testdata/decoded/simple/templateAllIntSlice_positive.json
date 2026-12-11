@@ -164,13 +164,19 @@
           "location": {
             "method": "main.anyAllIntSlice"
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "all(xs, {@it > 0})",
+            "message": "expression is not available"
+          }
+        ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
     "duration": "[duration]",
-    "message": "allpos={unavailable} tag=capplus",
+    "message": "allpos={expression is not available} tag=capplus",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   },
   {
@@ -193,13 +199,19 @@
           "location": {
             "method": "main.anyAllIntSlice"
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "all(xs, {@it > 0})",
+            "message": "expression is not available"
+          }
+        ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
     "duration": "[duration]",
-    "message": "allpos={unavailable} tag=toolarge",
+    "message": "allpos={expression is not available} tag=toolarge",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   },
   {
@@ -222,13 +234,19 @@
           "location": {
             "method": "main.anyAllIntSlice"
           }
-        }
+        },
+        "evaluationErrors": [
+          {
+            "expr": "all(xs, {@it > 0})",
+            "message": "expression is not available"
+          }
+        ]
       },
       "type": "snapshot"
     },
     "timestamp": "[ts]",
     "duration": "[duration]",
-    "message": "allpos={unavailable} tag=scany",
+    "message": "allpos={expression is not available} tag=scany",
     "process_tags": "entrypoint.name:sample,svc.user:sample"
   },
   {
