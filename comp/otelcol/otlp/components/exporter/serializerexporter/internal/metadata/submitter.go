@@ -144,7 +144,7 @@ func (s *Submitter) Submit(ms ...Metadata) {
 		}
 	}
 	if dropped > 0 {
-		s.set.Logger.Warn("Metric metadata queue is full, dropping metadata", zap.Int("dropped", dropped))
+		s.set.Logger.Debug("Metric metadata queue is full, dropping metadata", zap.Int("dropped", dropped))
 	}
 }
 
