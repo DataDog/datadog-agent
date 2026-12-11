@@ -397,7 +397,7 @@ require (
 	github.com/tinylib/msgp v1.6.5
 	github.com/twmb/franz-go v1.22.4
 	github.com/twmb/franz-go/pkg/kadm v1.20.1
-	github.com/twmb/franz-go/pkg/kmsg v1.15.2
+	github.com/twmb/franz-go/pkg/kmsg v1.15.3
 	github.com/twmb/murmur3 v1.2.2
 	github.com/ulikunitz/xz v0.5.18
 	github.com/uptrace/bun v1.3.0
@@ -1117,8 +1117,8 @@ replace github.com/hashicorp/vault/sdk => github.com/hashicorp/vault/sdk v0.19.1
 
 // Use custom Trivy fork to reduce binary size
 // Pull in replacements needed by upstream Trivy
-// Maps to Trivy fork https://github.com/DataDog/trivy/tree/djc/jar-offline-digest
-replace github.com/aquasecurity/trivy => github.com/DataDog/trivy v0.76.3-0.20261209164201-9222ff8da251
+// Maps to Trivy fork https://github.com/DataDog/trivy/tree/djc/jar-offline-digest-layer-cache
+replace github.com/aquasecurity/trivy => github.com/DataDog/trivy v0.76.3-0.20261210095933-9b4283f19a89
 
 // Stub the progress UI in trivy-db; cheggaaa/pb/v3 transitively activates
 // reflect.MethodByName via text/template, defeating Go's linker DCE.
