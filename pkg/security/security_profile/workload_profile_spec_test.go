@@ -16,7 +16,9 @@ package securityprofile
 
 import (
 	"encoding/json"
+	"net"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -24,10 +26,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/atomic"
+	"golang.org/x/sys/unix"
 
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/mount"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
+	activity_tree "github.com/DataDog/datadog-agent/pkg/security/security_profile/activity_tree"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/profile"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/storage"
 )
@@ -112,6 +116,26 @@ func wpOpen(imageTag string, at time.Time, path string, extraTags ...string) *mo
 	return event
 }
 
+func wpDNS(imageTag string, at time.Time, qname string, qtype uint16) *model.Event {
+	event := wpEvent(model.DNSEventType, imageTag, at)
+	event.DNS.Question = model.DNSQuestion{Name: qname, Type: qtype, Class: 1, Size: 32, Count: 1}
+	return event
+}
+
+func wpSyscalls(imageTag string, at time.Time, syscalls ...model.Syscall) *model.Event {
+	event := wpEvent(model.SyscallsEventType, imageTag, at)
+	event.Syscalls.Syscalls = syscalls
+	return event
+}
+
+func wpConnect(imageTag string, at time.Time, ip string, port uint16) *model.Event {
+	event := wpEvent(model.ConnectEventType, imageTag, at)
+	event.Connect.AddrFamily = unix.AF_INET
+	event.Connect.Addr = model.IPPortContext{IPNet: net.IPNet{IP: net.ParseIP(ip).To4(), Mask: net.CIDRMask(32, 32)}, Port: port}
+	event.Connect.Protocol = unix.IPPROTO_TCP
+	return event
+}
+
 func wpMount(imageTag string, at time.Time, mountPoint string) *model.Event {
 	event := wpEvent(model.FileMountEventType, imageTag, at)
 	event.Mount.Mount.Path = mountPoint
@@ -158,6 +182,112 @@ func TestWorkloadProfileSpec_HeaderImageTagDefaultsToLatest(t *testing.T) {
 	assert.Equal(t, []string{"latest"}, p.GetVersions())
 }
 
+// The first seen of a header is set once, to the timestamp of the first event that created the profile. Its last
+// seen is the timestamp of the most recent event inserted into the profile, or that refreshed a node already in it.
+func TestWorkloadProfileSpec_HeaderFirstAndLastSeen(t *testing.T) {
+	m, _, _ := newWPManager(t)
+	base := time.Now().Add(-time.Hour)
+	p := wpInsert(t, m, wpEvent(model.ExecEventType, wpTag1, base))
+	header := wpHeader(t, p, wpTag1)
+	assert.Equal(t, uint64(base.UnixNano()), header.FirstSeenNano, "the first seen is the timestamp of the first event")
+	assert.Equal(t, uint64(base.UnixNano()), header.LastSeenNano)
+
+	wpInsert(t, m, wpOpen(wpTag1, base.Add(time.Minute), "/tmp/a"))
+	wpInsert(t, m, wpEvent(model.ExecEventType, wpTag1, base.Add(2*time.Minute)))
+	header = wpHeader(t, p, wpTag1)
+	assert.Equal(t, uint64(base.UnixNano()), header.FirstSeenNano, "a later event does not move the first seen")
+	assert.Equal(t, uint64(base.Add(2*time.Minute).UnixNano()), header.LastSeenNano, "refreshing a known node sets the last seen")
+
+	// an event the profile doesn't track isn't inserted, and doesn't move the header
+	untracked := wpEvent(model.IMDSEventType, wpTag1, base.Add(3*time.Minute))
+	untracked.IMDS.Type = model.IMDSRequestType
+	untracked.IMDS.URL = "http://169.254.169.254/latest/meta-data/"
+	m.insertEventIntoProfile(untracked)
+	header = wpHeader(t, p, wpTag1)
+	assert.Equal(t, uint64(base.Add(2*time.Minute).UnixNano()), header.LastSeenNano, "an event that wasn't inserted doesn't move the last seen")
+
+	// the header of a tag only follows the events of its tag
+	wpInsert(t, m, wpEvent(model.ExecEventType, wpTag2, base.Add(4*time.Minute)))
+	assert.Equal(t, uint64(base.Add(2*time.Minute).UnixNano()), wpHeader(t, p, wpTag1).LastSeenNano)
+	assert.Equal(t, uint64(base.Add(4*time.Minute).UnixNano()), wpHeader(t, p, wpTag2).FirstSeenNano)
+}
+
+// The last seen of a header stays at least as recent as the last seen of every node of its profile.
+func TestWorkloadProfileSpec_HeaderLastSeenCoversNodes(t *testing.T) {
+	m, _, _ := newWPManager(t)
+	base := time.Now().Add(-time.Hour)
+	var p *profile.Profile
+	for i, event := range []*model.Event{
+		wpEvent(model.ExecEventType, wpTag1, base),
+		wpOpen(wpTag1, base.Add(time.Second), "/tmp/a"),
+		wpDNS(wpTag1, base.Add(2*time.Second), "replica.redis.local", 1),
+		wpConnect(wpTag1, base.Add(3*time.Second), "10.0.1.8", 6379),
+		wpSyscalls(wpTag1, base.Add(4*time.Second), model.SysOpenat),
+		wpMount(wpTag1, base.Add(5*time.Second), "/data"),
+		wpOpen(wpTag2, base.Add(6*time.Second), "/tmp/b"),
+	} {
+		p = wpInsert(t, m, event)
+		_ = i
+	}
+	for _, tag := range []string{wpTag1, wpTag2} {
+		header := wpHeader(t, p, tag)
+		dumps := profileNodeBases(p)
+		id := p.ActivityTree.GetImageTagID(tag)
+		for _, node := range dumps {
+			if _, lastSeen, ok := node.GetSeenTimes(id); ok {
+				assert.GreaterOrEqual(t, int64(header.LastSeenNano), lastSeen, "the header of %s should be at least as recent as its nodes", tag)
+			}
+		}
+	}
+}
+
+// profileNodeBases returns the node base of every node of the security profile.
+func profileNodeBases(p *profile.Profile) []*activity_tree.NodeBase {
+	var out []*activity_tree.NodeBase
+	var walkFile func(fn *activity_tree.FileNode)
+	walkFile = func(fn *activity_tree.FileNode) {
+		out = append(out, &fn.NodeBase)
+		for _, child := range fn.Children {
+			walkFile(child)
+		}
+	}
+	var walkProcess func(pn *activity_tree.ProcessNode)
+	walkProcess = func(pn *activity_tree.ProcessNode) {
+		out = append(out, &pn.NodeBase)
+		for _, fn := range pn.Files {
+			walkFile(fn)
+		}
+		for _, dns := range pn.DNSNames {
+			out = append(out, &dns.NodeBase)
+		}
+		for _, sock := range pn.Sockets {
+			out = append(out, &sock.NodeBase)
+			for _, bind := range sock.Bind {
+				out = append(out, &bind.NodeBase)
+			}
+			for _, connect := range sock.Connect {
+				out = append(out, &connect.NodeBase)
+			}
+		}
+		for _, sc := range pn.Syscalls {
+			out = append(out, &sc.NodeBase)
+		}
+		for _, capability := range pn.Capabilities {
+			out = append(out, &capability.NodeBase)
+		}
+		for _, child := range pn.Children {
+			walkProcess(child)
+		}
+	}
+	for _, root := range p.ActivityTree.ProcessNodes {
+		walkProcess(root)
+	}
+	for _, mount := range p.ActivityTree.Mounts {
+		out = append(out, &mount.NodeBase)
+	}
+	return out
+}
+
 // The tags of a header are the tags of the workloads that ran this profile. A string already present is not added
 // again, two values of the same name are both kept, and short_image is one of these tags.
 func TestWorkloadProfileSpec_HeaderTags(t *testing.T) {
@@ -171,6 +301,36 @@ func TestWorkloadProfileSpec_HeaderTags(t *testing.T) {
 	tags := wpHeader(t, p, wpTag1).Tags
 	assert.ElementsMatch(t, []string{"image_name:" + testImageName, "image_tag:" + wpTag1, "short_image:redis", "env:prod", "env:staging"}, tags)
 	assert.NotContains(t, tags, "env:dev", "a header only holds the tags of the workloads of its tag")
+}
+
+// The syscalls of a header hold one nr per syscall node of its profile, each nr once. The list only grows: the
+// eviction of the syscall nodes does not remove their nr.
+func TestWorkloadProfileSpec_HeaderSyscalls(t *testing.T) {
+	m, _, _ := newWPManager(t)
+	base := time.Now().Add(-2 * time.Hour)
+	p := wpInsert(t, m, wpSyscalls(wpTag1, base, model.SysOpenat, model.SysWrite))
+	wpInsert(t, m, wpSyscalls(wpTag1, base.Add(time.Second), model.SysOpenat))
+	wpInsert(t, m, wpSyscalls(wpTag2, base.Add(time.Second), model.SysRead))
+
+	expected := []uint32{uint32(model.SysWrite), uint32(model.SysOpenat)}
+	slices.Sort(expected)
+	assert.Equal(t, expected, wpHeader(t, p, wpTag1).Syscalls)
+	assert.Equal(t, []uint32{uint32(model.SysRead)}, wpHeader(t, p, wpTag2).Syscalls)
+
+	// the nodes are too old: the eviction removes them, the header keeps their nr
+	m.evictUnusedNodes()
+	for _, node := range profileNodeBases(p) {
+		assert.False(t, node.HasImageTag(p.ActivityTree.GetImageTagID(wpTag1)), "the nodes of %s are evicted", wpTag1)
+	}
+	assert.Equal(t, expected, wpHeader(t, p, wpTag1).Syscalls, "the syscall list of a header only grows")
+
+	// the header syscalls are the ones the local security profile format persists
+	raw, err := p.Encode(config.Profile)
+	require.NoError(t, err)
+	decoded := &adproto.SecurityProfile{}
+	require.NoError(t, decoded.UnmarshalVT(raw.Bytes()))
+	require.Contains(t, decoded.GetProfileContexts(), wpTag1)
+	assert.Equal(t, expected, decoded.GetProfileContexts()[wpTag1].GetSyscalls())
 }
 
 // --- Eviction tick ---
@@ -209,5 +369,46 @@ func TestWorkloadProfileSpec_EvictionTick(t *testing.T) {
 // --- What we send to the backend ---
 
 // --- Syscalls of the header come from the syscall nodes only ---
+
+func wpBind(imageTag string, at time.Time, ip string, port uint16) *model.Event {
+	event := wpEvent(model.BindEventType, imageTag, at)
+	event.Bind.AddrFamily = unix.AF_INET
+	event.Bind.Addr = model.IPPortContext{IPNet: net.IPNet{IP: net.ParseIP(ip).To4(), Mask: net.CIDRMask(32, 32)}, Port: port}
+	event.Bind.Protocol = unix.IPPROTO_TCP
+	return event
+}
+
+// The syscalls of a header only come from the syscall nodes: an activity (bind, connect, open, exec, DNS…) adds
+// none, even when it stands for a syscall. The syscall monitor reports these syscalls as syscall nodes.
+func TestWorkloadProfileSpec_HeaderSyscallsOnlyFromSyscallNodes(t *testing.T) {
+	base := time.Now().Add(-time.Minute)
+	activities := func(t *testing.T, m *ManagerV2) *profile.Profile {
+		p := wpInsert(t, m, wpEvent(model.ExecEventType, wpTag1, base))
+		wpInsert(t, m, wpDNS(wpTag1, base.Add(time.Second), "replica.redis.local", 1))
+		wpInsert(t, m, wpBind(wpTag1, base.Add(2*time.Second), "0.0.0.0", 6379))
+		wpInsert(t, m, wpConnect(wpTag1, base.Add(3*time.Second), "10.0.1.8", 6379))
+		wpInsert(t, m, wpOpen(wpTag1, base.Add(4*time.Second), "/data/redis/dump.rdb"))
+		return p
+	}
+
+	t.Run("activities add no syscall", func(t *testing.T) {
+		m, _, _ := newWPManager(t)
+		p := activities(t, m)
+		assert.Empty(t, wpHeader(t, p, wpTag1).Syscalls, "exec, DNS, bind, connect and open add no syscall")
+
+		wpInsert(t, m, wpSyscalls(wpTag1, base.Add(5*time.Second), model.SysBind))
+		assert.Equal(t, []uint32{uint32(model.SysBind)}, wpHeader(t, p, wpTag1).Syscalls, "only the syscall node adds its syscall")
+	})
+
+	t.Run("syscalls not collected", func(t *testing.T) {
+		m, _, _ := newWPManager(t)
+		m.config.RuntimeSecurity.SecurityProfileV2EventTypes = slices.DeleteFunc(slices.Clone(m.config.RuntimeSecurity.SecurityProfileV2EventTypes), func(et model.EventType) bool {
+			return et == model.SyscallsEventType
+		})
+		p := activities(t, m)
+		m.insertEventIntoProfile(wpSyscalls(wpTag1, base.Add(5*time.Second), model.SysBind, model.SysOpenat))
+		assert.Empty(t, wpHeader(t, p, wpTag1).Syscalls, "without the syscalls event type, the header has no syscall")
+	})
+}
 
 // --- The example of the specification ---
