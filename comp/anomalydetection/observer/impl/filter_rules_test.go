@@ -1649,7 +1649,7 @@ anomaly_detection:
 }
 
 func TestMetricPipelineTypeFilterAndIntersection(t *testing.T) {
-	pipeline, err := newDefaultMetricPipeline(nil, true)
+	pipeline, err := newDefaultMetricPipeline(nil, nil, true)
 	require.NoError(t, err)
 	pipelineMask := pipeline.supportedMetricTypes()
 
@@ -1727,7 +1727,7 @@ func TestMetricTypeFilterRunsBeforeServiceFilter(t *testing.T) {
 	filter, err := newDefaultMetricsFilterRules()
 	require.NoError(t, err)
 	filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
-	pipeline, err := newDefaultMetricPipeline(nil, true)
+	pipeline, err := newDefaultMetricPipeline(nil, nil, true)
 	require.NoError(t, err)
 	filter.setPipelineTypeFilter(pipeline.supportedMetricTypes())
 
@@ -1792,4 +1792,32 @@ anomaly_detection:
 	series := obs.engine.Storage().ListSeries(observerdef.SeriesFilter{})
 	require.Len(t, series, 1)
 	assert.Equal(t, "cpu.user", series[0].Name)
+}
+
+func TestObserverImplSetServiceFilterLogsAndTap(t *testing.T) {
+	tap := installAgentLogTapWithQueueSize(&captureHandle{}, "info", nil, 4)
+	defer tap.stop()
+
+	logsCh := make(chan observation, 2)
+	obs := &observerImpl{
+		metricFilter: &metricsFilterRules{},
+		logFilter:    &logAdmissionFilter{containers: newLogSourceRateState("trace", -1, -1, -1)},
+		agentLogTap:  tap,
+		logsCh:       logsCh,
+	}
+	obs.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
+	assert.True(t, tap.suppressed.Load())
+
+	h := &handle{logsCh: logsCh, source: "logs", logFilter: obs.logFilter}
+	h.ObserveLog(&countingTagsLogView{source: "docker", service: "other", status: "info", content: "drop"})
+	assert.Empty(t, logsCh)
+	h.ObserveLog(&countingTagsLogView{source: "docker", service: "api", status: "info", content: "keep"})
+	assert.Len(t, logsCh, 1)
+	<-logsCh
+
+	obs.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyAllow, servicefilter.UntaggedInherit, []string{"api"}))
+	assert.False(t, tap.suppressed.Load())
+
+	obs.setServiceFilter(nil)
+	assert.False(t, tap.suppressed.Load())
 }

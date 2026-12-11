@@ -7,26 +7,17 @@
 package host
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
-	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
-	windowsagent "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common/agent"
-)
-
-const (
-	LinuxStableInstallDir     = "/opt/datadog-packages/datadog-agent/stable"
-	LinuxExperimentInstallDir = "/opt/datadog-packages/datadog-agent/experiment"
 )
 
 // Host wraps an environments.Host with helper methods for fleet tests.
@@ -101,130 +92,6 @@ func (h *Host) DirExists(path string) (bool, error) {
 		return false, err
 	}
 	return info.IsDir(), nil
-}
-
-// procmgrCLI returns the path to the dd-procmgr executable for the current host's OS.
-func (h *Host) procmgrCLI(installDir string) (string, error) {
-	switch h.RemoteHost.OSFamily {
-	case e2eos.LinuxFamily:
-		return filepath.Join(installDir, "embedded/bin/dd-procmgr"), nil
-	case e2eos.WindowsFamily:
-		installRoot, err := windowsagent.GetInstallPathFromRegistry(h.RemoteHost)
-		if err != nil {
-			return "", err
-		}
-		return filepath.Join(installRoot, "bin", "agent", "dd-procmgr.exe"), nil
-	default:
-		return "", fmt.Errorf("unsupported OS family: %v", h.RemoteHost.OSFamily)
-	}
-}
-
-// procmgrExec invokes the dd-procmgr CLI with the given arguments, using the invocation mechanism
-// appropriate for the host's OS (the daemon runs as dd-agent on Linux; no equivalent restriction
-// applies on Windows).
-func (h *Host) procmgrExec(cli, args string) (string, error) {
-	switch h.RemoteHost.OSFamily {
-	case e2eos.LinuxFamily:
-		return h.RemoteHost.Execute("sudo -u dd-agent " + cli + " " + args)
-	case e2eos.WindowsFamily:
-		escaped := strings.ReplaceAll(cli, "'", "''")
-		return h.RemoteHost.Execute(fmt.Sprintf(`& '%s' %s`, escaped, args))
-	default:
-		return "", fmt.Errorf("unsupported OS family: %v", h.RemoteHost.OSFamily)
-	}
-}
-
-// ProcmgrProcess is the state of a single process supervised by dd-procmgrd, as reported by
-// `dd-procmgr describe --json`.
-type ProcmgrProcess struct {
-	Name         string
-	UUID         string
-	State        string
-	PID          int
-	Command      string
-	Args         []string
-	RestartCount int
-	AutoStart    bool
-}
-
-// DescribeProcess returns the dd-procmgrd-reported state of a supervised process. ok is false if
-// the process is not registered with dd-procmgrd (including when dd-procmgr itself isn't present).
-func (h *Host) DescribeProcess(name, installDir string) (info ProcmgrProcess, ok bool, err error) {
-	cli, err := h.procmgrCLI(installDir)
-	if err != nil {
-		return ProcmgrProcess{}, false, nil
-	}
-	out, err := h.procmgrExec(cli, "describe --json "+name)
-	if err != nil {
-		return ProcmgrProcess{}, false, nil
-	}
-	var detail struct {
-		Name         string   `json:"name"`
-		UUID         string   `json:"uuid"`
-		State        string   `json:"state"`
-		PID          int      `json:"pid"`
-		Command      string   `json:"command"`
-		Args         []string `json:"args"`
-		RestartCount int      `json:"restart_count"`
-		AutoStart    bool     `json:"auto_start"`
-	}
-	if err := json.Unmarshal([]byte(out), &detail); err != nil {
-		return ProcmgrProcess{}, false, fmt.Errorf("failed to parse dd-procmgr describe output: %w", err)
-	}
-	return ProcmgrProcess{
-		Name:         detail.Name,
-		UUID:         detail.UUID,
-		State:        detail.State,
-		PID:          detail.PID,
-		Command:      detail.Command,
-		Args:         detail.Args,
-		RestartCount: detail.RestartCount,
-		AutoStart:    detail.AutoStart,
-	}, true, nil
-}
-
-// AssertProcessRunning fails the test unless dd-procmgrd reports name as stably Running.
-func (h *Host) AssertProcessRunning(t *testing.T, name, installDir string) {
-	t.Helper()
-	var runningSince time.Time
-	const minRunningDuration = 5 * time.Second
-	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		info, ok, err := h.DescribeProcess(name, installDir)
-		require.NoError(c, err)
-		if !assert.True(c, ok, "process %s is not loaded by dd-procmgrd", name) {
-			runningSince = time.Time{}
-			return
-		}
-		if !assert.Equal(c, "Running", info.State, "process %s is not running", name) {
-			runningSince = time.Time{}
-			return
-		}
-		if runningSince.IsZero() {
-			runningSince = time.Now()
-		}
-		// EventuallyWithT treats a tick with no recorded failures as an immediate success, so the
-		// stability window must be enforced via an assertion rather than a silent early return —
-		// otherwise the very first tick that observes Running would pass right away.
-		assert.GreaterOrEqual(c, time.Since(runningSince), minRunningDuration,
-			"process %s has not been running long enough yet", name)
-	}, 2*time.Minute, 5*time.Second)
-}
-
-// AssertProcessNotRunning fails the test unless dd-procmgrd reports name as not running. A process
-// that is not registered at all also counts as not running: on Windows the DDOT processes.d entry
-// is deleted on extension removal, while on Linux that entry belongs to the agent package's static
-// process set and stays registered, gated by condition_path_exists.
-func (h *Host) AssertProcessNotRunning(t *testing.T, name, installDir string) {
-	t.Helper()
-	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		info, ok, err := h.DescribeProcess(name, installDir)
-		require.NoError(c, err)
-		if !ok {
-			return
-		}
-		assert.NotContains(c, []string{"Starting", "Running"}, info.State,
-			"process %s is still running (state %s, pid %d)", name, info.State, info.PID)
-	}, 2*time.Minute, 5*time.Second)
 }
 
 // AssertSystemdUnitNotActive fails the test unless every given systemd unit is not active. Linux only.

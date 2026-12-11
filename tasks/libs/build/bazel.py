@@ -356,8 +356,10 @@ def _insert_omnibazel_flags(args: tuple[str, ...], fips_backend: FipsBackend) ->
         else:
             flags.append(f"--//:install_dir={install_dir}")
         flags.append(f"--//:output_config_dir={os.environ.get("OUTPUT_CONFIG_DIR", "")}")
+    if os.environ.get("E2E_COVERAGE_PIPELINE") == "true":
+        flags.append("--config=e2e-coverage")
     if not flags:
         return args
     # insert flags right after the bazel command, preserving startup options before it and subcommand arguments after it
-    index = next((i for i, a in enumerate(args, 1) if not a.startswith("-")), len(args))
+    index = next((i + 1 for i, a in enumerate(args) if not a.startswith("-")), len(args))
     return (*args[:index], *flags, *args[index:])
