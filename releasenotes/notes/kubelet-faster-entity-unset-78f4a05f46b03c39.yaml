@@ -1,0 +1,6 @@
+---
+enhancements:
+  - |
+    Remove deleted Kubernetes pods and containers from the workload metadata
+    store on the first successful kubelet poll that no longer reports them,
+    instead of after a 15 second grace period.

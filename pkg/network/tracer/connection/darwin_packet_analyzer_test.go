@@ -317,3 +317,40 @@ func testDarwinTLSRecord(handshakeType byte, body []byte) []byte {
 	record = binary.BigEndian.AppendUint16(record, uint16(len(handshake)))
 	return append(record, handshake...)
 }
+
+func TestClassifyDarwinTLSAlert(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		prefix []byte
+		want   uint8
+	}{
+		{"fatal protocol_version", []byte{21, 3, 3, 0, 2, 2, 70}, 70},
+		{"fatal handshake_failure", []byte{21, 3, 1, 0, 2, 2, 40}, 40},
+		{"warning", []byte{21, 3, 3, 0, 2, 1, 40}, 0},
+		{"close_notify", []byte{21, 3, 3, 0, 2, 2, 0}, 0},
+		{"encrypted", append([]byte{21, 3, 3, 0, 0x1a}, make([]byte, 0x1a)...), 0},
+		{"truncated", []byte{21, 3, 3, 0, 2, 2}, 0},
+		{"not an alert", testDarwinServerHello(), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, tags := classifyDarwinPrefix(tc.prefix)
+			require.Equal(t, tc.want, tags.AlertDescription)
+		})
+	}
+}
+
+func TestDarwinFlowKeepsAlertOnlyOnTLSFlows(t *testing.T) {
+	alert := []byte{21, 3, 3, 0, 2, 2, 70}
+
+	var rejected darwinPacketFlowState
+	rejected.outgoingPrefix.add(100, testDarwinClientHello())
+	rejected.incomingPrefix.add(500, alert)
+	rejected.classify()
+	require.Equal(t, protocols.TLS, rejected.protocolStack.Encryption)
+	require.Equal(t, uint8(70), rejected.tlsTags.AlertDescription)
+
+	var plain darwinPacketFlowState
+	plain.incomingPrefix.add(500, alert)
+	plain.classify()
+	require.Zero(t, plain.tlsTags.AlertDescription)
+}

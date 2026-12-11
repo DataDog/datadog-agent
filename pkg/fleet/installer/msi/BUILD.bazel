@@ -5,9 +5,11 @@ go_library(
     name = "msi",
     srcs = [
         "cmd_interface.go",
+        "inventory_windows.go",
         "msiexec.go",
         "msilog.go",
         "product.go",
+        "registration_repair_windows.go",
         "sourcelist.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/fleet/installer/msi",
@@ -17,6 +19,7 @@ go_library(
         "@rules_go//go/platform:windows": [
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/telemetry",
+            "//pkg/util/log",
             "//pkg/util/winutil",
             "@com_github_cenkalti_backoff_v7//:backoff",
             "@org_golang_x_sys//windows",
@@ -30,9 +33,11 @@ go_library(
 dd_agent_go_test(
     name = "msi_test",
     srcs = [
+        "inventory_windows_test.go",
         "msiexec_test.go",
         "msilog_test.go",
         "product_test.go",
+        "registration_repair_windows_test.go",
     ],
     data = glob(["testdata/**"]),
     embed = [":msi"],

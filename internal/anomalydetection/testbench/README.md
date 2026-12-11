@@ -450,19 +450,23 @@ Use `scanmw`, `scanwelch`, or `bocpd` as the only detector block. Legacy
 #### `log_metrics_extractor`
 
 Uses the shared Logs tokenizer and frequency-ordered first matching within each
-source/service/env/host group. Count metrics emit from the first matching log;
-JSON numeric extraction is preserved. Representatives remain fixed until eviction.
+source/service/env/host group. Pattern count and JSON numeric metrics wait until
+a pattern reaches `min_cluster_size_before_emit` matching logs (default `5`).
+Representatives remain fixed until eviction.
 
 | Param | Default | Description |
 |-------|---------|-------------|
 | `min_token_match_ratio` | 0.6 | Shared tokenizer structural matching threshold |
 | `max_eval_bytes` | 4096 | Tokenized prefix length; testbench JSON config only |
+| `min_cluster_size_before_emit` | 5 | Minimum matching logs on a pattern before emitting metrics |
 
 The cache has internal limits of 3,000 representatives globally, 1,024 per group
 and 256 groups. Idle representatives expire on the next ingested log after four
 hours of data-time inactivity. These bounds are not exposed in Agent YAML or
 testbench JSON. Invalid thresholds use the 0.6 default. Eviction removes the
-associated storage and detector state through the engine cleanup path.
+associated storage and detector state through the engine cleanup path for
+patterns that reached `min_cluster_size_before_emit`; patterns evicted below the
+threshold skip eviction cleanup.
 
 #### `log_pattern_extractor`
 
