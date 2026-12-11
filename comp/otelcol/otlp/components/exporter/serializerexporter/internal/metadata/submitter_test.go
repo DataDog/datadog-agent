@@ -295,6 +295,33 @@ func TestSubmitConflictingMetadata(t *testing.T) {
 	assertNoMoreRequests(t, s, requests)
 }
 
+func TestSubmitSkipsManySentMetrics(t *testing.T) {
+	s := newSubmitter(t, "http://localhost")
+	// Large gateways send about 77k distinct metric names.
+	ms := make([]Metadata, 100_000)
+	for i := range ms {
+		ms[i] = Metadata{Name: fmt.Sprintf("metric.%d", i), Description: "A metric."}
+		s.finish(ms[i], nil)
+	}
+
+	s.Submit(ms...)
+	assert.Empty(t, s.queue)
+}
+
+func TestHash(t *testing.T) {
+	s := newSubmitter(t, "http://localhost")
+	m := Metadata{Name: "test.metric", Description: "Bytes read.", Unit: "byte"}
+	assert.Equal(t, s.hash(m), s.hash(Metadata{Name: "other.metric", Description: "Bytes read.", Unit: "byte"}))
+	for _, other := range []Metadata{
+		{Name: "test.metric", Description: "Bytes written.", Unit: "byte"},
+		{Name: "test.metric", Description: "Bytes read.", Unit: "bit"},
+		{Name: "test.metric", Description: "Bytes read.byte"},
+		{Name: "test.metric", Description: "Bytes read", Unit: ".byte"},
+	} {
+		assert.NotEqual(t, s.hash(m), s.hash(other), other)
+	}
+}
+
 func TestSubmitAfterCooldown(t *testing.T) {
 	endpoint, requests := startServer(t)
 	s := newSubmitter(t, endpoint)

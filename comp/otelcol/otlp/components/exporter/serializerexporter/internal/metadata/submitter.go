@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"io"
 	"net/http"
 	"net/url"
@@ -35,7 +36,7 @@ const (
 	// queueSize is the maximum number of metadata waiting to be sent.
 	queueSize = 1000
 	// cacheSize is the number of metrics whose last submitted metadata the cache remembers.
-	cacheSize = 1 << 14
+	cacheSize = 1 << 17
 	// maxTries caps the attempts to send each metadata.
 	maxTries = 5
 	// updateCooldown is the minimum time between metadata updates for a metric.
@@ -51,10 +52,10 @@ type Metadata struct {
 	Unit        string
 }
 
-// sentMetadata is metadata and the time it was sent.
+// sentMetadata is a hash of sent metadata and the time it was sent, in Unix nanoseconds.
 type sentMetadata struct {
-	Metadata
-	at time.Time
+	hash uint64
+	at   int64
 }
 
 // request is the body of a metric metadata update.
@@ -80,8 +81,10 @@ type Submitter struct {
 	mu sync.Mutex
 	// pending holds the metadata last queued for each metric that is waiting to be sent.
 	pending map[string]Metadata
-	// sent holds the metadata last sent for each metric and its send time, including metadata the API rejected.
-	sent  *simplelru.LRU[string, sentMetadata]
+	// sent holds the last sent metadata per hashed metric name, including metadata the API rejected.
+	// Hashes save memory; a collision only skips an update.
+	sent  *simplelru.LRU[uint64, sentMetadata]
+	seed  maphash.Seed
 	queue chan Metadata
 	now   func() time.Time
 
@@ -94,7 +97,7 @@ type Submitter struct {
 
 // NewSubmitter creates a [Submitter].
 func NewSubmitter(set component.TelemetrySettings, clientCfg confighttp.ClientConfig, endpoint, apiKey, appKey string) (*Submitter, error) {
-	sent, err := simplelru.NewLRU[string, sentMetadata](cacheSize, nil)
+	sent, err := simplelru.NewLRU[uint64, sentMetadata](cacheSize, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -106,6 +109,7 @@ func NewSubmitter(set component.TelemetrySettings, clientCfg confighttp.ClientCo
 		appKey:    appKey,
 		pending:   make(map[string]Metadata),
 		sent:      sent,
+		seed:      maphash.MakeSeed(),
 		queue:     make(chan Metadata, queueSize),
 		now:       time.Now,
 		limiter:   rate.NewLimiter(rate.Every(rateLimitInterval/rateLimitRequests), 1),
@@ -125,7 +129,7 @@ func (s *Submitter) Submit(ms ...Metadata) {
 		if _, ok := s.pending[m.Name]; ok {
 			continue
 		}
-		if last, ok := s.sent.Get(m.Name); ok && (last.Metadata == m || now.Sub(last.at) < updateCooldown) {
+		if last, ok := s.sent.Get(maphash.String(s.seed, m.Name)); ok && (last.hash == s.hash(m) || now.UnixNano()-last.at < int64(updateCooldown)) {
 			continue
 		}
 		select {
@@ -197,8 +201,13 @@ func (s *Submitter) finish(m Metadata, err error) {
 		delete(s.pending, m.Name)
 	}
 	if err == nil || errors.Is(err, backoff.ErrPermanent) {
-		s.sent.Add(m.Name, sentMetadata{m, s.now()})
+		s.sent.Add(maphash.String(s.seed, m.Name), sentMetadata{s.hash(m), s.now().UnixNano()})
 	}
+}
+
+// hash returns a hash of the description and unit of m.
+func (s *Submitter) hash(m Metadata) uint64 {
+	return maphash.Comparable(s.seed, struct{ description, unit string }{m.Description, m.Unit})
 }
 
 // send sends m, retrying with exponential backoff on network errors, 429 and 5xx responses.
