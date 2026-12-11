@@ -22,19 +22,7 @@ const (
 // Datadog install, since Fleet Automation deletes /opt/datadog-agent after an
 // upgrade. Drivers outside a Datadog install are left in place.
 func ensureODBCDriverConfig(packagePath string) error {
-	// stable and experiment are symlinks. Driver paths must use the versioned
-	// directory so they keep pointing at this tree after the symlink moves.
-	if resolved, err := filepath.EvalSymlinks(packagePath); err == nil {
-		packagePath = resolved
-	}
-	msDriver := ""
-	if matches, _ := filepath.Glob(filepath.Join(packagePath, "embedded", "msodbcsql", "lib64", "libmsodbcsql-*.so.*")); len(matches) > 0 {
-		msDriver = matches[len(matches)-1]
-	}
-	tdsDriver := filepath.Join(packagePath, "embedded", "lib", "libtdsodbc.so")
-	if !fileExists(tdsDriver) {
-		tdsDriver = ""
-	}
+	packagePath, msDriver, tdsDriver := resolveODBCDrivers(packagePath)
 	if msDriver == "" && tdsDriver == "" {
 		return nil
 	}
@@ -45,17 +33,16 @@ func ensureODBCDriverConfig(packagePath string) error {
 		return fmt.Errorf("failed to read %s: %w", configPath, err)
 	}
 	existing := string(content)
+	var updated string
 	if strings.TrimSpace(existing) == "" {
-		templatePath := filepath.Join(packagePath, "embedded", "share", "odbc", "odbcinst.ini")
-		content, err = os.ReadFile(templatePath)
-		if os.IsNotExist(err) {
-			return nil
+		var ok bool
+		updated, ok, err = renderDefaultODBCDriverConfig(packagePath, msDriver, tdsDriver)
+		if err != nil || !ok {
+			return err
 		}
-		if err != nil {
-			return fmt.Errorf("failed to read %s: %w", templatePath, err)
-		}
+	} else {
+		updated = rewriteODBCInst(existing, packagePath, msDriver, tdsDriver, fileExists)
 	}
-	updated := rewriteODBCInst(string(content), packagePath, msDriver, tdsDriver, fileExists)
 	if updated == existing {
 		return nil
 	}
@@ -66,6 +53,65 @@ func ensureODBCDriverConfig(packagePath string) error {
 		return fmt.Errorf("failed to write %s: %w", configPath, err)
 	}
 	return nil
+}
+
+// removeDefaultODBCDriverConfig removes embedded/etc/odbcinst.ini on uninstall
+// when it still matches the generated default, so package removal leaves no
+// leftover files while user edits survive uninstall.
+func removeDefaultODBCDriverConfig(packagePath string) error {
+	packagePath, msDriver, tdsDriver := resolveODBCDrivers(packagePath)
+	if msDriver == "" && tdsDriver == "" {
+		return nil
+	}
+	configPath := filepath.Join(packagePath, "embedded", "etc", "odbcinst.ini")
+	content, err := os.ReadFile(configPath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to read %s: %w", configPath, err)
+	}
+	defaultContent, ok, err := renderDefaultODBCDriverConfig(packagePath, msDriver, tdsDriver)
+	if err != nil || !ok {
+		return err
+	}
+	if string(content) != defaultContent {
+		return nil
+	}
+	if err := os.Remove(configPath); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("failed to remove %s: %w", configPath, err)
+	}
+	return nil
+}
+
+func resolveODBCDrivers(packagePath string) (resolvedPath, msDriver, tdsDriver string) {
+	// stable and experiment are symlinks. Driver paths must use the versioned
+	// directory so they keep pointing at this tree after the symlink moves.
+	if resolved, err := filepath.EvalSymlinks(packagePath); err == nil {
+		resolvedPath = resolved
+	} else {
+		resolvedPath = filepath.Clean(packagePath)
+	}
+	if matches, _ := filepath.Glob(filepath.Join(resolvedPath, "embedded", "msodbcsql", "lib64", "libmsodbcsql-*.so.*")); len(matches) > 0 {
+		msDriver = matches[len(matches)-1]
+	}
+	tdsDriver = filepath.Join(resolvedPath, "embedded", "lib", "libtdsodbc.so")
+	if !fileExists(tdsDriver) {
+		tdsDriver = ""
+	}
+	return resolvedPath, msDriver, tdsDriver
+}
+
+func renderDefaultODBCDriverConfig(packagePath, msDriver, tdsDriver string) (string, bool, error) {
+	templatePath := filepath.Join(packagePath, "embedded", "share", "odbc", "odbcinst.ini")
+	content, err := os.ReadFile(templatePath)
+	if os.IsNotExist(err) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("failed to read %s: %w", templatePath, err)
+	}
+	return rewriteODBCInst(string(content), packagePath, msDriver, tdsDriver, fileExists), true, nil
 }
 
 func fileExists(path string) bool {
@@ -89,7 +135,7 @@ func rewriteODBCInst(content, packagePath, msDriver, tdsDriver string, exists fu
 			continue
 		}
 		key, value, ok := splitINIValue(trimmed)
-		if !ok || !strings.EqualFold(key, "Driver") {
+		if !ok || (!strings.EqualFold(key, "Driver") && !strings.EqualFold(key, "Driver64")) {
 			continue
 		}
 		replacement, known := driverLibraryForSection(section, msDriver, tdsDriver)
@@ -100,7 +146,7 @@ func rewriteODBCInst(content, packagePath, msDriver, tdsDriver string, exists fu
 		if strings.HasSuffix(line, "\r") {
 			lineEnding = "\r"
 		}
-		lines[i] = "Driver=" + replacement + lineEnding
+		lines[i] = key + "=" + replacement + lineEnding
 	}
 	return strings.Join(lines, "\n")
 }

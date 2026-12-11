@@ -66,6 +66,31 @@ func TestEnsureODBCDriverConfigResolvesSymlinkedPackagePath(t *testing.T) {
 	assert.Equal(t, expected, string(content))
 }
 
+func TestRemoveDefaultODBCDriverConfigRemovesUnmodified(t *testing.T) {
+	packagePath := t.TempDir()
+	writeODBCPackage(t, packagePath, true)
+	require.NoError(t, ensureODBCDriverConfig(packagePath))
+
+	require.NoError(t, removeDefaultODBCDriverConfig(packagePath))
+
+	assert.NoFileExists(t, filepath.Join(packagePath, "embedded", "etc", "odbcinst.ini"))
+}
+
+func TestRemoveDefaultODBCDriverConfigPreservesUserEdits(t *testing.T) {
+	packagePath := t.TempDir()
+	writeODBCPackage(t, packagePath, true)
+	configPath := filepath.Join(packagePath, "embedded", "etc", "odbcinst.ini")
+	custom := "[ODBC Driver 18 for SQL Server]\nDriver=/opt/microsoft/msodbcsql18/lib64/libmsodbcsql-18.6.so.1.1\n"
+	require.NoError(t, os.MkdirAll(filepath.Dir(configPath), 0755))
+	require.NoError(t, os.WriteFile(configPath, []byte(custom), 0644))
+
+	require.NoError(t, removeDefaultODBCDriverConfig(packagePath))
+
+	content, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	assert.Equal(t, custom, string(content))
+}
+
 func TestRewriteODBCInst(t *testing.T) {
 	const (
 		pkg       = "/opt/datadog-packages/datadog-agent/7.70.0"
@@ -124,6 +149,11 @@ func TestRewriteODBCInst(t *testing.T) {
 			name:     "preserves CRLF",
 			content:  "[FreeTDS]\r\nDriver=/opt/datadog-agent/embedded/lib/libtdsodbc.so\r\nUsageCount=1\r\n",
 			expected: "[FreeTDS]\r\nDriver=" + tdsDriver + "\r\nUsageCount=1\r\n",
+		},
+		{
+			name:     "rewrites Driver64 preserving key",
+			content:  "[ODBC Driver 18 for SQL Server]\nDriver64=/opt/datadog-agent/embedded/msodbcsql/lib64/libmsodbcsql-18.3.so.3.1\n",
+			expected: "[ODBC Driver 18 for SQL Server]\nDriver64=" + msDriver + "\n",
 		},
 	}
 

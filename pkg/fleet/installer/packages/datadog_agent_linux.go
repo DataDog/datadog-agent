@@ -466,6 +466,9 @@ func preRemoveDatadogAgent(ctx HookContext) error {
 		if err := integrations.RemoveCompiledFiles(ctx.PackagePath); err != nil {
 			log.Warnf("failed to remove compiled files: %s", err)
 		}
+		if err := removeDefaultODBCDriverConfig(ctx.PackagePath); err != nil {
+			log.Warnf("failed to remove default ODBC config: %s", err)
+		}
 		if err := uninstallFilesystem(ctx); err != nil {
 			log.Warnf("failed to uninstall filesystem: %s", err)
 		}
