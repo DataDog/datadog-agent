@@ -45,6 +45,9 @@ func run(goBin, outPath, progsDir, prog, goarch, modcacheTar string) error {
 	if err != nil {
 		return err
 	}
+	if resolved, err := filepath.EvalSymlinks(absGoBin); err == nil {
+		absGoBin = resolved
+	}
 	absOut, err := filepath.Abs(outPath)
 	if err != nil {
 		return err

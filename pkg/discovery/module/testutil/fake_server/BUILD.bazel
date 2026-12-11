@@ -10,5 +10,6 @@ go_library(
 go_binary(
     name = "fake_server",
     embed = [":fake_server_lib"],
+    pure = "on",  # static binary for minimal/Alpine KMT containers
     visibility = ["//visibility:public"],
 )
