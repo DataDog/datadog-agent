@@ -282,9 +282,15 @@ func TestBuildMySQLConnection(t *testing.T) {
 			want:     connection{Host: "db", Port: 3306, DBName: "shop", Username: "legacy", Password: "legacy-pw"},
 		},
 		{
-			name:     "empty TLS mapping requires TLS",
+			name:     "empty TLS mapping is no mapping",
 			instance: map[string]any{"host": "db", "ssl": map[string]any{}},
-			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "require"},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop"},
+		},
+		{
+			name:       "enforcing requires TLS with an empty mapping",
+			instance:   map[string]any{"host": "db", "ssl": map[string]any{}},
+			enforceSSL: true,
+			want:       connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "require"},
 		},
 		{
 			name:     "CA verifies the host name by default",

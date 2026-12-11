@@ -378,13 +378,13 @@ func buildMySQLConnection(instance map[string]any, e entity, enforceSSL bool) (c
 }
 
 // setMySQLSSL translates the mysql integration's `ssl` mapping (ca, cert, key, check_hostname)
-// to the check's ssl mode and files. Without a mapping the mode is left unset (the check tries
-// TLS and falls back to plaintext); with one, TLS is required, and a `ca` also verifies the
-// server certificate, and its host name unless check_hostname is false. When enforcing, an unset
-// mode is elevated to require.
+// to the check's ssl mode and files. Without a mapping, or with an empty one (no TLS for the
+// integration either), the mode is left unset (the check tries TLS and falls back to plaintext);
+// with one, TLS is required, and a `ca` also verifies the server certificate, and its host name
+// unless check_hostname is false. When enforcing, an unset mode is elevated to require.
 func setMySQLSSL(conn *connection, instance map[string]any, enforceSSL bool) {
 	ssl, isMapping := instance["ssl"].(map[string]any)
-	if isMapping {
+	if isMapping && len(ssl) > 0 {
 		conn.SSLMode = sslRequire
 		if ca := instanceString(ssl, "ca"); ca != "" {
 			conn.SSLRootCert = ca
