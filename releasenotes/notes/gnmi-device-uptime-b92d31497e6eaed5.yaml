@@ -1,0 +1,9 @@
+---
+enhancements:
+  - |
+    The gNMI integration reports device uptime as ``snmp.sysUpTimeInstance``
+    (``gnmi.sysUpTimeInstance`` with ``metric_prefix: gnmi``), in hundredths of
+    a second like the SNMP integration. The value comes from the OpenConfig
+    ``/system/state/up-time`` path, or from ``/system/state/boot-time`` on
+    devices that do not report ``up-time``. Profiles can override both paths
+    with the ``metadata.device.up_time`` and ``metadata.device.boot_time`` fields.
