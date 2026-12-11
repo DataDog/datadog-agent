@@ -182,8 +182,11 @@ func (d *Decoder) handleCloseLocked(hdr mesh.EventHeader) {
 	}
 	ck := hdr.Tuple.ToConnKey()
 	reason := CloseReasonSSLShutdown
-	if (hdr.Flags & mesh.FlagCloseNotify) != 0 {
+	switch {
+	case (hdr.Flags & mesh.FlagCloseNotify) != 0:
 		reason = CloseReasonCloseNotify
+	case (hdr.Flags & mesh.FlagSockClose) != 0:
+		reason = CloseReasonSocketClose
 	}
 
 	d.closeConnTunnelsLocked(ck, hdr.TsNs, reason)

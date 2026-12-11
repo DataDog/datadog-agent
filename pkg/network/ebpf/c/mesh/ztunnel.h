@@ -247,9 +247,10 @@ int uprobe__mesh_aead_open(struct pt_regs *ctx) {
         return 0;
     }
 
-    // Bind unbound RX ctx via ciphertext fingerprint inserted by kretprobe/tcp_recvmsg.
+    // Bind RX ctx via ciphertext fingerprint inserted by kretprobe/tcp_recvmsg. A match
+    // identifies the socket this record arrived on, so it also replaces a stale binding.
     mesh_handle_key_t hk = { .handle_ptr = (__u64)aead_ctx, .tgid = tgid };
-    if (bpf_map_lookup_elem(&mesh_handle_tuples, &hk) == NULL && in_ptr && in_len >= 11) {
+    if (in_ptr && in_len >= 11) {
         mesh_fp_key_t fp = {};
         mesh_copy_ad(fp.bytes, ad);
         if (bpf_probe_read_user(fp.bytes + 5, 11, in_ptr) == 0) {
@@ -257,8 +258,9 @@ int uprobe__mesh_aead_open(struct pt_regs *ctx) {
             if (tp) {
                 conn_tuple_t matched = *tp;
                 bpf_map_delete_elem(&mesh_rx_fp_to_tuple, &fp);
-                bpf_map_update_elem(&mesh_handle_tuples, &hk, &matched, BPF_ANY);
-                mesh_bump_stat(MESH_STAT_RX_FP_MATCHED);
+                if (mesh_bind_handle(&hk, &matched, MESH_DIR_RX)) {
+                    mesh_bump_stat(MESH_STAT_RX_FP_MATCHED);
+                }
             }
         }
     }
