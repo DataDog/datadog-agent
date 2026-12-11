@@ -465,7 +465,8 @@ def summarize_upstream_storage_deltas(before_text: str, after_text: str) -> dict
 
     before_start = _extract_process_start_time(before)
     after_start = _extract_process_start_time(after)
-    process_restarted = (before_start is not None or after_start is not None) and (before_start != after_start)
+    process_start_time_missing = before_start is None or after_start is None
+    process_restarted = before_start is not None and after_start is not None and before_start != after_start
 
     secondary_reads = 0.0
     secondary_find_missing = 0.0
@@ -498,6 +499,7 @@ def summarize_upstream_storage_deltas(before_text: str, after_text: str) -> dict
         "after_metric_count": len(after),
         "before_fallback_series": before_fallback_series,
         "after_fallback_series": after_fallback_series,
+        "process_start_time_missing": process_start_time_missing,
         "process_restarted": process_restarted,
         "counter_resets": counter_resets,
         "secondary_reads": secondary_reads,
@@ -592,6 +594,7 @@ def analyze_runs(
             "after_metric_count": 0,
             "before_fallback_series": 0,
             "after_fallback_series": 0,
+            "process_start_time_missing": False,
             "process_restarted": False,
             "counter_resets": [],
             "secondary_reads": 0.0,
@@ -613,17 +616,22 @@ def analyze_runs(
                     after_p.read_text(encoding="utf-8", errors="replace"),
                 )
                 if check_zero_upstream_writes:
-                    if upstream_deltas["before_fallback_series"] == 0 or upstream_deltas["after_fallback_series"] == 0:
+                    if upstream_deltas["process_start_time_missing"]:
                         errors.append(
-                            f"Missing required grpc/read_fallback {_BLOBSTORE_OPS_METRIC} series in "
-                            f"Prometheus scrape for scenario={scenario} mode={mode} run={run_idx} "
-                            f"(before_series={upstream_deltas['before_fallback_series']}, "
-                            f"after_series={upstream_deltas['after_fallback_series']})"
+                            f"Missing required process_start_time_seconds in Prometheus scrape for "
+                            f"scenario={scenario} mode={mode} run={run_idx}"
                         )
                     elif upstream_deltas["process_restarted"]:
                         errors.append(
                             f"Inconclusive upstream write check (bb_storage process_start_time_seconds changed) "
                             f"in scenario={scenario} mode={mode} run={run_idx}"
+                        )
+                    elif upstream_deltas["after_fallback_series"] == 0:
+                        errors.append(
+                            f"Missing required grpc/read_fallback {_BLOBSTORE_OPS_METRIC} series in "
+                            f"after Prometheus scrape for scenario={scenario} mode={mode} run={run_idx} "
+                            f"(before_series={upstream_deltas['before_fallback_series']}, "
+                            f"after_series={upstream_deltas['after_fallback_series']})"
                         )
                     elif upstream_deltas["counter_resets"]:
                         resets = ", ".join(upstream_deltas["counter_resets"][:5])

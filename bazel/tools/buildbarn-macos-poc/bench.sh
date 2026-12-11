@@ -155,21 +155,45 @@ run_bazel_isolated() {
   )
 }
 
-safe_rm_under_work_dir() {
+safe_rm_under_output_base() {
   local target
   for target in "$@"; do
     [[ -e "$target" || -L "$target" ]] || continue
-    if [[ -L "$target" ]]; then
-      >&2 echo "Error: refusing to remove symlink path: $target"
-      return 1
-    fi
-    python3 - "$WORK_DIR" "$target" <<'PY'
+    python3 - "$WORK_DIR" "$OUTPUT_BASE" "$target" <<'PY'
 import os, sys
+
 work_dir = os.path.realpath(sys.argv[1])
-resolved = os.path.realpath(sys.argv[2])
-if not resolved.startswith(work_dir + os.sep):
+output_base = sys.argv[2]
+target = sys.argv[3]
+
+if os.path.islink(output_base):
+    sys.stderr.write(f"Error: refusing to reset symlinked output base: {output_base}\n")
+    sys.exit(1)
+
+canonical_output_base = os.path.realpath(output_base)
+if not canonical_output_base.startswith(work_dir + os.sep):
     sys.stderr.write(
-        f"Error: refusing to remove path outside WORK_DIR ({work_dir}): {sys.argv[2]} -> {resolved}\n"
+        f"Error: output base escapes WORK_DIR ({work_dir}): {output_base} -> {canonical_output_base}\n"
+    )
+    sys.exit(1)
+
+rel = os.path.relpath(target, output_base)
+if rel in (".", "..") or rel.startswith(".." + os.sep) or os.path.isabs(rel):
+    sys.stderr.write(f"Error: target is not inside OUTPUT_BASE ({output_base}): {target}\n")
+    sys.exit(1)
+
+# Reject any symlinked intermediate directory or symlinked leaf between OUTPUT_BASE and target.
+cur = output_base
+for part in rel.split(os.sep):
+    cur = os.path.join(cur, part)
+    if os.path.islink(cur):
+        sys.stderr.write(f"Error: refusing to traverse or remove symlink component: {cur}\n")
+        sys.exit(1)
+
+resolved = os.path.realpath(target)
+if not resolved.startswith(canonical_output_base + os.sep):
+    sys.stderr.write(
+        f"Error: target resolves outside OUTPUT_BASE ({canonical_output_base}): {target} -> {resolved}\n"
     )
     sys.exit(1)
 PY
@@ -194,7 +218,7 @@ reset_isolated_action_cache() {
     [[ -e "$d" || -L "$d" ]] || continue
     targets+=("$d")
   done
-  safe_rm_under_work_dir "${targets[@]}"
+  safe_rm_under_output_base "${targets[@]}"
 }
 
 STACK_EXTRA_ARGS=()

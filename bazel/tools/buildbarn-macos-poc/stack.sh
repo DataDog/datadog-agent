@@ -193,9 +193,9 @@ pidfile_matches_process() {
   return 0
 }
 
-# Kernel-held fcntl.flock(LOCK_EX) wrapper: lock FD stays exclusively in the parent
-# Python process (close_fds=True) so background daemons never inherit it and the
-# kernel releases the lock automatically on normal exit, signals, or SIGKILL.
+# Acquire kernel-held fcntl.flock(LOCK_EX) on FD 9 and exec /bin/bash directly so
+# the mutating stack.sh process itself owns the lock FD (zero wrapper process).
+# Every background daemon launch closes FD 9 (9>&-) so daemons never hold the lock.
 run_with_lifecycle_lock() {
   mkdir -p "$SOCKET_DIR"
   chmod 700 "$SOCKET_DIR"
@@ -204,10 +204,11 @@ run_with_lifecycle_lock() {
     rm -rf "$LOCK_FILE"
   fi
   exec python3 -c '
-import fcntl, os, signal, subprocess, sys, time
+import fcntl, os, sys, time
 
 lock_path = sys.argv[1]
-cmd = sys.argv[2:]
+script = sys.argv[2]
+args = sys.argv[3:]
 fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
 deadline = time.monotonic() + 15.0
 while True:
@@ -220,21 +221,13 @@ while True:
             sys.exit(1)
         time.sleep(0.1)
 
-env = os.environ.copy()
-env["BB_LIFECYCLE_LOCKED"] = "1"
-proc = subprocess.Popen(cmd, env=env, close_fds=True)
-
-def _forward(signum, _frame):
-    if proc.poll() is None:
-        proc.send_signal(signum)
-
-signal.signal(signal.SIGINT, _forward)
-signal.signal(signal.SIGTERM, _forward)
-rc = proc.wait()
-if rc < 0:
-    sys.exit(128 + (-rc))
-sys.exit(rc)
-' "$LOCK_FILE" /bin/bash "$0" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
+if fd != 9:
+    os.dup2(fd, 9)
+    os.close(fd)
+os.set_inheritable(9, True)
+os.environ["BB_STACK_LOCKED"] = "1"
+os.execv("/bin/bash", ["/bin/bash", script, *args])
+' "$LOCK_FILE" "$0" ${ORIG_ARGS[@]+"${ORIG_ARGS[@]}"}
 }
 
 work_dir_has_live_processes() {
@@ -425,7 +418,7 @@ start_token_refresher() {
       sleep 1800
       refresh_auth_header || true
     done
-  ) >"$LOG_DIR/token-refresher.log" 2>&1 &
+  ) >"$LOG_DIR/token-refresher.log" 2>&1 9>&- &
   write_pidfile "$RUN_DIR/token-refresher.pid" "$!" "stack.sh"
 }
 
@@ -461,7 +454,7 @@ start_runners_and_worker() {
     local runner_tmp="$WORK_DIR/worker/tmp-$i"
     mkdir -p "$runner_tmp"
 
-    TMPDIR="$runner_tmp"       BB_RUNNER_SLOT="$i"       BB_RUNNER_BUILD_DIR="$build_dir"       BB_RUNNER_SOCKET="$sock"       BB_RUNNER_METRICS_PORT="$metrics_port"       BB_RUNNER_UID="$uid_val"       BB_RUNNER_GID="$gid_val"       "$BIN_DIR/bb_runner" "$CONFIG_DIR/runner.jsonnet"       >"$LOG_DIR/bb_runner-$i.log" 2>&1 &
+    TMPDIR="$runner_tmp"       BB_RUNNER_SLOT="$i"       BB_RUNNER_BUILD_DIR="$build_dir"       BB_RUNNER_SOCKET="$sock"       BB_RUNNER_METRICS_PORT="$metrics_port"       BB_RUNNER_UID="$uid_val"       BB_RUNNER_GID="$gid_val"       nohup "$BIN_DIR/bb_runner" "$CONFIG_DIR/runner.jsonnet"       >"$LOG_DIR/bb_runner-$i.log" 2>&1 9>&- &
     write_pidfile "$RUN_DIR/bb_runner-$i.pid" "$!" "$BIN_DIR/bb_runner $CONFIG_DIR/runner.jsonnet"
   done
 
@@ -470,7 +463,7 @@ start_runners_and_worker() {
     wait_http "bb_runner-$i" "http://127.0.0.1:$((9990 + i))/metrics" "$RUN_DIR/bb_runner-$i.pid" 15
   done
 
-  BB_WORK_DIR="$WORK_DIR"     BB_MODE="$MODE"     BB_SLOTS="$SLOTS"     BB_SOCKET_DIR="$SOCKET_DIR"     "$BIN_DIR/bb_worker" "$CONFIG_DIR/worker.jsonnet"     >"$LOG_DIR/bb_worker.log" 2>&1 &
+  BB_WORK_DIR="$WORK_DIR"     BB_MODE="$MODE"     BB_SLOTS="$SLOTS"     BB_SOCKET_DIR="$SOCKET_DIR"     nohup "$BIN_DIR/bb_worker" "$CONFIG_DIR/worker.jsonnet"     >"$LOG_DIR/bb_worker.log" 2>&1 9>&- &
   write_pidfile "$RUN_DIR/bb_worker.pid" "$!" "$BIN_DIR/bb_worker $CONFIG_DIR/worker.jsonnet"
   wait_http "bb_worker" "http://127.0.0.1:9986/metrics" "$RUN_DIR/bb_worker.pid" 30
 
@@ -614,15 +607,15 @@ _start_stack_locked() {
     start_token_refresher
   fi
 
-  BB_WORK_DIR="$WORK_DIR"     BB_ENABLE_FALLBACK="$ENABLE_FALLBACK"     BB_FALLBACK_AC="$FALLBACK_AC"     BB_UPSTREAM_FRONTEND="$UPSTREAM_FRONTEND"     "$BIN_DIR/bb_storage" "$CONFIG_DIR/storage.jsonnet"     >"$LOG_DIR/bb_storage.log" 2>&1 &
+  BB_WORK_DIR="$WORK_DIR"     BB_ENABLE_FALLBACK="$ENABLE_FALLBACK"     BB_FALLBACK_AC="$FALLBACK_AC"     BB_UPSTREAM_FRONTEND="$UPSTREAM_FRONTEND"     nohup "$BIN_DIR/bb_storage" "$CONFIG_DIR/storage.jsonnet"     >"$LOG_DIR/bb_storage.log" 2>&1 9>&- &
   write_pidfile "$RUN_DIR/bb_storage.pid" "$!" "$BIN_DIR/bb_storage $CONFIG_DIR/storage.jsonnet"
   wait_http "bb_storage" "http://127.0.0.1:9981/metrics" "$RUN_DIR/bb_storage.pid" 30
 
-  "$BIN_DIR/bb_scheduler" "$CONFIG_DIR/scheduler.jsonnet"     >"$LOG_DIR/bb_scheduler.log" 2>&1 &
+  nohup "$BIN_DIR/bb_scheduler" "$CONFIG_DIR/scheduler.jsonnet"     >"$LOG_DIR/bb_scheduler.log" 2>&1 9>&- &
   write_pidfile "$RUN_DIR/bb_scheduler.pid" "$!" "$BIN_DIR/bb_scheduler $CONFIG_DIR/scheduler.jsonnet"
   wait_http "bb_scheduler" "http://127.0.0.1:9982/metrics" "$RUN_DIR/bb_scheduler.pid" 30
 
-  "$BIN_DIR/bb_storage" "$CONFIG_DIR/frontend.jsonnet"     >"$LOG_DIR/bb_frontend.log" 2>&1 &
+  nohup "$BIN_DIR/bb_storage" "$CONFIG_DIR/frontend.jsonnet"     >"$LOG_DIR/bb_frontend.log" 2>&1 9>&- &
   write_pidfile "$RUN_DIR/bb_frontend.pid" "$!" "$BIN_DIR/bb_storage $CONFIG_DIR/frontend.jsonnet"
   wait_http "bb_frontend" "http://127.0.0.1:9980/metrics" "$RUN_DIR/bb_frontend.pid" 30
 
@@ -659,7 +652,7 @@ cmd_reset_worker() {
   rm -rf "$WORK_DIR/worker/cas" "$WORK_DIR"/worker/cache-* "$WORK_DIR/worker/filepool" "$WORK_DIR"/worker/build-* "$WORK_DIR"/worker/tmp-*
   mkdir -p "$WORK_DIR/worker/cas/persistent_state"
 
-  "$BIN_DIR/bb_scheduler" "$CONFIG_DIR/scheduler.jsonnet"     >"$LOG_DIR/bb_scheduler.log" 2>&1 &
+  nohup "$BIN_DIR/bb_scheduler" "$CONFIG_DIR/scheduler.jsonnet"     >"$LOG_DIR/bb_scheduler.log" 2>&1 9>&- &
   write_pidfile "$RUN_DIR/bb_scheduler.pid" "$!" "$BIN_DIR/bb_scheduler $CONFIG_DIR/scheduler.jsonnet"
   wait_http "bb_scheduler" "http://127.0.0.1:9982/metrics" "$RUN_DIR/bb_scheduler.pid" 30
 
@@ -740,7 +733,7 @@ cmd_preflight_fallback() {
   echo "Preflight passed: $UPSTREAM_FRONTEND is reachable and authenticated (read-only)."
 }
 
-if [[ "${BB_LIFECYCLE_LOCKED:-0}" != "1" ]]; then
+if [[ "${BB_STACK_LOCKED:-0}" != "1" ]]; then
   case "$SUBCMD" in
     start|stop|reset-worker) run_with_lifecycle_lock ;;
   esac

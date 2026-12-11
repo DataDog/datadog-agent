@@ -379,10 +379,12 @@ class AnalyzeBenchTest(unittest.TestCase):
 
     def test_negative_upstream_write_rejected(self) -> None:
         prom_before = (
+            "process_start_time_seconds 1700000100.5\n"
             'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
             '{backend_type="grpc",name="ContentAddressableStorage",operation="Put"} 0\n'
         )
         prom_after = (
+            "process_start_time_seconds 1700000100.5\n"
             'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
             '{backend_type="grpc",name="ContentAddressableStorage",operation="Put"} 1\n'
         )
@@ -501,12 +503,14 @@ class AnalyzeBenchTest(unittest.TestCase):
             }
         ]
         prom_before = (
+            "process_start_time_seconds 1700000100.5\n"
             'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
             '{backend_type="grpc",name="ContentAddressableStorage",operation="Get"} 25\n'
             'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
             '{backend_type="grpc",name="ContentAddressableStorage",operation="Put"} 0\n'
         )
         prom_after = (
+            "process_start_time_seconds 1700000100.5\n"
             'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
             '{backend_type="grpc",name="ContentAddressableStorage",operation="Get"} 3\n'
             'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
@@ -578,6 +582,81 @@ class AnalyzeBenchTest(unittest.TestCase):
             root = Path(tmp)
             _write_run_fixture(
                 root, "compile", "native-1dir", 1, spawns, 500.0, prom_before=prom_before, prom_after=prom_after
+            )
+            rc = analyze_bench.main([str(root), "--markdown-out", str(root / "r.md"), "--check-zero-upstream-writes"])
+            self.assertNotEqual(rc, 0)
+
+    def test_positive_cold_start_fallback_before_zero_series(self) -> None:
+        spawns = [
+            {
+                "target": "//pkg:a",
+                "mnemonic": "Genrule",
+                "runner": "remote",
+                "outputs": [("bazel-out/a.txt", "aaaa1111", 10)],
+            }
+        ]
+        prom_before = (
+            "process_start_time_seconds 1700000100.5\n"
+            'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
+            '{backend_type="local_block_device",name="ContentAddressableStorage",operation="Get"} 5\n'
+        )
+        prom_after = (
+            "process_start_time_seconds 1700000100.5\n"
+            'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
+            '{backend_type="local_block_device",name="ContentAddressableStorage",operation="Get"} 20\n'
+            'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
+            '{backend_type="grpc",name="ContentAddressableStorage",operation="Get"} 12\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            json_out = root / "report.json"
+            _write_run_fixture(
+                root, "compile", "native-1dir", 1, spawns, 500.0, prom_before=prom_before, prom_after=prom_after
+            )
+            rc = analyze_bench.main(
+                [
+                    str(root),
+                    "--markdown-out",
+                    str(root / "r.md"),
+                    "--json-out",
+                    str(json_out),
+                    "--check-zero-upstream-writes",
+                ]
+            )
+            self.assertEqual(rc, 0)
+            report = json.loads(json_out.read_text(encoding="utf-8"))
+            self.assertEqual(report["summary"][0]["secondary_reads"], 12.0)
+            self.assertEqual(report["summary"][0]["secondary_writes"], 0.0)
+
+    def test_negative_missing_process_start_time_rejected(self) -> None:
+        spawns = [
+            {
+                "target": "//pkg:a",
+                "mnemonic": "Genrule",
+                "runner": "remote",
+                "outputs": [("bazel-out/a.txt", "aaaa1111", 10)],
+            }
+        ]
+        grpc_only = (
+            'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
+            '{backend_type="grpc",name="ContentAddressableStorage",operation="Get"} 10\n'
+            'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
+            '{backend_type="grpc",name="ContentAddressableStorage",operation="Put"} 0\n'
+        )
+        grpc_with_start = "process_start_time_seconds 1700000100.5\n" + grpc_only
+        # Missing from both scrapes.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_run_fixture(
+                root, "compile", "native-1dir", 1, spawns, 500.0, prom_before=grpc_only, prom_after=grpc_only
+            )
+            rc = analyze_bench.main([str(root), "--markdown-out", str(root / "r.md"), "--check-zero-upstream-writes"])
+            self.assertNotEqual(rc, 0)
+        # Missing from before scrape only.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_run_fixture(
+                root, "compile", "native-1dir", 1, spawns, 500.0, prom_before=grpc_only, prom_after=grpc_with_start
             )
             rc = analyze_bench.main([str(root), "--markdown-out", str(root / "r.md"), "--check-zero-upstream-writes"])
             self.assertNotEqual(rc, 0)
