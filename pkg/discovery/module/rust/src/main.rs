@@ -23,10 +23,11 @@ use std::env;
 use std::fs::Permissions;
 use std::io::ErrorKind;
 use std::os::unix::fs::{PermissionsExt, chown};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
 use dd_discovery::{Params, get_services};
+use thiserror::Error;
 
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full};
@@ -53,22 +54,23 @@ static SERVICES_SEMAPHORE: Semaphore = Semaphore::const_new(2);
 static BADREQUEST: &[u8] = b"Bad request";
 static NOTFOUND: &[u8] = b"Not found";
 
-#[derive(Debug, PartialEq, Eq)]
-enum PidFileRemoval {
-    /// Logged at info.
-    Removed,
-    /// Logged at info.
-    NotPermitted,
-    /// Logged at error.
-    Failed,
+#[derive(Debug, Error)]
+enum PidFileError {
+    /// Expected after drop_capabilities(), logged at info.
+    #[error(
+        "PID file at {} not removed ({source}); the service manager removes it, or the next start overwrites it",
+        .path.display()
+    )]
+    NotPermitted {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("Failed to remove PID file: {0}")]
+    Failed(#[source] std::io::Error),
 }
 
-fn remove_pid_file(path: &Path) -> PidFileRemoval {
-    match std::fs::remove_file(path) {
-        Ok(()) => {
-            info!("Removed PID file at {}", path.display());
-            PidFileRemoval::Removed
-        }
+fn remove_pid_file(path: &Path) -> Result<(), PidFileError> {
+    std::fs::remove_file(path).map_err(|e| {
         // After drop_capabilities() we no longer hold CAP_DAC_OVERRIDE, so
         // unlinking fails when the parent directory is not writable by us (the
         // default run directory is owned by dd-agent). The service manager
@@ -76,19 +78,15 @@ fn remove_pid_file(path: &Path) -> PidFileRemoval {
         // the next start overwrites it since the PID it holds is no longer
         // running. Do not fall back to writing through the path: the directory
         // owner could have replaced it with a symlink to a root-owned file.
-        Err(e) if e.kind() == ErrorKind::PermissionDenied => {
-            info!(
-                "PID file at {} not removed ({}); the service manager removes it, or the next start overwrites it",
-                path.display(),
-                e
-            );
-            PidFileRemoval::NotPermitted
+        if e.kind() == ErrorKind::PermissionDenied {
+            PidFileError::NotPermitted {
+                path: path.to_path_buf(),
+                source: e,
+            }
+        } else {
+            PidFileError::Failed(e)
         }
-        Err(e) => {
-            error!("Failed to remove PID file: {}", e);
-            PidFileRemoval::Failed
-        }
-    }
+    })
 }
 
 fn setup_socket(socket_path: &str) -> Result<UnixListener> {
@@ -470,7 +468,11 @@ async fn main() -> Result<()> {
     // Cleanup PID file on exit (defer pattern)
     // This ensures cleanup happens regardless of how we exit (signal, error, or normal completion)
     if let Some(path) = args.pid_path {
-        remove_pid_file(&path);
+        match remove_pid_file(&path) {
+            Ok(()) => info!("Removed PID file at {}", path.display()),
+            Err(e @ PidFileError::NotPermitted { .. }) => info!("{e}"),
+            Err(e) => error!("{e}"),
+        }
     }
 
     result
@@ -560,7 +562,7 @@ mod tests {
         assert!(pid_path.exists(), "Test file should exist before removal");
 
         // Remove it
-        assert_eq!(remove_pid_file(&pid_path), PidFileRemoval::Removed);
+        assert!(remove_pid_file(&pid_path).is_ok());
 
         assert!(!pid_path.exists(), "PID file should be deleted");
     }
@@ -572,7 +574,10 @@ mod tests {
         let nonexistent_path = temp_dir.path().join("nonexistent.pid");
 
         // Should not panic
-        assert_eq!(remove_pid_file(&nonexistent_path), PidFileRemoval::Failed);
+        assert!(matches!(
+            remove_pid_file(&nonexistent_path),
+            Err(PidFileError::Failed(_))
+        ));
 
         // Should still not exist
         assert!(
@@ -611,7 +616,7 @@ mod tests {
 
         // Must not take the error path: this is the expected case after the
         // capability drop.
-        assert_eq!(outcome, PidFileRemoval::NotPermitted);
+        assert!(matches!(outcome, Err(PidFileError::NotPermitted { .. })));
         assert_eq!(contents, "12345", "PID file should be left untouched");
     }
 }
