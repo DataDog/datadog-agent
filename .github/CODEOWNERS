@@ -274,6 +274,7 @@
 /cmd/agent/subcommands/processchecks                @DataDog/container-experiences
 /cmd/agent/subcommands/remoteconfig                 @DataDog/remote-config
 /cmd/agent/subcommands/snmp                         @DataDog/network-device-monitoring-core
+/cmd/agent/subcommands/gnmi                         @DataDog/network-device-monitoring-core
 /cmd/agent/subcommands/streamlogs                   @DataDog/agent-log-pipelines
 /cmd/agent/subcommands/analyzelogs                  @DataDog/agent-log-pipelines
 /cmd/agent/subcommands/streamep                     @DataDog/container-integrations
@@ -314,6 +315,7 @@
 /cmd/agent/dist/conf.d/disk.d/                         @DataDog/agent-runtimes
 /cmd/agent/dist/conf.d/docker.d/                       @DataDog/container-integrations
 /cmd/agent/dist/conf.d/file_handle.d/                  @DataDog/agent-runtimes
+/cmd/agent/dist/conf.d/gnmi.d/                         @DataDog/network-device-monitoring-core
 /cmd/agent/dist/conf.d/go_expvar.d/                    @DataDog/fleet-automation
 /cmd/agent/dist/conf.d/gpu.d/                          @DataDog/accelerator-telemetry
 /cmd/agent/dist/conf.d/io.d/                           @DataDog/agent-runtimes
@@ -772,6 +774,7 @@
 /pkg/collector/corechecks/gpu/                                        @DataDog/accelerator-telemetry
 /pkg/collector/corechecks/networkconfigmanagement/                    @DataDog/network-device-monitoring-integrations
 /pkg/collector/corechecks/network-devices/                            @DataDog/network-device-monitoring-integrations
+/pkg/collector/corechecks/network-devices/gnmi/                       @DataDog/network-device-monitoring-core
 /pkg/collector/corechecks/orchestrator/                               @DataDog/kubernetes-experiences
 /pkg/collector/corechecks/orchestrator/ecs/                           @DataDog/ecs-experiences
 /pkg/collector/corechecks/net/                                        @DataDog/agent-runtimes
