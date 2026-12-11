@@ -34,7 +34,6 @@ filegroup(
         "conntrack/*.h",
         "protocols/*.h",
         "protocols/*/*.h",
-        "protocols/tls/tls-certs-tests/*.c",
         "shared-libraries/*.h",
         "tracer/*.h",
     ]) + glob(
@@ -42,7 +41,6 @@ filegroup(
             "conntrack/*.c",
             "protocols/*.c",
             "protocols/*/*.c",
-            "protocols/tls/tls-certs-tests/*.h",
             "shared-libraries/*.c",
             "tracer/*.c",
         ],
