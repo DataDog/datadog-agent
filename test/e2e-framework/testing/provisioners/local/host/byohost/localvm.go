@@ -248,38 +248,6 @@ func bridgeListener(t testing.TB, listener net.Listener, port uint32, bridges *s
 	}
 }
 
-// buildFakeintake builds the fakeintake server binary from the repository's copy.
-func buildFakeintake(t *testing.T) string {
-	t.Helper()
-
-	repoRoot, err := findRepoRoot()
-	require.NoError(t, err)
-	bin := filepath.Join(t.TempDir(), "fakeintake-server")
-	build := exec.Command("go", "build", "-o", bin, "./cmd/server")
-	build.Dir = filepath.Join(repoRoot, "test", "fakeintake")
-	out, err := build.CombinedOutput()
-	require.NoError(t, err, "building fakeintake: %s", out)
-	return bin
-}
-
-// findRepoRoot walks up from the working directory to the repository root.
-func findRepoRoot() (string, error) {
-	dir, err := os.Getwd()
-	if err != nil {
-		return "", err
-	}
-	for {
-		if _, err := os.Stat(filepath.Join(dir, "test", "fakeintake", "cmd", "server")); err == nil {
-			return dir, nil
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return "", fmt.Errorf("could not find the repository root from %s", dir)
-		}
-		dir = parent
-	}
-}
-
 // localVMSSHArgs returns the ssh flags that reach a LOCAL_VM host non-interactively. The identity
 // file is the one the framework's own SSH client reads for a local host (local_private_key_path,
 // from the config file), else E2E_LOCAL_PRIVATE_KEY_PATH or E2E_AWS_PRIVATE_KEY_PATH. The
