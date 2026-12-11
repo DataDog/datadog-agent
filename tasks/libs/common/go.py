@@ -77,6 +77,24 @@ def download_go_dependencies(
                 future.result()  # Raises if module failed
 
 
+# FIPS flavors disable X25519 and X25519MLKEM768 (Microsoft Go's ms_tlsx25519 setting): Go computes the X25519 half of
+# X25519MLKEM768 outside the OpenSSL FIPS provider, which only allows X25519 inside its own hybrid. They offer the
+# NIST-curve hybrids (SecP384r1MLKEM1024, SecP256r1MLKEM768) and P-curves instead, which the FIPS provider computes.
+# Keep in sync with _FIPS_X_DEFS in bazel/rules/go/go_binary.bzl.
+FIPS_GODEBUG_DEFAULT = "ms_tlsx25519=0"
+
+
+def _with_fips_godebug_default(ldflags: str) -> str:
+    """
+    Set the default GODEBUG of a FIPS binary.
+
+    The last ``-X`` for a symbol wins, and `go build` puts the user's ``-ldflags`` after the ``-X`` it adds itself for
+    go.work's ``godebug`` directives.
+    """
+    flag = f"-X runtime.godebugDefault={FIPS_GODEBUG_DEFAULT}"
+    return f"{ldflags} {flag}" if ldflags else flag
+
+
 def _with_msgo_embedded_lib_rpath(ldflags: str, install_dir: str) -> str:
     """
     Add the Agent's embedded lib directories to the ``-r`` of a Linux msgo binary, which dlopens OpenSSL from there.
@@ -185,6 +203,11 @@ def go_build(
         if not install_path:
             raise Exit("Linux msgo builds need an install path, to load OpenSSL from its embedded/lib")
         ldflags = _with_msgo_embedded_lib_rpath(ldflags or "", install_path)
+
+    if fips_backend == FipsBackend.msgo:
+        # ms_tlsx25519 is a Microsoft Go setting. BoringCrypto builds import crypto/tls/fipsonly (pkg/fips), which
+        # already restricts TLS key exchange to P-256, P-384 and P-521.
+        ldflags = _with_fips_godebug_default(ldflags or "")
 
     args = ["build"]
     if coverage:

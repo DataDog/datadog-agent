@@ -6,7 +6,12 @@ from unittest.mock import MagicMock, patch
 from invoke.exceptions import Exit
 
 from tasks.flavor import FipsBackend
-from tasks.libs.common.go import _with_msgo_embedded_lib_rpath, _with_pdb_extldflag, go_build
+from tasks.libs.common.go import (
+    _with_fips_godebug_default,
+    _with_msgo_embedded_lib_rpath,
+    _with_pdb_extldflag,
+    go_build,
+)
 from tasks.libs.common.utils import join_command
 
 
@@ -88,7 +93,7 @@ class TestGoBuild(unittest.TestCase):
             "-C",
             os.getcwd(),
             "build",
-            "-ldflags=-r /opt/datadog-agent/embedded/lib",
+            "-ldflags=-r /opt/datadog-agent/embedded/lib -X runtime.godebugDefault=ms_tlsx25519=0",
             "-trimpath",
             "main.go",
             capture_stderr=False,
@@ -113,6 +118,7 @@ class TestGoBuild(unittest.TestCase):
             "-C",
             os.getcwd(),
             "build",
+            "-ldflags=-X runtime.godebugDefault=ms_tlsx25519=0",
             "-trimpath",
             "main.go",
             capture_stderr=False,
@@ -226,6 +232,17 @@ class TestWithPDBExtldflag(unittest.TestCase):
         # depend on the linker's CWD.
         out = _with_pdb_extldflag("", "bin/agent/agent.exe")
         self.assertIn(os.path.abspath("bin/agent/agent.exe.pdb"), out)
+
+
+class TestWithFipsGodebugDefault(unittest.TestCase):
+    def test_no_existing_ldflags(self):
+        self.assertEqual(_with_fips_godebug_default(""), "-X runtime.godebugDefault=ms_tlsx25519=0")
+
+    def test_appended_last(self):
+        self.assertEqual(
+            _with_fips_godebug_default("-X main.foo=bar -r /lib"),
+            "-X main.foo=bar -r /lib -X runtime.godebugDefault=ms_tlsx25519=0",
+        )
 
 
 class TestWithMsgoEmbeddedLibRpath(unittest.TestCase):
