@@ -759,6 +759,9 @@ include("//deps/sqlite3:sqlite3.MODULE.bazel")
 include("//deps/unixodbc:unixodbc.MODULE.bazel")
 
 # buildifier: leave-alone
+include("//deps/util-linux:util-linux.MODULE.bazel")
+
+# buildifier: leave-alone
 include("//deps/systemd:systemd.MODULE.bazel")
 
 # buildifier: leave-alone
