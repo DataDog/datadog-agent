@@ -190,6 +190,17 @@ func GetNetworkSelectors(hasFentry, hasCgroupSocket, haveIOURing bool) []manager
 // SBOM usage enrichment). Consumers that only use process lifecycle events (CNM, USM, GPU) don't need
 // them. It isn't an event type: use TakePathResolutionSelectors to remove it from the map before
 // treating the remaining keys as event types.
+//
+// Without path resolution:
+//   - The open, rename, unlink, link, rmdir, mount, umount, selinux, setuid, setgid and capset event
+//     types get no hooks, because their hooks live only under this key. chmod, chown and utimes
+//     lose the security_inode_setattr hook they share. A consumer that requests one of them gets
+//     no events (or incomplete ones), and no error is reported.
+//   - The userspace process cache keeps the credentials (uid, gid, capabilities, session) a process
+//     had at exec time, because the set*uid/setgid/capset/setsid hooks are what report changes.
+//     The kernel still tracks credential changes through commit_creds.
+//
+// Non-CWS consumers subscribe only to process lifecycle events and don't read those credentials.
 const PathResolutionSelectorsKey = "path_resolution"
 
 // TakePathResolutionSelectors removes the PathResolutionSelectorsKey entry from selectorsPerEventType, so
