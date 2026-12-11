@@ -1,0 +1,16 @@
+# Each section from every release note are combined when the
+# CHANGELOG-DCA.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+enhancements:
+  - |
+    ``external_metrics_provider.split_batches_with_backoff`` is now enabled by default.
+    When a batch of external metric queries fails, the Cluster Agent now retries the
+    failing queries individually with an exponential backoff, so that a single invalid
+    query no longer causes the other queries of its batch to fail. Rate-limit errors (HTTP 429) are still
+    retried as a batch. Set ``external_metrics_provider.split_batches_with_backoff`` to
+    ``false`` to restore the previous behavior.
