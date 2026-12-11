@@ -61,15 +61,18 @@ func TestLogHandoffRejectsSourceOnlyAndMinSeverityBeforeSnapshot(t *testing.T) {
 
 	ch := make(chan observation, 1)
 	h := &handle{logsCh: ch, source: "logs", telemetry: tel, logFilter: filter}
+	h.initTelemetryHandles()
 
 	// Conclusive source-only exclusion rejects before reading status, tags, or content.
 	h.ObserveLog(&sourceOnlyPrecheckLogView{source: "containerd"})
 	assert.Empty(t, ch)
+	tel.flush()
 	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryFilteredLogs, nil).GetCounter().GetValue())
 
 	// Below min_severity rejects before reading tags or content.
 	h.ObserveLog(&precheckOnlyLogView{source: "docker", status: "info"})
 	assert.Empty(t, ch)
+	tel.flush()
 	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryFilteredLogs, nil).GetCounter().GetValue())
 }
 
@@ -254,6 +257,7 @@ func TestLogHandoffBackpressureDropsWithoutRecordingOrRateCharge(t *testing.T) {
 	ch := make(chan observation, 1)
 	ch <- observation{} // Fill channel
 	h := &handle{logsCh: ch, source: "logs", telemetry: tel, logFilter: filter}
+	h.initTelemetryHandles()
 
 	h.ObserveLog(&logObs{
 		source:      "containerd",
@@ -264,6 +268,7 @@ func TestLogHandoffBackpressureDropsWithoutRecordingOrRateCharge(t *testing.T) {
 	})
 
 	assert.Equal(t, int64(1), h.dropCount.Load())
+	tel.flush()
 	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryObservationsDropped, map[string]string{"kind": "logs", "source": "containers"}).GetCounter().GetValue())
 	assert.Equal(t, 0.0, observerMetric(t, telComp, telemetryLogsInFlightCount, map[string]string{"log_source": "containers"}).GetGauge().GetValue())
 
@@ -449,6 +454,7 @@ func TestLogHandoffServiceFilter(t *testing.T) {
 	// Disallowed non-empty GetService rejects before reading any other LogView fields.
 	h.ObserveLog(&servicePrecheckLogView{service: "billing", tags: []string{"service:api"}})
 	assert.Empty(t, ch)
+	tel.flush()
 	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryFilteredLogs, nil).GetCounter().GetValue())
 
 	// Empty GetService falls back to Tags; disallowed or missing service tag rejects lazily.
@@ -456,12 +462,14 @@ func TestLogHandoffServiceFilter(t *testing.T) {
 	h.ObserveLog(disallowedTagsView)
 	assert.Empty(t, ch)
 	assert.Equal(t, 1, disallowedTagsView.tagsCalls)
+	tel.flush()
 	assert.Equal(t, 2.0, observerMetric(t, telComp, telemetryFilteredLogs, nil).GetCounter().GetValue())
 
 	missingTagsView := &servicePrecheckLogView{tags: []string{"env:prod"}}
 	h.ObserveLog(missingTagsView)
 	assert.Empty(t, ch)
 	assert.Equal(t, 1, missingTagsView.tagsCalls)
+	tel.flush()
 	assert.Equal(t, 3.0, observerMetric(t, telComp, telemetryFilteredLogs, nil).GetCounter().GetValue())
 
 	// Empty GetService with allowed service tag enqueues and reads Tags only once even when logSource == "".
@@ -511,18 +519,21 @@ func TestLogHandoffServiceBlockAllAndBlocklist(t *testing.T) {
 	filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, nil))
 	h.ObserveLog(&sourceOnlyPrecheckLogView{source: "docker"})
 	assert.Empty(t, ch)
+	tel.flush()
 	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryFilteredLogs, nil).GetCounter().GetValue())
 
 	// PolicyAllow blocklist rejects listed service and tag, allows others and untagged logs.
 	filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyAllow, servicefilter.UntaggedInherit, []string{"load-gen"}))
 	h.ObserveLog(&servicePrecheckLogView{service: "load-gen", tags: []string{"service:other"}})
 	assert.Empty(t, ch)
+	tel.flush()
 	assert.Equal(t, 2.0, observerMetric(t, telComp, telemetryFilteredLogs, nil).GetCounter().GetValue())
 
 	blockedByTag := &servicePrecheckLogView{tags: []string{"service:load-gen"}}
 	h.ObserveLog(blockedByTag)
 	assert.Empty(t, ch)
 	assert.Equal(t, 1, blockedByTag.tagsCalls)
+	tel.flush()
 	assert.Equal(t, 3.0, observerMetric(t, telComp, telemetryFilteredLogs, nil).GetCounter().GetValue())
 
 	h.ObserveLog(&countingTagsLogView{source: "docker", service: "checkout", status: "info", content: "ok"})
@@ -538,6 +549,7 @@ func TestLogHandoffServiceBlockAllAndBlocklist(t *testing.T) {
 	<-ch
 	h.ObserveLog(&servicePrecheckLogView{service: "other"})
 	assert.Empty(t, ch)
+	tel.flush()
 	assert.Equal(t, 4.0, observerMetric(t, telComp, telemetryFilteredLogs, nil).GetCounter().GetValue())
 }
 

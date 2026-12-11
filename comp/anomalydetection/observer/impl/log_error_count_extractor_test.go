@@ -130,6 +130,7 @@ func TestLogErrorCountPendingBoundsAndReset(t *testing.T) {
 		e.IngestLog("logs", &logObs{source: "datadog-agent", status: "error", timestampMs: 100_000, tags: []string{fmt.Sprintf("service:s%d", i)}})
 	}
 	require.Len(t, e.errorCounts.series, 256)
+	tel.flushEngine()
 	require.Equal(t, 44.0, observerMetric(t, telComp, telemetryErrorCountCapacityDropped, nil).GetCounter().GetValue())
 	for sec := int64(105); sec < 200; sec += 5 {
 		e.IngestLog("logs", &logObs{source: "datadog-agent", status: "error", timestampMs: sec * 1000, tags: []string{"service:s0"}})

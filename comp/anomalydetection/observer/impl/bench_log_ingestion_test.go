@@ -259,6 +259,7 @@ func BenchmarkLogProducer_Handoff(b *testing.B) {
 				telemetry: newObserverTelemetry(telemetryComp),
 				logFilter: logFilter,
 			}
+			h.initTelemetryHandles()
 			sample := &logObs{
 				source:      tc.source,
 				content:     `{"msg":"request completed","status":200}`,

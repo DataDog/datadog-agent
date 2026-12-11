@@ -325,6 +325,13 @@ When `anomaly_detection.metrics.enabled=false`, handles wrap with
 still passes through; log-derived virtual metrics produced inside the engine
 are unaffected.
 
+### Hot-path telemetry
+
+Never call Prometheus `CounterVec`/`GaugeVec` methods (`Add`, `Inc`, `Set`) on
+per-observation hot paths. Batch through `telemetryBatcher` in `impl/telemetry.go`
+with lazy `WithValues(...)` resolution, keep `engineBatch` (under `replayMu`)
+separate from `run()`'s `batch`, and use `*Direct` helpers in sync replay methods.
+
 ### Tag ownership and host identity
 
 Metrics-pipeline tags enter the observer as immutable `tagset.CompositeTags`.

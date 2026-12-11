@@ -989,7 +989,7 @@ func (o *observerImpl) run() {
 	// Keep one engine writer while independently buffering each telemetry kind.
 	// Nil out closed queues so the other queue can finish draining.
 	metricsCh, logsCh := o.metricsCh, o.logsCh
-	ticker := time.NewTicker(filteredMetricPublishInterval)
+	ticker := time.NewTicker(telemetryFlushInterval)
 	defer ticker.Stop()
 	o.engine.publishMetricKindTelemetry(o.telemetry)
 	defer o.engine.publishMetricKindTelemetry(o.telemetry)
@@ -1010,7 +1010,10 @@ func (o *observerImpl) run() {
 				continue
 			}
 		case <-ticker.C:
-			o.engine.flushFilteredMetrics()
+			o.telemetry.flush()
+			o.replayMu.Lock()
+			o.telemetry.flushEngine()
+			o.replayMu.Unlock()
 			o.metricFilter.maybeShrinkServiceCache()
 			o.publishSeriesFreshness()
 			o.engine.publishMetricKindTelemetry(o.telemetry)
@@ -1018,6 +1021,10 @@ func (o *observerImpl) run() {
 			continue
 		}
 		if obs.flush != nil {
+			o.telemetry.flush()
+			o.replayMu.Lock()
+			o.telemetry.flushEngine()
+			o.replayMu.Unlock()
 			close(obs.flush)
 			continue
 		}
@@ -1092,6 +1099,10 @@ func (o *observerImpl) run() {
 		}
 		o.replayMu.Unlock()
 	}
+	o.telemetry.flush()
+	o.replayMu.Lock()
+	o.telemetry.flushEngine()
+	o.replayMu.Unlock()
 	o.publishSeriesFreshness()
 }
 
@@ -1286,6 +1297,7 @@ func (o *observerImpl) setServiceFilter(filter *servicefilter.Filter) {
 // ObserveLog calls still pass through.
 func (o *observerImpl) innerHandle(name string) observerdef.Handle {
 	h := &handle{metricsCh: o.metricsCh, logsCh: o.logsCh, source: name, telemetry: o.telemetry, filter: o.metricFilter, logFilter: o.logFilter}
+	h.initTelemetryHandles()
 	o.engine.registerHandle(h)
 	var out observerdef.Handle = h
 	if !o.ingestMetricsEnabled {
@@ -1428,7 +1440,6 @@ func (o *observerImpl) flushCtx(ctx context.Context) error {
 			return ctx.Err()
 		}
 	}
-	o.engine.flushFilteredMetrics()
 	return nil
 }
 
@@ -1591,6 +1602,7 @@ func (o *observerImpl) ReplayStoredData() error {
 		return err
 	}
 	o.engine.ReplayStoredData()
+	o.telemetry.flushEngine()
 	o.publishSeriesCount()
 	return nil
 }
@@ -1610,7 +1622,7 @@ func (o *observerImpl) StorageReader() observerdef.StorageReader {
 func (o *observerImpl) IngestLogForReplay(source string, msg observerdef.LogView) {
 	if !o.logFilter.allowsLogView(msg) {
 		if o.telemetry != nil {
-			o.telemetry.recordFilteredLog()
+			o.telemetry.recordFilteredLogDirect()
 		}
 		return
 	}
@@ -1620,7 +1632,7 @@ func (o *observerImpl) IngestLogForReplay(source string, msg observerdef.LogView
 	_ = o.engine.IngestLog(source, lo)
 	o.engine.storage.RecordObservationTime(lo.timestampMs / 1000)
 	if o.telemetry != nil {
-		o.telemetry.recordLogAccepted(classifyLogSource(source, lo.tags), len(lo.content))
+		o.telemetry.recordLogAcceptedDirect(classifyLogSource(source, lo.tags), len(lo.content))
 	}
 	o.replayMu.Unlock()
 }
@@ -1630,7 +1642,7 @@ func (o *observerImpl) IngestLogForReplay(source string, msg observerdef.LogView
 func (o *observerImpl) IngestLogAndAdvance(source string, msg observerdef.LogView) {
 	if !o.logFilter.allowsLogView(msg) {
 		if o.telemetry != nil {
-			o.telemetry.recordFilteredLog()
+			o.telemetry.recordFilteredLogDirect()
 		}
 		return
 	}
@@ -1643,7 +1655,7 @@ func (o *observerImpl) IngestLogAndAdvance(source string, msg observerdef.LogVie
 	}
 	o.engine.replayAnomalies.Store(int64(o.engine.TotalAnomalyCount()))
 	if o.telemetry != nil {
-		o.telemetry.recordLogAccepted(classifyLogSource(source, lo.tags), len(lo.content))
+		o.telemetry.recordLogAcceptedDirect(classifyLogSource(source, lo.tags), len(lo.content))
 	}
 	if len(requests) > 0 {
 		o.publishSeriesCount()
@@ -1656,6 +1668,7 @@ func (o *observerImpl) IngestLogAndAdvance(source string, msg observerdef.LogVie
 func (o *observerImpl) FinishReplayStream() {
 	o.replayMu.Lock()
 	o.engine.FinishReplayStream()
+	o.telemetry.flushEngine()
 	o.publishSeriesCount()
 	o.replayMu.Unlock()
 }
@@ -1784,7 +1797,7 @@ func (o *observerImpl) IngestMetricSync(source string, sample observerdef.Metric
 	decision := prepareMetricIngest(source, contextKey, sample, o.metricFilter)
 	if decision.metric == nil {
 		if o.telemetry != nil && decision.source != "" {
-			o.telemetry.recordFilteredMetric(decision.source)
+			o.telemetry.recordFilteredMetricDirect(decision.source)
 		}
 		return
 	}
@@ -1801,21 +1814,12 @@ func (o *observerImpl) IngestMetricSync(source string, sample observerdef.Metric
 	}
 	o.engine.replayAnomalies.Store(int64(o.engine.TotalAnomalyCount()))
 	if o.telemetry != nil {
-		o.telemetry.recordMetricAccepted(decision.source)
+		o.telemetry.recordMetricAcceptedDirect(decision.source)
 	}
 	if len(requests) > 0 {
 		o.publishSeriesCount()
 	}
 	o.replayMu.Unlock()
-}
-
-const filteredMetricShards = 16
-
-type filteredMetricShard struct {
-	source atomic.Uint64
-	agent  atomic.Uint64
-	// Pad to 64 bytes so concurrent workers do not share a cache line.
-	_ [48]byte
 }
 
 // handle is the lightweight observation interface passed to other components.
@@ -1830,15 +1834,25 @@ type handle struct {
 	filter    *metricsFilterRules
 	logFilter *logAdmissionFilter
 
-	// Pending filtered counts publish at most once per second; idle/shutdown tails may remain.
-	pendingFilteredShards [filteredMetricShards]filteredMetricShard
-	lastFilteredPublish   atomic.Int64
+	filteredSource       *shardedAtomicCounter
+	droppedMetricsSource *shardedAtomicCounter
 }
 
-// filteredMetricEpoch is monotonic; callers add 1ns so zero means never published.
-var filteredMetricEpoch = time.Now()
+const telemetryFlushInterval = time.Second
 
-const filteredMetricPublishInterval = time.Second
+func (h *handle) initTelemetryHandles() {
+	if h.telemetry == nil || h.telemetry.batch == nil {
+		return
+	}
+	tel := h.telemetry
+	source := h.source
+	h.filteredSource = newShardedAtomicCounter(tel.batch, func() telemetry.SimpleCounter {
+		return tel.filteredMetrics.WithValues(source)
+	})
+	h.droppedMetricsSource = newShardedAtomicCounter(tel.batch, func() telemetry.SimpleCounter {
+		return tel.observationsDropped.WithValues("metrics", source)
+	})
+}
 
 // ObserveMetric observes a metric with its metrics-pipeline context key, or
 // requests key derivation on the preprocessing goroutine when contextKey is zero.
@@ -1892,62 +1906,52 @@ func (h *handle) observeMetricAndReportDrop(sample observerdef.MetricView, conte
 		return false
 	default:
 		h.dropCount.Add(1)
-		if h.telemetry != nil {
-			h.telemetry.recordObservationDropped("metrics", source)
-		}
+		h.recordDroppedMetric(source, contextKey)
 		return true
 	}
 }
 
 func (h *handle) recordFilteredMetric(source string, contextKey uint64) {
-	shard := &h.pendingFilteredShards[contextKey&(filteredMetricShards-1)]
 	if source == observerdef.AgentNamespace {
-		shard.agent.Add(1)
-	} else {
-		shard.source.Add(1)
-	}
-
-	h.publishFilteredMetricsIfDue(
-		time.Since(filteredMetricEpoch).Nanoseconds() + 1,
-	)
-}
-
-// publishFilteredMetricsIfDue claims publication by timestamp CAS and swaps each pending count exactly once.
-func (h *handle) publishFilteredMetricsIfDue(now int64) {
-	last := h.lastFilteredPublish.Load()
-	if last != 0 && now-last < int64(filteredMetricPublishInterval) {
+		if h.telemetry != nil && h.telemetry.filteredAgentSharded != nil {
+			h.telemetry.filteredAgentSharded.Add(contextKey, 1)
+		}
 		return
 	}
-	if !h.lastFilteredPublish.CompareAndSwap(last, now) {
+	if h.filteredSource != nil {
+		h.filteredSource.Add(contextKey, 1)
+	}
+}
+
+func (h *handle) recordDroppedMetric(source string, contextKey uint64) {
+	if source == observerdef.AgentNamespace {
+		if h.telemetry != nil && h.telemetry.droppedMetricsAgentSharded != nil {
+			h.telemetry.droppedMetricsAgentSharded.Add(contextKey, 1)
+		}
 		return
 	}
-
-	h.publishFilteredMetricShards()
+	if h.droppedMetricsSource != nil {
+		h.droppedMetricsSource.Add(contextKey, 1)
+	}
 }
 
-func (h *handle) flushFilteredMetrics() {
-	h.forcePublishFilteredMetrics()
-}
-
-func (h *handle) forcePublishFilteredMetrics() {
-	h.publishFilteredMetricShards()
-}
-
-func (h *handle) publishFilteredMetricShards() {
+func (h *handle) recordDroppedLog(logSource string, shardKey uint64) {
 	if h.telemetry == nil {
 		return
 	}
-	var sourceTotal uint64
-	var agentTotal uint64
-	for idx := range h.pendingFilteredShards {
-		sourceTotal += h.pendingFilteredShards[idx].source.Swap(0)
-		agentTotal += h.pendingFilteredShards[idx].agent.Swap(0)
-	}
-	if sourceTotal != 0 {
-		h.telemetry.filteredMetrics.Add(float64(sourceTotal), h.source)
-	}
-	if agentTotal != 0 {
-		h.telemetry.filteredMetrics.Add(float64(agentTotal), observerdef.AgentNamespace)
+	switch logSource {
+	case "internal":
+		if h.telemetry.droppedLogsInternal != nil {
+			h.telemetry.droppedLogsInternal.Add(shardKey, 1)
+		}
+	case "kubelet":
+		if h.telemetry.droppedLogsKubelet != nil {
+			h.telemetry.droppedLogsKubelet.Add(shardKey, 1)
+		}
+	default:
+		if h.telemetry.droppedLogsContainers != nil {
+			h.telemetry.droppedLogsContainers.Add(shardKey, 1)
+		}
 	}
 }
 
@@ -1960,8 +1964,8 @@ func (h *handle) ObserveLog(msg observerdef.LogView) {
 
 	if filter := h.logFilter.activeServiceFilter(); filter != nil {
 		if filter.BlocksAll() {
-			if h.telemetry != nil {
-				h.telemetry.recordFilteredLog()
+			if h.telemetry != nil && h.telemetry.filteredLogsSharded != nil {
+				h.telemetry.filteredLogsSharded.Add(0, 1)
 			}
 			return
 		}
@@ -1969,8 +1973,8 @@ func (h *handle) ObserveLog(msg observerdef.LogView) {
 		hasService = true
 		if service != "" {
 			if !filter.AllowsService(service) {
-				if h.telemetry != nil {
-					h.telemetry.recordFilteredLog()
+				if h.telemetry != nil && h.telemetry.filteredLogsSharded != nil {
+					h.telemetry.filteredLogsSharded.Add(fnv64aString(service), 1)
 				}
 				return
 			}
@@ -1978,8 +1982,8 @@ func (h *handle) ObserveLog(msg observerdef.LogView) {
 			rawTags = msg.Tags()
 			hasRawTags = true
 			if !filter.AllowsTags(rawTags) {
-				if h.telemetry != nil {
-					h.telemetry.recordFilteredLog()
+				if h.telemetry != nil && h.telemetry.filteredLogsSharded != nil {
+					h.telemetry.filteredLogsSharded.Add(0, 1)
 				}
 				return
 			}
@@ -1988,8 +1992,8 @@ func (h *handle) ObserveLog(msg observerdef.LogView) {
 
 	rawSource := msg.GetSource()
 	if h.logFilter != nil && !h.logFilter.mayAllowSource(rawSource) {
-		if h.telemetry != nil {
-			h.telemetry.recordFilteredLog()
+		if h.telemetry != nil && h.telemetry.filteredLogsSharded != nil {
+			h.telemetry.filteredLogsSharded.Add(fnv64aString(rawSource), 1)
 		}
 		return
 	}
@@ -2058,7 +2062,7 @@ func (h *handle) ObserveLog(msg observerdef.LogView) {
 		if h.telemetry != nil {
 			// Roll back pre-enqueue in-flight increment for dropped logs.
 			h.telemetry.decrementLogsInFlight(logSource)
-			h.telemetry.recordObservationDropped("logs", logSource)
+			h.recordDroppedLog(logSource, uint64(timestampMs))
 		}
 	}
 }
