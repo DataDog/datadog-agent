@@ -104,6 +104,37 @@ new-e2e-adp-preflight-mode:
     TARGETS: ./tests/agent-data-plane/preflight-mode
     TEAM: agent-data-plane
     EXTRA_PARAMS: --run "TestPreflightModeLinuxSuite"
+# Agent Data Plane startup on macOS. The host comes from the shared macOS pool, which decides the
+# macOS version and architecture (Sonoma on Intel today), like the other macOS e2e jobs. Without the
+# pool, every run would get its own Dedicated Host, which bills at least 24 hours, so the job skips
+# itself unless the pool feature flag is on. It runs only on deploy pipelines or by hand, to limit
+# load on the shared pool.
+new-e2e-adp-macos-startup:
+  extends: .new_e2e_template
+  before_script:
+    - !reference [.new_e2e_template, before_script]
+    # dda self feature prints the flag value as a capitalized Python bool ("True"/"False").
+    - export E2E_MACOS_POOL_ENABLED=$(dda self feature ci-datadog-agent-e2e-macos-pools --default true)
+  script:
+    - |
+      if [ "$E2E_MACOS_POOL_ENABLED" != "True" ]; then
+        echo "⚠️  Skipping macOS ADP startup job: E2E_MACOS_POOL_ENABLED is not True (value: '$E2E_MACOS_POOL_ENABLED')"
+        exit 0
+      fi
+    - !reference [.new_e2e_template, script]
+  needs:
+    - !reference [.needs_new_e2e_template]
+    - deploy_dmg_testing-a7_x64
+  rules:
+    - !reference [.except_disable_e2e_tests]
+    - !reference [.on_deploy]
+    - !reference [.manual]
+  retry: !reference [.retry_only_infra_failure, retry]
+  variables:
+    TARGETS: ./tests/agent-data-plane/macos-startup
+    TEAM: agent-data-plane
+    EXTRA_PARAMS: --run "TestADPStartupMacOSSuite"
+    SHOULD_RUN_IN_FLAKES_FINDER: "false"
 new-e2e-alp:
   extends: .new_e2e_template
   needs:
