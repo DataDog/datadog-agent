@@ -275,7 +275,14 @@ func TestNormalizeDataObservabilityValues(t *testing.T) {
 		{"integer", "NUMBER", int64(42), int64(42)},
 		{"large integer godror", "NUMBER", godror.Number("9007199254740993"), json.RawMessage("9007199254740993")},
 		{"precise decimal go-ora", "NUMBER", "0.12345678901234567890123456789", json.RawMessage("0.12345678901234567890123456789")},
-		{"fraction without leading zero", "NUMBER", ".25", 0.25},
+		{"fraction without leading zero", "NUMBER", ".12345678901234567890123456789", json.RawMessage("0.12345678901234567890123456789")},
+		{"negative fraction without leading zero", "NUMBER", godror.Number("-.12345678901234567890123456789"), json.RawMessage("-0.12345678901234567890123456789")},
+		{"positive fraction without leading zero", "NUMBER", "+.12345678901234567890123456789", json.RawMessage("0.12345678901234567890123456789")},
+		{"empty number text", "NUMBER", "", nil},
+		{"empty number godror", "NUMBER", godror.Number(""), nil},
+		{"nan number text", "NUMBER", "NaN", nil},
+		{"infinity number text", "NUMBER", "+Inf", nil},
+		{"negative infinity number text", "NUMBER", godror.Number("-Inf"), nil},
 		{"numeric text", "VARCHAR2", "42.25", "42.25"},
 		{"null varchar godror", "VARCHAR2", "", nil},
 		{"null nvarchar godror", "NVARCHAR2", "", nil},
@@ -306,16 +313,22 @@ func TestNormalizeDataObservabilityValues(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := normalizeDataObservabilityValue(tt.value, tt.databaseType)
 			require.NoError(t, err)
+			encoded, err := json.Marshal(got)
+			require.NoError(t, err)
 			if wantJSON, ok := tt.want.(json.RawMessage); ok {
-				encoded, err := json.Marshal(got)
-				require.NoError(t, err)
 				assert.Equal(t, string(wantJSON), string(encoded))
 			} else {
 				assert.Equal(t, tt.want, got)
 			}
+			size, err := dataObservabilityJSONValueSize(tt.value, tt.databaseType)
+			require.NoError(t, err)
+			assert.Len(t, encoded, size)
 		})
 	}
-	for _, value := range []any{[]byte{0xff}, godror.Number("invalid"), time.Second, struct{ Value string }{"object"}} {
+	for _, value := range []any{
+		[]byte{0xff}, godror.Number("invalid"), godror.Number("."), godror.Number("-.e1"), godror.Number("+."),
+		time.Second, struct{ Value string }{"object"},
+	} {
 		_, err := normalizeDataObservabilityValue(value, "")
 		require.Error(t, err)
 	}
@@ -1011,6 +1024,11 @@ func TestDataObservabilityIntervalSchedules(t *testing.T) {
 	require.Len(t, due, 1)
 	assert.Same(t, queries[0], due[0].scheduledQuery)
 	assert.Equal(t, now.Add(35*time.Second), due[0].scheduledTime)
+	due[0].retry()
+	due = getDueDataObservabilityQueries(queries, now.Add(40*time.Second))
+	require.Len(t, due, 1)
+	assert.Same(t, queries[0], due[0].scheduledQuery)
+	assert.Equal(t, now.Add(35*time.Second), due[0].scheduledTime)
 	due[0].complete(now.Add(40 * time.Second))
 
 	due = getDueDataObservabilityQueries(queries, now.Add(70*time.Second))
@@ -1118,7 +1136,7 @@ func TestDataObservabilityRetries(t *testing.T) {
 	require.Len(t, due, 3)
 	assert.Equal(t, now, due[0].scheduledTime)
 	assert.Equal(t, now, due[1].scheduledTime)
-	assert.Equal(t, now.Add(10*time.Second), due[2].scheduledTime)
+	assert.Equal(t, now, due[2].scheduledTime)
 	for _, query := range due {
 		query.retry()
 	}
@@ -1126,7 +1144,7 @@ func TestDataObservabilityRetries(t *testing.T) {
 	require.Len(t, due, 3)
 	assert.Equal(t, now.Add(time.Minute), due[0].scheduledTime)
 	assert.Equal(t, now, due[1].scheduledTime)
-	assert.Equal(t, now.Add(time.Minute), due[2].scheduledTime)
+	assert.Equal(t, now, due[2].scheduledTime)
 	for _, query := range due {
 		query.complete(now.Add(time.Minute))
 	}

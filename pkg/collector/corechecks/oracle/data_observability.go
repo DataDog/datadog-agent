@@ -147,7 +147,9 @@ func getDueDataObservabilityQueries(queries []*dataObservabilityScheduledQuery, 
 		} else {
 			interval := time.Duration(entry.query.IntervalSeconds) * time.Second
 			if entry.lastExecution.IsZero() {
-				scheduled = now
+				if entry.pendingRetry == nil {
+					scheduled = now
+				}
 			} else if now.Sub(entry.lastExecution) >= interval {
 				scheduled = entry.lastExecution.Add(interval)
 			}
@@ -805,11 +807,25 @@ func normalizeDataObservabilityValue(value any, databaseType string) (any, error
 		return v, nil
 	case string:
 		if databaseType == "NUMBER" {
+			if v == "" {
+				return nil, nil
+			}
 			number, err := strconv.ParseFloat(v, 64)
-			if err == nil && json.Valid([]byte(v)) {
+			if err != nil {
+				return nil, err
+			}
+			switch {
+			case strings.HasPrefix(v, "."):
+				v = "0" + v
+			case strings.HasPrefix(v, "-."):
+				v = "-0" + v[1:]
+			case strings.HasPrefix(v, "+."):
+				v = "0" + v[1:]
+			}
+			if json.Valid([]byte(v)) {
 				return json.Number(v), nil
 			}
-			return number, err
+			return normalizeDataObservabilityValue(number, "")
 		}
 		if v == "" {
 			switch databaseType {

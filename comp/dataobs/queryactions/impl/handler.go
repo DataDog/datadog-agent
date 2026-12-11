@@ -331,7 +331,8 @@ func (o *oracleQueryActions) publish(plans map[oracleInstanceKey][]doqueryaction
 }
 
 func (o *oracleQueryActions) changeConfigs(configs []integration.Config, schedule bool) {
-	if !slices.ContainsFunc(configs, func(cfg integration.Config) bool { return cfg.Name == "oracle" }) {
+	isOracleCheck := func(cfg integration.Config) bool { return cfg.Name == "oracle" && cfg.IsCheckConfig() }
+	if !slices.ContainsFunc(configs, isOracleCheck) {
 		return
 	}
 	o.mu.Lock()
@@ -340,7 +341,7 @@ func (o *oracleQueryActions) changeConfigs(configs []integration.Config, schedul
 		return
 	}
 	for _, cfg := range configs {
-		if cfg.Name != "oracle" {
+		if !isOracleCheck(cfg) {
 			continue
 		}
 		if schedule && !cfg.MetricsExcluded {

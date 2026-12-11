@@ -417,6 +417,18 @@ func TestOracleStreamFollowsScheduledConfig(t *testing.T) {
 	apply(buildPayloadJSON(t, configID, target, []QuerySpec{valid}), state.ApplyStateAcknowledged)
 	require.Equal(t, []string{"remote-id"}, lookup(base, 0))
 
+	clusterOnly := reloaded
+	clusterOnly.ClusterCheck = true
+	clusterBase := base
+	clusterBase.ClusterCheck = true
+	require.Equal(t, base.FastDigest(), clusterBase.FastDigest())
+	c.oracle.Schedule([]integration.Config{base, clusterOnly, clusterBase})
+	require.Empty(t, lookup(clusterOnly, 0))
+	require.Equal(t, base, c.oracle.configs[base.FastDigest()])
+	c.oracle.Unschedule([]integration.Config{clusterBase})
+	require.Equal(t, []string{"remote-id"}, lookup(base, 0))
+	require.NoError(t, basePlan.Context.Err())
+
 	excluded := reloaded
 	excluded.MetricsExcluded = true
 	c.oracle.Schedule([]integration.Config{excluded})
