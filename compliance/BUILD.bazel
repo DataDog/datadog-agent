@@ -32,6 +32,14 @@ py_binary(
     visibility = ["//visibility:public"],
 )
 
+py_test(
+    name = "project_license_test",
+    srcs = [
+        "project_license.py",
+        "project_license_test.py",
+    ],
+)
+
 run_binary(
     name = "gen_third_party_license_names",
     srcs = ["//:LICENSE-3rdparty.csv"],
