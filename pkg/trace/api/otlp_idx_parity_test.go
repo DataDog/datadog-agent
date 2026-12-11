@@ -26,7 +26,6 @@ package api
 import (
 	"bytes"
 	"cmp"
-	"context"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
@@ -724,7 +723,7 @@ func requireReceiverIdxParity(t testing.TB, conf *config.AgentConfig, rspans ptr
 	t.Helper()
 	before := resourceSpansJSON(rspans)
 	o := NewOTLPReceiver(nil, conf, &statsd.NoOpClient{}, &timing.NoopReporter{})
-	ctx := context.Background()
+	ctx := t.Context()
 
 	// Each builder gets its own copy of the input, and the input must not be mutated by either.
 	legacyIn := cloneResourceSpans(rspans)
