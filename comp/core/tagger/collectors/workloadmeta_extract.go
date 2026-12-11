@@ -1306,6 +1306,15 @@ func (c *WorkloadMetaCollector) extractTagsFromPodLabels(pod *workloadmeta.Kuber
 			component = pod.Labels[kubernetes.KubeAppComponentLabelKey]
 		}
 	}
+	// Match the backend's KServe InferenceService detection. The label is also
+	// set on predictive models such as sklearn, so the serving image must be an
+	// LLM server.
+	if name := pod.Labels[kubernetes.KServeInferenceServiceLabelKey]; name != "" && pod.Labels[kubernetes.DynamoGraphDeploymentNameLabelKey] == "" && isKServeLLMPod(pod) {
+		tagList.AddLow(tags.InferenceWorkload, name)
+		if component == "" {
+			component = pod.Labels[kubernetes.KServeComponentLabelKey]
+		}
+	}
 	tagList.AddLow(tags.InferenceWorkloadComponent, component)
 	// KubeRay adds the Serve label only to RayService pods. Its value tracks
 	// traffic readiness, so both true and false identify the same workload.
@@ -1370,6 +1379,33 @@ func isRayLLMPod(pod *workloadmeta.KubernetesPod) bool {
 	name := pod.Containers[0].Image.Name
 	name = strings.ToLower(name[strings.LastIndex(name, "/")+1:])
 	return strings.Contains(name, "ray-llm") || strings.Contains(name, "vllm")
+}
+
+// isKServeLLMPod reports whether the KServe serving container runs an LLM
+// server. Pod commands are not available here, so only the image is read.
+// Transformer and explainer pods usually run other images and are not matched.
+func isKServeLLMPod(pod *workloadmeta.KubernetesPod) bool {
+	var image *workloadmeta.ContainerImage
+	for i := range pod.Containers {
+		if image == nil || pod.Containers[i].Name == kubernetes.KServeContainerName {
+			image = &pod.Containers[i].Image
+		}
+	}
+	if image == nil {
+		return false
+	}
+	// Ignore the registry host. It does not identify the server.
+	repository := strings.ToLower(image.Name)
+	if registry, rest, found := strings.Cut(repository, "/"); found && (strings.ContainsAny(registry, ".:") || registry == "localhost") {
+		repository = rest
+	}
+	for _, server := range []string{"vllm", "sglang", "trtllm", "tensorrt-llm", "tensorrt_llm", "text-generation-inference", "llama.cpp", "llama-cpp", "lmdeploy", "huggingfaceserver"} {
+		if strings.Contains(repository, server) {
+			return true
+		}
+	}
+	// NVIDIA publishes the TensorRT-LLM backend as a Triton server tag.
+	return strings.HasSuffix(repository, "tritonserver") && strings.Contains(strings.ToLower(image.Tag), "trtllm")
 }
 
 // addResourceLabelsAndAnnotationsAsTags applies the labels-as-tags and

@@ -38,6 +38,12 @@ const (
 	DynamoComponentTypeLabelKey = "nvidia.com/dynamo-component-type"
 	// DynamoSubComponentTypeLabelKey is the Dynamo operator's label for the specific worker role
 	DynamoSubComponentTypeLabelKey = "nvidia.com/dynamo-sub-component-type"
+	// KServeInferenceServiceLabelKey is the KServe label for the owning InferenceService.
+	KServeInferenceServiceLabelKey = "serving.kserve.io/inferenceservice"
+	// KServeComponentLabelKey is the KServe label for the predictor, transformer or explainer role.
+	KServeComponentLabelKey = "component"
+	// KServeContainerName is the name KServe gives the serving container of an InferenceService.
+	KServeContainerName = "kserve-container"
 	// KubeAIGroupName is the API group used by KubeAI resources.
 	KubeAIGroupName = "kubeai.org"
 	// KubeAIModelKind is the kind of the KubeAI resource that owns model pods.
