@@ -88,6 +88,8 @@ func (h *countingHandle) ObserveLog(_ observerdef.LogView)                 { h.l
 
 // mockLogView implements observer.LogView for testing.
 type mockLogView struct {
+	source      string
+	service     string
 	content     string
 	status      string
 	tags        []string
@@ -95,6 +97,8 @@ type mockLogView struct {
 	timestampMs int64
 }
 
+func (m *mockLogView) GetSource() string            { return m.source }
+func (m *mockLogView) GetService() string           { return m.service }
 func (m *mockLogView) GetContent() string           { return m.content }
 func (m *mockLogView) GetStatus() string            { return m.status }
 func (m *mockLogView) Tags() []string               { return m.tags }
@@ -110,7 +114,7 @@ type dynamicAnomalyDetector struct {
 
 func (d *dynamicAnomalyDetector) Name() string { return "dynamic_anomaly_detector" }
 func (*dynamicAnomalyDetector) Ready() bool    { return true }
-func (d *dynamicAnomalyDetector) Detect(_ observerdef.StorageReader, dataTime int64) observerdef.DetectionResult {
+func (d *dynamicAnomalyDetector) Detect(_ observerdef.StorageReader, dataTime int64, _ observerdef.DetectionFilter) observerdef.DetectionResult {
 	return observerdef.DetectionResult{
 		Anomalies: []observerdef.Anomaly{
 			{
@@ -155,4 +159,15 @@ func (e *sharedTagsExtractor) ProcessLog(log observerdef.LogView) observerdef.Lo
 			{Name: "metric.b", Value: 1, Tags: tagset.CompositeTagsFromSlice(tags)},
 		},
 	}
+}
+
+// mustNewEngine builds an engine for tests, panicking if construction fails.
+// Production code returns errors from newEngine instead of panicking; tests may
+// not, which keeps call sites free of repeated error checks.
+func mustNewEngine(cfg engineConfig) *engine {
+	e, err := newEngine(cfg)
+	if err != nil {
+		panic(fmt.Sprintf("newEngine: %v", err))
+	}
+	return e
 }

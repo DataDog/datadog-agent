@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import sys
 from collections import defaultdict
 from fnmatch import fnmatch
@@ -18,7 +19,7 @@ from tasks.build_tags import UNIT_TEST_TAGS, compute_build_tags_for_flavor
 from tasks.devcontainer import run_on_devcontainer
 from tasks.flavor import AgentFlavor
 from tasks.libs.ciproviders.ci_config import CILintersConfig
-from tasks.libs.ciproviders.github_api import GithubAPI
+from tasks.libs.ciproviders.github_api import GithubAPI, get_ci_repository
 from tasks.libs.ciproviders.gitlab_api import (
     full_config_get_all_leaf_jobs,
     full_config_get_all_stages,
@@ -29,6 +30,7 @@ from tasks.libs.common.constants import GITHUB_REPO_NAME
 from tasks.libs.common.git import (
     get_ancestor_base_branch,
     get_common_ancestor,
+    get_default_branch,
     get_file_modifications,
     get_staged_files,
 )
@@ -227,7 +229,7 @@ def releasenote(ctx):
 
     run_check = is_pr_context(branch, pr_id, "release note")
     if run_check:
-        github = GithubAPI(repository=GITHUB_REPO_NAME, public_repo=True)
+        github = GithubAPI(repository=get_ci_repository(GITHUB_REPO_NAME), public_repo=True)
         if github.is_release_note_needed(pr_id):
             if not github.contains_release_note(pr_id):
                 print(
@@ -253,23 +255,10 @@ def releasenote_unique_ids(ctx, files=None):
     full corpus — intended for pre-commit and CI use. Without --files the full corpus
     is scanned for any existing duplicates.
     """
-    hex_digits = set('0123456789abcdefABCDEF')
+    from tasks.libs.linter.releasenotes import release_note_tree, release_note_uid
 
     def path_key(path):
         return Path(str(path).replace('\\', '/')).as_posix()
-
-    def uid_of(path: Path):
-        if path.suffix != '.yaml':
-            return None
-        uid = path.stem[-16:]
-        return uid.lower() if len(uid) == 16 and all(c in hex_digits for c in uid) else None
-
-    def release_note_dir(path: Path):
-        """Return the top-level releasenotes* directory for a given path."""
-        for part in path.parts:
-            if part.startswith('releasenotes'):
-                return part
-        return ''
 
     def release_note_paths():
         note_paths = []
@@ -295,10 +284,10 @@ def releasenote_unique_ids(ctx, files=None):
     seen: dict[tuple[str, str], Path] = {}
     duplicate_groups: dict[tuple[str, str], list[Path]] = {}
     for path in all_notes:
-        uid = uid_of(path)
+        uid = release_note_uid(path)
         if not uid:
             continue
-        key = (release_note_dir(path), uid)
+        key = (release_note_tree(path), uid)
         if key in seen:
             duplicate_groups.setdefault(key, [seen[key]]).append(path)
         else:
@@ -326,6 +315,69 @@ def releasenote_unique_ids(ctx, files=None):
         raise Exit(code=1)
 
     print(color_message(f"All {len(targets)} release note(s) have unique UIDs", "green"))
+
+
+@task
+def releasenote_reused_uids(ctx, files=None, only_changed=False):
+    """Check that newly added release notes don't reuse the UID of a previously deleted note.
+
+    reno attributes a note to the earliest release its UID appears in, so restoring a
+    deleted note's file (typically when re-landing a reverted PR) attributes it to an
+    older release and drops it from the changelog of the release it ships in.
+
+    Args:
+        files: Comma-separated list of files to check (pre-commit). Files that already
+               exist at HEAD are skipped, as they are not being added.
+        only_changed: Check the notes added compared to the base branch (CI).
+
+    The base branch is COMPARE_TO_BRANCH when set (CI), otherwise the default branch (main).
+    No GitHub API lookup is made, so the check runs offline and non-interactively.
+    """
+    from tasks.libs.linter.releasenotes import find_reused_uids, parse_deleted_release_notes
+
+    if not files and not only_changed:
+        raise Exit("Pass either --files or --only-changed", code=1)
+
+    notes_pathspec = "'releasenotes*/notes/*.yaml'"
+    # CI sets COMPARE_TO_BRANCH (release-branch pipelines point it at e.g. 7.85.x); locally the base is main.
+    # Don't use get_ancestor_base_branch(): it falls back to the GitHub API, which prompts for a token in pre-commit.
+    base_branch = os.environ.get("COMPARE_TO_BRANCH") or get_default_branch()
+    merge_base = get_common_ancestor(ctx, "HEAD", f"origin/{base_branch}")
+    if files:
+        candidates = [f.strip() for f in files.split(',') if f.strip()]
+        added = [
+            f for f in candidates if not ctx.run(f"git cat-file -e {shlex.quote(f'HEAD:{f}')}", warn=True, hide=True).ok
+        ]
+    else:
+        # Renames keep the UID and show up as R, not A, so they are not flagged.
+        result = ctx.run(f"git diff --name-only --diff-filter=A {merge_base} -- {notes_pathspec}", hide=True)
+        added = [f.strip() for f in result.stdout.splitlines() if f.strip()]
+
+    if not added:
+        print(color_message("No added release notes to check", "yellow"))
+        return
+
+    # Only deletions that reached the base branch matter: a note deleted and re-added
+    # within the same branch never shipped, so reno can't attribute it to an older release.
+    result = ctx.run(
+        f"git log -M --diff-filter=D --format=commit:%H --name-only {merge_base} -- {notes_pathspec}",
+        hide=True,
+    )
+    reused = find_reused_uids(added, parse_deleted_release_notes(result.stdout))
+
+    if reused:
+        print(color_message("Release notes reuse the UID of a previously deleted note:", "red"), file=sys.stderr)
+        for path, uid, deleted_path, commit in reused:
+            print(f"  {path} (UID: {uid}) was deleted as {deleted_path} in {commit[:11]}", file=sys.stderr)
+        print(
+            "\nreno would attribute these notes to the release the deleted note was first added in, leaving them"
+            " out of the changelog. This usually happens when re-landing a reverted PR.\n"
+            "Fix: regenerate your note with `reno new <slug>` to get a fresh unique UID.",
+            file=sys.stderr,
+        )
+        raise Exit(code=1)
+
+    print(color_message(f"None of the {len(added)} added release note(s) reuse a deleted UID", "green"))
 
 
 @task
@@ -965,3 +1017,74 @@ def e2e_internet_access(_, path=None):
         for error in errors:
             print(color_message(error, Color.RED), file=sys.stderr)
         raise Exit(code=1)
+
+
+@task(iterable=["path"])
+def ast_grep(_ctx, path=None):
+    """Runs hermetic ast-grep rules from `internal/tools/ast-grep/sgconfig.yml`.
+
+    Enforces tree-only per-file allowlist ceilings under
+    `internal/tools/ast-grep/allowlists/`: unlisted files have ceiling 0, legacy
+    files cannot grow, and lowered/cleared counts must shrink the allowlist.
+    """
+    from tasks.libs.linter.ast_grep import (
+        AST_GREP_ALLOWLIST_DIR,
+        AST_GREP_CONFIG,
+        AST_GREP_DIR,
+        AstGrepError,
+        evaluate_allowlists,
+        load_allowlists,
+        normalize_repo_path,
+        run_ast_grep_scan,
+    )
+
+    if not AST_GREP_CONFIG.is_file():
+        print(color_message(f"ast-grep config missing: {AST_GREP_CONFIG}", "red"), file=sys.stderr)
+        raise Exit(code=1)
+
+    try:
+        allowlists = load_allowlists(AST_GREP_ALLOWLIST_DIR)
+    except AstGrepError as exc:
+        print(color_message(str(exc), "red"), file=sys.stderr)
+        raise Exit(code=1) from exc
+
+    repo_root = Path.cwd()
+    scoped_files: set[str] | None = None
+    if path:
+        raw_files = [p for p in path if p]
+        if not raw_files:
+            print(color_message("No valid paths supplied to --path", "red"), file=sys.stderr)
+            raise Exit(code=1)
+        missing = [f for f in raw_files if not Path(f).is_file()]
+        if missing:
+            print(color_message(f"Requested ast-grep path(s) not found: {', '.join(missing)}", "red"), file=sys.stderr)
+            raise Exit(code=1)
+        # Any edit to the rule catalog or allowlists triggers a full-repo check.
+        ast_grep_root = AST_GREP_DIR.resolve()
+        if any(Path(f).resolve().is_relative_to(ast_grep_root) for f in raw_files):
+            targets = ["."]
+        else:
+            targets = sorted({normalize_repo_path(f, repo_root=repo_root) for f in raw_files})
+            scoped_files = set(targets)
+    else:
+        targets = ["."]
+
+    try:
+        findings = run_ast_grep_scan(AST_GREP_CONFIG, targets, cwd=repo_root)
+    except AstGrepError as exc:
+        print(color_message(str(exc), "red"), file=sys.stderr)
+        raise Exit(code=1) from exc
+
+    errors = evaluate_allowlists(
+        findings,
+        allowlists,
+        scoped_files=scoped_files,
+        repo_root=repo_root if scoped_files is None else None,
+    )
+    if errors:
+        print(color_message("ast-grep issues found:", "red"), file=sys.stderr)
+        for err in errors:
+            print(err, file=sys.stderr)
+        raise Exit(code=1)
+
+    print(color_message(f"ast-grep passed ({len(targets)} target(s) scanned)", "green"))

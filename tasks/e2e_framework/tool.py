@@ -4,17 +4,16 @@ import json
 import os
 import pathlib
 import platform
-import shlex
 import shutil
 import subprocess
-import sys
 import tempfile
 from io import StringIO
 from typing import Any
 
 from invoke.context import Context
 from invoke.exceptions import Exit
-from invoke.runners import Result
+
+from tasks.libs.build.bazel import bazel
 
 try:
     from termcolor import colored
@@ -227,7 +226,6 @@ def pulumi_env(
     *,
     config_path: str | None = None,
     ci: bool = False,
-    skip_update_check: bool = True,
     overrides: dict[str, str] | None = None,
 ) -> dict[str, str]:
     """
@@ -238,9 +236,6 @@ def pulumi_env(
     was never exported -- a Datadog workspace, for instance.
     """
     env: dict[str, str] = {}
-    if skip_update_check:
-        env["PULUMI_SKIP_UPDATE_CHECK"] = "true"
-
     # Membership rather than truthiness: an empty passphrase is a valid Pulumi setup.
     if "PULUMI_CONFIG_PASSPHRASE" not in os.environ and "PULUMI_CONFIG_PASSPHRASE_FILE" not in os.environ:
         passphrase = _local_pulumi_passphrase(config_path)
@@ -255,61 +250,47 @@ def pulumi_env(
 
 
 def run_pulumi(
-    ctx: Context,
-    args: str,
-    *,
+    *args: str,
     stack: str | None = None,
-    project_dir: bool | str = True,
+    project_dir: bool = True,
     config_path: str | None = None,
     ci: bool = False,
     env: dict[str, str] | None = None,
-    skip_update_check: bool = True,
-    pty: bool = False,
-    hide: str | bool | None = None,
-    warn: bool = False,
-) -> Result | None:
+    capture_output: bool = False,
+    capture_stderr: bool = False,
+    ignore_errors: bool = False,
+    input: str | None = None,
+) -> str | subprocess.CompletedProcess[str]:
     """
     Run a Pulumi command.
 
     Every Pulumi invocation in the e2e tasks goes through here, so the project directory,
     the passphrase and the rest of the environment are resolved in a single place.
 
-    `project_dir` drives the -C flag: True picks the e2e-framework Pulumi project, False
-    omits it (for commands that aren't project scoped, such as `login` or `version`), and
-    a path uses that directory.
+    `project_dir` drives the target: True picks the e2e-framework Pulumi project, False
+    omits it (for commands that aren't project scoped, such as `login` or `version`).
     """
-    cmd_parts = ["pulumi"]
-    if project_dir is True:
-        dir_flag = get_pulumi_dir_flag()
-        if dir_flag:
-            cmd_parts.append(dir_flag)
-    elif project_dir is not False:
-        cmd_parts.append(f"-C {shlex.quote(str(project_dir))}")
-    # Callers build args by interpolating optional flag groups, so it can come with
-    # leading or trailing blanks when a group is empty.
-    if args.strip():
-        cmd_parts.append(args.strip())
+    cmd_args = list(args)
     if stack is not None:
-        cmd_parts.append(f"-s {stack}")
+        cmd_args += ["-s", stack]
 
-    return ctx.run(
-        " ".join(cmd_parts),
-        env=pulumi_env(config_path=config_path, ci=ci, skip_update_check=skip_update_check, overrides=env),
-        # A pty is only ever useful for the commands whose progress the user watches, and
-        # invoke can't allocate one on Windows.
-        # It is also not useful when output is redirected to a file or a pipe.
-        pty=pty and not is_windows() and sys.stdout.isatty(),
-        hide=hide,
-        warn=warn,
+    return bazel(
+        "run",
+        {True: "//test/e2e-framework/run:e2elocal", False: "@pulumi"}[project_dir],
+        "--",
+        *cmd_args,
+        env=pulumi_env(config_path=config_path, ci=ci, overrides=env),
+        capture_output=capture_output,
+        capture_stderr=capture_stderr,
+        ignore_errors=ignore_errors,
+        input=input,
     )
 
 
 def pulumi_json(
-    ctx: Context,
-    args: str,
-    *,
+    *args: str,
     stack: str | None = None,
-    project_dir: bool | str = True,
+    project_dir: bool = True,
     config_path: str | None = None,
     ci: bool = False,
     warn: bool = False,
@@ -322,34 +303,43 @@ def pulumi_json(
     message stays visible when the command fails.
     """
     result = run_pulumi(
-        ctx, args, stack=stack, project_dir=project_dir, config_path=config_path, ci=ci, hide="stdout", warn=warn
+        *args,
+        stack=stack,
+        project_dir=project_dir,
+        config_path=config_path,
+        ci=ci,
+        capture_output=True,
+        ignore_errors=warn,
     )
-    if result is None or result.exited != 0:
-        return None
-    return json.loads(result.stdout)
+    if warn:
+        if result.returncode != 0:
+            return None
+        result = result.stdout
+    return json.loads(result)
 
 
 def pulumi_stack_names(
-    ctx: Context,
     *,
     project: str | None = None,
-    project_dir: bool | str = True,
+    project_dir: bool = True,
     config_path: str | None = None,
 ) -> list[str]:
     """
     Names of every stack the current backend knows about.
     """
-    args = "stack ls --all --json"
+    args = ["stack", "ls", "--all", "--json"]
     if project:
-        args += f" --project {project}"
-    stacks = pulumi_json(ctx, args, project_dir=project_dir, config_path=config_path) or []
+        args += ["--project", project]
+    stacks = pulumi_json(*args, project_dir=project_dir, config_path=config_path)
     return [stack["name"] for stack in stacks if "name" in stack]
 
 
-def get_stack_json_outputs(ctx: Context, full_stack_name: str, config_path: str | None = None, ci: bool = False) -> Any:
+def get_stack_json_outputs(full_stack_name: str, config_path: str | None = None, ci: bool = False) -> Any:
     return pulumi_json(
-        ctx,
-        "stack output --json --show-secrets",
+        "stack",
+        "output",
+        "--json",
+        "--show-secrets",
         stack=full_stack_name,
         config_path=config_path,
         ci=ci,
@@ -468,25 +458,6 @@ def copy_to_clipboard_if_supported(text: str, prompt: str | None = None) -> bool
     return True
 
 
-# ensure we run pulumi from a directory with a Pulumi.yaml file
-# defaults to the project root directory
-def get_pulumi_dir_flag():
-    root_path = get_pulumi_run_folder()
-    current_path = os.getcwd()
-    if not os.path.isfile(os.path.join(current_path, "Pulumi.yaml")):
-        return f"-C {shlex.quote(root_path)}"
-    return ""
-
-
-def _get_root_path() -> str:
-    folder = pathlib.Path(__file__).parent.parent.resolve()
-    return str(folder.parent)
-
-
-def get_pulumi_run_folder() -> str:
-    return os.path.join(_get_root_path(), "test", "e2e-framework", "run")
-
-
 class RemoteHost:
     def __init__(self, name, stack_outputs: Any):
         remoteHost: Any = stack_outputs[f"dd-Host-{name}"]
@@ -496,10 +467,8 @@ class RemoteHost:
         self.port: int | None = "port" in remoteHost and remoteHost["port"] or None
 
 
-def show_connection_message(
-    ctx: Context, remote_host_name: str, full_stack_name: str, copy_to_clipboard: bool | None = True
-):
-    outputs = get_stack_json_outputs(ctx, full_stack_name)
+def show_connection_message(remote_host_name: str, full_stack_name: str, copy_to_clipboard: bool | None = True):
+    outputs = get_stack_json_outputs(full_stack_name)
     remoteHost = RemoteHost(remote_host_name, outputs)
     address = remoteHost.address
     user = remoteHost.user
@@ -535,10 +504,10 @@ def clean_known_hosts(ctx: Context, host: str) -> None:
     ctx.run(f"ssh-keygen -R {host}", hide=True)
 
 
-def get_host(ctx: Context, remote_host_name: str, scenario_name: str, stack_name: str | None = None) -> RemoteHost:
+def get_host(remote_host_name: str, scenario_name: str, stack_name: str | None = None) -> RemoteHost:
     """
     Get the host of the VM.
     """
     full_stack_name = get_stack_name(stack_name, scenario_name)
-    outputs = get_stack_json_outputs(ctx, full_stack_name)
+    outputs = get_stack_json_outputs(full_stack_name)
     return RemoteHost(remote_host_name, outputs)

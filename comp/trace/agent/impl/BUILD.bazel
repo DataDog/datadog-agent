@@ -8,6 +8,7 @@ go_library(
         "agent_mock.go",
         "agent_nix.go",
         "agent_windows.go",
+        "offline.go",
         "params.go",
         "run.go",
     ],
@@ -16,6 +17,7 @@ go_library(
     deps = [
         "//cmd/trace-agent/config/remote",
         "//comp/api/api/apiimpl/observability",
+        "//comp/core/config",
         "//comp/core/ipc/def",
         "//comp/core/secrets/def",
         "//comp/core/tagger/def",
@@ -27,6 +29,7 @@ go_library(
         "//comp/trace/config/def",
         "//pkg/config/env",
         "//pkg/config/helper",
+        "//pkg/config/model",
         "//pkg/config/remote/client",
         "//pkg/config/setup",
         "//pkg/config/utils",
@@ -46,6 +49,7 @@ go_library(
         "//pkg/util/coredump",
         "//pkg/util/log",
         "//pkg/util/profiling",
+        "//pkg/util/sigdanger",
         "//pkg/version",
         "@com_github_datadog_datadog_go_v5//statsd",
         "@io_opentelemetry_go_collector_pdata//ptrace",
@@ -57,12 +61,15 @@ dd_agent_go_test(
     name = "impl_test",
     srcs = [
         "agent_test.go",
+        "offline_test.go",
         "run_test.go",
     ],
     embed = [":impl"],
     deps = [
         "//pkg/config/mock",
         "//pkg/trace/config",
+        "//pkg/trace/teststatsd",
         "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )

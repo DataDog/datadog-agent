@@ -8,7 +8,6 @@ package eval
 
 import (
 	"container/list"
-	"errors"
 	"fmt"
 	"net"
 	"reflect"
@@ -17,6 +16,8 @@ import (
 
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
+
+	"github.com/DataDog/datadog-agent/pkg/security/secl/compiler/ast"
 )
 
 var legacyFields = map[Field]Field{
@@ -27,11 +28,13 @@ type testItem struct {
 	key   int
 	value string
 	flag  bool
+	env   map[string]string
 }
 
 type testProcess struct {
 	name      string
 	argv0     string
+	env       map[string]string
 	uid       int
 	gid       int
 	pid       int
@@ -40,11 +43,8 @@ type testProcess struct {
 	array     []*testItem
 	createdAt int64
 
-	// overridden values
-	orName        string
-	orNameValues  func() *StringValues
-	orArray       []*testItem
-	orArrayValues func() *StringValues
+	// overridden value
+	orName string
 }
 
 type testOpen struct {
@@ -194,6 +194,14 @@ func (m *testModel) GetEvaluator(field Field, regID RegisterID, offset int) (Eva
 
 		return &StringEvaluator{
 			EvalFnc: func(ctx *Context) string { return ctx.Event.(*testEvent).process.argv0 },
+			Field:   field,
+			Offset:  offset,
+		}, nil
+
+	case "process.env":
+
+		return &StringMapEvaluator{
+			EvalFnc: func(ctx *Context) map[string]string { return ctx.Event.(*testEvent).process.env },
 			Field:   field,
 			Offset:  offset,
 		}, nil
@@ -436,6 +444,36 @@ func (m *testModel) GetEvaluator(field Field, regID RegisterID, offset int) (Eva
 			Offset: offset,
 		}, nil
 
+	case "process.array.env":
+
+		if regID != "" {
+			return &StringMapArrayEvaluator{
+				EvalFnc: func(ctx *Context) []map[string]string {
+					idx := ctx.Registers[regID]
+
+					return []map[string]string{ctx.Event.(*testEvent).process.array[idx].env}
+				},
+				Field:  field,
+				Weight: IteratorWeight,
+				Offset: offset,
+			}, nil
+		}
+
+		return &StringMapArrayEvaluator{
+			EvalFnc: func(ctx *Context) []map[string]string {
+				var values []map[string]string
+
+				for _, el := range ctx.Event.(*testEvent).process.array {
+					values = append(values, el.env)
+				}
+
+				return values
+			},
+			Field:  field,
+			Weight: IteratorWeight,
+			Offset: offset,
+		}, nil
+
 	case "process.array.value":
 
 		if regID != "" {
@@ -501,59 +539,18 @@ func (m *testModel) GetEvaluator(field Field, regID RegisterID, offset int) (Eva
 			Field: field,
 			OpOverrides: []*OpOverrides{
 				{
-					StringValuesContains: func(a *StringEvaluator, _ *StringValuesEvaluator, state *State) (*BoolEvaluator, error) {
-						evaluator := StringValuesEvaluator{
-							EvalFnc: func(ctx *Context) *StringValues {
-								return ctx.Event.(*testEvent).process.orNameValues()
-							},
+					// only `==` with a static value, matching the upper-cased value
+					EqualsOnly: true,
+					StaticEquals: func(field Field, value string, _ *State) (*BoolEvaluator, error) {
+						if field != "process.or_name" {
+							return nil, fmt.Errorf("unexpected field `%s`", field)
 						}
-
-						return StringValuesContains(a, &evaluator, state)
-					},
-					StringEquals: func(a *StringEvaluator, _ *StringEvaluator, state *State) (*BoolEvaluator, error) {
-						evaluator := StringValuesEvaluator{
-							EvalFnc: func(ctx *Context) *StringValues {
-								return ctx.Event.(*testEvent).process.orNameValues()
+						value = strings.ToUpper(value)
+						return &BoolEvaluator{
+							EvalFnc: func(ctx *Context) bool {
+								return ctx.Event.(*testEvent).process.orName == value
 							},
-						}
-
-						return StringValuesContains(a, &evaluator, state)
-					},
-				},
-			}}, nil
-
-	case "process.or_array.value":
-
-		return &StringArrayEvaluator{
-			EvalFnc: func(ctx *Context) []string {
-				var values []string
-
-				for _, el := range ctx.Event.(*testEvent).process.orArray {
-					values = append(values, el.value)
-				}
-
-				return values
-			},
-			Field: field,
-			OpOverrides: []*OpOverrides{
-				{
-					StringArrayContains: func(_ *StringEvaluator, b *StringArrayEvaluator, state *State) (*BoolEvaluator, error) {
-						evaluator := StringValuesEvaluator{
-							EvalFnc: func(ctx *Context) *StringValues {
-								return ctx.Event.(*testEvent).process.orArrayValues()
-							},
-						}
-
-						return StringArrayMatches(b, &evaluator, state)
-					},
-					StringArrayMatches: func(a *StringArrayEvaluator, _ *StringValuesEvaluator, state *State) (*BoolEvaluator, error) {
-						evaluator := StringValuesEvaluator{
-							EvalFnc: func(ctx *Context) *StringValues {
-								return ctx.Event.(*testEvent).process.orArrayValues()
-							},
-						}
-
-						return StringArrayMatches(a, &evaluator, state)
+						}, nil
 					},
 				},
 			}}, nil
@@ -614,64 +611,30 @@ func (m *testModel) GetEvaluator(field Field, regID RegisterID, offset int) (Eva
 			OpOverrides: []*OpOverrides{
 				{
 					// Title case comparison
-					StringEquals: func(a *StringEvaluator, b *StringEvaluator, state *State) (*BoolEvaluator, error) {
-						baseEvaluator, err := StringEquals(a, b, state)
-						if err != nil {
-							return nil, err
+					ExtraInputs: func(field Field) []*StringEvaluator {
+						if field != "event.title" {
+							return nil
 						}
-
-						titleStringEvaluator := &StringEvaluator{
+						return []*StringEvaluator{{
 							EvalFnc: func(ctx *Context) string {
 								return cases.Title(language.English).String(ctx.Event.(*testEvent).title)
 							},
 							Field: field,
-						}
-
-						var titleEvaluator *BoolEvaluator
-						var errTitleEvaluator error
-						if a.Field == "event.title" {
-							titleEvaluator, errTitleEvaluator = StringEquals(titleStringEvaluator, b, state)
-						} else if b.Field == "event.title" {
-							titleEvaluator, errTitleEvaluator = StringEquals(titleStringEvaluator, a, state)
-						} else {
-							return nil, errors.New("at least one evaluator must be event.title")
-						}
-						if errTitleEvaluator != nil {
-							return nil, errTitleEvaluator
-						}
-
-						return Or(baseEvaluator, titleEvaluator, state)
+						}}
 					},
 				},
 				{
 					// Upper case comparison
-					StringEquals: func(a *StringEvaluator, b *StringEvaluator, state *State) (*BoolEvaluator, error) {
-						baseEvaluator, err := StringEquals(a, b, state)
-						if err != nil {
-							return nil, err
+					ExtraInputs: func(field Field) []*StringEvaluator {
+						if field != "event.title" {
+							return nil
 						}
-
-						upperCaseStringEvaluator := &StringEvaluator{
+						return []*StringEvaluator{{
 							EvalFnc: func(ctx *Context) string {
 								return strings.ToUpper(ctx.Event.(*testEvent).title)
 							},
 							Field: field,
-						}
-
-						var upperEvaluator *BoolEvaluator
-						var errUpperEvaluator error
-						if a.Field == "event.title" {
-							upperEvaluator, errUpperEvaluator = StringEquals(upperCaseStringEvaluator, b, state)
-						} else if b.Field == "event.title" {
-							upperEvaluator, errUpperEvaluator = StringEquals(upperCaseStringEvaluator, a, state)
-						} else {
-							return nil, errors.New("at least one evaluator must be event.title")
-						}
-						if errUpperEvaluator != nil {
-							return nil, errUpperEvaluator
-						}
-
-						return Or(baseEvaluator, upperEvaluator, state)
+						}}
 					},
 				},
 			},
@@ -707,6 +670,10 @@ func (e *testEvent) GetFieldValue(field Field) (interface{}, error) {
 	case "process.argv0":
 
 		return e.process.argv0, nil
+
+	case "process.env":
+
+		return e.process.env, nil
 
 	case "process.uid":
 
@@ -827,6 +794,14 @@ func (e *testEvent) GetFieldMetadata(field Field) (string, reflect.Kind, string,
 
 		return "", reflect.String, "string", false, nil
 
+	case "process.env":
+
+		return "", reflect.Map, "map[string]string", false, nil
+
+	case "process.array.env":
+
+		return "", reflect.Map, "map[string]string", false, nil
+
 	case "process.array.flag":
 
 		return "", reflect.Bool, "bool", false, nil
@@ -836,10 +811,6 @@ func (e *testEvent) GetFieldMetadata(field Field) (string, reflect.Kind, string,
 		return "", reflect.Int, "int", false, nil
 
 	case "process.or_name":
-
-		return "", reflect.String, "string", false, nil
-
-	case "process.or_array.value":
 
 		return "", reflect.String, "string", false, nil
 
@@ -911,6 +882,11 @@ func (e *testEvent) SetFieldValue(field Field, value interface{}) error {
 		e.process.argv0 = value.(string)
 		return nil
 
+	case "process.env":
+
+		e.process.env = value.(map[string]string)
+		return nil
+
 	case "process.uid":
 
 		e.process.uid = value.(int)
@@ -980,28 +956,28 @@ func (e *testEvent) SetFieldValue(field Field, value interface{}) error {
 	return &ErrFieldNotFound{Field: field}
 }
 
-var testConstants = map[string]interface{}{
+var testConstants = map[string]ast.Node{
 	// boolean
-	"true":  &BoolEvaluator{Value: true},
-	"false": &BoolEvaluator{Value: false},
+	"true":  &ast.Literal{Value: ast.MakeBool(true)},
+	"false": &ast.Literal{Value: ast.MakeBool(false)},
 
 	// open flags
-	"O_RDONLY": &IntEvaluator{Value: syscall.O_RDONLY},
-	"O_WRONLY": &IntEvaluator{Value: syscall.O_WRONLY},
-	"O_RDWR":   &IntEvaluator{Value: syscall.O_RDWR},
-	"O_APPEND": &IntEvaluator{Value: syscall.O_APPEND},
-	"O_CREAT":  &IntEvaluator{Value: syscall.O_CREAT},
-	"O_EXCL":   &IntEvaluator{Value: syscall.O_EXCL},
-	"O_SYNC":   &IntEvaluator{Value: syscall.O_SYNC},
-	"O_TRUNC":  &IntEvaluator{Value: syscall.O_TRUNC},
+	"O_RDONLY": &ast.Literal{Value: ast.MakeInt(syscall.O_RDONLY)},
+	"O_WRONLY": &ast.Literal{Value: ast.MakeInt(syscall.O_WRONLY)},
+	"O_RDWR":   &ast.Literal{Value: ast.MakeInt(syscall.O_RDWR)},
+	"O_APPEND": &ast.Literal{Value: ast.MakeInt(syscall.O_APPEND)},
+	"O_CREAT":  &ast.Literal{Value: ast.MakeInt(syscall.O_CREAT)},
+	"O_EXCL":   &ast.Literal{Value: ast.MakeInt(syscall.O_EXCL)},
+	"O_SYNC":   &ast.Literal{Value: ast.MakeInt(syscall.O_SYNC)},
+	"O_TRUNC":  &ast.Literal{Value: ast.MakeInt(syscall.O_TRUNC)},
 
 	// retval
-	"EPERM":        &IntEvaluator{Value: int(syscall.EPERM)},
-	"EACCES":       &IntEvaluator{Value: int(syscall.EACCES)},
-	"EPFNOSUPPORT": &IntEvaluator{Value: int(syscall.EPFNOSUPPORT)},
-	"EPIPE":        &IntEvaluator{Value: int(syscall.EPIPE)},
+	"EPERM":        &ast.Literal{Value: ast.MakeInt(int(syscall.EPERM))},
+	"EACCES":       &ast.Literal{Value: ast.MakeInt(int(syscall.EACCES))},
+	"EPFNOSUPPORT": &ast.Literal{Value: ast.MakeInt(int(syscall.EPFNOSUPPORT))},
+	"EPIPE":        &ast.Literal{Value: ast.MakeInt(int(syscall.EPIPE))},
 
 	// string constants
-	"my_constant_1": &StringEvaluator{Value: "my_constant_1"},
-	"my_constant_2": &StringEvaluator{Value: "my_constant_2"},
+	"my_constant_1": &ast.Literal{Value: ast.MakeString("my_constant_1")},
+	"my_constant_2": &ast.Literal{Value: ast.MakeString("my_constant_2")},
 }

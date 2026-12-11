@@ -4,6 +4,7 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "os",
     srcs = [
+        "aix_descriptors.go",
         "const.go",
         "descriptor.go",
         "generic_packagemanager.go",
@@ -47,6 +48,9 @@ go_library(
 
 dd_agent_go_test(
     name = "os_test",
-    srcs = ["generic_packagemanager_test.go"],
+    srcs = [
+        "generic_packagemanager_test.go",
+        "os_test.go",
+    ],
     embed = [":os"],
 )

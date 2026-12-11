@@ -3,14 +3,19 @@ load("@rules_go//go:def.bzl", "go_binary", "go_library")
 # gazelle:exclude include_headers_gen.go
 # gazelle:exclude testdata/c
 
+load("@bazel_lib//lib:expand_template.bzl", "expand_template")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_filegroup", "pkg_files")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//bazel/rules/ebpf:ebpf.bzl", "ebpf_core_objects", "ebpf_minimized_btfs")
+load("//bazel/rules/ebpf:platform_install.bzl", "ebpf_pkg_install")
 load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 # Hand-written: rules_go respects //go:build ignore, so strip it before compiling.
-genrule(
+expand_template(
     name = "include_headers_src",
-    srcs = ["include_headers.go"],
-    outs = ["include_headers_gen.go"],
-    cmd = "grep -v '^//go:build ignore' $< > $@",
+    out = "include_headers_gen.go",
+    substitutions = {"//go:build ignore\n": ""},
+    template = "include_headers.go",
 )
 
 go_binary(
@@ -67,8 +72,8 @@ test_suite(
         "//pkg/collector/corechecks/ebpf/probe/oomkill:c_types_godefs_test_file_test",
         "//pkg/collector/corechecks/ebpf/probe/tcpqueuelength:tcp_queue_length_kern_types_godefs_test",
         "//pkg/collector/corechecks/ebpf/probe/tcpqueuelength:tcp_queue_length_kern_types_godefs_test_file_test",
-        "//pkg/gpu/ebpf:kprobe_types_godefs_test",
-        "//pkg/gpu/ebpf:kprobe_types_godefs_test_file_test",
+        "//pkg/gpu/probe/ebpf:kprobe_types_godefs_test",
+        "//pkg/gpu/probe/ebpf:kprobe_types_godefs_test_file_test",
         "//pkg/dyninst/loader:types_godefs_test",
         "//pkg/dyninst/loader:types_godefs_test_file_test",
         "//pkg/dyninst/output:framing_godefs_test",
@@ -82,73 +87,281 @@ test_suite(
     ],
 )
 
+# prebuilt_objects, co_re_objects and runtime_sources are shipped in the agent
+# package (//packages/agent/product) and staged by install_object_files. The
+# other groups are only staged on request, by install_test_object_files
+# (`dda inv system-probe.object-files --tests`) and install_debug_object_files
+# (`--debug`).
+filegroup(
+    name = "prebuilt_objects",
+    srcs = [
+        "//pkg/network/ebpf/c/prebuilt:conntrack.stripped",
+        "//pkg/network/ebpf/c/prebuilt:dns.stripped",
+        "//pkg/network/ebpf/c/prebuilt:offset-guess.stripped",
+        "//pkg/network/ebpf/c/prebuilt:shared-libraries.stripped",
+        "//pkg/network/ebpf/c/prebuilt:tracer.stripped",
+        "//pkg/network/ebpf/c/prebuilt:usm.stripped",
+        "//pkg/security/ebpf/c/prebuilt:runtime-security.stripped",
+        "//pkg/security/ebpf/c/prebuilt:runtime-security-fentry.stripped",
+        "//pkg/security/ebpf/c/prebuilt:runtime-security-offset-guesser.stripped",
+        "//pkg/security/ebpf/c/prebuilt:runtime-security-syscall-wrapper.stripped",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+# Test-only, not shipped.
+filegroup(
+    name = "prebuilt_test_objects",
+    srcs = [
+        "//pkg/network/ebpf/c/prebuilt:usm_events_test.stripped",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+# Shipped.
+ebpf_core_objects(
+    name = "co_re_objects",
+    srcs = [
+        "//pkg/collector/corechecks/ebpf/c/runtime:ebpf.stripped",
+        "//pkg/collector/corechecks/ebpf/c/runtime:noisy-neighbor.stripped",
+        "//pkg/collector/corechecks/ebpf/c/runtime:oom-kill.stripped",
+        "//pkg/collector/corechecks/ebpf/c/runtime:tcp-queue-length.stripped",
+        "//pkg/dyninst/ebpf:dyninst_event.stripped",
+        "//pkg/ebpf/c:ksyms_iter.stripped",
+        "//pkg/gpu/probe/ebpf/c/runtime:gpu.stripped",
+        "//pkg/network/ebpf/c:tracer.stripped",
+        "//pkg/network/ebpf/c/co-re:tracer-fentry.stripped",
+        "//pkg/network/ebpf/c/runtime:conntrack.stripped",
+        "//pkg/network/ebpf/c/runtime:shared-libraries.stripped",
+        "//pkg/network/ebpf/c/runtime:usm.stripped",
+        "//pkg/network/ebpf/c/sk:sk_tracer.stripped",
+    ],
+    exclude_from_btf = ["//pkg/ebpf/c:lock_contention.stripped"],
+    visibility = ["//visibility:public"],
+)
+
+# Test-only, not shipped.
+filegroup(
+    name = "co_re_test_objects",
+    srcs = [
+        "//cmd/system-probe/subcommands/ebpf/testdata:btf_test.stripped",
+        "//pkg/ebpf/testdata/c:error_telemetry.stripped",
+        "//pkg/ebpf/testdata/c:logdebug-test.stripped",
+        "//pkg/ebpf/testdata/c:preempt_test.stripped",
+        "//pkg/ebpf/testdata/c:sleepable.stripped",
+        "//pkg/ebpf/testdata/c:uprobe_attacher-test.stripped",
+        "//pkg/network/ebpf/c/co-re:skb-parse-test.stripped",
+    ],
+)
+
+# Loaded when dyninst debug is enabled, which the dyninst tests exercise. Staged
+# with the test objects. Not shipped.
+filegroup(
+    name = "dyninst_debug_objects",
+    srcs = ["//pkg/dyninst/ebpf:dyninst_event-debug.stripped"],
+)
+
+filegroup(
+    name = "co_re_shipped_btf_objects",
+    srcs = [":co_re_objects"],
+    output_group = "btf_objects",
+    tags = ["manual"],
+)
+
+ebpf_core_objects(
+    name = "co_re_minimized_btfs_objects",
+    srcs = [
+        ":co_re_shipped_btf_objects",
+        ":co_re_test_objects",
+        ":dyninst_debug_objects",
+    ],
+    tags = ["manual"],
+)
+
+ebpf_minimized_btfs(
+    name = "minimized_btfs",
+    arm64_manifests = ["@btfhub_archive//:arm64"],
+    objects = ":co_re_minimized_btfs_objects",
+    remote = "@btfhub_archive//:remote.txt",
+    # Minimizes every BTFHub kernel of the arch, so wildcard builds skip it.
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+    visibility = ["//visibility:public"],
+    x86_64_manifests = ["@btfhub_archive//:x86_64"],
+)
+
+filegroup(
+    name = "co_re_relocations",
+    srcs = [":co_re_minimized_btfs_objects"],
+    output_group = "core_relocations",
+    tags = ["manual"],
+)
+
+filegroup(
+    name = "co_re_btf_objects",
+    srcs = [":co_re_minimized_btfs_objects"],
+    output_group = "btf_objects",
+    tags = ["manual"],
+)
+
+# Kernels of the target arch: candidate pruning depends on the kernel BTF, and
+# types that only exist on one arch never match kernels of the other.
+_BTF_TEST_KERNELS = {
+    "aarch64": [
+        # Kernels with many duplicate types, where candidate pruning matters.
+        "centos/4.18.0-80.7.1.el8_0.aarch64.btf",
+        "ol/4.14.35-2051.el7uek.aarch64.btf",
+        "ol/4.18.0-147.8.1.el8_1.aarch64.btf",
+        "rhel/4.18.0-80.11.1.el8_0.aarch64.btf",
+        "amzn/4.14.165-131.185.amzn2.aarch64.btf",
+        "debian/4.19.0-1-arm64.btf",
+        "debian/5.10.0-0.deb10.22-cloud-arm64.btf",
+        "fedora/5.3.11-100.fc29.aarch64.btf",
+        "ol/5.4.17-2051.el7uek.aarch64.btf",
+        "opensuse-leap/5.3.18-59.34-default.btf",
+        "sles/5.3.18-24.15-default.btf",
+        "ubuntu/18.04/4.15.0-188-generic.btf",
+        "ubuntu/20.04/5.4.0-52-generic.btf",
+    ],
+    "x86_64": [
+        # Kernels with many duplicate types, where candidate pruning matters.
+        "centos/3.10.0-1160.25.1.el7.x86_64.btf",
+        "ol/3.10.0-1160.102.1.0.1.el7.x86_64.btf",
+        "ol/4.1.12-124.14.1.el7uek.x86_64.btf",
+        "rhel/3.10.0-1062.1.1.el7.x86_64.btf",
+        "amzn/4.14.101-75.76.amzn1.x86_64.btf",
+        "amzn/4.14.101-91.76.amzn2.x86_64.btf",
+        "centos/4.18.0-147.0.3.el8_1.x86_64.btf",
+        "debian/4.19.0-24-amd64.btf",
+        "fedora/4.11.12-100.fc24.x86_64.btf",
+        "opensuse-leap/4.12.14-lp150.11-default.btf",
+        "sles/5.3.18-24.37-default.btf",
+        "ubuntu/20.04/5.4.0-26-generic.btf",
+    ],
+}
+
+_BTF_TEST_MANIFESTS = {
+    "aarch64": "@btfhub_archive//:arm64",
+    "x86_64": "@btfhub_archive//:x86_64",
+}
+
+# Resolves the target arch like ebpf_minimized_btfs.
+_BTF_TEST_ARCH = {
+    "@platforms//cpu:aarch64": "aarch64",
+    "//conditions:default": "x86_64",
+}
+
+sh_test(
+    name = "minimized_btfs_test",
+    srcs = ["//bazel/rules/ebpf:minimized_btfs_test.sh"],
+    args = [
+        "$(rootpath //bazel/rules/ebpf:minimize_btfs.sh)",
+        "$(rootpath //deps/btfhub:bpftool)",
+        "$(rootpath //bazel/rules/ebpf/corecheck)",
+        "$(rootpath @btfhub_archive//:remote.txt)",
+    ] + select({
+        setting: [
+            ",".join(_BTF_TEST_KERNELS[arch]),
+            "$(rootpath :co_re_relocations)",
+            "$(rootpaths {})".format(_BTF_TEST_MANIFESTS[arch]),
+        ]
+        for setting, arch in _BTF_TEST_ARCH.items()
+    }) + [
+        "--",
+        "$(rootpaths :co_re_btf_objects)",
+    ],
+    data = [
+        ":co_re_btf_objects",
+        ":co_re_relocations",
+        "//bazel/rules/ebpf:minimize_btfs.sh",
+        "//bazel/rules/ebpf/corecheck",
+        "//deps/btfhub:bpftool",
+        "@btfhub_archive//:remote.txt",
+    ] + select({
+        setting: [_BTF_TEST_MANIFESTS[arch]]
+        for setting, arch in _BTF_TEST_ARCH.items()
+    }),
+    # Fetches the BTFHub tree and kernel blobs from GitHub.
+    tags = [
+        "manual",
+        "no-remote-exec",
+        "requires-network",
+    ],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+# DEBUG=1 variants of the ebpf_program_suite programs, staged only by
+# `dda inv system-probe.object-files --debug`. Not shipped.
+filegroup(
+    name = "prebuilt_debug_objects",
+    srcs = [
+        "//pkg/network/ebpf/c/prebuilt:conntrack-debug.stripped",
+        "//pkg/network/ebpf/c/prebuilt:dns-debug.stripped",
+        "//pkg/network/ebpf/c/prebuilt:offset-guess-debug.stripped",
+        "//pkg/network/ebpf/c/prebuilt:shared-libraries-debug.stripped",
+        "//pkg/network/ebpf/c/prebuilt:tracer-debug.stripped",
+        "//pkg/network/ebpf/c/prebuilt:usm-debug.stripped",
+        "//pkg/network/ebpf/c/prebuilt:usm_events_test-debug.stripped",
+    ],
+)
+
+filegroup(
+    name = "co_re_debug_objects",
+    srcs = [
+        "//pkg/collector/corechecks/ebpf/c/runtime:ebpf-debug.stripped",
+        "//pkg/collector/corechecks/ebpf/c/runtime:noisy-neighbor-debug.stripped",
+        "//pkg/collector/corechecks/ebpf/c/runtime:oom-kill-debug.stripped",
+        "//pkg/collector/corechecks/ebpf/c/runtime:tcp-queue-length-debug.stripped",
+        "//pkg/gpu/probe/ebpf/c/runtime:gpu-debug.stripped",
+        "//pkg/network/ebpf/c:tracer-debug.stripped",
+        "//pkg/network/ebpf/c/co-re:tracer-fentry-debug.stripped",
+        "//pkg/network/ebpf/c/runtime:conntrack-debug.stripped",
+        "//pkg/network/ebpf/c/runtime:shared-libraries-debug.stripped",
+        "//pkg/network/ebpf/c/runtime:usm-debug.stripped",
+        "//pkg/network/ebpf/c/sk:sk_tracer-debug.stripped",
+    ],
+)
+
+# Shipped.
+filegroup(
+    name = "runtime_sources",
+    srcs = [
+        "//pkg/ebpf/bytecode:conntrack_flat",
+        "//pkg/ebpf/bytecode:gpu_flat",
+        "//pkg/ebpf/bytecode:oom-kill_flat",
+        "//pkg/ebpf/bytecode:runtime-security_flat",
+        "//pkg/ebpf/bytecode:shared-libraries_flat",
+        "//pkg/ebpf/bytecode:tcp-queue-length_flat",
+        "//pkg/ebpf/bytecode:tracer_flat",
+        "//pkg/ebpf/bytecode:usm_flat",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+# Test-only, not shipped.
+filegroup(
+    name = "runtime_test_sources",
+    srcs = [
+        "//pkg/ebpf/bytecode:offsetguess-test_flat",
+        "//pkg/ebpf/bytecode:skb-parse-test_flat",
+    ],
+    visibility = ["//bazel/kmt:__subpackages__"],
+)
+
 # Convenience: build every eBPF program (.o) and runtime bundle (.c) at once.
-# filegroup is analysis-only; incompatible srcs are skipped automatically.
 #   bazel build //pkg/ebpf:all_ebpf_programs
 filegroup(
     name = "all_ebpf_programs",
     srcs = select({
         "@platforms//os:linux": [
-            # ── Prebuilt programs ──────────────────────────────────────
-            "//pkg/network/ebpf/c/prebuilt:dns",
-            "//pkg/network/ebpf/c/prebuilt:dns-debug",
-            "//pkg/network/ebpf/c/prebuilt:offset-guess",
-            "//pkg/network/ebpf/c/prebuilt:offset-guess-debug",
-            "//pkg/network/ebpf/c/prebuilt:tracer",
-            "//pkg/network/ebpf/c/prebuilt:tracer-debug",
-            "//pkg/network/ebpf/c/prebuilt:usm",
-            "//pkg/network/ebpf/c/prebuilt:usm-debug",
-            "//pkg/network/ebpf/c/prebuilt:usm_events_test",
-            "//pkg/network/ebpf/c/prebuilt:usm_events_test-debug",
-            "//pkg/network/ebpf/c/prebuilt:shared-libraries",
-            "//pkg/network/ebpf/c/prebuilt:shared-libraries-debug",
-            "//pkg/network/ebpf/c/prebuilt:conntrack",
-            "//pkg/network/ebpf/c/prebuilt:conntrack-debug",
-            "//pkg/security/ebpf/c/prebuilt:runtime-security",
-            "//pkg/security/ebpf/c/prebuilt:runtime-security-syscall-wrapper",
-            "//pkg/security/ebpf/c/prebuilt:runtime-security-fentry",
-            "//pkg/security/ebpf/c/prebuilt:runtime-security-offset-guesser",
-            # ── CO-RE programs ─────────────────────────────────────────
-            "//pkg/ebpf/c:lock_contention",
-            "//pkg/ebpf/c:ksyms_iter",
-            "//pkg/network/ebpf/c:tracer",
-            "//pkg/network/ebpf/c:tracer-debug",
-            "//pkg/network/ebpf/c/co-re:tracer-fentry",
-            "//pkg/network/ebpf/c/co-re:tracer-fentry-debug",
-            "//pkg/network/ebpf/c/runtime:usm",
-            "//pkg/network/ebpf/c/runtime:usm-debug",
-            "//pkg/network/ebpf/c/runtime:shared-libraries",
-            "//pkg/network/ebpf/c/runtime:shared-libraries-debug",
-            "//pkg/network/ebpf/c/runtime:conntrack",
-            "//pkg/network/ebpf/c/runtime:conntrack-debug",
-            "//pkg/collector/corechecks/ebpf/c/runtime:oom-kill",
-            "//pkg/collector/corechecks/ebpf/c/runtime:oom-kill-debug",
-            "//pkg/collector/corechecks/ebpf/c/runtime:tcp-queue-length",
-            "//pkg/collector/corechecks/ebpf/c/runtime:tcp-queue-length-debug",
-            "//pkg/collector/corechecks/ebpf/c/runtime:ebpf",
-            "//pkg/collector/corechecks/ebpf/c/runtime:ebpf-debug",
-            "//pkg/collector/corechecks/ebpf/c/runtime:noisy-neighbor",
-            "//pkg/collector/corechecks/ebpf/c/runtime:noisy-neighbor-debug",
-            "//pkg/gpu/ebpf/c/runtime:gpu",
-            "//pkg/gpu/ebpf/c/runtime:gpu-debug",
-            "//pkg/dyninst/ebpf:dyninst_event",
-            "//pkg/dyninst/ebpf:dyninst_event-debug",
-            "//pkg/ebpf/testdata/c:logdebug-test",
-            "//pkg/ebpf/testdata/c:error_telemetry",
-            "//pkg/ebpf/testdata/c:uprobe_attacher-test",
-            "//cmd/system-probe/subcommands/ebpf/testdata:btf_test",
-            # ── Inplace targets ────────────────────────────────────────
+            ":co_re_objects",
+            ":co_re_test_objects",
+            ":dyninst_debug_objects",
+            ":prebuilt_objects",
+            ":prebuilt_test_objects",
+            ":runtime_sources",
+            ":runtime_test_sources",
             "//pkg/ebpf/kernelbugs:uprobe-trigger",
-            # ── Runtime compilation bundles (flattened .c) ─────────────
-            "//pkg/ebpf/bytecode:oom-kill_flat",
-            "//pkg/ebpf/bytecode:tcp-queue-length_flat",
-            "//pkg/ebpf/bytecode:usm_flat",
-            "//pkg/ebpf/bytecode:shared-libraries_flat",
-            "//pkg/ebpf/bytecode:conntrack_flat",
-            "//pkg/ebpf/bytecode:tracer_flat",
-            "//pkg/ebpf/bytecode:offsetguess-test_flat",
-            "//pkg/ebpf/bytecode:runtime-security_flat",
-            "//pkg/ebpf/bytecode:gpu_flat",
         ],
         "//conditions:default": [],
     }) + select({
@@ -158,10 +371,265 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 
+# Linux-only, so ebpf_test stays analyzable on other platforms.
+filegroup(
+    name = "debug_ebpf_programs",
+    srcs = select({
+        "@platforms//os:linux": [
+            ":co_re_debug_objects",
+            ":prebuilt_debug_objects",
+        ],
+        "//conditions:default": [],
+    }),
+    visibility = ["//visibility:public"],
+)
+
+# Stages eBPF assets into the source tree, as `dda inv system-probe.object-files` does:
+#   bazel run //pkg/ebpf:install_object_files -- --destdir=$PWD
+config_setting(
+    name = "ebpf_aarch64",
+    constraint_values = ["@platforms//cpu:aarch64"],
+)
+
+# The arch directories must match get_ebpf_build_dir() in tasks/system_probe.py.
+pkg_files(
+    name = "install_prebuilt_objects",
+    srcs = [":prebuilt_objects"],
+    attributes = pkg_attributes(mode = "644"),
+    prefix = select({
+        ":ebpf_aarch64": "pkg/ebpf/bytecode/build/arm64",
+        "//conditions:default": "pkg/ebpf/bytecode/build/x86_64",
+    }),
+    visibility = ["//bazel/kmt:__subpackages__"],
+)
+
+pkg_files(
+    name = "install_co_re_objects",
+    srcs = [":co_re_objects"],
+    attributes = pkg_attributes(mode = "644"),
+    prefix = select({
+        ":ebpf_aarch64": "pkg/ebpf/bytecode/build/arm64/co-re",
+        "//conditions:default": "pkg/ebpf/bytecode/build/x86_64/co-re",
+    }),
+    visibility = ["//bazel/kmt:__subpackages__"],
+)
+
+pkg_files(
+    name = "install_runtime_sources",
+    srcs = [":runtime_sources"],
+    attributes = pkg_attributes(mode = "644"),
+    prefix = "pkg/ebpf/bytecode/build/runtime",
+    visibility = ["//bazel/kmt:__subpackages__"],
+)
+
+pkg_files(
+    name = "install_runtime_hashes",
+    srcs = [
+        "//pkg/ebpf/bytecode:conntrack_gen",
+        "//pkg/ebpf/bytecode:gpu_gen",
+        "//pkg/ebpf/bytecode:offsetguess-test_gen",
+        "//pkg/ebpf/bytecode:oom-kill_gen",
+        "//pkg/ebpf/bytecode:runtime-security_gen",
+        "//pkg/ebpf/bytecode:shared-libraries_gen",
+        "//pkg/ebpf/bytecode:skb-parse-test_gen",
+        "//pkg/ebpf/bytecode:tcp-queue-length_gen",
+        "//pkg/ebpf/bytecode:tracer_gen",
+        "//pkg/ebpf/bytecode:usm_gen",
+    ],
+    attributes = pkg_attributes(mode = "644"),
+    prefix = "pkg/ebpf/bytecode/runtime",
+)
+
+pkg_files(
+    name = "install_kernelbugs_objects",
+    srcs = ["//pkg/ebpf/kernelbugs:uprobe-trigger.stripped"],
+    attributes = pkg_attributes(mode = "644"),
+    prefix = "pkg/ebpf/kernelbugs/c",
+)
+
+pkg_files(
+    name = "install_kernelbugs_binaries",
+    srcs = select({
+        ":ebpf_aarch64": [],
+        "//conditions:default": ["//pkg/ebpf/kernelbugs:detect-seccomp-bug"],
+    }),
+    attributes = pkg_attributes(mode = "755"),
+    prefix = "pkg/ebpf/kernelbugs/c",
+)
+
+ebpf_pkg_install(
+    name = "install_object_files",
+    srcs = [
+        ":install_co_re_objects",
+        ":install_kernelbugs_binaries",
+        ":install_kernelbugs_objects",
+        ":install_prebuilt_objects",
+        ":install_runtime_hashes",
+        ":install_runtime_sources",
+    ],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+# CWS unit tests load Baloum builds under the shipped object names.
+pkg_files(
+    name = "install_prebuilt_objects_without_cws",
+    srcs = [":prebuilt_objects"],
+    attributes = pkg_attributes(mode = "644"),
+    excludes = [
+        "//pkg/security/ebpf/c/prebuilt:runtime-security-fentry.stripped",
+        "//pkg/security/ebpf/c/prebuilt:runtime-security-syscall-wrapper.stripped",
+        "//pkg/security/ebpf/c/prebuilt:runtime-security.stripped",
+    ],
+    prefix = select({
+        ":ebpf_aarch64": "pkg/ebpf/bytecode/build/arm64",
+        "//conditions:default": "pkg/ebpf/bytecode/build/x86_64",
+    }),
+)
+
+pkg_files(
+    name = "install_baloum_objects",
+    srcs = [
+        "//pkg/security/ebpf/c/prebuilt:runtime-security-baloum",
+        "//pkg/security/ebpf/c/prebuilt:runtime-security-fentry-baloum",
+        "//pkg/security/ebpf/c/prebuilt:runtime-security-syscall-wrapper-baloum",
+    ],
+    attributes = pkg_attributes(mode = "444"),
+    prefix = select({
+        ":ebpf_aarch64": "pkg/ebpf/bytecode/build/arm64",
+        "//conditions:default": "pkg/ebpf/bytecode/build/x86_64",
+    }),
+    renames = {
+        "//pkg/security/ebpf/c/prebuilt:runtime-security-baloum": "runtime-security.o",
+        "//pkg/security/ebpf/c/prebuilt:runtime-security-fentry-baloum": "runtime-security-fentry.o",
+        "//pkg/security/ebpf/c/prebuilt:runtime-security-syscall-wrapper-baloum": "runtime-security-syscall-wrapper.o",
+    },
+)
+
+ebpf_pkg_install(
+    name = "install_object_files_baloum",
+    srcs = [
+        ":install_baloum_objects",
+        ":install_co_re_objects",
+        ":install_kernelbugs_binaries",
+        ":install_kernelbugs_objects",
+        ":install_prebuilt_objects_without_cws",
+        ":install_runtime_hashes",
+        ":install_runtime_sources",
+    ],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+pkg_files(
+    name = "install_prebuilt_debug_objects",
+    srcs = [":prebuilt_debug_objects"],
+    attributes = pkg_attributes(mode = "644"),
+    prefix = select({
+        ":ebpf_aarch64": "pkg/ebpf/bytecode/build/arm64",
+        "//conditions:default": "pkg/ebpf/bytecode/build/x86_64",
+    }),
+)
+
+pkg_files(
+    name = "install_co_re_debug_objects",
+    srcs = [":co_re_debug_objects"],
+    attributes = pkg_attributes(mode = "644"),
+    prefix = select({
+        ":ebpf_aarch64": "pkg/ebpf/bytecode/build/arm64/co-re",
+        "//conditions:default": "pkg/ebpf/bytecode/build/x86_64/co-re",
+    }),
+)
+
+ebpf_pkg_install(
+    name = "install_debug_object_files",
+    srcs = [
+        ":install_co_re_debug_objects",
+        ":install_prebuilt_debug_objects",
+    ],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+pkg_files(
+    name = "install_prebuilt_test_objects",
+    srcs = [":prebuilt_test_objects"],
+    attributes = pkg_attributes(mode = "644"),
+    prefix = select({
+        ":ebpf_aarch64": "pkg/ebpf/bytecode/build/arm64",
+        "//conditions:default": "pkg/ebpf/bytecode/build/x86_64",
+    }),
+    visibility = ["//bazel/kmt:__subpackages__"],
+)
+
+pkg_files(
+    name = "install_co_re_test_objects",
+    srcs = [
+        ":co_re_test_objects",
+        ":dyninst_debug_objects",
+    ],
+    attributes = pkg_attributes(mode = "644"),
+    prefix = select({
+        ":ebpf_aarch64": "pkg/ebpf/bytecode/build/arm64/co-re",
+        "//conditions:default": "pkg/ebpf/bytecode/build/x86_64/co-re",
+    }),
+    visibility = ["//bazel/kmt:__subpackages__"],
+)
+
+pkg_files(
+    name = "install_runtime_test_sources",
+    srcs = [":runtime_test_sources"],
+    attributes = pkg_attributes(mode = "644"),
+    prefix = "pkg/ebpf/bytecode/build/runtime",
+    visibility = ["//bazel/kmt:__subpackages__"],
+)
+
+pkg_files(
+    name = "install_cws_prebuilt_objects",
+    srcs = [
+        "//pkg/security/ebpf/c/prebuilt:runtime-security.stripped",
+        "//pkg/security/ebpf/c/prebuilt:runtime-security-fentry.stripped",
+        "//pkg/security/ebpf/c/prebuilt:runtime-security-offset-guesser.stripped",
+        "//pkg/security/ebpf/c/prebuilt:runtime-security-syscall-wrapper.stripped",
+    ],
+    attributes = pkg_attributes(mode = "644"),
+    prefix = select({
+        ":ebpf_aarch64": "pkg/ebpf/bytecode/build/arm64",
+        "//conditions:default": "pkg/ebpf/bytecode/build/x86_64",
+    }),
+)
+
+pkg_files(
+    name = "install_cws_runtime_sources",
+    srcs = ["//pkg/ebpf/bytecode:runtime-security_flat"],
+    attributes = pkg_attributes(mode = "644"),
+    prefix = select({
+        ":ebpf_aarch64": "pkg/ebpf/bytecode/build/arm64/runtime",
+        "//conditions:default": "pkg/ebpf/bytecode/build/x86_64/runtime",
+    }),
+)
+
+pkg_filegroup(
+    name = "install_cws_ebpf_files",
+    srcs = [
+        ":install_cws_prebuilt_objects",
+        ":install_cws_runtime_sources",
+    ],
+    visibility = ["//bazel/kmt:__subpackages__"],
+)
+
+ebpf_pkg_install(
+    name = "install_test_object_files",
+    srcs = [
+        ":install_co_re_test_objects",
+        ":install_prebuilt_test_objects",
+        ":install_runtime_test_sources",
+    ],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
 go_library(
     name = "ebpf",
     srcs = [
         "btf.go",
+        "cache.go",
         "co_re.go",
         "co_re_load.go",
         "co_re_load_testutil.go",
@@ -172,7 +640,6 @@ go_library(
         "debug_handlers.go",
         "debuglog_dumper.go",
         "ebpf.go",
-        "ksyms.go",
         "ksyms_bpf.go",
         "manager.go",
         "map_cleaner.go",
@@ -182,6 +649,7 @@ go_library(
         "perf_ring_buffer.go",
         "preprocess.go",
         "printk_patcher.go",
+        "printk_patcher_linux.go",
         "probes.go",
         "rc_btf.go",
         "status_codes.go",
@@ -193,9 +661,9 @@ go_library(
         "//pkg/config/setup",
         "//pkg/config/utils",
         "//pkg/ebpf/bytecode",
-        "//pkg/process/util",
         "//pkg/system-probe/config",
         "//pkg/util/kernel",
+        "//pkg/util/log",
     ] + select({
         "@rules_go//go/platform:android": [
             "//comp/core/telemetry/def",
@@ -203,12 +671,12 @@ go_library(
             "//comp/core/telemetry/impl/noops",
             "//comp/remote-config/rcclient/def",
             "//pkg/ebpf/btf",
+            "//pkg/ebpf/ksyms",
             "//pkg/ebpf/maps",
             "//pkg/ebpf/names",
             "//pkg/remoteconfig/state",
             "//pkg/util/archive",
             "//pkg/util/funcs",
-            "//pkg/util/log",
             "//pkg/util/sync",
             "//pkg/version",
             "@com_github_cilium_ebpf//:ebpf",
@@ -228,12 +696,12 @@ go_library(
             "//comp/core/telemetry/impl/noops",
             "//comp/remote-config/rcclient/def",
             "//pkg/ebpf/btf",
+            "//pkg/ebpf/ksyms",
             "//pkg/ebpf/maps",
             "//pkg/ebpf/names",
             "//pkg/remoteconfig/state",
             "//pkg/util/archive",
             "//pkg/util/funcs",
-            "//pkg/util/log",
             "//pkg/util/sync",
             "//pkg/version",
             "@com_github_cilium_ebpf//:ebpf",
@@ -254,24 +722,34 @@ go_library(
 dd_agent_go_test(
     name = "ebpf_test",
     srcs = [
+        "btf_cache_test.go",
         "btf_test.go",
+        "cache_test.go",
         "co_re_telemetry_test.go",
+        "config_test.go",
         "feature_test.go",
         "ksyms_bpf_test.go",
-        "ksyms_test.go",
         "manager_test.go",
         "map_cleaner_test.go",
         "preprocess_test.go",
+        "printk_patcher_assets_test.go",
         "printk_patcher_test.go",
         "probes_test.go",
         "rc_btf_test.go",
         "time_test.go",
     ],
-    data = glob(["testdata/**"]),
+    data = glob(["testdata/**"]) + [":debug_ebpf_programs"],
     embed = [":ebpf"],
+    env = select({
+        "@platforms//os:linux": {"PRINTK_PATCHER_TEST_ASSETS": "$(rlocationpaths :debug_ebpf_programs)"},
+        "//conditions:default": {},
+    }),
     gotags_sets = [["bpf"]],
     deps = [
-        "@com_github_stretchr_testify//assert",
+        "//pkg/config/mock",
+        "//pkg/config/model",
+        "//pkg/util/log",
+        "@com_github_stretchr_testify//require",
     ] + select({
         "@rules_go//go/platform:android": [
             "//comp/core/telemetry/impl/noops",
@@ -283,15 +761,15 @@ dd_agent_go_test(
             "//pkg/remoteconfig/state",
             "//pkg/security/ebpf/kernel",
             "//pkg/util/kernel",
-            "//pkg/util/log",
             "@com_github_cilium_ebpf//:ebpf",
             "@com_github_cilium_ebpf//asm",
             "@com_github_cilium_ebpf//features",
             "@com_github_cilium_ebpf//rlimit",
             "@com_github_datadog_ebpf_manager//:ebpf-manager",
             "@com_github_datadog_ebpf_manager//tracefs",
+            "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//mock",
-            "@com_github_stretchr_testify//require",
+            "@rules_go//go/runfiles",
         ],
         "@rules_go//go/platform:linux": [
             "//comp/core/telemetry/impl/noops",
@@ -303,15 +781,15 @@ dd_agent_go_test(
             "//pkg/remoteconfig/state",
             "//pkg/security/ebpf/kernel",
             "//pkg/util/kernel",
-            "//pkg/util/log",
             "@com_github_cilium_ebpf//:ebpf",
             "@com_github_cilium_ebpf//asm",
             "@com_github_cilium_ebpf//features",
             "@com_github_cilium_ebpf//rlimit",
             "@com_github_datadog_ebpf_manager//:ebpf-manager",
             "@com_github_datadog_ebpf_manager//tracefs",
+            "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//mock",
-            "@com_github_stretchr_testify//require",
+            "@rules_go//go/runfiles",
         ],
         "//conditions:default": [],
     }),

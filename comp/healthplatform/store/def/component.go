@@ -5,22 +5,49 @@
 
 // Package store provides the interface for the health platform store component.
 // The store is the central state owner: it receives issue reports, owns the
-// in-memory issue map, persists state to disk, and exposes the local
+// in-memory issue map, persists lifecycle state, and exposes the local
 // /health-platform/issues HTTP endpoint.
 package store
 
 // team: fleet-remediation
 
 import (
+	"errors"
+
 	healthplatformpayload "github.com/DataDog/agent-payload/v5/healthplatform"
+	"go.uber.org/fx"
 )
+
+// NewIssueLimits overrides the default limit of 100 pending `ReportIssue` of new issues per IssueType.
+// The store's total bound still applies.
+type NewIssueLimits map[string]int
+
+// NewIssueLimitsProvider provides NewIssueLimits from an fx constructor. When
+// several set one IssueType, the highest limit wins.
+type NewIssueLimitsProvider struct {
+	fx.Out
+
+	Limits NewIssueLimits `group:"health_platform_new_issue_limits"`
+}
+
+// ErrQueueFull is returned when the store dropped a change, which nothing
+// retries:
+//   - any change, while the store is stopping;
+//   - a report of a new issue, when too many are pending for its IssueType
+//     or in total;
+//   - a resolution that may change nothing, when too many are pending: the
+//     issue is unknown (not held, nothing pending, not resolved within the
+//     last day), or its resolution is already pending, and still applies.
+//
+// Drops are counted in health_platform.operations_dropped.
+var ErrQueueFull = errors.New("health platform dropped the change: the store is stopping, or too many changes of its kind are pending")
 
 // IssuesObserver holds the channels the store writes issue events into.
 // It is the extension point for reactive integrations — e.g. an MCP server
 // exposing issues to AI agents for proactive remediation.
 type IssuesObserver struct {
 	// ResolvedCh receives issues when they transition to RESOLVED, including
-	// resolved issues recovered from disk on startup.
+	// resolved issues recovered from persistence on startup.
 	ResolvedCh chan *healthplatformpayload.Issue
 }
 
@@ -28,13 +55,21 @@ type IssuesObserver struct {
 type Component interface {
 	// RegisterIssuesObserver registers a state-change listener. Multiple observers
 	// may be registered. Observers registered before OnStart also receive
-	// resolved issues recovered from disk on startup.
+	// resolved issues recovered from persistence on startup.
 	RegisterIssuesObserver(obs IssuesObserver)
 
 	// ReportIssue records a new or ongoing issue keyed by issue.Id. Two calls
 	// with the same issue.Id update the same instance (state machine: new →
-	// ongoing). issue.IssueName is used as the issue-type key for telemetry
-	// and persistence. Call ResolveIssue to mark an issue as resolved.
+	// ongoing). issue.IssueName is the issue-type key for persistence, and
+	// issue.IssueType tags its telemetry. Call ResolveIssue to mark an issue as
+	// resolved.
+	//
+	// ReportIssue never blocks: it records the report, which applies in call
+	// order, so a query to the store right after it may not see it yet.
+	// A report replaces the issue id's pending one, so only the latest is applied and logged. An
+	// unknown severity is stored as ISSUE_SEVERITY_UNSPECIFIED. Returns an
+	// error on invalid input (including non-UTF-8 IssueName or IssueType), or
+	// ErrQueueFull.
 	ReportIssue(issue *healthplatformpayload.Issue) error
 
 	// =========================================================================
@@ -53,10 +88,13 @@ type Component interface {
 	// =========================================================================
 
 	// ResolveIssue marks the issue with the given IssueId as resolved.
-	// No-op if no such issue is currently active.
-	ResolveIssue(issueID string)
+	// No-op if no such issue is active. Like ReportIssue, it doesn't wait. The
+	// resolution of an issue the store holds, has pending, or resolved within
+	// the last day is always kept while the store runs; see ErrQueueFull.
+	ResolveIssue(issueID string) error
 
-	// ResolveAllIssues marks every active issue as resolved.
+	// ResolveAllIssues marks every active issue as resolved. Like ReportIssue,
+	// it queues the change and returns without waiting for it to apply.
 	ResolveAllIssues()
 
 	// GetActiveIssueIDsByIssueName returns the IDs of all currently active issues
@@ -77,4 +115,9 @@ type Component interface {
 	// ("host", hostname) otherwise. Callers pass the hostname they already
 	// resolved for the report so Host.Hostname and resource_id can't diverge.
 	ResourceIdentity(hostname string) (resourceType string, resourceID string)
+
+	// ResourceID returns the resource_id outbound reports carry for this
+	// agent, i.e. ResourceIdentity of this agent's hostname. Issues scoped to
+	// the reporting resource append it to their id so both always agree.
+	ResourceID() string
 }

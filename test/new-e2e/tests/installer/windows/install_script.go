@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
@@ -72,10 +73,11 @@ func (b *baseInstaller) getInstallerURL(params Params) (string, error) {
 
 // getBaseEnvVars returns the common environment variables for installation.
 // It combines the default environment variables with any extra variables provided in params.
-// Always sets DD_REMOTE_UPDATES to true to ensure remote updates are enabled.
+// DD_REMOTE_UPDATES defaults to true so remote updates are enabled unless the extra variables override it.
 func (b *baseInstaller) getBaseEnvVars() map[string]string {
 	envVars := installer.InstallScriptEnv(e2eos.AMD64Arch)
-	envVars["DD_API_KEY"] = installer.GetAPIKey()
+	envVars["DD_API_KEY"] = packages.APIKey()
+	envVars["DD_REMOTE_UPDATES"] = "true"
 	// Skip the version-handoff in `setup` by default so each test exercises the
 	// locally-uploaded installer.exe rather than re-execing into the OCI-
 	// published one (which would otherwise fire because InstallScriptEnv pins
@@ -84,7 +86,6 @@ func (b *baseInstaller) getBaseEnvVars() map[string]string {
 	// extraEnvVars (see TestSetupHandoff).
 	envVars["DD_INSTALLER_FROM_VERSION_HANDOFF"] = "true"
 	maps.Copy(envVars, b.params.extraEnvVars)
-	envVars["DD_REMOTE_UPDATES"] = "true"
 	return envVars
 }
 

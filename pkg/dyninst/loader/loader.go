@@ -237,6 +237,9 @@ func (l *Loader) Close() (err error) {
 
 // Program represents a loaded eBPF program.
 type Program struct {
+	// Collection is nil in Programs that tests build without loading
+	// anything into the kernel. Program's methods treat a nil Collection
+	// as one with no maps.
 	Collection   *ebpf.Collection
 	BpfProgram   *ebpf.Program
 	Attachpoints []BPFAttachPoint
@@ -303,6 +306,9 @@ type RuntimeStats struct {
 // eBPF). The returned slice has length equal to the program's probe
 // count.
 func (p *Program) RuntimeStats() []RuntimeStats {
+	if p.Collection == nil {
+		return nil
+	}
 	statsMap, ok := p.Collection.Maps["stats_buf"]
 	if !ok {
 		return nil
@@ -331,6 +337,74 @@ func (p *Program) RuntimeStats() []RuntimeStats {
 	return out
 }
 
+// MetricError is the kind of an evaluation error recorded for a metric probe.
+// Must be kept in sync with metric_error_t in ../ebpf/types.h.
+type MetricError uint8
+
+const (
+	// MetricErrorNone means that no evaluation error was recorded.
+	MetricErrorNone MetricError = 0
+	// MetricErrorValueUnavailable means that the value couldn't be read.
+	MetricErrorValueUnavailable MetricError = 1
+	// MetricErrorValueNilDeref means that evaluating the value dereferenced
+	// a nil pointer.
+	MetricErrorValueNilDeref MetricError = 2
+	// MetricErrorValueOutOfBounds means that evaluating the value indexed a
+	// collection out of bounds.
+	MetricErrorValueOutOfBounds MetricError = 3
+	// MetricErrorCondition means that the condition couldn't be evaluated.
+	MetricErrorCondition MetricError = 4
+	// MetricErrorConditionNilDeref means that evaluating the condition
+	// dereferenced a nil pointer.
+	MetricErrorConditionNilDeref MetricError = 5
+)
+
+// MetricState is the state of a metric probe, as recorded by the BPF
+// program. Like RuntimeStats, the counters are cumulative over the lifetime
+// of the program.
+type MetricState struct {
+	// Sum is the running sum of a count probe's values.
+	Sum int64
+	// Value holds the bits of a gauge probe's most recent value, sign- or
+	// zero-extended to 64 bits for integers.
+	Value uint64
+	// Updates is the number of times the probe's metric was updated.
+	Updates uint64
+	// EvalErrors is the number of hits that weren't counted because the
+	// probe's condition or value couldn't be evaluated.
+	EvalErrors uint64
+	// LastError is the kind of the most recent evaluation error.
+	LastError MetricError
+}
+
+// MetricStates returns the state of the program's metric probes, indexed by
+// the IR probe_id. Entries of probes that aren't metric probes are zero.
+func (p *Program) MetricStates() []MetricState {
+	m, ok := p.Collection.Maps[metricsBufMapName]
+	if !ok {
+		return nil
+	}
+	out := make([]MetricState, m.MaxEntries())
+	entries := m.Iterate()
+	var key uint32
+	var value metricState
+	for entries.Next(&key, &value) {
+		if int(key) >= len(out) {
+			continue
+		}
+		out[key] = MetricState{
+			Sum:        value.Sum,
+			Value:      value.Value,
+			Updates:    value.Updates,
+			EvalErrors: value.Eval_errors,
+			LastError:  MetricError(value.Last_error),
+		}
+	}
+	return out
+}
+
+const metricsBufMapName = "metrics_buf"
+
 const defaultRingbufSize = 1 << 20 // 1 MiB
 const ringbufMapName = "out_ringbuf"
 
@@ -351,6 +425,9 @@ const dropNotifyLostAtMapName = "drop_notify_lost_at"
 // because the side-channel ringbuf was full. Returns 0 if no failure has
 // ever been recorded for this program (or if the map is unavailable).
 func (p *Program) DropNotifyLostAt() uint64 {
+	if p.Collection == nil {
+		return 0
+	}
 	m, ok := p.Collection.Maps[dropNotifyLostAtMapName]
 	if !ok {
 		return 0
@@ -603,6 +680,11 @@ func (l *Loader) loadData(
 	); err != nil {
 		return nil, fmt.Errorf("failed to set trace_context_type_id: %w", err)
 	}
+	if err := setVariable(
+		spec, "session_throttler_idx", serialized.sessionThrottlerIdx,
+	); err != nil {
+		return nil, fmt.Errorf("failed to set session_throttler_idx: %w", err)
+	}
 	// Allow a program to avoid setting common constants if it doesn't have
 	// any. This is something of a hack to allow for the rcscrape program to
 	// avoid needing constants, and corresponds to similar flexibility in the
@@ -678,6 +760,13 @@ func (l *Loader) loadData(
 		return nil, errors.New("stats_buf map not found in eBPF spec")
 	}
 	statsBufMapSpec.MaxEntries = statsBufSize
+	// metrics_buf is also keyed by probe_id. Only the entries of metric
+	// probes are used.
+	metricsBufMapSpec, ok := spec.Maps[metricsBufMapName]
+	if !ok {
+		return nil, errors.New("metrics_buf map not found in eBPF spec")
+	}
+	metricsBufMapSpec.MaxEntries = statsBufSize
 
 	if l.config.dyninstDebugEnabled {
 		err = setVariable(spec, "debug_level", uint32(l.config.dyninstDebugLevel))
@@ -717,6 +806,12 @@ func setCommonConstants(spec *ebpf.CollectionSpec, serialized *serializedProgram
 	if err := setVariable(
 		spec, "OFFSET_runtime_dot_moduledata__types",
 		serialized.goModuledataInfo.TypesOffset,
+	); err != nil {
+		return err
+	}
+	if err := setVariable(
+		spec, "OFFSET_runtime_dot_moduledata__etypes",
+		serialized.goModuledataInfo.ETypesOffset,
 	); err != nil {
 		return err
 	}

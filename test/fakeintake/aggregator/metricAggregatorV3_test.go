@@ -6,10 +6,11 @@
 package aggregator
 
 import (
+	"github.com/DataDog/datadog-agent/pkg/zstd"
+
 	"testing"
 	"time"
 
-	"github.com/DataDog/zstd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protowire"
@@ -196,7 +197,7 @@ func buildCompressedV3Payload(t *testing.T, raw []byte) []byte {
 
 func zstdCompress(t *testing.T, raw []byte) []byte {
 	t.Helper()
-	compressed, err := zstd.CompressLevel(nil, raw, 1)
+	compressed, err := zstd.CompressLevel(nil, raw, zstd.LevelFromInt(1))
 	require.NoError(t, err)
 	return compressed
 }
@@ -222,7 +223,7 @@ func TestParseMetricSeriesV3_SketchInSeriesPayloadErrors(t *testing.T) {
 			DictNameStr:        nameStr,
 			DictTagStr:         nil,
 			DictTagsets:        []int64{0},
-			Types:              []uint64{uint64(intake_v3.MetricType_Sketch) | uint64(intake_v3.ValueType_Zero)},
+			Types:              []uint64{uint64(intake_v3.MetricType_DDSketch) | uint64(intake_v3.ValueType_Zero)},
 			NameRefs:           []int64{1},
 			TagsetRefs:         []int64{0},
 			ResourcesRefs:      []int64{0},
@@ -231,7 +232,7 @@ func TestParseMetricSeriesV3_SketchInSeriesPayloadErrors(t *testing.T) {
 			Intervals:          []uint64{0},
 			NumPoints:          []uint64{1},
 			Timestamps:         []int64{1000},
-			SketchNumBins:      []uint64{0},
+			NumBins:            []uint64{0},
 			ValsSint64:         []int64{0},
 		},
 	}

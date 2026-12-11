@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"os/user"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"syscall"
@@ -19,9 +20,9 @@ import (
 	"github.com/mdlayher/vsock"
 	"google.golang.org/grpc"
 
+	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/security/seclog"
-	grpcutil "github.com/DataDog/datadog-agent/pkg/util/grpc"
 	"github.com/DataDog/datadog-agent/pkg/util/system/socket"
 )
 
@@ -57,8 +58,14 @@ func getDDAgentIDs() (int, int) {
 	return uid, gid
 }
 
-// NewServer returns a new gRPC server
-func NewServer(family string, address string) *Server {
+// NewServer returns a new gRPC server. TCP endpoints require TLS and the IPC auth token, so ipcComp
+// must be set for them; it is ignored for the other socket families.
+func NewServer(family string, address string, ipcComp ipc.Component) (*Server, error) {
+	opts, err := serverOptions(family, ipcComp)
+	if err != nil {
+		return nil, err
+	}
+
 	// force socket cleanup of previous socket not cleanup
 	if family == "unix" {
 		if err := os.Remove(address); err != nil && !os.IsNotExist(err) {
@@ -66,14 +73,11 @@ func NewServer(family string, address string) *Server {
 		}
 	}
 
-	// Add gRPC metrics interceptors
-	opts := grpcutil.ServerOptionsWithMetrics()
-
 	return &Server{
 		family:  family,
 		address: address,
 		server:  grpc.NewServer(opts...),
-	}
+	}, nil
 }
 
 // ServiceRegistrar returns the gRPC server
@@ -106,6 +110,12 @@ func (g *Server) Start() error {
 		seclog.Infof("starting runtime security agent gRPC server on vsock port %d with host context", port)
 		ln, err = vsock.ListenContextID(cid, uint32(port), &vsock.Config{})
 	} else {
+		if g.family == "unix" {
+			// the socket directory may not exist yet, for instance for the default cmd socket of a vsock setup
+			if err := os.MkdirAll(filepath.Dir(g.address), 0755); err != nil {
+				return fmt.Errorf("unable to create the runtime security socket directory: %w", err)
+			}
+		}
 		ln, err = net.Listen(g.family, g.address)
 	}
 

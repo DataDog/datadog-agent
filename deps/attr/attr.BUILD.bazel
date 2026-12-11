@@ -1,6 +1,7 @@
 load("@@//bazel/rules/dd_packaging:dd_cc_packaged.bzl", "dd_cc_packaged")
 load("@@//compliance/rules:purl.bzl", "purl_for_generic")
 load("@@//compliance/rules:ship_source_offer.bzl", "ship_source_offer")
+load("@attr_constants//:constants.bzl", "URL", "VERSION")
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_shared_library")
@@ -12,8 +13,6 @@ package(default_package_metadata = [
     ":ship_source_offer",
 ])
 
-_VERSION = "2.5.1"
-
 package_metadata(
     name = "package_metadata",
     attributes = [
@@ -21,9 +20,9 @@ package_metadata(
         ":ship_source_offer",
     ],
     purl = purl_for_generic(
-        download_url = "https://download.savannah.nongnu.org/releases/attr/attr-{version}.tar.xz",
+        download_url = URL,
         package = "attr",
-        version = _VERSION,
+        version = VERSION,
     ),
 )
 
@@ -76,12 +75,10 @@ cc_library(
         "libattr/attr_copy_fd.c",
         "libattr/attr_copy_file.c",
         "libattr/libattr.c",
-        "libattr/libattr.h",
         "libattr/syscalls.c",
     ],
     hdrs = _PUBLIC_HEADERS,
     copts = [
-        "-include $(execpath libattr/libattr.h)",
         "-O2",
     ],
     implementation_deps = [
@@ -119,10 +116,10 @@ pkg_files(
 
 dd_cc_packaged(
     name = "attr_pkg",
+    data = [":hdr_files"],
     dest_dir = "embedded/lib",
     input = ":attr",
-    installed_files = [":hdr_files"],
-    version = "1.1.2501",
+    version = "1.1.2600",
     visibility = ["//visibility:public"],
 )
 

@@ -44,10 +44,12 @@ func Fail(stderr string, exit uint32) FakeResponse {
 	return FakeResponse{Stderr: stderr, ExitStatus: exit}
 }
 
+// FakeData takes a mapping from commands to responses and generates a ShellFunc
+// that responds (statically) to each command with the specified response.
 func FakeData(data map[string]FakeResponse) ShellFunc {
-	return func(shell *ShellContext) uint32 {
+	return func(commands string, shell *ShellContext) uint32 {
 		var exitStatus uint32
-		for _, command := range strings.Split(shell.command, "\n") {
+		for _, command := range strings.Split(commands, "\n") {
 			command = strings.TrimSpace(command)
 			if command == "" {
 				continue
@@ -71,22 +73,86 @@ func FakeData(data map[string]FakeResponse) ShellFunc {
 	}
 }
 
+// Session modes, reported via ShellContext.mode.
+const (
+	modeExec  = "exec"
+	modeShell = "shell"
+)
+
+// ShellContext is the per-session state handed to a ShellFunc. It is created
+// once per session and shared by every command in it.
 type ShellContext struct {
-	command        string
+	mode           string
 	stdin          *bufio.Reader
 	stdout, stderr io.Writer
 }
 
-func NewShellContext(command string, ch ssh.Channel) *ShellContext {
+// NewShellContext returns the context for a session in the given mode. An
+// interactive shell runs on a terminal, which has no separate error stream,
+// so in shell mode stderr goes to stdout; this also keeps an error message in
+// order with the prompt that follows it.
+func NewShellContext(mode string, ch ssh.Channel) *ShellContext {
+	stderr := ch.Stderr()
+	if mode == modeShell {
+		stderr = ch
+	}
 	return &ShellContext{
-		command: command,
-		stdin:   bufio.NewReader(ch),
-		stdout:  ch,
-		stderr:  ch.Stderr(),
+		mode:   mode,
+		stdin:  bufio.NewReader(ch),
+		stdout: ch,
+		stderr: stderr,
 	}
 }
 
-type ShellFunc func(*ShellContext) (returnCode uint32)
+// ShellFunc responds to a command. In exec mode it is called once with the
+// whole exec payload; in shell mode it is called once per line read from stdin.
+type ShellFunc func(command string, shell *ShellContext) (returnCode uint32)
+
+// SessionFactory is called once per session to produce the ShellFunc that will
+// handle every command in that session. It may write to the context (e.g. a
+// banner or initial prompt) before any command arrives.
+type SessionFactory func(*ShellContext) ShellFunc
+
+// StaticSession returns a SessionFactory that uses f for every session.
+func StaticSession(f ShellFunc) SessionFactory {
+	return func(*ShellContext) ShellFunc { return f }
+}
+
+// FakeASA returns a SessionFactory for a Cisco ASA whose pager is on at the
+// start of every session, paging running-config output after pagerLines
+// lines until "terminal pager 0" turns it off.
+func FakeASA(runningConfig string, pagerLines int) SessionFactory {
+	return func(*ShellContext) ShellFunc {
+		pagerEnabled := true
+		return func(command string, shell *ShellContext) uint32 {
+			switch strings.TrimSpace(command) {
+			case "":
+				return 0
+			case "terminal pager 0":
+				pagerEnabled = false
+				return 0
+			case "more system:running-config":
+				out := runningConfig
+				if pagerEnabled {
+					out = paginate(out, pagerLines)
+				}
+				_, _ = io.WriteString(shell.stdout, out)
+				return 0
+			default:
+				_, _ = fmt.Fprintf(shell.stderr, "ERROR: %% Invalid input detected at '^' marker.\n")
+				return 1
+			}
+		}
+	}
+}
+
+func paginate(s string, lines int) string {
+	parts := strings.SplitAfter(s, "\n")
+	if lines <= 0 || len(parts) <= lines {
+		return s
+	}
+	return strings.Join(parts[:lines], "") + "<--- More --->"
+}
 
 // FakeSSHServer is an in-process SSH server backed by a map of canned
 // command -> response replies. It is intended for tests that exercise the
@@ -97,9 +163,15 @@ type ShellFunc func(*ShellContext) (returnCode uint32)
 // deterministically — this matters when a test wants to assert that NewSession
 // fails after the server goes away.
 type FakeSSHServer struct {
-	listener  net.Listener
-	hostKey   ssh.Signer
-	getOutput ShellFunc
+	listener   net.Listener
+	hostKey    ssh.Signer
+	newSession SessionFactory
+	onRequest  func(reqType string) // optional; called before each session request is handled
+
+	banner    string
+	prompt    string
+	echo      bool
+	eagerEcho bool
 
 	expectedUser     string
 	expectedPassword string
@@ -122,6 +194,39 @@ func WithCredentials(user, password string) FakeServerOption {
 	}
 }
 
+// WithRequestHook registers f to be called with each session request's type
+// (e.g. "pty-req", "shell") before the server handles it. f may block to
+// simulate a slow device.
+func WithRequestHook(f func(reqType string)) FakeServerOption {
+	return func(s *FakeSSHServer) {
+		s.onRequest = f
+	}
+}
+
+// WithBanner sets text written once when an interactive shell starts.
+func WithBanner(banner string) FakeServerOption {
+	return func(s *FakeSSHServer) { s.banner = banner }
+}
+
+// WithPrompt sets the prompt written when an interactive shell starts and
+// after each command, e.g. "fw01# ".
+func WithPrompt(prompt string) FakeServerOption {
+	return func(s *FakeSSHServer) { s.prompt = prompt }
+}
+
+// WithEcho echoes each line read in an interactive shell back to the client
+// before running it, as a device's terminal does.
+func WithEcho() FakeServerOption {
+	return func(s *FakeSSHServer) { s.echo = true }
+}
+
+// WithEagerEcho echoes each line as soon as it is read rather than after the
+// previous command finishes, as real devices do. A client that writes several
+// lines up front then sees their echoes above the output they belong to.
+func WithEagerEcho() FakeServerOption {
+	return func(s *FakeSSHServer) { s.echo, s.eagerEcho = true, true }
+}
+
 // StartFakeSSHServer launches an in-process SSH server on 127.0.0.1 with a
 // random port. The server is shut down via t.Cleanup, which closes the
 // listener and every accepted connection.
@@ -132,6 +237,13 @@ func StartFakeSSHServer(t *testing.T, outputs map[string]FakeResponse, opts ...F
 // StartFakeSSHServerWithFunc starts an in-process SSH server using the given
 // function to reply to requests.
 func StartFakeSSHServerWithFunc(t *testing.T, getOutput ShellFunc, opts ...FakeServerOption) *FakeSSHServer {
+	t.Helper()
+	return StartFakeSSHServerWithFactory(t, StaticSession(getOutput), opts...)
+}
+
+// StartFakeSSHServerWithFactory starts an in-process SSH server that calls
+// newSession once per session to produce that session's ShellFunc.
+func StartFakeSSHServerWithFactory(t *testing.T, newSession SessionFactory, opts ...FakeServerOption) *FakeSSHServer {
 	t.Helper()
 
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -145,7 +257,7 @@ func StartFakeSSHServerWithFunc(t *testing.T, getOutput ShellFunc, opts ...FakeS
 
 	srv := &FakeSSHServer{
 		hostKey:          hostKey,
-		getOutput:        getOutput,
+		newSession:       newSession,
 		expectedUser:     "test",
 		expectedPassword: "hunter2",
 	}
@@ -222,6 +334,9 @@ func (s *FakeSSHServer) serveConn(conn net.Conn, cfg *ssh.ServerConfig) {
 func (s *FakeSSHServer) handleSession(ch ssh.Channel, reqs <-chan *ssh.Request) {
 	defer ch.Close()
 	for req := range reqs {
+		if s.onRequest != nil {
+			s.onRequest(req.Type)
+		}
 		switch req.Type {
 		case "exec":
 			// Per RFC 4254 §6.5: payload is "string", which is uint32 length
@@ -232,16 +347,23 @@ func (s *FakeSSHServer) handleSession(ch ssh.Channel, reqs <-chan *ssh.Request) 
 				return
 			}
 
-			s.mu.Lock()
-			s.received = append(s.received, payload.Command)
-			s.mu.Unlock()
+			s.recordCommand(payload.Command)
 
 			_ = req.Reply(true, nil)
-			shell := NewShellContext(payload.Command, ch)
-			exitStatus := s.getOutput(shell)
-
-			_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{Status: exitStatus}))
+			shell := NewShellContext(modeExec, ch)
+			run := s.newSession(shell)
+			sendExitStatus(ch, run(payload.Command, shell))
 			return
+
+		case "shell":
+			_ = req.Reply(true, nil)
+			s.runShell(ch)
+			return
+
+		case "pty-req", "env", "window-change":
+			if req.WantReply {
+				_ = req.Reply(true, nil)
+			}
 
 		default:
 			if req.WantReply {
@@ -249,6 +371,63 @@ func (s *FakeSSHServer) handleSession(ch ssh.Channel, reqs <-chan *ssh.Request) 
 			}
 		}
 	}
+}
+
+// runShell reads commands a line at a time and runs each against the same
+// session's ShellFunc, so state set by one is visible to the next.
+func (s *FakeSSHServer) runShell(ch ssh.Channel) {
+	shell := NewShellContext(modeShell, ch)
+	_, _ = io.WriteString(ch, s.banner)
+	run := s.newSession(shell)
+	_, _ = io.WriteString(ch, s.prompt)
+
+	done := make(chan struct{})
+	defer close(done)
+	lines := make(chan string, 16)
+	go func() {
+		defer close(lines)
+		for {
+			line, err := shell.stdin.ReadString('\n')
+			if line == "" && err != nil {
+				return // client closed stdin
+			}
+			command := strings.TrimRight(line, "\r\n")
+			if command != "" {
+				s.recordCommand(command)
+			}
+			if s.eagerEcho {
+				_, _ = io.WriteString(ch, command+"\n")
+			}
+			select {
+			case lines <- command:
+			case <-done:
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+
+	var exitStatus uint32
+	for command := range lines {
+		if s.echo && !s.eagerEcho {
+			_, _ = io.WriteString(ch, command+"\n")
+		}
+		exitStatus = run(command, shell)
+		_, _ = io.WriteString(ch, s.prompt)
+	}
+	sendExitStatus(ch, exitStatus)
+}
+
+func (s *FakeSSHServer) recordCommand(command string) {
+	s.mu.Lock()
+	s.received = append(s.received, command)
+	s.mu.Unlock()
+}
+
+func sendExitStatus(ch ssh.Channel, status uint32) {
+	_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{Status: status}))
 }
 
 // Stop closes the listener and every connection accepted so far. Idempotent.

@@ -13,10 +13,18 @@ import (
 // team: agent-anomaly-detection
 
 // Component is the recorder middleware component.
-// It wraps observer handles to record observations after forwarding them.
+// It wraps observer handles to record metrics after forwarding them and records
+// logs after observer admission.
 type Component interface {
 	// GetHandle wraps the provided handle factory with recording capability.
 	GetHandle(handleFunc observer.HandleFunc) observer.HandleFunc
+	// RecordLog records a log observation that has passed observer admission.
+	RecordLog(source string, msg observer.LogView)
+}
+
+// MetricFilter optionally excludes metric samples from recording.
+type MetricFilter interface {
+	IsExcluded(sample observer.MetricView) bool
 }
 
 // MetricData is a recorded metric. Timestamp is in Unix seconds.
@@ -34,6 +42,7 @@ type MetricData struct {
 // LogData is a recorded log. TimestampMs is in Unix milliseconds.
 type LogData struct {
 	Source      string   // Source/namespace
+	Service     string   // Resolved service from LogView.GetService
 	TimestampMs int64    // Unix timestamp in milliseconds since epoch
 	Content     []byte   // Log message content (raw bytes)
 	Status      string   // Log severity level (debug, info, warn, error, etc.)

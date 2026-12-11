@@ -9,6 +9,7 @@
 package activitytree
 
 import (
+	"fmt"
 	"testing"
 	"time"
 	"unsafe"
@@ -169,25 +170,21 @@ func TestApproximateSize_IgnoresSizeBytes(t *testing.T) {
 		"ApproximateSize must stay on the legacy shallow path (count × unsafe.Sizeof)")
 }
 
-// TestHeapSize_PrefersIncremental verifies V2's accurate path: once SizeBytes is populated,
-// HeapSize returns it directly. Falls back to ApproximateSize only when SizeBytes is zero
-// (test fixtures, proto rehydration before recompute fires).
-func TestHeapSize_PrefersIncremental(t *testing.T) {
+// TestHeapSize_ReturnsSizeBytes verifies V2's accurate path: HeapSize returns the tracked
+// SizeBytes and never consults the node counts, even when they are non-zero. A tree whose
+// nodes were evicted keeps stale ProcessNodes counts, which must not leak into the size.
+func TestHeapSize_ReturnsSizeBytes(t *testing.T) {
 	stats := Stats{
-		ProcessNodes: 1000, // would dominate the fallback
+		ProcessNodes: 1000, // stale after eviction, must be ignored
 		SizeBytes:    42,
 	}
 	assert.Equal(t, int64(42), stats.HeapSize())
-}
 
-// TestHeapSize_FallsBackToApproximateSize verifies V2's fallback: when SizeBytes hasn't
-// been populated yet, HeapSize must still produce a non-zero number so the V2 max-size
-// check and the profile_size metric stay useful until recomputeSizeBytes runs.
-func TestHeapSize_FallsBackToApproximateSize(t *testing.T) {
-	stats := Stats{ProcessNodes: 1}
-	require.Equal(t, int64(0), stats.SizeBytes)
-	assert.Equal(t, stats.ApproximateSize(), stats.HeapSize(),
-		"HeapSize must fall back to ApproximateSize when SizeBytes is unset")
+	stats.SizeBytes = 0
+	assert.Zero(t, stats.HeapSize(), "an emptied tree must report zero even with stale node counts")
+
+	stats.SizeBytes = -42
+	assert.Zero(t, stats.HeapSize(), "HeapSize must clamp negative SizeBytes to zero")
 }
 
 // TestSizeBytes_IncrementalUndercountsByBoundedDrift documents the production design: the
@@ -210,7 +207,7 @@ func TestSizeBytes_IncrementalUndercountsByBoundedDrift(t *testing.T) {
 		"incremental tracker (%d) should never exceed recompute (%d) — that would mean an insert path double-charged",
 		incremental, canonical)
 	// Drift comes from parent-container growth (Children/Sockets/Bind slice cap doubling,
-	// Files/DNSNames/IMDSEvents map bucket overhead). It must stay a small fraction of the
+	// DNSNames/IMDSEvents map bucket overhead). It must stay a small fraction of the
 	// total or the metric stops being useful before recompute corrects it.
 	assert.Less(t, canonical-incremental, canonical/2,
 		"drift (%d) shouldn't exceed half the canonical size (%d)", canonical-incremental, canonical)
@@ -302,4 +299,89 @@ func TestSizeBytes_RecomputeIsIdempotent(t *testing.T) {
 	second := tree.Stats.SizeBytes
 
 	assert.Equal(t, first, second, "recomputeSizeBytes must be idempotent")
+}
+
+// TestSizeBytes_TagCycleNeverDrifts reproduces the V2 version-eviction cycle on a rich
+// process tree (child process, file, DNS, bind, connect, syscalls, IMDS, capabilities,
+// network flow). At every step the incrementally tracked size must equal the recomputed
+// value without resetting SizeBytes mid-loop.
+func TestSizeBytes_TagCycleNeverDrifts(t *testing.T) {
+	tree := newSizeTestTree()
+	root := newSizeTestProcessNode("root")
+	child := newSizeTestProcessNode("child")
+	child.Parent = root
+	root.Children = []*ProcessNode{child}
+	tree.ProcessNodes = []*ProcessNode{root}
+
+	fileEvt := newFileOpenEvent("/etc/passwd")
+	dnsEvt := newDNSEvent("datadoghq.com", 1)
+	bindEvt := newBindEvent(8080)
+	connectEvt := &model.Event{
+		BaseEvent: model.BaseEvent{FieldHandlers: &model.FakeFieldHandlers{}},
+		Connect: model.ConnectEvent{
+			Addr:       model.IPPortContext{Port: 443},
+			AddrFamily: unix.AF_INET,
+		},
+	}
+	syscallEvt := &model.Event{
+		BaseEvent: model.BaseEvent{FieldHandlers: &model.FakeFieldHandlers{}},
+		Syscalls:  model.SyscallsEvent{Syscalls: []model.Syscall{unix.SYS_OPENAT}},
+	}
+	imdsEvt := &model.Event{
+		BaseEvent: model.BaseEvent{FieldHandlers: &model.FakeFieldHandlers{}},
+		IMDS:      model.IMDSEvent{Type: "request", URL: "http://169.254.169.254/latest/meta-data/"},
+	}
+	capEvt := &model.Event{
+		BaseEvent:         model.BaseEvent{FieldHandlers: &model.FakeFieldHandlers{}},
+		CapabilitiesUsage: model.CapabilitiesEvent{Attempted: 1 << unix.CAP_NET_ADMIN},
+	}
+	flowEvt := &model.Event{
+		BaseEvent: model.BaseEvent{FieldHandlers: &model.FakeFieldHandlers{}},
+		NetworkFlowMonitor: model.NetworkFlowMonitorEvent{
+			Device: model.NetworkDeviceContext{IfIndex: 1},
+			Flows:  []model.Flow{{L4Protocol: unix.IPPROTO_TCP}},
+		},
+	}
+
+	insertAll := func(tagID uint64) {
+		tree.Stats.SizeBytes += child.applyImageTagOnLineageIfNeeded(tagID)
+		root.InsertFileEvent(&fileEvt.Open.File, fileEvt, tagID, Runtime, tree.Stats, false, nil, nil)
+		root.InsertDNSEvent(dnsEvt, tagID, Runtime, tree.Stats, tree.DNSNames, false, 0)
+		root.InsertBindEvent(bindEvt, tagID, Runtime, tree.Stats, false)
+		root.InsertConnectEvent(connectEvt, tagID, Runtime, tree.Stats, false)
+		root.InsertSyscalls(syscallEvt, tagID, tree.SyscallsMask, tree.Stats, false)
+		root.InsertIMDSEvent(imdsEvt, tagID, Runtime, tree.Stats, false)
+		root.InsertCapabilitiesUsageEvent(capEvt, tagID, tree.Stats, false)
+		root.InsertNetworkFlowMonitorEvent(flowEvt, tagID, Runtime, tree.Stats, false)
+	}
+
+	assertMatchesRecompute := func(label string) {
+		t.Helper()
+		tracked := tree.Stats.SizeBytes
+		tree.recomputeSizeBytes()
+		canonical := tree.Stats.SizeBytes
+		tree.Stats.SizeBytes = tracked // restore so drift accumulates if any exists
+		require.Equal(t, canonical, tracked, "tracked size drifted from recompute at %s", label)
+	}
+
+	// Seed v0 and snap to canonical once so initial parent-container allocations are accounted for.
+	v0 := tree.GetOrInsertImageTag("v0")
+	insertAll(v0)
+	tree.recomputeSizeBytes()
+
+	const liveTags = 2
+	live := []string{"v0"}
+	for i := 1; i < 60; i++ {
+		tag := fmt.Sprintf("v%d", i)
+		tagID := tree.GetOrInsertImageTag(tag)
+		insertAll(tagID)
+		assertMatchesRecompute("after insert " + tag)
+
+		live = append(live, tag)
+		if len(live) > liveTags {
+			tree.EvictImageTag(live[0])
+			live = live[1:]
+			assertMatchesRecompute("after evict at " + tag)
+		}
+	}
 }

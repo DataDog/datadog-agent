@@ -7,13 +7,19 @@ package inventoryagentimpl
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,27 +29,31 @@ import (
 	"go.uber.org/fx"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
+	flarehelpers "github.com/DataDog/datadog-agent/comp/core/flare/helpers"
 	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameimpl"
 	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	ipcmock "github.com/DataDog/datadog-agent/comp/core/ipc/mock"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
+	secrets "github.com/DataDog/datadog-agent/comp/core/secrets/def"
+	secretsmock "github.com/DataDog/datadog-agent/comp/core/secrets/mock"
 	sysprobeconfig "github.com/DataDog/datadog-agent/comp/core/sysprobeconfig/def"
 	sysprobeconfigmock "github.com/DataDog/datadog-agent/comp/core/sysprobeconfig/mock"
-	iainterface "github.com/DataDog/datadog-agent/comp/metadata/inventoryagent/def"
+	"github.com/DataDog/datadog-agent/comp/metadata/internal/agentmetadata"
 	configFetcher "github.com/DataDog/datadog-agent/pkg/config/fetcher"
 	sysprobeConfigFetcher "github.com/DataDog/datadog-agent/pkg/config/fetcher/sysprobe"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/prebuilt"
 	"github.com/DataDog/datadog-agent/pkg/fips"
+	pkgremoteflags "github.com/DataDog/datadog-agent/pkg/remoteflags"
 	"github.com/DataDog/datadog-agent/pkg/serializer"
+	"github.com/DataDog/datadog-agent/pkg/serializer/marshaler"
 	serializermock "github.com/DataDog/datadog-agent/pkg/serializer/mocks"
 	sysprobecfg "github.com/DataDog/datadog-agent/pkg/system-probe/config"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
-	"github.com/DataDog/datadog-agent/pkg/util/installinfo"
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
 	"github.com/DataDog/datadog-agent/pkg/util/uuid"
@@ -61,7 +71,7 @@ type testDeps struct {
 	Serializer     serializer.MetricSerializer
 	IPCClient      ipc.HTTPClient
 	Hostname       hostnameinterface.Component
-	Capabilities   *iainterface.Capabilities `optional:"true"`
+	Secrets        secrets.Component `optional:"true"`
 }
 
 func makeRequires(deps testDeps) Requires {
@@ -72,7 +82,7 @@ func makeRequires(deps testDeps) Requires {
 		Serializer:     deps.Serializer,
 		IPCClient:      deps.IPCClient,
 		Hostname:       deps.Hostname,
-		Capabilities:   deps.Capabilities,
+		Secrets:        deps.Secrets,
 	}
 }
 
@@ -103,290 +113,155 @@ func TestSet(t *testing.T) {
 	ia := getTestInventoryPayload(t, nil, nil)
 
 	ia.Set("test", 1234)
-	assert.Equal(t, 1234, ia.data["test"])
+	assert.Equal(t, 1234, ia.Get()["test"])
+}
+
+func TestDisabledCollectsNoCommonFields(t *testing.T) {
+	ia := getTestInventoryPayload(t, map[string]any{"inventories_enabled": false}, nil)
+	assert.NotContains(t, ia.Get(), "agent_version")
+	assert.NotContains(t, ia.Get(), "install_method_tool")
 }
 
 func TestGetPayload(t *testing.T) {
 	ia := getTestInventoryPayload(t, nil, nil)
-	ia.hostname = "hostname-for-test"
 
 	ia.Set("test", 1234)
 	startTime := time.Now().UnixNano()
 
 	p := ia.getPayload()
-	payload := p.(*Payload)
+	payload := p.(*agentmetadata.Payload)
 
 	assert.True(t, payload.Timestamp > startTime)
-	assert.Equal(t, "hostname-for-test", payload.Hostname)
+	assert.Equal(t, "my-hostname", payload.Hostname)
 	assert.Equal(t, 1234, payload.Metadata["test"])
 }
 
-func TestCapabilitiesFullAgentMetadataRefresh(t *testing.T) {
-	for _, tt := range []struct {
-		name         string
-		capabilities *iainterface.Capabilities
-		wantFetches  int
-	}{
-		{name: "absent capabilities", wantFetches: 1},
-		{name: "zero capabilities", capabilities: &iainterface.Capabilities{}, wantFetches: 1},
-		{name: "serverless capabilities", capabilities: iainterface.NewServerlessCapabilities(nil)},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			originalSecurity, originalProcess := fetchSecurityConfig, fetchProcessConfig
-			originalTrace, originalSystemProbe := fetchTraceConfig, fetchSystemProbeConfig
-			t.Cleanup(func() {
-				fetchSecurityConfig, fetchProcessConfig = originalSecurity, originalProcess
-				fetchTraceConfig, fetchSystemProbeConfig = originalTrace, originalSystemProbe
-			})
-			fetches := map[string]int{}
-			fetcher := func(name, remoteConfig string) func(pkgconfigmodel.Reader, ipc.HTTPClient) (string, error) {
-				return func(_ pkgconfigmodel.Reader, _ ipc.HTTPClient) (string, error) {
-					fetches[name]++
-					return remoteConfig, nil
-				}
-			}
-			fetchSecurityConfig = fetcher("security", "compliance_config:\n  enabled: true")
-			fetchProcessConfig = fetcher("process", "process_config:\n  process_collection:\n    enabled: true")
-			fetchTraceConfig = fetcher("trace", "apm_config:\n  enabled: true")
-			fetchSystemProbeConfig = fetcher("system-probe", "network_config:\n  enabled: true")
-
-			var options []fx.Option
-			if tt.capabilities != nil {
-				options = append(options, fx.Supply(tt.capabilities))
-			}
-			if tt.wantFetches == 0 {
-				options = append(options, fx.Decorate(func(ipc.HTTPClient) ipc.HTTPClient { return nil }))
-			}
-			p := getProvides(t, map[string]any{"inventories_configuration_enabled": true}, nil, options...)
-			ia := p.Comp.(*inventoryagent)
-			configDir := t.TempDir()
-			configmock.New(t).SetConfigFile(filepath.Join(configDir, "datadog.yaml"))
-			fleetDir := filepath.Join(configDir, "managed", "datadog-agent", "stable")
-			if err := os.MkdirAll(fleetDir, 0700); err != nil {
-				t.Fatal(err)
-			}
-			ia.Set("resource_id", "test-resource")
-			ia.Set("flavor", "embedded-test")
-			ia.Set("config_dd_url", "explicit-url")
-			for index, value := range []string{"first", "second"} {
-				ia.conf.Set("site", value+".example.com", pkgconfigmodel.SourceAgentRuntime)
-				ia.conf.Set("logs_enabled", index == 0, pkgconfigmodel.SourceAgentRuntime)
-				ia.conf.Set("config_id", value, pkgconfigmodel.SourceAgentRuntime)
-				ia.conf.Set("fleet_layers", []string{value}, pkgconfigmodel.SourceAgentRuntime)
-				applicationConfig := []byte("service: " + value)
-				fleetConfig := []byte("service: fleet-" + value)
-				for path, contents := range map[string][]byte{
-					filepath.Join(configDir, "application_monitoring.yaml"): applicationConfig,
-					filepath.Join(fleetDir, "application_monitoring.yaml"):  fleetConfig,
-				} {
-					if err := os.WriteFile(path, contents, 0600); err != nil {
-						t.Fatal(err)
-					}
-				}
-				payload := ia.getPayload().(*Payload)
-
-				assert.Equal(t, version.AgentVersion, payload.Metadata["agent_version"])
-				assert.Equal(t, version.AgentPackageVersion, payload.Metadata["package_version"])
-				assert.Equal(t, ia.conf.StartTime().UnixMilli(), payload.Metadata["agent_startup_time_ms"])
-				assert.Equal(t, "full", payload.Metadata["infrastructure_mode"])
-				assert.Contains(t, payload.Metadata, "install_method_tool")
-				assert.Equal(t, "embedded-test", payload.Metadata["flavor"])
-				assert.Equal(t, "test-resource", payload.Metadata["resource_id"])
-				assert.Equal(t, uuid.GetUUID(), payload.UUID)
-				for _, field := range []string{"full_configuration", "agent_runtime_configuration"} {
-					assert.Contains(t, payload.Metadata[field], "site: "+value+".example.com", field)
-				}
-				for name, field := range map[string]string{
-					"security":     "feature_cspm_enabled",
-					"process":      "feature_process_enabled",
-					"trace":        "feature_apm_enabled",
-					"system-probe": "feature_networks_enabled",
-				} {
-					assert.Equal(t, (index+1)*tt.wantFetches, fetches[name], name)
-					if tt.wantFetches == 0 {
-						assert.NotContains(t, payload.Metadata, field)
-					} else {
-						assert.Equal(t, true, payload.Metadata[field], field)
-					}
-				}
-				// Local collectors are intentionally skipped too, even with populated inputs.
-				for field, expected := range map[string]any{
-					"config_site":                         value + ".example.com",
-					"feature_logs_enabled":                index == 0,
-					"fleet_policies_applied":              []string{value},
-					"config_id":                           value,
-					"application_monitoring_config":       applicationConfig,
-					"application_monitoring_config_fleet": fleetConfig,
-				} {
-					if tt.wantFetches == 0 {
-						assert.NotContains(t, payload.Metadata, field)
-					} else {
-						assert.Equal(t, expected, payload.Metadata[field], field)
-					}
-				}
-				if tt.wantFetches == 0 {
-					assert.Equal(t, "explicit-url", payload.Metadata["config_dd_url"], "skipping refresh must not filter explicitly set fields")
-				} else {
-					assert.Equal(t, ia.conf.GetString("dd_url"), payload.Metadata["config_dd_url"], "default refresh replaces explicitly set collector fields")
-				}
-			}
-		})
+func TestDefaultFeatureFlags(t *testing.T) {
+	originalSecurity, originalProcess := fetchSecurityConfig, fetchProcessConfig
+	originalTrace, originalSystemProbe := fetchTraceConfig, fetchSystemProbeConfig
+	t.Cleanup(func() {
+		fetchSecurityConfig, fetchProcessConfig = originalSecurity, originalProcess
+		fetchTraceConfig, fetchSystemProbeConfig = originalTrace, originalSystemProbe
+	})
+	fetchConfig := func(_ pkgconfigmodel.Reader, _ ipc.HTTPClient) (string, error) {
+		return "", errors.New("unreachable")
 	}
-}
-
-func TestCapabilitiesReadiness(t *testing.T) {
-	for _, tt := range []struct {
-		name         string
-		capabilities *iainterface.Capabilities
-		deferred     bool
-	}{
-		{name: "absent capabilities"},
-		{name: "zero capabilities", capabilities: &iainterface.Capabilities{}},
-		{name: "deferred capability", capabilities: &iainterface.Capabilities{DeferUntilReady: true}, deferred: true},
-		{name: "serverless capabilities", capabilities: iainterface.NewServerlessCapabilities(nil), deferred: true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			serializerMock := serializermock.NewMetricSerializer(t)
-			options := []fx.Option{fx.Decorate(func(serializer.MetricSerializer) serializer.MetricSerializer {
-				return serializerMock
-			})}
-			if tt.capabilities != nil {
-				options = append(options, fx.Supply(tt.capabilities))
-			}
-			p := getProvides(t, map[string]any{"inventories_first_run_delay": 0}, nil, options...)
-			ia := p.Comp.(*inventoryagent)
-			require.NotNil(t, p.Provider.Callback, "a deferred provider must remain registered")
-			if !tt.deferred {
-				serializerMock.On("SendMetadata", mock.Anything).Return(nil).Twice()
-			}
-
-			// Exercise the published callback immediately after construction, before injection.
-			assert.Equal(t, ia.MinInterval, p.Provider.Callback(t.Context()))
-			p.Comp.Set("resource_id", "complete-resource")
-			p.Comp.Submit()
-			data, err := ia.GetAsJSON()
-			if tt.deferred {
-				assert.EqualError(t, err, "inventory metadata is not ready")
-				assert.Nil(t, data)
-				assert.True(t, ia.LastCollect.IsZero())
-				assert.True(t, ia.RefreshTriggered())
-				serializerMock.AssertNotCalled(t, "SendMetadata", mock.Anything)
-
-				serializerMock.On("SendMetadata", mock.MatchedBy(func(payload *Payload) bool {
-					return payload.Metadata["resource_id"] == "complete-resource"
-				})).Return(nil).Once()
-				p.Comp.SetReady(true)
-				p.Comp.Submit()
-				data, err = ia.GetAsJSON()
-			}
-			require.NoError(t, err)
-			assert.Contains(t, string(data), `"resource_id": "complete-resource"`)
-			assert.False(t, ia.LastCollect.IsZero())
-			assert.False(t, ia.RefreshTriggered())
-			serializerMock.AssertExpectations(t)
-		})
-	}
-}
-
-func TestCapabilitiesReadinessDoesNotEnableInventory(t *testing.T) {
-	p := getProvides(t, map[string]any{"inventories_enabled": false}, nil,
-		fx.Supply(iainterface.NewServerlessCapabilities(func() string {
-			t.Fatal("disabled inventory must not resolve identity")
-			return ""
-		})))
-	ia := p.Comp.(*inventoryagent)
-	p.Comp.SetReady(true)
-	p.Comp.Submit()
-	assert.False(t, ia.Enabled)
-	assert.Nil(t, p.Provider.Callback)
-	assert.Nil(t, ia.MetadataProvider().Callback)
-	assert.True(t, ia.LastCollect.IsZero())
-	_, err := ia.GetAsJSON()
-	assert.EqualError(t, err, "inventory metadata is disabled")
-}
-
-func TestCapabilitiesPayloadUUID(t *testing.T) {
-	for _, tt := range []struct {
-		name         string
-		withResolver bool
-		resolvedUUID string
-	}{
-		{name: "nil resolver"},
-		{name: "empty override", withResolver: true},
-		{name: "override", withResolver: true, resolvedUUID: "process-uuid"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			originalGetUUID := uuid.GetUUID
-			t.Cleanup(func() { uuid.GetUUID = originalGetUUID })
-			hostUUIDCalls := 0
-			uuid.GetUUID = func() string {
-				hostUUIDCalls++
-				return "host-uuid"
-			}
-			resolvedUUID := tt.resolvedUUID
-			resolverCalls := 0
-			var resolver func() string
-			if tt.withResolver {
-				resolver = func() string {
-					resolverCalls++
-					return resolvedUUID
-				}
-			}
-			p := getProvides(t, nil, nil, fx.Supply(iainterface.NewServerlessCapabilities(resolver)))
-			ia := p.Comp.(*inventoryagent)
-			first := ia.getPayload().(*Payload)
-			if resolvedUUID == "" {
-				assert.Equal(t, "host-uuid", first.UUID)
-				assert.Equal(t, 1, hostUUIDCalls)
-			} else {
-				assert.Equal(t, resolvedUUID, first.UUID)
-				assert.Zero(t, hostUUIDCalls)
-			}
-			resolvedUUID = "next-instance-uuid"
-			second := ia.getPayload().(*Payload)
-			if tt.withResolver {
-				assert.Equal(t, resolvedUUID, second.UUID)
-				assert.Equal(t, 2, resolverCalls)
-				if tt.resolvedUUID == "" {
-					assert.Equal(t, 1, hostUUIDCalls)
-				} else {
-					assert.Zero(t, hostUUIDCalls)
-				}
-			} else {
-				assert.Equal(t, "host-uuid", second.UUID)
-				assert.Equal(t, 2, hostUUIDCalls)
-			}
-		})
-	}
-}
-
-func TestInitDataErrorInstallInfo(t *testing.T) {
-	defer func() { installinfoGet = installinfo.Get }()
-	installinfoGet = func(config.Reader) (*installinfo.InstallInfo, error) {
-		return nil, errors.New("some error")
-	}
+	fetchSecurityConfig = fetchConfig
+	fetchProcessConfig = fetchConfig
+	fetchTraceConfig = fetchConfig
+	fetchSystemProbeConfig = fetchConfig
 
 	ia := getTestInventoryPayload(t, nil, nil)
+	ia.refreshMetadata()
 
-	ia.initData()
-	assert.Equal(t, "undefined", ia.data["install_method_tool"])
-	assert.Equal(t, "", ia.data["install_method_tool_version"])
-	assert.Equal(t, "", ia.data["install_method_installer_version"])
-
-	installinfoGet = func(config.Reader) (*installinfo.InstallInfo, error) {
-		return &installinfo.InstallInfo{
-			Tool:             "test_tool",
-			ToolVersion:      "1.2.3",
-			InstallerVersion: "4.5.6",
-		}, nil
+	for key, expected := range map[string]bool{
+		"feature_apm_enabled":                                 true,
+		"feature_logs_enabled":                                false,
+		"feature_process_enabled":                             false,
+		"feature_synthetics_collector_enabled":                false,
+		"feature_network_path_remote_config_enabled":          false,
+		"feature_network_path_connections_monitoring_enabled": false,
+		"feature_cspm_enabled":                                false,
+	} {
+		assert.Equal(t, expected, ia.Get()[key], key)
 	}
 
-	ia.initData()
-	assert.Equal(t, "test_tool", ia.data["install_method_tool"])
-	assert.Equal(t, "1.2.3", ia.data["install_method_tool_version"])
-	assert.Equal(t, "4.5.6", ia.data["install_method_installer_version"])
+	t.Run("system-probe", func(t *testing.T) {
+		if runtime.GOOS == "darwin" {
+			t.Skip("system-probe does not support darwin")
+		}
+
+		for key, expected := range map[string]bool{
+			"feature_networks_enabled":   false,
+			"feature_traceroute_enabled": false,
+			"feature_cws_enabled":        false,
+			"feature_usm_enabled":        false,
+		} {
+			assert.Equal(t, expected, ia.Get()[key], key)
+		}
+	})
 }
 
+func TestFullAgentMetadataRefresh(t *testing.T) {
+	originalSecurity, originalProcess := fetchSecurityConfig, fetchProcessConfig
+	originalTrace, originalSystemProbe := fetchTraceConfig, fetchSystemProbeConfig
+	t.Cleanup(func() {
+		fetchSecurityConfig, fetchProcessConfig = originalSecurity, originalProcess
+		fetchTraceConfig, fetchSystemProbeConfig = originalTrace, originalSystemProbe
+	})
+	fetches := map[string]int{}
+	fetcher := func(name, remoteConfig string) func(pkgconfigmodel.Reader, ipc.HTTPClient) (string, error) {
+		return func(_ pkgconfigmodel.Reader, _ ipc.HTTPClient) (string, error) {
+			fetches[name]++
+			return remoteConfig, nil
+		}
+	}
+	fetchSecurityConfig = fetcher("security", "compliance_config:\n  enabled: true")
+	fetchProcessConfig = fetcher("process", "process_config:\n  process_collection:\n    enabled: true")
+	fetchTraceConfig = fetcher("trace", "apm_config:\n  enabled: true")
+	fetchSystemProbeConfig = fetcher("system-probe", "network_config:\n  enabled: true")
+
+	p := getProvides(t, map[string]any{"inventories_configuration_enabled": true}, nil)
+	ia := p.Comp.(*inventoryagent)
+	configDir := t.TempDir()
+	configmock.New(t).SetConfigFile(filepath.Join(configDir, "datadog.yaml"))
+	fleetDir := filepath.Join(configDir, "managed", "datadog-agent", "stable")
+	if err := os.MkdirAll(fleetDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ia.Set("resource_id", "test-resource")
+	ia.Set("flavor", "embedded-test")
+	ia.Set("config_dd_url", "explicit-url")
+	for index, value := range []string{"first", "second"} {
+		ia.conf.Set("site", value+".example.com", pkgconfigmodel.SourceAgentRuntime)
+		ia.conf.Set("logs_enabled", index == 0, pkgconfigmodel.SourceAgentRuntime)
+		ia.conf.Set("config_id", value, pkgconfigmodel.SourceAgentRuntime)
+		ia.conf.Set("fleet_layers", []string{value}, pkgconfigmodel.SourceAgentRuntime)
+		applicationConfig := []byte("service: " + value)
+		fleetConfig := []byte("service: fleet-" + value)
+		for path, contents := range map[string][]byte{
+			filepath.Join(configDir, "application_monitoring.yaml"): applicationConfig,
+			filepath.Join(fleetDir, "application_monitoring.yaml"):  fleetConfig,
+		} {
+			if err := os.WriteFile(path, contents, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		payload := ia.getPayload().(*agentmetadata.Payload)
+
+		assert.Equal(t, version.AgentVersion, payload.Metadata["agent_version"])
+		assert.Equal(t, version.AgentPackageVersion, payload.Metadata["package_version"])
+		assert.Equal(t, ia.conf.StartTime().UnixMilli(), payload.Metadata["agent_startup_time_ms"])
+		assert.Equal(t, "full", payload.Metadata["infrastructure_mode"])
+		assert.Contains(t, payload.Metadata, "install_method_tool")
+		assert.Equal(t, "embedded-test", payload.Metadata["flavor"])
+		assert.Equal(t, "test-resource", payload.Metadata["resource_id"])
+		assert.Equal(t, uuid.GetUUID(), payload.UUID)
+		for _, field := range []string{"full_configuration", "agent_runtime_configuration"} {
+			assert.Contains(t, payload.Metadata[field], "site: "+value+".example.com", field)
+		}
+		for name, field := range map[string]string{
+			"security":     "feature_cspm_enabled",
+			"process":      "feature_process_enabled",
+			"trace":        "feature_apm_enabled",
+			"system-probe": "feature_networks_enabled",
+		} {
+			assert.Equal(t, index+1, fetches[name], name)
+			assert.Equal(t, true, payload.Metadata[field], field)
+		}
+		for field, expected := range map[string]any{
+			"config_site":                         value + ".example.com",
+			"feature_logs_enabled":                index == 0,
+			"fleet_policies_applied":              []string{value},
+			"config_id":                           value,
+			"application_monitoring_config":       applicationConfig,
+			"application_monitoring_config_fleet": fleetConfig,
+		} {
+			assert.Equal(t, expected, payload.Metadata[field], field)
+		}
+		assert.Equal(t, ia.conf.GetString("dd_url"), payload.Metadata["config_dd_url"], "default refresh replaces explicitly set collector fields")
+	}
+}
 func TestInitData(t *testing.T) {
 	sysprobeOverrides := map[string]any{
 		"dynamic_instrumentation.enabled":                      true,
@@ -443,6 +318,8 @@ func TestInitData(t *testing.T) {
 
 		"fips.enabled":                                true,
 		"logs_enabled":                                true,
+		"private_action_runner.enabled":               true,
+		"private_action_runner.split_enabled":         true,
 		"compliance_config.enabled":                   true,
 		"compliance_config.host_benchmarks.enabled":   true,
 		"apm_config.enabled":                          true,
@@ -450,6 +327,9 @@ func TestInitData(t *testing.T) {
 		"process_config.container_collection.enabled": true,
 		"remote_configuration.enabled":                true,
 		"remote_updates":                              true,
+		"enable_payloads.series":                      false,
+		"autoscaling.cluster.enabled":                 true,
+		"data_plane.enabled":                          true,
 		"process_config.process_collection.enabled":   true,
 		"container_image.enabled":                     true,
 		"network_path.remote_config.enabled":          true,
@@ -481,6 +361,7 @@ func TestInitData(t *testing.T) {
 
 		"feature_process_language_detection_enabled":          true,
 		"feature_logs_enabled":                                true,
+		"feature_private_action_runner_enabled":               true,
 		"feature_cspm_enabled":                                true,
 		"feature_cspm_host_benchmarks_enabled":                true,
 		"feature_apm_enabled":                                 true,
@@ -488,6 +369,9 @@ func TestInitData(t *testing.T) {
 		"feature_processes_container_enabled":                 true,
 		"feature_remote_configuration_enabled":                true,
 		"feature_remote_updates_enabled":                      true,
+		"feature_infra_enabled":                               false,
+		"feature_autoscaling_cluster_enabled":                 true,
+		"feature_data_plane_enabled":                          true,
 		"feature_process_enabled":                             true,
 		"feature_container_images_enabled":                    true,
 		"feature_network_path_remote_config_enabled":          true,
@@ -547,10 +431,10 @@ func TestInitData(t *testing.T) {
 	expected["feature_usm_http2_enabled"] = sysprobecfg.HTTP2MonitoringSupported()
 
 	for name, value := range expected {
-		assert.Equal(t, value, ia.data[name], "value for '%s' is wrong", name)
+		assert.Equal(t, value, ia.Get()[name], "value for '%s' is wrong", name)
 	}
 
-	assert.ElementsMatch(t, []string{"http://noprox.example.com", "http://name:********@proxy.example.com/"}, ia.data["config_no_proxy"])
+	assert.ElementsMatch(t, []string{"http://noprox.example.com", "http://name:********@proxy.example.com/"}, ia.Get()["config_no_proxy"])
 }
 
 func TestGet(t *testing.T) {
@@ -563,7 +447,7 @@ func TestGet(t *testing.T) {
 
 	// verify that the return map is a copy
 	p["test"] = 21
-	assert.Equal(t, 1234, ia.data["test"])
+	assert.Equal(t, 1234, ia.Get()["test"])
 }
 
 func TestFlareProviderFilename(t *testing.T) {
@@ -646,8 +530,8 @@ func TestFetchSecurityAgent(t *testing.T) {
 	ia := getTestInventoryPayload(t, nil, nil)
 	ia.fetchSecurityAgentMetadata()
 
-	assert.False(t, ia.data["feature_cspm_enabled"].(bool))
-	assert.False(t, ia.data["feature_cspm_host_benchmarks_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_cspm_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_cspm_host_benchmarks_enabled"].(bool))
 
 	fetchSecurityConfig = func(_ pkgconfigmodel.Reader, _ ipc.HTTPClient) (string, error) {
 		return `compliance_config:
@@ -659,8 +543,8 @@ func TestFetchSecurityAgent(t *testing.T) {
 
 	ia.fetchSecurityAgentMetadata()
 
-	assert.True(t, ia.data["feature_cspm_enabled"].(bool))
-	assert.True(t, ia.data["feature_cspm_host_benchmarks_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_cspm_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_cspm_host_benchmarks_enabled"].(bool))
 }
 
 func TestFetchProcessAgent(t *testing.T) {
@@ -687,10 +571,10 @@ func TestFetchProcessAgent(t *testing.T) {
 	ia := getTestInventoryPayload(t, nil, nil)
 	ia.fetchProcessAgentMetadata()
 
-	assert.False(t, ia.data["feature_process_enabled"].(bool))
-	assert.False(t, ia.data["feature_process_language_detection_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_process_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_process_language_detection_enabled"].(bool))
 	// default to true in the process agent configuration
-	assert.True(t, ia.data["feature_processes_container_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_processes_container_enabled"].(bool))
 
 	fetchProcessConfig = func(_ pkgconfigmodel.Reader, _ ipc.HTTPClient) (string, error) {
 		return `
@@ -706,9 +590,9 @@ language_detection:
 
 	ia.fetchProcessAgentMetadata()
 
-	assert.True(t, ia.data["feature_process_enabled"].(bool))
-	assert.True(t, ia.data["feature_processes_container_enabled"].(bool))
-	assert.True(t, ia.data["feature_process_language_detection_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_process_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_processes_container_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_process_language_detection_enabled"].(bool))
 }
 
 func TestFetchTraceAgent(t *testing.T) {
@@ -734,8 +618,8 @@ func TestFetchTraceAgent(t *testing.T) {
 	ia := getTestInventoryPayload(t, nil, nil)
 	ia.fetchTraceAgentMetadata()
 
-	assert.True(t, ia.data["feature_apm_enabled"].(bool))
-	assert.Equal(t, "", ia.data["config_apm_dd_url"].(string))
+	assert.True(t, ia.Get()["feature_apm_enabled"].(bool))
+	assert.Equal(t, "", ia.Get()["config_apm_dd_url"].(string))
 
 	fetchTraceConfig = func(_ pkgconfigmodel.Reader, _ ipc.HTTPClient) (string, error) {
 		return `
@@ -746,8 +630,8 @@ apm_config:
 	}
 
 	ia.fetchTraceAgentMetadata()
-	assert.True(t, ia.data["feature_apm_enabled"].(bool))
-	assert.Equal(t, "https://user:********@some_url_for_trace", ia.data["config_apm_dd_url"].(string))
+	assert.True(t, ia.Get()["feature_apm_enabled"].(bool))
+	assert.Equal(t, "https://user:********@some_url_for_trace", ia.Get()["config_apm_dd_url"].(string))
 }
 
 func TestFetchSystemProbeAgent(t *testing.T) {
@@ -780,47 +664,47 @@ func TestFetchSystemProbeAgent(t *testing.T) {
 	ia.fetchSystemProbeMetadata()
 
 	// We test default value when the system-probe could not be contacted
-	assert.False(t, ia.data["feature_cws_enabled"].(bool))
-	assert.True(t, ia.data["feature_cws_network_enabled"].(bool))
-	assert.False(t, ia.data["feature_cws_security_profiles_enabled"].(bool))
-	assert.True(t, ia.data["feature_cws_remote_config_enabled"].(bool))
-	assert.False(t, ia.data["feature_networks_enabled"].(bool))
-	assert.True(t, ia.data["feature_networks_http_enabled"].(bool))
-	assert.True(t, ia.data["feature_networks_https_enabled"].(bool))
-	assert.False(t, ia.data["feature_traceroute_enabled"].(bool))
-	assert.False(t, ia.data["feature_usm_enabled"].(bool))
-	assert.False(t, ia.data["feature_usm_kafka_enabled"].(bool))
-	assert.False(t, ia.data["feature_usm_postgres_enabled"].(bool))
-	assert.False(t, ia.data["feature_usm_redis_enabled"].(bool))
-	assert.False(t, ia.data["feature_usm_http2_enabled"].(bool))
-	assert.True(t, ia.data["feature_usm_istio_enabled"].(bool))
-	assert.True(t, ia.data["feature_usm_go_tls_enabled"].(bool))
-	assert.Equal(t, runtime.GOOS == "linux", ia.data["feature_discovery_enabled"].(bool))
-	assert.False(t, ia.data["feature_gpu_monitoring_enabled"].(bool))
-	assert.False(t, ia.data["feature_tcp_queue_length_enabled"].(bool))
-	assert.False(t, ia.data["feature_oom_kill_enabled"].(bool))
-	assert.False(t, ia.data["feature_windows_crash_detection_enabled"].(bool))
-	assert.True(t, ia.data["system_probe_core_enabled"].(bool))
-	assert.False(t, ia.data["system_probe_runtime_compilation_enabled"].(bool))
-	assert.False(t, ia.data["system_probe_kernel_headers_download_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_cws_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_cws_network_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_cws_security_profiles_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_cws_remote_config_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_networks_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_networks_http_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_networks_https_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_traceroute_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_usm_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_usm_kafka_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_usm_postgres_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_usm_redis_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_usm_http2_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_usm_istio_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_usm_go_tls_enabled"].(bool))
+	assert.Equal(t, runtime.GOOS == "linux", ia.Get()["feature_discovery_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_gpu_monitoring_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_tcp_queue_length_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_oom_kill_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_windows_crash_detection_enabled"].(bool))
+	assert.True(t, ia.Get()["system_probe_core_enabled"].(bool))
+	assert.False(t, ia.Get()["system_probe_runtime_compilation_enabled"].(bool))
+	assert.False(t, ia.Get()["system_probe_kernel_headers_download_enabled"].(bool))
 	if runtime.GOOS == "linux" {
-		assert.Equal(t, !isPrebuiltDeprecated, ia.data["system_probe_prebuilt_fallback_enabled"].(bool))
+		assert.Equal(t, !isPrebuiltDeprecated, ia.Get()["system_probe_prebuilt_fallback_enabled"].(bool))
 	}
-	assert.False(t, ia.data["system_probe_telemetry_enabled"].(bool))
-	assert.Equal(t, 600, ia.data["system_probe_max_connections_per_message"].(int))
-	assert.True(t, ia.data["system_probe_track_tcp_4_connections"].(bool))
-	assert.True(t, ia.data["system_probe_track_udp_4_connections"].(bool))
+	assert.False(t, ia.Get()["system_probe_telemetry_enabled"].(bool))
+	assert.Equal(t, 600, ia.Get()["system_probe_max_connections_per_message"].(int))
+	assert.True(t, ia.Get()["system_probe_track_tcp_4_connections"].(bool))
+	assert.True(t, ia.Get()["system_probe_track_udp_4_connections"].(bool))
 	if !kernel.IsIPv6Enabled() {
-		assert.False(t, ia.data["system_probe_track_tcp_6_connections"].(bool))
-		assert.False(t, ia.data["system_probe_track_udp_6_connections"].(bool))
+		assert.False(t, ia.Get()["system_probe_track_tcp_6_connections"].(bool))
+		assert.False(t, ia.Get()["system_probe_track_udp_6_connections"].(bool))
 	} else {
-		assert.True(t, ia.data["system_probe_track_tcp_6_connections"].(bool))
-		assert.True(t, ia.data["system_probe_track_udp_6_connections"].(bool))
+		assert.True(t, ia.Get()["system_probe_track_tcp_6_connections"].(bool))
+		assert.True(t, ia.Get()["system_probe_track_udp_6_connections"].(bool))
 	}
-	assert.True(t, ia.data["system_probe_protocol_classification_enabled"].(bool))
-	assert.True(t, ia.data["system_probe_gateway_lookup_enabled"].(bool))
-	assert.True(t, ia.data["system_probe_root_namespace_enabled"].(bool))
-	assert.False(t, ia.data["feature_dynamic_instrumentation_enabled"].(bool))
+	assert.True(t, ia.Get()["system_probe_protocol_classification_enabled"].(bool))
+	assert.True(t, ia.Get()["system_probe_gateway_lookup_enabled"].(bool))
+	assert.True(t, ia.Get()["system_probe_root_namespace_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_dynamic_instrumentation_enabled"].(bool))
 
 	// Testing an inventoryagent without system-probe object
 	p := NewComponent(
@@ -838,39 +722,39 @@ func TestFetchSystemProbeAgent(t *testing.T) {
 	ia = p.Comp.(*inventoryagent)
 	ia.fetchSystemProbeMetadata()
 
-	assert.False(t, ia.data["feature_cws_enabled"].(bool))
-	assert.False(t, ia.data["feature_cws_network_enabled"].(bool))
-	assert.False(t, ia.data["feature_cws_security_profiles_enabled"].(bool))
-	assert.False(t, ia.data["feature_cws_remote_config_enabled"].(bool))
-	assert.False(t, ia.data["feature_networks_enabled"].(bool))
-	assert.False(t, ia.data["feature_networks_http_enabled"].(bool))
-	assert.False(t, ia.data["feature_networks_https_enabled"].(bool))
-	assert.False(t, ia.data["feature_traceroute_enabled"].(bool))
-	assert.False(t, ia.data["feature_usm_enabled"].(bool))
-	assert.False(t, ia.data["feature_usm_kafka_enabled"].(bool))
-	assert.False(t, ia.data["feature_usm_postgres_enabled"].(bool))
-	assert.False(t, ia.data["feature_usm_http2_enabled"].(bool))
-	assert.False(t, ia.data["feature_usm_istio_enabled"].(bool))
-	assert.False(t, ia.data["feature_usm_go_tls_enabled"].(bool))
-	assert.False(t, ia.data["feature_discovery_enabled"].(bool))
-	assert.False(t, ia.data["feature_gpu_monitoring_enabled"].(bool))
-	assert.False(t, ia.data["feature_tcp_queue_length_enabled"].(bool))
-	assert.False(t, ia.data["feature_oom_kill_enabled"].(bool))
-	assert.False(t, ia.data["feature_windows_crash_detection_enabled"].(bool))
-	assert.False(t, ia.data["system_probe_core_enabled"].(bool))
-	assert.False(t, ia.data["system_probe_runtime_compilation_enabled"].(bool))
-	assert.False(t, ia.data["system_probe_kernel_headers_download_enabled"].(bool))
-	assert.False(t, ia.data["system_probe_prebuilt_fallback_enabled"].(bool))
-	assert.False(t, ia.data["system_probe_telemetry_enabled"].(bool))
-	assert.Equal(t, 0, ia.data["system_probe_max_connections_per_message"].(int))
-	assert.False(t, ia.data["system_probe_track_tcp_4_connections"].(bool))
-	assert.False(t, ia.data["system_probe_track_tcp_6_connections"].(bool))
-	assert.False(t, ia.data["system_probe_track_udp_4_connections"].(bool))
-	assert.False(t, ia.data["system_probe_track_udp_6_connections"].(bool))
-	assert.False(t, ia.data["system_probe_protocol_classification_enabled"].(bool))
-	assert.False(t, ia.data["system_probe_gateway_lookup_enabled"].(bool))
-	assert.False(t, ia.data["system_probe_root_namespace_enabled"].(bool))
-	assert.False(t, ia.data["feature_dynamic_instrumentation_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_cws_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_cws_network_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_cws_security_profiles_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_cws_remote_config_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_networks_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_networks_http_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_networks_https_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_traceroute_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_usm_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_usm_kafka_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_usm_postgres_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_usm_http2_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_usm_istio_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_usm_go_tls_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_discovery_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_gpu_monitoring_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_tcp_queue_length_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_oom_kill_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_windows_crash_detection_enabled"].(bool))
+	assert.False(t, ia.Get()["system_probe_core_enabled"].(bool))
+	assert.False(t, ia.Get()["system_probe_runtime_compilation_enabled"].(bool))
+	assert.False(t, ia.Get()["system_probe_kernel_headers_download_enabled"].(bool))
+	assert.False(t, ia.Get()["system_probe_prebuilt_fallback_enabled"].(bool))
+	assert.False(t, ia.Get()["system_probe_telemetry_enabled"].(bool))
+	assert.Equal(t, 0, ia.Get()["system_probe_max_connections_per_message"].(int))
+	assert.False(t, ia.Get()["system_probe_track_tcp_4_connections"].(bool))
+	assert.False(t, ia.Get()["system_probe_track_tcp_6_connections"].(bool))
+	assert.False(t, ia.Get()["system_probe_track_udp_4_connections"].(bool))
+	assert.False(t, ia.Get()["system_probe_track_udp_6_connections"].(bool))
+	assert.False(t, ia.Get()["system_probe_protocol_classification_enabled"].(bool))
+	assert.False(t, ia.Get()["system_probe_gateway_lookup_enabled"].(bool))
+	assert.False(t, ia.Get()["system_probe_root_namespace_enabled"].(bool))
+	assert.False(t, ia.Get()["feature_dynamic_instrumentation_enabled"].(bool))
 
 	// Testing an inventoryagent where we can contact the system-probe process
 	fetchSystemProbeConfig = func(_ pkgconfigmodel.Reader, _ ipc.HTTPClient) (string, error) {
@@ -949,40 +833,141 @@ gpu_monitoring:
 	ia = getTestInventoryPayload(t, nil, nil)
 	ia.fetchSystemProbeMetadata()
 
-	assert.True(t, ia.data["feature_cws_enabled"].(bool))
-	assert.True(t, ia.data["feature_cws_network_enabled"].(bool))
-	assert.True(t, ia.data["feature_cws_security_profiles_enabled"].(bool))
-	assert.True(t, ia.data["feature_cws_remote_config_enabled"].(bool))
-	assert.True(t, ia.data["feature_networks_enabled"].(bool))
-	assert.True(t, ia.data["feature_networks_http_enabled"].(bool))
-	assert.True(t, ia.data["feature_networks_https_enabled"].(bool))
-	assert.True(t, ia.data["feature_traceroute_enabled"].(bool))
-	assert.True(t, ia.data["feature_usm_enabled"].(bool))
-	assert.True(t, ia.data["feature_usm_kafka_enabled"].(bool))
-	assert.True(t, ia.data["feature_usm_postgres_enabled"].(bool))
-	assert.True(t, ia.data["feature_usm_redis_enabled"].(bool))
-	assert.True(t, ia.data["feature_usm_http2_enabled"].(bool))
-	assert.True(t, ia.data["feature_usm_istio_enabled"].(bool))
-	assert.True(t, ia.data["feature_usm_go_tls_enabled"].(bool))
-	assert.True(t, ia.data["feature_discovery_enabled"].(bool))
-	assert.True(t, ia.data["feature_gpu_monitoring_enabled"].(bool))
-	assert.True(t, ia.data["feature_tcp_queue_length_enabled"].(bool))
-	assert.True(t, ia.data["feature_oom_kill_enabled"].(bool))
-	assert.True(t, ia.data["feature_windows_crash_detection_enabled"].(bool))
-	assert.True(t, ia.data["system_probe_core_enabled"].(bool))
-	assert.True(t, ia.data["system_probe_runtime_compilation_enabled"].(bool))
-	assert.True(t, ia.data["system_probe_kernel_headers_download_enabled"].(bool))
-	assert.True(t, ia.data["system_probe_prebuilt_fallback_enabled"].(bool))
-	assert.True(t, ia.data["system_probe_telemetry_enabled"].(bool))
-	assert.Equal(t, 123, ia.data["system_probe_max_connections_per_message"].(int))
-	assert.True(t, ia.data["system_probe_track_tcp_4_connections"].(bool))
-	assert.True(t, ia.data["system_probe_track_udp_4_connections"].(bool))
-	assert.True(t, ia.data["system_probe_track_tcp_6_connections"].(bool))
-	assert.True(t, ia.data["system_probe_track_udp_6_connections"].(bool))
-	assert.True(t, ia.data["system_probe_protocol_classification_enabled"].(bool))
-	assert.True(t, ia.data["system_probe_gateway_lookup_enabled"].(bool))
-	assert.True(t, ia.data["system_probe_root_namespace_enabled"].(bool))
-	assert.True(t, ia.data["feature_dynamic_instrumentation_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_cws_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_cws_network_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_cws_security_profiles_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_cws_remote_config_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_networks_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_networks_http_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_networks_https_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_traceroute_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_usm_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_usm_kafka_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_usm_postgres_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_usm_redis_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_usm_http2_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_usm_istio_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_usm_go_tls_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_discovery_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_gpu_monitoring_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_tcp_queue_length_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_oom_kill_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_windows_crash_detection_enabled"].(bool))
+	assert.True(t, ia.Get()["system_probe_core_enabled"].(bool))
+	assert.True(t, ia.Get()["system_probe_runtime_compilation_enabled"].(bool))
+	assert.True(t, ia.Get()["system_probe_kernel_headers_download_enabled"].(bool))
+	assert.True(t, ia.Get()["system_probe_prebuilt_fallback_enabled"].(bool))
+	assert.True(t, ia.Get()["system_probe_telemetry_enabled"].(bool))
+	assert.Equal(t, 123, ia.Get()["system_probe_max_connections_per_message"].(int))
+	assert.True(t, ia.Get()["system_probe_track_tcp_4_connections"].(bool))
+	assert.True(t, ia.Get()["system_probe_track_udp_4_connections"].(bool))
+	assert.True(t, ia.Get()["system_probe_track_tcp_6_connections"].(bool))
+	assert.True(t, ia.Get()["system_probe_track_udp_6_connections"].(bool))
+	assert.True(t, ia.Get()["system_probe_protocol_classification_enabled"].(bool))
+	assert.True(t, ia.Get()["system_probe_gateway_lookup_enabled"].(bool))
+	assert.True(t, ia.Get()["system_probe_root_namespace_enabled"].(bool))
+	assert.True(t, ia.Get()["feature_dynamic_instrumentation_enabled"].(bool))
+}
+
+func TestFeatureGPUMonitoringEnabledFromCoreConfig(t *testing.T) {
+	original := fetchSystemProbeConfig
+	t.Cleanup(func() { fetchSystemProbeConfig = original })
+	fetchSystemProbeConfig = func(_ pkgconfigmodel.Reader, _ ipc.HTTPClient) (string, error) {
+		return "gpu_monitoring:\n  enabled: false\n", nil
+	}
+
+	ia := getTestInventoryPayload(t, map[string]any{"gpu.enabled": true}, nil)
+	ia.fetchSystemProbeMetadata()
+	assert.True(t, ia.Get()["feature_gpu_monitoring_enabled"].(bool))
+}
+
+func TestRemoteConfigurationEnabledMetadata(t *testing.T) {
+	fipsEnabled, err := fips.Enabled()
+	require.NoError(t, err)
+
+	for _, tt := range []struct {
+		name       string
+		overrides  map[string]any
+		want       bool
+		skipOnFIPS bool
+	}{
+		{
+			name:       "commercial default",
+			overrides:  map[string]any{"site": "datadoghq.com"},
+			want:       true,
+			skipOnFIPS: true,
+		},
+		{
+			name:      "commercial explicitly disabled",
+			overrides: map[string]any{"site": "datadoghq.com", "remote_configuration.enabled": false},
+			want:      false,
+		},
+		{
+			name:      "gov default",
+			overrides: map[string]any{"site": "ddog-gov.com"},
+			want:      false,
+		},
+		{
+			name:      "gov explicitly enabled",
+			overrides: map[string]any{"site": "ddog-gov.com", "remote_configuration.enabled": true},
+			want:      true,
+		},
+		{
+			name:      "gov explicitly disabled",
+			overrides: map[string]any{"site": "ddog-gov.com", "remote_configuration.enabled": false},
+			want:      false,
+		},
+		{
+			name:      "fips default",
+			overrides: map[string]any{"site": "datadoghq.com", "fips.enabled": true},
+			want:      false,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.skipOnFIPS && fipsEnabled {
+				t.Skip("A FIPS build requires explicit RC enablement on commercial sites too")
+			}
+			ia := getTestInventoryPayload(t, tt.overrides, nil)
+			ia.fetchCoreAgentMetadata()
+
+			raw, err := ia.data.GetPayload(nil, "test-uuid").MarshalJSON()
+			require.NoError(t, err)
+			var payload struct {
+				Metadata map[string]any `json:"agent_metadata"`
+			}
+			require.NoError(t, json.Unmarshal(raw, &payload))
+			require.Contains(t, payload.Metadata, "feature_remote_configuration_enabled")
+			assert.Equal(t, tt.want, payload.Metadata["feature_remote_configuration_enabled"])
+		})
+	}
+}
+
+func TestFeatureInfraAndAutoscalingDefaults(t *testing.T) {
+	ia := getTestInventoryPayload(t, map[string]any{"data_plane.enabled": false}, nil)
+	ia.fetchCoreAgentMetadata()
+	assert.Equal(t, true, ia.Get()["feature_infra_enabled"])
+	assert.Equal(t, false, ia.Get()["feature_autoscaling_cluster_enabled"])
+	assert.Equal(t, false, ia.Get()["feature_data_plane_enabled"])
+}
+
+// The backend derives these fields from full_configuration only when they are absent from the
+// payload, so they must be serialized even when false.
+func TestFeatureInfraAndAutoscalingSerializedWhenFalse(t *testing.T) {
+	ia := getTestInventoryPayload(t, map[string]any{"enable_payloads.series": false, "data_plane.enabled": false}, nil)
+	ia.fetchCoreAgentMetadata()
+
+	raw, err := ia.data.GetPayload(nil, "test-uuid").MarshalJSON()
+	require.NoError(t, err)
+
+	var payload struct {
+		Metadata map[string]any `json:"agent_metadata"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &payload))
+	for _, key := range []string{"feature_infra_enabled", "feature_autoscaling_cluster_enabled", "feature_data_plane_enabled"} {
+		value, ok := payload.Metadata[key]
+		require.True(t, ok, "%s missing from the serialized payload", key)
+		assert.Equal(t, false, value, key)
+	}
 }
 
 func TestFetchFleet(t *testing.T) {
@@ -990,7 +975,213 @@ func TestFetchFleet(t *testing.T) {
 		"config_id": "my-config",
 	}, nil)
 	ia.fetchFleetMetadata()
-	assert.Equal(t, "my-config", ia.data["config_id"].(string))
+	assert.Equal(t, "my-config", ia.Get()["config_id"].(string))
+}
+
+func TestFetchSecretsNoComponent(t *testing.T) {
+	ia := getTestInventoryPayload(t, nil, nil)
+	ia.fetchSecretsMetadata()
+	assert.Equal(t, map[string]interface{}{
+		"paths":          []string{},
+		"handles":        []string{},
+		"scrubbed":       []string{},
+		"hash_secret_id": map[string]string{},
+	}, ia.Get()["enc_info"])
+}
+
+func TestFetchSecrets(t *testing.T) {
+	secretsComp := secretsmock.New(t)
+	secretsComp.SetPathsAndHandles(
+		[]string{"api_key", "snmp_traps.community_strings.0", "snmp_traps.community_strings.1"},
+		[]string{"my_key", "secret_one", "secret_two"},
+	)
+	// "secret_two" has no resolved value and is omitted from the hashes
+	secretsComp.SetSecrets(map[string]string{"my_key": "my_key_value", "secret_one": "secret_one_value"})
+	p := getProvides(t, map[string]any{
+		// covered by a secret path, so not reported as scrubbed
+		"api_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaabbbb",
+		// known sensitive key name
+		"network_devices.snmp_traps.users": []any{
+			map[string]any{"user": "user1", "authKey": "my-auth-key", "authProtocol": "sha"},
+		},
+		// raw credential written in a setting that is not known to be sensitive
+		"dd_url": "https://user:secret@example.com",
+	}, nil, fx.Provide(func() secrets.Component { return secretsComp }))
+	ia := p.Comp.(*inventoryagent)
+
+	ia.fetchSecretsMetadata()
+	assert.Equal(t, map[string]interface{}{
+		"paths":   []string{"api_key", "snmp_traps.community_strings.0", "snmp_traps.community_strings.1"},
+		"handles": []string{"my_key", "secret_one", "secret_two"},
+		"hash_secret_id": map[string]string{
+			"my_key":     "234c1d086201f04697450c7bcbe1e75a927ff021529b3a9eb785b40e9e0339fa",
+			"secret_one": "c9941a386f3401c35efab67c9a302b4f13317d0d018ae6697b531dce994a8008",
+		},
+		"scrubbed": []string{"dd_url", "network_devices.snmp_traps.users.0.authKey"},
+	}, ia.Get()["enc_info"])
+}
+
+func TestFetchSecretsSanitizesPaths(t *testing.T) {
+	secretsComp := secretsmock.New(t)
+	secretsComp.SetPathsAndHandles(
+		[]string{"some_setting.https://alice:********@proxy.example.com.token"},
+		[]string{"my_handle"},
+	)
+	p := getProvides(t, map[string]any{
+		"some_setting": map[string]any{
+			"https://alice:raw-url-secret@proxy.example.com": map[string]any{"password": "hunter2"},
+		},
+	}, nil, fx.Provide(func() secrets.Component { return secretsComp }))
+	ia := p.Comp.(*inventoryagent)
+	ia.fetchSecretsMetadata()
+
+	encInfo := ia.Get()["enc_info"].(map[string]interface{})
+	assert.Equal(t, []string{"some_setting.https://alice:********@proxy.example.com.token"}, encInfo["paths"])
+	assert.Equal(t, []string{"some_setting.https://alice:********@proxy.example.com.password"}, encInfo["scrubbed"])
+	assert.Equal(t, []string{"my_handle"}, encInfo["handles"])
+
+	// Check the backend payload without the additional flare or endpoint scrubbing.
+	payload, err := ia.data.GetPayload(nil, "test-uuid").MarshalJSON()
+	require.NoError(t, err)
+	for _, secret := range []string{"raw-url-secret", "hunter2"} {
+		assert.NotContains(t, string(payload), secret)
+	}
+}
+
+func TestFetchSecretsOmitted(t *testing.T) {
+	secretsComp := secretsmock.New(t)
+	secretsComp.SetPathsAndHandles([]string{"api_key"}, []string{"my_key"})
+	secretsComp.SetSecrets(map[string]string{"my_key": "my_key_value"})
+	p := getProvides(t, map[string]any{"metadata_skip_secrets": true}, nil, fx.Provide(func() secrets.Component { return secretsComp }))
+	ia := p.Comp.(*inventoryagent)
+
+	ia.data.Set("enc_info", "stale")
+	ia.fetchSecretsMetadata()
+	assert.NotContains(t, ia.Get(), "enc_info")
+}
+
+func TestFlareScrubsSecretHashes(t *testing.T) {
+	secretsComp := secretsmock.New(t)
+	secretsComp.SetPathsAndHandles([]string{"api_key"}, []string{"my_key"})
+	secretsComp.SetSecrets(map[string]string{"my_key": "my_key_value"})
+	p := getProvides(t, map[string]any{"inventories_enabled": true}, nil, fx.Provide(func() secrets.Component { return secretsComp }))
+
+	fb := flarehelpers.NewFlareBuilderMock(t, false)
+	require.NoError(t, p.FlareProvider.FlareFiller.Callback(t.Context(), fb))
+
+	content, err := os.ReadFile(filepath.Join(fb.Root, "metadata", "inventory", "agent.json"))
+	require.NoError(t, err)
+	assert.Contains(t, string(content), `"hash_secret_id": "********"`)
+	assert.Contains(t, string(content), `"my_key"`)
+	assert.NotContains(t, string(content), "234c1d086201f04697450c7bcbe1e75a927ff021529b3a9eb785b40e9e0339fa")
+}
+
+func TestShowMetadataScrubsSecretHashes(t *testing.T) {
+	secretsComp := secretsmock.New(t)
+	secretsComp.SetPathsAndHandles([]string{"api_key"}, []string{"my_key"})
+	secretsComp.SetSecrets(map[string]string{"my_key": "my_key_value"})
+	p := getProvides(t, map[string]any{"inventories_enabled": true}, nil, fx.Provide(func() secrets.Component { return secretsComp }))
+	ia := p.Comp.(*inventoryagent)
+
+	rec := httptest.NewRecorder()
+	ia.writePayloadAsJSON(rec, httptest.NewRequest(http.MethodGet, "/metadata/inventory-agent", nil))
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"hash_secret_id": "********"`)
+	assert.Contains(t, rec.Body.String(), `"my_key"`)
+	assert.NotContains(t, rec.Body.String(), "234c1d086201f04697450c7bcbe1e75a927ff021529b3a9eb785b40e9e0339fa")
+}
+
+func TestStatusOmitsSecretHashes(t *testing.T) {
+	secretsComp := secretsmock.New(t)
+	secretsComp.SetPathsAndHandles([]string{"api_key"}, []string{"my_key"})
+	secretsComp.SetSecrets(map[string]string{"my_key": "my_key_value"})
+	p := getProvides(t, nil, nil, fx.Provide(func() secrets.Component { return secretsComp }))
+	ia := p.Comp.(*inventoryagent)
+	ia.fetchSecretsMetadata()
+
+	stats := map[string]interface{}{}
+	require.NoError(t, ia.JSON(false, stats))
+	encInfo := stats["agent_metadata"].(map[string]interface{})["enc_info"].(map[string]interface{})
+	assert.NotContains(t, encInfo, "hash_secret_id")
+	assert.Equal(t, []string{"my_key"}, encInfo["handles"])
+
+	text := new(bytes.Buffer)
+	require.NoError(t, ia.Text(false, text))
+	html := new(bytes.Buffer)
+	require.NoError(t, ia.HTML(false, html))
+	for _, out := range []string{text.String(), html.String()} {
+		assert.Contains(t, out, "my_key")
+		assert.NotContains(t, out, "hash_secret_id")
+		assert.NotContains(t, out, "234c1d086201f04697450c7bcbe1e75a927ff021529b3a9eb785b40e9e0339fa")
+	}
+
+	// The payload sent to the backend still carries the hashes
+	assert.Contains(t, ia.Get()["enc_info"], "hash_secret_id")
+}
+
+func TestFilterScrubbedKeys(t *testing.T) {
+	tests := []struct {
+		name         string
+		scrubbedKeys []string
+		paths        []string
+		expected     []string
+	}{
+		{
+			name:         "empty",
+			scrubbedKeys: nil,
+			paths:        nil,
+			expected:     []string{},
+		},
+		{
+			name:         "top-level setting",
+			scrubbedKeys: []string{"dd_url", "client_secret"},
+			paths:        []string{"dd_url"},
+			expected:     []string{"client_secret"},
+		},
+		{
+			name:         "nested setting",
+			scrubbedKeys: []string{"proxy.https", "client_secret"},
+			paths:        []string{"proxy.https"},
+			expected:     []string{"client_secret"},
+		},
+		{
+			name:         "slice elements",
+			scrubbedKeys: []string{"snmp_traps.community_strings.0", "snmp_traps.community_strings.1", "client_secret"},
+			paths:        []string{"snmp_traps.community_strings.0"},
+			expected:     []string{"snmp_traps.community_strings.1", "client_secret"},
+		},
+		{
+			// integration configs are prefixed by their name, and paths relative to the resolved section
+			name:         "nested setting from an integration config",
+			scrubbedKeys: []string{"auth.password", "client_secret"},
+			paths:        []string{"http_check:auth.password"},
+			expected:     []string{"client_secret"},
+		},
+		{
+			name:         "top-level setting from an integration config",
+			scrubbedKeys: []string{"token", "client_secret"},
+			paths:        []string{"http_check:token"},
+			expected:     []string{"client_secret"},
+		},
+		{
+			name:         "partial paths are not filtered",
+			scrubbedKeys: []string{"proxy", "https", "api_key"},
+			paths:        []string{"proxy.https", "logs_config.api_key"},
+			expected:     []string{"proxy", "https", "api_key"},
+		},
+		{
+			name:         "duplicates are removed",
+			scrubbedKeys: []string{"password", "client_secret", "client_secret", "password"},
+			paths:        []string{"password"},
+			expected:     []string{"client_secret"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.expected, filterScrubbedKeys(tt.scrubbedKeys, tt.paths))
+		})
+	}
 }
 
 func TestGetProvidedConfigurationDisable(t *testing.T) {
@@ -998,7 +1189,7 @@ func TestGetProvidedConfigurationDisable(t *testing.T) {
 		"inventories_configuration_enabled": false,
 	}, nil)
 
-	payload := ia.getPayload().(*Payload)
+	payload := ia.getPayload().(*agentmetadata.Payload)
 
 	// No configuration should be in the payload
 	assert.NotContains(t, payload.Metadata, "full_configuration")
@@ -1009,6 +1200,123 @@ func TestGetProvidedConfigurationDisable(t *testing.T) {
 	assert.NotContains(t, payload.Metadata, "remote_configuration")
 	assert.NotContains(t, payload.Metadata, "cli_configuration")
 	assert.NotContains(t, payload.Metadata, "source_local_configuration")
+	assert.Empty(t, payload.FilesMetadata)
+}
+
+func TestGetPayloadFilesMetadata(t *testing.T) {
+	tmpDir := t.TempDir()
+	configmock.New(t).SetConfigFile(filepath.Join(tmpDir, "datadog.yaml"))
+
+	originalFetchSystemProbeFilename := fetchSystemProbeFilename
+	defer func() {
+		fetchSystemProbeFilename = originalFetchSystemProbeFilename
+	}()
+	fetchSystemProbeFilename = func(_ option.Option[sysprobeconfig.Component]) string {
+		return filepath.Join(tmpDir, "system-probe.yaml")
+	}
+
+	configFiles := map[string]string{
+		filepath.Join(tmpDir, "datadog.yaml"): `# comments are not safe to report
+second: 2
+first: "preserve this style"
+unknown_setting:
+  nested: untouched
+api_key: datadog-secret
+`,
+		filepath.Join(tmpDir, "system-probe.yaml"):           "network_config:\n  enabled: true\nauth_token: system-probe-secret\n",
+		filepath.Join(tmpDir, "security-agent.yaml"):         "runtime_security_config:\n  enabled: true\npassword: security-secret\n",
+		filepath.Join(tmpDir, "application_monitoring.yaml"): "tracing:\n  enabled: true\napi_key: application-secret\n",
+	}
+	for path, contents := range configFiles {
+		require.NoError(t, os.WriteFile(path, []byte(contents+"\nlogs_config:\n  api_key: ENC[shared_key]\n"), 0600))
+	}
+
+	secretsComp := secretsmock.New(t)
+	secretsComp.SetPathsAndHandles([]string{"logs_config.api_key"}, []string{"shared_key"})
+	secretsComp.SetSecrets(map[string]string{"shared_key": "resolved-key"})
+	provided := getProvides(t, map[string]any{
+		"inventories_configuration_enabled": true,
+		"logs_config.api_key":               "resolved-key",
+		"apm_config.debugger_api_key":       "raw-debugger-key",
+	}, nil, fx.Provide(func() secrets.Component { return secretsComp }))
+	ia := provided.Comp.(*inventoryagent)
+
+	payload := ia.getPayload().(*agentmetadata.Payload)
+	require.Contains(t, payload.Metadata, "enc_info")
+	encInfo := payload.Metadata["enc_info"].(map[string]interface{})
+	assert.Equal(t, []string{"shared_key"}, encInfo["handles"])
+	assert.Equal(t, []string{"logs_config.api_key"}, encInfo["paths"])
+	assert.Contains(t, encInfo["scrubbed"], "apm_config.debugger_api_key")
+	require.Len(t, payload.FilesMetadata, len(configFiles))
+	for path := range configFiles {
+		rawfile, found := payload.FilesMetadata[path]
+		require.True(t, found)
+		assert.NotContains(t, rawfile.RawConfig, "-secret")
+		require.Len(t, rawfile.Secrets, 2)
+		assert.Equal(t, "enc", rawfile.Secrets[0].Kind)
+		assert.Equal(t, "shared_key", rawfile.Secrets[0].Handle)
+		assert.Equal(t, "logs_config.api_key", rawfile.Secrets[0].Path)
+		assert.Equal(t, "raw", rawfile.Secrets[1].Kind)
+
+		hash := sha256.Sum256([]byte(rawfile.RawConfig))
+		assert.Equal(t, hex.EncodeToString(hash[:]), rawfile.Hash)
+	}
+
+	datadogRawConfig := payload.FilesMetadata[filepath.Join(tmpDir, "datadog.yaml")].RawConfig
+	assert.Less(t, strings.Index(datadogRawConfig, "second:"), strings.Index(datadogRawConfig, "first:"))
+	assert.Contains(t, datadogRawConfig, `first: "preserve this style"`)
+	assert.Contains(t, datadogRawConfig, "unknown_setting:\n  nested: untouched")
+	assert.NotContains(t, datadogRawConfig, "comments are not safe to report")
+	ia.conf.Set("metadata_skip_secrets", true, pkgconfigmodel.SourceAgentRuntime)
+	payload = ia.getPayload().(*agentmetadata.Payload)
+	assert.NotContains(t, payload.Metadata, "enc_info")
+	for _, file := range payload.FilesMetadata {
+		assert.Empty(t, file.Secrets)
+	}
+}
+
+func TestGetPayloadFilesMetadataSkipsUnsafeAndMissingFiles(t *testing.T) {
+	tmpDir := t.TempDir()
+	datadogConfigPath := filepath.Join(tmpDir, "datadog.yaml")
+	configmock.New(t).SetConfigFile(datadogConfigPath)
+	require.NoError(t, os.WriteFile(datadogConfigPath, []byte("api_key: [invalid"), 0600))
+
+	originalFetchSystemProbeFilename := fetchSystemProbeFilename
+	defer func() {
+		fetchSystemProbeFilename = originalFetchSystemProbeFilename
+	}()
+	fetchSystemProbeFilename = func(_ option.Option[sysprobeconfig.Component]) string {
+		return filepath.Join(tmpDir, "system-probe.yaml")
+	}
+
+	ia := getTestInventoryPayload(t, map[string]any{
+		"inventories_configuration_enabled": true,
+	}, nil)
+
+	payload := ia.getPayload().(*agentmetadata.Payload)
+	assert.Empty(t, payload.FilesMetadata)
+}
+
+func TestGetPayloadFilesMetadataWithoutMainConfig(t *testing.T) {
+	tmpDir := t.TempDir()
+	systemProbeConfigPath := filepath.Join(tmpDir, "system-probe.yaml")
+	require.NoError(t, os.WriteFile(systemProbeConfigPath, []byte("network_config:\n  enabled: true\n"), 0600))
+
+	originalFetchSystemProbeFilename := fetchSystemProbeFilename
+	defer func() {
+		fetchSystemProbeFilename = originalFetchSystemProbeFilename
+	}()
+	fetchSystemProbeFilename = func(_ option.Option[sysprobeconfig.Component]) string {
+		return systemProbeConfigPath
+	}
+
+	ia := getTestInventoryPayload(t, map[string]any{
+		"inventories_configuration_enabled": true,
+	}, nil)
+
+	payload := ia.getPayload().(*agentmetadata.Payload)
+	require.Len(t, payload.FilesMetadata, 1)
+	assert.Contains(t, payload.FilesMetadata, systemProbeConfigPath)
 }
 
 func TestGetProvidedConfiguration(t *testing.T) {
@@ -1016,7 +1324,7 @@ func TestGetProvidedConfiguration(t *testing.T) {
 		"inventories_configuration_enabled": true,
 	}, nil)
 
-	payload := ia.getPayload().(*Payload)
+	payload := ia.getPayload().(*agentmetadata.Payload)
 
 	// All configuration level should be in the payload
 	assert.Contains(t, payload.Metadata, "full_configuration")
@@ -1029,32 +1337,58 @@ func TestGetProvidedConfiguration(t *testing.T) {
 	assert.Contains(t, payload.Metadata, "source_local_configuration")
 }
 
-func TestGetProvidedConfigurationOnly(t *testing.T) {
-	ia := getTestInventoryPayload(t, map[string]any{
-		"inventories_configuration_enabled": true,
-	}, nil)
-
-	data := make(agentMetadata)
-	ia.getConfigs(data)
-
-	keys := []string{}
-	for k := range data {
-		keys = append(keys, k)
+// TestSubmittedPayloadFullConfiguration checks the payload handed to the serializer by Collect, with the
+// setting loaded from datadog.yaml (file source) and the remote flag delivered through the handler the
+// component registers.
+func TestSubmittedPayloadFullConfiguration(t *testing.T) {
+	tests := []struct {
+		name     string
+		yaml     string
+		dropFlag *bool
+		wantFull bool
+	}{
+		{name: "default", wantFull: true},
+		{name: "setting disabled", yaml: "inventories_full_configuration_enabled: false\n", wantFull: false},
+		{name: "remote flag drop", dropFlag: pointer(true), wantFull: false},
+		{name: "remote flag drop, setting enabled in file", yaml: "inventories_full_configuration_enabled: true\n", dropFlag: pointer(true), wantFull: true},
+		{name: "remote flag keep, setting disabled in file", yaml: "inventories_full_configuration_enabled: false\n", dropFlag: pointer(false), wantFull: false},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			conf := config.NewMockFromYAML(t, "inventories_first_run_delay: 0\ninventories_configuration_enabled: true\n"+tt.yaml)
 
-	sort.Strings(keys)
-	expected := []string{
-		"provided_configuration",
-		"full_configuration",
-		"file_configuration",
-		"environment_variable_configuration",
-		"agent_runtime_configuration",
-		"fleet_policies_configuration",
-		"remote_configuration",
-		"cli_configuration",
-		"source_local_configuration",
+			var sent marshaler.JSONMarshaler
+			s := serializermock.NewMetricSerializer(t)
+			s.On("SendMetadata", mock.Anything).Run(func(args mock.Arguments) {
+				sent = args.Get(0).(marshaler.JSONMarshaler)
+			}).Return(nil).Once()
+
+			p := getProvides(t, nil, nil,
+				fx.Decorate(func() config.Component { return conf }),
+				fx.Decorate(func() serializer.MetricSerializer { return s }),
+			)
+			if tt.dropFlag != nil {
+				require.NoError(t, p.Subscriber.Handlers()[0].OnChange(pkgremoteflags.FlagValue(*tt.dropFlag)))
+			}
+
+			p.Comp.(*inventoryagent).Collect(context.Background())
+			require.NotNil(t, sent, "no payload submitted")
+
+			raw, err := sent.MarshalJSON()
+			require.NoError(t, err)
+			var payload struct {
+				Metadata map[string]any `json:"agent_metadata"`
+			}
+			require.NoError(t, json.Unmarshal(raw, &payload))
+
+			assert.Contains(t, payload.Metadata, "provided_configuration")
+			if tt.wantFull {
+				assert.Contains(t, payload.Metadata, "full_configuration")
+			} else {
+				assert.NotContains(t, payload.Metadata, "full_configuration")
+			}
+		})
 	}
-	sort.Strings(expected)
-
-	assert.Equal(t, expected, keys)
 }
+
+func pointer[T any](v T) *T { return &v }

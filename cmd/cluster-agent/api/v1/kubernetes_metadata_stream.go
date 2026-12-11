@@ -21,10 +21,13 @@ import (
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
+	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 	"github.com/DataDog/datadog-agent/pkg/util/grpc"
+	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/controllers"
+	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/kueue"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -82,21 +85,84 @@ type kueuePodSetAssignmentEntry struct {
 }
 
 type kueueWorkloadEntry struct {
-	namespace         string
-	name              string
-	queueName         string
-	clusterQueueName  string
-	labels            map[string]string
-	annotations       map[string]string
-	uid               string
-	podSetAssignments []kueuePodSetAssignmentEntry
+	namespace              string
+	name                   string
+	queueName              string
+	clusterQueueName       string
+	labels                 map[string]string
+	annotations            map[string]string
+	uid                    string
+	podSetAssignments      []kueuePodSetAssignmentEntry
+	podTemplateLabels      map[string]string
+	podTemplateAnnotations map[string]string
+}
+
+type kaiPodGroupEntry struct {
+	namespace   string
+	name        string
+	queueName   string
+	labels      map[string]string
+	annotations map[string]string
+	uid         string
+}
+
+// podRef is the node of a pod and the KAI PodGroup, Kueue Workload and owner
+// workload it belongs to. The owner workload is only set if autoscalers can
+// target it and autoscalersPerNodeEnabled is true.
+type podRef struct {
+	nodeName         string
+	kaiPodGroupKey   string
+	kueueWorkloadKey string
+	workloadKey      string
+}
+
+// nodeIndex counts, per node, the pods that reference each key, and keeps the
+// reverse index to find the nodes of a key. For example, with 2 pods of
+// deployment default/web on node1 and 1 on node2, the workload index has:
+//
+//	nodeKeys: {"node1": {"deployment/default/web": 2}, "node2": {"deployment/default/web": 1}}
+//	keyNodes: {"deployment/default/web": {"node1": 2, "node2": 1}}
+type nodeIndex struct {
+	nodeKeys map[string]map[string]int
+	keyNodes map[string]map[string]int
+}
+
+// nodeMetadataState is the metadata scoped to a node that a stream sent.
+type nodeMetadataState struct {
+	kaiPodGroups   map[string]kaiPodGroupEntry
+	kueueWorkloads map[string]kueueWorkloadEntry
+	// autoscalers is keyed by autoscaler entity ID. It's nil when
+	// autoscalersPerNodeEnabled is false.
+	autoscalers map[string]autoscalerEntry
+	// version is an optimization: when it hasn't changed, there's no need to
+	// rebuild or diff the state.
+	version uint64
+}
+
+type autoscalerEntry struct {
+	namespace      string
+	name           string
+	autoscalerKind workloadmeta.AutoscalerKind
+	targetKind     workloadmeta.AutoscalerTargetKind
+	targetName     string
+}
+
+// workloadKey returns the key of the workload that the autoscaler targets.
+func (e autoscalerEntry) workloadKey() string {
+	return workloadKey(workloadmeta.AutoscalerTarget{Kind: e.targetKind, Namespace: e.namespace, Name: e.targetName})
+}
+
+// workloadKey returns the key of a workload that autoscalers can target, for
+// example "deployment/default/web".
+func workloadKey(target workloadmeta.AutoscalerTarget) string {
+	return string(target.Kind) + "/" + target.Namespace + "/" + target.Name
 }
 
 type metadataSnapshot struct {
 	namespaces           map[string]namespaceEntry
 	kueueQueues          map[string]kueueQueueEntry
 	kueueResourceFlavors map[string]kueueResourceFlavorEntry
-	kueueWorkloads       map[string]kueueWorkloadEntry
+	autoscalers          map[string]autoscalerEntry
 }
 
 // KubeMetadataStreamServer streams pod-to-service mappings and namespace
@@ -113,17 +179,71 @@ type KubeMetadataStreamServer struct {
 	// namespaceSubscribers holds notification channels per node name. A node
 	// can have multiple subscribers because more than one process (for example,
 	// the running agent plus "agent diagnose", "agent check", etc.) may stream
-	// metadata for the same node concurrently.
+	// metadata for the same node concurrently. Subscribers are also notified
+	// when the KAI PodGroups, Kueue Workloads or autoscalers of their node's
+	// pods change.
 	namespaceSubscribers map[string][]chan struct{}
+	// nodeStateVersions counts, per node with subscribers, the changes to the
+	// metadata scoped to the node. A stream rebuilds that metadata only when its
+	// node's count has changed.
+	nodeStateVersions map[string]uint64
+
+	// KAI PodGroups are kept out of the shared history: each stream sends only
+	// the PodGroups of its node's pods, diffed against what it last sent, like
+	// pod-to-service mappings.
+	kaiEnabled   bool
+	kaiPodGroups map[string]kaiPodGroupEntry
+	// pods indexes, by pod UID, the pods assigned to a KAI PodGroup, a Kueue
+	// Workload or a workload that autoscalers can target. kaiPodGroupIndex,
+	// kueueWorkloadIndex and workloadIndex map them to nodes.
+	pods               map[string]podRef
+	kaiPodGroupIndex   nodeIndex
+	kueueWorkloadIndex nodeIndex
+
+	// Kueue Workloads are kept out of the shared history: each stream sends
+	// only the Workloads of its node's pods, like KAI PodGroups. Pods are
+	// indexed only when kueueEnabled, to route each Workload to its nodes.
+	kueueEnabled   bool
+	kueueWorkloads map[string]kueueWorkloadEntry
+
+	// With autoscalersPerNodeEnabled, each node only gets the autoscalers of
+	// its workloads.
+	autoscalersPerNodeEnabled bool
+	// workloadIndex maps the workloads of the pods to nodes.
+	workloadIndex nodeIndex
+	// autoscalersByWorkload holds the keys of the autoscalers of each
+	// workload. For example, with an HPA and a VPA targeting deployment
+	// default/web:
+	//
+	//	{"deployment/default/web": {"horizontalpodautoscaler/default/web-hpa", "verticalpodautoscaler/default/web-vpa"}}
+	autoscalersByWorkload map[string]sets.Set[string]
 }
 
 // NewKubeMetadataStreamServer creates a new KubeMetadataStreamServer
 func NewKubeMetadataStreamServer(store *controllers.MetaBundleStore, wmeta workloadmeta.Component) *KubeMetadataStreamServer {
 	return &KubeMetadataStreamServer{
-		store:                store,
-		wmeta:                wmeta,
-		metadata:             newMetadataSnapshot(),
-		namespaceSubscribers: make(map[string][]chan struct{}),
+		store:                     store,
+		wmeta:                     wmeta,
+		metadata:                  newMetadataSnapshot(),
+		namespaceSubscribers:      make(map[string][]chan struct{}),
+		nodeStateVersions:         make(map[string]uint64),
+		kaiEnabled:                pkgconfigsetup.Datadog().GetBool("cluster_agent.kai_scheduler.enabled"),
+		kaiPodGroups:              make(map[string]kaiPodGroupEntry),
+		pods:                      make(map[string]podRef),
+		kaiPodGroupIndex:          newNodeIndex(),
+		kueueWorkloadIndex:        newNodeIndex(),
+		kueueWorkloads:            make(map[string]kueueWorkloadEntry),
+		kueueEnabled:              pkgconfigsetup.Datadog().GetBool("cluster_agent.kueue.enabled"),
+		autoscalersPerNodeEnabled: pkgconfigsetup.Datadog().GetBool("cluster_agent.autoscaler_tags.enabled"),
+		workloadIndex:             newNodeIndex(),
+		autoscalersByWorkload:     make(map[string]sets.Set[string]),
+	}
+}
+
+func newNodeIndex() nodeIndex {
+	return nodeIndex{
+		nodeKeys: make(map[string]map[string]int),
+		keyNodes: make(map[string]map[string]int),
 	}
 }
 
@@ -132,7 +252,7 @@ func newMetadataSnapshot() metadataSnapshot {
 		namespaces:           make(map[string]namespaceEntry),
 		kueueQueues:          make(map[string]kueueQueueEntry),
 		kueueResourceFlavors: make(map[string]kueueResourceFlavorEntry),
-		kueueWorkloads:       make(map[string]kueueWorkloadEntry),
+		autoscalers:          make(map[string]autoscalerEntry),
 	}
 }
 
@@ -142,7 +262,7 @@ func (srv *KubeMetadataStreamServer) Start(ctx context.Context) {
 	ch := srv.wmeta.Subscribe(
 		wmetaSubscriberName,
 		workloadmeta.NormalPriority,
-		kubeMetadataStreamFilter(),
+		kubeMetadataStreamFilter(srv.kaiEnabled, srv.kueueEnabled, srv.autoscalersPerNodeEnabled),
 	)
 
 	go func() {
@@ -175,8 +295,7 @@ func (srv *KubeMetadataStreamServer) StreamKubeMetadata(req *pb.KubeMetadataStre
 
 	// Send initial full state
 	lastSentPodServicesState := srv.buildPodServiceMappingsSnapshot(nodeName)
-	metadata, lastSentMetadataVersion := srv.buildMetadataSnapshotWithVersion()
-	initialResp := fullStateResponse(lastSentPodServicesState, metadata)
+	initialResp, lastSentMetadataVersion, lastSentNodeState := srv.nodeFullStateResponse(nodeName, lastSentPodServicesState)
 	initialSendSpan := tracer.StartSpan("cluster_agent.metadata_stream.send_full_state",
 		tracer.ResourceName("sendFullState"),
 		tracer.Tag(ext.SpanKind, ext.SpanKindServer),
@@ -221,13 +340,17 @@ func (srv *KubeMetadataStreamServer) StreamKubeMetadata(req *pb.KubeMetadataStre
 
 		case <-namespacesNotifyCh:
 			updates, version, ok := srv.metadataUpdatesSince(lastSentMetadataVersion)
+			currentNodeState := srv.nodeMetadataStateSince(nodeName, lastSentNodeState)
 			if !ok {
 				// A full state replaces all client caches, including pod-service
-				// mappings. Refresh their baseline along with the metadata cursor.
+				// mappings and the metadata scoped to the node. Refresh their
+				// baselines along with the metadata cursor.
 				lastSentPodServicesState = srv.buildPodServiceMappingsSnapshot(nodeName)
-				metadata, currentVersion := srv.buildMetadataSnapshotWithVersion()
-				updates = []*pb.KubeMetadataStreamResponse{fullStateResponse(lastSentPodServicesState, metadata)}
-				version = currentVersion
+				var fullState *pb.KubeMetadataStreamResponse
+				fullState, version, currentNodeState = srv.nodeFullStateResponse(nodeName, lastSentPodServicesState)
+				updates = []*pb.KubeMetadataStreamResponse{fullState}
+			} else if diff := currentNodeState.diffResponse(lastSentNodeState); diff != nil {
+				updates = append(updates, diff)
 			}
 			for _, resp := range updates {
 				if err := grpc.DoWithTimeout(func() error {
@@ -242,6 +365,7 @@ func (srv *KubeMetadataStreamServer) StreamKubeMetadata(req *pb.KubeMetadataStre
 				ticker.Reset(keepAliveInterval)
 			}
 			lastSentMetadataVersion = version
+			lastSentNodeState = currentNodeState
 
 		case <-ticker.C:
 			// Send empty keepalive
@@ -265,40 +389,100 @@ func (srv *KubeMetadataStreamServer) processWmetaEvents(events []workloadmeta.Ev
 	srv.metadataMutex.Lock()
 	defer srv.metadataMutex.Unlock()
 
-	// Snapshot and compare once per bundle, not once per connected agent.
-	previous := srv.metadata.clone()
+	// Snapshot and compare once per bundle, not once per connected agent. Only
+	// bundles with shared metadata are snapshotted: pod and KAI PodGroup bundles
+	// are frequent and would copy it for nothing.
+	var previous *metadataSnapshot
+	snapshotShared := func() {
+		if previous == nil {
+			snapshot := srv.metadata.clone()
+			previous = &snapshot
+		}
+	}
 	changed := false
+	scopedNodes := make(map[string]struct{})
 	for _, event := range events {
 		switch entity := event.Entity.(type) {
 		case *workloadmeta.KubernetesMetadata:
+			snapshotShared()
 			if srv.metadata.processNamespaceEvent(event.Type, entity) {
 				changed = true
 			}
 		case *workloadmeta.KubernetesKueueQueue:
+			snapshotShared()
 			if srv.metadata.processKueueQueueEvent(event.Type, entity) {
 				changed = true
 			}
 		case *workloadmeta.KubernetesKueueResourceFlavor:
+			snapshotShared()
 			if srv.metadata.processKueueResourceFlavorEvent(event.Type, entity) {
 				changed = true
 			}
 		case *workloadmeta.KubernetesKueueWorkload:
-			if srv.metadata.processKueueWorkloadEvent(event.Type, entity) {
+			previousPodUID := srv.kueueWorkloads[entity.ID].labels[kubernetes.KueueJobUIDLabelKey]
+			if srv.processKueueWorkloadEvent(event.Type, entity) {
+				// Notify the nodes whose pods reference this Workload.
+				for nodeName := range srv.kueueWorkloadIndex.keyNodes[entity.EntityID.ID] {
+					scopedNodes[nodeName] = struct{}{}
+				}
+			}
+			if srv.kueueEnabled {
+				// A plain managed pod can precede its Workload and has no
+				// name reference. Refresh its routing when the UID claim changes,
+				// including removals and ambiguity clearing. Use the previous
+				// snapshot too: an unset may contain only the Workload ID.
+				for podUID := range sets.New(previousPodUID, kueue.JobUID(entity)) {
+					if podUID == "" {
+						continue
+					}
+					if pod, err := srv.wmeta.GetKubernetesPod(podUID); err == nil {
+						for _, nodeName := range srv.processPodEvent(workloadmeta.EventTypeSet, pod) {
+							scopedNodes[nodeName] = struct{}{}
+						}
+					}
+				}
+			}
+		case *workloadmeta.KubernetesKAIPodGroup:
+			if srv.processKAIPodGroupEvent(event.Type, entity) {
+				for nodeName := range srv.kaiPodGroupIndex.keyNodes[entity.EntityID.ID] {
+					scopedNodes[nodeName] = struct{}{}
+				}
+			}
+		case *workloadmeta.KubernetesPod:
+			for _, nodeName := range srv.processPodEvent(event.Type, entity) {
+				scopedNodes[nodeName] = struct{}{}
+			}
+		case *workloadmeta.KubernetesAutoscaler:
+			snapshotShared()
+			previousEntry, hadPrevious := srv.metadata.autoscalers[entity.EntityID.ID]
+			if srv.metadata.processAutoscalerEvent(event.Type, entity) {
 				changed = true
+				for _, nodeName := range srv.updateAutoscalersByWorkload(entity.EntityID.ID, previousEntry, hadPrevious) {
+					scopedNodes[nodeName] = struct{}{}
+				}
 			}
 		default:
 			log.Errorf("Unexpected workloadmeta entity %T in kube metadata stream", event.Entity)
 		}
 	}
 
+	srv.markNodeStatesChanged(scopedNodes)
 	if changed {
-		diff := computeMetadataDiff(previous, srv.metadata)
+		diff := computeMetadataDiff(*previous, srv.metadata)
+		if srv.autoscalersPerNodeEnabled {
+			// Autoscalers are in the metadata scoped to each node.
+			diff.autoscalers = nil
+		}
 		if !diff.isEmpty() {
 			srv.metadataVersion++
-			srv.metadataHistory[srv.metadataVersion%metadataHistorySize] = diff.response(false)
+			resp := diff.response(false)
+			srv.metadataHistory[srv.metadataVersion%metadataHistorySize] = resp
+			// Notifying all subscribers also covers the nodes in scopedNodes.
 			srv.notifyNamespaceSubscribers()
+			return
 		}
 	}
+	srv.notifyNodeSubscribers(scopedNodes)
 }
 
 // metadataUpdatesSince returns shared, ordered diffs up to the current version.
@@ -315,7 +499,9 @@ func (srv *KubeMetadataStreamServer) metadataUpdatesSince(version uint64) ([]*pb
 	}
 	updates := make([]*pb.KubeMetadataStreamResponse, 0, srv.metadataVersion-version)
 	for next := version + 1; next <= srv.metadataVersion; next++ {
-		updates = append(updates, srv.metadataHistory[next%metadataHistorySize])
+		if resp := srv.metadataHistory[next%metadataHistorySize]; resp != nil {
+			updates = append(updates, resp)
+		}
 	}
 	return updates, srv.metadataVersion, true
 }
@@ -389,24 +575,32 @@ func (s *metadataSnapshot) processKueueResourceFlavorEvent(eventType workloadmet
 	return false
 }
 
-func (s *metadataSnapshot) processKueueWorkloadEvent(eventType workloadmeta.EventType, workload *workloadmeta.KubernetesKueueWorkload) bool {
+// processKueueWorkloadEvent applies the event and returns whether the Workload
+// changed. Must be called with metadataMutex held.
+func (srv *KubeMetadataStreamServer) processKueueWorkloadEvent(eventType workloadmeta.EventType, workload *workloadmeta.KubernetesKueueWorkload) bool {
 	key := workload.EntityID.ID
 	switch eventType {
 	case workloadmeta.EventTypeSet:
-		s.kueueWorkloads[key] = kueueWorkloadEntry{
-			namespace:         workload.Namespace,
-			name:              workload.Name,
-			queueName:         workload.QueueName,
-			clusterQueueName:  workload.ClusterQueueName,
-			labels:            workload.Labels,
-			annotations:       workload.Annotations,
-			uid:               workload.UID,
-			podSetAssignments: kueuePodSetAssignmentEntries(workload.PodSetAssignments),
+		entry := kueueWorkloadEntry{
+			namespace:              workload.Namespace,
+			name:                   workload.Name,
+			queueName:              workload.QueueName,
+			clusterQueueName:       workload.ClusterQueueName,
+			labels:                 workload.Labels,
+			annotations:            workload.Annotations,
+			uid:                    workload.UID,
+			podSetAssignments:      kueuePodSetAssignmentEntries(workload.PodSetAssignments),
+			podTemplateLabels:      workload.PodTemplateLabels,
+			podTemplateAnnotations: workload.PodTemplateAnnotations,
 		}
+		if prev, exists := srv.kueueWorkloads[key]; exists && kueueWorkloadEqual(prev, entry) {
+			return false
+		}
+		srv.kueueWorkloads[key] = entry
 		return true
 	case workloadmeta.EventTypeUnset:
-		if _, exists := s.kueueWorkloads[key]; exists {
-			delete(s.kueueWorkloads, key)
+		if _, exists := srv.kueueWorkloads[key]; exists {
+			delete(srv.kueueWorkloads, key)
 			return true
 		}
 	case workloadmeta.EventTypeAll:
@@ -415,6 +609,155 @@ func (s *metadataSnapshot) processKueueWorkloadEvent(eventType workloadmeta.Even
 		log.Errorf("Unknown event type %d for Kueue Workload %s", eventType, key)
 	}
 	return false
+}
+
+// processKAIPodGroupEvent applies the event and returns whether the PodGroup
+// changed. Must be called with metadataMutex held.
+func (srv *KubeMetadataStreamServer) processKAIPodGroupEvent(eventType workloadmeta.EventType, podGroup *workloadmeta.KubernetesKAIPodGroup) bool {
+	key := podGroup.EntityID.ID
+	switch eventType {
+	case workloadmeta.EventTypeSet:
+		entry := kaiPodGroupEntry{
+			namespace:   podGroup.Namespace,
+			name:        podGroup.Name,
+			queueName:   podGroup.QueueName,
+			labels:      podGroup.Labels,
+			annotations: podGroup.Annotations,
+			uid:         podGroup.UID,
+		}
+		if prev, exists := srv.kaiPodGroups[key]; exists && kaiPodGroupEqual(prev, entry) {
+			return false
+		}
+		srv.kaiPodGroups[key] = entry
+		return true
+	case workloadmeta.EventTypeUnset:
+		if _, exists := srv.kaiPodGroups[key]; exists {
+			delete(srv.kaiPodGroups, key)
+			return true
+		}
+	default:
+		log.Errorf("Unknown event type %d for KAI PodGroup %s", eventType, key)
+	}
+	return false
+}
+
+func (s *metadataSnapshot) processAutoscalerEvent(eventType workloadmeta.EventType, autoscaler *workloadmeta.KubernetesAutoscaler) bool {
+	key := autoscaler.EntityID.ID
+	switch eventType {
+	case workloadmeta.EventTypeSet:
+		s.autoscalers[key] = autoscalerEntry{
+			namespace:      autoscaler.Namespace,
+			name:           autoscaler.Name,
+			autoscalerKind: autoscaler.AutoscalerKind,
+			targetKind:     autoscaler.TargetKind,
+			targetName:     autoscaler.TargetName,
+		}
+		return true
+	case workloadmeta.EventTypeUnset:
+		if _, exists := s.autoscalers[key]; exists {
+			delete(s.autoscalers, key)
+			return true
+		}
+	default:
+		log.Errorf("Unknown event type %d for autoscaler %s", eventType, key)
+	}
+	return false
+}
+
+// processPodEvent updates the node indexes from the pod's node, KAI PodGroup
+// annotation, Kueue Workload and owner workload, and returns the nodes whose
+// scoped metadata may have changed. A pod that is not scheduled yet, or has
+// none of them, is not indexed. Must be called with metadataMutex held.
+func (srv *KubeMetadataStreamServer) processPodEvent(eventType workloadmeta.EventType, pod *workloadmeta.KubernetesPod) []string {
+	podUID := pod.EntityID.ID
+	prev, indexed := srv.pods[podUID]
+
+	var current podRef
+	switch eventType {
+	case workloadmeta.EventTypeSet:
+		if pod.NodeName == "" {
+			break
+		}
+		if podGroupName := pod.Annotations[kubernetes.KAIPodGroupAnnotationKey]; podGroupName != "" {
+			current.kaiPodGroupKey = workloadmeta.GenerateKAIPodGroupEntityID(pod.Namespace, podGroupName)
+		}
+		if srv.kueueEnabled {
+			if workloadName := kueue.WorkloadName(pod); workloadName != "" {
+				// Keep explicit references even before the Workload is collected.
+				current.kueueWorkloadKey = workloadmeta.GenerateKueueWorkloadEntityID(pod.Namespace, workloadName)
+			} else if kueue.IsManagedPod(pod) && pod.ID != "" {
+				// Resolve the plain Pod integration's job-uid association through
+				// workloadmeta, just as pod tagging does on the receiving node.
+				if workload, err := srv.wmeta.GetKubernetesKueueWorkloadForPod(pod); err == nil {
+					current.kueueWorkloadKey = workload.ID
+				}
+			}
+		}
+		if target, ok := pod.AutoscalerTarget(); ok && srv.autoscalersPerNodeEnabled {
+			current.workloadKey = workloadKey(target)
+		}
+		if current.kaiPodGroupKey != "" || current.kueueWorkloadKey != "" || current.workloadKey != "" {
+			current.nodeName = pod.NodeName
+		}
+	case workloadmeta.EventTypeUnset:
+	default:
+		log.Errorf("Unknown event type %d for pod %s", eventType, podUID)
+		return nil
+	}
+
+	if current == prev {
+		return nil
+	}
+
+	var nodes []string
+	if indexed {
+		srv.kaiPodGroupIndex.remove(prev.nodeName, prev.kaiPodGroupKey)
+		srv.kueueWorkloadIndex.remove(prev.nodeName, prev.kueueWorkloadKey)
+		srv.workloadIndex.remove(prev.nodeName, prev.workloadKey)
+		delete(srv.pods, podUID)
+		nodes = append(nodes, prev.nodeName)
+	}
+	if current.nodeName != "" {
+		srv.kaiPodGroupIndex.add(current.nodeName, current.kaiPodGroupKey)
+		srv.kueueWorkloadIndex.add(current.nodeName, current.kueueWorkloadKey)
+		srv.workloadIndex.add(current.nodeName, current.workloadKey)
+		srv.pods[podUID] = current
+		nodes = append(nodes, current.nodeName)
+	}
+	return nodes
+}
+
+func (idx nodeIndex) add(nodeName, key string) {
+	if key == "" {
+		return
+	}
+	incrementNestedCount(idx.nodeKeys, nodeName, key)
+	incrementNestedCount(idx.keyNodes, key, nodeName)
+}
+
+func (idx nodeIndex) remove(nodeName, key string) {
+	if key == "" {
+		return
+	}
+	decrementNestedCount(idx.nodeKeys, nodeName, key)
+	decrementNestedCount(idx.keyNodes, key, nodeName)
+}
+
+func incrementNestedCount(counts map[string]map[string]int, outer, inner string) {
+	if counts[outer] == nil {
+		counts[outer] = make(map[string]int)
+	}
+	counts[outer][inner]++
+}
+
+func decrementNestedCount(counts map[string]map[string]int, outer, inner string) {
+	counts[outer][inner]--
+	if counts[outer][inner] <= 0 {
+		delete(counts[outer], inner)
+		if len(counts[outer]) == 0 {
+			delete(counts, outer)
+		}
+	}
 }
 
 func kueuePodSetAssignmentEntries(assignments []workloadmeta.KueuePodSetAssignment) []kueuePodSetAssignmentEntry {
@@ -438,6 +781,68 @@ func (srv *KubeMetadataStreamServer) notifyNamespaceSubscribers() {
 			case ch <- struct{}{}:
 			default:
 			}
+		}
+	}
+}
+
+// notifyNodeSubscribers notifies the subscribers of the given nodes. Must be
+// called with metadataMutex held.
+func (srv *KubeMetadataStreamServer) notifyNodeSubscribers(nodeNames map[string]struct{}) {
+	for nodeName := range nodeNames {
+		for _, ch := range srv.namespaceSubscribers[nodeName] {
+			select {
+			case ch <- struct{}{}:
+			default:
+			}
+		}
+	}
+}
+
+// updateAutoscalersByWorkload updates the autoscalers of each workload after
+// an autoscaler event, and returns the nodes whose autoscalers may have
+// changed. Must be called with metadataMutex held.
+func (srv *KubeMetadataStreamServer) updateAutoscalersByWorkload(autoscalerKey string, previous autoscalerEntry, hadPrevious bool) []string {
+	// Skip if nothing changes
+	current, hasCurrent := srv.metadata.autoscalers[autoscalerKey]
+	if hadPrevious == hasCurrent && previous == current {
+		return nil
+	}
+
+	var nodes []string
+
+	// Remove from the old workload
+	if hadPrevious {
+		workload := previous.workloadKey()
+		srv.autoscalersByWorkload[workload].Delete(autoscalerKey)
+		if len(srv.autoscalersByWorkload[workload]) == 0 {
+			delete(srv.autoscalersByWorkload, workload)
+		}
+		for nodeName := range srv.workloadIndex.keyNodes[workload] {
+			nodes = append(nodes, nodeName)
+		}
+	}
+
+	// Add to the new workload
+	if hasCurrent {
+		workload := current.workloadKey()
+		if srv.autoscalersByWorkload[workload] == nil {
+			srv.autoscalersByWorkload[workload] = sets.New[string]()
+		}
+		srv.autoscalersByWorkload[workload].Insert(autoscalerKey)
+		for nodeName := range srv.workloadIndex.keyNodes[workload] {
+			nodes = append(nodes, nodeName)
+		}
+	}
+
+	return nodes
+}
+
+// markNodeStatesChanged must be called with metadataMutex held.
+func (srv *KubeMetadataStreamServer) markNodeStatesChanged(nodeNames map[string]struct{}) {
+	for nodeName := range nodeNames {
+		// A node without subscribers has no stream to update.
+		if _, subscribed := srv.namespaceSubscribers[nodeName]; subscribed {
+			srv.nodeStateVersions[nodeName]++
 		}
 	}
 }
@@ -471,6 +876,7 @@ func (srv *KubeMetadataStreamServer) unsubscribeFromNamespaceEvents(nodeName str
 	remaining := len(srv.namespaceSubscribers[nodeName])
 	if remaining == 0 {
 		delete(srv.namespaceSubscribers, nodeName)
+		delete(srv.nodeStateVersions, nodeName)
 	}
 
 	log.Debugf("Unsubscribed from namespace metadata updates for node %s (subscribers=%d)", nodeName, remaining)
@@ -488,8 +894,8 @@ func (srv *KubeMetadataStreamServer) buildKueueResourceFlavorsSnapshot() map[str
 	return srv.buildMetadataSnapshot().kueueResourceFlavors
 }
 
-func (srv *KubeMetadataStreamServer) buildKueueWorkloadsSnapshot() map[string]kueueWorkloadEntry {
-	return srv.buildMetadataSnapshot().kueueWorkloads
+func (srv *KubeMetadataStreamServer) buildAutoscalersSnapshot() map[string]autoscalerEntry {
+	return srv.buildMetadataSnapshot().autoscalers
 }
 
 func (srv *KubeMetadataStreamServer) buildMetadataSnapshot() metadataSnapshot {
@@ -504,12 +910,95 @@ func (srv *KubeMetadataStreamServer) buildMetadataSnapshotWithVersion() (metadat
 	return srv.metadata.clone(), srv.metadataVersion
 }
 
+// buildNodeMetadataState returns the KAI PodGroups of the pods scheduled on a
+// node, the Kueue Workloads of those pods and the autoscalers of their
+// workloads.
+func (srv *KubeMetadataStreamServer) buildNodeMetadataState(nodeName string) nodeMetadataState {
+	srv.metadataMutex.RLock()
+	defer srv.metadataMutex.RUnlock()
+
+	return srv.buildNodeMetadataStateLocked(nodeName)
+}
+
+// nodeMetadataStateSince returns the metadata scoped to a node, or previous if
+// it has not changed since previous was built.
+func (srv *KubeMetadataStreamServer) nodeMetadataStateSince(nodeName string, previous nodeMetadataState) nodeMetadataState {
+	srv.metadataMutex.RLock()
+	defer srv.metadataMutex.RUnlock()
+
+	if srv.nodeStateVersions[nodeName] == previous.version {
+		return previous
+	}
+	return srv.buildNodeMetadataStateLocked(nodeName)
+}
+
+// buildNodeMetadataStateLocked must be called with metadataMutex held.
+func (srv *KubeMetadataStreamServer) buildNodeMetadataStateLocked(nodeName string) nodeMetadataState {
+	state := nodeMetadataState{
+		kaiPodGroups:   entriesForKeys(srv.kaiPodGroups, srv.kaiPodGroupIndex.nodeKeys[nodeName]),
+		kueueWorkloads: entriesForKeys(srv.kueueWorkloads, srv.kueueWorkloadIndex.nodeKeys[nodeName]),
+		version:        srv.nodeStateVersions[nodeName],
+	}
+	if srv.autoscalersPerNodeEnabled {
+		state.autoscalers = make(map[string]autoscalerEntry)
+		for workload := range srv.workloadIndex.nodeKeys[nodeName] {
+			for autoscalerKey := range srv.autoscalersByWorkload[workload] {
+				state.autoscalers[autoscalerKey] = srv.metadata.autoscalers[autoscalerKey]
+			}
+		}
+	}
+	return state
+}
+
+// entriesForKeys returns the entries of the given keys. A pod can reference a
+// PodGroup or Workload that is not known yet, or already deleted.
+func entriesForKeys[E any](entries map[string]E, keys map[string]int) map[string]E {
+	selected := make(map[string]E, len(keys))
+	for key := range keys {
+		if entry, exists := entries[key]; exists {
+			selected[key] = entry
+		}
+	}
+	return selected
+}
+
+// nodeFullStateResponse returns a full state for a node, with the shared
+// metadata version and the node metadata state it contains.
+func (srv *KubeMetadataStreamServer) nodeFullStateResponse(nodeName string, podServices map[string]podServiceEntry) (*pb.KubeMetadataStreamResponse, uint64, nodeMetadataState) {
+	metadata, version := srv.buildMetadataSnapshotWithVersion()
+	nodeState := srv.buildNodeMetadataState(nodeName)
+	return fullStateResponse(podServices, metadata, nodeState), version, nodeState
+}
+
+func (s nodeMetadataState) autoscalersPerNode() bool {
+	return s.autoscalers != nil
+}
+
+// diffResponse returns the changes since the previous state, or nil if there
+// are none.
+func (s nodeMetadataState) diffResponse(previous nodeMetadataState) *pb.KubeMetadataStreamResponse {
+	if s.version == previous.version {
+		return nil
+	}
+	resp := &pb.KubeMetadataStreamResponse{
+		KaiPodGroups:   computeKAIPodGroupsDiff(previous.kaiPodGroups, s.kaiPodGroups),
+		KueueWorkloads: computeKueueWorkloadDiff(previous.kueueWorkloads, s.kueueWorkloads),
+	}
+	if s.autoscalersPerNode() {
+		resp.KubernetesAutoscalers = computeAutoscalerDiff(previous.autoscalers, s.autoscalers)
+	}
+	if len(resp.KaiPodGroups)+len(resp.KueueWorkloads)+len(resp.KubernetesAutoscalers) == 0 {
+		return nil
+	}
+	return resp
+}
+
 func (s metadataSnapshot) clone() metadataSnapshot {
 	snapshot := newMetadataSnapshot()
 	maps.Copy(snapshot.namespaces, s.namespaces)
 	maps.Copy(snapshot.kueueQueues, s.kueueQueues)
 	maps.Copy(snapshot.kueueResourceFlavors, s.kueueResourceFlavors)
-	maps.Copy(snapshot.kueueWorkloads, s.kueueWorkloads)
+	maps.Copy(snapshot.autoscalers, s.autoscalers)
 	return snapshot
 }
 
@@ -523,14 +1012,23 @@ func (srv *KubeMetadataStreamServer) buildPodServiceMappingsSnapshot(nodeName st
 	return bundleToPodServiceMappingsSnapshot(bundle)
 }
 
-func kubeMetadataStreamFilter() *workloadmeta.Filter {
-	return workloadmeta.NewFilterBuilder().AddKindWithEntityFilter(
+func kubeMetadataStreamFilter(kaiEnabled, kueueEnabled, autoscalersPerNodeEnabled bool) *workloadmeta.Filter {
+	builder := workloadmeta.NewFilterBuilder().AddKindWithEntityFilter(
 		workloadmeta.KindKubernetesMetadata,
 		func(entity workloadmeta.Entity) bool {
 			metadata := entity.(*workloadmeta.KubernetesMetadata)
 			return workloadmeta.IsNamespaceMetadata(metadata)
 		},
-	).AddKind(workloadmeta.KindKubernetesKueueQueue).AddKind(workloadmeta.KindKubernetesKueueResourceFlavor).AddKind(workloadmeta.KindKubernetesKueueWorkload).Build()
+	).AddKind(workloadmeta.KindKubernetesKueueQueue).AddKind(workloadmeta.KindKubernetesKueueResourceFlavor).AddKind(workloadmeta.KindKubernetesKueueWorkload).AddKind(workloadmeta.KindKubernetesAutoscaler)
+	if kaiEnabled {
+		builder = builder.AddKind(workloadmeta.KindKubernetesKAIPodGroup)
+	}
+	if kaiEnabled || kueueEnabled || autoscalersPerNodeEnabled {
+		// Pods map each KAI PodGroup, Kueue Workload and autoscaler to the
+		// nodes that need it.
+		builder = builder.AddKind(workloadmeta.KindKubernetesPod)
+	}
+	return builder.Build()
 }
 
 func bundleToPodServiceMappingsSnapshot(bundle *apiserver.MetadataMapperBundle) map[string]podServiceEntry {
@@ -550,7 +1048,7 @@ func bundleToPodServiceMappingsSnapshot(bundle *apiserver.MetadataMapperBundle) 
 
 // fullStateResponse creates a KubeMetadataStreamResponse with
 // is_full_state=true containing all current mappings and metadata.
-func fullStateResponse(podServices map[string]podServiceEntry, metadata metadataSnapshot) *pb.KubeMetadataStreamResponse {
+func fullStateResponse(podServices map[string]podServiceEntry, metadata metadataSnapshot, nodeState nodeMetadataState) *pb.KubeMetadataStreamResponse {
 	mappings := make([]*pb.PodServiceMapping, 0, len(podServices))
 	for _, entry := range podServices {
 		mappings = append(mappings, &pb.PodServiceMapping{
@@ -561,8 +1059,13 @@ func fullStateResponse(podServices map[string]podServiceEntry, metadata metadata
 		})
 	}
 
+	if nodeState.autoscalersPerNode() {
+		metadata.autoscalers = nodeState.autoscalers
+	}
 	resp := computeMetadataDiff(newMetadataSnapshot(), metadata).response(true)
 	resp.Mappings = mappings
+	resp.KaiPodGroups = computeKAIPodGroupsDiff(nil, nodeState.kaiPodGroups)
+	resp.KueueWorkloads = computeKueueWorkloadDiff(nil, nodeState.kueueWorkloads)
 	return resp
 }
 
@@ -570,7 +1073,7 @@ type metadataDiff struct {
 	namespaces           []*pb.NamespaceMetadata
 	kueueQueues          []*pb.KueueQueue
 	kueueResourceFlavors []*pb.KueueResourceFlavor
-	kueueWorkloads       []*pb.KueueWorkload
+	autoscalers          []*pb.KubernetesAutoscaler
 }
 
 func computeMetadataDiff(old, current metadataSnapshot) metadataDiff {
@@ -578,21 +1081,21 @@ func computeMetadataDiff(old, current metadataSnapshot) metadataDiff {
 		namespaces:           computeNamespacesDiff(old.namespaces, current.namespaces),
 		kueueQueues:          computeKueueQueueDiff(old.kueueQueues, current.kueueQueues),
 		kueueResourceFlavors: computeKueueResourceFlavorDiff(old.kueueResourceFlavors, current.kueueResourceFlavors),
-		kueueWorkloads:       computeKueueWorkloadDiff(old.kueueWorkloads, current.kueueWorkloads),
+		autoscalers:          computeAutoscalerDiff(old.autoscalers, current.autoscalers),
 	}
 }
 
 func (d metadataDiff) isEmpty() bool {
-	return len(d.namespaces)+len(d.kueueQueues)+len(d.kueueResourceFlavors)+len(d.kueueWorkloads) == 0
+	return len(d.namespaces)+len(d.kueueQueues)+len(d.kueueResourceFlavors)+len(d.autoscalers) == 0
 }
 
 func (d metadataDiff) response(isFullState bool) *pb.KubeMetadataStreamResponse {
 	return &pb.KubeMetadataStreamResponse{
-		IsFullState:          isFullState,
-		NamespaceMetadata:    d.namespaces,
-		KueueQueues:          d.kueueQueues,
-		KueueResourceFlavors: d.kueueResourceFlavors,
-		KueueWorkloads:       d.kueueWorkloads,
+		IsFullState:           isFullState,
+		NamespaceMetadata:     d.namespaces,
+		KueueQueues:           d.kueueQueues,
+		KueueResourceFlavors:  d.kueueResourceFlavors,
+		KubernetesAutoscalers: d.autoscalers,
 	}
 }
 
@@ -712,6 +1215,45 @@ func computeKueueWorkloadDiff(old, current map[string]kueueWorkloadEntry) []*pb.
 	return diff
 }
 
+// computeKAIPodGroupsDiff compares old and new KAI PodGroup snapshots and returns set/unset events.
+func computeKAIPodGroupsDiff(old, current map[string]kaiPodGroupEntry) []*pb.KAIPodGroup {
+	var diff []*pb.KAIPodGroup
+
+	for key, cur := range current {
+		prev, existed := old[key]
+		if !existed || !kaiPodGroupEqual(prev, cur) {
+			diff = append(diff, protoKAIPodGroup(cur, pb.KubeMetadataEventType_SET))
+		}
+	}
+
+	for key, prev := range old {
+		if _, exists := current[key]; !exists {
+			diff = append(diff, protoKAIPodGroup(prev, pb.KubeMetadataEventType_UNSET))
+		}
+	}
+
+	return diff
+}
+
+func computeAutoscalerDiff(old, current map[string]autoscalerEntry) []*pb.KubernetesAutoscaler {
+	var diff []*pb.KubernetesAutoscaler
+
+	for key, cur := range current {
+		prev, existed := old[key]
+		if !existed || prev != cur {
+			diff = append(diff, protoAutoscaler(cur, pb.KubeMetadataEventType_SET))
+		}
+	}
+
+	for key, prev := range old {
+		if _, exists := current[key]; !exists {
+			diff = append(diff, protoAutoscaler(prev, pb.KubeMetadataEventType_UNSET))
+		}
+	}
+
+	return diff
+}
+
 func protoKueueQueue(entry kueueQueueEntry, eventType pb.KubeMetadataEventType) *pb.KueueQueue {
 	return &pb.KueueQueue{
 		Namespace:    entry.namespace,
@@ -738,15 +1280,40 @@ func protoKueueResourceFlavor(entry kueueResourceFlavorEntry, eventType pb.KubeM
 
 func protoKueueWorkload(entry kueueWorkloadEntry, eventType pb.KubeMetadataEventType) *pb.KueueWorkload {
 	return &pb.KueueWorkload{
-		Namespace:         entry.namespace,
-		Name:              entry.name,
-		Queue:             entry.queueName,
-		ClusterQueue:      entry.clusterQueueName,
-		Labels:            entry.labels,
-		Annotations:       entry.annotations,
-		Uid:               entry.uid,
-		PodSetAssignments: protoKueuePodSetAssignments(entry.podSetAssignments),
-		Type:              eventType,
+		Namespace:              entry.namespace,
+		Name:                   entry.name,
+		Queue:                  entry.queueName,
+		ClusterQueue:           entry.clusterQueueName,
+		Labels:                 entry.labels,
+		Annotations:            entry.annotations,
+		Uid:                    entry.uid,
+		PodSetAssignments:      protoKueuePodSetAssignments(entry.podSetAssignments),
+		PodTemplateLabels:      entry.podTemplateLabels,
+		PodTemplateAnnotations: entry.podTemplateAnnotations,
+		Type:                   eventType,
+	}
+}
+
+func protoKAIPodGroup(entry kaiPodGroupEntry, eventType pb.KubeMetadataEventType) *pb.KAIPodGroup {
+	return &pb.KAIPodGroup{
+		Namespace:   entry.namespace,
+		Name:        entry.name,
+		Queue:       entry.queueName,
+		Labels:      entry.labels,
+		Annotations: entry.annotations,
+		Uid:         entry.uid,
+		Type:        eventType,
+	}
+}
+
+func protoAutoscaler(entry autoscalerEntry, eventType pb.KubeMetadataEventType) *pb.KubernetesAutoscaler {
+	return &pb.KubernetesAutoscaler{
+		Namespace:      entry.namespace,
+		Name:           entry.name,
+		AutoscalerKind: string(entry.autoscalerKind),
+		TargetKind:     string(entry.targetKind),
+		TargetName:     entry.targetName,
+		Type:           eventType,
 	}
 }
 
@@ -791,7 +1358,18 @@ func kueueWorkloadEqual(left, right kueueWorkloadEntry) bool {
 		left.uid == right.uid &&
 		maps.Equal(left.labels, right.labels) &&
 		maps.Equal(left.annotations, right.annotations) &&
-		kueuePodSetAssignmentsEqual(left.podSetAssignments, right.podSetAssignments)
+		kueuePodSetAssignmentsEqual(left.podSetAssignments, right.podSetAssignments) &&
+		maps.Equal(left.podTemplateLabels, right.podTemplateLabels) &&
+		maps.Equal(left.podTemplateAnnotations, right.podTemplateAnnotations)
+}
+
+func kaiPodGroupEqual(left, right kaiPodGroupEntry) bool {
+	return left.namespace == right.namespace &&
+		left.name == right.name &&
+		left.queueName == right.queueName &&
+		left.uid == right.uid &&
+		maps.Equal(left.labels, right.labels) &&
+		maps.Equal(left.annotations, right.annotations)
 }
 
 func kueuePodSetAssignmentsEqual(left, right []kueuePodSetAssignmentEntry) bool {

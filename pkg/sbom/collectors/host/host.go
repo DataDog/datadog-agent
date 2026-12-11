@@ -9,6 +9,7 @@ package host
 
 import (
 	"context"
+	"sync/atomic"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
@@ -16,7 +17,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
 	"github.com/DataDog/datadog-agent/pkg/util/trivy"
-	"github.com/aquasecurity/trivy/pkg/types"
 )
 
 // Collector defines a host collector
@@ -26,20 +26,19 @@ type Collector struct {
 	opts           sbom.ScanOptions
 
 	closed bool
+
+	// timedOut is set once an application scan of the host ran out of time.
+	timedOut atomic.Bool
 }
 
 // Init initialize the host collector
 func (c *Collector) Init(cfg config.Component, _ option.Option[workloadmeta.Component]) error {
-	return c.initWithOpts(cfg, sbom.ScanOptionsFromConfigForHosts(cfg))
-}
-
-func (c *Collector) initWithOpts(cfg config.Component, opts sbom.ScanOptions) error {
 	trivyCollector, err := trivy.GetGlobalCollector(cfg)
 	if err != nil {
 		return err
 	}
 	c.trivyCollector = trivyCollector
-	c.opts = opts
+	c.opts = sbom.ScanOptionsFromConfigForHosts(cfg)
 	return nil
 }
 
@@ -48,7 +47,9 @@ func (c *Collector) Scan(ctx context.Context, request sbom.ScanRequest) sbom.Sca
 	path := request.ID() // for host request, ID == path
 	log.Infof("host scan request [%v]", path)
 
-	report, err := c.DirectScan(ctx, path)
+	opts := c.opts
+	opts.AfterTimeout = c.timedOut.Load()
+	report, err := c.trivyCollector.ScanFilesystem(ctx, path, opts, true)
 	return sbom.ScanResult{
 		Error:            err,
 		Report:           report,
@@ -56,29 +57,20 @@ func (c *Collector) Scan(ctx context.Context, request sbom.ScanRequest) sbom.Sca
 	}
 }
 
-// DirectScan performs a scan on a specific path
-func (c *Collector) DirectScan(ctx context.Context, path string) (sbom.Report, error) {
-	return c.trivyCollector.ScanFilesystem(ctx, path, c.opts, true)
+// ScanOSOnly makes the later scans of the host read its OS packages alone,
+// until the Agent restarts: its application scan ran out of time, and the
+// next one would too.
+func (c *Collector) ScanOSOnly() {
+	if !c.timedOut.Swap(true) {
+		log.Warnf("The application scan of the host ran out of time: the host SBOM lists its OS packages alone until the Agent restarts")
+	}
 }
 
-// DirectScanForTrivyReport performs a scan on a specific path
-func (c *Collector) DirectScanForTrivyReport(ctx context.Context, path string) (*types.Report, error) {
-	report, err := c.trivyCollector.ScanFSTrivyReport(ctx, path, c.opts, true)
-	if err != nil {
-		return nil, err
+// RecordResult keeps result, the result of a scan that the scanner's queue
+// ran, for flares. The Windows collector reads the host from WMI fast enough
+// for a flare to scan it.
+func (c *Collector) RecordResult(result sbom.ScanResult) {
+	if err := recordScan(result); err != nil {
+		log.Debugf("unable to keep the host SBOM for flares: %v", err)
 	}
-	return report, nil
-}
-
-// NewCollectorForCWS creates a new host collector, specifically for CWS
-func NewCollectorForCWS(cfg config.Component, opts sbom.ScanOptions) (*Collector, error) {
-	c := &Collector{
-		resChan: make(chan sbom.ScanResult, channelSize),
-	}
-
-	if err := c.initWithOpts(cfg, opts); err != nil {
-		return nil, err
-	}
-
-	return c, nil
 }

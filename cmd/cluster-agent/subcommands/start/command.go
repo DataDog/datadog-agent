@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/DataDog/datadog-agent/cmd/agent/common"
+	"github.com/DataDog/datadog-agent/cmd/agent/common/signals"
 	admissioncmd "github.com/DataDog/datadog-agent/cmd/cluster-agent/admission"
 	"github.com/DataDog/datadog-agent/cmd/cluster-agent/api"
 	dcav1 "github.com/DataDog/datadog-agent/cmd/cluster-agent/api/v1"
@@ -38,6 +39,7 @@ import (
 	autodiscovery "github.com/DataDog/datadog-agent/comp/core/autodiscovery/def"
 	adfx "github.com/DataDog/datadog-agent/comp/core/autodiscovery/fx"
 	"github.com/DataDog/datadog-agent/comp/core/config"
+	delegatedauth "github.com/DataDog/datadog-agent/comp/core/delegatedauth/def"
 	diagnose "github.com/DataDog/datadog-agent/comp/core/diagnose/def"
 	diagnosefx "github.com/DataDog/datadog-agent/comp/core/diagnose/fx"
 	healthprobe "github.com/DataDog/datadog-agent/comp/core/healthprobe/def"
@@ -101,6 +103,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/autoscalinggate"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/cluster"
 	clusterspot "github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/cluster/spot"
+	autoscalingrc "github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/remoteconfig"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/provider"
 	pkgclusterchecks "github.com/DataDog/datadog-agent/pkg/clusteragent/clusterchecks"
@@ -114,6 +117,9 @@ import (
 	commonsettings "github.com/DataDog/datadog-agent/pkg/config/settings"
 	configUtils "github.com/DataDog/datadog-agent/pkg/config/utils"
 	"github.com/DataDog/datadog-agent/pkg/diagnose/connectivity"
+	clusterAgentFlare "github.com/DataDog/datadog-agent/pkg/flare/clusteragent"
+	parDeployment "github.com/DataDog/datadog-agent/pkg/privateactionrunner/deployment"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/enrollment"
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 	"github.com/DataDog/datadog-agent/pkg/serializer"
 	hostnameStatus "github.com/DataDog/datadog-agent/pkg/status/clusteragent/hostname"
@@ -151,10 +157,12 @@ import (
 	// Core checks
 
 	corecheckLoader "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/agentprofiling"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/helm"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/ksm"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/kubernetesapiserver"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/schedulerevents"
 	"github.com/DataDog/datadog-agent/pkg/collector/python"
 	proccontainers "github.com/DataDog/datadog-agent/pkg/process/util/containers"
 
@@ -213,11 +221,17 @@ func Commands(globalParams *command.GlobalParams) []*cobra.Command {
 				fx.Provide(func(wmeta workloadmeta.Component, hostname hostnameinterface.Component) status.HeaderInformationProvider {
 					return status.NewHeaderInformationProvider(kubeinfo.NewProvider(wmeta, hostname))
 				}),
+				// Shared by the status section below and the client built in start().
+				fx.Provide(autoscalingrc.NewEndpointStatus),
+				// Renders nothing unless autoscaling.endpoint.url is set.
+				fx.Provide(func(config config.Component, endpointStatus *autoscalingrc.EndpointStatus) status.InformationProvider {
+					return status.NewInformationProvider(autoscalingrc.NewProvider(config, endpointStatus))
+				}),
 				fx.Provide(func() option.Option[integrations.Component] {
 					return option.None[integrations.Component]()
 				}),
 				agenttelemetryfx.Module(),
-				healthplatform.Bundle(),
+				healthplatform.Bundle(healthplatform.WithRemoteIssueRestoration()),
 
 				statusimpl.Module(),
 				collectorimpl.Module(),
@@ -284,6 +298,7 @@ func Commands(globalParams *command.GlobalParams) []*cobra.Command {
 
 func start(log log.Component,
 	config config.Component,
+	delegatedAuth delegatedauth.Component,
 	taggerComp tagger.Component,
 	telemetry telemetry.Component,
 	demultiplexer demultiplexer.Component,
@@ -315,9 +330,9 @@ func start(log log.Component,
 	refreshTaggerGlobalTags option.Option[func(context.Context)],
 	helmactions helmactions.Component,
 	kubeActions kubeactionscomp.Component,
+	autoscalingEndpointStatus *autoscalingrc.EndpointStatus,
 ) error {
 	stopCh := make(chan struct{})
-	validatingStopCh := make(chan struct{})
 
 	// The leader engine can be created while registering other subcommands, so use the
 	// process-wide context shared by those commands.
@@ -340,6 +355,11 @@ func start(log log.Component,
 	if !config.IsConfigured("api_key") {
 		return errors.New("no API key configured, exiting")
 	}
+
+	// Autoscaling can read its configuration from another Datadog endpoint. It is
+	// validated where the client is built: with no autoscaling product enabled
+	// the setting is unused and must not fail startup.
+	autoscalingEndpointConfigured := autoscalingrc.IsConfigured(config)
 
 	// Expose the registered metrics via HTTP. /metrics must stay reachable on
 	// all interfaces so the node agent can scrape cluster-agent telemetry, but
@@ -505,6 +525,17 @@ func start(log log.Component,
 		defer tracer.Stop()
 	}
 
+	autoscalingProducts := []string{}
+	if config.GetBool("autoscaling.workload.enabled") {
+		autoscalingProducts = append(autoscalingProducts, state.ProductContainerAutoscalingSettings, state.ProductContainerAutoscalingValues)
+	}
+	if config.GetBool("autoscaling.cluster.enabled") {
+		autoscalingProducts = append(autoscalingProducts, state.ProductClusterAutoscalingValues)
+	}
+	if autoscalingEndpointConfigured && len(autoscalingProducts) == 0 {
+		log.Warnf("%s is set but no autoscaling product is enabled, so the endpoint is unused", autoscalingrc.URLSetting)
+	}
+
 	// Initialize and start remote configuration client
 	var rcClient *rcclient.Client
 	rcserv, isSet := rcService.Get()
@@ -517,13 +548,11 @@ func start(log log.Component,
 		if config.GetBool("admission_controller.auto_instrumentation.patcher.enabled") {
 			products = append(products, state.ProductAPMTracing)
 		}
-		if config.GetBool("autoscaling.workload.enabled") {
-			products = append(products, state.ProductContainerAutoscalingSettings, state.ProductContainerAutoscalingValues)
+		if !autoscalingEndpointConfigured {
+			// Otherwise the autoscaling client below serves them.
+			products = append(products, autoscalingProducts...)
 		}
-		if config.GetBool("autoscaling.cluster.enabled") {
-			products = append(products, state.ProductClusterAutoscalingValues)
-		}
-		if config.GetBool("kubeactions.enabled") {
+		if config.GetBool("kubeactions.enabled") && config.GetBool("kubeactions.remote_config.enabled") {
 			products = append(products, state.ProductK8SActions)
 		}
 		if config.GetBool("admission_controller.auto_instrumentation.enabled") || config.GetBool("apm_config.instrumentation.enabled") {
@@ -548,7 +577,7 @@ func start(log log.Component,
 	}
 
 	// Set up check collector
-	registerChecks(wmeta, taggerComp, config)
+	registerChecks(wmeta, taggerComp, config, statusComponent, diagnoseComp, ipc)
 	ac.AddScheduler("check", pkgcollector.InitCheckScheduler(option.New(collector), demultiplexer, logReceiver, taggerComp, filterStore), true)
 
 	// start the autoconfig, this will immediately run any configured check
@@ -588,17 +617,45 @@ func start(log log.Component,
 	}
 
 	// Autoscaling Product
-	var pp workload.PodPatcher
-	if config.GetBool("autoscaling.workload.enabled") {
-		if rcClient == nil {
+	//
+	// The default client unless autoscaling.endpoint.url points autoscaling at
+	// another Datadog endpoint; the config retrievers consume either the same way,
+	// so this holds whichever one through their subscription interface.
+	var autoscalingRCClient workload.RcClient = rcClient
+	// Set only when autoscaling has a client of its own, which it owns: it must
+	// not poll before the retrievers have subscribed, and it has to be closed.
+	var autoscalingOwnRCClient *autoscalingrc.Client
+	if len(autoscalingProducts) > 0 {
+		// With its own endpoint autoscaling ignores the default client, so a
+		// missing one is not a reason to refuse to start. Remote configuration
+		// disabled wholesale still is: an autoscaling setting must not undo it.
+		if !autoscalingEndpointConfigured && rcClient == nil {
 			return errors.New("Remote config is disabled or failed to initialize, remote config is a required dependency for autoscaling")
 		}
+		if autoscalingEndpointConfigured && !rcEnabled {
+			return fmt.Errorf("%s is set but remote configuration is disabled; autoscaling cannot receive recommendations", autoscalingrc.URLSetting)
+		}
 
+		if autoscalingEndpointConfigured {
+			client, err := autoscalingrc.NewClient(config, hostnameGetter.GetSafe(mainCtx), clusterName, clusterID, autoscalingProducts, autoscalingEndpointStatus)
+			if err != nil {
+				// No fallback: that is how a deployment ends up autoscaling on
+				// another organization's data.
+				return fmt.Errorf("unable to start the autoscaling configuration endpoint client: %w", err)
+			}
+			defer client.Close()
+			autoscalingRCClient = client
+			autoscalingOwnRCClient = client
+		}
+	}
+
+	var pp workload.PodPatcher
+	if config.GetBool("autoscaling.workload.enabled") {
 		if !config.GetBool("admission_controller.enabled") {
 			log.Error("Admission controller is disabled, vertical autoscaling requires the admission controller to be enabled. Vertical scaling will be disabled.")
 		}
 
-		if patcher, err := provider.StartWorkloadAutoscaling(mainCtx, clusterID, clusterName, le.IsLeader, apiCl, rcClient, wmeta, taggerComp, demultiplexer, autoscalingGate); err == nil {
+		if patcher, err := provider.StartWorkloadAutoscaling(mainCtx, clusterID, clusterName, le.IsLeader, apiCl, autoscalingRCClient, wmeta, taggerComp, demultiplexer, autoscalingGate); err == nil {
 			pp = patcher
 		} else {
 			return fmt.Errorf("Error while starting workload autoscaling: %v", err)
@@ -606,13 +663,16 @@ func start(log log.Component,
 	}
 
 	if config.GetBool("autoscaling.cluster.enabled") {
-		if rcClient == nil {
-			return errors.New("Remote config is disabled or failed to initialize, remote config is a required dependency for autoscaling")
-		}
-
-		if err := cluster.StartClusterAutoscaling(mainCtx, clusterID, clusterName, le.IsLeader, apiCl, rcClient, demultiplexer); err != nil {
+		if err := cluster.StartClusterAutoscaling(mainCtx, clusterID, clusterName, le.IsLeader, apiCl, autoscalingRCClient, demultiplexer); err != nil {
 			return fmt.Errorf("Error while starting cluster autoscaling: %w", err)
 		}
+	}
+
+	if autoscalingOwnRCClient != nil {
+		// Every autoscaling config retriever has subscribed by now; an update is
+		// delivered only to the listeners registered when it arrives. Mirrors how
+		// the default client is started after subscribeAgentConfig.
+		autoscalingOwnRCClient.Start()
 	}
 
 	var sh clusterspot.PodHandler
@@ -624,9 +684,10 @@ func start(log log.Component,
 		}
 	}
 
-	// Kubernetes Actions
+	// Kubernetes Actions (remote-config delivery path). The Private Action Runner
+	// delivery path is gated separately by private_action_runner.enabled.
 	var kubeactionsRetriever *kubeactions.ConfigRetriever
-	if config.GetBool("kubeactions.enabled") {
+	if config.GetBool("kubeactions.enabled") && config.GetBool("kubeactions.remote_config.enabled") {
 		if rcClient == nil {
 			return errors.New("remote config is disabled or failed to initialize, remote config is a required dependency for kubeactions")
 		}
@@ -666,7 +727,7 @@ func start(log log.Component,
 	}
 
 	if config.GetBool("private_action_runner.enabled") {
-		drain, err := startPrivateActionRunner(mainCtx, config, hostnameGetter, rcClient, le, log, taggerComp, tracerouteComp, eventPlatform, ipc, demultiplexer, helmactions, kubeActions)
+		drain, err := startPrivateActionRunner(mainCtx, config, delegatedAuth, hostnameGetter, rcClient, le, log, taggerComp, tracerouteComp, eventPlatform, ipc, demultiplexer, helmactions, kubeActions)
 		if err != nil {
 			log.Errorf("Cannot start private action runner: %v", err)
 		} else {
@@ -674,6 +735,7 @@ func start(log log.Component,
 		}
 	}
 
+	var startErr error
 	if config.GetBool("admission_controller.enabled") {
 		if config.GetBool("admission_controller.auto_instrumentation.patcher.enabled") {
 			patchCtx := admissionpatch.ControllerContext{
@@ -697,7 +759,9 @@ func start(log log.Component,
 			csiDriverWatcher = libraryinjection.NewCSIDriverWatcher(mainCtx, wmeta)
 		}
 
+		startupCtx, stopStartupCtx := signal.NotifyContext(mainCtx, os.Interrupt, syscall.SIGTERM)
 		admissionCtx := admissionpkg.ControllerContext{
+			StartupCtx:                   startupCtx,
 			LeadershipStateSubscribeFunc: le.Subscribe,
 			SecretInformers:              apiCl.CertificateSecretInformerFactory,
 			ValidatingInformers:          apiCl.WebhookConfigInformerFactory,
@@ -705,7 +769,6 @@ func start(log log.Component,
 			DynamicInformer:              apiCl.DynamicInformerFactory,
 			Client:                       apiCl.Cl,
 			StopCh:                       stopCh,
-			ValidatingStopCh:             validatingStopCh,
 			Demultiplexer:                demultiplexer,
 			FilterStore:                  filterStore,
 			InstrumentationHandlers:      instrHandlers,
@@ -714,18 +777,21 @@ func start(log log.Component,
 			RcClient:                     rcClient,
 		}
 
+		// Registered before starting the controllers so that the replica isn't
+		// ready until the webhook server listens.
+		webhookReadiness := health.RegisterReadiness("admission-controller-webhook")
 		webhooks, err := admissionpkg.StartControllers(admissionCtx, datadogConfig, wmeta, pp, sh, healthPlatform)
-		// Ignore the error if it's related to the validatingwebhookconfigurations.
-		var syncInformerError *apiserver.SyncInformersError
-		if err != nil && !(errors.As(err, &syncInformerError) && syncInformerError.Name == apiserver.ValidatingWebhooksInformer) {
-			pkglog.Errorf("Could not start admission controller: %v", err)
-		} else {
-			if err != nil {
-				pkglog.Warnf("Admission controller started with errors: %v", err)
-				pkglog.Debugf("Closing ValidatingWebhooksInformer channel")
-				close(validatingStopCh)
+		interrupted := startupCtx.Err() != nil
+		stopStartupCtx()
+		if err != nil {
+			if interrupted {
+				pkglog.Infof("Admission controller startup interrupted: %v", err)
+			} else {
+				// No admission controller was started, and this replica could
+				// otherwise become leader with nothing to rotate the certificate.
+				startErr = fmt.Errorf("could not start admission controller: %w", err)
 			}
-			// Webhook and secret controllers are started successfully
+		} else {
 			// Set up the k8s admission webhook server
 			secretsLister := apiCl.CertificateSecretInformerFactory.Core().V1().Secrets().Lister()
 			server := admissioncmd.NewServer(secretsLister)
@@ -739,7 +805,7 @@ func start(log log.Component,
 			go func() {
 				defer wg.Done()
 
-				errServ := server.Run(mainCtx)
+				errServ := server.Run(mainCtx, webhookReadiness)
 				if errServ != nil {
 					pkglog.Errorf("Error in the Admission Controller Webhook Server: %v", errServ)
 				}
@@ -749,10 +815,17 @@ func start(log log.Component,
 		pkglog.Info("Admission controller is disabled")
 	}
 
-	pkglog.Infof("All components started. Cluster Agent now running.")
+	if startErr == nil {
+		pkglog.Infof("All components started. Cluster Agent now running.")
 
-	// Block here until we receive the interrupt signal
-	<-signalCh
+		// Block here until we receive the interrupt signal or a stop request
+		select {
+		case <-signalCh:
+		case <-signals.Stopper:
+		}
+	} else {
+		pkglog.Errorf("%v, stopping the Cluster Agent", startErr)
+	}
 
 	// retrieve the agent health before stopping the components
 	// GetReadyNonBlocking has a 100ms timeout to avoid blocking
@@ -777,9 +850,6 @@ func start(log log.Component,
 	wg.Wait()
 
 	close(stopCh)
-	if validatingStopCh != nil {
-		close(validatingStopCh)
-	}
 
 	if err := metricsServer.Shutdown(context.Background()); err != nil {
 		pkglog.Errorf("Error shutdowning metrics server on port %d: %v", metricsPort, err)
@@ -788,7 +858,7 @@ func start(log log.Component,
 	pkglog.Info("See ya!")
 	pkglog.Flush()
 
-	return nil
+	return startErr
 }
 
 // loopbackOnly serves h only for requests originating from a loopback address;
@@ -848,6 +918,7 @@ func setupClusterCheck(ctx context.Context, ac autodiscovery.Component, tagger t
 func startPrivateActionRunner(
 	ctx context.Context,
 	config config.Component,
+	delegatedAuth delegatedauth.Component,
 	hostnameGetter hostnameinterface.Component,
 	rcClient *rcclient.Client,
 	le *leaderelection.LeaderEngine,
@@ -860,6 +931,9 @@ func startPrivateActionRunner(
 	ha helmactions.Component,
 	ka kubeactionscomp.Component,
 ) (func(), error) {
+	if err := parDeployment.EnsureSupported(config); err != nil {
+		return nil, err
+	}
 	if rcClient == nil {
 		return nil, errors.New("Remote config is disabled or failed to initialize, remote config is a required dependency for private action runner")
 	}
@@ -876,7 +950,9 @@ func startPrivateActionRunner(
 		metricsClient = &ddgostatsd.NoOpClient{}
 	}
 
-	app, err := privateactionrunner.NewPrivateActionRunner(ctx, config, hostnameGetter, rcClient, log, tagger, tracerouteComp, eventPlatform, ipc, metricsClient, ha, ka)
+	// No packet capture uploader: its only user, the packet capture bundle, is
+	// not registered in the Cluster Agent.
+	app, err := privateactionrunner.NewPrivateActionRunner(ctx, config, delegatedAuth, hostnameGetter, rcClient, log, tagger, tracerouteComp, eventPlatform, nil, ipc, metricsClient, ha, ka, enrollment.NewIdentityStorage(config, le))
 	if err != nil {
 		return nil, err
 	}
@@ -919,9 +995,11 @@ func initializeRemoteConfigClient(rcService rccomp.Component, config config.Comp
 	return rcClient, nil
 }
 
-func registerChecks(wlm workloadmeta.Component, tagger tagger.Component, cfg config.Component) {
+func registerChecks(wlm workloadmeta.Component, tagger tagger.Component, cfg config.Component, statusComponent status.Component, diagnoseComp diagnose.Component, ipc ipc.Component) {
 	corecheckLoader.RegisterCheck(kubernetesapiserver.CheckName, kubernetesapiserver.Factory(tagger))
 	corecheckLoader.RegisterCheck(ksm.CheckName, ksm.Factory(tagger, nil)) // wmeta is not used in KSM when running from cluster-agent, so we can pass nil here
 	corecheckLoader.RegisterCheck(helm.CheckName, helm.Factory())
 	corecheckLoader.RegisterCheck(orchestrator.CheckName, orchestrator.Factory(wlm, cfg, tagger))
+	corecheckLoader.RegisterCheck(schedulerevents.CheckName, schedulerevents.Factory(wlm, tagger, cfg))
+	corecheckLoader.RegisterCheck(agentprofiling.CheckName, agentprofiling.Factory(clusterAgentFlare.NewCreator(cfg, statusComponent, diagnoseComp, ipc), cfg))
 }

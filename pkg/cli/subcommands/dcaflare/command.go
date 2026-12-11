@@ -8,6 +8,7 @@ package dcaflare
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 
@@ -21,6 +22,8 @@ import (
 	diagnosefx "github.com/DataDog/datadog-agent/comp/core/diagnose/fx"
 	"github.com/DataDog/datadog-agent/comp/core/flare/helpers"
 	flaretypes "github.com/DataDog/datadog-agent/comp/core/flare/types"
+	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameimpl"
+	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	ipcfx "github.com/DataDog/datadog-agent/comp/core/ipc/fx"
 	ipchttp "github.com/DataDog/datadog-agent/comp/core/ipc/httphelpers"
@@ -92,6 +95,7 @@ func MakeCommand(globalParamsGetter func() GlobalParams) *cobra.Command {
 				}),
 				core.Bundle(core.WithSecrets()),
 				diagnosefx.Module(),
+				hostnameimpl.Module(),
 				ipcfx.ModuleInsecure(),
 			)
 		},
@@ -141,6 +145,11 @@ func readProfileData(client ipc.HTTPClient, seconds int) (clusterAgentFlare.Prof
 			name: "datadog-cluster-agent-block.pprof",
 			URL:  pprofURL + "/block",
 		},
+		{
+			// Trace
+			name: "datadog-cluster-agent.trace",
+			URL:  fmt.Sprintf("%s/trace?seconds=%d", pprofURL, seconds),
+		},
 	} {
 		b, err := client.Get(prof.URL, ipchttp.WithLeaveConnectionOpen, ipchttp.WithoutAuthToken)
 		if err != nil {
@@ -150,6 +159,10 @@ func readProfileData(client ipc.HTTPClient, seconds int) (clusterAgentFlare.Prof
 	}
 
 	return pdata, nil
+}
+
+func newSettingsClient(client ipc.HTTPClient, cmdPort int) settings.Client {
+	return settingshttp.NewSecureClient(client, fmt.Sprintf("https://localhost:%v/config", cmdPort), "datadog-cluster-agent", ipchttp.WithLeaveConnectionOpen)
 }
 
 // resolveDCALogFile returns the log file to bundle in a cluster-agent flare.
@@ -162,18 +175,19 @@ func resolveDCALogFile(cfg pkgconfigmodel.Reader) string {
 	return cfg.GetString("log_file")
 }
 
-func run(cliParams *cliParams, _ config.Component, diagnoseComponent diagnose.Component, ipc ipc.Component) error {
+func run(cliParams *cliParams, _ config.Component, diagnoseComponent diagnose.Component, ipc ipc.Component, hostnameComp hostnameinterface.Component) error {
 	fmt.Fprintln(color.Output, color.BlueString("Asking the Cluster Agent to build the flare archive."))
 	var (
 		profile clusterAgentFlare.ProfileData
 		e       error
 	)
-	urlstr := fmt.Sprintf("https://localhost:%v/flare", pkgconfigsetup.Datadog().GetInt("cluster_agent.cmd_port"))
+	cmdPort := pkgconfigsetup.Datadog().GetInt("cluster_agent.cmd_port")
+	urlstr := fmt.Sprintf("https://localhost:%v/flare", cmdPort)
 
 	logFile := resolveDCALogFile(pkgconfigsetup.Datadog())
 
 	if cliParams.profiling >= 30 {
-		settingsClient := settingshttp.NewSecureClient(ipc.GetClient(), urlstr, "datadog-cluster-agent", ipchttp.WithLeaveConnectionOpen)
+		settingsClient := newSettingsClient(ipc.GetClient(), cmdPort)
 
 		profilingOpts := settings.ProfilingOpts{
 			ProfileMutex:         cliParams.profileMutex,
@@ -228,7 +242,8 @@ func run(cliParams *cliParams, _ config.Component, diagnoseComponent diagnose.Co
 		}
 	}
 
-	response, e := helpers.SendFlare(pkgconfigsetup.Datadog(), filePath, cliParams.caseID, cliParams.email, helpers.NewLocalFlareSource())
+	flareHostname, _ := hostnameComp.Get(context.Background())
+	response, e := helpers.SendFlare(pkgconfigsetup.Datadog(), filePath, cliParams.caseID, cliParams.email, flareHostname, helpers.NewLocalFlareSource())
 	fmt.Println(response)
 	if e != nil {
 		return e

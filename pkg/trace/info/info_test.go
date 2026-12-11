@@ -161,13 +161,16 @@ func retryInfoCall(t *testing.T, conf *config.AgentConfig) (string, error) {
 // testInit runs at the beginning of each test, this is because we *really*
 // need to have InitInfo be called before doing anything
 func testInit(t *testing.T, serverConfig *tls.Config) *config.AgentConfig {
+	t.Helper()
 	assert := assert.New(t)
 	conf := config.New()
+	conf.OnAdditionalEndpointsUpdate = func(func(string, []string)) {}
 	conf.Endpoints[0].APIKey = "key1"
 	conf.Endpoints = append(conf.Endpoints, &config.Endpoint{Host: "ABC", APIKey: "key2"})
 	conf.TelemetryConfig.Endpoints[0].APIKey = "key1"
 	conf.Proxy = nil
 	conf.EVPProxy.APIKey = "evp_api_key"
+	conf.EVPProxy.ApplicationKey = "evp_app_key"
 	conf.EVPProxy.AdditionalEndpoints = clearAddEp
 	conf.ProfilingProxy.AdditionalEndpoints = clearAddEp
 	conf.DebuggerProxy.APIKey = "debugger_proxy_key"
@@ -185,7 +188,7 @@ func testInit(t *testing.T, serverConfig *tls.Config) *config.AgentConfig {
 	}
 
 	err := InitInfo(conf)
-	assert.NoError(err)
+	require.NoError(t, err)
 
 	return conf
 }
@@ -498,6 +501,7 @@ func TestInfoConfig(t *testing.T) {
 
 	js := expvar.Get("config").String() // this is what expvar will call
 	assert.NotEqual("", js)
+	assert.NotContains(js, "OnAdditionalEndpointsUpdate")
 	var confCopy config.AgentConfig
 	err := json.Unmarshal([]byte(js), &confCopy)
 	assert.NoError(err)
@@ -511,6 +515,8 @@ func TestInfoConfig(t *testing.T) {
 	}
 	assert.Equal("", confCopy.EVPProxy.APIKey, "EVP API Key should *NEVER* be exported")
 	conf.EVPProxy.APIKey = ""
+	assert.Equal("", confCopy.EVPProxy.ApplicationKey, "Application Key should *NEVER* be exported")
+	conf.EVPProxy.ApplicationKey = ""
 	assert.Equal("", confCopy.DebuggerProxy.APIKey, "Debugger Proxy API Key should *NEVER* be exported")
 	conf.DebuggerProxy.APIKey = ""
 	assert.Equal("", confCopy.DebuggerIntakeProxy.APIKey, "Debugger Intake Proxy API Key should *NEVER* be exported")
@@ -527,6 +533,7 @@ func TestInfoConfig(t *testing.T) {
 	conf.ContainerTags = nil
 	conf.ContainerTagsWithCompleteness = nil
 	conf.ContainerIDFromOriginInfo = nil
+	conf.OnAdditionalEndpointsUpdate = nil
 
 	assert.Equal(*conf, confCopy) // ensure all fields have been exported then parsed correctly
 }
@@ -556,6 +563,7 @@ func TestPublishReceiverStats(t *testing.T) {
 				atom(7),
 				atom(8),
 				atom(9),
+				atom(10),
 			},
 			SpansMalformed: &SpansMalformed{
 				atom(1),
@@ -640,15 +648,16 @@ func TestPublishReceiverStats(t *testing.T) {
 			"TracerVersion": "",
 			"TracesBytes":   9.0,
 			"TracesDropped": map[string]interface{}{
-				"DecodingError":   1.0,
-				"PayloadTooLarge": 2.0,
-				"EmptyTrace":      3.0,
-				"TraceIDZero":     4.0,
-				"SpanIDZero":      5.0,
-				"ForeignSpan":     6.0,
-				"MSGPShortBytes":  9.0,
-				"Timeout":         7.0,
-				"EOF":             8.0,
+				"DecodingError":            1.0,
+				"PayloadTooLarge":          2.0,
+				"EmptyTrace":               3.0,
+				"TraceIDZero":              4.0,
+				"SpanIDZero":               5.0,
+				"ForeignSpan":              6.0,
+				"MSGPShortBytes":           9.0,
+				"Timeout":                  7.0,
+				"EOF":                      8.0,
+				"DuplicateStreamingString": 10.0,
 			},
 			"TracesFiltered":            4.0,
 			"TracesPerSamplingPriority": map[string]interface{}{},

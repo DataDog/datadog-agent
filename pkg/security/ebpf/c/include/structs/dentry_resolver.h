@@ -15,16 +15,31 @@ struct pid_path_key_t {
 };
 
 struct path_leaf_t {
+    struct path_key_t key;
     struct path_key_t parent;
     char name[DR_MAX_SEGMENT_LENGTH + 1];
     u16 len;
+    u16 __pad;
+    u32 key_tag;
 };
+
+// path_key_tag mixes all fields of a path_key_t into a 32-bit tail tag so readers can
+// detect concurrent BPF_MAP_TYPE_LRU_HASH slot reuse even across partial or backward copies.
+// Note: eRPC readers use a compiler barrier only (no portable smp_rmb() on older eBPF kernels),
+// so mid-copy tear detection relies on x86 TSO and is best-effort on arm64.
+static __always_inline u32 path_key_tag(struct path_key_t key) {
+    return ((u32)key.ino ^ (u32)(key.ino >> 32)) ^
+           (key.mount_id * 2246822519U) ^
+           (key.path_id * 3266489917U) ^
+           0x9e3779b9U;
+}
 
 struct process_path_key_t {
     u32 ppid;
     u32 padding;
     struct path_key_t process_path_key;
     struct path_key_t file_path_key;
+    char comm[TASK_COMM_LEN];
 };
 
 struct bind_connect_sample_key_t {
@@ -62,7 +77,7 @@ struct dentry_resolver_input_t {
     u64 event_type;
     struct {
         u32 cgroup_write_pid;
-        u32 cgroup_flags;
+        s32 cgroup_write_retval;
     } cgroup_write_ctx;
     int callback;
     int ret;

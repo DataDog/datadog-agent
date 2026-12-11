@@ -63,6 +63,7 @@ func TestMaterializedLogCountBucketizerCountsAndZeros(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "request <*>", context.Pattern)
 	assert.True(t, storage.SupportsAggregate(meta[0].Ref, observerdef.AggregateAverage))
+	assert.True(t, storage.SupportsAggregate(meta[0].Ref, observerdef.AggregateSum))
 	assert.False(t, storage.SupportsAggregate(meta[0].Ref, observerdef.AggregateCount))
 }
 
@@ -191,7 +192,7 @@ func TestMergeLogCountBucketIntervalHandlesOutOfOrderActivity(t *testing.T) {
 
 func TestEngineMaterializesLogCountBucketsBeforeDetection(t *testing.T) {
 	storage := newTimeSeriesStorageWith(StorageConfig{})
-	e := newEngine(engineConfig{
+	e := mustNewEngine(engineConfig{
 		storage:    storage,
 		extractors: []observerdef.LogMetricsExtractor{&fixedLogCountExtractor{}},
 		logCountBuckets: LogCountBucketConfig{
@@ -221,7 +222,7 @@ func TestEngineCapacityEvictionDropsIdleBucketizerState(t *testing.T) {
 		MaxSeries:          1,
 		PointRetentionSecs: 60,
 	})
-	e := newEngine(engineConfig{
+	e := mustNewEngine(engineConfig{
 		storage:    storage,
 		extractors: []observerdef.LogMetricsExtractor{&fixedLogCountExtractor{}},
 		logCountBuckets: LogCountBucketConfig{
@@ -286,10 +287,12 @@ func TestLogDerivedMetricTypesReachStorage(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			pattern := NewLogPatternExtractor(DefaultLogPatternExtractorConfig())
 			pattern.config.MinClusterSizeBeforeEmit = 1
+			lmeCfg := DefaultLogMetricsExtractorConfig()
+			lmeCfg.MinClusterSizeBeforeEmit = 1
 			storage := newTimeSeriesStorageWith(StorageConfig{})
-			e := newEngine(engineConfig{
+			e := mustNewEngine(engineConfig{
 				storage:         storage,
-				extractors:      []observerdef.LogMetricsExtractor{NewLogMetricsExtractor(DefaultLogMetricsExtractorConfig()), pattern, &ConnectionErrorExtractor{}},
+				extractors:      []observerdef.LogMetricsExtractor{NewLogMetricsExtractor(lmeCfg), pattern, &ConnectionErrorExtractor{}},
 				logCountBuckets: LogCountBucketConfig{Enabled: bucketed, BucketSeconds: 5, IdleTTLSeconds: 10},
 			})
 			// A numeric JSON field named count is still a gauge, despite the suffix.
@@ -315,9 +318,9 @@ func TestEngineCapacityEvictionDuringLogFlushPreservesRealObservations(t *testin
 	for range 64 {
 		storage := newTimeSeriesStorageWith(StorageConfig{MaxSeries: 1})
 		detector := &inactiveEvictionDetector{}
-		e := newEngine(engineConfig{
+		e := mustNewEngine(engineConfig{
 			storage:         storage,
-			detectors:       []observerdef.Detector{detector},
+			detectors:       []detectorRegistration{{detector: detector}},
 			extractors:      []observerdef.LogMetricsExtractor{&fixedLogCountExtractor{}},
 			logCountBuckets: LogCountBucketConfig{Enabled: true, BucketSeconds: 5, IdleTTLSeconds: 20},
 		})
@@ -345,4 +348,44 @@ func TestEngineCapacityEvictionDuringLogFlushPreservesRealObservations(t *testin
 		require.NotNil(t, active)
 		require.Equal(t, []observerdef.Point{{Timestamp: 10, Value: 1}, {Timestamp: 15, Value: 0}}, active.Points)
 	}
+}
+
+func TestLogCountBucketizer_IndexedRemovalConsistency(t *testing.T) {
+	b := newMaterializedLogCountBucketizer(LogCountBucketConfig{Enabled: true, BucketSeconds: 5, IdleTTLSeconds: 60})
+	storage := newTimeSeriesStorage()
+
+	obs := func(key uint64, name string, tag string) {
+		ok := b.observe("ns", observerdef.MetricOutput{
+			Name:       name,
+			Value:      1,
+			MetricType: metrics.CountType,
+		}, "", 1, tagset.CompositeTagsFromSlice([]string{tag}), key)
+		require.True(t, ok)
+	}
+
+	obs(1, "pat.a", "env:1")
+	obs(2, "pat.a", "env:2")
+	obs(3, "pat.a", "env:3")
+	obs(4, "pat.b", "env:1")
+	b.flush(storage, 5)
+	require.Len(t, b.series, 4)
+	require.Len(t, b.byStorageRef, 4)
+
+	// Remove middle slot by storageRef (exercises swap-with-last on byMetricName).
+	midRef := b.series[2].storageRef
+	b.removeSeriesByRefs([]observerdef.SeriesRef{midRef})
+	require.Len(t, b.series, 3)
+	require.Len(t, b.byStorageRef, 3)
+
+	// Remove remaining variants of ("ns", "pat.a") by metric name.
+	b.removeMetricName("ns", "pat.a")
+	require.Len(t, b.series, 1)
+	require.Contains(t, b.series, uint64(4))
+	require.Len(t, b.byStorageRef, 1)
+	require.Len(t, b.byMetricName, 1)
+
+	b.reset()
+	require.Empty(t, b.series)
+	require.Empty(t, b.byMetricName)
+	require.Empty(t, b.byStorageRef)
 }

@@ -56,7 +56,6 @@ deploy_deb_testing-a7_x64:
   extends:
     - .deploy_deb_testing-a7
   needs:
-    - "installer_deb-amd64"
     - "agent_deb-x64-a7"
     - "agent_deb-x64-a7-fips"
     - "agent_heroku_deb-x64-a7"
@@ -86,10 +85,11 @@ deploy_deb_testing-a7_arm64:
   rules:
     - !reference [.on_all_install_script_tests]
     - !reference [.on_installer_or_e2e_changes]
+    - !reference [.on_adp_version_bump] # needed by new-e2e-agent-platform-install-script-ubuntu-a7-arm64
     - !reference [.manual]
   extends:
     - .deploy_deb_testing-a7
-  needs: ["installer_deb-arm64", "agent_deb-arm64-a7", "agent_deb-arm64-a7-fips", "ddot_deb-arm64"]
+  needs: ["agent_deb-arm64-a7", "agent_deb-arm64-a7-fips", "ddot_deb-arm64"]
   script:
     # setup_signing_keys_package must be done *before* setup_signing
     # because setup_signing replaces gpg with gpg-vault
@@ -120,7 +120,6 @@ deploy_rpm_testing-a7_x64:
   extends:
     - .deploy_rpm_testing-a7
   needs:
-    - "installer_rpm-amd64"
     - "agent_rpm-x64-a7"
     - "agent_rpm-x64-a7-fips"
     - "iot_agent_rpm-x64"
@@ -145,7 +144,7 @@ deploy_rpm_testing-a7_arm64:
     - !reference [.manual]
   extends:
     - .deploy_rpm_testing-a7
-  needs: ["installer_rpm-arm64", "agent_rpm-arm64-a7", "agent_rpm-arm64-a7-fips", "ddot_rpm-arm64"]
+  needs: ["agent_rpm-arm64-a7", "agent_rpm-arm64-a7-fips", "ddot_rpm-arm64"]
   script:
     - *setup_signing
     - |
@@ -164,7 +163,6 @@ deploy_suse_rpm_testing_x64-a7:
   tags: ["arch:amd64", "specific:true"]
   needs:
     [
-      "installer_suse_rpm-amd64",
       "agent_suse-x64-a7",
       "iot_agent_suse-x64",
       "dogstatsd_suse-x64",
@@ -191,7 +189,7 @@ deploy_suse_rpm_testing_arm64-a7:
   stage: e2e_deploy
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/gitlab_agent_deploy$CI_IMAGE_GITLAB_AGENT_DEPLOY_SUFFIX:$CI_IMAGE_GITLAB_AGENT_DEPLOY
   tags: ["arch:amd64", "specific:true"]
-  needs: ["installer_suse_rpm-arm64", "agent_suse-arm64-a7", "agent_suse-arm64-a7-fips", "ddot_suse_rpm-arm64"]
+  needs: ["agent_suse-arm64-a7", "agent_suse-arm64-a7-fips", "ddot_suse_rpm-arm64"]
   variables:
     DD_PIPELINE_ID: $CI_PIPELINE_ID-a7
   before_script:
@@ -258,13 +256,17 @@ export_testing_public_key:
       - gpg-testing-public-key.asc
     expire_in: 1 day
 
+# Every rule but the final `.manual` fallback, so a job can add rules before it.
+.deploy_dmg_testing-a7_rules:
+  - !reference [.on_macos_files_change]
+  - !reference [.on_macos_change]
+  - !reference [.on_main_or_release_branch]
+  - !reference [.on_all_builds]
+
 .deploy_dmg_testing-a7:
   rules:
-     - !reference [.on_macos_files_change]
-     - !reference [.on_macos_change]
-     - !reference [.on_main_or_release_branch]
-     - !reference [.on_all_builds]
-     - !reference [.manual]
+    - !reference [.deploy_dmg_testing-a7_rules]
+    - !reference [.manual]
   stage: e2e_deploy
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/gitlab_agent_deploy$CI_IMAGE_GITLAB_AGENT_DEPLOY_SUFFIX:$CI_IMAGE_GITLAB_AGENT_DEPLOY
   tags: ["arch:amd64", "specific:true"]
@@ -300,6 +302,11 @@ deploy_dmg_testing-a7_arm64:
 
 deploy_dmg_testing-a7_x64:
   extends: .deploy_dmg_testing-a7
+  rules:
+    - !reference [.deploy_dmg_testing-a7_rules]
+    # Needed by new-e2e-fleet-config-macos.
+    - !reference [.on_fleet_config_macos_test_changes]
+    - !reference [.manual]
   needs: ["agent_dmg-x64-a7"]
   variables:
     ARCH: "x64"

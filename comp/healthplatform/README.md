@@ -54,7 +54,54 @@ The state machine in the store (`store/impl/store.go`):
 - `ResolveIssue` / `ResolveAllIssues` transitions to `RESOLVED` and sets `ResolvedAt`.
 - A resolved issue that is reported again resets to `ACTIVE` with a fresh `FirstSeen`.
 
+These calls never block their caller, since the store cannot know which callers are on a critical
+path (Autodiscovery reports while holding its config lock). They validate their input, record the
+change and return; a single worker applies the pending changes in call order, so a query made right
+after a call may not reflect it yet. A report replaces the same issue's pending report when it has
+the same `IssueName` and nothing for that issue came since, as applying both would only leave the
+later one.
+
+Changes to issues the store holds or has pending, resolutions included, are never dropped while the
+store runs, so a busy reporter can't leave an issue active. Only reports of new issues add to the
+store, so only they are bounded: 100 pending per `IssueType` by default, and 3000 in total (about
+8 MiB with typical payloads), so that a reporter flooding the store with new issues can't crowd out
+the others. Every issue of a type counts against its bound, whatever its ID: an integration reporting
+one issue per instance, each with its own ID, shares one bound. Issues reported without an
+`IssueType` share one bound too. Most reporters have a handful of distinct issues per host. One whose
+issues grow with the workload, such as one per pod, declares a higher bound for its `IssueType` in a
+`NewIssueLimits` map, keyed by issue type, which the bundle provides to the store's
+`health_platform_new_issue_limits` fx group (the highest limit wins when several maps set one type):
+Autodiscovery's two issue types have 1000. A report under another `IssueName` than the issue's
+counts as new, as it starts a new lifecycle. A held issue keeps at most one pending
+update, its latest report, so pending updates are bounded by the active issues; once the worker took
+a change, though, a later report of the same issue no longer merges into it, so a stalled worker
+can apply and log both. Resolutions that may change nothing, of issues the store neither holds, nor
+has pending, nor resolved within the last day, or repeating a pending resolution, have a bound of
+their own, 10000, so new issues can't crowd them out. Retrying the resolution of an issue resolved
+within the last day, to recover a lost notification, doesn't count against it. Before the store restored its saved issues it
+can't tell a saved issue from an unknown one: a repeated resolution then adds nothing, and distinct
+ones count against that bound. Once it started, a repeated resolution still applies: it sends the
+resolution again in case the first one's notification was lost. Egress, which sends resolutions to
+the intake, only learns of them through that notification: one lost while egress is busy leaves the
+intake to expire the issue on its own TTL, but the store has dropped it and stops reporting it. A
+change counts against its
+bound until the worker applied it. A change over those bounds, or any change made while the
+store is stopping, is dropped and counted in the `health_platform.operations_dropped` telemetry
+counter, the store logs a warning, and `ReportIssue` or `ResolveIssue` returns `ErrQueueFull`:
+`ResolveIssue` only while stopping, or for a resolution that may change nothing once its bound is
+full, in which case a resolution of the issue already pending still applies. Nothing retries a dropped change: remote reporters get `RESOURCE_EXHAUSTED` from the
+`ReportHealthIssue` and `ResolveHealthIssue` RPCs, and the Python `report_issue` and `resolve_issue`
+bindings return normally. Lifecycle state is saved at
+most every 10 seconds, only when it changed, and once more on shutdown.
+
 On-disk state uses human-readable strings (`"active"`, `"resolved"`). The store accepts `"new"` and `"ongoing"` as legacy aliases for `"active"` when reading persistence files written by older agent versions (schema v2).
+
+Persistence depends on the process and environment:
+
+- Non-Kubernetes Agents use the local `issues.json` file. Kubernetes Agents can opt in with `health_platform.persist_on_kubernetes: true` and a durable `run_path` volume.
+- With `health_platform.persist_remotely_on_kubernetes: true`, Kubernetes node Agents and Cluster Agents restore active issues from `https://api.<site>` using `api_key`. Requests use the DaemonSet UID (`agent_type=node`) or cluster UUID (`agent_type=cluster`); returned issue IDs match Agent issue IDs directly. Standard proxy settings apply; `dd_url` does not. Existing Health Platform egress continues to send updates.
+- Remote restoration takes precedence over local persistence. It is disabled for Cluster Check Runners, one-shot commands, missing API keys, the local FIPS proxy, and disabled TLS certificate verification.
+- Kubernetes persistence is disabled by default.
 
 ## Cluster-wide issue collapse (`deployment_id`)
 
@@ -77,12 +124,13 @@ the shared source. `comp/healthplatform/issueregistry/utils/selfident.SelfIdent`
   `SelfIdent.IssueDiscriminator()` when non-empty, else `hostID`, else `os.Hostname()`. All agents
   owned by the same DaemonSet therefore compute the same discriminator, so `id`s built from it
   collapse into one backend issue instead of one per host; every other agent keeps per-host
-  behavior. It tolerates a nil `selfIdent` (`ModuleDeps` is a plain struct).
+  behavior. It tolerates a nil `selfIdent` from direct callers, including tests.
 - `healthplatformstore.Component.IssueDiscriminator(hostID)` (implemented in `store/impl`) delegates
   to that function with a process-shared `SelfIdent`, for Path-B reporters that hold the store
   component. Path-A modules that don't (`invalidconfig`, `invalidsysprobeconfig`) call it directly
-  with their own `*selfident.SelfIdent` from `issues.ModuleDeps.SelfIdent` — a second,
-  independently-cached instance is harmless since both resolve the same deterministic value.
+  with the shared `*selfident.SelfIdent` injected into their constructors. `bundle.go` provides
+  this instance once with `fx.Provide(newSelfIdent)` and optional workloadmeta. The store retains
+  its separate cached instance; both resolve the same deterministic value.
 - **`selfident` is behind the `kubeapiserver` build tag.** `selfident_noop.go` provides the same API
   returning `""` everywhere for flavors built without it — the iot and heroku agents,
   `cluster-agent-cloudfoundry`, and `serverless-init`. None of them can run as a Kubernetes
@@ -98,6 +146,11 @@ the shared source. `comp/healthplatform/issueregistry/utils/selfident.SelfIdent`
   synchronous HTTP call to the Cluster Agent (`DD_ORCHESTRATOR_CLUSTER_ID` is not set by current
   Helm chart/Operator deployments), and `cluster_id` is best-effort metadata that must never block
   issue reporting on Cluster Agent availability.
+- The store stamps `deployment_id`/`cluster_id` into issue `Extra`/`Tags` only once `SelfIdent` has
+  resolved them (`DeploymentIDNonBlocking()`/`ClusterIDNonBlocking()`), and never waits for them.
+  `GetAllIssues` stamps them again on the copies it returns, so an issue stored before they resolved
+  carries them on the next egress send without being reported again; the stored issue itself is
+  unchanged until its next report.
 
 **When adding or scoping a new module's `id`:** use `issues.IssueDiscriminator` instead of a bare
 hostname/host ID whenever the module's failure mode can plausibly originate from a cluster-distributed
@@ -109,6 +162,20 @@ calls `ResolveIssue` with that same `id` and clears the issue for every other no
 correct when the fix is genuinely shared, but it can flap if only some agents recover. Per-agent
 affected-count is a backend follow-up, not handled by the agent today. Document this caveat at every
 `ResolveIssue` call site for a collapsed issue.
+
+## Telemetry
+
+The `checks` COAT profile sends this `health_platform` metric every 900 seconds:
+
+| Metric | Tags | Meaning |
+|---|---|---|
+| `active_issues` | `issue_type`, `severity` | Gauge of active issue instances, including restored issues |
+
+The exported metric uses the caller-defined proto `IssueType` identifier, not the legacy display-name key in `issuesByName` / `PersistedIssue.IssueType`. Issues reported without an `IssueType` are tagged `issue_type:unknown`.
+
+The gauge counts active persisted instances by proto type and severity, including an empty type for older restored records or unregistered issues. `severity` uses the `IssueSeverity` enum names (for example `ISSUE_SEVERITY_HIGH`); issues reported without a severity are tagged `ISSUE_SEVERITY_UNSPECIFIED`, and so are records restored from state written before severity was persisted and issues restored from the Agent Health API (`persist_remotely_on_kubernetes`), whose response has no severity, until their check reports them again. Re-reporting an instance moves its count to its current proto type and severity.
+
+COAT excludes zero-valued metrics, so resolved types with an active count of zero are omitted.
 
 ## Current issues
 
@@ -138,4 +205,7 @@ affected-count is a backend follow-up, not handled by the agent today. Document 
    )
    ```
 5. In `BuildIssue`, set both `IssueName` and `IssueType` to the fixed constants, and set `Title` to a string that embeds the instance-specific value from `context`.
-6. Register the module via `issues.RegisterModuleFactory(NewModule)` in an `init()` function.
+6. Add `Requires` embedding `compdef.In` with only the dependencies your constructor needs (omit it for a zero-argument constructor), and `Provides` embedding `compdef.Out` with a direct `issues.Module` field tagged `group:"healthplatform_issue"`.
+7. Expose `Module() fxutil.Module` using `fxutil.Component(fxutil.ProvideComponentConstructor(newModule))`, then add the package's `Module()` to `bundle.go`.
+8. Return an empty `Provides` to opt out at construction time; the registry filters nil group members. Config is available in the constructor, so environment and config gates are supported. Keep gates inside check functions when stale issues still need resolution.
+9. For a build-tagged module, expose an empty `Module()` with the opposite tag so the bundle can include it unconditionally.

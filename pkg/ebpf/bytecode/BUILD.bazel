@@ -107,6 +107,20 @@ runtime_compilation_bundle(
 )
 
 runtime_compilation_bundle(
+    name = "skb-parse-test",
+    header_deps = _NETWORK_HEADERS,
+    include_dirs = [
+        "pkg/ebpf/c",
+        "pkg/network/ebpf/c/runtime",
+        "pkg/network/ebpf/c",
+    ],
+    out_go_file = "//pkg/ebpf/bytecode/runtime:skb-parse-test.go",
+    out_name = "skb-parse-test",
+    src_c = "//pkg/network/ebpf/c/co-re:skb-parse-test.c",
+    visibility = ["//visibility:public"],
+)
+
+runtime_compilation_bundle(
     name = "runtime-security",
     header_deps = _EBPF_HEADERS + ["//pkg/security/ebpf/c/include:security_ebpf_headers_files"],
     include_dirs = [
@@ -121,16 +135,16 @@ runtime_compilation_bundle(
 
 runtime_compilation_bundle(
     name = "gpu",
-    header_deps = _NETWORK_HEADERS + ["//pkg/gpu/ebpf/c:gpu_headers_files"],
+    header_deps = _NETWORK_HEADERS + ["//pkg/gpu/probe/ebpf/c:gpu_headers_files"],
     include_dirs = [
         "pkg/ebpf/c",
-        "pkg/gpu/ebpf/c/runtime",
-        "pkg/gpu/ebpf/c",
+        "pkg/gpu/probe/ebpf/c/runtime",
+        "pkg/gpu/probe/ebpf/c",
         "pkg/network/ebpf/c",
     ],
     out_go_file = "//pkg/ebpf/bytecode/runtime:gpu.go",
     out_name = "gpu",
-    src_c = "//pkg/gpu/ebpf/c/runtime:gpu.c",
+    src_c = "//pkg/gpu/probe/ebpf/c/runtime:gpu.c",
     visibility = ["//visibility:public"],
 )
 
@@ -148,23 +162,6 @@ go_library(
 
 dd_agent_go_test(
     name = "bytecode_test",
-    srcs = ["permissions_test.go"],
-    embed = [":bytecode"],
-    deps = select({
-        "@rules_go//go/platform:android": [
-            "@com_github_stretchr_testify//assert",
-            "@com_github_stretchr_testify//require",
-        ],
-        "@rules_go//go/platform:linux": [
-            "@com_github_stretchr_testify//assert",
-            "@com_github_stretchr_testify//require",
-        ],
-        "//conditions:default": [],
-    }),
-)
-
-dd_agent_go_test(
-    name = "permissions_test",
     srcs = ["permissions_test.go"],
     embed = [":bytecode"],
     deps = select({

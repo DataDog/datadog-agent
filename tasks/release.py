@@ -7,11 +7,12 @@ Notes about Agent6:
 """
 
 import os
+import re
 import sys
 import tempfile
 import time
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timezone
 from time import sleep
 
 from gitlab import GitlabError
@@ -39,7 +40,7 @@ from tasks.libs.common.git import (
 )
 from tasks.libs.common.gomodules import get_default_modules
 from tasks.libs.common.user_interactions import yes_no_question
-from tasks.libs.common.utils import join_command, running_in_ci, set_gitconfig_in_ci
+from tasks.libs.common.utils import running_in_ci, set_gitconfig_in_ci
 from tasks.libs.common.worktree import agent_context
 from tasks.libs.pipeline.notifications import (
     DEFAULT_JIRA_PROJECT,
@@ -80,13 +81,68 @@ from tasks.release_metrics.metrics import get_prs_metrics, get_release_lead_time
 QUALIFICATION_TAG = "qualification"
 
 
-def _get_module_pseudo_version(ctx, module, commit):
-    """Resolve the canonical pseudo-version for a module at a commit."""
-    command = join_command(["go", "list", "-m", "-mod=mod", "-f={{.Version}}", f"{module.import_path}@{commit}"])
-    version = ctx.run(command, hide=True).stdout.strip()
-    if not version:
-        raise Exit(f"Could not resolve a pseudo-version for {module.import_path} at {commit}")
-    return version
+# Semantic versions as accepted by golang.org/x/mod/semver, and the pseudo-versions Go ignores as tags
+GO_SEMVER_RE = re.compile(
+    r"^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
+    r"(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?"
+    r"(\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
+)
+GO_PSEUDO_VERSION_RE = re.compile(r"^v\d+\.(?:0\.0-|\d+\.\d+-(?:[^+]*\.)?0\.)\d{14}-[A-Za-z0-9]+(?:\+.*)?$")
+
+
+def _go_semver_key(version):
+    """Sort key ordering versions like golang.org/x/mod/semver.Compare."""
+    major, minor, patch, prerelease, _ = GO_SEMVER_RE.match(version).groups()
+    if prerelease is None:
+        return int(major), int(minor), int(patch), 1, ()
+    identifiers = tuple((0, int(i), "") if i.isdigit() else (1, 0, i) for i in prerelease.split("."))
+    return int(major), int(minor), int(patch), 0, identifiers
+
+
+def _get_commit_refs(ctx, commit):
+    """Get the tags and pseudo-version suffix Go uses to name the modules of the repository at a commit."""
+    # The tags merged into the commit are only all visible with its full history
+    shallow = ctx.run("git rev-parse --is-shallow-repository", hide=True).stdout.strip() == "true"
+    ctx.run(f"git fetch --tags --force{' --unshallow' if shallow else ''} origin", hide=True)
+    timestamp = int(ctx.run(f"git log -1 --format=%ct {commit}", hide=True).stdout.strip())
+    return {
+        "merged_tags": ctx.run(f"git tag --merged {commit}", hide=True).stdout.split(),
+        "commit_tags": ctx.run(f"git tag --points-at {commit}", hide=True).stdout.split(),
+        "suffix": f"{datetime.fromtimestamp(timestamp, timezone.utc):%Y%m%d%H%M%S}-{commit[:12]}",
+    }
+
+
+def _get_module_pseudo_version(module, refs):
+    """Compute the version `go list -m <module>@<commit>` resolves, from the refs of `_get_commit_refs`.
+
+    Asking Go makes it fetch every branch and tag of the repository: the module proxies time out on it
+    and the direct git fetch can hang for hours.
+    """
+    prefix = "" if module.path == "." else f"{module.path}/"
+    path_major = re.search(r"/v(\d+)$", module.import_path)
+    majors = {path_major.group(1)} if path_major else {"0", "1"}
+
+    def versions(tags, canonical_only):
+        for tag in tags:
+            version = tag.removeprefix(prefix)
+            match = tag.startswith(prefix) and GO_SEMVER_RE.match(version)
+            if not match or GO_PSEUDO_VERSION_RE.match(version) or match.group(1) not in majors:
+                continue
+            if canonical_only and match.group(5):
+                continue
+            yield version.split("+")[0]
+
+    # A tag on the commit itself names it, otherwise the pseudo-version is based on the highest tag before it
+    tagged = max(versions(refs["commit_tags"], canonical_only=True), key=_go_semver_key, default=None)
+    if tagged:
+        return tagged
+    base = max(versions(refs["merged_tags"], canonical_only=False), key=_go_semver_key, default=None)
+    if base is None:
+        return f"v{min(majors)}.0.0-{refs['suffix']}"
+    if "-" in base:
+        return f"{base}.0.{refs['suffix']}"
+    major_minor, patch = base.rsplit(".", 1)
+    return f"{major_minor}.{int(patch) + 1}-0.{refs['suffix']}"
 
 
 @task
@@ -110,7 +166,7 @@ def update_modules(ctx, release_branch=None, version=None, trust=False):
 
     with agent_context(ctx, release_branch, skip_checkout=release_branch is None):
         modules = get_default_modules()
-        commit = ctx.run("git rev-parse HEAD", hide=True).stdout.strip() if agent6_rc else None
+        refs = _get_commit_refs(ctx, ctx.run("git rev-parse HEAD", hide=True).stdout.strip()) if agent6_rc else None
         pseudo_versions = {}
         for module in modules.values():
             for dependency in module.dependencies(ctx):
@@ -124,7 +180,7 @@ def update_modules(ctx, release_branch=None, version=None, trust=False):
                     continue
                 if agent6_rc:
                     if dependency not in pseudo_versions:
-                        pseudo_versions[dependency] = _get_module_pseudo_version(ctx, dependency_mod, commit)
+                        pseudo_versions[dependency] = _get_module_pseudo_version(dependency_mod, refs)
                     dependency_path = f"{dependency_mod.import_path}@{pseudo_versions[dependency]}"
                 else:
                     dependency_path = dependency_mod.dependency_path(agent_version)
@@ -939,6 +995,70 @@ def create_github_release(ctx, release_branch, draft=True):
         )
 
         print(f"Link to the release note: {release.html_url}")
+
+
+# Versions the agentrelease worker regenerates the generatedsettings snapshot for, e.g. 7.86.0-rc.11.
+# The update-generatedsettings workflow checks the same pattern.
+GENERATEDSETTINGS_VERSION_RE = re.compile(r"^7\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$")
+
+# Markers of the block of the generatedsettings README that names the Agent version the snapshot was last
+# regenerated for, the same as in pkg/config/example/README.md
+GENERATEDSETTINGS_README_VERSION_START = "<!-- agent-version:start -->"
+GENERATEDSETTINGS_README_VERSION_END = "<!-- agent-version:end -->"
+
+
+def set_generatedsettings_readme_version(readme: str, version: str) -> str:
+    """Return the generatedsettings README with its version block naming `version`.
+
+    Adds the block under the title of a README that has none.
+    """
+    block = (
+        f"{GENERATEDSETTINGS_README_VERSION_START}\n"
+        f"This snapshot was last regenerated from the config schema of Agent `{version}`.\n"
+        f"{GENERATEDSETTINGS_README_VERSION_END}"
+    )
+    start = readme.find(GENERATEDSETTINGS_README_VERSION_START)
+    end = readme.find(GENERATEDSETTINGS_README_VERSION_END)
+    if start != -1 and end > start:
+        return readme[:start] + block + readme[end + len(GENERATEDSETTINGS_README_VERSION_END) :]
+    title, _, rest = readme.partition("\n")
+    return f"{title}\n\n{block}\n{rest}"
+
+
+def _update_generatedsettings_readme(snapshot_dir: str, version: str):
+    readme_path = os.path.join(snapshot_dir, "README.md")
+    with open(readme_path) as f:
+        readme = f.read()
+    with open(readme_path, "w") as f:
+        f.write(set_generatedsettings_readme_version(readme, version))
+
+
+@task
+def update_generatedsettings(ctx, version):
+    """
+    Regenerate the pkg/config/setup/generatedsettings snapshot of the current checkout for an Agent version.
+
+    The agentrelease worker runs this task, through the update-generatedsettings workflow, on the release
+    branch (7.X.x) of each RC and final version. It then commits the snapshot from the workflow's artifact to
+    the release.json PR of the version, before it updates the Go modules there. That way every module tag ships a
+    snapshot that matches the schema of its Agent version.
+
+    The README of the snapshot names the version it was regenerated for, so each new version changes at least
+    the README.
+
+    Args:
+        version: The Agent version, e.g. 7.86.0-rc.11.
+    """
+    from tasks.schema.generate import GENERATED_SETTINGS_SNAPSHOT_DIR
+
+    if not GENERATEDSETTINGS_VERSION_RE.match(version):
+        raise Exit(color_message(f"Invalid version {version}: expected 7.X.Y[-rc.N]", "red"), code=1)
+    if not os.path.isdir(GENERATED_SETTINGS_SNAPSHOT_DIR):
+        raise Exit(color_message(f"This checkout has no {GENERATED_SETTINGS_SNAPSHOT_DIR} snapshot", "red"), code=1)
+
+    ctx.run("dda inv -- -e schema.codegen-snapshot")
+    _update_generatedsettings_readme(GENERATED_SETTINGS_SNAPSHOT_DIR, version)
+    print(f"Regenerated the {GENERATED_SETTINGS_SNAPSHOT_DIR} snapshot for {version}")
 
 
 @task

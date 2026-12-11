@@ -69,12 +69,12 @@ func TestDentryPathERPC(t *testing.T) {
 	}, func(event *model.Event, _ *rules.Rule) {
 		basename := path.Base(testFile)
 
-		res, err := p.Resolvers.DentryResolver.Resolve(event.Open.File.PathKey, true)
+		res, err := p.Resolvers.DentryResolver.Resolve(event.Open.File.PathKey, true, dentry.CallerFile)
 		assert.NoError(test.t, err)
 		assert.Equal(test.t, basename, path.Base(res))
 
 		// check that the path is now available from the cache
-		res, err = p.Resolvers.DentryResolver.ResolveFromCache(event.Open.File.PathKey)
+		res, err = p.Resolvers.DentryResolver.ResolveFromCache(event.Open.File.PathKey, dentry.CallerFile)
 		assert.NoError(test.t, err)
 		assert.Equal(test.t, basename, path.Base(res))
 
@@ -133,12 +133,12 @@ func TestDentryPathMap(t *testing.T) {
 	}, func(event *model.Event, _ *rules.Rule) {
 		basename := path.Base(testFile)
 
-		res, err := p.Resolvers.DentryResolver.Resolve(event.Open.File.PathKey, true)
+		res, err := p.Resolvers.DentryResolver.Resolve(event.Open.File.PathKey, true, dentry.CallerFile)
 		assert.NoError(test.t, err)
 		assert.Equal(test.t, basename, path.Base(res))
 
 		// check that the path is now available from the cache
-		res, err = p.Resolvers.DentryResolver.ResolveFromCache(event.Open.File.PathKey)
+		res, err = p.Resolvers.DentryResolver.ResolveFromCache(event.Open.File.PathKey, dentry.CallerFile)
 		assert.NoError(test.t, err)
 		assert.Equal(test.t, basename, path.Base(res))
 
@@ -196,11 +196,11 @@ func TestDentryName(t *testing.T) {
 		basename := path.Base(testFile)
 
 		// check that the path is now available from the cache
-		res := p.Resolvers.DentryResolver.ResolveName(event.Open.File.PathKey, true)
+		res := p.Resolvers.DentryResolver.ResolveName(event.Open.File.PathKey, true, dentry.CallerFile)
 		assert.Equal(test.t, basename, res)
 
 		// check that the path is now available from the cache
-		res, err = p.Resolvers.DentryResolver.ResolveNameFromCache(event.Open.File.PathKey)
+		res, err = p.Resolvers.DentryResolver.ResolveNameFromCache(event.Open.File.PathKey, dentry.CallerFile)
 		assert.NoError(test.t, err)
 		assert.Equal(test.t, basename, path.Base(res))
 	}, "test_dentry_name_rule")
@@ -252,12 +252,12 @@ func TestDentryInvalidation(t *testing.T) {
 	}, func(event *model.Event, _ *rules.Rule) {
 		basename := path.Base(testFile)
 
-		res, err := p.Resolvers.DentryResolver.Resolve(event.Open.File.PathKey, true)
+		res, err := p.Resolvers.DentryResolver.Resolve(event.Open.File.PathKey, true, dentry.CallerFile)
 		assert.NoError(test.t, err)
 		assert.Equal(test.t, basename, path.Base(res))
 
 		// check that the path is now available from the cache
-		res, err = p.Resolvers.DentryResolver.ResolveFromCache(event.Open.File.PathKey)
+		res, err = p.Resolvers.DentryResolver.ResolveFromCache(event.Open.File.PathKey, dentry.CallerFile)
 		assert.NoError(test.t, err)
 		assert.Equal(test.t, basename, path.Base(res))
 
@@ -284,17 +284,98 @@ func TestDentryInvalidation(t *testing.T) {
 	}, func(event *model.Event, _ *rules.Rule) {
 		basename := path.Base(newFile)
 
-		res, err := p.Resolvers.DentryResolver.Resolve(event.Open.File.PathKey, true)
+		res, err := p.Resolvers.DentryResolver.Resolve(event.Open.File.PathKey, true, dentry.CallerFile)
 		assert.NoError(test.t, err)
 		assert.Equal(test.t, basename, path.Base(res))
 
 		// check that the path is now available from the cache
-		res, err = p.Resolvers.DentryResolver.ResolveFromCache(event.Open.File.PathKey)
+		res, err = p.Resolvers.DentryResolver.ResolveFromCache(event.Open.File.PathKey, dentry.CallerFile)
 		assert.NoError(test.t, err)
 		assert.Equal(test.t, basename, path.Base(res))
 
 		assert.NotEqual(test.t, origPathKey, event.Open.File.PathKey)
 	}, "test_erpc_path_rule")
+}
+
+var _ = declare(TestDentryERPCParentLowID, testOpts{disableMapDentryResolution: true})
+
+func TestDentryERPCParentLowID(t *testing.T) {
+	SkipIfNotAvailable(t)
+
+	rule := &rules.RuleDefinition{
+		ID:         "test_erpc_parent_low_id_rule",
+		Expression: `open.file.path in ["{{.Root}}/parent-low-id/renamed-file", "{{.Root}}/parent-low-id"] && process.file.name == "testsuite"`,
+	}
+
+	test, err := newTestModule(t, nil, []*rules.RuleDefinition{rule})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer test.CloseTest()
+
+	p, ok := test.probe.PlatformProbe.(*sprobe.EBPFProbe)
+	if !ok {
+		t.Skip("not supported")
+	}
+
+	origFile, _, err := test.Path("parent-low-id/orig-file")
+	if err != nil {
+		t.Fatal(err)
+	}
+	renamedFile, _, err := test.Path("parent-low-id/renamed-file")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := path.Dir(origFile)
+	if err := os.MkdirAll(dir, 0777); err != nil {
+		t.Fatalf("failed to create directory: %s", err)
+	}
+	defer os.RemoveAll(dir)
+
+	f, err := os.Create(origFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+
+	if err := os.Rename(origFile, renamedFile); err != nil {
+		t.Fatal(err)
+	}
+
+	var highIDMask uint32
+	test.WaitSignalFromRule(t, func() error {
+		file, err := os.OpenFile(renamedFile, os.O_RDONLY, 0)
+		if err != nil {
+			return err
+		}
+		return file.Close()
+	}, func(event *model.Event, _ *rules.Rule) {
+		assert.NotZero(t, event.Open.File.PathKey.PathID&0xFFFF)
+		highIDMask = event.Open.File.PathKey.PathID &^ 0xFFFF
+
+		parentKey, err := p.Resolvers.DentryResolver.ResolveParentFromCache(event.Open.File.PathKey)
+		assert.NoError(t, err)
+		assert.Zero(t, parentKey.PathID&0xFFFF)
+		assert.Equal(t, highIDMask, parentKey.PathID)
+
+		parentKey.PathID = highIDMask
+		res, err := p.Resolvers.DentryResolver.ResolveFromCache(parentKey, dentry.CallerFile)
+		assert.NoError(t, err)
+		assert.Equal(t, path.Base(dir), path.Base(res))
+	}, "test_erpc_parent_low_id_rule")
+
+	test.WaitSignalFromRule(t, func() error {
+		df, err := os.Open(dir)
+		if err != nil {
+			return err
+		}
+		return df.Close()
+	}, func(event *model.Event, _ *rules.Rule) {
+		assert.Zero(t, event.Open.File.PathKey.PathID&0xFFFF)
+		assert.Equal(t, highIDMask, event.Open.File.PathKey.PathID)
+		assert.Equal(t, dir, event.Open.File.PathnameStr)
+	}, "test_erpc_parent_low_id_rule")
 }
 
 var _ = declare(BenchmarkERPCDentryResolutionPath, testOpts{disableMapDentryResolution: true})
@@ -348,7 +429,7 @@ func BenchmarkERPCDentryResolutionPath(b *testing.B) {
 	if err := resolver.Start(p.Manager.Get()); err != nil {
 		b.Fatal(err)
 	}
-	f, err := resolver.ResolveFromERPC(pathKey, true)
+	f, err := resolver.ResolveFromERPC(pathKey, true, dentry.CallerFile)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -356,7 +437,7 @@ func BenchmarkERPCDentryResolutionPath(b *testing.B) {
 
 	b.ResetTimer()
 	for n := 0; n < b.N; n++ {
-		f, err := resolver.ResolveFromERPC(pathKey, true)
+		f, err := resolver.ResolveFromERPC(pathKey, true, dentry.CallerFile)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -419,7 +500,7 @@ func BenchmarkMapDentryResolutionSegment(b *testing.B) {
 	if err := resolver.Start(p.Manager.Get()); err != nil {
 		b.Fatal(err)
 	}
-	name, err := resolver.ResolveNameFromMap(pathKey, true)
+	name, err := resolver.ResolveNameFromMap(pathKey, true, dentry.CallerFile)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -427,7 +508,7 @@ func BenchmarkMapDentryResolutionSegment(b *testing.B) {
 
 	b.ResetTimer()
 	for n := 0; n < b.N; n++ {
-		name, err = resolver.ResolveNameFromMap(pathKey, true)
+		name, err = resolver.ResolveNameFromMap(pathKey, true, dentry.CallerFile)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -489,7 +570,7 @@ func BenchmarkMapDentryResolutionPath(b *testing.B) {
 	if err := resolver.Start(p.Manager.Get()); err != nil {
 		b.Fatal(err)
 	}
-	f, err := resolver.ResolveFromMap(pathKey, true)
+	f, err := resolver.ResolveFromMap(pathKey, true, dentry.CallerFile)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -497,7 +578,7 @@ func BenchmarkMapDentryResolutionPath(b *testing.B) {
 
 	b.ResetTimer()
 	for n := 0; n < b.N; n++ {
-		f, err := resolver.ResolveFromMap(pathKey, true)
+		f, err := resolver.ResolveFromMap(pathKey, true, dentry.CallerFile)
 		if err != nil {
 			b.Fatal(err)
 		}

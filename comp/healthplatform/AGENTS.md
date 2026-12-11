@@ -23,6 +23,8 @@ Path B — external reporters (direct)                                          
                                                                                    agenthealth-intake.<site>
 ```
 
+> **Store mutations are asynchronous.** `store.ReportIssue`, `ResolveIssue` and `ResolveAllIssues` validate, record the change and return without waiting; a single worker applies the pending changes in call order, merging a repeated report into the pending one (see `store/impl/pending.go`). Changes to issues the store holds, or resolved within the last day, are only dropped while the store stops. Reports of new issues are bounded per `IssueType`, whatever their ID (overridable with a `NewIssueLimits` map keyed by issue type), and in total, and resolutions that may change nothing (unknown issue, or repeating a pending resolution) have a bound of their own: over a bound, `ReportIssue` or `ResolveIssue` returns `ErrQueueFull`. Nothing retries a dropped change, and in-process callers of `ResolveIssue` ignore the error: the store already logs the drop and counts it. A query right after a call may not reflect it yet, so tests against the real store must wait for the change: `require.Eventually` in general, `flush` inside `store/impl`, or, for tests of the whole bundle in this package, a `testing/synctest` bubble with the in-memory fakeintake and `waitForReports` (see `store_integration_test.go`).
+
 Use **Path A** when you want to delegate detection logic and evaluation scheduling to the health platform component. Use **Path B** when an existing component (the collector, autodiscovery) already detects the condition and should call `store.ReportIssue` directly with a fully-built proto `Issue`, or when reporting from another process (system-probe).
 
 Sub-package roles:
@@ -30,7 +32,7 @@ Sub-package roles:
 | Sub-package | Role |
 |---|---|
 | `issues/<module>/` | Detection + remediation bundled per issue type |
-| `issueregistry/` | Wires module factories into a `Registry` at startup |
+| `issueregistry/` | Consumes the `healthplatform_issue` Fx value group into a `Registry` at startup |
 | `runner/` | Executes `HealthCheckFunc`, translates `IssueReport` → proto `Issue` via the registry (falls back to a minimal proto when no template is registered) |
 | `scheduler/` | Drives periodic checks on a timer |
 | `store/` | Persists the current issue set across agent restarts |
@@ -71,6 +73,16 @@ The `def` packages (`runner/def`, `store/def`, etc.) contain only interfaces and
 
 ---
 
+## Telemetry
+
+The `checks` COAT profile exports one metric every 900 seconds:
+
+- `health_platform.active_issues{issue_type,severity}`: active instance count, including restored issues; update under `issuesMux` after store and lifecycle mutations. `severity` is the `IssueSeverity` enum name (for example `ISSUE_SEVERITY_HIGH`), and is persisted with each issue so restored issues keep it.
+
+Use proto `IssueType` (`PersistedIssue.ProtoIssueType`) for the `issue_type` tag; `issuesByName` and the legacy `PersistedIssue.IssueType` hold display names. COAT drops zero-valued metrics.
+
+Count active instances from persisted state by proto type, excluding records without a display name as restoration does. Empty proto types from older state or unregistered issues share one series, and records restored without a severity (from state written before severity was persisted, or from the Agent Health API, which returns none) count as `ISSUE_SEVERITY_UNSPECIFIED`, in the same series as issues reported without one; refresh the previous labels when re-reporting changes the proto type or severity so their gauge cannot remain stale.
+
 ## Module file layout
 
 Issue packages live under `comp/healthplatform/issues/<pkgname>/`. The required files depend on which path the issue uses.
@@ -79,7 +91,7 @@ Issue packages live under `comp/healthplatform/issues/<pkgname>/`. The required 
 
 | File | Purpose | Required? |
 |---|---|---|
-| `module.go` | Constants (`IssueName`, `IssueID`), `init()` registration, struct, interface impl | Yes |
+| `module.go` | Constants (`IssueName`, `IssueID`), Fx `Module()` registration, struct, interface impl | Yes |
 | `issue.go` | `BuildIssue` implementation and template struct | Yes |
 | `check.go` | Built-in detection logic (`HealthCheckFunc`) | Only if the module self-detects |
 | `check_noop.go` | No-op stub gated behind the opposite build tag | Required when `check.go` has a build constraint |
@@ -95,9 +107,9 @@ When the issue is detected externally and the external component calls both `Bui
 |---|---|---|
 | `<type>_issue.go` | Exported constants (`IssueName`, `IssueID`), `BuildIssue` struct and implementation | Yes |
 | `BUILD.bazel` | Bazel build definition | Yes |
-| `module.go` / `init()` | Module registration | **No** — skip entirely |
+| `module.go` / `Module()` | Module registration | **No** — skip entirely |
 
-The package is **not** blank-imported in `bundle.go` (no `init()` to trigger). External reporters import the package directly to access `IssueName`, `IssueID`, and `BuildIssue`. Multiple issue types sharing a package (e.g. annotation + template errors in `ad-misconfiguration`) are supported — each gets its own `<type>_issue.go` file with its own constants and `BuildIssue` struct; shared helpers live in `<type>_issue.go` of the primary type or a dedicated shared file.
+The package does **not** provide an Fx issue module in `bundle.go`. External reporters import the package directly to access `IssueName`, `IssueID`, and `BuildIssue`. Multiple issue types sharing a package (e.g. annotation + template errors in `ad-misconfiguration`) are supported — each gets its own `<type>_issue.go` file with its own constants and `BuildIssue` struct; shared helpers live in `<type>_issue.go` of the primary type or a dedicated shared file.
 
 ---
 
@@ -129,7 +141,7 @@ Each issue module exposes four identity fields. Get them wrong and either the re
 - **The agent never derives this value at runtime.** Each module defines its own `const IssueType` next to `IssueName` (following the same format rule above) and sets it explicitly in `BuildIssue`, exactly like `IssueName`. `store.ReportIssue` passes it through unmodified — it is not validated, backfilled, or overwritten. Any default derivation from `IssueName` for issues that omit it is the backend's responsibility, not the agent's — do not add that logic here to avoid duplicating it.
 - Export as `const IssueType` in the issue file (or `module.go` when a module exists) and alias it as a package-private `const issueType = IssueType` in the `BuildIssue` file
 - Path A modules also implement `Template.IssueType() string` (mirroring `IssueName() string`) returning the same const — the runner's minimal-fallback proto uses it when `BuildIssue` errors
-- Preserved across the full lifecycle: `store.ReportIssue`, `ResolveIssue`, `ResolveAllIssues`, and `loadFromDisk`'s resolved-tombstone reconstruction all carry it through unchanged, same as `IssueName`
+- Preserved across the full lifecycle: `store.ReportIssue`, `ResolveIssue`, `ResolveAllIssues`, and `restorePersistedState`'s resolved-tombstone reconstruction all carry it through unchanged, same as `IssueName`
 
 ### `Title` — human sentence, instance-specific
 
@@ -218,26 +230,37 @@ The one sanctioned exception: pre-populate `IssueNames` with *other* modules' is
 
 ## Registration (Path A only)
 
-> Skip this section entirely for Path B issue packages — they have no `init()` and are not blank-imported in `bundle.go`.
+> Skip this section entirely for Path B issue packages — they do not contribute to the issue group.
 
 ```go
-func init() {
-    issues.RegisterModuleFactory(NewModule)
+type Requires struct {
+    compdef.In
+    Config config.Component
+}
+
+type Provides struct {
+    compdef.Out
+    Module issues.Module `group:"healthplatform_issue"`
+}
+
+func Module() fxutil.Module {
+    return fxutil.Component(fxutil.ProvideComponentConstructor(newModule))
+}
+
+func newModule(reqs Requires) Provides {
+    return Provides{Module: &myIssueModule{cfg: reqs.Config}}
 }
 ```
 
-- Always in `init()`, always the only statement
-- Conditional registration inside `init()` is allowed for environment guards:
-  ```go
-  func init() {
-      if env.IsContainerized() {
-          issues.RegisterModuleFactory(NewModule)
-      }
-  }
-  ```
-- Do **not** gate on config values inside `init()` — config is not available at init time
-
-After adding a new Path A module, blank-import its package in `bundle.go` so `init()` fires.
+- Import `compdef "github.com/DataDog/datadog-agent/comp/def"` and `"github.com/DataDog/datadog-agent/pkg/util/fxutil"`.
+- Request only the dependencies the module uses; omit `Requires` for a zero-argument constructor.
+- Use a direct top-level `issues.Module` field tagged `group:"healthplatform_issue"`; no provider wrapper is needed.
+- Add the package's `Module()` to `fxutil.Bundle(...)` in `bundle.go` with a normal import.
+- Return an empty `Provides` to opt out at construction time; the registry skips nil group members in its registration loop.
+- Config is available in the constructor, so config and environment gates are legitimate. Keep gates inside `Fn` when the check must still resolve stale issues after being disabled.
+- For build-tagged modules, add an opposite-tag `module_noop.go` exposing `Module()` that returns `fxutil.Component()`; see `rofspermissions`.
+- Modules needing `*selfident.SelfIdent` receive the single shared provider from `bundle.go`; workloadmeta is optional.
+- Issue names must be unique; the registry warns and ignores duplicates. Fx group order is unspecified.
 
 ---
 
@@ -297,7 +320,7 @@ Use a fakeintake-backed integration test when the issue can be triggered and ver
 
 The pattern (see `TestIssueStateLifecycleForwarded`):
 1. Start an in-process fakeintake server: `fi := fakeintakeserver.NewServer(...); fi.Start()`
-2. Boot the full bundle with `fxutil.Test`, pointing `dd_url` at `fi.URL()`
+2. Boot the full bundle with `fxutil.Test`, pointing `health_platform.forwarder.dd_url` at `fi.URL()`
 3. Trigger the condition by calling `store.ReportIssue(...)` or `scheduler.Schedule(...)`
 4. Poll `fiClient.GetAgentHealth()` and assert on issue state (`ISSUE_STATE_NEW`, `ISSUE_STATE_RESOLVED`)
 
@@ -378,8 +401,8 @@ Check whether the diff touches `comp/healthplatform/issues/` or any call site th
 
 ### Path / layout checks
 
-- [ ] If the issue uses Path A (runner-mediated): `module.go` exists with `init()` and the package is blank-imported in `bundle.go`
-- [ ] If the issue uses Path B (direct reporter): no `module.go`, no `init()`, no bundle blank import
+- [ ] If the issue uses Path A (runner-mediated): `module.go` exposes `Module()` providing a `group:"healthplatform_issue"` member and `bundle.go` includes it
+- [ ] If the issue uses Path B (direct reporter): no `module.go`, no Fx issue module in the bundle
 - [ ] `BuildIssue` does **not** set `issue.Id` (Path A) — the runner sets it. Path B callers set it before `store.ReportIssue`
 - [ ] Test file asserts `assert.Empty(t, issue.Id)` inside `BuildIssue` tests (Path A) or that `Id` is non-empty before `store.ReportIssue` (Path B)
 
@@ -390,14 +413,14 @@ Check whether the diff touches `comp/healthplatform/issues/` or any call site th
 | Anti-pattern | Why it breaks |
 |---|---|
 | Varying `IssueName` per instance | Breaks registry lookup and UI aggregation |
-| Gating `RegisterModuleFactory` on a config value in `init()` | Config is not available at init time |
-| Gating the entire check at registration time rather than inside `Fn` | Stale issues from a prior run are never resolved when the check is disabled |
+| Registering issue modules through package globals | Use the Fx value group; constructors receive config and can gate on it |
+| Gating a check at construction time when it must resolve stale issues | Keep that gate inside `Fn` so stale issues resolve when the check is disabled |
 | Pre-populating `IssueNames` with your own module's `IssueName()` | Redundant — `RegisterModule` appends it automatically |
 | Leaving `issue.IssueType` unset in `BuildIssue` | The agent does not backfill it from `IssueName`; the field ships empty |
 | Computing `IssueType` at runtime instead of a fixed const | Duplicates logic that belongs to the backend; drifts silently if the naming rule ever changes |
 | Indexing `context` without a default | Silently embeds empty strings in titles/descriptions |
 | Defining `issueName` or `issueType` as a string literal instead of aliasing the exported const | The two diverge silently; use `const issueName = IssueName` / `const issueType = IssueType` |
-| Adding a module (`init()` + `bundle.go` blank import) for a pure Path B issue | Unnecessary boilerplate; the runner registry is never consulted for direct reporters |
+| Adding an Fx issue module to `bundle.go` for a pure Path B issue | Unnecessary boilerplate; the runner registry is never consulted for direct reporters |
 | Mirroring `IssueName` in `store/def/constants.go` when external reporters already import the issue package | Unnecessary indirection; reference the constant from the issue package directly (e.g. `admisconfig.AnnotationIssueName`) |
 | Omitting `check_noop.go` for a build-tag-constrained `check.go` | Package fails to compile on other platforms |
 | Hardcoding config values or secrets in context maps | Keep configured values out of issue reports; use the existing scrubber for user-supplied text that must be included |

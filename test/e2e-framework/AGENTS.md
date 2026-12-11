@@ -14,20 +14,20 @@ Tests live in `test/new-e2e/tests/` and import this framework.
 test/e2e-framework/
 ├── testing/
 │   ├── e2e/              # Test harness: BaseSuite, Run(), SuiteOption
-│   ├── environments/     # Environment types: Host, DockerHost, Kubernetes, ECS
+│   ├── environments/     # Environment types: Host, DockerHost, Kubernetes, ECS, BenchmarkEKS
 │   ├── provisioners/     # Provisioner interfaces + cloud-specific implementations
-│   │   ├── aws/          # host, docker, ecs, kubernetes (eks, kindvm, kubeadm)
+│   │   ├── aws/          # host, docker, ecs, kubernetes (eks, kindvm, kubeadm, benchmarkeks)
 │   │   ├── azure/        # host (linux, windows), kubernetes (aks)
 │   │   ├── gcp/          # host (linux), kubernetes (gke, openshiftvm)
 │   │   └── local/        # host (podman), kubernetes (kind)
 │   └── components/       # Test-side wrappers: RemoteHost, Agent, FakeIntake
 ├── scenarios/
-│   └── aws/              # Pulumi programs: ec2, ec2docker, ecs, eks, kindvm, kubeadm
+│   └── aws/              # Pulumi programs: ec2, ec2docker, ecs, eks, kindvm, kubeadm, benchmarkeks
 ├── components/
 │   ├── datadog/          # Pulumi components: agent, agentparams, fakeintake
 │   │   ├── agentparams/  # Agent configuration options (WithAgentConfig, etc.)
 │   │   └── fakeintake/   # Fakeintake deployment component
-│   ├── os/               # OS descriptors (Ubuntu2204E2E, WindowsServer2025, etc.)
+│   ├── os/               # OS descriptors (Ubuntu2204, WindowsServer2025, etc.)
 │   ├── kubernetes/       # K8s components (KinD, OpenShift, Helm addons)
 │   ├── docker/           # Docker compose components
 │   └── remote/           # Remote host SSH management
@@ -51,13 +51,14 @@ An environment defines what infrastructure a test needs:
 | `environments.DockerHost` | VM + Docker + FakeIntake | `awsdocker.Provisioner()` | Container checks, Docker integrations |
 | `environments.Kubernetes` | K8s cluster + Agent + FakeIntake | `kindvm.Provisioner()` (kind; also `eks`, `kubeadm`) | K8s checks, DaemonSet, Cluster Agent |
 | `environments.ECS` | ECS cluster + Agent + FakeIntake | `ecs.Provisioner()` | ECS-specific tests |
+| `environments.BenchmarkEKS` | EKS cluster + two Agent installations (variants a and b) on node pools of their own, no FakeIntake | `aws/kubernetes/benchmarkeks.Provisioner()` | Comparing the resource usage of two Agent versions (see `doc/how-to/test/e2e/benchmarkeks/`) |
 | custom environment | user-defined struct | `e2e.WithPulumiProvisioner()` | Agent on host + workloads on docker, multi-VM, extra services |
 
 ### Provisioners
 
 Provisioners create the environment's infrastructure. Built-in provisioners
 live in `testing/provisioners/` organized by cloud provider (aws, azure, gcp, local).
-The Kubernetes provisioners live one level deeper, in `aws/kubernetes/{kindvm,eks,kubeadm}`;
+The Kubernetes provisioners live one level deeper, in `aws/kubernetes/{kindvm,eks,kubeadm,benchmarkeks}`;
 tests commonly alias the kind one as `awskubernetes`, and the ECS one as `awsecs`, which are
 import aliases rather than package names. Azure, GCP and local provisioners take their options
 directly (`azurehost.WithAgentOptions(...)`) rather than nesting them inside `WithRunOptions`
@@ -67,7 +68,7 @@ as the AWS example below does.
 // Host on AWS EC2
 awshost.Provisioner(
     awshost.WithRunOptions(
-        ec2.WithEC2InstanceOptions(ec2.WithOS(e2eos.Ubuntu2204E2E)),
+        ec2.WithEC2InstanceOptions(ec2.WithOS(e2eos.Ubuntu2204)),
         ec2.WithAgentOptions(
             agentparams.WithAgentConfig(config),
             agentparams.WithIntegration("check.d", checkConfig),
@@ -76,13 +77,65 @@ awshost.Provisioner(
 )
 ```
 
-Prefer the `-e2e` descriptors (`Ubuntu2204E2E`, not `Ubuntu2204`): they resolve to
-Packer-built AMIs with Docker, the AWS CLI, `jq`, `ansible` and friends prebaked,
-so a test never installs them at runtime. They are already the Linux defaults
-(`UbuntuDefault = Ubuntu2204E2E`), so passing no OS at all is also correct.
+Every `platforms.json` image is a Packer-built AMI with Docker, the AWS CLI, `jq`,
+`ansible` and friends prebaked, so a test never installs them at runtime. Keys and
+descriptors carry no `-e2e` suffix: that distinction only exists in ami-builder, whose
+`platforms_key` maps its `-e2e` builds to our keys. Passing no OS at all is also
+correct (`UbuntuDefault = Ubuntu2204`, `WindowsServerDefault = WindowsServer2025`).
+There is no generic runtime install: `PackageManager.RuntimeInstallDocker` 
+(Docker and docker-compose) is the only one, for GCP, Azure and local VMs, 
+and it fails on AWS. Add new dependencies to the AMI instead.
 Descriptors resolve through `resources/aws/platforms.json` via `aws.GetAMI`. See
 `doc/how-to/test/e2e/custom-amis.md` and
 `doc/how-to/test/e2e/dependencies.md`.
+
+### Choosing the host OS at run time
+
+`ec2.Run` (behind `awshost.Provisioner` and `ec2.VMRun`) picks the host from the stack config
+(`-c` on `dda inv new-e2e-tests.run`) through `applyHostSelection` in
+`scenarios/aws/ec2/host_selection.go`. It runs on every provisioning, so `UpdateEnv` keeps the
+choice. Resolution order, first match wins:
+
+1. macOS and Windows hosts set by the suite are never changed. A suite that sets no OS can still get
+   one from `ddinfra:osDescriptor` (`dda inv aws.create-vm --os-family windows-server` relies on it).
+2. Suites that set their own AMI (`WithAMI`) are not changed.
+3. Suites that set their own OS or architecture (`WithOS`, `WithOSArch`) keep it, except that an
+   explicit `ddinfra:osArch` still sets the architecture of their Linux host, so running a suite
+   locally against a package of another architecture needs no code change. `ddinfra:osDescriptor`,
+   `osImageID` and the local package's architecture don't change them.
+4. Any other suite uses `ddinfra:osDescriptor` or `ddinfra:osImageID` for the OS (`defaultHostOS`,
+   Ubuntu 22.04, otherwise), and `ddinfra:osArch` (`x86_64`/`arm64`) for the architecture of a Linux
+   host. Without `osArch`, a suite that installs the Agent from `ddagent:localPackage` gets the
+   architecture of that package (from its file name).
+
+When the architecture changes, an explicit instance type is mapped to the same size in it
+(`t3.xlarge` → `t4g.xlarge`), or the run fails if there is none. A selection that amounts to the
+default host (e.g. the amd64 packages of an x64 CI job) leaves the suite's options untouched, apart
+from an explicit instance type of the other architecture.
+
+A combination without an AMI in `platforms.json` fails before provisioning, and the error lists the
+available versions. `ubuntu:22-04` has no arm64 AMI, so add `-c ddinfra:osDescriptor=ubuntu:24-04`
+or `debian:12` when the package is arm64. CI passes `--local-package` to every e2e job and never sets `osArch`,
+so rule 3 is what keeps arm64-pinned suites on arm64 there.
+
+Other provisioners (Windows host, docker host, kind, Azure, GCP) don't read `osArch`. The
+Windows provisioner reads `osDescriptor` with the same "code wins" precedence.
+
+### Kubernetes internet access
+
+AWS Kubernetes test provisioners (`kindvm`, `kubeadm`, and `eks`) default to
+no internet access. Override with `WithRunOptions(kindvm.WithInternetAccess())`,
+the equivalent kubeadm option, or
+`WithRunOptions(eks.WithEKSOptions(eks.WithInternetAccess()))` for EKS.
+Register explicit opt-outs in `test/new-e2e/internet-access.yaml`. Direct scenario
+callers do not inherit these provisioner defaults. EKS Auto Mode requires an
+explicit opt-out; EKS Fargate pods are not covered by the egress restriction.
+
+EKS private networking must allow all IPv4 CIDRs associated with the VPC, not
+just its primary CIDR: nodes and custom-CNI pods can use secondary networks.
+The restricted security groups also allow HTTPS to regional S3 through its
+gateway endpoint, which ECR needs for image layers. Keep the node, pod, and
+control-plane egress rules aligned through `eks.NoInternetEgressRules`.
 
 ### Kubernetes resource ownership
 
@@ -118,6 +171,15 @@ Key helpers on BaseSuite:
   DaemonSet pods to be ready without duplicating a `Test00UpAndRunning` loop. Call
   it from `SetupSuite` when readiness is a prerequisite for every test; use
   `WithAgentReadinessStableFor` when asynchronous Agent subsystems need warm-up time.
+  `environments.WaitForKubernetesAgentReady(ctx, cluster, agent, options...)` does the same
+  for an Agent that isn't the one of a `Kubernetes` environment, e.g. one of the two
+  installations of `environments.BenchmarkEKS`, looking up each workload in the namespace it
+  was installed in; pair it with `WithLinuxNodeAgentNodeSelector` for an installation pinned to
+  a subset of the nodes. Auxiliary workloads that must be ready
+  alongside the Agent use `WithPodsReadyForNodes` (one pod per selected node, e.g. a
+  DaemonSet) or `WithPodsReady` (a minimum number of pods, all ready, e.g. a Deployment).
+  `WithAgentRestartsAllowed` accepts Agent pods that restarted, e.g. once at a node's cold
+  start, as long as they are ready; auxiliary workloads must still never restart.
 
 ## Agent configuration
 
@@ -128,6 +190,17 @@ Use `agentparams` to configure the agent on provisioned infrastructure:
 - `WithLogs()` — enable log collection
 - `WithSystemProbeConfig(yaml)` — system-probe config
 - `WithFile(path, content, useSudo)` — place arbitrary files on the host
+
+The Agent version defaults to the latest nightly. `agentparams.NewParams` overrides that default
+from the config, in increasing precedence: `E2E_PIPELINE_ID`, `ddagent:localPackage`
+(`--local-package`), `ddagent:version`. Explicit options are applied after the defaults, but only
+change the fields they set: `WithVersion` replaces the whole version, `WithPipeline` sets only the
+pipeline, and `WithLatest` only the stable channel (keeping a `PipelineID` from the config). Both
+leave a `LocalPath` from the config in place, and `HostAgent` installs a local package whenever
+`LocalPath` is set. A local
+package goes through `HostAgent.directInstallInstallation`, which copies the file to the host and
+installs it with the package manager, skipping the install script. `GetPackagePath` picks it by
+extension, architecture and FIPS flavor.
 
 For `environments.DockerHost`, use `dockeragentparams.WithAgentServiceEnvVariable`
 or `AgentServiceEnvironment` for environment variables that must be visible
@@ -156,6 +229,14 @@ and the standalone driver — keep them in sync.
 Reference consumer: `cmd/ai-sandbox/main.go` (provisions a host, runs an AI agent on it,
 retrieves a directory), wrapped by the `dda inv ai-sandbox.run` invoke task.
 
+## GCP authentication
+
+GCP provisioning uses ADC, while generated GKE kubeconfigs use the active gcloud
+CLI account through `gke-gcloud-auth-plugin`. Local GKE creation checks CLI credentials
+before provisioning because they can expire independently of ADC. When
+`GOOGLE_APPLICATION_CREDENTIALS` is supplied, preserve the existing service account
+activation path and skip the local CLI check.
+
 ## Agent installers outside Pulumi
 
 `testing/installers` exposes agent installation independently of a Pulumi program.
@@ -180,6 +261,20 @@ The stock environments are highly customizable via provisioner options (OS,
 agent config, with/without fakeintake, etc.) — explore the `With*` options on
 each provisioner before creating a custom environment.
 
+Fakeintake or not:
+
+- Opt out when no assertion reads `Env().FakeIntake`, with `ProvisionerNoFakeIntake` or
+  `WithoutFakeIntake()`: each fakeintake is an ECS Fargate task holding a CI subnet IP for the life
+  of the stack.
+- Keep it when the suite waits on a call the Agent makes to its intake: without one the Agent talks
+  to the real Datadog endpoints, which CI test VMs can't reach (`dial tcp ...:443: i/o timeout`),
+  though agent-sandbox can, so that call passes locally and fails in CI.
+- Make the same choice in every `UpdateEnv`: switching destroys and re-creates the Fargate task.
+- Before opting out, search the suite for calls that trigger outbound traffic: API key rotation,
+  Remote Config, flares sent with `--send`. For example, `datadog-agent secret refresh` validates
+  the rotated key synchronously; without a fakeintake that takes about 30 s in CI, the CLI's 30 s
+  `server_timeout` expires, and the error reads `tls: bad record MAC`.
+
 When that's not enough, common advanced patterns:
 
 - **Custom environment structs** — define your own struct with extra components
@@ -195,6 +290,17 @@ When that's not enough, common advanced patterns:
 - **`s.UpdateEnv(provisioner)`** — re-provision the agent mid-suite (e.g., change
   config, toggle features) without destroying the underlying infra. Widely used
   but error-prone; may be removed in the future.
+- **Faster kind-on-VM stacks** — opt-in `kindvm` run options:
+  `WithFakeintakeOnHost()` runs the fakeintake as a container on the kind VM instead
+  of on ECS Fargate (minutes off the stack up and destroy; dddev forwarding is off
+  by default there, as the test provisioners create VMs without internet access); `WithoutVPA()` and
+  `WithoutCSIDriver()` skip components a suite doesn't use.
+- **Fast destroys with `DeletedWith`** — give every resource a component creates
+  `pulumi.DeletedWith`: the Kubernetes provider for Kubernetes resources, the host
+  for remote commands (`RemoteRunner` already sets it). The destroy then skips
+  their deletes, as they go away with the cluster or the VM; the engine passes it
+  down to the children of a component. Do the same in workload apps
+  (`WithWorkloadApp` and the like), which the scenario can't do for them.
 - **`kindvm.WithPreAgentWorkloadApp(app)`** — deploy Kubernetes resources such
   as CRDs before the Agent. Use it when Agent startup discovery must observe the
   resource; it cannot be combined with a standalone OTel Agent deployment.
@@ -217,6 +323,11 @@ When that's not enough, common advanced patterns:
 | Docker Compose | `test/new-e2e/tests/agent-health/` |
 | ECS / Fargate | `test/new-e2e/tests/cws/` |
 
+When provisioning multiple AWS ECS fakeintakes in one stack, pass
+`fakeintake.WithTaskFamilyName("fakeintake-<name>-ecs")` with a distinct name for
+each instance. The stack name is prepended automatically. By default, fakeintakes
+use the historical `<stack>-fakeintake-ecs` task definition family.
+
 ## Validating E2E tests
 
 E2E tests provision real cloud infrastructure (~10 min per run). **Always run
@@ -230,6 +341,31 @@ dda inv new-e2e-tests.run --targets=./tests/<area>/...
 Use `e2e.WithDevMode()` to keep infrastructure alive after a failure so you can
 SSH in and inspect the agent directly.
 
+### Supporting Dev Mode with `bazel test`
+
+`bazel test` recreates `TEST_TMPDIR`, its default `HOME`, before each attempt,
+and `home.SetTestEnv` puts the Pulumi backend in `HOME` and the stack
+workspaces in `TEST_TMPDIR`.
+
+Moving to `bazel test` would therefore need:
+1. forwarding the caller's `HOME`, for the Pulumi backend in `~/.pulumi`,
+   `~/.test_infra_config.yaml` and `~/.aws`, `REAL_USER` and `WORKSPACE_NAME`,
+   which name the stacks on a Datadog workspace, `E2E_DEV_MODE`, and
+   `E2E_PIPELINE_ID`, for the packages of a CI pipeline, either:
+    - as `--test_env` flags that `dda inv new-e2e-tests.run` passes,
+    - or in the `env_inherit` of the E2E targets of `dd_agent_go_test`, which
+      takes exact names only,
+2. as the sandbox mounts the home read-only, one of:
+    - `bazel test --sandbox_writable_path=$HOME/.pulumi`,
+    - or the `no-sandbox` tag on E2E targets,
+    - or the `local` tag on E2E targets,
+3. `PULUMI_FALLBACK_TO_STATE_SECRETS_MANAGER=true` in the `auto.EnvVars` of
+   `buildWorkspace`, so a missing `Pulumi.<stack>.yaml` gets its salt from the
+   state (https://github.com/pulumi/pulumi/issues/16412),
+4. so a rerun isn't a cached pass, either:
+    - the `external` tag on E2E targets,
+    - or `bazel test --nocache_test_results`.
+
 ## macOS hosts
 
 `awshost.Provisioner` supports macOS (`ec2.WithOS(e2eos.MacOSDefault)`), but two
@@ -237,27 +373,33 @@ constraints shape how a macOS suite must be wired into CI:
 
 - **Dedicated hosts.** `scenarios/aws/ec2/vm.go` allocates a `mac1.metal`
   (amd64) or `mac2.metal` (arm64) dedicated host, which AWS bills with a 24-hour
-  minimum. Keep macOS jobs manual.
+  minimum. Keep macOS jobs manual, except on the nightly deploy pipeline
+  (`.on_deploy`) and, at most, on branches that change the suite itself.
 - **The agent comes from a DMG in the macOS testing bucket.** `host_macos.go`
   installs via the install script with `DD_REPO_URL` pointing at
   `pipeline-<id>-<arch>`, which only exists once `deploy_dmg_testing-a7_<arch>`
-  has run. That job has its own rules, so a macOS e2e job must gate on
-  `.on_deploy` and mark the `needs` optional. Note the arch segment there is
-  `x64`, not the descriptor's `x86_64` — `macosPipelineArch` does the mapping.
+  has run. That job has its own rules, so a macOS e2e job must either gate on
+  `.on_deploy` and mark the `needs` optional, or add its own trigger to the
+  rules of `agent_dmg-<arch>-a7` and `deploy_dmg_testing-a7_<arch>`, as
+  `new-e2e-fleet-config-macos` does with `.on_fleet_config_macos_test_changes`.
+  Note the arch segment there is `x64`, not the descriptor's `x86_64` —
+  `macosPipelineArch` does the mapping.
 
 Existing macOS suites: `tests/agent-platform/tests/macos_install_test.go`
-(installs by hand, `ec2.WithoutAgent()`) and
-`tests/agent-data-plane/preflight-mode` (stock provisioner with agentparams).
+(installs by hand, `ec2.WithoutAgent()`), `tests/fleet/config_macos_test.go`
+(installs by hand) and `tests/agent-data-plane/preflight-mode` (stock
+provisioner with agentparams).
 
 ## Default image registry
 
-Two `config.Env` accessors decide where an image comes from; never hardcode a registry
+Three `config.Env` accessors decide where an image comes from; never hardcode a registry
 host in a component or scenario.
 
 | Accessor | Use for | AWS | GCP / Azure / local |
 |----------|---------|-----|---------------------|
-| `DatadogPublicRegistry()` | publicly released Datadog images (agent, cluster-agent, ddot-collector, operator, dogstatsd, fakeintake) | `<internal ECR>/ecr-public/datadog` | `gcr.io/datadoghq` |
-| `InternalDockerhubMirror()` | anything published to Docker Hub, including the unstable `agent-dev` images behind the FIPS and OTel variants | `<internal ECR>/dockerhub` | `registry-1.docker.io` |
+| `DatadogPublicRegistry()` | publicly released Datadog images (agent, cluster-agent, ddot-collector, operator, dogstatsd, fakeintake) | `<internal ECR>/ecr-public/datadog` | `registry.datadoghq.com` |
+| `InternalDockerhubMirror()` | anything published to Docker Hub, including the unstable `agent-dev` FIPS images | `<internal ECR>/dockerhub` | `registry-1.docker.io` |
+| `DatadogDevRegistry()` | the default `agent-dev` image of the `-full` flavor (Agent with embedded DDOT collector); never an anonymous Docker Hub pull | `<internal ECR>/dockerhub/datadog` (tse-playground: `registry.datadoghq.com`) | `registry.datadoghq.com` |
 
 On AWS both are pull-through cache prefixes, so the pull stays inside the account. The AWS
 value is per-environment (`resources/aws/environmentDefaults.go`) and overridable through
@@ -265,7 +407,7 @@ value is per-environment (`resources/aws/environmentDefaults.go`) and overridabl
 
 `components/datadog/agent/docker_image.go` owns the resolution order: an explicit image tag
 > `ddagent:fullImagePath` > pipeline + SHA (`<InternalRegistry()>/agent-qa:<id>-<sha>`) >
-the OTel/FIPS dev repository > the default repository above. Only the last branch is
+the `-full`/FIPS dev repository > the default repository above. Only the last branch is
 registry-dependent, so a test targeting a pipeline is unaffected by any of this.
 
 Two deliberate exceptions, commented where they occur:
@@ -274,7 +416,7 @@ Two deliberate exceptions, commented where they occur:
   `public.ecr.aws`. The ECS control plane pulls the image with the task execution role as
   part of the service definition, so there is no host to authenticate against the cache on.
 - **`injector-dev`** (used by `tests/ssi`) is not published to public ECR, so those images
-  stay on `registry.datadoghq.com`/`gcr.io` and remain internet-dependent on AWS.
+  stay on `registry.datadoghq.com` and remain internet-dependent on AWS.
 
 ## Fakeintake image version
 
@@ -320,3 +462,7 @@ This file is part of the `AGENTS.md` hierarchy (see root `AGENTS.md` §
 "Keeping AI context accurate"). Update it when environments, provisioners,
 agentparams, or key APIs change. AI agents should fix inaccuracies they
 encounter during tasks.
+
+The developer docs in `doc/how-to/test/e2e/`, the `benchmarkeks` scenario
+included, and `doc/how-to/test/manual-qa/` also describe this framework: update
+them in the same PR when a change alters what they describe.

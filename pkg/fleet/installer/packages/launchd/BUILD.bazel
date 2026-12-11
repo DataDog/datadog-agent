@@ -15,13 +15,11 @@ go_library(
             "//pkg/fleet/installer/packages/embedded",
             "//pkg/fleet/installer/telemetry",
             "//pkg/util/log",
-            "@org_golang_x_sys//unix",
         ],
         "@rules_go//go/platform:ios": [
             "//pkg/fleet/installer/packages/embedded",
             "//pkg/fleet/installer/telemetry",
             "//pkg/util/log",
-            "@org_golang_x_sys//unix",
         ],
         "//conditions:default": [],
     }),

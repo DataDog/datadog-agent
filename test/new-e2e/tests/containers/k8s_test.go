@@ -6,17 +6,21 @@
 package containers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/DataDog/agent-payload/v5/contlcycle"
 	"github.com/DataDog/agent-payload/v5/cyclonedx_v1_4"
 	"github.com/DataDog/agent-payload/v5/sbom"
+	datadoghq "github.com/DataDog/datadog-operator/api/datadoghq/v1alpha1"
 	"gopkg.in/zorkian/go-datadog-api.v2"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps"
@@ -32,8 +36,11 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/types"
+	utilversion "k8s.io/apimachinery/pkg/util/version"
+	"k8s.io/client-go/dynamic"
 )
 
 const (
@@ -48,6 +55,8 @@ const (
 	kubeDeploymentTracegenTCPWorkload       = "tracegen-tcp"
 	kubeDeploymentTracegenUDSWorkload       = "tracegen-uds"
 )
+
+var datadogMetricGVR = datadoghq.GroupVersion.WithResource("datadogmetrics")
 
 type k8sSuite struct {
 	baseSuite[environments.Kubernetes]
@@ -236,60 +245,73 @@ func (suite *k8sSuite) TestVersion() {
 }
 
 func (suite *k8sSuite) TestCLI() {
-	suite.Run("agent CLI", func() { suite.testAgentCLI() })
-	suite.Run("cluster agent CLI", func() { suite.testClusterAgentCLI() })
+	// Run agent and cluster-agent CLI groups concurrently since they exec into separate pods.
+	// Commands within each pod stay sequential: each exec spawns an agent Go binary inside
+	// the container's cgroup, so running them concurrently risks OOM-killing or throttling it.
+	// The synchronous parent ensures TestCLI waits for both before BaseSuite.AfterTest runs.
+	suite.T().Run("CLI", func(t *testing.T) {
+		t.Run("agent CLI", func(t *testing.T) {
+			t.Parallel()
+			suite.testAgentCLI(t)
+		})
+		t.Run("cluster agent CLI", func(t *testing.T) {
+			t.Parallel()
+			suite.testClusterAgentCLI(t)
+		})
+	})
 }
 
-func (suite *k8sSuite) testAgentCLI() {
-	ctx := suite.T().Context()
+func (suite *k8sSuite) testAgentCLI(t *testing.T) {
+	ctx := t.Context()
 
 	pod, err := suite.Env().KubernetesCluster.Client().CoreV1().Pods("datadog").List(ctx, metav1.ListOptions{
 		LabelSelector: fields.OneTermEqualSelector("app", suite.Env().Agent.LinuxNodeAgent.LabelSelectors["app"]).String(),
 		Limit:         1,
 	})
-	suite.Require().NoError(err)
-	suite.Require().Len(pod.Items, 1)
+	require.NoError(t, err)
+	require.Len(t, pod.Items, 1)
 
-	suite.Run("agent status", func() {
+	t.Run("agent status", func(t *testing.T) {
 		stdout, stderr, err := suite.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", pod.Items[0].Name, "agent", []string{"agent", "status"})
-		suite.Require().NoError(err)
-		suite.Empty(stderr, "Standard error of `agent status` should be empty")
-		suite.Contains(stdout, "Collector")
-		suite.Contains(stdout, "Running Checks")
-		suite.Contains(stdout, "Instance ID: container [OK]")
-		if suite.T().Failed() {
-			suite.T().Log(stdout)
+		require.NoError(t, err)
+		assert.Empty(t, stderr, "Standard error of `agent status` should be empty")
+		assert.Contains(t, stdout, "Collector")
+		assert.Contains(t, stdout, "Running Checks")
+		assert.Contains(t, stdout, "Instance ID: container [OK]")
+		if t.Failed() {
+			t.Log(stdout)
 		}
 	})
 
-	suite.Run("agent status --json", func() {
+	t.Run("agent status --json", func(t *testing.T) {
 		stdout, stderr, err := suite.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", pod.Items[0].Name, "agent", []string{"env", "DD_LOG_LEVEL=off", "agent", "status", "--json"})
-		suite.Require().NoError(err)
-		suite.Empty(stderr, "Standard error of `agent status` should be empty")
-		if !suite.Truef(json.Valid([]byte(stdout)), "Output of `agent status --json` isn’t valid JSON") {
+		require.NoError(t, err)
+		assert.Empty(t, stderr, "Standard error of `agent status` should be empty")
+		if !assert.Truef(t, json.Valid([]byte(stdout)), "Output of `agent status --json` isn’t valid JSON") {
 			var blob interface{}
 			err := json.Unmarshal([]byte(stdout), &blob)
-			suite.NoError(err)
+			assert.NoError(t, err)
 		}
-		if suite.T().Failed() {
-			suite.T().Log(stdout)
+		if t.Failed() {
+			t.Log(stdout)
 		}
 	})
 
-	suite.Run("agent checkconfig", func() {
+	t.Run("agent checkconfig", func(t *testing.T) {
 		stdout, stderr, err := suite.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", pod.Items[0].Name, "agent", []string{"agent", "checkconfig"})
-		suite.Require().NoError(err)
-		suite.Empty(stderr, "Standard error of `agent checkconfig` should be empty")
-		suite.Contains(stdout, "=== container check ===")
-		suite.Contains(stdout, "Config for instance ID: container:")
-		if suite.T().Failed() {
-			suite.T().Log(stdout)
+		require.NoError(t, err)
+		assert.Empty(t, stderr, "Standard error of `agent checkconfig` should be empty")
+		assert.Contains(t, stdout, "=== container check ===")
+		assert.Contains(t, stdout, "Config for instance ID: container:")
+		if t.Failed() {
+			t.Log(stdout)
 		}
 	})
 
-	suite.Run("agent check -r container", func() {
+	t.Run("agent check -r container", func(t *testing.T) {
 		var stdout string
-		suite.EventuallyWithT(func(c *assert.CollectT) {
+		assert.EventuallyWithT(t, func(c *assert.CollectT) {
+			var err error
 			stdout, _, err = suite.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", pod.Items[0].Name, "agent", []string{"agent", "check", "-t", "3", "container", "--table", "--delay", "1000", "--pause", "5000"})
 			require.NoError(c, err)
 			matched, err := regexp.MatchString(`container\.memory\.usage\s+gauge\s+\d+\s+\d+`, stdout)
@@ -297,14 +319,15 @@ func (suite *k8sSuite) testAgentCLI() {
 				assert.Truef(c, matched, "Output of `agent check -r container` doesn’t contain the expected metric")
 			}
 		}, 2*time.Minute, 1*time.Second)
-		if suite.T().Failed() {
-			suite.T().Log(stdout)
+		if t.Failed() {
+			t.Log(stdout)
 		}
 	})
 
-	suite.Run("agent check -r container --json", func() {
+	t.Run("agent check -r container --json", func(t *testing.T) {
 		var stdout string
-		suite.EventuallyWithT(func(c *assert.CollectT) {
+		assert.EventuallyWithT(t, func(c *assert.CollectT) {
+			var err error
 			stdout, _, err = suite.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", pod.Items[0].Name, "agent", []string{"env", "DD_LOG_LEVEL=off", "agent", "check", "-r", "container", "--table", "--delay", "1000", "--json"})
 			require.NoError(c, err)
 			if !assert.Truef(c, json.Valid([]byte(stdout)), "Output of `agent check -r container --json` isn’t valid JSON") {
@@ -313,103 +336,103 @@ func (suite *k8sSuite) testAgentCLI() {
 				assert.NoError(c, err)
 			}
 		}, 2*time.Minute, 1*time.Second)
-		if suite.T().Failed() {
-			suite.T().Log(stdout)
+		if t.Failed() {
+			t.Log(stdout)
 		}
 	})
 
-	suite.Run("agent workload-list", func() {
+	t.Run("agent workload-list", func(t *testing.T) {
 		stdout, stderr, err := suite.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", pod.Items[0].Name, "agent", []string{"agent", "workload-list", "-v"})
-		suite.Require().NoError(err)
-		suite.Empty(stderr, "Standard error of `agent workload-list` should be empty")
-		suite.Contains(stdout, "=== Entity container sources(merged):[node_orchestrator runtime] id: ")
-		suite.Contains(stdout, "=== Entity kubernetes_pod sources(merged):[cluster_orchestrator node_orchestrator] id: ")
-		if suite.T().Failed() {
-			suite.T().Log(stdout)
+		require.NoError(t, err)
+		assert.Empty(t, stderr, "Standard error of `agent workload-list` should be empty")
+		assert.Contains(t, stdout, "=== Entity container sources(merged):[node_orchestrator runtime] id: ")
+		assert.Contains(t, stdout, "=== Entity kubernetes_pod sources(merged):[cluster_orchestrator node_orchestrator] id: ")
+		if t.Failed() {
+			t.Log(stdout)
 		}
 	})
 
-	suite.Run("agent workload-list --json", func() {
+	t.Run("agent workload-list --json", func(t *testing.T) {
 		stdout, stderr, err := suite.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", pod.Items[0].Name, "agent", []string{"env", "DD_LOG_LEVEL=off", "agent", "workload-list", "--json"})
-		suite.Require().NoError(err)
-		suite.Empty(stderr, "Standard error of `agent workload-list --json` should be empty")
+		require.NoError(t, err)
+		assert.Empty(t, stderr, "Standard error of `agent workload-list --json` should be empty")
 
 		// Validate JSON
-		suite.Truef(json.Valid([]byte(stdout)), "Output of `agent workload-list --json` isn't valid JSON")
+		assert.Truef(t, json.Valid([]byte(stdout)), "Output of `agent workload-list --json` isn't valid JSON")
 
 		// Unmarshal and validate structure
 		var result map[string]any
 		err = json.Unmarshal([]byte(stdout), &result)
-		suite.Require().NoError(err)
+		require.NoError(t, err)
 
 		// Check for expected fields
 		entities, ok := result["Entities"].(map[string]any)
-		suite.Require().True(ok, "expected 'Entities' field in JSON output")
-		suite.NotEmpty(entities, "Entities map should not be empty")
-		suite.Contains(entities, "container", "expected 'container' kind in Entities")
+		require.True(t, ok, "expected 'Entities' field in JSON output")
+		assert.NotEmpty(t, entities, "Entities map should not be empty")
+		assert.Contains(t, entities, "container", "expected 'container' kind in Entities")
 
-		if suite.T().Failed() {
-			suite.T().Log(stdout)
+		if t.Failed() {
+			t.Log(stdout)
 		}
 	})
 
-	suite.Run("agent workload-list --json container", func() {
+	t.Run("agent workload-list --json container", func(t *testing.T) {
 		stdout, stderr, err := suite.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", pod.Items[0].Name, "agent", []string{"env", "DD_LOG_LEVEL=off", "agent", "workload-list", "--json", "container"})
-		suite.Require().NoError(err)
-		suite.Empty(stderr, "Standard error of `agent workload-list --json container` should be empty")
+		require.NoError(t, err)
+		assert.Empty(t, stderr, "Standard error of `agent workload-list --json container` should be empty")
 
 		// Validate JSON
-		suite.Truef(json.Valid([]byte(stdout)), "Output of `agent workload-list --json container` isn't valid JSON")
+		assert.Truef(t, json.Valid([]byte(stdout)), "Output of `agent workload-list --json container` isn't valid JSON")
 
 		// Unmarshal and validate structure
 		var result map[string]any
 		err = json.Unmarshal([]byte(stdout), &result)
-		suite.Require().NoError(err)
+		require.NoError(t, err)
 
 		// Check for expected fields
 		entities, ok := result["Entities"].(map[string]any)
-		suite.Require().True(ok, "expected 'Entities' field in JSON output")
+		require.True(t, ok, "expected 'Entities' field in JSON output")
 
 		// Search term "container" uses substring matching on kind names
 		// Should match "container" and may also match "container_image_metadata" if present
-		suite.Contains(entities, "container", "expected 'container' kind in filtered Entities")
+		assert.Contains(t, entities, "container", "expected 'container' kind in filtered Entities")
 
 		// Verify no unrelated kinds (like kubernetes_pod) are included
-		suite.NotContains(entities, "kubernetes_pod", "kubernetes_pod should not match 'container' filter")
+		assert.NotContains(t, entities, "kubernetes_pod", "kubernetes_pod should not match 'container' filter")
 
-		if suite.T().Failed() {
-			suite.T().Log(stdout)
+		if t.Failed() {
+			t.Log(stdout)
 		}
 	})
 
-	suite.Run("agent tagger-list", func() {
+	t.Run("agent tagger-list", func(t *testing.T) {
 		stdout, stderr, err := suite.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", pod.Items[0].Name, "agent", []string{"agent", "tagger-list"})
-		suite.Require().NoError(err)
-		suite.Empty(stderr, "Standard error of `agent tagger-list` should be empty")
-		suite.Contains(stdout, "=== Entity container_id://")
-		suite.Contains(stdout, "=== Entity kubernetes_pod_uid://")
-		if suite.T().Failed() {
-			suite.T().Log(stdout)
+		require.NoError(t, err)
+		assert.Empty(t, stderr, "Standard error of `agent tagger-list` should be empty")
+		assert.Contains(t, stdout, "=== Entity container_id://")
+		assert.Contains(t, stdout, "=== Entity kubernetes_pod_uid://")
+		if t.Failed() {
+			t.Log(stdout)
 		}
 	})
 
-	suite.Run("agent tagger-list --json", func() {
+	t.Run("agent tagger-list --json", func(t *testing.T) {
 		stdout, stderr, err := suite.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", pod.Items[0].Name, "agent", []string{"env", "DD_LOG_LEVEL=off", "agent", "tagger-list", "--json"})
-		suite.Require().NoError(err)
-		suite.Empty(stderr, "Standard error of `agent tagger-list --json` should be empty")
+		require.NoError(t, err)
+		assert.Empty(t, stderr, "Standard error of `agent tagger-list --json` should be empty")
 
 		// Validate JSON
-		suite.Truef(json.Valid([]byte(stdout)), "Output of `agent tagger-list --json` isn't valid JSON")
+		assert.Truef(t, json.Valid([]byte(stdout)), "Output of `agent tagger-list --json` isn't valid JSON")
 
 		// Unmarshal and validate structure
 		var result map[string]any
 		err = json.Unmarshal([]byte(stdout), &result)
-		suite.Require().NoError(err)
+		require.NoError(t, err)
 
 		// Check for expected fields
 		entities, ok := result["Entities"].(map[string]any)
-		suite.Require().True(ok, "expected 'Entities' field in JSON output")
-		suite.NotEmpty(entities, "Entities map should not be empty")
+		require.True(t, ok, "expected 'Entities' field in JSON output")
+		assert.NotEmpty(t, entities, "Entities map should not be empty")
 
 		// Check for expected entity types
 		foundContainer := false
@@ -422,30 +445,30 @@ func (suite *k8sSuite) testAgentCLI() {
 				foundPod = true
 			}
 		}
-		suite.True(foundContainer, "expected at least one container_id entity")
-		suite.True(foundPod, "expected at least one kubernetes_pod_uid entity")
+		assert.True(t, foundContainer, "expected at least one container_id entity")
+		assert.True(t, foundPod, "expected at least one kubernetes_pod_uid entity")
 
-		if suite.T().Failed() {
-			suite.T().Log(stdout)
+		if t.Failed() {
+			t.Log(stdout)
 		}
 	})
 
-	suite.Run("agent tagger-list --json container_id", func() {
+	t.Run("agent tagger-list --json container_id", func(t *testing.T) {
 		stdout, stderr, err := suite.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", pod.Items[0].Name, "agent", []string{"env", "DD_LOG_LEVEL=off", "agent", "tagger-list", "--json", "container_id"})
-		suite.Require().NoError(err)
-		suite.Empty(stderr, "Standard error of `agent tagger-list --json container_id` should be empty")
+		require.NoError(t, err)
+		assert.Empty(t, stderr, "Standard error of `agent tagger-list --json container_id` should be empty")
 
 		// Validate JSON
-		suite.Truef(json.Valid([]byte(stdout)), "Output of `agent tagger-list --json container_id` isn't valid JSON")
+		assert.Truef(t, json.Valid([]byte(stdout)), "Output of `agent tagger-list --json container_id` isn't valid JSON")
 
 		// Unmarshal and validate structure
 		var result map[string]any
 		err = json.Unmarshal([]byte(stdout), &result)
-		suite.Require().NoError(err)
+		require.NoError(t, err)
 
 		// Check for expected fields
 		entities, ok := result["Entities"].(map[string]any)
-		suite.Require().True(ok, "expected 'Entities' field in JSON output")
+		require.True(t, ok, "expected 'Entities' field in JSON output")
 
 		// Filter by "container_id" should match entities starting with "container_id://"
 		foundContainer := false
@@ -455,114 +478,105 @@ func (suite *k8sSuite) testAgentCLI() {
 				break
 			}
 		}
-		suite.True(foundContainer, "expected at least one container_id entity in filtered results")
+		assert.True(t, foundContainer, "expected at least one container_id entity in filtered results")
 
-		if suite.T().Failed() {
-			suite.T().Log(stdout)
+		if t.Failed() {
+			t.Log(stdout)
 		}
 	})
 }
 
-func (suite *k8sSuite) testClusterAgentCLI() {
-	leaderDcaPodName := suite.testDCALeaderElection(false) // check cluster agent leaderelection without restart
-	suite.Require().NotEmpty(leaderDcaPodName, "Leader DCA pod name should not be empty")
+func (suite *k8sSuite) testClusterAgentCLI(t *testing.T) {
+	leaderDcaPodName := suite.testDCALeaderElection(t, false) // check cluster agent leaderelection without restart
+	require.NotEmpty(t, leaderDcaPodName, "Leader DCA pod name should not be empty")
 
-	suite.Run("cluster-agent status", func() {
+	t.Run("cluster-agent status", func(t *testing.T) {
 		stdout, stderr, err := suite.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", leaderDcaPodName, "cluster-agent", []string{"datadog-cluster-agent", "status"})
-		suite.Require().NoError(err)
-		suite.Empty(stderr, "Standard error of `datadog-cluster-agent status` should be empty")
-		suite.Contains(stdout, "Collector")
-		suite.Contains(stdout, "Running Checks")
-		suite.Contains(stdout, "kubernetes_apiserver")
+		require.NoError(t, err)
+		assert.Empty(t, stderr, "Standard error of `datadog-cluster-agent status` should be empty")
+		assert.Contains(t, stdout, "Collector")
+		assert.Contains(t, stdout, "Running Checks")
+		assert.Contains(t, stdout, "kubernetes_apiserver")
 		if suite.Env().Agent.FIPSEnabled {
 			// Verify FIPS mode is reported as enabled
-			suite.Contains(stdout, "FIPS Mode: enabled", "Cluster agent should report FIPS Mode as enabled")
-			suite.T().Logf("Cluster agent correctly reports FIPS status as enabled")
+			assert.Contains(t, stdout, "FIPS Mode: enabled", "Cluster agent should report FIPS Mode as enabled")
+			t.Logf("Cluster agent correctly reports FIPS status as enabled")
 		} else {
-			suite.NotContains(stdout, "FIPS Mode: enabled", "Cluster agent should not report FIPS Mode as enabled")
+			assert.NotContains(t, stdout, "FIPS Mode: enabled", "Cluster agent should not report FIPS Mode as enabled")
 		}
-		if suite.T().Failed() {
-			suite.T().Log(stdout)
+		if t.Failed() {
+			t.Log(stdout)
 		}
 	})
 
-	suite.Run("cluster-agent version", func() {
+	t.Run("cluster-agent version", func(t *testing.T) {
 		if suite.Env().Agent.FIPSEnabled {
 			stdout, stderr, err := suite.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", leaderDcaPodName, "cluster-agent", []string{"datadog-cluster-agent", "version"})
-			suite.Require().NoError(err)
-			suite.Empty(stderr, "Standard error of `datadog-cluster-agent version` should be empty")
-			suite.Contains(stdout, "Cluster Agent")
+			require.NoError(t, err)
+			assert.Empty(t, stderr, "Standard error of `datadog-cluster-agent version` should be empty")
+			assert.Contains(t, stdout, "Cluster Agent")
 			// Verify cluster agent is built with Go-Boring SSL (X:boringcrypto)
-			suite.Contains(stdout, "X:boringcrypto", "Cluster agent must be built with Go-Boring SSL")
-			suite.T().Logf("Cluster agent correctly reports Go-Boring SSL via X:boringcrypto flag")
-			if suite.T().Failed() {
-				suite.T().Log(stdout)
+			assert.Contains(t, stdout, "X:boringcrypto", "Cluster agent must be built with Go-Boring SSL")
+			t.Logf("Cluster agent correctly reports Go-Boring SSL via X:boringcrypto flag")
+			if t.Failed() {
+				t.Log(stdout)
 			}
 		}
 	})
 
-	suite.Run("cluster-agent status --json", func() {
+	t.Run("cluster-agent status --json", func(t *testing.T) {
 		stdout, stderr, err := suite.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", leaderDcaPodName, "cluster-agent", []string{"env", "DD_LOG_LEVEL=off", "datadog-cluster-agent", "status", "--json"})
-		suite.Require().NoError(err)
-		suite.Empty(stderr, "Standard error of `datadog-cluster-agent status` should be empty")
-		if !suite.Truef(json.Valid([]byte(stdout)), "Output of `datadog-cluster-agent status --json` isn’t valid JSON") {
+		require.NoError(t, err)
+		assert.Empty(t, stderr, "Standard error of `datadog-cluster-agent status` should be empty")
+		if !assert.Truef(t, json.Valid([]byte(stdout)), "Output of `datadog-cluster-agent status --json` isn’t valid JSON") {
 			var blob interface{}
 			err := json.Unmarshal([]byte(stdout), &blob)
-			suite.NoError(err)
+			assert.NoError(t, err)
 		}
-		if suite.T().Failed() {
-			suite.T().Log(stdout)
+		if t.Failed() {
+			t.Log(stdout)
 		}
 	})
 
-	suite.Run("cluster-agent checkconfig", func() {
+	t.Run("cluster-agent checkconfig", func(t *testing.T) {
 		stdout, stderr, err := suite.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", leaderDcaPodName, "cluster-agent", []string{"datadog-cluster-agent", "checkconfig"})
-		suite.Require().NoError(err)
-		suite.Empty(stderr, "Standard error of `datadog-cluster-agent checkconfig` should be empty")
-		suite.Contains(stdout, "=== kubernetes_apiserver check ===")
-		suite.Contains(stdout, "Config for instance ID: kubernetes_apiserver:")
-		if suite.T().Failed() {
-			suite.T().Log(stdout)
+		require.NoError(t, err)
+		assert.Empty(t, stderr, "Standard error of `datadog-cluster-agent checkconfig` should be empty")
+		assert.Contains(t, stdout, "=== kubernetes_apiserver check ===")
+		assert.Contains(t, stdout, "Config for instance ID: kubernetes_apiserver:")
+		if t.Failed() {
+			t.Log(stdout)
 		}
 	})
 
-	suite.Run("cluster-agent clusterchecks", func() {
-		stdout, stderr, err := suite.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", leaderDcaPodName, "cluster-agent", []string{"datadog-cluster-agent", "clusterchecks"})
-		suite.Require().NoError(err)
-		suite.Empty(stderr, "Standard error of `datadog-cluster-agent clusterchecks` should be empty")
-		suite.Contains(stdout, "agents reporting ===")
-		suite.Contains(stdout, "===== Checks on ")
-		suite.Contains(stdout, "=== helm check ===")
-		suite.Contains(stdout, "=== kubernetes_state_core check ===")
-		if suite.T().Failed() {
-			suite.T().Log(stdout)
+	t.Run("cluster-agent clusterchecks", func(t *testing.T) {
+		stdout, stderr, err := suite.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", leaderDcaPodName, "cluster-agent", []string{"datadog-cluster-agent", "clusterchecks", "--verbose"})
+		require.NoError(t, err)
+		assert.Empty(t, stderr, "Standard error of `datadog-cluster-agent clusterchecks` should be empty")
+		assert.Contains(t, stdout, "agent(s) reporting ===")
+		assert.Contains(t, stdout, "===== Checks on ")
+		assert.Contains(t, stdout, "=== helm check ===")
+		assert.Contains(t, stdout, "=== kubernetes_state_core check ===")
+		if t.Failed() {
+			t.Log(stdout)
 		}
 	})
 
-	suite.Run("cluster-agent clusterchecks force rebalance", func() {
+	t.Run("cluster-agent clusterchecks force rebalance", func(t *testing.T) {
 		stdout, stderr, err := suite.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", leaderDcaPodName, "cluster-agent", []string{"datadog-cluster-agent", "clusterchecks", "rebalance", "--force"})
-		suite.Require().NoError(err)
-		suite.NotContains(stdout+stderr, "advanced dispatching is not enabled", "Advanced dispatching must be enabled for force rebalance")
+		require.NoError(t, err)
+		assert.NotContains(t, stdout+stderr, "advanced dispatching is not enabled", "Advanced dispatching must be enabled for force rebalance")
 		matched := regexp.MustCompile(`\d+\s+cluster checks rebalanced successfully`).MatchString(stdout)
-		suite.True(matched, "Expected 'X cluster checks rebalanced successfully' in output")
-		if suite.T().Failed() {
-			suite.T().Log(stdout)
-			suite.T().Log(stderr)
+		assert.True(t, matched, "Expected 'X cluster checks rebalanced successfully' in output")
+		if t.Failed() {
+			t.Log(stdout)
+			t.Log(stderr)
 		}
 	})
 
-	suite.Run("cluster-agent autoscaler-list --localstore", func() {
-		// First verify the command exists and autoscaling is enabled
-		checkStdout, checkStderr, checkErr := suite.Env().KubernetesCluster.KubernetesClient.PodExec(
-			"datadog",
-			leaderDcaPodName,
-			"cluster-agent",
-			[]string{"sh", "-c", "datadog-cluster-agent autoscaler-list --localstore 2>&1 || echo 'Exit code:' $?"},
-		)
-		suite.T().Logf("Initial check - stdout: %s, stderr: %s, err: %v", checkStdout, checkStderr, checkErr)
-
+	t.Run("cluster-agent autoscaler-list --localstore", func(t *testing.T) {
 		// Wait for some workload metrics to be collected in the local store
-		suite.EventuallyWithTf(func(c *assert.CollectT) {
+		assert.EventuallyWithTf(t, func(c *assert.CollectT) {
 			// Execute the CLI command to list workload metrics from local store
 			stdout, stderr, err := suite.Env().KubernetesCluster.KubernetesClient.PodExec(
 				"datadog",
@@ -577,7 +591,7 @@ func (suite *k8sSuite) testClusterAgentCLI() {
 			assert.NotEmpty(c, stdout, "workload-list --local-store should return data")
 
 			// Log full output for debugging
-			suite.T().Logf("Output:\n%s", stdout)
+			t.Logf("Output:\n%s", stdout)
 
 			validEntryCount := 0
 			lines := strings.SplitSeq(stdout, "\n")
@@ -598,64 +612,66 @@ func (suite *k8sSuite) testClusterAgentCLI() {
 				}
 			}
 
-			suite.T().Logf("Found %d workload metric entries in local store", validEntryCount)
+			t.Logf("Found %d workload metric entries in local store", validEntryCount)
 			assert.GreaterOrEqual(c, validEntryCount, 10, "Should have at least 10 workload entries in local store, but got %d", validEntryCount)
 		}, 3*time.Minute, 10*time.Second, "Failed to get workload metrics from local store")
 	})
 
-	suite.Run("cluster-agent CRD collector", func() {
+	t.Run("cluster-agent CRD collector", func(t *testing.T) {
 		stdout, stderr, err := suite.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", leaderDcaPodName, "cluster-agent", []string{"agent", "workload-list"})
-		suite.Require().NoError(err)
-		suite.Empty(stderr, "Standard error of `agent workload-list` should be empty")
-		suite.Contains(stdout, "=== Entity crd sources(merged):[kubeapiserver] id: datadogmetrics.datadoghq.com ===")
+		require.NoError(t, err)
+		assert.Empty(t, stderr, "Standard error of `agent workload-list` should be empty")
+		assert.Contains(t, stdout, "=== Entity crd sources(merged):[kubeapiserver] id: datadogmetrics.datadoghq.com ===")
 
 	})
 }
 
-func (suite *k8sSuite) testDCALeaderElection(restartLeader bool) string {
-	ctx := suite.T().Context()
+func (suite *k8sSuite) testDCALeaderElection(t *testing.T, restartLeader bool) string {
+	ctx := t.Context()
 	var leaderPodName string
 
-	success := suite.EventuallyWithTf(func(c *assert.CollectT) {
+	success := assert.EventuallyWithTf(t, func(c *assert.CollectT) {
 		// find cluster agent pod, it could be either leader or follower
 		pods, err := suite.Env().KubernetesCluster.Client().CoreV1().Pods("datadog").List(ctx, metav1.ListOptions{
 			LabelSelector: fields.OneTermEqualSelector("app", suite.Env().Agent.LinuxClusterAgent.LabelSelectors["app"]).String(),
 			Limit:         1,
 		})
-		assert.NoError(c, err)
-		assert.Len(c, pods.Items, 1, "Expected at least one running cluster agent pod")
+		require.NoError(c, err)
+		require.Len(c, pods.Items, 1, "Expected at least one running cluster agent pod")
 		stdout, stderr, err := suite.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", pods.Items[0].Name, "cluster-agent", []string{"env", "DD_LOG_LEVEL=off", "datadog-cluster-agent", "status", "--json"})
-		assert.NoError(c, err)
+		require.NoError(c, err)
 		assert.Empty(c, stderr, "Standard error of `datadog-cluster-agent status` should be empty")
 		var blob interface{}
 		err = json.Unmarshal([]byte(stdout), &blob)
-		assert.NoError(c, err, "Failed to unmarshal JSON output of `datadog-cluster-agent status --json`")
+		require.NoError(c, err, "Failed to unmarshal JSON output of `datadog-cluster-agent status --json`")
 
 		// Check if the "leaderelection" field exists
-		assert.NotNil(c, blob, "Failed to unmarshal JSON output of `datadog-cluster-agent status --json`")
+		require.NotNil(c, blob, "Failed to unmarshal JSON output of `datadog-cluster-agent status --json`")
 		blobMap, ok := blob.(map[string]interface{})
-		assert.Truef(c, ok, "Failed to assert blob as map[string]interface{}")
+		require.Truef(c, ok, "Failed to assert blob as map[string]interface{}")
 
 		// Check if the "leaderName" field exists
-		assert.Contains(c, blobMap, "leaderelection", "Field `leaderelection` not found in the JSON output")
-		assert.Contains(c, blobMap["leaderelection"], "leaderName", "Field `leaderelection.leaderName` not found in the JSON output")
-		leaderPodName, ok = (blobMap["leaderelection"].(map[string]interface{}))["leaderName"].(string)
-		assert.Truef(c, ok, "Failed to assert `leaderelection.leaderName` as string")
-		assert.NotEmpty(c, leaderPodName, "Field `leaderelection.leaderName` is empty in the JSON output")
-		suite.T().Logf("Cluster agent pods have a leader name: %s", leaderPodName)
+		require.Contains(c, blobMap, "leaderelection", "Field `leaderelection` not found in the JSON output")
+		leaderElection, ok := blobMap["leaderelection"].(map[string]interface{})
+		require.Truef(c, ok, "Failed to assert `leaderelection` as map[string]interface{}")
+		require.Contains(c, leaderElection, "leaderName", "Field `leaderelection.leaderName` not found in the JSON output")
+		leaderPodName, ok = leaderElection["leaderName"].(string)
+		require.Truef(c, ok, "Failed to assert `leaderelection.leaderName` as string")
+		require.NotEmpty(c, leaderPodName, "Field `leaderelection.leaderName` is empty in the JSON output")
+		t.Logf("Cluster agent pods have a leader name: %s", leaderPodName)
 		leaderPod, err := suite.Env().KubernetesCluster.Client().CoreV1().Pods("datadog").Get(ctx, leaderPodName, metav1.GetOptions{})
-		assert.NoError(c, err)
-		assert.NotNilf(c, leaderPod, "Leader pod: %s not found", leaderPodName)
+		require.NoError(c, err)
+		require.NotNilf(c, leaderPod, "Leader pod: %s not found", leaderPodName)
 
 		// restart the leader pod
 		if restartLeader {
 			// TODO: not enabled for now because it will cause other tests to fail
-			suite.T().Logf("Restarting leader pod: %s", leaderPodName)
+			t.Logf("Restarting leader pod: %s", leaderPodName)
 			err = suite.Env().KubernetesCluster.Client().CoreV1().Pods("datadog").Delete(ctx, leaderPodName, metav1.DeleteOptions{})
 			assert.NoError(c, err)
 		}
-		if suite.T().Failed() {
-			suite.T().Log(stdout)
+		if t.Failed() {
+			t.Log(stdout)
 		}
 	}, 2*time.Minute, 10*time.Second, "Cluster agent leader election failed")
 
@@ -967,6 +983,24 @@ func (suite *k8sSuite) TestArgoRollout() {
 			AcceptUnexpectedTags: true,
 		},
 	})
+
+	// rollouts-pod-template-hash is mapped to rollout_hash in labels-as-tags
+	suite.testMetric(&testMetricArgs{
+		Filter: testMetricFilterArgs{
+			Name: "kubernetes_state.pod.ready",
+			Tags: []string{
+				`^kube_namespace:workload-argo-rollout-nginx$`,
+			},
+		},
+		Expect: testMetricExpectArgs{
+			Tags: &[]string{
+				`^kube_argo_rollout:nginx-rollout$`,
+				`^rollout_hash:[[:alnum:]]+$`,
+				`^kube_namespace:workload-argo-rollout-nginx$`,
+			},
+			AcceptUnexpectedTags: true,
+		},
+	})
 }
 
 func (suite *k8sSuite) TestCPU() {
@@ -1010,8 +1044,9 @@ func (suite *k8sSuite) TestCPU() {
 				`^short_image:apps-stress-ng$`,
 			}, sourceCodeIntegrationTags),
 			Value: &testMetricExpectValueArgs{
-				Max: 160000000,
-				Min: 140000000,
+				Max:          160000000,
+				Min:          140000000,
+				RecentWindow: time.Minute,
 			},
 		},
 		Timeout: 6 * time.Minute,
@@ -1130,56 +1165,71 @@ func (suite *k8sSuite) TestKSM() {
 	// (this healthy nginx endpoint should include address_not_ready=0).
 	suite.testKSMEndpointAddressZeros("workload-nginx", "nginx")
 
-	// Test VPA metrics for nginx
-	suite.testMetric(&testMetricArgs{
-		Filter: testMetricFilterArgs{
-			Name: "kubernetes_state.vpa.count",
-			Tags: []string{
-				"^kube_namespace:workload-nginx$",
-			},
-		},
-		Expect: testMetricExpectArgs{
-			Tags: suite.testClusterTags([]string{
-				`^kube_cluster_name:` + regexp.QuoteMeta(suite.clusterName) + `$`,
-				`^cluster_name:` + regexp.QuoteMeta(suite.clusterName) + `$`,
-				`^orch_cluster_id:`,
-				`^kube_namespace:workload-nginx$`,
+	// Test VPA, HPA and PDB metrics for nginx and redis.
+	// On Kubernetes < 1.23 (HPA, autoscaling/v2beta2) and < 1.21 (PDB, policy/v1beta1),
+	// HPA and PDB metrics are produced by the agent's replacement stores instead of
+	// the KSM built-in ones: both must yield the same metrics and tags. The kind 1.19
+	// and 1.22 CI jobs are what exercise those replacement stores.
+	for _, app := range []struct {
+		name          string
+		namespaceTags []string // Tags derived from the namespace labels and annotations
+	}{
+		{
+			name: "nginx",
+			namespaceTags: []string{
 				`^org:agent-org$`,
 				`^team:contp$`,
 				`^mail:team-container-platform@datadoghq.com$`,
-				`^kube_instance_tag:static$`,                            // This is applied via KSM core check instance config
-				`^stackid:` + regexp.QuoteMeta(suite.clusterName) + `$`, // Pulumi applies this via DD_TAGS env var
-			}),
-			Value: &testMetricExpectValueArgs{
-				Max: 1,
-				Min: 1,
 			},
 		},
-	})
+		{
+			name: "redis",
+		},
+	} {
+		nsTag := `^kube_namespace:workload-` + app.name + `$`
+		commonTags := append([]string{
+			`^kube_cluster_name:` + regexp.QuoteMeta(suite.clusterName) + `$`,
+			`^cluster_name:` + regexp.QuoteMeta(suite.clusterName) + `$`,
+			`^orch_cluster_id:`,
+			nsTag,
+			`^kube_instance_tag:static$`, // This is applied via KSM core check instance config
+			`^stackid:` + regexp.QuoteMeta(suite.clusterName) + `$`, // Pulumi applies this via DD_TAGS env var
+		}, app.namespaceTags...)
 
-	// Test VPA metrics for redis
-	suite.testMetric(&testMetricArgs{
-		Filter: testMetricFilterArgs{
-			Name: "kubernetes_state.vpa.count",
-			Tags: []string{
-				"^kube_namespace:workload-redis$",
-			},
-		},
-		Expect: testMetricExpectArgs{
-			Tags: suite.testClusterTags([]string{
-				`^kube_cluster_name:` + regexp.QuoteMeta(suite.clusterName) + `$`,
-				`^cluster_name:` + regexp.QuoteMeta(suite.clusterName) + `$`,
-				`^orch_cluster_id:`,
-				`^kube_namespace:workload-redis$`,
-				`^kube_instance_tag:static$`,                            // This is applied via KSM core check instance config
-				`^stackid:` + regexp.QuoteMeta(suite.clusterName) + `$`, // Pulumi applies this via DD_TAGS env var
-			}),
-			Value: &testMetricExpectValueArgs{
-				Max: 1,
-				Min: 1,
-			},
-		},
-	})
+		for _, m := range []struct {
+			name      string
+			objTagKey string // Tag holding the object name, if any
+			min, max  float64
+		}{
+			{name: "kubernetes_state.vpa.count", min: 1, max: 1},
+			// The HPA is created with MinReplicas: 1 and MaxReplicas: 5
+			{name: "kubernetes_state.hpa.max_replicas", objTagKey: "horizontalpodautoscaler", min: 5, max: 5},
+			// The PDB selects the deployment pods, whose replica count is driven by the HPA
+			{name: "kubernetes_state.pdb.pods_total", objTagKey: "poddisruptionbudget", min: 1, max: 5},
+		} {
+			filterTags := []string{nsTag}
+			expectedTags := commonTags
+			if m.objTagKey != "" {
+				objTag := `^` + m.objTagKey + `:` + app.name + `$`
+				filterTags = append(filterTags, objTag)
+				expectedTags = append([]string{objTag}, commonTags...)
+			}
+
+			suite.testMetric(&testMetricArgs{
+				Filter: testMetricFilterArgs{
+					Name: m.name,
+					Tags: filterTags,
+				},
+				Expect: testMetricExpectArgs{
+					Tags: suite.testClusterTags(expectedTags),
+					Value: &testMetricExpectValueArgs{
+						Max: m.max,
+						Min: m.min,
+					},
+				},
+			})
+		}
+	}
 
 	suite.testMetric(&testMetricArgs{
 		Filter: testMetricFilterArgs{
@@ -1653,9 +1703,7 @@ func (suite *k8sSuite) TestContainerImage() {
 		collect = nil //nolint:ineffassign
 
 		defer func() {
-			if len(c.errors) == 0 {
-				sendEvent("success", "All good!")
-			} else {
+			if len(c.errors) > 0 {
 				sendEvent("warning", errors.Join(c.errors...).Error())
 			}
 		}()
@@ -1732,9 +1780,7 @@ func (suite *k8sSuite) TestSBOM() {
 		collect = nil //nolint:ineffassign
 
 		defer func() {
-			if len(c.errors) == 0 {
-				sendEvent("success", "All good!")
-			} else {
+			if len(c.errors) > 0 {
 				sendEvent("warning", errors.Join(c.errors...).Error())
 			}
 		}()
@@ -1787,7 +1833,7 @@ func (suite *k8sSuite) TestSBOM() {
 				regexp.MustCompile("^image_name:.*/apps-nginx-server$"),
 				regexp.MustCompile(`^image_tag:` + regexp.QuoteMeta(apps.Version) + `$`),
 				regexp.MustCompile(`^os_name:linux$`),
-				regexp.MustCompile(`^scan_method:(filesystem|tarball|overlayfs)$`),
+				regexp.MustCompile(`^scan_method:(tarball|overlayfs)$`),
 				regexp.MustCompile(`^short_image:apps-nginx-server$`),
 			}
 			err = assertTags(image.GetTags(), expectedTags, []*regexp.Regexp{}, false)
@@ -1855,7 +1901,20 @@ func (suite *k8sSuite) TestContainerLifecycleEvents() {
 		})
 	}, 1*time.Minute, 10*time.Second, "Failed to find an nginx pod")
 
-	err := suite.Env().KubernetesCluster.Client().CoreV1().Pods("workload-nginx").Delete(suite.T().Context(), nginxPod.Name, metav1.DeleteOptions{})
+	k8sVersion, err := suite.Env().KubernetesCluster.ServerVersion()
+	suite.Require().NoError(err)
+
+	// Before Kubernetes 1.22, once the containers of a deleted pod have been removed, the kubelet
+	// reports them as waiting again and the pod phase goes back to Pending. The tagger keeps the
+	// last phase seen by the agent, so the Delete event can carry pod_phase:pending.
+	// Kubernetes 1.22 fixed this by reporting such containers as terminated (ContainerStatusUnknown).
+	expectedPodPhases := "running|succeeded|failed"
+	if !k8sVersion.AtLeast(utilversion.MajorMinor(1, 22)) {
+		expectedPodPhases += "|pending"
+	}
+	expectedPodPhaseTag := regexp.MustCompile(`^pod_phase:(` + expectedPodPhases + `)$`)
+
+	err = suite.Env().KubernetesCluster.Client().CoreV1().Pods("workload-nginx").Delete(suite.T().Context(), nginxPod.Name, metav1.DeleteOptions{})
 	suite.Require().NoError(err)
 
 	suite.EventuallyWithTf(func(collect *assert.CollectT) {
@@ -1867,9 +1926,7 @@ func (suite *k8sSuite) TestContainerLifecycleEvents() {
 		collect = nil //nolint:ineffassign
 
 		defer func() {
-			if len(c.errors) == 0 {
-				sendEvent("success", "All good!")
-			} else {
+			if len(c.errors) > 0 {
 				sendEvent("warning", errors.Join(c.errors...).Error())
 			}
 		}()
@@ -1891,7 +1948,7 @@ func (suite *k8sSuite) TestContainerLifecycleEvents() {
 			regexp.MustCompile(`^org:agent-org$`),
 			regexp.MustCompile(`^parent-name:nginx$`),
 			regexp.MustCompile(`^pod_name:nginx-[[:alnum:]]+-[[:alnum:]]+$`),
-			regexp.MustCompile(`^pod_phase:(running|succeeded|failed)$`),
+			expectedPodPhaseTag,
 			regexp.MustCompile(`^service:nginx-from-annotation$`),
 			regexp.MustCompile(`^team:contp$`),
 		}
@@ -1953,7 +2010,30 @@ func (suite *k8sSuite) testHPA(namespace, deployment string) {
 			}
 		}()
 
+		dynamicClient, err := dynamic.NewForConfig(suite.Env().KubernetesCluster.KubernetesClient.K8sConfig)
+		suite.Require().NoError(err)
+		datadogMetrics := dynamicClient.Resource(datadogMetricGVR).Namespace(namespace)
+
+		// An authentication error doesn't recover during the test, so stop waiting when there is one.
+		var authError string
 		suite.EventuallyWithTf(func(c *assert.CollectT) {
+			// Checked on every poll, not once before because the Cluster Agent only reports the error after its first
+			// query of the DatadogMetric, which can come after this subtest starts.
+			ddmError, err := datadogMetricError(suite.T().Context(), datadogMetrics, deployment)
+			if err != nil {
+				ddmError = fmt.Sprintf("failed to get the DatadogMetric: %v", err)
+			}
+			if isDatadogAPIAuthError(ddmError) {
+				authError = ddmError
+				return
+			}
+			// Explain a failed poll with the error of the DatadogMetric, if any.
+			reportDatadogMetricError := func() {
+				if ddmError != "" {
+					c.Errorf("Error of DatadogMetric %s/%s: %s", namespace, deployment, ddmError)
+				}
+			}
+
 			metrics, err := suite.Fakeintake.FilterMetrics(
 				"kubernetes_state.deployment.replicas_available",
 				fakeintake.WithTags[*aggregator.MetricSeries]([]string{
@@ -1963,6 +2043,7 @@ func (suite *k8sSuite) testHPA(namespace, deployment string) {
 			)
 			require.NoErrorf(c, err, "Failed to query fake intake")
 			if !assert.NotEmptyf(c, metrics, "No `kubernetes_state.deployment.replicas_available{kube_namespace:%s,kube_deployment:%s}` metrics yet", namespace, deployment) {
+				reportDatadogMetricError()
 				sendEvent("warning", fmt.Sprintf("No `kubernetes_state.deployment.replicas_available{kube_namespace:%s,kube_deployment:%s}` metrics yet", namespace, deployment), nil)
 				return
 			}
@@ -1991,8 +2072,11 @@ func (suite *k8sSuite) testHPA(namespace, deployment string) {
 					prevValue = point.Value
 				}
 			}
-			assert.Truef(c, scaled, "No scale up or scale down detected")
+			if !assert.Truef(c, scaled, "No scale up or scale down detected") {
+				reportDatadogMetricError()
+			}
 		}, 7*time.Minute, 10*time.Second, "Failed to witness scale up or scale down of %s.%s", namespace, deployment)
+		suite.Require().Emptyf(authError, "The Cluster Agent can't query the metric of DatadogMetric %s/%s, check the Datadog API and app keys (E2E_API_KEY/E2E_APP_KEY)", namespace, deployment)
 	})
 }
 
@@ -2046,10 +2130,37 @@ func (suite *k8sSuite) testTrace(kubeDeployment string) {
 }
 
 func (suite *k8sSuite) combineTags(tags []string, sourceCodeIntegrationTags []string) *[]string {
-	combined := append(tags, sourceCodeIntegrationTags...)
+	// slices.Concat never writes into the spare capacity of tags, which callers may reuse.
+	combined := slices.Concat(tags, sourceCodeIntegrationTags)
 	return &combined
 }
 
 func (suite *k8sSuite) testClusterTags(tags []string) *[]string {
 	return suite.combineTags(tags, suite.envSpecificClusterTags)
+}
+
+// datadogMetricError returns the error that the Cluster Agent reported in the status of a
+// DatadogMetric, or "" if there is none.
+func datadogMetricError(ctx context.Context, datadogMetrics dynamic.ResourceInterface, name string) (string, error) {
+	ddm, err := datadogMetrics.Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return "", err
+	}
+	conditions, _, err := unstructured.NestedSlice(ddm.Object, "status", "conditions")
+	if err != nil {
+		return "", err
+	}
+	for _, c := range conditions {
+		condition, ok := c.(map[string]any)
+		if ok && condition["type"] == string(datadoghq.DatadogMetricConditionTypeError) && condition["status"] == "True" {
+			message, _ := condition["message"].(string)
+			return message, nil
+		}
+	}
+	return "", nil
+}
+
+// isDatadogAPIAuthError reports whether a DatadogMetric error comes from the Datadog API rejecting the keys
+func isDatadogAPIAuthError(ddmError string) bool {
+	return strings.Contains(ddmError, "403 Forbidden")
 }

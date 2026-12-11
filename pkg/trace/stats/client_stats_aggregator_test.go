@@ -256,6 +256,33 @@ func TestAggregatorFlushTime(t *testing.T) {
 	assert.Len(a.buckets, 0)
 }
 
+// TestAggregatorForceFlush pins that ForceFlush writes the open bucket, which a
+// timed flush holds back, and that the aggregator keeps aggregating afterwards.
+func TestAggregatorForceFlush(t *testing.T) {
+	a := newTestAggregator()
+	defer a.Stop()
+	msw := &mockStatsWriter{}
+	a.writer = msw
+	now := time.Now()
+	testPayload := getTestStatsWithStart(t, now, false)
+	a.add(now, deepCopy(testPayload))
+	a.flushOnTime(now)
+	require.Empty(t, msw.Reset(), "precondition: a timed flush holds back the open bucket")
+
+	a.ForceFlush()
+
+	payloads := msw.Reset()
+	require.NotEmpty(t, payloads, "ForceFlush must write the open bucket")
+	asserEqualPayloads(t, testPayload, payloads[0].Stats[0])
+	assert.Empty(t, a.buckets)
+
+	a.In <- getTestStatsWithStart(t, now, false)
+	assert.Eventually(t, func() bool {
+		a.ForceFlush()
+		return len(msw.Reset()) > 0
+	}, time.Second, 10*time.Millisecond, "the aggregator must keep aggregating after ForceFlush")
+}
+
 func TestMergeMany(t *testing.T) {
 	assert := assert.New(t)
 	for i := 0; i < 10; i++ {
@@ -1275,4 +1302,33 @@ func TestAggregatorAddRecovers(t *testing.T) {
 	stats := msw.payloads[0].Stats[0].Stats[0].Stats
 	require.Len(t, stats, 1)
 	assert.Equal(t, uint64(11), stats[0].Hits)
+}
+
+// TestAggregationPubSubIdentityPeerTags checks that client-computed stats keep topic-only,
+// subscription-only and both-known observations apart, including cross-project pairs.
+func TestAggregationPubSubIdentityPeerTags(t *testing.T) {
+	const (
+		topic        = "gcp.pubsub.topic.name:projects/commerce/topics/orders"
+		subscription = "gcp.pubsub.subscription.name:projects/analytics/subscriptions/warehouse-orders"
+	)
+	a := newTestAggregator()
+	msw := &mockStatsWriter{}
+	a.writer = msw
+	testTime := time.Unix(time.Now().Unix(), 0)
+	p := payloadWithCounts(testTime, BucketsAggregationKey{Service: "svc", Name: "pubsub.request", SpanKind: "consumer"}, "", "v", "img", "sha", "go", 1, 0, 10)
+	base := p.Stats[0].Stats[0]
+	p.Stats[0].Stats = nil
+	for _, peerTags := range [][]string{{topic}, {subscription}, {subscription, topic}} {
+		g := proto.Clone(base).(*pb.ClientGroupedStats)
+		g.PeerTags = peerTags
+		p.Stats[0].Stats = append(p.Stats[0].Stats, g)
+	}
+	a.add(testTime, p)
+	a.flushOnTime(testTime.Add(oldestBucketStart + time.Nanosecond))
+	require.Len(t, msw.payloads, 1)
+	var got [][]string
+	for _, g := range msw.payloads[0].Stats[0].Stats[0].Stats {
+		got = append(got, g.PeerTags)
+	}
+	assert.ElementsMatch(t, [][]string{{topic}, {subscription}, {subscription, topic}}, got)
 }

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
@@ -32,6 +33,7 @@ import (
 	sbomscanner "github.com/DataDog/datadog-agent/pkg/sbom/scanner"
 	sbomtelemetry "github.com/DataDog/datadog-agent/pkg/sbom/telemetry"
 	queue "github.com/DataDog/datadog-agent/pkg/util/aggregatingqueue"
+	"github.com/DataDog/datadog-agent/pkg/util/cloudproviders"
 	pkgimage "github.com/DataDog/datadog-agent/pkg/util/containers/image"
 	"github.com/DataDog/datadog-agent/pkg/util/fargate"
 	"github.com/DataDog/datadog-agent/pkg/util/hostname"
@@ -54,6 +56,13 @@ var /* const */ (
 // once, already carrying its usage.
 const usageGracePeriod = 2 * time.Minute
 
+// usageReachWait bounds how long system-probe may stay out of reach before the
+// SBOMs stop waiting for its usage. It covers the start of system-probe, which
+// waits for the core agent, loads its eBPF programs and scans the host before it
+// listens, and the backoff of the collector and of gRPC, whose attempts to reach
+// it come a minute or more apart by then.
+const usageReachWait = 5 * time.Minute
+
 // scanRequester queues SBOM scan requests, as the global scanner does.
 type scanRequester interface {
 	Scan(sbom.ScanRequest) error
@@ -72,14 +81,17 @@ type processor struct {
 	hostSBOM              bool
 	procfsSBOM            bool
 	hostname              string
+	hostCCRID             func() string // Returns the CCRID of the host, "" when it has none
 	hostCache             string
 	hostLastFullSBOM      time.Time
 	hostHeartbeatValidity time.Duration
 	hostUsage             *cyclonedx_v1_4.Bom // Latest runtime usage report of the host, merged into the host scans
 
 	// The first SBOM of a workload waits for its runtime usage when
-	// usageEnrichment is on, for usageGracePeriod at most.
+	// usageEnrichment is on, for usageGracePeriod at most, and while
+	// usageStream tells that usage can come.
 	usageEnrichment      bool
+	usageStream          *sbom.UsageStream    // Stream of usage reports, nil when usage can always come
 	heldImages           map[string]time.Time // Images whose first SBOM waits for usage, with the time it was first held
 	imagesWaited         map[string]struct{}  // Images whose SBOM went out in use, done waiting for usage
 	hostHeld             *sbom.ScanResult     // First host scan result, waiting for usage
@@ -102,6 +114,12 @@ func (p *processor) now() time.Time {
 		return time.Now()
 	}
 	return p.clock()
+}
+
+// usageAvailable reports whether runtime usage can still come at now, as the
+// stream of usage reports tells it.
+func (p *processor) usageAvailable(now time.Time) bool {
+	return p.usageStream == nil || p.usageStream.Available(now, usageReachWait)
 }
 
 func newProcessor(workloadmetaStore workloadmeta.Component, filterStore workloadfilter.Component, sender sender.Sender, tagger tagger.Component, cfg config.Component, maxNbItem int, maxRetentionTime time.Duration, hostHeartbeatValidity time.Duration) (*processor, error) {
@@ -157,11 +175,29 @@ func newProcessor(workloadmetaStore workloadmeta.Component, filterStore workload
 		hostSBOM:              hostSBOM,
 		procfsSBOM:            procfsSBOM,
 		hostname:              hname,
+		hostCCRID:             sync.OnceValue(func() string { return fetchHostCCRID(cfg) }),
 		hostHeartbeatValidity: hostHeartbeatValidity,
 		usageEnrichment:       sbom.UsageEnrichmentEnabled(cfg),
+		usageStream:           sbom.Usage(),
 		heldImages:            make(map[string]time.Time),
 		imagesWaited:          make(map[string]struct{}),
 	}, nil
+}
+
+// hostCCRIDFetchTimeout bounds the cloud provider metadata queries needed to
+// resolve the host CCRID.
+const hostCCRIDFetchTimeout = 10 * time.Second
+
+// fetchHostCCRID returns the CCRID of the host, or "" when the host does not
+// run on a supported cloud provider or when collect_ccrid is disabled.
+func fetchHostCCRID(cfg config.Component) string {
+	if !cfg.GetBool("collect_ccrid") {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), hostCCRIDFetchTimeout)
+	defer cancel()
+	cloudProvider, _ := cloudproviders.DetectCloudProvider(ctx, false)
+	return cloudproviders.GetHostCCRID(ctx, cloudProvider)
 }
 
 func isProcfsSBOMEnabled(cfg config.Component) bool {
@@ -250,7 +286,7 @@ func (p *processor) processContainerImagesEvents(evBundle workloadmeta.EventBund
 			continue
 		}
 
-		if p.procfsSBOM {
+		if p.procfsSBOM && container.State.Running {
 			if ok, err := procfs.IsAgentContainer(container.ID); !ok && err == nil {
 				p.triggerProcfsScan(container)
 			}
@@ -349,8 +385,8 @@ func (p *processor) processHostScanResult(result sbom.ScanResult) {
 
 // hostWaitsForUsage reports whether the host scan result waits for the runtime
 // usage of the host before it goes out, as the first successful one does until
-// system-probe reports the usage, for usageGracePeriod at most. A newer result
-// replaces the one held and keeps its deadline.
+// system-probe reports the usage, for usageGracePeriod at most and while usage
+// can come. A newer result replaces the one held and keeps its deadline.
 func (p *processor) hostWaitsForUsage(result sbom.ScanResult, now time.Time) bool {
 	if !p.usageEnrichment || result.Error != nil || p.hostUsage != nil || !p.hostLastFullSBOM.IsZero() {
 		return false
@@ -358,7 +394,8 @@ func (p *processor) hostWaitsForUsage(result sbom.ScanResult, now time.Time) boo
 
 	if p.hostHeld == nil {
 		p.hostHeldSince = now
-	} else if now.Sub(p.hostHeldSince) >= usageGracePeriod {
+	}
+	if now.Sub(p.hostHeldSince) >= usageGracePeriod || !p.usageAvailable(now) {
 		p.hostHeld = nil
 		return false
 	}
@@ -384,6 +421,9 @@ func (p *processor) sendHostScanResult(result sbom.ScanResult) {
 		GenerationDuration: bomconvert.ConvertDuration(result.Duration),
 		CpuArchitecture:    info.KernelArch,
 		KernelVersion:      info.KernelVersion,
+	}
+	if p.hostCCRID != nil {
+		sbom.Ccrid = p.hostCCRID()
 	}
 
 	if result.Error != nil {
@@ -446,18 +486,25 @@ func (p *processor) processHostUsage(usage *cyclonedx_v1_4.Bom) {
 }
 
 // releaseExpiredHolds sends the SBOMs that waited usageGracePeriod for their
-// runtime usage as they are.
+// runtime usage as they are, and all the SBOMs waiting once usage is
+// unavailable.
 func (p *processor) releaseExpiredHolds(now time.Time) {
-	if p.hostHeld != nil && now.Sub(p.hostHeldSince) >= usageGracePeriod {
+	available := p.usageAvailable(now)
+	reason := "after waiting " + usageGracePeriod.String() + " for it"
+	if !available {
+		reason = "as system-probe serves none or is out of reach"
+	}
+
+	if p.hostHeld != nil && (!available || now.Sub(p.hostHeldSince) >= usageGracePeriod) {
 		held := p.hostHeld
 		p.hostHeld = nil
-		log.Infof("The host SBOM goes out without runtime usage after waiting %s for it", usageGracePeriod)
+		log.Infof("The host SBOM goes out without runtime usage %s", reason)
 		p.sendHostScanResult(*held)
 	}
 
 	var expired []string
 	for imgID, since := range p.heldImages {
-		if now.Sub(since) >= usageGracePeriod {
+		if !available || now.Sub(since) >= usageGracePeriod {
 			expired = append(expired, imgID)
 		}
 	}
@@ -478,7 +525,7 @@ func (p *processor) releaseExpiredHolds(now time.Time) {
 		if imageInUse(img, running) {
 			p.imagesWaited[imgID] = struct{}{}
 		}
-		log.Infof("The SBOM of image %s goes out without runtime usage after waiting %s for it", imgID, usageGracePeriod)
+		log.Infof("The SBOM of image %s goes out without runtime usage %s", imgID, reason)
 		p.processImageSBOM(img, running)
 	}
 }
@@ -538,13 +585,8 @@ func (p *processor) processProcfsScanResult(result sbom.ScanResult) {
 		sbom.Status = model.SBOMStatus_FAILED
 	} else {
 		log.Infof("Successfully generated SBOM for procfs: %v, %v", result.CreatedAt, result.Duration)
-		if p.hostCache != "" && p.hostCache == result.Report.ID() && result.CreatedAt.Sub(p.hostLastFullSBOM) < p.hostHeartbeatValidity {
-			sbom.Heartbeat = true
-		} else {
-			report := result.Report.ToCycloneDX()
-			sbom.Sbom = &model.SBOMEntity_Cyclonedx{
-				Cyclonedx: report,
-			}
+		sbom.Sbom = &model.SBOMEntity_Cyclonedx{
+			Cyclonedx: result.Report.ToCycloneDX(),
 		}
 	}
 
@@ -607,6 +649,10 @@ func (p *processor) processImageSBOM(img *workloadmeta.ContainerImageMetadata, r
 		log.Debugf("The SBOM of image %s waits for the runtime usage of the image", img.ID)
 		return
 	}
+
+	// The copy of the SBOM that runtime usage merges into keeps the repo tags
+	// and digests the image had at the first merge, so take those it has now.
+	cyclosbom = sbomutil.UpdateSBOMRepoMetadata(cyclosbom, img.RepoTags, img.RepoDigests)
 
 	// UncompressSBOM returns a BOM of its own, which every repo entity shares.
 	if cyclosbom.Status == workloadmeta.Success && sbomutil.UsageWindowOpen(cyclosbom.CycloneDXBOM, p.now(), p.imageUsageWindow) {
@@ -697,8 +743,9 @@ func (p *processor) processImageSBOM(img *workloadmeta.ContainerImageMetadata, r
 	}
 
 	// An SBOM sent before the first container of the image runs leaves the
-	// image waiting, as the usage comes with that container.
-	if p.usageEnrichment && cyclosbom.Status == workloadmeta.Success {
+	// image waiting, as the usage comes with that container. An SBOM of the
+	// OS packages alone leaves the full SBOM of a later scan waiting.
+	if p.usageEnrichment && cyclosbom.Status == workloadmeta.Success && !cyclosbom.OSFallback {
 		delete(p.heldImages, img.ID)
 		if inUse {
 			p.imagesWaited[img.ID] = struct{}{}
@@ -709,10 +756,12 @@ func (p *processor) processImageSBOM(img *workloadmeta.ContainerImageMetadata, r
 // imageWaitsForUsage reports whether the SBOM of the image imgID waits for the
 // runtime usage of the image before it goes out, as the first successful SBOM
 // of an image in use does until its usage merges, for usageGracePeriod at most,
-// counted from the first time it waited. Usage covers the OS packages alone, so
-// the SBOM waits when it lists one.
+// counted from the first time it waited, and while usage can come. Usage covers
+// the OS packages alone, so the SBOM waits when it lists one. The remote SBOM
+// collector merges usage into full SBOMs only, so an SBOM of the OS packages
+// alone goes out at once.
 func (p *processor) imageWaitsForUsage(imgID string, s *workloadmeta.SBOM, inUse bool, now time.Time) bool {
-	if !p.usageEnrichment || !inUse || s.Status != workloadmeta.Success {
+	if !p.usageEnrichment || !inUse || s.Status != workloadmeta.Success || s.OSFallback || !p.usageAvailable(now) {
 		return false
 	}
 

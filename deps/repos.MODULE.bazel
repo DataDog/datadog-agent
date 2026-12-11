@@ -2,73 +2,6 @@
 
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
-http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
-
-sqlite_ver = ("3", "53", "02")
-
-sqlite_amalgamation = "sqlite-amalgamation-{}00".format("".join(sqlite_ver))
-
-http_archive(
-    name = "sqlite3",
-    files = {
-        "BUILD.bazel": "//deps:sqlite3.BUILD.bazel",
-        "LICENSE.md": "@sqlite3_license//file:LICENSE.md",
-    },
-    sha256 = "8a310d0a16c7a90cacd4c884e70faa51c902afed2a89f63aaa0126ab83558a32",
-    strip_prefix = sqlite_amalgamation,
-    url = "https://www.sqlite.org/2026/{}.zip".format(sqlite_amalgamation),
-)
-
-http_file(
-    name = "sqlite3_license",
-    downloaded_file_path = "LICENSE.md",
-    sha256 = "ee6af51062b30d532991face5164136ae6f84e265ecf8abe89dc69dac45ca1e7",
-    urls = [url.format(".".join([str(int(v)) for v in sqlite_ver])) for url in (
-        "https://raw.githubusercontent.com/sqlite/sqlite/version-{}/LICENSE.md",
-    )],
-)
-
-http_archive(
-    name = "xz",
-    build_file = "//deps:xz.BUILD.bazel",
-    files = {
-        "config.lzma-linux-arm64.h": "//deps/xz:config.lzma-linux-arm64.h",
-        "config.lzma-linux-x86_64.h": "//deps/xz:config.lzma-linux-x86_64.h",
-        "config.lzma-osx-arm64.h": "//deps/xz:config.lzma-osx-arm64.h",
-        "config.lzma-osx-x86_64.h": "//deps/xz:config.lzma-osx-x86_64.h",
-        "config.lzma-windows.h": "//deps/xz:config.lzma-windows.h",
-    },
-    sha256 = "507825b599356c10dca1cd720c9d0d0c9d5400b9de300af00e4d1ea150795543",
-    strip_prefix = "xz-5.8.1",
-    urls = [
-        "https://tukaani.org/xz/xz-5.8.1.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "zlib",
-    build_file = "//deps:zlib.BUILD.bazel",
-    sha256 = "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23",
-    strip_prefix = "zlib-1.3.1",
-    urls = [
-        "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "bzip2",
-    files = {
-        "BUILD.bazel": "//deps/bzip2:overlay.BUILD.bazel",
-    },
-    sha256 = "ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269",
-    strip_prefix = "bzip2-1.0.8",
-    # The canonical source is in https://sourceware.org/pub/bzip2/, but the Bazel
-    # team mirror is more reliable.
-    urls = [
-        "https://mirror.bazel.build/sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz",
-    ],
-)
-
 register_toolchains(
     "@rules_foreign_cc//toolchains:preinstalled_cmake_toolchain",
     "@rules_foreign_cc//toolchains:preinstalled_make_toolchain",
@@ -78,319 +11,6 @@ register_toolchains(
     "@rules_foreign_cc//toolchains:preinstalled_automake_toolchain",
     "@rules_foreign_cc//toolchains:preinstalled_m4_toolchain",
     "@rules_foreign_cc//toolchains:preinstalled_pkgconfig_toolchain",
-)
-
-http_archive(
-    name = "libffi",
-    build_file = "//deps:libffi.BUILD.bazel",
-    sha256 = "bc9842a18898bfacb0ed1252c4febcc7e78fa139fd27fdc7a3e30d9d9356119b",
-    strip_prefix = "libffi-3.4.8",
-    urls = [
-        "https://github.com/libffi/libffi/releases/download/v3.4.8/libffi-3.4.8.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "libsepol",
-    build_file = "//deps:libsepol.BUILD.bazel",
-    sha256 = "78fdaf69924db780bac78546e43d9c44074bad798c2c415d0b9bb96d065ee8a2",
-    strip_prefix = "libsepol-3.5",
-    urls = [
-        "https://github.com/SELinuxProject/selinux/releases/download/3.5/libsepol-3.5.tar.gz",
-    ],
-)
-
-# PCRE2 has native bazel support.
-# They expose a :pcre2 label for the main library
-http_archive(
-    name = "pcre2",
-    files = {
-        # We still need to vendor the build file as long as we need .pc files
-        "BUILD.bazel": "//deps:pcre2.BUILD.bazel",
-    },
-    sha256 = "53c156e1ba416a20da8e65395daa132da0d80e76910424caca3fcdae7831d384",
-    strip_prefix = "pcre2-10.49",
-    urls = [
-        "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.49/pcre2-10.49.tar.bz2",
-    ],
-)
-
-http_archive(
-    name = "util-linux",
-    build_file = "//deps:util-linux.BUILD.bazel",
-    files = {
-        "generated/config.h": "//deps:util-linux/config.h",
-    },
-    sha256 = "c8e1a11dd5879a2788973c73589fbcf08606e85aeec095e516162495ead8ba68",
-    strip_prefix = "util-linux-2.39.2",
-    urls = [
-        "https://mirrors.edge.kernel.org/pub/linux/utils/util-linux/v2.39/util-linux-2.39.2.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "libseccomp",
-    files = {
-        "BUILD.bazel": "//deps/libseccomp:overlay.BUILD.bazel",
-        "src/configure.h": "//deps/libseccomp:configure.h",
-    },
-    sha256 = "83b6085232d1588c379dc9b9cae47bb37407cf262e6e74993c61ba72d2a784dc",
-    strip_prefix = "libseccomp-2.6.0",
-    urls = [
-        "https://github.com/seccomp/libseccomp/releases/download/v2.6.0/libseccomp-2.6.0.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "libselinux",
-    build_file = "//deps:libselinux.BUILD.bazel",
-    sha256 = "9a3a3705ac13a2ccca2de6d652b6356fead10f36fb33115c185c5ccdf29eec19",
-    strip_prefix = "libselinux-3.5",
-    urls = [
-        "https://github.com/SELinuxProject/selinux/releases/download/3.5/libselinux-3.5.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "patchelf",
-    build_file = "//deps:patchelf.BUILD.bazel",
-    sha256 = "64de10e4c6b8b8379db7e87f58030f336ea747c0515f381132e810dbf84a86e7",
-    strip_prefix = "patchelf-0.18.0",
-    urls = [
-        "https://github.com/NixOS/patchelf/releases/download/0.18.0/patchelf-0.18.0.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "nghttp2",
-    files = {
-        "BUILD.bazel": "//deps:nghttp2/nghttp2.BUILD.bazel",
-        "config.h": "//deps:nghttp2/config.h",
-    },
-    sha256 = "9ebdfbfbca164ef72bdf5fd2a94a4e6dfb54ec39d2ef249aeb750a91ae361dfb",
-    strip_prefix = "nghttp2-1.58.0",
-    urls = [
-        "https://github.com/nghttp2/nghttp2/releases/download/v1.58.0/nghttp2-1.58.0.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "popt",
-    build_file = "//deps:popt.BUILD.bazel",
-    sha256 = "c25a4838fc8e4c1c8aacb8bd620edb3084a3d63bf8987fdad3ca2758c63240f9",
-    strip_prefix = "popt-1.19",
-    urls = [
-        "https://ftp.osuosl.org/pub/rpm/popt/releases/popt-1.x/popt-1.19.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "libyaml",
-    build_file = "//deps:libyaml.BUILD.bazel",
-    sha256 = "c642ae9b75fee120b2d96c712538bd2cf283228d2337df2cf2988e3c02678ef4",
-    strip_prefix = "yaml-0.2.5",
-    urls = [
-        "https://pyyaml.org/download/libyaml/yaml-0.2.5.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "attr",
-    files = {
-        "BUILD.bazel": "//deps:attr/attr.BUILD.bazel",
-        "config-linux-x86_64.h": "//deps:attr/config-linux-x86_64.h",
-        "config-linux-arm64.h": "//deps:attr/config-linux-arm64.h",
-    },
-    sha256 = "db448a626f9313a1a970d636767316a8da32aede70518b8050fa0de7947adc32",
-    strip_prefix = "attr-2.5.1",
-    urls = [
-        "https://download.savannah.nongnu.org/releases/attr/attr-2.5.1.tar.xz",
-    ],
-)
-
-http_archive(
-    name = "zstd",
-    build_file = "//deps:zstd.BUILD.bazel",
-    sha256 = "eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3",
-    strip_prefix = "zstd-1.5.7",
-    urls = [
-        "https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "gpg-error",
-    files = {
-        "config-linux-x86_64.h": "//deps:gpg-error/config-linux-x86_64.h",
-        "config-linux-aarch64.h": "//deps:gpg-error/config-linux-aarch64.h",
-        "BUILD.bazel": "//deps:gpg-error/gpg-error.BUILD.bazel",
-    },
-    sha256 = "82c3d2deb4ad96ad3925d6f9f124fe7205716055ab50e291116ef27975d169c0",
-    strip_prefix = "libgpg-error-1.56",
-    urls = [
-        "https://www.gnupg.org/ftp/gcrypt/libgpg-error/libgpg-error-1.56.tar.bz2",
-    ],
-)
-
-http_archive(
-    name = "gcrypt",
-    files = {
-        "config-linux-x86_64.h": "//deps:gcrypt/config-linux-x86_64.h",
-        "config-linux-aarch64.h": "//deps:gcrypt/config-linux-aarch64.h",
-        "BUILD.bazel": "//deps:gcrypt/gcrypt.BUILD.bazel",
-    },
-    sha256 = "7ce33c2492221a0436f96a8500215e9f3e3dcb5fd26a757cd415e7a843babd5e",
-    strip_prefix = "libgcrypt-1.12.2",
-    urls = [
-        "https://gnupg.org/ftp/gcrypt/libgcrypt/libgcrypt-1.12.2.tar.bz2",
-    ],
-)
-
-http_archive(
-    name = "unixodbc",
-    build_file = "//deps:unixodbc.BUILD.bazel",
-    files = {
-        "x86_64/unixodbc_conf.h": "//deps/unixodbc/x86_64:unixodbc_conf.h",
-        "x86_64/config.h": "//deps/unixodbc/x86_64:config.h",
-        "aarch64/unixodbc_conf.h": "//deps/unixodbc/aarch64:unixodbc_conf.h",
-        "aarch64/config.h": "//deps/unixodbc/aarch64:config.h",
-        "libltdl/ltdl.h": "//deps:unixodbc/ltdl.h",
-    },
-    patch_strip = 1,
-    patches = [
-        "//deps:unixodbc/0001-Remove-unused-rcsid-strings.patch",
-    ],
-    sha256 = "4e2814de3e01fc30b0b9f75e83bb5aba91ab0384ee951286504bb70205524771",
-    strip_prefix = "unixODBC-2.3.14",
-    urls = [
-        "https://www.unixodbc.org/unixODBC-2.3.14.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "libxml2",
-    files = {
-        "config-linux-x86_64.h": "//deps:libxml2/config-linux-x86_64.h",
-        "config-linux-arm64.h": "//deps:libxml2/config-linux-arm64.h",
-        "BUILD.bazel": "//deps:libxml2/overlay.BUILD.bazel",
-    },
-    sha256 = "78262a6e7ac170d6528ebfe2efccdf220191a5af6a6cd61ea4a9a9a5042c7a07",
-    strip_prefix = "libxml2-2.15.3",
-    urls = [
-        "https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.3.tar.xz",
-    ],
-)
-
-http_archive(
-    name = "libxslt",
-    files = {
-        "config-linux-x86_64.h": "//deps:libxslt/config-linux-x86_64.h",
-        "config-linux-arm64.h": "//deps:libxslt/config-linux-arm64.h",
-        "BUILD.bazel": "//deps:libxslt/overlay.BUILD.bazel",
-    },
-    sha256 = "9acfe68419c4d06a45c550321b3212762d92f41465062ca4ea19e632ee5d216e",
-    strip_prefix = "libxslt-1.1.45",
-    urls = [
-        "https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.45.tar.xz",
-    ],
-)
-
-http_archive(
-    name = "dbus",
-    files = {
-        # TODO(agent-build): ensure all the macros defined in these headers are actually needed
-        # Once cleaned, replace install dir occurences with a placeholder for replacement.
-        "config-linux-x86_64.h": "//deps:dbus/config-linux-x86_64.h",
-        "config-linux-arm64.h": "//deps:dbus/config-linux-arm64.h",
-        "BUILD.bazel": "//deps:dbus/dbus.BUILD.bazel",
-    },
-    sha256 = "0ba2a1a4b16afe7bceb2c07e9ce99a8c2c3508e5dec290dbb643384bd6beb7e2",
-    strip_prefix = "dbus-1.16.2",
-    urls = [
-        "https://dbus.freedesktop.org/releases/dbus/dbus-1.16.2.tar.xz",
-    ],
-)
-
-http_archive(
-    name = "lua",
-    files = {
-        "BUILD.bazel": "//deps:lua/lua.BUILD.bazel",
-        "license_file": "//deps:lua/license",
-    },
-    sha256 = "7d5ea1b9cb6aa0b59ca3dde1c6adcb57ef83a1ba8e5432c0ecd06bf439b3ad88",
-    strip_prefix = "lua-5.4.6",
-    urls = [
-        "https://www.lua.org/ftp/lua-5.4.6.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "xmlsec",
-    files = {
-        "BUILD.bazel": "//deps:xmlsec/xmlsec.BUILD.bazel",
-        "config-linux-x86_64.h": "//deps:xmlsec/config-linux-x86_64.h",
-        "config-linux-arm64.h": "//deps:xmlsec/config-linux-arm64.h",
-    },
-    sha256 = "d82e93b69b8aa205a616b62917a269322bf63a3eaafb3775014e61752b2013ea",
-    strip_prefix = "xmlsec1-1.3.7",
-    urls = [
-        "https://github.com/lsh123/xmlsec/releases/download/1.3.7/xmlsec1-1.3.7.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "rpm",
-    files = {
-        "BUILD.bazel": "//deps:rpm/rpm.BUILD.bazel",
-        "config-linux-x86_64.h": "//deps:rpm/config-linux-x86_64.h",
-        "config-linux-arm64.h": "//deps:rpm/config-linux-arm64.h",
-    },
-    sha256 = "7d51e808138bd8f2ea59bd016f74c69497476eb8faada1067fcb8618ff813817",
-    strip_prefix = "rpm-rpm-4.18.1-release",
-    urls = [
-        "https://github.com/rpm-software-management/rpm/archive/refs/tags/rpm-4.18.1-release.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "krb5",
-    files = {
-        "BUILD.bazel": "//deps:krb5/krb5.BUILD.bazel",
-    },
-    patch_strip = 1,
-    patches = [
-        "//deps:krb5/0001-Fix-two-NegoEx-parsing-vulnerabilities.patch",
-    ],
-    sha256 = "b7a4cd5ead67fb08b980b21abd150ff7217e85ea320c9ed0c6dadd304840ad35",
-    strip_prefix = "krb5-1.21.3",
-    urls = [
-        "https://kerberos.org/dist/krb5/1.21/krb5-1.21.3.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "jemalloc",
-    build_file = "//deps:jemalloc.BUILD.bazel",
-    sha256 = "ef6f74fd45e95ee4ef7f9e19ebe5b075ca6b7fbe0140612b2a161abafb7ee179",
-    strip_prefix = "jemalloc-5.3.0",
-    urls = [
-        "https://github.com/jemalloc/jemalloc/archive/refs/tags/5.3.0.tar.gz",
-    ],
-)
-
-http_archive(
-    name = "openssl",
-    build_file = "//deps:openssl.BUILD.bazel",
-    patch_strip = 1,
-    patches = [
-        "//deps/openssl:0001-Set-the-install-name-to-use-rpath-instead-of-absolut.patch",
-    ],
-    sha256 = "603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a",
-    strip_prefix = "openssl-3.5.9",
-    urls = [
-        "https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz",
-        "https://www.openssl.org/source/openssl-3.5.9.tar.gz",
-    ],
 )
 
 http_archive(
@@ -412,14 +32,45 @@ http_archive(
     ],
 )
 
+# Static glibc (and libgcc_eh) for -static Linux links: hermetic-llvm ships shared-object glibc stubs only.
+# Same tarballs as the crosstool-NG GCC toolchains: glibc 2.17 on x86_64, 2.23 on aarch64.
 http_archive(
-    name = "systemd",
-    files = {
-        "BUILD.bazel": "//deps:systemd/systemd.BUILD.bazel",
-    },
-    sha256 = "acbd86d42ebc2b443722cb469ad215a140f504689c7a9133ecf91b235275a491",
-    strip_prefix = "systemd-253",
-    urls = [
-        "https://github.com/systemd/systemd/archive/refs/tags/v253.tar.gz",
-    ],
+    name = "glibc_static_x86_64",
+    build_file = "//deps:glibc_static.BUILD.bazel",
+    sha256 = "3e842665eecc8ebe8ebf8e6f391809a2124c362e97f3d7dfb2df78225c719342",
+    urls = ["https://dd-agent-build-artifacts.s3.amazonaws.com/toolchains/main/98b584a9d5921dfe1262878d9d7fc322288f919c6e24763401f7cf29194de9c7/x86_64/x86_64-linux-gnu-gcc.tar.xz"],
+)
+
+http_archive(
+    name = "glibc_static_aarch64",
+    build_file = "//deps:glibc_static.BUILD.bazel",
+    sha256 = "26b924f31f21c2d84a3f78954d295ff6eaeaa758dca39cb3c25178c2cfd00692",
+    urls = ["https://dd-agent-build-artifacts.s3.amazonaws.com/toolchains/main/3857f6dd078bb69ceb53e37536fa0e90eb7f3c2eefa1454f5f43376f02d8c9cc/aarch64/aarch64-linux-gnu-gcc.tar.xz"],
+)
+
+temurin_jre_version = "11.0.33.1+1"
+
+http_archive(
+    name = "temurin_jre_windows_x64",
+    build_file_content = """
+load("@rules_pkg//pkg:install.bzl", "pkg_install")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_files", "strip_prefix")
+
+pkg_files(
+    name = "files",
+    srcs = glob(["**"], exclude = ["BUILD.bazel", "REPO.bazel"]),
+    strip_prefix = strip_prefix.from_pkg(),
+)
+
+pkg_install(
+    name = "install",
+    srcs = [":files"],
+)
+""",
+    sha256 = "030d00896d3f2c1078e9f7e958b8e5c98c3334d3f4c50276fced97f43e65db19",
+    strip_prefix = "jdk-{}-jre".format(temurin_jre_version),
+    urls = ["https://github.com/adoptium/temurin11-binaries/releases/download/jdk-{}/OpenJDK11U-jre_x64_windows_hotspot_{}.zip".format(
+        temurin_jre_version.replace("+", "%2B"),
+        temurin_jre_version.replace("+", "_"),
+    )],
 )

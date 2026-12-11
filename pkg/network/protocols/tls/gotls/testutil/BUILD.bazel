@@ -8,6 +8,7 @@ go_library(
         "server.go",
         "server_builder.go",
     ],
+    data = ["//pkg/network/protocols/tls/gotls:testdata"],
     importpath = "github.com/DataDog/datadog-agent/pkg/network/protocols/tls/gotls/testutil",
     tags = ["manual"],
     visibility = ["//visibility:public"],

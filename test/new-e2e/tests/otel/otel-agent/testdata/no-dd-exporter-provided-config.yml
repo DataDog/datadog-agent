@@ -13,12 +13,13 @@ exporters:
       tags: []
     hostname: ""
     hostname_detection_timeout: 25s
-    idle_conn_timeout: 1m30s
+    keepalive:
+      idle_conn_timeout: 1m30s
+      max_idle_conns: 100
     logs:
       batch_wait: 5
       compression_level: 6
       use_compression: true
-    max_idle_conns: 100
     metrics:
       delta_ttl: 3600
       histograms:
@@ -45,12 +46,9 @@ exporters:
       randomization_factor: 0.5
     sending_queue:
       batch:
-      block_on_overflow: false
       num_consumers: 10
       queue_size: 1000
       sizer: {}
-      storage: null
-      wait_for_result: false
     timeout: 15s
     traces:
       compute_stats_by_span_kind: true
@@ -80,14 +78,12 @@ receivers:
         read_buffer_size: 524288
         transport: tcp
       http:
-        cors: null
         endpoint: 0.0.0.0:4318
-        idle_timeout: 0s
-        keep_alives_enabled: true
+        keepalive:
+          idle_timeout: 1m0s
         logs_url_path: /v1/logs
         metrics_url_path: /v1/metrics
         read_header_timeout: 0s
-        tls: null
         traces_url_path: /v1/traces
         transport: tcp
         write_timeout: 0s

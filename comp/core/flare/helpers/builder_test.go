@@ -6,7 +6,6 @@
 package helpers
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -19,7 +18,6 @@ import (
 
 	flarebuilder "github.com/DataDog/datadog-agent/comp/core/flare/builder"
 	"github.com/DataDog/datadog-agent/pkg/util/archive"
-	"github.com/DataDog/datadog-agent/pkg/util/hostname"
 	"github.com/DataDog/datadog-agent/pkg/util/hostname/validate"
 )
 
@@ -52,13 +50,28 @@ func assertFileContent(t *testing.T, fb *builder, expected string, path string) 
 }
 
 func getNewBuilder(t *testing.T) *builder {
-	f, err := NewFlareBuilder(false, flarebuilder.FlareArgs{})
+	f, err := NewFlareBuilder("test-hostname", false, flarebuilder.FlareArgs{})
 	require.NotNil(t, f)
 	require.NoError(t, err)
 
 	fb, success := f.(*builder)
 	require.True(t, success, "FlareBuilder returned by FlareBuilder is not a *builder type")
 	return fb
+}
+
+func TestNewFlareBuilderEmptyHostnameFallsBackToUnknown(t *testing.T) {
+	fb, err := NewFlareBuilder("", false, flarebuilder.FlareArgs{})
+	require.NoError(t, err)
+	require.IsType(t, &builder{}, fb)
+	b := fb.(*builder)
+
+	// Not calling Save would leave the temp dir behind.
+	t.Cleanup(func() {
+		require.NoError(t, b.logFile.Close())
+		require.NoError(t, os.RemoveAll(b.tmpDir))
+	})
+
+	require.Equal(t, filepath.Join(b.tmpDir, "unknown"), b.flareDir)
 }
 
 func TestNewFlareBuilder(t *testing.T) {
@@ -103,11 +116,8 @@ func TestSave(t *testing.T) {
 
 	tmpDir := t.TempDir()
 
-	hostname, err := hostname.Get(context.TODO())
-	if err != nil {
-		hostname = "unknown"
-	}
-	hostname = validate.CleanHostnameDir(hostname)
+	// getNewBuilder passes "test-hostname" to the builder.
+	hostname := validate.CleanHostnameDir("test-hostname")
 
 	err = archive.Unzip(archivePath, tmpDir)
 	assert.Nil(t, err)

@@ -14,6 +14,7 @@ import (
 	"go.uber.org/atomic"
 
 	model "github.com/DataDog/agent-payload/v5/process"
+	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator/config"
@@ -55,6 +56,7 @@ type CollectorMetadata struct {
 	SkippedReason                        string
 	SupportsTerminatedResourceCollection bool
 	IsGenericCollector                   bool
+	MaxMessageBytes                      *int
 }
 
 // CollectorTags returns static tags to be added to all resources collected by the collector.
@@ -92,6 +94,7 @@ func (cm CollectorMetadata) GroupVersion() string {
 
 // K8sCollectorRunConfig is the configuration used to initialize or run the kubernetes collector.
 type K8sCollectorRunConfig struct {
+	Tagger                      tagger.Component
 	APIClient                   *apiserver.APIClient
 	OrchestratorInformerFactory *OrchestratorInformerFactory
 }

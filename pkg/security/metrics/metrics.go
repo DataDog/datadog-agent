@@ -86,6 +86,9 @@ var (
 	// MetricDentryERPCResolutionTimeUs is the counter of eRPC average erpc dentry resolution time in a given instant, in microseconds
 	// Tags: -
 	MetricDentryERPCResolutionTimeUs = newRuntimeMetric(".dentry_resolver.erpc_avg_resolution_time_usec")
+	// MetricDentryMapKeyMismatch is the counter of userspace pathnames map lookups rejected due to a recycled LRU slot key mismatch
+	// Tags: -
+	MetricDentryMapKeyMismatch = newRuntimeMetric(".dentry_resolver.map_key_mismatch")
 
 	// DNS Resolver metrics
 
@@ -213,6 +216,9 @@ var (
 	// MetricProcessResolverFlushed is the name of the metric used to report the number cache flush
 	// Tags: -
 	MetricProcessResolverFlushed = newRuntimeMetric(".process_resolver.flushed")
+	// MetricProcessResolverContainerContextCleared is the name of the metric used to report the number of container contexts cleared
+	// Tags: -
+	MetricProcessResolverContainerContextCleared = newRuntimeMetric(".process_resolver.container_context_cleared")
 	// MetricProcessResolverArgsTruncated is the name of the metric used to report the number of args truncated
 	// Tags: -
 	MetricProcessResolverArgsTruncated = newRuntimeMetric(".process_resolver.args.truncated")
@@ -382,12 +388,34 @@ var (
 	// MetricSBOMResolverSBOMCacheMiss is the name of the metric used to report the number of SBOMs that weren't in cache
 	// Tags: -
 	MetricSBOMResolverSBOMCacheMiss = newRuntimeMetric(".sbom_resolver.sbom_cache.miss")
-	// MetricSBOMResolverEnrichedSBOMForwarded is the name of the metric used to report the number of enriched SBOMs forwarded to the core agent
+	// MetricSBOMResolverEnrichedSBOMForwarded is the name of the metric used to report the number of enriched SBOMs sent to the core agent,
+	// and to a command that collects workloads, such as agent check, while it runs
 	// Tags: -
 	MetricSBOMResolverEnrichedSBOMForwarded = newRuntimeMetric(".sbom_resolver.enriched_sbom_forwarded")
 	// MetricSBOMResolverEnrichedSBOMForwardDropped is the name of the metric used to report the number of enriched SBOMs dropped instead of being forwarded to the core agent
 	// Tags: -
 	MetricSBOMResolverEnrichedSBOMForwardDropped = newRuntimeMetric(".sbom_resolver.enriched_sbom_forward_dropped")
+
+	// SBOM usage recorder metrics
+
+	// MetricSBOMUsageWorkloads is the name of the metric used to report the count of workloads whose usage is recorded
+	// Tags: -
+	MetricSBOMUsageWorkloads = newRuntimeMetric(".sbom_usage.workloads")
+	// MetricSBOMUsageKeys is the name of the metric used to report the count of the keys of the files that ran, across workloads
+	// Tags: -
+	MetricSBOMUsageKeys = newRuntimeMetric(".sbom_usage.keys")
+	// MetricSBOMUsageTruncatedWorkloads is the name of the metric used to report the count of workloads that reached their bound of keys
+	// Tags: -
+	MetricSBOMUsageTruncatedWorkloads = newRuntimeMetric(".sbom_usage.truncated_workloads")
+	// MetricSBOMUsagePendingRecords is the name of the metric used to report the count of records waiting for the workload and the root mount of their container
+	// Tags: -
+	MetricSBOMUsagePendingRecords = newRuntimeMetric(".sbom_usage.pending_records")
+	// MetricSBOMUsageDroppedOpens is the name of the metric used to report the number of opens of host files dropped at the bound of those waiting to settle
+	// Tags: -
+	MetricSBOMUsageDroppedOpens = newRuntimeMetric(".sbom_usage.dropped_opens")
+	// MetricSBOMUsageDriftedContainers is the name of the metric used to report the count of containers whose package databases changed since the recorder first read them
+	// Tags: -
+	MetricSBOMUsageDriftedContainers = newRuntimeMetric(".sbom_usage.drifted_containers")
 
 	// CGroup resolver metrics
 
@@ -418,8 +446,11 @@ var (
 
 	// Security Profile metrics
 
-	// MetricSecurityProfileProfiles is the name of the metric used to report the count of Security Profiles per category
-	// Tags: in_kernel (true or false), anomaly_detection (true or false), workload_hardening (true or false)
+	// MetricSecurityProfileProfiles is the gauge of security profiles currently tracked by the
+	// Security Profile V2 manager on this host, enabled or disabled. V2 keeps one profile per
+	// image name, so each series is emitted with a value of 1. A profile disabled after reaching
+	// the max dump size stays tracked until it is removed.
+	// Tags: profile_image_name, profile_short_image (omitted when the short image is unknown)
 	MetricSecurityProfileProfiles = newRuntimeMetric(".security_profile.profiles")
 	// MetricSecurityProfileCacheLen is the name of the metric used to report the size of the Security Profile cache
 	// Tags: -
@@ -485,8 +516,8 @@ var (
 	MetricNamespaceResolverLonelyNetworkNamespace = newRuntimeMetric(".namespace_resolver.lonely_netns")
 	// MetricNamespaceResolverError is the name of the metric used to report the count of errors hit by the
 	// NamespaceResolver, mostly while attaching TC classifiers to network devices.
-	// Tags: error_type ('link_not_found', 'no_such_device', 'filter_not_found', 'classifier_exists',
-	// 'queue_full', 'netlink_socket', 'link_list', 'unknown')
+	// Tags: error_type ('link_not_found', 'no_such_device', 'setns', 'tcx_attach', 'filter_not_found',
+	// 'classifier_exists', 'queue_full', 'netlink_socket', 'link_list', 'filter_list', 'tcx_query', 'unknown')
 	MetricNamespaceResolverError = newRuntimeMetric(".namespace_resolver.error")
 
 	// Policies
@@ -531,8 +562,12 @@ var (
 	// Tags: - success, fails
 	MetricSelfTest = newRuntimeMetric(".self_test")
 	// MetricTCProgram is the name of the metric used to report the count of active TC programs
-	// Tags: -
+	// Tags: attach_mode ('legacy', 'tcx')
 	MetricTCProgram = newRuntimeMetric(".tc_program")
+	// MetricTCStaleLinks is the name of the metric used to count the TCX links detached because their device left
+	// the network namespace in which they were attached
+	// Tags: -
+	MetricTCStaleLinks = newRuntimeMetric(".tc.stale_links")
 
 	// Security Agent metrics
 
@@ -599,9 +634,12 @@ var (
 	// Tags: source (runtime, replay or related), event_type
 	MetricSecurityProfileV2EventsImmediate = newRuntimeMetric(".security_profile_v2.events.immediate")
 
-	// MetricSecurityProfileV2InsertionErrors is the name of the metric used to report activity-tree
-	// insertion failures that are not routine filtering rejections (i.e. unexpected errors).
-	// Tags: event_type, error_type
+	// MetricSecurityProfileV2InsertionErrors is the name of the metric used to report events that carry
+	// an error and activity-tree insertion failures that are not routine filtering rejections
+	// (i.e. unexpected errors), whether the profile manager kept the event in the process tree of a
+	// profile, kept it in its unattributed activity or dropped it. An event whose error doesn't prevent
+	// its insertion is only counted once it reaches the activity tree
+	// Tags: event_type, error_type, outcome (kept, unattributed or dropped)
 	MetricSecurityProfileV2InsertionErrors = newRuntimeMetric(".security_profile_v2.insertion_errors")
 
 	// Tag Resolution metrics
@@ -622,6 +660,10 @@ var (
 	// Tags: source (runtime or replay)
 	MetricSecurityProfileV2TagResolutionEventsDropped = newRuntimeMetric(".security_profile_v2.tag_resolution.events_dropped")
 
+	// MetricSecurityProfileV2TagResolutionEventsCapped is the name of the metric used to report events not queued because the tag resolution queue is full
+	// Tags: limit (cgroup or total)
+	MetricSecurityProfileV2TagResolutionEventsCapped = newRuntimeMetric(".security_profile_v2.tag_resolution.events_capped")
+
 	// MetricSecurityProfileV2TagResolutionCgroupsExpired is the name of the metric used to report cgroups cleaned up after 60s without ever resolving tags
 	// Tags: -
 	MetricSecurityProfileV2TagResolutionCgroupsExpired = newRuntimeMetric(".security_profile_v2.tag_resolution.cgroups_expired")
@@ -633,7 +675,7 @@ var (
 	// Event Processing metrics
 
 	// MetricSecurityProfileV2DisabledProfiles is the name of the metric used to report the amount of disabled profiles in this host
-	// Tags: profile_image_name, profile_image_tag
+	// Tags: profile_image_name, profile_image_tag, profile_short_image (omitted when the short image is unknown)
 	MetricSecurityProfileV2DisabledProfiles = newRuntimeMetric(".security_profile_v2.disabled_profiles")
 
 	// Persistence metrics
@@ -676,10 +718,20 @@ var (
 	// Tags: -
 	MetricSecurityProfileV2SampleRefreshMisses = newRuntimeMetric(".security_profile_v2.sample_refresh.misses")
 
+	// Path pattern metrics
+
+	// MetricSecurityProfileV2PathPatternsFileNodesMerged counts FileNode siblings absorbed by path-pattern merging.
+	// Tags: tree_type, profile_short_image (omitted when the short image is unknown)
+	MetricSecurityProfileV2PathPatternsFileNodesMerged = newRuntimeMetric(".security_profile_v2.path_patterns.file_nodes_merged")
+
+	// MetricSecurityProfileV2PathPatternsLookupHits counts path components absorbed by an existing pattern node instead of a node of their own name.
+	// Tags: tree_type, profile_short_image (omitted when the short image is unknown)
+	MetricSecurityProfileV2PathPatternsLookupHits = newRuntimeMetric(".security_profile_v2.path_patterns.lookup_hits")
+
 	// MetricSecurityProfileV2ProfileSize is the unified size metric for active security profiles.
-	// Tags: profile_image_name, profile_image_tag, storage (ram|disk).
-	// Note: profile_image_* is used instead of image_* to avoid collision with Datadog's
-	// container auto-tagging (the submitting agent's own image_name gets stamped on metrics).
+	// Tags: profile_image_name, profile_image_tag, storage (ram|disk), profile_short_image (omitted when unknown).
+	// Note: profile_image_* and profile_short_image are used instead of image_* and short_image to avoid
+	// collision with Datadog's container auto-tagging (the submitting agent's own image tags get stamped on metrics).
 	MetricSecurityProfileV2ProfileSize = newRuntimeMetric(".security_profile_v2.profile_size")
 
 	// Event sampling metrics (kernel-side)
@@ -691,6 +743,22 @@ var (
 	// MetricEventSampleSampled is the name of the metric used to report events that were sampled in kernel
 	// Tags: event_type
 	MetricEventSampleSampled = newRuntimeMetric(".event_sample.sampled")
+
+	// MetricEventSampleSentBelowThreshold is the name of the metric used to report events allowed below the pressure threshold
+	// Tags: event_type
+	MetricEventSampleSentBelowThreshold = newRuntimeMetric(".event_sample.sent_below_threshold")
+
+	// MetricEventSampleAllowedBetween is the name of the metric used to report events allowed by the rate limiter between the pressure thresholds
+	// Tags: event_type
+	MetricEventSampleAllowedBetween = newRuntimeMetric(".event_sample.allowed_between")
+
+	// MetricEventSampleDroppedBetween is the name of the metric used to report events dropped by the rate limiter between the pressure thresholds
+	// Tags: event_type
+	MetricEventSampleDroppedBetween = newRuntimeMetric(".event_sample.dropped_between")
+
+	// MetricEventSampleDroppedAboveCritical is the name of the metric used to report events dropped above the critical pressure threshold
+	// Tags: event_type
+	MetricEventSampleDroppedAboveCritical = newRuntimeMetric(".event_sample.dropped_above_critical")
 
 	// MetricSamplingPressureLevel is the name of the metric used to report the current sampling pressure level
 	// Tags: -
@@ -757,6 +825,23 @@ type ITMetric struct {
 	Subsystem string
 	// Name is the name of the metric, used to identify it
 	Name string
+}
+
+// ProfileShortImageTag is the statsd tag carrying a security profile's short image.
+// The name is not short_image: that tag is already applied by container auto-tagging
+// and would be overwritten by the submitting agent's own image.
+const ProfileShortImageTag = "profile_short_image"
+
+// WithProfileShortImage returns tags with profile_short_image appended when shortName is known,
+// without mutating tags' backing array.
+func WithProfileShortImage(tags []string, shortName string) []string {
+	if shortName == "" {
+		return tags
+	}
+	out := make([]string, len(tags)+1)
+	copy(out, tags)
+	out[len(tags)] = ProfileShortImageTag + ":" + shortName
+	return out
 }
 
 func newITRuntimeMetric(subsystem string, name string) ITMetric {

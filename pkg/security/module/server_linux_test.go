@@ -9,7 +9,10 @@ package module
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,7 +22,9 @@ import (
 	sbompb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/sbom"
 	sbompkg "github.com/DataDog/datadog-agent/pkg/sbom"
 	"github.com/DataDog/datadog-agent/pkg/security/probe"
+	"github.com/DataDog/datadog-agent/pkg/security/resolvers"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/sbom"
+	sbomtypes "github.com/DataDog/datadog-agent/pkg/security/resolvers/sbom/types"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/usersessions"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/containerutils"
 	"github.com/DataDog/datadog-agent/pkg/security/serializers"
@@ -66,10 +71,12 @@ func TestPendingMsgIsResolvedSSHSession(t *testing.T) {
 	assert.True(t, newMsg(0).isResolved(), "events of an unresolved session must not be delayed")
 }
 
-// sbomStream hands over the messages GetSBOMStream sends.
+// sbomStream hands over the messages GetSBOMStream sends, or fails to send
+// them when broken.
 type sbomStream struct {
 	grpc.ServerStream
-	sent chan *sbompb.SBOMMessage
+	sent   chan *sbompb.SBOMMessage
+	broken bool
 }
 
 func (s *sbomStream) Context() context.Context {
@@ -77,6 +84,9 @@ func (s *sbomStream) Context() context.Context {
 }
 
 func (s *sbomStream) Send(msg *sbompb.SBOMMessage) error {
+	if s.broken {
+		return errors.New("broken stream")
+	}
 	s.sent <- msg
 	return nil
 }
@@ -96,13 +106,13 @@ func TestGetSBOMStreamKind(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.want, func(t *testing.T) {
 			server := &SBOMAPIServer{
-				sboms:    make(chan *sbompkg.ScanResult, 1),
+				sboms:    newSBOMStreams(1),
 				stopChan: make(chan struct{}),
 			}
-			server.sboms <- &sbompkg.ScanResult{
+			server.sboms.push(&sbompkg.ScanResult{
 				Report:    sbom.NewPackagesReport(nil, containerutils.ContainerID(tt.requestID)),
 				RequestID: tt.requestID,
-			}
+			})
 
 			stream := &sbomStream{sent: make(chan *sbompb.SBOMMessage, 1)}
 			done := make(chan error)
@@ -128,6 +138,195 @@ func TestGetSBOMStreamKind(t *testing.T) {
 			if msg.ID != tt.requestID {
 				t.Errorf("ID = %q, want %q", msg.ID, tt.requestID)
 			}
+		})
+	}
+}
+
+// TestSendSBOMDropsUnmarshalableReport checks that a report that fails to
+// marshal goes nowhere and reads as unsent.
+func TestSendSBOMDropsUnmarshalableReport(t *testing.T) {
+	stream := &sbomStream{sent: make(chan *sbompb.SBOMMessage, 1)}
+	report := sbom.NewPackagesReport([]sbomtypes.Package{{Name: "\xff"}}, "0123456789ab")
+
+	sent, err := sendSBOM(stream, &sbompkg.ScanResult{Report: report, RequestID: "0123456789ab"})
+	require.NoError(t, err)
+	assert.False(t, sent)
+	assert.Empty(t, stream.sent)
+}
+
+// TestGetSBOMStreamRequeuesFailedSend checks that a report the stream fails to
+// send waits for the next stream, as the core agent reconnects.
+func TestGetSBOMStreamRequeuesFailedSend(t *testing.T) {
+	server := &SBOMAPIServer{
+		sboms:    newSBOMStreams(1),
+		stopChan: make(chan struct{}),
+	}
+	server.sboms.push(&sbompkg.ScanResult{
+		Report:    sbom.NewPackagesReport(nil, "0123456789ab"),
+		RequestID: "0123456789ab",
+	})
+
+	broken := &sbomStream{broken: true}
+	if err := server.GetSBOMStream(&sbompb.SBOMStreamParams{}, broken); err == nil {
+		t.Fatalf("GetSBOMStream returned no error on a broken stream")
+	}
+
+	stream := &sbomStream{sent: make(chan *sbompb.SBOMMessage, 1)}
+	done := make(chan error)
+	go func() {
+		done <- server.GetSBOMStream(&sbompb.SBOMStreamParams{}, stream)
+	}()
+
+	select {
+	case msg := <-stream.sent:
+		if msg.ID != "0123456789ab" {
+			t.Errorf("ID = %q, want 0123456789ab", msg.ID)
+		}
+	case err := <-done:
+		t.Fatalf("GetSBOMStream returned before sending: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatalf("the requeued report was never sent")
+	}
+
+	close(server.stopChan)
+	if err := <-done; err != nil {
+		t.Fatalf("GetSBOMStream: %v", err)
+	}
+}
+
+// replayedSBOMs replays its reports to each stream that opens, as the SBOM
+// resolver does.
+type replayedSBOMs []*sbompkg.ScanResult
+
+func (r replayedSBOMs) Replay(push func(*sbompkg.ScanResult), flush func() error) error {
+	for _, result := range r {
+		push(result)
+		if err := flush(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// streamOnce runs GetSBOMStream on stream until it waits, stops it, and returns
+// the report it sent, if any. It must run in a synctest bubble.
+func streamOnce(server *SBOMAPIServer, stream *sbomStream) (*sbompb.SBOMMessage, error) {
+	done := make(chan error, 1)
+	go func() {
+		done <- server.GetSBOMStream(&sbompb.SBOMStreamParams{}, stream)
+	}()
+	synctest.Wait()
+
+	var msg *sbompb.SBOMMessage
+	select {
+	case msg = <-stream.sent:
+	default:
+	}
+	close(server.stopChan)
+	return msg, <-done
+}
+
+// TestGetSBOMStreamReplays checks that a stream that opens gets the current
+// report of every SBOM, as the core agent does when it reconnects or restarts.
+func TestGetSBOMStreamReplays(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		server := &SBOMAPIServer{
+			sboms: newSBOMStreams(1),
+			replayer: replayedSBOMs{{
+				Report:    sbom.NewPackagesReport(nil, "0123456789ab"),
+				RequestID: "0123456789ab",
+			}},
+			stopChan: make(chan struct{}),
+		}
+
+		msg, err := streamOnce(server, &sbomStream{sent: make(chan *sbompb.SBOMMessage, 1)})
+		if err != nil {
+			t.Fatalf("GetSBOMStream: %v", err)
+		}
+		if msg == nil {
+			t.Fatalf("GetSBOMStream sent no report")
+		}
+		if msg.ID != "0123456789ab" {
+			t.Errorf("ID = %q, want 0123456789ab", msg.ID)
+		}
+	})
+}
+
+// TestGetSBOMStreamBroadcast checks that every open stream gets a report, as a
+// command such as agent check streams next to the core agent.
+func TestGetSBOMStreamBroadcast(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		server := &SBOMAPIServer{
+			sboms:    newSBOMStreams(1),
+			stopChan: make(chan struct{}),
+		}
+		streams := []*sbomStream{
+			{sent: make(chan *sbompb.SBOMMessage, 1)},
+			{sent: make(chan *sbompb.SBOMMessage, 1)},
+		}
+		done := make(chan error, len(streams))
+		for _, stream := range streams {
+			go func() {
+				done <- server.GetSBOMStream(&sbompb.SBOMStreamParams{}, stream)
+			}()
+		}
+		synctest.Wait()
+
+		server.sboms.push(&sbompkg.ScanResult{
+			Report:    sbom.NewPackagesReport(nil, "0123456789ab"),
+			RequestID: "0123456789ab",
+		})
+		synctest.Wait()
+
+		for i, stream := range streams {
+			select {
+			case msg := <-stream.sent:
+				if msg.ID != "0123456789ab" {
+					t.Errorf("stream %d: ID = %q, want 0123456789ab", i, msg.ID)
+				}
+			default:
+				t.Errorf("stream %d got no report", i)
+			}
+		}
+
+		close(server.stopChan)
+		for range streams {
+			if err := <-done; err != nil {
+				t.Errorf("GetSBOMStream: %v", err)
+			}
+		}
+	})
+}
+
+// TestRegisterSBOMCollector checks that system-probe serves the SBOM collector
+// where its probe resolves SBOMs, whose usage the core agent waits for.
+func TestRegisterSBOMCollector(t *testing.T) {
+	tests := []struct {
+		name   string
+		probe  *probe.Probe
+		served bool
+	}{
+		{
+			name:   "eBPF probe with an SBOM resolver",
+			probe:  &probe.Probe{PlatformProbe: &probe.EBPFProbe{Resolvers: &resolvers.EBPFResolvers{SBOMResolver: &sbom.Resolver{}}}},
+			served: true,
+		},
+		{
+			name:  "eBPF probe without an SBOM resolver",
+			probe: &probe.Probe{PlatformProbe: &probe.EBPFProbe{Resolvers: &resolvers.EBPFResolvers{}}},
+		},
+		{
+			name:  "eBPF-less probe",
+			probe: &probe.Probe{PlatformProbe: &probe.EBPFLessProbe{}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := grpc.NewServer()
+			registerSBOMCollector(server, &SBOMAPIServer{probe: tt.probe})
+			_, served := server.GetServiceInfo()[sbompb.SBOMCollector_ServiceDesc.ServiceName]
+			assert.Equal(t, tt.served, served)
 		})
 	}
 }

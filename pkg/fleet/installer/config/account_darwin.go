@@ -8,13 +8,20 @@
 package config
 
 const (
-	// agentConfigUser owns the configuration files the Agent reads. macOS reserves the
-	// unprefixed namespace for the operating system, so the Agent's account is _dd-agent.
-	agentConfigUser = "_dd-agent"
-	// agentConfigGroup is the group of the configuration files the Agent reads, the one the
-	// .dmg's postinstall script gives the whole configuration tree.
-	agentConfigGroup = "admin"
-	// agentConfigFileMode is the mode of every configuration file, the one the .dmg's
-	// postinstall script gives the whole configuration tree.
-	agentConfigFileMode = 0660
+	// AgentUser is the Agent's account on macOS, which owns the configuration files the Agent
+	// reads. macOS reserves the unprefixed namespace for the operating system, so it is _dd-agent.
+	// The installer's .dmg set-up uses it too.
+	AgentUser = "_dd-agent"
+	// AgentGroup is the group of the configuration files the Agent reads, the one the installer's
+	// .dmg set-up (secureConfig) gives the whole configuration tree.
+	AgentGroup = "admin"
+
+	// configDirRights and configFileRights are the access the .dmg set-up (secureConfig) gives the
+	// Agent's account on the configuration's directories and files, through an access control
+	// entry.
+	configDirRights  = "allow read,write,readattr,writeattr,readextattr,writeextattr,readsecurity,list,search,add_file,add_subdirectory,file_inherit,directory_inherit"
+	configFileRights = "allow read,write,readattr,writeattr,readextattr,writeextattr,readsecurity"
+	// AgentConfigDirACE and AgentConfigFileACE are those entries for the Agent's account.
+	AgentConfigDirACE  = "user:" + AgentUser + " " + configDirRights
+	AgentConfigFileACE = "user:" + AgentUser + " " + configFileRights
 )

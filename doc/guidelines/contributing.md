@@ -56,8 +56,8 @@ It's encouraged that both submitters and reviewers take a look at these guidelin
 
 We have safety measures to protect our repository. As an external contributor, you are required to:
 
-1. Sign our [Contributor License Agreement](https://cla.datadoghq.com/DataDog/datadog-agent) (CLA). You will receive a message once your PR is opened to sign the agreement.
 1. Provide signed commits before merging. To learn how to sign your commits, follow [this procedure from GitHub](https://docs.github.com/en/authentication/managing-commit-signature-verification/signing-commits).
+1. If you haven't signed our [Contributor License Agreement](https://gist.github.com/bits-bot/55bdc97a4fdad52d97feb4d6c3d1d618) (CLA) yet, you will be asked to sign it with an acknowledgement comment in your first PR.
 
 ### Keep it small, focused
 
@@ -247,9 +247,10 @@ For internal PRs (from people in the Datadog organization), you have few extra l
 - `community/help-wanted`: for community PRs where help is needed to finish it.
 - `community`: for community PRs.
 - `changelog/no-changelog`: for PRs that don't require a reno releasenote (useful for PRs only changing documentation or tests).
+- For PRs that change Agent binary code, `qa/done` and `qa/rc-required` are mutually exclusive: pick exactly one.
 - `qa/rc-required`: for changes that can only be validated on the Release Candidate, such as those needing workloads we cannot emulate or validation on prod during RC deployment. Explain why in the PR description; these PRs generate a QA card at RC time.
 - `qa/done` or `qa/no-code-change`: used to skip the QA week:
-    - `qa/done` label is recommended in case of code changes ***and*** manual / automated QA done before merge.
+    - `qa/done` label is recommended in case of code changes ***and*** QA done locally before opening the PR (built the binaries, ran them, exercised the changed behavior). Do not also add `qa/rc-required`.
     - `qa/no-code-change` is recommended if there's no code changes in the Agent binary code.
 
     /// note | Important

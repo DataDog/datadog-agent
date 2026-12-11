@@ -9,6 +9,7 @@ package run
 import (
 	"context"
 	"errors"
+	"expvar"
 	"fmt"
 	"net/http"
 	_ "net/http/pprof" // activate pprof profiling
@@ -38,6 +39,7 @@ import (
 	fxinstrumentation "github.com/DataDog/datadog-agent/comp/core/fxinstrumentation/fx"
 	healthprobe "github.com/DataDog/datadog-agent/comp/core/healthprobe/def"
 	healthprobefx "github.com/DataDog/datadog-agent/comp/core/healthprobe/fx"
+	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameimpl"
 	"github.com/DataDog/datadog-agent/comp/core/hostname/remotehostnameimpl"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	ipcfx "github.com/DataDog/datadog-agent/comp/core/ipc/fx"
@@ -47,6 +49,7 @@ import (
 	pidfx "github.com/DataDog/datadog-agent/comp/core/pid/fx"
 	pidimpl "github.com/DataDog/datadog-agent/comp/core/pid/impl"
 	remoteagentfx "github.com/DataDog/datadog-agent/comp/core/remoteagent/fx-systemprobe"
+	schemanoopfx "github.com/DataDog/datadog-agent/comp/core/schema/fx-noop"
 	secretsnoopfx "github.com/DataDog/datadog-agent/comp/core/secrets/fx-noop"
 	settings "github.com/DataDog/datadog-agent/comp/core/settings/def"
 	settingsfx "github.com/DataDog/datadog-agent/comp/core/settings/fx"
@@ -54,8 +57,10 @@ import (
 	sysprobeconfigfx "github.com/DataDog/datadog-agent/comp/core/sysprobeconfig/fx"
 	sysprobeconfigimpl "github.com/DataDog/datadog-agent/comp/core/sysprobeconfig/impl"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
+	nooptaggerfx "github.com/DataDog/datadog-agent/comp/core/tagger/fx-noop"
 	remoteTaggerFx "github.com/DataDog/datadog-agent/comp/core/tagger/fx-remote"
 	telemetryfx "github.com/DataDog/datadog-agent/comp/core/telemetry/fx"
+	workloadfilterfx "github.com/DataDog/datadog-agent/comp/core/workloadfilter/fx"
 	remoteWorkloadfilterfx "github.com/DataDog/datadog-agent/comp/core/workloadfilter/fx-remote"
 	wmcatalog "github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/catalog-remote"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
@@ -114,7 +119,13 @@ type cliParams struct {
 	pidfilePath string
 }
 
-const configSyncTimeout = 10 * time.Second
+const (
+	// configSyncTimeout is the timeout of each config sync request to the core agent
+	configSyncTimeout = 3 * time.Second
+	// configSyncOnInitTimeout is how long config sync retries at startup before failing,
+	// leaving time for the core agent to start its IPC server
+	configSyncOnInitTimeout = 30 * time.Second
+)
 
 // Commands returns a slice of subcommands for the 'system-probe' command.
 func Commands(globalParams *command.GlobalParams) []*cobra.Command {
@@ -132,6 +143,7 @@ func commands(globalParams *command.GlobalParams, execFn spliteExecFunc, executa
 		Short: "Run the System Probe",
 		Long:  `Runs the system-probe in the foreground`,
 		RunE: func(_ *cobra.Command, _ []string) error {
+			coreAgentIPC := coreAgentIPCEnabled(globalParams.ConfFilePath, globalParams.FleetPoliciesDirPath)
 			opts := []fx.Option{
 				fx.Invoke(func(_ log.Component) {
 					ddruntime.SetMaxProcs()
@@ -145,9 +157,15 @@ func commands(globalParams *command.GlobalParams, execFn spliteExecFunc, executa
 				)),
 				fx.Supply(sysprobeconfigimpl.NewParams(sysprobeconfigimpl.WithSysProbeConfFilePath(globalParams.ConfFilePath), sysprobeconfigimpl.WithFleetPoliciesDirPath(globalParams.FleetPoliciesDirPath))),
 				fx.Supply(pidimpl.NewParams(cliParams.pidfilePath)),
-				fx.Supply(configstreamconsumer.NewParams(systemProbeBootstrapClient, globalParams.DatadogConfFilePath())),
-				configstreamconsumerfx.Module(),
-				getSharedFxOption(),
+				getSharedFxOption(coreAgentIPC),
+			}
+			// The config component takes the consumer as an optional dependency, so it can
+			// simply be left out when there is no core agent to stream the config from.
+			if coreAgentIPC {
+				opts = append(opts,
+					fx.Supply(configstreamconsumer.NewParams(systemProbeBootstrapClient, globalParams.DatadogConfFilePath())),
+					configstreamconsumerfx.Module(),
+				)
 			}
 			return fxutil.OneShot(run, opts...)
 		},
@@ -174,10 +192,16 @@ func tryExecSPLite(sysConfig sysprobeconfig.Component, _ pid.Component, pidParam
 	}
 }
 
-func getSharedFxOption() fx.Option {
+// getSharedFxOption returns the fx options shared by every way of running system-probe.
+// When coreAgentIPC is false, system-probe runs isolated from the core agent by design
+// (e.g. inside a microVM), so every component that would talk to it is replaced by a
+// local or no-op implementation, or left out.
+func getSharedFxOption(coreAgentIPC bool) fx.Option {
 	return fx.Options(
+		coreAgentFxOptions(coreAgentIPC),
 		fx.Supply(log.ForDaemon(command.LoggerName, "log_file", common.DefaultLogFile())),
 		config.Module(),
+		schemanoopfx.Module(),
 		delegatedauthnoopfx.Module(),
 		sysprobeconfigfx.Module(),
 		systemprobeloggerfx.Module(),
@@ -195,13 +219,10 @@ func getSharedFxOption() fx.Option {
 			}
 		}),
 		healthprobefx.Module(),
-		wmcatalog.GetCatalog(),
 		workloadmetafx.Module(workloadmeta.Params{
 			AgentType: workloadmeta.Remote,
 		}),
-		remoteWorkloadfilterfx.Module(),
 		ipcfx.ModuleReadWrite(),
-		remoteTaggerFx.Module(tagger.NewRemoteParams()),
 		autoexitfx.Module(),
 		fx.Provide(func(sysprobeconfig sysprobeconfig.Component) settings.Params {
 			profilingGoRoutines := commonsettings.NewProfilingGoroutines()
@@ -228,12 +249,6 @@ func getSharedFxOption() fx.Option {
 		fx.Provide(func(config config.Component, statsd statsd.Component) (ddgostatsd.ClientInterface, error) {
 			return statsd.CreateForHostPort(configutils.GetBindHost(config), config.GetInt("dogstatsd_port"))
 		}),
-		remotehostnameimpl.Module(
-			remotehostnameimpl.WithMaxAttempts(10),
-			remotehostnameimpl.WithMaxRetryDelay(15*time.Second),
-		),
-		configsyncfx.Module(configsync.NewParams(configSyncTimeout, true, configSyncTimeout)),
-		remoteagentfx.Module(),
 		fxinstrumentation.Module(),
 		localtraceroute.Module(),
 		connectionsforwarderfx.Module(),
@@ -241,6 +256,36 @@ func getSharedFxOption() fx.Option {
 		eventplatformfx.Module(eventplatform.NewDefaultParams()),
 		rdnsquerierfx.Module(),
 		npcollectorfx.Module(),
+	)
+}
+
+// coreAgentFxOptions returns the components that depend on reaching the core agent.
+func coreAgentFxOptions(coreAgentIPC bool) fx.Option {
+	if !coreAgentIPC {
+		return fx.Options(
+			nooptaggerfx.Module(),
+			workloadfilterfx.Module(),
+			hostnameimpl.Module(),
+			// Remote Configuration is served by the core agent: turn it off so that
+			// neither the RC client nor the CWS RC policy provider try to reach it.
+			// A decorator, unlike an invoke, applies before any component sees the
+			// config, whatever the order fx builds them in.
+			fx.Decorate(func(cfg config.Component) config.Component {
+				cfg.Set("remote_configuration.enabled", false, model.SourceAgentRuntime)
+				return cfg
+			}),
+		)
+	}
+	return fx.Options(
+		wmcatalog.GetCatalog(),
+		remoteWorkloadfilterfx.Module(),
+		remoteTaggerFx.Module(tagger.NewRemoteParams()),
+		remotehostnameimpl.Module(
+			remotehostnameimpl.WithMaxAttempts(10),
+			remotehostnameimpl.WithMaxRetryDelay(15*time.Second),
+		),
+		configsyncfx.Module(configsync.NewParams(configSyncTimeout, true, configSyncOnInitTimeout)),
+		remoteagentfx.Module(),
 	)
 }
 
@@ -343,8 +388,9 @@ func startSystemProbe(rcclient rcclient.Component, settings settings.Component, 
 	setupInternalProfiling(settings, deps.SysprobeConfig, configPrefix, deps.Log)
 
 	if isValidPort(cfg.DebugPort) {
+		var telemetryHandler http.Handler
 		if cfg.TelemetryEnabled {
-			http.Handle("/telemetry", deps.Telemetry.Handler())
+			telemetryHandler = deps.Telemetry.Handler()
 			deps.Telemetry.RegisterCollector(ebpftelemetry.NewDebugFsStatCollector())
 			if pc := ebpftelemetry.NewPerfUsageCollector(); pc != nil {
 				deps.Telemetry.RegisterCollector(pc)
@@ -357,10 +403,7 @@ func startSystemProbe(rcclient rcclient.Component, settings settings.Component, 
 			}
 		}
 		go func() {
-			common.ExpvarServer = &http.Server{
-				Addr:    fmt.Sprintf("127.0.0.1:%d", cfg.DebugPort),
-				Handler: http.DefaultServeMux,
-			}
+			common.ExpvarServer = newDebugPortServer(cfg.DebugPort, telemetryHandler)
 			if err := common.ExpvarServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				deps.Log.Errorf("error creating expvar server on %v: %v", common.ExpvarServer.Addr, err)
 			}
@@ -408,6 +451,20 @@ func setupInternalProfiling(settings settings.Component, cfg model.Reader, confi
 		if err != nil {
 			log.Errorf("Error starting profiler: %v", err)
 		}
+	}
+}
+
+// newDebugPortServer keeps profiling endpoints off the loopback debug port; they stay on the
+// permission-restricted system-probe socket.
+func newDebugPortServer(port int, telemetryHandler http.Handler) *http.Server {
+	mux := http.NewServeMux()
+	mux.Handle("GET /debug/vars", expvar.Handler())
+	if telemetryHandler != nil {
+		mux.Handle("/telemetry", telemetryHandler)
+	}
+	return &http.Server{
+		Addr:    fmt.Sprintf("127.0.0.1:%d", port),
+		Handler: mux,
 	}
 }
 

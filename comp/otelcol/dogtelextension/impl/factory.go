@@ -132,7 +132,7 @@ func createDefaultConfig() component.Config {
 	trueVal := true
 	return &Config{
 		EnableMetadataCollection: &trueVal,
-		MetadataInterval:         300, // 5 minutes
+		MetadataInterval:         0, // The Agent's host metadata interval
 		EnableTaggerServer:       false,
 		TaggerServerPort:         0, // Auto-assign
 		TaggerServerAddr:         "localhost",

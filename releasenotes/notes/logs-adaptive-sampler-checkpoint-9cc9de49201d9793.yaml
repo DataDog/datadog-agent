@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Fix file log offsets when adaptive sampling drops log lines. A later
+    acknowledged log now advances the saved offset past preceding sampled lines.

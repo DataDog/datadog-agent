@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agentparams"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/ec2"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners"
@@ -20,6 +19,7 @@ import (
 
 type ec2VMDirectSuite struct {
 	e2e.BaseSuite[hostHttpbinEnv]
+	npmToolsSource string // set by the provisioner, see pullNPMToolsImage
 }
 
 // TestEC2VMSuite will validate running the agent on a single EC2 VM
@@ -29,7 +29,7 @@ func TestEC2VMDirectSuite(t *testing.T) {
 
 	e2eParams := []e2e.SuiteOption{e2e.WithProvisioner(provisioners.NewTypedPulumiProvisioner(
 		"hostHttpbin",
-		hostDockerHttpbinEnvProvisioner(ec2.WithAgentOptions(agentparams.WithSystemProbeConfig(systemProbeConfigNPMDirect))),
+		hostDockerHttpbinEnvProvisioner(&s.npmToolsSource, ec2.WithAgentOptions(agentparams.WithSystemProbeConfig(systemProbeConfigNPMDirect))),
 		nil,
 	))}
 
@@ -48,7 +48,7 @@ func (v *ec2VMDirectSuite) SetupSuite() {
 	v.Env().RemoteHost.Reconnect()
 
 	// prefetch docker image locally
-	v.Env().RemoteHost.MustExecute("docker pull ghcr.io/datadog/apps-npm-tools:" + apps.Version)
+	pullNPMToolsImage(v.Env().RemoteHost, v.npmToolsSource)
 }
 
 // BeforeTest will be called before each test
@@ -97,35 +97,33 @@ func (v *ec2VMDirectSuite) TestFakeIntakeNPM_DockerRequests() {
 	testURL := "http://" + v.Env().HTTPBinHost.Address + ":8080/"
 
 	// generate a connection
-	v.Env().RemoteHost.MustExecute("docker run --rm ghcr.io/datadog/apps-npm-tools:" + apps.Version + " curl " + testURL)
+	v.Env().RemoteHost.MustExecute("docker run --rm " + npmToolsImage + " curl " + testURL)
 
 	test1HostFakeIntakeNPM(&v.BaseSuite, v.Env().FakeIntake)
 }
 
 // TestFakeIntakeNPM600cnxBucket_HostRequests Validate the agent can communicate with the (fake) backend and send connections
 // every 30 seconds with a maximum of 600 connections per payloads, if more another payload will follow.
-//   - looking for 1 host to send CollectorConnections payload to the fakeintake
-//   - looking for n payloads and check if the last 2 have a maximum span of 200ms
+//   - looking for a collection split into several payloads of at most 600 connections, sent together
 func (v *ec2VMDirectSuite) TestFakeIntakeNPM600cnxBucket_HostRequests() {
 	testURL := "http://" + v.Env().HTTPBinHost.Address + ":8080/"
 
-	// generate connections
-	v.Env().RemoteHost.MustExecute("ab -n 1500 -c 600 " + testURL)
-
-	test1HostFakeIntakeNPM600cnxBucket(&v.BaseSuite, v.Env().FakeIntake)
+	test1HostFakeIntakeNPM600cnxBucket(&v.BaseSuite, v.Env().FakeIntake, v.Env().HTTPBinHost.Address, func() {
+		// generate connections
+		v.Env().RemoteHost.MustExecute("ab -n 1500 -c 600 " + testURL)
+	})
 }
 
 // TestFakeIntakeNPM600cnxBucket_DockerRequests Validate the agent can communicate with the (fake) backend and send connections
 // every 30 seconds with a maximum of 600 connections per payloads, if more another payload will follow.
-//   - looking for 1 host to send CollectorConnections payload to the fakeintake
-//   - looking for n payloads and check if the last 2 have a maximum span of 200ms
+//   - looking for a collection split into several payloads of at most 600 connections, sent together
 func (v *ec2VMDirectSuite) TestFakeIntakeNPM600cnxBucket_DockerRequests() {
 	testURL := "http://" + v.Env().HTTPBinHost.Address + ":8080/"
 
-	// generate connections
-	v.Env().RemoteHost.MustExecute("docker run --rm ghcr.io/datadog/apps-npm-tools:" + apps.Version + " ab -n 1500 -c 600 " + testURL)
-
-	test1HostFakeIntakeNPM600cnxBucket(&v.BaseSuite, v.Env().FakeIntake)
+	test1HostFakeIntakeNPM600cnxBucket(&v.BaseSuite, v.Env().FakeIntake, v.Env().HTTPBinHost.Address, func() {
+		// generate connections
+		v.Env().RemoteHost.MustExecute("docker run --rm " + npmToolsImage + " ab -n 1500 -c 600 " + testURL)
+	})
 }
 
 // TestFakeIntakeNPM_TCP_UDP_DNS_HostRequests validate we received tcp, udp, and DNS connections
@@ -146,8 +144,8 @@ func (v *ec2VMDirectSuite) TestFakeIntakeNPM_TCP_UDP_DNS_DockerRequests() {
 	testURL := "http://" + v.Env().HTTPBinHost.Address + ":8080/"
 
 	// generate connections
-	v.Env().RemoteHost.MustExecute("docker run --rm ghcr.io/datadog/apps-npm-tools:" + apps.Version + " curl " + testURL)
-	v.Env().RemoteHost.MustExecute("docker run --rm ghcr.io/datadog/apps-npm-tools:" + apps.Version + " dig @8.8.8.8 www.google.ch")
+	v.Env().RemoteHost.MustExecute("docker run --rm " + npmToolsImage + " curl " + testURL)
+	v.Env().RemoteHost.MustExecute("docker run --rm " + npmToolsImage + " dig @8.8.8.8 www.google.ch")
 
 	test1HostFakeIntakeNPMTCPUDPDNS(&v.BaseSuite, v.Env().FakeIntake)
 }
@@ -158,7 +156,7 @@ func (v *ec2VMDirectSuite) TestFakeIntakeNPM_ResolvConf_DockerRequests() {
 	testURL := "http://" + v.Env().HTTPBinHost.Address + ":8080/"
 
 	// generate a connection from a Docker container
-	v.Env().RemoteHost.MustExecute("docker run --rm ghcr.io/datadog/apps-npm-tools:" + apps.Version + " curl " + testURL)
+	v.Env().RemoteHost.MustExecute("docker run --rm " + npmToolsImage + " curl " + testURL)
 
 	test1HostFakeIntakeNPMResolvConf(&v.BaseSuite, v.Env().FakeIntake)
 }

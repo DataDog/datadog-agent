@@ -1,0 +1,16 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    APM: The trace-agent now rejects ``/v1.0/traces`` payloads in which a tracer
+    sends a string inline that it already sent in the same payload. Previously,
+    such payloads were accepted, but string references that followed the
+    duplicate silently resolved to the wrong values.
+    Rejected payloads are counted in ``datadog.trace_agent.normalizer.traces_dropped``
+    with the ``reason:duplicate_streaming_string`` tag.

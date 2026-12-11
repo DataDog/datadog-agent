@@ -13,6 +13,9 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,6 +26,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/delegatedauth/api"
 	"github.com/DataDog/datadog-agent/comp/core/delegatedauth/api/cloudauth/aws"
 	cloudauthconfig "github.com/DataDog/datadog-agent/comp/core/delegatedauth/api/cloudauth/config"
+	"github.com/DataDog/datadog-agent/comp/core/delegatedauth/api/cloudauth/oidc"
 	"github.com/DataDog/datadog-agent/comp/core/delegatedauth/common"
 	delegatedauth "github.com/DataDog/datadog-agent/comp/core/delegatedauth/def"
 	"github.com/DataDog/datadog-agent/comp/core/status"
@@ -46,12 +50,176 @@ const (
 	startupRetryInitialInterval = 5 * time.Second
 	startupRetryMaxInterval     = 5 * time.Minute
 	startupRetryAttemptTimeout  = time.Minute
+	// minSharedRefreshInterval floors the shortened interval an instance takes after reusing a
+	// nearly-expired shared key, so anchoring can never spin the refresh loop.
+	minSharedRefreshInterval = time.Minute
+	// maxSharedExchangeAttempts bounds the passes an instance makes at a shared exchange,
+	// counting the first: it re-enters only when the leader it waited on abandoned its attempt.
+	maxSharedExchangeAttempts = 3
 )
 
 var (
 	errWritebackBlocked       = errors.New("delegated auth config writeback did not take effect")
 	errWritebackTargetChanged = errors.New("delegated auth config writeback target changed")
 )
+
+// endpointRegistration captures the immutable routing and writeback identity.
+type endpointRegistration struct {
+	orgUUID string
+	// originalDirective is immutable and matches entries reverted by a racing write.
+	originalDirective string
+	// targetSite is the exchange site. Empty means use the primary site.
+	targetSite string
+	// additionalEndpointDomain routes map-shape writeback under additionalEndpointsConfigKey.
+	additionalEndpointDomain     string
+	additionalEndpointsConfigKey string
+	// additionalEndpointKeyIndex is the original position in the domain's key list.
+	additionalEndpointKeyIndex int
+	// additionalEndpointsListConfigKey routes list-shape writeback, instead of the domain.
+	additionalEndpointsListConfigKey string
+	listEntryIndex                   int
+	// additionalEndpointIdentity binds list writeback to the original route.
+	additionalEndpointIdentity string
+}
+
+func endpointRegistrationFor(params delegatedauth.InstanceParams) endpointRegistration {
+	return endpointRegistration{
+		orgUUID:                          params.OrgUUID,
+		originalDirective:                params.AdditionalEndpointDirective,
+		targetSite:                       resolveTargetSite(params),
+		additionalEndpointDomain:         params.AdditionalEndpointDomain,
+		additionalEndpointsConfigKey:     params.AdditionalEndpointsConfigKey,
+		additionalEndpointKeyIndex:       params.AdditionalEndpointKeyIndex,
+		additionalEndpointsListConfigKey: params.AdditionalEndpointsListConfigKey,
+		listEntryIndex:                   params.ListEntryIndex,
+		additionalEndpointIdentity:       params.AdditionalEndpointIdentity,
+	}
+}
+
+// credentialKey identifies an intake-key exchange. Two instances with the same key send an
+// equivalent proof to the same endpoint and get back an interchangeable credential, so one
+// exchange serves both. Config enrols one instance per DELA[...] directive, and an agent
+// dual-shipping several pipelines to one org registers many directives that all reduce to a
+// single key.
+type credentialKey struct {
+	orgUUID string
+	// exchangeURL is the resolved intake-key URL, not the configured target. Pipeline hosts
+	// differ per product (agent.datadoghq.com, agent-http-intake.logs.datadoghq.com,
+	// intake.profile.datadoghq.eu, ...) but normalize to one API domain, so grouping on the raw
+	// target would split instances that exchange against the very same endpoint.
+	exchangeURL string
+	// fingerprint distinguishes provider configurations that produce different credentials.
+	// Never empty for a shareable instance; see providerFingerprint.
+	fingerprint string
+}
+
+// credentialCell holds one group's key and the exchange currently producing the next one.
+//
+// Instances that wake together share a single request: the first becomes the leader and the rest
+// wait on its result rather than queuing their own attempts behind it. Sharing the outcome, and
+// not just the slot, is what keeps a failing endpoint from turning N concurrent refreshes into N
+// sequential ones - at a 30s HTTP timeout, twenty directives queued one behind another would put
+// the last instance ten minutes past due for no extra chance of success.
+//
+// mu guards every field and is never held across the exchange itself.
+type credentialCell struct {
+	mu        sync.Mutex
+	inflight  *exchangeAttempt
+	apiKey    string
+	fetchedAt time.Time
+}
+
+// exchangeAttempt is one in-flight exchange, and the result every instance waiting on it receives.
+// Its fields are written once, before done is closed, and only read afterwards.
+type exchangeAttempt struct {
+	done      chan struct{}
+	apiKey    string
+	fetchedAt time.Time
+	err       error
+	// abandoned means the leader stopped because its own context ended, so err describes the
+	// leader's lifecycle rather than the endpoint and a live waiter should try again itself.
+	abandoned bool
+}
+
+// errExchangeInterrupted is what waiters see if the leader never reached the end of its exchange,
+// which outside a panic should not happen.
+var errExchangeInterrupted = errors.New("delegated auth exchange did not complete")
+
+// wait blocks until the attempt finishes, giving up if ctx is done first.
+func (a *exchangeAttempt) wait(ctx context.Context) error {
+	select {
+	case <-a.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func newCredentialCell() *credentialCell {
+	return &credentialCell{}
+}
+
+// providerFingerprint identifies a provider configuration for credential sharing, and returns
+// "" for a configuration that must not share.
+//
+// Sharing is safe only when the proof inputs are stable for the life of the process, as they are
+// for AWS (role identity plus region). OIDC deliberately re-reads its token file on every
+// exchange so that an out-of-band rotation is picked up at the next refresh; reusing a sibling's
+// key by age would defeat that, so OIDC always exchanges for itself. A provider added later
+// falls through to "" and does not share until someone makes that call deliberately.
+func providerFingerprint(config common.ProviderConfig) string {
+	switch cfg := config.(type) {
+	case *cloudauthconfig.AWSProviderConfig:
+		return cloudauthconfig.ProviderAWS + "|" + cfg.Region
+	default:
+		return ""
+	}
+}
+
+// credentialKeyFor returns the instance's exchange identity and whether it may share at all.
+// The URL is resolved per call rather than cached on the instance, so that a change to the
+// primary site moves instances onto a new cell instead of reusing a key minted against the old one.
+func (d *delegatedAuthComponent) credentialKeyFor(instance *authInstance) (credentialKey, bool) {
+	if instance.credentialFingerprint == "" {
+		return credentialKey{}, false
+	}
+	exchangeURL, err := api.ResolveTokenURL(d.config, instance.targetSite)
+	if err != nil || exchangeURL == "" {
+		// An unresolvable target has no sound identity to group on. Fall back to exchanging
+		// alone; authenticate reports the real error.
+		return credentialKey{}, false
+	}
+	return credentialKey{
+		orgUUID:     instance.orgUUID,
+		exchangeURL: normalizeExchangeURL(exchangeURL),
+		fingerprint: instance.credentialFingerprint,
+	}, true
+}
+
+// normalizeExchangeURL canonicalizes a resolved exchange URL for use as a grouping identity, so
+// that two spellings of one endpoint land on one cell. It is never used for the request itself.
+//
+// An instance registered from a bare DELA[...] directive has no target site, so its URL comes
+// from GetInfraEndpoint, which returns well-known sites in FQDN form with a trailing dot
+// (convert_dd_site_fqdn, on by default). An additional_endpoints instance carries the domain from
+// config, which has no trailing dot. Without this, the agent's primary api_key directive and an
+// additional_endpoints directive for the same org never share - which is the case this whole
+// mechanism exists for.
+func normalizeExchangeURL(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" {
+		return raw
+	}
+	host := strings.ToLower(parsed.Host)
+	if bare, port, splitErr := net.SplitHostPort(host); splitErr == nil {
+		host = net.JoinHostPort(strings.TrimSuffix(bare, "."), port)
+	} else {
+		host = strings.TrimSuffix(host, ".")
+	}
+	parsed.Scheme = strings.ToLower(parsed.Scheme)
+	parsed.Host = host
+	return parsed.String()
+}
 
 type startupRecovery struct {
 	ctx                 context.Context
@@ -60,6 +228,7 @@ type startupRecovery struct {
 	consecutiveFailures int
 	lastError           error
 	nextRetry           time.Time
+	registration        endpointRegistration
 }
 
 // detectAWSCredentialSource is a seam for tests. The real detection probes IMDS as its last step,
@@ -72,6 +241,8 @@ var errDelegatedAuthDisabled = errors.New("delegated auth disabled: no supported
 
 // authInstance holds the state for a single delegated auth configuration (one API key target).
 type authInstance struct {
+	endpointRegistration
+
 	apiKey          *string
 	provider        common.Provider
 	authConfig      *common.AuthConfig
@@ -79,31 +250,12 @@ type authInstance struct {
 	apiKeyConfigKey string // Configuration key where the API key should be written
 	providerName    string
 	providerRegion  string
-
-	// targetSite is the site to exchange the auth proof against. Empty means use the primary site.
-	targetSite string
-
-	// additionalEndpointDomain, if set, routes the key into the map-shape config at
-	// additionalEndpointsConfigKey under this domain instead of apiKeyConfigKey.
-	additionalEndpointDomain string
-	// additionalEndpointsConfigKey is the map-shape config path. Only set when additionalEndpointDomain is set.
-	additionalEndpointsConfigKey string
-	// additionalEndpointKeyIndex is this instance's position in the domain's key list. Only used
-	// when additionalEndpointDomain is set. See InstanceParams.AdditionalEndpointKeyIndex.
-	additionalEndpointKeyIndex int
-	// additionalEndpointsListConfigKey, if set, routes the key into the list-shape config at
-	// this path. Mutually exclusive with additionalEndpointDomain.
-	additionalEndpointsListConfigKey string
-	// listEntryIndex is this instance's position in the list. Only used when additionalEndpointsListConfigKey is set.
-	listEntryIndex int
-	// additionalEndpointIdentity binds list writeback to the original route.
-	additionalEndpointIdentity string
+	// credentialFingerprint groups instances whose exchange yields an interchangeable key.
+	// Empty means this instance always exchanges for itself.
+	credentialFingerprint string
 	// lastWrittenValue is the value most recently written to the target, starting with the
 	// DELA[...] directive text. Used to find-and-replace this instance's own entry on each refresh.
 	lastWrittenValue string
-	// originalDirective is the literal DELA[...] text, never changes. Used as a fallback match
-	// in case a racing write reverted the entry back to the raw directive.
-	originalDirective string
 
 	// Exponential backoff for retry intervals
 	backoff *backoff.ExponentialBackOff
@@ -113,6 +265,12 @@ type authInstance struct {
 
 	// consecutiveFailures tracks failures for status reporting
 	consecutiveFailures int
+
+	// keyFetchedAt is when the key this instance currently holds was exchanged, by this instance
+	// or by a sibling sharing its cell. It is what distinguishes a sibling's newer exchange from
+	// the instance's own key. Written only by the instance's owner (addInstanceOnce, then its
+	// refresh goroutine) under d.mu.
+	keyFetchedAt time.Time
 
 	// lastRefresh, nextRefresh, and lastError are for status reporting only.
 	lastRefresh time.Time
@@ -153,8 +311,20 @@ type delegatedAuthComponent struct {
 	// validation, and replacement handoff. Separate from mu to avoid deadlocking with OnUpdate callbacks.
 	additionalEndpointsMu sync.Mutex
 
+	// credentialsMu guards the credentials map itself, not the cells in it; a cell is held for
+	// the duration of a network exchange, so it must not block lookups for other keys. The map
+	// is bounded by the distinct exchanges the config declares and is not pruned.
+	credentialsMu sync.Mutex
+	credentials   map[credentialKey]*credentialCell
+
 	clock              clock.Clock
 	addInstanceAttempt func(context.Context, delegatedauth.InstanceParams) error
+	// exchangeAPIKey is a seam for tests, which cannot reach the real intake-key endpoint.
+	exchangeAPIKey func(context.Context, *authInstance) (*string, error)
+	// onSharedExchangeWait, when set, is called just before an instance parks on a sibling's
+	// in-flight exchange. A seam for tests that need every waiter queued before releasing the
+	// leader, so they can assert on the join path without sleeping.
+	onSharedExchangeWait func()
 }
 
 // Provides list the provided interfaces from the delegatedauth Component
@@ -168,6 +338,7 @@ func NewComponent() Provides {
 	comp := &delegatedAuthComponent{
 		instances:         make(map[string]*authInstance),
 		startupRecoveries: make(map[string]*startupRecovery),
+		credentials:       make(map[credentialKey]*credentialCell),
 		clock:             clock.New(),
 	}
 
@@ -177,22 +348,11 @@ func NewComponent() Provides {
 	}
 }
 
-// newBackoff creates an ExponentialBackOff configured for delegated auth refresh.
-// It uses the refresh interval as the initial interval and caps at maxBackoffInterval.
-func newBackoff(refreshInterval time.Duration) *backoff.ExponentialBackOff {
+// newBackoff creates a delegated-auth retry backoff with the given initial and maximum intervals.
+func newBackoff(initialInterval, maxInterval time.Duration) *backoff.ExponentialBackOff {
 	b := backoff.NewExponentialBackOff()
-	b.InitialInterval = refreshInterval
-	b.MaxInterval = maxBackoffInterval
-	b.Multiplier = 2.0
-	b.RandomizationFactor = backoffRandomizationFactor
-	b.Reset()
-	return b
-}
-
-func newStartupBackoff() *backoff.ExponentialBackOff {
-	b := backoff.NewExponentialBackOff()
-	b.InitialInterval = startupRetryInitialInterval
-	b.MaxInterval = startupRetryMaxInterval
+	b.InitialInterval = initialInterval
+	b.MaxInterval = maxInterval
 	b.Multiplier = 2.0
 	b.RandomizationFactor = backoffRandomizationFactor
 	b.Reset()
@@ -311,6 +471,13 @@ func (d *delegatedAuthComponent) AddInstance(ctx context.Context, params delegat
 	d.startupMu.Lock()
 	defer d.startupMu.Unlock()
 
+	// Re-registering the same endpoint directive (e.g. the endpoint scan re-running after a
+	// config merge) is a no-op: the existing instance or its background recovery stays as it
+	// is, so a late scan cannot restart a fetch or extend startup during an auth outage.
+	if d.hasEquivalentEndpointRegistration(params) {
+		return nil
+	}
+
 	if err := d.stopStartupRecovery(ctx, params.APIKeyConfigKey); err != nil {
 		return err
 	}
@@ -325,6 +492,25 @@ func (d *delegatedAuthComponent) AddInstance(ctx context.Context, params delegat
 
 	d.startStartupRecovery(params, err)
 	return nil
+}
+
+// hasEquivalentEndpointRegistration reports whether an instance or startup recovery is already
+// registered under the same key with the same routing and writeback identity.
+func (d *delegatedAuthComponent) hasEquivalentEndpointRegistration(params delegatedauth.InstanceParams) bool {
+	if params.AdditionalEndpointDirective == "" {
+		return false
+	}
+	registration := endpointRegistrationFor(params)
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	// A pending recovery owns the latest registration, even if an older instance remains.
+	if recovery := d.startupRecoveries[params.APIKeyConfigKey]; recovery != nil {
+		return recovery.registration == registration
+	}
+	if existing := d.instances[params.APIKeyConfigKey]; existing != nil {
+		return existing.endpointRegistration == registration
+	}
+	return false
 }
 
 func (d *delegatedAuthComponent) tryAddInstance(ctx context.Context, params delegatedauth.InstanceParams) error {
@@ -362,7 +548,7 @@ func (d *delegatedAuthComponent) addInstanceOnce(ctx context.Context, params del
 			return err
 		}
 		if params.FallbackAPIKey != "" {
-			if err := d.writeAPIKeyToTarget(fallbackTargetInstance(params), params.FallbackAPIKey, true); err != nil {
+			if err := d.writeAPIKeyToTarget(newAuthInstance(params, params.ProviderConfig), params.FallbackAPIKey, true); err != nil {
 				return fmt.Errorf("failed to write fallback API key: %w", err)
 			}
 		}
@@ -384,6 +570,12 @@ func (d *delegatedAuthComponent) addInstanceOnce(ctx context.Context, params del
 	switch cfg := providerConfig.(type) {
 	case *cloudauthconfig.AWSProviderConfig:
 		tokenProvider = aws.NewAWSAuth(cfg)
+	case *cloudauthconfig.OIDCProviderConfig:
+		oidcAuth, err := oidc.NewOIDCAuth(cfg)
+		if err != nil {
+			return fmt.Errorf("invalid oidc delegated auth configuration: %w", err)
+		}
+		tokenProvider = oidcAuth
 	default:
 		return fmt.Errorf("unsupported delegated auth provider config type: %T", providerConfig)
 	}
@@ -391,33 +583,18 @@ func (d *delegatedAuthComponent) addInstanceOnce(ctx context.Context, params del
 	authConfig := &common.AuthConfig{
 		OrgUUID: params.OrgUUID,
 	}
-	providerName, providerRegion := providerStatus(providerConfig)
-
 	// Create a context for the background refresh goroutine
 	refreshCtx, refreshCancel := context.WithCancel(context.Background())
 
 	// Create new auth instance with backoff configured
-	instance := &authInstance{
-		provider:                         tokenProvider,
-		authConfig:                       authConfig,
-		refreshInterval:                  refreshInterval,
-		apiKeyConfigKey:                  apiKeyConfigKey,
-		providerName:                     providerName,
-		providerRegion:                   providerRegion,
-		targetSite:                       resolveTargetSite(params),
-		additionalEndpointDomain:         params.AdditionalEndpointDomain,
-		additionalEndpointsConfigKey:     params.AdditionalEndpointsConfigKey,
-		additionalEndpointKeyIndex:       params.AdditionalEndpointKeyIndex,
-		additionalEndpointsListConfigKey: params.AdditionalEndpointsListConfigKey,
-		listEntryIndex:                   params.ListEntryIndex,
-		additionalEndpointIdentity:       params.AdditionalEndpointIdentity,
-		lastWrittenValue:                 params.AdditionalEndpointDirective,
-		originalDirective:                params.AdditionalEndpointDirective,
-		backoff:                          newBackoff(refreshInterval),
-		refreshCtx:                       refreshCtx,
-		refreshCancel:                    refreshCancel,
-		done:                             make(chan struct{}),
-	}
+	instance := newAuthInstance(params, providerConfig)
+	instance.provider = tokenProvider
+	instance.authConfig = authConfig
+	instance.refreshInterval = refreshInterval
+	instance.backoff = newBackoff(refreshInterval, maxBackoffInterval)
+	instance.refreshCtx = refreshCtx
+	instance.refreshCancel = refreshCancel
+	instance.done = make(chan struct{})
 
 	if err := d.replaceInstance(ctx, apiKeyConfigKey, instance); err != nil {
 		refreshCancel()
@@ -427,7 +604,7 @@ func (d *delegatedAuthComponent) addInstanceOnce(ctx context.Context, params del
 	log.Infof("Delegated authentication is enabled for '%s', fetching initial API key...", apiKeyConfigKey)
 
 	// Fetch the initial API key synchronously using the caller's context
-	apiKey, _, err := d.refreshAndGetAPIKey(ctx, instance, false)
+	apiKey, initialKeyAge, err := d.refreshAndGetAPIKey(ctx, instance, false)
 	if err != nil {
 		log.Errorf("Failed to get initial delegated API key for '%s': %v", apiKeyConfigKey, err)
 		// Write the fallback before deciding whether to retry in the background.
@@ -452,8 +629,9 @@ func (d *delegatedAuthComponent) addInstanceOnce(ctx context.Context, params del
 		log.Infof("Successfully fetched and set initial delegated API key for '%s'", apiKeyConfigKey)
 	}
 
-	// The first key is available; steady-state refresh now uses the configured cadence.
-	d.startBackgroundRefresh(instance)
+	// The first key is available; steady-state refresh now uses the configured cadence, anchored
+	// to when the key was minted in case this instance picked up a sibling's.
+	d.startBackgroundRefresh(instance, initialKeyAge)
 
 	return nil
 }
@@ -466,6 +644,7 @@ func (d *delegatedAuthComponent) startStartupRecovery(params delegatedauth.Insta
 		done:                make(chan struct{}),
 		consecutiveFailures: 1,
 		lastError:           initialErr,
+		registration:        endpointRegistrationFor(params),
 	}
 
 	d.mu.Lock()
@@ -489,7 +668,7 @@ func (d *delegatedAuthComponent) runStartupRecovery(params delegatedauth.Instanc
 	}()
 
 	clk := d.componentClock()
-	retryBackoff := newStartupBackoff()
+	retryBackoff := newBackoff(startupRetryInitialInterval, startupRetryMaxInterval)
 	for {
 		nextInterval := retryBackoff.NextBackOff()
 		retryTimer := clk.Timer(nextInterval)
@@ -617,8 +796,11 @@ func providerStatus(config common.ProviderConfig) (name, region string) {
 	return name, region
 }
 
-// refreshAndGetAPIKey is the internal implementation that can optionally force a refresh
-func (d *delegatedAuthComponent) refreshAndGetAPIKey(ctx context.Context, instance *authInstance, forceRefresh bool) (*string, bool, error) {
+// refreshAndGetAPIKey returns this instance's API key, obtaining one when forceRefresh is set or
+// nothing is cached yet. The returned age is how old that key is: zero when this call exchanged
+// it, non-zero when it came from a sibling instance's exchange, so the caller can schedule the
+// next refresh against the key's real age rather than against the moment it observed it.
+func (d *delegatedAuthComponent) refreshAndGetAPIKey(ctx context.Context, instance *authInstance, forceRefresh bool) (*string, time.Duration, error) {
 	// If not forcing refresh, check if we already have a cached key
 	if !forceRefresh {
 		d.mu.RLock()
@@ -626,7 +808,7 @@ func (d *delegatedAuthComponent) refreshAndGetAPIKey(ctx context.Context, instan
 		d.mu.RUnlock()
 
 		if apiKey != nil {
-			return apiKey, false, nil
+			return apiKey, 0, nil
 		}
 	}
 
@@ -635,27 +817,214 @@ func (d *delegatedAuthComponent) refreshAndGetAPIKey(ctx context.Context, instan
 	if !forceRefresh && instance.apiKey != nil {
 		apiKey := instance.apiKey
 		d.mu.RUnlock()
-		return apiKey, false, nil
+		return apiKey, 0, nil
 	}
 	d.mu.RUnlock()
 
 	log.Infof("Fetching delegated API key for '%s'", instance.apiKeyConfigKey)
 
-	// Authenticate with the configured provider - done WITHOUT holding the lock
-	// to avoid blocking other goroutines during network I/O
-	apiKey, err := d.authenticate(ctx, instance)
+	// Obtain the key WITHOUT holding the lock, to avoid blocking other goroutines during
+	// network I/O. This either exchanges a new key or reuses one a sibling already exchanged.
+	apiKey, fetchedAt, err := d.fetchSharedAPIKey(ctx, instance)
 	if err != nil {
-		log.Errorf("Failed to generate auth proof for '%s': %v", instance.apiKeyConfigKey, err)
-		return nil, false, err
+		log.Errorf("Failed to obtain delegated API key for '%s': %v", instance.apiKeyConfigKey, err)
+		return nil, 0, err
+	}
+
+	age := d.componentClock().Now().Sub(fetchedAt)
+	if age < 0 {
+		age = 0
 	}
 
 	// Now acquire write lock briefly to update state
 	d.mu.Lock()
-	instance.apiKey = apiKey
-	instance.lastRefresh = time.Now()
+	instance.apiKey = &apiKey
+	instance.keyFetchedAt = fetchedAt
+	// Report when the key was exchanged, not when this instance picked it up.
+	instance.lastRefresh = fetchedAt
 	d.mu.Unlock()
 
-	return apiKey, true, nil
+	return &apiKey, age, nil
+}
+
+// credentialCellFor returns the cell shared by every instance with the same exchange identity,
+// creating it on first use. It returns nil for an instance that must not share.
+func (d *delegatedAuthComponent) credentialCellFor(instance *authInstance) *credentialCell {
+	key, shareable := d.credentialKeyFor(instance)
+	if !shareable {
+		return nil
+	}
+
+	d.credentialsMu.Lock()
+	defer d.credentialsMu.Unlock()
+	if d.credentials == nil {
+		d.credentials = make(map[credentialKey]*credentialCell)
+	}
+	cell, ok := d.credentials[key]
+	if !ok {
+		cell = newCredentialCell()
+		d.credentials[key] = cell
+	}
+	return cell
+}
+
+// fetchSharedAPIKey returns the group's API key and its age, exchanging a new one only when what
+// the group holds has reached this instance's refresh interval. Siblings that wake while an
+// exchange is in flight block on the cell and reuse its result rather than sending a second
+// identical request, which is what collapses an agent's many DELA[...] directives for one org
+// into a single call to the intake-key endpoint.
+//
+// Failures are deliberately not cached: a failing instance keeps retrying on its own backoff and
+// leaves whatever the group last fetched in place for the others.
+// It returns the time the returned key was exchanged, so the caller can tell a key it minted
+// from one it adopted.
+func (d *delegatedAuthComponent) fetchSharedAPIKey(ctx context.Context, instance *authInstance) (string, time.Time, error) {
+	// Reusing a cached key skips authenticate, which is where the writeback target is normally
+	// checked, so check it here too: a key must never be written into an endpoint config removed.
+	if err := d.validateAdditionalEndpointTarget(instance); err != nil {
+		return "", time.Time{}, err
+	}
+
+	cell := d.credentialCellFor(instance)
+	if cell == nil {
+		// This provider must not share; exchange for this instance alone, as before.
+		return d.exchangeAlone(ctx, instance)
+	}
+
+	d.mu.RLock()
+	held := instance.keyFetchedAt
+	refreshInterval := instance.refreshInterval
+	d.mu.RUnlock()
+
+	// A leader that gives up because its own context ended hands its waiters an error that says
+	// nothing about the endpoint. Rather than charge them a failure for a sibling being removed,
+	// let them take another turn. Bounded, because a leader that is merely slow is waited on
+	// rather than retried, so each extra pass costs a real abandonment.
+	var lastErr error
+	for attempt := 0; attempt < maxSharedExchangeAttempts; attempt++ {
+		apiKey, fetchedAt, retry, err := d.exchangeOnceShared(ctx, instance, cell, held, refreshInterval)
+		if !retry {
+			return apiKey, fetchedAt, err
+		}
+		lastErr = err
+	}
+	return "", time.Time{}, fmt.Errorf("delegated auth exchange abandoned after %d attempts: %w", maxSharedExchangeAttempts, lastErr)
+}
+
+// exchangeOnceShared performs one pass at obtaining the group's key: reuse what the cell holds,
+// join an exchange already in flight, or lead a new one. retry is true only when the leader
+// abandoned its exchange because its own context ended, which says nothing about the endpoint
+// and so must not be charged to a waiter that is still live.
+func (d *delegatedAuthComponent) exchangeOnceShared(ctx context.Context, instance *authInstance, cell *credentialCell, held time.Time, refreshInterval time.Duration) (apiKey string, fetchedAt time.Time, retry bool, err error) {
+	cell.mu.Lock()
+	if d.cellSupersedes(cell, held, refreshInterval) {
+		key, at := cell.apiKey, cell.fetchedAt
+		cell.mu.Unlock()
+		log.Debugf("Reusing delegated API key exchanged %v ago for '%s'",
+			d.componentClock().Now().Sub(at), instance.apiKeyConfigKey)
+		return key, at, false, nil
+	}
+	if joined := cell.inflight; joined != nil {
+		cell.mu.Unlock()
+		log.Debugf("Waiting on a sibling's in-flight delegated auth exchange for '%s'", instance.apiKeyConfigKey)
+		if d.onSharedExchangeWait != nil {
+			d.onSharedExchangeWait()
+		}
+		if waitErr := joined.wait(ctx); waitErr != nil {
+			return "", time.Time{}, false, waitErr
+		}
+		if joined.err != nil {
+			// abandoned is recorded by the leader from its own context, not inferred from the
+			// error: a transport error can wrap context.Canceled when the server hangs up, and
+			// treating that as an abandonment would retry against an endpoint already failing.
+			return "", time.Time{}, joined.abandoned && ctx.Err() == nil, joined.err
+		}
+		return joined.apiKey, joined.fetchedAt, false, nil
+	}
+
+	// Pre-set to the interrupted state so that a panic unwinding through the deferred publish
+	// leaves the cell usable: waiters are woken with an error, see an abandonment, and one of
+	// them leads the next attempt. The old gate self-healed via defer; this must too.
+	lead := &exchangeAttempt{done: make(chan struct{}), err: errExchangeInterrupted, abandoned: true}
+	cell.inflight = lead
+	cell.mu.Unlock()
+
+	defer func() {
+		cell.mu.Lock()
+		cell.inflight = nil
+		if lead.err == nil {
+			cell.apiKey, cell.fetchedAt = lead.apiKey, lead.fetchedAt
+		}
+		cell.mu.Unlock()
+		close(lead.done)
+	}()
+
+	key, at, exchangeErr := d.exchangeAlone(ctx, instance)
+	lead.apiKey, lead.fetchedAt, lead.err = key, at, exchangeErr
+	lead.abandoned = exchangeErr != nil && ctx.Err() != nil
+
+	return key, at, false, exchangeErr
+}
+
+// exchangeAlone performs the exchange itself, without touching any cell.
+func (d *delegatedAuthComponent) exchangeAlone(ctx context.Context, instance *authInstance) (string, time.Time, error) {
+	apiKey, err := d.exchange(ctx, instance)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	if apiKey == nil {
+		return "", time.Time{}, errors.New("delegated auth exchange returned no API key")
+	}
+	return *apiKey, d.componentClock().Now(), nil
+}
+
+// cellSupersedes reports whether the group's key is both newer than the one this instance
+// already holds and still young enough to adopt.
+//
+// The "newer than mine" half is what keeps the instance's own cadence intact. Reuse cannot be
+// decided on age alone: the refresh timer carries +/-10% jitter, so an instance often wakes
+// while its own key is still younger than the refresh interval. Treating that as reusable would
+// make the instance skip the exchange its timer just came due for and rewrite the key it already
+// had, firing every config OnUpdate callback for nothing. An instance only ever adopts an
+// exchange someone else performed since it last took a key.
+func (d *delegatedAuthComponent) cellSupersedes(cell *credentialCell, held time.Time, refreshInterval time.Duration) bool {
+	if cell.apiKey == "" || cell.fetchedAt.IsZero() || refreshInterval <= 0 {
+		return false
+	}
+	if !cell.fetchedAt.After(held) {
+		return false
+	}
+	// A negative age means the clock moved backwards; treat the key as unusable rather than
+	// trusting an age that would push the next refresh further out.
+	age := d.componentClock().Now().Sub(cell.fetchedAt)
+	return age >= 0 && age < refreshInterval
+}
+
+// exchange performs the real intake-key exchange, or the test seam standing in for it.
+func (d *delegatedAuthComponent) exchange(ctx context.Context, instance *authInstance) (*string, error) {
+	if d.exchangeAPIKey != nil {
+		return d.exchangeAPIKey(ctx, instance)
+	}
+	return d.authenticate(ctx, instance)
+}
+
+// anchoredInterval shortens an instance's next refresh so it falls due one interval after the key
+// was fetched rather than one interval after this instance observed it. Without it, an instance
+// that reused a sibling's key would let that key reach nearly twice the refresh interval before
+// replacing it; with it, a group converges on one exchange per interval.
+func anchoredInterval(interval, age time.Duration) time.Duration {
+	if age <= 0 {
+		return interval
+	}
+	// age is measured against the instance's refresh interval, while interval carries jitter, so
+	// a reused key can already be older than interval. That is an overdue key, not a fresh one:
+	// fall through to the floor rather than granting it another full interval, which would let it
+	// reach nearly twice the configured cadence.
+	if remaining := interval - age; remaining > minSharedRefreshInterval {
+		return remaining
+	}
+	// Never shorten below the floor, and never stretch past the interval we were given.
+	return min(minSharedRefreshInterval, interval)
 }
 
 // applyAPIKey writes a fetched key and records whether consumers can use it.
@@ -676,26 +1045,36 @@ func (d *delegatedAuthComponent) applyAPIKey(instance *authInstance, apiKey stri
 	return nil
 }
 
-func (d *delegatedAuthComponent) refreshAndWriteAPIKey(ctx context.Context, instance *authInstance) (bool, error) {
-	apiKey, updated, err := d.refreshAndGetAPIKey(ctx, instance, true)
-	if err != nil || !updated || apiKey == nil {
-		return false, err
+// refreshAndWriteAPIKey refreshes this instance's key and writes it into its own config slot.
+// The write happens even when the key came from a sibling's exchange: sharing collapses the
+// network request, not the per-instance writeback. It reports whether a write was attempted and
+// how old the key written is.
+func (d *delegatedAuthComponent) refreshAndWriteAPIKey(ctx context.Context, instance *authInstance) (bool, time.Duration, error) {
+	apiKey, age, err := d.refreshAndGetAPIKey(ctx, instance, true)
+	if err != nil || apiKey == nil {
+		return false, 0, err
 	}
-	return true, d.applyAPIKey(instance, *apiKey)
+	return true, age, d.applyAPIKey(instance, *apiKey)
 }
 
 // startBackgroundRefresh starts the background goroutine that periodically refreshes the API key
 // with exponential backoff on failures
-func (d *delegatedAuthComponent) startBackgroundRefresh(instance *authInstance) {
+// initialKeyAge is the age of the key the instance already holds, so the first scheduled
+// refresh is anchored the same way later ones are.
+func (d *delegatedAuthComponent) startBackgroundRefresh(instance *authInstance, initialKeyAge time.Duration) {
+	clk := d.componentClock()
+	d.mu.Lock()
+	nextInterval := anchoredInterval(instance.backoff.NextBackOff(), initialKeyAge)
+	instance.nextRefresh = clk.Now().Add(nextInterval)
+	d.mu.Unlock()
+
+	// Driven by the component clock, not time.NewTicker, so the cadence this schedules is
+	// observable in a test alongside the nextRefresh it stamps. Created before the goroutine
+	// starts so that a caller holding a mock clock cannot advance it past the first tick.
+	ticker := clk.Ticker(nextInterval)
+
 	go func() {
 		defer close(instance.done)
-
-		d.mu.Lock()
-		nextInterval := instance.backoff.NextBackOff()
-		instance.nextRefresh = time.Now().Add(nextInterval)
-		d.mu.Unlock()
-
-		ticker := time.NewTicker(nextInterval)
 		defer ticker.Stop()
 
 		for {
@@ -704,7 +1083,7 @@ func (d *delegatedAuthComponent) startBackgroundRefresh(instance *authInstance) 
 				log.Debugf("Background refresh goroutine for '%s' exiting due to context cancellation", instance.apiKeyConfigKey)
 				return
 			case <-ticker.C:
-				writeAttempted, attemptErr := d.refreshAndWriteAPIKey(instance.refreshCtx, instance)
+				writeAttempted, keyAge, attemptErr := d.refreshAndWriteAPIKey(instance.refreshCtx, instance)
 
 				if instance.refreshCtx.Err() != nil {
 					log.Debugf("Refresh for '%s' stopped due to context cancellation", instance.apiKeyConfigKey)
@@ -724,14 +1103,51 @@ func (d *delegatedAuthComponent) startBackgroundRefresh(instance *authInstance) 
 						failureAction, instance.apiKeyConfigKey, instance.consecutiveFailures, attemptErr, nextInterval)
 				} else {
 					instance.backoff.Reset()
-					nextInterval = instance.backoff.NextBackOff()
+					nextInterval = anchoredInterval(instance.backoff.NextBackOff(), keyAge)
 				}
-				instance.nextRefresh = time.Now().Add(nextInterval)
+				instance.nextRefresh = clk.Now().Add(nextInterval)
 				d.mu.Unlock()
 				ticker.Reset(nextInterval)
 			}
 		}
 	}()
+}
+
+// GetWorkloadToken uses the selected intake instance without changing its refresh state.
+func (d *delegatedAuthComponent) GetWorkloadToken(ctx context.Context, apiKeyConfigKey string, request common.WorkloadTokenRequest) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	d.mu.RLock()
+	instance := d.instances[apiKeyConfigKey]
+	cfg := d.config
+	var unavailableReason string
+	if instance == nil {
+		if recovery := d.startupRecoveries[apiKeyConfigKey]; recovery != nil {
+			unavailableReason = "startup is retrying"
+			if recovery.lastError != nil {
+				unavailableReason += fmt.Sprintf(": %v", recovery.lastError)
+			}
+		} else if d.disabledReason != "" {
+			unavailableReason = "provider detection: " + d.disabledReason
+		} else {
+			unavailableReason = "check delegated authentication configuration and Agent status"
+		}
+	}
+	d.mu.RUnlock()
+	if instance == nil {
+		return "", fmt.Errorf("delegated auth instance %q is unavailable: %s", apiKeyConfigKey, unavailableReason)
+	}
+	// These instance fields are fixed at construction. Keep the selected instance
+	// for this request and release the component lock before any network work.
+	provider, ok := instance.provider.(common.WorkloadProvider)
+	if !ok {
+		return "", fmt.Errorf("delegated auth instance %q does not support workload tokens", apiKeyConfigKey)
+	}
+	if err := d.validateAdditionalEndpointTarget(instance); err != nil {
+		return "", err
+	}
+	return api.GetWorkloadToken(ctx, cfg, provider, instance.authConfig, request, instance.targetSite)
 }
 
 // authenticate uses the configured provider to generate an auth proof, then exchanges it for an API key
@@ -766,34 +1182,15 @@ func (d *delegatedAuthComponent) validateAdditionalEndpointTarget(instance *auth
 		if !ok {
 			return fmt.Errorf("%w: invalid value at %s", errWritebackTargetChanged, instance.additionalEndpointsListConfigKey)
 		}
-		if instance.listEntryIndex >= 0 && instance.listEntryIndex < len(entries) {
-			if entry, ok := entries[instance.listEntryIndex].(map[string]any); ok {
-				if _, matches := listEntryMatches(instance, entry); matches {
-					return nil
-				}
-			}
-		}
-		for _, entry := range entries {
-			if entry, ok := entry.(map[string]any); ok {
-				if _, matches := listEntryMatches(instance, entry); matches {
-					return nil
-				}
-			}
+		if index, _ := findListEntry(instance, entries); index >= 0 {
+			return nil
 		}
 		return fmt.Errorf("%w: previous value missing at %s", errWritebackTargetChanged, instance.additionalEndpointsListConfigKey)
 
 	case instance.additionalEndpointDomain != "":
 		keys := d.config.GetStringMapStringSlice(instance.additionalEndpointsConfigKey)[instance.additionalEndpointDomain]
-		if instance.additionalEndpointKeyIndex >= 0 && instance.additionalEndpointKeyIndex < len(keys) {
-			value := keys[instance.additionalEndpointKeyIndex]
-			if value == instance.lastWrittenValue || value == instance.originalDirective {
-				return nil
-			}
-		}
-		for _, value := range keys {
-			if value == instance.lastWrittenValue || value == instance.originalDirective {
-				return nil
-			}
+		if findMapKey(instance, keys) >= 0 {
+			return nil
 		}
 		return fmt.Errorf("%w: previous value missing for %s", errWritebackTargetChanged, instance.additionalEndpointDomain)
 	}
@@ -809,23 +1206,55 @@ func resolveTargetSite(params delegatedauth.InstanceParams) string {
 	return params.AdditionalEndpointDomain
 }
 
-// fallbackTargetInstance builds a minimal authInstance for the no-cloud-provider case in AddInstance.
-func fallbackTargetInstance(params delegatedauth.InstanceParams) *authInstance {
-	providerName, providerRegion := providerStatus(params.ProviderConfig)
+// newAuthInstance initializes the shared routing and writeback state; callers add refresh state as needed.
+func newAuthInstance(params delegatedauth.InstanceParams, providerConfig common.ProviderConfig) *authInstance {
+	providerName, providerRegion := providerStatus(providerConfig)
 	return &authInstance{
-		apiKeyConfigKey:                  params.APIKeyConfigKey,
-		providerName:                     providerName,
-		providerRegion:                   providerRegion,
-		targetSite:                       resolveTargetSite(params),
-		additionalEndpointDomain:         params.AdditionalEndpointDomain,
-		additionalEndpointsConfigKey:     params.AdditionalEndpointsConfigKey,
-		additionalEndpointKeyIndex:       params.AdditionalEndpointKeyIndex,
-		additionalEndpointsListConfigKey: params.AdditionalEndpointsListConfigKey,
-		listEntryIndex:                   params.ListEntryIndex,
-		additionalEndpointIdentity:       params.AdditionalEndpointIdentity,
-		lastWrittenValue:                 params.AdditionalEndpointDirective,
-		originalDirective:                params.AdditionalEndpointDirective,
+		endpointRegistration:  endpointRegistrationFor(params),
+		apiKeyConfigKey:       params.APIKeyConfigKey,
+		providerName:          providerName,
+		providerRegion:        providerRegion,
+		credentialFingerprint: providerFingerprint(providerConfig),
+		lastWrittenValue:      params.AdditionalEndpointDirective,
 	}
+}
+
+// findMapKey prefers the recorded index to distinguish equal keys, then scans for
+// the last written value or the original directive restored by a racing write.
+func findMapKey(instance *authInstance, keys []string) int {
+	if instance.additionalEndpointKeyIndex >= 0 && instance.additionalEndpointKeyIndex < len(keys) {
+		if value := keys[instance.additionalEndpointKeyIndex]; value == instance.lastWrittenValue || value == instance.originalDirective {
+			return instance.additionalEndpointKeyIndex
+		}
+	}
+	for index, value := range keys {
+		if value == instance.lastWrittenValue || value == instance.originalDirective {
+			return index
+		}
+	}
+	return -1
+}
+
+// findListEntry prefers the recorded index, then scans matching credentials and route
+// identities. Non-map entries are skipped; the API-key field retains its original casing.
+func findListEntry(instance *authInstance, entries []any) (int, string) {
+	if instance.listEntryIndex >= 0 && instance.listEntryIndex < len(entries) {
+		if entry, ok := entries[instance.listEntryIndex].(map[string]any); ok {
+			if field, matches := listEntryMatches(instance, entry); matches {
+				return instance.listEntryIndex, field
+			}
+		}
+	}
+	for index, rawEntry := range entries {
+		entry, ok := rawEntry.(map[string]any)
+		if !ok {
+			continue
+		}
+		if field, matches := listEntryMatches(instance, entry); matches {
+			return index, field
+		}
+	}
+	return -1, ""
 }
 
 func listEntryMatches(instance *authInstance, entry map[string]any) (string, bool) {
@@ -891,26 +1320,7 @@ func (d *delegatedAuthComponent) mergeIntoAdditionalEndpoints(instance *authInst
 
 		keys := merged[domain]
 
-		// Prefer the recorded index; fall back to a value-only scan if the list was reordered or
-		// the index wasn't provided. Matching by value alone is ambiguous when another entry
-		// under the same domain (e.g. a static key equal to this instance's fallback value)
-		// happens to share the same string.
-		matchIndex := -1
-		if instance.additionalEndpointKeyIndex >= 0 && instance.additionalEndpointKeyIndex < len(keys) {
-			if v := keys[instance.additionalEndpointKeyIndex]; v == instance.lastWrittenValue || v == instance.originalDirective {
-				matchIndex = instance.additionalEndpointKeyIndex
-			}
-		}
-		if matchIndex == -1 {
-			for i, key := range keys {
-				// Also match originalDirective in case a racing write reverted the entry.
-				if key == instance.lastWrittenValue || key == instance.originalDirective {
-					matchIndex = i
-					break
-				}
-			}
-		}
-
+		matchIndex := findMapKey(instance, keys)
 		if matchIndex == -1 {
 			updateErr = fmt.Errorf("%w: previous value missing for %s", errWritebackTargetChanged, domain)
 			return nil, false
@@ -961,34 +1371,7 @@ func (d *delegatedAuthComponent) mergeIntoAdditionalEndpointsList(instance *auth
 		merged := make([]any, len(entries))
 		copy(merged, entries)
 
-		// Prefer the recorded index; fall back to a value-only scan if the list was reordered.
-		// Non-map entries (preserved as-is by NormalizeListShapeEntries) can never match and are
-		// skipped rather than causing a type-assertion panic.
-		matchIndex := -1
-		apiKeyField := ""
-		if instance.listEntryIndex >= 0 && instance.listEntryIndex < len(entries) {
-			if entryMap, ok := entries[instance.listEntryIndex].(map[string]any); ok {
-				if field, ok := listEntryMatches(instance, entryMap); ok {
-					matchIndex = instance.listEntryIndex
-					apiKeyField = field
-				}
-			}
-		}
-		if matchIndex == -1 {
-			for i, entry := range entries {
-				entryMap, ok := entry.(map[string]any)
-				if !ok {
-					continue
-				}
-				// Also match originalDirective in case a racing write reverted the entry.
-				if field, ok := listEntryMatches(instance, entryMap); ok {
-					matchIndex = i
-					apiKeyField = field
-					break
-				}
-			}
-		}
-
+		matchIndex, apiKeyField := findListEntry(instance, entries)
 		if matchIndex == -1 {
 			updateErr = fmt.Errorf("%w: previous value missing at %s", errWritebackTargetChanged, configKey)
 			return nil, false

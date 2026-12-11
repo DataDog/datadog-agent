@@ -9,17 +9,17 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
-	"runtime"
+	"regexp"
 	"strings"
 	"time"
 
+	agentmacos "github.com/DataDog/datadog-agent/cmd/agent/macos"
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
+	"github.com/cenkalti/backoff/v7"
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/fakeintake"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner/parameters"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common/pipeline"
 )
@@ -33,6 +33,19 @@ const (
 	// test/e2e-framework/components/datadog/agent/host_macos.go points DD_REPO_URL at.
 	macOSTestingBucket = "https://dd-agent-macostesting.s3.amazonaws.com"
 )
+
+var transientInstallScriptErrorMarkers = []string{
+	"Hash Sum mismatch",
+	"Connection reset by peer",
+	"Failed to download one or more APT GPG keys",
+	"Could not resolve host",
+	"Temporary failure resolving",
+	"curl: (6)",
+	"curl: (7)",
+	"curl: (28)",
+	"curl: (35)",
+	"curl: (56)",
+}
 
 // MacOSLocalDMGEnvVar names a .dmg on the machine running the test. When it is set, the macOS
 // install path uploads that file and installs from it instead of downloading a pipeline build, and
@@ -59,6 +72,7 @@ type installParams struct {
 	remoteUpdates        bool
 	remoteConfig         bool
 	stablePackages       bool
+	stablePackageVersion *string
 	stagingPackages      string
 	pipelineID           string
 	otelCollectorEnabled bool
@@ -67,7 +81,8 @@ type installParams struct {
 var defaultInstallParams = &installParams{
 	remoteUpdates:  false,
 	stablePackages: false,
-	pipelineID:     os.Getenv("E2E_PIPELINE_ID"),
+	// E2E_PIPELINE_ID is read directly: packages.PipelineID() loads the runner profile, which can panic during package init.
+	pipelineID: os.Getenv("E2E_PIPELINE_ID"),
 }
 
 // WithRemoteUpdates enables remote updates.
@@ -98,6 +113,16 @@ func WithStablePackages() InstallOption {
 	}
 }
 
+// WithStablePackageVersion installs an exact released Agent package version,
+// including its package revision, and uses the matching Windows installer.
+// The optional v prefix is accepted. It cannot be combined with staging packages.
+func WithStablePackageVersion(version string) InstallOption {
+	return func(p *installParams) {
+		p.stablePackages = true
+		p.stablePackageVersion = &version
+	}
+}
+
 // WithStagingPackages uses the staging packages.
 func WithStagingPackages(version string) InstallOption {
 	return func(p *installParams) {
@@ -122,11 +147,11 @@ func WithOTelCollectorEnabled() InstallOption {
 
 // Install installs the agent.
 func (a *Agent) Install(options ...InstallOption) error {
-	paramsCopy := *defaultInstallParams
-	params := &paramsCopy
-	for _, option := range options {
-		option(params)
+	params, err := resolveInstallParams(options...)
+	if err != nil {
+		return err
 	}
+
 	switch a.host.RemoteHost.OSFamily {
 	case e2eos.LinuxFamily:
 		return a.installLinuxInstallScript(params)
@@ -137,6 +162,79 @@ func (a *Agent) Install(options ...InstallOption) error {
 	default:
 		return fmt.Errorf("unsupported OS family: %v", a.host.RemoteHost.OSFamily)
 	}
+}
+
+var stablePackageVersionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[1-9][0-9]*)?$`)
+
+func resolveInstallParams(options ...InstallOption) (*installParams, error) {
+	params := *defaultInstallParams
+	for _, option := range options {
+		option(&params)
+	}
+	if params.stablePackageVersion != nil {
+		if params.stagingPackages != "" {
+			return nil, errors.New("an exact stable package version cannot be combined with staging packages")
+		}
+		version := strings.TrimPrefix(*params.stablePackageVersion, "v")
+		if !stablePackageVersionPattern.MatchString(version) {
+			return nil, fmt.Errorf("invalid stable package version %q: expected major.minor.patch with an optional numeric package revision", *params.stablePackageVersion)
+		}
+		params.stablePackageVersion = &version
+	}
+	return &params, nil
+}
+
+// pinnedStableEnvironment pins both native packages and OCI packages. The Linux
+// script resolves major + minor (including patch and revision) through the native
+// package manager; the Windows installer consumes the exact OCI package version.
+func (p *installParams) pinnedStableEnvironment() map[string]string {
+	if p.stablePackageVersion == nil {
+		return nil
+	}
+	version := *p.stablePackageVersion
+	major, minor, _ := strings.Cut(version, ".")
+	return map[string]string{
+		"DD_AGENT_MAJOR_VERSION":                         major,
+		"DD_AGENT_MINOR_VERSION":                         minor,
+		"DD_INSTALLER_DEFAULT_PKG_VERSION_DATADOG_AGENT": version,
+	}
+}
+
+func (p *installParams) stableInstallerURL() string {
+	return fmt.Sprintf("https://s3.amazonaws.com/dd-agent/datadog-installer-%s-x86_64.exe", *p.stablePackageVersion)
+}
+
+// NativePackageVersion returns the installed package version, including its
+// revision. Use it before a Fleet upgrade: Linux package-manager registration can
+// retain the original version after the installer promotes an OCI package.
+func (a *Agent) NativePackageVersion() (string, error) {
+	switch a.host.RemoteHost.OSFamily {
+	case e2eos.WindowsFamily:
+		return a.PackageVersion()
+	case e2eos.LinuxFamily:
+		debian := a.host.RemoteHost.OSFlavor == e2eos.Debian || a.host.RemoteHost.OSFlavor == e2eos.Ubuntu
+		command := `rpm -q --qf '%{VERSION}-%{RELEASE}' datadog-agent`
+		if debian {
+			command = `dpkg-query -W -f='${Version}' datadog-agent`
+		}
+		output, err := a.host.RemoteHost.Execute(command)
+		if err != nil {
+			return "", fmt.Errorf("querying installed Agent package: %w", err)
+		}
+		return normalizeNativePackageVersion(output, debian), nil
+	default:
+		return "", fmt.Errorf("unsupported OS family: %v", a.host.RemoteHost.OSFamily)
+	}
+}
+
+func normalizeNativePackageVersion(version string, debian bool) string {
+	version = strings.TrimSpace(version)
+	if debian {
+		if _, withoutEpoch, found := strings.Cut(version, ":"); found {
+			return withoutEpoch
+		}
+	}
+	return version
 }
 
 // MustInstall installs the agent and panics if it fails.
@@ -169,7 +267,7 @@ func (a *Agent) installLinuxInstallScript(params *installParams) error {
 	}
 
 	env := map[string]string{
-		"DD_API_KEY": apiKey(),
+		"DD_API_KEY": packages.APIKey(),
 		"DD_SITE":    "datadoghq.com",
 	}
 	if params.remoteUpdates {
@@ -185,22 +283,47 @@ func (a *Agent) installLinuxInstallScript(params *installParams) error {
 		env["TESTING_YUM_URL"] = "s3.amazonaws.com/yumtesting.datad0g.com"
 		env["TESTING_YUM_VERSION_PATH"] = fmt.Sprintf("testing/pipeline-%s-a7/7", params.pipelineID)
 		env["DD_APM_INSTRUMENTATION_PIPELINE_ID"] = params.pipelineID
-		env["DD_INSTALLER_REGISTRY_URL_AGENT_PACKAGE"] = "installtesting.datad0g.com.internal.dda-testing.com"
+		env["DD_INSTALLER_REGISTRY_URL_AGENT_PACKAGE"] = "installtesting.datad0g.com"
 		env["DD_INSTALLER_DEFAULT_PKG_VERSION_DATADOG_AGENT"] = "pipeline-" + params.pipelineID
-		env["DD_INSTALLER_REGISTRY_URL"] = "installtesting.datad0g.com.internal.dda-testing.com"
+		env["DD_INSTALLER_REGISTRY_URL"] = "installtesting.datad0g.com"
 	} else if params.stagingPackages != "" {
 		env["DD_REPO_URL"] = "datad0g.com"
 		env["DD_AGENT_MAJOR_VERSION"] = "7"
 		env["DD_AGENT_MINOR_VERSION"] = strings.TrimPrefix(params.stagingPackages, "7.")
 		env["DD_AGENT_DIST_CHANNEL"] = "beta"
 	}
-	_, err = a.host.RemoteHost.Execute(fmt.Sprintf(`bash -c "$(curl -L %s)"`, linuxInstallScriptURL), client.WithEnvVariables(env))
+	for name, value := range params.pinnedStableEnvironment() {
+		env[name] = value
+	}
+	installCommand := fmt.Sprintf(`bash -c "$(curl -L %s)"`, linuxInstallScriptURL)
+	_, err = backoff.Retry(a.t().Context(), func() (struct{}, error) {
+		_, err := a.host.RemoteHost.Execute(installCommand, client.WithEnvVariables(env))
+		if err == nil {
+			return struct{}{}, nil
+		}
+		marker, transient := transientInstallScriptErrorMarker(err)
+		if !transient {
+			return struct{}{}, backoff.Permanent(err)
+		}
+		a.t().Logf("install script failed with transient error %q", marker)
+		return struct{}{}, err
+	}, backoff.WithMaxTries(3), backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)))
 	return err
+}
+
+func transientInstallScriptErrorMarker(err error) (string, bool) {
+	message := err.Error()
+	for _, marker := range transientInstallScriptErrorMarkers {
+		if strings.Contains(message, marker) {
+			return marker, true
+		}
+	}
+	return "", false
 }
 
 func (a *Agent) installWindowsInstallExe(params *installParams) error {
 	env := map[string]string{
-		"DD_API_KEY": apiKey(),
+		"DD_API_KEY": packages.APIKey(),
 		"DD_SITE":    "datadoghq.com",
 	}
 	if params.remoteUpdates {
@@ -220,12 +343,18 @@ func (a *Agent) installWindowsInstallExe(params *installParams) error {
 		installerURL = artifactURL
 		env["DD_SITE"] = "datad0g.com"
 		env["DD_INSTALLER_DEFAULT_PKG_VERSION_DATADOG_AGENT"] = "pipeline-" + params.pipelineID
-		env["DD_INSTALLER_REGISTRY_URL_AGENT_PACKAGE"] = "installtesting.datad0g.com.internal.dda-testing.com"
+		env["DD_INSTALLER_REGISTRY_URL_AGENT_PACKAGE"] = "installtesting.datad0g.com"
 	} else if params.stagingPackages != "" {
 		env["DD_SITE"] = "datad0g.com"
 		installerURL = fmt.Sprintf("https://install.datad0g.com/builds/beta/datadog-installer-%s-1-x86_64.exe", strings.ReplaceAll(params.stagingPackages, "~", "-"))
 		env["DD_INSTALLER_DEFAULT_PKG_VERSION_DATADOG_AGENT"] = strings.ReplaceAll(params.stagingPackages, "~", "-") + "-1"
-		env["DD_INSTALLER_REGISTRY_URL_AGENT_PACKAGE"] = "install.datad0g.com.internal.dda-testing.com"
+		env["DD_INSTALLER_REGISTRY_URL_AGENT_PACKAGE"] = "install.datad0g.com"
+	}
+	for name, value := range params.pinnedStableEnvironment() {
+		env[name] = value
+	}
+	if params.stablePackageVersion != nil {
+		installerURL = params.stableInstallerURL()
 	}
 	// Download the installer exe and run it directly, retrying the download since e2e VMs
 	// occasionally hit transient network errors right after boot.
@@ -264,6 +393,7 @@ const (
 	macOSAgentConfigFile   = "/opt/datadog-agent/etc/datadog.yaml"
 	macOSInstallerRCDB     = "/opt/datadog-agent/run/remote-config-installer.db"
 	macOSInstallerJobLabel = "system/com.datadoghq.installer"
+	macOSAgentJobLabel     = "system/com.datadoghq.agent"
 )
 
 // installMacOSPipeline installs the pipeline build exactly the way a customer does -- the official
@@ -274,10 +404,10 @@ const (
 // Deliberately nothing more. macOS ships as a .dmg and the product being delivered manages
 // configuration only, not Agent versions, so there is no OCI artifact to install from and no
 // upgrade path to exercise. Everything a Fleet configuration experiment needs on disk -- the
-// install root, the configuration directory, the launchd jobs, and the placeholder OCI
-// package repository that the shared configuration code reads unconditionally -- is created by the
-// .dmg's own postinstall script (omnibus/package-scripts/agent-dmg/postinst). A test that built
-// that state itself would be testing its own scaffolding.
+// install root, the configuration directories, the launchd jobs, and the package entry the shared
+// configuration code reads -- is created by `installer postinst datadog-agent dmg`, which the
+// .dmg's postinstall script runs (pkg/fleet/installer/packages/datadog_agent_darwin_dmg.go). A test
+// that built that state itself would be testing its own scaffolding.
 func (a *Agent) installMacOSPipeline(params *installParams) error {
 	if localDMG := os.Getenv(MacOSLocalDMGEnvVar); localDMG != "" {
 		if err := a.installMacOSLocalDMG(localDMG); err != nil {
@@ -286,6 +416,11 @@ func (a *Agent) installMacOSPipeline(params *installParams) error {
 		return a.configureMacOS(params)
 	}
 
+	if params.pipelineID == "" {
+		// Without one the repository URL below names no build (pipeline--<arch>), and the install
+		// script fails far from the cause.
+		return fmt.Errorf("installing the Agent on macOS needs a build to install: set E2E_PIPELINE_ID or %s", MacOSLocalDMGEnvVar)
+	}
 	arch := macOSPipelineArch(a.host.RemoteHost.Architecture)
 	repoURL := fmt.Sprintf("%s/ci/datadog-agent/pipeline-%s-%s", macOSTestingBucket, params.pipelineID, arch)
 
@@ -295,8 +430,8 @@ func (a *Agent) installMacOSPipeline(params *installParams) error {
 	// entire command string) breaks with "parse error near `for'".
 	installScript := fmt.Sprintf(
 		`for i in 1 2 3 4 5; do curl -fsSL %s -o /tmp/e2e-install-mac-os.sh && break || sleep $i; done && `+
-			`DD_API_KEY=%s DD_SITE=datadoghq.com DD_REPO_URL=%s DD_INSTALL_ONLY=true bash /tmp/e2e-install-mac-os.sh`,
-		macOSInstallScriptURL, apiKey(), repoURL)
+			`DD_API_KEY=%s DD_SITE=datadoghq.com DD_REPO_URL=%s bash /tmp/e2e-install-mac-os.sh`,
+		macOSInstallScriptURL, packages.APIKey(), repoURL)
 	if _, err := a.host.RemoteHost.Execute(installScript); err != nil {
 		return fmt.Errorf("failed to run the pipeline install script: %w", err)
 	}
@@ -320,48 +455,29 @@ func (a *Agent) installMacOSLocalDMG(localDMG string) error {
 	if _, err := os.Stat(localDMG); err != nil {
 		return fmt.Errorf("%s does not name a readable .dmg: %w", MacOSLocalDMGEnvVar, err)
 	}
-	installScript, err := repoFile("cmd", "agent", "macos", "install_mac_os.sh")
-	if err != nil {
-		return err
-	}
-
 	const (
 		remoteDMG    = "/tmp/e2e-local-agent.dmg"
 		remoteScript = "/tmp/e2e-install-mac-os.sh"
 	)
 	a.host.RemoteHost.CopyFile(localDMG, remoteDMG)
-	a.host.RemoteHost.CopyFile(installScript, remoteScript)
+	// The script is embedded in the test binary: a path into the source tree is not reachable
+	// under bazel test or -trimpath, where the binary's source paths are relative.
+	a.host.RemoteHost.CopyFileFromFS(agentmacos.Scripts, agentmacos.InstallScriptPath, remoteScript)
 
 	// Same shape as the pipeline invocation below: the variables prefix the `bash` command rather
 	// than the whole compound statement, which a shell prefix cannot apply to.
 	if _, err := a.host.RemoteHost.Execute(fmt.Sprintf(
-		`DD_API_KEY=%s DD_SITE=datadoghq.com DD_DMG_PATH=%s DD_INSTALL_ONLY=true bash %s`,
-		apiKey(), remoteDMG, remoteScript,
+		`DD_API_KEY=%s DD_SITE=datadoghq.com DD_DMG_PATH=%s bash %s`,
+		packages.APIKey(), remoteDMG, remoteScript,
 	)); err != nil {
 		return fmt.Errorf("failed to install the local .dmg %s: %w", localDMG, err)
 	}
 	return nil
 }
 
-// repoFile resolves a path relative to the repository root, which the test binary's working
-// directory (test/new-e2e) is not.
-func repoFile(elem ...string) (string, error) {
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		return "", errors.New("cannot locate the repository root: runtime.Caller failed")
-	}
-	// <root>/test/new-e2e/tests/fleet/agent/install.go
-	root := filepath.Join(filepath.Dir(thisFile), "..", "..", "..", "..", "..")
-	path := filepath.Join(append([]string{root}, elem...)...)
-	if _, err := os.Stat(path); err != nil {
-		return "", fmt.Errorf("cannot read %s from the repository: %w", filepath.Join(elem...), err)
-	}
-	return path, nil
-}
-
 // configureMacOS applies the option-driven parts of the macOS install by appending to the Agent
-// configuration the install script just wrote, then restarting the installer daemon so it picks
-// them up.
+// configuration the install script just wrote, then restarting the installer daemon and the Agent
+// so they pick them up.
 //
 // These are written here rather than passed to the install script as DD_REMOTE_UPDATES and
 // friends because the macOS script has no such option: cmd/agent/macos/install_mac_os.sh reads
@@ -372,8 +488,9 @@ func (a *Agent) configureMacOS(params *installParams) error {
 	var extraConfig strings.Builder
 
 	if params.remoteUpdates {
-		// Without this the installer daemon exits as soon as launchd starts it (startDaemon,
-		// cmd/installer/subcommands/daemon/run_nix.go), so its local API socket never appears and
+		// remote_updates defaults to true, but an install script setting may have turned it off.
+		// Without it the installer daemon exits as soon as launchd starts it
+		// (cmd/installer/subcommands/daemon/run_nix.go), so its local API socket never appears and
 		// every installer command against it fails.
 		extraConfig.WriteString("remote_updates: true\n")
 	}
@@ -434,6 +551,10 @@ remote_configuration.director_root: '%s'
 	)); err != nil {
 		return fmt.Errorf("failed to restart the installer daemon: %w", err)
 	}
+	// The install script already started the Agent, on the configuration before this block.
+	if _, err := a.host.RemoteHost.Execute(`sudo launchctl kickstart -k ` + macOSAgentJobLabel); err != nil {
+		return fmt.Errorf("failed to restart the Agent: %w", err)
+	}
 
 	return nil
 }
@@ -473,12 +594,4 @@ start-process msiexec -Wait -ArgumentList ('/log', 'C:\uninst.log', '/q', '/x', 
 	}
 	_, err = a.host.RemoteHost.Execute(`cmd /c rmdir /s /q "C:\ProgramData\Datadog"`)
 	return err
-}
-
-func apiKey() string {
-	apiKey, err := runner.GetProfile().SecretStore().Get(parameters.APIKey)
-	if apiKey == "" || err != nil {
-		apiKey = "deadbeefdeadbeefdeadbeefdeadbeef"
-	}
-	return apiKey
 }

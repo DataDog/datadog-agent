@@ -10,6 +10,7 @@ go_library(
         "//comp/core/autodiscovery/def",
         "//comp/core/autodiscovery/integration",
         "//comp/core/autodiscovery/proto",
+        "//comp/core/workloadfilter/def",
         "//pkg/proto/pbgo/core",
         "//pkg/util/grpc",
         "//pkg/util/log",

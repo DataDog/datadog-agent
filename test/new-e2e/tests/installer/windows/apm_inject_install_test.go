@@ -3,8 +3,6 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-//go:build !e2eunit
-
 package installer
 
 import (
@@ -39,8 +37,8 @@ func (s *testAPMInjectInstallSuite) BeforeTest(suiteName, testName string) {
 }
 
 func (s *testAPMInjectInstallSuite) AfterTest(suiteName, testName string) {
-	s.Installer().Purge()
 	s.baseAPMInjectSuite.AfterTest(suiteName, testName)
+	s.Installer().Purge()
 }
 
 // TestInstallAPMInjectPackage tests the usage of the Datadog installer to install the apm-inject package.

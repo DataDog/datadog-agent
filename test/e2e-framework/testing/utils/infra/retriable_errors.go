@@ -98,5 +98,12 @@ func getKnownErrors() []knownError {
 			retryType:    ReCreate,
 			maxRetry:     stackUpMaxRetry,
 		},
+		{
+			// AKS cluster creation exceeded its create timeout.
+			// Azure rejects updating a cluster still being created, but accepts deleting it.
+			errorMessage: `ManagedCluster \([^)]+\):\s+error: \d+ errors? occurred:\s+\* operation timed out`,
+			retryType:    ReCreate,
+			maxRetry:     stackUpMaxRetry,
+		},
 	}
 }

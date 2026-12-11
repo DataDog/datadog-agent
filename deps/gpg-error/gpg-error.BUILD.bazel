@@ -3,6 +3,7 @@ load("@@//bazel/rules/dd_packaging:dd_cc_packaged.bzl", "dd_cc_packaged")
 load("@@//compliance/rules:purl.bzl", "purl_for_generic")
 load("@@//compliance/rules:ship_source_offer.bzl", "ship_source_offer")
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
+load("@gpg_error_constants//:constants.bzl", "URL", "VERSION")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_shared_library")
 load("@rules_license//rules:license.bzl", "license")
@@ -13,8 +14,6 @@ package(
     default_visibility = ["//packages:__subpackages__"],
 )
 
-VERSION = "1.47"
-
 package_metadata(
     name = "package_metadata",
     attributes = [
@@ -22,7 +21,7 @@ package_metadata(
         ":ship_source_offer",
     ],
     purl = purl_for_generic(
-        download_url = "https://www.gnupg.org/ftp/gcrypt/libgpg-error/libgpg-error-{version}.tar.bz2",
+        download_url = URL,
         package = "gpg-error",
         version = VERSION,
     ),
@@ -209,7 +208,7 @@ config_to_abi = {
 mkheader_cmds = {
     arch: """cp $(execpath :lock-obj-pub_native_h) $$(pwd) && \
             $(execpath :mkheader) {} $(execpath src/gpg-error.h.in) $(execpath :copy_config_h) \
-            1.47 0x012F00 > $@""".format(arch)
+            {} 0x013D00 > $@""".format(arch, VERSION)
     for arch in config_to_abi.keys()
 }
 
@@ -283,6 +282,7 @@ cc_library(
         "GPGRT_ENABLE_ARGPARSE_MACROS=1",
         "HAVE_CONFIG_H",
         "LOCALEDIR=NULL",
+        'SYSCONFDIR=\\"/opt/datadog-agent/embedded/etc\\"',
     ],
     visibility = ["//visibility:public"],
 )
@@ -301,10 +301,10 @@ pkg_files(
 
 dd_cc_packaged(
     name = "gpg-error_pkg",
+    data = [":hdr_files"],
     dest_dir = "embedded/lib",
     input = ":gpg-error",
-    installed_files = [":hdr_files"],
-    version = "0.34.0",
+    version = "0.42.1",
     visibility = ["//visibility:public"],
 )
 

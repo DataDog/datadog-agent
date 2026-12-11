@@ -27,7 +27,10 @@ func timeToNanos(t time.Time) int64 {
 
 // NodeBase provides the base functionality for all nodes in the activity tree.
 type NodeBase struct {
-	seen []seenEntry
+	seen            []seenEntry
+	lastAnomalySent int64 // lastAnomalySent is the last time an anomaly was sent for this activity.
+	// mergedInto is the node that absorbed this one when a merge folded it out of the tree.
+	mergedInto *NodeBase
 }
 
 // NewNodeBase creates a new NodeBase instance
@@ -35,22 +38,24 @@ func NewNodeBase() NodeBase {
 	return NodeBase{}
 }
 
-// AppendImageTagID adds a new entry in the slice or updates the LastSeen for the given imageTagID.
-// ID 0 is the null sentinel and is a no-op.
-func (b *NodeBase) AppendImageTagID(imageTagID uint64, timestamp time.Time) {
+// AppendImageTagID adds a new entry in the slice or updates the LastSeen for the given imageTagID,
+// returning the change in seenBytes(b). ID 0 is the null sentinel and is a no-op.
+func (b *NodeBase) AppendImageTagID(imageTagID uint64, timestamp time.Time) int64 {
 	if imageTagID == 0 {
-		return
+		return 0
 	}
 	ns := timeToNanos(timestamp)
 	for i, entry := range b.seen {
 		if entry.id == imageTagID {
 			b.seen[i].lastSeen = ns
-			return
+			return 0
 		}
 	}
+	before := seenBytes(*b)
 	// Three-index slice sets cap == len before append so Go allocates exactly one new slot,
 	// avoiding the default doubling strategy for a structure that stays small (typically ≤5 entries).
 	b.seen = append(b.seen[:len(b.seen):len(b.seen)], seenEntry{id: imageTagID, firstSeen: ns, lastSeen: ns})
+	return seenBytes(*b) - before
 }
 
 // RecordWithTimestamps sets both FirstSeen and LastSeen for the given imageTagID with the provided timestamps.
@@ -133,10 +138,74 @@ func (b *NodeBase) GetSeenTimes(imageTagID uint64) (firstSeen, lastSeen int64, f
 	return 0, 0, false
 }
 
+// GetLastAnomalySent returns the time an anomaly was last sent for this node.
+// The boolean is false when no anomaly has been sent yet.
+// This timestamp is independent of the per-tag LastSeen, which advances on every occurrence.
+func (b *NodeBase) GetLastAnomalySent() (time.Time, bool) {
+	if b == nil || b.lastAnomalySent == 0 {
+		return time.Time{}, false
+	}
+	return time.Unix(0, b.lastAnomalySent), true
+}
+
+// RecordAnomalySent stores the time an anomaly detection event was sent for this node.
+// It does not touch the per-tag FirstSeen or LastSeen timestamps.
+func (b *NodeBase) RecordAnomalySent(timestamp time.Time) {
+	if b == nil || timestamp.IsZero() {
+		return
+	}
+	b.lastAnomalySent = timeToNanos(timestamp)
+}
+
+// mergeLastAnomalySent keeps the most recent anomaly sent of b and other, so that a node that absorbs
+// another one stays in the cooldown of the latest of their anomalies.
+func (b *NodeBase) mergeLastAnomalySent(other *NodeBase) {
+	if other.lastAnomalySent > b.lastAnomalySent {
+		b.lastAnomalySent = other.lastAnomalySent
+	}
+}
+
+// absorb records that b now holds the observations of other, which a merge folded out of the tree.
+func (b *NodeBase) absorb(other *NodeBase) {
+	b.mergeSeen(other)
+	b.mergeLastAnomalySent(other)
+	other.mergedInto = b
+}
+
+// Live returns the node of the tree that holds the observations of b: b itself, or the node that
+// absorbed it when a merge folded b. Callers must hold the lock of the tree, which merges hold.
+func (b *NodeBase) Live() *NodeBase {
+	for b != nil && b.mergedInto != nil {
+		b = b.mergedInto
+	}
+	return b
+}
+
 // EachSeen calls fn for every recorded image tag ID and its first/last seen timestamps
 // (unix nanoseconds, 0 = unset).
 func (b *NodeBase) EachSeen(fn func(id uint64, firstSeen, lastSeen int64)) {
 	for _, entry := range b.seen {
 		fn(entry.id, entry.firstSeen, entry.lastSeen)
+	}
+}
+
+func (b *NodeBase) mergeSeen(other *NodeBase) {
+	for _, entry := range other.seen {
+		merged := false
+		for i, cur := range b.seen {
+			if cur.id == entry.id {
+				if entry.firstSeen != 0 && (cur.firstSeen == 0 || entry.firstSeen < cur.firstSeen) {
+					b.seen[i].firstSeen = entry.firstSeen
+				}
+				if entry.lastSeen > cur.lastSeen {
+					b.seen[i].lastSeen = entry.lastSeen
+				}
+				merged = true
+				break
+			}
+		}
+		if !merged {
+			b.seen = append(b.seen[:len(b.seen):len(b.seen)], entry)
+		}
 	}
 }

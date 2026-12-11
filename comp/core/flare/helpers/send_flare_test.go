@@ -8,12 +8,16 @@ package helpers
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +32,162 @@ import (
 func TestMkURL(t *testing.T) {
 	assert.Equal(t, "https://example.com/support/flare/999", mkURL("https://example.com", "999"))
 	assert.Equal(t, "https://example.com/support/flare", mkURL("https://example.com", ""))
+}
+
+func TestBuildFlareBaseURL(t *testing.T) {
+	cfg := config.NewMock(t)
+	cfg.SetInTest("convert_dd_site_fqdn.enabled", true)
+	v, err := version.Agent()
+	require.NoError(t, err)
+	prefix := fmt.Sprintf("https://%d-%d-%d-flare.agent.", v.Major, v.Minor, v.Patch)
+
+	tests := []struct {
+		rawURL   string
+		site     string
+		expected string
+	}{
+		{"https://app.datadoghq.com", "", prefix + "datadoghq.com"},
+		{"https://app.mrf.datadoghq.com", "", prefix + "mrf.datadoghq.com"},
+		{"https://org.mrf.datadoghq.com", "datadoghq.com", prefix + "datadoghq.com."},
+		{"https://org.mrf.us3.datadoghq.com", "us3.datadoghq.com", prefix + "us3.datadoghq.com."},
+		{"https://org.mrf.ap1.datadoghq.com", "ap1.datadoghq.com", prefix + "ap1.datadoghq.com."},
+		{"https://custom.datadoghq.com", "", prefix + "datadoghq.com."},
+		{"https://custom.agent.datadoghq.com", "", prefix + "datadoghq.com."},
+		{"https://app.custom.datadoghq.com", "", prefix + "datadoghq.com."},
+		{"https://app.datadoghq.internal", "", "https://app.datadoghq.internal"},
+		{"https://app.myproxy.com", "", "https://app.myproxy.com"},
+		{"https://datadog.corp.example.com", "", "https://datadog.corp.example.com"},
+		{"https://my-proxy.notdatadoghq.com", "", "https://my-proxy.notdatadoghq.com"},
+		{"https://evil.datadoghq.com.attacker.net", "", "https://evil.datadoghq.com.attacker.net"},
+		{"https://org.mrf.us5.datadoghq.com", "us5.datadoghq.com", prefix + "us5.datadoghq.com."},
+		{"https://org.mrf.datadoghq.eu", "datadoghq.eu", prefix + "datadoghq.eu."},
+		{"https://org.mrf.ddog-gov.com", "ddog-gov.com", prefix + "ddog-gov.com."},
+		{"https://org.mrf.datad0g.com", "datad0g.com", prefix + "datad0g.com."},
+		{"https://ORG.MRF.US3.DATADOGHQ.COM", "us3.datadoghq.com", prefix + "us3.datadoghq.com."},
+		{"https://org.mrf.datadoghq.com.", "datadoghq.com", prefix + "datadoghq.com."},
+		{"https://app.datadoghq.com.", "", prefix + "datadoghq.com."},
+		{"http://org.mrf.us3.datadoghq.com:8080/intake?foo=bar", "us3.datadoghq.com", prefix + "us3.datadoghq.com."},
+		{"http://app.myproxy.com:8080/intake?foo=bar", "", "http://app.myproxy.com:8080/intake?foo=bar"},
+		{"", "", ""},
+		{"not-a-url", "", "not-a-url"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.rawURL, func(t *testing.T) {
+			cfg.SetInTest("site", tt.site)
+			actual, err := buildFlareBaseURL(cfg, tt.rawURL)
+			require.NoError(t, err)
+			assert.Equal(t, tt.expected, actual)
+		})
+	}
+
+	t.Run("invalid URL", func(t *testing.T) {
+		actual, err := buildFlareBaseURL(cfg, "http://\x7f")
+		require.Error(t, err)
+		assert.Empty(t, actual)
+	})
+
+	t.Run("FQDN conversion disabled", func(t *testing.T) {
+		cfg.SetInTest("convert_dd_site_fqdn.enabled", false)
+		cfg.SetInTest("site", "us3.datadoghq.com")
+		actual, err := buildFlareBaseURL(cfg, "https://org.mrf.us3.datadoghq.com")
+		require.NoError(t, err)
+		assert.Equal(t, prefix+"us3.datadoghq.com", actual)
+	})
+}
+
+func TestGetFlareEndpointDDRAliasSiteSelection(t *testing.T) {
+	t.Setenv("DD_SITE", "")
+	v, err := version.Agent()
+	require.NoError(t, err)
+	prefix := fmt.Sprintf("https://%d-%d-%d-flare.agent.", v.Major, v.Minor, v.Patch)
+	tests := []struct {
+		name     string
+		site     string
+		expected string
+	}{
+		{"US3 org behind a global alias", "us3.datadoghq.com", prefix + "us3.datadoghq.com./support/flare"},
+		{"US5 org behind a global alias", "us5.datadoghq.com", prefix + "us5.datadoghq.com./support/flare"},
+		{"US1 explicitly configured", "datadoghq.com", prefix + "datadoghq.com./support/flare"},
+		{"normalized configured site", " US3.DATADOGHQ.COM. ", prefix + "us3.datadoghq.com./support/flare"},
+		{"missing configured site", "", ""},
+		{"unrecognized configured site", "example.com", ""},
+		{"site must not be a service hostname", "app.datadoghq.com", ""},
+		{"site must not contain a URL scheme", "https://us3.datadoghq.com", ""},
+		{"site must not contain a port", "us3.datadoghq.com:443", ""},
+		{"site must not contain a path", "us3.datadoghq.com/path", ""},
+		{"site must not spoof a Datadog suffix", "us3.datadoghq.com.attacker.net", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := config.NewMock(t)
+			cfg.SetInTest("dd_url", "https://org.mrf.datadoghq.com")
+			if tt.site != "" {
+				cfg.SetInTest("site", tt.site)
+			}
+			assert.Equal(t, tt.expected, GetFlareEndpoint(cfg))
+		})
+	}
+	t.Run("site from environment", func(t *testing.T) {
+		t.Setenv("DD_SITE", "us5.datadoghq.com")
+		cfg := config.NewMock(t)
+		cfg.SetInTest("dd_url", "https://org.mrf.datadoghq.com")
+		assert.Equal(t, prefix+"us5.datadoghq.com./support/flare", GetFlareEndpoint(cfg))
+	})
+	t.Run("regional alias suffix does not override configured site", func(t *testing.T) {
+		cfg := config.NewMock(t)
+		cfg.SetInTest("dd_url", "https://org.mrf.us3.datadoghq.com")
+		cfg.SetInTest("site", "us5.datadoghq.com")
+		assert.Equal(t, prefix+"us5.datadoghq.com./support/flare", GetFlareEndpoint(cfg))
+	})
+}
+
+func TestSendToRejectsDDRAliasWithoutValidSite(t *testing.T) {
+	t.Setenv("DD_SITE", "")
+	for _, site := range []string{"", "example.com", "app.datadoghq.com", "https://us3.datadoghq.com"} {
+		t.Run(site, func(t *testing.T) {
+			var requestReceived atomic.Bool
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				requestReceived.Store(true)
+				w.WriteHeader(http.StatusBadGateway)
+			}))
+			defer proxy.Close()
+			cfg := config.NewMock(t)
+			cfg.SetInTest("proxy.https", proxy.URL)
+			if site != "" {
+				cfg.SetInTest("site", site)
+			}
+			_, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", "https://org.mrf.datadoghq.com", "test-hostname", FlareSource{})
+			require.ErrorContains(t, err, "site (DD_SITE)")
+			assert.False(t, requestReceived.Load(), "configuration errors must stop the request before credentials or archives are sent")
+		})
+	}
+}
+
+func TestSendToDDRAliasUsesConfiguredSite(t *testing.T) {
+	v, err := version.Agent()
+	require.NoError(t, err)
+	for _, site := range []string{"us3.datadoghq.com", "us5.datadoghq.com"} {
+		t.Run(site, func(t *testing.T) {
+			targets := make(chan string, 1)
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				targets <- r.Host
+				w.WriteHeader(http.StatusBadGateway)
+			}))
+			defer proxy.Close()
+			cfg := config.NewMock(t)
+			cfg.SetInTest("site", site)
+			cfg.SetInTest("proxy.https", proxy.URL)
+			_, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", "https://org.mrf.datadoghq.com", "test-hostname", FlareSource{})
+			require.Error(t, err, "the local proxy deliberately rejects the connection")
+			select {
+			case target := <-targets:
+				assert.Equal(t, fmt.Sprintf("%d-%d-%d-flare.agent.%s.:443", v.Major, v.Minor, v.Patch, site), target)
+			default:
+				t.Fatal("the request did not reach the local proxy")
+			}
+		})
+	}
 }
 
 func TestFlareHasRightForm(t *testing.T) {
@@ -96,7 +256,7 @@ func TestFlareHasRightForm(t *testing.T) {
 			apiKey := "abcdef"
 			source := FlareSource{}
 
-			_, err := SendTo(cfg, archivePath, caseID, email, apiKey, ddURL, source)
+			_, err := SendTo(cfg, archivePath, caseID, email, apiKey, ddURL, "test-hostname", source)
 
 			if testCase.fail {
 				assert.Error(t, err)
@@ -111,8 +271,161 @@ func TestFlareHasRightForm(t *testing.T) {
 				assert.Equal(t, caseID, lastRequest.FormValue("case_id"))
 				assert.Equal(t, email, lastRequest.FormValue("email"))
 				assert.Equal(t, av.String(), lastRequest.FormValue("agent_version"))
+				assert.Equal(t, "test-hostname", lastRequest.FormValue("hostname"))
 			}
 		})
+	}
+}
+
+// lateCloseTransport leaves the request body open after RoundTrip returns, which the
+// RoundTripper contract allows and net/http's transport does.
+type lateCloseTransport struct {
+	err  error
+	body io.Closer
+}
+
+func (rt *lateCloseTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	rt.body = req.Body
+	// Read past the form fields so the archive is open and still being uploaded.
+	if _, err := io.ReadFull(req.Body, make([]byte, 64<<10)); err != nil {
+		return nil, err
+	}
+	if rt.err != nil {
+		return nil, rt.err
+	}
+	return &http.Response{
+		StatusCode: http.StatusBadRequest,
+		Status:     "400 Bad Request",
+		Header:     http.Header{},
+		Body:       io.NopCloser(strings.NewReader("Bad Request")),
+	}, nil
+}
+
+func assertUploadOver(t *testing.T, rt *lateCloseTransport) {
+	t.Helper()
+	body, ok := rt.body.(*flareBody)
+	require.True(t, ok, "the request body should be the flare body")
+	select {
+	case <-body.done:
+	default:
+		assert.Fail(t, "the upload should be over when the call returns")
+	}
+}
+
+func TestReadAndPostFlareFileClosesArchiveWhenTransportClosesBodyLate(t *testing.T) {
+	testCases := []struct {
+		name         string
+		transportErr error
+	}{
+		{name: "response before the upload completes"},
+		{name: "transport error", transportErr: errors.New("connection reset")},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			archivePath := filepath.Join(t.TempDir(), "flare.zip")
+			require.NoError(t, os.WriteFile(archivePath, make([]byte, 1<<20), 0600))
+
+			rt := &lateCloseTransport{err: tc.transportErr}
+			resp, err := readAndPostFlareFile(archivePath, "12345", "test@example.com", "hostname", "http://flare.invalid/support/flare/12345", FlareSource{}, &http.Client{Transport: rt}, "test-api-key")
+			if tc.transportErr != nil {
+				require.ErrorIs(t, err, tc.transportErr)
+			} else {
+				require.NoError(t, err)
+				_, err = analyzeResponse(resp, "test-api-key")
+				require.ErrorContains(t, err, "HTTP 400")
+				resp.Body.Close()
+			}
+
+			assertUploadOver(t, rt)
+			assertArchiveClosed(t, archivePath)
+			rt.body.Close()
+		})
+	}
+}
+
+// removeDuringUploadTransport removes the archive while the upload still has it open.
+type removeDuringUploadTransport struct {
+	path      string
+	removeErr error
+}
+
+func (rt *removeDuringUploadTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	defer req.Body.Close()
+	// Read past the form fields so the archive is open and still being uploaded.
+	if _, err := io.ReadFull(req.Body, make([]byte, 64<<10)); err != nil {
+		return nil, err
+	}
+	rt.removeErr = os.Remove(rt.path)
+	return nil, errors.New("connection reset")
+}
+
+func TestReadAndPostFlareFileArchiveCanBeRemovedDuringUpload(t *testing.T) {
+	archivePath := filepath.Join(t.TempDir(), "flare.zip")
+	require.NoError(t, os.WriteFile(archivePath, make([]byte, 1<<20), 0600))
+
+	rt := &removeDuringUploadTransport{path: archivePath}
+	resp, err := readAndPostFlareFile(archivePath, "12345", "test@example.com", "hostname", "http://flare.invalid/support/flare/12345", FlareSource{}, &http.Client{Transport: rt}, "test-api-key")
+	if resp != nil {
+		resp.Body.Close()
+	}
+	require.Error(t, err)
+	require.NoError(t, rt.removeErr, "the archive should be removable while it is being uploaded")
+	_, err = os.Stat(archivePath)
+	assert.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestFlareBodyReleaseStopsAtDeadline(t *testing.T) {
+	reader, _ := io.Pipe()
+	// The upload never finishes, as when a read of the archive blocks.
+	body := newFlareBody(reader, make(chan struct{}), time.Now())
+
+	released := make(chan struct{})
+	go func() {
+		body.release()
+		close(released)
+	}()
+	select {
+	case <-released:
+	case <-time.After(5 * time.Second):
+		assert.Fail(t, "release should return once the upload deadline has passed")
+	}
+}
+
+func TestSendToEmptyHostnameFallsBackToUnknown(t *testing.T) {
+	type formResult struct {
+		hostname string
+		err      error
+	}
+	// Buffered so the handler never blocks; the test reads it after the POST
+	// response is received, which establishes the happens-before relationship.
+	forms := make(chan formResult, 4)
+
+	cfg := config.NewMock(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			// The body can't be read once the handler returned.
+			if err := r.ParseMultipartForm(1000000); err != nil {
+				forms <- formResult{err: err}
+			} else {
+				forms <- formResult{hostname: r.FormValue("hostname")}
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(200)
+		_, _ = w.Write([]byte(`{"error": "", "case_id": 12345, "request_uuid": ""}`))
+	}))
+	defer server.Close()
+
+	_, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", server.URL, "", FlareSource{})
+	require.NoError(t, err)
+
+	select {
+	case form := <-forms:
+		require.NoError(t, form.err)
+		assert.Equal(t, "unknown", form.hostname)
+	default:
+		t.Fatal("the flare POST never reached the test server")
 	}
 }
 
@@ -376,7 +689,7 @@ func TestSendToRetryLogic(t *testing.T) {
 				io.WriteString(w, "Not Found")
 			}))
 			defer server.Close()
-			result, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", server.URL, FlareSource{})
+			result, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", server.URL, "test-hostname", FlareSource{})
 
 			assert.Equal(t, tc.expectedAttempts, attemptCount, "Unexpected number of attempts")
 
@@ -501,7 +814,7 @@ func TestSendToWithNetworkErrors(t *testing.T) {
 		}))
 		defer server.Close()
 
-		result, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", server.URL, FlareSource{})
+		result, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", server.URL, "test-hostname", FlareSource{})
 
 		assert.Error(t, err, "Expected error")
 		assert.Contains(t, err.Error(), "HTTP 500", "Expected the 500 to surface directly, not a retry-exhaustion error")
@@ -531,7 +844,7 @@ func TestSendToWithNetworkErrors(t *testing.T) {
 		}))
 		defer server.Close()
 
-		result, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", server.URL, FlareSource{})
+		result, err := SendTo(cfg, "./testdata/blank.zip", "12345", "test@example.com", "test-api-key", server.URL, "test-hostname", FlareSource{})
 
 		assert.Error(t, err, "Expected error")
 		assert.Equal(t, 1, attemptCount, "Expected only 1 attempt (no retries)")

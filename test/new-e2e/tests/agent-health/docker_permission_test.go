@@ -34,15 +34,13 @@ func TestDockerPermissionSuite(t *testing.T) {
 	)
 }
 
-// TestDockerHealthCheckTransientFailure verifies that a transient probe error in
-// the periodic docker-socket health check does not resolve an active issue.
+// TestDockerHealthCheckTransientFailure verifies that an active docker-socket
+// issue is still reported as ACTIVE after the agent is killed ungracefully
+// (SIGKILL) and systemd restarts it.
 //
-// The docker-permissions module uses a BuiltInPeriodicHealthCheck (scheduler.go).
-// When that check function errors, scheduler.tick leaves lastIssueIDs unchanged
-// so that in-flight issues are not spuriously resolved. This test exercises that
-// path by killing the agent ungracefully (SIGKILL) and verifying that the issue
-// is still reported as ONGOING after systemd restarts the process — even though
-// the scheduler may fire before the docker probe has had a chance to warm up.
+// The docker probe never returns an error, so this does not exercise the
+// scheduler's error path (scheduler.tick leaving lastIssueIDs unchanged); the
+// scheduler's TestTickErrorDoesNotResolveActiveIssues unit test covers that.
 func (suite *dockerPermissionSuite) TestDockerHealthCheckTransientFailure() {
 	host := suite.Env().RemoteHost
 	agent := suite.Env().Agent
@@ -68,10 +66,11 @@ func (suite *dockerPermissionSuite) TestDockerHealthCheckTransientFailure() {
 		assert.True(ct, found, "docker permission issue not found in fakeintake before crash test")
 	}, defaultIssueTimeout, defaultIssuePollInterval, "docker permission issue not found before crash test")
 
-	// Kill the agent ungracefully — systemd will restart it.
-	// On restart the scheduler fires immediately; the docker probe may error or
-	// return stale data in the first tick (socket not yet warmed up). Either way
-	// the scheduler must preserve the active issue.
+	// Kill the agent ungracefully — systemd will restart it. SIGKILL skips the
+	// store's final save on stop, so the issue is restored only if a periodic save
+	// (every 10s) captured it. On restart the scheduler runs the docker probe
+	// immediately; the probe must not resolve the issue while the socket is still
+	// restricted.
 	host.MustExecute("sudo pkill -KILL datadog-agent || true")
 
 	require.EventuallyWithT(suite.T(), func(ct *assert.CollectT) {
@@ -79,12 +78,9 @@ func (suite *dockerPermissionSuite) TestDockerHealthCheckTransientFailure() {
 	}, 2*time.Minute, 10*time.Second, "agent did not restart after SIGKILL")
 	require.NoError(suite.T(), fakeIntake.FlushServerAndResetAggregators())
 
-	// After the crash restart the issue must still be present (NEW or ONGOING).
-	// The first scheduler tick on restart may run before the agent has fully dropped
-	// privileges, briefly seeing the socket as accessible and resolving the issue.
-	// If that race fires, the docker probe will detect the issue again on the next
-	// successful tick and report it as NEW. Either state confirms the issue survived
-	// the crash window.
+	// After the crash restart the issue must still be reported as ACTIVE. The
+	// agent runs as dd-agent from the start, so the probe's first tick is refused
+	// by the 660 socket and reports the issue, whether or not it was restored.
 	var reloadedIssues []*healthplatform.Issue
 	require.EventuallyWithT(suite.T(), func(ct *assert.CollectT) {
 		payloads, err := fakeIntake.GetAgentHealth()

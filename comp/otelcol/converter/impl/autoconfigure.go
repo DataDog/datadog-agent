@@ -35,17 +35,28 @@ func (c *ddConverter) enhanceConfig(ctx context.Context, conf *confmap.Conf) {
 	if c.coreConfig != nil {
 		enabledFeatures = c.coreConfig.GetStringSlice("otelcollector.converter.features")
 	} else {
-		enabledFeatures = []string{"infraattributes", "prometheus", "pprof", "zpages", "health_check", "ddflare", "datadog", "cumulativetodelta"}
+		enabledFeatures = []string{"infraattributes", "prometheus", "pprof", "zpages", "health_check", "ddflare", "datadog", "opamp", "cumulativetodelta"}
 	}
 
-	// extensions (pprof, zpages, health_check, ddflare, datadog)
+	// extensions (pprof, zpages, health_check, ddflare, datadog, opamp)
+	standalone := c.coreConfig != nil && c.coreConfig.GetBool("otel_standalone")
 	extensions := createExtensions(enabledFeatures)
 	for _, extension := range extensions {
 		if !slices.Contains(enabledFeatures, extension.Name) || extensionIsInServicePipeline(conf, extension) {
 			continue
 		}
-		// datadog needs a core-agent API key; without one, neither reuse nor add it.
-		if extension.Name == datadogName && (c.coreConfig == nil || c.coreConfig.GetString("api_key") == "") {
+		// datadog and opamp are mutually exclusive, split on the deployment mode:
+		// the datadog extension reports to the core Agent, which standalone mode does
+		// not have, while opamp reports to the backend directly and is meaningful only
+		// when there is no core Agent already doing so.
+		if extension.Name == datadogName && standalone {
+			continue
+		}
+		if extension.Name == opampName && !standalone {
+			continue
+		}
+		// Both need a core-agent API key; without one, neither reuse nor add them.
+		if (extension.Name == datadogName || extension.Name == opampName) && (c.coreConfig == nil || c.coreConfig.GetString("api_key") == "") {
 			continue
 		}
 		// Reuse before building the datadog config below, whose hostname lookup is a
@@ -53,11 +64,25 @@ func (c *ddConverter) enhanceConfig(ctx context.Context, conf *confmap.Conf) {
 		if c.reuseExtension(conf, extension.Name) {
 			continue
 		}
-		if extension.Name == datadogName {
-			site := defaultSite
-			if c.coreConfig.GetString("site") != "" {
-				site = c.coreConfig.GetString("site")
+		if extension.Name == opampName {
+			endpoint := c.coreConfig.GetString("otelcollector.opamp.endpoint")
+			if endpoint == "" {
+				endpoint = "https://opamp." + c.resolvedSite() + "/v1/opamp"
 			}
+			extension.Config = map[string]any{
+				"server": map[string]any{
+					"http": map[string]any{
+						"endpoint": endpoint,
+						"headers": map[string]any{
+							"DD-API-KEY": c.coreConfig.GetString("api_key"),
+						},
+					},
+				},
+				"reports_raw_config": c.coreConfig.GetBool("otelcollector.opamp.reports_raw_config"),
+			}
+		}
+		if extension.Name == datadogName {
+			site := c.resolvedSite()
 			deploymentType := "daemonset"
 			if c.coreConfig.GetBool("otelcollector.gateway.mode") {
 				deploymentType = "gateway"
@@ -82,6 +107,12 @@ func (c *ddConverter) enhanceConfig(ctx context.Context, conf *confmap.Conf) {
 		c.addExtensionToPipeline(conf, extension)
 	}
 
+	// The converter never adds the datadog extension in standalone mode, so any
+	// instance there is user-declared: give it the DDOT hostname.
+	if standalone {
+		c.setDatadogExtensionHostname(ctx, conf)
+	}
+
 	// dogtel extension (standalone mode only)
 	if c.coreConfig != nil && c.coreConfig.GetBool("otel_standalone") && !extensionIsInServicePipeline(conf, dogtelComponent) {
 		if !c.reuseExtension(conf, dogtelName) {
@@ -93,19 +124,26 @@ func (c *ddConverter) enhanceConfig(ctx context.Context, conf *confmap.Conf) {
 	// infra attributes processor (all pipeline types; safe in mixed-exporter
 	// pipelines because it only adds resource attributes)
 	if slices.Contains(enabledFeatures, "infraattributes") {
-		c.addProcessorToPipelinesWithDDExporter(conf, infraAttributesProcessor, pipelineAll, false)
+		c.addProcessorToPipelines(conf, infraAttributesProcessor, pipelineAll, datadogTarget, false)
+	}
+	// prometheus receiver
+	if slices.Contains(enabledFeatures, "prometheus") {
+		addPrometheusReceiver(conf, findInternalMetricsAddress(conf))
 	}
 	// cumulativetodelta processor (metrics pipelines only — the processor only
 	// implements CreateMetrics, so it must never land in a traces/logs pipeline).
 	// warnOnMixedExporters: it changes metric temporality for every exporter in the
 	// pipeline, so warn (but still inject) when a metrics pipeline also fans out to a
 	// non-Datadog exporter, and let the user decide whether to split it.
+	// It runs after the prometheus receiver so that the internal telemetry pipeline,
+	// whose metrics are cumulative, gets it too.
 	if slices.Contains(enabledFeatures, "cumulativetodelta") {
-		c.addProcessorToPipelinesWithDDExporter(conf, cumulativeToDeltaProcessor, pipelineMetrics, true)
-	}
-	// prometheus receiver
-	if slices.Contains(enabledFeatures, "prometheus") {
-		addPrometheusReceiver(conf, findInternalMetricsAddress(conf))
+		c.addProcessorToPipelines(conf, cumulativeToDeltaProcessor, pipelineMetrics, datadogTarget, true)
+		// A DaemonSet in the DaemonSet+Gateway setup sends metrics to the Gateway: convert
+		// here, before the Gateway Service spreads one series across replicas.
+		if c.coreConfig != nil && c.coreConfig.GetBool("otelcollector.gateway.daemonset") {
+			c.addProcessorToPipelines(conf, cumulativeToDeltaProcessor, pipelineMetrics, gatewayTarget, true)
+		}
 	}
 
 	// add datadog agent sourced config
@@ -124,7 +162,7 @@ func (c *ddConverter) warnIfHostmetricsInConnectedMode(conf *confmap.Conf) {
 	if c.coreConfig == nil || c.coreConfig.GetBool("otel_standalone") {
 		return
 	}
-	if receivers := findComps(conf.ToStringMap(), "hostmetrics", "receivers"); len(receivers) > 0 {
+	if receivers := findComps(conf.ToStringMap(), "host_metrics", "receivers"); len(receivers) > 0 {
 		if c.logger != nil {
 			c.logger.Warn("The hostmetrics receiver is enabled but the OTel Agent is running " +
 				"in connected mode (DD_OTEL_STANDALONE=false). In connected mode, the core " +
@@ -134,9 +172,34 @@ func (c *ddConverter) warnIfHostmetricsInConnectedMode(conf *confmap.Conf) {
 	}
 }
 
+// resolvedSite returns the configured Datadog site, falling back to the default
+// when unset. It must only be called with a non-nil coreConfig.
+func (c *ddConverter) resolvedSite() string {
+	if site := c.coreConfig.GetString("site"); site != "" {
+		return site
+	}
+	return defaultSite
+}
+
 func componentName(fullName string) string {
 	base, _, _ := strings.Cut(fullName, "/")
 	return base
+}
+
+// deprecatedTypeAliases maps the current type of a component the converter looks
+// up to the deprecated alias the collector still accepts for it
+// (WithDeprecatedTypeAlias). A config may use either name.
+var deprecatedTypeAliases = map[string]string{
+	"cumulative_to_delta": "cumulativetodelta",
+	"host_metrics":        "hostmetrics",
+}
+
+// isComponentType reports whether fullName (<type> or <type>/<name>) has type
+// under its current name or its deprecated alias.
+func isComponentType(fullName, typ string) bool {
+	base := componentName(fullName)
+	alias, ok := deprecatedTypeAliases[typ]
+	return base == typ || (ok && base == alias)
 }
 
 // pipelineType selects which service pipelines a processor is injected into.
@@ -152,64 +215,78 @@ const (
 	pipelineMetrics pipelineType = "metrics"
 )
 
-// pipelineExportsToDatadog reports whether the pipeline exports to the datadog
-// exporter. Matching is by base component name, so datadog/<name> counts too.
-func pipelineExportsToDatadog(componentsMap map[string]any) bool {
+// exporterTarget is the set of exporters (base component names) a processor is
+// injected for, and their name in the mixed-exporter warning.
+type exporterTarget struct {
+	exporters []string
+	name      string
+}
+
+var (
+	datadogTarget = exporterTarget{exporters: []string{"datadog"}, name: "Datadog"}
+	// Exporters a DaemonSet in the DaemonSet+Gateway setup uses to reach the Gateway;
+	// otlp, otlphttp and loadbalancing are the deprecated aliases of otlp_grpc,
+	// otlp_http and load_balancing.
+	gatewayTarget = exporterTarget{exporters: []string{"otlp", "otlp_grpc", "otlphttp", "otlp_http", "loadbalancing", "load_balancing"}, name: "Gateway"}
+)
+
+// pipelineExportsTo reports whether the pipeline exports to one of t's exporters.
+// Matching is by base component name, so <type>/<name> counts too.
+func pipelineExportsTo(componentsMap map[string]any, t exporterTarget) bool {
 	exporters, ok := componentsMap["exporters"].([]any)
 	if !ok {
 		return false
 	}
 	for _, exporter := range exporters {
-		if s, ok := exporter.(string); ok && componentName(s) == "datadog" {
+		if s, ok := exporter.(string); ok && slices.Contains(t.exporters, componentName(s)) {
 			return true
 		}
 	}
 	return false
 }
 
-// pipelineHasNonDatadogExporter reports whether the pipeline exports to any exporter
-// other than the datadog exporter (matched by base component name).
-func pipelineHasNonDatadogExporter(componentsMap map[string]any) bool {
+// pipelineHasOtherExporter reports whether the pipeline exports to an exporter outside t.
+func pipelineHasOtherExporter(componentsMap map[string]any, t exporterTarget) bool {
 	exporters, ok := componentsMap["exporters"].([]any)
 	if !ok {
 		return false
 	}
 	for _, exporter := range exporters {
-		if s, ok := exporter.(string); ok && componentName(s) != "datadog" {
+		if s, ok := exporter.(string); ok && !slices.Contains(t.exporters, componentName(s)) {
 			return true
 		}
 	}
 	return false
 }
 
-// pipelineHasProcessor reports whether the pipeline already lists a processor with
-// the given base component name (so a user-defined processor is not duplicated).
+// pipelineHasProcessor reports whether the pipeline already lists a processor of
+// the given type or its deprecated alias (so a user-defined processor is not duplicated).
 func pipelineHasProcessor(componentsMap map[string]any, name string) bool {
 	processors, ok := componentsMap["processors"].([]any)
 	if !ok {
 		return false
 	}
 	for _, processor := range processors {
-		if s, ok := processor.(string); ok && componentName(s) == name {
+		if s, ok := processor.(string); ok && isComponentType(s, name) {
 			return true
 		}
 	}
 	return false
 }
 
-// addProcessorToPipelinesWithDDExporter injects comp (a processor) into every
-// pipeline that exports to the datadog exporter, appending it to the end of the
-// pipeline's processors list. pt restricts the eligible pipeline types
-// (pipelineAll = every type, pipelineMetrics = metrics only). It is a no-op for a
-// pipeline that already defines a processor with the same base name.
+// addProcessorToPipelines injects comp (a processor) into every pipeline that
+// exports to one of t's exporters, appending it to the end of the pipeline's
+// processors list. pt restricts the eligible pipeline types (pipelineAll = every
+// type, pipelineMetrics = metrics only). It is a no-op for a pipeline that already
+// defines a processor of the same type or its deprecated alias.
 //
-// When warnOnMixedExporters is set, injecting into a pipeline that also exports to a
-// non-Datadog exporter emits a warning (the processor is still injected). Collector
+// When warnOnMixedExporters is set, injecting into a pipeline that also exports to
+// an exporter outside t emits a warning (the processor is still injected). Collector
 // processors are pipeline-scoped and run before the fan-out to all exporters, so a
 // processor that rewrites data — e.g. cumulativetodelta changing metric temporality —
-// also alters what the non-Datadog exporter receives. This is the user's pipeline
+// also alters what the other exporter receives. This is the user's pipeline
 // topology to own; we surface it loudly and let them split the pipeline if unintended.
-func (c *ddConverter) addProcessorToPipelinesWithDDExporter(conf *confmap.Conf, comp component, pt pipelineType, warnOnMixedExporters bool) {
+func (c *ddConverter) addProcessorToPipelines(conf *confmap.Conf, comp component, pt pipelineType, t exporterTarget, warnOnMixedExporters bool) {
 	stringMapConf := conf.ToStringMap()
 	service, ok := stringMapConf["service"].(map[string]any)
 	if !ok {
@@ -234,22 +311,22 @@ func (c *ddConverter) addProcessorToPipelinesWithDDExporter(conf *confmap.Conf, 
 		if !ok {
 			continue
 		}
-		if !pipelineExportsToDatadog(componentsMap) || pipelineHasProcessor(componentsMap, comp.Name) {
+		if !pipelineExportsTo(componentsMap, t) || pipelineHasProcessor(componentsMap, comp.Name) {
 			continue
 		}
 		// Loudly flag mixed-exporter pipelines: the processor is pipeline-scoped, so it
-		// rewrites data for the non-Datadog exporter(s) too. The user owns the topology
+		// rewrites data for the other exporter(s) too. The user owns the topology
 		// — inform them and let them split the pipeline (or disable the feature) if the
 		// side effect is unwanted.
-		if warnOnMixedExporters && c.logger != nil && pipelineHasNonDatadogExporter(componentsMap) {
+		if warnOnMixedExporters && c.logger != nil && pipelineHasOtherExporter(componentsMap, t) {
 			c.logger.Warn("Auto-injected the " + comp.Name + " processor into metrics pipeline \"" +
-				pipelineName + "\", which also exports to a non-Datadog exporter. Because Collector " +
+				pipelineName + "\", which also exports to a non-" + t.name + " exporter. Because Collector " +
 				"processors are pipeline-scoped, cumulative metrics are now converted to delta for ALL " +
-				"exporters in this pipeline, not only datadog — this changes the temporality other exporters " +
-				"receive. If that is unintended, route the datadog exporter through its own metrics pipeline, " +
+				"exporters in this pipeline, not only " + t.name + " — this changes the temporality other exporters " +
+				"receive. If that is unintended, route the " + t.name + " exporter through its own metrics pipeline, " +
 				"or disable this by removing \"cumulativetodelta\" from otelcollector.converter.features.")
 		}
-		// The datadog exporter is present but this processor is not yet in the
+		// The target exporter is present but this processor is not yet in the
 		// pipeline: add it once to the top-level config, then to this pipeline.
 		if !componentAddedToConfig {
 			addComponentToConfig(conf, comp)
@@ -329,7 +406,8 @@ func addComponentToPipeline(conf *confmap.Conf, comp component, pipelineName str
 	*conf = *confmap.NewFromStringMap(stringMapConf)
 }
 
-// findComps finds and returns the matching components and their configs in a string conf map.
+// findComps finds and returns the components of type compName (or its deprecated
+// alias) and their configs in a string conf map.
 // Component can be receivers, processors, connectors or exporters.
 func findComps(stringMapConf map[string]any, compName string, compType string) map[string]map[string]any {
 	comps, ok := stringMapConf[compType]
@@ -342,7 +420,7 @@ func findComps(stringMapConf map[string]any, compName string, compType string) m
 	}
 	cfgsByRecv := make(map[string]map[string]any)
 	for name, cfg := range compsMap {
-		if componentName(name) != compName {
+		if !isComponentType(name, compName) {
 			continue
 		}
 		cfgMap, ok := cfg.(map[string]any)

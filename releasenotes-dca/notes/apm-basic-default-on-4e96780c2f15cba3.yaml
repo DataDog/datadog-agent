@@ -1,0 +1,14 @@
+---
+enhancements:
+  - |
+    Enable the APM Basic Single Step Instrumentation target by default. Pods
+    opt in with ``admission.datadoghq.com/apm-basic.enabled: "true"`` to receive
+    dd-trace-c and report RED metrics. Set
+    ``apm_config.instrumentation.apm_basic.enabled: false`` to disable the target.
+    Existing pods are unchanged until they are recreated.
+  - |
+    When APM Basic is enabled, the instrumentation admission webhook selects
+    pods except those that explicitly opt out, subject to namespace filtering.
+    Clusters that previously disabled all broad instrumentation selectors may
+    therefore receive additional admission requests, although pods without the
+    APM Basic label are not instrumented by this target.

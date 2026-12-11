@@ -4,6 +4,7 @@ import os
 import re
 from collections.abc import Iterable
 from datetime import datetime, timedelta
+from string import Template
 
 import requests
 from invoke import Context
@@ -30,9 +31,50 @@ except ImportError:
     pass
 from invoke.exceptions import Exit
 
-__all__ = ["GithubAPI"]
+__all__ = ["GithubAPI", "get_ci_api_url", "get_ci_repository"]
+
+
+def get_ci_repository(default=GITHUB_REPO_NAME):
+    """Returns the repository the CI job is running on.
+
+    In GitHub Actions GITHUB_REPOSITORY is always set, so API lookups keyed by PR
+    numbers target the PR under review even on a private copy of this repository,
+    instead of the public repository that shares the PR numbering.
+
+    Fails closed in CI: if the variable is ever missing on GitHub Actions, guessing a
+    repository could silently target the public one, whose PR numbering is unrelated.
+    """
+    from tasks.libs.common.utils import running_in_github_actions
+
+    repository = os.environ.get("GITHUB_REPOSITORY")
+    if running_in_github_actions():
+        if not repository:
+            raise RuntimeError("GITHUB_REPOSITORY is not set; refusing to guess which repository to target")
+        return repository
+    return default
+
+
+def get_ci_api_url(default="https://api.github.com"):
+    """Returns the GitHub API URL of the instance the CI job runs on.
+
+    On GitHub Enterprise Server clones (GITHUB_API_URL is always set in GitHub
+    Actions, e.g. https://<host>/api/v3) the API is not api.github.com, so API calls
+    must follow it to reach the repository the job runs on.
+    """
+    from tasks.libs.common.utils import running_in_github_actions
+
+    api_url = os.environ.get("GITHUB_API_URL")
+    if running_in_github_actions():
+        if not api_url:
+            raise RuntimeError("GITHUB_API_URL is not set; refusing to guess which GitHub instance to target")
+        return api_url
+    return default
+
 
 RELEASE_BRANCH_PATTERN = re.compile(r"^\d+\.\d+\.x$")
+TEMPLATED_TEAM_QUERY = Template(
+    '{ organization(login: "$organization") { team(slug: "$team")  { members(membership: IMMEDIATE) { nodes { login } } } } }'
+)
 
 
 class GithubAPI:
@@ -42,9 +84,10 @@ class GithubAPI:
 
     BASE_URL = "https://api.github.com"
 
-    def __init__(self, repository="DataDog/datadog-agent", public_repo=False):
+    def __init__(self, repository=None, public_repo=False):
+        repository = repository or get_ci_repository()
         self._auth = self._chose_auth(public_repo)
-        self._github = Github(auth=self._auth, per_page=100)
+        self._github = Github(auth=self._auth, per_page=100, base_url=get_ci_api_url())
         org = repository.split("/")
         self._organization = org[0] if len(org) > 1 else None
         self._repository = self._github.get_repo(repository)
@@ -279,7 +322,7 @@ class GithubAPI:
     def get_pr_for_branch(self, head_branch_name=None, base_branch_name=None):
         query_params = {"state": "open"}
         if head_branch_name:
-            query_params["head"] = f'DataDog:{head_branch_name}'
+            query_params["head"] = f'{self._organization}:{head_branch_name}'
         if base_branch_name:
             query_params["base"] = base_branch_name
         return self._repository.get_pulls(**query_params)
@@ -370,6 +413,18 @@ class GithubAPI:
 
         return [label.name for label in pr.get_labels()]
 
+    def get_pr_label_author(self, pr_id: int, label: str) -> str | None:
+        """
+        Returns the login of the last actor who added the label to the pull request
+        """
+        pr = self.get_pr(pr_id)
+        author = None
+        for event in pr.as_issue().get_events():
+            if event.event == "labeled" and event.label and event.label.name == label:
+                author = event.actor.login if event.actor else None
+
+        return author
+
     def update_review_complexity_labels(self, pr_id: int, new_label: str) -> None:
         """
         Updates the review complexity label of a pull request
@@ -394,6 +449,19 @@ class GithubAPI:
 
         return [f.filename for f in pr.get_files()]
 
+    def get_pr_files_with_previous_names(self, pr_id: int) -> list[str]:
+        """
+        Returns the files involved in the PR, including the previous path of renamed files
+        """
+        pr = self.get_pr(pr_id)
+        files = []
+        for f in pr.get_files():
+            files.append(f.filename)
+            if f.previous_filename:
+                files.append(f.previous_filename)
+
+        return files
+
     def get_team_members(self, team_slug: str) -> Iterable[NamedUser]:
         """
         Get the members of a team.
@@ -415,6 +483,23 @@ class GithubAPI:
         By default this is not scoped to the repository, it is a global Github search.
         """
         return self._github.search_issues(query)
+
+    def create_branch(self, branch_name: str, sha: str, reset: bool = False):
+        """
+        Create a branch pointing at the given commit.
+        With reset, an existing branch without an open PR is moved to the commit instead, for
+        example a branch left by a failed run or by a PR closed without merge.
+        """
+        try:
+            return self._repository.create_git_ref(ref=f"refs/heads/{branch_name}", sha=sha)
+        except GithubException as e:
+            if not reset or e.status != 422:
+                raise
+        if self.get_pr_for_branch(branch_name).totalCount > 0:
+            raise Exit(f"Branch {branch_name} already exists with an open PR", code=1)
+        ref = self._repository.get_git_ref(f"heads/{branch_name}")
+        ref.edit(sha=sha, force=True)
+        return ref
 
     def commit_and_push_signed(self, branch_name: str, commit_message: str, tree: dict[str, dict[str, str]]):
         # Create a commit from the given tree, see details in https://github.com/orgs/community/discussions/50055
@@ -551,9 +636,10 @@ class GithubAPI:
         return actors
 
     def get_direct_team_members(self, team):
-        query = '{ organization(login: "datadog") { team(slug: "TEAM")  { members(membership: IMMEDIATE) { nodes { login } } } } }'.replace(
-            "TEAM", team
-        )
+        # Template.substitute applies in a single pass: a value containing another
+        # placeholder (e.g. a team slug with the organization name) cannot be
+        # rewritten by a later replace().
+        query = TEMPLATED_TEAM_QUERY.substitute(organization=self._organization, team=team)
         data = self.graphql(query)
         return [member["login"] for member in data["data"]["organization"]["team"]["members"]["nodes"]]
 
@@ -565,10 +651,12 @@ class GithubAPI:
         return None
 
 
-def create_datadog_agent_pr(title, base_branch, target_branch, milestone_name, other_labels=None, body=""):
+def create_datadog_agent_pr(
+    title, base_branch, target_branch, milestone_name, other_labels=None, body="", repository=GITHUB_REPO_NAME
+):
     print(color_message("Creating PR", "bold"))
 
-    github = GithubAPI(repository=GITHUB_REPO_NAME)
+    github = GithubAPI(repository=repository)
 
     milestone = github.get_milestone_by_name(milestone_name)
 
@@ -623,7 +711,9 @@ Make sure that milestone is open before trying again.""",
     return updated_pr.html_url
 
 
-def create_release_pr(title, base_branch, target_branch, version, changelog_pr=False, milestone=None):
+def create_release_pr(
+    title, base_branch, target_branch, version, changelog_pr=False, milestone=None, repository=GITHUB_REPO_NAME
+):
     if milestone:
         milestone_name = milestone
     else:
@@ -637,7 +727,7 @@ def create_release_pr(title, base_branch, target_branch, version, changelog_pr=F
     if changelog_pr:
         labels.append(f"backport/{get_default_branch()}")
 
-    return create_datadog_agent_pr(title, base_branch, target_branch, milestone_name, labels)
+    return create_datadog_agent_pr(title, base_branch, target_branch, milestone_name, labels, repository=repository)
 
 
 def generate_local_github_token(ctx):

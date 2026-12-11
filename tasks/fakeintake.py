@@ -22,10 +22,13 @@ SERVER_PATH_PREFIXES = (
     "test/fakeintake/server/",
     "test/fakeintake/aggregator/",
     "test/fakeintake/api/",
+    "pkg/zstd/",
 )
 SERVER_FILES = (
     "test/fakeintake/go.mod",
     "test/fakeintake/go.sum",
+    "pkg/zstd/go.mod",
+    "pkg/zstd/go.sum",
     "test/fakeintake/Dockerfile",
 )
 

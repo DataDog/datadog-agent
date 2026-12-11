@@ -5,7 +5,7 @@
 
 // Package independent-lint checks a go.mod file at a given path specified by the -path argument
 // to ensure that it does not import the list of modules specified by the -deny argument. If
-// the module is found, it exits with status code 1 and logs an error.
+// the module is found or go.mod cannot be read/parsed, it exits with status code 1 and logs an error.
 package main
 
 import (
@@ -24,34 +24,47 @@ var (
 	deny = flag.String("deny", "github.com/DataDog/datadog-agent", "Comma-separated list of imports to deny")
 )
 
+func parseDenyList(raw string) map[string]struct{} {
+	denylist := map[string]struct{}{}
+	for _, p := range strings.Split(raw, ",") {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			denylist[trimmed] = struct{}{}
+		}
+	}
+	return denylist
+}
+
+func checkGoMod(dir string, denylist map[string]struct{}) error {
+	modPath := filepath.Join(dir, "go.mod")
+	b, err := os.ReadFile(modPath)
+	if err != nil {
+		return fmt.Errorf("error opening %q: %w", modPath, err)
+	}
+	f, err := modfile.Parse("go.mod", b, func(_, v string) (string, error) {
+		return module.CanonicalVersion(v), nil
+	})
+	if err != nil {
+		return fmt.Errorf("error parsing %q: %w", modPath, err)
+	}
+	if f.Module == nil {
+		return fmt.Errorf("missing module directive in %q", modPath)
+	}
+	for _, req := range f.Require {
+		if _, ok := denylist[req.Mod.Path]; ok {
+			return fmt.Errorf("%q is not an allowed import for %q", req.Mod.Path, dir)
+		}
+	}
+	return nil
+}
+
 func main() {
 	flag.Parse()
 	if *path == "" || *deny == "" {
 		flag.PrintDefaults()
 		os.Exit(1)
 	}
-	denylist := map[string]struct{}{}
-	for _, p := range strings.Split(*deny, ",") {
-		denylist[strings.TrimSpace(p)] = struct{}{}
-	}
-	b, err := os.ReadFile(filepath.Join(*path, "go.mod"))
-	if err != nil {
-		fmt.Println("Error opening file %q:", err)
-		return
-	}
-	f, err := modfile.Parse("go.mod", b, func(_, v string) (string, error) {
-		return module.CanonicalVersion(v), nil
-	})
-	for _, req := range f.Require {
-		if len(req.Syntax.Token) < 1 {
-			continue
-		}
-		// From https://go.dev/ref/mod#go-mod-file-require
-		// RequireSpec = ModulePath Version newline .
-		modname := req.Syntax.Token[0]
-		if _, ok := denylist[modname]; ok {
-			fmt.Printf("Error: %q is not an allowed import for %q.\n", modname, *path)
-			os.Exit(1)
-		}
+	if err := checkGoMod(*path, parseDenyList(*deny)); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
 	}
 }

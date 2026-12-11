@@ -21,11 +21,15 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/runnerkey"
+
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 )
@@ -53,6 +57,23 @@ func newServerTimeoutError() *k8serrors.StatusError {
 	)
 }
 
+func acceptAnySecret(*corev1.Secret) bool { return true }
+
+type fakeLeader struct {
+	leader atomic.Bool
+	notify chan struct{}
+}
+
+func newFakeLeader(isLeader bool) *fakeLeader {
+	l := &fakeLeader{notify: make(chan struct{}, 1)}
+	l.leader.Store(isLeader)
+	return l
+}
+
+func (l *fakeLeader) IsLeader() bool { return l.leader.Load() }
+
+func (l *fakeLeader) Subscribe() (<-chan struct{}, func() bool) { return l.notify, l.IsLeader }
+
 func TestWaitForLeaderAndSecret_RetriesTransientThenSucceeds(t *testing.T) {
 	secret := makeTestSecret("default", "test-secret")
 
@@ -72,7 +93,7 @@ func TestWaitForLeaderAndSecret_RetriesTransientThenSucceeds(t *testing.T) {
 	ctx := context.Background()
 	result, err := waitForLeaderAndSecret(
 		ctx, leadershipChange, isLeader, client, "default", "test-secret",
-		testPollInterval,
+		testPollInterval, acceptAnySecret,
 	)
 
 	require.NoError(t, err)
@@ -108,7 +129,7 @@ func TestWaitForLeaderAndSecret_HandlesAlternatingTransientAndNotFound(t *testin
 	ctx := context.Background()
 	result, err := waitForLeaderAndSecret(
 		ctx, leadershipChange, isLeader, client, "default", "test-secret",
-		testPollInterval,
+		testPollInterval, acceptAnySecret,
 	)
 
 	require.NoError(t, err)
@@ -133,7 +154,7 @@ func TestWaitForLeaderAndSecret_ExitsOnContextCancel(t *testing.T) {
 
 	result, err := waitForLeaderAndSecret(
 		ctx, leadershipChange, isLeader, client, "default", "test-secret",
-		testPollInterval,
+		testPollInterval, acceptAnySecret,
 	)
 
 	require.Error(t, err)
@@ -160,7 +181,7 @@ func TestWaitForLeaderAndSecret_ReturnsNilWhenBecomesLeader(t *testing.T) {
 	ctx := context.Background()
 	result, err := waitForLeaderAndSecret(
 		ctx, leadershipChange, isLeader, client, "default", "test-secret",
-		testPollInterval,
+		testPollInterval, acceptAnySecret,
 	)
 
 	require.NoError(t, err)
@@ -176,7 +197,7 @@ func TestWaitForLeaderAndSecret_ReturnsNilIfAlreadyLeader(t *testing.T) {
 	ctx := context.Background()
 	result, err := waitForLeaderAndSecret(
 		ctx, leadershipChange, isLeader, client, "default", "test-secret",
-		testPollInterval,
+		testPollInterval, acceptAnySecret,
 	)
 
 	require.NoError(t, err)
@@ -196,7 +217,7 @@ func TestWaitForLeaderAndSecret_FailsImmediatelyOnNonTransientError(t *testing.T
 	ctx := context.Background()
 	result, err := waitForLeaderAndSecret(
 		ctx, leadershipChange, isLeader, client, "default", "test-secret",
-		testPollInterval,
+		testPollInterval, acceptAnySecret,
 	)
 
 	require.Error(t, err)
@@ -228,6 +249,12 @@ func TestWriteIdentitySecret_CreatesSecret(t *testing.T) {
 	assert.Equal(t, result.OrchClusterID, string(secret.Data[orchClusterIDField]))
 	assert.NotEmpty(t, secret.Data[privateKeyField])
 	assert.Equal(t, "datadog-cluster-agent", secret.Labels["app.kubernetes.io/name"])
+	assert.NotContains(t, secret.Data, wifOrgUUIDField)
+	assert.NotContains(t, secret.Data, wifSiteField)
+	identity, err := parseSecretData(secret, "default", "par-identity")
+	require.NoError(t, err)
+	assert.Empty(t, identity.WIFOrgUUID, "existing secrets without WIF metadata remain readable")
+	assert.Empty(t, identity.WIFSite)
 }
 
 func TestWriteIdentitySecret_UpdatesExistingSecret(t *testing.T) {
@@ -268,6 +295,86 @@ func TestWriteIdentitySecret_ReturnsErrorOnFailure(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to create secret")
 }
 
+func TestIdentitySecretStoreLoad(t *testing.T) {
+	const ns, name = "default", "par-identity"
+	secretWithHash := func(hash string) *corev1.Secret {
+		s := makeTestSecret(ns, name)
+		if hash != "" {
+			s.Data[apiKeyHashField] = []byte(hash)
+		}
+		return s
+	}
+	updateSecret := func(c *fake.Clientset, s *corev1.Secret) {
+		_, err := c.CoreV1().Secrets(ns).Update(context.Background(), s, metav1.UpdateOptions{})
+		require.NoError(t, err)
+	}
+
+	tests := []struct {
+		name       string
+		secretHash string
+		selfEnroll bool
+		leader     bool
+		afterStart func(c *fake.Clientset, l *fakeLeader)
+		wantURN    string
+	}{
+		{name: "matching hash", secretHash: HashAPIKey("key-a"), selfEnroll: true, wantURN: "urn:test"},
+		{name: "no hash", selfEnroll: true, wantURN: "urn:test"},
+		{name: "mismatched hash, leader", secretHash: HashAPIKey("key-b"), selfEnroll: true, leader: true},
+		{name: "mismatched hash, self-enroll disabled", secretHash: HashAPIKey("key-b")},
+		{
+			name: "mismatched hash, follower, secret later matches", secretHash: HashAPIKey("key-b"), selfEnroll: true,
+			afterStart: func(c *fake.Clientset, _ *fakeLeader) {
+				updated := secretWithHash(HashAPIKey("key-a"))
+				updated.Data[urnField] = []byte("urn:updated")
+				updateSecret(c, updated)
+			},
+			wantURN: "urn:updated",
+		},
+		{
+			name: "mismatched hash, follower, leadership gained with notification", secretHash: HashAPIKey("key-b"), selfEnroll: true,
+			afterStart: func(_ *fake.Clientset, l *fakeLeader) {
+				l.leader.Store(true)
+				l.notify <- struct{}{}
+			},
+		},
+		{
+			name: "mismatched hash, follower, leadership gained without notification", secretHash: HashAPIKey("key-b"), selfEnroll: true,
+			afterStart: func(_ *fake.Clientset, l *fakeLeader) { l.leader.Store(true) },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := fake.NewSimpleClientset(secretWithHash(tt.secretHash))
+			leader := newFakeLeader(tt.leader)
+			storage := &k8sIdentityStorage{
+				cfg:          configmock.New(t),
+				kubeClient:   func() (kubernetes.Interface, error) { return client, nil },
+				namespace:    ns,
+				secretName:   name,
+				leader:       leader,
+				pollInterval: testPollInterval,
+				apiKeyHash:   HashAPIKey("key-a"),
+				selfEnroll:   tt.selfEnroll,
+			}
+			if tt.afterStart != nil {
+				time.AfterFunc(5*testPollInterval, func() { tt.afterStart(client, leader) })
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			identity, err := storage.Load(ctx)
+
+			require.NoError(t, err)
+			if tt.wantURN != "" {
+				require.NotNil(t, identity)
+				assert.Equal(t, tt.wantURN, identity.URN)
+			} else {
+				assert.Nil(t, identity)
+			}
+		})
+	}
+}
+
 func TestIsNonTransientK8sError(t *testing.T) {
 	gr := schema.GroupResource{Resource: "secrets"}
 
@@ -303,4 +410,91 @@ func TestIsNonTransientK8sError(t *testing.T) {
 			assert.False(t, isNonTransientK8sError(tc.err), "expected %s to be transient", tc.name)
 		})
 	}
+}
+
+func TestWriteIdentitySecret_GeneratesEncryptionKey(t *testing.T) {
+	client := fake.NewSimpleClientset()
+	result := makeTestResult(t)
+
+	require.NoError(t, writeIdentitySecret(context.Background(), client, "default", "par-identity", result))
+
+	require.NotNil(t, result.EncryptionKey, "the result carries the generated key")
+	secret, err := client.CoreV1().Secrets("default").Get(context.Background(), "par-identity", metav1.GetOptions{})
+	require.NoError(t, err)
+	identity, err := parseSecretData(secret, "default", "par-identity")
+	require.NoError(t, err)
+	stored, err := runnerkey.Decode(identity.EncryptionPrivateKey)
+	require.NoError(t, err)
+	assert.Equal(t, result.EncryptionKey.ID(), stored.ID())
+}
+
+func TestK8sIdentityStorage_EncryptionKeyBackfill(t *testing.T) {
+	const ns, name = "default", "par-identity"
+	newStorage := func(client kubernetes.Interface, isLeader bool) *k8sIdentityStorage {
+		return &k8sIdentityStorage{
+			cfg:          configmock.New(t),
+			kubeClient:   func() (kubernetes.Interface, error) { return client, nil },
+			namespace:    ns,
+			secretName:   name,
+			leader:       newFakeLeader(isLeader),
+			pollInterval: testPollInterval,
+		}
+	}
+	ctx := context.Background()
+	key, err := runnerkey.Generate()
+	require.NoError(t, err)
+
+	t.Run("leader writes the key and keeps the identity", func(t *testing.T) {
+		client := fake.NewSimpleClientset(makeTestSecret(ns, name))
+		storage := newStorage(client, true)
+
+		written, err := storage.PersistEncryptionKey(ctx, "urn:test", key)
+		require.NoError(t, err)
+		assert.True(t, written)
+
+		loaded, err := storage.LoadEncryptionKey(ctx, "urn:test")
+		require.NoError(t, err)
+		require.NotNil(t, loaded)
+		assert.Equal(t, key.ID(), loaded.ID())
+		secret, err := client.CoreV1().Secrets(ns).Get(ctx, name, metav1.GetOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, "test-key", string(secret.Data[privateKeyField]))
+	})
+
+	t.Run("follower leaves the write to the leader", func(t *testing.T) {
+		client := fake.NewSimpleClientset(makeTestSecret(ns, name))
+		written, err := newStorage(client, false).PersistEncryptionKey(ctx, "urn:test", key)
+		require.NoError(t, err)
+		assert.False(t, written)
+
+		loaded, err := newStorage(client, false).LoadEncryptionKey(ctx, "urn:test")
+		require.NoError(t, err)
+		assert.Nil(t, loaded)
+	})
+
+	t.Run("existing key is not overwritten", func(t *testing.T) {
+		client := fake.NewSimpleClientset(makeTestSecret(ns, name))
+		storage := newStorage(client, true)
+		_, err := storage.PersistEncryptionKey(ctx, "urn:test", key)
+		require.NoError(t, err)
+		other, err := runnerkey.Generate()
+		require.NoError(t, err)
+
+		written, err := storage.PersistEncryptionKey(ctx, "urn:test", other)
+		require.NoError(t, err)
+		assert.False(t, written)
+		loaded, err := storage.LoadEncryptionKey(ctx, "urn:test")
+		require.NoError(t, err)
+		assert.Equal(t, key.ID(), loaded.ID())
+	})
+
+	t.Run("secret for another identity", func(t *testing.T) {
+		client := fake.NewSimpleClientset(makeTestSecret(ns, name))
+		storage := newStorage(client, true)
+		_, err := storage.PersistEncryptionKey(ctx, "urn:other", key)
+		assert.Error(t, err)
+		loaded, err := storage.LoadEncryptionKey(ctx, "urn:other")
+		require.NoError(t, err)
+		assert.Nil(t, loaded)
+	})
 }

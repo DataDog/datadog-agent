@@ -55,8 +55,6 @@ const (
 	SNMP = "snmp"
 	// Zookeeper discovers check configurations stored in a Zookeeper ZNode tree.
 	Zookeeper = "zookeeper"
-	// GPU discovers GPU devices and generates check configurations for GPU monitoring.
-	GPU = "gpu"
 	// DataStreamsKafkaActions provides one-off Kafka action configurations for Data Streams Monitoring.
 	DataStreamsKafkaActions = "dsm-kafka-actions"
 	// DataSecurity provides one-off Data Security check configurations triggered via Remote Configuration.
@@ -69,6 +67,8 @@ const (
 	InstrumentationChecks = "instrumentation-checks"
 	// NetworkPathRemoteConfig schedules Network Path checks from Remote Configuration.
 	NetworkPathRemoteConfig = "network-path-remote-config"
+	// NDMRemoteConfig is the name of the Network Device Monitoring Remote Configuration config provider
+	NDMRemoteConfig = "ndm-remote-config"
 	// ADContainerDiscovery is the source prefix for configuration discovery file templates resolved
 	// against non-process services (containers, k8s pods, etc.).
 	ADContainerDiscovery = "ad-container-discovery+file"

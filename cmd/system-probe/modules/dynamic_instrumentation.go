@@ -12,16 +12,19 @@ import (
 	"errors"
 	"fmt"
 
-	pkgconfighelper "github.com/DataDog/datadog-agent/pkg/config/helper"
-	"google.golang.org/grpc"
+	ddgostatsd "github.com/DataDog/datadog-go/v5/statsd"
 
+	coreconfig "github.com/DataDog/datadog-agent/comp/core/config"
+	statsdimpl "github.com/DataDog/datadog-agent/comp/dogstatsd/statsd/impl"
+	pkgconfighelper "github.com/DataDog/datadog-agent/pkg/config/helper"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
+	configutils "github.com/DataDog/datadog-agent/pkg/config/utils"
 	dimod "github.com/DataDog/datadog-agent/pkg/dyninst/module"
 	"github.com/DataDog/datadog-agent/pkg/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/system-probe/api/module"
-	"github.com/DataDog/datadog-agent/pkg/system-probe/config"
 	sysconfigtypes "github.com/DataDog/datadog-agent/pkg/system-probe/config/types"
 	ddgrpc "github.com/DataDog/datadog-agent/pkg/util/grpc"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 func init() { registerModule(DynamicInstrumentation) }
@@ -29,7 +32,7 @@ func init() { registerModule(DynamicInstrumentation) }
 // DynamicInstrumentation is a system probe module which allows you to add instrumentation into
 // running Go services without restarts.
 var DynamicInstrumentation = &module.Factory{
-	Name: config.DynamicInstrumentationModule,
+	Name: sysconfigtypes.DynamicInstrumentationModule,
 	Fn: func(agentConfiguration *sysconfigtypes.Config, deps module.FactoryDependencies) (module.Module, error) {
 		config, err := dimod.NewConfig(agentConfiguration)
 		if err != nil {
@@ -44,14 +47,26 @@ var DynamicInstrumentation = &module.Factory{
 			ipcAddress,
 			pkgconfighelper.GetIPCPort(pkgconfigsetup.Datadog()),
 			deps.Ipc.GetTLSClientConfig().Clone(),
-			grpc.WithPerRPCCredentials(ddgrpc.NewBearerTokenAuth(deps.Ipc.GetAuthToken())),
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create gRPC client for RC subscription: %w", err)
 		}
 
-		m, err := dimod.NewModule(config, client, dimod.WithStatsd(deps.Statsd))
+		opts := []dimod.Option{
+			dimod.WithStatsd(deps.Statsd),
+			dimod.WithWorkloadMeta(deps.WMeta),
+		}
+		metricProbeStatsd, err := newMetricProbeStatsdClient(deps.CoreConfig)
 		if err != nil {
+			log.Warnf("metric probes will not report metrics: failed to create statsd client: %v", err)
+		} else {
+			opts = append(opts, dimod.WithMetricProbeStatsd(metricProbeStatsd))
+		}
+		m, err := dimod.NewModule(config, client, opts...)
+		if err != nil {
+			if metricProbeStatsd != nil {
+				_ = metricProbeStatsd.Close()
+			}
 			if errors.Is(err, ebpf.ErrNotImplemented) {
 				return nil, module.ErrNotEnabled
 			}
@@ -63,4 +78,20 @@ var DynamicInstrumentation = &module.Factory{
 	NeedsEBPF: func() bool {
 		return true
 	},
+}
+
+// newMetricProbeStatsdClient reports metrics about other processes without
+// inheriting system-probe's container, pod, or service identity.
+func newMetricProbeStatsdClient(cfg coreconfig.Component) (ddgostatsd.ClientInterface, error) {
+	provides, err := statsdimpl.NewComponent()
+	if err != nil {
+		return nil, err
+	}
+	return provides.Comp.CreateForHostPort(
+		configutils.GetBindHost(cfg),
+		cfg.GetInt("dogstatsd_port"),
+		ddgostatsd.WithoutOriginDetection(),
+		ddgostatsd.WithoutEntityID(),
+		ddgostatsd.WithoutEnvTags(),
+	)
 }

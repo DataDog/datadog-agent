@@ -6,6 +6,7 @@
 package message
 
 import (
+	"context"
 	"runtime"
 	"sync"
 	"testing"
@@ -35,6 +36,60 @@ func TestRawDataLenForCheckpoint(t *testing.T) {
 
 	msg.SetRawDataLenForCheckpoint(42)
 	assert.Equal(t, 42, msg.RawDataLenForCheckpoint())
+}
+
+func TestLogTimestamp(t *testing.T) {
+	const containerTS = "2000-01-01T00:00:00.123456789Z"
+	parsedContainerTS, err := time.Parse(time.RFC3339Nano, containerTS)
+	require.NoError(t, err)
+	ingested := time.Date(2001, 2, 3, 4, 5, 6, 7, time.UTC)
+
+	t.Run("serverless timestamp wins", func(t *testing.T) {
+		fixed := time.Date(2024, 3, 1, 12, 0, 0, 0, time.UTC)
+		msg := NewMessage([]byte("a"), nil, "", ingested.UnixNano())
+		msg.ServerlessExtra.Timestamp = fixed
+		msg.ParsingExtra.Timestamp = containerTS
+		assert.Equal(t, fixed, msg.LogTimestamp(true))
+	})
+
+	t.Run("container timestamp when enabled", func(t *testing.T) {
+		msg := NewMessage([]byte("a"), nil, "", ingested.UnixNano())
+		msg.ParsingExtra.Timestamp = containerTS
+		assert.Equal(t, parsedContainerTS, msg.LogTimestamp(true))
+	})
+
+	t.Run("ingestion timestamp when the container timestamp is disabled or unparseable", func(t *testing.T) {
+		for _, tc := range []struct {
+			name      string
+			ts        string
+			container bool
+		}{
+			{"disabled", containerTS, false},
+			{"unparseable", "not-a-timestamp", true},
+			{"absent", "", true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				msg := NewMessage([]byte("a"), nil, "", ingested.UnixNano())
+				msg.ParsingExtra.Timestamp = tc.ts
+				ts := msg.LogTimestamp(tc.container)
+				assert.Equal(t, ingested, ts)
+				assert.Equal(t, time.UTC, ts.Location())
+			})
+		}
+	})
+
+	t.Run("current time when the ingestion timestamp is not positive", func(t *testing.T) {
+		for _, ingestion := range []int64{0, time.Time{}.UnixNano()} {
+			msg := NewMessage([]byte("a"), nil, "", ingestion)
+			before := time.Now()
+			ts := msg.LogTimestamp(false)
+			after := time.Now()
+
+			assert.Equal(t, time.UTC, ts.Location())
+			assert.False(t, ts.Before(before))
+			assert.False(t, ts.After(after))
+		}
+	})
 }
 
 func TestHasContent(t *testing.T) {
@@ -328,4 +383,28 @@ func TestGetStructuredAttribute_EscapedDotInKey(t *testing.T) {
 		assert.True(t, ok)
 		assert.Equal(t, "found", val)
 	})
+}
+
+func TestRoutingBarrierMetadataCopiesPreserveValues(t *testing.T) {
+	var original MessageMetadata
+	require.Nil(t, original.RoutingBarrier())
+	require.Nil(t, original.RoutingBarrierContext())
+	firstCtx, cancelFirst := context.WithCancel(context.Background())
+	defer cancelFirst()
+	secondCtx, cancelSecond := context.WithCancel(context.Background())
+	defer cancelSecond()
+	firstDone, secondDone := make(chan struct{}), make(chan struct{})
+	// Both setters must preserve the other value, regardless of setter order.
+	original.SetRoutingBarrierContext(firstCtx)
+	original.SetRoutingBarrier(firstDone)
+	snapshot := original
+	original.SetRoutingBarrierContext(secondCtx)
+	require.Equal(t, firstDone, original.RoutingBarrier())
+	original.SetRoutingBarrier(secondDone)
+	require.Equal(t, firstDone, snapshot.RoutingBarrier())
+	require.Same(t, firstCtx, snapshot.RoutingBarrierContext())
+	require.Equal(t, secondDone, original.RoutingBarrier())
+	require.Same(t, secondCtx, original.RoutingBarrierContext())
+	snapshot.SetRoutingBarrier(nil)
+	require.Same(t, firstCtx, snapshot.RoutingBarrierContext())
 }

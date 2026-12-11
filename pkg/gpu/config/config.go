@@ -18,6 +18,7 @@ import (
 
 // Config holds the configuration for the GPU monitoring probe.
 type Config struct {
+	Resources ResourcesConfig
 	// DisabledCollectors lists Agent GPU collectors that should not be created.
 	DisabledCollectors []string
 	// NVLinkFECLightErrorThreshold is the maximum corrected-error count classified as light.
@@ -29,6 +30,15 @@ type Config struct {
 	PreferGrEngineSMActive bool
 	// StaticMetricsReportingInterval is the reporting interval for static GPU metrics.
 	StaticMetricsReportingInterval time.Duration
+	// GPUMonitoringEnabled indicates whether GPU monitoring is enabled in the core Agent. Not to be
+	// confused with Enabled, which is the system-probe setting.
+	GPUMonitoringEnabled bool
+	// IntegrateWithWorkloadmetaProcesses indicates whether the NVML workloadmeta collector should link
+	// GPUs to the processes reported by workloadmeta.
+	IntegrateWithWorkloadmetaProcesses bool
+	// KAISchedulerEnabled indicates whether the NVML workloadmeta collector should map KAI Scheduler
+	// fractional GPU workloads to their device.
+	KAISchedulerEnabled bool
 	// Enabled indicates whether the GPU monitoring probe is enabled.
 	Enabled bool
 	// EnableEBPFProbes indicates whether the GPU monitoring eBPF probes should be loaded.
@@ -37,6 +47,9 @@ type Config struct {
 	DriverEventsEnabled bool
 	// PRMEndpointEnabled indicates whether the privileged PRM endpoint should be exposed.
 	PRMEndpointEnabled bool
+	// MigGrEndpointEnabled indicates whether system-probe serves, and the core agent uses, the GPM GRAPHICS_UTIL of
+	// MIG devices read with system-probe's privileges.
+	MigGrEndpointEnabled bool
 	// ScanProcessesInterval is the interval at which the probe scans for new or terminated processes.
 	ScanProcessesInterval time.Duration
 	// InitialProcessSync indicates whether the probe should sync the process list on startup.
@@ -63,12 +76,21 @@ type Config struct {
 	// Defaults to 30 seconds. It is used to fix race conditions between systemd and the system-probe permission patching.
 	CgroupReapplyInterval time.Duration
 	// CgroupReapplyInfinitely controls whether the cgroup device configuration should be reapplied infinitely (true) or only once (false).
-	// Defaults to false. When true, the configuration will be reapplied every CgroupReapplyInterval interval.
+	// Defaults to true: the container runtime or systemd can reset the device permissions at any time (agent
+	// container restart, systemctl daemon-reload). When true, the configuration will be reapplied every
+	// CgroupReapplyInterval interval; when false, once more after CgroupReapplyInterval. Only used when
+	// ConfigureCgroupPerms is set.
 	CgroupReapplyInfinitely bool
 	// JobsConfig provides the ability for the user to define run/group identifiers to be attached to traces and metrics.
 	JobsConfig JobsConfig
 	// TracingConfig configures the tracers injected into GPU workloads.
 	TracingConfig TracingConfig
+}
+
+// ResourcesConfig controls GPU inventory publication.
+type ResourcesConfig struct {
+	Enabled bool
+	TTL     time.Duration
 }
 
 // StreamConfig is the configuration for the streams.
@@ -165,6 +187,10 @@ func New() *Config {
 	spCfg := pkgconfigsetup.SystemProbe()
 	agentCfg := pkgconfigsetup.Datadog()
 	return &Config{
+		Resources: ResourcesConfig{
+			Enabled: agentCfg.GetBool("gpu.resources.enabled"),
+			TTL:     agentCfg.GetDuration("gpu.resources.ttl"),
+		},
 		DisabledCollectors:             agentCfg.GetStringSlice("gpu.disabled_collectors"),
 		NVLinkFECLightErrorThreshold:   agentCfg.GetInt("gpu.nvlink.fec_light_error_threshold"),
 		LegacySMActive:                 agentCfg.GetBool("gpu.legacy_sm_active"),
@@ -176,6 +202,7 @@ func New() *Config {
 		EnableEBPFProbes:               spCfg.GetBool(sysconfig.FullKeyPath(consts.GPUNS, "enable_ebpf_probes")),
 		DriverEventsEnabled:            spCfg.GetBool(sysconfig.FullKeyPath(consts.GPUNS, "driver_events_enabled")),
 		PRMEndpointEnabled:             spCfg.GetBool(sysconfig.FullKeyPath(consts.GPUNS, "prm_endpoint_enabled")),
+		MigGrEndpointEnabled:           spCfg.GetBool(sysconfig.FullKeyPath(consts.GPUNS, "mig_gr_endpoint_enabled")),
 		ConfigureCgroupPerms:           spCfg.GetBool(sysconfig.FullKeyPath(consts.GPUNS, "configure_cgroup_perms")),
 		EnableFatbinParsing:            spCfg.GetBool(sysconfig.FullKeyPath(consts.GPUNS, "enable_fatbin_parsing")),
 		KernelCacheQueueSize:           spCfg.GetInt(sysconfig.FullKeyPath(consts.GPUNS, "fatbin_request_queue_size")),
@@ -196,5 +223,9 @@ func New() *Config {
 		CgroupReapplyInfinitely:    spCfg.GetBool(sysconfig.FullKeyPath(consts.GPUNS, "cgroup_reapply_infinitely")),
 		JobsConfig:                 NewJobsConfig(agentCfg),
 		TracingConfig:              NewTracingConfig(agentCfg),
+
+		GPUMonitoringEnabled:               agentCfg.GetBool("gpu.enabled"),
+		IntegrateWithWorkloadmetaProcesses: agentCfg.GetBool("gpu.integrate_with_workloadmeta_processes"),
+		KAISchedulerEnabled:                agentCfg.GetBool("gpu.kai_scheduler.enabled"),
 	}
 }

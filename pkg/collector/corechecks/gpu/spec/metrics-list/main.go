@@ -151,7 +151,10 @@ func buildMetricRows(specs *gpuspec.Specs) ([]metricRow, error) {
 
 		minSupportedArchitecture := earliestSupportedArchitecture(specs, metricSpec)
 		if minSupportedArchitecture == "" {
-			return nil, fmt.Errorf("metric %q is unsupported on all known architectures", metricName)
+			if !metricSpec.Support.AMDOnly {
+				return nil, fmt.Errorf("metric %q is unsupported on all known architectures", metricName)
+			}
+			minSupportedArchitecture = "amd"
 		}
 
 		row := metricRow{
@@ -179,7 +182,11 @@ func buildMetricRows(specs *gpuspec.Specs) ([]metricRow, error) {
 }
 
 func granularityTags(metricSpec gpuspec.MetricSpec) string {
-	tags := []string{"gpu_uuid", "host"}
+	tags := []string{"host"}
+	if slices.Contains(metricSpec.Tagsets, "device") {
+		// Host-level metrics (no device tagset) have no per-GPU series.
+		tags = []string{"gpu_uuid", "host"}
+	}
 	if slices.Contains(metricSpec.Tagsets, "process") {
 		tags = append(tags, "pid")
 	}

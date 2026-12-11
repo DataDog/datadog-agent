@@ -9,10 +9,12 @@ package kubernetesresourceparsers
 
 import (
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -141,6 +143,95 @@ func TestPodParser_Parse(t *testing.T) {
 		cmp.Equal(expected, parsed, opt),
 		cmp.Diff(expected, parsed, opt),
 	)
+}
+
+func TestPodParser_ParseInitContainers(t *testing.T) {
+	parser, err := NewPodParser(nil)
+	require.NoError(t, err)
+
+	alwaysRestart := corev1.ContainerRestartPolicyAlways
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "init-pod", UID: "uid-1"},
+		Spec: corev1.PodSpec{
+			InitContainers: []corev1.Container{
+				{
+					Name:          "sidecar",
+					RestartPolicy: &alwaysRestart,
+					Resources: corev1.ResourceRequirements{
+						Requests: corev1.ResourceList{
+							corev1.ResourceCPU:    resource.MustParse("100m"),
+							corev1.ResourceMemory: resource.MustParse("64Mi"),
+						},
+					},
+					ResizePolicy: []corev1.ContainerResizePolicy{
+						{ResourceName: corev1.ResourceCPU, RestartPolicy: corev1.RestartContainer},
+					},
+				},
+				{
+					Name: "migrate",
+					Resources: corev1.ResourceRequirements{
+						Requests: corev1.ResourceList{
+							corev1.ResourceCPU: resource.MustParse("200m"),
+						},
+					},
+				},
+			},
+			Containers: []corev1.Container{{Name: "app"}},
+		},
+	}
+
+	parsed := parser.Parse(pod).(*workloadmeta.KubernetesPod)
+	require.Len(t, parsed.InitContainers, 2)
+	assert.Equal(t, "sidecar", parsed.InitContainers[0].Name)
+	assert.Equal(t, string(corev1.ContainerRestartPolicyAlways), parsed.InitContainers[0].RestartPolicy)
+	assert.Equal(t, string(corev1.RestartContainer), parsed.InitContainers[0].ResizePolicy.CPURestartPolicy)
+	if assert.NotNil(t, parsed.InitContainers[0].Resources.CPURequest) {
+		assert.Equal(t, float64(10), *parsed.InitContainers[0].Resources.CPURequest)
+	}
+	assert.Equal(t, "migrate", parsed.InitContainers[1].Name)
+	assert.Empty(t, parsed.InitContainers[1].RestartPolicy)
+}
+
+func TestResizeConditionsFromPodConditions(t *testing.T) {
+	transition := metav1.NewTime(time.Date(2026, 10, 19, 19, 28, 50, 0, time.UTC))
+
+	tests := []struct {
+		name       string
+		conditions []corev1.PodCondition
+		want       []workloadmeta.KubernetesPodCondition
+	}{
+		{
+			name:       "no conditions",
+			conditions: nil,
+			want:       nil,
+		},
+		{
+			name: "non-resize conditions are dropped",
+			conditions: []corev1.PodCondition{
+				{Type: corev1.PodReady, Status: corev1.ConditionTrue},
+				{Type: corev1.PodScheduled, Status: corev1.ConditionTrue},
+			},
+			want: nil,
+		},
+		{
+			name: "pending and in-progress are kept, others dropped",
+			conditions: []corev1.PodCondition{
+				{Type: corev1.PodReady, Status: corev1.ConditionTrue},
+				{Type: corev1.PodResizePending, Status: corev1.ConditionTrue, Reason: corev1.PodReasonInfeasible, LastTransitionTime: transition},
+				{Type: corev1.PodResizeInProgress, Status: corev1.ConditionTrue, Reason: corev1.PodReasonError},
+			},
+			want: []workloadmeta.KubernetesPodCondition{
+				{Type: "PodResizePending", Status: "True", Reason: "Infeasible", LastTransitionTime: transition.Time},
+				{Type: "PodResizeInProgress", Status: "True", Reason: "Error"},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, ResizeConditionsFromPodConditions(tt.conditions))
+		})
+	}
 }
 
 func TestResizePolicyFromContainerResizePolicy(t *testing.T) {

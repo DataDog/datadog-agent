@@ -39,15 +39,29 @@ const (
 	sslRequire    = "require"
 	sslVerifyCA   = "verify-ca"
 	sslVerifyFull = "verify-full"
-	// rcSubscriptionRetryInterval is how often we re-check for a postgres integration.
+	// rcSubscriptionRetryInterval is how often we re-check for a supported integration.
 	rcSubscriptionRetryInterval = 10 * time.Second
 )
 
-// isConnectedToPostgres reports whether any postgres integration is configured.
-func isConnectedToPostgres(ac autodiscovery.Component) bool {
+// platform is a database platform the provider schedules sub tasks for: the DBM integration
+// it resolves connections from, and how it builds the check connection from a matched instance.
+type platform struct {
+	integration     string
+	buildConnection func(instance map[string]any, e entity, enforceSSL bool) (connection, error)
+}
+
+// platforms is keyed by entity.platform.
+var platforms = map[string]platform{
+	postgresPlatform: {integration: postgresIntegrationName, buildConnection: buildPostgresConnection},
+}
+
+// hasSupportedIntegration reports whether an integration of any supported platform is configured.
+func hasSupportedIntegration(ac autodiscovery.Component) bool {
 	for _, config := range ac.GetAllConfigs() {
-		if config.Name == postgresIntegrationName {
-			return true
+		for _, p := range platforms {
+			if config.Name == p.integration {
+				return true
+			}
 		}
 	}
 	return false
@@ -83,7 +97,7 @@ func NewController(ac autodiscovery.Component, rcclient rcclient.Component, enfo
 	// Send an empty initial sync so Autodiscovery's config poller unblocks startup; real configs
 	// are streamed later as scan tasks arrive over RC.
 	c.configChanges <- integration.ConfigChanges{}
-	// Subscribe immediately when a postgres integration is already configured; otherwise
+	// Subscribe immediately when a supported integration is already configured; otherwise
 	// poll until one appears.
 	if !c.subscribeIfReady() {
 		go c.manageSubscriptionToRC()
@@ -91,17 +105,17 @@ func NewController(ac autodiscovery.Component, rcclient rcclient.Component, enfo
 	return c
 }
 
-// subscribeIfReady subscribes to the Data Security RC product once a postgres integration is
+// subscribeIfReady subscribes to the Data Security RC product once a supported integration is
 // configured. It reports whether the subscription happened.
 func (c *controller) subscribeIfReady() bool {
-	if !isConnectedToPostgres(c.ac) {
+	if !hasSupportedIntegration(c.ac) {
 		return false
 	}
 	c.rcclient.Subscribe(data.ProductDataSecurityDBScanTasks, c.update)
 	return true
 }
 
-// manageSubscriptionToRC polls until a postgres integration is configured, then subscribes to RC.
+// manageSubscriptionToRC polls until a supported integration is configured, then subscribes to RC.
 // TODO(dsec-198): change here to connect to RC in an event-driven fashion rather than polling
 func (c *controller) manageSubscriptionToRC() {
 	ticker := time.NewTicker(rcSubscriptionRetryInterval)
@@ -166,7 +180,7 @@ func (c *controller) update(updates map[string]state.RawConfig, applyStateCallba
 		}
 
 		// TODO(dsec-197): validate data security scan task payload if needed before building the check instance
-		instance, err := c.buildCheckInstance(payload)
+		instance, failed, err := c.buildCheckInstance(payload)
 		if err != nil {
 			// TODO(dsec-214): send sds-results to report task failure
 			log.Warnf("failed to build datasecurity instance for scan task %s: %v", path, err)
@@ -185,7 +199,15 @@ func (c *controller) update(updates map[string]state.RawConfig, applyStateCallba
 		}
 		changes.Schedule = append(changes.Schedule, newCfg)
 		c.scheduledByPath[path] = newCfg
-		applyStateCallback(path, state.ApplyStatus{State: state.ApplyStateAcknowledged})
+
+		status := state.ApplyStatus{State: state.ApplyStateAcknowledged}
+		if len(failed) > 0 {
+			// Scheduled with the sub tasks that built, but not fully applied.
+			// TODO(dsec-214): send sds-results to report sub task failures
+			status = state.ApplyStatus{State: state.ApplyStateError, Error: failed.Error()}
+			log.Warnf("scan task %s scheduled without some sub tasks: %v", path, failed)
+		}
+		applyStateCallback(path, status)
 	}
 
 	if len(changes.Schedule) == 0 && len(changes.Unschedule) == 0 {
@@ -201,8 +223,9 @@ func (c *controller) update(updates map[string]state.RawConfig, applyStateCallba
 }
 
 // buildCheckInstance resolves the local connection for every sub task and marshals the
-// datasecurity check instance.
-func (c *controller) buildCheckInstance(payload scanTaskPayload) ([]byte, error) {
+// datasecurity check instance. Sub tasks whose connection cannot be resolved are returned in failed
+// rather than aborting the build; it errors only if no sub task can run.
+func (c *controller) buildCheckInstance(payload scanTaskPayload) (instance []byte, failed failedSubTasks, err error) {
 	inst := checkInstance{
 		// min_collection_interval: 0 runs the check once.
 		MinCollectionInterval: 0,
@@ -213,15 +236,10 @@ func (c *controller) buildCheckInstance(payload scanTaskPayload) ([]byte, error)
 
 	for i := range payload.ScanData {
 		st := payload.ScanData[i]
-		if st.Entity.Platform != postgresPlatform {
-			// TODO(dsec-214): send sds-results to report sub task failure
-			return nil, fmt.Errorf("failed to build sub task %q: unsupported platform %q", st.SubTaskID, st.Entity.Platform)
-		}
-
-		conn, err := c.resolvePostgresConnection(st.Entity)
-		if err != nil {
-			// TODO(dsec-214): send sds-results to report sub task failure
-			return nil, fmt.Errorf("failed to build sub task %q: %w", st.SubTaskID, err)
+		conn, connErr := c.resolveConnection(st.Entity)
+		if connErr != nil {
+			failed = append(failed, subTaskFailure{SubTaskID: st.SubTaskID, Err: connErr})
+			continue
 		}
 
 		inst.ScanData = append(inst.ScanData, checkSubTask{
@@ -230,32 +248,41 @@ func (c *controller) buildCheckInstance(payload scanTaskPayload) ([]byte, error)
 		})
 	}
 
-	return inst.toYAML()
+	if len(inst.ScanData) == 0 && len(failed) > 0 {
+		return nil, failed, failed
+	}
+
+	instance, err = inst.toYAML()
+	return instance, failed, err
 }
 
-// resolvePostgresConnection builds the scan connection from the local postgres instance
-// matching the entity's host.
-func (c *controller) resolvePostgresConnection(e entity) (connection, error) {
+// resolveConnection builds the scan connection from the local instance of the entity's
+// platform integration matching the entity's host.
+func (c *controller) resolveConnection(e entity) (connection, error) {
+	p, ok := platforms[e.Platform]
+	if !ok {
+		return connection{}, fmt.Errorf("unsupported platform %q", e.Platform)
+	}
 	for _, cfg := range c.ac.GetAllConfigs() {
-		if cfg.Name != postgresIntegrationName {
+		if cfg.Name != p.integration {
 			continue
 		}
 		for _, instanceData := range cfg.Instances {
 			var instance map[string]any
 			if err := yaml.Unmarshal(instanceData, &instance); err != nil {
-				log.Warnf("skipping postgres instance: failed to unmarshal: %v", err)
+				log.Warnf("skipping %s instance: failed to unmarshal: %v", p.integration, err)
 				continue
 			}
 			if matchesHost(instance, e.DatabaseHostName) {
-				return buildPostgresConnection(instance, e, c.enforceSSL)
+				return p.buildConnection(instance, e, c.enforceSSL)
 			}
 		}
 	}
-	log.Warnf("no postgres integration found with host=%q", e.DatabaseHostName)
-	return connection{}, fmt.Errorf("postgres integration with host=%q not found", e.DatabaseHostName)
+	log.Warnf("no %s integration found with host=%q", p.integration, e.DatabaseHostName)
+	return connection{}, fmt.Errorf("%s integration with host=%q not found", p.integration, e.DatabaseHostName)
 }
 
-// matchesHost reports whether a postgres instance targets the given host: an exact match
+// matchesHost reports whether an integration instance targets the given host: an exact match
 // or the "host:port" form some backends send.
 func matchesHost(instance map[string]any, targetHost string) bool {
 	host := instanceString(instance, "host")
@@ -329,4 +356,20 @@ func instancePort(instance map[string]any) (int, bool) {
 		return int(v), true
 	}
 	return 0, false
+}
+
+// failedSubTasks lists the sub tasks that could not be built, in scan task order.
+type failedSubTasks []subTaskFailure
+
+type subTaskFailure struct {
+	SubTaskID string
+	Err       error
+}
+
+func (f failedSubTasks) Error() string {
+	parts := make([]string, 0, len(f))
+	for _, sf := range f {
+		parts = append(parts, fmt.Sprintf("failed to build sub task %q: %v", sf.SubTaskID, sf.Err))
+	}
+	return strings.Join(parts, "; ")
 }

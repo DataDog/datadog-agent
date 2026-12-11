@@ -5,7 +5,10 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "sbom",
-    srcs = ["sbom.go"],
+    srcs = [
+        "sbom.go",
+        "usage.go",
+    ],
     importpath = "github.com/DataDog/datadog-agent/pkg/sbom",
     visibility = ["//visibility:public"],
     deps = [
@@ -13,6 +16,7 @@ go_library(
         "//comp/core/workloadmeta/def",
         "//pkg/config/model",
         "//pkg/sbom/types",
+        "//pkg/sbom/usage",
         "//pkg/util/log",
         "@com_github_datadog_agent_payload_v5//cyclonedx_v1_4",
     ],
@@ -20,11 +24,18 @@ go_library(
 
 dd_agent_go_test(
     name = "sbom_test",
-    srcs = ["sbom_test.go"],
+    srcs = [
+        "sbom_test.go",
+        "usage_test.go",
+    ],
     embed = [":sbom"],
     deps = [
+        "//comp/core/workloadmeta/def",
         "//pkg/config/mock",
+        "//pkg/sbom/usage",
+        "//pkg/util/log",
         "@com_github_datadog_agent_payload_v5//cyclonedx_v1_4",
         "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )

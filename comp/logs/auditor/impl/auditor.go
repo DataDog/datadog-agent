@@ -23,7 +23,11 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/status/health"
 )
 
-const defaultFlushPeriod = 1 * time.Second
+// defaultFlushPeriod is the default interval between registry writes while
+// the agent is running (logs_config.auditor_flush_interval). It also replaces
+// a configured value that is not positive. Stop writes once more after
+// acknowledgements queued at shutdown have been applied.
+const defaultFlushPeriod = 5 * time.Second
 const defaultCleanupPeriod = 300 * time.Second
 
 // latest version of the API used by the auditor to retrieve the registry from disk.
@@ -62,6 +66,7 @@ type registryAuditor struct {
 	registryTmpFile     string
 	registryMutex       sync.Mutex
 	entryTTL            time.Duration
+	flushPeriod         time.Duration
 	done                chan struct{}
 	messageChannelSize  int
 	registryWriter      auditor.RegistryWriter
@@ -88,6 +93,7 @@ func newAuditor(deps Dependencies) *registryAuditor {
 	ttl := time.Duration(deps.Config.GetInt("logs_config.auditor_ttl")) * time.Hour
 	messageChannelSize := deps.Config.GetInt("logs_config.message_channel_size")
 	atomicRegistryWrite := deps.Config.GetBool("logs_config.atomic_registry_write")
+	flushPeriod := flushPeriodFromConfig(deps)
 
 	var registryWriter auditor.RegistryWriter
 	if atomicRegistryWrite {
@@ -102,6 +108,7 @@ func newAuditor(deps Dependencies) *registryAuditor {
 		registryTmpFile:     filepath.Base(filename) + ".tmp",
 		tailedSources:       make(map[string]bool),
 		entryTTL:            ttl,
+		flushPeriod:         flushPeriod,
 		messageChannelSize:  messageChannelSize,
 		log:                 deps.Log,
 		kubeHealthRegistrar: deps.KubeHealth,
@@ -109,6 +116,19 @@ func newAuditor(deps Dependencies) *registryAuditor {
 	}
 
 	return registryAuditor
+}
+
+// flushPeriodFromConfig reads logs_config.auditor_flush_interval, in seconds.
+// A value that is not positive, or that rounds to less than a nanosecond,
+// falls back to defaultFlushPeriod because time.NewTicker rejects it.
+func flushPeriodFromConfig(deps Dependencies) time.Duration {
+	seconds := deps.Config.GetFloat64("logs_config.auditor_flush_interval")
+	period := time.Duration(seconds * float64(time.Second))
+	if period <= 0 {
+		deps.Log.Warnf("logs_config.auditor_flush_interval must be greater than 0, got %v; using the default of %v", seconds, defaultFlushPeriod)
+		return defaultFlushPeriod
+	}
+	return period
 }
 
 // NewComponent creates a new auditor component
@@ -269,7 +289,7 @@ func (a *registryAuditor) SetOffset(identifier string, offset string) {
 // run keeps up to date the registry on different events
 func (a *registryAuditor) run() {
 	cleanUpTicker := time.NewTicker(defaultCleanupPeriod)
-	flushTicker := time.NewTicker(defaultFlushPeriod)
+	flushTicker := time.NewTicker(a.flushPeriod)
 
 	defer func() {
 		// Clean the context
@@ -284,7 +304,10 @@ func (a *registryAuditor) run() {
 		case <-a.health.C:
 		case payload, isOpen := <-a.inputChan:
 			if !isOpen {
-				// inputChan has been closed, no need to update the registry anymore
+				// A closed channel yields every buffered payload before this
+				// receive, so the in-memory registry already includes the acks
+				// that were queued when Stop closed the input. Stop writes that
+				// registry after this loop exits.
 				return
 			}
 			// update the registry with the new entry
@@ -397,17 +420,6 @@ func (a *registryAuditor) updateRegistry(identifier string, offset string, taili
 	}
 }
 
-// readOnlyRegistryCopy returns a read only copy of the registry
-func (a *registryAuditor) readOnlyRegistryCopy() map[string]RegistryEntry {
-	a.registryMutex.Lock()
-	defer a.registryMutex.Unlock()
-	r := make(map[string]RegistryEntry)
-	for path, entry := range a.registry {
-		r[path] = *entry
-	}
-	return r
-}
-
 func (a *registryAuditor) readOnlyRegistryEntryCopy(identifier string) (RegistryEntry, bool) {
 	a.registryMutex.Lock()
 	defer a.registryMutex.Unlock()
@@ -418,23 +430,9 @@ func (a *registryAuditor) readOnlyRegistryEntryCopy(identifier string) (Registry
 	return *entry, true
 }
 
-// flushRegistry writes on disk the registry at the given path
+// flushRegistry streams the registry to disk with encodeRegistry.
 func (a *registryAuditor) flushRegistry() error {
-	r := a.readOnlyRegistryCopy()
-	mr, err := a.marshalRegistry(r)
-	if err != nil {
-		return err
-	}
-	return a.registryWriter.WriteRegistry(a.registryPath, a.registryDirPath, a.registryTmpFile, mr)
-}
-
-// marshalRegistry marshals a regsistry
-func (a *registryAuditor) marshalRegistry(registry map[string]RegistryEntry) ([]byte, error) {
-	r := JSONRegistry{
-		Version:  registryAPIVersion,
-		Registry: registry,
-	}
-	return json.Marshal(r)
+	return a.registryWriter.WriteRegistry(a.registryPath, a.registryDirPath, a.registryTmpFile, a.encodeRegistry)
 }
 
 // unmarshalRegistry unmarshals a registry

@@ -125,6 +125,14 @@ func (fh *EBPFLessFieldHandlers) ResolveProcessEnvp(_ *model.Event, process *mod
 	return envp
 }
 
+// ResolveProcessEnv resolves the environment variables of the process, by name
+func (fh *EBPFLessFieldHandlers) ResolveProcessEnv(_ *model.Event, process *model.Process) map[string]string {
+	if process.EnvsEntry == nil {
+		return process.Env
+	}
+	return process.EnvsEntry.KeyValues()
+}
+
 // ResolveProcessArgsTruncated returns whether the args are truncated
 func (fh *EBPFLessFieldHandlers) ResolveProcessArgsTruncated(_ *model.Event, process *model.Process) bool {
 	_, truncated := sprocess.GetProcessArgv(process)
@@ -204,9 +212,16 @@ func (fh *EBPFLessFieldHandlers) ResolveProcessContainerID(ev *model.Event, _ *m
 	return fh.ResolveContainerID(ev, &ev.ProcessContext.Process.ContainerContext)
 }
 
-// ResolveProcessCreatedAt resolves process creation time
+// ResolveProcessCreatedAt resolves the image time, or procfs birth time when no
+// exec was observed. Unknown times must not expose time.Time's zero-year value.
 func (fh *EBPFLessFieldHandlers) ResolveProcessCreatedAt(_ *model.Event, e *model.Process) int {
-	return int(e.ExecTime.UnixNano())
+	if !e.ExecTime.IsZero() {
+		return int(e.ExecTime.UnixNano())
+	}
+	if !e.ForkTime.IsZero() {
+		return int(e.ForkTime.UnixNano())
+	}
+	return 0
 }
 
 // ResolveAsync resolves the async flag
@@ -447,8 +462,10 @@ func (fh *EBPFLessFieldHandlers) ResolveSyscallCtxArgs(_ *model.Event, e *model.
 	e.Resolved = false
 }
 
-// ResolveSpanContext resolves the span context of the event.
+// ResolveSpanContext resolves the span context of the event
 func (fh *EBPFLessFieldHandlers) ResolveSpanContext(ev *model.Event) *model.SpanContext {
+	propagateSpanContext(ev)
+
 	return &ev.SpanContext
 }
 

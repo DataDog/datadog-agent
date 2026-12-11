@@ -58,7 +58,8 @@ def create_kind(
     """
 
     extra_flags = {
-        "ddinfra:osDescriptor": f"amazonlinuxecs::{_get_architecture(architecture)}",
+        # kind is pre-baked only in this AMI; the scenario no longer installs it.
+        "ddinfra:osDescriptor": f"ubuntu:24-04-kind:{_get_architecture(architecture)}",
         "ddinfra:deployFakeintakeWithLoadBalancer": use_loadBalancer,
         "ddinfra:aws/defaultInstanceType": "t3.xlarge",
         "ddagent:deployWithOperator": bool(install_agent_with_operator),
@@ -87,11 +88,11 @@ def create_kind(
     if interactive:
         tool.notify(ctx, "Your Kind environment is now created")
 
-    _show_connection_message(ctx, full_stack_name, interactive)
+    _show_connection_message(full_stack_name, interactive)
 
 
-def _show_connection_message(ctx: Context, full_stack_name: str, copy_to_clipboard: bool | None):
-    outputs = tool.get_stack_json_outputs(ctx, full_stack_name)
+def _show_connection_message(full_stack_name: str, copy_to_clipboard: bool | None):
+    outputs = tool.get_stack_json_outputs(full_stack_name)
 
     import tempfile
 
@@ -126,7 +127,6 @@ def destroy_kind(
     Destroy an environment created by invoke aws.create-kind.
     """
     destroy(
-        ctx,
         scenario_name=scenario_name,
         config_path=config_path,
         stack=stack_name,

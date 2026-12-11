@@ -3,14 +3,14 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-//go:build !windows
-
 package authoredscripts
 
 import (
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/artifactstore"
 )
 
 const (
@@ -21,6 +21,21 @@ const (
 // LocalArtifact identifies the local files of an extracted authored-script package.
 type LocalArtifact struct {
 	Directory string
+}
+
+// ResolvedArtifact is a cached LocalArtifact held under a shared lease, which keeps
+// it from being repaired or evicted while in use.
+type ResolvedArtifact struct {
+	LocalArtifact
+	lease *artifactstore.Lease
+}
+
+// Release releases the cache lease.
+func (a *ResolvedArtifact) Release() error {
+	if a == nil {
+		return nil
+	}
+	return a.lease.Release()
 }
 
 func (a LocalArtifact) ScriptDirectory() string {

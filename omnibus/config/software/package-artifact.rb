@@ -57,4 +57,8 @@ build do
     end
     command "bazel run #{omnibazel_flags} #{host_distribution} -- //packages/installer:install_readme --destdir=#{install_dir}"
   end
+
+  if project.name == "dogstatsd" && linux_target?
+    command "bazel run #{omnibazel_flags} -- //packages/dogstatsd/linux:install_package_scripts --destdir=#{Omnibus::Config.base_dir}/package-scripts/dogstatsd"
+  end
 end

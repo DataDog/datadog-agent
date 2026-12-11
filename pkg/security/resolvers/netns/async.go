@@ -10,6 +10,7 @@ package netns
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/seclog"
@@ -34,6 +35,9 @@ const (
 	TcNewDeviceRequestType TcClassifierRequestType = iota
 	// TcDeviceUpdateRequestType indicates a device update TC classifier request.
 	TcDeviceUpdateRequestType
+	// TcRegisteredDeviceRequestType indicates a new device TC classifier request, for a device that may still move
+	// to another network namespace.
+	TcRegisteredDeviceRequestType
 )
 
 // TcClassifierRequest represents an async TC classifier setup request.
@@ -75,17 +79,87 @@ func (tcr *Resolver) PushNetworkNamespaceHandleRequest(nsID uint32, pid uint32) 
 	}
 }
 
+// networkNamespaceMountRequest represents an async request for a handle on a network namespace through one of its nsfs
+// mounts, or for its release once that mount is gone.
+type networkNamespaceMountRequest struct {
+	nsID      uint32
+	pid       uint32
+	mountPath string
+	unmounted bool
+}
+
+// PushNetworkNamespaceMountRequest queues a request for a handle on the network namespace that pid mounted at mountPath.
+func (tcr *Resolver) PushNetworkNamespaceMountRequest(nsID uint32, pid uint32, mountPath string) {
+	if !tcr.config.NetworkEnabled || nsID == 0 {
+		return
+	}
+
+	select {
+	case tcr.netnsMountRequests <- networkNamespaceMountRequest{nsID: nsID, pid: pid, mountPath: mountPath}:
+	default:
+		tcr.countError(errorClassMountQueueFull)
+		seclog.Debugf("failed to slot network namespace mount request for %d", nsID)
+	}
+}
+
+// PushNetworkNamespaceUnmountRequest queues the release of the network namespace whose nsfs mount is gone, and returns
+// false if the queue is full.
+func (tcr *Resolver) PushNetworkNamespaceUnmountRequest(nsID uint32) bool {
+	if !tcr.config.NetworkEnabled || nsID == 0 {
+		return true
+	}
+
+	// the mount queue keeps the release after the snapshot of a pending mount request, which uses the netlink socket it closes
+	select {
+	case tcr.netnsMountRequests <- networkNamespaceMountRequest{nsID: nsID, unmounted: true}:
+		return true
+	default:
+		tcr.countError(errorClassMountQueueFull)
+		return false
+	}
+}
+
+func (tcr *Resolver) handleNetworkNamespaceMountRequest(request networkNamespaceMountRequest) {
+	if request.unmounted {
+		if netns := tcr.ResolveNetworkNamespace(request.nsID); netns != nil {
+			tcr.FlushNetworkNamespace(netns)
+		}
+		return
+	}
+
+	// the path is relative to the mounter's root, which may not be ours and goes away with the mounter
+	for _, path := range []string{
+		utils.ProcRootFilePath(request.pid, request.mountPath),
+		utils.ProcRootFilePath(1, request.mountPath),
+		request.mountPath,
+	} {
+		if netns, _ := tcr.SaveNetworkNamespaceHandle(request.nsID, utils.NewNSPathFromPath(path, utils.NetNsType)); netns != nil {
+			return
+		}
+	}
+}
+
 func (tcr *Resolver) startSetupNewTCClassifierLoop() {
+	var settled <-chan time.Time
+	if tcr.settler != nil {
+		tcr.settler.resolveHostNetNS()
+		defer tcr.settler.stop()
+	}
+
 	for {
+		// select picks a random ready case, so a cancelled context alone wouldn't stop the queue from being drained
+		if tcr.ctx.Err() != nil {
+			return
+		}
+		if tcr.settler != nil {
+			settled = tcr.settler.arm(time.Now())
+		}
+
 		select {
 		case <-tcr.ctx.Done():
 			return
-		case request, ok := <-tcr.tcRequests:
-			if !ok {
-				return
-			}
-
-			if err := tcr.setupNewTCClassifier(request.Device); err != nil {
+		case request := <-tcr.tcRequests:
+			if err := tcr.handleTCClassifierRequest(request); err != nil {
 				var qnde QueuedNetworkDeviceError
 				if errors.As(err, &qnde) {
 					seclog.Debugf("%v", err)
@@ -98,7 +172,28 @@ func (tcr *Resolver) startSetupNewTCClassifierLoop() {
 			_, _ = tcr.SaveNetworkNamespaceHandleLazy(request.nsID, func() *utils.NSPath {
 				return utils.NewNSPathFromPid(request.pid, utils.NetNsType)
 			})
+		case request := <-tcr.netnsMountRequests:
+			tcr.handleNetworkNamespaceMountRequest(request)
+		case <-settled:
+			tcr.attachSettledDevices(time.Now())
+		case <-tcr.hostSnapshotRequests:
+			tcr.snapshotHostDevices(time.Now())
 		}
+	}
+}
+
+func (tcr *Resolver) handleTCClassifierRequest(request TcClassifierRequest) error {
+	if tcr.settler == nil {
+		return tcr.setupNewTCClassifier(request.Device)
+	}
+
+	switch request.RequestType {
+	case TcRegisteredDeviceRequestType:
+		return tcr.handleRegisteredDevice(request.Device, time.Now())
+	case TcDeviceUpdateRequestType:
+		return tcr.handleMovedDevice(request.Device)
+	default:
+		return tcr.setupNewTCClassifier(request.Device)
 	}
 }
 

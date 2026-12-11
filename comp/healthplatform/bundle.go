@@ -9,9 +9,9 @@
 // The health platform collects health signals from various agent components,
 // persists detected issues, and forwards reports to the Datadog intake.
 //
-// This bundle does not depend on any other bundles, except that the store
-// component requires workloadmeta's fx module to also be wired (used to
-// resolve this agent's DaemonSet/cluster identity; see
+// This bundle does not depend on any other bundles. Its shared selfident
+// provider optionally consumes workloadmeta's fx module when wired, to resolve
+// this agent's DaemonSet/cluster identity (see
 // comp/healthplatform/issueregistry/utils/selfident).
 package healthplatform
 
@@ -22,20 +22,21 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
+	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	egressdef "github.com/DataDog/datadog-agent/comp/healthplatform/egress/def"
 	egressfx "github.com/DataDog/datadog-agent/comp/healthplatform/egress/fx"
 	forwarderfx "github.com/DataDog/datadog-agent/comp/healthplatform/forwarder/fx"
-
-	// Issue modules register themselves via init(); imported here for side effects.
 	registrydef "github.com/DataDog/datadog-agent/comp/healthplatform/issueregistry/def"
 	registryfx "github.com/DataDog/datadog-agent/comp/healthplatform/issueregistry/fx"
-	_ "github.com/DataDog/datadog-agent/comp/healthplatform/issues/admissionprobe"        // registers templates via init()
-	_ "github.com/DataDog/datadog-agent/comp/healthplatform/issues/docker"                // registers templates via init()
-	_ "github.com/DataDog/datadog-agent/comp/healthplatform/issues/gpupodresources"       // registers templates via init()
-	_ "github.com/DataDog/datadog-agent/comp/healthplatform/issues/invalidconfig"         // registers templates via init()
-	_ "github.com/DataDog/datadog-agent/comp/healthplatform/issues/invalidsysprobeconfig" // registers templates via init()
-	_ "github.com/DataDog/datadog-agent/comp/healthplatform/issues/missedbytes"           // registers templates via init()
-	_ "github.com/DataDog/datadog-agent/comp/healthplatform/issues/rofspermissions"       // registers templates via init()
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issueregistry/utils/selfident"
+	admisconfig "github.com/DataDog/datadog-agent/comp/healthplatform/issues/ad-misconfiguration"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/admissionprobe"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/docker"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/gpupodresources"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/invalidconfig"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/invalidsysprobeconfig"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/missedbytes"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/rofspermissions"
 	runnerdef "github.com/DataDog/datadog-agent/comp/healthplatform/runner/def"
 	runnerfx "github.com/DataDog/datadog-agent/comp/healthplatform/runner/fx"
 	schedulerdef "github.com/DataDog/datadog-agent/comp/healthplatform/scheduler/def"
@@ -43,23 +44,73 @@ import (
 	statusfx "github.com/DataDog/datadog-agent/comp/healthplatform/status/fx"
 	storedef "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 	corefx "github.com/DataDog/datadog-agent/comp/healthplatform/store/fx"
+	remotefx "github.com/DataDog/datadog-agent/comp/healthplatform/store/remote/fx"
+	remotenoopfx "github.com/DataDog/datadog-agent/comp/healthplatform/store/remote/fx-noop"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
 
 // team: fleet-remediation
 
+type bundleOptions struct {
+	remoteModule fx.Option
+}
+
+// Option changes the components included in the Health Platform bundle.
+type Option func(*bundleOptions)
+
+// WithRemoteIssueRestoration enables restoration from the Agent Health API.
+func WithRemoteIssueRestoration() Option {
+	return func(options *bundleOptions) {
+		options.remoteModule = remotefx.Module()
+	}
+}
+
 // Bundle defines the fx options for the health platform bundle.
-func Bundle() fxutil.BundleOptions {
+func Bundle(options ...Option) fxutil.BundleOptions {
+	params := &bundleOptions{remoteModule: remotenoopfx.Module()}
+	for _, option := range options {
+		option(params)
+	}
+
 	return fxutil.Bundle(
+		admissionprobe.Module(),
+		docker.Module(),
+		gpupodresources.Module(),
+		invalidconfig.Module(),
+		invalidsysprobeconfig.Module(),
+		missedbytes.Module(),
+		rofspermissions.Module(),
+		fx.Provide(newSelfIdent),
 		registryfx.Module(),
 		runnerfx.Module(),
 		schedulerfx.Module(),
 		forwarderfx.Module(),
 		egressfx.Module(),
+		params.remoteModule,
 		corefx.Module(),
 		statusfx.Module(),
+		fx.Provide(newIssueLimits),
 		fx.Invoke(bootstrapBuiltInHealthChecks),
 	)
+}
+
+// autodiscoveryNewIssueLimit bounds the pending new issues of each Autodiscovery issue type, which has one issue per
+// misconfigured pod or template: hosts reported up to 110 at once, where other reporters had at most 7.
+const autodiscoveryNewIssueLimit = 1000
+
+// newIssueLimits raises the bound on pending new issues for reporters whose issues grow with the workload.
+func newIssueLimits() storedef.NewIssueLimitsProvider {
+	return storedef.NewIssueLimitsProvider{Limits: storedef.NewIssueLimits{
+		admisconfig.AnnotationIssueType: autodiscoveryNewIssueLimit,
+		admisconfig.TemplateIssueType:   autodiscoveryNewIssueLimit,
+	}}
+}
+
+func newSelfIdent(in struct {
+	fx.In
+	Wmeta workloadmeta.Component `optional:"true"`
+}) *selfident.SelfIdent {
+	return selfident.New(in.Wmeta)
 }
 
 // bootstrapBuiltInHealthChecks registers all built-in health checks at startup
@@ -98,7 +149,7 @@ func bootstrapBuiltInHealthChecks(
 					for _, t := range once.IssueNames {
 						for _, id := range store.GetActiveIssueIDsByIssueName(t) {
 							if _, still := newSet[id]; !still {
-								store.ResolveIssue(id)
+								_ = store.ResolveIssue(id)
 							}
 						}
 					}

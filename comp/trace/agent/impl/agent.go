@@ -25,6 +25,7 @@ import (
 	"go.uber.org/fx"
 
 	"github.com/DataDog/datadog-agent/comp/api/api/apiimpl/observability"
+	coreconfig "github.com/DataDog/datadog-agent/comp/core/config"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	secrets "github.com/DataDog/datadog-agent/comp/core/secrets/def"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
@@ -44,6 +45,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/trace/telemetry"
 	"github.com/DataDog/datadog-agent/pkg/trace/watchdog"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
+	"github.com/DataDog/datadog-agent/pkg/util/sigdanger"
 	"github.com/DataDog/datadog-agent/pkg/version"
 
 	ddgostatsd "github.com/DataDog/datadog-go/v5/statsd"
@@ -63,6 +65,7 @@ type dependencies struct {
 	Shutdowner fx.Shutdowner
 
 	Config                traceconfigdef.Component
+	CoreConfig            coreconfig.Component
 	Secrets               secrets.Component
 	Context               context.Context
 	Params                *Params
@@ -158,6 +161,19 @@ func NewAgent(deps dependencies) (traceagent.Component, error) {
 	}
 	tracecfg.APIKeyIsFromSecretFn = func(apiKey string) bool {
 		return deps.Secrets != nil && deps.Secrets.IsValueFromSecret(apiKey)
+	}
+
+	// Started by the receiver once it serves. otel-agent and host-profiler
+	// embed this component with the receiver disabled, so they never report
+	// or touch the trace agent's heartbeat.
+	if r := newOfflineReporter(deps.CoreConfig, statsdCl); r != nil {
+		tracecfg.OnReceiverServing = func() {
+			c.wg.Add(1)
+			go func() {
+				defer c.wg.Done()
+				r.run(ctx)
+			}()
+		}
 	}
 
 	c.Agent = pkgagent.NewAgent(
@@ -310,6 +326,9 @@ func stop(ag component) error {
 // handleSignal closes a channel to exit cleanly from routines
 func handleSignal(shutdowner fx.Shutdowner, statsd ddgostatsd.ClientInterface) {
 	defer watchdog.LogOnPanic(statsd)
+
+	// Handle SIGDANGER (AIX paging space low); no-op on other platforms.
+	sigdanger.Init()
 
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM, syscall.SIGPIPE)

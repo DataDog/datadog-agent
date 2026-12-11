@@ -74,6 +74,18 @@ go_library(
     }),
 )
 
+filegroup(
+    name = "testdata",
+    srcs = [
+        "testdata/docker-compose.yml",
+        "testdata/runner.sh",
+    ],
+    visibility = [
+        "//bazel/kmt:__subpackages__",
+        "//pkg/network/usm:__subpackages__",
+    ],
+)
+
 dd_agent_go_test(
     name = "postgres_test",
     srcs = [
@@ -81,7 +93,7 @@ dd_agent_go_test(
         "statskeeper_test.go",
         "telemetry_test.go",
     ],
-    data = glob(["testdata/**"]),
+    data = [":testdata"],
     embed = [":postgres"],
     gotags_sets = [["bpf"]],
     include_default = False,

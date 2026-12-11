@@ -14,7 +14,9 @@ import (
 	"net/http"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/DataDog/agent-payload/v5/healthplatform"
 	"google.golang.org/protobuf/proto"
@@ -26,32 +28,33 @@ import (
 	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
-	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issueregistry/utils/selfident"
 	issuesmod "github.com/DataDog/datadog-agent/comp/healthplatform/issues"
 	healthplatformdef "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 	noopimpl "github.com/DataDog/datadog-agent/comp/healthplatform/store/noop-impl"
+	remotedef "github.com/DataDog/datadog-agent/comp/healthplatform/store/remote/def"
 	configenv "github.com/DataDog/datadog-agent/pkg/config/env"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
+	pkglog "github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/version"
 )
 
 // Requires defines the dependencies for the health-platform component
 type Requires struct {
-	Lifecycle compdef.Lifecycle
-	Config    config.Component
-	Log       log.Component
-	Telemetry telemetry.Component
-	Hostname  hostnameinterface.Component
-	// Workloadmeta resolves this agent's own DaemonSet/cluster identity (see
-	// selfident). Optional because only selfident's kubeapiserver build reads
-	// it: on flavors without that tag (iot, heroku, the cloudfoundry cluster
-	// agent, serverless-init) selfident is a no-op that ignores it entirely, so
-	// requiring it would make those binaries depend on a component they have no
-	// use for. Every binary that wires this bundle happens to provide it today,
-	// so in practice it is non-nil wherever it is actually read.
-	Workloadmeta workloadmeta.Component `optional:"true"`
+	Lifecycle    compdef.Lifecycle
+	Config       config.Component
+	Log          log.Component
+	Telemetry    telemetry.Component
+	Hostname     hostnameinterface.Component
+	RemoteIssues remotedef.Component
+	// SelfIdent resolves this agent's own DaemonSet/cluster identity. It is the
+	// single shared resolver provided by the bundle (see selfident), so the
+	// store and the issue registry share one instance per process.
+	SelfIdent *selfident.SelfIdent
+	// NewIssueLimits raise the bound on pending new issues for some IssueTypes, one map per provider; see
+	// healthplatformdef.NewIssueLimits.
+	NewIssueLimits []healthplatformdef.NewIssueLimits `group:"health_platform_new_issue_limits"`
 }
 
 // Provides defines the output of the health-platform component
@@ -74,6 +77,11 @@ type storedIssue struct {
 // healthPlatformImpl implements the health platform component.
 // It aggregates health issues reported by various agent components and integrations.
 // The component provides methods to report issues, retrieve them, and manage the health monitoring lifecycle.
+//
+// The store cannot know which of its callers are on a critical path (e.g.
+// Autodiscovery reports while holding its config lock), so mutations never
+// block: they are queued for a single worker that applies them in order, and
+// lifecycle state is persisted on a timer rather than on every change.
 type healthPlatformImpl struct {
 	// Core dependencies
 	config           config.Component            // Config component for accessing configuration
@@ -83,14 +91,32 @@ type healthPlatformImpl struct {
 	agentFlavor      string                      // Agent flavor captured at construction time
 	selfIdent        *selfident.SelfIdent        // Resolves this agent's DaemonSet/cluster identity
 
-	// Issue tracking: dehydrated at ReportIssue, rehydrated on GetAllIssues/GetIssue.
+	// Issue tracking: dehydrated when stored, rehydrated on GetAllIssues/GetIssue.
 	issues       map[string]*storedIssue // IssueID → active issue (lean proto + raw JSON)
 	issuesByName map[string][]string     // IssueName → active IssueIDs
 	issuesMux    sync.RWMutex
 
+	// Pending changes: ReportIssue/ResolveIssue/ResolveAllIssues record them
+	// here and return; the worker applies them. See pendingState.
+	pendingMu    sync.Mutex
+	pendingState pendingState
+	closing      bool          // stop began: no change is admitted any more
+	wake         chan struct{} // capacity 1: changes are pending
+	workerStop   chan struct{}
+	workerDone   chan struct{}
+	dropLogLimit *pkglog.Limit
+
+	// beforeApply runs before the worker applies each change; see the package variable.
+	beforeApply func()
+
 	// Persistence: lifecycle state only — proto payload is not stored here.
 	persistedIssues map[string]*PersistedIssue // IssueID → lifecycle state
+	activeCounts    map[activeGaugeKey]int     // active persisted issues per active_issues series; issuesMux guards it
 	persistence     issuesPersistence
+	unsavedChanges  atomic.Bool // persistedIssues changed since the last save
+	persistInterval time.Duration
+	persisterStop   chan struct{}
+	persisterDone   chan struct{}
 
 	// Issue observers: receive issue events outside issuesMux.
 	observersMu sync.RWMutex
@@ -101,7 +127,9 @@ type healthPlatformImpl struct {
 }
 
 type telemetryMetrics struct {
-	issuesCounter telemetry.Counter
+	activeIssues      telemetry.Gauge
+	issuesResolved    telemetry.Counter
+	droppedOperations telemetry.Counter
 }
 
 // IssueState is a type alias for the proto enum healthplatform.IssueState.
@@ -115,9 +143,23 @@ const (
 	resolvedIssueTTL = 24 * time.Hour
 
 	// persistedStateVersion is the on-disk schema version written by this binary.
-	// loadFromDisk refuses to load files with a different version (no migration).
+	// restorePersistedState refuses to load files with a different version (no migration).
 	persistedStateVersion = 2
+
+	// persistInterval is how often lifecycle state is saved when it changed.
+	// A crash loses at most this much state; health checks re-report on restart.
+	persistInterval = 10 * time.Second
 )
+
+// wrapPersistence lets tests wrap the persistence of the stores NewComponent
+// creates, see SetSaveDelay.
+var wrapPersistence = func(p issuesPersistence) issuesPersistence { return p }
+
+// beforeApply runs before the worker applies each change. Tests use it to hold
+// the worker, see GateWorker. Each store copies it when it is built, so the
+// worker never reads the package variable. It must never panic: apply would
+// recover it as a failed change and skip the change.
+var beforeApply = func() {}
 
 var issueStateToString = map[IssueState]string{
 	IssueStateActive:   "active",
@@ -132,7 +174,7 @@ func issueStateFromString(s string) IssueState {
 }
 
 // PersistedIssue tracks the lifecycle state of an issue.
-// It is both the in-memory and on-disk representation; proto payload fields are
+// It is both the in-memory and persisted representation; detailed proto payload fields are
 // intentionally omitted because IssueIDs are deterministic — when the agent
 // restarts, health checks re-run and call ReportIssue with the same ID, at which
 // point storeIssue picks up the existing firstSeen/state from this struct.
@@ -140,11 +182,13 @@ func issueStateFromString(s string) IssueState {
 // IssueType (this struct) is a legacy name for the issue's IssueName, kept as-is
 // for on-disk compatibility — it is not the proto Issue.IssueType field. ProtoIssueType
 // carries that proto field so resolved tombstones (ResolveIssue, ResolveAllIssues,
-// loadFromDisk) can forward it same as they already do for IssueName.
+// restorePersistedState) can forward it same as they already do for IssueName.
 type PersistedIssue struct {
 	IssueID        string     `json:"issue_id"`
 	IssueType      string     `json:"issue_type"`
 	ProtoIssueType string     `json:"proto_issue_type,omitempty"`
+	Category       string     `json:"category,omitempty"`
+	Severity       string     `json:"severity,omitempty"`
 	State          IssueState `json:"state"`
 	FirstSeen      string     `json:"first_seen"`
 	LastSeen       string     `json:"last_seen"`
@@ -193,8 +237,8 @@ func persistedIssueToProto(p *PersistedIssue) *healthplatform.PersistedIssue {
 	return pi
 }
 
-// PersistedState is the full state written to disk.
-// Version must equal persistedStateVersion; files with a different version are ignored on load.
+// PersistedState is the full lifecycle state stored by a persistence implementation.
+// Version must equal persistedStateVersion; state with a different version is ignored on load.
 type PersistedState struct {
 	Version   int                        `json:"version"`
 	UpdatedAt string                     `json:"updated_at"`
@@ -262,53 +306,38 @@ func NewComponent(reqs Requires) (Provides, error) {
 
 	reqs.Log.Info("Creating health platform component")
 
-	// Select persistence strategy: noop on Kubernetes (emptyDir makes disk persistence meaningless),
-	// disk-based elsewhere so issues survive agent restarts.
-	// Operators who mount run_path as a durable volume (hostPath, PVC) can opt in to disk
-	// persistence on Kubernetes by setting health_platform.persist_on_kubernetes: true.
-	var persistence issuesPersistence
+	agentFlavor := flavor.GetFlavor()
+	isKubernetes := configenv.IsKubernetes()
 	persistOnKubernetes := reqs.Config.GetBool("health_platform.persist_on_kubernetes")
-	if configenv.IsKubernetes() && !persistOnKubernetes {
-		reqs.Log.Info("Running on Kubernetes: health platform persistence disabled (set health_platform.persist_on_kubernetes: true to enable)")
-		persistence = &noopPersistence{}
-	} else {
+	persistRemotelyOnKubernetes := reqs.Config.GetBool("health_platform.persist_remotely_on_kubernetes")
+	var persistence issuesPersistence = &noopPersistence{}
+	switch {
+	case isKubernetes && persistRemotelyOnKubernetes:
+		if persistOnKubernetes {
+			reqs.Log.Warn("Both health_platform.persist_on_kubernetes and health_platform.persist_remotely_on_kubernetes are enabled; remote persistence takes precedence")
+		}
+		reqs.Log.Info("Running on Kubernetes: remote health platform persistence enabled")
+		persistence = newRemotePersistence(reqs.RemoteIssues)
+	case !isKubernetes || persistOnKubernetes:
 		runPath := reqs.Config.GetString("run_path")
 		persistencePath := filepath.Join(runPath, "health-platform", "issues.json")
 		persistence = newDiskPersistence(persistencePath, reqs.Log)
+	default:
+		reqs.Log.Info("Running on Kubernetes: health platform persistence disabled")
 	}
+
+	persistence = wrapPersistence(persistence)
 
 	// Initialize the health platform implementation
-	comp := &healthPlatformImpl{
-		config:           reqs.Config,
-		log:              reqs.Log,
-		telemetry:        reqs.Telemetry,
-		hostnameProvider: reqs.Hostname,
-		agentFlavor:      flavor.GetFlavor(),
-		selfIdent:        selfident.New(reqs.Workloadmeta),
-
-		issues:       make(map[string]*storedIssue),
-		issuesByName: make(map[string][]string),
-		issuesMux:    sync.RWMutex{},
-
-		persistedIssues: make(map[string]*PersistedIssue),
-		persistence:     persistence,
-	}
+	comp := newHealthPlatform(reqs.Log, reqs.Telemetry, reqs.Hostname, agentFlavor, reqs.SelfIdent, persistence)
+	comp.setNewIssueLimits(reqs.NewIssueLimits)
+	comp.config = reqs.Config
 
 	// Register lifecycle hooks for component start/stop
 	reqs.Lifecycle.Append(compdef.Hook{
 		OnStart: comp.start,
 		OnStop:  comp.stop,
 	})
-
-	// Initialize telemetry metrics
-	comp.metrics = telemetryMetrics{
-		issuesCounter: reqs.Telemetry.NewCounter(
-			"health_platform",
-			"issues_detected",
-			[]string{"issue_type", "severity"},
-			"Number of health issues detected",
-		),
-	}
 
 	// Return the component wrapped in Provides with API endpoints.
 	return Provides{
@@ -322,23 +351,172 @@ func NewComponent(reqs Requires) (Provides, error) {
 	}, nil
 }
 
+// newHealthPlatform builds the store with its telemetry and an empty queue.
+// Nothing is applied until start runs the worker.
+func newHealthPlatform(
+	logger log.Component,
+	tel telemetry.Component,
+	hostname hostnameinterface.Component,
+	agentFlavor string,
+	selfIdent *selfident.SelfIdent,
+	persistence issuesPersistence,
+) *healthPlatformImpl {
+	return &healthPlatformImpl{
+		beforeApply:      beforeApply,
+		log:              logger,
+		telemetry:        tel,
+		hostnameProvider: hostname,
+		agentFlavor:      agentFlavor,
+		selfIdent:        selfIdent,
+
+		issues:       make(map[string]*storedIssue),
+		issuesByName: make(map[string][]string),
+
+		pendingState: newPendingState(),
+		wake:         make(chan struct{}, 1),
+		workerStop:   make(chan struct{}),
+		workerDone:   make(chan struct{}),
+		dropLogLimit: pkglog.NewLogLimit(10, 10*time.Minute),
+
+		persistedIssues: make(map[string]*PersistedIssue),
+		activeCounts:    make(map[activeGaugeKey]int),
+		persistence:     persistence,
+		persistInterval: persistInterval,
+		persisterStop:   make(chan struct{}),
+		persisterDone:   make(chan struct{}),
+
+		metrics: telemetryMetrics{
+			activeIssues: tel.NewGauge(
+				"health_platform", "active_issues", []string{"issue_type", "severity"}, "Number of active health issue instances"),
+			issuesResolved: tel.NewCounter(
+				"health_platform", "issues_resolved", []string{"issue_type"}, "Number of health issue instances resolved"),
+			droppedOperations: tel.NewCounter(
+				"health_platform",
+				"operations_dropped",
+				[]string{"operation"},
+				"Number of issue reports and resolutions dropped because the store queue was full",
+			),
+		},
+	}
+}
+
 // ============================================================================
 // Lifecycle Methods
 // ============================================================================
 
-// start starts the health platform component
-func (h *healthPlatformImpl) start(_ context.Context) error {
+// start restores persisted state, then starts the worker so mutations queued
+// before start apply on top of the restored state.
+func (h *healthPlatformImpl) start(ctx context.Context) error {
 	h.log.Info("Starting health platform component")
-	if err := h.loadFromDisk(); err != nil {
-		h.log.Warn("Failed to load persisted issues: " + err.Error())
+	if err := h.loadPersistedState(ctx); err != nil {
+		h.log.Warn("Failed to restore persisted issues: " + err.Error())
+	}
+	h.markStarted()
+	// Start resolving this agent's identity now so the first issues get stamped.
+	h.selfIdent.DeploymentIDNonBlocking()
+	h.selfIdent.ClusterIDNonBlocking()
+	go h.runWorker()
+	go h.runPersister()
+	return nil
+}
+
+// stop applies every queued mutation, then saves state one last time.
+func (h *healthPlatformImpl) stop(ctx context.Context) error {
+	h.log.Info("Stopping health platform component")
+	// Close admission before signalling the worker: a change is admitted under
+	// pendingMu, so once closing is set every admitted change is pending, and
+	// the worker's drain applies it. Later changes are refused.
+	h.pendingMu.Lock()
+	h.closing = true
+	h.pendingMu.Unlock()
+	close(h.workerStop)
+	select {
+	case <-h.workerDone:
+	case <-ctx.Done():
+		// Return on time, but keep the final save after the drain: saving now
+		// would persist a snapshot missing resolutions the worker has yet to
+		// apply, and those issues would be active again after a restart.
+		go func() {
+			<-h.workerDone
+			close(h.persisterStop)
+		}()
+		return ctx.Err()
+	}
+	close(h.persisterStop)
+	select {
+	case <-h.persisterDone:
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 	return nil
 }
 
-// stop stops the health platform component
-func (h *healthPlatformImpl) stop(_ context.Context) error {
-	h.log.Info("Stopping health platform component")
-	return nil
+// runWorker applies pending changes. It starts with those made before start,
+// and on stop it applies what is still pending so a clean shutdown loses
+// nothing.
+func (h *healthPlatformImpl) runWorker() {
+	defer close(h.workerDone)
+	h.applyPending()
+	for {
+		select {
+		case <-h.wake:
+			h.applyPending()
+		case <-h.workerStop:
+			for h.applyPending() {
+			}
+			return
+		}
+	}
+}
+
+// apply runs op, recovering a panic so one bad issue can't stop the worker.
+func (h *healthPlatformImpl) apply(op func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			h.log.Errorf("health platform: panic while applying an issue update: %v", r)
+		}
+	}()
+	h.beforeApply()
+	op()
+}
+
+// countDropped counts a change that was not admitted and logs it, rate-limited.
+// The caller must not hold pendingMu: a stalled log write must not hold up
+// stop, which needs it.
+func (h *healthPlatformImpl) countDropped(operation, reason string) {
+	h.metrics.droppedOperations.Inc(operation)
+	if h.dropLogLimit.ShouldLog() {
+		h.log.Warnf("health platform: dropping %s: %s", operation, reason)
+	}
+}
+
+// runPersister saves lifecycle state every persistInterval if it changed, and
+// once more on stop, so a burst of reports costs one write instead of one each.
+func (h *healthPlatformImpl) runPersister() {
+	defer close(h.persisterDone)
+	ticker := time.NewTicker(h.persistInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			h.persistIfChanged()
+		case <-h.persisterStop:
+			h.persistIfChanged()
+			return
+		}
+	}
+}
+
+// persistIfChanged saves lifecycle state if it changed since the last save.
+func (h *healthPlatformImpl) persistIfChanged() {
+	if !h.unsavedChanges.Swap(false) {
+		return
+	}
+	if err := h.saveToDisk(); err != nil {
+		// Retry on the next tick even if nothing else changes.
+		h.unsavedChanges.Store(true)
+		h.log.Warn("Failed to persist issues to disk: " + err.Error())
+	}
 }
 
 // RegisterIssuesObserver appends an observer. Observers registered after
@@ -372,8 +550,11 @@ func (h *healthPlatformImpl) notifyResolved(resolved *healthplatform.Issue) {
 
 // ReportIssue records a new or ongoing issue keyed by issue.Id. The caller is
 // responsible for building the complete proto Issue (template lookup, field
-// population), including issue.IssueType. issue.IssueName is used as the
-// issue-type key for telemetry and persistence.
+// population), including issue.IssueType, which tags its telemetry.
+// issue.IssueName is the issue-type key for persistence.
+//
+// It validates and records the issue; the worker enriches and stores it. See
+// healthplatformdef.Component.ReportIssue for the errors.
 func (h *healthPlatformImpl) ReportIssue(issue *healthplatform.Issue) error {
 	if issue == nil {
 		return errors.New("issue cannot be nil")
@@ -385,6 +566,28 @@ func (h *healthPlatformImpl) ReportIssue(issue *healthplatform.Issue) error {
 		return errors.New("issue name cannot be empty")
 	}
 
+	// IssueName and IssueType become telemetry labels, and Prometheus panics on a label that isn't valid UTF-8.
+	// Other fields may hold such strings: egress sends the report as JSON, which replaces the invalid bytes.
+	if !utf8.ValidString(issue.IssueName) || !utf8.ValidString(issue.IssueType) {
+		return fmt.Errorf("invalid issue %q: issue_name and issue_type must be valid UTF-8", issue.Id)
+	}
+
+	// Clone so the worker owns its copy: reporters may reuse the same *Issue.
+	issue = proto.Clone(issue).(*healthplatform.Issue)
+	// Proto3 accepts severities outside the enum. Store them as unspecified: the active_issues gauge has a series per
+	// severity, so an open set of values would grow it without bound.
+	if _, ok := healthplatform.IssueSeverity_name[int32(issue.Severity)]; !ok {
+		issue.Severity = healthplatform.IssueSeverity_ISSUE_SEVERITY_UNSPECIFIED
+	}
+	if !h.admitReport(issue) {
+		h.countDropped("report_issue", "the store is stopping, or too many new "+issue.IssueType+" issues are pending")
+		return healthplatformdef.ErrQueueFull
+	}
+	return nil
+}
+
+// applyReport enriches and stores a queued issue. Runs on the worker.
+func (h *healthPlatformImpl) applyReport(issue *healthplatform.Issue) {
 	h.enrichWithClusterIdentity(issue)
 
 	h.issuesMux.RLock()
@@ -396,7 +599,6 @@ func (h *healthPlatformImpl) ReportIssue(issue *healthplatform.Issue) error {
 
 	h.handleIssueStateChange(issue.Source, previousIssue, issue)
 	h.storeIssue(issue.IssueName, issue)
-	return nil
 }
 
 // ============================================================================
@@ -414,6 +616,10 @@ func (h *healthPlatformImpl) GetAllIssues() (int, map[string]*healthplatform.Iss
 		if stored != nil {
 			clone := proto.Clone(stored.issue).(*healthplatform.Issue)
 			hydrateIssue(clone, stored)
+			// Re-enrich at read time so that issues first stored before cluster
+			// identity resolved still carry up-to-date deployment_id/cluster_id.
+			// appendUnique makes tag enrichment idempotent.
+			h.enrichWithClusterIdentity(clone)
 			result[checkID] = clone
 			count++
 		} else {
@@ -434,6 +640,8 @@ func (h *healthPlatformImpl) GetIssue(checkID string) *healthplatform.Issue {
 	}
 	clone := proto.Clone(stored.issue).(*healthplatform.Issue)
 	hydrateIssue(clone, stored)
+	// Like GetAllIssues: stamp identity resolved after the issue was stored.
+	h.enrichWithClusterIdentity(clone)
 	return clone
 }
 
@@ -458,12 +666,27 @@ func hydrateIssue(issue *healthplatform.Issue, stored *storedIssue) {
 // Clear Methods
 // ============================================================================
 
-// ResolveIssue marks an issue as resolved and removes it from the active set.
-func (h *healthPlatformImpl) ResolveIssue(issueID string) {
+// ResolveIssue records the resolution without waiting for the worker. See
+// healthplatformdef.ErrQueueFull for when it is dropped.
+func (h *healthPlatformImpl) ResolveIssue(issueID string) error {
+	if issueID == "" {
+		return nil
+	}
+	if !h.admitResolution(issueID) {
+		h.countDropped("resolve_issue", "the store is stopping, or too many resolutions of unknown issues are pending")
+		return healthplatformdef.ErrQueueFull
+	}
+	return nil
+}
+
+// resolveIssue marks an issue as resolved and removes it from the active set.
+// Runs on the worker.
+func (h *healthPlatformImpl) resolveIssue(issueID string) {
 	h.issuesMux.Lock()
 
 	stateChanged := false
 	var resolved *healthplatform.Issue
+	var resolvedAt time.Time
 
 	if _, ok := h.issues[issueID]; ok {
 		h.log.Info("Cleared issue: " + issueID)
@@ -473,48 +696,130 @@ func (h *healthPlatformImpl) ResolveIssue(issueID string) {
 
 	if persisted := h.persistedIssues[issueID]; persisted != nil {
 		h.issuesByName[persisted.IssueType] = removeID(h.issuesByName[persisted.IssueType], issueID)
+		before, wasActive := activeKeyOf(persisted)
 		if persisted.State != IssueStateResolved {
 			persisted.State = IssueStateResolved
 			persisted.ResolvedAt = time.Now().Format(time.RFC3339)
+			h.recordResolution(persisted)
 			stateChanged = true
 		}
+		h.updateActive(before, wasActive, persisted)
+		resolvedAt = parseResolvedAt(persisted)
 
 		resolved = &healthplatform.Issue{
 			Id:             issueID,
 			IssueName:      persisted.IssueType,
 			IssueType:      persisted.ProtoIssueType,
+			Category:       persisted.Category,
 			PersistedIssue: persistedIssueToProto(persisted),
 		}
 	}
 
 	h.issuesMux.Unlock()
 
-	if resolved != nil {
-		h.notifyResolved(resolved)
+	if stateChanged {
+		h.unsavedChanges.Store(true)
 	}
 
-	if stateChanged {
-		if err := h.saveToDisk(); err != nil {
-			h.log.Warn("Failed to persist issues to disk: " + err.Error())
-		}
+	if resolved != nil {
+		h.noteResolved(map[string]time.Time{issueID: resolvedAt})
+		h.notifyResolved(resolved)
 	}
 }
 
-// ResolveAllIssues marks every active issue as resolved.
+// activeGaugeKey identifies one active_issues series.
+type activeGaugeKey struct {
+	issueType string // proto IssueType, as tagged: see metricIssueType
+	severity  string // IssueSeverity enum name
+}
+
+// gaugeKeyOf returns the series of an issue. Records without a saved severity (written before
+// severity was persisted, or restored from the Agent Health API) count as ISSUE_SEVERITY_UNSPECIFIED,
+// like issues reported without one, so that both share one series.
+func gaugeKeyOf(p *PersistedIssue) activeGaugeKey {
+	severity := p.Severity
+	if severity == "" {
+		severity = healthplatform.IssueSeverity_ISSUE_SEVERITY_UNSPECIFIED.String()
+	}
+	return activeGaugeKey{issueType: metricIssueType(p.ProtoIssueType), severity: severity}
+}
+
+// activeKeyOf returns the active_issues series of p, and whether p counts in it: it is active and has an IssueName.
+func activeKeyOf(p *PersistedIssue) (activeGaugeKey, bool) {
+	if p == nil || p.IssueType == "" || p.State == IssueStateResolved {
+		return activeGaugeKey{}, false
+	}
+	return gaugeKeyOf(p), true
+}
+
+// updateActive moves a persisted issue between active_issues series once it changed, given the series it counted in
+// before, if any, so that the gauge doesn't rescan every issue on each change. issuesMux must be held.
+func (h *healthPlatformImpl) updateActive(before activeGaugeKey, wasActive bool, p *PersistedIssue) {
+	after, isActive := activeKeyOf(p)
+	if wasActive == isActive && before == after {
+		return
+	}
+	if wasActive {
+		h.addActive(before, -1)
+	}
+	if isActive {
+		h.addActive(after, 1)
+	}
+}
+
+// addActive adds delta to the active issues of key, and sets its gauge. issuesMux must be held.
+func (h *healthPlatformImpl) addActive(key activeGaugeKey, delta int) {
+	count := max(h.activeCounts[key]+delta, 0)
+	if count == 0 {
+		delete(h.activeCounts, key)
+	} else {
+		h.activeCounts[key] = count
+	}
+	h.metrics.activeIssues.Set(float64(count), key.issueType, key.severity)
+}
+
+// metricIssueType keeps telemetry tags non-empty for issues reported without a proto IssueType.
+func metricIssueType(issueType string) string {
+	if issueType == "" {
+		return "unknown"
+	}
+	return issueType
+}
+
+func (h *healthPlatformImpl) recordResolution(persisted *PersistedIssue) {
+	h.metrics.issuesResolved.Inc(metricIssueType(persisted.ProtoIssueType))
+}
+
+// ResolveAllIssues records that every active issue is to be marked resolved, without
+// waiting for the worker to apply it. It counts as a resolution in telemetry,
+// so do not call it on Agent shutdown.
 func (h *healthPlatformImpl) ResolveAllIssues() {
+	if !h.admitResolveAll() {
+		h.countDropped("resolve_all_issues", "the store is stopping")
+	}
+}
+
+// resolveAllIssues marks every active issue as resolved. Runs on the worker.
+func (h *healthPlatformImpl) resolveAllIssues() {
 	h.issuesMux.Lock()
 
 	now := time.Now().Format(time.RFC3339)
 	var resolved []*healthplatform.Issue
+	resolvedAt := make(map[string]time.Time)
 
 	for _, persisted := range h.persistedIssues {
 		if persisted != nil && persisted.State != IssueStateResolved {
+			before, wasActive := activeKeyOf(persisted)
 			persisted.State = IssueStateResolved
 			persisted.ResolvedAt = now
+			h.recordResolution(persisted)
+			resolvedAt[persisted.IssueID] = parseResolvedAt(persisted)
+			h.updateActive(before, wasActive, persisted)
 			resolved = append(resolved, &healthplatform.Issue{
 				Id:             persisted.IssueID,
 				IssueName:      persisted.IssueType,
 				IssueType:      persisted.ProtoIssueType,
+				Category:       persisted.Category,
 				PersistedIssue: persistedIssueToProto(persisted),
 			})
 		}
@@ -526,12 +831,13 @@ func (h *healthPlatformImpl) ResolveAllIssues() {
 
 	h.issuesMux.Unlock()
 
-	for _, t := range resolved {
-		h.notifyResolved(t)
+	if len(resolved) > 0 {
+		h.unsavedChanges.Store(true)
 	}
 
-	if err := h.saveToDisk(); err != nil {
-		h.log.Warn("Failed to persist issues to disk: " + err.Error())
+	h.noteResolved(resolvedAt)
+	for _, t := range resolved {
+		h.notifyResolved(t)
 	}
 }
 
@@ -559,16 +865,18 @@ func (h *healthPlatformImpl) IssueDiscriminator(hostID string) string {
 // ResourceIdentity returns the resource_type/resource_id describing the
 // entity this agent process represents; see the Component interface doc.
 func (h *healthPlatformImpl) ResourceIdentity(hostname string) (string, string) {
-	if h.agentFlavor == flavor.ClusterAgent {
-		if clusterID := h.selfIdent.ClusterID(); clusterID != "" {
-			return "cluster", clusterID
-		}
-		return "host", hostname
+	return issuesmod.ResourceIdentity(h.agentFlavor, h.selfIdent, hostname)
+}
+
+// ResourceID returns the resource_id outbound reports carry for this agent;
+// see the Component interface doc.
+func (h *healthPlatformImpl) ResourceID() string {
+	hostname, err := h.hostnameProvider.Get(context.Background())
+	if err != nil {
+		hostname = ""
 	}
-	if deploymentID := h.selfIdent.DeploymentID(); deploymentID != "" {
-		return "deployment", deploymentID
-	}
-	return "host", hostname
+	_, resourceID := h.ResourceIdentity(hostname)
+	return resourceID
 }
 
 // ============================================================================
@@ -600,10 +908,10 @@ func (h *healthPlatformImpl) handleIssueStateChange(source string, oldIssue, new
 // Extra and Tags, so that when a module keys issue.Id by deployment_id
 // (collapsing issues across a DaemonSet), the UI can still identify which
 // DaemonSet/cluster the collapsed issue came from. No-op on non-Kubernetes
-// agents, where both resolve to empty.
+// agents, where both resolve to empty, and while identity is still unresolved.
 func (h *healthPlatformImpl) enrichWithClusterIdentity(issue *healthplatform.Issue) {
-	deploymentID := h.selfIdent.DeploymentID()
-	clusterID := h.selfIdent.ClusterID()
+	deploymentID := h.selfIdent.DeploymentIDNonBlocking()
+	clusterID := h.selfIdent.ClusterIDNonBlocking()
 	if deploymentID == "" && clusterID == "" {
 		return
 	}
@@ -625,18 +933,24 @@ func (h *healthPlatformImpl) enrichWithClusterIdentity(issue *healthplatform.Iss
 }
 
 // storeIssue stores an issue keyed by issue.Id (the unique instance key set by ReportIssue).
-// issueType is the template identifier, used for telemetry tagging and persistence.
+// issueType is the template identifier (issue.IssueName), used for persistence; telemetry is
+// tagged with issue.IssueType.
+// It takes ownership of issue. Runs on the worker.
 func (h *healthPlatformImpl) storeIssue(issueType string, issue *healthplatform.Issue) {
+	// Deferred, so that a panic while the lock is held, which apply recovers, can't leave it locked: every later
+	// change and read would block on it, for the Agent's lifetime.
 	h.issuesMux.Lock()
+	defer h.issuesMux.Unlock()
 
 	issueID := issue.Id
 	now := time.Now().Format(time.RFC3339)
 	issue.DetectedAt = now
-	h.metrics.issuesCounter.Add(1, issueType, issue.Severity.String())
 
 	h.issuesByName[issueType] = appendUnique(h.issuesByName[issueType], issueID)
 
 	existing := h.persistedIssues[issueID]
+	severity := issue.Severity.String()
+	before, wasActive := activeKeyOf(existing)
 	if existing == nil {
 		h.persistedIssues[issueID] = &PersistedIssue{
 			IssueID:   issueID,
@@ -663,11 +977,14 @@ func (h *healthPlatformImpl) storeIssue(issueType string, issue *healthplatform.
 	} else {
 		existing.LastSeen = now
 	}
-	h.persistedIssues[issueID].ProtoIssueType = issue.IssueType
+	persisted := h.persistedIssues[issueID]
+	persisted.ProtoIssueType = issue.IssueType
+	persisted.Category = issue.Category
+	persisted.Severity = severity
+	h.updateActive(before, wasActive, persisted)
 
-	// Clone before storing to avoid external mutations (reporters may reuse the same *Issue).
-	// Serialize Extra/Remediation to raw JSON and strip from the lean clone so that
-	// structpb heap allocations are not retained for the process lifetime.
+	// Serialize Extra/Remediation to raw JSON and strip them from the stored
+	// issue so that structpb heap allocations are not retained for the process lifetime.
 	si := &storedIssue{}
 	if issue.Extra != nil {
 		if raw, err := json.Marshal(issue.Extra); err == nil {
@@ -683,39 +1000,39 @@ func (h *healthPlatformImpl) storeIssue(issueType string, issue *healthplatform.
 			h.log.Warnf("health platform: failed to serialize Remediation for issue %s: %v", issueID, err)
 		}
 	}
-	lean := proto.Clone(issue).(*healthplatform.Issue)
-	lean.Extra = nil
-	lean.Remediation = nil
-	lean.PersistedIssue = persistedIssueToProto(h.persistedIssues[issueID])
-	si.issue = lean
+	issue.Extra = nil
+	issue.Remediation = nil
+	issue.PersistedIssue = persistedIssueToProto(h.persistedIssues[issueID])
+	si.issue = issue
 	h.issues[issueID] = si
-
-	h.issuesMux.Unlock()
-
-	if err := h.saveToDisk(); err != nil {
-		h.log.Warn("Failed to persist issues to disk: " + err.Error())
-	}
+	h.unsavedChanges.Store(true)
 }
 
 // ============================================================================
 // Persistence Methods
 // ============================================================================
 
-// loadFromDisk restores lifecycle state from the persistence layer.
-// Proto payload (issue title, description, etc.) is not stored on disk — IssueIDs are
-// deterministic, so health checks re-running after restart will call ReportIssue with the
-// same ID and storeIssue will pick up firstSeen/state from the restored PersistedIssue.
-func (h *healthPlatformImpl) loadFromDisk() error {
-	state, err := h.persistence.load()
+// loadPersistedState restores lifecycle state from the persistence layer.
+func (h *healthPlatformImpl) loadPersistedState(ctx context.Context) error {
+	state, err := h.persistence.load(ctx)
 	if err != nil {
 		return err
 	}
+	return h.restorePersistedState(state)
+}
+
+// restorePersistedState restores lifecycle state into the in-memory store.
+// Proto payload (issue title, description, etc.) is not stored in lifecycle state —
+// IssueIDs are deterministic, so health checks re-running after restart will call
+// ReportIssue with the same ID and storeIssue will pick up firstSeen/state from the
+// restored PersistedIssue.
+func (h *healthPlatformImpl) restorePersistedState(state *PersistedState) error {
 	if state == nil {
 		return nil
 	}
 
 	if state.Version != persistedStateVersion {
-		h.log.Warnf("Incompatible health-platform persistence file (version %d, expected %d); ignoring and starting fresh",
+		h.log.Warnf("Incompatible health-platform persistence state (version %d, expected %d); ignoring and starting fresh",
 			state.Version, persistedStateVersion)
 		return nil
 	}
@@ -726,23 +1043,33 @@ func (h *healthPlatformImpl) loadFromDisk() error {
 
 	activeCount := 0
 	var resolvedIssues []*healthplatform.Issue
+	activeIDs := make(map[string]string)
+	resolvedIDs := make(map[string]time.Time)
 
 	for issueID, persisted := range state.Issues {
 		if persisted == nil {
 			continue
 		}
 		persisted.IssueID = issueID
+		before, wasActive := activeKeyOf(h.persistedIssues[issueID])
 		h.persistedIssues[issueID] = persisted
+		h.updateActive(before, wasActive, persisted)
 
+		if persisted.State != IssueStateResolved {
+			// resolveIssue resolves it, whether it has an IssueType or not.
+			activeIDs[issueID] = persisted.IssueType
+		}
 		if persisted.IssueType == "" {
 			continue
 		}
 
 		if persisted.State == IssueStateResolved {
+			resolvedIDs[issueID] = parseResolvedAt(persisted)
 			resolvedIssues = append(resolvedIssues, &healthplatform.Issue{
 				Id:             issueID,
 				IssueName:      persisted.IssueType,
 				IssueType:      persisted.ProtoIssueType,
+				Category:       persisted.Category,
 				PersistedIssue: persistedIssueToProto(persisted),
 			})
 			continue
@@ -753,6 +1080,7 @@ func (h *healthPlatformImpl) loadFromDisk() error {
 	}
 
 	h.issuesMux.Unlock()
+	h.markRestored(activeIDs, resolvedIDs)
 
 	h.log.Info(fmt.Sprintf("Loaded %d persisted issues (%d active, %d resolved pending send)",
 		len(state.Issues), activeCount, len(resolvedIssues)))
@@ -766,7 +1094,8 @@ func (h *healthPlatformImpl) loadFromDisk() error {
 
 // saveToDisk persists the current lifecycle state via the persistence layer.
 // Only state metadata is written; proto payload fields are omitted because they are
-// repopulated by health checks on the next agent start.
+// repopulated by health checks on the next agent start. Only the persister
+// calls it outside tests, so saves never overlap.
 func (h *healthPlatformImpl) saveToDisk() error {
 	h.issuesMux.RLock()
 	// Make a deep copy to avoid race conditions during marshaling

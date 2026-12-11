@@ -218,6 +218,7 @@ func (a *APIServer) fillStatusPlatform(apiStatus *api.Status) error {
 			UseMmapableMaps: p.GetKernelVersion().HaveMmapableMaps(),
 			UseRingBuffer:   p.GetUseRingBuffers(),
 			UseFentry:       p.GetUseFentry(),
+			UseTCX:          p.GetUseTCX(),
 		}
 
 		envErrors := p.VerifyEnvironment()
@@ -314,27 +315,32 @@ func createSSHSessionPatcher(ev *model.Event, p *probe.Probe) sshSessionPatcher 
 	return nil
 }
 
-func (a *SBOMAPIServer) collectSBOMS() {
+// collectSBOMS queues the reports of the SBOM resolver of the probe for the
+// streams, and returns the resolver, which replays them to a stream that
+// opens, or nil without one.
+func (a *SBOMAPIServer) collectSBOMS() sbomReplayer {
 	ebpfProbe, ok := a.probe.PlatformProbe.(*probe.EBPFProbe)
 	if !ok {
-		return
+		return nil
+	}
+	sbomResolver := ebpfProbe.Resolvers.SBOMResolver
+	if sbomResolver == nil {
+		return nil
 	}
 
-	if sbomResolver := ebpfProbe.Resolvers.SBOMResolver; sbomResolver != nil {
-		seclog.Debugf("registering SBOM listener")
-		if err := sbomResolver.RegisterListener(sbom.SBOMComputed, func(sbom *sbompkg.ScanResult) {
-			select {
-			case a.sboms <- sbom:
-				sbomResolver.CountEnrichedSBOMForwarded()
-				seclog.Debugf("SBOM for %s sent to APIServer channel", sbomWorkload(sbom))
-			default:
+	seclog.Debugf("registering SBOM listener")
+	if err := sbomResolver.RegisterListener(sbom.SBOMComputed, func(sbom *sbompkg.ScanResult) {
+		if dropped := a.sboms.push(sbom); dropped > 0 {
+			for range dropped {
 				sbomResolver.CountEnrichedSBOMForwardDropped()
-				seclog.Warnf("dropping SBOM event")
 			}
-		}); err != nil {
-			seclog.Errorf("failed to register SBOM listener: %s", err)
+			seclog.Warnf("dropping the oldest SBOM report waiting to be sent")
 		}
+		seclog.Debugf("SBOM for %s queued for the core agent", sbomWorkload(sbom))
+	}); err != nil {
+		seclog.Errorf("failed to register SBOM listener: %s", err)
 	}
+	return sbomResolver
 }
 
 // sbomWorkload names the workload of an SBOM report in logs. The report of the
@@ -346,41 +352,115 @@ func sbomWorkload(report *sbompkg.ScanResult) string {
 	return report.RequestID
 }
 
-// GetSBOMStream handles SBOM stream requests
+// GetSBOMStream handles SBOM stream requests. A stream starts with the current
+// report of every SBOM, then gets each report that comes while it is open.
 func (a *SBOMAPIServer) GetSBOMStream(_ *sbompb.SBOMStreamParams, stream sbompb.SBOMCollector_GetSBOMStreamServer) error {
+	resolver := a.sbomResolver()
+	q := a.sboms.subscribe()
+	var unsent []*sbompkg.ScanResult
+	defer func() {
+		for range a.sboms.unsubscribe(q, unsent) {
+			if resolver != nil {
+				resolver.CountEnrichedSBOMForwardDropped()
+			}
+		}
+	}()
+
+	if a.replayer != nil {
+		push := func(report *sbompkg.ScanResult) {
+			if q.push(report) && resolver != nil {
+				resolver.CountEnrichedSBOMForwardDropped()
+			}
+		}
+		flush := func() error {
+			var err error
+			unsent, err = sendSBOMs(stream, q.take(), resolver)
+			return err
+		}
+		if err := a.replayer.Replay(push, flush); err != nil {
+			return err
+		}
+	}
+
 	for {
 		select {
 		case <-stream.Context().Done():
 			return nil
 		case <-a.stopChan:
 			return nil
-		case sbom := <-a.sboms:
-			seclog.Debugf("received SBOM for %s, forwarding to core agent", sbomWorkload(sbom))
-
-			bom := sbom.Report.ToCycloneDX()
-
-			data, err := proto.Marshal(bom)
-			if err != nil {
-				return fmt.Errorf("failed to marshal SBOM: %w", err)
+		case <-q.ready:
+			var err error
+			if unsent, err = sendSBOMs(stream, q.take(), resolver); err != nil {
+				return err
 			}
-
-			// The report of the host is the one with an empty container ID.
-			kind := string(workloadmeta.KindContainer)
-			if sbom.RequestID == "" {
-				kind = sbompkg.HostKind
-			}
-
-			msg := &sbompb.SBOMMessage{
-				Data: data,
-				Kind: kind,
-				ID:   sbom.RequestID,
-			}
-
-			if err := stream.Send(msg); err != nil {
-				return fmt.Errorf("failed to send SBOM: %s", err)
-			}
-
-			log.Debugf("Forwarding SBOM for %s to core agent", sbomWorkload(sbom))
 		}
 	}
+}
+
+// sendSBOMs sends reports on stream, and counts them on resolver, if any. It
+// returns the reports from the first that it failed to send.
+func sendSBOMs(stream sbompb.SBOMCollector_GetSBOMStreamServer, reports []*sbompkg.ScanResult, resolver *sbom.Resolver) ([]*sbompkg.ScanResult, error) {
+	for i, report := range reports {
+		sent, err := sendSBOM(stream, report)
+		if err != nil {
+			return reports[i:], err
+		}
+		if resolver == nil {
+			continue
+		}
+		if sent {
+			resolver.CountEnrichedSBOMForwarded()
+		} else {
+			resolver.CountEnrichedSBOMForwardDropped()
+		}
+	}
+	return nil, nil
+}
+
+// servesUsage reports whether the server sends the runtime usage of packages:
+// the probe must resolve SBOMs, as the eBPF probe does.
+func (a *SBOMAPIServer) servesUsage() bool {
+	return a.sbomResolver() != nil
+}
+
+// sbomResolver returns the SBOM resolver of the probe, if any.
+func (a *SBOMAPIServer) sbomResolver() *sbom.Resolver {
+	if a.probe == nil {
+		return nil
+	}
+	if ebpfProbe, ok := a.probe.PlatformProbe.(*probe.EBPFProbe); ok {
+		return ebpfProbe.Resolvers.SBOMResolver
+	}
+	return nil
+}
+
+// sendSBOM sends sbom on stream and reports whether it did. A report that fails
+// to marshal is dropped.
+func sendSBOM(stream sbompb.SBOMCollector_GetSBOMStreamServer, sbom *sbompkg.ScanResult) (bool, error) {
+	seclog.Debugf("received SBOM for %s, forwarding to core agent", sbomWorkload(sbom))
+
+	data, err := proto.Marshal(sbom.Report.ToCycloneDX())
+	if err != nil {
+		seclog.Errorf("failed to marshal SBOM for %s: %v", sbomWorkload(sbom), err)
+		return false, nil
+	}
+
+	// The report of the host is the one with an empty container ID.
+	kind := string(workloadmeta.KindContainer)
+	if sbom.RequestID == "" {
+		kind = sbompkg.HostKind
+	}
+
+	msg := &sbompb.SBOMMessage{
+		Data: data,
+		Kind: kind,
+		ID:   sbom.RequestID,
+	}
+
+	if err := stream.Send(msg); err != nil {
+		return false, fmt.Errorf("failed to send SBOM: %s", err)
+	}
+
+	log.Debugf("Forwarding SBOM for %s to core agent", sbomWorkload(sbom))
+	return true, nil
 }

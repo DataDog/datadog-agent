@@ -17,6 +17,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/agent"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/backend"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/suite"
 )
 
@@ -36,16 +37,16 @@ func (s *upgradeSuite) TestUpgrade() {
 	s.Agent.MustInstall(agent.WithRemoteUpdates(), agent.WithStablePackages())
 	defer s.Agent.MustUninstall()
 
-	targetVersion := s.Backend.Catalog().Latest(backend.BranchTesting, "datadog-agent")
+	targetVersion := backend.LoadCatalog(s.T()).Latest(backend.BranchTesting, "datadog-agent")
 	originalVersion, err := s.Agent.Version()
 	s.Require().NoError(err)
 
-	err = s.Backend.StartExperiment("datadog-agent", targetVersion)
+	err = s.StartAgentExperiment(targetVersion)
 	s.Require().NoError(err)
 	version, err := s.Agent.Version()
 	s.Require().NoError(err)
 	s.Require().NotEqual(originalVersion, version)
-	err = s.Backend.PromoteExperiment("datadog-agent")
+	err = s.Daemon.PromoteExperiment("datadog-agent")
 	s.Require().NoError(err)
 
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
@@ -58,40 +59,41 @@ func (s *upgradeSuite) TestUpgrade() {
 func (s *upgradeSuite) TestUpgradeFailureTimeout() {
 	s.Agent.MustInstall(agent.WithRemoteUpdates(), agent.WithStablePackages())
 	defer s.Agent.MustUninstall()
-	s.Agent.MustSetExperimentTimeout(60 * time.Second)
+	experimentTimeout := 60 * time.Second
+	s.Agent.MustSetExperimentTimeout(experimentTimeout)
 	defer s.Agent.MustUnsetExperimentTimeout()
 
-	targetVersion := s.Backend.Catalog().Latest(backend.BranchTesting, "datadog-agent")
+	targetVersion := backend.LoadCatalog(s.T()).Latest(backend.BranchTesting, "datadog-agent")
 	originalVersion, err := s.Agent.Version()
 	s.Require().NoError(err)
-	err = s.Backend.StartExperiment("datadog-agent", targetVersion)
+	err = s.StartAgentExperiment(targetVersion)
 	s.Require().NoError(err)
 	version, err := s.Agent.Version()
 	s.Require().NoError(err)
 	s.Require().NotEqual(originalVersion, version)
 
-	time.Sleep(90 * time.Second)
+	revertBudget := 5 * time.Minute
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
 		version, err := s.Agent.Version()
 		require.NoError(c, err)
 		require.Equal(c, originalVersion, version)
-	}, 300*time.Second, 30*time.Second)
+	}, experimentTimeout+revertBudget, 15*time.Second)
 }
 
 func (s *upgradeSuite) TestUpgradeFailureHealth() {
 	s.Agent.MustInstall(agent.WithRemoteUpdates(), agent.WithStablePackages())
 	defer s.Agent.MustUninstall()
 
-	targetVersion := s.Backend.Catalog().Latest(backend.BranchTesting, "datadog-agent")
+	targetVersion := backend.LoadCatalog(s.T()).Latest(backend.BranchTesting, "datadog-agent")
 	originalVersion, err := s.Agent.Version()
 	s.Require().NoError(err)
-	err = s.Backend.StartExperiment("datadog-agent", targetVersion)
+	err = s.StartAgentExperiment(targetVersion)
 	s.Require().NoError(err)
 	version, err := s.Agent.Version()
 	s.Require().NoError(err)
 	s.Require().NotEqual(originalVersion, version)
 
-	err = s.Backend.StopExperiment("datadog-agent")
+	err = s.Daemon.StopExperiment("datadog-agent", daemon.WithRestartWait())
 	s.Require().NoError(err)
 	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
 		version, err := s.Agent.Version()
@@ -113,12 +115,12 @@ func (s *upgradeSuite) TestIntegrationPreservationDebToOCI() {
 	s.Require().NoError(err)
 	s.Require().Equal("1.0.2", installedIntegrations["ping"], "integration should be installed before experiment")
 
-	testingVersion := s.Backend.Catalog().Latest(backend.BranchTesting, "datadog-agent")
-	targetVersion := s.Backend.Catalog().Latest(backend.BranchStable, "datadog-agent")
+	testingVersion := backend.LoadCatalog(s.T()).Latest(backend.BranchTesting, "datadog-agent")
+	targetVersion := backend.LoadCatalog(s.T()).Latest(backend.BranchStable, "datadog-agent")
 	if targetVersion == testingVersion {
-		targetVersion = s.Backend.Catalog().LatestMinus(backend.BranchStable, "datadog-agent", 1)
+		targetVersion = backend.LoadCatalog(s.T()).LatestMinus(backend.BranchStable, "datadog-agent", 1)
 	}
-	err = s.Backend.StartExperiment("datadog-agent", targetVersion)
+	err = s.StartAgentExperiment(targetVersion)
 	s.Require().NoError(err)
 	snapshotIntegrationState(s.T(), s.Env(), "DebToOCI: after StartExperiment to released OCI stable")
 
@@ -130,7 +132,7 @@ func (s *upgradeSuite) TestIntegrationPreservationDebToOCI() {
 		assert.NoError(c, showErr, "integration show should succeed after restoration in experiment")
 	}, 60*time.Second, 5*time.Second)
 
-	err = s.Backend.PromoteExperiment("datadog-agent")
+	err = s.Daemon.PromoteExperiment("datadog-agent")
 	s.Require().NoError(err)
 	snapshotIntegrationState(s.T(), s.Env(), "DebToOCI: after PromoteExperiment")
 
@@ -152,10 +154,10 @@ func (s *upgradeSuite) TestIntegrationPreservationOCIToOCI() {
 	defer s.Agent.MustUninstall()
 	snapshotIntegrationState(s.T(), s.Env(), "OCIToOCI: after MustInstall (released OCI stable)")
 
-	testingVersion := s.Backend.Catalog().Latest(backend.BranchTesting, "datadog-agent")
-	err := s.Backend.StartExperiment("datadog-agent", testingVersion)
+	testingVersion := backend.LoadCatalog(s.T()).Latest(backend.BranchTesting, "datadog-agent")
+	err := s.StartAgentExperiment(testingVersion)
 	s.Require().NoError(err)
-	err = s.Backend.PromoteExperiment("datadog-agent")
+	err = s.Daemon.PromoteExperiment("datadog-agent")
 	s.Require().NoError(err)
 	snapshotIntegrationState(s.T(), s.Env(), "OCIToOCI: after preparatory promote to pipeline testing")
 
@@ -173,11 +175,11 @@ func (s *upgradeSuite) TestIntegrationPreservationOCIToOCI() {
 	s.Require().NoError(err)
 	s.Require().Equal("1.0.2", installedIntegrations["ping"], "integration should be installed before OCI experiment")
 
-	targetVersion := s.Backend.Catalog().Latest(backend.BranchStable, "datadog-agent")
+	targetVersion := backend.LoadCatalog(s.T()).Latest(backend.BranchStable, "datadog-agent")
 	if targetVersion == testingVersion {
-		targetVersion = s.Backend.Catalog().LatestMinus(backend.BranchStable, "datadog-agent", 1)
+		targetVersion = backend.LoadCatalog(s.T()).LatestMinus(backend.BranchStable, "datadog-agent", 1)
 	}
-	err = s.Backend.StartExperiment("datadog-agent", targetVersion)
+	err = s.StartAgentExperiment(targetVersion)
 	s.Require().NoError(err)
 	snapshotIntegrationState(s.T(), s.Env(), "OCIToOCI: after StartExperiment to released stable")
 
@@ -189,7 +191,7 @@ func (s *upgradeSuite) TestIntegrationPreservationOCIToOCI() {
 		assert.NoError(c, showErr, "integration show should succeed after restoration in OCI experiment")
 	}, 60*time.Second, 5*time.Second)
 
-	err = s.Backend.PromoteExperiment("datadog-agent")
+	err = s.Daemon.PromoteExperiment("datadog-agent")
 	s.Require().NoError(err)
 	snapshotIntegrationState(s.T(), s.Env(), "OCIToOCI: after PromoteExperiment")
 
@@ -221,10 +223,10 @@ func (s *upgradeSuite) TestODBCConfigPreservedOnUpgrade() {
 	_, err = s.Env().RemoteHost.Execute(`sudo sh -c 'printf "[ODBC Driver 18 for SQL Server]\nDescription=Microsoft ODBC Driver 18 for SQL Server\nDriver=/opt/microsoft/msodbcsql18/lib64/libmsodbcsql-18.6.so.1.1\nUsageCount=1\n" > /opt/datadog-agent/embedded/etc/odbcinst.ini'`)
 	s.Require().NoError(err)
 
-	targetVersion := s.Backend.Catalog().Latest(backend.BranchTesting, "datadog-agent")
-	err = s.Backend.StartExperiment("datadog-agent", targetVersion)
+	targetVersion := backend.LoadCatalog(s.T()).Latest(backend.BranchTesting, "datadog-agent")
+	err = s.StartAgentExperiment(targetVersion)
 	s.Require().NoError(err)
-	err = s.Backend.PromoteExperiment("datadog-agent")
+	err = s.Daemon.PromoteExperiment("datadog-agent")
 	s.Require().NoError(err)
 
 	// After DEB→OCI promote, the agent runs from /opt/datadog-packages/datadog-agent/stable/
@@ -234,4 +236,38 @@ func (s *upgradeSuite) TestODBCConfigPreservedOnUpgrade() {
 	odbcInst, err := s.Env().RemoteHost.Execute("sudo cat /opt/datadog-packages/datadog-agent/stable/embedded/etc/odbcinst.ini")
 	s.Require().NoError(err)
 	s.Require().Contains(odbcInst, "[ODBC Driver 18 for SQL Server]")
+}
+
+func (s *upgradeSuite) TestLogsRegistryPreservedOnUpgrade() {
+	if s.Env().RemoteHost.OSFamily != e2eos.LinuxFamily {
+		s.T().Skip("Logs registry preservation is only relevant on Linux")
+	}
+	// Both packages must contain the save/restore hooks until they reach a stable release.
+	s.Agent.MustInstall(agent.WithRemoteUpdates())
+	defer s.Agent.MustUninstall()
+
+	// Log collection stays disabled so the auditor cannot rewrite this preservation fixture.
+	const registry = `{"Version":2,"Registry":{"file:/var/log/registry-preservation-test.log":{"LastUpdated":"2026-10-22T10:00:00Z","Offset":"12345","TailingMode":"beginning","IngestionTimestamp":1792663200000000000}}}`
+	_, err := s.Env().RemoteHost.Execute(`printf '%s' '` + registry + `' | sudo tee /opt/datadog-agent/run/registry.json > /dev/null`)
+	s.Require().NoError(err)
+
+	targetVersion := backend.LoadCatalog(s.T()).Latest(backend.BranchTesting, "datadog-agent")
+	err = s.StartAgentExperiment(targetVersion)
+	s.Require().NoError(err)
+
+	experimentRegistry, err := s.Env().RemoteHost.Execute("sudo cat /opt/datadog-packages/datadog-agent/experiment/run/registry.json")
+	s.Require().NoError(err)
+	s.Require().JSONEq(registry, experimentRegistry)
+	experimentRegistryPerms, err := s.Host.GetFilePermissions("/opt/datadog-packages/datadog-agent/experiment/run/registry.json")
+	s.Require().NoError(err)
+	s.Require().Equal("dd-agent", experimentRegistryPerms.Owner)
+	s.Require().Equal("dd-agent", experimentRegistryPerms.Group)
+	s.Require().Equal("644", experimentRegistryPerms.Mode)
+
+	err = s.Daemon.PromoteExperiment("datadog-agent")
+	s.Require().NoError(err)
+
+	stableRegistry, err := s.Env().RemoteHost.Execute("sudo cat /opt/datadog-packages/datadog-agent/stable/run/registry.json")
+	s.Require().NoError(err)
+	s.Require().JSONEq(registry, stableRegistry)
 }

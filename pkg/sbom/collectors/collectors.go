@@ -23,6 +23,8 @@ const (
 	ContainerImageScanType ScanType = "container-image"
 	// HostScanType defines the host scan type
 	HostScanType ScanType = "host"
+	// ProcfsScanType defines the scan type of containers scanned through procfs
+	ProcfsScanType ScanType = "procfs"
 	// ContainerdCollector is the name of the containerd collector
 	ContainerdCollector = "containerd"
 	// CrioCollector is the name of the containerd collector
@@ -49,6 +51,12 @@ type Collector interface {
 	Options() sbom.ScanOptions
 	// Shutdown shuts down the collector
 	Shutdown()
+}
+
+// A ResultRecorder is a Collector that keeps the results of the scans that the
+// scanner's queue runs for it, such as the last host SBOM for flares.
+type ResultRecorder interface {
+	RecordResult(sbom.ScanResult)
 }
 
 // Collectors values
@@ -86,4 +94,11 @@ func GetHostScanner() Collector {
 // GetProcfsScanner returns the fargate scanner
 func GetProcfsScanner() Collector {
 	return Collectors[ProcfsCollector]
+}
+
+// An OSOnlyScanner is a Collector whose later scans can read the OS packages
+// of its target alone, as the scanner asks after an application scan of the
+// target ran out of time.
+type OSOnlyScanner interface {
+	ScanOSOnly()
 }

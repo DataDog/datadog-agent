@@ -14,8 +14,7 @@ import (
 	"testing"
 
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner/parameters"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/google/go-containerregistry/pkg/crane"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/stretchr/testify/require"
@@ -38,14 +37,6 @@ type TestPackageConfig struct {
 // PackageOption is an optional function parameter type for the Datadog Installer
 type PackageOption func(*TestPackageConfig) error
 
-// WithAuthentication uses a specific authentication for a Registry to install the package.
-func WithAuthentication(auth string) PackageOption {
-	return func(params *TestPackageConfig) error {
-		params.Auth = auth
-		return nil
-	}
-}
-
 // WithRegistry uses a specific Registry from where to install the package.
 func WithRegistry(registryURL string) PackageOption {
 	return func(params *TestPackageConfig) error {
@@ -62,19 +53,13 @@ func WithVersion(version string) PackageOption {
 	}
 }
 
-// WithAlias specifies the package's alias.
-func WithAlias(alias string) PackageOption {
-	return func(params *TestPackageConfig) error {
-		params.Alias = alias
-		return nil
-	}
-}
-
 // PackagesConfig is the list of known packages configuration for testing
+//
+// E2E_PIPELINE_ID is read directly: packages.PipelineID() loads the runner profile, which can panic during package init.
 var PackagesConfig = []TestPackageConfig{
-	{Name: "datadog-installer", Version: fmt.Sprintf("pipeline-%v", os.Getenv("E2E_PIPELINE_ID")), Registry: "installtesting.datad0g.com.internal.dda-testing.com"},
-	{Name: "datadog-agent", Alias: "agent-package", Version: fmt.Sprintf("pipeline-%v", os.Getenv("E2E_PIPELINE_ID")), Registry: "installtesting.datad0g.com.internal.dda-testing.com"},
-	{Name: "datadog-ddot", Alias: "ddot-package", Version: fmt.Sprintf("pipeline-%v", os.Getenv("E2E_PIPELINE_ID")), Registry: "installtesting.datad0g.com.internal.dda-testing.com"},
+	{Name: "datadog-installer", Version: fmt.Sprintf("pipeline-%v", os.Getenv("E2E_PIPELINE_ID")), Registry: "installtesting.datad0g.com"},
+	{Name: "datadog-agent", Alias: "agent-package", Version: fmt.Sprintf("pipeline-%v", os.Getenv("E2E_PIPELINE_ID")), Registry: "installtesting.datad0g.com"},
+	{Name: "datadog-ddot", Alias: "ddot-package", Version: fmt.Sprintf("pipeline-%v", os.Getenv("E2E_PIPELINE_ID")), Registry: "installtesting.datad0g.com"},
 	{Name: "datadog-apm-inject", Version: pinnedApmInjectVersion()},
 	{Name: "apm-inject-package", Version: pinnedApmInjectVersion()},
 	{Name: "datadog-apm-library-java", Version: "latest"},
@@ -88,7 +73,7 @@ func pinnedApmInjectVersion() string {
 	if version, ok := os.LookupEnv("E2E_APM_INJECT_PACKAGE_VERSION"); ok && version != "" {
 		return version
 	}
-	return "0.71.4-1"
+	return "0.74.1-1"
 }
 
 func previousApmInjectVersion() string {
@@ -102,7 +87,7 @@ func pinnedApmLibraryPythonVersion() string {
 	if version, ok := os.LookupEnv("E2E_APM_LIBRARY_PYTHON_PACKAGE_VERSION"); ok && version != "" {
 		return version
 	}
-	return "4.16.0"
+	return "4.17.3"
 }
 
 func previousApmLibraryPythonVersion() string {
@@ -113,15 +98,15 @@ func previousApmLibraryPythonVersion() string {
 }
 
 func installScriptPackageManagerEnv(env map[string]string, arch e2eos.Architecture) {
-	env["DD_API_KEY"] = GetAPIKey()
+	env["DD_API_KEY"] = packages.APIKey()
 	env["DD_SITE"] = "datadoghq.com"
 	// Install Script env variables
 	env["TESTING_KEYS_URL"] = "apttesting.datad0g.com/test-keys"
-	env["TESTING_APT_URL"] = fmt.Sprintf("s3.amazonaws.com/apttesting.datad0g.com/datadog-agent/pipeline-%s-a7", os.Getenv("E2E_PIPELINE_ID"))
+	env["TESTING_APT_URL"] = fmt.Sprintf("s3.amazonaws.com/apttesting.datad0g.com/datadog-agent/pipeline-%s-a7", packages.PipelineID())
 	env["TESTING_APT_REPO_VERSION"] = fmt.Sprintf("stable-%s 7", arch)
 	env["TESTING_YUM_URL"] = "s3.amazonaws.com/yumtesting.datad0g.com"
-	env["TESTING_YUM_VERSION_PATH"] = fmt.Sprintf("testing/pipeline-%s-a7/7", os.Getenv("E2E_PIPELINE_ID"))
-	env["DD_APM_INSTRUMENTATION_PIPELINE_ID"] = os.Getenv("E2E_PIPELINE_ID")
+	env["TESTING_YUM_VERSION_PATH"] = fmt.Sprintf("testing/pipeline-%s-a7/7", packages.PipelineID())
+	env["DD_APM_INSTRUMENTATION_PIPELINE_ID"] = packages.PipelineID()
 }
 
 func installScriptInstallerEnv(env map[string]string, packagesConfig []TestPackageConfig) {
@@ -171,29 +156,15 @@ func InstallScriptEnvWithPackages(arch e2eos.Architecture, packagesConfig []Test
 // InstallInstallerScriptEnvWithPackages returns the environment variables for the installer script for the given packages
 func InstallInstallerScriptEnvWithPackages() map[string]string {
 	env := map[string]string{}
-	env["DD_API_KEY"] = GetAPIKey()
+	env["DD_API_KEY"] = packages.APIKey()
 	env["DD_SITE"] = "datadoghq.com"
 	installScriptInstallerEnv(env, PackagesConfig)
 	return env
 }
 
-// GetAPIKey returns the API key from the runner config, or a default value if not set
-//
-// Set the key in ~/.test_infra_config.yaml or use the E2E_API_KEY env var
-//
-// Do not use the DD_API_KEY env var, the CI uses it to report results to org2, the tests
-// should use a different key.
-func GetAPIKey() string {
-	apiKey, err := runner.GetProfile().SecretStore().Get(parameters.APIKey)
-	if apiKey == "" || err != nil {
-		apiKey = "deadbeefdeadbeefdeadbeefdeadbeef"
-	}
-	return apiKey
-}
-
 // PipelineAgentVersion returns the version of the pipeline agent
 func PipelineAgentVersion(t *testing.T) string {
-	ref := "installtesting.datad0g.com/agent-package:pipeline-" + os.Getenv("E2E_PIPELINE_ID")
+	ref := "installtesting.datad0g.com/agent-package:pipeline-" + packages.PipelineID()
 	p := v1.Platform{
 		OS:           "linux",
 		Architecture: "amd64",

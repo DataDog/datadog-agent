@@ -231,6 +231,12 @@ type SystemProbeConfig struct {
 	GPUMonitoringConfig   GPUMonitoringConfig   `yaml:"gpu_monitoring,omitempty"`
 	PrivilegedLogsConfig  PrivilegedLogsConfig  `yaml:"privileged_logs,omitempty"`
 	WindowsCrashDetection WindowsCrashDetection `yaml:"windows_crash_detection,omitempty"`
+	NetworkConfig         NetworkConfig         `yaml:"network_config,omitempty"`
+}
+
+// NetworkConfig represents the configuration for Cloud Network Monitoring
+type NetworkConfig struct {
+	Enabled *bool `yaml:"enabled,omitempty"`
 }
 
 // WindowsCrashDetection represents the configuration for Windows crash detection
@@ -297,6 +303,13 @@ type LogProcessingRule struct {
 // DatadogAPMConfig represents the config for the APM agent
 type DatadogAPMConfig struct {
 	ObfuscationConfig *ObfuscationConfig `yaml:"obfuscation,omitempty"`
+	TraceWriter       *TraceWriterConfig `yaml:"trace_writer,omitempty"`
+}
+
+// TraceWriterConfig represents the configuration for the trace-agent's trace writer
+type TraceWriterConfig struct {
+	// FlushPeriodSeconds is how often the trace writer flushes buffered traces to intake; fractions are permitted
+	FlushPeriodSeconds float64 `yaml:"flush_period_seconds,omitempty"`
 }
 
 // ObfuscationConfig represents the configuration for obfuscation
@@ -337,6 +350,12 @@ type APMConfigurationDefault struct {
 	RumClientToken                string  `yaml:"DD_RUM_CLIENT_TOKEN,omitempty"`
 	RumRemoteConfigurationID      string  `yaml:"DD_RUM_REMOTE_CONFIGURATION_ID,omitempty"`
 	RumSite                       string  `yaml:"DD_RUM_SITE,omitempty"`
+	InjectNative                  string  `yaml:"DD_INJECT_NATIVE,omitempty"`
+	GPUEnabled                    *bool   `yaml:"DD_GPU_ENABLED,omitempty"`
+	TraceLogFile                  string  `yaml:"DD_TRACE_LOG_FILE,omitempty"`
+	TraceLogLevel                 string  `yaml:"DD_TRACE_LOG_LEVEL,omitempty"`
+	Service                       string  `yaml:"DD_SERVICE,omitempty"`
+	Env                           string  `yaml:"DD_ENV,omitempty"`
 }
 
 // DelayedAgentRestartConfig represents the config to restart the agent with a delay at the end of the install

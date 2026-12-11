@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Fix a deadlock that could stop Workloadmeta from processing updates when a
+    remote Workloadmeta or remote process collector resync happened while the
+    store's event queue was full.

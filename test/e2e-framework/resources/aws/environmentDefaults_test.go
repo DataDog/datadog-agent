@@ -45,3 +45,21 @@ func TestDatadogPublicRegistryIsSetForEveryEnvironment(t *testing.T) {
 		})
 	}
 }
+
+// Every AWS environment must resolve a registry for the Datadog dev images, and it must
+// never be an anonymous Docker Hub pull, which Docker Hub rate-limits.
+func TestDatadogDevRegistryIsSetForEveryEnvironment(t *testing.T) {
+	for _, envName := range []string{sandboxEnv, agentSandboxEnv, agentQAEnv, tsePlaygroundEnv} {
+		t.Run(envName, func(t *testing.T) {
+			ddInfra := getEnvironmentDefault(envName).ddInfra
+			registry := ddInfra.defaultDatadogDevRegistry
+			require.NotEmpty(t, registry)
+			assert.NotContains(t, registry, "docker.io")
+
+			// An environment with a pull-through cache must serve the images from it.
+			if ddInfra.defaultInternalRegistry != "" {
+				assert.Equal(t, ddInfra.defaultInternalDockerhubMirror+"/datadog", registry)
+			}
+		})
+	}
+}

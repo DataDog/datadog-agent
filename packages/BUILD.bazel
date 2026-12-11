@@ -1,0 +1,26 @@
+"""Package components shared across products."""
+
+load(
+    "@rules_pkg//pkg:mappings.bzl",
+    "pkg_attributes",
+    "pkg_files",
+    "pkg_mkdirs",
+)
+
+package(default_visibility = ["//packages:__subpackages__"])
+
+# The standard license texts for the third-party components listed in LICENSE-3rdparty.csv.
+pkg_files(
+    name = "third_party_license_texts",
+    srcs = ["@third_party_licenses//:all_files"],
+    attributes = pkg_attributes(mode = "0644"),
+    prefix = "LICENSES",
+)
+
+pkg_mkdirs(
+    name = "log_dir",
+    # Shared by the agent, dogstatsd and iot-agent RPMs, so the mode must match all of them.
+    attributes = pkg_attributes(mode = "0755"),
+    dirs = ["/var/log/datadog"],
+    target_compatible_with = ["@platforms//os:linux"],
+)

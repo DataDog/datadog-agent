@@ -1,3 +1,8 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2026-present Datadog, Inc.
+
 //! Protobuf construction for SDS results.
 //!
 //! The `datadog.sds` types are prost-generated: from `OUT_DIR` under cargo, from
@@ -11,6 +16,8 @@ pub mod datadog {
         include!(concat!(env!("OUT_DIR"), "/datadog.sds.rs"));
     }
 }
+#[cfg(not(bazel))]
+pub use prost_types::Timestamp;
 
 #[cfg(bazel)]
 pub mod datadog {
@@ -18,12 +25,15 @@ pub mod datadog {
         pub use sds_proto::datadog::sds::*;
     }
 }
+#[cfg(bazel)]
+pub use timestamp_proto::google::protobuf::Timestamp;
 
 // Proto types the check assembles directly.
 pub use datadog::sds::{
     ScanningSource, SdsResultPayload, scanning_source,
     sds_result_payload::{
-        PostgresTable, Resource, ScanLocation, ScanMetadata, ScanResult, TableMatch,
+        MysqlTable, PostgresTable, Resource, ScanLocation, ScanMetadata, ScanResult, TableMatch,
+        mysql_table::ScannedColumn as MysqlScannedColumn,
         postgres_table::ScannedColumn as PostgresScannedColumn,
         scan_location,
         scan_metadata::{ScanTaskMetadata, scan_task_metadata::Status},

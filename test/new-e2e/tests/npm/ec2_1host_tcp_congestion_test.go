@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agentparams"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/resources/aws"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/ec2"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
@@ -37,16 +38,24 @@ const slowReaderScript = `import socket,time;` +
 	` c.setsockopt(socket.IPPROTO_TCP,10,1);` +
 	` time.sleep(300)`
 
+// tcpCongestionNetPrefix is the address prefix of the tcp-congestion-net
+// network (192.168.48.0/24) defined in config/dockercompose_tcp_congestion.yaml.
+const tcpCongestionNetPrefix = "192.168.48."
+
 type ec2TCPCongestionSuite struct {
 	e2e.BaseSuite[environments.Host]
+	npmToolsSource string // set by the provisioner, see pullNPMToolsImage
 }
 
-func tcpCongestionEnvProvisioner() provisioners.PulumiEnvRunFunc[environments.Host] {
+// tcpCongestionEnvProvisioner provisions the environment and stores in npmToolsSource the
+// apps-npm-tools image the suite pulls.
+func tcpCongestionEnvProvisioner(npmToolsSource *string) provisioners.PulumiEnvRunFunc[environments.Host] {
 	return func(ctx *pulumi.Context, env *environments.Host) error {
 		awsEnv, err := aws.NewEnvironment(ctx)
 		if err != nil {
 			return err
 		}
+		*npmToolsSource = apps.Image(&awsEnv, "apps-npm-tools")
 		params := ec2.GetParams(
 			ec2.WithAgentOptions(agentparams.WithSystemProbeConfig(systemProbeConfigNPM)),
 			ec2.WithDocker(),
@@ -59,9 +68,10 @@ func tcpCongestionEnvProvisioner() provisioners.PulumiEnvRunFunc[environments.Ho
 // network perturbations and verifying the agent reports the corresponding signals.
 func TestEC2TCPCongestionSuite(t *testing.T) {
 	t.Parallel()
-	e2e.Run(t, &ec2TCPCongestionSuite{}, []e2e.SuiteOption{
+	s := &ec2TCPCongestionSuite{}
+	e2e.Run(t, s, []e2e.SuiteOption{
 		e2e.WithProvisioner(provisioners.NewTypedPulumiProvisioner(
-			"tcpCongestion", tcpCongestionEnvProvisioner(), nil,
+			"tcpCongestion", tcpCongestionEnvProvisioner(&s.npmToolsSource), nil,
 		)),
 	}...)
 }
@@ -74,6 +84,7 @@ func (v *ec2TCPCongestionSuite) SetupSuite() {
 
 	// Docker and docker-compose are pre-baked into the AWS e2e AMI; ec2.WithDocker()
 	// in the provisioner wires up the docker.Manager.
+	pullNPMToolsImage(host, v.npmToolsSource)
 	// Write compose file and start containers.
 	host.MustExecute(fmt.Sprintf("mkdir -p /tmp/tcp-congestion && cat > /tmp/tcp-congestion/docker-compose.yaml << 'EOFCOMPOSE'\n%sEOFCOMPOSE", dockerTCPCongestionCompose()))
 	host.MustExecute("cd /tmp/tcp-congestion && docker-compose up -d")
@@ -124,7 +135,7 @@ func (v *ec2TCPCongestionSuite) BeforeTest(suiteName, testName string) {
 func (v *ec2TCPCongestionSuite) startIperf3Client(extraArgs string) {
 	host := v.Env().RemoteHost
 	for attempt := 0; attempt < 3; attempt++ {
-		host.MustExecute("docker exec -d tcp-congestion-client iperf3 -c 172.28.0.10 -p 5201 -t 60 " + extraArgs)
+		host.MustExecute("docker exec -d tcp-congestion-client iperf3 -c 192.168.48.10 -p 5201 -t 60 " + extraArgs)
 		_, err := host.Execute("sleep 2 && docker exec tcp-congestion-client pgrep iperf3")
 		if err == nil {
 			return
@@ -141,7 +152,7 @@ func (v *ec2TCPCongestionSuite) AfterTest(suiteName, testName string) {
 	v.BaseSuite.AfterTest(suiteName, testName)
 }
 
-// pollForTCPCongestionSignal polls fakeintake until a TCP connection on the 172.28.0.0/16
+// pollForTCPCongestionSignal polls fakeintake until a TCP connection on the 192.168.48.0/24
 // tcp-congestion-net network matches the given predicate, or times out after 120 seconds.
 func (v *ec2TCPCongestionSuite) pollForTCPCongestionSignal(description string, predicate func(*agentmodel.Connection) bool) {
 	t := v.T()
@@ -161,7 +172,7 @@ func (v *ec2TCPCongestionSuite) pollForTCPCongestionSignal(description string, p
 			if conn.Laddr == nil || conn.Raddr == nil {
 				return
 			}
-			if !strings.HasPrefix(conn.Laddr.Ip, "172.28.") && !strings.HasPrefix(conn.Raddr.Ip, "172.28.") {
+			if !strings.HasPrefix(conn.Laddr.Ip, tcpCongestionNetPrefix) && !strings.HasPrefix(conn.Raddr.Ip, tcpCongestionNetPrefix) {
 				return
 			}
 			if predicate(conn) {
@@ -240,7 +251,7 @@ func (v *ec2TCPCongestionSuite) TestTCPCongestion_ZeroWindowProbes() {
 	host.MustExecute("timeout 30 bash -c 'until docker exec tcp-congestion-server nc -z localhost 9999 2>/dev/null; do sleep 0.5; done'")
 
 	// Client floods data to the slow reader — send blocks once receive buffer fills
-	host.MustExecute("docker exec -d tcp-congestion-client bash -c 'dd if=/dev/zero bs=64k count=10000 2>/dev/null | nc 172.28.0.10 9999'")
+	host.MustExecute("docker exec -d tcp-congestion-client bash -c 'dd if=/dev/zero bs=64k count=10000 2>/dev/null | nc 192.168.48.10 9999'")
 	t.Cleanup(func() {
 		host.MustExecute("docker exec tcp-congestion-client pkill -9 -x nc 2>/dev/null; docker exec tcp-congestion-client pkill -9 -x dd 2>/dev/null || true")
 	})

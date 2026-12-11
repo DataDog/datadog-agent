@@ -12,19 +12,45 @@ The GPU package monitors CUDA applications by intercepting kernel launches, memo
 
 ```
 pkg/gpu/
-├── probe.go           # Main entry point, sets up eBPF uprobes
-├── consumer.go        # Reads events from eBPF ringbuffer
-├── stream.go          # StreamHandler processes events per CUDA stream
-├── stream_collection.go # Manages all stream handlers
-├── stats.go           # statsGenerator creates metrics from stream data
-├── aggregator.go      # Aggregates data from multiple streams per process
-├── context.go         # systemContext holds GPU device info, caches
-├── cuda/              # CUDA binary parsing (fatbin, cubin, symbols)
+├── probe/             # Kernel side, run by system-probe (eBPF): everything here triggers KMT in CI
+│   ├── probe.go           # Main entry point, sets up eBPF uprobes
+│   ├── consumer.go        # Reads events from eBPF ringbuffer
+│   ├── stream.go          # StreamHandler processes events per CUDA stream
+│   ├── stream_collection.go # Manages all stream handlers
+│   ├── stats.go           # statsGenerator creates metrics from stream data
+│   ├── aggregator.go      # Aggregates data from multiple streams per process
+│   ├── context.go         # systemContext holds GPU device info, caches
+│   ├── cuda/              # CUDA binary parsing (fatbin, cubin, symbols)
+│   ├── ebpf/              # eBPF program and types
+│   ├── testdata/          # CUDA sample programs and recorded event streams
+│   └── testutil/          # Probe test helpers: sample runners, recorded events, event-viewer
 ├── safenvml/          # Safe wrapper around NVML library
-├── ebpf/              # eBPF program and types
+├── resources/         # GPU resource models and publication
 ├── containers/        # Container detection for GPU workloads
+├── testutil/          # NVML mocks and user-space test helpers
 └── config/            # Configuration
 ```
+
+### KMT (kernel matrix testing) and the `bpf` build tag
+
+- **What triggers KMT:** `pkg/gpu/probe/**` plus `safenvml`, `containers` and
+  `testutil`, whose behavior the probe tests exercise (`.system_probe_change_paths`
+  in `.gitlab-ci.yml`, which has the query listing the full dependency closure and
+  explains the exclusions). Put any new package
+  the probe needs, and any test helper that needs eBPF, under `probe/`; keep NVML
+  and core-agent code out of it.
+- **What KMT runs:** only the `pkg/gpu/probe` package (`TEST_PACKAGES_LIST` in
+  `tasks/system_probe.py`), built with the `bpf` tag. Bazel never runs
+  `bpf`-tagged tests, so a `bpf`-tagged test runs only in KMT.
+- **Tag code by what it needs:** only files that use `bpf`-only symbols (eBPF
+  manager, uprobes, ring buffers: `probe.go`, `consumer.go`, `compile.go`,
+  `support_linux.go`) carry `bpf`. Stream, stats, aggregation, context and driver
+  event code is `linux && nvml`.
+- **Tag tests by what they need:** a test that doesn't need eBPF gets `!bpf` (for
+  example `//go:build linux && nvml && !bpf`). KMT builds with `bpf`, so it skips
+  the test, and the regular unit tests (Bazel `*_test_nvml` variants) run it. Keep
+  `bpf` only on tests that load or attach eBPF programs, or that use `bpf`-only
+  code. `TestMain` lives in `main_test.go` so both builds have it.
 
 ## Data Flow
 
@@ -32,7 +58,7 @@ pkg/gpu/
 1. Probe (probe.go)
    └── Sets up eBPF uprobes on CUDA library functions (cudaLaunchKernel, cudaMalloc, etc.)
 
-2. eBPF Program (ebpf/c/runtime/gpu.c)
+2. eBPF Program (probe/ebpf/c/runtime/gpu.c)
    └── Intercepts calls, sends events via ringbuffer
 
 3. Consumer (consumer.go)
@@ -207,7 +233,7 @@ require.Equal(t, stats.get, stats.put)  // Balanced get/put
 - Caches: visible devices per process, selected device per thread
 - `cudaKernelCache` for parsed CUDA binary info
 
-### CUDA Parsing (`cuda/`)
+### CUDA Parsing (`probe/cuda/`)
 - Parses fatbin/cubin embedded in CUDA binaries
 - Extracts kernel metadata (size, shared memory, etc.)
 - `KernelCache` loads kernel info asynchronously in background
@@ -217,6 +243,25 @@ require.Equal(t, stats.get, stats.put)  // Balanced get/put
 - Handles library loading, error recovery
 - Caches device info to reduce NVML calls
 - `DeviceCache.Refresh` keeps a previously enumerated physical GPU when that index returns `NVML_ERROR_GPU_IS_LOST`. No lost-state attribute is added to `DeviceInfo`; callers that need the current state must query NVML. Any other per-device error still drops that index.
+
+### Static resource publication (`resources/`)
+
+- The GPU core check owns the feature-gated publisher and invokes it after its
+  existing cache refresh. Consume cached `DeviceInfo`; do not add another
+  enumeration, static query pass or background scheduler.
+- NVML handles must not escape into publisher state. Share hardware-formatting
+  helpers with other collectors to preserve metric/resource join formats.
+- The check sender acknowledges submission, not delivery. Periodic full refresh
+  repairs missed events; it is not safe to advance destructive scope watermarks
+  based on sender submission.
+- `Snapshot` assumes cached `DeviceInfo` is complete: a GPU is either fully
+  populated or not enumerated. Most static queries are best-effort in
+  `safenvml` (logged, not fatal), so a rare single-query failure can publish a
+  partial record until the next refresh replaces it; this is accepted rather
+  than handled. In particular, a failed `GetVirtualizationMode` leaves
+  `VirtualizationMode` at its zero value (`NONE`) with an empty
+  `VirtualizationModeName`, so the zero value does not establish mode `none`
+  and a vGPU can be published as a physical GPU in that case.
 
 ### NVML test mocks (`testutil/`)
 - Use `safenvml/testutil.SetupMockNVML` as the main setup entry point outside

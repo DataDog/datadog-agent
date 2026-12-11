@@ -18,6 +18,9 @@ import (
 // - kb or KB for kilobytes (1024 bytes)
 // - mb or MB for megabytes (1024^2 bytes)
 // - gb or GB for gigabytes (1024^3 bytes)
+//
+// A unit without a value, such as "B", "kb" or "MB", is parsed as 0.
+// Negative and unparsable values are also parsed as 0.
 func ParseSizeInBytes(sizeStr string) uint {
 	sizeStr = strings.TrimSpace(sizeStr)
 	lastChar := len(sizeStr) - 1
@@ -25,24 +28,19 @@ func ParseSizeInBytes(sizeStr string) uint {
 
 	if lastChar > 0 {
 		if sizeStr[lastChar] == 'b' || sizeStr[lastChar] == 'B' {
-			if lastChar > 1 {
-				switch unicode.ToLower(rune(sizeStr[lastChar-1])) {
-				case 'k':
-					multiplier = 1 << 10
-					sizeStr = strings.TrimSpace(sizeStr[:lastChar-1])
-				case 'm':
-					multiplier = 1 << 20
-					sizeStr = strings.TrimSpace(sizeStr[:lastChar-1])
-				case 'g':
-					multiplier = 1 << 30
-					sizeStr = strings.TrimSpace(sizeStr[:lastChar-1])
-				default:
-					// Handle case where it's just "1B" or similar
-					sizeStr = strings.TrimSpace(sizeStr[:lastChar])
-				}
-			} else {
-				// Handle case where it's just "B" (1 byte)
-				sizeStr = "1"
+			switch unicode.ToLower(rune(sizeStr[lastChar-1])) {
+			case 'k':
+				multiplier = 1 << 10
+				sizeStr = strings.TrimSpace(sizeStr[:lastChar-1])
+			case 'm':
+				multiplier = 1 << 20
+				sizeStr = strings.TrimSpace(sizeStr[:lastChar-1])
+			case 'g':
+				multiplier = 1 << 30
+				sizeStr = strings.TrimSpace(sizeStr[:lastChar-1])
+			default:
+				// Plain bytes, such as "1B" or "512 B"
+				sizeStr = strings.TrimSpace(sizeStr[:lastChar])
 			}
 		}
 	}

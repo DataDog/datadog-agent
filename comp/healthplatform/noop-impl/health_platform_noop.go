@@ -55,7 +55,8 @@ func (n *noopHealthPlatform) GetIssue(_ string) *healthplatformpayload.Issue {
 
 func (n *noopHealthPlatform) RegisterIssuesObserver(_ healthplatformdef.IssuesObserver) {}
 
-func (n *noopHealthPlatform) ResolveIssue(_ string) {
+func (n *noopHealthPlatform) ResolveIssue(_ string) error {
+	return nil
 }
 
 func (n *noopHealthPlatform) ResolveAllIssues() {
@@ -67,6 +68,10 @@ func (n *noopHealthPlatform) GetActiveIssueIDsByIssueName(_ string) []string {
 
 func (n *noopHealthPlatform) IssueDiscriminator(hostID string) string {
 	return hostID
+}
+
+func (n *noopHealthPlatform) ResourceID() string {
+	return ""
 }
 
 func (n *noopHealthPlatform) ResourceIdentity(_ string) (string, string) {

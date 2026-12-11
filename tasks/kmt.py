@@ -28,7 +28,7 @@ from invoke.tasks import task
 from tasks.kernel_matrix_testing import selftest as selftests
 from tasks.kernel_matrix_testing import stacks, vmconfig
 from tasks.kernel_matrix_testing.ci import KMTPipeline, KMTTestRunJob, get_test_results_from_tarfile
-from tasks.kernel_matrix_testing.compiler import CONTAINER_AGENT_PATH, get_compiler
+from tasks.kernel_matrix_testing.compiler import CONTAINER_AGENT_PATH, CompilerImage, get_compiler
 from tasks.kernel_matrix_testing.config import ConfigManager
 from tasks.kernel_matrix_testing.download import update_rootfs
 from tasks.kernel_matrix_testing.gdb import GDBPaths, setup_gdb_debugging
@@ -39,8 +39,8 @@ from tasks.kernel_matrix_testing.infra import (
     build_alien_infrastructure,
     build_infrastructure,
     ensure_key_in_ec2,
+    find_ssh_key_files,
     get_ssh_agent_key_names,
-    get_ssh_key_name,
     try_get_ssh_key,
 )
 from tasks.kernel_matrix_testing.init_kmt import init_kernel_matrix_testing_system
@@ -61,8 +61,8 @@ from tasks.libs.ciproviders.gitlab_api import (
     resolve_gitlab_ci_configuration,
 )
 from tasks.libs.common.color import Color, color_message
-from tasks.libs.common.git import get_current_branch
-from tasks.libs.common.utils import get_build_flags
+from tasks.libs.common.git import get_common_ancestor, get_current_branch
+from tasks.libs.common.utils import get_build_flags, join_command
 from tasks.libs.pipeline.tools import GitlabJobStatus, loop_status
 from tasks.libs.releasing.json import load_release_json
 from tasks.libs.releasing.version import VERSION_RE, check_version
@@ -80,7 +80,6 @@ from tasks.system_probe import (
     build_rust_binaries,
     check_for_ninja,
     compute_go_parallelism,
-    ebpf_bazel_flags,
     get_ebpf_build_dir,
     get_ebpf_runtime_dir,
     get_sysprobe_test_buildtags,
@@ -110,7 +109,6 @@ DEFAULT_VCPU = "4"
 DEFAULT_MEMORY = "8192"
 
 CLANG_PATH_CI = Path("/opt/datadog-agent/embedded/bin/clang-bpf")
-LLC_PATH_CI = Path("/opt/datadog-agent/embedded/bin/llc-bpf")
 
 
 @task(
@@ -546,12 +544,7 @@ def config_ssh_key(ctx: Context):
             agent_keys = get_ssh_agent_key_names(ctx)
             ssh_keys = [{'path': None, 'name': key, 'aws_key_name': key} for key in agent_keys]
         else:
-            ssh_key_files = [Path(f[: -len(".pub")]) for f in glob(os.path.expanduser("~/.ssh/*.pub"))]
-            ssh_keys = []
-
-            for f in ssh_key_files:
-                key_name = get_ssh_key_name(f.with_suffix(".pub")) or f.name
-                ssh_keys.append({'path': os.fspath(f), 'name': key_name, 'aws_key_name': ''})
+            ssh_keys = find_ssh_key_files()
 
         keys_str = "\n".join([f" - [{i + 1}] {key['name']} (path: {key['path']})" for i, key in enumerate(ssh_keys)])
         result = ask(f"[?] Found these valid key files:\n{keys_str}\nChoose one of these files (1-{len(ssh_keys)}): ")
@@ -619,7 +612,8 @@ def update_resources(
 
 @task
 def start_compiler(ctx: Context):
-    cc = get_compiler(ctx)
+    # Not get_compiler: it would start the container only to restart it, and refuses another checkout's container.
+    cc = CompilerImage(ctx, Arch.local())
     info(f"[+] Starting compiler {cc.name}")
     try:
         cc.start()
@@ -928,14 +922,12 @@ def _prepare(
 
     if ci:
         # In CI, these binaries are always present
-        llc_path = LLC_PATH_CI
         clang_path = CLANG_PATH_CI
 
         # Copy the binaries to the target directory, CI will take them from those
         # paths as artifacts
         copy_static_files = {
             clang_path: paths.arch_dir / "opt/datadog-agent/embedded/bin/clang-bpf",
-            llc_path: paths.arch_dir / "opt/datadog-agent/embedded/bin/llc-bpf",
             "flakes.yaml": paths.dependencies / "flakes.yaml",
             ".github/CODEOWNERS": paths.dependencies / "CODEOWNERS",
         }
@@ -950,9 +942,8 @@ def _prepare(
             f"--destdir={paths.dependencies / "go/bin"}",
         )
 
-        # We cannot use the pre-built local clang and llc-bpf binaries, as they
+        # We cannot use the pre-built local clang binary, as it
         # might not be built for the target architecture.
-        llc_path = paths.tools / "llc-bpf"
         clang_path = paths.tools / "clang-bpf"
         setup_runtime_clang(ctx, arch_obj, paths.tools)
 
@@ -977,7 +968,6 @@ def _prepare(
 
         # Copy embedded tools, make them
         embedded_remote_path = Path("/opt/datadog-agent/embedded/bin")
-        d.copy(ctx, llc_path, embedded_remote_path / llc_path.name, verbose=verbose)
         d.copy(ctx, clang_path, embedded_remote_path / clang_path.name, verbose=verbose)
 
         # Copy all test files
@@ -1029,10 +1019,7 @@ def build_target_packages(filter_packages: list[str], build_tags: list[str]):
 
 def build_object_files(ctx, arch: Arch):
     info("[+] Building eBPF object files via Bazel...")
-    build_dir = get_ebpf_build_dir(arch)
-    runtime_dir = get_ebpf_runtime_dir()
-    bazel_build_ebpf(ctx, arch, str(build_dir), str(runtime_dir))
-    bazel("test", *ebpf_bazel_flags(arch), "--build_tests_only", "//pkg/ebpf:verify_generated_files")
+    bazel_build_ebpf(ctx, arch, verify=True, tests=True)
 
 
 def compute_package_dependencies(ctx: Context, packages: list[str], build_tags: list[str]) -> dict[str, set[str]]:
@@ -1387,6 +1374,7 @@ def test(
     paths = KMTPaths(stack, Arch.local())  # Arch is not relevant to the test result paths, which is what we want now
     shutil.rmtree(paths.test_results, ignore_errors=True)  # Reset test-results folder
 
+    extra_env = _build_test_extra_env(ctx, component, test_extra_env)
     run_config = build_run_config(run, pkgs)
     with tempfile.NamedTemporaryFile(mode='w') as tmp:
         json.dump(run_config, tmp)
@@ -1395,19 +1383,29 @@ def test(
         remote_run_config = os.path.join(remote_tmp, os.path.basename(tmp.name))
 
         args = [
-            f"-packages-run-config {remote_run_config}",
-            f"-retry {retry}",
-            "-verbose" if test_logs else "",
-            f"-run-count {run_count}",
-            f"-test-root /opt/{component}-tests",
-            f"-extra-params {test_extra_arguments}" if test_extra_arguments is not None else "",
-            f"-extra-env {test_extra_env}" if test_extra_env is not None else "",
-            "-test-tools /opt/testing-tools",
+            "/opt/micro-vm-init.sh",
+            "-packages-run-config",
+            remote_run_config,
+            "-retry",
+            str(retry),
+            "-run-count",
+            str(run_count),
+            "-test-root",
+            f"/opt/{component}-tests",
+            "-test-tools",
+            "/opt/testing-tools",
         ]
+        if test_logs:
+            args.append("-verbose")
+        if test_extra_arguments is not None:
+            args.extend(["-extra-params", test_extra_arguments])
+        if extra_env:
+            args.extend(["-extra-env", extra_env])
+        init_cmd = join_command(args)
         for d in domains:
             info(f"[+] Running tests on {d}")
             d.copy(ctx, f"{tmp.name}", remote_tmp)
-            d.run_cmd(ctx, f"/opt/micro-vm-init.sh {' '.join(args)}", verbose=verbose, allow_fail=True)
+            d.run_cmd(ctx, init_cmd, verbose=verbose, allow_fail=True)
 
             info(f"[+] Showing summary of results for {d}")
             d.run_cmd(ctx, "/opt/testing-tools/test-json-review", verbose=verbose, allow_fail=True)
@@ -1419,6 +1417,15 @@ def test(
 
     info("[+] All domains finished, showing summary table of test results")
     show_last_test_results(ctx, stack)
+
+
+def _build_test_extra_env(ctx: Context, component: str, test_extra_env: str | None) -> str:
+    parts: list[str] = []
+    if component == "security-agent":
+        parts.append(f"DD_CWS_GIT_ANCESTOR_ON_MAIN={get_common_ancestor(ctx, 'HEAD')}")
+    if test_extra_env:
+        parts.append(test_extra_env)
+    return " ".join(parts)
 
 
 def build_layout(ctx, domains, layout: str, verbose: bool):
@@ -1511,7 +1518,6 @@ def build(
 
     assert len(domains) > 0, err_msg
 
-    llc_path = paths.tools / "llc-bpf"
     clang_path = paths.tools / "clang-bpf"
     setup_runtime_clang(ctx, arch_obj, paths.tools)
 
@@ -1519,7 +1525,6 @@ def build(
     for d in domains:
         # Copy embedded tools, make them
         embedded_remote_path = Path("/opt/datadog-agent/embedded/bin")
-        d.copy(ctx, llc_path, embedded_remote_path / llc_path.name, verbose=verbose)
         d.copy(ctx, clang_path, embedded_remote_path / clang_path.name, verbose=verbose)
 
         if override_agent:
@@ -2564,7 +2569,7 @@ def retry_failed_pipeline(ctx: Context, pipeline_id: int, component: str | None 
         return
 
     info(
-        f"[+] Found {len(jobs_to_retry)} candidates to retry in pipeline {pipeline_id}(https://gitlab.ddbuild.io/DataDog/datadog-agent/-/pipelines/{pipeline_id}):"
+        f"[+] Found {len(jobs_to_retry)} candidates to retry in pipeline {pipeline_id}({kmt_pipeline.gitlab.web_url}/-/pipelines/{pipeline_id}):"
     )
     for job in jobs_to_retry:
         info(f"[+] {job.name} (status: {job.status})")

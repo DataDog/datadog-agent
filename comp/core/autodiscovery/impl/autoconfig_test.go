@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -79,7 +80,7 @@ type MockListener struct {
 	stopReceived bool
 }
 
-func (l *MockListener) Listen(_, _ chan<- listeners.Service) {
+func (l *MockListener) Listen(_, _ chan<- listeners.Service, _ chan<- listeners.ServiceUpdate) {
 	l.ListenCount++
 }
 
@@ -164,6 +165,11 @@ func (ms *MockScheduler) Unschedule(configs []integration.Config) {
 
 // Stop implements scheduler.Scheduler#Stop.
 func (ms *MockScheduler) Stop() {}
+
+// ExclusionScopes implements scheduler.Scheduler#ExclusionScopes.
+func (ms *MockScheduler) ExclusionScopes() []workloadfilter.Scope {
+	return nil
+}
 
 func (ms *MockScheduler) scheduledSize() int {
 	ms.mutex.Lock()
@@ -374,6 +380,18 @@ func (suite *AutoConfigTestSuite) TestListenerRetry() {
 	}, 2*time.Second, 10*time.Millisecond)
 }
 
+// recordAutoConfigChanges observes publications while retaining real scheduling.
+func recordAutoConfigChanges(ac *AutoConfig) *configChangeRecorder {
+	recorded := &configChangeRecorder{}
+	cm := ac.cfgMgr.(*reconcilingConfigManager)
+	publish := cm.publish
+	cm.publish = func(changes integration.ConfigChanges, ids map[checkid.ID]checkid.ID) {
+		recorded.record(changes, ids)
+		publish(changes, ids)
+	}
+	return recorded
+}
+
 func getResolveTestConfig(t *testing.T) (*MockScheduler, *AutoConfig) {
 	deps := createDeps(t)
 
@@ -403,9 +421,7 @@ func TestResolveTemplate(t *testing.T) {
 		}
 
 		// no services
-		changes := ac.processNewConfig(tpl)
-		ac.applyChanges(changes) // processNewConfigs does not apply changes
-
+		ac.processNewConfig(tpl)
 		assert.Equal(t, sch.scheduledSize(), 0)
 
 		service := dummyService{
@@ -426,8 +442,7 @@ func TestResolveTemplate(t *testing.T) {
 			Name:        "service-check",
 			CELSelector: workloadfilter.Rules{KubeServices: []string{`kube_service.name.matches("redis") && kube_service.namespace == "default"`}},
 		}
-		changes := ac.processNewConfig(tpl)
-		ac.applyChanges(changes)
+		ac.processNewConfig(tpl)
 		assert.Equal(t, 0, countLoadedConfigs(ac))
 
 		// Test matching services
@@ -455,8 +470,7 @@ func TestResolveTemplate(t *testing.T) {
 			Name:        "endpoint-check",
 			CELSelector: workloadfilter.Rules{KubeEndpoints: []string{`kube_endpoint.namespace.matches("include-ns") && !kube_endpoint.name.matches("exclude-name") && !("team" in kube_endpoint.annotations && kube_endpoint.annotations["team"].matches("exclude"))`}},
 		}
-		changes := ac.processNewConfig(tpl)
-		ac.applyChanges(changes)
+		ac.processNewConfig(tpl)
 		assert.Equal(t, 0, countLoadedConfigs(ac))
 
 		// Test matching endpoints
@@ -504,8 +518,9 @@ func TestResolveTemplate(t *testing.T) {
 			Name:        "container-check-1",
 			CELSelector: workloadfilter.Rules{Containers: []string{`container.name.matches("container-name") && container.image.reference.matches("container-image")`}},
 		}
-		changes := ac.processNewConfig(tpl)
-		ac.applyChanges(changes)
+		published := recordAutoConfigChanges(ac)
+		ac.processNewConfig(tpl)
+		changes := published.last()
 		assert.Equal(t, 1, countLoadedConfigs(ac))
 
 		// Pod name and namespace matching
@@ -513,12 +528,12 @@ func TestResolveTemplate(t *testing.T) {
 			Name:        "container-check-2",
 			CELSelector: workloadfilter.Rules{Containers: []string{`container.pod.name.matches("pod-name") && container.pod.namespace.matches("pod-ns") && container.image.reference != ""`}},
 		}
-		ac.applyChanges(ac.processNewConfig(tpl))
+		ac.processNewConfig(tpl)
 		assert.Equal(t, 2, countLoadedConfigs(ac))
 
 		// CCA
 		tpl = utils.AddContainerCollectAllConfigs([]integration.Config{}, "container-image")[0]
-		ac.applyChanges(ac.processNewConfig(tpl))
+		ac.processNewConfig(tpl)
 		assert.Equal(t, 3, countLoadedConfigs(ac))
 		activeConfigs := ac.GetAllConfigs()
 		activeConfigNames := make([]string, 0, len(activeConfigs))
@@ -535,8 +550,7 @@ func TestResolveTemplate(t *testing.T) {
 			LogsConfig:    []byte(`{"source":"test-source"}`),
 			CELSelector:   workloadfilter.Rules{Containers: []string{`container.pod.name.matches("pod-name")`}},
 		}
-		logsConfigChanges := ac.processNewConfig(tpl)
-		ac.applyChanges(logsConfigChanges)
+		ac.processNewConfig(tpl)
 		assert.Equal(t, 3, countLoadedConfigs(ac))
 
 		// Should override the generic container_collect_all check config
@@ -551,7 +565,7 @@ func TestResolveTemplate(t *testing.T) {
 			ADIdentifiers: []string{"not-container-image"},
 			CELSelector:   workloadfilter.Rules{Containers: []string{`container.pod.name.matches("pod-name") && container.image.reference != ""`}},
 		}
-		ac.applyChanges(ac.processNewConfig(tpl))
+		ac.processNewConfig(tpl)
 		assert.Equal(t, 3, countLoadedConfigs(ac))
 
 		// Test config deletion
@@ -628,7 +642,9 @@ func TestRemoveTemplate(t *testing.T) {
 		Name:          "cpu",
 		ADIdentifiers: []string{"redis"},
 	}
-	changes := ac.processNewConfig(tpl)
+	published := recordAutoConfigChanges(ac)
+	ac.processNewConfig(tpl)
+	changes := published.last()
 	assert.Len(t, changes.Schedule, 1)
 	assert.Equal(t, countLoadedConfigs(ac), 2)
 
@@ -668,7 +684,11 @@ func TestDecryptConfig(t *testing.T) {
 	ac := getAutoConfig(scheduler.NewControllerAndStart(), &mockResolver, deps.WMeta, deps.TaggerComp, deps.LogsComp, deps.Telemetry, deps.FilterComp)
 	ac.processNewService(&dummyService{ID: "abcd", ADIdentifiers: []string{"redis"}})
 
-	changes := ac.processNewConfig(tpl)
+	published := recordAutoConfigChanges(ac)
+
+	ac.processNewConfig(tpl)
+
+	changes := published.last()
 
 	require.Len(t, changes.Schedule, 1)
 
@@ -754,8 +774,7 @@ func TestRefreshConfig(t *testing.T) {
 			ac := getAutoConfig(msch, &mockResolver, deps.WMeta, deps.TaggerComp, deps.LogsComp, deps.Telemetry, deps.FilterComp)
 			ac.processNewService(&dummyService{ID: "abcd", ADIdentifiers: []string{"redis"}})
 
-			changes := ac.processNewConfig(tpl)
-			ac.applyChanges(changes)
+			ac.processNewConfig(tpl)
 
 			resolved := integration.Config{
 				Name:          "redisdb",
@@ -833,7 +852,9 @@ func TestSecretRefreshesAreCoalescedByOrigin(t *testing.T) {
 	}}
 
 	ac := createNewAutoConfig(schedulerController, resolver, deps.WMeta, deps.TaggerComp, deps.LogsComp, deps.Telemetry, deps.FilterComp, hpnoopimpl.NewNoopComponent(), nil)
-	changes := ac.processNewConfig(config)
+	published := recordAutoConfigChanges(ac)
+	ac.processNewConfig(config)
+	changes := published.last()
 	require.Len(t, changes.Schedule, 1)
 
 	resolver.scenarios[1].returnedData = []byte("foo: recovered")
@@ -876,7 +897,9 @@ func TestProcessClusterCheckConfigWithSecrets(t *testing.T) {
 		},
 	}}
 	ac := getAutoConfig(scheduler.NewControllerAndStart(), &mockResolver, deps.WMeta, deps.TaggerComp, deps.LogsComp, deps.Telemetry, deps.FilterComp)
-	changes := ac.processNewConfig(tpl)
+	published := recordAutoConfigChanges(ac)
+	ac.processNewConfig(tpl)
+	changes := published.last()
 
 	require.Len(t, changes.Schedule, 1)
 
@@ -911,7 +934,9 @@ func TestWriteConfigEndpoint(t *testing.T) {
 		MetricConfig: integration.Data{},
 		LogsConfig:   integration.Data{},
 	}
-	changes := ac.processNewConfig(tpl)
+	published := recordAutoConfigChanges(ac)
+	ac.processNewConfig(tpl)
+	changes := published.last()
 
 	require.Len(t, changes.Schedule, 1)
 
@@ -978,4 +1003,75 @@ func createDeps(t *testing.T) Deps {
 
 func TestAutoConfigTestSuite(t *testing.T) {
 	suite.Run(t, new(AutoConfigTestSuite))
+}
+
+type recordingScheduler struct {
+	MockScheduler
+	scope       workloadfilter.Scope
+	unscheduled int
+}
+
+func (s *recordingScheduler) Schedule(configs []integration.Config) {
+	for _, cfg := range configs {
+		if s.scope != "" && cfg.HasFilter(s.scope) {
+			continue
+		}
+		s.MockScheduler.Schedule([]integration.Config{cfg})
+	}
+}
+
+func (s *recordingScheduler) Unschedule(configs []integration.Config) {
+	s.mutex.Lock()
+	s.unscheduled += len(configs)
+	s.mutex.Unlock()
+	s.MockScheduler.Unschedule(configs)
+}
+
+func (s *recordingScheduler) unscheduledCount() int {
+	s.mutex.RLock()
+	defer s.mutex.RUnlock()
+	return s.unscheduled
+}
+
+type metricsRecordingScheduler struct {
+	recordingScheduler
+}
+
+func (s *metricsRecordingScheduler) ExclusionScopes() []workloadfilter.Scope {
+	return []workloadfilter.Scope{workloadfilter.MetricsFilter}
+}
+
+func TestProcessUpdatedServiceExclusionChange(t *testing.T) {
+	deps := createDeps(t)
+
+	synctest.Test(t, func(t *testing.T) {
+		controller := scheduler.NewControllerAndStart()
+
+		checks := &metricsRecordingScheduler{recordingScheduler{
+			MockScheduler: MockScheduler{scheduled: make(map[string]integration.Config)},
+			scope:         workloadfilter.MetricsFilter,
+		}}
+		logs := &recordingScheduler{MockScheduler: MockScheduler{scheduled: make(map[string]integration.Config)}}
+		controller.Register("checks", checks, false)
+		controller.Register("logs", logs, false)
+
+		ac := getAutoConfig(controller, &MockSecretResolver{t: t}, deps.WMeta, deps.TaggerComp, deps.LogsComp, deps.Telemetry, deps.FilterComp)
+		defer ac.stop()
+
+		ac.processNewConfig(integration.Config{Name: "redis", ADIdentifiers: []string{"redis"}})
+		running := &dummyService{ID: "docker://abcd", ADIdentifiers: []string{"redis"}}
+		ac.processNewService(running)
+		synctest.Wait()
+		require.Equal(t, 1, checks.scheduledSize())
+		require.Equal(t, 1, logs.scheduledSize())
+
+		stopped := &dummyService{ID: "docker://abcd", ADIdentifiers: []string{"redis"}, MetricsExcluded: true}
+		ac.processUpdatedService(running, stopped)
+		synctest.Wait()
+
+		assert.Equal(t, 0, checks.scheduledSize())
+		assert.Equal(t, 1, checks.unscheduledCount())
+		assert.Equal(t, 0, logs.unscheduledCount())
+		assert.Equal(t, 1, logs.scheduledSize())
+	})
 }

@@ -8,13 +8,19 @@
 package orchestrator
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	crdfake "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/fake"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -28,6 +34,8 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/inventory"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/k8s"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/discovery"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
+	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 	mockconfig "github.com/DataDog/datadog-agent/pkg/config/mock"
 	orchcfg "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
@@ -102,8 +110,8 @@ func TestImportBuiltinCollectors(t *testing.T) {
 		collectorDiscovery:  collectorDiscovery,
 		activatedCollectors: make(map[string]struct{}),
 		collectors: []collectors.K8sCollector{
-			k8s.NewUnassignedPodCollector(nil, nil, nil),
-			k8s.NewCRDCollector(),
+			k8s.MustBuiltinCollector(utilTypes.PodName, utilTypes.PodVersion, registry.Dependencies{}),
+			k8s.MustBuiltinCollector(utilTypes.CrdName, utilTypes.CrdVersion, registry.Dependencies{}),
 		},
 		inventory: inventory.NewCollectorInventory(cfg, nil, nil),
 		runCfg: &collectors.CollectorRunConfig{
@@ -302,7 +310,7 @@ func TestGetDatadogCustomResourceCollectors(t *testing.T) {
 
 			cb.collectors = []collectors.K8sCollector{}
 			if testCase.hasCrdCollectors {
-				cb.collectors = []collectors.K8sCollector{k8s.NewCRDCollector()}
+				cb.collectors = []collectors.K8sCollector{k8s.MustBuiltinCollector(utilTypes.CrdName, utilTypes.CrdVersion, registry.Dependencies{})}
 			}
 
 			crCollectors := cb.getBuiltinCustomResourceCollectors()
@@ -364,7 +372,7 @@ func TestGetTerminatedPodCollector(t *testing.T) {
 			}
 
 			if testCase.unassignedPod {
-				cb.collectors = []collectors.K8sCollector{k8s.NewUnassignedPodCollector(nil, nil, nil)}
+				cb.collectors = []collectors.K8sCollector{k8s.MustBuiltinCollector(utilTypes.PodName, utilTypes.PodVersion, registry.Dependencies{})}
 			}
 
 			collector := cb.getTerminatedPodCollector()
@@ -524,13 +532,13 @@ func TestBuiltinGAIECollector(t *testing.T) {
 			}
 			if testCase.version != "" {
 				cache.CollectorForVersion[discovery.CollectorVersion{
-					GroupVersion: GAIEAPIGroup + "/" + testCase.version,
+					GroupVersion: registry.GAIEAPIGroup + "/" + testCase.version,
 					Kind:         "inferencepools",
 				}] = struct{}{}
 				cache.Groups = []*v1.APIGroup{{
-					Name: GAIEAPIGroup,
+					Name: registry.GAIEAPIGroup,
 					Versions: []v1.GroupVersionForDiscovery{{
-						GroupVersion: GAIEAPIGroup + "/" + testCase.version,
+						GroupVersion: registry.GAIEAPIGroup + "/" + testCase.version,
 						Version:      testCase.version,
 					}},
 				}}
@@ -539,7 +547,7 @@ func TestBuiltinGAIECollector(t *testing.T) {
 			collectorDiscovery.SetCache(cache)
 			cb := CollectorBundle{collectorDiscovery: collectorDiscovery}
 			for _, config := range newBuiltinCRDConfigs() {
-				if config.group != GAIEAPIGroup {
+				if config.group != registry.GAIEAPIGroup {
 					continue
 				}
 				crCollectors := cb.collectorsForBuiltinCRD(config)
@@ -560,24 +568,24 @@ func TestNewBuiltinKServeCRDConfigs(t *testing.T) {
 
 	var kserveConfigs []builtinCRDConfig
 	for _, config := range newBuiltinCRDConfigs() {
-		if config.group == KServeAPIGroup {
+		if config.group == registry.KServeAPIGroup {
 			kserveConfigs = append(kserveConfigs, config)
 		}
 	}
 
 	expectedConfigs := []builtinCRDConfig{
-		newBuiltinCRDConfig(KServeAPIGroup, "clusterstoragecontainers", true, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "llminferenceserviceconfigs", true, "v1alpha2", "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "llminferenceservices", true, "v1alpha2", "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "localmodelcaches", true, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "localmodelnamespacecaches", true, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "localmodelnodegroups", true, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "localmodelnodes", true, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "clusterservingruntimes", true, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "inferencegraphs", true, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "inferenceservices", true, "v1beta1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "servingruntimes", true, "v1alpha1"),
-		newBuiltinCRDConfig(KServeAPIGroup, "trainedmodels", true, "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "clusterstoragecontainers", true, "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "llminferenceserviceconfigs", true, "v1alpha2", "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "llminferenceservices", true, "v1alpha2", "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "localmodelcaches", true, "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "localmodelnamespacecaches", true, "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "localmodelnodegroups", true, "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "localmodelnodes", true, "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "clusterservingruntimes", true, "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "inferencegraphs", true, "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "inferenceservices", true, "v1beta1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "servingruntimes", true, "v1alpha1"),
+		newBuiltinCRDConfig(registry.KServeAPIGroup, "trainedmodels", true, "v1alpha1"),
 	}
 
 	require.ElementsMatch(t, expectedConfigs, kserveConfigs)
@@ -664,15 +672,15 @@ func TestNewBuiltinCRDConfigsPerFamilyFlags(t *testing.T) {
 
 			configs := newBuiltinCRDConfigs()
 
-			gatewayAPIGroups := map[string]bool{GatewayAPIGroup: true}
+			gatewayAPIGroups := map[string]bool{registry.GatewayAPIGroup: true}
 			serviceMeshGroups := map[string]bool{
-				IstioNetworkingAPIGroup: true, EnvoyGatewayAPIGroup: true,
-				TraefikLegacyAPIGroup: true, LinkerdPolicyAPIGroup: true,
-				ConsulAPIGroup: true, ConsulMeshAPIGroup: true, KumaAPIGroup: true,
+				registry.IstioNetworkingAPIGroup: true, registry.EnvoyGatewayAPIGroup: true,
+				registry.TraefikLegacyAPIGroup: true, registry.LinkerdPolicyAPIGroup: true,
+				registry.ConsulAPIGroup: true, registry.ConsulMeshAPIGroup: true, registry.KumaAPIGroup: true,
 			}
 			ingressGroups := map[string]bool{
-				NginxAPIGroup: true, TraefikAPIGroup: true, KongAPIGroup: true,
-				HAProxyCoreAPIGroup: true, HAProxyIngressV1APIGroup: true,
+				registry.NginxAPIGroup: true, registry.TraefikAPIGroup: true, registry.KongAPIGroup: true,
+				registry.HAProxyCoreAPIGroup: true, registry.HAProxyIngressV1APIGroup: true,
 			}
 
 			var gatewayCount, meshCount, ingressCount int
@@ -699,11 +707,11 @@ func TestNewBuiltinCRDConfigsPerFamilyFlags(t *testing.T) {
 
 func TestFilterCRCollectorsByPermission(t *testing.T) {
 	// Create test collectors
-	c1, err := k8s.NewCRCollector("datadogmetrics", "datadoghq.com/v1alpha1")
+	c1, err := k8s.NewCRCollectorForTest("datadogmetrics", "datadoghq.com/v1alpha1")
 	require.NoError(t, err)
-	c2, err := k8s.NewCRCollector("datadogmonitors", "datadoghq.com/v1alpha1")
+	c2, err := k8s.NewCRCollectorForTest("datadogmonitors", "datadoghq.com/v1alpha1")
 	require.NoError(t, err)
-	c3, err := k8s.NewCRCollector("datadogagents", "datadoghq.com/v1alpha2")
+	c3, err := k8s.NewCRCollectorForTest("datadogagents", "datadoghq.com/v1alpha2")
 	require.NoError(t, err)
 
 	// Test case 1: All collectors have permissions
@@ -783,7 +791,7 @@ func TestFilterCRCollectorsByPermission(t *testing.T) {
 	})
 }
 
-func TestCollectorBundleRetryDiscovery(t *testing.T) {
+func TestCollectorBundleRefreshDiscovery(t *testing.T) {
 	var (
 		appsGroup = discoveryGroup{
 			Group: &v1.APIGroup{
@@ -907,12 +915,12 @@ func TestCollectorBundleRetryDiscovery(t *testing.T) {
 		require.Equal(t, 1, fetchMock.calls)
 
 		// Skipped run
-		cb.RetryDiscovery()
+		cb.RefreshDiscovery()
 		require.Equal(t, expectedCollectors, collectorNames(cb))
 		require.Equal(t, 1, fetchMock.calls)
 
 		// Second fetch
-		cb.RetryDiscovery()
+		cb.RefreshDiscovery()
 		expectedCollectors = collectorNamesOf(appsGroup, batchGroup)
 		require.Equal(t, expectedCollectors, collectorNames(cb))
 		require.Equal(t, 2, fetchMock.calls)
@@ -939,7 +947,7 @@ func TestCollectorBundleRetryDiscovery(t *testing.T) {
 		// Retries discovering nothing new skip 1, 2 then 4 runs
 		expectedCalls := []int{1, 2, 2, 2, 3, 3, 3, 3, 3, 4}
 		for run, calls := range expectedCalls {
-			cb.RetryDiscovery()
+			cb.RefreshDiscovery()
 			require.Equal(t, calls, fetchMock.calls, "run %d", run+1)
 			require.Equal(t, expectedCollectors, collectorNames(cb), "run %d", run+1)
 		}
@@ -966,12 +974,12 @@ func TestCollectorBundleRetryDiscovery(t *testing.T) {
 		require.Equal(t, 1, fetchMock.calls)
 
 		// Skipped run
-		cb.RetryDiscovery()
+		cb.RefreshDiscovery()
 		require.Empty(t, collectorNames(cb))
 		require.Equal(t, 1, fetchMock.calls)
 
 		// Second fetch
-		cb.RetryDiscovery()
+		cb.RefreshDiscovery()
 		expectedCollectors := collectorNamesOf(appsGroup, batchGroup)
 		require.Equal(t, expectedCollectors, collectorNames(cb))
 		require.Equal(t, 2, fetchMock.calls)
@@ -1003,12 +1011,12 @@ func TestCollectorBundleRetryDiscovery(t *testing.T) {
 		require.Equal(t, 1, fetchMock.calls)
 
 		// Skipped run
-		cb.RetryDiscovery()
+		cb.RefreshDiscovery()
 		require.Equal(t, expectedCollectors, collectorNames(cb))
 		require.Equal(t, 1, fetchMock.calls)
 
 		// Second fetch
-		cb.RetryDiscovery()
+		cb.RefreshDiscovery()
 		expectedCollectors = collectorNamesOf(crGroup1, crGroup2)
 		require.Equal(t, expectedCollectors, collectorNames(cb))
 		require.Equal(t, 2, fetchMock.calls)
@@ -1035,12 +1043,12 @@ func TestCollectorBundleRetryDiscovery(t *testing.T) {
 		require.Equal(t, 1, fetchMock.calls)
 
 		// Skipped run
-		cb.RetryDiscovery()
+		cb.RefreshDiscovery()
 		require.Empty(t, collectorNames(cb))
 		require.Equal(t, 1, fetchMock.calls)
 
 		// Second fetch
-		cb.RetryDiscovery()
+		cb.RefreshDiscovery()
 		expectedCollectors := collectorNamesOf(crGroup1, crGroup2)
 		require.Equal(t, expectedCollectors, collectorNames(cb))
 		require.Equal(t, 2, fetchMock.calls)
@@ -1071,12 +1079,12 @@ func TestCollectorBundleRetryDiscovery(t *testing.T) {
 		require.Equal(t, 1, fetchMock.calls)
 
 		// Skipped run
-		cb.RetryDiscovery()
+		cb.RefreshDiscovery()
 		require.Equal(t, expectedCollectors, collectorNames(cb))
 		require.Equal(t, 1, fetchMock.calls)
 
 		// Actual retry
-		cb.RetryDiscovery()
+		cb.RefreshDiscovery()
 		expectedCollectors = collectorNamesOf(crdGroup, crdArgoGroup, crdDatadogGroup)
 		require.Equal(t, expectedCollectors, collectorNames(cb))
 		require.Equal(t, 2, fetchMock.calls)
@@ -1102,12 +1110,12 @@ func TestCollectorBundleRetryDiscovery(t *testing.T) {
 		require.Equal(t, 1, fetchMock.calls)
 
 		// Skipped run
-		cb.RetryDiscovery()
+		cb.RefreshDiscovery()
 		require.Empty(t, collectorNames(cb))
 		require.Equal(t, 1, fetchMock.calls)
 
 		// Second fetch
-		cb.RetryDiscovery()
+		cb.RefreshDiscovery()
 		expectedCollectors := collectorNamesOf(crdGroup, crdArgoGroup, crdDatadogGroup)
 		require.Equal(t, expectedCollectors, collectorNames(cb))
 		require.Equal(t, 2, fetchMock.calls)
@@ -1137,7 +1145,7 @@ func TestCollectorBundleRetryDiscovery(t *testing.T) {
 
 		// What would trigger a skip run and retry with a supported group should not trigger a retry there.
 		for range 2 {
-			cb.RetryDiscovery()
+			cb.RefreshDiscovery()
 			require.Equal(t, collectorNamesOf(crdGroup), collectorNames(cb))
 			require.Equal(t, 1, fetchMock.calls)
 		}
@@ -1162,12 +1170,12 @@ func TestCollectorBundleRetryDiscovery(t *testing.T) {
 		require.Equal(t, 1, fetchMock.calls)
 
 		// Skipped run
-		cb.RetryDiscovery()
+		cb.RefreshDiscovery()
 		require.Empty(t, collectorNames(cb))
 		require.Equal(t, 1, fetchMock.calls)
 
 		// Second fetch, no change the selected collectors
-		cb.RetryDiscovery()
+		cb.RefreshDiscovery()
 		require.Empty(t, collectorNames(cb))
 		require.Equal(t, 2, fetchMock.calls)
 	})
@@ -1190,7 +1198,7 @@ func TestCollectorBundleRetryDiscovery(t *testing.T) {
 
 		// The next two calls must be no-ops.
 		for range 2 {
-			cb.RetryDiscovery()
+			cb.RefreshDiscovery()
 			require.Equal(t, configuredCollectors, collectorNames(cb))
 			require.Equal(t, 1, fetchMock.calls)
 		}
@@ -1199,9 +1207,9 @@ func TestCollectorBundleRetryDiscovery(t *testing.T) {
 
 func TestCollectorBundleMergeCollectors(t *testing.T) {
 	var (
-		cronjobV1Beta1Collector = k8s.NewCronJobV1Beta1Collector(nil)
-		cronjobV1Collector      = k8s.NewCronJobV1Collector(nil)
-		jobCollector            = k8s.NewJobCollector(nil)
+		cronjobV1Beta1Collector = k8s.MustBuiltinCollector(utilTypes.CronJobName, utilTypes.CronJobVersionV1Beta1, registry.Dependencies{})
+		cronjobV1Collector      = k8s.MustBuiltinCollector(utilTypes.CronJobName, utilTypes.CronJobVersionV1, registry.Dependencies{})
+		jobCollector            = k8s.MustBuiltinCollector(utilTypes.JobName, utilTypes.JobVersion, registry.Dependencies{})
 	)
 
 	cases := []struct {
@@ -1247,7 +1255,7 @@ func TestCollectorBundleInitialize(t *testing.T) {
 	apiClient := &apiserver.APIClient{Cl: client, InformerCl: client}
 	stopCh := make(chan struct{})
 	cb := CollectorBundle{
-		collectors:            []collectors.K8sCollector{k8s.NewDeploymentCollector(nil)},
+		collectors:            []collectors.K8sCollector{k8s.MustBuiltinCollector(utilTypes.DeploymentName, utilTypes.DeploymentVersion, registry.Dependencies{})},
 		initializedCollectors: map[string]struct{}{},
 		runCfg: &collectors.CollectorRunConfig{
 			Config: &orchcfg.OrchestratorConfig{},
@@ -1256,7 +1264,7 @@ func TestCollectorBundleInitialize(t *testing.T) {
 				OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient),
 			},
 		},
-		startedInformers: map[cache.SharedInformer]struct{}{},
+		startedInformers: map[cache.Store]struct{}{},
 		stopCh:           stopCh,
 	}
 
@@ -1270,8 +1278,8 @@ func TestCollectorBundleInitialize(t *testing.T) {
 	expectedInitializedCollectors := map[string]struct{}{
 		"apps/v1/deployments": {},
 	}
-	expectedStartedInformers := map[cache.SharedInformer]struct{}{
-		cb.collectors[0].Informer(): {},
+	expectedStartedInformers := map[cache.Store]struct{}{
+		cb.collectors[0].Informer().GetStore(): {},
 	}
 
 	require.Equal(t, expectedInitializedCollectors, cb.initializedCollectors)
@@ -1279,20 +1287,231 @@ func TestCollectorBundleInitialize(t *testing.T) {
 
 	// A new selected collector after a discovery retry is initialized.
 
-	cb.collectors = append(cb.collectors, k8s.NewJobCollector(nil))
+	cb.collectors = append(cb.collectors, k8s.MustBuiltinCollector(utilTypes.JobName, utilTypes.JobVersion, registry.Dependencies{}))
 	cb.Initialize()
 
 	expectedInitializedCollectors = map[string]struct{}{
 		"apps/v1/deployments": {},
 		"batch/v1/jobs":       {},
 	}
-	expectedStartedInformers = map[cache.SharedInformer]struct{}{
-		cb.collectors[0].Informer(): {},
-		cb.collectors[1].Informer(): {},
+	expectedStartedInformers = map[cache.Store]struct{}{
+		cb.collectors[0].Informer().GetStore(): {},
+		cb.collectors[1].Informer().GetStore(): {},
 	}
 
 	require.Equal(t, expectedInitializedCollectors, cb.initializedCollectors)
 	require.Equal(t, expectedStartedInformers, cb.startedInformers)
+}
+
+func TestCollectorBundleRefreshDiscoveryAfterCRDChange(t *testing.T) {
+	var (
+		crdGroup = discoveryGroup{
+			Group: &v1.APIGroup{
+				Name:     "apiextensions.k8s.io",
+				Versions: []v1.GroupVersionForDiscovery{{GroupVersion: "apiextensions.k8s.io/v1", Version: "v1"}},
+			},
+			Resources: &v1.APIResourceList{
+				GroupVersion: "apiextensions.k8s.io/v1",
+				APIResources: []v1.APIResource{{Name: "customresourcedefinitions"}},
+			},
+		}
+		datadogGroup = discoveryGroup{
+			Group: &v1.APIGroup{
+				Name:     "datadoghq.com",
+				Versions: []v1.GroupVersionForDiscovery{{GroupVersion: "datadoghq.com/v1alpha1", Version: "v1alpha1"}},
+			},
+			Resources: &v1.APIResourceList{
+				GroupVersion: "datadoghq.com/v1alpha1",
+				APIResources: []v1.APIResource{{Name: "datadogmetrics"}},
+			},
+		}
+		configuredGroup = discoveryGroup{
+			Group: &v1.APIGroup{
+				Name:     "group1",
+				Versions: []v1.GroupVersionForDiscovery{{GroupVersion: "group1/v1", Version: "v1"}},
+			},
+			Resources: &v1.APIResourceList{
+				GroupVersion: "group1/v1",
+				APIResources: []v1.APIResource{{Name: "cr-kind-1"}},
+			},
+		}
+		beforeCRDs = discoveryFetchMockResult{
+			groups:    []*v1.APIGroup{crdGroup.Group},
+			resources: []*v1.APIResourceList{crdGroup.Resources},
+		}
+		afterCRDs = discoveryFetchMockResult{
+			groups:    []*v1.APIGroup{crdGroup.Group, datadogGroup.Group, configuredGroup.Group},
+			resources: []*v1.APIResourceList{crdGroup.Resources, datadogGroup.Resources, configuredGroup.Resources},
+		}
+	)
+
+	newBundle := func(t *testing.T, fetchMock *discoveryFetchMock) *CollectorBundle {
+		cb := newRetryTestBundle(t, []string{"customresourcedefinitions"}, false, fetchMock.fetch, nil)
+		cb.check.instance.CRDCollectors = []string{"group1/v1/cr-kind-1"}
+		cb.prepare()
+		require.Equal(t, collectorNamesOf(crdGroup), collectorNames(cb))
+		return cb
+	}
+
+	t.Run("CRDs installed after the check started are collected", func(t *testing.T) {
+		fetchMock := newDiscoveryFetchMock(beforeCRDs, afterCRDs)
+		cb := newBundle(t, fetchMock)
+
+		// Complete discovery and no CRD change, no refresh
+		cb.RefreshDiscovery()
+		require.Equal(t, 1, fetchMock.calls)
+
+		cb.crdsChanged.Store(true)
+		cb.RefreshDiscovery()
+		require.Equal(t, 2, fetchMock.calls)
+		require.Equal(t, collectorNamesOf(crdGroup, datadogGroup, configuredGroup), collectorNames(cb))
+		require.False(t, cb.crdsChanged.Load())
+
+		// The change was handled
+		cb.RefreshDiscovery()
+		require.Equal(t, 2, fetchMock.calls)
+	})
+
+	t.Run("Failed refresh after a CRD change is retried with a backoff", func(t *testing.T) {
+		fetchMock := newDiscoveryFetchMock(beforeCRDs, discoveryFetchMockResult{err: errors.New("discovery total failure")}, afterCRDs)
+		cb := newBundle(t, fetchMock)
+
+		cb.crdsChanged.Store(true)
+		cb.RefreshDiscovery()
+		require.Equal(t, 2, fetchMock.calls)
+		require.True(t, cb.crdsChanged.Load())
+		require.Contains(t, warningMessages(cb), "Kubernetes API discovery retry failed, skipping 1 check run(s) before retrying: discovery total failure")
+
+		// Skipped run
+		cb.RefreshDiscovery()
+		require.Equal(t, 2, fetchMock.calls)
+
+		cb.RefreshDiscovery()
+		require.Equal(t, 3, fetchMock.calls)
+		require.Equal(t, collectorNamesOf(crdGroup, datadogGroup, configuredGroup), collectorNames(cb))
+		require.False(t, cb.crdsChanged.Load())
+	})
+
+	t.Run("CRD change during incomplete discovery is handled by the same retry", func(t *testing.T) {
+		partial := discoveryFetchMockResult{
+			err:       newGroupDiscoveryError(schema.GroupVersion{Group: "group1", Version: "v1"}),
+			groups:    beforeCRDs.groups,
+			resources: beforeCRDs.resources,
+		}
+		fetchMock := newDiscoveryFetchMock(partial, afterCRDs)
+		cb := newBundle(t, fetchMock)
+
+		cb.crdsChanged.Store(true)
+
+		// Skipped run of the discovery backoff
+		cb.RefreshDiscovery()
+		require.Equal(t, 1, fetchMock.calls)
+		require.True(t, cb.crdsChanged.Load())
+
+		cb.RefreshDiscovery()
+		require.Equal(t, 2, fetchMock.calls)
+		require.Equal(t, collectorNamesOf(crdGroup, datadogGroup, configuredGroup), collectorNames(cb))
+		require.False(t, cb.crdsChanged.Load())
+
+		cb.RefreshDiscovery()
+		require.Equal(t, 2, fetchMock.calls)
+	})
+}
+
+func TestCollectorBundleCRDChangeHandler(t *testing.T) {
+	newCRD := func(group string, established bool, servedVersions ...string) *apiextensionsv1.CustomResourceDefinition {
+		crd := &apiextensionsv1.CustomResourceDefinition{Spec: apiextensionsv1.CustomResourceDefinitionSpec{Group: group}}
+		for _, version := range servedVersions {
+			crd.Spec.Versions = append(crd.Spec.Versions, apiextensionsv1.CustomResourceDefinitionVersion{Name: version, Served: true})
+		}
+		crd.Spec.Versions = append(crd.Spec.Versions, apiextensionsv1.CustomResourceDefinitionVersion{Name: "v0", Served: false})
+		status := apiextensionsv1.ConditionFalse
+		if established {
+			status = apiextensionsv1.ConditionTrue
+		}
+		crd.Status.Conditions = []apiextensionsv1.CustomResourceDefinitionCondition{{Type: apiextensionsv1.Established, Status: status}}
+		return crd
+	}
+
+	tests := []struct {
+		name     string
+		add      bool
+		oldObj   interface{}
+		newObj   interface{}
+		expected bool
+	}{
+		{name: "Added established CRD", add: true, newObj: newCRD("datadoghq.com", true, "v1"), expected: true},
+		{name: "Added CRD not established yet", add: true, newObj: newCRD("datadoghq.com", false, "v1"), expected: false},
+		{name: "Added CRD of a group not collected", add: true, newObj: newCRD("example.com", true, "v1"), expected: false},
+		{name: "CRD becomes established", oldObj: newCRD("datadoghq.com", false, "v1"), newObj: newCRD("datadoghq.com", true, "v1"), expected: true},
+		{name: "CRD serves a new version", oldObj: newCRD("datadoghq.com", true, "v1"), newObj: newCRD("datadoghq.com", true, "v1", "v2"), expected: true},
+		{name: "CRD stops serving a version", oldObj: newCRD("datadoghq.com", true, "v1", "v2"), newObj: newCRD("datadoghq.com", true, "v1"), expected: false},
+		{name: "CRD resync", oldObj: newCRD("datadoghq.com", true, "v1"), newObj: newCRD("datadoghq.com", true, "v1"), expected: false},
+		{name: "Not a CRD", add: true, newObj: &v1.APIGroup{}, expected: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cb := &CollectorBundle{collectedGroups: map[string]struct{}{"datadoghq.com": {}}}
+			handler := cb.crdChangeHandler()
+			if tt.add {
+				handler.OnAdd(tt.newObj, false)
+			} else {
+				handler.OnUpdate(tt.oldObj, tt.newObj)
+			}
+			require.Equal(t, tt.expected, cb.crdsChanged.Load())
+		})
+	}
+}
+
+func TestCollectorBundleInitializeWatchesCRDs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := k8sfake.NewClientset()
+		crdClient := crdfake.NewSimpleClientset() //nolint:staticcheck // SA1019 NewClientset has no type schema for CRDs
+		apiClient := &apiserver.APIClient{Cl: client, InformerCl: client, CRDInformerClient: crdClient}
+		stopCh := make(chan struct{})
+
+		cb := CollectorBundle{
+			collectors:            []collectors.K8sCollector{k8s.MustBuiltinCollector(utilTypes.CrdName, utilTypes.CrdVersion, registry.Dependencies{})},
+			collectedGroups:       map[string]struct{}{"datadoghq.com": {}},
+			extraSyncTimeout:      defaultExtraSyncTimeout,
+			initializedCollectors: map[string]struct{}{},
+			runCfg: &collectors.CollectorRunConfig{
+				Config: &orchcfg.OrchestratorConfig{},
+				K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
+					APIClient:                   apiClient,
+					OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient),
+				},
+			},
+			startedInformers: map[cache.Store]struct{}{},
+			stopCh:           stopCh,
+		}
+
+		cb.Initialize()
+		synctest.Wait()
+		require.False(t, cb.crdsChanged.Load())
+
+		crd := &apiextensionsv1.CustomResourceDefinition{
+			ObjectMeta: v1.ObjectMeta{Name: "datadogmetrics.datadoghq.com"},
+			Spec: apiextensionsv1.CustomResourceDefinitionSpec{
+				Group:    "datadoghq.com",
+				Versions: []apiextensionsv1.CustomResourceDefinitionVersion{{Name: "v1alpha1", Served: true}},
+			},
+			Status: apiextensionsv1.CustomResourceDefinitionStatus{
+				Conditions: []apiextensionsv1.CustomResourceDefinitionCondition{{Type: apiextensionsv1.Established, Status: apiextensionsv1.ConditionTrue}},
+			},
+		}
+		_, err := crdClient.ApiextensionsV1().CustomResourceDefinitions().Create(context.Background(), crd, v1.CreateOptions{})
+		require.NoError(t, err)
+
+		// Waits until the informer delivered the event and every bubble goroutine is idle.
+		synctest.Wait()
+		require.True(t, cb.crdsChanged.Load())
+
+		// Stop the informers so the bubble goroutines exit before the test returns.
+		close(stopCh)
+		synctest.Wait()
+	})
 }
 
 type discoveryFetchMock struct {
@@ -1383,4 +1602,105 @@ func warningMessages(cb *CollectorBundle) []string {
 		messages = append(messages, warning.Error())
 	}
 	return messages
+}
+
+func TestImportBuiltinHelmReleaseConfigMapCollector(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		enabled       bool
+		configured    []string
+		expectedAdded bool
+	}{
+		{name: "enabled with the ConfigMap collector", enabled: true, configured: []string{"configmaps"}, expectedAdded: true},
+		{name: "enabled without the ConfigMap collector", enabled: true, configured: []string{"pods"}, expectedAdded: false},
+		{name: "disabled with the ConfigMap collector", enabled: false, configured: []string{"configmaps"}, expectedAdded: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cb := newRetryTestBundle(t, tc.configured, false, nil, map[string]any{
+				"orchestrator_explorer.helm_releases.configmaps.enabled": tc.enabled,
+			})
+			cb.collectorDiscovery.SetCache(discovery.DiscoveryCache{
+				CollectorForVersion: map[discovery.CollectorVersion]struct{}{
+					{GroupVersion: "v1", Kind: "configmaps"}: {},
+					{GroupVersion: "v1", Kind: "pods"}:       {},
+				},
+			})
+
+			cb.importCollectorsFromCheckConfig()
+			cb.importBuiltinCollectors()
+
+			if tc.expectedAdded {
+				assert.Contains(t, collectorNames(cb), "v1/helm-releases-configmaps")
+			} else {
+				assert.NotContains(t, collectorNames(cb), "v1/helm-releases-configmaps")
+			}
+		})
+	}
+}
+
+// TestInitializeSendsDeletedNodes checks that the bundle attaches the deleted resource handler of the node collector to
+// the informer that it shares with the cluster collector, whatever the order of the two collectors in the check
+// configuration.
+func TestInitializeSendsDeletedNodes(t *testing.T) {
+	for _, order := range [][]string{{utilTypes.ClusterName, utilTypes.NodeName}, {utilTypes.NodeName, utilTypes.ClusterName}} {
+		t.Run(strings.Join(order, "-"), func(t *testing.T) {
+			testInitializeSendsDeletedNodes(t, order)
+		})
+	}
+}
+
+func testInitializeSendsDeletedNodes(t *testing.T, order []string) {
+	synctest.Test(t, func(t *testing.T) {
+		node := &corev1.Node{ObjectMeta: v1.ObjectMeta{Name: "node", UID: "node-uid", ResourceVersion: "1"}}
+		client := k8sfake.NewClientset(node)
+		apiClient := &apiserver.APIClient{Cl: client, InformerCl: client}
+		stopCh := make(chan struct{})
+		// Stop the informers, also when an assertion fails, so the bubble goroutines exit before the test returns.
+		defer func() {
+			close(stopCh)
+			synctest.Wait()
+		}()
+
+		stable := inventory.NewCollectorInventory(mockconfig.New(t), nil, nil).StableCollectors()
+		var selected []collectors.K8sCollector
+		for _, name := range order {
+			for _, collector := range stable {
+				if collector.Metadata().Name == name {
+					selected = append(selected, collector)
+				}
+			}
+		}
+		runCfg := &collectors.CollectorRunConfig{
+			Config: &orchcfg.OrchestratorConfig{MaxPerMessage: 10},
+			K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
+				APIClient:                   apiClient,
+				OrchestratorInformerFactory: getOrchestratorInformerFactory(apiClient),
+			},
+		}
+		terminatedResources := NewTerminatedResourceBundle(&OrchestratorCheck{}, runCfg, &ManifestBuffer{})
+		terminatedResources.Enable()
+		cb := CollectorBundle{
+			collectors:               selected,
+			extraSyncTimeout:         defaultExtraSyncTimeout,
+			initializedCollectors:    map[string]struct{}{},
+			runCfg:                   runCfg,
+			startedInformers:         map[cache.Store]struct{}{},
+			stopCh:                   stopCh,
+			terminatedResourceBundle: terminatedResources,
+		}
+		cb.Initialize()
+		synctest.Wait()
+
+		require.NoError(t, client.CoreV1().Nodes().Delete(t.Context(), node.Name, v1.DeleteOptions{}))
+		// Waits until the informer delivered the event and every bubble goroutine is idle.
+		synctest.Wait()
+
+		deleted := map[string][]string{}
+		for collector, resources := range terminatedResources.terminatedResources {
+			for _, resource := range resources {
+				deleted[collector.Metadata().FullName()] = append(deleted[collector.Metadata().FullName()], resource.(*corev1.Node).Name)
+			}
+		}
+		require.Equal(t, map[string][]string{"v1/nodes": {"node"}}, deleted)
+	})
 }

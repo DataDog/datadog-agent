@@ -2,6 +2,9 @@ command: {{python}}
 args:
   - {{script}}
 restart: always
+# Keep the restart count accumulating. A run that lasts runtime_success_sec (default 1s)
+# counts as healthy and resets the count, and interpreter startup can exceed 1s under load.
+runtime_success_sec: 60
 restart_sec: 2
 restart_max_delay_sec: 2
 start_limit_burst: 4

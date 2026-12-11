@@ -4,10 +4,9 @@ import getpass
 import os
 import platform
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from invoke.context import Context
-from invoke.runners import Result
 
 from tasks.kernel_matrix_testing.infra import (
     build_infrastructure,
@@ -25,7 +24,7 @@ from tasks.kernel_matrix_testing.libvirt import (
     resource_in_stack,
     resume_domains,
 )
-from tasks.kernel_matrix_testing.tool import Exit, error, info, warn
+from tasks.kernel_matrix_testing.tool import Exit, ensure_sudo_privileges, error, info, warn
 from tasks.kernel_matrix_testing.vars import AWS_ACCOUNT, VMCONFIG
 from tasks.libs.build.bazel import bazel
 
@@ -381,7 +380,12 @@ def remove_pool_directory(ctx: Context, stack: str):
         for d in dirs:
             if resource_in_stack(stack, d):
                 rm_path = os.path.join(pools_dir, d)
-                ctx.run(f"sudo rm -r '{rm_path}'", hide=True)
+                if platform.system() == "Darwin":
+                    # libvirtd already removed the pool directory through delete_pools
+                    if not os.path.exists(rm_path):
+                        continue
+                ensure_sudo_privileges(ctx, f"KMT: remove libvirt pool directory {rm_path}")
+                ctx.run(f"sudo -n rm -r '{rm_path}'", hide=True)
                 info(f"[+] Removed libvirt pool directory {rm_path}")
 
 
@@ -397,7 +401,7 @@ def destroy_stack_force(ctx: Context, stack: str):
             raise Exit("destroy_stack_force: Failed to open connection to qemu:///system")
         delete_domains(conn, stack)
         delete_volumes(conn, stack)
-        delete_pools(conn, stack)
+        delete_pools(conn, stack, delete_storage=platform.system() == "Darwin")
         remove_pool_directory(ctx, stack)
         delete_networks(conn, stack)
         conn.close()
@@ -405,27 +409,23 @@ def destroy_stack_force(ctx: Context, stack: str):
     destroy_ec2_instances(ctx, stack)
 
     # Find a better solution for this
-    pulumi_stack_name = cast(
-        'Result',
-        ctx.run(
-            f"PULUMI_CONFIG_PASSPHRASE=1234 pulumi stack ls -a -C ./test/e2e-framework 2> /dev/null | grep {stack} | cut -d ' ' -f 1",
-            warn=True,
-            hide=True,
-        ),
-    ).stdout.strip()
+    pulumi = ("run", "--run_env=PULUMI_CONFIG_PASSPHRASE=1234", "@pulumi", "--")
+    stacks = bazel(*pulumi, "stack", "ls", "-a", capture_output=True, ignore_errors=True)
+    pulumi_stack_name = next((line.split(" ")[0] for line in stacks.stdout.splitlines() if stack in line), "")
 
     if pulumi_stack_name == "":
         return
 
-    ctx.run(
-        f"PULUMI_CONFIG_PASSPHRASE=1234 pulumi cancel -y -C ./test/e2e-framework -s {pulumi_stack_name}",
-        warn=True,
-        hide=True,
-    )
-    ctx.run(
-        f"PULUMI_CONFIG_PASSPHRASE=1234 pulumi stack rm --force -y -C ./test/e2e-framework -s {pulumi_stack_name}",
-        warn=True,
-        hide=True,
+    bazel(*pulumi, "cancel", "-y", "-s", pulumi_stack_name, ignore_errors=True)
+    bazel(
+        *pulumi,
+        "stack",
+        "rm",
+        "--force",
+        "-y",
+        "-s",
+        pulumi_stack_name,
+        ignore_errors=True,
     )
 
 

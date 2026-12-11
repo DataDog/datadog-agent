@@ -364,9 +364,9 @@ func NewDefaultForwarder(config config.Component, log log.Component, options *Op
 				resolver,
 				pointCountTelemetry)
 			f.domainResolvers[domain] = resolver
-			domainConcurrency := concurrency
+			domainConcurrency := concurrency.newDomain(domain)
 			if resolver.IsLocal() {
-				domainConcurrency = localConcurrencyPolicyFromConfig(config, log)
+				domainConcurrency = newLocalConcurrencyDomainFromConfig(config, log)
 			}
 			fwd := newDomainForwarder(
 				config,
@@ -768,6 +768,11 @@ func (f *DefaultForwarder) submitProcessLikePayload(ep transaction.Endpoint, pay
 	results := make(chan defaultforwarderdef.Response, len(transactions))
 	internalResults := make(chan defaultforwarderdef.Response, len(transactions))
 	expectedResponses := len(transactions)
+	if expectedResponses == 0 {
+		// No transaction means no response to wait for.
+		close(results)
+		return results, f.sendHTTPTransactions(transactions)
+	}
 
 	for _, txn := range transactions {
 		txn.Retryable = retryable
@@ -782,10 +787,11 @@ func (f *DefaultForwarder) submitProcessLikePayload(ep transaction.Endpoint, pay
 
 		txn.CompletionHandler = func(transaction *transaction.HTTPTransaction, statusCode int, body []byte, err error) {
 			internalResults <- defaultforwarderdef.Response{
-				Domain:     transaction.Domain,
-				Body:       body,
-				StatusCode: statusCode,
-				Err:        err,
+				Domain:      transaction.Domain,
+				APIKeyIndex: transaction.APIKeyIndex,
+				Body:        body,
+				StatusCode:  statusCode,
+				Err:         err,
 			}
 		}
 	}

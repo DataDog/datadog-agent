@@ -1,4 +1,7 @@
 @echo off
+setlocal DisableDelayedExpansion
+:: Resolve checkout path before EnableDelayedExpansion so literal '!' in paths is preserved.
+for %%i in ("%~dp0..\bazel\configs\remote_grpc_service_config.json") do set "_grpc_cfg=%%~fi"
 setlocal EnableDelayedExpansion
 >nul chcp 65001
 
@@ -51,6 +54,11 @@ if defined XDG_CACHE_HOME (
     set "gp="
   )
 )
+
+:: Bazel 9.3.3 does not expand %workspace% on --remote_grpc_service_config and
+:: resolves relative paths against CWD, so inject an absolute path here.
+if defined extra_args (set extra_args=!extra_args! "--remote_grpc_service_config=!_grpc_cfg!") else set extra_args="--remote_grpc_service_config=!_grpc_cfg!"
+set "_grpc_cfg="
 
 :: Local developer remote cache selection (CI selects its own endpoint above).
 if not defined CI call :remote_cache_select
@@ -161,9 +169,11 @@ set "_have_token="
 if defined BUILDBARN_ID_TOKEN set "_have_token=1"
 if defined DOTNET_RUNNING_IN_CONTAINER (
   if not defined _have_token (
-    >&2 echo 💡 Bazel remote cache skipped: no Buildbarn token in this container. Mint one on the host and inject it, e.g.:
-    >&2 echo     docker.exe run --env=BUILDBARN_ID_TOKEN=^<token^> ...
-    exit /b 1
+    call :buildbarn_token_readable || (
+      >&2 echo 💡 Bazel remote cache skipped: no Buildbarn token or Vault session in this container. Mint a token on the host and inject it, e.g.:
+      >&2 echo     docker.exe run --env=BUILDBARN_ID_TOKEN=^<token^> ...
+      exit /b 1
+    )
   )
 ) else (
   if not defined _have_token where vault >nul 2>&1 || exit /b 1
@@ -171,14 +181,25 @@ if defined DOTNET_RUNNING_IN_CONTAINER (
 call :remote_cache_reachable
 exit /b !errorlevel!
 
+:: True when Vault can mint a Buildbarn token. token lookup is not enough: a valid
+:: token may lack this path, and the credential helper would then try an interactive login.
+:buildbarn_token_readable
+setlocal
+where vault >nul 2>&1 || exit /b 1
+if not defined VAULT_ADDR set "VAULT_ADDR=https://vault.us1.ddbuild.io"
+set "VAULT_CLIENT_TIMEOUT=5"
+vault read -address=%VAULT_ADDR% -field=token identity/oidc/token/buildbarn >nul 2>&1
+exit /b %errorlevel%
+
 :: Reachability probe with asymmetric caching (mirrors remote-cache-select.sh).
 :: Any HTTPS response (incl. gRPC's 415) counts as reachable; only a
 :: connection/TLS failure counts as unreachable. A positive result is sticky
 :: until %TEMP% is cleared; a negative result is cached for 60s so a VPN
 :: reconnect is picked up quickly without re-probing on every build.
 :remote_cache_reachable
+set "_buildbarn_host=buildbarn-frontend-datadog-agent-cdc.us1.ddbuild.io"
 set "_dir=%TEMP%\datadog-agent"
-set "_probe=%_dir%\remote-cache-probe"
+set "_probe=%_dir%\remote-cache-probe-%_buildbarn_host%"
 if exist "%_probe%" (
   set "_r="
   set /p _r=<"%_probe%"
@@ -190,7 +211,7 @@ if exist "%_probe%" (
   )
 )
 if not exist "%_dir%" mkdir "%_dir%" >nul 2>&1
-curl.exe --silent --output NUL --connect-timeout 2 --max-time 4 "https://buildbarn-frontend-datadog-agent.us1.ddbuild.io/" >nul 2>&1
+curl.exe --silent --output NUL --connect-timeout 2 --max-time 4 "https://%_buildbarn_host%/" >nul 2>&1
 if !errorlevel! neq 0 (
   >"%_probe%" echo no
   exit /b 1

@@ -32,7 +32,7 @@ build do
             license_files_install_target = heroku_target? ? "//packages/heroku:license_files_install" : "//packages/agent/linux:license_files_install"
             command "bazel run #{omnibazel_flags} -- #{license_files_install_target} --destdir=#{install_dir}",
                 :live_stream => Omnibus.logger.live_stream(:info)
-        elsif osx_target?
+        elsif osx_target? || windows_target?
             command "bazel run #{omnibazel_flags} -- //packages/agent/dependencies:license_files_install --destdir=#{install_dir}",
                 :live_stream => Omnibus.logger.live_stream(:info)
         end
@@ -65,9 +65,6 @@ build do
         if windows_target?
             emb3 = File.join(install_dir, "embedded3")
 
-            # pip is already installed in site-packages (~1.8 MiB)
-            delete File.join(emb3, "Lib", "ensurepip")
-
             # Unit tests bundled with the embedded packages
             Dir.glob(File.join(emb3, "Lib", "site-packages", "**", "{test,tests}")).each do |dir|
                 delete dir if File.directory?(dir)
@@ -77,6 +74,11 @@ build do
             Dir.glob(File.join(emb3, "**", "*.chm")).each do |chm|
                 delete chm
             end
+
+            # Build-time-only files: C headers, Cython declarations, static libraries (~1.1 MiB)
+            delete File.join(emb3, "Lib", "site-packages", "lxml", "includes")
+            delete File.join(emb3, "Lib", "site-packages", "win32", "libs")
+            delete File.join(emb3, "Lib", "site-packages", "win32com", "libs")
         end
 
         # TODO: Rather than move these, let's install them to the right place to start
@@ -167,22 +169,9 @@ build do
             # removing the local folder to reduce package size by ~0.5MB
             delete "#{install_dir}/embedded/share/locale"
 
-            # removing ensurepip from the embedded Python to reduce package size by ~1.8MB
-            delete "#{install_dir}/embedded/lib/python*/ensurepip"
-
             # Drop bundled unit-test directories from embedded Python wheels/deps (not used at agent runtime).
             # Deepest paths first so nested tests/ trees are removed safely.
             command "find #{install_dir}/embedded/lib -path '*/site-packages/*' -depth -type d -name tests -exec rm -rf {} +"
-
-            # Remove debug eBPF object files — they enable bpf_trace_printk logging
-            # and are only useful for local development, not deployed environments.
-            command "rm -f #{install_dir}/embedded/share/system-probe/ebpf/*-debug.o"
-            command "rm -f #{install_dir}/embedded/share/system-probe/ebpf/co-re/*-debug.o"
-
-            # Remove test-only eBPF object files
-            delete "#{install_dir}/embedded/share/system-probe/ebpf/co-re/error_telemetry.o"
-            delete "#{install_dir}/embedded/share/system-probe/ebpf/co-re/logdebug-test.o"
-            delete "#{install_dir}/embedded/share/system-probe/ebpf/co-re/sleepable.o"
 
             # Do not strip eBPF programs
             strip_exclude("#{install_dir}/embedded/share/system-probe/ebpf/*.o")
@@ -205,7 +194,8 @@ build do
               # The healthcheck will fail as the rpath doesn't contain install_dir
               command "inv omnibus.rpath-edit #{install_dir} #{install_dir}#{rpath_args}", cwd: Dir.pwd
               if preserve_installer_rpath
-                command "test \"$(patchelf --print-rpath #{installer_bin})\" = '#{install_dir}/embedded/lib'"
+                expected_rpath = "#{install_dir}/embedded/lib:#{File.dirname(install_dir)}/stable/embedded/lib"
+                command "test \"$(patchelf --print-rpath #{installer_bin})\" = '#{expected_rpath}'"
               end
             end
         end

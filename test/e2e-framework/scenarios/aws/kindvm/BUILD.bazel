@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "run.go",
         "run_args.go",
+        "test_workload.go",
     ],
     embedsrcs = ["agent_helm_values.yaml"],
     importpath = "github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/kindvm",
@@ -33,6 +34,8 @@ go_library(
         "//test/e2e-framework/components/kubernetes",
         "//test/e2e-framework/components/kubernetes/argorollouts",
         "//test/e2e-framework/components/kubernetes/cilium",
+        "//test/e2e-framework/components/kubernetes/kaischeduler",
+        "//test/e2e-framework/components/kubernetes/mokka",
         "//test/e2e-framework/components/kubernetes/vpa",
         "//test/e2e-framework/components/os",
         "//test/e2e-framework/resources/aws",

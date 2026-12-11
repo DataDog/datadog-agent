@@ -10,22 +10,29 @@ package controllers
 import (
 	"context"
 	"fmt"
+	"maps"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/zorkian/go-datadog-api.v2"
-	autoscalingv2 "k8s.io/api/autoscaling/v2beta1"
+	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic/dynamicinformer"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	kscheme "k8s.io/client-go/kubernetes/scheme"
+	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/tools/record"
 
 	datadogclientmock "github.com/DataDog/datadog-agent/comp/autoscaling/datadogclient/mock"
@@ -46,12 +53,12 @@ func newClient(objects ...runtime.Object) kubernetes.Interface {
 	client := fake.NewSimpleClientset(objects...)
 	client.Resources = []*metav1.APIResourceList{
 		{
-			GroupVersion: autoscalingGroup + "/v2beta1",
+			GroupVersion: autoscalingGroup + "/v2",
 			APIResources: []metav1.APIResource{
 				{
 					Name:    hpaResource,
 					Group:   autoscalingGroup,
-					Version: "v2beta1",
+					Version: "v2",
 				},
 			},
 		},
@@ -80,9 +87,11 @@ func newFakeHorizontalPodAutoscaler(name, ns string, uid string, metricName stri
 				{
 					Type: autoscalingv2.ExternalMetricSourceType,
 					External: &autoscalingv2.ExternalMetricSource{
-						MetricName: metricName,
-						MetricSelector: &metav1.LabelSelector{
-							MatchLabels: labels,
+						Metric: autoscalingv2.MetricIdentifier{
+							Name: metricName,
+							Selector: &metav1.LabelSelector{
+								MatchLabels: labels,
+							},
 						},
 					},
 				},
@@ -96,6 +105,7 @@ func newFakeAutoscalerController(t *testing.T, client kubernetes.Interface, isLe
 
 	eventBroadcaster := record.NewBroadcaster()
 	eventBroadcaster.StartLogging(t.Logf)
+	t.Cleanup(eventBroadcaster.Shutdown)
 
 	autoscalerController, _ := newAutoscalersController(
 		client,
@@ -103,9 +113,36 @@ func newFakeAutoscalerController(t *testing.T, client kubernetes.Interface, isLe
 		isLeaderFunc,
 		dcl,
 	)
-	autoscalerController.enableHPA(client, informerFactory)
+	require.NoError(t, autoscalerController.enableHPA(client, informerFactory, nil))
 
 	return autoscalerController, informerFactory
+}
+
+// newFakeLegacyHorizontalPodAutoscaler returns an autoscaling/v2beta1 or
+// autoscaling/v2beta2 HPA, as served by the dynamic client on clusters that
+// don't serve autoscaling/v2.
+func newFakeLegacyHorizontalPodAutoscaler(version, name, ns, uid, metricName string, labels map[string]string) *unstructured.Unstructured {
+	matchLabels := map[string]interface{}{}
+	for k, v := range labels {
+		matchLabels[k] = v
+	}
+	external := map[string]interface{}{
+		"metric": map[string]interface{}{"name": metricName, "selector": map[string]interface{}{"matchLabels": matchLabels}},
+	}
+	if version == "v2beta1" {
+		external = map[string]interface{}{"metricName": metricName, "metricSelector": map[string]interface{}{"matchLabels": matchLabels}}
+	}
+
+	hpa := &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": autoscalingGroup + "/" + version,
+		"kind":       "HorizontalPodAutoscaler",
+		"metadata":   map[string]interface{}{"name": name, "namespace": ns, "uid": uid},
+		"spec": map[string]interface{}{
+			"metrics": []interface{}{map[string]interface{}{"type": "External", "external": external}},
+		},
+	}}
+	hpa.SetAnnotations(makeAnnotations(metricName, labels))
+	return hpa
 }
 
 var alwaysLeader = func() bool { return true }
@@ -281,200 +318,307 @@ func TestUpdate(t *testing.T) {
 
 // TestAutoscalerController is an integration test of the AutoscalerController
 func TestAutoscalerController(t *testing.T) {
-	mockConfig := configmock.New(t)
-	mockConfig.SetInTest("kube_resources_namespace", "nsfoo")
+	synctest.Test(t, func(t *testing.T) {
+		mockConfig := configmock.New(t)
+		mockConfig.SetInTest("kube_resources_namespace", "nsfoo")
 
-	penTime := (int(time.Now().Unix()) - int(maxAge.Seconds()/2)) * 1000
-	name := custommetrics.GetConfigmapName()
+		penTime := (int(time.Now().Unix()) - int(maxAge.Seconds()/2)) * 1000
+		name := custommetrics.GetConfigmapName()
 
-	// Pre-load via the fake client tracker so the reflector's initial List
-	// surfaces the HPA. Creating after Start races with Watch registration
-	// and can drop the ADDED event.
-	mockedHPA := newFakeHorizontalPodAutoscaler(
-		"hpa_1",
-		"nsfoo",
-		"1",
-		"foo",
-		map[string]string{"foo": "bar"},
-	)
-	mockedHPA.Annotations = makeAnnotations("foo", map[string]string{"foo": "bar"})
+		// Pre-load via the fake client tracker so the reflector's initial List
+		// surfaces the HPA. Creating after Start races with Watch registration
+		// and can drop the ADDED event.
+		mockedHPA := newFakeHorizontalPodAutoscaler(
+			"hpa_1",
+			"nsfoo",
+			"1",
+			"foo",
+			map[string]string{"foo": "bar"},
+		)
+		mockedHPA.Annotations = makeAnnotations("foo", map[string]string{"foo": "bar"})
 
-	store, client := newFakeConfigMapStore(t, "nsfoo", name, nil, mockedHPA)
-	metricName := "foo"
-	ddSeries := []datadog.Series{
-		{
-			Metric: &metricName,
-			Points: []datadog.DataPoint{
-				makePoints(1531492452000, 12.01),
-				makePoints(penTime, 14.123),
-				makePoints(0, 25.12),
+		store, client := newFakeConfigMapStore(t, "nsfoo", name, nil, mockedHPA)
+		metricName := "foo"
+		ddSeries := []datadog.Series{
+			{
+				Metric: &metricName,
+				Points: []datadog.DataPoint{
+					makePoints(1531492452000, 12.01),
+					makePoints(penTime, 14.123),
+					makePoints(0, 25.12),
+				},
+				Scope: pointer.Ptr("foo:bar"),
 			},
-			Scope: pointer.Ptr("foo:bar"),
-		},
-	}
+		}
 
-	datadogClientComp := datadogclientmock.New(t).Comp
-	datadogClientComp.SetQueryMetricsFunc(func(int64, int64, string) ([]datadog.Series, error) {
-		return ddSeries, nil
-	})
+		datadogClientComp := datadogclientmock.New(t).Comp
+		datadogClientComp.SetQueryMetricsFunc(func(int64, int64, string) ([]datadog.Series, error) {
+			return ddSeries, nil
+		})
 
-	hctrl, inf := newFakeAutoscalerController(t, client, alwaysLeader, datadogClientComp)
-	hctrl.poller.refreshPeriod = 600
-	hctrl.poller.gcPeriodSeconds = 600
-	hctrl.autoscalers = make(chan interface{}, 1)
+		hctrl, inf := newFakeAutoscalerController(t, client, alwaysLeader, datadogClientComp)
+		hctrl.poller.refreshPeriod = 600
+		hctrl.poller.gcPeriodSeconds = 600
+		hctrl.autoscalers = make(chan interface{}, 1)
 
-	stop := make(chan struct{})
-	defer close(stop)
-	inf.Start(stop)
+		stop := make(chan struct{})
+		defer close(stop)
+		inf.Start(stop)
 
-	go hctrl.runHPA(stop)
+		go hctrl.runHPA(stop)
 
-	hctrl.runControllerLoop(stop)
+		hctrl.runControllerLoop(stop)
 
-	c := client.AutoscalingV2beta1()
-	require.NotNil(t, c)
+		c := client.AutoscalingV2()
+		require.NotNil(t, c)
 
-	timeoutDuration := 5 * time.Second
-	retryPeriod := 500 * time.Millisecond
+		timeoutDuration := 5 * time.Second
 
-	select {
-	case key := <-hctrl.autoscalers:
-		t.Logf("hctrl process key:%s", key)
-	case <-time.After(timeoutDuration):
-		require.FailNow(t, "Timeout waiting for HPAs to update")
-	}
+		select {
+		case key := <-hctrl.autoscalers:
+			t.Logf("hctrl process key:%s", key)
+		case <-time.After(timeoutDuration):
+			require.FailNow(t, "Timeout waiting for HPAs to update")
+		}
 
-	// Check local cache store is 1:1 with expectations
-	storedHPA, err := hctrl.autoscalersLister.ByNamespace(mockedHPA.Namespace).Get(mockedHPA.Name)
-	require.NoError(t, err)
-	require.Equal(t, storedHPA, mockedHPA)
+		// Check local cache store is 1:1 with expectations
+		storedHPA, err := hctrl.autoscalersLister.ByNamespace(mockedHPA.Namespace).Get(mockedHPA.Name)
+		require.NoError(t, err)
+		require.Equal(t, mockedHPA, storedHPA)
 
-	assertStoreFunc := func(c *assert.CollectT) {
+		synctest.Wait()
 		hctrl.toStore.m.Lock()
-		storeData := hctrl.toStore.data
+		storeData := maps.Clone(hctrl.toStore.data)
 		hctrl.toStore.m.Unlock()
-		assert.NotEmpty(c, storeData, "store should not be empty")
-		assert.Len(c, storeData, 1, "store should container only 1 element")
-	}
-	assert.EventuallyWithTf(t, assertStoreFunc, timeoutDuration, retryPeriod, "external state has not changed to 'true'; still false")
+		assert.NotEmpty(t, storeData, "store should not be empty")
+		assert.Len(t, storeData, 1, "store should container only 1 element")
 
-	hctrl.updateExternalMetrics()
+		hctrl.updateExternalMetrics()
 
-	// Test that the Global store contains the correct data
-	assertStoreUpdateFunc := func(c *assert.CollectT) {
+		// Test that the Global store contains the correct data
+		synctest.Wait()
 		storedExternal, err := store.ListAllExternalMetricValues()
-		assert.NoError(c, err)
-		assert.NotZero(c, len(storedExternal.External))
-		assert.Equal(c, storedExternal.External[0].Value, float64(14.123))
-		assert.Equal(c, storedExternal.External[0].Labels, map[string]string{"foo": "bar"})
-	}
-	assert.EventuallyWithTf(t, assertStoreUpdateFunc, timeoutDuration, retryPeriod, "Test that the Global store contains the correct data")
+		require.NoError(t, err)
+		require.NotEmpty(t, storedExternal.External)
+		assert.Equal(t, float64(14.123), storedExternal.External[0].Value)
+		assert.Equal(t, map[string]string{"foo": "bar"}, storedExternal.External[0].Labels)
 
-	// Update the Metrics
-	mockedHPA.Spec.Metrics = []autoscalingv2.MetricSpec{
-		{
-			Type: autoscalingv2.ExternalMetricSourceType,
-			External: &autoscalingv2.ExternalMetricSource{
-				MetricName: "foo",
-				MetricSelector: &metav1.LabelSelector{
-					MatchLabels: map[string]string{
-						"dcos_version": "2.1.9",
+		// Update the Metrics
+		mockedHPA.Spec.Metrics = []autoscalingv2.MetricSpec{
+			{
+				Type: autoscalingv2.ExternalMetricSourceType,
+				External: &autoscalingv2.ExternalMetricSource{
+					Metric: autoscalingv2.MetricIdentifier{
+						Name: "foo",
+						Selector: &metav1.LabelSelector{
+							MatchLabels: map[string]string{
+								"dcos_version": "2.1.9",
+							},
+						},
 					},
 				},
 			},
-		},
-	}
-	ddSeries = []datadog.Series{
-		{
-			Metric: &metricName,
-			Points: []datadog.DataPoint{
-				makePoints(1531492452000, 12.34),
-				makePoints(penTime, 1.01),
-				makePoints(0, 0.902),
+		}
+		ddSeries = []datadog.Series{
+			{
+				Metric: &metricName,
+				Points: []datadog.DataPoint{
+					makePoints(1531492452000, 12.34),
+					makePoints(penTime, 1.01),
+					makePoints(0, 0.902),
+				},
+				Scope: pointer.Ptr("dcos_version:2.1.9"),
 			},
-			Scope: pointer.Ptr("dcos_version:2.1.9"),
-		},
-	}
-	mockedHPA.Annotations = makeAnnotations("nginx.net.request_per_s", map[string]string{"dcos_version": "2.1.9"})
-	_, err = c.HorizontalPodAutoscalers(mockedHPA.Namespace).Update(context.TODO(), mockedHPA, metav1.UpdateOptions{})
-	require.NoError(t, err)
-	select {
-	case key := <-hctrl.autoscalers:
-		t.Logf("hctrl process key:%s", key)
-	case <-time.After(timeoutDuration):
-		require.FailNow(t, "Timeout waiting for HPAs to update")
-	}
-	storedHPA, err = hctrl.autoscalersLister.ByNamespace(mockedHPA.Namespace).Get(mockedHPA.Name)
-	require.NoError(t, err)
-	require.Equal(t, storedHPA, mockedHPA)
-	// Checking the local cache holds the correct Data.
-	ExtVal := autoscalers.InspectHPA(storedHPA)
-	key := custommetrics.ExternalMetricValueKeyFunc(ExtVal[0])
+		}
+		mockedHPA.Annotations = makeAnnotations("nginx.net.request_per_s", map[string]string{"dcos_version": "2.1.9"})
+		_, err = c.HorizontalPodAutoscalers(mockedHPA.Namespace).Update(context.TODO(), mockedHPA, metav1.UpdateOptions{})
+		require.NoError(t, err)
+		select {
+		case key := <-hctrl.autoscalers:
+			t.Logf("hctrl process key:%s", key)
+		case <-time.After(timeoutDuration):
+			require.FailNow(t, "Timeout waiting for HPAs to update")
+		}
+		storedHPA, err = hctrl.autoscalersLister.ByNamespace(mockedHPA.Namespace).Get(mockedHPA.Name)
+		require.NoError(t, err)
+		require.Equal(t, mockedHPA, storedHPA)
+		// Checking the local cache holds the correct Data.
+		ExtVal := autoscalers.InspectHPA(storedHPA)
+		key := custommetrics.ExternalMetricValueKeyFunc(ExtVal[0])
 
-	// Process and submit to the Global Store
-	assertProcessAndSubmitFunc := func(c *assert.CollectT) {
+		// Process and submit to the Global Store
+		synctest.Wait()
 		hctrl.toStore.m.Lock()
-		defer hctrl.toStore.m.Unlock()
-		// len(st) must be checked with the lock held to avoid race conditions
-		st := hctrl.toStore.data
-		assert.NotEmpty(c, st)
-		assert.Len(c, st, 1)
+		st := maps.Clone(hctrl.toStore.data)
+		hctrl.toStore.m.Unlock()
+		assert.NotEmpty(t, st)
+		assert.Len(t, st, 1)
 		// Not comparing timestamps to avoid flakyness.
-		assert.Equal(c, ExtVal[0].Ref, st[key].Ref)
-		assert.Equal(c, ExtVal[0].MetricName, st[key].MetricName)
-		assert.Equal(c, ExtVal[0].Labels, st[key].Labels)
-	}
-	assert.EventuallyWithTf(t, assertProcessAndSubmitFunc, timeoutDuration, retryPeriod, "Test process and submit to the Global Store")
+		assert.Equal(t, ExtVal[0].Ref, st[key].Ref)
+		assert.Equal(t, ExtVal[0].MetricName, st[key].MetricName)
+		assert.Equal(t, ExtVal[0].Labels, st[key].Labels)
 
-	hctrl.updateExternalMetrics()
+		hctrl.updateExternalMetrics()
 
-	assertUpdateFunc := func(c *assert.CollectT) {
-		storedExternal, err := store.ListAllExternalMetricValues()
-		assert.NoError(c, err)
-		assert.NotZero(c, len(storedExternal.External))
-		assert.Equal(c, storedExternal.External[0].Value, float64(1.01))
-		assert.Equal(c, storedExternal.External[0].Labels, map[string]string{"dcos_version": "2.1.9"})
-	}
-	assert.EventuallyWithTf(t, assertUpdateFunc, timeoutDuration, retryPeriod, "Test value update")
+		synctest.Wait()
+		storedExternal, err = store.ListAllExternalMetricValues()
+		require.NoError(t, err)
+		require.NotEmpty(t, storedExternal.External)
+		assert.Equal(t, float64(1.01), storedExternal.External[0].Value)
+		assert.Equal(t, map[string]string{"dcos_version": "2.1.9"}, storedExternal.External[0].Labels)
 
-	newMockedHPA := newFakeHorizontalPodAutoscaler(
-		"hpa_2",
-		"nsfoo",
-		"1",
-		"foo",
-		map[string]string{"foo": "bar"},
-	)
-	mockedHPA.Annotations = makeAnnotations("foo", map[string]string{"foo": "bar"})
+		newMockedHPA := newFakeHorizontalPodAutoscaler(
+			"hpa_2",
+			"nsfoo",
+			"1",
+			"foo",
+			map[string]string{"foo": "bar"},
+		)
+		mockedHPA.Annotations = makeAnnotations("foo", map[string]string{"foo": "bar"})
 
-	_, err = c.HorizontalPodAutoscalers("nsfoo").Create(context.TODO(), newMockedHPA, metav1.CreateOptions{})
-	require.NoError(t, err)
-	select {
-	case key := <-hctrl.autoscalers:
-		t.Logf("hctrl process key:%s", key)
-	case <-time.After(timeoutDuration):
-		require.FailNow(t, "Timeout waiting for HPAs to update")
-	}
+		_, err = c.HorizontalPodAutoscalers("nsfoo").Create(context.TODO(), newMockedHPA, metav1.CreateOptions{})
+		require.NoError(t, err)
+		select {
+		case key := <-hctrl.autoscalers:
+			t.Logf("hctrl process key:%s", key)
+		case <-time.After(timeoutDuration):
+			require.FailNow(t, "Timeout waiting for HPAs to update")
+		}
 
-	// Verify that a Delete removes the Data from the Global Store and decreases metricsProcessdCount
-	err = c.HorizontalPodAutoscalers("nsfoo").Delete(context.TODO(), newMockedHPA.Name, metav1.DeleteOptions{})
-	require.NoError(t, err)
+		// Verify that a Delete removes the Data from the Global Store and decreases metricsProcessdCount
+		err = c.HorizontalPodAutoscalers("nsfoo").Delete(context.TODO(), newMockedHPA.Name, metav1.DeleteOptions{})
+		require.NoError(t, err)
 
-	// Verify that a Delete removes the Data from the Global Store
-	err = c.HorizontalPodAutoscalers("nsfoo").Delete(context.TODO(), mockedHPA.Name, metav1.DeleteOptions{})
-	require.NoError(t, err)
+		// Verify that a Delete removes the Data from the Global Store
+		err = c.HorizontalPodAutoscalers("nsfoo").Delete(context.TODO(), mockedHPA.Name, metav1.DeleteOptions{})
+		require.NoError(t, err)
 
-	assertDeleteFunc := func(c *assert.CollectT) {
-		storedExternal, err := store.ListAllExternalMetricValues()
-		assert.NoError(c, err)
-		assert.Len(c, storedExternal.External, 0)
+		synctest.Wait()
+		storedExternal, err = store.ListAllExternalMetricValues()
+		require.NoError(t, err)
+		assert.Len(t, storedExternal.External, 0)
 		hctrl.toStore.m.Lock()
-		defer hctrl.toStore.m.Unlock()
-		// len(st) must be checked with the lock held to avoid race conditions
-		st := hctrl.toStore.data
-		assert.NotNil(c, st)
-		assert.Len(c, st, 0, "Len should be nil", "current len:", len(st))
+		st = maps.Clone(hctrl.toStore.data)
+		hctrl.toStore.m.Unlock()
+		assert.Empty(t, st)
+	})
+}
+
+// TestAutoscalerControllerLegacyHPAVersions is an integration test of the
+// AutoscalerController on clusters that don't serve autoscaling/v2, where the
+// HPAs are watched with the dynamic informer. It runs in a synctest bubble:
+// synctest.Wait returns once every goroutine is blocked but doesn't advance
+// the fake clock, so waitForSync blocks on the processed keys instead, letting
+// the cache sync polling and the work queue's rate limiting delay elapse.
+func TestAutoscalerControllerLegacyHPAVersions(t *testing.T) {
+	for _, version := range []string{"v2beta2", "v2beta1"} {
+		t.Run(version, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				mockConfig := configmock.New(t)
+				mockConfig.SetInTest("kube_resources_namespace", "nsfoo")
+
+				ctx := t.Context()
+
+				hpaGVR := schema.GroupVersionResource{Group: autoscalingGroup, Version: version, Resource: hpaResource}
+				client := fake.NewSimpleClientset()
+				client.Resources = []*metav1.APIResourceList{{
+					GroupVersion: hpaGVR.GroupVersion().String(),
+					APIResources: []metav1.APIResource{{Name: hpaResource, Group: autoscalingGroup, Version: version}},
+				}}
+				dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+					map[schema.GroupVersionResource]string{hpaGVR: "HorizontalPodAutoscalerList"},
+					newFakeLegacyHorizontalPodAutoscaler(version, "hpa_1", "nsfoo", "1", "foo", map[string]string{"foo": "bar"}),
+				)
+				dynamicInformerFactory := dynamicinformer.NewDynamicSharedInformerFactory(dynamicClient, 0)
+
+				eventBroadcaster := record.NewBroadcaster()
+				eventBroadcaster.StartRecordingToSink(&typedcorev1.EventSinkImpl{Interface: client.CoreV1().Events("")})
+				defer eventBroadcaster.Shutdown()
+
+				hctrl, err := newAutoscalersController(
+					client,
+					eventBroadcaster.NewRecorder(kscheme.Scheme, corev1.EventSource{Component: "FakeAutoscalerController"}),
+					alwaysLeader,
+					datadogclientmock.New(t).Comp,
+				)
+				require.NoError(t, err)
+				require.NoError(t, hctrl.enableHPA(client, informers.NewSharedInformerFactory(client, 0), dynamicInformerFactory))
+				hctrl.autoscalers = make(chan interface{}, 1)
+
+				stop := make(chan struct{})
+				defer close(stop)
+				dynamicInformerFactory.Start(stop)
+				go hctrl.runHPA(stop)
+
+				waitForSync := func() {
+					select {
+					case key := <-hctrl.autoscalers:
+						t.Logf("hctrl process key:%s", key)
+					case <-time.After(5 * time.Second):
+						require.FailNow(t, "Timeout waiting for HPAs to update")
+					}
+				}
+				assertLocalStore := func(labels map[string]string) {
+					synctest.Wait()
+					hctrl.toStore.m.Lock()
+					defer hctrl.toStore.m.Unlock()
+					if assert.Len(t, hctrl.toStore.data, 1) {
+						for _, em := range hctrl.toStore.data {
+							assert.Equal(t, "foo", em.MetricName)
+							assert.Equal(t, labels, em.Labels)
+							assert.Equal(t, custommetrics.ObjectReference{Type: "horizontal", Name: "hpa_1", Namespace: "nsfoo", UID: "1"}, em.Ref)
+						}
+					}
+				}
+
+				waitForSync()
+				assertLocalStore(map[string]string{"foo": "bar"})
+
+				// The event is recorded on the autoscaling/v2beta* HPA
+				synctest.Wait()
+				events, err := client.CoreV1().Events("nsfoo").List(ctx, metav1.ListOptions{})
+				require.NoError(t, err)
+				if assert.Len(t, events.Items, 1) {
+					assert.Equal(t, hpaGVR.GroupVersion().String(), events.Items[0].InvolvedObject.APIVersion)
+					assert.Equal(t, "HorizontalPodAutoscaler", events.Items[0].InvolvedObject.Kind)
+					assert.Equal(t, "hpa_1", events.Items[0].InvolvedObject.Name)
+					assert.Equal(t, autoscalerNowHandleMsgEvent, events.Items[0].Reason)
+				}
+
+				// The GC goes through the dynamic informer lister
+				stale := custommetrics.ExternalMetricValue{
+					MetricName: "bar",
+					Ref:        custommetrics.ObjectReference{Type: "horizontal", Name: "hpa_1", Namespace: "nsfoo", UID: "1"},
+				}
+				hctrl.toStore.m.Lock()
+				err = hctrl.store.SetExternalMetricValues(maps.Clone(hctrl.toStore.data))
+				hctrl.toStore.m.Unlock()
+				require.NoError(t, err)
+				require.NoError(t, hctrl.store.SetExternalMetricValues(map[string]custommetrics.ExternalMetricValue{custommetrics.ExternalMetricValueKeyFunc(stale): stale}))
+				hctrl.gc()
+				storedMetrics, err := hctrl.store.ListAllExternalMetricValues()
+				require.NoError(t, err)
+				require.Len(t, storedMetrics.External, 1)
+				assert.Equal(t, "foo", storedMetrics.External[0].MetricName)
+
+				// Update the metric labels
+				_, err = dynamicClient.Resource(hpaGVR).Namespace("nsfoo").Update(ctx,
+					newFakeLegacyHorizontalPodAutoscaler(version, "hpa_1", "nsfoo", "1", "foo", map[string]string{"dcos_version": "2.1.9"}),
+					metav1.UpdateOptions{},
+				)
+				require.NoError(t, err)
+				waitForSync()
+				assertLocalStore(map[string]string{"dcos_version": "2.1.9"})
+
+				// Delete the HPA
+				require.NoError(t, dynamicClient.Resource(hpaGVR).Namespace("nsfoo").Delete(ctx, "hpa_1", metav1.DeleteOptions{}))
+				synctest.Wait()
+				hctrl.toStore.m.Lock()
+				defer hctrl.toStore.m.Unlock()
+				assert.Empty(t, hctrl.toStore.data)
+			})
+		})
 	}
-	assert.EventuallyWithTf(t, assertDeleteFunc, timeoutDuration, retryPeriod, "Verify that a Delete removes the Data from the Global Store")
 }
 
 func TestAutoscalerSync(t *testing.T) {
@@ -489,7 +633,7 @@ func TestAutoscalerSync(t *testing.T) {
 		map[string]string{"foo": "bar"},
 	)
 
-	err := inf.Autoscaling().V2beta1().HorizontalPodAutoscalers().Informer().GetStore().Add(obj)
+	err := inf.Autoscaling().V2().HorizontalPodAutoscalers().Informer().GetStore().Add(obj)
 	require.NoError(t, err)
 	key := "default/hpa_1"
 	err = hctrl.syncHPA(key)
@@ -528,16 +672,18 @@ func TestAutoscalerControllerGC(t *testing.T) {
 				},
 				TypeMeta: metav1.TypeMeta{
 					Kind:       "HorizontalPodAutoscaler",
-					APIVersion: "v2beta1",
+					APIVersion: "v2",
 				},
 				Spec: autoscalingv2.HorizontalPodAutoscalerSpec{
 					Metrics: []autoscalingv2.MetricSpec{
 						{
 							Type: autoscalingv2.ExternalMetricSourceType,
 							External: &autoscalingv2.ExternalMetricSource{
-								MetricName: "requests_per_s",
-								MetricSelector: &metav1.LabelSelector{
-									MatchLabels: map[string]string{"bar": "baz"},
+								Metric: autoscalingv2.MetricIdentifier{
+									Name: "requests_per_s",
+									Selector: &metav1.LabelSelector{
+										MatchLabels: map[string]string{"bar": "baz"},
+									},
 								},
 							},
 						},

@@ -1,0 +1,2 @@
+# ci.yml includes a.yml, which includes ci.yml again.
+include: a.yml

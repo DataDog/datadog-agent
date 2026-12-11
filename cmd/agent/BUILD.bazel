@@ -1,6 +1,6 @@
 load("@rules_go//go:def.bzl", "go_library")
 load("//bazel/rules/go:go_binary.bzl", "dd_agent_go_binary")
-load("//tasks:build_tags.bzl", "AGENT_HEROKU_TAGS", "AGENT_TAGS", "COMMON_TAGS")
+load("//tasks:build_tags.bzl", "AGENT_HEROKU_TAGS", "AGENT_TAGS")
 
 package(default_package_metadata = ["//:package_metadata"])
 
@@ -173,7 +173,6 @@ go_library(
 
 dd_agent_go_binary(
     name = "agent",
-    # keep
     srcs = select({
         "@platforms//os:windows": ["//cmd/agent/windows_resources:rsrc"],
         "//conditions:default": [],
@@ -190,8 +189,8 @@ dd_agent_go_binary(
 # Instead, we just expose a different target.
 dd_agent_go_binary(
     name = "agent-heroku",
+    basename = "agent",
     embed = [":agent_lib"],
-    # keep
-    exact_gotags = sorted(COMMON_TAGS | AGENT_HEROKU_TAGS),
+    gotags = AGENT_HEROKU_TAGS,
     visibility = ["//visibility:public"],
 )

@@ -42,11 +42,13 @@ Use the ECR pull-through cache set up in the `datadog-agent-qa` account (`669783
 
 Do not hardcode the registry host; read it from the runner parameter store. See [ECR pull-through cache](../../doc/how-to/test/e2e/dependencies.md#ecr-pull-through-cache) for the idiom, the Kind caveat, and how to run such a test locally.
 
+Direct `public.ecr.aws` / `mirror.gcr.io` references and hardcoded `*.dkr.ecr.*.amazonaws.com` hosts in Go string literals and YAML scalars under `test/new-e2e/` are checked mechanically by `dda inv linter.ast-grep` (`lint_ast_grep`, with per-file legacy ceilings in `internal/tools/ast-grep/allowlists/no-e2e-*.json`). Documented exceptions (GCP-only `mirror.gcr.io` tests, ECS Fargate `public.ecr.aws` pins, unit tests of ECR URL parsers, or local-only `ImagePullRegistry == ""` fallbacks) should use a named inline suppression with a reason (`// ast-grep-ignore: <rule-id> -- <reason>` in Go, `# ast-grep-ignore: <rule-id> -- <reason>` in YAML) rather than adding to legacy allowlists. Still flag bare DockerHub image references with no registry, `.tmpl` compose/Helm templates, unproxied standalone Dockerfiles, concatenated or dynamically assembled registry URLs, and GCP/Azure mirror habits imported into AWS tests.
+
 #### System package installs (apt, yum, dnf, zypper, ...)
 If your test requires a package unavailable on a bare VM, in order of preference:
 - Avoid it (e.g. you rarely need `jq`: parse JSON in go)
 - Use a containerized environment cached via the previous method. Many tools ship prebuilt container images you can run directly.
-- Prebake it into a custom machine image, as done for the `Ubuntu2204E2E` OS flavor. See [Custom AMIs](../../doc/how-to/test/e2e/custom-amis.md), which also lists what the `-e2e` images already ship.
+- Prebake it into the machine image: every `platforms.json` image is prebaked (built from ami-builder's `-e2e` entries, mapped to our suffix-less keys through `platforms_key`). See [Custom AMIs](../../doc/how-to/test/e2e/custom-amis.md) and [what the images already ship](../../doc/how-to/test/e2e/dependencies.md#prebake-into-the-machine-image).
 - Store your package installer on an internal package repository. See [Other dependencies](#other-dependencies)
 
 Running package managers on the VM exposes you to rate limiting from upstream mirrors and to _changes_ in their packages - removed, renamed, or incompatible versions. Also see [Pin your dependencies](#pin-your-dependencies).

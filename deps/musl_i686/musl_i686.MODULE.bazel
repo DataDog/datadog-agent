@@ -1,0 +1,15 @@
+http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+
+# Bootlin i686 musl cross (gcc + sysroot). gcc is an x86_64 Linux ELF.
+# SHA-256 from the published .sha256 sidecar next to the tarball.
+# Kept as an unextracted http_file because the tarball contains case-colliding
+# terminfo hardlinks that fail client-side extraction on case-insensitive macOS
+# filesystems even when compiling remotely via --config=rbe.
+http_file(
+    name = "bootlin_i686_musl",
+    downloaded_file_path = "x86-i686--musl--stable-2026.08-1.tar.xz",
+    sha256 = "72f5e80c6d5b47eac20d63634b56d49600600230bbb33c621f83250a9d6b3cb4",
+    urls = [
+        "https://toolchains.bootlin.com/downloads/releases/toolchains/x86-i686/tarballs/x86-i686--musl--stable-2026.08-1.tar.xz",
+    ],
+)

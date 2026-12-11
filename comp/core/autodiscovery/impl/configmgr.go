@@ -29,25 +29,31 @@ import (
 
 // configManager implements the logic of handling additions and removals of
 // configs (which may or may not be templates) and services, and reconciling
-// those together to resolve templates.
+// those together to resolve templates. It also publishes the resulting
+// scheduling changes to the scheduler controller.
 //
-// This type is threadsafe, internally using a mutex to serialize operations.
+// This type is threadsafe. Mutations and publication are serialized under the
+// same mutex; scheduler callbacks run asynchronously.
 type configManager interface {
 	// processNewService handles a new service
-	processNewService(svc listeners.Service) integration.ConfigChanges
+	processNewService(svc listeners.Service)
 
 	// processDelService handles removal of a service, unscheduling any configs
 	// that had been resolved for it.
-	processDelService(svc listeners.Service) integration.ConfigChanges
+	processDelService(svc listeners.Service)
+
+	// processUpdatedService replaces old with svc and publishes the resulting
+	// changes as one batch.
+	processUpdatedService(old, svc listeners.Service)
 
 	// processNewConfig handles a new config
-	processNewConfig(config integration.Config) (integration.ConfigChanges, map[checkid.ID]checkid.ID)
+	processNewConfig(config integration.Config)
 
 	// processDelConfigs handles removal of a config, unscheduling the config
 	// itself or, if it is a template, any configs resolved from it.  Note that
 	// this applies to a slice of configs, where the other methods in this
 	// interface apply to only one config.
-	processDelConfigs(configs []integration.Config) integration.ConfigChanges
+	processDelConfigs(configs []integration.Config)
 
 	// mapOverLoadedConfigs calls the given function with a map of all
 	// loaded configs (those which have been scheduled but not unscheduled).
@@ -66,10 +72,6 @@ type configManager interface {
 
 	// stop tears down background discovery worker.
 	stop()
-
-	// discoveredChanges returns a channel that emits ConfigChanges produced
-	// asynchronously by the configuration-discovery worker.
-	discoveredChanges() <-chan integration.ConfigChanges
 }
 
 // serviceAndADIDs bundles a service and its associated AD identifiers.
@@ -92,6 +94,10 @@ type reconcilingConfigManager struct {
 
 	// m synchronizes all operations on this struct.
 	m sync.Mutex
+
+	// publish is called with m held, after each mutation. It must only enqueue
+	// scheduler work and must not call back into the manager. It must not be nil.
+	publish func(integration.ConfigChanges, map[checkid.ID]checkid.ID)
 
 	// activeConfigs contains an entry for each config from the config
 	// providers, keyed by its digest.  This is the "base truth" of configs --
@@ -118,8 +124,7 @@ type reconcilingConfigManager struct {
 
 	// scheduledConfigs contains an entry for each scheduled config, keyed
 	// by its digest.  This is a mix of resolved templates and non-template
-	// configs.  The returned integration.ConfigChanges from interface
-	// methods correspond exactly to changes in this map.
+	// configs. Published ConfigChanges correspond exactly to changes in this map.
 	scheduledConfigs map[string]integration.Config
 
 	// nonTemplateResolutions maps raw non-template config digests to the exact
@@ -145,8 +150,9 @@ type reconcilingConfigManager struct {
 var _ configManager = &reconcilingConfigManager{}
 
 // newReconcilingConfigManager creates a new, empty reconcilingConfigManager.
-func newReconcilingConfigManager(secretResolver secrets.Component, healthPlatform healthplatformdef.Component, staticConfigIndex *listeners.StaticConfigIndex, disco discoverer.ConfigDiscoverer, telStore *actelemetry.Store) configManager {
+func newReconcilingConfigManager(secretResolver secrets.Component, healthPlatform healthplatformdef.Component, staticConfigIndex *listeners.StaticConfigIndex, disco discoverer.ConfigDiscoverer, telStore *actelemetry.Store, publish func(integration.ConfigChanges, map[checkid.ID]checkid.ID)) configManager {
 	cm := &reconcilingConfigManager{
+		publish:                publish,
 		activeConfigs:          map[string]integration.Config{},
 		activeServices:         map[string]serviceAndADIDs{},
 		templatesByADID:        newMultimap(),
@@ -164,10 +170,34 @@ func newReconcilingConfigManager(secretResolver secrets.Component, healthPlatfor
 }
 
 // processNewService implements configManager#processNewService.
-func (cm *reconcilingConfigManager) processNewService(svc listeners.Service) integration.ConfigChanges {
+func (cm *reconcilingConfigManager) processNewService(svc listeners.Service) {
 	cm.m.Lock()
 	defer cm.m.Unlock()
 
+	cm.publish(cm.addService(svc), nil)
+}
+
+// processDelService implements configManager#processDelService.
+func (cm *reconcilingConfigManager) processDelService(svc listeners.Service) {
+	cm.m.Lock()
+	defer cm.m.Unlock()
+
+	cm.publish(cm.removeService(svc), nil)
+}
+
+// processUpdatedService implements configManager#processUpdatedService.
+func (cm *reconcilingConfigManager) processUpdatedService(old, svc listeners.Service) {
+	cm.m.Lock()
+	defer cm.m.Unlock()
+
+	changes := cm.removeService(old)
+	changes.Merge(cm.addService(svc))
+	cm.publish(changes, nil)
+}
+
+// addService tracks a new service and returns the resulting changes. It must
+// be called with cm.m held.
+func (cm *reconcilingConfigManager) addService(svc listeners.Service) integration.ConfigChanges {
 	svcID := svc.GetServiceID()
 	if _, found := cm.activeServices[svcID]; found {
 		log.Debugf("Service %s is already tracked by autodiscovery", svcID)
@@ -196,11 +226,9 @@ func (cm *reconcilingConfigManager) processNewService(svc listeners.Service) int
 	return cm.applyChanges(changes)
 }
 
-// processDelService implements configManager#processDelService.
-func (cm *reconcilingConfigManager) processDelService(svc listeners.Service) integration.ConfigChanges {
-	cm.m.Lock()
-	defer cm.m.Unlock()
-
+// removeService stops tracking a service and returns the resulting changes. It
+// must be called with cm.m held.
+func (cm *reconcilingConfigManager) removeService(svc listeners.Service) integration.ConfigChanges {
 	svcID := svc.GetServiceID()
 	svcAndADIDs, found := cm.activeServices[svcID]
 	if !found {
@@ -228,7 +256,7 @@ func (cm *reconcilingConfigManager) processDelService(svc listeners.Service) int
 }
 
 // processNewConfig implements configManager#processNewConfig.
-func (cm *reconcilingConfigManager) processNewConfig(config integration.Config) (integration.ConfigChanges, map[checkid.ID]checkid.ID) {
+func (cm *reconcilingConfigManager) processNewConfig(config integration.Config) {
 	cm.m.Lock()
 	defer cm.m.Unlock()
 
@@ -237,7 +265,8 @@ func (cm *reconcilingConfigManager) processNewConfig(config integration.Config) 
 	digest := config.Digest()
 	if _, found := cm.activeConfigs[digest]; found {
 		log.Debugf("Config %s (digest %s) is already tracked by autodiscovery", config.Name, config.Digest())
-		return integration.ConfigChanges{}, changedIDsOfSecretsWithConfigs
+		cm.publish(integration.ConfigChanges{}, changedIDsOfSecretsWithConfigs)
+		return
 	}
 
 	// Execute the steps outlined in the comment on reconcilingConfigManager:
@@ -265,7 +294,8 @@ func (cm *reconcilingConfigManager) processNewConfig(config integration.Config) 
 		if err != nil {
 			if len(decryptedConfig.Instances) == 0 {
 				log.Errorf("Unable to resolve secrets for config '%s', dropping check configuration, err: %s", config.Name, err.Error())
-				return cm.applyChanges(changes), changedIDsOfSecretsWithConfigs
+				cm.publish(cm.applyChanges(changes), changedIDsOfSecretsWithConfigs)
+				return
 			}
 			log.Warnf("Unable to resolve secrets for some instances of config '%s', dropping instances that failed to decrypt, err: %s", config.Name, err.Error())
 		}
@@ -297,15 +327,25 @@ func (cm *reconcilingConfigManager) processNewConfig(config integration.Config) 
 	}
 
 	//  4. update scheduledConfigs
-	return cm.applyChanges(changes), changedIDsOfSecretsWithConfigs
+	cm.publish(cm.applyChanges(changes), changedIDsOfSecretsWithConfigs)
 }
 
 // processDelConfigs implements configManager#processDelConfigs.
-func (cm *reconcilingConfigManager) processDelConfigs(configs []integration.Config) integration.ConfigChanges {
+func (cm *reconcilingConfigManager) processDelConfigs(configs []integration.Config) {
 	cm.m.Lock()
 	defer cm.m.Unlock()
 
 	var allChanges integration.ConfigChanges
+	// Services matching any removed template. They are reconciled once, after
+	// every template of the batch is removed: reconciling a service against a
+	// partially removed batch can schedule a config that a later removal of
+	// the same batch unschedules (e.g. container_collect_all replacing an
+	// annotation logs config that was just removed, until its own template is
+	// removed too). The scheduler controller lets a schedule in a batch
+	// override an unschedule of the same config, so that config would stay
+	// scheduled while the config manager no longer tracks it, and never
+	// unschedules it.
+	matchingServices := map[string]struct{}{}
 	for _, config := range configs {
 		digest := config.Digest()
 		if _, found := cm.activeConfigs[digest]; !found {
@@ -323,17 +363,11 @@ func (cm *reconcilingConfigManager) processDelConfigs(configs []integration.Conf
 		var changes integration.ConfigChanges
 		if config.IsTemplate() {
 			//  2. update templatesByADID or servicesByADID to match
-			matchingServices := map[string]struct{}{}
 			for _, adID := range config.ADIdentifiers {
 				cm.templatesByADID.remove(adID, digest)
 				for _, svcID := range cm.servicesByADID.get(adID) {
 					matchingServices[svcID] = struct{}{}
 				}
-			}
-
-			//  3. update serviceResolutions, generating changes
-			for svcID := range matchingServices {
-				changes.Merge(cm.reconcileService(svcID))
 			}
 		} else if resolvedDigest, found := cm.nonTemplateResolutions[digest]; found {
 			// Prefer the exact resolved config that was scheduled earlier.  If
@@ -352,7 +386,15 @@ func (cm *reconcilingConfigManager) processDelConfigs(configs []integration.Conf
 		allChanges.Merge(cm.applyChanges(changes))
 	}
 
-	return allChanges
+	//  3. update serviceResolutions, generating changes
+	var changes integration.ConfigChanges
+	for svcID := range matchingServices {
+		changes.Merge(cm.reconcileService(svcID))
+	}
+	//  4. update scheduledConfigs
+	allChanges.Merge(cm.applyChanges(changes))
+
+	cm.publish(allChanges, nil)
 }
 
 // mapOverLoadedConfigs implements configManager#mapOverLoadedConfigs.
@@ -548,7 +590,7 @@ func (cm *reconcilingConfigManager) clearTemplateResolutionFailure(tpl integrati
 		return
 	}
 	issueID := admisconfig.TemplateIssueID + ":" + tpl.Name + ":" + svc.GetServiceID() + ":" + tpl.Digest()
-	cm.healthPlatform.ResolveIssue(issueID)
+	_ = cm.healthPlatform.ResolveIssue(issueID)
 }
 
 // clearTemplateResolutionFailureByID clears a health issue using string identifiers.
@@ -558,7 +600,7 @@ func (cm *reconcilingConfigManager) clearTemplateResolutionFailureByID(tplName, 
 		return
 	}
 	issueID := admisconfig.TemplateIssueID + ":" + tplName + ":" + svcID + ":" + tplDigest
-	cm.healthPlatform.ResolveIssue(issueID)
+	_ = cm.healthPlatform.ResolveIssue(issueID)
 }
 
 func (cm *reconcilingConfigManager) addStaticConfigIndex(config integration.Config) {

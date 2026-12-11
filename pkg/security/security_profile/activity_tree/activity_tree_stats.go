@@ -32,7 +32,62 @@ type Stats struct {
 	CapabilityNodes int64
 	SizeBytes       int64
 
+	// path-pattern merging counters
+	FileNodesMerged       int64
+	FilePatternLookupHits int64
+
+	// patternCfg is per-tree, set via SetPathPatternConfig. Unexported
+	// so it is not serialized.
+	patternCfg PathPatternConfig
+	// movedNodes maps the NodeBase of every node folded by a merge to the
+	// NodeBase that absorbed it, until drained by TakeMovedNodes.
+	movedNodes map[*NodeBase]*NodeBase
+
 	counts map[model.EventType]*statsPerEventType
+}
+
+func (stats *Stats) recordMovedNode(from, to *NodeBase) {
+	if stats == nil {
+		return
+	}
+	if stats.movedNodes == nil {
+		stats.movedNodes = make(map[*NodeBase]*NodeBase)
+	}
+	stats.movedNodes[from] = to
+}
+
+// TakeMovedNodes returns, for every node folded by a merge since the last
+// call, the node that now holds its observations, and clears the record.
+func (stats *Stats) TakeMovedNodes() map[*NodeBase]*NodeBase {
+	if stats == nil {
+		return nil
+	}
+	moved := stats.movedNodes
+	stats.movedNodes = nil
+	for from, to := range moved {
+		for next, ok := moved[to]; ok; next, ok = moved[to] {
+			to = next
+		}
+		moved[from] = to
+	}
+	return moved
+}
+
+// SetPathPatternConfig enables (or disables) path-pattern merging on the
+// tree owning these stats.
+func (stats *Stats) SetPathPatternConfig(cfg PathPatternConfig) {
+	if stats == nil {
+		return
+	}
+	stats.patternCfg = cfg
+}
+
+// PathPatternConfig returns the current path-pattern merging configuration.
+func (stats *Stats) PathPatternConfig() PathPatternConfig {
+	if stats == nil {
+		return PathPatternConfig{}
+	}
+	return stats.patternCfg
 }
 
 type statsPerEventType struct {
@@ -88,14 +143,11 @@ func (stats *Stats) ApproximateSize() int64 {
 // backings, map buckets, struct headers). Used by V2 callers for max-size checks and
 // the profile_size RAM metric.
 func (stats *Stats) HeapSize() int64 {
-	if stats.SizeBytes == 0 {
-		return stats.ApproximateSize()
-	}
-	return stats.SizeBytes
+	return max(0, stats.SizeBytes)
 }
 
-// SendStats sends metrics to Datadog
-func (stats *Stats) SendStats(client statsd.ClientInterface, treeType string) error {
+// SendStats sends metrics to Datadog. extraTags are added to the per-profile v2 metrics.
+func (stats *Stats) SendStats(client statsd.ClientInterface, treeType string, extraTags ...string) error {
 	treeTypeTag := "tree_type:" + treeType
 
 	tags := []string{treeTypeTag, "", ""}
@@ -125,6 +177,20 @@ func (stats *Stats) SendStats(client statsd.ClientInterface, treeType string) er
 					return fmt.Errorf("couldn't send %s metric: %w", metrics.MetricActivityDumpEventDropped, err)
 				}
 			}
+		}
+	}
+
+	treeTag := append([]string{treeTypeTag}, extraTags...)
+	if value := stats.FileNodesMerged; value > 0 {
+		stats.FileNodesMerged = 0
+		if err := client.Count(metrics.MetricSecurityProfileV2PathPatternsFileNodesMerged, value, treeTag, 1.0); err != nil {
+			return fmt.Errorf("couldn't send %s metric: %w", metrics.MetricSecurityProfileV2PathPatternsFileNodesMerged, err)
+		}
+	}
+	if value := stats.FilePatternLookupHits; value > 0 {
+		stats.FilePatternLookupHits = 0
+		if err := client.Count(metrics.MetricSecurityProfileV2PathPatternsLookupHits, value, treeTag, 1.0); err != nil {
+			return fmt.Errorf("couldn't send %s metric: %w", metrics.MetricSecurityProfileV2PathPatternsLookupHits, err)
 		}
 	}
 

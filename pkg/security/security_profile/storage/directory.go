@@ -36,8 +36,9 @@ import (
 const directoryPerm = fs.FileMode(0750)
 
 type profileEntry struct {
-	selector  cgroupModel.WorkloadSelector
-	filePaths []string // a same profile can be stored using multiple file formats
+	selector   cgroupModel.WorkloadSelector
+	shortImage string
+	filePaths  []string // a same profile can be stored using multiple file formats
 }
 
 // Directory is a local storage for security profiles
@@ -98,6 +99,16 @@ func ClearLocalProfilesOnStart(directoryPath string) error {
 	return nil
 }
 
+// ValidateProfileName checks that a profile name can safely be used as a filename inside the
+// storage directory. The name can come from an untrusted source (e.g. the metadata of an activity
+// dump provided to the transcoding API), so it must not be able to escape the directory.
+func ValidateProfileName(name string) error {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\\x00") {
+		return fmt.Errorf("invalid profile name %q", name)
+	}
+	return nil
+}
+
 // profileNameFromFile returns the profile name encoded in a storage filename. Persist writes
 // files as "<name>.<format>" (with an optional ".gz" suffix), so the name is the filename with
 // those extensions stripped. Used to attribute an on-disk file back to its profile selector.
@@ -105,6 +116,9 @@ func profileNameFromFile(filename string) string {
 	filename = strings.TrimSuffix(filename, ".gz")
 	return strings.TrimSuffix(filename, filepath.Ext(filename))
 }
+
+// ErrUnresolvedWorkloadSelector is returned when a profile has no container or cgroup ID, or lacks the matching image_name or service tag
+var ErrUnresolvedWorkloadSelector = errors.New("workload selector not resolved")
 
 type profileFile struct {
 	path  string
@@ -176,20 +190,26 @@ func NewDirectory(directoryPath string, maxProfiles int) (*Directory, error) {
 		pProto, err := profile.LoadProtoFromFile(file.path)
 		if err != nil {
 			seclog.Warnf("failed to load profile from file [%s]: %s", file.path, err)
+			if errors.Is(err, profile.ErrDecodeProtobufProfile) {
+				_ = os.Remove(file.path)
+			}
 			continue
 		}
 		if pProto.Metadata == nil {
 			seclog.Warnf("profile loaded from file [%s] has no metadata", file.path)
+			_ = os.Remove(file.path)
 			continue
 		}
 		if pProto.Selector == nil {
 			seclog.Warnf("profile loaded from file [%s] has no selector", file.path)
+			_ = os.Remove(file.path)
 			continue
 		}
 
 		profiles.Add(pProto.Metadata.Name, &profileEntry{
-			selector:  cgroupModel.ProtoToWorkloadSelector(pProto.Selector),
-			filePaths: []string{file.path},
+			selector:   cgroupModel.ProtoToWorkloadSelector(pProto.Selector),
+			shortImage: profile.ShortImageFromProto(pProto),
+			filePaths:  []string{file.path},
 		})
 	}
 
@@ -203,6 +223,14 @@ func NewDirectory(directoryPath string, maxProfiles int) (*Directory, error) {
 
 // Persist persists the provided profile to the directory
 func (d *Directory) Persist(request config.StorageRequest, p *profile.Profile, raw *bytes.Buffer) error {
+	if err := ValidateProfileName(p.Metadata.Name); err != nil {
+		return err
+	}
+	selector := p.GetWorkloadSelector()
+	if selector == nil {
+		return ErrUnresolvedWorkloadSelector
+	}
+
 	filename := fmt.Sprintf("%s.%s", p.Metadata.Name, request.Format.String())
 
 	if request.Compression {
@@ -248,15 +276,21 @@ func (d *Directory) Persist(request config.StorageRequest, p *profile.Profile, r
 
 	seclog.Infof("[%s] file for [%s] written at: [%s]", request.Format, p.GetSelectorStr(), filePath)
 
+	shortImage := p.ShortImage()
+
 	d.profilesLock.Lock()
 	entry, ok := d.profiles.Get(p.Metadata.Name)
 	if ok && !slices.Contains(entry.filePaths, filePath) { // the file can already exist if the profile was updated
 		entry.filePaths = append(entry.filePaths, filePath)
 	} else if !ok {
 		d.profiles.Add(p.Metadata.Name, &profileEntry{
-			selector:  *p.GetWorkloadSelector(),
-			filePaths: []string{filePath},
+			selector:   *selector,
+			shortImage: shortImage,
+			filePaths:  []string{filePath},
 		})
+	}
+	if ok && shortImage != "" {
+		entry.shortImage = shortImage
 	}
 	d.profilesLock.Unlock()
 
@@ -330,6 +364,20 @@ func (d *Directory) SizesBySelector() map[cgroupModel.WorkloadSelector]int64 {
 		result[selector] += info.Size()
 	}
 
+	return result
+}
+
+// ShortImagesBySelector returns the short image of each stored profile that has one, keyed by workload selector
+func (d *Directory) ShortImagesBySelector() map[cgroupModel.WorkloadSelector]string {
+	d.profilesLock.RLock()
+	defer d.profilesLock.RUnlock()
+
+	result := make(map[cgroupModel.WorkloadSelector]string, d.profiles.Len())
+	for _, entry := range d.profiles.Values() {
+		if entry.shortImage != "" {
+			result[entry.selector] = entry.shortImage
+		}
+	}
 	return result
 }
 

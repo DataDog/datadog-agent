@@ -68,11 +68,12 @@ namespace CustomActions.Tests.ProcessUserCustomActions
             return this;
         }
 
-        public ProcessUserCustomActionsTestSetup WithDatadogAgentService()
+        public ProcessUserCustomActionsTestSetup WithDatadogAgentService(string startName = null)
         {
             var service = new Mock<IWindowsService>();
             service.SetupGet(s => s.DisplayName).Returns("Datadog Agent");
             service.SetupGet(s => s.ServiceName).Returns("datadogagent");
+            service.SetupGet(s => s.StartName).Returns(startName);
             ServiceController.SetupGet(s => s.Services).Returns(new[]
             {
                 service.Object

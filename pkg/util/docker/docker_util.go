@@ -39,7 +39,6 @@ type DockerUtil struct {
 	initRetry retry.Retrier
 
 	sync.Mutex
-	cfg          *Config
 	cli          *client.Client
 	queryTimeout time.Duration
 	// tracks the last time we invalidate our internal caches
@@ -63,13 +62,6 @@ func (d *DockerUtil) init() error {
 		return err
 	}
 
-	cfg := &Config{
-		// TODO: bind them to config entries if relevant
-		CollectNetwork: true,
-		CacheDuration:  10 * time.Second,
-	}
-
-	d.cfg = cfg
 	d.cli = cli
 	d.imageNameBySha = make(map[string]string)
 	d.lastInvalidate = time.Now()
@@ -132,31 +124,6 @@ func (d *DockerUtil) CountVolumes(ctx context.Context) (int, int, error) {
 // RawClient returns the underlying docker client being used by this object.
 func (d *DockerUtil) RawClient() *client.Client {
 	return d.cli
-}
-
-// CopyFromContainer wraps the Docker archive API for a single path.
-// The caller is responsible for closing the returned archive stream.
-func (d *DockerUtil) CopyFromContainer(ctx context.Context, containerID string, path string) (io.ReadCloser, error) {
-	ctx, cancel := context.WithTimeout(ctx, d.queryTimeout)
-	result, err := d.cli.CopyFromContainer(ctx, containerID, client.CopyFromContainerOptions{SourcePath: path})
-	if err != nil {
-		cancel()
-		return nil, err
-	}
-	return readCloserWithCancel{
-		ReadCloser: result.Content,
-		cancel:     cancel,
-	}, nil
-}
-
-type readCloserWithCancel struct {
-	io.ReadCloser
-	cancel context.CancelFunc
-}
-
-func (r readCloserWithCancel) Close() error {
-	r.cancel()
-	return r.ReadCloser.Close()
 }
 
 // RawContainerList wraps around the docker client's ContainerList method.

@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+# Opt-in all-in-one supervisor: runs the cont-init scripts, then execs dd-procmgrd.
+# Unset ENTRYPOINT still runs /opt/entrypoints/_default (s6).
+set -euo pipefail
+
+# Executable copies are staged in the first directory that allows exec, each in a mktemp directory
+# of its own. ${TMPDIR:-/tmp} comes first, so that a SIGKILL leaves any leftover in the container's
+# own filesystem, unless /tmp or TMPDIR is a mount. Plain --read-only leaves /tmp read-only, and
+# --tmpfs /tmp defaults to noexec.
+# /var/run/s6 is a VOLUME kept across restarts and possibly shared, and /opt/datadog-agent/run may
+# be shared too, so it is the last fallback. bash as PID 1 ignores an unhandled SIGTERM, so TERM is
+# trapped throughout.
+stage_executes() {
+    local probe="$1/.procmgr-exec-probe" status=1
+    if printf '#!/bin/sh\nexit 0\n' >"$probe" && chmod 0755 "$probe" && "$probe" 2>/dev/null; then
+        status=0
+    fi
+    rm -f "$probe"
+    return "$status"
+}
+
+# Removes a staging tree. A script can leave a directory the owner cannot write or search, so the
+# owner gets both first. chmod -R follows a link given as its operand, so a link left on the
+# volume is only removed.
+remove_tree() {
+    [[ -L "$1" ]] || chmod -R u+rwX -- "$1" 2>/dev/null || true
+    rm -rf -- "$1"
+}
+
+cont_init_pid=
+launching=
+stop_requested=
+cleanup_dir=
+on_term() {
+    # launching covers the gap between starting the child and storing $!.
+    if [[ -n "$launching" ]]; then
+        stop_requested=1
+        return
+    fi
+    # Ignore further TERM and INT from here on, including during the EXIT cleanup. Each one would
+    # re-run this handler, start another watchdog, or cut the cleanup short.
+    trap "" TERM INT
+    if [[ -n "$cont_init_pid" ]]; then
+        # Before setsid the group does not exist yet, so fall back to the pid.
+        kill -TERM -"$cont_init_pid" 2>/dev/null || kill -TERM "$cont_init_pid" 2>/dev/null || true
+        # A TERM-ignoring script would otherwise hold the container until Docker's timeout,
+        # which skips the cleanup. SIGKILL the group after 5 seconds.
+        # The subshell drops its standard streams so a leftover sleep does not hold the log pipes.
+        (
+            sleep 5
+            kill -KILL -"$cont_init_pid" 2>/dev/null || true
+        ) </dev/null >/dev/null 2>&1 &
+        watchdog=$!
+        # The budget starts with TERM, so the whole stop ends before Docker's 10-second timeout.
+        drain_deadline=$((SECONDS + 7))
+        wait "$cont_init_pid" 2>/dev/null || true
+        # wait reaps only the script. Keep the watchdog until the group is empty, since a
+        # grandchild may ignore TERM. A zombie can stay in the group, so the loop gives up at the deadline.
+        while kill -0 -"$cont_init_pid" 2>/dev/null && [[ $SECONDS -lt $drain_deadline ]]; do
+            sleep 0.2
+        done
+        kill -KILL "$watchdog" 2>/dev/null || true
+        wait "$watchdog" 2>/dev/null || true
+    fi
+    exit 143
+}
+trap on_term TERM INT
+trap 'trap "" TERM INT; if [[ -n "$cleanup_dir" ]]; then remove_tree "$cleanup_dir" 2>/dev/null || true; fi' EXIT
+
+copy_dir=
+# Every launch gets its own directory, so a container that starts while another still runs its
+# cont-init scripts on a shared /var/run/s6 volume cannot remove the other's copies.
+for parent in "${TMPDIR:-/tmp}" /var/run/s6 /opt/datadog-agent/run; do
+    # Assign straight to cleanup_dir, so a signal that arrives once mktemp has returned removes
+    # this directory.
+    if ! cleanup_dir=$(mktemp -d -- "$parent/procmgr-cont-init.d.XXXXXX" 2>/dev/null); then
+        cleanup_dir=""
+        continue
+    fi
+    candidate=$cleanup_dir
+    # A relative TMPDIR gives a relative path. Scripts run from a path that must stay valid after
+    # they change directory, and the probe and the copies must not look like options, so resolve it.
+    if ! candidate_abs=$(CDPATH='' cd -P -- "$candidate" 2>/dev/null && pwd -P); then
+        remove_tree "$candidate" 2>/dev/null || true
+        cleanup_dir=""
+        continue
+    fi
+    candidate=$candidate_abs
+    cleanup_dir=$candidate
+    copy_dir=$candidate
+    # mktemp creates the directory 0700. Group root gets search access (0750), so a script that
+    # drops privileges to another UID in group root (such as dd-agent) can still run from it.
+    if chmod 0750 -- "$candidate" 2>/dev/null && stage_executes "$candidate"; then
+        break
+    fi
+    remove_tree "$candidate" 2>/dev/null || true
+    cleanup_dir=""
+    copy_dir=""
+done
+if [[ -z "$copy_dir" ]]; then
+    echo "cannot stage /etc/cont-init.d: no writable executable directory in ${TMPDIR:-/tmp}, /var/run/s6, or /opt/datadog-agent/run" >&2
+    exit 1
+fi
+printf '===== STAGING cont-init in %s =====\n' "$copy_dir"
+
+# C-locale order. LC_ALL=C applies to sort only, so dd-procmgrd does not inherit it.
+# pipefail does not cover the process substitution, so wait reaps it: a failed sort
+# must not fall through to dd-procmgrd.
+mapfile -d '' inits < <(printf '%s\0' /etc/cont-init.d/* | LC_ALL=C sort -z)
+wait "$!"
+# Stage every file before running any, so a script can see its later siblings.
+# [[ -f ]] follows symlinks and skips directories and unmatched globs.
+selected=()
+for init in "${inits[@]}"; do
+    if [[ -f "$init" ]]; then
+        copy="$copy_dir/${init##*/}"
+        cp -L -- "$init" "$copy"
+        chmod 0755 "$copy"
+        selected+=("$init")
+    fi
+done
+for init in "${selected[@]}"; do
+    printf '===== RUNNING %s =====\n' "$init"
+    # Backgrounded so the TERM handler runs while the script blocks. setsid makes it a session
+    # leader. S6_KEEP_ENV=1 lets #!/usr/bin/with-contenv hooks see the inherited environment.
+    # env resets the SIGINT and SIGQUIT that bash ignores for background jobs. env reads any argument
+    # that contains "=" as an assignment, so the path goes to sh, which execs it.
+    launching=1
+    # shellcheck disable=SC2016 # $0 must expand in the child shell, not here.
+    S6_KEEP_ENV=1 setsid env --default-signal=INT,QUIT /bin/sh -c 'exec "$0"' "$copy_dir/${init##*/}" <&0 &
+    cont_init_pid=$!
+    launching=
+    if [[ -n "$stop_requested" ]]; then
+        on_term
+    fi
+    status=0
+    wait "$cont_init_pid" || status=$?
+    cont_init_pid=
+    if [[ $status -ne 0 ]]; then
+        exit "$status"
+    fi
+done
+# A successful exec does not run the EXIT trap, so remove the cont-init copies here. A failed
+# removal only warns, because it must not stop the container before dd-procmgrd starts.
+if ! remove_tree "$copy_dir"; then
+    echo "warning: could not remove $copy_dir" >&2
+fi
+cleanup_dir=""
+
+export DD_PM_CONFIG_DIR=/opt/datadog-agent/processes.d/aio
+# The image VOLUME keeps this directory writable under Docker --read-only.
+export DD_PM_SOCKET_PATH="${DD_PM_SOCKET_PATH:-/opt/datadog-agent/run/dd-procmgrd.sock}"
+printf '===== STARTING dd-procmgrd =====\n'
+exec /opt/datadog-agent/embedded/bin/dd-procmgrd

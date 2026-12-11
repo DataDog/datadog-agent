@@ -3,8 +3,6 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-//go:build !windows
-
 package authoredscripts
 
 import (
@@ -39,6 +37,10 @@ type Manifest struct {
 	ParameterEnvMapping map[string]string     `json:"parameterEnvMapping"`
 	SetSessionEnvVars   []EnvironmentVariable `json:"setSessionEnvVars"`
 	Dependencies        []Dependency          `json:"dependencies"`
+	// OutputFormat "json" returns stdout parsed as JSON instead of as a string.
+	OutputFormat string `json:"outputFormat,omitempty"`
+	// OutputSchema documents the output for the Action Catalog. It is accepted but not used.
+	OutputSchema json.RawMessage `json:"outputSchema,omitempty"`
 }
 
 // Command is a resolved script entrypoint and the arguments passed to it.
@@ -108,6 +110,11 @@ func validateManifest(manifest *Manifest) error {
 	}
 	if manifest.Command.Entrypoint == "" {
 		return errors.New("authored-script manifest command is required")
+	}
+	switch manifest.OutputFormat {
+	case "", OutputFormatJSON:
+	default:
+		return fmt.Errorf("unsupported authored-script manifest output format %q", manifest.OutputFormat)
 	}
 	if err := validateManifestEnvironmentVariables("session", manifest.SetSessionEnvVars); err != nil {
 		return err

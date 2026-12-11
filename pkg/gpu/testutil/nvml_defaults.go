@@ -34,6 +34,16 @@ var GPUUUIDs = []string{
 // Note: it is important to keep the cores count divisible by 4, to allow proper calculations for MIG children cores
 var GPUCores = []int{DefaultGpuCores, 2048, 4096, 6144, 8192, 10240, 12288}
 
+// gpuCores returns the core count of the device at deviceIdx when no explicit
+// core count is configured. Devices beyond len(GPUCores) fall back to
+// DefaultGpuCores.
+func gpuCores(deviceIdx int) int {
+	if deviceIdx >= 0 && deviceIdx < len(GPUCores) {
+		return GPUCores[deviceIdx]
+	}
+	return DefaultGpuCores
+}
+
 // DefaultGpuUUID is the UUID for the default device returned by the mock
 var DefaultGpuUUID = GPUUUIDs[0]
 
@@ -148,6 +158,7 @@ var DefaultFieldValues = map[uint32]MockFieldValue{
 	nvml.FI_DEV_NVLINK_COUNT_RCV_REMOTE_ERRORS:               NewFieldValue(12),
 	nvml.FI_DEV_NVLINK_COUNT_RCV_GENERAL_ERRORS:              NewFieldValue(13),
 	nvml.FI_DEV_NVLINK_COUNT_LOCAL_LINK_INTEGRITY_ERRORS:     NewFieldValue(14),
+	nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_EVENTS:            NewFieldValue(24),
 	nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_SUCCESSFUL_EVENTS: NewFieldValue(15),
 	nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_FAILED_EVENTS:     NewFieldValue(16),
 	nvml.FI_DEV_NVLINK_COUNT_EFFECTIVE_ERRORS:                NewFieldValue(17),

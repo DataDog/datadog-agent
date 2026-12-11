@@ -23,38 +23,15 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
-	grpcutil "github.com/DataDog/datadog-agent/pkg/util/grpc"
 )
 
 func main() {
 	ipcAddress := flag.String("ipc-address", "localhost:5001", "IPC server address")
-	authToken := flag.String("auth-token", "", "Auth token (reads from auth_token file if not provided)")
-	authTokenFile := flag.String("agent-auth-token-file", "", "Path to Agent auth token file (overrides -auth-token and default auth_token path)")
 	agentCertFile := flag.String("agent-cert-file", "", "Path to Agent IPC certificate file (required for mTLS when connecting to the agent)")
 	clientName := flag.String("name", "test-client", "Client name for subscription")
 	duration := flag.Duration("duration", 30*time.Second, "How long to listen for config events")
 	maxSamples := flag.Int("max-samples", 5, "Maximum number of sample settings to display from snapshot")
 	flag.Parse()
-
-	// Read auth token: flag > agent-auth-token-file > ./auth_token
-	token := *authToken
-	if token == "" && *authTokenFile != "" {
-		tokenBytes, err := os.ReadFile(*authTokenFile)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error reading auth token file %s: %v\n", *authTokenFile, err)
-			os.Exit(1)
-		}
-		token = string(tokenBytes)
-	}
-	if token == "" {
-		tokenBytes, err := os.ReadFile("./auth_token")
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error reading auth token: %v\n", err)
-			fmt.Fprintf(os.Stderr, "Usage: Provide auth token via --auth-token, --agent-auth-token-file, or auth_token file in current directory\n")
-			os.Exit(1)
-		}
-		token = string(tokenBytes)
-	}
 
 	if *agentCertFile == "" {
 		fmt.Fprintf(os.Stderr, "Error: -agent-cert-file is required when connecting to an agent with mTLS-enabled IPC (e.g. path to ipc_cert.pem)\n")
@@ -86,7 +63,6 @@ func main() {
 
 	conn, err := grpc.NewClient(*ipcAddress,
 		grpc.WithTransportCredentials(tlsCreds),
-		grpc.WithPerRPCCredentials(grpcutil.NewBearerTokenAuth(token)),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(maxRecvMsgSize)),
 	)
 	if err != nil {

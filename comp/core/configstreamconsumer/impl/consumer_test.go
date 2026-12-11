@@ -156,13 +156,12 @@ func writeIPCCert(t *testing.T, path string) {
 	require.NoError(t, err)
 }
 
-func TestLoadIPCCredentialsWaitsForCoreAgent(t *testing.T) {
+func TestLoadIPCCertWaitsForCoreAgent(t *testing.T) {
 	dir := t.TempDir()
-	tokenPath := filepath.Join(dir, "auth_token")
 	certPath := filepath.Join(dir, "ipc_cert.pem")
 
-	// The core agent writes both artifacts only after the consumer has started waiting, which is
-	// the container case this retry exists for.
+	// The core agent writes the certificate only after the consumer has started waiting,
+	// which is the container case this retry exists for.
 	writeIPCCert(t, filepath.Join(dir, "staged_cert.pem"))
 	staged, err := os.ReadFile(filepath.Join(dir, "staged_cert.pem"))
 	require.NoError(t, err)
@@ -171,28 +170,26 @@ func TestLoadIPCCredentialsWaitsForCoreAgent(t *testing.T) {
 	go func() {
 		defer close(done)
 		time.Sleep(100 * time.Millisecond)
-		_ = os.WriteFile(tokenPath, []byte("0123456789abcdef0123456789abcdef"), 0600)
 		_ = os.WriteFile(certPath, staged, 0600)
 	}()
 
-	authToken, clientTLS, err := loadIPCCredentials(tokenPath, certPath, 10*time.Second, 10*time.Millisecond, pkglog.NewWrapper(2))
+	clientTLS, err := loadIPCCert(certPath, 10*time.Second, 10*time.Millisecond, pkglog.NewWrapper(2))
 	<-done
 	require.NoError(t, err)
-	require.Equal(t, "0123456789abcdef0123456789abcdef", authToken)
 	require.NotNil(t, clientTLS)
 }
 
-func TestLoadIPCCredentialsTimesOut(t *testing.T) {
+func TestLoadIPCCertTimesOut(t *testing.T) {
 	dir := t.TempDir()
 	timeout := 100 * time.Millisecond
 
 	start := time.Now()
-	_, _, err := loadIPCCredentials(
-		filepath.Join(dir, "absent_token"), filepath.Join(dir, "absent_cert.pem"),
+	_, err := loadIPCCert(
+		filepath.Join(dir, "absent_cert.pem"),
 		timeout, 10*time.Millisecond, pkglog.NewWrapper(2),
 	)
 	require.Error(t, err)
-	require.ErrorContains(t, err, "load IPC credentials")
+	require.ErrorContains(t, err, "load IPC certificate")
 	// It waited rather than failing on the first read, which is what got containers restarted.
 	require.GreaterOrEqual(t, time.Since(start), timeout)
 }

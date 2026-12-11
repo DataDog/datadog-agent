@@ -8,6 +8,7 @@ package connectivitycheckerimpl
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -30,8 +31,6 @@ func (m *mockInventoryAgent) Set(name string, value interface{}) {
 func (m *mockInventoryAgent) Get() map[string]interface{} {
 	return m.data
 }
-func (m *mockInventoryAgent) SetReady(bool) {}
-func (m *mockInventoryAgent) Submit()       {}
 
 // Mock simple pour le lifecycle
 type mockLifecycle struct {
@@ -67,36 +66,39 @@ func (m *mockLifecycle) Stop(ctx context.Context) error {
 }
 
 func TestConnectivityInitialDelay(t *testing.T) {
-	mockConfig := configmock.New(t)
-	mockInventory := &mockInventoryAgent{data: make(map[string]interface{})}
-	lifecycle := newMockLifecycle()
+	synctest.Test(t, func(t *testing.T) {
+		mockConfig := configmock.New(t)
+		mockInventory := &mockInventoryAgent{data: make(map[string]interface{})}
+		lifecycle := newMockLifecycle()
 
-	// Configure the component
-	mockConfig.SetInTest("api_key", "test-key")
-	mockConfig.SetInTest("site", "datadoghq.com")
+		// Configure the component
+		mockConfig.SetInTest("api_key", "test-key")
+		mockConfig.SetInTest("site", "datadoghq.com")
 
-	reqs := Requires{
-		Lifecycle:      lifecycle,
-		Log:            logmock.New(t),
-		Config:         mockConfig,
-		InventoryAgent: mockInventory,
-	}
+		reqs := Requires{
+			Lifecycle:      lifecycle,
+			Log:            logmock.New(t),
+			Config:         mockConfig,
+			InventoryAgent: mockInventory,
+		}
 
-	provides, err := NewComponent(reqs)
-	require.NoError(t, err)
-	assert.NotNil(t, provides.Comp)
+		provides, err := NewComponent(reqs)
+		require.NoError(t, err)
+		assert.NotNil(t, provides.Comp)
 
-	// Start the component
-	ctx := context.Background()
-	err = lifecycle.Start(ctx)
-	defer lifecycle.Stop(ctx)
-	require.NoError(t, err)
+		// Start the component
+		ctx := context.Background()
+		err = lifecycle.Start(ctx)
+		defer lifecycle.Stop(ctx)
+		require.NoError(t, err)
 
-	// Wait for a short time (less than the initial delay)
-	// The initial delay is 1 minute, so we wait 50ms to ensure we're well before it
-	time.Sleep(50 * time.Millisecond)
+		// Wait for a short time (less than the initial delay)
+		// The initial delay is 1 minute, so we wait 50ms to ensure we're well before it
+		time.Sleep(50 * time.Millisecond)
 
-	// Check that no data was set in the inventory (no collect should have run yet)
-	initialData := mockInventory.Get()
-	assert.Empty(t, initialData, "No collect operations should run before the initial delay")
+		// Check that no data was set in the inventory (no collect should have run yet)
+		initialData := mockInventory.Get()
+		assert.Empty(t, initialData, "No collect operations should run before the initial delay")
+
+	})
 }

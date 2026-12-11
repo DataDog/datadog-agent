@@ -3,7 +3,7 @@
 # - metric_prefix: string prepended to all emitted metric names
 # - metrics.<metric_name>:
 #   - metadata:
-#       - metric_type: Datadog metric type used for metadata.csv generation
+#       - metric_type: Datadog metric type used for metadata.csv generation (gauge, count for interval deltas such as monotonic counts, counter for rates, histogram)
 #       - unit (optional): unit string, optionally with per-unit suffix like byte/second
 #       - description: metric description used for metadata.csv generation
 #   - tagsets: list of tagset names declared in tags.yaml
@@ -18,8 +18,9 @@
 #       - nvidia_smi or calibrated_workload: validate against the named external source in real-GPU integration tests
 #       - value_tolerance: required with an external source; contains one or both of absolute and relative (percent) tolerances
 #   - support:
+#       - amd_only (optional): true for metrics emitted only for AMD GPUs; no architecture listed in architectures.yaml supports them
 #       - unsupported_architectures: [<architecture_name>, ...] (the list of architectures that do not support the metric)
-#       - device_modes: {mig: bool, physical: bool, vgpu: bool} (a map describing whether each device mode supports the metric)
+#       - device_modes: {mig: bool, mig_parent: bool, physical: bool, vgpu: bool} (a map describing whether each device mode supports the metric; mig is a MIG child device, mig_parent is the physical GPU hosting MIG devices)
 #       - capabilities_required (optional): {nvlink: <min_generation>, max_nvlink: <max_generation>, c2c: <bool>} (hardware capabilities required for the metric; max_nvlink requires nvlink)
 metric_prefix: gpu
 metrics:
@@ -39,6 +40,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: true
   clock.speed.graphics.max:
@@ -53,6 +55,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   clock.speed.memory:
@@ -71,6 +74,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: true
   clock.speed.memory.max:
@@ -85,6 +89,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   clock.speed.sm:
@@ -99,6 +104,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: true
   clock.speed.sm.max:
@@ -113,6 +119,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   clock.speed.video:
@@ -128,6 +135,7 @@ metrics:
         - fermi
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: true
   clock.speed.video.max:
@@ -143,6 +151,7 @@ metrics:
         - fermi
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   clock.throttle_reasons.applications_clocks_setting:
@@ -159,6 +168,7 @@ metrics:
         - fermi
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   clock.throttle_reasons.display_clock_setting:
@@ -175,6 +185,7 @@ metrics:
         - fermi
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   clock.throttle_reasons.gpu_idle:
@@ -189,6 +200,24 @@ metrics:
     support:
       unsupported_architectures:
         - fermi
+      device_modes:
+        mig: false
+        mig_parent: true
+        physical: true
+        vgpu: false
+  clock.throttle_reasons.hbm_thermal_slowdown:
+    metadata:
+      metric_type: gauge
+      description: >-
+        Fraction of the collection interval, from 0 to 1, during which the clocks of AMD Instinct MI300 and MI350 Series GPUs were throttled to keep the HBM within its temperature limit, from the amdgpu gpu_metrics table.
+      aggregation: sensor_data
+    tagsets:
+      - device
+    validator:
+      range: {min: 0, max: 1}
+    support:
+      amd_only: true
+      unsupported_architectures: []
       device_modes:
         mig: false
         physical: true
@@ -207,22 +236,25 @@ metrics:
         - fermi
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   clock.throttle_reasons.hw_slowdown:
     metadata:
       metric_type: gauge
-      description: GPU clocks that are throttled by hardware slowdown
+      description: >-
+        GPU clocks that are throttled by hardware slowdown (PROCHOT on AMD GPUs). On NVIDIA GPUs the value is 0 or 1; on AMD GPUs it is the fraction of the collection interval spent throttled, from 0 to 1, so a value above 0 means throttling on both.
       aggregation: sensor_data
     tagsets:
       - device
     validator:
-      values: [0, 1]
+      range: {min: 0, max: 1}
     support:
       unsupported_architectures:
         - fermi
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   clock.throttle_reasons.hw_thermal_slowdown:
@@ -239,6 +271,7 @@ metrics:
         - fermi
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   clock.throttle_reasons.none:
@@ -255,38 +288,43 @@ metrics:
         - fermi
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   clock.throttle_reasons.sw_power_cap:
     metadata:
       metric_type: gauge
-      description: GPU clocks that are throttled to avoid exceeding power limits
+      description: >-
+        GPU clocks that are throttled to avoid exceeding power limits (package power tracking, PPT, on AMD GPUs). On NVIDIA GPUs the value is 0 or 1; on AMD GPUs it is the fraction of the collection interval spent throttled, from 0 to 1, so a value above 0 means throttling on both.
       aggregation: sensor_data
     tagsets:
       - device
     validator:
-      values: [0, 1]
+      range: {min: 0, max: 1}
     support:
       unsupported_architectures:
         - fermi
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   clock.throttle_reasons.sw_thermal_slowdown:
     metadata:
       metric_type: gauge
-      description: GPU clocks that are throttled to avoid exceeding temperature limits
+      description: >-
+        GPU clocks that are throttled to avoid exceeding temperature limits (the socket temperature limit on AMD GPUs). On NVIDIA GPUs the value is 0 or 1; on AMD GPUs it is the fraction of the collection interval spent throttled, from 0 to 1, so a value above 0 means throttling on both.
       aggregation: sensor_data
     tagsets:
       - device
     validator:
-      values: [0, 1]
+      range: {min: 0, max: 1}
     support:
       unsupported_architectures:
         - fermi
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   clock.throttle_reasons.sync_boost:
@@ -303,6 +341,24 @@ metrics:
     support:
       unsupported_architectures:
         - fermi
+      device_modes:
+        mig: false
+        mig_parent: true
+        physical: true
+        vgpu: false
+  clock.throttle_reasons.vr_thermal_slowdown:
+    metadata:
+      metric_type: gauge
+      description: >-
+        Fraction of the collection interval, from 0 to 1, during which the clocks of AMD Instinct MI300 and MI350 Series GPUs were throttled to keep a voltage regulator within its temperature limit, from the amdgpu gpu_metrics table.
+      aggregation: sensor_data
+    tagsets:
+      - device
+    validator:
+      range: {min: 0, max: 1}
+    support:
+      amd_only: true
+      unsupported_architectures: []
       device_modes:
         mig: false
         physical: true
@@ -323,6 +379,7 @@ metrics:
         - fermi
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   core.limit:
@@ -344,6 +401,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: true
+        mig_parent: true
         physical: true
         vgpu: true
   decoder_active:
@@ -363,8 +421,124 @@ metrics:
         - fermi
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
+  # device.sharing_replicas is only reported for devices shared by replication
+  # (time-slicing, MPS), so it is optional: other devices never produce it.
+  device.sharing_replicas:
+    metadata:
+      metric_type: gauge
+      unit: device
+      description: >-
+        Number of replicas of the GPU, when it is shared by replication
+        (time-slicing or MPS), as described by the gpu_sharing_mode tag: how
+        many workloads can share the GPU. Read from the GPU Feature Discovery
+        replicas node label of the GPU's resource (e.g. nvidia.com/gpu.replicas,
+        or nvidia.com/mig-1g.10gb.replicas for a MIG profile), so not reported
+        without it.
+      aggregation: absolute_usage
+    optional: true
+    tagsets:
+      - device
+    validator:
+      range:
+        min: 1
+        max: 1000000000000
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        physical: true
+        vgpu: true
+  # device.sharing_replicas_used is only reported for containers holding
+  # replicas of a device shared by replication (time-slicing, MPS), so it is
+  # optional: other workloads never produce it.
+  device.sharing_replicas_used:
+    metadata:
+      metric_type: gauge
+      unit: device
+      description: >-
+        Number of replicas of the GPU that the container holds, when the GPU
+        is shared by replication (time-slicing or MPS), as described by the
+        gpu_sharing_mode tag. A container can hold several of them, e.g.
+        requesting two shared GPUs that are both replicas of one. Not
+        reported for containers without an allocated replica.
+      aggregation: absolute_usage
+    workload_only: true
+    optional: true
+    tagsets:
+      - device
+      - container
+    validator:
+      range:
+        min: 1
+        max: 1000000000000
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        physical: true
+        vgpu: true
+  # device.sharing_fraction is only reported for containers assigned a share of
+  # a GPU, so it is optional: other workloads never produce it.
+  device.sharing_fraction:
+    metadata:
+      metric_type: gauge
+      unit: fraction
+      description: >-
+        Fraction of the GPU assigned to the container, when the GPU is shared
+        between containers that are each assigned a fraction of it, as described
+        by the gpu_sharing_mode tag (for example, kai-fraction for KAI Scheduler
+        GPU fractions). Not reported for containers without an assigned fraction.
+      aggregation: absolute_usage
+    workload_only: true
+    optional: true
+    tagsets:
+      - device
+      - container
+    validator:
+      range:
+        min: 0
+        max: 1
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: false
+        physical: true
+        vgpu: true
+  # device.sharing_memory is only reported for containers assigned a share of
+  # a GPU, so it is optional: other workloads never produce it.
+  device.sharing_memory:
+    metadata:
+      metric_type: gauge
+      unit: byte
+      description: >-
+        GPU memory the container is allowed to use, when the GPU is shared
+        between containers that are each assigned a fraction of it, as described
+        by the gpu_sharing_mode tag (for example, kai-fraction for KAI Scheduler
+        GPU fractions). The GPU memory not assigned to any container can be
+        computed with `max:gpu.memory.limit{*} by {gpu_uuid} -
+        sum:gpu.device.sharing_memory{*} by {gpu_uuid}`. Not reported for
+        containers without an assigned fraction.
+      aggregation: absolute_usage
+    workload_only: true
+    optional: true
+    tagsets:
+      - device
+      - container
+    validator:
+      range:
+        min: 0
+        max: 1000000000000 # 1 TB (bytes)
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: false
+        physical: true
+        vgpu: true
   device.total:
     metadata:
       metric_type: gauge
@@ -380,28 +554,15 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: true
-        physical: true
-        vgpu: true
-  device.unhealthy:
-    metadata:
-      metric_type: gauge
-      description: Whether the GPU device is unhealthy
-      aggregation: absolute_usage
-    tagsets:
-      - device
-    validator:
-      values: [0, 1]
-    support:
-      unsupported_architectures: []
-      device_modes:
-        mig: true
+        mig_parent: true
         physical: true
         vgpu: true
   dram_active:
     metadata:
       metric_type: gauge
       unit: percent
-      description: Percentage of time the DRAM was active
+      description: >-
+        Percentage of time the DRAM was active. On AMD GPUs, the HBM bandwidth utilization in percent of the peak, not the time busy: averaged over the collection interval when the amdgpu gpu_metrics table (format 1.9 and later) passes its checks, otherwise the instantaneous mem_busy_percent. On Cloud TPUs, the HBM bandwidth utilization in percent of the maximum supported bandwidth.
       aggregation: relative_activity
     tagsets:
       - device
@@ -410,6 +571,7 @@ metrics:
         - fermi
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: true
   encoder_active:
@@ -429,6 +591,7 @@ metrics:
         - fermi
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
   errors.ecc.corrected.total:
@@ -437,10 +600,10 @@ metrics:
       description: >-
         Corrected ECC (Error Correcting Code) errors indicate GPU memory
         corruption that was detected and successfully corrected by the hardware.
-        While these errors do not immediately impact application correctness,
-        recurring corrected errors can be an early sign of degrading memory or
-        underlying hardware issues. The counter reports errors seen for the entire
-        lifetime of the device.
+        Recurring corrected errors can be an early sign of degrading memory or
+        hardware issues. The counter reports errors seen for the entire lifetime
+        of the device. On AMD GPUs, amdgpu RAS counts since the driver loaded,
+        summed like amd-smi, without memory_location.
       aggregation: lifetime_error
     tagsets:
       - device
@@ -450,6 +613,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: true
   errors.ecc.corrected.volatile:
@@ -467,6 +631,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: true
   errors.ecc.uncorrected.total:
@@ -477,7 +642,9 @@ metrics:
         Uncorrectable ECC (Error Correcting Code) errors indicate GPU memory
         corruption that could not be automatically fixed. These errors can lead
         to data corruption, application crashes, or incorrect computation
-        results. The counter reports errors seen for the entire lifetime of the device.
+        results. The counter reports errors seen for the entire lifetime of the
+        device. On AMD GPUs, amdgpu RAS counts since the driver loaded, summed
+        like amd-smi, without memory_location.
       aggregation: lifetime_error
     tagsets:
       - device
@@ -487,6 +654,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: true
   errors.ecc.uncorrected.volatile:
@@ -503,9 +671,30 @@ metrics:
     support:
       unsupported_architectures: []
       device_modes:
-        mig: false
+        mig: true
+        mig_parent: true
         physical: true
         vgpu: true
+  errors.ecc.deferred.total:
+    metadata:
+      metric_type: gauge
+      description: >-
+        Deferred ECC (Error Correcting Code) errors of AMD GPUs: uncorrectable
+        errors the hardware deferred, poisoning the affected data. The amdgpu
+        RAS counts summed as amd-smi does, since the driver loaded (on a virtual
+        function, as the host reports). In practice only the UMC (HBM) block
+        counts them; 0 where the driver does not (such as MI200). Not
+        reported without a deferred count.
+      aggregation: lifetime_error
+    tagsets:
+      - device
+    support:
+      amd_only: true
+      unsupported_architectures: []
+      device_modes:
+        mig: false
+        physical: true
+        vgpu: false
   errors.ecc.sram.threshold_exceeded:
     metadata:
       metric_type: gauge
@@ -522,6 +711,7 @@ metrics:
         - turing
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: true
   errors.ecc.sram.uncorrected_by_subtype.total:
@@ -545,6 +735,7 @@ metrics:
         - turing
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: true
   errors.ecc.sram.uncorrected_by_subtype.volatile:
@@ -568,6 +759,7 @@ metrics:
         - turing
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: true
   ecc.repair_pending.channel:
@@ -582,6 +774,7 @@ metrics:
         - volta
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   ecc.repair_pending.tpc:
@@ -596,6 +789,7 @@ metrics:
         - volta
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   errors.xid:
@@ -612,10 +806,12 @@ metrics:
     custom_tags:
       - origin
       - type
+      - xid_code
     support:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
   errors.xid.total:
@@ -635,10 +831,75 @@ metrics:
     custom_tags:
       - origin
       - type
+      - xid_code
     support:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
+        physical: true
+        vgpu: false
+  fabric.registered:
+    metadata:
+      metric_type: gauge
+      description: >-
+        Whether the GPU completed its registration with the NVLink fabric
+        (1) or not (0), as reported by NVML. Only emitted for GPUs attached to
+        an NVLink fabric (NVSwitch systems such as HGX and GB200 NVL72).
+      aggregation: absolute_usage
+    tagsets:
+      - device
+    validator:
+      values: [0, 1]
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: false
+        mig_parent: true
+        physical: true
+        vgpu: false
+  fabric.health.unhealthy:
+    metadata:
+      metric_type: gauge
+      description: >-
+        Whether NVML reports the GPU's NVLink fabric health summary as
+        unhealthy or limited capacity (1) or healthy (0). Requires a driver
+        that reports the fabric health summary (R580 or later).
+      aggregation: absolute_usage
+    tagsets:
+      - device
+    validator:
+      values: [0, 1]
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: false
+        mig_parent: true
+        physical: true
+        vgpu: false
+  fabric.health.issue:
+    metadata:
+      metric_type: gauge
+      description: >-
+        Set to 1 for each NVLink fabric health issue NVML reports for the GPU
+        (degraded bandwidth, route recovery, unhealthy route, access timeout
+        recovery or incorrect configuration), tagged with fabric_issue. Only
+        emitted while the issue is set.
+      aggregation: absolute_usage
+    tagsets:
+      - device
+    custom_tags:
+      - fabric_issue
+    validator:
+      values: [1]
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   fan_speed:
@@ -656,6 +917,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
   fp16_active:
@@ -680,6 +942,7 @@ metrics:
         - ada
       device_modes:
         mig: true
+        mig_parent: true
         physical: true
         vgpu: false
   fp32_active:
@@ -704,6 +967,7 @@ metrics:
         - ada
       device_modes:
         mig: true
+        mig_parent: true
         physical: true
         vgpu: false
   fp64_active:
@@ -728,13 +992,525 @@ metrics:
         - ada
       device_modes:
         mig: true
+        mig_parent: true
         physical: true
         vgpu: false
+  # GPUDirect Storage, from the nvidia-fs driver statistics (/proc/driver/nvidia-fs/stats).
+  # Only reported on hosts where the nvidia-fs kernel module is loaded, so all optional.
+  # Host-level metrics have no device tags; the per-GPU ones only exist for GPUs that did GDS IO.
+  gds.driver.info:
+    metadata:
+      metric_type: gauge
+      description: >-
+        Always 1 on hosts where the NVIDIA GPUDirect Storage kernel driver
+        (nvidia-fs) is loaded. Tagged with the GDS and driver versions and with
+        whether the driver's read/write and peer statistics are enabled, which
+        decides which other gds metrics are reported.
+      aggregation: absolute_usage
+    tagsets: []
+    custom_tags:
+      - gds_version
+      - nvfs_driver_version
+      - nvfs_stats_version
+      - rw_stats_enabled
+      - peer_stats_enabled
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.read.errors:
+    metadata:
+      metric_type: count
+      unit: error
+      description: >-
+        GPUDirect Storage reads that failed in the nvidia-fs driver.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.read.io_state_errors:
+    metadata:
+      metric_type: count
+      unit: error
+      description: >-
+        GPUDirect Storage reads whose completion reported an error in the
+        nvidia-fs driver's IO completion routine, for synchronous and
+        asynchronous IO. Counted separately from gds.read.errors.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.write.errors:
+    metadata:
+      metric_type: count
+      unit: error
+      description: >-
+        GPUDirect Storage writes that failed in the nvidia-fs driver.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.write.io_state_errors:
+    metadata:
+      metric_type: count
+      unit: error
+      description: >-
+        GPUDirect Storage writes whose completion reported an error in the
+        nvidia-fs driver's IO completion routine, for synchronous and
+        asynchronous IO. Counted separately from gds.write.errors.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.write.page_cache.hits:
+    metadata:
+      metric_type: count
+      unit: write
+      description: >-
+        Page cache hits found by the nvidia-fs driver while flushing GPUDirect
+        Storage writes, meaning O_DIRECT was not fully honored. Counted per
+        flush attempt, so retries count again; on kernels without
+        filemap_range_has_page every write counts.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.write.page_cache.failures:
+    metadata:
+      metric_type: count
+      unit: write
+      description: >-
+        Flush attempts of GPUDirect Storage writes found in the page cache that
+        failed, counted per attempt.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.write.page_cache.eio:
+    metadata:
+      metric_type: count
+      unit: write
+      description: >-
+        GPUDirect Storage writes found in the page cache that still could not be
+        flushed after retries and failed with EIO. A data integrity risk.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.sparse_read.holes:
+    metadata:
+      metric_type: count
+      description: >-
+        Holes found by GPUDirect Storage reads of sparse files, which the driver
+        fills with zeros without reading the disk.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.mmap.errors:
+    metadata:
+      metric_type: count
+      unit: error
+      description: >-
+        Failed mmap calls on the nvidia-fs driver.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.bar1.map.count:
+    metadata:
+      metric_type: count
+      unit: operation
+      description: >-
+        Times GPU memory was pinned in the BAR1 window for GPUDirect Storage
+        DMA. A rate close to the IO rate means buffers are registered for
+        every IO, which is slow.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.bar1.map.errors:
+    metadata:
+      metric_type: count
+      unit: error
+      description: >-
+        Failed pinnings of GPU memory in the BAR1 window for GPUDirect Storage,
+        for example when BAR1 is exhausted.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.bar1.callbacks:
+    metadata:
+      metric_type: count
+      description: >-
+        Times the NVIDIA driver revoked a GPUDirect Storage pin, when a process
+        crashed or was killed, or freed a buffer without deregistering it.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.bar1.active_maps:
+    metadata:
+      metric_type: gauge
+      description: >-
+        GPU memory regions currently pinned in the BAR1 window for GPUDirect
+        Storage. A count of regions, not bytes.
+      aggregation: absolute_usage
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.dma.errors:
+    metadata:
+      metric_type: count
+      unit: error
+      description: >-
+        DMA errors in the nvidia-fs driver, tagged with gds_error_type: IOs
+        mixing CPU and GPU pages, scatter-gather lists too long to expand, DMA
+        mapping failures and DMA reference failures.
+      aggregation: interval_count
+    tagsets: []
+    custom_tags:
+      - gds_error_type
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.shadow_buffer.memory:
+    metadata:
+      metric_type: gauge
+      unit: byte
+      description: >-
+        Host memory of the nvidia-fs driver's shadow buffers: the pages the
+        driver maps to registered GPU buffers so the kernel IO stack can address
+        them. Direct GPUDirect Storage IO uses them, so a nonzero value is
+        expected while GDS is in use and does not indicate a fallback to the CPU
+        path.
+      aggregation: absolute_usage
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.processes.active:
+    metadata:
+      metric_type: gauge
+      unit: process
+      description: >-
+        Processes using the nvidia-fs driver, as reported by the driver.
+      aggregation: absolute_usage
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.read.count:
+    metadata:
+      metric_type: count
+      unit: read
+      description: >-
+        GPUDirect Storage read requests handled by the nvidia-fs driver. Only
+        reported when the nvidia-fs module parameter rw_stats_enabled is 1.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.read.bytes:
+    metadata:
+      metric_type: count
+      unit: byte
+      description: >-
+        Bytes read into GPU memory through the nvidia-fs driver, in 1 MiB steps.
+        Its rate is the GPUDirect Storage read bandwidth. Only reported when the
+        nvidia-fs module parameter rw_stats_enabled is 1.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.write.count:
+    metadata:
+      metric_type: count
+      unit: write
+      description: >-
+        GPUDirect Storage write requests handled by the nvidia-fs driver. Only
+        reported when the nvidia-fs module parameter rw_stats_enabled is 1.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.write.bytes:
+    metadata:
+      metric_type: count
+      unit: byte
+      description: >-
+        Bytes written from GPU memory through the nvidia-fs driver, in 1 MiB
+        steps. Its rate is the GPUDirect Storage write bandwidth. Only reported
+        when the nvidia-fs module parameter rw_stats_enabled is 1.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.batch.count:
+    metadata:
+      metric_type: count
+      unit: operation
+      description: >-
+        GPUDirect Storage batch IO submissions handled by the nvidia-fs driver.
+        Only reported when the nvidia-fs module parameter rw_stats_enabled is 1.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.batch.errors:
+    metadata:
+      metric_type: count
+      unit: error
+      description: >-
+        Failed GPUDirect Storage batch IO submissions. Only reported when the
+        nvidia-fs module parameter rw_stats_enabled is 1.
+      aggregation: interval_count
+    tagsets: []
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.ops.in_flight:
+    metadata:
+      metric_type: gauge
+      unit: operation
+      description: >-
+        GPUDirect Storage IOs in flight in the nvidia-fs driver, tagged with
+        gds_op (read, write or batch). Only reported when the nvidia-fs module
+        parameter rw_stats_enabled is 1. After a stats reset with batches in
+        flight, the batch value stays low by that number until the module
+        reloads.
+      aggregation: absolute_usage
+    tagsets: []
+    custom_tags:
+      - gds_op
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: true
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.memory.registered:
+    metadata:
+      metric_type: gauge
+      unit: byte
+      description: >-
+        GPU memory pinned for GPUDirect Storage on this GPU, summed over
+        processes. Close to the BAR1 size means the next buffer registration
+        fails.
+      aggregation: absolute_usage
+    tagsets:
+      - device
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: false
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.memory.bounce_buffer:
+    metadata:
+      metric_type: gauge
+      unit: byte
+      description: >-
+        GPU memory used by GPUDirect Storage as internal bounce buffers on this
+        GPU. Growing means unaligned or unregistered IO.
+      aggregation: absolute_usage
+    tagsets:
+      - device
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: false
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.memory.max_pinned:
+    metadata:
+      metric_type: gauge
+      unit: byte
+      description: >-
+        Peak GPU memory pinned for GPUDirect Storage on this GPU since the
+        driver was loaded or its statistics were reset.
+      aggregation: absolute_usage
+    tagsets:
+      - device
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: false
+        mig_parent: true
+        physical: true
+        vgpu: true
+  gds.cross_root_port.ratio:
+    metadata:
+      metric_type: gauge
+      unit: fraction
+      description: >-
+        Share of the GPUDirect Storage DMA IOs of this GPU that crossed PCIe
+        root ports instead of a PCIe switch, cumulative since the driver was
+        loaded or its statistics were reset, not the current traffic. High
+        values mean poor storage to GPU locality, with lower bandwidth and
+        higher tail latency. Only reported when the nvidia-fs module parameter
+        peer_stats_enabled is 1.
+      aggregation: relative_activity
+    tagsets:
+      - device
+    validator:
+      range:
+        min: 0
+        max: 1
+    optional: true
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: false
+        mig_parent: true
+        physical: true
+        vgpu: true
   gr_engine_active:
     metadata:
       metric_type: gauge
       unit: percent
-      description: Percentage of time that the graphics engine was active
+      description: >-
+        Percentage of time that the graphics engine was active. On AMD GPUs, the socket's graphics activity, the mean over its XCDs: averaged over the collection interval when the amdgpu gpu_metrics table (format 1.9 and later) passes its checks, otherwise the instantaneous gpu_busy_percent. On Cloud TPUs, the TensorCore duty cycle.
       used_in_dd_ui: true
       aggregation: relative_activity
     tagsets:
@@ -748,6 +1524,7 @@ metrics:
         - fermi
       device_modes:
         mig: true
+        mig_parent: true
         physical: true
         vgpu: true
   integer_active:
@@ -772,6 +1549,7 @@ metrics:
         - ada
       device_modes:
         mig: true
+        mig_parent: true
         physical: true
         vgpu: false
   memory.bar1.free:
@@ -787,6 +1565,7 @@ metrics:
         - fermi
       device_modes:
         mig: true
+        mig_parent: true
         physical: true
         vgpu: true
   memory.bar1.total:
@@ -802,6 +1581,7 @@ metrics:
         - fermi
       device_modes:
         mig: true
+        mig_parent: true
         physical: true
         vgpu: true
   memory.bar1.used:
@@ -817,6 +1597,7 @@ metrics:
         - fermi
       device_modes:
         mig: true
+        mig_parent: true
         physical: true
         vgpu: true
   memory.free:
@@ -834,6 +1615,7 @@ metrics:
         - maxwell
       device_modes:
         mig: true
+        mig_parent: true
         physical: true
         vgpu: true
   memory.limit:
@@ -855,6 +1637,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: true
+        mig_parent: true
         physical: true
         vgpu: true
   memory.reserved:
@@ -872,6 +1655,7 @@ metrics:
         - maxwell
       device_modes:
         mig: true
+        mig_parent: true
         physical: true
         vgpu: true
   memory.utilization:
@@ -892,6 +1676,7 @@ metrics:
         - maxwell
       device_modes:
         mig: true
+        mig_parent: true
         physical: true
         vgpu: true
   memory.temperature:
@@ -918,27 +1703,36 @@ metrics:
         - ada
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   device.unavailable:
     metadata:
       metric_type: gauge
       description: >-
-        Whether the GPU is unavailable for the reason in the unavailable_reason
-        tag. The lost reason means NVML reports the GPU as inaccessible
-        (NVML_ERROR_GPU_IS_LOST, typically because it has fallen off the bus).
-        0 means available, 1 means unavailable.
+        Whether the GPU is unavailable for the reason in unavailable_reason, 0 or
+        1, on physical GPUs (MIG parents included, slices excluded). A GPU has at
+        most one reason at 1, in this order: lost (NVML reports the GPU as
+        inaccessible), unhealthy (device plugin unhealthy or an NVML recovery
+        action), unschedulable (the node is cordoned, not Ready or matches a rule).
+        Series carry device tags but no workload tags. Only unschedulable series
+        carry unschedulable_reason tags, one per cause, and report 0 for 10 minutes
+        after the cause clears. A change of the GPU availability is also sent as a
+        gpu_availability_change event.
       aggregation: absolute_usage
     tagsets:
       - device
     custom_tags:
       - unavailable_reason
+      - unschedulable_reason
+    optional: true
     validator:
       values: [0, 1]
     support:
       unsupported_architectures: []
       device_modes:
-        mig: false
+        mig: true
+        mig_parent: true
         physical: true
         vgpu: true
   device.needs_recovery:
@@ -958,8 +1752,30 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
+  nvlink.link_up:
+    metadata:
+      metric_type: gauge
+      description: >-
+        Whether the NVLink port is up (1) or down (0). A change of value is also
+        sent as a gpu_nvlink_state_change event.
+      aggregation: absolute_usage
+    tagsets:
+      - device
+      - nvlink
+    validator:
+      values: [0, 1]
+    support:
+      unsupported_architectures: []
+      device_modes:
+        mig: false
+        mig_parent: false
+        physical: true
+        vgpu: false
+      capabilities_required:
+        nvlink: 1
   nvlink.count.active:
     metadata:
       metric_type: gauge
@@ -971,6 +1787,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -986,6 +1803,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1001,6 +1819,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1020,6 +1839,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1038,6 +1858,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1059,6 +1880,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1081,6 +1903,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1100,6 +1923,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1122,6 +1946,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1141,6 +1966,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1158,6 +1984,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1175,6 +2002,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1183,8 +2011,11 @@ metrics:
     metadata:
       metric_type: gauge
       description: >-
-        Per-link NVLink recovery error counter for the NVLink port. The counter
-        reports the device lifetime total reported by NVML.
+        Per-link NVLink recovery counter for the NVLink port. On NVLink 4.0 and
+        earlier it is the data link recovery error counter. On NVLink 5.0
+        (Blackwell) it is the number of times the link went from Up to recovery,
+        irrespective of the result. The counter reports the device lifetime
+        total reported by NVML.
     tagsets:
       - device
       - nvlink
@@ -1196,11 +2027,11 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
         nvlink: 1
-        max_nvlink: 6
   nvlink.errors.replay:
     metadata:
       metric_type: gauge
@@ -1219,6 +2050,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1237,6 +2069,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1254,6 +2087,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1271,6 +2105,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1288,6 +2123,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1307,6 +2143,7 @@ metrics:
         - pascal
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   nvlink.plr.codes_loss:
@@ -1323,6 +2160,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1340,6 +2178,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1357,6 +2196,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1374,6 +2214,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1391,6 +2232,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1408,6 +2250,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1425,6 +2268,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1442,6 +2286,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1460,6 +2305,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1478,6 +2324,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1496,6 +2343,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1514,6 +2362,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1529,6 +2378,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1550,6 +2400,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1568,6 +2419,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1586,6 +2438,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1601,6 +2454,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1622,6 +2476,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1642,6 +2497,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1663,6 +2519,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1683,6 +2540,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1705,6 +2563,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1726,6 +2585,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1748,6 +2608,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1769,6 +2630,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1785,6 +2647,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1800,10 +2663,93 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
         nvlink: 7
+  xgmi.throughput.data.rx:
+    metadata:
+      metric_type: gauge
+      unit: kilobyte/second
+      description: >-
+        Per-link XGMI receive throughput of AMD Instinct MI300 and MI350 Series GPUs in an XGMI hive with at least one peer, from the data read counters of the amdgpu gpu_metrics table (data bytes, like nvlink.throughput.data).
+      aggregation: absolute_usage
+    tagsets:
+      - device
+      - xgmi
+    validator:
+      range:
+        min: 0
+        max: 1000000000 # 1 TB/s per link, in KB/s
+    support:
+      amd_only: true
+      unsupported_architectures: []
+      device_modes:
+        mig: false
+        physical: true
+        vgpu: false
+  xgmi.throughput.data.rx.total:
+    metadata:
+      metric_type: gauge
+      unit: kilobyte/second
+      description: >-
+        XGMI receive throughput summed over the links of AMD Instinct MI300 and MI350 Series GPUs in an XGMI hive with at least one peer, from the amdgpu gpu_metrics table.
+      aggregation: absolute_usage
+    tagsets:
+      - device
+    validator:
+      range:
+        min: 0
+        max: 8000000000 # 8 links of 1 TB/s, in KB/s
+    support:
+      amd_only: true
+      unsupported_architectures: []
+      device_modes:
+        mig: false
+        physical: true
+        vgpu: false
+  xgmi.throughput.data.tx:
+    metadata:
+      metric_type: gauge
+      unit: kilobyte/second
+      description: >-
+        Per-link XGMI transmit throughput of AMD Instinct MI300 and MI350 Series GPUs in an XGMI hive with at least one peer, from the data written counters of the amdgpu gpu_metrics table (data bytes, like nvlink.throughput.data).
+      aggregation: absolute_usage
+    tagsets:
+      - device
+      - xgmi
+    validator:
+      range:
+        min: 0
+        max: 1000000000 # 1 TB/s per link, in KB/s
+    support:
+      amd_only: true
+      unsupported_architectures: []
+      device_modes:
+        mig: false
+        physical: true
+        vgpu: false
+  xgmi.throughput.data.tx.total:
+    metadata:
+      metric_type: gauge
+      unit: kilobyte/second
+      description: >-
+        XGMI transmit throughput summed over the links of AMD Instinct MI300 and MI350 Series GPUs in an XGMI hive with at least one peer, from the amdgpu gpu_metrics table.
+      aggregation: absolute_usage
+    tagsets:
+      - device
+    validator:
+      range:
+        min: 0
+        max: 8000000000 # 8 links of 1 TB/s, in KB/s
+    support:
+      amd_only: true
+      unsupported_architectures: []
+      device_modes:
+        mig: false
+        physical: true
+        vgpu: false
   c2c.errors.interrupt:
     metadata:
       metric_type: gauge
@@ -1816,6 +2762,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1832,6 +2779,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1848,6 +2796,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
       capabilities_required:
@@ -1855,7 +2804,8 @@ metrics:
   pci.replay_counter:
     metadata:
       metric_type: gauge
-      description: PCI replay counter
+      description: >-
+        PCI replay counter. On AMD GPUs, a cumulative firmware counter from the amdgpu gpu_metrics table, which on a virtual function can persist across guest driver loads.
     tagsets:
       - device
     validator:
@@ -1865,6 +2815,61 @@ metrics:
     support:
       unsupported_architectures:
         - fermi
+      device_modes:
+        mig: false
+        mig_parent: true
+        physical: true
+        vgpu: false
+  pci.nak_received_counter:
+    metadata:
+      metric_type: gauge
+      description: >-
+        Number of PCIe NAKs received of AMD Instinct MI300 and MI350 Series GPUs, from a 32-bit firmware counter of the amdgpu gpu_metrics table: the value read when the check starts, plus the increases since, including wraps at 2^32. On a virtual function the firmware counter can persist across guest driver loads.
+    tagsets:
+      - device
+    validator:
+      range:
+        min: 0
+        max: 1000000000000000
+    support:
+      amd_only: true
+      unsupported_architectures: []
+      device_modes:
+        mig: false
+        physical: true
+        vgpu: false
+  pci.nak_sent_counter:
+    metadata:
+      metric_type: gauge
+      description: >-
+        Number of PCIe NAKs sent of AMD Instinct MI300 and MI350 Series GPUs, from a 32-bit firmware counter of the amdgpu gpu_metrics table: the value read when the check starts, plus the increases since, including wraps at 2^32. On a virtual function the firmware counter can persist across guest driver loads.
+    tagsets:
+      - device
+    validator:
+      range:
+        min: 0
+        max: 1000000000000000
+    support:
+      amd_only: true
+      unsupported_architectures: []
+      device_modes:
+        mig: false
+        physical: true
+        vgpu: false
+  pci.recovery_counter:
+    metadata:
+      metric_type: gauge
+      description: >-
+        Number of times the PCIe link entered recovery from L0 of AMD Instinct MI300 and MI350 Series GPUs, from a 32-bit firmware counter of the amdgpu gpu_metrics table: the value read when the check starts, plus the increases since, including wraps at 2^32. On a virtual function the firmware counter can persist across guest driver loads.
+    tagsets:
+      - device
+    validator:
+      range:
+        min: 0
+        max: 1000000000000000
+    support:
+      amd_only: true
+      unsupported_architectures: []
       device_modes:
         mig: false
         physical: true
@@ -1887,6 +2892,7 @@ metrics:
         - fermi
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   pci.throughput.tx:
@@ -1907,6 +2913,7 @@ metrics:
         - fermi
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   pci.link.speed.current:
@@ -1923,6 +2930,7 @@ metrics:
     support:
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   pci.link.speed.max:
@@ -1939,12 +2947,16 @@ metrics:
     support:
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   pci.link.speed.degraded:
     metadata:
       metric_type: gauge
-      description: Whether the current PCI link speed is lower than the max PCI link speed
+      description: >-
+        Whether the current PCI link speed is lower than the max PCI link speed.
+        Always 0 on GPUs attached to their host CPU over NVLink-C2C (Grace Hopper,
+        Grace Blackwell).
     tagsets:
       - device
     validator:
@@ -1952,6 +2964,7 @@ metrics:
     support:
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   pci.link.width.current:
@@ -1967,6 +2980,7 @@ metrics:
     support:
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   pci.link.width.max:
@@ -1982,12 +2996,16 @@ metrics:
     support:
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   pci.link.width.degraded:
     metadata:
       metric_type: gauge
-      description: Whether the current PCI link width is lower than the max PCI link width
+      description: >-
+        Whether the current PCI link width is lower than the max PCI link width.
+        Always 0 on GPUs attached to their host CPU over NVLink-C2C (Grace Hopper,
+        Grace Blackwell).
     tagsets:
       - device
     validator:
@@ -1995,6 +3013,7 @@ metrics:
     support:
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   performance_state:
@@ -2008,6 +3027,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: true
   power.management_limit:
@@ -2022,6 +3042,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   power.usage:
@@ -2045,6 +3066,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   process.core.usage:
@@ -2070,6 +3092,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: true
+        mig_parent: false
         physical: true
         vgpu: true
   process.decoder_active:
@@ -2088,6 +3111,7 @@ metrics:
         - fermi
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: true
   process.dram_active:
@@ -2106,6 +3130,7 @@ metrics:
         - fermi
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: true
   process.encoder_active:
@@ -2124,6 +3149,7 @@ metrics:
         - fermi
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: true
   process.memory.usage:
@@ -2148,6 +3174,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: true
+        mig_parent: false
         physical: true
         vgpu: true
   process.sm_active:
@@ -2171,6 +3198,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: true
+        mig_parent: false
         physical: true
         vgpu: true
   remapped_rows.correctable:
@@ -2196,6 +3224,7 @@ metrics:
         - turing
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
   remapped_rows.failed:
@@ -2219,6 +3248,7 @@ metrics:
         - turing
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
   remapped_rows.pending:
@@ -2242,6 +3272,7 @@ metrics:
         - turing
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
   remapped_rows.uncorrectable:
@@ -2267,6 +3298,7 @@ metrics:
         - turing
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
   retired_pages:
@@ -2297,6 +3329,7 @@ metrics:
         - blackwell
       device_modes:
         mig: false
+        mig_parent: false
         physical: true
         vgpu: false
   slowdown_temperature:
@@ -2312,13 +3345,15 @@ metrics:
         - fermi
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   sm_active:
     metadata:
       metric_type: gauge
       unit: percent
-      description: Percentage of time the streaming multiprocessor was active
+      description: >-
+        Percentage of time the streaming multiprocessor was active. On AMD GPUs, equal to gr_engine_active (the interval average from gpu_metrics 1.9 and later when it passes its checks, otherwise the instantaneous gpu_busy_percent), as no compute-unit activity is available. On Cloud TPUs, the TensorCore utilization.
       used_in_dd_ui: true
       aggregation: relative_activity
     tagsets:
@@ -2335,6 +3370,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: true
+        mig_parent: true
         physical: true
         vgpu: true
   sm_occupancy:
@@ -2360,6 +3396,7 @@ metrics:
         - ada
       device_modes:
         mig: true
+        mig_parent: true
         physical: true
         vgpu: false
   sm_utilization:
@@ -2384,6 +3421,7 @@ metrics:
         - ada
       device_modes:
         mig: true
+        mig_parent: true
         physical: true
         vgpu: false
   temperature:
@@ -2406,6 +3444,7 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   tensor_active:
@@ -2429,6 +3468,7 @@ metrics:
         - ada
       device_modes:
         mig: true
+        mig_parent: true
         physical: true
         vgpu: false
   total_energy_consumption:
@@ -2447,6 +3487,7 @@ metrics:
         - pascal
       device_modes:
         mig: false
+        mig_parent: true
         physical: true
         vgpu: false
   vgpu.license_status:
@@ -2471,5 +3512,6 @@ metrics:
       unsupported_architectures: []
       device_modes:
         mig: false
+        mig_parent: false
         physical: false
         vgpu: true

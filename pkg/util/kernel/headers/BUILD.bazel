@@ -1,7 +1,5 @@
 load("@rules_go//go:def.bzl", "go_library")
-
-# gazelle:exclude download_headers_test.go
-# gazelle:exclude find_headers_test.go
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "headers",
@@ -37,6 +35,39 @@ go_library(
             "//pkg/util/kernel/headers/download/wsl",
             "//pkg/util/log",
             "@com_github_cenkalti_backoff_v7//:backoff",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
+dd_agent_go_test(
+    name = "headers_test",
+    srcs = [
+        "download_cleanup_test.go",
+        "download_headers_test.go",
+        "find_headers_test.go",
+    ],
+    embed = [":headers"],
+    gotags_sets = [["bpf"]],
+    include_default = False,
+    deps = select({
+        "@rules_go//go/platform:android": [
+            "//pkg/ebpf/ebpftest",
+            "//pkg/util/kernel",
+            "//pkg/util/kernel/headers/download/apt",
+            "//pkg/util/kernel/headers/download/types",
+            "//pkg/util/testutil/flake",
+            "@com_github_stretchr_testify//assert",
+            "@com_github_stretchr_testify//require",
+        ],
+        "@rules_go//go/platform:linux": [
+            "//pkg/ebpf/ebpftest",
+            "//pkg/util/kernel",
+            "//pkg/util/kernel/headers/download/apt",
+            "//pkg/util/kernel/headers/download/types",
+            "//pkg/util/testutil/flake",
+            "@com_github_stretchr_testify//assert",
+            "@com_github_stretchr_testify//require",
         ],
         "//conditions:default": [],
     }),

@@ -10,11 +10,14 @@ Handle → Storage → Detect → Correlate → Report
 ```
 
 Data enters through lightweight **Handles** (non-blocking scalar snapshot on
-send). Metric handles reject name/source/host-only processing rules before
+send). Metric handles evaluate `anomaly_detection.ingest.*` service/untagged
+filtering (cached by `contextKey`) and name/source/host-only rules before
 enqueueing, retain immutable resolved-tag views, and defer tag-dependent
-filtering, muting, and context-key generation when needed to the dispatch
-goroutine; log handles still copy caller-owned content and tags before
-enqueueing.
+processing-rule filtering, muting, and context-key generation when needed to the
+dispatch goroutine; log handles reject conclusive source-only rules and below-threshold
+severities before snapshotting scalar fields and retaining immutable tags,
+then defer tag-based `processing_rules`, per-source priority rate limiting,
+and log recording to the dispatch goroutine.
 The **engine** stores metrics, runs detectors and correlators, and emits
 events to reporters injected via the `anomalydetection_reporters` Fx group.
 
@@ -34,7 +37,7 @@ and the testbench use the same engine.
 
 | File | Purpose |
 |------|---------|
-| `def/component.go` | Component interface (GetHandle, RecordSamplerDropped, DumpMetrics) |
+| `def/component.go` | Component interface (GetHandle, DumpMetrics, SubscribeSeverityEvents) |
 | `def/types.go` | Handle, View types, Detector, Correlator, StorageReader, Anomaly, CorrelatorEvent, etc. |
 | `impl/engine.go` | Pipeline orchestration: ingest, advance, detect, correlate, replay |
 | `impl/storage.go` | In-memory bucketed time-series storage (1s buckets, read-time aggregation) |
@@ -43,11 +46,12 @@ and the testbench use the same engine.
 | `impl/component_catalog.go` | Registry of all detectors, correlators, extractors |
 | `impl/agent_logs.go` | Agent internal log tap (source: `agent_logs`) |
 | `impl/log_pattern_extractor.go` | Log → virtual metrics via pattern clustering |
-| `impl/log_metrics_extractor.go` | Log → virtual metrics via regex extraction |
+| `impl/log_metrics_extractor.go` | Log → virtual metrics: bounded fuzzy pattern counts (`log.pattern.<id>.count`) at 0.6, plus JSON numeric fields |
 | `impl/anomaly_correlator_time_cluster.go` | Time-proximity correlator |
 | `impl/anomaly_scorer.go` | Unified EWMA anomaly scorer (Correlator + standalone replay); derives severity, delegates push subscriptions to `severityevents/impl.Dispatcher` |
 | `impl/correlation_emitter.go` | Shared first-seen/recurrence helper used by all non-scorer correlators |
 | `impl/patterns/` | Tokenizer + clusterer used by log pattern extractor |
+| `impl/logsignature/` | Bounded group/pattern cache using the shared Logs tokenizer and matcher |
 
 ### Component catalog (defaults)
 
@@ -58,12 +62,32 @@ Registered in `impl/component_catalog.go`. Enabled by default unless noted:
 | Extractor | `log_metrics_extractor` | on |
 | Extractor | `log_pattern_extractor` | on |
 | Extractor | `connection_error_extractor` | off |
+| Extractor | `log_error_count_extractor` | with `log_failure` |
 | Detector | `bocpd` | on |
+| Detector | `log_failure` | off |
 | Detector | `scanmw`, `scanwelch`, `holt_residual`, `tukey_biweight` | off |
 | Correlator | `time_cluster` | off |
 | Correlator | `anomaly_scorer` | off |
 
+`log_failure` sees container application logs only when `logs.containers.enabled`
+is true.
+
 Toggle detectors/correlators/extractors via `anomaly_detection.detectors.<name>.enabled` in datadog.yaml.
+
+Construct detectors with statistical config values; normalize once and reset only
+runtime state.
+
+`Detector.Detect` takes a per-call `DetectionFilter`: independent kind/type
+restrictions and authoritative aggregation selection. Empty aggregations select
+average then count; explicit selections keep order, skipping duplicates and invalid
+values. Kind/type values and nil presence must stay constant per instance,
+including resets; namespace exclusions are also fixed across calls. Equal-valued
+replacement pointers are allowed. Aggregations may vary per call. An optional `MetricAggregations` map selects input
+types and their per-series aggregate; the policy stays fixed per instance. Empty means
+unrestricted workload detection; telemetry is always excluded. Filtering neither
+advances excluded state nor removes it; callers own reset/transition cleanup.
+Catalog registrations bind one filter per detector instance; no configuration
+populates it yet.
 
 `anomaly_detection.detectors.log_pattern_extractor.max_patterns` limits live
 patterns across all tag groups (default 3,000). This includes patterns below
@@ -72,6 +96,17 @@ eviction removes the least recently seen existing pattern and sends its metric
 name through engine cleanup. The internal per-group and tag-group safeguards
 still apply. This setting does not limit `log_metrics_extractor` outputs; the
 shared storage series budget remains separate.
+
+`anomaly_detection.detectors.log_metrics_extractor` separately configures the
+shared-tokenizer cache. Structural matching uses `min_token_match_ratio`
+(default 0.6) within each source/service/env/host group. Internal limits are 3,000
+patterns globally, 1,024 per group and 256 groups; patterns must match at least
+`min_cluster_size_before_emit` logs (default 5) before emitting metrics. Patterns
+expire on the next ingested log after four hours of data-time inactivity.
+Evictions of emitted patterns clear the associated storage, detector and
+bucketizer state.
+The log metrics extractor's pattern-count gauge is separate from the log pattern
+extractor's gauge. Both extractors remain enabled by default.
 
 
 The `anomaly_scorer` correlator has a **dedicated config namespace** under `anomaly_detection.anomaly_scorer.*` (not `detectors.*`) with an `output` sub-section controlling logs and correlation events:
@@ -82,6 +117,8 @@ anomaly_detection:
     enabled: true
     alpha: 0.3
     window: 30s
+    anomaly_reordering_window: 0s
+    late_anomaly_behavior: clamp # or ignore
     low_threshold: 0.030
     high_threshold: 0.060
     output:
@@ -91,9 +128,29 @@ anomaly_detection:
       cooldown: 300s
 ```
 
+`window` controls how long an anomaly contributes evidence (default `15s`).
+`anomaly_reordering_window` controls how far back the scorer can place a
+late arrival at its original timestamp. It accepts whole seconds from `0s`
+through `1h`; invalid values use `0s`. At advance `T` with replay enabled, the
+oldest replayable second is `T - anomaly_reordering_window + 1s`. For late arrivals
+older than that, `late_anomaly_behavior: ignore` drops the evidence and `clamp`
+scores it at that oldest second. With the default `0s`, replay is disabled and
+`clamp` scores late arrivals at the next unscored second. Inputs whose second
+has not been scored yet keep their original scoring time.
+The scorer uses the same per-second calculation for forward scoring and replay.
+When reordering is enabled, the Agent publishes
+`datadog.agent.observer.scorer.ewma_finalized` as `EWMA(T - anomaly_reordering_window)`.
+This value is outside the replayable range, so later evidence cannot revise it; the
+displayed signal is delayed by the reordering window in scorer data time. The metric
+is absent with reordering disabled and during warm-up before that checkpoint exists.
+
 The scorer is also available standalone (without the engine) via `NewAnomalyScorer` in `impl/`.
 Observer replay enables the scorer's internal transition watcher so configured
 correlation episodes are emitted through the normal correlator event path.
+The interactive testbench also sets `StorageConfig.TrackScorerHistory` to retain
+full buckets, emitted severity transitions, episode contributors, and each
+input's effective scoring second. Production leaves it off; `GET /api/scores`
+exposes the history and `/api/scores/replay` remains the retrospective view.
 
 ### Severity event subscriptions
 
@@ -101,7 +158,14 @@ The scorer does not own subscription state itself. Each `anomalyScorer` owns a
 plain slice of `severityeventsimpl.Dispatcher` instances (see
 `../AGENTS.md#severity-events-scorer-push-contract` and `../severityevents/`);
 on every `Advance` tick the scorer derives the raw severity level from its
-EWMA and feeds it to every dispatcher via `dispatcher.Advance(sec, level)`.
+EWMA and sends the result to each dispatcher. A distinct Medium or High
+discovered during replay triggers at the current tick even if it has already
+ended. A catch-up preserves an ordinary forward entry only if it still belongs
+to a corrected period of the same severity that starts during that catch-up.
+A distinct period, whether on time or late, renews an existing hold of the
+same severity without producing another transition. Revisions that overlap an
+already recognized period do not renew the hold. High takes priority over
+Medium.
 Each dispatcher binds exactly one listener plus one fixed cooldown/filter state
 machine. `anomalyScorer.SubscribeSeverityEvents` and
 `observerImpl.SubscribeSeverityEvents` are thin wrappers: each call creates one
@@ -120,13 +184,31 @@ current level is already known, bootstrap emits `Low -> current level` for
 ### Data-driven scheduling ("complete seconds" rule)
 
 Detection is NOT on a timer. When data at time T arrives, the engine advances
-analysis to T-1. This ensures deterministic replay: same data → same anomalies.
+analysis to T-1. Replay must expose the same completed buckets at each step.
+Scan scheduling must use newly visible observations, not storage-write generations
+(which already include future points in preloaded replay) or retained point counts
+(which stop growing under eviction). Retained replay must feed raw metrics and
+logs chronologically through the same scheduler as streaming. Pre-extracting all
+logs can evict earlier patterns before detection; analyzing metrics separately
+can make baseline qualification remove data before the actual replay.
 
 ### Read-time aggregation
 
 Storage keeps sum/count summary stats per 1-second bucket.
 Aggregation kind (avg, sum, count) is chosen when reading, not when
 writing. Detectors can pick any aggregation without re-ingesting data.
+
+With log time buckets enabled, completed log-count intervals are logical points:
+storage keeps nonzero counts and compact interval spans, generating zeros during
+reads. Point counts, bounded tail reads, range reads, and write generations must
+all describe those same logical points. Each completed zero advances the revision
+even after retention stops the point count growing. Keep discovery, bucket
+alignment, idle-TTL gaps, and reactivation boundaries; never fill arbitrary gaps.
+Trim spans and numeric values together under the logical point and time limits.
+This representation uses existing data-time advances; it does not add idle ticks.
+`ComponentSettings.LogCountBuckets` optionally overrides buckets on replay reset;
+nil preserves the current bucket setting. The testbench JSON exposes this as
+the top-level `log_time_buckets` object, outside component hyperparameters.
 
 ### Bounded series admission
 
@@ -142,17 +224,98 @@ visiting another series so scheduled zero buckets cannot resurrect them.
 Input metric types flow through both live handles and synchronous replay into
 `SeriesMeta.MetricType`; storage retains one type per series, never per point.
 The first known type wins. An unknown type can become known later without
-changing the series identity or catalog generation. Type changes do not create new series.
+changing the series identity. This promotion invalidates filtered selections
+through `SeriesGeneration`. Type changes do not create new series.
 Log pattern frequencies and connection-error totals use `metrics.CountType`;
 numeric JSON fields use `metrics.GaugeType`. `metrics.CounterType` is the
 DogStatsD counter normalized to a rate, not the type for log event totals.
 Only `metrics.CountType` outputs enter fixed-width log count buckets.
 
+Storage also supports committed `MetricKind` metadata and optional kind/type
+filters. Kinds start as `UNSET`.
+`SeriesGeneration` changes on admission/removal and actual filterable metadata
+changes, not ordinary point writes. Kind set/reset preserves observations and
+per-series write generations.
+
+### Metric kind matcher
+
+`NewMetricKindMatcher` returns transitions; the caller owns and commits storage
+kinds. It tracks pending predictions and freshness, never borrowed point buffers.
+Call `RemoveSeries` on eviction and `Reset` on analysis restart.
+
+Defaults: exactly the latest 30 visible points; immediate initial assignment;
+three consecutive fresh-data predictions for replacements, including `UNKNOWN`
+recovery. Matching the committed kind cancels pending evidence. Each batch counts at most once;
+future points and unchanged-data advances provide no evidence. Classification
+uses constant/OLS linear fits with robust residual checks; plateau drift uses
+half-window medians so isolated spikes do not dominate it.
+
+### Metric pipeline
+
+Legacy detectors remain the default.
+Set `anomaly_detection.metric_pipeline.enabled: true` to run only `MetricPipeline`,
+with its own detector instances and defaults; legacy detector settings do not
+configure the pipeline.
+Baseline and scorer settings apply in both workflows.
+`anomaly_detection.metric_pipeline.anomaly_cutoff` (default true) gates
+post-reactivation anomaly suppression; testbench params use `anomaly_cutoff`.
+
+`MetricPipeline` runs registered committed-kind detectors before matching.
+`UNSET` and kinds without a detector use ordinary matching. Assigned kinds
+match once per accepted, post-gate anomaly, using the first `MinPoints` visible
+points from the change point, inclusive, without confirmations. A newer anomaly
+replaces the pending boundary; retention eviction cancels it. Same-kind results
+clear the request without resetting the detector. Transitions clean the previous
+detector state, commit the successor kind, and reuse retained history.
+
+After reactivation to a supported kind, only anomalies after the cutoff are
+emitted; suppressed candidates are not retained. Direct `UNSET` assignments are
+not gated. Engine resets clear kinds, and series eviction clears pipeline state.
+
+The default pipeline routes `STABLE` series to the configured stable pipeline.
+`LINEAR` routing is configured under `anomaly_detection.metric_pipeline.linear`
+(`enabled: false` by default; testbench params use `linear`). When enabled,
+`LINEAR` series route to a `LinearPipeline` wrapping `HoltResidualDetector`
+(`linear_pipeline:holt_residual`) with optional `linear.holt_residual` window
+overrides (`warmup_points`, `residual_window`).
+Each kind has one registration sharing
+the same type-to-aggregation policy for `GaugeType` (average) and `CountType`,
+`CounterType`, and `MonotonicCountType` (sum); `AggregateCount` counts
+submissions rather than event values. Other types remain unrouted.
+Each route starts baseline qualification when its own detector becomes ready;
+one route's readiness does not qualify another or wait for an absent kind.
+
+With the pipeline enabled, storage converts `MonotonicCount` to increments before
+bucketing. First readings and resets seed a baseline without a point; unchanged
+totals emit zero. Conversion state belongs to the series, survives analysis resets,
+and is removed on eviction. Older readings cannot rewind it. Unequal reporting
+intervals and DogStatsD sampling probabilities are not corrected.
+
+The stable registration runs a `StablePipeline` plus a relative-change
+gate (`anomaly_detection.metric_pipeline.stable.min_relative_change`, default
+5%, `0` disables it). Select the detector with `stable.scanmw` (default),
+`stable.scanwelch`, or `stable.bocpd`; at most one block is allowed, and empty
+blocks use that detector's defaults. Stable BOCPD derives pre/post medians from
+retained history at alert onset. The gate mutes candidates whose medians differ
+by less than the threshold without touching detector state. `detections.gated` counts
+these mutes; kind emission counters stay downstream of dedup.
+Accepted anomalies are scored from relative change (≤6%, ≤10%, ≤20%, ≤50%
+bands) and gain one level when detector confidence is High or XHigh.
+The dispatch ticker publishes kind transitions, per-kind routable-series counts and
+mean detector call durations every second. Timings cover registered detectors or
+composed pipelines, excluding outer `MetricPipeline` overhead; legacy calls use `unset`.
+`detections.kind_emissions` adds kind attribution after baseline/muting/dedup;
+existing `detections.detector_emissions` tags stay unchanged. Pending transition
+and timing counts clear on analysis reset.
+
 ### Non-blocking ingestion
 
-Handles do non-blocking sends to a buffered channel. If the channel is full,
-observations are dropped and counted in Observer telemetry. Analysis never
-back-pressures data ingestion.
+Handles do non-blocking sends to separate metric and log queues, each buffered
+with 1,000 observations (2,000 slots total). If a queue is full, only that
+telemetry kind is dropped and counted in Observer telemetry. One dispatch goroutine consumes both queues
+and owns engine processing; FIFO order is preserved within each queue, but there
+is no shared ordering across metrics and logs. Flush waits for both queues.
+Analysis never back-pressures data ingestion.
 The agent-internal log tap likewise uses a bounded non-blocking handoff before
 performing processing rules, rate limiting, allocation, and `ObserveLog` work,
 so it does not run those operations under the global Agent logger lock.
@@ -177,9 +340,9 @@ insertion only. It fingerprints tags as unordered, duplicate-insensitive sets
 and collision-checks views without flattening them. Existing-series writes must
 not hash or inspect tags; eviction releases the interner reference.
 
-Raw `LogView.Tags()` remains a `[]string` because the upstream log can be
-reused. Copy it once at raw-log ingestion; all derived metric paths should then
-use a composite view.
+Raw `LogView.Tags()` remains a `[]string`. Its backing storage must stay
+immutable, so raw-log ingestion retains it directly and derived metric paths
+wrap it in a composite view.
 
 ### Correlator-owned deduplication (`correlationEmitter`)
 
@@ -275,7 +438,7 @@ dda inv anomalydetection.launch-testbench
 
 # The testbench has no Bazel targets yet; use the legacy task and include
 # the testbench reporter build tag through extra args.
-dda inv test-legacy --module=internal/qbranch/anomalydetection-testbench --targets=./bench --extra-args='-tags=python,anomalydetectiontestbench,test'
+dda inv test-legacy --module=internal/anomalydetection/testbench --targets=./bench --extra-args='-tags=python,anomalydetectiontestbench,test'
 
 # Headless logs-only smoke test for one detector. The testbench-only
 # passthrough adapter serializes raw anomalies as anomaly_periods.
@@ -288,4 +451,4 @@ bin/anomalydetection-testbench \
 ```
 
 Reads scenarios from `observer/scenarios/`. See
-`internal/qbranch/anomalydetection-testbench/README.md`.
+`internal/anomalydetection/testbench/README.md`.

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/ec2"
@@ -24,6 +25,8 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner/parameters"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/agent"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/backend"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/diagnostics"
 	fleethost "github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/host"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/installer"
 )
@@ -40,10 +43,10 @@ var (
 	}
 	// WindowsPlatforms is the list of supported Windows platforms.
 	WindowsPlatforms = []e2eos.Descriptor{
-		e2eos.WindowsServer2016E2E,
-		e2eos.WindowsServer2019E2E,
-		e2eos.WindowsServer2022E2E,
-		e2eos.WindowsServer2025E2E,
+		e2eos.WindowsServer2016,
+		e2eos.WindowsServer2019,
+		e2eos.WindowsServer2022,
+		e2eos.WindowsServer2025,
 	}
 	// AllPlatforms is the list of all supported platforms.
 	AllPlatforms = append(LinuxPlatforms, WindowsPlatforms...)
@@ -90,9 +93,11 @@ type FleetSuite struct {
 	e2e.BaseSuite[environments.Host]
 
 	Agent     *agent.Agent
-	Backend   *backend.Backend
+	Daemon    *daemon.Client
 	Host      *fleethost.Host
 	Installer *installer.Installer
+
+	testStart time.Time
 }
 
 // SetupSuite sets up the fleet suite.
@@ -102,9 +107,36 @@ func (s *FleetSuite) SetupSuite() {
 	defer s.CleanupOnSetupFailure()
 
 	s.Agent = agent.New(s.T, s.Env())
-	s.Backend = backend.New(s.T, s.Env())
+	s.Daemon = daemon.NewClient(s.T, s.Env().RemoteHost)
 	s.Host = fleethost.New(s.Env())
 	s.Installer = installer.New(s.T, s.Env())
+}
+
+// StartAgentExperiment sends the full package catalog, then starts an experiment of the Agent to version.
+func (s *FleetSuite) StartAgentExperiment(version string) error {
+	if err := s.Daemon.SetCatalog(backend.LoadCatalog(s.T()).DaemonCatalog()); err != nil {
+		return fmt.Errorf("error setting catalog: %w", err)
+	}
+	return s.Daemon.StartExperiment("datadog-agent", version, daemon.WithRestartWait())
+}
+
+// BeforeTest records when the test starts, to bound the diagnostics collected if it fails.
+func (s *FleetSuite) BeforeTest(suiteName, testName string) {
+	s.testStart = time.Now()
+	s.BaseSuite.BeforeTest(suiteName, testName)
+}
+
+// AfterTest collects installer and agent diagnostics from the host when the test failed. Collection
+// errors are only logged, so the test result is the same with or without diagnostics.
+func (s *FleetSuite) AfterTest(suiteName, testName string) {
+	s.BaseSuite.AfterTest(suiteName, testName)
+	if !s.T().Failed() {
+		return
+	}
+	outputDir := diagnostics.OutputDir(s.SessionOutputDir(), testName)
+	if err := diagnostics.Collect(s.Env().RemoteHost, outputDir, s.testStart, s.T().Logf); err != nil {
+		s.T().Logf("Some fleet diagnostics could not be collected: %v", err)
+	}
 }
 
 // Run runs the fleet suite for the given platforms.
@@ -115,7 +147,14 @@ func Run(t *testing.T, f func() e2e.Suite[environments.Host], platforms []e2eos.
 			t.Parallel()
 			name := regexp.MustCompile("[^a-zA-Z0-9]+").ReplaceAllString(t.Name(), "_")
 			// clone opts and shadow it to avoid race condition when running in parallel
-			opts := append(slices.Clone(opts), awshost.WithRunOptions(ec2.WithEC2InstanceOptions(ec2.WithOS(platform), ec2.WithInternetAccess()), ec2.WithoutAgent()))
+			// Fleet tests install the Agent themselves and point it at the real backend
+			// (remote config), so no fakeintake is needed: skipping it saves a Fargate task
+			// and its IP in the CI subnets for every stack.
+			opts := append(slices.Clone(opts), awshost.WithRunOptions(
+				ec2.WithEC2InstanceOptions(ec2.WithOS(platform), ec2.WithInternetAccess()),
+				ec2.WithoutAgent(),
+				ec2.WithoutFakeIntake(),
+			))
 			e2e.Run(t, s, e2e.WithProvisioner(awshost.Provisioner(opts...)), e2e.WithStackName(name))
 		})
 	}

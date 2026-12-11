@@ -12,10 +12,14 @@ use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, watch};
 
 /// `INTERNAL_ERROR` from the ActionPlatformErrorCode proto.
 const INTERNAL_ERROR: i32 = 1;
+
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(60);
+/// Internal-only, for tests: lowers the shutdown drain. NOT intended for customer use.
+const DRAIN_TIMEOUT_ENV_VAR: &str = "DD_INTERNAL_PAR_DRAIN_TIMEOUT_SECONDS";
 
 #[derive(Clone)]
 pub struct Params {
@@ -31,8 +35,9 @@ pub struct Params {
     pub publish_max_attempts: u32,
     pub publish_min_backoff: Duration,
     pub publish_max_backoff: Duration,
-    /// Must remain shorter than par-control's process-manager stop timeout.
+    /// `drain_timeout + publish_grace` must stay below par-control's `stop_timeout`.
     pub drain_timeout: Duration,
+    pub publish_grace: Duration,
 }
 
 impl Params {
@@ -50,7 +55,24 @@ impl Params {
             publish_max_attempts: 3,
             publish_min_backoff: Duration::from_secs(1),
             publish_max_backoff: Duration::from_secs(5),
-            drain_timeout: Duration::from_secs(170),
+            drain_timeout: drain_timeout(std::env::var(DRAIN_TIMEOUT_ENV_VAR).ok().as_deref()),
+            publish_grace: Duration::from_secs(5),
+        }
+    }
+}
+
+/// Only values that lower the default are honored, so the drain always fits `stop_timeout`.
+fn drain_timeout(override_secs: Option<&str>) -> Duration {
+    let Some(value) = override_secs else {
+        return DRAIN_TIMEOUT;
+    };
+    match value.trim().parse::<u64>().map(Duration::from_secs) {
+        Ok(timeout) if !timeout.is_zero() && timeout <= DRAIN_TIMEOUT => timeout,
+        _ => {
+            warn!(
+                "ignoring {DRAIN_TIMEOUT_ENV_VAR}={value}: expected 1 to {DRAIN_TIMEOUT:?} in seconds"
+            );
+            DRAIN_TIMEOUT
         }
     }
 }
@@ -70,6 +92,8 @@ pub struct Orchestrator<O, L, D> {
     dispatcher: Arc<D>,
     params: Params,
     inflight: Arc<AtomicUsize>,
+    /// Set at the drain deadline: in-flight actions stop and report as interrupted.
+    interrupt: watch::Sender<bool>,
 }
 
 impl<O, L, D> Orchestrator<O, L, D>
@@ -85,6 +109,7 @@ where
             dispatcher,
             params,
             inflight: Arc::new(AtomicUsize::new(0)),
+            interrupt: watch::Sender::new(false),
         }
     }
 
@@ -204,25 +229,31 @@ where
                     let lifecycle = Arc::clone(&self.lifecycle);
                     let inflight = Arc::clone(&self.inflight);
                     let params = self.params.clone();
+                    let mut interrupt = self.interrupt.subscribe();
                     tokio::spawn(async move {
-                        let outcome = match dispatcher.run_action(task.raw.clone()).await {
-                            Ok(o) => {
+                        let result = tokio::select! {
+                            result = dispatcher.run_action(task.raw.clone()) => Some(result),
+                            _ = interrupt.wait_for(|stop| *stop) => None,
+                        };
+                        let outcome = match result {
+                            None => {
+                                warn!("task {} interrupted by shutdown", task.task_id);
+                                shutdown_failure()
+                            }
+                            Some(Ok(o)) => {
                                 match &o {
                                     Outcome::Success { .. } => {
                                         info!("task {} succeeded", task.task_id)
                                     }
-                                    Outcome::Failure {
-                                        error_code,
-                                        message,
-                                        ..
-                                    } => info!(
-                                        "task {} failed with code {error_code}: {message}",
-                                        task.task_id
-                                    ),
+                                    // Both failure messages can carry raw error text,
+                                    // including credentials; only OPMS gets them.
+                                    Outcome::Failure { error_code, .. } => {
+                                        info!("task {} failed with code {error_code}", task.task_id)
+                                    }
                                 }
                                 o
                             }
-                            Err(e) => {
+                            Some(Err(e)) => {
                                 warn!("run_action failed for task {}: {e:#}", task.task_id);
                                 // Do not retry a task after a possible executor crash: the
                                 // action may already have changed external state.
@@ -284,10 +315,23 @@ where
             Ok(Ok(_drained)) if inflight > 0 => info!("all in-flight actions finished"),
             Ok(Ok(_drained)) => {}
             Ok(Err(_)) => error!("semaphore unexpectedly closed while draining"),
-            Err(_) => error!(
-                "graceful drain exceeded {:?}; forcing control-plane shutdown before procmgr's stop deadline",
-                self.params.drain_timeout
-            ),
+            Err(_) => {
+                error!(
+                    "graceful drain exceeded {:?}; reporting remaining actions as interrupted",
+                    self.params.drain_timeout
+                );
+                self.interrupt.send_replace(true);
+                let published = tokio::time::timeout(
+                    self.params.publish_grace,
+                    sem.acquire_many(drain_permits),
+                );
+                if published.await.is_err() {
+                    error!(
+                        "publishing results exceeded {:?}; forcing control-plane shutdown",
+                        self.params.publish_grace
+                    );
+                }
+            }
         }
 
         stop_background_task(stop_health, health_done).await;
@@ -331,6 +375,15 @@ fn dispatch_failure(detail: &str) -> Outcome {
         error_code: INTERNAL_ERROR,
         message: detail.to_string(),
         external_message: "The action could not be executed.".to_string(),
+    }
+}
+
+fn shutdown_failure() -> Outcome {
+    Outcome::Failure {
+        error_code: INTERNAL_ERROR,
+        message: "runner stopped before the action completed".to_string(),
+        external_message: "The action was interrupted because the private action runner stopped."
+            .to_string(),
     }
 }
 
@@ -499,6 +552,7 @@ mod tests {
         executor_health_checks: usize,
         not_ready_checks_remaining: usize,
         ensure_started_calls: usize,
+        published_outcomes: Vec<Outcome>,
     }
 
     struct Fakes {
@@ -506,6 +560,8 @@ mod tests {
         tasks_to_serve: usize,
         release: tokio::sync::Semaphore,
         fail_run: bool,
+        // When set, run_action returns this outcome immediately.
+        run_outcome: Option<Outcome>,
         fail_dequeue: bool,
         dequeue_retry_after: Option<Duration>,
         block_dequeue: bool,
@@ -530,6 +586,7 @@ mod tests {
                 tasks_to_serve: 0,
                 release: tokio::sync::Semaphore::new(0),
                 fail_run: false,
+                run_outcome: None,
                 fail_dequeue: false,
                 dequeue_retry_after: None,
                 block_dequeue: false,
@@ -592,6 +649,7 @@ mod tests {
             }
             let mut s = self.state.lock().unwrap();
             s.published += 1;
+            s.published_outcomes.push(outcome.clone());
             if matches!(outcome, Outcome::Failure { .. }) {
                 s.failures += 1;
             }
@@ -652,6 +710,9 @@ mod tests {
             if self.fail_run {
                 anyhow::bail!("simulated broken stream");
             }
+            if let Some(outcome) = &self.run_outcome {
+                return Ok(outcome.clone());
+            }
             {
                 let mut s = self.state.lock().unwrap();
                 s.concurrent += 1;
@@ -682,7 +743,37 @@ mod tests {
             publish_min_backoff: Duration::from_millis(1),
             publish_max_backoff: Duration::from_millis(5),
             drain_timeout: Duration::from_secs(1),
+            publish_grace: Duration::from_secs(1),
         }
+    }
+
+    /// Records every log line emitted by the test binary. `log` allows a
+    /// single process-wide logger, so it is installed once and shared.
+    struct CapturedLogs(Mutex<Vec<String>>);
+
+    impl log::Log for CapturedLogs {
+        fn enabled(&self, _metadata: &log::Metadata<'_>) -> bool {
+            true
+        }
+        fn log(&self, record: &log::Record<'_>) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("{} {}", record.level(), record.args()));
+        }
+        fn flush(&self) {}
+    }
+
+    static CAPTURED_LOGS: CapturedLogs = CapturedLogs(Mutex::new(Vec::new()));
+
+    fn captured_logs() -> &'static CapturedLogs {
+        static INSTALL: std::sync::Once = std::sync::Once::new();
+        INSTALL.call_once(|| {
+            log::set_logger(&CAPTURED_LOGS).expect("no other test installs a logger");
+            // Capture every level so a message demoted to debug or trace still fails.
+            log::set_max_level(log::LevelFilter::Trace);
+        });
+        &CAPTURED_LOGS
     }
 
     async fn wait_until(mut condition: impl FnMut() -> bool, message: &str) {
@@ -1116,6 +1207,72 @@ mod tests {
             .await
             .expect("run() exceeded its configured drain budget")
             .expect("orchestrator task panicked");
+        let s = fakes.state.lock().unwrap();
+        assert_eq!(s.published, 1, "the interrupted action must be reported");
+        assert!(matches!(
+            &s.published_outcomes[0],
+            Outcome::Failure { message, .. } if message == "runner stopped before the action completed"
+        ));
+    }
+
+    #[test]
+    fn drain_timeout_override_only_lowers_the_default() {
+        assert_eq!(drain_timeout(None), DRAIN_TIMEOUT);
+        assert_eq!(drain_timeout(Some("10")), Duration::from_secs(10));
+        assert_eq!(drain_timeout(Some("60")), DRAIN_TIMEOUT);
+        for ignored in ["0", "61", "-1", "abc", ""] {
+            assert_eq!(drain_timeout(Some(ignored)), DRAIN_TIMEOUT, "{ignored}");
+        }
+    }
+
+    #[tokio::test]
+    async fn drain_deadline_waits_for_pending_publication() {
+        let fakes = Arc::new(Fakes {
+            tasks_to_serve: 1,
+            run_outcome: Some(Outcome::Success {
+                output_json: b"{}".to_vec(),
+            }),
+            block_publish: true,
+            ..Default::default()
+        });
+        let mut params = test_params(1, Duration::from_secs(3600));
+        params.drain_timeout = Duration::from_millis(20);
+        params.publish_grace = Duration::from_secs(5);
+        let orch = Orchestrator::new(
+            Arc::clone(&fakes),
+            Arc::clone(&fakes),
+            Arc::clone(&fakes),
+            params,
+        );
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let mut handle = tokio::spawn(async move {
+            orch.run(async {
+                let _ = rx.await;
+            })
+            .await;
+        });
+
+        wait_until(
+            || fakes.state.lock().unwrap().publish_attempts == 1,
+            "result publication did not start",
+        )
+        .await;
+        tx.send(()).unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), &mut handle)
+                .await
+                .is_err(),
+            "run() returned while a result was still being published"
+        );
+
+        fakes.publish_release.add_permits(1);
+        tokio::time::timeout(Duration::from_secs(5), handle)
+            .await
+            .expect("run() did not return after publication finished")
+            .expect("orchestrator task panicked");
+        let s = fakes.state.lock().unwrap();
+        assert_eq!(s.published, 1);
+        assert!(matches!(s.published_outcomes[0], Outcome::Success { .. }));
     }
 
     #[tokio::test]
@@ -1236,6 +1393,83 @@ mod tests {
             "the crashing task is dequeued once, not retried"
         );
         assert_eq!(s.failures, 1, "a crash publishes exactly one failure");
+    }
+
+    #[tokio::test]
+    async fn action_failure_log_omits_error_messages() {
+        const INTERNAL_MARKER: &str = "internal-secret-marker-7f3e";
+        const EXTERNAL_MARKER: &str = "external-secret-marker-2b9d";
+        const ERROR_CODE: i32 = 4242;
+        let logs = captured_logs();
+        let fakes = Arc::new(Fakes {
+            tasks_to_serve: 1,
+            run_outcome: Some(Outcome::Failure {
+                error_code: ERROR_CODE,
+                message: format!("token={INTERNAL_MARKER}"),
+                external_message: format!("password={EXTERNAL_MARKER}"),
+            }),
+            ..Default::default()
+        });
+
+        let orch = Orchestrator::new(
+            Arc::clone(&fakes),
+            Arc::clone(&fakes),
+            Arc::clone(&fakes),
+            test_params(1, Duration::from_secs(3600)),
+        );
+
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let handle = tokio::spawn(async move {
+            orch.run(async {
+                let _ = rx.await;
+            })
+            .await;
+        });
+
+        wait_until(
+            || fakes.state.lock().unwrap().failures == 1,
+            "the action failure was not published",
+        )
+        .await;
+        tx.send(()).unwrap();
+        handle.await.unwrap();
+
+        {
+            let s = fakes.state.lock().unwrap();
+            assert_eq!(s.published, 1, "the failure is published exactly once");
+            match s.published_outcomes.as_slice() {
+                [
+                    Outcome::Failure {
+                        error_code,
+                        message,
+                        external_message,
+                    },
+                ] => {
+                    assert_eq!(*error_code, ERROR_CODE);
+                    assert!(
+                        message.contains(INTERNAL_MARKER),
+                        "OPMS still gets the details"
+                    );
+                    assert!(external_message.contains(EXTERNAL_MARKER));
+                }
+                other => panic!("expected one published failure, got {other:?}"),
+            }
+        }
+
+        let lines = logs.0.lock().unwrap().clone();
+        for line in lines.iter() {
+            assert!(
+                !line.contains(INTERNAL_MARKER) && !line.contains(EXTERNAL_MARKER),
+                "a failure message leaked into the log: {line}"
+            );
+        }
+        let expected = format!("task t1 failed with code {ERROR_CODE}");
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("INFO") && line.contains(&expected)),
+            "missing failure metadata log line in {lines:?}"
+        );
     }
 
     /// The always-on control plane must report liveness to OPMS on its own

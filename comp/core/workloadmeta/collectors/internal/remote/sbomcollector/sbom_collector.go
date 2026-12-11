@@ -13,13 +13,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
+	"io"
+	"sync"
+	"time"
 
+	"github.com/hashicorp/golang-lru/v2/simplelru"
 	"go.uber.org/fx"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/grpclog"
+	"google.golang.org/grpc/status"
 
 	"github.com/DataDog/agent-payload/v5/cyclonedx_v1_4"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
@@ -30,14 +35,19 @@ import (
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup" //nolint:depguard
 	sbompb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/sbom"
 	sbompkg "github.com/DataDog/datadog-agent/pkg/sbom"
+	"github.com/DataDog/datadog-agent/pkg/security/common"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	grpcutil "github.com/DataDog/datadog-agent/pkg/util/grpc"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
+	"github.com/DataDog/datadog-agent/pkg/util/system/socket"
 	"google.golang.org/protobuf/proto"
 )
 
 const (
 	collectorID = "sbom-collector"
+
+	// maxPendingReports bounds the reports waiting for the SBOM of their image.
+	maxPendingReports = 256
 
 	// Runtime property names, aliased from pkg/sbom so that the producer of
 	// the enriched SBOM and this merger agree on them.
@@ -47,7 +57,8 @@ const (
 )
 
 type client struct {
-	cl sbompb.SBOMCollectorClient
+	cl    sbompb.SBOMCollectorClient
+	usage *sbompkg.UsageStream
 }
 
 func (c *client) StreamEntities(ctx context.Context) (remote.Stream, error) {
@@ -57,23 +68,192 @@ func (c *client) StreamEntities(ctx context.Context) (remote.Stream, error) {
 		&sbompb.SBOMStreamParams{},
 	)
 	if err != nil {
+		c.usage.Lost(time.Now())
 		return nil, err
 	}
-	return &stream{cl: streamcl}, nil
+	c.usage.Opened(time.Now())
+	return &stream{ctx: ctx, cl: streamcl, usage: c.usage}, nil
 }
 
 type stream struct {
-	cl sbompb.SBOMCollector_GetSBOMStreamClient
+	ctx   context.Context // of the stream, which the collector cancels
+	cl    sbompb.SBOMCollector_GetSBOMStreamClient
+	usage *sbompkg.UsageStream
 }
 
+// Recv returns the next report of the stream. A server without the usage
+// service ends each stream at once with codes.Unimplemented, which Recv warns
+// of once and returns as io.EOF, so that the collector opens the next stream
+// quietly. A stream that system-probe ends, as when it stops or rejects the
+// token of the client, puts it out of reach until the next stream opens. A
+// stream that the collector cancels itself, as at its receive timeout, tells
+// nothing of system-probe.
 func (s *stream) Recv() (interface{}, error) {
 	log.Trace("calling stream recv")
-	return s.cl.Recv()
+	msg, err := s.cl.Recv()
+	switch {
+	case err == nil:
+		s.usage.Reported()
+	case status.Code(err) == codes.Unimplemented:
+		if s.usage.Unserved() {
+			log.Warnf("system-probe serves no runtime usage of packages, SBOMs go out without waiting for it: %v", err)
+		}
+		return msg, io.EOF
+	case s.ctx.Err() == nil:
+		s.usage.Lost(time.Now())
+	}
+	return msg, err
 }
 
 type streamHandler struct {
 	agentConfig       model.Reader
 	systemProbeConfig model.Reader
+	pending           *pendingReports
+	usage             *sbompkg.UsageStream
+	ipc               ipc.Component
+}
+
+// errNotReady marks a report that arrived before its container, its image or
+// the SBOM of its image, which the collector keeps to merge later.
+var errNotReady = errors.New("not ready")
+
+// pendingReports holds the latest report of each container that arrived before
+// the SBOM of its image could take it.
+type pendingReports struct {
+	mu      sync.Mutex
+	reports *simplelru.LRU[string, pendingReport]
+	next    uint64            // order of the next report to arrive
+	merged  map[string]uint64 // per image, the order below which reports are stale
+	changed chan struct{}     // wakes the merges
+}
+
+// pendingReport is a report and its order of arrival.
+type pendingReport struct {
+	msg   *sbompb.SBOMMessage
+	order uint64
+}
+
+func newPendingReports() *pendingReports {
+	reports, _ := simplelru.NewLRU[string, pendingReport](maxPendingReports, nil)
+	return &pendingReports{reports: reports, merged: make(map[string]uint64), changed: make(chan struct{}, 1)}
+}
+
+// add keeps msg as the latest report of its container, and wakes the merges.
+func (p *pendingReports) add(msg *sbompb.SBOMMessage) {
+	p.mu.Lock()
+	p.reports.Add(msg.ID, pendingReport{msg: msg, order: p.next})
+	p.next++
+	p.mu.Unlock()
+	p.wake()
+}
+
+// wake asks the merge goroutine for a pass.
+func (p *pendingReports) wake() {
+	select {
+	case p.changed <- struct{}{}:
+	default:
+	}
+}
+
+// remove drops the report of container id, or only msg when msg is set, and
+// reports whether it dropped one.
+func (p *pendingReports) remove(id string, msg *sbompb.SBOMMessage) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if kept, ok := p.reports.Peek(id); ok && (msg == nil || kept.msg == msg) {
+		return p.reports.Remove(id)
+	}
+	return false
+}
+
+// list returns the pending reports, oldest first.
+func (p *pendingReports) list() []pendingReport {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.reports.Values()
+}
+
+// took notes that image took a report newer than every report below order.
+func (p *pendingReports) took(image string, order uint64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.merged[image] = max(p.merged[image], order)
+}
+
+// tookLatest notes that image took a report newer than every pending one.
+func (p *pendingReports) tookLatest(image string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.merged[image] = p.next
+}
+
+// stale reports whether image took a report newer than the report of order.
+func (p *pendingReports) stale(image string, order uint64) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return order < p.merged[image]
+}
+
+// forget drops the reports of the containers that events remove, and the order
+// of the reports the removed images took.
+func (p *pendingReports) forget(events []workloadmeta.Event) {
+	for _, ev := range events {
+		if ev.Type != workloadmeta.EventTypeUnset {
+			continue
+		}
+		switch id := ev.Entity.GetID(); id.Kind {
+		case workloadmeta.KindContainer:
+			p.remove(id.ID, nil)
+		case workloadmeta.KindContainerImageMetadata:
+			p.mu.Lock()
+			delete(p.merged, id.ID)
+			p.mu.Unlock()
+		}
+	}
+}
+
+// merge returns the events merging the newest report of each ready image, and
+// drops the reports older than one the image took. Every store change calls it,
+// so it decodes only the reports it merges.
+func (p *pendingReports) merge(store workloadmeta.Component) []workloadmeta.CollectorEvent {
+	var ready []pendingReport
+	newest := make(map[string]int) // index in ready of the report of each image
+	for _, r := range p.list() {
+		image, _, err := readyImage(store, r.msg.ID)
+		if err != nil {
+			continue
+		}
+		if p.stale(image.ID, r.order) {
+			p.remove(r.msg.ID, r.msg)
+			continue
+		}
+		if i, ok := newest[image.ID]; ok {
+			p.remove(ready[i].msg.ID, ready[i].msg)
+			ready[i] = r
+			continue
+		}
+		newest[image.ID] = len(ready)
+		ready = append(ready, r)
+	}
+
+	var merged []workloadmeta.CollectorEvent
+	for _, r := range ready {
+		event, err := workloadmetaEventFromSBOMEventSet(store, r.msg)
+		if errors.Is(err, errNotReady) || !p.remove(r.msg.ID, r.msg) {
+			continue
+		}
+		if err != nil {
+			log.Warnf("error converting a pending SBOM report: %v", err)
+			continue
+		}
+		p.took(event.Entity.GetID().ID, r.order+1)
+		merged = append(merged, workloadmeta.CollectorEvent{
+			Type:   event.Type,
+			Source: workloadmeta.SourceRemoteSBOMCollector,
+			Entity: event.Entity,
+		})
+	}
+	return merged
 }
 
 // workloadmetaEventFromSBOMEventSet converts the given SBOM message into a workloadmeta event
@@ -106,51 +286,12 @@ func workloadmetaEventFromSBOMEventSet(store workloadmeta.Component, event *sbom
 
 	log.Debugf("Received forwarded SBOM for container %s", event.ID)
 
-	// Get container to find its image
-	container, err := store.GetContainer(event.ID)
-	if err != nil || container == nil {
-		return workloadmeta.Event{}, fmt.Errorf("container %s not found in workloadmeta: %w", event.ID, err)
-	}
-
-	// Get the image ID from the container
-	imageID := container.Image.ID
-	if imageID == "" {
-		return workloadmeta.Event{}, fmt.Errorf("container %s has no image ID", event.ID)
+	existingImage, imageID, err := readyImage(store, event.ID)
+	if err != nil {
+		return workloadmeta.Event{}, err
 	}
 
 	log.Debugf("Container %s uses image %s, updating image SBOM", event.ID, imageID)
-
-	// Get existing image to merge SBOM data
-	existingImage, err := store.GetImage(imageID)
-	if err != nil || existingImage == nil {
-		// Kubelet reports Image.ID as the manifest/repo digest (e.g. "docker.io/foo@sha256:9fb3...")
-		// but images are stored by config digest. Fall back to a linear search on RepoDigests.
-		for _, img := range store.ListImages() {
-			for _, digest := range img.RepoDigests {
-				if digest == imageID {
-					existingImage = img
-					break
-				}
-			}
-			if existingImage != nil {
-				break
-			}
-		}
-	}
-	if existingImage == nil {
-		log.Debugf("Ignoring system-probe SBOM for image %s: image not found in workloadmeta", imageID)
-		return workloadmeta.Event{}, nil
-	}
-
-	if existingImage.SBOM == nil {
-		log.Debugf("Existing image %s has no SBOM, skipping", imageID)
-		return workloadmeta.Event{}, fmt.Errorf("existing image %s has no SBOM to merge with", imageID)
-	}
-
-	if existingImage.SBOM.Status == workloadmeta.Pending || existingImage.SBOM.Status == "" {
-		log.Debugf("Image %s SBOM is still in state '%s', skipping merge for now", imageID, existingImage.SBOM.Status)
-		return workloadmeta.Event{}, fmt.Errorf("image %s SBOM is still pending", imageID)
-	}
 
 	// Decompress existing image SBOM to get CycloneDXBOM
 	existingSBOM, err := sbomutil.UncompressSBOM(existingImage.SBOM)
@@ -171,6 +312,7 @@ func workloadmetaEventFromSBOMEventSet(store workloadmeta.Component, event *sbom
 		GenerationDuration: existingImage.SBOM.GenerationDuration,
 		GenerationMethod:   existingImage.SBOM.GenerationMethod,
 		Error:              existingImage.SBOM.Error,
+		OSFallback:         existingImage.SBOM.OSFallback,
 	}
 
 	finalCompressedSBOM, err := sbomutil.CompressSBOM(sbomToCompress)
@@ -195,16 +337,175 @@ func workloadmetaEventFromSBOMEventSet(store workloadmeta.Component, event *sbom
 	}, nil
 }
 
+// readyImage returns the image of container id and the ID the container gives it,
+// once its SBOM can take a report, or else an error wrapping errNotReady.
+func readyImage(store workloadmeta.Component, id string) (*workloadmeta.ContainerImageMetadata, string, error) {
+	// Get container to find its image
+	container, err := store.GetContainer(id)
+	if err != nil || container == nil {
+		return nil, "", fmt.Errorf("container %s not found in workloadmeta: %w", id, errNotReady)
+	}
+
+	// Get the image ID from the container
+	imageID := container.Image.ID
+	if imageID == "" {
+		return nil, "", fmt.Errorf("container %s has no image ID: %w", id, errNotReady)
+	}
+
+	// Get existing image to merge SBOM data
+	existingImage, err := store.GetImage(imageID)
+	if err != nil || existingImage == nil {
+		// Kubelet reports Image.ID as the manifest/repo digest (e.g. "docker.io/foo@sha256:9fb3...")
+		// but images are stored by config digest. Fall back to a linear search on RepoDigests.
+		for _, img := range store.ListImages() {
+			for _, digest := range img.RepoDigests {
+				if digest == imageID {
+					existingImage = img
+					break
+				}
+			}
+			if existingImage != nil {
+				break
+			}
+		}
+	}
+	if existingImage == nil {
+		return nil, "", fmt.Errorf("image %s not found in workloadmeta: %w", imageID, errNotReady)
+	}
+
+	if existingImage.SBOM == nil {
+		return nil, "", fmt.Errorf("existing image %s has no SBOM to merge with: %w", imageID, errNotReady)
+	}
+
+	// A failed scan merged here would outlive the retry that replaces it, since
+	// this collector's source takes precedence in the store. So would an SBOM
+	// of the OS packages alone, left by a scan that failed or ran out of time,
+	// which a later scan replaces.
+	if existingImage.SBOM.Status != workloadmeta.Success {
+		return nil, "", fmt.Errorf("image %s SBOM is in state %q: %w", imageID, existingImage.SBOM.Status, errNotReady)
+	}
+	if existingImage.SBOM.OSFallback {
+		return nil, "", fmt.Errorf("image %s SBOM lists the OS packages alone: %w", imageID, errNotReady)
+	}
+
+	return existingImage, imageID, nil
+}
+
+// collector merges the reports of system-probe into image SBOMs, and forgets
+// them once the runtime removes their image.
+type collector struct {
+	*remote.GenericCollector
+}
+
+// Start starts the stream of reports, the watch of removed images and the merges
+// of the pending reports.
+func (c *collector) Start(ctx context.Context, store workloadmeta.Component) error {
+	if err := c.GenericCollector.Start(ctx, store); err != nil {
+		return err
+	}
+	forgetRemovedImages(ctx, store)
+	if handler, ok := c.StreamHandler.(*streamHandler); ok && handler.pending != nil {
+		mergePendingReports(ctx, store, handler.pending)
+	}
+	return nil
+}
+
+// mergePendingReports merges the pending reports as the store changes. Merges
+// notify the store from a second goroutine, as the subscription gets the events.
+func mergePendingReports(ctx context.Context, store workloadmeta.Component, pending *pendingReports) {
+	filter := workloadmeta.NewFilterBuilder().
+		AddKind(workloadmeta.KindContainer).
+		AddKind(workloadmeta.KindContainerImageMetadata).
+		Build()
+	ch := store.Subscribe(collectorID+"-pending", workloadmeta.NormalPriority, filter)
+
+	go func() {
+		defer store.Unsubscribe(ch)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case bundle, ok := <-ch:
+				if !ok {
+					return
+				}
+				bundle.Acknowledge()
+				pending.forget(bundle.Events)
+				pending.wake()
+			}
+		}
+	}()
+
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-pending.changed:
+				if events := pending.merge(store); len(events) > 0 {
+					store.Notify(events)
+				}
+			}
+		}
+	}()
+}
+
+// forgetRemovedImages unsets the image entities of this collector once the
+// runtime removes their image.
+func forgetRemovedImages(ctx context.Context, store workloadmeta.Component) {
+	filter := workloadmeta.NewFilterBuilder().
+		AddKind(workloadmeta.KindContainerImageMetadata).
+		SetSource(workloadmeta.SourceRuntime).
+		SetEventType(workloadmeta.EventTypeUnset).
+		Build()
+	ch := store.Subscribe(collectorID, workloadmeta.NormalPriority, filter)
+
+	go func() {
+		defer store.Unsubscribe(ch)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case bundle, ok := <-ch:
+				if !ok {
+					return
+				}
+				bundle.Acknowledge()
+				if len(bundle.Events) == 0 {
+					continue
+				}
+				events := make([]workloadmeta.CollectorEvent, 0, len(bundle.Events))
+				for _, ev := range bundle.Events {
+					events = append(events, workloadmeta.CollectorEvent{
+						Type:   workloadmeta.EventTypeUnset,
+						Source: workloadmeta.SourceRemoteSBOMCollector,
+						Entity: &workloadmeta.ContainerImageMetadata{EntityID: ev.Entity.GetID()},
+					})
+				}
+				store.Notify(events)
+			}
+		}
+	}()
+}
+
 // NewCollector returns a remote process collector for workloadmeta if any
 func NewCollector(ipc ipc.Component) (workloadmeta.CollectorProvider, error) {
+	cfg := pkgconfigsetup.Datadog() //nolint:depguard
+	// TODO(components): make sure StreamHandler uses the config component not pkg/config
+	handler := &streamHandler{agentConfig: cfg, systemProbeConfig: pkgconfigsetup.SystemProbe(), usage: sbompkg.Usage(), ipc: ipc}
+	// A report waits only for an image SBOM that the runtime collectors scan.
+	if cfg.GetBool("container_image.enabled") && cfg.GetBool("sbom.container_image.enabled") {
+		handler.pending = newPendingReports()
+	}
 	return workloadmeta.CollectorProvider{
-		Collector: &remote.GenericCollector{
-			CollectorID: collectorID,
-			// TODO(components): make sure StreamHandler uses the config component not pkg/config
-			StreamHandler: &streamHandler{agentConfig: pkgconfigsetup.Datadog(), systemProbeConfig: pkgconfigsetup.SystemProbe()},
-			Config:        pkgconfigsetup.Datadog(), //nolint:depguard
-			Catalog:       workloadmeta.NodeAgent,
-			IPC:           ipc,
+		Collector: &collector{
+			GenericCollector: &remote.GenericCollector{
+				CollectorID:   collectorID,
+				StreamHandler: handler,
+				Config:        cfg,
+				Catalog:       workloadmeta.NodeAgent,
+				IPC:           ipc,
+			},
 		},
 	}, nil
 }
@@ -225,28 +526,24 @@ func (s *streamHandler) Port() int {
 
 func (s *streamHandler) Address() string {
 	// SBOM collector service is on the command socket, not the main runtime security socket
-	cmdSocket := s.systemProbeConfig.GetString("runtime_security_config.cmd_socket")
-	if cmdSocket != "" {
-		return cmdSocket
-	}
-
-	// If cmd_socket not explicitly set, derive it from main socket (adds "cmd-" prefix)
-	mainSocket := s.systemProbeConfig.GetString("runtime_security_config.socket")
-	if mainSocket == "" {
+	cmdSocket, err := common.GetCmdSocketPath(
+		s.systemProbeConfig.GetString("runtime_security_config.socket"),
+		s.systemProbeConfig.GetString("runtime_security_config.cmd_socket"),
+	)
+	if err != nil {
+		log.Debugf("unable to get the runtime security cmd socket: %v", err)
 		return ""
 	}
-
-	// Derive command socket path (same logic as server)
-	// For unix sockets: /path/to/runtime-security.sock -> /path/to/cmd-runtime-security.sock
-	if dir := mainSocket[:strings.LastIndex(mainSocket, "/")+1]; dir != "" {
-		filename := mainSocket[strings.LastIndex(mainSocket, "/")+1:]
-		return dir + "cmd-" + filename
-	}
-
-	return mainSocket
+	return cmdSocket
 }
 
 func (s *streamHandler) Credentials() credentials.TransportCredentials {
+	// system-probe requires TLS on a TCP command socket, a unix socket is protected by its permissions
+	if address := s.Address(); address != "" && s.ipc != nil {
+		if family, _ := socket.GetSocketAddress(address); family == "tcp" {
+			return credentials.NewTLS(s.ipc.GetTLSClientConfig())
+		}
+	}
 	return insecure.NewCredentials()
 }
 
@@ -255,16 +552,14 @@ func (s *streamHandler) IsEnabled() bool {
 		return false
 	}
 
-	sbomEnrichmentEnabled := s.agentConfig.GetBool("sbom.enrichment.usage.enabled")
-	runtimeSecuritySBOMDisabled := s.systemProbeConfig.IsConfigured("runtime_security_config.sbom.enabled") && !s.systemProbeConfig.GetBool("runtime_security_config.sbom.enabled")
-
-	return sbomEnrichmentEnabled && !runtimeSecuritySBOMDisabled
+	// system-probe serves runtime usage on this setting alone
+	return sbompkg.UsageEnrichmentEnabled(s.agentConfig)
 }
 
 func (s *streamHandler) NewClient(cc grpc.ClientConnInterface) remote.GrpcClient {
 	log.Debug("creating grpc client")
 
-	return &client{cl: sbompb.NewSBOMCollectorClient(cc)}
+	return &client{cl: sbompb.NewSBOMCollectorClient(cc), usage: s.usage}
 }
 
 func (s *streamHandler) HandleResponse(store workloadmeta.Component, resp interface{}) ([]workloadmeta.CollectorEvent, error) {
@@ -275,20 +570,35 @@ func (s *streamHandler) HandleResponse(store workloadmeta.Component, resp interf
 	}
 
 	var collectorEvents []workloadmeta.CollectorEvent
-	collectorEvents = handleEvents(store, collectorEvents, []*sbompb.SBOMMessage{response}, workloadmetaEventFromSBOMEventSet)
+	collectorEvents = s.handleEvents(store, collectorEvents, []*sbompb.SBOMMessage{response}, workloadmetaEventFromSBOMEventSet)
 	log.Tracef("collected [%d] events", len(collectorEvents))
 	return collectorEvents, nil
 }
 
-func handleEvents(store workloadmeta.Component, collectorEvents []workloadmeta.CollectorEvent, sbomEvents []*sbompb.SBOMMessage, convertFunc func(workloadmeta.Component, *sbompb.SBOMMessage) (workloadmeta.Event, error)) []workloadmeta.CollectorEvent {
+func (s *streamHandler) handleEvents(store workloadmeta.Component, collectorEvents []workloadmeta.CollectorEvent, sbomEvents []*sbompb.SBOMMessage, convertFunc func(workloadmeta.Component, *sbompb.SBOMMessage) (workloadmeta.Event, error)) []workloadmeta.CollectorEvent {
 	for _, protoEvent := range sbomEvents {
 		workloadmetaEvent, err := convertFunc(store, protoEvent)
+		if errors.Is(err, errNotReady) {
+			if s.pending == nil {
+				log.Debugf("dropping an SBOM report: %v", err)
+				continue
+			}
+			log.Debugf("keeping an SBOM report for later: %v", err)
+			s.pending.add(protoEvent)
+			continue
+		}
 		if err != nil {
 			log.Warnf("error converting workloadmeta event: %v", err)
 			continue
 		}
+		if s.pending != nil && protoEvent != nil {
+			s.pending.remove(protoEvent.ID, nil)
+		}
 		if workloadmetaEvent.Entity == nil {
 			continue
+		}
+		if s.pending != nil {
+			s.pending.tookLatest(workloadmetaEvent.Entity.GetID().ID)
 		}
 
 		collectorEvent := workloadmeta.CollectorEvent{

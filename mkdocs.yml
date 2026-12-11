@@ -61,12 +61,18 @@ nav:
   - Test:
     - Unit tests: how-to/test/unit.md
     - Static analysis: how-to/test/static-analysis.md
+    - Starting E2E and KMT tests on a PR: how-to/test/ci-trigger.md
     - End-to-end tests:
       - how-to/test/e2e/index.md
       - Running tests: how-to/test/e2e/running.md
+      - Bazel package limitations: how-to/test/e2e/bazel-package-limitations.md
       - Writing tests: how-to/test/e2e/writing.md
       - Test dependencies: how-to/test/e2e/dependencies.md
       - Custom AMIs: how-to/test/e2e/custom-amis.md
+      - Performance benchmark:
+        - how-to/test/e2e/benchmarkeks/index.md
+        - How it works: how-to/test/e2e/benchmarkeks/how-it-works.md
+        - How the test decides: how-to/test/e2e/benchmarkeks/statistics.md
     - Manual QA: 
       - how-to/test/manual-qa/index.md
       - AWS: 

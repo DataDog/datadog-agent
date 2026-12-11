@@ -20,12 +20,6 @@ type Component interface {
 	// The source name is used to identify where observations originate.
 	GetHandle(name string) Handle
 
-	// RecordSamplerDropped increments the observer input-rate-limiter drop counter for the
-	// given source ("internal", "kubelet", "containers") and priority ("high",
-	// "medium", "low"). Only rate-limit drops are counted; min_severity drops
-	// are intentional and not tracked here.
-	RecordSamplerDropped(source, priority string)
-
 	// DumpMetrics writes all stored metrics to the specified file (for debugging).
 	DumpMetrics(path string) error
 
@@ -38,4 +32,9 @@ type Component interface {
 	// whose GetSeverity() reflects the latest delivered level, plus the
 	// unsubscribe function that stops the underlying subscription.
 	SubscribeSeverityEventsReader(cfg severityeventsdef.SeverityEventsConfiguration) (severityeventsdef.SeverityEventsReaderSubscription, error)
+
+	// SubscribeScopedSeverityEvents registers listener for per-scope severity
+	// transitions, filtered and cooled down per cfg, and returns a subscription
+	// handle whose Unsubscribe stops delivery.
+	SubscribeScopedSeverityEvents(cfg severityeventsdef.SeverityEventsConfiguration, listener severityeventsdef.ScopedSeverityEventListener) (severityeventsdef.ScopedSeverityEventsSubscription, error)
 }

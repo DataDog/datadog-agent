@@ -20,6 +20,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/inventory"
 	k8sCollectors "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/k8s"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 )
 
@@ -141,12 +142,24 @@ func (d *DiscoveryCollector) VerifyForInventory(resource string, groupVersion st
 
 //nolint:revive // TODO(CAPP) Fix revive linter
 func (d *DiscoveryCollector) DiscoverCRDResource(resource string, groupVersion string) (collectors.K8sCollector, error) {
-	collector, err := k8sCollectors.NewCRCollectorVersion(resource, groupVersion)
+	var kind string
+	for _, list := range d.cache.Resources {
+		if list.GroupVersion != groupVersion {
+			continue
+		}
+		for _, apiResource := range list.APIResources {
+			if apiResource.Name == resource {
+				kind = apiResource.Kind
+				break
+			}
+		}
+	}
+
+	entry, err := registry.CustomResource(resource, groupVersion, kind)
 	if err != nil {
 		return nil, err
 	}
-
-	return d.isSupportCollector(collector)
+	return d.isSupportCollector(k8sCollectors.NewResourceCollector(entry, entry.Versions[0], registry.Dependencies{}))
 }
 
 //nolint:revive // TODO(CAPP) Fix revive linter
@@ -167,6 +180,9 @@ func (d *DiscoveryCollector) DiscoverRegularResource(resource string, groupVersi
 	}
 	if resource == utilTypes.TerminatedPodName {
 		return d.isSupportTerminatedPodCollector(collector, collectorInventory)
+	}
+	if resource == utilTypes.HelmReleaseConfigMapName {
+		return d.isSupportUnderlyingCollector(collector, collectorInventory, utilTypes.ConfigMapName)
 	}
 
 	return d.isSupportCollector(collector)
@@ -206,6 +222,18 @@ func (d *DiscoveryCollector) isSupportTerminatedPodCollector(collector collector
 	}
 	return collector, nil
 
+}
+
+// isSupportUnderlyingCollector reports whether the resource that a derived collector reads from is discovered.
+func (d *DiscoveryCollector) isSupportUnderlyingCollector(collector collectors.K8sCollector, collectorInventory *inventory.CollectorInventory, underlyingName string) (collectors.K8sCollector, error) {
+	underlyingCollector, err := collectorInventory.CollectorForDefaultVersion(underlyingName)
+	if err != nil {
+		return nil, fmt.Errorf("failed to discover %s resource %w", underlyingName, err)
+	}
+	if _, err := d.isSupportCollector(underlyingCollector); err != nil {
+		return nil, fmt.Errorf("failed to discover resource %s", collector.Metadata().Name)
+	}
+	return collector, nil
 }
 
 // List returns a list of CollectorVersion for the given group, version, and kind.

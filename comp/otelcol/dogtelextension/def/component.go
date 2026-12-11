@@ -13,7 +13,7 @@ import (
 // team: opentelemetry-agent
 
 // Component provides Datadog agent functionalities for OTel collector including:
-// - Host metadata submission
+// - Host aliases submission
 // - Remote tagger gRPC server
 // - Secrets resolution (conditional)
 // - Workload detection integration

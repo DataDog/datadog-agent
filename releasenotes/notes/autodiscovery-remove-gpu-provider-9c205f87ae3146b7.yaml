@@ -1,0 +1,4 @@
+---
+fixes:
+  - |
+    The Agent no longer logs ``unable to find this provider in the catalog: gpu`` at startup on hosts with NVML. The GPU config provider was removed in 7.70.0, but the Agent still tried to load it when NVML was detected.

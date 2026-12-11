@@ -26,8 +26,6 @@ import (
 
 	remoteagentregistry "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/def"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
-
-	ddgrpc "github.com/DataDog/datadog-agent/pkg/util/grpc"
 )
 
 type remoteAgentServiceName = string
@@ -77,7 +75,6 @@ func (ra *remoteAgentRegistry) newRemoteAgentClient(registration *remoteagentreg
 	}
 
 	dialOpts = append(dialOpts,
-		grpc.WithPerRPCCredentials(ddgrpc.NewBearerTokenAuth(ra.ipc.GetAuthToken())),
 		// Set on the higher side to account for the fact that flare file data could be larger than the default 4MB limit.
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(64*1024*1024)),
 	)
@@ -93,6 +90,7 @@ func (ra *remoteAgentRegistry) newRemoteAgentClient(registration *remoteagentreg
 			DisplayName:          registration.AgentDisplayName,
 			SanitizedDisplayName: sanitizedDisplayName,
 			PID:                  registration.AgentPID,
+			ProcessInstanceID:    registration.ProcessInstanceID,
 			LastSeen:             time.Now(),
 			SessionID:            uuid.New().String(),
 		},
@@ -221,7 +219,34 @@ func callAgentsForService[PbType any, StructuredType any](
 	resultProcessor func(remoteagentregistry.RegisteredAgent, PbType, error) StructuredType,
 ) []StructuredType {
 	queryTimeout := registry.conf.GetDuration("remote_agent.registry.query_timeout")
+	return callAgentsForServiceWithTimeout(context.Background(), registry, service, queryTimeout, grpcCall, resultProcessor)
+}
 
+// callAgentsForServiceWithTimeout is callAgentsForService with an explicit
+// query timeout, for services that need longer than the configured
+// remote_agent.registry.query_timeout to answer.
+func callAgentsForServiceWithTimeout[PbType any, StructuredType any](
+	ctx context.Context,
+	registry *remoteAgentRegistry,
+	service remoteAgentServiceName,
+	queryTimeout time.Duration,
+	grpcCall func(context.Context, *remoteAgentClient, ...grpc.CallOption) (PbType, error),
+	resultProcessor func(remoteagentregistry.RegisteredAgent, PbType, error) StructuredType,
+) []StructuredType {
+	return callAgentsForServiceFiltered(ctx, registry, service, nil, queryTimeout, grpcCall, resultProcessor)
+}
+
+// callAgentsForServiceFiltered is like callAgentsForService, but only calls agents accepted by agentFilter (when
+// non-nil), and bounds the calls by the given context in addition to the registry's query timeout.
+func callAgentsForServiceFiltered[PbType any, StructuredType any](
+	ctx context.Context,
+	registry *remoteAgentRegistry,
+	service remoteAgentServiceName,
+	agentFilter func(remoteagentregistry.RegisteredAgent) bool,
+	queryTimeout time.Duration,
+	grpcCall func(context.Context, *remoteAgentClient, ...grpc.CallOption) (PbType, error),
+	resultProcessor func(remoteagentregistry.RegisteredAgent, PbType, error) StructuredType,
+) []StructuredType {
 	var wg sync.WaitGroup
 
 	registry.agentMapMu.Lock()
@@ -231,6 +256,9 @@ func callAgentsForService[PbType any, StructuredType any](
 	for _, remoteAgent := range registry.agentMap {
 		// Skip the remoteAgent if the service is not implemented.
 		if !slices.Contains(remoteAgent.services, service) {
+			continue
+		}
+		if agentFilter != nil && !agentFilter(remoteAgent.RegisteredAgent) {
 			continue
 		}
 		filteredAgents = append(filteredAgents, remoteAgent)
@@ -246,8 +274,9 @@ func callAgentsForService[PbType any, StructuredType any](
 		return resultSlice
 	}
 
-	// Creates a context with a one second deadline for the RPC.
-	ctx, cancel := context.WithTimeout(context.Background(), queryTimeout)
+	// Creates a context with the query timeout for the RPC.
+	callerCtx := ctx
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
 	wg.Add(agentsLen)
@@ -272,7 +301,10 @@ func callAgentsForService[PbType any, StructuredType any](
 			resp, err := grpcCall(ctx, remoteAgent, grpc.WaitForReady(true), grpc.Header(&responseHeader))
 
 			if err != nil {
-				registry.telemetryStore.remoteAgentActionError.Inc(registeredAgent.SanitizedDisplayName, service, grpcErrorMessage(err))
+				// A call cut short because the caller gave up is not a failure of the remote agent.
+				if !callerDone(callerCtx) {
+					registry.telemetryStore.remoteAgentActionError.Inc(registeredAgent.SanitizedDisplayName, service, grpcErrorMessage(err))
+				}
 			} else {
 				// Validate session ID if no error occurred
 				if validationErr := remoteAgent.validateSessionID(responseHeader); validationErr != nil {

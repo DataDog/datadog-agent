@@ -12,6 +12,7 @@ from tasks.kernel_matrix_testing.config import ConfigManager
 from tasks.kernel_matrix_testing.kmt_os import get_kmt_os
 from tasks.kernel_matrix_testing.tool import Exit, error, info
 from tasks.kernel_matrix_testing.vars import AWS_ACCOUNT
+from tasks.libs.common.utils import join_command
 
 if TYPE_CHECKING:
     from tasks.kernel_matrix_testing.types import KMTArchNameOrLocal, PathOrStr, SSHKey, StackOutput
@@ -122,8 +123,14 @@ class LibvirtDomain:
         else:
             extra_opts = SSH_MULTIPLEX_OPTIONS
 
-        cmd = f"sudo bash -c \"{cmd}\"" if self.user != "root" else cmd
-        run = f"ssh {ssh_options_command(extra_opts)} -o IdentitiesOnly=yes -i {self.ssh_key} {self.user}@{self.ip} {{proxy_cmd}} '{cmd}'"
+        remote_cmd = join_command(["sudo", "bash", "-c", cmd]) if self.user != "root" else cmd
+        ssh_opts = ["ssh"]
+        for k, v in (SSH_OPTIONS | extra_opts).items():
+            ssh_opts.extend(["-o", f"{k}={v}"])
+        ssh_opts.extend(["-o", "IdentitiesOnly=yes", "-i", str(self.ssh_key)])
+        # Runners substitute {proxy_cmd} via str.format, so escape literal braces in remote_cmd.
+        escaped_remote = join_command([remote_cmd]).replace("{", "{{").replace("}", "}}")
+        run = f"{join_command(ssh_opts)} {{proxy_cmd}} {join_command([f'{self.user}@{self.ip}'])} {escaped_remote}"
         return self.instance.runner.run_cmd(ctx, self.instance, run, allow_fail, verbose)
 
     def _get_rsync_base(self, exclude: PathOrStr | None, verbose=False) -> str:
@@ -276,6 +283,27 @@ def get_ssh_key_name(pubkey: Path) -> str | None:
     if len(parts) != 3:
         return None
     return parts[2]
+
+
+def find_ssh_key_files(ssh_dir: PathOrStr = "~/.ssh") -> list[SSHKey]:
+    """Return a SSHKey for each public key in ssh_dir, paired with its private key.
+
+    Key names can contain dots (for example `id_rsa_user.name.pub`), so the private key path is
+    built by stripping the `.pub` suffix rather than with Path.with_suffix. AWS-created key pairs
+    are often saved as `<name>.pem`, which is used when there is no file without an extension.
+    """
+    keys: list[SSHKey] = []
+    for pubkey in sorted(glob.glob(os.path.join(os.path.expanduser(os.fspath(ssh_dir)), "*.pub"))):
+        pubkey_path = Path(pubkey)
+        base_name = pubkey_path.name[: -len(".pub")]
+        privkey = pubkey_path.with_name(base_name)
+        pem = privkey.with_name(f"{base_name}.pem")
+        if not privkey.is_file() and pem.is_file():
+            privkey = pem
+        # The .pem fallback only changes the private key path; the key pair name stays the basename.
+        key_name = get_ssh_key_name(pubkey_path) or base_name
+        keys.append({'path': os.fspath(privkey), 'name': key_name, 'aws_key_name': ''})
+    return keys
 
 
 def get_ssh_agent_key_names(ctx: Context) -> list[str]:

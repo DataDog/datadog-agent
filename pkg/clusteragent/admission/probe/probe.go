@@ -272,7 +272,7 @@ func (p *Probe) reportHealthIssue() {
 }
 
 func (p *Probe) clearHealthIssue() {
-	p.healthPlatform.ResolveIssue(healthIssueID)
+	_ = p.healthPlatform.ResolveIssue(healthIssueID)
 }
 
 func (p *Probe) execute(ctx context.Context) error {

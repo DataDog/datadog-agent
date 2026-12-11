@@ -19,26 +19,11 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	noopautoconfig "github.com/DataDog/datadog-agent/comp/core/autodiscovery/noopimpl"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/types"
+	rcmock "github.com/DataDog/datadog-agent/pkg/config/remote/client/mock"
 	"github.com/DataDog/datadog-agent/pkg/config/remote/data"
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
-
-// mockedRcClient captures the product and callback the controller registers so the test can
-// drive updates through the same callback the controller subscribes with, rather than calling
-// the unexported update method directly.
-type mockedRcClient struct {
-	product  data.Product
-	callback func(map[string]state.RawConfig, func(string, state.ApplyStatus))
-}
-
-func (m *mockedRcClient) SubscribeAgentTask() {}
-
-func (m *mockedRcClient) Subscribe(product data.Product, callback func(map[string]state.RawConfig, func(string, state.ApplyStatus))) {
-	m.product = product
-	// callback is the controller's update method, which RC would normally invoke on each config change.
-	m.callback = callback
-}
 
 type mockedAutodiscovery struct {
 	autodiscovery.Component
@@ -122,6 +107,43 @@ const scanTaskUnknownHostConfig = `{
   ]
 }`
 
+// scanTaskPartialConfig has one buildable sub task (identical to the one in scanTaskConfig) and two
+// that are not: one with an unknown host and one with an unsupported platform.
+const scanTaskPartialConfig = `{
+  "task_id": "task-1",
+  "scanning_rules": [
+    {"id": "rule-1", "license": "proprietary", "pattern": "\\d+"}
+  ],
+  "scan_data": [
+    {
+      "sub_task_id": "sub-1",
+      "query": "SELECT * FROM users",
+      "timeout_seconds": 30,
+      "entity": {
+        "platform": "postgres",
+        "database_cluster_name": "cluster",
+        "database_instance_name": "instance",
+        "database_host_name": "db-host",
+        "database": "app",
+        "schema": "public",
+        "table": "users"
+      }
+    },
+    {
+      "sub_task_id": "sub-bad-host",
+      "query": "SELECT * FROM orders",
+      "timeout_seconds": 30,
+      "entity": {"platform": "postgres", "database_host_name": "unknown-host", "database": "app", "schema": "public", "table": "orders"}
+    },
+    {
+      "sub_task_id": "sub-bad-platform",
+      "query": "SELECT 1",
+      "timeout_seconds": 30,
+      "entity": {"platform": "mysql", "database_host_name": "db-host", "database": "app", "schema": "public", "table": "t"}
+    }
+  ]
+}`
+
 // wantCheckInstance is the check instance the provider is expected to emit for
 // scanTaskConfig once the local postgres connection has been resolved. The
 // scanning rule (with its license) is forwarded verbatim.
@@ -168,8 +190,8 @@ func postgresIntegration() integration.Config {
 
 // newTestController builds a controller with the given autodiscovery configs and returns the mock
 // RC client it subscribes through along with the provider.
-func newTestController(t *testing.T, adConfigs []integration.Config) (*mockedRcClient, types.ConfigProvider) {
-	rc := &mockedRcClient{}
+func newTestController(t *testing.T, adConfigs []integration.Config) (*rcmock.Component, types.ConfigProvider) {
+	rc := rcmock.NewComponent()
 	provider := NewController(getMockedAutodiscovery(t, adConfigs), rc, false)
 	return rc, provider
 }
@@ -216,7 +238,7 @@ func TestPostgresSSLMode(t *testing.T) {
 func TestControllerDoesNotSubscribeWithoutPostgres(t *testing.T) {
 	rc, _ := newTestController(t, nil)
 
-	assert.Nil(t, rc.callback, "controller should not subscribe without a postgres integration")
+	assert.Zero(t, rc.Subscribers(string(data.ProductDataSecurityDBScanTasks)), "controller should not subscribe without a postgres integration")
 }
 
 func TestControllerUpdate(t *testing.T) {
@@ -250,6 +272,17 @@ func TestControllerUpdate(t *testing.T) {
 				Error: `failed to build sub task "sub-1": postgres integration with host="unknown-host" not found`,
 			}},
 			wantChanges: []integration.ConfigChanges{{}},
+		},
+		{
+			name:          "failed sub tasks do not block the buildable ones and are named in the error",
+			remoteConfigs: []map[string]state.RawConfig{{"rc-1": rawScanTask("rc-1", scanTaskPartialConfig)}},
+			wantStatus: map[string]state.ApplyStatus{"rc-1": {
+				State: state.ApplyStateError,
+				Error: `failed to build sub task "sub-bad-host": postgres integration with host="unknown-host" not found; ` +
+					`failed to build sub task "sub-bad-platform": unsupported platform "mysql"`,
+			}},
+			// only sub-1 is scheduled
+			wantChanges: []integration.ConfigChanges{{Schedule: []integration.Config{wantScheduledConfig}}},
 		},
 		{
 			name:          "re-delivery at the same RC path unschedules the previous check",
@@ -314,11 +347,8 @@ func TestControllerUpdate(t *testing.T) {
 			// can drive the update through the callback it registered.
 			rc, provider := newTestController(t, []integration.Config{postgresIntegration()})
 
-			// rc.callback is equal to update method the controller subscribes with
-			require.NotNil(t, rc.callback, "controller should subscribe when a postgres integration is present")
-
 			// check if the controller subscribes to the correct product
-			assert.Equal(t, data.ProductDataSecurityDBScanTasks, rc.product)
+			require.Positive(t, rc.Subscribers(string(data.ProductDataSecurityDBScanTasks)), "controller should subscribe when a postgres integration is present")
 
 			streaming, ok := provider.(types.StreamingConfigProvider)
 			require.True(t, ok, "controller should be a streaming config provider")
@@ -332,7 +362,7 @@ func TestControllerUpdate(t *testing.T) {
 			updateStatus := map[string]state.ApplyStatus{}
 			for i, remoteConfig := range tt.remoteConfigs {
 				// simulate an RC update carrying the full set of active scan tasks
-				rc.callback(remoteConfig, func(path string, status state.ApplyStatus) {
+				rc.Update(string(data.ProductDataSecurityDBScanTasks), remoteConfig, func(path string, status state.ApplyStatus) {
 					updateStatus[path] = status
 				})
 

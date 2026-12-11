@@ -3,9 +3,8 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-// Package log implements logging for the datadog agent. It supports logging to
-// multiple destinations, buffering messages logged before setup, and scrubbing
-// secrets from log messages.
+// Package log implements logging for the datadog agent. It buffers messages
+// logged before setup.
 //
 // # Compatibility
 //
@@ -125,13 +124,6 @@ func addLogToBuffer(bufferFunc func(callerPos string), callerDepth int) {
 	defer bufferMutex.Unlock()
 
 	logsBuffer = append(logsBuffer, func() { bufferFunc(callerPos) })
-}
-
-func (sw *DatadogLogger) scrub(s string) string {
-	if scrubbed, err := scrubBytesFunc([]byte(s)); err == nil {
-		return string(scrubbed)
-	}
-	return s
 }
 
 /*
@@ -454,57 +446,50 @@ func (sw *loggerPointer) trace(s string) {
 		return
 	}
 
-	scrubbed := l.scrub(s)
-	l.inner.Trace(scrubbed)
+	l.inner.Trace(s)
 }
 
 // trace logs at the trace level and the current stack depth plus the
 // additional given one, called with sw.l held
 func (sw *loggerPointer) traceStackDepth(s string, depth int) {
 	l := sw.Load()
-	scrubbed := l.scrub(s)
 	_ = l.inner.SetAdditionalStackDepth(defaultStackDepth + depth)
-	l.inner.Trace(scrubbed)
+	l.inner.Trace(s)
 	_ = l.inner.SetAdditionalStackDepth(defaultStackDepth)
 }
 
 // debug logs at the debug level, called with sw.l held
 func (sw *loggerPointer) debug(s string) {
 	l := sw.Load()
-	scrubbed := l.scrub(s)
-	l.inner.Debug(scrubbed)
+	l.inner.Debug(s)
 }
 
 // debug logs at the debug level and the current stack depth plus the additional given one, called with sw.l held
 func (sw *loggerPointer) debugStackDepth(s string, depth int) {
 	l := sw.Load()
-	scrubbed := l.scrub(s)
 	_ = l.inner.SetAdditionalStackDepth(defaultStackDepth + depth)
-	l.inner.Debug(scrubbed)
+	l.inner.Debug(s)
 	_ = l.inner.SetAdditionalStackDepth(defaultStackDepth)
 }
 
 // info logs at the info level, called with sw.l held
 func (sw *loggerPointer) info(s string) {
 	l := sw.Load()
-	scrubbed := l.scrub(s)
-	l.inner.Info(scrubbed)
+	l.inner.Info(s)
 }
 
 // info logs at the info level and the current stack depth plus the additional given one, called with sw.l held
 func (sw *loggerPointer) infoStackDepth(s string, depth int) {
 	l := sw.Load()
-	scrubbed := l.scrub(s)
 	_ = l.inner.SetAdditionalStackDepth(defaultStackDepth + depth)
-	l.inner.Info(scrubbed)
+	l.inner.Info(s)
 	_ = l.inner.SetAdditionalStackDepth(defaultStackDepth)
 }
 
 // warn logs at the warn level, called with sw.l held
 func (sw *loggerPointer) warn(s string) error {
 	l := sw.Load()
-	scrubbed := l.scrub(s)
-	err := l.inner.Warn(scrubbed)
+	err := l.inner.Warn(s)
 
 	return err
 }
@@ -512,9 +497,8 @@ func (sw *loggerPointer) warn(s string) error {
 // error logs at the error level and the current stack depth plus the additional given one, called with sw.l held
 func (sw *loggerPointer) warnStackDepth(s string, depth int) error {
 	l := sw.Load()
-	scrubbed := l.scrub(s)
 	_ = l.inner.SetAdditionalStackDepth(defaultStackDepth + depth)
-	err := l.inner.Warn(scrubbed)
+	err := l.inner.Warn(s)
 	_ = l.inner.SetAdditionalStackDepth(defaultStackDepth)
 
 	return err
@@ -523,8 +507,7 @@ func (sw *loggerPointer) warnStackDepth(s string, depth int) error {
 // error logs at the error level, called with sw.l held
 func (sw *loggerPointer) error(s string) error {
 	l := sw.Load()
-	scrubbed := l.scrub(s)
-	err := l.inner.Error(scrubbed)
+	err := l.inner.Error(s)
 
 	return err
 }
@@ -532,9 +515,8 @@ func (sw *loggerPointer) error(s string) error {
 // error logs at the error level and the current stack depth plus the additional given one, called with sw.l held
 func (sw *loggerPointer) errorStackDepth(s string, depth int) error {
 	l := sw.Load()
-	scrubbed := l.scrub(s)
 	_ = l.inner.SetAdditionalStackDepth(defaultStackDepth + depth)
-	err := l.inner.Error(scrubbed)
+	err := l.inner.Error(s)
 	_ = l.inner.SetAdditionalStackDepth(defaultStackDepth)
 
 	return err
@@ -543,8 +525,7 @@ func (sw *loggerPointer) errorStackDepth(s string, depth int) error {
 // critical logs at the critical level, called with sw.l held
 func (sw *loggerPointer) critical(s string) error {
 	l := sw.Load()
-	scrubbed := l.scrub(s)
-	err := l.inner.Critical(scrubbed)
+	err := l.inner.Critical(s)
 
 	return err
 }
@@ -552,9 +533,8 @@ func (sw *loggerPointer) critical(s string) error {
 // critical logs at the critical level and the current stack depth plus the additional given one, called with sw.l held
 func (sw *loggerPointer) criticalStackDepth(s string, depth int) error {
 	l := sw.Load()
-	scrubbed := l.scrub(s)
 	_ = l.inner.SetAdditionalStackDepth(defaultStackDepth + depth)
-	err := l.inner.Critical(scrubbed)
+	err := l.inner.Critical(s)
 	_ = l.inner.SetAdditionalStackDepth(defaultStackDepth)
 
 	return err
@@ -563,29 +543,29 @@ func (sw *loggerPointer) criticalStackDepth(s string, depth int) error {
 // tracef logs with format at the trace level, called with sw.l held
 func (sw *loggerPointer) tracef(format string, params ...interface{}) {
 	l := sw.Load()
-	scrubbed := l.scrub(fmt.Sprintf(format, params...))
-	l.inner.Trace(scrubbed)
+	msg := fmt.Sprintf(format, params...)
+	l.inner.Trace(msg)
 }
 
 // debugf logs with format at the debug level, called with sw.l held
 func (sw *loggerPointer) debugf(format string, params ...interface{}) {
 	l := sw.Load()
-	scrubbed := l.scrub(fmt.Sprintf(format, params...))
-	l.inner.Debug(scrubbed)
+	msg := fmt.Sprintf(format, params...)
+	l.inner.Debug(msg)
 }
 
 // infof logs with format at the info level, called with sw.l held
 func (sw *loggerPointer) infof(format string, params ...interface{}) {
 	l := sw.Load()
-	scrubbed := l.scrub(fmt.Sprintf(format, params...))
-	l.inner.Info(scrubbed)
+	msg := fmt.Sprintf(format, params...)
+	l.inner.Info(msg)
 }
 
 // warnf logs with format at the warn level, called with sw.l held
 func (sw *loggerPointer) warnf(format string, params ...interface{}) error {
 	l := sw.Load()
-	scrubbed := l.scrub(fmt.Sprintf(format, params...))
-	err := l.inner.Warn(scrubbed)
+	msg := fmt.Sprintf(format, params...)
+	err := l.inner.Warn(msg)
 
 	return err
 }
@@ -593,8 +573,8 @@ func (sw *loggerPointer) warnf(format string, params ...interface{}) error {
 // errorf logs with format at the error level, called with sw.l held
 func (sw *loggerPointer) errorf(format string, params ...interface{}) error {
 	l := sw.Load()
-	scrubbed := l.scrub(fmt.Sprintf(format, params...))
-	err := l.inner.Error(scrubbed)
+	msg := fmt.Sprintf(format, params...)
+	err := l.inner.Error(msg)
 
 	return err
 }
@@ -602,8 +582,8 @@ func (sw *loggerPointer) errorf(format string, params ...interface{}) error {
 // criticalf logs with format at the critical level, called with sw.l held
 func (sw *loggerPointer) criticalf(format string, params ...interface{}) error {
 	l := sw.Load()
-	scrubbed := l.scrub(fmt.Sprintf(format, params...))
-	err := l.inner.Critical(scrubbed)
+	msg := fmt.Sprintf(format, params...)
+	err := l.inner.Critical(msg)
 
 	return err
 }
@@ -659,11 +639,15 @@ func formatErrorc(message string, context ...interface{}) error {
 }
 
 // Trace logs at the trace level
+//
+//go:noinline
 func Trace(v ...interface{}) {
 	log(TraceLvl, func(callerPos string) { Trace(callerPos + BuildLogEntry(v...)) }, logger.trace, 1, v...)
 }
 
 // Tracef logs with format at the trace level
+//
+//go:noinline
 func Tracef(format string, params ...interface{}) {
 	logFormat(TraceLvl, func(callerPos string) { Trace(callerPos + fmt.Sprintf(format, params...)) }, logger.tracef, format, 1, params...)
 }
@@ -680,6 +664,8 @@ func TracefStackDepth(depth int, format string, params ...interface{}) {
 }
 
 // TracecStackDepth logs at the trace level with context and the current stack depth plus the additional given one
+//
+//go:noinline
 func TracecStackDepth(message string, depth int, context ...interface{}) {
 	logContext(TraceLvl, func(callerPos string) { Tracec(callerPos+message, context...) }, logger.trace, message, depth, context...)
 }
@@ -697,11 +683,15 @@ func TraceFunc(logFunc func() string) {
 }
 
 // Debug logs at the debug level
+//
+//go:noinline
 func Debug(v ...interface{}) {
 	log(DebugLvl, func(callerPos string) { Debug(callerPos + BuildLogEntry(v...)) }, logger.debug, 1, v...)
 }
 
 // Debugf logs with format at the debug level
+//
+//go:noinline
 func Debugf(format string, params ...interface{}) {
 	logFormat(DebugLvl, func(callerPos string) { Debug(callerPos + fmt.Sprintf(format, params...)) }, logger.debugf, format, 1, params...)
 }
@@ -718,6 +708,8 @@ func DebugfStackDepth(depth int, format string, params ...interface{}) {
 }
 
 // DebugcStackDepth logs at the debug level with context and the current stack depth plus the additional given one
+//
+//go:noinline
 func DebugcStackDepth(message string, depth int, context ...interface{}) {
 	logContext(DebugLvl, func(callerPos string) { Debugc(callerPos+message, context...) }, logger.debug, message, depth, context...)
 }
@@ -735,11 +727,15 @@ func DebugFunc(logFunc func() string) {
 }
 
 // Info logs at the info level
+//
+//go:noinline
 func Info(v ...interface{}) {
 	log(InfoLvl, func(callerPos string) { Info(callerPos + BuildLogEntry(v...)) }, logger.info, 1, v...)
 }
 
 // Infof logs with format at the info level
+//
+//go:noinline
 func Infof(format string, params ...interface{}) {
 	logFormat(InfoLvl, func(callerPos string) { Info(callerPos + fmt.Sprintf(format, params...)) }, logger.infof, format, 1, params...)
 }
@@ -756,6 +752,8 @@ func InfofStackDepth(depth int, format string, params ...interface{}) {
 }
 
 // InfocStackDepth logs at the info level with context and the current stack depth plus the additional given one
+//
+//go:noinline
 func InfocStackDepth(message string, depth int, context ...interface{}) {
 	logContext(InfoLvl, func(callerPos string) { Infoc(callerPos+message, context...) }, logger.info, message, depth, context...)
 }
@@ -773,11 +771,15 @@ func InfoFunc(logFunc func() string) {
 }
 
 // Warn logs at the warn level and returns an error containing the formated log message
+//
+//go:noinline
 func Warn(v ...interface{}) error {
 	return logWithError(WarnLvl, func(callerPos string) { _ = Warn(callerPos + BuildLogEntry(v...)) }, logger.warn, false, 1, v...)
 }
 
 // Warnf logs with format at the warn level and returns an error containing the formated log message
+//
+//go:noinline
 func Warnf(format string, params ...interface{}) error {
 	return logFormatWithError(WarnLvl, func(callerPos string) { _ = Warn(callerPos + fmt.Sprintf(format, params...)) }, logger.warnf, format, false, 1, params...)
 }
@@ -791,6 +793,8 @@ func WarnfStackDepth(depth int, format string, params ...interface{}) error {
 }
 
 // WarncStackDepth logs at the warn level with context and the current stack depth plus the additional given one and returns an error containing the formated log message
+//
+//go:noinline
 func WarncStackDepth(message string, depth int, context ...interface{}) error {
 	return logContextWithError(WarnLvl, func(callerPos string) { _ = Warnc(callerPos+message, context...) }, logger.warn, message, false, depth, context...)
 }
@@ -808,11 +812,15 @@ func WarnFunc(logFunc func() string) {
 }
 
 // Error logs at the error level and returns an error containing the formated log message
+//
+//go:noinline
 func Error(v ...interface{}) error {
 	return logWithError(ErrorLvl, func(callerPos string) { _ = Error(callerPos + BuildLogEntry(v...)) }, logger.error, true, 1, v...)
 }
 
 // Errorf logs with format at the error level and returns an error containing the formated log message
+//
+//go:noinline
 func Errorf(format string, params ...interface{}) error {
 	return logFormatWithError(ErrorLvl, func(callerPos string) { _ = Error(callerPos + fmt.Sprintf(format, params...)) }, logger.errorf, format, true, 1, params...)
 }
@@ -826,6 +834,8 @@ func ErrorfStackDepth(depth int, format string, params ...interface{}) error {
 }
 
 // ErrorcStackDepth logs at the error level with context and the current stack depth plus the additional given one and returns an error containing the formated log message
+//
+//go:noinline
 func ErrorcStackDepth(message string, depth int, context ...interface{}) error {
 	return logContextWithError(ErrorLvl, func(callerPos string) { _ = Errorc(callerPos+message, context...) }, logger.error, message, true, depth, context...)
 }
@@ -843,11 +853,15 @@ func ErrorFunc(logFunc func() string) {
 }
 
 // Critical logs at the critical level and returns an error containing the formated log message
+//
+//go:noinline
 func Critical(v ...interface{}) error {
 	return logWithError(CriticalLvl, func(callerPos string) { _ = Critical(callerPos + BuildLogEntry(v...)) }, logger.critical, true, 1, v...)
 }
 
 // Criticalf logs with format at the critical level and returns an error containing the formated log message
+//
+//go:noinline
 func Criticalf(format string, params ...interface{}) error {
 	return logFormatWithError(CriticalLvl, func(callerPos string) { _ = Critical(callerPos + fmt.Sprintf(format, params...)) }, logger.criticalf, format, true, 1, params...)
 }
@@ -861,6 +875,8 @@ func CriticalfStackDepth(depth int, format string, params ...interface{}) error 
 }
 
 // CriticalcStackDepth logs at the critical level with context and the current stack depth plus the additional given one and returns an error containing the formated log message
+//
+//go:noinline
 func CriticalcStackDepth(message string, depth int, context ...interface{}) error {
 	return logContextWithError(CriticalLvl, func(callerPos string) { _ = Criticalc(callerPos+message, context...) }, logger.critical, message, true, depth, context...)
 }

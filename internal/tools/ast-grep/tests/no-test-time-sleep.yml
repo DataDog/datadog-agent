@@ -1,0 +1,73 @@
+id: no-test-time-sleep
+valid:
+  - |
+    package sample
+
+    import (
+        "testing"
+        "testing/synctest"
+    )
+
+    func TestVirtualTime(t *testing.T) {
+        synctest.Test(t, func(t *testing.T) {
+            synctest.Wait()
+        })
+    }
+  - |
+    package sample
+
+    import (
+        "testing"
+        "testing/synctest"
+        "time"
+    )
+
+    func TestVirtualTimeSleep(t *testing.T) {
+        synctest.Test(t, func(t *testing.T) {
+            time.Sleep(time.Second)
+        })
+    }
+  - |
+    package sample
+
+    import (
+        "testing"
+        "time"
+    )
+
+    func TestClockMock(t *testing.T) {
+        clk.Add(5 * time.Second)
+    }
+  - |
+    package sample
+
+    import "time"
+
+    func TestNonSleepTimeCall() {
+        _ = time.Now()
+    }
+invalid:
+  - |
+    package sample
+
+    import (
+        "testing"
+        "time"
+    )
+
+    func TestRealSleep(t *testing.T) {
+        time.Sleep(time.Second)
+    }
+  - |
+    package sample
+
+    import (
+        "testing"
+        "time"
+    )
+
+    func TestRealSleepInGoroutine(t *testing.T) {
+        go func() {
+            time.Sleep(10 * time.Millisecond)
+        }()
+    }

@@ -44,6 +44,7 @@ var nvmlFieldNameToFieldID = map[string]uint32{
 	"FI_DEV_NVLINK_COUNT_RCV_REMOTE_ERRORS":               nvml.FI_DEV_NVLINK_COUNT_RCV_REMOTE_ERRORS,
 	"FI_DEV_NVLINK_COUNT_RCV_GENERAL_ERRORS":              nvml.FI_DEV_NVLINK_COUNT_RCV_GENERAL_ERRORS,
 	"FI_DEV_NVLINK_COUNT_LOCAL_LINK_INTEGRITY_ERRORS":     nvml.FI_DEV_NVLINK_COUNT_LOCAL_LINK_INTEGRITY_ERRORS,
+	"FI_DEV_NVLINK_COUNT_LINK_RECOVERY_EVENTS":            nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_EVENTS,
 	"FI_DEV_NVLINK_COUNT_LINK_RECOVERY_SUCCESSFUL_EVENTS": nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_SUCCESSFUL_EVENTS,
 	"FI_DEV_NVLINK_COUNT_LINK_RECOVERY_FAILED_EVENTS":     nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_FAILED_EVENTS,
 	"FI_DEV_NVLINK_COUNT_EFFECTIVE_ERRORS":                nvml.FI_DEV_NVLINK_COUNT_EFFECTIVE_ERRORS,
@@ -105,6 +106,10 @@ func BuildMockOptionsForConfig(t *testing.T, config GPUConfig, archSpecs *Archit
 	t.Helper()
 
 	testMode := testutil.DeviceFeatureMode(config.DeviceMode)
+	if config.DeviceMode == DeviceModeMIGParent {
+		// A MIG parent is a physical GPU with MIG enabled; the mock exposes it together with its MIG child.
+		testMode = testutil.DeviceFeatureMIG
+	}
 	caps := testutil.Capabilities{
 		GPM:                       archSpec.EffectiveCapabilities(config.DeviceMode).GPM,
 		NvLinkGenerationSupported: config.Capabilities.NVLink,
@@ -120,7 +125,7 @@ func BuildMockOptionsForConfig(t *testing.T, config GPUConfig, archSpecs *Archit
 		testutil.WithDeviceFeatureMode(testMode),
 	}
 
-	if config.DeviceMode == DeviceModeMIG {
+	if config.DeviceMode == DeviceModeMIG || config.DeviceMode == DeviceModeMIGParent {
 		opts = append(opts, testutil.WithDeviceOptions(0,
 			testutil.WithMIGChildUUIDs(map[int]string{0: testutil.MIGUUIDs[0]}),
 		))

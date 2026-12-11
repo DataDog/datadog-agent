@@ -7,6 +7,7 @@
 package preprocessor
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -225,6 +226,10 @@ func TestPathCPipeline_CriticalSeverityBypassesSampling(t *testing.T) {
 	pipeline.Flush()
 	emitted := drainAll(outputChan)
 	require.Len(t, emitted, 5, "all 5 ERROR-tagged lines must emit (ImportantLogBypass dominates the sampler)")
+	for _, msg := range emitted {
+		require.False(t, msg.IsCheckpointOnly())
+		require.Equal(t, "2024-01-15 10:30:45 ERROR connection refused", string(msg.GetContent()))
+	}
 }
 
 // TestPathCPipeline_FlushDrainsAllBuffers anchors:
@@ -341,4 +346,88 @@ func TestPathCPipeline_IISW3CRecordsStaySingleLineAtDefaultThreshold(t *testing.
 	emitted = drainAll(outputChan)
 	require.Len(t, emitted, 1)
 	assert.Equal(t, iisW3CPostLine, string(emitted[0].GetContent()))
+}
+
+// TestPathCPipeline_SampledCheckpointConservation anchors the flush path of
+// Preprocessor.SampledCheckpointConservation with the real adaptive sampler.
+func TestPathCPipeline_SampledCheckpointConservation(t *testing.T) {
+	const leader = "2024-01-15 10:30:45 routine request"
+	const continuation = "request details"
+	const checkpoint = 137
+	for _, mode := range []string{"sampling", "detection only", "no-op"} {
+		t.Run(mode, func(t *testing.T) {
+			cfg := AdaptiveSamplerConfig{
+				MaxPatterns:    10,
+				BurstSize:      1,
+				MatchThreshold: 1,
+				DetectionOnly:  mode == "detection only",
+			}
+			pipeline, output := newPathCPipeline(t, 100_000, cfg)
+			if mode == "no-op" {
+				pipeline.sampler = NewNoopSampler()
+			}
+			dropped := tlmAdaptiveSamplerDropped.WithValues("pathc-test", strconv.FormatBool(cfg.DetectionOnly))
+			droppedBytes := tlmAdaptiveSamplerBytesDropped.WithValues("pathc-test", strconv.FormatBool(cfg.DetectionOnly))
+			kept := tlmAdaptiveSamplerKept.WithValues("pathc-test")
+			beforeDrops, beforeBytes, beforeKeeps := dropped.Get(), droppedBytes.Get(), kept.Get()
+
+			first := newTestPreprocessorMessage(leader)
+			pipeline.Process(first)
+			second := newTestPreprocessorMessage(leader)
+			second.Status = message.StatusWarning
+			second.IngestionTimestamp = 42
+			second.ParsingExtra.Tags = []string{"user:tag"}
+			second.SetRawDataLenForCheckpoint(checkpoint)
+			pipeline.Process(second)
+			require.Equal(t, []*message.Message{first}, drainAll(output))
+			require.False(t, first.IsCheckpointOnly())
+			require.Equal(t, leader, string(first.GetContent()))
+
+			pipeline.Process(newTestPreprocessorMessage(continuation))
+			require.Empty(t, drainAll(output), "the second group is still buffered")
+			pipeline.Flush()
+			emitted := drainAll(output)
+			require.Len(t, emitted, 1)
+			m := emitted[0]
+			require.Equal(t, checkpoint+len(continuation), m.RawDataLenForCheckpoint())
+			require.Equal(t, message.StateUnstructured, m.State)
+			raw := len(leader) + len(continuation)
+			switch mode {
+			case "sampling":
+				require.True(t, m.IsCheckpointOnly())
+				require.Nil(t, m.GetContent())
+				require.False(t, m.HasContent())
+				require.Zero(t, m.RawDataLen)
+				require.Empty(t, m.ParsingExtra.Tags)
+				require.Equal(t, beforeDrops+1, dropped.Get())
+				require.Equal(t, beforeBytes+float64(raw), droppedBytes.Get())
+				require.Equal(t, beforeKeeps+1, kept.Get())
+			default:
+				require.Same(t, second, m)
+				require.False(t, m.IsCheckpointOnly())
+				require.Equal(t, leader+`\n`+continuation, string(m.GetContent()))
+				require.Equal(t, raw, m.RawDataLen)
+				require.Equal(t, message.StatusWarning, m.Status)
+				require.EqualValues(t, 42, m.IngestionTimestamp)
+				require.True(t, m.ParsingExtra.IsMultiLine)
+				if cfg.DetectionOnly {
+					require.Equal(t, []string{"user:tag", "noisy_log:true"}, m.ParsingExtra.Tags)
+					require.Equal(t, beforeDrops+1, dropped.Get())
+					require.Equal(t, beforeBytes+float64(raw), droppedBytes.Get())
+					require.Equal(t, beforeKeeps+2, kept.Get())
+				} else {
+					require.Equal(t, []string{"user:tag"}, m.ParsingExtra.Tags)
+					require.Equal(t, beforeDrops, dropped.Get())
+					require.Equal(t, beforeBytes, droppedBytes.Get())
+					require.Equal(t, beforeKeeps, kept.Get())
+				}
+			}
+			require.True(t, pipeline.isEmpty())
+			pipeline.Flush()
+			require.Empty(t, drainAll(output))
+			aggregator := pipeline.aggregator.(*combiningAggregator)
+			require.EqualValues(t, 2, aggregator.multiLineMatchInfo.Get())
+			require.EqualValues(t, 1, aggregator.linesCombinedInfo.Get())
+		})
+	}
 }

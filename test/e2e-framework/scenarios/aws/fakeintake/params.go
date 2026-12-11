@@ -12,6 +12,7 @@ import (
 
 type Params struct {
 	LoadBalancerEnabled bool
+	TaskFamilyName      string
 	ImageURL            string
 	CPU                 int
 	Memory              int
@@ -27,6 +28,7 @@ func NewParams(options ...Option) (*Params, error) {
 	// of the service definition, so the pull-through cache is unreachable.
 	params := &Params{
 		LoadBalancerEnabled: false,
+		TaskFamilyName:      "fakeintake-ecs",
 		ImageURL:            fakeintake.ImageURL("public.ecr.aws/datadog/fakeintake"),
 		CPU:                 512,
 		Memory:              1024,
@@ -41,6 +43,15 @@ func NewParams(options ...Option) (*Params, error) {
 func WithLoadBalancer() Option {
 	return func(p *Params) error {
 		p.LoadBalancerEnabled = true
+		return nil
+	}
+}
+
+// WithTaskFamilyName sets the ECS task definition family name, which is prefixed by the stack name.
+// Default is fakeintake-ecs. Use distinct names when provisioning multiple fakeintakes in the same stack.
+func WithTaskFamilyName(name string) Option {
+	return func(p *Params) error {
+		p.TaskFamilyName = name
 		return nil
 	}
 }
@@ -76,6 +87,15 @@ func WithMemory(memory int) Option {
 func WithoutDDDevForwarding() Option {
 	return func(p *Params) error {
 		p.DDDevForwarding = false
+		return nil
+	}
+}
+
+// WithDDDevForwarding enables payload forwarding to dddev account.
+// Use it to override WithoutDDDevForwarding, or the default of NewHostDockerInstance.
+func WithDDDevForwarding() Option {
+	return func(p *Params) error {
+		p.DDDevForwarding = true
 		return nil
 	}
 }

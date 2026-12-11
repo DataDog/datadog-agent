@@ -62,6 +62,8 @@ agents:
 	e2e.Run(t, &minimalTestSuite{},
 		e2e.WithProvisioner(provkindvm.Provisioner(
 			provkindvm.WithRunOptions(
+				// TODO: Mirror Kubernetes component and workload images internally.
+				scenkindvm.WithInternetAccess(),
 				scenkindvm.WithAgentOptions(
 					kubernetesagentparams.WithHelmValues(values),
 					kubernetesagentparams.WithOTelAgent(),
@@ -175,7 +177,7 @@ func (s *minimalTestSuite) TestCoreAgentConfigCmd() {
                 - datadog
             processors:
                 - infraattributes/dd-autoconfigured
-                - cumulativetodelta/dd-autoconfigured
+                - cumulative_to_delta/dd-autoconfigured
             receivers:
                 - otlp
                 - datadog/connector
@@ -184,6 +186,7 @@ func (s *minimalTestSuite) TestCoreAgentConfigCmd() {
                 - datadog
             processors:
                 - filter/drop-prometheus-internal-metrics/dd-autoconfigured
+                - cumulative_to_delta/dd-autoconfigured
             receivers:
                 - prometheus/dd-autoconfigured
         traces:

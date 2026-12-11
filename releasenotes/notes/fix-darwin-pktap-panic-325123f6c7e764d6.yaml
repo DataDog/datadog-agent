@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    Fix a system-probe crash loop on macOS when Cloud Network Monitoring is
+    enabled and another application has created a ``pktap`` packet capture
+    interface. system-probe now skips ``pktap`` interfaces, and truncates
+    captured packets that are longer than the snapshot length instead of
+    crashing.

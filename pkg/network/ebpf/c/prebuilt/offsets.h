@@ -36,6 +36,13 @@ static __always_inline __u64 offset_daddr_ipv6() {
     return val;
 }
 
+// set when offset_daddr_ipv6 was guessed; with IPv6 collection off, the guess is best-effort
+static __always_inline bool is_ipv6_addr_offset_known() {
+    __u64 val = 0;
+    LOAD_CONSTANT("ipv6_addr_offset_known", val);
+    return val == ENABLED;
+}
+
 static __always_inline __u64 offset_sport() {
     __u64 val = 0;
     LOAD_CONSTANT("offset_sport", val);

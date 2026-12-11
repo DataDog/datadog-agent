@@ -21,7 +21,7 @@ otelcollector:
   enabled: true
 ```
 
-The port is the location in which the otel-agent will expose the data required to build the flare. The core agent then fetches the data from this port.
+The port is the location in which the otel-agent will expose the data required to build the flare. The core agent then fetches the data from this port. The server requires mutual TLS: callers must present the IPC client certificate from `ipc_cert.pem` and send the auth token in the `Authorization` header.
 
 ## Data collected by flare
 

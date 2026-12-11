@@ -10,7 +10,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	cloudauthconfig "github.com/DataDog/datadog-agent/comp/core/delegatedauth/api/cloudauth/config"
@@ -25,49 +27,53 @@ import (
 )
 
 func TestContextCancellationStopsRefresh(t *testing.T) {
-	// NOTE: This test uses a simplified goroutine that simulates the context cancellation
-	// behavior of startBackgroundRefresh. Testing the actual startBackgroundRefresh function
-	// would require extensive mocking of the provider, API client, and config, which is
-	// covered by integration tests. This unit test verifies the core goroutine pattern
-	// (select on ctx.Done and ticker) works correctly for context cancellation.
+	synctest.Test(t, func(t *testing.T) {
 
-	// Create a cancellable context
-	ctx, cancel := context.WithCancel(context.Background())
+		// NOTE: This test uses a simplified goroutine that simulates the context cancellation
+		// behavior of startBackgroundRefresh. Testing the actual startBackgroundRefresh function
+		// would require extensive mocking of the provider, API client, and config, which is
+		// covered by integration tests. This unit test verifies the core goroutine pattern
+		// (select on ctx.Done and ticker) works correctly for context cancellation.
 
-	// Create a channel to signal when the goroutine exits
-	done := make(chan bool, 1)
+		// Create a cancellable context
+		ctx, cancel := context.WithCancel(context.Background())
 
-	// Create a test version of the background refresh goroutine
-	// This simulates the select/case pattern used in startBackgroundRefresh
-	go func() {
-		ticker := time.NewTicker(100 * time.Millisecond)
-		defer ticker.Stop()
-		defer func() { done <- true }()
+		// Create a channel to signal when the goroutine exits
+		done := make(chan bool, 1)
 
-		for {
-			select {
-			case <-ctx.Done():
-				// Context was canceled, exit the goroutine
-				return
-			case <-ticker.C:
-				// Simulate refresh work
+		// Create a test version of the background refresh goroutine
+		// This simulates the select/case pattern used in startBackgroundRefresh
+		go func() {
+			ticker := time.NewTicker(100 * time.Millisecond)
+			defer ticker.Stop()
+			defer func() { done <- true }()
+
+			for {
+				select {
+				case <-ctx.Done():
+					// Context was canceled, exit the goroutine
+					return
+				case <-ticker.C:
+					// Simulate refresh work
+				}
 			}
+		}()
+
+		// Wait a bit to ensure goroutine is running
+		time.Sleep(50 * time.Millisecond)
+
+		// Cancel the context
+		cancel()
+
+		// Wait for the goroutine to exit with a timeout
+		select {
+		case <-done:
+			// Success - goroutine exited
+		case <-time.After(1 * time.Second):
+			t.Fatal("Goroutine did not exit after context cancellation")
 		}
-	}()
 
-	// Wait a bit to ensure goroutine is running
-	time.Sleep(50 * time.Millisecond)
-
-	// Cancel the context
-	cancel()
-
-	// Wait for the goroutine to exit with a timeout
-	select {
-	case <-done:
-		// Success - goroutine exited
-	case <-time.After(1 * time.Second):
-		t.Fatal("Goroutine did not exit after context cancellation")
-	}
+	})
 }
 
 func TestBackgroundRefreshContextHandling(t *testing.T) {
@@ -106,44 +112,48 @@ func TestBackgroundRefreshContextHandling(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
-			done := make(chan bool, 1)
+			synctest.Test(t, func(t *testing.T) {
 
-			// Start the goroutine
-			go func() {
-				ticker := time.NewTicker(tt.tickInterval)
-				defer ticker.Stop()
-				defer func() { done <- true }()
+				ctx, cancel := context.WithCancel(context.Background())
+				done := make(chan bool, 1)
 
-				for {
-					select {
-					case <-ctx.Done():
-						return
-					case <-ticker.C:
-						// Check if context is already canceled
-						if ctx.Err() != nil {
+				// Start the goroutine
+				go func() {
+					ticker := time.NewTicker(tt.tickInterval)
+					defer ticker.Stop()
+					defer func() { done <- true }()
+
+					for {
+						select {
+						case <-ctx.Done():
 							return
+						case <-ticker.C:
+							// Check if context is already canceled
+							if ctx.Err() != nil {
+								return
+							}
+							// Simulate work
 						}
-						// Simulate work
+					}
+				}()
+
+				// Cancel after specified duration
+				if tt.cancelAfter > 0 {
+					time.Sleep(tt.cancelAfter)
+				}
+				cancel()
+
+				// Wait for goroutine to exit
+				select {
+				case <-done:
+					// Success
+				case <-time.After(1 * time.Second):
+					if !tt.expectTimeout {
+						t.Fatal("Goroutine did not exit after context cancellation")
 					}
 				}
-			}()
 
-			// Cancel after specified duration
-			if tt.cancelAfter > 0 {
-				time.Sleep(tt.cancelAfter)
-			}
-			cancel()
-
-			// Wait for goroutine to exit
-			select {
-			case <-done:
-				// Success
-			case <-time.After(1 * time.Second):
-				if !tt.expectTimeout {
-					t.Fatal("Goroutine did not exit after context cancellation")
-				}
-			}
+			})
 		})
 	}
 }
@@ -153,7 +163,7 @@ func TestBackgroundRefreshContextHandling(t *testing.T) {
 func TestNewBackoff(t *testing.T) {
 	refreshInterval := 15 * time.Minute
 
-	b := newBackoff(refreshInterval)
+	b := newBackoff(refreshInterval, maxBackoffInterval)
 
 	// Verify backoff is configured correctly
 	assert.Equal(t, refreshInterval, b.InitialInterval, "InitialInterval should match refresh interval")
@@ -171,7 +181,7 @@ func TestNewBackoff(t *testing.T) {
 
 func TestBackoffExponentialGrowth(t *testing.T) {
 	refreshInterval := 15 * time.Minute
-	b := newBackoff(refreshInterval)
+	b := newBackoff(refreshInterval, maxBackoffInterval)
 
 	// Simulate multiple failures and verify exponential growth
 	// Note: Due to jitter, we can only verify approximate bounds
@@ -190,7 +200,7 @@ func TestBackoffExponentialGrowth(t *testing.T) {
 }
 
 func TestStartupBackoff(t *testing.T) {
-	b := newStartupBackoff()
+	b := newBackoff(startupRetryInitialInterval, startupRetryMaxInterval)
 
 	assert.Equal(t, startupRetryInitialInterval, b.InitialInterval)
 	assert.Equal(t, startupRetryMaxInterval, b.MaxInterval)
@@ -437,10 +447,12 @@ func TestReplaceInstancePreservesFallbackAfterStoppingOldInstance(t *testing.T) 
 	comp := &delegatedAuthComponent{
 		instances: map[string]*authInstance{
 			"additional": {
-				originalDirective: directive,
-				lastWrittenValue:  "static-key",
-				refreshCancel:     refreshCancel,
-				done:              done,
+				endpointRegistration: endpointRegistration{
+					originalDirective: directive,
+				},
+				lastWrittenValue: "static-key",
+				refreshCancel:    refreshCancel,
+				done:             done,
 			},
 		},
 	}
@@ -453,8 +465,10 @@ func TestReplaceInstancePreservesFallbackAfterStoppingOldInstance(t *testing.T) 
 		close(done)
 	}()
 	replacement := &authInstance{
-		originalDirective: directive,
-		lastWrittenValue:  directive,
+		endpointRegistration: endpointRegistration{
+			originalDirective: directive,
+		},
+		lastWrittenValue: directive,
 	}
 
 	require.NoError(t, comp.replaceInstance(context.Background(), "additional", replacement))
@@ -468,17 +482,21 @@ func TestReplaceInstanceDoesNotCarryValueAcrossDirectives(t *testing.T) {
 	comp := &delegatedAuthComponent{
 		instances: map[string]*authInstance{
 			"additional": {
-				originalDirective: "DELA[old-org, aws]",
-				lastWrittenValue:  "old-key",
-				done:              done,
+				endpointRegistration: endpointRegistration{
+					originalDirective: "DELA[old-org, aws]",
+				},
+				lastWrittenValue: "old-key",
+				done:             done,
 			},
 		},
 	}
 
 	const newDirective = "DELA[new-org, aws]"
 	replacement := &authInstance{
-		originalDirective: newDirective,
-		lastWrittenValue:  newDirective,
+		endpointRegistration: endpointRegistration{
+			originalDirective: newDirective,
+		},
+		lastWrittenValue: newDirective,
 	}
 	require.NoError(t, comp.replaceInstance(context.Background(), "additional", replacement))
 
@@ -753,62 +771,66 @@ func TestDoneChannelClosedOnGoroutineExit(t *testing.T) {
 }
 
 func TestWaitingForOldGoroutineOnInstanceReplacement(t *testing.T) {
-	// Test that when replacing an instance, we properly wait for the old goroutine to exit.
-	// This prevents goroutine leaks when instances are rapidly reconfigured.
+	synctest.Test(t, func(t *testing.T) {
 
-	oldCtx, oldCancel := context.WithCancel(context.Background())
-	oldDone := make(chan struct{})
+		// Test that when replacing an instance, we properly wait for the old goroutine to exit.
+		// This prevents goroutine leaks when instances are rapidly reconfigured.
 
-	// Track goroutine execution
-	oldGoroutineStarted := make(chan struct{})
-	oldGoroutineExited := make(chan struct{})
+		oldCtx, oldCancel := context.WithCancel(context.Background())
+		oldDone := make(chan struct{})
 
-	// Simulate an "old" goroutine that takes some time to exit
-	go func() {
-		defer close(oldDone)
-		close(oldGoroutineStarted)
+		// Track goroutine execution
+		oldGoroutineStarted := make(chan struct{})
+		oldGoroutineExited := make(chan struct{})
 
-		ticker := time.NewTicker(100 * time.Millisecond)
-		defer ticker.Stop()
+		// Simulate an "old" goroutine that takes some time to exit
+		go func() {
+			defer close(oldDone)
+			close(oldGoroutineStarted)
 
-		for {
-			select {
-			case <-oldCtx.Done():
-				// Simulate some cleanup time
-				time.Sleep(50 * time.Millisecond)
-				close(oldGoroutineExited)
-				return
-			case <-ticker.C:
-				// Simulate work
+			ticker := time.NewTicker(100 * time.Millisecond)
+			defer ticker.Stop()
+
+			for {
+				select {
+				case <-oldCtx.Done():
+					// Simulate some cleanup time
+					time.Sleep(50 * time.Millisecond)
+					close(oldGoroutineExited)
+					return
+				case <-ticker.C:
+					// Simulate work
+				}
 			}
+		}()
+
+		// Wait for old goroutine to start
+		<-oldGoroutineStarted
+
+		// Now simulate the replacement logic from AddInstance
+		// Cancel the old goroutine
+		oldCancel()
+
+		// Wait for the old goroutine to exit (simulating the select in AddInstance)
+		waitCtx, waitCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer waitCancel()
+
+		select {
+		case <-oldDone:
+			// Success - old goroutine exited
+		case <-waitCtx.Done():
+			t.Fatal("Timed out waiting for old goroutine to exit")
 		}
-	}()
 
-	// Wait for old goroutine to start
-	<-oldGoroutineStarted
+		// Verify the old goroutine actually exited
+		select {
+		case <-oldGoroutineExited:
+			// Success
+		default:
+			t.Fatal("Old goroutine did not properly exit")
+		}
 
-	// Now simulate the replacement logic from AddInstance
-	// Cancel the old goroutine
-	oldCancel()
-
-	// Wait for the old goroutine to exit (simulating the select in AddInstance)
-	waitCtx, waitCancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer waitCancel()
-
-	select {
-	case <-oldDone:
-		// Success - old goroutine exited
-	case <-waitCtx.Done():
-		t.Fatal("Timed out waiting for old goroutine to exit")
-	}
-
-	// Verify the old goroutine actually exited
-	select {
-	case <-oldGoroutineExited:
-		// Success
-	default:
-		t.Fatal("Old goroutine did not properly exit")
-	}
+	})
 }
 
 // Context Cancellation Tests - AddInstance context support
@@ -900,7 +922,7 @@ func TestNewBackoffWithNegativeInterval(t *testing.T) {
 	// This verifies the fix for P1: non-positive refresh intervals should not cause panics
 
 	// Test with zero interval - should work with backoff's default behavior
-	b := newBackoff(0)
+	b := newBackoff(0, maxBackoffInterval)
 	require.NotNil(t, b, "backoff should be created even with zero interval")
 
 	// Test that NextBackOff doesn't panic
@@ -942,7 +964,11 @@ func TestResolveTargetSite(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			assert.Equal(t, c.want, resolveTargetSite(c.params))
+			synctest.Test(t, func(t *testing.T) {
+
+				assert.Equal(t, c.want, resolveTargetSite(c.params))
+
+			})
 		})
 	}
 }
@@ -998,42 +1024,57 @@ func TestRefreshIntervalValidation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Calculate the refresh interval as done in AddInstance
-			refreshInterval := time.Duration(tt.inputInterval) * time.Minute
-			if refreshInterval <= 0 {
-				refreshInterval = 60 * time.Minute
-			}
+			synctest.Test(t, func(t *testing.T) {
 
-			// Create backoff and verify the interval is within expected bounds
-			b := newBackoff(refreshInterval)
-			interval := b.NextBackOff()
+				// Calculate the refresh interval as done in AddInstance
+				refreshInterval := time.Duration(tt.inputInterval) * time.Minute
+				if refreshInterval <= 0 {
+					refreshInterval = 60 * time.Minute
+				}
 
-			assert.GreaterOrEqual(t, interval, tt.expectedBounds.min,
-				"interval should be >= min expected")
-			assert.LessOrEqual(t, interval, tt.expectedBounds.max,
-				"interval should be <= max expected")
+				// Create backoff and verify the interval is within expected bounds
+				b := newBackoff(refreshInterval, maxBackoffInterval)
+				interval := b.NextBackOff()
+
+				assert.GreaterOrEqual(t, interval, tt.expectedBounds.min,
+					"interval should be >= min expected")
+				assert.LessOrEqual(t, interval, tt.expectedBounds.max,
+					"interval should be <= max expected")
+
+			})
 		})
 	}
 }
 
 func TestMergeIntoAdditionalEndpointsReplacesDirectiveOnFirstWrite(t *testing.T) {
-	mockConfig := mock.New(t)
-	mockConfig.SetInTest("additional_endpoints", map[string][]string{
-		"https://second-org.datadoghq.com": {"DELA[second-org-uuid, aws]"},
-	})
+	for _, domain := range []string{"https://second-org.datadoghq.com", "//second-org.datadoghq.com"} {
+		t.Run(domain, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
 
-	comp := &delegatedAuthComponent{config: mockConfig}
-	instance := &authInstance{
-		additionalEndpointDomain:     "https://second-org.datadoghq.com",
-		additionalEndpointsConfigKey: "additional_endpoints",
-		lastWrittenValue:             "DELA[second-org-uuid, aws]",
+				mockConfig := mock.New(t)
+				mockConfig.SetInTest("additional_endpoints", map[string][]string{
+					domain: {"DELA[second-org-uuid, aws]"},
+				})
+
+				comp := &delegatedAuthComponent{config: mockConfig}
+				instance := &authInstance{
+					endpointRegistration: endpointRegistration{
+						targetSite:                   "https://second-org.datadoghq.com",
+						additionalEndpointDomain:     domain,
+						additionalEndpointsConfigKey: "additional_endpoints",
+					},
+					lastWrittenValue: "DELA[second-org-uuid, aws]",
+				}
+
+				require.NoError(t, comp.mergeIntoAdditionalEndpoints(instance, "real-api-key-1", false))
+
+				got := mockConfig.GetStringMapStringSlice("additional_endpoints")
+				assert.Equal(t, map[string][]string{domain: {"real-api-key-1"}}, got)
+				assert.Equal(t, "real-api-key-1", instance.lastWrittenValue)
+
+			})
+		})
 	}
-
-	comp.mergeIntoAdditionalEndpoints(instance, "real-api-key-1", false)
-
-	got := mockConfig.GetStringMapStringSlice("additional_endpoints")
-	assert.Equal(t, []string{"real-api-key-1"}, got["https://second-org.datadoghq.com"])
-	assert.Equal(t, "real-api-key-1", instance.lastWrittenValue)
 }
 
 func TestMergeIntoAdditionalEndpointsRotatesWithoutDuplicatesAndPreservesStaticKeys(t *testing.T) {
@@ -1044,10 +1085,14 @@ func TestMergeIntoAdditionalEndpointsRotatesWithoutDuplicatesAndPreservesStaticK
 
 	comp := &delegatedAuthComponent{config: mockConfig}
 	instance := &authInstance{
-		additionalEndpointDomain:     "https://third-org.datadoghq.com",
-		additionalEndpointsConfigKey: "additional_endpoints",
-		lastWrittenValue:             "DELA[third-org-uuid, aws]",
+		endpointRegistration: endpointRegistration{
+			additionalEndpointDomain:     "https://third-org.datadoghq.com",
+			additionalEndpointsConfigKey: "additional_endpoints",
+			originalDirective:            "DELA[third-org-uuid, aws]",
+		},
+		lastWrittenValue: "DELA[third-org-uuid, aws]",
 	}
+	registration := instance.endpointRegistration
 
 	// First fetch resolves the directive.
 	comp.mergeIntoAdditionalEndpoints(instance, "fetched-key-v1", false)
@@ -1059,6 +1104,7 @@ func TestMergeIntoAdditionalEndpointsRotatesWithoutDuplicatesAndPreservesStaticK
 	comp.mergeIntoAdditionalEndpoints(instance, "fetched-key-v2", false)
 	got = mockConfig.GetStringMapStringSlice("additional_endpoints")
 	assert.ElementsMatch(t, []string{"some-static-key", "fetched-key-v2"}, got["https://third-org.datadoghq.com"])
+	assert.Equal(t, registration, instance.endpointRegistration, "key rotation must preserve registration identity")
 }
 
 func TestMergeIntoAdditionalEndpointsComposesWithSecretRotation(t *testing.T) {
@@ -1074,9 +1120,11 @@ func TestMergeIntoAdditionalEndpointsComposesWithSecretRotation(t *testing.T) {
 
 	comp := &delegatedAuthComponent{config: mockConfig}
 	instance := &authInstance{
-		additionalEndpointDomain:     "https://mixed-org.datadoghq.com",
-		additionalEndpointsConfigKey: "additional_endpoints",
-		lastWrittenValue:             "DELA[mixed-org-uuid, aws]",
+		endpointRegistration: endpointRegistration{
+			additionalEndpointDomain:     "https://mixed-org.datadoghq.com",
+			additionalEndpointsConfigKey: "additional_endpoints",
+		},
+		lastWrittenValue: "DELA[mixed-org-uuid, aws]",
 	}
 
 	comp.mergeIntoAdditionalEndpoints(instance, "wif-key-v1", false)
@@ -1108,14 +1156,18 @@ func TestMergeIntoAdditionalEndpointsDoesNotClobberOtherDomains(t *testing.T) {
 
 	comp := &delegatedAuthComponent{config: mockConfig}
 	secondInstance := &authInstance{
-		additionalEndpointDomain:     "https://second-org.datadoghq.com",
-		additionalEndpointsConfigKey: "additional_endpoints",
-		lastWrittenValue:             "DELA[second-org-uuid, aws]",
+		endpointRegistration: endpointRegistration{
+			additionalEndpointDomain:     "https://second-org.datadoghq.com",
+			additionalEndpointsConfigKey: "additional_endpoints",
+		},
+		lastWrittenValue: "DELA[second-org-uuid, aws]",
 	}
 	thirdInstance := &authInstance{
-		additionalEndpointDomain:     "https://third-org.datadoghq.com",
-		additionalEndpointsConfigKey: "additional_endpoints",
-		lastWrittenValue:             "DELA[third-org-uuid, aws]",
+		endpointRegistration: endpointRegistration{
+			additionalEndpointDomain:     "https://third-org.datadoghq.com",
+			additionalEndpointsConfigKey: "additional_endpoints",
+		},
+		lastWrittenValue: "DELA[third-org-uuid, aws]",
 	}
 
 	comp.mergeIntoAdditionalEndpoints(secondInstance, "second-org-key", false)
@@ -1140,13 +1192,16 @@ func TestMergeIntoAdditionalEndpointsMatchesByIndexOnValueCollision(t *testing.T
 
 	comp := &delegatedAuthComponent{config: mockConfig}
 	instance := &authInstance{
-		additionalEndpointDomain:     "https://collision-org.datadoghq.com",
-		additionalEndpointsConfigKey: "additional_endpoints",
-		additionalEndpointKeyIndex:   1,
-		lastWrittenValue:             "shared-key",
+		endpointRegistration: endpointRegistration{
+			additionalEndpointDomain:     "https://collision-org.datadoghq.com",
+			additionalEndpointsConfigKey: "additional_endpoints",
+			additionalEndpointKeyIndex:   1,
+		},
+		lastWrittenValue: "shared-key",
 	}
 
-	comp.mergeIntoAdditionalEndpoints(instance, "resolved-key", false)
+	require.NoError(t, comp.validateAdditionalEndpointTarget(instance))
+	require.NoError(t, comp.mergeIntoAdditionalEndpoints(instance, "resolved-key", false))
 
 	got := mockConfig.GetStringMapStringSlice("additional_endpoints")
 	require.Len(t, got["https://collision-org.datadoghq.com"], 2)
@@ -1166,13 +1221,16 @@ func TestMergeIntoAdditionalEndpointsFallsBackToValueScanWhenIndexStale(t *testi
 
 	comp := &delegatedAuthComponent{config: mockConfig}
 	instance := &authInstance{
-		additionalEndpointDomain:     "https://reordered-org.datadoghq.com",
-		additionalEndpointsConfigKey: "additional_endpoints",
-		additionalEndpointKeyIndex:   0, // stale: index 0 is now the static key, not this instance's directive
-		lastWrittenValue:             "DELA[reordered-org-uuid, aws]",
+		endpointRegistration: endpointRegistration{
+			additionalEndpointDomain:     "https://reordered-org.datadoghq.com",
+			additionalEndpointsConfigKey: "additional_endpoints",
+			additionalEndpointKeyIndex:   0, // stale: index 0 is now the static key, not this instance's directive
+		},
+		lastWrittenValue: "DELA[reordered-org-uuid, aws]",
 	}
 
-	comp.mergeIntoAdditionalEndpoints(instance, "resolved-key", false)
+	require.NoError(t, comp.validateAdditionalEndpointTarget(instance))
+	require.NoError(t, comp.mergeIntoAdditionalEndpoints(instance, "resolved-key", false))
 
 	got := mockConfig.GetStringMapStringSlice("additional_endpoints")
 	assert.ElementsMatch(t, []string{"some-static-key", "resolved-key"}, got["https://reordered-org.datadoghq.com"])
@@ -1190,12 +1248,15 @@ func TestMergeIntoAdditionalEndpointsLeavesDomainUnchangedWhenNoMatch(t *testing
 
 	comp := &delegatedAuthComponent{config: mockConfig}
 	instance := &authInstance{
-		additionalEndpointDomain:     "https://no-match-org.datadoghq.com",
-		additionalEndpointsConfigKey: "additional_endpoints",
-		lastWrittenValue:             "DELA[no-match-org-uuid, aws]", // never present in the list
+		endpointRegistration: endpointRegistration{
+			additionalEndpointDomain:     "https://no-match-org.datadoghq.com",
+			additionalEndpointsConfigKey: "additional_endpoints",
+		},
+		lastWrittenValue: "DELA[no-match-org-uuid, aws]", // never present in the list
 	}
 
-	comp.mergeIntoAdditionalEndpoints(instance, "fetched-key", false)
+	require.ErrorIs(t, comp.validateAdditionalEndpointTarget(instance), errWritebackTargetChanged)
+	require.ErrorIs(t, comp.mergeIntoAdditionalEndpoints(instance, "fetched-key", false), errWritebackTargetChanged)
 
 	got := mockConfig.GetStringMapStringSlice("additional_endpoints")
 	assert.Equal(t, []string{"some-static-key"}, got["https://no-match-org.datadoghq.com"])
@@ -1210,8 +1271,10 @@ func TestMergeIntoAdditionalEndpointsListReplacesDirectiveOnFirstWrite(t *testin
 
 	comp := &delegatedAuthComponent{config: mockConfig}
 	instance := &authInstance{
-		additionalEndpointsListConfigKey: "logs_config.additional_endpoints",
-		lastWrittenValue:                 "DELA[logs-org-uuid, aws]",
+		endpointRegistration: endpointRegistration{
+			additionalEndpointsListConfigKey: "logs_config.additional_endpoints",
+		},
+		lastWrittenValue: "DELA[logs-org-uuid, aws]",
 	}
 
 	comp.mergeIntoAdditionalEndpointsList(instance, "real-api-key-1", false)
@@ -1232,11 +1295,14 @@ func TestMergeIntoAdditionalEndpointsListHandlesJSONString(t *testing.T) {
 
 	comp := &delegatedAuthComponent{config: mockConfig}
 	instance := &authInstance{
-		additionalEndpointsListConfigKey: "logs_config.additional_endpoints",
-		lastWrittenValue:                 "DELA[logs-org-uuid, aws]",
+		endpointRegistration: endpointRegistration{
+			additionalEndpointsListConfigKey: "logs_config.additional_endpoints",
+		},
+		lastWrittenValue: "DELA[logs-org-uuid, aws]",
 	}
 
-	comp.mergeIntoAdditionalEndpointsList(instance, "real-api-key-1", false)
+	require.NoError(t, comp.validateAdditionalEndpointTarget(instance))
+	require.NoError(t, comp.mergeIntoAdditionalEndpointsList(instance, "real-api-key-1", false))
 
 	got, ok := common.NormalizeListShapeEntries(mockConfig.Get("logs_config.additional_endpoints"))
 	require.True(t, ok)
@@ -1262,8 +1328,10 @@ func TestMergeIntoAdditionalEndpointsListHandlesYAMLDecodedEntries(t *testing.T)
 
 	comp := &delegatedAuthComponent{config: mockConfig}
 	instance := &authInstance{
-		additionalEndpointsListConfigKey: "logs_config.additional_endpoints",
-		lastWrittenValue:                 "DELA[logs-org-uuid, aws]",
+		endpointRegistration: endpointRegistration{
+			additionalEndpointsListConfigKey: "logs_config.additional_endpoints",
+		},
+		lastWrittenValue: "DELA[logs-org-uuid, aws]",
 	}
 
 	comp.mergeIntoAdditionalEndpointsList(instance, "real-api-key-1", false)
@@ -1287,9 +1355,13 @@ func TestMergeIntoAdditionalEndpointsListRotatesWithoutClobberingOtherEntries(t 
 
 	comp := &delegatedAuthComponent{config: mockConfig}
 	instance := &authInstance{
-		additionalEndpointsListConfigKey: "logs_config.additional_endpoints",
-		lastWrittenValue:                 "DELA[logs-org-uuid, aws]",
+		endpointRegistration: endpointRegistration{
+			additionalEndpointsListConfigKey: "logs_config.additional_endpoints",
+			originalDirective:                "DELA[logs-org-uuid, aws]",
+		},
+		lastWrittenValue: "DELA[logs-org-uuid, aws]",
 	}
+	registration := instance.endpointRegistration
 
 	comp.mergeIntoAdditionalEndpointsList(instance, "fetched-key-v1", false)
 	got, ok := mockConfig.Get("logs_config.additional_endpoints").([]any)
@@ -1305,6 +1377,7 @@ func TestMergeIntoAdditionalEndpointsListRotatesWithoutClobberingOtherEntries(t 
 	require.True(t, ok)
 	assert.Equal(t, "some-static-key", got[0].(map[string]any)["api_key"])
 	assert.Equal(t, "fetched-key-v2", got[1].(map[string]any)["api_key"])
+	assert.Equal(t, registration, instance.endpointRegistration, "key rotation must preserve registration identity")
 }
 
 func TestMergeIntoAdditionalEndpointsListLeavesListUnchangedWhenNoMatch(t *testing.T) {
@@ -1315,11 +1388,14 @@ func TestMergeIntoAdditionalEndpointsListLeavesListUnchangedWhenNoMatch(t *testi
 
 	comp := &delegatedAuthComponent{config: mockConfig}
 	instance := &authInstance{
-		additionalEndpointsListConfigKey: "logs_config.additional_endpoints",
-		lastWrittenValue:                 "DELA[logs-org-uuid, aws]", // never present in the list
+		endpointRegistration: endpointRegistration{
+			additionalEndpointsListConfigKey: "logs_config.additional_endpoints",
+		},
+		lastWrittenValue: "DELA[logs-org-uuid, aws]", // never present in the list
 	}
 
-	comp.mergeIntoAdditionalEndpointsList(instance, "fetched-key", false)
+	require.ErrorIs(t, comp.validateAdditionalEndpointTarget(instance), errWritebackTargetChanged)
+	require.ErrorIs(t, comp.mergeIntoAdditionalEndpointsList(instance, "fetched-key", false), errWritebackTargetChanged)
 
 	got, ok := mockConfig.Get("logs_config.additional_endpoints").([]any)
 	require.True(t, ok)
@@ -1343,12 +1419,15 @@ func TestMergeIntoAdditionalEndpointsListMatchesByIndexOnValueCollision(t *testi
 
 	comp := &delegatedAuthComponent{config: mockConfig}
 	instance := &authInstance{
-		additionalEndpointsListConfigKey: "logs_config.additional_endpoints",
-		listEntryIndex:                   1,
-		lastWrittenValue:                 "shared-key",
+		endpointRegistration: endpointRegistration{
+			additionalEndpointsListConfigKey: "logs_config.additional_endpoints",
+			listEntryIndex:                   1,
+		},
+		lastWrittenValue: "shared-key",
 	}
 
-	comp.mergeIntoAdditionalEndpointsList(instance, "resolved-key", false)
+	require.NoError(t, comp.validateAdditionalEndpointTarget(instance))
+	require.NoError(t, comp.mergeIntoAdditionalEndpointsList(instance, "resolved-key", false))
 
 	got, ok := mockConfig.Get("logs_config.additional_endpoints").([]any)
 	require.True(t, ok)
@@ -1369,17 +1448,57 @@ func TestMergeIntoAdditionalEndpointsListFallsBackToValueScanWhenIndexStale(t *t
 
 	comp := &delegatedAuthComponent{config: mockConfig}
 	instance := &authInstance{
-		additionalEndpointsListConfigKey: "logs_config.additional_endpoints",
-		listEntryIndex:                   3, // stale - the list only has 1 entry now
-		lastWrittenValue:                 "DELA[logs-org-uuid, aws]",
+		endpointRegistration: endpointRegistration{
+			additionalEndpointsListConfigKey: "logs_config.additional_endpoints",
+			listEntryIndex:                   3, // stale - the list only has 1 entry now
+		},
+		lastWrittenValue: "DELA[logs-org-uuid, aws]",
 	}
 
-	comp.mergeIntoAdditionalEndpointsList(instance, "resolved-key", false)
+	require.NoError(t, comp.validateAdditionalEndpointTarget(instance))
+	require.NoError(t, comp.mergeIntoAdditionalEndpointsList(instance, "resolved-key", false))
 
 	got, ok := mockConfig.Get("logs_config.additional_endpoints").([]any)
 	require.True(t, ok)
 	require.Len(t, got, 1)
 	assert.Equal(t, "resolved-key", got[0].(map[string]any)["api_key"])
+}
+
+func TestEndpointLookupSkipsNonMapListEntries(t *testing.T) {
+	for _, index := range []int{-1, 0, 3} {
+		t.Run(fmt.Sprintf("index_%d", index), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+
+				const configKey = "logs_config.additional_endpoints"
+				const directive = "DELA[logs-org-uuid, aws]"
+				entry := map[string]any{"API_KEY": directive, "host": "logs.datadoghq.com"}
+				identity, ok := common.ListEntryIdentity(entry)
+				require.True(t, ok)
+				mockConfig := mock.New(t)
+				mockConfig.SetInTest(configKey, []any{nil, "unrelated", entry})
+				comp := &delegatedAuthComponent{config: mockConfig}
+				instance := &authInstance{
+					endpointRegistration: endpointRegistration{
+						additionalEndpointsListConfigKey: configKey,
+						listEntryIndex:                   index,
+						additionalEndpointIdentity:       identity,
+						originalDirective:                directive,
+					},
+					lastWrittenValue: "previous-key",
+				}
+
+				require.NoError(t, comp.validateAdditionalEndpointTarget(instance))
+				require.NoError(t, comp.mergeIntoAdditionalEndpointsList(instance, "resolved-key", false))
+				entries, ok := common.NormalizeListShapeEntries(mockConfig.Get(configKey))
+				require.True(t, ok)
+				require.Len(t, entries, 3)
+				assert.Nil(t, entries[0])
+				assert.Equal(t, "unrelated", entries[1])
+				assert.Equal(t, map[string]any{"API_KEY": "resolved-key", "host": "logs.datadoghq.com"}, entries[2])
+
+			})
+		})
+	}
 }
 
 // updateInjectingConfig completes another config write immediately before the atomic update.
@@ -1415,11 +1534,13 @@ func TestAuthenticateRejectsRemovedAdditionalEndpointBeforeGeneratingProof(t *te
 		mockConfig.SetInTest("additional_endpoints", map[string][]string{})
 		provider := &failingProvider{}
 		instance := &authInstance{
-			provider:                     provider,
-			additionalEndpointDomain:     "https://removed.example.com",
-			additionalEndpointsConfigKey: "additional_endpoints",
-			lastWrittenValue:             "DELA[org-uuid, aws]",
-			originalDirective:            "DELA[org-uuid, aws]",
+			provider: provider,
+			endpointRegistration: endpointRegistration{
+				additionalEndpointDomain:     "https://removed.example.com",
+				additionalEndpointsConfigKey: "additional_endpoints",
+				originalDirective:            "DELA[org-uuid, aws]",
+			},
+			lastWrittenValue: "DELA[org-uuid, aws]",
 		}
 
 		_, err := (&delegatedAuthComponent{config: mockConfig}).authenticate(context.Background(), instance)
@@ -1432,10 +1553,12 @@ func TestAuthenticateRejectsRemovedAdditionalEndpointBeforeGeneratingProof(t *te
 		mockConfig.SetInTest("logs_config.additional_endpoints", []any{})
 		provider := &failingProvider{}
 		instance := &authInstance{
-			provider:                         provider,
-			additionalEndpointsListConfigKey: "logs_config.additional_endpoints",
-			lastWrittenValue:                 "DELA[org-uuid, aws]",
-			originalDirective:                "DELA[org-uuid, aws]",
+			provider: provider,
+			endpointRegistration: endpointRegistration{
+				additionalEndpointsListConfigKey: "logs_config.additional_endpoints",
+				originalDirective:                "DELA[org-uuid, aws]",
+			},
+			lastWrittenValue: "DELA[org-uuid, aws]",
 		}
 
 		_, err := (&delegatedAuthComponent{config: mockConfig}).authenticate(context.Background(), instance)
@@ -1458,10 +1581,12 @@ func TestMergeIntoAdditionalEndpointsIgnoresUnrelatedConfigUpdates(t *testing.T)
 	}
 
 	instance := &authInstance{
-		additionalEndpointDomain:     "https://our-org.datadoghq.com",
-		additionalEndpointsConfigKey: "additional_endpoints",
-		lastWrittenValue:             "DELA[our-org-uuid, aws]",
-		originalDirective:            "DELA[our-org-uuid, aws]",
+		endpointRegistration: endpointRegistration{
+			additionalEndpointDomain:     "https://our-org.datadoghq.com",
+			additionalEndpointsConfigKey: "additional_endpoints",
+			originalDirective:            "DELA[our-org-uuid, aws]",
+		},
+		lastWrittenValue: "DELA[our-org-uuid, aws]",
 	}
 	require.NoError(t, (&delegatedAuthComponent{config: racy}).mergeIntoAdditionalEndpoints(instance, "resolved-key", false))
 
@@ -1480,10 +1605,12 @@ additional_endpoints:
     - sibling-key
 `)
 	instance := &authInstance{
-		additionalEndpointDomain:     "https://our-org.datadoghq.com",
-		additionalEndpointsConfigKey: "additional_endpoints",
-		lastWrittenValue:             "DELA[our-org-uuid, aws]",
-		originalDirective:            "DELA[our-org-uuid, aws]",
+		endpointRegistration: endpointRegistration{
+			additionalEndpointDomain:     "https://our-org.datadoghq.com",
+			additionalEndpointsConfigKey: "additional_endpoints",
+			originalDirective:            "DELA[our-org-uuid, aws]",
+		},
+		lastWrittenValue: "DELA[our-org-uuid, aws]",
 	}
 
 	require.NoError(t, (&delegatedAuthComponent{config: mockConfig}).mergeIntoAdditionalEndpoints(instance, "resolved-key", false))
@@ -1512,14 +1639,16 @@ func TestAtomicWritebackPreservesPriorUpdate(t *testing.T) {
 
 	key := "resolved-key"
 	instance := &authInstance{
-		apiKey:                       &key,
-		lastRefresh:                  time.Now(),
-		refreshInterval:              time.Hour,
-		additionalEndpointDomain:     domain,
-		additionalEndpointsConfigKey: "additional_endpoints",
-		lastWrittenValue:             "DELA[our-org-uuid, aws]",
-		originalDirective:            "DELA[our-org-uuid, aws]",
-		backoff:                      newBackoff(time.Hour),
+		apiKey:          &key,
+		lastRefresh:     time.Now(),
+		refreshInterval: time.Hour,
+		endpointRegistration: endpointRegistration{
+			additionalEndpointDomain:     domain,
+			additionalEndpointsConfigKey: "additional_endpoints",
+			originalDirective:            "DELA[our-org-uuid, aws]",
+		},
+		lastWrittenValue: "DELA[our-org-uuid, aws]",
+		backoff:          newBackoff(time.Hour, maxBackoffInterval),
 	}
 	comp := &delegatedAuthComponent{
 		config:    racy,
@@ -1545,12 +1674,14 @@ func TestWritebackBlockedByHigherPrioritySource(t *testing.T) {
 
 	key := "resolved-key"
 	instance := &authInstance{
-		apiKey:                       &key,
-		additionalEndpointDomain:     domain,
-		additionalEndpointsConfigKey: "additional_endpoints",
-		lastWrittenValue:             "DELA[our-org-uuid, aws]",
-		originalDirective:            "DELA[our-org-uuid, aws]",
-		backoff:                      newBackoff(time.Hour),
+		apiKey: &key,
+		endpointRegistration: endpointRegistration{
+			additionalEndpointDomain:     domain,
+			additionalEndpointsConfigKey: "additional_endpoints",
+			originalDirective:            "DELA[our-org-uuid, aws]",
+		},
+		lastWrittenValue: "DELA[our-org-uuid, aws]",
+		backoff:          newBackoff(time.Hour, maxBackoffInterval),
 	}
 	comp := &delegatedAuthComponent{config: mockConfig}
 
@@ -1570,10 +1701,12 @@ func TestShadowedWritebackKeepsTrackingAfterHigherSourceIsUnset(t *testing.T) {
 		mockConfig.Set("additional_endpoints", value, pkgconfigmodel.SourceAgentRuntime)
 		comp := &delegatedAuthComponent{config: mockConfig}
 		instance := &authInstance{
-			additionalEndpointDomain:     domain,
-			additionalEndpointsConfigKey: "additional_endpoints",
-			lastWrittenValue:             directive,
-			originalDirective:            directive,
+			endpointRegistration: endpointRegistration{
+				additionalEndpointDomain:     domain,
+				additionalEndpointsConfigKey: "additional_endpoints",
+				originalDirective:            directive,
+			},
+			lastWrittenValue: directive,
 		}
 
 		// Both writes land in the secret layer but stay shadowed by the runtime layer.
@@ -1595,9 +1728,11 @@ func TestShadowedWritebackKeepsTrackingAfterHigherSourceIsUnset(t *testing.T) {
 		mockConfig.Set(configKey, value, pkgconfigmodel.SourceAgentRuntime)
 		comp := &delegatedAuthComponent{config: mockConfig}
 		instance := &authInstance{
-			additionalEndpointsListConfigKey: configKey,
-			lastWrittenValue:                 directive,
-			originalDirective:                directive,
+			endpointRegistration: endpointRegistration{
+				additionalEndpointsListConfigKey: configKey,
+				originalDirective:                directive,
+			},
+			lastWrittenValue: directive,
 		}
 		apiKey := func() any {
 			entries, ok := common.NormalizeListShapeEntries(mockConfig.Get(configKey))
@@ -1637,10 +1772,12 @@ func TestMergeIntoAdditionalEndpointsListPreservesPriorUpdate(t *testing.T) {
 	}
 
 	instance := &authInstance{
-		additionalEndpointsListConfigKey: configKey,
-		listEntryIndex:                   0,
-		lastWrittenValue:                 "DELA[logs-org-uuid, aws]",
-		originalDirective:                "DELA[logs-org-uuid, aws]",
+		endpointRegistration: endpointRegistration{
+			additionalEndpointsListConfigKey: configKey,
+			listEntryIndex:                   0,
+			originalDirective:                "DELA[logs-org-uuid, aws]",
+		},
+		lastWrittenValue: "DELA[logs-org-uuid, aws]",
 	}
 	require.NoError(t, (&delegatedAuthComponent{config: racy}).mergeIntoAdditionalEndpointsList(instance, "resolved-key", false))
 
@@ -1670,13 +1807,20 @@ func TestMergeIntoAdditionalEndpointsListRejectsDestinationChange(t *testing.T) 
 	}})
 
 	instance := &authInstance{
-		additionalEndpointsListConfigKey: configKey,
-		listEntryIndex:                   0,
-		additionalEndpointIdentity:       identity,
-		lastWrittenValue:                 "DELA[logs-org-uuid, aws]",
-		originalDirective:                "DELA[logs-org-uuid, aws]",
+		provider: &failingProvider{},
+		endpointRegistration: endpointRegistration{
+			additionalEndpointsListConfigKey: configKey,
+			listEntryIndex:                   0,
+			additionalEndpointIdentity:       identity,
+			originalDirective:                "DELA[logs-org-uuid, aws]",
+		},
+		lastWrittenValue: "DELA[logs-org-uuid, aws]",
 	}
-	(&delegatedAuthComponent{config: mockConfig}).mergeIntoAdditionalEndpointsList(instance, "resolved-key", false)
+	comp := &delegatedAuthComponent{config: mockConfig}
+	_, err := comp.authenticate(context.Background(), instance)
+	require.ErrorIs(t, err, errWritebackTargetChanged)
+	assert.Zero(t, instance.provider.(*failingProvider).calls)
+	require.ErrorIs(t, comp.mergeIntoAdditionalEndpointsList(instance, "resolved-key", false), errWritebackTargetChanged)
 
 	got, ok := common.NormalizeListShapeEntries(mockConfig.Get(configKey))
 	require.True(t, ok)
@@ -1704,10 +1848,12 @@ func TestMergeIntoAdditionalEndpointsBuildsOnPriorSecretRotation(t *testing.T) {
 
 	comp := &delegatedAuthComponent{config: racy}
 	instance := &authInstance{
-		additionalEndpointDomain:     "https://mixed-org.datadoghq.com",
-		additionalEndpointsConfigKey: "additional_endpoints",
-		lastWrittenValue:             "DELA[mixed-org-uuid, aws]",
-		originalDirective:            "DELA[mixed-org-uuid, aws]",
+		endpointRegistration: endpointRegistration{
+			additionalEndpointDomain:     "https://mixed-org.datadoghq.com",
+			additionalEndpointsConfigKey: "additional_endpoints",
+			originalDirective:            "DELA[mixed-org-uuid, aws]",
+		},
+		lastWrittenValue: "DELA[mixed-org-uuid, aws]",
 	}
 
 	comp.mergeIntoAdditionalEndpoints(instance, "wif-key-v1", false)
@@ -1730,13 +1876,16 @@ func TestMergeIntoAdditionalEndpointsHealsEntryRevertedByRace(t *testing.T) {
 
 	comp := &delegatedAuthComponent{config: mockConfig}
 	instance := &authInstance{
-		additionalEndpointDomain:     "https://reverted-org.datadoghq.com",
-		additionalEndpointsConfigKey: "additional_endpoints",
-		lastWrittenValue:             "wif-key-v1", // stale relative to config, per the scenario above
-		originalDirective:            "DELA[reverted-org-uuid, aws]",
+		endpointRegistration: endpointRegistration{
+			additionalEndpointDomain:     "https://reverted-org.datadoghq.com",
+			additionalEndpointsConfigKey: "additional_endpoints",
+			originalDirective:            "DELA[reverted-org-uuid, aws]",
+		},
+		lastWrittenValue: "wif-key-v1", // stale relative to config, per the scenario above
 	}
 
-	comp.mergeIntoAdditionalEndpoints(instance, "wif-key-v2", false)
+	require.NoError(t, comp.validateAdditionalEndpointTarget(instance))
+	require.NoError(t, comp.mergeIntoAdditionalEndpoints(instance, "wif-key-v2", false))
 
 	got := mockConfig.GetStringMapStringSlice("additional_endpoints")
 	assert.Equal(t, []string{"wif-key-v2"}, got["https://reverted-org.datadoghq.com"],
@@ -1762,10 +1911,12 @@ func TestMergeIntoAdditionalEndpointsDoesNotClobberSiblingDomainUpdatedFirst(t *
 
 	comp := &delegatedAuthComponent{config: racy}
 	instance := &authInstance{
-		additionalEndpointDomain:     "https://our-org.datadoghq.com",
-		additionalEndpointsConfigKey: "additional_endpoints",
-		lastWrittenValue:             "DELA[our-org-uuid, aws]",
-		originalDirective:            "DELA[our-org-uuid, aws]",
+		endpointRegistration: endpointRegistration{
+			additionalEndpointDomain:     "https://our-org.datadoghq.com",
+			additionalEndpointsConfigKey: "additional_endpoints",
+			originalDirective:            "DELA[our-org-uuid, aws]",
+		},
+		lastWrittenValue: "DELA[our-org-uuid, aws]",
 	}
 
 	comp.mergeIntoAdditionalEndpoints(instance, "wif-key-v1", false)
@@ -1794,9 +1945,11 @@ func TestWriteAPIKeyToTargetDispatchesByInstanceShape(t *testing.T) {
 		})
 		comp := &delegatedAuthComponent{config: mockConfig}
 		instance := &authInstance{
-			additionalEndpointDomain:     "https://trace.agent.second-org.datadoghq.com",
-			additionalEndpointsConfigKey: "apm_config.additional_endpoints",
-			lastWrittenValue:             "DELA[apm-org-uuid, aws]",
+			endpointRegistration: endpointRegistration{
+				additionalEndpointDomain:     "https://trace.agent.second-org.datadoghq.com",
+				additionalEndpointsConfigKey: "apm_config.additional_endpoints",
+			},
+			lastWrittenValue: "DELA[apm-org-uuid, aws]",
 		}
 
 		comp.writeAPIKeyToTarget(instance, "map-key", false)
@@ -1812,8 +1965,10 @@ func TestWriteAPIKeyToTargetDispatchesByInstanceShape(t *testing.T) {
 		})
 		comp := &delegatedAuthComponent{config: mockConfig}
 		instance := &authInstance{
-			additionalEndpointsListConfigKey: "database_monitoring.samples.additional_endpoints",
-			lastWrittenValue:                 "DELA[dbm-org-uuid, aws]",
+			endpointRegistration: endpointRegistration{
+				additionalEndpointsListConfigKey: "database_monitoring.samples.additional_endpoints",
+			},
+			lastWrittenValue: "DELA[dbm-org-uuid, aws]",
 		}
 
 		comp.writeAPIKeyToTarget(instance, "list-key", true) // isFallback=true must not change the write target
@@ -1824,14 +1979,14 @@ func TestWriteAPIKeyToTargetDispatchesByInstanceShape(t *testing.T) {
 	})
 }
 
-func TestFallbackTargetInstanceCarriesWriteTargetFields(t *testing.T) {
+func TestNewAuthInstanceCarriesWriteTargetFields(t *testing.T) {
 	t.Run("map shape", func(t *testing.T) {
-		instance := fallbackTargetInstance(delegatedauth.InstanceParams{
+		instance := newAuthInstance(delegatedauth.InstanceParams{
 			APIKeyConfigKey:              "additional_endpoints[https://second-org.datadoghq.com][second-org-uuid]",
 			AdditionalEndpointDomain:     "https://second-org.datadoghq.com",
 			AdditionalEndpointsConfigKey: "additional_endpoints",
 			AdditionalEndpointDirective:  "DELA[second-org-uuid, aws, fallback=static-key]",
-		})
+		}, nil)
 
 		assert.Equal(t, "https://second-org.datadoghq.com", instance.additionalEndpointDomain)
 		assert.Equal(t, "additional_endpoints", instance.additionalEndpointsConfigKey)
@@ -1840,11 +1995,11 @@ func TestFallbackTargetInstanceCarriesWriteTargetFields(t *testing.T) {
 	})
 
 	t.Run("list shape", func(t *testing.T) {
-		instance := fallbackTargetInstance(delegatedauth.InstanceParams{
+		instance := newAuthInstance(delegatedauth.InstanceParams{
 			APIKeyConfigKey:                  "logs_config.additional_endpoints[0][logs-org-uuid]",
 			AdditionalEndpointsListConfigKey: "logs_config.additional_endpoints",
 			AdditionalEndpointDirective:      "DELA[logs-org-uuid, aws, fallback=static-key]",
-		})
+		}, nil)
 
 		assert.Equal(t, "logs_config.additional_endpoints", instance.additionalEndpointsListConfigKey)
 		assert.Equal(t, "DELA[logs-org-uuid, aws, fallback=static-key]", instance.lastWrittenValue)
@@ -1930,12 +2085,15 @@ func TestAddInstanceWritesFallbackWhenInitialFetchFails(t *testing.T) {
 		"https://second-org.datadoghq.com": {"DELA[second-org-uuid, aws, fallback=static-fallback-key]"},
 	})
 
-	comp := &delegatedAuthComponent{instances: make(map[string]*authInstance)}
+	comp := &delegatedAuthComponent{
+		instances:      make(map[string]*authInstance),
+		initialized:    true,
+		providerConfig: &cloudauthconfig.AWSProviderConfig{Region: "us-east-1"},
+	}
 
 	apiKeyConfigKey := "additional_endpoints[https://second-org.datadoghq.com][second-org-uuid]"
-	err := comp.AddInstance(context.Background(), delegatedauth.InstanceParams{
+	params := delegatedauth.InstanceParams{
 		Config:                       mockConfig,
-		ProviderConfig:               &cloudauthconfig.AWSProviderConfig{Region: "us-east-1"},
 		OrgUUID:                      "second-org-uuid",
 		RefreshInterval:              60,
 		APIKeyConfigKey:              apiKeyConfigKey,
@@ -1944,8 +2102,10 @@ func TestAddInstanceWritesFallbackWhenInitialFetchFails(t *testing.T) {
 		AdditionalEndpointDirective:  "DELA[second-org-uuid, aws, fallback=static-fallback-key]",
 		FallbackAPIKey:               "static-fallback-key",
 		AllowAsyncStartup:            true,
-	})
-	require.NoError(t, err)
+	}
+	comp.clock = clock.NewMock()
+	t.Cleanup(func() { require.NoError(t, comp.stopStartupRecovery(context.Background(), apiKeyConfigKey)) })
+	require.NoError(t, comp.AddInstance(context.Background(), params))
 
 	got := mockConfig.GetStringMapStringSlice("additional_endpoints")
 	assert.Equal(t, []string{"static-fallback-key"}, got["https://second-org.datadoghq.com"],
@@ -1954,9 +2114,22 @@ func TestAddInstanceWritesFallbackWhenInitialFetchFails(t *testing.T) {
 	// A startup recovery worker is created in this case (unlike the no-provider case).
 	comp.mu.RLock()
 	instance := comp.instances[apiKeyConfigKey]
+	recovery := comp.startupRecoveries[apiKeyConfigKey]
 	comp.mu.RUnlock()
 	require.NotNil(t, instance)
+	require.NotNil(t, recovery)
+	assert.Equal(t, cloudauthconfig.ProviderAWS, instance.providerName)
+	assert.Equal(t, "us-east-1", instance.providerRegion, "use the detected provider when none was supplied")
+	require.NoError(t, comp.AddInstance(context.Background(), params))
+	comp.mu.RLock()
+	assert.Same(t, instance, comp.instances[apiKeyConfigKey])
+	assert.Same(t, recovery, comp.startupRecoveries[apiKeyConfigKey])
+	comp.mu.RUnlock()
+
+	// The instance keeps the registration after recovery has stopped, too.
 	require.NoError(t, comp.stopStartupRecovery(context.Background(), apiKeyConfigKey))
+	require.NoError(t, comp.AddInstance(context.Background(), params))
+	assert.Same(t, instance, comp.instances[apiKeyConfigKey])
 }
 
 func TestAddInstanceStopsAfterInitialFailureWhenAsyncStartupIsDisabled(t *testing.T) {
@@ -1982,6 +2155,8 @@ func TestAddInstanceStopsAfterInitialFailureWhenAsyncStartupIsDisabled(t *testin
 	instance := comp.instances["logs_config.api_key"]
 	comp.mu.RUnlock()
 	require.NotNil(t, instance)
+	assert.Equal(t, cloudauthconfig.ProviderAWS, instance.providerName)
+	assert.Equal(t, "us-east-1", instance.providerRegion)
 	assert.Error(t, instance.lastError)
 	assert.ErrorIs(t, instance.refreshCtx.Err(), context.Canceled)
 	select {
@@ -2250,4 +2425,804 @@ func TestInitializeIfNeeded_DetectionTimeoutCanRetry(t *testing.T) {
 	require.NotNil(t, providerConfig)
 	assert.Equal(t, 2, calls)
 	assert.True(t, comp.initialized)
+}
+
+func TestAddInstanceEndpointRegistration(t *testing.T) {
+	identity := func(port int) string {
+		value, ok := common.ListEntryIdentity(map[string]any{"host": "logs.datadoghq.com", "port": port})
+		require.True(t, ok)
+		return value
+	}
+	tests := []struct {
+		name   string
+		change func(*delegatedauth.InstanceParams)
+	}{
+		{"target site", func(p *delegatedauth.InstanceParams) { p.TargetSite = "datadoghq.eu" }},
+		{"port on same site", func(p *delegatedauth.InstanceParams) { p.AdditionalEndpointIdentity = identity(8443) }},
+		{"list position", func(p *delegatedauth.InstanceParams) { p.ListEntryIndex++ }},
+		{"list config path", func(p *delegatedauth.InstanceParams) {
+			p.AdditionalEndpointsListConfigKey = "compliance_config.endpoints.additional_endpoints"
+		}},
+		{"directive", func(p *delegatedauth.InstanceParams) { p.AdditionalEndpointDirective = "DELA[test-org, aws:us-west-2]" }},
+	}
+	for _, state := range []string{"active", "recovery", "recovery with older instance"} {
+		for _, tt := range tests {
+			t.Run(state+"/"+tt.name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+
+					params := delegatedauth.InstanceParams{
+						Config:                           mock.New(t),
+						OrgUUID:                          "test-org",
+						APIKeyConfigKey:                  "runtime_security_config.endpoints.additional_endpoints[0][test-org]",
+						AllowAsyncStartup:                true,
+						AdditionalEndpointDirective:      "DELA[test-org, aws]",
+						AdditionalEndpointsListConfigKey: "runtime_security_config.endpoints.additional_endpoints",
+						AdditionalEndpointIdentity:       identity(443),
+						TargetSite:                       "datadoghq.com",
+					}
+					comp := &delegatedAuthComponent{
+						instances:         make(map[string]*authInstance),
+						startupRecoveries: make(map[string]*startupRecovery),
+						clock:             clock.NewMock(),
+					}
+					t.Cleanup(func() { require.NoError(t, comp.stopStartupRecovery(context.Background(), params.APIKeyConfigKey)) })
+
+					var oldInstance *authInstance
+					if state != "recovery" {
+						oldParams := params
+						if state == "recovery with older instance" {
+							oldParams.TargetSite = "old.datadoghq.com"
+						}
+						oldInstance = newAuthInstance(oldParams, oldParams.ProviderConfig)
+						oldInstance.refreshCtx, oldInstance.refreshCancel = context.WithCancel(context.Background())
+						t.Cleanup(oldInstance.refreshCancel)
+						oldInstance.lastWrittenValue = "previously-resolved-key"
+						comp.instances[params.APIKeyConfigKey] = oldInstance
+					}
+					var recovery *startupRecovery
+					if state != "active" {
+						comp.startStartupRecovery(params, errors.New("provider unavailable"))
+						comp.mu.RLock()
+						recovery = comp.startupRecoveries[params.APIKeyConfigKey]
+						comp.mu.RUnlock()
+					}
+
+					var attempts []delegatedauth.InstanceParams
+					comp.addInstanceAttempt = func(ctx context.Context, p delegatedauth.InstanceParams) error {
+						attempts = append(attempts, p)
+						if state != "active" {
+							return errors.New("provider unavailable")
+						}
+						return comp.replaceInstance(ctx, p.APIKeyConfigKey, newAuthInstance(p, p.ProviderConfig))
+					}
+
+					require.NoError(t, comp.AddInstance(context.Background(), params))
+					require.Empty(t, attempts, "unchanged registration must not fetch again")
+					comp.mu.RLock()
+					currentInstance := comp.instances[params.APIKeyConfigKey]
+					currentRecovery := comp.startupRecoveries[params.APIKeyConfigKey]
+					comp.mu.RUnlock()
+					if oldInstance != nil {
+						assert.Same(t, oldInstance, currentInstance)
+					} else {
+						assert.Nil(t, currentInstance)
+					}
+					if recovery != nil {
+						assert.Same(t, recovery, currentRecovery)
+					} else {
+						assert.Nil(t, currentRecovery)
+					}
+
+					tt.change(&params)
+					require.NoError(t, comp.AddInstance(context.Background(), params))
+					require.Len(t, attempts, 1, "changed route must re-register even with the same directive")
+					assert.Equal(t, params, attempts[0])
+					if state == "active" {
+						assert.ErrorIs(t, oldInstance.refreshCtx.Err(), context.Canceled)
+						assert.NotSame(t, oldInstance, comp.instances[params.APIKeyConfigKey])
+					} else {
+						select {
+						case <-recovery.done:
+						default:
+							t.Fatal("old recovery was not stopped")
+						}
+						comp.mu.RLock()
+						currentRecovery = comp.startupRecoveries[params.APIKeyConfigKey]
+						comp.mu.RUnlock()
+						require.NotNil(t, currentRecovery)
+						assert.NotSame(t, recovery, currentRecovery)
+					}
+
+					require.NoError(t, comp.AddInstance(context.Background(), params))
+					assert.Len(t, attempts, 1, "unchanged replacement must also be reused")
+
+				})
+			})
+		}
+	}
+}
+
+// --- shared credential cache (WIF-201) ---
+
+const sharedTestSite = "https://agent.datadoghq.com"
+
+// newSharedCredentialComponent returns a component whose intake-key exchange is stubbed, along
+// with a pointer to the number of exchanges performed.
+func newSharedCredentialComponent(t *testing.T) (*delegatedAuthComponent, *clock.Mock, *int) {
+	t.Helper()
+	mockClock := clock.NewMock()
+	comp := &delegatedAuthComponent{
+		clock:       mockClock,
+		config:      mock.New(t),
+		credentials: make(map[credentialKey]*credentialCell),
+	}
+	var mu sync.Mutex
+	calls := 0
+	comp.exchangeAPIKey = func(context.Context, *authInstance) (*string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls++
+		key := fmt.Sprintf("key-%d", calls)
+		return &key, nil
+	}
+	return comp, mockClock, &calls
+}
+
+func sharedTestInstance(configKey string, providerConfig common.ProviderConfig, orgUUID, targetSite string) *authInstance {
+	name, region := providerStatus(providerConfig)
+	return &authInstance{
+		endpointRegistration:  endpointRegistration{orgUUID: orgUUID, targetSite: targetSite},
+		apiKeyConfigKey:       configKey,
+		providerName:          name,
+		providerRegion:        region,
+		credentialFingerprint: providerFingerprint(providerConfig),
+		refreshInterval:       time.Hour,
+		backoff:               newBackoff(time.Hour, maxBackoffInterval),
+		done:                  make(chan struct{}),
+	}
+}
+
+func awsTestConfig() *cloudauthconfig.AWSProviderConfig {
+	return &cloudauthconfig.AWSProviderConfig{Region: "us-east-1"}
+}
+
+func TestSharedCredentialCollapsesExchangesForSameOrgSiteAndProvider(t *testing.T) {
+	comp, mockClock, calls := newSharedCredentialComponent(t)
+	awsConfig := awsTestConfig()
+
+	logs := sharedTestInstance("logs_config.additional_endpoints[0][org-a]", awsConfig, "org-a", sharedTestSite)
+	sbom := sharedTestInstance("sbom.additional_endpoints[0][org-a]", awsConfig, "org-a", sharedTestSite)
+
+	logsKey, logsFetchedAt, err := comp.fetchSharedAPIKey(t.Context(), logs)
+	require.NoError(t, err)
+	assert.Equal(t, "key-1", logsKey)
+
+	mockClock.Add(10 * time.Minute)
+
+	sbomKey, sbomFetchedAt, err := comp.fetchSharedAPIKey(t.Context(), sbom)
+	require.NoError(t, err)
+	assert.Equal(t, 1, *calls, "the second instance should reuse the first instance's exchange")
+	assert.Equal(t, "key-1", sbomKey)
+	assert.Equal(t, logsFetchedAt, sbomFetchedAt, "a reused key reports when it was actually exchanged")
+}
+
+func TestSharedCredentialGroupsPipelineHostsThatResolveToOneExchangeURL(t *testing.T) {
+	// The configured target is a product-specific intake host, but the proof is exchanged against
+	// the normalized API domain. Grouping on the raw host would split the very instances this is
+	// meant to collapse, since a dual-shipping Agent names a different host per pipeline.
+	comp, _, calls := newSharedCredentialComponent(t)
+	awsConfig := awsTestConfig()
+
+	for _, host := range []string{
+		"https://agent.us3.datadoghq.com",
+		"https://agent-http-intake.logs.us3.datadoghq.com/v1/input",
+		"https://intake.profile.us3.datadoghq.com/api/v2/profile",
+	} {
+		key, _, err := comp.fetchSharedAPIKey(t.Context(), sharedTestInstance(host, awsConfig, "org-a", host))
+		require.NoError(t, err)
+		assert.Equal(t, "key-1", key, "every pipeline host for one site must get the same key")
+	}
+
+	assert.Equal(t, 1, *calls, "hosts resolving to the same intake-key URL must share one exchange")
+	assert.Len(t, comp.credentials, 1)
+}
+
+func TestSharedCredentialSeparatesDistinctExchanges(t *testing.T) {
+	awsEast := awsTestConfig()
+
+	for _, tc := range []struct {
+		name  string
+		other *authInstance
+	}{
+		{"different org", sharedTestInstance("b", awsEast, "org-b", sharedTestSite)},
+		{"different site", sharedTestInstance("b", awsEast, "org-a", "https://agent.datadoghq.eu")},
+		{"different region", sharedTestInstance("b", &cloudauthconfig.AWSProviderConfig{Region: "us-west-2"}, "org-a", sharedTestSite)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			comp, _, calls := newSharedCredentialComponent(t)
+			base := sharedTestInstance("a", awsEast, "org-a", sharedTestSite)
+
+			_, _, err := comp.fetchSharedAPIKey(t.Context(), base)
+			require.NoError(t, err)
+			_, _, err = comp.fetchSharedAPIKey(t.Context(), tc.other)
+			require.NoError(t, err)
+
+			assert.Equal(t, 2, *calls, "instances with different exchange identities must not share")
+		})
+	}
+}
+
+func TestSharedCredentialIsNotUsedForOIDC(t *testing.T) {
+	// OIDC re-reads its token file on every exchange so an out-of-band rotation is picked up at
+	// the next refresh. Sharing by age would hold a key minted from a superseded token.
+	oidcConfig := &cloudauthconfig.OIDCProviderConfig{TokenFile: "/var/run/secrets/token"}
+	require.Empty(t, providerFingerprint(oidcConfig), "OIDC must not be shareable")
+
+	comp, _, calls := newSharedCredentialComponent(t)
+	first := sharedTestInstance("a", oidcConfig, "org-a", sharedTestSite)
+	second := sharedTestInstance("b", oidcConfig, "org-a", sharedTestSite)
+
+	firstKey, _, err := comp.fetchSharedAPIKey(t.Context(), first)
+	require.NoError(t, err)
+	secondKey, _, err := comp.fetchSharedAPIKey(t.Context(), second)
+	require.NoError(t, err)
+
+	assert.Equal(t, 2, *calls)
+	assert.Equal(t, "key-1", firstKey)
+	assert.Equal(t, "key-2", secondKey)
+	assert.Empty(t, comp.credentials, "a non-shareable instance should not populate the cache")
+}
+
+func TestSharedCredentialNeverLetsAnInstanceReuseItsOwnKey(t *testing.T) {
+	// Regression: reuse used to be decided on age alone. The refresh timer carries +/-10% jitter,
+	// so an instance routinely wakes while its own key is younger than the refresh interval. If
+	// that counted as reusable, a lone instance would skip the exchange its timer came due for
+	// and rewrite the key it already had, firing every config OnUpdate callback for nothing.
+	mockConfig := mock.New(t)
+	comp, mockClock, calls := newSharedCredentialComponent(t)
+	comp.config = mockConfig
+	lone := sharedTestInstance("api_key", awsTestConfig(), "org-a", sharedTestSite)
+
+	_, _, err := comp.refreshAndWriteAPIKey(t.Context(), lone)
+	require.NoError(t, err)
+	require.Equal(t, 1, *calls)
+	require.Equal(t, "key-1", mockConfig.GetString("api_key"))
+
+	// The timer fires early, as jitter allows: the key is 54 minutes old against a 60 minute
+	// interval, but it is this instance's own key, so it must still be exchanged.
+	mockClock.Add(54 * time.Minute)
+	_, _, err = comp.refreshAndWriteAPIKey(t.Context(), lone)
+	require.NoError(t, err)
+
+	assert.Equal(t, 2, *calls, "an instance must refresh on its own cadence, not reuse its own key")
+	assert.Equal(t, "key-2", mockConfig.GetString("api_key"))
+}
+
+func TestSharedCredentialAdoptsOnlyASiblingsNewerExchange(t *testing.T) {
+	comp, mockClock, calls := newSharedCredentialComponent(t)
+	awsConfig := awsTestConfig()
+	first := sharedTestInstance("logs_config.api_key", awsConfig, "org-a", sharedTestSite)
+	second := sharedTestInstance("apm_config.api_key", awsConfig, "org-a", sharedTestSite)
+
+	// first exchanges; second adopts that exchange rather than making its own.
+	_, _, err := comp.refreshAndWriteAPIKey(t.Context(), first)
+	require.NoError(t, err)
+	mockClock.Add(5 * time.Minute)
+	_, age, err := comp.refreshAndWriteAPIKey(t.Context(), second)
+	require.NoError(t, err)
+	require.Equal(t, 1, *calls)
+	assert.Equal(t, 5*time.Minute, age, "the adopted key reports the age it was exchanged at")
+
+	// second comes due again with nothing newer in the cell, so it exchanges for the group.
+	mockClock.Add(56 * time.Minute)
+	_, age, err = comp.refreshAndWriteAPIKey(t.Context(), second)
+	require.NoError(t, err)
+	assert.Equal(t, 2, *calls)
+	assert.Zero(t, age, "an instance that exchanged for itself holds a zero-age key")
+
+	// first now adopts second's exchange instead of making a third.
+	_, _, err = comp.refreshAndWriteAPIKey(t.Context(), first)
+	require.NoError(t, err)
+	assert.Equal(t, 2, *calls, "the group converges on one exchange per interval")
+}
+
+func TestSharedCredentialDoesNotCacheFailures(t *testing.T) {
+	comp, _, calls := newSharedCredentialComponent(t)
+	exchange := comp.exchangeAPIKey
+	failing := true
+	comp.exchangeAPIKey = func(ctx context.Context, instance *authInstance) (*string, error) {
+		if failing {
+			failing = false
+			return nil, errors.New("intake-key unavailable")
+		}
+		return exchange(ctx, instance)
+	}
+
+	awsConfig := awsTestConfig()
+	first := sharedTestInstance("a", awsConfig, "org-a", sharedTestSite)
+	second := sharedTestInstance("b", awsConfig, "org-a", sharedTestSite)
+
+	_, _, err := comp.fetchSharedAPIKey(t.Context(), first)
+	require.Error(t, err)
+
+	for _, cell := range comp.credentials {
+		assert.Empty(t, cell.apiKey, "a failed exchange must leave the group's cell untouched")
+		assert.True(t, cell.fetchedAt.IsZero())
+	}
+
+	key, _, err := comp.fetchSharedAPIKey(t.Context(), second)
+	require.NoError(t, err, "a sibling's failure must not be cached against the group")
+	assert.Equal(t, "key-1", key)
+	assert.Equal(t, 1, *calls)
+}
+
+func TestSharedCredentialKeepsServingSiblingsAfterALaterFailure(t *testing.T) {
+	// A failure after a successful exchange must not evict the group's key: siblings that have
+	// not yet reached their own interval should keep adopting it.
+	comp, mockClock, _ := newSharedCredentialComponent(t)
+	awsConfig := awsTestConfig()
+	first := sharedTestInstance("a", awsConfig, "org-a", sharedTestSite)
+	second := sharedTestInstance("b", awsConfig, "org-a", sharedTestSite)
+
+	_, _, err := comp.fetchSharedAPIKey(t.Context(), first)
+	require.NoError(t, err)
+
+	comp.exchangeAPIKey = func(context.Context, *authInstance) (*string, error) {
+		return nil, errors.New("intake-key unavailable")
+	}
+	mockClock.Add(10 * time.Minute)
+
+	key, _, err := comp.fetchSharedAPIKey(t.Context(), second)
+	require.NoError(t, err)
+	assert.Equal(t, "key-1", key)
+}
+
+func TestSharedCredentialValidatesWritebackTargetBeforeReuse(t *testing.T) {
+	mockConfig := mock.New(t)
+	mockConfig.SetInTest("additional_endpoints", map[string][]string{})
+
+	comp, _, calls := newSharedCredentialComponent(t)
+	comp.config = mockConfig
+	awsConfig := awsTestConfig()
+
+	primed := sharedTestInstance("a", awsConfig, "org-a", sharedTestSite)
+	_, _, err := comp.fetchSharedAPIKey(t.Context(), primed)
+	require.NoError(t, err)
+	require.Equal(t, 1, *calls)
+
+	// Same exchange identity, but its endpoint was removed from config: reusing the group's key
+	// must still be refused, because a cache hit skips authenticate's own target check.
+	removed := sharedTestInstance("b", awsConfig, "org-a", sharedTestSite)
+	removed.additionalEndpointDomain = "https://removed.example.com"
+	removed.additionalEndpointsConfigKey = "additional_endpoints"
+	removed.originalDirective = "DELA[org-a, aws]"
+	removed.lastWrittenValue = "DELA[org-a, aws]"
+
+	_, _, err = comp.fetchSharedAPIKey(t.Context(), removed)
+	require.ErrorIs(t, err, errWritebackTargetChanged)
+	assert.Equal(t, 1, *calls)
+}
+
+func TestSharedCredentialStillWritesBackToEveryInstanceSlot(t *testing.T) {
+	// Sharing collapses the network exchange, not the per-instance writeback: every slot that
+	// held a directive must still receive the key.
+	mockConfig := mock.New(t)
+	comp, mockClock, calls := newSharedCredentialComponent(t)
+	comp.config = mockConfig
+	awsConfig := awsTestConfig()
+
+	logs := sharedTestInstance("logs_config.api_key", awsConfig, "org-a", sharedTestSite)
+	apm := sharedTestInstance("apm_config.api_key", awsConfig, "org-a", sharedTestSite)
+
+	wrote, _, err := comp.refreshAndWriteAPIKey(t.Context(), logs)
+	require.NoError(t, err)
+	require.True(t, wrote)
+
+	mockClock.Add(10 * time.Minute)
+
+	wrote, age, err := comp.refreshAndWriteAPIKey(t.Context(), apm)
+	require.NoError(t, err)
+	require.True(t, wrote, "an instance that adopted a sibling's key must still write it")
+
+	assert.Equal(t, 1, *calls)
+	assert.Equal(t, 10*time.Minute, age)
+	assert.Equal(t, "key-1", mockConfig.GetString("logs_config.api_key"))
+	assert.Equal(t, "key-1", mockConfig.GetString("apm_config.api_key"))
+}
+
+// runSiblingsAgainstHeldExchange starts one leader whose exchange blocks, parks siblings-1
+// waiters on it, and only then releases the leader. It returns the number of exchanges actually
+// performed plus each caller's key and error, ordered by slot. Every waiter is queued before the
+// leader returns, so the result says something about the join path rather than about goroutine
+// scheduling.
+func runSiblingsAgainstHeldExchange(t *testing.T, comp *delegatedAuthComponent, siblings int, result func(*authInstance) (*string, error)) (int, []string, []error) {
+	t.Helper()
+	awsConfig := awsTestConfig()
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	var callMu sync.Mutex
+	calls := 0
+	comp.exchangeAPIKey = func(_ context.Context, instance *authInstance) (*string, error) {
+		callMu.Lock()
+		calls++
+		callMu.Unlock()
+		once.Do(func() { close(entered) })
+		<-release
+		return result(instance)
+	}
+
+	// Counted rather than a WaitGroup: if sharing regresses so that siblings lead instead of
+	// joining, this reports which assertion the test was waiting on instead of hanging until the
+	// suite times out. A surplus park (a retry inside the window) is likewise visible, not a
+	// "negative counter" panic.
+	parked := make(chan struct{}, siblings)
+	comp.onSharedExchangeWait = func() { parked <- struct{}{} }
+
+	keys := make([]string, siblings)
+	errs := make([]error, siblings)
+	var wg sync.WaitGroup
+
+	leader := sharedTestInstance("slot-0", awsConfig, "org-a", sharedTestSite)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		keys[0], _, errs[0] = comp.fetchSharedAPIKey(t.Context(), leader)
+	}()
+	<-entered // the leader is inside the exchange, so the rest must join it
+
+	for i := 1; i < siblings; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			instance := sharedTestInstance(fmt.Sprintf("slot-%d", i), awsConfig, "org-a", sharedTestSite)
+			keys[i], _, errs[i] = comp.fetchSharedAPIKey(t.Context(), instance)
+		}()
+	}
+
+	for i := 1; i < siblings; i++ {
+		select {
+		case <-parked:
+		case <-time.After(30 * time.Second):
+			t.Fatalf("only %d of %d siblings joined the leader's exchange; the rest are not sharing it", i-1, siblings-1)
+		}
+	}
+	close(release)
+	wg.Wait()
+
+	callMu.Lock()
+	defer callMu.Unlock()
+	return calls, keys, errs
+}
+
+func TestSharedCredentialConcurrentSiblingsExchangeOnce(t *testing.T) {
+	comp, _, _ := newSharedCredentialComponent(t)
+
+	const siblings = 8
+	calls, keys, errs := runSiblingsAgainstHeldExchange(t, comp, siblings, func(*authInstance) (*string, error) {
+		key := "key-1"
+		return &key, nil
+	})
+
+	assert.Equal(t, 1, calls, "siblings racing on the cell must produce one request, not one each")
+	for i := range siblings {
+		require.NoError(t, errs[i])
+		assert.Equal(t, "key-1", keys[i], "every sibling receives the leader's key")
+	}
+}
+
+func TestSharedCredentialSiblingsShareOneFailedExchange(t *testing.T) {
+	// Failures are not cached, so a waiter cannot fall back on a stored key. If waiters queued
+	// for their own turn instead of sharing the leader's outcome, an intake outage would turn N
+	// concurrent refreshes into N sequential requests - at a 30s timeout, the last of twenty
+	// instances would finish ten minutes past due, for no extra chance of success.
+	comp, _, _ := newSharedCredentialComponent(t)
+	intakeDown := errors.New("intake unavailable")
+
+	const siblings = 8
+	calls, _, errs := runSiblingsAgainstHeldExchange(t, comp, siblings, func(*authInstance) (*string, error) {
+		return nil, intakeDown
+	})
+
+	assert.Equal(t, 1, calls, "a failing exchange must be shared, not retried once per sibling")
+	for i := range siblings {
+		assert.ErrorIs(t, errs[i], intakeDown, "every sibling learns the exchange failed")
+	}
+
+	comp.credentialsMu.Lock()
+	defer comp.credentialsMu.Unlock()
+	for _, cell := range comp.credentials {
+		assert.Empty(t, cell.apiKey, "a failed exchange must not populate the cell")
+		assert.Nil(t, cell.inflight, "the attempt must be cleared once it finishes")
+	}
+}
+
+func TestSharedCredentialWaitHonoursContextCancellation(t *testing.T) {
+	// A waiter can be parked on the leader's exchange for as long as that request takes. It must
+	// still observe its own context being cancelled, otherwise an instance being replaced would
+	// block on an unrelated instance's in-flight request.
+	comp, _, _ := newSharedCredentialComponent(t)
+	awsConfig := awsTestConfig()
+
+	holding := make(chan struct{})
+	release := make(chan struct{})
+	defer close(release)
+	comp.exchangeAPIKey = func(context.Context, *authInstance) (*string, error) {
+		close(holding)
+		<-release
+		key := "key-1"
+		return &key, nil
+	}
+
+	go func() {
+		_, _, _ = comp.fetchSharedAPIKey(t.Context(), sharedTestInstance("a", awsConfig, "org-a", sharedTestSite))
+	}()
+	<-holding
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, _, err := comp.fetchSharedAPIKey(ctx, sharedTestInstance("b", awsConfig, "org-a", sharedTestSite))
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestAnchoredInterval(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		interval time.Duration
+		age      time.Duration
+		want     time.Duration
+	}{
+		{"freshly exchanged key keeps the full interval", time.Hour, 0, time.Hour},
+		{"adopted key is shortened by its age", time.Hour, 10 * time.Minute, 50 * time.Minute},
+		{"key at the interval is overdue and floored", time.Hour, time.Hour, time.Minute},
+		{"key past the interval is overdue and floored", time.Hour, 2 * time.Hour, time.Minute},
+		{"nearly expired key is floored", time.Hour, 59*time.Minute + 30*time.Second, time.Minute},
+		{"floor never exceeds the interval", 30 * time.Second, 10 * time.Second, 30 * time.Second},
+		{"negative age is ignored", time.Hour, -time.Minute, time.Hour},
+		// Regression: the freshness bound is the instance's refresh interval, but the interval
+		// handed to anchoredInterval carries +/-10% jitter. A key adopted at 55 minutes against a
+		// jittered 54-minute interval must not be granted another full interval, which would
+		// defer the exchange until the key was 109 minutes old on a 60-minute cadence.
+		{"age beyond a jittered-down interval is floored", 54 * time.Minute, 55 * time.Minute, time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, anchoredInterval(tc.interval, tc.age))
+		})
+	}
+}
+
+func TestCellSupersedes(t *testing.T) {
+	comp, mockClock, _ := newSharedCredentialComponent(t)
+	now := mockClock.Now()
+
+	for _, tc := range []struct {
+		name string
+		cell *credentialCell
+		held time.Time
+		want bool
+	}{
+		{"empty cell", &credentialCell{}, time.Time{}, false},
+		{"first key for a new instance", &credentialCell{apiKey: "k", fetchedAt: now}, time.Time{}, true},
+		{"the instance's own key", &credentialCell{apiKey: "k", fetchedAt: now}, now, false},
+		{"a key older than the one held", &credentialCell{apiKey: "k", fetchedAt: now.Add(-time.Minute)}, now, false},
+		{"a sibling's newer key", &credentialCell{apiKey: "k", fetchedAt: now}, now.Add(-time.Minute), true},
+		{"a key already past the interval", &credentialCell{apiKey: "k", fetchedAt: now.Add(-2 * time.Hour)}, now.Add(-3 * time.Hour), false},
+		{"a key stamped in the future", &credentialCell{apiKey: "k", fetchedAt: now.Add(time.Minute)}, time.Time{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, comp.cellSupersedes(tc.cell, tc.held, time.Hour))
+		})
+	}
+
+	t.Run("no refresh interval", func(t *testing.T) {
+		assert.False(t, comp.cellSupersedes(&credentialCell{apiKey: "k", fetchedAt: now}, time.Time{}, 0))
+	})
+}
+
+func TestSharedCredentialDoesNotGroupUnresolvableTargets(t *testing.T) {
+	// A target that cannot be resolved to an exchange URL has no sound identity to group on.
+	// Such instances exchange alone and authenticate reports the real error.
+	comp, _, calls := newSharedCredentialComponent(t)
+	awsConfig := awsTestConfig()
+
+	first := sharedTestInstance("a", awsConfig, "org-a", "http://intake.example.com")
+	second := sharedTestInstance("b", awsConfig, "org-a", "http://intake.example.com")
+
+	_, _, err := comp.fetchSharedAPIKey(t.Context(), first)
+	require.NoError(t, err)
+	_, _, err = comp.fetchSharedAPIKey(t.Context(), second)
+	require.NoError(t, err)
+
+	assert.Equal(t, 2, *calls)
+	assert.Empty(t, comp.credentials, "an unresolvable target must not create a shared cell")
+}
+
+func TestSharedCredentialRejectsAnExchangeThatReturnsNoKey(t *testing.T) {
+	comp, _, _ := newSharedCredentialComponent(t)
+	comp.exchangeAPIKey = func(context.Context, *authInstance) (*string, error) {
+		return nil, nil
+	}
+
+	_, _, err := comp.fetchSharedAPIKey(t.Context(),
+		sharedTestInstance("a", awsTestConfig(), "org-a", sharedTestSite))
+	require.ErrorContains(t, err, "no API key")
+}
+
+func TestNormalizeExchangeURL(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{
+			// GetInfraEndpoint returns well-known sites as FQDNs; an additional_endpoints
+			// domain never has the trailing dot. Both name the same endpoint.
+			"FQDN trailing dot is dropped",
+			"https://api.datadoghq.com./api/v2/intake-key",
+			"https://api.datadoghq.com/api/v2/intake-key",
+		},
+		{"bare host is unchanged", "https://api.datadoghq.com/api/v2/intake-key", "https://api.datadoghq.com/api/v2/intake-key"},
+		{"host case is folded", "https://API.Datadoghq.COM/api/v2/intake-key", "https://api.datadoghq.com/api/v2/intake-key"},
+		{"port is preserved while the dot goes", "https://api.datadoghq.com.:8443/api/v2/intake-key", "https://api.datadoghq.com:8443/api/v2/intake-key"},
+		{"a value that is not a URL is passed through", "not-a-url", "not-a-url"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, normalizeExchangeURL(tc.raw))
+		})
+	}
+}
+
+func TestSharedCredentialGroupsFQDNAndBareHostForOneSite(t *testing.T) {
+	// An agent dual-shipping to one org registers its primary api_key directive with no target
+	// site, so that instance's URL comes from GetInfraEndpoint in FQDN form, while every
+	// additional_endpoints directive carries the dotless domain from config. Grouping on the raw
+	// resolved URL would put them in separate cells and collapse nothing at all.
+	comp, _, calls := newSharedCredentialComponent(t)
+	awsConfig := awsTestConfig()
+
+	for _, target := range []string{
+		"https://agent.datadoghq.com.",
+		"https://agent.datadoghq.com",
+	} {
+		key, _, err := comp.fetchSharedAPIKey(t.Context(),
+			sharedTestInstance(target, awsConfig, "org-a", target))
+		require.NoError(t, err)
+		assert.Equal(t, "key-1", key)
+	}
+
+	assert.Equal(t, 1, *calls, "a trailing-dot FQDN and its bare host are the same endpoint")
+
+	comp.credentialsMu.Lock()
+	defer comp.credentialsMu.Unlock()
+	assert.Len(t, comp.credentials, 1)
+}
+
+func TestSharedCredentialGroupsPrimarySiteWithAdditionalEndpoint(t *testing.T) {
+	// The real shape of the motivating config: the bare api_key directive registers with no
+	// target site, so its URL is resolved from the primary site, while an additional_endpoints
+	// directive for the same org carries its domain. Whatever form GetInfraEndpoint returns the
+	// primary site in, the two must land on one cell.
+	comp, _, calls := newSharedCredentialComponent(t)
+	awsConfig := awsTestConfig()
+
+	primary := sharedTestInstance("api_key", awsConfig, "org-a", "")
+	additional := sharedTestInstance("logs_config.additional_endpoints[0][org-a]", awsConfig, "org-a", "https://agent.datadoghq.com")
+
+	primaryKey, _, err := comp.fetchSharedAPIKey(t.Context(), primary)
+	require.NoError(t, err)
+	additionalKey, _, err := comp.fetchSharedAPIKey(t.Context(), additional)
+	require.NoError(t, err)
+
+	assert.Equal(t, 1, *calls, "the primary directive and an additional endpoint for one org share an exchange")
+	assert.Equal(t, primaryKey, additionalKey)
+}
+
+func TestStartBackgroundRefreshFiresOnTheAnchoredInterval(t *testing.T) {
+	// The refresh loop is driven by the component clock, so the interval it actually waits can
+	// be asserted rather than inferred from anchoredInterval in isolation. An instance holding a
+	// 50-minute-old key must come due ~10 minutes out (the jittered hour, less the key's age);
+	// unanchored it would wait the full 54-66 minutes and let the key reach nearly two hours.
+	comp, mockClock, _ := newSharedCredentialComponent(t)
+	exchanged := make(chan struct{}, 1)
+	comp.exchangeAPIKey = func(context.Context, *authInstance) (*string, error) {
+		key := "key-refreshed"
+		select {
+		case exchanged <- struct{}{}:
+		default:
+		}
+		return &key, nil
+	}
+
+	instance := sharedTestInstance("api_key", awsTestConfig(), "org-a", sharedTestSite)
+	instance.refreshCtx, instance.refreshCancel = context.WithCancel(t.Context())
+	// Wait the goroutine out, not just cancel it: it writes to the config mock, which must not
+	// happen after the test function has returned.
+	defer func() {
+		instance.refreshCancel()
+		select {
+		case <-instance.done:
+		case <-time.After(10 * time.Second):
+			t.Error("the refresh goroutine did not exit after its context was cancelled")
+		}
+	}()
+
+	comp.startBackgroundRefresh(instance, 50*time.Minute)
+
+	comp.mu.RLock()
+	firstRefresh := instance.nextRefresh.Sub(mockClock.Now())
+	comp.mu.RUnlock()
+	assert.Greater(t, firstRefresh, 3*time.Minute, "jitter floor: 54m interval less a 50m key")
+	assert.Less(t, firstRefresh, 17*time.Minute, "jitter ceiling: 66m interval less a 50m key")
+
+	mockClock.Add(20 * time.Minute)
+	select {
+	case <-exchanged:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the anchored refresh did not fire within 20 minutes of mock time")
+	}
+}
+
+func TestSharedCredentialRecoversFromAPanickingLeader(t *testing.T) {
+	// The leader holds the cell's in-flight slot across the exchange. If a panic unwound past
+	// the publish, the slot would stay occupied and every sibling would park on a result that
+	// is never delivered - wedging their refresh goroutines, and the shutdown that waits on them.
+	comp, _, _ := newSharedCredentialComponent(t)
+	awsConfig := awsTestConfig()
+
+	panicking := true
+	comp.exchangeAPIKey = func(context.Context, *authInstance) (*string, error) {
+		if panicking {
+			panic("exchange blew up")
+		}
+		key := "key-after-panic"
+		return &key, nil
+	}
+
+	func() {
+		defer func() { assert.NotNil(t, recover(), "the leader's panic should propagate to its caller") }()
+		_, _, _ = comp.fetchSharedAPIKey(t.Context(), sharedTestInstance("a", awsConfig, "org-a", sharedTestSite))
+	}()
+
+	comp.credentialsMu.Lock()
+	for _, cell := range comp.credentials {
+		cell.mu.Lock()
+		assert.Nil(t, cell.inflight, "the abandoned attempt must be cleared")
+		assert.Empty(t, cell.apiKey, "a panicking exchange must not publish a key")
+		cell.mu.Unlock()
+	}
+	comp.credentialsMu.Unlock()
+
+	panicking = false
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		key, _, err := comp.fetchSharedAPIKey(t.Context(), sharedTestInstance("b", awsConfig, "org-a", sharedTestSite))
+		assert.NoError(t, err)
+		assert.Equal(t, "key-after-panic", key)
+	}()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("a sibling is still parked on the panicking leader's attempt")
+	}
+}
+
+func TestSharedCredentialDoesNotRetryATransportErrorWrappingCancellation(t *testing.T) {
+	// A server that hangs up mid-request surfaces as a transport error wrapping
+	// context.Canceled. That is the endpoint failing, not a leader being removed, so waiters
+	// must adopt it rather than each taking another turn - which would reintroduce exactly the
+	// sequential retries that sharing the outcome exists to prevent.
+	comp, _, _ := newSharedCredentialComponent(t)
+	hangup := fmt.Errorf("Post \"https://api.datadoghq.com/api/v2/intake-key\": %w", context.Canceled)
+
+	const siblings = 4
+	calls, _, errs := runSiblingsAgainstHeldExchange(t, comp, siblings, func(*authInstance) (*string, error) {
+		return nil, hangup
+	})
+
+	assert.Equal(t, 1, calls, "an endpoint error that happens to wrap context.Canceled must not be retried")
+	for i := range siblings {
+		assert.ErrorIs(t, errs[i], hangup)
+	}
 }

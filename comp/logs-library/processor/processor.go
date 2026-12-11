@@ -13,9 +13,12 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	"github.com/DataDog/datadog-agent/comp/logs-library/diagnostic"
 	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
+	"github.com/DataDog/datadog-agent/comp/logs-library/tagfilter"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/logs/message"
+	"github.com/DataDog/datadog-agent/pkg/logs/sources"
+	statusutils "github.com/DataDog/datadog-agent/pkg/logs/status/utils"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -40,6 +43,7 @@ type Processor struct {
 	inputChan                 chan *message.Message
 	outputChan                chan *message.Message // strategy input
 	processingRules           []*config.ProcessingRule
+	tagFilters                *tagfilter.Filters
 	encoder                   Encoder
 	done                      chan struct{}
 	diagnosticMessageReceiver diagnostic.MessageReceiver
@@ -51,21 +55,31 @@ type Processor struct {
 	failoverConfig            failoverConfig
 
 	// Telemetry
-	pipelineMonitor metrics.PipelineMonitor
-	utilization     metrics.UtilizationMonitor
-	instanceID      string
+	pipelineMonitor  metrics.PipelineMonitor
+	utilization      metrics.UtilizationMonitor
+	instanceID       string
+	terminalLoss     func(*message.Message)
+	disableMRF       bool
+	selectForRouting func(*message.Message) bool
 }
 
 // New returns an initialized Processor with config support for failover notifications.
 func New(config pkgconfigmodel.Reader, inputChan, outputChan chan *message.Message, processingRules []*config.ProcessingRule,
-	encoder Encoder, diagnosticMessageReceiver diagnostic.MessageReceiver, hostname hostnameinterface.Component,
+	tagFilters *tagfilter.Filters, encoder Encoder, diagnosticMessageReceiver diagnostic.MessageReceiver, hostname hostnameinterface.Component,
 	pipelineMonitor metrics.PipelineMonitor, instanceID string) *Processor {
+	return newProcessor(config, inputChan, outputChan, processingRules, tagFilters, encoder, diagnosticMessageReceiver, hostname, pipelineMonitor, instanceID, nil, true)
+}
+
+func newProcessor(config pkgconfigmodel.Reader, inputChan, outputChan chan *message.Message, processingRules []*config.ProcessingRule,
+	tagFilters *tagfilter.Filters, encoder Encoder, diagnosticMessageReceiver diagnostic.MessageReceiver, hostname hostnameinterface.Component,
+	pipelineMonitor metrics.PipelineMonitor, instanceID string, terminalLoss func(*message.Message), enableMRF bool) *Processor {
 
 	p := &Processor{
 		config:                    config,
 		inputChan:                 inputChan,
 		outputChan:                outputChan, // strategy input
 		processingRules:           processingRules,
+		tagFilters:                tagFilters,
 		encoder:                   encoder,
 		configChan:                make(chan failoverConfig, 1),
 		done:                      make(chan struct{}),
@@ -74,16 +88,32 @@ func New(config pkgconfigmodel.Reader, inputChan, outputChan chan *message.Messa
 		pipelineMonitor:           pipelineMonitor,
 		utilization:               pipelineMonitor.MakeUtilizationMonitor(metrics.ProcessorTlmName, instanceID),
 		instanceID:                instanceID,
+		terminalLoss:              terminalLoss,
+		disableMRF:                !enableMRF,
 	}
 
-	// Initialize cached failover config
-	p.updateFailoverConfig()
-
-	// Register for config change notifications
-	if config != nil {
-		config.OnUpdate(p.onLogsFailoverSettingChanged)
+	if enableMRF {
+		// Initialize cached failover config and register for updates only for
+		// the existing default path. Injected endpoint selection is injected.
+		p.updateFailoverConfig()
+		if config != nil {
+			config.OnUpdate(p.onLogsFailoverSettingChanged)
+		}
 	}
 
+	return p
+}
+
+// NewForRouting keeps processing and encoding shared while leaving MRF
+// activation and allowlist classification out of injected endpoint routing.
+// selectForRouting runs once after common processing and metadata preparation,
+// before rendering destroys access to structured attributes. It must be local
+// and bounded. If it returns false, it owns the progress outcome.
+func NewForRouting(config pkgconfigmodel.Reader, inputChan, outputChan chan *message.Message, processingRules []*config.ProcessingRule,
+	tagFilters *tagfilter.Filters, encoder Encoder, diagnosticMessageReceiver diagnostic.MessageReceiver, hostname hostnameinterface.Component,
+	pipelineMonitor metrics.PipelineMonitor, instanceID string, terminalLoss func(*message.Message), selectForRouting func(*message.Message) bool) *Processor {
+	p := newProcessor(config, inputChan, outputChan, processingRules, tagFilters, encoder, diagnosticMessageReceiver, hostname, pipelineMonitor, instanceID, terminalLoss, false)
+	p.selectForRouting = selectForRouting
 	return p
 }
 
@@ -139,6 +169,9 @@ func (p *Processor) Start() {
 	go p.run()
 }
 
+// InputChan returns the processor's input for provider owned dispatch.
+func (p *Processor) InputChan() chan *message.Message { return p.inputChan }
+
 // Stop stops the Processor,
 // this call blocks until inputChan is flushed
 func (p *Processor) Stop() {
@@ -188,6 +221,16 @@ func (p *Processor) run() {
 }
 
 func (p *Processor) processMessage(msg *message.Message) {
+	if msg.RoutingBarrier() != nil {
+		p.outputChan <- msg
+		return
+	}
+	forwarded := false
+	defer func() {
+		if !forwarded && p.terminalLoss != nil {
+			p.terminalLoss(msg)
+		}
+	}()
 	p.utilization.Start()
 	defer p.utilization.Stop()
 	defer p.pipelineMonitor.ReportComponentEgress(msg, metrics.ProcessorTlmName, p.instanceID)
@@ -206,6 +249,15 @@ func (p *Processor) processMessage(msg *message.Message) {
 		metrics.LogsProcessed.Add(1)
 		metrics.TlmLogsProcessed.Inc()
 
+		if p.selectForRouting != nil {
+			// Prepare existing metadata while structured attributes are still available.
+			p.resolveTagFilter(msg)
+			if !p.selectForRouting(msg) {
+				forwarded = true // The callback owns exclusion or unresolved selection.
+				return
+			}
+		}
+
 		// render the message
 		rendered, err := msg.Render()
 		if err != nil {
@@ -214,11 +266,15 @@ func (p *Processor) processMessage(msg *message.Message) {
 		}
 		msg.SetRendered(rendered)
 
+		p.resolveTagFilter(msg)
+
 		// report this message to diagnostic receivers (e.g. `stream-logs` command)
 		p.diagnosticMessageReceiver.HandleMessage(msg, rendered, "")
 
-		if p.failoverConfig.isFailoverActive {
+		if p.failoverConfig.isFailoverActive && !p.disableMRF {
 			p.filterMRFMessages(msg)
+		} else if p.disableMRF {
+			msg.IsMRFAllow = false
 		}
 
 		// encode the message to its final format, it is done in-place
@@ -229,8 +285,70 @@ func (p *Processor) processMessage(msg *message.Message) {
 
 		p.utilization.Stop() // Explicitly call stop here to avoid counting writing on the output channel as processing time
 		p.outputChan <- msg
+		forwarded = true
 		p.pipelineMonitor.ReportComponentIngress(msg, metrics.StrategyTlmName, p.instanceID)
 	}
+}
+
+// ResolveSourceTagFilter compiles and caches a source's effective filter. It is
+// idempotent and safe for concurrent calls.
+func ResolveSourceTagFilter(global *tagfilter.Filters, src *sources.LogSource) {
+	// LogSources.SubscribeAll replays every source it holds, including ones AddSource
+	// appended before rejecting for a nil Config.
+	if src == nil || src.Config == nil {
+		return
+	}
+	if _, resolved := src.TagFilter(); resolved {
+		return
+	}
+
+	var sourceFilters *tagfilter.Filters
+	var report tagfilter.Report
+	if !src.Config.TagFilters.IsEmpty() {
+		sourceFilters, report = src.Config.TagFilters.Compile()
+	}
+
+	// Avoid storing a non-nil interface containing a nil *Scoped.
+	var resolved sources.TagFilter
+	if scoped := tagfilter.NewScoped(global, sourceFilters); scoped != nil {
+		resolved = scoped
+	}
+
+	if !src.SetTagFilterIfUnset(resolved) {
+		return
+	}
+
+	// A malformed pattern degrades to filtering less, never blocks the source
+	// from tailing; record it so it's visible on the source's status block.
+	for _, rejected := range report.Rejected {
+		src.Messages.AddMessage("tag_filters:rejected:"+rejected.Pattern, rejected.Reason)
+	}
+	for _, warning := range report.Warnings {
+		log.Warnf("tag_filters for source %q: %s", src.Name, warning)
+		src.Messages.AddMessage("tag_filters:warning:"+warning, warning)
+	}
+
+	globalPatterns := global.Patterns()
+	sourcePatterns := sourceFilters.Patterns()
+	if !globalPatterns.IsEmpty() || !sourcePatterns.IsEmpty() {
+		src.RegisterInfo(statusutils.NewTagFilterInfo(
+			globalPatterns.Include, globalPatterns.Exclude,
+			sourcePatterns.Include, sourcePatterns.Exclude))
+	}
+
+}
+
+// resolveTagFilter resolves the filter if the eager subscriber has not already.
+func (p *Processor) resolveTagFilter(msg *message.Message) {
+	if msg.Origin == nil || msg.Origin.LogSource == nil {
+		return
+	}
+	src := msg.Origin.LogSource
+
+	if _, resolved := src.TagFilter(); resolved {
+		return
+	}
+	ResolveSourceTagFilter(p.tagFilters, src)
 }
 
 // filterMRFMessages applies an MRF tag to messages that should be sent to MRF
@@ -256,6 +374,12 @@ func (p *Processor) filterMRFMessages(msg *message.Message) {
 // applyRedactingRules returns given a message if we should process it or not,
 // it applies the change directly on the Message content.
 func (p *Processor) applyRedactingRules(msg *message.Message) bool {
+	return applyProcessingRules(msg, p.processingRules)
+}
+
+// applyProcessingRules applies processingRules and the rules of the message source to msg, in place,
+// and returns false when a rule filters the message out.
+func applyProcessingRules(msg *message.Message, processingRules []*config.ProcessingRule) bool {
 	var content = msg.GetContent()
 
 	// Use the internal scrubbing implementation of the Agent
@@ -265,7 +389,7 @@ func (p *Processor) applyRedactingRules(msg *message.Message) bool {
 	if msg.Origin != nil && msg.Origin.LogSource != nil {
 		extraRules = msg.Origin.LogSource.Config.ProcessingRules
 	}
-	rules := append(p.processingRules, extraRules...)
+	rules := append(processingRules, extraRules...)
 	for _, rule := range rules {
 		switch rule.Type {
 		case config.ExcludeAtMatch:
@@ -310,14 +434,18 @@ func (p *Processor) applyRedactingRules(msg *message.Message) bool {
 
 // GetHostname returns the hostname to applied the given log message
 func (p *Processor) GetHostname(msg *message.Message) string {
+	return hostnameFor(msg, p.hostname)
+}
+
+func hostnameFor(msg *message.Message, hostname hostnameinterface.Component) string {
 	if msg.Hostname != "" {
 		return msg.Hostname
 	}
 
-	if p.hostname == nil {
+	if hostname == nil {
 		return "unknown"
 	}
-	hname, err := p.hostname.Get(context.TODO())
+	hname, err := hostname.Get(context.TODO())
 	if err != nil {
 		// this scenario is not likely to happen since
 		// the agent cannot start without a hostname

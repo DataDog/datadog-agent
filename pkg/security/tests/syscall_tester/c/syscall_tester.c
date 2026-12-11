@@ -43,6 +43,50 @@
 #define CLONE_INTO_CGROUP 0x200000000ULL
 #endif
 
+// The hermetic sysroot's glibc predates the memfd/sealing API (2.27); the
+// kernel supports it, so use raw syscalls and UAPI values.
+#ifndef MFD_ALLOW_SEALING
+#define MFD_ALLOW_SEALING 0x0002U
+#endif
+
+#ifndef F_ADD_SEALS
+#define F_ADD_SEALS (1024 + 9)
+#define F_SEAL_SEAL 0x0001
+#define F_SEAL_SHRINK 0x0002
+#define F_SEAL_GROW 0x0004
+#endif
+
+// The hermetic glibc's setrlimit() issues the setrlimit syscall and its fexecve() execs
+// /proc/self/fd/N; issue prlimit64 and execveat like current glibc does.
+#ifndef SYS_execveat
+#if defined(__x86_64__)
+#define SYS_execveat 322
+#elif defined(__aarch64__)
+#define SYS_execveat 281
+#endif
+#endif
+
+#ifndef AT_EMPTY_PATH
+#define AT_EMPTY_PATH 0x1000
+#endif
+
+static int set_rlimit(int resource, const struct rlimit *rlim) {
+    struct rlimit64 rlim64 = {
+        .rlim_cur = rlim->rlim_cur == RLIM_INFINITY ? RLIM64_INFINITY : (rlim64_t)rlim->rlim_cur,
+        .rlim_max = rlim->rlim_max == RLIM_INFINITY ? RLIM64_INFINITY : (rlim64_t)rlim->rlim_max,
+    };
+    return (int)syscall(SYS_prlimit64, 0, resource, &rlim64, NULL);
+}
+
+static int exec_fd(int fd, char *const argv[], char *const envp[]) {
+    syscall(SYS_execveat, fd, "", argv, envp, AT_EMPTY_PATH);
+    // Kernels before 3.19 (e.g. CentOS 7) have no execveat.
+    if (errno == ENOSYS) {
+        return fexecve(fd, argv, envp);
+    }
+    return -1;
+}
+
 // DD_TRACER_MEMFD_SEALS mirrors the seal set libdatadog applies
 #ifndef DD_TRACER_MEMFD_SEALS
 #define DD_TRACER_MEMFD_SEALS (F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL)
@@ -86,7 +130,7 @@ int setrlimit_nofile() {
     rlim.rlim_cur = 1024;  // soft limit
     rlim.rlim_max = 2048;  // hard limit
 
-    if (setrlimit(RLIMIT_NOFILE, &rlim) < 0) {
+    if (set_rlimit(RLIMIT_NOFILE, &rlim) < 0) {
         perror("setrlimit RLIMIT_NOFILE");
         return EXIT_FAILURE;
     }
@@ -98,7 +142,7 @@ int setrlimit_nproc() {
     rlim.rlim_cur = 512;   // soft limit
     rlim.rlim_max = 1024;  // hard limit
 
-    if (setrlimit(RLIMIT_NPROC, &rlim) < 0) {
+    if (set_rlimit(RLIMIT_NPROC, &rlim) < 0) {
         perror("setrlimit RLIMIT_NPROC");
         return EXIT_FAILURE;
     }
@@ -138,7 +182,7 @@ int setrlimit_core() {
     rlim.rlim_cur = 0;      // no core dumps
     rlim.rlim_max = 0;      // no core dumps
 
-    if (setrlimit(RLIMIT_CORE, &rlim) < 0) {
+    if (set_rlimit(RLIMIT_CORE, &rlim) < 0) {
         perror("setrlimit RLIMIT_CORE");
         return EXIT_FAILURE;
     }
@@ -1095,6 +1139,42 @@ int test_exec_in_pthread(int argc, char **argv) {
     return EXIT_SUCCESS;
 }
 
+void *thread_coredump(void *arg) {
+    // send the signal to the current thread only, so that the core is dumped by a thread that isn't the thread group leader
+    syscall(SYS_tgkill, getpid(), syscall(SYS_gettid), SIGQUIT);
+    return NULL;
+}
+
+int test_coredump_in_pthread(int argc, char **argv) {
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, thread_coredump, NULL) != 0) {
+        return EXIT_FAILURE;
+    }
+    pthread_join(thread, NULL);
+
+    return EXIT_SUCCESS;
+}
+
+void *thread_wait_and_exec(void *arg) {
+    getchar();
+    return thread_exec(arg);
+}
+
+int test_leader_exit_pthread_exec(int argc, char **argv) {
+    if (argc <= 1) {
+        return EXIT_FAILURE;
+    }
+
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, thread_wait_and_exec, &argv[1]) < 0) {
+        return EXIT_FAILURE;
+    }
+    if (pthread_detach(thread) != 0) {
+        return EXIT_FAILURE;
+    }
+    pthread_exit(NULL);
+}
+
 int test_sleep(int argc, char **argv) {
     if (argc != 2) {
         fprintf(stderr, "%s: Please pass a duration in seconds.\n", __FUNCTION__);
@@ -1158,7 +1238,7 @@ int test_memfd_create(int argc, char **argv) {
     for (int i = 1; i != argc; i++) {
         char *filename = argv[i];
 
-        int fd = memfd_create(filename, 0);
+        int fd = (int)syscall(SYS_memfd_create, filename, 0);
         if (fd <= 0) {
             err(1, "%s failed", "memfd_create");
         }
@@ -1176,8 +1256,8 @@ int test_memfd_create(int argc, char **argv) {
         char * const argv[] = {filename, NULL};
         char * const envp[] = {NULL};
         fflush(stream);
-        if (fexecve(fd, argv, envp) < 0){
-            err(1, "%s failed", "fexecve");
+        if (exec_fd(fd, argv, envp) < 0){
+            err(1, "%s failed", "exec");
         }
 
         fclose(stream);
@@ -1205,7 +1285,7 @@ int test_tracer_memfd(int argc, char **argv) {
         "\xb0" "custom.tag:value";
 
     // Create memfd with tracer prefix and allow sealing
-    int fd = memfd_create("datadog-tracer-info-12345678", MFD_ALLOW_SEALING);
+    int fd = (int)syscall(SYS_memfd_create, "datadog-tracer-info-12345678", MFD_ALLOW_SEALING);
     if (fd < 0) {
         err(1, "%s failed", "memfd_create");
     }
@@ -1335,6 +1415,128 @@ int test_create_socket_send_fd(int argc, char **argv) {
 
     close(fd);
     return EXIT_SUCCESS;
+}
+
+// setns_from_path opens the nsfs file at path and joins the namespace it refers to.
+static int setns_from_path(const char *path, int nstype) {
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        perror("open");
+        return EXIT_FAILURE;
+    }
+
+    if (setns(fd, nstype) < 0) {
+        perror("setns");
+        close(fd);
+        return EXIT_FAILURE;
+    }
+
+    close(fd);
+    return EXIT_SUCCESS;
+}
+
+// setns_from_pidfd joins its own mount and network namespaces through a pidfd. With denied set it
+// first drops its capabilities, so the kernel fails on the mount namespace before it validates the
+// network one, and only that EPERM counts as a success.
+static int setns_from_pidfd(int denied) {
+    int fd = syscall(__NR_pidfd_open, getpid(), 0);
+    if (fd < 0) {
+        perror("pidfd_open");
+        return EXIT_FAILURE;
+    }
+
+    if (denied && setuid(1) < 0) {
+        perror("setuid");
+        close(fd);
+        return EXIT_FAILURE;
+    }
+
+    int ret = setns(fd, CLONE_NEWNS | CLONE_NEWNET);
+    int err = errno;
+    close(fd);
+
+    if (denied) {
+        if (ret == 0 || err != EPERM) {
+            fprintf(stderr, "setns should have failed with EPERM, got %d (%s)\n", ret, strerror(err));
+            return EXIT_FAILURE;
+        }
+        return EXIT_SUCCESS;
+    }
+
+    if (ret < 0) {
+        fprintf(stderr, "setns: %s\n", strerror(err));
+        return EXIT_FAILURE;
+    }
+    return EXIT_SUCCESS;
+}
+
+// Usage: syscall_tester setns <net|mnt|any|netns-roundtrip|pidfd|pidfd-denied>
+int test_setns(int argc, char **argv) {
+    if (argc < 2) {
+        fprintf(stderr, "Usage: setns <net|mnt|any|netns-roundtrip|pidfd|pidfd-denied|mnt-unshared <path>>\n");
+        return EXIT_FAILURE;
+    }
+
+    const char *mode = argv[1];
+
+    if (strcmp(mode, "net") == 0) {
+        return setns_from_path("/proc/self/ns/net", CLONE_NEWNET);
+    }
+
+    if (strcmp(mode, "mnt") == 0) {
+        return setns_from_path("/proc/self/ns/mnt", CLONE_NEWNS);
+    }
+
+    // nstype 0 lets the kernel infer the namespace type from the file descriptor
+    if (strcmp(mode, "any") == 0) {
+        return setns_from_path("/proc/self/ns/net", 0);
+    }
+
+    if (strcmp(mode, "pidfd") == 0) {
+        return setns_from_pidfd(0);
+    }
+
+    if (strcmp(mode, "pidfd-denied") == 0) {
+        return setns_from_pidfd(1);
+    }
+
+    // Leave the current network namespace, then join it back through the file descriptor
+    // held across the unshare: the reported netns must be the original one, not the new one.
+    if (strcmp(mode, "netns-roundtrip") == 0) {
+        int fd = open("/proc/self/ns/net", O_RDONLY | O_CLOEXEC);
+        if (fd < 0) {
+            perror("open");
+            return EXIT_FAILURE;
+        }
+
+        if (unshare(CLONE_NEWNET) < 0) {
+            perror("unshare");
+            close(fd);
+            return EXIT_FAILURE;
+        }
+
+        if (setns(fd, CLONE_NEWNET) < 0) {
+            perror("setns");
+            close(fd);
+            return EXIT_FAILURE;
+        }
+
+        close(fd);
+        return EXIT_SUCCESS;
+    }
+
+    // Leave the current mount namespace, then join the one at path, opened from the new namespace:
+    // /proc/self/ns/mnt is then the unshared namespace itself
+    if (strcmp(mode, "mnt-unshared") == 0 && argc >= 3) {
+        if (unshare(CLONE_NEWNS) < 0) {
+            perror("unshare");
+            return EXIT_FAILURE;
+        }
+        return setns_from_path(argv[2], CLONE_NEWNS);
+    }
+
+    fprintf(stderr, "Unknown setns mode: %s\n", mode);
+    return EXIT_FAILURE;
 }
 
 int test_network_flow_send_udp4(int argc, char **argv) {
@@ -2537,6 +2739,10 @@ int main(int argc, char **argv) {
             exit_code = test_exec(sub_argc, sub_argv);
         } else if (strcmp(cmd, "exec-in-pthread") == 0) {
             exit_code = test_exec_in_pthread(sub_argc, sub_argv);
+        } else if (strcmp(cmd, "coredump-in-pthread") == 0) {
+            exit_code = test_coredump_in_pthread(sub_argc, sub_argv);
+        } else if (strcmp(cmd, "leader-exit-pthread-exec") == 0) {
+            exit_code = test_leader_exit_pthread_exec(sub_argc, sub_argv);
         } else if (strcmp(cmd, "sleep") == 0) {
             exit_code = test_sleep(sub_argc, sub_argv);
         } else if (strcmp(cmd, "fileless") == 0) {
@@ -2549,6 +2755,8 @@ int main(int argc, char **argv) {
             exit_code = test_create_socket_send_fd(sub_argc, sub_argv);
         } else if (strcmp(cmd, "unshare-flags") == 0) {
             exit_code = test_unshare_flags(sub_argc, sub_argv);
+        } else if (strcmp(cmd, "setns") == 0) {
+            exit_code = test_setns(sub_argc, sub_argv);
         } else if (strcmp(cmd, "slow-cat") == 0) {
             exit_code = test_slow_cat(sub_argc, sub_argv);
         } else if (strcmp(cmd, "slow-write") == 0) {

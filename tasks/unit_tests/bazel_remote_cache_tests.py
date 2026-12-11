@@ -1,3 +1,4 @@
+import json
 import os
 import shlex
 import shutil
@@ -9,6 +10,9 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).parent.parent.parent
 SELECT_SH = REPO_ROOT / "bazel" / "tools" / "remote-cache-select.sh"
+BUILDBARN_HOST = "buildbarn-frontend-datadog-agent-cdc.us1.ddbuild.io"
+TOOLS_BAZEL = REPO_ROOT / "tools" / "bazel"
+GRPC_SERVICE_CONFIG = REPO_ROOT / "bazel" / "configs" / "remote_grpc_service_config.json"
 BASH = shutil.which("bash") or "/bin/bash"
 _COREUTILS = ("id", "mkdir", "chmod", "stat", "date", "cat", "grep")
 
@@ -40,7 +44,7 @@ class TestRemoteCacheSelect(unittest.TestCase):
     """
 
     def _probe_path(self, tmpdir: Path) -> Path:
-        return tmpdir / f"datadog-agent-{os.getuid()}" / "remote-cache-probe"
+        return tmpdir / f"datadog-agent-{os.getuid()}" / f"remote-cache-probe-{BUILDBARN_HOST}"
 
     def _run(
         self,
@@ -49,6 +53,7 @@ class TestRemoteCacheSelect(unittest.TestCase):
         *,
         curl=0,
         vault=True,
+        vault_session=False,
         probe_seed=None,
         extra_env=None,
         container=False,
@@ -62,7 +67,17 @@ class TestRemoteCacheSelect(unittest.TestCase):
             _link_coreutils(bin_dir)
             _make_stub(bin_dir, "curl", curl)
             if vault:
-                _make_stub(bin_dir, "vault", 0)
+                # Other Vault commands, including `token lookup`, succeed. Only the
+                # Buildbarn read reflects whether that path is allowed.
+                buildbarn_rc = 0 if vault_session else 2
+                (bin_dir / "vault").write_text(
+                    "#!/bin/sh\n"
+                    'case " $* " in\n'
+                    f'  *" identity/oidc/token/buildbarn "*) exit {buildbarn_rc} ;;\n'
+                    "esac\n"
+                    "exit 0\n"
+                )
+                (bin_dir / "vault").chmod(0o755)
 
             tmpdir = tmp / "tmp"
             tmpdir.mkdir()
@@ -126,10 +141,21 @@ class TestRemoteCacheSelect(unittest.TestCase):
     def test_default_policy_is_auto(self):
         self.assertEqual(self._run(policy=None, curl=0, vault=True), "--config=cache")
 
-    def test_container_without_token_skips(self):
-        # In a container there is no interactive Vault login; without a token the
-        # build is ineligible regardless of a reachable frontend.
+    def test_container_without_buildbarn_access_skips(self):
+        # A logged-in Vault token that cannot read identity/oidc/token/buildbarn
+        # must not enable the cache: the credential helper would then try an
+        # interactive login, which a container may not be able to finish.
         self.assertEqual(self._run(policy="auto", curl=0, vault=True, container=True), "")
+
+    def test_container_with_vault_session_enables(self):
+        # e.g. a Datadog workspace after `ddtool auth login`.
+        self.assertEqual(
+            self._run(policy="auto", curl=0, vault=True, vault_session=True, container=True),
+            "--config=cache",
+        )
+
+    def test_container_with_vault_session_unreachable(self):
+        self.assertEqual(self._run(policy="auto", curl=7, vault=True, vault_session=True, container=True), "")
 
     def test_container_with_token_enables(self):
         self.assertEqual(
@@ -224,6 +250,69 @@ class TestRemoteCacheSelect(unittest.TestCase):
                 check=False,
             )
             self.assertNotIn("unbound variable", res.stderr)
+
+
+class TestRemoteGrpcServiceConfig(unittest.TestCase):
+    """Verify remote_grpc_service_config.json schema and tools/bazel extra_args injection."""
+
+    def _run_wrapper(self, argv, *, cwd=REPO_ROOT):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp).resolve()
+            fake_bazel = tmp / "fake-bazel"
+            fake_bazel.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+            fake_bazel.chmod(0o755)
+            env = {
+                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                "HOME": str(tmp),
+                "BAZEL_REAL": str(fake_bazel),
+                "BAZELISK_SKIP_WRAPPER": "true",
+                "DD_BAZEL_REMOTE_CACHE": "off",
+            }
+            res = subprocess.run(
+                [str(TOOLS_BAZEL), *argv],
+                cwd=str(cwd),
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            return res.stdout.splitlines()
+
+    def test_service_config_json_schema_and_deadlines(self):
+        data = json.loads(GRPC_SERVICE_CONFIG.read_text())
+        self.assertEqual(set(data.keys()), {"methodConfig"})
+        deadlines = {}
+        for entry in data["methodConfig"]:
+            self.assertEqual(set(entry.keys()), {"name", "timeout"})
+            for name in entry["name"]:
+                self.assertTrue(set(name.keys()).issubset({"service", "method"}))
+                key = (name["service"], name.get("method"))
+                self.assertNotIn(key, deadlines)
+                deadlines[key] = entry["timeout"]
+
+        self.assertEqual(deadlines[("build.bazel.remote.execution.v2.ActionCache", "GetActionResult")], "10s")
+        self.assertEqual(deadlines[("build.bazel.remote.execution.v2.ActionCache", "UpdateActionResult")], "10s")
+        self.assertEqual(
+            deadlines[("build.bazel.remote.execution.v2.ContentAddressableStorage", "FindMissingBlobs")], "10s"
+        )
+        self.assertEqual(deadlines[("google.bytestream.ByteStream", "Write")], "180s")
+        for service in (
+            "build.bazel.remote.execution.v2.ActionCache",
+            "build.bazel.remote.execution.v2.Capabilities",
+            "build.bazel.remote.execution.v2.ContentAddressableStorage",
+            "google.bytestream.ByteStream",
+            "build.bazel.remote.asset.v1.Fetch",
+        ):
+            self.assertEqual(deadlines[(service, None)], "30s")
+
+    def test_wrapper_injects_absolute_path_from_root_and_subdir_before_user_flags(self):
+        expected_flag = f"--remote_grpc_service_config={GRPC_SERVICE_CONFIG.resolve()}"
+        self.assertTrue(GRPC_SERVICE_CONFIG.resolve().is_absolute())
+        for cwd in (REPO_ROOT, REPO_ROOT / "pkg" / "util"):
+            for user_flag in ("--config=rbe", "--remote_grpc_service_config="):
+                args = self._run_wrapper(["build", user_flag, "//pkg/util:all"], cwd=cwd)
+                self.assertEqual(args, ["build", expected_flag, user_flag, "//pkg/util:all"])
 
 
 if __name__ == "__main__":

@@ -56,9 +56,15 @@ type OrchestratorInformerFactory struct {
 	InformerFactory              informers.SharedInformerFactory
 	UnassignedPodInformerFactory informers.SharedInformerFactory
 	DynamicInformerFactory       dynamicinformer.DynamicSharedInformerFactory
-	MetadataInformerFactory      metadatainformer.SharedInformerFactory
 	CRDInformerFactory           externalversions.SharedInformerFactory
 	VPAInformerFactory           vpai.SharedInformerFactory
+	// HelmReleaseConfigMapInformerFactory only watches the ConfigMaps Helm uses to store releases.
+	HelmReleaseConfigMapInformerFactory informers.SharedInformerFactory
+	// ConfigMapMetadataInformerFactory watches ConfigMap metadata. It excludes Helm releases when they are collected
+	// separately.
+	ConfigMapMetadataInformerFactory metadatainformer.SharedInformerFactory
+	// SecretMetadataInformerFactory watches Secret metadata.
+	SecretMetadataInformerFactory metadatainformer.SharedInformerFactory
 }
 
 // NewK8sProcessorContext creates a new processor context for k8s resources.
@@ -78,8 +84,10 @@ func NewK8sProcessorContext(rcfg *CollectorRunConfig, metadata *CollectorMetadat
 			TerminatedResources: rcfg.TerminatedResources,
 			AgentVersion:        rcfg.AgentVersion,
 			Clock:               clock.New(),
+			MaxMessageBytes:     metadata.MaxMessageBytes,
 		},
 		APIClient: rcfg.APIClient,
+		Tagger:    rcfg.Tagger,
 		HostName:  rcfg.HostName,
 	}
 }

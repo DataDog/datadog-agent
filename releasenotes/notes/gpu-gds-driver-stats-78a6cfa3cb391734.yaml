@@ -1,0 +1,13 @@
+---
+features:
+  - |
+    The GPU check now reports NVIDIA GPUDirect Storage driver statistics as
+    ``gpu.gds.*`` metrics on hosts where the ``nvidia-fs`` kernel module is
+    loaded. By default it reports IO and DMA errors, page cache flush
+    failures, GPU memory pinning and its churn, and per-GPU registered and
+    bounce buffer memory. Setting the module parameter ``rw_stats_enabled=1``
+    adds read and write counts, bytes and in-flight IO. Setting
+    ``peer_stats_enabled=1`` adds the share of traffic crossing PCIe root
+    ports. The statistics file is
+    only read, never written. Add ``gds`` to ``gpu.disabled_collectors`` to
+    turn the collection off.

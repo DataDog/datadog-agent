@@ -6,7 +6,9 @@
 package installtest
 
 import (
+	"crypto/rand"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -35,6 +37,7 @@ func TestUpgrade(t *testing.T) {
 type testUpgradeSuite struct {
 	baseAgentMSISuite
 	previousAgentPackge *windowsAgent.Package
+	expectProcmgrAbsent bool
 }
 
 func (s *testUpgradeSuite) TestUpgrade() {
@@ -42,6 +45,9 @@ func (s *testUpgradeSuite) TestUpgrade() {
 
 	// install previous version
 	s.installAndTestPreviousAgentVersion(vm, s.previousAgentPackge)
+	if s.expectProcmgrAbsent {
+		s.requireProcmgrAbsent()
+	}
 
 	// simulate upgrading from a version that didn't have the runtime-security.d directory
 	// to ensure upgrade places new config files.
@@ -81,6 +87,88 @@ func (s *testUpgradeSuite) TestUpgrade() {
 	}
 
 	s.uninstallAgentAndRunUninstallTests(t)
+}
+
+func TestUpgradeWithSecretAPIKey(t *testing.T) {
+	Run(t, &testUpgradeWithSecretAPIKeySuite{})
+}
+
+type testUpgradeWithSecretAPIKeySuite struct {
+	baseAgentMSISuite
+}
+
+func (s *testUpgradeWithSecretAPIKeySuite) TestUpgradePreservesSecretAPIKey() {
+	vm := s.Env().RemoteHost
+	s.installAndTestLastStable(vm)
+
+	configRoot, err := windowsAgent.GetConfigRootFromRegistry(vm)
+	s.Require().NoError(err)
+	config, err := s.readAgentConfig(vm)
+	s.Require().NoError(err)
+	// No secret backend is needed: this tests the MSI preserving the reference on disk.
+	const apiKeyReference = "ENC[msi-upgrade-test;api_key]"
+	config["api_key"] = apiKeyReference
+	s.Require().NoError(s.writeYamlConfig(vm, filepath.Join(configRoot, "datadog.yaml"), config))
+
+	versionBefore, err := windowsAgent.GetDatadogProductVersion(vm)
+	s.Require().NoError(err)
+	// Deliberately omit APIKEY so the MSI imports it from the existing YAML.
+	_, err = s.InstallAgent(vm,
+		windowsAgent.WithPackage(s.AgentPackage),
+		windowsAgent.WithInstallLogFile(filepath.Join(s.SessionOutputDir(), "upgrade.log")),
+	)
+	s.Require().NoError(err, "should upgrade without an API key override")
+
+	versionAfter, err := windowsAgent.GetDatadogProductVersion(vm)
+	s.Require().NoError(err)
+	s.Require().NotEqual(versionBefore, versionAfter, "should perform a real upgrade")
+	config, err = s.readAgentConfig(vm)
+	s.Require().NoError(err)
+	s.Require().Equal(apiKeyReference, config["api_key"], "upgrade must preserve the complete secret reference")
+	windowsCommon.AssertServiceState(s.T(), vm, "datadogagent", "Running")
+
+	s.uninstallAgentAndRunUninstallTests(s.newTester(vm))
+}
+
+// Windows MSI first included procmgr in 7.80.0 (PR #49719, commit 48038ecbf7b).
+// Pin a preceding 7.x release so this scenario does not change with last stable.
+func packageBeforeProcmgr(t *testing.T) *windowsAgent.Package {
+	t.Helper()
+	pkg := &windowsAgent.Package{Version: "7.79.0-1", Arch: "x86_64"}
+	var err error
+	pkg.URL, err = windowsAgent.GetStableMSIURL(pkg.Version, pkg.Arch, "")
+	require.NoError(t, err, "should resolve the MSI from before procmgr was packaged")
+	return pkg
+}
+
+func TestUpgradeFromBeforeProcmgr(t *testing.T) {
+	s := &testUpgradeFromBeforeProcmgrSuite{}
+	s.previousAgentPackge = packageBeforeProcmgr(t)
+	s.expectProcmgrAbsent = true
+	Run(t, s)
+}
+
+type testUpgradeFromBeforeProcmgrSuite struct {
+	testUpgradeSuite
+}
+
+func TestUpgradeRollbackFromBeforeProcmgr(t *testing.T) {
+	s := &testUpgradeRollbackFromBeforeProcmgrSuite{}
+	s.previousAgentPackage = packageBeforeProcmgr(t)
+	s.expectProcmgrAbsent = true
+	Run(t, s)
+}
+
+type testUpgradeRollbackFromBeforeProcmgrSuite struct {
+	testUpgradeRollbackSuite
+}
+
+func (s *baseAgentMSISuite) requireProcmgrAbsent() {
+	s.T().Helper()
+	exists, err := windowsCommon.RegistryKeyExists(s.Env().RemoteHost,
+		`HKLM:\SYSTEM\CurrentControlSet\Services\dd-procmgr-service`)
+	s.Require().NoError(err)
+	s.Require().False(exists, "procmgr must not be installed in the pre-procmgr version")
 }
 
 // TestUpgradeFromLatest tests upgrading the agent from the current version to the upgrade-test version
@@ -155,6 +243,8 @@ func TestUpgradeRollback(t *testing.T) {
 
 type testUpgradeRollbackSuite struct {
 	baseAgentMSISuite
+	previousAgentPackage *windowsAgent.Package
+	expectProcmgrAbsent  bool
 }
 
 // TC-INS-002
@@ -162,11 +252,20 @@ func (s *testUpgradeRollbackSuite) TestUpgradeRollback() {
 	vm := s.Env().RemoteHost
 
 	// install previous version
-	previousAgentPackage := s.installAndTestLastStable(vm)
+	previousAgentPackage := s.previousAgentPackage
+	if previousAgentPackage == nil {
+		previousAgentPackage = s.installAndTestLastStable(vm)
+	} else {
+		s.installAndTestPreviousAgentVersion(vm, previousAgentPackage)
+	}
+	if s.expectProcmgrAbsent {
+		s.requireProcmgrAbsent()
+	}
+	originalStartup := s.captureProtectedServiceStartup()
 
 	// upgrade to the new version, but intentionally fail
 	if !s.Run(fmt.Sprintf("upgrade to %s with rollback", s.AgentPackage.AgentVersion()), func() {
-		_, err := windowsAgent.InstallAgent(vm,
+		_, err := s.InstallAgent(vm,
 			windowsAgent.WithPackage(s.AgentPackage),
 			windowsAgent.WithWixFailWhenDeferred(),
 			windowsAgent.WithInstallLogFile(filepath.Join(s.SessionOutputDir(), "upgrade.log")),
@@ -174,6 +273,12 @@ func (s *testUpgradeRollbackSuite) TestUpgradeRollback() {
 		s.Require().Error(err, "should fail to install agent %s", s.AgentPackage.AgentVersion())
 	}) {
 		s.Require().FailNow("stopping test after a required assertion or subtest failed")
+	}
+
+	// Check before the manual start below: it must not hide a service left disabled.
+	s.assertProtectedServiceStartup(originalStartup)
+	if s.expectProcmgrAbsent {
+		s.requireProcmgrAbsent()
 	}
 
 	// TODO: we shouldn't have to start the agent manually after rollback
@@ -226,10 +331,11 @@ func (s *testUpgradeRollbackWithoutCWSSuite) TestUpgradeRollbackWithoutCWS() {
 
 	// install previous version
 	s.installAndTestPreviousAgentVersion(vm, s.previousAgentPackage)
+	originalStartup := s.captureProtectedServiceStartup()
 
 	// upgrade to the new version, but intentionally fail
 	if !s.Run(fmt.Sprintf("upgrade to %s with rollback", s.AgentPackage.AgentVersion()), func() {
-		_, err := windowsAgent.InstallAgent(vm,
+		_, err := s.InstallAgent(vm,
 			windowsAgent.WithPackage(s.AgentPackage),
 			windowsAgent.WithWixFailWhenDeferred(),
 			windowsAgent.WithInstallLogFile(filepath.Join(s.SessionOutputDir(), "upgrade.log")),
@@ -238,6 +344,8 @@ func (s *testUpgradeRollbackWithoutCWSSuite) TestUpgradeRollbackWithoutCWS() {
 	}) {
 		s.Require().FailNow("stopping test after a required assertion or subtest failed")
 	}
+
+	s.assertProtectedServiceStartup(originalStartup)
 
 	// TODO: we shouldn't have to start the agent manually after rollback
 	//       but the kitchen tests did too.
@@ -349,6 +457,71 @@ func (s *testUpgradeChangeUserSuite) TestUpgradeChangeUser() {
 	s.uninstallAgentAndRunUninstallTests(t)
 }
 
+// TestUpgradeStoredUserNotServiceUser tests that an upgrade without DDAGENTUSER_NAME stops, and changes
+// neither account, when the account recorded in the registry is not the account the Agent service runs as.
+func TestUpgradeStoredUserNotServiceUser(t *testing.T) {
+	s := &testUpgradeStoredUserNotServiceUserSuite{}
+	Run(t, s)
+}
+
+type testUpgradeStoredUserNotServiceUserSuite struct {
+	baseAgentMSISuite
+}
+
+func (s *testUpgradeStoredUserNotServiceUserSuite) TestUpgradeStoredUserNotServiceUser() {
+	host := s.Env().RemoteHost
+	otherUserName := "otheragentuser"
+
+	previousAgentPackage := s.installAndTestLastStable(host)
+
+	_, err := host.Execute(fmt.Sprintf(`New-LocalUser -Name '%s' -Password (ConvertTo-SecureString 'Dd1!%s' -AsPlainText -Force)`, otherUserName, rand.Text()))
+	s.Require().NoError(err, "should create %s", otherUserName)
+	s.T().Cleanup(func() {
+		_ = windowsCommon.RemoveLocalUser(host, otherUserName)
+	})
+	passwordLastSet := func() string {
+		out, err := host.Execute(fmt.Sprintf(`(Get-LocalUser -Name '%s').PasswordLastSet.ToFileTimeUtc()`, otherUserName))
+		s.Require().NoError(err)
+		return strings.TrimSpace(out)
+	}
+	otherPasswordLastSet := passwordLastSet()
+	serviceBefore, err := windowsCommon.GetServiceConfig(host, "datadogagent")
+	s.Require().NoError(err)
+
+	err = windowsCommon.SetTypedRegistryValue(host, windowsAgent.RegistryKeyPath, "installedUser", otherUserName, "String")
+	s.Require().NoError(err)
+
+	logFile := filepath.Join(s.SessionOutputDir(), "upgrade.log")
+	_, err = s.InstallAgent(host,
+		windowsAgent.WithPackage(s.AgentPackage),
+		windowsAgent.WithInstallLogFile(logFile),
+	)
+	s.Require().Error(err, "upgrade without DDAGENTUSER_NAME should fail")
+
+	s.Run("reports the accounts to choose from", func() {
+		contents, err := os.ReadFile(logFile)
+		s.Require().NoError(err)
+		contents, err = windowsCommon.ConvertUTF16ToUTF8(contents)
+		s.Require().NoError(err)
+		// Not assert.Contains, it prints the whole log on failure
+		s.Assert().True(strings.Contains(string(contents), "recorded by the previous installation is not the account the Datadog Agent service runs as"),
+			"the log should report the account mismatch")
+	})
+
+	s.Run("changes neither account", func() {
+		serviceAfter, err := windowsCommon.GetServiceConfig(host, "datadogagent")
+		s.Require().NoError(err)
+		s.Assert().Equal(serviceBefore.UserSID, serviceAfter.UserSID, "service account should not change")
+		s.Assert().Equal(otherPasswordLastSet, passwordLastSet(), "%s password should not be reset", otherUserName)
+	})
+
+	RequireAgentVersionRunningWithNoErrors(s.T(), s.NewTestClientForHost(host), previousAgentPackage.AgentVersion())
+
+	err = windowsCommon.SetTypedRegistryValue(host, windowsAgent.RegistryKeyPath, "installedUser", windowsAgent.DefaultAgentUserName, "String")
+	s.Require().NoError(err)
+	s.uninstallAgent()
+}
+
 // TestUpgradeFromV5 tests upgrading from Agent 5 to CURRENT_AGENT_VERSION
 func TestUpgradeFromV5(t *testing.T) {
 	var err error
@@ -451,4 +624,46 @@ func TestUpgradeFromV6(t *testing.T) {
 	s.previousAgentPackge.URL, err = windowsAgent.GetStableMSIURL(s.previousAgentPackge.Version, s.previousAgentPackge.Arch, "")
 	require.NoError(t, err)
 	Run(t, s)
+}
+
+// User-mode services protected during removal. Driver start modes are managed separately.
+var protectedServiceNames = []string{
+	"datadogagent", "dd-procmgr-service", "Datadog Installer",
+	"datadog-trace-agent", "datadog-process-agent", "datadog-system-probe",
+	"datadog-security-agent", "datadog-agent-action",
+}
+
+// protectedServiceStartup records only startup configuration, not running state.
+// Rollback does not promise to restart services.
+type protectedServiceStartup struct {
+	startType        int
+	delayedAutoStart string
+}
+
+func (s *baseAgentMSISuite) captureProtectedServiceStartup() map[string]protectedServiceStartup {
+	vm := s.Env().RemoteHost
+	settings := make(map[string]protectedServiceStartup)
+	for _, name := range protectedServiceNames {
+		registryPath := `HKLM:\SYSTEM\CurrentControlSet\Services\` + name
+		exists, err := windowsCommon.RegistryKeyExists(vm, registryPath)
+		s.Require().NoError(err)
+		if !exists {
+			continue // Older Agent packages do not contain every service.
+		}
+		config, err := windowsCommon.GetServiceConfig(vm, name)
+		s.Require().NoError(err)
+		setting := protectedServiceStartup{startType: config.StartType}
+		if name == "datadogagent" {
+			setting.delayedAutoStart, err = windowsCommon.GetRegistryValue(vm, registryPath, "DelayedAutoStart")
+			s.Require().NoError(err)
+		}
+		settings[name] = setting
+	}
+	return settings
+}
+
+func (s *baseAgentMSISuite) assertProtectedServiceStartup(expected map[string]protectedServiceStartup) {
+	actual := s.captureProtectedServiceStartup()
+	// Equality also checks that a service introduced by the failed upgrade was removed.
+	s.Assert().Equal(expected, actual, "rollback must restore original service startup settings before manual start")
 }

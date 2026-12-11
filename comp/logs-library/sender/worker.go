@@ -40,7 +40,7 @@ type worker struct {
 	finished       chan struct{}
 	bufferSize     int
 	senderDoneChan chan *sync.WaitGroup
-	flushWg        *sync.WaitGroup
+	serverlessMeta ServerlessMeta // nil unless serverless mode is enabled
 	sink           Sink
 	workerID       string
 
@@ -59,11 +59,11 @@ func newWorker(
 	workerID string,
 ) *worker {
 	var senderDoneChan chan *sync.WaitGroup
-	var flushWg *sync.WaitGroup
+	var enabledServerlessMeta ServerlessMeta
 
 	if serverlessMeta.IsEnabled() {
 		senderDoneChan = serverlessMeta.SenderDoneChan()
-		flushWg = serverlessMeta.WaitGroup()
+		enabledServerlessMeta = serverlessMeta
 	}
 	return &worker{
 		config:         config,
@@ -72,7 +72,7 @@ func newWorker(
 		destinations:   destinationFactory(workerID),
 		bufferSize:     bufferSize,
 		senderDoneChan: senderDoneChan,
-		flushWg:        flushWg,
+		serverlessMeta: enabledServerlessMeta,
 		done:           make(chan struct{}),
 		finished:       make(chan struct{}),
 		workerID:       workerID,
@@ -106,6 +106,7 @@ func (s *worker) run() {
 
 	reliableDestinations := buildDestinationSenders(s.config, s.destinations.Reliable, reliableOutputChan, s.bufferSize)
 	unreliableDestinations := buildDestinationSenders(s.config, s.destinations.Unreliable, noopSink, s.bufferSize)
+	_, routedOutcomes := s.sink.(OutcomeSink)
 	continueLoop := true
 	for continueLoop {
 		select {
@@ -139,11 +140,28 @@ func (s *worker) run() {
 				}
 
 				if !sent {
-					// Throttle the poll loop while waiting for a send to succeed
-					// This will only happen when all reliable destinations
-					// are blocked so logs have no where to go.
-					time.Sleep(100 * time.Millisecond)
+					if !routedOutcomes {
+						time.Sleep(100 * time.Millisecond)
+						continue
+					}
+					// Throttle the poll loop while waiting for a send to succeed,
+					// but remain responsive to worker.stop() so a permanently
+					// disabled sole reliable destination cannot hang shutdown.
+					timer := time.NewTimer(100 * time.Millisecond)
+					select {
+					case <-timer.C:
+					case <-s.done:
+						timer.Stop()
+						continueLoop = false
+					}
+					if !continueLoop {
+						break
+					}
 				}
+			}
+			if !continueLoop {
+				s.utilization.Stop()
+				break
 			}
 
 			for i, destSender := range reliableDestinations {
@@ -185,11 +203,11 @@ func (s *worker) run() {
 			tlmSendWaitTime.Add(inUse)
 			s.utilization.Stop()
 
-			if s.senderDoneChan != nil && s.flushWg != nil {
+			if s.senderDoneChan != nil && s.serverlessMeta != nil {
 				// Wait for all destinations to finish sending the payload
 				senderDoneWg.Wait()
-				// Decrement the wait group when this payload has been sent
-				s.flushWg.Done()
+				// Record that this payload has been sent
+				s.serverlessMeta.PendingSendDone()
 			}
 			s.pipelineMonitor.ReportComponentEgress(payload, metrics.WorkerTlmName, s.workerID)
 		case <-s.done:

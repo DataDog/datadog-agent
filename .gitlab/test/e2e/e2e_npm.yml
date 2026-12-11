@@ -37,7 +37,6 @@ new-e2e-npm-eks-init:
   extends: .new_e2e_template
   timeout: 1h 05m
   needs:
-    - go_e2e_deps
     - !reference [.needs_fakeintake_publish]
   rules:
     - !reference [.on_npm_or_e2e_changes]
@@ -45,10 +44,9 @@ new-e2e-npm-eks-init:
   variables:
     TARGETS: ./tests/npm
     TEAM: cloud-network-monitoring
-    EXTRA_PARAMS: --run "TestEKSVMSuite"
+    EXTRA_PARAMS: --run "Test(EKSVM|EKSIstioAmbient)Suite"
     E2E_INIT_ONLY: "true"
     SHOULD_RUN_IN_FLAKES_FINDER: "false"
-    PRE_BUILT_BINARIES_FLAG: ""
     KUBERNETES_MEMORY_REQUEST: 24Gi
     KUBERNETES_MEMORY_LIMIT: 24Gi
   allow_failure: true
@@ -67,7 +65,7 @@ new-e2e-npm-eks:
   variables:
     TARGETS: ./tests/npm
     TEAM: cloud-network-monitoring
-    EXTRA_PARAMS: --run "TestEKSVMSuite"
+    EXTRA_PARAMS: --run "Test(EKSVM|EKSIstioAmbient)Suite"
     E2E_PRE_INITIALIZED: "true"
     ON_NIGHTLY_FIPS: "true"
   retry: !reference [.retry_only_infra_failure, retry]

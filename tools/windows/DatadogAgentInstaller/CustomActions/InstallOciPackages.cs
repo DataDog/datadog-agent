@@ -50,7 +50,7 @@ namespace Datadog.CustomActions
             return string.IsNullOrEmpty(fleetInstall) || fleetInstall != "1";
         }
 
-        private Dictionary<string, string> InstallerEnvironmentVariables()
+        internal Dictionary<string, string> InstallerEnvironmentVariables()
         {
             var env = new Dictionary<string, string>();
 
@@ -61,9 +61,12 @@ namespace Datadog.CustomActions
             {
                 env["DD_REMOTE_UPDATES"] = _remoteUpdates;
             }
-            if (!string.IsNullOrEmpty(_apiKey))
+            var apiKeyFromConfig = _session.Property("APIKEY_FROM_CONFIG") == "1";
+            if (apiKeyFromConfig || !string.IsNullOrEmpty(_apiKey))
             {
-                env["DD_API_KEY"] = _apiKey;
+                // Keep the existing YAML key instead of overwriting it with an imported value.
+                // Clear any inherited DD_API_KEY as well when there is no explicit override.
+                env["DD_API_KEY"] = apiKeyFromConfig ? "" : _apiKey;
             }
             if (!string.IsNullOrEmpty(_site))
             {
@@ -107,6 +110,19 @@ namespace Datadog.CustomActions
             if (!string.IsNullOrEmpty(_logLevel))
             {
                 env["DD_LOG_LEVEL"] = _logLevel;
+            }
+
+            var agentEnvironment = _session.Property("DD_ENV");
+            if (!string.IsNullOrEmpty(agentEnvironment))
+            {
+                env["DD_ENV"] = agentEnvironment;
+            }
+
+            // Enable Cloud Network Monitoring (network_config.enabled in system-probe.yaml)
+            var networkEnabled = _session.Property("DD_SYSTEM_PROBE_NETWORK_ENABLED");
+            if (!string.IsNullOrEmpty(networkEnabled))
+            {
+                env["DD_SYSTEM_PROBE_NETWORK_ENABLED"] = networkEnabled;
             }
 
             var appKey = _session.Property("DD_APP_KEY");

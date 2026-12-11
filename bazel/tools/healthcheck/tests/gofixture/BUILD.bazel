@@ -1,0 +1,26 @@
+# gazelle:ignore
+
+load("@rules_go//go:def.bzl", "go_binary", "go_library")
+
+go_library(
+    name = "gofixture_lib",
+    srcs = ["main.go"],
+    importpath = "github.com/DataDog/datadog-agent/bazel/tools/healthcheck/tests/gofixture",
+    visibility = ["//visibility:private"],
+)
+
+go_binary(
+    name = "plain",
+    embed = [":gofixture_lib"],
+    visibility = ["//bazel/tools/healthcheck/tests:__pkg__"],
+)
+
+go_binary(
+    name = "fips_tagged",
+    embed = [":gofixture_lib"],
+    gotags = [
+        "goexperiment.systemcrypto",
+        "requirefips",
+    ],
+    visibility = ["//bazel/tools/healthcheck/tests:__pkg__"],
+)

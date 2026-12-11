@@ -52,6 +52,16 @@ func generate(outputDir string) error {
 			return err
 		}
 	}
+	for _, lay := range darwinProcmgrEmbeddedLayouts {
+		if err := lay.writeFilesToSubdir(outputDir); err != nil {
+			return err
+		}
+	}
+	for _, lay := range launchdUnitSupervisorEmbeddedLayouts {
+		if err := lay.writeFilesToSubdir(outputDir); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -72,37 +82,6 @@ type templateData struct {
 	installerTemplateData
 	AmbiantCapabilitiesSupported bool
 	Procmgr                      bool
-}
-
-// launchdTemplateData parameterises a launchd job definition.
-//
-// The stable and the -exp job sets are rendered from the same templates, which is what keeps
-// them from drifting: a change to a job is one edit and both sets pick it up. They differ only
-// in the fields below.
-type launchdTemplateData struct {
-	// LabelSuffix is appended to the job label and to its log file name: empty for the stable
-	// set, "-exp" for the experiment set.
-	LabelSuffix string
-	// ProgramDir is the install root the job's program is resolved under. Both sets name the
-	// same root: a configuration experiment does not change which binaries run.
-	ProgramDir string
-	// EtcDir is the configuration directory the job reads. launchd cannot supply a
-	// configuration path at load time, so the definition names it itself.
-	EtcDir string
-	// Supervised reports whether launchd relaunches the job on an unsuccessful exit. The -exp
-	// set omits KeepAlive entirely, which is what makes an experiment's exit terminal rather
-	// than one iteration of a respawn loop.
-	Supervised bool
-	// Stable distinguishes the two sets for everything that is neither supervision nor a path,
-	// such as the experiment-only environment variables.
-	Stable bool
-
-	// The remaining fields are the fixed state root. State is singular: one pidfile, one run
-	// directory, one log directory, whichever job set is loaded.
-	RunDir     string
-	LogDir     string
-	AgentUser  string
-	AgentGroup string
 }
 
 type embeddedLayout struct {
@@ -148,32 +127,23 @@ func mustRenderYAMLConfig(name string, data installerTemplateData) []byte {
 	return mustRenderTemplate(name+".tmpl", data, false, true)
 }
 
-func mustRenderLaunchdJob(name string, data launchdTemplateData) []byte {
-	tmpl, err := template.ParseFS(embedded, name+".tmpl")
-	if err != nil {
-		panic(err)
-	}
-	var buf bytes.Buffer
-	if err := tmpl.Execute(&buf, data); err != nil {
-		panic(err)
-	}
-	return buf.Bytes()
-}
-
-// jobSetLaunchd renders both launchd job sets. The installer and procmgr daemons have no -exp variant.
-func jobSetLaunchd(stableData, expData launchdTemplateData) map[string][]byte {
+// jobSetLaunchd renders both launchd job sets. The process manager has no -exp variant: a
+// configuration experiment leaves it on its stable job.
+func jobSetLaunchd(stableData, expData installerTemplateData) map[string][]byte {
 	return map[string][]byte{
-		"com.datadoghq.installer.plist":      mustRenderLaunchdJob("com.datadoghq.installer.plist", stableData),
-		"com.datadoghq.procmgr.plist":        mustRenderLaunchdJob("com.datadoghq.procmgr.plist", stableData),
-		"com.datadoghq.agent.plist":          mustRenderLaunchdJob("com.datadoghq.agent.plist", stableData),
-		"com.datadoghq.agent-exp.plist":      mustRenderLaunchdJob("com.datadoghq.agent.plist", expData),
-		"com.datadoghq.sysprobe.plist":       mustRenderLaunchdJob("com.datadoghq.sysprobe.plist", stableData),
-		"com.datadoghq.sysprobe-exp.plist":   mustRenderLaunchdJob("com.datadoghq.sysprobe.plist", expData),
-		"com.datadoghq.data-plane.plist":     mustRenderLaunchdJob("com.datadoghq.data-plane.plist", stableData),
-		"com.datadoghq.data-plane-exp.plist": mustRenderLaunchdJob("com.datadoghq.data-plane.plist", expData),
+		"com.datadoghq.procmgr.plist":        mustReadUnit("com.datadoghq.procmgr.plist", stableData, false, false),
+		"com.datadoghq.agent.plist":          mustReadUnit("com.datadoghq.agent.plist", stableData, false, false),
+		"com.datadoghq.agent-exp.plist":      mustReadUnit("com.datadoghq.agent.plist", expData, false, false),
+		"com.datadoghq.sysprobe.plist":       mustReadUnit("com.datadoghq.sysprobe.plist", stableData, false, false),
+		"com.datadoghq.sysprobe-exp.plist":   mustReadUnit("com.datadoghq.sysprobe.plist", expData, false, false),
+		"com.datadoghq.data-plane.plist":     mustReadUnit("com.datadoghq.data-plane.plist", stableData, false, false),
+		"com.datadoghq.data-plane-exp.plist": mustReadUnit("com.datadoghq.data-plane.plist", expData, false, false),
+		"com.datadoghq.installer.plist":      mustReadUnit("com.datadoghq.installer.plist", stableData, false, false),
+		"com.datadoghq.installer-exp.plist":  mustReadUnit("com.datadoghq.installer.plist", expData, false, false),
 	}
 }
 
+// Installer units here record false, so the opt-out is sticky across daemon-driven upgrades.
 func unitSetSystemd(stableData, expData installerTemplateData, ambiantCapabilitiesSupported bool) map[string][]byte {
 	units := map[string][]byte{
 		"datadog-agent.service":                mustReadUnit("datadog-agent.service", stableData, ambiantCapabilitiesSupported, false),
@@ -211,10 +181,12 @@ func unitSetPrivilegedRshell(stableData, expData installerTemplateData, ambiantC
 // Getting the procmgr units will fallback to the systemd units if not find.
 func unitSetProcmgr(stableData, expData installerTemplateData, ambiantCapabilitiesSupported bool) map[string][]byte {
 	units := map[string][]byte{
-		"datadog-agent.service":             mustReadUnit("datadog-agent.service", stableData, ambiantCapabilitiesSupported, true),
-		"datadog-agent-exp.service":         mustReadUnit("datadog-agent.service", expData, ambiantCapabilitiesSupported, true),
-		"datadog-agent-procmgr.service":     mustReadUnit("datadog-agent-procmgr.service", stableData, ambiantCapabilitiesSupported, true),
-		"datadog-agent-procmgr-exp.service": mustReadUnit("datadog-agent-procmgr.service", expData, ambiantCapabilitiesSupported, true),
+		"datadog-agent.service":               mustReadUnit("datadog-agent.service", stableData, ambiantCapabilitiesSupported, true),
+		"datadog-agent-exp.service":           mustReadUnit("datadog-agent.service", expData, ambiantCapabilitiesSupported, true),
+		"datadog-agent-installer.service":     mustReadUnit("datadog-agent-installer.service", stableData, ambiantCapabilitiesSupported, true),
+		"datadog-agent-installer-exp.service": mustReadUnit("datadog-agent-installer.service", expData, ambiantCapabilitiesSupported, true),
+		"datadog-agent-procmgr.service":       mustReadUnit("datadog-agent-procmgr.service", stableData, ambiantCapabilitiesSupported, true),
+		"datadog-agent-procmgr-exp.service":   mustReadUnit("datadog-agent-procmgr.service", expData, ambiantCapabilitiesSupported, true),
 	}
 	return units
 }
@@ -336,29 +308,19 @@ var (
 	}
 	// macOS has a single install root: /opt/datadog-agent holds the binaries alongside etc,
 	// etc-exp, run and logs. A configuration experiment changes only which configuration
-	// directory the Agent reads, so both job sets run the very same binaries and differ in
-	// EtcDir, the label suffix and whether launchd keeps them alive.
-	stableDataLaunchd = launchdTemplateData{
-		LabelSuffix: "",
-		ProgramDir:  "/opt/datadog-agent",
-		EtcDir:      "/opt/datadog-agent/etc",
-		Supervised:  true,
-		Stable:      true,
-		RunDir:      "/opt/datadog-agent/run",
-		LogDir:      "/opt/datadog-agent/logs",
-		AgentUser:   "_dd-agent",
-		AgentGroup:  "daemon",
+	// directory the Agent reads, so both job sets run the same binaries.
+	// The launchd jobs share the systemd units' template data: the run and log directories are
+	// under InstallDir, and the root-only state directory and the Agent's account are written in
+	// the job definitions themselves.
+	stableDataLaunchd = installerTemplateData{
+		InstallDir: "/opt/datadog-agent",
+		EtcDir:     "/opt/datadog-agent/etc",
+		Stable:     true,
 	}
-	expDataLaunchd = launchdTemplateData{
-		LabelSuffix: "-exp",
-		ProgramDir:  "/opt/datadog-agent",
-		EtcDir:      "/opt/datadog-agent/etc-exp",
-		Supervised:  false,
-		Stable:      false,
-		RunDir:      "/opt/datadog-agent/run",
-		LogDir:      "/opt/datadog-agent/logs",
-		AgentUser:   "_dd-agent",
-		AgentGroup:  "daemon",
+	expDataLaunchd = installerTemplateData{
+		InstallDir: "/opt/datadog-agent",
+		EtcDir:     "/opt/datadog-agent/etc-exp",
+		Stable:     false,
 	}
 
 	windowsEmbeddedLayouts = []embeddedLayout{
@@ -376,3 +338,30 @@ var (
 		{subdir: "darwin", units: jobSetLaunchd(stableDataLaunchd, expDataLaunchd)},
 	}
 )
+
+// darwinProcmgrCodegenData renders the macOS entries with their final paths.
+var darwinProcmgrCodegenData = installerTemplateData{
+	InstallDir: "/opt/datadog-agent",
+	EtcDir:     "/opt/datadog-agent/etc",
+	Stable:     true,
+}
+
+func darwinProcmgrYAMLSet() map[string][]byte {
+	return map[string][]byte{
+		"datadog-agent-sysprobe.yaml": mustRenderYAMLConfig("datadog-agent-sysprobe-darwin.yaml", darwinProcmgrCodegenData),
+	}
+}
+
+// A sibling of darwin/, not a child: launchdJobs embeds darwin/ and expects only job definitions.
+var darwinProcmgrEmbeddedLayouts = []embeddedLayout{
+	{subdir: "darwin-pm/processes.d", units: darwinProcmgrYAMLSet()},
+}
+
+// launchdUnitSupervisorEmbeddedLayouts renders the configuration experiment's unit supervisor job.
+// It has no experiment variant and is not one of the Agent's jobs, so it is a sibling of darwin/:
+// every stable definition in darwin/ is loaded at install.
+var launchdUnitSupervisorEmbeddedLayouts = []embeddedLayout{
+	{subdir: "darwin-supervisor", units: map[string][]byte{
+		"com.datadoghq.supervisor.plist": mustReadUnit("com.datadoghq.supervisor.plist", stableDataLaunchd, false, false),
+	}},
+}

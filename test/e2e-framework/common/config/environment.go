@@ -37,6 +37,7 @@ const (
 	DDInfraOSDescriptor                     = "osDescriptor" // osDescriptor is expected in the format: <osFamily>:<osVersion>:<osArch>, see components/os/descriptor.go
 	DDInfraOSImageID                        = "osImageID"
 	DDInfraOSImageIDUseLatest               = "osImageIDUseLatest"
+	DDInfraOSArch                           = "osArch" // osArch selects the architecture (x86_64 or arm64) of Linux EC2 hosts, even when the suite sets their OS, see scenarios/aws/ec2/host_selection.go
 	DDInfraDeployFakeintakeWithLoadBalancer = "deployFakeintakeWithLoadBalancer"
 	DDInfraExtraResourcesTags               = "extraResourcesTags"
 	DDInfraSSHUser                          = "sshUser"
@@ -117,6 +118,7 @@ type Env interface {
 	InfraEnvironmentNames() []string
 	InfraOSDescriptor() string
 	InfraOSImageID() string
+	InfraOSArch() string
 	KubernetesVersion() string
 	KubeNodeURL() string
 	KindVersion() string
@@ -168,6 +170,9 @@ type CloudEnv interface {
 	InternalRegistry() string
 	// DatadogPublicRegistry returns the registry prefix for publicly released Datadog images.
 	DatadogPublicRegistry() string
+	// DatadogDevRegistry returns the registry prefix for Datadog dev images (agent-dev). It never
+	// points to an anonymous Docker Hub pull, which Docker Hub rate-limits.
+	DatadogDevRegistry() string
 	// InternalRegistryImageTagExists returns true if the image tag exists in the internal registry.
 	InternalRegistryImageTagExists(image, tag string) (bool, error)
 	// InternalRegistryFullImagePathExists returns true if the image and tag exists in the internal registry.
@@ -229,6 +234,10 @@ func (e *CommonEnvironment) InfraOSDescriptor() string {
 
 func (e *CommonEnvironment) InfraOSImageID() string {
 	return e.GetStringWithDefault(e.InfraConfig, DDInfraOSImageID, "")
+}
+
+func (e *CommonEnvironment) InfraOSArch() string {
+	return e.GetStringWithDefault(e.InfraConfig, DDInfraOSArch, "")
 }
 
 func (e *CommonEnvironment) InfraOSImageIDUseLatest() bool {

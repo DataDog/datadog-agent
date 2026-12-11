@@ -1,4 +1,21 @@
 profiles:
+- name: par-phone-home
+  metric:
+    exclude:
+      zero_metric: true
+    metrics:
+      - name: par_phone_home.state
+        preserve_tags:
+          - state
+          - reason
+      - name: par_phone_home.transitions
+        preserve_tags:
+          - state
+          - reason
+  schedule:
+    start_after: 30
+    iterations: 0
+    period: 900
 - name: checks
   metric:
     exclude:
@@ -19,8 +36,17 @@ profiles:
         preserve_tags:
           - check_name
           - state
+      - name: checks.metadata_message_oversized
+        preserve_tags:
+          - check_name
+          - kind
+          - truncated
+      - name: checks.metadata_message_oversized_bytes
+        preserve_tags:
+          - check_name
+          - kind
       - name: pymem.inuse
-      - name: health_platform.issues_detected
+      - name: health_platform.active_issues
         preserve_tags:
           - issue_type
           - severity
@@ -82,9 +108,6 @@ profiles:
         preserve_tags:
           - truncated
           - line_type
-      - name: logs.auto_multi_line_default_total_lines
-      - name: logs.auto_multi_line_default_would_combine
-      - name: logs.auto_multi_line_default_would_truncate
       - name: logs_destination.destination_workers
       - name: points.sent
         preserve_tags:
@@ -92,6 +115,18 @@ profiles:
       - name: points.dropped
         preserve_tags:
           - domain
+      - name: aggregator.dogstatsd_type_mismatch
+      - name: aggregator.checks_type_mismatch
+      # Metadata payloads over the serializer size limits are dropped before
+      # reaching the forwarder, so they are invisible from intake.
+      - name: serializer.metadata_payload_dropped
+        preserve_tags:
+          - reason
+          - payload_type
+      - name: serializer.metadata_payload_dropped_bytes
+        preserve_tags:
+          - compressed
+          - payload_type
       - name: transactions.input_count
         preserve_tags:
           - domain
@@ -119,6 +154,37 @@ profiles:
     start_after: 30
     iterations: 0
     period: 900
+# Intake routing (comp/intakerouting) serves every telemetry type, so it is not part of logs-and-metrics.
+- name: intake-routing
+  metric:
+    exclude:
+      zero_metric: true
+    metrics:
+      - name: intake_routing.queries
+        preserve_tags:
+          - status
+      - name: intake_routing.preflights
+        preserve_tags:
+          - status
+      - name: intake_routing.switches
+        preserve_tags:
+          - telemetry_type
+          - direction
+      - name: intake_routing.rejected_answers
+        preserve_tags:
+          - telemetry_type
+          - reason
+      - name: intake_routing.skipped_endpoints
+        preserve_tags:
+          - telemetry_type
+          - reason
+      - name: intake_routing.active_overrides
+        preserve_tags:
+          - telemetry_type
+  schedule:
+    start_after: 30
+    iterations: 0
+    period: 900
 - name: agent-performance
   metric:
     exclude:
@@ -128,23 +194,29 @@ profiles:
         preserve_tags:
           - kind
           - pod_name
+          - container_name
       - name: agent_performance.container_terminated
         preserve_tags:
           - kind
           - pod_name
+          - container_name
           - reason
+          - exit_code
       - name: agent_performance.memory_usage
         preserve_tags:
           - kind
           - pod_name
+          - container_name
       - name: agent_performance.memory_limit
         preserve_tags:
           - kind
           - pod_name
+          - container_name
       - name: agent_performance.cpu_usage
         preserve_tags:
           - kind
           - pod_name
+          - container_name
   schedule:
     start_after: 30
     iterations: 0
@@ -219,6 +291,25 @@ profiles:
     start_after: 600
     iterations: 0
     period: 14400
+- name: forwarder_stats
+  metric:
+    exclude:
+      zero_metric: true
+    metrics:
+      - name: forwarder.http_errors
+        preserve_tags:
+          - code
+          - endpoint
+          - forwarder
+      - name: forwarder.errors
+        preserve_tags:
+          - error_type
+          - endpoint
+          - forwarder
+  schedule:
+    start_after: 30
+    iterations: 0
+    period: 900
 - name: csi-driver
   metric:
     exclude:
@@ -394,17 +485,6 @@ profiles:
     start_after: 30
     iterations: 0
     period: 900
-- name: trace-agent
-  metric:
-    exclude:
-      zero_metric: true
-    metrics:
-      - name: trace.enabled
-      - name: trace.working
-  schedule:
-    start_after: 60
-    iterations: 0
-    period: 900
 - name: gpu
   metric:
     exclude:
@@ -418,6 +498,16 @@ profiles:
         - status:disabled
     metrics:
       - name: gpu.device_total
+        preserve_tags:
+          - gpu_device
+          - gpu_virtualization_mode
+          - gpu_architecture
+          - gpu_slicing_mode
+          - gpu_nvlink_capable
+          - gpu_nvlink_version
+          - gpu_driver_version
+          - gpu_sharing_mode
+      - name: amd_gpu.device_total
       # GPU telemetry uses nested subsystems (e.g. "gpu__collectors"), and only the first
       # "__" of the Prometheus name is normalized, so the second one must be kept here.
       - name: gpu.collectors__created
@@ -499,15 +589,15 @@ profiles:
       - name: cluster_checks.unscheduled_check
         preserve_tags:
           - config_source
+      - name: instrumentation_controller.resources
+      - name: instrumentation_controller.section_resources
+        preserve_tags:
+          - section
       - name: language_detection_patcher.patches
         preserve_tags:
           - owner_kind
           - status
-      - name: instrumentation_controller.resources
-      - name: instrumentation_controller.reconciliations
-        preserve_tags:
-          - section
-          - status
+      - name: metadata_streaming.history_resyncs
       - name: workloadmeta.stored_entities
         preserve_tags:
           - kind
@@ -519,16 +609,26 @@ profiles:
       - name: workloadmeta.pull_errors
         preserve_tags:
           - collector_id
+      - name: workloadmeta.notifications_sent
+        preserve_tags:
+          - subscriber_name
+          - status
+          - dropped_event
       - name: appsec_injector.watched_changes
         preserve_tags:
           - proxy_type
           - operation
           - success
+          - reason
       - name: appsec_injector.sidecar_mutations
         preserve_tags:
           - proxy_type
           - outcome
           - reason
+      - name: appsec_injector.enabled
+        preserve_tags:
+          - proxy_type
+          - mode
   schedule:
     start_after: 30
     iterations: 0
@@ -539,27 +639,92 @@ profiles:
       zero_metric: true
     metrics:
       - name: injector.processes_added_to_injection_tracker
+        preserve_tags:
+          - ddinjector_version
       - name: injector.processes_removed_from_injection_tracker
+        preserve_tags:
+          - ddinjector_version
       - name: injector.processes_skipped_subsystem
+        preserve_tags:
+          - ddinjector_version
       - name: injector.processes_skipped_container
+        preserve_tags:
+          - ddinjector_version
       - name: injector.processes_skipped_protected
+        preserve_tags:
+          - ddinjector_version
       - name: injector.processes_skipped_system
+        preserve_tags:
+          - ddinjector_version
       - name: injector.processes_skipped_excluded
+        preserve_tags:
+          - ddinjector_version
       - name: injector.injection_attempts
+        preserve_tags:
+          - ddinjector_version
       - name: injector.injection_attempt_failures
+        preserve_tags:
+          - ddinjector_version
       - name: injector.injection_max_time_us
+        preserve_tags:
+          - ddinjector_version
       - name: injector.injection_successes
+        preserve_tags:
+          - ddinjector_version
       - name: injector.injection_failures
+        preserve_tags:
+          - ddinjector_version
       - name: injector.pe_caching_failures
+        preserve_tags:
+          - ddinjector_version
       - name: injector.import_directory_restoration_failures
+        preserve_tags:
+          - ddinjector_version
       - name: injector.pe_memory_allocation_failures
+        preserve_tags:
+          - ddinjector_version
       - name: injector.pe_injection_context_allocated
+        preserve_tags:
+          - ddinjector_version
       - name: injector.pe_injection_context_cleanedup
+        preserve_tags:
+          - ddinjector_version
       - name: injector.crashes_during_injection
+        preserve_tags:
+          - ddinjector_version
       - name: injector.crashes_post_injection
+        preserve_tags:
+          - ddinjector_version
       - name: injector.boot_recovery_crash_boots_detected
+        preserve_tags:
+          - ddinjector_version
       - name: injector.boot_recovery_driver_self_disabled
+        preserve_tags:
+          - ddinjector_version
       - name: injector.boot_recovery_stability_timer_fired
+        preserve_tags:
+          - ddinjector_version
+      - name: injector.processes_automatically_added_to_skip_list
+        preserve_tags:
+          - ddinjector_version
+      - name: injector.processes_skipped_default
+        preserve_tags:
+          - ddinjector_version
+      - name: injector.processes_skipped_custom
+        preserve_tags:
+          - ddinjector_version
+      - name: injector.processes_skipped_crash_recovery
+        preserve_tags:
+          - ddinjector_version
+      - name: injector.processes_skipped_signature_policy
+        preserve_tags:
+          - ddinjector_version
+      - name: injector.processes_signature_policy_unknown
+        preserve_tags:
+          - ddinjector_version
+      - name: injector.processes_skipped_short_name
+        preserve_tags:
+          - ddinjector_version
   schedule:
     start_after: 30
     iterations: 0
@@ -635,11 +800,26 @@ profiles:
       # only populated for the `errors_in_log` and `warnings_in_log` findings; every other finding carries them
       # empty. They are bounded on the producing side: the values come from ADP's `file!()`/`line!()` rather than
       # from any log message, and the number of distinct locations reported per finding is capped.
+      #
+      # `config_key` and `worker_name` say what the problem is about, for the few log sites where the location alone
+      # cannot: the configuration key ADP's compatibility check warned about or rejected, and the name of the child
+      # that the supervisor reported as failed. Every other point carries them empty. They are bounded on the
+      # producing side too: each is only read from records logged by specific ADP modules, and those modules fill it
+      # from a closed set. Config keys come from ADP's generated configuration classifier and are never values.
+      # Worker names are string constants in ADP's source. See `subjectTargets` in
+      # `comp/dataplane/preflightmode/impl/capture.go`.
+      #
+      # `spawn_stage` and `spawn_error` are the step a `spawn_failed` run failed at and the class of its error, and
+      # are only populated for that finding. Both come from closed sets of constants, never from error text.
       - name: data_plane.preflight_mode_finding
         preserve_tags:
           - finding
           - source_file
           - source_line
+          - config_key
+          - worker_name
+          - spawn_stage
+          - spawn_error
       - name: data_plane.preflight_mode_duration_seconds
   schedule:
     # Preflight mode runs once at startup, for at least minPreflightModeDuration (90s, see
@@ -654,6 +834,27 @@ profiles:
     start_after: 120 # 2 minutes
     iterations: 0
     period: 900
+- name: config-schema
+  metric:
+    exclude:
+      zero_metric: true
+    metrics:
+      # Settings of datadog.yaml and system-probe.yaml violating their schema, see comp/core/schema/impl/telemetry.go.
+      # `setting` is a schema-declared key (`unknown` otherwise) and `error` is derived from the schema only, so
+      # neither carries the configured value.
+      - name: config.schema_violations
+        preserve_tags:
+          - config
+          - setting
+          - source
+          - install_method
+          - error
+  schedule:
+    # The configuration is validated once at startup: the gauge doesn't change afterwards, so it's only reported
+    # periodically for long-running Agents to keep showing up in queries.
+    start_after: 30
+    iterations: 0
+    period: 43200 # 12 hours
 # Support troubleshooting bundle, gated behind a remote flag.
 - name: troubleshooting
   remote_flag: troubleshooting_coat_bundle

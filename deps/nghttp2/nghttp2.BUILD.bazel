@@ -1,11 +1,26 @@
 load("@@//bazel/rules/dd_packaging:dd_cc_packaged.bzl", "dd_cc_packaged")
+load("@@//compliance/rules:purl.bzl", "purl_for_generic")
+load("@nghttp2_constants//:constants.bzl", "URL", "VERSION")
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_shared_library")
 load("@rules_license//rules:license.bzl", "license")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup", "pkg_files")
 
 package(
-    default_applicable_licenses = [":license"],
+    default_package_metadata = [":package_metadata"],
     default_visibility = ["//visibility:private"],
+)
+
+package_metadata(
+    name = "package_metadata",
+    attributes = [
+        ":license",
+    ],
+    purl = purl_for_generic(
+        download_url = URL,
+        package = "nghttp2",
+        version = VERSION,
+    ),
 )
 
 license(
@@ -16,7 +31,7 @@ license(
     visibility = ["//visibility:public"],
 )
 
-SO_VERSION = "14.25.1"
+SO_VERSION = "14.29.5"
 
 PUBLIC_HEADERS = [
     "lib/includes/nghttp2/nghttp2ver.h",
@@ -29,6 +44,8 @@ PUBLIC_HEADERS = [
 cc_library(
     name = "libnghttp2",
     srcs = [
+        "lib/nghttp2_alpn.c",
+        "lib/nghttp2_alpn.h",
         "lib/nghttp2_buf.c",
         "lib/nghttp2_buf.h",
         "lib/nghttp2_callbacks.c",
@@ -54,8 +71,6 @@ cc_library(
         "lib/nghttp2_mem.c",
         "lib/nghttp2_mem.h",
         "lib/nghttp2_net.h",
-        "lib/nghttp2_npn.c",
-        "lib/nghttp2_npn.h",
         "lib/nghttp2_option.c",
         "lib/nghttp2_option.h",
         "lib/nghttp2_outbound_item.c",
@@ -119,9 +134,9 @@ pkg_files(
 
 dd_cc_packaged(
     name = "nghttp2_pkg",
+    data = [":header_files"],
     dest_dir = "embedded/lib",
     input = ":nghttp2",
-    installed_files = [":header_files"],
     version = SO_VERSION,
     visibility = ["//visibility:public"],
 )

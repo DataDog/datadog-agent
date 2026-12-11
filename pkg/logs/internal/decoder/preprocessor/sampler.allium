@@ -33,12 +33,12 @@
 --     process — tokens flow from the upstream Aggregator's
 --     AggregatedMessageWithTokens.tokens. The Sampler treats
 --     tokens as opaque inputs whose semantics are described in
---     tokenizer.allium.
+--     pkg/logs/tokenizer/tokenizer.allium.
 --   - Caller-side selection of which Sampler implementation a
 --     particular log source uses. That is a preprocessor
 --     configuration concern, not part of the contract.
 
-use "./tokenizer.allium" as tokenizer
+use "../../../tokenizer/tokenizer.allium" as tokenizer
 
 ------------------------------------------------------------
 -- Value Types
@@ -78,6 +78,8 @@ contract Sampler {
     -- AggregatedMessageWithTokens.tokens). It returns either the
     -- input message — possibly with sampling-related tags
     -- appended — or null to signal the message should be dropped.
+    -- The caller handles checkpoint accounting for drops. The
+    -- sampler itself never creates a checkpoint-only marker.
     --
     -- Samplers may be stateless (NoopSampler) or stateful
     -- (AdaptiveSampler tracks per-pattern credits and a pattern
@@ -93,6 +95,7 @@ contract Sampler {
     -- here as a property. Its operational semantics — that flush
     -- drains any buffered message and produces a fresh observation
     -- on every read — are carried by FlushDrainsBuffer below.
+    -- A null flush result means there is no buffered message to emit.
     flush: Message?
 
     @invariant Determinism

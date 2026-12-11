@@ -3,8 +3,6 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-//go:build !e2eunit
-
 package installer
 
 import (
@@ -44,8 +42,8 @@ func (s *testDotnetLibraryInstallSuite) BeforeTest(suiteName, testName string) {
 }
 
 func (s *testDotnetLibraryInstallSuite) AfterTest(suiteName, testName string) {
-	s.Installer().Purge()
 	s.baseIISSuite.AfterTest(suiteName, testName)
+	s.Installer().Purge()
 }
 
 // TestInstallUninstallDotnetLibraryPackage tests installing and uninstalling the Datadog APM Library for .NET using the Datadog installer.
@@ -183,7 +181,7 @@ func (s *testDotnetLibraryInstallSuite) installDotnetAPMLibrary() {
 	// TODO remove override once image is published in prod
 	output, err := s.Installer().InstallPackage("datadog-apm-library-dotnet",
 		unixinstaller.WithVersion("3.19.0-pipeline.67351320.beta.sha-c05ddfb1-1"),
-		unixinstaller.WithRegistry("install.datad0g.com.internal.dda-testing.com"),
+		unixinstaller.WithRegistry("install.datad0g.com"),
 	)
 	s.Require().NoErrorf(err, "failed to install the dotnet library package: %s", output)
 }
@@ -192,7 +190,7 @@ func (s *testDotnetLibraryInstallSuite) installDotnetAPMLibraryWithVersion(versi
 	// TODO remove override once image is published in prod
 	output, err := s.Installer().InstallPackage("datadog-apm-library-dotnet",
 		unixinstaller.WithVersion(version),
-		unixinstaller.WithRegistry("install.datad0g.com.internal.dda-testing.com"),
+		unixinstaller.WithRegistry("install.datad0g.com"),
 	)
 	s.Require().NoErrorf(err, "failed to install the dotnet library package: %s", output)
 }

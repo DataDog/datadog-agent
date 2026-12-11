@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from functools import wraps
 from pathlib import Path, PurePosixPath
-from subprocess import check_output, list2cmdline
+from subprocess import list2cmdline
 from types import SimpleNamespace
 
 import requests
@@ -28,7 +28,7 @@ from invoke.context import Context
 from invoke.exceptions import Exit
 
 from tasks.libs.common.color import Color, color_message
-from tasks.libs.common.constants import ALLOWED_REPO_ALL_BRANCHES, REPO_PATH
+from tasks.libs.common.constants import ALLOWED_REPO_ALL_BRANCHES, GITHUB_REPO_NAME, REPO_PATH
 from tasks.libs.common.get_payload_version import get_payload_version
 from tasks.libs.common.git import get_commit_sha, get_default_branch, set_git_config
 from tasks.libs.releasing.version import get_version
@@ -204,18 +204,8 @@ def get_bazel_python_home(rtloader_lib):
     return None
 
 
-def get_embedded_path(ctx):
-    base = os.path.dirname(os.path.abspath(__file__))
-    task_repo_root = os.path.abspath(os.path.join(base, "..", ".."))
-    git_repo_root = get_root()
-    gopath_root = f"{get_gopath(ctx)}/src/github.com/DataDog/datadog-agent"
-
-    for root_candidate in [task_repo_root, git_repo_root, gopath_root]:
-        test_embedded_path = os.path.join(root_candidate, "dev")
-        if os.path.exists(test_embedded_path):
-            return test_embedded_path
-
-    return None
+def get_embedded_path():
+    return get_repo_root() / "dev"
 
 
 def get_repo_root():
@@ -303,7 +293,7 @@ def get_build_flags(
     headless_mode=False,
     arch: Arch | None = None,
     include_python: bool = False,
-    platform: str | None = None,
+    target_platform: str | None = None,
 ):
     """
     Build the common value for both ldflags and gcflags, and return an env accordingly.
@@ -313,7 +303,7 @@ def get_build_flags(
     """
     if arch is None:
         arch = Arch.from_str(os.getenv("GOARCH") or "local")
-    target_platform = _resolve_target_platform(platform)
+    target_platform = _resolve_target_platform(target_platform)
 
     gcflags = ""
     ldflags = get_version_ldflags(ctx, install_path=install_path)
@@ -328,9 +318,7 @@ def get_build_flags(
         env['CGO_LDFLAGS_ALLOW'] = "-Wl,--wrap=.*"
 
     if embedded_path is None:
-        embedded_path = get_embedded_path(ctx)
-        if embedded_path is None:
-            raise Exit("unable to locate embedded path please check your setup or set --embedded-path")
+        embedded_path = get_embedded_path()
 
     rtloader_lib, rtloader_headers, rtloader_common_headers = get_rtloader_paths(embedded_path, rtloader_root)
     if not python_home_3:
@@ -384,7 +372,11 @@ def get_build_flags(
         extra_cgo_flags += f" -I{rtloader_headers}"
     if include_python and rtloader_common_headers:
         extra_cgo_flags += f" -I{rtloader_common_headers}"
-    env['CGO_CFLAGS'] = os.environ.get('CGO_CFLAGS', '') + extra_cgo_flags
+    # Go's default is -O2 -g, and only when CGO_CFLAGS is unset. Setting the
+    # variable drops both. -O2 stays first so a later -O from the environment
+    # still wins; -g stays off.
+    inherited = os.environ.get('CGO_CFLAGS', '').strip()
+    env['CGO_CFLAGS'] = ' '.join(flag for flag in ('-O2', inherited, extra_cgo_flags.strip()) if flag)
 
     if sys.platform == 'linux' and target_platform == "win32":
         # fake the minimum windows version
@@ -464,13 +456,17 @@ def get_build_flags(
             # Set the sysroot flag for the cross compiler
             sysroot = "/opt/aix-cross/sysroot"
             env["CGO_CFLAGS"] = env.get("CGO_CFLAGS", "") + f" --sysroot={sysroot} -maix64"
-            env["CGO_LDFLAGS"] = env.get("CGO_LDFLAGS", "") + f" --sysroot={sysroot} -maix64 -Wl,-brtl -Wl,-bbigtoc"
+            env["CGO_LDFLAGS"] = env.get("CGO_LDFLAGS", "") + f" --sysroot={sysroot} -maix64 -Wl,-bbigtoc"
 
             # Go's DWARF-on-AIX support probes the external linker but fails to parse the output of
             # our gcc based cross compiler. -w skips the probe outright
             ldflags += "-w "
             # Ignore multiple definition errors
-            ldflags += "-extldflags=-Wl,--allow-multiple-definition "
+            # -brtl only for the final link: in CGO_LDFLAGS, the AIX linker records a ".." import that Go rejects
+            ldflags += "-extldflags=-Wl,--allow-multiple-definition,-brtl "
+    # Bazel's Go SDK follows the 64-bit kernel, so pin the armhf image's 32-bit userland, with cgo
+    elif platform.machine() == "aarch64" and platform.architecture()[0] == "32bit":
+        env |= {"CGO_ENABLED": "1", "GOARCH": "arm"}
 
     return ldflags, gcflags, env
 
@@ -489,8 +485,9 @@ def get_version_ldflags(ctx, install_path=None):
     """
 
     payload_v = get_payload_version()
-    commit = get_commit_sha(ctx, short=True)
     full_commit = get_commit_sha(ctx, short=False)
+    # Keep the length in sync with bazel/rules/variables/variables.bzl.
+    commit = full_commit[:8]
     version = get_version(ctx, include_git=True)
     version_url_safe = get_version(ctx, include_git=True, url_safe=True, include_pipeline_id=True)
     package_version = os.getenv('PACKAGE_VERSION', version)
@@ -511,27 +508,13 @@ def get_version_ldflags(ctx, install_path=None):
             #       it's also hardcoded in Generate-OCIPackage.ps1
             package_version = f"{package_version}-1"
         elif sys.platform == 'darwin':
-            # Restricted to macOS: this PR only implements macOS Fleet config, and must not
-            # change version-stamping behavior on any other platform, so the fix below is
-            # scoped to darwin rather than applied to the shared branch below.
+            # Fleet Automation health-checks the host against this value. Only the OCI layout,
+            # <root>/datadog-packages/<product>/<version>, carries the version in the install path;
+            # the .dmg is built into a staging directory such as $TMPDIR/datadog-agent-build/bin,
+            # whose last component is not a version, so keep the default there.
             if PurePosixPath(install_path).parent.parent.name == "datadog-packages":
-                # Only the OCI/fleet-managed layout encodes the package version in the install
-                # path, as <root>/datadog-packages/<product>/<version>. Every other layout has
-                # no version to recover there, so taking the last component would stamp a
-                # directory name: a build-time staging directory such as the macOS DMG's
-                # $TMPDIR/datadog-agent-build/bin yields "bin".
-                # Fleet Automation health-checks the host against this value, so a wrong one
-                # makes every config deployment to that host fail before any config is pushed.
                 package_version = PurePosixPath(install_path).name
-            # else: not an OCI-shaped path (e.g. the DMG staging directory above), so leave
-            # package_version at its PACKAGE_VERSION/version default instead of stamping it.
         else:
-            # Pre-existing behavior, unchanged by this PR: stamps the install path's last
-            # component whenever it isn't "datadog-agent", which mis-stamps a product name for
-            # non-agent deb/rpm installs (e.g. /opt/datadog-installer, /opt/datadog-dogstatsd)
-            # instead of leaving package_version at its PACKAGE_VERSION/version default. This
-            # is the same bug the darwin branch above fixes; left alone here because fixing
-            # Linux/Windows version-stamping is out of scope for a macOS-only change.
             install_dir = os.path.basename(install_path)
             if install_dir != "datadog-agent":
                 package_version = install_dir
@@ -540,18 +523,21 @@ def get_version_ldflags(ctx, install_path=None):
     return ldflags
 
 
-def get_go_version():
+def msgo_embedded_lib_rpath(install_path):
     """
-    Get the version of Go used
-    """
-    return check_output(['go', 'version']).decode('utf-8').strip()
+    Return the -r linker argument of a Linux msgo (FIPS) binary, which dlopens OpenSSL from the embedded lib directory.
 
-
-def get_root():
+    Mirrors EMBEDDED_LIB_DIRS in bazel/rules/variables/variables.bzl, so that a binary gets the same RUNPATH whichever
+    build system links it. The paths are absolute, as installed: OCI packages are built in their versioned directory,
+    <root>/datadog-packages/datadog-agent/<version>, and unpacked there, and $ORIGIN is ignored for secure-execution
+    processes, such as the FIPS installer's children. In those versioned directories, also look in the stable one:
+    upgrades run the new installer before its version is unpacked.
     """
-    Get the root of the Go project
-    """
-    return check_output(['git', 'rev-parse', '--show-toplevel']).decode('utf-8').strip()
+    rpath = [f"{install_path}/embedded/lib"]
+    package_path = PurePosixPath(install_path).parent
+    if package_path.parent.name == "datadog-packages":
+        rpath.append(f"{package_path}/stable/embedded/lib")
+    return ":".join(rpath)
 
 
 @contextmanager
@@ -632,6 +618,14 @@ def set_gitconfig_in_ci(ctx):
     if running_in_ci():
         set_git_config(ctx, 'user.name', 'github-actions[bot]')
         set_git_config(ctx, 'user.email', 'github-actions[bot]@users.noreply.github.com')
+
+
+DEFAULT_GITLAB_PROJECT_URL = f"https://gitlab.ddbuild.io/{GITHUB_REPO_NAME}"
+
+
+def gitlab_project_url() -> str:
+    """URL of the GitLab project running this job, so links also work from mirrors of the repository."""
+    return os.environ.get("CI_PROJECT_URL") or DEFAULT_GITLAB_PROJECT_URL
 
 
 @contextmanager

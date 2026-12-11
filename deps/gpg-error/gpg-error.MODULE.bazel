@@ -1,0 +1,30 @@
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+GPG_ERROR_VERSION = "1.61"
+
+GPG_ERROR_URL = "https://www.gnupg.org/ftp/gcrypt/libgpg-error/libgpg-error-{0}.tar.bz2".format(GPG_ERROR_VERSION)
+
+# Read by gpg-error.BUILD.bazel (package_metadata purl, gpg-error.h version).
+constants_repo(
+    name = "gpg_error_constants",
+    items = {
+        "URL": GPG_ERROR_URL,
+        "VERSION": GPG_ERROR_VERSION,
+    },
+)
+
+http_archive(
+    name = "gpg-error",
+    files = {
+        "config-linux-x86_64.h": "//deps/gpg-error:config-linux-x86_64.h",
+        "config-linux-aarch64.h": "//deps/gpg-error:config-linux-aarch64.h",
+        "BUILD.bazel": "//deps/gpg-error:gpg-error.BUILD.bazel",
+    },
+    sha256 = "7a85413f2bc354f4f8aa832b718af122e48965e9e0eb9012ee659c13c6385c93",
+    strip_prefix = "libgpg-error-{}".format(GPG_ERROR_VERSION),
+    urls = [
+        GPG_ERROR_URL,
+    ],
+)

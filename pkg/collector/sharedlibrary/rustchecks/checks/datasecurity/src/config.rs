@@ -1,3 +1,8 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2026-present Datadog, Inc.
+
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -26,7 +31,9 @@ impl CheckConfig {
 }
 
 /// Instance configuration for the datasecurity check.
-#[derive(Debug, Default, Deserialize)]
+///
+/// No `Debug`: holds credentials (see [`Connection`]).
+#[derive(Default, Deserialize)]
 pub struct CheckConfig {
     pub task_id: String,
     pub scanning_rules: Vec<ScanningRule>,
@@ -34,7 +41,9 @@ pub struct CheckConfig {
 }
 
 /// A single scan sub task: a query to run against one data source.
-#[derive(Debug, Default, Deserialize)]
+///
+/// No `Debug`: embeds a [`Connection`].
+#[derive(Default, Deserialize)]
 pub struct SubTask {
     pub sub_task_id: String,
     pub connection: Connection,
@@ -72,12 +81,15 @@ where
 }
 
 /// Database connection parameters for a sub task.
-#[derive(Debug, Default, Deserialize)]
+///
+/// No `Debug`: a derived one would print `password` and `ssl_password` in clear text.
+#[derive(Default, Deserialize)]
 pub struct Connection {
-    /// Hostname, or a directory path for a Unix socket (e.g. `/var/run/postgresql`).
+    /// Hostname, or a Unix socket directory for engines that support it (MySQL is TCP only).
     pub host: String,
-    #[serde(default = "default_port")]
-    pub port: u16,
+    /// `None` means the engine's default port.
+    #[serde(default)]
+    pub port: Option<u16>,
     pub dbname: String,
     #[serde(default)]
     pub username: String,
@@ -110,10 +122,6 @@ pub enum SslMode {
     #[default]
     #[serde(other)]
     Allow,
-}
-
-fn default_port() -> u16 {
-    5432
 }
 
 fn default_application_name() -> String {
