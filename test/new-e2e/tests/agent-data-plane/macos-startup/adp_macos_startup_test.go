@@ -10,6 +10,7 @@
 package macosstartup
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -210,10 +211,10 @@ func parseLaunchdPrint(out string) (launchdJob, error) {
 		}
 	}
 	if !hasState {
-		return job, fmt.Errorf("no top-level state")
+		return job, errors.New("no top-level state")
 	}
 	if !hasRuns {
-		return job, fmt.Errorf("no top-level runs")
+		return job, errors.New("no top-level runs")
 	}
 	return job, nil
 }
@@ -224,7 +225,7 @@ func (s *adpMacOSStartupSuite) dumpDiagnostics() {
 	s.logCommand("launchctl print", "sudo launchctl print "+adpLaunchdJob)
 	s.logCommand("macOS version", "sw_vers")
 	s.logCommand("CPU architecture", "uname -m")
-	s.logCommand("data_plane settings", fmt.Sprintf("sudo grep -n data_plane %s", datadogYAML))
+	s.logCommand("data_plane settings", "sudo grep -n data_plane "+datadogYAML)
 	// A panic message goes to stderr, which launchd sends to launchd_data_plane.log, not to the ADP log.
 	s.logCommand("panic lines", fmt.Sprintf("sudo grep -h panicked %s/*.log | tail -n 20", logDir))
 	s.logCommand("launchd_data_plane.log", fmt.Sprintf("sudo tail -n 50 %s/launchd_data_plane.log", logDir))
