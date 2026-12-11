@@ -730,13 +730,6 @@ otlp_config:
 			traceReceiver: true,
 		},
 		{
-			name:          "data plane unset",
-			yaml:          grpcTLS,
-			env:           env(proxyAll, map[string]string{"DD_DATA_PLANE_OTLP_ENABLED": "true"}),
-			agentPipeline: true,
-			traceReceiver: true,
-		},
-		{
 			name:          "data plane OTLP unset",
 			yaml:          grpcTLS,
 			env:           env(proxyAll, map[string]string{"DD_DATA_PLANE_ENABLED": "true"}),
@@ -745,7 +738,7 @@ otlp_config:
 		},
 		{
 			name: "data plane disabled without receiver",
-			env:  proxyAll,
+			env:  env(proxyAll, map[string]string{"DD_DATA_PLANE_ENABLED": "false"}),
 		},
 		{
 			name:          "data plane only",

@@ -74,12 +74,12 @@ func init() {
 	)
 	models["connect"] = rules.Any(
 		rules.On(Enum("connect_addr_family_approvers", 0, 50), "connect.addr.family"),
-		rules.On(InetFamily("connect_addr_family_approvers"),
-			"connect.addr.port", "connect.addr.ip", "connect.addr.is_public", "connect.addr.hostname"),
+		rules.On(Port("connect_port_approvers", "connect_addr_family_approvers", 100), "connect.addr.port"),
+		rules.On(InetFamily("connect_addr_family_approvers"), "connect.addr.ip", "connect.addr.is_public", "connect.addr.hostname"),
 	)
 	models["bind"] = rules.Any(
 		rules.On(Enum("bind_addr_family_approvers", 0, 50), "bind.addr.family"),
-		rules.On(Port("bind_port_approvers", 100), "bind.addr.port"),
+		rules.On(Port("bind_port_approvers", "bind_addr_family_approvers", 100), "bind.addr.port"),
 		rules.On(InetFamily("bind_addr_family_approvers"), "bind.addr.ip", "bind.addr.is_public"),
 	)
 }

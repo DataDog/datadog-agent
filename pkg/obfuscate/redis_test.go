@@ -310,6 +310,18 @@ func TestRedisObfuscator(t *testing.T) {
 			"SADD key ?",
 		},
 		{
+			"PFADD key element [element ...]",
+			"PFADD key ?",
+		},
+		{
+			"PFADD visitors alice@example.com 203.0.113.7",
+			"PFADD visitors ?",
+		},
+		{
+			"PFADD visitors",
+			"PFADD visitors",
+		},
+		{
 			"GEODIST key member1 member2 [unit]",
 			"GEODIST key ?",
 		},

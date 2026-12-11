@@ -270,9 +270,13 @@ After reactivation to a supported kind, only anomalies after the cutoff are
 emitted; suppressed candidates are not retained. Direct `UNSET` assignments are
 not gated. Engine resets clear kinds, and series eviction clears pipeline state.
 
-The default pipeline routes `STABLE` series to the configured stable pipeline
-and `LINEAR` series to a Holt residual detector (constructor defaults, no extra
-pipeline gate; Holt's own gates apply). Each kind has one registration sharing
+The default pipeline routes `STABLE` series to the configured stable pipeline.
+`LINEAR` routing is configured under `anomaly_detection.metric_pipeline.linear`
+(`enabled: false` by default; testbench params use `linear`). When enabled,
+`LINEAR` series route to a `LinearPipeline` wrapping `HoltResidualDetector`
+(`linear_pipeline:holt_residual`) with optional `linear.holt_residual` window
+overrides (`warmup_points`, `residual_window`).
+Each kind has one registration sharing
 the same type-to-aggregation policy for `GaugeType` and `RateType` (average) and
 `CountType`, `CounterType`, and `MonotonicCountType` (sum); `AggregateCount` counts
 submissions rather than event values. Other types remain unrouted.

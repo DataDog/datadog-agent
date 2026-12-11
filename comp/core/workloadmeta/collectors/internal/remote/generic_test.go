@@ -23,13 +23,16 @@ import (
 	ipcmock "github.com/DataDog/datadog-agent/comp/core/ipc/mock"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	"github.com/DataDog/datadog-agent/pkg/config/model"
 )
 
 // flakyClient records when it opens streams, which send responses messages and
-// fail after lifetime, as a server lacking the service does.
+// fail after lifetime, as a server lacking the service does. Quiet streams wait
+// for their context instead.
 type flakyClient struct {
 	responses int
 	lifetime  time.Duration
+	quiet     bool
 
 	mu     sync.Mutex
 	opened []time.Time
@@ -44,7 +47,7 @@ func (c *flakyClient) StreamEntities(ctx context.Context) (Stream, error) {
 		return nil, ctx.Err()
 	}
 	c.opened = append(c.opened, time.Now())
-	return &flakyStream{responses: c.responses, lifetime: c.lifetime}, nil
+	return &flakyStream{ctx: ctx, done: ctx.Done(), responses: c.responses, lifetime: c.lifetime, quiet: c.quiet}, nil
 }
 
 func (c *flakyClient) gaps() []time.Duration {
@@ -58,11 +61,18 @@ func (c *flakyClient) gaps() []time.Duration {
 }
 
 type flakyStream struct {
+	ctx       context.Context
+	done      <-chan struct{} // of ctx, taken as the stream opens, as gRPC does
 	responses int
 	lifetime  time.Duration
+	quiet     bool
 }
 
 func (s *flakyStream) Recv() (interface{}, error) {
+	if s.quiet {
+		<-s.done
+		return nil, status.FromContextError(s.ctx.Err()).Err()
+	}
 	if s.responses == 0 {
 		time.Sleep(s.lifetime)
 		return nil, status.Error(codes.Unimplemented, "unknown service")
@@ -85,10 +95,9 @@ func (nopHandler) HandleResponse(workloadmeta.Component, interface{}) ([]workloa
 	return nil, nil
 }
 
-// runFor runs a collector streaming from client for d of fake time and
-// returns the delays between the streams it opened.
-func runFor(t *testing.T, client *flakyClient, d time.Duration) []time.Duration {
-	cfg := configmock.New(t)
+// runFor runs a collector with cfg streaming from client for d of fake time
+// and returns the delays between the streams it opened.
+func runFor(t *testing.T, cfg model.Reader, client *flakyClient, d time.Duration) []time.Duration {
 	ipc := ipcmock.New(t)
 	var gaps []time.Duration
 	synctest.Test(t, func(*testing.T) {
@@ -119,7 +128,7 @@ func runFor(t *testing.T, client *flakyClient, d time.Duration) []time.Duration 
 }
 
 func TestRunBacksOffFailingStreams(t *testing.T) {
-	gaps := runFor(t, &flakyClient{}, time.Minute)
+	gaps := runFor(t, configmock.New(t), &flakyClient{}, time.Minute)
 
 	require.GreaterOrEqual(t, len(gaps), 4)
 	assert.GreaterOrEqual(t, slices.Min(gaps), 250*time.Millisecond)
@@ -127,7 +136,7 @@ func TestRunBacksOffFailingStreams(t *testing.T) {
 }
 
 func TestRunResetsBackoffOnResponse(t *testing.T) {
-	gaps := runFor(t, &flakyClient{responses: 1}, time.Minute)
+	gaps := runFor(t, configmock.New(t), &flakyClient{responses: 1}, time.Minute)
 
 	require.GreaterOrEqual(t, len(gaps), 60)
 	assert.LessOrEqual(t, slices.Max(gaps), 750*time.Millisecond)
@@ -136,8 +145,23 @@ func TestRunResetsBackoffOnResponse(t *testing.T) {
 // TestRunResetsBackoffAfterLongStream checks that a stream outliving the longest
 // delay restarts the delays, as a quiet stream that breaks now and then does.
 func TestRunResetsBackoffAfterLongStream(t *testing.T) {
-	gaps := runFor(t, &flakyClient{lifetime: 10 * time.Minute}, 2*time.Hour)
+	gaps := runFor(t, configmock.New(t), &flakyClient{lifetime: 10 * time.Minute}, 2*time.Hour)
 
 	require.GreaterOrEqual(t, len(gaps), 10)
 	assert.LessOrEqual(t, slices.Max(gaps), 10*time.Minute+750*time.Millisecond)
+}
+
+// TestRunTimesOutQuietStreams checks that a stream quiet for the receive
+// timeout gives way to the next one, as with
+// workloadmeta.remote.recv_without_timeout false.
+func TestRunTimesOutQuietStreams(t *testing.T) {
+	cfg := configmock.New(t)
+	cfg.SetInTest("workloadmeta.remote.recv_without_timeout", false)
+	gaps := runFor(t, cfg, &flakyClient{quiet: true}, 25*time.Minute)
+
+	require.Len(t, gaps, 2)
+	for _, gap := range gaps {
+		assert.GreaterOrEqual(t, gap, streamRecvTimeout)
+		assert.Less(t, gap, streamRecvTimeout+time.Second)
+	}
 }

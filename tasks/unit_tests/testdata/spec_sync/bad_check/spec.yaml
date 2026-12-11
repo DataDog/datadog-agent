@@ -1,0 +1,17 @@
+name: bad_check
+fleet_configurable: true
+version: 1.0.0
+files:
+- name: bad_check.yaml
+  example_name: conf.yaml.default
+  options:
+  - template: instances
+    options:
+    - name: port
+      fleet_configurable: true
+      value:
+        type: integer
+        example: "<PORT>"
+      description: |
+        An integer option whose example is a string placeholder, which is invalid.
+      required: false

@@ -23,7 +23,7 @@ import (
 )
 
 func (c *Collector) scanImage(ctx context.Context, fanalImage ftypes.Image, scanOptions sbom.ScanOptions) (*Report, error) {
-	trivyReport, osFallback, err := scanWithOSFallback(ctx, fanalImage.Name(), scanOptions, func(ctx context.Context, artifactOption artifact.Option) (*types.Report, error) {
+	trivyReport, fb, err := scanWithOSFallback(ctx, fanalImage.Name(), scanOptions, func(ctx context.Context, artifactOption artifact.Option) (*types.Report, error) {
 		cache := trivycache.NewMemoryCache()
 		imageArtifact, err := image2.NewArtifact(fanalImage, cache, artifactOption)
 		if err != nil {
@@ -35,5 +35,5 @@ func (c *Collector) scanImage(ctx context.Context, fanalImage ftypes.Image, scan
 		return nil, fmt.Errorf("unable to marshal report to sbom format, err: %w", err)
 	}
 
-	return c.buildReport(trivyReport, trivyReport.Metadata.ImageID, osFallback)
+	return c.buildReport(trivyReport, trivyReport.Metadata.ImageID, fb)
 }
