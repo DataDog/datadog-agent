@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -43,6 +44,7 @@ import (
 	"github.com/gosnmp/gosnmp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/atomic"
 	"go.uber.org/fx"
 )
@@ -2692,6 +2694,49 @@ community_string: public
 	// check Cancel does not panic when called with single check
 	// it shouldn't try to stop discovery
 	chk.Cancel()
+}
+
+func TestDiscoveryCancelDuringRun(t *testing.T) {
+	mockConfig := configmock.New(t)
+	mockConfig.SetInTest("run_path", t.TempDir())
+	deps := createDeps(t)
+	profile.SetConfdPathAndCleanProfiles()
+
+	sess := session.CreateMockSession()
+	sess.On("Get", mock.Anything).Return(&gosnmp.SnmpPacket{}, errors.New("unreachable"))
+	sessionFactory := func(*checkconfig.CheckConfig) (session.Session, error) {
+		return sess, nil
+	}
+	chk := Check{sessionFactory: sessionFactory, workerRunDeviceCheckErrors: atomic.NewUint64(0)}
+	senderManager := deps.Demultiplexer
+
+	// language=yaml
+	rawInstanceConfig := []byte(`
+network_address: 10.10.0.0/30
+community_string: public
+`)
+	err := chk.Configure(senderManager, integration.FakeConfigHash, rawInstanceConfig, []byte(``), "test", "provider")
+	require.NoError(t, err)
+
+	sender := mocksender.NewMockSenderWithSenderManager(chk.ID(), senderManager)
+	sender.SetupAcceptAll()
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		assert.NoError(t, chk.Run())
+	}()
+	go func() {
+		defer wg.Done()
+		chk.Cancel()
+	}()
+	wg.Wait()
+
+	assert.NoError(t, chk.Run())
+	diagnoses, err := chk.GetDiagnoses()
+	assert.NoError(t, err)
+	assert.Empty(t, diagnoses)
 }
 
 func TestDeviceScansAreRequested(t *testing.T) {
