@@ -9,13 +9,16 @@
 package trivy
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -31,6 +34,7 @@ import (
 
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/sbom"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/ddtrivy"
 )
 
@@ -154,6 +158,126 @@ func TestScanFilesystemLicenseFile(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "the SBOM lacks the example package")
+}
+
+// A syncBuffer collects the output of a logger.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// TestScanFilesystemUnreadable scans a root with a directory the scan cannot
+// list, as dd-agent cannot list an Oracle home, and a dpkg database it cannot
+// open in a directory it can list, and checks the log names both.
+func TestScanFilesystemUnreadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	root := t.TempDir()
+	oracle := filepath.Join(root, "opt", "oracle")
+	require.NoError(t, os.MkdirAll(filepath.Join(oracle, "lib"), 0o755))
+	require.NoError(t, os.Chmod(oracle, 0))
+	t.Cleanup(func() { os.Chmod(oracle, 0o755) })
+	status := filepath.Join(root, "var", "lib", "dpkg", "status")
+	require.NoError(t, os.MkdirAll(filepath.Dir(status), 0o755))
+	require.NoError(t, os.WriteFile(status, []byte("Package: example\n"), 0o644))
+	require.NoError(t, os.Chmod(status, 0))
+
+	var out syncBuffer
+	logger, err := log.LoggerFromWriterWithMinLevel(&out, log.InfoLvl)
+	require.NoError(t, err)
+	log.SetupLogger(logger, "info")
+	t.Cleanup(func() { log.SetupLogger(log.Disabled(), "off") })
+
+	c := NewCollectorForCLI()
+	_, err = c.ScanFilesystem(t.Context(), root, sbom.ScanOptions{Analyzers: []string{OSAnalyzers, LanguagesAnalyzers}}, true)
+	require.NoError(t, err)
+	log.Flush()
+	assert.Contains(t, out.String(), fmt.Sprintf("SBOM scan of %s could not read 2 paths: %q, %q", root, oracle, status))
+}
+
+func TestUnreadablePaths(t *testing.T) {
+	errStop := errors.New("stop the walk")
+	var handled []string
+	var opt artifact.Option
+	opt.WalkerOption.ErrorCallback = func(pathname string, _ error) error {
+		handled = append(handled, pathname)
+		if pathname == "home/oracle" {
+			return errStop
+		}
+		return nil
+	}
+	var u unreadablePaths
+	u.watch(&opt)
+
+	denied := fmt.Errorf("failed to analyze file: %w", &fs.PathError{Op: "open", Path: "b.jar", Err: fs.ErrPermission})
+	for _, p := range []string{"opt/oracle/lib/b.jar", "root", "opt/oracle/lib/b.jar"} {
+		require.NoError(t, opt.WalkerOption.ErrorCallback(p, denied))
+	}
+	require.ErrorIs(t, opt.WalkerOption.ErrorCallback("home/oracle", denied), errStop, "the answer of the error callback of the scan stands")
+	require.NoError(t, opt.WalkerOption.ErrorCallback("proc/1/fd/3", fs.ErrNotExist))
+
+	assert.Len(t, handled, 5, "the error callback of the scan handles every error")
+	assert.Equal(t, `3 paths: "/opt/oracle/lib/b.jar", "/root", "/home/oracle"`, u.summary("/"))
+}
+
+func TestUnreadablePathsOrder(t *testing.T) {
+	var u unreadablePaths
+	for i := range maxUnreadableNamed {
+		u.add(fmt.Sprintf("etc/private%02d", i))
+	}
+	for _, p := range []string{"root", "usr/share/polkit-1/rules.d", "u01/app/oracle", "usr/local/app/lib", "srv/www", "opt/oracle"} {
+		u.add(p)
+	}
+	msg := u.summary("/")
+	assert.True(t, strings.HasPrefix(msg, fmt.Sprintf(`%d paths: "/opt/oracle", "/srv/www", "/u01/app/oracle", "/usr/local/app/lib", "/root", "/etc/private00", `, maxUnreadableNamed+6)), msg)
+	assert.True(t, strings.HasSuffix(msg, " and 6 more"), msg)
+	assert.NotContains(t, msg, "polkit")
+}
+
+func TestUnreadablePathsQuoted(t *testing.T) {
+	var u unreadablePaths
+	u.add("var/crash/x\n2026-12-10 12:00:00 UTC | CORE | ERROR | forged")
+	assert.Equal(t, `1 path: "/var/crash/x\n2026-12-10 12:00:00 UTC | CORE | ERROR | forged"`, u.summary("/"))
+}
+
+func TestUnreadablePathsBounds(t *testing.T) {
+	var u unreadablePaths
+	for i := range maxUnreadableKept {
+		u.add(fmt.Sprintf("opt/app/lib/%04d.jar", i))
+	}
+	u.add("opt/app/lib/0000.jar")
+	msg := u.summary("/")
+	assert.True(t, strings.HasPrefix(msg, fmt.Sprintf(`%d paths: "/opt/app/lib/0000.jar", "/opt/app/lib/0001.jar", `, maxUnreadableKept)), msg)
+	assert.True(t, strings.HasSuffix(msg, fmt.Sprintf(" and %d more", maxUnreadableKept-maxUnreadableNamed)), msg)
+	assert.Equal(t, maxUnreadableNamed, strings.Count(msg, "/opt/"))
+
+	// A shallow path past the bound comes first all the same.
+	u.add("opt/oracle")
+	msg = u.summary("/")
+	assert.True(t, strings.HasPrefix(msg, fmt.Sprintf(`more than %d paths: "/opt/oracle", "/opt/app/lib/0000.jar", `, maxUnreadableKept)), msg)
+	assert.True(t, strings.HasSuffix(msg, " and others"), msg)
+	assert.Equal(t, maxUnreadableNamed, strings.Count(msg, "/opt/"))
+}
+
+func TestUnreadablePathsWithoutCallback(t *testing.T) {
+	var opt artifact.Option
+	var u unreadablePaths
+	u.watch(&opt)
+	assert.Nil(t, opt.WalkerOption.ErrorCallback)
+	assert.Empty(t, u.summary("/"))
 }
 
 func TestGetDefaultArtifactOption(t *testing.T) {

@@ -53,6 +53,12 @@ type Collector interface {
 	Shutdown()
 }
 
+// A ResultRecorder is a Collector that keeps the results of the scans that the
+// scanner's queue runs for it, such as the last host SBOM for flares.
+type ResultRecorder interface {
+	RecordResult(sbom.ScanResult)
+}
+
 // Collectors values
 var Collectors map[string]Collector
 

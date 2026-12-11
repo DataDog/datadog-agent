@@ -7,6 +7,8 @@
 
 package pinger
 
+import "context"
+
 // WindowsPinger is a structure for pinging
 // hosts in Windows
 type WindowsPinger struct {
@@ -25,9 +27,9 @@ func New(cfg Config) (Pinger, error) {
 }
 
 // Ping takes a host sends ICMP ping
-func (p *WindowsPinger) Ping(host string) (*Result, error) {
+func (p *WindowsPinger) Ping(ctx context.Context, host string) (*Result, error) {
 	// We set privileged to true, per pro-bing's docs
 	// but it's not actually privileged
 	// https://github.com/prometheus-community/pro-bing#windows
-	return RunPing(&p.cfg, host)
+	return RunPingContext(ctx, &p.cfg, host)
 }

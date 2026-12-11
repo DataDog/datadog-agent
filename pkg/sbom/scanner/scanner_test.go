@@ -931,3 +931,57 @@ func TestScanOSOnlyAfterTimeout(t *testing.T) {
 		})
 	}
 }
+
+// recordingCollector is a mock collector that keeps the results the scanner's
+// queue hands it.
+type recordingCollector struct {
+	*collectors.MockCollector
+	recorded chan sbom.ScanResult
+}
+
+func (c recordingCollector) RecordResult(result sbom.ScanResult) { c.recorded <- result }
+
+// TestRecordResult checks that the scanner's queue hands a ResultRecorder the
+// results of its scans, failed and successful.
+func TestRecordResult(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := configmock.New(t)
+		cfg.Set("sbom.scan_queue.base_backoff", "200ms", model.SourceAgentRuntime)
+		cfg.Set("sbom.scan_queue.max_backoff", "600ms", model.SourceAgentRuntime)
+
+		mockCollector := collectors.NewMockCollector()
+		collector := recordingCollector{MockCollector: mockCollector, recorded: make(chan sbom.ScanResult, 2)}
+		resultCh := make(chan sbom.ScanResult, 2)
+		failResult := sbom.ScanResult{Error: errors.New("scan failed")}
+		okResult := sbom.ScanResult{Report: mockReport{id: "/"}}
+		mockCollector.On("Options").Return(sbom.ScanOptions{})
+		mockCollector.On("Scan", mock.Anything, mock.Anything).Return(failResult).Once()
+		mockCollector.On("Scan", mock.Anything, mock.Anything).Return(okResult).Once()
+		mockCollector.On("Channel").Return(resultCh)
+		mockCollector.On("Shutdown")
+		mockCollector.On("Type").Return(collectors.HostScanType)
+
+		scanner := NewScanner(cfg, map[string]collectors.Collector{"mock": collector}, option.None[workloadmeta.Component]())
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		scanner.Start(ctx)
+
+		require.NoError(t, scanner.Scan(&scanRequest{collectorName: "mock", id: "/", scanRequestType: sbom.ScanFilesystemType}))
+		receiveScanResult(t, resultCh, "failed scan")
+		receiveScanResult(t, resultCh, "retried scan")
+		for _, want := range []sbom.ScanResult{failResult, okResult} {
+			select {
+			case got := <-collector.recorded:
+				assert.Equal(t, want.Error, got.Error)
+				assert.Equal(t, want.Report, got.Report)
+			case <-time.After(5 * time.Second):
+				t.Fatal("a scan was not recorded")
+			}
+		}
+		select {
+		case got := <-collector.recorded:
+			t.Errorf("unexpected recorded result %v", got)
+		case <-time.After(time.Second):
+		}
+	})
+}

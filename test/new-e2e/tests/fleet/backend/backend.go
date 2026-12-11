@@ -3,223 +3,30 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-// Package backend contains a fake fleet backend for use in tests.
+// Package backend resolves the package catalog and the versions the fleet tests upgrade between.
 package backend
 
 import (
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
-	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/cenkalti/backoff/v7"
 	"github.com/google/go-containerregistry/pkg/crane"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	goversion "github.com/hashicorp/go-version"
 	"github.com/stretchr/testify/require"
-	"golang.org/x/crypto/nacl/box"
 	"golang.org/x/mod/semver"
 
-	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 )
-
-// Backend is the fake fleet backend.
-type Backend struct {
-	t    func() *testing.T
-	host *environments.Host
-}
-
-// New creates a new Backend.
-func New(t func() *testing.T, host *environments.Host) *Backend {
-	return &Backend{t: t, host: host}
-}
-
-// FileOperationType is the type of operation to perform on the config.
-type FileOperationType string
-
-const (
-	// FileOperationPatch patches the config at the given path with the given JSON patch (RFC 6902).
-	FileOperationPatch FileOperationType = "patch"
-	// FileOperationMergePatch merges the config at the given path with the given JSON merge patch (RFC 7396).
-	FileOperationMergePatch FileOperationType = "merge-patch"
-	// FileOperationJQ transforms the config at the given path by running a jq transform over it.
-	FileOperationJQ FileOperationType = "jq"
-	// FileOperationDelete deletes the config at the given path.
-	FileOperationDelete FileOperationType = "delete"
-)
-
-// ConfigOperations is the list of operations to perform on the config.
-type ConfigOperations struct {
-	DeploymentID   string          `json:"deployment_id"`
-	FileOperations []FileOperation `json:"file_operations"`
-}
-
-// FileOperation is the operation to perform on a config.
-type FileOperation struct {
-	FileOperationType FileOperationType `json:"file_op"`
-	FilePath          string            `json:"file_path"`
-	Patch             json.RawMessage   `json:"patch,omitempty"`
-	Transform         string            `json:"transform,omitempty"`
-	Arguments         json.RawMessage   `json:"arguments,omitempty"`
-}
-
-// getSecretsPubKey gets the public key for the secrets.
-func (b *Backend) getSecretsPubKey() (*[32]byte, error) {
-	// Get public signing key
-	rcStatus, err := b.RemoteConfigStatus()
-	if err != nil {
-		return nil, fmt.Errorf("error getting remote config status: %w", err)
-	}
-	publicKey, err := base64.StdEncoding.DecodeString(rcStatus.SecretsPubKey)
-	if err != nil {
-		return nil, fmt.Errorf("error decoding secrets public key: %w", err)
-	}
-	if len(publicKey) != 32 {
-		return nil, fmt.Errorf("unexpected public key length: got %d, want 32", len(publicKey))
-	}
-	var pk [32]byte
-	copy(pk[:], publicKey)
-	return &pk, nil
-}
-
-// StartConfigExperiment starts a config experiment for the given package.
-func (b *Backend) StartConfigExperiment(operations ConfigOperations, secrets map[string]string) error {
-	b.t().Logf("Starting config experiment")
-	rawOperations, err := json.Marshal(operations)
-	if err != nil {
-		return err
-	}
-
-	flags := []string{"datadog-agent", string(rawOperations)}
-	if len(secrets) > 0 {
-		publicKey, err := b.getSecretsPubKey()
-		require.NoError(b.t(), err)
-		// For each secret, encrypt it with the public key and add the flag to the list
-		for key, secret := range secrets {
-			encryptedSecret, err := box.SealAnonymous(nil, []byte(secret), publicKey, rand.Reader)
-			if err != nil {
-				return fmt.Errorf("error encrypting secret: %w", err)
-			}
-			flags = append(flags, fmt.Sprintf("--secret=%s=%s", key, base64.StdEncoding.EncodeToString(encryptedSecret)))
-		}
-	}
-
-	output, err := b.runDaemonCommandWithRestart("start-config-experiment", flags...)
-	if err != nil {
-		return fmt.Errorf("%w, output: %s", err, output)
-	}
-	b.t().Logf("Config experiment started")
-	return nil
-}
-
-// PromoteConfigExperiment promotes a config experiment for the given package.
-func (b *Backend) PromoteConfigExperiment() error {
-	b.t().Logf("Promoting config experiment")
-	output, err := b.runDaemonCommandWithRestart("promote-config-experiment", "datadog-agent")
-	if err != nil {
-		return fmt.Errorf("%w, output: %s", err, output)
-	}
-	b.t().Logf("Config experiment promoted")
-	return nil
-}
-
-// StopConfigExperiment stops a config experiment for the given package.
-func (b *Backend) StopConfigExperiment() error {
-	b.t().Logf("Stopping config experiment")
-	output, err := b.runDaemonCommandWithRestart("stop-config-experiment", "datadog-agent")
-	if err != nil {
-		return fmt.Errorf("%w, output: %s", err, output)
-	}
-	b.t().Logf("Config experiment stopped")
-	return nil
-}
-
-// StartExperiment starts an update experiment for the given package.
-func (b *Backend) StartExperiment(pkg string, version string) error {
-	b.t().Logf("Starting update experiment for package %s version %s", pkg, version)
-	err := b.setCatalog()
-	if err != nil {
-		return fmt.Errorf("error setting catalog: %w", err)
-	}
-	var output string
-	// Download and extraction failures precede experiment state changes.
-	err = b.retry(func() error {
-		var err error
-		output, err = b.runDaemonCommandWithRestart("start-experiment", pkg, version)
-		if err != nil && !strings.Contains(err.Error(), "could not download package:") &&
-			!strings.Contains(err.Error(), "could not extract package layer:") &&
-			!strings.Contains(err.Error(), "could not extract package config layer:") {
-			return backoff.Permanent(err)
-		}
-		return err
-	}, backoff.WithMaxTries(3), backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)))
-	if err != nil {
-		return fmt.Errorf("%w, output: %s", err, output)
-	}
-	b.t().Logf("Experiment started")
-	return nil
-}
-
-// PromoteExperiment promotes an update experiment for the given package.
-func (b *Backend) PromoteExperiment(pkg string) error {
-	b.t().Logf("Promoting update experiment for package %s", pkg)
-	output, err := b.runDaemonCommand("promote-experiment", pkg)
-	if err != nil {
-		return fmt.Errorf("%w, output: %s", err, output)
-	}
-	b.t().Logf("Experiment promoted")
-	return nil
-}
-
-// StopExperiment stops an update experiment for the given package.
-func (b *Backend) StopExperiment(pkg string) error {
-	b.t().Logf("Stopping update experiment for package %s", pkg)
-	output, err := b.runDaemonCommandWithRestart("stop-experiment", pkg)
-	if err != nil {
-		return fmt.Errorf("%w, output: %s", err, output)
-	}
-	b.t().Logf("Experiment stopped")
-	return nil
-}
-
-// RemoteConfigStatusPackage returns the status of the remote config for a given package.
-func (b *Backend) RemoteConfigStatusPackage(packageName string) (daemon.RemoteConfigStatePackage, error) {
-	status, err := b.RemoteConfigStatus()
-	if err != nil {
-		return daemon.RemoteConfigStatePackage{}, err
-	}
-	for _, pkg := range status.Packages {
-		if pkg.Package == packageName {
-			return pkg, nil
-		}
-	}
-	return daemon.RemoteConfigStatePackage{}, fmt.Errorf("package %s not found", packageName)
-}
-
-// RemoteConfigStatus returns the status of the remote config.
-func (b *Backend) RemoteConfigStatus() (daemon.RemoteConfigState, error) {
-	status, err := b.runDaemonCommand("rc-status")
-	if err != nil {
-		return daemon.RemoteConfigState{}, err
-	}
-	var remoteConfigState daemon.RemoteConfigState
-	err = json.Unmarshal([]byte(status), &remoteConfigState)
-	if err != nil {
-		return daemon.RemoteConfigState{}, err
-	}
-	return remoteConfigState, nil
-}
 
 // Branch is the branch of the package.
 type Branch string
@@ -339,39 +146,24 @@ func (c *Catalog) PreviousMinorVersions(branch Branch, pkg, currentVersion strin
 	return versions, nil
 }
 
-func (b *Backend) setCatalog() error {
-	b.t().Logf("Setting catalog")
-	catalog := b.Catalog()
+// DaemonCatalog returns the catalog in the form `datadog-installer daemon set-catalog` takes.
+func (c *Catalog) DaemonCatalog() daemon.Catalog {
 	var entries []daemon.PackageEntry
-	for _, entry := range catalog.packages {
+	for _, entry := range c.packages {
 		entries = append(entries, entry.PackageEntry)
 	}
-	serializedCatalog, err := json.Marshal(daemon.Catalog{Packages: entries})
-	if err != nil {
-		return err
-	}
-	output, err := b.runDaemonCommand("set-catalog", string(serializedCatalog))
-	if err != nil {
-		return fmt.Errorf("%w, output: %s", err, output)
-	}
-	return nil
+	return daemon.Catalog{Packages: entries}
 }
 
 var cachedCatalog *Catalog
 var cachedCatalogOnce sync.Once
-
-// Catalog returns the catalog.
-func (b *Backend) Catalog() *Catalog {
-	return LoadCatalog(b.t())
-}
 
 // LoadCatalog resolves the shared package catalog without requiring a provisioned
 // host, allowing upgrade tests to enumerate their source versions before setup.
 func LoadCatalog(t *testing.T) *Catalog {
 	t.Helper()
 	cachedCatalogOnce.Do(func() {
-		b := &Backend{t: func() *testing.T { return t }}
-		catalog, err := b.getCatalog(false)
+		catalog, err := getCatalog(t, false)
 		if err != nil {
 			t.Fatalf("error getting catalog: %v", err)
 			return
@@ -388,18 +180,17 @@ func LoadCatalog(t *testing.T) *Catalog {
 // Existing Fleet scenarios continue to use the unfiltered shared catalog.
 func LoadUpgradeHistoryCatalog(t *testing.T) *Catalog {
 	t.Helper()
-	b := &Backend{t: func() *testing.T { return t }}
-	catalog, err := b.getCatalog(true)
+	catalog, err := getCatalog(t, true)
 	require.NoError(t, err, "loading upgrade history catalog")
 	return catalog
 }
 
-func (b *Backend) getCatalog(upgradeHistory bool) (*Catalog, error) {
+func getCatalog(t *testing.T, upgradeHistory bool) (*Catalog, error) {
 	var catalog Catalog
 
 	urls := []string{"installtesting.datad0g.com/agent-package:pipeline-" + packages.PipelineID()}
 	var prodTags []string
-	err := b.retry(func() error {
+	err := retry(t, func() error {
 		var err error
 		if upgradeHistory {
 			prodTags, err = getReleasedImageTags("install.datadoghq.com/agent-package")
@@ -416,7 +207,7 @@ func (b *Backend) getCatalog(upgradeHistory bool) (*Catalog, error) {
 	}
 	for _, url := range urls {
 		var version string
-		err := b.retry(func() error {
+		err := retry(t, func() error {
 			var err error
 			version, err = getImageVersion(url)
 			if err == nil && upgradeHistory && !validPackageVersion(version) {
@@ -451,185 +242,12 @@ func (b *Backend) getCatalog(upgradeHistory bool) (*Catalog, error) {
 	return &catalog, nil
 }
 
-// retry retries fn until it succeeds or opts exhaust it.
-func (b *Backend) retry(fn func() error, opts ...backoff.RetryOption) error {
-	b.t().Helper()
-	_, err := backoff.Retry(b.t().Context(), func() (struct{}, error) {
+func retry(t *testing.T, fn func() error, opts ...backoff.RetryOption) error {
+	_, err := backoff.Retry(t.Context(), func() (struct{}, error) {
 		return struct{}{}, fn()
 	}, opts...)
 	return err
 }
-
-func (b *Backend) runDaemonCommandWithRestart(command string, args ...string) (string, error) {
-	var originalPID int
-	err := b.retry(func() error {
-		var err error
-		originalPID, err = b.getDaemonPID()
-		return err
-	}, backoff.WithMaxTries(10), backoff.WithBackOff(backoff.NewConstantBackOff(1*time.Second)))
-	if err != nil {
-		return "", err
-	}
-	output, err := b.runDaemonCommand(command, args...)
-	if err != nil {
-		return "", err
-	}
-	// Windows promptly reuses freed PIDs, so the restarted daemon can get its
-	// original PID back; having seen it stopped also proves the restart.
-	daemonStopped := false
-	err = b.retry(func() error {
-		newPID, err := b.getDaemonPID()
-		if errors.Is(err, errDaemonNotRunning) {
-			daemonStopped = true
-		}
-		if err != nil {
-			return err
-		}
-		if newPID == originalPID && !daemonStopped {
-			return fmt.Errorf("daemon PID %d is still running and was never seen stopped", newPID)
-		}
-		return nil
-	}, backoff.WithMaxTries(30), backoff.WithBackOff(backoff.NewConstantBackOff(15*time.Second)))
-	if err != nil {
-		return "", fmt.Errorf("error waiting for daemon to restart: %w", err)
-	}
-	return output, nil
-}
-
-func (b *Backend) runDaemonCommand(command string, args ...string) (string, error) {
-	var baseCommand string
-	// quoteArg wraps an argument so the remote shell passes it through to the
-	// daemon executable byte-for-byte. The JSON payloads we send contain
-	// characters that are significant to the shell: double quotes (both bare,
-	// from json.Marshal's structure, and backslash-escaped, from quoted string
-	// values such as a jq transform), spaces, and jq variables like $new_env.
-	var quoteArg func(string) string
-	switch b.host.RemoteHost.OSFamily {
-	case e2eos.LinuxFamily:
-		// POSIX shells treat everything inside single quotes literally, so the
-		// argument reaches the daemon unchanged. An embedded single quote is
-		// emitted as '\''.
-		quoteArg = func(arg string) string {
-			return `'` + strings.ReplaceAll(arg, `'`, `'\''`) + `'`
-		}
-		baseCommand = "sudo datadog-installer daemon"
-		_, err := b.host.RemoteHost.Execute(baseCommand + " --help")
-		if err != nil {
-			if !strings.Contains(err.Error(), "unknown command") {
-				return "", err
-			}
-			baseCommand = "sudo DD_BUNDLED_AGENT=installer datadog-agent daemon"
-		}
-	case e2eos.WindowsFamily:
-		// On Windows the command passes through two parsers: PowerShell (which
-		// runs the command) and the Microsoft C runtime (which the native
-		// installer.exe uses to split its command line). windowsCRTEscape produces
-		// a fully-quoted argument for the C runtime; we then wrap that in a
-		// PowerShell single-quoted string so PowerShell performs no interpolation
-		// — in particular leaving jq's $variables intact — and passes the
-		// C-runtime-quoted content through verbatim. An embedded single quote in a
-		// PowerShell literal is escaped by doubling it.
-		quoteArg = func(arg string) string {
-			return `'` + strings.ReplaceAll(windowsCRTEscape(arg), `'`, `''`) + `'`
-		}
-		baseCommand = `& "C:\Program Files\Datadog\Datadog Agent\bin\datadog-installer.exe" daemon`
-	default:
-		return "", fmt.Errorf("unsupported OS family: %v", b.host.RemoteHost.OSFamily)
-	}
-
-	err := b.retry(func() error {
-		_, err := b.host.RemoteHost.Execute(baseCommand + " rc-status")
-		return err
-	}, backoff.WithMaxTries(10))
-	if err != nil {
-		return "", fmt.Errorf("error waiting for daemon to be ready: %w", err)
-	}
-
-	var sanitizedArgs []string
-	for _, arg := range args {
-		sanitizedArgs = append(sanitizedArgs, quoteArg(arg))
-	}
-	return b.host.RemoteHost.Execute(fmt.Sprintf("%s %s %s", baseCommand, command, strings.Join(sanitizedArgs, " ")))
-}
-
-// windowsCRTEscape escapes a string into a fully-quoted argument for the
-// Microsoft C runtime command-line parser (the rules CommandLineToArgvW
-// implements), so it can be embedded in a command line handed to a native
-// executable and decoded back to its original bytes. This mirrors Go's
-// syscall.EscapeArg (which is only built on Windows, hence the reimplementation
-// here): the argument is wrapped in double quotes, each inner double quote is
-// escaped as \", and runs of backslashes that precede a quote — or the closing
-// quote — are doubled. Backslashes elsewhere (e.g. json.Marshal's \n or \uXXXX
-// escapes) are passed through as-is.
-//
-// We always add the surrounding quotes ourselves rather than letting PowerShell
-// add them: PowerShell does not quote an argument that already contains double
-// quotes (which our JSON payloads always do), so any spaces in the payload would
-// otherwise split it into multiple arguments. PowerShell passes our quoted form
-// through verbatim, and the C runtime then decodes it into a single argument.
-func windowsCRTEscape(s string) string {
-	var b strings.Builder
-	b.WriteByte('"')
-	backslashes := 0
-	for i := 0; i < len(s); i++ {
-		switch s[i] {
-		case '\\':
-			backslashes++
-		case '"':
-			// Double the preceding backslashes, then add one more to escape the quote.
-			b.WriteString(strings.Repeat(`\`, backslashes*2+1))
-			b.WriteByte('"')
-			backslashes = 0
-		default:
-			b.WriteString(strings.Repeat(`\`, backslashes))
-			b.WriteByte(s[i])
-			backslashes = 0
-		}
-	}
-	// Double trailing backslashes so they don't escape the closing quote.
-	b.WriteString(strings.Repeat(`\`, backslashes*2))
-	b.WriteByte('"')
-	return b.String()
-}
-
-func (b *Backend) getDaemonPID() (int, error) {
-	var pid string
-	var err error
-	switch b.host.RemoteHost.OSFamily {
-	case e2eos.LinuxFamily:
-		// bugfix for https://major.io/p/systemd-in-fedora-22-failed-to-restart-service-access-denied/
-		if b.host.RemoteHost.OSFlavor == e2eos.CentOS && b.host.RemoteHost.OSVersion == e2eos.CentOS7.Version {
-			_, err := b.host.RemoteHost.Execute("sudo systemctl daemon-reexec")
-			if err != nil {
-				return 0, fmt.Errorf("error reexecuting systemd: %w", err)
-			}
-		}
-		pid, err = b.host.RemoteHost.Execute(`sudo systemctl show -p MainPID datadog-agent-installer.service | cut -d= -f2`)
-		pidExp, errExp := b.host.RemoteHost.Execute(`sudo systemctl show -p MainPID datadog-agent-installer-exp.service | cut -d= -f2`)
-		pid = strings.TrimSpace(pid)
-		pidExp = strings.TrimSpace(pidExp)
-		if err != nil || errExp != nil {
-			return 0, fmt.Errorf("error getting daemon PID: %w, %w", err, errExp)
-		}
-		if pidExp != "0" {
-			pid = pidExp
-		}
-	case e2eos.WindowsFamily:
-		pid, err = b.host.RemoteHost.Execute(`(Get-CimInstance Win32_Service -Filter "Name='Datadog Installer'").ProcessId`)
-		pid = strings.TrimSpace(pid)
-	default:
-		return 0, fmt.Errorf("unsupported OS family: %v", b.host.RemoteHost.OSFamily)
-	}
-	if err != nil {
-		return 0, err
-	}
-	if pid == "0" || pid == "" {
-		return 0, errDaemonNotRunning
-	}
-	return strconv.Atoi(pid)
-}
-
-var errDaemonNotRunning = errors.New("daemon is not running")
 
 func getImageVersion(ref string) (string, error) {
 	p := v1.Platform{

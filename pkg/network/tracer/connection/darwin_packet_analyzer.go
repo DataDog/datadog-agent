@@ -395,6 +395,8 @@ func darwinTLSExtensions(body []byte, offset int) (map[uint16][]byte, bool) {
 
 func offeredDarwinTLSVersion(version uint16) uint8 {
 	switch version {
+	case tlstags.VersionSSL30:
+		return tlstags.OfferedSSLVersion30
 	case tls.VersionTLS10:
 		return tlstags.OfferedTLSVersion10
 	case tls.VersionTLS11:

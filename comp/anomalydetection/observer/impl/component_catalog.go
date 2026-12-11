@@ -104,6 +104,9 @@ type ComponentSettings struct {
 	// StablePipeline optionally overrides the stable pipeline configuration.
 	// Nil selects defaults.
 	StablePipeline *StablePipelineConfig
+	// LinearPipeline optionally overrides the linear pipeline configuration.
+	// Nil selects defaults (linear route disabled).
+	LinearPipeline *LinearPipelineConfig
 	// MetricPipelineAnomalyCutoff controls whether reactivated-series anomalies
 	// are suppressed until a fresh point is observed. Nil uses the enabled default.
 	MetricPipelineAnomalyCutoff *bool
@@ -130,6 +133,10 @@ func ApplyTestbenchDefaults(settings ComponentSettings) ComponentSettings {
 	if settings.StablePipeline == nil {
 		cfg := DefaultStablePipelineConfig()
 		settings.StablePipeline = &cfg
+	}
+	if settings.LinearPipeline == nil {
+		cfg := DefaultLinearPipelineConfig()
+		settings.LinearPipeline = &cfg
 	}
 	if settings.MetricPipelineAnomalyCutoff == nil {
 		enabled := true
@@ -477,7 +484,7 @@ func (c *componentCatalog) Instantiate(settings ComponentSettings) (
 			enabled := true
 			anomalyCutoff = &enabled
 		}
-		pipeline, pipelineErr := newDefaultMetricPipeline(settings.StablePipeline, *anomalyCutoff)
+		pipeline, pipelineErr := newDefaultMetricPipeline(settings.StablePipeline, settings.LinearPipeline, *anomalyCutoff)
 		if pipelineErr != nil {
 			return nil, nil, nil, nil, nil, pipelineErr
 		}
