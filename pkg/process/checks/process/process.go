@@ -28,6 +28,7 @@ import (
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/process/checks"
+	"github.com/DataDog/datadog-agent/pkg/process/hostinfo"
 	"github.com/DataDog/datadog-agent/pkg/process/metadata"
 	"github.com/DataDog/datadog-agent/pkg/process/metadata/parser"
 	"github.com/DataDog/datadog-agent/pkg/process/metadata/workloadmeta"
@@ -97,7 +98,7 @@ type ProcessCheck struct {
 	// ignoreZombieProcesses is.
 	submitAllZombies bool
 
-	hostInfo                   *checks.HostInfo
+	hostInfo                   *hostinfo.HostInfo
 	clock                      clock.Clock
 	lastCPUTime                cpu.TimesStat
 	lastProcs                  map[int32]*procutil.Process
@@ -148,7 +149,7 @@ type ProcessCheck struct {
 }
 
 // Init initializes the singleton ProcessCheck.
-func (p *ProcessCheck) Init(syscfg *checks.SysProbeConfig, info *checks.HostInfo, oneShot bool) error {
+func (p *ProcessCheck) Init(syscfg *checks.SysProbeConfig, info *hostinfo.HostInfo, oneShot bool) error {
 	p.hostInfo = info
 	p.sysProbeConfig = syscfg
 	p.loadZombieConfig()
@@ -526,7 +527,7 @@ func (p *ProcessCheck) Run(nextGroupID func() int32, options *checks.RunOptions)
 }
 
 func createProcCtrMessages(
-	hostInfo *checks.HostInfo,
+	hostInfo *hostinfo.HostInfo,
 	procsByCtr map[string][]*model.Process,
 	containers []*model.Container,
 	maxBatchSize int,

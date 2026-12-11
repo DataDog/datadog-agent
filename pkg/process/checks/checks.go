@@ -10,6 +10,7 @@ import (
 	model "github.com/DataDog/agent-payload/v5/process"
 
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
+	"github.com/DataDog/datadog-agent/pkg/process/hostinfo"
 )
 
 // Name for check performed by process-agent or system-probe
@@ -46,7 +47,7 @@ type Check interface {
 	// Realtime indicates if this check only runs in real-time mode
 	Realtime() bool
 	// Init initializes the check
-	Init(syscfg *SysProbeConfig, info *HostInfo, oneShot bool) error
+	Init(syscfg *SysProbeConfig, info *hostinfo.HostInfo, oneShot bool) error
 	// SupportsRunOptions returns true if the check supports RunOptions
 	SupportsRunOptions() bool
 	// Run runs the check

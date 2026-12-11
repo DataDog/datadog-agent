@@ -17,6 +17,7 @@ import (
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/process/checks"
+	"github.com/DataDog/datadog-agent/pkg/process/hostinfo"
 	"github.com/DataDog/datadog-agent/pkg/process/procutil"
 	"github.com/DataDog/datadog-agent/pkg/process/procutil/mocks"
 )
@@ -31,7 +32,7 @@ func processDiscoveryCheckWithMockProbe(t *testing.T) (*ProcessDiscoveryCheck, *
 			{CoreId: "4"},
 		},
 	}
-	info := &checks.HostInfo{
+	info := &hostinfo.HostInfo{
 		SystemInfo: sysInfo,
 	}
 
@@ -56,7 +57,7 @@ func TestProcessDiscoveryCheck(t *testing.T) {
 	check := NewProcessDiscoveryCheck(configmock.New(t), configmock.NewSystemProbe(t))
 	check.Init(
 		&checks.SysProbeConfig{},
-		&checks.HostInfo{
+		&hostinfo.HostInfo{
 			SystemInfo: &model.SystemInfo{
 				Cpus:        []*model.CPUInfo{{Number: 0}},
 				TotalMemory: 0,

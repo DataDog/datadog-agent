@@ -12,6 +12,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/config/env"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/process/checks"
+	"github.com/DataDog/datadog-agent/pkg/process/hostinfo"
 	"github.com/DataDog/datadog-agent/pkg/process/util/coreagent"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -41,14 +42,14 @@ type ProcessDiscoveryCheck struct {
 	probe      procutil.Probe
 	scrubber   *procutil.DataScrubber
 	userProbe  *checks.LookupIDProbe
-	info       *checks.HostInfo
+	info       *hostinfo.HostInfo
 	initCalled bool
 
 	maxBatchSize int
 }
 
 // Init initializes the ProcessDiscoveryCheck. It is a runtime error to call Run without first having called Init.
-func (d *ProcessDiscoveryCheck) Init(syscfg *checks.SysProbeConfig, info *checks.HostInfo, _ bool) error {
+func (d *ProcessDiscoveryCheck) Init(syscfg *checks.SysProbeConfig, info *hostinfo.HostInfo, _ bool) error {
 	d.info = info
 	d.initCalled = true
 	checks.InitScrubber(d.config, d.scrubber)

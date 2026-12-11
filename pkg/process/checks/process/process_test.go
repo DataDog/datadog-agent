@@ -36,6 +36,7 @@ import (
 	gpusubscriberfxmock "github.com/DataDog/datadog-agent/comp/process/gpusubscriber/fx-mock"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/process/checks"
+	"github.com/DataDog/datadog-agent/pkg/process/hostinfo"
 	"github.com/DataDog/datadog-agent/pkg/process/metadata"
 	"github.com/DataDog/datadog-agent/pkg/process/metadata/parser"
 	"github.com/DataDog/datadog-agent/pkg/process/procutil"
@@ -58,7 +59,7 @@ func processCheckWithMocks(t *testing.T) (*ProcessCheck, *mocks.Probe, workloadm
 			{CoreId: "4"},
 		},
 	}
-	hostInfo := &checks.HostInfo{
+	hostInfo := &hostinfo.HostInfo{
 		SystemInfo: sysInfo,
 	}
 	serviceExtractorEnabled := true

@@ -14,6 +14,7 @@ go_library(
         "//pkg/config/env",
         "//pkg/config/model",
         "//pkg/process/checks",
+        "//pkg/process/hostinfo",
         "//pkg/process/util/containers",
         "//pkg/process/util/coreagent",
         "//pkg/system-probe/api/client",
@@ -31,6 +32,7 @@ dd_agent_go_test(
     embed = [":container"],
     deps = [
         "//pkg/process/checks",
+        "//pkg/process/hostinfo",
         "//pkg/process/util/containers/mocks",
         "@com_github_datadog_agent_payload_v5//process",
         "@com_github_datadog_datadog_go_v5//statsd",

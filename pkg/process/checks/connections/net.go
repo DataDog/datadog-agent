@@ -30,6 +30,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network/indexedset"
 	"github.com/DataDog/datadog-agent/pkg/network/remoteservice"
 	"github.com/DataDog/datadog-agent/pkg/process/checks"
+	"github.com/DataDog/datadog-agent/pkg/process/hostinfo"
 	"github.com/DataDog/datadog-agent/pkg/process/metadata/parser"
 	"github.com/DataDog/datadog-agent/pkg/process/net/resolver"
 	proccontainers "github.com/DataDog/datadog-agent/pkg/process/util/containers"
@@ -69,7 +70,7 @@ type ConnectionsCheck struct {
 	sysprobeYamlConfig pkgconfigmodel.Reader
 	config             pkgconfigmodel.Reader
 
-	hostInfo               *checks.HostInfo
+	hostInfo               *hostinfo.HostInfo
 	maxConnsPerMessage     int
 	networkID              string
 	notInitializedLogLimit *log.Limit
@@ -104,7 +105,7 @@ func (c *ConnectionsCheck) hostTags() []string {
 }
 
 // Init initializes a ConnectionsCheck instance.
-func (c *ConnectionsCheck) Init(syscfg *checks.SysProbeConfig, hostInfo *checks.HostInfo, _ bool) error {
+func (c *ConnectionsCheck) Init(syscfg *checks.SysProbeConfig, hostInfo *hostinfo.HostInfo, _ bool) error {
 	c.hostInfo = hostInfo
 	c.maxConnsPerMessage = syscfg.MaxConnsPerMessage
 	c.notInitializedLogLimit = log.NewLogLimit(1, time.Minute*10)
@@ -462,7 +463,7 @@ func remapDNSStatsByOffset(c *model.Connection, indexToOffset []int32) {
 
 // Connections are split up into a chunks of a configured size conns per message to limit the message size on intake.
 func batchConnections(
-	hostInfo *checks.HostInfo,
+	hostInfo *hostinfo.HostInfo,
 	hostTags []string,
 	containerTagProvider func(string) ([]string, error),
 	processTagProvider func(int32) ([]string, error),

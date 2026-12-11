@@ -1,9 +1,9 @@
 // Unless explicitly stated otherwise all files in this repository are licensed
 // under the Apache License Version 2.0.
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
-// Copyright 2016-present Datadog, Inc.
+// Copyright 2026-present Datadog, Inc.
 
-package checks
+package hostinfo
 
 import (
 	"context"
@@ -17,6 +17,12 @@ import (
 	"time"
 
 	model "github.com/DataDog/agent-payload/v5/process"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/fx"
+	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc"
+
 	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/mock"
 	ipcclientmock "github.com/DataDog/datadog-agent/comp/core/ipc/mock"
 	"github.com/DataDog/datadog-agent/pkg/config/env"
@@ -26,11 +32,6 @@ import (
 	pbmocks "github.com/DataDog/datadog-agent/pkg/proto/pbgo/mocks/core"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
-	"go.uber.org/fx"
-	"go.uber.org/mock/gomock"
-	"google.golang.org/grpc"
 )
 
 func TestGetHostname(t *testing.T) {
@@ -40,7 +41,7 @@ func TestGetHostname(t *testing.T) {
 	cfg := configmock.New(t)
 	ipc := ipcclientmock.New(t)
 	ctx := context.Background()
-	h, err := getHostname(ctx, cfg.GetString("process_config.dd_agent_bin"), 0, ipc)
+	h, err := getHostname(ctx, cfg, cfg.GetString("process_config.dd_agent_bin"), 0, ipc)
 	assert.Nil(t, err)
 	// verify we fall back to getting os hostname
 	expectedHostname, _ := os.Hostname()
@@ -49,6 +50,7 @@ func TestGetHostname(t *testing.T) {
 
 func TestGetHostnameFromGRPC(t *testing.T) {
 	ctx := context.Background()
+	cfg := configmock.New(t)
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
@@ -60,7 +62,7 @@ func TestGetHostnameFromGRPC(t *testing.T) {
 	).Return(&pb.HostnameReply{Hostname: "unit-test-hostname"}, nil)
 
 	t.Run("hostname returns from grpc", func(t *testing.T) {
-		hostname, err := getHostnameFromGRPC(ctx,
+		hostname, err := getHostnameFromGRPC(ctx, cfg,
 			func(_ context.Context, _, _ string, _ *tls.Config, _ ...grpc.DialOption) (pb.AgentClient, error) {
 				return mockClient, nil
 			},
@@ -73,7 +75,7 @@ func TestGetHostnameFromGRPC(t *testing.T) {
 
 	t.Run("grpc client is unavailable", func(t *testing.T) {
 		grpcErr := errors.New("no grpc client")
-		hostname, err := getHostnameFromGRPC(ctx,
+		hostname, err := getHostnameFromGRPC(ctx, cfg,
 			func(_ context.Context, _, _ string, _ *tls.Config, _ ...grpc.DialOption) (pb.AgentClient, error) {
 				return nil, grpcErr
 			},
@@ -88,13 +90,13 @@ func TestGetHostnameFromGRPC(t *testing.T) {
 
 func TestGetHostnameFromCmd(t *testing.T) {
 	t.Run("valid hostname", func(t *testing.T) {
-		h, err := getHostnameFromCmd("agent-success", fakeExecCommand)
+		h, err := getHostnameFromCmd(t.Context(), "agent-success", fakeExecCommand)
 		assert.Nil(t, err)
 		assert.Equal(t, "unit_test_hostname", h)
 	})
 
 	t.Run("no hostname returned", func(t *testing.T) {
-		h, err := getHostnameFromCmd("agent-empty_hostname", fakeExecCommand)
+		h, err := getHostnameFromCmd(t.Context(), "agent-empty_hostname", fakeExecCommand)
 		assert.NotNil(t, err)
 		assert.Equal(t, "", h)
 	})
@@ -203,7 +205,7 @@ func TestResolveHostname(t *testing.T) {
 				),
 			)
 
-			hostName, err := resolveHostName(cfg, hostnameComp, ipc)
+			hostName, err := resolveHostName(t.Context(), cfg, hostnameComp, ipc)
 			assert.NoError(t, err)
 			assert.Equal(t, tc.expectedHostname, hostName)
 		})
@@ -306,10 +308,10 @@ func TestGetContainerHostType(t *testing.T) {
 // fakeExecCommand is a function that initialises a new exec.Cmd, one which will
 // simply call TestShellProcessSuccess rather than the command it is provided. It will
 // also pass through the command and its arguments as an argument to TestShellProcessSuccess
-func fakeExecCommand(command string, args ...string) *exec.Cmd {
+func fakeExecCommand(ctx context.Context, command string, args ...string) *exec.Cmd {
 	cs := []string{"-test.run=TestGetHostnameShellCmd", "--", command}
 	cs = append(cs, args...)
-	cmd := exec.Command(os.Args[0], cs...)
+	cmd := exec.CommandContext(ctx, os.Args[0], cs...)
 	cmd.Env = []string{"GO_TEST_PROCESS=1", "DD_LOG_LEVEL=error"} // Set LOG LEVEL to error
 	return cmd
 }
@@ -321,7 +323,7 @@ func TestEUDMFallbackUsesOSHostname(t *testing.T) {
 	cfg.SetInTest("hostname", "independently-resolved-hostname")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	name, err := getHostname(ctx, "/not/exist", 0, ipcclientmock.New(t))
+	name, err := getHostname(ctx, cfg, "/not/exist", 0, ipcclientmock.New(t))
 	require.NoError(t, err)
 	expected, err := os.Hostname()
 	require.NoError(t, err)

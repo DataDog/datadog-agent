@@ -11,6 +11,7 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/process/checks"
+	"github.com/DataDog/datadog-agent/pkg/process/hostinfo"
 	proccontainers "github.com/DataDog/datadog-agent/pkg/process/util/containers"
 	"github.com/DataDog/datadog-agent/pkg/process/util/coreagent"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
@@ -30,7 +31,7 @@ func NewRTContainerCheck(config pkgconfigmodel.Reader, sysConfig pkgconfigmodel.
 // RTContainerCheck collects numeric statistics about live ctrList.
 type RTContainerCheck struct {
 	maxBatchSize      int
-	hostInfo          *checks.HostInfo
+	hostInfo          *hostinfo.HostInfo
 	containerProvider proccontainers.ContainerProvider
 	lastRates         map[string]*proccontainers.ContainerRateMetrics
 	config            pkgconfigmodel.Reader
@@ -39,7 +40,7 @@ type RTContainerCheck struct {
 }
 
 // Init initializes a RTContainerCheck instance.
-func (r *RTContainerCheck) Init(_ *checks.SysProbeConfig, hostInfo *checks.HostInfo, _ bool) error {
+func (r *RTContainerCheck) Init(_ *checks.SysProbeConfig, hostInfo *hostinfo.HostInfo, _ bool) error {
 	r.maxBatchSize = checks.GetMaxBatchSize(r.config)
 	r.hostInfo = hostInfo
 	sharedContainerProvider, err := proccontainers.GetSharedContainerProvider()

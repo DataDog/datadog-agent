@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/DataDog/datadog-agent/pkg/process/checks"
+	"github.com/DataDog/datadog-agent/pkg/process/hostinfo"
 	"github.com/DataDog/datadog-agent/pkg/process/metadata/parser"
 )
 
@@ -52,7 +52,7 @@ func TestRemoteServiceTags_IIS(t *testing.T) {
 		}
 
 		ex := parser.NewServiceExtractor(false, false, false)
-		chunks := batchConnections(&checks.HostInfo{}, nil, nil, nil, 10, 0,
+		chunks := batchConnections(&hostinfo.HostInfo{}, nil, nil, nil, 10, 0,
 			[]*model.Connection{conn}, nil, "nid", nil, nil,
 			model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, nil, nil, nil, nil,
 			ex, nil, nil, iisTags, nil, nil, nil)
@@ -79,7 +79,7 @@ func TestRemoteServiceTags_IIS(t *testing.T) {
 		}
 
 		ex := parser.NewServiceExtractor(false, false, false)
-		chunks := batchConnections(&checks.HostInfo{}, nil, nil, nil, 10, 0,
+		chunks := batchConnections(&hostinfo.HostInfo{}, nil, nil, nil, 10, 0,
 			[]*model.Connection{conn}, nil, "nid", nil, nil,
 			model.KernelHeaderFetchResult_FetchNotAttempted, nil, nil, nil, nil, nil, nil,
 			ex, nil, nil, iisTags, nil, nil, nil)

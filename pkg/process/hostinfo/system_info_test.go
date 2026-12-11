@@ -1,11 +1,11 @@
 // Unless explicitly stated otherwise all files in this repository are licensed
 // under the Apache License Version 2.0.
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
-// Copyright 2016-present Datadog, Inc.
+// Copyright 2026-present Datadog, Inc.
 
-//go:build windows
+//go:build darwin
 
-package checks
+package hostinfo
 
 import (
 	"testing"
@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestOnlyCorePopulatedWindows(t *testing.T) {
+func TestOnlyCorePopulated(t *testing.T) {
 	sysInfo, _ := CollectSystemInfo()
 	for _, cpuData := range sysInfo.Cpus {
 		// Checks if only the cores does not have the default value

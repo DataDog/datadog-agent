@@ -1,0 +1,153 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "hostinfo",
+    srcs = [
+        "host_info.go",
+        "system_info.go",
+        "system_info_aix.go",
+        "system_info_darwin.go",
+        "system_info_windows.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/pkg/process/hostinfo",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//comp/core/hostname/hostnameinterface/def",
+        "//comp/core/ipc/def",
+        "//pkg/config/helper",
+        "//pkg/config/model",
+        "//pkg/proto/pbgo/core",
+        "//pkg/util/fargate",
+        "//pkg/util/flavor",
+        "//pkg/util/grpc",
+        "//pkg/util/hostname/validate",
+        "//pkg/util/log",
+        "@com_github_datadog_agent_payload_v5//process",
+        "@org_golang_google_grpc//:grpc",
+    ] + select({
+        "@rules_go//go/platform:aix": [
+            "@com_github_shirou_gopsutil_v4//cpu",
+            "@com_github_shirou_gopsutil_v4//host",
+            "@com_github_shirou_gopsutil_v4//mem",
+        ],
+        "@rules_go//go/platform:android": [
+            "@com_github_shirou_gopsutil_v4//cpu",
+            "@com_github_shirou_gopsutil_v4//host",
+            "@com_github_shirou_gopsutil_v4//mem",
+        ],
+        "@rules_go//go/platform:darwin": [
+            "@com_github_shirou_gopsutil_v4//cpu",
+            "@com_github_shirou_gopsutil_v4//host",
+            "@com_github_shirou_gopsutil_v4//mem",
+            "@org_golang_x_sys//unix",
+        ],
+        "@rules_go//go/platform:dragonfly": [
+            "@com_github_shirou_gopsutil_v4//cpu",
+            "@com_github_shirou_gopsutil_v4//host",
+            "@com_github_shirou_gopsutil_v4//mem",
+        ],
+        "@rules_go//go/platform:freebsd": [
+            "@com_github_shirou_gopsutil_v4//cpu",
+            "@com_github_shirou_gopsutil_v4//host",
+            "@com_github_shirou_gopsutil_v4//mem",
+        ],
+        "@rules_go//go/platform:illumos": [
+            "@com_github_shirou_gopsutil_v4//cpu",
+            "@com_github_shirou_gopsutil_v4//host",
+            "@com_github_shirou_gopsutil_v4//mem",
+        ],
+        "@rules_go//go/platform:ios": [
+            "@com_github_shirou_gopsutil_v4//cpu",
+            "@com_github_shirou_gopsutil_v4//host",
+            "@com_github_shirou_gopsutil_v4//mem",
+            "@org_golang_x_sys//unix",
+        ],
+        "@rules_go//go/platform:js": [
+            "@com_github_shirou_gopsutil_v4//cpu",
+            "@com_github_shirou_gopsutil_v4//host",
+            "@com_github_shirou_gopsutil_v4//mem",
+        ],
+        "@rules_go//go/platform:linux": [
+            "@com_github_shirou_gopsutil_v4//cpu",
+            "@com_github_shirou_gopsutil_v4//host",
+            "@com_github_shirou_gopsutil_v4//mem",
+        ],
+        "@rules_go//go/platform:netbsd": [
+            "@com_github_shirou_gopsutil_v4//cpu",
+            "@com_github_shirou_gopsutil_v4//host",
+            "@com_github_shirou_gopsutil_v4//mem",
+        ],
+        "@rules_go//go/platform:openbsd": [
+            "@com_github_shirou_gopsutil_v4//cpu",
+            "@com_github_shirou_gopsutil_v4//host",
+            "@com_github_shirou_gopsutil_v4//mem",
+        ],
+        "@rules_go//go/platform:osx": [
+            "@com_github_shirou_gopsutil_v4//cpu",
+            "@com_github_shirou_gopsutil_v4//host",
+            "@com_github_shirou_gopsutil_v4//mem",
+        ],
+        "@rules_go//go/platform:plan9": [
+            "@com_github_shirou_gopsutil_v4//cpu",
+            "@com_github_shirou_gopsutil_v4//host",
+            "@com_github_shirou_gopsutil_v4//mem",
+        ],
+        "@rules_go//go/platform:qnx": [
+            "@com_github_shirou_gopsutil_v4//cpu",
+            "@com_github_shirou_gopsutil_v4//host",
+            "@com_github_shirou_gopsutil_v4//mem",
+        ],
+        "@rules_go//go/platform:solaris": [
+            "@com_github_shirou_gopsutil_v4//cpu",
+            "@com_github_shirou_gopsutil_v4//host",
+            "@com_github_shirou_gopsutil_v4//mem",
+        ],
+        "@rules_go//go/platform:windows": [
+            "//pkg/gohai/cpu",
+            "//pkg/gohai/platform",
+            "//pkg/util/winutil/winmem",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
+dd_agent_go_test(
+    name = "hostinfo_test",
+    srcs = [
+        "host_info_test.go",
+        "system_info_darwin_test.go",
+        "system_info_test.go",
+        "system_info_windows_test.go",
+    ],
+    embed = [":hostinfo"],
+    env_inherit = select({
+        "@platforms//os:macos": ["PATH"],  # hostinfo collection invokes ioreg on macOS
+        "//conditions:default": [],
+    }),
+    deps = [
+        "//comp/core/hostname/hostnameinterface/mock",
+        "//comp/core/ipc/mock",
+        "//pkg/config/env",
+        "//pkg/config/mock",
+        "//pkg/config/setup",
+        "//pkg/proto/pbgo/core",
+        "//pkg/proto/pbgo/mocks/core",
+        "//pkg/util/flavor",
+        "//pkg/util/fxutil",
+        "@com_github_datadog_agent_payload_v5//process",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@org_golang_google_grpc//:grpc",
+        "@org_uber_go_fx//:fx",
+        "@org_uber_go_mock//gomock",
+    ] + select({
+        "@rules_go//go/platform:darwin": [
+            "@com_github_shirou_gopsutil_v4//cpu",
+        ],
+        "@rules_go//go/platform:ios": [
+            "@com_github_shirou_gopsutil_v4//cpu",
+        ],
+        "//conditions:default": [],
+    }),
+)

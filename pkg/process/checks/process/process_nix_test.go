@@ -29,6 +29,7 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
 	"github.com/DataDog/datadog-agent/pkg/process/checks"
+	"github.com/DataDog/datadog-agent/pkg/process/hostinfo"
 	"github.com/DataDog/datadog-agent/pkg/process/metadata/parser"
 	"github.com/DataDog/datadog-agent/pkg/process/procutil"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
@@ -76,7 +77,7 @@ func TestBasicProcessMessages(t *testing.T) {
 	lastRun := time.Now().Add(-5 * time.Second)
 	syst1, syst2 := cpu.TimesStat{}, cpu.TimesStat{}
 	sysInfo := &model.SystemInfo{}
-	hostInfo := &checks.HostInfo{SystemInfo: sysInfo}
+	hostInfo := &hostinfo.HostInfo{SystemInfo: sysInfo}
 
 	for i, tc := range []struct {
 		testName           string
@@ -265,7 +266,7 @@ func TestContainerProcessChunking(t *testing.T) {
 			lastRun := time.Now().Add(-5 * time.Second)
 			syst1, syst2 := cpu.TimesStat{}, cpu.TimesStat{}
 			sysInfo := &model.SystemInfo{}
-			hostInfo := &checks.HostInfo{SystemInfo: sysInfo}
+			hostInfo := &hostinfo.HostInfo{SystemInfo: sysInfo}
 			serviceExtractorEnabled := true
 			useWindowsServiceName := true
 			useImprovedAlgorithm := false
@@ -313,7 +314,7 @@ func sortMsgs(m []model.MessageBody) {
 	})
 }
 
-func verifyBatchedMsgs(t *testing.T, hostInfo *checks.HostInfo, expected []map[string]int, msgs []model.MessageBody) {
+func verifyBatchedMsgs(t *testing.T, hostInfo *hostinfo.HostInfo, expected []map[string]int, msgs []model.MessageBody) {
 	assert := assert.New(t)
 
 	assert.Equal(len(expected), len(msgs), "Number of messages created")

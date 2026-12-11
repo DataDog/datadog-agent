@@ -16,6 +16,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/DataDog/datadog-agent/pkg/process/checks"
+	"github.com/DataDog/datadog-agent/pkg/process/hostinfo"
 	proccontainersmocks "github.com/DataDog/datadog-agent/pkg/process/util/containers/mocks"
 )
 
@@ -35,7 +36,7 @@ func containerCheckWithMockContainerProvider(t *testing.T) (*ContainerCheck, *pr
 			{CoreId: "4"},
 		},
 	}
-	hostInfo := &checks.HostInfo{
+	hostInfo := &hostinfo.HostInfo{
 		SystemInfo: sysInfo,
 	}
 

@@ -7,6 +7,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//pkg/process/checks",
+        "//pkg/process/hostinfo",
         "@com_github_stretchr_testify//mock",
     ],
 )

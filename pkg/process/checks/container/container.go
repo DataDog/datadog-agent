@@ -18,6 +18,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/config/env"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/process/checks"
+	"github.com/DataDog/datadog-agent/pkg/process/hostinfo"
 	proccontainers "github.com/DataDog/datadog-agent/pkg/process/util/containers"
 	"github.com/DataDog/datadog-agent/pkg/process/util/coreagent"
 	"github.com/DataDog/datadog-agent/pkg/system-probe/api/client"
@@ -42,7 +43,7 @@ type ContainerCheck struct {
 	config    pkgconfigmodel.Reader
 	sysConfig pkgconfigmodel.Reader
 
-	hostInfo          *checks.HostInfo
+	hostInfo          *hostinfo.HostInfo
 	containerProvider proccontainers.ContainerProvider
 	lastRates         map[string]*proccontainers.ContainerRateMetrics
 	networkID         string
@@ -57,7 +58,7 @@ type ContainerCheck struct {
 }
 
 // Init initializes a ContainerCheck instance.
-func (c *ContainerCheck) Init(syscfg *checks.SysProbeConfig, info *checks.HostInfo, _ bool) error {
+func (c *ContainerCheck) Init(syscfg *checks.SysProbeConfig, info *hostinfo.HostInfo, _ bool) error {
 	sharedContainerProvider, err := proccontainers.GetSharedContainerProvider()
 	if err != nil {
 		return err
