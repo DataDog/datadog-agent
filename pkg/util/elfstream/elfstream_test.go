@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -118,6 +119,11 @@ func exportELF(t testing.TB, data []byte, opts StreamOptions) ([]byte, *elf.File
 	require.NoError(t, err)
 	t.Cleanup(func() { ef.Close() })
 	return out.Bytes(), ef
+}
+
+// sectionData supplies section bytes as a range, as callers do.
+func sectionData(data string) *io.SectionReader {
+	return io.NewSectionReader(strings.NewReader(data), 0, int64(len(data)))
 }
 
 // withPayload points section index at payload, appended to the input.
@@ -518,7 +524,7 @@ func TestELFStreamDebugRelocations(t *testing.T) {
 // omitted or replaced is omitted itself, without following its links.
 func TestELFStreamRelocationLinks(t *testing.T) {
 	t.Parallel()
-	replaced := StreamOptions{Sections: []StreamSection{{Name: ".debug_info", Data: []byte("replacement")}}}
+	replaced := StreamOptions{Sections: []StreamSection{{Name: ".debug_info", Data: sectionData("replacement")}}}
 	for name, tc := range map[string]struct {
 		link, target uint32
 		opts         StreamOptions
@@ -592,7 +598,7 @@ func TestELFStreamSectionMetadata(t *testing.T) {
 			_, err := NewELFStream(t.Context(), bytes.NewReader(input), int64(len(input)), StreamOptions{})
 			require.Error(t, err)
 
-			replacement := StreamSection{Name: ".debug_info", Address: 0x700000, Data: []byte("replacement debug data")}
+			replacement := StreamSection{Name: ".debug_info", Address: 0x700000, Data: sectionData("replacement debug data")}
 			_, ef = exportELF(t, input, StreamOptions{Sections: []StreamSection{replacement}})
 			section := ef.Section(replacement.Name)
 			require.Equal(t, elf.SHT_PROGBITS, section.Type)
@@ -600,7 +606,7 @@ func TestELFStreamSectionMetadata(t *testing.T) {
 			require.Zero(t, section.Flags&elf.SHF_COMPRESSED)
 			data, err := section.Data()
 			require.NoError(t, err)
-			require.Equal(t, replacement.Data, data)
+			require.Equal(t, "replacement debug data", string(data))
 		})
 	}
 }
@@ -638,7 +644,7 @@ func TestELFStreamSectionNames(t *testing.T) {
 		require.NoError(t, err)
 		names, err := original.Sections[10].Data()
 		require.NoError(t, err)
-		_, ef := exportELF(t, input, StreamOptions{Sections: []StreamSection{{Name: name, Data: []byte("supplied")}}})
+		_, ef := exportELF(t, input, StreamOptions{Sections: []StreamSection{{Name: name, Data: sectionData("supplied")}}})
 		got, err := ef.Sections[10].Data()
 		require.NoError(t, err)
 		// The input table is kept as-is, so existing offsets stay valid; new names follow it.
@@ -734,13 +740,13 @@ func TestELFStreamAdditionalSections(t *testing.T) {
 	input := testELF(t, binary.LittleEndian)
 	var opts StreamOptions
 	for i := 0; i < 17; i++ {
-		opts.Sections = append(opts.Sections, StreamSection{Name: fmt.Sprintf(".go_metadata_%d", i), Data: []byte("metadata")})
+		opts.Sections = append(opts.Sections, StreamSection{Name: fmt.Sprintf(".go_metadata_%d", i), Data: sectionData("metadata")})
 	}
 	_, ef := exportELF(t, input, opts)
 	for _, extra := range opts.Sections {
 		data, err := ef.Section(extra.Name).Data()
 		require.NoError(t, err)
-		require.Equal(t, extra.Data, data)
+		require.Equal(t, "metadata", string(data))
 	}
 
 	for _, tc := range []struct{ name, err string }{
@@ -754,15 +760,24 @@ func TestELFStreamAdditionalSections(t *testing.T) {
 	} {
 		_, err := NewELFStream(t.Context(), bytes.NewReader(input), int64(len(input)), StreamOptions{
 			KeepSections: []string{".dynsym"},
-			Sections:     []StreamSection{{Name: tc.name, Data: []byte("replacement")}},
+			Sections:     []StreamSection{{Name: tc.name, Data: sectionData("replacement")}},
 		})
 		require.ErrorContains(t, err, tc.err, "%q", tc.name)
 	}
 	changeSection(t, input, 3, func(sh *elf.Section64) { sh.Link = 11 })
 	_, err := NewELFStream(t.Context(), bytes.NewReader(input), int64(len(input)), StreamOptions{
-		Sections: []StreamSection{{Name: ".extra", Data: []byte("metadata")}},
+		Sections: []StreamSection{{Name: ".extra", Data: sectionData("metadata")}},
 	})
 	require.ErrorContains(t, err, "invalid retained section 3 link", "retained links cannot target appended sections")
+
+	input = testELF(t, binary.LittleEndian)
+	_, err = NewELFStream(t.Context(), bytes.NewReader(input), int64(len(input)), StreamOptions{Sections: []StreamSection{{Name: ".extra"}}})
+	require.ErrorContains(t, err, "invalid additional section \".extra\" data")
+	// Supplied bytes are read while writing, so a short range fails there.
+	short := StreamSection{Name: ".extra", Data: io.NewSectionReader(strings.NewReader("ab"), 0, 4)}
+	plan, err := NewELFStream(t.Context(), bytes.NewReader(input), int64(len(input)), StreamOptions{Sections: []StreamSection{short}})
+	require.NoError(t, err)
+	require.ErrorIs(t, plan.Write(t.Context(), io.Discard), io.ErrUnexpectedEOF)
 }
 
 func FuzzELFStream(f *testing.F) {

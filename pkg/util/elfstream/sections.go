@@ -126,20 +126,23 @@ func (s *ELFStream) omitUnselectedSections(selected []bool) {
 	}
 }
 
-// applySections adds or replaces sections with supplied bytes, such as Go tables
-// extracted from a larger section.
+// applySections adds or replaces sections with supplied ranges, such as Go
+// tables.
 func (s *ELFStream) applySections(supplied []StreamSection) error {
 	for _, section := range supplied {
 		if section.Name == "" || strings.ContainsRune(section.Name, 0) {
 			return errors.New("invalid additional section name")
 		}
+		if section.Data == nil || section.Data.Size() < 0 {
+			return fmt.Errorf("invalid additional section %q data", section.Name)
+		}
 		replacement := outputSection{
 			name:     section.Name,
-			ownBytes: section.Data,
+			supplied: section.Data,
 			header: elf.Section64{
 				Type:      uint32(elf.SHT_PROGBITS),
 				Addr:      section.Address,
-				Size:      uint64(len(section.Data)),
+				Size:      uint64(section.Data.Size()),
 				Addralign: 8,
 			},
 		}
