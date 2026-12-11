@@ -413,7 +413,15 @@ func (p *Profile) InsertLocked(event *model.Event, insertMissingProcesses bool, 
 		}()
 	}
 
-	return p.ActivityTree.Insert(event, insertMissingProcesses, imageTag, generationType, resolvers)
+	inserted, processNode, activityNodes, err := p.ActivityTree.Insert(event, insertMissingProcesses, imageTag, generationType, resolvers)
+	if err == nil && p.observedRollups && event != nil {
+		// the header of the version follows the nodes the event created or refreshed
+		p.recordVersionSeenLocked(imageTag, event.ResolveEventTime())
+		if event.GetEventType() == model.SyscallsEventType {
+			p.recordVersionSyscallsLocked(imageTag, event.Syscalls.Syscalls)
+		}
+	}
+	return inserted, processNode, activityNodes, err
 }
 
 // PinBaseMountNamespace records the base mount namespace of the workload identified by
@@ -491,7 +499,12 @@ func (p *Profile) InsertMount(mnt *model.Mount, cgroupInode uint64, imageTag str
 	defer p.Unlock()
 
 	imageTagID := p.ActivityTree.GetOrInsertImageTag(imageTag)
-	return p.ActivityTree.InsertMount(cgroupInode, mnt.NamespaceInode, mnt.Path, mnt.RootStr, mnt.FSType, mnt.MountFlags, imageTagID, generationType, timestamp, false)
+	inserted := p.ActivityTree.InsertMount(cgroupInode, mnt.NamespaceInode, mnt.Path, mnt.RootStr, mnt.FSType, mnt.MountFlags, imageTagID, generationType, timestamp, false)
+	if p.observedRollups {
+		// the mount node is seen at timestamp, new or not
+		p.recordVersionSeenLocked(imageTag, timestamp)
+	}
+	return inserted
 }
 
 // ComputeInMemorySize returns the legacy shallow size estimate of the profile in memory
@@ -641,6 +654,9 @@ func (p *Profile) AddSnapshotAncestors(ancestors []*model.ProcessCacheEntry, res
 		if err != nil {
 			continue
 		}
+		if node != nil {
+			p.recordVersionSeenLocked(imageTag, time.Now())
+		}
 		if node != nil && callback != nil {
 			callback(process)
 		}
@@ -757,19 +773,6 @@ func (p *Profile) learnShortImage(tags []string) {
 	}
 }
 
-// UpdateVersionContextLastSeen refreshes an existing version's last seen timestamp.
-// It returns false if the version has already been evicted.
-func (p *Profile) UpdateVersionContextLastSeen(imageTag string, nowTimestamp uint64) bool {
-	p.Lock()
-	defer p.Unlock()
-
-	ctx, ok := p.versionContexts[imageTag]
-	if ok {
-		ctx.LastSeenNano = nowTimestamp
-	}
-	return ok
-}
-
 // GetVersions returns the versions stored in the profile (debug purpose only)
 func (p *Profile) GetVersions() []string {
 	p.Lock()
@@ -836,24 +839,99 @@ func (p *Profile) PrepareNewVersion(imageTag string, tags []string, maxImageTags
 	p.Lock()
 	defer p.Unlock()
 
+	ctx, created := p.ensureVersionLocked(imageTag, tags)
+	if created {
+		ctx.FirstSeenNano = nowTimestamp
+	}
+	ctx.LastSeenNano = nowTimestamp
+	return p.evictSurplusVersionsLocked(imageTag, maxImageTags)
+}
+
+// EnsureVersion creates the version context of the image tag if it doesn't exist yet, and adds to it the tags it
+// doesn't hold yet. It evicts the least recently seen versions to enforce maxImageTags, retaining at least one
+// version and never evicting the version being observed. Unlike PrepareNewVersion, it doesn't move the first and
+// last seen of the version: they follow the nodes seen for the version, see RecordVersionSeen.
+func (p *Profile) EnsureVersion(imageTag string, tags []string, maxImageTags int) []string {
+	p.Lock()
+	defer p.Unlock()
+
+	p.ensureVersionLocked(imageTag, tags)
+	return p.evictSurplusVersionsLocked(imageTag, maxImageTags)
+}
+
+// ensureVersionLocked returns the version context of the image tag, created if it didn't exist yet, with the tags
+// it didn't hold yet. Returns true when the version context was created.
+func (p *Profile) ensureVersionLocked(imageTag string, tags []string) (*VersionContext, bool) {
 	ctx, ok := p.versionContexts[imageTag]
 	if !ok {
 		ctx = &VersionContext{
 			EventTypeState: make(map[model.EventType]*EventTypeState),
-			FirstSeenNano:  nowTimestamp,
 		}
 		p.versionContexts[imageTag] = ctx
 	}
 	ctx.AddTags(tags)
 	p.learnShortImage(tags)
-	ctx.LastSeenNano = nowTimestamp
+	return ctx, !ok
+}
 
-	// Also trim profiles loaded from disk with more versions than the current limit.
+// evictSurplusVersionsLocked evicts the least recently seen versions other than the retained one, until the
+// profile holds at most maxImageTags versions. It also trims profiles loaded from disk with more versions than the
+// current limit.
+func (p *Profile) evictSurplusVersionsLocked(retainedImageTag string, maxImageTags int) []string {
 	var evictedVersions []string
 	for len(p.versionContexts) > max(1, maxImageTags) {
-		evictedVersions = append(evictedVersions, p.evictProfileVersion(imageTag))
+		evictedVersions = append(evictedVersions, p.evictProfileVersion(retainedImageTag))
 	}
 	return evictedVersions
+}
+
+// RecordVersionSeen records that nodes of the version were seen at the given time: the first seen of the version
+// is set once, its last seen only moves forward. It keeps the last seen of the version at least as recent as the
+// last seen of every node of the version. Returns false if the version has already been evicted.
+func (p *Profile) RecordVersionSeen(imageTag string, seenAt time.Time) bool {
+	p.Lock()
+	defer p.Unlock()
+
+	return p.recordVersionSeenLocked(imageTag, seenAt)
+}
+
+func (p *Profile) recordVersionSeenLocked(imageTag string, seenAt time.Time) bool {
+	ctx, ok := p.versionContexts[imageTag]
+	if !ok {
+		return false
+	}
+	ns := uint64(seenAt.UnixNano())
+	if ctx.FirstSeenNano == 0 {
+		ctx.FirstSeenNano = ns
+	}
+	ctx.LastSeenNano = max(ctx.LastSeenNano, ns)
+	return true
+}
+
+// recordVersionSyscallsLocked adds to the version the syscalls it doesn't hold yet. The syscalls of a version only
+// grow: the eviction of a syscall node doesn't remove its syscall from the version.
+func (p *Profile) recordVersionSyscallsLocked(imageTag string, syscalls []model.Syscall) {
+	ctx, ok := p.versionContexts[imageTag]
+	if !ok {
+		return
+	}
+	for _, syscall := range syscalls {
+		if nr := uint32(syscall); !slices.Contains(ctx.Syscalls, nr) {
+			ctx.Syscalls = append(ctx.Syscalls, nr)
+		}
+	}
+	slices.Sort(ctx.Syscalls)
+}
+
+// EvictUnusedNodesLocked runs the eviction tick on the tree of the profile, and records the versions the process
+// cache kept alive as seen now. Callers must hold p's lock.
+func (p *Profile) EvictUnusedNodesLocked(before time.Time, filepathsInProcessCache map[activity_tree.ImageProcessKey]bool, profileImageName string) int {
+	now := time.Now()
+	evicted, refreshed := p.ActivityTree.EvictUnusedNodesAt(before, now, filepathsInProcessCache, profileImageName)
+	for _, imageTag := range refreshed {
+		p.recordVersionSeenLocked(imageTag, now)
+	}
+	return evicted
 }
 
 // AddVersionContext adds a new version context to the profile
