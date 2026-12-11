@@ -17,6 +17,8 @@ type seenEntry struct {
 	id        uint64
 	firstSeen int64
 	lastSeen  int64
+	// lastAnomalySent is the last time an anomaly was sent for this activity and this image tag, 0 if none was sent
+	lastAnomalySent int64
 }
 
 func timeToNanos(t time.Time) int64 {
@@ -28,8 +30,10 @@ func timeToNanos(t time.Time) int64 {
 
 // NodeBase provides the base functionality for all nodes in the activity tree.
 type NodeBase struct {
-	seen            []seenEntry
-	lastAnomalySent int64 // lastAnomalySent is the last time an anomaly was sent for this activity.
+	seen []seenEntry
+	// lastAnomalySent is the last time an anomaly was sent for this activity without an image tag: the encoding of a
+	// profile holds a single value for every image tag, which applies to all of them once decoded.
+	lastAnomalySent int64
 	// mergedInto is the node that absorbed this one when a merge folded it out of the tree.
 	mergedInto *NodeBase
 }
@@ -172,17 +176,58 @@ func (b *NodeBase) GetSeenTimes(imageTagID uint64) (firstSeen, lastSeen int64, f
 	return 0, 0, false
 }
 
-// GetLastAnomalySent returns the time an anomaly was last sent for this node.
+// GetLastAnomalySent returns the time an anomaly was last sent for this node, for any image tag.
 // The boolean is false when no anomaly has been sent yet.
 // This timestamp is independent of the per-tag LastSeen, which advances on every occurrence.
 func (b *NodeBase) GetLastAnomalySent() (time.Time, bool) {
-	if b == nil || b.lastAnomalySent == 0 {
+	if b == nil {
 		return time.Time{}, false
 	}
-	return time.Unix(0, b.lastAnomalySent), true
+	last := b.lastAnomalySent
+	for _, entry := range b.seen {
+		last = max(last, entry.lastAnomalySent)
+	}
+	return nanosToTime(last)
 }
 
-// RecordAnomalySent stores the time an anomaly detection event was sent for this node.
+// GetLastAnomalySentForImageTag returns the time an anomaly was last sent for this node and this image tag. The
+// boolean is false when no anomaly has been sent yet for the image tag.
+func (b *NodeBase) GetLastAnomalySentForImageTag(imageTagID uint64) (time.Time, bool) {
+	if b == nil {
+		return time.Time{}, false
+	}
+	last := b.lastAnomalySent
+	for _, entry := range b.seen {
+		if entry.id == imageTagID {
+			last = max(last, entry.lastAnomalySent)
+		}
+	}
+	return nanosToTime(last)
+}
+
+func nanosToTime(ns int64) (time.Time, bool) {
+	if ns == 0 {
+		return time.Time{}, false
+	}
+	return time.Unix(0, ns), true
+}
+
+// RecordAnomalySentForImageTag stores the time an anomaly detection event was sent for this node and this image
+// tag. It does not touch the FirstSeen or LastSeen timestamps. A node that wasn't seen for the image tag is left
+// untouched.
+func (b *NodeBase) RecordAnomalySentForImageTag(imageTagID uint64, timestamp time.Time) {
+	if b == nil || timestamp.IsZero() {
+		return
+	}
+	for i, entry := range b.seen {
+		if entry.id == imageTagID {
+			b.seen[i].lastAnomalySent = timeToNanos(timestamp)
+			return
+		}
+	}
+}
+
+// RecordAnomalySent stores the time an anomaly detection event was sent for this node, for every image tag.
 // It does not touch the per-tag FirstSeen or LastSeen timestamps.
 func (b *NodeBase) RecordAnomalySent(timestamp time.Time) {
 	if b == nil || timestamp.IsZero() {
@@ -234,6 +279,7 @@ func (b *NodeBase) mergeSeen(other *NodeBase) {
 				if entry.lastSeen > cur.lastSeen {
 					b.seen[i].lastSeen = entry.lastSeen
 				}
+				b.seen[i].lastAnomalySent = max(cur.lastAnomalySent, entry.lastAnomalySent)
 				merged = true
 				break
 			}

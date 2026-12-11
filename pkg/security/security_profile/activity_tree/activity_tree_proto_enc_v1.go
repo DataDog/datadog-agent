@@ -543,23 +543,29 @@ func nodeBaseToProto(nb *NodeBase, tagIDToImageTag func(id uint64) string) *adpr
 		return nil
 	}
 
+	// each image tag carries its own last anomaly sent; the node one is the most recent of the image tags it holds.
+	// A last anomaly sent without image tag applies to every image tag.
+	lastAnomalySent := nb.lastAnomalySent
 	pnb := &adproto.NodeBase{
-		Seen:            make(map[string]*adproto.ImageTagTimes, nb.SeenLen()),
-		LastAnomalySent: uint64(nb.lastAnomalySent),
+		Seen: make(map[string]*adproto.ImageTagTimes, nb.SeenLen()),
 	}
 
-	nb.EachSeen(func(id uint64, firstSeen, lastSeen int64) {
-		tag := tagIDToImageTag(id)
+	for _, entry := range nb.seen {
+		tag := tagIDToImageTag(entry.id)
 		if tag == "" {
 			// ID is stale (slot was freed before this node was evicted); skip to avoid
 			// writing an empty key into the proto map.
-			return
+			continue
 		}
+		tagLastAnomalySent := max(nb.lastAnomalySent, entry.lastAnomalySent)
 		pnb.Seen[tag] = &adproto.ImageTagTimes{
-			FirstSeen: uint64(firstSeen),
-			LastSeen:  uint64(lastSeen),
+			FirstSeen:       uint64(entry.firstSeen),
+			LastSeen:        uint64(entry.lastSeen),
+			LastAnomalySent: uint64(tagLastAnomalySent),
 		}
-	})
+		lastAnomalySent = max(lastAnomalySent, tagLastAnomalySent)
+	}
+	pnb.LastAnomalySent = uint64(lastAnomalySent)
 
 	return pnb
 }
