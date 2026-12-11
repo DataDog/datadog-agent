@@ -106,6 +106,7 @@ dd_agent_go_test(
         "grpc_test.go",
         "image_excluder_test.go",
         "manager_v2_test.go",
+        "workload_profile_spec_test.go",
     ],
     embed = [":security_profile"],
     deps = select({
@@ -130,6 +131,7 @@ dd_agent_go_test(
             "//pkg/security/security_profile/storage",
             "//pkg/util/ktime",
             "@com_github_cilium_ebpf//:ebpf",
+            "@com_github_datadog_agent_payload_v5//cws/dumpsv1",
             "@com_github_datadog_datadog_go_v5//statsd",
             "@com_github_hashicorp_golang_lru_v2//:golang-lru",
             "@com_github_stretchr_testify//assert",
@@ -158,6 +160,7 @@ dd_agent_go_test(
             "//pkg/security/security_profile/storage",
             "//pkg/util/ktime",
             "@com_github_cilium_ebpf//:ebpf",
+            "@com_github_datadog_agent_payload_v5//cws/dumpsv1",
             "@com_github_datadog_datadog_go_v5//statsd",
             "@com_github_hashicorp_golang_lru_v2//:golang-lru",
             "@com_github_stretchr_testify//assert",
