@@ -47,9 +47,23 @@ def _make_timestamp(secs: int, nanos: int = 0) -> bytes:
     return _field_varint(1, secs) + _field_varint(2, nanos)
 
 
-def _build_compact_log(spawns: list[dict]) -> bytes:
+def _build_compact_log(
+    spawns: list[dict],
+    symlink_actions: list[tuple[str, str, str, str]] | None = None,
+) -> bytes:
     chunks: list[bytes] = []
     next_id = 1
+    for in_path, out_path, label, mnem in symlink_actions or []:
+        sa_msg = b""
+        if in_path:
+            sa_msg += _field_bytes(1, in_path.encode())
+        if out_path:
+            sa_msg += _field_bytes(2, out_path.encode())
+        if label:
+            sa_msg += _field_bytes(3, label.encode())
+        if mnem:
+            sa_msg += _field_bytes(4, mnem.encode())
+        chunks.append(_delimited(_field_bytes(8, sa_msg)))
     for sp in spawns:
         output_msgs: list[bytes] = []
         for out_path, digest_hash, size_bytes in sp.get("outputs", []):
@@ -70,9 +84,12 @@ def _build_compact_log(spawns: list[dict]) -> bytes:
         for bad_oid in sp.get("unresolved_output_ids", []):
             output_msgs.append(_field_bytes(6, _field_varint(5, bad_oid)))
 
+        for inv_path in sp.get("invalid_outputs", []):
+            output_msgs.append(_field_bytes(6, _field_bytes(4, inv_path.encode())))
+
         metrics_msg = (
             _field_bytes(1, _make_duration(sp.get("total_ms", 200)))
-            + _field_bytes(4, _make_duration(sp.get("client_download_ms", 3)))
+            + _field_bytes(4, _make_duration(sp.get("fetch_ms", 3)))
             + _field_bytes(5, _make_duration(sp.get("queue_ms", 5)))
             + _field_bytes(6, _make_duration(sp.get("setup_ms", 25)))
             + _field_bytes(7, _make_duration(sp.get("client_upload_ms", 12)))
@@ -100,10 +117,11 @@ def _write_run_fixture(
     wall_ms: float,
     prom_before: str | None = "",
     prom_after: str | None = "",
+    symlink_actions: list[tuple[str, str, str, str]] | None = None,
 ) -> None:
     stem = f"{scenario}-{mode}-r{run}"
     exec_path = root / f"{stem}.binpb"
-    exec_path.write_bytes(_build_compact_log(spawns))
+    exec_path.write_bytes(_build_compact_log(spawns, symlink_actions=symlink_actions))
 
     profile_path = root / f"{stem}.profile.gz"
     profile_payload = {
@@ -165,11 +183,11 @@ class AnalyzeBenchTest(unittest.TestCase):
                 "mnemonic": "GoCompilePkg",
                 "runner": "remote",
                 "start_s": 1700000000,
+                "fetch_ms": 19,
                 "setup_ms": 340,
                 "exec_ms": 1500,
                 "process_outputs_ms": 480,
                 "client_upload_ms": 11,
-                "client_download_ms": 2,
                 "outputs": [(f"bazel-out/t{i}.a", f"deadbeef{i}", 42)],
             }
             for i in range(4)
@@ -206,16 +224,18 @@ class AnalyzeBenchTest(unittest.TestCase):
             self.assertEqual(len(report["summary"]), 4)
             row0 = report["summary"][0]
             self.assertEqual(row0["max_concurrency_overlap"], 4)
-            # Worker stage timings must be distinct from Bazel client upload/download timings.
+            # Worker stage timings must be distinct from fetch_time and client upload timings.
+            self.assertEqual(row0["fetch_p50_ms"], 19.0)
             self.assertEqual(row0["worker_setup_p50_ms"], 340.0)
             self.assertEqual(row0["worker_output_upload_p50_ms"], 480.0)
             self.assertEqual(row0["client_upload_p50_ms"], 11.0)
-            self.assertEqual(row0["client_download_p50_ms"], 2.0)
             self.assertEqual(row0["bb_runner_cpu_mean_pct"], 4.5)
             self.assertEqual(row0["bb_storage_cpu_mean_pct"], 5.0)
             self.assertEqual(row0["secondary_reads"], 4.0)
             self.assertEqual(row0["secondary_writes"], 0.0)
             md = md_out.read_text(encoding="utf-8")
+            self.assertIn("Fetch p50/p95", md)
+            self.assertIn("Worker Setup p50/p95", md)
             self.assertIn("Worker OutUp p50/p95", md)
             self.assertIn("Client Up p50/p95", md)
 
@@ -407,6 +427,94 @@ class AnalyzeBenchTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _write_run_fixture(root, "compile", "native-1dir", 1, spawns, 500.0, prom_before="not valid", prom_after="")
+            rc = analyze_bench.main([str(root), "--markdown-out", str(root / "r.md"), "--check-zero-upstream-writes"])
+            self.assertNotEqual(rc, 0)
+
+    def test_negative_invalid_output_path_rejected(self) -> None:
+        spawns = [
+            {
+                "target": "//pkg:a",
+                "mnemonic": "GoCompilePkg",
+                "runner": "remote",
+                "outputs": [("bazel-out/a.a", "aaaa1111", 10)],
+                "invalid_outputs": ["bazel-out/missing.x"],
+            }
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_run_fixture(root, "compile", "native-1dir", 1, spawns, 200.0)
+            _write_run_fixture(root, "compile", "nfsv4.1-4dir", 1, spawns, 200.0)
+            rc = analyze_bench.main([str(root), "--markdown-out", str(root / "r.md")])
+            self.assertNotEqual(rc, 0)
+
+    def test_symlink_action_parity_and_mismatch_and_malformed_rejection(self) -> None:
+        spawns = [
+            {
+                "target": "//pkg:a",
+                "mnemonic": "Genrule",
+                "runner": "remote",
+                "outputs": [("bazel-out/a.txt", "aaaa1111", 10)],
+            }
+        ]
+        sa_v1 = [("bazel-out/bin/tool_v1", "bazel-out/bin/tool_link", "//pkg:tool", "ExecutableSymlink")]
+        sa_v2 = [("bazel-out/bin/tool_v2", "bazel-out/bin/tool_link", "//pkg:tool", "ExecutableSymlink")]
+        sa_bad = [("", "bazel-out/bin/tool_link", "//pkg:tool", "ExecutableSymlink")]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_run_fixture(root, "compile", "native-1dir", 1, spawns, 200.0, symlink_actions=sa_v1)
+            _write_run_fixture(root, "compile", "nfsv4.1-4dir", 1, spawns, 200.0, symlink_actions=sa_v1)
+            self.assertEqual(analyze_bench.main([str(root), "--markdown-out", str(root / "r.md")]), 0)
+
+            _write_run_fixture(root, "compile", "nfsv4.1-4dir", 1, spawns, 200.0, symlink_actions=sa_v2)
+            self.assertNotEqual(analyze_bench.main([str(root), "--markdown-out", str(root / "r.md")]), 0)
+
+            _write_run_fixture(root, "compile", "nfsv4.1-4dir", 1, spawns, 200.0, symlink_actions=sa_bad)
+            self.assertNotEqual(analyze_bench.main([str(root), "--markdown-out", str(root / "r.md")]), 0)
+
+    def test_negative_unrelated_only_prometheus_scrape_rejected(self) -> None:
+        spawns = [
+            {
+                "target": "//pkg:a",
+                "mnemonic": "Genrule",
+                "runner": "remote",
+                "outputs": [("bazel-out/a.txt", "aaaa1111", 10)],
+            }
+        ]
+        unrelated = "go_goroutines 42\nprocess_resident_memory_bytes 1048576\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_run_fixture(
+                root, "compile", "native-1dir", 1, spawns, 500.0, prom_before=unrelated, prom_after=unrelated
+            )
+            rc = analyze_bench.main([str(root), "--markdown-out", str(root / "r.md"), "--check-zero-upstream-writes"])
+            self.assertNotEqual(rc, 0)
+
+    def test_negative_prometheus_counter_reset_rejected(self) -> None:
+        spawns = [
+            {
+                "target": "//pkg:a",
+                "mnemonic": "Genrule",
+                "runner": "remote",
+                "outputs": [("bazel-out/a.txt", "aaaa1111", 10)],
+            }
+        ]
+        prom_before = (
+            'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
+            '{backend_type="grpc",name="ContentAddressableStorage",operation="Get"} 25\n'
+            'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
+            '{backend_type="grpc",name="ContentAddressableStorage",operation="Put"} 0\n'
+        )
+        prom_after = (
+            'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
+            '{backend_type="grpc",name="ContentAddressableStorage",operation="Get"} 3\n'
+            'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
+            '{backend_type="grpc",name="ContentAddressableStorage",operation="Put"} 0\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_run_fixture(
+                root, "compile", "native-1dir", 1, spawns, 500.0, prom_before=prom_before, prom_after=prom_after
+            )
             rc = analyze_bench.main([str(root), "--markdown-out", str(root / "r.md"), "--check-zero-upstream-writes"])
             self.assertNotEqual(rc, 0)
 

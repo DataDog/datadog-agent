@@ -12,6 +12,8 @@ CONFIG_DIR="$SCRIPT_DIR/config"
 WORK_DIR="${WORK_DIR:-$HOME/.cache/buildbarn-macos-poc.noindex}"
 SOCKET_DIR="/tmp/bb"
 OWNER_FILE="$SOCKET_DIR/.owner"
+LOCK_DIR="$SOCKET_DIR/.lifecycle.lock"
+LOCK_HELD=0
 MODE="${MODE:-native-4dir}"
 SLOTS="${SLOTS:-4}"
 ENABLE_FALLBACK="${ENABLE_FALLBACK:-0}"
@@ -120,9 +122,27 @@ AUTH_DIR="$WORK_DIR/auth"
 validate_trusted_upstream() {
   python3 - "$UPSTREAM_FRONTEND" <<'PY'
 import re, sys
+
 endpoint = sys.argv[1].strip()
-host = endpoint.split(":", 1)[0].lower()
-if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*.ddbuild.io", host):
+parts = endpoint.split(":")
+if len(parts) != 2 or not parts[1].isdigit():
+    sys.stderr.write(
+        f"Error: invalid upstream endpoint '{endpoint}' (expected <host>.ddbuild.io:<port>).\n"
+    )
+    sys.exit(1)
+
+host = parts[0].lower()
+port = int(parts[1])
+if not (1 <= port <= 65535):
+    sys.stderr.write(
+        f"Error: invalid port in upstream endpoint '{endpoint}' (must be 1..65535).\n"
+    )
+    sys.exit(1)
+
+if not re.fullmatch(
+    r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.ddbuild\.io",
+    host,
+):
     sys.stderr.write(
         f"Error: refusing to send Datadog credentials to untrusted upstream '{endpoint}' "
         "(host must match *.ddbuild.io).\n"
@@ -161,22 +181,65 @@ pidfile_matches_process() {
     IFS= read -r expected || true
     IFS= read -r recorded_lstart || true
   } <"$pf"
+  # Reject legacy/incomplete PID files lacking command or start-time identity.
+  [[ -n "$pid" && -n "$expected" && -n "$recorded_lstart" ]] || return 1
   is_pid_alive "$pid" || return 1
 
   local cmd cur_lstart
   cmd=$(ps -p "$pid" -o command= 2>/dev/null || true)
   cur_lstart=$(ps -p "$pid" -o lstart= 2>/dev/null | sed 's/^[[:space:]]*//' || true)
 
-  if [[ -n "$expected" ]]; then
-    case "$cmd" in
-      *"$expected"*) ;;
-      *) return 1 ;;
-    esac
-  fi
-  if [[ -n "$recorded_lstart" && "$cur_lstart" != "$recorded_lstart" ]]; then
-    return 1
-  fi
+  case "$cmd" in
+    *"$expected"*) ;;
+    *) return 1 ;;
+  esac
+  [[ -n "$cur_lstart" && "$cur_lstart" == "$recorded_lstart" ]] || return 1
   return 0
+}
+
+acquire_lifecycle_lock() {
+  if [[ "$LOCK_HELD" -eq 1 ]]; then
+    return 0
+  fi
+  mkdir -p "$SOCKET_DIR"
+  chmod 700 "$SOCKET_DIR"
+  local deadline=$((SECONDS + 15))
+  local seen_without_pid=0
+  while (( SECONDS < deadline )); do
+    if mkdir "$LOCK_DIR" 2>/dev/null; then
+      write_pidfile "$LOCK_DIR/owner.pid" "$$" "stack.sh"
+      LOCK_HELD=1
+      return 0
+    fi
+    if [[ -f "$LOCK_DIR/owner.pid" ]]; then
+      seen_without_pid=0
+      if ! pidfile_matches_process "$LOCK_DIR/owner.pid"; then
+        rm -rf "$LOCK_DIR"
+        continue
+      fi
+    else
+      seen_without_pid=$((seen_without_pid + 1))
+      if [[ "$seen_without_pid" -ge 10 ]]; then
+        rm -rf "$LOCK_DIR"
+        seen_without_pid=0
+        continue
+      fi
+    fi
+    sleep 0.1
+  done
+  local holder="(unknown)"
+  if [[ -f "$LOCK_DIR/owner.pid" ]]; then
+    IFS= read -r holder <"$LOCK_DIR/owner.pid" || true
+  fi
+  >&2 echo "Error: timed out waiting for lifecycle lock $LOCK_DIR (held by pid=$holder)."
+  return 1
+}
+
+release_lifecycle_lock() {
+  if [[ "$LOCK_HELD" -eq 1 ]]; then
+    rm -rf "$LOCK_DIR"
+    LOCK_HELD=0
+  fi
 }
 
 work_dir_has_live_processes() {
@@ -433,27 +496,37 @@ start_runners_and_worker() {
     fi
   fi
 
-  # Fail closed until all expected distinct workerId slots register on bb_scheduler.
+  # Fail closed until all expected workerId slots/threads register on bb_scheduler.
   local deadline=$((SECONDS + 20))
   local expected_distinct_slots="$n"
   local last_diag="(no response from bb_scheduler)"
   while (( SECONDS < deadline )); do
     local workers_json
-    if workers_json=$(grpcurl -plaintext -d '{"filter":{"all":{"platform_queue_name":{"instance_name_prefix":"ci/datadog-agent","platform":{"properties":[{"name":"ISA","value":"arm64"},{"name":"OSFamily","value":"macos"}]}},"size_class":0}},"page_size":100}' 127.0.0.1:8984 buildbarn.buildqueuestate.BuildQueueState/ListWorkers 2>/dev/null); then
+    if workers_json=$(grpcurl -plaintext -connect-timeout 2 -max-time 3 -d '{"filter":{"all":{"platform_queue_name":{"instance_name_prefix":"ci/datadog-agent","platform":{"properties":[{"name":"ISA","value":"arm64"},{"name":"OSFamily","value":"macos"}]}},"size_class":0}},"page_size":100}' 127.0.0.1:8984 buildbarn.buildqueuestate.BuildQueueState/ListWorkers 2>/dev/null); then
       last_diag=$(printf '%s' "$workers_json" | python3 -c '
 import json, sys
-exp_distinct = int(sys.argv[1])
-exp_threads = int(sys.argv[2])
+mode = sys.argv[1]
+exp_distinct = int(sys.argv[2])
+exp_threads = int(sys.argv[3])
 data = json.loads(sys.stdin.read() or "{}")
 workers = data.get("workers", [])
 slots = sorted({w.get("id", {}).get("slot", "") for w in workers if w.get("id", {}).get("slot", "") != ""})
-expected = [str(i) for i in range(exp_distinct)]
-ok = (slots == expected) and (len(workers) >= exp_distinct)
+expected_slots = [str(i) for i in range(exp_distinct)]
+threads = sorted({w.get("id", {}).get("thread", "") for w in workers if w.get("id", {}).get("thread", "") != ""})
+if mode == "native-1dir":
+    if exp_threads == 1:
+        ok = (slots == ["0"]) and (len(workers) == 1)
+    else:
+        expected_threads = [str(i) for i in range(exp_threads)]
+        ok = (slots == ["0"]) and (len(workers) == exp_threads) and (threads == expected_threads)
+else:
+    ok = (slots == expected_slots) and (len(workers) == exp_distinct)
 status = "OK" if ok else "WAIT"
-exp_s = ",".join(expected)
+exp_s = ",".join(expected_slots)
 seen_s = ",".join(slots)
-print(f"{status} workers={len(workers)} expected_slots={exp_s} seen_slots={seen_s} target_concurrency={exp_threads}")
-' "$expected_distinct_slots" "$SLOTS")
+seen_t = ",".join(threads)
+print(f"{status} workers={len(workers)} expected_slots={exp_s} seen_slots={seen_s} seen_threads={seen_t} target_concurrency={exp_threads}")
+' "$MODE" "$expected_distinct_slots" "$SLOTS")
       case "$last_diag" in
         "OK "*)
           echo "Registered workers on bb_scheduler (mode=$MODE, slots=$SLOTS): $last_diag"
@@ -483,7 +556,7 @@ stop_worker_and_scheduler() {
   fi
 }
 
-cmd_stop() {
+_stop_stack_locked() {
   local rc=0
   stop_worker_and_scheduler || rc=$?
   stop_pidfile "$RUN_DIR/bb_frontend.pid"
@@ -503,7 +576,13 @@ cmd_stop() {
   echo "Stopped macOS Buildbarn PoC stack."
 }
 
-cmd_start() {
+cmd_stop() {
+  acquire_lifecycle_lock
+  trap release_lifecycle_lock EXIT INT TERM
+  _stop_stack_locked
+}
+
+_start_stack_locked() {
   local bin
   for bin in bb_storage bb_scheduler bb_worker bb_runner; do
     if [[ ! -x "$BIN_DIR/$bin" ]]; then
@@ -517,7 +596,7 @@ cmd_start() {
   fi
 
   acquire_socket_owner
-  cmd_stop >/dev/null 2>&1 || true
+  _stop_stack_locked >/dev/null 2>&1 || true
   ensure_dirs
   acquire_socket_owner
   unmount_stale_builds
@@ -526,8 +605,9 @@ cmd_start() {
   cleanup_on_error() {
     if [[ "${STARTED_OK:-0}" -eq 0 ]]; then
       >&2 echo "Startup failed; cleaning up partial stack..."
-      cmd_stop >/dev/null 2>&1 || true
+      _stop_stack_locked >/dev/null 2>&1 || true
     fi
+    release_lifecycle_lock
   }
   trap cleanup_on_error EXIT INT TERM
 
@@ -559,15 +639,23 @@ WORK_DIR=$WORK_DIR
 EOF
 
   STARTED_OK=1
-  trap - EXIT INT TERM
+  trap release_lifecycle_lock EXIT INT TERM
   echo "macOS Buildbarn PoC stack started (mode=$MODE, slots=$SLOTS, fallback=$ENABLE_FALLBACK, frontend=grpc://127.0.0.1:8980)."
 }
 
+cmd_start() {
+  acquire_lifecycle_lock
+  trap release_lifecycle_lock EXIT INT TERM
+  _start_stack_locked
+}
+
 cmd_reset_worker() {
+  acquire_lifecycle_lock
+  trap release_lifecycle_lock EXIT INT TERM
   acquire_socket_owner
   if [[ ! -f "$RUN_DIR/bb_storage.pid" ]] || ! pidfile_matches_process "$RUN_DIR/bb_storage.pid"; then
     echo "bb_storage not running; performing full start..."
-    cmd_start
+    _start_stack_locked
     return
   fi
 
@@ -637,12 +725,20 @@ cmd_preflight_fallback() {
   echo "2. Checking REv2 GetCapabilities on $UPSTREAM_FRONTEND (instance=ci/datadog-agent)..."
   # grpcurl -expand-headers expands BB_AUTH_HEADER internally so tokens stay off argv.
   # shellcheck disable=SC2016
-  BB_AUTH_HEADER=$(cat "$AUTH_DIR/authorization")     grpcurl -expand-headers -H 'authorization: ${BB_AUTH_HEADER}'       -d '{"instance_name":"ci/datadog-agent"}'       "$UPSTREAM_FRONTEND"       build.bazel.remote.execution.v2.Capabilities/GetCapabilities
+  BB_AUTH_HEADER=$(cat "$AUTH_DIR/authorization") \
+    grpcurl -connect-timeout 5 -max-time 15 -expand-headers -H 'authorization: ${BB_AUTH_HEADER}' \
+      -d '{"instance_name":"ci/datadog-agent"}' \
+      "$UPSTREAM_FRONTEND" \
+      build.bazel.remote.execution.v2.Capabilities/GetCapabilities
 
   echo "3. Checking authenticated FindMissingBlobs (read-only probe of empty blob SHA-256)..."
   # grpcurl -expand-headers expands BB_AUTH_HEADER internally so tokens stay off argv.
   # shellcheck disable=SC2016
-  BB_AUTH_HEADER=$(cat "$AUTH_DIR/authorization")     grpcurl -expand-headers -H 'authorization: ${BB_AUTH_HEADER}'       -d '{"instance_name":"ci/datadog-agent","blob_digests":[{"hash":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","size_bytes":"0"}]}'       "$UPSTREAM_FRONTEND"       build.bazel.remote.execution.v2.ContentAddressableStorage/FindMissingBlobs
+  BB_AUTH_HEADER=$(cat "$AUTH_DIR/authorization") \
+    grpcurl -connect-timeout 5 -max-time 15 -expand-headers -H 'authorization: ${BB_AUTH_HEADER}' \
+      -d '{"instance_name":"ci/datadog-agent","blob_digests":[{"hash":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","size_bytes":"0"}]}' \
+      "$UPSTREAM_FRONTEND" \
+      build.bazel.remote.execution.v2.ContentAddressableStorage/FindMissingBlobs
 
   echo "Preflight passed: $UPSTREAM_FRONTEND is reachable and authenticated (read-only)."
 }

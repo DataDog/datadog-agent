@@ -130,6 +130,24 @@ def _parse_symlink_entry(buf: bytes) -> tuple[str, str]:
     return path, target_path
 
 
+def _parse_symlink_action_entry(buf: bytes) -> tuple[str, str, str, str]:
+    """Parse ExecLogEntry.SymlinkAction (field 8): input_path, output_path, label, mnemonic."""
+    input_path = ""
+    output_path = ""
+    target_label = ""
+    mnemonic = ""
+    for fnum, wtype, val in _iter_proto_fields(buf):
+        if fnum == 1 and wtype == 2:
+            input_path = val.decode("utf-8", errors="replace")
+        elif fnum == 2 and wtype == 2:
+            output_path = val.decode("utf-8", errors="replace")
+        elif fnum == 3 and wtype == 2:
+            target_label = val.decode("utf-8", errors="replace")
+        elif fnum == 4 and wtype == 2:
+            mnemonic = val.decode("utf-8", errors="replace")
+    return input_path, output_path, target_label, mnemonic
+
+
 def _is_test_runner_metadata(mnemonic: str, out_path: str) -> bool:
     """TestRunner writes wall-clock timestamps and optional failure logs; keep build artifacts strict."""
     if mnemonic != "TestRunner":
@@ -158,13 +176,13 @@ class SpawnRecord:
     exit_code: int = 0
     status: str = ""
     total_ms: float = 0.0
-    # Worker-side stage timings (Bazel SpawnMetrics mapped from REv2 ExecutedActionMetadata):
+    # Stage timings from Bazel 9.3.3 SpawnMetrics (Bazel folds REv2 input_fetch into setup_time
+    # and does not emit separate input_fetch_* timestamps; fetch_time is reported separately):
     queue_ms: float = 0.0  # field 5: queue_time
+    fetch_ms: float = 0.0  # field 4: fetch_time (remote fetch / output download)
     setup_ms: float = 0.0  # field 6: setup_time (worker input fetch & build-dir setup)
     exec_ms: float = 0.0  # field 8: execution_wall_time (worker process execution)
     process_outputs_ms: float = 0.0  # field 9: process_outputs_time (worker output upload)
-    # Client-side transfer timings (reported separately from worker stages):
-    client_download_ms: float = 0.0  # field 4: fetch_time (client downloading outputs)
     client_upload_ms: float = 0.0  # field 7: upload_time (client uploading inputs to CAS)
     start_s: float = 0.0
     outputs: dict[str, str] = field(default_factory=dict)
@@ -198,6 +216,8 @@ def parse_compact_exec_log(data: bytes) -> ExecLogSummary:
     file_entries: dict[int, tuple[str, str, int]] = {}
     dir_entries: dict[int, tuple[str, list[tuple[str, str, int]]]] = {}
     symlink_entries: dict[int, tuple[str, str]] = {}
+    symlink_action_outputs: dict[str, str] = {}
+    top_level_unsupported: list[str] = []
     spawns: list[SpawnRecord] = []
 
     pos = 0
@@ -219,8 +239,20 @@ def parse_compact_exec_log(data: bytes) -> ExecLogSummary:
                 symlink_entries[entry_id] = _parse_symlink_entry(val)
             elif fnum == 7 and wtype == 2:
                 spawns.append(_parse_spawn(val, file_entries, dir_entries, symlink_entries))
+            elif fnum == 8 and wtype == 2:
+                in_path, out_path, _label, mnem = _parse_symlink_action_entry(val)
+                if out_path and in_path:
+                    symlink_action_outputs[out_path] = f"symlink_action:{in_path}"
+                else:
+                    top_level_unsupported.append(
+                        f"{mnem or 'SymlinkAction'}: malformed SymlinkAction (input={in_path!r}, output={out_path!r})"
+                    )
 
-    summary = ExecLogSummary(spawns=spawns)
+    summary = ExecLogSummary(
+        spawns=spawns,
+        output_digests=dict(symlink_action_outputs),
+        unsupported_outputs=list(top_level_unsupported),
+    )
     intervals: list[tuple[float, int]] = []
     for sp in spawns:
         for out_path, digest in sp.outputs.items():
@@ -280,7 +312,7 @@ def _parse_spawn(
                 if mfnum == 1:
                     rec.total_ms = _parse_duration_ms(mval)
                 elif mfnum == 4:
-                    rec.client_download_ms = _parse_duration_ms(mval)
+                    rec.fetch_ms = _parse_duration_ms(mval)
                 elif mfnum == 5:
                     rec.queue_ms = _parse_duration_ms(mval)
                 elif mfnum == 6:
@@ -315,7 +347,7 @@ def _parse_spawn(
         elif ofnum == 4 and isinstance(oval, bytes):
             inv_path = oval.decode("utf-8", errors="replace")
             if not _is_test_runner_metadata(rec.mnemonic, inv_path):
-                rec.outputs[inv_path] = "invalid_output"
+                rec.unsupported_outputs.append(f"{rec.mnemonic}: invalid_output_path={inv_path}")
         else:
             rec.unsupported_outputs.append(f"{rec.mnemonic}: unsupported Output field={ofnum}")
     return rec
@@ -403,23 +435,36 @@ def parse_prometheus_text(text: str) -> dict[tuple[str, tuple[tuple[str, str], .
     return metrics
 
 
+_BLOBSTORE_OPS_METRIC = "buildbarn_blobstore_blob_access_operations_duration_seconds_count"
+
+
 def summarize_upstream_storage_deltas(before_text: str, after_text: str) -> dict[str, Any]:
     """Compute gRPC secondary read/write counter deltas from bb_storage Prometheus scrapes."""
     before = parse_prometheus_text(before_text)
     after = parse_prometheus_text(after_text)
 
+    before_blobstore_series = sum(1 for name, _ in before if name == _BLOBSTORE_OPS_METRIC)
+    after_blobstore_series = sum(1 for name, _ in after if name == _BLOBSTORE_OPS_METRIC)
+
     secondary_reads = 0.0
     secondary_find_missing = 0.0
     secondary_writes = 0.0
+    counter_resets: list[str] = []
 
-    for (name, labels), after_val in after.items():
-        if name != "buildbarn_blobstore_blob_access_operations_duration_seconds_count":
+    all_keys = sorted(set(before.keys()) | set(after.keys()))
+    for name, labels in all_keys:
+        if name != _BLOBSTORE_OPS_METRIC:
             continue
         label_map = dict(labels)
         if label_map.get("backend_type") != "grpc":
             continue
-        delta = max(0.0, after_val - before.get((name, labels), 0.0))
+        before_val = before.get((name, labels), 0.0)
+        after_val = after.get((name, labels), 0.0)
         op = label_map.get("operation", "")
+        if after_val < before_val:
+            counter_resets.append(f"{label_map.get('name', '?')}/{op}: before={before_val} > after={after_val}")
+            continue
+        delta = after_val - before_val
         if op in ("Get", "GetFromComposite"):
             secondary_reads += delta
         elif op == "FindMissing":
@@ -430,6 +475,9 @@ def summarize_upstream_storage_deltas(before_text: str, after_text: str) -> dict
     return {
         "before_metric_count": len(before),
         "after_metric_count": len(after),
+        "before_blobstore_series": before_blobstore_series,
+        "after_blobstore_series": after_blobstore_series,
+        "counter_resets": counter_resets,
         "secondary_reads": secondary_reads,
         "secondary_find_missing": secondary_find_missing,
         "secondary_writes": secondary_writes,
@@ -520,6 +568,9 @@ def analyze_runs(
         upstream_deltas: dict[str, Any] = {
             "before_metric_count": 0,
             "after_metric_count": 0,
+            "before_blobstore_series": 0,
+            "after_blobstore_series": 0,
+            "counter_resets": [],
             "secondary_reads": 0.0,
             "secondary_find_missing": 0.0,
             "secondary_writes": 0.0,
@@ -539,11 +590,21 @@ def analyze_runs(
                     after_p.read_text(encoding="utf-8", errors="replace"),
                 )
                 if check_zero_upstream_writes:
-                    if upstream_deltas["before_metric_count"] == 0 or upstream_deltas["after_metric_count"] == 0:
+                    if (
+                        upstream_deltas["before_blobstore_series"] == 0
+                        or upstream_deltas["after_blobstore_series"] == 0
+                    ):
                         errors.append(
-                            f"Missing or unparseable Prometheus scrape in scenario={scenario} mode={mode} "
-                            f"run={run_idx} (before={upstream_deltas['before_metric_count']}, "
-                            f"after={upstream_deltas['after_metric_count']})"
+                            f"Missing required {_BLOBSTORE_OPS_METRIC} series in Prometheus scrape for "
+                            f"scenario={scenario} mode={mode} run={run_idx} "
+                            f"(before_series={upstream_deltas['before_blobstore_series']}, "
+                            f"after_series={upstream_deltas['after_blobstore_series']})"
+                        )
+                    elif upstream_deltas["counter_resets"]:
+                        resets = ", ".join(upstream_deltas["counter_resets"][:5])
+                        errors.append(
+                            f"Inconclusive upstream write check (Prometheus counter reset) in "
+                            f"scenario={scenario} mode={mode} run={run_idx}: {resets}"
                         )
                     elif upstream_deltas["secondary_writes"] > 0:
                         errors.append(
@@ -577,6 +638,8 @@ def analyze_runs(
             "max_concurrency_overlap": exec_summary.max_concurrency_overlap,
             "queue_p50_ms": round(percentile([s.queue_ms for s in stage_spawns], 50.0), 2),
             "queue_p95_ms": round(percentile([s.queue_ms for s in stage_spawns], 95.0), 2),
+            "fetch_p50_ms": round(percentile([s.fetch_ms for s in stage_spawns], 50.0), 2),
+            "fetch_p95_ms": round(percentile([s.fetch_ms for s in stage_spawns], 95.0), 2),
             "worker_setup_p50_ms": round(percentile([s.setup_ms for s in stage_spawns], 50.0), 2),
             "worker_setup_p95_ms": round(percentile([s.setup_ms for s in stage_spawns], 95.0), 2),
             "worker_exec_p50_ms": round(percentile([s.exec_ms for s in stage_spawns], 50.0), 2),
@@ -585,8 +648,6 @@ def analyze_runs(
             "worker_output_upload_p95_ms": round(percentile([s.process_outputs_ms for s in stage_spawns], 95.0), 2),
             "client_upload_p50_ms": round(percentile([s.client_upload_ms for s in stage_spawns], 50.0), 2),
             "client_upload_p95_ms": round(percentile([s.client_upload_ms for s in stage_spawns], 95.0), 2),
-            "client_download_p50_ms": round(percentile([s.client_download_ms for s in stage_spawns], 50.0), 2),
-            "client_download_p95_ms": round(percentile([s.client_download_ms for s in stage_spawns], 95.0), 2),
             "cpu_rss": cpu_rss,
             "upstream": upstream_deltas,
         }
@@ -643,6 +704,8 @@ def analyze_runs(
                 "critical_path_iqr_ms": crit_iqr,
                 "queue_p50_ms": _med("queue_p50_ms"),
                 "queue_p95_ms": _med("queue_p95_ms"),
+                "fetch_p50_ms": _med("fetch_p50_ms"),
+                "fetch_p95_ms": _med("fetch_p95_ms"),
                 "worker_setup_p50_ms": _med("worker_setup_p50_ms"),
                 "worker_setup_p95_ms": _med("worker_setup_p95_ms"),
                 "worker_exec_p50_ms": _med("worker_exec_p50_ms"),
@@ -651,8 +714,6 @@ def analyze_runs(
                 "worker_output_upload_p95_ms": _med("worker_output_upload_p95_ms"),
                 "client_upload_p50_ms": _med("client_upload_p50_ms"),
                 "client_upload_p95_ms": _med("client_upload_p95_ms"),
-                "client_download_p50_ms": _med("client_download_p50_ms"),
-                "client_download_p95_ms": _med("client_download_p95_ms"),
                 "kernel_task_cpu_mean_pct": _proc_med("kernel_task", "cpu_mean_pct"),
                 "bb_worker_cpu_mean_pct": _proc_med("bb_worker", "cpu_mean_pct"),
                 "bb_worker_rss_peak_mib": _proc_med("bb_worker", "rss_peak_mib"),
@@ -679,7 +740,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         "",
         "## Worker Stage & Client Transfer Timings (median / IQR in ms)",
         "",
-        "| Scenario | Mode | Runs | Spawns | Peak Conc. | Wall ms (IQR) | Crit Path ms (IQR) | Queue p50/p95 | Worker Setup p50/p95 | Worker Exec p50/p95 | Worker OutUp p50/p95 | Client Up p50/p95 | Client Down p50/p95 |",
+        "| Scenario | Mode | Runs | Spawns | Peak Conc. | Wall ms (IQR) | Crit Path ms (IQR) | Queue p50/p95 | Fetch p50/p95 | Worker Setup p50/p95 | Worker Exec p50/p95 | Worker OutUp p50/p95 | Client Up p50/p95 |",
         "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for row in report.get("summary", []):
@@ -689,11 +750,11 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"{row['wall_median_ms']:.1f} ({row['wall_iqr_ms']:.1f}) | "
             f"{row['critical_path_median_ms']:.1f} ({row['critical_path_iqr_ms']:.1f}) | "
             f"{row['queue_p50_ms']:.1f}/{row['queue_p95_ms']:.1f} | "
+            f"{row['fetch_p50_ms']:.1f}/{row['fetch_p95_ms']:.1f} | "
             f"{row['worker_setup_p50_ms']:.1f}/{row['worker_setup_p95_ms']:.1f} | "
             f"{row['worker_exec_p50_ms']:.1f}/{row['worker_exec_p95_ms']:.1f} | "
             f"{row['worker_output_upload_p50_ms']:.1f}/{row['worker_output_upload_p95_ms']:.1f} | "
-            f"{row['client_upload_p50_ms']:.1f}/{row['client_upload_p95_ms']:.1f} | "
-            f"{row['client_download_p50_ms']:.1f}/{row['client_download_p95_ms']:.1f} |"
+            f"{row['client_upload_p50_ms']:.1f}/{row['client_upload_p95_ms']:.1f} |"
         )
 
     lines.extend(

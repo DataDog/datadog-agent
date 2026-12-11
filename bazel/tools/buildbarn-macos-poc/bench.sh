@@ -67,11 +67,18 @@ if [[ "$WORK_DIR" != *.noindex ]]; then
   >&2 echo "Error: WORK_DIR must end with .noindex (got: $WORK_DIR)."
   exit 1
 fi
+mkdir -p "$WORK_DIR"
+WORK_DIR=$(CDPATH='' cd -- "$WORK_DIR" && pwd -P)
+if [[ "$WORK_DIR" != *.noindex ]]; then
+  >&2 echo "Error: canonicalized WORK_DIR must end with .noindex (got: $WORK_DIR)."
+  exit 1
+fi
 
 if [[ -z "$OUT_DIR" ]]; then
   OUT_DIR="$WORK_DIR/bench-$(date +%Y%m%dT%H%M%S)"
 fi
 mkdir -p "$OUT_DIR"
+OUT_DIR=$(CDPATH='' cd -- "$OUT_DIR" && pwd -P)
 
 OUTPUT_BASE="$WORK_DIR/bazel-output-base"
 IFS=',' read -r -a MODES <<< "$MODES_CSV"
@@ -149,7 +156,7 @@ run_bazel_isolated() {
 reset_isolated_action_cache() {
   (
     cd "$REPO_ROOT"
-    DD_BAZEL_REMOTE_CACHE=off bazel --output_base="$OUTPUT_BASE" --max_idle_secs=5 shutdown >/dev/null 2>&1 || true
+    DD_BAZEL_REMOTE_CACHE=off bazel --output_base="$OUTPUT_BASE" --max_idle_secs=5 shutdown >/dev/null
   )
   rm -rf "$OUTPUT_BASE/action_cache" "$OUTPUT_BASE/execroot"/*/bazel-out
 }
