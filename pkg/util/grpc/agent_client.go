@@ -58,6 +58,12 @@ func getGRPCClientConn(ctx context.Context, ipcAddress string, cmdPort string, t
 			log.Debugf("dialing vsock address with CID %d and port %d", cid, port)
 			return vsock.Dial(cid, uint32(port), &vsock.Config{})
 		}))
+	} else if socketPath := pkgconfigsetup.Datadog().GetString("cmd_socket_path"); socketPath != "" {
+		// Reach the core agent CMD API over its unix socket. The target below is kept so
+		// that the :authority and the TLS server name stay those of the TCP endpoint.
+		opts = append(opts, grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", socketPath)
+		}))
 	}
 
 	target := net.JoinHostPort(ipcAddress, cmdPort)

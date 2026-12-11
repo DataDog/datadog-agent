@@ -16,6 +16,10 @@ type Params struct {
 	OnInitSync bool
 	// OnInitSyncTimeout represents how long configsync should retry to synchronize configuration at init
 	OnInitSyncTimeout time.Duration
+	// OnInitSyncNonFatal makes a failed OnInitSync a warning instead of an init error: the component
+	// keeps the local configuration and lets the periodic sync catch up once the core agent is reachable.
+	// It is meant for processes that may start before the core agent, e.g. system-probe in its own pod.
+	OnInitSyncNonFatal bool
 }
 
 // NewParams creates a new instance of Params

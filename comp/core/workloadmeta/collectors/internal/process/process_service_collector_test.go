@@ -419,7 +419,7 @@ func TestServiceDiscoveryPartialBatchFailurePreservesRetries(t *testing.T) {
 	assert.Subset(t, nextNewPids, unsuccessfulPids)
 }
 
-func TestServiceDiscoveryConsecutiveTimeoutsDisableRequests(t *testing.T) {
+func TestServiceDiscoveryConsecutiveTimeoutsPauseRequests(t *testing.T) {
 	const maxConsecutiveTimeouts = 5
 	sysConfigOverrides := map[string]interface{}{
 		serviceCollectionBatchSizeConfigKey:              0,
@@ -429,11 +429,11 @@ func TestServiceDiscoveryConsecutiveTimeoutsDisableRequests(t *testing.T) {
 	c.mockClock.Set(baseTime)
 
 	synctest.Test(t, func(t *testing.T) {
-		testServiceDiscoveryConsecutiveTimeoutsDisableRequests(t, c, maxConsecutiveTimeouts)
+		testServiceDiscoveryConsecutiveTimeoutsPauseRequests(t, c, maxConsecutiveTimeouts)
 	})
 }
 
-func testServiceDiscoveryConsecutiveTimeoutsDisableRequests(t *testing.T, c collectorTest, maxConsecutiveTimeouts int) {
+func testServiceDiscoveryConsecutiveTimeoutsPauseRequests(t *testing.T, c collectorTest, maxConsecutiveTimeouts int) {
 	transport, requests := startInProcessScriptedServiceDiscoveryServer(t, func(_ int, _ core.Params) serviceDiscoveryTestResponse {
 		select {
 		case <-t.Context().Done():
@@ -453,14 +453,56 @@ func testServiceDiscoveryConsecutiveTimeoutsDisableRequests(t *testing.T, c coll
 		require.Empty(t, injectedPids)
 	}
 
-	assert.True(t, c.collector.serviceDiscoveryDisabledByTimeouts())
-	assert.Equal(t, maxConsecutiveTimeouts, c.collector.consecutiveServiceDiscoveryTimeouts)
+	assert.True(t, c.collector.serviceDiscoveryPaused())
+	assert.Equal(t, serviceDiscoveryInitialCooldown, c.collector.serviceDiscoveryCooldown)
 	assert.Equal(t, maxConsecutiveTimeouts, requests())
 
 	entities, injectedPids := c.collector.updateServices(context.Background(), alivePids, procs)
 	require.Empty(t, entities)
 	require.Empty(t, injectedPids)
-	assert.Equal(t, maxConsecutiveTimeouts, requests(), "disabled service discovery should not send more requests")
+	assert.Equal(t, maxConsecutiveTimeouts, requests(), "paused service discovery should not send more requests")
+
+	// Each cooldown ends with a single probe; a probe that times out doubles the cooldown,
+	// capped at serviceDiscoveryMaxCooldown.
+	expectedRequests := maxConsecutiveTimeouts
+	for _, nextCooldown := range []time.Duration{10 * time.Minute, 20 * time.Minute, 30 * time.Minute, 30 * time.Minute} {
+		c.mockClock.Add(c.collector.serviceDiscoveryCooldown - time.Second)
+		c.collector.updateServices(context.Background(), alivePids, procs)
+		assert.Equal(t, expectedRequests, requests(), "no request before the cooldown is over")
+
+		c.mockClock.Add(time.Second)
+		c.collector.updateServices(context.Background(), alivePids, procs)
+		expectedRequests++
+		assert.Equal(t, expectedRequests, requests(), "one probe after the cooldown")
+		assert.True(t, c.collector.serviceDiscoveryPaused())
+		assert.Equal(t, nextCooldown, c.collector.serviceDiscoveryCooldown)
+	}
+}
+
+func TestServiceDiscoveryProbeSuccessReenables(t *testing.T) {
+	sysConfigOverrides := map[string]interface{}{
+		serviceCollectionMaxConsecutiveTimeoutsConfigKey: 5,
+	}
+	c := setUpCollectorTest(t, nil, sysConfigOverrides, nil)
+	c.mockClock.Set(baseTime)
+	// A cooldown that has just ended.
+	c.collector.serviceDiscoveryCooldown = 20 * time.Minute
+	c.collector.serviceDiscoveryPausedUntil = baseTime
+
+	socketPath, requests := startScriptedServiceDiscoveryServer(t, func(_ int, _ core.Params) serviceDiscoveryTestResponse {
+		return serviceDiscoveryTestResponse{response: &model.ServicesResponse{
+			Services: []model.Service{makeModelService(101, "back-service")},
+		}}
+	})
+	c.collector.sysProbeClient = sysprobeclient.GetCheckClient(sysprobeclient.WithSocketPath(socketPath))
+
+	alivePids, procs := makeAlivePidsAndProcesses([]int32{101})
+	entities, _ := c.collector.updateServices(context.Background(), alivePids, procs)
+	require.Len(t, entities, 1)
+	assert.Equal(t, 1, requests())
+	assert.False(t, c.collector.serviceDiscoveryPaused())
+	assert.True(t, c.collector.serviceDiscoveryPausedUntil.IsZero())
+	assert.Zero(t, c.collector.serviceDiscoveryCooldown, "the next pause starts again at the initial cooldown")
 }
 
 func TestServiceDiscoverySuccessfulRequestResetsConsecutiveTimeouts(t *testing.T) {
@@ -484,7 +526,7 @@ func TestServiceDiscoverySuccessfulRequestResetsConsecutiveTimeouts(t *testing.T
 
 	require.Len(t, entities, 1)
 	assert.Equal(t, int32(101), entities[0].Pid)
-	assert.False(t, c.collector.serviceDiscoveryDisabledByTimeouts())
+	assert.False(t, c.collector.serviceDiscoveryPaused())
 	assert.Zero(t, c.collector.consecutiveServiceDiscoveryTimeouts)
 }
 
@@ -498,7 +540,7 @@ func TestServiceDiscoveryNonTimeoutErrorsResetConsecutiveTimeouts(t *testing.T) 
 
 	c.collector.handleServiceDiscoveryRequestError(assert.AnError)
 
-	assert.False(t, c.collector.serviceDiscoveryDisabledByTimeouts())
+	assert.False(t, c.collector.serviceDiscoveryPaused())
 	assert.Zero(t, c.collector.consecutiveServiceDiscoveryTimeouts)
 }
 
@@ -510,7 +552,7 @@ func TestServiceDiscoveryStartupErrorsDoNotCountTowardTimeoutDisable(t *testing.
 
 	c.collector.handleServiceDiscoveryRequestError(fmt.Errorf("%w: %w", errServiceDiscoveryRequestStartup, sysprobeclient.ErrNotStartedYet))
 
-	assert.False(t, c.collector.serviceDiscoveryDisabledByTimeouts())
+	assert.False(t, c.collector.serviceDiscoveryPaused())
 	assert.Zero(t, c.collector.consecutiveServiceDiscoveryTimeouts)
 }
 
@@ -540,7 +582,7 @@ func TestServiceDiscoveryTimeoutGuardDisabledWhenThresholdIsZero(t *testing.T) {
 		c.collector.handleServiceDiscoveryRequestError(fmt.Errorf("%w: %w", errServiceDiscoveryRequestTimeout, context.DeadlineExceeded))
 	}
 
-	assert.False(t, c.collector.serviceDiscoveryDisabledByTimeouts())
+	assert.False(t, c.collector.serviceDiscoveryPaused())
 	assert.Zero(t, c.collector.consecutiveServiceDiscoveryTimeouts)
 }
 
@@ -604,7 +646,7 @@ func testServiceDiscoveryPartialBatchTimeoutPreservesSuccessfulPIDsAndResetsPrev
 	}
 	assert.ElementsMatch(t, successfulPidsSlice, entityPids)
 	assert.Equal(t, 1, c.collector.consecutiveServiceDiscoveryTimeouts)
-	assert.False(t, c.collector.serviceDiscoveryDisabledByTimeouts())
+	assert.False(t, c.collector.serviceDiscoveryPaused())
 }
 
 func TestServiceDiscoverySuccessfulNoServiceIncrementsRetries(t *testing.T) {

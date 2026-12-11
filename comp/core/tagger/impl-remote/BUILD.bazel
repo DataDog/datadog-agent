@@ -46,6 +46,7 @@ go_library(
 dd_agent_go_test(
     name = "impl-remote_test",
     srcs = [
+        "remote_dial_test.go",
         "remote_test.go",
         "tagstore_test.go",
     ],

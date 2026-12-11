@@ -48,7 +48,8 @@ func createEventMonitorModule(_ *sysconfigtypes.Config, deps module.FactoryDepen
 
 	hostname, err := deps.Hostname.Get(context.Background())
 	if err != nil {
-		return nil, fmt.Errorf("failed to get hostname: %w", err)
+		// In split mode the loader creates the module again once the hostname resolves.
+		return nil, fmt.Errorf("failed to get hostname: %w: %w", module.ErrHostnameUnavailable, err)
 	}
 
 	// there is no hostname on Fargate instance

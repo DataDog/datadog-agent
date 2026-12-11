@@ -6650,6 +6650,17 @@ properties:
     node_type: setting
     type: string
     default: localhost
+  cmd_socket_path:
+    node_type: setting
+    type: string
+    default: ''
+    comment: |-
+      Absolute path of a unix socket on which the core agent serves the CMD API
+      (gRPC and HTTP, same TLS and token auth as cmd_port) in addition to cmd_port.
+      When set on another process (e.g. system-probe in its own pod), its core agent
+      gRPC clients dial this socket instead of cmd_host:cmd_port. Empty disables it.
+    tags:
+    - full-agent-only:true
   collect_ccrid:
     node_type: setting
     type: boolean
@@ -9600,6 +9611,18 @@ properties:
             format: duration
             tags:
             - golang_type:duration
+      server:
+        node_type: section
+        type: object
+        properties:
+          listen_uri:
+            node_type: setting
+            type: string
+            default: ''
+            comment: |-
+              URI on which a remote agent (e.g. system-probe) serves the callback API that
+              the core agent's remote agent registry dials, e.g. unix:///path/to/remote.sock.
+              Empty means https://127.0.0.1:0 (or vsock when vsock_addr is set).
     tags:
     - full-agent-only:true
   remote_flags:

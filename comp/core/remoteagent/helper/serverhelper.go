@@ -77,13 +77,18 @@ func NewUnimplementedRemoteAgentServer(ipcComp ipc.Component, log log.Component,
 	// create the listener at a random port. On vsock-enabled (kata/microVM) clusters, the
 	// remote agent runs in a separate guest VM from the core agent, so the callback listener
 	// (used for status/flare/telemetry pulls) must also be reachable over AF_VSOCK.
-	listenURI := "https://127.0.0.1:0"
-	if vsockAddr := config.GetString("vsock_addr"); vsockAddr != "" {
+	// remote_agent.server.listen_uri (e.g. unix:// for a remote agent in another pod) wins.
+	listenURI := config.GetString("remote_agent.server.listen_uri")
+	if listenURI != "" {
+		log.Infof("remote agent server listening on configured URI %s", listenURI)
+	} else if vsockAddr := config.GetString("vsock_addr"); vsockAddr != "" {
 		cid, err := discoverLocalVSockCID(vsockAddr, agentIpcAddress)
 		if err != nil {
 			return nil, fmt.Errorf("failed to determine local vsock context ID: %w", err)
 		}
 		listenURI = fmt.Sprintf("vsock://%d:0", cid)
+	} else {
+		listenURI = "https://127.0.0.1:0"
 	}
 	ral, err := buildRemoteAgentListener(listenURI)
 	if err != nil {
@@ -422,7 +427,7 @@ func removeStaleSocket(socketPath string) error {
 }
 
 func newRemoteAgentClient(ipcComp ipc.Component, agentIpcAddress string, cfg config.Component, log log.Component) (pbcore.RemoteAgentClient, error) {
-	conn, err := dialCoreAgent(agentIpcAddress, ipcComp.GetTLSClientConfig(), cfg.GetString("vsock_addr"), log)
+	conn, err := dialCoreAgent(agentIpcAddress, ipcComp.GetTLSClientConfig(), cfg.GetString("vsock_addr"), cfg.GetString("cmd_socket_path"), log)
 	if err != nil {
 		return nil, err
 	}
@@ -431,16 +436,17 @@ func newRemoteAgentClient(ipcComp ipc.Component, agentIpcAddress string, cfg con
 
 // NewAgentSecureClient dials the core agent for pre-FX consumers that don't yet
 // have an ipc.Component / config.Component. The returned ClientConn is owned by
-// the caller. vsockAddr non-empty switches to vsock.
-func NewAgentSecureClient(agentIpcAddress string, tlsConfig *tls.Config, vsockAddr string, log log.Component) (pbcore.AgentSecureClient, *grpc.ClientConn, error) {
-	conn, err := dialCoreAgent(agentIpcAddress, tlsConfig, vsockAddr, log)
+// the caller. vsockAddr non-empty switches to vsock; otherwise cmdSocketPath non-empty
+// switches to that unix socket.
+func NewAgentSecureClient(agentIpcAddress string, tlsConfig *tls.Config, vsockAddr string, cmdSocketPath string, log log.Component) (pbcore.AgentSecureClient, *grpc.ClientConn, error) {
+	conn, err := dialCoreAgent(agentIpcAddress, tlsConfig, vsockAddr, cmdSocketPath, log)
 	if err != nil {
 		return nil, nil, err
 	}
 	return pbcore.NewAgentSecureClient(conn), conn, nil
 }
 
-func dialCoreAgent(agentIpcAddress string, tlsConfig *tls.Config, vsockAddr string, log log.Component) (*grpc.ClientConn, error) {
+func dialCoreAgent(agentIpcAddress string, tlsConfig *tls.Config, vsockAddr string, cmdSocketPath string, log log.Component) (*grpc.ClientConn, error) {
 	opts := []grpc.DialOption{
 		grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)),
 	}
@@ -468,6 +474,12 @@ func dialCoreAgent(agentIpcAddress string, tlsConfig *tls.Config, vsockAddr stri
 		opts = append(opts, grpc.WithContextDialer(func(_ context.Context, _ string) (net.Conn, error) {
 			log.Debugf("dialing vsock address with CID %d and port %d", cid, cmdPort)
 			return vsock.Dial(cid, uint32(cmdPort), &vsock.Config{})
+		}))
+	} else if cmdSocketPath != "" {
+		// agentIpcAddress stays the target so the :authority matches the IPC cert.
+		opts = append(opts, grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+			log.Debugf("dialing core agent CMD socket %s", cmdSocketPath)
+			return (&net.Dialer{}).DialContext(ctx, "unix", cmdSocketPath)
 		}))
 	}
 

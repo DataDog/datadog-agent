@@ -49,6 +49,15 @@ func createNetworkTracerModule(_ *sysconfigtypes.Config, deps module.FactoryDepe
 		log.Info("enabling universal service monitoring (USM)")
 	}
 
+	if ncfg.DirectSend {
+		// The direct sender needs the hostname from the core agent. Resolve it before loading
+		// the tracer, so that a core agent not reachable yet fails fast, and in split mode the
+		// loader creates the module again once the hostname resolves.
+		if _, err := deps.Hostname.Get(context.Background()); err != nil {
+			return nil, fmt.Errorf("%w: %w", module.ErrHostnameUnavailable, err)
+		}
+	}
+
 	t, err := tracer.NewTracer(ncfg, deps.Telemetry, deps.Statsd)
 	if err != nil {
 		return nil, err

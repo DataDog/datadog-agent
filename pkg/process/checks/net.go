@@ -8,6 +8,7 @@ package checks
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -74,6 +75,12 @@ type ConnectionsCheck struct {
 	maxConnsPerMessage     int
 	networkID              string
 	notInitializedLogLimit *log.Limit
+	// When the network ID is missing at Init only because system-probe was unreachable, it is
+	// fetched again from Run at networkIDRetryAfter, at most maxNetworkIDRetries times.
+	// networkIDFinal means it is never fetched again (known, or missing for another reason).
+	networkIDRetryAfter time.Time
+	networkIDRetries    int
+	networkIDFinal      bool
 
 	dockerFilter         *parser.DockerProxy
 	serviceExtractor     *parser.ServiceExtractor
@@ -123,6 +130,10 @@ func (c *ConnectionsCheck) Init(syscfg *SysProbeConfig, hostInfo *HostInfo, _ bo
 		log.Infof("no network ID detected: %s", err)
 	}
 	c.networkID = networkID
+	// Only a system-probe that was not up yet is worth retrying: other failures (e.g. a
+	// non-cloud host) would fail again, so the lookup stays Init-only as before.
+	c.networkIDFinal = err == nil || !isSystemProbeUnreachable(err)
+	c.networkIDRetryAfter = time.Now().Add(networkIDRetryInterval)
 	c.processData = NewProcessData(c.config)
 	c.dockerFilter = parser.NewDockerProxy()
 	serviceExtractorEnabled := c.sysprobeYamlConfig.GetBool("system_probe_config.process_service_inference.enabled")
@@ -182,8 +193,20 @@ func (c *ConnectionsCheck) Run(nextGroupID func() int32, _ *RunOptions) (RunResu
 
 	conns, err := c.getConnections()
 	if err != nil {
+		if isSystemProbeUnreachable(err) {
+			// system-probe is restarting (possibly in another pod): skip this run quietly,
+			// the next one reconnects.
+			if c.notInitializedLogLimit == nil || c.notInitializedLogLimit.ShouldLog() {
+				log.Warnf("system-probe is unreachable, skipping connections check runs until it is back: %s", err)
+			} else {
+				log.Debugf("system-probe is unreachable: %s", err)
+			}
+			return nil, nil
+		}
 		return nil, err
 	}
+	// The network ID may have been unavailable at Init, when system-probe was not up yet.
+	c.refreshNetworkID(start)
 
 	// Filter out (in-place) connection data associated with docker-proxy
 	err = c.processData.Fetch()
@@ -738,6 +761,45 @@ func convertAndEnrichWithServiceCtx(tags []string, tagOffsets []uint32, serviceC
 	}
 	tagsStr = append(tagsStr, serviceCtxs...)
 	return tagsStr
+}
+
+const (
+	// networkIDRetryInterval is the first delay before a missing network ID is fetched again
+	// from Run; it doubles after each failed retry.
+	networkIDRetryInterval = 5 * time.Minute
+	// maxNetworkIDRetries bounds the retries from Run.
+	maxNetworkIDRetries = 3
+)
+
+// getNetworkIDFunc is getNetworkID, replaced in tests.
+var getNetworkIDFunc = getNetworkID
+
+// refreshNetworkID fetches the network ID again when it was missing at Init because
+// system-probe was unreachable (e.g. it starts after process-agent in another pod). It retries
+// at most maxNetworkIDRetries times, with a doubling delay, and stops at the first failure
+// that is not "system-probe unreachable".
+func (c *ConnectionsCheck) refreshNetworkID(now time.Time) {
+	if c.networkIDFinal || now.Before(c.networkIDRetryAfter) {
+		return
+	}
+	c.networkIDRetries++
+	networkID, err := getNetworkIDFunc(c.sysprobeClient)
+	if err != nil {
+		c.networkIDFinal = !isSystemProbeUnreachable(err) || c.networkIDRetries >= maxNetworkIDRetries
+		c.networkIDRetryAfter = now.Add(networkIDRetryInterval << c.networkIDRetries)
+		log.Debugf("still no network ID detected: %s", err)
+		return
+	}
+	log.Infof("network ID detected: %s", networkID)
+	c.networkID = networkID
+	c.networkIDFinal = true
+}
+
+// isSystemProbeUnreachable reports whether err means the system-probe socket refused the
+// connection or did not exist, as opposed to an error from a running system-probe.
+func isSystemProbeUnreachable(err error) bool {
+	var opErr *net.OpError
+	return errors.As(err, &opErr) && opErr.Op == "dial"
 }
 
 // retryGetNetworkID attempts to fetch the network_id maxRetries times before failing

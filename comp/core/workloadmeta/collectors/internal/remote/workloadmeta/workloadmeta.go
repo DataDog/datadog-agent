@@ -143,6 +143,12 @@ func (s *streamHandler) Address() string {
 	return fmt.Sprintf(":%d", s.Port())
 }
 
+// SocketPath returns the core agent CMD unix socket, if any. Address() is kept as the dial
+// target so that the :authority and TLS server name are those of the TCP endpoint.
+func (s *streamHandler) SocketPath() string {
+	return s.Reader.GetString("cmd_socket_path")
+}
+
 func (s *streamHandler) Credentials() credentials.TransportCredentials {
 	creds := credentials.NewTLS(s.ipc.GetTLSClientConfig())
 	return creds

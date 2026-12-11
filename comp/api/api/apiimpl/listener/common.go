@@ -58,6 +58,25 @@ func GetListener(address string) (net.Listener, error) {
 	return net.Listen("tcp", address)
 }
 
+// GetCMDSocketPath returns the unix socket path on which the CMD server should also listen
+// (`cmd_socket_path`), and whether it is enabled. It is only supported where unix sockets are.
+func GetCMDSocketPath() (string, bool) {
+	socketPath := pkgconfigsetup.Datadog().GetString("cmd_socket_path")
+	if socketPath == "" || !hasPlatformSupport() {
+		return "", false
+	}
+	return socketPath, true
+}
+
+// GetUnixListener returns a unix socket listener on socketPath. Unlike GetListener, it never
+// switches to vsock, so the CMD unix socket keeps working when vsock_addr is set.
+func GetUnixListener(socketPath string) (net.Listener, error) {
+	if !hasPlatformSupport() {
+		return nil, fmt.Errorf("unix socket listener %q is not supported on this platform", socketPath)
+	}
+	return platformSpecificListener(socketPath)
+}
+
 // GetIPCServerPath returns whether the IPC server is enabled, and if so its host:port or unix socket path
 func GetIPCServerPath() (string, bool) {
 	if pkgconfigsetup.Datadog().GetBool("agent_ipc.use_socket") {

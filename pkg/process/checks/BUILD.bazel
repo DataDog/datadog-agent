@@ -216,6 +216,7 @@ dd_agent_go_test(
         "net_linux_test.go",
         "net_portmap_test.go",
         "net_test.go",
+        "net_unreachable_test.go",
         "net_windows_test.go",
         "process_clock_test_helpers_test.go",
         "process_common_test.go",
@@ -291,6 +292,7 @@ dd_agent_go_test(
             "//pkg/discovery/usm",
             "//pkg/languagedetection/languagemodels",
             "//pkg/proto/pbgo/process",
+            "//pkg/system-probe/api/client",
             "@org_golang_google_protobuf//proto",
         ],
         "@rules_go//go/platform:darwin": [
@@ -304,6 +306,7 @@ dd_agent_go_test(
             "//pkg/discovery/usm",
             "//pkg/languagedetection/languagemodels",
             "//pkg/proto/pbgo/process",
+            "//pkg/system-probe/api/client",
             "@org_golang_google_protobuf//proto",
         ],
         "//conditions:default": [],

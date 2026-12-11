@@ -29,6 +29,7 @@ type Settings struct {
 	CmdHost            string
 	CmdPort            int
 	VSockAddr          string
+	CmdSocketPath      string
 	RARRegistryEnabled bool
 }
 
@@ -41,6 +42,7 @@ func ReadBaseSettings() Settings {
 		CmdHost:            b.GetString("cmd_host"),
 		CmdPort:            b.GetInt("cmd_port"),
 		VSockAddr:          b.GetString("vsock_addr"),
+		CmdSocketPath:      b.GetString("cmd_socket_path"),
 		RARRegistryEnabled: b.GetBool("remote_agent.registry.enabled"),
 	}
 }
@@ -62,6 +64,9 @@ func SeedGlobalBuilder(s Settings, configFile string) {
 	b.Set("cmd_port", s.CmdPort, pkgconfigmodel.SourceFile)
 	if s.VSockAddr != "" {
 		b.Set("vsock_addr", s.VSockAddr, pkgconfigmodel.SourceFile)
+	}
+	if s.CmdSocketPath != "" {
+		b.Set("cmd_socket_path", s.CmdSocketPath, pkgconfigmodel.SourceFile)
 	}
 	b.Set("remote_agent.registry.enabled", s.RARRegistryEnabled, pkgconfigmodel.SourceFile)
 

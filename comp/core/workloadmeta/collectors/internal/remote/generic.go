@@ -72,6 +72,13 @@ type StreamHandler interface {
 	IsResyncComplete(response interface{}) bool
 }
 
+// SocketPathProvider is optionally implemented by a StreamHandler whose server can also be
+// reached on a unix socket. When SocketPath returns a non-empty path, the collector dials it
+// while keeping Address() as the gRPC target (and so as the :authority used by TLS).
+type SocketPathProvider interface {
+	SocketPath() string
+}
+
 // GenericCollector is a generic remote workloadmeta collector with resync mechanisms.
 type GenericCollector struct {
 	CollectorID   string
@@ -106,19 +113,7 @@ func (c *GenericCollector) Start(ctx context.Context, store workloadmeta.Compone
 	c.ctx, c.cancel = context.WithCancel(ctx)
 
 	address := c.StreamHandler.Address()
-	opts := []grpc.DialOption{grpc.WithContextDialer(func(_ context.Context, url string) (net.Conn, error) {
-		if vsockAddr := c.Config.GetString("vsock_addr"); vsockAddr != "" {
-			cid, err := socket.ParseVSockAddress(vsockAddr)
-			if err != nil {
-				return nil, err
-			}
-			return vsock.Dial(cid, uint32(c.StreamHandler.Port()), &vsock.Config{})
-		} else if filepath.IsAbs(url) {
-			return net.Dial("unix", url)
-		}
-
-		return net.Dial("tcp", url)
-	})}
+	opts := []grpc.DialOption{grpc.WithContextDialer(c.dial)}
 
 	opts = append(opts, grpc.WithTransportCredentials(c.StreamHandler.Credentials()))
 
@@ -302,4 +297,23 @@ func (c *GenericCollector) GetID() string {
 // GetTargetCatalog gets the catalog this collector should target
 func (c *GenericCollector) GetTargetCatalog() workloadmeta.AgentType {
 	return c.Catalog
+}
+
+// dial connects to the stream server: over vsock when vsock_addr is set, over the handler's
+// unix socket when it implements SocketPathProvider, over unix when url is an absolute path,
+// else over TCP.
+func (c *GenericCollector) dial(_ context.Context, url string) (net.Conn, error) {
+	if vsockAddr := c.Config.GetString("vsock_addr"); vsockAddr != "" {
+		cid, err := socket.ParseVSockAddress(vsockAddr)
+		if err != nil {
+			return nil, err
+		}
+		return vsock.Dial(cid, uint32(c.StreamHandler.Port()), &vsock.Config{})
+	} else if p, ok := c.StreamHandler.(SocketPathProvider); ok && p.SocketPath() != "" {
+		return net.Dial("unix", p.SocketPath())
+	} else if filepath.IsAbs(url) {
+		return net.Dial("unix", url)
+	}
+
+	return net.Dial("tcp", url)
 }

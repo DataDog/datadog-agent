@@ -76,6 +76,9 @@ func (n *NoisyNeighborCheck) Configure(senderManager sender.SenderManager, _ uin
 func (n *NoisyNeighborCheck) Run() error {
 	stats, err := sysprobeclient.GetCheck[[]model.NoisyNeighborStats](n.sysProbeClient, sysconfigtypes.NoisyNeighborModule)
 	if err != nil {
+		if sysprobeclient.IgnoreStartupError(err) == nil {
+			return nil
+		}
 		return fmt.Errorf("get noisy neighbor check: %s", err)
 	}
 

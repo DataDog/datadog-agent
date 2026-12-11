@@ -23,6 +23,26 @@ import (
 
 var l *loader
 
+// ErrHostnameUnavailable marks a module creation error caused only by the hostname not being
+// resolvable yet, e.g. because the core agent is not reachable. In split mode (cmd_socket_path
+// set: system-probe in its own pod, possibly started before the core agent), the loader creates
+// such modules again in the background once the hostname resolves. Factories wrap it with %w.
+var ErrHostnameUnavailable = errors.New("hostname not available yet")
+
+const (
+	hostnameRetryInitialDelay = time.Second
+	hostnameRetryMaxDelay     = 30 * time.Second
+)
+
+// hostnameWaitLogLimit rate-limits the "still waiting for the hostname" warning.
+var hostnameWaitLogLimit = log.NewLogLimit(1, 10*time.Minute)
+
+// retryOnHostname reports whether modules that failed with ErrHostnameUnavailable are
+// created again later: only in split mode. Otherwise the failure is final, as before.
+func retryOnHostname(deps FactoryDependencies) bool {
+	return deps.CoreConfig != nil && deps.CoreConfig.GetString("cmd_socket_path") != ""
+}
+
 func init() {
 	l = &loader{
 		modules: make(map[sysconfigtypes.ModuleName]Module),
@@ -85,6 +105,7 @@ func Register(cfg *sysconfigtypes.Config, httpMux *http.ServeMux, factories []*F
 		return fmt.Errorf("error in pre-register hook: %w", err)
 	}
 
+	var waitingForHostname []*Factory
 	for _, factory := range enabledModulesFactories {
 		var err error
 		var module Module
@@ -96,6 +117,11 @@ func Register(cfg *sysconfigtypes.Config, httpMux *http.ServeMux, factories []*F
 		// Let `system-probe` run the other modules.
 		if err != nil {
 			l.moduleError(factory.Name, err)
+			if errors.Is(err, ErrHostnameUnavailable) && retryOnHostname(deps) {
+				log.Warnf("module %s waits for the hostname from the core agent and will be created once it resolves: %s", factory.Name, err)
+				waitingForHostname = append(waitingForHostname, factory)
+				continue
+			}
 			log.Errorf("error creating module %s: %s", factory.Name, err)
 			continue
 		}
@@ -117,7 +143,7 @@ func Register(cfg *sysconfigtypes.Config, httpMux *http.ServeMux, factories []*F
 
 	l.Lock()
 	l.cfg = cfg
-	if len(l.modules) == 0 {
+	if len(l.modules) == 0 && len(waitingForHostname) == 0 {
 		l.Unlock()
 		return errors.New("no module could be loaded")
 	}
@@ -133,7 +159,73 @@ func Register(cfg *sysconfigtypes.Config, httpMux *http.ServeMux, factories []*F
 	l.Unlock()
 	go updateGlobalStats()
 
+	// Started after the telemetry and the stats map are set up, which a late module uses.
+	for _, factory := range waitingForHostname {
+		go l.createWhenHostnameResolves(factory, cfg, httpMux, deps, hostnameRetryInitialDelay)
+	}
+
 	return nil
+}
+
+// createWhenHostnameResolves waits, with a capped exponential backoff and rate-limited
+// logging, until the hostname resolves, then creates and registers the module. It gives up
+// when the loader is closed or the module fails for another reason.
+func (l *loader) createWhenHostnameResolves(factory *Factory, cfg *sysconfigtypes.Config, httpMux *http.ServeMux, deps FactoryDependencies, delay time.Duration) {
+	for {
+		time.Sleep(delay)
+		delay = min(2*delay, hostnameRetryMaxDelay)
+		if l.IsClosed() {
+			return
+		}
+
+		if _, err := deps.Hostname.Get(context.Background()); err != nil {
+			if hostnameWaitLogLimit.ShouldLog() {
+				log.Warnf("module %s is still waiting for the hostname from the core agent: %s", factory.Name, err)
+			} else {
+				log.Debugf("module %s is still waiting for the hostname: %s", factory.Name, err)
+			}
+			continue
+		}
+
+		var err error
+		var module Module
+		withModule(factory.Name, func() {
+			module, err = factory.Fn(cfg, deps)
+		})
+		if errors.Is(err, ErrHostnameUnavailable) {
+			continue
+		}
+		if err != nil {
+			l.moduleError(factory.Name, err)
+			log.Errorf("error creating module %s: %s", factory.Name, err)
+			return
+		}
+
+		subRouter := NewRouter(string(factory.Name), httpMux)
+		if err = module.Register(subRouter); err != nil {
+			l.moduleError(factory.Name, err)
+			log.Errorf("error registering HTTP endpoints for module %s: %s", factory.Name, err)
+			return
+		}
+
+		l.Lock()
+		if l.closed {
+			l.Unlock()
+			subRouter.Unregister()
+			module.Close()
+			return
+		}
+		l.routers[factory.Name] = subRouter
+		l.modules[factory.Name] = module
+		delete(l.errors, factory.Name)
+		l.Unlock()
+
+		log.Infof("module %s started once the hostname resolved", factory.Name)
+		// Register's postRegister already ran: free what this module loaded (e.g. BTF) again.
+		postLateRegister(factory)
+		go updateModuleStats(factory.Name, module)
+		return
+	}
 }
 
 func (l *loader) registerModule(name sysconfigtypes.ModuleName, module Module, subRouter *Router) {

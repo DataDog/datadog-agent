@@ -1,0 +1,25 @@
+---
+enhancements:
+  - |
+    The core Agent can also serve its command API (gRPC and HTTP, with the
+    same TLS and token authentication) on a unix socket set with the new
+    ``cmd_socket_path`` setting. When the same setting is set for
+    system-probe, system-probe reaches the core Agent through that socket,
+    and ``remote_agent.server.listen_uri`` lets it serve its own callback
+    API on a unix socket. Together they allow system-probe to run in a
+    different pod from the core Agent. Both settings are empty by default,
+    which keeps the existing behavior.
+  - |
+    system-probe now starts and keeps running when the core Agent is not
+    reachable yet: a failed configuration sync at startup is a warning, and
+    the periodic sync catches up later. When ``cmd_socket_path`` is set,
+    system-probe sends its own metrics over the DogStatsD unix socket if
+    ``dogstatsd_socket`` is explicitly configured.
+fixes:
+  - |
+    Agent components that query system-probe now handle a system-probe
+    restart quietly: checks no longer log an error on every run while it is
+    down (including the connections check, network path traceroutes and
+    language detection), and recover by themselves once it is back. Service discovery no
+    longer stays disabled until an Agent restart after repeated system-probe
+    request timeouts; it pauses for 5 to 30 minutes and then retries.

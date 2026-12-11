@@ -34,3 +34,5 @@ func postRegister(_ *sysconfigtypes.Config, _ []*Factory) error {
 	}
 	return nil
 }
+
+func postLateRegister(_ *Factory) {}

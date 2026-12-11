@@ -20,3 +20,5 @@ func preRegister(_ *sysconfigtypes.Config, _ rcclient.Component, _ telemetry.Com
 func postRegister(_ *sysconfigtypes.Config, _ []*Factory) error {
 	return nil
 }
+
+func postLateRegister(_ *Factory) {}

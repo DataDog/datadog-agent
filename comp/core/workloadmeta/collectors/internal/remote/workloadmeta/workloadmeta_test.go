@@ -7,6 +7,7 @@ package workloadmeta
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"strconv"
 	"testing"
@@ -223,8 +224,9 @@ func TestCollection(t *testing.T) {
 		CollectorID: "generic-test-collector",
 		Catalog:     workloadmeta.Remote,
 		StreamHandler: &streamHandler{
-			port: port,
-			ipc:  ipcComp,
+			port:   port,
+			ipc:    ipcComp,
+			Reader: configmock.New(t),
 		},
 		Config: configmock.New(t),
 		IPC:    ipcComp,
@@ -302,4 +304,17 @@ func TestCollection(t *testing.T) {
 	container, err := mockClientStore.GetContainer("ctr-id")
 	require.NoError(t, err)
 	assert.Equal(t, container, expectedContainer)
+}
+
+func TestStreamHandlerSocketPath(t *testing.T) {
+	cfg := configmock.New(t)
+	h := &streamHandler{Reader: cfg}
+	var _ remote.SocketPathProvider = h
+	assert.Empty(t, h.SocketPath(), "unset by default: dial cmd_port over TCP")
+	assert.Equal(t, fmt.Sprintf(":%d", cfg.GetInt("cmd_port")), h.Address())
+
+	cfg.SetInTest("cmd_socket_path", "/var/run/datadog-system-probe/ipc/cmd.socket")
+	assert.Equal(t, "/var/run/datadog-system-probe/ipc/cmd.socket", h.SocketPath())
+	// The target, hence the TLS :authority, is unchanged.
+	assert.Equal(t, fmt.Sprintf(":%d", cfg.GetInt("cmd_port")), h.Address())
 }

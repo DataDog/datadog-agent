@@ -68,6 +68,7 @@ func readSettings(cliConfigPath string) configstreambootstrap.Settings {
 			CmdHost           string `yaml:"cmd_host"`
 			CmdPort           int    `yaml:"cmd_port"`
 			VSockAddr         string `yaml:"vsock_addr"`
+			CmdSocketPath     string `yaml:"cmd_socket_path"`
 			RemoteAgent       struct {
 				Registry struct {
 					Enabled *bool `yaml:"enabled"`
@@ -90,6 +91,9 @@ func readSettings(cliConfigPath string) configstreambootstrap.Settings {
 		}
 		if cfg.VSockAddr != "" {
 			bs.VSockAddr = cfg.VSockAddr
+		}
+		if cfg.CmdSocketPath != "" {
+			bs.CmdSocketPath = cfg.CmdSocketPath
 		}
 		if cfg.RemoteAgent.Registry.Enabled != nil {
 			bs.RARRegistryEnabled = *cfg.RemoteAgent.Registry.Enabled
