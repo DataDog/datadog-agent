@@ -49,27 +49,29 @@ const kubePodConditionResizePending = "PodResizePending"
 
 // Provider provides the metrics related to data collected from the `/pods` Kubelet endpoint
 type Provider struct {
-	store            workloadmeta.Component
-	containerFilter  workloadfilter.FilterBundle
-	config           *common.KubeletConfig
-	podUtils         *common.PodUtils
-	tagger           tagger.Component
-	agentPerformance *agentperformance.Recorder
+	store               workloadmeta.Component
+	containerFilter     workloadfilter.FilterBundle
+	config              *common.KubeletConfig
+	podUtils            *common.PodUtils
+	tagger              tagger.Component
+	agentPerformance    *agentperformance.Recorder
+	terminationReporter *agentperformance.TerminationReporter
 	// now timer func is used to mock time in tests
 	now func() time.Time
 }
 
 // NewProvider returns a new Provider
 func NewProvider(filterStore workloadfilter.Component, store workloadmeta.Component, config *common.KubeletConfig,
-	podUtils *common.PodUtils, tagger tagger.Component, agentPerformance *agentperformance.Recorder) *Provider {
+	podUtils *common.PodUtils, tagger tagger.Component, agentPerformance *agentperformance.Recorder, terminationReporter *agentperformance.TerminationReporter) *Provider {
 	return &Provider{
-		containerFilter:  filterStore.GetContainerSharedMetricFilters(),
-		store:            store,
-		config:           config,
-		podUtils:         podUtils,
-		tagger:           tagger,
-		agentPerformance: agentPerformance,
-		now:              time.Now,
+		containerFilter:     filterStore.GetContainerSharedMetricFilters(),
+		store:               store,
+		config:              config,
+		podUtils:            podUtils,
+		tagger:              tagger,
+		agentPerformance:    agentPerformance,
+		terminationReporter: terminationReporter,
+		now:                 time.Now,
 	}
 }
 
@@ -259,13 +261,29 @@ func (p *Provider) generateContainerStatusMetrics(sender sender.Sender, pod *wor
 		p.agentPerformance.RecordContainerRestarts(restartCount, pod, cStatus.Name)
 	}
 
-	for key, state := range map[string]workloadmeta.KubernetesContainerState{"state": cStatus.State, "last_state": cStatus.LastTerminationState} {
+	terminatedStates := []struct {
+		key              string
+		terminationState agentperformance.TerminationState
+		state            workloadmeta.KubernetesContainerState
+	}{
+		{key: "state", terminationState: agentperformance.TerminationStateCurrent, state: cStatus.State},
+		{key: "last_state", terminationState: agentperformance.TerminationStateLast, state: cStatus.LastTerminationState},
+	}
+
+	for _, entry := range terminatedStates {
+		key := entry.key
+		state := entry.state
 		if state.Terminated != nil && slices.Contains(includeContainerStateReason["terminated"], strings.ToLower(state.Terminated.Reason)) {
 			reason := strings.ToLower(state.Terminated.Reason)
 			termTags := utils.ConcatenateStringTags(tagList, "reason:"+reason)
 			sender.Gauge(common.KubeletMetricsPrefix+"containers."+key+".terminated", 1, "", termTags)
 			if p.agentPerformance != nil {
 				p.agentPerformance.RecordContainerTerminated(pod, cStatus.Name, reason, state.Terminated.ExitCode)
+			}
+			if p.terminationReporter != nil {
+				p.terminationReporter.ReportKubeletTermination(pod, cStatus.Name, cStatus.RestartCount, state.Terminated, entry.terminationState, func() uint64 {
+					return p.containerMemoryLimitBytes(containerID)
+				})
 			}
 		}
 		if state.Waiting != nil && slices.Contains(includeContainerStateReason["waiting"], strings.ToLower(state.Waiting.Reason)) {
@@ -416,4 +434,23 @@ func isTagKeyPresent(key string, tags []string) bool {
 		}
 	}
 	return false
+}
+
+func (p *Provider) containerMemoryLimitBytes(containerID types.EntityID) uint64 {
+	if p.store == nil || containerID.GetID() == "" {
+		return 0
+	}
+	containerEntity, err := p.store.GetContainer(containerID.GetID())
+	if err != nil || containerEntity == nil {
+		return 0
+	}
+	raw, ok := containerEntity.Resources.RawLimits["memory"]
+	if !ok {
+		return 0
+	}
+	q, err := resource.ParseQuantity(raw)
+	if err != nil || q.Value() <= 0 {
+		return 0
+	}
+	return uint64(q.Value())
 }

@@ -3465,6 +3465,348 @@ func TestAgentTelemetrySendRegisteredEvent(t *testing.T) {
 	assert.Equal(t, "ddnpm+0x1a3", v)
 }
 
+const testAgentTerminationsConfig = `
+agent_telemetry:
+  enabled: true
+  use_compression: false
+`
+
+// interceptClient delegates request recording to captureClient while allowing
+// tests to synchronize on or cancel individual HTTP calls.
+type interceptClient struct {
+	captureClient
+	onDo func(req *http.Request, next func(*http.Request) (*http.Response, error)) (*http.Response, error)
+}
+
+func (c *interceptClient) Do(req *http.Request) (*http.Response, error) {
+	if c.onDo != nil {
+		return c.onDo(req, c.captureClient.Do)
+	}
+	return c.captureClient.Do(req)
+}
+
+func extractAgentTerminationPods(t *testing.T, bodies [][]byte) []string {
+	t.Helper()
+	pods := make([]string, 0, len(bodies))
+	for _, b := range bodies {
+		var top map[string]any
+		require.NoError(t, json.Unmarshal(b, &top))
+		term := top["payload"].(map[string]any)["agent_termination"].(map[string]any)
+		pods = append(pods, term["pod_name"].(string))
+	}
+	return pods
+}
+
+func TestAgentTelemetrySendAgentTerminationsDefaultProfile(t *testing.T) {
+	payload, err := json.Marshal(map[string]any{
+		"source":             "kubelet",
+		"kind":               "agent",
+		"pod_name":           "datadog-agent-abc12",
+		"pod_uid":            "pod-uid-1",
+		"container_name":     "system-probe",
+		"reason":             "oomkilled",
+		"exit_code":          137,
+		"state":              "last",
+		"finished_at":        1796721000,
+		"memory_limit_bytes": 536870912,
+	})
+	require.NoError(t, err)
+
+	cl := newClientMock()
+	s := makeSenderImpl(t, cl, testAgentTerminationsConfig)
+	r := stoppableRunner{&runnerMock{}}
+	a := getTestAtel(t, nil, testAgentTerminationsConfig, s, cl, r)
+	require.True(t, a.enabled)
+
+	require.NoError(t, a.start())
+	defer func() { _ = a.stop() }()
+
+	err = a.SendEvent("agentterminations", payload)
+	require.NoError(t, err)
+	require.NotEmpty(t, cl.(*clientMock).body)
+
+	var topPayload map[string]any
+	require.NoError(t, json.Unmarshal(cl.(*clientMock).body, &topPayload))
+
+	assert.Equal(t, "agent-terminations", topPayload["request_type"])
+
+	msg, ok, err := jsonquery.RunSingleOutput(".payload.message", topPayload)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "Agent termination", msg)
+
+	agentTermination, ok := topPayload["payload"].(map[string]any)["agent_termination"].(map[string]any)
+	require.True(t, ok, "payload.agent_termination must be a JSON object")
+	assert.Equal(t, "system-probe", agentTermination["container_name"])
+	assert.Equal(t, float64(1796721000), agentTermination["finished_at"])
+	assert.Equal(t, float64(536870912), agentTermination["memory_limit_bytes"])
+	assert.Contains(t, agentTermination, "agent_metadata", "agent_metadata must be injected into agent_termination payload")
+}
+
+func TestAgentTelemetrySubmitEventAgentTerminationsDefaultProfileAndWorkerRestart(t *testing.T) {
+	payload1, err := json.Marshal(map[string]any{
+		"source":             "kubelet",
+		"kind":               "agent",
+		"pod_name":           "datadog-agent-abc12",
+		"pod_uid":            "pod-uid-1",
+		"container_name":     "system-probe",
+		"reason":             "oomkilled",
+		"exit_code":          137,
+		"state":              "last",
+		"finished_at":        1796721000,
+		"memory_limit_bytes": 536870912,
+	})
+	require.NoError(t, err)
+
+	flushed := make(chan struct{}, 2)
+	cl := &interceptClient{
+		onDo: func(req *http.Request, next func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+			resp, err := next(req)
+			flushed <- struct{}{}
+			return resp, err
+		},
+	}
+	s := makeSenderImpl(t, cl, testAgentTerminationsConfig)
+	r := stoppableRunner{&runnerMock{}}
+	a := getTestAtel(t, nil, testAgentTerminationsConfig, s, cl, r)
+	require.True(t, a.enabled)
+
+	// Submit before start() to verify pre-start buffering drains once started.
+	a.SubmitEvent("agentterminations", payload1)
+	require.NoError(t, a.start())
+	defer func() { _ = a.stop() }()
+
+	select {
+	case <-flushed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for first async agentterminations event flush")
+	}
+
+	// Wait for the lazy worker to observe an empty queue and exit, then submit
+	// a second event to verify the worker restarts cleanly after going idle.
+	require.Eventually(t, func() bool {
+		a.lifecycleMu.Lock()
+		defer a.lifecycleMu.Unlock()
+		return !a.eventsWorkerRunning
+	}, 5*time.Second, 5*time.Millisecond, "events worker should exit when queue drains")
+
+	a.SubmitEvent("agentterminations", []byte(`{"pod_name":"datadog-agent-restart"}`))
+	select {
+	case <-flushed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for post-idle worker restart flush")
+	}
+
+	_, bodies := cl.snapshot()
+	require.Len(t, bodies, 2)
+
+	var topPayload map[string]any
+	require.NoError(t, json.Unmarshal(bodies[0], &topPayload))
+	assert.Equal(t, "agent-terminations", topPayload["request_type"])
+
+	msg, ok, err := jsonquery.RunSingleOutput(".payload.message", topPayload)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "Agent termination", msg)
+
+	agentTermination, ok := topPayload["payload"].(map[string]any)["agent_termination"].(map[string]any)
+	require.True(t, ok, "payload.agent_termination must be a JSON object")
+	assert.Equal(t, "system-probe", agentTermination["container_name"])
+	assert.Equal(t, float64(1796721000), agentTermination["finished_at"])
+	assert.Equal(t, float64(536870912), agentTermination["memory_limit_bytes"])
+	assert.Contains(t, agentTermination, "agent_metadata", "agent_metadata must be injected into agent_termination payload")
+
+	assert.Equal(t, []string{"datadog-agent-abc12", "datadog-agent-restart"}, extractAgentTerminationPods(t, bodies))
+}
+
+func TestAgentTelemetrySubmitEventNonBlockingOverflow(t *testing.T) {
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var callMu sync.Mutex
+	calls := 0
+
+	cl := &interceptClient{
+		onDo: func(req *http.Request, next func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+			callMu.Lock()
+			calls++
+			isFirst := calls == 1
+			callMu.Unlock()
+			if isFirst {
+				close(firstStarted)
+				<-releaseFirst
+			}
+			return next(req)
+		},
+	}
+
+	s := makeSenderImpl(t, cl, testAgentTerminationsConfig)
+	r := stoppableRunner{&runnerMock{}}
+	a := getTestAtel(t, nil, testAgentTerminationsConfig, s, cl, r)
+	a.eventsCh = make(chan queuedEvent, 2)
+
+	require.NoError(t, a.start())
+
+	// First event starts the worker and blocks inside onDo; closing firstStarted
+	// guarantees event 1 was already dequeued, leaving the 2-slot buffer empty.
+	a.SubmitEvent("agentterminations", []byte(`{"pod_name":"p1"}`))
+	select {
+	case <-firstStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for first event flush to start")
+	}
+
+	// Next 2 events fill the bounded channel; the following 2 must drop without blocking.
+	a.SubmitEvent("agentterminations", []byte(`{"pod_name":"p2"}`))
+	a.SubmitEvent("agentterminations", []byte(`{"pod_name":"p3"}`))
+	a.SubmitEvent("agentterminations", []byte(`{"pod_name":"p4-drop"}`))
+	a.SubmitEvent("agentterminations", []byte(`{"pod_name":"p5-drop"}`))
+
+	close(releaseFirst)
+	require.NoError(t, a.stop())
+
+	_, bodies := cl.snapshot()
+	assert.Equal(t, []string{"p1", "p2", "p3"}, extractAgentTerminationPods(t, bodies))
+}
+
+func TestAgentTelemetrySubmitEventShutdownDrainAndPostStopDrop(t *testing.T) {
+	firstStarted := make(chan struct{})
+	var callMu sync.Mutex
+	calls := 0
+
+	cl := &interceptClient{
+		onDo: func(req *http.Request, next func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+			callMu.Lock()
+			calls++
+			isFirst := calls == 1
+			callMu.Unlock()
+			if isFirst {
+				close(firstStarted)
+				// Simulate a slow in-flight POST canceled when stop() calls a.cancel().
+				<-req.Context().Done()
+				return nil, req.Context().Err()
+			}
+			// Subsequent requests during stop() drain must receive a fresh, live context.
+			if req.Context().Err() != nil {
+				return nil, req.Context().Err()
+			}
+			return next(req)
+		},
+	}
+
+	s := makeSenderImpl(t, cl, testAgentTerminationsConfig)
+	r := stoppableRunner{&runnerMock{}}
+	a := getTestAtel(t, nil, testAgentTerminationsConfig, s, cl, r)
+	require.NoError(t, a.start())
+
+	// Block worker on first event, then queue two more events while it is busy.
+	a.SubmitEvent("agentterminations", []byte(`{"pod_name":"in-flight"}`))
+	select {
+	case <-firstStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for in-flight event")
+	}
+	a.SubmitEvent("agentterminations", []byte(`{"pod_name":"queued-1"}`))
+	a.SubmitEvent("agentterminations", []byte(`{"pod_name":"queued-2"}`))
+
+	// stop() cancels the in-flight request, waits for the worker, then drains queued-1 and queued-2.
+	require.NoError(t, a.stop())
+
+	// Post-stop submissions must be dropped silently.
+	a.SubmitEvent("agentterminations", []byte(`{"pod_name":"post-stop"}`))
+
+	_, bodies := cl.snapshot()
+	assert.Equal(t, []string{"queued-1", "queued-2"}, extractAgentTerminationPods(t, bodies))
+}
+
+func TestAgentTelemetrySubmitEventShutdownDrainTimeout(t *testing.T) {
+	firstStarted := make(chan struct{})
+	var callMu sync.Mutex
+	calls := 0
+
+	cl := &interceptClient{
+		onDo: func(req *http.Request, _ func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+			callMu.Lock()
+			calls++
+			isFirst := calls == 1
+			callMu.Unlock()
+			if isFirst {
+				close(firstStarted)
+			}
+			<-req.Context().Done()
+			return nil, req.Context().Err()
+		},
+	}
+
+	s := makeSenderImpl(t, cl, testAgentTerminationsConfig)
+	r := stoppableRunner{&runnerMock{}}
+	a := getTestAtel(t, nil, testAgentTerminationsConfig, s, cl, r)
+	a.shutdownDrainTimeout = 50 * time.Millisecond
+	require.NoError(t, a.start())
+
+	a.SubmitEvent("agentterminations", []byte(`{"pod_name":"in-flight"}`))
+	select {
+	case <-firstStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for in-flight event")
+	}
+	a.SubmitEvent("agentterminations", []byte(`{"pod_name":"slow-1"}`))
+	a.SubmitEvent("agentterminations", []byte(`{"pod_name":"slow-2"}`))
+
+	start := time.Now()
+	require.NoError(t, a.stop())
+	assert.Less(t, time.Since(start), 2*time.Second, "stop() must honor shutdownDrainTimeout when intake stalls")
+
+	_, bodies := cl.snapshot()
+	assert.Empty(t, bodies)
+}
+
+func TestAgentTelemetrySubmitEventConcurrentCallers(t *testing.T) {
+	cl := &interceptClient{}
+	s := makeSenderImpl(t, cl, testAgentTerminationsConfig)
+	r := stoppableRunner{&runnerMock{}}
+	a := getTestAtel(t, nil, testAgentTerminationsConfig, s, cl, r)
+	a.eventsCh = make(chan queuedEvent, 4)
+	require.NoError(t, a.start())
+
+	var wg sync.WaitGroup
+	for g := range 8 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := range 20 {
+				a.SubmitEvent("agentterminations", []byte(fmt.Sprintf(`{"pod_name":"p-%d-%d"}`, id, i)))
+			}
+		}(g)
+	}
+	wg.Wait()
+	require.NoError(t, a.stop())
+
+	_, bodies := cl.snapshot()
+	assert.NotEmpty(t, bodies)
+}
+
+func TestAgentTelemetrySubmitEventInvalidInputsNoOp(t *testing.T) {
+	// Zero/disabled atel must be a safe no-op.
+	disabled := &atel{}
+	assert.NotPanics(t, func() {
+		disabled.SubmitEvent("agentterminations", []byte(`{"pod_name":"p"}`))
+	})
+
+	cl := &interceptClient{}
+	s := makeSenderImpl(t, cl, testAgentTerminationsConfig)
+	r := stoppableRunner{&runnerMock{}}
+	a := getTestAtel(t, nil, testAgentTerminationsConfig, s, cl, r)
+	require.NoError(t, a.start())
+
+	a.SubmitEvent("unregistered_event", []byte(`{"pod_name":"p"}`))
+	a.SubmitEvent("agentterminations", []byte(`not-json`))
+	a.SubmitEvent("agentterminations", []byte(`null`))
+
+	require.NoError(t, a.stop())
+	_, bodies := cl.snapshot()
+	assert.Empty(t, bodies)
+}
+
 func TestAgentTelemetrySendNonRegisteredEvent(t *testing.T) {
 	// Use nearly full
 	var cfg = `
