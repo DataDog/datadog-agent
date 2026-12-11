@@ -321,6 +321,27 @@ func (d *ScanMWDetector) scanMW(points []observer.Point, series *observer.Series
 		return observer.Anomaly{}, 0, false
 	}
 
+	// Refine changepoint onset past leading post-segment points that are still
+	// inside the pre-change baseline band. Mann-Whitney z rewards balanced
+	// splits and caps k at n-MinSegment, which can pull bestK earlier than the
+	// first bucket that actually departs baseline.
+	departureThresh := math.Min(d.config.MinDeviationMAD*denom, 0.5*math.Abs(postMedian-preMedian))
+	minPost := min(3, minSeg)
+	if refinedK := refineOnsetIndex(values, bestK, minPost, preMedian, postMedian, departureThresh); refinedK != bestK {
+		bestK = refinedK
+		preVals = values[:bestK]
+		postVals = values[bestK:]
+		preMedian = d.workspace.median(preVals)
+		postMedian = d.workspace.median(postVals)
+		preMAD = d.workspace.mad(preVals, preMedian)
+
+		denom = preMAD
+		if denom < 1e-10 {
+			denom = math.Max(math.Abs(preMedian)*0.01, 1e-6)
+		}
+		deviation = math.Abs(postMedian-preMedian) / denom
+	}
+
 	changePtTime := points[bestK].Timestamp
 	score := -math.Log10(bestPValue)
 	if math.IsInf(score, 1) {
@@ -349,4 +370,19 @@ func (d *ScanMWDetector) scanMW(points []observer.Point, series *observer.Series
 	}
 
 	return anomaly, bestK, true
+}
+
+// refineOnsetIndex advances bestK past leading post-segment points that remain
+// within departureThresh of preMedian in the direction of the shift, while
+// keeping at least minPost points in the post-change segment.
+func refineOnsetIndex(values []float64, bestK, minPost int, preMedian, postMedian, departureThresh float64) int {
+	dir := 1.0
+	if postMedian < preMedian {
+		dir = -1.0
+	}
+	limit := len(values) - minPost
+	for bestK < limit && (values[bestK]-preMedian)*dir < departureThresh {
+		bestK++
+	}
+	return bestK
 }
