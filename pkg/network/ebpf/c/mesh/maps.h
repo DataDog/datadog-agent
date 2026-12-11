@@ -61,6 +61,17 @@ static __always_inline bool mesh_bind_handle(const mesh_handle_key_t *hk, const 
     sk_key.tuple = *tuple;
     sk_key.tuple.pid = 0;
     sk_key.slot = slot;
+
+    // One live handle per socket and slot: a new one (e.g. after a TLS 1.3 KeyUpdate)
+    // supersedes the old, which would otherwise keep this tuple after the socket closes.
+    mesh_handle_key_t *prev = bpf_map_lookup_elem(&mesh_sock_handles, &sk_key);
+    if (prev && (prev->handle_ptr != hk->handle_ptr || prev->tgid != hk->tgid)) {
+        mesh_handle_key_t old = *prev;
+        conn_tuple_t *old_tuple = bpf_map_lookup_elem(&mesh_handle_tuples, &old);
+        if (old_tuple && mesh_tuple_same_conn(old_tuple, tuple)) {
+            bpf_map_delete_elem(&mesh_handle_tuples, &old);
+        }
+    }
     bpf_map_update_elem(&mesh_sock_handles, &sk_key, hk, BPF_ANY);
     return true;
 }

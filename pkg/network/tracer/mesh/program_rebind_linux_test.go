@@ -181,7 +181,7 @@ static void recv_open(void *ctx, int cli, int peer, const char *msg) {
 }
 
 // AEAD ctx addresses reused across connections without a close_notify.
-static int rx_ctx, tx_ctx;
+static int rx_ctx, tx_ctx, ku_ctx1, ku_ctx2;
 
 int main(void) {
 	setup_listener();
@@ -202,6 +202,16 @@ int main(void) {
 	close(peer_a);
 	seal_send(&tx_ctx, cli_b, peer_b, "ZT_TX_ON_B1\x17");
 	seal_send(&tx_ctx, cli_b, peer_b, "ZT_TX_ON_B2\x17");
+
+	// KeyUpdate: ctx1 then ctx2 on C, C closes, ctx1's address is reused on B.
+	int cli_c, peer_c;
+	open_conn(&cli_c, &peer_c);
+	seal_send(&ku_ctx1, cli_c, peer_c, "ZT_KU1_ON_C\x17");
+	seal_send(&ku_ctx2, cli_c, peer_c, "ZT_KU2_ON_C\x17");
+	close(cli_c);
+	close(peer_c);
+	seal_send(&ku_ctx1, cli_b, peer_b, "ZT_KU1_ON_B1\x17");
+	seal_send(&ku_ctx1, cli_b, peer_b, "ZT_KU1_ON_B2\x17");
 
 	close(cli_b);
 	close(peer_b);
@@ -341,7 +351,7 @@ func TestCaptureManagerZtunnelHandleReuse(t *testing.T) {
 	pid, sportA, sportB := runReuseMock(t, cm, pm, binPath, ProxyTypeZtunnel, 4)
 
 	require.Eventually(t, func() bool {
-		var gotRxA, gotRxB, gotTxClosedA, gotTxBindB, gotTxB2 bool
+		var gotRxA, gotRxB, gotTxClosedA, gotTxBindB, gotTxB2, gotKeyUpdateB bool
 		var txCtx uint64
 		for _, ev := range rec.snapshot() {
 			if ev.Header.Pid != pid {
@@ -358,6 +368,9 @@ func TestCaptureManagerZtunnelHandleReuse(t *testing.T) {
 					txCtx = ev.Header.HandlePtr
 				case "ZT_TX_ON_B2":
 					gotTxB2 = boundToSport(ev, sportB)
+				case "ZT_KU1_ON_B2":
+					// The superseded ctx must not keep connection C's tuple.
+					gotKeyUpdateB = boundToSport(ev, sportB)
 				}
 			case EventTypeClose:
 				if (ev.Header.Flags&FlagSockClose) != 0 && ev.Header.Dir == DirectionTX && boundToSport(ev, sportA) {
@@ -369,7 +382,7 @@ func TestCaptureManagerZtunnelHandleReuse(t *testing.T) {
 				}
 			}
 		}
-		return gotRxA && gotRxB && gotTxClosedA && gotTxBindB && gotTxB2
+		return gotRxA && gotRxB && gotTxClosedA && gotTxBindB && gotTxB2 && gotKeyUpdateB
 	}, 5*time.Second, 25*time.Millisecond, "reused AEAD ctx must follow the live socket")
 
 	stats := cm.Stats()
