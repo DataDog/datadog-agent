@@ -8,10 +8,12 @@
 package inuse
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -552,4 +554,319 @@ func TestHoldsCode(t *testing.T) {
 		file.Mode = syscall.S_IFREG | tc.perm
 		assert.Equal(t, tc.want, HoldsCode(file), "%s %o", tc.path, tc.perm)
 	}
+}
+
+// hostRun returns a root process of the host and its run of the build of the
+// host file at p with the inode ino, changed at ctime.
+func hostRun(p string, ino uint64, ctime time.Time) (*model.ProcessContext, *model.FileEvent) {
+	pc := &model.ProcessContext{}
+	pc.Pid = uint32(os.Getpid())
+	pc.Source = model.ProcessCacheEntryFromEvent
+	file := &model.FileEvent{}
+	file.SetPathnameStr(p)
+	file.Mode = syscall.S_IFREG | 0755
+	file.Inode, file.CTime = ino, uint64(ctime.UnixNano())
+	return pc, file
+}
+
+// lastReport returns the last report r sent.
+func lastReport(t *testing.T, sent *[]*usage.Report) *usage.Report {
+	t.Helper()
+	require.NotEmpty(t, *sent)
+	report := (*sent)[len(*sent)-1]
+	require.NoError(t, report.Validate())
+	return report
+}
+
+// mapping makes the processes of r map the files of inodes.
+func mapping(r *Recorder, inodes ...uint64) {
+	mapped := make(map[uint64]bool)
+	for _, ino := range inodes {
+		mapped[ino] = true
+	}
+	r.mappedInodes = func(uint32) map[uint64]bool { return mapped }
+}
+
+// TestRecordHostBuilds checks that the run of another build of a host file
+// ends the usage of the build that ran before, which the report gives as
+// replaced, and as still running while a process maps it.
+func TestRecordHostBuilds(t *testing.T) {
+	r, sent, now := testRecorder(t, knownImage)
+	r.fingerprint = func(string) string { return "databases" }
+	r.hostDatabases = "databases"
+	mapping(r, 1)
+
+	r.RecordRun(hostRun("/usr/sbin/sshd", 1, now.Add(-time.Hour)))
+	ranAt := now.Unix()
+	*now = now.Add(time.Minute)
+	upgraded := now.Add(-time.Second)
+	r.RecordRun(hostRun("/usr/sbin/sshd", 2, upgraded))
+	r.Forward(*now)
+
+	report := lastReport(t, sent)
+	assert.Equal(t, keysOf("/usr/sbin/sshd"), report.Keys)
+	assert.Equal(t, []int64{now.Unix()}, report.LastSeen)
+	replaced := usage.Replaced{Key: usage.Key("/usr/sbin/sshd"), ReplacedAt: upgraded.Unix(), LastSeen: ranAt, Flags: usage.FlagRoot}
+	assert.Equal(t, []usage.Replaced{replaced}, report.Replaced, "no check read the mappings yet")
+
+	r.checkNewReplaced(*now)
+	r.Forward(*now)
+	replaced.StillRunning = true
+	assert.Equal(t, []usage.Replaced{replaced}, lastReport(t, sent).Replaced)
+
+	mapping(r)
+	r.checkHost(*now)
+	r.Forward(*now)
+	assert.False(t, lastReport(t, sent).Replaced[0].StillRunning, "no process maps the replaced build")
+
+	sends := len(*sent)
+	r.checkHost(now.Add(replacedTTL + time.Minute))
+	r.Forward(*now)
+	require.Len(t, *sent, sends+1)
+	assert.Empty(t, lastReport(t, sent).Replaced, "the replaced build outlived replacedTTL")
+}
+
+// TestRecordHostBuildIdentity checks that a host file keeps its build while
+// its inode stays, as a change of mode changes its ctime alone.
+func TestRecordHostBuildIdentity(t *testing.T) {
+	r, sent, now := testRecorder(t, knownImage)
+	r.RecordRun(hostRun("/usr/bin/tool", 1, now.Add(-time.Hour)))
+	r.RecordRun(hostRun("/usr/bin/tool", 1, now.Add(-time.Minute)))
+	r.Forward(*now)
+	report := lastReport(t, sent)
+	assert.Equal(t, keysOf("/usr/bin/tool"), report.Keys)
+	assert.Empty(t, report.Replaced)
+}
+
+// TestRecordHostBuildSourceKeys checks that the replacement of the bytecode of
+// a module ends the usage of the source the bytecode credits as well.
+func TestRecordHostBuildSourceKeys(t *testing.T) {
+	r, sent, now := testRecorder(t, knownImage)
+	mapping(r)
+	const pyc = "/usr/lib/python3/dist-packages/foo/__pycache__/bar.cpython-312.pyc"
+	r.RecordRun(hostRun(pyc, 1, now.Add(-time.Hour)))
+	*now = now.Add(time.Minute)
+	r.RecordRun(hostRun(pyc, 2, now.Add(-time.Second)))
+	r.checkNewReplaced(*now)
+	r.Forward(*now)
+
+	report := lastReport(t, sent)
+	assert.Equal(t, keysOf(pyc), report.Keys)
+	var keys []uint64
+	for _, rb := range report.Replaced {
+		keys = append(keys, rb.Key)
+	}
+	assert.Equal(t, keysOf(pyc), keys, "the bytecode and its source")
+}
+
+// TestRecordHostReplacedAgain checks that a file replaced again keeps the
+// replaced build that a process still runs, and once none does, takes the
+// latest replacement.
+func TestRecordHostReplacedAgain(t *testing.T) {
+	r, sent, now := testRecorder(t, knownImage)
+	r.fingerprint = func(string) string { return "databases" }
+	r.hostDatabases = "databases"
+	mapping(r, 1)
+	key := usage.Key("/usr/sbin/daemon")
+
+	r.RecordRun(hostRun("/usr/sbin/daemon", 1, now.Add(-time.Hour)))
+	first := now.Add(time.Minute)
+	*now = first
+	r.RecordRun(hostRun("/usr/sbin/daemon", 2, first))
+	r.checkNewReplaced(*now)
+	*now = now.Add(time.Minute)
+	r.RecordRun(hostRun("/usr/sbin/daemon", 3, *now))
+	r.checkNewReplaced(*now)
+	r.Forward(*now)
+	assert.Equal(t, []usage.Replaced{{Key: key, ReplacedAt: first.Unix(), LastSeen: first.Unix(), Flags: usage.FlagRoot, StillRunning: true}},
+		lastReport(t, sent).Replaced, "the first build still runs")
+
+	mapping(r)
+	r.checkHost(*now)
+	*now = now.Add(time.Minute)
+	r.RecordRun(hostRun("/usr/sbin/daemon", 4, *now))
+	r.checkNewReplaced(*now)
+	r.Forward(*now)
+	assert.Equal(t, []usage.Replaced{{Key: key, ReplacedAt: now.Unix(), LastSeen: now.Add(-time.Minute).Unix(), Flags: usage.FlagRoot}},
+		lastReport(t, sent).Replaced)
+}
+
+// TestRecordHostReplacedTwiceRunning checks that a file replaced twice while
+// processes ran both builds names the earliest build still running, once the
+// first one stops.
+func TestRecordHostReplacedTwiceRunning(t *testing.T) {
+	r, sent, now := testRecorder(t, knownImage)
+	r.fingerprint = func(string) string { return "databases" }
+	r.hostDatabases = "databases"
+	mapping(r, 1)
+	key := usage.Key("/usr/sbin/daemon")
+
+	r.RecordRun(hostRun("/usr/sbin/daemon", 1, now.Add(-time.Hour)))
+	first := now.Add(time.Minute)
+	*now = first
+	r.RecordRun(hostRun("/usr/sbin/daemon", 2, first))
+	r.checkNewReplaced(*now)
+	second := now.Add(time.Minute)
+	*now = second
+	r.RecordRun(hostRun("/usr/sbin/daemon", 3, second))
+	r.checkNewReplaced(*now)
+	r.Forward(*now)
+	assert.Equal(t, first.Unix(), lastReport(t, sent).Replaced[0].ReplacedAt, "the first build still runs")
+
+	mapping(r, 2)
+	r.checkHost(*now)
+	r.Forward(*now)
+	assert.Equal(t, []usage.Replaced{{Key: key, ReplacedAt: second.Unix(), LastSeen: first.Unix(), Flags: usage.FlagRoot, StillRunning: true}},
+		lastReport(t, sent).Replaced, "the second build alone runs")
+}
+
+// TestRecordHostCheckRunningSnapshot checks that a check reads the processes
+// of a replaced build as they were when it started, while a run merges another
+// process into the record.
+func TestRecordHostCheckRunningSnapshot(t *testing.T) {
+	r, _, now := testRecorder(t, knownImage)
+	key := usage.Key("/usr/sbin/daemon")
+	r.mu.Lock()
+	w := r.workload(workloadID{kind: usage.KeyHost})
+	r.addReplaced(w, key, replacedBuild{replacedAt: now.Unix(), lastSeen: now.Unix(), inos: []replacedInode{{7, now.Unix()}}, pids: []uint32{1, 2, 3, 4}})
+	r.mu.Unlock()
+
+	r.mappedInodes = func(pid uint32) map[uint64]bool {
+		if pid == 1 {
+			r.mu.Lock()
+			r.addReplaced(w, key, replacedBuild{replacedAt: now.Unix(), lastSeen: now.Unix(), pids: []uint32{5}})
+			r.mu.Unlock()
+		}
+		return map[uint64]bool{7: pid == 2}
+	}
+	r.checkRunning(*now)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	assert.True(t, w.replaced[key].running, "process 2 maps the replaced build")
+}
+
+// TestDeletedInodes checks that the inodes of a process that stand for
+// replaced builds are those of the mappings of removed files.
+func TestDeletedInodes(t *testing.T) {
+	const maps = `55d0c0a00000-55d0c0a2a000 r-xp 00000000 fd:01 1311                       /usr/sbin/daemon (deleted)
+7f1c2a000000-7f1c2a022000 r-xp 00000000 fd:01 1312                       /usr/lib/x86_64-linux-gnu/libc.so.6
+7f1c2a200000-7f1c2a201000 rw-p 00000000 00:00 0
+7ffd1a000000-7ffd1a021000 rw-p 00000000 00:00 0                          [stack]
+`
+	assert.Equal(t, map[uint64]bool{1311: true}, deletedInodes(strings.NewReader(maps)))
+}
+
+// TestReplacedBound checks that at the bound of the replaced builds, a build
+// that no process runs goes before one that runs, however old.
+func TestReplacedBound(t *testing.T) {
+	r, _, now := testRecorder(t, knownImage)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	w := r.workload(workloadID{kind: usage.KeyHost})
+	at := now.Unix()
+	r.addReplaced(w, 0, replacedBuild{replacedAt: 1, lastSeen: at})
+	w.replaced[0].running, w.replaced[0].checked = true, true
+	for key := uint64(1); key < maxReplaced; key++ {
+		r.addReplaced(w, key, replacedBuild{replacedAt: int64(key) + 1, lastSeen: at})
+	}
+	r.addReplaced(w, maxReplaced, replacedBuild{replacedAt: at, lastSeen: at})
+	assert.Len(t, w.replaced, maxReplaced)
+	assert.Contains(t, w.replaced, uint64(0), "the running build stays")
+	assert.NotContains(t, w.replaced, uint64(1), "the first build that no process runs goes")
+}
+
+// TestAddPID checks that the first process of a build stays at the bound.
+func TestAddPID(t *testing.T) {
+	var pids []uint32
+	for pid := uint32(1); pid <= 2*maxBuildPIDs; pid++ {
+		pids = addPID(pids, pid)
+	}
+	assert.Equal(t, []uint32{1, 6, 7, 8}, pids)
+}
+
+// TestCheckHostDatabases checks that a change of the package databases of the
+// host ends the usage of the builds of the host files a package replaced or
+// removed since they ran.
+func TestCheckHostDatabases(t *testing.T) {
+	r, sent, now := testRecorder(t, knownImage)
+	databases := "before"
+	r.fingerprint = func(string) string { return databases }
+	r.hostDatabases = databases
+
+	paths := []string{"/usr/bin/upgraded", "/usr/bin/removed", "/usr/bin/kept"}
+	inodes := make(map[string]uint64)
+	for _, p := range paths {
+		f := filepath.Join(r.hostRoot, p)
+		require.NoError(t, os.MkdirAll(filepath.Dir(f), 0o755))
+		require.NoError(t, os.WriteFile(f, []byte("\x7fELF"), 0o755))
+		var stat syscall.Stat_t
+		require.NoError(t, syscall.Stat(f, &stat))
+		inodes[p] = stat.Ino
+		r.RecordRun(hostRun(p, stat.Ino, time.Unix(stat.Ctim.Sec, stat.Ctim.Nsec)))
+	}
+	ranAt := now.Unix()
+	mapping(r, inodes["/usr/bin/upgraded"])
+
+	// A package renames its new build over the file, and removes another.
+	upgraded := filepath.Join(r.hostRoot, "/usr/bin/upgraded")
+	require.NoError(t, os.WriteFile(upgraded+".new", []byte("\x7fELF2"), 0o755))
+	require.NoError(t, os.Rename(upgraded+".new", upgraded))
+	var stat syscall.Stat_t
+	require.NoError(t, syscall.Stat(upgraded, &stat))
+	require.NoError(t, os.Remove(filepath.Join(r.hostRoot, "/usr/bin/removed")))
+
+	r.checkHost(*now)
+	r.Forward(*now)
+	assert.Equal(t, keysOf(paths...), lastReport(t, sent).Keys, "the databases are as they were")
+
+	databases = "after"
+	*now = now.Add(time.Minute)
+	r.checkHost(*now)
+	r.Forward(*now)
+	report := lastReport(t, sent)
+	assert.Equal(t, keysOf("/usr/bin/kept"), report.Keys)
+	want := []usage.Replaced{
+		{Key: usage.Key("/usr/bin/upgraded"), ReplacedAt: stat.Ctim.Sec, LastSeen: ranAt, Flags: usage.FlagRoot, StillRunning: true},
+		{Key: usage.Key("/usr/bin/removed"), ReplacedAt: now.Unix(), LastSeen: ranAt, Flags: usage.FlagRoot},
+	}
+	slices.SortFunc(want, func(a, b usage.Replaced) int { return cmp.Compare(a.Key, b.Key) })
+	assert.Equal(t, want, report.Replaced)
+}
+
+// TestRecordHostReplayedDeletedBuild checks that a mapping that procfs names
+// as deleted counts for a replaced build that a process still runs, and leaves
+// the build in place of it unused.
+func TestRecordHostReplayedDeletedBuild(t *testing.T) {
+	r, sent, now := testRecorder(t, knownImage)
+
+	installed := filepath.Join(r.hostRoot, "usr/lib/libssl.so.3")
+	require.NoError(t, os.MkdirAll(filepath.Dir(installed), 0o755))
+	require.NoError(t, os.WriteFile(installed, []byte("\x7fELF"), 0o644))
+	var stat syscall.Stat_t
+	require.NoError(t, syscall.Stat(installed, &stat))
+	*now = time.Unix(stat.Ctim.Sec, 0).Add(time.Hour)
+	mapping(r, stat.Ino+1)
+
+	r.RecordRun(hostRun("/usr/lib/libssl.so.3"+DeletedSuffix, stat.Ino+1, now.Add(-time.Hour)))
+	r.checkNewReplaced(*now)
+	r.Forward(*now)
+	report := lastReport(t, sent)
+	assert.Empty(t, report.Keys)
+	assert.Equal(t, []usage.Replaced{{
+		Key: usage.Key("/usr/lib/libssl.so.3"), ReplacedAt: stat.Ctim.Sec, LastSeen: now.Unix(), Flags: usage.FlagRoot, StillRunning: true,
+	}}, report.Replaced)
+}
+
+// TestRecordHostDeletedBuildOfUnknownInode checks that a mapping of a
+// replaced build whose inode is unknown leaves the build in place of it unused,
+// and never reads running.
+func TestRecordHostDeletedBuildOfUnknownInode(t *testing.T) {
+	r, sent, now := testRecorder(t, knownImage)
+	mapping(r, 0)
+	r.RecordRun(hostRun("/usr/lib/libssl.so.3"+DeletedSuffix, 0, *now))
+	r.checkNewReplaced(*now)
+	r.Forward(*now)
+	report := lastReport(t, sent)
+	assert.Empty(t, report.Keys)
+	assert.Equal(t, []usage.Replaced{{Key: usage.Key("/usr/lib/libssl.so.3"), ReplacedAt: now.Unix(), LastSeen: now.Unix(), Flags: usage.FlagRoot}}, report.Replaced)
 }

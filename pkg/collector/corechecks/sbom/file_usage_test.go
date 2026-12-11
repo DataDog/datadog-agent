@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/sbomutil"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/sbom"
 	"github.com/DataDog/datadog-agent/pkg/sbom/usage"
@@ -323,4 +324,217 @@ func TestHostSBOMStampedWithFileUsage(t *testing.T) {
 	entity = <-p.queue
 	assert.False(t, entity.GetHeartbeat())
 	assert.Equal(t, "1700000200", runtimeProperty(entity.GetCyclonedx(), sbom.LastAccessProperty))
+}
+
+// newBuildHostScan returns a scan, taken at createdAt, of a host holding the
+// bash of purl, with its usage index and the BOM serial number serial.
+func newBuildHostScan(createdAt time.Time, serial, purl string) sbom.ScanResult {
+	return newHostScanOf(createdAt, serial, purl, "/usr/bin/bash")
+}
+
+// newHostScanOf returns a scan, as newBuildHostScan does, of a host whose bash
+// holds the file at path.
+func newHostScanOf(createdAt time.Time, serial, purl, path string) sbom.ScanResult {
+	var b usage.Builder
+	b.Add(usage.Component{BOMRef: "bash", Class: usage.ClassOS, PURL: purl}, path)
+	return sbom.ScanResult{
+		Report: fileUsageHostReport{
+			hostReport: hostReport{
+				id: "sha256:" + serial,
+				bom: &cyclonedx_v1_4.Bom{
+					SerialNumber: pointer.Ptr(serial),
+					Components:   []*cyclonedx_v1_4.Component{{BomRef: pointer.Ptr("bash"), Name: "bash", Purl: pointer.Ptr(purl)}},
+				},
+			},
+			index: b.Build(serial, createdAt, createdAt),
+		},
+		CreatedAt: createdAt,
+		Duration:  time.Second,
+	}
+}
+
+// TestHostSBOMNamesRunningReplacedBuild checks that a package replacing a host
+// file that a process still runs triggers a host scan, whose SBOM names the
+// replaced build on the installed one.
+func TestHostSBOMNamesRunningReplacedBuild(t *testing.T) {
+	const (
+		oldBash = "pkg:rpm/redhat/bash@5.2.26-6.el10"
+		newBash = "pkg:rpm/redhat/bash@5.2.26-7.el10"
+	)
+	scanned := time.Unix(1700000000, 0)
+	scanner := &fakeScanner{}
+	p := &processor{
+		queue:                 make(chan *model.SBOMEntity, 4),
+		sbomScanner:           scanner,
+		hostSBOM:              true,
+		hostname:              "host",
+		hostHeartbeatValidity: time.Hour,
+		usageEnrichment:       true,
+		usageStream:           &sbom.UsageStream{},
+	}
+
+	// A scan before the install of /usr/bin/bash lists none of its builds.
+	p.usageStream.Set(bashRan(usage.KeyHost, ""))
+	p.processFileUsage()
+	p.processHostScanResult(newHostScanOf(scanned.Add(-time.Hour), "urn:uuid:before", oldBash, "/usr/bin/sh"))
+	require.NotNil(t, (<-p.queue).GetCyclonedx())
+	p.processHostScanResult(newBuildHostScan(scanned, "urn:uuid:old", oldBash))
+	require.NotNil(t, (<-p.queue).GetCyclonedx())
+
+	replaced := &usage.Report{
+		ObservedSince: 1700000050,
+		KeyKind:       usage.KeyHost,
+		Replaced: []usage.Replaced{{
+			Key: usage.Key("/usr/bin/bash"), ReplacedAt: 1700000200, LastSeen: 1700000100, Flags: usage.FlagRoot, StillRunning: true,
+		}},
+	}
+	for range 2 {
+		p.usageStream.Set(replaced)
+		p.processFileUsage()
+	}
+	assert.Len(t, scanner.requests, 1, "the replacement triggers one host scan")
+
+	p.processHostScanResult(newBuildHostScan(scanned.Add(300*time.Second), "urn:uuid:new", newBash))
+	bom := (<-p.queue).GetCyclonedx()
+	require.NotNil(t, bom)
+	assert.Equal(t, "0", runtimeProperty(bom, sbom.LastAccessProperty), "the installed build never ran")
+	assert.Equal(t, oldBash, runtimeProperty(bom, sbomutil.RunningReplacedProperty))
+}
+
+// TestHostReplacedBuildTakesPreviousIndex checks that the report of a
+// replacement that comes after a host scan listed the installed build takes
+// the purls of the replaced build from the scan before, so that the installed
+// build takes none of the usage of the replaced one in the scans that follow.
+func TestHostReplacedBuildTakesPreviousIndex(t *testing.T) {
+	const (
+		oldBash = "pkg:rpm/redhat/bash@5.2.26-6.el10"
+		newBash = "pkg:rpm/redhat/bash@5.2.26-7.el10"
+	)
+	scanned := time.Unix(1700000000, 0)
+	p := &processor{
+		queue:                 make(chan *model.SBOMEntity, 4),
+		sbomScanner:           &fakeScanner{},
+		hostSBOM:              true,
+		hostname:              "host",
+		hostHeartbeatValidity: time.Hour,
+		usageEnrichment:       true,
+		usageStream:           &sbom.UsageStream{},
+	}
+
+	p.processHostScanResult(newBuildHostScan(scanned, "urn:uuid:old", oldBash))
+	p.usageStream.Set(bashRan(usage.KeyHost, ""))
+	p.processFileUsage()
+	require.NotNil(t, (<-p.queue).GetCyclonedx())
+
+	p.processHostScanResult(newBuildHostScan(scanned.Add(300*time.Second), "urn:uuid:new", newBash))
+	require.NotNil(t, (<-p.queue).GetCyclonedx())
+
+	p.usageStream.Set(&usage.Report{
+		ObservedSince: 1700000050,
+		KeyKind:       usage.KeyHost,
+		Replaced:      []usage.Replaced{{Key: usage.Key("/usr/bin/bash"), ReplacedAt: 1700000200, LastSeen: 1700000100, Flags: usage.FlagRoot}},
+	})
+	p.processFileUsage()
+	p.processHostScanResult(newBuildHostScan(scanned.Add(600*time.Second), "urn:uuid:newer", newBash))
+	bom := (<-p.queue).GetCyclonedx()
+	require.NotNil(t, bom)
+	assert.Equal(t, "0", runtimeProperty(bom, sbom.LastAccessProperty), "the installed build carries the usage of the replaced one")
+	assert.Empty(t, runtimeProperty(bom, sbomutil.RunningReplacedProperty))
+}
+
+// TestHostReplacedBuildOfHeldScan checks that a replaced build that the first
+// report names takes its purls from the host scan that waited for the report.
+func TestHostReplacedBuildOfHeldScan(t *testing.T) {
+	const (
+		oldBash = "pkg:rpm/redhat/bash@5.2.26-6.el10"
+		newBash = "pkg:rpm/redhat/bash@5.2.26-7.el10"
+	)
+	scanned := time.Unix(1700000000, 0)
+	p := &processor{
+		queue:                 make(chan *model.SBOMEntity, 4),
+		sbomScanner:           &fakeScanner{},
+		hostSBOM:              true,
+		hostname:              "host",
+		hostHeartbeatValidity: time.Hour,
+		usageEnrichment:       true,
+		usageStream:           &sbom.UsageStream{},
+	}
+	p.processHostScanResult(newBuildHostScan(scanned, "urn:uuid:old", oldBash))
+	assert.Empty(t, p.queue, "the first scan waits for the usage of the host")
+
+	p.usageStream.Set(&usage.Report{
+		ObservedSince: 1700000050,
+		KeyKind:       usage.KeyHost,
+		Replaced: []usage.Replaced{{
+			Key: usage.Key("/usr/bin/bash"), ReplacedAt: 1700000200, LastSeen: 1700000100, Flags: usage.FlagRoot, StillRunning: true,
+		}},
+	})
+	p.processFileUsage()
+	bom := (<-p.queue).GetCyclonedx()
+	require.NotNil(t, bom)
+	assert.Equal(t, "1700000100", runtimeProperty(bom, sbom.LastAccessProperty), "the scan lists the replaced build")
+
+	p.processHostScanResult(newBuildHostScan(scanned.Add(300*time.Second), "urn:uuid:new", newBash))
+	bom = (<-p.queue).GetCyclonedx()
+	require.NotNil(t, bom)
+	assert.Equal(t, "0", runtimeProperty(bom, sbom.LastAccessProperty), "the installed build never ran")
+	assert.Equal(t, oldBash, runtimeProperty(bom, sbomutil.RunningReplacedProperty))
+}
+
+// TestHostReplacedBuildScans checks which replaced builds trigger a host scan:
+// a replaced build of a package file new to the check, as the host SBOM went
+// out without it, even when replaced before the scan, and one that a process
+// starts or stops running, at most every hostTriggerInterval.
+func TestHostReplacedBuildScans(t *testing.T) {
+	scanned := time.Unix(1700000000, 0)
+	now := scanned.Add(time.Minute)
+	scanner := &fakeScanner{}
+	p := &processor{
+		queue:                 make(chan *model.SBOMEntity, 4),
+		sbomScanner:           scanner,
+		hostSBOM:              true,
+		hostname:              "host",
+		hostHeartbeatValidity: time.Hour,
+		usageEnrichment:       true,
+		usageStream:           &sbom.UsageStream{},
+		clock:                 func() time.Time { return now },
+	}
+	p.usageStream.Set(bashRan(usage.KeyHost, ""))
+	p.processFileUsage()
+	p.processHostScanResult(newBuildHostScan(scanned, "urn:uuid:old", "pkg:rpm/redhat/bash@5.2.26-6.el10"))
+	require.NotNil(t, (<-p.queue).GetCyclonedx())
+
+	replaced := func(path string, replacedAt int64, running bool) *usage.Report {
+		return &usage.Report{
+			ObservedSince: 1700000050,
+			KeyKind:       usage.KeyHost,
+			Replaced: []usage.Replaced{{
+				Key: usage.Key(path), ReplacedAt: replacedAt, LastSeen: 1700000100, Flags: usage.FlagRoot, StillRunning: running,
+			}},
+		}
+	}
+	for _, step := range []struct {
+		name   string
+		report *usage.Report
+		scans  int
+	}{
+		{"a file of no package", replaced("/usr/local/bin/tool", 1700000200, false), 0},
+		{"a package file replaced before the scan, reported after it", replaced("/usr/bin/bash", 1699999000, false), 1},
+		{"a package file replaced since the scan, within the interval", replaced("/usr/bin/bash", 1700000200, false), 1},
+		{"a process running the replaced build, within the interval", replaced("/usr/bin/bash", 1700000200, true), 1},
+	} {
+		p.usageStream.Set(step.report)
+		p.processFileUsage()
+		assert.Len(t, scanner.requests, step.scans, step.name)
+	}
+
+	now = now.Add(hostTriggerInterval)
+	p.releaseExpiredHolds(now)
+	assert.Len(t, scanner.requests, 2, "the scan waited for the interval")
+
+	p.usageStream.Set(replaced("/usr/bin/bash", 1700000200, true))
+	p.processFileUsage()
+	now = now.Add(hostTriggerInterval)
+	p.releaseExpiredHolds(now)
+	assert.Len(t, scanner.requests, 2, "a replaced build the check knows wants no scan")
 }

@@ -24,6 +24,7 @@ type MapsEntry struct {
 	EndAddr     uint64
 	Offset      uint64 // offset into the mapped file
 	Permissions string // e.g., "r-xp", "rw-p"
+	Inode       uint64 // inode of the mapped file
 	Pathname    string // e.g., "/usr/lib/libc.so.6" or "[heap]"
 }
 
@@ -52,6 +53,8 @@ func ParseMapsLine(line []byte) (MapsEntry, bool) {
 			entry.Permissions = string(field)
 		case 2:
 			entry.Offset, _ = strconv.ParseUint(string(field), 16, 64)
+		case 4:
+			entry.Inode, _ = strconv.ParseUint(string(field), 10, 64)
 		case 5:
 			entry.Pathname = string(field)
 		}

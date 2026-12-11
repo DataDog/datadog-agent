@@ -8,6 +8,7 @@ package usage
 import (
 	"cmp"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -97,23 +98,160 @@ type Usage struct {
 	Flags    uint8
 }
 
+// Owners returns the components of x that own key, by index.
+func (x *Index) Owners(key uint64) []int {
+	var owners []int
+	j, _ := slices.BinarySearch(x.keys, key)
+	for ; j < len(x.keys) && x.keys[j] == key; j++ {
+		owners = append(owners, int(x.owners[j]))
+	}
+	return owners
+}
+
+// A build names the build of a replaced file that an index lists.
+type build int
+
+const (
+	buildCurrent  build = iota // the build that replaced the file
+	buildReplaced              // the build that was replaced
+	buildUnknown               // either, the scan having run across the replacement
+)
+
+// buildOf returns the build of a file replaced at replacedAt, in unix seconds,
+// that x lists: the current one when its scan started after the replacement,
+// the replaced one when its scan ended before it. An index without the times
+// of its scan lists the current build.
+func (x *Index) buildOf(replacedAt int64) build {
+	switch {
+	case x.scanStart.IsZero() || x.scanStart.Unix() > replacedAt:
+		return buildCurrent
+	case x.scanEnd.Unix() < replacedAt:
+		return buildReplaced
+	}
+	return buildUnknown
+}
+
+// Owns reports whether a component of x owns key. x may be nil.
+func (x *Index) Owns(key uint64) bool {
+	return x != nil && len(x.Owners(key)) > 0
+}
+
+// ReplacedPurls returns the purls of the components of x that own the file of
+// rb, when x lists the build that a package replaced, its scan having ended
+// before the replacement, and reports whether it does. x may be nil.
+func (x *Index) ReplacedPurls(rb Replaced) ([]string, bool) {
+	if x == nil || x.buildOf(rb.ReplacedAt) != buildReplaced {
+		return nil, false
+	}
+	var purls []string
+	for _, o := range x.Owners(rb.Key) {
+		if purl := x.Component(o).PURL; purl != "" && !slices.Contains(purls, purl) {
+			purls = append(purls, purl)
+		}
+	}
+	slices.Sort(purls)
+	return purls, true
+}
+
 // Join returns the usage that the keys of r give each component of x, by the
 // index of the component: the latest time one of its keys ran, and the flags
-// of all of them. A key with several owners credits each.
+// of all of them. A key with several owners credits each. It is JoinBuilds
+// with no replaced build known.
 func Join(x *Index, r *Report) []Usage {
+	return JoinBuilds(x, r, nil)
+}
+
+// JoinBuilds returns the usage that the keys of r give each component of x,
+// as Join does. A key of a host file that a package replaced credits the
+// build x lists: the runs since the replacement when x lists the build that
+// replaced the file, and the runs of the replaced build when x lists that one.
+// When x was scanned across the replacement, or replaced, the purls of the
+// replaced builds by key, holds no purl of the key that x leaves out, as for a
+// build of the same version, the runs credit x either way.
+func JoinBuilds(x *Index, r *Report, replaced map[uint64][]string) []Usage {
 	if x == nil {
 		return nil
 	}
 	u := make([]Usage, len(x.components))
-	for i, key := range r.Keys {
-		j, _ := slices.BinarySearch(x.keys, key)
-		for ; j < len(x.keys) && x.keys[j] == key; j++ {
-			o := x.owners[j]
-			u[o].LastSeen = max(u[o].LastSeen, r.LastSeen[i])
-			u[o].Flags |= r.Flags[i]
+	credit := func(key uint64, lastSeen int64, flags uint8) {
+		for _, o := range x.Owners(key) {
+			u[o].LastSeen = max(u[o].LastSeen, lastSeen)
+			u[o].Flags |= flags
 		}
 	}
+	listedSince := make(map[uint64]bool, len(r.Replaced))
+	for _, rb := range r.Replaced {
+		switch x.buildOf(rb.ReplacedAt) {
+		case buildReplaced:
+			// The runs since the replacement are of a build x leaves out.
+			listedSince[rb.Key] = false
+			credit(rb.Key, rb.LastSeen, rb.Flags)
+		case buildCurrent:
+			listedSince[rb.Key] = true
+			if !x.otherBuild(rb.Key, replaced[rb.Key]) {
+				credit(rb.Key, rb.LastSeen, rb.Flags)
+			}
+		default:
+			credit(rb.Key, rb.LastSeen, rb.Flags)
+		}
+	}
+	for i, key := range r.Keys {
+		if listed, ok := listedSince[key]; ok && !listed {
+			continue
+		}
+		credit(key, r.LastSeen[i], r.Flags[i])
+	}
 	return u
+}
+
+// otherBuild reports whether purls, those of a replaced build of the file of
+// key, name a build of the file that x leaves out.
+func (x *Index) otherBuild(key uint64, purls []string) bool {
+	owners := x.Owners(key)
+	return slices.ContainsFunc(purls, func(purl string) bool {
+		return !slices.ContainsFunc(owners, func(o int) bool { return x.Component(o).PURL == purl })
+	})
+}
+
+// RunningReplaced returns, by the index of a component of x, the purls of the
+// replaced builds of its files that processes still run, as replaced, the
+// purls of the replaced builds by key, names them: the other versions of the
+// package of the component, for x lists the build that replaced them.
+func RunningReplaced(x *Index, r *Report, replaced map[uint64][]string) map[int][]string {
+	if x == nil {
+		return nil
+	}
+	var running map[int][]string
+	for _, rb := range r.Replaced {
+		if !rb.StillRunning || x.buildOf(rb.ReplacedAt) != buildCurrent {
+			continue
+		}
+		for _, o := range x.Owners(rb.Key) {
+			own := x.Component(o).PURL
+			for _, purl := range replaced[rb.Key] {
+				if purl == own || purlName(purl) != purlName(own) || slices.Contains(running[o], purl) {
+					continue
+				}
+				if running == nil {
+					running = make(map[int][]string)
+				}
+				running[o] = append(running[o], purl)
+			}
+		}
+	}
+	for _, purls := range running {
+		slices.Sort(purls)
+	}
+	return running
+}
+
+// purlName returns purl without its version, qualifiers and subpath: the
+// package it names.
+func purlName(purl string) string {
+	if i := strings.IndexAny(purl, "@?#"); i >= 0 {
+		return purl[:i]
+	}
+	return purl
 }
 
 // A Builder builds an Index. The zero value is ready to use.
