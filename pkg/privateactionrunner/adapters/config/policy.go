@@ -6,8 +6,9 @@
 package config
 
 import (
-	"k8s.io/apimachinery/pkg/util/sets"
 	"strings"
+
+	"k8s.io/apimachinery/pkg/util/sets"
 )
 
 // ActionsAllowlist maps bundle IDs to allowed action names, including wildcards.
