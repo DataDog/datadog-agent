@@ -24,7 +24,9 @@ type prmMetricsSource interface {
 	GetCounters(deviceUUID string, port, group int) (map[string]uint64, error)
 }
 
-// DCGM publishes time since recovery in seconds and the recovery gap in milliseconds.
+// The PRM PPCNT recovery counters (group 0x1a) report time since the last
+// recovery in seconds and the gap between the last two recoveries in
+// milliseconds. Each value maps to its divisor for conversion to seconds.
 var nvlinkRecoveryMetrics = map[string]float64{
 	prm.RecoveryTimeSinceLastMetric:      1,
 	prm.RecoveryTimeBetweenLastTwoMetric: 1000,

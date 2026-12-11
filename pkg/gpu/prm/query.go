@@ -27,7 +27,12 @@ type Device interface {
 	ReadPRMCounters_v1(counters []nvml.PRMCounterId, localPort int) ([]nvml.PRMCounter_v1, error)
 }
 
-var unexpectedCounterLog = log.NewLogLimit(10, 10*time.Minute)
+var (
+	unexpectedCounterLog = log.NewLogLimit(10, 10*time.Minute)
+	// typedCounterDebugLog limits debug logs for typed counters that are
+	// unavailable, which repeat for every port on every check run.
+	typedCounterDebugLog = log.NewLogLimit(10, 10*time.Minute)
+)
 
 // queryTypedCounters reads named PRM counters for a port. It omits unrequested
 // counters and counters with an unsuccessful status or an undecodable value.
@@ -51,11 +56,17 @@ func queryTypedCounters(device Device, counterNames map[nvml.PRMCounterId]string
 			}
 			continue
 		}
-		if nvml.Return(counter.CounterValue.Status) != nvml.SUCCESS {
+		if status := nvml.Return(counter.CounterValue.Status); status != nvml.SUCCESS {
+			if typedCounterDebugLog.ShouldLog() {
+				log.Debugf("PRM counter %s for port %d returned status %d", name, port, status)
+			}
 			continue
 		}
 		value, ok := decodeCounterValue(counter.CounterValue)
 		if !ok {
+			if typedCounterDebugLog.ShouldLog() {
+				log.Debugf("PRM counter %s for port %d has undecodable value type %d", name, port, counter.CounterValue.OutputType)
+			}
 			continue
 		}
 		result[name] = value
