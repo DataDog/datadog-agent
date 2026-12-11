@@ -310,6 +310,7 @@ def kmt_bundle_targets(name, srcs, install_prefix, tar_prefix = None, testonly =
             platform = platform,
             srcs = srcs,
             tags = ["manual"],
+            target_compatible_with = ["@platforms//os:linux"],
             testonly = testonly,
             visibility = ["//visibility:private"],
         )
