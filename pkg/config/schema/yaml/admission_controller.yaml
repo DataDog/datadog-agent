@@ -251,6 +251,19 @@ properties:
     tags:
     - template_section:AdmissionController
     properties:
+      excluded_containers:
+        node_type: setting
+        type: array
+        default: []
+        items:
+          type: string
+        env_parser: comma_separated
+        visibility: public
+        description: |-
+          Additional container names to exclude from APM library and tracing configuration injection.
+          Names are exact matches. The built-in istio-proxy exclusion always applies.
+          Agent connection settings, socket mounts, and standard tags are unaffected.
+        example: '["envoy", "log-router"]'
       init_resources:
         node_type: section
         type: object

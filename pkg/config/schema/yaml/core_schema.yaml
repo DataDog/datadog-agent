@@ -6099,6 +6099,27 @@ properties:
                     node_type: setting
                     type: integer
                     default: 120
+          linear:
+            node_type: section
+            type: object
+            properties:
+              enabled:
+                node_type: setting
+                type: boolean
+                default: false
+                comment: Enable the LINEAR metric route in MetricPipeline.
+              holt_residual:
+                node_type: section
+                type: object
+                properties:
+                  warmup_points:
+                    node_type: setting
+                    type: integer
+                    default: 24
+                  residual_window:
+                    node_type: setting
+                    type: integer
+                    default: 60
           enabled:
             node_type: setting
             type: boolean
