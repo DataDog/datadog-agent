@@ -317,7 +317,6 @@ type testRemoteAgentServer struct {
 	statusMain   map[string]string
 	statusNamed  map[string]map[string]string
 	flareFiles   map[string][]byte
-	telemetryErr error
 	// telemetryBlock, when set, holds GetTelemetry until it is closed. Set it with withTelemetryBlock.
 	telemetryBlock chan struct{}
 	// flareBlockOnCtx, when set, holds GetFlareFiles until its context is done,
@@ -333,12 +332,16 @@ type testRemoteAgentServer struct {
 	// promText is the telemetry served by GetTelemetry. It is guarded by sessionMu, like the session ID fields:
 	// tests change it while the server is serving. Use setPromText and getPromText.
 	promText string
+	// telemetryErr, when set, is the error GetTelemetry returns instead of promText. It is guarded by sessionMu
+	// for the same reason as promText. Use setTelemetryErr and getTelemetryErr.
+	telemetryErr error
 
 	// session ID behavior
 	registeredSessionID string // session ID received during registration
 	overrideSessionID   bool   // if true, send the overrideSessionID instead of the correct session ID
 	fakeSessionID       string // if overrideSessionID is true, send this instead of the correct session ID
-	// sessionMu guards the session ID fields and promText: tests can change them while the server is serving.
+	// sessionMu guards the session ID fields, promText and telemetryErr: tests can change them while the server
+	// is serving.
 	sessionMu sync.Mutex
 	// telemetryCalls counts the GetTelemetry RPCs the server has served.
 	telemetryCalls atomic.Int64
@@ -392,8 +395,8 @@ func (t *testRemoteAgentServer) GetTelemetry(context.Context, *pb.GetTelemetryRe
 	if t.telemetryBlock != nil {
 		<-t.telemetryBlock
 	}
-	if t.telemetryErr != nil {
-		return nil, t.telemetryErr
+	if err := t.getTelemetryErr(); err != nil {
+		return nil, err
 	}
 	return &pb.GetTelemetryResponse{
 		Payload: &pb.GetTelemetryResponse_PromText{
@@ -416,6 +419,18 @@ func (t *testRemoteAgentServer) getPromText() string {
 	t.sessionMu.Lock()
 	defer t.sessionMu.Unlock()
 	return t.promText
+}
+
+func (t *testRemoteAgentServer) setTelemetryErr(err error) {
+	t.sessionMu.Lock()
+	defer t.sessionMu.Unlock()
+	t.telemetryErr = err
+}
+
+func (t *testRemoteAgentServer) getTelemetryErr() error {
+	t.sessionMu.Lock()
+	defer t.sessionMu.Unlock()
+	return t.telemetryErr
 }
 
 // sessionIDForResponse is the session ID the server puts in its response headers.
