@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    APM: Fix Redis obfuscation of ``LINSERT`` and ``COMMAND GETKEYS`` commands.
+    The pivot element of ``LINSERT``, and the arguments of the command passed to
+    ``COMMAND GETKEYS`` and ``COMMAND GETKEYSANDFLAGS`` (such as values or
+    ``MIGRATE`` passwords), were left in the span tag instead of being replaced
+    with ``?``.

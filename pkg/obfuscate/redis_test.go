@@ -387,11 +387,23 @@ func TestRedisObfuscator(t *testing.T) {
 		},
 		{
 			"LINSERT key BEFORE pivot value",
-			"LINSERT key BEFORE pivot ?",
+			"LINSERT key BEFORE ? ?",
 		},
 		{
 			"LINSERT key AFTER pivot value",
-			"LINSERT key AFTER pivot ?",
+			"LINSERT key AFTER ? ?",
+		},
+		{
+			"linsert queue:emails before alice@example.com bob@example.com",
+			"linsert queue:emails before ? ?",
+		},
+		{
+			"LINSERT key BEFORE pivot",
+			"LINSERT key BEFORE ?",
+		},
+		{
+			"LINSERT key BEFORE",
+			"LINSERT key BEFORE",
 		},
 		{
 			"HMSET key field value field value",
@@ -908,6 +920,30 @@ func TestRedisObfuscator(t *testing.T) {
 		{
 			"PING",
 			"PING",
+		},
+		{
+			`COMMAND GETKEYS MIGRATE 10.0.0.1 6379 "" 0 5000 AUTH secret KEYS key1 key2`,
+			"COMMAND GETKEYS MIGRATE ?",
+		},
+		{
+			"command getkeysandflags SET user:1 alice@example.com EX 60",
+			"command getkeysandflags SET ?",
+		},
+		{
+			"COMMAND GETKEYS GET key",
+			"COMMAND GETKEYS GET ?",
+		},
+		{
+			"COMMAND GETKEYS GET",
+			"COMMAND GETKEYS GET",
+		},
+		{
+			"COMMAND INFO GET SET",
+			"COMMAND INFO GET SET",
+		},
+		{
+			"COMMAND",
+			"COMMAND",
 		},
 		{
 			`
