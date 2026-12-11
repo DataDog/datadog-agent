@@ -18,6 +18,14 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 )
 
+type testDependencies struct {
+	store *encryptioncontext.Store
+}
+
+func (d testDependencies) GetEncryptionStore() *encryptioncontext.Store {
+	return d.store
+}
+
 func newTask(taskID string, inputs map[string]any) *types.Task {
 	task := &types.Task{}
 	task.Data.ID = taskID
@@ -122,7 +130,7 @@ func TestInternalBundleGetAction(t *testing.T) {
 	}
 
 	store := encryptioncontext.NewStore()
-	bundle := NewInternal(store)
+	bundle := NewInternal(testDependencies{store: store})
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			action := bundle.GetAction(testCase.actionName)

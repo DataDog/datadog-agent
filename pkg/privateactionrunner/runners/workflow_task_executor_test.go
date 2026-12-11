@@ -642,7 +642,10 @@ func TestWorkflowTaskExecutorConnectivityCheckTimeout(t *testing.T) {
 				}
 				executor := &WorkflowTaskExecutor{
 					registry: &privatebundles.Registry{Bundles: map[string]types.Bundle{
-						bundleID: networkdevices.NewNetworkDevices(encryptioncontext.NewStore(), timeoutIPCClient{}),
+						bundleID: networkdevices.NewNetworkDevices(privatebundles.RegistryDeps{
+							EncryptionStore: encryptioncontext.NewStore(),
+							IPCClient:       timeoutIPCClient{},
+						}),
 					}},
 					config: config.New(parconfigmock.New(map[string]any{
 						par.DefaultActionsEnabled: false,

@@ -14,12 +14,20 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 )
 
+// Dependencies supplies the services used by this bundle.
+type Dependencies interface {
+	GetRCClient() rcclient.Client
+	GetHTTPClient() *http.Client
+}
+
 type AuthoredScripts struct {
 	runAuthoredScript types.Action
 }
 
 // NewAuthoredScripts creates the bundle and subscribes its catalog to Remote Config.
-func NewAuthoredScripts(client rcclient.Client, agentHTTPClient *http.Client) (*AuthoredScripts, error) {
+func NewAuthoredScripts(deps Dependencies) (*AuthoredScripts, error) {
+	client := deps.GetRCClient()
+	agentHTTPClient := deps.GetHTTPClient()
 	catalog, err := authoredscriptssupport.NewRemoteCatalog(client, state.ProductUpdaterCatalogDD)
 	if err != nil {
 		return nil, err

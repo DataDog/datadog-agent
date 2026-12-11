@@ -10,6 +10,11 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 )
 
+// Dependencies supplies the services used by this bundle.
+type Dependencies interface {
+	GetIPCClient() ipc.HTTPClient
+}
+
 // AgentBundle holds the actions that operate on the local datadog-agent.
 type AgentBundle struct {
 	actions map[string]types.Action
@@ -17,7 +22,8 @@ type AgentBundle struct {
 
 // NewAgent creates a new agent bundle. The provided IPC HTTP client is used to
 // reach the local agent's authenticated command API.
-func NewAgent(client ipc.HTTPClient) types.Bundle {
+func NewAgent(deps Dependencies) types.Bundle {
+	client := deps.GetIPCClient()
 	return &AgentBundle{
 		actions: map[string]types.Action{
 			"getStatus":             NewGetStatusHandler(client),
