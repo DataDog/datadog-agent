@@ -439,8 +439,53 @@ func TestScanMW_OnsetLocalization_DownwardStepFreeze(t *testing.T) {
 	assert.InDelta(t, 0.0, result.Anomalies[0].LevelChange.AfterMedian, 1e-9)
 }
 
-func TestRefineOnsetIndex_RespectsMinPostGuard(t *testing.T) {
-	values := []float64{10, 10, 10, 10, 10, 10, 10, 10, 10, 100}
-	got := refineOnsetIndex(values, 4, 3, 10, 100, 3)
-	assert.Equal(t, 7, got, "must leave at least minPost points in the post-change segment")
+func TestScanMW_OnsetLocalization_IgnoresIsolatedPreFaultSpike(t *testing.T) {
+	// Baseline at 10.0 with a single isolated spike at timestamp 33 followed by
+	// a return to baseline (34..40) and then the sustained fault at 100.0
+	// (timestamps 41..60). A greedy first-departure walk would stop early on
+	// timestamp 33; capped CUSUM must ignore the transient spike and land on 41.
+	d := testScanMWDetector()
+	storage := newTimeSeriesStorage()
+
+	for i := 0; i < 30; i++ {
+		storage.Add("ns", "metric", 10.0, int64(i+1), nil)
+	}
+	for i := 30; i < 40; i++ {
+		val := 10.0 + 0.01*float64(i-29)
+		if i == 32 { // timestamp 33: isolated pre-fault spike
+			val = 100.0
+		}
+		storage.Add("ns", "metric", val, int64(i+1), nil)
+	}
+	for i := 40; i < 60; i++ {
+		storage.Add("ns", "metric", 100.0, int64(i+1), nil)
+	}
+
+	result := d.Detect(storage, 60, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	require.Len(t, result.Anomalies, 1, "should detect sustained step despite pre-fault spike")
+	assert.Equal(t, int64(41), result.Anomalies[0].Timestamp, "timestamp should ignore isolated pre-fault spike and land on sustained onset")
+}
+
+func TestLocalizeChangepointCUSUM_RespectsBoundsAndLastMinimum(t *testing.T) {
+	t.Run("minPost guard", func(t *testing.T) {
+		values := []float64{10, 10, 10, 10, 10, 10, 10, 10, 10, 100}
+		got := localizeChangepointCUSUM(values, 4, 3, 10, 100, 3)
+		assert.Equal(t, 7, got, "must leave at least minPost points in the post-change segment")
+	})
+
+	t.Run("transient excursion returns to baseline before real shift", func(t *testing.T) {
+		// 2-point excursion at indices 4..5 cancelled by baseline at 6..7
+		// creates a tied prefix minimum at indices 4 and 8; last-minimum (<=)
+		// must pick index 8 (the sustained shift), not index 4.
+		values := []float64{10, 10, 10, 10, 50, 50, 10, 10, 50, 50, 50, 50}
+		got := localizeChangepointCUSUM(values, 3, 3, 10, 50, 3)
+		assert.Equal(t, 8, got, "must pick the last minimum after a transient excursion returns to baseline")
+	})
+
+	t.Run("bidirectional early shift near minPre", func(t *testing.T) {
+		// Shift happens right at index 4 (before n/2); localization finds index 4.
+		values := []float64{10, 10, 10, 10, 100, 100, 100, 100, 100, 100, 100, 100}
+		got := localizeChangepointCUSUM(values, 4, 3, 10, 100, 3)
+		assert.Equal(t, 4, got, "must localize shifts near minPre without midpoint pull")
+	})
 }
