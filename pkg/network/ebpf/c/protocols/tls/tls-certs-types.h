@@ -112,11 +112,12 @@ typedef struct {
     cert_key_id_t aki;
     // AKI of the last certificate sent, the leaf's when no chain was sent
     cert_key_id_t top_aki;
-    // number of certificates sent after the leaf, which can exceed MAX_CHAIN_CAS
-    __u8 chain_depth;
     // algorithms of the first certificates after the leaf, in wire order.
     // An entry with an empty key_algorithm could not be parsed.
     cert_algs_t ca_algs[MAX_CHAIN_CAS];
+    // number of certificates sent after the leaf, which can exceed MAX_CHAIN_CAS.
+    // Last, so that no padding hole precedes ca_algs.
+    __u8 chain_depth;
 } cert_item_t;
 
 typedef enum {

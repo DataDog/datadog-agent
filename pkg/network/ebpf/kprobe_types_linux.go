@@ -137,9 +137,9 @@ type CertItem struct {
 	Algs        CertAlgs
 	Aki         CertKeyID
 	Top_aki     CertKeyID
-	Chain_depth uint8
 	Ca_algs     [3]CertAlgs
-	Pad_cgo_0   [6]byte
+	Chain_depth uint8
+	Pad_cgo_0   [7]byte
 }
 type CertSerial struct {
 	Len  uint8
