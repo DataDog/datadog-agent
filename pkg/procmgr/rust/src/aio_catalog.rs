@@ -927,9 +927,11 @@ fn procmgr_all_in_one_keeps_shipped_down_markers() {
         "processes.d staging must try TMPDIR/tmp first and assign mktemp straight to cleanup_dir"
     );
     assert!(script.contains("trace) echo datadog-agent-trace ;;"));
-    assert!(script.contains(
-        "privateactionrunner) echo \"datadog-agent-par datadog-agent-par-control\" ;;"
-    ));
+    assert!(
+        script.contains(
+            "privateactionrunner) echo \"datadog-agent-par datadog-agent-par-control\" ;;"
+        )
+    );
     assert!(script.contains("for ext in yaml yml; do"));
     assert!(script.contains(r#"outcome=$(disable_auto_start "$target") || status=$?"#));
     // The Agent cannot be stopped this way, so its marker is ignored with a warning.
