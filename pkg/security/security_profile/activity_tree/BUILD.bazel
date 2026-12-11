@@ -88,6 +88,7 @@ dd_agent_go_test(
         "process_node_snapshot_test.go",
         "size_test.go",
         "utils_test.go",
+        "workload_profile_spec_test.go",
     ],
     embed = [":activity_tree"],
     deps = select({
