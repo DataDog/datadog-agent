@@ -17,4 +17,7 @@ type Component interface {
 
 	// CurrentForScope returns the severity level for getScope, if available.
 	CurrentForScope(getScope func() severityeventsdef.ScopeKey) (severityeventsdef.SeverityLevel, bool)
+
+	// AcquireScope increments the watch reference count for key and returns an idempotent release function.
+	AcquireScope(key severityeventsdef.ScopeKey) func()
 }

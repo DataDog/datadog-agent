@@ -8,7 +8,6 @@
 package severityproviderimpl
 
 import (
-	"context"
 	"sync"
 	"testing"
 	"time"
@@ -60,6 +59,8 @@ type fakeObserverComponent struct {
 	scopedConfig      severityeventsdef.SeverityEventsConfiguration
 	scopedListener    severityeventsdef.ScopedSeverityEventListener
 	scopedInitial     []severityeventsdef.ScopedSeverityEvent
+	watchCalls        []severityeventsdef.ScopeKey
+	unwatchCalls      []severityeventsdef.ScopeKey
 }
 
 func (f *fakeObserverComponent) GetHandle(string) observerdef.Handle { return nil }
@@ -104,6 +105,14 @@ func (f *fakeObserverComponent) SubscribeScopedSeverityEvents(cfg severityevents
 	}, nil
 }
 
+func (f *fakeObserverComponent) WatchScope(key severityeventsdef.ScopeKey) {
+	f.watchCalls = append(f.watchCalls, key)
+}
+
+func (f *fakeObserverComponent) UnwatchScope(key severityeventsdef.ScopeKey) {
+	f.unwatchCalls = append(f.unwatchCalls, key)
+}
+
 func (f *fakeObserverComponent) advance(sec int64, level severityeventsdef.SeverityLevel) {
 	f.dispatcher.Advance(sec, level)
 }
@@ -128,7 +137,7 @@ func newComponent(t *testing.T, enabled bool, cooldown time.Duration, observer o
 
 func TestLifecycleDisabled(t *testing.T) {
 	comp, lifecycle := newComponent(t, false, 0, option.New[observerdef.Component](&fakeObserverComponent{}))
-	require.NoError(t, lifecycle.Start(context.Background()))
+	require.NoError(t, lifecycle.Start(t.Context()))
 
 	level, ok := comp.Current()
 	assert.False(t, ok)
@@ -137,7 +146,7 @@ func TestLifecycleDisabled(t *testing.T) {
 
 func TestLifecycleNoObserverProvided(t *testing.T) {
 	comp, lifecycle := newComponent(t, true, 0, option.None[observerdef.Component]())
-	require.NoError(t, lifecycle.Start(context.Background()))
+	require.NoError(t, lifecycle.Start(t.Context()))
 
 	level, ok := comp.Current()
 	assert.False(t, ok)
@@ -146,7 +155,7 @@ func TestLifecycleNoObserverProvided(t *testing.T) {
 
 func TestLifecyclePropagatesSubscriptionError(t *testing.T) {
 	comp, lifecycle := newComponent(t, true, 0, option.New[observerdef.Component](&fakeObserverComponent{err: assert.AnError}))
-	assert.ErrorIs(t, lifecycle.Start(context.Background()), assert.AnError)
+	assert.ErrorIs(t, lifecycle.Start(t.Context()), assert.AnError)
 
 	_, ok := comp.Current()
 	assert.False(t, ok)
@@ -161,13 +170,13 @@ func TestLifecycleRegistersAndUnsubscribesReader(t *testing.T) {
 	}
 	comp, lifecycle := newComponent(t, true, 500*time.Millisecond, option.New[observerdef.Component](observer))
 
-	require.NoError(t, lifecycle.Start(context.Background()))
+	require.NoError(t, lifecycle.Start(t.Context()))
 	assert.Equal(t, int64(1), observer.config.CooldownSecs)
 	level, ok := comp.Current()
 	require.True(t, ok)
 	assert.Equal(t, severityeventsdef.SeverityHigh, level)
 
-	require.NoError(t, lifecycle.Stop(context.Background()))
+	require.NoError(t, lifecycle.Stop(t.Context()))
 	assert.True(t, observer.unsubscribeCalled)
 	_, ok = comp.Current()
 	assert.False(t, ok)
@@ -193,7 +202,7 @@ func TestLifecycleReaderHonorsSmartSeverityProfilesCooldown(t *testing.T) {
 	observer := &fakeObserverComponent{}
 	comp, lifecycle := newComponent(t, true, 10*time.Second, option.New[observerdef.Component](observer))
 
-	require.NoError(t, lifecycle.Start(context.Background()))
+	require.NoError(t, lifecycle.Start(t.Context()))
 	require.NotNil(t, observer.dispatcher)
 	assert.Equal(t, int64(10), observer.config.CooldownSecs)
 
@@ -219,7 +228,7 @@ func TestScopedDisabledFallsBackToGlobal(t *testing.T) {
 		sub: severityeventsdef.SeverityEventsReaderSubscription{Reader: reader, Unsubscribe: func() {}},
 	}
 	comp, lifecycle := newComponent(t, true, 0, option.New[observerdef.Component](observer))
-	require.NoError(t, lifecycle.Start(context.Background()))
+	require.NoError(t, lifecycle.Start(t.Context()))
 
 	called := false
 	level, ok := comp.CurrentForScope(func() severityeventsdef.ScopeKey {
@@ -242,7 +251,7 @@ func TestScopedLifecycleBootstrapAndErrorCleanup(t *testing.T) {
 		},
 	}
 	comp, lifecycle := newScopedComponent(t, true, 1500*time.Millisecond, option.New[observerdef.Component](obs))
-	require.NoError(t, lifecycle.Start(context.Background()))
+	require.NoError(t, lifecycle.Start(t.Context()))
 	assert.Equal(t, int64(2), obs.scopedConfig.CooldownSecs)
 
 	level, ok := comp.CurrentForScope(func() severityeventsdef.ScopeKey { return checkout })
@@ -254,12 +263,12 @@ func TestScopedLifecycleBootstrapAndErrorCleanup(t *testing.T) {
 	assert.Equal(t, severityeventsdef.SeverityHigh, level, "out-of-range level should clamp to SeverityHigh")
 
 	disabledComp, disabledLifecycle := newScopedComponent(t, false, 0, option.New[observerdef.Component](&fakeObserverComponent{}))
-	require.NoError(t, disabledLifecycle.Start(context.Background()))
+	require.NoError(t, disabledLifecycle.Start(t.Context()))
 	_, ok = disabledComp.CurrentForScope(func() severityeventsdef.ScopeKey { return checkout })
 	assert.False(t, ok)
 
 	noObsComp, noObsLifecycle := newScopedComponent(t, true, 0, option.None[observerdef.Component]())
-	require.NoError(t, noObsLifecycle.Start(context.Background()))
+	require.NoError(t, noObsLifecycle.Start(t.Context()))
 	_, ok = noObsComp.CurrentForScope(func() severityeventsdef.ScopeKey { return checkout })
 	assert.False(t, ok)
 
@@ -278,7 +287,7 @@ func TestScopedLifecycleBootstrapAndErrorCleanup(t *testing.T) {
 
 	errObs := &fakeObserverComponent{err: assert.AnError}
 	errComp, errLifecycle := newScopedComponent(t, true, 0, option.New[observerdef.Component](errObs))
-	assert.ErrorIs(t, errLifecycle.Start(context.Background()), assert.AnError)
+	assert.ErrorIs(t, errLifecycle.Start(t.Context()), assert.AnError)
 	_, ok = errComp.CurrentForScope(func() severityeventsdef.ScopeKey { return checkout })
 	assert.False(t, ok)
 }
@@ -288,7 +297,7 @@ func TestScopedTransitionsIsolationAndStop(t *testing.T) {
 	billing := severityeventsdef.ScopeKeyForService("billing")
 	obs := &fakeObserverComponent{}
 	comp, lifecycle := newScopedComponent(t, true, 0, option.New[observerdef.Component](obs))
-	require.NoError(t, lifecycle.Start(context.Background()))
+	require.NoError(t, lifecycle.Start(t.Context()))
 
 	// Steady state skips getScope completely.
 	getScopeCalled := false
@@ -336,7 +345,7 @@ func TestScopedTransitionsIsolationAndStop(t *testing.T) {
 	assert.False(t, getScopeCalled)
 
 	// Stop unsubscribes, resets availability, and ignores late callbacks.
-	require.NoError(t, lifecycle.Stop(context.Background()))
+	require.NoError(t, lifecycle.Stop(t.Context()))
 	assert.True(t, obs.unsubscribeCalled)
 	obs.scopedListener.OnScopedSeverityTransition(severityeventsdef.ScopedSeverityEvent{
 		ScopeKey: checkout,
@@ -350,8 +359,8 @@ func TestScopedTransitionsIsolationAndStop(t *testing.T) {
 func TestScopedConcurrentReadsAndWrites(t *testing.T) {
 	obs := &fakeObserverComponent{}
 	comp, lifecycle := newScopedComponent(t, true, 0, option.New[observerdef.Component](obs))
-	require.NoError(t, lifecycle.Start(context.Background()))
-	defer func() { require.NoError(t, lifecycle.Stop(context.Background())) }()
+	require.NoError(t, lifecycle.Start(t.Context()))
+	defer func() { require.NoError(t, lifecycle.Stop(t.Context())) }()
 
 	keys := []severityeventsdef.ScopeKey{
 		severityeventsdef.ScopeKeyForService("svc-a"),
@@ -414,4 +423,58 @@ func BenchmarkCurrentForScopeActive(b *testing.B) {
 	for b.Loop() {
 		_, _ = comp.CurrentForScope(getScope)
 	}
+}
+
+func TestAcquireScopeRefCountingAndPreStartReplay(t *testing.T) {
+	lc := compdef.NewTestLifecycle(t)
+	obs := &fakeObserverComponent{}
+	cfg := config.NewMockWithOverrides(t, map[string]interface{}{
+		anomalydetectionconfig.SmartSeverityProfilesEnabledConfigKey:   true,
+		anomalydetectionconfig.SmartSeverityProfilesOptInOnlyConfigKey: true,
+	})
+	provides, err := NewComponent(Requires{
+		Lifecycle: lc,
+		Config:    cfg,
+		Observer:  option.New[observerdef.Component](obs),
+		Log:       noopLogComponent{},
+	})
+	require.NoError(t, err)
+
+	checkoutKey := severityeventsdef.ScopeKeyForService("checkout")
+	billingKey := severityeventsdef.ScopeKeyForService("billing")
+
+	// Key 0 is a no-op.
+	provides.Comp.AcquireScope(0)()
+	assert.Empty(t, obs.watchCalls)
+	assert.Empty(t, obs.unwatchCalls)
+
+	// Acquire before OnStart is replayed when OnStart runs.
+	releasePre := provides.Comp.AcquireScope(billingKey)
+	assert.Empty(t, obs.watchCalls)
+
+	require.NoError(t, lc.Start(t.Context()))
+	assert.Equal(t, []severityeventsdef.ScopeKey{billingKey}, obs.watchCalls)
+	assert.NotNil(t, obs.scopedListener, "opt_in_only should auto-enable scoped listener")
+
+	// Multiple containers for the same service share one WatchScope/UnwatchScope pair.
+	release1 := provides.Comp.AcquireScope(checkoutKey)
+	release2 := provides.Comp.AcquireScope(checkoutKey)
+	assert.Equal(t, []severityeventsdef.ScopeKey{billingKey, checkoutKey}, obs.watchCalls)
+
+	release1()
+	assert.Empty(t, obs.unwatchCalls)
+
+	// Double-release is idempotent and does not unwatch early or twice.
+	release1()
+	assert.Empty(t, obs.unwatchCalls)
+
+	release2()
+	assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey}, obs.unwatchCalls)
+	release2()
+	assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey}, obs.unwatchCalls)
+
+	releasePre()
+	assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey, billingKey}, obs.unwatchCalls)
+
+	require.NoError(t, lc.Stop(t.Context()))
 }

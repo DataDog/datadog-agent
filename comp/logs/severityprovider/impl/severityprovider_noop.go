@@ -35,4 +35,9 @@ func (component) CurrentForScope(_ func() severityeventsdef.ScopeKey) (severitye
 	return severityeventsdef.SeverityLow, false
 }
 
+// AcquireScope is a no-op in builds without Python.
+func (component) AcquireScope(_ severityeventsdef.ScopeKey) func() {
+	return func() {}
+}
+
 var _ severityprovider.Component = component{}

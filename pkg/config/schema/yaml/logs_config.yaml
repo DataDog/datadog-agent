@@ -598,6 +598,26 @@ properties:
         node_type: section
         type: object
         properties:
+          allow_services:
+            node_type: setting
+            type: array
+            default: []
+            items:
+              type: string
+            comment: >-
+              Services opted in to smart severity profiles when
+              smart_severity_profiles.enabled is true and opt_in_only is true.
+              Overridable per source via smart_severity_profiles.enabled.
+          block_services:
+            node_type: setting
+            type: array
+            default: []
+            items:
+              type: string
+            comment: >-
+              Services opted out of smart severity profiles when
+              smart_severity_profiles.enabled is true and opt_in_only is false.
+              Overridable per source via smart_severity_profiles.enabled.
           cooldown:
             node_type: setting
             type: string
@@ -638,6 +658,14 @@ properties:
                 node_type: setting
                 type: number
                 default: 1
+          opt_in_only:
+            node_type: setting
+            type: boolean
+            default: false
+            comment: >-
+              When true alongside smart_severity_profiles.enabled, only sources
+              with smart_severity_profiles.enabled: true use smart severity
+              profiles and only their services are scored by scopedAnomalyScorer.
       tag_pattern_hash:
         node_type: setting
         type: boolean

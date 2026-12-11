@@ -15,11 +15,17 @@ const (
 	AnomalyScorerDryRunEnabledConfigKey       = "anomaly_detection.anomaly_scorer.dry_run.enabled"
 	ReportingEventsEnabledConfigKey           = "anomaly_detection.reporting.events.enabled"
 	SmartSeverityProfilesEnabledConfigKey     = "logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled"
+	SmartSeverityProfilesOptInOnlyConfigKey   = "logs_config.experimental_adaptive_sampling.smart_severity_profiles.opt_in_only"
 )
 
 // SmartSeverityProfilesEnabled returns whether smart severity profiles are enabled.
 func SmartSeverityProfilesEnabled(cfg pkgconfigmodel.Reader) bool {
 	return cfg.GetBool(SmartSeverityProfilesEnabledConfigKey)
+}
+
+// SmartSeverityProfilesOptInOnly returns whether smart severity profiles require per-source opt-in.
+func SmartSeverityProfilesOptInOnly(cfg pkgconfigmodel.Reader) bool {
+	return SmartSeverityProfilesEnabled(cfg) && cfg.GetBool(SmartSeverityProfilesOptInOnlyConfigKey)
 }
 
 // ReportingEventsEnabled returns whether Datadog anomaly events are enabled.

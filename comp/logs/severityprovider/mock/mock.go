@@ -48,6 +48,11 @@ func (c *Component) CurrentForScope(getScope func() severityeventsdef.ScopeKey) 
 	return severityeventsdef.SeverityLow, true
 }
 
+// AcquireScope is a no-op on the mock component.
+func (c *Component) AcquireScope(_ severityeventsdef.ScopeKey) func() {
+	return func() {}
+}
+
 // Provides defines the mock component output.
 type Provides struct {
 	Comp severityprovider.Component

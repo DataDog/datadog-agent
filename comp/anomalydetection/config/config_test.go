@@ -175,3 +175,66 @@ anomaly_detection:
 		})
 	}
 }
+
+func TestSmartSeverityProfilesOptInOnly(t *testing.T) {
+	tests := []struct {
+		name            string
+		yaml            string
+		wantEnabled     bool
+		wantOptInOnly   bool
+		wantObsRequired bool
+		wantScorerReq   bool
+	}{
+		{
+			name: "enabled false and opt_in_only false",
+			yaml: ``,
+		},
+		{
+			name: "enabled false and opt_in_only true",
+			yaml: `
+logs_config:
+  experimental_adaptive_sampling:
+    smart_severity_profiles:
+      enabled: false
+      opt_in_only: true
+`,
+		},
+		{
+			name: "enabled true and opt_in_only false",
+			yaml: `
+logs_config:
+  experimental_adaptive_sampling:
+    smart_severity_profiles:
+      enabled: true
+      opt_in_only: false
+`,
+			wantEnabled:     true,
+			wantObsRequired: true,
+			wantScorerReq:   true,
+		},
+		{
+			name: "enabled true and opt_in_only true",
+			yaml: `
+logs_config:
+  experimental_adaptive_sampling:
+    smart_severity_profiles:
+      enabled: true
+      opt_in_only: true
+`,
+			wantEnabled:     true,
+			wantOptInOnly:   true,
+			wantObsRequired: true,
+			wantScorerReq:   true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := compconfig.NewMockFromYAML(t, tt.yaml)
+			assert.Equal(t, tt.wantEnabled, SmartSeverityProfilesEnabled(cfg))
+			assert.Equal(t, tt.wantOptInOnly, SmartSeverityProfilesOptInOnly(cfg))
+			assert.Equal(t, tt.wantObsRequired, ObserverRequired(cfg))
+			assert.Equal(t, tt.wantScorerReq, ScorerRequired(cfg))
+		})
+	}
+}

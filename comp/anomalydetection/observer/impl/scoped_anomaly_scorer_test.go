@@ -662,3 +662,41 @@ func TestScopedAnomalyScorerPerServiceGaugesLifecycle(t *testing.T) {
 	require.False(t, hasServiceSeries(t, telComp, telemetryScopedScorerEWMA, "auth"))
 	require.False(t, hasServiceSeries(t, telComp, telemetryScopedScorerSeverity, "auth"))
 }
+
+func TestScopedAnomalyScorerFilterWatchedScopes(t *testing.T) {
+	cfg := fastScopedScorerConfig()
+	cfg.FilterWatchedScopes = true
+	router := newScopedAnomalyScorer(cfg)
+
+	listener := &collectingScopedListener{}
+	_, err := router.SubscribeScopedSeverityEvents(severityeventsdef.SeverityEventsConfiguration{}, listener)
+	require.NoError(t, err)
+
+	// Unwatched services are dropped before creating a child scorer.
+	router.Advance(100)
+	router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 101, "service:ignored"))
+	router.Advance(101)
+	require.Zero(t, router.ActiveScopeCount())
+	require.Empty(t, listener.snapshot())
+
+	// Watched services are scored and emit transitions normally.
+	checkoutKey := severityeventsdef.ScopeKeyForService("checkout")
+	router.WatchScope(checkoutKey)
+	router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 102, "service:checkout"))
+	router.Advance(102)
+	require.Equal(t, 1, router.ActiveScopeCount())
+	events := listener.eventsForService("checkout")
+	require.NotEmpty(t, events)
+	require.Greater(t, lastScopedLevel(events), severityeventsdef.SeverityLow)
+
+	// UnwatchScope evicts the active child scorer immediately and emits Low de-escalation.
+	router.UnwatchScope(checkoutKey)
+	require.Zero(t, router.ActiveScopeCount())
+	events = listener.eventsForService("checkout")
+	require.Equal(t, severityeventsdef.SeverityLow, lastScopedLevel(events))
+
+	// Subsequent anomalies for the unwatched service are ignored again.
+	router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 103, "service:checkout"))
+	router.Advance(103)
+	require.Zero(t, router.ActiveScopeCount())
+}

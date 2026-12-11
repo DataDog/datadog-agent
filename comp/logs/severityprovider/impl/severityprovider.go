@@ -46,11 +46,13 @@ type scopedState struct {
 }
 
 type component struct {
-	reader  atomic.Pointer[readerState]
-	scoped  atomic.Pointer[scopedState]
-	mu      sync.Mutex
-	active  bool
-	staging map[severityeventsdef.ScopeKey]severityeventsdef.SeverityLevel
+	reader   atomic.Pointer[readerState]
+	scoped   atomic.Pointer[scopedState]
+	mu       sync.Mutex
+	active   bool
+	staging  map[severityeventsdef.ScopeKey]severityeventsdef.SeverityLevel
+	observer observerdef.Component
+	watched  map[severityeventsdef.ScopeKey]int
 }
 
 const scopedSeverityProfilesEnabled = false
@@ -73,7 +75,9 @@ func NewComponent(reqs Requires) (Provides, error) {
 }
 
 func newComponentWithScoped(reqs Requires, scopedEnabled bool) (Provides, error) {
-	comp := &component{}
+	comp := &component{
+		watched: make(map[severityeventsdef.ScopeKey]int),
+	}
 	var unsubscribe func()
 
 	reqs.Lifecycle.Append(compdef.Hook{
@@ -88,16 +92,27 @@ func newComponentWithScoped(reqs Requires, scopedEnabled bool) (Provides, error)
 				return nil
 			}
 
-			if scopedEnabled {
+			useScoped := scopedEnabled || anomalydetectionconfig.SmartSeverityProfilesOptInOnly(reqs.Config)
+			if useScoped {
 				comp.mu.Lock()
 				comp.active = true
+				comp.observer = observer
 				comp.staging = make(map[severityeventsdef.ScopeKey]severityeventsdef.SeverityLevel)
+				preWatched := make([]severityeventsdef.ScopeKey, 0, len(comp.watched))
+				for key := range comp.watched {
+					preWatched = append(preWatched, key)
+				}
 				comp.mu.Unlock()
+
+				for _, key := range preWatched {
+					observer.WatchScope(key)
+				}
 
 				subscription, err := observer.SubscribeScopedSeverityEvents(smartSeverityProfilesSubscriptionConfig(reqs.Config), comp)
 				if err != nil {
 					comp.mu.Lock()
 					comp.active = false
+					comp.observer = nil
 					comp.staging = nil
 					comp.scoped.Store(nil)
 					comp.mu.Unlock()
@@ -137,6 +152,7 @@ func newComponentWithScoped(reqs Requires, scopedEnabled bool) (Provides, error)
 			}
 			comp.mu.Lock()
 			comp.active = false
+			comp.observer = nil
 			comp.staging = nil
 			comp.scoped.Store(nil)
 			comp.mu.Unlock()
@@ -146,6 +162,41 @@ func newComponentWithScoped(reqs Requires, scopedEnabled bool) (Provides, error)
 	})
 
 	return Provides{Comp: comp}, nil
+}
+
+// AcquireScope increments the watch reference count for key and returns an idempotent release function.
+func (c *component) AcquireScope(key severityeventsdef.ScopeKey) func() {
+	if key == 0 {
+		return func() {}
+	}
+
+	c.mu.Lock()
+	c.watched[key]++
+	first := c.watched[key] == 1
+	obs := c.observer
+	c.mu.Unlock()
+
+	if first && obs != nil {
+		obs.WatchScope(key)
+	}
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			c.mu.Lock()
+			c.watched[key]--
+			last := c.watched[key] <= 0
+			if last {
+				delete(c.watched, key)
+			}
+			obs := c.observer
+			c.mu.Unlock()
+
+			if last && obs != nil {
+				obs.UnwatchScope(key)
+			}
+		})
+	}
 }
 
 // Current returns the current severity level, if available.
