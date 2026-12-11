@@ -774,15 +774,21 @@ printf '%s\n' "$dir"
 EOS
 `))
 	s.Require().NotEmpty(dir)
-	image := s.agentImage(s.T())
-	name := "aio-shipped-down-" + path.Base(dir)
-	const process = "datadog-agent-trace"
-
 	t := s.T()
 	t.Cleanup(func() {
 		s.Env().RemoteHost.MustExecuteOn(t, "rm -rf "+shSingleQuote(dir))
 	})
+	image := s.agentImage(t)
+	name := "aio-shipped-down-" + path.Base(dir)
+	const process = "datadog-agent-trace"
+
 	s.removeContainerNowAndOnCleanup(t, name)
+	t.Cleanup(func() {
+		if t.Failed() {
+			logs, err := s.Env().RemoteHost.Execute("docker logs --tail 200 " + shSingleQuote(name) + " 2>&1")
+			t.Logf("container %s logs (err=%v):\n%s", name, err, logs)
+		}
+	})
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
 		"docker run -d --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/etc/services.d/trace:ro %s",
 		shSingleQuote(name),
@@ -812,18 +818,24 @@ EOS
 		)
 	}, time.Minute, 2*time.Second)
 	// Held processes are Skipped, not Stopped: the start pass declines them.
-	held := run(t, "describe", process)
-	assertField(t, held, "State", "Skipped")
-	assertField(t, held, "Skip Reasons", "auto_start_false")
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		held := run(c, "describe", process)
+		assertField(c, held, "State", "Skipped")
+		assertField(c, held, "Skip Reasons", "auto_start_false")
+	}, 30*time.Second, time.Second)
 
 	// trace-agent would start within this window if the down marker were ignored.
 	// Call docker exec directly: require calls FailNow, which must not run off the test goroutine.
 	require.Never(t, func() bool {
-		stdout, _, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr(
+		stdout, stderr, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr(
 			name,
 			"env", "DD_PM_SOCKET_PATH="+aioSocket, linuxCLIBin, "describe", process,
 		)
-		return err != nil || fieldValue(stdout, "State") != "Skipped"
+		if err != nil || fieldValue(stdout, "State") != "Skipped" {
+			t.Logf("unexpected describe result for %s (err=%v, stderr=%q):\n%s", process, err, stderr, stdout)
+			return true
+		}
+		return false
 	}, 10*time.Second, time.Second, "the down marker should keep "+process+" held")
 
 	run(t, "start", process)

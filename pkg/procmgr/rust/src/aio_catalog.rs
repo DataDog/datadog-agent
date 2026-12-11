@@ -872,11 +872,14 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         "unset DD_PM_CLEANUP_DIR",
         "unset DD_PM_CLEANUP_TOKEN",
         r#"if [[ -n "$cleanup_dir" ]]; then"#,
-        "token=$(cat /proc/sys/kernel/random/uuid)",
+        r#"if token=$(cat /proc/sys/kernel/random/uuid 2>/dev/null) && [[ -n "$token" ]]; then"#,
         r#"(umask 077 && printf '%s\n' "$token" >"$cleanup_dir/.dd-procmgr-cleanup")"#,
         r#"chmod 0600 "$cleanup_dir/.dd-procmgr-cleanup""#,
         "export DD_PM_CLEANUP_DIR=$cleanup_dir",
         "export DD_PM_CLEANUP_TOKEN=$token",
+        "else",
+        r#"echo "warning: could not read /proc/sys/kernel/random/uuid; leaving staging cleanup disabled" >&2"#,
+        "fi",
         "fi",
     ];
     let cleanup_at = pos(cleanup_block[0]);
@@ -914,10 +917,20 @@ fn procmgr_all_in_one_keeps_shipped_down_markers() {
     // The staged catalog copy is the only place a shipped down marker can take effect.
     assert!(script.contains("shipped_down+=(\"$service_name\")"));
     assert!(script.contains("${#shipped_down[@]} -gt 0"));
-    assert!(script.contains("trace) echo datadog-agent-trace.yaml ;;"));
+    assert!(
+        script.contains(
+            "    for parent in \"${TMPDIR:-/tmp}\" /var/run/s6 /opt/datadog-agent/run; do\n\
+             \x20       # Assign straight to cleanup_dir, so a signal that arrives once mktemp has returned\n\
+             \x20       # removes this directory.\n\
+             \x20       if ! cleanup_dir=$(mktemp -d -- \"$parent/procmgr-processes.d.XXXXXX\" 2>/dev/null); then"
+        ),
+        "processes.d staging must try TMPDIR/tmp first and assign mktemp straight to cleanup_dir"
+    );
+    assert!(script.contains("trace) echo datadog-agent-trace ;;"));
     assert!(script.contains(
-        "privateactionrunner) echo \"datadog-agent-par.yaml datadog-agent-par-control.yaml\" ;;"
+        "privateactionrunner) echo \"datadog-agent-par datadog-agent-par-control\" ;;"
     ));
+    assert!(script.contains("for ext in yaml yml; do"));
     assert!(script.contains(r#"outcome=$(disable_auto_start "$target") || status=$?"#));
     // The Agent cannot be stopped this way, so its marker is ignored with a warning.
     assert!(script.contains("ignoring /etc/services.d/agent/down"));
@@ -934,6 +947,8 @@ fn run_disable_auto_start_on(prelude: &str, file: &Path) -> (i32, String) {
         .expect("the entrypoint defines disable_auto_start");
     let end = start + script[start..].find("\n}\n").expect("function end") + 3;
     let output = std::process::Command::new("bash")
+        .env_remove("BASH_ENV")
+        .env_remove("ENV")
         .arg("-c")
         .arg(format!(
             "set -euo pipefail\n{prelude}\n{}\nstatus=0\noutcome=$(disable_auto_start \"$1\") || status=$?\n\
@@ -1062,18 +1077,19 @@ fn procmgr_all_in_one_shipped_down_mappings_match_catalog() {
         .lines()
         .find_map(|line| {
             line.strip_prefix("shipped_s6_services=\" ")?
-                .strip_suffix('"')
+                .strip_suffix(" \"")
         })
-        .expect("shipped_s6_services is defined");
+        .expect("shipped_s6_services is defined with leading and trailing spaces");
     // Each shipped service except the Agent needs an arm, and each mapped file needs one plain auto_start line.
     for name in shipped.split_whitespace().filter(|name| *name != "agent") {
         let arm = script
             .lines()
             .map(str::trim_start)
             .find_map(|line| line.strip_prefix(&format!("{name}) echo ")))
-            .unwrap_or_else(|| panic!("no shipped_catalog_files arm for {name}"));
-        let files = arm.trim_end_matches(";;").trim().trim_matches('"');
-        for file in files.split_whitespace() {
+            .unwrap_or_else(|| panic!("no shipped_catalog_stems arm for {name}"));
+        let stems = arm.trim_end_matches(";;").trim().trim_matches('"');
+        for stem in stems.split_whitespace() {
+            let file = format!("{stem}.yaml");
             let (_, yaml) = CATALOG
                 .iter()
                 .find(|(catalog_name, _)| *catalog_name == file)
@@ -1090,7 +1106,7 @@ fn procmgr_all_in_one_shipped_down_mappings_match_catalog() {
     }
     // The other direction: a catalog file no arm maps would ignore its service's down marker.
     // The Agent cannot be stopped this way, and the action executor ships stopped.
-    let mapped: Vec<&str> = shipped
+    let mapped: Vec<String> = shipped
         .split_whitespace()
         .filter(|name| *name != "agent")
         .flat_map(|name| {
@@ -1103,10 +1119,11 @@ fn procmgr_all_in_one_shipped_down_mappings_match_catalog() {
                 .trim()
                 .trim_matches('"')
                 .split_whitespace()
+                .map(|stem| format!("{stem}.yaml"))
                 .collect::<Vec<_>>()
         })
         .collect();
-    for (file, _) in CATALOG.iter() {
+    for file in AIO_YAMLS.iter() {
         if matches!(
             *file,
             "datadog-agent.yaml" | "datadog-agent-action-executor.yaml"
@@ -1114,8 +1131,8 @@ fn procmgr_all_in_one_shipped_down_mappings_match_catalog() {
             continue;
         }
         assert!(
-            mapped.contains(file),
-            "{file} is shipped but no shipped_catalog_files arm maps it, so a down marker would skip it"
+            mapped.iter().any(|m| m == file),
+            "{file} is shipped but no shipped_catalog_stems arm maps it, so a down marker would skip it"
         );
     }
 }
