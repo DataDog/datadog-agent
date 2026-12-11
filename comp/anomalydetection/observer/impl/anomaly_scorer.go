@@ -467,6 +467,7 @@ func DefaultAnomalyScorerConfig() AnomalyScorerConfig {
 			SaturationK:         5.0,
 			WindowSecs:          window,
 			LateAnomalyBehavior: lateAnomalyClamp,
+			ScoringAlgorithm:    ScoringAlgorithmMaxWeightSaturation,
 			LowThreshold:        0.15,
 			HighThreshold:       0.40,
 			MarginPct:           0.20,
@@ -537,6 +538,13 @@ func readAnomalyScorerConfig(r ConfigReader, prefix string) AnomalyScorerConfig 
 		ewma.LateAnomalyBehavior = behavior
 	} else if behavior != "" {
 		logging.Warnf("anomaly scorer: %s must be ignore or clamp, got %q; using %q", key, behavior, defaults.LateAnomalyBehavior)
+	}
+
+	key = prefix + "scoring_algorithm"
+	if algorithm := r.GetString(key); ValidScoringAlgorithm(algorithm) {
+		ewma.ScoringAlgorithm = algorithm
+	} else if algorithm != "" {
+		logging.Warnf("anomaly scorer: %s is invalid (%q); using %q", key, algorithm, defaults.ScoringAlgorithm)
 	}
 
 	ewma.LowThreshold = r.GetFloat64(prefix + "low_threshold")
@@ -630,6 +638,8 @@ type anomalyScorer struct {
 	dispatchersMu sync.RWMutex
 
 	config AnomalyScorerConfig
+	// algorithm caches the parsed ScoringAlgorithm enum for the per-second hot path.
+	algorithm scoringAlgorithm
 
 	// history is populated only for interactive replay introspection.
 	history *scorerHistory
@@ -716,6 +726,9 @@ func newAnomalyScorerBase(cfg AnomalyScorerConfig) *anomalyScorer {
 	if !validLateAnomalyBehavior(cfg.LateAnomalyBehavior) {
 		cfg.LateAnomalyBehavior = defaults.LateAnomalyBehavior
 	}
+	if !ValidScoringAlgorithm(cfg.ScoringAlgorithm) {
+		cfg.ScoringAlgorithm = defaults.ScoringAlgorithm
+	}
 	if cfg.Alpha <= 0 || cfg.Alpha >= 1 {
 		cfg.Alpha = defaults.Alpha
 	}
@@ -735,6 +748,7 @@ func newAnomalyScorerBase(cfg AnomalyScorerConfig) *anomalyScorer {
 	}
 	scorer := &anomalyScorer{
 		config:        cfg,
+		algorithm:     parseScoringAlgorithm(cfg.ScoringAlgorithm),
 		pending:       make(map[int64][]observerdef.Anomaly),
 		windowMap:     make(map[string]windowEntry),
 		failureFloors: make(map[string]failureFloor),
@@ -1228,7 +1242,7 @@ func (s *anomalyScorer) advanceSecond(sec int64, recognize bool) secState {
 		s.replay.firstSecond = sec
 		s.replay.saveCheckpoint(sec-1, s.score, true)
 	}
-	bucket, next := scoreSecond(sec, inputs, cfg, s.windowMap, s.failureFloors, s.score)
+	bucket, next := scoreSecond(sec, inputs, cfg, s.algorithm, s.windowMap, s.failureFloors, s.score)
 	var discovery severityDiscovery
 	if next.level > s.score.level {
 		discovery = severityDiscovery{level: next.level, crossing: sec}
@@ -1271,7 +1285,7 @@ func mergeScoringInputs(sec int64, inputs []scoringInput, window map[string]wind
 
 // scoreSecond updates the evidence window in place and computes the next score
 // and raw severity from the previous second.
-func scoreSecond(sec int64, inputs []scoringInput, cfg observerdef.AnomalyScorerConfig, window map[string]windowEntry, floors map[string]failureFloor, previous scoringState) (observerdef.AnomalyScoreBucket, scoringState) {
+func scoreSecond(sec int64, inputs []scoringInput, cfg observerdef.AnomalyScorerConfig, algorithm scoringAlgorithm, window map[string]windowEntry, floors map[string]failureFloor, previous scoringState) (observerdef.AnomalyScoreBucket, scoringState) {
 	mergeScoringInputs(sec, inputs, window, floors)
 
 	// A newer, weaker anomaly must not extend the lifetime of an older peak.
@@ -1311,8 +1325,7 @@ func scoreSecond(sec int64, inputs []scoringInput, cfg observerdef.AnomalyScorer
 
 	var input float64
 	if count > 0 {
-		meanWeight := weightSum / float64(count)
-		input = meanWeight * (1 - math.Exp(-float64(count)/cfg.SaturationK))
+		input = computeScoreInput(bins, count, weightSum, cfg.SaturationK, algorithm)
 	}
 
 	// Fresh failure evidence sets a floor rather than adding to the input, so
@@ -1349,14 +1362,59 @@ func scoreSecond(sec int64, inputs []scoringInput, cfg observerdef.AnomalyScorer
 	}, scoringState{ewma: ewma, level: level, initialized: true}
 }
 
+type scoringAlgorithm uint8
+
+const (
+	scoringAlgoMaxWeightSaturation scoringAlgorithm = iota
+	scoringAlgoMeanSaturation
+)
+
 const (
 	maxAnomalyReorderingWindowSecs = 60 * 60
 	lateAnomalyIgnore              = "ignore"
 	lateAnomalyClamp               = "clamp"
+
+	ScoringAlgorithmMeanSaturation      = "mean_saturation"
+	ScoringAlgorithmMaxWeightSaturation = "max_weight_saturation"
 )
 
 func validLateAnomalyBehavior(behavior string) bool {
 	return behavior == lateAnomalyIgnore || behavior == lateAnomalyClamp
+}
+
+// ValidScoringAlgorithm reports whether algorithm is a supported scorer input formula.
+func ValidScoringAlgorithm(algorithm string) bool {
+	return algorithm == ScoringAlgorithmMeanSaturation || algorithm == ScoringAlgorithmMaxWeightSaturation
+}
+
+func parseScoringAlgorithm(algorithm string) scoringAlgorithm {
+	if algorithm == ScoringAlgorithmMeanSaturation {
+		return scoringAlgoMeanSaturation
+	}
+	return scoringAlgoMaxWeightSaturation
+}
+
+func computeScoreInput(bins [5]int, count int, weightSum float64, saturationK float64, algorithm scoringAlgorithm) float64 {
+	if count <= 0 || saturationK <= 0 {
+		return 0
+	}
+	switch algorithm {
+	case scoringAlgoMaxWeightSaturation:
+		maxWeight := 0.0
+		for level := len(bins) - 1; level >= 0; level-- {
+			if bins[level] > 0 {
+				maxWeight = levelWeights[level]
+				break
+			}
+		}
+		if maxWeight <= 0 {
+			return 0
+		}
+		return maxWeight * (1 - math.Exp(-weightSum/(maxWeight*saturationK)))
+	default:
+		meanWeight := weightSum / float64(count)
+		return meanWeight * (1 - math.Exp(-float64(count)/saturationK))
+	}
 }
 
 func validReorderingWindow(seconds int64) bool {
@@ -1567,7 +1625,7 @@ func (s *anomalyScorer) replayScoredSeconds(start int64, forward []secState) sev
 	sawHighDiscovery := false
 	forwardStart := forward[0].sec
 	for sec := start; sec <= s.lastAdvancedSec; sec++ {
-		bucket, next := scoreSecond(sec, h.journal[sec], cfg, s.windowMap, s.failureFloors, previous)
+		bucket, next := scoreSecond(sec, h.journal[sec], cfg, s.algorithm, s.windowMap, s.failureFloors, previous)
 		var ordinary severityDiscovery
 		if sec >= forwardStart {
 			st := &forward[sec-forwardStart]

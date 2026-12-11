@@ -444,6 +444,9 @@ func defaultCatalog() *componentCatalog {
 					if !validLateAnomalyBehavior(cfg.LateAnomalyBehavior) {
 						return nil, fmt.Errorf("anomaly_scorer: invalid late_anomaly_behavior: %q", cfg.LateAnomalyBehavior)
 					}
+					if !ValidScoringAlgorithm(cfg.ScoringAlgorithm) {
+						return nil, fmt.Errorf("anomaly_scorer: invalid scoring_algorithm: %q", cfg.ScoringAlgorithm)
+					}
 					return cfg, nil
 				},
 			},

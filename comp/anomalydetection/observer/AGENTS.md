@@ -119,6 +119,7 @@ anomaly_detection:
     window: 30s
     anomaly_reordering_window: 0s
     late_anomaly_behavior: clamp # or ignore
+    scoring_algorithm: max_weight_saturation # or mean_saturation
     low_threshold: 0.030
     high_threshold: 0.060
     output:
