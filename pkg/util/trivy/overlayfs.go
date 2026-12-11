@@ -107,6 +107,8 @@ func checkLayers(layers []string) error {
 	return nil
 }
 
+// scanOverlayFS scans the image of ctr, whose layer directories are layers,
+// the bottom one first.
 func (c *Collector) scanOverlayFS(ctx context.Context, layers []string, ctr ftypes.Container, imgMeta *workloadmeta.ContainerImageMetadata, scanOptions sbom.ScanOptions) (*Report, error) {
 	log.Debugf("Generating SBOM for image %s using overlayfs %+v", imgMeta.ID, layers)
 
@@ -122,5 +124,5 @@ func (c *Collector) scanOverlayFS(ctx context.Context, layers []string, ctr ftyp
 		return nil, fmt.Errorf("unable to scan overlayfs image, err: %w", err)
 	}
 
-	return c.buildReport(trivyReport, imgMeta.ID, fb, start)
+	return c.buildReport(trivyReport, imgMeta.ID, fb, start, layersMergeSbin(layers))
 }
