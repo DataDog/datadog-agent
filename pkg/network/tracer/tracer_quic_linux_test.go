@@ -170,8 +170,8 @@ func (s *TracerSuite) TestQUICTLSTagsIgnoresOtherUDP() {
 	}, 3*time.Second, 100*time.Millisecond)
 }
 
-// TestDTLSTLSTags checks that UDP flows carrying a DTLS handshake get the DTLS version, cipher suite, and key exchange
-// group read from their hellos, including hellos fragmented over several datagrams.
+// TestDTLSTLSTags checks that UDP flows replaying captured DTLS 1.2 and 1.3 handshakes get the DTLS version, cipher
+// suite, and key exchange group read from their hellos, including hellos fragmented over several datagrams.
 func (s *TracerSuite) TestDTLSTLSTags() {
 	t := s.T()
 	cfg := testConfig()
@@ -184,48 +184,11 @@ func (s *TracerSuite) TestDTLSTLSTags() {
 		t.Skip("the SK tracer doesn't load the QUIC program")
 	}
 
-	type testCase struct {
-		name      string
-		datagrams []quic.CapturedDatagram
-		want      []string
-	}
-	var tests []testCase
-	for _, name := range quic.DTLS12Captures {
-		tests = append(tests, testCase{name, quic.DTLSCapture(t, name), []string{
-			ddtls.VersionTags[ddtls.VersionDTLS12],
-			ddtls.ClientVersionTags[ddtls.VersionDTLS12],
-			fmt.Sprintf("%s0x%04X", ddtls.TagTLSCipherSuiteID, tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384),
-		}})
-	}
-	for _, tt := range []struct {
-		name         string
-		clientCurves []tls.CurveID
-		serverCurves []tls.CurveID
-		mtu          int
-		group        tls.CurveID
-	}{
-		{"dtls13", []tls.CurveID{tls.X25519}, nil, 1400, tls.X25519},
-		{"dtls13 post-quantum fragmented", []tls.CurveID{tls.X25519MLKEM768, tls.X25519}, []tls.CurveID{tls.X25519MLKEM768}, 600, tls.X25519MLKEM768},
-	} {
-		client, server := quic.DTLS13Datagrams(t, tt.clientCurves, tt.serverCurves, tt.mtu)
-		var datagrams []quic.CapturedDatagram
-		for _, d := range client {
-			datagrams = append(datagrams, quic.CapturedDatagram{FromClient: true, Payload: d})
-		}
-		for _, d := range server {
-			datagrams = append(datagrams, quic.CapturedDatagram{Payload: d})
-		}
-		tests = append(tests, testCase{tt.name, datagrams, []string{
-			ddtls.VersionTags[ddtls.VersionDTLS13],
-			ddtls.ClientVersionTags[ddtls.VersionDTLS13],
-			fmt.Sprintf("%s0x%04X", ddtls.TagTLSCipherSuiteID, tls.TLS_AES_128_GCM_SHA256),
-			fmt.Sprintf("%s0x%04X", ddtls.TagTLSKeyExchangeGroup, uint16(tt.group)),
-		}})
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			client, server, port := replayUDP(t, tt.datagrams)
+	for _, c := range quic.DTLSCaptures {
+		t.Run(c.Name, func(t *testing.T) {
+			want := c.Tags.GetDynamicTags()
+			require.NotEmpty(t, want)
+			client, server, port := replayUDP(t, quic.DTLSCapture(t, c.Name))
 			// The tags reach the connection stats on the flow's next packet, as application data does after a real
 			// handshake. An epoch 1 record doesn't go to userspace.
 			appData := []byte{0x17, 0xfe, 0xfd, 0, 1, 0, 0, 0, 0, 0, 1, 0, 4, 1, 2, 3, 4}
@@ -236,7 +199,7 @@ func (s *TracerSuite) TestDTLSTLSTags() {
 				_, _, err = server.ReadFromUDP(buf)
 				require.NoError(ct, err)
 				tags, encrypted := udpConnectionTags(ct, tr, port)
-				for _, tag := range tt.want {
+				for tag := range want {
 					assert.Contains(ct, tags, tag)
 				}
 				assert.True(ct, encrypted, "DTLS flow isn't classified as TLS")
@@ -258,7 +221,7 @@ func (s *TracerSuite) TestDTLSTLSTagsNeedTheirFlag() {
 		t.Skip("the SK tracer doesn't load the QUIC program")
 	}
 
-	client, server, port := replayUDP(t, quic.DTLSCapture(t, quic.DTLS12Captures[0]))
+	client, server, port := replayUDP(t, quic.DTLSCapture(t, quic.DTLSCaptures[0].Name))
 	appData := []byte{0x17, 0xfe, 0xfd, 0, 1, 0, 0, 0, 0, 0, 1, 0, 4, 1, 2, 3, 4}
 	buf := make([]byte, 2048)
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {

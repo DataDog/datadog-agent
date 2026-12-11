@@ -43,21 +43,36 @@ func feedDTLS(t *testing.T, datagrams []CapturedDatagram, copies int) (Result, i
 	return done, starts
 }
 
-func TestDTLS12Captures(t *testing.T) {
-	for _, name := range DTLS12Captures {
-		t.Run(name, func(t *testing.T) {
+func TestDTLSCaptures(t *testing.T) {
+	for _, c := range DTLSCaptures {
+		t.Run(c.Name, func(t *testing.T) {
 			for _, copies := range []int{1, 2} {
-				res, starts := feedDTLS(t, DTLSCapture(t, name), copies)
+				res, starts := feedDTLS(t, DTLSCapture(t, c.Name), copies)
 				require.True(t, res.Done)
 				assert.Equal(t, 1, starts)
-				assert.Equal(t, tls.Tags{
-					ChosenVersion:   tls.VersionDTLS12,
-					CipherSuite:     gotls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
-					OfferedVersions: tls.OfferedDTLSVersion12,
-				}, res.Tags)
+				assert.Equal(t, c.Tags, res.Tags)
 			}
 		})
 	}
+}
+
+// The server's flight is read before the client's, as separate perf buffers may deliver it, and the post-quantum
+// ServerHello's records arrive in reverse.
+func TestDTLS13FragmentedServerHelloOutOfOrder(t *testing.T) {
+	var client, server []CapturedDatagram
+	for _, d := range DTLSCapture(t, "dtls13_p384_ml_kem_1024") {
+		if d.FromClient {
+			client = append(client, d)
+		} else {
+			server = append(server, d)
+		}
+	}
+	require.GreaterOrEqual(t, len(server), 3)
+	server[1], server[2] = server[2], server[1]
+	res, starts := feedDTLS(t, slices.Concat(server, client), 1)
+	require.True(t, res.Done)
+	assert.Equal(t, 1, starts)
+	assert.Equal(t, uint16(0x11ed), res.Tags.KeyExchangeGroup)
 }
 
 // The fragmented capture's ClientHellos span three records; the tracker reads them in any order.

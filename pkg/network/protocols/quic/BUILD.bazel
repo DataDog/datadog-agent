@@ -15,6 +15,9 @@ go_library(
     embedsrcs = [
         "testdata/dtls12_fragmented.txt",
         "testdata/dtls12_hello_verify.txt",
+        "testdata/dtls13_hello_retry.txt",
+        "testdata/dtls13_p384_ml_kem_1024.txt",
+        "testdata/dtls13_x25519_ml_kem_768.txt",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/network/protocols/quic",
     visibility = ["//visibility:public"],

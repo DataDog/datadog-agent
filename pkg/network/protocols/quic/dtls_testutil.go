@@ -22,11 +22,38 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
 )
 
-//go:embed testdata/dtls12_*.txt
+//go:embed testdata/dtls1*.txt
 var dtlsCaptures embed.FS
 
-// DTLS12Captures names the captured DTLS 1.2 handshakes, which negotiate TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384.
-var DTLS12Captures = []string{"dtls12_hello_verify", "dtls12_fragmented"}
+// DTLSCaptureCase names a captured handshake and the tags read from it.
+type DTLSCaptureCase struct {
+	Name string
+	Tags tls.Tags
+}
+
+var dtls12Tags = tls.Tags{
+	ChosenVersion:   tls.VersionDTLS12,
+	CipherSuite:     gotls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+	OfferedVersions: tls.OfferedDTLSVersion12,
+}
+
+func dtls13Tags(group uint16) tls.Tags {
+	return tls.Tags{
+		ChosenVersion:    tls.VersionDTLS13,
+		CipherSuite:      gotls.TLS_AES_256_GCM_SHA384,
+		OfferedVersions:  tls.OfferedDTLSVersion13,
+		KeyExchangeGroup: group,
+	}
+}
+
+// DTLSCaptures lists the captured handshakes in testdata: DTLS 1.2 from OpenSSL and DTLS 1.3 from wolfSSL.
+var DTLSCaptures = []DTLSCaptureCase{
+	{"dtls12_hello_verify", dtls12Tags},
+	{"dtls12_fragmented", dtls12Tags},
+	{"dtls13_x25519_ml_kem_768", dtls13Tags(uint16(gotls.X25519MLKEM768))},
+	{"dtls13_p384_ml_kem_1024", dtls13Tags(0x11ed)}, // SecP384r1MLKEM1024
+	{"dtls13_hello_retry", dtls13Tags(uint16(gotls.CurveP521))},
+}
 
 // DTLSCapture returns the client's and the server's datagrams of a captured handshake, in the order they were sent.
 // Each datagram is labeled with the side that sent it.
