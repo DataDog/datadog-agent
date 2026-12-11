@@ -8,15 +8,14 @@ Sample:
    Component,Origin,License,Copyright
    core,cel.dev/expr,Apache-2.0,TristonianJones <tswadell@google.com>
    core,cloud.google.com/go/auth,Apache-2.0,Copyright 2019 Google LLC
-   core,@@+_repo_rules+libffi//:license,@rules_license+//licenses/spdx:GPL-2.0,libffi - Copyright (c) 1996-2024  Anthony Green, R
-   core,@@+_repo_rules+xz//:license,@rules_license+//licenses/spdx:0BSD,Permission to use, copy, modify, and/or distribute
-   core,@@+_repo_rules+zlib//:license,@rules_license+//licenses/spdx:Zlib,Copyright notice:
+   core,@@+_repo_rules+libffi//:license,GPL-2.0,libffi - Copyright (c) 1996-2024  Anthony Green, R
+   core,@@+_repo_rules+xz//:license,0BSD,Permission to use, copy, modify, and/or distribute
+   core,@@+_repo_rules+zlib//:license,Zlib,Copyright notice:
 
 STATUS: In progress
 
 Next steps for licenses.csv:
 - replace @@+_repo_rules+libffi with the purl of the rule
-- remove @rules_license+//licenses in a generic way.
 - use the license parser to extact the copyright.
 
 
@@ -57,6 +56,49 @@ import os
 from tasks.licenses import find_copyright_in_text
 
 _DEBUG = 0
+
+# Attribute kinds that hold a license.
+#   build.bazel.rules_license.license: legacy @rules_license LicenseInfo.
+#   bazel-contrib.supply-chain.attribute.license: @rules_license license() from our fork.
+#   build.bazel.attribute.license: @package_metadata//licenses license().
+_LEGACY_LICENSE_KIND = "build.bazel.rules_license.license"
+_FORK_LICENSE_KIND = "bazel-contrib.supply-chain.attribute.license"
+_LICENSE_KIND = "build.bazel.attribute.license"
+
+_RULES_LICENSE_SPDX_PREFIX = "@rules_license+//licenses/spdx:"
+
+
+def license_identifier(attr):
+    """Returns the license of a license attribute as one SPDX-style string.
+
+    Handles the three formats we see:
+      - @rules_license: 'license_kinds': [{'identifier': '@rules_license+//licenses/spdx:Zlib', ...}]
+        Multiple kinds all apply, and are joined with '+' as before.
+      - @package_metadata 0.0.15: 'kind': {'identifier': 'Zlib', ...}
+      - @package_metadata with expressions: 'expression': {'operator': 'OR', 'operands': [...]}
+    """
+    if attr.get("expression"):
+        return _render_expression(attr["expression"])
+    if isinstance(attr.get("kind"), dict):
+        return attr["kind"]["identifier"]
+    return "+".join(
+        k["identifier"].replace(_RULES_LICENSE_SPDX_PREFIX, "") for k in attr.get("license_kinds", [])
+    )
+
+
+def _render_expression(node):
+    if "kind" in node:
+        return node["kind"]["identifier"] + ("+" if node.get("or_later") else "")
+    operator = node["operator"]
+    if operator == "WITH":
+        return f"{_render_expression(node['operands'][0])} WITH {node['exception']['identifier']}"
+    parts = []
+    for operand in node["operands"]:
+        part = _render_expression(operand)
+        if operand.get("operator") in ("AND", "OR") and operand["operator"] != operator:
+            part = f"({part})"
+        parts.append(part)
+    return f" {operator} ".join(parts)
 
 
 def repo_of_target(target):
@@ -138,7 +180,7 @@ class AttrUsage:
         if not kind:
             raise ValueError(f"Got file path that has no kind: '{file}'")
         with open(file, encoding="UTF-8") as attr_inp:
-            if kind == "build.bazel.rules_license.license":
+            if kind in (_LEGACY_LICENSE_KIND, _LICENSE_KIND):
                 self.process_license(attr=json.load(attr_inp))
             else:
                 # TODO: When we start writing other types than JSON, we have to be more careful about this
@@ -152,7 +194,7 @@ class AttrUsage:
         if not kind:
             raise ValueError(f"Badly formated attribute file: {file}\n{attr}")
 
-        if kind == "bazel-contrib.supply-chain.attribute.license":
+        if kind == _FORK_LICENSE_KIND:
             self.process_license(attr=attr)
             return
         if kind == "datadog.agent.attribute.ship_source_offer":
@@ -172,7 +214,7 @@ class AttrUsage:
                 print(f"  PURL: {purl}")
             if mx.get("attributes"):
                 for attr_type, file in mx["attributes"].items():
-                    if attr_type == "build.bazel.rules_license.license":
+                    if attr_type in (_LEGACY_LICENSE_KIND, _LICENSE_KIND):
                         with open(file, encoding="UTF-8") as attr_inp:
                             self.process_license(purl=purl, attr=json.load(attr_inp))
                     elif attr_type == "datadog.agent.attribute.ship_source_offer":
@@ -182,17 +224,14 @@ class AttrUsage:
 
     def process_license(self, purl=None, attr=None):
         # Sample attr dict:
-        #  'kind': 'bazel-contrib.supply-chain.attribute.license',
+        #  'kind': {'identifier': 'Zlib', 'name': 'zlib License'},
         #  'label': '@@+_repo_rules+zlib//:license',
-        #  'license_kinds': [{'identifier': '@rules_license//licenses/spdx:Zlib', 'name': 'zlib License'}],
         #  'text': 'external/+_repo_rules+zlib/LICENSE'}
+        # See license_identifier() for the other formats.
         origin = purl or attr["label"]
         with open(attr["text"], "rb") as license_text:
             text = license_text.read()
-            # TODO: We should use the identifier for more precision, but we can't do that until we
-            # rebuild the downstream processing of LICENSES.CSV
-            kinds = "+".join([k["identifier"] for k in attr.get("license_kinds", [])])
-            self.licenses[origin] = (kinds, text, attr["text"])
+            self.licenses[origin] = (license_identifier(attr), text, attr["text"])
 
     def process_source_offer(self, purl=None):
         package = (purl.split("?")[0]).split("/")[-1]
@@ -236,7 +275,7 @@ def main():
 
     licenses = []
     for license_target, data in attrs.licenses.items():
-        # Sample: '@@+_repo_rules+libffi//:license': ('@rules_license+//licenses/spdx:GPL-2.0', "libffi - Copyright (c) 1996-2024  ...)
+        # Sample: '@@+_repo_rules+libffi//:license': ('GPL-2.0', "libffi - Copyright (c) 1996-2024  ...)
         origin = license_target
         license_type = data[0]
         # The license text is just bytes, not always UTF-8, so be forgiving.
@@ -282,9 +321,6 @@ def main():
             canonical_package = origin_to_module(origin)
             if _DEBUG > 2:
                 print(f"{origin} => {canonical_package}")
-            # This good enough for today. The DD policy is that all licenses have SPDX
-            # identifiers, so the repo name is always constant.
-            license_type = data[0].replace("@rules_license+//licenses/spdx:", "")
             license_text = data[1]
             license_file = data[2]
             license_file_short = os.path.basename(license_file)
