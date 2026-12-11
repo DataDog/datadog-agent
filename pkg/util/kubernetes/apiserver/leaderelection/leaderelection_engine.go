@@ -25,17 +25,20 @@ import (
 	ld "k8s.io/client-go/tools/leaderelection"
 	rl "k8s.io/client-go/tools/leaderelection/resourcelock"
 	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/util/retry"
 
 	configmaplock "github.com/DataDog/datadog-agent/internal/third_party/client-go/tools/leaderelection/resourcelock"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
+	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/common/namespace"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/leaderelection/metrics"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 const (
-	podDeletionCostAnnotation   = "controller.kubernetes.io/pod-deletion-cost"
-	leaderPodDeletionCost       = "1000"
-	podDeletionCostPatchTimeout = 5 * time.Second
+	podDeletionCostAnnotation = "controller.kubernetes.io/pod-deletion-cost"
+	leaderPodDeletionCost     = "1000"
+
+	podDeletionCostResetTimeout = 2 * time.Second
 )
 
 func newReleaseLock(lockType string, ns string, name string, coreClient corev1.CoreV1Interface, coordinationClient clientcoord.CoordinationV1Interface, rlc rl.ResourceLockConfig) (rl.Interface, error) {
@@ -162,12 +165,12 @@ func (le *LeaderEngine) newElection() (*ld.LeaderElector, error) {
 			le.reportLeaderMetric(identity == le.HolderIdentity)
 			log.Infof("New leader %q", identity)
 		},
-		OnStartedLeading: func(context.Context) {
+		OnStartedLeading: func(leadingCtx context.Context) {
 			le.updateLeaderIdentity(le.HolderIdentity)
 			le.reportLeaderMetric(true)
 			le.notify() // current process gained leadership
 			log.Infof("Started leading as %q...", le.HolderIdentity)
-			le.kickPodDeletionCost()
+			le.setPodDeletionCost(leadingCtx, true)
 		},
 		// OnStoppedLeading shouldn't be called unless the election is lost. This could happen if
 		// we lose connection to the apiserver for the duration of the lease.
@@ -229,65 +232,32 @@ func (le *LeaderEngine) onStoppedLeading() {
 	le.reportLeaderMetric(false)
 	le.notify() // current process lost leadership
 	log.Infof("Stopped leading %q", le.HolderIdentity)
-	le.kickPodDeletionCost()
+	// Also runs on shutdown: the container may restart in the same pod as a follower.
+	ctx, cancel := context.WithTimeout(context.Background(), podDeletionCostResetTimeout)
+	defer cancel()
+	le.setPodDeletionCost(ctx, false)
 }
 
-// runPodDeletionCostReconciler keeps the pod-deletion-cost annotation of this pod in line with
-// its leadership, so that a ReplicaSet scale-down (e.g. during a rollout) deletes followers first
-// and leadership changes only once. The first pass also clears an annotation left by a previous
-// container in the same pod. It exits without cleanup on shutdown: the pod is going away, or the
-// next container clears it.
-func (le *LeaderEngine) runPodDeletionCostReconciler(interval time.Duration) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		le.reconcilePodDeletionCost()
-		select {
-		case <-le.ctx.Done():
-			return
-		case <-le.podDeletionCostKick:
-		case <-ticker.C:
-		}
-	}
-}
-
-func (le *LeaderEngine) kickPodDeletionCost() {
-	select {
-	case le.podDeletionCostKick <- struct{}{}:
-	default:
-	}
-}
-
-func (le *LeaderEngine) reconcilePodDeletionCost() {
-	leader := le.IsLeader()
-	if le.podDeletionCostApplied != nil && *le.podDeletionCostApplied == leader {
+// setPodDeletionCost marks the leader pod with a high pod-deletion-cost so that a ReplicaSet
+// scale-down (e.g. during a rollout) deletes followers first and leadership changes only once.
+// Best effort: it never affects the election.
+func (le *LeaderEngine) setPodDeletionCost(ctx context.Context, leader bool) {
+	if !pkgconfigsetup.Datadog().GetBool("leader_election_set_pod_deletion_cost") || ctx.Err() != nil {
 		return
 	}
 	value := "null"
 	if leader {
 		value = strconv.Quote(leaderPodDeletionCost)
 	}
-	ctx, cancel := context.WithTimeout(le.ctx, podDeletionCostPatchTimeout)
-	defer cancel()
-	if err := le.patchPodDeletionCost(ctx, value); err != nil {
-		msg := fmt.Sprintf("Could not set %s=%s on pod %s/%s, will retry: %v", podDeletionCostAnnotation, value, le.podNamespace, le.HolderIdentity, err)
-		if le.podDeletionCostFailing {
-			log.Debug(msg)
-		} else {
-			log.Warn(msg)
-		}
-		le.podDeletionCostFailing = true
-		return
-	}
-	le.podDeletionCostFailing = false
-	le.podDeletionCostApplied = &leader
-	log.Debugf("Set %s=%s on pod %s/%s", podDeletionCostAnnotation, value, le.podNamespace, le.HolderIdentity)
-}
-
-func (le *LeaderEngine) patchPodDeletionCost(ctx context.Context, value string) error {
 	patch := fmt.Sprintf(`{"metadata":{"annotations":{%q:%s}}}`, podDeletionCostAnnotation, value)
-	_, err := le.coreClient.Pods(le.podNamespace).Patch(ctx, le.HolderIdentity, types.MergePatchType, []byte(patch), metav1.PatchOptions{})
-	return err
+	ns := namespace.GetMyNamespace()
+	err := retry.OnError(retry.DefaultBackoff, func(error) bool { return ctx.Err() == nil }, func() error {
+		_, err := le.coreClient.Pods(ns).Patch(ctx, le.HolderIdentity, types.MergePatchType, []byte(patch), metav1.PatchOptions{})
+		return err
+	})
+	if err != nil && ctx.Err() == nil {
+		log.Warnf("Could not set %s=%s on pod %s/%s: %v", podDeletionCostAnnotation, value, ns, le.HolderIdentity, err)
+	}
 }
 
 // reportLeaderMetric updates the label of the leader metric on every leadership change

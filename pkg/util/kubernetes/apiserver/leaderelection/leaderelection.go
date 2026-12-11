@@ -77,15 +77,6 @@ type LeaderEngine struct {
 
 	// leaderMetric indicates whether this instance is leader
 	leaderMetric telemetry.Gauge
-
-	setPodDeletionCost bool
-	podNamespace       string
-	// podDeletionCostKick wakes the reconciler on leadership changes.
-	podDeletionCostKick chan struct{}
-	// podDeletionCostApplied is the last leadership state written to the pod, nil if unknown.
-	// Only the reconciler goroutine accesses it and podDeletionCostFailing.
-	podDeletionCostApplied *bool
-	podDeletionCostFailing bool
 }
 
 func newLeaderEngine(ctx context.Context) *LeaderEngine {
@@ -97,8 +88,6 @@ func newLeaderEngine(ctx context.Context) *LeaderEngine {
 		leaderMetric:    metrics.NewLeaderMetric(),
 		subscribers:     []chan struct{}{},
 		LeaseDuration:   defaultLeaderLeaseDuration,
-
-		podDeletionCostKick: make(chan struct{}, 1),
 	}
 }
 
@@ -165,11 +154,6 @@ func (le *LeaderEngine) init() error {
 	}
 	log.Debugf("LeaderLeaseDuration: %s", le.LeaseDuration.String())
 
-	le.setPodDeletionCost = pkgconfigsetup.Datadog().GetBool("leader_election_set_pod_deletion_cost")
-	if le.setPodDeletionCost && le.podNamespace == "" {
-		le.podNamespace = namespace.GetMyNamespace()
-	}
-
 	// Using GetAPIClient (no retry) as LeaderElection is already wrapped in a retrier
 	apiClient, err := apiserver.GetAPIClient()
 	if err != nil {
@@ -212,9 +196,6 @@ func (le *LeaderEngine) StartLeaderElectionRun() {
 				defer le.runWG.Done()
 				le.runLeaderElection()
 			}()
-			if le.setPodDeletionCost {
-				go le.runPodDeletionCostReconciler(le.LeaseDuration / 4)
-			}
 		},
 	)
 }
