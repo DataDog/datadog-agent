@@ -2336,7 +2336,7 @@ func TestStartCandidates_kubeMetadataRetriableFailureKeepsSource(t *testing.T) {
 
 	s := newWorkloadmetaWithCollectors(t, &retryingCollector{failingCollector{id: "kube_metadata"}})
 
-	assert.False(t, s.startCandidates(context.Background()))
+	assert.False(t, s.startCandidates(t.Context()))
 	assert.Empty(t, s.unexpectedSourceCh)
 	assert.False(t, s.completeness.isComplete(wmdef.KindKubernetesPod, []wmdef.Source{wmdef.SourceNodeOrchestrator}))
 }
@@ -2369,9 +2369,16 @@ func TestStartCandidates_kubeMetadataPermanentFailure(t *testing.T) {
 		close(doneCh)
 	}()
 
-	assert.True(t, s.startCandidates(context.Background()))
+	kubeletFilter := wmdef.NewFilterBuilder().SetSource(wmdef.SourceNodeOrchestrator).Build()
+	kubeletCh := s.Subscribe("kubelet-subscriber", wmdef.NormalPriority, kubeletFilter)
+	close((<-kubeletCh).Ch)
+
+	assert.True(t, s.startCandidates(t.Context()))
+	require.Len(t, s.unexpectedSourceCh, 1)
 	s.stopExpectingSource(<-s.unexpectedSourceCh)
 
+	assert.Empty(t, kubeletCh)
+	s.Unsubscribe(kubeletCh)
 	s.Unsubscribe(ch)
 	<-doneCh
 

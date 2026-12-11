@@ -825,7 +825,7 @@ func (w *workloadmeta) stopExpectingSource(source wmdef.Source) {
 			}
 
 			for _, sub := range w.subscribers {
-				if !sub.filter.MatchKind(kind) || !sub.filter.MatchEventType(wmdef.EventTypeSet) {
+				if !sub.filter.MatchKind(kind) || !sub.filter.MatchSource(source) || !sub.filter.MatchEventType(wmdef.EventTypeSet) {
 					continue
 				}
 
