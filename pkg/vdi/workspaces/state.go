@@ -10,6 +10,8 @@ import (
 	"errors"
 	"slices"
 	"time"
+
+	"github.com/DataDog/datadog-agent/pkg/vdi/lifecycleevents"
 )
 
 const (
@@ -28,12 +30,14 @@ type checkpoint struct {
 }
 
 type lifetime struct {
-	UID       string `json:"uid"`
-	StartedAt *int64 `json:"started_at,omitempty"`
-	LastTime  int64  `json:"last_time"`
-	Record    uint64 `json:"record"`
-	State     string `json:"state,omitempty"`
-	Partial   bool   `json:"partial,omitempty"`
+	UID        string `json:"uid"`
+	StartedAt  *int64 `json:"started_at,omitempty"`
+	LastTime   int64  `json:"last_time"`
+	Record     uint64 `json:"record"`
+	State      string `json:"state,omitempty"`
+	Partial    bool   `json:"partial,omitempty"`
+	UserName   string `json:"user_name,omitempty"`
+	UserDomain string `json:"user_domain,omitempty"`
 }
 
 // Restore restores a checkpoint, or creates an identity for an empty cache.
@@ -63,6 +67,19 @@ func Restore(raw string, boot time.Time, now func() time.Time) (*Tracker, error)
 	}
 	if state.Closed == nil {
 		state.Closed = make(map[uint32]lifetime)
+	}
+	for id, s := range state.Open {
+		user := lifecycleevents.User{Name: s.UserName, Domain: s.UserDomain}
+		if user.Name == "" || user.Validate() != nil {
+			s.UserName, s.UserDomain = "", ""
+			state.Open[id] = s
+		}
+	}
+	for id, s := range state.Closed {
+		if s.UserName != "" || s.UserDomain != "" {
+			s.UserName, s.UserDomain = "", ""
+			state.Closed[id] = s
+		}
 	}
 	return &Tracker{state: state, bootUID: uid("boot_", millisKey(state.BootTimes[0])), now: now}, nil
 }

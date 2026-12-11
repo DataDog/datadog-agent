@@ -8,6 +8,7 @@ package workspaces
 import (
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/vdi/lifecycleevents"
@@ -63,9 +64,12 @@ func (t *Tracker) apply(o Observation) (lifecycleevents.Event, bool) {
 		return lifecycleevents.Event{}, false
 	}
 
-	var eventType string
+	var eventType, action, key string
 	var fields lifecycleevents.SessionFields
-	var key string
+	if open && (o.Kind == Disconnect || o.Kind == Reconnect || o.Kind == Logoff) && o.Account.Name != "" &&
+		(!strings.EqualFold(s.UserName, o.Account.Name) || !strings.EqualFold(s.UserDomain, o.Account.Domain)) {
+		s.UserName, s.UserDomain = "", ""
+	}
 	switch o.Kind {
 	case Logon:
 		if open && *s.StartedAt == o.OccurredAt {
@@ -73,14 +77,15 @@ func (t *Tracker) apply(o Observation) (lifecycleevents.Event, bool) {
 		}
 		delete(t.state.Closed, id)
 		s = lifetime{UID: t.sessionUID(o), StartedAt: &o.OccurredAt, State: "unknown"}
-		eventType = "session.started"
+		s.UserName, s.UserDomain = o.Account.Name, o.Account.Domain
+		eventType, action = "session.started", lifecycleevents.ActionSignedIn
 	case Disconnect, Reconnect:
 		if !open {
 			return lifecycleevents.Event{}, false
 		}
-		fields.ConnectionState = "disconnected"
+		fields.ConnectionState, action = "disconnected", lifecycleevents.ActionDisconnected
 		if o.Kind == Reconnect {
-			fields.ConnectionState = "connected"
+			fields.ConnectionState, action = "connected", lifecycleevents.ActionReconnected
 		}
 		if s.State == fields.ConnectionState {
 			s.LastTime, s.Record = o.OccurredAt, o.RecordID
@@ -93,28 +98,31 @@ func (t *Tracker) apply(o Observation) (lifecycleevents.Event, bool) {
 	case Logoff:
 		if !open {
 			s = lifetime{
-				UID:     uid("ses_", t.state.Incarnation, t.bootUID, strconv.FormatUint(uint64(id), 10), "unmatched", strconv.FormatUint(o.RecordID, 10)),
-				Partial: true,
+				UID:        uid("ses_", t.state.Incarnation, t.bootUID, strconv.FormatUint(uint64(id), 10), "unmatched", strconv.FormatUint(o.RecordID, 10)),
+				Partial:    true,
+				UserName:   o.Account.Name,
+				UserDomain: o.Account.Domain,
 			}
 		}
 		fields.EndedAt = &o.OccurredAt
 		fields.EndSource = "eventlog"
-		eventType = "session.ended"
+		eventType, action = "session.ended", lifecycleevents.ActionSignedOut
 	default:
 		return lifecycleevents.Event{}, false
 	}
 
+	var user *lifecycleevents.User
+	if s.UserName != "" {
+		user = &lifecycleevents.User{Name: s.UserName, Domain: s.UserDomain, Verified: true}
+	}
 	s.LastTime = o.OccurredAt
 	s.Record = o.RecordID
 	if o.Kind == Logoff {
 		delete(t.state.Open, id)
+		s.UserName, s.UserDomain = "", ""
 		keepNewest(t.state.Closed, id, s)
 	} else {
 		keepNewest(t.state.Open, id, s)
-	}
-	fields.CoverageStatus = "unavailable"
-	if s.Partial {
-		fields.CoverageStatus = "partial"
 	}
 	observed := t.now().UnixMilli()
 	return lifecycleevents.Event{
@@ -127,5 +135,7 @@ func (t *Tracker) apply(o Observation) (lifecycleevents.Event, bool) {
 		SessionUID:    s.UID,
 		StartedAt:     s.StartedAt,
 		SessionFields: &fields,
+		User:          user,
+		Action:        action,
 	}, true
 }

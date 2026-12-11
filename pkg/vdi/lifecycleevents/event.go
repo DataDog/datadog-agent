@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Event is the allowlisted input to the VDI v1 payload. Timestamps are UTC epoch milliseconds.
@@ -29,14 +31,23 @@ type Event struct {
 	*SessionFields
 	*ConnectionFields
 	User *User `json:"user,omitempty"`
+	// Action describes a confirmed transition for display only.
+	Action string `json:"-"`
 }
+
+// Display actions describe confirmed Windows session transitions.
+const (
+	ActionSignedIn     = "signed_in"
+	ActionDisconnected = "disconnected"
+	ActionReconnected  = "reconnected"
+	ActionSignedOut    = "signed_out"
+)
 
 // SessionFields describes the Windows session, not an individual DCV attachment.
 type SessionFields struct {
 	ConnectionState     string  `json:"connection_state,omitempty"`
 	ActivityState       string  `json:"activity_state,omitempty"`
 	LockState           string  `json:"lock_state,omitempty"`
-	CoverageStatus      string  `json:"coverage_status,omitempty"`
 	EndedAt             *int64  `json:"ended_at,omitempty"`
 	EndSource           string  `json:"end_source,omitempty"`
 	ConnectionCount     *uint64 `json:"connection_count,omitempty"`
@@ -73,6 +84,30 @@ type User struct {
 	Name     string `json:"name,omitempty"`
 	Domain   string `json:"domain,omitempty"`
 	Verified bool   `json:"-"`
+}
+
+// Validate checks account parts without including their values in errors.
+func (u User) Validate() error {
+	if strings.EqualFold(u.Name, "SYSTEM") || !validAccountPart(u.Name) {
+		return errors.New("invalid user.name")
+	}
+	if !validAccountPart(u.Domain) {
+		return errors.New("invalid user.domain")
+	}
+	return nil
+}
+
+func validAccountPart(value string) bool {
+	if len(value) > maxTokenLength || !utf8.ValidString(value) || strings.TrimSpace(value) != value ||
+		ipv4Token.MatchString(value) || sidToken.MatchString(value) || brokerToken.MatchString(value) {
+		return false
+	}
+	for _, r := range value {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) && !strings.ContainsRune(" ._-'!#$%&()^{}~", r) {
+			return false
+		}
+	}
+	return true
 }
 
 const (
@@ -147,13 +182,7 @@ func (e Event) Validate() error {
 		}
 	}
 	if e.User != nil {
-		if strings.EqualFold(e.User.Name, "SYSTEM") {
-			return errors.New("invalid user.name")
-		}
-		if err := validateToken("user.name", e.User.Name, false); err != nil {
-			return err
-		}
-		return validateToken("user.domain", e.User.Domain, false)
+		return e.User.Validate()
 	}
 	return nil
 }
@@ -192,9 +221,6 @@ func (s SessionFields) validate() error {
 		return err
 	}
 	if err := validateOptionalEnum("lock_state", s.LockState, "locked", "unlocked", "unknown"); err != nil {
-		return err
-	}
-	if err := validateOptionalEnum("coverage_status", s.CoverageStatus, "complete", "partial", "unavailable"); err != nil {
 		return err
 	}
 	return validateOptionalEnum("end_source", s.EndSource, "eventlog", "wts", "reconciliation")

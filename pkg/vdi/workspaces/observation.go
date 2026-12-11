@@ -17,10 +17,17 @@ const (
 	Reconnect  Kind = 25
 )
 
-// Observation carries no attribution fields from the source record.
+// Account holds the validated interactive account from a LocalSessionManager record.
+type Account struct {
+	Name   string
+	Domain string
+}
+
+// Observation carries a validated account but no other raw attribution fields.
 type Observation struct {
 	Kind             Kind
 	OccurredAt       int64
 	WindowsSessionID uint32
 	RecordID         uint64
+	Account          Account
 }

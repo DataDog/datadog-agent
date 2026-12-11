@@ -10,6 +10,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/DataDog/datadog-agent/pkg/vdi/lifecycleevents"
 )
 
 // LocalSessionManager is the Windows provider for session lifecycle observations.
@@ -39,7 +41,7 @@ type eventXML struct {
 }
 
 // ParseLocalSessionManagerXML normalizes one event and never returns raw source data in errors.
-func ParseLocalSessionManagerXML(raw []byte) (Observation, error) {
+func ParseLocalSessionManagerXML(raw []byte, serviceAccount string) (Observation, error) {
 	var record eventXML
 	if err := xml.Unmarshal(raw, &record); err != nil {
 		return Observation{}, errInvalidEvent
@@ -53,10 +55,7 @@ func ParseLocalSessionManagerXML(raw []byte) (Observation, error) {
 		return Observation{}, ErrIgnoredEvent
 	}
 	user := strings.TrimSpace(record.UserData.User)
-	if i := strings.LastIndexByte(user, '\\'); i >= 0 {
-		user = user[i+1:]
-	}
-	if strings.EqualFold(user, "SYSTEM") {
+	if strings.EqualFold(accountName(user), "SYSTEM") {
 		return Observation{}, ErrIgnoredEvent
 	}
 	occurred, err := time.Parse(time.RFC3339Nano, record.System.Time.Value)
@@ -68,5 +67,31 @@ func ParseLocalSessionManagerXML(raw []byte) (Observation, error) {
 		OccurredAt:       occurred.UnixMilli(),
 		WindowsSessionID: *record.UserData.SessionID,
 		RecordID:         record.System.Record,
+		Account:          parseAccount(user, serviceAccount),
 	}, nil
+}
+
+func accountName(value string) string {
+	return value[strings.LastIndexByte(value, '\\')+1:]
+}
+
+func parseAccount(value, serviceAccount string) Account {
+	domain, name, split := strings.Cut(value, "\\")
+	if !split {
+		domain, name = "", value
+	}
+	serviceName := accountName(strings.TrimSpace(serviceAccount))
+	if name == "" || serviceName == "" || strings.HasSuffix(name, "$") || strings.EqualFold(name, serviceName) {
+		return Account{}
+	}
+	for _, excluded := range []string{"NT AUTHORITY", "NT SERVICE", "Window Manager", "Font Driver Host"} {
+		if strings.EqualFold(domain, excluded) {
+			return Account{}
+		}
+	}
+	user := lifecycleevents.User{Name: name, Domain: domain}
+	if user.Validate() != nil {
+		return Account{}
+	}
+	return Account{Name: name, Domain: domain}
 }

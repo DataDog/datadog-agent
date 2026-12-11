@@ -56,11 +56,11 @@ func BuildPayload(host string, ev Event) ([]byte, error) {
 	if err := validateToken("host", host, true); err != nil {
 		return nil, err
 	}
+	if ev.User != nil && (!ev.User.Verified || ev.User.Name == "" || ev.User.Validate() != nil) {
+		ev.User = nil
+	}
 	if err := ev.Validate(); err != nil {
 		return nil, err
-	}
-	if ev.User != nil && (!ev.User.Verified || (ev.User.Name == "" && ev.User.Domain == "")) {
-		ev.User = nil
 	}
 
 	displayTime := ev.ObservedAt
@@ -68,16 +68,13 @@ func BuildPayload(host string, ev Event) ([]byte, error) {
 		displayTime = *ev.OccurredAt
 	}
 
-	detail := "Windows session " + ev.SessionUID
-	if ev.ConnectionFields != nil {
-		detail += ", DCV connection " + ev.ConnectionUID
-	}
+	title, message := eventText(host, ev)
 	return json.Marshal(payload{Data: eventData{
 		Type: "event",
 		Attributes: envelopeAttributes{
 			Host:          host,
-			Title:         "WorkSpaces Personal " + ev.EventType,
-			Message:       ev.EventType + ": " + detail,
+			Title:         title,
+			Message:       message,
 			Timestamp:     time.UnixMilli(displayTime).UTC().Format("2006-01-02T15:04:05.000000Z"),
 			Category:      "alert",
 			IntegrationID: "system-notable-events",
@@ -94,4 +91,41 @@ func BuildPayload(host string, ev Event) ([]byte, error) {
 			},
 		},
 	}})
+}
+
+func eventText(host string, ev Event) (string, string) {
+	const prefix = "WorkSpaces Personal"
+	var action, neutral string
+	switch {
+	case ev.Action == ActionSignedIn && ev.EventType == "session.started":
+		action, neutral = "signed in", "started"
+	case ev.Action == ActionSignedOut && ev.EventType == "session.ended" && ev.Source != "reconciliation" &&
+		(ev.SessionFields == nil || ev.EndSource != "reconciliation"):
+		action, neutral = "signed out", "ended"
+	case ev.Action == ActionDisconnected && ev.EventType == "session.active" && ev.SessionFields != nil && ev.ConnectionState == "disconnected":
+		action, neutral = "disconnected", "disconnected"
+	case ev.Action == ActionReconnected && ev.EventType == "session.active" && ev.SessionFields != nil && ev.ConnectionState == "connected":
+		action, neutral = "reconnected", "reconnected"
+	}
+
+	var summary string
+	switch {
+	case action != "" && ev.User != nil:
+		account := ev.User.Name
+		if ev.User.Domain != "" {
+			account = ev.User.Domain + "\\" + account
+		}
+		summary = account + " " + action
+	case action != "":
+		summary = "Windows session " + neutral
+	case ev.EventType == "session.active":
+		summary = "Session state updated"
+	default:
+		detail := "Windows session " + ev.SessionUID
+		if ev.ConnectionFields != nil {
+			detail += ", DCV connection " + ev.ConnectionUID
+		}
+		return prefix + " " + ev.EventType, ev.EventType + ": " + detail
+	}
+	return prefix + ": " + summary, summary + " on " + host + "."
 }

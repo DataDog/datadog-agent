@@ -67,7 +67,7 @@ func TestDisabled(t *testing.T) {
 	var lc hooks
 	forwarder := eventplatformimpl.NewNoopEventPlatformForwarder(nil)
 	reqs := Requires{Config: testConfig{}, Lc: &lc, EventPlatform: testPlatform{forwarder}}
-	newComponent(reqs, nil, nil)
+	newComponent(reqs, nil, nil, nil)
 	require.Empty(t, lc)
 	require.Empty(t, forwarder.Purge()[eventplatform.EventTypeEventManagement])
 }
@@ -86,6 +86,21 @@ func (f *dropFirst) SendEventPlatformEvent(msg *message.Message, eventType strin
 }
 
 func TestComponentCheckpointAndDrop(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{name: "known Agent account"},
+		{name: "Agent account lookup fails", err: errors.New("account-lookup-private-fixture-marker")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testComponentCheckpointAndDrop(t, tc.err)
+		})
+	}
+}
+
+func testComponentCheckpointAndDrop(t *testing.T, accountErr error) {
+	t.Helper()
 	configmock.New(t).SetInTest("run_path", t.TempDir())
 	var lc hooks
 	logger := &testLog{}
@@ -93,28 +108,27 @@ func TestComponentCheckpointAndDrop(t *testing.T) {
 	reqs := Requires{
 		Config: testConfig{enabled: true}, Lc: &lc, EventPlatform: testPlatform{fwd}, Hostname: testHostname{}, Log: logger,
 	}
-	processed := make(chan error, 1)
-	source := func(ctx context.Context, visit func([]byte) error, _ func()) {
-		for _, record := range []struct {
-			id  int
-			seq int
-		}{{21, 1}, {23, 2}} {
-			raw := fmt.Sprintf(`<Event><System>
+	record := func(id, seq int) []byte {
+		return []byte(fmt.Sprintf(`<Event><System>
 <Provider Name="Microsoft-Windows-TerminalServices-LocalSessionManager"/>
 <EventID>%d</EventID><EventRecordID>%d</EventRecordID>
 <TimeCreated SystemTime="2026-01-15T08:00:0%dZ"/>
-</System><UserData><EventXML><SessionID>7</SessionID></EventXML></UserData></Event>`,
-				record.id, record.seq, record.seq)
-			if err := visit([]byte(raw)); err != nil {
-				processed <- err
-				return
-			}
-		}
-		processed <- nil
-		<-ctx.Done()
+</System><UserData><EventXML><User>EXAMPLE\alice</User><SessionID>7</SessionID></EventXML></UserData></Event>`, id, seq, seq))
 	}
 	boot := func() (uint64, error) { return uint64(time.Date(2026, 1, 15, 8, 0, 0, 0, time.UTC).Unix()), nil }
-	newComponent(reqs, boot, source)
+	const serviceAccount = `.\ddagentuser`
+	// Record the account even though the initial event cannot be enqueued.
+	run(t.Context(), reqs, boot, func() (string, error) { return serviceAccount, nil }, func(_ context.Context, visit func([]byte) error, _ func()) {
+		require.NoError(t, visit(record(21, 1)))
+	}, fwd)
+
+	processed := make(chan error, 1)
+	source := func(ctx context.Context, visit func([]byte) error, _ func()) {
+		processed <- visit(record(23, 2))
+		<-ctx.Done()
+	}
+	agentAccount := func() (string, error) { return serviceAccount, accountErr }
+	newComponent(reqs, boot, agentAccount, source)
 	require.Len(t, lc, 1)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -134,9 +148,17 @@ func TestComponentCheckpointAndDrop(t *testing.T) {
 	require.Len(t, msgs, 1)
 	body := string(msgs[0].GetContent())
 	require.Contains(t, body, `"event_type":"session.ended"`)
-	require.Contains(t, body, `"coverage_status":"partial"`)
-	require.NotContains(t, body, `"user"`)
-	require.Equal(t, []string{"WorkSpaces lifecycle events: could not enqueue session.started; event dropped"}, logger.warnings)
+	require.NotContains(t, body, `"coverage_status"`)
+	warnings := []string{"WorkSpaces lifecycle events: could not enqueue session.started; event dropped"}
+	if accountErr != nil {
+		require.NotContains(t, body, `"user"`)
+		require.Contains(t, body, "WorkSpaces Personal: Windows session ended")
+		warnings = append(warnings, "WorkSpaces lifecycle events: Agent account unavailable; omitting user attribution")
+	} else {
+		require.Contains(t, body, `"user":{"name":"alice","domain":"EXAMPLE"}`)
+		require.Contains(t, body, `WorkSpaces Personal: EXAMPLE\\alice signed out`)
+	}
+	require.Equal(t, warnings, logger.warnings)
 }
 
 func TestWindowsSubscriptionSavesBookmarkAfterVisit(t *testing.T) {

@@ -11,6 +11,7 @@ package workspaceslifecycleimpl
 import (
 	"context"
 	"errors"
+	"os/user"
 	"time"
 
 	"github.com/shirou/gopsutil/v4/host"
@@ -52,10 +53,18 @@ type component struct{}
 
 // NewComponent registers the opt-in session collector.
 func NewComponent(reqs Requires) Provides {
-	return newComponent(reqs, host.BootTime, localSessionEventLog())
+	return newComponent(reqs, host.BootTime, currentAgentAccount, localSessionEventLog())
 }
 
-func newComponent(reqs Requires, bootTime func() (uint64, error), source observationSource) Provides {
+func currentAgentAccount() (string, error) {
+	current, err := user.Current()
+	if err != nil {
+		return "", err
+	}
+	return current.Username, nil
+}
+
+func newComponent(reqs Requires, bootTime func() (uint64, error), agentAccount func() (string, error), source observationSource) Provides {
 	result := Provides{Comp: &component{}}
 	if !reqs.Config.GetBool(enabledKey) {
 		return result
@@ -74,7 +83,7 @@ func newComponent(reqs Requires, bootTime func() (uint64, error), source observa
 			ctx, cancel = context.WithCancel(context.Background())
 			go func() {
 				defer close(done)
-				run(ctx, reqs, bootTime, source, fwd)
+				run(ctx, reqs, bootTime, agentAccount, source, fwd)
 			}()
 			return nil
 		},
@@ -91,7 +100,7 @@ func newComponent(reqs Requires, bootTime func() (uint64, error), source observa
 	return result
 }
 
-func run(ctx context.Context, reqs Requires, bootTime func() (uint64, error), source observationSource, fwd eventplatform.Forwarder) {
+func run(ctx context.Context, reqs Requires, bootTime func() (uint64, error), agentAccount func() (string, error), source observationSource, fwd eventplatform.Forwarder) {
 	hostname, err := reqs.Hostname.Get(ctx)
 	if err != nil || hostname == "" {
 		reqs.Log.Warn("WorkSpaces lifecycle events: hostname unavailable")
@@ -138,11 +147,19 @@ func run(ctx context.Context, reqs Requires, bootTime func() (uint64, error), so
 			reqs.Log.Warn("WorkSpaces lifecycle events: Event Log coverage is partial")
 		}
 	}
+	serviceAccount, err := agentAccount()
+	if err != nil {
+		reqs.Log.Warn("WorkSpaces lifecycle events: Agent account unavailable; omitting user attribution")
+		serviceAccount = ""
+	}
 	visit := func(raw []byte) error {
-		o, err := workspaces.ParseLocalSessionManagerXML(raw)
+		o, err := workspaces.ParseLocalSessionManagerXML(raw, serviceAccount)
 		switch {
 		case err == nil:
 			eventType, err := tracker.Process(o, func(ev lifecycleevents.Event) error {
+				if serviceAccount == "" {
+					ev.User = nil
+				}
 				return lifecycleevents.Submit(fwd, hostname, ev)
 			})
 			if err != nil && dropWarnings.Allow() {

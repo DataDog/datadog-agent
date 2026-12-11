@@ -113,8 +113,7 @@
     "user_verified": true,
     "connection_state": "connected",
     "activity_state": "active",
-    "lock_state": "unlocked",
-    "coverage_status": "complete"
+    "lock_state": "unlocked"
   },
   {
     "event_uid": "e-fixture-6",
@@ -162,8 +161,7 @@
     "ended_at": 1760000062123,
     "end_source": "eventlog",
     "connection_count": 2,
-    "connected_duration_ms": 59000,
-    "coverage_status": "complete"
+    "connected_duration_ms": 59000
   },
   {
     "event_uid": "e-fixture-8",
@@ -172,11 +170,9 @@
     "observed_at": 1760000063123,
     "time_quality": "unknown",
     "session_uid": "s-fixture-2",
-    "coverage_status": "complete",
     "user": {
       "name": "fixture-unverified"
-    },
-    "user_verified": false
+    }
   },
   {
     "event_uid": "e-fixture-9",
@@ -187,8 +183,7 @@
     "occurred_lower_bound": 1760000064123,
     "occurred_upper_bound": 1760000070123,
     "session_uid": "s-fixture-2",
-    "end_source": "reconciliation",
-    "coverage_status": "complete"
+    "end_source": "reconciliation"
   },
   {
     "event_uid": "e-fixture-10",
@@ -205,7 +200,6 @@
     },
     "user_verified": true,
     "ended_at": 1760000080123,
-    "end_source": "eventlog",
-    "coverage_status": "partial"
+    "end_source": "eventlog"
   }
 ]
