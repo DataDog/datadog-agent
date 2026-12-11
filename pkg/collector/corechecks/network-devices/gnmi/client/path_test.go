@@ -51,7 +51,7 @@ func TestCacheKeyFromGNMIPath(t *testing.T) {
 func TestCacheKeyEncodingDoesNotCollide(t *testing.T) {
 	combinedValue := CacheKey{Path: "/interfaces/interface", Keys: map[string]string{"a": "b,c=d"}}
 	separateValues := CacheKey{Path: "/interfaces/interface", Keys: map[string]string{"a": "b", "c": "d"}}
-	require.NotEqual(t, combinedValue.cacheKey(), separateValues.cacheKey())
+	require.NotEqual(t, combinedValue.Identity(), separateValues.Identity())
 }
 
 func TestCacheKeyIdentity(t *testing.T) {

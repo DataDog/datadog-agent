@@ -10,87 +10,36 @@ package gnmi
 import (
 	"context"
 	"net"
+	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
 
 	gnmipb "github.com/openconfig/gnmi/proto/gnmi"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/client"
+	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
+	gnmidef "github.com/DataDog/datadog-agent/comp/networkdevices/gnmi/def"
+	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/config"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/internal/fakeserver"
-	gnmiStatus "github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/status"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/internal/gnmitest"
+	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 )
 
-const (
-	statusTestAddress = "10.0.0.1"
-	statusTestPort    = 57400
-)
+func TestRunWithoutConfigureFails(t *testing.T) {
+	comp, _ := gnmitest.NewComponent(t)
+	c := newCheck(comp).(*Check)
 
-// statusDevices returns the devices exposed by the status provider.
-func statusDevices(t *testing.T, registry *gnmiStatus.Registry) []gnmiStatus.DeviceDisplay {
-	t.Helper()
-	stats := map[string]interface{}{}
-	require.NoError(t, gnmiStatus.NewProvider(registry).JSON(false, stats))
-	devices, ok := stats["devices"].([]gnmiStatus.DeviceDisplay)
-	require.True(t, ok, "unexpected devices type %T", stats["devices"])
-	return devices
+	require.EqualError(t, c.Run(), "gNMI check is not configured")
 }
 
-// newStatusTestCheck returns a configured check whose device is registered in
-// a fresh status registry, without starting a gNMI client.
-func newStatusTestCheck(t *testing.T) (*Check, *gnmiStatus.Registry) {
-	t.Helper()
-	registry := gnmiStatus.NewRegistry()
-	c := newCheck(registry).(*Check)
-	c.config = &config.CheckConfig{Instance: config.InstanceConfig{Address: statusTestAddress, Port: statusTestPort}}
-	registry.RegisterDevice(statusTestAddress, statusTestPort, "basic-interfaces", false, nil)
-	require.Len(t, statusDevices(t, registry), 1)
-	return c, registry
-}
-
-func TestRunRecordsClientStartErrorInStatus(t *testing.T) {
-	c, registry := newStatusTestCheck(t)
-
-	// A client that was started and then closed cannot be started again, so
-	// Run fails before collecting.
-	gnmiClient, err := client.New(client.Config{
-		Address:  statusTestAddress,
-		Port:     statusTestPort,
-		Username: "user",
-		Password: "pass",
-		Profile:  config.ProfileDefinition{Metrics: []config.MetricConfig{{Path: "/system/state/uptime", Metric: "snmp.sysUpTime"}}},
-	})
-	require.NoError(t, err)
-	require.NoError(t, gnmiClient.Start(context.Background()))
-	require.NoError(t, gnmiClient.Close())
-	c.client = gnmiClient
-
-	runErr := c.Run()
-	require.Error(t, runErr)
-
-	devices := statusDevices(t, registry)
-	require.Len(t, devices, 1)
-	assert.Equal(t, runErr.Error(), devices[0].LastError)
-	assert.NotZero(t, devices[0].LastErrorAt)
-}
-
-func TestUpdateStatusLastErrorIgnoresNilErrorAndUnconfiguredCheck(t *testing.T) {
-	c, registry := newStatusTestCheck(t)
-
-	c.updateStatusLastError(nil)
-	assert.Empty(t, statusDevices(t, registry)[0].LastError)
-
-	c.config = nil
-	c.updateStatusLastError(assert.AnError)
-	assert.Empty(t, statusDevices(t, registry)[0].LastError)
-}
-
-func TestRecoveredClientKeepsPathRejectionsInAgentStatus(t *testing.T) {
+func TestStatusIsDerivedFromComponentClient(t *testing.T) {
 	server, err := fakeserver.New()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
@@ -112,32 +61,84 @@ func TestRecoveredClientKeepsPathRejectionsInAgentStatus(t *testing.T) {
 		Metrics:  []config.MetricConfig{{Path: "/openconfig/system/state/missing"}, {Path: "/openconfig/system/state/uptime"}},
 		Metadata: config.MetadataConfig{Device: config.DeviceMetadataConfig{Hostname: "/openconfig/system/state/hostname"}},
 	}
-	gnmiClient, err := client.New(client.Config{Address: host, Port: port, Username: "test", Password: "test", Profile: profile})
+
+	comp, statusJSON := gnmitest.NewComponent(t)
+	device, err := comp.Register(context.Background(), gnmidef.DeviceConfig{
+		ConnectionConfig: gnmidef.ConnectionConfig{Address: host, Port: port, Credentials: gnmidef.InlineCredentials("test", "test")},
+		ProfileName:      "test",
+		Profile:          profile,
+	})
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, gnmiClient.Close()) })
-	require.NoError(t, gnmiClient.Start(context.Background()))
+
 	require.Eventually(t, func() bool {
-		return gnmiClient.StreamState() == client.StreamStateConnected && len(gnmiClient.ConnectionStatus().RejectedSubscriptions) == 1
+		st := device.Status()
+		return st.Connected && len(rejected(st)) == 1
 	}, 5*time.Second, 5*time.Millisecond)
-	c, registry := newStatusTestCheck(t)
-	c.config.Profile = profile
-	c.updateStatusFromClient(gnmiClient, c.config, gnmiClient.Snapshot())
-	devices := statusDevices(t, registry)
+
+	st := device.Status()
+	assert.Nil(t, st.LastError, "recovered connection error is cleared")
+	assert.NotZero(t, st.AttemptsTotal)
+	assert.Zero(t, st.ConsecutiveFailures)
+
+	devices := gnmitest.Devices(t, statusJSON)
 	require.Len(t, devices, 1)
 	require.Equal(t, "Connected (partial)", devices[0].StatusLabel)
 	require.Equal(t, "warning", devices[0].StatusLevel)
-	require.Empty(t, devices[0].LastError, "recovered connection error is cleared")
+	require.Empty(t, devices[0].LastError)
 	require.Contains(t, devices[0].RejectedSubscriptions["/openconfig/system/state/missing"], "metric unavailable")
 }
 
+func rejected(st gnmidef.DeviceStatus) []gnmidef.PathStatus {
+	var out []gnmidef.PathStatus
+	for _, path := range st.Paths {
+		if path.State == gnmidef.PathRejected {
+			out = append(out, path)
+		}
+	}
+	return out
+}
+
 func TestCancelUnregistersDevice(t *testing.T) {
-	c, registry := newStatusTestCheck(t)
+	server, err := fakeserver.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, server.Close()) })
+	host, portText, err := net.SplitHostPort(server.Addr())
+	require.NoError(t, err)
+	port, err := strconv.Atoi(portText)
+	require.NoError(t, err)
+
+	confdRoot := t.TempDir()
+	configmock.New(t).SetInTest("confd_path", confdRoot)
+	profileDir := filepath.Join(confdRoot, "gnmi.d", "profiles")
+	require.NoError(t, os.MkdirAll(profileDir, 0o755))
+	profile := "metrics:\n  - path: /openconfig/system/state/uptime\n    metric: snmp.sysUpTime\n    type: gauge\n"
+	require.NoError(t, os.WriteFile(filepath.Join(profileDir, "interface-stats.yaml"), []byte(profile), 0o644))
+
+	comp, statusJSON := gnmitest.NewComponent(t)
+	c := newCheck(comp).(*Check)
+	mockSender := mocksender.NewMockSender(t, "")
+	rawInstance := []byte("address: " + host + "\nport: " + portText + "\nusername: user\npassword: pass\nprofile: interface-stats\n")
+	mockSender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	mockSender.On("MonotonicCount", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	mockSender.On("Rate", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	mockSender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return()
+	mockSender.On("Commit").Return()
+	require.NoError(t, c.Configure(mockSender.GetSenderManager(), integration.FakeConfigHash, rawInstance, []byte(""), "test", "file"))
+	mocksender.SetSender(mockSender, c.ID())
+	// Configure alone does not open a session.
+	require.Empty(t, gnmitest.Devices(t, statusJSON))
+	require.NoError(t, c.Run())
+	require.Len(t, gnmitest.Devices(t, statusJSON), 1)
+	_, ok := comp.Device(host, port)
+	require.True(t, ok)
 
 	c.Cancel()
 
-	assert.Empty(t, statusDevices(t, registry))
+	assert.Empty(t, gnmitest.Devices(t, statusJSON))
+	_, ok = comp.Device(host, port)
+	assert.False(t, ok)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	assert.Nil(t, c.config)
-	assert.Nil(t, c.client)
+	assert.Nil(t, c.device)
 }

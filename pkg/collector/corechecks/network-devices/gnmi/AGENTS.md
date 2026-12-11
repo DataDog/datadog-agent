@@ -9,11 +9,12 @@ SNMP integration.
 ```
 pkg/collector/corechecks/network-devices/gnmi/
 ├── gnmi.go              # Check implementation (Configure, Run, Cancel)
+├── internal/gnmitest/   # Real gNMI component for tests
 ├── config/              # Instance YAML parsing, profiles, metadata paths
 ├── client/              # gNMI subscribe client, cache, transport
 ├── report/              # Snapshot → metrics, metadata, topology
-├── status/              # Agent status provider (when check is enabled)
-├── admission/           # Check admission gate
+├── status/              # Agent status provider (renders comp/networkdevices/gnmi device status)
+├── admission/           # Process-wide connection admission gate (used by client dial)
 ├── integrationtests/    # Agent-level integration tests
 └── internal/fakeserver/ # Test gNMI server
 
@@ -23,8 +24,8 @@ cmd/agent/dist/conf.d/gnmi.d/  # Shipped config templates and profiles
 
 ### Data flow
 
-1. `Configure` builds a long-lived `client.Client` and registers device status.
-2. `Run` snapshots the client cache on each collection interval.
+1. `Configure` registers the device with `comp/networkdevices/gnmi`, which owns the long-lived `client.Client`.
+2. `Run` snapshots the device cache and reads its derived status on each collection interval.
 3. `report` translates cached values into Datadog metrics and metadata events.
 4. The client maintains a background gNMI subscribe stream between runs.
 

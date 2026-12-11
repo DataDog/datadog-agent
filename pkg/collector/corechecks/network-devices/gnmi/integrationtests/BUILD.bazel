@@ -16,11 +16,12 @@ dd_agent_go_test(
     include_default = False,
     deps = [
         "//comp/core/autodiscovery/providers",
+        "//comp/networkdevices/gnmi/def",
         "//pkg/aggregator/mocksender",
         "//pkg/collector/corechecks",
         "//pkg/collector/corechecks/network-devices/gnmi",
         "//pkg/collector/corechecks/network-devices/gnmi/internal/fakeserver",
-        "//pkg/collector/corechecks/network-devices/gnmi/status",
+        "//pkg/collector/corechecks/network-devices/gnmi/internal/gnmitest",
         "//pkg/config/mock",
         "//pkg/networkdevice/metadata",
         "@com_github_openconfig_gnmi//proto/gnmi",

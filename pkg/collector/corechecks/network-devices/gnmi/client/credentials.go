@@ -7,6 +7,7 @@ package client
 
 import (
 	"context"
+	"fmt"
 
 	"google.golang.org/grpc/credentials"
 )
@@ -14,23 +15,25 @@ import (
 // passCred implements gNMI username/password authentication via gRPC metadata,
 // as the gNMI specification and the OpenConfig reference client do.
 type passCred struct {
-	username string
-	password string
+	provider CredentialProvider
 	secure   bool
 }
 
-func newPassCred(username, password string, secure bool) credentials.PerRPCCredentials {
+func newPassCred(provider CredentialProvider, secure bool) credentials.PerRPCCredentials {
 	return &passCred{
-		username: username,
-		password: password,
+		provider: provider,
 		secure:   secure,
 	}
 }
 
-func (pc *passCred) GetRequestMetadata(_ context.Context, _ ...string) (map[string]string, error) {
+func (pc *passCred) GetRequestMetadata(ctx context.Context, _ ...string) (map[string]string, error) {
+	username, password, err := pc.provider.Credentials(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("resolve gNMI credentials: %w", err)
+	}
 	return map[string]string{
-		"username": pc.username,
-		"password": pc.password,
+		"username": username,
+		"password": password,
 	}, nil
 }
 

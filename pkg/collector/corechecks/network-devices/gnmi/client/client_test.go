@@ -590,7 +590,7 @@ func TestReportMatchesGetAfterEquivalentOpenConfigUpdates(t *testing.T) {
 				startClient(t, c)
 				event := waitSubscribeEvent(t, server)
 				send := func(path string, value int64) {
-					wire, err := config.CompilePath(path, map[string]string{"interface": "name"})
+					wire, err := client.CompilePath(path, map[string]string{"interface": "name"})
 					require.NoError(t, err)
 					wire.Elem[1].Key["name"] = "eth0"
 					require.NoError(t, server.SendUpdate(event.StreamID, &gnmipb.Update{
@@ -683,7 +683,7 @@ profile: %q
 			startClient(t, c)
 			event := waitSubscribeEvent(t, server)
 			for i, path := range []string{tt.wrongKey, tt.foreign, tt.matching} {
-				wire, err := config.CompilePath(path, nil)
+				wire, err := client.CompilePath(path, nil)
 				require.NoError(t, err)
 				require.NoError(t, server.SendUpdate(event.StreamID, &gnmipb.Update{
 					Path: wire, Val: &gnmipb.TypedValue{Value: &gnmipb.TypedValue_IntVal{IntVal: int64(i + 1)}},
@@ -708,9 +708,9 @@ profile: %q
 func TestRejectedQualifiedPathKeepsHealthyHostname(t *testing.T) {
 	const rejected = "/openconfig-system:system/state/hostname"
 	const accepted = "/openconfig/system/state/hostname"
-	qualifiedWire, err := config.CompilePath(rejected, nil)
+	qualifiedWire, err := client.CompilePath(rejected, nil)
 	require.NoError(t, err)
-	acceptedWire, err := config.CompilePath(accepted, nil)
+	acceptedWire, err := client.CompilePath(accepted, nil)
 	require.NoError(t, err)
 	require.False(t, proto.Equal(qualifiedWire, acceptedWire), "the two spellings must stay distinct on the wire")
 	for _, inBand := range []bool{false, true} {
@@ -741,7 +741,7 @@ func TestRejectedQualifiedPathKeepsHealthyHostname(t *testing.T) {
 			require.True(t, proto.Equal(qualifiedWire, subs[0].GetPath()))
 			require.True(t, proto.Equal(acceptedWire, subs[1].GetPath()))
 			// The qualified and legacy OpenConfig spellings compile to different wire
-			// paths (see config.CompilePath); only the rejected one may be excluded.
+			// paths (see CompilePath); only the rejected one may be excluded.
 			for i, wire := range []*gnmipb.Path{qualifiedWire, acceptedWire} {
 				probe := waitSubscribeEvent(t, server)
 				subs := probe.Request.GetSubscribe().GetSubscription()
@@ -786,4 +786,76 @@ func TestRejectedQualifiedPathKeepsHealthyHostname(t *testing.T) {
 			require.Eventually(t, func() bool { return server.ActiveStreamCount() == 0 && server.ConnectionCount() == 0 }, 5*time.Second, time.Millisecond)
 		})
 	}
+}
+
+func TestConnectionCountersAreMonotonic(t *testing.T) {
+	server := startServer(t)
+	c := newTestClient(t, server)
+	startClient(t, c)
+
+	first := waitSubscribeEvent(t, server)
+	require.Eventually(t, func() bool {
+		return c.StreamState() == client.StreamStateConnected
+	}, 5*time.Second, time.Millisecond)
+	status := c.ConnectionStatus()
+	assert.Equal(t, uint64(1), status.AttemptsTotal)
+	assert.Zero(t, status.FailuresTotal)
+	assert.Zero(t, status.ConsecutiveFailures)
+
+	require.NoError(t, server.SendUpdate(first.StreamID, fakeserver.InterfaceInOctetsUpdate("eth0", 1)))
+	require.Eventually(t, func() bool {
+		return !c.ConnectionStatus().LastUpdate.IsZero()
+	}, 5*time.Second, time.Millisecond)
+
+	// Breaking a synchronized stream is a failed attempt, but the streak is
+	// reset because that attempt reached the initial sync.
+	require.NoError(t, server.CloseStream(first.StreamID))
+	waitSubscribeEvent(t, server)
+	require.Eventually(t, func() bool {
+		return c.ConnectionStatus().FailuresTotal == 1 && c.ConnectionStatus().AttemptsTotal >= 2
+	}, 5*time.Second, time.Millisecond)
+	assert.Zero(t, c.ConnectionStatus().ConsecutiveFailures)
+	attempts, failures := c.ConnectionCounters()
+	assert.GreaterOrEqual(t, attempts, uint64(2))
+	assert.Equal(t, uint64(1), failures)
+}
+
+func TestAttemptTimesOutWithoutInitialSync(t *testing.T) {
+	server := startServer(t)
+	server.SetDelaySync(true)
+	c := newTestClient(t, server, client.WithAttemptTimeout(100*time.Millisecond))
+	startClient(t, c)
+
+	waitSubscribeEvent(t, server)
+	require.Eventually(t, func() bool {
+		return c.ConnectionStatus().FailuresTotal >= 1
+	}, 5*time.Second, time.Millisecond)
+	status := c.ConnectionStatus()
+	assert.Contains(t, status.LastError, "waiting for initial sync")
+	assert.GreaterOrEqual(t, status.ConsecutiveFailures, 1)
+	assert.Equal(t, client.StreamStateNotReady, c.StreamState())
+}
+
+func TestConsecutiveFailuresClearOnRecoveryWhileConnected(t *testing.T) {
+	server := startServer(t)
+	server.SetDelaySync(true)
+	c := newTestClient(t, server, client.WithAttemptTimeout(100*time.Millisecond))
+	startClient(t, c)
+
+	require.Eventually(t, func() bool {
+		return c.ConnectionStatus().ConsecutiveFailures >= 1
+	}, 5*time.Second, time.Millisecond)
+
+	server.SetDelaySync(false)
+	require.Eventually(t, func() bool {
+		return c.StreamState() == client.StreamStateConnected
+	}, 5*time.Second, time.Millisecond)
+	// The stream is still up: the streak must already be cleared.
+	assert.Zero(t, c.ConnectionStatus().ConsecutiveFailures)
+	assert.GreaterOrEqual(t, c.ConnectionStatus().FailuresTotal, uint64(1))
+}
+
+func TestNewRejectsNonPositiveAttemptTimeout(t *testing.T) {
+	_, err := client.New(client.Config{Address: "127.0.0.1", Port: 1, Username: "u", Password: "p", Profile: testProfile()}, client.WithAttemptTimeout(0))
+	require.ErrorContains(t, err, "attempt timeout")
 }

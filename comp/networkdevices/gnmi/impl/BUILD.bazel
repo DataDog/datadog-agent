@@ -1,0 +1,39 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "impl",
+    srcs = [
+        "gnmi.go",
+        "newcomponent_stub.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/comp/networkdevices/gnmi/impl",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//comp/core/status",
+        "//comp/def",
+        "//comp/networkdevices/gnmi/def",
+        "//comp/networkdevices/gnmi/impl/profile",
+        "//pkg/collector/corechecks/network-devices/gnmi/client",
+        "//pkg/collector/corechecks/network-devices/gnmi/config",
+        "//pkg/collector/corechecks/network-devices/gnmi/report",
+        "//pkg/collector/corechecks/network-devices/gnmi/status",
+        "//pkg/util/log",
+    ],
+)
+
+dd_agent_go_test(
+    name = "impl_test",
+    srcs = ["gnmi_test.go"],
+    embed = [":impl"],
+    gotags_sets = [["gnmi"]],
+    include_default = False,
+    deps = [
+        "//comp/def",
+        "//comp/networkdevices/gnmi/def",
+        "//pkg/collector/corechecks/network-devices/gnmi/config",
+        "//pkg/collector/corechecks/network-devices/gnmi/status",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)

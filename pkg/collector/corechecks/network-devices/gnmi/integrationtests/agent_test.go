@@ -22,11 +22,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers"
+	gnmidef "github.com/DataDog/datadog-agent/comp/networkdevices/gnmi/def"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/internal/fakeserver"
-	gnmiStatus "github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/status"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/internal/gnmitest"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	devicemetadata "github.com/DataDog/datadog-agent/pkg/networkdevice/metadata"
 )
@@ -72,7 +73,7 @@ func TestGNMICheckLoadsFromConfDAndReportsThroughSender(t *testing.T) {
 	assert.Equal(t, gnmi.CheckName, integrationConfig.Name)
 
 	core.WithTestCatalog(t)
-	core.RegisterCheck(gnmi.CheckName, gnmi.Factory(gnmiStatus.NewRegistry()))
+	core.RegisterCheck(gnmi.CheckName, gnmi.Factory(testComponent(t)))
 
 	loader, err := core.NewGoCheckLoader()
 	require.NoError(t, err)
@@ -97,6 +98,7 @@ func TestGNMICheckLoadsFromConfDAndReportsThroughSender(t *testing.T) {
 	require.Equal(t, 1, server.ActiveStreamCount())
 
 	publishDeviceTelemetry(t, server, event.StreamID)
+	firstSamplesAt := time.Now()
 
 	require.Eventually(t, func() bool {
 		if err := checkInstance.Run(); err != nil {
@@ -117,8 +119,12 @@ func TestGNMICheckLoadsFromConfDAndReportsThroughSender(t *testing.T) {
 	mockSender.AssertCalled(t, "Gauge", "datadog.gnmi.received_samples", mock.Anything, "", mock.Anything)
 	mockSender.AssertCalled(t, "Commit")
 
-	time.Sleep(1100 * time.Millisecond)
-	// Second counter samples, at least 1.1s after the first ones.
+	// The client stamps samples with the real clock (the check is built from conf.d, so
+	// no mock clock can be injected). Wait until the second samples are at least 1.1s
+	// after the first ones so the rate assertions below have a bounded denominator.
+	require.Eventually(t, func() bool {
+		return time.Since(firstSamplesAt) >= 1100*time.Millisecond
+	}, 5*time.Second, 10*time.Millisecond)
 	require.NoError(t, server.SendUpdate(event.StreamID, fakeserver.InterfaceInOctetsUpdate("eth0", 1042)))
 	require.NoError(t, server.SendUpdate(event.StreamID, fakeserver.InterfaceOutOctetsUpdate("eth0", 2084)))
 
@@ -337,4 +343,10 @@ func hostPort(addr string) (string, int, error) {
 		return "", 0, err
 	}
 	return host, port, nil
+}
+
+func testComponent(t *testing.T) gnmidef.Component {
+	t.Helper()
+	comp, _ := gnmitest.NewComponent(t)
+	return comp
 }

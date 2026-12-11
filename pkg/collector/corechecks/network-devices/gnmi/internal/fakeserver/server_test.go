@@ -236,11 +236,9 @@ func TestCloseStreamAndCounts(t *testing.T) {
 	_, err = stream.Recv()
 	require.Error(t, err)
 
-	deadline := time.Now().Add(2 * time.Second)
-	for server.ActiveStreamCount() > 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	require.Equal(t, 0, server.ActiveStreamCount())
+	require.Eventually(t, func() bool {
+		return server.ActiveStreamCount() == 0
+	}, 2*time.Second, 10*time.Millisecond)
 }
 
 func TestConcurrentCloseStopsActiveStream(t *testing.T) {

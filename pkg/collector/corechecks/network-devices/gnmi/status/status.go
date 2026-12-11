@@ -9,20 +9,23 @@ package status
 import (
 	"embed"
 	"io"
+	"time"
 
 	"github.com/DataDog/datadog-agent/comp/core/status"
+	gnmidef "github.com/DataDog/datadog-agent/comp/networkdevices/gnmi/def"
 )
 
 //go:embed status_templates
 var templatesFS embed.FS
 
 type provider struct {
-	registry *Registry
+	listDevices func() []gnmidef.DeviceStatus
 }
 
-// NewProvider returns a status provider rendering devices from the registry.
-func NewProvider(registry *Registry) status.Provider {
-	return provider{registry: registry}
+// NewProvider returns a status provider rendering the devices returned by
+// listDevices, which the component derives from its clients.
+func NewProvider(listDevices func() []gnmidef.DeviceStatus) status.Provider {
+	return provider{listDevices: listDevices}
 }
 
 // Name returns the name.
@@ -44,7 +47,7 @@ func (p provider) getStatusInfo() map[string]interface{} {
 }
 
 func (p provider) populateStatus(stats map[string]interface{}) {
-	stats["devices"] = p.registry.listDevicesForDisplay()
+	stats["devices"] = listDevicesForDisplay(p.listDevices(), time.Now())
 }
 
 // JSON populates the status map.

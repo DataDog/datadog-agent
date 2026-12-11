@@ -78,7 +78,7 @@ import (
 	runner "github.com/DataDog/datadog-agent/comp/metadata/runner/def"
 	metriclookbackdef "github.com/DataDog/datadog-agent/comp/metriclookback/def"
 	netflowServer "github.com/DataDog/datadog-agent/comp/netflow/server/def"
-	gnmistatus "github.com/DataDog/datadog-agent/comp/networkdevices/gnmistatus/def"
+	gnmidef "github.com/DataDog/datadog-agent/comp/networkdevices/gnmi/def"
 	otelcollector "github.com/DataDog/datadog-agent/comp/otelcol/collector/def"
 	processAgent "github.com/DataDog/datadog-agent/comp/process/agent/def"
 	publishermetadatacachefx "github.com/DataDog/datadog-agent/comp/publishermetadatacache/fx"
@@ -155,7 +155,7 @@ func StartAgentWithDefaults(ctxChan <-chan context.Context) (<-chan error, error
 			healthplatformComp healthplatformdef.Component,
 			ncmComp option.Option[networkconfigmanagement.Component],
 			gpuReadiness *gpu.Readiness,
-			gnmiStatus gnmistatus.Component,
+			gnmiStatus gnmidef.Component,
 
 		) error {
 			defer StopAgentWithDefaults(config, sysprobeConf)

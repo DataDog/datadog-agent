@@ -45,8 +45,8 @@ import (
 	logondurationfx "github.com/DataDog/datadog-agent/comp/logonduration/fx"
 	networkconfigmanagement "github.com/DataDog/datadog-agent/comp/networkconfigmanagement/def"
 	networkconfigmanagementfx "github.com/DataDog/datadog-agent/comp/networkconfigmanagement/fx"
-	gnmistatusdef "github.com/DataDog/datadog-agent/comp/networkdevices/gnmistatus/def"
-	gnmistatusfx "github.com/DataDog/datadog-agent/comp/networkdevices/gnmistatus/fx"
+	gnmidef "github.com/DataDog/datadog-agent/comp/networkdevices/gnmi/def"
+	gnmifx "github.com/DataDog/datadog-agent/comp/networkdevices/gnmi/fx"
 	networkpathrcproviderfx "github.com/DataDog/datadog-agent/comp/networkpath/rcprovider/fx"
 	traceroute "github.com/DataDog/datadog-agent/comp/networkpath/traceroute/def"
 	remotetraceroute "github.com/DataDog/datadog-agent/comp/networkpath/traceroute/fx-remote"
@@ -334,7 +334,7 @@ func run(log log.Component,
 	traceroute traceroute.Component,
 	ncmComp option.Option[networkconfigmanagement.Component],
 	gpuReadiness *gpu.Readiness,
-	gnmiStatus gnmistatusdef.Component,
+	gnmiStatus gnmidef.Component,
 ) error {
 	defer func() {
 		stopAgent(cfg, sysprobeConf)
@@ -606,7 +606,7 @@ func getSharedFxOption() fx.Option {
 		settingsfx.Module(),
 		agenttelemetryfx.Module(),
 		remotetraceroute.Module(),
-		gnmistatusfx.Module(),
+		gnmifx.Module(),
 		networkpath.Bundle(),
 		syntheticsTestsfx.Module(),
 		remoteagentregistryfx.Module(),
@@ -654,7 +654,7 @@ func startAgent(
 	healthplatformComp healthplatformdef.Component,
 	ncmComp option.Option[networkconfigmanagement.Component],
 	gpuReadiness *gpu.Readiness,
-	gnmiStatus gnmistatusdef.Component,
+	gnmiStatus gnmidef.Component,
 ) error {
 	var err error
 

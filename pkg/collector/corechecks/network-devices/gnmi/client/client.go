@@ -34,12 +34,19 @@ const (
 	// DefaultSampleInterval is the SAMPLE subscription interval used when
 	// Config.SampleInterval is unset. It matches the default check interval.
 	DefaultSampleInterval = time.Duration(config.DefaultMinCollectionInterval) * time.Second
+
+	// defaultAttemptTimeout bounds how long one connection attempt may wait
+	// for the device's initial sync after the subscribe request was sent.
+	defaultAttemptTimeout = 2 * time.Minute
 )
 
 // Config holds the connection and subscription settings for a gNMI client.
 type Config struct {
-	Address            string
-	Port               int
+	Address string
+	Port    int
+	// Credentials supplies the username and password per request. When nil,
+	// Username and Password are used.
+	Credentials        CredentialProvider
 	Username           string
 	Password           string
 	Profile            config.ProfileDefinition
@@ -59,8 +66,17 @@ type Option func(*options)
 type options struct {
 	minReconnectDelay time.Duration
 	maxReconnectDelay time.Duration
+	attemptTimeout    time.Duration
 	dial              func(context.Context, string, ...grpc.DialOption) (*grpc.ClientConn, error)
 	clock             clock.Clock
+}
+
+// WithAttemptTimeout overrides how long one connection attempt waits for the
+// initial sync before it is abandoned and counted as a failure.
+func WithAttemptTimeout(timeout time.Duration) Option {
+	return func(o *options) {
+		o.attemptTimeout = timeout
+	}
 }
 
 // WithReconnectDelays overrides reconnect backoff bounds.
@@ -78,18 +94,6 @@ func WithClock(clk clock.Clock) Option {
 	}
 }
 
-// StreamState describes the current gNMI subscribe stream lifecycle.
-type StreamState int
-
-const (
-	// StreamStateNotReady means the client has not yet established a subscribe stream.
-	StreamStateNotReady StreamState = iota
-	// StreamStateConnected means the client is actively receiving updates.
-	StreamStateConnected
-	// StreamStateReconnecting means the client lost its stream and is reconnecting.
-	StreamStateReconnecting
-)
-
 // ConnectionStatus exposes connection diagnostics for status reporting.
 type ConnectionStatus struct {
 	LastError       string
@@ -100,20 +104,14 @@ type ConnectionStatus struct {
 	RejectedSubscriptions map[string]string
 	EverConnected         bool
 	LastConnectedAt       time.Time
-}
-
-// String returns a stable string representation of the stream state.
-func (s StreamState) String() string {
-	switch s {
-	case StreamStateNotReady:
-		return "not_ready"
-	case StreamStateConnected:
-		return "connected"
-	case StreamStateReconnecting:
-		return "reconnecting"
-	default:
-		return "unknown"
-	}
+	// AttemptsTotal and FailuresTotal count connection attempts since Start.
+	// They are monotonic and never reset, so consumers can derive rates.
+	AttemptsTotal uint64
+	FailuresTotal uint64
+	// ConsecutiveFailures is reset when an attempt reaches the initial sync.
+	ConsecutiveFailures int
+	// LastUpdate is when the last sample was received; zero if none.
+	LastUpdate time.Time
 }
 
 // Client maintains a streaming gNMI subscription and a latest-value cache.
@@ -143,6 +141,11 @@ type Client struct {
 	lastStreamError   string
 	lastStreamErrorAt time.Time
 	nextReconnectAt   time.Time
+
+	attemptsTotal       uint64
+	failuresTotal       uint64
+	consecutiveFailures int
+	lastUpdate          time.Time
 }
 
 // New creates a client. Call Start to open the subscription loop.
@@ -153,11 +156,16 @@ func New(cfg Config, opts ...Option) (*Client, error) {
 	if cfg.Port <= 0 || cfg.Port > 65535 {
 		return nil, fmt.Errorf("invalid port %d", cfg.Port)
 	}
-	if cfg.Username == "" {
-		return nil, errors.New("username is required")
-	}
-	if cfg.Password == "" {
-		return nil, errors.New("password is required")
+	if cfg.Credentials == nil {
+		if cfg.Username == "" {
+			return nil, errors.New("username is required")
+		}
+		if cfg.Password == "" {
+			return nil, errors.New("password is required")
+		}
+		cfg.Credentials = InlineCredentials{Username: cfg.Username, Password: cfg.Password}
+		// The provider now owns the secret; do not keep a second copy.
+		cfg.Username, cfg.Password = "", ""
 	}
 	if len(cfg.Profile.Metrics) == 0 {
 		return nil, errors.New("profile must define at least one metric")
@@ -171,7 +179,7 @@ func New(cfg Config, opts ...Option) (*Client, error) {
 
 	// Reject malformed selectors before starting an endless reconnect loop.
 	for _, spec := range buildSubscriptionSpecs(cfg) {
-		if _, err := config.CompilePath(spec.Path, spec.Keys); err != nil {
+		if _, err := CompilePath(spec.Path, spec.Keys); err != nil {
 			return nil, fmt.Errorf("subscription path %q: %w", spec.Path, err)
 		}
 	}
@@ -179,6 +187,7 @@ func New(cfg Config, opts ...Option) (*Client, error) {
 	clientOpts := options{
 		minReconnectDelay: defaultMinReconnectDelay,
 		maxReconnectDelay: defaultMaxReconnectDelay,
+		attemptTimeout:    defaultAttemptTimeout,
 		dial: func(_ context.Context, target string, opts ...grpc.DialOption) (*grpc.ClientConn, error) {
 			return grpc.NewClient(target, opts...)
 		},
@@ -192,6 +201,9 @@ func New(cfg Config, opts ...Option) (*Client, error) {
 	}
 	if clientOpts.maxReconnectDelay < clientOpts.minReconnectDelay {
 		return nil, fmt.Errorf("max reconnect delay %s must be >= min reconnect delay %s", clientOpts.maxReconnectDelay, clientOpts.minReconnectDelay)
+	}
+	if clientOpts.attemptTimeout <= 0 {
+		return nil, errors.New("attempt timeout must be greater than 0")
 	}
 	if clientOpts.clock == nil {
 		return nil, errors.New("clock is required")
@@ -264,12 +276,6 @@ func (c *Client) Get(path string, keys map[string]string) (CacheEntry, bool) {
 	return c.cache.get(selector, keys)
 }
 
-// CachedValue pairs a cache key with its latest entry.
-type CachedValue struct {
-	Key   CacheKey
-	Entry CacheEntry
-}
-
 // Snapshot returns a copy of all cached entries.
 func (c *Client) Snapshot() []CachedValue {
 	return c.cache.snapshot()
@@ -316,7 +322,19 @@ func (c *Client) ConnectionStatus() ConnectionStatus {
 		RejectedSubscriptions: c.rejectedSubscriptionErrors(),
 		EverConnected:         c.everConnected,
 		LastConnectedAt:       c.lastConnectedAt,
+		AttemptsTotal:         c.attemptsTotal,
+		FailuresTotal:         c.failuresTotal,
+		ConsecutiveFailures:   c.consecutiveFailures,
+		LastUpdate:            c.lastUpdate,
 	}
+}
+
+// ConnectionCounters returns the monotonic number of connection attempts and
+// failed attempts since the client started.
+func (c *Client) ConnectionCounters() (attempts, failures uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.attemptsTotal, c.failuresTotal
 }
 
 func (c *Client) setStreamState(state StreamState) {
@@ -367,11 +385,16 @@ func (c *Client) run(ctx context.Context) {
 
 		c.setPreConnectStreamState()
 
+		c.mu.Lock()
+		c.attemptsTotal++
+		c.mu.Unlock()
+
 		synced, err := c.connectAndReceive(ctx)
 		if ctx.Err() != nil {
 			c.setCloseErr(ctx.Err())
 			return
 		}
+		c.recordAttemptResult(synced, err)
 		if err != nil {
 			if synced {
 				numErrors = 0
@@ -392,6 +415,23 @@ func (c *Client) run(ctx context.Context) {
 			case <-timer.C:
 			}
 		}
+	}
+}
+
+// recordAttemptResult updates the monotonic attempt counters. An attempt that
+// reached the initial sync resets the consecutive-failure streak even when the
+// stream later broke, because the connection itself worked.
+func (c *Client) recordAttemptResult(synced bool, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err != nil {
+		c.failuresTotal++
+	}
+	switch {
+	case synced:
+		c.consecutiveFailures = 0
+	case err != nil:
+		c.consecutiveFailures++
 	}
 }
 
@@ -451,6 +491,14 @@ func (c *Client) receiveSubscriptions(ctx context.Context, conn *grpc.ClientConn
 	c.synchronized.Store(false)
 	streamCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	// A device that accepts the stream but never completes the initial sync
+	// would otherwise hold the attempt forever.
+	var timedOut atomic.Bool
+	syncTimer := time.AfterFunc(c.opt.attemptTimeout, func() {
+		timedOut.Store(true)
+		cancel()
+	})
+	defer syncTimer.Stop()
 	gnmiClient := gnmipb.NewGNMIClient(conn)
 	stream, err := gnmiClient.Subscribe(streamCtx)
 	if err != nil {
@@ -471,6 +519,9 @@ func (c *Client) receiveSubscriptions(ctx context.Context, conn *grpc.ClientConn
 	for {
 		resp, err := stream.Recv()
 		if err != nil {
+			if timedOut.Load() && ctx.Err() == nil {
+				return synced, fmt.Errorf("timed out after %s waiting for initial sync", c.opt.attemptTimeout)
+			}
 			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 				return synced, ctx.Err()
 			}
@@ -489,10 +540,12 @@ func (c *Client) receiveSubscriptions(ctx context.Context, conn *grpc.ClientConn
 			return synced, err
 		}
 		if isSync && !synced {
+			syncTimer.Stop()
 			c.cache.replace(initialCache)
 			now := c.opt.clock.Now()
 			c.mu.Lock()
 			c.reconnectAttempts = 0
+			c.consecutiveFailures = 0
 			c.everConnected = true
 			c.lastConnectedAt = now
 			c.streamState = StreamStateConnected
@@ -515,7 +568,7 @@ func (c *Client) dial(ctx context.Context) (*grpc.ClientConn, error) {
 		ctx,
 		target,
 		grpc.WithTransportCredentials(c.transport.transportCredentials()),
-		grpc.WithPerRPCCredentials(newPassCred(c.cfg.Username, c.cfg.Password, c.transport.UseTLS)),
+		grpc.WithPerRPCCredentials(newPassCred(c.cfg.Credentials, c.transport.UseTLS)),
 	)
 	if err != nil {
 		admission.Gate().Release()
@@ -527,7 +580,7 @@ func (c *Client) dial(ctx context.Context) (*grpc.ClientConn, error) {
 func (c *Client) buildSubscribeRequestForSpecs(specs []SubscriptionSpec) (*gnmipb.SubscribeRequest, error) {
 	subscriptions := make([]*gnmipb.Subscription, 0, len(specs))
 	for _, spec := range specs {
-		path, err := config.CompilePath(spec.Path, spec.Keys)
+		path, err := CompilePath(spec.Path, spec.Keys)
 		if err != nil {
 			return nil, fmt.Errorf("path %q: %w", spec.Path, err)
 		}
@@ -574,6 +627,10 @@ func (c *Client) applyNotification(targetCache *cache, notification *gnmipb.Noti
 	}
 
 	timestamp := time.Unix(0, notification.GetTimestamp())
+	now := c.opt.clock.Now()
+	c.mu.Lock()
+	c.lastUpdate = now
+	c.mu.Unlock()
 	for _, update := range notification.GetUpdate() {
 		c.applyUpdate(targetCache, notification.GetPrefix(), update, timestamp)
 	}

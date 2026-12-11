@@ -9,21 +9,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
-	"time"
 )
-
-// CacheEntry holds the latest decoded value for a subscribed path.
-type CacheEntry struct {
-	Value any
-	// Timestamp is the sample time reported by the device. It is only
-	// meaningful relative to other samples from the same device: device
-	// clocks can be wrong or unsynchronized.
-	Timestamp time.Time
-	// ReceivedAt is when the agent received the sample, on the agent clock.
-	// Use it for freshness checks.
-	ReceivedAt time.Time
-	Keys       map[string]string
-}
 
 type cache struct {
 	mu       sync.RWMutex
@@ -50,10 +36,10 @@ func (c *cache) set(path normalizedPath, entry CacheEntry) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if previous, exists := c.entries[id]; exists {
-		delete(c.byLookup, previous.key.cacheKey())
+		delete(c.byLookup, previous.key.Identity())
 	}
 	c.entries[id] = storedEntry{path: path, key: key, entry: entry}
-	c.byLookup[key.cacheKey()] = id
+	c.byLookup[key.Identity()] = id
 }
 
 func (c *cache) deletePrefix(prefix normalizedPath) {
@@ -65,7 +51,7 @@ func (c *cache) deletePrefix(prefix normalizedPath) {
 	for id, stored := range c.entries {
 		if stored.path.matchesPrefix(prefix) {
 			delete(c.entries, id)
-			lookupKey := stored.key.cacheKey()
+			lookupKey := stored.key.Identity()
 			if c.byLookup[lookupKey] == id {
 				delete(c.byLookup, lookupKey)
 			}
@@ -76,7 +62,7 @@ func (c *cache) deletePrefix(prefix normalizedPath) {
 func (c *cache) get(key CacheKey, caller map[string]string) (CacheEntry, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	id, ok := c.byLookup[key.cacheKey()]
+	id, ok := c.byLookup[key.Identity()]
 	if ok && !c.entries[id].key.MatchesLookupKeys(key, caller) {
 		ok = false
 	}

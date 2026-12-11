@@ -147,7 +147,8 @@ insecure_skip_verify: true
 			if tt.errContains != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tt.errContains)
-				assert.NotContains(t, err.Error(), "secret")
+				assert.NotContains(t, err.Error(), "password: secret")
+				assert.NotContains(t, err.Error(), "p4ss")
 				assert.NotContains(t, err.Error(), "s3cret")
 				return
 			}

@@ -984,18 +984,20 @@ devices it finds to Network Device Monitoring. It never schedules a check.
 
 Package networkconfigmanagement provides the component for retrieving network device configurations.
 
+### [comp/networkdevices/gnmi](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/networkdevices/gnmi)
+
+*Datadog Team*: network-device-monitoring-core
+
+Package gnmi provides the gNMI device component. The component owns one
+streaming client per registered device, gates connection admission, and
+derives the device status rendered by the agent status output and reported
+by the gNMI check.
+
 ### [comp/networkpcap/uploader](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/networkpcap/uploader)
 
 *Datadog Team*: cloud-network-monitoring
 
 Package uploader sends network packet captures to the networkpcap intake as streamed multipart uploads
-
-### [comp/networkdevices/gnmistatus](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/networkdevices/gnmistatus)
-
-*Datadog Team*: network-device-monitoring-core
-
-Package gnmistatus provides the gNMI device status registry shared between
-the gNMI check instances and the agent status output.
 
 ### [comp/notableevents](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/notableevents)
 
