@@ -1691,7 +1691,7 @@ func testInitializeSendsDeletedNodes(t *testing.T, order []string) {
 		cb.Initialize()
 		synctest.Wait()
 
-		require.NoError(t, client.CoreV1().Nodes().Delete(context.Background(), node.Name, v1.DeleteOptions{}))
+		require.NoError(t, client.CoreV1().Nodes().Delete(t.Context(), node.Name, v1.DeleteOptions{}))
 		// Waits until the informer delivered the event and every bubble goroutine is idle.
 		synctest.Wait()
 
