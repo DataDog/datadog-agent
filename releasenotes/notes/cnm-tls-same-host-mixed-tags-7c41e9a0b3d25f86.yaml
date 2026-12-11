@@ -1,7 +1,0 @@
----
-fixes:
-  - |
-    Cloud Network Monitoring on Linux no longer reports a TLS 1.2 connection with the
-    ``tls.key_exchange_group`` tag of another connection's TLS 1.3 handshake. This happened
-    mostly when the client and server were on the same host. The version, cipher suite, and key
-    exchange group tags of a connection now come from one ServerHello.
