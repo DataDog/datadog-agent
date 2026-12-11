@@ -417,11 +417,29 @@ func (p *Profile) InsertLocked(event *model.Event, insertMissingProcesses bool, 
 	if err == nil && p.observedRollups && event != nil {
 		// the header of the version follows the nodes the event created or refreshed
 		p.recordVersionSeenLocked(imageTag, event.ResolveEventTime())
-		if event.GetEventType() == model.SyscallsEventType {
-			p.recordVersionSyscallsLocked(imageTag, event.Syscalls.Syscalls)
+		if len(activityNodes) > 0 {
+			p.recordVersionSyscallsLocked(imageTag, headerSyscalls(event))
 		}
 	}
 	return inserted, processNode, activityNodes, err
+}
+
+// headerSyscalls returns the syscalls the activity of an event adds to the header of its version: the syscalls of a
+// syscalls event, bind for a bind, connect for a connect, and openat for an opened file, since the open event doesn't
+// say which of the open syscalls opened it. The other activities add none.
+func headerSyscalls(event *model.Event) []model.Syscall {
+	switch event.GetEventType() {
+	case model.SyscallsEventType:
+		return event.Syscalls.Syscalls
+	case model.BindEventType:
+		return []model.Syscall{model.SysBind}
+	case model.ConnectEventType:
+		return []model.Syscall{model.SysConnect}
+	case model.FileOpenEventType:
+		return []model.Syscall{model.SysOpenat}
+	default:
+		return nil
+	}
 }
 
 // PinBaseMountNamespace records the base mount namespace of the workload identified by
