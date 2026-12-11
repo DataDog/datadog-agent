@@ -216,6 +216,7 @@ type ManagerV2 struct {
 
 	containerFilters workloadfilter.FilterBundle
 	imageExcluder    *imageExcluder
+	agentWorkload    *agentWorkload
 
 	// excludedCgroupsMap holds host/systemd cgroup inodes the v2 syscall sampler must skip.
 	// The sampler samples every cgroup by default; userspace is the sole writer of exclusions.
@@ -383,6 +384,7 @@ func NewManagerV2(cfg *config.Config, statsdClient statsd.ClientInterface, ebpfM
 		evictionNodesEvicted:        atomic.NewUint64(0),
 		containerFilters:            containerFilter,
 		imageExcluder:               imgExcluder,
+		agentWorkload:               newOwnAgentWorkload(),
 		excludedCgroupsMap:          excludedCgroupsMap,
 		sampleMaps:                  sampleMaps,
 		cooldownExpiries:            make(map[*activity_tree.NodeBase]*cooldownExpiry),
@@ -886,6 +888,13 @@ func (m *ManagerV2) ProcessEvent(event *model.Event) {
 	// Filter out events that are not in the configured V2 event types
 	eventType := profileEventType(event)
 	if !slices.Contains(m.config.RuntimeSecurity.SecurityProfileV2EventTypes, eventType) {
+		return
+	}
+
+	// The scanners of the Agent open the files of the host and of its
+	// containers, for SBOMs and compliance benchmarks, so their opens stay out
+	// of the profiles. Rules still see them.
+	if eventType == model.FileOpenEventType && m.agentWorkload.Match(&event.ProcessContext.Process) {
 		return
 	}
 
