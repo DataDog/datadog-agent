@@ -22,6 +22,7 @@ import (
 )
 
 type captureHandle struct {
+	mu   sync.Mutex
 	logs []observerdef.LogView
 }
 
@@ -30,6 +31,8 @@ func (h *captureHandle) ObserveLog(msg observerdef.LogView) {
 	// Copy tags so the captured view remains valid after the callback returns.
 	tags := make([]string, len(msg.Tags()))
 	copy(tags, msg.Tags())
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	h.logs = append(h.logs, &agentLogView{
 		content:     msg.GetContent(),
 		status:      msg.GetStatus(),
@@ -37,6 +40,14 @@ func (h *captureHandle) ObserveLog(msg observerdef.LogView) {
 		hostname:    msg.GetHostname(),
 		timestampMs: msg.GetTimestampUnixMilli(),
 	})
+}
+
+func (h *captureHandle) snapshot() []observerdef.LogView {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]observerdef.LogView, len(h.logs))
+	copy(out, h.logs)
+	return out
 }
 
 type blockingHandle struct {
@@ -333,4 +344,26 @@ func containsAgentLogTag(tags []string, tag string) bool {
 		}
 	}
 	return false
+}
+
+func TestAgentLogTapSuppression(t *testing.T) {
+	capHandle := &captureHandle{}
+	var queueDrops atomic.Uint64
+	tap := installAgentLogTapWithQueueSize(capHandle, "info", func(count uint64) {
+		queueDrops.Add(count)
+	}, 4)
+
+	tap.setSuppressed(true)
+	for range 10 {
+		simulateLogEmit(pkglog.ErrorLvl, "suppressed message")
+	}
+
+	tap.setSuppressed(false)
+	simulateLogEmit(pkglog.ErrorLvl, "active message")
+	tap.stop()
+
+	logs := capHandle.snapshot()
+	require.Len(t, logs, 1)
+	assert.Contains(t, logs[0].GetContent(), "active message")
+	assert.Zero(t, queueDrops.Load())
 }

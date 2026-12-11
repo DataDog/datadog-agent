@@ -183,6 +183,18 @@ func (f *metricsFilterRules) setServiceFilter(filter *servicefilter.Filter) {
 	f.serviceCache.setFilter(filter)
 }
 
+// activeServiceFilter returns the active service filter, or nil if unset.
+func (f *metricsFilterRules) activeServiceFilter() *servicefilter.Filter {
+	if f == nil {
+		return nil
+	}
+	table := f.serviceCache.table.Load()
+	if table == nil {
+		return nil
+	}
+	return table.filter
+}
+
 // maybeShrinkServiceCache periodically shrinks the service decision cache when usage stays low.
 func (f *metricsFilterRules) maybeShrinkServiceCache() {
 	if f == nil {
