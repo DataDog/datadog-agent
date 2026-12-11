@@ -370,6 +370,8 @@ modules:
     used_by_otel: true
   pkg/util/scrubber:
     used_by_otel: true
+  pkg/util/secret:
+    used_by_otel: true
   pkg/util/sort:
     used_by_otel: true
   pkg/util/startstop:

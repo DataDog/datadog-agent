@@ -89,6 +89,7 @@ require (
 	github.com/DataDog/datadog-agent/pkg/util/pointer v0.85.0 // indirect
 	github.com/DataDog/datadog-agent/pkg/util/quantile v0.85.0 // indirect
 	github.com/DataDog/datadog-agent/pkg/util/scrubber v0.85.0 // indirect
+	github.com/DataDog/datadog-agent/pkg/util/secret v0.0.0-00010101000000-000000000000 // indirect
 	github.com/DataDog/datadog-agent/pkg/util/sort v0.85.4 // indirect
 	github.com/DataDog/datadog-agent/pkg/util/statstracker v0.78.1 // indirect
 	github.com/DataDog/datadog-agent/pkg/util/system v0.84.0-devel.0.20261030015547-4fcf7d423463 // indirect
@@ -374,3 +375,5 @@ replace (
 )
 
 replace github.com/DataDog/datadog-agent/pkg/remoteflags => ../../../pkg/remoteflags
+
+replace github.com/DataDog/datadog-agent/pkg/util/secret => ../../../pkg/util/secret

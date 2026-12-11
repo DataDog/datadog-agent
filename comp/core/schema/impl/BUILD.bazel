@@ -39,6 +39,7 @@ go_library(
         "//pkg/config/schema",
         "//pkg/util/installinfo",
         "//pkg/util/scrubber",
+        "//pkg/util/secret",
         "@com_github_qri_io_jsonpointer//:jsonpointer",
         "@com_github_santhosh_tekuri_jsonschema_v6//:jsonschema",
         "@com_github_santhosh_tekuri_jsonschema_v6//kind",

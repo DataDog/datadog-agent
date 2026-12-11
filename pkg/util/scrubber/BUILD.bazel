@@ -13,6 +13,7 @@ go_library(
     importpath = "github.com/DataDog/datadog-agent/pkg/util/scrubber",
     visibility = ["//visibility:public"],
     deps = [
+        "//pkg/util/secret",
         "//pkg/version",
         "@in_yaml_go_yaml_v3//:yaml",
     ],
