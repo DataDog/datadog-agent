@@ -23,6 +23,7 @@
 #endif
 #define bpf_memcmp(a, b, sz) memcmp(a, b, sz)
 #define bpf_memcpy(a, b, sz) memcpy(a, b, sz)
+#define bpf_memset(a, c, sz) memset(a, c, sz)
 #define barrier_var(a)
 
 static __always_inline long bpf_probe_read_user(void *dst, __u32 size, const void *unsafe_ptr) {
@@ -31,12 +32,6 @@ static __always_inline long bpf_probe_read_user(void *dst, __u32 size, const voi
 }
 
 #endif
-
-
-typedef struct {
-    __u8 *buf;
-    __u8 *end;
-} data_t;
 
 
 static __always_inline __u32 data_size(data_t data) {
@@ -666,13 +661,6 @@ static __always_inline bool parse_alternative_names(data_t *data, cert_t *cert) 
 #define BASIC_CONSTRAINTS_ID "\x55\x1D\x13"
 #define AUTHORITY_KEY_ID_ID "\x55\x1D\x23"
 
-typedef struct {
-    data_t key_usage;
-    data_t alt_name;
-    data_t basic_constraints;
-    data_t authority_key_id;
-} cert_extensions_t;
-
 static __always_inline bool parse_single_extension(data_t *data, cert_extensions_t *exts) {
     data_t single_ext_seq = expect_der_elem(data, SEQ_TYPE);
     if (!single_ext_seq.buf) {
@@ -752,34 +740,40 @@ static __always_inline bool parse_cert_extensions(data_t *data, cert_t *cert) {
         return true;
     }
 
-    cert_extensions_t exts = {0};
+    cert_extensions_t *exts = &cert->exts;
+    bpf_memset(exts, 0, sizeof(*exts));
 
     for (int i = 0; i < MAX_CERT_EXTENSIONS; i++) {
         if (is_data_consumed(extensions_seq)) {
             break;
         }
-        if (parse_single_extension(&extensions_seq, &exts)) {
+        if (parse_single_extension(&extensions_seq, exts)) {
             log_bail();
             return true;
         }
     }
 
-    if (exts.basic_constraints.buf && parse_basic_constraints(&exts.basic_constraints, cert)) {
+    // read each value into a local first: the parsers advance it
+    data_t value = exts->basic_constraints;
+    if (value.buf && parse_basic_constraints(&value, cert)) {
         log_bail();
         return true;
     }
 
-    if (exts.key_usage.buf && parse_key_usage(&exts.key_usage, cert)) {
+    value = exts->key_usage;
+    if (value.buf && parse_key_usage(&value, cert)) {
         log_bail();
         return true;
     }
 
-    if (exts.authority_key_id.buf && parse_authority_key_id(&exts.authority_key_id, cert)) {
+    value = exts->authority_key_id;
+    if (value.buf && parse_authority_key_id(&value, cert)) {
         log_bail();
         return true;
     }
 
-    if (exts.alt_name.buf && parse_alternative_names(&exts.alt_name, cert)) {
+    value = exts->alt_name;
+    if (value.buf && parse_alternative_names(&value, cert)) {
         log_bail();
         return true;
     }

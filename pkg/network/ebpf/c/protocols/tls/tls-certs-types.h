@@ -78,6 +78,20 @@ typedef struct {
     __u8 data[KEY_ID_LEN];
 } cert_key_id_t;
 
+// a span of certificate DER in user memory
+typedef struct {
+    __u8 *buf;
+    __u8 *end;
+} data_t;
+
+// values of the extensions the parser reads, found while walking the extension list
+typedef struct {
+    data_t key_usage;
+    data_t alt_name;
+    data_t basic_constraints;
+    data_t authority_key_id;
+} cert_extensions_t;
+
 typedef enum {
     // no basicConstraints or keyUsage extension, such as in v1 certificates
     CERT_CA_UNKNOWN = 0,
@@ -94,6 +108,11 @@ typedef struct {
     cert_algs_t algs;
     cert_key_id_t aki;
     __u8 ca_status;
+
+    // Parser scratch. Kept here rather than on the stack because cert_t lives in a map in eBPF,
+    // where the verifier doesn't track the values, so walks over different extension lists can
+    // share verifier states.
+    cert_extensions_t exts;
 } cert_t;
 
 // number of certificates after the leaf whose algorithms are kept
