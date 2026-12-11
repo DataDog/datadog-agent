@@ -317,6 +317,13 @@ export interface ReplayStats {
 
 export type LateBehavior = 'clamp' | 'ignore';
 
+export type ScoringAlgorithm =
+  | 'mean_saturation'
+  | 'strongest_subset'
+  | 'max_weight_saturation'
+  | 'per_level_max'
+  | 'sum_saturation';
+
 /** Tunable parameters for the anomaly scoring pipeline. */
 export interface ScorerConfig {
   alpha: number;
@@ -328,6 +335,8 @@ export interface ScorerConfig {
   anomaly_reordering_window_secs?: number;
   /** How late evidence older than the reordering window is handled. */
   late_anomaly_behavior?: LateBehavior;
+  /** Input combination formula used before EWMA smoothing. */
+  scoring_algorithm?: ScoringAlgorithm;
   /** Minimum seconds between de-escalation callbacks. Included in /api/scores/config response. */
   cooldown_secs: number;
   /** Per-detector score-to-level thresholds: [low, medium, high, xhigh]. */

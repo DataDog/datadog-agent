@@ -7,8 +7,10 @@ package bench
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
@@ -17,7 +19,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/tagset"
 	"github.com/stretchr/testify/require"
-	"strings"
 )
 
 type anomalyAPIDebugView struct {
@@ -35,6 +36,7 @@ type anomalyAPIStateView struct {
 	meta        observerdef.SeriesMeta
 	series      observerdef.Series
 	anomaly     observerdef.Anomaly
+	anomalies   []observerdef.Anomaly
 	correlation observerdef.ActiveCorrelation
 	scorer      observerimpl.ScorerHistory
 }
@@ -47,6 +49,9 @@ func (v anomalyAPIStateView) GetSeriesRange(observerdef.SeriesRef, int64, int64,
 }
 func (v anomalyAPIStateView) MaxTimestamp() int64 { return v.anomaly.Timestamp }
 func (v anomalyAPIStateView) Anomalies() []observerdef.Anomaly {
+	if len(v.anomalies) > 0 {
+		return v.anomalies
+	}
 	return []observerdef.Anomaly{v.anomaly}
 }
 func (v anomalyAPIStateView) ListDetectors() []observerimpl.ComponentStateInfo {
@@ -489,4 +494,43 @@ func TestScoresReplayTimingModes(t *testing.T) {
 			t.Fatal("replay did not score the anomaly")
 		})
 	}
+}
+
+func TestScoresReplayScoringAlgorithm(t *testing.T) {
+	anomalies := []observerdef.Anomaly{
+		{Timestamp: 1000, Source: observerdef.SeriesDescriptor{Name: "m.high"}, DetectorName: "bocpd"},
+		{Timestamp: 1000, Source: observerdef.SeriesDescriptor{Name: "m.high2"}, DetectorName: "bocpd"},
+		{Timestamp: 1000, Source: observerdef.SeriesDescriptor{Name: "m.weak"}, DetectorName: "holt_residual", Score: func() *float64 { v := 1.0; return &v }()},
+	}
+	state := anomalyAPIStateView{
+		anomalies: anomalies,
+		scorer: observerimpl.ScorerHistory{
+			Available: true,
+			Arrivals:  anomalies,
+			Advances:  []observerimpl.ScorerHistoryAdvance{{DataTime: 1005, ArrivalEnd: len(anomalies)}},
+		},
+	}
+	api := NewBenchAPI(&Bench{debug: anomalyAPIDebugView{state: state}})
+
+	for _, algo := range []string{
+		observerimpl.ScoringAlgorithmMeanSaturation,
+		observerimpl.ScoringAlgorithmStrongestSubset,
+		observerimpl.ScoringAlgorithmMaxWeightSaturation,
+		observerimpl.ScoringAlgorithmPerLevelMax,
+		observerimpl.ScoringAlgorithmSumSaturation,
+	} {
+		for _, mode := range []string{"reordered", "change-point"} {
+			recorder := httptest.NewRecorder()
+			body := fmt.Sprintf(`{"mode":%q,"scoring_algorithm":%q}`, mode, algo)
+			api.handleScoresReplay(recorder, httptest.NewRequest(http.MethodPost, "/api/scores/replay", strings.NewReader(body)))
+			require.Equal(t, http.StatusOK, recorder.Code)
+			var resp scorerScoreResponse
+			require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &resp))
+			require.Equal(t, algo, resp.Config.ScoringAlgorithm)
+		}
+	}
+
+	recorder := httptest.NewRecorder()
+	api.handleScoresReplay(recorder, httptest.NewRequest(http.MethodPost, "/api/scores/replay", strings.NewReader(`{"mode":"reordered","scoring_algorithm":"bad_algo"}`)))
+	require.Equal(t, http.StatusBadRequest, recorder.Code)
 }
