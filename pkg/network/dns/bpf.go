@@ -71,7 +71,7 @@ func buildBPFProgram(srcPorts, dstPorts []int) []bpf.Instruction {
 		Cond:      bpf.JumpEqual,
 		Val:       0x86dd,
 		SkipTrue:  0,
-		SkipFalse: uint8(ipv4CheckIdx - len(ins)),
+		SkipFalse: uint8(ipv4CheckIdx - len(ins) - 1),
 	})
 
 	// IPv6 block
