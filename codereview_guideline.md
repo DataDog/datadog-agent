@@ -145,3 +145,4 @@ Flag log statements that use the wrong level:
 - DEBUG or TRACE inside tight loops or high-throughput code paths (scales with
   event volume and causes overhead even when filtered).
 - WARN for events that actually require immediate remediation (should be ERROR).
+
