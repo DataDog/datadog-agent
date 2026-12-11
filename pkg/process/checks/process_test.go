@@ -171,11 +171,11 @@ func TestProcessCheckDeferredNetworkID(t *testing.T) {
 			proc := makeProcessWithCreateTime(1, "example", time.Now().Unix())
 			mockProcesses(check.WLMProcessCollectionEnabled(), probe, wmeta,
 				map[int32]*procutil.Process{1: proc}, map[int32]*procutil.Stats{1: proc.Stats})
-			first, err := check.Run(testGroupID(0), nil)
+			first, err := check.Run(GetTestGroupID(0), nil)
 			require.NoError(t, err)
 			require.Empty(t, first.Payloads()) // First sample establishes rates.
 			require.Equal(t, 1, calls)
-			second, err := check.Run(testGroupID(0), nil)
+			second, err := check.Run(GetTestGroupID(0), nil)
 			require.NoError(t, err)
 			require.Equal(t, 1, calls, "both successful and exhausted lookups are cached")
 			require.NotEmpty(t, second.Payloads())
@@ -339,8 +339,8 @@ func TestProcessCheckChunking(t *testing.T) {
 			mockProcesses(processCheck.WLMProcessCollectionEnabled(), probe, wmeta, processesByPid, statsByPid)
 
 			// Test second check runs without error and has correct number of chunks
-			processCheck.Run(testGroupID(0), getChunkingOption(tc.noChunking))
-			actual, err := processCheck.Run(testGroupID(0), getChunkingOption(tc.noChunking))
+			processCheck.Run(GetTestGroupID(0), GetChunkingOption(tc.noChunking))
+			actual, err := processCheck.Run(GetTestGroupID(0), GetChunkingOption(tc.noChunking))
 			require.NoError(t, err)
 			assert.Len(t, actual.Payloads(), tc.expectedPayloadLength)
 		})

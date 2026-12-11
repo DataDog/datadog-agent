@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-package checks
+package container
 
 import (
 	"testing"
@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"github.com/DataDog/datadog-agent/pkg/process/checks"
 	proccontainersmocks "github.com/DataDog/datadog-agent/pkg/process/util/containers/mocks"
 )
 
@@ -34,7 +35,7 @@ func containerCheckWithMockContainerProvider(t *testing.T) (*ContainerCheck, *pr
 			{CoreId: "4"},
 		},
 	}
-	hostInfo := &HostInfo{
+	hostInfo := &checks.HostInfo{
 		SystemInfo: sysInfo,
 	}
 
@@ -75,7 +76,7 @@ func TestContainerCheckPayloads(t *testing.T) {
 	mockContainerProvider.EXPECT().GetContainers(cacheValidityNoRTTest, nil).Return(containers, nil, nil, nil)
 
 	// Test check runs without error using default chunk settings
-	result, err := check.Run(testGroupID(0), nil)
+	result, err := check.Run(checks.GetTestGroupID(0), nil)
 	assert.NoError(t, err)
 
 	// Test that result has the proper number of chunks, and that those chunks are of the correct type
@@ -135,7 +136,7 @@ func TestContainerCheckChunking(t *testing.T) {
 			mockContainerProvider.EXPECT().GetContainers(cacheValidityNoRTTest, nil).Return(containers, nil, nil, nil)
 
 			// Test check runs without error and has correct number of chunks
-			actual, err := containerCheck.Run(testGroupID(0), getChunkingOption(tc.noChunking))
+			actual, err := containerCheck.Run(checks.GetTestGroupID(0), checks.GetChunkingOption(tc.noChunking))
 			require.NoError(t, err)
 			assert.Len(t, actual.Payloads(), tc.expectedPayloadLength)
 		})

@@ -53,7 +53,7 @@ func (d *ProcessDiscoveryCheck) Init(syscfg *SysProbeConfig, info *HostInfo, _ b
 	initScrubber(d.config, d.scrubber)
 	d.probe = newProcessProbe(d.config, procutil.WithPermission(syscfg.ProcessModuleEnabled))
 
-	d.maxBatchSize = getMaxBatchSize(d.config)
+	d.maxBatchSize = GetMaxBatchSize(d.config)
 	return nil
 }
 
@@ -64,7 +64,7 @@ func (d *ProcessDiscoveryCheck) IsEnabled() bool {
 	}
 
 	// The Process and Process Discovery checks are mutually exclusive
-	if isProcessCheckEnabled(d.config, d.sysConfig) {
+	if IsProcessCheckEnabled(d.config, d.sysConfig) {
 		return false
 	}
 

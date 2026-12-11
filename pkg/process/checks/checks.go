@@ -9,9 +9,7 @@ package checks
 import (
 	model "github.com/DataDog/agent-payload/v5/process"
 
-	"github.com/DataDog/datadog-agent/pkg/config/env"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
-	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 // Name for check performed by process-agent or system-probe
@@ -113,22 +111,7 @@ func RTName(checkName string) string {
 	}
 }
 
-func canEnableContainerChecks(config pkgconfigmodel.Reader, sysConfig pkgconfigmodel.Reader, displayFeatureWarning bool) bool {
-	// The process and container checks are mutually exclusive
-	if isProcessCheckEnabled(config, sysConfig) {
-		return false
-	}
-	if !env.IsAnyContainerFeaturePresent() {
-		if displayFeatureWarning {
-			_ = log.Warn("Disabled container checks because no container environment detected (see list of detected features in `agent status`)")
-		}
-		return false
-	}
-
-	return config.GetBool("process_config.container_collection.enabled")
-}
-
-// isProcessCheckEnabled returns true if the process check is enabled by configuration either for live process collection or service discovery.
-func isProcessCheckEnabled(config pkgconfigmodel.Reader, sysConfig pkgconfigmodel.Reader) bool {
+// IsProcessCheckEnabled returns true if the process check is enabled by configuration either for live process collection or service discovery.
+func IsProcessCheckEnabled(config pkgconfigmodel.Reader, sysConfig pkgconfigmodel.Reader) bool {
 	return config.GetBool("process_config.process_collection.enabled") || sysConfig.GetBool("discovery.enabled")
 }

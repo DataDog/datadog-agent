@@ -10,13 +10,14 @@ import (
 	"time"
 
 	model "github.com/DataDog/agent-payload/v5/process"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/process/procutil"
 	"github.com/DataDog/datadog-agent/pkg/process/procutil/mocks"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/mock"
-	"github.com/stretchr/testify/require"
 )
 
 func processDiscoveryCheckWithMockProbe(t *testing.T) (*ProcessDiscoveryCheck, *mocks.Probe) {
@@ -43,13 +44,13 @@ func processDiscoveryCheckWithMockProbe(t *testing.T) (*ProcessDiscoveryCheck, *
 }
 
 func TestProcessDiscoveryCheck(t *testing.T) {
-	prev := getMaxBatchSize
+	prev := GetMaxBatchSize
 	defer func() {
-		getMaxBatchSize = prev
+		GetMaxBatchSize = prev
 	}()
 
 	maxBatchSize := 10
-	getMaxBatchSize = func(pkgconfigmodel.Reader) int { return maxBatchSize }
+	GetMaxBatchSize = func(pkgconfigmodel.Reader) int { return maxBatchSize }
 
 	check := NewProcessDiscoveryCheck(configmock.New(t), configmock.NewSystemProbe(t))
 	check.Init(
@@ -64,7 +65,7 @@ func TestProcessDiscoveryCheck(t *testing.T) {
 	)
 
 	// Test check runs without error
-	result, err := check.Run(testGroupID(0), nil)
+	result, err := check.Run(GetTestGroupID(0), nil)
 	assert.NoError(t, err)
 
 	// Test that result has the proper number of chunks, and that those chunks are of the correct type
@@ -117,8 +118,8 @@ func TestProcessDiscoveryCheckChunking(t *testing.T) {
 				Return(processesByPid, nil)
 
 			// Test second check runs without error and has correct number of chunks
-			check.Run(testGroupID(0), getChunkingOption(tc.noChunking))
-			actual, err := check.Run(testGroupID(0), getChunkingOption(tc.noChunking))
+			check.Run(GetTestGroupID(0), GetChunkingOption(tc.noChunking))
+			actual, err := check.Run(GetTestGroupID(0), GetChunkingOption(tc.noChunking))
 			require.NoError(t, err)
 			assert.Len(t, actual.Payloads(), tc.expectedPayloadLength)
 		})

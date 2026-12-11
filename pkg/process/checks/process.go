@@ -174,7 +174,7 @@ func (p *ProcessCheck) Init(syscfg *SysProbeConfig, info *HostInfo, oneShot bool
 	// blocking the process runner's OnStart hook with metadata retries.
 	p.initializeNetworkID = p.deferredNetworkIDLookup(RetryGetNetworkID)
 
-	p.maxBatchSize = getMaxBatchSize(p.config)
+	p.maxBatchSize = GetMaxBatchSize(p.config)
 	p.maxBatchBytes = getMaxBatchBytes(p.config)
 
 	p.skipAmount = uint32(p.config.GetInt32("process_config.process_discovery.hint_frequency"))
@@ -218,7 +218,7 @@ func (p *ProcessCheck) IsEnabled() bool {
 	if coreagent.ProcessChecksRunInCoreAgent() && flavor.GetFlavor() == flavor.ProcessAgent {
 		return false
 	}
-	return isProcessCheckEnabled(p.config, p.sysConfig)
+	return IsProcessCheckEnabled(p.config, p.sysConfig)
 }
 
 // SupportsRunOptions returns true if the check supports RunOptions
@@ -294,9 +294,9 @@ func (p *ProcessCheck) run(groupID int32, collectRealTime bool) (RunResult, erro
 	var containers []*model.Container
 	var pidToCid map[int]string
 	var lastContainerRates map[string]*proccontainers.ContainerRateMetrics
-	cacheValidity := cacheValidityNoRT
+	cacheValidity := CacheValidityNoRT
 	if collectRealTime {
-		cacheValidity = cacheValidityRT
+		cacheValidity = CacheValidityRT
 	}
 
 	containers, lastContainerRates, pidToCid, err = p.containerProvider.GetContainers(cacheValidity, p.lastContainerRates)
@@ -358,7 +358,7 @@ func (p *ProcessCheck) run(groupID int32, collectRealTime bool) (RunResult, erro
 			// TODO: deduplicate chunking with RT collection
 			chunkedStats := fmtProcessStats(p.maxBatchSize, stats, p.realtimeLastProcs, pidToCid, pidToGPUTags, p.submitAllZombies, cpuTimes[0], p.realtimeLastCPUTime, p.realtimeLastRun, start)
 			groupSize := len(chunkedStats)
-			chunkedCtrStats := convertAndChunkContainers(containers, groupSize)
+			chunkedCtrStats := ConvertAndChunkContainers(containers, groupSize)
 
 			messages := make([]model.MessageBody, 0, groupSize)
 			for i := 0; i < groupSize; i++ {

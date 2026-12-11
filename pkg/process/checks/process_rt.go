@@ -48,7 +48,7 @@ func (p *ProcessCheck) runRealtime(groupID int32) (RunResult, error) {
 	var containers []*model.Container
 	var pidToCid map[int]string
 	var lastContainerRates map[string]*proccontainers.ContainerRateMetrics
-	containers, lastContainerRates, pidToCid, err = p.containerProvider.GetContainers(cacheValidityRT, p.realtimeLastContainerRates)
+	containers, lastContainerRates, pidToCid, err = p.containerProvider.GetContainers(CacheValidityRT, p.realtimeLastContainerRates)
 	if err == nil {
 		p.realtimeLastContainerRates = lastContainerRates
 	} else {
@@ -67,7 +67,7 @@ func (p *ProcessCheck) runRealtime(groupID int32) (RunResult, error) {
 	pidToGPUTags := p.gpuSubscriber.GetGPUTags()
 	chunkedStats := fmtProcessStats(p.maxBatchSize, procs, p.realtimeLastProcs, pidToCid, pidToGPUTags, p.submitAllZombies, cpuTimes[0], p.realtimeLastCPUTime, p.realtimeLastRun, start)
 	groupSize := len(chunkedStats)
-	chunkedCtrStats := convertAndChunkContainers(containers, groupSize)
+	chunkedCtrStats := ConvertAndChunkContainers(containers, groupSize)
 
 	messages := make([]model.MessageBody, 0, groupSize)
 	for i := 0; i < groupSize; i++ {

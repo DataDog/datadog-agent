@@ -3,24 +3,19 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-package checks
+package container
 
 import (
-	"time"
-
 	model "github.com/DataDog/agent-payload/v5/process"
 
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
+	"github.com/DataDog/datadog-agent/pkg/process/checks"
 	proccontainers "github.com/DataDog/datadog-agent/pkg/process/util/containers"
 	"github.com/DataDog/datadog-agent/pkg/process/util/coreagent"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/system"
-)
-
-const (
-	cacheValidityRT = 500 * time.Millisecond
 )
 
 // NewRTContainerCheck returns an instance of the RTContainerCheck.
@@ -35,7 +30,7 @@ func NewRTContainerCheck(config pkgconfigmodel.Reader, sysConfig pkgconfigmodel.
 // RTContainerCheck collects numeric statistics about live ctrList.
 type RTContainerCheck struct {
 	maxBatchSize      int
-	hostInfo          *HostInfo
+	hostInfo          *checks.HostInfo
 	containerProvider proccontainers.ContainerProvider
 	lastRates         map[string]*proccontainers.ContainerRateMetrics
 	config            pkgconfigmodel.Reader
@@ -44,8 +39,8 @@ type RTContainerCheck struct {
 }
 
 // Init initializes a RTContainerCheck instance.
-func (r *RTContainerCheck) Init(_ *SysProbeConfig, hostInfo *HostInfo, _ bool) error {
-	r.maxBatchSize = getMaxBatchSize(r.config)
+func (r *RTContainerCheck) Init(_ *checks.SysProbeConfig, hostInfo *checks.HostInfo, _ bool) error {
+	r.maxBatchSize = checks.GetMaxBatchSize(r.config)
 	r.hostInfo = hostInfo
 	sharedContainerProvider, err := proccontainers.GetSharedContainerProvider()
 	if err != nil {
@@ -71,7 +66,7 @@ func (r *RTContainerCheck) SupportsRunOptions() bool {
 }
 
 // Name returns the name of the RTContainerCheck.
-func (r *RTContainerCheck) Name() string { return RTContainerCheckName }
+func (r *RTContainerCheck) Name() string { return checks.RTContainerCheckName }
 
 // Realtime indicates if this check only runs in real-time mode.
 func (r *RTContainerCheck) Realtime() bool { return true }
@@ -80,11 +75,11 @@ func (r *RTContainerCheck) Realtime() bool { return true }
 func (r *RTContainerCheck) ShouldSaveLastRun() bool { return true }
 
 // Run runs the real-time container check getting container-level stats from the Cgroups and Docker APIs.
-func (r *RTContainerCheck) Run(nextGroupID func() int32, _ *RunOptions) (RunResult, error) {
+func (r *RTContainerCheck) Run(nextGroupID func() int32, _ *checks.RunOptions) (checks.RunResult, error) {
 	var err error
 	var containers []*model.Container
 	var lastRates map[string]*proccontainers.ContainerRateMetrics
-	containers, lastRates, _, err = r.containerProvider.GetContainers(cacheValidityRT, r.lastRates)
+	containers, lastRates, _, err = r.containerProvider.GetContainers(checks.CacheValidityRT, r.lastRates)
 	if err == nil {
 		r.lastRates = lastRates
 	} else {
@@ -100,7 +95,7 @@ func (r *RTContainerCheck) Run(nextGroupID func() int32, _ *RunOptions) (RunResu
 	if len(containers)%r.maxBatchSize != 0 {
 		groupSize++
 	}
-	chunked := convertAndChunkContainers(containers, groupSize)
+	chunked := checks.ConvertAndChunkContainers(containers, groupSize)
 	messages := make([]model.MessageBody, 0, groupSize)
 	groupID := nextGroupID()
 	for i := 0; i < groupSize; i++ {
@@ -115,61 +110,8 @@ func (r *RTContainerCheck) Run(nextGroupID func() int32, _ *RunOptions) (RunResu
 		})
 	}
 
-	return StandardRunResult(messages), nil
+	return checks.StandardRunResult(messages), nil
 }
 
 // Cleanup frees any resource held by the RTContainerCheck before the agent exits
 func (r *RTContainerCheck) Cleanup() {}
-
-func convertAndChunkContainers(containers []*model.Container, chunks int) [][]*model.ContainerStat {
-	// Callers should already ensure this, but check just in case
-	if chunks == 0 {
-		log.Tracef("No chunks requested, returning nil slice")
-		return nil
-	}
-	perChunk := (len(containers) / chunks) + 1
-	chunked := make([][]*model.ContainerStat, chunks)
-	chunk := make([]*model.ContainerStat, 0, perChunk)
-	chunkIdx := 0
-
-	for _, ctr := range containers {
-		chunk = append(chunk, convertToContainerStat(ctr))
-		if len(chunk) == perChunk {
-			chunked[chunkIdx] = chunk
-			chunkIdx++
-			chunk = make([]*model.ContainerStat, 0, perChunk)
-		}
-	}
-	if len(chunk) > 0 {
-		chunked[chunkIdx] = chunk
-	}
-	return chunked
-}
-
-func convertToContainerStat(container *model.Container) *model.ContainerStat {
-	return &model.ContainerStat{
-		Id:           container.Id,
-		UserPct:      container.UserPct,
-		SystemPct:    container.SystemPct,
-		TotalPct:     container.TotalPct,
-		CpuUsageNs:   container.CpuUsageNs,
-		CpuLimit:     container.CpuLimit,
-		CpuRequest:   container.CpuRequest,
-		MemUsage:     container.MemUsage,
-		MemRss:       container.MemRss,
-		MemCache:     container.MemCache,
-		MemLimit:     container.MemoryLimit,
-		MemAccounted: container.MemAccounted,
-		Rbps:         container.Rbps,
-		Wbps:         container.Wbps,
-		NetRcvdPs:    container.NetRcvdPs,
-		NetSentPs:    container.NetSentPs,
-		NetRcvdBps:   container.NetRcvdBps,
-		NetSentBps:   container.NetSentBps,
-		State:        container.State,
-		Health:       container.Health,
-		Started:      container.Started,
-		ThreadCount:  container.ThreadCount,
-		ThreadLimit:  container.ThreadLimit,
-	}
-}
