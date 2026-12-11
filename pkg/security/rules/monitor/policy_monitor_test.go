@@ -2393,7 +2393,7 @@ func TestRulesetLoadedEventUnserializableSetValues(t *testing.T) {
 						{
 							Set: &rules.SetDefinition{
 								Name:  "map_value",
-								Value: map[interface{}]interface{}{1: "a"},
+								Value: map[interface{}]interface{}{true: "a"},
 							},
 						},
 					},
@@ -2426,7 +2426,7 @@ func TestRulesetLoadedEventUnserializableSetValues(t *testing.T) {
 		assert.IsType(t, "", action.Set.Value)
 	}
 	assert.Equal(t, "NaN", rule.Actions[0].Set.Value)
-	assert.Equal(t, "map[1:a]", rule.Actions[1].Set.Value)
+	assert.Equal(t, "map[true:a]", rule.Actions[1].Set.Value)
 }
 
 type testPolicyProvider struct {

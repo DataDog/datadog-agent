@@ -688,7 +688,7 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 		},
 		{
 			name:     "X25519",
-			run:      handshake([]tls.CurveID{tls.X25519}, nil, tls.X25519, false),
+			run:      handshake([]tls.CurveID{tls.X25519}, []tls.CurveID{tls.X25519}, tls.X25519, false),
 			validate: expectGroup(tls.X25519),
 		},
 		{
