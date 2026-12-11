@@ -8,6 +8,8 @@
 package ebpfless
 
 import (
+	"time"
+
 	"github.com/google/gopacket/layers"
 
 	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
@@ -24,27 +26,41 @@ const (
 	tlsPrefixLimit = 4096
 	// maxTLSInspections is the number of connections whose handshake is inspected at once
 	maxTLSInspections = 4096
+	// tlsPlaintextSegments is the number of segments of a connection skipped before its first TLS records, which
+	// covers the plaintext exchanges that precede TLS in protocols such as HTTP CONNECT, PostgreSQL, and MySQL
+	tlsPlaintextSegments = 4
+	// tlsMaxSegments is the number of payload segments of a connection inspected before giving up
+	tlsMaxSegments = 64
+	// tlsInspectionTimeoutNs is how long a connection's handshake is inspected before giving up
+	tlsInspectionTimeoutNs = uint64(10 * time.Second)
+	// tlsCleanupIntervalNs is the least time between two sweeps of the expired inspections when there are too many
+	tlsCleanupIntervalNs = uint64(time.Second)
 )
 
 var tlsTelemetry = struct {
 	droppedInspections telemetry.Counter
 	hellos             telemetry.Counter
 	alerts             telemetry.Counter
+	expiredInspections telemetry.Counter
 }{
 	droppedInspections: telemetryimpl.GetCompatComponent().NewCounter(ebpflessModuleName, "tls_dropped_inspections", nil, "Counter measuring the TCP connections whose TLS handshake was not inspected because too many handshakes were inspected at once"),
 	hellos:             telemetryimpl.GetCompatComponent().NewCounter(ebpflessModuleName, "tls_hellos", nil, "Counter measuring the TLS ClientHellos and ServerHellos parsed"),
 	alerts:             telemetryimpl.GetCompatComponent().NewCounter(ebpflessModuleName, "tls_alerts", nil, "Counter measuring the fatal TLS alerts seen before a ServerHello"),
+	expiredInspections: telemetryimpl.GetCompatComponent().NewCounter(ebpflessModuleName, "tls_expired_inspections", nil, "Counter measuring the TCP connections whose TLS handshake inspection timed out"),
 }
 
 // tlsStream follows the TLS records at the start of one direction of a connection
 type tlsStream struct {
-	// start is the sequence number of the first payload byte, set from the SYN
+	// start is the sequence number of the first TLS record, set from the SYN and moved past any plaintext segment
 	start   uint32
 	started bool
-	prefix  PrefixAssembler
+	// anchored is set once a segment starting with a TLS record header was seen at start
+	anchored bool
+	prefix   PrefixAssembler
 	// offset is the number of bytes of the prefix walked so far, which end at a record boundary
-	offset int
-	done   bool
+	offset   int
+	sawHello bool
+	done     bool
 }
 
 func (s *tlsStream) finish() {
@@ -58,6 +74,9 @@ type tlsInspector struct {
 	outgoing, incoming tlsStream
 	sawClientHello     bool
 	sawServerHello     bool
+	createdNs          uint64
+	segments           int
+	plaintext          int
 }
 
 func (i *tlsInspector) stream(pktType uint8) *tlsStream {
@@ -67,11 +86,15 @@ func (i *tlsInspector) stream(pktType uint8) *tlsStream {
 	return &i.incoming
 }
 
-// done returns whether there is nothing left to find
+// done returns whether there is nothing left to find: both hellos or an alert were seen, or a direction ended
+// without its hello, or the inspection took too long
 func (i *tlsInspector) done(conn *network.ConnectionStats) bool {
-	return (i.outgoing.done && i.incoming.done) ||
+	return (i.outgoing.done && !i.outgoing.sawHello) ||
+		(i.incoming.done && !i.incoming.sawHello) ||
+		(i.outgoing.done && i.incoming.done) ||
 		(i.sawClientHello && i.sawServerHello) ||
-		conn.TLSTags.AlertDescription != 0
+		conn.TLSTags.AlertDescription != 0 ||
+		i.segments >= tlsMaxSegments
 }
 
 // walk parses the complete records of s that it has not walked yet.
@@ -90,6 +113,7 @@ func (i *tlsInspector) walk(conn *network.ConnectionStats, s *tlsStream) {
 		switch record[0] {
 		case tlstags.ContentTypeHandshake:
 			if tags, ok := tlstags.ParseHello(record); ok {
+				s.sawHello = true
 				i.addHello(conn, tags)
 			}
 		case tlstags.ContentTypeAlert:
@@ -141,14 +165,28 @@ func (i *tlsInspector) addAlert(conn *network.ConnectionStats, record []byte) {
 	}
 }
 
+// isRecordStart returns whether payload starts with the header of a handshake or alert record
+func isRecordStart(payload []byte) bool {
+	// every TLS version since SSL 3.0 has major version 3
+	return len(payload) >= 2 && (payload[0] == tlstags.ContentTypeHandshake || payload[0] == tlstags.ContentTypeAlert) && payload[1] == 3
+}
+
 // inspectTLS follows the TLS handshake of a connection whose state is stored, and adds its tags to conn.
 // payloadLen is the length of the segment's payload on the wire, which can be longer than the captured tcp.Payload.
-func (t *TCPProcessor) inspectTLS(conn *network.ConnectionStats, tuple PCAPTuple, pktType uint8, tcp *layers.TCP, payloadLen uint16) {
+func (t *TCPProcessor) inspectTLS(conn *network.ConnectionStats, tuple PCAPTuple, pktType uint8, tcp *layers.TCP, payloadLen uint16, timestampNs uint64) {
 	inspector := t.tlsInspectors[tuple]
+	seq := tcp.Seq
 	if tcp.SYN {
 		if inspector == nil {
-			inspector = &tlsInspector{}
-			if !WriteMapWithSizeLimit(t.tlsInspectors, tuple, inspector, maxTLSInspections) {
+			// a SYN-ACK whose SYN was not inspected starts nothing, since the peer's start is unknown
+			if tcp.ACK {
+				return
+			}
+			inspector = &tlsInspector{createdNs: timestampNs}
+			if len(t.tlsInspectors) >= t.maxTLSInspections && timestampNs >= t.tlsCleanupNs+tlsCleanupIntervalNs {
+				t.cleanupTLSInspectors(timestampNs)
+			}
+			if !WriteMapWithSizeLimit(t.tlsInspectors, tuple, inspector, t.maxTLSInspections) {
 				tlsTelemetry.droppedInspections.Inc()
 				return
 			}
@@ -158,8 +196,8 @@ func (t *TCPProcessor) inspectTLS(conn *network.ConnectionStats, tuple PCAPTuple
 			s.start, s.started = tcp.Seq+1, true
 			s.prefix.Limit = tlsPrefixLimit
 		}
-		// a SYN's payload (TCP Fast Open) is not inspected
-		return
+		// the payload of a SYN (TCP Fast Open) starts after it
+		seq++
 	}
 	if inspector == nil || len(tcp.Payload) == 0 {
 		return
@@ -168,18 +206,52 @@ func (t *TCPProcessor) inspectTLS(conn *network.ConnectionStats, tuple PCAPTuple
 	if !s.started || s.done {
 		return
 	}
-	if first := tcp.Payload[0]; tcp.Seq == s.start && first != tlstags.ContentTypeHandshake && first != tlstags.ContentTypeAlert {
-		// not TLS, which is most connections: skip copying the payload
-		s.finish()
-	} else if len(tcp.Payload) < int(payloadLen) {
+	inspector.segments++
+	payload := tcp.Payload
+	if IsSeqBefore(seq, s.start) {
+		// a retransmission of data before start
+		skip := s.start - seq
+		if skip >= uint32(len(payload)) {
+			return
+		}
+		seq, payload = s.start, payload[skip:]
+	}
+	switch {
+	case len(tcp.Payload) < int(payloadLen):
 		// the capture truncated the segment, so the stream has a gap from here on
 		s.finish()
-	} else if s.prefix.Add(tcp.Seq, tcp.Payload) {
+	case !s.anchored && seq == s.start && !isRecordStart(payload):
+		// plaintext before TLS, or not TLS at all, which is most connections: skip copying it
+		inspector.plaintext++
+		if inspector.plaintext > tlsPlaintextSegments {
+			s.finish()
+			break
+		}
+		s.start = seq + uint32(len(payload))
+		// a later segment may already be stored
 		inspector.walk(conn, s)
-	} else if s.prefix.Truncated() {
-		s.finish()
+	default:
+		if seq == s.start {
+			s.anchored = true
+		}
+		if s.prefix.Add(seq, payload) {
+			inspector.walk(conn, s)
+		} else if s.prefix.Truncated() {
+			s.finish()
+		}
 	}
 	if inspector.done(conn) {
 		delete(t.tlsInspectors, tuple)
+	}
+}
+
+// cleanupTLSInspectors stops inspecting the handshakes that took too long
+func (t *TCPProcessor) cleanupTLSInspectors(timestampNs uint64) {
+	t.tlsCleanupNs = timestampNs
+	for tuple, inspector := range t.tlsInspectors {
+		if inspector.createdNs+tlsInspectionTimeoutNs <= timestampNs {
+			delete(t.tlsInspectors, tuple)
+			tlsTelemetry.expiredInspections.Inc()
+		}
 	}
 }

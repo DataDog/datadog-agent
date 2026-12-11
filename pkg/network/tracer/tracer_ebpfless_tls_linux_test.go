@@ -23,6 +23,7 @@ import (
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	"github.com/DataDog/datadog-agent/pkg/config/env"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/ebpftest"
+	"github.com/DataDog/datadog-agent/pkg/network/protocols"
 	ddtls "github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
 	tracertestutil "github.com/DataDog/datadog-agent/pkg/network/tracer/testutil"
 )
@@ -123,27 +124,54 @@ func TestEbpflessTLSTags(t *testing.T) {
 				}
 				conn.Close()
 
-				// Over loopback the tracer sees both sides: the tags of both are checked, as each side's view holds them.
-				found := false
-				tags := make(map[string]struct{})
+				// Over loopback the tracer sees both sides, and each must hold the tags of the whole handshake.
+				var sides map[string]map[string]struct{}
 				require.EventuallyWithT(t, func(ct *assert.CollectT) {
-					if connTags, ok := tlsLoopbackTags(ct, tr, port); ok {
-						found = true
-						maps.Copy(tags, connTags)
+					sides = tlsTagsBySide(ct, tr, port)
+					for _, side := range []string{"client", "server"} {
+						tags, ok := sides[side]
+						require.True(ct, ok, "couldn't find the %s side of the TLS connection on port %v", side, port)
+						for _, tag := range tt.present {
+							require.Contains(ct, tags, tag, "%s side", side)
+						}
+						require.Equal(ct, tt.cipher, hasCipherSuiteTag(tags), "%s side cipher suite tag presence, tags %v", side, tags)
 					}
-					require.True(ct, found, "couldn't find TLS connection matching: port %v", port)
-					for _, tag := range tt.present {
-						require.Contains(ct, tags, tag)
-					}
-					require.Equal(ct, tt.cipher, hasCipherSuiteTag(tags), "cipher suite tag presence, tags %v", tags)
 				}, 5*time.Second, 100*time.Millisecond)
-				t.Logf("TLS tags: %v", slices.Sorted(maps.Keys(tags)))
-				for tag := range tags {
-					for _, prefix := range tt.absentPrefixes {
-						require.False(t, strings.HasPrefix(tag, prefix), "unexpected tag %s", tag)
+				for side, tags := range sides {
+					t.Logf("%s TLS tags: %v", side, slices.Sorted(maps.Keys(tags)))
+					for tag := range tags {
+						for _, prefix := range tt.absentPrefixes {
+							require.False(t, strings.HasPrefix(tag, prefix), "unexpected tag %s on the %s side", tag, side)
+						}
 					}
 				}
 			})
 		}
 	})
+}
+
+// tlsTagsBySide returns the TLS tags of the client and server sides of the loopback connections to port
+func tlsTagsBySide(ct *assert.CollectT, tr *Tracer, port uint16) map[string]map[string]struct{} {
+	payload, cleanup := getConnections(ct, tr)
+	defer cleanup()
+	sides := make(map[string]map[string]struct{})
+	for _, c := range payload.Conns {
+		if !c.ProtocolStack.Contains(protocols.TLS) {
+			continue
+		}
+		side := ""
+		switch {
+		case c.DPort == port:
+			side = "client"
+		case c.SPort == port:
+			side = "server"
+		default:
+			continue
+		}
+		if sides[side] == nil {
+			sides[side] = make(map[string]struct{})
+		}
+		maps.Copy(sides[side], c.TLSTags.GetDynamicTags())
+	}
+	return sides
 }

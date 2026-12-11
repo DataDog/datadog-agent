@@ -90,16 +90,24 @@ type tlsTestFlow struct {
 	conn *network.ConnectionStats
 	// next sequence numbers of the client (outgoing) and server (incoming)
 	clientSeq, serverSeq uint32
+	localPort            uint16
+	// nowNs is the timestamp of the packets
+	nowNs uint64
 }
 
 func newTLSTestFlow(t *testing.T, cfg *config.Config) *tlsTestFlow {
-	return &tlsTestFlow{t: t, tcp: NewTCPProcessor(cfg), clientSeq: tlsClientISN, serverSeq: tlsServerISN}
+	return &tlsTestFlow{t: t, tcp: NewTCPProcessor(cfg), clientSeq: tlsClientISN, serverSeq: tlsServerISN, localPort: defaultLocalPort}
+}
+
+// otherFlow returns a flow of another connection, from another local port, tracked by the same processor
+func (f *tlsTestFlow) otherFlow(localPort uint16) *tlsTestFlow {
+	return &tlsTestFlow{t: f.t, tcp: f.tcp, clientSeq: tlsClientISN, serverSeq: tlsServerISN, localPort: localPort, nowNs: f.nowNs}
 }
 
 func (f *tlsTestFlow) packet(outgoing bool, seq, ack uint32, flags uint8, payload []byte, wireLen int) {
 	var pkt testCapture
 	src, dst := localhost, remoteIP
-	srcPort, dstPort := uint16(defaultLocalPort), uint16(defaultRemotePort)
+	srcPort, dstPort := f.localPort, uint16(defaultRemotePort)
 	pkt.pktType = unix.PACKET_OUTGOING
 	if !outgoing {
 		src, dst = dst, src
@@ -113,7 +121,7 @@ func (f *tlsTestFlow) packet(outgoing bool, seq, ack uint32, flags uint8, payloa
 	if f.conn == nil {
 		f.conn = makeTCPStates(pkt)
 	}
-	_, err := f.tcp.Process(f.conn, 0, pkt.pktType, pkt.ipv4, nil, pkt.tcp)
+	_, err := f.tcp.Process(f.conn, f.nowNs, pkt.pktType, pkt.ipv4, nil, pkt.tcp)
 	require.NoError(f.t, err)
 }
 
@@ -309,10 +317,14 @@ func TestTLSInspectorSkips(t *testing.T) {
 	t.Run("plaintext", func(t *testing.T) {
 		f := newTLSTestFlow(t, config.New())
 		f.handshake()
+		for range tlsPlaintextSegments / 2 {
+			f.send(true, []byte("GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"))
+			f.send(false, []byte("HTTP/1.1 200 OK\r\n\r\n"))
+		}
+		require.True(t, f.inspecting(), "TLS can follow a few plaintext segments")
 		f.send(true, []byte("GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"))
-		f.send(false, []byte("HTTP/1.1 200 OK\r\n\r\n"))
 		requireNoTLS(t, f)
-		require.False(t, f.inspecting())
+		require.False(t, f.inspecting(), "the inspection should stop once the plaintext budget is spent")
 	})
 
 	t.Run("classification-disabled", func(t *testing.T) {
@@ -338,19 +350,32 @@ func TestTLSInspectorSkips(t *testing.T) {
 		f.handshake()
 		f.packet(true, f.clientSeq, f.serverSeq, ACK, client[:100], len(client))
 		requireNoTLS(t, f)
+		require.False(t, f.inspecting(), "a stream with a gap can't be parsed")
 	})
 
+	t.Run("syn-ack-without-syn", func(t *testing.T) {
+		f := newTLSTestFlow(t, config.New())
+		f.packet(false, f.serverSeq, f.clientSeq+1, SYN|ACK, nil, 0)
+		require.Empty(t, f.tcp.tlsInspectors)
+	})
+
+	// a ClientHello of 6KB, past the 4KB kept of each direction, that arrives in segments of 1KB
 	t.Run("hello-past-limit", func(t *testing.T) {
-		record := []byte{tlstags.ContentTypeHandshake, 0x03, 0x01, 0x30, 0x00, 0x01, 0x00, 0x2f, 0xfc}
-		record = append(record, make([]byte, 0x3000-4)...)
+		const helloLength = 6 * 1024
+		record := []byte{tlstags.ContentTypeHandshake, 0x03, 0x01, byte(helloLength >> 8), byte(helloLength & 0xff),
+			0x01, 0x00, byte((helloLength - 4) >> 8), byte((helloLength - 4) & 0xff)}
+		record = append(record, make([]byte, helloLength-4)...)
 		f := newTLSTestFlow(t, config.New())
 		f.handshake()
-		f.send(true, record)
+		for offset := 0; offset < len(record); offset += 1024 {
+			f.send(true, record[offset:min(offset+1024, len(record))])
+			if !f.inspecting() {
+				require.Greater(t, offset+1024, tlsPrefixLimit, "the inspection stopped before the limit")
+				break
+			}
+		}
 		requireNoTLS(t, f)
-		inspector := f.tcp.tlsInspectors[MakeEbpflessTuple(f.conn.ConnectionTuple)]
-		require.NotNil(t, inspector)
-		require.True(t, inspector.outgoing.done)
-		require.Zero(t, inspector.outgoing.prefix.Stored(), "a finished stream should release its bytes")
+		require.False(t, f.inspecting(), "a direction that can't hold its hello should end the inspection")
 	})
 }
 
@@ -360,4 +385,127 @@ func TestTLSInspectorReleasedOnClose(t *testing.T) {
 	require.True(t, f.inspecting())
 	f.packet(false, f.serverSeq, f.clientSeq, RST|ACK, nil, 0)
 	require.Empty(t, f.tcp.tlsInspectors)
+}
+
+func TestTLSInspectorPlaintextPreamble(t *testing.T) {
+	client, server := handshakeBytes(t, &tls.Config{}, &tls.Config{MinVersion: tls.VersionTLS13})
+	for _, tt := range []struct {
+		name     string
+		preamble [][]byte
+		// fromClient tells which side sends each preamble segment
+		fromClient []bool
+	}{
+		{
+			name:       "HTTP-CONNECT",
+			preamble:   [][]byte{[]byte("CONNECT example.com:443 HTTP/1.1\r\n\r\n"), []byte("HTTP/1.1 200 Connection established\r\n\r\n")},
+			fromClient: []bool{true, false},
+		},
+		{
+			name:       "PostgreSQL-SSLRequest",
+			preamble:   [][]byte{{0, 0, 0, 8, 0x04, 0xd2, 0x16, 0x2f}, []byte("S")},
+			fromClient: []bool{true, false},
+		},
+		{
+			name:       "MySQL",
+			preamble:   [][]byte{append([]byte{0x4a, 0, 0, 0, 0x0a}, "8.0.36\x00"...), {0x20, 0, 0, 1, 0x05, 0xae, 0xff, 0x01}},
+			fromClient: []bool{false, true},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newTLSTestFlow(t, config.New())
+			f.handshake()
+			for i, segment := range tt.preamble {
+				f.send(tt.fromClient[i], segment)
+			}
+			f.send(true, client)
+			f.send(false, server)
+			require.Equal(t, protocols.TLS, f.conn.ProtocolStack.Encryption)
+			require.Equal(t, tls.VersionTLS13, int(f.conn.TLSTags.ChosenVersion))
+			require.Equal(t, tlstags.OfferedTLSVersion12|tlstags.OfferedTLSVersion13, f.conn.TLSTags.OfferedVersions)
+			require.False(t, f.inspecting())
+		})
+	}
+}
+
+func TestTLSInspectorFastOpen(t *testing.T) {
+	client, server := handshakeBytes(t, &tls.Config{}, &tls.Config{MinVersion: tls.VersionTLS13})
+	f := newTLSTestFlow(t, config.New())
+	// the ClientHello is the payload of the SYN
+	f.packet(true, f.clientSeq, 0, SYN, client, len(client))
+	f.clientSeq += 1 + uint32(len(client))
+	f.packet(false, f.serverSeq, f.clientSeq, SYN|ACK, nil, 0)
+	f.serverSeq++
+	f.packet(true, f.clientSeq, f.serverSeq, ACK, nil, 0)
+	require.Equal(t, tlstags.OfferedTLSVersion12|tlstags.OfferedTLSVersion13, f.conn.TLSTags.OfferedVersions)
+	f.send(false, server)
+	require.Equal(t, tls.VersionTLS13, int(f.conn.TLSTags.ChosenVersion))
+	require.False(t, f.inspecting())
+}
+
+// TestTLSInspectorInbound follows a connection accepted by a local server: the SYN is incoming, and the ServerHello
+// outgoing.
+func TestTLSInspectorInbound(t *testing.T) {
+	client, server := handshakeBytes(t, &tls.Config{}, &tls.Config{MinVersion: tls.VersionTLS13})
+	f := newTLSTestFlow(t, config.New())
+	remoteSeq, localSeq := uint32(tlsClientISN), uint32(tlsServerISN)
+	f.packet(false, remoteSeq, 0, SYN, nil, 0)
+	require.True(t, f.inspecting())
+	f.packet(true, localSeq, remoteSeq+1, SYN|ACK, nil, 0)
+	remoteSeq++
+	localSeq++
+	f.packet(false, remoteSeq, localSeq, ACK, nil, 0)
+	require.Equal(t, network.INCOMING, f.conn.Direction)
+
+	f.packet(false, remoteSeq, localSeq, ACK, client, len(client))
+	remoteSeq += uint32(len(client))
+	require.Equal(t, tlstags.OfferedTLSVersion12|tlstags.OfferedTLSVersion13, f.conn.TLSTags.OfferedVersions)
+	f.packet(true, localSeq, remoteSeq, ACK, server, len(server))
+	require.Equal(t, tls.VersionTLS13, int(f.conn.TLSTags.ChosenVersion))
+	require.NotZero(t, f.conn.TLSTags.CipherSuite)
+	require.False(t, f.inspecting())
+}
+
+func TestTLSInspectorLimits(t *testing.T) {
+	t.Run("max-inspections", func(t *testing.T) {
+		f := newTLSTestFlow(t, config.New())
+		f.tcp.maxTLSInspections = 2
+		flows := []*tlsTestFlow{f, f.otherFlow(defaultLocalPort + 1), f.otherFlow(defaultLocalPort + 2)}
+		for _, flow := range flows {
+			flow.handshake()
+		}
+		require.Len(t, f.tcp.tlsInspectors, 2)
+		require.False(t, flows[2].inspecting(), "the connection past the limit should not be inspected")
+	})
+
+	t.Run("max-inspections-sweeps-expired", func(t *testing.T) {
+		f := newTLSTestFlow(t, config.New())
+		f.tcp.maxTLSInspections = 1
+		f.handshake()
+		other := f.otherFlow(defaultLocalPort + 1)
+		other.nowNs = tlsInspectionTimeoutNs
+		other.handshake()
+		require.False(t, f.inspecting())
+		require.True(t, other.inspecting())
+	})
+
+	t.Run("expired", func(t *testing.T) {
+		f := newTLSTestFlow(t, config.New())
+		f.handshake()
+		f.tcp.CleanupExpiredPendingConns(tlsInspectionTimeoutNs - 1)
+		require.True(t, f.inspecting())
+		f.tcp.CleanupExpiredPendingConns(tlsInspectionTimeoutNs)
+		require.False(t, f.inspecting(), "an idle connection should not be inspected forever")
+	})
+
+	t.Run("max-segments", func(t *testing.T) {
+		f := newTLSTestFlow(t, config.New())
+		f.handshake()
+		// segments past the start of the stream, which wait for it
+		for i := range tlsMaxSegments - 1 {
+			f.sendAt(false, uint32(1+i%16), []byte{tlstags.ContentTypeHandshake})
+		}
+		require.True(t, f.inspecting())
+		f.sendAt(false, 1, []byte{tlstags.ContentTypeHandshake})
+		require.False(t, f.inspecting())
+	})
 }

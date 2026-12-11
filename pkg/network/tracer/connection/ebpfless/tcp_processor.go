@@ -80,6 +80,10 @@ type TCPProcessor struct {
 	recentlyClosed *expirable.LRU[PCAPTuple, struct{}]
 	// tlsInspectors holds the connections whose TLS handshake is being inspected
 	tlsInspectors map[PCAPTuple]*tlsInspector
+	// maxTLSInspections is the number of handshakes inspected at once
+	maxTLSInspections int
+	// tlsCleanupNs is the time of the last sweep of the expired inspections
+	tlsCleanupNs uint64
 }
 
 // TODO make this into a config value
@@ -93,11 +97,12 @@ const recentlyClosedTimeout = 1 * time.Minute
 // NewTCPProcessor constructs an empty TCPProcessor
 func NewTCPProcessor(cfg *config.Config) *TCPProcessor {
 	return &TCPProcessor{
-		cfg:              cfg,
-		pendingConns:     make(map[PCAPTuple]*connectionState, maxPendingConns),
-		establishedConns: make(map[PCAPTuple]*connectionState, cfg.MaxTrackedConnections),
-		recentlyClosed:   expirable.NewLRU[PCAPTuple, struct{}](int(cfg.MaxTrackedConnections), nil, recentlyClosedTimeout),
-		tlsInspectors:    make(map[PCAPTuple]*tlsInspector),
+		cfg:               cfg,
+		pendingConns:      make(map[PCAPTuple]*connectionState, maxPendingConns),
+		establishedConns:  make(map[PCAPTuple]*connectionState, cfg.MaxTrackedConnections),
+		recentlyClosed:    expirable.NewLRU[PCAPTuple, struct{}](int(cfg.MaxTrackedConnections), nil, recentlyClosedTimeout),
+		tlsInspectors:     make(map[PCAPTuple]*tlsInspector),
+		maxTLSInspections: maxTLSInspections,
 	}
 }
 
@@ -339,7 +344,7 @@ func (t *TCPProcessor) Process(conn *network.ConnectionStats, timestampNs uint64
 	}
 
 	if t.cfg.ProtocolClassificationEnabled && st.tcpState != connStatClosed {
-		t.inspectTLS(conn, tuple, pktType, tcp, payloadLen)
+		t.inspectTLS(conn, tuple, pktType, tcp, payloadLen, timestampNs)
 	}
 
 	// if direction is still unknown after processing, don't persist this
@@ -435,6 +440,7 @@ func (t *TCPProcessor) CleanupExpiredPendingConns(timestampNs uint64) {
 			statsTelemetry.expiredPendingConns.Inc()
 		}
 	}
+	t.cleanupTLSInspectors(timestampNs)
 }
 
 // MakeEbpflessTuple converts a network.ConnectionTuple to a PCAPTuple.
