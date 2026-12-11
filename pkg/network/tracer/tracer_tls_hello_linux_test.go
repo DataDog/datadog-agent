@@ -10,13 +10,18 @@ package tracer
 import (
 	"bufio"
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"math/big"
 	"net"
 	"slices"
 	"strconv"
@@ -934,9 +939,9 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 			counter:  &alertAfterServerHelloCounter,
 		},
 		{
-			// The test certificate isn't signed by a CA the server trusts.
+			// A fresh self-signed certificate: valid, but not signed by a CA the server trusts.
 			name:     "TLS12-Untrusted-Client-Certificate",
-			run:      rejected(requireClientCert(tls.RequireAndVerifyClientCert, nil), tls12Client(cert)),
+			run:      rejected(requireClientCert(tls.RequireAndVerifyClientCert, nil), tls12Client(selfSignedCert(t))),
 			validate: expectAlert(tlsAlertUnknownCA),
 			counter:  &alertAfterServerHelloCounter,
 		},
@@ -1188,6 +1193,23 @@ func startSinkServer(t *testing.T) string {
 		}
 	}()
 	return ln.Addr().String()
+}
+
+// selfSignedCert returns a currently valid client certificate signed by its own new key, which no trust store holds.
+func selfSignedCert(t *testing.T) tls.Certificate {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "client"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	require.NoError(t, err)
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 }
 
 // tlsTestRecord is a record that the client or the server of an exchange sends.

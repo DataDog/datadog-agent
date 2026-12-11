@@ -145,8 +145,7 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
     // Normalize the tuple once for all the map lookups and updates below. The helpers that take an unnormalized tuple
     // would each inline their own copy of normalize_tuple, and this program's size is limited (see classification_progs).
     conn_tuple_t normalized_tup = skb_tup;
-    // The side that sent this segment, for the TLS alert and ChangeCipherSpec records below
-    const __u8 tls_sender = normalize_tuple(&normalized_tup) ? TLS_CCS_DESTINATION : TLS_CCS_SOURCE;
+    normalize_tuple(&normalized_tup);
 
     // Snapshot the stack by value so all reads below share this one lookup. Older verifiers (e.g. 4.14) lose track
     // of a nullable map-value pointer that is held live across helper calls; a copy in our own frame has no such issue.
@@ -261,16 +260,9 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
             unmark_as_fully_classified(protocol_stack);
         }
         if (tls_hdr.content_type == TLS_ALERT || tls_hdr.content_type == TLS_CHANGE_CIPHER_SPEC) {
-            tls_info_wrapper_t *wrapper = __get_tls_enhanced_tags_wrapper(&normalized_tup);
-            if (!wrapper) {
-                return;
-            }
-            if (tls_hdr.content_type == TLS_ALERT) {
-                parse_tls_alert(skb, classification_ctx->skb_info.data_off + sizeof(tls_record_header_t), classification_ctx->skb_info.data_end, &tls_hdr, wrapper, tls_sender);
-            } else {
-                wrapper->cipher_spec_changed |= tls_sender;
-            }
-            return;
+            // Handled by the server program, which keeps them out of this program's size budget
+            tls_prog = CLASSIFICATION_TLS_SERVER_PROG;
+            goto tls_tail_call;
         }
         if (tls_hdr.content_type != TLS_HANDSHAKE) {
             // If the TLS record is not a handshake, we can stop here as we've already marked the protocol as TLS
@@ -545,17 +537,37 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_he
     end_tls_hello_continuation(&normalized_tup, status);
 }
 
+// Parses a ServerHello, and the alert and ChangeCipherSpec records that the entry program routes here. It only
+// updates existing tags: the entry program creates them for a handshake record, not for the other two.
 __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_handshake_server(struct __sk_buff *skb) {
     classification_context_t *classification_ctx = classification_context(skb);
     if (!classification_ctx) {
         return;
     }
-    tls_info_wrapper_t* tls_info = get_tls_enhanced_tags_wrapper(&classification_ctx->tuple);
+    conn_tuple_t normalized_tup = classification_ctx->tuple;
+    // The side that sent this segment
+    const __u8 sender = normalize_tuple(&normalized_tup) ? TLS_CCS_DESTINATION : TLS_CCS_SOURCE;
+    tls_info_wrapper_t* tls_info = __get_tls_enhanced_tags_wrapper(&normalized_tup);
     if (!tls_info) {
         return;
     }
+    skb_info_t skb_info = classification_ctx->skb_info;
+    tls_record_header_t tls_hdr;
+    if (bpf_skb_load_bytes(skb, skb_info.data_off, &tls_hdr, sizeof(tls_hdr)) < 0) {
+        return;
+    }
+    // The entry program's is_tls validated the record header.
+    if (tls_hdr.content_type == TLS_ALERT) {
+        tls_hdr.length = bpf_ntohs(tls_hdr.length);
+        parse_tls_alert(skb, skb_info.data_off + sizeof(tls_record_header_t), skb_info.data_end, &tls_hdr, tls_info, sender);
+        return;
+    }
+    if (tls_hdr.content_type == TLS_CHANGE_CIPHER_SPEC) {
+        tls_info->cipher_spec_changed |= sender;
+        return;
+    }
     tls_hello_resume_t resume = {0};
-    parse_tls_hello(skb, classification_ctx->skb_info.data_off, classification_ctx->skb_info.data_end, tls_info, false, &resume);
+    parse_tls_hello(skb, skb_info.data_off, skb_info.data_end, tls_info, false, &resume);
 }
 
 // The only API-layer program (gRPC) needs an HTTP2 application layer, which queues and dbs never set,
