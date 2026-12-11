@@ -1,3 +1,6 @@
+load("@rules_python//python:py_binary.bzl", "py_binary")
+load("@rules_python//python:py_test.bzl", "py_test")
+
 package(default_visibility = ["//visibility:public"])
 
 platform(
@@ -55,4 +58,19 @@ filegroup(
         "@platforms//os:macos",
         "@platforms//cpu:arm64",
     ],
+)
+
+py_binary(
+    name = "analyze_bench",
+    srcs = ["analyze_bench.py"],
+)
+
+py_test(
+    name = "analyze_bench_test",
+    srcs = [
+        "analyze_bench.py",
+        "analyze_bench_test.py",
+    ],
+    imports = ["."],
+    main = "analyze_bench_test.py",
 )

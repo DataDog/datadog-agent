@@ -1,0 +1,265 @@
+"""Unit tests for analyze_bench.py with positive and negative control fixtures."""
+
+from __future__ import annotations
+
+import gzip
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import analyze_bench
+
+
+def _encode_varint(v: int) -> bytes:
+    if v < 0:
+        v &= (1 << 64) - 1
+    out = bytearray()
+    while True:
+        b = v & 0x7F
+        v >>= 7
+        if v:
+            out.append(b | 0x80)
+        else:
+            out.append(b)
+            return bytes(out)
+
+
+def _field_varint(field_num: int, val: int) -> bytes:
+    return _encode_varint((field_num << 3) | 0) + _encode_varint(val)
+
+
+def _field_bytes(field_num: int, data: bytes) -> bytes:
+    return _encode_varint((field_num << 3) | 2) + _encode_varint(len(data)) + data
+
+
+def _delimited(msg: bytes) -> bytes:
+    return _encode_varint(len(msg)) + msg
+
+
+def _make_duration(ms: float) -> bytes:
+    secs = int(ms // 1000)
+    nanos = int((ms - secs * 1000) * 1_000_000)
+    return _field_varint(1, secs) + _field_varint(2, nanos)
+
+
+def _make_timestamp(secs: int, nanos: int = 0) -> bytes:
+    return _field_varint(1, secs) + _field_varint(2, nanos)
+
+
+def _build_compact_log(spawns: list[dict]) -> bytes:
+    chunks: list[bytes] = []
+    next_id = 1
+    for sp in spawns:
+        output_msgs: list[bytes] = []
+        for out_path, digest_hash, size_bytes in sp["outputs"]:
+            fid = next_id
+            next_id += 1
+            digest_msg = _field_bytes(1, digest_hash.encode()) + _field_varint(2, size_bytes)
+            file_msg = _field_bytes(1, out_path.encode()) + _field_bytes(2, digest_msg)
+            chunks.append(_delimited(_field_varint(1, fid) + _field_bytes(3, file_msg)))
+            output_msgs.append(_field_bytes(6, _field_varint(5, fid)))
+
+        metrics_msg = (
+            _field_bytes(1, _make_duration(sp.get("total_ms", 200)))
+            + _field_bytes(4, _make_duration(sp.get("fetch_ms", 20)))
+            + _field_bytes(5, _make_duration(sp.get("queue_ms", 5)))
+            + _field_bytes(6, _make_duration(sp.get("setup_ms", 10)))
+            + _field_bytes(7, _make_duration(sp.get("upload_ms", 15)))
+            + _field_bytes(8, _make_duration(sp.get("exec_ms", 150)))
+            + _field_bytes(20, _make_timestamp(sp.get("start_s", 1700000000)))
+        )
+        spawn_msg = (
+            b"".join(output_msgs)
+            + _field_bytes(7, sp["target"].encode())
+            + _field_bytes(8, sp["mnemonic"].encode())
+            + _field_bytes(11, sp["runner"].encode())
+            + _field_bytes(18, metrics_msg)
+        )
+        chunks.append(_delimited(_field_bytes(7, spawn_msg)))
+    return b"".join(chunks)
+
+
+def _write_run_fixture(
+    root: Path,
+    scenario: str,
+    mode: str,
+    run: int,
+    spawns: list[dict],
+    wall_ms: float,
+    prom_before: str = "",
+    prom_after: str = "",
+) -> None:
+    stem = f"{scenario}-{mode}-r{run}"
+    exec_path = root / f"{stem}.binpb"
+    exec_path.write_bytes(_build_compact_log(spawns))
+
+    profile_path = root / f"{stem}.profile.gz"
+    profile_payload = {
+        "traceEvents": [
+            {"cat": "build", "ts": 0, "dur": int(wall_ms * 1000)},
+            {"cat": "critical path component", "ts": 1000, "dur": int(wall_ms * 500)},
+        ]
+    }
+    with gzip.open(profile_path, "wt", encoding="utf-8") as fh:
+        json.dump(profile_payload, fh)
+
+    csv_path = root / f"{stem}.cpu.csv"
+    csv_path.write_text(
+        "ts,process,cpu_pct,rss_kib\n" "1,kernel_task,12.5,0\n" "1,bb_worker,35.0,102400\n" "1,bb_storage,5.0,65536\n",
+        encoding="utf-8",
+    )
+
+    before_path = root / f"{stem}.storage.before.prom"
+    after_path = root / f"{stem}.storage.after.prom"
+    before_path.write_text(prom_before, encoding="utf-8")
+    after_path.write_text(prom_after, encoding="utf-8")
+
+    meta = {
+        "scenario": scenario,
+        "mode": mode,
+        "run": run,
+        "wall_ms": wall_ms,
+        "exec_log": exec_path.name,
+        "profile": profile_path.name,
+        "cpu_rss_csv": csv_path.name,
+        "storage_metrics_before": before_path.name,
+        "storage_metrics_after": after_path.name,
+    }
+    (root / f"run-{stem}.json").write_text(json.dumps(meta), encoding="utf-8")
+
+
+class AnalyzeBenchTest(unittest.TestCase):
+    def test_positive_four_modes_parity_concurrency_and_zero_upstream_writes(self) -> None:
+        prom_before = (
+            'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
+            '{backend_type="grpc",name="ContentAddressableStorage",operation="Get"} 10\n'
+            'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
+            '{backend_type="grpc",name="ContentAddressableStorage",operation="Put"} 0\n'
+        )
+        prom_after = (
+            'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
+            '{backend_type="grpc",name="ContentAddressableStorage",operation="Get"} 14\n'
+            'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
+            '{backend_type="grpc",name="ContentAddressableStorage",operation="Put"} 0\n'
+        )
+        spawns = [
+            {
+                "target": f"//pkg:t{i}",
+                "mnemonic": "Genrule",
+                "runner": "remote",
+                "start_s": 1700000000,
+                "exec_ms": 1500,
+                "outputs": [(f"bazel-out/t{i}.txt", f"deadbeef{i}", 42)],
+            }
+            for i in range(4)
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for idx, mode in enumerate(("native-1dir", "native-4dir", "nfsv4.0-4dir", "nfsv4.1-4dir")):
+                _write_run_fixture(
+                    root,
+                    scenario="compile",
+                    mode=mode,
+                    run=1,
+                    spawns=spawns,
+                    wall_ms=1000.0 + idx * 100.0,
+                    prom_before=prom_before,
+                    prom_after=prom_after,
+                )
+            md_out = root / "report.md"
+            json_out = root / "report.json"
+            rc = analyze_bench.main(
+                [
+                    str(root),
+                    "--markdown-out",
+                    str(md_out),
+                    "--json-out",
+                    str(json_out),
+                    "--check-zero-upstream-writes",
+                ]
+            )
+            self.assertEqual(rc, 0)
+            report = json.loads(json_out.read_text(encoding="utf-8"))
+            self.assertEqual(report["errors"], [])
+            self.assertTrue(report["parity"]["compile"]["parity_ok"])
+            self.assertEqual(len(report["summary"]), 4)
+            self.assertEqual(report["summary"][0]["max_concurrency_overlap"], 4)
+            self.assertEqual(report["summary"][0]["secondary_reads"], 4.0)
+            self.assertEqual(report["summary"][0]["secondary_writes"], 0.0)
+            self.assertIn("Output Digest Parity", md_out.read_text(encoding="utf-8"))
+
+    def test_negative_digest_mismatch_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base_spawns = [
+                {
+                    "target": "//pkg:a",
+                    "mnemonic": "Genrule",
+                    "runner": "remote",
+                    "outputs": [("bazel-out/a.txt", "aaaa1111", 10)],
+                }
+            ]
+            bad_spawns = [
+                {
+                    "target": "//pkg:a",
+                    "mnemonic": "Genrule",
+                    "runner": "remote",
+                    "outputs": [("bazel-out/a.txt", "bbbb2222", 10)],
+                }
+            ]
+            _write_run_fixture(root, "compile", "native-1dir", 1, base_spawns, 500.0)
+            _write_run_fixture(root, "compile", "nfsv4.1-4dir", 1, bad_spawns, 550.0)
+            rc = analyze_bench.main([str(root), "--markdown-out", str(root / "r.md")])
+            self.assertNotEqual(rc, 0)
+
+    def test_negative_local_fallback_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            spawns = [
+                {
+                    "target": "//pkg:a",
+                    "mnemonic": "Genrule",
+                    "runner": "darwin-sandbox",
+                    "outputs": [("bazel-out/a.txt", "aaaa1111", 10)],
+                }
+            ]
+            _write_run_fixture(root, "compile", "native-1dir", 1, spawns, 500.0)
+            rc = analyze_bench.main([str(root), "--markdown-out", str(root / "r.md")])
+            self.assertNotEqual(rc, 0)
+
+    def test_negative_upstream_write_rejected(self) -> None:
+        prom_before = (
+            'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
+            '{backend_type="grpc",name="ContentAddressableStorage",operation="Put"} 0\n'
+        )
+        prom_after = (
+            'buildbarn_blobstore_blob_access_operations_duration_seconds_count'
+            '{backend_type="grpc",name="ContentAddressableStorage",operation="Put"} 1\n'
+        )
+        spawns = [
+            {
+                "target": "//pkg:a",
+                "mnemonic": "Genrule",
+                "runner": "remote",
+                "outputs": [("bazel-out/a.txt", "aaaa1111", 10)],
+            }
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_run_fixture(
+                root,
+                "compile",
+                "native-1dir",
+                1,
+                spawns,
+                500.0,
+                prom_before=prom_before,
+                prom_after=prom_after,
+            )
+            rc = analyze_bench.main([str(root), "--markdown-out", str(root / "r.md"), "--check-zero-upstream-writes"])
+            self.assertNotEqual(rc, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
