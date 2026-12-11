@@ -104,7 +104,11 @@ func (p *FlareProvider) ProvideFlare(ctx context.Context, fb flaretypes.FlareBui
 	defer cancel()
 
 	scanRequest := NewHostScanRequest()
-	scanResult := globalScanner.PerformScan(ctx, scanRequest, globalScanner.GetCollector(scanRequest.Collector()))
+	collector := globalScanner.GetCollector(scanRequest.Collector())
+	if collector == nil {
+		return nil
+	}
+	scanResult := globalScanner.PerformScan(ctx, scanRequest, collector)
 	if scanResult.Error != nil {
 		return scanResult.Error
 	}
