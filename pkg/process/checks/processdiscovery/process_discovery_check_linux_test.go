@@ -5,14 +5,15 @@
 
 //go:build linux
 
-package checks
+package processdiscovery
 
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
-	"github.com/stretchr/testify/assert"
 )
 
 func TestProcessDiscoveryLinuxRunsInCoreAgent(t *testing.T) {

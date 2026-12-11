@@ -43,12 +43,12 @@ func TestFormatUserUsesHostPasswdAndPreservesUnresolvedName(t *testing.T) {
 	probe := NewLookupIDProbe(cfg)
 	probe.lookupID = func(string) (*user.User, error) { return nil, errors.New("unknown user") }
 
-	resolved := formatUser(&procutil.Process{Uids: []int32{432}, Gids: []int32{543}}, probe)
+	resolved := FormatUser(&procutil.Process{Uids: []int32{432}, Gids: []int32{543}}, probe)
 	assert.Equal(t, "host-user", resolved.Name)
 	assert.Equal(t, int32(432), resolved.Uid)
 	assert.Equal(t, int32(543), resolved.Gid)
 
-	unresolved := formatUser(&procutil.Process{Uids: []int32{433}}, probe)
+	unresolved := FormatUser(&procutil.Process{Uids: []int32{433}}, probe)
 	assert.Empty(t, unresolved.Name)
 	assert.Equal(t, int32(433), unresolved.Uid)
 }

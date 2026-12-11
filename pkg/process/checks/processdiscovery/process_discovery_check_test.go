@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-package checks
+package processdiscovery
 
 import (
 	"testing"
@@ -16,6 +16,7 @@ import (
 
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
+	"github.com/DataDog/datadog-agent/pkg/process/checks"
 	"github.com/DataDog/datadog-agent/pkg/process/procutil"
 	"github.com/DataDog/datadog-agent/pkg/process/procutil/mocks"
 )
@@ -30,7 +31,7 @@ func processDiscoveryCheckWithMockProbe(t *testing.T) (*ProcessDiscoveryCheck, *
 			{CoreId: "4"},
 		},
 	}
-	info := &HostInfo{
+	info := &checks.HostInfo{
 		SystemInfo: sysInfo,
 	}
 
@@ -38,24 +39,24 @@ func processDiscoveryCheckWithMockProbe(t *testing.T) (*ProcessDiscoveryCheck, *
 		probe:      probe,
 		scrubber:   procutil.NewDefaultDataScrubber(),
 		info:       info,
-		userProbe:  NewLookupIDProbe(configmock.New(t)),
+		userProbe:  checks.NewLookupIDProbe(configmock.New(t)),
 		initCalled: true,
 	}, probe
 }
 
 func TestProcessDiscoveryCheck(t *testing.T) {
-	prev := GetMaxBatchSize
+	prev := checks.GetMaxBatchSize
 	defer func() {
-		GetMaxBatchSize = prev
+		checks.GetMaxBatchSize = prev
 	}()
 
 	maxBatchSize := 10
-	GetMaxBatchSize = func(pkgconfigmodel.Reader) int { return maxBatchSize }
+	checks.GetMaxBatchSize = func(pkgconfigmodel.Reader) int { return maxBatchSize }
 
 	check := NewProcessDiscoveryCheck(configmock.New(t), configmock.NewSystemProbe(t))
 	check.Init(
-		&SysProbeConfig{},
-		&HostInfo{
+		&checks.SysProbeConfig{},
+		&checks.HostInfo{
 			SystemInfo: &model.SystemInfo{
 				Cpus:        []*model.CPUInfo{{Number: 0}},
 				TotalMemory: 0,
@@ -65,7 +66,7 @@ func TestProcessDiscoveryCheck(t *testing.T) {
 	)
 
 	// Test check runs without error
-	result, err := check.Run(GetTestGroupID(0), nil)
+	result, err := check.Run(checks.GetTestGroupID(0), nil)
 	assert.NoError(t, err)
 
 	// Test that result has the proper number of chunks, and that those chunks are of the correct type
@@ -107,19 +108,19 @@ func TestProcessDiscoveryCheckChunking(t *testing.T) {
 
 			// mock processes
 			now := time.Now().Unix()
-			proc1 := makeProcessWithCreateTime(1, "git clone google.com", now)
-			proc2 := makeProcessWithCreateTime(2, "mine-bitcoins -all -x", now+1)
-			proc3 := makeProcessWithCreateTime(3, "foo --version", now+2)
-			proc4 := makeProcessWithCreateTime(4, "foo -bar -bim", now+3)
-			proc5 := makeProcessWithCreateTime(5, "datadog-process-agent --cfgpath datadog.conf", now+2)
+			proc1 := checks.MakeProcessWithCreateTime(1, "git clone google.com", now)
+			proc2 := checks.MakeProcessWithCreateTime(2, "mine-bitcoins -all -x", now+1)
+			proc3 := checks.MakeProcessWithCreateTime(3, "foo --version", now+2)
+			proc4 := checks.MakeProcessWithCreateTime(4, "foo -bar -bim", now+3)
+			proc5 := checks.MakeProcessWithCreateTime(5, "datadog-process-agent --cfgpath datadog.conf", now+2)
 
 			processesByPid := map[int32]*procutil.Process{1: proc1, 2: proc2, 3: proc3, 4: proc4, 5: proc5}
 			probe.On("ProcessesByPID", mock.Anything, mock.Anything).
 				Return(processesByPid, nil)
 
 			// Test second check runs without error and has correct number of chunks
-			check.Run(GetTestGroupID(0), GetChunkingOption(tc.noChunking))
-			actual, err := check.Run(GetTestGroupID(0), GetChunkingOption(tc.noChunking))
+			check.Run(checks.GetTestGroupID(0), checks.GetChunkingOption(tc.noChunking))
+			actual, err := check.Run(checks.GetTestGroupID(0), checks.GetChunkingOption(tc.noChunking))
 			require.NoError(t, err)
 			assert.Len(t, actual.Payloads(), tc.expectedPayloadLength)
 		})

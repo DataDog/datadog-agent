@@ -6,9 +6,7 @@
 package checks
 
 import (
-	"math/rand"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 
@@ -28,36 +26,6 @@ func procsToHash(procs []*procutil.Process) (procsByPid map[int32]*procutil.Proc
 		procsByPid[p.Pid] = p
 	}
 	return
-}
-
-func makeProcess(pid int32, cmdline string) *procutil.Process {
-	return &procutil.Process{
-		Pid:     pid,
-		Cmdline: strings.Split(cmdline, " "),
-		Stats:   makeProcessStats(),
-	}
-}
-
-func makeProcessStats() *procutil.Stats {
-	return &procutil.Stats{
-		CPUPercent: &procutil.CPUPercentStat{
-			UserPct:   float64(rand.Uint64()),
-			SystemPct: float64(rand.Uint64()),
-		},
-		MemInfo: &procutil.MemoryInfoStat{
-			RSS: rand.Uint64(),
-			VMS: rand.Uint64(),
-		},
-		MemInfoEx:   &procutil.MemoryInfoExStat{},
-		IOStat:      &procutil.IOCountersStat{},
-		CtxSwitches: &procutil.NumCtxSwitchesStat{},
-	}
-}
-
-func makeProcessWithCreateTime(pid int32, cmdline string, createTime int64) *procutil.Process {
-	p := makeProcess(pid, cmdline)
-	p.Stats.CreateTime = createTime
-	return p
 }
 
 func makeProcessModel(t *testing.T, process *procutil.Process, processContext []string) *model.Process {
@@ -162,7 +130,7 @@ func TestFormatCommand(t *testing.T) {
 		Ppid: 1,
 		Exe:  "git",
 	}
-	assert.Equal(t, expected, formatCommand(process))
+	assert.Equal(t, expected, FormatCommand(process))
 }
 
 func TestFormatIO(t *testing.T) {

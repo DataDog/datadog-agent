@@ -154,7 +154,7 @@ func (p *ProcessCheck) Init(syscfg *SysProbeConfig, info *HostInfo, oneShot bool
 	p.hostInfo = info
 	p.sysProbeConfig = syscfg
 	p.loadZombieConfig()
-	p.probe = newProcessProbe(p.config,
+	p.probe = NewProcessProbe(p.config,
 		procutil.WithPermission(syscfg.ProcessModuleEnabled),
 		procutil.WithIgnoreZombieProcesses(p.ignoreZombieProcesses))
 	sharedContainerProvider, err := proccontainers.GetSharedContainerProvider()
@@ -184,7 +184,7 @@ func (p *ProcessCheck) Init(syscfg *SysProbeConfig, info *HostInfo, oneShot bool
 		p.skipAmount = pkgconfigsetup.DefaultProcessDiscoveryHintFrequency
 	}
 
-	initScrubber(p.config, p.scrubber)
+	InitScrubber(p.config, p.scrubber)
 
 	p.disallowList = initDisallowList(p.config)
 
@@ -626,8 +626,8 @@ func fmtProcesses(
 		proc := &model.Process{
 			Pid:                    fp.Pid,
 			NsPid:                  fp.NsPid,
-			Command:                formatCommand(fp),
-			User:                   formatUser(fp, lookupIDProbe),
+			Command:                FormatCommand(fp),
+			User:                   FormatUser(fp, lookupIDProbe),
 			Memory:                 formatMemory(fp.Stats),
 			Cpu:                    formatCPU(fp.Stats, lastProcs[fp.Pid].Stats, syst2, syst1),
 			CreateTime:             fp.Stats.CreateTime,
@@ -672,7 +672,8 @@ func fmtProcesses(
 	return procsByCtr
 }
 
-func formatCommand(fp *procutil.Process) *model.Command {
+// FormatCommand returns a Command model
+func FormatCommand(fp *procutil.Process) *model.Command {
 	return &model.Command{
 		Args:   fp.Cmdline,
 		Cwd:    fp.Cwd,
@@ -837,7 +838,7 @@ func mergeProcWithSysprobeStats(procs map[int32]*procutil.Process, pStats *model
 	}
 }
 
-func initScrubber(config pkgconfigmodel.Reader, scrubber *procutil.DataScrubber) {
+func InitScrubber(config pkgconfigmodel.Reader, scrubber *procutil.DataScrubber) {
 	// Enable/Disable the DataScrubber to obfuscate process args
 	scrubber.Enabled = config.GetBool(configScrubArgs)
 

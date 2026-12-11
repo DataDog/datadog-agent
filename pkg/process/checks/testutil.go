@@ -7,6 +7,13 @@
 
 package checks
 
+import (
+	"math/rand"
+	"strings"
+
+	"github.com/DataDog/datadog-agent/pkg/process/procutil"
+)
+
 func GetTestGroupID(groupID int32) func() int32 {
 	return func() int32 {
 		return groupID
@@ -16,4 +23,34 @@ func GetTestGroupID(groupID int32) func() int32 {
 // GetChunkingOption returns chunking and no chunking RunOptions
 func GetChunkingOption(noChunking bool) *RunOptions {
 	return &RunOptions{RunStandard: true, NoChunking: noChunking}
+}
+
+func MakeProcessWithCreateTime(pid int32, cmdline string, createTime int64) *procutil.Process {
+	p := makeProcess(pid, cmdline)
+	p.Stats.CreateTime = createTime
+	return p
+}
+
+func makeProcess(pid int32, cmdline string) *procutil.Process {
+	return &procutil.Process{
+		Pid:     pid,
+		Cmdline: strings.Split(cmdline, " "),
+		Stats:   makeProcessStats(),
+	}
+}
+
+func makeProcessStats() *procutil.Stats {
+	return &procutil.Stats{
+		CPUPercent: &procutil.CPUPercentStat{
+			UserPct:   float64(rand.Uint64()),
+			SystemPct: float64(rand.Uint64()),
+		},
+		MemInfo: &procutil.MemoryInfoStat{
+			RSS: rand.Uint64(),
+			VMS: rand.Uint64(),
+		},
+		MemInfoEx:   &procutil.MemoryInfoExStat{},
+		IOStat:      &procutil.IOCountersStat{},
+		CtxSwitches: &procutil.NumCtxSwitchesStat{},
+	}
 }

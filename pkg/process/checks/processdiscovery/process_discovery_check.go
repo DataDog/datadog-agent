@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-package checks
+package processdiscovery
 
 import (
 	"errors"
@@ -11,6 +11,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/config/env"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
+	"github.com/DataDog/datadog-agent/pkg/process/checks"
 	"github.com/DataDog/datadog-agent/pkg/process/util/coreagent"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -26,7 +27,7 @@ func NewProcessDiscoveryCheck(config pkgconfigmodel.Reader, sysConfig pkgconfigm
 		config:    config,
 		sysConfig: sysConfig,
 		scrubber:  procutil.NewDefaultDataScrubber(),
-		userProbe: NewLookupIDProbe(config),
+		userProbe: checks.NewLookupIDProbe(config),
 	}
 }
 
@@ -39,21 +40,21 @@ type ProcessDiscoveryCheck struct {
 
 	probe      procutil.Probe
 	scrubber   *procutil.DataScrubber
-	userProbe  *LookupIDProbe
-	info       *HostInfo
+	userProbe  *checks.LookupIDProbe
+	info       *checks.HostInfo
 	initCalled bool
 
 	maxBatchSize int
 }
 
 // Init initializes the ProcessDiscoveryCheck. It is a runtime error to call Run without first having called Init.
-func (d *ProcessDiscoveryCheck) Init(syscfg *SysProbeConfig, info *HostInfo, _ bool) error {
+func (d *ProcessDiscoveryCheck) Init(syscfg *checks.SysProbeConfig, info *checks.HostInfo, _ bool) error {
 	d.info = info
 	d.initCalled = true
-	initScrubber(d.config, d.scrubber)
-	d.probe = newProcessProbe(d.config, procutil.WithPermission(syscfg.ProcessModuleEnabled))
+	checks.InitScrubber(d.config, d.scrubber)
+	d.probe = checks.NewProcessProbe(d.config, procutil.WithPermission(syscfg.ProcessModuleEnabled))
 
-	d.maxBatchSize = GetMaxBatchSize(d.config)
+	d.maxBatchSize = checks.GetMaxBatchSize(d.config)
 	return nil
 }
 
@@ -64,7 +65,7 @@ func (d *ProcessDiscoveryCheck) IsEnabled() bool {
 	}
 
 	// The Process and Process Discovery checks are mutually exclusive
-	if IsProcessCheckEnabled(d.config, d.sysConfig) {
+	if checks.IsProcessCheckEnabled(d.config, d.sysConfig) {
 		return false
 	}
 
@@ -82,7 +83,7 @@ func (d *ProcessDiscoveryCheck) SupportsRunOptions() bool {
 }
 
 // Name returns the name of the ProcessDiscoveryCheck.
-func (d *ProcessDiscoveryCheck) Name() string { return DiscoveryCheckName }
+func (d *ProcessDiscoveryCheck) Name() string { return checks.DiscoveryCheckName }
 
 // Realtime returns a value that says whether this check should be run in real time.
 func (d *ProcessDiscoveryCheck) Realtime() bool { return false }
@@ -92,7 +93,7 @@ func (d *ProcessDiscoveryCheck) ShouldSaveLastRun() bool { return true }
 
 // Run collects process metadata, and packages it into a CollectorProcessDiscovery payload to be sent.
 // It is a runtime error to call Run without first having called Init.
-func (d *ProcessDiscoveryCheck) Run(nextGroupID func() int32, options *RunOptions) (RunResult, error) {
+func (d *ProcessDiscoveryCheck) Run(nextGroupID func() int32, options *checks.RunOptions) (checks.RunResult, error) {
 	if !d.initCalled {
 		return nil, errors.New("ProcessDiscoveryCheck.Run called before Init")
 	}
@@ -131,21 +132,21 @@ func (d *ProcessDiscoveryCheck) Run(nextGroupID func() int32, options *RunOption
 		}
 	}
 
-	return StandardRunResult(payload), nil
+	return checks.StandardRunResult(payload), nil
 }
 
 // Cleanup frees any resource held by the ProcessDiscoveryCheck before the agent exits
 func (d *ProcessDiscoveryCheck) Cleanup() {}
 
-func pidMapToProcDiscoveries(pidMap map[int32]*procutil.Process, userProbe *LookupIDProbe, scrubber *procutil.DataScrubber) []*model.ProcessDiscovery {
+func pidMapToProcDiscoveries(pidMap map[int32]*procutil.Process, userProbe *checks.LookupIDProbe, scrubber *procutil.DataScrubber) []*model.ProcessDiscovery {
 	pd := make([]*model.ProcessDiscovery, 0, len(pidMap))
 	for _, proc := range pidMap {
 		proc.Cmdline = scrubber.ScrubProcessCommand(proc)
 		pd = append(pd, &model.ProcessDiscovery{
 			Pid:        proc.Pid,
 			NsPid:      proc.NsPid,
-			Command:    formatCommand(proc),
-			User:       formatUser(proc, userProbe),
+			Command:    checks.FormatCommand(proc),
+			User:       checks.FormatUser(proc, userProbe),
 			CreateTime: proc.Stats.CreateTime,
 		})
 	}

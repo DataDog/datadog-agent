@@ -447,7 +447,7 @@ func TestOnlyEnvConfigArgsScrubbingEnabled(t *testing.T) {
 	t.Setenv("DD_CUSTOM_SENSITIVE_WORDS", "*password*,consul_token,*api_key")
 
 	scrubber := procutil.NewDefaultDataScrubber()
-	initScrubber(cfg, scrubber)
+	InitScrubber(cfg, scrubber)
 
 	assert.True(t, scrubber.Enabled)
 
@@ -474,7 +474,7 @@ func TestOnlyEnvConfigArgsScrubbingDisabled(t *testing.T) {
 	t.Setenv("DD_CUSTOM_SENSITIVE_WORDS", "*password*,consul_token,*api_key")
 
 	scrubber := procutil.NewDefaultDataScrubber()
-	initScrubber(cfg, scrubber)
+	InitScrubber(cfg, scrubber)
 
 	assert.False(t, scrubber.Enabled)
 

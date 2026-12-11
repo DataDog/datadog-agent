@@ -24,7 +24,8 @@ var (
 	hostCPUCount = system.HostCPUCount
 )
 
-func formatUser(fp *procutil.Process, uidProbe *LookupIDProbe) *model.ProcessUser {
+// FormatUser returns a ProcessUser model
+func FormatUser(fp *procutil.Process, uidProbe *LookupIDProbe) *model.ProcessUser {
 	var username string
 	var uid, gid int32
 	if len(fp.Uids) > 0 {
