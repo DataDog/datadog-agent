@@ -17,7 +17,6 @@ import (
 	"strconv"
 	"sync"
 
-	secrets "github.com/DataDog/datadog-agent/comp/core/secrets/def"
 	corestatus "github.com/DataDog/datadog-agent/comp/core/status"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	gnmidef "github.com/DataDog/datadog-agent/comp/networkdevices/gnmi/def"
@@ -34,7 +33,6 @@ type Requires struct {
 	compdef.In
 
 	Lifecycle compdef.Lifecycle
-	Secrets   secrets.Component
 }
 
 // Provides defines the output of the gnmi component.
@@ -49,8 +47,6 @@ type component struct {
 	// ctx is the parent of every device client. It is cancelled on stop.
 	ctx    context.Context
 	cancel context.CancelFunc
-
-	secrets secrets.Component
 
 	// profiles is the source of device profiles.
 	profiles profile.Provider
@@ -77,7 +73,6 @@ func NewComponent(reqs Requires) Provides {
 	comp := &component{
 		ctx:      ctx,
 		cancel:   cancel,
-		secrets:  reqs.Secrets,
 		profiles: profile.NewEmbeddedProvider(),
 		devices:  make(map[string]*device),
 		live:     make(map[*device]struct{}),

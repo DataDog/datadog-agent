@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
-	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/names"
 	gnmidef "github.com/DataDog/datadog-agent/comp/networkdevices/gnmi/def"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/sender"
 	"github.com/DataDog/datadog-agent/pkg/collector/check"
@@ -68,24 +67,12 @@ func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigD
 	if err != nil {
 		return fmt.Errorf("build config failed: %w", err)
 	}
-	if instance.PasswordSecret != "" && provider != names.File {
-		// The secrets backend restricts handles by the Kubernetes namespace and
-		// image of the config, which this check cannot supply. Only accept
-		// operator-written configuration files, never pod, service or other
-		// dynamically discovered configurations.
-		return fmt.Errorf("password_secret is only supported in configuration files, not in configurations from provider %q", provider)
-	}
 	profile, err := c.devices.Profile(instance.Profile)
 	if err != nil {
 		return fmt.Errorf("build config failed: %w", err)
 	}
 	checkConfig := &config.CheckConfig{Instance: *instance, Profile: *profile}
-	var credentials gnmidef.CredentialProvider
-	if instance.PasswordSecret != "" {
-		credentials = c.devices.SecretCredentials(instance.Username, instance.PasswordSecret)
-	} else {
-		credentials = gnmidef.InlineCredentials(instance.Username, instance.Password)
-	}
+	credentials := gnmidef.InlineCredentials(instance.Username, instance.Password)
 	log.Debugf("gNMI configuration: %s", checkConfig.String())
 
 	instanceName := fmt.Sprintf("%s:%d", checkConfig.Instance.Address, checkConfig.Instance.Port)

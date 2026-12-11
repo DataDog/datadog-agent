@@ -10,7 +10,6 @@ go_library(
     importpath = "github.com/DataDog/datadog-agent/comp/networkdevices/gnmi/impl",
     visibility = ["//visibility:public"],
     deps = [
-        "//comp/core/secrets/def",
         "//comp/core/status",
         "//comp/def",
         "//comp/networkdevices/gnmi/def",
@@ -32,7 +31,6 @@ dd_agent_go_test(
     ],
     embed = [":impl"],
     deps = [
-        "//comp/core/secrets/mock",
         "//comp/def",
         "//comp/networkdevices/gnmi/def",
         "//pkg/collector/corechecks/network-devices/gnmi/config",

@@ -16,7 +16,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	secretsmock "github.com/DataDog/datadog-agent/comp/core/secrets/mock"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	gnmidef "github.com/DataDog/datadog-agent/comp/networkdevices/gnmi/def"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/config"
@@ -276,23 +275,4 @@ func TestStopClosesReplacedDevices(t *testing.T) {
 	c := provides.Comp.(*component)
 	assert.Empty(t, c.live)
 	assert.Empty(t, c.devices)
-}
-
-func TestRegisterSameSecretConfigReturnsExistingDevice(t *testing.T) {
-	resolver := secretsmock.New(t)
-	resolver.SetSecrets(map[string]string{"pw": "s3cret"})
-	lifecycle := compdef.NewTestLifecycle(t)
-	provides := NewComponent(Requires{Lifecycle: lifecycle, Secrets: resolver})
-	defer func() { require.NoError(t, lifecycle.Stop(context.Background())) }()
-
-	cfg := func() gnmidef.DeviceConfig {
-		c := testConfig(1)
-		c.Credentials = provides.Comp.SecretCredentials("user", "pw")
-		return c
-	}
-	first, err := provides.Comp.Register(context.Background(), cfg())
-	require.NoError(t, err)
-	second, err := provides.Comp.Register(context.Background(), cfg())
-	require.NoError(t, err)
-	assert.Same(t, first, second)
 }

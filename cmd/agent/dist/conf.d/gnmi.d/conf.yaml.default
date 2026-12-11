@@ -24,19 +24,10 @@ instances:
     #
     # username: <USERNAME>
 
-    ## @param password - string - required unless `password_secret` is set
+    ## @param password - string - required
     ## Password used to authenticate to the gNMI target.
     #
     # password: <PASSWORD>
-
-    ## @param password_secret - string - optional
-    ## Name of a secret in the Agent secrets backend to use as the password,
-    ## instead of `password` (the two are mutually exclusive). The secret is
-    ## looked up each time the Agent contacts the device, so a rotated secret
-    ## is picked up when `secret_refresh_interval` is set. Requires a configured
-    ## secrets backend (`secret_backend_type` or `secret_backend_command`).
-    #
-    # password_secret: <SECRET_NAME>
 
     ## @param use_tls - boolean - optional - default: true
     ## Use TLS to secure the gNMI connection. Disabling TLS sends device credentials

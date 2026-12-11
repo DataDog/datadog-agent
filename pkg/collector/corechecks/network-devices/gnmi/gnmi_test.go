@@ -229,21 +229,3 @@ func testComponent(t *testing.T) gnmidef.Component {
 	comp, _ := gnmitest.NewComponent(t)
 	return comp
 }
-
-func TestConfigureRejectsPasswordSecretFromDiscoveredConfig(t *testing.T) {
-	rawInstance := integration.Data(`
-address: 127.0.0.1
-port: 57400
-username: user
-password_secret: some_secret
-profile: interface-stats
-`)
-	factoryOpt := gnmi.Factory(testComponent(t))
-	checkFactory, ok := factoryOpt.Get()
-	require.True(t, ok)
-	checkInstance := checkFactory()
-
-	mockSender := mocksender.NewMockSender(t, "")
-	err := checkInstance.Configure(mockSender.GetSenderManager(), integration.FakeConfigHash, rawInstance, []byte(""), "test", "kubernetes-container-allinone")
-	require.ErrorContains(t, err, "password_secret is only supported in configuration files")
-}

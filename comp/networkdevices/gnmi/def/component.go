@@ -185,10 +185,4 @@ type Component interface {
 	// Profile returns the profile with this name or path from the component's
 	// profile provider.
 	Profile(name string) (*config.ProfileDefinition, error)
-
-	// SecretCredentials returns a CredentialProvider whose password is the
-	// Agent secrets backend secret with this name (the part inside ENC[...]).
-	// The secret is looked up every time credentials are needed, so a refreshed
-	// secret reaches a running device without reloading the check.
-	SecretCredentials(username, secretName string) CredentialProvider
 }

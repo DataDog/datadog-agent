@@ -10,7 +10,6 @@ import (
 	"context"
 	"testing"
 
-	secretsmock "github.com/DataDog/datadog-agent/comp/core/secrets/mock"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	gnmidef "github.com/DataDog/datadog-agent/comp/networkdevices/gnmi/def"
 	gnmiimpl "github.com/DataDog/datadog-agent/comp/networkdevices/gnmi/impl"
@@ -26,7 +25,7 @@ func (l *lifecycle) Append(h compdef.Hook) { l.hooks = append(l.hooks, h) }
 func NewComponent(t testing.TB) (gnmidef.Component, func() map[string]interface{}) {
 	t.Helper()
 	lc := &lifecycle{}
-	provides := gnmiimpl.NewComponent(gnmiimpl.Requires{Lifecycle: lc, Secrets: secretsmock.New(t)})
+	provides := gnmiimpl.NewComponent(gnmiimpl.Requires{Lifecycle: lc})
 	t.Cleanup(func() {
 		for _, h := range lc.hooks {
 			if h.OnStop != nil {
