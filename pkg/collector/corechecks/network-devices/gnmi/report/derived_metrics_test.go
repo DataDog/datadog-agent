@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
@@ -787,4 +788,19 @@ func TestReportDerivedMetricsSysUpTimeUsesProfilePath(t *testing.T) {
 	require.NoError(t, ReportDerivedMetrics(mockSender, cfg, snapshot, NewBandwidthState()))
 
 	mockSender.AssertMetric(t, "Gauge", metricSysUpTime, 200.0, "", baseTags)
+}
+
+func TestReportDerivedMetricsSysUpTimeHonorsMetricPrefix(t *testing.T) {
+	cfg, baseTags := sysUpTimeTestConfig("10.0.0.5")
+	cfg.Instance.MetricPrefix = "gnmi"
+	snapshot := []client.CachedValue{
+		{Key: client.CacheKey{Path: "/openconfig/system/state/up-time"}, Entry: client.CacheEntry{Value: uint64(2 * time.Second)}},
+	}
+	mockSender := mocksender.NewMockSender(t, checkid.ID("gnmi"))
+	mockSender.SetupAcceptAll()
+
+	require.NoError(t, ReportDerivedMetrics(mockSender, cfg, snapshot, NewBandwidthState()))
+
+	mockSender.AssertMetric(t, "Gauge", "gnmi.sysUpTimeInstance", 200.0, "", baseTags)
+	mockSender.AssertNotCalled(t, "Gauge", metricSysUpTime, mock.Anything, mock.Anything, mock.Anything)
 }
