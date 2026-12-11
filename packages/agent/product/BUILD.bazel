@@ -345,6 +345,8 @@ pkg_files(
     name = "system_probe_pdb",
     srcs = [":system_probe_pdb_files"],
     prefix = "bin/agent",
+    # Fail analysis if the pdb output group is empty (filegroup silently allows zero files).
+    renames = {":system_probe_pdb_files": "system-probe.exe.pdb"},
     target_compatible_with = ["@platforms//os:windows"],
 )
 
