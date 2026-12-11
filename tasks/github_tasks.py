@@ -374,6 +374,7 @@ def pr_commenter(
     - fail_on_pr_missing: If True, will raise an error if the PR is not found. Only a warning is printed otherwise.
 
     Inspired by the pr-commenter binary from <https://github.com/DataDog/devtools>
+    See tasks.libs.ciproviders.pr_comment_layout for the layout shared by the comments of CI results.
     """
 
     from tasks.libs.ciproviders.github_api import GithubAPI
