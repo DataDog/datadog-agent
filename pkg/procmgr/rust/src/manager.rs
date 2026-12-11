@@ -425,8 +425,14 @@ impl ProcessManager {
             )));
         }
         let name = proc.name().to_owned();
-        self.spawn_process(proc, exit_tx)
-            .map_err(|e| Status::internal(format!("failed to start '{name}': {e:#}")))?;
+        self.spawn_process(proc, exit_tx).map_err(|e| {
+            let msg = format!("failed to start '{name}': {e:#}");
+            if crate::stop::is_stop_refusal(&e) {
+                Status::unavailable(msg)
+            } else {
+                Status::internal(msg)
+            }
+        })?;
         let uuid = proc.uuid().to_owned();
         let pid = proc.pid();
         let state = proc.state();
@@ -1687,6 +1693,28 @@ mod tests {
             mgr.supervisor_exit_code(),
             None,
             "a refused spawn must not end the supervisor"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stop_refuses_manual_start_with_unavailable() {
+        let loader = Arc::new(StaticConfigLoader::new(vec![sleep_def("svc-a")]));
+        let mgr = ProcessManager::new(loader, uuid_gen());
+        let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+
+        let stop = crate::stop::testing::force_stop();
+        let status = mgr
+            .handle_start("svc-a", &exit_tx)
+            .await
+            .err()
+            .expect("a stop must refuse a manual start");
+        drop(stop);
+
+        assert_eq!(status.code(), tonic::Code::Unavailable);
+        assert!(
+            status.message().contains("stop requested"),
+            "{}",
+            status.message()
         );
     }
 
