@@ -1706,8 +1706,7 @@ mod tests {
         let status = mgr
             .handle_start("svc-a", &exit_tx)
             .await
-            .err()
-            .expect("a stop must refuse a manual start");
+            .expect_err("a stop must refuse a manual start");
         drop(stop);
 
         assert_eq!(status.code(), tonic::Code::Unavailable);
