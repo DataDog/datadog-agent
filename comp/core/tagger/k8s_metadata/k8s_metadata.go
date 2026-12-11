@@ -17,12 +17,18 @@ import (
 	"github.com/gobwas/glob"
 )
 
+// Glob matches a string against a compiled glob pattern. It keeps this package's API independent of the concrete type
+// returned by github.com/gobwas/glob, which changed from an interface to *glob.Pattern in v1.
+type Glob interface {
+	Match(s string) bool
+}
+
 // InitMetadataAsTags prepares labels and annotations as tags
 // - It lower-case all the keys in metadataAsTags
-// - It compiles all the patterns and stores them in a map of glob.Glob objects
-func InitMetadataAsTags(metadataAsTags map[string]string) (map[string]string, map[string]glob.Glob) {
+// - It compiles all the patterns and stores them in a map of Glob objects
+func InitMetadataAsTags(metadataAsTags map[string]string) (map[string]string, map[string]Glob) {
 	// We lower-case the values collected by viper as well as the ones from inspecting the pod labels/annotations.
-	globMap := map[string]glob.Glob{}
+	globMap := map[string]Glob{}
 	for metadataKey, value := range metadataAsTags {
 		delete(metadataAsTags, metadataKey)
 		pattern := strings.ToLower(metadataKey)
@@ -40,7 +46,7 @@ func InitMetadataAsTags(metadataAsTags map[string]string) (map[string]string, ma
 }
 
 // AddMetadataAsTags converts name and value into tags based on the metadata as tags configuration and patterns
-func AddMetadataAsTags(name, value string, metadataAsTags map[string]string, glob map[string]glob.Glob, tagList *taglist.TagList) {
+func AddMetadataAsTags(name, value string, metadataAsTags map[string]string, glob map[string]Glob, tagList *taglist.TagList) {
 	n := strings.ToLower(name)
 	for pattern, tmplStr := range metadataAsTags {
 		if g, ok := glob[pattern]; ok {

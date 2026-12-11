@@ -1162,7 +1162,8 @@ replace github.com/ugorji/go/codec => github.com/ugorji/go/codec v1.2.12
 replace github.com/iceber/iouring-go => github.com/lebauce/iouring-go v0.0.0-20250513121434-2d4fb49003b5
 
 // Fork to remove some text/template usage, https://github.com/DataDog/opa/tree/lightweight-1.7.1
-replace github.com/open-policy-agent/opa => github.com/DataDog/opa v0.0.0-20251126100856-d2e1e78e0816
+// TODO: point back to github.com/DataDog/opa once https://github.com/DataDog/opa/pull/18 (gobwas/glob v1.1.0) is merged
+replace github.com/open-policy-agent/opa => github.com/songy23/opa v0.0.0-20261211212507-0255c4975808
 
 // This section was automatically added by 'dda inv modules.add-all-replace' command, do not edit manually
 
