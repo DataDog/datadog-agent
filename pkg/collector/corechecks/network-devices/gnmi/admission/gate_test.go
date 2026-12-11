@@ -7,6 +7,7 @@ package admission
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -144,6 +145,19 @@ func TestFDGuardSkipsOnErrNotImplemented(t *testing.T) {
 	}
 
 	require.NoError(t, g.Admit(context.Background()))
+}
+
+func TestFDGuardSkipsOnGenericStatsError(t *testing.T) {
+	g, _, _ := newTestGate()
+	calls := 0
+	g.getFileStats = func() (*procfilestats.ProcessFileStats, error) {
+		calls++
+		return nil, errors.New("open /proc/self/fd: too many open files")
+	}
+
+	require.NoError(t, g.Admit(context.Background()))
+	require.NoError(t, g.Admit(context.Background()))
+	require.Equal(t, 2, calls)
 }
 
 func TestAdmitRespectsContextCancellation(t *testing.T) {

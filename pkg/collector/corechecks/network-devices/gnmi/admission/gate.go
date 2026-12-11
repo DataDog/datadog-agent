@@ -9,12 +9,12 @@ package admission
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync"
 	"time"
 
 	"github.com/benbjohnson/clock"
 
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/procfilestats"
 )
 
@@ -45,6 +45,10 @@ type AdmissionGate struct {
 
 	clock        clock.Clock
 	getFileStats func() (*procfilestats.ProcessFileStats, error)
+
+	// statsErrLogged ensures an unavailable file-descriptor count is logged
+	// at warning level only once per gate; later occurrences log at debug.
+	statsErrLogged bool
 }
 
 var (
@@ -106,7 +110,16 @@ func (g *AdmissionGate) tryAdmitLocked() (bool, time.Duration, error) {
 
 	stats, statsErr := g.getFileStats()
 	if statsErr != nil && !errors.Is(statsErr, procfilestats.ErrNotImplemented) {
-		return false, 0, fmt.Errorf("process file stats: %w", statsErr)
+		// The descriptor count is a best-effort guard. Do not fail the dial on a
+		// stats error (it would be retried forever by the reconnect loop); log it
+		// and continue, as the file launcher does.
+		if g.statsErrLogged {
+			log.Debugf("gnmi admission: process file stats unavailable, skipping file descriptor guard: %v", statsErr)
+		} else {
+			g.statsErrLogged = true
+			log.Warnf("gnmi admission: process file stats unavailable, skipping file descriptor guard: %v", statsErr)
+		}
+		stats = nil
 	}
 	if stats != nil && fileDescriptorRatio(stats) > fdHoldThreshold {
 		return false, g.fdRetryInterval, nil
