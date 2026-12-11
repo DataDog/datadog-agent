@@ -1603,6 +1603,14 @@ type ImageProcessKey struct {
 // EvictUnusedNodes evicts all nodes that haven't been touched since the given timestamp
 // and returns the total number of nodes evicted
 func (at *ActivityTree) EvictUnusedNodes(before time.Time, filepathsInProcessCache map[ImageProcessKey]bool, profileImageName string) int {
+	evicted, _ := at.EvictUnusedNodesAt(before, time.Now(), filepathsInProcessCache, profileImageName)
+	return evicted
+}
+
+// EvictUnusedNodesAt runs the eviction tick at now: the process cache first refreshes the lineage of the processes
+// it still runs, as seen now, then every node evicts the image tags it last saw before the given timestamp. Returns
+// the number of process nodes evicted, and the image tags the process cache refreshed.
+func (at *ActivityTree) EvictUnusedNodesAt(before, now time.Time, filepathsInProcessCache map[ImageProcessKey]bool, profileImageName string) (int, []string) {
 	// A profile is shared by all the tags of an image: the process cache is looked up with the tag of each
 	// seen entry of a node, so map the IDs back to their tags once for the whole tree.
 	imageTags := make(map[uint64]string, len(at.imageTagIDs))
@@ -1612,9 +1620,13 @@ func (at *ActivityTree) EvictUnusedNodes(before time.Time, filepathsInProcessCac
 		}
 	}
 	key := ImageProcessKey{ImageName: profileImageName}
-	now := time.Now()
+	refreshed := make(map[uint64]bool)
 	for _, node := range at.ProcessNodes {
-		node.refreshFromProcessCache(before, now, filepathsInProcessCache, key, imageTags, at.Stats)
+		node.refreshFromProcessCache(before, now, filepathsInProcessCache, key, imageTags, refreshed, at.Stats)
+	}
+	refreshedImageTags := make([]string, 0, len(refreshed))
+	for imageTagID := range refreshed {
+		refreshedImageTags = append(refreshedImageTags, imageTags[imageTagID])
 	}
 
 	totalEvicted := 0
@@ -1645,5 +1657,5 @@ func (at *ActivityTree) EvictUnusedNodes(before time.Time, filepathsInProcessCac
 	// (maps/slices on ProcessNode, SocketNode, etc.) cannot accumulate a negative drift.
 	at.recomputeSizeBytes()
 
-	return totalEvicted
+	return totalEvicted, refreshedImageTags
 }
