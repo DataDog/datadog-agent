@@ -7,5 +7,4 @@ upgrade:
     when a ``drop`` or ``reject`` rule applies to the first segment before
     the complete ClientHello is received. On affected networks, the upgraded
     Agent cannot connect to Datadog. Before you upgrade, see
-    `Post-quantum TLS key exchange <https://docs.datadoghq.com/agent/configuration/network/#post-quantum-tls-key-exchange>`__
-    to check whether your network is affected and how to fix it.
+    `Post-quantum TLS key exchange <https://docs.datadoghq.com/agent/configuration/network/#post-quantum-tls-key-exchange>`__.
