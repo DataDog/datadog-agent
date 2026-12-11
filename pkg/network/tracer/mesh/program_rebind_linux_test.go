@@ -93,10 +93,9 @@ int SSL_shutdown(void *ssl) { asm volatile("" : : "r"(ssl) : "memory"); return 1
 __attribute__((noinline))
 void SSL_free(void *ssl) { asm volatile("" : : "r"(ssl) : "memory"); }
 
-// One SSL* address reused by a second connection without SSL_shutdown/SSL_free.
-static fake_ssl_t ssl;
-
 int main(void) {
+	// One SSL* address reused by a second connection without SSL_shutdown/SSL_free.
+	fake_ssl_t ssl = { .fd = -1 };
 	setup_listener();
 	int cli_a, peer_a, cli_b, peer_b;
 	uint16_t sport_a = open_conn(&cli_a, &peer_a);
@@ -180,10 +179,10 @@ static void recv_open(void *ctx, int cli, int peer, const char *msg) {
 	}
 }
 
-// AEAD ctx addresses reused across connections without a close_notify.
-static int rx_ctx, tx_ctx, ku_ctx1, ku_ctx2;
-
 int main(void) {
+	// AEAD ctx addresses reused across connections without a close_notify. Distinct stack
+	// values: zeroed never-written statics can be folded into one address by the compiler.
+	int rx_ctx = 11, tx_ctx = 12, ku_ctx1 = 13, ku_ctx2 = 14;
 	setup_listener();
 	int cli_a, peer_a, cli_b, peer_b;
 	uint16_t sport_a = open_conn(&cli_a, &peer_a);
@@ -350,8 +349,11 @@ func TestCaptureManagerZtunnelHandleReuse(t *testing.T) {
 
 	pid, sportA, sportB := runReuseMock(t, cm, pm, binPath, ProxyTypeZtunnel, 4)
 
-	require.Eventually(t, func() bool {
-		var gotRxA, gotRxB, gotTxClosedA, gotTxBindB, gotTxB2, gotKeyUpdateB bool
+	type ztunnelReuseState struct {
+		RxA, RxB, TxClosedA, TxBindB, TxB2, KeyUpdateB bool
+	}
+	check := func() ztunnelReuseState {
+		var st ztunnelReuseState
 		var txCtx uint64
 		for _, ev := range rec.snapshot() {
 			if ev.Header.Pid != pid {
@@ -361,29 +363,46 @@ func TestCaptureManagerZtunnelHandleReuse(t *testing.T) {
 			case EventTypeData:
 				switch string(ev.Payload) {
 				case "ZT_RX_ON_A":
-					gotRxA = boundToSport(ev, sportA)
+					st.RxA = boundToSport(ev, sportA)
 				case "ZT_RX_ON_B":
-					gotRxB = boundToSport(ev, sportB)
+					st.RxB = boundToSport(ev, sportB)
 				case "ZT_TX_ON_A":
 					txCtx = ev.Header.HandlePtr
 				case "ZT_TX_ON_B2":
-					gotTxB2 = boundToSport(ev, sportB)
+					st.TxB2 = boundToSport(ev, sportB)
 				case "ZT_KU1_ON_B2":
 					// The superseded ctx must not keep connection C's tuple.
-					gotKeyUpdateB = boundToSport(ev, sportB)
+					st.KeyUpdateB = boundToSport(ev, sportB)
 				}
 			case EventTypeClose:
 				if (ev.Header.Flags&FlagSockClose) != 0 && ev.Header.Dir == DirectionTX && boundToSport(ev, sportA) {
-					gotTxClosedA = true
+					st.TxClosedA = true
 				}
 			case EventTypeBind:
 				if txCtx != 0 && ev.Header.HandlePtr == txCtx && boundToSport(ev, sportB) {
-					gotTxBindB = true
+					st.TxBindB = true
 				}
 			}
 		}
-		return gotRxA && gotRxB && gotTxClosedA && gotTxBindB && gotTxB2 && gotKeyUpdateB
+		return st
+	}
+	ok := assert.Eventually(t, func() bool {
+		st := check()
+		return st.RxA && st.RxB && st.TxClosedA && st.TxBindB && st.TxB2 && st.KeyUpdateB
 	}, 5*time.Second, 25*time.Millisecond, "reused AEAD ctx must follow the live socket")
+	if !ok {
+		t.Logf("state: %+v (sport A=%d B=%d)", check(), sportA, sportB)
+		t.Logf("stats: %+v", cm.Stats())
+		for _, ev := range rec.snapshot() {
+			if ev.Header.Pid != pid {
+				continue
+			}
+			t.Logf("event type=%d dir=%d flags=%#x handle=%#x sport=%d dport=%d payload=%q",
+				ev.Header.EventType, ev.Header.Dir, ev.Header.Flags, ev.Header.HandlePtr,
+				ev.Header.Tuple.Sport, ev.Header.Tuple.Dport, ev.Payload)
+		}
+		t.FailNow()
+	}
 
 	stats := cm.Stats()
 	assert.GreaterOrEqual(t, stats.HandleRebinds, uint64(1))
