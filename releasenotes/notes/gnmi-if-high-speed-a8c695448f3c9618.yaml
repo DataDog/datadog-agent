@@ -1,0 +1,7 @@
+---
+enhancements:
+  - |
+    The gNMI ``interface-stats`` profile reports the interface speed in Mbps as
+    ``snmp.ifHighSpeed`` (``gnmi.ifHighSpeed`` with ``metric_prefix: gnmi``),
+    like the SNMP integration, so the interface max speed is available in
+    Network Device Monitoring.
