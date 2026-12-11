@@ -1435,11 +1435,23 @@ func TestHostSBOMWaitsForUsage(t *testing.T) {
 		p.releaseExpiredHolds(now)
 		assert.Empty(t, p.queue)
 
-		// The stream has failed to open for the whole grace period.
-		p.usageStream.OpenFailed(now.Add(-usageGracePeriod))
+		// system-probe has stayed out of reach for the whole wait.
+		p.usageStream.Lost(now.Add(-usageReachWait))
 		p.releaseExpiredHolds(now)
 		require.Len(t, p.queue, 1, "the scan goes out before its deadline")
 		assert.NotNil(t, (<-p.queue).GetCyclonedx())
+	})
+
+	t.Run("the held scan keeps waiting while system-probe starts", func(t *testing.T) {
+		p, _ := newHostProcessor()
+
+		p.processHostScanResult(newHostScan(scanned))
+		now := time.Now()
+		// system-probe has stayed out of reach for a grace period, as while it
+		// loads its eBPF programs and scans the host.
+		p.usageStream.Lost(now.Add(-usageGracePeriod))
+		p.releaseExpiredHolds(now)
+		assert.Empty(t, p.queue, "the scan waits for system-probe to start")
 	})
 
 	t.Run("a newer scan takes the place of the held one once usage cannot come", func(t *testing.T) {
@@ -1769,9 +1781,9 @@ func TestImageSBOMWaitsForUsage(t *testing.T) {
 			notify(p, store, set(graceImage(t, workloadmeta.Success, debPackage())))
 			assertNoSBOM(t, sent)
 
-			// The stream has failed to open for the whole grace period.
+			// system-probe has stayed out of reach for the whole wait.
 			now := time.Now()
-			p.usageStream.OpenFailed(now.Add(-usageGracePeriod))
+			p.usageStream.Lost(now.Add(-usageReachWait))
 			p.releaseExpiredHolds(now)
 			entity := receiveSBOM(t, sent)
 			assert.True(t, entity.GetInUse())
