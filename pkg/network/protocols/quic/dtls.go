@@ -6,7 +6,6 @@
 package quic
 
 import (
-	"bytes"
 	"encoding/binary"
 	"slices"
 	"time"
@@ -29,6 +28,10 @@ const (
 	maxHelloSeq    = 1
 	// bytes held for fragmented hellos across all flows: a few dozen post-quantum ClientHellos
 	maxDTLSHeldBytes = 1 << 20
+	// bytes held per flow: a largest ClientHello and ServerHello at once
+	maxDTLSFlowHeld = 2 * (maxDTLSMessage + maxDTLSMessage/8 + dtlsMessageOverhead)
+	// charged per message besides its buffer and bitmap, for its bookkeeping
+	dtlsMessageOverhead = 128
 	// records read from one datagram
 	maxDTLSRecords = 16
 )
@@ -39,39 +42,40 @@ func IsDTLS(payload []byte) bool {
 		(payload[2] == 0xff || payload[2] == 0xfd || payload[2] == 0xfc)
 }
 
-// dtlsMessage is a hello being reassembled. Only the fragments received are stored, so a fragment far into a long
-// message costs its own bytes, not the gap before it.
+// dtlsMessage is a hello being reassembled into a buffer of its declared length.
 type dtlsMessage struct {
-	typ    uint8
-	seq    uint16
-	length int // the declared length
-	frags  []heldFragment
-	have   []uint64 // a bit per byte received
-	got    int
-	held   int // bytes charged to the tracker
+	typ  uint8
+	seq  uint16
+	body []byte
+	have []uint64 // a bit per byte received
+	got  int
+	held int // bytes charged to the tracker
 }
 
-type heldFragment struct {
-	offset int
-	data   []byte
+// messageCost is what a message being reassembled is charged: its buffer, its bitmap, and its bookkeeping.
+func messageCost(length int) int {
+	return length + (length+63)/64*8 + dtlsMessageOverhead
 }
 
 type dtlsFlow struct {
 	// pending messages per side, indexed by the tuple direction they were sent in: each side numbers its own
 	pending [2][]*dtlsMessage
 	// held counts the bytes charged for pending messages
-	held      int
-	tags      tls.Tags
-	sawClient bool
-	sawServer bool
-	started   time.Time
-	lastSeen  time.Time
+	held int
+	// progressed is the tracker's clock when a fragment of the flow was last stored
+	progressed uint64
+	tags       tls.Tags
+	sawClient  bool
+	sawServer  bool
+	started    time.Time
+	lastSeen   time.Time
 }
 
 // DTLSTracker reads the ClientHello and ServerHello of DTLS flows. It is not safe for concurrent use.
 type DTLSTracker[K comparable] struct {
 	flows    map[K]*dtlsFlow
-	held     int // bytes charged across flows
+	held     int    // bytes charged across flows
+	clock    uint64 // counts the fragments stored
 	finished map[K]time.Time
 	maxFlows int
 	idle     time.Duration
@@ -266,11 +270,7 @@ func (t *DTLSTracker[K]) records(f *dtlsFlow, side int, record []byte, res *Resu
 			res.Updated = true
 		}
 		// the other side's fragments of its hello are kept
-		for _, m := range f.pending[side] {
-			f.held -= m.held
-			t.held -= m.held
-		}
-		f.pending[side] = nil
+		t.release(f, side, allMessages)
 		if f.sawClient && f.sawServer {
 			res.Done = true
 			return true
@@ -280,13 +280,14 @@ func (t *DTLSTracker[K]) records(f *dtlsFlow, side int, record []byte, res *Resu
 }
 
 // add stores a fragment of a hello, and returns the message body once every byte of it was received. It reports
-// false when the side started more messages than a handshake has. A fragment that would take the tracker past
-// maxDTLSHeldBytes is dropped and reported in res.Dropped.
+// false when the side started more messages than a handshake has. A message that would take the flow past
+// maxDTLSFlowHeld, or the tracker past maxDTLSHeldBytes once no other flow's messages can be released, is not started,
+// and res.Dropped is set; it is also set when another flow's messages are released to make room.
 func (t *DTLSTracker[K]) add(f *dtlsFlow, side int, typ uint8, seq uint16, length, offset int, frag []byte, res *Result) ([]byte, bool) {
 	var m *dtlsMessage
 	at := -1
 	for i, p := range f.pending[side] {
-		if p.typ == typ && p.seq == seq && p.length == length {
+		if p.typ == typ && p.seq == seq && len(p.body) == length {
 			m, at = p, i
 			break
 		}
@@ -294,56 +295,85 @@ func (t *DTLSTracker[K]) add(f *dtlsFlow, side int, typ uint8, seq uint16, lengt
 	if offset == 0 && len(frag) == length {
 		// unfragmented, the usual case, or a whole retransmission of a message partly received
 		if m != nil {
-			f.held -= m.held
-			t.held -= m.held
-			f.pending[side] = slices.Delete(f.pending[side], at, at+1)
+			t.drop(f, side, at)
 		}
 		return frag, true
 	}
 	if m == nil {
+		// a later message_seq replaces the hello it was sent after
+		t.release(f, side, int(seq))
 		if len(f.pending[side]) == maxDTLSPending {
 			return nil, false
 		}
-		m = &dtlsMessage{typ: typ, seq: seq, length: length}
+		cost := messageCost(length)
+		if f.held+cost > maxDTLSFlowHeld || !t.reserve(f, cost, res) {
+			// a retransmission may bring it once other flows finish
+			res.Dropped = true
+			return nil, true
+		}
+		m = &dtlsMessage{typ: typ, seq: seq, body: make([]byte, length), have: make([]uint64, (length+63)/64), held: cost}
 		f.pending[side] = append(f.pending[side], m)
+		f.held += cost
+		t.held += cost
 	}
 	fresh := 0
 	for i := offset; i < offset+len(frag); i++ {
-		if m.have == nil || m.have[i/64]&(1<<(i%64)) == 0 {
+		if m.have[i/64]&(1<<(i%64)) == 0 {
+			m.have[i/64] |= 1 << (i % 64)
 			fresh++
 		}
 	}
 	if fresh == 0 {
 		return nil, true
 	}
-	cost := len(frag)
-	if m.have == nil {
-		cost += (length + 63) / 64 * 8
-	}
-	if t.held+cost > maxDTLSHeldBytes {
-		// a retransmission may bring it once other flows finish
-		res.Dropped = true
-		return nil, true
-	}
-	if m.have == nil {
-		m.have = make([]uint64, (length+63)/64)
-	}
-	for i := offset; i < offset+len(frag); i++ {
-		m.have[i/64] |= 1 << (i % 64)
-	}
+	copy(m.body[offset:], frag)
 	m.got += fresh
-	m.frags = append(m.frags, heldFragment{offset: offset, data: bytes.Clone(frag)})
-	m.held += cost
-	f.held += cost
-	t.held += cost
-	if m.got < m.length {
+	t.clock++
+	f.progressed = t.clock
+	if m.got < len(m.body) {
 		return nil, true
 	}
-	body := make([]byte, m.length)
-	for _, fr := range m.frags {
-		copy(body[fr.offset:], fr.data)
+	return m.body, true
+}
+
+// reserve makes room for cost more bytes held for f, releasing the messages of the flows that progressed least
+// recently. It reports false when that isn't enough.
+func (t *DTLSTracker[K]) reserve(f *dtlsFlow, cost int, res *Result) bool {
+	for t.held+cost > maxDTLSHeldBytes {
+		var victim *dtlsFlow
+		for _, g := range t.flows {
+			if g != f && g.held > 0 && (victim == nil || g.progressed < victim.progressed) {
+				victim = g
+			}
+		}
+		if victim == nil {
+			return false
+		}
+		t.release(victim, 0, allMessages)
+		t.release(victim, 1, allMessages)
+		res.Dropped = true
 	}
-	return body, true
+	return true
+}
+
+// allMessages is above every message_seq.
+const allMessages = 1 << 16
+
+// release drops the messages a side is reassembling whose message_seq is below below.
+func (t *DTLSTracker[K]) release(f *dtlsFlow, side int, below int) {
+	for i := len(f.pending[side]) - 1; i >= 0; i-- {
+		if int(f.pending[side][i].seq) < below {
+			t.drop(f, side, i)
+		}
+	}
+}
+
+// drop drops the message a side is reassembling at index i.
+func (t *DTLSTracker[K]) drop(f *dtlsFlow, side, i int) {
+	m := f.pending[side][i]
+	f.held -= m.held
+	t.held -= m.held
+	f.pending[side] = slices.Delete(f.pending[side], i, i+1)
 }
 
 func uint24(b []byte) uint32 {

@@ -59,7 +59,7 @@ var (
 	datagramsLost  = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "datagrams_lost", []string{}, "Counter measuring the QUIC datagrams lost in the perf buffer")
 	handshakesRead = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "handshakes", []string{}, "Counter measuring the QUIC handshakes whose TLS tags were read")
 	flowsRejected  = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "new_flow_datagrams_rejected", []string{}, "Counter measuring the datagrams that would have started a QUIC or DTLS flow but were refused by the new flows per second limit. A flow's copies on each interface and its retransmissions each count.")
-	dtlsDropped    = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "dtls_fragments_dropped", []string{}, "Counter measuring the DTLS hello fragments dropped because the reassembly buffers were full")
+	dtlsDropped    = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "dtls_fragments_dropped", []string{}, "Counter measuring the DTLS datagrams whose hello fragments were dropped, or made another flow's be released, to bound reassembly memory")
 	dtlsHandshakes = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "dtls_handshakes", []string{}, "Counter measuring the DTLS handshakes whose TLS tags were read")
 	flowsEvicted   = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "flows_evicted", []string{}, "Counter measuring the QUIC handshakes forgotten to make room for newer ones")
 	sharedMapsFull = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "shared_maps_full", []string{}, "Counter measuring the QUIC flows not tagged because they already hold their share of the connection maps")

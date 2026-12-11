@@ -238,6 +238,9 @@ func dtlsFragment(typ uint8, length, offset int, frag []byte) []byte {
 func FuzzDTLS(f *testing.F) {
 	f.Add(dtlsFragment(handshakeClientHello, 4, 0, []byte{0xfe, 0xfd, 0, 0}), false)
 	f.Add(dtlsFragment(handshakeServerHello, 40, 10, make([]byte, 30)), true)
+	f.Add(dtlsFragment(handshakeClientHello, 100, 90, make([]byte, 50)), false)
+	f.Add(slices.Concat(dtlsFragment(handshakeClientHello, 100, 0, make([]byte, 50)),
+		dtlsFragment(handshakeClientHello, 100, 90, make([]byte, 50))), false)
 	f.Fuzz(func(_ *testing.T, b []byte, flipped bool) {
 		tr := NewDTLSTracker[int](4, time.Minute)
 		now := time.Now()
@@ -264,23 +267,17 @@ func TestDTLS10(t *testing.T) {
 	}, res.Tags)
 }
 
-// bitsetBytes is what a fragmented message of length bytes is charged for tracking which bytes arrived.
-func bitsetBytes(length int) int {
-	return (length + 63) / 64 * 8
-}
-
-// A message's fragments are charged for their own bytes, not the declared length or the gaps between them, and a
-// side starting more messages than a handshake has fails the flow.
+// A fragmented message is charged its declared length up front. A later message_seq replaces the message it follows,
+// a side starting more messages than a handshake has fails the flow, and a flow holds at most maxDTLSFlowHeld.
 func TestDTLSFragmentsBounded(t *testing.T) {
 	tr := NewDTLSTracker[int](4, time.Minute)
 	now := time.Now()
 
 	tr.Datagram(1, false, dtlsFragment(handshakeClientHello, maxDTLSMessage, maxDTLSMessage-100, make([]byte, 100)), now)
-	want := 100 + bitsetBytes(maxDTLSMessage)
-	assert.Equal(t, want, tr.held)
+	assert.Equal(t, messageCost(maxDTLSMessage), tr.held)
 	// a copy adds nothing
 	tr.Datagram(1, false, dtlsFragment(handshakeClientHello, maxDTLSMessage, maxDTLSMessage-100, make([]byte, 100)), now)
-	assert.Equal(t, want, tr.held)
+	assert.Equal(t, messageCost(maxDTLSMessage), tr.held)
 
 	// fragments whose message_seq no hello has are ignored
 	var d []byte
@@ -288,18 +285,45 @@ func TestDTLSFragmentsBounded(t *testing.T) {
 		d = append(d, dtlsFragmentSeq(handshakeClientHello, seq, maxDTLSMessage, maxDTLSMessage-10, make([]byte, 10))...)
 	}
 	assert.Equal(t, Result{}, tr.Datagram(1, false, d, now))
-	assert.Equal(t, want, tr.held)
+	assert.Equal(t, messageCost(maxDTLSMessage), tr.held)
 
-	// a second message on the same side is held, a third fails the flow and releases its bytes
+	// the ClientHello resent after a HelloVerifyRequest replaces the first
 	assert.False(t, tr.Datagram(1, false, dtlsFragmentSeq(handshakeClientHello, 1, 500, 0, make([]byte, 10)), now).Failed)
-	assert.Equal(t, want+10+bitsetBytes(500), tr.held)
-	assert.True(t, tr.Datagram(1, false, dtlsFragmentSeq(handshakeServerHello, 0, 500, 0, make([]byte, 10)), now).Failed)
+	assert.Equal(t, messageCost(500), tr.held)
+	// a second message with the same message_seq is held, a third fails the flow and releases its bytes
+	assert.False(t, tr.Datagram(1, false, dtlsFragmentSeq(handshakeServerHello, 1, 500, 0, make([]byte, 10)), now).Failed)
+	assert.Equal(t, 2*messageCost(500), tr.held)
+	assert.True(t, tr.Datagram(1, false, dtlsFragmentSeq(handshakeClientHello, 1, 600, 0, make([]byte, 10)), now).Failed)
 	assert.Zero(t, tr.Len())
 	assert.Zero(t, tr.held)
+
+	// a largest ClientHello and ServerHello fit in a flow, a third largest message doesn't
+	big := make([]byte, 100)
+	assert.False(t, tr.Datagram(2, false, dtlsFragment(handshakeClientHello, maxDTLSMessage, 0, big), now).Dropped)
+	assert.False(t, tr.Datagram(2, true, dtlsFragment(handshakeServerHello, maxDTLSMessage, 0, big), now).Dropped)
+	res := tr.Datagram(2, false, dtlsFragment(handshakeServerHello, maxDTLSMessage, 0, big), now)
+	assert.True(t, res.Dropped)
+	assert.False(t, res.Failed)
+	assert.Equal(t, maxDTLSFlowHeld, tr.held)
 }
 
-// Fragments across many flows hold at most maxDTLSHeldBytes; the rest are dropped and reported, and expiring the
-// flows releases the bytes.
+// A fragment that ends past its message's declared length is ignored, whether it would start a message or add to one.
+func TestDTLSFragmentPastMessage(t *testing.T) {
+	tr := NewDTLSTracker[int](4, time.Minute)
+	now := time.Now()
+	past := dtlsFragment(handshakeClientHello, 100, 90, make([]byte, 50))
+
+	assert.False(t, tr.Datagram(1, false, past, now).Failed)
+	assert.Zero(t, tr.held)
+
+	tr.Datagram(2, false, dtlsFragment(handshakeClientHello, 100, 0, make([]byte, 50)), now)
+	assert.False(t, tr.Datagram(2, false, past, now).Failed)
+	assert.Equal(t, messageCost(100), tr.held)
+	assert.Equal(t, 50, tr.flows[2].pending[0][0].got)
+}
+
+// Fragments across many flows hold at most maxDTLSHeldBytes: starting a message releases those of the flows that
+// progressed least recently, and is reported. Expiring the flows releases the rest.
 func TestDTLSHeldBytesCapped(t *testing.T) {
 	tr := NewDTLSTracker[int](1024, time.Minute)
 	now := time.Now()
@@ -316,11 +340,54 @@ func TestDTLSHeldBytesCapped(t *testing.T) {
 	}
 	assert.Equal(t, 300, tr.Len())
 	assert.LessOrEqual(t, tr.held, maxDTLSHeldBytes)
-	assert.Greater(t, tr.held, maxDTLSHeldBytes-len(frag)-bitsetBytes(maxDTLSMessage))
+	assert.Greater(t, tr.held, maxDTLSHeldBytes-messageCost(maxDTLSMessage))
 	assert.Positive(t, dropped)
+	assert.Equal(t, 2*messageCost(maxDTLSMessage), tr.flows[299].held)
+	assert.Zero(t, tr.flows[0].held)
 	tr.Expire(now.Add(2 * time.Minute))
 	assert.Zero(t, tr.Len())
 	assert.Zero(t, tr.held)
+}
+
+// Flows stalled with partial hellos don't keep a later post-quantum handshake from being read.
+func TestDTLSStalledFlowsYield(t *testing.T) {
+	tr := NewDTLSTracker[int](1024, time.Minute)
+	now := time.Now()
+	// leave less room than a post-quantum hello takes
+	for k := 1; tr.held+2*messageCost(1000) <= maxDTLSHeldBytes; k++ {
+		tr.Datagram(k, false, dtlsFragment(handshakeClientHello, 1000, 0, make([]byte, 100)), now)
+		tr.Datagram(k, true, dtlsFragment(handshakeServerHello, 1000, 0, make([]byte, 100)), now)
+	}
+	require.Less(t, maxDTLSHeldBytes-tr.held, messageCost(1500))
+	done := false
+	for _, d := range DTLSCapture(t, "dtls13_p384_ml_kem_1024") {
+		res := tr.Datagram(0, !d.FromClient, d.Payload, now)
+		require.False(t, res.Failed)
+		done = done || res.Done
+	}
+	assert.True(t, done)
+	assert.LessOrEqual(t, tr.held, maxDTLSHeldBytes)
+}
+
+// A side's bytes are released as soon as its fragmented hello is read.
+func TestDTLSReleasedOnRead(t *testing.T) {
+	tr := NewDTLSTracker[int](4, time.Minute)
+	now := time.Now()
+	started := false
+	// its first ClientHello spans three datagrams
+	for _, d := range DTLSCapture(t, "dtls12_fragmented") {
+		if !d.FromClient {
+			continue
+		}
+		res := tr.Datagram(1, false, d.Payload, now)
+		if !started && res.Started {
+			started = true
+			assert.Zero(t, tr.held)
+			assert.Empty(t, tr.flows[1].pending[0])
+			assert.Empty(t, tr.flows[1].pending[1])
+		}
+	}
+	assert.True(t, started)
 }
 
 // Only a hello starts a flow, and an evicted flow is remembered as finished, so its later datagrams get it marked done
@@ -410,28 +477,24 @@ func stripExtension(t *testing.T, datagram []byte, ext uint16) []byte {
 	return slices.Concat(out, datagram[dtlsRecordHeader+recordLen:])
 }
 
-// A whole retransmission of a hello partly received is read even when the tracker holds as many bytes as it may.
+// A whole retransmission of a hello partly received is read when the tracker holds as many bytes as it may, and
+// releases the partial copy.
 func TestDTLSWholeRetransmissionUnderPressure(t *testing.T) {
 	ch, _ := handshakeInitials(t, []gotls.CurveID{gotls.X25519}, nil)
 	body := toDTLS13Hello(t, handshakeClientHello, ch[4:4+int(uint24(ch[1:]))])
 	tr := NewDTLSTracker[int](1024, time.Minute)
 	now := time.Now()
-	require.False(t, tr.Datagram(0, false, dtlsFragment(handshakeClientHello, len(body), 0, body[:100]), now).Started)
-	held := tr.held
-	k := 1
-	for ; tr.held+1000+bitsetBytes(maxDTLSMessage) <= maxDTLSHeldBytes; k++ {
+	for k := 1; tr.held+messageCost(maxDTLSMessage) <= maxDTLSHeldBytes; k++ {
 		tr.Datagram(k, false, dtlsFragment(handshakeClientHello, maxDTLSMessage, 0, make([]byte, 1000)), now)
 	}
-	// leave less room than the hello takes
-	n := maxDTLSHeldBytes - tr.held
-	for n > 0 && n+bitsetBytes(n+1) > maxDTLSHeldBytes-tr.held-10 {
-		n--
-	}
-	tr.Datagram(k, false, dtlsFragment(handshakeClientHello, n+1, 0, make([]byte, n)), now)
-	require.Less(t, maxDTLSHeldBytes-tr.held, len(body))
+	require.False(t, tr.Datagram(0, false, dtlsFragment(handshakeClientHello, len(body), 0, body[:100]), now).Started)
+	require.Positive(t, tr.flows[0].held)
+	// no room for another largest message
+	require.Less(t, maxDTLSHeldBytes-tr.held, messageCost(maxDTLSMessage))
 	res := tr.Datagram(0, false, dtlsFragment(handshakeClientHello, len(body), 0, body), now)
 	assert.False(t, res.Dropped)
 	assert.True(t, res.Started)
 	assert.Equal(t, tls.OfferedDTLSVersion13, res.Tags.OfferedVersions)
-	assert.LessOrEqual(t, tr.held, maxDTLSHeldBytes-held)
+	assert.Zero(t, tr.flows[0].held)
+	assert.Empty(t, tr.flows[0].pending[0])
 }

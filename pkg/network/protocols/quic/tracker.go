@@ -77,7 +77,7 @@ type Result struct {
 	// Finished is set when a datagram of a flow that finished a while ago was read, so the kernel may be copying its
 	// datagrams again.
 	Finished bool
-	// Dropped is set when a DTLS fragment was dropped because the tracker holds as many bytes as it may.
+	// Dropped is set when DTLS fragments were dropped, or another flow's released, to bound the bytes held.
 	Dropped bool
 }
 
