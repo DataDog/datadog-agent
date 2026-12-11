@@ -303,6 +303,37 @@ func TestScanFilesystemUnreadable(t *testing.T) {
 	assert.Contains(t, out.String(), fmt.Sprintf("SBOM scan of %s could not read 2 paths: %q, %q", root, oracle, status))
 }
 
+// TestScanFilesystemHiddenStaticPath checks that an OS scan logs the directory
+// that hides a static path of the OS analyzers from the Agent.
+func TestScanFilesystemHiddenStaticPath(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root searches every directory")
+	}
+	root := t.TempDir()
+	for name, data := range map[string]string{
+		"etc/os-release":       "ID=alpine\nVERSION_ID=3.20.0\n",
+		"lib/apk/db/installed": "P:musl\nV:1.2.5-r0\nA:x86_64\no:musl\n\n",
+	} {
+		path := filepath.Join(root, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(data), 0o644))
+	}
+	apk := filepath.Join(root, "lib", "apk")
+	require.NoError(t, os.Chmod(apk, 0))
+	t.Cleanup(func() { os.Chmod(apk, 0o755) })
+
+	var out syncBuffer
+	logger, err := log.LoggerFromWriterWithMinLevel(&out, log.InfoLvl)
+	require.NoError(t, err)
+	log.SetupLogger(logger, "info")
+	t.Cleanup(func() { log.SetupLogger(log.Disabled(), "off") })
+
+	_, err = NewCollectorForCLI().ScanFilesystem(t.Context(), root, sbom.ScanOptions{Analyzers: []string{OSAnalyzers}}, true)
+	require.NoError(t, err)
+	log.Flush()
+	assert.Contains(t, out.String(), fmt.Sprintf("SBOM scan of %s could not read 1 path: %q", root, apk))
+}
+
 func TestUnreadablePaths(t *testing.T) {
 	errStop := errors.New("stop the walk")
 	var handled []string
