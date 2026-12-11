@@ -646,7 +646,7 @@ var (
 	MetricSecurityProfileV2TagResolutionCgroupsExpired = newRuntimeMetric(".security_profile_v2.tag_resolution.cgroups_expired")
 
 	// MetricSecurityProfileV2TagResolutionLatency is the name of the metric used to report the time between first event and successful tag resolution
-	// Tags: -
+	// Tags: - (Gauge). One sample per resolved cgroup. Dogstatsd keeps the last value in a flush, so avg and max are across agents.
 	MetricSecurityProfileV2TagResolutionLatency = newRuntimeMetric(".security_profile_v2.tag_resolution.latency")
 
 	// Persistence metrics

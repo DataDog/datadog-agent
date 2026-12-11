@@ -605,19 +605,8 @@ func (r *gaugeRecorder) Count(name string, value int64, tags []string, rate floa
 	return r.Gauge(name, float64(value), tags, rate)
 }
 
-// distributionRecorder records the values sent through Distribution.
-type distributionRecorder struct {
-	statsd.NoOpClient
-	values map[string][]float64
-}
-
-func (r *distributionRecorder) Distribution(name string, value float64, _ []string, _ float64) error {
-	r.values[name] = append(r.values[name], value)
-	return nil
-}
-
 func TestManagerV2_queueEventForTagResolution_resolvesTimestampFirst(t *testing.T) {
-	recorder := &distributionRecorder{values: map[string][]float64{}}
+	recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
 	m := &ManagerV2{
 		config: &config.Config{RuntimeSecurity: &config.RuntimeSecurityConfig{
 			SecurityProfileV2TagResolutionMaxPendingEvents:          100,
