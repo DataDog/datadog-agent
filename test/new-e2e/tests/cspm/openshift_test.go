@@ -1,0 +1,122 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2016-present Datadog, Inc.
+
+package cspm
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/kubernetesagentparams"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
+	gcpopenshiftvm "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/gcp/kubernetes/openshiftvm"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
+)
+
+type openShiftTestSuite struct {
+	e2e.BaseSuite[environments.Kubernetes]
+}
+
+// TestOpenShiftCSPM runs the compliance loader on the single node of an
+// OpenShift Local cluster, which runs the control plane as static pods.
+func TestOpenShiftCSPM(t *testing.T) {
+	config := runner.ConfigMap{}
+	config.Set("ddtestworkload:deploy", "false", false)
+	e2e.Run(t, &openShiftTestSuite{}, e2e.WithProvisioner(
+		gcpopenshiftvm.OpenshiftVMProvisioner(
+			gcpopenshiftvm.WithAgentOptions(kubernetesagentparams.WithHelmValues(complianceValues)),
+			gcpopenshiftvm.WithExtraConfigParams(config),
+		),
+	))
+}
+
+// loadControlPlaneNode returns the node configuration of the OpenShift node,
+// a control plane node, and the node agent pod that loaded it.
+func (s *openShiftTestSuite) loadControlPlaneNode() (string, *nodeConfig) {
+	pod := nodeAgentPod(s.T(), s.Env(), "")
+	typ, out := loadNodeConfig(s.T(), s.Env(), pod)
+	require.Equal(s.T(), "kubernetes_master_node", typ)
+	var node nodeConfig
+	require.NoError(s.T(), json.Unmarshal([]byte(out), &node), out)
+	return pod, &node
+}
+
+// TestEtcd checks that the node reports the etcd server. OpenShift runs etcd
+// grpc-proxy beside it, in the etcd-metrics container of the etcd static pod,
+// with its own metrics certificates and client-cert-auth and
+// peer-client-cert-auth at their false defaults.
+func (s *openShiftTestSuite) TestEtcd() {
+	pod, node := s.loadControlPlaneNode()
+	proxies := processIDs(s.T(), s.Env(), pod, "etcd grpc-proxy ")
+	servers := processIDs(s.T(), s.Env(), pod, "etcd --")
+	require.NotEmpty(s.T(), proxies, "no etcd grpc-proxy on the node")
+	require.NotEmpty(s.T(), servers, "no etcd server on the node")
+
+	etcd := node.Components.Etcd
+	require.NotNil(s.T(), etcd, "etcd missing from the node configuration")
+	enabled := true
+	assert.Equal(s.T(), &enabled, etcd.ClientCertAuth)
+	assert.Equal(s.T(), &enabled, etcd.PeerClientCertAuth)
+	if assert.NotNil(s.T(), etcd.CertFile) {
+		cert := "/etc/kubernetes/static-pod-certs/secrets/etcd-all-certs/etcd-serving-" + podNode(s.T(), s.Env(), pod) + ".crt"
+		assert.Equal(s.T(), cert, etcd.CertFile.Path)
+	}
+	assert.NotContains(s.T(), etcd.SkippedFlags, "grpc-proxy")
+
+	// The loader lists processes by increasing PID, so a loader that kept
+	// every etcd process would report the one started last.
+	if slices.Max(proxies) < slices.Max(servers) {
+		s.T().Skip("etcd started after its grpc-proxy, and the node would report the server either way")
+	}
+}
+
+// TestManifests checks that the node reports the static pod manifests of the
+// control plane, which OpenShift names after their pod, with the ownership and
+// permissions stat(1) sees.
+func (s *openShiftTestSuite) TestManifests() {
+	pod, node := s.loadControlPlaneNode()
+	for name, got := range map[string]*fileMeta{
+		"etcd-pod.yaml":                    node.Manifests.Etcd,
+		"kube-apiserver-pod.yaml":          node.Manifests.KubeApiserver,
+		"kube-controller-manager-pod.yaml": node.Manifests.KubeControllerManager,
+		"kube-scheduler-pod.yaml":          node.Manifests.KubeScheduler,
+	} {
+		assertFileMeta(s.T(), statFile(s.T(), s.Env(), pod, "/etc/kubernetes/manifests/"+name), got)
+	}
+}
+
+// processIDs returns the PIDs of the processes of the node whose command line
+// starts with prefix, a basic regular expression, as /proc of the node lists
+// them in the security-agent container of pod.
+func processIDs(t *testing.T, env *environments.Kubernetes, pod, prefix string) []int {
+	t.Helper()
+	stdout, stderr, err := env.KubernetesCluster.KubernetesClient.PodExec("datadog", pod, "security-agent",
+		[]string{"sh", "-c", `for d in /host/proc/[0-9]*; do printf '%s ' "${d##*/}"; tr '\0\n' '  ' < "$d/cmdline"; echo; done 2>/dev/null | grep -e "^[0-9][0-9]* $1" | cut -d ' ' -f 1`, "sh", prefix})
+	require.NoError(t, err, stderr)
+	var pids []int
+	for _, f := range strings.Fields(stdout) {
+		pid, err := strconv.Atoi(f)
+		require.NoError(t, err, stdout)
+		pids = append(pids, pid)
+	}
+	return pids
+}
+
+// podNode returns the node pod runs on.
+func podNode(t *testing.T, env *environments.Kubernetes, pod string) string {
+	t.Helper()
+	p, err := env.KubernetesCluster.Client().CoreV1().Pods("datadog").Get(context.Background(), pod, metav1.GetOptions{})
+	require.NoError(t, err)
+	return p.Spec.NodeName
+}

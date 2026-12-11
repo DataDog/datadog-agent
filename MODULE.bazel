@@ -86,7 +86,7 @@ bazel_dep(name = "apple_support", version = "2.13.0")  # provides --platforms=@a
 bazel_dep(name = "bazel_features", version = "1.57.0")
 bazel_dep(name = "bazel_lib", version = "3.9.0")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
-bazel_dep(name = "buildozer", version = "10.1.0.bcr.1")
+bazel_dep(name = "buildozer", version = "10.3.0")
 bazel_dep(name = "gawk", version = "5.4.0.bcr.5")
 bazel_dep(name = "gazelle", version = "0.54.0")
 bazel_dep(name = "gcc_toolchain", version = "0.12.1")
@@ -174,6 +174,10 @@ single_version_override(
         "//bazel/patches:rules_go-project-library-tags.patch",
         # Microsoft Go stdlib FIPS tags (requirefips, ms_skipfipscheck) are not in upstream Go.
         "//bazel/patches:rules_go-msgo-fips-stdlib-tags.patch",
+        # https://github.com/bazel-contrib/rules_go/issues/4838
+        "//bazel/patches:rules_go-windows-pdb.patch",
+        # Standalone go_binary Go 1.20+ covdata builds: skip lcov bincov exit hook and C --coverage extldflag.
+        "//bazel/patches:rules_go-go-cover-binary.patch",
     ],
 )
 
@@ -195,9 +199,9 @@ single_version_override(
 # once they're all merged.
 archive_override(
     module_name = "rules_pkg",
-    sha256 = "80cc0b7654d020eaecd5544c040d5dd0c642df449ddc40c9364c2ee37605f6af",
-    strip_prefix = "rules_pkg-de794196bc9eab6ee1fcdebc2324b10c89f9705a",
-    urls = ["https://github.com/chouquette/rules_pkg/archive/de794196bc9eab6ee1fcdebc2324b10c89f9705a.tar.gz"],
+    sha256 = "7693085fbd0f31f2774110b630b9d5faaa5d1dfd7025919eab05adf22baf09b1",
+    strip_prefix = "rules_pkg-a38b5ef6059c5156ba7565b7f2aa01d585dd380f",
+    urls = ["https://github.com/chouquette/rules_pkg/archive/a38b5ef6059c5156ba7565b7f2aa01d585dd380f.tar.gz"],
 )
 
 single_version_override(

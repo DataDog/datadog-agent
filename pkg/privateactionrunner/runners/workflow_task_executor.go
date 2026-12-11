@@ -62,7 +62,7 @@ func NewWorkflowTaskExecutor(
 	ha helmactions.Component,
 	ka kubeactions.Component,
 ) (*WorkflowTaskExecutor, error) {
-	credentialResolver, err := resolver.NewPrivateCredentialResolver(coreConfig)
+	credentialResolver, err := resolver.NewPrivateCredentialResolver(coreConfig, configuration.EncryptionKeyring)
 	if err != nil {
 		return nil, err
 	}
