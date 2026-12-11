@@ -10,23 +10,22 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
-	"time"
 
 	agentmacos "github.com/DataDog/datadog-agent/cmd/agent/macos"
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
-	"github.com/cenkalti/backoff/v7"
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/fakeintake"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/install"
+	windowsagent "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common/agent"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common/pipeline"
 )
 
 const (
-	linuxInstallScriptURL     = "https://s3.amazonaws.com/dd-agent/scripts/install_script_agent7.sh"
 	windowsInstallerLatestURL = "https://s3.amazonaws.com/dd-agent/datadog-installer-x86_64.exe"
 	macOSInstallScriptURL     = "https://install.datadoghq.com/scripts/install_mac_os.sh"
 	// macOSTestingBucket is the bucket deploy_dmg_testing-a7_<arch> publishes pipeline .dmg builds
@@ -34,19 +33,6 @@ const (
 	// test/e2e-framework/components/datadog/agent/host_macos.go points DD_REPO_URL at.
 	macOSTestingBucket = "https://dd-agent-macostesting.s3.amazonaws.com"
 )
-
-var transientInstallScriptErrorMarkers = []string{
-	"Hash Sum mismatch",
-	"Connection reset by peer",
-	"Failed to download one or more APT GPG keys",
-	"Could not resolve host",
-	"Temporary failure resolving",
-	"curl: (6)",
-	"curl: (7)",
-	"curl: (28)",
-	"curl: (35)",
-	"curl: (56)",
-}
 
 // MacOSLocalDMGEnvVar names a .dmg on the machine running the test. When it is set, the macOS
 // install path uploads that file and installs from it instead of downloading a pipeline build, and
@@ -256,28 +242,6 @@ func (a *Agent) MustInstall(options ...InstallOption) {
 }
 
 func (a *Agent) installLinuxInstallScript(params *installParams) error {
-	// bugfix for https://major.io/p/systemd-in-fedora-22-failed-to-restart-service-access-denied/
-	if a.host.RemoteHost.OSFlavor == e2eos.CentOS && a.host.RemoteHost.OSVersion == e2eos.CentOS7.Version {
-		_, err := a.host.RemoteHost.Execute("sudo systemctl daemon-reexec")
-		if err != nil {
-			return fmt.Errorf("error reexecuting systemd: %w", err)
-		}
-	}
-	// reset failure from previous tests (try up to 3 times)
-	var err error
-	for i := 0; i < 3; i++ {
-		_, err = a.host.RemoteHost.Execute(`sudo systemctl list-units --type=service --all --no-legend --no-pager --output=json | jq -r '.[] | .unit | select(test("^datadog-.*\\.service$"))' | xargs -r -n1 sudo systemctl reset-failed`)
-		if err == nil {
-			break
-		}
-		if i < 2 { // Don't sleep after the last attempt
-			time.Sleep(time.Second)
-		}
-	}
-	if err != nil {
-		return fmt.Errorf("error resetting failed units after 3 attempts: %w", err)
-	}
-
 	env := params.env()
 	if !params.stablePackages && params.stagingPackages == "" {
 		maps.Copy(env, packages.PipelineEnv(params.pipelineID, a.host.RemoteHost.Architecture))
@@ -290,33 +254,8 @@ func (a *Agent) installLinuxInstallScript(params *installParams) error {
 		env["DD_AGENT_MINOR_VERSION"] = strings.TrimPrefix(params.stagingPackages, "7.")
 		env["DD_AGENT_DIST_CHANNEL"] = "beta"
 	}
-	for name, value := range params.pinnedStableEnvironment() {
-		env[name] = value
-	}
-	installCommand := fmt.Sprintf(`bash -c "$(curl -L %s)"`, linuxInstallScriptURL)
-	_, err = backoff.Retry(a.t().Context(), func() (struct{}, error) {
-		_, err := a.host.RemoteHost.Execute(installCommand, client.WithEnvVariables(env))
-		if err == nil {
-			return struct{}{}, nil
-		}
-		marker, transient := transientInstallScriptErrorMarker(err)
-		if !transient {
-			return struct{}{}, backoff.Permanent(err)
-		}
-		a.t().Logf("install script failed with transient error %q", marker)
-		return struct{}{}, err
-	}, backoff.WithMaxTries(3), backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)))
-	return err
-}
-
-func transientInstallScriptErrorMarker(err error) (string, bool) {
-	message := err.Error()
-	for _, marker := range transientInstallScriptErrorMarkers {
-		if strings.Contains(message, marker) {
-			return marker, true
-		}
-	}
-	return "", false
+	maps.Copy(env, params.pinnedStableEnvironment())
+	return install.Script(a.t(), a.host.RemoteHost, install.ScriptURL, env)
 }
 
 func (a *Agent) installWindowsInstallExe(params *installParams) error {
@@ -336,27 +275,11 @@ func (a *Agent) installWindowsInstallExe(params *installParams) error {
 		env["DD_INSTALLER_DEFAULT_PKG_VERSION_DATADOG_AGENT"] = strings.ReplaceAll(params.stagingPackages, "~", "-") + "-1"
 		env["DD_INSTALLER_REGISTRY_URL_AGENT_PACKAGE"] = packages.BetaRegistry
 	}
-	for name, value := range params.pinnedStableEnvironment() {
-		env[name] = value
-	}
+	maps.Copy(env, params.pinnedStableEnvironment())
 	if params.stablePackageVersion != nil {
 		installerURL = params.stableInstallerURL()
 	}
-	// Download the installer exe and run it directly, retrying the download since e2e VMs
-	// occasionally hit transient network errors right after boot.
-	_, err := a.host.RemoteHost.Execute(fmt.Sprintf(`[System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072;
-	$tempFile = [System.IO.Path]::GetTempFileName() + ".exe";
-	$wc = New-Object System.Net.WebClient;
-	for ($i=0; $i -lt 3; $i++) {
-		try {
-			$wc.DownloadFile("%s", $tempFile);
-			break
-		} catch {
-			if ($i -eq 2) { throw }
-			Start-Sleep -Seconds 5
-		}
-	};
-	& $tempFile`, installerURL), client.WithEnvVariables(env))
+	_, err := install.SetupExe(a.host.RemoteHost, installerURL, env)
 	return err
 }
 
@@ -549,7 +472,8 @@ remote_configuration.director_root: '%s'
 func (a *Agent) Uninstall() error {
 	switch a.host.RemoteHost.OSFamily {
 	case e2eos.LinuxFamily:
-		return a.uninstallLinux()
+		install.Purge(a.host.RemoteHost)
+		return nil
 	case e2eos.WindowsFamily:
 		return a.uninstallWindows()
 	default:
@@ -563,21 +487,10 @@ func (a *Agent) MustUninstall() {
 	require.NoError(a.t(), err)
 }
 
-func (a *Agent) uninstallLinux() error {
-	_, err := a.host.RemoteHost.Execute("sudo apt-get remove -y --purge datadog-agent || sudo yum remove -y datadog-agent || sudo zypper remove -y datadog-agent")
-	if err != nil {
-		return err
-	}
-	_, err = a.host.RemoteHost.Execute("sudo rm -rf /etc/datadog-agent")
-	return err
-}
-
 func (a *Agent) uninstallWindows() error {
-	_, err := a.host.RemoteHost.Execute(`$productCode = (@(Get-ChildItem -Path "HKLM:SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall" -Recurse) | Where {$_.GetValue("DisplayName") -like "Datadog Agent" }).PSChildName;
-start-process msiexec -Wait -ArgumentList ('/log', 'C:\uninst.log', '/q', '/x', "$productCode", 'REBOOT=ReallySuppress')`)
-	if err != nil {
+	if err := windowsagent.UninstallAgent(a.host.RemoteHost, filepath.Join(a.t().TempDir(), "uninstall.log")); err != nil {
 		return err
 	}
-	_, err = a.host.RemoteHost.Execute(`cmd /c rmdir /s /q "C:\ProgramData\Datadog"`)
+	_, err := a.host.RemoteHost.Execute(`cmd /c rmdir /s /q "C:\ProgramData\Datadog"`)
 	return err
 }
