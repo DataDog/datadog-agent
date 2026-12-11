@@ -93,6 +93,13 @@ Components initialize in stages — some dependencies may not be ready when othe
 start. Functions exposed to UIs or APIs should return safe defaults when a
 dependency is unavailable, not propagate errors or panic.
 
+### FedRAMP significant changes
+If a PR changes cryptography (the FIPS provider or OpenSSL version, the Go crypto backend, TLS
+versions, cipher suites or key exchange defaults), authentication or credential handling, adds a data
+flow or a command sent from Datadog to the Agent, or adds a third-party service or technology, check
+that its description links a FEDRAMP ticket and raise it as a blocking point if not. The criteria and
+the process are in the "FedRAMP significant changes" section of `AGENTS.md`.
+
 ### Stale documentation
 If a PR changes behavior but doesn't update the corresponding docs, comments,
 or doc strings, flag it. Stale docs lead to bugs: contributors build on

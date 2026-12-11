@@ -332,6 +332,30 @@ Area-specific review rules live in `codereview_guideline.md` files co-located wi
 - Never commit API keys or secrets
 - Use secret backend for credentials
 
+### FedRAMP significant changes
+The Agent is in the scope of Datadog's FedRAMP Moderate (GovCloud) authorization, so some changes need
+an assessment by the compliance team, and possibly approval by the FedRAMP sponsor, before they ship.
+This applies to changes to:
+- cryptography: the OpenSSL FIPS provider or OpenSSL version, the Go crypto backend, and the TLS
+  versions, cipher suites or key exchange algorithms the Agent uses or enables by default;
+- authentication: how the Agent authenticates, or how it handles API keys and other credentials;
+- data flows: data sent to a new destination, data other than system monitoring data, or new commands
+  sent from Datadog to the Agent;
+- third-party services or technologies the Agent connects to or depends on for the first time.
+
+Routine dependency bumps, bug fixes and optimizations are not significant changes, unless they change
+one of the above.
+
+For a change in these categories:
+1. Open a ticket on the [FedRAMP Jira board](https://datadoghq.atlassian.net/jira/software/projects/FEDRAMP/boards/779),
+   or ask in `#fedramp-significant-change` when unsure. The
+   [guidance](https://datadoghq.atlassian.net/wiki/spaces/COMPLY/pages/1287848624) has the full criteria.
+2. Link the PR in the ticket, and the ticket in the PR description.
+3. Don't merge until the compliance team has assessed the change. Plan for at least 45 days.
+
+AI agents: when a change you write or review falls in one of these categories, say so, and check that
+the PR links a FEDRAMP ticket.
+
 ## Platform Support
 Ships on Linux (amd64, arm64), Windows (amd64), and macOS (amd64, arm64), plus containers (Docker/Kubernetes/ECS/containerd). AIX is not yet supported but in progress.
 
@@ -347,7 +371,7 @@ Ships on Linux (amd64, arm64), Windows (amd64), and macOS (amd64, arm64), plus c
 
 ## Review guidelines
 
-See `codereview_guideline.md` in this directory for the full project-specific review checklist (test coverage, CI blind spots, multi-platform divergence, concurrency, graceful degradation, stale docs, Go-specific rules). Load it when reviewing any PR against this repo, and self-check your own diff against it before pushing.
+See `codereview_guideline.md` in this directory for the full project-specific review checklist (test coverage, CI blind spots, multi-platform divergence, concurrency, graceful degradation, FedRAMP significant changes, stale docs, Go-specific rules). Load it when reviewing any PR against this repo, and self-check your own diff against it before pushing.
 
 ## Keeping AI context accurate
 
