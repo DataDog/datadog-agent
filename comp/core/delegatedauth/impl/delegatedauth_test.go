@@ -2593,13 +2593,13 @@ func TestSharedCredentialCollapsesExchangesForSameOrgSiteAndProvider(t *testing.
 	logs := sharedTestInstance("logs_config.additional_endpoints[0][org-a]", awsConfig, "org-a", sharedTestSite)
 	sbom := sharedTestInstance("sbom.additional_endpoints[0][org-a]", awsConfig, "org-a", sharedTestSite)
 
-	logsKey, logsFetchedAt, err := comp.fetchSharedAPIKey(context.Background(), logs)
+	logsKey, logsFetchedAt, err := comp.fetchSharedAPIKey(t.Context(), logs)
 	require.NoError(t, err)
 	assert.Equal(t, "key-1", logsKey)
 
 	mockClock.Add(10 * time.Minute)
 
-	sbomKey, sbomFetchedAt, err := comp.fetchSharedAPIKey(context.Background(), sbom)
+	sbomKey, sbomFetchedAt, err := comp.fetchSharedAPIKey(t.Context(), sbom)
 	require.NoError(t, err)
 	assert.Equal(t, 1, *calls, "the second instance should reuse the first instance's exchange")
 	assert.Equal(t, "key-1", sbomKey)
@@ -2618,7 +2618,7 @@ func TestSharedCredentialGroupsPipelineHostsThatResolveToOneExchangeURL(t *testi
 		"https://agent-http-intake.logs.us3.datadoghq.com/v1/input",
 		"https://intake.profile.us3.datadoghq.com/api/v2/profile",
 	} {
-		key, _, err := comp.fetchSharedAPIKey(context.Background(), sharedTestInstance(host, awsConfig, "org-a", host))
+		key, _, err := comp.fetchSharedAPIKey(t.Context(), sharedTestInstance(host, awsConfig, "org-a", host))
 		require.NoError(t, err)
 		assert.Equal(t, "key-1", key, "every pipeline host for one site must get the same key")
 	}
@@ -2642,9 +2642,9 @@ func TestSharedCredentialSeparatesDistinctExchanges(t *testing.T) {
 			comp, _, calls := newSharedCredentialComponent(t)
 			base := sharedTestInstance("a", awsEast, "org-a", sharedTestSite)
 
-			_, _, err := comp.fetchSharedAPIKey(context.Background(), base)
+			_, _, err := comp.fetchSharedAPIKey(t.Context(), base)
 			require.NoError(t, err)
-			_, _, err = comp.fetchSharedAPIKey(context.Background(), tc.other)
+			_, _, err = comp.fetchSharedAPIKey(t.Context(), tc.other)
 			require.NoError(t, err)
 
 			assert.Equal(t, 2, *calls, "instances with different exchange identities must not share")
@@ -2662,9 +2662,9 @@ func TestSharedCredentialIsNotUsedForOIDC(t *testing.T) {
 	first := sharedTestInstance("a", oidcConfig, "org-a", sharedTestSite)
 	second := sharedTestInstance("b", oidcConfig, "org-a", sharedTestSite)
 
-	firstKey, _, err := comp.fetchSharedAPIKey(context.Background(), first)
+	firstKey, _, err := comp.fetchSharedAPIKey(t.Context(), first)
 	require.NoError(t, err)
-	secondKey, _, err := comp.fetchSharedAPIKey(context.Background(), second)
+	secondKey, _, err := comp.fetchSharedAPIKey(t.Context(), second)
 	require.NoError(t, err)
 
 	assert.Equal(t, 2, *calls)
@@ -2683,7 +2683,7 @@ func TestSharedCredentialNeverLetsAnInstanceReuseItsOwnKey(t *testing.T) {
 	comp.config = mockConfig
 	lone := sharedTestInstance("api_key", awsTestConfig(), "org-a", sharedTestSite)
 
-	_, _, err := comp.refreshAndWriteAPIKey(context.Background(), lone)
+	_, _, err := comp.refreshAndWriteAPIKey(t.Context(), lone)
 	require.NoError(t, err)
 	require.Equal(t, 1, *calls)
 	require.Equal(t, "key-1", mockConfig.GetString("api_key"))
@@ -2691,7 +2691,7 @@ func TestSharedCredentialNeverLetsAnInstanceReuseItsOwnKey(t *testing.T) {
 	// The timer fires early, as jitter allows: the key is 54 minutes old against a 60 minute
 	// interval, but it is this instance's own key, so it must still be exchanged.
 	mockClock.Add(54 * time.Minute)
-	_, _, err = comp.refreshAndWriteAPIKey(context.Background(), lone)
+	_, _, err = comp.refreshAndWriteAPIKey(t.Context(), lone)
 	require.NoError(t, err)
 
 	assert.Equal(t, 2, *calls, "an instance must refresh on its own cadence, not reuse its own key")
@@ -2705,23 +2705,23 @@ func TestSharedCredentialAdoptsOnlyASiblingsNewerExchange(t *testing.T) {
 	second := sharedTestInstance("apm_config.api_key", awsConfig, "org-a", sharedTestSite)
 
 	// first exchanges; second adopts that exchange rather than making its own.
-	_, _, err := comp.refreshAndWriteAPIKey(context.Background(), first)
+	_, _, err := comp.refreshAndWriteAPIKey(t.Context(), first)
 	require.NoError(t, err)
 	mockClock.Add(5 * time.Minute)
-	_, age, err := comp.refreshAndWriteAPIKey(context.Background(), second)
+	_, age, err := comp.refreshAndWriteAPIKey(t.Context(), second)
 	require.NoError(t, err)
 	require.Equal(t, 1, *calls)
 	assert.Equal(t, 5*time.Minute, age, "the adopted key reports the age it was exchanged at")
 
 	// second comes due again with nothing newer in the cell, so it exchanges for the group.
 	mockClock.Add(56 * time.Minute)
-	_, age, err = comp.refreshAndWriteAPIKey(context.Background(), second)
+	_, age, err = comp.refreshAndWriteAPIKey(t.Context(), second)
 	require.NoError(t, err)
 	assert.Equal(t, 2, *calls)
 	assert.Zero(t, age, "an instance that exchanged for itself holds a zero-age key")
 
 	// first now adopts second's exchange instead of making a third.
-	_, _, err = comp.refreshAndWriteAPIKey(context.Background(), first)
+	_, _, err = comp.refreshAndWriteAPIKey(t.Context(), first)
 	require.NoError(t, err)
 	assert.Equal(t, 2, *calls, "the group converges on one exchange per interval")
 }
@@ -2742,7 +2742,7 @@ func TestSharedCredentialDoesNotCacheFailures(t *testing.T) {
 	first := sharedTestInstance("a", awsConfig, "org-a", sharedTestSite)
 	second := sharedTestInstance("b", awsConfig, "org-a", sharedTestSite)
 
-	_, _, err := comp.fetchSharedAPIKey(context.Background(), first)
+	_, _, err := comp.fetchSharedAPIKey(t.Context(), first)
 	require.Error(t, err)
 
 	for _, cell := range comp.credentials {
@@ -2750,7 +2750,7 @@ func TestSharedCredentialDoesNotCacheFailures(t *testing.T) {
 		assert.True(t, cell.fetchedAt.IsZero())
 	}
 
-	key, _, err := comp.fetchSharedAPIKey(context.Background(), second)
+	key, _, err := comp.fetchSharedAPIKey(t.Context(), second)
 	require.NoError(t, err, "a sibling's failure must not be cached against the group")
 	assert.Equal(t, "key-1", key)
 	assert.Equal(t, 1, *calls)
@@ -2764,7 +2764,7 @@ func TestSharedCredentialKeepsServingSiblingsAfterALaterFailure(t *testing.T) {
 	first := sharedTestInstance("a", awsConfig, "org-a", sharedTestSite)
 	second := sharedTestInstance("b", awsConfig, "org-a", sharedTestSite)
 
-	_, _, err := comp.fetchSharedAPIKey(context.Background(), first)
+	_, _, err := comp.fetchSharedAPIKey(t.Context(), first)
 	require.NoError(t, err)
 
 	comp.exchangeAPIKey = func(context.Context, *authInstance) (*string, error) {
@@ -2772,7 +2772,7 @@ func TestSharedCredentialKeepsServingSiblingsAfterALaterFailure(t *testing.T) {
 	}
 	mockClock.Add(10 * time.Minute)
 
-	key, _, err := comp.fetchSharedAPIKey(context.Background(), second)
+	key, _, err := comp.fetchSharedAPIKey(t.Context(), second)
 	require.NoError(t, err)
 	assert.Equal(t, "key-1", key)
 }
@@ -2786,7 +2786,7 @@ func TestSharedCredentialValidatesWritebackTargetBeforeReuse(t *testing.T) {
 	awsConfig := awsTestConfig()
 
 	primed := sharedTestInstance("a", awsConfig, "org-a", sharedTestSite)
-	_, _, err := comp.fetchSharedAPIKey(context.Background(), primed)
+	_, _, err := comp.fetchSharedAPIKey(t.Context(), primed)
 	require.NoError(t, err)
 	require.Equal(t, 1, *calls)
 
@@ -2798,7 +2798,7 @@ func TestSharedCredentialValidatesWritebackTargetBeforeReuse(t *testing.T) {
 	removed.originalDirective = "DELA[org-a, aws]"
 	removed.lastWrittenValue = "DELA[org-a, aws]"
 
-	_, _, err = comp.fetchSharedAPIKey(context.Background(), removed)
+	_, _, err = comp.fetchSharedAPIKey(t.Context(), removed)
 	require.ErrorIs(t, err, errWritebackTargetChanged)
 	assert.Equal(t, 1, *calls)
 }
@@ -2814,13 +2814,13 @@ func TestSharedCredentialStillWritesBackToEveryInstanceSlot(t *testing.T) {
 	logs := sharedTestInstance("logs_config.api_key", awsConfig, "org-a", sharedTestSite)
 	apm := sharedTestInstance("apm_config.api_key", awsConfig, "org-a", sharedTestSite)
 
-	wrote, _, err := comp.refreshAndWriteAPIKey(context.Background(), logs)
+	wrote, _, err := comp.refreshAndWriteAPIKey(t.Context(), logs)
 	require.NoError(t, err)
 	require.True(t, wrote)
 
 	mockClock.Add(10 * time.Minute)
 
-	wrote, age, err := comp.refreshAndWriteAPIKey(context.Background(), apm)
+	wrote, age, err := comp.refreshAndWriteAPIKey(t.Context(), apm)
 	require.NoError(t, err)
 	require.True(t, wrote, "an instance that adopted a sibling's key must still write it")
 
@@ -2868,7 +2868,7 @@ func runSiblingsAgainstHeldExchange(t *testing.T, comp *delegatedAuthComponent, 
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		keys[0], _, errs[0] = comp.fetchSharedAPIKey(context.Background(), leader)
+		keys[0], _, errs[0] = comp.fetchSharedAPIKey(t.Context(), leader)
 	}()
 	<-entered // the leader is inside the exchange, so the rest must join it
 
@@ -2877,7 +2877,7 @@ func runSiblingsAgainstHeldExchange(t *testing.T, comp *delegatedAuthComponent, 
 		go func() {
 			defer wg.Done()
 			instance := sharedTestInstance(fmt.Sprintf("slot-%d", i), awsConfig, "org-a", sharedTestSite)
-			keys[i], _, errs[i] = comp.fetchSharedAPIKey(context.Background(), instance)
+			keys[i], _, errs[i] = comp.fetchSharedAPIKey(t.Context(), instance)
 		}()
 	}
 
@@ -2956,11 +2956,11 @@ func TestSharedCredentialWaitHonoursContextCancellation(t *testing.T) {
 	}
 
 	go func() {
-		_, _, _ = comp.fetchSharedAPIKey(context.Background(), sharedTestInstance("a", awsConfig, "org-a", sharedTestSite))
+		_, _, _ = comp.fetchSharedAPIKey(t.Context(), sharedTestInstance("a", awsConfig, "org-a", sharedTestSite))
 	}()
 	<-holding
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	_, _, err := comp.fetchSharedAPIKey(ctx, sharedTestInstance("b", awsConfig, "org-a", sharedTestSite))
 	require.ErrorIs(t, err, context.Canceled)
@@ -3029,9 +3029,9 @@ func TestSharedCredentialDoesNotGroupUnresolvableTargets(t *testing.T) {
 	first := sharedTestInstance("a", awsConfig, "org-a", "http://intake.example.com")
 	second := sharedTestInstance("b", awsConfig, "org-a", "http://intake.example.com")
 
-	_, _, err := comp.fetchSharedAPIKey(context.Background(), first)
+	_, _, err := comp.fetchSharedAPIKey(t.Context(), first)
 	require.NoError(t, err)
-	_, _, err = comp.fetchSharedAPIKey(context.Background(), second)
+	_, _, err = comp.fetchSharedAPIKey(t.Context(), second)
 	require.NoError(t, err)
 
 	assert.Equal(t, 2, *calls)
@@ -3044,7 +3044,7 @@ func TestSharedCredentialRejectsAnExchangeThatReturnsNoKey(t *testing.T) {
 		return nil, nil
 	}
 
-	_, _, err := comp.fetchSharedAPIKey(context.Background(),
+	_, _, err := comp.fetchSharedAPIKey(t.Context(),
 		sharedTestInstance("a", awsTestConfig(), "org-a", sharedTestSite))
 	require.ErrorContains(t, err, "no API key")
 }
@@ -3085,7 +3085,7 @@ func TestSharedCredentialGroupsFQDNAndBareHostForOneSite(t *testing.T) {
 		"https://agent.datadoghq.com.",
 		"https://agent.datadoghq.com",
 	} {
-		key, _, err := comp.fetchSharedAPIKey(context.Background(),
+		key, _, err := comp.fetchSharedAPIKey(t.Context(),
 			sharedTestInstance(target, awsConfig, "org-a", target))
 		require.NoError(t, err)
 		assert.Equal(t, "key-1", key)
@@ -3109,9 +3109,9 @@ func TestSharedCredentialGroupsPrimarySiteWithAdditionalEndpoint(t *testing.T) {
 	primary := sharedTestInstance("api_key", awsConfig, "org-a", "")
 	additional := sharedTestInstance("logs_config.additional_endpoints[0][org-a]", awsConfig, "org-a", "https://agent.datadoghq.com")
 
-	primaryKey, _, err := comp.fetchSharedAPIKey(context.Background(), primary)
+	primaryKey, _, err := comp.fetchSharedAPIKey(t.Context(), primary)
 	require.NoError(t, err)
-	additionalKey, _, err := comp.fetchSharedAPIKey(context.Background(), additional)
+	additionalKey, _, err := comp.fetchSharedAPIKey(t.Context(), additional)
 	require.NoError(t, err)
 
 	assert.Equal(t, 1, *calls, "the primary directive and an additional endpoint for one org share an exchange")
@@ -3135,7 +3135,7 @@ func TestStartBackgroundRefreshFiresOnTheAnchoredInterval(t *testing.T) {
 	}
 
 	instance := sharedTestInstance("api_key", awsTestConfig(), "org-a", sharedTestSite)
-	instance.refreshCtx, instance.refreshCancel = context.WithCancel(context.Background())
+	instance.refreshCtx, instance.refreshCancel = context.WithCancel(t.Context())
 	// Wait the goroutine out, not just cancel it: it writes to the config mock, which must not
 	// happen after the test function has returned.
 	defer func() {
@@ -3181,7 +3181,7 @@ func TestSharedCredentialRecoversFromAPanickingLeader(t *testing.T) {
 
 	func() {
 		defer func() { assert.NotNil(t, recover(), "the leader's panic should propagate to its caller") }()
-		_, _, _ = comp.fetchSharedAPIKey(context.Background(), sharedTestInstance("a", awsConfig, "org-a", sharedTestSite))
+		_, _, _ = comp.fetchSharedAPIKey(t.Context(), sharedTestInstance("a", awsConfig, "org-a", sharedTestSite))
 	}()
 
 	comp.credentialsMu.Lock()
@@ -3197,7 +3197,7 @@ func TestSharedCredentialRecoversFromAPanickingLeader(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		key, _, err := comp.fetchSharedAPIKey(context.Background(), sharedTestInstance("b", awsConfig, "org-a", sharedTestSite))
+		key, _, err := comp.fetchSharedAPIKey(t.Context(), sharedTestInstance("b", awsConfig, "org-a", sharedTestSite))
 		assert.NoError(t, err)
 		assert.Equal(t, "key-after-panic", key)
 	}()

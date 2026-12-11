@@ -543,7 +543,7 @@ func TestGetAPIKeyRefusesAnHTTPSToHTTPRedirectForEveryTarget(t *testing.T) {
 
 	for name, targetSite := range map[string]string{"primary site": "", "explicit target site": server.URL} {
 		t.Run(name, func(t *testing.T) {
-			_, err := GetAPIKey(context.Background(), config, "aws-sigv4-proof", targetSite)
+			_, err := GetAPIKey(t.Context(), config, "aws-sigv4-proof", targetSite)
 
 			require.ErrorContains(t, err, "must use HTTPS")
 			assert.Zero(t, downgraded.Load(), "the exchange must never reach a plaintext endpoint")
