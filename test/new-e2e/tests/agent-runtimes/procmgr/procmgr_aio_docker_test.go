@@ -32,6 +32,8 @@ const (
 	aioStopTimeoutSec = "120"
 	// Any non-empty value passes 01-check-apikey.sh.
 	aioThrowawayAPIKey = "0123456789abcdef0123456789abcdef"
+	// A bare docker run has no hostname source, so the core agent needs DD_HOSTNAME.
+	aioBareHostname = "aio-bare-container"
 
 	// Prepended to PATH in TestCoreAgentInheritsCustomPATH.
 	aioPathSentinel = "/opt/procmgr-e2e-path-sentinel"
@@ -39,6 +41,7 @@ const (
 	aioContInitMarker90 = "cont-init-marker-90-bash-sh"
 	aioContInitMarker91 = "cont-init-marker-91-no-suffix"
 	aioContInitMarker92 = "cont-init-marker-92-symlink-target"
+	aioContInitMarker93 = "cont-init-marker-93-equals-in-name"
 )
 
 // aioContInitSetupScript creates the injected cont-init files in one remote
@@ -63,6 +66,11 @@ echo ` + aioContInitMarker92 + `
 EOF
 chmod 0644 "$dir/92-target"
 ln -s /mnt/ro/92-target "$dir/92-linked"
+cat > "$dir/93-a=b" <<'EOF'
+#!/bin/sh
+echo ` + aioContInitMarker93 + `
+EOF
+chmod 0644 "$dir/93-a=b"
 printf '%s\n' "$dir"
 EOS
 `
@@ -299,12 +307,13 @@ func (s *procmgrAIODockerSuite) TestCustomContInitRunsNonShAndSymlink() {
 	})
 
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker create --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -v %s:/etc/cont-init.d/90-custom.sh:ro -v %s:/etc/cont-init.d/91-custom:ro -v %s:/mnt/ro/92-target:ro %s",
+		"docker create --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -v %s:/etc/cont-init.d/90-custom.sh:ro -v %s:/etc/cont-init.d/91-custom:ro -v %s:/mnt/ro/92-target:ro -v %s:/etc/cont-init.d/93-a=b:ro %s",
 		shSingleQuote(name),
 		shSingleQuote(aioThrowawayAPIKey),
 		shSingleQuote(dir+"/90-custom.sh"),
 		shSingleQuote(dir+"/91-custom"),
 		shSingleQuote(dir+"/92-target"),
+		shSingleQuote(dir+"/93-a=b"),
 		shSingleQuote(image),
 	))
 	t.Cleanup(func() {
@@ -330,9 +339,417 @@ func (s *procmgrAIODockerSuite) TestCustomContInitRunsNonShAndSymlink() {
 			aioContInitMarker91,
 			"===== RUNNING /etc/cont-init.d/92-linked =====",
 			aioContInitMarker92,
+			// A "=" in the file name must not turn the path into an env assignment.
+			"===== RUNNING /etc/cont-init.d/93-a=b =====",
+			aioContInitMarker93,
 			"===== STARTING dd-procmgrd =====",
 		)
 	}, 2*time.Minute, 2*time.Second)
+}
+
+// The with-contenv shebang needs S6_KEEP_ENV=1, or the hook fails before dd-procmgrd starts.
+func (s *procmgrAIODockerSuite) TestContInitWithContenvHookRunsWhenS6KeepEnvIsZero() {
+	image := s.agentImage(s.T())
+	name := "aio-cont-init-with-contenv"
+	dir := strings.TrimSpace(s.Env().RemoteHost.MustExecute(`bash -s <<'EOS'
+set -euo pipefail
+dir=$(mktemp -d)
+cat > "$dir/90-with-contenv" <<'EOF'
+#!/usr/bin/with-contenv sh
+printf '%s' "$AIO_CONTENV_VALUE" > /fork-marker/value
+EOF
+chmod 0755 "$dir/90-with-contenv"
+printf '%s\n' "$dir"
+EOS
+`))
+	s.Require().NotEmpty(dir)
+
+	t := s.T()
+	t.Cleanup(func() {
+		s.Env().RemoteHost.MustExecuteOn(t, "rm -rf "+shSingleQuote(dir))
+	})
+	s.removeContainerNowAndOnCleanup(t, name)
+	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker run -d --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -e S6_KEEP_ENV=0 -e AIO_CONTENV_VALUE=from-container -v %s:/etc/cont-init.d/90-with-contenv:ro -v %s:/fork-marker %s",
+		shSingleQuote(name),
+		shSingleQuote(aioThrowawayAPIKey),
+		shSingleQuote(aioBareHostname),
+		shSingleQuote(dir+"/90-with-contenv"),
+		shSingleQuote(dir),
+		shSingleQuote(image),
+	))
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		logs := s.Env().RemoteHost.MustExecuteOn(c, "docker logs "+shSingleQuote(name)+" 2>&1")
+		assertLogLinesInOrder(c, logs,
+			"===== RUNNING /etc/cont-init.d/90-with-contenv =====",
+			"===== STARTING dd-procmgrd =====",
+		)
+	}, 2*time.Minute, 2*time.Second)
+
+	value := s.Env().RemoteHost.MustExecute("cat " + shSingleQuote(dir+"/value"))
+	s.Equal("from-container", strings.TrimSpace(value))
+}
+
+// The script writes script.ready before it sleeps, so the stop waits for it. Exit 143 means the
+// TERM handler ran. Exit 137 means Docker's grace period expired.
+func (s *procmgrAIODockerSuite) TestDockerStopDuringContInit() {
+	image := s.agentImage(s.T())
+	name := "aio-stop-during-cont-init"
+	dir := strings.TrimSpace(s.Env().RemoteHost.MustExecute(`bash -s <<'EOS'
+set -euo pipefail
+dir=$(mktemp -d)
+cat > "$dir/90-block" <<'EOF'
+#!/bin/sh
+grep '^SigIgn' /proc/self/status > /fork-marker/sigign
+echo ready > /fork-marker/script.ready
+exec /bin/sleep 300
+EOF
+chmod 0755 "$dir/90-block"
+printf '%s\n' "$dir"
+EOS
+`))
+	s.Require().NotEmpty(dir)
+
+	t := s.T()
+	t.Cleanup(func() {
+		s.Env().RemoteHost.MustExecuteOn(t, "rm -rf "+shSingleQuote(dir))
+	})
+	s.removeContainerNowAndOnCleanup(t, name)
+	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker run -d --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/etc/cont-init.d/90-block:ro -v %s:/fork-marker %s",
+		shSingleQuote(name),
+		shSingleQuote(aioThrowawayAPIKey),
+		shSingleQuote(aioBareHostname),
+		shSingleQuote(dir+"/90-block"),
+		shSingleQuote(dir),
+		shSingleQuote(image),
+	))
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		logs := s.Env().RemoteHost.MustExecuteOn(c, "docker logs "+shSingleQuote(name)+" 2>&1")
+		assert.Contains(c, logs, "===== RUNNING /etc/cont-init.d/90-block =====")
+		ready := s.Env().RemoteHost.MustExecuteOn(c, "test -f "+shSingleQuote(dir+"/script.ready")+" && echo yes || echo no")
+		assert.Equal(c, "yes", strings.TrimSpace(ready))
+	}, 2*time.Minute, 2*time.Second)
+
+	// Scripts must start with the default SIGINT and SIGQUIT dispositions, not the ones bash
+	// gives background jobs. Signals 2 (SIGINT) and 3 (SIGQUIT) are bits 1 and 2 (0x6) of SigIgn.
+	sigIgn := strings.Fields(strings.TrimSpace(s.Env().RemoteHost.MustExecute("cat " + shSingleQuote(dir+"/sigign"))))
+	s.Require().Len(sigIgn, 2, "expected 'SigIgn: <hex>' in /proc/self/status, got %v", sigIgn)
+	s.Require().Equal("SigIgn:", sigIgn[0])
+	mask, err := strconv.ParseUint(sigIgn[1], 16, 64)
+	s.Require().NoError(err, "parse SigIgn hex mask %q", sigIgn[1])
+	s.Equal(uint64(0), mask&0x6, "a cont-init script must not inherit ignored SIGINT or SIGQUIT (SigIgn=%s)", sigIgn[1])
+
+	s.Env().RemoteHost.MustExecute("docker stop -t 20 " + shSingleQuote(name))
+	exitCode := strings.TrimSpace(s.Env().RemoteHost.MustExecute(
+		"docker inspect -f '{{.State.ExitCode}}' " + shSingleQuote(name)))
+	logs := s.Env().RemoteHost.MustExecute("docker logs " + shSingleQuote(name) + " 2>&1")
+	s.Equal("143", exitCode, "docker stop during cont-init should exit 143, not 137\n%s", logs)
+}
+
+// The entrypoint signals the script's process group, so a forked child gets TERM too.
+func (s *procmgrAIODockerSuite) TestDockerStopDuringContInitKillsForkedChild() {
+	image := s.agentImage(s.T())
+	name := "aio-stop-during-cont-init-fork"
+	dir := strings.TrimSpace(s.Env().RemoteHost.MustExecute(`bash -s <<'EOS'
+set -euo pipefail
+dir=$(mktemp -d)
+cat > "$dir/90-block" <<'EOF'
+#!/bin/sh
+trap 'wait "$child"; exit 0' TERM
+/bin/sh -c 'trap "echo term > /fork-marker/child.term; exit 0" TERM; echo ready > /fork-marker/child.ready; while :; do sleep 1; done' &
+child=$!
+wait "$child"
+EOF
+chmod 0755 "$dir/90-block"
+printf '%s\n' "$dir"
+EOS
+`))
+	s.Require().NotEmpty(dir)
+
+	t := s.T()
+	t.Cleanup(func() {
+		s.Env().RemoteHost.MustExecuteOn(t, "rm -rf "+shSingleQuote(dir))
+	})
+	s.removeContainerNowAndOnCleanup(t, name)
+	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker run -d --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/etc/cont-init.d/90-block:ro -v %s:/fork-marker %s",
+		shSingleQuote(name),
+		shSingleQuote(aioThrowawayAPIKey),
+		shSingleQuote(aioBareHostname),
+		shSingleQuote(dir+"/90-block"),
+		shSingleQuote(dir),
+		shSingleQuote(image),
+	))
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		logs := s.Env().RemoteHost.MustExecuteOn(c, "docker logs "+shSingleQuote(name)+" 2>&1")
+		assert.Contains(c, logs, "===== RUNNING /etc/cont-init.d/90-block =====")
+		ready := s.Env().RemoteHost.MustExecuteOn(c, "test -f "+shSingleQuote(dir+"/child.ready")+" && echo yes || echo no")
+		assert.Equal(c, "yes", strings.TrimSpace(ready))
+	}, 2*time.Minute, 2*time.Second)
+
+	s.Env().RemoteHost.MustExecute("docker stop -t 20 " + shSingleQuote(name))
+	exitCode := strings.TrimSpace(s.Env().RemoteHost.MustExecute(
+		"docker inspect -f '{{.State.ExitCode}}' " + shSingleQuote(name)))
+	logs := s.Env().RemoteHost.MustExecute("docker logs " + shSingleQuote(name) + " 2>&1")
+	s.Equal("143", exitCode, "docker stop during a forked cont-init should exit 143\n%s", logs)
+	term := s.Env().RemoteHost.MustExecute("cat " + shSingleQuote(dir+"/child.term") + " 2>/dev/null || echo missing")
+	s.Equal("term", strings.TrimSpace(term), "the forked child should receive SIGTERM from the cont-init process group")
+}
+
+// The entrypoint keeps the 5 second SIGKILL watchdog until the group is empty. Exit 137 means
+// Docker's own timeout won.
+func (s *procmgrAIODockerSuite) TestDockerStopDuringContInitKillsTermIgnoringChild() {
+	image := s.agentImage(s.T())
+	name := "aio-stop-during-cont-init-ignore"
+	dir := strings.TrimSpace(s.Env().RemoteHost.MustExecute(`bash -s <<'EOS'
+set -euo pipefail
+dir=$(mktemp -d)
+cat > "$dir/90-block" <<'EOF'
+#!/bin/sh
+trap 'exit 0' TERM
+/bin/sh -c 'trap "" TERM; echo ready > /fork-marker/child.ready; while :; do sleep 1; done' &
+while :; do sleep 1; done
+EOF
+chmod 0755 "$dir/90-block"
+printf '%s\n' "$dir"
+EOS
+`))
+	s.Require().NotEmpty(dir)
+
+	t := s.T()
+	t.Cleanup(func() {
+		s.Env().RemoteHost.MustExecuteOn(t, "rm -rf "+shSingleQuote(dir))
+	})
+	s.removeContainerNowAndOnCleanup(t, name)
+	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker run -d --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/etc/cont-init.d/90-block:ro -v %s:/fork-marker %s",
+		shSingleQuote(name),
+		shSingleQuote(aioThrowawayAPIKey),
+		shSingleQuote(aioBareHostname),
+		shSingleQuote(dir+"/90-block"),
+		shSingleQuote(dir),
+		shSingleQuote(image),
+	))
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		logs := s.Env().RemoteHost.MustExecuteOn(c, "docker logs "+shSingleQuote(name)+" 2>&1")
+		assert.Contains(c, logs, "===== RUNNING /etc/cont-init.d/90-block =====")
+		ready := s.Env().RemoteHost.MustExecuteOn(c, "test -f "+shSingleQuote(dir+"/child.ready")+" && echo yes || echo no")
+		assert.Equal(c, "yes", strings.TrimSpace(ready))
+	}, 2*time.Minute, 2*time.Second)
+
+	// Use Docker's default 10-second stop timeout and measure on the remote host so SSH latency
+	// cannot satisfy the lower bound. Exit 143 proves the entrypoint's TERM handling finished
+	// before Docker's 10-second timeout.
+	elapsedStr := strings.TrimSpace(s.Env().RemoteHost.MustExecute(
+		`bash -c 'SECONDS=0; docker stop "$1" >/dev/null && echo "$SECONDS"' _ ` + shSingleQuote(name)))
+	elapsed, err := strconv.Atoi(elapsedStr)
+	s.Require().NoError(err, "parse remote stop duration %q", elapsedStr)
+	exitCode := strings.TrimSpace(s.Env().RemoteHost.MustExecute(
+		"docker inspect -f '{{.State.ExitCode}}' " + shSingleQuote(name)))
+	logs := s.Env().RemoteHost.MustExecute("docker logs " + shSingleQuote(name) + " 2>&1")
+	s.Equal("143", exitCode, "docker stop during a TERM-ignoring cont-init child should exit 143\n%s", logs)
+	s.GreaterOrEqual(elapsed, 4, "the watchdog should stay until it SIGKILLs the child")
+}
+
+// Containers can share one /var/run/s6 volume. Each launch stages cont-init into its own
+// directory, so a second container neither removes the copies a first one still runs from nor
+// leaves any behind itself. A noexec /tmp makes the entrypoint stage on the volume.
+func (s *procmgrAIODockerSuite) TestSharedVolumeLaunchesStageContInitIndependently() {
+	image := s.agentImage(s.T())
+	dir := strings.TrimSpace(s.Env().RemoteHost.MustExecute(`bash -s <<'EOS'
+set -euo pipefail
+dir=$(mktemp -d)
+cat > "$dir/90-block" <<'EOF'
+#!/bin/sh
+echo ready > /fork-marker/script.ready
+exec /bin/sleep 300
+EOF
+chmod 0755 "$dir/90-block"
+printf '%s\n' "$dir"
+EOS
+`))
+	s.Require().NotEmpty(dir)
+	suffix := path.Base(dir)
+	volume := "aio-shared-s6-" + suffix
+	first := "aio-shared-first-" + suffix
+	second := "aio-shared-second-" + suffix
+
+	t := s.T()
+	t.Cleanup(func() {
+		s.Env().RemoteHost.MustExecuteOn(t, "rm -rf "+shSingleQuote(dir))
+	})
+	// Registered before the containers, so it runs after their removal.
+	t.Cleanup(func() {
+		s.Env().RemoteHost.MustExecuteOn(t, "docker volume rm -f "+shSingleQuote(volume)+" >/dev/null 2>&1 || true")
+	})
+	s.removeContainerNowAndOnCleanup(t, first)
+	s.removeContainerNowAndOnCleanup(t, second)
+
+	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/s6 -v %s:/etc/cont-init.d/90-block:ro -v %s:/fork-marker %s",
+		shSingleQuote(first),
+		shSingleQuote(aioThrowawayAPIKey),
+		shSingleQuote(aioBareHostname),
+		shSingleQuote(volume),
+		shSingleQuote(dir+"/90-block"),
+		shSingleQuote(dir),
+		shSingleQuote(image),
+	))
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		ready := s.Env().RemoteHost.MustExecuteOn(c, "test -f "+shSingleQuote(dir+"/script.ready")+" && echo yes || echo no")
+		assert.Equal(c, "yes", strings.TrimSpace(ready))
+	}, 2*time.Minute, 2*time.Second)
+	stagedDirs := func(c require.TestingT, container string) []string {
+		out := s.Env().RemoteHost.MustExecuteOn(c, fmt.Sprintf(
+			"docker exec %s sh -c 'for d in /var/run/s6/procmgr-cont-init.d.*; do [ -e \"$d\" ] && echo \"$d\"; done; true'",
+			shSingleQuote(container)))
+		return strings.Fields(out)
+	}
+	firstDirs := stagedDirs(t, first)
+	s.Require().Len(firstDirs, 1, "the first container stages one directory while its script runs")
+
+	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/s6 %s",
+		shSingleQuote(second),
+		shSingleQuote(aioThrowawayAPIKey),
+		shSingleQuote(aioBareHostname),
+		shSingleQuote(volume),
+		shSingleQuote(image),
+	))
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		logs := s.Env().RemoteHost.MustExecuteOn(c, "docker logs "+shSingleQuote(second)+" 2>&1")
+		assert.Contains(c, logs, "===== STARTING dd-procmgrd =====")
+	}, 2*time.Minute, 2*time.Second)
+	// Both containers see the one volume, so only the first one's directory may be left in it.
+	s.Equal(firstDirs, stagedDirs(t, second), "the second container removes its own directory and no other")
+	s.Equal(firstDirs, stagedDirs(t, first), "starting the second container must leave the first one's directory alone")
+	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker exec %s test -x %s", shSingleQuote(first), shSingleQuote(firstDirs[0]+"/90-block")))
+
+	s.Env().RemoteHost.MustExecute("docker stop -t 60 " + shSingleQuote(second))
+	s.Env().RemoteHost.MustExecute("docker stop -t 20 " + shSingleQuote(first))
+	left := strings.TrimSpace(s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker run --rm --entrypoint /bin/sh -v %s:/var/run/s6 %s -c 'ls -A /var/run/s6 | grep ^procmgr- || true'",
+		shSingleQuote(volume), shSingleQuote(image))))
+	s.Empty(left, "a graceful stop leaves no staging directory on the volume")
+}
+
+// A failing cont-init script ends the container with its own status, and the staging directory on
+// the shared volume is removed on the way out. A noexec /tmp makes the entrypoint stage on the volume.
+func (s *procmgrAIODockerSuite) TestFailingContInitExitsWithItsStatusAndCleansUp() {
+	image := s.agentImage(s.T())
+	name := "aio-failing-cont-init"
+	dir := strings.TrimSpace(s.Env().RemoteHost.MustExecute(`bash -s <<'EOS'
+set -euo pipefail
+dir=$(mktemp -d)
+cat > "$dir/90-fail" <<'EOF'
+#!/bin/sh
+exit 42
+EOF
+chmod 0755 "$dir/90-fail"
+printf '%s\n' "$dir"
+EOS
+`))
+	s.Require().NotEmpty(dir)
+
+	t := s.T()
+	volume := "aio-failing-s6-" + path.Base(dir)
+	t.Cleanup(func() {
+		s.Env().RemoteHost.MustExecuteOn(t, "rm -rf "+shSingleQuote(dir))
+	})
+	// Registered before the container, so it runs after the container's removal.
+	t.Cleanup(func() {
+		s.Env().RemoteHost.MustExecuteOn(t, "docker volume rm -f "+shSingleQuote(volume)+" >/dev/null 2>&1 || true")
+	})
+	s.removeContainerNowAndOnCleanup(t, name)
+	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/s6 -v %s:/etc/cont-init.d/90-fail:ro %s",
+		shSingleQuote(name),
+		shSingleQuote(aioThrowawayAPIKey),
+		shSingleQuote(aioBareHostname),
+		shSingleQuote(volume),
+		shSingleQuote(dir+"/90-fail"),
+		shSingleQuote(image),
+	))
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		status := s.Env().RemoteHost.MustExecuteOn(c, "docker inspect -f '{{.State.Status}}' "+shSingleQuote(name))
+		assert.Equal(c, "exited", strings.TrimSpace(status))
+	}, 2*time.Minute, 2*time.Second)
+
+	exitCode := strings.TrimSpace(s.Env().RemoteHost.MustExecute(
+		"docker inspect -f '{{.State.ExitCode}}' " + shSingleQuote(name)))
+	logs := s.Env().RemoteHost.MustExecute("docker logs " + shSingleQuote(name) + " 2>&1")
+	s.Equal("42", exitCode, "a failing cont-init script should end the container with its own status\n%s", logs)
+	s.NotContains(logs, "===== STARTING dd-procmgrd =====")
+
+	left := strings.TrimSpace(s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker run --rm --entrypoint /bin/sh -v %s:/var/run/s6 %s -c 'ls -A /var/run/s6 | grep ^procmgr- || true'",
+		shSingleQuote(volume), shSingleQuote(image))))
+	s.Empty(left, "a failed cont-init script must remove its staging directory from the volume")
+}
+
+// docker kill -s INT reaches PID 1 without the stop grace period, so the entrypoint must still stop
+// the script's process group, exit 143 and remove its staging directory from the shared volume.
+func (s *procmgrAIODockerSuite) TestSigintDuringContInitExits143AndCleansUp() {
+	image := s.agentImage(s.T())
+	name := "aio-sigint-during-cont-init"
+	dir := strings.TrimSpace(s.Env().RemoteHost.MustExecute(`bash -s <<'EOS'
+set -euo pipefail
+dir=$(mktemp -d)
+cat > "$dir/90-block" <<'EOF'
+#!/bin/sh
+echo ready > /fork-marker/script.ready
+exec /bin/sleep 300
+EOF
+chmod 0755 "$dir/90-block"
+printf '%s\n' "$dir"
+EOS
+`))
+	s.Require().NotEmpty(dir)
+
+	t := s.T()
+	volume := "aio-sigint-s6-" + path.Base(dir)
+	t.Cleanup(func() {
+		s.Env().RemoteHost.MustExecuteOn(t, "rm -rf "+shSingleQuote(dir))
+	})
+	// Registered before the container, so it runs after the container's removal.
+	t.Cleanup(func() {
+		s.Env().RemoteHost.MustExecuteOn(t, "docker volume rm -f "+shSingleQuote(volume)+" >/dev/null 2>&1 || true")
+	})
+	s.removeContainerNowAndOnCleanup(t, name)
+	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/s6 -v %s:/etc/cont-init.d/90-block:ro -v %s:/fork-marker %s",
+		shSingleQuote(name),
+		shSingleQuote(aioThrowawayAPIKey),
+		shSingleQuote(aioBareHostname),
+		shSingleQuote(volume),
+		shSingleQuote(dir+"/90-block"),
+		shSingleQuote(dir),
+		shSingleQuote(image),
+	))
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		ready := s.Env().RemoteHost.MustExecuteOn(c, "test -f "+shSingleQuote(dir+"/script.ready")+" && echo yes || echo no")
+		assert.Equal(c, "yes", strings.TrimSpace(ready))
+	}, 2*time.Minute, 2*time.Second)
+
+	s.Env().RemoteHost.MustExecute("docker kill -s INT " + shSingleQuote(name))
+	// timeout: if SIGINT is ignored, the container keeps running and docker wait would block forever.
+	exitCode := strings.TrimSpace(s.Env().RemoteHost.MustExecute(
+		"timeout 60 docker wait " + shSingleQuote(name)))
+	logs := s.Env().RemoteHost.MustExecute("docker logs " + shSingleQuote(name) + " 2>&1")
+	s.Equal("143", exitCode, "SIGINT during cont-init should exit 143, like SIGTERM\n%s", logs)
+
+	left := strings.TrimSpace(s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker run --rm --entrypoint /bin/sh -v %s:/var/run/s6 %s -c 'ls -A /var/run/s6 | grep ^procmgr- || true'",
+		shSingleQuote(volume), shSingleQuote(image))))
+	s.Empty(left, "SIGINT during cont-init must remove the staging directory from the volume")
 }
 
 // timeout 30: reaching dd-procmgrd would hang docker run.
@@ -395,6 +812,17 @@ func (s *procmgrAIODockerSuite) agentImage(t require.TestingT) string {
 	}
 	return strings.TrimSpace(s.Env().RemoteHost.MustExecuteOn(t,
 		"docker inspect -f '{{.Config.Image}}' "+aioAgentContainer))
+}
+
+// removeContainerNowAndOnCleanup removes a container left by an interrupted earlier run, so a
+// fixed name does not collide, and removes it again when the test ends.
+func (s *procmgrAIODockerSuite) removeContainerNowAndOnCleanup(t *testing.T, name string) {
+	t.Helper()
+	remove := "docker rm -fv " + shSingleQuote(name) + " >/dev/null 2>&1 || true"
+	s.Env().RemoteHost.MustExecuteOn(t, remove)
+	t.Cleanup(func() {
+		s.Env().RemoteHost.MustExecuteOn(t, remove)
+	})
 }
 
 func requireHostPID(t require.TestingT, pid string) {
