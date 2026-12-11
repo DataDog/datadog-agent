@@ -38,6 +38,8 @@ const (
 	cacheSize = 1 << 14
 	// maxTries caps the attempts to send each metadata.
 	maxTries = 5
+	// updateCooldown is the minimum time between metadata updates for a metric.
+	updateCooldown = 30 * time.Minute
 )
 
 // Metadata is the metadata of a metric.
@@ -45,6 +47,12 @@ type Metadata struct {
 	Name        string
 	Description string
 	Unit        string
+}
+
+// sentMetadata is metadata and the time it was sent.
+type sentMetadata struct {
+	Metadata
+	at time.Time
 }
 
 // request is the body of a metric metadata update.
@@ -67,9 +75,10 @@ type Submitter struct {
 	mu sync.Mutex
 	// pending holds the metadata last queued for each metric that is waiting to be sent.
 	pending map[string]Metadata
-	// sent holds the metadata last sent for each metric, including metadata the API rejected.
-	sent  *simplelru.LRU[string, Metadata]
+	// sent holds the metadata last sent for each metric and its send time, including metadata the API rejected.
+	sent  *simplelru.LRU[string, sentMetadata]
 	queue chan Metadata
+	now   func() time.Time
 
 	limiter *rate.Limiter
 	backOff backoff.BackOff
@@ -80,7 +89,7 @@ type Submitter struct {
 
 // NewSubmitter creates a [Submitter].
 func NewSubmitter(set component.TelemetrySettings, clientCfg confighttp.ClientConfig, endpoint, apiKey, appKey string) (*Submitter, error) {
-	sent, err := simplelru.NewLRU[string, Metadata](cacheSize, nil)
+	sent, err := simplelru.NewLRU[string, sentMetadata](cacheSize, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -93,23 +102,25 @@ func NewSubmitter(set component.TelemetrySettings, clientCfg confighttp.ClientCo
 		pending:   make(map[string]Metadata),
 		sent:      sent,
 		queue:     make(chan Metadata, queueSize),
+		now:       time.Now,
 		limiter:   rate.NewLimiter(rate.Every(rateLimitInterval/rateLimitRequests), 1),
 		backOff:   backoff.NewExponentialBackOff(),
 	}, nil
 }
 
-// Submit queues the metadata in ms that differs from the metadata last queued or sent for the same metric.
+// Submit queues each metadata in ms that changed since it was last sent,
+// unless its metric is pending or was sent less than updateCooldown ago.
 // It never blocks: it drops metadata if the queue is full.
 func (s *Submitter) Submit(ms ...Metadata) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := s.now()
 	var dropped int
 	for _, m := range ms {
-		last, ok := s.pending[m.Name]
-		if !ok {
-			last, ok = s.sent.Get(m.Name)
+		if _, ok := s.pending[m.Name]; ok {
+			continue
 		}
-		if ok && last == m {
+		if last, ok := s.sent.Get(m.Name); ok && (last.Metadata == m || now.Sub(last.at) < updateCooldown) {
 			continue
 		}
 		select {
@@ -181,7 +192,7 @@ func (s *Submitter) finish(m Metadata, err error) {
 		delete(s.pending, m.Name)
 	}
 	if err == nil || errors.Is(err, backoff.ErrPermanent) {
-		s.sent.Add(m.Name, m)
+		s.sent.Add(m.Name, sentMetadata{m, s.now()})
 	}
 }
 

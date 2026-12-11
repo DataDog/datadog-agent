@@ -102,6 +102,20 @@ func TestSubmit(t *testing.T) {
 	}
 }
 
+// assertNoMoreRequests asserts that the next request s sends is for a newly submitted metric.
+func assertNoMoreRequests(t *testing.T, s *Submitter, requests <-chan receivedRequest) {
+	s.Submit(Metadata{Name: "barrier.metric", Description: "Barrier."})
+	assert.Equal(t, "/api/v1/metrics/barrier.metric", receive(t, requests).path)
+}
+
+func waitUntilIdle(t *testing.T, s *Submitter) {
+	require.Eventually(t, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return len(s.pending) == 0
+	}, 10*time.Second, time.Millisecond)
+}
+
 func TestSubmitSkipsSubmittedMetadata(t *testing.T) {
 	endpoint, requests := startServer(t)
 	s := startSubmitter(t, endpoint)
@@ -111,8 +125,44 @@ func TestSubmitSkipsSubmittedMetadata(t *testing.T) {
 	}
 
 	assert.JSONEq(t, `{"description":"Foo"}`, receive(t, requests).body)
-	assert.JSONEq(t, `{"description":"Bar"}`, receive(t, requests).body)
-	assert.JSONEq(t, `{"description":"Foo"}`, receive(t, requests).body)
+	assertNoMoreRequests(t, s, requests)
+}
+
+func TestSubmitConflictingMetadata(t *testing.T) {
+	endpoint, requests := startServer(t)
+	s := startSubmitter(t, endpoint)
+
+	a := Metadata{Name: "test.metric", Description: "A"}
+	b := Metadata{Name: "test.metric", Description: "B"}
+	s.Submit(a, b)
+	assert.JSONEq(t, `{"description":"A"}`, receive(t, requests).body)
+	waitUntilIdle(t, s)
+	for range 10 {
+		s.Submit(a, b)
+	}
+
+	assertNoMoreRequests(t, s, requests)
+}
+
+func TestSubmitAfterCooldown(t *testing.T) {
+	endpoint, requests := startServer(t)
+	s := newSubmitter(t, endpoint)
+	now := time.Now()
+	s.now = func() time.Time { return now }
+	require.NoError(t, s.Start(context.Background(), componenttest.NewNopHost()))
+	t.Cleanup(func() { require.NoError(t, s.Shutdown(context.Background())) })
+
+	s.Submit(Metadata{Name: "test.metric", Description: "A"})
+	assert.JSONEq(t, `{"description":"A"}`, receive(t, requests).body)
+	waitUntilIdle(t, s)
+	s.Submit(Metadata{Name: "test.metric", Description: "B"})
+	assertNoMoreRequests(t, s, requests)
+
+	s.mu.Lock()
+	now = now.Add(updateCooldown)
+	s.mu.Unlock()
+	s.Submit(Metadata{Name: "test.metric", Description: "A"}, Metadata{Name: "test.metric", Description: "B"})
+	assert.JSONEq(t, `{"description":"B"}`, receive(t, requests).body)
 }
 
 func TestSubmitRetries(t *testing.T) {
@@ -179,11 +229,7 @@ func TestSubmitAfterFailure(t *testing.T) {
 			first := Metadata{Name: "first.metric", Description: "First."}
 			s.Submit(first)
 			assert.Equal(t, "/api/v1/metrics/first.metric", receive(t, requests).path)
-			require.Eventually(t, func() bool {
-				s.mu.Lock()
-				defer s.mu.Unlock()
-				return len(s.pending) == 0
-			}, 10*time.Second, time.Millisecond)
+			waitUntilIdle(t, s)
 
 			s.Submit(first, Metadata{Name: "second.metric", Description: "Second."})
 
