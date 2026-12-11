@@ -315,7 +315,7 @@ start_runners_and_worker() {
   local expected_workers="$SLOTS"
   while (( SECONDS < deadline )); do
     local workers_json
-    if workers_json=$(grpcurl -plaintext -d '{"platform_queue_name":{"instance_name_prefix":"ci/datadog-agent","platform":{"properties":[{"name":"ISA","value":"arm64"},{"name":"OSFamily","value":"macos"}]}},"size_class":0,"page_size":100}' 127.0.0.1:8984 buildbarn.buildqueuestate.BuildQueueState/ListWorkers 2>/dev/null); then
+    if workers_json=$(grpcurl -plaintext -d '{"filter":{"all":{"platform_queue_name":{"instance_name_prefix":"ci/datadog-agent","platform":{"properties":[{"name":"ISA","value":"arm64"},{"name":"OSFamily","value":"macos"}]}},"size_class":0}},"page_size":100}' 127.0.0.1:8984 buildbarn.buildqueuestate.BuildQueueState/ListWorkers 2>/dev/null); then
       local count
       count=$(python3 - "$workers_json" <<'PY'
 import json, sys
@@ -371,9 +371,9 @@ cmd_start() {
   unmount_stale_builds
 
   # Trap cleanup if startup fails mid-way.
-  local started_ok=0
+  STARTED_OK=0
   cleanup_on_error() {
-    if [[ "$started_ok" -eq 0 ]]; then
+    if [[ "${STARTED_OK:-0}" -eq 0 ]]; then
       >&2 echo "Startup failed; cleaning up partial stack..."
       cmd_stop >/dev/null 2>&1 || true
     fi
@@ -414,7 +414,7 @@ UPSTREAM_FRONTEND=$UPSTREAM_FRONTEND
 WORK_DIR=$WORK_DIR
 EOF
 
-  started_ok=1
+  STARTED_OK=1
   trap - EXIT INT TERM
   echo "macOS Buildbarn PoC stack started (mode=$MODE, slots=$SLOTS, fallback=$ENABLE_FALLBACK, frontend=grpc://127.0.0.1:8980)."
 }

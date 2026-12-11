@@ -51,14 +51,14 @@
   },
 
   blobstore: {
-    contentAddressableStorage: self.storageGrpcBackend,
+    contentAddressableStorage: $.storageGrpcBackend,
     actionCache: {
       completenessChecking: {
-        backend: self.storageGrpcBackend,
-        maximumTotalTreeSizeBytes: self.completenessCheckingMaxTreeSizeBytes,
+        backend: $.storageGrpcBackend,
+        maximumTotalTreeSizeBytes: $.completenessCheckingMaxTreeSizeBytes,
       },
     },
-    initialSizeClassCache: self.storageGrpcBackend,
-    fileSystemAccessCache: self.storageGrpcBackend,
+    initialSizeClassCache: $.storageGrpcBackend,
+    fileSystemAccessCache: $.storageGrpcBackend,
   },
 }

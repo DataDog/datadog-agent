@@ -77,14 +77,16 @@ local buildDirectories =
         fast: {
           'local': {
             hierarchicalInstanceNames: true,
-            keyLocationMapOnBlockDevice: {
-              file: {
-                path: workDir + '/worker/cas/key_location_map',
-                sizeBytes: 128 * 1024 * 1024,
+            keyLocationMap: {
+              onBlockDevice: {
+                file: {
+                  path: workDir + '/worker/cas/key_location_map',
+                  sizeBytes: 128 * 1024 * 1024,
+                },
               },
+              maximumGetAttempts: 16,
+              maximumPutAttempts: 64,
             },
-            keyLocationMapMaximumGetAttempts: 16,
-            keyLocationMapMaximumPutAttempts: 64,
             oldBlocks: 8,
             currentBlocks: 24,
             newBlocks: 3,

@@ -8,14 +8,16 @@ local upstreamFrontend = std.extVar('BB_UPSTREAM_FRONTEND');
 local localBlockStore(subdir, klmBytes, blocksBytes, newBlocks, hierarchical) = {
   'local': {
     [if hierarchical then 'hierarchicalInstanceNames']: true,
-    keyLocationMapOnBlockDevice: {
-      file: {
-        path: workDir + '/storage/' + subdir + '/key_location_map',
-        sizeBytes: klmBytes,
+    keyLocationMap: {
+      onBlockDevice: {
+        file: {
+          path: workDir + '/storage/' + subdir + '/key_location_map',
+          sizeBytes: klmBytes,
+        },
       },
+      maximumGetAttempts: 16,
+      maximumPutAttempts: 64,
     },
-    keyLocationMapMaximumGetAttempts: 16,
-    keyLocationMapMaximumPutAttempts: 64,
     oldBlocks: 8,
     currentBlocks: 24,
     newBlocks: newBlocks,
