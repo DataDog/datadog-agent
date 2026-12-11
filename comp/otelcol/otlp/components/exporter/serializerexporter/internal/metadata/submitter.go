@@ -40,6 +40,8 @@ const (
 	maxTries = 5
 	// updateCooldown is the minimum time between metadata updates for a metric.
 	updateCooldown = 30 * time.Minute
+	// maxResponseSize caps the bytes read from a response body.
+	maxResponseSize = 1 << 16
 )
 
 // Metadata is the metadata of a metric.
@@ -56,11 +58,14 @@ type sentMetadata struct {
 }
 
 // request is the body of a metric metadata update.
-// The API clears omitted fields, so the unit must always be sent alongside the description.
+// The API clears omitted fields, so [Submitter.merge] fills them from the current metadata.
 type request struct {
-	Description string `json:"description"`
-	Unit        string `json:"unit,omitempty"`
-	PerUnit     string `json:"per_unit,omitempty"`
+	Description    string  `json:"description"`
+	ShortName      *string `json:"short_name,omitempty"`
+	Type           *string `json:"type,omitempty"`
+	Unit           *string `json:"unit,omitempty"`
+	PerUnit        *string `json:"per_unit,omitempty"`
+	StatsdInterval *int64  `json:"statsd_interval,omitempty"`
 }
 
 // Submitter sends metric metadata to the Datadog API from a single worker.
@@ -198,42 +203,83 @@ func (s *Submitter) finish(m Metadata, err error) {
 
 // send sends m, retrying with exponential backoff on network errors, 429 and 5xx responses.
 func (s *Submitter) send(ctx context.Context, client *http.Client, m Metadata) error {
-	unit, perUnit, _ := strings.Cut(m.Unit, "/")
-	body, err := json.Marshal(request{Description: m.Description, Unit: unit, PerUnit: perUnit})
-	if err != nil {
-		return err
-	}
 	endpoint := s.endpoint + "/api/v1/metrics/" + url.PathEscape(m.Name)
-	_, err = backoff.Retry(ctx, func() (struct{}, error) {
-		if err := s.limiter.Wait(ctx); err != nil {
-			return struct{}{}, backoff.Permanent(err)
+	var body []byte
+	_, err := backoff.Retry(ctx, func() (struct{}, error) {
+		if body == nil {
+			var err error
+			if body, err = s.merge(ctx, client, endpoint, m); err != nil {
+				return struct{}{}, err
+			}
 		}
-		return struct{}{}, s.put(ctx, client, endpoint, body)
+		_, _, err := s.do(ctx, client, http.MethodPut, endpoint, body)
+		return struct{}{}, err
 	}, backoff.WithBackOff(s.backOff), backoff.WithMaxTries(maxTries))
 	return err
 }
 
-func (s *Submitter) put(ctx context.Context, client *http.Client, endpoint string, body []byte) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, endpoint, bytes.NewReader(body))
-	if err != nil {
-		return backoff.Permanent(err)
+// merge returns the update body for m, keeping the current metadata that m does not set.
+func (s *Submitter) merge(ctx context.Context, client *http.Client, endpoint string, m Metadata) ([]byte, error) {
+	var req request
+	status, body, err := s.do(ctx, client, http.MethodGet, endpoint, nil)
+	switch {
+	case status == http.StatusNotFound:
+	case err != nil:
+		return nil, err
+	default:
+		if err := json.Unmarshal(body, &req); err != nil {
+			return nil, backoff.Permanent(err)
+		}
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Description = m.Description
+	if unit, perUnit, _ := strings.Cut(m.Unit, "/"); unit != "" {
+		req.Unit, req.PerUnit = nonEmpty(unit), nonEmpty(perUnit)
+	}
+	return json.Marshal(req)
+}
+
+func nonEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+// do waits on the rate limiter, sends a request and returns the response status and body.
+// Errors are permanent unless they are network errors, 429 or 5xx responses.
+func (s *Submitter) do(ctx context.Context, client *http.Client, method, endpoint string, body []byte) (int, []byte, error) {
+	if err := s.limiter.Wait(ctx); err != nil {
+		return 0, nil, backoff.Permanent(err)
+	}
+	var reqBody io.Reader
+	if body != nil {
+		reqBody = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, reqBody)
+	if err != nil {
+		return 0, nil, backoff.Permanent(err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	req.Header.Set("DD-API-KEY", s.apiKey)
 	req.Header.Set("DD-APPLICATION-KEY", s.appKey)
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return 0, nil, err
 	}
 	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
+	if err != nil {
+		return 0, nil, err
+	}
 
 	switch {
 	case resp.StatusCode < 300:
-		return nil
+		return resp.StatusCode, respBody, nil
 	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
-		return fmt.Errorf("%s: %s", resp.Status, respBody)
+		return resp.StatusCode, respBody, fmt.Errorf("%s: %s", resp.Status, respBody)
 	default:
-		return backoff.Permanent(fmt.Errorf("%s: %s", resp.Status, respBody))
+		return resp.StatusCode, respBody, backoff.Permanent(fmt.Errorf("%s: %s", resp.Status, respBody))
 	}
 }

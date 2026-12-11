@@ -30,22 +30,47 @@ type receivedRequest struct {
 	method, path, apiKey, appKey, body string
 }
 
-// startServer starts a server that replies with statuses in order, then with 200 OK.
+type response struct {
+	status int
+	body   string
+}
+
+// startServer is [startMetadataServer] without GET responses; it returns only the PUTs.
 func startServer(t *testing.T, statuses ...int) (string, <-chan receivedRequest) {
-	requests := make(chan receivedRequest, 10)
+	endpoint, _, puts := startMetadataServer(t, nil, statuses...)
+	return endpoint, puts
+}
+
+// startMetadataServer starts a server that replies to GETs with gets, then 404 Not Found,
+// and to PUTs with statuses, then 200 OK. It returns the GETs and PUTs it receives.
+func startMetadataServer(t *testing.T, gets []response, statuses ...int) (string, <-chan receivedRequest, <-chan receivedRequest) {
+	getRequests := make(chan receivedRequest, 100)
+	putRequests := make(chan receivedRequest, 100)
 	var mu sync.Mutex
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		requests <- receivedRequest{r.Method, r.URL.Path, r.Header.Get("DD-API-KEY"), r.Header.Get("DD-APPLICATION-KEY"), string(body)}
+		req := receivedRequest{r.Method, r.URL.Path, r.Header.Get("DD-API-KEY"), r.Header.Get("DD-APPLICATION-KEY"), string(body)}
 		mu.Lock()
 		defer mu.Unlock()
+		if r.Method == http.MethodGet {
+			getRequests <- req
+			if len(gets) == 0 {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.WriteHeader(gets[0].status)
+			_, _ = io.WriteString(w, gets[0].body)
+			gets = gets[1:]
+			return
+		}
+		putRequests <- req
 		if len(statuses) > 0 {
 			w.WriteHeader(statuses[0])
 			statuses = statuses[1:]
 		}
 	}))
 	t.Cleanup(srv.Close)
-	return srv.URL, requests
+	return srv.URL, getRequests, putRequests
 }
 
 // newSubmitter creates a [Submitter] without a rate limit or delay between retries.
@@ -100,6 +125,99 @@ func TestSubmit(t *testing.T) {
 			}, receive(t, requests))
 		})
 	}
+}
+
+func TestSubmitMergesCurrentMetadata(t *testing.T) {
+	const current = `{"description":"Old.","short_name":"read","type":"gauge","unit":"bit","per_unit":"second","statsd_interval":10,"integration":null}`
+	tests := []struct {
+		name     string
+		current  response
+		unit     string
+		wantBody string
+	}{
+		{
+			name:     "keeps current fields",
+			current:  response{http.StatusOK, current},
+			unit:     "",
+			wantBody: `{"description":"Bytes read.","short_name":"read","type":"gauge","unit":"bit","per_unit":"second","statsd_interval":10}`,
+		},
+		{
+			name:     "overrides unit",
+			current:  response{http.StatusOK, current},
+			unit:     "byte",
+			wantBody: `{"description":"Bytes read.","short_name":"read","type":"gauge","unit":"byte","statsd_interval":10}`,
+		},
+		{
+			name:     "omits null fields",
+			current:  response{http.StatusOK, `{"description":null,"short_name":null,"type":"gauge","unit":null,"per_unit":null,"statsd_interval":null,"integration":null}`},
+			unit:     "byte/second",
+			wantBody: `{"description":"Bytes read.","type":"gauge","unit":"byte","per_unit":"second"}`,
+		},
+		{
+			name:     "not found",
+			current:  response{http.StatusNotFound, `{"errors":["test.metric not found"]}`},
+			unit:     "byte",
+			wantBody: `{"description":"Bytes read.","unit":"byte"}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			endpoint, gets, puts := startMetadataServer(t, []response{tt.current})
+			s := startSubmitter(t, endpoint)
+
+			s.Submit(Metadata{Name: "test.metric", Description: "Bytes read.", Unit: tt.unit})
+
+			assert.Equal(t, receivedRequest{
+				method: http.MethodGet,
+				path:   "/api/v1/metrics/test.metric",
+				apiKey: "api-key",
+				appKey: "app-key",
+			}, receive(t, gets))
+			assert.JSONEq(t, tt.wantBody, receive(t, puts).body)
+		})
+	}
+}
+
+func TestSubmitRetriesGet(t *testing.T) {
+	tests := []struct {
+		status    int
+		wantRetry bool
+	}{
+		{http.StatusServiceUnavailable, true},
+		{http.StatusTooManyRequests, true},
+		{http.StatusForbidden, false},
+	}
+	for _, tt := range tests {
+		t.Run(http.StatusText(tt.status), func(t *testing.T) {
+			endpoint, gets, puts := startMetadataServer(t, []response{{tt.status, ""}, {http.StatusOK, `{"short_name":"first"}`}})
+			s := startSubmitter(t, endpoint)
+
+			s.Submit(Metadata{Name: "first.metric", Description: "First."})
+
+			assert.Equal(t, "/api/v1/metrics/first.metric", receive(t, gets).path)
+			if !tt.wantRetry {
+				assertNoMoreRequests(t, s, puts)
+				return
+			}
+			assert.Equal(t, "/api/v1/metrics/first.metric", receive(t, gets).path)
+			put := receive(t, puts)
+			assert.Equal(t, "/api/v1/metrics/first.metric", put.path)
+			assert.JSONEq(t, `{"description":"First.","short_name":"first"}`, put.body)
+		})
+	}
+}
+
+func TestSubmitRetriesOnlyPut(t *testing.T) {
+	endpoint, gets, puts := startMetadataServer(t, []response{{http.StatusOK, `{"short_name":"first"}`}}, http.StatusTooManyRequests)
+	s := startSubmitter(t, endpoint)
+
+	s.Submit(Metadata{Name: "first.metric", Description: "First."})
+
+	assert.Equal(t, "/api/v1/metrics/first.metric", receive(t, gets).path)
+	for range 2 {
+		assert.JSONEq(t, `{"description":"First.","short_name":"first"}`, receive(t, puts).body)
+	}
+	assertNoMoreRequests(t, s, gets)
 }
 
 // assertNoMoreRequests asserts that the next request s sends is for a newly submitted metric.
@@ -273,8 +391,11 @@ func TestSubmitRateLimit(t *testing.T) {
 		s, err := NewSubmitter(componenttest.NewNopTelemetrySettings(), confighttp.NewDefaultClientConfig(), "http://localhost", "api-key", "app-key")
 		require.NoError(t, err)
 		var requests atomic.Int64
-		client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			requests.Add(1)
+			if r.Method == http.MethodGet {
+				return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
+			}
 			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
 		})}
 		ctx, cancel := context.WithCancel(context.Background())

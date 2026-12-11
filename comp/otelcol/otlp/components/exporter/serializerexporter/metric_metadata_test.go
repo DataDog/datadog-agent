@@ -45,9 +45,12 @@ func TestSubmitMetricMetadata(t *testing.T) {
 	enableMetricMetadataGate(t)
 
 	requests := make(chan string, 10)
-	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		requests <- r.Method + " " + r.URL.Path + " " + string(body)
+		if r.Method == http.MethodGet {
+			w.WriteHeader(http.StatusNotFound)
+		}
 	}))
 	t.Cleanup(srv.Close)
 
@@ -72,10 +75,15 @@ func TestSubmitMetricMetadata(t *testing.T) {
 	m.SetEmptyGauge().DataPoints().AppendEmpty().SetIntValue(1)
 	require.NoError(t, exp.ConsumeMetrics(ctx, md))
 
-	select {
-	case got := <-requests:
-		assert.Equal(t, `PUT /api/v1/metrics/test.metric {"description":"A gauge.","unit":"byte"}`, got)
-	case <-time.After(10 * time.Second):
-		require.FailNow(t, "timed out waiting for metric metadata")
+	for _, want := range []string{
+		`GET /api/v1/metrics/test.metric `,
+		`PUT /api/v1/metrics/test.metric {"description":"A gauge.","unit":"byte"}`,
+	} {
+		select {
+		case got := <-requests:
+			assert.Equal(t, want, got)
+		case <-time.After(10 * time.Second):
+			require.FailNow(t, "timed out waiting for metric metadata")
+		}
 	}
 }
