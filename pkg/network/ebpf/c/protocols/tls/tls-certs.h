@@ -17,9 +17,10 @@
 #include "tls-certs-statem.h"
 #include "tls-certs-parser.h"
 
-// Commits the flight in the side's handshake state to ssl_cert_info and points the connection's
-// slot for that side at it. The first report on a connection wins, so a certificate serialized
-// later on the same SSL (for instance into a session ticket) can't replace it.
+// Points the connection's slot for the side at the flight in its handshake state. The first
+// report on a connection wins, so a certificate serialized later on the same SSL (for instance
+// into a session ticket) can't replace it.
+// This runs in the TCP probes on every kernel, where map helpers only take keys on the stack.
 static __always_inline void SSL_report_cert_side(conn_stats_ts_t *stats, void *ssl_ctx, cert_side_t side) {
     ssl_handshake_key_t key = { .ssl_ctx = (__u64)ssl_ctx, .side = side };
     ssl_handshake_state_t *state = bpf_map_lookup_elem(&ssl_handshake_state, &key);
@@ -27,15 +28,12 @@ static __always_inline void SSL_report_cert_side(conn_stats_ts_t *stats, void *s
         return;
     }
 
+    cert_id_t cert_id = state->cert_id;
     __u64 *slot = side == CERT_SIDE_PEER ? &stats->peer_cert_id : &stats->cert_id;
-    if (state->cert_id && !*slot) {
-        state->cert_item.timestamp = bpf_ktime_get_ns();
-        if (bpf_map_update_with_telemetry(ssl_cert_info, &state->cert_id, &state->cert_item, BPF_ANY)) {
-            increment_telemetry_count(tls_cert_info_update_failed);
-        } else {
-            *slot = state->cert_id;
-            log_debug("SSL_report_cert: side=%llu cert id=%llx", key.side, state->cert_id);
-        }
+    // only point at flights that made it into ssl_cert_info
+    if (cert_id && !*slot && bpf_map_lookup_elem(&ssl_cert_info, &cert_id)) {
+        *slot = cert_id;
+        log_debug("SSL_report_cert: side=%llu cert id=%llx", key.side, cert_id);
     }
 
     // we don't need the handshake state anymore now that we've used it
@@ -63,6 +61,17 @@ static __always_inline void SSL_report_cert(conn_stats_ts_t *stats) {
     SSL_report_cert_side(stats, ssl_ctx, CERT_SIDE_PEER);
 }
 
+
+// Stores the flight in ssl_cert_info, where userspace reads it. It is stored again as each
+// certificate of the chain arrives, so it is complete by the time the flight is reported.
+static __always_inline void SSL_store_cert(ssl_handshake_state_t *state) {
+    if (!state->cert_id) {
+        return;
+    }
+    if (bpf_map_update_with_telemetry(ssl_cert_info, &state->cert_id, &state->cert_item, BPF_ANY)) {
+        increment_telemetry_count(tls_cert_info_update_failed);
+    }
+}
 
 // Records a DER certificate that one side of the handshake of ssl_ctx sent, in wire order.
 // The first certificate of a flight is the leaf and starts the handshake state; the following
@@ -104,7 +113,9 @@ static __always_inline void SSL_add_cert(void *ssl_ctx, cert_side_t side, data_t
 
         if (bpf_map_update_with_telemetry(ssl_handshake_state, &key, new_state, BPF_ANY)) {
             increment_telemetry_count(tls_cert_handshake_update_failed);
+            return;
         }
+        SSL_store_cert(new_state);
         return;
     }
 
@@ -116,6 +127,7 @@ static __always_inline void SSL_add_cert(void *ssl_ctx, cert_side_t side, data_t
         state->cert_item.chain_depth = depth + 1;
     }
     state->cert_item.top_aki = cert->aki;
+    SSL_store_cert(state);
 }
 
 SEC("uprobe/i2d_X509")
