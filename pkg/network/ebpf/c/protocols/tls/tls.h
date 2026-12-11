@@ -774,14 +774,11 @@ static __always_inline tls_hello_status_t parse_server_hello(struct __sk_buff *s
     // the second is split before supported_versions.
     const bool same_handshake = tags->cipher_suite == cipher_suite;
     tags->cipher_suite = cipher_suite;
-    if (hello.chosen_version != 0 || !same_handshake) {
+    if (hello.chosen_version != 0) {
         tags->chosen_version = hello.chosen_version;
     }
     if (hello.key_exchange_group != 0 || !same_handshake) {
         tags->key_exchange_group = hello.key_exchange_group;
-    }
-    if (!same_handshake) {
-        tags->alert_description = 0;
     }
     return hello_status;
 }

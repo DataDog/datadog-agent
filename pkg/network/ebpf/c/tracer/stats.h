@@ -75,8 +75,7 @@ static __always_inline void merge_tls_info(tls_info_t *this, tls_info_t *that) {
     }
 
     const bool other_server_hello =
-        (this->cipher_suite != 0 && that->cipher_suite != 0 && this->cipher_suite != that->cipher_suite) ||
-        (this->chosen_version != 0 && that->chosen_version != 0 && this->chosen_version != that->chosen_version);
+        (this->cipher_suite != 0 && that->cipher_suite != 0 && this->cipher_suite != that->cipher_suite);
     if (!other_server_hello) {
         if (this->chosen_version == 0) {
             this->chosen_version = that->chosen_version;
