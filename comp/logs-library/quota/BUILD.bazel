@@ -22,14 +22,11 @@ go_library(
 dd_agent_go_test(
     name = "quota_test",
     srcs = [
-        "empty_tags_test.go",
+        "bench_test.go",
         "enforcer_test.go",
-        "expr_match_test.go",
-        "host_test.go",
-        "plan_mem_test.go",
-        "plan_test.go",
+        "match_test.go",
+        "rule_test.go",
         "scope_test.go",
-        "share_test.go",
     ],
     embed = [":quota"],
     deps = [

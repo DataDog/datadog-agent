@@ -479,62 +479,45 @@ func BenchmarkMaskSequences(b *testing.B) {
 
 }
 
-func TestQuotaDrop(t *testing.T) {
+// quotaProcessor returns a processor with filters and encoder whose enforcer holds one quota on scope, with
+// hostTags for hostname, and its output channel.
+func quotaProcessor(t *testing.T, filters *tagfilter.Filters, encoder Encoder, scope string, hostTags []string, hostname string) (*Processor, chan *message.Message) {
 	out := make(chan *message.Message, 10)
-	p := New(nil, make(chan *message.Message), out, nil, nil, PassthroughEncoder, &diagnostic.NoopMessageReceiver{},
+	p := New(nil, make(chan *message.Message), out, nil, filters, encoder, &diagnostic.NoopMessageReceiver{},
 		nil, metrics.NewNoopPipelineMonitor("0"), "0")
 	e := quota.NewEnforcer()
 	p.SetQuotaEnforcer(e)
-
-	nginx := sources.NewLogSource("", &config.LogsConfig{Source: "nginx", Tags: []string{"team:payments"}})
-	redis := sources.NewLogSource("", &config.LogsConfig{Source: "redis"})
-
-	p.processMessage(newMessage([]byte("a"), nginx, ""))
-	assert.Len(t, out, 1)
-
-	res := e.Update(map[string][]byte{"q": fmt.Appendf(nil, `{"quotas":[{"id":"q","tag_scope_query":"team:payments","expires_at":%d}]}`,
-		time.Now().Add(time.Hour).Unix())})
-	assert.NoError(t, res["q"])
-
-	p.processMessage(newMessage([]byte("b"), nginx, ""))
-	p.processMessage(newMessage([]byte("c"), redis, ""))
-	assert.Len(t, out, 2)
-	<-out
-	assert.Equal(t, "redis", (<-out).Origin.Source())
+	res := e.UpdateWithHostTags(map[string][]byte{"q": fmt.Appendf(nil, `{"quotas":[{"id":"q","tag_scope_query":%q,"expires_at":%d}]}`,
+		scope, time.Now().Add(time.Hour).Unix())}, hostTags, hostname)
+	require.NoError(t, res["q"])
+	return p, out
 }
 
-func TestQuotaIgnoresFilteredTags(t *testing.T) {
-	out := make(chan *message.Message, 10)
-	filters, _ := tagfilter.Compile(nil, []string{"team:*"})
-	p := New(nil, make(chan *message.Message), out, nil, filters, PassthroughEncoder, &diagnostic.NoopMessageReceiver{},
-		nil, metrics.NewNoopPipelineMonitor("0"), "0")
-	e := quota.NewEnforcer()
-	p.SetQuotaEnforcer(e)
-	res := e.Update(map[string][]byte{"q": fmt.Appendf(nil, `{"quotas":[{"id":"q","tag_scope_query":"team:payments","expires_at":%d}]}`,
-		time.Now().Add(time.Hour).Unix())})
-	require.NoError(t, res["q"])
-
-	src := sources.NewLogSource("", &config.LogsConfig{Source: "nginx", Tags: []string{"team:payments"}})
-	p.processMessage(newMessage([]byte("a"), src, ""))
-	assert.Len(t, out, 1)
-}
-
-func TestQuotaEmptyTagsDropsAll(t *testing.T) {
-	out := make(chan *message.Message, 10)
-	filters, report := tagfilter.Compile(nil, []string{"team:*", "source:*"})
-	require.Empty(t, report.Rejected)
-	p := New(nil, make(chan *message.Message), out, nil, filters, PassthroughEncoder, &diagnostic.NoopMessageReceiver{},
-		nil, metrics.NewNoopPipelineMonitor("0"), "0")
-	e := quota.NewEnforcer()
-	p.SetQuotaEnforcer(e)
-	res := e.Update(map[string][]byte{"q": fmt.Appendf(nil, `{"quotas":[{"id":"q","tag_scope_query":"","expires_at":%d}]}`,
-		time.Now().Add(time.Hour).Unix())})
-	require.NoError(t, res["q"])
-
-	p.processMessage(newMessage([]byte("a"), sources.NewLogSource("", &config.LogsConfig{Source: "nginx", Tags: []string{"team:a"}}), ""))
-	p.processMessage(newMessage([]byte("b"), sources.NewLogSource("", &config.LogsConfig{}), ""))
-	p.processMessage(message.NewMessage([]byte("c"), nil, "", 0))
-	assert.Empty(t, out)
+func TestQuotaDrops(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		scope   string
+		exclude []string
+		kept    []string // the sources of the logs sent on
+	}{
+		{"matching tag", "team:payments", nil, []string{"redis", ""}},
+		{"filtered tag doesn't match", "team:payments", []string{"team:*"}, []string{"nginx", "redis", ""}},
+		{"empty scope drops all", "", []string{"team:*", "source:*"}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			filters, report := tagfilter.Compile(nil, c.exclude)
+			require.Empty(t, report.Rejected)
+			p, out := quotaProcessor(t, filters, PassthroughEncoder, c.scope, nil, "")
+			for _, cfg := range []*config.LogsConfig{{Source: "nginx", Tags: []string{"team:payments"}}, {Source: "redis"}, {}} {
+				p.processMessage(newMessage([]byte("a"), sources.NewLogSource("", cfg), ""))
+			}
+			var kept []string
+			for len(out) > 0 {
+				kept = append(kept, (<-out).Origin.Source())
+			}
+			assert.Equal(t, c.kept, kept)
+		})
+	}
 }
 
 func TestExcludeTruncated(t *testing.T) {
@@ -753,13 +736,7 @@ func TestQuotaMatchesRemappedSource(t *testing.T) {
 		scope string
 		want  int
 	}{{"NOT source:pan", 1}, {"source:pan", 0}} {
-		out := make(chan *message.Message, 10)
-		p := New(nil, make(chan *message.Message), out, nil, nil, PassthroughEncoder, &diagnostic.NoopMessageReceiver{},
-			nil, metrics.NewNoopPipelineMonitor("0"), "0")
-		e := quota.NewEnforcer()
-		p.SetQuotaEnforcer(e)
-		res := e.Update(map[string][]byte{"q": fmt.Appendf(nil, `{"quotas":[{"id":"q","tag_scope_query":%q,"expires_at":%d}]}`, c.scope, time.Now().Add(time.Hour).Unix())})
-		require.NoError(t, res["q"])
+		p, out := quotaProcessor(t, nil, PassthroughEncoder, c.scope, nil, "")
 		src := sources.NewLogSource("", &config.LogsConfig{
 			Source: "syslog_fallback",
 			ProcessingRules: []*config.ProcessingRule{{Type: config.RemapSource, Name: "r",
@@ -788,15 +765,7 @@ func TestQuotaUsesRawRFC5424Hostname(t *testing.T) {
 		{"json forwarded line does not match its header host", NewJSONEncoder(false), forwarded, "host:origin-host", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			out := make(chan *message.Message, 10)
-			p := New(nil, make(chan *message.Message), out, nil, nil, c.encoder, &diagnostic.NoopMessageReceiver{},
-				nil, metrics.NewNoopPipelineMonitor("0"), "0")
-			e := quota.NewEnforcer()
-			p.SetQuotaEnforcer(e)
-			res := e.UpdateWithHostTags(map[string][]byte{"q": fmt.Appendf(nil, `{"quotas":[{"id":"q","tag_scope_query":%q,"expires_at":%d}]}`,
-				c.scope, time.Now().Add(time.Hour).Unix())}, []string{"team:relay"}, "relay-host")
-			require.NoError(t, res["q"])
-
+			p, out := quotaProcessor(t, nil, c.encoder, c.scope, []string{"team:relay"}, "relay-host")
 			p.processMessage(newMessage(c.line, sources.NewLogSource("", &config.LogsConfig{Source: "syslog"}), ""))
 			assert.Equal(t, c.dropped, len(out) == 0)
 		})

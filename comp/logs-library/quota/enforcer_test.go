@@ -7,6 +7,7 @@ package quota
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,6 +35,11 @@ func newTestEnforcer(now *time.Time) *Enforcer {
 func newMsg(tags ...string) *message.Message {
 	src := sources.NewLogSource("", &config.LogsConfig{Source: "nginx", Service: "web", Tags: tags})
 	return message.NewMessageWithSource([]byte("hello"), "", src, 0)
+}
+
+func withHostname(m *message.Message, hostname string) *message.Message {
+	m.Hostname = hostname
+	return m
 }
 
 // snap builds a config with one quota per list, its elements ANDed into the quota's tag_scope_query.
@@ -65,60 +71,22 @@ func TestCheckNoQuotas(t *testing.T) {
 	assert.False(t, e.Check(newMsg("env:prod")))
 }
 
-func TestMatchTags(t *testing.T) {
-	tests := []struct {
-		name  string
-		quota []string
-		msg   *message.Message
-		drop  bool
-	}{
-		{"single tag", []string{"env:prod"}, newMsg("env:prod", "team:a"), true},
-		{"tag miss", []string{"env:prod"}, newMsg("env:dev"), false},
-		{"all tags required", []string{"env:prod", "team:a"}, newMsg("env:prod", "team:b"), false},
-		{"all tags present", []string{"team:a", "env:prod"}, newMsg("env:prod", "team:a"), true},
-		{"no tags drops everything", nil, newMsg(), true},
-		{"top-level service", []string{"service:web"}, newMsg("env:prod"), true},
-		{"top-level service mismatch", []string{"service:api"}, newMsg("env:prod"), false},
-		{"quota case differs", []string{"Env:PROD"}, newMsg("env:prod"), false},
-		{"message case differs", []string{"env:prod"}, newMsg("ENV:Prod"), false},
-		{"service case differs", []string{"SERVICE:Web"}, newMsg(), false},
-		{"same mixed case", []string{"Env:PROD"}, newMsg("Env:PROD"), true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			now := t0
-			e := newTestEnforcer(&now)
-			require.NoError(t, e.Update(map[string][]byte{"c": snap(t0.Add(time.Hour), tt.quota)})["c"])
-			assert.Equal(t, tt.drop, e.Check(tt.msg))
-		})
-	}
-}
-
-func TestInvalidConfigs(t *testing.T) {
+func TestEmptyScopeDropsAll(t *testing.T) {
 	now := t0
 	e := newTestEnforcer(&now)
-	exp := strconv.FormatInt(t0.Add(time.Hour).Unix(), 10)
-	res := e.Update(map[string][]byte{
-		"json":      []byte(`{`),
-		"noquotas":  []byte(`{"hello":"world"}`),
-		"noexpiry":  []byte(`{"quotas":[{"id":"a","tag_scope_query":"env:prod"}]}`),
-		"noid":      []byte(`{"quotas":[{"tag_scope_query":"env:prod","expires_at":` + exp + `}]}`),
-		"noscope":   []byte(`{"quotas":[{"id":"a","tags":["env:prod"],"expires_at":` + exp + `}]}`),
-		"nullscope": []byte(`{"quotas":[{"id":"a","tag_scope_query":null,"expires_at":` + exp + `}]}`),
-		"blank":     []byte(`{"quotas":[{"id":"a","tag_scope_query":"  ","expires_at":1}]}`),
-		"unknown":   []byte(`{"quotas":[{"id":"a","tag_scope_query":"env:prod","expires_at":` + exp + `,"future":1}],"other":true}`),
-		"oneBad":    []byte(`{"quotas":[{"id":"b","tag_scope_query":"team:a","expires_at":` + exp + `},{"id":"c","tag_scope_query":"team:b"}]}`),
-	})
-	for path, err := range res {
-		if path == "unknown" {
-			assert.NoError(t, err, path)
-		} else {
-			assert.Error(t, err, path)
-		}
+	e.SetHostTags([]string{"team:a"}, "web-1")
+	require.NoError(t, e.Update(map[string][]byte{"c": snap(t0.Add(time.Hour), []string{"team:nomatch"}, []string{})})["c"])
+	filtered := newSnapshotSource([]string{"env:prod"}, nil, "")
+	setFilter(t, filtered.source, nil, []string{"env:*", "stream:*"})
+	for name, msg := range map[string]*message.Message{
+		"no tags":                newMsg(),
+		"filter drops every tag": filtered.msg(nil, []string{"stream:stdout"}),
+		"nil origin":             message.NewMessage([]byte("x"), nil, "", 0),
+		"origin without source":  message.NewMessage([]byte("x"), message.NewOrigin(nil), "", 0),
+		"foreign hostname":       withHostname(newMsg("env:prod"), "router-7"),
+	} {
+		assert.True(t, e.Check(msg), name)
 	}
-	assert.True(t, e.Check(newMsg("env:prod")))
-	assert.True(t, e.Check(newMsg("team:a")), "valid sibling of a rejected quota still enforces")
-	assert.False(t, e.Check(newMsg("team:b")))
 }
 
 func TestExpiry(t *testing.T) {
@@ -186,22 +154,6 @@ func TestClockPrunesAndStops(t *testing.T) {
 	e.Update(map[string][]byte{})
 }
 
-func TestTelemetrySeriesRemovedWithQuota(t *testing.T) {
-	now := t0
-	e := newTestEnforcer(&now)
-	exp := strconv.FormatInt(t0.Add(time.Hour).Unix(), 10)
-	e.Update(map[string][]byte{"c": []byte(`{"quotas":[{"id":"tlm-id","tag_scope_query":"team:tlm","expires_at":` + exp + `}]}`)})
-	e.Check(newMsg("team:tlm"))
-	assert.EqualValues(t, 1, metrics.TlmQuotaDroppedEvents.WithValues("tlm-id").Get())
-
-	e.Update(map[string][]byte{})
-	assert.EqualValues(t, 1, metrics.TlmQuotaDroppedEvents.WithValues("tlm-id").Get(), "kept for the telemetry check's next run")
-
-	now = now.Add(defaultSeriesGrace)
-	assert.False(t, e.tick(), "the clock stops once no quota or series is left")
-	assert.Zero(t, metrics.TlmQuotaDroppedEvents.WithValues("tlm-id").Get())
-}
-
 // Drops since the telemetry check last ran must still be sent when a config update removes the quota.
 func TestTelemetrySeriesOutliveRemovedQuota(t *testing.T) {
 	now := t0
@@ -230,7 +182,7 @@ func TestTelemetrySeriesOutliveRemovedQuota(t *testing.T) {
 	now = now.Add(time.Hour)
 	e.Update(map[string][]byte{})
 	now = now.Add(defaultSeriesGrace)
-	e.tick()
+	assert.False(t, e.tick(), "the clock stops once no quota or series is left")
 	assert.Zero(t, metrics.TlmQuotaDroppedEvents.WithValues("grace-id").Get())
 	assert.Empty(t, e.retired)
 }
@@ -249,36 +201,116 @@ func TestUpdateReplacesConfigs(t *testing.T) {
 	assert.Empty(t, configs[0].Quotas)
 }
 
+func TestUnchangedUpdateKeepsRuleSet(t *testing.T) {
+	now := t0
+	e := newTestEnforcer(&now)
+	cfg := snap(t0.Add(time.Hour), []string{"team:a"}, []string{"env:prod OR app:x"})
+	e.Update(map[string][]byte{"c": cfg, "d": []byte(`{"quotas":[]}`)})
+	rs := e.active.Load()
+	require.True(t, e.Check(newMsg("team:a")))
+
+	now = t0.Add(time.Second)
+	e.Update(map[string][]byte{"c": slices.Clone(cfg), "d": []byte(`{"quotas":[]}`)})
+	assert.Same(t, rs, e.active.Load(), "an identical config must not rebuild the rule set")
+	_, configs := e.Status()
+	assert.EqualValues(t, 1, configs[0].Quotas[0].DroppedEvents)
+	assert.Same(t, rs.quotas[0], e.configs["c"].quotas[0], "configs hold the active quotas")
+
+	e.Update(map[string][]byte{"c": snap(t0.Add(time.Hour), []string{"team:a"}, []string{"env:prod OR app:y"})})
+	rs2 := e.active.Load()
+	assert.NotSame(t, rs, rs2)
+	assert.Same(t, rs.quotas[0], rs2.quotas[0], "the unchanged quota is reused")
+
+	e.UpdateWithHostTags(map[string][]byte{"c": snap(t0.Add(time.Hour), []string{"team:a"}, []string{"env:prod OR app:y"})}, []string{"env:prod"}, "h")
+	assert.NotSame(t, rs2, e.active.Load(), "new host tags rebuild")
+	assert.True(t, e.Check(newMsg()))
+}
+
 func TestStats(t *testing.T) {
 	now := t0
 	e := newTestEnforcer(&now)
-	cfg := map[string][]byte{"c": snap(t0.Add(time.Hour), []string{"team:a", "env:prod"})}
+	e.SetHostTags([]string{"team:payments", "env:prod"}, "h")
+	cfg := map[string][]byte{"c": snap(t0.Add(time.Hour),
+		[]string{"team:a", "env:prod"},
+		[]string{"team:payments OR service:x", "NOT env:prod"},
+		[]string{},
+	)}
 	e.Update(cfg)
 	for range 3 {
-		e.Check(newMsg("env:prod", "team:a"))
+		e.Check(newMsg("team:a"))
 	}
 	e.Check(newMsg("team:b"))
 	e.Update(cfg)
 
+	hostname, tags := e.HostTags()
+	assert.Equal(t, "h", hostname)
+	assert.Equal(t, []string{"env:prod", "team:payments"}, tags)
 	lastSync, configs := e.Status()
 	assert.NotEmpty(t, lastSync)
 	require.Len(t, configs, 1)
-	require.Len(t, configs[0].Quotas, 1)
-	q := configs[0].Quotas[0]
-	assert.Equal(t, "q0", q.ID)
-	assert.Equal(t, "team:a AND env:prod", q.Scope)
-	assert.Equal(t, "enforcing", q.State)
-	assert.EqualValues(t, 3, q.DroppedEvents, "counts survive a re-sent config")
-	assert.EqualValues(t, 15, q.DroppedBytes)
-	assert.Equal(t, t0.Format(time.RFC3339), q.LastDrop)
+	require.Len(t, configs[0].Quotas, 3)
+	assert.Equal(t, QuotaStatus{
+		ID: "q0", Scope: "team:a AND env:prod", Path: "plain", HostTags: "env:prod", State: "enforcing",
+		ExpiresAt: t0.Add(time.Hour).Format(time.RFC3339), DroppedEvents: 3, DroppedBytes: 15, LastDrop: t0.Format(time.RFC3339),
+	}, configs[0].Quotas[0], "counts survive a re-sent config")
+	q1 := configs[0].Quotas[1]
+	assert.Equal(t, "(team:payments OR service:x) AND NOT env:prod", q1.Scope)
+	assert.Equal(t, "expression", q1.Path)
+	assert.Equal(t, "team:payments", q1.HostTags, "negated leaves are not host tags")
+	assert.Zero(t, q1.DroppedEvents)
+	q2 := configs[0].Quotas[2]
+	assert.Equal(t, "*", q2.Scope)
+	assert.Equal(t, "plain", q2.Path)
+	assert.EqualValues(t, 1, q2.DroppedEvents)
+}
+
+func TestSetHostTagsRebuildsOnlyOnChange(t *testing.T) {
+	now := t0
+	e := newTestEnforcer(&now)
+	e.Update(map[string][]byte{"c": snap(t0.Add(time.Hour), []string{"team:a"})})
+	src := newSnapshotSource(nil, nil, "")
+	msg := src.msg(nil, nil)
+	assert.False(t, e.Check(msg))
+
+	e.SetHostTags([]string{"team:a"}, "h")
+	rs := e.active.Load()
+	assert.True(t, e.Check(msg))
+
+	e.SetHostTags([]string{"team:a", "team:a"}, "h")
+	assert.Same(t, rs, e.active.Load(), "equivalent tags keep the rule set")
+
+	e.SetHostTags(nil, "h")
+	assert.NotSame(t, rs, e.active.Load())
+	assert.False(t, e.Check(msg), "removed host tags stop matching")
+
+	e.SetHostTags([]string{"team:a"}, "h")
+	assert.True(t, e.Check(withHostname(src.msg(nil, nil), "h")))
+	e.SetHostTags([]string{"team:a"}, "renamed")
+	assert.False(t, e.Check(withHostname(src.msg(nil, nil), "h")), "a hostname change moves which logs are local")
+
+	rs = e.active.Load()
+	e.UpdateWithHostTags(map[string][]byte{"c": snap(t0.Add(time.Hour), []string{"team:b"})}, []string{"team:b"}, "h2")
+	assert.NotSame(t, rs, e.active.Load())
+	hostname, tags := e.HostTags()
+	assert.Equal(t, "h2", hostname)
+	assert.Equal(t, []string{"team:b"}, tags)
+	assert.True(t, e.Check(newMsg()), "new quotas match on the host tags set with them")
+}
+
+func TestSetHostTagsTrimsWhitespace(t *testing.T) {
+	e := NewEnforcer()
+	e.SetHostTags([]string{" env:prod", "team:a ", "  "}, "h")
+	_, tags := e.HostTags()
+	assert.Equal(t, []string{"env:prod", "team:a"}, tags)
 }
 
 func TestConcurrentCheckAndUpdate(_ *testing.T) {
 	e := NewEnforcer()
-	msg := newMsg("team:a")
+	src := newSnapshotSource(nil, []string{"app:x"}, "")
+	msgs := []*message.Message{src.msg(nil, nil), withHostname(src.msg(nil, nil), "other"), newMsg("app:x"), newMsg("team:a")}
 	var wg sync.WaitGroup
 	stop := make(chan struct{})
-	for range 4 {
+	for _, msg := range msgs {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -293,87 +325,11 @@ func TestConcurrentCheckAndUpdate(_ *testing.T) {
 		}()
 	}
 	for i := range 200 {
-		e.Update(map[string][]byte{"c": snap(time.Now().Add(time.Duration(i)*time.Second), []string{"team:a"})})
+		e.SetHostTags([]string{"env:" + strconv.Itoa(i%3)}, "h")
+		e.Update(map[string][]byte{"c": snap(time.Now().Add(time.Duration(i+1)*time.Second),
+			[]string{"env:1", "app:x"}, []string{"env:2"}, []string{"team:a"})})
 		e.Status()
 	}
 	close(stop)
 	wg.Wait()
-}
-
-func BenchmarkCheck(b *testing.B) {
-	msg := newMsg("env:prod", "team:search")
-	b.Run("no quotas", func(b *testing.B) {
-		e := NewEnforcer()
-		for b.Loop() {
-			e.Check(msg)
-		}
-	})
-	b.Run("tag miss", func(b *testing.B) {
-		e := NewEnforcer()
-		e.Update(map[string][]byte{"c": snap(time.Now().Add(time.Hour), []string{"team:payments"})})
-		for b.Loop() {
-			e.Check(msg)
-		}
-	})
-	b.Run("tag hit", func(b *testing.B) {
-		e := NewEnforcer()
-		e.Update(map[string][]byte{"c": snap(time.Now().Add(time.Hour), []string{"env:prod", "team:search"})})
-		for b.Loop() {
-			e.Check(msg)
-		}
-	})
-	filtered := func(tags ...string) *message.Message {
-		m := newMsg(tags...)
-		setFilter(b, m.Origin.LogSource, nil, []string{"drop:*"})
-		return m
-	}
-	b.Run("tag hit+filter", func(b *testing.B) {
-		e := NewEnforcer()
-		e.Update(map[string][]byte{"c": snap(time.Now().Add(time.Hour), []string{"env:prod", "team:search"})})
-		m := filtered("env:prod", "team:search")
-		for b.Loop() {
-			e.Check(m)
-		}
-	})
-	b.Run("tag hit+filter+mixed case", func(b *testing.B) {
-		e := NewEnforcer()
-		e.Update(map[string][]byte{"c": snap(time.Now().Add(time.Hour), []string{"Env:prod", "Team:search"})})
-		m := filtered("Env:prod", "Team:search")
-		for b.Loop() {
-			e.Check(m)
-		}
-	})
-	b.Run("50 quotas miss+filter", func(b *testing.B) {
-		e := NewEnforcer()
-		e.Update(manyQuotas(50, time.Now().Add(time.Hour)))
-		m := filtered("env:prod", "team:search")
-		for b.Loop() {
-			e.Check(m)
-		}
-	})
-	b.Run("50 quotas miss", func(b *testing.B) {
-		e := NewEnforcer()
-		e.Update(manyQuotas(50, time.Now().Add(time.Hour)))
-		for b.Loop() {
-			e.Check(msg)
-		}
-	})
-	b.Run("50 quotas expired", func(b *testing.B) {
-		now := time.Now()
-		e := newTestEnforcer(&now)
-		e.Update(manyQuotas(50, now.Add(time.Second)))
-		now = now.Add(time.Hour)
-		e.tick()
-		for b.Loop() {
-			e.Check(msg)
-		}
-	})
-}
-
-func manyQuotas(n int, expiresAt time.Time) map[string][]byte {
-	configs := make(map[string][]byte, n)
-	for i := range n {
-		configs[strconv.Itoa(i)] = snap(expiresAt, []string{"team:t" + strconv.Itoa(i)})
-	}
-	return configs
 }

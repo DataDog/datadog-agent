@@ -7,7 +7,6 @@ package quota
 
 import (
 	"encoding/json"
-	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -110,6 +109,16 @@ func TestParseScopeLimits(t *testing.T) {
 	assert.NoError(t, err)
 	_, err = parseScope("service:x AND (team:a OR (env:prod AND (team:b OR (service:web AND NOT env:dev))))")
 	assert.ErrorContains(t, err, codeTooDeep)
+
+	groups := make([]string, 10)
+	for i := range groups {
+		k := string(rune('a' + i))
+		groups[i] = "(" + k + ":1 OR " + k + ":2)"
+	}
+	_, err = parseScope(strings.Join(groups, " AND "))
+	assert.NoError(t, err, "20 filters across groups")
+	_, err = parseScope(strings.Join(groups, " AND ") + " AND z:1")
+	assert.ErrorContains(t, err, codeTooManyTerms)
 }
 
 func TestScopeErrorPriority(t *testing.T) {
@@ -119,53 +128,12 @@ func TestScopeErrorPriority(t *testing.T) {
 	assert.ErrorContains(t, err, codeSyntax)
 }
 
-func TestExprEval(t *testing.T) {
-	x, err := compileScope("env:prod AND (team:a OR team:b) AND NOT service:canary")
-	require.NoError(t, err)
-	require.Equal(t, []string{"env:prod", "team:a", "team:b", "service:canary"}, x.leaves)
-	for _, c := range []struct {
-		tags []string
-		want bool
-	}{
-		{[]string{"env:prod", "team:a"}, true},
-		{[]string{"env:prod", "team:b"}, true},
-		{[]string{"env:prod", "team:c"}, false},
-		{[]string{"team:a"}, false},
-		{[]string{"env:prod", "team:a", "service:canary"}, false},
-	} {
-		assert.Equal(t, c.want, x.eval(maskOf(x, c.tags)), "%v", c.tags)
-	}
-}
-
-func TestScopeLimitsSpanGroups(t *testing.T) {
-	groups := make([]string, 10)
-	for i := range groups {
-		k := string(rune('a' + i))
-		groups[i] = "(" + k + ":1 OR " + k + ":2)"
-	}
-	scope := strings.Join(groups, " AND ")
-	_, err := compileScope(scope)
-	require.NoError(t, err)
-	_, err = compileScope(scope + " AND z:1")
-	assert.ErrorContains(t, err, codeTooManyTerms)
-}
-
 func compileScope(s string) (*expr, error) {
 	root, err := parseScope(s)
 	if err != nil {
 		return nil, err
 	}
 	return newExpr(root), nil
-}
-
-func maskOf(x *expr, tags []string) leafMask {
-	var m leafMask
-	for i, l := range x.leaves {
-		if slices.Contains(tags, l) {
-			m |= 1 << i
-		}
-	}
-	return m
 }
 
 // TestScopeCorpus runs the shared tag_scope_query corpus from ddoghq/dd-source. It is internal and is
@@ -216,15 +184,14 @@ func TestScopeCorpus(t *testing.T) {
 		}
 		x := newExpr(n)
 		for name, want := range c.Matches {
-			assert.Equal(t, want, x.eval(maskOf(x, corpus.TagSets[name])), "%s on %s", c.ID, name)
+			var mask leafMask
+			for i, l := range x.leaves {
+				if slices.Contains(corpus.TagSets[name], l) {
+					mask |= 1 << i
+				}
+			}
+			assert.Equal(t, want, x.eval(mask), "%s on %s", c.ID, name)
 		}
 	}
 	t.Logf("corpus: %d cases run, %d skipped", ran, skipped)
-}
-
-func TestScopeErrorMessage(t *testing.T) {
-	_, err := parseScope("team:a OR")
-	var se *scopeError
-	require.True(t, errors.As(err, &se))
-	assert.Contains(t, err.Error(), "syntax")
 }

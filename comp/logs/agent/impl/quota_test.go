@@ -63,23 +63,6 @@ func TestQuotaRCApplyState(t *testing.T) {
 	assert.Contains(t, got["datadog/2/LOGS_QUOTA/q2/config"].Error, "missing quotas")
 }
 
-func TestQuotaRCPartlyRejectedConfig(t *testing.T) {
-	m := newTestQuotaManager(t, state.ProductLogsQuota)
-	got := map[string]state.ApplyStatus{}
-	m.onRCUpdate(quotaConfig(`team:a OR`), func(path string, s state.ApplyStatus) { got[path] = s })
-	assert.Equal(t, state.ApplyStateError, got["datadog/2/LOGS_QUOTA/q/config"].State)
-	assert.Contains(t, got["datadog/2/LOGS_QUOTA/q/config"].Error, "quotas[0]")
-
-	exp := time.Now().Add(time.Hour).Unix()
-	m.onRCUpdate(map[string]state.RawConfig{"datadog/2/LOGS_QUOTA/q/config": {Config: fmt.Appendf(nil,
-		`{"quotas":[{"id":"q1","tag_scope_query":"team:a OR team:b","expires_at":%d},{"id":"q2","tag_scope_query":"team:c OR","expires_at":%d}]}`, exp, exp)}},
-		func(path string, s state.ApplyStatus) { got[path] = s })
-	assert.Equal(t, state.ApplyStateError, got["datadog/2/LOGS_QUOTA/q/config"].State)
-	assert.Contains(t, got["datadog/2/LOGS_QUOTA/q/config"].Error, "quotas[1]")
-	src := sources.NewLogSource("", &config.LogsConfig{Tags: []string{"team:b"}})
-	assert.True(t, m.enforcer.Check(message.NewMessageWithSource([]byte("x"), "", src, 0)))
-}
-
 func TestQuotaRCDebugProduct(t *testing.T) {
 	m := newTestQuotaManager(t, state.ProductDebug)
 	got := map[string]state.ApplyStatus{}
@@ -97,35 +80,33 @@ func TestQuotaRCDebugProduct(t *testing.T) {
 	assert.Equal(t, "enforcing", configs[0].Quotas[0].State)
 }
 
-func TestQuotaRCEmptyTagsDropsAll(t *testing.T) {
-	for _, product := range []string{state.ProductLogsQuota, state.ProductDebug} {
-		t.Run(product, func(t *testing.T) {
-			m := newTestQuotaManager(t, product)
-			m.cfg.(model.Config).SetInTest("tags", []string{"team:a"})
-			got := map[string]state.ApplyStatus{}
-			m.onRCUpdate(quotaConfig(``), func(path string, s state.ApplyStatus) { got[path] = s })
+func TestQuotaHostTagsFromConfig(t *testing.T) {
+	for _, c := range []struct {
+		name, yaml, ddTags string
+		want               []string
+		scope              string
+		drop               bool
+	}{
+		{"DD_TAGS overrides tags", "tags: [team:yaml]\nextra_tags: [extra:x]\nenv: Prod\n", "team:env-var",
+			[]string{"env:Prod", "extra:x", "team:env-var"}, "extra:x", true},
+		{"env included", "env: prod\ntags: [team:0]\n", "", []string{"env:prod", "team:0"}, "env:prod", true},
+		{"split separator", "tags: ['team:a,b', plain]\nenv: 'prod|qa'\ntag_value_split_separator: {team: ',', env: '|'}\n", "",
+			[]string{"env:prod", "env:qa", "plain", "team:a", "team:b"}, "team:b", true},
+		{"split value negated", "tags: ['team:a,b']\ntag_value_split_separator: {team: ','}\n", "",
+			[]string{"team:a", "team:b"}, "NOT team:a", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := newTestQuotaManager(t, state.ProductLogsQuota)
+			t.Setenv("DD_TAGS", c.ddTags)
+			m.cfg = configmock.NewFromYAML(t, c.yaml)
+			m.onRCUpdate(quotaConfig(c.scope), noopApply)
 
-			for _, s := range got {
-				assert.Equal(t, state.ApplyStateAcknowledged, s.State)
-			}
-			require.Len(t, got, 1)
-			assert.True(t, m.enforcer.Check(newLocalMsg()))
-			remote := newLocalMsg()
-			remote.Hostname = "other-host"
-			assert.True(t, m.enforcer.Check(remote))
+			hostname, tags := m.enforcer.HostTags()
+			assert.Equal(t, "my-host", hostname)
+			assert.Equal(t, c.want, tags)
+			assert.Equal(t, c.drop, m.enforcer.Check(newLocalMsg()))
 		})
 	}
-}
-
-func TestQuotaHostTagsFromConfig(t *testing.T) {
-	m := newTestQuotaManager(t, state.ProductLogsQuota)
-	t.Setenv("DD_TAGS", "team:env-var")
-	m.cfg = configmock.NewFromYAML(t, "tags: [team:yaml]\nextra_tags: [extra:x]\nenv: Prod\n")
-	m.onRCUpdate(quotaConfig(`env:prod`), noopApply)
-
-	hostname, tags := m.enforcer.HostTags()
-	assert.Equal(t, "my-host", hostname)
-	assert.Equal(t, []string{"env:Prod", "extra:x", "team:env-var"}, tags, "DD_TAGS overrides tags")
 }
 
 func TestQuotaHostTagsRefreshedBeforeRCUpdate(t *testing.T) {
@@ -163,6 +144,13 @@ func TestQuotaHostTagsPolled(t *testing.T) {
 
 func TestQuotaStopEndsPolling(t *testing.T) {
 	m := newTestQuotaManager(t, state.ProductLogsQuota)
+	require.NoError(t, m.stop(context.Background()))
+	m.onRCUpdate(quotaConfig(`team:a`), noopApply)
+	m.mu.Lock()
+	assert.False(t, m.polling, "an update after stop doesn't poll")
+	m.mu.Unlock()
+
+	m = newTestQuotaManager(t, state.ProductLogsQuota)
 	mock := m.clock.(*clock.Mock)
 	m.onRCUpdate(quotaConfig(`team:a`), noopApply)
 	require.NoError(t, m.stop(context.Background()))
@@ -173,15 +161,6 @@ func TestQuotaStopEndsPolling(t *testing.T) {
 		mock.Add(hostTagsPollEvery)
 	}
 	assert.False(t, m.enforcer.Check(newLocalMsg()), "no refresh after stop")
-}
-
-func TestQuotaNoPollingAfterStop(t *testing.T) {
-	m := newTestQuotaManager(t, state.ProductLogsQuota)
-	require.NoError(t, m.stop(context.Background()))
-	m.onRCUpdate(quotaConfig(`team:a`), noopApply)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	assert.False(t, m.polling)
 }
 
 func TestQuotaConcurrentPollAndRCUpdate(t *testing.T) {
@@ -203,42 +182,6 @@ func TestQuotaConcurrentPollAndRCUpdate(t *testing.T) {
 		require.Equal(t, []string{fmt.Sprintf("team:%d", i)}, tags)
 	}
 	wg.Wait()
-}
-
-func TestQuotaHostTagsIncludeEnv(t *testing.T) {
-	m := newTestQuotaManager(t, state.ProductLogsQuota)
-	cfg := m.cfg.(model.Config)
-	cfg.SetInTest("env", "prod")
-	cfg.SetInTest("tags", []string{"team:0"})
-	m.onRCUpdate(quotaConfig(`team:x`), noopApply)
-	_, tags := m.enforcer.HostTags()
-	assert.Equal(t, []string{"env:prod", "team:0"}, tags)
-}
-
-func TestQuotaHostTagsRespectSplitSeparator(t *testing.T) {
-	for _, tc := range []struct {
-		scope string
-		drop  bool
-	}{
-		{`team:a`, true},
-		{`team:b`, true},
-		{`team:a,b`, false},
-		{`NOT team:a`, false},
-		{`env:qa`, true},
-	} {
-		t.Run(tc.scope, func(t *testing.T) {
-			m := newTestQuotaManager(t, state.ProductLogsQuota)
-			cfg := m.cfg.(model.Config)
-			cfg.SetInTest("tags", []string{"team:a,b", "plain"})
-			cfg.SetInTest("env", "prod|qa")
-			cfg.SetInTest("tag_value_split_separator", map[string]string{"team": ",", "env": "|"})
-			m.onRCUpdate(quotaConfig(tc.scope), noopApply)
-
-			_, tags := m.enforcer.HostTags()
-			assert.Equal(t, []string{"env:prod", "env:qa", "plain", "team:a", "team:b"}, tags)
-			assert.Equal(t, tc.drop, m.enforcer.Check(newLocalMsg()))
-		})
-	}
 }
 
 type fakeHostname struct {
@@ -279,7 +222,7 @@ func TestQuotaHostnameLookupBounded(t *testing.T) {
 	assert.True(t, m.pollOnce())
 }
 
-func TestQuotaStatusShowsHostTags(t *testing.T) {
+func TestQuotaStatusText(t *testing.T) {
 	originalProvider := logsProvider
 	logsProvider = func(bool) logsStatus.Status { return logsStatus.Status{IsRunning: true} }
 	t.Cleanup(func() {
@@ -288,32 +231,18 @@ func TestQuotaStatusShowsHostTags(t *testing.T) {
 		quota.Default().SetHostTags(nil, "")
 	})
 	quota.Default().SetHostTags([]string{"env:prod", "team:payments"}, "web-1")
-	for _, c := range quotaConfig(`env:prod AND service:checkout`) {
-		quota.Default().Update(map[string][]byte{"q": c.Config})
-	}
+	exp := time.Now().Add(time.Hour).Unix()
+	quota.Default().Update(map[string][]byte{"q": fmt.Appendf(nil, `{"quotas":[`+
+		`{"id":"q0","tag_scope_query":"env:prod AND service:checkout","expires_at":%d},`+
+		`{"id":"q1","tag_scope_query":"team:a OR team:b","expires_at":%d},`+
+		`{"id":"q2","tag_scope_query":"team:c OR","expires_at":%d}]}`, exp, exp, exp)})
 
 	var b bytes.Buffer
 	require.NoError(t, StatusProvider{}.Text(false, &b))
 	assert.Contains(t, b.String(), "Host tags for logs from web-1: env:prod,team:payments")
-	assert.Contains(t, b.String(), "ID: q\n        Scope: env:prod AND service:checkout\n        Path: plain\n        From host tags: env:prod\n")
-	t.Log(b.String())
-}
-
-func TestQuotaStatusShowsExpressionsAndRejections(t *testing.T) {
-	originalProvider := logsProvider
-	logsProvider = func(bool) logsStatus.Status { return logsStatus.Status{IsRunning: true} }
-	t.Cleanup(func() {
-		logsProvider = originalProvider
-		quota.Default().Update(map[string][]byte{})
-	})
-	exp := time.Now().Add(time.Hour).Unix()
-	quota.Default().Update(map[string][]byte{"q": fmt.Appendf(nil,
-		`{"quotas":[{"id":"q1","tag_scope_query":"team:a OR team:b","expires_at":%d},{"id":"q2","tag_scope_query":"team:c OR","expires_at":%d}]}`, exp, exp)})
-
-	var b bytes.Buffer
-	require.NoError(t, StatusProvider{}.Text(false, &b))
+	assert.Contains(t, b.String(), "ID: q0\n        Scope: env:prod AND service:checkout\n        Path: plain\n        From host tags: env:prod\n")
 	assert.Contains(t, b.String(), "ID: q1\n        Scope: team:a OR team:b\n        Path: expression\n")
-	assert.Contains(t, b.String(), "ID: q2\n        Scope: team:c OR\n        State: rejected\n        Error: quotas[1]: \"team:c OR\": syntax")
+	assert.Contains(t, b.String(), "ID: q2\n        Scope: team:c OR\n        State: rejected\n        Error: quotas[2]: \"team:c OR\": syntax")
 	t.Log(b.String())
 }
 
