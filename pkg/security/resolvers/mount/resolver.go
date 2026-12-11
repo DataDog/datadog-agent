@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/dentry"
 	"github.com/DataDog/datadog-agent/pkg/security/seclog"
@@ -34,12 +35,20 @@ import (
 
 const (
 	// mounts LRU limit: 100000 mounts
-	mountsLimit       = 100000
-	danglingListLimit = 2000
-	pidNsLimit        = 100000
+	mountsLimit             = 100000
+	danglingListLimit       = 2000
+	pidNsLimit              = 100000
+	unresolvableMountsLimit = 2048
+	unresolvableMountTTL    = 5 * time.Second
 	// maxMountPathDepth is the maximum depth of a mount path resolution chain
 	maxMountPathDepth = 128
 )
+
+type unresolvableMountKey struct {
+	mountID uint32
+	pid     uint32
+	ns      uint32
+}
 
 // ResolverOpts defines mount resolver options
 type ResolverOpts struct {
@@ -49,14 +58,15 @@ type ResolverOpts struct {
 
 // Resolver represents a cache for mountpoints and the corresponding file systems
 type Resolver struct {
-	opts           ResolverOpts
-	dentryResolver *dentry.Resolver
-	statsdClient   statsd.ClientInterface
-	lock           sync.RWMutex
-	mounts         *simplelru.LRU[uint32, *model.Mount]
-	minMountID     uint32 // used to find the first userspace visible mount ID
-	dangling       *simplelru.LRU[uint32, *model.Mount]
-	pidNs          *simplelru.LRU[uint32, uint32]
+	opts               ResolverOpts
+	dentryResolver     *dentry.Resolver
+	statsdClient       statsd.ClientInterface
+	lock               sync.RWMutex
+	mounts             *simplelru.LRU[uint32, *model.Mount]
+	minMountID         uint32 // used to find the first userspace visible mount ID
+	dangling           *simplelru.LRU[uint32, *model.Mount]
+	pidNs              *simplelru.LRU[uint32, uint32]
+	unresolvableMounts *simplelru.LRU[unresolvableMountKey, time.Time]
 
 	// stats
 	cacheHitsStats atomic.Int64
@@ -146,7 +156,10 @@ func (mr *Resolver) syncPidProcfs(pid uint32) error {
 	}
 
 	if err != nil {
-		return fmt.Errorf("error synchronizing the pid procfs: %v", err)
+		return fmt.Errorf("error synchronizing the pid procfs: %w", err)
+	}
+	if len(mounts) > 0 && mounts[0].NamespaceInode != 0 {
+		mr.pidNs.Add(pid, mounts[0].NamespaceInode)
 	}
 	return nil
 }
@@ -165,42 +178,103 @@ func (mr *Resolver) syncPidListmount(pid uint32) error {
 	}
 
 	if err != nil {
-		return fmt.Errorf("error synchronizing from procfs: %v", err)
+		return fmt.Errorf("error synchronizing from procfs: %w", err)
+	}
+	if len(mounts) > 0 && mounts[0].NamespaceInode != 0 {
+		mr.pidNs.Add(pid, mounts[0].NamespaceInode)
 	}
 	return nil
 }
 
+func isProcessNotFoundErr(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ESRCH)
+}
+
+const (
+	maxFallbackSyncPids = 4
+	maxDeadPidEvictions = 64
+)
+
+type pidNamespaceSyncResult struct {
+	syncedNs         uint32
+	fullNsSnapshot   bool
+	cacheableFailure bool
+}
+
 // syncPidNamespace snapshots the namespace of the pid
-func (mr *Resolver) syncPidNamespace(pid uint32) error {
-	var err error
+func (mr *Resolver) syncPidNamespace(mountID uint32, pid uint32) (pidNamespaceSyncResult, error) {
+	ns, ok := mr.pidNs.Peek(pid)
 	syncPid := mr.syncPidFunc()
 
-	err = syncPid(pid)
+	err := syncPid(pid)
 	if err == nil {
-		return nil
+		syncedNs, _ := mr.pidNs.Peek(pid)
+		if syncedNs == 0 {
+			syncedNs = ns
+		}
+		return pidNamespaceSyncResult{
+			syncedNs:       syncedNs,
+			fullNsSnapshot: mr.opts.SnapshotUsingListMount,
+		}, nil
+	}
+	selfNotFound := isProcessNotFoundErr(err)
+	if selfNotFound && ok && ns != 0 && mr.isUnresolvableEntryValidLocked(unresolvableMountKey{mountID: mountID, pid: 0, ns: ns}, time.Now()) {
+		return pidNamespaceSyncResult{
+			syncedNs:         ns,
+			cacheableFailure: true,
+		}, fmt.Errorf("failed to sync PID namespace for pid %d / namespace %d: %w", pid, ns, err)
 	}
 
-	// If it failed to sync the pid, try to sync from other pids from the pid's namespace.
-	// Use Peek to avoid mutating the LRU ordering during iteration.
-	ns, ok := mr.pidNs.Peek(pid)
+	budgetExhausted := false
+	tried := 0
+	evicted := 0
 	if ok {
-		for k := range mr.pidNs.KeysIter() {
-			if k == pid {
-				continue
-			}
-			v, _ := mr.pidNs.Peek(k)
-			if v != ns {
+		for k, v := range mr.pidNs.AllNewestIter() {
+			if k == pid || v != ns {
 				continue
 			}
 
 			err = syncPid(k)
 			if err == nil {
-				return nil
+				syncedNs, _ := mr.pidNs.Peek(k)
+				if syncedNs != 0 && syncedNs != ns {
+					continue
+				}
+				if syncedNs == 0 {
+					syncedNs = ns
+				}
+				if selfNotFound {
+					mr.pidNs.Remove(pid)
+				}
+				return pidNamespaceSyncResult{
+					syncedNs:       syncedNs,
+					fullNsSnapshot: selfNotFound || mr.opts.SnapshotUsingListMount,
+				}, nil
+			}
+			mr.pidNs.Remove(k)
+			if isProcessNotFoundErr(err) {
+				evicted++
+				if evicted >= maxDeadPidEvictions {
+					budgetExhausted = true
+					break
+				}
+				continue
+			}
+			tried++
+			if tried >= maxFallbackSyncPids {
+				budgetExhausted = true
+				break
 			}
 		}
 	}
 
-	return fmt.Errorf("failed to sync PID namespace for pid %d / namespace %d: %w", pid, ns, err)
+	if selfNotFound && !budgetExhausted {
+		mr.pidNs.Remove(pid)
+	}
+	return pidNamespaceSyncResult{
+		syncedNs:         ns,
+		cacheableFailure: selfNotFound && !budgetExhausted,
+	}, fmt.Errorf("failed to sync PID namespace for pid %d / namespace %d: %w", pid, ns, err)
 }
 
 func (mr *Resolver) syncPidFunc() func(uint32) error {
@@ -210,7 +284,7 @@ func (mr *Resolver) syncPidFunc() func(uint32) error {
 
 			// TODO: Decide if it makes sense to fully regress to procfs when it fails only once
 			if err != nil {
-				if errors.Is(err, os.ErrNotExist) || errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ESRCH) {
+				if isProcessNotFoundErr(err) {
 					return err
 				}
 				mr.opts.SnapshotUsingListMount = false
@@ -243,39 +317,55 @@ func (mr *Resolver) hasPreExistingNamespaceMountsLocked(nsInode uint32) bool {
 	return false
 }
 
-const maxFallbackSyncPids = 4
-
 func (mr *Resolver) syncNamespaceLocked(nsInode uint32, pid uint32) bool {
 	if !mr.opts.UseProcFS && !mr.opts.SnapshotUsingListMount {
 		return false
 	}
 
 	syncPid := mr.syncPidFunc()
+	selfNotFound := false
 	if pid != 0 {
-		if err := syncPid(pid); err == nil && mr.hasPreExistingNamespaceMountsLocked(nsInode) {
+		err := syncPid(pid)
+		if err == nil && mr.hasPreExistingNamespaceMountsLocked(nsInode) {
 			mr.pidNs.Add(pid, nsInode)
 			return true
 		}
+		selfNotFound = isProcessNotFoundErr(err)
 	}
 
+	budgetExhausted := false
 	tried := 0
-	for k := range mr.pidNs.KeysIter() {
-		if k == pid {
+	evicted := 0
+	for k, v := range mr.pidNs.AllNewestIter() {
+		if k == pid || v != nsInode {
 			continue
 		}
-		v, _ := mr.pidNs.Peek(k)
-		if v != nsInode {
-			continue
-		}
-		if err := syncPid(k); err == nil && mr.hasPreExistingNamespaceMountsLocked(nsInode) {
+		err := syncPid(k)
+		if err == nil && mr.hasPreExistingNamespaceMountsLocked(nsInode) {
+			if selfNotFound {
+				mr.pidNs.Remove(pid)
+			}
 			return true
+		}
+		if isProcessNotFoundErr(err) {
+			mr.pidNs.Remove(k)
+			evicted++
+			if evicted >= maxDeadPidEvictions {
+				budgetExhausted = true
+				break
+			}
+			continue
 		}
 		tried++
 		if tried >= maxFallbackSyncPids {
+			budgetExhausted = true
 			break
 		}
 	}
 
+	if selfNotFound && !budgetExhausted {
+		mr.pidNs.Remove(pid)
+	}
 	return false
 }
 
@@ -481,6 +571,10 @@ func (mr *Resolver) insert(m *model.Mount) {
 		for i := start; i < len(m.Children); i++ {
 			mr.dangling.Remove(m.Children[i])
 		}
+
+		if m.Origin != model.MountOriginListmount && mr.unresolvableMounts != nil && mr.unresolvableMounts.Len() > 0 {
+			mr.unresolvableMounts.Purge()
+		}
 	}
 
 	mr.mounts.Add(m.MountID, m)
@@ -598,6 +692,39 @@ func (mr *Resolver) ResolveMountPath(mountID uint32, pid uint32) (string, model.
 	return mr.resolveMountPath(mountID, pid)
 }
 
+func (mr *Resolver) isUnresolvableEntryValidLocked(key unresolvableMountKey, now time.Time) bool {
+	expiresAt, ok := mr.unresolvableMounts.Peek(key)
+	if !ok {
+		return false
+	}
+	if !now.Before(expiresAt) {
+		mr.unresolvableMounts.Remove(key)
+		return false
+	}
+	return true
+}
+
+func (mr *Resolver) isMountUnresolvableLocked(mountID, pid uint32) bool {
+	now := time.Now()
+	ns, _ := mr.pidNs.Peek(pid)
+	if mr.isUnresolvableEntryValidLocked(unresolvableMountKey{mountID: mountID, pid: pid, ns: ns}, now) {
+		return true
+	}
+	if mr.opts.SnapshotUsingListMount && ns != 0 {
+		return mr.isUnresolvableEntryValidLocked(unresolvableMountKey{mountID: mountID, pid: 0, ns: ns}, now)
+	}
+	return false
+}
+
+func (mr *Resolver) markMountUnresolvableLocked(mountID, pid, syncedNs uint32, cacheNs bool) {
+	expiresAt := time.Now().Add(unresolvableMountTTL)
+	ns, _ := mr.pidNs.Peek(pid)
+	mr.unresolvableMounts.Add(unresolvableMountKey{mountID: mountID, pid: pid, ns: ns}, expiresAt)
+	if cacheNs && syncedNs != 0 {
+		mr.unresolvableMounts.Add(unresolvableMountKey{mountID: mountID, pid: 0, ns: syncedNs}, expiresAt)
+	}
+}
+
 func (mr *Resolver) resolveMountPath(mountID uint32, pid uint32) (string, model.MountSource, model.MountOrigin, error) {
 	if _, err := mr.IsMountIDValid(mountID); err != nil {
 		return "", model.MountSourceUnknown, model.MountOriginUnknown, err
@@ -610,11 +737,19 @@ func (mr *Resolver) resolveMountPath(mountID uint32, pid uint32) (string, model.
 	}
 	mr.cacheMissStats.Inc()
 
-	if !mr.opts.UseProcFS {
+	if !mr.opts.UseProcFS && !mr.opts.SnapshotUsingListMount {
 		return "", model.MountSourceUnknown, model.MountOriginUnknown, cacheErr
 	}
 
-	if syncErr := mr.syncPidNamespace(pid); syncErr != nil {
+	if mr.isMountUnresolvableLocked(mountID, pid) {
+		return "", model.MountSourceUnknown, model.MountOriginUnknown, cacheErr
+	}
+
+	syncRes, syncErr := mr.syncPidNamespace(mountID, pid)
+	if syncErr != nil {
+		if syncRes.cacheableFailure {
+			mr.markMountUnresolvableLocked(mountID, pid, syncRes.syncedNs, syncRes.fullNsSnapshot)
+		}
 		return "", model.MountSourceUnknown, model.MountOriginUnknown, fmt.Errorf("cache lookup failed (%w) and procfs sync failed: %w", cacheErr, syncErr)
 	}
 
@@ -624,6 +759,7 @@ func (mr *Resolver) resolveMountPath(mountID uint32, pid uint32) (string, model.
 		return path, source, origin, nil
 	}
 	mr.procMissStats.Inc()
+	mr.markMountUnresolvableLocked(mountID, pid, syncRes.syncedNs, syncRes.fullNsSnapshot)
 
 	return "", model.MountSourceUnknown, model.MountOriginUnknown, fmt.Errorf("after procfs sync (pid=%d, initial_cache_err=%v): %w", pid, cacheErr, err)
 }
@@ -648,7 +784,19 @@ func (mr *Resolver) resolveMount(mountID uint32, pid uint32) (*model.Mount, mode
 	}
 	mr.cacheMissStats.Inc()
 
-	if err := mr.syncPidNamespace(pid); err != nil {
+	if !mr.opts.UseProcFS && !mr.opts.SnapshotUsingListMount {
+		return nil, model.MountSourceUnknown, model.MountOriginUnknown, &ErrMountNotFound{MountID: mountID}
+	}
+
+	if mr.isMountUnresolvableLocked(mountID, pid) {
+		return nil, model.MountSourceUnknown, model.MountOriginUnknown, &ErrMountNotFound{MountID: mountID}
+	}
+
+	syncRes, err := mr.syncPidNamespace(mountID, pid)
+	if err != nil {
+		if syncRes.cacheableFailure {
+			mr.markMountUnresolvableLocked(mountID, pid, syncRes.syncedNs, syncRes.fullNsSnapshot)
+		}
 		return nil, model.MountSourceUnknown, model.MountOriginUnknown, fmt.Errorf("mount %d not in cache and procfs sync failed: %w", mountID, err)
 	}
 
@@ -657,6 +805,7 @@ func (mr *Resolver) resolveMount(mountID uint32, pid uint32) (*model.Mount, mode
 		return mount, model.MountSourceMountID, mount.Origin, nil
 	}
 	mr.procMissStats.Inc()
+	mr.markMountUnresolvableLocked(mountID, pid, syncRes.syncedNs, syncRes.fullNsSnapshot)
 
 	return nil, model.MountSourceUnknown, model.MountOriginUnknown, fmt.Errorf("after procfs sync (pid=%d): %w", pid, &ErrMountNotFound{MountID: mountID})
 }
@@ -773,14 +922,20 @@ func NewResolver(statsdClient statsd.ClientInterface, dentryResolver *dentry.Res
 		return nil, err
 	}
 
+	unresolvableMounts, err := simplelru.NewLRU[unresolvableMountKey, time.Time](unresolvableMountsLimit, nil)
+	if err != nil {
+		return nil, err
+	}
+
 	mr := &Resolver{
-		opts:           opts,
-		statsdClient:   statsdClient,
-		lock:           sync.RWMutex{},
-		mounts:         mounts,
-		dentryResolver: dentryResolver,
-		dangling:       dangling,
-		pidNs:          pidNs,
+		opts:               opts,
+		statsdClient:       statsdClient,
+		lock:               sync.RWMutex{},
+		mounts:             mounts,
+		dentryResolver:     dentryResolver,
+		dangling:           dangling,
+		pidNs:              pidNs,
+		unresolvableMounts: unresolvableMounts,
 	}
 
 	if mr.opts.SnapshotUsingListMount && !HasListMount() {
