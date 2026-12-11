@@ -48,7 +48,7 @@ func newTestScheduler(t *testing.T, scanner *recordingScanner, workers int64) (*
 	sw := newTestSweeper(t, scanner, reporter, newMemCursorStore(), workers)
 
 	s := newScheduler(sw, logmock.New(t), schedulerOptions{
-		Defaults:    rangeDefaults{Namespace: "default", IntervalSec: 3600},
+		Defaults:    rangeDefaults{Namespace: "default"},
 		Credentials: store,
 	})
 	return s, reporter, store
@@ -428,7 +428,7 @@ func TestSchedulerDoesNotOverlapCyclesForOneRange(t *testing.T) {
 		// Room for two full chunks, so overlapping cycles could not hide behind the semaphore.
 		sw := newTestSweeper(t, &scanner.recordingScanner, &recordingReporter{}, newMemCursorStore(), 256)
 		s := newScheduler(sw, logmock.New(t), schedulerOptions{
-			Defaults:    rangeDefaults{Namespace: "default", IntervalSec: 3600},
+			Defaults:    rangeDefaults{Namespace: "default"},
 			Credentials: testSchedulerStore(),
 		})
 		s.start(context.Background())

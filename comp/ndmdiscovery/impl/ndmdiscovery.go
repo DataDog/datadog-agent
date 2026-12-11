@@ -28,10 +28,9 @@ import (
 
 // Config keys. network_devices.autodiscovery.* belongs to the legacy snmp_listener.
 const (
-	enabledConfigKey         = "network_devices.discovery.enabled"
-	workersConfigKey         = "network_devices.discovery.workers"
-	defaultIntervalConfigKey = "network_devices.discovery.default_interval_sec"
-	namespaceConfigKey       = "network_devices.discovery.default_namespace"
+	enabledConfigKey   = "network_devices.discovery.enabled"
+	workersConfigKey   = "network_devices.discovery.workers"
+	namespaceConfigKey = "network_devices.discovery.default_namespace"
 )
 
 // errDisabled is returned for every range handed to a disabled component.
@@ -109,8 +108,7 @@ func NewComponent(reqs Requires) (Provides, error) {
 		workers = 1
 	}
 	defaults := rangeDefaults{
-		Namespace:   reqs.Config.GetString(namespaceConfigKey),
-		IntervalSec: reqs.Config.GetInt(defaultIntervalConfigKey),
+		Namespace: reqs.Config.GetString(namespaceConfigKey),
 	}
 
 	comp.enabled = true
