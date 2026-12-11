@@ -347,7 +347,7 @@ Ships on Linux (amd64, arm64), Windows (amd64), and macOS (amd64, arm64), plus c
 
 ## Review guidelines
 
-See `codereview_guideline.md` in this directory for the full project-specific review checklist (test coverage, CI blind spots, multi-platform divergence, concurrency, graceful degradation, stale docs, Go-specific rules). Load it when reviewing any PR against this repo, and self-check your own diff against it before pushing.
+See `codereview_guideline.md` in this directory for the full project-specific review checklist (test coverage, CI blind spots, multi-platform divergence, concurrency, graceful degradation, shared helpers and duplicated rules, hardening changes, stale docs, Go-specific rules). Load it when reviewing any PR against this repo, and self-check your own diff against it before pushing.
 
 ## Keeping AI context accurate
 
