@@ -155,10 +155,10 @@ processors:
     trace_container_tag_promotion: "off"
   filter/drop-prometheus-internal-metrics/dd-autoconfigured:
     error_mode: ignore
-    log_conditions: []
+    log_conditions: null
     logs:
-      log_record: []
-      resource: []
+      log_record: null
+      resource: null
     metric_conditions:
       - conditions:
           - IsMatch(metric.name, "^scrape_.*$")
@@ -167,18 +167,18 @@ processors:
         context: ''
         error_mode: ''
     metrics:
-      datapoint: []
-      metric: []
-      resource: []
-    profile_conditions: []
+      datapoint: null
+      metric: null
+      resource: null
+    profile_conditions: null
     profiles:
-      profile: []
-      resource: []
-    trace_conditions: []
+      profile: null
+      resource: null
+    trace_conditions: null
     traces:
-      resource: []
-      span: []
-      spanevent: []
+      resource: null
+      span: null
+      spanevent: null
 receivers:
   otlp:
     protocols:
