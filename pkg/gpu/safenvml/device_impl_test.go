@@ -705,6 +705,35 @@ func TestMIGInstanceProfilesOnOptionalProfileError(t *testing.T) {
 	require.Len(t, profiles, 2)
 }
 
+func TestMIGInstanceProfilesGPULost(t *testing.T) {
+	lost := false
+	mockDevice := &nvmlmock.Device{
+		GetGpuInstanceProfileInfoFunc: func(profile int) (nvml.GpuInstanceProfileInfo, nvml.Return) {
+			switch {
+			case profile == nvml.GPU_INSTANCE_PROFILE_2_SLICE && lost:
+				return nvml.GpuInstanceProfileInfo{}, nvml.ERROR_GPU_IS_LOST
+			case profile == nvml.GPU_INSTANCE_PROFILE_2_SLICE:
+				return nvml.GpuInstanceProfileInfo{MultiprocessorCount: 16, InstanceCount: 3}, nvml.SUCCESS
+			}
+			return nvml.GpuInstanceProfileInfo{}, nvml.ERROR_NOT_SUPPORTED
+		},
+	}
+	device := &PhysicalDevice{
+		SafeDevice: &safeDeviceImpl{nvmlDevice: mockDevice, lib: &safeNvml{capabilities: maps.Clone(allSymbols)}},
+		DeviceInfo: DeviceInfo{UUID: "GPU-lost"},
+	}
+	t.Cleanup(func() { lastMIGInstanceProfiles.Delete(device.UUID) })
+
+	_, err := device.migInstanceProfiles()
+	require.NoError(t, err)
+
+	// The cached profiles must not hide a lost GPU, even if an earlier profile was unsupported
+	lost = true
+	_, err = device.migInstanceProfiles()
+	require.Error(t, err)
+	require.True(t, IsGPULost(err), "%v", err)
+}
+
 func TestMIGParentCapacityWithUnsupportedProfiles(t *testing.T) {
 	// MIG-backed vGPU (e.g. Azure NCv6 with DC-1-24Q or DC-4-24Q profiles): the smallest profile (0) is not
 	// supported, only the profile backing the VM is. The profile values are illustrative. The two default MIG

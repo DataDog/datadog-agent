@@ -489,6 +489,9 @@ func (d *PhysicalDevice) migInstanceProfiles() (map[int]nvml.GpuInstanceProfileI
 			profiles[profile] = info
 		case isUnsupportedMIGProfile(err):
 			// profile not supported by this GPU
+		case IsGPULost(err):
+			// A lost GPU must not be masked by cached profiles: callers rely on the error to reset their device cache.
+			return nil, fmt.Errorf("error getting MIG device profile info: profile %d: %w", profile, err)
 		default:
 			complete = false
 			if last, ok := lastMIGInstanceProfiles.Load(d.UUID); ok {
