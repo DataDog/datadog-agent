@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    On Kubernetes, pods and their containers are now reported as having
+    complete tags when the ``kube_metadata`` workloadmeta collector is not
+    available in the Agent build or permanently fails to start. Previously
+    they waited forever for cluster metadata, which delayed check scheduling
+    for the full ``ad_tag_completeness_max_wait`` when it was set.

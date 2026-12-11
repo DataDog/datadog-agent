@@ -21,7 +21,7 @@ docker_build_fakeintake:
       FALLBACK="docker.io"
       MISSING_IMAGES=""
 
-      GO_VERSION=$(grep -E '^ARG GO_VERSION=' ${DOCKERFILE} | cut -d= -f2)
+      GO_VERSION=$(cat .go-version)
       ALPINE_VERSION=$(grep -E '^FROM \$\{ALPINE_BASE_IMAGE_REGISTRY\}/library/alpine:' ${DOCKERFILE} | sed 's/.*alpine://')
 
       GO_REGISTRY="${MIRROR}"
@@ -52,6 +52,7 @@ docker_build_fakeintake:
       # Force Docker media types to prevent buildx from switching to OCI manifests (#incident-59848)
       docker buildx build --output=type=image,push=true,oci-mediatypes=false --pull --platform ${PLATFORMS} \
         --build-arg=CI \
+        --build-arg=GO_VERSION=${GO_VERSION} \
         --build-arg=GO_BASE_IMAGE_REGISTRY=${GO_REGISTRY} \
         --build-arg=ALPINE_BASE_IMAGE_REGISTRY=${ALPINE_REGISTRY} \
         --file ${DOCKERFILE} --tag ${TARGET} $BUILD_CONTEXT

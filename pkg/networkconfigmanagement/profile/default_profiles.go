@@ -452,8 +452,8 @@ var DefaultProfiles = Map{
 	ProfileTMOS: {
 		Name: ProfileTMOS,
 		Commands: CommandSet{
-			Verify:     MkCommand("cat /config/partitions/*/bigip*.conf", Expect(`(^sys global-settings\s*{)|(^ltm (node|pool|virtual) \S+ {)|(^#TMSH-VERSION: \S+)`)),
-			GetRunning: MkCommand("cat /config/partitions/*/bigip*.conf", Expect(`(^sys global-settings\s*{)|(^ltm (node|pool|virtual) \S+ {)|(^#TMSH-VERSION: \S+)`)),
+			Verify:     MkCommand("cat /config/bigip.conf $(ls /config/partitions/*/bigip*.conf 2>/dev/null)", Expect(`(^sys global-settings\s*{)|(^ltm (node|pool|virtual) \S+ {)|(^#TMSH-VERSION: \S+)`)),
+			GetRunning: MkCommand("cat /config/bigip.conf $(ls /config/partitions/*/bigip*.conf 2>/dev/null)", Expect(`(^sys global-settings\s*{)|(^ltm (node|pool|virtual) \S+ {)|(^#TMSH-VERSION: \S+)`)),
 		},
 		Redactions: []RedactionRule{
 			MkRedaction(`^([\s\t]*)secret \S+`, WithReplacement("${1}secret <secret hidden>")),

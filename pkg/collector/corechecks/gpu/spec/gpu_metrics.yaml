@@ -2011,8 +2011,11 @@ metrics:
     metadata:
       metric_type: gauge
       description: >-
-        Per-link NVLink recovery error counter for the NVLink port. The counter
-        reports the device lifetime total reported by NVML.
+        Per-link NVLink recovery counter for the NVLink port. On NVLink 4.0 and
+        earlier it is the data link recovery error counter. On NVLink 5.0
+        (Blackwell) it is the number of times the link went from Up to recovery,
+        irrespective of the result. The counter reports the device lifetime
+        total reported by NVML.
     tagsets:
       - device
       - nvlink
@@ -2029,7 +2032,6 @@ metrics:
         vgpu: false
       capabilities_required:
         nvlink: 1
-        max_nvlink: 6
   nvlink.errors.replay:
     metadata:
       metric_type: gauge

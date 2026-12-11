@@ -9,6 +9,7 @@ package connection
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/tls"
 	"encoding/binary"
 	"sync"
@@ -28,7 +29,9 @@ const (
 	// can no longer move the start of its window down: past it, a lower sequence number is the stream wrapping, not
 	// a late first segment.
 	darwinReorderLimit  = 64 << 10
+	tlsAlertRecord      = 21
 	tlsHandshakeRecord  = 22
+	tlsAlertLevelFatal  = 2
 	tlsClientHello      = 1
 	tlsServerHello      = 2
 	tlsSupportedVersion = 43
@@ -74,6 +77,7 @@ type darwinPrefixClassifier struct {
 	parsed  int    // prefix length of the last hello parse
 	appRuns int    // application checks run
 	runs    int    // classifications run
+	alert   uint8  // description of a fatal plaintext alert that opens the prefix
 	settled bool
 }
 
@@ -143,6 +147,7 @@ func (a *darwinPacketAnalyzer) process(cookie uint64, outgoing bool, captureTrun
 
 	if accepted {
 		state.classify(prefix, classifier)
+		state.applyAlert()
 	}
 	return darwinPacketAnalysis{
 		direction:      state.direction,
@@ -166,7 +171,7 @@ func (a *darwinPacketAnalyzer) remove(cookie uint64) {
 // settled. Otherwise the application checks run until the application is known, at most darwinSegmentLimit times.
 func (s *darwinPacketFlowState) classify(prefix *darwinPrefixAssembler, c *darwinPrefixClassifier) {
 	if c.start != prefix.start {
-		c.start, c.seen, c.parsed, c.settled = prefix.start, 0, 0, false
+		c.start, c.seen, c.parsed, c.alert, c.settled = prefix.start, 0, 0, 0, false
 	}
 	data := prefix.bytes()
 	if c.settled || len(data) <= c.seen {
@@ -202,6 +207,18 @@ func (s *darwinPacketFlowState) classify(prefix *darwinPrefixAssembler, c *darwi
 		return
 	}
 
+	if data[0] == tlsAlertRecord {
+		// An alert record that opens this direction: a fatal plaintext one is kept for applyAlert.
+		if len(data) < tlsAlertLength {
+			return
+		}
+		c.alert = parseDarwinTLSAlert(data)
+		c.settled = true
+		c.runs++
+		s.classifyCount++
+		return
+	}
+
 	if s.protocolStack.Application != protocols.Unknown || c.appRuns >= darwinSegmentLimit {
 		c.settled = true
 		return
@@ -211,6 +228,15 @@ func (s *darwinPacketFlowState) classify(prefix *darwinPrefixAssembler, c *darwi
 	c.settled = full
 	s.classifyCount++
 	s.protocolStack.MergeWith(protocols.Stack{Application: classifyDarwinApplication(data)})
+}
+
+// applyAlert tags the alert that opens either direction once the flow is TLS: an alert counts only when the other
+// side's prefix holds a ClientHello.
+func (s *darwinPacketFlowState) applyAlert() {
+	if s.protocolStack.Encryption != protocols.TLS || s.tlsTags.AlertDescription != 0 {
+		return
+	}
+	s.tlsTags.AlertDescription = cmp.Or(s.outgoingClassifier.alert, s.incomingClassifier.alert)
 }
 
 // darwinPrefixRange is a range of stream offsets, relative to the assembler's start, whose bytes are in its buffer.
@@ -384,6 +410,7 @@ func classifyDarwinPrefix(prefix []byte) (protocols.Stack, tlstags.Tags) {
 		stack.Encryption = protocols.TLS
 		tags.MergeWith(parsed)
 	}
+	tags.AlertDescription = parseDarwinTLSAlert(prefix)
 	stack.Application = classifyDarwinApplication(prefix)
 	return stack, tags
 }
@@ -411,6 +438,21 @@ func isDarwinHTTPPrefix(prefix []byte) bool {
 		}
 	}
 	return false
+}
+
+// tlsAlertLength is the length of a record header and a plaintext alert's level and description.
+const tlsAlertLength = tlsRecordHeaderLength + 2
+
+// parseDarwinTLSAlert returns the description of a fatal plaintext alert that opens a direction's prefix, or 0. As
+// the first record from that side, it precedes any ServerHello. An encrypted alert is longer than two bytes.
+func parseDarwinTLSAlert(data []byte) uint8 {
+	if len(data) < tlsAlertLength || data[0] != tlsAlertRecord || data[1] != 3 || binary.BigEndian.Uint16(data[3:5]) != 2 {
+		return 0
+	}
+	if data[5] != tlsAlertLevelFatal {
+		return 0
+	}
+	return data[6]
 }
 
 // darwinHelloStatus is the outcome of parsing a ClientHello or ServerHello.

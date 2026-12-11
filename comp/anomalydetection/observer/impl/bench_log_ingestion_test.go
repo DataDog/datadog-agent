@@ -179,6 +179,26 @@ func BenchmarkLogMetricsExtractor_ProcessLog(b *testing.B) {
 	}
 }
 
+// BenchmarkRemoveSeriesByMetricName measures extractor-driven eviction cleanup
+// cost as live series cardinality grows.
+func BenchmarkRemoveSeriesByMetricName(b *testing.B) {
+	for _, numSeries := range []int{500, 3000} {
+		b.Run(fmt.Sprintf("series=%d", numSeries), func(b *testing.B) {
+			s := newTimeSeriesStorageWith(StorageConfig{MaxSeries: numSeries + 10})
+			for i := 0; i < numSeries; i++ {
+				s.Add("log_metrics_extractor", fmt.Sprintf("log.pattern.%x.count", i), 1, int64(i+1), []string{"service:api"})
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				name := fmt.Sprintf("log.pattern.churn.%x.count", i)
+				s.Add("log_metrics_extractor", name, 1, int64(numSeries+i+1), []string{"service:api"})
+				s.RemoveSeriesByMetricName("log_metrics_extractor", name)
+			}
+		})
+	}
+}
+
 func highLoadLogTags() []string {
 	return []string{
 		"pod_name:api-123", "container_id:abc", "env:staging", "service:api",

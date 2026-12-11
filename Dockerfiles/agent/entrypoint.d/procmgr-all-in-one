@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Opt-in all-in-one supervisor. Unset ENTRYPOINT still runs /opt/entrypoints/_default (s6).
+# Opt-in all-in-one supervisor: runs the cont-init scripts, then execs dd-procmgrd.
+# Unset ENTRYPOINT still runs /opt/entrypoints/_default (s6).
 set -euo pipefail
 
-# Stage executable copies: entries are mode 0644, often symlinks into a read-only
-# ..data directory, and executing them fails on a noexec mount.
-# /var/run/s6 is a VOLUME kept across docker restart, so wipe it with rm -rf. mkdir without
-# -p then proves the directory did not exist and this UID created it. Then ${TMPDIR:-/tmp},
-# then mktemp under /opt/datadog-agent/run, which may be shared. /tmp comes first so that a
-# SIGKILL leaves any leftover in the container's own /tmp rather than on that mount. Plain
-# --read-only leaves /tmp read-only, and --tmpfs /tmp defaults to noexec.
-# bash as PID 1 ignores an unhandled SIGTERM, so only a fallback directory installs a TERM trap.
+# Executable copies are staged in the first directory that allows exec, each in a mktemp directory
+# of its own. ${TMPDIR:-/tmp} comes first, so that a SIGKILL leaves any leftover in the container's
+# own filesystem, unless /tmp or TMPDIR is a mount. Plain --read-only leaves /tmp read-only, and
+# --tmpfs /tmp defaults to noexec.
+# /var/run/s6 is a VOLUME kept across restarts and possibly shared, and /opt/datadog-agent/run may
+# be shared too, so it is the last fallback. bash as PID 1 ignores an unhandled SIGTERM, so TERM is
+# trapped throughout.
 stage_executes() {
     local probe="$1/.procmgr-exec-probe" status=1
     if printf '#!/bin/sh\nexit 0\n' >"$probe" && chmod 0755 "$probe" && "$probe" 2>/dev/null; then
@@ -19,44 +19,97 @@ stage_executes() {
     return "$status"
 }
 
+# Removes a staging tree. A script can leave a directory the owner cannot write or search, so the
+# owner gets both first. chmod -R follows a link given as its operand, so a link left on the
+# volume is only removed.
+remove_tree() {
+    [[ -L "$1" ]] || chmod -R u+rwX -- "$1" 2>/dev/null || true
+    rm -rf -- "$1"
+}
+
+cont_init_pid=
+launching=
+stop_requested=
+cleanup_dir=
+on_term() {
+    # launching covers the gap between starting the child and storing $!.
+    if [[ -n "$launching" ]]; then
+        stop_requested=1
+        return
+    fi
+    # Ignore further TERM and INT from here on, including during the EXIT cleanup. Each one would
+    # re-run this handler, start another watchdog, or cut the cleanup short.
+    trap "" TERM INT
+    if [[ -n "$cont_init_pid" ]]; then
+        # Before setsid the group does not exist yet, so fall back to the pid.
+        kill -TERM -"$cont_init_pid" 2>/dev/null || kill -TERM "$cont_init_pid" 2>/dev/null || true
+        # A TERM-ignoring script would otherwise hold the container until Docker's timeout,
+        # which skips the cleanup. SIGKILL the group after 5 seconds.
+        # The subshell drops its standard streams so a leftover sleep does not hold the log pipes.
+        (
+            sleep 5
+            kill -KILL -"$cont_init_pid" 2>/dev/null || true
+        ) </dev/null >/dev/null 2>&1 &
+        watchdog=$!
+        # The budget starts with TERM, so the whole stop ends before Docker's 10-second timeout.
+        drain_deadline=$((SECONDS + 7))
+        wait "$cont_init_pid" 2>/dev/null || true
+        # wait reaps only the script. Keep the watchdog until the group is empty, since a
+        # grandchild may ignore TERM. A zombie can stay in the group, so the loop gives up at the deadline.
+        while kill -0 -"$cont_init_pid" 2>/dev/null && [[ $SECONDS -lt $drain_deadline ]]; do
+            sleep 0.2
+        done
+        kill -KILL "$watchdog" 2>/dev/null || true
+        wait "$watchdog" 2>/dev/null || true
+    fi
+    exit 143
+}
+trap on_term TERM INT
+trap 'trap "" TERM INT; if [[ -n "$cleanup_dir" ]]; then remove_tree "$cleanup_dir" 2>/dev/null || true; fi' EXIT
+
 copy_dir=
-primary=/var/run/s6/procmgr-cont-init.d
-if rm -rf "$primary" 2>/dev/null && mkdir "$primary" 2>/dev/null && stage_executes "$primary"; then
-    copy_dir=$primary
-else
-    rm -rf "$primary" 2>/dev/null || true
-fi
+# Every launch gets its own directory, so a container that starts while another still runs its
+# cont-init scripts on a shared /var/run/s6 volume cannot remove the other's copies.
+for parent in "${TMPDIR:-/tmp}" /var/run/s6 /opt/datadog-agent/run; do
+    # Assign straight to cleanup_dir, so a signal that arrives once mktemp has returned removes
+    # this directory.
+    if ! cleanup_dir=$(mktemp -d -- "$parent/procmgr-cont-init.d.XXXXXX" 2>/dev/null); then
+        cleanup_dir=""
+        continue
+    fi
+    candidate=$cleanup_dir
+    # A relative TMPDIR gives a relative path. Scripts run from a path that must stay valid after
+    # they change directory, and the probe and the copies must not look like options, so resolve it.
+    if ! candidate_abs=$(CDPATH='' cd -P -- "$candidate" 2>/dev/null && pwd -P); then
+        remove_tree "$candidate" 2>/dev/null || true
+        cleanup_dir=""
+        continue
+    fi
+    candidate=$candidate_abs
+    cleanup_dir=$candidate
+    copy_dir=$candidate
+    # mktemp creates the directory 0700. Group root gets search access (0750), so a script that
+    # drops privileges to another UID in group root (such as dd-agent) can still run from it.
+    if chmod 0750 -- "$candidate" 2>/dev/null && stage_executes "$candidate"; then
+        break
+    fi
+    remove_tree "$candidate" 2>/dev/null || true
+    cleanup_dir=""
+    copy_dir=""
+done
 if [[ -z "$copy_dir" ]]; then
-    for parent in "${TMPDIR:-/tmp}" /opt/datadog-agent/run; do
-        if ! candidate=$(mktemp -d "$parent/procmgr-cont-init.d.XXXXXX" 2>/dev/null); then
-            continue
-        fi
-        # Install the trap before the probe, so a signal during it removes this directory.
-        copy_dir=$candidate
-        trap 'rm -rf "$copy_dir"' EXIT
-        trap 'rm -rf "$copy_dir"; exit 143' TERM INT
-        if stage_executes "$candidate"; then
-            break
-        fi
-        rm -rf "$candidate"
-        trap - EXIT TERM INT
-        copy_dir=""
-    done
-fi
-if [[ -z "$copy_dir" ]]; then
-    echo "cannot stage /etc/cont-init.d: no writable executable directory in /var/run/s6, ${TMPDIR:-/tmp}, or /opt/datadog-agent/run" >&2
+    echo "cannot stage /etc/cont-init.d: no writable executable directory in ${TMPDIR:-/tmp}, /var/run/s6, or /opt/datadog-agent/run" >&2
     exit 1
 fi
 printf '===== STAGING cont-init in %s =====\n' "$copy_dir"
 
-# C-locale order, as a prefix so dd-procmgrd does not inherit LC_ALL.
+# C-locale order. LC_ALL=C applies to sort only, so dd-procmgrd does not inherit it.
 # pipefail does not cover the process substitution, so wait reaps it: a failed sort
 # must not fall through to dd-procmgrd.
 mapfile -d '' inits < <(printf '%s\0' /etc/cont-init.d/* | LC_ALL=C sort -z)
 wait "$!"
-# Stage every regular file first, so a script can see a later sibling next to its own
-# path. [[ -f ]] follows symlinks and skips directories and an unmatched glob.
-# An inherited selected value would become the first entry.
+# Stage every file before running any, so a script can see its later siblings.
+# [[ -f ]] follows symlinks and skips directories and unmatched globs.
 selected=()
 for init in "${inits[@]}"; do
     if [[ -f "$init" ]]; then
@@ -68,13 +121,188 @@ for init in "${inits[@]}"; do
 done
 for init in "${selected[@]}"; do
     printf '===== RUNNING %s =====\n' "$init"
-    "$copy_dir/${init##*/}"
+    # Backgrounded so the TERM handler runs while the script blocks. setsid makes it a session
+    # leader. S6_KEEP_ENV=1 lets #!/usr/bin/with-contenv hooks see the inherited environment.
+    # env resets the SIGINT and SIGQUIT that bash ignores for background jobs. env reads any argument
+    # that contains "=" as an assignment, so the path goes to sh, which execs it.
+    launching=1
+    # shellcheck disable=SC2016 # $0 must expand in the child shell, not here.
+    S6_KEEP_ENV=1 setsid env --default-signal=INT,QUIT /bin/sh -c 'exec "$0"' "$copy_dir/${init##*/}" <&0 &
+    cont_init_pid=$!
+    launching=
+    if [[ -n "$stop_requested" ]]; then
+        on_term
+    fi
+    status=0
+    wait "$cont_init_pid" || status=$?
+    cont_init_pid=
+    if [[ $status -ne 0 ]]; then
+        exit "$status"
+    fi
 done
-# exec does not fire the EXIT trap, so remove the fallback here.
-if [[ "$copy_dir" != "$primary" ]]; then rm -rf "$copy_dir"; trap - EXIT TERM INT; fi
+# A successful exec does not run the EXIT trap, so remove the cont-init copies here. A failed
+# removal only warns, because it must not stop the container before dd-procmgrd starts.
+if ! remove_tree "$copy_dir"; then
+    echo "warning: could not remove $copy_dir" >&2
+fi
+cleanup_dir=""
+
+# Shipped directories are already in the aio catalog, so their run files are not started again. A
+# down file in one keeps its catalog process stopped, so the staged catalog copy is edited below.
+shipped_s6_services=" agent data-plane otel privateactionrunner process security sysprobe trace "
+# Catalog stems behind each shipped service (matching .yaml and .yml). Keep in step with processes.d/aio.
+shipped_catalog_stems() {
+    case "$1" in
+        data-plane) echo datadog-agent-data-plane ;;
+        otel) echo datadog-agent-otel ;;
+        privateactionrunner) echo "datadog-agent-par datadog-agent-par-control" ;;
+        process) echo datadog-agent-process ;;
+        security) echo datadog-agent-security ;;
+        sysprobe) echo datadog-agent-sysprobe ;;
+        trace) echo datadog-agent-trace ;;
+    esac
+}
+# Holds a shipped catalog process at start. YAML allows extra spaces, a trailing comment and CRLF
+# after the value, and serde_yaml also accepts True and TRUE, so the daemon accepts all of them
+# and they are edited too. A file that already starts stopped needs no edit. Returns 1 when the
+# file has neither line, which is not a file this script knows how to edit, and 2 when the file
+# cannot be read or the edit failed. The caller runs this where errexit is off, so every failure
+# is an explicit return.
+disable_auto_start() {
+    local true_re='^auto_start:[[:space:]]+(true|True|TRUE)([[:space:]]+#.*|[[:space:]]*)$'
+    local false_re='^auto_start:[[:space:]]+(false|False|FALSE)([[:space:]]+#.*|[[:space:]]*)$'
+    local grep_status=0
+    [[ -f "$1" && -r "$1" ]] || return 2
+    grep -Eq -- "$true_re" "$1" || grep_status=$?
+    if [[ $grep_status -eq 0 ]]; then
+        sed -E -i -- 's/^(auto_start:[[:space:]]+)(true|True|TRUE)([[:space:]]+#.*|[[:space:]]*)$/\1false\3/' "$1" || return 2
+        { ! grep -Eq -- "$true_re" "$1" && grep -Eq -- "$false_re" "$1"; } || return 2
+        echo "starts stopped"
+    elif [[ $grep_status -eq 1 ]]; then
+        grep_status=0
+        grep -Eq -- "$false_re" "$1" || grep_status=$?
+        if [[ $grep_status -eq 0 ]]; then
+            echo "already starts stopped"
+        elif [[ $grep_status -eq 1 ]]; then
+            return 1
+        else
+            return 2
+        fi
+    else
+        return 2
+    fi
+}
+# The staged catalog only holds YAML, so a writable directory is enough. It need not allow exec.
+stage_writable() {
+    local probe="$1/.procmgr-write-probe"
+    printf '' >"$probe" 2>/dev/null && rm -f "$probe" 2>/dev/null
+}
+
+shipped_down=()
+if [[ -d /etc/services.d ]]; then
+    for service_dir in /etc/services.d/*; do
+        [[ -d "$service_dir" ]] || continue
+        service_name=${service_dir##*/}
+        [[ "$service_name" != *[[:space:]]* && "$shipped_s6_services" == *" $service_name "* && -e "$service_dir/down" ]] || continue
+        if [[ "$service_name" == agent ]]; then
+            echo "ignoring /etc/services.d/agent/down: the core Agent always starts" >&2
+        else
+            shipped_down+=("$service_name")
+        fi
+    done
+fi
 
 export DD_PM_CONFIG_DIR=/opt/datadog-agent/processes.d/aio
+if [[ ${#shipped_down[@]} -gt 0 ]]; then
+    processes_dir=
+    # dd-procmgrd reads this directory until it exits, since a restart or reload re-reads the
+    # catalog. Every launch therefore gets its own mktemp directory, so containers sharing a
+    # volume cannot remove each other's. ${TMPDIR:-/tmp} comes first so leftovers after SIGKILL
+    # stay in the container's own filesystem unless /tmp or TMPDIR is a mount, and so a sticky
+    # root-owned /tmp passes dd-procmgrd's cleanup parent check. dd-procmgrd removes the directory
+    # on a graceful stop only when its parent is owned by the daemon UID or root and is private or
+    # sticky (a non-sticky emptyDir /tmp or the image's group-writable /var/run/s6 is left behind).
+    for parent in "${TMPDIR:-/tmp}" /var/run/s6 /opt/datadog-agent/run; do
+        # Assign straight to cleanup_dir, so a signal that arrives once mktemp has returned
+        # removes this directory.
+        if ! cleanup_dir=$(mktemp -d -- "$parent/procmgr-processes.d.XXXXXX" 2>/dev/null); then
+            cleanup_dir=""
+            continue
+        fi
+        candidate=$cleanup_dir
+        # A relative TMPDIR gives a relative path. The cleanup check needs an absolute path.
+        if ! candidate_abs=$(CDPATH='' cd -P -- "$candidate" 2>/dev/null && pwd -P); then
+            remove_tree "$candidate" 2>/dev/null || true
+            cleanup_dir=""
+            continue
+        fi
+        candidate=$candidate_abs
+        cleanup_dir=$candidate
+        # mktemp creates the directory 0700; dd-procmgrd is exec'd under the same UID.
+        if stage_writable "$candidate"; then
+            processes_dir=$candidate
+            break
+        fi
+        remove_tree "$candidate" 2>/dev/null || true
+        cleanup_dir=""
+    done
+    if [[ -z "$processes_dir" ]]; then
+        echo "cannot stage /etc/services.d overrides: no writable directory in ${TMPDIR:-/tmp}, /var/run/s6, or /opt/datadog-agent/run" >&2
+        exit 1
+    fi
+    # load_configs reads .yaml and .yml. An unmatched *.yml is the literal pattern, and cp
+    # would abort startup on the shipped catalog, which has no .yml file.
+    for catalog_yaml in /opt/datadog-agent/processes.d/aio/*.yaml /opt/datadog-agent/processes.d/aio/*.yml; do
+        [[ -f "$catalog_yaml" ]] || continue
+        cp -L -- "$catalog_yaml" "$processes_dir/${catalog_yaml##*/}"
+    done
+    for shipped in "${shipped_down[@]}"; do
+        read -r -a catalog_stems <<<"$(shipped_catalog_stems "$shipped")"
+        for stem in "${catalog_stems[@]}"; do
+            matched=0
+            for ext in yaml yml; do
+                catalog_file="$stem.$ext"
+                target="$processes_dir/$catalog_file"
+                [[ -e "$target" ]] || continue
+                matched=1
+                status=0
+                outcome=$(disable_auto_start "$target") || status=$?
+                if [[ $status -eq 1 ]]; then
+                    echo "cannot apply /etc/services.d/$shipped/down: $catalog_file has no 'auto_start: true' or 'auto_start: false' line" >&2
+                    exit 1
+                elif [[ $status -ne 0 ]]; then
+                    echo "cannot apply /etc/services.d/$shipped/down: could not rewrite $catalog_file" >&2
+                    exit 1
+                fi
+                printf '===== /etc/services.d/%s/down: %s %s =====\n' "$shipped" "$catalog_file" "$outcome"
+            done
+            if [[ $matched -eq 0 ]]; then
+                echo "cannot apply /etc/services.d/$shipped/down: $stem.yaml (or .yml) not found" >&2
+                exit 1
+            fi
+        done
+    done
+    export DD_PM_CONFIG_DIR=$processes_dir
+fi
 # The image VOLUME keeps this directory writable under Docker --read-only.
 export DD_PM_SOCKET_PATH="${DD_PM_SOCKET_PATH:-/opt/datadog-agent/run/dd-procmgrd.sock}"
+# Clear caller-supplied cleanup values so the daemon can only remove the staging directory created here.
+unset DD_PM_CLEANUP_DIR
+unset DD_PM_CLEANUP_TOKEN
+if [[ -n "$cleanup_dir" ]]; then
+    if token=$(cat /proc/sys/kernel/random/uuid 2>/dev/null) && [[ -n "$token" ]]; then
+        (umask 077 && printf '%s\n' "$token" >"$cleanup_dir/.dd-procmgr-cleanup")
+        chmod 0600 "$cleanup_dir/.dd-procmgr-cleanup"
+        export DD_PM_CLEANUP_DIR=$cleanup_dir
+        export DD_PM_CLEANUP_TOKEN=$token
+    else
+        echo "warning: could not read /proc/sys/kernel/random/uuid; leaving staging cleanup disabled" >&2
+    fi
+fi
 printf '===== STARTING dd-procmgrd =====\n'
+# set -e skips the EXIT trap when exec fails. execfail makes a failed exec return.
+set +e
+shopt -s execfail
 exec /opt/datadog-agent/embedded/bin/dd-procmgrd
+status=$?
+exit "$status"

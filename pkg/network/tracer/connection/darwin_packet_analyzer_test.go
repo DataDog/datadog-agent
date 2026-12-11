@@ -922,3 +922,50 @@ func testDarwinHandshakeRecord(messages ...[]byte) []byte {
 func testDarwinTLSRecord(handshakeType byte, body []byte) []byte {
 	return testDarwinHandshakeRecord(testDarwinHandshakeMessage(handshakeType, body))
 }
+
+func TestClassifyDarwinTLSAlert(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		prefix []byte
+		want   uint8
+	}{
+		{"fatal protocol_version", []byte{21, 3, 3, 0, 2, 2, 70}, 70},
+		{"fatal handshake_failure", []byte{21, 3, 1, 0, 2, 2, 40}, 40},
+		{"warning", []byte{21, 3, 3, 0, 2, 1, 40}, 0},
+		{"close_notify", []byte{21, 3, 3, 0, 2, 2, 0}, 0},
+		{"encrypted", append([]byte{21, 3, 3, 0, 0x1a}, make([]byte, 0x1a)...), 0},
+		{"truncated", []byte{21, 3, 3, 0, 2, 2}, 0},
+		{"not an alert", testDarwinServerHello(), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, tags := classifyDarwinPrefix(tc.prefix)
+			require.Equal(t, tc.want, tags.AlertDescription)
+		})
+	}
+}
+
+func TestDarwinFlowKeepsAlertOnlyOnTLSFlows(t *testing.T) {
+	alert := []byte{21, 3, 3, 0, 2, 2, 70}
+	send := func(analyzer *darwinPacketAnalyzer, outgoing bool, seq uint32, payload []byte) darwinPacketAnalysis {
+		return analyzer.process(1, outgoing, false, &layers.TCP{Seq: seq, ACK: true, BaseLayer: layers.BaseLayer{Payload: payload}})
+	}
+
+	rejected := newDarwinPacketAnalyzer(10)
+	send(rejected, true, 100, testDarwinClientHello())
+	analysis := send(rejected, false, 500, alert)
+	require.Equal(t, protocols.TLS, analysis.protocolStack.Encryption)
+	require.Equal(t, uint8(70), analysis.tlsTags.AlertDescription)
+
+	// The alert classified before the ClientHello still counts once the flow is TLS.
+	reordered := newDarwinPacketAnalyzer(10)
+	analysis = send(reordered, false, 500, alert)
+	require.Zero(t, analysis.tlsTags.AlertDescription)
+	analysis = send(reordered, true, 100, testDarwinClientHello())
+	require.Equal(t, uint8(70), analysis.tlsTags.AlertDescription)
+
+	plain := newDarwinPacketAnalyzer(10)
+	analysis = send(plain, false, 500, alert)
+	require.Zero(t, analysis.tlsTags.AlertDescription)
+	analysis = send(plain, true, 100, []byte("GET / HTTP/1.1\r\n\r\n"))
+	require.Zero(t, analysis.tlsTags.AlertDescription)
+}
