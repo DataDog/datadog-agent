@@ -42,7 +42,7 @@ import (
 	trapserver "github.com/DataDog/datadog-agent/comp/snmptraps/server/def"
 	traceconfigdef "github.com/DataDog/datadog-agent/comp/trace/config/def"
 	traceconfigfx "github.com/DataDog/datadog-agent/comp/trace/config/fx"
-	workspaceslifecyclefx "github.com/DataDog/datadog-agent/comp/workspaceslifecycle/fx"
+	vdisessionsfx "github.com/DataDog/datadog-agent/comp/vdisessions/fx"
 
 	// core components
 	internalAPI "github.com/DataDog/datadog-agent/comp/api/api/def"
@@ -265,7 +265,7 @@ func getPlatformModules() fx.Option {
 		softwareinventoryfx.Module(),
 		publishermetadatacachefx.Module(),
 		notableeventsfx.Module(),
-		workspaceslifecyclefx.Module(),
+		vdisessionsfx.Module(),
 		fx.Replace(traceconfigdef.Params{
 			FailIfAPIKeyMissing: false,
 		}),

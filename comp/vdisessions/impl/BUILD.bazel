@@ -7,7 +7,7 @@ go_library(
         "eventlog_windows.go",
         "impl.go",
     ],
-    importpath = "github.com/DataDog/datadog-agent/comp/workspaceslifecycle/impl",
+    importpath = "github.com/DataDog/datadog-agent/comp/vdisessions/impl",
     visibility = ["//visibility:public"],
     deps = select({
         "@rules_go//go/platform:windows": [
@@ -16,7 +16,7 @@ go_library(
             "//comp/core/log/def",
             "//comp/def",
             "//comp/forwarder/eventplatform/def",
-            "//comp/workspaceslifecycle/def",
+            "//comp/vdisessions/def",
             "//pkg/persistentcache",
             "//pkg/util/winutil/eventlog/api",
             "//pkg/util/winutil/eventlog/api/windows",

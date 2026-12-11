@@ -3,8 +3,8 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-// Package workspaceslifecycle defines the WorkSpaces Personal session event component.
-package workspaceslifecycle
+// Package vdisessions defines the VDI session event component. Only AWS WorkSpaces Personal is supported.
+package vdisessions
 
 // team: windows-products
 

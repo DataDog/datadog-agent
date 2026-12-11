@@ -5,8 +5,8 @@
 
 //go:build windows
 
-// Package workspaceslifecycleimpl collects Windows session events for WorkSpaces Personal.
-package workspaceslifecycleimpl
+// Package vdisessionsimpl collects Windows session events for VDI sessions; only AWS WorkSpaces Personal is supported.
+package vdisessionsimpl
 
 import (
 	"context"
@@ -22,15 +22,15 @@ import (
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	eventplatform "github.com/DataDog/datadog-agent/comp/forwarder/eventplatform/def"
-	workspaceslifecycle "github.com/DataDog/datadog-agent/comp/workspaceslifecycle/def"
+	vdisessions "github.com/DataDog/datadog-agent/comp/vdisessions/def"
 	"github.com/DataDog/datadog-agent/pkg/persistentcache"
 	"github.com/DataDog/datadog-agent/pkg/vdi/lifecycleevents"
 	"github.com/DataDog/datadog-agent/pkg/vdi/workspaces"
 )
 
 const (
-	enabledKey = "workspaces_lifecycle_events.enabled"
-	stateKey   = "workspaces_lifecycle:state"
+	enabledKey = "vdi_sessions.enabled"
+	stateKey   = "vdi_sessions:state"
 )
 
 // Requires defines the component dependencies.
@@ -44,7 +44,7 @@ type Requires struct {
 
 // Provides defines the component result.
 type Provides struct {
-	Comp workspaceslifecycle.Component
+	Comp vdisessions.Component
 }
 
 type observationSource func(ctx context.Context, visit func([]byte) error, gap func())

@@ -5,7 +5,7 @@
 
 //go:build windows
 
-package workspaceslifecycleimpl
+package vdisessionsimpl
 
 import (
 	"context"

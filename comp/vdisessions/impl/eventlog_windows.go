@@ -5,7 +5,7 @@
 
 //go:build windows
 
-package workspaceslifecycleimpl
+package vdisessionsimpl
 
 import (
 	"context"
@@ -24,7 +24,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/vdi/workspaces"
 )
 
-const bookmarkKey = "workspaces_lifecycle:event_log_bookmark"
+const bookmarkKey = "vdi_sessions:event_log_bookmark"
 
 type cacheBookmark struct{}
 

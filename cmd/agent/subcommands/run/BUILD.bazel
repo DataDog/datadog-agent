@@ -310,7 +310,7 @@ go_library(
             "//comp/trace/config/fx",
             "//comp/trace/etwtracer/def",
             "//comp/trace/etwtracer/fx",
-            "//comp/workspaceslifecycle/fx",
+            "//comp/vdisessions/fx",
             "//pkg/config/model",
             "//pkg/util/winutil",
             "@org_golang_x_sys//windows/svc",

@@ -594,8 +594,8 @@
 /comp/snmpscanmanager @DataDog/network-device-monitoring-core
 /comp/softwareinventory @DataDog/windows-products
 /comp/syntheticstestscheduler @DataDog/synthetics-executing
+/comp/vdisessions @DataDog/windows-products
 /comp/workloadselection @DataDog/injection-platform
-/comp/workspaceslifecycle @DataDog/windows-products
 # END COMPONENTS
 
 /comp/updater/**/*_windows*.go                      @DataDog/fleet @DataDog/windows-products

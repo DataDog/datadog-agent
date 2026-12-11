@@ -5,21 +5,21 @@
 
 //go:build windows
 
-// Package fx wires the WorkSpaces Personal session event component.
+// Package fx wires the VDI session event component (AWS WorkSpaces Personal only).
 package fx
 
 import (
 	"go.uber.org/fx"
 
-	workspaceslifecycle "github.com/DataDog/datadog-agent/comp/workspaceslifecycle/def"
-	workspaceslifecycleimpl "github.com/DataDog/datadog-agent/comp/workspaceslifecycle/impl"
+	vdisessions "github.com/DataDog/datadog-agent/comp/vdisessions/def"
+	vdisessionsimpl "github.com/DataDog/datadog-agent/comp/vdisessions/impl"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
 
 // Module defines the component and starts it through lifecycle hooks.
 func Module() fxutil.Module {
 	return fxutil.Component(
-		fxutil.ProvideComponentConstructor(workspaceslifecycleimpl.NewComponent),
-		fx.Invoke(func(_ workspaceslifecycle.Component) {}),
+		fxutil.ProvideComponentConstructor(vdisessionsimpl.NewComponent),
+		fx.Invoke(func(_ vdisessions.Component) {}),
 	)
 }

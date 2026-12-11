@@ -3,12 +3,12 @@ load("@rules_go//go:def.bzl", "go_library")
 go_library(
     name = "fx",
     srcs = ["fx.go"],
-    importpath = "github.com/DataDog/datadog-agent/comp/workspaceslifecycle/fx",
+    importpath = "github.com/DataDog/datadog-agent/comp/vdisessions/fx",
     visibility = ["//visibility:public"],
     deps = select({
         "@rules_go//go/platform:windows": [
-            "//comp/workspaceslifecycle/def",
-            "//comp/workspaceslifecycle/impl",
+            "//comp/vdisessions/def",
+            "//comp/vdisessions/impl",
             "//pkg/util/fxutil",
             "@org_uber_go_fx//:fx",
         ],
