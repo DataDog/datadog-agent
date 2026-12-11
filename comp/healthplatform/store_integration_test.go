@@ -224,10 +224,10 @@ func TestInvalidUTF8TitleReachesIntake(t *testing.T) {
 	})
 }
 
-// TestReportAndResolveBeforeApplyReachIntake checks that a new issue reported and resolved before the worker applies
-// either still reaches the intake as resolved: the store keeps both steps rather than only the resolution, which
-// would be a no-op on an issue it never stored.
-func TestReportAndResolveBeforeApplyReachIntake(t *testing.T) {
+// TestReportAndResolveBeforeApplyNeverReachIntake checks that a new issue reported and resolved before the worker
+// applies either never reaches the intake: the resolution replaces the pending report, and resolves an issue the
+// store never held.
+func TestReportAndResolveBeforeApplyNeverReachIntake(t *testing.T) {
 	initProcessGlobals()
 	synctest.Test(t, func(t *testing.T) {
 		gate := storeimpl.GateWorker(t)
@@ -242,11 +242,8 @@ func TestReportAndResolveBeforeApplyReachIntake(t *testing.T) {
 		gate.Release()
 		waitForReports()
 
-		versions := receivedIssues(t, fiClient, "store-test:short-lived")
-		require.NotEmpty(t, versions, "the short-lived issue never reached the intake")
-		latest := versions[len(versions)-1]
-		assert.Equal(t, healthplatformpayload.IssueState_ISSUE_STATE_RESOLVED, issueState(latest))
-		assert.Equal(t, storeTestIssueType, latest.GetIssueType())
+		assert.NotEmpty(t, receivedIssues(t, fiClient, "store-test:parked"), "the intake received the other issue")
+		assert.Empty(t, receivedIssues(t, fiClient, "store-test:short-lived"), "the short-lived issue must not reach the intake")
 	})
 }
 
@@ -279,10 +276,10 @@ func TestReplacedReportReachesIntakeAsLatest(t *testing.T) {
 	})
 }
 
-// TestReopenedIssueResolvesWithItsFirstSeen checks that an active issue resolved, reported again and resolved again
-// before the worker applies any of it reaches the intake resolved with the FirstSeen of the lifecycle the report
-// started, not the one the first resolution ended.
-func TestReopenedIssueResolvesWithItsFirstSeen(t *testing.T) {
+// TestResolvedReopeningEndsHeldLifecycle checks that an active issue resolved, reported again and resolved again
+// before the worker applies any of it reaches the intake resolved once, with the FirstSeen of its held lifecycle: the
+// last resolution replaces the pending reopening.
+func TestResolvedReopeningEndsHeldLifecycle(t *testing.T) {
 	initProcessGlobals()
 	synctest.Test(t, func(t *testing.T) {
 		gate := storeimpl.GateWorker(t)
@@ -294,7 +291,7 @@ func TestReopenedIssueResolvesWithItsFirstSeen(t *testing.T) {
 		versions := receivedIssues(t, fiClient, "store-test:reopened")
 		require.NotEmpty(t, versions)
 		firstSeen := versions[len(versions)-1].GetPersistedIssue().GetFirstSeen()
-		time.Sleep(2 * time.Second) // the reopened lifecycle starts later; FirstSeen has a one-second resolution
+		time.Sleep(2 * time.Second) // a reopened lifecycle would start later; FirstSeen has a one-second resolution
 
 		gate.Hold()
 		require.NoError(t, store.ReportIssue(storeTestIssue("store-test:parked")))
@@ -308,8 +305,8 @@ func TestReopenedIssueResolvesWithItsFirstSeen(t *testing.T) {
 		versions = receivedIssues(t, fiClient, "store-test:reopened")
 		latest := versions[len(versions)-1]
 		assert.Equal(t, healthplatformpayload.IssueState_ISSUE_STATE_RESOLVED, issueState(latest))
-		assert.NotEqual(t, firstSeen, latest.GetPersistedIssue().GetFirstSeen(),
-			"the resolution must end the reopened lifecycle, with its own FirstSeen")
+		assert.Equal(t, firstSeen, latest.GetPersistedIssue().GetFirstSeen(),
+			"the resolution must end the held lifecycle, with its FirstSeen")
 	})
 }
 
@@ -336,6 +333,7 @@ func TestStorePersistsAcrossRestart(t *testing.T) {
 		waitForReports() // the bundle's startup checks finished
 		require.NoError(t, store.ReportIssue(storeTestIssue("store-test:ongoing")))
 		require.NoError(t, store.ReportIssue(storeTestIssue("store-test:fixed")))
+		waitForReports() // applied, so that the resolution below doesn't fold into the report
 		store.ResolveIssue("store-test:fixed")
 		stopped = true
 		require.NoError(t, app.Stop(context.Background()))

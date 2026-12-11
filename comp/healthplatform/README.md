@@ -56,10 +56,13 @@ The state machine in the store (`store/impl/store.go`):
 
 These calls never block their caller, since the store cannot know which callers are on a critical
 path (Autodiscovery reports while holding its config lock). They validate their input, record the
-change and return; a single worker applies the pending changes in call order, so a query made right
-after a call may not reflect it yet. A report replaces the same issue's pending report when it has
-the same `IssueName` and nothing for that issue came since, as applying both would only leave the
-later one.
+change and return; a single worker applies the pending changes later, so a query made right after a
+call may not reflect it yet. Each issue has at most one pending change, and later calls on it fold
+into it (`store/impl/pending.go`): a report replaces a pending report, a resolution replaces a pending
+report (a new issue reported then resolved is never stored), and a report after a pending resolution
+starts a new lifecycle without notifying the resolution. A pending `ResolveAllIssues` takes in the
+changes made before it, and applies before the issues' pending changes, which apply in the order of
+their first one.
 
 Changes to issues the store holds or has pending, resolutions included, are never dropped while the
 store runs, so a busy reporter can't leave an issue active. Only reports of new issues add to the
@@ -72,16 +75,16 @@ issues grow with the workload, such as one per pod, declares a higher bound for 
 `NewIssueLimits` map, keyed by issue type, which the bundle provides to the store's
 `health_platform_new_issue_limits` fx group (the highest limit wins when several maps set one type):
 Autodiscovery's two issue types have 1000. A report under another `IssueName` than the issue's
-counts as new, as it starts a new lifecycle. A held issue keeps at most one pending
-update, its latest report, so pending updates are bounded by the active issues; once the worker took
-a change, though, a later report of the same issue no longer merges into it, so a stalled worker
-can apply and log both. Resolutions that may change nothing, of issues the store neither holds, nor
-has pending, nor resolved within the last day, or repeating a pending resolution, have a bound of
-their own, 10000, so new issues can't crowd them out. Retrying the resolution of an issue resolved
-within the last day, to recover a lost notification, doesn't count against it. Before the store restored its saved issues it
-can't tell a saved issue from an unknown one: a repeated resolution then adds nothing, and distinct
-ones count against that bound. Once it started, a repeated resolution still applies: it sends the
-resolution again in case the first one's notification was lost. Egress, which sends resolutions to
+counts as new, as it starts a new lifecycle, unless a later report before it applies is back to the
+issue's `IssueName`. As each issue has one pending change, pending updates are bounded by the active
+issues; once the worker took a change, though, a later report of the same issue no longer folds into
+it, so a stalled worker can apply and log both. Resolutions that may change nothing, of issues the
+store neither holds, nor has pending, nor resolved within the last day, have a bound of their own,
+10000, so new issues can't crowd them out. A repeated pending resolution adds nothing. Retrying the
+resolution of an issue resolved within the last day, to recover a lost notification, doesn't count
+against it, and sends the resolution again. Before the store restored its saved issues it can't tell
+a saved issue from an unknown one, so a resolution of an issue it doesn't hold counts against that
+bound, unless it replaces a pending report, whose new-issue charge it keeps. Egress, which sends resolutions to
 the intake, only learns of them through that notification: one lost while egress is busy leaves the
 intake to expire the issue on its own TTL, but the store has dropped it and stops reporting it. A
 change counts against its

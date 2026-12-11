@@ -411,7 +411,8 @@ func (h *healthPlatformImpl) start(ctx context.Context) error {
 	if err := h.loadPersistedState(ctx); err != nil {
 		h.log.Warn("Failed to restore persisted issues: " + err.Error())
 	}
-	h.markStarted()
+	// Whatever the outcome, admission now knows every issue the store holds.
+	h.markRestored(nil, nil)
 	// Start resolving this agent's identity now so the first issues get stamped.
 	h.selfIdent.DeploymentIDNonBlocking()
 	h.selfIdent.ClusterIDNonBlocking()
@@ -456,11 +457,14 @@ func (h *healthPlatformImpl) stop(ctx context.Context) error {
 // nothing.
 func (h *healthPlatformImpl) runWorker() {
 	defer close(h.workerDone)
-	h.applyPending()
+	for h.applyPending() {
+	}
 	for {
 		select {
 		case <-h.wake:
-			h.applyPending()
+			// Each call takes a bounded batch: keep going until nothing is pending.
+			for h.applyPending() {
+			}
 		case <-h.workerStop:
 			for h.applyPending() {
 			}
@@ -586,19 +590,23 @@ func (h *healthPlatformImpl) ReportIssue(issue *healthplatform.Issue) error {
 	return nil
 }
 
-// applyReport enriches and stores a queued issue. Runs on the worker.
-func (h *healthPlatformImpl) applyReport(issue *healthplatform.Issue) {
+// applyReport enriches and stores a queued issue. With newLifecycle, for a
+// reopening, the issue starts a new lifecycle even when active: it was resolved,
+// then reported again, before either applied. Runs on the worker.
+func (h *healthPlatformImpl) applyReport(issue *healthplatform.Issue, newLifecycle bool) {
 	h.enrichWithClusterIdentity(issue)
 
-	h.issuesMux.RLock()
 	var previousIssue *healthplatform.Issue
-	if prev := h.issues[issue.Id]; prev != nil {
-		previousIssue = prev.issue
+	if !newLifecycle {
+		h.issuesMux.RLock()
+		if prev := h.issues[issue.Id]; prev != nil {
+			previousIssue = prev.issue
+		}
+		h.issuesMux.RUnlock()
 	}
-	h.issuesMux.RUnlock()
 
 	h.handleIssueStateChange(issue.Source, previousIssue, issue)
-	h.storeIssue(issue.IssueName, issue)
+	h.storeIssue(issue.IssueName, issue, newLifecycle)
 }
 
 // ============================================================================
@@ -936,7 +944,7 @@ func (h *healthPlatformImpl) enrichWithClusterIdentity(issue *healthplatform.Iss
 // issueType is the template identifier (issue.IssueName), used for persistence; telemetry is
 // tagged with issue.IssueType.
 // It takes ownership of issue. Runs on the worker.
-func (h *healthPlatformImpl) storeIssue(issueType string, issue *healthplatform.Issue) {
+func (h *healthPlatformImpl) storeIssue(issueType string, issue *healthplatform.Issue, newLifecycle bool) {
 	// Deferred, so that a panic while the lock is held, which apply recovers, can't leave it locked: every later
 	// change and read would block on it, for the Agent's lifetime.
 	h.issuesMux.Lock()
@@ -946,9 +954,12 @@ func (h *healthPlatformImpl) storeIssue(issueType string, issue *healthplatform.
 	now := time.Now().Format(time.RFC3339)
 	issue.DetectedAt = now
 
+	existing := h.persistedIssues[issueID]
+	if newLifecycle && existing != nil && existing.IssueType != issueType {
+		h.issuesByName[existing.IssueType] = removeID(h.issuesByName[existing.IssueType], issueID)
+	}
 	h.issuesByName[issueType] = appendUnique(h.issuesByName[issueType], issueID)
 
-	existing := h.persistedIssues[issueID]
 	severity := issue.Severity.String()
 	before, wasActive := activeKeyOf(existing)
 	if existing == nil {
@@ -959,7 +970,7 @@ func (h *healthPlatformImpl) storeIssue(issueType string, issue *healthplatform.
 			FirstSeen: now,
 			LastSeen:  now,
 		}
-	} else if existing.State == IssueStateResolved {
+	} else if existing.State == IssueStateResolved || newLifecycle {
 		existing.IssueID = issueID
 		existing.IssueType = issueType
 		existing.State = IssueStateActive
