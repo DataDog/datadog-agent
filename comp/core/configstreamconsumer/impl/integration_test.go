@@ -1052,3 +1052,80 @@ func callbackFailure(t *testing.T) error {
 	}
 	return nil
 }
+
+// startupReader stands in for a component that reads its settings while it is constructed.
+type startupReader struct{}
+
+// TestRestartTrackingReportsChangesWhileComponentsAreStarting verifies that an update streamed while
+// components are still being constructed is reported as possibly needing a restart: a component may
+// already have read the setting. The value read before it is what the process runs on.
+func TestRestartTrackingReportsChangesWhileComponentsAreStarting(t *testing.T) {
+	configstreambootstrap.ResetGlobalConfig(t)
+	configstreambootstrap.UseDynamicSchema(t)
+	dir := t.TempDir()
+	addr, mock, cleanup := setupFakeCoreAgent(t, dir)
+	defer cleanup()
+	datadogPath := overrideTestConfig(t, dir, addr)
+
+	const sampler = "apm_config.probabilistic_sampler.enabled"
+	update := func(seqID int32, value bool) *pb.ConfigEvent {
+		return &pb.ConfigEvent{Event: &pb.ConfigEvent_Update{Update: &pb.ConfigUpdate{
+			SequenceId: seqID,
+			Setting:    &pb.ConfigSetting{Key: sampler, Value: mustNewValue(t, value), Source: string(model.SourceFile)},
+		}}}
+	}
+	cfg := configstreambootstrap.Config()
+	var readAtStartup atomic.Bool
+
+	opts := fx.Options(
+		fx.Provide(func() log.Component { return logmock.New(t) }),
+		telemetrymock.Module(),
+		fx.Supply(configstreamconsumer.NewParams("trace-agent", datadogPath, configstreamconsumer.WithReadyTimeout(10*time.Second))),
+		configstreamconsumerfx.Module(),
+		// Built after the consumer: it reads its setting, then the core Agent changes it.
+		fx.Provide(func(_ configstreamconsumer.Component) (startupReader, error) {
+			readAtStartup.Store(cfg.GetBool(sampler))
+			mock.events <- update(2, true)
+			if !assert.Eventually(t, func() bool { return cfg.GetBool(sampler) }, 10*time.Second, 20*time.Millisecond) {
+				return startupReader{}, errors.New("the update was not applied")
+			}
+			return startupReader{}, nil
+		}),
+	)
+
+	testRun := func(_ startupReader, tel telemetry.Mock) error {
+		restartRequired := func() []string {
+			metrics, err := tel.GetGaugeMetric("configstream_consumer", "restart_required_settings")
+			if err != nil {
+				return nil
+			}
+			settings := make([]string, 0, len(metrics))
+			for _, m := range metrics {
+				settings = append(settings, m.Tags()["setting"])
+			}
+			return settings
+		}
+		assert.False(t, readAtStartup.Load())
+		assert.Equal(t, []string{sampler}, restartRequired(), "the component may still run on the value it read")
+
+		// Back to the value read at startup: nothing left to restart for.
+		mock.events <- update(3, false)
+		assert.Eventually(t, func() bool { return len(restartRequired()) == 0 }, 10*time.Second, 20*time.Millisecond)
+		return callbackFailure(t)
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- fxutil.OneShot(testRun, opts) }()
+
+	mock.events <- &pb.ConfigEvent{Event: &pb.ConfigEvent_Snapshot{Snapshot: &pb.ConfigSnapshot{
+		SequenceId: 1,
+		Settings:   []*pb.ConfigSetting{{Key: sampler, Value: mustNewValue(t, false), Source: string(model.SourceDefault)}},
+	}}}
+
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("OneShot did not complete")
+	}
+}

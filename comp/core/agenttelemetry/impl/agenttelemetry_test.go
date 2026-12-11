@@ -3794,13 +3794,14 @@ func TestShippedIntakeRoutingProfile(t *testing.T) {
 	}, collected)
 }
 
-// TestShippedConfigstreamProfile checks that the shipped configstream profile collects the two
+// TestShippedConfigstreamProfile checks that the shipped configstream profile collects the three
 // configstreamconsumer gauges a remote agent forwards, keeping the emitter the registry adds and their
 // own tags. The names and labels must match comp/core/configstreamconsumer/impl.
 func TestShippedConfigstreamProfile(t *testing.T) {
 	tel := makeTelMock(t)
 	tel.NewGauge("configstream_consumer", "shadow_config_diffs", []string{"emitter", "setting", "local_source", "install_method"}, "").Set(1, "trace-agent", "site", "file", "helm")
 	tel.NewGauge("configstream_consumer", "ignored_env_vars", []string{"emitter", "setting", "install_method"}, "").Set(1, "trace-agent", "site", "helm")
+	tel.NewGauge("configstream_consumer", "restart_required_settings", []string{"emitter", "setting", "install_method"}, "").Set(1, "trace-agent", "site", "helm")
 
 	sndr := &senderMock{}
 	a := getTestAtel(t, tel, getCommonYAMLConfig(true, "foo.bar"), sndr, nil, nil)
@@ -3819,8 +3820,9 @@ func TestShippedConfigstreamProfile(t *testing.T) {
 		collected[m.name] = metricLabels(m.metrics[0])
 	}
 	assert.Equal(t, map[string]map[string]string{
-		"configstream_consumer.shadow_config_diffs": {"emitter": "trace-agent", "setting": "site", "local_source": "file", "install_method": "helm"},
-		"configstream_consumer.ignored_env_vars":    {"emitter": "trace-agent", "setting": "site", "install_method": "helm"},
+		"configstream_consumer.shadow_config_diffs":       {"emitter": "trace-agent", "setting": "site", "local_source": "file", "install_method": "helm"},
+		"configstream_consumer.ignored_env_vars":          {"emitter": "trace-agent", "setting": "site", "install_method": "helm"},
+		"configstream_consumer.restart_required_settings": {"emitter": "trace-agent", "setting": "site", "install_method": "helm"},
 	}, collected)
 }
 

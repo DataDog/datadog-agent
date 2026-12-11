@@ -71,9 +71,10 @@ When the consumer is disabled, `remote_agent.configstream.consumer.shadow.enable
 | `configstream_consumer.session_registrations` | Counter | RAR registrations, including re-registrations after a lost session |
 | `configstream_consumer.session_refresh_failures` | Counter | Failed RAR session refreshes |
 | `configstream_consumer.ignored_env_vars` | Gauge | Per `setting` and `install_method`: set by a `DD_*` env var on this process, which config streaming ignores |
+| `configstream_consumer.restart_required_settings` | Gauge | Per `setting` and `install_method`: changed on the core Agent after this process started; it only takes effect on restart |
 | `configstream_consumer.shadow_config_diffs` | Gauge | Per `setting`, `local_source` and `install_method`: a setting this process sets to another value than the core Agent's (shadow mode) |
 
-The last two are forwarded to the core Agent through the remote agent's telemetry provider and reported by agent telemetry (`configstream` profile). Agent telemetry adds the Agent version, and the registry the `emitter` process and replaces `install_method` with the core Agent's, which Helm only mounts in the agent container. No tag carries a setting's value.
+The last three are forwarded to the core Agent through the remote agent's telemetry provider and reported by agent telemetry (`configstream` profile). Agent telemetry adds the Agent version, and the registry the `emitter` process and replaces `install_method` with the core Agent's, which Helm only mounts in the agent container. No tag carries a setting's value.
 
 ## Testing
 
