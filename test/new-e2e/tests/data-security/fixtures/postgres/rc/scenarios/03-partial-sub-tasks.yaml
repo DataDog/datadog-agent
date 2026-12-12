@@ -32,7 +32,7 @@ rc:
       query: "SELECT owner FROM accounts"
       timeout_seconds: 30
       entity:
-        platform: mysql
+        platform: oracle
         database_cluster_name: e2e-cluster
         database_instance_name: e2e-instance
         database_host_name: localhost
@@ -42,7 +42,7 @@ rc:
 # Partially applied: the failed sub tasks are named in the apply error.
 apply_state: error
 # Quotes are escaped in the RC state dump.
-apply_error: 'sub task .{1,4}${SUB_TASK_ID_UNKNOWN_HOST}.{1,4}: postgres integration with host=.*unknown-host.* not found; failed to build sub task .{1,4}${SUB_TASK_ID_BAD_PLATFORM}.{1,4}: unsupported platform .*mysql'
+apply_error: 'sub task .{1,4}${SUB_TASK_ID_UNKNOWN_HOST}.{1,4}: postgres integration with host=.*unknown-host.* not found; failed to build sub task .{1,4}${SUB_TASK_ID_BAD_PLATFORM}.{1,4}: unsupported platform .*oracle'
 # Only the buildable sub task is scanned.
 expected:
   - resource:
