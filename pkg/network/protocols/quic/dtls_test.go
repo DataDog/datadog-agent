@@ -206,6 +206,24 @@ func TestDTLSIgnoresOtherRecords(t *testing.T) {
 	}
 }
 
+// Only epoch 0 records carry the hellos: an epoch 1 ClientHello neither starts a flow nor is read in one.
+func TestDTLSIgnoresLaterEpochs(t *testing.T) {
+	random := make([]byte, 32)
+	ch := slices.Concat([]byte{0xfe, 0xff}, random, []byte{0, 0, 0, 2, 0xc0, 0x14, 1, 0})
+	epoch1 := dtlsFragment(handshakeClientHello, len(ch), 0, ch)
+	epoch1[4] = 1
+	tr := NewDTLSTracker[int](4, time.Minute)
+	now := time.Now()
+
+	assert.Equal(t, Result{}, tr.Datagram(1, false, epoch1, now))
+	assert.Zero(t, tr.Len())
+
+	tr.Datagram(2, false, dtlsFragment(handshakeClientHello, 200, 0, make([]byte, 100)), now)
+	require.Equal(t, 1, tr.Len())
+	assert.Equal(t, Result{}, tr.Datagram(2, false, epoch1, now))
+	assert.Equal(t, messageCost(200), tr.held)
+}
+
 func TestDTLSFinished(t *testing.T) {
 	tr := NewDTLSTracker[int](4, time.Minute)
 	now := time.Now()

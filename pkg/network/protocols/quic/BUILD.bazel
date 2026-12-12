@@ -80,6 +80,7 @@ dd_agent_go_test(
     ] + select({
         "@rules_go//go/platform:android": [
             "//pkg/ebpf/maps",
+            "//pkg/network/config",
             "//pkg/network/ebpf",
             "//pkg/network/protocols",
             "@com_github_cilium_ebpf//:ebpf",
@@ -87,6 +88,7 @@ dd_agent_go_test(
         ],
         "@rules_go//go/platform:linux": [
             "//pkg/ebpf/maps",
+            "//pkg/network/config",
             "//pkg/network/ebpf",
             "//pkg/network/protocols",
             "@com_github_cilium_ebpf//:ebpf",

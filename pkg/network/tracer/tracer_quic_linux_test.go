@@ -299,14 +299,17 @@ func clientHelloLookalike(recordLen, fragOff, fragLen, size int) []byte {
 // is counted, and that a DTLS burst leaves QUIC's limit alone.
 func (s *TracerSuite) TestUDPTLSTagsRateLimit() {
 	t := s.T()
-	// small connection maps lower the limit to one new flow per second per protocol
-	tr := setupUDPTLSTagsTracer(t, true, true, func(cfg *config.Config) { cfg.MaxTrackedConnections = 64 })
+	// small connection maps lower the limit to 4 new flows per second, halved to 2 per protocol with both on
+	tr := setupUDPTLSTagsTracer(t, true, true, func(cfg *config.Config) { cfg.MaxTrackedConnections = 256 })
 	c := quic.DTLSCaptures[0]
-	first := replayUDP(t, quic.DTLSCapture(t, c.Name))
-	second := replayUDP(t, quic.DTLSCapture(t, c.Name))
+	var flows []udpFlow
+	for range 3 {
+		flows = append(flows, replayUDP(t, quic.DTLSCapture(t, c.Name)))
+	}
 	quicFlow := replayUDP(t, quicHandshake(t))
-	assert.True(t, hasBudgetEntry(t, tr, first.port), "the first flow took no budget entry")
-	assert.False(t, hasBudgetEntry(t, tr, second.port), "the second flow took a budget entry")
+	assert.True(t, hasBudgetEntry(t, tr, flows[0].port), "the first flow took no budget entry")
+	assert.True(t, hasBudgetEntry(t, tr, flows[1].port), "the second flow took no budget entry")
+	assert.False(t, hasBudgetEntry(t, tr, flows[2].port), "the third flow took a budget entry")
 	requireTagged(t, tr, quicFlow, quicOneRTT, quicTags())
 
 	m, err := tr.GetMap(probes.QUICRateLimitMap)

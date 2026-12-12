@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/ebpf/maps"
+	"github.com/DataDog/datadog-agent/pkg/network/config"
 	netebpf "github.com/DataDog/datadog-agent/pkg/network/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols"
 )
@@ -113,4 +114,28 @@ func TestMonitorMarksEvictedDTLSDone(t *testing.T) {
 	assert.True(t, markedDone(m, evicted))
 	assert.False(t, markedDone(m, kept))
 	assert.Equal(t, 1, m.dtls.Len())
+}
+
+// Each protocol's new flows per second limit is lower for small connection maps, halved when both protocols are on,
+// and at least 1.
+func TestNewFlowsPerSecond(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		connections uint32
+		quic, dtls  bool
+		want        uint64
+	}{
+		{"default map, QUIC", 65536, true, false, NewFlowsPerSecond},
+		{"default map, DTLS", 65536, false, true, NewFlowsPerSecond},
+		{"default map, both", 65536, true, true, NewFlowsPerSecond / 2},
+		{"small map, QUIC", 6400, true, false, 100},
+		{"small map, both", 6400, true, true, 50},
+		{"tiny map, DTLS", 32, false, true, 1},
+		{"tiny map, both", 64, true, true, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &config.Config{MaxTrackedConnections: tt.connections, EnableQUICTLSTags: tt.quic, EnableDTLSTLSTags: tt.dtls}
+			assert.Equal(t, tt.want, newFlowsPerSecond(c))
+		})
+	}
 }
