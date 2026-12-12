@@ -110,6 +110,17 @@ type CGroupFS struct {
 	rootCGroupPath    string
 }
 
+func isRelativeCGroupPath(path string) bool {
+	return strings.HasPrefix(path, "/..") || path == "/"
+}
+
+func (cfs *CGroupFS) sysFSCGroupPath(mountpoint, ctrl, path string) string {
+	if isRelativeCGroupPath(path) {
+		return filepath.Join(cfs.rootCGroupPath, path)
+	}
+	return filepath.Join(mountpoint, strings.TrimPrefix(ctrl, "name="), path)
+}
+
 var defaultCGroupFS *CGroupFS
 var once sync.Once
 
@@ -175,19 +186,18 @@ func (cfs *CGroupFS) FindCGroupContext(tgid, pid uint32) (containerutils.Contain
 			err    error
 		)
 
-		ctrlDirectory := strings.TrimPrefix(ctrl, "name=")
 		for _, mountpoint := range cfs.cGroupMountPoints {
-			// in case of relative path use rootCgroupPath
-			if strings.HasPrefix(path, "/..") || path == "/" {
-				cgroupPath = filepath.Join(cfs.rootCGroupPath, path)
-				if mountpoint == cgroupPath { // if relative path == the relative mount point, it means that's our current cgroup
-					cgroupPath = cfs.rootCGroupPath
-				}
+			cgroupPath = cfs.sysFSCGroupPath(mountpoint, ctrl, path)
+			// A relative path that resolves to the mount point is our own cgroup.
+			if isRelativeCGroupPath(path) && mountpoint == cgroupPath {
+				cgroupPath = cfs.rootCGroupPath
+				// The remapped path needs the agent's list, since procfs names the mount root.
+				exists, err = pidInCGroupProcs(cgroupPath, pid)
 			} else {
-				cgroupPath = filepath.Join(mountpoint, ctrlDirectory, path)
+				exists, err = cfs.checkPidExists(cgroupPath, pid)
 			}
 
-			if exists, err = checkPidExists(cgroupPath, pid); err == nil && exists {
+			if err == nil && exists {
 				cgroupID := containerutils.CGroupID(cfs.removeMountPointFromCGroupPath(cgroupPath))
 				if cgroupID == "" {
 					seclog.Warnf("Error finding cgroupID for pid %d in %s, resolved as empty ID", pid, cgroupPath)
@@ -229,7 +239,77 @@ func (cfs *CGroupFS) FindCGroupContext(tgid, pid uint32) (containerutils.Contain
 	return containerID, cgroupContext, cgroupPath, nil
 }
 
-func checkPidExists(sysFScGroupPath string, expectedPid uint32) (bool, error) {
+// checkPidExists uses the task's procfs files for non-root cgroup v2 directories,
+// avoiding a kernel walk of every task when reading cgroup.procs. The kernel's
+// css_task_iter_advance lists leaders in cgroup.procs, including leaders in a
+// domain threaded cgroup's subtree, and tasks in cgroup.threads. State, Tgid
+// and Threads approximate those lists. A task can be missing from the kernel
+// list for a short time after it starts to exit and before procfs shows it as a
+// zombie. Linux 7.0 makes this time longer. During exit, the answer can differ
+// from the kernel's list in either direction, depending on the kernel version.
+func (cfs *CGroupFS) checkPidExists(cgroupPath string, pid uint32) (bool, error) {
+	data, err := os.ReadFile(filepath.Join(cgroupPath, "cgroup.type"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return pidInCGroupProcs(cgroupPath, pid)
+	}
+	if err != nil {
+		return false, err
+	}
+	cgroupType := string(bytes.TrimSpace(data))
+	statusPath := StatusPath(pid)
+	data, err = os.ReadFile(statusPath)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ESRCH) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var state, tgid, threads []byte
+	for line := range bytes.Lines(data) {
+		if value, ok := bytes.CutPrefix(line, []byte("State:")); ok {
+			state = bytes.TrimSpace(value)
+		} else if value, ok := bytes.CutPrefix(line, []byte("Tgid:")); ok {
+			tgid = bytes.TrimSpace(value)
+		} else if value, ok := bytes.CutPrefix(line, []byte("Threads:")); ok {
+			threads = bytes.TrimSpace(value)
+		}
+		if state != nil && tgid != nil && threads != nil {
+			break
+		}
+	}
+	if len(state) == 0 || len(tgid) == 0 || len(threads) == 0 {
+		return false, fmt.Errorf("no State, Tgid or Threads line in %s", statusPath)
+	}
+	exited := state[0] == 'Z' || state[0] == 'X'
+	if cgroupType == "threaded" {
+		if exited {
+			return false, nil
+		}
+	} else if string(tgid) != strconv.FormatUint(uint64(pid), 10) || (exited && string(threads) == "1") {
+		return false, nil
+	}
+
+	var member bool
+	err = parseProcControlGroups(pid, pid, func(id, ctrl, path string) (bool, error) {
+		if id != "0" || ctrl != "" {
+			return false, nil
+		}
+		for _, mountpoint := range cfs.cGroupMountPoints {
+			taskPath := cfs.sysFSCGroupPath(mountpoint, ctrl, path)
+			if taskPath == cgroupPath || (cgroupType == "domain threaded" && strings.HasPrefix(taskPath, cgroupPath+"/")) {
+				member = true
+				return true, nil
+			}
+		}
+		return false, nil
+	})
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, unix.ESRCH) {
+		return false, nil
+	}
+	return member, err
+}
+
+func pidInCGroupProcs(sysFScGroupPath string, expectedPid uint32) (bool, error) {
 	data, err := os.ReadFile(filepath.Join(sysFScGroupPath, "cgroup.procs"))
 	if err != nil {
 		// the cgroup is in threaded mode, and in that case, reading cgroup.procs returns ENOTSUP.

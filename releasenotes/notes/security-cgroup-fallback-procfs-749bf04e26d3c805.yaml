@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Reduce the time Workload Protection spends resolving cgroups on Linux hosts
+    with large cgroups.
