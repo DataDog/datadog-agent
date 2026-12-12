@@ -244,8 +244,12 @@ func WaitForAPIClient(ctx context.Context) (*APIClient, error) {
 	}
 }
 
-// GetClientConfig returns a REST client configuration
-func GetClientConfig(timeout time.Duration, qps float32, burst int) (*rest.Config, error) {
+// baseClientConfig is the source of the REST client configuration that GetClientConfig completes.
+// It is a variable only to support testing, see SetBaseClientConfig.
+var baseClientConfig = kubeconfigOrInCluster
+
+// kubeconfigOrInCluster builds the REST client configuration from the configured kubeconfig or from the service account.
+func kubeconfigOrInCluster() (*rest.Config, error) {
 	var clientConfig *rest.Config
 	var err error
 	cfgPath := pkgconfigsetup.Datadog().GetString("kubernetes_kubeconfig_path")
@@ -270,6 +274,15 @@ func GetClientConfig(timeout time.Duration, qps float32, burst int) (*rest.Confi
 			log.Debugf("Can't create a config for the official client from the configured path to the kubeconfig: %s, %v", cfgPath, err)
 			return nil, err
 		}
+	}
+	return clientConfig, nil
+}
+
+// GetClientConfig returns a REST client configuration
+func GetClientConfig(timeout time.Duration, qps float32, burst int) (*rest.Config, error) {
+	clientConfig, err := baseClientConfig()
+	if err != nil {
+		return nil, err
 	}
 
 	if pkgconfigsetup.Datadog().GetBool("kubernetes_apiserver_use_protobuf") {

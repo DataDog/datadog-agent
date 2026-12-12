@@ -510,5 +510,14 @@ func runStartupCheck(ctx context.Context, stores []syncedStore) {
 
 	// Once synced, validate startup health check
 	log.Infof("All (%d) K8S reflectors synced to workloadmeta", len(stores))
+
+	// The handle starts full and the check is unhealthy until it is read.
 	<-startupHealthCheck.C
+
+	// Keep the handle registered while the collector runs, and release it when the collector stops,
+	// so that the health catalog does not keep a goroutine for it.
+	<-ctx.Done()
+	if err := startupHealthCheck.Deregister(); err != nil {
+		log.Debugf("Error de-registering the startup health check: %v", err)
+	}
 }

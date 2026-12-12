@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -105,6 +106,53 @@ func assertInitialSyncInvariant(t *testing.T, c *Controller, keys []string, proc
 	snap := proc.snapshot()
 	for key := range unique {
 		assert.GreaterOrEqual(t, snap[key], 1, "key %q should be processed at least once", key)
+	}
+}
+
+// TestControllerRunStopsWithContext runs the controller, and ends its context before and after the caches sync.
+// A synctest bubble does not end while a goroutine of it is blocked, so synctest.Test fails with
+// "deadlock: main bubble goroutine has exited but blocked goroutines remain" when the controller
+// leaves a goroutine after its context ended, for example the one of the delaying queue.
+func TestControllerRunStopsWithContext(t *testing.T) {
+	tests := []struct {
+		name   string
+		synced bool
+		leader bool
+	}{
+		{"caches do not sync", false, true},
+		{"leader", true, true},
+		{"not leader", true, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := &Controller{
+					processor: &testProcessor{calls: make(map[string]int)},
+					ID:        "test",
+					Workqueue: workqueue.NewTypedRateLimitingQueueWithConfig(
+						workqueue.DefaultTypedItemBasedRateLimiter[string](),
+						workqueue.TypedRateLimitingQueueConfig[string]{Name: "test"},
+					),
+					IsLeader: func() bool { return tt.leader },
+					synced:   func() bool { return tt.synced },
+				}
+
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					c.Run(ctx, 2)
+				}()
+
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				cancel()
+				<-done
+			})
+		})
 	}
 }
 

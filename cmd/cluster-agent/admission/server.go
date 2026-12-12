@@ -112,6 +112,12 @@ func NewServer(secretsLister corelisters.SecretLister) *Server {
 	return s
 }
 
+// Handler returns the handler that serves the registered webhooks, the same one that Run serves.
+// It has none of the listener and TLS of Run.
+func (s *Server) Handler() http.Handler {
+	return s.mux
+}
+
 // initDecoder sets the server's decoder.
 func (s *Server) initDecoder() {
 	scheme := runtime.NewScheme()
