@@ -453,6 +453,12 @@ int BPF_PROG(udp_recvmsg_exit, struct sock *sk, struct msghdr *msg, size_t len,
     return handle_udp_recvmsg_ret();
 }
 
+// see tcp_recvmsg_exit_no_addr_len
+SEC("fexit/udp_recvmsg")
+int BPF_PROG(udp_recvmsg_exit_no_addr_len, struct sock *sk, struct msghdr *msg, size_t len, int flags, int copied) {
+    return handle_udp_recvmsg_ret();
+}
+
 SEC("fexit/udp_recvmsg")
 int BPF_PROG(udp_recvmsg_exit_pre_5_19_0, struct sock *sk, struct msghdr *msg, size_t len, int noblock,
              int flags, int *addr_len,
@@ -464,6 +470,12 @@ SEC("fexit/udpv6_recvmsg")
 int BPF_PROG(udpv6_recvmsg_exit, struct sock *sk, struct msghdr *msg, size_t len,
              int flags, int *addr_len,
              int copied) {
+    return handle_udp_recvmsg_ret();
+}
+
+// see tcp_recvmsg_exit_no_addr_len
+SEC("fexit/udpv6_recvmsg")
+int BPF_PROG(udpv6_recvmsg_exit_no_addr_len, struct sock *sk, struct msghdr *msg, size_t len, int flags, int copied) {
     return handle_udp_recvmsg_ret();
 }
 

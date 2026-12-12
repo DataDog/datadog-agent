@@ -125,6 +125,7 @@ func TestSelectInetCskAcceptReturn(t *testing.T) {
 
 func TestSelectUDPRecvMsg(t *testing.T) {
 	current := udpRecvMsgVariants{udpRecvMsg, udpRecvMsgReturn}
+	noAddrLen := udpRecvMsgVariants{udpRecvMsg, udpRecvMsgNoAddrLenReturn}
 	pre5190 := udpRecvMsgVariants{udpRecvMsgPre5190, udpRecvMsgPre5190Return}
 	kv5140 := kernel.VersionCode(5, 14, 0)
 	kv6100 := kernel.VersionCode(6, 10, 0)
@@ -144,7 +145,11 @@ func TestSelectUDPRecvMsg(t *testing.T) {
 		// a distribution kernel that backported the noblock removal
 		{name: "backported signature on 5.14", paramCount: 5, kv: kv5140, expected: current},
 		{name: "current signature", paramCount: 5, kv: kv6100, expected: current},
-		{name: "unknown signature", paramCount: 4, kv: kv6100, wantErrIs: ErrorUnsupported},
+		// addr_len dropped from struct proto's recvmsg: the current entry program, which reads only
+		// sk and flags, with an exit program declaring the 4 parameters
+		{name: "no addr_len signature", paramCount: 4, kv: kv6100, expected: noAddrLen},
+		{name: "unknown signature, 3 params", paramCount: 3, kv: kv6100, wantErrIs: ErrorUnsupported},
+		{name: "unknown signature, 7 params", paramCount: 7, kv: kv6100, wantErrIs: ErrorUnsupported},
 		// a missing BTF entry still selects by kernel version, as before
 		{name: "no BTF entry, old kernel", lookupErr: notFound, kv: kv5140, expected: pre5190},
 		{name: "no BTF entry, new kernel", lookupErr: notFound, kv: kv6100, expected: current},
@@ -159,7 +164,7 @@ func TestSelectUDPRecvMsg(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			kernelFuncArgCount = func(string, string) (int, error) { return tt.paramCount, tt.lookupErr }
-			entry, exit, err := selectUDPRecvMsg("udp_recvmsg", "", tt.kv, current, pre5190)
+			entry, exit, err := selectUDPRecvMsg("udp_recvmsg", "", tt.kv, current, noAddrLen, pre5190)
 			if tt.wantErrIs != nil {
 				require.ErrorIs(t, err, tt.wantErrIs)
 				return

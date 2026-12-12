@@ -59,23 +59,25 @@ const (
 	tcpReadSockReturn = "tcp_read_sock_exit"
 
 	// We use the following two probes for UDP
-	udpRecvMsg              = "udp_recvmsg"
-	udpRecvMsgPre5190       = "udp_recvmsg_pre_5_19_0"
-	udpRecvMsgReturn        = "udp_recvmsg_exit"
-	udpRecvMsgPre5190Return = "udp_recvmsg_exit_pre_5_19_0"
-	udpSendMsgReturn        = "udp_sendmsg_exit"
-	udpSendSkb              = "udp_send_skb_entry"
+	udpRecvMsg                = "udp_recvmsg"
+	udpRecvMsgPre5190         = "udp_recvmsg_pre_5_19_0"
+	udpRecvMsgReturn          = "udp_recvmsg_exit"
+	udpRecvMsgNoAddrLenReturn = "udp_recvmsg_exit_no_addr_len"
+	udpRecvMsgPre5190Return   = "udp_recvmsg_exit_pre_5_19_0"
+	udpSendMsgReturn          = "udp_sendmsg_exit"
+	udpSendSkb                = "udp_send_skb_entry"
 
 	skbFreeDatagramLocked   = "skb_free_datagram_locked"
 	__skbFreeDatagramLocked = "__skb_free_datagram_locked" // nolint:revive
 	skbConsumeUDP           = "skb_consume_udp"
 
-	udpv6RecvMsg              = "udpv6_recvmsg"
-	udpv6RecvMsgPre5190       = "udpv6_recvmsg_pre_5_19_0"
-	udpv6RecvMsgReturn        = "udpv6_recvmsg_exit"
-	udpv6RecvMsgPre5190Return = "udpv6_recvmsg_exit_pre_5_19_0"
-	udpv6SendMsgReturn        = "udpv6_sendmsg_exit"
-	udpv6SendSkb              = "udp_v6_send_skb_entry"
+	udpv6RecvMsg                = "udpv6_recvmsg"
+	udpv6RecvMsgPre5190         = "udpv6_recvmsg_pre_5_19_0"
+	udpv6RecvMsgReturn          = "udpv6_recvmsg_exit"
+	udpv6RecvMsgNoAddrLenReturn = "udpv6_recvmsg_exit_no_addr_len"
+	udpv6RecvMsgPre5190Return   = "udpv6_recvmsg_exit_pre_5_19_0"
+	udpv6SendMsgReturn          = "udpv6_sendmsg_exit"
+	udpv6SendSkb                = "udp_v6_send_skb_entry"
 
 	// udpDestroySock traces the udp_destroy_sock() function
 	udpDestroySock = "udp_destroy_sock"
@@ -173,6 +175,9 @@ var programs = map[string]struct{}{
 	tcpRecvMsgNoAddrLenReturn:  {},
 	udpRecvMsgPre5190Return:    {},
 	udpv6RecvMsgPre5190Return:  {},
+	// udp_recvmsg and udpv6_recvmsg without addr_len
+	udpRecvMsgNoAddrLenReturn:   {},
+	udpv6RecvMsgNoAddrLenReturn: {},
 	// Protocol classification
 	protocolClassifierEntry:                {},
 	protocolClassifierTLSClient:            {},
@@ -281,6 +286,7 @@ func enabledPrograms(c *config.Config, isClassificationSupported, natFromConntra
 		enableProgram(enabled, inetBindRet)
 		entry, exit, err := selectUDPRecvMsg("udp_recvmsg", "", kv,
 			udpRecvMsgVariants{udpRecvMsg, udpRecvMsgReturn},
+			udpRecvMsgVariants{udpRecvMsg, udpRecvMsgNoAddrLenReturn},
 			udpRecvMsgVariants{udpRecvMsgPre5190, udpRecvMsgPre5190Return})
 		if err != nil {
 			return nil, err
@@ -297,6 +303,7 @@ func enabledPrograms(c *config.Config, isClassificationSupported, natFromConntra
 		enableProgram(enabled, inet6BindRet)
 		entry, exit, err := selectUDPRecvMsg("udpv6_recvmsg", "ipv6", kv,
 			udpRecvMsgVariants{udpv6RecvMsg, udpv6RecvMsgReturn},
+			udpRecvMsgVariants{udpv6RecvMsg, udpv6RecvMsgNoAddrLenReturn},
 			udpRecvMsgVariants{udpv6RecvMsgPre5190, udpv6RecvMsgPre5190Return})
 		if err != nil {
 			return nil, err
@@ -380,12 +387,14 @@ type udpRecvMsgVariants struct {
 }
 
 // selectUDPRecvMsg picks the udp_recvmsg or udpv6_recvmsg programs matching the kernel's signature, given the
-// function's parameter count from the kernel BTF: 5.19 dropped the noblock argument, and distributions backport such
-// changes. When the BTF has no entry for the function (udpv6_recvmsg is in the ipv6 module when IPv6 isn't built in,
-// and module BTF is searched too), the kernel version decides, as it did before. Any other lookup failure returns
-// ErrorUnsupported rather than deciding by version: it isn't evidence the function is missing, and the version-based
-// choice may pick a variant the kernel's signature rejects.
-func selectUDPRecvMsg(funcName, moduleName string, kv kernel.Version, current, pre5190 udpRecvMsgVariants) (string, string, error) {
+// function's parameter count from the kernel BTF: 5.19 dropped the noblock argument, some later kernels drop
+// addr_len, and distributions backport such changes. As with tcp_recvmsg, the fexit program must declare exactly the
+// kernel's parameters, since it reads the return value from the slot after the last one. When the BTF has no entry
+// for the function (udpv6_recvmsg is in the ipv6 module when IPv6 isn't built in, and module BTF is searched too),
+// the kernel version decides, as it did before. Any other lookup failure returns ErrorUnsupported rather than
+// deciding by version: it isn't evidence the function is missing, and the version-based choice may pick a variant
+// the kernel's signature rejects.
+func selectUDPRecvMsg(funcName, moduleName string, kv kernel.Version, current, noAddrLen, pre5190 udpRecvMsgVariants) (string, string, error) {
 	n, err := kernelFuncArgCount(funcName, moduleName)
 	if err != nil {
 		if !errors.Is(err, btf.ErrNotFound) {
@@ -402,6 +411,8 @@ func selectUDPRecvMsg(funcName, moduleName string, kv kernel.Version, current, p
 		return pre5190.entry, pre5190.exit, nil
 	case 5: // (sk, msg, len, flags, addr_len)
 		return current.entry, current.exit, nil
+	case 4: // (sk, msg, len, flags): some kernels drop addr_len from struct proto's recvmsg
+		return noAddrLen.entry, noAddrLen.exit, nil
 	default:
 		return "", "", fmt.Errorf("%w: no fexit variant for %s with %d parameters", ErrorUnsupported, funcName, n)
 	}
