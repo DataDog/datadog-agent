@@ -31,6 +31,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
 	internalsystemd "github.com/DataDog/datadog-agent/pkg/rshell/internal/systemd"
 	"github.com/DataDog/datadog-agent/pkg/rshell/internal/version"
+	"github.com/DataDog/datadog-agent/pkg/rshell/internal/winservice"
 )
 
 // runnerConfig holds the immutable configuration of a [Runner].
@@ -92,6 +93,7 @@ type runnerConfig struct {
 	systemdTarget           internalsystemd.Target
 	systemdTargetConfigured bool
 	systemd                 *builtins.SystemdServices
+	windows                 builtins.WindowsServices
 
 	// maxExecutionTime bounds the duration of each Run call. Zero disables
 	// the limit. When non-zero, Run derives a child context with this timeout.
@@ -391,6 +393,7 @@ func New(opts ...RunnerOption) (*Runner, error) {
 		ServiceState:   systemdClient,
 		ServiceControl: systemdClient,
 	}
+	r.windows = winservice.Client{}
 	r.proc = builtins.NewProcProvider(r.procPath)
 	return r, nil
 }

@@ -1,0 +1,50 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "winservice",
+    srcs = [
+        "client_other.go",
+        "client_windows.go",
+        "lifecycle.go",
+        "lifecycle_windows.go",
+        "plan.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/pkg/rshell/internal/winservice",
+    visibility = ["//pkg/rshell:__subpackages__"],
+    deps = [
+        "//pkg/rshell/builtins",
+    ] + select({
+        "@rules_go//go/platform:windows": [
+            "@org_golang_x_sys//windows",
+            "@org_golang_x_sys//windows/svc",
+            "@org_golang_x_sys//windows/svc/mgr",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
+dd_agent_go_test(
+    name = "winservice_test",
+    srcs = [
+        "client_windows_test.go",
+        "plan_test.go",
+    ],
+    embed = [":winservice"],
+    deps = [
+        "//pkg/rshell/builtins",
+        "@com_github_stretchr_testify//require",
+    ] + select({
+        "@rules_go//go/platform:windows": [
+            "@org_golang_x_sys//windows",
+            "@org_golang_x_sys//windows/svc",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
+filegroup(
+    name = "source_files",
+    srcs = glob(["*.go"]),
+    visibility = ["//pkg/rshell:__pkg__"],
+)

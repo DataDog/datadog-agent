@@ -345,6 +345,19 @@ var builtinPerCommandSymbols = map[string][]string{
 		"unicode/utf8.Valid",              // 🟢 validates bounded raw JSON bytes before malformed UTF-8 normalization.
 		"unicode/utf8.ValidString",        // 🟢 fast-path validation before normalizing malformed raw strings.
 	},
+	"sc": {
+		"encoding/json.Marshal",    // 🟢 Encode bounded service records for structured output.
+		"context.Context",          // 🟢 Cancellation propagated to the structured SCM backend.
+		"fmt.Sprintf",              // 🟢 Formats escapes for non-graphic characters in memory.
+		"strings.Builder",          // 🟢 In-memory diagnostic sanitization.
+		"strings.EqualFold",        // 🟢 Verify backend records match the authorized key.
+		"time.Minute",              // 🟢 Upper timeout limit constant.
+		"time.Second",              // 🟢 Default timeout constant.
+		"unicode.IsControl",        // 🟢 Reject control characters in keys.
+		"unicode.IsGraphic",        // 🟢 Escape non-graphic SCM output and diagnostics.
+		"unicode/utf8.ValidRune",   // 🟢 Detect invalid output runes.
+		"unicode/utf8.ValidString", // 🟢 Validate untrusted key encoding.
+	},
 	"systemctl": {
 		"context.Context",          // 🟢 deadline/cancellation plumbing; pure interface, no side effects.
 		"fmt.Errorf",               // 🟢 constructs bounded validation and backend errors in memory; no I/O.
@@ -861,8 +874,8 @@ var builtinPerCommandSymbols = map[string][]string{
 // callCtxAllFields lists every elevated-capability field of CallContext that
 // the analyzer tracks. Plain data fields (Stdin, Stdout, Stderr, Now, InLoop,
 // LastExitCode, Proc) are not tracked; they are universally available and
-// carry no elevated capability. Systemd is tracked despite being a pointer
-// because it provides privileged host introspection backends.
+// carry no elevated capability. Systemd and WindowsSCM are tracked because
+// they provide privileged host introspection and control backends.
 //
 // Every entry must match a field name declared in builtins/builtins.go.
 var callCtxAllFields = []string{
@@ -898,6 +911,7 @@ var callCtxAllFields = []string{
 	"Truncate",
 	"TruncateToZeroIfAtLeast",
 	"WorkDir",
+	"WindowsSCM",
 	"WriteRegularFile",
 }
 
@@ -923,6 +937,7 @@ var builtinPerCommandCallContextFields = map[string][]string{
 	"df":       {},
 	"echo":     {},
 	"ntfsdu":   {"WorkDir"},
+	"sc":       {"WindowsSCM"},
 	"exit":     {},
 	"false":    {},
 	"ping":     {},
@@ -1124,6 +1139,7 @@ var builtinAllowedSymbols = []string{
 	"encoding/json.Decoder",       // 🟢 streaming JSON decoder type; acts only through its caller-supplied reader.
 	"encoding/json.Delim",         // 🟢 JSON delimiter token type; pure data, no side effects.
 	"encoding/json.MarshalIndent", // 🟢 ntfsdu: serialises the scan result to indented JSON; pure function, no I/O.
+	"encoding/json.Marshal",       // 🟢 sc: serialises bounded service records for structured output.
 	"encoding/json.NewDecoder",    // 🟢 constructs a streaming decoder around an existing reader; no I/O capability of its own.
 	"encoding/json.Number",        // 🟢 preserves JSON number source text; pure string type.
 	"encoding/json.RawMessage",    // 🟢 raw JSON byte slice type; pure data with no I/O capability.
@@ -1265,6 +1281,7 @@ var builtinAllowedSymbols = []string{
 	"strconv.ParseUint",                                                    // 🟢 string-to-unsigned-int conversion; pure function, no I/O.
 	"strconv.Quote",                                                        // 🟢 safely quotes strings with escaped control characters; pure function, no I/O.
 	"strings.Builder",                                                      // 🟢 efficient string concatenation; pure in-memory buffer, no I/O.
+	"strings.EqualFold",                                                    // 🟢 case-insensitive matching of service key names; pure.
 	"strings.Compare",                                                      // 🟢 compares two strings lexicographically; pure function, no I/O.
 	"strings.Contains",                                                     // 🟢 substring search; pure function, no I/O.
 	"strings.ContainsAny",                                                  // 🟢 reports whether any selected byte/rune occurs; pure function, no I/O.
@@ -1323,7 +1340,9 @@ var builtinAllowedSymbols = []string{
 	"unicode.Co",                                                           // 🟢 private-use character category range table; pure data, no I/O.
 	"unicode.Is",                                                           // 🟢 checks if rune belongs to a range table; pure function, no I/O.
 	"unicode.IsGraphic",                                                    // 🟢 reports whether rune is defined as a graphic character; pure function, no I/O.
+	"unicode.IsControl",                                                    // 🟢 rejects control characters in service names and output; pure.
 	"unicode/utf8.ValidString",                                             // 🟢 reports whether a string contains valid UTF-8; pure function, no I/O.
+	"unicode/utf8.ValidRune",                                               // 🟢 detects invalid service-output runes; pure.
 	"unicode.Me",                                                           // 🟢 enclosing mark category range table; pure data, no I/O.
 	"unicode.Mn",                                                           // 🟢 nonspacing mark category range table; pure data, no I/O.
 	"unicode.Range16",                                                      // 🟢 struct type for 16-bit Unicode ranges; pure data.

@@ -34,6 +34,27 @@ func runCLIContext(ctx context.Context, t *testing.T, args ...string) (exitCode 
 	return code, out.String(), errBuf.String()
 }
 
+func TestWindowsServiceCLI(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("sc is registered only on Windows")
+	}
+	code, stdout, stderr := runCLI(t, "--allowed-commands", "rshell:sc", "-c", "sc query EventLog")
+	require.Zero(t, code, stderr)
+	require.Contains(t, stdout, "SERVICE_NAME:")
+	code, stdout, stderr = runCLI(t, "--allowed-commands", "rshell:sc.exe", "-c", "sc.exe qc EventLog")
+	require.Zero(t, code, stderr)
+	require.Contains(t, stdout, "START_TYPE         : ")
+	code, stdout, stderr = runCLI(t, "--allowed-commands", "rshell:sc", "-c", "sc query EventLog --output=json")
+	require.Zero(t, code, stderr)
+	require.Contains(t, stdout, `"name":"EventLog"`)
+	code, _, stderr = runCLI(t, "--allowed-commands", "rshell:sc", "-c", "sc config EventLog start= manual")
+	require.Equal(t, 1, code)
+	require.Contains(t, stderr, "remediation mode required")
+	code, _, stderr = runCLI(t, "-c", "sc query EventLog")
+	require.Equal(t, 127, code)
+	require.Contains(t, stderr, "not allowed")
+}
+
 func TestEcho(t *testing.T) {
 	code, stdout, _ := runCLI(t, "--allow-all-commands", "-c", `echo hello world`)
 	assert.Equal(t, 0, code)

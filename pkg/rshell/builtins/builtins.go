@@ -380,6 +380,9 @@ type CallContext struct {
 	// original service allowlist API.
 	AuthorizeSystemServices func(action SystemServiceAction, services ...string) error
 
+	// WindowsSCM exposes only structured operations on the local Windows Service Control Manager.
+	WindowsSCM WindowsServices
+
 	// ReadableSystemServices returns the exact, sorted unit selectors granted
 	// the read action. The returned slice is a defensive copy. Restricted
 	// enumeration commands use this capability instead of listing every unit on
