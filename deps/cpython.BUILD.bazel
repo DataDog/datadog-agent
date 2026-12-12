@@ -228,6 +228,20 @@ cc_library(
     deps = [":_python_dll"],
 )
 
+cc_import(
+    name = "_python3_dll",
+    shared_library = "build/python3.dll",
+    visibility = ["//visibility:private"],
+)
+
+cc_library(
+    name = "lib_win_abi3",
+    hdrs = [":headers_win"],
+    includes = ["build/include"],
+    visibility = ["//visibility:public"],
+    deps = [":_python3_dll"],
+)
+
 # TODO(ABLD-392): temporary workaround -- remove once the agent build runs the
 # Python we ship instead of the host Python for extension module compilation.
 # Python extension modules link against these shared libs and need them present

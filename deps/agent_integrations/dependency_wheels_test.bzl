@@ -1,7 +1,7 @@
 """Tests for duplicate shared library detection in integration dependency wheels."""
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load(":dependency_wheels.bzl", "find_duplicate_libs", "parse_record")
+load(":dependency_wheels.bzl", "filter_excluded_wheels", "find_duplicate_libs", "parse_record")
 
 def _entry(path, digest = "sha256=same", size = 42):
     return struct(path = path, digest = digest, size = size)
@@ -140,6 +140,30 @@ def _find_duplicate_libs_ignores_unique_and_empty_files_impl(ctx):
 
 _find_duplicate_libs_ignores_unique_and_empty_files_test = unittest.make(_find_duplicate_libs_ignores_unique_and_empty_files_impl)
 
+def _filter_excluded_wheels_normalizes_pep503_impl(ctx):
+    env = unittest.begin(ctx)
+
+    wheels = [
+        struct(name = "cryptography"),
+        struct(name = "My_Pkg.Name"),
+        struct(name = "other-pkg"),
+    ]
+
+    asserts.equals(
+        env,
+        wheels,
+        filter_excluded_wheels(wheels, []),
+    )
+    asserts.equals(
+        env,
+        [struct(name = "other-pkg")],
+        filter_excluded_wheels(wheels, ["Cryptography", "my--pkg__name"]),
+    )
+
+    return unittest.end(env)
+
+_filter_excluded_wheels_normalizes_pep503_test = unittest.make(_filter_excluded_wheels_normalizes_pep503_impl)
+
 def dependency_wheels_test_suite(name):
     unittest.suite(
         name,
@@ -148,4 +172,5 @@ def dependency_wheels_test_suite(name):
         _find_duplicate_libs_computes_relative_targets_test,
         _find_duplicate_libs_matches_library_names_test,
         _find_duplicate_libs_ignores_unique_and_empty_files_test,
+        _filter_excluded_wheels_normalizes_pep503_test,
     )

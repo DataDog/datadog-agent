@@ -1,0 +1,151 @@
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@cpython_versions//:constants.bzl", "PYTHON_MAJOR_MINOR")
+load("@cryptography_src//:constants.bzl", CRYPTOGRAPHY_VERSION = "VERSION")
+load("@openssl_constants//:constants.bzl", OPENSSL_VERSION = "VERSION")
+load("@py_agent_integrations_tool_requirements//:requirements.bzl", "requirement")
+load("@rules_python//python:py_binary.bzl", "py_binary")
+load("@rules_python//python:py_test.bzl", "py_test")
+load("//bazel/rules/rewrite_rpath:rewrite_rpath.bzl", "rewrite_rpath")
+load(":wheel.bzl", "cryptography_wheel")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files([
+    "cryptography.BUILD.bazel",
+])
+
+_PYO3_CONFIG_COMMON = [
+    "implementation=CPython",
+    "version=" + PYTHON_MAJOR_MINOR,
+    "shared=true",
+    "target_abi=CPython-abi3-3.9",
+    "pointer_width=64",
+    "build_flags=",
+]
+
+write_file(
+    name = "pyo3_config",
+    out = "pyo3_config.txt",
+    content = _PYO3_CONFIG_COMMON + select({
+        "@platforms//os:windows": [
+            "lib_name=python3",
+            "suppress_build_script_link_lines=false",
+        ],
+        "//conditions:default": [
+            "suppress_build_script_link_lines=true",
+        ],
+    }),
+)
+
+py_binary(
+    name = "emit_openssl_c",
+    srcs = ["emit_openssl_c.py"],
+    main = "emit_openssl_c.py",
+    deps = [requirement("cffi")],
+)
+
+py_test(
+    name = "emit_openssl_c_test",
+    srcs = [
+        "emit_openssl_c.py",
+        "emit_openssl_c_test.py",
+    ],
+)
+
+py_binary(
+    name = "build_wheel_tool",
+    srcs = ["build_wheel.py"],
+    main = "build_wheel.py",
+)
+
+rewrite_rpath(
+    name = "rust_extension",
+    destination = "{install_dir}/embedded/lib/python" + PYTHON_MAJOR_MINOR + "/site-packages/cryptography/hazmat/bindings",
+    inputs = ["@cryptography_src//:rust_extension"],
+    rpath = "{install_dir}/embedded/lib",
+    use_relative_rpaths = True,
+)
+
+cryptography_wheel(
+    name = "wheel",
+    srcs = ["@cryptography_src//:python_srcs"],
+    extension = ":rust_extension",
+    license_files = ["@cryptography_src//:license_files"],
+    pkg_info = "@cryptography_src//:PKG-INFO",
+    platform_tag = select({
+        "//:linux_x86_64": "linux_x86_64",
+        "//:linux_arm64": "linux_aarch64",
+        "//:macos_x86_64": "macosx_12_0_x86_64",
+        "//:macos_arm64": "macosx_12_0_arm64",
+        "//:windows_x86_64": "win_amd64",
+    }),
+    pyproject = "@cryptography_src//:pyproject.toml",
+    version = CRYPTOGRAPHY_VERSION,
+)
+
+_SMOKE_CFFI_WHEELS = {
+    "//:linux_x86_64": "@cryptography_smoke_cffi_linux_x86_64//file",
+    "//:linux_arm64": "@cryptography_smoke_cffi_linux_arm64//file",
+    "//:macos_x86_64": "@cryptography_smoke_cffi_macos_x86_64//file",
+    "//:macos_arm64": "@cryptography_smoke_cffi_macos_arm64//file",
+    "//:windows_x86_64": "@cryptography_smoke_cffi_windows_x86_64//file",
+}
+
+py_test(
+    name = "smoke_test",
+    srcs = ["smoke_test.py"],
+    data = [
+        "smoke_check.py",
+        ":wheel",
+        "@openssl//:libcrypto_shared_file",
+        "@openssl//:libssl_shared_file",
+    ] + select({
+        cond: [label]
+        for cond, label in _SMOKE_CFFI_WHEELS.items()
+    }) + select({
+        "@platforms//os:windows": ["//deps/cpython:python_home_win"],
+        "//conditions:default": [
+            "@cpython//:python3_bin",
+            "@cpython//:python_unix",
+            "@cpython//:runtime_deps",
+        ],
+    }) + select({
+        "//bazel/platforms:fips": [
+            "@openssl//:openssl_binary",
+            "@openssl_fips//:fips_provider",
+            "@openssl_fips//:openssl_cnf_tmp",
+        ],
+        "//conditions:default": [],
+    }),
+    env = {
+        "CHECK_SCRIPT": "$(rlocationpath smoke_check.py)",
+        "EXPECTED_CRYPTOGRAPHY_VERSION": CRYPTOGRAPHY_VERSION,
+        "EXPECTED_OPENSSL_VERSION": OPENSSL_VERSION,
+        "LIBCRYPTO": "$(rlocationpath @openssl//:libcrypto_shared_file)",
+        "LIBSSL": "$(rlocationpath @openssl//:libssl_shared_file)",
+        "PYTHON_MAJOR_MINOR": PYTHON_MAJOR_MINOR,
+        "WHEEL": "$(rlocationpath :wheel)",
+    } | select({
+        cond: {"CFFI_WHEEL": "$(rlocationpath " + label + ")"}
+        for cond, label in _SMOKE_CFFI_WHEELS.items()
+    }) | select({
+        "@platforms//os:windows": {
+            "PYTHON_HOME_WIN": "$(rlocationpath //deps/cpython:python_home_win)",
+        },
+        "//conditions:default": {
+            "PYTHON": "$(rlocationpath @cpython//:python3_bin)",
+            "SHARED_LIBS": "$(rlocationpaths @cpython//:runtime_deps)",
+        },
+    }) | select({
+        "//bazel/platforms:fips": {
+            "EXPECT_FIPS": "1",
+            "FIPS_PROVIDER": "$(rlocationpath @openssl_fips//:fips_provider)",
+            "OPENSSL_BIN": "$(rlocationpath @openssl//:openssl_binary)",
+            "OPENSSL_CNF_TMP": "$(rlocationpath @openssl_fips//:openssl_cnf_tmp)",
+        },
+        "//conditions:default": {
+            "EXPECT_FIPS": "0",
+        },
+    }),
+    deps = ["@rules_python//python/runfiles"],
+)
