@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -521,6 +522,9 @@ type AgentConfig struct {
 	// http/s proxying
 	ProxyURL          *url.URL
 	SkipSSLValidation bool
+	// AllowLegacyTLSCipherSuites makes the default transport (used when HTTPTransportFunc
+	// is nil) offer Go's default TLS 1.2 cipher suites instead of policyTLSCipherSuites.
+	AllowLegacyTLSCipherSuites bool
 
 	// filtering
 	Ignore map[string][]string
@@ -900,14 +904,35 @@ func (c *AgentConfig) NewHTTPClient() *ResetClient {
 	})
 }
 
+// policyTLSCipherSuites lists the TLS 1.2 cipher suites offered by the default
+// transport: ECDHE key exchange with an AEAD cipher only. Go's default list also
+// offers ECDHE suites with AES-CBC and HMAC-SHA1, which are left out. TLS 1.3
+// suites are not configurable in Go and are not affected. In FIPS builds, Go
+// further keeps only the FIPS-approved (AES-GCM) suites from this list.
+//
+// It matches the list used by the Agent's shared transport in pkg/util/http,
+// which this module does not import.
+var policyTLSCipherSuites = []uint16{
+	tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+	tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+	tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+	tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+	tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
+	tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+}
+
 // NewHTTPTransport returns a new http.Transport to be used for outgoing connections to
 // the Datadog API.
 func (c *AgentConfig) NewHTTPTransport() *http.Transport {
 	if c.HTTPTransportFunc != nil {
 		return c.HTTPTransportFunc()
 	}
+	tlsConfig := &tls.Config{InsecureSkipVerify: c.SkipSSLValidation}
+	if !c.AllowLegacyTLSCipherSuites {
+		tlsConfig.CipherSuites = slices.Clone(policyTLSCipherSuites)
+	}
 	transport := &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: c.SkipSSLValidation},
+		TLSClientConfig: tlsConfig,
 		// below field values are from http.DefaultTransport (go1.12)
 		Proxy: c.Proxy,
 		DialContext: (&net.Dialer{

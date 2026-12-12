@@ -58,6 +58,8 @@ const (
 type Endpoint struct {
 	isReliable bool
 	useSSL     bool
+	// allowLegacyTLSCipherSuites restores Go's default TLS 1.2 cipher suites on TCP connections.
+	allowLegacyTLSCipherSuites bool
 
 	credential *atomic.Pointer[endpointCredential]
 	// delegatedAuthDirective identifies the pending list entry across config updates.
@@ -198,6 +200,8 @@ func newTCPEndpoint(logsConfig *LogsConfigKeys, registerCallback bool) Endpoint 
 		ConnectionResetInterval: logsConfig.connectionResetInterval(),
 		useSSL:                  !logsConfig.logsNoSSL(),
 		isReliable:              true, // by default endpoints are reliable
+
+		allowLegacyTLSCipherSuites: logsConfig.allowLegacyTLSCipherSuites(),
 	}
 	if registerCallback {
 		e.onConfigUpdate(logsConfig)
@@ -278,6 +282,7 @@ func loadTCPAdditionalEndpoints(main Endpoint, l *LogsConfigKeys, registerCallba
 		} else {
 			newE.useSSL = main.useSSL
 		}
+		newE.allowLegacyTLSCipherSuites = main.allowLegacyTLSCipherSuites
 		newEndpoints = append(newEndpoints, newE)
 		if registerCallback {
 			newE.onConfigUpdate(l)
@@ -390,6 +395,11 @@ func (e *Endpoint) IsWaitingForDelegatedAuth() bool {
 // UseSSL returns the useSSL config setting
 func (e *Endpoint) UseSSL() bool {
 	return e.useSSL
+}
+
+// AllowLegacyTLSCipherSuites returns the allow_legacy_tls_cipher_suites config setting
+func (e *Endpoint) AllowLegacyTLSCipherSuites() bool {
+	return e.allowLegacyTLSCipherSuites
 }
 
 // GetStatus returns the endpoint status

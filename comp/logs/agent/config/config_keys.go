@@ -105,6 +105,11 @@ func (l *LogsConfigKeys) logsNoSSL() bool {
 	return l.getConfig().GetBool(l.getConfigKey("logs_no_ssl"))
 }
 
+// allowLegacyTLSCipherSuites reads the Agent-wide setting, which has no logs_config prefix.
+func (l *LogsConfigKeys) allowLegacyTLSCipherSuites() bool {
+	return l.getConfig().GetBool("allow_legacy_tls_cipher_suites")
+}
+
 func (l *LogsConfigKeys) maxMessageSizeBytes() int {
 	return l.getConfig().GetInt(l.getConfigKey("max_message_size_bytes"))
 }

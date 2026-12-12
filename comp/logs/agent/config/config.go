@@ -352,6 +352,7 @@ func buildTCPEndpoints(coreConfig pkgconfigmodel.Reader, logsConfig *LogsConfigK
 		e.RecoveryInterval = main.RecoveryInterval
 		e.RecoveryReset = main.RecoveryReset
 		e.useSSL = main.useSSL
+		e.allowLegacyTLSCipherSuites = main.allowLegacyTLSCipherSuites
 		e.ConnectionResetInterval = logsConfig.connectionResetInterval()
 		e.ProxyAddress = logsConfig.socks5ProxyAddress()
 		e.onConfigUpdateFromReaderMainEndpoint(coreConfig)

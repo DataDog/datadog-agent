@@ -50,6 +50,7 @@ import (
 	traceconfigdef "github.com/DataDog/datadog-agent/comp/trace/config/def"
 	traceconfig "github.com/DataDog/datadog-agent/pkg/trace/config"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
+	httputils "github.com/DataDog/datadog-agent/pkg/util/http"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -3321,4 +3322,28 @@ func TestOnAdditionalEndpointsUpdateReconcilesResolvedKey(t *testing.T) {
 	c.OnAdditionalEndpointsUpdate(func(_ string, keys []string) { got = append(got, keys) })
 	core.Set("apm_config.additional_endpoints", map[string][]string{host: {"rotated-key"}}, configmodel.SourceSecret)
 	assert.Equal(t, [][]string{{"current-key"}, {"rotated-key"}}, got)
+}
+
+func TestDefaultTransportCipherSuites(t *testing.T) {
+	// The default transport (HTTPTransportFunc nil, as in embedders that build their
+	// own AgentConfig) must offer the same suites as the shared transport.
+	t.Run("default", func(t *testing.T) {
+		cfg := buildConfigComponent(t, true).Object()
+		assert.False(t, cfg.AllowLegacyTLSCipherSuites)
+		assert.Equal(t, httputils.TLSCipherSuites(false), cfg.NewHTTPTransport().TLSClientConfig.CipherSuites)
+
+		cfg.HTTPTransportFunc = nil
+		assert.Equal(t, httputils.TLSCipherSuites(false), cfg.NewHTTPTransport().TLSClientConfig.CipherSuites)
+	})
+
+	t.Run("allow_legacy_tls_cipher_suites", func(t *testing.T) {
+		cfg := buildConfigComponentFromOverrides(t, true, map[string]interface{}{
+			"allow_legacy_tls_cipher_suites": true,
+		}).Object()
+		assert.True(t, cfg.AllowLegacyTLSCipherSuites)
+		assert.Nil(t, cfg.NewHTTPTransport().TLSClientConfig.CipherSuites)
+
+		cfg.HTTPTransportFunc = nil
+		assert.Nil(t, cfg.NewHTTPTransport().TLSClientConfig.CipherSuites)
+	})
 }

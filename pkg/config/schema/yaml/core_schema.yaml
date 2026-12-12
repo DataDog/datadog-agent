@@ -177,6 +177,26 @@ properties:
     tags:
     - template_section:Common
     comment: Configuration for TLS for outgoing connections
+  allow_legacy_tls_cipher_suites:
+    node_type: setting
+    type: boolean
+    default: false
+    visibility: public
+    description: |-
+      By default, the Agent offers only TLS 1.2 cipher suites with ECDHE key exchange
+      and AES-GCM or ChaCha20-Poly1305 encryption on connections that use the
+      Agent's shared HTTP transport, and on the logs agent's TCP connection.
+      This covers connections to Datadog, to an HTTPS proxy, and to other
+      servers reached through that transport, such as Prometheus HTTP service
+      discovery endpoints. Set this option to "true" to also offer the ECDHE
+      AES-CBC suites that Go enables by default, for example if a server, or a
+      proxy that inspects TLS traffic, does not support the default suites.
+      All the default suites require TLS 1.2: if you set "min_tls_version" to
+      "tlsv1.0" or "tlsv1.1" to reach a server or proxy that only supports
+      TLS 1.0 or 1.1, you must also set this option to "true".
+      TLS 1.3 connections are not affected.
+    tags:
+    - template_section:Common
   hostname:
     node_type: setting
     type: string
