@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "body.go",
         "http.go",
+        "page.go",
         "par.go",
         "rc.go",
         "redact.go",
@@ -85,6 +86,7 @@ dd_agent_go_test(
     srcs = [
         "listener_test.go",
         "metadata_test.go",
+        "page_test.go",
         "par_test.go",
         "rc_test.go",
         "redact_test.go",
