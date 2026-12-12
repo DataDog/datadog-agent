@@ -1,3 +1,25 @@
+from typing import Any
+
+from invoke.context import Context
+
+from tasks.e2e_framework.image_pull import agent_qa_gar_credential
+
+
+def gcp_image_pull_flags(ctx: Context) -> dict[str, Any]:
+    """Pull secret flags for GCP clusters pulling workload images from datadog-agent-qa Artifact Registry."""
+    from pydantic import SecretStr
+
+    cred = agent_qa_gar_credential(ctx)
+    if cred is None:
+        return {}
+    registry, username, password = cred
+    return {
+        "ddagent:imagePullRegistry": registry,
+        "ddagent:imagePullUsername": username,
+        "ddagent:imagePullPassword": SecretStr(password),
+    }
+
+
 def get_default_os_family() -> str:
     return "ubuntu"
 

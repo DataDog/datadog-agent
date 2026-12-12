@@ -8,6 +8,7 @@ from invoke.tasks import task
 from tasks.e2e_framework import doc, tool
 from tasks.e2e_framework.deploy import deploy
 from tasks.e2e_framework.destroy import destroy
+from tasks.e2e_framework.gcp.common import gcp_image_pull_flags
 
 scenario_name = "gcp/gke"
 
@@ -74,6 +75,7 @@ def create_gke(
         "ddagent:localChartPath": local_chart_path,
         "ddinfra:kubernetesVersion": kube_version,
     }
+    extra_flags.update(gcp_image_pull_flags(ctx))
 
     full_stack_name = deploy(
         scenario_name,

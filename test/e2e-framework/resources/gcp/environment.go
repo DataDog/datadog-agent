@@ -56,6 +56,8 @@ const (
 	DDInfraDefaultSubnetNameParamName      = "gcp/defaultSubnet"
 	DDInfraDefaultRegionNameParamName      = "gcp/defaultRegion"
 	DDInfraDefaultZoneNameParamName        = "gcp/defaultZone"
+	DDInfraDefaultInternalRegistry         = "gcp/defaultInternalRegistry"
+	DDInfraDefaultPullThroughCacheRegistry = "gcp/defaultPullThroughCacheRegistry"
 	DDInfraDefautVMServiceAccountParamName = "gcp/defaultVMServiceAccount"
 	DDInfraGKEEnableAutopilot              = "gcp/gke/enableAutopilot"
 	DDInfraGKENodeCountParamName           = "gcp/gke/nodeCount"
@@ -159,7 +161,7 @@ func logIn(ctx *pulumi.Context) {
 // Cross Cloud Provider config
 
 func (e *Environment) InternalRegistry() string {
-	return "us-central1-docker.pkg.dev/datadog-agent-qa/agent-qa"
+	return e.GetStringWithDefault(e.InfraConfig, DDInfraDefaultInternalRegistry, e.envDefault.ddInfra.defaultInternalRegistry)
 }
 
 func (e *Environment) InternalDockerhubMirror() string {
@@ -174,6 +176,12 @@ func (e *Environment) DatadogPublicRegistry() string {
 // DatadogDevRegistry returns registry.datadoghq.com: no Docker Hub cache is available, and Docker Hub rate-limits anonymous pulls.
 func (e *Environment) DatadogDevRegistry() string {
 	return "registry.datadoghq.com"
+}
+
+// PullThroughCacheRegistry returns the base registry hosting upstream pull-through caches,
+// or "" when no pull-through cache is configured.
+func (e *Environment) PullThroughCacheRegistry() string {
+	return e.GetStringWithDefault(e.InfraConfig, DDInfraDefaultPullThroughCacheRegistry, e.envDefault.ddInfra.defaultPullThroughCacheRegistry)
 }
 
 func (e *Environment) InternalRegistryImageTagExists(_, _ string) (bool, error) {

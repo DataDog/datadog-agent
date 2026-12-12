@@ -6,8 +6,6 @@
 package etcd
 
 import (
-	"strings"
-
 	"github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes"
 	appsv1 "github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes/apps/v1"
 	corev1 "github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes/core/v1"
@@ -122,7 +120,9 @@ func K8sAppDefinition(e config.Env, kubeProvider *kubernetes.Provider, opts ...p
 		imagePullSecrets = append(imagePullSecrets, corev1.LocalObjectReferenceArgs{
 			Name: imgPullSecret.Metadata.Name(),
 		})
-		etcdImage = strings.SplitN(e.ImagePullRegistry(), ",", 2)[0] + "/quay/coreos/etcd:v3.5.1"
+		if reg := e.PullThroughCacheRegistry(); reg != "" {
+			etcdImage = reg + "/quay/coreos/etcd:v3.5.1"
+		}
 	}
 
 	_, err = appsv1.NewDeployment(e.Ctx(), "etcd", &appsv1.DeploymentArgs{

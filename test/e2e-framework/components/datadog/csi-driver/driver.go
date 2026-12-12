@@ -6,8 +6,6 @@
 package csidriver
 
 import (
-	"strings"
-
 	"github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes"
 	corev1 "github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes/core/v1"
 	metav1 "github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes/meta/v1"
@@ -41,9 +39,10 @@ func NewDatadogCSIDriver(e config.Env, kubeProvider *kubernetes.Provider, csiDri
 			return err
 		}
 		opts = append(opts, utils.PulumiDependsOn(imgPullSecret))
-		reg := strings.SplitN(e.ImagePullRegistry(), ",", 2)[0]
-		csiRepo = reg + "/dockerhub/datadog/csi-driver"
-		registrarRepo = reg + "/sig-storage/csi-node-driver-registrar"
+		if reg := e.PullThroughCacheRegistry(); reg != "" {
+			csiRepo = reg + "/dockerhub/datadog/csi-driver"
+			registrarRepo = reg + "/sig-storage/csi-node-driver-registrar"
+		}
 	}
 
 	imageMap := pulumi.Map{

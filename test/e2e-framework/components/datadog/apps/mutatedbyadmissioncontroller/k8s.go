@@ -6,8 +6,6 @@
 package mutatedbyadmissioncontroller
 
 import (
-	"strings"
-
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps"
@@ -209,8 +207,8 @@ func k8sDeploymentWithLibInjection(e config.Env, namespace string, name string, 
 	}
 
 	pythonImage := "python:3.12-slim"
-	if e.ImagePullRegistry() != "" {
-		pythonImage = strings.SplitN(e.ImagePullRegistry(), ",", 2)[0] + "/dockerhub/library/python:3.12-slim"
+	if reg := e.PullThroughCacheRegistry(); reg != "" {
+		pythonImage = reg + "/dockerhub/library/python:3.12-slim"
 	}
 
 	if _, err := appsv1.NewDeployment(e.Ctx(), name, &appsv1.DeploymentArgs{
