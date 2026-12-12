@@ -7,12 +7,14 @@ package sbom
 
 import (
 	"fmt"
+	"path"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/DataDog/agent-payload/v5/cyclonedx_v1_4"
+	"github.com/DataDog/agent-payload/v5/sbom"
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -637,4 +639,51 @@ func (s *hostInstallUsageSuite) TestHostUsage() {
 			assert.GreaterOrEqualf(c, libcBinTS, startedAt, "libc-bin LastSeenRunning %d predates the run of ldconfig at %d", libcBinTS, startedAt)
 		}, 10*time.Minute, 15*time.Second, "the host SBOM never reported %s in use after the scan of the copy of ldconfig", readPackage)
 	})
+}
+
+// The Agent reads HOST_ROOT only when DOCKER_DD_AGENT says it runs in a
+// container, so a drop-in of its unit sets both to scan closedHostRoot.
+const (
+	closedHostRoot = "/srv/sbom-closed"
+	hostRootDropIn = "/etc/systemd/system/datadog-agent.service.d/sbom-host-root.conf"
+)
+
+// TestZZHostRootUnreadable checks that a host scan of a root the Agent cannot
+// read fails, where it went out as an empty SBOM that removed every package of
+// the host. It runs last, as it restarts the Agent on another root.
+func (s *hostInstallUsageSuite) TestZZHostRootUnreadable() {
+	host := s.Env().RemoteHost
+	hostname := strings.TrimSpace(host.MustExecute("sudo datadog-agent hostname"))
+	s.T().Cleanup(func() {
+		host.MustExecute("sudo rm -f " + hostRootDropIn + " && sudo systemctl daemon-reload && sudo systemctl restart datadog-agent")
+	})
+	host.MustExecute(fmt.Sprintf(`set -e
+sudo install -d -m 0700 %[1]s
+sudo mkdir -p %[2]s
+printf '[Service]\nEnvironment=DOCKER_DD_AGENT=true\nEnvironment=HOST_ROOT=%[1]s\n' | sudo tee %[3]s >/dev/null
+sudo systemctl daemon-reload
+sudo systemctl stop datadog-agent`, closedHostRoot, path.Dir(hostRootDropIn), hostRootDropIn))
+	// The SBOMs carry the time of their scan, on the clock of the host.
+	stopped := time.Unix(s.hostInt("date +%s"), 0)
+	host.MustExecute("sudo systemctl start datadog-agent")
+
+	s.EventuallyWithTf(func(c *assert.CollectT) {
+		agg := fetchSBOMs(c, s.Fakeintake)
+		var failed []string
+		for _, id := range agg.GetNames() {
+			for _, p := range agg.GetPayloadsByName(id) {
+				if p.GetType() != sbom.SBOMSourceType_HOST_FILE_SYSTEM || p.GetGeneratedAt().AsTime().Before(stopped) {
+					continue
+				}
+				if !assert.Equalf(c, sbom.SBOMStatus_FAILED, p.Status, "the host SBOM of %s scanned at %s went out as %s", id, p.GetGeneratedAt().AsTime(), p.Status) {
+					continue
+				}
+				assert.Equalf(c, hostname, id, "the Agent changed hostnames as a container")
+				failed = append(failed, p.GetError())
+			}
+		}
+		require.NotEmptyf(c, failed, "no failed host SBOM since the restart yet")
+		assert.Contains(c, failed[0], closedHostRoot)
+		assert.Contains(c, failed[0], "permission denied")
+	}, 5*time.Minute, 15*time.Second, "the host scan of %s never failed", closedHostRoot)
 }

@@ -326,7 +326,8 @@ func (at *ActivityTree) AppendChild(node *ProcessNode) {
 }
 
 // AppendImageTagID appends the given image tag
-func (at *ActivityTree) AppendImageTagID(_ uint64, _ time.Time) {
+func (at *ActivityTree) AppendImageTagID(_ uint64, _ time.Time) int64 {
+	return 0
 }
 
 // GetParent returns nil for the ActivityTree
@@ -671,7 +672,7 @@ func (at *ActivityTree) insertEvent(event *model.Event, dryRun bool, insertMissi
 		at.UnattributedActivity = nil
 		return false, nil, nil, ErrBrokenLineage
 	}
-	node.AppendImageTagID(imageTagID, event.ResolveEventTime())
+	at.Stats.SizeBytes += node.AppendImageTagID(imageTagID, event.ResolveEventTime())
 
 	return newEntry, node, activityNodes, nil
 }
@@ -943,7 +944,7 @@ func (at *ActivityTree) createProcessNode(entry *model.ProcessCacheEntry, imageT
 		return nil, false, err
 	}
 	if quickMatch != nil && !dryRun {
-		quickMatch.applyImageTagOnLineageIfNeeded(imageTagID)
+		at.Stats.SizeBytes += quickMatch.applyImageTagOnLineageIfNeeded(imageTagID)
 	}
 	if quickMatch != nil && len(branchToInsert) == 0 {
 		// we can return immediately, we've found a direct hit from the cookie of the input entry
@@ -1010,13 +1011,13 @@ func (at *ActivityTree) insertBranch(parent ProcessNodeParent, branchToInsert []
 		}
 
 		// if we reach this point, we can safely return the last inserted entry and indicate that the tree was modified
-		matchingNode.applyImageTagOnLineageIfNeeded(imageTagID)
+		at.Stats.SizeBytes += matchingNode.applyImageTagOnLineageIfNeeded(imageTagID)
 		return matchingNode, true, nil
 	}
 
 	// if we reach this point, we've successfully found the matching node in the tree without modifying the tree
 	if matchingNode != nil {
-		matchingNode.applyImageTagOnLineageIfNeeded(imageTagID)
+		at.Stats.SizeBytes += matchingNode.applyImageTagOnLineageIfNeeded(imageTagID)
 	}
 	return matchingNode, newNode, nil
 }
@@ -1423,33 +1424,29 @@ func (at *ActivityTree) EvictImageTag(imageTag string) {
 	// recompute also the full list of DNSNames and Syscalls when evicting nodes
 	DNSNames := utils.NewStringKeys(nil)
 	SyscallsMask := make(map[int]int)
-	var removedBytes int64
 	newProcessNodes := []*ProcessNode{}
 	for _, node := range at.ProcessNodes {
-		shouldRemoveNode, nodeRemoved := node.EvictImageTag(imageTagID, DNSNames, SyscallsMask)
+		shouldRemoveNode, _ := node.EvictImageTag(imageTagID, DNSNames, SyscallsMask)
 		if !shouldRemoveNode {
 			newProcessNodes = append(newProcessNodes, node)
 		}
-		removedBytes += nodeRemoved
 	}
 	at.ProcessNodes = newProcessNodes
 	at.forgetEvictedProcessNodes()
 
 	if ua := at.UnattributedActivity; ua != nil {
-		shouldRemove, removed := ua.EvictImageTag(imageTagID, DNSNames, SyscallsMask)
+		shouldRemove, _ := ua.EvictImageTag(imageTagID, DNSNames, SyscallsMask)
 		if !shouldRemove && !ua.hasActivity() {
-			shouldRemove, removed = true, removed+processSubtreeSizeBytes(ua)
+			shouldRemove = true
 		}
 		if shouldRemove {
 			at.UnattributedActivity = nil
 		}
-		removedBytes += removed
 	}
 
 	newMounts := at.Mounts[:0]
 	for _, mn := range at.Mounts {
 		if mn.EvictImageTag(imageTagID) {
-			removedBytes += mn.size()
 			delete(at.mountIndex, mountNodeKey{mountPoint: mn.MountPoint, filesystem: mn.Filesystem, mountFlags: mn.MountFlags, inBaseNamespace: mn.InBaseNamespace})
 			continue
 		}
@@ -1458,7 +1455,9 @@ func (at *ActivityTree) EvictImageTag(imageTag string) {
 	at.Mounts = newMounts
 
 	at.removeImageTag(imageTag)
-	at.Stats.SizeBytes -= removedBytes
+	// Eviction already walks the tree; recompute so uncharged parent-container growth
+	// (maps/slices on ProcessNode, SocketNode, etc.) cannot accumulate a negative drift.
+	at.recomputeSizeBytes()
 }
 
 func (at *ActivityTree) visitProcessNode(processNode *ProcessNode, cb func(processNode *ProcessNode)) {
@@ -1623,13 +1622,11 @@ func (at *ActivityTree) EvictUnusedNodes(before time.Time, filepathsInProcessCac
 			continue
 		}
 
-		evicted, removedBytes := node.EvictUnusedNodes(before, filepathsInProcessCache, profileImageName, imageTags)
+		evicted, _ := node.EvictUnusedNodes(before, filepathsInProcessCache, profileImageName, imageTags)
 		totalEvicted += evicted
-		at.Stats.SizeBytes -= removedBytes
 
 		// If the process node itself has no image tags left after eviction, remove it entirely.
 		if node.SeenIsEmpty() {
-			at.Stats.SizeBytes -= processSubtreeSizeBytes(node)
 			at.ProcessNodes = append(at.ProcessNodes[:i], at.ProcessNodes[i+1:]...)
 			totalEvicted++
 		}
@@ -1637,10 +1634,8 @@ func (at *ActivityTree) EvictUnusedNodes(before time.Time, filepathsInProcessCac
 
 	if ua := at.UnattributedActivity; ua != nil {
 		// without a process, there is no entry of the process cache that could keep it alive
-		_, removedBytes := ua.EvictUnusedNodes(before, nil, profileImageName, imageTags)
-		at.Stats.SizeBytes -= removedBytes
+		_, _ = ua.EvictUnusedNodes(before, nil, profileImageName, imageTags)
 		if ua.SeenIsEmpty() || !ua.hasActivity() {
-			at.Stats.SizeBytes -= processSubtreeSizeBytes(ua)
 			at.UnattributedActivity = nil
 			totalEvicted++
 		}
@@ -1649,6 +1644,10 @@ func (at *ActivityTree) EvictUnusedNodes(before time.Time, filepathsInProcessCac
 	if totalEvicted > 0 {
 		at.forgetEvictedProcessNodes()
 	}
+
+	// Eviction already walks the tree; recompute so uncharged parent-container growth
+	// (maps/slices on ProcessNode, SocketNode, etc.) cannot accumulate a negative drift.
+	at.recomputeSizeBytes()
 
 	return totalEvicted
 }

@@ -3,11 +3,10 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2025-present Datadog, Inc.
 
-package agenthealth
-
-// This file holds the demo environment definitions for the agent-health team.
+// Package demo defines demo environments and Pulumi scenarios for the agent-health team.
 // They are consumed by the standalone Cobra binary in cmd/agent-health-demo,
 // which drives the e2e framework directly (no dda dependency).
+package demo
 
 const (
 	// PulumiScenarioName is the scenario name registered with the e2e-framework

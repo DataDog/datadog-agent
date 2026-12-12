@@ -36,6 +36,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network/config"
 	netebpf "github.com/DataDog/datadog-agent/pkg/network/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/network/ebpf/probes"
+	"github.com/DataDog/datadog-agent/pkg/network/protocols/quic"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/fentry"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/kprobe"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/sk"
@@ -85,6 +86,7 @@ type EbpfTracerTelemetryData struct {
 	tlsHelloExtensionLimit      *prometheus.Desc
 	tlsHelloMalformed           *prometheus.Desc
 	tlsAlertBeforeServerHello   *prometheus.Desc
+	tlsHelloContinued           *prometheus.Desc
 	ongoingConnectPidCleaned    telemetryComponent.Counter
 	PidCollisions               *telemetryComponent.StatCounterWrapper
 	iterationDups               telemetryComponent.Counter
@@ -115,6 +117,7 @@ var EbpfTracerTelemetry = EbpfTracerTelemetryData{
 	prometheus.NewDesc(connTracerModuleName+"__tls_hello_extension_limit", "Counter measuring the number of TLS hellos with too many extensions before supported_versions, whose versions were not read, or with too many supported versions, whose versions read may be incomplete", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_hello_malformed", "Counter measuring the number of TLS hellos with inconsistent length fields", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_alert_before_server_hello", "Counter measuring the number of fatal TLS alerts seen before a ServerHello, i.e. rejected handshakes", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tls_hello_continued", "Counter measuring the number of TLS client hellos whose parse continued in a later segment; the outcome is counted once it ends", nil, nil),
 	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "ongoing_connect_pid_cleaned", []string{}, "Counter measuring the number of tcp_ongoing_connect_pid entries cleaned in userspace"),
 	telemetryComponent.NewStatCounterWrapper(telemetryimpl.GetCompatComponent(), connTracerModuleName, "pid_collisions", []string{}, "Counter measuring number of process collisions"),
 	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "iteration_dups", []string{}, "Counter measuring the number of connections iterated more than once"),
@@ -143,6 +146,8 @@ type ebpfTracer struct {
 	ongoingConnectCleaner *ddebpf.MapCleaner[netebpf.SkpConn, netebpf.PidTs]
 	// periodically clean the enhanced TLS tags map
 	TLSTagsCleaner *ddebpf.MapCleaner[netebpf.ConnTuple, netebpf.TLSTagsWrapper]
+
+	quicMonitor *quic.Monitor
 
 	removeTuple *netebpf.ConnTuple
 
@@ -208,7 +213,9 @@ func loadSKOrFallbackTracer(config *config.Config, mgrOptions manager.Options, c
 // The returned TracerType is only meaningful when the error is nil.
 func loadFentryOrKprobeTracer(config *config.Config, mgrOptions manager.Options, connCloseEventHandler *perf.EventHandler) (*ddebpf.Manager, func(), TracerType, error) {
 	m, closeTracerFn, err := loadUnsharingOnFailure(config, &mgrOptions, "fentry", func(o manager.Options) (*ddebpf.Manager, func(), error) {
-		return fentryTracerLoader(config, o, connCloseEventHandler)
+		return quic.LoadFallingBack(config, "fentry", func() (*ddebpf.Manager, func(), error) {
+			return fentryTracerLoader(config, o, connCloseEventHandler)
+		}, fentry.ErrorDisabled, fentry.ErrorUnsupported)
 	})
 	if err == nil {
 		log.Info("fentry tracer loaded successfully")
@@ -395,6 +402,14 @@ func newEbpfTracer(config *config.Config, _ telemetryComponent.Component, opts o
 
 	tr.setupMapCleaners(m.Manager)
 
+	if quicLoaded(tracerType, config) {
+		if tr.quicMonitor, err = quic.NewMonitor(m.Manager, config); err != nil {
+			log.Warnf("QUIC TLS tags disabled: %s", err)
+		}
+	} else if config.EnableQUICTLSTags {
+		log.Warn("QUIC TLS tags are enabled but not supported by this tracer or kernel, or UDP collection is off")
+	}
+
 	if tracerType == TracerTypeSK {
 		var ok bool
 		tr.socketDumpIter, ok = m.Manager.GetProbe(manager.ProbeIdentificationPair{
@@ -545,7 +560,11 @@ func (t *ebpfTracer) Start(callback func(*network.ConnectionStats)) (err error) 
 		if classifierAttachENOMEM(t.m.Manager) {
 			// Attaching a socket filter charges the program's size after verification (and JIT constant blinding,
 			// if net.core.bpf_jit_harden is set) against net.core.optmem_max, and fails with ENOMEM if it doesn't fit.
-			return fmt.Errorf("could not start ebpf manager: %w: not enough memory to attach protocol classification ebpf socket filter. please consider raising the limit via sysctl -w net.core.optmem_max=<LIMIT>, or disabling protocol classification (network_config.enable_protocol_classification: false / DD_ENABLE_PROTOCOL_CLASSIFICATION=false)", err)
+			var quicHint string
+			if quicLoaded(t.ebpfTracerType, t.config) {
+				quicHint = ". QUIC TLS tags add to the socket filter's size, so disabling them (network_config.enable_quic_tls_tags: false) may also help"
+			}
+			return fmt.Errorf("could not start ebpf manager: %w: not enough memory to attach protocol classification ebpf socket filter. please consider raising the limit via sysctl -w net.core.optmem_max=<LIMIT>, or disabling protocol classification (network_config.enable_protocol_classification: false / DD_ENABLE_PROTOCOL_CLASSIFICATION=false)%s", err, quicHint)
 		}
 		return fmt.Errorf("could not start ebpf manager: %s", err)
 	}
@@ -558,6 +577,15 @@ func (t *ebpfTracer) Start(callback func(*network.ConnectionStats)) (err error) 
 	}
 
 	ddebpf.AddProbeFDMappings(t.m.Manager)
+
+	if t.quicMonitor != nil {
+		t.quicMonitor.Start()
+	} else if quicLoaded(t.ebpfTracerType, t.config) {
+		// the monitor failed to open, so nothing would read what the QUIC program copies
+		if err := quic.RemoveTailCall(t.m.Manager); err != nil {
+			log.Warnf("removing the QUIC tail call: %s", err)
+		}
+	}
 
 	return nil
 }
@@ -599,6 +627,8 @@ func (t *ebpfTracer) Stop() {
 		if t.sslProgram != nil {
 			t.sslProgram.Stop()
 		}
+		// the QUIC monitor writes to the manager's maps, so it stops first
+		t.quicMonitor.Stop()
 		_ = t.m.Stop(manager.CleanAll)
 		t.closeConsumer.Stop()
 		t.ongoingConnectCleaner.Stop()
@@ -887,6 +917,7 @@ func (t *ebpfTracer) Describe(ch chan<- *prometheus.Desc) {
 	ch <- EbpfTracerTelemetry.tlsHelloExtensionLimit
 	ch <- EbpfTracerTelemetry.tlsHelloMalformed
 	ch <- EbpfTracerTelemetry.tlsAlertBeforeServerHello
+	ch <- EbpfTracerTelemetry.tlsHelloContinued
 	ch <- EbpfTracerTelemetry.tcpFailedConnections
 }
 
@@ -928,6 +959,7 @@ func (t *ebpfTracer) Collect(ch chan<- prometheus.Metric) {
 		{EbpfTracerTelemetry.tlsHelloExtensionLimit, ebpfTelemetry.Tls_hello_extension_limit},
 		{EbpfTracerTelemetry.tlsHelloMalformed, ebpfTelemetry.Tls_hello_malformed},
 		{EbpfTracerTelemetry.tlsAlertBeforeServerHello, ebpfTelemetry.Tls_alert_before_server_hello},
+		{EbpfTracerTelemetry.tlsHelloContinued, ebpfTelemetry.Tls_hello_continued},
 	} {
 		ch <- prometheus.MustNewConstMetric(c.desc, prometheus.CounterValue, float64(c.value))
 	}
@@ -1239,4 +1271,16 @@ func (t *ebpfTracer) setupTLSTagsMapCleaner(m *manager.Manager) {
 	})
 
 	t.TLSTagsCleaner = TLSTagsMapCleaner
+}
+
+// quicLoaded reports whether the tracer loaded the QUIC program, which rides on protocol classification.
+func quicLoaded(tracerType TracerType, config *config.Config) bool {
+	switch tracerType {
+	case TracerTypeSK:
+		return false
+	case TracerTypeFentry:
+		return fentry.ClassificationSupported(config) && quic.Supported(config)
+	default:
+		return kprobe.ClassificationSupported(config) && quic.Supported(config)
+	}
 }

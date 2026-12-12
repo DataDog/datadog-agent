@@ -221,6 +221,34 @@ type SourceAdaptiveSamplingOptions struct {
 
 	// Exclude prevents adaptive sampling from applying to logs matching any rule when set.
 	Exclude []*AdaptiveSamplingRule `mapstructure:"exclude" json:"exclude" yaml:"exclude"`
+
+	// SmartSeverityProfiles overrides smart severity profile behavior when the tailer starts; active tailers do not reload it on source replacement.
+	SmartSeverityProfiles *SourceSmartSeverityProfilesOptions `mapstructure:"smart_severity_profiles" json:"smart_severity_profiles" yaml:"smart_severity_profiles"`
+}
+
+// SourceSmartSeverityProfilesOptions defines per-source overrides for smart severity profiles; requires logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled to be true globally.
+// Applied when the tailer starts; not re-evaluated if an active file tailer switches sources via ReplaceSource.
+type SourceSmartSeverityProfilesOptions struct {
+	// Enabled opts out when false; setting true is ignored when logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled is false globally.
+	Enabled *bool `mapstructure:"enabled" json:"enabled" yaml:"enabled"`
+
+	// Medium overrides the Medium severity sampling profile for this source when set.
+	Medium *SourceSmartSeverityProfileOptions `mapstructure:"medium" json:"medium" yaml:"medium"`
+
+	// High overrides the High severity sampling profile for this source when set.
+	High *SourceSmartSeverityProfileOptions `mapstructure:"high" json:"high" yaml:"high"`
+}
+
+// SourceSmartSeverityProfileOptions defines per-source sampling overrides for one severity level.
+type SourceSmartSeverityProfileOptions struct {
+	// PassThrough overrides pass_through for this severity level when set.
+	PassThrough *bool `mapstructure:"pass_through" json:"pass_through" yaml:"pass_through"`
+
+	// RateLimit overrides rate_limit for this severity level when set.
+	RateLimit *float64 `mapstructure:"rate_limit" json:"rate_limit" yaml:"rate_limit"`
+
+	// BurstSize overrides burst_size for this severity level when set.
+	BurstSize *float64 `mapstructure:"burst_size" json:"burst_size" yaml:"burst_size"`
 }
 
 // AdaptiveSamplingRule defines a log matching rule for adaptive sampler include/exclude filters.
