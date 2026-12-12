@@ -20,11 +20,19 @@ deprecations:
     ignored. ``sbom.container_image.overlayfs_direct_scan``, enabled by
     default, scans containerd images in place, from the snapshotter
     directories. When SBOM collection is enabled, the Agent logs a warning
-    when the setting is set. The Datadog Helm chart and Operator set it when
+    when the setting is set. Remove it from your configuration. The Datadog
+    Helm chart before 3.283.1 and the Datadog Operator set it when
     ``uncompressedLayersSupport`` is enabled and ``overlayFSDirectScan`` is
-    not. Remove it from your configuration. With the Helm chart or the
-    Operator, set ``datadog.sbom.containerImage.overlayFSDirectScan`` or
-    ``features.sbom.containerImage.overlayFSDirectScan`` to ``true`` instead.
-    Both then drop the ``SYS_ADMIN`` capability, without which the scan can
-    report packages that a later image layer removed by replacing their
-    directory. A future release deletes the setting.
+    not. Upgrade the Helm chart, or set
+    ``datadog.sbom.containerImage.overlayFSDirectScan`` or
+    ``features.sbom.containerImage.overlayFSDirectScan`` to ``true``, which
+    also drops the ``SYS_ADMIN`` capability. A future release deletes the
+    setting.
+issues:
+  - |
+    Container image SBOMs scanned in place can list packages from a
+    directory that a later image layer replaced with an opaque whiteout
+    (``.wh..wh..opq``), which hides the earlier contents of the directory.
+    Images built with Buildah, Podman or the classic Docker builder use such
+    whiteouts. The export, and the mount scan of earlier releases, leave
+    these packages out.
