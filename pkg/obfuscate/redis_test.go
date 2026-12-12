@@ -794,6 +794,50 @@ func TestRedisObfuscator(t *testing.T) {
 			"DELEX ifeq IFNE ?",
 		},
 		{
+			"VADD vs VALUES 3 0.1 0.2 0.3 alice@example.com SETATTR {\"email\":\"alice@example.com\"}",
+			"VADD vs ?",
+		},
+		{
+			"VADD vs REDUCE 2 FP32 blob user:42",
+			"VADD vs ?",
+		},
+		{
+			"VSETATTR vs alice@example.com {\"ssn\": \"123-45-6789\"}",
+			"VSETATTR vs ?",
+		},
+		{
+			"VSIM vs ELE alice@example.com WITHSCORES COUNT 10",
+			"VSIM vs ?",
+		},
+		{
+			"vrem vs alice@example.com",
+			"vrem vs ?",
+		},
+		{
+			"VEMB vs alice@example.com RAW",
+			"VEMB vs ?",
+		},
+		{
+			"VGETATTR vs alice@example.com",
+			"VGETATTR vs ?",
+		},
+		{
+			"VISMEMBER vs alice@example.com",
+			"VISMEMBER vs ?",
+		},
+		{
+			"VLINKS vs alice@example.com WITHSCORES",
+			"VLINKS vs ?",
+		},
+		{
+			"VCARD vs",
+			"VCARD vs",
+		},
+		{
+			"VADD vs",
+			"VADD vs",
+		},
+		{
 			"MSETEX 2 user:1 alice@example.com user:2 bob@example.com nx ex 60",
 			"MSETEX 2 user:1 ? user:2 ? nx ex 60",
 		},

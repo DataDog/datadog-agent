@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    APM: Fix Redis obfuscation of vector set commands (``VADD``,
+    ``VSETATTR``, ``VSIM``, ``VREM``, ``VEMB``, ``VGETATTR``, ``VISMEMBER``
+    and ``VLINKS``). Elements, vectors and JSON attributes were left in the
+    span tag instead of being replaced with ``?``.
