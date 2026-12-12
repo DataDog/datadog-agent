@@ -1,0 +1,14 @@
+---
+enhancements:
+  - |
+    CNM connection payloads now carry Network Path metadata. Connections the
+    Network Path collector evaluates are stamped with whether policy admitted a
+    dynamic test, and, when admitted, with a correlation key. Admission does not
+    guarantee a test runs. When one does, the Network Path event carries the
+    same key, so the two can be correlated.
+deprecations:
+  - |
+    The ``datadog.network_path.collector.schedule.duration`` metric is no
+    longer reported for connections from Cloud Network Monitoring, which are
+    now evaluated one at a time rather than in batches. It is still reported
+    for NetFlow.

@@ -14,12 +14,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"math/rand"
 	"net"
 	"net/netip"
 	"os"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,6 +46,21 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/trace/teststatsd"
 	utillog "github.com/DataDog/datadog-agent/pkg/util/log"
 )
+
+// scheduleCNM runs conns through NetworkPathFor the way a CNM pipeline does, and
+// returns one path per connection. It returns nil as soon as one is not evaluated,
+// since that means the collector is disabled or has no VPC subnets yet.
+func scheduleCNM(s *npCollectorImpl, sourceHostname string, conns iter.Seq[npmodel.NetworkPathConnection]) []model.NetworkPath {
+	var paths []model.NetworkPath
+	for conn := range conns {
+		networkPath, evaluated := s.NetworkPathFor(sourceHostname, conn)
+		if !evaluated {
+			return nil
+		}
+		paths = append(paths, networkPath)
+	}
+	return paths
+}
 
 func Test_NpCollector_StartAndStop(t *testing.T) {
 	// GIVEN
@@ -252,6 +270,7 @@ func Test_NpCollector_runningAndProcessing(t *testing.T) {
     "agent_version": "1.0.42",
     "namespace": "my-ns1",
     "test_config_id": "",
+    "correlation_key": "16fdd46ce50a41c9f7b78f7ee58235f3",
     "test_result_id": "",
     "test_run_id": "",
     "origin": "network_traffic",
@@ -334,6 +353,7 @@ func Test_NpCollector_runningAndProcessing(t *testing.T) {
     "agent_version": "1.0.42",
     "namespace": "my-ns1",
     "test_config_id": "",
+    "correlation_key": "ce280750ab14d3a7dbde627a7bda7a28",
     "test_result_id": "",
     "test_run_id": "",
     "origin": "network_traffic",
@@ -436,7 +456,13 @@ func Test_NpCollector_runningAndProcessing(t *testing.T) {
 			Type:              model.ConnectionType_udp,
 		},
 	}
-	npCollector.ScheduleNetworkPathTests(slices.Values(conns))
+	paths := scheduleCNM(npCollector, "test-host", slices.Values(conns))
+
+	require.Len(t, paths, 2)
+	for _, path := range paths {
+		assert.True(t, path.TestEligible)
+		assert.Len(t, path.CorrelationKey, 32)
+	}
 
 	waitForProcessedPathtests(npCollector, 5*time.Second, 2)
 
@@ -600,7 +626,7 @@ func Test_NpCollector_stopWithoutPanic(t *testing.T) {
 			Type:              model.ConnectionType_tcp,
 		})
 	}
-	npCollector.ScheduleNetworkPathTests(slices.Values(conns))
+	scheduleCNM(npCollector, "", slices.Values(conns))
 
 	waitForProcessedPathtests(npCollector, 5*time.Second, 10)
 
@@ -611,10 +637,10 @@ func Test_NpCollector_stopWithoutPanic(t *testing.T) {
 	app.RequireStop()
 }
 
-func Test_NpCollector_ScheduleNetworkPathTests_ScheduleDurationMetric(t *testing.T) {
+func Test_NpCollector_ScheduleNetflowPathTests_ScheduleDurationMetric(t *testing.T) {
 	// GIVEN
 	agentConfigs := map[string]any{
-		"network_path.connections_monitoring.enabled": true,
+		"network_path.netflow_monitoring.enabled": true,
 	}
 	stats := &teststatsd.Client{}
 	_, npCollector := newTestNpCollector(t, agentConfigs, stats, nil)
@@ -643,7 +669,7 @@ func Test_NpCollector_ScheduleNetworkPathTests_ScheduleDurationMetric(t *testing
 	}
 
 	// WHEN
-	npCollector.ScheduleNetworkPathTests(slices.Values(conns))
+	npCollector.ScheduleNetflowPathTests(slices.Values(conns))
 
 	// THEN
 	calls := stats.GaugeCalls
@@ -691,7 +717,7 @@ func Test_newNpCollectorImpl_overrideConfigs(t *testing.T) {
 	assert.Equal(t, "ns1", npCollector.networkDevicesNamespace)
 }
 
-func Test_npCollectorImpl_ScheduleNetworkPathTests(t *testing.T) {
+func Test_npCollectorImpl_NetworkPathFor(t *testing.T) {
 	type logCount struct {
 		log   string
 		count int
@@ -845,7 +871,7 @@ func Test_npCollectorImpl_ScheduleNetworkPathTests(t *testing.T) {
 			},
 			expectedPathtests: []*common.Pathtest{},
 			expectedLogs: []logCount{
-				{"[ERROR] scheduleNetworkPathTests-range1: Error scheduling pathtests: no input channel, please check that network path is enabled", 1},
+				{"[ERROR] schedulePathForConn: Error scheduling pathtests: no input channel, please check that network path is enabled", 1},
 			},
 		},
 		{
@@ -1135,7 +1161,7 @@ func Test_npCollectorImpl_ScheduleNetworkPathTests(t *testing.T) {
 			if tt.scheduleNetflow {
 				npCollector.ScheduleNetflowPathTests(slices.Values(tt.conns))
 			} else {
-				npCollector.ScheduleNetworkPathTests(slices.Values(tt.conns))
+				scheduleCNM(npCollector, "", slices.Values(tt.conns))
 			}
 
 			actualPathtests := []*common.Pathtest{}
@@ -1167,17 +1193,24 @@ func Test_npCollectorImpl_ScheduleNetworkPathTests(t *testing.T) {
 			_ = w.Flush()
 			logs := b.String()
 
-			// Test metrics
-			var scheduleDurationMetric teststatsd.MetricsArgs
-			calls := stats.GaugeCalls
-			for _, call := range calls {
-				if call.Name == "datadog.network_path.collector.schedule.duration" {
-					scheduleDurationMetric = call
+			// Test metrics. Only netflow still times a batch; CNM is scheduled one
+			// connection at a time, where a duration has nothing to measure.
+			if tt.scheduleNetflow {
+				var scheduleDurationMetric teststatsd.MetricsArgs
+				calls := stats.GaugeCalls
+				for _, call := range calls {
+					if call.Name == "datadog.network_path.collector.schedule.duration" {
+						scheduleDurationMetric = call
+					}
+				}
+				assert.Less(t, scheduleDurationMetric.Value, float64(5)) // we can't easily assert precise value, hence we are only asserting that it's a low value e.g. 5 seconds
+				scheduleDurationMetric.Value = 0                         // We need to reset the metric value to ease testing time duration
+				assert.Equal(t, teststatsd.MetricsArgs{Name: "datadog.network_path.collector.schedule.duration", Value: 0, Tags: nil, Rate: 1}, scheduleDurationMetric)
+			} else {
+				for _, call := range stats.GaugeCalls {
+					assert.NotEqual(t, "datadog.network_path.collector.schedule.duration", call.Name)
 				}
 			}
-			assert.Less(t, scheduleDurationMetric.Value, float64(5)) // we can't easily assert precise value, hence we are only asserting that it's a low value e.g. 5 seconds
-			scheduleDurationMetric.Value = 0                         // We need to reset the metric value to ease testing time duration
-			assert.Equal(t, teststatsd.MetricsArgs{Name: "datadog.network_path.collector.schedule.duration", Value: 0, Tags: nil, Rate: 1}, scheduleDurationMetric)
 
 			// Test using logs
 			for _, expectedLog := range tt.expectedLogs {
@@ -1187,7 +1220,7 @@ func Test_npCollectorImpl_ScheduleNetworkPathTests(t *testing.T) {
 	}
 }
 
-func TestScheduleNetworkPathTestsCapturesWinningRCConfigID(t *testing.T) {
+func TestNetworkPathForCapturesWinningRCConfigID(t *testing.T) {
 	agentConfigs := map[string]any{
 		"network_path.connections_monitoring.enabled": true,
 		"network_path.collector.filters":              []map[string]any{},
@@ -1203,7 +1236,7 @@ func TestScheduleNetworkPathTestsCapturesWinningRCConfigID(t *testing.T) {
 	require.Empty(t, errs)
 	collector.filter = filter
 
-	collector.ScheduleNetworkPathTests(slices.Values([]npmodel.NetworkPathConnection{
+	scheduleCNM(collector, "", slices.Values([]npmodel.NetworkPathConnection{
 		{
 			Domain:    "remote.example.com",
 			Dest:      netip.MustParseAddrPort("10.0.0.4:443"),
@@ -1313,7 +1346,7 @@ func Test_npCollectorImpl_ScheduleMethods_methodGates(t *testing.T) {
 			if tt.scheduleNetflow {
 				npCollector.ScheduleNetflowPathTests(slices.Values([]npmodel.NetworkPathConnection{tt.conn}))
 			} else {
-				npCollector.ScheduleNetworkPathTests(slices.Values([]npmodel.NetworkPathConnection{tt.conn}))
+				scheduleCNM(npCollector, "", slices.Values([]npmodel.NetworkPathConnection{tt.conn}))
 			}
 
 			select {
@@ -1325,6 +1358,71 @@ func Test_npCollectorImpl_ScheduleMethods_methodGates(t *testing.T) {
 			}
 		})
 	}
+}
+
+func Test_npCollectorImpl_NetworkPathFor_StampsCorrelationKey(t *testing.T) {
+	agentConfigs := map[string]any{
+		"network_path.connections_monitoring.enabled":      true,
+		"network_path.collector.monitor_ip_without_domain": true,
+		"network_path.collector.filters":                   []map[string]any{},
+	}
+	_, npCollector := newTestNpCollector(t, agentConfigs, &teststatsd.Client{}, nil)
+
+	networkPaths := scheduleCNM(npCollector, "web-01", slices.Values([]npmodel.NetworkPathConnection{{
+		Source:    netip.MustParseAddrPort("10.0.0.1:30000"),
+		Dest:      netip.MustParseAddrPort("10.0.0.2:80"),
+		Direction: model.ConnectionDirection_outgoing,
+		Family:    model.ConnectionFamily_v4,
+		Type:      model.ConnectionType_tcp,
+	}}))
+
+	require.Len(t, networkPaths, 1)
+	require.True(t, networkPaths[0].TestEligible)
+	require.NotEmpty(t, networkPaths[0].CorrelationKey,
+		"an eligible connection with a resolved source hostname must carry a key")
+
+	select {
+	case pathtest := <-npCollector.pathtestInputChan:
+		assert.Equal(t, networkPaths[0].CorrelationKey, pathtest.CorrelationKey)
+	default:
+		require.Fail(t, "expected a scheduled pathtest")
+	}
+}
+
+// A connection the filter rejects is still evaluated: it returns ok with TestEligible
+// false, so the payload distinguishes "not eligible" from "not evaluated".
+func Test_npCollectorImpl_NetworkPathFor_ReturnsOnePathPerConnection(t *testing.T) {
+	agentConfigs := map[string]any{
+		"network_path.connections_monitoring.enabled":      true,
+		"network_path.collector.monitor_ip_without_domain": true,
+		"network_path.collector.filters":                   []map[string]any{},
+	}
+	_, npCollector := newTestNpCollector(t, agentConfigs, &teststatsd.Client{}, nil)
+
+	conns := []npmodel.NetworkPathConnection{
+		{
+			Source:    netip.MustParseAddrPort("10.0.0.1:30000"),
+			Dest:      netip.MustParseAddrPort("10.0.0.2:80"),
+			Direction: model.ConnectionDirection_outgoing,
+			Family:    model.ConnectionFamily_v4,
+			Type:      model.ConnectionType_tcp,
+			IntraHost: true,
+		},
+		{
+			Source:    netip.MustParseAddrPort("10.0.0.1:30001"),
+			Dest:      netip.MustParseAddrPort("10.0.0.3:80"),
+			Direction: model.ConnectionDirection_outgoing,
+			Family:    model.ConnectionFamily_v4,
+			Type:      model.ConnectionType_tcp,
+		},
+	}
+
+	networkPaths := scheduleCNM(npCollector, "web-01", slices.Values(conns))
+
+	require.Len(t, networkPaths, len(conns))
+	assert.False(t, networkPaths[0].TestEligible)
+	assert.Empty(t, networkPaths[0].CorrelationKey)
+	assert.True(t, networkPaths[1].TestEligible)
 }
 
 func Test_npCollectorImpl_ScheduleNetflowPathTests_SkipsLocalAgentSource(t *testing.T) {
@@ -1364,7 +1462,7 @@ func Test_npCollectorImpl_ScheduleNetflowPathTests_SkipsLocalAgentSource(t *test
 		_, npCollector := newTestNpCollector(t, agentConfigs, stats, nil)
 		setTestLocalIPs(npCollector, localAgentSource.Addr().String())
 
-		npCollector.ScheduleNetworkPathTests(slices.Values([]npmodel.NetworkPathConnection{{
+		scheduleCNM(npCollector, "", slices.Values([]npmodel.NetworkPathConnection{{
 			Source:    localAgentSource,
 			Dest:      dest,
 			Direction: model.ConnectionDirection_outgoing,
@@ -1524,7 +1622,11 @@ func Test_npCollectorImpl_ScheduleMethods_VPCSubnetsOnlyFilterNetworkTraffic(t *
 		stats := &teststatsd.Client{}
 		_, npCollector := newTestNpCollector(t, agentConfigs, stats, nil)
 
-		npCollector.ScheduleNetworkPathTests(slices.Values([]npmodel.NetworkPathConnection{conn}))
+		npCollector.refreshVPCSubnets()
+		// The subnets are loaded by the flush loop, not per connection: a second
+		// snapshot must not fetch them again.
+		scheduleCNM(npCollector, "", slices.Values([]npmodel.NetworkPathConnection{conn}))
+		scheduleCNM(npCollector, "", slices.Values([]npmodel.NetworkPathConnection{conn}))
 
 		assert.Equal(t, 1, vpcSubnetFetches)
 		require.Contains(t, stats.CountCalls, subnetSkippedStat)
@@ -1559,6 +1661,159 @@ func Test_npCollectorImpl_ScheduleMethods_VPCSubnetsOnlyFilterNetworkTraffic(t *
 		default:
 			require.Fail(t, "expected pathtest")
 		}
+	})
+}
+
+func Test_npCollectorImpl_vpcSubnetLifecycle(t *testing.T) {
+	originalGetVPCSubnetsForHost := getVPCSubnetsForHost
+	t.Cleanup(func() {
+		getVPCSubnetsForHost = originalGetVPCSubnetsForHost
+	})
+
+	agentConfigs := map[string]any{
+		"network_path.connections_monitoring.enabled":         true,
+		"network_path.collector.disable_intra_vpc_collection": true,
+		"network_path.collector.monitor_ip_without_domain":    true,
+		"network_path.collector.filters":                      []map[string]any{},
+	}
+	conn := npmodel.NetworkPathConnection{
+		Source:    netip.MustParseAddrPort("192.168.1.10:12345"),
+		Dest:      netip.MustParseAddrPort("172.16.2.3:53"),
+		Direction: model.ConnectionDirection_outgoing,
+		Family:    model.ConnectionFamily_v4,
+		Type:      model.ConnectionType_udp,
+	}
+
+	t.Run("connections are not evaluated before the first refresh", func(t *testing.T) {
+		getVPCSubnetsForHost = func(_ context.Context) ([]netip.Prefix, error) {
+			return []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}, nil
+		}
+		_, npCollector := newTestNpCollector(t, agentConfigs, &teststatsd.Client{}, nil)
+
+		_, evaluated := npCollector.NetworkPathFor("", conn)
+		assert.False(t, evaluated)
+	})
+
+	t.Run("start loads the subnets", func(t *testing.T) {
+		getVPCSubnetsForHost = func(_ context.Context) ([]netip.Prefix, error) {
+			return []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}, nil
+		}
+		app, npCollector := newTestNpCollector(t, agentConfigs, &teststatsd.Client{}, nil)
+
+		app.RequireStart()
+		t.Cleanup(app.RequireStop)
+
+		require.Eventually(t, func() bool {
+			_, loaded := npCollector.getVPCSubnets()
+			return loaded
+		}, 5*time.Second, 10*time.Millisecond)
+	})
+
+	t.Run("the flush loop loads the subnets", func(t *testing.T) {
+		getVPCSubnetsForHost = func(_ context.Context) ([]netip.Prefix, error) {
+			return []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}, nil
+		}
+		_, npCollector := newTestNpCollector(t, agentConfigs, &teststatsd.Client{}, nil)
+
+		npCollector.flushWrapper(MockTimeNow(), time.Time{})
+
+		require.Eventually(t, func() bool {
+			_, evaluated := npCollector.NetworkPathFor("", conn)
+			return evaluated
+		}, 5*time.Second, 10*time.Millisecond)
+	})
+
+	t.Run("a failed refresh keeps the last good subnets", func(t *testing.T) {
+		getVPCSubnetsForHost = func(_ context.Context) ([]netip.Prefix, error) {
+			return []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}, nil
+		}
+		_, npCollector := newTestNpCollector(t, agentConfigs, &teststatsd.Client{}, nil)
+		npCollector.refreshVPCSubnets()
+
+		getVPCSubnetsForHost = func(_ context.Context) ([]netip.Prefix, error) {
+			return nil, errors.New("metadata unavailable")
+		}
+		npCollector.refreshVPCSubnets()
+
+		subnets, loaded := npCollector.getVPCSubnets()
+		require.True(t, loaded)
+		assert.Equal(t, []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}, subnets)
+	})
+
+	t.Run("concurrent refreshes collapse into one fetch", func(t *testing.T) {
+		var fetches atomic.Int64
+		release := make(chan struct{})
+		entered := make(chan struct{}, 2)
+		getVPCSubnetsForHost = func(_ context.Context) ([]netip.Prefix, error) {
+			fetches.Add(1)
+			entered <- struct{}{}
+			<-release
+			return []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}, nil
+		}
+		_, npCollector := newTestNpCollector(t, agentConfigs, &teststatsd.Client{}, nil)
+
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			npCollector.refreshVPCSubnets()
+		}()
+		<-entered
+		// The first refresh is in flight, so this one must be a no-op. It runs in its
+		// own goroutine so that a regressed guard fails the assertion below instead of
+		// blocking the test on the unreached close(release).
+		second := make(chan struct{})
+		go func() {
+			defer close(second)
+			npCollector.refreshVPCSubnets()
+		}()
+		select {
+		case <-second:
+		case <-time.After(5 * time.Second):
+			close(release)
+			require.Fail(t, "second refresh did not short-circuit while the first was in flight")
+		}
+		close(release)
+		wg.Wait()
+
+		assert.Equal(t, int64(1), fetches.Load())
+
+		// The guard is released, so a later refresh fetches again.
+		npCollector.refreshVPCSubnets()
+		assert.Equal(t, int64(2), fetches.Load())
+	})
+}
+
+func Test_npCollectorImpl_flushWrapperReportsConnsReceived(t *testing.T) {
+	agentConfigs := map[string]any{
+		"network_path.connections_monitoring.enabled":      true,
+		"network_path.collector.monitor_ip_without_domain": true,
+		"network_path.collector.filters":                   []map[string]any{},
+	}
+	stats := &teststatsd.Client{}
+	_, npCollector := newTestNpCollector(t, agentConfigs, stats, nil)
+
+	for i := range 3 {
+		_, evaluated := npCollector.NetworkPathFor("", npmodel.NetworkPathConnection{
+			Source:    netip.MustParseAddrPort("192.168.1.10:12345"),
+			Dest:      netip.AddrPortFrom(netip.MustParseAddr("10.1.2.3").Next(), uint16(53+i)),
+			Direction: model.ConnectionDirection_outgoing,
+			Family:    model.ConnectionFamily_v4,
+			Type:      model.ConnectionType_udp,
+		})
+		require.True(t, evaluated)
+	}
+
+	npCollector.flushWrapper(MockTimeNow(), time.Time{})
+	assert.Contains(t, stats.CountCalls, teststatsd.MetricsArgs{
+		Name: "datadog.network_path.collector.schedule.conns_received", Value: 3, Tags: []string{}, Rate: 1,
+	})
+
+	// The counter resets, so an idle interval reports zero rather than re-reporting.
+	stats.CountCalls = nil
+	npCollector.flushWrapper(MockTimeNow(), time.Time{})
+	assert.Contains(t, stats.CountCalls, teststatsd.MetricsArgs{
+		Name: "datadog.network_path.collector.schedule.conns_received", Value: 0, Tags: []string{}, Rate: 1,
 	})
 }
 
@@ -1717,7 +1972,7 @@ func Test_npCollectorImpl_flushLoop(t *testing.T) {
 	}, 3*time.Second, 10*time.Millisecond)
 }
 
-func Benchmark_npCollectorImpl_ScheduleNetworkPathTests(b *testing.B) {
+func Benchmark_npCollectorImpl_NetworkPathFor(b *testing.B) {
 	agentConfigs := map[string]any{
 		"network_path.connections_monitoring.enabled": true,
 		"network_path.collector.workers":              50,
@@ -1746,7 +2001,7 @@ func Benchmark_npCollectorImpl_ScheduleNetworkPathTests(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		// add line to avoid linter error
 		_ = i
-		npCollector.ScheduleNetworkPathTests(slices.Values(connections))
+		scheduleCNM(npCollector, "test-host", slices.Values(connections))
 
 		waitForProcessedPathtests(npCollector, 60*time.Second, 50)
 	}

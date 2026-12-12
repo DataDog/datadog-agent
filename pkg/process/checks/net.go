@@ -226,45 +226,51 @@ func (c *ConnectionsCheck) Cleanup() {
 }
 
 func (c *ConnectionsCheck) scheduleNetworkPath(conns *model.Connections) {
-	c.npCollector.ScheduleNetworkPathTests(func(yield func(npmodel.NetworkPathConnection) bool) {
-		for _, conn := range conns.Conns {
-			srcIP, err := netip.ParseAddr(conn.Laddr.GetIp())
-			if err != nil {
-				continue
-			}
-			src := netip.AddrPortFrom(srcIP, uint16(conn.Laddr.Port))
-			dstIP, err := netip.ParseAddr(conn.Raddr.GetIp())
-			if err != nil {
-				continue
-			}
-			dest := netip.AddrPortFrom(dstIP, uint16(conn.Raddr.Port))
-			transDest := dest
-			if conn.IpTranslation != nil && conn.IpTranslation.ReplDstIP != "" {
-				transDestIP, err := netip.ParseAddr(conn.IpTranslation.ReplDstIP)
-				if err == nil {
-					transDest = netip.AddrPortFrom(transDestIP, uint16(conn.Raddr.Port))
-				}
-			}
+	sourceHostname := ""
+	if c.hostInfo != nil {
+		sourceHostname = c.hostInfo.HostName
+	}
 
-			npc := npmodel.NetworkPathConnection{
-				Source:            src,
-				Dest:              dest,
-				TranslatedDest:    transDest,
-				SourceContainerID: conn.Laddr.GetContainerId(),
-				Domain:            getDNSNameForIP(conns, conn.Raddr.GetIp()),
-				Type:              conn.Type,
-				Direction:         conn.Direction,
-				Family:            conn.Family,
-				IntraHost:         conn.IntraHost,
-				SystemProbeConn:   conn.SystemProbeConn,
-				SentBytes:         conn.LastBytesSent,
-				RecvBytes:         conn.LastBytesReceived,
-			}
-			if !yield(npc) {
-				return
+	for _, conn := range conns.Conns {
+		srcIP, err := netip.ParseAddr(conn.Laddr.GetIp())
+		if err != nil {
+			continue
+		}
+		src := netip.AddrPortFrom(srcIP, uint16(conn.Laddr.Port))
+		dstIP, err := netip.ParseAddr(conn.Raddr.GetIp())
+		if err != nil {
+			continue
+		}
+		dest := netip.AddrPortFrom(dstIP, uint16(conn.Raddr.Port))
+		transDest := dest
+		if conn.IpTranslation != nil && conn.IpTranslation.ReplDstIP != "" {
+			transDestIP, err := netip.ParseAddr(conn.IpTranslation.ReplDstIP)
+			if err == nil {
+				transDest = netip.AddrPortFrom(transDestIP, uint16(conn.Raddr.Port))
 			}
 		}
-	})
+
+		npc := npmodel.NetworkPathConnection{
+			Source:            src,
+			Dest:              dest,
+			TranslatedDest:    transDest,
+			SourceContainerID: conn.Laddr.GetContainerId(),
+			Domain:            getDNSNameForIP(conns, conn.Raddr.GetIp()),
+			Type:              conn.Type,
+			Direction:         conn.Direction,
+			Family:            conn.Family,
+			IntraHost:         conn.IntraHost,
+			SystemProbeConn:   conn.SystemProbeConn,
+			SentBytes:         conn.LastBytesSent,
+			RecvBytes:         conn.LastBytesReceived,
+		}
+
+		networkPath, evaluated := c.npCollector.NetworkPathFor(sourceHostname, npc)
+		if !evaluated {
+			continue
+		}
+		conn.NetworkPath = &networkPath
+	}
 }
 
 func getDNSNameForIP(conns *model.Connections, ip string) string {

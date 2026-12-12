@@ -9,6 +9,8 @@ package npcollector
 import (
 	"iter"
 
+	model "github.com/DataDog/agent-payload/v5/process"
+
 	npmodel "github.com/DataDog/datadog-agent/comp/networkpath/npcollector/model"
 )
 
@@ -16,6 +18,9 @@ import (
 
 // Component is the component type.
 type Component interface {
-	ScheduleNetworkPathTests(conns iter.Seq[npmodel.NetworkPathConnection])
+	// NetworkPathFor evaluates one CNM connection, schedules a test when policy admits it,
+	// and returns the metadata to stamp on that connection. ok is false when Network Path
+	// did not evaluate it: the collector is disabled, or the VPC subnets are unavailable.
+	NetworkPathFor(sourceHostname string, conn npmodel.NetworkPathConnection) (np model.NetworkPath, ok bool)
 	ScheduleNetflowPathTests(conns iter.Seq[npmodel.NetworkPathConnection])
 }

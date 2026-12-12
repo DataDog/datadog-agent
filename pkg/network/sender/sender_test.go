@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"slices"
 	"strconv"
 	"sync/atomic"
@@ -30,12 +31,15 @@ import (
 	sysprobeconfigmock "github.com/DataDog/datadog-agent/comp/core/sysprobeconfig/mock"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
 	taggernoop "github.com/DataDog/datadog-agent/comp/core/tagger/impl-noop"
+	"github.com/DataDog/datadog-agent/comp/core/tagger/tags"
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	workloadmetafxmock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/fx-mock"
 	workloadmetamock "github.com/DataDog/datadog-agent/comp/core/workloadmeta/mock"
 	connectionsforwardermock "github.com/DataDog/datadog-agent/comp/forwarder/connectionsforwarder/mock"
 	npcollectorimpl "github.com/DataDog/datadog-agent/comp/networkpath/npcollector/impl"
+	npmodel "github.com/DataDog/datadog-agent/comp/networkpath/npcollector/model"
+	"github.com/DataDog/datadog-agent/pkg/config/env"
 	"github.com/DataDog/datadog-agent/pkg/eventmonitor"
 	"github.com/DataDog/datadog-agent/pkg/network"
 	"github.com/DataDog/datadog-agent/pkg/network/dns"
@@ -44,6 +48,11 @@ import (
 	evmodel "github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	utilintern "github.com/DataDog/datadog-agent/pkg/util/intern"
+)
+
+const (
+	testTaskARN    = "arn:aws:ecs:us-east-1:123456789012:task/cluster/0123456789abcdef"
+	testTaskARNTag = tags.TaskARN + ":" + testTaskARN
 )
 
 func makeConnection(pid int32) network.ConnectionStats {
@@ -169,13 +178,11 @@ func TestNetworkPathConnectionsBytes(t *testing.T) {
 	conn.Last.SentBytes = 5
 	conn.Last.RecvBytes = 6
 
-	got := slices.Collect(d.networkPathConnections(&network.Connections{
-		BufferedData: network.BufferedData{Conns: []network.ConnectionStats{conn}},
-	}))
+	conns := &network.Connections{BufferedData: network.BufferedData{Conns: []network.ConnectionStats{conn}}}
+	got := d.networkPathConnection(&conns.Conns[0], conns)
 
-	require.Len(t, got, 1)
-	assert.Equal(t, uint64(5), got[0].SentBytes)
-	assert.Equal(t, uint64(6), got[0].RecvBytes)
+	assert.Equal(t, uint64(5), got.SentBytes)
+	assert.Equal(t, uint64(6), got.RecvBytes)
 }
 
 func TestNetworkConnectionBatchingWithDNS(t *testing.T) {
@@ -217,6 +224,7 @@ func TestBatchSimilarConnectionsTogether(t *testing.T) {
 	d := mockDirectSender(t, nil)
 	d.maxConnsPerMessage = 2
 	conns := &network.Connections{BufferedData: network.BufferedData{Conns: p}}
+	sortConnections(conns.Conns)
 	payloads := slices.Collect(d.batches(conns, 1))
 
 	assert.Len(t, payloads, 3)
@@ -774,4 +782,164 @@ func TestResolveDestinationContainerIDsReattributedTunnelLegs(t *testing.T) {
 	assert.Equal(t, "pod-b", conns[0].ContainerID.Dest.Get().(string))
 	require.NotNil(t, conns[1].ContainerID.Dest)
 	assert.Equal(t, "pod-a", conns[1].ContainerID.Dest.Get().(string))
+}
+
+// keyPerDestCollector keys every connection by its own destination, so a decoded
+// connection carrying another destination's key is a pairing bug.
+type keyPerDestCollector struct{}
+
+func (keyPerDestCollector) ScheduleNetflowPathTests(iter.Seq[npmodel.NetworkPathConnection]) {}
+
+func (keyPerDestCollector) NetworkPathFor(_ string, conn npmodel.NetworkPathConnection) (model.NetworkPath, bool) {
+	return model.NetworkPath{TestEligible: true, CorrelationKey: "key-" + conn.Dest.Addr().String()}, true
+}
+
+func TestNetworkPathMetadataSurvivesChunking(t *testing.T) {
+	const count = 5
+
+	d := mockDirectSender(t, nil)
+	d.maxConnsPerMessage = 2
+	d.npCollector = keyPerDestCollector{}
+
+	conns := &network.Connections{BufferedData: network.BufferedData{Conns: makeConnections(count)}}
+	slices.Reverse(conns.Conns)
+
+	seen := 0
+	for _, payload := range slices.Collect(d.batches(conns, 1)) {
+		m, err := model.DecodeMessage(payload)
+		require.NoError(t, err)
+		c, ok := m.Body.(*model.CollectorConnections)
+		require.True(t, ok)
+		for _, conn := range c.Connections {
+			require.NotNilf(t, conn.NetworkPath, "connection to %s lost its metadata", conn.Raddr.Ip)
+			assert.Equalf(t, "key-"+conn.Raddr.Ip, conn.NetworkPath.CorrelationKey,
+				"connection to %s carries another flow's key", conn.Raddr.Ip)
+			seen++
+		}
+	}
+	assert.Equal(t, count, seen)
+}
+
+// decliningCollector marks only connections to an even third octet as eligible, so
+// the payload has to keep the two states apart.
+type decliningCollector struct{}
+
+func (decliningCollector) ScheduleNetflowPathTests(iter.Seq[npmodel.NetworkPathConnection]) {}
+
+func (decliningCollector) NetworkPathFor(_ string, conn npmodel.NetworkPathConnection) (model.NetworkPath, bool) {
+	if conn.Dest.Addr().As4()[2]%2 != 0 {
+		return model.NetworkPath{}, true
+	}
+	return model.NetworkPath{TestEligible: true, CorrelationKey: "key-" + conn.Dest.Addr().String()}, true
+}
+
+func TestNetworkPathDeclinedConnectionsAreMarkedIneligible(t *testing.T) {
+	d := mockDirectSender(t, nil)
+	d.maxConnsPerMessage = 2
+	d.npCollector = decliningCollector{}
+
+	conns := &network.Connections{BufferedData: network.BufferedData{Conns: makeConnections(5)}}
+	slices.Reverse(conns.Conns)
+
+	eligible, declined := 0, 0
+	for _, payload := range slices.Collect(d.batches(conns, 1)) {
+		m, err := model.DecodeMessage(payload)
+		require.NoError(t, err)
+		c, ok := m.Body.(*model.CollectorConnections)
+		require.True(t, ok)
+		for _, conn := range c.Connections {
+			require.NotNilf(t, conn.NetworkPath, "connection to %s lost its metadata", conn.Raddr.Ip)
+			if conn.NetworkPath.TestEligible {
+				assert.Equal(t, "key-"+conn.Raddr.Ip, conn.NetworkPath.CorrelationKey)
+				eligible++
+				continue
+			}
+			assert.Emptyf(t, conn.NetworkPath.CorrelationKey, "declined connection to %s carries a key", conn.Raddr.Ip)
+			declined++
+		}
+	}
+	assert.Equal(t, 2, eligible)
+	assert.Equal(t, 3, declined)
+}
+
+func TestNetworkPathAbsentWhenNotScheduled(t *testing.T) {
+	d := mockDirectSender(t, nil)
+	d.maxConnsPerMessage = 10
+	conns := &network.Connections{BufferedData: network.BufferedData{Conns: makeConnections(2)}}
+
+	for _, payload := range slices.Collect(d.batches(conns, 1)) {
+		m, err := model.DecodeMessage(payload)
+		require.NoError(t, err)
+		c, ok := m.Body.(*model.CollectorConnections)
+		require.True(t, ok)
+		for _, conn := range c.Connections {
+			assert.Nil(t, conn.NetworkPath)
+		}
+	}
+}
+
+// sourceKeyedCollector keys every connection by the source it was scheduled with,
+// so a decoded key shows which identity encode derived the tests from.
+type sourceKeyedCollector struct{}
+
+func (sourceKeyedCollector) ScheduleNetflowPathTests(iter.Seq[npmodel.NetworkPathConnection]) {}
+
+func (sourceKeyedCollector) NetworkPathFor(source string, _ npmodel.NetworkPathConnection) (model.NetworkPath, bool) {
+	return model.NetworkPath{TestEligible: true, CorrelationKey: source}, true
+}
+
+func TestEncodeKeysConnectionsByTheTaskARNOnECSFargate(t *testing.T) {
+	env.SetFeatures(t, env.ECSFargate)
+	tg := taggerfxmock.SetupFakeTagger(t)
+	tg.SetGlobalTags(nil, []string{testTaskARNTag}, nil, nil)
+
+	d := mockDirectSender(t, nil)
+	d.maxConnsPerMessage = 10
+	d.hostname = ""
+	d.tagger = tg
+	d.npCollector = sourceKeyedCollector{}
+
+	conns := &network.Connections{BufferedData: network.BufferedData{Conns: makeConnections(2)}}
+
+	seen := 0
+	for _, payload := range slices.Collect(d.batches(conns, 1)) {
+		m, err := model.DecodeMessage(payload)
+		require.NoError(t, err)
+		c, ok := m.Body.(*model.CollectorConnections)
+		require.True(t, ok)
+		for _, conn := range c.Connections {
+			require.NotNil(t, conn.NetworkPath)
+			assert.Equal(t, "fargate_task:"+testTaskARN, conn.NetworkPath.CorrelationKey)
+			seen++
+		}
+	}
+	assert.Equal(t, 2, seen)
+}
+
+func TestNetworkPathSource(t *testing.T) {
+	tests := []struct {
+		name     string
+		features []env.Feature
+		hostname string
+		taskTags []string
+		want     string
+	}{
+		{name: "hostname wins", hostname: "host-1", features: []env.Feature{env.ECSFargate}, taskTags: []string{testTaskARNTag}, want: "host-1"},
+		{name: "ECS Fargate uses the task ARN", features: []env.Feature{env.ECSFargate}, taskTags: []string{"cluster_name:c", testTaskARNTag}, want: "fargate_task:" + testTaskARN},
+		{name: "ECS Fargate without the task ARN yet", features: []env.Feature{env.ECSFargate}, taskTags: []string{"cluster_name:c"}, want: ""},
+		{name: "EKS Fargate is out of scope", features: []env.Feature{env.EKSFargate}, taskTags: []string{testTaskARNTag}, want: ""},
+		{name: "no orchestrator and no hostname", want: ""},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			env.SetFeatures(t, tc.features...)
+
+			tg := taggerfxmock.SetupFakeTagger(t)
+			tg.SetGlobalTags(nil, tc.taskTags, nil, nil)
+
+			d := &directSender{log: logmock.New(t), tagger: tg, hostname: tc.hostname}
+			assert.Equal(t, tc.want, d.networkPathSource())
+		})
+	}
 }
