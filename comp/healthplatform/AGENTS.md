@@ -338,6 +338,12 @@ The pattern:
 - See `docker_permission_test.go` and `admission_probe_test.go` for the full pattern
 - Use the `/write-agent-health-e2e` skill (invoked from `test/new-e2e/tests/agent-health/`) to scaffold the test file
 
+### Committed tests vs the staging QA
+
+The integration and E2E tests above run on a fakeintake. They guard the reported payload against regressions in CI. They do not prove that the issue is served, calibrated or fixable. That is the staging QA in [QA: Verify Each Hop](https://datadoghq.atlassian.net/wiki/spaces/FRM/pages/7445480972/QA+Verify+Each+Hop), run once per PR with `/fr:verify-agent-health-issue`. You need both.
+
+The CI job `new-e2e-agent-health` inherits the shared E2E triggers of `.on_e2e_main_release_or_rc` in `.gitlab-ci.yml`: main, release and RC pipelines, and changes to the shared E2E framework. It also runs when `comp/healthplatform/**` or `test/new-e2e/tests/agent-health/**` change. Otherwise it is manual on your PR, for example when your reporter lives in the admission probe or the DogStatsD drop detector. Start it by hand, or add your path to `.on_healthplatform_or_e2e_changes` in `.gitlab/test/e2e/e2e_agent_health.yml`.
+
 ### Running tests
 
 Unit and integration tests:
