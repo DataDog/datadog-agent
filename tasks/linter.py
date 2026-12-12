@@ -64,6 +64,15 @@ from tasks.libs.linter.gitlab_exceptions import (
     SingleGitlabLintFailure,
 )
 from tasks.libs.linter.go import run_lint_go
+from tasks.libs.linter.healthplatform_imports import (
+    POLICY_DOC as HEALTHPLATFORM_IMPORTS_POLICY,
+)
+from tasks.libs.linter.healthplatform_imports import (
+    REPO_ROOT as HEALTHPLATFORM_IMPORTS_ROOT,
+)
+from tasks.libs.linter.healthplatform_imports import (
+    lint as lint_healthplatform_imports,
+)
 from tasks.libs.linter.shell import DEFAULT_SHELLCHECK_EXCLUDES, shellcheck_linter
 from tasks.libs.owners.parsing import read_owners
 from tasks.libs.types.copyright import CopyrightLinter, LintFailure
@@ -1000,6 +1009,21 @@ def filenames(ctx):
 
     if failure:
         raise Exit(code=1)
+
+
+@task(iterable=["path"])
+def healthplatform_imports(_, path=None):
+    """Check Health Platform reporting imports; --path selects a Go file or directory (repeatable)."""
+    try:
+        paths = [Path(value).resolve() for value in path] if path else None
+        errors = lint_healthplatform_imports(HEALTHPLATFORM_IMPORTS_ROOT, paths)
+    except (OSError, ValueError, SyntaxError, ImportError) as error:
+        raise Exit(f"Health Platform import scan failed: {error}", code=1) from error
+    if errors:
+        for message in errors:
+            print(color_message(message, Color.RED), file=sys.stderr)
+        raise Exit(f"See {HEALTHPLATFORM_IMPORTS_POLICY}", code=1)
+    print("Health Platform reporting imports passed")
 
 
 @task(iterable=["path"])
