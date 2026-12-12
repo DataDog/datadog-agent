@@ -27,7 +27,7 @@ func TestKeyHashCache(t *testing.T) {
 	cache := cache.New(5*time.Minute, 10*time.Minute)
 	keyHashCache := newKeyHashCache(cache)
 
-	key := keyHashCache.computeKey("test-key")
+	key := keyHashCache.computeKey(0, "test-key")
 	_, found := keyHashCache.get(key)
 	require.False(t, found)
 
@@ -45,9 +45,11 @@ func TestKeyHashCache_ComputeKey(t *testing.T) {
 	keyHashCache := newKeyHashCache(cache.New(5*time.Minute, 10*time.Minute))
 	keys := make(map[keyHashCacheKey]struct{})
 	for i := 0; i < 100; i++ {
-		key := keyHashCache.computeKey(fmt.Sprintf("test-key-%d", i))
+		key := keyHashCache.computeKey(0, fmt.Sprintf("test-key-%d", i))
 		keys[key] = struct{}{}
 	}
 	// Make sure we have 100 unique keys
 	require.Equal(t, 100, len(keys))
+
+	require.NotEqual(t, keyHashCache.computeKey(0, "test-key"), keyHashCache.computeKey(1, "test-key"))
 }

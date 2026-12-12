@@ -49,13 +49,15 @@ func (m *keyHashCache) set(s keyHashCacheKey, v interface{}, expiration time.Dur
 	m.cache.Set(string(s), v, expiration)
 }
 
-func (m *keyHashCache) computeKey(s string) keyHashCacheKey {
+// computeKey returns the key for s prefixed with prefix; keys with different prefixes never collide.
+func (m *keyHashCache) computeKey(prefix byte, s string) keyHashCacheKey {
 	h1, h2 := murmur3.StringSum128(s)
 	var bytes [16]byte
 	binary.LittleEndian.PutUint64(bytes[0:], h1)
 	binary.LittleEndian.PutUint64(bytes[8:], h2)
 
-	buf := make([]byte, ascii85.MaxEncodedLen(len(bytes)))
-	n := ascii85.Encode(buf, bytes[:])
-	return keyHashCacheKey(buf[:n])
+	buf := make([]byte, 1+ascii85.MaxEncodedLen(len(bytes)))
+	buf[0] = prefix
+	n := ascii85.Encode(buf[1:], bytes[:])
+	return keyHashCacheKey(buf[:1+n])
 }

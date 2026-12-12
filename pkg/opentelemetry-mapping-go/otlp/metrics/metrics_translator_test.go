@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -2879,4 +2880,225 @@ func TestMapExponentialHistogramZeroCountOnlyAtMinimumScale(t *testing.T) {
 
 	require.Len(t, consumer.sketches, 1)
 	assert.Equal(t, int64(5), consumer.sketches[0].basic.Cnt)
+}
+
+// A cumulative histogram "h" tracks its extrema under "h.min" and "h.max", which other metrics may also be named.
+func TestMapCumulativeHistogramExtremaNameShared(t *testing.T) {
+	startTs := int(getProcessStartTime()) + 1
+	addSum := func(ms pmetric.MetricSlice, name string, ts int, val float64) {
+		m := ms.AppendEmpty()
+		m.SetName(name)
+		s := m.SetEmptySum()
+		s.SetIsMonotonic(true)
+		s.SetAggregationTemporality(pmetric.AggregationTemporalityCumulative)
+		p := s.DataPoints().AppendEmpty()
+		p.Attributes().PutStr("lower_bound", "-inf")
+		p.Attributes().PutStr("upper_bound", "inf")
+		p.SetStartTimestamp(seconds(startTs))
+		p.SetTimestamp(seconds(ts))
+		p.SetDoubleValue(val)
+	}
+	addHist := func(ms pmetric.MetricSlice, name string, ts int, count uint64) {
+		m := ms.AppendEmpty()
+		m.SetName(name)
+		m.SetEmptyHistogram().SetAggregationTemporality(pmetric.AggregationTemporalityCumulative)
+		p := m.Histogram().DataPoints().AppendEmpty()
+		p.SetStartTimestamp(seconds(startTs))
+		p.SetTimestamp(seconds(ts))
+		p.BucketCounts().FromRaw([]uint64{count})
+		p.SetCount(count)
+		p.SetSum(float64(count))
+	}
+	sketchByName := func(t *testing.T, c *mockFullConsumer, name string) sketch {
+		for _, sk := range c.sketches {
+			if sk.name == name {
+				return sk
+			}
+		}
+		require.Failf(t, "missing sketch", "no sketch named %q", name)
+		return sketch{}
+	}
+
+	tests := []struct {
+		name  string
+		add   func(ms pmetric.MetricSlice, i int)
+		check func(t *testing.T, c *mockFullConsumer)
+	}{
+		{
+			name: "cumulative sum",
+			add: func(ms pmetric.MetricSlice, i int) {
+				addSum(ms, "h.min", startTs+1+i, float64(100+50*i))
+				addSum(ms, "h.max", startTs+1+i, float64(200+70*i))
+			},
+			check: func(t *testing.T, c *mockFullConsumer) {
+				var minVals, maxVals []float64
+				for _, m := range c.metrics {
+					switch m.name {
+					case "h.min":
+						minVals = append(minVals, m.value)
+					case "h.max":
+						maxVals = append(maxVals, m.value)
+					}
+				}
+				assert.Equal(t, []float64{50}, minVals)
+				assert.Equal(t, []float64{70}, maxVals)
+			},
+		},
+		{
+			name: "cumulative histogram",
+			add: func(ms pmetric.MetricSlice, i int) {
+				addHist(ms, "h.min", startTs+1+i, uint64(10+5*i))
+				addHist(ms, "h.max", startTs+1+i, uint64(20+7*i))
+			},
+			check: func(t *testing.T, c *mockFullConsumer) {
+				assert.Equal(t, int64(5), sketchByName(t, c, "h.min").basic.Cnt)
+				assert.Equal(t, int64(7), sketchByName(t, c, "h.max").basic.Cnt)
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		for _, histFirst := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/histogram first %t", tt.name, histFirst), func(t *testing.T) {
+				tr := newTranslator(t, zap.NewNop())
+				var consumer *mockFullConsumer
+				for i := range 2 {
+					md := pmetric.NewMetrics()
+					ms := md.ResourceMetrics().AppendEmpty().ScopeMetrics().AppendEmpty().Metrics()
+					if !histFirst {
+						tt.add(ms, i)
+					}
+					h := ms.AppendEmpty()
+					h.SetName("h")
+					h.SetEmptyHistogram().SetAggregationTemporality(pmetric.AggregationTemporalityCumulative)
+					p := h.Histogram().DataPoints().AppendEmpty()
+					p.Attributes().PutStr("lower_bound", "-inf")
+					p.Attributes().PutStr("upper_bound", "inf")
+					p.SetStartTimestamp(seconds(startTs))
+					p.SetTimestamp(seconds(startTs + 1 + i))
+					// Bounds [3, 7] with new observations outside (3, 7] distinguish cached extrema from bucket fallback.
+					p.ExplicitBounds().FromRaw([]float64{3, 7})
+					if i == 0 {
+						p.BucketCounts().FromRaw([]uint64{0, 1, 0})
+						p.SetCount(1)
+						p.SetSum(5)
+						p.SetMin(5)
+						p.SetMax(5)
+					} else {
+						p.BucketCounts().FromRaw([]uint64{1, 1, 1})
+						p.SetCount(3)
+						p.SetSum(15)
+						p.SetMin(2)
+						p.SetMax(8)
+					}
+					if histFirst {
+						tt.add(ms, i)
+					}
+					consumer = &mockFullConsumer{}
+					require.NotPanics(t, func() {
+						_, err := tr.MapMetrics(t.Context(), md, consumer, nil)
+						require.NoError(t, err)
+					})
+				}
+
+				tt.check(t, consumer)
+				sk := sketchByName(t, consumer, "h")
+				assert.Equal(t, int64(2), sk.basic.Cnt)
+				assert.Equal(t, 2.0, sk.basic.Min)
+				assert.Equal(t, 8.0, sk.basic.Max)
+			})
+		}
+	}
+}
+
+func TestMapCumulativeCrossTypeCounterIsolation(t *testing.T) {
+	startTs := int(getProcessStartTime()) + 1
+	lb, ub := formatFloat(3), formatFloat(7)
+	addSum := func(ms pmetric.MetricSlice, name string, ts int, val float64, withBounds bool) {
+		m := ms.AppendEmpty()
+		m.SetName(name)
+		s := m.SetEmptySum()
+		s.SetIsMonotonic(true)
+		s.SetAggregationTemporality(pmetric.AggregationTemporalityCumulative)
+		p := s.DataPoints().AppendEmpty()
+		if withBounds {
+			p.Attributes().PutStr("lower_bound", lb)
+			p.Attributes().PutStr("upper_bound", ub)
+		}
+		p.SetStartTimestamp(seconds(startTs))
+		p.SetTimestamp(seconds(ts))
+		p.SetDoubleValue(val)
+	}
+	addHist := func(ms pmetric.MetricSlice, ts int, count uint64, sum float64, bounds []float64, buckets []uint64) {
+		m := ms.AppendEmpty()
+		m.SetName("foo")
+		m.SetEmptyHistogram().SetAggregationTemporality(pmetric.AggregationTemporalityCumulative)
+		p := m.Histogram().DataPoints().AppendEmpty()
+		p.SetStartTimestamp(seconds(startTs))
+		p.SetTimestamp(seconds(ts))
+		p.SetCount(count)
+		p.SetSum(sum)
+		p.ExplicitBounds().FromRaw(bounds)
+		p.BucketCounts().FromRaw(buckets)
+	}
+	vals := func(c *mockFullConsumer, name string, wantBound bool) (out []float64) {
+		for _, m := range c.metrics {
+			if m.name != name {
+				continue
+			}
+			if wantBound && (!slices.Contains(m.tags, "lower_bound:"+lb) || !slices.Contains(m.tags, "upper_bound:"+ub)) {
+				continue
+			}
+			out = append(out, m.value)
+		}
+		return out
+	}
+	run := func(t *testing.T, tr *defaultTranslator, add func(ms pmetric.MetricSlice, i int)) *mockFullConsumer {
+		var c *mockFullConsumer
+		for i := range 2 {
+			md := pmetric.NewMetrics()
+			add(md.ResourceMetrics().AppendEmpty().ScopeMetrics().AppendEmpty().Metrics(), i)
+			c = &mockFullConsumer{}
+			_, err := tr.MapMetrics(t.Context(), md, c, nil)
+			require.NoError(t, err)
+		}
+		return c
+	}
+
+	t.Run("sum, histogram, and summary", func(t *testing.T) {
+		c := run(t, newTranslator(t, zap.NewNop()), func(ms pmetric.MetricSlice, i int) {
+			ts := startTs + 1 + i
+			addSum(ms, "foo.count", ts, float64(100+50*i), false)
+			addSum(ms, "foo.sum", ts, float64(1000+700*i), false)
+			addHist(ms, ts, uint64(1+2*i), float64(10+30*i), nil, []uint64{uint64(1 + 2*i)})
+			sm := ms.AppendEmpty()
+			sm.SetName("foo")
+			sp := sm.SetEmptySummary().DataPoints().AppendEmpty()
+			sp.SetStartTimestamp(seconds(startTs))
+			sp.SetTimestamp(seconds(ts))
+			sp.SetCount(uint64(10 + 5*i))
+			sp.SetSum(float64(100 + 60*i))
+		})
+		assert.ElementsMatch(t, []float64{50, 2, 5}, vals(c, "foo.count", false))
+		assert.ElementsMatch(t, []float64{700, 30, 60}, vals(c, "foo.sum", false))
+	})
+
+	t.Run("sum and histogram buckets", func(t *testing.T) {
+		c := run(t, newTranslator(t, zap.NewNop()), func(ms pmetric.MetricSlice, i int) {
+			ts := startTs + 1 + i
+			addSum(ms, "foo", ts, float64(100+50*i), true)
+			addHist(ms, ts, uint64(1+3*i), float64(5+15*i), []float64{3, 7}, []uint64{0, uint64(1 + 3*i), 0})
+		})
+		assert.Equal(t, []float64{50}, vals(c, "foo", true))
+		require.Len(t, c.sketches, 1)
+		assert.Equal(t, int64(3), c.sketches[0].basic.Cnt)
+
+		tr := newTranslatorWithOptions(t, WithHistogramMode(HistogramModeCounters), WithNumberMode(NumberModeCumulativeToDelta))
+		c = run(t, tr, func(ms pmetric.MetricSlice, i int) {
+			ts := startTs + 1 + i
+			addSum(ms, "foo.bucket", ts, float64(100+50*i), true)
+			addHist(ms, ts, uint64(1+3*i), float64(5+15*i), []float64{3, 7}, []uint64{0, uint64(1 + 3*i), 0})
+		})
+		assert.ElementsMatch(t, []float64{50, 3}, vals(c, "foo.bucket", true))
+	})
 }

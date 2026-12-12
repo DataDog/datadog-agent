@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func newTestCache() *ttlCache {
@@ -272,5 +273,84 @@ func TestPutAndGetExtrema(t *testing.T) {
 			)
 		}
 
+	}
+}
+
+func TestWithNamespaceIsolation(t *testing.T) {
+	base := newTestCache()
+	prefixes := make(map[byte]struct{})
+	for _, ns := range []cacheNamespace{sumNamespace, histogramNamespace, exponentialHistogramNamespace, summaryNamespace} {
+		view := base.withNamespace(ns)
+		for _, kind := range []keyKind{counterKey, extremaKey} {
+			prefixes[view.computeKey(kind, dims)[0]] = struct{}{}
+		}
+	}
+	assert.Len(t, prefixes, 8)
+
+	hist := base.withNamespace(histogramNamespace)
+	_, first, _ := base.MonotonicDiff(dims, 1, 2, 10)
+	assert.True(t, first)
+	_, ok := hist.Diff(dims, 1, 3, 15)
+	assert.False(t, ok)
+	dx, first, _ := base.MonotonicDiff(dims, 1, 4, 14)
+	assert.False(t, first)
+	assert.Equal(t, 4.0, dx)
+
+	assert.False(t, hist.PutAndCheckMin(dims, 1, 2, 5))
+	dx, ok = hist.Diff(dims, 1, 4, 21)
+	require.True(t, ok)
+	assert.Equal(t, 6.0, dx)
+	assert.True(t, hist.PutAndCheckMin(dims, 1, 4, 3))
+}
+
+func TestEntryOfOtherTypeIsMissing(t *testing.T) {
+	cases := []struct {
+		name  string
+		kind  keyKind
+		wrong any
+		check func(t *testing.T, c *ttlCache)
+	}{
+		{
+			name: "monotonic diff", kind: counterKey, wrong: extrema{ts: 1, storedExtrema: 1},
+			check: func(t *testing.T, c *ttlCache) {
+				_, first, drop := c.MonotonicDiff(dims, 1, 2, 10)
+				assert.True(t, first)
+				assert.False(t, drop)
+				dx, first, _ := c.MonotonicDiff(dims, 1, 3, 15)
+				assert.False(t, first)
+				assert.Equal(t, 5.0, dx)
+			},
+		},
+		{
+			name: "diff", kind: counterKey, wrong: "unexpected",
+			check: func(t *testing.T, c *ttlCache) {
+				_, ok := c.Diff(dims, 1, 2, 10)
+				assert.False(t, ok)
+				dx, ok := c.Diff(dims, 1, 3, 15)
+				assert.True(t, ok)
+				assert.Equal(t, 5.0, dx)
+			},
+		},
+		{
+			name: "min", kind: extremaKey, wrong: numberCounter{ts: 1, value: 1},
+			check: func(t *testing.T, c *ttlCache) {
+				assert.False(t, c.PutAndCheckMin(dims, 1, 2, 10))
+				assert.True(t, c.PutAndCheckMin(dims, 1, 3, 5))
+			},
+		},
+		{
+			name: "max", kind: extremaKey, wrong: numberCounter{ts: 1, value: 1},
+			check: func(t *testing.T, c *ttlCache) {
+				assert.False(t, c.PutAndCheckMax(dims, 1, 2, 10))
+				assert.True(t, c.PutAndCheckMax(dims, 1, 3, 15))
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newTestCache()
+			c.cache.set(c.computeKey(tc.kind, dims), tc.wrong, 0)
+			require.NotPanics(t, func() { tc.check(t, c) })
+		})
 	}
 }

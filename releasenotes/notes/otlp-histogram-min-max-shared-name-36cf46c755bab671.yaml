@@ -1,0 +1,14 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    OTLP ingest no longer stops the Agent or the DDOT Collector when cumulative metrics
+    of different types share a derived name and attributes, such as a sum named
+    ``<name>.min`` alongside a cumulative histogram ``<name>``. Each OTLP metric type
+    now tracks its cumulative-to-delta state independently.
