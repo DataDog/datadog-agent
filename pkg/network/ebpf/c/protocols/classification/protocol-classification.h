@@ -283,18 +283,14 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
             goto tail_call;
         }
 
-        // Parse TLS handshake payload
-        tls_info_t *tags = __get_or_create_tls_enhanced_tags(&normalized_tup);
-        if (tags) {
-            // The packet is a TLS handshake, so trigger tail calls to extract metadata from the payload
-            __u32 offset = classification_ctx->skb_info.data_off + sizeof(tls_record_header_t);
-            __u32 data_end = classification_ctx->skb_info.data_end;
-            // is_tls accepts a handshake record only if it starts with a ClientHello or a ServerHello
-            tail_prog = is_tls_handshake_client_hello(skb, offset, data_end) ? CLASSIFICATION_TLS_CLIENT_PROG :
-                                                                                CLASSIFICATION_TLS_SERVER_PROG;
-            goto tail_call;
-        }
-        return;
+        // The packet is a TLS handshake, so trigger tail calls to extract metadata from the payload. Those programs
+        // create the tags entry, to keep this program within its size budget.
+        __u32 offset = classification_ctx->skb_info.data_off + sizeof(tls_record_header_t);
+        __u32 data_end = classification_ctx->skb_info.data_end;
+        // is_tls accepts a handshake record only if it starts with a ClientHello or a ServerHello
+        tail_prog = is_tls_handshake_client_hello(skb, offset, data_end) ? CLASSIFICATION_TLS_CLIENT_PROG :
+                                                                            CLASSIFICATION_TLS_SERVER_PROG;
+        goto tail_call;
     }
 
     // If we have already classified the encryption layer, we can skip the rest of the classification
@@ -384,7 +380,7 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
     }
     conn_tuple_t normalized_tup = classification_ctx->tuple;
     normalize_tuple(&normalized_tup);
-    tls_info_wrapper_t* tls_info = __get_tls_enhanced_tags_wrapper(&normalized_tup);
+    tls_info_wrapper_t* tls_info = __get_or_create_tls_enhanced_tags_wrapper(&normalized_tup);
     if (!tls_info) {
         return;
     }
@@ -580,7 +576,9 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
         }
         return;
     }
-    tls_info_wrapper_t* tls_info = get_tls_enhanced_tags_wrapper(&classification_ctx->tuple);
+    conn_tuple_t normalized_tup = classification_ctx->tuple;
+    normalize_tuple(&normalized_tup);
+    tls_info_wrapper_t* tls_info = __get_or_create_tls_enhanced_tags_wrapper(&normalized_tup);
     if (!tls_info) {
         return;
     }
