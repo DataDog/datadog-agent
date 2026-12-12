@@ -85,7 +85,7 @@ func (a *TestAgentDemultiplexer) SendSamplesWithoutAggregation(metrics metrics.M
 	a.Unlock()
 }
 
-func (a *TestAgentDemultiplexer) samples() (ontime []metrics.MetricSample, timed []metrics.MetricSample) {
+func (a *TestAgentDemultiplexer) Samples() (ontime []metrics.MetricSample, timed []metrics.MetricSample) {
 	a.Lock()
 	ontime = make([]metrics.MetricSample, len(a.aggregatedSamples))
 	timed = make([]metrics.MetricSample, len(a.noAggSamples))
@@ -123,7 +123,7 @@ func (a *TestAgentDemultiplexer) waitForSamples(timeout time.Duration, foundFunc
 	for {
 		select {
 		case <-ticker.C:
-			ontime, timed = a.samples()
+			ontime, timed = a.Samples()
 
 			// this case could always take priority on the timeout case, we have to make sure
 			// we've not timeout
