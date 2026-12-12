@@ -9990,13 +9990,13 @@ properties:
       metadata_enabled:
         node_type: setting
         type: boolean
-        default: false
+        default: true
         env_vars:
         - DD_SERVERLESS_INIT_METADATA_ENABLED
       aas_extension_metadata_enabled:
         node_type: setting
         type: boolean
-        default: false
+        default: true
         description: Enables Azure App Service extension metadata when metadata collection is enabled.
         env_vars:
         - DD_SERVERLESS_AAS_EXTENSION_METADATA_ENABLED
