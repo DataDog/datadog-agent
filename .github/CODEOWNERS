@@ -926,6 +926,8 @@
 /pkg/util/telemetry/                                                  @DataDog/fleet-remediation
 /pkg/util/tmplvar/                                                    @DataDog/container-platform
 /pkg/util/trivy/                                                      @DataDog/agent-security @DataDog/container-integrations
+/pkg/util/trivy/pins/                                                 @DataDog/agent-security
+/pkg/util/trivy/pins/trivy_pins.txt                                   # do not notify anyone
 /pkg/util/uuid/                                                       @DataDog/agent-runtimes
 /pkg/util/cgroups/                                                    @DataDog/container-integrations
 /pkg/util/retry/                                                      @DataDog/container-platform
