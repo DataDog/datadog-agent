@@ -13,6 +13,9 @@ go_library(
         "lexical.go",
         "path_match.go",
         "path_mode.go",
+        "pinned_open.go",
+        "pinned_open_other.go",
+        "pinned_open_windows.go",
         "portable.go",
         "portable_unix.go",
         "portable_windows.go",
@@ -73,6 +76,9 @@ go_library(
         "@rules_go//go/platform:solaris": [
             "@org_golang_x_sys//unix",
         ],
+        "@rules_go//go/platform:windows": [
+            "@org_golang_x_sys//windows",
+        ],
         "//conditions:default": [],
     }),
 )
@@ -89,6 +95,8 @@ dd_agent_go_test(
         "lexical_test.go",
         "native_devnull_test.go",
         "path_mode_nonwindows_test.go",
+        "pinned_open_other_test.go",
+        "pinned_open_windows_test.go",
         "sandbox_darwin_test.go",
         "sandbox_linux_test.go",
         "sandbox_test.go",
@@ -163,6 +171,10 @@ dd_agent_go_test(
         "@rules_go//go/platform:solaris": [
             "//pkg/rshell/allowedpaths/internal/writeopen",
             "@org_golang_x_sys//unix",
+        ],
+        "@rules_go//go/platform:windows": [
+            "//pkg/rshell/allowedpaths/internal/writeopen",
+            "@org_golang_x_sys//windows",
         ],
         "//conditions:default": [],
     }),

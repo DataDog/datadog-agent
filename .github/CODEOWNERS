@@ -689,6 +689,8 @@
 /pkg/metrics/                                                         @DataDog/agent-metric-pipelines
 /pkg/metrics/metricsource.go                                          @DataDog/agent-metric-pipelines @DataDog/agent-integrations
 /pkg/notableevents/                                                   @DataDog/windows-products
+/pkg/rshell/builtins/get-winevent/                                     @DataDog/windows-products
+/pkg/rshell/builtins/internal/wineventlog/                             @DataDog/windows-products
 /pkg/serializer/                                                      @DataDog/agent-metric-pipelines
 /pkg/serializer/internal/metrics/origin_mapping.go                    @DataDog/agent-metric-pipelines @DataDog/agent-integrations
 /pkg/serverless/                                                      @DataDog/serverless-azure-and-gcp
