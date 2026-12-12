@@ -192,8 +192,9 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		obfuscateRedisCompareValues(args, 1)
 
 	case "LINSERT":
-		// Obfuscate 4th argument:
-		// • LINSERT key BEFORE|AFTER pivot value
+		// Obfuscate the pivot and the element, which are both list elements:
+		// • LINSERT key BEFORE|AFTER pivot element
+		obfuscateRedisArgN(args, 2)
 		obfuscateRedisArgN(args, 3)
 
 	case "GEOHASH", "GEOPOS", "GEODIST", "LPUSH", "LPUSHX", "RPUSH",
@@ -486,6 +487,18 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		// • MSETNX key value [key value ...]
 		obfuscateRedisArgsStep(args, 0, 2)
 
+	case "COMMAND":
+		// Obfuscate the arguments of the command whose keys are extracted.
+		// • COMMAND GETKEYS command [arg [arg ...]]
+		// • COMMAND GETKEYSANDFLAGS command [arg [arg ...]]
+		switch strings.ToUpper(args[0]) {
+		case "GETKEYS", "GETKEYSANDFLAGS":
+			if len(args) > 2 {
+				args[2] = "?"
+				args = args[:3]
+			}
+		}
+
 	case "CONFIG":
 		// Obfuscate every value of the SET sub-command.
 		// • CONFIG SET parameter value [parameter value ...]
@@ -519,6 +532,20 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 			}
 			if strings.ToUpper(arg) == "SET" {
 				n = i
+			}
+		}
+
+	case "SSCAN", "ZSCAN":
+		// Obfuscate the MATCH pattern, which is matched against member values.
+		// • SSCAN key cursor [MATCH pattern] [COUNT count]
+		// • ZSCAN key cursor [MATCH pattern] [COUNT count]
+		for i := 2; i < len(args); i++ {
+			switch strings.ToUpper(args[i]) {
+			case "MATCH":
+				obfuscateRedisArgN(args, i+1)
+				i++
+			case "COUNT":
+				i++ // skip the count
 			}
 		}
 
