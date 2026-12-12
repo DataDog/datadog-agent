@@ -551,8 +551,8 @@ github.com/gkampitakis/go-diff v1.3.2 h1:Qyn0J9XJSDTgnsgHRdz9Zp24RaJeKMUHg2+PDZZ
 github.com/gkampitakis/go-diff v1.3.2/go.mod h1:LLgOrpqleQe26cte8s36HTWcTmMEur6OPYerdAAS9tk=
 github.com/gkampitakis/go-snaps v0.5.15 h1:amyJrvM1D33cPHwVrjo9jQxX8g/7E2wYdZ+01KS3zGE=
 github.com/gkampitakis/go-snaps v0.5.15/go.mod h1:HNpx/9GoKisdhw9AFOBT1N7DBs9DiHo/hGheFGBZ+mc=
-github.com/glaslos/ssdeep v1.0.0 h1:WsUwoekrlkTzi43/SBO1LXQIOQfkMc2lv4mPsBp3bd0=
-github.com/glaslos/ssdeep v1.0.0/go.mod h1:FFtDB/oyQPP8LaI8y0WIOa6LoAMQiIVG1YAqXxFJJio=
+github.com/glaslos/ssdeep v1.2.0 h1:FDb9LrTTR3mYVoN9rTvmvn9zNxdpVcQqrSxRvH7Wv+4=
+github.com/glaslos/ssdeep v1.2.0/go.mod h1:PI+GNHJZ0iw+HR2HkloWL7o0ALhJy6rGyp5aV0el/bQ=
 github.com/glebarez/go-sqlite v1.22.0 h1:uAcMJhaA6r3LHMTFgP0SifzgXg46yJkgxqyuyec+ruQ=
 github.com/glebarez/go-sqlite v1.22.0/go.mod h1:PlBIdHe0+aUEFn+r2/uthrWq4FxbzugL0L8Li6yQJbc=
 github.com/go-delve/delve v1.27.2 h1:dhcjFjiVoQI53uwsG7EqYiMhdvFuywsBZx4KDOK+sYE=
