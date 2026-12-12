@@ -173,6 +173,19 @@ func TestDarwinPrefixAssemblerWindow(t *testing.T) {
 		require.True(t, assembler.closed)
 	})
 
+	t.Run("Unanchored-No-Move-Down-After-Reorder-Limit", func(t *testing.T) {
+		var assembler darwinPrefixAssembler
+		start := uint32(1_000_000)
+		require.True(t, assembler.add(start, []byte("hello")))
+		// Past the reorder limit, short of the close limit
+		end := start + (darwinReorderLimit+darwinCloseLimit)/2
+		assembler.add(end-1, []byte{1})
+		require.GreaterOrEqual(t, assembler.progressed, uint64(darwinReorderLimit))
+		require.False(t, assembler.closed)
+		require.False(t, assembler.add(start-100, []byte("GET / HTTP/1.1\r\n")))
+		require.Equal(t, "hello", string(assembler.bytes()))
+	})
+
 	t.Run("Closes-After-Stream-Advances", func(t *testing.T) {
 		var assembler darwinPrefixAssembler
 		assembler.anchor(1000)
@@ -670,6 +683,43 @@ func TestDarwinPacketAnalyzerClientHelloStalledAfterSupportedVersions(t *testing
 	require.Equal(t, tlstags.OfferedTLSVersion12|tlstags.OfferedTLSVersion13, analysis.tlsTags.OfferedVersions)
 }
 
+// TestDarwinPacketAnalyzerInitialSequenceNumbers sends a ClientHello and then more data after a SYN, with initial
+// sequence numbers across the sequence space: the hello is classified, and the window closes only once the stream
+// has advanced darwinCloseLimit from its start.
+func TestDarwinPacketAnalyzerInitialSequenceNumbers(t *testing.T) {
+	const mss = 1448
+	hello := testDarwinClientHello()
+	for _, isn := range []uint32{0x12345678, 0x90000000, 0xFFFFF000} {
+		t.Run(fmt.Sprintf("ISN-%#x", isn), func(t *testing.T) {
+			analyzer := newDarwinPacketAnalyzer(10)
+			analyzer.process(12, true, false, &layers.TCP{Seq: isn, SYN: true})
+			send := func(offset int, payload []byte) darwinPacketAnalysis {
+				return analyzer.process(12, true, false, &layers.TCP{Seq: isn + 1 + uint32(offset), ACK: true, BaseLayer: layers.BaseLayer{Payload: payload}})
+			}
+			closed := func() bool {
+				analyzer.mu.Lock()
+				defer analyzer.mu.Unlock()
+				return analyzer.flows[12].outgoingPrefix.closed
+			}
+
+			analysis := send(0, hello)
+			require.Equal(t, protocols.TLS, analysis.protocolStack.Encryption)
+			require.Equal(t, tlstags.OfferedTLSVersion12|tlstags.OfferedTLSVersion13, analysis.tlsTags.OfferedVersions)
+			require.False(t, analysis.prefixTruncate)
+			require.False(t, closed())
+
+			offset := len(hello)
+			for ; offset+mss < darwinCloseLimit; offset += mss {
+				send(offset, make([]byte, mss))
+			}
+			require.False(t, closed(), "after %d bytes", offset)
+			analysis = send(offset, make([]byte, mss))
+			require.True(t, closed(), "after %d bytes", offset+mss)
+			require.Equal(t, tlstags.OfferedTLSVersion12|tlstags.OfferedTLSVersion13, analysis.tlsTags.OfferedVersions)
+		})
+	}
+}
+
 // TestClassifyDarwinTLSServerHelloWithoutExtensions checks that a TLS 1.2 ServerHello with no extensions publishes its
 // legacy version as the chosen one, alone and followed by more handshake messages in its record.
 func TestClassifyDarwinTLSServerHelloWithoutExtensions(t *testing.T) {
@@ -785,6 +835,51 @@ func TestClassifyDarwinTLSClientHelloWithoutSupportedVersions(t *testing.T) {
 
 // TestClassifyDarwinTLSClientHelloUnreadExtensions checks that the legacy version is not published as an offer when
 // the extensions, which can hold supported_versions, can't be read.
+// TestClassifyDarwinTLSClientHelloStopsAtSupportedVersions cuts a ClientHello inside an extension header after
+// supported_versions: the walk stops at supported_versions, so the offered versions are published.
+func TestClassifyDarwinTLSClientHelloStopsAtSupportedVersions(t *testing.T) {
+	hello := testDarwinClientHelloWithExtensions(
+		testDarwinClientSupportedVersionsExtension(tls.VersionTLS13, tls.VersionTLS12),
+		testDarwinExtension(0x0000, make([]byte, 20)), // server_name
+		testDarwinExtension(0x000a, make([]byte, 8)),  // supported_groups
+	)
+	// Two bytes into the supported_groups header
+	stack, tags := classifyDarwinPrefix(hello[:len(hello)-8-2])
+	require.Equal(t, protocols.TLS, stack.Encryption)
+	require.Equal(t, tlstags.OfferedTLSVersion12|tlstags.OfferedTLSVersion13, tags.OfferedVersions)
+}
+
+// TestClassifyDarwinTLSMalformedClientHello checks the ClientHello malformations the eBPF parser rejects: they publish
+// no offered version.
+func TestClassifyDarwinTLSMalformedClientHello(t *testing.T) {
+	oddCipherSuites := func() []byte {
+		body := binary.BigEndian.AppendUint16(nil, tls.VersionTLS12)
+		body = append(body, make([]byte, 32)...)
+		body = append(body, 0)                   // empty session_id
+		body = append(body, 0, 3, 0x13, 0x01, 0) // cipher_suites of odd length
+		body = append(body, 1, 0)                // one null compression method
+		extension := testDarwinClientSupportedVersionsExtension(tls.VersionTLS13)
+		body = binary.BigEndian.AppendUint16(body, uint16(len(extension)))
+		return testDarwinTLSRecord(tlsClientHello, append(body, extension...))
+	}
+	for _, tt := range []struct {
+		name  string
+		hello []byte
+	}{
+		{"Odd-Cipher-Suites-Length", oddCipherSuites()},
+		{"Supported-Versions-List-Shorter-Than-Extension", testDarwinClientHelloWithExtensions(testDarwinExtension(tlsSupportedVersion, []byte{2, 0x03, 0x04, 0x03, 0x03}))},
+		{"Supported-Versions-List-Past-Extension", testDarwinClientHelloWithExtensions(testDarwinExtension(tlsSupportedVersion, []byte{4, 0x03, 0x04}))},
+		{"Supported-Versions-Odd-Length", testDarwinClientHelloWithExtensions(testDarwinExtension(tlsSupportedVersion, []byte{3, 0x03, 0x04, 0x03}))},
+		{"Supported-Versions-Empty", testDarwinClientHelloWithExtensions(testDarwinExtension(tlsSupportedVersion, []byte{0}))},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			stack, tags := classifyDarwinPrefix(tt.hello)
+			require.Equal(t, protocols.TLS, stack.Encryption)
+			require.True(t, tags.IsEmpty(), "tags: %+v", tags)
+		})
+	}
+}
+
 func TestClassifyDarwinTLSClientHelloUnreadExtensions(t *testing.T) {
 	t.Run("Malformed", func(t *testing.T) {
 		stack, tags := classifyDarwinPrefix(testDarwinClientHelloWithExtensions([]byte{0x00, 0x17, 0x00, 0x10}))

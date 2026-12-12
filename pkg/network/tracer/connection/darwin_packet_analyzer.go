@@ -280,6 +280,9 @@ func (a *darwinPrefixAssembler) anchor(start uint32) {
 	}
 	if a.hasStart {
 		a.rebase(start)
+	} else {
+		// Progress is measured from the start of the stream.
+		a.highest = start
 	}
 	a.start, a.hasStart, a.anchored = start, true, true
 }
