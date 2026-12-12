@@ -29,6 +29,7 @@
 /.agents/*                                      @DataDog/agent-devx
 /.agents/skills/*                               @DataDog/agent-devx
 /.agents/skills/allium/                         @DataDog/single-machine-performance
+/.agents/skills/add-agent-health-issue/      @DataDog/fleet-remediation
 /.agents/skills/agent-supply-chain-newsletter/  @DataDog/agent-devx
 /.agents/skills/anomalydetection-run-gensim-scenario/ @DataDog/agent-anomaly-detection
 /.agents/skills/auto-jira/                      @DataDog/agent-devx
