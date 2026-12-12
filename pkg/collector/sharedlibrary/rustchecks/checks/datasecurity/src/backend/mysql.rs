@@ -10,13 +10,15 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use mysql::prelude::Queryable;
-use mysql::{Column, Conn, Error, OptsBuilder, Row, SslOpts, Value};
+use mysql::{Column, Conn, OptsBuilder, Row, SslOpts, Value};
 
 use crate::backend::{ScanData, ScanEngine, ScannedColumn};
 use crate::config::{Connection, SslMode, SubTask};
 
+mod error;
 mod text;
 
+use error::MysqlError;
 use text::{cell, data_type};
 
 const DEFAULT_PORT: u16 = 3306;
@@ -45,11 +47,11 @@ impl ScanEngine for MysqlEngine {
         let mut conn = connect(sub_task)?;
         let stmt = conn
             .prep(sub_task.query.as_str())
-            .map_err(map_error)
+            .map_err(MysqlError::from)
             .context("preparing mysql query")?;
         let rows: Vec<Row> = conn
             .exec(&stmt, ())
-            .map_err(map_error)
+            .map_err(MysqlError::from)
             .context("running mysql query")?;
         let rows = rows
             .into_iter()
@@ -67,11 +69,11 @@ impl ScanEngine for MysqlEngine {
 /// Opens a mysql connection for the sub task and sets up its session.
 fn connect(sub_task: &SubTask) -> Result<Conn> {
     let mut conn = Conn::new(connection_opts(sub_task)?)
-        .map_err(map_error)
+        .map_err(MysqlError::from)
         .context("connecting to mysql")?;
     for statement in init_statements(sub_task.timeout) {
         conn.exec_drop(statement, ())
-            .map_err(map_error)
+            .map_err(MysqlError::from)
             .context("setting up the mysql session")?;
     }
     Ok(conn)
@@ -109,12 +111,6 @@ fn init_statements(timeout: Duration) -> Vec<String> {
         "SET SESSION TRANSACTION READ ONLY".to_string(),
         format!("SET SESSION max_execution_time = {}", timeout.as_millis()),
     ]
-}
-
-/// The error reported for a failed mysql call.
-// shortcut: passes the driver error through, server message included; scrub it before release.
-fn map_error(err: Error) -> anyhow::Error {
-    anyhow::Error::new(err)
 }
 
 /// TLS options for the connection's `ssl` mode.
@@ -163,7 +159,9 @@ fn scanned_columns(columns: &[Column]) -> (Vec<usize>, Vec<ScannedColumn>) {
 
 #[cfg(test)]
 mod tests {
-    use mysql::Opts;
+    use std::net::TcpListener;
+
+    use mysql::{DriverError, Error, MySqlError, Opts};
 
     use super::*;
 
@@ -238,6 +236,72 @@ mod tests {
         ] {
             assert!(ssl_opts(&connection(mode)).is_err(), "{mode:?}");
         }
+    }
+
+    /// What a failed sub task reports for `err`, as the check formats it.
+    fn report(err: Error, context: &'static str) -> String {
+        format!(
+            "{:#}",
+            anyhow::Error::new(MysqlError::from(err)).context(context)
+        )
+    }
+
+    fn server_error(code: u16, state: &str, message: &str) -> Error {
+        Error::MySqlError(MySqlError {
+            code,
+            state: state.to_string(),
+            message: message.to_string(),
+        })
+    }
+
+    #[test]
+    fn server_errors_keep_only_the_code() {
+        // The server echoes part of the query back.
+        let syntax = server_error(
+            1064,
+            "42000",
+            "You have an error in your SQL syntax; check the manual that corresponds to your \
+             MySQL server version for the right syntax to use near 'DELETE FROM accounts' at line 1",
+        );
+        let reported = report(syntax, "preparing mysql query");
+        assert_eq!(
+            reported,
+            "preparing mysql query: mysql server error: ERROR 1064 (42000)"
+        );
+        assert!(!reported.contains("DELETE FROM accounts"));
+        let timeout = server_error(
+            3024,
+            "HY000",
+            "Query execution was interrupted, maximum statement execution time exceeded",
+        );
+        assert_eq!(
+            report(timeout, "running mysql query"),
+            "running mysql query: mysql server error: ERROR 3024 (HY000)"
+        );
+    }
+
+    #[test]
+    fn client_errors_keep_only_the_kind() {
+        assert_eq!(
+            report(
+                Error::DriverError(DriverError::ConnectTimeout),
+                "connecting to mysql"
+            ),
+            "connecting to mysql: mysql client error: timeout waiting for server"
+        );
+        // A port nothing listens on.
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let mut sub_task = sub_task(Duration::from_secs(5));
+        sub_task.connection.host = "127.0.0.1".to_string();
+        sub_task.connection.port = Some(port);
+        assert_eq!(
+            format!("{:#}", connect(&sub_task).err().unwrap()),
+            "connecting to mysql: mysql client error: connection failure"
+        );
     }
 
     #[test]

@@ -39,4 +39,4 @@ expected:
             taskId: e2e-datasec-mysql
             subTaskId: mysql-delete-all
             status: ERROR
-            failureReason: 'fetching sub task data: preparing mysql query: MySqlError { ERROR 1792 (25006): Cannot execute statement in a READ ONLY transaction. }'
+            failureReason: 'fetching sub task data: preparing mysql query: mysql server error: ERROR 1792 (25006)'
