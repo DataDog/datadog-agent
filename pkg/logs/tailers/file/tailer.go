@@ -12,12 +12,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"sync"
 	"time"
-
-	"go.uber.org/atomic"
 
 	"github.com/benbjohnson/clock"
 	"github.com/spf13/afero"
+	"go.uber.org/atomic"
 
 	"github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
@@ -117,7 +117,10 @@ type Tailer struct {
 
 	// didFileRotate is true when we are tailing a file after it has been rotated
 	didFileRotate *atomic.Bool
-
+	// stopImmediately is true when an in-place rotation cancelled further reads
+	stopImmediately *atomic.Bool
+	// readMu serializes Unix immediate stops with osFile.Read; it is released before decoder.InputChan().
+	readMu sync.Mutex
 	// cachedFileSize stores the file size from the last scan, used for rotation detection metrics
 	cachedFileSize *atomic.Int64
 
@@ -125,10 +128,10 @@ type Tailer struct {
 	rotationMismatchCacheActive  *atomic.Bool
 	rotationMismatchOffsetActive *atomic.Bool
 
-	// stop is monitored by the readForever component, and causes it to stop reading
-	// and close the channel to the decoder.
-	stop chan struct{}
-
+	// stop is closed to signal readForever to stop reading and close the channel
+	// to the decoder.
+	stop     chan struct{}
+	stopOnce sync.Once
 	// done is closed when the forwardMessages component has forwarded all messages.
 	done chan struct{}
 
@@ -221,12 +224,13 @@ func NewTailer(opts *TailerOptions) *Tailer {
 		closeTimeoutSetting:          closeTimeoutSetting,
 		rotationHandoffQuietPeriod:   handoffQuietPeriod,
 		windowsOpenFileTimeout:       windowsOpenFileTimeout,
-		stop:                         make(chan struct{}, 1),
+		stop:                         make(chan struct{}),
 		done:                         make(chan struct{}, 1),
 		forwardContext:               forwardContext,
 		stopForward:                  stopForward,
 		isFinished:                   atomic.NewBool(false),
 		didFileRotate:                atomic.NewBool(false),
+		stopImmediately:              atomic.NewBool(false),
 		cachedFileSize:               atomic.NewInt64(0),
 		rotationMismatchCacheActive:  atomic.NewBool(false),
 		rotationMismatchOffsetActive: atomic.NewBool(false),
@@ -320,14 +324,18 @@ func (t *Tailer) StartFromBeginning() error {
 	return t.Start(0, io.SeekStart)
 }
 
+// signalStop closes t.stop exactly once so readForever exits promptly.
+func (t *Tailer) signalStop() {
+	t.stopOnce.Do(func() {
+		close(t.stop)
+	})
+}
+
 // Stop stops the tailer and returns only after all in-flight messages have
 // been flushed to the output channel.
 func (t *Tailer) Stop() {
 	t.registry.SetTailed(t.Identifier(), false)
-	select {
-	case t.stop <- struct{}{}:
-	default: // already signalled
-	}
+	t.signalStop()
 	t.file.Source.RemoveInput(t.file.Path)
 	// wait for the decoder to be flushed
 	<-t.done
@@ -337,6 +345,32 @@ func (t *Tailer) Stop() {
 // to finish reading its file that has been log-rotated
 func (t *Tailer) StopAfterFileRotation() {
 	t.stopAfterFileRotation(false)
+}
+
+// StopImmediatelyAfterFileRotation stops the tailer immediately without waiting
+// out closeTimeout. Use this after an in-place copytruncate rotation where the
+// tailer's open descriptor still points to the same truncated file: there is no
+// separate rotated file left to drain, and continuing to read at the
+// pre-truncation offset would emit mid-line fragments and duplicate lines once
+// new writes grow past that offset.
+func (t *Tailer) StopImmediatelyAfterFileRotation() {
+	t.readMu.Lock()
+	t.stopImmediately.Store(true)
+	t.didFileRotate.Store(true)
+	t.signalStop()
+	t.readMu.Unlock()
+	t.file.Source.RemoveInput(t.file.Path)
+	go func() {
+		timer := time.NewTimer(t.closeTimeout)
+		defer timer.Stop()
+		select {
+		case <-t.done:
+		case <-timer.C:
+			log.Warnf("After rotation close timeout (%s), stopping forwarding of remaining buffered messages for file %q. Consider increasing %s",
+				t.closeTimeout, t.file.Path, t.closeTimeoutSetting)
+			t.stopForward()
+		}
+	}()
 }
 
 // StopAfterFileRotationForHandoff prepares the tailer to stop after it has
@@ -390,10 +424,7 @@ func (t *Tailer) stopAfterFileRotation(endWhenIdle bool) {
 			}
 		}
 		t.stopForward()
-		select {
-		case t.stop <- struct{}{}:
-		default: // already signalled
-		}
+		t.signalStop()
 	}()
 	t.file.Source.RemoveInput(t.file.Path)
 }
@@ -448,6 +479,11 @@ func (t *Tailer) readForever() {
 		log.Info("Closed", t.file.Path, "for tailer key", t.file.GetScanKey(), "read", t.Source().BytesRead.Load(), "bytes and", t.decoder.GetLineCount(), "lines")
 	}()
 	for {
+		select {
+		case <-t.stop:
+			return
+		default:
+		}
 		n, err := t.read()
 		if err != nil {
 			return
@@ -457,7 +493,7 @@ func (t *Tailer) readForever() {
 		t.movingSum.Add(int64(n))
 		select {
 		case <-t.stop:
-			if n != 0 && t.didFileRotate.Load() {
+			if n != 0 && t.didFileRotate.Load() && !t.stopImmediately.Load() {
 				log.Warn("Tailer stopped after rotation with remaining unread data")
 			}
 			// stop reading data from file
@@ -465,7 +501,9 @@ func (t *Tailer) readForever() {
 		default:
 			if n == 0 {
 				// wait for new data to come
-				t.wait()
+				if t.wait() {
+					return
+				}
 			}
 		}
 	}
@@ -485,6 +523,11 @@ func (t *Tailer) buildTailerTags() []string {
 // the input file.
 func (t *Tailer) IsFinished() bool {
 	return t.isFinished.Load()
+}
+
+// Done returns a channel closed once the tailer has flushed all messages and exited.
+func (t *Tailer) Done() <-chan struct{} {
+	return t.done
 }
 
 // IsHandoffDrain reports whether this rotated tailer drains while a replacement
@@ -561,9 +604,16 @@ func (t *Tailer) GetDetectedPattern() *regexp.Regexp {
 	return t.decoder.GetDetectedPattern()
 }
 
-// wait lets the tailer sleep for a bit
-func (t *Tailer) wait() {
-	time.Sleep(t.sleepDuration)
+// wait lets the tailer sleep for a bit, returning true early if stopped.
+func (t *Tailer) wait() bool {
+	timer := time.NewTimer(t.sleepDuration)
+	defer timer.Stop()
+	select {
+	case <-t.stop:
+		return true
+	case <-timer.C:
+		return false
+	}
 }
 
 func (t *Tailer) recordBytes(n int64) {

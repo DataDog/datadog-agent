@@ -18,16 +18,25 @@ import (
 // On Windows, log rotation is identified by the file size being smaller
 // than the last offset read.
 func (t *Tailer) DidRotate() (bool, error) {
+	rotation, err := t.DetectRotation()
+	return rotation != RotationNone, err
+}
+
+// DetectRotation checks whether the file has been log-rotated on Windows.
+// Because the Windows tailer does not hold an open file descriptor across reads
+// and stops reading once didFileRotate is set, any detected rotation is reported
+// as RotationRecreated so it uses the standard Windows rotation path.
+func (t *Tailer) DetectRotation() (RotationType, error) {
 	f, err := t.fileOpener.OpenLogFile(t.fullpath)
 	if err != nil {
-		return false, fmt.Errorf("open %q: %w", t.fullpath, err)
+		return RotationNone, fmt.Errorf("open %q: %w", t.fullpath, err)
 	}
 	defer f.Close()
 	lastReadOffset := t.lastReadOffset.Load()
 
 	st, err := f.Stat()
 	if err != nil {
-		return false, fmt.Errorf("stat %q: %w", f.Name(), err)
+		return RotationNone, fmt.Errorf("stat %q: %w", f.Name(), err)
 	}
 
 	// It is important to gather these values in this order, as both the file
@@ -41,8 +50,15 @@ func (t *Tailer) DidRotate() (bool, error) {
 
 	if fileSize < lastReadOffset {
 		log.Debugf("File rotation detected due to size change, lastReadOffset=%d, fileSize=%d", lastReadOffset, fileSize)
-		return true, nil
+		return RotationRecreated, nil
 	}
 
-	return false, nil
+	return RotationNone, nil
+}
+
+// IsSameFileAsPath always returns false on Windows, where the tailer does not
+// hold an open file descriptor across reads and stops reading once
+// didFileRotate is set.
+func (t *Tailer) IsSameFileAsPath() bool {
+	return false
 }

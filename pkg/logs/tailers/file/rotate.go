@@ -10,6 +10,20 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
+// RotationType describes whether and how a log file rotated.
+type RotationType int
+
+const (
+	// RotationNone indicates the file has not rotated.
+	RotationNone RotationType = iota
+	// RotationRecreated indicates the file at the path is a different underlying
+	// file (renamed/removed and recreated), or cannot be confirmed to be the same file.
+	RotationRecreated
+	// RotationTruncatedInPlace indicates the file at the path is the same underlying
+	// file (same inode on Unix) truncated in place, such as logrotate copytruncate.
+	RotationTruncatedInPlace
+)
+
 // detectAndRecordRotationSizeMismatches checks for size mismatches that indicate potential
 // missed rotations and records telemetry metrics. It updates the cached file size.
 func (t *Tailer) detectAndRecordRotationSizeMismatches(fileSize, lastReadOffset int64) {
