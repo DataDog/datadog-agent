@@ -40,9 +40,10 @@ static __always_inline void SSL_report_cert_side(conn_stats_ts_t *stats, void *s
     // the state is done with once it's both reported and published
     if (state->published) {
         bpf_map_delete_elem(&ssl_handshake_state, &key);
-    } else {
+    } else if (!state->reported) {
         state->reported = 1;
-        // the handshake is still active, so keep the state from the map cleaner
+        // the map cleaner gives a reported state longer, until the call that sent it returns.
+        // Only the first report counts, so a state whose call never returns still expires.
         state->cert_item.timestamp = bpf_ktime_get_ns();
     }
 }
@@ -71,8 +72,10 @@ static __always_inline void SSL_report_cert(conn_stats_ts_t *stats) {
 
 // Records a DER certificate that one side of the handshake of ssl_ctx sent, in wire order.
 // The first certificate of a flight is the leaf and starts the handshake state; the following
-// ones are its chain. A certificate that says it is not a CA can't be part of the chain, so it
-// starts a new flight. Callable from any probe that sees certificate DER, local or peer, inside
+// ones are its chain. A flight is sent whole, so once it is reported or published it is
+// complete, and a later certificate (serialized for another purpose, or a new handshake on a
+// reused SSL address) starts a new flight. So does a certificate that says it is not a CA,
+// since it can't be part of the chain. Callable from any probe that sees certificate DER, local or peer, inside
 // a call into the state machine; the flight is published when that call returns.
 static __always_inline void SSL_add_cert(void *ssl_ctx, cert_side_t side, data_t data) {
     __u32 zero = 0;
@@ -92,7 +95,7 @@ static __always_inline void SSL_add_cert(void *ssl_ctx, cert_side_t side, data_t
 
     ssl_handshake_key_t key = { .ssl_ctx = (__u64)ssl_ctx, .side = side };
     ssl_handshake_state_t *state = bpf_map_lookup_elem(&ssl_handshake_state, &key);
-    if (!state || cert->ca_status == CERT_CA_NO) {
+    if (!state || state->reported || state->published || cert->ca_status == CERT_CA_NO) {
         if (state) {
             // a connection may already point at the flight this one replaces
             SSL_publish_state(state);
@@ -129,8 +132,6 @@ static __always_inline void SSL_add_cert(void *ssl_ctx, cert_side_t side, data_t
     if (cert->aki.len) {
         state->cert_item.top_aki = cert->aki;
     }
-    // publish the longer chain
-    state->published = 0;
 }
 
 SEC("uprobe/i2d_X509")

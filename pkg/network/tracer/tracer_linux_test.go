@@ -5376,6 +5376,8 @@ type tlsCertTestCase struct {
 	keyFile    string
 	// clientCAFile makes the server require a client certificate, which the client sends
 	clientCAFile string
+	// lateCertFile is a DER certificate the server serializes later in the same handshake
+	lateCertFile string
 	expected     network.CertInfo
 	tags         []string
 }
@@ -5586,6 +5588,54 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 				"tls_cert_signature_algorithm:sha256-rsa",
 			},
 		},
+		// after sending its certificate, the server serializes a v1 certificate, which doesn't say
+		// whether it is a CA, in the same handshake call: it must not join the reported flight
+		"v1 certificate after the flight": {
+			serverAddr:   "127.0.0.1:8010",
+			certFile:     "example.com.crt",
+			keyFile:      "example.com.key",
+			lateCertFile: "late-v1.der",
+			expected: network.CertInfo{
+				SerialNumber: "4dcfeb0a16bcfddba47a1fae9d28b4bd0b9212e7",
+				Domain:       "example.com",
+				Validity: network.CertValidity{
+					NotBefore: time.Date(2025, time.October, 2, 18, 5, 2, 0, time.UTC),
+					NotAfter:  time.Date(2026, time.November, 6, 18, 5, 2, 0, time.UTC),
+				},
+				Algorithms:  network.CertAlgorithms{KeyAlgorithm: "rsa", KeySize: 2048, SignatureAlgorithm: "sha256-rsa"},
+				IssuerAKI:   "e40fc638a8bdda66661fe7d5e28493c0e90d2064",
+				ChainTopAKI: "e40fc638a8bdda66661fe7d5e28493c0e90d2064",
+			},
+			tags: []string{
+				"tls_cert_key_algorithm:rsa",
+				"tls_cert_key_size:2048",
+				"tls_cert_signature_algorithm:sha256-rsa",
+			},
+		},
+		// after sending its certificate, the server serializes one the parser rejects (its notAfter
+		// is a GeneralizedTime) in the same handshake call: it must not join the reported flight
+		"unparseable certificate after the flight": {
+			serverAddr:   "127.0.0.1:8011",
+			certFile:     "example.com.crt",
+			keyFile:      "example.com.key",
+			lateCertFile: "late-gentime.der",
+			expected: network.CertInfo{
+				SerialNumber: "4dcfeb0a16bcfddba47a1fae9d28b4bd0b9212e7",
+				Domain:       "example.com",
+				Validity: network.CertValidity{
+					NotBefore: time.Date(2025, time.October, 2, 18, 5, 2, 0, time.UTC),
+					NotAfter:  time.Date(2026, time.November, 6, 18, 5, 2, 0, time.UTC),
+				},
+				Algorithms:  network.CertAlgorithms{KeyAlgorithm: "rsa", KeySize: 2048, SignatureAlgorithm: "sha256-rsa"},
+				IssuerAKI:   "e40fc638a8bdda66661fe7d5e28493c0e90d2064",
+				ChainTopAKI: "e40fc638a8bdda66661fe7d5e28493c0e90d2064",
+			},
+			tags: []string{
+				"tls_cert_key_algorithm:rsa",
+				"tls_cert_key_size:2048",
+				"tls_cert_signature_algorithm:sha256-rsa",
+			},
+		},
 	}
 }
 
@@ -5630,6 +5680,9 @@ func testTLSCertParsing(t *testing.T, tc tlsCertTestCase, client *http.Client, m
 	}
 	if tc.clientCAFile != "" {
 		opts.ClientCAPath = certTestdataPath(t, tc.clientCAFile)
+	}
+	if tc.lateCertFile != "" {
+		opts.LateCertPath = certTestdataPath(t, tc.lateCertFile)
 	}
 	cmd := usmtestutil.HTTPPythonServer(t, tc.serverAddr, opts)
 

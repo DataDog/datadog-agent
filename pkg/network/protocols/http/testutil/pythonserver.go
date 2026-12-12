@@ -62,6 +62,24 @@ if len(sys.argv) >= 2 and sys.argv[1].lower() in YES:
     if len(sys.argv) >= 3 and sys.argv[2]:
         context.verify_mode = ssl.CERT_REQUIRED
         context.load_verify_locations(cafile=sys.argv[2])
+    if len(sys.argv) >= 4 and sys.argv[3]:
+        import ctypes
+        crypto = ctypes.CDLL(next(l.split()[-1] for l in open('/proc/self/maps') if 'libcrypto' in l))
+        crypto.d2i_X509.restype = ctypes.c_void_p
+        crypto.d2i_X509.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p), ctypes.c_long]
+        crypto.i2d_X509.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+        der = open(sys.argv[3], 'rb').read()
+        der_buf = ctypes.create_string_buffer(der, len(der))
+        der_ptr = ctypes.c_void_p(ctypes.addressof(der_buf))
+        late_cert = crypto.d2i_X509(None, ctypes.byref(der_ptr), len(der))
+        if not late_cert:
+            raise ValueError('cannot load ' + sys.argv[3])
+        def serialize_late_cert(conn, direction, version, content_type, msg_type, data):
+            # handshake message 20 is Finished
+            if direction == 'read' and int(content_type) == 22 and int(msg_type) == 20:
+                out = ctypes.c_void_p()
+                crypto.i2d_X509(late_cert, ctypes.byref(out))
+        context._msg_callback = serialize_late_cert
     httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
 try:
     print(f"Server running at https://{server_address[0]}:{server_address[1]}/")
@@ -89,7 +107,7 @@ func HTTPPythonServer(t *testing.T, addr string, options Options) *exec.Cmd {
 	scriptFile, err := writeTempFile("python_openssl_script", pythonSSLServer)
 	require.NoError(t, err)
 
-	cmd := exec.Command("python3", scriptFile.Name(), strconv.FormatBool(options.EnableTLS), options.ClientCAPath)
+	cmd := exec.Command("python3", scriptFile.Name(), strconv.FormatBool(options.EnableTLS), options.ClientCAPath, options.LateCertPath)
 	require.NoError(t, cmd.Start())
 
 	// Waiting for the server to be ready
