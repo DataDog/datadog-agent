@@ -1,0 +1,17 @@
+---
+enhancements:
+  - |
+    Add a new ``system_probe_config.max_procs_without_cpu_limit`` setting (default 8,
+    environment variable ``DD_SYSTEM_PROBE_CONFIG_MAX_PROCS_WITHOUT_CPU_LIMIT``) that
+    caps system-probe's GOMAXPROCS when no CPU limit is detected, including hosts and
+    VMs without a cgroup CPU quota. In that case GOMAXPROCS previously defaulted to
+    the number of host CPUs, which wasted CPU on very large hosts through Go runtime
+    and garbage-collection overhead. Set the value to 0 to disable the cap. The setting
+    has no effect when a CPU limit is set or the GOMAXPROCS environment variable is
+    set. By default the cap is skipped when runtime security (CWS), file integrity
+    monitoring, runtime usage (SBOM enrichment) or dynamic instrumentation is
+    enabled: those event consumers need enough parallelism to keep up with kernel
+    events, and a capped run drops them (observed in a lab with values as high as 16).
+    An explicit value applies to those configurations too. Network monitoring (NPM
+    network process events, the USM event stream) keeps the default cap. When
+    system-probe runs as a Windows service, this setting is not applied.

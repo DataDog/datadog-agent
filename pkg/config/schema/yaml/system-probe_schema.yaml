@@ -436,6 +436,28 @@ properties:
         node_type: setting
         type: integer
         default: 20000
+      max_procs_without_cpu_limit:
+        node_type: setting
+        type: integer
+        default: 8
+        env_vars:
+        - DD_SYSTEM_PROBE_CONFIG_MAX_PROCS_WITHOUT_CPU_LIMIT
+        visibility: public
+        description: |-
+          Maximum GOMAXPROCS value for system-probe when no CPU limit is detected,
+          including hosts and VMs without a cgroup CPU quota. Without a detectable
+          CPU limit, GOMAXPROCS defaults to the number of host CPUs, which can
+          waste CPU on very large hosts. Set to 0 to disable this cap. This setting
+          has no effect when a CPU limit is set or the GOMAXPROCS environment
+          variable is set. By default, the cap does not apply when runtime security
+          (CWS), file integrity monitoring, runtime usage (SBOM enrichment) or
+          dynamic instrumentation is enabled, because those event consumers need
+          enough parallelism to keep up with kernel events. Setting this value
+          explicitly caps those configurations too, which can make event processing
+          fall behind and drop events (observed in a lab with values as high as
+          16). Network monitoring (NPM network process events, the USM event
+          stream) keeps the default cap. When system-probe runs as a Windows
+          service, this setting is not applied.
       max_tracked_connections:
         node_type: setting
         type: integer

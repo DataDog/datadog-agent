@@ -145,9 +145,11 @@ func commands(globalParams *command.GlobalParams, execFn spliteExecFunc, executa
 		RunE: func(_ *cobra.Command, _ []string) error {
 			coreAgentIPC := coreAgentIPCEnabled(globalParams.ConfFilePath, globalParams.FleetPoliciesDirPath)
 			opts := []fx.Option{
-				fx.Invoke(func(_ log.Component) {
-					ddruntime.SetMaxProcs()
-				}),
+				// Sets system-probe's GOMAXPROCS at startup: from the cgroup CPU
+				// quota when one exists, otherwise capped by
+				// system_probe_config.max_procs_without_cpu_limit (skipped for
+				// CWS-class features, see setSystemProbeMaxProcs).
+				fx.Invoke(setSystemProbeMaxProcs),
 				fx.Supply(execFn),
 				fx.Supply(executableFn),
 				fx.Invoke(tryExecSPLite),
