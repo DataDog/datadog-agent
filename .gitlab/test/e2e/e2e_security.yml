@@ -6,13 +6,26 @@
   - !reference [.on_e2e_main_release_or_rc]
   - changes:
       paths:
+        - cmd/agent/dist/conf.d/sbom.d/conf.yaml.default
         - cmd/system-probe/modules/eventmonitor.go
+        - comp/core/autodiscovery/listeners/staticconfig.go
+        - comp/core/workloadfilter/baseimpl/filter_utils.go
+        - comp/core/workloadfilter/catalog/filter_config.go
+        - comp/core/workloadmeta/collectors/internal/containerd/containerd.go
+        - comp/core/workloadmeta/collectors/internal/containerd/image.go
         - comp/core/workloadmeta/collectors/internal/containerd/image_sbom_trivy.go
+        - comp/core/workloadmeta/collectors/internal/crio/containers.go
+        - comp/core/workloadmeta/collectors/internal/crio/crio.go
+        - comp/core/workloadmeta/collectors/internal/crio/image.go
         - comp/core/workloadmeta/collectors/internal/crio/image_sbom_trivy.go
+        - comp/core/workloadmeta/collectors/internal/docker/docker.go
         - comp/core/workloadmeta/collectors/internal/docker/image_sbom_trivy.go
         - comp/core/workloadmeta/collectors/internal/remote/sbomcollector/**/*
         - comp/core/workloadmeta/collectors/sbomutil/**/*
+        - comp/core/workloadmeta/init/init.go
+        - comp/forwarder/eventplatform/impl/pipelines_sbom.go
         - pkg/collector/corechecks/sbom/**/*
+        - pkg/config/schema/yaml/sbom.yaml
         - pkg/proto/datadog/sbom/**/*
         - pkg/proto/pbgo/sbom/**/*
         - pkg/sbom/**/*
@@ -32,6 +45,10 @@
         - pkg/security/rules/bundled/**/*
         - pkg/system-probe/config/adjust_security.go
         - pkg/system-probe/config/config.go
+        - pkg/util/containerd/**/*
+        - pkg/util/containers/image/**/*
+        - pkg/util/crio/**/*
+        - pkg/util/docker/**/*
         - pkg/util/trivy/**/*
         - test/fakeintake/aggregator/sbomAggregator.go
         - test/new-e2e/tests/sbom/**/*
