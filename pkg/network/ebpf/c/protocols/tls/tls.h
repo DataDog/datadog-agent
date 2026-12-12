@@ -972,9 +972,10 @@ static __always_inline tls_key_exchange_t tls12_key_exchange(__u16 cipher_suite)
 // field, into found.
 // ECDHE (RFC 8422 Section 5.4): curve_type(1), then for a named curve the NamedCurve(2), which goes to
 // key_exchange_group. Explicit curves are reported as the code points that stand for them.
-// DHE (RFC 5246 Section 7.4.3): the length(2) of dh_p, in bytes, which must fit in the message of length msg_length.
-// It goes to dhe_prime_size in 64-bit units, rounded to the nearest, which also absorbs a leading zero byte. A prime
-// too large for the byte, above 16,320 bits, is left unknown.
+// DHE (RFC 5246 Section 7.4.3): the length(2) of dh_p, in bytes, which must fit in the message of length msg_length,
+// then its first byte. Without a leading zero byte, the length goes to dhe_prime_size in 64-bit units, rounded down
+// so that a weak prime is never reported as a stronger one. A prime shorter than 64 bits is malformed, and one too
+// large for the byte, above 16,383 bits, is left unknown.
 static __always_inline tls_flight_status_t parse_server_key_exchange(__u32 field, __u32 msg_length, __u8 key_exchange, tls_info_t *found) {
     if (key_exchange == TLS_KEY_EXCHANGE_ECDHE) {
         __u16 group = 0;
@@ -997,8 +998,14 @@ static __always_inline tls_flight_status_t parse_server_key_exchange(__u32 field
     }
 
     __u32 prime_length = field >> 16;
-    __u32 units = (prime_length + 4) / 8;
-    if (units == 0 || prime_length + 2 > msg_length) {
+    if (prime_length == 0 || prime_length + 2 > msg_length) {
+        return TLS_FLIGHT_MALFORMED;
+    }
+    if (((field >> 8) & 0xFF) == 0) {
+        prime_length--;
+    }
+    __u32 units = prime_length / 8;
+    if (units == 0) {
         return TLS_FLIGHT_MALFORMED;
     }
     if (units <= 0xFF) {

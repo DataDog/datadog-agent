@@ -258,10 +258,39 @@ func skeWalkTests() []skeWalkTest {
 		{
 			// A prime encoded with a leading zero byte
 			name:      "DHE-2048-Leading-Zero",
-			flight:    oneRecord(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dheServerKeyExchange(257), done),
-			segments:  whole(oneRecord(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dheServerKeyExchange(257), done)),
+			flight:    oneRecord(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dheLeadingZeroServerKeyExchange(257), done),
+			segments:  whole(oneRecord(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dheLeadingZeroServerKeyExchange(257), done)),
 			primeSize: 32,
 			outcome:   parsed,
+		},
+		{
+			// 256 bytes with a leading zero byte is a 2040-bit prime, reported as 1984 bits, not 2048.
+			name:      "DHE-2040-Leading-Zero-Rounds-Down",
+			flight:    oneRecord(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dheLeadingZeroServerKeyExchange(256), done),
+			segments:  whole(oneRecord(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dheLeadingZeroServerKeyExchange(256), done)),
+			primeSize: 31,
+			outcome:   parsed,
+		},
+		{
+			// Sizes between 64-bit steps round down, so a weak prime is never reported as a stronger one.
+			name:      "DHE-2016-Rounds-Down",
+			flight:    oneRecord(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dheServerKeyExchange(252), done),
+			segments:  whole(oneRecord(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dheServerKeyExchange(252), done)),
+			primeSize: 31,
+			outcome:   parsed,
+		},
+		{
+			name:      "DHE-1000-Rounds-Down",
+			flight:    oneRecord(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dheServerKeyExchange(125), done),
+			segments:  whole(oneRecord(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dheServerKeyExchange(125), done)),
+			primeSize: 15,
+			outcome:   parsed,
+		},
+		{
+			name:     "DHE-Prime-Shorter-Than-64-Bits",
+			flight:   recordPerMessage(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dheServerKeyExchange(7), done),
+			segments: whole(recordPerMessage(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dheServerKeyExchange(7), done)),
+			outcome:  malformed,
 		},
 		{
 			name:     "ECDHE-Explicit-Prime-Curve",
@@ -444,9 +473,10 @@ func skeWalkTests() []skeWalkTest {
 			walks:        2,
 		},
 		{
+			// Cut in the Certificate, so a walk started by mistake would still be pending.
 			name:     "RSA-Key-Exchange-Not-Walked",
 			flight:   recordPerMessage(tls12ServerHello(tlsRSAWithAES128GCMSHA256), cert, done),
-			segments: whole(recordPerMessage(tls12ServerHello(tlsRSAWithAES128GCMSHA256), cert, done)),
+			segments: [][2]int{{0, firstCut}},
 		},
 		{
 			// An ECDHE_PSK ServerKeyExchange starts with a PSK identity hint.
@@ -714,9 +744,20 @@ func ecdheServerKeyExchange(curveType byte, group uint16) []byte {
 
 // dheServerKeyExchange returns a DHE ServerKeyExchange with a prime of primeLen bytes.
 func dheServerKeyExchange(primeLen int) []byte {
+	return dheServerKeyExchangeWithPrime(bytes.Repeat([]byte{0xff}, primeLen))
+}
+
+// dheLeadingZeroServerKeyExchange returns a DHE ServerKeyExchange whose prime of primeLen bytes starts with a zero
+// byte, as an encoder that treats it as a signed integer writes it.
+func dheLeadingZeroServerKeyExchange(primeLen int) []byte {
+	return dheServerKeyExchangeWithPrime(append([]byte{0}, bytes.Repeat([]byte{0xff}, primeLen-1)...))
+}
+
+func dheServerKeyExchangeWithPrime(prime []byte) []byte {
+	primeLen := len(prime)
 	var params []byte
 	params = binary.BigEndian.AppendUint16(params, uint16(primeLen))
-	params = append(params, bytes.Repeat([]byte{0xff}, primeLen)...)
+	params = append(params, prime...)
 	params = append(params, 0, 1, 2) // dh_g
 	params = binary.BigEndian.AppendUint16(params, uint16(primeLen))
 	params = append(params, bytes.Repeat([]byte{0x42}, primeLen)...) // dh_Ys
