@@ -403,10 +403,10 @@ func (r *secretResolver) setupRefreshInterval(rd *rand.Rand) *clock.Ticker {
 		}
 		// Scatter when the refresh happens within the interval, with a minimum of 1 second
 		r.scatterDuration = time.Duration(int63) + time.Second
-		log.Debugf("Secrets refresh using scatter, first refresh will be in %d seconds", r.scatterDuration)
+		log.Debugf("Secrets refresh using scatter, first refresh will be in %s", r.scatterDuration)
 	} else {
 		r.scatterDuration = r.refreshInterval
-		log.Debugf("Secrets refresh not using scatter, refresh in %d seconds", r.scatterDuration)
+		log.Debugf("Secrets refresh not using scatter, refresh in %s", r.scatterDuration)
 	}
 
 	return r.clk.Ticker(r.scatterDuration)
