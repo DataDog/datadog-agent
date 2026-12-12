@@ -55,8 +55,13 @@ dd_agent_go_test(
     ]],
     include_default = False,
     deps = [
+        "//comp/core/workloadfilter/def",
         "//comp/core/workloadmeta/def",
+        "//pkg/util/docker",
+        "@com_github_moby_moby_api//types/container",
+        "@com_github_moby_moby_api//types/events",
         "@com_github_moby_moby_api//types/image",
+        "@com_github_moby_moby_client//:client",
         "@com_github_opencontainers_image_spec//specs-go/v1:specs-go",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
