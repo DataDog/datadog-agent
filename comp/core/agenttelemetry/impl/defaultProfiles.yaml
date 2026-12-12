@@ -692,6 +692,10 @@ profiles:
       - name: injector.crashes_during_injection
         preserve_tags:
           - ddinjector_version
+      - name: injector.crashes_during_injection_by_exit_class
+        preserve_tags:
+          - ddinjector_version
+          - exit_class
       - name: injector.crashes_post_injection
         preserve_tags:
           - ddinjector_version

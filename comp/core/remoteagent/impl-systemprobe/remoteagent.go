@@ -222,6 +222,7 @@ func (r *remoteagentImpl) GetTelemetry(_ context.Context, _ *pbcore.GetTelemetry
 		"injector__pe_injection_context_allocated",
 		"injector__pe_injection_context_cleanedup",
 		"injector__crashes_during_injection",
+		"injector__crashes_during_injection_by_exit_class",
 		"injector__crashes_post_injection",
 		"injector__boot_recovery_crash_boots_detected",
 		"injector__boot_recovery_driver_self_disabled",
