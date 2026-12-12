@@ -322,6 +322,51 @@ func TestBuildMySQLConnection(t *testing.T) {
 			want:       connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-full", SSLRootCert: "/ca.pem"},
 		},
 		{
+			name:     "verify_mode true without CA verifies against the system CAs",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"verify_mode": true}},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-ca", SSLRootCert: "system"},
+		},
+		{
+			name:     "verify_mode strings are case-insensitive, optional verifies",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"verify_mode": "Required"}},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-ca", SSLRootCert: "system"},
+		},
+		{
+			name:     "verify_mode optional verifies",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"verify_mode": "optional"}},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-ca", SSLRootCert: "system"},
+		},
+		{
+			name:     "verify_mode true keeps the CA mapping",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "verify_mode": "yes"}},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-full", SSLRootCert: "/ca.pem"},
+		},
+		{
+			name:     "verify_mode false with CA and no host name check requires TLS only",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "check_hostname": false, "verify_mode": "NONE"}},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "require"},
+		},
+		{
+			name:     "verify_mode false with CA and host name check fails",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "verify_mode": false}},
+			wantErr:  true,
+		},
+		{
+			name:     "verify_mode false without CA requires TLS only, check_hostname needs a CA",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"check_hostname": true, "verify_mode": "0"}},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "require"},
+		},
+		{
+			name:     "verify_mode int is ignored",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"verify_mode": 1}},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "require"},
+		},
+		{
+			name:     "unknown verify_mode is ignored",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "verify_mode": "CERT_NONE"}},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-full", SSLRootCert: "/ca.pem"},
+		},
+		{
 			name:     "socket-only instance fails",
 			instance: map[string]any{"sock": "/var/run/mysqld/mysqld.sock"},
 			wantErr:  true,
@@ -358,7 +403,6 @@ func TestMySQLSSLWarnsOnUnsupportedOptions(t *testing.T) {
 		want     string
 	}{
 		{"capath", map[string]any{"host": "db", "ssl": map[string]any{"capath": "/certs"}}, `ssl option "capath" is not supported`},
-		{"verify_mode", map[string]any{"host": "db", "ssl": map[string]any{"verify_mode": "CERT_REQUIRED"}}, `ssl option "verify_mode" is not supported`},
 		{"defaults_file", map[string]any{"host": "db", "defaults_file": "/etc/my.cnf"}, "defaults_file is not supported"},
 		{"supported options", map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "cert": "/c.pem", "key": "/k.pem"}}, ""},
 	}

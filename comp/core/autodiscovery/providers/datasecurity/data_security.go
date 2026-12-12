@@ -373,23 +373,32 @@ func buildMySQLConnection(instance map[string]any, e entity, enforceSSL bool) (c
 	if conn.Password == "" {
 		conn.Password = instanceString(instance, "pass")
 	}
-	setMySQLSSL(&conn, instance, enforceSSL)
+	if err := setMySQLSSL(&conn, instance, enforceSSL); err != nil {
+		return connection{}, fmt.Errorf("mysql host %q: %w", host, err)
+	}
 	return conn, nil
 }
 
-// setMySQLSSL translates the mysql integration's `ssl` mapping (ca, cert, key, check_hostname)
-// to the check's ssl mode and files. Without a mapping, or with an empty one (no TLS for the
-// integration either), the mode is left unset (the check tries TLS and falls back to plaintext);
-// with one, TLS is required, and a `ca` also verifies the server certificate, and its host name
-// unless check_hostname is false. When enforcing, an unset mode is elevated to require.
-func setMySQLSSL(conn *connection, instance map[string]any, enforceSSL bool) {
+// setMySQLSSL translates the mysql integration's `ssl` mapping (ca, cert, key, check_hostname,
+// verify_mode) to the check's ssl mode and files. Without a mapping, or with an empty one (no TLS
+// for the integration either), the mode is left unset (the check tries TLS and falls back to
+// plaintext); with one, TLS is required, and a `ca` also verifies the server certificate, and its
+// host name unless check_hostname is false. verify_mode overrides whether the certificate is
+// verified, as in pymysql. When enforcing, an unset mode is elevated to require.
+func setMySQLSSL(conn *connection, instance map[string]any, enforceSSL bool) error {
 	ssl, isMapping := instance["ssl"].(map[string]any)
 	if isMapping && len(ssl) > 0 {
 		conn.SSLMode = sslRequire
-		if ca := instanceString(ssl, "ca"); ca != "" {
+		ca := instanceString(ssl, "ca")
+		// pymysql checks the host name only with a CA file.
+		checkHostname := ca != ""
+		if value, ok := ssl["check_hostname"].(bool); ok && !value {
+			checkHostname = false
+		}
+		if ca != "" {
 			conn.SSLRootCert = ca
 			conn.SSLMode = sslVerifyFull
-			if checkHostname, ok := ssl["check_hostname"].(bool); ok && !checkHostname {
+			if !checkHostname {
 				conn.SSLMode = sslVerifyCA
 				// The check can't drop the system roots: native-tls only adds the CA to them.
 				log.Warnf("mysql host %q: ssl ca with check_hostname false is scanned as verify-ca, which also trusts the system CA store, unlike the mysql integration", conn.Host)
@@ -399,8 +408,21 @@ func setMySQLSSL(conn *connection, instance map[string]any, enforceSSL bool) {
 		conn.SSLCert = instanceString(ssl, "cert")
 		conn.SSLKey = instanceString(ssl, "key")
 		conn.SSLPassword = instanceString(ssl, "password")
+		switch verify, ok := mysqlVerifyMode(ssl["verify_mode"]); {
+		case !ok:
+		case verify && ca == "":
+			// Verify against the system CAs; without a CA file pymysql doesn't check the host name.
+			conn.SSLRootCert = "system"
+			conn.SSLMode = sslVerifyCA
+		case !verify && checkHostname:
+			// pymysql raises ValueError: no verification with a host name check.
+			return errors.New("ssl verify_mode disables certificate verification, which requires check_hostname false")
+		case !verify:
+			conn.SSLRootCert = ""
+			conn.SSLMode = sslRequire
+		}
 		// The integration passes these to pymysql; the check has no equivalent.
-		for _, key := range []string{"capath", "verify_mode"} {
+		for _, key := range []string{"capath"} {
 			if _, ok := ssl[key]; ok {
 				log.Warnf("mysql host %q: ssl option %q is not supported by the data security scan and is ignored", conn.Host, key)
 			}
@@ -413,6 +435,25 @@ func setMySQLSSL(conn *connection, instance map[string]any, enforceSSL bool) {
 		log.Infof("data_security.enforce_ssl enabled: requiring TLS for mysql host %q", conn.Host)
 		conn.SSLMode = sslRequire
 	}
+	return nil
+}
+
+// mysqlVerifyMode parses the integration's ssl verify_mode as pymysql does: whether the server
+// certificate is verified, and false for ok when the value is absent or unknown, in which case
+// verification follows the CA file.
+func mysqlVerifyMode(value any) (verify bool, ok bool) {
+	switch v := value.(type) {
+	case bool:
+		return v, true
+	case string:
+		switch strings.ToLower(v) {
+		case "required", "optional", "1", "true", "yes":
+			return true, true
+		case "none", "0", "false", "no":
+			return false, true
+		}
+	}
+	return false, false
 }
 
 func instanceString(instance map[string]any, key string) string {
