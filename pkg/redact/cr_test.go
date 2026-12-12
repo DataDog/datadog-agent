@@ -3,8 +3,6 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-//go:build kubeapiserver
-
 package redact
 
 import (
@@ -668,6 +666,71 @@ func TestScrubUnstructuredPodSpecs(t *testing.T) {
 			headers, _, err := unstructured.NestedSlice(container, "livenessProbe", "httpGet", "httpHeaders")
 			assert.NoError(t, err)
 			assert.Equal(t, []interface{}{map[string]interface{}{"name": "X-API-Key", "value": redactedSecret}}, headers)
+		})
+	}
+}
+
+func TestScrubUnstructuredEmbeddedContainers(t *testing.T) {
+	for _, field := range []string{"containers", "initContainers", "ephemeralContainers"} {
+		t.Run(field, func(t *testing.T) {
+			container := map[string]interface{}{
+				"name":    "app",
+				"command": []interface{}{"app", "--password"},
+				"args":    []interface{}{"command-canary", "--api_key=args-canary", "--port=8080"},
+				"unknown": map[string]interface{}{"generation": int64(9007199254740993)},
+			}
+			expected := map[string]interface{}{
+				"name":    "app",
+				"command": []interface{}{"app", redactedSecret},
+				"args":    []interface{}{redactedSecret, redactedSecret, "--port=8080"},
+				"unknown": map[string]interface{}{"generation": int64(9007199254740993)},
+			}
+			for _, probe := range []string{"livenessProbe", "readinessProbe", "startupProbe"} {
+				container[probe] = map[string]interface{}{
+					"exec": map[string]interface{}{"command": []interface{}{"app", "--password", "probe-command-canary"}},
+					"httpGet": map[string]interface{}{"httpHeaders": []interface{}{
+						map[string]interface{}{"name": "X-API_KEY", "value": "header-canary"},
+						map[string]interface{}{"name": "Accept", "value": "application/json"},
+					}},
+				}
+				expected[probe] = map[string]interface{}{
+					"exec": map[string]interface{}{"command": []interface{}{"app", redactedSecret, redactedSecret}},
+					"httpGet": map[string]interface{}{"httpHeaders": []interface{}{
+						map[string]interface{}{"name": "X-API_KEY", "value": redactedSecret},
+						map[string]interface{}{"name": "Accept", "value": "application/json"},
+					}},
+				}
+			}
+			// Custom resources need not put their container lists under a Pod spec.
+			r := &unstructured.Unstructured{Object: map[string]interface{}{
+				"apiVersion": "example.com/v1", "kind": "Widget",
+				"spec": map[string]interface{}{"workload": map[string]interface{}{field: []interface{}{container}}},
+			}}
+
+			ScrubUnstructured(r, NewDefaultDataScrubber())
+
+			assert.Equal(t, expected, container)
+		})
+	}
+}
+
+func TestScrubUnstructuredMalformedEmbeddedContainers(t *testing.T) {
+	for _, field := range []string{"containers", "initContainers", "ephemeralContainers"} {
+		t.Run(field, func(t *testing.T) {
+			workload := map[string]interface{}{
+				field: []interface{}{map[string]interface{}{
+					"args": []interface{}{"--password", "command-canary"},
+					"env":  "invalid-container-env",
+				}},
+				"port": "8080",
+			}
+			r := &unstructured.Unstructured{Object: map[string]interface{}{
+				"apiVersion": "example.com/v1", "kind": "Widget", "spec": workload,
+			}}
+
+			ScrubUnstructured(r, NewDefaultDataScrubber())
+
+			assert.Equal(t, map[string]interface{}{field: redactedSecret, "port": "8080"}, workload)
 		})
 	}
 }
