@@ -19,7 +19,6 @@
   "comp/core/workloadmeta/collectors/internal/remote/generic_test.go": 1,
   "comp/core/workloadmeta/collectors/internal/remote/processcollector/process_collector_test.go": 1,
   "comp/core/workloadmeta/collectors/internal/remote/workloadmeta/workloadmeta_test.go": 1,
-  "comp/core/workloadmeta/server/server_test.go": 1,
   "comp/dataplane/preflightmode/impl/preflightmode_test.go": 1,
   "comp/dogstatsd/listeners/named_pipe_windows_test.go": 1,
   "comp/dogstatsd/listeners/udp_integration_test.go": 1,
