@@ -99,7 +99,7 @@ func TestECSFargate(t *testing.T) {
 					"datadog-agent": {
 						Cpu:   pulumi.IntPtr(0),
 						Name:  pulumi.String("datadog-agent"),
-						Image: pulumi.String(getAgentFullImagePath(awsEnv.CommonEnvironment)),
+						Image: pulumi.String(getAgentFullImagePath(&awsEnv)),
 						Command: pulumi.ToStringArray([]string{
 							"sh",
 							"-c",
@@ -140,8 +140,9 @@ func TestECSFargate(t *testing.T) {
 						LogConfiguration: ecsResources.GetFirelensLogConfiguration(pulumi.String("datadog-agent"), pulumi.String(ecsFgInstanceIDPrefix), apiKeyParam.Name),
 					},
 					"ubuntu-with-tracer": {
-						Cpu:       pulumi.IntPtr(0),
-						Name:      pulumi.String("ubuntu-with-tracer"),
+						Cpu:  pulumi.IntPtr(0),
+						Name: pulumi.String("ubuntu-with-tracer"),
+						// ast-grep-ignore: no-e2e-unproxied-registry-go -- ECS Fargate control plane pulls unauthenticated public images
 						Image:     pulumi.String("public.ecr.aws/lts/ubuntu:22.04"),
 						Essential: pulumi.BoolPtr(false),
 						EntryPoint: pulumi.ToStringArray([]string{
@@ -186,7 +187,7 @@ func TestECSFargate(t *testing.T) {
 					"cws-instrumentation-init": {
 						Cpu:       pulumi.IntPtr(0),
 						Name:      pulumi.String("cws-instrumentation-init"),
-						Image:     pulumi.String(getCWSInstrumentationFullImagePath(awsEnv.CommonEnvironment)),
+						Image:     pulumi.String(getCWSInstrumentationFullImagePath(&awsEnv)),
 						Essential: pulumi.BoolPtr(false),
 						Command: pulumi.ToStringArray([]string{
 							"/cws-instrumentation",
@@ -285,29 +286,31 @@ func (s *ecsFargateSuite) TestSelftests() {
 }
 
 const (
+	// ast-grep-ignore: no-e2e-unproxied-registry-go -- ECS Fargate control plane pulls unauthenticated public images
 	cwsInstrumentationDefaultImagePath = "public.ecr.aws/datadog/cws-instrumentation:rc"
-	agentDefaultImagePath              = "public.ecr.aws/datadog/agent:7-rc"
+	// ast-grep-ignore: no-e2e-unproxied-registry-go -- ECS Fargate control plane pulls unauthenticated public images
+	agentDefaultImagePath = "public.ecr.aws/datadog/agent:7-rc"
 )
 
-func getCWSInstrumentationFullImagePath(e *configCommon.CommonEnvironment) string {
+func getCWSInstrumentationFullImagePath(e configCommon.Env) string {
 	if fullImagePath := os.Getenv("CWS_INSTRUMENTATION_FULLIMAGEPATH"); fullImagePath != "" {
 		return fullImagePath
 	}
 
 	if e.PipelineID() != "" && e.CommitSHA() != "" {
-		return fmt.Sprintf("669783387624.dkr.ecr.us-east-1.amazonaws.com/cws-instrumentation-qa:%s-%s", e.PipelineID(), e.CommitSHA())
+		return fmt.Sprintf("%s/cws-instrumentation-qa:%s-%s", e.InternalRegistry(), e.PipelineID(), e.CommitSHA())
 	}
 
 	return cwsInstrumentationDefaultImagePath
 }
 
-func getAgentFullImagePath(e *configCommon.CommonEnvironment) string {
+func getAgentFullImagePath(e configCommon.Env) string {
 	if fullImagePath := e.AgentFullImagePath(); fullImagePath != "" {
 		return fullImagePath
 	}
 
 	if e.PipelineID() != "" && e.CommitSHA() != "" {
-		return fmt.Sprintf("669783387624.dkr.ecr.us-east-1.amazonaws.com/agent-qa:%s-%s-linux", e.PipelineID(), e.CommitSHA())
+		return fmt.Sprintf("%s/agent-qa:%s-%s-linux", e.InternalRegistry(), e.PipelineID(), e.CommitSHA())
 	}
 
 	return agentDefaultImagePath
