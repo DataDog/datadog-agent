@@ -54,10 +54,10 @@ func TestTracerFallback(t *testing.T) {
 	testTracerFallbackQUICErr(t)
 }
 
-// A load that fails only with QUIC TLS tags on loads again without them, keeping the tracer type.
+// A load that fails only with QUIC or DTLS TLS tags on loads again without them, keeping the tracer type.
 func testTracerFallbackQUICErr(t *testing.T) {
 	rejectQUIC := func(cfg *config.Config, _ manager.Options, _ *perf.EventHandler) (*ddebpf.Manager, func(), error) {
-		if cfg.EnableQUICTLSTags {
+		if cfg.EnableQUICTLSTags || cfg.EnableDTLSTLSTags {
 			return nil, nil, assert.AnError
 		}
 		return nil, nil, nil
@@ -68,16 +68,20 @@ func testTracerFallbackQUICErr(t *testing.T) {
 	tracerOffsetGuesserRunner = func(*config.Config) ([]manager.ConstantEditor, error) { return nil, nil }
 
 	for _, tracerType := range []TracerType{TracerTypeCORE, TracerTypeRuntimeCompiled, TracerTypePrebuilt} {
-		cfg := config.New()
-		cfg.EnableQUICTLSTags = true
-		cfg.EnableCORETracer = tracerType == TracerTypeCORE
-		cfg.EnableRuntimeCompiler = tracerType == TracerTypeRuntimeCompiled
-		cfg.AllowRuntimeCompiledFallback = true
-		cfg.AllowPrebuiltFallback = true
-		_, _, loaded, err := LoadTracer(cfg, manager.Options{}, nil)
-		require.NoError(t, err, tracerType)
-		assert.Equal(t, tracerType, loaded)
-		assert.False(t, cfg.EnableQUICTLSTags, tracerType)
+		for _, dtls := range []bool{false, true} {
+			cfg := config.New()
+			cfg.EnableQUICTLSTags = !dtls
+			cfg.EnableDTLSTLSTags = dtls
+			cfg.EnableCORETracer = tracerType == TracerTypeCORE
+			cfg.EnableRuntimeCompiler = tracerType == TracerTypeRuntimeCompiled
+			cfg.AllowRuntimeCompiledFallback = true
+			cfg.AllowPrebuiltFallback = true
+			_, _, loaded, err := LoadTracer(cfg, manager.Options{}, nil)
+			require.NoError(t, err, tracerType)
+			assert.Equal(t, tracerType, loaded)
+			assert.False(t, cfg.EnableQUICTLSTags, tracerType)
+			assert.False(t, cfg.EnableDTLSTLSTags, tracerType)
+		}
 	}
 }
 

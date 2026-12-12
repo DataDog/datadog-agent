@@ -25,18 +25,32 @@ const (
 	version11   = "tls_1.1"
 	version12   = "tls_1.2"
 	version13   = "tls_1.3"
+	dtls10      = "dtls_1.0"
+	dtls12      = "dtls_1.2"
+	dtls13      = "dtls_1.3"
 )
 
 // VersionSSL30 is SSL 3.0, which crypto/tls deprecates, but which servers can still negotiate
 const VersionSSL30 uint16 = 0x0300
 
+// DTLS versions (RFC 6347, RFC 9147). They are reported as tls.version and tls.client_version values of their own, so
+// queries on the TLS tags find DTLS flows and can still tell them apart.
+const (
+	VersionDTLS10 uint16 = 0xfeff
+	VersionDTLS12 uint16 = 0xfefd
+	VersionDTLS13 uint16 = 0xfefc
+)
+
 // Bitmask constants for Offered_versions matching kernelspace definitions
 const (
-	OfferedTLSVersion10 uint8 = 0x01
-	OfferedTLSVersion11 uint8 = 0x02
-	OfferedTLSVersion12 uint8 = 0x04
-	OfferedTLSVersion13 uint8 = 0x08
-	OfferedSSLVersion30 uint8 = 0x10
+	OfferedTLSVersion10  uint8 = 0x01
+	OfferedTLSVersion11  uint8 = 0x02
+	OfferedTLSVersion12  uint8 = 0x04
+	OfferedTLSVersion13  uint8 = 0x08
+	OfferedSSLVersion30  uint8 = 0x10
+	OfferedDTLSVersion10 uint8 = 0x20
+	OfferedDTLSVersion12 uint8 = 0x40
+	OfferedDTLSVersion13 uint8 = 0x80
 )
 
 // VersionTags maps TLS versions to tag names for server chosen version (exported for testing)
@@ -46,6 +60,9 @@ var VersionTags = map[uint16]string{
 	tls.VersionTLS11: TagTLSVersion + version11,
 	tls.VersionTLS12: TagTLSVersion + version12,
 	tls.VersionTLS13: TagTLSVersion + version13,
+	VersionDTLS10:    TagTLSVersion + dtls10,
+	VersionDTLS12:    TagTLSVersion + dtls12,
+	VersionDTLS13:    TagTLSVersion + dtls13,
 }
 
 // ClientVersionTags maps TLS versions to tag names for client offered versions (exported for testing)
@@ -55,6 +72,9 @@ var ClientVersionTags = map[uint16]string{
 	tls.VersionTLS11: TagTLSClientVersion + version11,
 	tls.VersionTLS12: TagTLSClientVersion + version12,
 	tls.VersionTLS13: TagTLSClientVersion + version13,
+	VersionDTLS10:    TagTLSClientVersion + dtls10,
+	VersionDTLS12:    TagTLSClientVersion + dtls12,
+	VersionDTLS13:    TagTLSClientVersion + dtls13,
 }
 
 // Mapping of offered version bitmasks to version constants
@@ -67,6 +87,9 @@ var offeredVersionBitmask = []struct {
 	{OfferedTLSVersion11, tls.VersionTLS11},
 	{OfferedTLSVersion12, tls.VersionTLS12},
 	{OfferedTLSVersion13, tls.VersionTLS13},
+	{OfferedDTLSVersion10, VersionDTLS10},
+	{OfferedDTLSVersion12, VersionDTLS12},
+	{OfferedDTLSVersion13, VersionDTLS13},
 }
 
 // Tags holds the TLS tags. It is used to store the TLS version, cipher suite, offered versions and key exchange

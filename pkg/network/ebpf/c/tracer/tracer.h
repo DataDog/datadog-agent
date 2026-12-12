@@ -116,11 +116,13 @@ typedef struct {
     __u8 _pad[6];
 } quic_initial_event_t;
 
-// Host-wide limit on how many new QUIC flows per second are copied
+// Host-wide limit on how many new flows of a protocol per second are copied
+#define QUIC_RATE_LIMIT_QUIC 0
+#define QUIC_RATE_LIMIT_DTLS 1
 typedef struct {
     __u64 window_start;
     __u32 new_flows;
-    __u32 _pad;
+    __u32 rejected; // datagrams that would have started a flow but were refused, read by userspace for telemetry
 } quic_rate_limit_t;
 
 typedef struct {
