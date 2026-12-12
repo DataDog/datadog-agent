@@ -16,7 +16,7 @@ engine-postgres = [
     "dep:postgres-openssl",
     "dep:postgres-protocol",
 ]
-engine-mysql = ["dep:mysql"]
+engine-mysql = ["dep:mysql", "dep:openssl"]
 
 [dependencies]
 anyhow.workspace = true

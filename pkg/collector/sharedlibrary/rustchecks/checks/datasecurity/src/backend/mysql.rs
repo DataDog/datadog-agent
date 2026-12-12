@@ -69,7 +69,8 @@ impl ScanEngine for MysqlEngine {
 
 /// Opens a mysql connection for the sub task and sets up its session.
 fn connect(sub_task: &SubTask) -> Result<Conn> {
-    let opts = connection_opts(sub_task)?;
+    // The client identity file is only read during the TLS handshake.
+    let (opts, _identity_file) = connection_opts(sub_task)?;
     let mut conn = match Conn::new(opts.clone()) {
         // The crate has no opportunistic mode: `ssl_opts` always requires TLS. For `allow` and
         // `prefer` reconnect in clear when the server doesn't offer TLS or the TLS handshake
@@ -91,14 +92,16 @@ fn connect(sub_task: &SubTask) -> Result<Conn> {
     Ok(conn)
 }
 
-/// Options to reach the sub task's database over TCP, with bounded client timeouts.
-fn connection_opts(sub_task: &SubTask) -> Result<OptsBuilder> {
+/// Options to reach the sub task's database over TCP, with bounded client timeouts, and the
+/// guard of the client identity file.
+fn connection_opts(sub_task: &SubTask) -> Result<(OptsBuilder, Option<tls::RemoveOnDrop>)> {
     let conn = &sub_task.connection;
     if conn.host.is_empty() {
         bail!("mysql connection host is required");
     }
     let client_timeout = sub_task.timeout + CLIENT_TIMEOUT_MARGIN;
-    Ok(OptsBuilder::new()
+    let (ssl_opts, identity_file) = tls::ssl_opts(conn)?;
+    let opts = OptsBuilder::new()
         .ip_or_hostname(Some(conn.host.as_str()))
         .tcp_port(conn.port.unwrap_or(DEFAULT_PORT))
         .db_name(Some(conn.dbname.as_str()))
@@ -114,7 +117,8 @@ fn connection_opts(sub_task: &SubTask) -> Result<OptsBuilder> {
             "program_name",
             conn.application_name.as_str(),
         )])))
-        .ssl_opts(tls::ssl_opts(conn)?))
+        .ssl_opts(ssl_opts);
+    Ok((opts, identity_file))
 }
 
 /// Session setup run after connecting: read-only, and the server stops a SELECT after `timeout`.
@@ -186,7 +190,11 @@ mod tests {
 
     #[test]
     fn connection_opts_bound_the_client_timeouts() {
-        let opts = Opts::from(connection_opts(&sub_task(Duration::from_secs(30))).unwrap());
+        let opts = Opts::from(
+            connection_opts(&sub_task(Duration::from_secs(30)))
+                .unwrap()
+                .0,
+        );
         assert_eq!(opts.get_ip_or_hostname(), "db.local");
         assert_eq!(opts.get_tcp_port(), DEFAULT_PORT);
         assert!(!opts.get_prefer_socket());
@@ -201,7 +209,11 @@ mod tests {
             )]))
         );
 
-        let opts = Opts::from(connection_opts(&sub_task(Duration::from_secs(2))).unwrap());
+        let opts = Opts::from(
+            connection_opts(&sub_task(Duration::from_secs(2)))
+                .unwrap()
+                .0,
+        );
         assert_eq!(opts.get_tcp_connect_timeout(), Some(Duration::from_secs(2)));
     }
 
