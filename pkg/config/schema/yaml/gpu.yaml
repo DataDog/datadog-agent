@@ -260,27 +260,6 @@ properties:
             description: |-
               Where key is read from: a pod `label`, a pod `annotation`, or an `env`
               (environment variable of the process using the GPU).
-  kai_scheduler:
-    node_type: section
-    type: object
-    visibility: public
-    description: |-
-      Support for workloads scheduled by KAI Scheduler, which lets several pods
-      share one GPU. A pod asking for a fraction of a GPU does not request
-      `nvidia.com/gpu`, so the GPU it uses cannot be identified from the pod's
-      own resource requests; the assignment is read from the reservation pod KAI
-      creates for the shared GPU.
-    properties:
-      enabled:
-        node_type: setting
-        type: boolean
-        default: false
-        visibility: public
-        description: |-
-          Set to true to report which GPU each KAI Scheduler fractional workload
-          is using, the fraction of it assigned to the workload and the memory
-          of that fraction (`gpu.device.sharing_fraction`,
-          `gpu.device.sharing_memory`, `gpu_sharing_mode:kai-fraction`).
   nvlink:
     node_type: section
     type: object
@@ -297,6 +276,108 @@ properties:
     node_type: setting
     type: boolean
     default: false
+  schedulers:
+    node_type: section
+    type: object
+    visibility: public
+    description: |-
+      Support for the batch schedulers that place GPU workloads: Kueue and KAI Scheduler.
+    properties:
+      kai:
+        node_type: section
+        type: object
+        visibility: public
+        description: |-
+          Support for workloads scheduled by KAI Scheduler.
+        properties:
+          enabled:
+            node_type: setting
+            type: boolean
+            default: false
+            renamed_from:
+              cluster_agent.kai_scheduler.enabled: "7.88.0"
+            description: |-
+              Collect KAI PodGroups in the Cluster Agent and send them to the node Agents.
+            comment: Cluster Agent only.
+          events:
+            node_type: section
+            type: object
+            properties:
+              enabled:
+                node_type: setting
+                type: boolean
+                default: false
+                renamed_from:
+                  cluster_agent.kai_scheduler.events.enabled: "7.88.0"
+                description: |-
+                  Emit KAI PodGroup events from the job_scheduler_events check of the Cluster Agent leader.
+                  Requires gpu.schedulers.kai.enabled. Turn off the PodGroup events of the
+                  kai_scheduler integration check when enabling it, or each event is sent twice.
+          gpu_sharing:
+            node_type: section
+            type: object
+            visibility: public
+            description: |-
+              KAI Scheduler lets several pods share one GPU. A pod asking for a
+              fraction of a GPU does not request `nvidia.com/gpu`, so the GPU it uses
+              cannot be identified from the pod's own resource requests; the
+              assignment is read from the reservation pod KAI creates for the shared
+              GPU.
+            properties:
+              enabled:
+                node_type: setting
+                type: boolean
+                default: false
+                visibility: public
+                renamed_from:
+                  gpu.kai_scheduler.enabled: "7.88.0"
+                description: |-
+                  Set to true to report which GPU each KAI Scheduler fractional workload
+                  is using, the fraction of it assigned to the workload and the memory
+                  of that fraction (`gpu.device.sharing_fraction`,
+                  `gpu.device.sharing_memory`, `gpu_sharing_mode:kai-fraction`).
+      kueue:
+        node_type: section
+        type: object
+        properties:
+          enabled:
+            node_type: setting
+            type: boolean
+            default: false
+            renamed_from:
+              cluster_agent.kueue.enabled: "7.88.0"
+            description: |-
+              Collect Kueue Workloads in the Cluster Agent and send them to the node Agents.
+            comment: Cluster Agent only.
+          events:
+            node_type: section
+            type: object
+            properties:
+              enabled:
+                node_type: setting
+                type: boolean
+                default: false
+                renamed_from:
+                  cluster_agent.kueue.events.enabled: "7.88.0"
+                description: |-
+                  Emit Kueue Workload events from the job_scheduler_events check of the Cluster Agent leader.
+                  Requires gpu.schedulers.kueue.enabled. Turn off the Workload events of the kueue integration
+                  check when enabling it, or each event is sent twice.
+          pod_template_tags:
+            node_type: setting
+            type: boolean
+            default: true
+            renamed_from:
+              cluster_agent.kueue.pod_template_tags: "7.88.0"
+            description: |-
+              Tag labels and annotations that are identical on every pod set template
+              of a Kueue Workload. Tag names come from kubernetes_pod_labels_as_tags
+              and kubernetes_pod_annotations_as_tags, plus
+              kubernetes_resources_labels_as_tags and
+              kubernetes_resources_annotations_as_tags for pods. A key in the
+              resources maps overrides the same key in the pod maps. Enabled by
+              default.
+            comment: Requires gpu.schedulers.kueue.enabled.
   sp_process_metrics_request_timeout:
     node_type: setting
     type: string

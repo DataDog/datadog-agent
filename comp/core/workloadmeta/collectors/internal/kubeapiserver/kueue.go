@@ -45,7 +45,7 @@ func kueueWorkloadGVRStrings() []string {
 }
 
 func shouldHaveKueueMetadata(cfg config.Reader) bool {
-	return cfg.GetBool("cluster_agent.kueue.enabled")
+	return cfg.GetBool("gpu.schedulers.kueue.enabled")
 }
 
 func newKueueQueueStore(wlmetaStore workloadmeta.Component, client dynamic.Interface, gvr schema.GroupVersionResource, queueType workloadmeta.KueueQueueType) (*cache.Reflector, *reflectorStore, error) {
@@ -142,7 +142,7 @@ func newKueueWorkloadStore(wlmetaStore workloadmeta.Component, client dynamic.In
 	store := &reflectorStore{
 		wlmetaStore: wlmetaStore,
 		seen:        make(map[string]workloadmeta.EntityID),
-		parser:      kubernetesresourceparsers.NewKueueWorkloadParser(cfg.GetBool("cluster_agent.kueue.pod_template_tags"), cfg.GetBool("cluster_agent.kueue.events.enabled")),
+		parser:      kubernetesresourceparsers.NewKueueWorkloadParser(cfg.GetBool("gpu.schedulers.kueue.pod_template_tags"), cfg.GetBool("gpu.schedulers.kueue.events.enabled")),
 		filter:      nil,
 	}
 	reflector := cache.NewNamedReflector(

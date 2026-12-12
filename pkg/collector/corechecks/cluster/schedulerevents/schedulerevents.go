@@ -98,12 +98,12 @@ func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigD
 		return err
 	}
 
-	kueueEnabled := c.cfg.GetBool("cluster_agent.kueue.enabled") && c.cfg.GetBool("cluster_agent.kueue.events.enabled")
-	kaiEnabled := c.cfg.GetBool("cluster_agent.kai_scheduler.enabled") && c.cfg.GetBool("cluster_agent.kai_scheduler.events.enabled")
+	kueueEnabled := c.cfg.GetBool("gpu.schedulers.kueue.enabled") && c.cfg.GetBool("gpu.schedulers.kueue.events.enabled")
+	kaiEnabled := c.cfg.GetBool("gpu.schedulers.kai.enabled") && c.cfg.GetBool("gpu.schedulers.kai.events.enabled")
 	if !kueueEnabled && !kaiEnabled {
 		// The default conf only schedules the check when a flag is on (see the
 		// _job_scheduler_events identifier), so this is for a hand-written config.
-		return fmt.Errorf("%w: cluster_agent.kueue.events.enabled and cluster_agent.kai_scheduler.events.enabled are both off (or their scheduler is not enabled)", check.ErrSkipCheckInstance)
+		return fmt.Errorf("%w: gpu.schedulers.kueue.events.enabled and gpu.schedulers.kai.events.enabled are both off (or their scheduler is not enabled)", check.ErrSkipCheckInstance)
 	}
 
 	if !c.cfg.GetBool("leader_election") {
