@@ -419,11 +419,22 @@ func (c *Collector) ScanFilesystem(ctx context.Context, path string, scanOptions
 // check sends a heartbeat in place of a host SBOM with the ID it sent last. A
 // fallback and a full scan of a host whose packages all come from the OS list
 // the same results, so osFallback goes into the ID for the full scan to
-// replace the fallback.
+// replace the fallback. It encodes each result without its packages, then each
+// package, so the heap holds the JSON of one package at a time.
 func reportHash(results types.Results, osFallback bool) (string, error) {
 	hasher := sha256.New()
-	if err := json.NewEncoder(hasher).Encode(results); err != nil {
-		return "", fmt.Errorf("unable to compute hash for report: err: %w", err)
+	enc := json.NewEncoder(hasher)
+	for _, r := range results {
+		packages := r.Packages
+		r.Packages = nil
+		if err := enc.Encode(&r); err != nil {
+			return "", fmt.Errorf("unable to compute hash for report: err: %w", err)
+		}
+		for i := range packages {
+			if err := enc.Encode(&packages[i]); err != nil {
+				return "", fmt.Errorf("unable to compute hash for report: err: %w", err)
+			}
+		}
 	}
 	if osFallback {
 		hasher.Write([]byte(sbom.OSFallbackProperty))

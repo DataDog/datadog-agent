@@ -751,24 +751,44 @@ func TestScanFilesystemAnalyzers(t *testing.T) {
 	}
 }
 
-// TestReportHash checks that the ID of a fallback differs from the ID of a full
-// scan listing the same results, for the sbom check to send the full scan in
-// full after the fallback rather than as a heartbeat.
+// TestReportHash checks that the ID of a filesystem report follows its
+// packages, their grouping into results and their fields, and the fallback
+// marker, for the sbom check to send a changed host SBOM in full rather than
+// as a heartbeat.
 func TestReportHash(t *testing.T) {
-	results := types.Results{{
-		Target:   "root",
-		Class:    types.ClassOSPkg,
-		Packages: []ftypes.Package{{Name: "musl", Version: "1.2.5-r0"}},
-	}}
-	full, err := reportHash(results, false)
-	require.NoError(t, err)
-	again, err := reportHash(results, false)
-	require.NoError(t, err)
-	fallback, err := reportHash(results, true)
-	require.NoError(t, err)
+	musl := ftypes.Package{Name: "musl", Version: "1.2.5-r0"}
+	zlib := ftypes.Package{Name: "zlib", Version: "1.3.1-r0"}
+	results := func(root, app []ftypes.Package) types.Results {
+		return types.Results{
+			{Target: "root", Class: types.ClassOSPkg, Packages: root},
+			{Target: "app", Class: types.ClassLangPkg, Packages: app},
+		}
+	}
+	base := results([]ftypes.Package{musl, zlib}, nil)
 
+	full, err := reportHash(base, false)
+	require.NoError(t, err)
+	again, err := reportHash(base, false)
+	require.NoError(t, err)
 	assert.Equal(t, full, again)
-	assert.NotEqual(t, full, fallback)
+
+	upgraded := musl
+	upgraded.Version = "1.2.5-r1"
+	relocated := zlib
+	relocated.FilePath = "app/lib/libz.so.1"
+	for name, tt := range map[string]struct {
+		results  types.Results
+		fallback bool
+	}{
+		"fallback": {base, true},
+		"upgraded": {results([]ftypes.Package{upgraded, zlib}, nil), false},
+		"moved":    {results([]ftypes.Package{musl}, []ftypes.Package{zlib}), false},
+		"path":     {results([]ftypes.Package{musl, relocated}, nil), false},
+	} {
+		id, err := reportHash(tt.results, tt.fallback)
+		require.NoError(t, err)
+		assert.NotEqual(t, full, id, name)
+	}
 }
 
 // TestReportOSFallback checks that a report built from a fallback tells so,
