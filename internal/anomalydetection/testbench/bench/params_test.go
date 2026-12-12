@@ -8,6 +8,7 @@ package bench
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	observerimpl "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/impl"
@@ -94,6 +95,174 @@ func TestLoadTestbenchStablePipeline(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestParseTestbenchParamsBytes_BaselineStorageReplay(t *testing.T) {
+	raw := `{
+		"use_metric_pipeline": true,
+		"anomaly_cutoff": false,
+		"components": {"passthrough": {"enabled": true}},
+		"baseline": {"enabled": true, "duration_sec": 300, "mute_noisy_metrics": false},
+		"storage": {"max_series": 5000, "point_retention_secs": 900, "max_points_per_series": 60},
+		"replay": {"logs_only": true, "skip_dropped_metrics": false, "allowed_types": ["Count", "Gauge", "Count"], "parquet_format": "v1", "retain_parquet": true}
+	}`
+	loaded, err := ParseTestbenchParamsBytes([]byte(raw))
+	require.NoError(t, err)
+	require.True(t, loaded.ComponentSettings.UseMetricPipeline)
+	require.NotNil(t, loaded.ComponentSettings.MetricPipelineAnomalyCutoff)
+	require.False(t, *loaded.ComponentSettings.MetricPipelineAnomalyCutoff)
+	require.True(t, loaded.ComponentSettings.Enabled[observerimpl.TestbenchPassthroughComponentName])
+
+	require.True(t, loaded.HasBaseline)
+	require.Equal(t, observerimpl.BaselineConfig{
+		Enabled:          true,
+		DurationSec:      300,
+		MuteNoisyMetrics: false,
+	}, loaded.ComponentSettings.Baseline)
+
+	require.NotEmpty(t, loaded.Storage)
+	appliedStorage := observerimpl.DefaultStorageConfig()
+	require.NoError(t, ApplyStorageOverride(loaded.Storage, &appliedStorage))
+	require.Equal(t, 5000, appliedStorage.MaxSeries)
+	require.Equal(t, int64(900), appliedStorage.PointRetentionSecs)
+	require.Equal(t, 60, appliedStorage.MaxPointsPerSeries)
+	require.InDelta(t, observerimpl.DefaultStorageConfig().EvictionFloorRatio, appliedStorage.EvictionFloorRatio, 1e-12)
+
+	require.NotNil(t, loaded.Replay)
+	require.NotNil(t, loaded.Replay.LogsOnly)
+	require.True(t, *loaded.Replay.LogsOnly)
+	require.NotNil(t, loaded.Replay.SkipDroppedMetrics)
+	require.False(t, *loaded.Replay.SkipDroppedMetrics)
+	require.NotNil(t, loaded.Replay.RetainParquet)
+	require.True(t, *loaded.Replay.RetainParquet)
+	require.NotNil(t, loaded.Replay.AllowedTypes)
+	require.Equal(t, []string{"Gauge", "Count"}, *loaded.Replay.AllowedTypes)
+	require.NotNil(t, loaded.Replay.ParquetFormat)
+	require.Equal(t, FormatV1, *loaded.Replay.ParquetFormat)
+}
+
+func TestParseTestbenchParamsBytes_RejectsUnknownFields(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{name: "top-level unknown", raw: `{"use_metric_pipline":true}`},
+		{name: "trailing json data", raw: `{"baseline":{"enabled":false}} {}`},
+		{name: "log_time_buckets unknown", raw: `{"log_time_buckets":{"enabled":true,"bogus":1}}`},
+		{name: "baseline unknown", raw: `{"baseline":{"enabled":true,"bogus":1}}`},
+		{name: "storage unknown", raw: `{"storage":{"max_series":10,"bogus":1}}`},
+		{name: "storage harness-only snake_case", raw: `{"storage":{"track_scorer_history":true}}`},
+		{name: "storage harness-only PascalCase", raw: `{"storage":{"TrackScorerHistory":true}}`},
+		{name: "replay unknown", raw: `{"replay":{"logs_only":true,"bogus":1}}`},
+		{name: "replay invalid metric type", raw: `{"replay":{"allowed_types":["Gauge","Nope"]}}`},
+		{name: "replay invalid parquet format", raw: `{"replay":{"parquet_format":"v99"}}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseTestbenchParamsBytes([]byte(tc.raw))
+			require.Error(t, err)
+		})
+	}
+}
+
+func TestApplyStorageOverride(t *testing.T) {
+	cfg := observerimpl.StorageConfig{
+		MaxSeries:                10000,
+		EvictionFloorRatio:       0.75,
+		PointRetentionSecs:       3600,
+		MaxPointsPerSeries:       120,
+		InactiveSeriesTTLSeconds: 1800,
+		TrackScorerHistory:       true,
+	}
+	require.NoError(t, ApplyStorageOverride([]byte(`{"max_series":2500,"point_retention_secs":0}`), &cfg))
+	require.Equal(t, 2500, cfg.MaxSeries)
+	require.Equal(t, int64(0), cfg.PointRetentionSecs)
+	require.InDelta(t, 0.75, cfg.EvictionFloorRatio, 1e-12)
+	require.Equal(t, 120, cfg.MaxPointsPerSeries)
+	require.Equal(t, int64(1800), cfg.InactiveSeriesTTLSeconds)
+	require.True(t, cfg.TrackScorerHistory)
+}
+
+func TestLoadTestbenchParamsSpec_FileInlineAndStdin(t *testing.T) {
+	payload := `{"use_metric_pipeline":true,"baseline":{"enabled":false},"replay":{"logs_only":true}}`
+	filePath := filepath.Join(t.TempDir(), "params.json")
+	require.NoError(t, os.WriteFile(filePath, []byte(payload), 0600))
+
+	t.Run("file path", func(t *testing.T) {
+		loaded, err := LoadTestbenchParamsSpec(filePath, nil)
+		require.NoError(t, err)
+		require.True(t, loaded.ComponentSettings.UseMetricPipeline)
+		require.False(t, loaded.ComponentSettings.Baseline.Enabled)
+		require.NotNil(t, loaded.Replay)
+		require.True(t, *loaded.Replay.LogsOnly)
+	})
+
+	t.Run("inline json with surrounding whitespace", func(t *testing.T) {
+		loaded, err := LoadTestbenchParamsSpec("\n  "+payload+" \n", nil)
+		require.NoError(t, err)
+		require.True(t, loaded.ComponentSettings.UseMetricPipeline)
+		require.False(t, loaded.ComponentSettings.Baseline.Enabled)
+		require.NotNil(t, loaded.Replay)
+		require.True(t, *loaded.Replay.LogsOnly)
+	})
+
+	t.Run("stdin dash", func(t *testing.T) {
+		loaded, err := LoadTestbenchParamsSpec("-", strings.NewReader(payload))
+		require.NoError(t, err)
+		require.True(t, loaded.ComponentSettings.UseMetricPipeline)
+		require.False(t, loaded.ComponentSettings.Baseline.Enabled)
+		require.NotNil(t, loaded.Replay)
+		require.True(t, *loaded.Replay.LogsOnly)
+	})
+
+	t.Run("malformed inline json returns parse error", func(t *testing.T) {
+		_, err := LoadTestbenchParamsSpec("{not-valid-json", nil)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "parsing params file")
+	})
+
+	t.Run("missing file returns read error", func(t *testing.T) {
+		_, err := LoadTestbenchParamsSpec(filepath.Join(t.TempDir(), "does-not-exist.json"), nil)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "reading params file")
+	})
+
+	t.Run("nil stdin reader returns error", func(t *testing.T) {
+		_, err := LoadTestbenchParamsSpec("-", nil)
+		require.Error(t, err)
+	})
+}
+
+func TestEffectiveConfig_SHA256Deterministic(t *testing.T) {
+	c1 := EffectiveConfig{
+		UseMetricPipeline: false,
+		Components: map[string]map[string]any{
+			"b": {"enabled": true, "x": 1, "y": 2},
+			"a": {"enabled": false, "nested": map[string]any{"k2": "v2", "k1": "v1"}},
+		},
+		Baseline: DefaultTestbenchBaselineConfig(),
+		Replay:   EffectiveReplayConfig{AllowedTypes: []string{"Gauge", "Count"}},
+	}
+	c2 := EffectiveConfig{
+		UseMetricPipeline: false,
+		Components: map[string]map[string]any{
+			"a": {"nested": map[string]any{"k1": "v1", "k2": "v2"}, "enabled": false},
+			"b": {"y": 2, "x": 1, "enabled": true},
+		},
+		Baseline: DefaultTestbenchBaselineConfig(),
+		Replay:   EffectiveReplayConfig{AllowedTypes: []string{"Gauge", "Count"}},
+	}
+	sha1, err := c1.SHA256()
+	require.NoError(t, err)
+	sha2, err := c2.SHA256()
+	require.NoError(t, err)
+	require.Len(t, sha1, 64)
+	require.Equal(t, sha1, sha2)
+
+	c2.Replay.AllowedTypes[0] = "Rate"
+	sha2After, err := c2.SHA256()
+	require.NoError(t, err)
+	require.NotEqual(t, sha1, sha2After)
 }
 
 func TestLoadTestbenchLinearPipeline(t *testing.T) {

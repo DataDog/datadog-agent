@@ -161,6 +161,10 @@ func (r *workflowResetRecorder) Reset(settings observerimpl.ComponentSettings, _
 	return nil
 }
 
+func (*workflowResetRecorder) GetEffectiveConfig() (observerimpl.EffectiveObserverConfig, error) {
+	return observerimpl.EffectiveObserverConfig{}, nil
+}
+
 func TestWorkflowSurvivesTestbenchReset(t *testing.T) {
 	for _, pipeline := range []bool{false, true} {
 		recorder := &workflowResetRecorder{}

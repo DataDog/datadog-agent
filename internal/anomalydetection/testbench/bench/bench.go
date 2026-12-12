@@ -109,6 +109,10 @@ type Config struct {
 	// ComponentSettings provides per-component configuration and enabled state.
 	ComponentSettings observerimpl.ComponentSettings
 
+	// StorageOverride applies optional per-field storage JSON overrides from
+	// --config on top of the active replay mode's default storage policy.
+	StorageOverride json.RawMessage
+
 	// SkipDroppedMetrics filters out metrics marked as dropped during parquet load.
 	SkipDroppedMetrics bool
 
@@ -236,6 +240,11 @@ type Bench struct {
 
 	replayStats        *ReplayStats
 	replayKeyGenerator *observerimpl.SliceKeyGenerator
+
+	// Immutable run-scoped effective config snapshot captured immediately when
+	// the engine is reset for a replay or component toggle rerun.
+	runEffectiveConfig       *EffectiveConfig
+	runEffectiveConfigSHA256 string
 
 	streamInputMetricsCount int64
 	streamInputMetricSeries map[uint64]struct{}
@@ -454,6 +463,8 @@ func (tb *Bench) LoadScenario(name string) error {
 	loadFailed := func(err error) error {
 		tb.debug.SetReplayPhase("")
 		tb.loadedScenario = ""
+		tb.runEffectiveConfig = nil
+		tb.runEffectiveConfigSHA256 = ""
 		close(progressDone)
 		tb.mu.Unlock()
 		tb.broadcastStatus()
@@ -773,22 +784,84 @@ func streamingStorageCfg(settings observerimpl.ComponentSettings, includeDetecto
 	return cfg, nil
 }
 
+// storageConfigForReset computes the StorageConfig for the active replay mode,
+// applying any explicit StorageOverride fields from --config.
+func (tb *Bench) storageConfigForReset() (observerimpl.StorageConfig, error) {
+	storageCfg := unboundedStorageCfg(tb.config.IncludeDetectorAnomalies, tb.config.TrackScorerHistory)
+	if tb.config.StreamParquet {
+		cfg, err := streamingStorageCfg(tb.settings, tb.config.IncludeDetectorAnomalies)
+		if err != nil {
+			return observerimpl.StorageConfig{}, err
+		}
+		storageCfg = cfg
+	}
+	if err := ApplyStorageOverride(tb.config.StorageOverride, &storageCfg); err != nil {
+		return observerimpl.StorageConfig{}, fmt.Errorf("applying storage override: %w", err)
+	}
+	return storageCfg, nil
+}
+
+// captureEffectiveConfigLocked snapshots the active post-reset observer and
+// replay configuration. Caller must hold tb.mu.
+func (tb *Bench) captureEffectiveConfigLocked() error {
+	if tb.debug == nil {
+		return nil
+	}
+	obsCfg, err := tb.debug.GetEffectiveConfig()
+	if err != nil {
+		return fmt.Errorf("get effective observer config: %w", err)
+	}
+	components := make(map[string]map[string]any, len(obsCfg.Components)+1)
+	for name, cfg := range obsCfg.Components {
+		components[name] = cfg
+	}
+	components[observerimpl.TestbenchPassthroughComponentName] = map[string]any{
+		"enabled": tb.isComponentEnabled(observerimpl.TestbenchPassthroughComponentName),
+	}
+
+	eff := EffectiveConfig{
+		UseMetricPipeline: obsCfg.UseMetricPipeline,
+		AnomalyCutoff:     obsCfg.MetricPipelineAnomalyCutoff,
+		Stable:            obsCfg.StablePipeline,
+		Linear:            obsCfg.LinearPipeline,
+		Components:        components,
+		LogTimeBuckets:    obsCfg.LogCountBuckets,
+		Baseline:          obsCfg.Baseline,
+		Storage:           obsCfg.Storage,
+		Replay: EffectiveReplayConfig{
+			LogsOnly:           tb.config.LogsOnly,
+			SkipDroppedMetrics: tb.config.SkipDroppedMetrics,
+			AllowedTypes:       obsCfg.AllowedMetricTypes,
+			ParquetFormat:      tb.config.ParquetFormat,
+			RetainParquet:      !tb.config.StreamParquet,
+		},
+	}
+	sha, err := eff.SHA256()
+	if err != nil {
+		return fmt.Errorf("hash effective config: %w", err)
+	}
+	tb.runEffectiveConfig = &eff
+	tb.runEffectiveConfigSHA256 = sha
+	return nil
+}
+
 // resetAllState resets engine state via DebugView.Reset.
 func (tb *Bench) resetAllState() error {
+	tb.runEffectiveConfig = nil
+	tb.runEffectiveConfigSHA256 = ""
 	tb.baselineMu.Lock()
 	tb.baselineFrozen = false
 	tb.baselineWindowEndSec = 0
 	tb.baselineMutedSeries = nil
 	tb.baselineMu.Unlock()
-	storageCfg := unboundedStorageCfg(tb.config.IncludeDetectorAnomalies, tb.config.TrackScorerHistory)
-	if tb.config.StreamParquet {
-		cfg, err := streamingStorageCfg(tb.settings, tb.config.IncludeDetectorAnomalies)
-		if err != nil {
-			return err
-		}
-		storageCfg = cfg
+	storageCfg, err := tb.storageConfigForReset()
+	if err != nil {
+		return err
 	}
-	return tb.debug.Reset(tb.settings, storageCfg)
+	if err := tb.debug.Reset(tb.settings, storageCfg); err != nil {
+		return err
+	}
+	return tb.captureEffectiveConfigLocked()
 }
 
 // catalogEntries includes testbench-only adapters in addition to production
@@ -974,8 +1047,17 @@ func (tb *Bench) isComponentEnabled(name string) bool {
 // rerunDetectorsLocked re-runs all detectors and correlators on current data.
 // Caller must hold lock.
 func (tb *Bench) rerunDetectorsLocked() error {
+	tb.runEffectiveConfig = nil
+	tb.runEffectiveConfigSHA256 = ""
 	// Reset engine with current settings (clears all storage).
-	if err := tb.debug.Reset(tb.settings, unboundedStorageCfg(tb.config.IncludeDetectorAnomalies, tb.config.TrackScorerHistory)); err != nil {
+	storageCfg, err := tb.storageConfigForReset()
+	if err != nil {
+		return err
+	}
+	if err := tb.debug.Reset(tb.settings, storageCfg); err != nil {
+		return err
+	}
+	if err := tb.captureEffectiveConfigLocked(); err != nil {
 		return err
 	}
 

@@ -38,7 +38,12 @@ type ObserverMetadata struct {
 	TotalDetectorAnomalies *int `json:"total_detector_anomalies,omitempty"`
 	// ComponentConfigs holds the active configuration of every component.
 	ComponentConfigs map[string]map[string]any `json:"component_configs,omitempty"`
-	Stats            *ReplayStats              `json:"stats,omitempty"`
+	// EffectiveConfig is the complete, directly runnable --config snapshot
+	// capturing every Observer and replay setting that produced this output.
+	EffectiveConfig *EffectiveConfig `json:"effective_config,omitempty"`
+	// EffectiveConfigSHA256 is the hex SHA-256 of EffectiveConfig's compact JSON.
+	EffectiveConfigSHA256 string       `json:"effective_config_sha256,omitempty"`
+	Stats                 *ReplayStats `json:"stats,omitempty"`
 }
 
 // DetectorOutputAnomaly is a detector return value captured before baseline
@@ -115,15 +120,25 @@ func (tb *Bench) WriteObserverOutput(path string, verbose bool) error {
 		correlatorNames = append(correlatorNames, observerimpl.TestbenchPassthroughComponentName)
 	}
 
-	// Build component configs from catalog + settings.
-	entries := tb.catalogEntries()
-	componentConfigs := make(map[string]map[string]any, len(entries))
-	for _, e := range entries {
-		enabled := e.DefaultEnabled
-		if v, ok := tb.settings.Enabled[e.Name]; ok {
-			enabled = v
+	// Build component configs and effective config from the immutable run-scoped
+	// snapshot captured when this replay executed.
+	useMetricPipeline := tb.settings.UseMetricPipeline
+	effectiveConfig := tb.runEffectiveConfig
+	effectiveConfigSHA256 := tb.runEffectiveConfigSHA256
+	var componentConfigs map[string]map[string]any
+	if effectiveConfig != nil {
+		useMetricPipeline = effectiveConfig.UseMetricPipeline
+		componentConfigs = effectiveConfig.Components
+	} else {
+		entries := tb.catalogEntries()
+		componentConfigs = make(map[string]map[string]any, len(entries))
+		for _, e := range entries {
+			enabled := e.DefaultEnabled
+			if v, ok := tb.settings.Enabled[e.Name]; ok {
+				enabled = v
+			}
+			componentConfigs[e.Name] = map[string]any{"enabled": enabled}
 		}
-		componentConfigs[e.Name] = map[string]any{"enabled": enabled}
 	}
 
 	replayStats := tb.replayStats
@@ -197,15 +212,17 @@ func (tb *Bench) WriteObserverOutput(path string, verbose bool) error {
 	}
 
 	metadata := ObserverMetadata{
-		UseMetricPipeline:   tb.settings.UseMetricPipeline,
-		Scenario:            scenario,
-		TimelineStart:       timelineStart,
-		TimelineEnd:         timelineEnd,
-		DetectorsEnabled:    detectorNames,
-		CorrelatorsEnabled:  correlatorNames,
-		TotalAnomalyPeriods: len(outCorrelations),
-		ComponentConfigs:    componentConfigs,
-		Stats:               replayStats,
+		UseMetricPipeline:     useMetricPipeline,
+		Scenario:              scenario,
+		TimelineStart:         timelineStart,
+		TimelineEnd:           timelineEnd,
+		DetectorsEnabled:      detectorNames,
+		CorrelatorsEnabled:    correlatorNames,
+		TotalAnomalyPeriods:   len(outCorrelations),
+		ComponentConfigs:      componentConfigs,
+		EffectiveConfig:       effectiveConfig,
+		EffectiveConfigSHA256: effectiveConfigSHA256,
+		Stats:                 replayStats,
 	}
 	output := ObserverOutput{
 		Metadata:       metadata,

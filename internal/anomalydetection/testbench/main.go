@@ -9,8 +9,11 @@
 package main
 
 import (
+	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"runtime/pprof"
@@ -42,6 +45,7 @@ type CLIParams struct {
 	ScenariosDir      string
 	HTTPAddr          string
 	ComponentSettings observerimpl.ComponentSettings
+	StorageOverride   json.RawMessage
 	AllowedTypes      []string
 
 	// Headless mode: run a scenario and exit (no HTTP server)
@@ -68,75 +72,24 @@ type CLIParams struct {
 }
 
 func main() {
-	scenariosDir := flag.String("scenarios-dir", "./comp/anomalydetection/observer/scenarios", "Directory containing scenario subdirectories")
-	httpAddr := flag.String("http", ":8080", "HTTP server address for the API")
-	enableStr := flag.String("enable", "", "Comma-separated components to enable (overrides defaults)")
-	disableStr := flag.String("disable", "", "Comma-separated components to disable (overrides defaults)")
-	onlyStr := flag.String("only", "", "Enable ONLY these components (plus extractors); disable everything else. Mutually exclusive with --enable/--disable.")
-	useMetricPipeline := flag.Bool("use-metric-pipeline", false, "Use the kind-routed metric workflow instead of legacy detectors")
-	configFile := flag.String("config", "", "Path to JSON params file for component enabled state and hyperparameters (for Bayesian optimization). Overrides --enable/--disable/--only.")
-	headless := flag.String("headless", "", "Run scenario in headless mode (no HTTP server) and exit")
-	output := flag.String("output", "", "Path for eval JSON output (headless mode only)")
-	verbose := flag.Bool("verbose", false, "Include full detail in JSON output (headless mode only)")
-	includeDetectorAnomalies := flag.Bool("include-detector-anomalies", false, "Include every pre-pipeline detector anomaly in JSON output (headless mode only)")
-	memProfile := flag.String("memprofile", "", "Write heap profile to this file after headless run (headless mode only)")
-	cpuProfile := flag.String("cpuprofile", "", "Write CPU profile during headless run (headless mode only)")
-	sendAnomalyEvent := flag.String("send-anomaly-event", "", "Run scenario and send one Datadog event per correlation, then exit")
-	skipDropped := flag.Bool("skip-dropped", true, "Skip metrics marked as dropped by the live observer's channel during parquet load")
-	logsOnly := flag.Bool("logs-only", false, "Load only log rows from scenarios; skip parquet metrics and trace stats (interactive and headless)")
-	parquetFormat := flag.String("parquet-format", "", "Parquet layout: v1 (observer-metrics-*/observer-logs-*), v2 (contexts.parquet + metrics-*/logs-*), or empty to auto-detect")
-	retainParquet := flag.Bool("retain-parquet", false, "Retain and sort all parquet rows instead of streaming them (headless mode only)")
-	baselineDuration := flag.String("baseline-duration", "", "Baseline analysis window duration (e.g. \"7m\", \"0\" to disable). Default: enabled with 2m window.")
-	muteNoisyMetrics := flag.Bool("mute-noisy-metrics", true, "Mute metrics that fire anomalies during the baseline window")
-	allowedTypes := flag.String("allowed_types", "", "Comma-separated allowed metric types (e.g. \"Gauge,Count,Unknown\"); empty allows all types")
-	flag.Parse()
-
-	componentSettings, err := loadCLIComponentSettings(*configFile, *enableStr, *disableStr, *onlyStr, *useMetricPipeline)
+	cliParams, err := parseCLIParams(os.Args[1:], os.Stdin)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			os.Exit(0)
+		}
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	fmt.Printf("Metric workflow: %s\n", metricWorkflowName(componentSettings.UseMetricPipeline))
+	fmt.Printf("Metric workflow: %s\n", metricWorkflowName(cliParams.ComponentSettings.UseMetricPipeline))
 
-	if *baselineDuration == "0" || *baselineDuration == "disabled" {
-		componentSettings.Baseline = observerimpl.BaselineConfig{Enabled: false}
-	} else if *baselineDuration != "" {
-		dur, err := time.ParseDuration(*baselineDuration)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Invalid --baseline-duration %q: %v\n", *baselineDuration, err)
-			os.Exit(1)
-		}
-		componentSettings.Baseline = observerimpl.BaselineConfig{
-			Enabled:          true,
-			DurationSec:      int64(dur.Seconds()),
-			MuteNoisyMetrics: *muteNoisyMetrics,
-		}
-	} else {
-		componentSettings.Baseline = observerimpl.BaselineConfig{
-			Enabled:          true,
-			DurationSec:      120,
-			MuteNoisyMetrics: *muteNoisyMetrics,
-		}
-	}
-	var parsedAllowedTypes []string
-	if *allowedTypes != "" {
-		var err error
-		parsedAllowedTypes, err = parseAllowedTypesFlag(*allowedTypes)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Invalid --allowed_types: %v\n", err)
-			os.Exit(1)
-		}
-	}
-	componentSettings = observerimpl.ApplyTestbenchDefaults(componentSettings)
-
-	if *headless == "" {
+	if cliParams.Headless == "" {
 		fmt.Printf("Observer Test Bench\n")
-		fmt.Printf("  Scenarios dir: %s\n", *scenariosDir)
-		fmt.Printf("  HTTP address:  %s\n", *httpAddr)
-		if *logsOnly {
+		fmt.Printf("  Scenarios dir: %s\n", cliParams.ScenariosDir)
+		fmt.Printf("  HTTP address:  %s\n", cliParams.HTTPAddr)
+		if cliParams.LogsOnly {
 			fmt.Printf("  Logs-only:     true (parquet metrics and trace stats are not loaded)\n")
 		}
-		b := componentSettings.Baseline
+		b := cliParams.ComponentSettings.Baseline
 		if b.Enabled {
 			mode := "mute"
 			if !b.MuteNoisyMetrics {
@@ -168,9 +121,9 @@ func main() {
 		fx.Decorate(func(c config.Component) config.Component {
 			c.Set("anomaly_detection.anomaly_scorer.dry_run.enabled", true, pkgconfigmodel.SourceAgentRuntime)
 			c.Set("anomaly_detection.logs.internal.enabled", false, pkgconfigmodel.SourceAgentRuntime)
-			c.Set("anomaly_detection.metric_pipeline.enabled", componentSettings.UseMetricPipeline, pkgconfigmodel.SourceAgentRuntime)
-			if len(parsedAllowedTypes) > 0 {
-				c.Set("anomaly_detection.metrics.allowed_types", parsedAllowedTypes, pkgconfigmodel.SourceAgentRuntime)
+			c.Set("anomaly_detection.metric_pipeline.enabled", cliParams.ComponentSettings.UseMetricPipeline, pkgconfigmodel.SourceAgentRuntime)
+			if len(cliParams.AllowedTypes) > 0 {
+				c.Set("anomaly_detection.metrics.allowed_types", cliParams.AllowedTypes, pkgconfigmodel.SourceAgentRuntime)
 			}
 			return c
 		}),
@@ -178,28 +131,135 @@ func main() {
 			ConfigParams: config.NewAgentParams(""),
 			LogParams:    log.ForOneShot("", "off", true),
 		}),
-		fx.Supply(CLIParams{
-			ScenariosDir:             *scenariosDir,
-			HTTPAddr:                 *httpAddr,
-			ComponentSettings:        componentSettings,
-			AllowedTypes:             parsedAllowedTypes,
-			Headless:                 *headless,
-			Output:                   *output,
-			Verbose:                  *verbose,
-			IncludeDetectorAnomalies: *includeDetectorAnomalies,
-			MemProfile:               *memProfile,
-			CPUProfile:               *cpuProfile,
-			SendAnomalyEvent:         *sendAnomalyEvent,
-			SkipDroppedMetrics:       *skipDropped,
-			LogsOnly:                 *logsOnly,
-			ParquetFormat:            bench.ParquetFormat(*parquetFormat),
-			RetainParquet:            *retainParquet,
-		}),
+		fx.Supply(cliParams),
 	)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to run observer test bench: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+func parseCLIParams(args []string, stdin io.Reader) (CLIParams, error) {
+	var params CLIParams
+	fs := flag.NewFlagSet("testbench", flag.ContinueOnError)
+	fs.StringVar(&params.ScenariosDir, "scenarios-dir", "./comp/anomalydetection/observer/scenarios", "Directory containing scenario subdirectories")
+	fs.StringVar(&params.HTTPAddr, "http", ":8080", "HTTP server address for the API")
+	enableStr := fs.String("enable", "", "Comma-separated components to enable (overrides defaults)")
+	disableStr := fs.String("disable", "", "Comma-separated components to disable (overrides defaults)")
+	onlyStr := fs.String("only", "", "Enable ONLY these components (plus extractors); disable everything else. Mutually exclusive with --enable/--disable.")
+	useMetricPipeline := fs.Bool("use-metric-pipeline", false, "Use the kind-routed metric workflow instead of legacy detectors")
+	configFile := fs.String("config", "", "JSON config source: file path, '-' for stdin, or inline JSON object '{...}'. Overrides --enable/--disable/--only; explicit CLI flags override config values.")
+	fs.StringVar(&params.Headless, "headless", "", "Run scenario in headless mode (no HTTP server) and exit")
+	fs.StringVar(&params.Output, "output", "", "Path for eval JSON output (headless mode only)")
+	fs.BoolVar(&params.Verbose, "verbose", false, "Include full detail in JSON output (headless mode only)")
+	fs.BoolVar(&params.IncludeDetectorAnomalies, "include-detector-anomalies", false, "Include every pre-pipeline detector anomaly in JSON output (headless mode only)")
+	fs.StringVar(&params.MemProfile, "memprofile", "", "Write heap profile to this file after headless run (headless mode only)")
+	fs.StringVar(&params.CPUProfile, "cpuprofile", "", "Write CPU profile during headless run (headless mode only)")
+	fs.StringVar(&params.SendAnomalyEvent, "send-anomaly-event", "", "Run scenario and send one Datadog event per correlation, then exit")
+	fs.BoolVar(&params.SkipDroppedMetrics, "skip-dropped", true, "Skip metrics marked as dropped by the live observer's channel during parquet load")
+	fs.BoolVar(&params.LogsOnly, "logs-only", false, "Load only log rows from scenarios; skip parquet metrics and trace stats (interactive and headless)")
+	parquetFormat := fs.String("parquet-format", "", "Parquet layout: v1 (observer-metrics-*/observer-logs-*), v2 (contexts.parquet + metrics-*/logs-*), or empty to auto-detect")
+	fs.BoolVar(&params.RetainParquet, "retain-parquet", false, "Retain and sort all parquet rows instead of streaming them (headless mode only)")
+	baselineDuration := fs.String("baseline-duration", "", "Baseline analysis window duration (e.g. \"7m\", \"0\" to disable). Default: enabled with 2m window.")
+	muteNoisyMetrics := fs.Bool("mute-noisy-metrics", true, "Mute metrics that fire anomalies during the baseline window")
+	allowedTypes := fs.String("allowed_types", "", "Comma-separated allowed metric types (e.g. \"Gauge,Count,Unknown\"); empty allows all types")
+
+	if err := fs.Parse(args); err != nil {
+		return CLIParams{}, err
+	}
+	params.ParquetFormat = bench.ParquetFormat(*parquetFormat)
+
+	visited := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) {
+		visited[f.Name] = true
+	})
+
+	var (
+		componentSettings observerimpl.ComponentSettings
+		loaded            bench.LoadedTestbenchParams
+		err               error
+	)
+	if *configFile != "" {
+		loaded, err = bench.LoadTestbenchParamsSpec(*configFile, stdin)
+		if err != nil {
+			return CLIParams{}, fmt.Errorf("load component config: %w", err)
+		}
+		componentSettings = loaded.ComponentSettings
+		if visited["use-metric-pipeline"] {
+			componentSettings.UseMetricPipeline = *useMetricPipeline
+		}
+	} else {
+		componentSettings, err = loadCLIComponentSettings("", *enableStr, *disableStr, *onlyStr, *useMetricPipeline)
+		if err != nil {
+			return CLIParams{}, err
+		}
+	}
+
+	baseline := bench.DefaultTestbenchBaselineConfig()
+	if loaded.HasBaseline {
+		baseline = loaded.ComponentSettings.Baseline
+	}
+	if visited["baseline-duration"] {
+		if *baselineDuration == "0" || *baselineDuration == "disabled" {
+			baseline = observerimpl.BaselineConfig{Enabled: false}
+		} else if *baselineDuration != "" {
+			dur, parseErr := time.ParseDuration(*baselineDuration)
+			if parseErr != nil {
+				return CLIParams{}, fmt.Errorf("invalid --baseline-duration %q: %w", *baselineDuration, parseErr)
+			}
+			baseline.Enabled = true
+			baseline.DurationSec = int64(dur.Seconds())
+		} else {
+			baseline.Enabled = true
+			baseline.DurationSec = bench.DefaultTestbenchBaselineDurationSec
+		}
+	}
+	if visited["mute-noisy-metrics"] {
+		baseline.MuteNoisyMetrics = *muteNoisyMetrics
+	}
+	componentSettings.Baseline = baseline
+
+	if loaded.Replay != nil {
+		if loaded.Replay.SkipDroppedMetrics != nil && !visited["skip-dropped"] {
+			params.SkipDroppedMetrics = *loaded.Replay.SkipDroppedMetrics
+		}
+		if loaded.Replay.LogsOnly != nil && !visited["logs-only"] {
+			params.LogsOnly = *loaded.Replay.LogsOnly
+		}
+		// Interactive mode always retains parquet, whereas validateCLIParams
+		// rejects RetainParquet=true without --headless. Only inherit
+		// replay.retain_parquet from --config in headless mode so an exported
+		// interactive effective_config.json can be passed back into either mode.
+		if loaded.Replay.RetainParquet != nil && !visited["retain-parquet"] && params.Headless != "" {
+			params.RetainParquet = *loaded.Replay.RetainParquet
+		}
+		if loaded.Replay.AllowedTypes != nil && !visited["allowed_types"] {
+			params.AllowedTypes = append([]string(nil), (*loaded.Replay.AllowedTypes)...)
+		}
+		if loaded.Replay.ParquetFormat != nil && !visited["parquet-format"] {
+			params.ParquetFormat = *loaded.Replay.ParquetFormat
+		}
+	}
+
+	if visited["allowed_types"] {
+		if *allowedTypes == "" {
+			params.AllowedTypes = nil
+		} else {
+			rawTypes, parseErr := parseAllowedTypesFlag(*allowedTypes)
+			if parseErr != nil {
+				return CLIParams{}, fmt.Errorf("invalid --allowed_types: %w", parseErr)
+			}
+			canonicalTypes, canonErr := observerimpl.CanonicalAllowedMetricTypes(rawTypes)
+			if canonErr != nil {
+				return CLIParams{}, fmt.Errorf("invalid --allowed_types: %w", canonErr)
+			}
+			params.AllowedTypes = canonicalTypes
+		}
+	}
+
+	params.ComponentSettings = observerimpl.ApplyTestbenchDefaults(componentSettings)
+	params.StorageOverride = loaded.Storage
+	return params, nil
 }
 
 func run(
@@ -224,6 +284,7 @@ func run(
 		Cfg:                      cfg,
 		Logger:                   logger,
 		ComponentSettings:        params.ComponentSettings,
+		StorageOverride:          params.StorageOverride,
 		SkipDroppedMetrics:       params.SkipDroppedMetrics,
 		LogsOnly:                 params.LogsOnly,
 		ParquetFormat:            params.ParquetFormat,
@@ -362,6 +423,9 @@ func run(
 func validateCLIParams(params CLIParams) error {
 	if err := observerimpl.ValidateAllowedMetricTypes(params.AllowedTypes); err != nil {
 		return fmt.Errorf("invalid allowed_types: %w", err)
+	}
+	if err := bench.ValidateParquetFormat(params.ParquetFormat); err != nil {
+		return err
 	}
 	if params.RetainParquet && params.Headless == "" {
 		return fmt.Errorf("--retain-parquet requires --headless")

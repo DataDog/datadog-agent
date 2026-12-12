@@ -54,6 +54,7 @@ func TestHeadlessStreamParquetMatchesRetainedOutput(t *testing.T) {
 	stream := readObserverOutput(t, streamOutput)
 	require.Nil(t, retained.DetectorAnomalies)
 	require.Nil(t, stream.DetectorAnomalies)
+	assertRetainedVsStreamEffectiveConfig(t, &retained, &stream)
 	// Processing durations vary between runs; counts and observer results must match.
 	retained.Metadata.Stats.DetectorStats = nil
 	stream.Metadata.Stats.DetectorStats = nil
@@ -96,9 +97,28 @@ func TestHeadlessStreamParquetMatchesRetainedDetectorOutput(t *testing.T) {
 	require.NotNil(t, stream.Metadata.TotalDetectorAnomalies)
 	require.Equal(t, len(*retained.DetectorAnomalies), *retained.Metadata.TotalDetectorAnomalies)
 	require.Equal(t, len(*stream.DetectorAnomalies), *stream.Metadata.TotalDetectorAnomalies)
+	assertRetainedVsStreamEffectiveConfig(t, &retained, &stream)
 	retained.Metadata.Stats.DetectorStats = nil
 	stream.Metadata.Stats.DetectorStats = nil
 	require.Equal(t, retained, stream)
+}
+
+func assertRetainedVsStreamEffectiveConfig(t *testing.T, retained, stream *bench.ObserverOutput) {
+	t.Helper()
+	require.NotNil(t, retained.Metadata.EffectiveConfig)
+	require.NotNil(t, stream.Metadata.EffectiveConfig)
+	require.Len(t, retained.Metadata.EffectiveConfigSHA256, 64)
+	require.Len(t, stream.Metadata.EffectiveConfigSHA256, 64)
+	require.NotEqual(t, retained.Metadata.EffectiveConfigSHA256, stream.Metadata.EffectiveConfigSHA256)
+	require.True(t, retained.Metadata.EffectiveConfig.Replay.RetainParquet)
+	require.False(t, stream.Metadata.EffectiveConfig.Replay.RetainParquet)
+	require.Zero(t, retained.Metadata.EffectiveConfig.Storage.PointRetentionSecs)
+	require.Greater(t, stream.Metadata.EffectiveConfig.Storage.PointRetentionSecs, int64(0))
+	// Clear intentionally mode-specific effective config fields before asserting full output parity.
+	retained.Metadata.EffectiveConfig = nil
+	stream.Metadata.EffectiveConfig = nil
+	retained.Metadata.EffectiveConfigSHA256 = ""
+	stream.Metadata.EffectiveConfigSHA256 = ""
 }
 
 func TestHeadlessDetectorOutputIsEmptyArrayWithoutEmissions(t *testing.T) {
