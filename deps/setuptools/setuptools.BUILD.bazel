@@ -1,8 +1,8 @@
 # Python setuptools
 
 load("@@//compliance/rules:purl.bzl", "purl_for_generic")
+load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
-load("@rules_license//rules:license.bzl", "license")
 load("@setuptools_constants//:constants.bzl", "URL", "VERSION")
 
 package(default_package_metadata = [":package_metadata"])
@@ -21,7 +21,7 @@ package_metadata(
 
 license(
     name = "license",
-    license_kinds = ["@rules_license//licenses/spdx:MIT"],
-    license_text = "LICENSE",
+    kind = "@package_metadata//licenses/spdx:MIT",
+    text = "LICENSE",
     visibility = ["//visibility:public"],
 )

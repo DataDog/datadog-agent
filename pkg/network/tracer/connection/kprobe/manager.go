@@ -23,9 +23,11 @@ var mainProbes = []probes.ProbeFuncName{
 	probes.ProtocolClassifierEntrySocketFilter,
 	probes.ProtocolClassifierTLSClientSocketFilter,
 	probes.ProtocolClassifierTLSServerSocketFilter,
+	probes.ProtocolClassifierTLSHelloContinuationSocketFilter,
 	probes.ProtocolClassifierQueuesSocketFilter,
 	probes.ProtocolClassifierDBsSocketFilter,
 	probes.ProtocolClassifierGRPCSocketFilter,
+	probes.ProtocolClassifierQUICSocketFilter,
 	probes.TCPSendMsg,
 	probes.TCPSendMsgReturn,
 	probes.TCPSendPage,
@@ -84,6 +86,7 @@ func initManager(mgr *ddebpf.Manager, runtimeTracer bool) error {
 		{Name: probes.SSLCertsI2DX509ArgsMap},
 		{Name: probes.SSLHandshakeStateMap},
 		{Name: probes.SSLCertInfoMap},
+		{Name: probes.SSLCertScratchMap},
 	}
 
 	var funcNameToProbe = func(funcName probes.ProbeFuncName) *manager.Probe {

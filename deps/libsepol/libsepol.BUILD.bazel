@@ -2,10 +2,10 @@ load("@@//bazel/rules/dd_packaging:dd_cc_packaged.bzl", "dd_cc_packaged")
 load("@@//compliance/rules:purl.bzl", "purl_for_generic")
 load("@@//compliance/rules:ship_source_offer.bzl", "ship_source_offer")
 load("@libsepol_constants//:constants.bzl", "URL", "VERSION")
+load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_shared_library")
 load("@rules_flex//flex:flex.bzl", "flex")
-load("@rules_license//rules:license.bzl", "license")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup", "pkg_files")
 
 package(default_package_metadata = [
@@ -28,8 +28,8 @@ package_metadata(
 
 license(
     name = "license",
-    license_kinds = ["@rules_license//licenses/spdx:LGPL-2.1"],
-    license_text = "LICENSE",
+    kind = "@package_metadata//licenses/spdx:LGPL-2.1",
+    text = "LICENSE",
     visibility = ["//visibility:public"],
 )
 

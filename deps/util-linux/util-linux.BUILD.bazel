@@ -1,12 +1,37 @@
 load("@@//bazel/rules/dd_packaging:dd_cc_packaged.bzl", "dd_cc_packaged")
+load("@@//compliance/rules:purl.bzl", "purl_for_generic")
 load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_shared_library")
+load("@rules_license//rules:license.bzl", "license")
 load("@rules_pkg//pkg:install.bzl", "pkg_install")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup", "pkg_files")
+load("@util-linux_constants//:constants.bzl", "URL", "VERSION")
 
-package(default_visibility = ["//packages:__subpackages__"])
+package(
+    default_package_metadata = [":package_metadata"],
+    default_visibility = ["//packages:__subpackages__"],
+)
 
-_VERSION = "2.42.4"
+package_metadata(
+    name = "package_metadata",
+    attributes = [
+        ":license",
+    ],
+    purl = purl_for_generic(
+        download_url = URL,
+        package = "util-linux",
+        version = VERSION,
+    ),
+)
+
+# Only libblkid and the LGPL-or-more-permissive code in lib/ are built here.
+license(
+    name = "license",
+    license_kinds = ["@rules_license//licenses/spdx:LGPL-2.1-or-later"],
+    license_text = "libblkid/COPYING",
+    visibility = ["//visibility:public"],
+)
 
 expand_template(
     name = "blkid_h",
@@ -16,11 +41,15 @@ expand_template(
         "@LIBBLKID_MAJOR_VERSION@": "2",
         "@LIBBLKID_MINOR_VERSION@": "42",
         "@LIBBLKID_PATCH_VERSION@": "4",
-        "@LIBBLKID_VERSION@": _VERSION,
+        "@LIBBLKID_VERSION@": VERSION,
     },
     template = "libblkid/src/blkid.h.in",
 )
 
+# libcommon must hold only LGPL, BSD, MIT or public-domain code, as upstream's
+# lib/Makemodule.am requires. util-linux also has GPL files in lib/ and
+# include/ (lib/caputils.c, include/pager.h, ...), so both lists are explicit:
+# check the license header of anything added here.
 cc_library(
     name = "libcommon",
     srcs = [
@@ -28,7 +57,6 @@ cc_library(
         "lib/buffer.c",
         "lib/c_strtod.c",
         "lib/canonicalize.c",
-        "lib/caputils.c",
         "lib/color-names.c",
         "lib/cpuset.c",
         "lib/crc32.c",
@@ -61,7 +89,60 @@ cc_library(
         "lib/ttyutils.c",
         "lib/xxhash.c",
     ] + ["generated/config.h"],
-    hdrs = glob(["include/*.h"]) + [
+    hdrs = [
+        "include/all-io.h",
+        "include/bitops.h",
+        "include/blkdev.h",
+        "include/buffer.h",
+        "include/c.h",
+        "include/c_strtod.h",
+        "include/canonicalize.h",
+        "include/cctype.h",
+        "include/closestream.h",
+        "include/color-names.h",
+        "include/cpuset.h",
+        "include/crc32.h",
+        "include/crc32c.h",
+        "include/crc64.h",
+        "include/debug.h",
+        "include/debugobj.h",
+        "include/encode.h",
+        "include/env.h",
+        "include/fileutils.h",
+        "include/idcache.h",
+        "include/iso9660.h",
+        "include/jsonwrt.h",
+        "include/linux_version.h",
+        "include/list.h",
+        "include/loopdev.h",
+        "include/mangle.h",
+        "include/match.h",
+        "include/mbsalign.h",
+        "include/mbsedit.h",
+        "include/md5.h",
+        "include/minix.h",
+        "include/nls.h",
+        "include/path.h",
+        "include/pathnames.h",
+        "include/procfs.h",
+        "include/pt-bsd.h",
+        "include/pt-mbr.h",
+        "include/pt-sgi.h",
+        "include/pt-sun.h",
+        "include/pwdutils.h",
+        "include/randutils.h",
+        "include/sha1.h",
+        "include/sha256.h",
+        "include/signames.h",
+        "include/statfs_magic.h",
+        "include/strutils.h",
+        "include/strv.h",
+        "include/sysfs.h",
+        "include/timeutils.h",
+        "include/ttyutils.h",
+        "include/widechar.h",
+        "include/xalloc.h",
+        "include/xxhash.h",
         ":blkid_h",
     ],
     copts = [

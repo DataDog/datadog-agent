@@ -25,8 +25,10 @@ import (
 const (
 	darwinPrefixLimit   = 8192
 	darwinSegmentLimit  = 32
+	tlsAlertRecord      = 21
 	tlsHandshakeRecord  = 22
 	tlsApplicationData  = 23
+	tlsAlertLevelFatal  = 2
 	tlsClientHello      = 1
 	tlsServerHello      = 2
 	tlsSupportedVersion = 43
@@ -148,6 +150,10 @@ func (s *darwinPacketFlowState) classify() {
 		s.protocolStack.MergeWith(stack)
 		s.tlsTags.MergeWith(tags)
 	}
+	// An alert counts only on a TLS flow: the other side's prefix must hold a ClientHello.
+	if s.protocolStack.Encryption != protocols.TLS {
+		s.tlsTags.AlertDescription = 0
+	}
 }
 
 type darwinPrefixSegment struct {
@@ -247,6 +253,7 @@ func classifyDarwinPrefix(prefix []byte) (protocols.Stack, tlstags.Tags) {
 		stack.Encryption = protocols.TLS
 		tags.ChosenVersion = version
 	}
+	tags.AlertDescription = parseDarwinTLSAlert(prefix)
 
 	upper := bytes.ToUpper(prefix)
 	if bytes.HasPrefix(prefix, []byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")) ||
@@ -288,6 +295,18 @@ func darwinTLSRecordVersion(data []byte) (uint16, bool) {
 		return 0, false
 	}
 	return version, true
+}
+
+// parseDarwinTLSAlert returns the description of a fatal plaintext alert that opens a direction's prefix, or 0. As
+// the first record from that side, it precedes any ServerHello. An encrypted alert is longer than two bytes.
+func parseDarwinTLSAlert(data []byte) uint8 {
+	if len(data) < 7 || data[0] != tlsAlertRecord || data[1] != 3 || binary.BigEndian.Uint16(data[3:5]) != 2 {
+		return 0
+	}
+	if data[5] != tlsAlertLevelFatal {
+		return 0
+	}
+	return data[6]
 }
 
 func parseDarwinTLSHandshake(data []byte) (tlstags.Tags, bool) {
