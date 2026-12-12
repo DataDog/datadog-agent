@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/NVIDIA/go-nvml/pkg/nvml"
+
 	gpuconfig "github.com/DataDog/datadog-agent/pkg/gpu/config"
 	ddnvml "github.com/DataDog/datadog-agent/pkg/gpu/safenvml"
 	"github.com/DataDog/datadog-agent/pkg/metrics/event"
@@ -36,7 +38,10 @@ type gpuStates struct {
 	availability     *availabilityState // nil until read
 	// healthUnsupported is set once no health source can ever exist, to not read them again.
 	healthUnsupported bool
-	pending           []Sample // protected by the gatherer mutex
+	// recovery turns the NVLink recovery counters into events.
+	recovery            *nvlinkRecoveryTracker
+	recoveryUnsupported bool     // no link supports the recovery counters, not read again
+	pending             []Sample // protected by the gatherer mutex
 }
 
 // StateChangesGatherer reads the NVLink link states and the availability of every physical GPU
@@ -151,7 +156,7 @@ func (g *StateChangesGatherer) pollAll(now time.Time) {
 		g.mu.Lock()
 		states, ok := g.gpus[uuid]
 		if !ok {
-			states = &gpuStates{links: map[int]bool{}, unsupportedLinks: map[int]bool{}}
+			states = &gpuStates{links: map[int]bool{}, unsupportedLinks: map[int]bool{}, recovery: newNVLinkRecoveryTracker(uuid)}
 			g.gpus[uuid] = states
 		}
 		g.mu.Unlock()
@@ -200,6 +205,8 @@ func (g *StateChangesGatherer) poll(device ddnvml.Device, states *gpuStates, now
 		states.links[link] = active
 	}
 
+	events = append(events, pollNVLinkRecoveries(device, states, now)...)
+
 	// The state is computed from what could be read, like the device.unavailable metric: a
 	// reason that can't be read is not reported, so it doesn't make the GPU unavailable.
 	// The unschedulable reason comes from the node state, which the check refreshes once
@@ -216,6 +223,60 @@ func (g *StateChangesGatherer) poll(device ddnvml.Device, states *gpuStates, now
 	states.availability = &current
 
 	return events
+}
+
+// pollNVLinkRecoveries reads the recovery counters of the links in a single call and returns
+// the events for the recoveries since the previous poll. Counters that can't be read are
+// skipped, so they don't count as a recovery when they come back.
+func pollNVLinkRecoveries(device ddnvml.Device, states *gpuStates, now time.Time) []Sample {
+	links := device.GetDeviceInfo().NVLinkLinkCount
+	if states.recoveryUnsupported || links == 0 {
+		return nil
+	}
+
+	fields := make([]nvml.FieldValue, 0, links*len(nvlinkRecoveryFieldIDs))
+	for link := range links {
+		for _, fieldID := range nvlinkRecoveryFieldIDs {
+			fields = append(fields, nvml.FieldValue{FieldId: fieldID, ScopeId: uint32(link)})
+		}
+	}
+	if err := device.GetFieldValues(fields); err != nil {
+		states.recoveryUnsupported = ddnvml.IsUnsupported(err)
+		return nil
+	}
+
+	counters := make(map[int]*nvlinkRecoveryCounters, links)
+	unsupported := 0
+	for _, field := range fields {
+		if nvml.Return(field.NvmlReturn) == nvml.ERROR_NOT_SUPPORTED {
+			unsupported++
+		}
+		if nvml.Return(field.NvmlReturn) != nvml.SUCCESS {
+			continue
+		}
+		value, err := fieldValueToNumber[uint64](nvml.ValueType(field.ValueType), field.Value)
+		if err != nil {
+			continue
+		}
+
+		port := int(field.ScopeId) + 1
+		entry, ok := counters[port]
+		if !ok {
+			entry = &nvlinkRecoveryCounters{}
+			counters[port] = entry
+		}
+		switch field.FieldId {
+		case nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_SUCCESSFUL_EVENTS:
+			entry.successful = &value
+		case nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_FAILED_EVENTS:
+			entry.failed = &value
+		case nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_EVENTS:
+			entry.total = &value
+		}
+	}
+	states.recoveryUnsupported = unsupported == len(fields)
+
+	return states.recovery.observe(counters, now)
 }
 
 // nvlinkChangeEvent is the event for an NVLink link going up or down. Its port is 1-based,
