@@ -834,6 +834,34 @@ func TestRedisObfuscator(t *testing.T) {
 			"ARSET key 0 ?",
 		},
 		{
+			"JSON.SET doc $ {\"ssn\":\"123-45-6789\"}",
+			"JSON.SET doc $ ?",
+		},
+		{
+			"JSON.SET doc $ {\"ssn\": \"123-45-6789\"} NX",
+			"JSON.SET doc $ ?",
+		},
+		{
+			"json.set doc $.email \"alice@example.com\"",
+			"json.set doc $.email ?",
+		},
+		{
+			"JSON.MERGE doc $ {\"email\":\"alice@example.com\"}",
+			"JSON.MERGE doc $ ?",
+		},
+		{
+			"JSON.ARRAPPEND doc $.emails \"alice@example.com\" \"bob@example.com\"",
+			"JSON.ARRAPPEND doc $.emails ?",
+		},
+		{
+			"JSON.MSET doc1 $ {\"a\":1} doc2 $.b \"secret\"",
+			"JSON.MSET doc1 ?",
+		},
+		{
+			"JSON.SET doc $",
+			"JSON.SET doc $",
+		},
+		{
 			"ARRING events 100 user-alice-login",
 			"ARRING events 100 ?",
 		},

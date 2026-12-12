@@ -218,13 +218,24 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 			args = args[:2]
 		}
 
-	case "ARSET", "ARRING":
+	case "ARSET", "ARRING", "JSON.SET", "JSON.MERGE", "JSON.ARRAPPEND":
 		// Obfuscate all arguments after the second one.
 		// • ARSET key index value [value ...]
 		// • ARRING key size value [value ...]
+		// • JSON.SET key path value [NX|XX]
+		// • JSON.MERGE key path value
+		// • JSON.ARRAPPEND key path value [value ...]
 		if len(args) > 2 {
 			args[2] = "?"
 			args = args[:3]
+		}
+
+	case "JSON.MSET":
+		// Obfuscate all arguments after the first one.
+		// • JSON.MSET key path value [key path value ...]
+		if len(args) > 1 {
+			args[1] = "?"
+			args = args[:2]
 		}
 
 	case "ECHO", "PING":
