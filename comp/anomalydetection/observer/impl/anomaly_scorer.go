@@ -161,8 +161,11 @@ func anomalyLevel(a observerdef.Anomaly, cfg observerdef.AnomalyScorerConfig) in
 // calibrated levelWeights. It is used only to rank retained top anomalies; the
 // scorer's EWMA continues to use the calibrated discrete levelWeights.
 func contributorWeight(a observerdef.Anomaly, cfg observerdef.AnomalyScorerConfig) float64 {
-	if a.Evidence == observerdef.EvidenceFailure && a.FailureWeight > 0 {
-		return math.Max(a.FailureWeight, levelWeights[anomalyLevel(a, cfg)])
+	if a.Evidence == observerdef.EvidenceFailure {
+		if a.FailureWeight > 0 {
+			return a.FailureWeight
+		}
+		return 0
 	}
 	if a.LevelChange != nil {
 		return levelWeights[anomalyLevel(a, cfg)]
@@ -274,10 +277,14 @@ func (b *topAnomalyBuffer) consider(sec int64, anomaly observerdef.Anomaly, cfg 
 	if anomaly.SourceRef == nil {
 		return
 	}
+	weight := contributorWeight(anomaly, cfg)
+	if weight <= 0 {
+		return
+	}
 	b.insert(topAnomaly{
 		handle:    *anomaly.SourceRef,
 		timestamp: sec,
-		weight:    contributorWeight(anomaly, cfg),
+		weight:    weight,
 	})
 }
 
@@ -1258,8 +1265,14 @@ func (s *anomalyScorer) bucketCap() int64 {
 
 func mergeScoringInputs(sec int64, inputs []scoringInput, window map[string]windowEntry, floors map[string]failureFloor) {
 	for _, input := range inputs {
-		if input.failureWeight > 0 && sec >= floors[input.failureDetector].lastSec {
-			floors[input.failureDetector] = failureFloor{lastSec: sec, weight: input.failureWeight}
+		if input.isFailure {
+			if input.failureWeight > 0 {
+				prev := floors[input.failureDetector]
+				if sec > prev.lastSec || (sec == prev.lastSec && input.failureWeight > prev.weight) {
+					floors[input.failureDetector] = failureFloor{lastSec: sec, weight: input.failureWeight}
+				}
+			}
+			continue
 		}
 		entry := window[input.series]
 		if sec > entry[input.level] {
@@ -1367,17 +1380,22 @@ func validReorderingWindow(seconds int64) bool {
 type scoringInput struct {
 	series string
 	level  int
-	// failureDetector and failureWeight carry fresh failure evidence's floor.
+	// isFailure marks failure evidence, which contributes exclusively via
+	// failureFloors rather than stacking per-series in the scorer window.
+	isFailure       bool
 	failureDetector string
 	failureWeight   float64
 }
 
 func scoringEvidence(a observerdef.Anomaly, cfg observerdef.AnomalyScorerConfig) scoringInput {
-	input := scoringInput{series: seriesID(a), level: anomalyLevel(a, cfg)}
-	if a.Evidence == observerdef.EvidenceFailure && a.FailureWeight > 0 {
-		input.failureDetector, input.failureWeight = a.DetectorName, a.FailureWeight
+	if a.Evidence == observerdef.EvidenceFailure {
+		input := scoringInput{isFailure: true}
+		if a.FailureWeight > 0 {
+			input.failureDetector, input.failureWeight = a.DetectorName, a.FailureWeight
+		}
+		return input
 	}
-	return input
+	return scoringInput{series: seriesID(a), level: anomalyLevel(a, cfg)}
 }
 
 type scoringCheckpoint struct {

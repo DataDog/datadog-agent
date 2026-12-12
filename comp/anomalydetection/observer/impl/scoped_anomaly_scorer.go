@@ -180,6 +180,9 @@ func (router *scopedAnomalyScorer) drainAnomalyCounts() (scoped, unscoped uint64
 
 // ProcessAnomaly implements observerdef.Correlator.
 func (router *scopedAnomalyScorer) ProcessAnomaly(anomaly observerdef.Anomaly) {
+	if anomaly.Evidence == observerdef.EvidenceFailure && anomaly.FailureWeight <= 0 {
+		return
+	}
 	service := anomalyService(anomaly)
 	key := severityeventsdef.ScopeKeyForService(service)
 	if key == 0 {
@@ -338,7 +341,8 @@ func (s *anomalyScorer) isIdleForEviction() bool {
 		s.score.level == severityeventsdef.SeverityLow &&
 		len(s.pending) == 0 &&
 		len(s.late) == 0 &&
-		len(s.windowMap) == 0
+		len(s.windowMap) == 0 &&
+		len(s.failureFloors) == 0
 }
 
 func (router *scopedAnomalyScorer) entryIsIdle(entry *scopedScorerEntry) bool {

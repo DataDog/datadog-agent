@@ -7,6 +7,7 @@ package observerimpl
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"sort"
 
@@ -18,48 +19,90 @@ import (
 // LogFailureDetectorName identifies the experimental history-free error rule.
 const LogFailureDetectorName = "log_failure"
 
-// The qualification rule is fixed: at least logFailureMinErrors errors across
-// at least logFailureMinIntervals five-second intervals in the last
-// logFailureWindowSeconds.
-const (
-	logFailureMinErrors           = 3
-	logFailureMinIntervals        = 2
-	logFailureWindowSeconds int64 = 30
-)
-
-// LogFailureConfig holds the detector's scorer weight.
+// LogFailureConfig holds the detector's scorer weight and repeated-error
+// qualification thresholds: at least MinErrors errors across at least
+// MinIntervals five-second intervals within WindowSeconds.
 type LogFailureConfig struct {
 	FailureWeight float64 `json:"failure_weight"`
+	MinErrors     int     `json:"min_errors"`
+	MinIntervals  int     `json:"min_intervals"`
+	WindowSeconds int64   `json:"window_seconds"`
 }
 
 const (
 	// defaultLogFailureWeight floors fresh evidence above the scorer's High
 	// threshold: 3 × (1 − e^(−1/5)) ≈ 0.54 > 0.40.
-	defaultLogFailureWeight = 3.0
-	maxLogFailureWeight     = 6.0
+	defaultLogFailureWeight        = 3.0
+	maxLogFailureWeight            = 6.0
+	defaultLogFailureMinErrors     = 10
+	defaultLogFailureMinIntervals  = 3
+	defaultLogFailureWindowSeconds = int64(30)
 )
 
-// DefaultLogFailureConfig preserves the evaluated repeated-error rule.
+// DefaultLogFailureConfig returns the default repeated-error qualification rule.
 func DefaultLogFailureConfig() LogFailureConfig {
-	return LogFailureConfig{FailureWeight: defaultLogFailureWeight}
+	return LogFailureConfig{
+		FailureWeight: defaultLogFailureWeight,
+		MinErrors:     defaultLogFailureMinErrors,
+		MinIntervals:  defaultLogFailureMinIntervals,
+		WindowSeconds: defaultLogFailureWindowSeconds,
+	}
 }
 
 func validLogFailureWeight(weight float64) bool {
 	return !math.IsNaN(weight) && weight >= 0 && weight <= maxLogFailureWeight
 }
 
-// readLogFailureConfig reads the Agent's failure_weight. An invalid value falls
-// back to the default with a warning rather than blocking Observer startup.
+func validLogFailureWindowSeconds(seconds int64) bool {
+	return seconds >= defaultLogCountBucketSeconds &&
+		seconds <= defaultLogCountRetentionSeconds &&
+		seconds%defaultLogCountBucketSeconds == 0
+}
+
+func maxLogFailureIntervals(windowSeconds int64) int {
+	return int(windowSeconds / defaultLogCountBucketSeconds)
+}
+
+// readLogFailureConfig reads the Agent's log_failure settings. Invalid values
+// fall back to safe defaults with a warning rather than blocking Observer startup.
 func readLogFailureConfig(reader ConfigReader, prefix string) any {
 	cfg := DefaultLogFailureConfig()
-	key := prefix + "failure_weight"
-	if !reader.IsConfigured(key) {
-		return cfg
+	if key := prefix + "failure_weight"; reader.IsConfigured(key) {
+		if weight := reader.GetFloat64(key); validLogFailureWeight(weight) {
+			cfg.FailureWeight = weight
+		} else {
+			logging.Warnf("log_failure: %s must be in [0, %g], got %g — using default %g", key, maxLogFailureWeight, weight, defaultLogFailureWeight)
+		}
 	}
-	if weight := reader.GetFloat64(key); validLogFailureWeight(weight) {
-		cfg.FailureWeight = weight
-	} else {
-		logging.Warnf("log_failure: %s must be in [0, %g], got %g — using default %g", key, maxLogFailureWeight, weight, defaultLogFailureWeight)
+	if key := prefix + "min_errors"; reader.IsConfigured(key) {
+		if minErrors := reader.GetInt(key); minErrors >= 1 {
+			cfg.MinErrors = minErrors
+		} else {
+			logging.Warnf("log_failure: %s must be >= 1, got %d — using default %d", key, minErrors, defaultLogFailureMinErrors)
+		}
+	}
+	if key := prefix + "window_seconds"; reader.IsConfigured(key) {
+		if windowSecs := int64(reader.GetInt(key)); validLogFailureWindowSeconds(windowSecs) {
+			cfg.WindowSeconds = windowSecs
+		} else {
+			logging.Warnf("log_failure: %s must be a multiple of %d in [%d, %d], got %d — using default %d",
+				key, defaultLogCountBucketSeconds, defaultLogCountBucketSeconds, defaultLogCountRetentionSeconds, windowSecs, defaultLogFailureWindowSeconds)
+		}
+	}
+	maxIntervals := maxLogFailureIntervals(cfg.WindowSeconds)
+	if key := prefix + "min_intervals"; reader.IsConfigured(key) {
+		if minIntervals := reader.GetInt(key); minIntervals >= 1 && minIntervals <= maxIntervals {
+			cfg.MinIntervals = minIntervals
+		} else {
+			fallback := min(defaultLogFailureMinIntervals, maxIntervals)
+			logging.Warnf("log_failure: %s must be in [1, %d] for window_seconds=%d, got %d — using %d",
+				key, maxIntervals, cfg.WindowSeconds, minIntervals, fallback)
+			cfg.MinIntervals = fallback
+		}
+	} else if cfg.MinIntervals > maxIntervals {
+		logging.Warnf("log_failure: default min_intervals=%d exceeds max %d for window_seconds=%d — clamping to %d",
+			cfg.MinIntervals, maxIntervals, cfg.WindowSeconds, maxIntervals)
+		cfg.MinIntervals = maxIntervals
 	}
 	return cfg
 }
@@ -67,6 +110,18 @@ func readLogFailureConfig(reader ConfigReader, prefix string) any {
 func (cfg LogFailureConfig) validate() error {
 	if !validLogFailureWeight(cfg.FailureWeight) {
 		return errors.New("log_failure failure_weight must be between 0 and 6")
+	}
+	if cfg.MinErrors < 1 {
+		return errors.New("log_failure min_errors must be at least 1")
+	}
+	if !validLogFailureWindowSeconds(cfg.WindowSeconds) {
+		return fmt.Errorf("log_failure window_seconds must be a multiple of %d between %d and %d",
+			defaultLogCountBucketSeconds, defaultLogCountBucketSeconds, defaultLogCountRetentionSeconds)
+	}
+	maxIntervals := maxLogFailureIntervals(cfg.WindowSeconds)
+	if cfg.MinIntervals < 1 || cfg.MinIntervals > maxIntervals {
+		return fmt.Errorf("log_failure min_intervals must be between 1 and %d for window_seconds=%d",
+			maxIntervals, cfg.WindowSeconds)
 	}
 	return nil
 }
@@ -84,8 +139,7 @@ type LogFailureDetector struct {
 	lastRead     map[observer.SeriesRef]seriesStatus
 }
 
-// NewLogFailureDetector returns a detector requiring at least three errors in
-// at least two occupied five-second intervals in the last thirty seconds.
+// NewLogFailureDetector returns a detector configured with DefaultLogFailureConfig.
 func NewLogFailureDetector() *LogFailureDetector {
 	return newLogFailureDetector(DefaultLogFailureConfig())
 }
@@ -96,7 +150,7 @@ func newLogFailureDetector(cfg LogFailureConfig) *LogFailureDetector {
 }
 
 func (d *LogFailureDetector) DetectorPointWindow() observer.DetectorPointWindow {
-	return observer.DetectorPointWindow{MinPoints: logFailureMinIntervals, MaxPoints: int(logFailureWindowSeconds / defaultLogCountBucketSeconds)}
+	return observer.DetectorPointWindow{MinPoints: d.config.MinIntervals, MaxPoints: maxLogFailureIntervals(d.config.WindowSeconds)}
 }
 func (*LogFailureDetector) Name() string  { return LogFailureDetectorName }
 func (d *LogFailureDetector) Ready() bool { return d.ready }
@@ -155,7 +209,7 @@ func (d *LogFailureDetector) Detect(storage observer.StorageReader, dataTime int
 		// visible long after it completed. Judge each new bucket by the window
 		// ending at that bucket: late analysis neither drops nor re-reports it,
 		// and zero counts or old buckets cannot renew evidence.
-		d.points = readErrorCountWindow(storage, meta.Ref, newAfter-logFailureWindowSeconds, dataTime, observer.AggregateAverage, d.points)
+		d.points = readErrorCountWindow(storage, meta.Ref, newAfter-d.config.WindowSeconds, dataTime, observer.AggregateAverage, d.points)
 		latest, total, ok := d.newestQualifiedBucket(d.points, newAfter)
 		if !ok {
 			continue
@@ -167,9 +221,9 @@ func (d *LogFailureDetector) Detect(storage observer.StorageReader, dataTime int
 			SourceRef: &ref, DetectorName: d.Name(), Timestamp: latest,
 			Evidence: observer.EvidenceFailure, FailureWeight: d.config.FailureWeight,
 			DebugInfo: &observer.AnomalyDebugInfo{
-				CurrentValue: total, Threshold: logFailureMinErrors,
-				FailureRule: "repeated_application_errors", FailureWindowSeconds: logFailureWindowSeconds,
-				FailureMinIntervals: logFailureMinIntervals,
+				CurrentValue: total, Threshold: float64(d.config.MinErrors),
+				FailureRule: "repeated_application_errors", FailureWindowSeconds: d.config.WindowSeconds,
+				FailureMinIntervals: d.config.MinIntervals,
 			},
 		})
 	}
@@ -187,10 +241,10 @@ func (d *LogFailureDetector) newestQualifiedBucket(points []observer.Point, newA
 		if !(candidate.Value > 0) {
 			continue
 		}
-		windowStart := candidate.Timestamp - logFailureWindowSeconds
+		windowStart := candidate.Timestamp - d.config.WindowSeconds
 		first := sort.Search(i+1, func(j int) bool { return points[j].Timestamp > windowStart })
 		total, occupied := countFailureWindow(points[first:i+1], defaultLogCountBucketSeconds)
-		if total >= logFailureMinErrors && occupied >= logFailureMinIntervals {
+		if total >= float64(d.config.MinErrors) && occupied >= d.config.MinIntervals {
 			return candidate.Timestamp, total, true
 		}
 	}

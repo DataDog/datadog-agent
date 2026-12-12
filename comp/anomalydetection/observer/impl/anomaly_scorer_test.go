@@ -2683,11 +2683,34 @@ func TestFailureWeightFloorsInputWhileEvidenceIsFresh(t *testing.T) {
 	require.InDelta(t, 3*medium, boosted[1], 1e-4, "the floor lasts while the evidence is in the window")
 	require.InDelta(t, 0, boosted[2], 1e-4, "the floor ends once the evidence leaves the window")
 
-	require.InDelta(t, medium, inputs(at(failureAnomaly(LogFailureDetectorName, 1, 1000, 0)), 1000)[0], 1e-4,
-		"zero weight keeps the ordinary Medium contribution")
+	require.InDelta(t, 0, inputs(at(failureAnomaly(LogFailureDetectorName, 1, 1000, 0)), 1000)[0], 1e-4,
+		"zero weight disables scorer contribution (shadow/telemetry only)")
+	require.InDelta(t, 0.5*medium, inputs(at(failureAnomaly(LogFailureDetectorName, 1, 1000, 0.5)), 1000)[0], 1e-4,
+		"sub-1.0 failure_weight lowers the floor instead of being overridden by Medium")
+	require.InDelta(t, medium, inputs(at(
+		failureAnomaly(LogFailureDetectorName, 1, 1000, 1),
+		failureAnomaly(LogFailureDetectorName, 2, 1000, 1),
+		failureAnomaly(LogFailureDetectorName, 3, 1000, 1),
+		failureAnomaly(LogFailureDetectorName, 4, 1000, 1),
+	), 1000)[0], 1e-4,
+		"multiple failing services at weight=1 cannot stack above the floor to reach High")
 	require.InDelta(t, 3*medium, inputs(at(failureAnomaly(LogFailureDetectorName, 1, 1000, 3), failureAnomaly(LogFailureDetectorName, 2, 1000, 3)), 1000)[0], 1e-4,
 		"more failing series cannot raise the floor")
+	require.InDelta(t, medium, inputs(at(makeAnomaly("bocpd", 1000, nil), failureAnomaly(LogFailureDetectorName, 1, 1000, 1)), 1000)[0], 1e-4,
+		"failure evidence acts as a floor rather than adding an extra series to the window")
 	require.InDelta(t, medium, inputs(at(makeAnomaly("bocpd", 1000, nil)), 1000)[0], 1e-4, "statistical evidence is not boosted")
+
+	// Contributor weight tracks FailureWeight directly; zero-weight shadow anomalies
+	// are excluded from top contributors.
+	require.Equal(t, 0.0, contributorWeight(failureAnomaly(LogFailureDetectorName, 1, 1000, 0), cfg.AnomalyScorerConfig))
+	require.Equal(t, 0.5, contributorWeight(failureAnomaly(LogFailureDetectorName, 1, 1000, 0.5), cfg.AnomalyScorerConfig))
+	require.Equal(t, 3.0, contributorWeight(failureAnomaly(LogFailureDetectorName, 1, 1000, 3), cfg.AnomalyScorerConfig))
+	topBuf := newTopAnomalyBuffer(5)
+	topBuf.consider(1000, failureAnomaly(LogFailureDetectorName, 1, 1000, 0), cfg.AnomalyScorerConfig)
+	require.Empty(t, topBuf.entries, "zero-weight shadow failure evidence must not populate top contributors")
+	topBuf.consider(1000, failureAnomaly(LogFailureDetectorName, 2, 1000, 0.5), cfg.AnomalyScorerConfig)
+	require.Len(t, topBuf.entries, 1)
+	require.Equal(t, 0.5, topBuf.entries[0].weight)
 
 	// Each failure detector carries its own weight; the largest fresh one applies.
 	mixed := inputs(map[int64][]observer.Anomaly{

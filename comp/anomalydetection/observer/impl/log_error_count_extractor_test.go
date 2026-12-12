@@ -394,7 +394,7 @@ func TestLogErrorCountServicePrecedenceAndAnomalyContext(t *testing.T) {
 
 	// Distinct GetService values without service: tags stay isolated and propagate Service onto log_failure anomalies.
 	e := newErrorCountTestEngine(NewLogFailureDetector())
-	for _, ts := range []int64{100_000, 101_000, 105_000} {
+	for _, ts := range []int64{100_000, 100_100, 100_200, 100_300} {
 		e.IngestLog("logs", &logObs{
 			source:      "containerd",
 			service:     "checkout",
@@ -403,7 +403,24 @@ func TestLogErrorCountServicePrecedenceAndAnomalyContext(t *testing.T) {
 			tags:        []string{"env:prod"},
 		})
 	}
-	for _, ts := range []int64{100_000, 105_000} {
+	e.IngestLog("logs", &logObs{
+		source:      "containerd",
+		service:     "payments",
+		timestampMs: 100_000,
+		content:     `{"level":"error"}`,
+		tags:        []string{"env:prod"},
+	})
+	require.Empty(t, e.Advance(104).anomalies)
+	for _, ts := range []int64{105_000, 105_100, 105_200, 110_000, 110_100, 110_200} {
+		e.IngestLog("logs", &logObs{
+			source:      "containerd",
+			service:     "checkout",
+			timestampMs: ts,
+			content:     `{"level":"error"}`,
+			tags:        []string{"env:prod"},
+		})
+	}
+	for _, ts := range []int64{105_000, 110_000} {
 		e.IngestLog("logs", &logObs{
 			source:      "containerd",
 			service:     "payments",
@@ -412,7 +429,7 @@ func TestLogErrorCountServicePrecedenceAndAnomalyContext(t *testing.T) {
 			tags:        []string{"env:prod"},
 		})
 	}
-	res := e.Advance(109)
+	res := e.Advance(114)
 	require.Len(t, e.storage.AllSeries(LogErrorCountExtractorName, observerdef.AggregateAverage), 2)
 	require.Len(t, res.anomalies, 1)
 	require.Equal(t, LogFailureDetectorName, res.anomalies[0].DetectorAlgorithm())

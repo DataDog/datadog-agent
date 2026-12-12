@@ -5650,8 +5650,9 @@ properties:
                 type: boolean
                 default: false
                 description: |
-                  Detect repeated application errors without statistical warmup: three or more ERROR-level
-                  logs across two five-second intervals within thirty seconds, per host, service and environment.
+                  Detect repeated application errors without statistical warmup: at least min_errors
+                  ERROR-level logs across at least min_intervals five-second intervals within
+                  window_seconds, per host, service and environment.
                   While enabled, logs that declare ERROR or higher are admitted below an input's min_severity.
                   Does not activate Observer by itself.
               failure_weight:
@@ -5659,8 +5660,30 @@ properties:
                 type: number
                 default: 3
                 description: |
-                  Minimum anomaly-scorer weight while this detector's evidence is fresh. The default lets
-                  sustained repeated errors reach High on their own. 0 gives the ordinary contribution; maximum 6.
+                  Non-stacking anomaly-scorer floor weight while this detector's evidence is fresh. The default
+                  lets sustained repeated errors reach High on their own. 0 disables scorer contribution
+                  (shadow/telemetry only); maximum 6.
+              min_errors:
+                node_type: setting
+                type: integer
+                default: 10
+                description: |
+                  Minimum number of ERROR-or-higher logs required within window_seconds for a service
+                  to qualify as failing. Must be at least 1.
+              min_intervals:
+                node_type: setting
+                type: integer
+                default: 3
+                description: |
+                  Minimum number of distinct five-second intervals containing errors within window_seconds.
+                  Must be between 1 and window_seconds / 5.
+              window_seconds:
+                node_type: setting
+                type: integer
+                default: 30
+                description: |
+                  Sliding window duration in seconds used to evaluate repeated application errors.
+                  Must be a multiple of 5 between 5 and 600.
           log_pattern_extractor:
             node_type: section
             type: object
