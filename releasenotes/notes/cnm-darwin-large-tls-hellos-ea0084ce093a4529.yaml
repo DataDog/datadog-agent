@@ -7,4 +7,6 @@ fixes:
     arrive, even when the segment that carries it is retransmitted after later ones. A ClientHello larger than
     8 KB reports its offered versions only when its supported_versions extension is within the first 8 KB.
     A ClientHello's legacy version is no longer reported as an offered version when its extensions can't be read,
-    and a ServerHello found malformed reports no further tags, matching Linux.
+    and a ServerHello found malformed reports no further tags, matching Linux. Also matching Linux, a handshake
+    record with an invalid record or hello version, a length over 16 KB, or a session ID longer than 32 bytes is
+    no longer classified as TLS.

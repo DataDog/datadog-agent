@@ -28,7 +28,10 @@ const (
 	// darwinReorderLimit is how far a stream seen without its SYN can advance before a segment that arrives late
 	// can no longer move the start of its window down: past it, a lower sequence number is the stream wrapping, not
 	// a late first segment.
-	darwinReorderLimit  = 64 << 10
+	darwinReorderLimit = 64 << 10
+	// darwinCloseLimit is how far a stream can advance before its window closes: a gap left at its start is then
+	// loss, and bytes that would fill it once the sequence numbers wrap are not the start of the stream.
+	darwinCloseLimit    = darwinPrefixLimit + darwinReorderLimit
 	tlsAlertRecord      = 21
 	tlsHandshakeRecord  = 22
 	tlsAlertLevelFatal  = 2
@@ -75,6 +78,7 @@ type darwinPrefixClassifier struct {
 	start   uint32 // window start of the prefix looked at
 	seen    int    // prefix length last looked at
 	parsed  int    // prefix length of the last hello parse
+	need    int    // prefix length the last hello parse stopped short of, or 0
 	appRuns int    // application checks run
 	runs    int    // classifications run
 	alert   uint8  // description of a fatal plaintext alert that opens the prefix
@@ -167,11 +171,12 @@ func (a *darwinPacketAnalyzer) remove(cookie uint64) {
 }
 
 // classify classifies the prefix of one direction when it has grown. A TLS hello is parsed when first seen, then
-// only once the prefix has doubled, holds the whole hello or fills the window, since tags are published only once
-// settled. Otherwise the application checks run until the application is known, at most darwinSegmentLimit times.
+// only once the prefix has doubled, reached the length the last parse stopped short of, holds the whole hello or
+// fills the window, since tags are published only once settled. Otherwise the application checks run until the
+// application is known, at most darwinSegmentLimit times.
 func (s *darwinPacketFlowState) classify(prefix *darwinPrefixAssembler, c *darwinPrefixClassifier) {
 	if c.start != prefix.start {
-		c.start, c.seen, c.parsed, c.alert, c.settled = prefix.start, 0, 0, 0, false
+		c.start, c.seen, c.parsed, c.need, c.alert, c.settled = prefix.start, 0, 0, 0, 0, false
 	}
 	data := prefix.bytes()
 	if c.settled || len(data) <= c.seen {
@@ -194,14 +199,16 @@ func (s *darwinPacketFlowState) classify(prefix *darwinPrefixAssembler, c *darwi
 			return
 		}
 		complete := full || len(data) >= helloEnd
-		if !complete && c.parsed > 0 && len(data) < 2*c.parsed {
+		reached := c.need > 0 && len(data) >= c.need
+		if !complete && !reached && c.parsed > 0 && len(data) < 2*c.parsed {
 			return
 		}
 		c.parsed = len(data)
 		c.settled = complete
 		c.runs++
 		s.classifyCount++
-		tags, _ := parseDarwinTLSHandshake(data)
+		tags, need, _ := parseDarwinTLSHello(data)
+		c.need = need
 		s.protocolStack.MergeWith(protocols.Stack{Encryption: protocols.TLS})
 		s.tlsTags.MergeWith(tags)
 		return
@@ -249,7 +256,7 @@ type darwinPrefixRange struct {
 // otherwise the lowest sequence number seen, so an earlier segment that arrives late moves the window down and
 // evicts what falls past its end. Bytes past the window are dropped, so a segment lost and retransmitted after later
 // ones still fills the start of the stream. The buffer grows to at most darwinPrefixLimit bytes, and holds at most
-// darwinSegmentLimit separate ranges.
+// darwinSegmentLimit separate ranges. Once the stream has advanced darwinCloseLimit, the window closes.
 type darwinPrefixAssembler struct {
 	start    uint32
 	hasStart bool
@@ -262,11 +269,13 @@ type darwinPrefixAssembler struct {
 	progressed uint64
 	// truncated is set once bytes of the stream past the window, or past darwinSegmentLimit ranges, were dropped.
 	truncated bool
+	// closed is set once the stream advanced darwinCloseLimit: the window takes no more bytes.
+	closed bool
 }
 
 // anchor sets the start of the stream to the sequence number after the SYN, moving what was assembled so far.
 func (a *darwinPrefixAssembler) anchor(start uint32) {
-	if a.anchored {
+	if a.anchored || a.closed {
 		return
 	}
 	if a.hasStart {
@@ -290,11 +299,10 @@ func (a *darwinPrefixAssembler) rebase(start uint32) {
 	if shift > 0 {
 		kept := min(len(a.buffer), darwinPrefixLimit-shift)
 		a.truncated = a.truncated || kept < len(a.buffer)
-		moved := make([]byte, shift+kept)
-		copy(moved[shift:], a.buffer[:kept])
-		a.buffer = moved
+		a.resize(shift + kept)
+		copy(a.buffer[shift:], a.buffer[:kept])
 	} else {
-		a.buffer = append(a.buffer[:0:0], a.buffer[-shift:]...)
+		a.buffer = a.buffer[:copy(a.buffer, a.buffer[-shift:])]
 	}
 	ranges := a.ranges[:0]
 	for _, r := range a.ranges {
@@ -308,7 +316,7 @@ func (a *darwinPrefixAssembler) rebase(start uint32) {
 
 // add stores the payload of a segment starting at seq, and reports whether it added bytes not assembled before.
 func (a *darwinPrefixAssembler) add(seq uint32, payload []byte) bool {
-	if len(payload) == 0 {
+	if len(payload) == 0 || a.closed {
 		return false
 	}
 	if !a.hasStart {
@@ -317,6 +325,10 @@ func (a *darwinPrefixAssembler) add(seq uint32, payload []byte) bool {
 	if end := seq + uint32(len(payload)); ebpfless.IsSeqBefore(a.highest, end) {
 		a.progressed += uint64(end - a.highest)
 		a.highest = end
+	}
+	if a.progressed >= darwinCloseLimit {
+		a.close()
+		return false
 	}
 	offset := int(int32(seq - a.start))
 	if offset < 0 {
@@ -345,10 +357,28 @@ func (a *darwinPrefixAssembler) add(seq uint32, payload []byte) bool {
 		return false
 	}
 	if len(a.buffer) < end {
-		a.buffer = append(a.buffer, make([]byte, end-len(a.buffer))...)
+		a.resize(end)
 	}
 	copy(a.buffer[offset:end], payload)
 	return a.insert(darwinPrefixRange{lo: offset, hi: end})
+}
+
+// resize sets the buffer length to n, at most darwinPrefixLimit, growing its capacity no further than that. Bytes it
+// exposes are outside any range.
+func (a *darwinPrefixAssembler) resize(n int) {
+	if n > cap(a.buffer) {
+		grown := make([]byte, n, min(max(n, 2*cap(a.buffer)), darwinPrefixLimit))
+		copy(grown, a.buffer)
+		a.buffer = grown
+		return
+	}
+	a.buffer = a.buffer[:n]
+}
+
+// close stops the window taking bytes and frees its buffer. A window not filled from its start loses its gaps.
+func (a *darwinPrefixAssembler) close() {
+	a.truncated = a.truncated || len(a.ranges) != 1 || a.ranges[0] != darwinPrefixRange{lo: 0, hi: darwinPrefixLimit}
+	a.closed, a.buffer, a.ranges = true, nil, nil
 }
 
 func (a *darwinPrefixAssembler) covers(lo, hi int) bool {
@@ -481,13 +511,18 @@ const (
 // reassembled bytes in data.
 type darwinHelloReader struct {
 	data []byte
+	// need is the lowest data length a field cut short needs, or 0 when none was.
+	need int
 }
 
-func (r darwinHelloReader) read(offset, size, end int) ([]byte, darwinHelloStatus) {
+func (r *darwinHelloReader) read(offset, size, end int) ([]byte, darwinHelloStatus) {
 	if offset+size > end {
 		return nil, darwinHelloMalformed
 	}
 	if offset+size > len(r.data) {
+		if r.need == 0 || offset+size < r.need {
+			r.need = offset + size
+		}
 		return nil, darwinHelloTruncated
 	}
 	return r.data[offset : offset+size], darwinHelloParsed
@@ -499,16 +534,26 @@ func (r darwinHelloReader) read(offset, size, end int) ([]byte, darwinHelloStatu
 // settle it, so a later call with more bytes only adds tags, unless it finds the hello malformed: it then publishes
 // nothing, and tags merged from an earlier, shorter prefix stay.
 func parseDarwinTLSHandshake(data []byte) (tlstags.Tags, bool) {
+	tags, _, ok := parseDarwinTLSHello(data)
+	return tags, ok
+}
+
+// parseDarwinTLSHello is parseDarwinTLSHandshake that also returns the data length the parse stopped short of, or 0
+// when it needed no more bytes.
+func parseDarwinTLSHello(data []byte) (tlstags.Tags, int, bool) {
 	handshakeType, helloEnd, ok := darwinTLSHelloHeader(data)
 	if !ok {
-		return tlstags.Tags{}, false
+		return tlstags.Tags{}, 0, false
 	}
 	reader := darwinHelloReader{data: data}
 	offset := tlsRecordHeaderLength + tlsHelloHeaderLength
+	var tags tlstags.Tags
 	if handshakeType == tlsClientHello {
-		return reader.parseClientHello(offset, helloEnd), true
+		tags = reader.parseClientHello(offset, helloEnd)
+	} else {
+		tags = reader.parseServerHello(offset, helloEnd)
 	}
-	return reader.parseServerHello(offset, helloEnd), true
+	return tags, reader.need, true
 }
 
 // tlsHelloFixedLength is the length of the record and hello headers and the hello fields up to the session_id length.
@@ -543,7 +588,7 @@ func darwinTLSHelloHeader(data []byte) (byte, int, bool) {
 }
 
 // skipFixedFields skips the version, the random and the session_id of a hello at offset, and returns the version.
-func (r darwinHelloReader) skipFixedFields(offset *int, helloEnd int) (uint16, darwinHelloStatus) {
+func (r *darwinHelloReader) skipFixedFields(offset *int, helloEnd int) (uint16, darwinHelloStatus) {
 	field, status := r.read(*offset, 2+32+1, helloEnd)
 	if status != darwinHelloParsed {
 		return 0, status
@@ -554,7 +599,7 @@ func (r darwinHelloReader) skipFixedFields(offset *int, helloEnd int) (uint16, d
 }
 
 // skipVector skips a vector with a lengthSize-byte length at offset.
-func (r darwinHelloReader) skipVector(offset *int, lengthSize, end int) (int, darwinHelloStatus) {
+func (r *darwinHelloReader) skipVector(offset *int, lengthSize, end int) (int, darwinHelloStatus) {
 	field, status := r.read(*offset, lengthSize, end)
 	if status != darwinHelloParsed {
 		return 0, status
@@ -581,7 +626,7 @@ func (e darwinExtension) found() bool { return e.end != 0 }
 // supported_versions and key_share are. A ClientHello walk stops at supported_versions, the only one it needs. The walk
 // is bounded by the hello length, so unlike the eBPF parser it needs no limit on the number of extensions, and an
 // extension listed after many others is still found.
-func (r darwinHelloReader) walkExtensions(offset, helloEnd int, clientHello bool) (supportedVersions, keyShare darwinExtension, status darwinHelloStatus) {
+func (r *darwinHelloReader) walkExtensions(offset, helloEnd int, clientHello bool) (supportedVersions, keyShare darwinExtension, status darwinHelloStatus) {
 	length, status := r.skipVector(&offset, 2, helloEnd)
 	if status != darwinHelloParsed {
 		return supportedVersions, keyShare, status
@@ -613,7 +658,7 @@ func (r darwinHelloReader) walkExtensions(offset, helloEnd int, clientHello bool
 // parseClientHello returns the versions a ClientHello offers. When supported_versions is present it lists them and the
 // legacy version must be ignored (RFC 8446 Section 4.2.1): TLS 1.3 clients set it to TLS 1.2 whatever they offer. So
 // the offered versions are published only once supported_versions has been read, or is known to be absent.
-func (r darwinHelloReader) parseClientHello(offset, helloEnd int) tlstags.Tags {
+func (r *darwinHelloReader) parseClientHello(offset, helloEnd int) tlstags.Tags {
 	legacyVersion, status := r.skipFixedFields(&offset, helloEnd)
 	if status != darwinHelloParsed {
 		return tlstags.Tags{}
@@ -662,7 +707,7 @@ func (r darwinHelloReader) parseClientHello(offset, helloEnd int) tlstags.Tags {
 // supported_versions, so the legacy version is published only once supported_versions is known to be absent. A hello
 // found malformed in the bytes reassembled so far publishes nothing, but tags published from an earlier, shorter prefix
 // stay merged into the flow.
-func (r darwinHelloReader) parseServerHello(offset, helloEnd int) tlstags.Tags {
+func (r *darwinHelloReader) parseServerHello(offset, helloEnd int) tlstags.Tags {
 	legacyVersion, status := r.skipFixedFields(&offset, helloEnd)
 	if status != darwinHelloParsed {
 		return tlstags.Tags{}
