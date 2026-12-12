@@ -1184,10 +1184,14 @@ var codeSuffixes = []string{
 var sharedLibrary = regexp.MustCompile(`\.so(\.[0-9][0-9A-Za-z_]*)*$`)
 
 // holdsCode reports whether file can hold code that a process runs: an
-// executable, a shared library, a kernel module or a module of an interpreter.
+// executable, a shared library, a kernel module or a module of an interpreter,
+// all regular files, as the mode of the event tells when it names a kind.
 // Files under /etc hold configuration, the shell snippets of profile.d that
 // every login sources included.
 func holdsCode(file *model.FileEvent) bool {
+	if kind := file.Mode & syscall.S_IFMT; kind != 0 && kind != syscall.S_IFREG {
+		return false
+	}
 	if strings.HasPrefix(file.PathnameStr, "/etc/") {
 		return false
 	}
@@ -1207,7 +1211,8 @@ func codeName(name string) bool {
 
 // holdsHostCode reports whether the host file of an open holds code, as its
 // name tells or its start as an ELF file or a script does. Some packages give
-// data files the mode of an executable. On a read error, the mode decides.
+// data files the mode of an executable. For a file other than a regular one,
+// and on a read error, the mode decides.
 func (r *Resolver) holdsHostCode(file *model.FileEvent) bool {
 	if codeName(path.Base(file.PathnameStr)) {
 		return true
@@ -1217,6 +1222,11 @@ func (r *Resolver) holdsHostCode(file *model.FileEvent) bool {
 		return true
 	}
 	defer f.Close()
+	// A read of a FIFO or a device waits for data in the runtime poller,
+	// whatever O_NONBLOCK says.
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return true
+	}
 	head := make([]byte, 4)
 	n, err := io.ReadFull(f, head)
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
