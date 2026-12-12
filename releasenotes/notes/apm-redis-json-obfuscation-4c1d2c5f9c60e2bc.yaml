@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    APM: Fix Redis obfuscation of RedisJSON write commands (``JSON.SET``,
+    ``JSON.MERGE``, ``JSON.ARRAPPEND`` and ``JSON.MSET``). The JSON values
+    written were left in the span tag instead of being replaced with ``?``.
