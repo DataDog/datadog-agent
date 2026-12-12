@@ -20,11 +20,14 @@ const (
 	TagTLSKeyExchangeGroup = "tls.key_exchange_group:"
 	// TagTLSAlert is the description code of a fatal alert sent before the ServerHello, i.e. a rejected handshake
 	TagTLSAlert = "tls.alert:"
-	version30   = "ssl_3.0"
-	version10   = "tls_1.0"
-	version11   = "tls_1.1"
-	version12   = "tls_1.2"
-	version13   = "tls_1.3"
+	// TagTLSPreexisting marks a TLS connection whose handshake happened before system-probe started,
+	// so it carries no handshake tags
+	TagTLSPreexisting = "tls.preexisting:true"
+	version30         = "ssl_3.0"
+	version10         = "tls_1.0"
+	version11         = "tls_1.1"
+	version12         = "tls_1.2"
+	version13         = "tls_1.3"
 )
 
 // VersionSSL30 is SSL 3.0, which crypto/tls deprecates, but which servers can still negotiate
@@ -107,6 +110,16 @@ func (t *Tags) IsEmpty() bool {
 		return true
 	}
 	return t.ChosenVersion == 0 && t.CipherSuite == 0 && t.OfferedVersions == 0 && t.KeyExchangeGroup == 0 && t.AlertDescription == 0
+}
+
+// HasHandshakeTags reports whether any field set only by parsing a handshake is present. ChosenVersion is left
+// out because it can also come from the record header of application data, which a connection whose
+// handshake was not observed still sends.
+func (t *Tags) HasHandshakeTags() bool {
+	if t == nil {
+		return false
+	}
+	return t.CipherSuite != 0 || t.OfferedVersions != 0 || t.KeyExchangeGroup != 0 || t.AlertDescription != 0
 }
 
 // String returns a string representation of the Tags struct
