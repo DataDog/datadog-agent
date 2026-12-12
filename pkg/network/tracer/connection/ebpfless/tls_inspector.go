@@ -56,11 +56,15 @@ type tlsResult struct {
 	tags  tlstags.Tags
 }
 
-// apply marks conn as TLS and sets its tags if the inspection found TLS
+// apply sets conn's TLS encryption and tags from the inspection, clearing any left by an earlier connection on the
+// tuple
 func (r *tlsResult) apply(conn *network.ConnectionStats) {
 	if r.found {
 		conn.ProtocolStack.Encryption = protocols.TLS
 		conn.TLSTags = r.tags
+	} else if conn.ProtocolStack.Encryption == protocols.TLS {
+		conn.ProtocolStack.Encryption = protocols.Unknown
+		conn.TLSTags = tlstags.Tags{}
 	}
 }
 
@@ -144,8 +148,8 @@ func (i *tlsInspector) walk(res *tlsResult, s *tlsStream) {
 		}
 		s.offset += length
 	}
-	if !s.done && s.prefix.Truncated() {
-		// the next record will never be complete
+	if !s.done && (s.prefix.Truncated() || len(data) >= tlsPrefixLimit) {
+		// the next record will never be complete, as the bytes past the window aren't kept
 		s.finish()
 	}
 }
@@ -263,10 +267,6 @@ func (t *TCPProcessor) inspectTLS(res *tlsResult, tuple PCAPTuple, pktType uint8
 			} else if s.prefix.Truncated() {
 				s.finish()
 			}
-		}
-		if !s.done && len(s.prefix.BytesFrom(s.start)) >= tlsPrefixLimit {
-			// the records in the window aren't complete, and the bytes after it aren't kept
-			s.finish()
 		}
 	}
 	if inspector.done(res) {

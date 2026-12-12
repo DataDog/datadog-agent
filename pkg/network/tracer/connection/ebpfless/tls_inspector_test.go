@@ -300,13 +300,25 @@ func TestTLSInspectorAlerts(t *testing.T) {
 		})
 	}
 
+	serverHelloLength, ok := tlstags.RecordLength(server)
+	require.True(t, ok)
+
 	t.Run("after-server-hello", func(t *testing.T) {
 		f := newTLSTestFlow(t, config.New())
 		f.handshake()
 		f.send(true, client)
-		f.send(false, server)
-		f.send(true, alert(fatal, handshakeFailure))
+		// the ServerHello record followed by an alert, in one segment
+		f.send(false, append(append([]byte(nil), server[:serverHelloLength]...), alert(fatal, handshakeFailure)...))
+		require.NotZero(t, f.conn.TLSTags.ChosenVersion)
 		require.Zero(t, f.conn.TLSTags.AlertDescription)
+	})
+
+	t.Run("first-alert-wins", func(t *testing.T) {
+		f := newTLSTestFlow(t, config.New())
+		f.handshake()
+		f.send(true, client)
+		f.send(false, append(alert(fatal, protocolVersion), alert(fatal, handshakeFailure)...))
+		require.Equal(t, uint8(protocolVersion), f.conn.TLSTags.AlertDescription)
 	})
 
 	t.Run("without-hello", func(t *testing.T) {
@@ -315,6 +327,9 @@ func TestTLSInspectorAlerts(t *testing.T) {
 		f.send(false, alert(fatal, handshakeFailure))
 		require.Zero(t, f.conn.TLSTags.AlertDescription)
 		require.Equal(t, protocols.Unknown, f.conn.ProtocolStack.Encryption)
+		st, ok := f.tcp.getConn(MakeEbpflessTuple(f.conn.ConnectionTuple))
+		require.True(t, ok)
+		require.Zero(t, st.tls.tags.AlertDescription, "an alert without a hello isn't a TLS rejection")
 	})
 }
 
@@ -390,12 +405,50 @@ func TestTLSInspectorSkips(t *testing.T) {
 	})
 }
 
-func TestTLSInspectorReleasedOnClose(t *testing.T) {
+func TestTLSInspectorReleased(t *testing.T) {
+	t.Run("close", func(t *testing.T) {
+		f := newTLSTestFlow(t, config.New())
+		f.handshake()
+		require.True(t, f.inspecting())
+		f.packet(false, f.serverSeq, f.clientSeq, RST|ACK, nil, 0)
+		require.Empty(t, f.tcp.tlsInspectors)
+	})
+
+	t.Run("remove", func(t *testing.T) {
+		f := newTLSTestFlow(t, config.New())
+		f.handshake()
+		require.True(t, f.inspecting())
+		f.tcp.RemoveConn(MakeEbpflessTuple(f.conn.ConnectionTuple))
+		require.Empty(t, f.tcp.tlsInspectors)
+	})
+
+	t.Run("pending-expired", func(t *testing.T) {
+		f := newTLSTestFlow(t, config.New())
+		f.packet(true, f.clientSeq, 0, SYN, nil, 0)
+		require.True(t, f.inspecting())
+		require.Less(t, pendingConnTimeoutNs, tlsInspectionTimeoutNs)
+		f.tcp.CleanupExpiredPendingConns(pendingConnTimeoutNs)
+		require.Empty(t, f.tcp.pendingConns)
+		require.Empty(t, f.tcp.tlsInspectors)
+	})
+}
+
+// TestTLSInspectorReusedTupleWithoutTLS starts a plaintext connection on the tuple of a TLS one the tracer still
+// tracks, as after a missed FIN or RST: the TLS tags go away.
+func TestTLSInspectorReusedTupleWithoutTLS(t *testing.T) {
+	client, server := handshakeBytes(t, &tls.Config{}, &tls.Config{})
 	f := newTLSTestFlow(t, config.New())
 	f.handshake()
-	require.True(t, f.inspecting())
-	f.packet(false, f.serverSeq, f.clientSeq, RST|ACK, nil, 0)
-	require.Empty(t, f.tcp.tlsInspectors)
+	f.send(true, client)
+	f.send(false, server)
+	require.Equal(t, protocols.TLS, f.conn.ProtocolStack.Encryption)
+
+	f.clientSeq, f.serverSeq = tlsClientISN+100000, tlsServerISN+100000
+	f.handshake()
+	require.Equal(t, protocols.Unknown, f.conn.ProtocolStack.Encryption)
+	require.True(t, f.conn.TLSTags.IsEmpty(), "got %s", f.conn.TLSTags.String())
+	f.send(true, []byte("GET / HTTP/1.1\r\n\r\n"))
+	require.Equal(t, protocols.Unknown, f.conn.ProtocolStack.Encryption)
 }
 
 func TestTLSInspectorPlaintextPreamble(t *testing.T) {
