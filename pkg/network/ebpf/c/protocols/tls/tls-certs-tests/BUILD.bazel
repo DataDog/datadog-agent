@@ -1,5 +1,8 @@
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
+# These tests run without sanitizers, since the hermetic toolchain ships no ASan or UBSan
+# runtime. test.sh runs the same sources under ASan and UBSan, and libFuzzer with FUZZ_SECONDS.
+
 # Runs the X.509 DER parser used by the TLS cert uprobes as plain C, against the fixtures here.
 cc_test(
     name = "parser_test",

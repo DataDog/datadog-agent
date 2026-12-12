@@ -32,7 +32,8 @@ type CertInfo struct {
 
 	// IssuerAKI is the leaf's authority key identifier, hex encoded
 	IssuerAKI string
-	// ChainTopAKI is the authority key identifier of the last certificate sent, hex encoded.
+	// ChainTopAKI is the authority key identifier of the last certificate sent that has one, hex
+	// encoded: a root sent without one keeps the AKI of the certificate it signed.
 	// It is the leaf's when no chain was sent.
 	ChainTopAKI string
 	// ChainDepth is the number of certificates sent after the leaf, which can exceed MaxChainCAs

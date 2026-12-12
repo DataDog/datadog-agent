@@ -5534,6 +5534,33 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 				"tls_ca_signature_algorithm:ecdsa-sha256",
 			},
 		},
+		// leaf, intermediate, and a root without an AKI: the top AKI stays the intermediate's
+		"root without aki": {
+			serverAddr: "127.0.0.1:8009",
+			certFile:   "noaki-chain.crt",
+			keyFile:    "noaki-chain.key",
+			expected: network.CertInfo{
+				SerialNumber: "0f03",
+				Domain:       "noaki.example.com",
+				Validity:     leafValidity(t, "noaki-chain.crt"),
+				Algorithms:   network.CertAlgorithms{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha256"},
+				IssuerAKI:    "d4df40772b28ed3c31ff8b8b2735fde88fca56e5",
+				ChainTopAKI:  "6ecebb62652cd2ddc127ac739ea5b3ce609e328a",
+				ChainDepth:   2,
+				Chain: [network.MaxChainCAs]network.CertAlgorithms{
+					{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha384"},
+					{KeyAlgorithm: "ecdsa", Curve: "p384", SignatureAlgorithm: "ecdsa-sha384"},
+				},
+			},
+			tags: []string{
+				"tls_cert_key_algorithm:ecdsa",
+				"tls_cert_curve:p256",
+				"tls_cert_signature_algorithm:ecdsa-sha256",
+				"tls_ca_key_algorithm:ecdsa",
+				"tls_ca_curve:p256",
+				"tls_ca_signature_algorithm:ecdsa-sha384",
+			},
+		},
 		// mTLS server issuing session tickets (TLS 1.3 where the server's OpenSSL has it): the
 		// tickets and the client's certificate come after the server's flight, and the connection
 		// keeps the server's own leaf

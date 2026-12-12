@@ -212,6 +212,7 @@ dd_agent_go_test(
     deps = select({
         "@rules_go//go/platform:android": [
             "//pkg/ebpf",
+            "//pkg/ebpf/maps",
             "//pkg/ebpf/perf",
             "//pkg/ebpf/telemetry",
             "//pkg/network",
@@ -270,6 +271,7 @@ dd_agent_go_test(
         ],
         "@rules_go//go/platform:linux": [
             "//pkg/ebpf",
+            "//pkg/ebpf/maps",
             "//pkg/ebpf/perf",
             "//pkg/ebpf/telemetry",
             "//pkg/network",

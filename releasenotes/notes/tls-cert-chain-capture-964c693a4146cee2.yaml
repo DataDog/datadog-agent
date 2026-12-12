@@ -16,8 +16,3 @@ enhancements:
     24 extensions, and names SHA-1, MD5, DSA, secp256k1, and Brainpool
     algorithms. The new ``network_config.cert_collection_max_tracked_certs``
     setting (default 4096) sizes the certificate map.
-upgrade:
-  - |
-    Cloud Network Monitoring now reports RSA-PSS certificate signatures with their
-    hash, such as ``tls_cert_signature_algorithm:sha256-rsa-pss``, instead of
-    ``rsa-pss``.

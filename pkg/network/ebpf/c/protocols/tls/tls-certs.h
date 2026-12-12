@@ -42,6 +42,8 @@ static __always_inline void SSL_report_cert_side(conn_stats_ts_t *stats, void *s
         bpf_map_delete_elem(&ssl_handshake_state, &key);
     } else {
         state->reported = 1;
+        // the handshake is still active, so keep the state from the map cleaner
+        state->cert_item.timestamp = bpf_ktime_get_ns();
     }
 }
 

@@ -223,6 +223,9 @@ const (
 	defaultMapCleanerBatchSize = 100
 	// handshakes should finish quickly, ten seconds is fine.
 	handshakeStateTTL = 10 * time.Second
+	// a reported flight is published when the call into the state machine that sent it returns,
+	// which can block for a long time, for instance waiting for the peer's Finished
+	reportedHandshakeStateTTL = 2 * time.Minute
 	// certs need to hang around for a while until connections aren't referencing its ID anymore.
 	// the connections check renews the last-seen time for long-lived connections every 30s
 	certItemTTL = 2 * time.Minute
@@ -240,12 +243,21 @@ func (p *SSLCertsProgram) setupHandshakeStateMapCleaner(cfg *config.Config) erro
 	}
 
 	p.handshakeStateMapCleaner.Start(cfg.CertCollectionMapCleanerInterval, nil, nil, func(now int64, _ netebpf.SSLHandshakeKey, val netebpf.SSLHandshakeState) bool {
-		ts := int64(val.Item.Timestamp)
-		expired := ts > 0 && now-ts > handshakeStateTTL.Nanoseconds()
-		return expired
+		return handshakeStateExpired(now, val, handshakeStateTTL, reportedHandshakeStateTTL)
 	})
 
 	return nil
+}
+
+// handshakeStateExpired reports whether a handshake state has been idle for longer than ttl, or
+// reportedTTL once a connection points at its flight but the flight isn't published yet. The
+// state's timestamp is its last activity: its creation, a report, or a publish.
+func handshakeStateExpired(now int64, state netebpf.SSLHandshakeState, ttl, reportedTTL time.Duration) bool {
+	if state.Reported != 0 && state.Published == 0 {
+		ttl = reportedTTL
+	}
+	ts := int64(state.Item.Timestamp)
+	return ts > 0 && now-ts > ttl.Nanoseconds()
 }
 
 func (p *SSLCertsProgram) setupSSLCertInfoMapCleaner(cfg *config.Config) error {
@@ -263,13 +275,13 @@ func (p *SSLCertsProgram) setupSSLCertInfoMapCleaner(cfg *config.Config) error {
 	if err != nil {
 		return fmt.Errorf("setupSSLCertInfoMapCleaner failed to create cleaner: %w", err)
 	}
-	p.sslCertInfoMapCleaner.Start(cfg.CertCollectionMapCleanerInterval, nil, nil, func(now int64, certID uint64, val netebpf.CertItem) bool {
+	p.sslCertInfoMapCleaner.Start(cfg.CertCollectionMapCleanerInterval, nil, nil, certInfoExpired(func(certID uint64) uint64 {
 		var lastSeen uint64
 		if err := lastSeenObj.Lookup(&certID, &lastSeen); err != nil {
-			lastSeen = 0
+			return 0
 		}
-		return certExpired(now, val.Timestamp, lastSeen)
-	})
+		return lastSeen
+	}))
 
 	// entries whose cert is gone, for instance refreshed just as the cert expired
 	p.certLastSeenMapCleaner, err = ddebpf.NewMapCleaner[uint64, uint64](lastSeenObj, defaultMapCleanerBatchSize, probes.SSLCertLastSeenMap, CNMModuleName)
@@ -281,6 +293,14 @@ func (p *SSLCertsProgram) setupSSLCertInfoMapCleaner(cfg *config.Config) error {
 	})
 
 	return nil
+}
+
+// certInfoExpired returns the ssl_cert_info cleaner's predicate, which keeps a cert while either
+// its publish time or its last-seen time, from lastSeen (0 when unknown), is recent
+func certInfoExpired(lastSeen func(certID uint64) uint64) func(now int64, certID uint64, item netebpf.CertItem) bool {
+	return func(now int64, certID uint64, item netebpf.CertItem) bool {
+		return certExpired(now, item.Timestamp, lastSeen(certID))
+	}
 }
 
 // certExpired reports whether a cert published at publishedAt and last seen at lastSeen (both

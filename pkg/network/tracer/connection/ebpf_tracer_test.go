@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	ddebpf "github.com/DataDog/datadog-agent/pkg/ebpf"
+	ebpfmaps "github.com/DataDog/datadog-agent/pkg/ebpf/maps"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/perf"
 	ebpftelemetry "github.com/DataDog/datadog-agent/pkg/ebpf/telemetry"
 	"github.com/DataDog/datadog-agent/pkg/network"
@@ -534,4 +535,32 @@ func TestLookupCertOnce(t *testing.T) {
 	refreshed = map[uint64]struct{}{}
 	lookupCertOnce(1, refreshed, lookup)
 	assert.Equal(t, []call{{1, true}}, calls)
+}
+
+// TestRefreshCertTimestamp checks that a refresh writes only the last-seen map, never the cert entry
+// the uprobes publish
+func TestRefreshCertTimestamp(t *testing.T) {
+	m, err := ebpf.NewMap(&ebpf.MapSpec{Type: ebpf.Hash, KeySize: 8, ValueSize: 8, MaxEntries: 4})
+	require.NoError(t, err)
+	t.Cleanup(func() { m.Close() })
+	lastSeenMap, err := ebpfmaps.Map[uint64, uint64](m)
+	require.NoError(t, err)
+
+	// without an ssl_cert_info map, a write to it would panic
+	tr := &ebpfTracer{sslCertLastSeenMap: lastSeenMap}
+
+	before, err := ddebpf.NowNanoseconds()
+	require.NoError(t, err)
+	require.NoError(t, tr.refreshCertTimestamp(7))
+	after, err := ddebpf.NowNanoseconds()
+	require.NoError(t, err)
+
+	var lastSeen uint64
+	certID := uint64(7)
+	require.NoError(t, lastSeenMap.Lookup(&certID, &lastSeen))
+	assert.GreaterOrEqual(t, lastSeen, uint64(before))
+	assert.LessOrEqual(t, lastSeen, uint64(after))
+
+	// a tracer without the map, as when cert collection is off, does nothing
+	require.NoError(t, (&ebpfTracer{}).refreshCertTimestamp(7))
 }

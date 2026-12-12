@@ -2,10 +2,10 @@
 set -e
 cd "$(dirname "$0")"
 
-cc -g parser-test.c -o parser-test
+cc -g -fsanitize=address,undefined -fno-sanitize-recover=all parser-test.c -o parser-test
 ./parser-test
 
-cc -g -fsanitize=address,undefined parser-fuzz.c -o parser-fuzz
+cc -g -fsanitize=address,undefined -fno-sanitize-recover=all parser-fuzz.c -o parser-fuzz
 ./parser-fuzz ./*.der
 
 # With FUZZ_SECONDS set and clang available, also run libFuzzer seeded with the fixtures

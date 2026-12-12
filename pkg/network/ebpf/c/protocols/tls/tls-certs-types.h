@@ -121,6 +121,7 @@ typedef struct {
 // A certificate flight, as sent on the wire: the leaf followed by its chain.
 // It doesn't say which side of the connection sent it; the connection slot does.
 typedef struct {
+    // in ssl_cert_info, when the flight was published; in the handshake state, its last activity
     __u64 timestamp;
 
     cert_serial_t serial;

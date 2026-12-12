@@ -70,6 +70,15 @@ issue long-leaf "/CN=long.example.com" "ec -pkeyopt ec_paramgen_curve:P-256" lon
 mv long-leaf.key long-chain.key
 cat long-leaf.crt long-int4.crt long-int3.crt long-int2.crt long-int1.crt > long-chain.crt
 
+# leaf, intermediate, and a root without an AKI, all sent: the top AKI stays the intermediate's
+issue noaki-root "/CN=Example No AKI Root" "ec -pkeyopt ec_paramgen_curve:P-384" self -sha384 0x0f01 \
+  "basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=none\n"
+issue noaki-int "/CN=Example No AKI Int" "ec -pkeyopt ec_paramgen_curve:P-256" noaki-root -sha384 0x0f02 "$CA_EXT"
+issue noaki-leaf "/CN=noaki.example.com" "ec -pkeyopt ec_paramgen_curve:P-256" noaki-int -sha256 0x0f03 "$(leaf_ext noaki.example.com)"
+mv noaki-leaf.key noaki-chain.key
+cat noaki-leaf.crt noaki-int.crt noaki-root.crt > noaki-chain.crt
+rm noaki-root.* noaki-int.* noaki-leaf.crt
+
 # CA that issues the client certificate of the mTLS test
 issue mtls-client-ca "/CN=Example mTLS Client CA" "ec -pkeyopt ec_paramgen_curve:P-256" self -sha256 0x0e01 "$CA_EXT"
 issue mtls-client "/CN=client.example.com" "ec -pkeyopt ec_paramgen_curve:P-256" mtls-client-ca -sha256 0x0e02 \
