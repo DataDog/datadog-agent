@@ -5682,6 +5682,10 @@ func testTLSCertParsing(t *testing.T, tc tlsCertTestCase, client *http.Client, m
 		opts.ClientCAPath = certTestdataPath(t, tc.clientCAFile)
 	}
 	if tc.lateCertFile != "" {
+		// the server serializes the certificate from SSLContext._msg_callback, new in Python 3.8
+		if err := exec.Command("python3", "-c", "import ssl, sys; sys.exit(not hasattr(ssl.SSLContext, '_msg_callback'))").Run(); err != nil {
+			t.Skipf("python3 has no SSLContext._msg_callback: %s", err)
+		}
 		opts.LateCertPath = certTestdataPath(t, tc.lateCertFile)
 	}
 	cmd := usmtestutil.HTTPPythonServer(t, tc.serverAddr, opts)
