@@ -108,8 +108,6 @@ func LoadTracer(cfg *config.Config, mgrOpts manager.Options, connCloseEventHandl
 			if err == nil || errors.As(err, &ve) {
 				return m, closeFn, TracerTypeCORE, err
 			}
-			// do not use offset guessing constants with runtime compilation
-			mgrOpts.ConstantEditors = nil
 		}
 
 		if cfg.EnableRuntimeCompiler && cfg.AllowRuntimeCompiledFallback {
