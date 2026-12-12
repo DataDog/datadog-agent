@@ -8,6 +8,7 @@
 package connection
 
 import (
+	"bytes"
 	"crypto/tls"
 	"encoding/binary"
 	"testing"
@@ -316,6 +317,220 @@ func testDarwinTLSRecord(handshakeType byte, body []byte) []byte {
 	record := []byte{tlsHandshakeRecord, 0x03, 0x03}
 	record = binary.BigEndian.AppendUint16(record, uint16(len(handshake)))
 	return append(record, handshake...)
+}
+
+func TestClassifyDarwinTLS12ServerKeyExchange(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		suite     uint16
+		ske       []byte
+		group     tls.CurveID
+		primeBits uint16
+	}{
+		{"ECDHE-P256", tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, testDarwinECDHEParams(tls.CurveP256, 65), tls.CurveP256, 0},
+		{"ECDHE-P384", tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, testDarwinECDHEParams(tls.CurveP384, 97), tls.CurveP384, 0},
+		{"ECDHE-X25519", tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256, testDarwinECDHEParams(tls.X25519, 32), tls.X25519, 0},
+		{"DHE-2048", 0x009E, testDarwinDHEParams(testDarwinPrime(256)), 0, 2048},
+		{"DHE-1024", 0x0033, testDarwinDHEParams(testDarwinPrime(128)), 0, 1024},
+		// Leading zero bytes are not part of the prime's size
+		{"DHE-1024-Zero-Padded", 0x0033, testDarwinDHEParams(append([]byte{0, 0}, testDarwinPrime(128)...)), 0, 1024},
+		{"DHE-Odd-Bits", 0x0033, testDarwinDHEParams([]byte{0x01, 0xFF}), 0, 9},
+		// Explicit curves are not a NamedGroup
+		{"ECDHE-Explicit-Curve", tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, []byte{1, 0, 23, 1, 4}, 0, 0},
+		{"ECDHE-Empty-Point", tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, []byte{tlsNamedCurve, 0, 23, 0}, 0, 0},
+		{"DHE-Empty-Prime", 0x0033, []byte{0, 0}, 0, 0},
+		{"DHE-Prime-Overruns-Message", 0x0033, []byte{0xFF, 0xFF, 0x80}, 0, 0},
+		// An RSA key exchange has no ServerKeyExchange to read, whatever follows
+		{"RSA", tls.TLS_RSA_WITH_AES_128_GCM_SHA256, testDarwinECDHEParams(tls.CurveP256, 65), 0, 0},
+		// PSK suites put an identity hint before the parameters
+		{"ECDHE-PSK", 0xC035, testDarwinECDHEParams(tls.CurveP256, 65), 0, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			messages := testDarwinTLS12Flight(tt.suite, 3000, tt.ske)
+			for _, layout := range []struct {
+				name string
+				data []byte
+			}{
+				{"Record-Per-Message", testDarwinRecords(messages...)},
+				{"One-Record", testDarwinRecords(bytes.Join(messages, nil))},
+				{"Fragmented", testDarwinRecords(testDarwinFragment(bytes.Join(messages, nil), 1000)...)},
+			} {
+				t.Run(layout.name, func(t *testing.T) {
+					stack, tags := classifyDarwinPrefix(layout.data)
+					require.Equal(t, protocols.TLS, stack.Encryption)
+					require.Equal(t, uint16(tls.VersionTLS12), tags.ChosenVersion)
+					require.Equal(t, tt.suite, tags.CipherSuite)
+					require.Equal(t, uint16(tt.group), tags.KeyExchangeGroup)
+					require.Equal(t, tt.primeBits, tags.DHEPrimeBits)
+				})
+			}
+		})
+	}
+}
+
+func TestClassifyDarwinTLS12ServerKeyExchangeStopsAtServerHelloDone(t *testing.T) {
+	messages := testDarwinTLS12Flight(tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, 100, testDarwinECDHEParams(tls.CurveP256, 65))
+	// Move ServerHelloDone ahead of ServerKeyExchange
+	messages[2], messages[3] = messages[3], messages[2]
+	_, tags := classifyDarwinPrefix(testDarwinRecords(messages...))
+	require.Equal(t, uint16(tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256), tags.CipherSuite)
+	require.Zero(t, tags.KeyExchangeGroup)
+}
+
+func TestClassifyDarwinTLS11IgnoresServerKeyExchange(t *testing.T) {
+	messages := testDarwinTLS12Flight(tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, 100, testDarwinECDHEParams(tls.CurveP256, 65))
+	binary.BigEndian.PutUint16(messages[0][4:6], tls.VersionTLS11)
+	_, tags := classifyDarwinPrefix(testDarwinRecords(messages...))
+	require.Equal(t, uint16(tls.VersionTLS11), tags.ChosenVersion)
+	require.Zero(t, tags.KeyExchangeGroup)
+}
+
+func TestClassifyDarwinTLS13IgnoresFollowingMessages(t *testing.T) {
+	hello := testDarwinServerHelloWithExtensions(testDarwinSupportedVersionsExtension())
+	// Pretend a ServerKeyExchange follows, which TLS 1.3 never sends
+	data := append(hello, testDarwinRecords(testDarwinHandshake(tlsServerKeyExchange, testDarwinECDHEParams(tls.CurveP256, 65)))...)
+	_, tags := classifyDarwinPrefix(data)
+	require.Equal(t, uint16(tls.VersionTLS13), tags.ChosenVersion)
+	require.Zero(t, tags.KeyExchangeGroup)
+	require.Zero(t, tags.DHEPrimeBits)
+}
+
+func TestClassifyDarwinTLS12ServerKeyExchangeTruncation(t *testing.T) {
+	messages := testDarwinTLS12Flight(tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, 200, testDarwinECDHEParams(tls.CurveP256, 65))
+	flight := testDarwinRecords(messages...)
+	// The ServerKeyExchange record ends where the ServerHelloDone record starts
+	skeEnd := len(flight) - len(testDarwinRecords(messages[3]))
+	for length := 0; length <= len(flight); length++ {
+		var tags tlstags.Tags
+		require.NotPanics(t, func() {
+			_, tags = classifyDarwinPrefix(flight[:length])
+		})
+		if length >= skeEnd {
+			require.Equal(t, uint16(tls.CurveP256), tags.KeyExchangeGroup, "length %d", length)
+		} else {
+			require.Zero(t, tags.KeyExchangeGroup, "length %d", length)
+		}
+	}
+}
+
+func TestDarwinPacketAnalyzerTLS12ServerKeyExchange(t *testing.T) {
+	process := func(cookie uint64, certificateLength int, ske []byte, reverse bool) darwinPacketAnalysis {
+		analyzer := newDarwinPacketAnalyzer(10)
+		analyzer.process(cookie, true, false, &layers.TCP{Seq: 1, SYN: true})
+		messages := testDarwinTLS12Flight(tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, certificateLength, ske)
+		segments := testDarwinFragment(testDarwinRecords(messages...), 1448)
+		const isn = 5000
+		offsets := make([]uint32, len(segments))
+		for i := 1; i < len(segments); i++ {
+			offsets[i] = offsets[i-1] + uint32(len(segments[i-1]))
+		}
+		order := make([]int, len(segments))
+		for i := range order {
+			order[i] = i
+			if reverse {
+				order[i] = len(segments) - 1 - i
+			}
+		}
+		var analysis darwinPacketAnalysis
+		for _, i := range order {
+			analysis = analyzer.process(cookie, false, false, &layers.TCP{
+				Seq:       isn + offsets[i],
+				ACK:       true,
+				BaseLayer: layers.BaseLayer{Payload: segments[i]},
+			})
+		}
+		return analysis
+	}
+
+	t.Run("Out-Of-Order-Within-Prefix", func(t *testing.T) {
+		analysis := process(1, 4000, testDarwinECDHEParams(tls.X25519, 32), true)
+		require.Equal(t, protocols.TLS, analysis.protocolStack.Encryption)
+		require.Equal(t, uint16(tls.X25519), analysis.tlsTags.KeyExchangeGroup)
+		require.False(t, analysis.prefixTruncate)
+	})
+
+	t.Run("Beyond-Prefix-Limit", func(t *testing.T) {
+		analysis := process(2, darwinPrefixLimit+1000, testDarwinECDHEParams(tls.CurveP256, 65), false)
+		require.True(t, analysis.prefixTruncate)
+		require.Equal(t, protocols.TLS, analysis.protocolStack.Encryption)
+		require.Equal(t, uint16(tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256), analysis.tlsTags.CipherSuite)
+		require.Zero(t, analysis.tlsTags.KeyExchangeGroup)
+	})
+}
+
+// testDarwinTLS12Flight returns the ServerHello, Certificate, ServerKeyExchange and ServerHelloDone messages of a
+// TLS 1.2 server flight. skeParams is the start of the ServerKeyExchange, before the signature.
+func testDarwinTLS12Flight(suite uint16, certificateLength int, skeParams []byte) [][]byte {
+	hello := binary.BigEndian.AppendUint16(nil, tls.VersionTLS12)
+	hello = append(hello, make([]byte, 32)...)
+	hello = append(hello, 32) // session ID
+	hello = append(hello, make([]byte, 32)...)
+	hello = binary.BigEndian.AppendUint16(hello, suite)
+	hello = append(hello, 0)                                                   // null compression method
+	hello = append(hello, testDarwinUint16Vector([]byte{0xFF, 1, 0, 1, 0})...) // renegotiation_info
+
+	certificate := []byte{byte(certificateLength >> 16), byte(certificateLength >> 8), byte(certificateLength)}
+	certificate = append([]byte{byte((certificateLength + 3) >> 16), byte((certificateLength + 3) >> 8), byte(certificateLength + 3)}, certificate...)
+	certificate = append(certificate, make([]byte, certificateLength)...)
+
+	ske := append([]byte(nil), skeParams...)
+	ske = binary.BigEndian.AppendUint16(ske, uint16(tls.PSSWithSHA256))
+	ske = append(ske, testDarwinUint16Vector(make([]byte, 256))...)
+
+	return [][]byte{
+		testDarwinHandshake(tlsServerHello, hello),
+		testDarwinHandshake(11, certificate),
+		testDarwinHandshake(tlsServerKeyExchange, ske),
+		testDarwinHandshake(tlsServerHelloDone, nil),
+	}
+}
+
+func testDarwinECDHEParams(curve tls.CurveID, pointLength int) []byte {
+	params := []byte{tlsNamedCurve}
+	params = binary.BigEndian.AppendUint16(params, uint16(curve))
+	params = append(params, byte(pointLength))
+	return append(params, make([]byte, pointLength)...)
+}
+
+func testDarwinDHEParams(prime []byte) []byte {
+	params := testDarwinUint16Vector(prime)
+	params = append(params, testDarwinUint16Vector([]byte{2})...)
+	return append(params, testDarwinUint16Vector(make([]byte, len(prime)))...)
+}
+
+// testDarwinPrime returns a stand-in prime of length bytes with its top bit set.
+func testDarwinPrime(length int) []byte {
+	prime := bytes.Repeat([]byte{0xFF}, length)
+	prime[0] = 0x80
+	return prime
+}
+
+func testDarwinUint16Vector(data []byte) []byte {
+	return append(binary.BigEndian.AppendUint16(nil, uint16(len(data))), data...)
+}
+
+func testDarwinHandshake(typ byte, body []byte) []byte {
+	return append([]byte{typ, byte(len(body) >> 16), byte(len(body) >> 8), byte(len(body))}, body...)
+}
+
+// testDarwinRecords wraps each payload in a handshake record.
+func testDarwinRecords(payloads ...[]byte) []byte {
+	var records []byte
+	for _, payload := range payloads {
+		records = append(records, tlsHandshakeRecord, 0x03, 0x03)
+		records = binary.BigEndian.AppendUint16(records, uint16(len(payload)))
+		records = append(records, payload...)
+	}
+	return records
+}
+
+func testDarwinFragment(data []byte, size int) [][]byte {
+	var fragments [][]byte
+	for len(data) > size {
+		fragments = append(fragments, data[:size])
+		data = data[size:]
+	}
+	return append(fragments, data)
 }
 
 func TestClassifyDarwinTLSAlert(t *testing.T) {

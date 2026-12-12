@@ -16,8 +16,11 @@ const (
 	TagTLSVersion       = "tls.version:"
 	TagTLSCipherSuiteID = "tls.cipher_suite_id:"
 	TagTLSClientVersion = "tls.client_version:"
-	// TagTLSKeyExchangeGroup is the TLS 1.3 key exchange group, as a NamedGroup code point
+	// TagTLSKeyExchangeGroup is the key exchange group, as a NamedGroup code point: the TLS 1.3 key_share group or the
+	// TLS 1.2 ECDHE named curve
 	TagTLSKeyExchangeGroup = "tls.key_exchange_group:"
+	// TagTLSDHEPrimeBits is the bit length of the TLS 1.2 DHE prime, in decimal
+	TagTLSDHEPrimeBits = "tls.dhe_prime_bits:"
 	// TagTLSAlert is the description code of a fatal alert sent before the ServerHello, i.e. a rejected handshake
 	TagTLSAlert = "tls.alert:"
 	version30   = "ssl_3.0"
@@ -75,8 +78,11 @@ type Tags struct {
 	ChosenVersion   uint16
 	CipherSuite     uint16
 	OfferedVersions uint8
-	// KeyExchangeGroup is the TLS 1.3 key exchange group the server chose, from the ServerHello key_share extension
+	// KeyExchangeGroup is the key exchange group the server chose: the ServerHello key_share group in TLS 1.3, or
+	// the ServerKeyExchange named curve for a TLS 1.2 ECDHE suite
 	KeyExchangeGroup uint16
+	// DHEPrimeBits is the bit length of the ServerKeyExchange dh_p for a TLS 1.2 DHE suite
+	DHEPrimeBits uint16
 	// AlertDescription is the description of the first fatal alert sent before a ServerHello, or 0 if none
 	AlertDescription uint8
 }
@@ -96,6 +102,9 @@ func (t *Tags) MergeWith(that Tags) {
 	if t.KeyExchangeGroup == 0 {
 		t.KeyExchangeGroup = that.KeyExchangeGroup
 	}
+	if t.DHEPrimeBits == 0 {
+		t.DHEPrimeBits = that.DHEPrimeBits
+	}
 	if t.AlertDescription == 0 {
 		t.AlertDescription = that.AlertDescription
 	}
@@ -106,12 +115,13 @@ func (t *Tags) IsEmpty() bool {
 	if t == nil {
 		return true
 	}
-	return t.ChosenVersion == 0 && t.CipherSuite == 0 && t.OfferedVersions == 0 && t.KeyExchangeGroup == 0 && t.AlertDescription == 0
+	return t.ChosenVersion == 0 && t.CipherSuite == 0 && t.OfferedVersions == 0 && t.KeyExchangeGroup == 0 &&
+		t.DHEPrimeBits == 0 && t.AlertDescription == 0
 }
 
 // String returns a string representation of the Tags struct
 func (t *Tags) String() string {
-	return fmt.Sprintf("ChosenVersion: %d, CipherSuite: %d, OfferedVersions: %d, KeyExchangeGroup: %d, AlertDescription: %d", t.ChosenVersion, t.CipherSuite, t.OfferedVersions, t.KeyExchangeGroup, t.AlertDescription)
+	return fmt.Sprintf("ChosenVersion: %d, CipherSuite: %d, OfferedVersions: %d, KeyExchangeGroup: %d, DHEPrimeBits: %d, AlertDescription: %d", t.ChosenVersion, t.CipherSuite, t.OfferedVersions, t.KeyExchangeGroup, t.DHEPrimeBits, t.AlertDescription)
 }
 
 // parseOfferedVersions parses the Offered_versions bitmask into a slice of version strings
@@ -164,6 +174,10 @@ func (t *Tags) GetDynamicTags() map[string]struct{} {
 	// Key exchange group as hex string
 	if t.KeyExchangeGroup != 0 {
 		tags[hexKeyExchangeGroupTag(t.KeyExchangeGroup)] = struct{}{}
+	}
+
+	if t.DHEPrimeBits != 0 {
+		tags[fmt.Sprintf("%s%d", TagTLSDHEPrimeBits, t.DHEPrimeBits)] = struct{}{}
 	}
 
 	// Pre-ServerHello alert description as hex string
