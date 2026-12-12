@@ -71,6 +71,10 @@ type Collector struct {
 	// warnDockerExport logs, once, that the direct scan exports the Docker
 	// images whose layers the Agent cannot read.
 	warnDockerExport sync.Once
+
+	// warnOpaqueDirs logs, once, that the direct scan cannot read the
+	// directories that the layers of an image mark opaque.
+	warnOpaqueDirs sync.Once
 }
 
 var globalCollector *Collector

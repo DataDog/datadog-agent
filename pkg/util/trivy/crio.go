@@ -95,6 +95,36 @@ func readCRIOManifestLayerDigests(imgID string) []string {
 	return digests
 }
 
+// crioOpaqueDirs returns the directories that each layer marks opaque, from
+// the tar-split metadata that containers/storage keeps for each layer, with
+// an error for the layers it could not read. A layer directory is
+// <storage>/overlay/<id>/diff, and its metadata is
+// <storage>/overlay-layers/<id>.tar-split.gz.
+func crioOpaqueDirs(ctx context.Context, layers []ftypes.LayerPath) (map[string][]string, error) {
+	var errs readErrors
+	dirs := make(map[string][]string)
+	for _, l := range layers {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		layerDir := filepath.Dir(l.Path)
+		if filepath.Base(l.Path) != "diff" || filepath.Base(filepath.Dir(layerDir)) != "overlay" {
+			errs.add(fmt.Errorf("layer %s: %s is outside an overlay store", l.DiffID, l.Path))
+			continue
+		}
+		storage := filepath.Dir(filepath.Dir(layerDir))
+		d, err := readTarSplitOpaqueDirs(filepath.Join(storage, "overlay-layers", filepath.Base(layerDir)+".tar-split.gz"))
+		if err != nil {
+			errs.add(err)
+			continue
+		}
+		if len(d) > 0 {
+			dirs[l.DiffID] = d
+		}
+	}
+	return dirs, errs.err()
+}
+
 type fakeCRIOContainer struct {
 	*fakeContainer
 }
@@ -172,7 +202,7 @@ func (c *Collector) ScanCRIOImageFromOverlayFS(ctx context.Context, imgMeta *wor
 	}
 	report, err := c.scanOverlayFS(ctx, lo.Map(layers, func(l ftypes.LayerPath, _ int) string { return l.Path }), &fakeCRIOContainer{
 		fakeContainer: newFakeContainer(layers, imgMeta),
-	}, imgMeta, scanOptions)
+	}, imgMeta, scanOptions, crioOpaqueDirs)
 	if err != nil {
 		return nil, err
 	}

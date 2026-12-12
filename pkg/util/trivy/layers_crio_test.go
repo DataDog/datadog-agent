@@ -8,6 +8,8 @@
 package trivy
 
 import (
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -168,4 +170,64 @@ func TestScanCRIOImageUnreadableLayer(t *testing.T) {
 	_, err := NewCollectorForCLI().ScanCRIOImageFromOverlayFS(t.Context(), imgMeta, client, sbom.ScanOptions{Analyzers: []string{OSAnalyzers}})
 	assert.ErrorIs(t, err, ErrLayerUnreadable)
 	assert.ErrorContains(t, err, top)
+}
+
+// TestScanCRIOImageOpaqueDir checks that a directory that a layer marks
+// opaque in its tar-split metadata hides the packages that the layers below
+// hold there, where the scan reported them.
+func TestScanCRIOImageOpaqueDir(t *testing.T) {
+	storage := t.TempDir()
+	sitePackages := filepath.Join("usr", "lib", "python3.12", "site-packages")
+	pkgs := map[string]string{"base": "requests", "top": "urllib3"}
+	var layers []ftypes.LayerPath
+	for i, id := range []string{"base", "top"} {
+		path := filepath.Join(storage, "overlay", id, "diff")
+		distInfo := filepath.Join(path, sitePackages, pkgs[id]+"-2.0.0.dist-info")
+		require.NoError(t, os.MkdirAll(distInfo, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(distInfo, "METADATA"), []byte("Metadata-Version: 2.1\nName: "+pkgs[id]+"\nVersion: 2.0.0\n"), 0o644))
+		layers = append(layers, ftypes.LayerPath{DiffID: fmt.Sprintf("sha256:%064d", i+1), Path: path})
+	}
+	writeTarSplit(t, filepath.Join(storage, "overlay-layers", "base.tar-split.gz"), filepath.ToSlash(filepath.Join(sitePackages, "requests-2.0.0.dist-info", "METADATA")))
+	writeTarSplit(t, filepath.Join(storage, "overlay-layers", "top.tar-split.gz"), filepath.ToSlash(filepath.Join(sitePackages, opaqueWhiteout)), filepath.ToSlash(filepath.Join(sitePackages, "urllib3-2.0.0.dist-info", "METADATA")))
+
+	imgMeta := &workloadmeta.ContainerImageMetadata{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: "sha256:3333333333333333333333333333333333333333333333333333333333333333"},
+		Layers:   []workloadmeta.ContainerImageLayer{{DiffID: layers[0].DiffID}, {DiffID: layers[1].DiffID}},
+	}
+	opts := sbom.ScanOptions{Analyzers: []string{LanguagesAnalyzers}}
+	names := func(report sbom.Report) []string {
+		var names []string
+		for _, c := range report.ToCycloneDX().GetComponents() {
+			names = append(names, c.GetName())
+		}
+		return names
+	}
+
+	ctr := &fakeCRIOContainer{fakeContainer: newFakeContainer(layers, imgMeta)}
+	report, err := NewCollectorForCLI().scanOverlayFS(t.Context(), []string{layers[0].Path, layers[1].Path}, ctr, imgMeta, opts, noOpaqueDirs)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"requests", "urllib3"}, names(report))
+
+	// GetCRIOImageLayers lists the layers top first.
+	client := layerDirs{dirs: []string{layers[1].Path, layers[0].Path}}
+	crioReport, err := NewCollectorForCLI().ScanCRIOImageFromOverlayFS(t.Context(), imgMeta, client, opts)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"urllib3"}, names(crioReport))
+}
+
+// TestCRIOOpaqueDirs checks that the opaque directories of the layers that
+// the Agent can read come back with an error for the others.
+func TestCRIOOpaqueDirs(t *testing.T) {
+	storage := t.TempDir()
+	layers := []ftypes.LayerPath{
+		{DiffID: "sha256:base", Path: filepath.Join(storage, "overlay", "base", "diff")},
+		{DiffID: "sha256:top", Path: filepath.Join(storage, "overlay", "top", "diff")},
+		{DiffID: "sha256:other", Path: filepath.Join(storage, "elsewhere")},
+	}
+	writeTarSplit(t, filepath.Join(storage, "overlay-layers", "top.tar-split.gz"), "opt/app/.wh..wh..opq")
+
+	dirs, err := crioOpaqueDirs(t.Context(), layers)
+	assert.Equal(t, map[string][]string{"sha256:top": {"opt/app"}}, dirs)
+	assert.ErrorIs(t, err, fs.ErrNotExist)
+	assert.ErrorContains(t, err, "and 1 more errors")
 }

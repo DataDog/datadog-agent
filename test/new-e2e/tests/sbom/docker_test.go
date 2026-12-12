@@ -7,6 +7,7 @@ package sbom
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -105,6 +106,48 @@ func (s *dockerHostSuite) Test00UpAndRunning() {
 			assert.Containsf(c, out, t.Name, "SBOM target container %q is not running yet", t.Name)
 		}
 	}, 10*time.Minute, 15*time.Second, "SBOM target containers not running")
+}
+
+// TestOpaqueDirectory loads an image whose top layer replaces a package
+// directory of its base layer with an opaque whiteout, and checks that the
+// SBOM of the image lists the packages of the top layer alone.
+func (s *dockerHostSuite) TestOpaqueDirectory() {
+	host := s.Env().RemoteHost
+	// Without native diff, overlay2 writes an opaque whiteout as one whiteout
+	// per entry, which the scan reads in place without the layer's tar-split
+	// metadata, and the test would pass without it.
+	status := host.MustExecute("docker info --format '{{json .DriverStatus}}'")
+	s.Require().Containsf(status, `["Native Overlay Diff","true"]`, "overlay2 driver status: %s", status)
+
+	arch := "amd64"
+	if strings.TrimSpace(host.MustExecute("uname -m")) == "aarch64" {
+		arch = "arm64"
+	}
+	archive := filepath.Join(s.T().TempDir(), "opaque.tar")
+	s.Require().NoError(writeOpaqueImage(archive, opaqueImageName+":1", arch))
+	host.CopyFile(archive, "/tmp/opaque-e2e.tar")
+	// The SBOM check skips an image without a repo digest, which a loaded
+	// image lacks, so the test pushes the image to a registry of its own and
+	// pulls it back. The pull applies the layers again through overlay2,
+	// which keeps their tar-split metadata.
+	ref := "localhost:5000/" + opaqueImageName + ":1"
+	host.MustExecute("docker run -d --name opaque-e2e-registry -p 127.0.0.1:5000:5000 registry:2")
+	defer func() {
+		_, _ = host.Execute("docker rm -f opaque-e2e-registry; docker rmi " + ref)
+	}()
+	host.MustExecute(fmt.Sprintf(`set -e
+		docker load -i /tmp/opaque-e2e.tar
+		docker tag %[1]s:1 %[2]s
+		for i in $(seq 30); do docker push %[2]s && break; sleep 2; done
+		docker rmi %[1]s:1 %[2]s
+		docker pull %[2]s`, opaqueImageName, ref))
+
+	s.EventuallyWithTf(func(c *assert.CollectT) {
+		for _, comps := range imageSBOMs(c, s.Fakeintake, opaqueImageName) {
+			assert.NotNilf(c, findComponent(comps, opaqueKept), "the SBOM of %s lacks %s", opaqueImageName, opaqueKept)
+			assert.Nilf(c, findComponent(comps, opaqueHidden), "the SBOM of %s lists %s, which its top layer hides", opaqueImageName, opaqueHidden)
+		}
+	}, 10*time.Minute, 15*time.Second, "no SBOM of %s that leaves out %s", opaqueImageName, opaqueHidden)
 }
 
 // fallbackPackageDir holds the npm package TestZZZHostSBOMOSFallback plants on
