@@ -284,6 +284,7 @@ type Config struct {
 	CertCollectionMapCleanerInterval time.Duration
 
 	// CertCollectionMaxTrackedCerts is the maximum number of distinct TLS certificates tracked at once
+	// for each side: the ones this host sends and, with EnablePeerCertCollection, the ones it receives
 	CertCollectionMaxTrackedCerts uint32
 
 	// DirectSend controls whether we send payloads directly from system-probe or they are queried from process-agent.
@@ -389,7 +390,10 @@ func New() *Config {
 		EnableCertCollection:             cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_cert_collection")),
 		EnablePeerCertCollection:         cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_peer_cert_collection")),
 		CertCollectionMapCleanerInterval: cfg.GetDuration(sysconfig.FullKeyPath(netNS, "cert_collection_map_cleaner_interval")),
-		CertCollectionMaxTrackedCerts:    certCollectionMaxTrackedCerts(cfg.GetInt64(sysconfig.FullKeyPath(netNS, "cert_collection_max_tracked_certs"))),
+		CertCollectionMaxTrackedCerts: certCollectionMaxTrackedCerts(
+			cfg.GetInt64(sysconfig.FullKeyPath(netNS, "cert_collection_max_tracked_certs")),
+			cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_peer_cert_collection")),
+		),
 
 		DirectSend: cfg.GetBool(sysconfig.FullKeyPath(netNS, "direct_send")),
 	}
@@ -507,19 +511,24 @@ func (c *Config) FailedConnectionsSupported() bool {
 
 const (
 	defaultCertCollectionMaxTrackedCerts = 4096
-	// a cert item is under 512 bytes, so this caps the map at a few hundred MB
+	// a cert item is under 512 bytes, so this caps the cert maps at a few hundred MB in total
 	maxCertCollectionMaxTrackedCerts = 1 << 20
 )
 
-// certCollectionMaxTrackedCerts bounds the cert map size, since a map with no entries fails to load
-func certCollectionMaxTrackedCerts(value int64) uint32 {
+// certCollectionMaxTrackedCerts bounds the size of each side's cert map, since a map with no entries
+// fails to load. Peer collection adds a second map of the same size, so it halves the cap.
+func certCollectionMaxTrackedCerts(value int64, peerCerts bool) uint32 {
 	if value <= 0 {
 		log.Warnf("network_config.cert_collection_max_tracked_certs must be positive, using %d", defaultCertCollectionMaxTrackedCerts)
 		return defaultCertCollectionMaxTrackedCerts
 	}
-	if value > maxCertCollectionMaxTrackedCerts {
-		log.Warnf("network_config.cert_collection_max_tracked_certs is capped at %d", maxCertCollectionMaxTrackedCerts)
-		return maxCertCollectionMaxTrackedCerts
+	maxValue := int64(maxCertCollectionMaxTrackedCerts)
+	if peerCerts {
+		maxValue /= 2
+	}
+	if value > maxValue {
+		log.Warnf("network_config.cert_collection_max_tracked_certs is capped at %d", maxValue)
+		return uint32(maxValue)
 	}
 	return uint32(value)
 }

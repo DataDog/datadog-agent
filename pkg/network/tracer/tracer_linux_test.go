@@ -11,8 +11,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	cryptorand "crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/binary"
 	"encoding/json"
 	"encoding/pem"
@@ -21,6 +25,7 @@ import (
 	"io"
 	"maps"
 	"math"
+	"math/big"
 	"math/rand"
 	"net"
 	"net/http"
@@ -5621,6 +5626,36 @@ func startGoTLSServer(t testing.TB, addr, certFile, keyFile string, opts goTLSSe
 	if opts.requireClientCert {
 		tlsConfig.ClientAuth = tls.RequireAnyClientCert
 	}
+	serveTLSEcho(t, addr, tlsConfig)
+}
+
+// startGoTLSServerFreshCerts serves a new self-signed certificate on every handshake, so each
+// takes another entry of the client's cert map.
+func startGoTLSServerFreshCerts(t testing.TB, addr string) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), cryptorand.Reader)
+	require.NoError(t, err)
+	var serial atomic.Int64
+	serveTLSEcho(t, addr, &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			n := serial.Add(1)
+			template := &x509.Certificate{
+				SerialNumber: big.NewInt(n),
+				Subject:      pkix.Name{CommonName: fmt.Sprintf("fresh-%d.example.com", n)},
+				NotBefore:    time.Now().Add(-time.Hour),
+				NotAfter:     time.Now().Add(time.Hour),
+			}
+			der, err := x509.CreateCertificate(cryptorand.Reader, template, template, &key.PublicKey, key)
+			if err != nil {
+				return nil, err
+			}
+			return &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, nil
+		},
+	})
+}
+
+// serveTLSEcho echoes the first read of each connection
+func serveTLSEcho(t testing.TB, addr string, tlsConfig *tls.Config) {
 	ln, err := tls.Listen("tcp", addr, tlsConfig)
 	require.NoError(t, err)
 	t.Cleanup(func() { ln.Close() })
@@ -5676,6 +5711,11 @@ func (c *pythonTLSClient) readLine(t testing.TB) string {
 	line, err := c.stdout.ReadString('\n')
 	require.NoError(t, err)
 	return strings.TrimSpace(line)
+}
+
+// exchange lets the client make its connection and checks the TLS version it negotiated
+func (c *pythonTLSClient) exchange(t testing.TB, version string) {
+	require.Equal(t, "done TLSv"+version, c.run(t))
 }
 
 // run lets the client go on and returns the line it prints at the end
@@ -5736,6 +5776,7 @@ func (s *TracerSuite) TestTLSPeerCertCollection() {
 	clientFile := certTestdataPath(t, "example.com.crt")
 	clientKey := certTestdataPath(t, "example.com.key")
 	clientCert := localCases["rsa"].expected
+	clientDER := writeLeafDER(t, "example.com.crt")
 
 	testCases := []struct {
 		name          string
@@ -5749,7 +5790,8 @@ func (s *TracerSuite) TestTLSPeerCertCollection() {
 		{name: "TLS 1.2", serverAddr: "127.0.0.1:8006", version: "1.2", expected: sentChain},
 		{name: "TLS 1.3", serverAddr: "127.0.0.1:8007", version: "1.3", expected: sentChain},
 		{
-			// the client loads the issuer from its trust store while verifying
+			// the client loads the issuer from its hashed trust store directory while verifying,
+			// a PEM file load
 			name:       "issuer from the trust store",
 			serverAddr: "127.0.0.1:8008",
 			version:    "1.3",
@@ -5781,6 +5823,26 @@ func (s *TracerSuite) TestTLSPeerCertCollection() {
 			expected:      sentChain,
 			expectedLocal: &clientCert,
 		},
+		{
+			// a client certificate callback decoding the client's DER certificate runs after the
+			// server's certificate is decoded and before the client sends anything
+			name:          "client certificate decoded in the handshake TLS 1.2",
+			serverAddr:    "127.0.0.1:8014",
+			version:       "1.2",
+			server:        goTLSServerOptions{requireClientCert: true},
+			clientArgs:    []string{"--cert", clientFile, "--key", clientKey, "--load-in-handshake", "der", "--load-cert", clientDER},
+			expected:      sentChain,
+			expectedLocal: &clientCert,
+		},
+		{
+			name:          "client certificate decoded in the handshake TLS 1.3",
+			serverAddr:    "127.0.0.1:8015",
+			version:       "1.3",
+			server:        goTLSServerOptions{requireClientCert: true},
+			clientArgs:    []string{"--cert", clientFile, "--key", clientKey, "--load-in-handshake", "der", "--load-cert", clientDER},
+			expected:      sentChain,
+			expectedLocal: &clientCert,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -5791,7 +5853,7 @@ func (s *TracerSuite) TestTLSPeerCertCollection() {
 			args := append([]string{server.Addr().String(), strconv.Itoa(int(server.Port())), tc.version}, tc.clientArgs...)
 			client := startPythonTLSClient(t, args...)
 			waitForCertUprobes(t, client.cmd.Process.Pid)
-			require.Equal(t, "done", client.run(t))
+			client.exchange(t, tc.version)
 
 			var conn *network.ConnectionStats
 			require.EventuallyWithT(t, func(collect *assert.CollectT) {
@@ -5821,6 +5883,46 @@ func (s *TracerSuite) TestTLSPeerCertCollection() {
 	}
 }
 
+// TestTLSPeerCertBudget checks that received certificates have a budget of their own: once peers
+// have filled theirs, the certificate this host sends is still reported.
+func (s *TracerSuite) TestTLSPeerCertBudget() {
+	t := s.T()
+	cfg := testConfig()
+	cfg.EnableCertCollection = true
+	cfg.EnablePeerCertCollection = true
+	cfg.CertCollectionMaxTrackedCerts = 4
+	skipUnlessCertCollectionSupported(t, cfg)
+
+	tr := setupTracer(t, cfg)
+
+	const freshAddr = "127.0.0.1:8016"
+	startGoTLSServerFreshCerts(t, freshAddr)
+	fresh := netip.MustParseAddrPort(freshAddr)
+	filler := startPythonTLSClient(t, fresh.Addr().String(), strconv.Itoa(int(fresh.Port())), "1.3",
+		"--handshakes", strconv.Itoa(int(2*cfg.CertCollectionMaxTrackedCerts)))
+	waitForCertUprobes(t, filler.cmd.Process.Pid)
+	filler.run(t)
+
+	const mtlsAddr = "127.0.0.1:8017"
+	startGoTLSServer(t, mtlsAddr, "ecdsa-chain.crt", "ecdsa-chain.key", goTLSServerOptions{requireClientCert: true})
+	server := netip.MustParseAddrPort(mtlsAddr)
+	client := startPythonTLSClient(t, server.Addr().String(), strconv.Itoa(int(server.Port())), "1.3",
+		"--cert", certTestdataPath(t, "example.com.crt"), "--key", certTestdataPath(t, "example.com.key"))
+	waitForCertUprobes(t, client.cmd.Process.Pid)
+	client.exchange(t, "1.3")
+
+	var conn *network.ConnectionStats
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		conns, cleanup := getConnections(collect, tr)
+		defer cleanup()
+		conn = network.FirstConnection(conns, func(c network.ConnectionStats) bool {
+			return c.Dest.Addr == server.Addr() && c.DPort == server.Port() && c.HasCertInfo()
+		})
+		require.NotNil(collect, conn)
+	}, 5*time.Second, 200*time.Millisecond)
+	assert.Equal(t, tlsCertTestCases(t)["rsa"].expected, conn.CertInfo.Value())
+}
+
 func (s *TracerSuite) TestTLSPeerCertCollectionDisabled() {
 	t := s.T()
 	cfg := testConfig()
@@ -5835,7 +5937,7 @@ func (s *TracerSuite) TestTLSPeerCertCollectionDisabled() {
 
 	client := startPythonTLSClient(t, server.Addr().String(), strconv.Itoa(int(server.Port())), "1.3")
 	waitForCertUprobes(t, client.cmd.Process.Pid)
-	require.Equal(t, "done", client.run(t))
+	client.exchange(t, "1.3")
 
 	var conn *network.ConnectionStats
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {

@@ -113,24 +113,42 @@ var cryptoProbes = []manager.ProbesSelector{
 	},
 }
 
-// peerCertProbes collect the certificates received from the peer. d2i_X509 and X509_verify_cert are
-// in every libcrypto; the PEM loaders differ by version, so each loader pair is attached if present.
-// A pair attaches both probes or neither, since a uprobe without its uretprobe would leave d2i_X509
-// ignored on that thread.
-var peerCertProbes = func() []manager.ProbesSelector {
-	required := &manager.AllOf{Selectors: []manager.ProbesSelector{
-		&manager.ProbeSelector{ProbeIdentificationPair: IDPairFromFuncName(probes.D2IX509Probe)},
-		&manager.ProbeSelector{ProbeIdentificationPair: IDPairFromFuncName(probes.X509VerifyCertProbe)},
-		&manager.ProbeSelector{ProbeIdentificationPair: IDPairFromFuncName(probes.X509VerifyCertRetprobe)},
-	}}
-	loaders := &manager.BestEffort{}
+// loaderPairSelector attaches a loader's uretprobe before its uprobe: a thread entering the loader
+// between the two would otherwise never leave it, and ignore d2i_X509 for good.
+func loaderPairSelector(pair [2]probes.ProbeFuncName) []manager.ProbesSelector {
+	return []manager.ProbesSelector{
+		&manager.ProbeSelector{ProbeIdentificationPair: IDPairFromFuncName(pair[1])},
+		&manager.ProbeSelector{ProbeIdentificationPair: IDPairFromFuncName(pair[0])},
+	}
+}
+
+// peerCertCryptoProbes collect the certificates received from the peer. The PEM loaders differ by
+// version, so each loader pair is attached if present. d2i_X509 is attached last, after the loaders
+// it must ignore certificates in, and only with X509_verify_cert.
+var peerCertCryptoProbes = func() []manager.ProbesSelector {
+	var selectors []manager.ProbesSelector
 	for _, pair := range notPeerCertLoaderUProbes[1:] {
-		loaders.Selectors = append(loaders.Selectors, &manager.AllOf{Selectors: []manager.ProbesSelector{
-			&manager.ProbeSelector{ProbeIdentificationPair: IDPairFromFuncName(pair[0])},
-			&manager.ProbeSelector{ProbeIdentificationPair: IDPairFromFuncName(pair[1])},
+		selectors = append(selectors, &manager.BestEffort{Selectors: []manager.ProbesSelector{
+			&manager.AllOf{Selectors: loaderPairSelector(pair)},
 		}})
 	}
-	return []manager.ProbesSelector{required, loaders}
+	required := append(loaderPairSelector(notPeerCertLoaderUProbes[0]),
+		&manager.ProbeSelector{ProbeIdentificationPair: IDPairFromFuncName(probes.D2IX509Probe)})
+	return append(selectors, &manager.AllOf{Selectors: required})
+}()
+
+// peerCertSSLProbes are the libssl probes of peer cert collection: the DER certificate loaders, and
+// SSL_free to drop unreported flights.
+var peerCertSSLProbes = func() []manager.ProbesSelector {
+	var selectors []manager.ProbesSelector
+	for _, pair := range sslNotPeerCertLoaderUProbes {
+		selectors = append(selectors, &manager.BestEffort{Selectors: []manager.ProbesSelector{
+			&manager.AllOf{Selectors: loaderPairSelector(pair)},
+		}})
+	}
+	return append(selectors, &manager.AllOf{Selectors: []manager.ProbesSelector{
+		&manager.ProbeSelector{ProbeIdentificationPair: IDPairFromFuncName(probes.SSLFreeProbe)},
+	}})
 }()
 
 // ConfigureOptions applies ssluprobes options to the ebpf manager
@@ -199,14 +217,16 @@ func NewSSLCertsProgram(mgr *manager.Manager, cfg *config.Config) (*SSLCertsProg
 
 	procRoot := kernel.ProcFSRoot()
 
+	libsslProbes := openSSLProbes
 	libcryptoProbes := cryptoProbes
 	if cfg.EnablePeerCertCollection {
-		libcryptoProbes = append(slices.Clone(cryptoProbes), peerCertProbes...)
+		libsslProbes = append(slices.Clone(openSSLProbes), peerCertSSLProbes...)
+		libcryptoProbes = append(slices.Clone(cryptoProbes), peerCertCryptoProbes...)
 	}
 	rules := []*uprobes.AttachRule{
 		{
 			Targets:          uprobes.AttachToSharedLibraries,
-			ProbesSelector:   openSSLProbes,
+			ProbesSelector:   libsslProbes,
 			LibraryNameRegex: regexp.MustCompile(`libssl.so`),
 		},
 		{

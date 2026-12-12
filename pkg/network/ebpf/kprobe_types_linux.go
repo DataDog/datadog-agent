@@ -169,7 +169,8 @@ type CertAlgs struct {
 }
 type SSLHandshakeKey struct {
 	Ctx  uint64
-	Side uint64
+	Side uint32
+	Tgid uint32
 }
 type SSLHandshakeState struct {
 	Item CertItem

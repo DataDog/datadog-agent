@@ -11,7 +11,10 @@ enhancements:
     TLS certificate collection in Cloud Network Monitoring can now record the
     certificates a process receives during a handshake with a dynamically linked
     OpenSSL, such as the server chain seen by a TLS client, in TLS 1.2 and 1.3.
-    Certificates decoded outside a handshake or loaded from the trust store
-    during verification are ignored. Enable it with the new
+    Certificates decoded outside a handshake, loaded from the trust store during
+    verification, or loaded by the process itself, such as its own client
+    certificate, are ignored. Enable it with the new
     ``network_config.enable_peer_cert_collection`` setting (default ``false``),
-    together with ``network_config.enable_cert_collection``.
+    together with ``network_config.enable_cert_collection``. Received
+    certificates are tracked in maps of their own, of the size set by
+    ``network_config.cert_collection_max_tracked_certs``.

@@ -641,8 +641,10 @@ properties:
         type: integer
         default: 4096
         description: |-
-          Maximum number of distinct TLS certificates, sent or received, that TLS
-          certificate collection tracks at once.
+          Maximum number of distinct TLS certificates that TLS certificate collection
+          tracks at once, for each side: the certificates this host sends and, with
+          network_config.enable_peer_cert_collection, the ones it receives. Capped at
+          1048576, or 524288 per side with peer collection.
         tags:
         - golang_type:int64
       closed_buffer_wakeup_count:

@@ -55,11 +55,13 @@ dd_agent_go_test(
             "//pkg/network/config",
             "//pkg/network/ebpf/probes",
             "@com_github_stretchr_testify//assert",
+            "@com_github_stretchr_testify//require",
         ],
         "@rules_go//go/platform:linux": [
             "//pkg/network/config",
             "//pkg/network/ebpf/probes",
             "@com_github_stretchr_testify//assert",
+            "@com_github_stretchr_testify//require",
         ],
         "//conditions:default": [],
     }),

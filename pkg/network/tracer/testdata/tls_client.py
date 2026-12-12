@@ -3,9 +3,9 @@
 
 Prints "ready" once libssl and libcrypto are loaded, then waits for a line on stdin so the
 test can wait for the uprobes to be attached. Then it connects, sends a line, reads the echo,
-and prints "done". With --load-in-handshake, it loads a certificate file from the message
-callback, which runs inside the handshake. It prints "skip: <reason>" instead of "ready" when
-this Python lacks what the options need.
+and prints "done <negotiated version>". With --load-in-handshake, it loads a certificate file
+from the message callback, which runs inside the handshake. It prints "skip: <reason>" instead
+of "ready" when this Python or its OpenSSL lacks what the options need.
 
 With --handshakes or --decodes it instead times that many handshakes, or d2i_X509 calls outside
 a handshake, and prints them as JSON.
@@ -70,7 +70,27 @@ def context(args):
 
 def handshake_loader(args):
     """A message callback loading args.load_cert on every handshake message, as a certificate or
-    SNI callback loading certificate files would"""
+    SNI callback loading certificate files would. With "der", it decodes the DER certificate once,
+    after the server's certificate is processed and before the client sends anything, as a
+    client certificate callback decoding its certificate with d2i_X509 would."""
+
+    if args.load_in_handshake == "der":
+        lib = load_libcrypto()
+        with open(args.load_cert, "rb") as f:
+            der = f.read()
+        state = {"server_cert": False, "decoded": False}
+
+        def decode_after_server_cert(conn, direction, version, content_type, msg_type, data):
+            if content_type != ssl._TLSContentType.HANDSHAKE or state["decoded"]:
+                return
+            if state["server_cert"]:
+                # the callback for a received message runs before it is processed
+                decode(lib, der)
+                state["decoded"] = True
+            elif direction == "read" and msg_type == ssl._TLSMessageType.CERTIFICATE:
+                state["server_cert"] = True
+
+        return decode_after_server_cert
 
     def load(*_):
         other = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -90,6 +110,7 @@ def exchange(ctx, host, port):
             tls.sendall(b"ping\n")
             if not tls.recv(64):
                 raise RuntimeError("no echo")
+            return tls.version()
 
 
 def main():
@@ -101,13 +122,16 @@ def main():
     parser.add_argument("--decode", help="DER certificate to decode in --decodes mode")
     parser.add_argument("--cert", help="client certificate chain")
     parser.add_argument("--key", help="client certificate key")
-    parser.add_argument("--load-in-handshake", choices=["chain", "cafile"])
+    parser.add_argument("--load-in-handshake", choices=["chain", "cafile", "der"])
     parser.add_argument("--load-cert", help="certificate file loaded with --load-in-handshake")
     parser.add_argument("--load-key", help="key of --load-cert, for --load-in-handshake chain")
     parser.add_argument("--handshakes", type=int, default=0)
     parser.add_argument("--decodes", type=int, default=0)
     args = parser.parse_args()
 
+    if args.version == "1.3" and not ssl.HAS_TLSv1_3:
+        print("skip: %s has no TLS 1.3" % ssl.OPENSSL_VERSION, flush=True)
+        return
     if args.load_in_handshake and not hasattr(ssl.SSLContext, "_msg_callback"):
         print("skip: SSLContext._msg_callback needs Python 3.8", flush=True)
         return
@@ -136,8 +160,7 @@ def main():
         print(json.dumps(result), flush=True)
         return
 
-    exchange(ctx, args.host, args.port)
-    print("done", flush=True)
+    print("done", exchange(ctx, args.host, args.port), flush=True)
 
 
 if __name__ == "__main__":

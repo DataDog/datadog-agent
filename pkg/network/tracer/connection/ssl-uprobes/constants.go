@@ -32,8 +32,8 @@ var OpenSSLUProbes = append([]probes.ProbeFuncName{
 	probes.I2DX509Retprobe,
 }, peerCertUProbes...)
 
-// notPeerCertLoaderUProbes trace the functions that decode certificates which are not the peer's,
-// as uprobe and uretprobe pairs
+// notPeerCertLoaderUProbes trace the libcrypto functions that decode certificates which are not the
+// peer's, as uprobe and uretprobe pairs. X509_verify_cert comes first: it is attached with d2i_X509.
 var notPeerCertLoaderUProbes = [][2]probes.ProbeFuncName{
 	{probes.X509VerifyCertProbe, probes.X509VerifyCertRetprobe},
 	{probes.PEMASN1ReadBioProbe, probes.PEMASN1ReadBioRetprobe},
@@ -43,10 +43,16 @@ var notPeerCertLoaderUProbes = [][2]probes.ProbeFuncName{
 	{probes.PEMX509InfoReadBioExProbe, probes.PEMX509InfoReadBioExRetprobe},
 }
 
+// sslNotPeerCertLoaderUProbes are notPeerCertLoaderUProbes in libssl
+var sslNotPeerCertLoaderUProbes = [][2]probes.ProbeFuncName{
+	{probes.SSLUseCertificateASN1Probe, probes.SSLUseCertificateASN1Retprobe},
+	{probes.SSLCTXUseCertificateASN1Probe, probes.SSLCTXUseCertificateASN1Retprobe},
+}
+
 // peerCertUProbes are the probes that collect the certificates received from the peer
 var peerCertUProbes = func() []probes.ProbeFuncName {
-	funcs := []probes.ProbeFuncName{probes.D2IX509Probe}
-	for _, pair := range notPeerCertLoaderUProbes {
+	funcs := []probes.ProbeFuncName{probes.D2IX509Probe, probes.SSLFreeProbe}
+	for _, pair := range append(slices.Clone(notPeerCertLoaderUProbes), sslNotPeerCertLoaderUProbes...) {
 		funcs = append(funcs, pair[0], pair[1])
 	}
 	return funcs

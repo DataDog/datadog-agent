@@ -146,9 +146,12 @@ typedef enum {
     CERT_SIDE_PEER,
 } cert_side_t;
 
+// SSL handles are addresses, so the process is part of the key: a handshake state left unreported
+// in one process can't match an SSL at the same address in another.
 typedef struct {
     __u64 ssl_ctx;
-    __u64 side;
+    __u32 side;
+    __u32 tgid;
 } ssl_handshake_key_t;
 
 typedef struct {

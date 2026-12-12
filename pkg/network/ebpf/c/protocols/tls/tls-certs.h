@@ -17,6 +17,15 @@
 #include "tls-certs-statem.h"
 #include "tls-certs-parser.h"
 
+static __always_inline ssl_handshake_key_t cert_state_key(void *ssl_ctx, cert_side_t side) {
+    ssl_handshake_key_t key = {
+        .ssl_ctx = (__u64)ssl_ctx,
+        .side = side,
+        .tgid = bpf_get_current_pid_tgid() >> 32,
+    };
+    return key;
+}
+
 // The flights of each side live in their own maps; side is a constant at every call site, so each
 // inlined copy uses one map.
 static __always_inline ssl_handshake_state_t *cert_state_lookup(ssl_handshake_key_t *key) {
@@ -60,7 +69,7 @@ static __always_inline long cert_info_update(cert_side_t side, cert_id_t *cert_i
 // into a session ticket) can't replace it.
 // This runs in the TCP probes on every kernel, where map helpers only take keys on the stack.
 static __always_inline void SSL_report_cert_side(conn_stats_ts_t *stats, void *ssl_ctx, cert_side_t side) {
-    ssl_handshake_key_t key = { .ssl_ctx = (__u64)ssl_ctx, .side = side };
+    ssl_handshake_key_t key = cert_state_key(ssl_ctx, side);
     ssl_handshake_state_t *state = cert_state_lookup(&key);
     if (state == NULL) {
         return;
@@ -71,7 +80,7 @@ static __always_inline void SSL_report_cert_side(conn_stats_ts_t *stats, void *s
     // only point at flights that made it into the cert info map
     if (cert_id && !*slot && cert_info_exists(side, &cert_id)) {
         *slot = cert_id;
-        log_debug("SSL_report_cert: side=%llu cert id=%llx", key.side, cert_id);
+        log_debug("SSL_report_cert: side=%u cert id=%llx", key.side, cert_id);
     }
 
     // we don't need the handshake state anymore now that we've used it
@@ -131,8 +140,14 @@ static __always_inline void SSL_add_cert(void *ssl_ctx, cert_side_t side, data_t
         bpf_memset(cert, 0, sizeof(*cert));
     }
 
-    ssl_handshake_key_t key = { .ssl_ctx = (__u64)ssl_ctx, .side = side };
+    ssl_handshake_key_t key = cert_state_key(ssl_ctx, side);
     ssl_handshake_state_t *state = cert_state_lookup(&key);
+    if (state && cert->ca_status == CERT_CA_NO && side == CERT_SIDE_PEER) {
+        // The peer sends one flight per handshake, and it is reported before this process sends
+        // anything. A leaf decoded after it and before then is one this process loaded, such as
+        // its own certificate in a client certificate callback.
+        return;
+    }
     if (!state || cert->ca_status == CERT_CA_NO) {
         // a leaf that fails to parse still starts a flight, with cert_id 0, so its chain isn't
         // mistaken for a leaf
@@ -295,6 +310,24 @@ NOT_PEER_CERT_LOADER(PEM_read_bio_X509_AUX)
 // CA file loads (X509_load_cert_crl_file); the _ex variant exists from OpenSSL 3.0
 NOT_PEER_CERT_LOADER(PEM_X509_INFO_read_bio)
 NOT_PEER_CERT_LOADER(PEM_X509_INFO_read_bio_ex)
+// DER certificates loaded into an SSL or SSL_CTX, for instance in a client certificate callback
+NOT_PEER_CERT_LOADER(SSL_use_certificate_ASN1)
+NOT_PEER_CERT_LOADER(SSL_CTX_use_certificate_ASN1)
+
+// SSL_free(SSL *s) drops the flights its handshake left unreported, so a later SSL allocated at the
+// same address doesn't inherit them.
+SEC("uprobe/SSL_free")
+int BPF_BYPASSABLE_UPROBE(uprobe__SSL_free) {
+    void *ssl_ctx = (void *)PT_REGS_PARM1(ctx);
+    if (!ssl_ctx) {
+        return 0;
+    }
+    ssl_handshake_key_t key = cert_state_key(ssl_ctx, CERT_SIDE_PEER);
+    bpf_map_delete_elem(&ssl_peer_handshake_state, &key);
+    key.side = CERT_SIDE_LOCAL;
+    bpf_map_delete_elem(&ssl_handshake_state, &key);
+    return 0;
+}
 
 // d2i_X509(X509 **a, const unsigned char **in, long len) decodes a certificate. Inside the SSL
 // state machine and outside the loaders above, that is the peer's chain in wire order, in TLS 1.3 too

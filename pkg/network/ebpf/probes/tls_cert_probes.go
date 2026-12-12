@@ -66,6 +66,16 @@ const (
 	PEMX509InfoReadBioExProbe ProbeFuncName = "uprobe__PEM_X509_INFO_read_bio_ex"
 	// PEMX509InfoReadBioExRetprobe traces the return of PEM_X509_INFO_read_bio_ex
 	PEMX509InfoReadBioExRetprobe ProbeFuncName = "uretprobe__PEM_X509_INFO_read_bio_ex"
+	// SSLUseCertificateASN1Probe traces SSL_use_certificate_ASN1, which loads a DER certificate
+	SSLUseCertificateASN1Probe ProbeFuncName = "uprobe__SSL_use_certificate_ASN1"
+	// SSLUseCertificateASN1Retprobe traces the return of SSL_use_certificate_ASN1
+	SSLUseCertificateASN1Retprobe ProbeFuncName = "uretprobe__SSL_use_certificate_ASN1"
+	// SSLCTXUseCertificateASN1Probe traces SSL_CTX_use_certificate_ASN1, which loads a DER certificate
+	SSLCTXUseCertificateASN1Probe ProbeFuncName = "uprobe__SSL_CTX_use_certificate_ASN1"
+	// SSLCTXUseCertificateASN1Retprobe traces the return of SSL_CTX_use_certificate_ASN1
+	SSLCTXUseCertificateASN1Retprobe ProbeFuncName = "uretprobe__SSL_CTX_use_certificate_ASN1"
+	// SSLFreeProbe traces SSL_free, which drops the flights a handshake left unreported
+	SSLFreeProbe ProbeFuncName = "uprobe__SSL_free"
 
 	// cleanup probes
 
