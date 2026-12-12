@@ -16,6 +16,7 @@ engine-postgres = [
     "dep:postgres-openssl",
     "dep:postgres-protocol",
 ]
+engine-mysql = ["dep:mysql"]
 
 [dependencies]
 anyhow.workspace = true
@@ -32,6 +33,9 @@ postgres = { workspace = true, optional = true }
 openssl = { workspace = true, optional = true }
 postgres-openssl = { workspace = true, optional = true }
 postgres-protocol = { workspace = true, optional = true }
+
+# mysql engine (gated behind the `engine-mysql` feature); `native-tls` uses OpenSSL on Linux.
+mysql = { workspace = true, optional = true }
 
 [build-dependencies]
 prost-build.workspace = true

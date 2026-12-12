@@ -206,6 +206,15 @@ func loadTracerFromAsset(buf bytecode.AssetReader, runtimeTracer, coreTracer boo
 		}
 	}
 
+	if !config.EnableCertCollection {
+		// Kernels before 4.7 don't know about per-cpu array maps, which would prevent
+		// loading the tracer even though the cert scratch map is unused without cert collection.
+		mgrOpts.MapSpecEditors[probes.SSLCertScratchMap] = manager.MapSpecEditor{
+			Type:       ebpf.Array,
+			EditorFlag: manager.EditType,
+		}
+	}
+
 	if config.FailedConnectionsSupported() {
 		util.AddBoolConst(&mgrOpts, "tcp_failed_connections_enabled", true)
 	}

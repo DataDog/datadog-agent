@@ -40,6 +40,8 @@ type CertItem C.cert_item_t
 type CertSerial C.cert_serial_t
 type CertDomain C.cert_domain_t
 type CertValidity C.cert_validity_t
+type CertOID C.cert_oid_t
+type CertAlgs C.cert_algs_t
 type SSLHandshakeState C.ssl_handshake_state_t
 
 // udp_recv_sock_t have *sock and *msghdr struct members, we make them opaque here

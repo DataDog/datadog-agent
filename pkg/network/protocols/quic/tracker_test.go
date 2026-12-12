@@ -69,6 +69,31 @@ func TestTrackerHandshake(t *testing.T) {
 	}
 }
 
+// A server that greases the fixed bit (RFC 9287) may clear it in its Initials once it has the client's transport
+// parameters.
+func TestTrackerGreasedServerFixedBit(t *testing.T) {
+	dcid := []byte{1, 2, 3, 4, 5, 6, 7, 8}
+	scid := []byte{8, 7, 6, 5, 4, 3, 2, 1}
+	clientDatagrams, serverDatagrams := HandshakeDatagramsGreasedServer(t, versionV1, dcid, scid, []gotls.CurveID{gotls.X25519}, nil)
+	for _, d := range serverDatagrams {
+		require.Zero(t, d[0]&fixedBit, "server Initial keeps the fixed bit")
+	}
+
+	tr := NewTracker[flowKey](16, time.Minute)
+	key := flowKey{"client", "server"}
+	now := time.Now()
+	for _, d := range clientDatagrams {
+		tr.Datagram(key, true, false, d, now)
+	}
+	var res Result
+	for _, d := range serverDatagrams {
+		res = tr.Datagram(key, false, true, d, now)
+	}
+	require.True(t, res.Done)
+	require.Equal(t, uint16(gotls.TLS_AES_128_GCM_SHA256), res.Tags.CipherSuite)
+	require.Equal(t, uint16(gotls.X25519), res.Tags.KeyExchangeGroup)
+}
+
 // A GSO batch reaches the socket filter as one buffer holding several full-size datagrams back to back.
 func TestTrackerMergedDatagrams(t *testing.T) {
 	dcid := []byte{1, 2, 3, 4, 5, 6, 7, 8}

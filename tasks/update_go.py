@@ -23,7 +23,6 @@ GO_VERSION_FILE = "./.go-version"
 GO_VERSION_REFERENCES: list[tuple[str, str, str, bool]] = [
     (GO_VERSION_FILE, "", "", True),  # the version is the only content of the file
     ("./tools/gdb/Dockerfile", "https://go.dev/dl/go", ".linux-", True),
-    ("./test/fakeintake/Dockerfile", "GO_VERSION=", "", True),
     ("./tools/host-profiler/Dockerfile", "FROM golang:", "-trixie", True),
     ("./.wwhrd.yml", "raw.githubusercontent.com/golang/go/go", "/LICENSE", True),
     ("./go.work", "go ", "", True),
@@ -85,7 +84,8 @@ def update_go(
                 raise
 
     _update_references(warn, version)
-    _bump_fakeintake_version()
+    if is_minor_update:
+        _bump_fakeintake_version()
     _update_go_mods(warn, version, include_otel_modules)
     bazel("run", "//pkg/template:generate")
     tidy(ctx)

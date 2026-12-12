@@ -14,7 +14,9 @@
 // plaintext records. This program copies the first few QUIC long-header or DTLS handshake datagrams of each UDP flow
 // that starts with a client Initial or a ClientHello.
 
-#define QUIC_LONG_HEADER_FIXED 0xc0 // header form and fixed bits
+// The header form bit. The fixed bit next to it isn't checked: a peer that greases it (RFC 9287) may clear it in an
+// Initial, and the version check rejects other UDP.
+#define QUIC_LONG_HEADER_FORM 0x80
 // BPF_F_CURRENT_CPU, which the headers that runtime compilation uses on older kernels lack
 #define QUIC_CURRENT_CPU 0xffffffffULL
 #define QUIC_V1 0x00000001
@@ -74,7 +76,7 @@ static __always_inline bool is_quic_long_header(struct __sk_buff *skb, __u32 off
     if (bpf_skb_load_bytes(skb, off, hdr, sizeof(hdr)) < 0) {
         return false;
     }
-    if ((hdr[0] & QUIC_LONG_HEADER_FIXED) != QUIC_LONG_HEADER_FIXED) {
+    if (!(hdr[0] & QUIC_LONG_HEADER_FORM)) {
         return false;
     }
     __u32 version = (__u32)hdr[1] << 24 | (__u32)hdr[2] << 16 | (__u32)hdr[3] << 8 | hdr[4];
